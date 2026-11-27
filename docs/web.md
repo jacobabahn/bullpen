@@ -2,10 +2,12 @@
 
 `bullpen web` serves every coordinator and task bullpen runs, across repositories, as a
 page for a browser on your tailnet: on a Mac, or on an iPhone in Safari. It's being
-built in steps ([the design](prd/web.md)). For now the page shows the sidebar, with
-⌘K to jump, and each agent's chat, from its transcript ([The page](#the-page),
-[Chats](#chats)). Typing to agents, answering prompts and the header's actions come
-next: they're drawn, but greyed out.
+built in steps ([the design](prd/web.md)). The page shows the sidebar, with ⌘K to
+jump, and each agent's chat, from its transcript ([The page](#the-page),
+[Chats](#chats)); from it you type to agents, answer their prompts, and accept, drop,
+start or resume tasks, through the commands the board runs ([Acting from the
+page](#acting-from-the-page)). The pane's screen (`>_`) comes next: it's drawn, but
+greyed out.
 
 ## Running it
 
@@ -110,9 +112,15 @@ it doesn't start and says which to set.
 | `GET /` | the page (and its `/app.js` and `/app.css`) |
 | `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, with each task's and coordinator's `group`, and the tasks closed in the last two days after the open ones |
 | `GET /api/chat/{repo}/{id}?who=&before=` | an agent's chat: `{agent, source, items, cursor, more}` (below) |
-| `GET /events?watch={repo}/{id}[/{who}]&cursor=N` | the event stream: `fleet` (the snapshot, on connecting and whenever it changes; its `id` grows with each), `chat` (the watched chat's new and changed items), and `ping` every 15 seconds |
+| `GET /api/prompt/{repo}/{id}` | the prompt the agent is at: `{who, question, options, id, asked, review, draft}`, or `null` ([below](#prompts)) |
+| `GET /api/diff/{repo}/{id}` | `bullpen diff`'s change: `{files: [{path, added, removed, uncommitted, untracked, binary, hunks: [{at, lines}]}], note, cut}` |
+| `GET /api/tour/{repo}/{id}[?step=N]` | `bullpen tour --show --json` (each step's note as `html`), or step N with its hunks as `change` |
+| `POST /api/{repo}/{id}/{action}` | an action: `tell`, `reply`, `answer`, `accept`, `drop`, `start`, `resume`, `tour` or `go` ([below](#acting-from-the-page)) |
+| `GET /events?watch={repo}/{id}[/{who}]&cursor=N` | the event stream: `fleet` (the snapshot, on connecting and whenever it changes; its `id` grows with each), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), `done` (a slow action ended), and `ping` every 15 seconds |
 
-A task's `group` is where the page's sidebar puts it: `needs` (it needs you, it
+Each open task in the snapshot also has `confirm`: what Accept and Drop ask first, in
+the board's words (`{accept, drop, force}`, each `{ask, risky}`; `accept` is null
+unless it's ready or finished). A task's `group` is where the page's sidebar puts it: `needs` (it needs you, it
 stopped, or it's ready or finished, waiting on your accept or close), `done` (closed in
 the last two days) or `active` (the rest). A coordinator is `needs` when it's blocked
 at a prompt, else `active`.
@@ -141,8 +149,7 @@ else. It draws what the server sends and decides little itself.
   messages and the coordinator's as bubbles (a paste folded to its line count), bullpen's
   news lines (the task each names is a link), what the agent said, each run of tool calls
   as one line that opens on a click, dividers ("Worked for 4 min 38 s", "Conversation
-  compacted", "Interrupted"), errors in red, and an AskUserQuestion as a card, read-only
-  for now. What the agent said is the item's `html` (escaped by the server), else its
+  compacted", "Interrupted"), errors in red, and the cards that ask (below). What the agent said is the item's `html` (escaped by the server), else its
   text as plain text; everything else goes in as text. A server that doesn't serve
   chats yet gets "Chat isn't served yet".
 - **Light and dark** follow the system; the sidebar's sun button switches, and the page
@@ -204,3 +211,66 @@ moved to another transcript (its Stop hook moved its `chat` after a `/clear`), o
 found where there was none, the file was written anew, the stream fell too far behind,
 or its `cursor` is from before this server read the file (the page's stream reconnects
 after `bullpen web` restarts, on a rebuild) or past where it has read to.
+
+## Acting from the page
+
+Everything the page does is a `bullpen` command, the one the board runs for the same
+key, run by the server in the task's repository, with `REX_BLOCK` unset so it's yours
+(a `tell` is typed bare, never after `Coordinator: `). One action runs at a time per
+task or coordinator: a second, from this page or another, is refused (409) while the
+first runs. An action answers `{ok, said, error}`: the command's first line, or its
+error. Accept, drop, start, resume and writing a tour take seconds, so they answer
+`{ok, running: true}` at once, the task's mark spins, and what it said comes as a
+`done` event, `{repo, task, action, ok, said, error, force}`, to every page.
+
+| Action | Body | Runs |
+| --- | --- | --- |
+| `tell` | `{text}` | `bullpen tell ID` for a task (from a reviewer's chat too: it goes to the worker, as the board's `t` does); `bullpen say --coordinator cN` for a coordinator |
+| `reply` | `{text}` | `bullpen reply ID`: the answer to what the coordinator asked (`bullpen ask`) |
+| `answer` | `{key, prompt}` | `bullpen answer ID KEY --prompt PID` (`--coordinator cN` for a coordinator's own prompt) |
+| `accept`, `drop`, `start`, `resume` | `drop` takes `{force}` | that command; `drop --force` with `force` |
+| `tour` | | `bullpen tour ID`: starts writing a tour when it has none |
+| `go` | `{who}` | `bullpen go ID --switch` (`--review` for its reviewer; a coordinator's pane by `--from`): the Rex app shows the pane |
+
+- **Typing.** The composer types to the chat's agent: a worker with `tell`, a
+  coordinator with `say`. A line break is sent as a space (typing one into a pane
+  would send early). `tell` never types into a prompt (its keys would answer it) or
+  into something half-typed in the input box (Enter would send it along): it says so,
+  under the composer, and sends nothing. `say` types once the coordinator's input is
+  empty, as it always has. What you sent shows as a faint bubble until its chat has it.
+- **The header's actions** are the task's keys on the board: a ready or finished task
+  has its risk, Diff, Tour (ready only), Drop and Accept (Close when it's finished); a
+  queued one Start; a stopped one Resume; one in review Diff and Tour; any agent
+  running, and a coordinator, Open in Rex (not on a phone: it moves the Rex app).
+  Accept and Drop ask first in the board's words, red when it's risky; a drop the
+  worktree refuses (uncommitted changes) asks again, to drop anyway (`--force`).
+- **Diff and Tour** open in a drawer beside the chat: `bullpen diff`'s files, then
+  their hunks; a tour's steps with their notes, each opening to its hunks. With no tour,
+  Tour starts writing one and shows it once the task's file says it's written.
+  Commenting on a tour stays on the board's stepper.
+
+### Prompts
+
+While the agent the page watches is blocked at a prompt (a task stopped at one, its
+worker's or its reviewer's, or a coordinator blocked), the server reads `bullpen
+prompt` every second and sends its card as a `prompt` event when it changes, and
+`null` once it's gone: `{who, question, options: [{key, label}], id, asked, review,
+draft}`, where `asked` is the lines above the question (the command it asks about:
+"Bash command", the command, its description) and `review` says the screen is an
+AskUserQuestion's "Review your answers". The screen itself isn't sent. Nothing is read
+for an agent nobody watches.
+
+- **A permission prompt** (or a coordinator's own) is a card at the end of its chat:
+  the question, what it's about, and its options. A press posts `answer` with the
+  prompt's ID, so a prompt that changed meanwhile is refused and nothing is pressed;
+  the card says so and shows the one there now. After "No, and tell Claude what to do
+  differently" the composer asks "Tell it what to do instead".
+- **AskUserQuestion** is the card the transcript already has, now answered on the
+  pane's screen a question at a time, with the keys it takes in a real pane
+  ([the design](prd/web.md#prompt-cards)): the question the screen shows has its
+  options to press (its number answers it), and after the last comes the screen's
+  "Review your answers", whose Submit answers is pressed too. A question where several
+  can be chosen, and an answer of your own ("Type something"), are answered in the
+  pane.
+- **A coordinator's question** about a task (`bullpen ask`) is a card with a line to
+  answer on, sent with `reply`, to the coordinator, never the worker.

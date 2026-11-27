@@ -114,7 +114,7 @@ bare 403. A task or coordinator is named by its repository's name and its ID
 | `GET /` | the page (and `/app.js`, `/app.css`) |
 | `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, plus each task's group (`needs`, `active`, `done`) and the closed tasks of the last two days |
 | `GET /api/chat/{repo}/{id}?who=&before=` | `{agent, source, items, cursor, more}`: the last 200 items (`before`: the 200 before an item), the transcript's `source` (`recorded`, `title` or `none`), and `cursor`, the byte offset read to |
-| `GET /api/prompt/{repo}/{id}` | `bullpen prompt` (its JSON, with W2's `draft`): `{who, question, options, id, screen, draft}`; `who` is whichever agent is at the prompt (`coordinator` for a coordinator's, with `--coordinator`) |
+| `GET /api/prompt/{repo}/{id}` | `bullpen prompt` (its JSON, with W2's `draft`) as a card: `{who, question, options, id, asked, review, draft}`; `who` is whichever agent is at the prompt (`coordinator` for a coordinator's, with `--coordinator`), `asked` the lines above the question, `review` an AskUserQuestion's "Review your answers" (the screen itself is `>_`'s) |
 | `GET /api/screen/{repo}/{id}?who=` | `{lines, at}`: the end of the pane's screen as HTML spans |
 | `GET /api/diff/{repo}/{id}` | `bullpen diff ID` as `{files: [{path, added, removed, hunks}]}` |
 | `GET /api/tour/{repo}/{id}[?step=N]` | `bullpen tour ID --show --json`, or `--step N --json` |
@@ -123,6 +123,7 @@ bare 403. A task or coordinator is named by its repository's name and its ID
 | `POST /api/{repo}/{id}/answer` `{key, prompt}` | `bullpen answer ID KEY --prompt PID` |
 | `POST /api/{repo}/{id}/reply` `{text}` | `bullpen reply` (the coordinator asked) |
 | `POST /api/{repo}/{id}/{accept,drop,start,resume,tour}` | that command; `drop` takes `{force}` |
+| `POST /api/{repo}/{id}/go` `{who}` | `bullpen go ID --switch` (Open in Rex) |
 
 A POST answers `{ok, said, error}`: the command's first line, or its error. Accept,
 drop, start, resume and writing a tour take seconds, so they answer at once with
@@ -138,9 +139,9 @@ Each event has an `id`, so a stream that drops (a phone waking) resumes with
 | --- | --- | --- |
 | `fleet` | on connecting, then whenever the snapshot changes | the whole snapshot (a few tens of KB; sent only when its hash changes) |
 | `chat` | the watched transcript grew | `{items, cursor}`: the new items, and items changed (a tool line whose call finished) by their `id`; or the whole chat as `/api/chat` has it, with `reset: true`, when it moved to another transcript, the file was written anew or the stream fell behind |
-| `prompt` | the watched agent is blocked, every second while it is | `{question, options, id, screen}`, or `null` when the prompt is gone |
+| `prompt` | the watched agent is blocked: read every second while it is, sent when it changes | the card `/api/prompt` has, or `null` when the prompt is gone |
 | `screen` | `>_` is open, every second while it changes | `{lines, at}` |
-| `done` | an action ran in the background finished | `{task, ok, said, error}` |
+| `done` | an action ran in the background finished | `{repo, task, action, ok, said, error, force}` (`force`: a drop the worktree refused) |
 | `ping` | every 15 seconds | nothing; keeps proxies and Safari from closing the stream |
 
 ### From a change on disk to the page
@@ -286,12 +287,13 @@ options that are buttons large enough for a thumb, each with its key.
     no result yet is a card with each question (its `header` as a tab), its options
     and their descriptions, from the input
     (`{questions: [{question, header, multiSelect, options: [{label, description}]}]}`).
-    It's answered on the screen, where the same question is a menu: for each question,
-    `answer` presses its option's number, checking the screen shows that question.
+    It's answered on the screen, where the same question is a menu: the question the
+    screen shows (the prompt's) has its options, and `answer` presses one's number
+    with the prompt's ID, so it lands on that question; then the screen's "Review your
+    answers" step (several questions) has its Submit answers pressed the same way.
     When the `tool_result` comes, the card shows what was chosen (`toolUseResult.answers`).
-    v1 answers single-choice questions; a multiple-choice one, "Type something" and
-    the last "Submit" step of several questions need the TUI's keys checked first
-    (task W0), and until then the card offers `>_`.
+    v1 answers single-choice questions; a multiple-choice one and "Type something" (W0
+    found their keys: a cursor to move first) are answered in the pane.
 15. **A coordinator's question** (`bullpen ask`): the task's card has the question and
     a line to answer on; it posts `reply`, as the board's `i` does.
 16. **A coordinator's own prompt** (its pane at a permission prompt) is a card in its
