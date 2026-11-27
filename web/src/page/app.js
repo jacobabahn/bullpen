@@ -3,8 +3,9 @@
 // #repo/c1) from /api/chat and `chat` events. It draws what the server sends and
 // decides nothing worth a test: the groups, the board's words and the chat items are
 // the server's. What an agent said comes as HTML the server escaped and goes in as it
-// is; everything else goes in as text. The composer and the header's actions are drawn
-// but not wired yet.
+// is; everything else goes in as text. Acting from the page (its own block below: the
+// composer, the prompt cards, the header's actions, their confirms and the drawers)
+// posts to the server, which runs the board's bullpen command for each.
 "use strict";
 
 (function () {
@@ -132,7 +133,7 @@
       title: task.title || "", line: t.words || "", since,
       overdue: st === "needs" && since && Date.now() - since > 5 * 60 * 1000,
       risk: awaits && task.risk && task.risk.level,
-      coordinator: task.coordinator,
+      coordinator: task.coordinator, confirm: t.confirm,
     };
   }
   function coordRow(repo, c) {
@@ -212,7 +213,7 @@
       r.group === "done" ? "dim" : "", r.kind === "coordinator" ? "coord" : ""].filter(Boolean).join(" ");
     const age = ago(r.since);
     return h("a", { class: cls, href: hashOf(r.repo, r.id, on ? sel.who : "worker"), "aria-current": on ? "page" : false },
-      h("span", { class: "mk" }, mark(r.mark)),
+      h("span", { class: "mk" }, mark(markFor(r))),
       h("span", {},
         h("span", { class: "l1" }, h("span", { class: "id" }, r.id), h("span", { class: "repo" }, r.repo),
           age ? h("span", { class: r.overdue ? "age over" : "age", title: r.overdue ? "Waiting over 5 minutes" : false }, age) : ""),
@@ -225,8 +226,6 @@
   }
 
   // ---------- the chat: header ----------
-  const LATER = "Not wired up yet: use the board for now";
-
   function header(sel, r) {
     const isTask = !r || r.kind === "task";
     const t = (r && r.task) || {};
@@ -251,11 +250,11 @@
     return h("header", { class: "head" },
       h("a", { class: "back", href: "#", "aria-label": "All coordinators and tasks" }, svg(ICON.back)),
       h("div", { class: "head-main" },
-        h("div", { class: "head-l1" }, mark(r ? r.mark : "done"), h("span", { class: "id" }, sel.id), h("span", {}, sel.repo),
+        h("div", { class: "head-l1" }, mark(r ? markFor(r) : "done"), h("span", { class: "id" }, sel.id), h("span", {}, sel.repo),
           h("span", { class: "chip quiet" }, role + (model ? ` · ${upper(model)}` : ""))),
         h("h1", { class: "head-title" }, r ? r.title : sel.id),
         h("div", { class: "head-l3" }, l3)),
-      h("div", { class: "actions" }, actions(r)));
+      h("div", { class: "actions" }, actions(r, sel)));
   }
 
   /** A task's pull request (its `pr` is the URL) as a link: "Pull request #16", as the
@@ -269,21 +268,6 @@
 
   function statusClass(st) {
     return { needs: "needs", blocked: "needs", stopped: "stopped", ready: "ready", finished: "ready", review: "review" }[st] || "";
-  }
-
-  /** The header's buttons, drawn but disabled until the page can act. */
-  function actions(r) {
-    const b = (label, cls) => h("button", { class: `btn ${cls || ""}`, type: "button", disabled: true, title: LATER }, label);
-    if (!r) return [];
-    if (r.kind === "coordinator") return [b("Open in Rex")];
-    const out = [];
-    if (r.status === "ready" || r.status === "finished") {
-      if (r.task.risk && r.task.risk.level) out.push(risk(r.task.risk.level, " risk", r.task.risk.why));
-      out.push(b("Diff"), b("Tour"), b("Drop", "ghost danger"), b("Accept", "go"));
-    } else if (r.status === "todo") out.push(b("Start", "primary"));
-    else if (r.status === "stopped") out.push(b("Resume", "primary"));
-    else if (r.group !== "done") out.push(b("Open in Rex"));
-    return out;
   }
 
   // ---------- the chat: items ----------
@@ -328,38 +312,6 @@
         h("span", { class: words(c) ? "lab words" : "lab", title: c.what || false }, c.what || c.doing || ""), st),
       c.error ? h("div", { class: "out err" }, c.error) : "",
       c.tail ? h("div", { class: "out" }, c.tail) : "");
-  }
-
-  /** An AskUserQuestion as a card, read-only: each question, its options, and once it
-   * has its answer, what was chosen. */
-  function questionItem(item, sel) {
-    const qs = Array.isArray(item.questions) ? item.questions : [];
-    const answers = item.answers && typeof item.answers === "object" ? item.answers : null;
-    const done = !!(answers || item.error);
-    const body = [];
-    if (item.error) body.push(h("p", { class: "bad" }, item.error));
-    for (const q of qs) {
-      const chosen = answers ? String(answers[q.question] ?? "") : "";
-      if (q.header) body.push(h("div", { class: "qtabs" }, h("span", { class: "qtab" }, q.header)));
-      body.push(h("div", { class: "q" }, q.question || ""));
-      const opts = (q.options || []).map((o, j) => {
-        const label = typeof o === "string" ? o : o.label || "";
-        const picked = chosen && chosen.split(", ").includes(label);
-        return h("button", { class: "opt", type: "button", disabled: true, "aria-pressed": String(!!picked) },
-          h("span", { class: "kbd" }, j + 1), h("span", {}, label, o.description ? h("small", {}, o.description) : ""));
-      });
-      body.push(h("div", { class: "opts" }, opts));
-      if (chosen && !opts.some((o) => o.getAttribute("aria-pressed") === "true")) {
-        body.push(h("p", { class: "plain" }, `Answered: ${chosen}`));
-      }
-    }
-    const who = sel.id;
-    return h("section", { class: done ? "card msg answered" : "card msg", "aria-label": `${who} asks` },
-      h("div", { class: "card-h" }, mark(done ? "ready" : "needs"),
-        h("span", {}, done ? `${who} asked` : qs.length > 1 ? `${who} asks ${qs.length} questions` : `${who} asks`),
-        h("span", { class: "src" }, "AskUserQuestion, from the transcript")),
-      h("div", { class: "card-b" }, body),
-      done ? "" : h("div", { class: "card-f" }, h("span", {}, "Answer it in its pane for now: the page can't press its keys yet.")));
   }
 
   function saidItem(item) {
@@ -426,16 +378,6 @@
     if (sel && old) old.replaceWith(header(sel, rowFor(sel)));
   }
 
-  function dock(sel, isCoord) {
-    const to = isCoord ? `${sel.id}, ${sel.repo}'s coordinator` : `${sel.id}'s worker`;
-    const placeholder = `Message ${to}`;
-    return h("div", { class: "dock" }, h("div", { class: "col" },
-      h("form", { class: "composer", title: LATER },
-        h("textarea", { rows: "1", placeholder, "aria-label": placeholder, disabled: true }),
-        h("button", { class: "send", type: "submit", "aria-label": "Send", disabled: true }, svg(ICON.up))),
-      h("div", { class: "hint" }, `Typing to ${isCoord ? "a coordinator" : "a worker"} from here comes next; for now, use the board.`)));
-  }
-
   /** The chat's items into its column; at the bottom stays at the bottom. */
   function drawItems(toEnd) {
     const col = $("col"), scroll = $("scroll"), sel = route();
@@ -462,8 +404,11 @@
           kids.push(h("div", { class: "source" }, "Found by its title: it started before bullpen recorded which conversation is whose."));
         }
       });
+      kids.push(...actCards(sel));
     }
+    const refocus = keepFocus(col);
     col.replaceChildren(...kids);
+    refocus();
     if (atEnd) scroll.scrollTop = scroll.scrollHeight;
   }
 
@@ -575,6 +520,7 @@
       merge(data.items || []);
       drawItems(false);
     });
+    listenActs(stream, key);
   }
 
   function setFleet(f) {
@@ -582,6 +528,7 @@
     rows = rowsOf(f);
     drawSide();
     drawHead();
+    actFleet();
     if (pal.on) drawPalette();
   }
 
@@ -591,6 +538,651 @@
       if (res.ok && !fleet) setFleet(await res.json());
     } catch (e) { /* the stream brings it */ }
   }
+
+  // ---------- acting from the page (W7) ----------
+  // The composer, the prompt cards, the header's actions with their confirms, and the
+  // Diff and Tour drawers. Each action posts to the server, which runs the board's
+  // bullpen command for it (act.rs): a quick one answers with what it said; a slow one
+  // (accept, drop, start, resume, tour) answers at once, its mark spins, and what it
+  // said comes as a `done` event. The prompt card is the `prompt` event's.
+  const act = {
+    prompt: null, // the watched agent's prompt (the `prompt` event's card), or null
+    pressed: {}, // prompt ID -> {key, sending, sent}
+    refused: "", // why the last press was refused: said on the card that replaces it
+    running: new Map(), // "repo/id" -> the slow action this page started, until its done
+    sent: [], // {key, text, at}: sent from here, a faint bubble until its chat has it
+    hint: null, // {text, warn}: what the composer's last send said
+    instead: false, // "No, and tell Claude…" was pressed: the composer asks what instead
+    confirm: null, // {action, force, error}: an accept's or a drop's question, asked first
+    drawer: null, // {kind: diff|tour, key, state, data, error, open, steps}
+    replied: {}, // "repo/id" -> {sending, sent, error}: a reply to the coordinator's question
+    drafts: {}, // "repo/id" -> what's typed in its reply line
+    sending: false, // the composer's words are on their way
+  };
+  const enc = encodeURIComponent;
+  const isCoordId = (id) => /^c\d+$/.test(id);
+  const keyOfTask = (sel) => `${sel.repo}/${sel.id}`;
+  const actUrl = (sel, action) => `/api/${enc(sel.repo)}/${enc(sel.id)}/${action}`;
+  const MAC = !/iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+  const DOING = { accept: "Accepting…", drop: "Dropping…", start: "Starting…", resume: "Resuming…", tour: "Writing a tour…" };
+
+  const toastEl = h("div", { class: "toast", id: "toast", role: "status", "aria-live": "polite" });
+  document.body.append(toastEl);
+  let toastTimer;
+  function toast(text, bad) {
+    toastEl.textContent = text;
+    toastEl.className = bad ? "toast on bad" : "toast on";
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (toastEl.className = "toast"), bad ? 7000 : 4000);
+  }
+
+  /** POST an action as the page does (JSON, X-Bullpen): what the server answered. */
+  async function post(url, body) {
+    try {
+      const res = await fetch(url, {
+        method: "POST", body: JSON.stringify(body || {}),
+        headers: { "Content-Type": "application/json", "X-Bullpen": "1", Accept: "application/json" },
+      });
+      const out = await res.json().catch(() => null);
+      return out || { ok: false, error: `It answered ${res.status}.` };
+    } catch (e) {
+      return { ok: false, error: "The server didn't answer. Is bullpen web still running?" };
+    }
+  }
+
+  async function read(url) {
+    try {
+      const res = await fetch(url, { headers: { Accept: "application/json" } });
+      const body = await res.json().catch(() => null);
+      if (res.ok && body) return { ok: true, body };
+      return { ok: false, error: (body && body.error) || `It answered ${res.status}.` };
+    } catch (e) {
+      return { ok: false, error: "The server didn't answer. Is bullpen web still running?" };
+    }
+  }
+
+  /** A row's mark, spinning while an action this page started on it runs. */
+  function markFor(r) {
+    return act.running.has(`${r.repo}/${r.id}`) ? "working" : r.mark;
+  }
+
+  function resetActs(sel) {
+    Object.assign(act, { prompt: null, refused: "", hint: null, instead: false, confirm: null, drawer: null });
+    overlay("confirm", null);
+    overlay("drawer", null);
+    if (sel) act.sent = act.sent.filter((s) => s.key !== keyOf(sel) || Date.now() - s.at < 5 * 60 * 1000);
+  }
+
+  function listenActs(es, key) {
+    es.addEventListener("prompt", (e) => {
+      if (!chat || chat.key !== key) return;
+      let p;
+      try { p = JSON.parse(e.data); } catch (err) { return; }
+      act.prompt = p && typeof p === "object" ? p : null;
+      if (!act.prompt) act.refused = "";
+      drawItems(false);
+      drawHint();
+    });
+    es.addEventListener("done", (e) => {
+      let d;
+      try { d = JSON.parse(e.data); } catch (err) { return; }
+      finished(d);
+    });
+  }
+
+  /** A slow action ended: say what it said; a drop the worktree refused asks to drop anyway. */
+  function finished(d) {
+    const k = `${d.repo}/${d.task}`;
+    if (!act.running.has(k)) return; // another page's
+    act.running.delete(k);
+    toast(d.ok ? d.said || `${d.task}: done` : `${d.task}: ${d.error}`, !d.ok);
+    const sel = route();
+    if (sel && keyOfTask(sel) === k) {
+      if (d.action === "drop" && d.force) act.confirm = { action: "drop", force: true, error: d.error };
+      if (d.action === "tour" && act.drawer && act.drawer.kind === "tour") readTour(false);
+    }
+    drawSide();
+    drawHead();
+    drawConfirm();
+  }
+
+  /** The snapshot changed: whether there's anything to type to, and a tour being written
+   * may be written now. */
+  function actFleet() {
+    const d = act.drawer, sel = route(), ta = $("say");
+    if (sel && ta && !act.sending) {
+      ta.disabled = offFor(sel);
+      sized();
+      drawHint();
+    }
+    if (d && d.kind === "tour" && d.data && d.data.state === "writing" && sel) {
+      const r = rowFor(sel), run = r && r.task && r.task.tour;
+      if (run && run.state && run.state !== "writing") readTour(false);
+    }
+    drawConfirm();
+  }
+
+  /** An element of the main view laid over the chat (the confirm, a drawer), or none. */
+  function overlay(id, el) {
+    const old = $(id);
+    if (el && old) old.replaceWith(el);
+    else if (el) $("main").append(el);
+    else if (old) old.remove();
+  }
+
+  // ----- the header's actions -----
+  /** The task's keys as buttons, as the board has them: a ready or finished task its risk,
+   * Diff, Tour, Drop and Accept; a queued one Start; a stopped one Resume; one running,
+   * or a coordinator, Open in Rex (on the Mac: it moves the Rex app). */
+  function actions(r, sel) {
+    if (!r) return [];
+    const busy = act.running.get(`${r.repo}/${r.id}`);
+    const b = (label, action, cls, title) => h("button", { class: `btn ${cls || ""}`, type: "button", "data-act": action,
+      disabled: !!busy, title: title || false }, busy === action ? [mark("working"), DOING[action]] : label);
+    const rex = MAC ? b("Open in Rex", "go", "", "bullpen go --switch: the Rex app shows its pane") : "";
+    if (r.kind === "coordinator") return [rex];
+    const out = [];
+    const st = r.status;
+    if (st === "ready" || st === "finished") {
+      if (r.task.risk && r.task.risk.level) out.push(risk(r.task.risk.level, " risk", r.task.risk.why));
+      out.push(b("Diff", "diff"));
+      if (st === "ready") out.push(b("Tour", "tour"));
+      out.push(b("Drop", "drop", "ghost danger"), b(st === "finished" ? "Close" : "Accept", "accept", "go"));
+    } else if (st === "todo") out.push(b("Drop", "drop", "ghost danger"), b("Start", "start", "primary"));
+    else if (st === "stopped") out.push(b("Diff", "diff"), b("Drop", "drop", "ghost danger"), b("Resume", "resume", "primary"));
+    else if (st === "review") out.push(b("Diff", "diff"), b("Tour", "tour"), rex);
+    else if (r.group !== "done") out.push(rex);
+    return out;
+  }
+
+  /** Run an action on what's shown. */
+  async function run(action, body) {
+    const sel = route();
+    if (!sel) return null;
+    const k = keyOfTask(sel), slow = action in DOING;
+    if (slow) act.running.set(k, action);
+    drawHead();
+    drawSide();
+    const out = await post(actUrl(sel, action), body);
+    if (slow && !out.running) act.running.delete(k);
+    if (slow && out.running) setTimeout(() => act.running.get(k) === action && (act.running.delete(k), drawHead(), drawSide()), 5 * 60 * 1000);
+    if (!out.ok) toast(out.error || "It didn't work.", true);
+    else if (!out.running && out.said) toast(out.said);
+    drawHead();
+    drawSide();
+    return out;
+  }
+
+  function onAction(action) {
+    const sel = route();
+    if (!sel) return;
+    if (action === "diff" || action === "tour") return openDrawer(action);
+    if (action === "accept" || action === "drop") {
+      act.confirm = { action };
+      return drawConfirm();
+    }
+    if (action === "go") return void run("go", { who: sel.who });
+    run(action);
+  }
+
+  // ----- the confirm, in the board's words (bullpen_core::confirm, on each task) -----
+  function confirmEl() {
+    const c = act.confirm, sel = route(), r = sel && rowFor(sel);
+    const all = r && r.confirm;
+    const q = all && (c.force ? all.force : c.action === "accept" ? all.accept : all.drop);
+    if (!q || !q.ask) return null;
+    const verb = c.force ? "Drop anyway" : c.action === "drop" ? "Drop" : r.status === "finished" ? "Close" : "Accept";
+    return h("div", { class: q.risky ? "confirm on risky" : "confirm on", id: "confirm", role: "dialog", "aria-label": `${verb} ${r.id}` },
+      h("h4", {}, `${r.id}: ${q.ask}`),
+      c.error ? h("p", { class: "bad" }, c.error) : "",
+      h("p", {}, r.title),
+      h("div", { class: "row-b" },
+        h("button", { class: "btn", type: "button", "data-confirm": "no" }, "Cancel"),
+        h("button", { class: q.risky ? "btn red" : "btn go", type: "button", "data-confirm": "yes" }, verb)));
+  }
+
+  function drawConfirm() {
+    if (!act.confirm) return overlay("confirm", null);
+    const el = confirmEl(), old = $("confirm");
+    if (el && old && el.outerHTML === old.outerHTML) return; // as it is: keep its focus
+    overlay("confirm", el);
+    if (!el) act.confirm = null; // it isn't ready or open any more
+    else el.querySelector("[data-confirm=yes]").focus();
+  }
+
+  function confirmed(yes) {
+    const c = act.confirm;
+    act.confirm = null;
+    drawConfirm();
+    if (!yes || !c) return;
+    if (c.force) run("drop", { force: true });
+    else run(c.action);
+  }
+
+  // ----- the drawers: Diff and Tour, beside the chat -----
+  function openDrawer(kind) {
+    const sel = route();
+    act.drawer = { kind, key: keyOfTask(sel), state: "loading", open: null, steps: {} };
+    drawDrawer();
+    if (kind === "diff") readDiff();
+    else readTour(true);
+  }
+
+  async function readDiff() {
+    const d = act.drawer, sel = route();
+    const out = await read(`/api/diff/${enc(sel.repo)}/${enc(sel.id)}`);
+    if (act.drawer !== d) return;
+    Object.assign(d, out.ok ? { state: "ok", data: out.body } : { state: "error", error: out.error });
+    drawDrawer();
+  }
+
+  /** The tour; with none yet (start), Tour starts writing one, which opens once written. */
+  async function readTour(start) {
+    const d = act.drawer, sel = route();
+    const out = await read(`/api/tour/${enc(sel.repo)}/${enc(sel.id)}`);
+    if (act.drawer !== d) return;
+    if (!out.ok) Object.assign(d, { state: "error", error: out.error });
+    else {
+      Object.assign(d, { state: "ok", data: out.body });
+      if (start && out.body.state === "none") {
+        d.data.state = "writing";
+        run("tour");
+      }
+    }
+    drawDrawer();
+  }
+
+  async function openStep(n) {
+    const d = act.drawer, sel = route();
+    if (!d || d.kind !== "tour") return;
+    d.open = d.open === n ? null : n;
+    drawDrawer();
+    if (d.open == null || d.steps[n]) return;
+    const out = await read(`/api/tour/${enc(sel.repo)}/${enc(sel.id)}?step=${n}`);
+    if (act.drawer !== d) return;
+    d.steps[n] = out.ok ? out.body : { error: out.error };
+    drawDrawer();
+  }
+
+  function drawDrawer() {
+    const d = act.drawer, sel = route();
+    if (!d || !sel || d.key !== keyOfTask(sel)) return overlay("drawer", null);
+    const r = rowFor(sel);
+    const title = d.kind === "diff" ? `${sel.id}'s change` : `${sel.id}'s tour`;
+    let body;
+    if (d.state === "loading") body = [h("p", { class: "dim" }, d.kind === "diff" ? "Reading its diff…" : "Reading its tour…")];
+    else if (d.state === "error") body = [h("p", { class: "bad" }, d.error)];
+    else body = d.kind === "diff" ? diffBody(d.data, sel) : tourBody(d);
+    const old = $("drawer"), top = old ? old.querySelector(".drawer-b").scrollTop : 0;
+    overlay("drawer", h("aside", { class: "drawer on", id: "drawer", "aria-label": title },
+      h("div", { class: "drawer-h" }, h("span", {}, title), h("span", { class: "sp" }),
+        d.kind === "diff" && r && r.task.diffstat ? h("span", { class: "num dim" }, r.task.diffstat) : "",
+        h("button", { class: "btn icon-btn ghost", type: "button", "data-close": "drawer", "aria-label": "Close" }, "✕")),
+      h("div", { class: "drawer-b" }, body)));
+    $("drawer").querySelector(".drawer-b").scrollTop = top;
+  }
+
+  function diffBody(c, sel) {
+    const files = (c && c.files) || [];
+    const out = [];
+    if (!files.length) out.push(h("p", { class: "dim" }, (c && c.note) || "No changes."));
+    else {
+      out.push(h("ul", { class: "files" }, files.map((f, i) => h("li", {},
+        h("button", { type: "button", "data-file": i }, f.path), fileTags(f)))));
+      files.forEach((f, i) => out.push(fileEl(f, `file-${i}`)));
+    }
+    if (c && c.cut) out.push(h("p", { class: "dim" }, "It's long: the rest is cut. bullpen diff shows it whole."));
+    if (sel) out.push(h("p", { class: "dim foot" }, `From bullpen diff ${sel.id}: its branch against the base, then what isn't committed yet.`));
+    return out;
+  }
+
+  function fileTags(f) {
+    return h("span", { class: "tags num" },
+      f.untracked ? "untracked" : f.binary ? "binary" : [h("span", { class: "add" }, `+${f.added}`), " ", h("span", { class: "del" }, `−${f.removed}`)],
+      f.uncommitted && !f.untracked ? h("span", { class: "chip quiet" }, "not committed") : "");
+  }
+
+  function fileEl(f, id) {
+    return h("section", { class: "file", id },
+      h("div", { class: "fh" }, h("span", {}, f.path), fileTags(f)),
+      (f.hunks || []).map((hk) => h("div", { class: "hunk" }, h("div", { class: "hh" }, hk.at),
+        (hk.lines || []).map((l) => h("div", { class: "l " + ({ "+": "add", "-": "del" }[l[0]] || "") }, l)))));
+  }
+
+  function tourBody(d) {
+    const t = d.data || {};
+    if (t.state === "writing") return [h("p", { class: "plain" }, h("span", { class: "spinning" }, mark("working")), " A tour is being written. It opens here once it's written.")];
+    if (t.state === "none") return [h("p", { class: "dim" }, "No tour yet.")];
+    const out = [];
+    if (t.state === "failed") out.push(h("p", { class: "bad" }, `Its tour failed${t.why ? `: ${t.why}` : ""}.`));
+    if (t.state === "stale") out.push(h("p", { class: "warnline" }, `This tour is of older code: ${t.why || "the code changed since"}.`));
+    for (const st of t.steps || []) {
+      const open = d.open === st.n, shown = d.steps[st.n];
+      const note = h("div", { class: "say note" });
+      note.innerHTML = st.html || ""; // escaped by the server's markdown.rs
+      out.push(h("section", { class: open ? "step open" : "step" },
+        h("button", { type: "button", class: "step-h", "data-step": st.n, "aria-expanded": String(open) },
+          h("span", { class: "n num" }, st.n), h("span", {}, st.title || ""), svg(ICON.chev)),
+        st.files ? h("div", { class: "dim small" }, st.files) : "",
+        note,
+        open ? (!shown ? h("p", { class: "dim" }, "Reading its hunks…") : shown.error ? h("p", { class: "bad" }, shown.error)
+          : ((shown.change && shown.change.files) || []).map((f, i) => fileEl(f, `step-${st.n}-${i}`))) : ""));
+    }
+    out.push(h("p", { class: "dim foot" }, "Comments on a tour stay on the board's stepper."));
+    return out;
+  }
+
+  // ----- what the chat ends with: what was sent, and the cards that ask -----
+  const textOf = (i) => (i.parts ? i.parts.map((p) => (p.pasted != null ? p.pasted : p.text)).join("") : i.text || "").replace(/\s+/g, " ").trim();
+  const same = (a, b) => String(a || "").replace(/^●\s*/, "").trim() === String(b || "").replace(/^●\s*/, "").trim();
+
+  /** The AskUserQuestion still waiting on an answer, if the chat ends with one. */
+  function pendingQuestion() {
+    if (!chat || !chat.items) return null;
+    for (let i = chat.items.length - 1; i >= 0; i--) {
+      const it = chat.items[i];
+      if (it.kind === "question") return it.answers || it.error ? null : it;
+    }
+    return null;
+  }
+
+  /** Is the prompt on the screen the pending question's (one of its questions, or its review)? */
+  function forQuestion(p) {
+    const q = pendingQuestion();
+    return !!(q && p && (p.review || (q.questions || []).some((x) => same(x.question, p.question))));
+  }
+
+  function actCards(sel) {
+    const out = [], k = keyOf(sel);
+    act.sent = act.sent.filter((s) => s.key !== k || !chat.items.some((i) => ["you", "queued", "coordinator"].includes(i.kind) && textOf(i) === s.text));
+    for (const s of act.sent) {
+      if (s.key === k) out.push(h("div", { class: "msg me queued" }, h("div", {}, h("div", { class: "bubble" }, s.text), h("div", { class: "meta" }, "Sent: it shows here once it's taken in"))));
+    }
+    const r = rowFor(sel);
+    if (r && r.kind === "task" && r.status === "needs" && r.task.ask) out.push(askCard(sel, r));
+    const p = act.prompt;
+    if (p && !forQuestion(p)) {
+      const who = isCoordId(sel.id) ? "coordinator" : sel.who;
+      if (p.who === who) out.push(promptCard(sel, p));
+      else out.push(h("div", { class: "warnline" }, `Its ${p.who} is at a prompt: `, h("a", { href: hashOf(sel.repo, sel.id, p.who) }, `answer it in the ${p.who}'s chat`)));
+    }
+    return out;
+  }
+
+  function optButton(p, key, label, desc, enabled) {
+    const pr = act.pressed[p.id];
+    return h("button", { class: "opt", type: "button", "data-press": key, "data-prompt": p.id, "data-label": label,
+      disabled: !enabled || !!(pr && (pr.sending || pr.sent)), "aria-pressed": String(!!pr && pr.key === key) },
+      h("span", { class: "kbd" }, key), h("span", {}, label, desc ? h("small", {}, desc) : ""));
+  }
+
+  function pressedLine(p) {
+    const pr = act.pressed[p.id];
+    if (pr && pr.sending) return `Pressing ${pr.key} in its pane…`;
+    if (pr && pr.sent) return `Pressed ${pr.key} in its pane: the chat goes on when it does.`;
+    return "";
+  }
+
+  /** A permission prompt (or a coordinator's own), read from its pane's screen. */
+  function promptCard(sel, p) {
+    const [what, ...rest] = p.asked || [];
+    return h("section", { class: "card msg", "aria-label": `${sel.id} needs your answer` },
+      h("div", { class: "card-h" }, mark("needs"), h("span", {}, `${sel.id} needs your answer`), h("span", { class: "src" }, "Read from its pane")),
+      h("div", { class: "card-b" },
+        act.refused ? h("p", { class: "bad" }, `${act.refused}. This is the prompt there now.`) : "",
+        what ? h("div", { class: "asked-h" }, what) : "",
+        rest.length ? h("pre", { class: "asked" }, rest.join("\n")) : "",
+        h("div", { class: "q" }, p.question || ""),
+        h("div", { class: "opts" }, (p.options || []).map((o) => optButton(p, o.key, o.label, "", true)))),
+      h("div", { class: "card-f" }, h("span", {}, pressedLine(p) || "Its option is pressed in its pane, as the board's i presses it.")));
+  }
+
+  /** An AskUserQuestion, from the transcript: each question with its options and their
+   * descriptions. Answered on its pane's screen, a question at a time: the one the
+   * screen shows has its options to press (single choice; multiple choice and typing an
+   * answer stay in its pane), then the screen's own "Review your answers" step. */
+  function questionItem(item, sel) {
+    const qs = Array.isArray(item.questions) ? item.questions : [];
+    const answers = item.answers && typeof item.answers === "object" ? item.answers : null;
+    const done = !!(answers || item.error);
+    const live = !done && item === pendingQuestion() && forQuestion(act.prompt) ? act.prompt : null;
+    const now = live && !live.review ? qs.findIndex((q) => same(q.question, live.question)) : -1;
+    const body = [];
+    if (item.error) body.push(h("p", { class: "bad" }, item.error));
+    if (act.refused && live) body.push(h("p", { class: "bad" }, `${act.refused}. The card shows what's there now.`));
+    if (qs.length > 1) {
+      body.push(h("div", { class: "qtabs" }, qs.map((q, j) => h("span", {
+        class: `qtab ${j === now ? "now" : (now > j || (live && live.review)) ? "done" : ""}` }, q.header || `Question ${j + 1}`))));
+    }
+    qs.forEach((q, j) => {
+      const chosen = answers ? String(answers[q.question] ?? "") : "";
+      if (qs.length === 1 && q.header) body.push(h("div", { class: "qtabs" }, h("span", { class: "qtab" }, q.header)));
+      body.push(h("div", { class: j === now ? "q now" : "q" }, q.question || ""));
+      const here = j === now && !q.multiSelect;
+      const opts = (q.options || []).map((o, i) => {
+        const label = typeof o === "string" ? o : o.label || "";
+        const key = String(i + 1);
+        const onScreen = here && (live.options || []).some((x) => x.key === key && same(x.label, label));
+        if (here) return optButton(live, key, label, o.description, onScreen);
+        const picked = chosen && chosen.split(", ").includes(label);
+        return h("button", { class: "opt", type: "button", disabled: true, "aria-pressed": String(!!picked) },
+          h("span", { class: "kbd" }, key), h("span", {}, label, o.description ? h("small", {}, o.description) : ""));
+      });
+      body.push(h("div", { class: "opts" }, opts));
+      if (j === now && q.multiSelect) body.push(h("p", { class: "plain dim" }, "Several can be chosen here: answer this one in its pane."));
+      if (chosen && !opts.some((o) => o.getAttribute("aria-pressed") === "true")) body.push(h("p", { class: "plain" }, `Answered: ${chosen}`));
+    });
+    let foot = "";
+    if (live && live.review) {
+      foot = h("div", { class: "card-f review" }, h("span", {}, "Review your answers, as its pane asks:"), h("span", { class: "sp" }),
+        (live.options || []).map((o) => h("button", { class: o.key === "1" ? "btn primary" : "btn", type: "button", "data-press": o.key,
+          "data-prompt": live.id, "data-label": o.label, disabled: !!(act.pressed[live.id] && (act.pressed[live.id].sending || act.pressed[live.id].sent)) }, o.label)));
+    } else if (!done) {
+      const words = live ? pressedLine(live) || "Each option is pressed in its pane. To type an answer of your own, use its pane."
+        : item === pendingQuestion() && !act.prompt ? "Waiting for its pane to show the question…" : "Its pane doesn't show this question now: answer it there.";
+      foot = h("div", { class: "card-f" }, h("span", {}, words));
+    }
+    return h("section", { class: done ? "card msg answered" : "card msg", "aria-label": `${sel.id} asks` },
+      h("div", { class: "card-h" }, mark(done ? "ready" : "needs"),
+        h("span", {}, done ? `${sel.id} asked` : qs.length > 1 ? `${sel.id} asks ${qs.length} questions` : `${sel.id} asks`),
+        h("span", { class: "src" }, "AskUserQuestion, from the transcript")),
+      h("div", { class: "card-b" }, body), foot);
+  }
+
+  /** Press a prompt's option in its pane: refused when the prompt changed meanwhile. */
+  async function press(key, pid, label) {
+    const sel = route();
+    if (!sel || !pid) return;
+    act.pressed[pid] = { key, sending: true };
+    drawItems(false);
+    const out = await post(actUrl(sel, "answer"), { key, prompt: pid });
+    act.pressed[pid] = out.ok ? { key, sent: true } : {};
+    act.refused = out.ok ? "" : (out.error || "It wasn't pressed").replace(/[.:]?\s*nothing was sent$/, "");
+    if (out.ok && /^No, and tell/i.test(label || "")) {
+      act.instead = true;
+      drawDockAgain();
+    }
+    drawItems(false);
+  }
+
+  /** The coordinator's question about a task (`bullpen ask`): answered with `reply`. */
+  function askCard(sel, r) {
+    const k = keyOfTask(sel), st = act.replied[k] || {};
+    const from = r.coordinator ? `${r.coordinator}, the coordinator,` : "Its coordinator";
+    return h("section", { class: "card msg", "aria-label": `${from} asks about ${r.id}` },
+      h("div", { class: "card-h" }, mark("needs"), h("span", {}, `${from} asks about ${r.id}`), h("span", { class: "src" }, "bullpen ask")),
+      h("div", { class: "card-b" }, h("div", { class: "q" }, r.task.why || ""),
+        st.error ? h("p", { class: "bad" }, st.error) : "",
+        st.sent ? h("p", { class: "plain" }, `Sent: ${st.sent}`)
+          : h("form", { class: "reply", "data-reply": k },
+            h("input", { type: "text", name: "answer", value: act.drafts[k] || "", placeholder: "Your answer, for the coordinator",
+              "aria-label": "Your answer, for the coordinator", autocomplete: "off", disabled: !!st.sending }),
+            h("button", { class: "btn primary", type: "submit", disabled: !!st.sending }, "Send"))),
+      h("div", { class: "card-f" }, h("span", {}, "It goes to the coordinator, as the board's i sends it, not to the worker.")));
+  }
+
+  async function sendReply(form) {
+    const sel = route(), k = form.dataset.reply, input = form.querySelector("input");
+    const text = input.value.replace(/\s+/g, " ").trim();
+    if (!sel || !text) return;
+    act.replied[k] = { sending: true };
+    drawItems(false);
+    const out = await post(actUrl(sel, "reply"), { text });
+    act.replied[k] = out.ok ? { sent: text } : { error: out.error };
+    if (out.ok) delete act.drafts[k];
+    drawItems(false);
+  }
+
+  /** Keep what has focus in the chat's column (a reply line) across a redraw. */
+  function keepFocus(col) {
+    const el = document.activeElement;
+    const form = el && col.contains(el) && el.closest("[data-reply]");
+    if (!form) return () => {};
+    const at = [el.selectionStart, el.selectionEnd];
+    return () => {
+      const again = col.querySelector(`[data-reply="${CSS.escape(form.dataset.reply)}"] input`);
+      if (again) {
+        again.focus();
+        again.setSelectionRange(at[0], at[1]);
+      }
+    };
+  }
+
+  // ----- the composer: tell (a worker; in a reviewer's chat, still its worker) or say -----
+  /** Nothing to type to: not in the snapshot (yet), or closed. */
+  function offFor(sel) {
+    const r = rowFor(sel);
+    return !r || r.group === "done";
+  }
+
+  function dock(sel, isCoord) {
+    const to = isCoord ? `${sel.id}, ${sel.repo}'s coordinator` : `${sel.id}'s worker`;
+    const placeholder = act.instead ? "Tell it what to do instead" : `Message ${to}`;
+    const off = offFor(sel);
+    return h("div", { class: "dock", id: "dock" }, h("div", { class: "col" },
+      h("form", { class: "composer", id: "composer" },
+        h("textarea", { rows: "1", id: "say", placeholder, "aria-label": placeholder, disabled: off, enterkeyhint: "send" }),
+        h("button", { class: "send", type: "submit", id: "send", "aria-label": "Send", disabled: true }, svg(ICON.up))),
+      hintEl(sel, isCoord, off)));
+  }
+
+  function hintEl(sel, isCoord, off) {
+    const words = act.hint ? act.hint.text
+      : off ? "It isn't running: there's nothing to type to."
+      : act.prompt && act.prompt.who === (isCoord ? "coordinator" : sel.who) ? "Answer the card above first: nothing is typed into a prompt."
+      : isCoord ? "Typed into its pane as bullpen say types it: once its input is empty, on one line."
+      : sel.who === "reviewer" ? "This goes to its worker, as the board's t does: on one line."
+      : "Typed into its pane as bullpen tell types it, on one line; never into something half-typed there.";
+    return h("div", { class: act.hint && act.hint.warn ? "hint warn" : "hint", id: "hint" }, words);
+  }
+
+  function drawHint() {
+    const sel = route(), old = $("hint");
+    if (sel && old) old.replaceWith(hintEl(sel, isCoordId(sel.id), offFor(sel)));
+  }
+
+  /** The dock again (its placeholder changed), keeping what's typed. */
+  function drawDockAgain() {
+    const sel = route(), old = $("dock");
+    if (!sel || !old) return;
+    const typed = $("say").value;
+    old.replaceWith(dock(sel, isCoordId(sel.id)));
+    $("say").value = typed;
+    $("say").focus();
+    sized();
+  }
+
+  /** The textarea as tall as what's in it (up to six lines), and Send only with words. */
+  function sized() {
+    const ta = $("say");
+    if (!ta) return;
+    ta.rows = Math.min(6, Math.max(1, ta.value.split("\n").length));
+    $("send").disabled = ta.disabled || !ta.value.trim();
+  }
+
+  async function sendTell() {
+    const sel = route(), ta = $("say");
+    if (!sel || !ta || ta.disabled) return;
+    const text = ta.value.replace(/\s*\n\s*/g, " ").trim(); // one line: a line break is a space
+    if (!text) return;
+    ta.disabled = act.sending = true;
+    sized();
+    const out = await post(actUrl(sel, "tell"), { text });
+    act.sending = false;
+    if (route() && keyOf(route()) !== keyOf(sel)) return;
+    ta.disabled = false;
+    if (out.ok) {
+      ta.value = "";
+      act.sent.push({ key: keyOf(sel), text, at: Date.now() });
+      act.hint = { text: out.said ? `${upper(out.said)}.` : "Sent." };
+      if (act.instead) {
+        act.instead = false;
+        drawDockAgain();
+      }
+      drawItems(true);
+    } else act.hint = { text: out.error || "It wasn't sent.", warn: true };
+    drawHint();
+    sized();
+    if ($("say")) $("say").focus();
+  }
+
+  // ----- what the person does -----
+  document.addEventListener("click", (e) => {
+    const t = e.target;
+    const btn = t.closest("[data-act]");
+    if (btn) return void (btn.disabled || onAction(btn.dataset.act));
+    const opt = t.closest("[data-press]");
+    if (opt) return void (opt.disabled || press(opt.dataset.press, opt.dataset.prompt, opt.dataset.label));
+    const yes = t.closest("[data-confirm]");
+    if (yes) return confirmed(yes.dataset.confirm === "yes");
+    if (t.closest("[data-close]")) {
+      act.drawer = null;
+      return drawDrawer();
+    }
+    const step = t.closest("[data-step]");
+    if (step) return void openStep(Number(step.dataset.step));
+    const file = t.closest("[data-file]");
+    if (file) {
+      const el = $(`file-${file.dataset.file}`);
+      if (el) el.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    }
+  });
+
+  document.addEventListener("submit", (e) => {
+    const f = e.target;
+    if (f.id === "composer") {
+      e.preventDefault();
+      sendTell();
+    } else if (f.dataset && f.dataset.reply) {
+      e.preventDefault();
+      sendReply(f);
+    }
+  });
+
+  document.addEventListener("input", (e) => {
+    if (e.target.id === "say") {
+      if (act.hint) {
+        act.hint = null;
+        drawHint();
+      }
+      sized();
+    }
+    const form = e.target.closest && e.target.closest("[data-reply]");
+    if (form) act.drafts[form.dataset.reply] = e.target.value;
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.target.id === "say" && e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      sendTell();
+    } else if (e.key === "Escape" && !pal.on && (act.confirm || act.drawer)) {
+      if (act.confirm) confirmed(false);
+      else {
+        act.drawer = null;
+        drawDrawer();
+      }
+    }
+  });
 
   // ---------- ⌘K ----------
   /** The next that needs you after the one shown, as go --next takes them. */
@@ -722,6 +1314,7 @@
     if (shown === undefined || shown !== keyOf(sel)) {
       shown = keyOf(sel);
       chat = null;
+      resetActs(sel);
       drawSide();
       drawMain();
       watch(sel);
