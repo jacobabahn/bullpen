@@ -2,9 +2,10 @@
 //! snapshot as a `fleet` event on connecting and whenever it changes (its id is the
 //! snapshot's number), a `ping` every 15 seconds, which keeps proxies and Safari from
 //! closing a quiet stream, and the watched chat's `chat` events: what each read of its
-//! transcript made or changed. The prompt, screen and done events come with the routes
-//! that need them.
+//! transcript made or changed; while the watched agent is blocked, its `prompt` card
+//! (prompt.rs); and a `done` for each slow action that ends (act.rs), for any task.
 
+use crate::act::Runner;
 use crate::chat::{self, Target, Where};
 use crate::fleet::Latest;
 use crate::transcripts::{Missed, Open, Transcripts, Update, Watching};
@@ -16,7 +17,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{broadcast, mpsc};
-use tokio_stream::wrappers::{IntervalStream, ReceiverStream, WatchStream};
+use tokio_stream::wrappers::{BroadcastStream, IntervalStream, ReceiverStream, WatchStream};
 use tokio_stream::{Stream, StreamExt};
 
 const PING: Duration = Duration::from_secs(15);
@@ -32,18 +33,26 @@ pub struct Watch {
 pub fn stream(
     latest: Latest,
     all: Arc<Transcripts>,
+    runner: Arc<Runner>,
     watch: Option<Watch>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let (tx, rx) = mpsc::channel(16);
     if let Some(w) = watch {
+        if let Some(whose) = acted_on(&latest, &w.target) {
+            tokio::spawn(crate::prompt::follow(latest.clone(), runner.clone(), whose, tx.clone()));
+        }
         tokio::spawn(follow(latest.clone(), all, w, tx));
     }
+    let done = BroadcastStream::new(runner.done()).filter_map(|d| {
+        let d = d.ok()?; // one missed while the stream lagged is gone
+        Some(Event::default().event("done").data(bullpen_core::json::dumps_line(&d)))
+    });
     let fleet =
         WatchStream::new(latest).map(|snap| Event::default().event("fleet").id(snap.n.to_string()).data(&snap.json));
     let start = tokio::time::Instant::now() + PING;
     let ping =
         IntervalStream::new(tokio::time::interval_at(start, PING)).map(|_| Event::default().event("ping").data(""));
-    Sse::new(fleet.merge(ping).merge(ReceiverStream::new(rx)).map(Ok))
+    Sse::new(fleet.merge(ping).merge(done).merge(ReceiverStream::new(rx)).map(Ok))
 }
 
 /// The transcript a stream follows: its file, its updates, and its watch.
@@ -133,6 +142,13 @@ enum Then {
     Wait,
     Look,
     Whole,
+}
+
+/// The task or coordinator a watched chat is, for its prompt; None when the snapshot
+/// has neither.
+fn acted_on(latest: &Latest, t: &Target) -> Option<crate::act::Whose> {
+    let snapshot: Value = serde_json::from_str(&latest.borrow().json).ok()?;
+    crate::act::whose(&snapshot, &t.repo, &t.id)
 }
 
 /// Where the chat is in the snapshot now; None when it isn't there.

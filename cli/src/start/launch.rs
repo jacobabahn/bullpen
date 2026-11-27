@@ -453,7 +453,8 @@ fn told(words: &str, coordinator: bool) -> String {
 
 const FROM_COORDINATOR: &str = "Coordinator: ";
 
-/// `tell`: type a message to a task's worker.
+/// `tell`: type a message to a task's worker; never into something half-typed in its
+/// input, which it would send along.
 pub fn cmd_tell(argv: &[String]) -> Res<i32> {
     let a = Args::parse("tell", argv, TELL);
     let repo = Repo::new(repo_root()?)?;
@@ -461,6 +462,11 @@ pub fn cmd_tell(argv: &[String]) -> Res<i32> {
     let id = s(&t, "id").to_string();
     if !Agent::of(&t).alive()? {
         return fail(format!("{id}'s agent isn't running; use `resume {id} \"...\"`"));
+    }
+    if Agent::of(&t).has_draft()? {
+        return fail(format!(
+            "something is half-typed in {id}'s pane: nothing was sent (it would have gone with it)"
+        ));
     }
     let words = told(&a.args("message").join(" "), calling_coordinator(&repo).is_some());
     Agent::of(&t).send(&words)?;

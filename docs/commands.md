@@ -142,3 +142,5 @@ coordinator's own pane in place of a task's: `prompt` reads it as it is (`who` i
 `Coordinator: ` before the words; from anywhere else (your shell, the board, the
 stepper) it types them bare, as yours. The worker's instructions say what the prefix
 means, and that a line cut off or meant for another pane isn't an instruction.
+It never types into something half-typed in the worker's input box (which Enter
+would send along with it): it says so and sends nothing.

@@ -5,11 +5,15 @@
 //! it from the tailnet; it prints that line (for a port Tailscale doesn't already use
 //! or funnel: serve.rs) and never runs it.
 
+mod act;
+mod act_routes;
 mod auth;
 mod chat;
+mod diff;
 mod events;
 mod fleet;
 mod markdown;
+mod prompt;
 mod routes;
 mod serve;
 mod transcripts;
@@ -24,7 +28,8 @@ use std::time::{Duration, SystemTime};
 struct Args {
     /// the state folder: every repo's tasks, and the socket
     state: PathBuf,
-    /// the `bullpen` program, run for what only it can say (coordinators' liveness)
+    /// the `bullpen` program, run for what only it can say (coordinators' liveness) and
+    /// for every action
     bullpen: PathBuf,
 }
 
@@ -65,6 +70,7 @@ fn run(argv: &[String]) -> Result<(), String> {
     say_how_to_reach(&sock, &gate);
     let snapshot = fleet::start(&args.state, &args.bullpen);
     let transcripts = transcripts::Transcripts::start();
+    let runner = Arc::new(act::Runner::new(&args.bullpen, &args.state));
     reload_on_rebuild(sock.clone());
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -72,7 +78,7 @@ fn run(argv: &[String]) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     rt.block_on(async move {
         let listener = tokio::net::UnixListener::from_std(listener).map_err(|e| e.to_string())?;
-        let app = routes::app(gate, snapshot, transcripts);
+        let app = routes::app(gate, snapshot, transcripts, runner);
         axum::serve(listener, app).await.map_err(|e| e.to_string())
     })
 }

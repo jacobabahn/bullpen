@@ -1,11 +1,13 @@
 //! The snapshot the page's sidebar draws (`/api/fleet`, the `fleet` event): `bullpen
 //! repos --json`'s shape (bullpen_core::fleet), with each task's and coordinator's group
-//! (`needs`, `active`, `done`) and the tasks closed in the last two days. A thread reads
+//! (`needs`, `active`, `done`), what accepting or dropping it asks first, and the tasks
+//! closed in the last two days. A thread reads
 //! it again 100 ms after the state folder changes (watch.rs), and once a second in case
 //! a change was missed, through a kept Reader that reads a file again only when it
 //! changed. Whether a coordinator's pane is alive is Rex's to say: `bullpen repos --json`
 //! asks it, every 5 seconds, in a thread of its own.
 
+use bullpen_core::confirm::{risky, texts, Action};
 use bullpen_core::fleet::{Coordinator, Fleet, Reader, RepoState};
 use bullpen_core::json::s;
 use bullpen_core::task::{awaits_accept, is_closed, needs_you};
@@ -134,6 +136,9 @@ fn repo(r: &RepoState, at: Stamp) -> Value {
                 .and_then(Value::as_str)
                 .unwrap_or("");
             t["group"] = json!(task_group(st));
+            if let Some(task) = t.get("task").and_then(Value::as_object) {
+                t["confirm"] = confirm(task, &r.repo.cfg);
+            }
         }
         tasks.extend(done(r, at));
     }
@@ -143,6 +148,24 @@ fn repo(r: &RepoState, at: Stamp) -> Value {
         }
     }
     v
+}
+
+/// What the page's Accept and Drop ask first, in the board's words (bullpen_core::confirm):
+/// `{accept, drop, force}`, each `{ask, risky}` (accept only for a ready or finished
+/// task; force is a drop the worktree refused, "Drop anyway").
+pub fn confirm(t: &bullpen_core::json::Obj, cfg: &bullpen_core::json::Obj) -> Value {
+    let review = cfg.get("review").and_then(Value::as_bool).unwrap_or(true);
+    let merge = cfg.get("merge").and_then(Value::as_str).unwrap_or("");
+    let ask = |a: Action| {
+        let text = texts(a, t, merge, review).into_iter().next().unwrap_or_default();
+        json!({"ask": text, "risky": risky(a, t, review)})
+    };
+    let accept = match s(t, "status") {
+        "ready" => ask(Action::Accept),
+        "finished" => ask(Action::Close),
+        _ => Value::Null,
+    };
+    json!({"accept": accept, "drop": ask(Action::Drop), "force": ask(Action::DropForce)})
 }
 
 /// A task's group in the sidebar: what needs you, stopped, or waits on your accept;

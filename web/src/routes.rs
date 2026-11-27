@@ -1,6 +1,7 @@
 //! The routes (docs/prd/web.md, Routes), each a few lines over the modules that do the
 //! work, all behind the checks in auth.rs. The page is three files in page/, compiled in.
 
+use crate::act::Runner;
 use crate::auth::{check, Gate};
 use crate::chat::{self, Missing, Target};
 use crate::events;
@@ -19,11 +20,13 @@ const INDEX: &str = include_str!("page/index.html");
 const APP_JS: &str = include_str!("page/app.js");
 const APP_CSS: &str = include_str!("page/app.css");
 
-/// What the routes share: the snapshot, and the transcripts read.
+/// What the routes share: the snapshot, the transcripts read, and what runs bullpen's
+/// commands for the page (act.rs).
 #[derive(Clone)]
 pub struct App {
     pub latest: Latest,
     pub transcripts: Arc<Transcripts>,
+    pub runner: Arc<Runner>,
 }
 
 impl FromRef<App> for Latest {
@@ -32,7 +35,7 @@ impl FromRef<App> for Latest {
     }
 }
 
-pub fn app(gate: Arc<Gate>, latest: Latest, transcripts: Arc<Transcripts>) -> Router {
+pub fn app(gate: Arc<Gate>, latest: Latest, transcripts: Arc<Transcripts>, runner: Arc<Runner>) -> Router {
     Router::new()
         .route("/", get(index))
         .route("/app.js", get(app_js))
@@ -40,8 +43,13 @@ pub fn app(gate: Arc<Gate>, latest: Latest, transcripts: Arc<Transcripts>) -> Ro
         .route("/api/fleet", get(fleet))
         .route("/api/chat/{repo}/{id}", get(chat_page))
         .route("/events", get(stream))
+        .merge(crate::act_routes::routes())
         .fallback(not_found)
-        .with_state(App { latest, transcripts })
+        .with_state(App {
+            latest,
+            transcripts,
+            runner,
+        })
         .layer(axum::middleware::from_fn_with_state(gate, check))
 }
 
@@ -109,7 +117,7 @@ async fn stream(State(app): State<App>, Query(q): Query<HashMap<String, String>>
             target,
             cursor: q.get("cursor").and_then(|c| c.parse().ok()),
         });
-    events::stream(app.latest, app.transcripts, watch).into_response()
+    events::stream(app.latest, app.transcripts, app.runner, watch).into_response()
 }
 
 /// Nothing here: a bare 404.

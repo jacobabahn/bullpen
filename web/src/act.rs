@@ -1,0 +1,266 @@
+//! Acting from the page (docs/prd/web.md, Routes): each action is the `bullpen` command
+//! the board runs, run in the task's repository with `REX_BLOCK` unset (so a `tell` is
+//! the person's, not `Coordinator: `), one at a time per task or coordinator. A quick one
+//! answers with its first line of output, or its error; a slow one (accept, drop, start,
+//! resume, writing a tour) answers at once and sends what it said as a `done` event.
+
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use tokio::sync::broadcast;
+
+/// What a command said: its first line, or why it failed (its error's last line).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Said {
+    pub ok: bool,
+    pub said: String,
+    pub error: String,
+    /// the whole of what it printed, for the reads that parse it (diff, tour, prompt)
+    pub out: String,
+}
+
+impl Said {
+    pub fn json(&self) -> Value {
+        json!({"ok": self.ok, "said": self.said, "error": self.error})
+    }
+}
+
+/// Runs bullpen's commands for the page, and tells every stream when a slow one ends.
+pub struct Runner {
+    bullpen: PathBuf,
+    state: PathBuf,
+    busy: Arc<Mutex<HashMap<String, String>>>,
+    done: broadcast::Sender<Value>,
+}
+
+impl Runner {
+    pub fn new(bullpen: &Path, state: &Path) -> Runner {
+        Runner {
+            bullpen: bullpen.to_path_buf(),
+            state: state.to_path_buf(),
+            busy: Arc::default(),
+            done: broadcast::channel(64).0,
+        }
+    }
+
+    /// Run `bullpen ARGS` in the folder (blocking): what it said.
+    pub fn run(&self, cwd: &Path, args: &[String]) -> Said {
+        let out = Command::new(&self.bullpen)
+            .args(args)
+            .current_dir(cwd)
+            .env("BULLPEN_STATE", &self.state)
+            .env_remove("REX_BLOCK")
+            .stdin(Stdio::null())
+            .output();
+        match out {
+            Ok(o) => said(
+                o.status.success(),
+                &String::from_utf8_lossy(&o.stdout),
+                &String::from_utf8_lossy(&o.stderr),
+            ),
+            Err(e) => said(false, "", &format!("couldn't run bullpen: {e}")),
+        }
+    }
+
+    /// The task (or coordinator) is taken for this action until the claim is dropped;
+    /// Err says what it's busy with.
+    pub fn claim(&self, key: &str, action: &str) -> Result<Claim, String> {
+        let mut busy = self.busy.lock().unwrap();
+        if let Some(was) = busy.get(key) {
+            return Err(format!("{} is busy: its {was} is still running", id_of(key)));
+        }
+        busy.insert(key.into(), action.into());
+        Ok(Claim {
+            busy: self.busy.clone(),
+            key: key.into(),
+        })
+    }
+
+    /// The `done` events, for a stream.
+    pub fn done(&self) -> broadcast::Receiver<Value> {
+        self.done.subscribe()
+    }
+
+    /// Tell the streams a slow action ended.
+    pub fn finished(&self, repo: &str, id: &str, action: &str, said: &Said) {
+        let mut v = said.json();
+        v["repo"] = json!(repo);
+        v["task"] = json!(id);
+        v["action"] = json!(action);
+        v["force"] = json!(action == "drop" && refused_dirty(&said.error));
+        let _ = self.done.send(v);
+    }
+}
+
+/// "BP-3" from "bullpen/BP-3".
+fn id_of(key: &str) -> &str {
+    key.rsplit('/').next().unwrap_or(key)
+}
+
+/// Its task or coordinator is busy while this lives.
+pub struct Claim {
+    busy: Arc<Mutex<HashMap<String, String>>>,
+    key: String,
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.busy.lock().unwrap().remove(&self.key);
+    }
+}
+
+/// What a finished command said: its first line of output when it worked; else its
+/// error's last line (bullpen prints `bullpen: …` last), without the `bullpen: `.
+pub fn said(ok: bool, stdout: &str, stderr: &str) -> Said {
+    let first = stdout.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    let error = match ok {
+        true => "",
+        false => stderr.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or(""),
+    };
+    let error = error.strip_prefix("bullpen: ").unwrap_or(error);
+    Said {
+        ok,
+        said: first.into(),
+        error: if !ok && error.is_empty() {
+            "it failed, saying nothing".into()
+        } else {
+            error.into()
+        },
+        out: stdout.into(),
+    }
+}
+
+/// A drop refused for the worktree's uncommitted changes: the page offers "Drop anyway".
+pub fn refused_dirty(error: &str) -> bool {
+    error.contains("uncommitted changes") && error.contains("--force")
+}
+
+/// The actions that take seconds: they answer at once and end as a `done` event.
+pub fn slow(action: &str) -> bool {
+    matches!(action, "accept" | "drop" | "start" | "resume" | "tour")
+}
+
+/// Whom an action is for, from the snapshot: its repository's checkout, and a
+/// coordinator's pane, or a task.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Whose {
+    pub repo: String,
+    pub id: String,
+    pub root: PathBuf,
+    /// a coordinator's block (its pane), when it's a coordinator
+    pub coordinator: Option<String>,
+}
+
+impl Whose {
+    pub fn key(&self) -> String {
+        format!("{}/{}", self.repo, self.id)
+    }
+}
+
+/// The repo named and its task or coordinator id, from the snapshot as the page has it.
+pub fn whose(snapshot: &Value, repo: &str, id: &str) -> Option<Whose> {
+    let r = snapshot["repos"].as_array()?.iter().find(|r| r["name"] == repo)?;
+    let root = PathBuf::from(r["root"].as_str()?);
+    let coordinators = r["coordinators"].as_array().into_iter().flatten();
+    let coordinator = coordinators
+        .into_iter()
+        .find(|c| c["id"] == id)
+        .map(|c| c["block"].as_str().unwrap_or("").to_string());
+    let tasks = r["tasks"].as_array().into_iter().flatten();
+    let task = tasks.into_iter().any(|t| t["task"]["id"] == id);
+    (coordinator.is_some() || task).then(|| Whose {
+        repo: repo.into(),
+        id: id.into(),
+        root,
+        coordinator,
+    })
+}
+
+/// One line: a line break is sent as a space (typed into a pane, it would send early).
+pub fn one_line(text: &str) -> String {
+    text.split(['\n', '\r'])
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The command an action runs, from the request's body; Err for a request that's wrong.
+pub fn command(action: &str, w: &Whose, body: &Value) -> Result<Vec<String>, String> {
+    let id = w.id.clone();
+    let text = || -> Result<String, String> {
+        let t = one_line(body["text"].as_str().unwrap_or(""));
+        if t.is_empty() {
+            return Err("say what? there's nothing to send".into());
+        }
+        Ok(t)
+    };
+    let args: Vec<String> = match (action, &w.coordinator) {
+        ("tell", Some(_)) => vec!["say".into(), "--coordinator".into(), id, "--".into(), text()?],
+        ("tell", None) => vec!["tell".into(), id, "--".into(), text()?],
+        ("reply", None) => vec!["reply".into(), id, "--".into(), text()?],
+        ("answer", c) => {
+            let key = body["key"].as_str().unwrap_or("").to_lowercase();
+            let prompt = body["prompt"].as_str().unwrap_or("");
+            if !is_key(&key) {
+                return Err(format!("{key:?} isn't a prompt's option"));
+            }
+            if prompt.is_empty() || !prompt.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Err("an answer needs the prompt's id (from the prompt it answers)".into());
+            }
+            match c {
+                Some(_) => vec![
+                    "answer".into(),
+                    "--coordinator".into(),
+                    id,
+                    "--prompt".into(),
+                    prompt.into(),
+                    key,
+                ],
+                None => vec!["answer".into(), id, key, "--prompt".into(), prompt.into()],
+            }
+        }
+        ("accept" | "start" | "resume" | "tour", None) => vec![action.into(), id],
+        ("drop", None) => {
+            let mut v = vec!["drop".into(), id];
+            if body["force"].as_bool() == Some(true) {
+                v.push("--force".into());
+            }
+            v
+        }
+        ("go", Some(block)) => vec!["go".into(), "--switch".into(), "--from".into(), block.clone()],
+        ("go", None) if body["who"] == "reviewer" => vec!["go".into(), id, "--review".into(), "--switch".into()],
+        ("go", None) => vec!["go".into(), id, "--switch".into()],
+        (a, Some(_)) if ACTIONS.contains(&a) => return Err(format!("{id} is a coordinator: it can't be {}", done(a))),
+        (a, _) => return Err(format!("{a} isn't something the page does")),
+    };
+    Ok(args)
+}
+
+/// Every action a POST can name.
+pub const ACTIONS: &[&str] = &[
+    "tell", "reply", "answer", "accept", "drop", "start", "resume", "tour", "go",
+];
+
+fn done(action: &str) -> String {
+    match action {
+        "reply" => "replied to".into(),
+        "accept" => "accepted".into(),
+        "drop" => "dropped".into(),
+        "start" => "started".into(),
+        "resume" => "resumed".into(),
+        "tour" => "toured".into(),
+        a => format!("{a}ed"),
+    }
+}
+
+/// A prompt's option: its number, or y or n.
+fn is_key(k: &str) -> bool {
+    matches!(k, "y" | "n") || (1..=2).contains(&k.len()) && k.chars().all(|c| c.is_ascii_digit())
+}
+
+#[cfg(test)]
+#[path = "tests/test_act.rs"]
+mod tests;

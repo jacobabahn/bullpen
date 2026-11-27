@@ -1,0 +1,109 @@
+use super::*;
+
+fn snapshot() -> Value {
+    json!({"repos": [{
+        "name": "proj", "root": "/src/proj",
+        "coordinators": [{"id": "c1", "block": "blk1"}],
+        "tasks": [{"task": {"id": "BP-1"}}],
+    }]})
+}
+
+fn task() -> Whose {
+    whose(&snapshot(), "proj", "BP-1").unwrap()
+}
+
+fn coordinator() -> Whose {
+    whose(&snapshot(), "proj", "c1").unwrap()
+}
+
+#[test]
+fn whose_is_a_task_or_a_coordinator_in_a_repo_the_snapshot_has() {
+    assert_eq!((task().root, task().coordinator), (PathBuf::from("/src/proj"), None));
+    assert_eq!(coordinator().coordinator.as_deref(), Some("blk1"));
+    assert_eq!(task().key(), "proj/BP-1");
+    assert_eq!(whose(&snapshot(), "proj", "BP-9"), None);
+    assert_eq!(whose(&snapshot(), "other", "BP-1"), None);
+}
+
+#[test]
+fn each_action_runs_the_boards_command() {
+    let run = |a: &str, w: &Whose, body: Value| command(a, w, &body);
+    let args = |v: &[&str]| Ok(v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert_eq!(
+        run("tell", &task(), json!({"text": "Also\nthe logout path "})),
+        args(&["tell", "BP-1", "--", "Also the logout path"])
+    );
+    assert_eq!(
+        run("tell", &coordinator(), json!({"text": "-x"})),
+        args(&["say", "--coordinator", "c1", "--", "-x"])
+    );
+    assert_eq!(
+        run("reply", &task(), json!({"text": "Postgres"})),
+        args(&["reply", "BP-1", "--", "Postgres"])
+    );
+    assert_eq!(
+        run("answer", &task(), json!({"key": "2", "prompt": "abc123"})),
+        args(&["answer", "BP-1", "2", "--prompt", "abc123"])
+    );
+    assert_eq!(
+        run("answer", &coordinator(), json!({"key": "Y", "prompt": "abc123"})),
+        args(&["answer", "--coordinator", "c1", "--prompt", "abc123", "y"])
+    );
+    assert_eq!(run("accept", &task(), json!({})), args(&["accept", "BP-1"]));
+    assert_eq!(
+        run("drop", &task(), json!({"force": true})),
+        args(&["drop", "BP-1", "--force"])
+    );
+    assert_eq!(run("tour", &task(), json!({})), args(&["tour", "BP-1"]));
+    assert_eq!(
+        run("go", &task(), json!({"who": "reviewer"})),
+        args(&["go", "BP-1", "--review", "--switch"])
+    );
+    assert_eq!(
+        run("go", &coordinator(), json!({})),
+        args(&["go", "--switch", "--from", "blk1"])
+    );
+}
+
+#[test]
+fn a_wrong_request_runs_nothing() {
+    let run = |a: &str, w: &Whose, body: Value| command(a, w, &body).unwrap_err();
+    assert_eq!(
+        run("tell", &task(), json!({"text": " \n "})),
+        "say what? there's nothing to send"
+    );
+    assert!(run("answer", &task(), json!({"key": "1"})).contains("needs the prompt's id"));
+    assert!(run("answer", &task(), json!({"key": "1; rm", "prompt": "ab"})).contains("isn't a prompt's option"));
+    assert!(run("answer", &task(), json!({"key": "1", "prompt": "--force"})).contains("needs the prompt's id"));
+    assert_eq!(
+        run("accept", &coordinator(), json!({})),
+        "c1 is a coordinator: it can't be accepted"
+    );
+    assert_eq!(run("rm", &task(), json!({})), "rm isn't something the page does");
+}
+
+#[test]
+fn what_a_command_said_is_its_first_line_or_its_errors_last() {
+    let s = said(true, "\nsent to BP-1\nmore\n", "");
+    assert_eq!((s.ok, s.said.as_str(), s.error.as_str()), (true, "sent to BP-1", ""));
+    let s = said(false, "", "git said things\nbullpen: BP-1 isn't waiting at a prompt\n");
+    assert_eq!((s.ok, s.error.as_str()), (false, "BP-1 isn't waiting at a prompt"));
+    assert_eq!(said(false, "", "").error, "it failed, saying nothing");
+    assert!(refused_dirty(
+        "BP-1 has uncommitted changes in /w; pass --force to discard them"
+    ));
+    assert!(!refused_dirty("BP-1 isn't open"));
+}
+
+#[test]
+fn a_task_is_acted_on_once_at_a_time() {
+    let r = Runner::new(Path::new("bullpen"), Path::new("/state"));
+    let claim = r.claim("proj/BP-1", "accept").unwrap();
+    assert_eq!(
+        r.claim("proj/BP-1", "drop").err().unwrap(),
+        "BP-1 is busy: its accept is still running"
+    );
+    assert!(r.claim("proj/BP-2", "drop").is_ok(), "another task isn't");
+    drop(claim);
+    assert!(r.claim("proj/BP-1", "drop").is_ok());
+}
