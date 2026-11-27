@@ -181,7 +181,7 @@ pub fn say(plan: Result<Plan, String>, host: &str, port: u16, sock: &Path, users
                 lines.push("bullpen web is for your tailnet only: it refuses a funneled port.".into());
             }
             lines.extend([
-                format!("Use port {to} instead (free, and not funneled): run these once {stays}"),
+                format!("Use port {to} instead (free, and not funneled): run these once (the second stays until `tailscale serve reset`):"),
                 format!("  bullpen config --global --web-port {to}"),
                 format!("  {}", serve_line(to, sock)),
                 format!(
