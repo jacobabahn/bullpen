@@ -264,11 +264,14 @@ fn rgb(n: u8) -> [u8; 3] {
 }
 
 /// The page's two looks for a screen: its background and text (app.css's `--term-bg`
-/// and `--term-fg`), and the 16 colours.
+/// and `--term-fg`), the 16 colours, and those of the 16 that are another colour as a
+/// background: the greys, so the words a program writes in white on grey (Claude
+/// Code's own message box) stay readable.
 struct Look {
     bg: [u8; 3],
     fg: [u8; 3],
     sixteen: [&'static str; 16],
+    behind: &'static [(usize, &'static str)],
 }
 
 const LIGHT: Look = Look {
@@ -280,6 +283,7 @@ const LIGHT: Look = Look {
         "#26302b", "#b4321f", "#2c7a4b", "#8a6200", "#2f62a8", "#8a3f9e", "#1f7a80", "#6b746f", "#8b958f", "#d0432c",
         "#2f8f55", "#a47600", "#3f74c0", "#a24fb6", "#238e95", "#1b211e",
     ],
+    behind: &[(7, "#e6e9e4"), (8, "#e1e5df"), (15, "#fbfcfa")],
 };
 
 const DARK: Look = Look {
@@ -289,73 +293,56 @@ const DARK: Look = Look {
         "#3a423d", "#ec7a66", "#62c08a", "#eaa83a", "#7aa7e8", "#c792ea", "#5cc6cc", "#d8ded9", "#7b8580", "#ff9580",
         "#7fd8a2", "#f5c46a", "#9cc0f5", "#dcaef5", "#7fdde2", "#ffffff",
     ],
+    behind: &[(0, "#1d221f"), (8, "#353c38")],
 };
 
 /// The least contrast a colour keeps against what it's seen with.
-const CONTRAST: f64 = 3.0;
+const CONTRAST: f64 = 4.5;
 
-/// `/screen.css`: the screen's classes, its 16 colours for the light page and the
-/// dark, and the 240 fixed ones, each moved toward black or white where it would be
-/// hard to read (text on the screen's background, the screen's text on a background).
+/// `/screen.css`: the screen's classes, and the colours they take as variables on
+/// `.screen` (`--cN` as text, `--gN` as a background): the 16 for the light page and
+/// the dark, and the 240 fixed ones, each moved toward black or white where it would
+/// be hard to read (text on the screen's background, the screen's text on a
+/// background). The dark page's are only those that differ from the light's.
 pub fn css() -> String {
     let mut out = String::from("/* made by web/src/screen.rs: the classes of a pane's screen (>_) */\n");
-    out.push_str(".screen .bold { font-weight: 700; }\n.screen .dim { opacity: .62; }\n");
-    out.push_str(".screen .ital { font-style: italic; }\n.screen .ul { text-decoration-line: underline; }\n");
-    out.push_str(".screen .strike { text-decoration-line: line-through; }\n");
-    out.push_str(".screen .ul.strike { text-decoration-line: underline line-through; }\n");
-    out.push_str(".screen .cbg { color: var(--term-bg); }\n.screen .gfg { background: var(--term-fg); }\n");
-    for n in 0..16 {
-        out.push_str(&format!(
-            ".screen .c{n} {{ color: var(--ansi-{n}); }} .screen .g{n} {{ background: var(--ansi-{n}); }}\n"
-        ));
+    out.push_str(".screen .bold{font-weight:700}.screen .dim{opacity:.62}.screen .ital{font-style:italic}\n");
+    out.push_str(".screen .ul{text-decoration-line:underline}.screen .strike{text-decoration-line:line-through}\n");
+    out.push_str(".screen .ul.strike{text-decoration-line:underline line-through}\n");
+    out.push_str(".screen .cbg{color:var(--term-bg)}.screen .gfg{background:var(--term-fg)}\n");
+    for n in 0..=255u8 {
+        out.push_str(&format!(".c{n}{{color:var(--c{n})}}.g{n}{{background:var(--g{n})}}"));
+        out.push(if n % 4 == 3 { '\n' } else { ' ' });
     }
-    out.push_str(&format!(":root {{ {} }}\n", sixteen(&LIGHT)));
-    for n in 16..=255u8 {
-        let c = rgb(n);
-        out.push_str(&rule(n, "", readable(c, LIGHT.bg), readable(c, LIGHT.fg)));
-    }
-    let media = dark(":root:not([data-theme=\"light\"]) ");
-    out.push_str(&format!("@media (prefers-color-scheme: dark) {{\n{media}}}\n"));
-    out.push_str(&dark(":root[data-theme=\"dark\"] "));
+    let (light, dark) = (colours(&LIGHT), colours(&DARK));
+    let vars = |look: &[(String, String)], but: Option<&[(String, String)]>| {
+        let mut v = String::new();
+        for (n, (text, behind)) in look.iter().enumerate() {
+            let same = but.map(|b| &b[n]);
+            if same.is_none_or(|b| b.0 != *text) {
+                v.push_str(&format!("--c{n}:{text};"));
+            }
+            if same.is_none_or(|b| b.1 != *behind) {
+                v.push_str(&format!("--g{n}:{behind};"));
+            }
+        }
+        v
+    };
+    let dark = vars(&dark, Some(&light));
+    out.push_str(&format!(".screen{{{}}}\n", vars(&light, None)));
+    out.push_str(&format!(
+        "@media (prefers-color-scheme: dark){{:root:not([data-theme=\"light\"]) .screen{{{dark}}}}}\n"
+    ));
+    out.push_str(&format!(":root[data-theme=\"dark\"] .screen{{{dark}}}\n"));
     out
 }
 
-/// The dark page's colours, under root: its 16, and each fixed colour that differs
-/// from the light page's.
-fn dark(root: &str) -> String {
-    let mut out = format!("{}{{ {} }}\n", root, sixteen(&DARK));
-    for n in 16..=255u8 {
-        let c = rgb(n);
-        let (fg, bg) = (readable(c, DARK.bg), readable(c, DARK.fg));
-        let fg = (fg != readable(c, LIGHT.bg)).then_some(fg);
-        let bg = (bg != readable(c, LIGHT.fg)).then_some(bg);
-        out.push_str(&rule(n, root, fg, bg));
-    }
-    out
-}
-
-fn sixteen(look: &Look) -> String {
-    let vars = look
-        .sixteen
-        .iter()
-        .enumerate()
-        .map(|(n, c)| format!("--ansi-{n}: {c};"));
-    vars.collect::<Vec<_>>().join(" ")
-}
-
-/// Colour n's rules under root: as text, and as a background (each only when given).
-fn rule(n: u8, root: &str, fg: impl Into<Option<[u8; 3]>>, bg: impl Into<Option<[u8; 3]>>) -> String {
-    let mut out = String::new();
-    if let Some(c) = fg.into() {
-        out.push_str(&format!("{root}.screen .c{n} {{ color: {}; }} ", hex(c)));
-    }
-    if let Some(c) = bg.into() {
-        out.push_str(&format!("{root}.screen .g{n} {{ background: {}; }}", hex(c)));
-    }
-    match out.trim_end().is_empty() {
-        true => String::new(),
-        false => out.trim_end().to_string() + "\n",
-    }
+/// Each of the 256 colours in a look: as text, and as a background.
+fn colours(look: &Look) -> Vec<(String, String)> {
+    let behind = |n: usize| look.behind.iter().find(|b| b.0 == n).map_or(look.sixteen[n], |b| b.1);
+    let sixteen = (0..16).map(|n| (look.sixteen[n].to_string(), behind(n).to_string()));
+    let fixed = (16..=255u8).map(|n| (hex(readable(rgb(n), look.bg)), hex(readable(rgb(n), look.fg))));
+    sixteen.chain(fixed).collect()
 }
 
 /// The colour, moved toward black or white (away from `against`) until it keeps

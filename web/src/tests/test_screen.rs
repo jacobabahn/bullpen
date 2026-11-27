@@ -1,4 +1,4 @@
-use super::{contrast, css, lines, rgb, true_colour, DARK, LIGHT};
+use super::{contrast, css, lines, rgb, true_colour, CONTRAST, DARK, LIGHT};
 
 fn one(line: &str) -> String {
     lines(&[line.to_string()]).remove(0)
@@ -144,31 +144,57 @@ fn a_sequence_cut_by_a_stray_byte_is_dropped() {
     assert_eq!(one("a\x1b[3\u{e9}b"), "a\u{e9}b");
 }
 
+/// A variable's value in the block that starts with `head`.
+fn var(css: &str, head: &str, name: &str) -> Option<String> {
+    let block = &css[css.find(head)? + head.len()..];
+    let block = &block[..block.find('}').unwrap()];
+    let at = block.find(&format!("{name}:"))? + name.len() + 1;
+    Some(block[at..].split(';').next().unwrap().to_string())
+}
+
 #[test]
-fn the_stylesheet_has_every_class_readable_in_both_looks() {
+fn the_stylesheet_has_every_colour_readable_in_both_looks() {
     let css = css();
     for n in [0, 7, 15, 16, 196, 231, 255] {
-        assert!(css.contains(&format!(".screen .c{n} {{")), "c{n}");
-        assert!(css.contains(&format!(".screen .g{n} {{")), "g{n}");
+        assert!(
+            css.contains(&format!(".c{n}{{color:var(--c{n})}}.g{n}{{background:var(--g{n})}}")),
+            "{n}"
+        );
+        assert!(var(&css, ".screen{", &format!("--c{n}")).is_some(), "{n}");
     }
-    assert!(css.contains("--ansi-15: #1b211e;"));
-    assert!(css.contains("@media (prefers-color-scheme: dark) {\n:root:not([data-theme=\"light\"]) {"));
-    assert!(css.contains(":root[data-theme=\"dark\"] .screen .c16 { color: "));
-    // white text is dark on the light page; black text light on the dark
-    let light = css.lines().find(|l| l.starts_with(".screen .c231 ")).unwrap();
-    assert!(!light.contains("color: #ffffff;"), "{light}");
-    let dark = css
-        .lines()
-        .find(|l| l.starts_with(":root[data-theme=\"dark\"] .screen .c16 "))
-        .unwrap();
-    assert!(!dark.contains("color: #000000;"), "{dark}");
+    let light = |name: &str| var(&css, ".screen{", name);
+    let dark = |name: &str| var(&css, ":root[data-theme=\"dark\"] .screen{", name);
+    let media = |name: &str| var(&css, ":root:not([data-theme=\"light\"]) .screen{", name);
+    assert!(css.contains("@media (prefers-color-scheme: dark){:root:not([data-theme=\"light\"]) .screen{"));
+    // white is dark on the light page, as text; the greys as a background are light there
+    assert_eq!(
+        (light("--c15"), light("--g15")),
+        (Some("#1b211e".into()), Some("#fbfcfa".into()))
+    );
+    assert_eq!(light("--g8"), Some("#e1e5df".into()));
+    assert_ne!(light("--c231"), Some("#ffffff".into()));
+    // the dark page's differ where they need to
+    assert_eq!(dark("--c15"), Some("#ffffff".into()));
+    assert_ne!(dark("--c16"), Some("#000000".into()));
+    assert!(dark("--c16").is_some() && dark("--c16") == media("--c16"));
     for n in 16..=255u8 {
         let c = rgb(n);
-        assert!(contrast(super::readable(c, LIGHT.bg), LIGHT.bg) >= 3.0, "{n} on light");
-        assert!(contrast(super::readable(c, DARK.bg), DARK.bg) >= 3.0, "{n} on dark");
+        assert!(
+            contrast(super::readable(c, LIGHT.bg), LIGHT.bg) >= CONTRAST,
+            "{n} on light"
+        );
+        assert!(
+            contrast(super::readable(c, DARK.bg), DARK.bg) >= CONTRAST,
+            "{n} on dark"
+        );
         assert!(
             contrast(super::readable(c, LIGHT.fg), LIGHT.fg) >= 3.0,
             "{n} behind light's text"
         );
+        assert!(
+            contrast(super::readable(c, DARK.fg), DARK.fg) >= 3.0,
+            "{n} behind dark's text"
+        );
     }
+    assert!(css.len() < 40 * 1024, "{} bytes", css.len());
 }

@@ -3,11 +3,11 @@
 `bullpen web` serves every coordinator and task bullpen runs, across repositories, as a
 page for a browser on your tailnet: on a Mac, or on an iPhone in Safari. It's being
 built in steps ([the design](prd/web.md)). The page shows the sidebar, with ⌘K to
-jump, and each agent's chat, from its transcript ([The page](#the-page),
-[Chats](#chats)); from it you type to agents, answer their prompts, and accept, drop,
-start or resume tasks, through the commands the board runs ([Acting from the
-page](#acting-from-the-page)). The pane's screen (`>_`) comes next: it's drawn, but
-greyed out.
+jump, and each agent's chat, from its transcript, and its pane's screen, live, in its
+colours ([The page](#the-page), [Chats](#chats), [The pane's
+screen](#the-panes-screen)); from it you type to agents, answer their prompts, and
+accept, drop, start or resume tasks, through the commands the board runs ([Acting from
+the page](#acting-from-the-page)).
 
 ## Running it
 
@@ -109,14 +109,15 @@ it doesn't start and says which to set.
 
 | Route | Returns |
 | --- | --- |
-| `GET /` | the page (and its `/app.js` and `/app.css`) |
+| `GET /` | the page (and its `/app.js`, `/app.css`, and `/screen.css`, the screen's colours) |
 | `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, with each task's and coordinator's `group`, and the tasks closed in the last two days after the open ones |
 | `GET /api/chat/{repo}/{id}?who=&before=` | an agent's chat: `{agent, source, items, cursor, more}` (below) |
+| `GET /api/screen/{repo}/{id}?who=` | the end of an agent's pane's screen: `{lines, at, prompt, error}` (below) |
 | `GET /api/prompt/{repo}/{id}` | the prompt the agent is at: `{who, question, options, id, asked, review, draft}`, or `null` ([below](#prompts)) |
 | `GET /api/diff/{repo}/{id}` | `bullpen diff`'s change: `{files: [{path, added, removed, uncommitted, untracked, binary, hunks: [{at, lines}]}], note, cut}` |
 | `GET /api/tour/{repo}/{id}[?step=N]` | `bullpen tour --show --json` (each step's note as `html`), or step N with its hunks as `change` |
 | `POST /api/act/{repo}/{id}/{action}` | an action: `tell`, `reply`, `answer`, `accept`, `drop`, `start`, `resume`, `tour` or `go` ([below](#acting-from-the-page)) |
-| `GET /events?watch={repo}/{id}[/{who}]&cursor=N` | the event stream: `fleet` (the snapshot, on connecting and whenever it changes; its `id` grows with each), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), `done` (a slow action ended), and `ping` every 15 seconds |
+| `GET /events?watch={repo}/{id}[/{who}]&cursor=N&screen=1` | the event stream: `fleet` (the snapshot, on connecting and whenever it changes; its `id` grows with each), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), with `screen=1` `screen` (its pane's screen, when it changes), `done` (a slow action ended), and `ping` every 15 seconds |
 
 Each open task in the snapshot also has `confirm`: what Accept and Drop ask first, in
 the board's words (`{accept, drop, force}`, each `{ask, risky}`; `accept` is null
@@ -144,7 +145,8 @@ else. It draws what the server sends and decides little itself.
   next each time.
 - **The address** names what's shown: `#bullpen/BP-3` (a task's worker),
   `#bullpen/BP-3/reviewer` (its reviewer, once it has one: the header switches between
-  them), `#bullpen/c1` (a coordinator). A link to it opens it.
+  them), `#bullpen/c1` (a coordinator), and with `/term` at the end its pane's screen
+  (`#bullpen/BP-3/term`). A link to it opens it.
 - **The chat** reads `/api/chat/{repo}/{id}?who=` and then the `chat` events for it: your
   messages and the coordinator's as bubbles (a paste folded to its line count), bullpen's
   news lines (the task each names is a link), what the agent said, each run of tool calls
@@ -152,6 +154,14 @@ else. It draws what the server sends and decides little itself.
   compacted", "Interrupted"), errors in red, and the cards that ask (below). What the agent said is the item's `html` (escaped by the server), else its
   text as plain text; everything else goes in as text. A server that doesn't serve
   chats yet gets "Chat isn't served yet".
+- **`>_`**, beside Chat in the header, shows the agent's pane's screen in place of its
+  chat: the end of it, in its colours, in a monospace face sized so 80 columns (or its
+  widest line) fit across, from 13 down to 9 points; narrower than that, it scrolls
+  sideways. It updates with each `screen` event (the stream is opened again with
+  `screen=1`, from the chat's `cursor`, so the chat misses nothing meanwhile). Under it
+  are the prompt's options as keys, when its agent waits at one, and the line to type to
+  it, as `bullpen tell` (a coordinator's, `bullpen say`) would: both drawn, greyed out,
+  until the page can answer and type.
 - **Light and dark** follow the system; the sidebar's sun button switches, and the page
   remembers it in that browser.
 
@@ -274,3 +284,44 @@ for an agent nobody watches.
   pane.
 - **A coordinator's question** about a task (`bullpen ask`) is a card with a line to
   answer on, sent with `reply`, to the coordinator, never the worker.
+
+## The pane's screen
+
+`/api/screen/bullpen/BP-3` (or `?who=reviewer`, or `…/c1` for a coordinator) is the end
+of that agent's pane's screen, read now with `bullpen peek --vt` (`--review` for a
+reviewer, `--coordinator` for a coordinator), in its repository, as you (no
+`REX_BLOCK`). While the snapshot says the agent waits at a prompt (a task that needs
+you, stopped at a prompt by that agent; a coordinator blocked), it's read with `bullpen
+prompt` instead, which has the same screen and the prompt's options.
+
+| Field | What it is |
+| --- | --- |
+| `lines` | the screen's lines (up to 200, without the blank ones at its end), each as HTML (below) |
+| `at` | when it was read |
+| `prompt` | the prompt its agent waits at, as `bullpen prompt` has it: `{question, options, id}`, `options` each `[key, label]`; `null` when it isn't at one |
+| `error` | why its screen couldn't be read (`BP-3's agent isn't running`, `BP-3 has no reviewer running`), with no lines; else `null` |
+
+An unknown repository, task or coordinator is a 404, and a wrong `who` a 400, as for a
+chat.
+
+**A line is HTML the server escaped**: its text, with each run in a style a `<span>`
+whose classes say how it looks, never a style of its own (the page's CSP allows none).
+The 16 colours are `c0`…`c15` as text and `g0`…`g15` as a background, coloured for the
+page's light and dark; the other 240 of the 256 are `c16`…`c255` and `g16`…`g255`,
+each moved toward black or white where it would be hard to read on that look (at least
+4.5 : 1 against the screen's background, or behind its text); a true colour is the
+nearest of those 240. Then `bold`, `dim`, `ital`, `ul`, `strike`, and reversed text
+swaps its colours (`cbg` and `gfg` are the screen's own, swapped). `/screen.css` has
+them all, made by the server (`web/src/screen.rs`). Every other escape sequence is
+dropped (cursor moves, a link's address, a title), as is one cut off at a line's end,
+and every control character but a tab: whatever a pane prints stays text, so nothing
+in it can run in the page.
+
+### The `screen` event
+
+`/events?watch=bullpen/BP-3&screen=1` also watches that agent's screen. Rex says
+nothing when a screen changes, so a watched screen is read once a second, by one poll
+however many streams watch it. A stream gets what the poll last read on connecting, and
+then each read whose `lines`, `prompt` or `error` changed, as `/api/screen` has it. The
+poll stops when the last stream watching it goes: a screen nobody has open is never
+read.

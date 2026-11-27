@@ -253,7 +253,8 @@ class WebTest(WebCase):
 
     def test_the_page_and_its_files_are_served_with_the_csp(self):
         self.serve()
-        for path, kind in (("/", "text/html"), ("/app.js", "text/javascript"), ("/app.css", "text/css")):
+        for path, kind in (("/", "text/html"), ("/app.js", "text/javascript"), ("/app.css", "text/css"),
+                           ("/screen.css", "text/css")):
             status, headers, body = self.request(path)
             self.assertEqual(status, 200, path)
             self.assertEqual(headers["Content-Type"], f"{kind}; charset=utf-8", path)
@@ -263,6 +264,7 @@ class WebTest(WebCase):
         page = self.request("/")[2].decode()
         self.assertIn('<script src="/app.js"', page)
         self.assertIn('<link rel="stylesheet" href="/app.css">', page)
+        self.assertIn('<link rel="stylesheet" href="/screen.css">', page)
 
     def test_the_page_runs_nothing_inline_and_names_no_other_origin(self):
         """What the CSP would block (an inline script, an on…= handler, a style
@@ -279,8 +281,8 @@ class WebTest(WebCase):
                 self.assertTrue(dict(attrs).get("src", "").startswith("/"), attrs)
                 self.assertEqual(text.strip(), "", "a script with a body")
         js = self.request("/app.js")[2].decode()
-        css = self.request("/app.css")[2].decode()
-        for name, text in (("index.html", self.request("/")[2].decode()), ("app.js", js), ("app.css", css)):
+        css = self.request("/app.css")[2].decode() + self.request("/screen.css")[2].decode()
+        for name, text in (("index.html", self.request("/")[2].decode()), ("app.js", js), ("css", css)):
             self.assertIsNone(re.search(r"(https?:)?//[a-z0-9.-]+\.[a-z]{2,}", text, re.I), name)
             self.assertNotIn("javascript:", text, name)
         self.assertNotIn("@import", css)

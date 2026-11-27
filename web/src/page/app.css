@@ -298,6 +298,21 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
 .send:disabled { opacity: .35; }
 .hint { font-size: 12px; color: var(--ink-3); padding: 6px 6px 0; display: flex; gap: 6px; align-items: center; }
 
+/* ---------- >_: the pane's screen ---------- */
+/* Its lines' classes (colours, bold, reverse…) are /screen.css's, made by the server. */
+.term-bar { display: flex; gap: 8px; align-items: center; padding: 8px 20px; font-size: 12px; color: var(--ink-3);
+  border-bottom: 1px solid var(--line); background: var(--side); }
+.term-bar .at { margin-left: auto; }
+.term { flex: 1; min-height: 0; overflow: auto; background: var(--term-bg); }
+.screen { position: relative; margin: 0; padding: 16px 20px 24px; font: 13px/1.45 var(--mono); color: var(--term-fg);
+  white-space: pre; width: max-content; min-width: 100%; }
+.screen.note { font-family: var(--sans); color: var(--ink-3); white-space: pre-wrap; width: auto; }
+.screen .probe { position: absolute; visibility: hidden; font-size: 100px; }
+.keys { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.key { display: inline-flex; gap: 8px; align-items: center; border: 1px solid var(--line-2); background: var(--raised);
+  border-radius: 10px; padding: 5px 12px 5px 5px; font-size: 13.5px; color: var(--ink); text-align: left; }
+.key:disabled { opacity: .7; }
+
 /* ---------- ⌘K ---------- */
 .veil { position: fixed; inset: 0; background: var(--veil); display: none; align-items: flex-start; justify-content: center; padding-top: 12vh; z-index: 20; }
 .veil.on { display: flex; }
@@ -423,5 +438,7 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
   .dock { padding: 0 10px calc(10px + env(safe-area-inset-bottom)); }
   .composer textarea { font-size: 16px; }
   .opt { min-height: 50px; font-size: 15.5px; }
+  .term-bar { padding: 8px 12px; }
+  .screen { padding: 12px; }
   .veil { padding-top: 8px; }
 }

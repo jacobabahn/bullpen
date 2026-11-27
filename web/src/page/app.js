@@ -1,11 +1,13 @@
 // bullpen web's page (docs/prd/web.md): the sidebar from /api/fleet and its `fleet`
 // events, ⌘K to jump, and the chat the hash names (#repo/BP-3, #repo/BP-3/reviewer,
-// #repo/c1) from /api/chat and `chat` events. It draws what the server sends and
+// #repo/c1) from /api/chat and `chat` events, or with /term at the end the pane's
+// screen (>_) from `screen` events. It draws what the server sends and
 // decides nothing worth a test: the groups, the board's words and the chat items are
-// the server's. What an agent said comes as HTML the server escaped and goes in as it
-// is; everything else goes in as text. Acting from the page (its own block below: the
-// composer, the prompt cards, the header's actions, their confirms and the drawers)
-// posts to the server, which runs the board's bullpen command for each.
+// the server's. What an agent said and a screen's lines come as HTML the server
+// escaped and go in as they are; everything else goes in as text. Acting from the page
+// (its own block below: the composer, the prompt cards, the header's actions, their
+// confirms and the drawers) posts to the server, which runs the board's bullpen command
+// for each.
 "use strict";
 
 (function () {
@@ -18,6 +20,7 @@
   let stream = null;
   let retry; // the timer that opens a refused stream again
   let shown; // the key of what's shown (keyOf), once something is
+  let shownView; // and its view: "chat" or "term"
   let chat = null; // the chat shown: {key, state, items, more, source, agent, error}
   let pending = []; // chat events heard before the chat's first read came
   const opened = new Set(); // the tool lines opened, by item ID
@@ -108,14 +111,15 @@
   const stamp = (s) => (s ? Date.parse(s) || 0 : 0);
 
   // ---------- where we are: the hash ----------
-  /** {repo, id, who} from #repo/ID[/reviewer], or null. */
+  /** {repo, id, who, view} from #repo/ID[/reviewer][/term], or null. */
   function route() {
     const parts = location.hash.slice(1).split("/").filter(Boolean).map(decodeURIComponent);
     if (parts.length < 2) return null;
-    return { repo: parts[0], id: parts[1], who: parts[2] === "reviewer" ? "reviewer" : "worker" };
+    const view = parts.length > 2 && parts[parts.length - 1] === "term" ? "term" : "chat";
+    return { repo: parts[0], id: parts[1], who: parts[2] === "reviewer" ? "reviewer" : "worker", view };
   }
-  function hashOf(repo, id, who) {
-    return "#" + [repo, id].map(encodeURIComponent).join("/") + (who === "reviewer" ? "/reviewer" : "");
+  function hashOf(repo, id, who, view) {
+    return "#" + [repo, id].map(encodeURIComponent).join("/") + (who === "reviewer" ? "/reviewer" : "") + (view === "term" ? "/term" : "");
   }
   const keyOf = (r) => r && `${r.repo}/${r.id}/${r.who}`;
 
@@ -242,11 +246,13 @@
     }
     if (hasReview) {
       l3.push(h("span", { class: "seg", role: "group", "aria-label": "Whose chat" },
-        ["worker", "reviewer"].map((w) => h("a", { href: hashOf(sel.repo, sel.id, w), "aria-current": w === who ? "page" : false }, upper(w)))));
+        ["worker", "reviewer"].map((w) => h("a", { href: hashOf(sel.repo, sel.id, w, sel.view), "aria-current": w === who ? "page" : false }, upper(w)))));
     }
+    const term = sel.view === "term";
     l3.push(h("span", { class: "seg", role: "group", "aria-label": "View" },
-      h("a", { href: hashOf(sel.repo, sel.id, who), "aria-current": "page" }, "Chat"),
-      h("button", { type: "button", disabled: true, title: "The pane's screen isn't served yet" }, h("span", { class: "mono" }, ">_"))));
+      h("a", { href: hashOf(sel.repo, sel.id, who), "aria-current": term ? false : "page" }, "Chat"),
+      h("a", { href: hashOf(sel.repo, sel.id, who, "term"), "aria-current": term ? "page" : false, title: "The pane's screen", "aria-label": "The pane's screen" },
+        h("span", { class: "mono" }, ">_"))));
     return h("header", { class: "head" },
       h("a", { class: "back", href: "#", "aria-label": "All coordinators and tasks" }, svg(ICON.back)),
       h("div", { class: "head-main" },
@@ -367,6 +373,10 @@
     }
     const isCoord = /^c\d+$/.test(sel.id);
     const head = header(sel, rowFor(sel));
+    if (sel.view === "term") {
+      main.replaceChildren(head, ...termView(sel, isCoord));
+      return void drawScreen();
+    }
     const scroll = h("div", { class: "scroll", id: "scroll" }, h("div", { class: "col", id: "col" }));
     main.replaceChildren(head, scroll, dock(sel, isCoord));
     drawItems(true);
@@ -440,7 +450,7 @@
     if (res.status === 404 && !(body && body.error)) chat.state = "missing";
     else if (!res.ok || !body) Object.assign(chat, { state: "error", error: (body && body.error) || `It answered ${res.status}.` });
     else {
-      Object.assign(chat, { state: "ok", items: [], more: !!body.more, source: body.source, agent: body.agent });
+      Object.assign(chat, { state: "ok", items: [], more: !!body.more, source: body.source, agent: body.agent, cursor: body.cursor });
       merge(body.items || []);
       for (const p of pending) merge(p);
     }
@@ -487,9 +497,11 @@
   function watch(sel, dropped = false) {
     if (stream) stream.close();
     clearTimeout(retry);
-    const w = sel ? `?watch=${encodeURIComponent(sel.repo)}/${encodeURIComponent(sel.id)}${/^c\d+$/.test(sel.id) ? "" : "/" + sel.who}` : "";
-    stream = new EventSource("/events" + w);
     const key = keyOf(sel);
+    let w = sel ? `?watch=${encodeURIComponent(sel.repo)}/${encodeURIComponent(sel.id)}${/^c\d+$/.test(sel.id) ? "" : "/" + sel.who}` : "";
+    if (sel && sel.view === "term") w += "&screen=1";
+    if (sel && chat && chat.key === key && chat.state === "ok" && chat.cursor != null) w += `&cursor=${chat.cursor}`; // what it missed meanwhile
+    stream = new EventSource("/events" + w);
     const mine = stream;
     stream.onopen = () => {
       live = true;
@@ -517,10 +529,12 @@
         pending = [];
       } else if (chat.state === "loading") return void pending.push(data.items || []);
       if (chat.state !== "ok") return;
+      if (data.cursor != null) chat.cursor = data.cursor;
       merge(data.items || []);
       drawItems(false);
     });
     listenActs(stream, key);
+    stream.addEventListener("screen", (e) => heardScreen(key, e.data));
   }
 
   function setFleet(f) {
@@ -1185,6 +1199,89 @@
     }
   });
 
+  // ---------- >_: the pane's screen ----------
+  let screen = null; // the screen the `screen` events last brought: {key, lines, at, prompt, error}
+  let charWidth = 0; // a character's width in the screen's face at 1px, measured once
+
+  /** >_ in place of the chat: whose pane it is, its screen, and under it the prompt's
+   * keys and the line to type to it. */
+  function termView(sel, isCoord) {
+    const whose = isCoord ? `${sel.id}'s pane` : `${sel.id}'s ${sel.who} pane`;
+    return [
+      h("div", { class: "term-bar" }, h("span", { class: "live on" }), h("span", {}, `Live from Rex: ${whose}`), h("span", { class: "at num", id: "screen-at" })),
+      h("div", { class: "term", id: "term" }, h("pre", { class: "screen", id: "screen" })),
+      termDock(sel, isCoord),
+    ];
+  }
+
+  /** The keys and the line under the screen: drawn, but not wired yet. */
+  function termDock(sel, isCoord) {
+    const to = isCoord ? `${sel.id}, ${sel.repo}'s coordinator` : `${sel.id}'s worker`;
+    const placeholder = `Message ${to}`;
+    const via = isCoord ? "bullpen say" : "bullpen tell";
+    return h("div", { class: "dock" }, h("div", { class: "col" },
+      h("div", { class: "keys", id: "keys", role: "group", "aria-label": "The prompt's keys", hidden: true }),
+      h("form", { class: "composer", title: LATER },
+        h("textarea", { rows: "1", placeholder, "aria-label": placeholder, disabled: true }),
+        h("button", { class: "send", type: "submit", "aria-label": "Send", disabled: true }, svg(ICON.up))),
+      h("div", { class: "hint" }, `The prompt's keys are pressed as the board's i presses them, and a line is typed as ${via} types it. Both come next; for now, use the board.`)));
+  }
+
+  function heardScreen(key, data) {
+    let s;
+    try { s = JSON.parse(data); } catch (e) { return; }
+    screen = { key, lines: s.lines || [], at: s.at, prompt: s.prompt || null, error: s.error || null };
+    drawScreen();
+  }
+
+  /** The screen's lines into >_ (at the bottom stays at the bottom), at a size that fits
+   * them across, and the prompt's keys under it. */
+  function drawScreen() {
+    const pre = $("screen"), box = $("term"), sel = route();
+    if (!pre || !sel) return;
+    const s = screen && screen.key === keyOf(sel) ? screen : null;
+    const atEnd = !s || box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    pre.classList.toggle("note", !s || !!s.error || !s.lines.length);
+    if (!s) pre.textContent = "Reading its screen…";
+    else if (s.error) pre.textContent = `Its screen can't be read: ${s.error}`;
+    else if (!s.lines.length) pre.textContent = "Its screen is empty.";
+    else pre.innerHTML = s.lines.join("\n"); // escaped by the server's screen.rs: spans with classes, and text
+    fit(pre);
+    if (atEnd) box.scrollTop = box.scrollHeight;
+    $("screen-at").textContent = s && s.at ? `read at ${new Date(s.at).toLocaleTimeString()}` : "";
+    drawKeys(s);
+  }
+
+  /** The prompt's options as keys, each its key and its label: disabled until the page can answer. */
+  function drawKeys(s) {
+    const keys = $("keys");
+    const opts = s && s.prompt && Array.isArray(s.prompt.options) ? s.prompt.options : [];
+    keys.hidden = !opts.length;
+    keys.replaceChildren(...opts.map(([key, label]) => h("button", { class: "key", type: "button", disabled: true, title: LATER },
+      h("span", { class: "kbd" }, key), h("span", {}, label))));
+  }
+
+  /** The screen's face at the size that fits its widest line (80 columns at least)
+   * across the view, from 9 to 13 px: below that a phone scrolls it sideways. */
+  function fit(pre) {
+    if (!charWidth) {
+      const probe = h("span", { class: "probe" }, "M".repeat(100));
+      pre.append(probe);
+      charWidth = probe.getBoundingClientRect().width / 100 / 100 || 0.6;
+      probe.remove();
+    }
+    const cols = Math.max(80, ...pre.textContent.split("\n").map((l) => [...l].length));
+    const css = getComputedStyle(pre);
+    const room = pre.parentElement.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+    const size = Math.min(13, Math.max(9, Math.floor((room / (cols * charWidth)) * 10) / 10));
+    pre.style.fontSize = `${size}px`; // set through the CSSOM: the page has no style attributes
+  }
+
+  window.addEventListener("resize", () => {
+    const pre = $("screen");
+    if (pre) fit(pre);
+  });
+
   // ---------- ⌘K ----------
   /** The next that needs you after the one shown, as go --next takes them. */
   function nextNeeding() {
@@ -1314,12 +1411,20 @@
     const sel = route();
     if (shown === undefined || shown !== keyOf(sel)) {
       shown = keyOf(sel);
+      shownView = sel && sel.view;
       chat = null;
       resetActs(sel);
+      screen = null;
       drawSide();
       drawMain();
       watch(sel);
       if (sel) readChat(sel);
+    } else if (sel && sel.view !== shownView) {
+      // the chat or >_ for the same agent: the chat is kept, the stream opened again for the screen or without it
+      shownView = sel.view;
+      screen = null;
+      drawMain();
+      watch(sel);
     }
   }
 

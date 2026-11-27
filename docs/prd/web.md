@@ -102,6 +102,7 @@ In `web/src/`:
   per task, its first line of output or its error back.
 - `markdown.rs`: what an agent said, from Markdown into escaped HTML.
 - `screen.rs`: a screen's lines with SGR codes into escaped HTML spans.
+- `screens.rs`: the screens `>_` has open: one poll a second each, while it's watched.
 - `page/`: the page's three files.
 
 ### Routes
@@ -115,7 +116,7 @@ bare 403. A task or coordinator is named by its repository's name and its ID
 | `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, plus each task's group (`needs`, `active`, `done`) and the closed tasks of the last two days |
 | `GET /api/chat/{repo}/{id}?who=&before=` | `{agent, source, items, cursor, more}`: the last 200 items (`before`: the 200 before an item), the transcript's `source` (`recorded`, `title` or `none`), and `cursor`, the byte offset read to |
 | `GET /api/prompt/{repo}/{id}` | `bullpen prompt` (its JSON, with W2's `draft`) as a card: `{who, question, options, id, asked, review, draft}`; `who` is whichever agent is at the prompt (`coordinator` for a coordinator's, with `--coordinator`), `asked` the lines above the question, `review` an AskUserQuestion's "Review your answers" (the screen itself is `>_`'s) |
-| `GET /api/screen/{repo}/{id}?who=` | `{lines, at}`: the end of the pane's screen as HTML spans |
+| `GET /api/screen/{repo}/{id}?who=` | `{lines, at, prompt, error}`: the end of the pane's screen as HTML spans, and the prompt its agent waits at (its keys) |
 | `GET /api/diff/{repo}/{id}` | `bullpen diff ID` as `{files: [{path, added, removed, hunks}]}` |
 | `GET /api/tour/{repo}/{id}[?step=N]` | `bullpen tour ID --show --json`, or `--step N --json` |
 | `GET /events?watch={repo}/{id}[/{who}]&cursor=N` | the event stream (below); `cursor`, the chat page's, gets what changed since it first |
@@ -140,7 +141,7 @@ Each event has an `id`, so a stream that drops (a phone waking) resumes with
 | `fleet` | on connecting, then whenever the snapshot changes | the whole snapshot (a few tens of KB; sent only when its hash changes) |
 | `chat` | the watched transcript grew | `{items, cursor}`: the new items, and items changed (a tool line whose call finished) by their `id`; or the whole chat as `/api/chat` has it, with `reset: true`, when it moved to another transcript, the file was written anew or the stream fell behind |
 | `prompt` | the watched agent is blocked: read every second while it is, sent when it changes | the card `/api/prompt` has, or `null` when the prompt is gone |
-| `screen` | `>_` is open, every second while it changes | `{lines, at}` |
+| `screen` | `>_` is open, every second while it changes | `{lines, at, prompt, error}` |
 | `done` | an action ran in the background finished | `{repo, task, action, ok, said, error, force}` (`force`: a drop the worktree refused) |
 | `ping` | every 15 seconds | nothing; keeps proxies and Safari from closing the stream |
 
@@ -327,8 +328,8 @@ options that are buttons large enough for a thumb, each with its key.
 23. **The end of the screen, in its colours**, from `bullpen peek --vt` (the coloured
     lines the board's `p` shows), as the chat's other view, polled each second while
     open. `screen.rs` turns SGR codes into spans: the 16 colours as classes the page
-    themes, 256 and true colours as inline colours, bold, dim, italic, underline,
-    reverse. Never Rex's `--format html` passed through: the text is escaped, so
+    themes, the 256 as classes too and a true colour as the nearest of them (the CSP
+    allows no inline style), bold, dim, italic, underline, reverse. Never Rex's `--format html` passed through: the text is escaped, so
     nothing a pane prints can run in the page.
 24. **Its keys are the prompt's options** (through `answer`), and its line is `tell`'s.
     No arbitrary keys in v1.
