@@ -115,7 +115,7 @@ it doesn't start and says which to set.
 | `GET /api/prompt/{repo}/{id}` | the prompt the agent is at: `{who, question, options, id, asked, review, draft}`, or `null` ([below](#prompts)) |
 | `GET /api/diff/{repo}/{id}` | `bullpen diff`'s change: `{files: [{path, added, removed, uncommitted, untracked, binary, hunks: [{at, lines}]}], note, cut}` |
 | `GET /api/tour/{repo}/{id}[?step=N]` | `bullpen tour --show --json` (each step's note as `html`), or step N with its hunks as `change` |
-| `POST /api/{repo}/{id}/{action}` | an action: `tell`, `reply`, `answer`, `accept`, `drop`, `start`, `resume`, `tour` or `go` ([below](#acting-from-the-page)) |
+| `POST /api/act/{repo}/{id}/{action}` | an action: `tell`, `reply`, `answer`, `accept`, `drop`, `start`, `resume`, `tour` or `go` ([below](#acting-from-the-page)) |
 | `GET /events?watch={repo}/{id}[/{who}]&cursor=N` | the event stream: `fleet` (the snapshot, on connecting and whenever it changes; its `id` grows with each), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), `done` (a slow action ended), and `ping` every 15 seconds |
 
 Each open task in the snapshot also has `confirm`: what Accept and Drop ask first, in

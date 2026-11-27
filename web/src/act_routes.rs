@@ -1,5 +1,5 @@
 //! The routes that act, and those the page reads before it acts (docs/prd/web.md,
-//! Routes): `POST /api/{repo}/{id}/{action}` (act.rs runs its command), the prompt a
+//! Routes): `POST /api/act/{repo}/{id}/{action}` (act.rs runs its command), the prompt a
 //! watched agent is at, a task's diff and its tour. Each is a few lines over act.rs,
 //! prompt.rs and diff.rs, behind the checks in auth.rs like every route.
 
@@ -22,7 +22,7 @@ pub fn routes() -> Router<App> {
         .route("/api/prompt/{repo}/{id}", get(read_prompt))
         .route("/api/diff/{repo}/{id}", get(read_diff))
         .route("/api/tour/{repo}/{id}", get(read_tour))
-        .route("/api/{repo}/{id}/{action}", post(act))
+        .route("/api/act/{repo}/{id}/{action}", post(act)) // its own prefix: no read can take it
 }
 
 /// `{ok: false, error}` with this status.

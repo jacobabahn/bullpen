@@ -119,11 +119,11 @@ bare 403. A task or coordinator is named by its repository's name and its ID
 | `GET /api/diff/{repo}/{id}` | `bullpen diff ID` as `{files: [{path, added, removed, hunks}]}` |
 | `GET /api/tour/{repo}/{id}[?step=N]` | `bullpen tour ID --show --json`, or `--step N --json` |
 | `GET /events?watch={repo}/{id}[/{who}]&cursor=N` | the event stream (below); `cursor`, the chat page's, gets what changed since it first |
-| `POST /api/{repo}/{id}/tell` `{text}` | `bullpen tell` (a worker); for a coordinator, `bullpen say --coordinator` |
-| `POST /api/{repo}/{id}/answer` `{key, prompt}` | `bullpen answer ID KEY --prompt PID` |
-| `POST /api/{repo}/{id}/reply` `{text}` | `bullpen reply` (the coordinator asked) |
-| `POST /api/{repo}/{id}/{accept,drop,start,resume,tour}` | that command; `drop` takes `{force}` |
-| `POST /api/{repo}/{id}/go` `{who}` | `bullpen go ID --switch` (Open in Rex) |
+| `POST /api/act/{repo}/{id}/tell` `{text}` | `bullpen tell` (a worker); for a coordinator, `bullpen say --coordinator` |
+| `POST /api/act/{repo}/{id}/answer` `{key, prompt}` | `bullpen answer ID KEY --prompt PID` |
+| `POST /api/act/{repo}/{id}/reply` `{text}` | `bullpen reply` (the coordinator asked) |
+| `POST /api/act/{repo}/{id}/{accept,drop,start,resume,tour}` | that command; `drop` takes `{force}` |
+| `POST /api/act/{repo}/{id}/go` `{who}` | `bullpen go ID --switch` (Open in Rex) |
 
 A POST answers `{ok, said, error}`: the command's first line, or its error. Accept,
 drop, start, resume and writing a tour take seconds, so they answer at once with

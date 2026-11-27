@@ -562,7 +562,7 @@
   const enc = encodeURIComponent;
   const isCoordId = (id) => /^c\d+$/.test(id);
   const keyOfTask = (sel) => `${sel.repo}/${sel.id}`;
-  const actUrl = (sel, action) => `/api/${enc(sel.repo)}/${enc(sel.id)}/${action}`;
+  const actUrl = (sel, action) => `/api/act/${enc(sel.repo)}/${enc(sel.id)}/${action}`;
   const MAC = !/iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
   const DOING = { accept: "Accepting…", drop: "Dropping…", start: "Starting…", resume: "Resuming…", tour: "Writing a tour…" };
 

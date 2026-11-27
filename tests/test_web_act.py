@@ -72,16 +72,16 @@ class ActTest(ActCase):
         self.env["REX_BLOCK"] = "blk1"
         self.serve()
         event = self.events()
-        status, said = self.post(f"/api/proj/{tid}/tell", {"text": "Also\ncover the logout path "})
+        status, said = self.post(f"/api/act/proj/{tid}/tell", {"text": "Also\ncover the logout path "})
         self.assertEqual((status, said), (200, {"ok": True, "said": f"sent to {tid}", "error": ""}))
         self.assertEqual(self.typed()[-1], (blk, "Also cover the logout path"))  # bare, one line
-        self.post("/api/shop/BP-1/tell", {"text": "Shop's"})
+        self.post("/api/act/shop/BP-1/tell", {"text": "Shop's"})
         self.assertEqual(self.typed()[-1], (shop_blk, "Shop's"))  # in its own repository
-        status, said = self.post("/api/proj/c1/tell", {"text": "Look at BP-1 first"})
+        status, said = self.post("/api/act/proj/c1/tell", {"text": "Look at BP-1 first"})
         self.assertEqual((status, said["ok"], said["said"]), (200, True, "typed to c1 in proj"))
         self.assertEqual(self.typed()[-1], ("blk1", "Look at BP-1 first"))
         # a slow one answers at once, and its line comes as a done event
-        self.assertEqual(self.post("/api/proj/BP-2/start"), (200, {"ok": True, "running": True}))
+        self.assertEqual(self.post("/api/act/proj/BP-2/start"), (200, {"ok": True, "running": True}))
         done = self.next(event, "done")
         self.assertEqual({k: done[k] for k in ("repo", "task", "action", "ok", "error")},
                          {"repo": "proj", "task": "BP-2", "action": "start", "ok": True, "error": ""})
@@ -89,28 +89,44 @@ class ActTest(ActCase):
         self.assertEqual(self.show("BP-2")["status"], "working")
         # what it can't do is said, and nothing runs
         sent = len(self.typed())
-        self.assertEqual(self.post("/api/proj/c1/accept")[0], 400)
-        self.assertEqual(self.post("/api/proj/BP-9/tell", {"text": "hi"})[0], 404)
-        status, said = self.post(f"/api/proj/{tid}/tell", {"text": " \n"})
+        self.assertEqual(self.post("/api/act/proj/c1/accept")[0], 400)
+        self.assertEqual(self.post("/api/act/proj/BP-9/tell", {"text": "hi"})[0], 404)
+        status, said = self.post(f"/api/act/proj/{tid}/tell", {"text": " \n"})
         self.assertEqual((status, said["error"]), (400, "say what? there's nothing to send"))
-        status, said = self.post(f"/api/proj/{tid}/reply", {"text": "Postgres"})
+        status, said = self.post(f"/api/act/proj/{tid}/reply", {"text": "Postgres"})
         self.assertEqual((status, said["ok"]), (200, False))
         self.assertIn("no question from its coordinator to answer", said["error"])
         self.assertEqual(len(self.typed()), sent)
+
+    def test_a_repository_named_like_a_read_is_acted_on_all_the_same(self):
+        for name in ("diff", "chat"):
+            d = self.other_repo(name)
+            self.bp("up", cwd=d)
+            self.bp("add", "Its task", "--brief", "x", cwd=d)
+        self.serve()
+        event = self.events()
+        self.assertEqual(self.post("/api/act/diff/BP-1/start"), (200, {"ok": True, "running": True}))
+        done = self.next(event, "done")
+        self.assertEqual((done["repo"], done["task"], done["ok"]), ("diff", "BP-1", True))
+        status, said = self.post("/api/act/chat/c1/tell", {"text": "Hello"})
+        self.assertEqual((status, said["said"]), (200, "typed to c1 in chat"))
+        # and its reads are still its own
+        self.assertEqual(self.request("/api/diff/diff/BP-1")[0], 200)
+        self.assertEqual(self.request("/api/chat/chat/c1")[0], 200)
 
     def test_a_second_accept_while_one_runs_is_refused(self):
         tid = self.ready_with_a_commit()
         (self.fake / "meanwhile").write_text(json.dumps(["sleep", "1.5"]))  # a slow gh
         self.serve()
         event = self.events()
-        self.assertEqual(self.post(f"/api/proj/{tid}/accept"), (200, {"ok": True, "running": True}))
-        status, said = self.post(f"/api/proj/{tid}/accept")
+        self.assertEqual(self.post(f"/api/act/proj/{tid}/accept"), (200, {"ok": True, "running": True}))
+        status, said = self.post(f"/api/act/proj/{tid}/accept")
         self.assertEqual((status, said), (409, {"ok": False, "error": f"{tid} is busy: its accept is still running"}))
-        self.assertEqual(self.post(f"/api/proj/{tid}/drop")[0], 409)  # nothing else either
+        self.assertEqual(self.post(f"/api/act/proj/{tid}/drop")[0], 409)  # nothing else either
         done = self.next(event, "done")
         self.assertEqual((done["task"], done["action"], done["ok"]), (tid, "accept", True))
         self.assertEqual(self.show(tid)["status"], "done")
-        status, said = self.post(f"/api/proj/{tid}/accept")  # free again: and this one fails
+        status, said = self.post(f"/api/act/proj/{tid}/accept")  # free again: and this one fails
         self.assertEqual((status, said["running"]), (200, True))
         self.assertFalse(self.next(event, "done")["ok"])
 
@@ -124,11 +140,11 @@ class ActTest(ActCase):
         self.assertEqual(confirm["force"]["ask"], "Discard uncommitted changes?")
         self.assertIsNone(confirm["accept"])  # it isn't ready
         event = self.events()
-        self.post(f"/api/proj/{tid}/drop")
+        self.post(f"/api/act/proj/{tid}/drop")
         done = self.next(event, "done")
         self.assertEqual((done["ok"], done["force"]), (False, True))
         self.assertIn("has uncommitted changes", done["error"])
-        self.post(f"/api/proj/{tid}/drop", {"force": True})
+        self.post(f"/api/act/proj/{tid}/drop", {"force": True})
         done = self.next(event, "done")
         self.assertEqual((done["ok"], done["force"]), (True, False))
         self.assertEqual(self.show(tid)["status"], "dropped")
@@ -154,13 +170,13 @@ class ActTest(ActCase):
         sent = len(self.typed())
         # another command asks the same question: not the prompt the person read
         (self.fake / f"screen_{blk}").write_text(self.PERMISSION.replace("touch hello.txt", "rm -rf build"))
-        status, said = self.post(f"/api/proj/{tid}/answer", {"key": "1", "prompt": card["id"]})
+        status, said = self.post(f"/api/act/proj/{tid}/answer", {"key": "1", "prompt": card["id"]})
         self.assertEqual((status, said["ok"]), (200, False))
         self.assertEqual(said["error"], f"{tid}'s worker isn't at that prompt any more: nothing was sent")
         self.assertEqual(len(self.typed()), sent)
         new = self.next(event, "prompt", until=lambda c: c and c["id"] != card["id"])  # the card shows the new one
         self.assertIn("rm -rf build", new["asked"])
-        status, said = self.post(f"/api/proj/{tid}/answer", {"key": "3", "prompt": new["id"]})
+        status, said = self.post(f"/api/act/proj/{tid}/answer", {"key": "3", "prompt": new["id"]})
         self.assertEqual(said["said"], f"answered {tid}'s worker: 3 (No)")
         self.assertEqual(self.typed()[-1], (blk, "3"))
         # it goes on: the card goes
@@ -178,7 +194,7 @@ class ActTest(ActCase):
         (doing / "blk1.json").write_text(json.dumps({"state": "blocked", "text": "Bash command", "at": time.time()}))
         card = self.next(event, "prompt", until=bool)
         self.assertEqual(card["who"], "coordinator")
-        status, said = self.post("/api/proj/c1/answer", {"key": "2", "prompt": card["id"]})
+        status, said = self.post("/api/act/proj/c1/answer", {"key": "2", "prompt": card["id"]})
         self.assertEqual(said["said"], "answered c1 in proj: 2 (No)")
         self.assertEqual(self.typed()[-1], ("blk1", "2"))
 
@@ -188,16 +204,16 @@ class ActTest(ActCase):
         (self.fake / f"screen_{blk}").write_text("● Done.\n\n❯ half a message\n")
         self.serve()
         sent = len(self.typed())
-        status, said = self.post(f"/api/proj/{tid}/tell", {"text": "Also this"})
+        status, said = self.post(f"/api/act/proj/{tid}/tell", {"text": "Also this"})
         self.assertEqual((status, said["ok"]), (200, False))
         self.assertIn(f"something is half-typed in {tid}'s pane: nothing was sent", said["error"])
         self.assertEqual(len(self.typed()), sent)
         (self.fake / f"screen_{blk}").write_text(self.PERMISSION)  # nor into a prompt's menu
-        said = self.post(f"/api/proj/{tid}/tell", {"text": "Also this"})[1]
+        said = self.post(f"/api/act/proj/{tid}/tell", {"text": "Also this"})[1]
         self.assertIn(f"{tid}'s agent is at a prompt: answer it first", said["error"])
         self.assertEqual(len(self.typed()), sent)
         (self.fake / f"screen_{blk}").write_text("● Done.\n\n❯ \n")
-        self.assertTrue(self.post(f"/api/proj/{tid}/tell", {"text": "Also this"})[1]["ok"])
+        self.assertTrue(self.post(f"/api/act/proj/{tid}/tell", {"text": "Also this"})[1]["ok"])
 
     def test_every_route_that_acts_needs_the_page_itself(self):
         tid = self.start_task()
@@ -206,7 +222,7 @@ class ActTest(ActCase):
         for action in ("tell", "reply", "answer", "accept", "drop", "start", "resume", "tour", "go"):
             for headers in ({"X-Bullpen": None}, {"Content-Type": "text/plain"},
                             {"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"}):
-                status, said = self.post(f"/api/proj/{tid}/{action}", {"text": "x", "key": "1", "prompt": "ab"}, headers)
+                status, said = self.post(f"/api/act/proj/{tid}/{action}", {"text": "x", "key": "1", "prompt": "ab"}, headers)
                 self.assertEqual((status, said), (403, None), (action, headers))
         self.assertEqual(len(self.typed()), sent)
         self.assertEqual(self.show(tid)["status"], "working")
@@ -229,7 +245,7 @@ class ActTest(ActCase):
             else:
                 self.assertTrue(card["review"])  # "Review your answers"
                 self.assertEqual([o["label"] for o in card["options"]], ["Submit answers", "Cancel"])
-            status, said = self.post(f"/api/proj/{tid}/answer", {"key": key, "prompt": card["id"]})
+            status, said = self.post(f"/api/act/proj/{tid}/answer", {"key": key, "prompt": card["id"]})
             self.assertTrue(said["ok"], said)
         self.assertEqual(self.typed()[sent:], [(blk, "3"), (blk, "1"), (blk, "1")])
         self.assertNotIn("enter", [a[-1] for a in self.rex_calls()[-3:]])  # a number alone answers
@@ -237,7 +253,7 @@ class ActTest(ActCase):
         (self.fake / f"screen_{blk}").write_text((ASKUSER / "1q-0-asked.txt").read_text())
         card = self.card(tid)
         self.assertEqual([(o["key"], o["label"]) for o in card["options"]][:3], [("1", "Apple"), ("2", "Banana"), ("3", "Cherry")])
-        self.post(f"/api/proj/{tid}/answer", {"key": "2", "prompt": card["id"]})
+        self.post(f"/api/act/proj/{tid}/answer", {"key": "2", "prompt": card["id"]})
         self.assertEqual(self.typed()[-1], (blk, "2"))
 
     def test_the_drawers_read_a_tasks_diff_and_tour(self):
