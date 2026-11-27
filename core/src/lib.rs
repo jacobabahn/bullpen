@@ -5,6 +5,7 @@
 pub mod backlog;
 pub mod chat;
 pub mod config;
+pub mod confirm;
 pub mod coordinators;
 pub mod fail;
 pub mod fleet;
