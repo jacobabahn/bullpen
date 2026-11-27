@@ -18,21 +18,6 @@ fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Optio
     Ok(serde_json::from_value(v).ok())
 }
 
-/// What GitHub last said about the task's PR.
-#[derive(Debug, Clone, Default, Deserialize)]
-pub struct Gh {
-    #[serde(default, deserialize_with = "lenient")]
-    pub checks: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-pub struct Review {
-    pub verdict: Option<String>,
-    /// the reviewer's pane
-    #[serde(default, deserialize_with = "lenient")]
-    pub block: Option<String>,
-}
-
 /// Its guided review tour (`bullpen tour`): being written, written or failed.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct TourRun {
@@ -132,20 +117,12 @@ pub struct Task {
     pub note: Option<String>,
     pub why: Option<String>,
     pub pr: Option<String>,
-    pub review: Option<Review>,
     pub block: Option<String>,
-    /// no PR: its branch is merged locally
-    #[serde(default, deserialize_with = "lenient")]
-    pub local: Option<bool>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub base: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     pub worktree: Option<String>,
     /// the size of its change: "3 files, +120 −14"
     #[serde(default, deserialize_with = "lenient")]
     pub diffstat: Option<String>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub gh: Option<Gh>,
     /// the ID of the coordinator that owns it: its news goes there
     #[serde(default, deserialize_with = "lenient")]
     pub coordinator: Option<String>,
@@ -245,10 +222,6 @@ impl Task {
         } else {
             None
         }
-    }
-
-    pub fn is_local(&self) -> bool {
-        self.local == Some(true)
     }
 
     /// Has the agent the task is waiting on (its worker, or its reviewer in review)

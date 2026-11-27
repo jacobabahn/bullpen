@@ -57,6 +57,7 @@ fn asked(action: Action) -> confirm::Action {
 
 /// What could go wrong with an accept or a drop, worst first, each in full and in
 /// short (bullpen-core's, which the page asks too).
+#[cfg(test)]
 pub fn confirm_risks(action: Action, t: &Task, cfg: &Config) -> Vec<(&'static str, &'static str)> {
     if action == Action::DropItem {
         return Vec::new();

@@ -7,8 +7,8 @@ fn read(text: &str) -> Option<Task> {
 
 #[test]
 fn a_field_of_the_wrong_shape_reads_as_missing() {
-    let t = read(r#"{"id":"BP-1","status":"ready","base":true,"gh":"?","diffstat":3}"#).unwrap();
-    assert_eq!((&t.base, &t.diffstat, t.gh.is_none()), (&None, &None, true));
+    let t = read(r#"{"id":"BP-1","status":"ready","worktree":true,"tour":"?","diffstat":3}"#).unwrap();
+    assert_eq!((&t.worktree, &t.diffstat, t.tour.is_none()), (&None, &None, true));
     assert_eq!(t.obj()["diffstat"], 3); // as its file has it
     assert!(read(r#"{"id":"BP-1"}"#).is_none()); // no status: not a task the board can show
 }
