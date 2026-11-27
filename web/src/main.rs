@@ -2,7 +2,8 @@
 //! docs/prd/web.md). This is its command line, the Unix socket it serves on
 //! (`<state>/web.sock`, 0600 in a folder only the person can open: never a TCP port),
 //! and reloading itself when its program is rebuilt. `tailscale serve` is what reaches
-//! it from the tailnet; it prints that line and never runs it.
+//! it from the tailnet; it prints that line (for a port Tailscale doesn't already use
+//! or funnel: serve.rs) and never runs it.
 
 mod auth;
 mod chat;
@@ -10,6 +11,7 @@ mod events;
 mod fleet;
 mod markdown;
 mod routes;
+mod serve;
 mod transcripts;
 mod watch;
 
@@ -115,15 +117,18 @@ fn free(sock: &Path) -> Result<&Path, String> {
     Ok(sock)
 }
 
-/// Where it listens, and the line that reaches it from the tailnet (never run here).
+/// Where it listens, and how to reach it from the tailnet, from what Tailscale already
+/// serves (never run here).
 fn say_how_to_reach(sock: &Path, gate: &auth::Gate) {
     println!(
         "bullpen web: serving on {} (only you can connect to it)",
         sock.display()
     );
-    println!("To reach it from your tailnet, run this once (it stays until `tailscale serve reset`):");
-    println!("  tailscale serve --bg unix:{}", sock.display());
-    println!("then open https://{}/ (for {})", gate.host(), gate.users().join(", "));
+    let status = serve::tailscale_json(&["serve", "status", "--json"]);
+    let plan = status.map(|s| serve::plan(&serve::ports(&s), gate.port(), sock));
+    for line in serve::say(plan, gate.host(), gate.port(), sock, &gate.users().join(", ")) {
+        println!("{line}");
+    }
 }
 
 /// Its program's file as it was started (`bullpen web` runs target/bullpen-web, which a

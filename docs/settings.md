@@ -21,10 +21,12 @@ bullpen config --global --unset merge    # and the global one back to the defaul
 `review_rounds`). `--global` works outside a repository too. The prefix, the base
 branch, the news mode, the push remote, the issues' repository and the coordinators belong to one repository,
 so `--global` refuses `--prefix`, `--base`, `--news`, `--push-remote`, `--issues-repo`, `--risk-path` and `--board-others`.
-`bullpen web`'s two are for every repository at once, so they need `--global`:
+`bullpen web`'s three are for every repository at once, so they need `--global`:
 `--web-users "ann@example.com, bob@example.com"`, the Tailscale logins it lets in (unset:
-this machine's own), and `--web-host NAME`, the host name it answers to (unset: this
-machine's tailnet name; see [bullpen web](web.md#who-can-use-it)). The commands
+this machine's own), `--web-host NAME`, the host name it answers to (unset: this
+machine's tailnet name), and `--web-port PORT`, the HTTPS port `tailscale serve` gives
+it on the tailnet (unset: the port in `web_host`, as in `box.tail1234.ts.net:8444`,
+else 443; see [bullpen web](web.md#running-it)). The commands
 (`worker`, `reviewer`, `coordinator_cmd`, `tour`) have no flags: set them in either
 `config.json` by hand. `risk_paths`, the paths whose change makes a ready task's
 risk high or medium, has its own flags, for one repository only: `bullpen config

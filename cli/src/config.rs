@@ -120,7 +120,7 @@ fn setting_value(s: &Setting, v: &Given) -> Res<Value> {
     match (s.kind, v) {
         (SKind::OnOff, Given::Text(v)) => return Ok(Value::Bool(*v == "on")),
         (_, Given::Number(n)) => {
-            if s.least.is_some_and(|least| *n < least) {
+            if s.least.is_some_and(|least| *n < least) || s.most.is_some_and(|most| *n > most) {
                 return fail(format!("{} takes {}", s.flag(), s.says.unwrap_or("")));
             }
             return Ok(Value::from(*n));

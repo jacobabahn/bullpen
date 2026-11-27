@@ -1,6 +1,7 @@
 """bullpen web: the server on its Unix socket, who it lets in, the snapshot and its
 events. Every test talks to the socket in the test's own state folder, with web_users
-and web_host set, so none calls `tailscale` or opens a port."""
+and web_host set, and a fake `tailscale` on PATH that prints what the test says it
+serves, so none runs the real one or opens a port."""
 
 import datetime as dt
 import html.parser
@@ -18,6 +19,16 @@ from support import setUpModule, tearDownModule, BULLPEN, BullpenTest  # a temp 
 ME = "me@example.com"
 HOST = "box.tail1.ts.net"
 POST = {"Content-Type": "application/json", "X-Bullpen": "1", "Sec-Fetch-Site": "same-origin"}
+
+# `tailscale serve status --json` prints $FAKE_DIR/tailscale-serve.json, or fails without it
+FAKE_TAILSCALE = """#!/bin/sh
+if [ "$*" = "serve status --json" ] && [ -f "$FAKE_DIR/tailscale-serve.json" ]; then
+  cat "$FAKE_DIR/tailscale-serve.json"
+else
+  echo "fake tailscale: no answer for $*" >&2
+  exit 1
+fi
+"""
 
 
 class UnixConnection(http.client.HTTPConnection):
@@ -60,15 +71,31 @@ class WebCase(BullpenTest):
         self.state.mkdir(exist_ok=True)
         self.state.chmod(0o700)
         self.sock = self.state / "web.sock"
+        tailscale = self.fake / "tailscale"
+        tailscale.write_text(FAKE_TAILSCALE)
+        tailscale.chmod(0o755)
+        self.env["PATH"] = f"{self.fake}:{self.env['PATH']}"
+        self.tailscale_serves({})
+
+    def tailscale_serves(self, status):
+        """What the fake `tailscale serve status --json` prints (None: it fails)."""
+        f = self.fake / "tailscale-serve.json"
+        if status is None:
+            f.unlink(missing_ok=True)
+        else:
+            f.write_text(json.dumps(status))
 
     def serve(self):
-        """Start `bullpen web`; returns it, and what it printed first, once it serves."""
+        """Start `bullpen web`; returns it, and what it printed first (up to the page's
+        address), once it serves."""
         p = subprocess.Popen([str(BULLPEN), "web"], cwd=self.tmp, env=self.env, text=True,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         self.addCleanup(self.stop, p)
-        said = [p.stdout.readline() for _ in range(4)]
+        said = [p.stdout.readline()]
         if not said[0]:
             self.fail(f"bullpen web didn't start: {p.stderr.read()}")
+        while said[-1] and "https://" not in said[-1]:
+            said.append(p.stdout.readline())
         return p, "".join(said)
 
     def stop(self, p):
@@ -142,6 +169,74 @@ class WebTest(WebCase):
         self.assertTrue(self.sock.exists())
         self.serve()
         self.assertEqual(self.request("/")[0], 200)
+
+    def test_a_port_another_app_has_and_funnels_gets_another_port_suggested(self):
+        other = {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3100"}}}
+        served = {"TCP": {"443": {"HTTPS": True}, "8443": {"HTTPS": True}},
+                  "Web": {f"{HOST}:443": other, f"{HOST}:8443": other},
+                  "AllowFunnel": {f"{HOST}:443": True, f"{HOST}:8443": True}}
+        self.tailscale_serves(served)
+        p, said = self.serve()
+        self.assertIn("Port 443 is taken: Tailscale serves http://127.0.0.1:3100 there, funneled (on the internet).",
+                      said)
+        self.assertIn("refuses a funneled port", said)
+        self.assertIn("\n  bullpen config --global --web-port 8444\n", said)
+        self.assertIn(f"\n  tailscale serve --bg --https=8444 unix:{self.sock}\n", said)
+        self.assertIn(f"https://{HOST}:8444/", said)
+        self.assertNotIn(f"tailscale serve --bg unix:", said)
+        self.assertNotIn("tailscale funnel", said)
+        self.stop(p)
+        # 8444 taken too: the next free one
+        served["TCP"]["8444"] = {"HTTPS": True}
+        served["Web"][f"{HOST}:8444"] = other
+        self.tailscale_serves(served)
+        self.bp("config", "--global", "--web-port", "8444")
+        _, said = self.serve()
+        self.assertIn("Port 8444 is taken", said)
+        self.assertIn("\n  bullpen config --global --web-port 8445\n", said)
+        self.assertIn(f"\n  tailscale serve --bg --https=8445 unix:{self.sock}\n", said)
+
+    def test_a_port_this_socket_is_served_on_is_nothing_to_run(self):
+        self.tailscale_serves({"TCP": {"8444": {"HTTPS": True}},
+                               "Web": {f"{HOST}:8444": {"Handlers": {"/": {"Proxy": f"unix:{self.sock}"}}}}})
+        self.bp("config", "--global", "--web-port", "8444")
+        _, said = self.serve()
+        self.assertIn("Tailscale already serves it on port 8444, to your tailnet only: nothing to run.", said)
+        self.assertIn(f"Open https://{HOST}:8444/", said)
+        self.assertNotIn("tailscale serve --bg", said)
+
+    def test_when_tailscale_cant_be_read_it_prints_the_line_for_its_port(self):
+        self.tailscale_serves(None)
+        _, said = self.serve()
+        self.assertIn("Couldn't read what Tailscale serves (`tailscale serve status --json`: fake tailscale", said)
+        self.assertIn(f"\n  tailscale serve --bg unix:{self.sock}\n", said)
+
+    def test_the_host_and_origin_have_the_port(self):
+        self.bp("config", "--global", "--web-port", "8444")
+        p, said = self.serve()
+        self.assertIn(f"tailscale serve --bg --https=8444 unix:{self.sock}", said)
+        here = {"Host": f"{HOST}:8444"}
+        self.assertEqual(self.request("/", headers=here)[0], 200)
+        self.assertEqual(self.request("/", headers={"Host": HOST})[0], 403)
+        self.assertIn(f"isn't {HOST}:8444", self.log())
+        self.assertEqual(self.request("/", "POST", {**POST, **here, "Sec-Fetch-Site": None,
+                                                    "Origin": f"https://{HOST}:8444"}, b"{}")[0], 405)
+        self.assertEqual(self.request("/", "POST", {**POST, **here, "Sec-Fetch-Site": None,
+                                                    "Origin": f"https://{HOST}"}, b"{}")[0], 403)
+        self.stop(p)
+        # back on 443, name:8444 is refused
+        self.bp("config", "--global", "--unset", "web_port")
+        self.serve()
+        self.assertEqual(self.request("/", headers=here)[0], 403)
+        self.assertEqual(self.request("/", headers={"Host": f"{HOST}:443"})[0], 200)
+
+    def test_a_web_host_with_a_port_keeps_its_port(self):
+        self.bp("config", "--global", "--web-host", f"{HOST}:8444")
+        _, said = self.serve()
+        self.assertIn(f"tailscale serve --bg --https=8444 unix:{self.sock}", said)
+        self.assertIn(f"https://{HOST}:8444/", said)
+        self.assertEqual(self.request("/", headers={"Host": f"{HOST}:8444"})[0], 200)
+        self.assertEqual(self.request("/", headers={"Host": HOST})[0], 403)
 
     def test_the_page_and_its_files_are_served_with_the_csp(self):
         self.serve()
@@ -295,3 +390,6 @@ class WebTest(WebCase):
         self.assertIn("--web-users is for every repository at once: set it with --global", p.stderr)
         cfg = json.loads(self.bp("config", "--json").stdout)
         self.assertEqual(cfg["web_host"], HOST)
+        for port in ("0", "65536"):
+            p = self.bp("config", "--global", "--web-port", port, ok=False)
+            self.assertIn("--web-port takes a port, 1 to 65535", p.stderr)

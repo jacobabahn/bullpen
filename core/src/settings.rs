@@ -83,7 +83,7 @@ impl Val {
 
 /// One setting (core.Setting): its default, its group in `config`'s list (None: not
 /// listed), its kind, its help, whether only a repository can hold it, and what its
-/// flag checks: choices, a least number and what to say below it (says), a pattern
+/// flag checks: choices, a least and most number and what to say outside them (says), a pattern
 /// a text must match (says, when it doesn't), the flag's metavar, whether "" clears
 /// it, and what to call no value (none).
 #[derive(Debug, Clone, Copy)]
@@ -99,6 +99,8 @@ pub struct Setting {
     pub global_only: bool,
     pub choices: Option<&'static [&'static str]>,
     pub least: Option<i64>,
+    /// The most a number may be (says covers it too).
+    pub most: Option<i64>,
     pub says: Option<&'static str>,
     pub metavar: Option<&'static str>,
     pub clears: bool,
@@ -118,6 +120,7 @@ const fn base(name: &'static str, default: Val, group: Option<&'static str>, kin
         global_only: false,
         choices: None,
         least: None,
+        most: None,
         says: None,
         metavar: None,
         clears: false,
@@ -184,6 +187,7 @@ pub static SETTINGS: &[Setting] = &[
     Setting { help: "a label that makes an issue trusted when the gh account's own login added it", metavar: Some("LABEL"), ..base("issues_label", Str("bullpen"), Some("Issues"), Text) },
     Setting { help: "the Tailscale logins `bullpen web` lets in, separated by commas (\"\" clears it)", global_only: true, metavar: Some("LOGINS"), none: Some("this machine's own Tailscale login"), clears: true, ..base("web_users", Null, Some("Web"), Text) },
     Setting { help: "the host name `bullpen web` answers to (\"\" clears it)", global_only: true, metavar: Some("NAME"), none: Some("this machine's tailnet name, from Tailscale"), clears: true, ..base("web_host", Null, Some("Web"), Text) },
+    Setting { help: "the HTTPS port on the tailnet `tailscale serve` gives `bullpen web` (it suggests another when this one is taken or funneled)", global_only: true, least: Some(1), most: Some(65535), says: Some("a port, 1 to 65535"), metavar: Some("PORT"), none: Some("443, or the port in web_host"), ..base("web_port", Null, Some("Web"), Number) },
     Setting { repo_only: true, ..base("coordinators", List(&[]), None, File) },
     Setting { repo_only: true, ..base("next_coordinator", Int(1), None, File) },
 ];

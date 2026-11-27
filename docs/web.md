@@ -27,6 +27,29 @@ reset`. Tailscale then serves the page over HTTPS at your machine's tailnet name
 (`https://box.tail1234.ts.net/`), to your tailnet only. Never use `tailscale funnel`,
 which would put it on the internet.
 
+That's port 443, Tailscale's HTTPS port. `web_port` gives it another one (unset: the
+port in `web_host`, if it has one, else 443), and the line says so:
+
+```sh
+bullpen config --global --web-port 8444
+tailscale serve --bg --https=8444 unix:/Users/you/.local/state/bullpen/web.sock
+```
+
+and the page is at `https://box.tail1234.ts.net:8444/`. Before it prints the line it
+reads what Tailscale already serves (`tailscale serve status --json`), so it never
+prints one that would replace another app:
+
+- **The port is free**: the line above, to run once.
+- **This socket is already on it**, for the tailnet only: it says so, and there's
+  nothing to run.
+- **Something else is on it, or it's funneled** (on the internet): it says what's there,
+  and suggests the first port from 8444 up that nothing uses and that isn't funneled,
+  with the `bullpen config --global --web-port N` and `tailscale serve --bg --https=N`
+  lines to run, then `bullpen web` again. A funneled port is refused even when it's this
+  socket's: the page is for your tailnet only, and it never suggests `tailscale funnel`.
+- **Tailscale can't be read**: it says why, and prints the line for its port, to check
+  by hand.
+
 It reads the snapshot again 100 ms after the state folder changes, and once a second in
 case a change was missed; which coordinators are alive comes from `bullpen repos --json`
 every 5 seconds. When its program is rebuilt (see [Rebuilds](rebuilds.md)) it starts
@@ -46,12 +69,13 @@ Whoever can use the page can type into agents running as you, so it lets in only
   unset, it's the login this machine is logged in to Tailscale as (`tailscale status
   --json`). A tagged device, or a user shared into your tailnet, has another login or
   none, and is refused.
-- **Only your machine's name.** The request's `Host` must be `web_host`; unset, this
-  machine's tailnet name, from Tailscale. That stops a page elsewhere reaching it by DNS
-  rebinding.
+- **Only your machine's name and the page's port.** The request's `Host` must be
+  `web_host` (unset, this machine's tailnet name, from Tailscale) with `web_port`
+  (`box.tail1234.ts.net:8444`); on 443 the port may be left out, and on any other port
+  it must be there. That stops a page elsewhere reaching it by DNS rebinding.
 - **Only the page itself changes things.** A request other than a GET must be JSON, with
   `X-Bullpen: 1`, from the page's own origin (`Sec-Fetch-Site: same-origin`, or an
-  `Origin` that is the page's), so another site open in your browser can't post to it.
+  `Origin` that is the page's, its port included), so another site open in your browser can't post to it.
 - **Anyone else sees nothing**: a bare 403, no body, for the page, its files and the API
   alike. Each refusal is a line in `~/.local/state/bullpen/web.log` with why, the login
   (if there was one) and the host it asked for: look there when the page won't open.
@@ -61,16 +85,21 @@ Every answer has `Content-Security-Policy: default-src 'self'; frame-ancestors '
 `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control:
 no-store`.
 
-Both settings are global, for every repository at once (`config` refuses them without
-`--global`), and read when `bullpen web` starts: restart it after changing them.
+The three settings are global, for every repository at once (`config` refuses them
+without `--global`), and read when `bullpen web` starts: restart it after changing them.
 
 ```sh
 bullpen config --global --web-users "you@example.com, you@work.example"   # more than one login
 bullpen config --global --web-host box.tail1234.ts.net                    # without asking Tailscale
+bullpen config --global --web-port 8444                                   # served on 8444, not 443
 bullpen config --global --web-users ""                                    # back to your own login
 ```
 
-With both set, it never asks Tailscale; with either unset and Tailscale not logged in,
+A `web_host` with a port in it (`box.tail1234.ts.net:8444`) still works: its port is
+the page's while `web_port` is unset.
+
+With `web_users` and `web_host` both set, it never asks Tailscale who you are (it still
+reads what it serves); with either unset and Tailscale not logged in,
 it doesn't start and says which to set.
 
 ## What it serves

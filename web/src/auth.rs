@@ -1,8 +1,9 @@
 //! Who may use the page, and from where (docs/prd/web.md, Security). Every request must
 //! carry a `Tailscale-User-Login` that `web_users` names (unset: the login this machine
 //! is logged in to Tailscale as) and a `Host` that is the machine's tailnet name
-//! (`web_host`, else Tailscale's), and anything but a GET must come from the page itself
-//! (JSON, `X-Bullpen: 1`, same origin). Anything else is a bare 403, logged in
+//! (`web_host`, else Tailscale's) with the page's port (`web_port`, else web_host's,
+//! else 443, which may be left out), and anything but a GET must come from the page
+//! itself (JSON, `X-Bullpen: 1`, same origin). Anything else is a bare 403, logged in
 //! `<state>/web.log`. Every answer gets the page's headers (its CSP among them).
 
 use axum::body::Body;
@@ -25,7 +26,10 @@ const CSP: &str = "default-src 'self'; frame-ancestors 'none'";
 /// Who may connect, to which host, and where refusals are logged.
 pub struct Gate {
     users: Vec<String>,
+    /// the tailnet name, without a port
     host: String,
+    /// the HTTPS port `tailscale serve` gives the page
+    port: u16,
     log: PathBuf,
 }
 
@@ -34,10 +38,21 @@ impl Gate {
     pub fn new(state: &Path) -> Result<Gate, String> {
         let cfg = bullpen_core::config::inherited_config().map_err(|e| e.0)?;
         let users = list(text(&cfg, "web_users"));
-        let host = text(&cfg, "web_host").trim_end_matches('.').to_lowercase();
+        let (host, host_port) = split_port(text(&cfg, "web_host"));
+        let port = match cfg.get("web_port").filter(|v| !v.is_null()) {
+            Some(v) => v
+                .as_u64()
+                .and_then(|p| u16::try_from(p).ok())
+                .filter(|p| *p > 0)
+                .ok_or(format!(
+                    "web_port is {v}, not a port (1 to 65535): set it with `bullpen config --global --web-port PORT`"
+                ))?,
+            None => host_port.unwrap_or(443),
+        };
         let mut gate = Gate {
             users,
-            host,
+            host: host.trim_end_matches('.').to_lowercase(),
+            port,
             log: state.join("web.log"),
         };
         if gate.users.is_empty() || gate.host.is_empty() {
@@ -61,6 +76,15 @@ impl Gate {
         &self.host
     }
 
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// The name with its port, as a URL has it: the bare name on 443.
+    pub fn address(&self) -> String {
+        address(&self.host, self.port)
+    }
+
     pub fn users(&self) -> &[String] {
         &self.users
     }
@@ -76,7 +100,7 @@ impl Gate {
         }
         let host = value(headers, header::HOST.as_str());
         if !self.is_host(host) {
-            return Some(format!("the host {host:?} isn't {}", self.host));
+            return Some(format!("the host {host:?} isn't {}", self.address()));
         }
         if method != Method::GET && method != Method::HEAD {
             return self.cross_site(headers);
@@ -84,10 +108,10 @@ impl Gate {
         None
     }
 
-    /// The machine's tailnet name, with or without the HTTPS port.
+    /// The machine's tailnet name with the page's port (left out: 443).
     fn is_host(&self, host: &str) -> bool {
-        let host = host.strip_suffix(":443").unwrap_or(host).trim_end_matches('.');
-        host.eq_ignore_ascii_case(&self.host)
+        let (name, port) = split_port(host);
+        port.unwrap_or(443) == self.port && name.trim_end_matches('.').eq_ignore_ascii_case(&self.host)
     }
 
     /// Why a request that changes something may not be the page's own: a form on
@@ -103,7 +127,8 @@ impl Gate {
         }
         let site = value(headers, "sec-fetch-site");
         let origin = value(headers, header::ORIGIN.as_str());
-        if site == "same-origin" || origin.eq_ignore_ascii_case(&format!("https://{}", self.host)) {
+        let ours = origin.strip_prefix("https://").is_some_and(|h| self.is_host(h));
+        if site == "same-origin" || ours {
             return None;
         }
         Some(format!(
@@ -148,6 +173,25 @@ fn text<'a>(cfg: &'a Obj, key: &str) -> &'a str {
     cfg.get(key).and_then(Value::as_str).unwrap_or("").trim()
 }
 
+/// "box.ts.net:8444" as its name and port; a name with no port (or with something after
+/// its colon that isn't one) as itself and none.
+fn split_port(host: &str) -> (&str, Option<u16>) {
+    let port = |p: &str| p.bytes().all(|b| b.is_ascii_digit()).then(|| p.parse().ok()).flatten();
+    match host.rsplit_once(':').and_then(|(name, p)| Some((name, port(p)?))) {
+        Some((name, p)) => (name, Some(p)),
+        None => (host, None),
+    }
+}
+
+/// A host and port as a URL has them: the bare name on 443.
+pub fn address(host: &str, port: u16) -> String {
+    if port == 443 {
+        host.to_string()
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
 /// "ann@x.com, bob@y.com" as its logins.
 fn list(text: &str) -> Vec<String> {
     text.split(',')
@@ -164,16 +208,7 @@ struct Me {
 }
 
 fn tailscale_self() -> Result<Me, String> {
-    let out = std::process::Command::new("tailscale")
-        .args(["status", "--json"])
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| format!("`tailscale status --json`: {e}"))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("`tailscale status --json`: {}", err.trim()));
-    }
-    let status: Value = serde_json::from_slice(&out.stdout).map_err(|e| format!("`tailscale status --json`: {e}"))?;
+    let status = crate::serve::tailscale_json(&["status", "--json"])?;
     me_in(&status).ok_or("`tailscale status --json` names no login or host for this machine".into())
 }
 
