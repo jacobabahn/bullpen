@@ -1,4 +1,4 @@
-use super::{colours, contrast, css, lines, rgb, true_colour, unhex, CONTRAST, DARK, LIGHT};
+use super::{colours, contrast, css, lines, rgb, true_colour, unhex, Look, CONTRAST, DARK, LIGHT};
 
 fn one(line: &str) -> String {
     lines(&[line.to_string()]).remove(0)
@@ -22,7 +22,7 @@ fn the_sixteen_colours_are_classes() {
         one("\x1b[92mbright\x1b[39m \x1b[107mback"),
         "<span class=\"c10\">bright</span> <span class=\"g15\">back</span>"
     );
-    assert_eq!(one("\x1b[30;47mboth"), "<span class=\"c0 g7\">both</span>");
+    assert_eq!(one("\x1b[30;47mboth"), "<span class=\"k0 h7\">both</span>");
 }
 
 #[test]
@@ -46,8 +46,9 @@ fn attributes_and_their_resets() {
 #[test]
 fn reverse_swaps_text_and_background() {
     assert_eq!(one("\x1b[7mrev\x1b[27m"), "<span class=\"cbg gfg\">rev</span>");
-    assert_eq!(one("\x1b[31;44;7mrev"), "<span class=\"c4 g1\">rev</span>");
-    assert_eq!(one("\x1b[33;7mrev"), "<span class=\"cbg g3\">rev</span>");
+    assert_eq!(one("\x1b[31;44;7mrev"), "<span class=\"k4 h1\">rev</span>");
+    assert_eq!(one("\x1b[33;7mrev"), "<span class=\"cbg h3\">rev</span>");
+    assert_eq!(one("\x1b[40;7mrev"), "<span class=\"k0 gfg\">rev</span>");
 }
 
 #[test]
@@ -178,16 +179,79 @@ fn the_stylesheet_has_every_colour_readable_in_both_looks() {
     assert_ne!(dark("--c16"), Some("#000000".into()));
     assert!(dark("--c16").is_some() && dark("--c16") == media("--c16"));
     for look in [&LIGHT, &DARK] {
-        for (n, (text, behind)) in colours(look).iter().enumerate() {
+        for (n, [text, behind, ..]) in colours(look).iter().enumerate() {
             assert!(contrast(unhex(text), look.bg) >= CONTRAST, "c{n} {text}");
-            if n >= 16 {
-                assert!(contrast(unhex(behind), look.fg) >= CONTRAST, "g{n} {behind}");
-            }
+            assert!(contrast(unhex(behind), look.fg) >= CONTRAST, "g{n} {behind}");
             assert!(var(&css, ".screen{", &format!("--c{n}")).is_some(), "c{n}");
         }
     }
     // the 16 hand-picked as text are made readable too: light's bright black, dark's black
-    assert_ne!(light("--c8"), Some("#8b958f".into()));
+    assert_ne!(light("--c8"), Some("#919b95".into()));
     assert_ne!(dark("--c0"), Some("#3a423d".into()));
-    assert!(css.len() < 40 * 1024, "{} bytes", css.len());
+    assert!(css.len() < 52 * 1024, "{} bytes", css.len());
+}
+
+/// The text's and the background's colours a line's first run is drawn in, on a look,
+/// as the stylesheet has them.
+fn drawn(line: &str, look: &Look) -> ([u8; 3], [u8; 3]) {
+    let css = css();
+    let html = one(line);
+    let classes = html.split('"').nth(1).unwrap_or("");
+    let dark_block = ":root[data-theme=\"dark\"] .screen{";
+    let value = |class: &str| -> Option<[u8; 3]> {
+        let rule = &css[css.find(&format!(".{class}{{"))? + class.len() + 2..];
+        let v = rule[..rule.find('}').unwrap()].split(':').nth(1).unwrap();
+        let v = match v.strip_prefix("var(--").and_then(|v| v.strip_suffix(')')) {
+            Some("term-bg") => return Some(look.bg),
+            Some("term-fg") => return Some(look.fg),
+            Some(name) => {
+                let dark = (look.bg == DARK.bg)
+                    .then(|| var(&css, dark_block, &format!("--{name}")))
+                    .flatten();
+                dark.or_else(|| var(&css, ".screen{", &format!("--{name}"))).unwrap()
+            }
+            None => v.to_string(),
+        };
+        Some(unhex(&v))
+    };
+    let (mut text, mut back) = (look.fg, look.bg);
+    for class in classes.split(' ') {
+        match class.chars().next() {
+            Some('c') | Some('k') => text = value(class).unwrap(),
+            Some('g') | Some('h') => back = value(class).unwrap(),
+            _ => {}
+        }
+    }
+    (text, back)
+}
+
+#[test]
+fn a_programs_own_pairs_read_as_they_did_on_its_screen() {
+    let reads = |line: &str, look: &Look| {
+        let (text, back) = drawn(line, look);
+        contrast(text, back)
+    };
+    for (line, look, name) in [
+        ("\x1b[30;42mother-writable", &DARK, "black on green, dark"),
+        ("\x1b[30;47mbadge", &DARK, "black on white, dark"),
+        ("\x1b[30;42mother-writable", &LIGHT, "black on green, light"),
+        ("\x1b[30;47mbadge", &LIGHT, "black on white, light"),
+        ("\x1b[40;7mreversed", &DARK, "black reversed, dark"),
+        ("\x1b[90;40mgrey on black", &LIGHT, "bright black on black, light"),
+        ("\x1b[38;5;16;48;5;46mblack on lime", &DARK, "16 on 46, dark"),
+        ("\x1b[38;5;16;48;5;46mblack on lime", &LIGHT, "16 on 46, light"),
+    ] {
+        assert!(reads(line, look) >= CONTRAST, "{name}: {:.2}", reads(line, look));
+    }
+    // the 240 with one of the program's own are the program's, as they are
+    assert_eq!(
+        drawn("\x1b[38;5;231;48;5;196mwhite on red", &LIGHT),
+        (rgb(231), rgb(196))
+    );
+    // reversed, the screen's own background on a program's colour, as a terminal draws it
+    assert_eq!(drawn("\x1b[7;38;5;21mreversed", &DARK), (DARK.bg, rgb(21)));
+    // a colour on the screen's own stays the one made readable there
+    assert_eq!(drawn("\x1b[30mblack", &DARK).0, unhex(&colours(&DARK)[0][0]));
+    assert!(contrast(drawn("\x1b[30mblack", &DARK).0, DARK.bg) >= CONTRAST);
+    assert!(contrast(drawn("\x1b[48;5;46mon lime", &DARK).1, DARK.fg) >= CONTRAST);
 }

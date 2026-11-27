@@ -173,14 +173,26 @@ impl Style {
     }
 
     /// Its classes, space-separated: reversed, the text takes the background's colour
-    /// (`cbg` the screen's own) and the background the text's (`gfg`).
+    /// (`cbg` the screen's own) and the background the text's (`gfg`). A colour is
+    /// made readable only against the screen's own: text on its background is `cN`,
+    /// and a background behind its text `gN`. A colour with one of the program's own
+    /// is the program's, as it gave it (`kN` text, `hN` background), so the pair reads
+    /// as it did on its screen.
     fn classes(&self) -> String {
-        let (fg, bg) = match self.reverse {
-            false => (self.fg.map(|n| format!("c{n}")), self.bg.map(|n| format!("g{n}"))),
-            true => (
-                Some(self.bg.map_or("cbg".into(), |n| format!("c{n}"))),
-                Some(self.fg.map_or("gfg".into(), |n| format!("g{n}"))),
-            ),
+        let (text, back) = if self.reverse {
+            (self.bg, self.fg)
+        } else {
+            (self.fg, self.bg)
+        };
+        let own_text = !self.reverse && text.is_none();
+        let own_back = !self.reverse && back.is_none();
+        let fg = match text {
+            Some(n) => Some(format!("{}{n}", if own_back { 'c' } else { 'k' })),
+            None => self.reverse.then(|| "cbg".to_string()),
+        };
+        let bg = match back {
+            Some(n) => Some(format!("{}{n}", if own_text { 'g' } else { 'h' })),
+            None => self.reverse.then(|| "gfg".to_string()),
         };
         let flags = [
             (self.bold, "bold"),
@@ -264,14 +276,16 @@ fn rgb(n: u8) -> [u8; 3] {
 }
 
 /// The page's two looks for a screen: its background and text (app.css's `--term-bg`
-/// and `--term-fg`), the 16 colours, and those of the 16 that are another colour as a
-/// background: the greys, so the words a program writes in white on grey (Claude
-/// Code's own message box) stay readable.
+/// and `--term-fg`), the 16 colours, those of the 16 that are another colour as a
+/// background (the greys, so the words a program writes in white on grey, Claude
+/// Code's own message box, stay readable), and whether the 16's colours as a
+/// background are tints (on the light page, where a program's white is dark).
 struct Look {
     bg: [u8; 3],
     fg: [u8; 3],
     sixteen: [&'static str; 16],
     behind: &'static [(usize, &'static str)],
+    tints: bool,
 }
 
 const LIGHT: Look = Look {
@@ -280,10 +294,11 @@ const LIGHT: Look = Look {
     // white and bright white are dark here: a program that draws for a dark terminal
     // uses them for words, which would vanish on a light screen
     sixteen: [
-        "#26302b", "#b4321f", "#2c7a4b", "#8a6200", "#2f62a8", "#8a3f9e", "#1f7a80", "#6b746f", "#8b958f", "#d0432c",
+        "#26302b", "#b4321f", "#2c7a4b", "#8a6200", "#2f62a8", "#8a3f9e", "#1f7a80", "#6b746f", "#919b95", "#d0432c",
         "#2f8f55", "#a47600", "#3f74c0", "#a24fb6", "#238e95", "#1b211e",
     ],
     behind: &[(7, "#e6e9e4"), (8, "#e1e5df"), (15, "#fbfcfa")],
+    tints: true,
 };
 
 const DARK: Look = Look {
@@ -294,16 +309,17 @@ const DARK: Look = Look {
         "#7fd8a2", "#f5c46a", "#9cc0f5", "#dcaef5", "#7fdde2", "#ffffff",
     ],
     behind: &[(0, "#1d221f"), (8, "#353c38")],
+    tints: false,
 };
 
 /// The least contrast a colour keeps against what it's seen with.
 const CONTRAST: f64 = 4.5;
 
-/// `/screen.css`: the screen's classes, and the colours they take as variables on
-/// `.screen` (`--cN` as text, `--gN` as a background): the 16 for the light page and
-/// the dark, and the 240 fixed ones, each moved toward black or white where it would
-/// be hard to read (any colour as text on the screen's background, a fixed one behind
-/// the screen's text). The dark page's are only those that differ from the light's.
+/// `/screen.css`: the screen's classes, and the colours they take, as variables on
+/// `.screen` for the light page and the dark. `cN` (text on the screen's background)
+/// and `gN` (a background behind the screen's text) are moved toward black or white
+/// until they read there; `kN` and `hN`, a colour drawn with one of the program's own,
+/// are the program's, so the pair reads as it did on its screen (Style::classes). The dark page's are only those that differ from the light's.
 pub fn css() -> String {
     let mut out = String::from("/* made by web/src/screen.rs: the classes of a pane's screen (>_) */\n");
     out.push_str(".screen .bold{font-weight:700}.screen .dim{opacity:.75}.screen .ital{font-style:italic}\n");
@@ -314,16 +330,25 @@ pub fn css() -> String {
         out.push_str(&format!(".c{n}{{color:var(--c{n})}}.g{n}{{background:var(--g{n})}}"));
         out.push(if n % 4 == 3 { '\n' } else { ' ' });
     }
+    // the program's own: the 16 as each look has them, the 240 as they are
+    for n in 0..16 {
+        out.push_str(&format!(".k{n}{{color:var(--k{n})}}.h{n}{{background:var(--h{n})}}"));
+        out.push(if n % 4 == 3 { '\n' } else { ' ' });
+    }
+    for n in 16..=255u8 {
+        let own = hex(rgb(n));
+        out.push_str(&format!(".k{n}{{color:{own}}}.h{n}{{background:{own}}}"));
+        out.push(if n % 4 == 3 { '\n' } else { ' ' });
+    }
     let (light, dark) = (colours(&LIGHT), colours(&DARK));
-    let vars = |look: &[(String, String)], but: Option<&[(String, String)]>| {
+    let vars = |look: &[[String; 4]], but: Option<&[[String; 4]]>| {
         let mut v = String::new();
-        for (n, (text, behind)) in look.iter().enumerate() {
-            let same = but.map(|b| &b[n]);
-            if same.is_none_or(|b| b.0 != *text) {
-                v.push_str(&format!("--c{n}:{text};"));
-            }
-            if same.is_none_or(|b| b.1 != *behind) {
-                v.push_str(&format!("--g{n}:{behind};"));
+        for (n, values) in look.iter().enumerate() {
+            for (i, name) in ["c", "g", "k", "h"].iter().enumerate() {
+                let same = but.is_some_and(|b| b[n][i] == values[i]);
+                if !same && (i < 2 || n < 16) {
+                    v.push_str(&format!("--{name}{n}:{};", values[i]));
+                }
             }
         }
         v
@@ -337,14 +362,26 @@ pub fn css() -> String {
     out
 }
 
-/// Each of the 256 colours in a look: as text (every one readable on the screen's
-/// background, the 16 too), and as a background (the 16 as they are, as a terminal has
-/// them; the 240 readable behind the screen's text).
-fn colours(look: &Look) -> Vec<(String, String)> {
-    let behind = |n: usize| look.behind.iter().find(|b| b.0 == n).map_or(look.sixteen[n], |b| b.1);
-    let text = |n: usize| hex(readable(unhex(look.sixteen[n]), look.bg));
-    let sixteen = (0..16).map(|n| (text(n), behind(n).to_string()));
-    let fixed = (16..=255u8).map(|n| (hex(readable(rgb(n), look.bg)), hex(readable(rgb(n), look.fg))));
+/// Each of the 256 colours in a look, `[c, g, k, h]`: made readable, as text on the
+/// screen's background and as a background behind the screen's text; and as the
+/// program's own, as text and as a background with a colour of the program's on it
+/// (the 240 as they are, the 16 as the look has them, tints on the light page).
+fn colours(look: &Look) -> Vec<[String; 4]> {
+    let behind = |n: usize| match look.behind.iter().find(|b| b.0 == n) {
+        Some(b) => unhex(b.1),
+        None if look.tints && n != 0 => readable(unhex(look.sixteen[n]), look.fg),
+        None => unhex(look.sixteen[n]),
+    };
+    let four = |text: [u8; 3], back: [u8; 3]| {
+        [
+            hex(readable(text, look.bg)),
+            hex(readable(back, look.fg)),
+            hex(text),
+            hex(back),
+        ]
+    };
+    let sixteen = (0..16).map(|n| four(unhex(look.sixteen[n]), behind(n)));
+    let fixed = (16..=255u8).map(|n| four(rgb(n), rgb(n)));
     sixteen.chain(fixed).collect()
 }
 

@@ -306,13 +306,15 @@ chat.
 
 **A line is HTML the server escaped**: its text, with each run in a style a `<span>`
 whose classes say how it looks, never a style of its own (the page's CSP allows none).
-The 16 colours are `c0`…`c15` as text and `g0`…`g15` as a background, coloured for the
-page's light and dark; the other 240 of the 256 are `c16`…`c255` and `g16`…`g255`. Any
-colour as text is moved toward black or white where it would be hard to read on that
-look, to at least 4.5 : 1 against the screen's background; a fixed one as a background
-is too, behind the screen's text (the 16 as backgrounds stay as a terminal has them). A
-true colour is the nearest of those 240. Then `bold`, `dim`, `ital`, `ul`, `strike`, and reversed text
-swaps its colours (`cbg` and `gfg` are the screen's own, swapped). `/screen.css` has
+The 16 colours, coloured for the page's light and dark, and the other 240 of the 256
+each have four classes. A colour drawn with the screen's own is made readable there:
+`cN` as text on the screen's background, `gN` as a background behind its text, each
+moved toward black or white to at least 4.5 : 1. A colour drawn with one of the
+program's own is the program's, so the pair reads as it did on its screen: `kN` as text
+on its background, `hN` as a background behind its text (the 240 as they are; the 16
+as the look has them, tints on the light page, where a program's white is dark). A
+true colour is the nearest of those 240. Then `bold`, `dim`, `ital`, `ul`, `strike`,
+and reversed text swaps its colours (`cbg` and `gfg` are the screen's own, swapped). `/screen.css` has
 them all, made by the server (`web/src/screen.rs`). Every other escape sequence is
 dropped (cursor moves, a link's address, a title), as is one cut off at a line's end,
 and every control character but a tab: whatever a pane prints stays text, so nothing
