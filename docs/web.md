@@ -45,7 +45,8 @@ prints one that would replace another app:
 - **Something else is on it, or it's funneled** (on the internet): it says what's there,
   and suggests the first port from 8444 up that nothing uses and that isn't funneled,
   with the `bullpen config --global --web-port N` and `tailscale serve --bg --https=N`
-  lines to run, then `bullpen web` again. A funneled port is refused even when it's this
+  lines to run, then `bullpen web` again. When this socket is already on another port,
+  for the tailnet only, it suggests that one instead, with just the `bullpen config` line. A funneled port is refused even when it's this
   socket's: the page is for your tailnet only, and it never suggests `tailscale funnel`.
 - **Tailscale can't be read**: it says why, and prints the line for its port, to check
   by hand.

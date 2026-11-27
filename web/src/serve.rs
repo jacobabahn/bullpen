@@ -27,8 +27,14 @@ pub enum Plan {
     Serve,
     /// This socket is already there, for the tailnet only: nothing to run.
     Already,
-    /// Something else is there, or it's funneled (why, as said): use the free port `to`.
-    Move { why: String, funneled: bool, to: u16 },
+    /// Something else is there, or it's funneled (why, as said): use port `to`, which
+    /// is free, or already this socket's for the tailnet only (served).
+    Move {
+        why: String,
+        funneled: bool,
+        to: u16,
+        served: bool,
+    },
 }
 
 /// A `tailscale` command's JSON output.
@@ -108,14 +114,15 @@ pub fn plan(ports: &BTreeMap<u16, Port>, port: u16, sock: &Path) -> Plan {
         return Plan::Serve;
     };
     let ours = format!("unix:{}", sock.display());
-    let only_ours = p.handlers.len() == 1 && p.handlers[0] == ("/".to_string(), ours.clone());
+    let only_ours = is_ours(p, &ours);
     if only_ours && !p.funneled {
         return Plan::Already;
     }
     let internet = "funneled (on the internet)";
     let why = match &p.handlers[..] {
         _ if only_ours => format!("Tailscale serves this socket on port {port}, but it's {internet}"),
-        [] => format!("Port {port} is {internet}"),
+        [] if p.funneled => format!("Port {port} is {internet}"),
+        [] => format!("Port {port} is taken: Tailscale uses it"),
         hs => {
             let what: Vec<String> = hs.iter().map(|(path, t)| describe(path, t, &ours)).collect();
             let funnel = if p.funneled {
@@ -129,11 +136,20 @@ pub fn plan(ports: &BTreeMap<u16, Port>, port: u16, sock: &Path) -> Plan {
             )
         }
     };
+    let elsewhere = ports
+        .iter()
+        .find(|(n, q)| **n != port && !q.funneled && is_ours(q, &ours));
     Plan::Move {
         why,
         funneled: p.funneled,
-        to: spare(ports),
+        to: elsewhere.map_or_else(|| spare(ports), |(n, _)| *n),
+        served: elsewhere.is_some(),
     }
+}
+
+/// Whether this socket, at "/", is all a port serves.
+fn is_ours(p: &Port, ours: &str) -> bool {
+    matches!(&p.handlers[..], [(path, target)] if path == "/" && target == ours)
 }
 
 /// One handler, as said: "http://127.0.0.1:3000", or "/docs → /srv/docs".
@@ -175,10 +191,26 @@ pub fn say(plan: Result<Plan, String>, host: &str, port: u16, sock: &Path, users
             format!("Tailscale already serves it on port {port}, to your tailnet only: nothing to run."),
             format!("Open {}", open(port)),
         ],
-        Ok(Plan::Move { why, funneled, to }) => {
+        Ok(Plan::Move {
+            why,
+            funneled,
+            to,
+            served,
+        }) => {
             let mut lines = vec![why + "."];
             if funneled {
                 lines.push("bullpen web is for your tailnet only: it refuses a funneled port.".into());
+            }
+            if served {
+                lines.extend([
+                    format!("Tailscale already serves it on port {to}, to your tailnet only: use that one, run"),
+                    format!("  bullpen config --global --web-port {to}"),
+                    format!(
+                        "then stop this one (ctrl-c), start `bullpen web` again and open {}",
+                        open(to)
+                    ),
+                ]);
+                return lines;
             }
             lines.extend([
                 format!("Use port {to} instead (free, and not funneled): run these once (the second stays until `tailscale serve reset`):"),

@@ -205,6 +205,19 @@ class WebTest(WebCase):
         self.assertIn(f"Open https://{HOST}:8444/", said)
         self.assertNotIn("tailscale serve --bg", said)
 
+    def test_its_own_port_taken_and_this_socket_on_another_is_that_one(self):
+        self.tailscale_serves({"TCP": {"443": {"HTTPS": True}, "8444": {"HTTPS": True}},
+                               "Web": {f"{HOST}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3100"}}},
+                                       f"{HOST}:8444": {"Handlers": {"/": {"Proxy": f"unix:{self.sock}"}}}},
+                               "AllowFunnel": {f"{HOST}:443": True}})
+        _, said = self.serve()
+        self.assertIn("Port 443 is taken", said)
+        self.assertIn("Tailscale already serves it on port 8444, to your tailnet only", said)
+        self.assertIn("\n  bullpen config --global --web-port 8444\n", said)
+        self.assertIn(f"https://{HOST}:8444/", said)
+        self.assertNotIn("tailscale serve --bg", said)
+        self.assertNotIn("8445", said)
+
     def test_when_tailscale_cant_be_read_it_prints_the_line_for_its_port(self):
         self.tailscale_serves(None)
         _, said = self.serve()

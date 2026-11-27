@@ -34,13 +34,15 @@ fn a_port_another_app_has_and_funnels_moves_to_8444() {
         Plan::Move {
             why: "Port 443 is taken: Tailscale serves http://127.0.0.1:3100 there, funneled (on the internet)".into(),
             funneled: true,
-            to: 8444
+            to: 8444,
+            served: false,
         }
     );
     match plan_for(&others(), 7448) {
         Plan::Move {
             funneled: false,
             to: 8444,
+            served: false,
             why,
         } => assert!(why.contains("http://127.0.0.1:8890"), "{why}"),
         p => panic!("{p:?}"),
@@ -78,6 +80,45 @@ fn this_socket_already_there_is_nothing_to_run() {
 }
 
 #[test]
+fn this_socket_already_on_another_port_is_the_one_suggested() {
+    let mut s = others();
+    s["TCP"]["8444"] = json!({"HTTPS": true});
+    s["Web"]["box.ts.net:8444"] = json!({"Handlers": {"/": {"Proxy": "http://127.0.0.1:1"}}});
+    s["TCP"]["9000"] = json!({"HTTPS": true});
+    s["Web"]["box.ts.net:9000"] = json!({"Handlers": {"/": {"Proxy": format!("unix:{SOCK}")}}});
+    match plan_for(&s, 443) {
+        Plan::Move {
+            to: 9000, served: true, ..
+        } => {}
+        p => panic!("{p:?}"),
+    }
+    // not when it's funneled there too
+    s["AllowFunnel"]["box.ts.net:9000"] = json!(true);
+    match plan_for(&s, 443) {
+        Plan::Move {
+            to: 8445,
+            served: false,
+            ..
+        } => {}
+        p => panic!("{p:?}"),
+    }
+}
+
+#[test]
+fn a_port_used_with_no_handler_is_taken_not_funneled() {
+    let s = json!({"TCP": {"8444": {"HTTPS": true}}});
+    assert_eq!(
+        plan_for(&s, 8444),
+        Plan::Move {
+            why: "Port 8444 is taken: Tailscale uses it".into(),
+            funneled: false,
+            to: 8445,
+            served: false,
+        }
+    );
+}
+
+#[test]
 fn this_socket_funneled_is_refused() {
     let mut s = json!({"Web": {"box.ts.net:443": {"Handlers": {"/": {"Proxy": format!("unix:{SOCK}")}}}}});
     s["AllowFunnel"] = json!({"box.ts.net:443": true});
@@ -85,6 +126,7 @@ fn this_socket_funneled_is_refused() {
         Plan::Move {
             funneled: true,
             to: 8444,
+            served: false,
             why,
         } => assert!(
             why.contains("serves this socket on port 443, but it's funneled"),
@@ -124,6 +166,21 @@ fn it_says_what_to_run_and_never_funnel() {
     ] {
         assert!(moved.contains(line), "{line:?} in {moved}");
     }
+    let elsewhere = say(
+        Ok(Plan::Move {
+            why: "Port 443 is taken".into(),
+            funneled: false,
+            to: 9000,
+            served: true,
+        }),
+        443,
+    );
+    assert!(elsewhere.contains("already serves it on port 9000"), "{elsewhere}");
+    assert!(
+        elsewhere.contains("\n  bullpen config --global --web-port 9000\n"),
+        "{elsewhere}"
+    );
+    assert!(!elsewhere.contains("tailscale serve --bg"), "{elsewhere}");
     let unread = say(Err("`tailscale serve status --json`: no such file".into()), 443);
     assert!(
         unread.starts_with("Couldn't read what Tailscale serves (`tailscale"),
@@ -133,7 +190,7 @@ fn it_says_what_to_run_and_never_funnel() {
         unread.contains("\n  tailscale serve --bg unix:/s/web.sock\n"),
         "{unread}"
     );
-    for said in [free, there, moved, unread] {
+    for said in [free, there, moved, elsewhere, unread] {
         assert!(!said.contains("tailscale funnel"), "{said}");
     }
 }
