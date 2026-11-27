@@ -1,0 +1,24 @@
+
+ ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Haiku 5.5 · Claude Max
+ ▝▝   ▝▝   /…/35685493-fb69-4e8a-bdb5-dbc6ee58f53e/scratchpad/askrepo
+
+
+❯ This is a test of the AskUserQuestion tool. Use no tool other than            
+  AskUserQuestion, ever, in this session. Now call AskUserQuestion once with    
+  exactly one question: question "Which fruit?", header "Fruit", multiSelect    
+  false, options Apple (description "red"), Banana (description "yellow"),      
+  Cherry (description "small"). After I answer, just say what I chose in one    
+  line.                                                                         
+
+● Answered Claude's questions:
+  ⎿  · Which fruit? → Banana
+
+● You chose Banana.
+
+✻ Brewed for 2s · done 10:07 AM
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  -- INSERT -- ⏵⏵ auto mode on (shift+tab to cycle) · ← 1 agent

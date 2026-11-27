@@ -1,0 +1,24 @@
+
+❯ Next: call AskUserQuestion once with one question: question "Which            
+  toppings?", header "Toppings", multiSelect true, options Cheese, Olives,      
+  Basil, Onion (each with a one-word description). Then say what I chose in one 
+  line.                                                                         
+────────────────────────────────────────────────────────────────────────────────
+←  ☐ Toppings  ✔ Submit  →
+
+Which toppings?
+
+❯ 1. [ ] Cheese
+         dairy
+  2. [ ] Olives
+         briny
+  3. [ ] Basil
+         herbal
+  4. [ ] Onion
+         sharp
+  5. [ ] Type something
+     Submit
+────────────────────────────────────────────────────────────────────────────────
+  6. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

@@ -1,0 +1,24 @@
+
+✻ Brewed for 2s · done 10:07 AM
+
+❯ Next: call AskUserQuestion once with two questions in the one call. First:    
+  question "Which colour?", header "Colour", multiSelect false, options Red,    
+  Green, Blue (each with a one-word description). Second: question "Which       
+  size?", header "Size", multiSelect false, options Small, Medium, Large (each  
+  with a one-word description). Then say what I chose in one line.              
+────────────────────────────────────────────────────────────────────────────────
+←  ☐ Colour  ☐ Size  ✔ Submit  →
+
+Which colour?
+
+❯ 1. Red
+     warm
+  2. Green
+     natural
+  3. Blue
+     cool
+  4. Type something.
+────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel
