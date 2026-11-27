@@ -15,6 +15,8 @@ mod fleet;
 mod markdown;
 mod prompt;
 mod routes;
+mod screen;
+mod screens;
 mod serve;
 mod transcripts;
 mod watch;
@@ -78,7 +80,13 @@ fn run(argv: &[String]) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     rt.block_on(async move {
         let listener = tokio::net::UnixListener::from_std(listener).map_err(|e| e.to_string())?;
-        let app = routes::app(gate, snapshot, transcripts, runner);
+        let app = routes::App {
+            screens: screens::Screens::new(args.bullpen.clone(), args.state.clone(), snapshot.clone()),
+            latest: snapshot,
+            transcripts,
+            runner,
+        };
+        let app = routes::app(gate, app);
         axum::serve(listener, app).await.map_err(|e| e.to_string())
     })
 }

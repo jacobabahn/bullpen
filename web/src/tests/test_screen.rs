@@ -1,0 +1,174 @@
+use super::{contrast, css, lines, rgb, true_colour, DARK, LIGHT};
+
+fn one(line: &str) -> String {
+    lines(&[line.to_string()]).remove(0)
+}
+
+#[test]
+fn plain_text_is_bare_and_escaped() {
+    assert_eq!(one("just words"), "just words");
+    assert_eq!(
+        one("a & b < c > d \"e\" 'f'"),
+        "a &amp; b &lt; c &gt; d &quot;e&quot; &#39;f&#39;"
+    );
+    assert_eq!(one(""), "");
+}
+
+#[test]
+fn the_sixteen_colours_are_classes() {
+    assert_eq!(one("\x1b[31mred\x1b[0m plain"), "<span class=\"c1\">red</span> plain");
+    assert_eq!(one("\x1b[44mon blue\x1b[49m"), "<span class=\"g4\">on blue</span>");
+    assert_eq!(
+        one("\x1b[92mbright\x1b[39m \x1b[107mback"),
+        "<span class=\"c10\">bright</span> <span class=\"g15\">back</span>"
+    );
+    assert_eq!(one("\x1b[30;47mboth"), "<span class=\"c0 g7\">both</span>");
+}
+
+#[test]
+fn attributes_and_their_resets() {
+    assert_eq!(
+        one("\x1b[1mb\x1b[22m \x1b[2md\x1b[22m \x1b[3mi\x1b[23m \x1b[4mu\x1b[24m \x1b[9ms\x1b[29m"),
+        "<span class=\"bold\">b</span> <span class=\"dim\">d</span> <span class=\"ital\">i</span> \
+         <span class=\"ul\">u</span> <span class=\"strike\">s</span>"
+    );
+    assert_eq!(
+        one("\x1b[1;2;3;4mall\x1b[mnone"),
+        "<span class=\"bold dim ital ul\">all</span>none"
+    );
+    assert_eq!(one("\x1b[4:3mcurly\x1b[4:0mnot"), "<span class=\"ul\">curly</span>not");
+    assert_eq!(
+        one("\x1b[1;31mx\x1b[0;32my"),
+        "<span class=\"c1 bold\">x</span><span class=\"c2\">y</span>"
+    );
+}
+
+#[test]
+fn reverse_swaps_text_and_background() {
+    assert_eq!(one("\x1b[7mrev\x1b[27m"), "<span class=\"cbg gfg\">rev</span>");
+    assert_eq!(one("\x1b[31;44;7mrev"), "<span class=\"c4 g1\">rev</span>");
+    assert_eq!(one("\x1b[33;7mrev"), "<span class=\"cbg g3\">rev</span>");
+}
+
+#[test]
+fn the_256_colours_are_classes() {
+    assert_eq!(one("\x1b[38;5;196mred"), "<span class=\"c196\">red</span>");
+    assert_eq!(one("\x1b[48;5;236mbar"), "<span class=\"g236\">bar</span>");
+    assert_eq!(one("\x1b[38:5:9mbright"), "<span class=\"c9\">bright</span>");
+    assert_eq!(one("\x1b[38;5;256mtoo far"), "too far");
+    assert_eq!(
+        one("\x1b[38;5;21;1mthen bold"),
+        "<span class=\"c21 bold\">then bold</span>"
+    );
+}
+
+#[test]
+fn a_true_colour_is_the_nearest_fixed_one() {
+    assert_eq!(one("\x1b[38;2;255;0;0mred"), "<span class=\"c196\">red</span>");
+    assert_eq!(one("\x1b[38:2::255:0:0mred"), "<span class=\"c196\">red</span>");
+    assert_eq!(one("\x1b[38:2:255:0:0mred"), "<span class=\"c196\">red</span>");
+    assert_eq!(one("\x1b[48;2;55;55;55mgrey;1"), "<span class=\"g237\">grey;1</span>");
+    // Claude Code's orange, and its own index once more
+    let orange = true_colour(215, 119, 87).unwrap();
+    assert_eq!(rgb(orange), [215, 135, 95]);
+    assert_eq!(true_colour(256, 0, 0), None);
+    assert_eq!(one("\x1b[38;2;300;0;0mno"), "no");
+    // never one of the themed 16, even for pure black and white
+    assert_eq!(
+        (true_colour(0, 0, 0), true_colour(255, 255, 255)),
+        (Some(16), Some(231))
+    );
+    // an underline's colour is read past and left out
+    assert_eq!(one("\x1b[58;2;1;2;3;1mx"), "<span class=\"bold\">x</span>");
+}
+
+#[test]
+fn a_style_carries_on_to_the_next_line() {
+    let out = lines(&["\x1b[32mstarts".into(), "goes on\x1b[0m".into(), "plain".into()]);
+    assert_eq!(
+        out,
+        [
+            "<span class=\"c2\">starts</span>",
+            "<span class=\"c2\">goes on</span>",
+            "plain"
+        ]
+    );
+}
+
+#[test]
+fn what_a_pane_prints_stays_text() {
+    assert_eq!(
+        one("<script>alert(1)</script>"),
+        "&lt;script&gt;alert(1)&lt;/script&gt;"
+    );
+    assert_eq!(
+        one("\x1b[31m\"><img src=x onerror=alert(1)>"),
+        "<span class=\"c1\">&quot;&gt;&lt;img src=x onerror=alert(1)&gt;</span>"
+    );
+    // the parameters can't reach the class: anything but digits, ; and : isn't SGR
+    assert_eq!(one("\x1b[3\"onclick=\"x\"mhi"), "nclick=&quot;x&quot;mhi");
+    assert_eq!(one("\x1b[?25lhidden cursor"), "hidden cursor");
+}
+
+#[test]
+fn other_sequences_and_controls_are_dropped() {
+    assert_eq!(one("a\x1b[2Kb\x1b[10;20Hc"), "abc");
+    // a link: its text stays, its address goes
+    assert_eq!(
+        one("\x1b]8;;https://example.com\x07here\x1b]8;;\x1b\\ done"),
+        "here done"
+    );
+    assert_eq!(one("\x1b(Bx\x1b7y\x1b=z"), "xyz");
+    assert_eq!(one("bell\x07 back\x08 nul\x00 c1\u{9b}31m"), "bell back nul c131m");
+    assert_eq!(one("tab\there"), "tab\there");
+    assert_eq!(one("\x1bé"), "é");
+}
+
+#[test]
+fn a_cut_off_sequence_takes_the_rest_of_the_line() {
+    assert_eq!(one("ok\x1b[38;5;19"), "ok");
+    assert_eq!(one("ok\x1b[31"), "ok");
+    assert_eq!(one("ok\x1b"), "ok");
+    assert_eq!(one("ok\x1b]8;;https://never.closed"), "ok");
+    assert_eq!(one("ok\x1b("), "ok");
+    // and the next line is read as it is
+    let out = lines(&["\x1b[1mbold\x1b[3".into(), "next".into()]);
+    assert_eq!(
+        out,
+        ["<span class=\"bold\">bold</span>", "<span class=\"bold\">next</span>"]
+    );
+}
+
+#[test]
+fn a_sequence_cut_by_a_stray_byte_is_dropped() {
+    assert_eq!(one("a\x1b[3\u{e9}b"), "a\u{e9}b");
+}
+
+#[test]
+fn the_stylesheet_has_every_class_readable_in_both_looks() {
+    let css = css();
+    for n in [0, 7, 15, 16, 196, 231, 255] {
+        assert!(css.contains(&format!(".screen .c{n} {{")), "c{n}");
+        assert!(css.contains(&format!(".screen .g{n} {{")), "g{n}");
+    }
+    assert!(css.contains("--ansi-15: #1b211e;"));
+    assert!(css.contains("@media (prefers-color-scheme: dark) {\n:root:not([data-theme=\"light\"]) {"));
+    assert!(css.contains(":root[data-theme=\"dark\"] .screen .c16 { color: "));
+    // white text is dark on the light page; black text light on the dark
+    let light = css.lines().find(|l| l.starts_with(".screen .c231 ")).unwrap();
+    assert!(!light.contains("color: #ffffff;"), "{light}");
+    let dark = css
+        .lines()
+        .find(|l| l.starts_with(":root[data-theme=\"dark\"] .screen .c16 "))
+        .unwrap();
+    assert!(!dark.contains("color: #000000;"), "{dark}");
+    for n in 16..=255u8 {
+        let c = rgb(n);
+        assert!(contrast(super::readable(c, LIGHT.bg), LIGHT.bg) >= 3.0, "{n} on light");
+        assert!(contrast(super::readable(c, DARK.bg), DARK.bg) >= 3.0, "{n} on dark");
+        assert!(
+            contrast(super::readable(c, LIGHT.fg), LIGHT.fg) >= 3.0,
+            "{n} behind light's text"
+        );
+    }
+}

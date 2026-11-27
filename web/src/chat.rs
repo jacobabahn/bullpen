@@ -14,7 +14,7 @@ use std::path::PathBuf;
 pub const PAGE: usize = 200;
 
 /// Whose chat is asked for.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Target {
     pub repo: String,
     pub id: String,

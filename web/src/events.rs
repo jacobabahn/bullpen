@@ -3,11 +3,14 @@
 //! snapshot's number), a `ping` every 15 seconds, which keeps proxies and Safari from
 //! closing a quiet stream, and the watched chat's `chat` events: what each read of its
 //! transcript made or changed; while the watched agent is blocked, its `prompt` card
-//! (prompt.rs); and a `done` for each slow action that ends (act.rs), for any task.
+//! (prompt.rs); with `screen=1` the `screen` event: the pane's screen each time its poll
+//! reads it changed (screens.rs); and a `done` for each slow action that ends (act.rs),
+//! for any task.
 
-use crate::act::Runner;
 use crate::chat::{self, Target, Where};
 use crate::fleet::Latest;
+use crate::routes::App;
+use crate::screens::Screens;
 use crate::transcripts::{Missed, Open, Transcripts, Update, Watching};
 use axum::response::sse::{Event, Sse};
 use bullpen_core::chat::Source;
@@ -24,26 +27,27 @@ const PING: Duration = Duration::from_secs(15);
 /// How often a watched chat with no transcript yet is looked for again.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 
-/// The chat a stream watches: whose, and the offset the page read it to (`cursor`).
+/// The chat a stream watches: whose, the offset the page read it to (`cursor`), and
+/// whether its pane's screen is watched too (`>_` is open).
 pub struct Watch {
     pub target: Target,
     pub cursor: Option<u64>,
+    pub screen: bool,
 }
 
-pub fn stream(
-    latest: Latest,
-    all: Arc<Transcripts>,
-    runner: Arc<Runner>,
-    watch: Option<Watch>,
-) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+pub fn stream(app: App, watch: Option<Watch>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let (tx, rx) = mpsc::channel(16);
+    let latest = app.latest.clone();
     if let Some(w) = watch {
         if let Some(whose) = acted_on(&latest, &w.target) {
-            tokio::spawn(crate::prompt::follow(latest.clone(), runner.clone(), whose, tx.clone()));
+            tokio::spawn(crate::prompt::follow(latest.clone(), app.runner.clone(), whose, tx.clone()));
         }
-        tokio::spawn(follow(latest.clone(), all, w, tx));
+        if w.screen {
+            tokio::spawn(follow_screen(app.screens.clone(), w.target.clone(), tx.clone()));
+        }
+        tokio::spawn(follow(latest.clone(), app.transcripts, w, tx));
     }
-    let done = BroadcastStream::new(runner.done()).filter_map(|d| {
+    let done = BroadcastStream::new(app.runner.done()).filter_map(|d| {
         let d = d.ok()?; // one missed while the stream lagged is gone
         Some(Event::default().event("done").data(bullpen_core::json::dumps_line(&d)))
     });
@@ -191,4 +195,27 @@ async fn send(tx: &mpsc::Sender<Event>, data: &Value) {
         .event("chat")
         .data(bullpen_core::json::dumps_line(data));
     let _ = tx.send(event).await;
+}
+
+/// Send the watched screen's `screen` events until the stream goes: what its poll last
+/// read on connecting (once it has read it), then each read that changed it. Its watch
+/// goes with this, and the poll with the last watch.
+async fn follow_screen(screens: Arc<Screens>, t: Target, tx: mpsc::Sender<Event>) {
+    let mut watching = screens.watch(&t);
+    watching.rx.mark_changed();
+    loop {
+        tokio::select! {
+            _ = tx.closed() => return,
+            changed = watching.rx.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                let read = watching.rx.borrow_and_update().clone();
+                if let Some(v) = read {
+                    let event = Event::default().event("screen").data(bullpen_core::json::dumps_line(&v));
+                    let _ = tx.send(event).await;
+                }
+            }
+        }
+    }
 }
