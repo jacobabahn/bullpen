@@ -302,11 +302,11 @@ const CONTRAST: f64 = 4.5;
 /// `/screen.css`: the screen's classes, and the colours they take as variables on
 /// `.screen` (`--cN` as text, `--gN` as a background): the 16 for the light page and
 /// the dark, and the 240 fixed ones, each moved toward black or white where it would
-/// be hard to read (text on the screen's background, the screen's text on a
-/// background). The dark page's are only those that differ from the light's.
+/// be hard to read (any colour as text on the screen's background, a fixed one behind
+/// the screen's text). The dark page's are only those that differ from the light's.
 pub fn css() -> String {
     let mut out = String::from("/* made by web/src/screen.rs: the classes of a pane's screen (>_) */\n");
-    out.push_str(".screen .bold{font-weight:700}.screen .dim{opacity:.62}.screen .ital{font-style:italic}\n");
+    out.push_str(".screen .bold{font-weight:700}.screen .dim{opacity:.75}.screen .ital{font-style:italic}\n");
     out.push_str(".screen .ul{text-decoration-line:underline}.screen .strike{text-decoration-line:line-through}\n");
     out.push_str(".screen .ul.strike{text-decoration-line:underline line-through}\n");
     out.push_str(".screen .cbg{color:var(--term-bg)}.screen .gfg{background:var(--term-fg)}\n");
@@ -337,10 +337,13 @@ pub fn css() -> String {
     out
 }
 
-/// Each of the 256 colours in a look: as text, and as a background.
+/// Each of the 256 colours in a look: as text (every one readable on the screen's
+/// background, the 16 too), and as a background (the 16 as they are, as a terminal has
+/// them; the 240 readable behind the screen's text).
 fn colours(look: &Look) -> Vec<(String, String)> {
     let behind = |n: usize| look.behind.iter().find(|b| b.0 == n).map_or(look.sixteen[n], |b| b.1);
-    let sixteen = (0..16).map(|n| (look.sixteen[n].to_string(), behind(n).to_string()));
+    let text = |n: usize| hex(readable(unhex(look.sixteen[n]), look.bg));
+    let sixteen = (0..16).map(|n| (text(n), behind(n).to_string()));
     let fixed = (16..=255u8).map(|n| (hex(readable(rgb(n), look.bg)), hex(readable(rgb(n), look.fg))));
     sixteen.chain(fixed).collect()
 }
@@ -375,6 +378,12 @@ fn luminance(c: [u8; 3]) -> f64 {
 fn contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
     let (la, lb) = (luminance(a), luminance(b));
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// `#rrggbb` as its three values.
+fn unhex(s: &str) -> [u8; 3] {
+    let at = |i: usize| u8::from_str_radix(&s[1 + 2 * i..3 + 2 * i], 16).expect("one of ours");
+    [at(0), at(1), at(2)]
 }
 
 fn hex(c: [u8; 3]) -> String {

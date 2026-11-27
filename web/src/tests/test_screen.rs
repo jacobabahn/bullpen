@@ -1,4 +1,4 @@
-use super::{contrast, css, lines, rgb, true_colour, CONTRAST, DARK, LIGHT};
+use super::{colours, contrast, css, lines, rgb, true_colour, unhex, CONTRAST, DARK, LIGHT};
 
 fn one(line: &str) -> String {
     lines(&[line.to_string()]).remove(0)
@@ -177,24 +177,17 @@ fn the_stylesheet_has_every_colour_readable_in_both_looks() {
     assert_eq!(dark("--c15"), Some("#ffffff".into()));
     assert_ne!(dark("--c16"), Some("#000000".into()));
     assert!(dark("--c16").is_some() && dark("--c16") == media("--c16"));
-    for n in 16..=255u8 {
-        let c = rgb(n);
-        assert!(
-            contrast(super::readable(c, LIGHT.bg), LIGHT.bg) >= CONTRAST,
-            "{n} on light"
-        );
-        assert!(
-            contrast(super::readable(c, DARK.bg), DARK.bg) >= CONTRAST,
-            "{n} on dark"
-        );
-        assert!(
-            contrast(super::readable(c, LIGHT.fg), LIGHT.fg) >= 3.0,
-            "{n} behind light's text"
-        );
-        assert!(
-            contrast(super::readable(c, DARK.fg), DARK.fg) >= 3.0,
-            "{n} behind dark's text"
-        );
+    for look in [&LIGHT, &DARK] {
+        for (n, (text, behind)) in colours(look).iter().enumerate() {
+            assert!(contrast(unhex(text), look.bg) >= CONTRAST, "c{n} {text}");
+            if n >= 16 {
+                assert!(contrast(unhex(behind), look.fg) >= CONTRAST, "g{n} {behind}");
+            }
+            assert!(var(&css, ".screen{", &format!("--c{n}")).is_some(), "c{n}");
+        }
     }
+    // the 16 hand-picked as text are made readable too: light's bright black, dark's black
+    assert_ne!(light("--c8"), Some("#8b958f".into()));
+    assert_ne!(dark("--c0"), Some("#3a423d".into()));
     assert!(css.len() < 40 * 1024, "{} bytes", css.len());
 }

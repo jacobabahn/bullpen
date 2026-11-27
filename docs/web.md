@@ -156,7 +156,7 @@ else. It draws what the server sends and decides little itself.
   chats yet gets "Chat isn't served yet".
 - **`>_`**, beside Chat in the header, shows the agent's pane's screen in place of its
   chat: the end of it, in its colours, in a monospace face sized so 80 columns (or its
-  widest line) fit across, from 13 down to 9 points; narrower than that, it scrolls
+  widest line) fit across, from 13 down to 9 px; narrower than that, it scrolls
   sideways. It updates with each `screen` event (the stream is opened again with
   `screen=1`, from the chat's `cursor`, so the chat misses nothing meanwhile). Under it
   are the prompt's options as keys, when its agent waits at one, and the line to type to
@@ -307,10 +307,11 @@ chat.
 **A line is HTML the server escaped**: its text, with each run in a style a `<span>`
 whose classes say how it looks, never a style of its own (the page's CSP allows none).
 The 16 colours are `c0`…`c15` as text and `g0`…`g15` as a background, coloured for the
-page's light and dark; the other 240 of the 256 are `c16`…`c255` and `g16`…`g255`,
-each moved toward black or white where it would be hard to read on that look (at least
-4.5 : 1 against the screen's background, or behind its text); a true colour is the
-nearest of those 240. Then `bold`, `dim`, `ital`, `ul`, `strike`, and reversed text
+page's light and dark; the other 240 of the 256 are `c16`…`c255` and `g16`…`g255`. Any
+colour as text is moved toward black or white where it would be hard to read on that
+look, to at least 4.5 : 1 against the screen's background; a fixed one as a background
+is too, behind the screen's text (the 16 as backgrounds stay as a terminal has them). A
+true colour is the nearest of those 240. Then `bold`, `dim`, `ital`, `ul`, `strike`, and reversed text
 swaps its colours (`cbg` and `gfg` are the screen's own, swapped). `/screen.css` has
 them all, made by the server (`web/src/screen.rs`). Every other escape sequence is
 dropped (cursor moves, a link's address, a title), as is one cut off at a line's end,
