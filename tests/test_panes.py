@@ -180,6 +180,7 @@ class BackgroundTest(PanesBase):
         pid = json.loads(self.bp("prompt", tid).stdout)["id"]
         self.bp("answer", tid, "2", "--prompt", pid)
         self.assertEqual(self.typed()[-1], (blk, "2"))
+        (self.fake / f"screen_{blk}").write_text("● Done.\n\n❯ \n")  # answered: its input again
         self.bp("tell", tid, "One more thing.")
         self.assertEqual(self.typed()[-1], (blk, "One more thing."))
         self.assertEqual(self.where(blk), "detached")  # none of it showed the pane

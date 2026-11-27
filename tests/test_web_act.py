@@ -192,6 +192,10 @@ class ActTest(ActCase):
         self.assertEqual((status, said["ok"]), (200, False))
         self.assertIn(f"something is half-typed in {tid}'s pane: nothing was sent", said["error"])
         self.assertEqual(len(self.typed()), sent)
+        (self.fake / f"screen_{blk}").write_text(self.PERMISSION)  # nor into a prompt's menu
+        said = self.post(f"/api/proj/{tid}/tell", {"text": "Also this"})[1]
+        self.assertIn(f"{tid}'s agent is at a prompt: answer it first", said["error"])
+        self.assertEqual(len(self.typed()), sent)
         (self.fake / f"screen_{blk}").write_text("● Done.\n\n❯ \n")
         self.assertTrue(self.post(f"/api/proj/{tid}/tell", {"text": "Also this"})[1]["ok"])
 
