@@ -776,7 +776,8 @@
     drawDrawer();
   }
 
-  /** The tour; with none yet (start), Tour starts writing one, which opens once written. */
+  /** The tour; with none yet, or one that failed (start), Tour starts writing one, which
+   * opens once written. */
   async function readTour(start) {
     const d = act.drawer, sel = route();
     const out = await read(`/api/tour/${enc(sel.repo)}/${enc(sel.id)}`);
@@ -784,7 +785,7 @@
     if (!out.ok) Object.assign(d, { state: "error", error: out.error });
     else {
       Object.assign(d, { state: "ok", data: out.body });
-      if (start && out.body.state === "none") {
+      if (start && (out.body.state === "none" || out.body.state === "failed")) {
         d.data.state = "writing";
         run("tour");
       }
