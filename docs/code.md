@@ -78,7 +78,8 @@ grouped by crate and folder, a line per file (each header's first paragraph):
 
 It reads the checkout it's in, so a worktree maps its own code, built or not. There's no
 list to keep: a new module writes its header, and a test (`tests/test_cli.py`) holds
-every module in `core/`, `cli/`, `board/`, `tests/fakes/` and `lua/` to having one.
+every module in `core/`, `cli/`, `board/`, `web/`, `draw/`, `tests/fakes/` and `lua/` to
+having one.
 A module's tests (`tests/test_<module>.rs` in its folder) aren't on the map.
 
 ## The board's drawing
