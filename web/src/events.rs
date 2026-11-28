@@ -40,7 +40,12 @@ pub fn stream(app: App, watch: Option<Watch>) -> Sse<impl Stream<Item = Result<E
     let latest = app.latest.clone();
     if let Some(w) = watch {
         if let Some(whose) = acted_on(&latest, &w.target) {
-            tokio::spawn(crate::prompt::follow(latest.clone(), app.runner.clone(), whose, tx.clone()));
+            tokio::spawn(crate::prompt::follow(
+                latest.clone(),
+                app.runner.clone(),
+                whose,
+                tx.clone(),
+            ));
         }
         if w.screen {
             tokio::spawn(follow_screen(app.screens.clone(), w.target.clone(), tx.clone()));

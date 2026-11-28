@@ -7,7 +7,7 @@ import socket
 import time
 
 from support import setUpModule, tearDownModule  # a temp folder for each module
-from test_web import HOST, ME, UnixConnection, WebCase
+from test_web import HOST, ME, POST, UnixConnection, WebCase
 
 COLOURED = ("\x1b[1m● Bash\x1b[22m(git push)\n\n"
             " \x1b[38;2;215;119;87mDo you want to proceed?\x1b[39m\n"
@@ -28,6 +28,14 @@ class ScreenTest(WebCase):
         self.assertEqual(got, status, body)
         self.assertEqual(headers["Content-Type"], "application/json")
         return json.loads(body)
+
+    def press(self, key, prompt):
+        """A key pressed as the page presses it: (status, what it said), and what's been typed since."""
+        was = len(self.typed())
+        body = json.dumps({"key": key, "prompt": prompt}).encode()
+        status, _, out = self.request(f"/api/act/proj/{self.tid}/answer", "POST", POST, body)
+        self.assertEqual(status, 200, out)
+        return json.loads(out), self.typed()[was:]
 
     def captures(self):
         """How many times the worker's screen was read."""
@@ -83,6 +91,11 @@ class ScreenTest(WebCase):
         self.assertEqual(prompt["id"], json.loads(self.bp("prompt", self.tid).stdout)["id"])
         self.assertEqual(s["lines"][:4], ['<span class="bold">● Bash</span>(git push)', "", " Do you want to proceed?",
                                           " ❯ 1. Yes"])
+        # its key, pressed with its ID as the page presses it; another ID presses nothing
+        said, sent = self.press("2", "0" * 12)
+        self.assertEqual((said["ok"], sent), (False, []))
+        said, sent = self.press("2", prompt["id"])
+        self.assertEqual((said["said"], sent), (f"answered {self.tid}'s worker: 2 (No)", [(self.blk, "2")]))
         # its reviewer's screen isn't the one at the prompt
         self.assertEqual(self.screen_of(f"/api/screen/proj/{self.tid}?who=reviewer")["error"],
                          f"{self.tid} has no reviewer running")

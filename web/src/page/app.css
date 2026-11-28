@@ -309,10 +309,14 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
   white-space: pre; width: max-content; min-width: 100%; }
 .screen.note { font-family: var(--sans); color: #a3ada7; white-space: pre-wrap; width: auto; }
 .screen .probe { position: absolute; visibility: hidden; font-size: 100px; }
-.keys { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.keys { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 8px; }
 .key { display: inline-flex; gap: 8px; align-items: center; border: 1px solid var(--line-2); background: var(--raised);
   border-radius: 10px; padding: 5px 12px 5px 5px; font-size: 13.5px; color: var(--ink); text-align: left; }
-.key:disabled { opacity: .7; }
+.key:not(:disabled):hover { border-color: var(--amber-edge); background: var(--amber-fill); }
+.key:disabled { opacity: .7; cursor: default; }
+.keys .bad { flex-basis: 100%; margin: 0; font-size: 13px; color: var(--red); }
+.keys .pressing { align-self: center; font-size: 12.5px; color: var(--ink-3); }
+.keys[hidden] { display: none; }
 
 /* ---------- ⌘K ---------- */
 .veil { position: fixed; inset: 0; background: var(--veil); display: none; align-items: flex-start; justify-content: center; padding-top: 12vh; z-index: 20; }

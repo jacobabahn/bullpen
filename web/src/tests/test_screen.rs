@@ -250,3 +250,12 @@ fn the_stylesheet_is_one_palette_for_both_looks() {
     assert!(!css.contains("prefers-color-scheme") && !css.contains("data-theme") && !css.contains("var("));
     assert!(css.len() < 20 * 1024, "{} bytes", css.len());
 }
+
+#[test]
+fn a_dim_run_keeps_the_panels_text_and_any_colour_of_its_own() {
+    let css = css();
+    // over app.css's own .dim, and under each colour (the same specificity: the later wins)
+    let dim = css.find(".screen .dim{opacity:.75;color:inherit}").unwrap();
+    assert!((0..256).all(|n| css.find(&format!(".screen .c{n}{{")).unwrap() > dim));
+    assert!(css.find(".screen .cbg{").unwrap() > dim);
+}

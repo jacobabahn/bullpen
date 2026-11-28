@@ -160,8 +160,9 @@ else. It draws what the server sends and decides little itself.
   9 px; narrower than that, it scrolls sideways. It updates with each `screen` event
   (the stream is opened again with `screen=1`, from the chat's `cursor`, so the chat
   misses nothing meanwhile). Under it are the prompt's options as keys, when its agent
-  waits at one, and the line to type to it, as `bullpen tell` (a coordinator's,
-  `bullpen say`) would: both drawn, greyed out, until the page can answer and type.
+  waits at one, pressed as a card's are (`answer`, with the prompt's ID, so a prompt that
+  changed meanwhile is refused and nothing is pressed: [Prompts](#prompts)), and the
+  chat's composer (`tell`, or a coordinator's `say`). No other keys.
 - **Light and dark** follow the system; the sidebar's sun button switches, and the page
   remembers it in that browser.
 

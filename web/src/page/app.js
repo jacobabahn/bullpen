@@ -635,6 +635,7 @@
       act.prompt = p && typeof p === "object" ? p : null;
       if (!act.prompt) act.refused = "";
       drawItems(false);
+      drawKeys();
       drawHint();
     });
     es.addEventListener("done", (e) => {
@@ -1010,6 +1011,7 @@
     if (!sel || !pid) return;
     act.pressed[pid] = { key, sending: true };
     drawItems(false);
+    drawKeys();
     const out = await post(actUrl(sel, "answer"), { key, prompt: pid });
     act.pressed[pid] = out.ok ? { key, sent: true } : {};
     act.refused = out.ok ? "" : (out.error || "It wasn't pressed").replace(/[.:]?\s*nothing was sent$/, "");
@@ -1018,6 +1020,7 @@
       drawDockAgain();
     }
     drawItems(false);
+    drawKeys();
   }
 
   /** The coordinator's question about a task (`bullpen ask`): answered with `reply`. */
@@ -1075,6 +1078,7 @@
     const placeholder = act.instead ? "Tell it what to do instead" : `Message ${to}`;
     const off = offFor(sel);
     return h("div", { class: "dock", id: "dock" }, h("div", { class: "col" },
+      sel.view === "term" ? h("div", { class: "keys", id: "keys", role: "group", "aria-label": "The prompt's keys", hidden: true }) : "",
       h("form", { class: "composer", id: "composer" },
         h("textarea", { rows: "1", id: "say", placeholder, "aria-label": placeholder, disabled: off, enterkeyhint: "send" }),
         h("button", { class: "send", type: "submit", id: "send", "aria-label": "Send", disabled: true }, svg(ICON.up))),
@@ -1084,7 +1088,8 @@
   function hintEl(sel, isCoord, off) {
     const words = act.hint ? act.hint.text
       : off ? "It isn't running: there's nothing to type to."
-      : act.prompt && act.prompt.who === (isCoord ? "coordinator" : sel.who) ? "Answer the card above first: nothing is typed into a prompt."
+      : act.prompt && act.prompt.who === (isCoord ? "coordinator" : sel.who)
+        ? `Answer ${sel.view === "term" ? "its prompt with the keys" : "the card"} above first: nothing is typed into a prompt.`
       : isCoord ? "Typed into its pane as bullpen say types it: once its input is empty, on one line."
       : sel.who === "reviewer" ? "This goes to its worker, as the board's t does: on one line."
       : "Typed into its pane as bullpen tell types it, on one line; never into something half-typed there.";
@@ -1105,6 +1110,7 @@
     $("say").value = typed;
     $("say").focus();
     sized();
+    drawKeys();
   }
 
   /** The textarea as tall as what's in it (up to six lines), and Send only with words. */
@@ -1210,26 +1216,14 @@
     return [
       h("div", { class: "term-bar" }, h("span", { class: "live on" }), h("span", {}, `Live from Rex: ${whose}`), h("span", { class: "at num", id: "screen-at" })),
       h("div", { class: "term", id: "term" }, h("pre", { class: "screen", id: "screen" })),
-      termDock(sel, isCoord),
+      dock(sel, isCoord),
     ];
-  }
-
-  /** The keys and the line under the screen: drawn, but not wired yet. */
-  function termDock(sel, isCoord) {
-    const to = isCoord ? `${sel.id}, ${sel.repo}'s coordinator` : `${sel.id}'s worker`;
-    const placeholder = `Message ${to}`;
-    const via = isCoord ? "bullpen say" : "bullpen tell";
-    return h("div", { class: "dock" }, h("div", { class: "col" },
-      h("div", { class: "keys", id: "keys", role: "group", "aria-label": "The prompt's keys", hidden: true }),
-      h("form", { class: "composer", title: LATER },
-        h("textarea", { rows: "1", placeholder, "aria-label": placeholder, disabled: true }),
-        h("button", { class: "send", type: "submit", "aria-label": "Send", disabled: true }, svg(ICON.up))),
-      h("div", { class: "hint" }, `The prompt's keys are pressed as the board's i presses them, and a line is typed as ${via} types it. Both come next; for now, use the board.`)));
   }
 
   function heardScreen(key, data) {
     let s;
     try { s = JSON.parse(data); } catch (e) { return; }
+    for (const [id, pr] of Object.entries(act.pressed)) if (pr.sent) delete act.pressed[id]; // the screen went on: its keys work again
     screen = { key, lines: s.lines || [], at: s.at, prompt: s.prompt || null, error: s.error || null };
     drawScreen();
   }
@@ -1249,16 +1243,24 @@
     fit(pre);
     if (atEnd) box.scrollTop = box.scrollHeight;
     $("screen-at").textContent = s && s.at ? `read at ${new Date(s.at).toLocaleTimeString()}` : "";
-    drawKeys(s);
+    drawKeys();
   }
 
-  /** The prompt's options as keys, each its key and its label: disabled until the page can answer. */
-  function drawKeys(s) {
-    const keys = $("keys");
-    const opts = s && s.prompt && Array.isArray(s.prompt.options) ? s.prompt.options : [];
+  /** The prompt's options as keys, each its key and its label, pressed in its pane as a
+   * card's are (press): the screen's own prompt, so they match what it shows. */
+  function drawKeys() {
+    const keys = $("keys"), sel = route();
+    if (!keys || !sel) return;
+    const p = screen && screen.key === keyOf(sel) ? screen.prompt : null;
+    const opts = p && Array.isArray(p.options) ? p.options : [];
+    const pr = (p && act.pressed[p.id]) || {};
     keys.hidden = !opts.length;
-    keys.replaceChildren(...opts.map(([key, label]) => h("button", { class: "key", type: "button", disabled: true, title: LATER },
-      h("span", { class: "kbd" }, key), h("span", {}, label))));
+    keys.replaceChildren(
+      act.refused ? h("p", { class: "bad" }, `${act.refused}. These are the keys of the prompt there now.`) : "",
+      ...opts.map(([key, label]) => h("button", { class: "key", type: "button", "data-press": key, "data-prompt": p.id, "data-label": label,
+        disabled: !!(pr.sending || pr.sent), "aria-pressed": String(pr.key === key) }, h("span", { class: "kbd" }, key), h("span", {}, label))),
+      pr.sending ? h("span", { class: "pressing" }, pressedLine(p)) : "");
+    drawHint();
   }
 
   /** The screen's face at the size that fits its widest line (80 columns at least)
@@ -1423,7 +1425,13 @@
       // the chat or >_ for the same agent: the chat is kept, the stream opened again for the screen or without it
       shownView = sel.view;
       screen = null;
+      act.prompt = null; // the stream opened again sends it, if it's still there
+      const typed = $("say") ? $("say").value : "";
       drawMain();
+      if ($("say")) $("say").value = typed;
+      sized();
+      drawConfirm();
+      drawDrawer();
       watch(sel);
     }
   }

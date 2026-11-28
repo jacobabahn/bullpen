@@ -293,10 +293,12 @@ pub fn css() -> String {
     let mut out = String::from("/* made by web/src/screen.rs: a pane's screen (>_), one terminal palette */\n");
     let (bg, fg) = (hex(PANEL_BG), hex(PANEL_FG));
     out.push_str(&format!(".term{{background:{bg}}}.screen{{color:{fg}}}\n"));
-    out.push_str(&format!(".screen .cbg{{color:{bg}}}.screen .gfg{{background:{fg}}}\n"));
-    out.push_str(".screen .bold{font-weight:700}.screen .dim{opacity:.75}.screen .ital{font-style:italic}\n");
+    // app.css has a .dim of its own, with a colour of the page's: a dim run keeps the panel's
+    out.push_str(".screen .dim{opacity:.75;color:inherit}\n");
+    out.push_str(".screen .bold{font-weight:700}.screen .ital{font-style:italic}\n");
     out.push_str(".screen .ul{text-decoration-line:underline}.screen .strike{text-decoration-line:line-through}\n");
     out.push_str(".screen .ul.strike{text-decoration-line:underline line-through}\n");
+    out.push_str(&format!(".screen .cbg{{color:{bg}}}.screen .gfg{{background:{fg}}}\n"));
     for n in 0..=255u8 {
         let c = hex(rgb(n));
         out.push_str(&format!(".screen .c{n}{{color:{c}}}.screen .g{n}{{background:{c}}}"));
