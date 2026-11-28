@@ -31,7 +31,8 @@ FAKE_CARGO = textwrap.dedent("""\
         sys.exit("error[E0425]: cannot find value `x` in this scope")
     home = Path(sys.argv[sys.argv.index("--manifest-path") + 1]).parent
     packages = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "-p"]
-    for package, crate, name in (("bullpen-cli", "cli", "bullpen"), ("bullpen-board", "board", "bullpen-board")):
+    for package, crate, name in (("bullpen-cli", "cli", "bullpen"), ("bullpen-board", "board", "bullpen-board"),
+                                 ("bullpen-web", "web", "bullpen-web")):
         if package not in packages:
             continue
         out = home / "target" / "release" / name
@@ -151,9 +152,12 @@ class BoardBuildTest(unittest.TestCase):
     def board_lines(self):
         return [l for l in self.news_log().splitlines() if " board board: " in l]
 
-    def doctor_board(self):
-        line = next(l for l in self.bp("doctor", ok=False).stdout.splitlines() if " board: " in l)
+    def doctor_line(self, check):
+        line = next(l for l in self.bp("doctor", ok=False).stdout.splitlines() if l.split()[1] == f"{check}:")
         return line.split(None, 1)[0], line.split(": ", 1)[1]
+
+    def doctor_board(self):
+        return self.doctor_line("board")
 
     def test_up_builds_when_the_source_changed_and_not_otherwise(self):
         out = self.bp("up").stdout  # nothing built yet: both programs, in one cargo run
@@ -329,6 +333,42 @@ class BoardBuildTest(unittest.TestCase):
         (self.fake / "cargo_fails").unlink()
         self.bp("build")  # the fix doctor names
         self.assertEqual(self.doctor_board()[0], "ok")
+
+    def test_doctor_checks_bullpen_webs_build(self):
+        self.bp("build")
+        self.assertEqual(self.doctor_line("web"), ("--", f"{self.home} has no web/: nothing to build"))
+        (self.home / "web" / "src").mkdir(parents=True)
+        (self.home / "web" / "Cargo.toml").write_text('[package]\nname = "bullpen-web"\n')
+        (self.home / "web" / "src" / "main.rs").write_text("fn main() {}\n")
+        sh("git", "-C", str(self.home), "add", ".")
+        sh("git", "-C", str(self.home), "-c", "user.name=T", "-c", "user.email=t@example.com",
+           "commit", "-qm", "Add the web server")
+        build = f"run `{self.bin} build`"
+        self.assertEqual(self.doctor_line("web"), ("FAIL", f"not built: {build}"))
+        self.bp("build")  # the fix doctor names
+        web = self.target / "bullpen-web"
+        self.assertEqual(self.doctor_line("web"), ("ok", f"{web}, built from core/, web/ as they are"))
+        self.edit_board("fn main() { v2() }\n", crate="web")
+        self.assertEqual(self.doctor_line("web"), ("FAIL", "older than core/, web/: `bullpen up` rebuilds it in the "
+                                                           f"background, or {build}"))
+        self.assertEqual(self.doctor_board()[0], "ok")  # the board's source is as it was
+        self.edit_board("fn main() { half_done( }\n", commit=False, crate="web")
+        self.assertIn("uncommitted changes", self.doctor_line("web")[1])
+        self.edit_board("fn main() { broken }\n", crate="web")
+        (self.fake / "cargo_fails").write_text("")
+        self.bp("build", ok=False)
+        state, text = self.doctor_line("web")
+        self.assertEqual(state, "FAIL")
+        self.assertIn("its build failed", text)
+
+    def test_doctor_with_a_web_server_of_the_persons_own(self):
+        self.bp("build")
+        own = self.tmp / "my-web"
+        self.env["BULLPEN_WEB"] = str(own)
+        self.assertEqual(self.doctor_line("web"), ("FAIL", f"BULLPEN_WEB is {own}, which isn't an executable file"))
+        own.write_text("#!/bin/sh\n")
+        own.chmod(0o755)
+        self.assertEqual(self.doctor_line("web"), ("ok", f"{own} (BULLPEN_WEB)"))
 
     def install(self):
         shutil.copy2(ROOT / "install.sh", self.home / "install.sh")

@@ -14,12 +14,15 @@ isn't a failure). It checks:
   can't tell what it may read
 - the programs in the coordinator, worker and reviewer commands (Claude Code's
   `claude`, unless you changed them) are on PATH
-- bullpen's command line (`bullpen`) and the board (`board`) are each built from
+- bullpen's command line (`bullpen`), the board (`board`) and
+  [bullpen web](web.md)'s server (`web`) are each built from
   their source as it is now (by hash: see [Rebuilds](rebuilds.md)), or being rebuilt.
   Else it says why: the last build failed (with the log), the source has uncommitted
   changes, or it just hasn't been rebuilt yet; `bullpen build` fixes each. For the
   copy the watcher runs, a build older than its committed source is caught up by the
-  watcher's next check (every 3 minutes: see [Rebuilds](rebuilds.md#the-watchers-check))
+  watcher's next check (every 3 minutes: see [Rebuilds](rebuilds.md#the-watchers-check)).
+  With `BULLPEN_BOARD` or `BULLPEN_WEB` set, the program it names only has to be
+  executable; a copy of bullpen with no `web/` has no web server to build (`--`)
 - the keys are in your Rex config: Rex lists the `bullpen_next`, `bullpen_board`,
   `bullpen_coordinator`, `bullpen_jump` and `bullpen_mission` actions (`rex actions`). With some of them
   listed and one missing, the line is there but Rex loaded an older `keys.lua`: the
@@ -138,7 +141,7 @@ names ("2 problems: keys, watcher."), and writes paths in your home folder with 
 `bullpen doctor --all-repos` checks every repository bullpen has state for (as
 `ls --all-repos` does, it works from anywhere, and leaves out a repo whose checkout is
 gone). The checks about the setup, which are the same for every repo (`rex`,
-`bullpen`, `board`, `cargo`, `keys`, `watcher`, `state`, `temp`, `global`), run once, under
+`bullpen`, `board`, `web`, `cargo`, `keys`, `watcher`, `state`, `temp`, `global`), run once, under
 "Setup, for every repo". Then each repo gets its own (`gh`, `agents`, `config`,
 `setup`, `teardown`, `coordinators`, `copy`, `risk`, `news`, `workers`, `push`) under its name and folder. A repo whose
 board runs an older build shows up on its `coordinators` line, and one whose

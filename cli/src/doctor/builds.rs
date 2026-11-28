@@ -1,15 +1,15 @@
-//! doctor's checks of bullpen's own builds: the command line, the board, and the cargo
-//! that builds them.
+//! doctor's checks of bullpen's own builds: the command line, the board, bullpen web, and
+//! the cargo that builds them.
 
 use super::{Check, DoctorCheck};
-use crate::build::{build_log, building, bullpen_cargo, programs, Program, BOARD, CLI};
+use crate::build::{build_log, building, bullpen_cargo, programs, Program, BOARD, CLI, WEB};
 use bullpen_core::paths::{home, self_bin};
 use bullpen_core::proc::run_in;
 use bullpen_core::text::{splitlines, strip};
 use serde_json::Value;
 use std::path::Path;
 
-pub(super) const CHECKS: &[DoctorCheck] = &[BULLPEN, BOARD_CHECK, CARGO];
+pub(super) const CHECKS: &[DoctorCheck] = &[BULLPEN, BOARD_CHECK, WEB_CHECK, CARGO];
 
 /// os.access(path, X_OK): a folder counts too.
 pub(super) fn executable(path: &Path) -> bool {
@@ -30,17 +30,42 @@ const BOARD_CHECK: DoctorCheck = DoctorCheck {
 
 /// Built from the board's source as it is now (see build::Program).
 pub fn check_board() -> Check {
-    if let Some(b) = std::env::var_os("BULLPEN_BOARD").filter(|b| !b.is_empty()) {
-        let exe: std::path::PathBuf = Path::new(&b).components().collect();
-        if executable(&exe) {
-            return Ok(("ok", format!("{} (BULLPEN_BOARD)", exe.display())));
-        }
-        return Ok((
-            "fail",
-            format!("BULLPEN_BOARD is {}, which isn't an executable file", exe.display()),
-        ));
+    if let Some(own) = check_own("BULLPEN_BOARD") {
+        return Ok(own);
     }
     check_build(&BOARD, "running boards reload when it's done")
+}
+
+/// A program of the person's own choosing, when the variable names one: it only has to run.
+fn check_own(var: &str) -> Option<(&'static str, String)> {
+    let own = std::env::var_os(var).filter(|p| !p.is_empty())?;
+    let exe: std::path::PathBuf = Path::new(&own).components().collect();
+    Some(if executable(&exe) {
+        ("ok", format!("{} ({var})", exe.display()))
+    } else {
+        (
+            "fail",
+            format!("{var} is {}, which isn't an executable file", exe.display()),
+        )
+    })
+}
+
+const WEB_CHECK: DoctorCheck = DoctorCheck {
+    name: "web",
+    shared: true,
+    run: |_| check_web(),
+    ..DoctorCheck::NEW
+};
+
+/// bullpen web's server, built from its source as it is now.
+pub fn check_web() -> Check {
+    if let Some(own) = check_own("BULLPEN_WEB") {
+        return Ok(own);
+    }
+    if !programs(false).contains(&&WEB) {
+        return Ok(("skip", format!("{} has no web/: nothing to build", home().display())));
+    }
+    check_build(&WEB, "a running `bullpen web` starts the new one when it's done")
 }
 
 const BULLPEN: DoctorCheck = DoctorCheck {

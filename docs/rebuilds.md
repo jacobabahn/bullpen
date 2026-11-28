@@ -65,7 +65,7 @@ A merge made by a copy of bullpen from before BP-165 (which doesn't rebuild the
 checkout it merged into), or a plain `git pull`, leaves a copy's build older than its
 source, and the watcher and the boards would run old code until the next `up`. So the
 watcher's periodic `check --fix --all-repos` also compares its own copy's source with
-its build (the test doctor's `bullpen` and `board` lines use) and, when the source is
+its build (the test doctor's `bullpen`, `board` and `web` lines use) and, when the source is
 newer, starts the same background build an accept starts: the same lock, log and
 stamps, the watcher restarted and the boards reloaded when it's done. It never builds
 another copy, and a `check` you run yourself (without `--all-repos`, or without
