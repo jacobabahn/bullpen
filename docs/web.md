@@ -155,13 +155,13 @@ else. It draws what the server sends and decides little itself.
   text as plain text; everything else goes in as text. A server that doesn't serve
   chats yet gets "Chat isn't served yet".
 - **`>_`**, beside Chat in the header, shows the agent's pane's screen in place of its
-  chat: the end of it, in its colours, in a monospace face sized so 80 columns (or its
-  widest line) fit across, from 13 down to 9 px; narrower than that, it scrolls
-  sideways. It updates with each `screen` event (the stream is opened again with
-  `screen=1`, from the chat's `cursor`, so the chat misses nothing meanwhile). Under it
-  are the prompt's options as keys, when its agent waits at one, and the line to type to
-  it, as `bullpen tell` (a coordinator's, `bullpen say`) would: both drawn, greyed out,
-  until the page can answer and type.
+  chat: the end of it, in its colours, on a dark terminal panel in both themes, in a
+  monospace face sized so 80 columns (or its widest line) fit across, from 13 down to
+  9 px; narrower than that, it scrolls sideways. It updates with each `screen` event
+  (the stream is opened again with `screen=1`, from the chat's `cursor`, so the chat
+  misses nothing meanwhile). Under it are the prompt's options as keys, when its agent
+  waits at one, and the line to type to it, as `bullpen tell` (a coordinator's,
+  `bullpen say`) would: both drawn, greyed out, until the page can answer and type.
 - **Light and dark** follow the system; the sidebar's sun button switches, and the page
   remembers it in that browser.
 
@@ -306,16 +306,13 @@ chat.
 
 **A line is HTML the server escaped**: its text, with each run in a style a `<span>`
 whose classes say how it looks, never a style of its own (the page's CSP allows none).
-The 16 colours, coloured for the page's light and dark, and the other 240 of the 256
-each have four classes. A colour drawn with the screen's own is made readable there:
-`cN` as text on the screen's background, `gN` as a background behind its text, each
-moved toward black or white to at least 4.5 : 1. A colour drawn with one of the
-program's own is the program's, so the pair reads as it did on its screen: `kN` as text
-on its background, `hN` as a background behind its text (the 240 as they are; the 16
-as the look has them, tints on the light page, where a program's white is dark). A
-true colour is the nearest of those 240. Then `bold`, `dim`, `ital`, `ul`, `strike`,
-and reversed text swaps its colours (`cbg` and `gfg` are the screen's own, swapped). `/screen.css` has
-them all, made by the server (`web/src/screen.rs`). Every other escape sequence is
+The screen is a terminal panel, the same in the page's light and dark: a dark
+background with light text, and xterm's 256 colours as they are, so each pair of
+colours reads as it did in the pane. `c0`…`c255` are the colours as text and
+`g0`…`g255` as a background; a true colour is the nearest of the 240 past the 16.
+Then `bold`, `dim`, `ital`, `ul`, `strike`, and reversed text swaps its colours (`cbg`
+and `gfg` are the panel's own, swapped). `/screen.css` has them all, made by the server
+(`web/src/screen.rs`). Every other escape sequence is
 dropped (cursor moves, a link's address, a title), as is one cut off at a line's end,
 and every control character but a tab: whatever a pane prints stays text, so nothing
 in it can run in the page.

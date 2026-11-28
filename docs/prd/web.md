@@ -327,9 +327,11 @@ options that are buttons large enough for a thumb, each with its key.
 ### `>_`: the pane's screen
 23. **The end of the screen, in its colours**, from `bullpen peek --vt` (the coloured
     lines the board's `p` shows), as the chat's other view, polled each second while
-    open. `screen.rs` turns SGR codes into spans: the 16 colours as classes the page
-    themes, the 256 as classes too and a true colour as the nearest of them (the CSP
-    allows no inline style), bold, dim, italic, underline, reverse. Never Rex's `--format html` passed through: the text is escaped, so
+    open. `screen.rs` turns SGR codes into spans with classes (the CSP allows no inline
+    style): the screen is a terminal panel in one palette, a dark background and xterm's
+    256 colours as they are, the same in the page's light and dark (the page doesn't
+    theme the 16), so each pair reads as it did in the pane; a true colour is the
+    nearest of the 240 past the 16; bold, dim, italic, underline, reverse. Never Rex's `--format html` passed through: the text is escaped, so
     nothing a pane prints can run in the page.
 24. **Its keys are the prompt's options** (through `answer`), and its line is `tell`'s.
     No arbitrary keys in v1.

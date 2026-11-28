@@ -1,9 +1,9 @@
 //! A pane's screen as the page's `>_` draws it: its lines with their SGR codes (what
 //! `bullpen peek --vt` keeps) into escaped HTML spans, and the stylesheet that colours
-//! them (`/screen.css`). Every colour is a class, never a style: the 16 colours are
-//! `c0`..`c15` (text) and `g0`..`g15` (background), which the page themes for light and
-//! dark; the other 240 of the 256 are `c16`..`c255` and `g16`..`g255`, each made
-//! readable on the page's light and dark; a true colour is the nearest of those 240.
+//! them (`/screen.css`). The screen is a terminal panel, the same in the page's light
+//! and dark: a dark background, and xterm's 256 colours as they are, so each pair reads
+//! as it did in the pane. Every colour is a class, never a style: `c0`..`c255` as text,
+//! `g0`..`g255` as a background; a true colour is the nearest of the 240 fixed ones.
 //! Bold, dim, italic, underline, strikethrough and reverse are classes too. Any other
 //! escape sequence is dropped, as is one cut off at a line's end, and every other
 //! control character: what a pane prints is only ever text.
@@ -173,26 +173,14 @@ impl Style {
     }
 
     /// Its classes, space-separated: reversed, the text takes the background's colour
-    /// (`cbg` the screen's own) and the background the text's (`gfg`). A colour is
-    /// made readable only against the screen's own: text on its background is `cN`,
-    /// and a background behind its text `gN`. A colour with one of the program's own
-    /// is the program's, as it gave it (`kN` text, `hN` background), so the pair reads
-    /// as it did on its screen.
+    /// (`cbg`, the panel's own) and the background the text's (`gfg`).
     fn classes(&self) -> String {
-        let (text, back) = if self.reverse {
-            (self.bg, self.fg)
-        } else {
-            (self.fg, self.bg)
-        };
-        let own_text = !self.reverse && text.is_none();
-        let own_back = !self.reverse && back.is_none();
-        let fg = match text {
-            Some(n) => Some(format!("{}{n}", if own_back { 'c' } else { 'k' })),
-            None => self.reverse.then(|| "cbg".to_string()),
-        };
-        let bg = match back {
-            Some(n) => Some(format!("{}{n}", if own_text { 'g' } else { 'h' })),
-            None => self.reverse.then(|| "gfg".to_string()),
+        let (fg, bg) = match self.reverse {
+            false => (self.fg.map(|n| format!("c{n}")), self.bg.map(|n| format!("g{n}"))),
+            true => (
+                Some(self.bg.map_or("cbg".into(), |n| format!("c{n}"))),
+                Some(self.fg.map_or("gfg".into(), |n| format!("g{n}"))),
+            ),
         };
         let flags = [
             (self.bold, "bold"),
@@ -258,10 +246,35 @@ fn true_colour(r: u32, g: u32, b: u32) -> Option<u8> {
     (16..=255u8).min_by(|a, b| distance(a).total_cmp(&distance(b)))
 }
 
-/// One of the 240 fixed colours (16 to 255): the 6×6×6 cube, then 24 greys.
+/// xterm's 16 colours.
+const SIXTEEN: [[u8; 3]; 16] = [
+    [0x00, 0x00, 0x00],
+    [0xcd, 0x00, 0x00],
+    [0x00, 0xcd, 0x00],
+    [0xcd, 0xcd, 0x00],
+    [0x00, 0x00, 0xee],
+    [0xcd, 0x00, 0xcd],
+    [0x00, 0xcd, 0xcd],
+    [0xe5, 0xe5, 0xe5],
+    [0x7f, 0x7f, 0x7f],
+    [0xff, 0x00, 0x00],
+    [0x00, 0xff, 0x00],
+    [0xff, 0xff, 0x00],
+    [0x5c, 0x5c, 0xff],
+    [0xff, 0x00, 0xff],
+    [0x00, 0xff, 0xff],
+    [0xff, 0xff, 0xff],
+];
+
+/// The panel's own background and text, where a program sets none.
+const PANEL_BG: [u8; 3] = [0x14, 0x16, 0x15];
+const PANEL_FG: [u8; 3] = [0xe5, 0xe5, 0xe5];
+
+/// One of xterm's 256 colours: the 16, the 6×6×6 cube, then 24 greys.
 fn rgb(n: u8) -> [u8; 3] {
     const LEVEL: [u8; 6] = [0, 95, 135, 175, 215, 255];
     match n {
+        0..=15 => SIXTEEN[n as usize],
         16..=231 => {
             let i = n - 16;
             [
@@ -271,156 +284,25 @@ fn rgb(n: u8) -> [u8; 3] {
             ]
         }
         232..=255 => [8 + 10 * (n - 232); 3],
-        _ => [0; 3],
     }
 }
 
-/// The page's two looks for a screen: its background and text (app.css's `--term-bg`
-/// and `--term-fg`), the 16 colours, those of the 16 that are another colour as a
-/// background (the greys, so the words a program writes in white on grey, Claude
-/// Code's own message box, stay readable), and whether the 16's colours as a
-/// background are tints (on the light page, where a program's white is dark).
-struct Look {
-    bg: [u8; 3],
-    fg: [u8; 3],
-    sixteen: [&'static str; 16],
-    behind: &'static [(usize, &'static str)],
-    tints: bool,
-}
-
-const LIGHT: Look = Look {
-    bg: [0xf4, 0xf5, 0xf2],
-    fg: [0x26, 0x30, 0x2b],
-    // white and bright white are dark here: a program that draws for a dark terminal
-    // uses them for words, which would vanish on a light screen
-    sixteen: [
-        "#26302b", "#b4321f", "#2c7a4b", "#8a6200", "#2f62a8", "#8a3f9e", "#1f7a80", "#6b746f", "#919b95", "#d0432c",
-        "#2f8f55", "#a47600", "#3f74c0", "#a24fb6", "#238e95", "#1b211e",
-    ],
-    behind: &[(7, "#e6e9e4"), (8, "#e1e5df"), (15, "#fbfcfa")],
-    tints: true,
-};
-
-const DARK: Look = Look {
-    bg: [0x12, 0x15, 0x13],
-    fg: [0xd8, 0xde, 0xd9],
-    sixteen: [
-        "#3a423d", "#ec7a66", "#62c08a", "#eaa83a", "#7aa7e8", "#c792ea", "#5cc6cc", "#d8ded9", "#7b8580", "#ff9580",
-        "#7fd8a2", "#f5c46a", "#9cc0f5", "#dcaef5", "#7fdde2", "#ffffff",
-    ],
-    behind: &[(0, "#1d221f"), (8, "#353c38")],
-    tints: false,
-};
-
-/// The least contrast a colour keeps against what it's seen with.
-const CONTRAST: f64 = 4.5;
-
-/// `/screen.css`: the screen's classes, and the colours they take, as variables on
-/// `.screen` for the light page and the dark. `cN` (text on the screen's background)
-/// and `gN` (a background behind the screen's text) are moved toward black or white
-/// until they read there; `kN` and `hN`, a colour drawn with one of the program's own,
-/// are the program's, so the pair reads as it did on its screen (Style::classes). The dark page's are only those that differ from the light's.
+/// `/screen.css`: the panel's colours, and each class's: the 256 as text and as a
+/// background, and the attributes.
 pub fn css() -> String {
-    let mut out = String::from("/* made by web/src/screen.rs: the classes of a pane's screen (>_) */\n");
+    let mut out = String::from("/* made by web/src/screen.rs: a pane's screen (>_), one terminal palette */\n");
+    let (bg, fg) = (hex(PANEL_BG), hex(PANEL_FG));
+    out.push_str(&format!(".term{{background:{bg}}}.screen{{color:{fg}}}\n"));
+    out.push_str(&format!(".screen .cbg{{color:{bg}}}.screen .gfg{{background:{fg}}}\n"));
     out.push_str(".screen .bold{font-weight:700}.screen .dim{opacity:.75}.screen .ital{font-style:italic}\n");
     out.push_str(".screen .ul{text-decoration-line:underline}.screen .strike{text-decoration-line:line-through}\n");
     out.push_str(".screen .ul.strike{text-decoration-line:underline line-through}\n");
-    out.push_str(".screen .cbg{color:var(--term-bg)}.screen .gfg{background:var(--term-fg)}\n");
     for n in 0..=255u8 {
-        out.push_str(&format!(".c{n}{{color:var(--c{n})}}.g{n}{{background:var(--g{n})}}"));
+        let c = hex(rgb(n));
+        out.push_str(&format!(".screen .c{n}{{color:{c}}}.screen .g{n}{{background:{c}}}"));
         out.push(if n % 4 == 3 { '\n' } else { ' ' });
     }
-    // the program's own: the 16 as each look has them, the 240 as they are
-    for n in 0..16 {
-        out.push_str(&format!(".k{n}{{color:var(--k{n})}}.h{n}{{background:var(--h{n})}}"));
-        out.push(if n % 4 == 3 { '\n' } else { ' ' });
-    }
-    for n in 16..=255u8 {
-        let own = hex(rgb(n));
-        out.push_str(&format!(".k{n}{{color:{own}}}.h{n}{{background:{own}}}"));
-        out.push(if n % 4 == 3 { '\n' } else { ' ' });
-    }
-    let (light, dark) = (colours(&LIGHT), colours(&DARK));
-    let vars = |look: &[[String; 4]], but: Option<&[[String; 4]]>| {
-        let mut v = String::new();
-        for (n, values) in look.iter().enumerate() {
-            for (i, name) in ["c", "g", "k", "h"].iter().enumerate() {
-                let same = but.is_some_and(|b| b[n][i] == values[i]);
-                if !same && (i < 2 || n < 16) {
-                    v.push_str(&format!("--{name}{n}:{};", values[i]));
-                }
-            }
-        }
-        v
-    };
-    let dark = vars(&dark, Some(&light));
-    out.push_str(&format!(".screen{{{}}}\n", vars(&light, None)));
-    out.push_str(&format!(
-        "@media (prefers-color-scheme: dark){{:root:not([data-theme=\"light\"]) .screen{{{dark}}}}}\n"
-    ));
-    out.push_str(&format!(":root[data-theme=\"dark\"] .screen{{{dark}}}\n"));
     out
-}
-
-/// Each of the 256 colours in a look, `[c, g, k, h]`: made readable, as text on the
-/// screen's background and as a background behind the screen's text; and as the
-/// program's own, as text and as a background with a colour of the program's on it
-/// (the 240 as they are, the 16 as the look has them, tints on the light page).
-fn colours(look: &Look) -> Vec<[String; 4]> {
-    let behind = |n: usize| match look.behind.iter().find(|b| b.0 == n) {
-        Some(b) => unhex(b.1),
-        None if look.tints && n != 0 => readable(unhex(look.sixteen[n]), look.fg),
-        None => unhex(look.sixteen[n]),
-    };
-    let four = |text: [u8; 3], back: [u8; 3]| {
-        [
-            hex(readable(text, look.bg)),
-            hex(readable(back, look.fg)),
-            hex(text),
-            hex(back),
-        ]
-    };
-    let sixteen = (0..16).map(|n| four(unhex(look.sixteen[n]), behind(n)));
-    let fixed = (16..=255u8).map(|n| four(rgb(n), rgb(n)));
-    sixteen.chain(fixed).collect()
-}
-
-/// The colour, moved toward black or white (away from `against`) until it keeps
-/// CONTRAST against it.
-fn readable(c: [u8; 3], against: [u8; 3]) -> [u8; 3] {
-    let to = if luminance(against) > 0.5 { 0.0 } else { 255.0 };
-    let mut t = 0.0;
-    loop {
-        let mixed = c.map(|v| (v as f64 + (to - v as f64) * t).round() as u8);
-        if contrast(mixed, against) >= CONTRAST || t >= 1.0 {
-            return mixed;
-        }
-        t += 0.05;
-    }
-}
-
-/// WCAG's relative luminance.
-fn luminance(c: [u8; 3]) -> f64 {
-    let lin = |v: u8| {
-        let s = v as f64 / 255.0;
-        if s <= 0.04045 {
-            s / 12.92
-        } else {
-            ((s + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
-}
-
-fn contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
-    let (la, lb) = (luminance(a), luminance(b));
-    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
-}
-
-/// `#rrggbb` as its three values.
-fn unhex(s: &str) -> [u8; 3] {
-    let at = |i: usize| u8::from_str_radix(&s[1 + 2 * i..3 + 2 * i], 16).expect("one of ours");
-    [at(0), at(1), at(2)]
 }
 
 fn hex(c: [u8; 3]) -> String {

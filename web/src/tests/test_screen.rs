@@ -1,4 +1,4 @@
-use super::{colours, contrast, css, lines, rgb, true_colour, unhex, Look, CONTRAST, DARK, LIGHT};
+use super::{css, lines, rgb, true_colour, PANEL_BG, PANEL_FG};
 
 fn one(line: &str) -> String {
     lines(&[line.to_string()]).remove(0)
@@ -22,7 +22,7 @@ fn the_sixteen_colours_are_classes() {
         one("\x1b[92mbright\x1b[39m \x1b[107mback"),
         "<span class=\"c10\">bright</span> <span class=\"g15\">back</span>"
     );
-    assert_eq!(one("\x1b[30;47mboth"), "<span class=\"k0 h7\">both</span>");
+    assert_eq!(one("\x1b[30;47mboth"), "<span class=\"c0 g7\">both</span>");
 }
 
 #[test]
@@ -46,9 +46,9 @@ fn attributes_and_their_resets() {
 #[test]
 fn reverse_swaps_text_and_background() {
     assert_eq!(one("\x1b[7mrev\x1b[27m"), "<span class=\"cbg gfg\">rev</span>");
-    assert_eq!(one("\x1b[31;44;7mrev"), "<span class=\"k4 h1\">rev</span>");
-    assert_eq!(one("\x1b[33;7mrev"), "<span class=\"cbg h3\">rev</span>");
-    assert_eq!(one("\x1b[40;7mrev"), "<span class=\"k0 gfg\">rev</span>");
+    assert_eq!(one("\x1b[31;44;7mrev"), "<span class=\"c4 g1\">rev</span>");
+    assert_eq!(one("\x1b[33;7mrev"), "<span class=\"cbg g3\">rev</span>");
+    assert_eq!(one("\x1b[40;7mrev"), "<span class=\"c0 gfg\">rev</span>");
 }
 
 #[test]
@@ -74,7 +74,7 @@ fn a_true_colour_is_the_nearest_fixed_one() {
     assert_eq!(rgb(orange), [215, 135, 95]);
     assert_eq!(true_colour(256, 0, 0), None);
     assert_eq!(one("\x1b[38;2;300;0;0mno"), "no");
-    // never one of the themed 16, even for pure black and white
+    // always one of the 240, even for pure black and white
     assert_eq!(
         (true_colour(0, 0, 0), true_colour(255, 255, 255)),
         (Some(16), Some(231))
@@ -145,80 +145,41 @@ fn a_sequence_cut_by_a_stray_byte_is_dropped() {
     assert_eq!(one("a\x1b[3\u{e9}b"), "a\u{e9}b");
 }
 
-/// A variable's value in the block that starts with `head`.
-fn var(css: &str, head: &str, name: &str) -> Option<String> {
-    let block = &css[css.find(head)? + head.len()..];
-    let block = &block[..block.find('}').unwrap()];
-    let at = block.find(&format!("{name}:"))? + name.len() + 1;
-    Some(block[at..].split(';').next().unwrap().to_string())
-}
+/// xterm's 16, written out as xterm has them.
+const XTERM: [&str; 16] = [
+    "#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#00cdcd", "#e5e5e5", "#7f7f7f", "#ff0000",
+    "#00ff00", "#ffff00", "#5c5cff", "#ff00ff", "#00ffff", "#ffffff",
+];
 
-#[test]
-fn the_stylesheet_has_every_colour_readable_in_both_looks() {
-    let css = css();
-    for n in [0, 7, 15, 16, 196, 231, 255] {
-        assert!(
-            css.contains(&format!(".c{n}{{color:var(--c{n})}}.g{n}{{background:var(--g{n})}}")),
-            "{n}"
-        );
-        assert!(var(&css, ".screen{", &format!("--c{n}")).is_some(), "{n}");
-    }
-    let light = |name: &str| var(&css, ".screen{", name);
-    let dark = |name: &str| var(&css, ":root[data-theme=\"dark\"] .screen{", name);
-    let media = |name: &str| var(&css, ":root:not([data-theme=\"light\"]) .screen{", name);
-    assert!(css.contains("@media (prefers-color-scheme: dark){:root:not([data-theme=\"light\"]) .screen{"));
-    // white is dark on the light page, as text; the greys as a background are light there
-    assert_eq!(
-        (light("--c15"), light("--g15")),
-        (Some("#1b211e".into()), Some("#fbfcfa".into()))
-    );
-    assert_eq!(light("--g8"), Some("#e1e5df".into()));
-    assert_ne!(light("--c231"), Some("#ffffff".into()));
-    // the dark page's differ where they need to
-    assert_eq!(dark("--c15"), Some("#ffffff".into()));
-    assert_ne!(dark("--c16"), Some("#000000".into()));
-    assert!(dark("--c16").is_some() && dark("--c16") == media("--c16"));
-    for look in [&LIGHT, &DARK] {
-        for (n, [text, behind, ..]) in colours(look).iter().enumerate() {
-            assert!(contrast(unhex(text), look.bg) >= CONTRAST, "c{n} {text}");
-            assert!(contrast(unhex(behind), look.fg) >= CONTRAST, "g{n} {behind}");
-            assert!(var(&css, ".screen{", &format!("--c{n}")).is_some(), "c{n}");
+fn xterm(n: usize) -> String {
+    match n {
+        0..=15 => XTERM[n].to_string(),
+        _ => {
+            let level = |i: usize| [0, 95, 135, 175, 215, 255][i];
+            let c = match n {
+                16..=231 => [level((n - 16) / 36), level((n - 16) / 6 % 6), level((n - 16) % 6)],
+                _ => [8 + 10 * (n - 232); 3],
+            };
+            format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
         }
     }
-    // the 16 hand-picked as text are made readable too: light's bright black, dark's black
-    assert_ne!(light("--c8"), Some("#919b95".into()));
-    assert_ne!(dark("--c0"), Some("#3a423d".into()));
-    assert!(css.len() < 52 * 1024, "{} bytes", css.len());
 }
 
-/// The text's and the background's colours a line's first run is drawn in, on a look,
-/// as the stylesheet has them.
-fn drawn(line: &str, look: &Look) -> ([u8; 3], [u8; 3]) {
+/// The colours a line's first run is drawn in, text and background, as the stylesheet
+/// has them (the panel's own where it sets none).
+fn drawn(line: &str) -> (String, String) {
     let css = css();
-    let html = one(line);
-    let classes = html.split('"').nth(1).unwrap_or("");
-    let dark_block = ":root[data-theme=\"dark\"] .screen{";
-    let value = |class: &str| -> Option<[u8; 3]> {
-        let rule = &css[css.find(&format!(".{class}{{"))? + class.len() + 2..];
-        let v = rule[..rule.find('}').unwrap()].split(':').nth(1).unwrap();
-        let v = match v.strip_prefix("var(--").and_then(|v| v.strip_suffix(')')) {
-            Some("term-bg") => return Some(look.bg),
-            Some("term-fg") => return Some(look.fg),
-            Some(name) => {
-                let dark = (look.bg == DARK.bg)
-                    .then(|| var(&css, dark_block, &format!("--{name}")))
-                    .flatten();
-                dark.or_else(|| var(&css, ".screen{", &format!("--{name}"))).unwrap()
-            }
-            None => v.to_string(),
-        };
-        Some(unhex(&v))
+    let value = |class: &str| {
+        let rule = &css[css.find(&format!(" .{class}{{")).unwrap_or_else(|| panic!("{class}")) + class.len() + 3..];
+        rule[..rule.find('}').unwrap()].split(':').nth(1).unwrap().to_string()
     };
-    let (mut text, mut back) = (look.fg, look.bg);
-    for class in classes.split(' ') {
+    let hex = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
+    let (mut text, mut back) = (hex(PANEL_FG), hex(PANEL_BG));
+    let html = one(line);
+    for class in html.split('"').nth(1).unwrap_or("").split(' ') {
         match class.chars().next() {
-            Some('c') | Some('k') => text = value(class).unwrap(),
-            Some('g') | Some('h') => back = value(class).unwrap(),
+            Some('c') => text = value(class),
+            Some('g') => back = value(class),
             _ => {}
         }
     }
@@ -226,32 +187,66 @@ fn drawn(line: &str, look: &Look) -> ([u8; 3], [u8; 3]) {
 }
 
 #[test]
-fn a_programs_own_pairs_read_as_they_did_on_its_screen() {
-    let reads = |line: &str, look: &Look| {
-        let (text, back) = drawn(line, look);
-        contrast(text, back)
-    };
-    for (line, look, name) in [
-        ("\x1b[30;42mother-writable", &DARK, "black on green, dark"),
-        ("\x1b[30;47mbadge", &DARK, "black on white, dark"),
-        ("\x1b[30;42mother-writable", &LIGHT, "black on green, light"),
-        ("\x1b[30;47mbadge", &LIGHT, "black on white, light"),
-        ("\x1b[40;7mreversed", &DARK, "black reversed, dark"),
-        ("\x1b[90;40mgrey on black", &LIGHT, "bright black on black, light"),
-        ("\x1b[38;5;16;48;5;46mblack on lime", &DARK, "16 on 46, dark"),
-        ("\x1b[38;5;16;48;5;46mblack on lime", &LIGHT, "16 on 46, light"),
-    ] {
-        assert!(reads(line, look) >= CONTRAST, "{name}: {:.2}", reads(line, look));
+fn every_pair_of_the_16_is_xterms_own() {
+    for f in 0..16 {
+        for b in 0..16 {
+            let fg = if f < 8 { 30 + f } else { 90 + f - 8 };
+            let bg = if b < 8 { 40 + b } else { 100 + b - 8 };
+            let line = format!("\x1b[{fg};{bg}mx");
+            assert_eq!(drawn(&line), (xterm(f), xterm(b)), "{f} on {b}");
+            // reversed, the pair swaps
+            assert_eq!(
+                drawn(&format!("\x1b[{fg};{bg};7mx")),
+                (xterm(b), xterm(f)),
+                "{f} on {b}, reversed"
+            );
+        }
     }
-    // the 240 with one of the program's own are the program's, as they are
+}
+
+#[test]
+fn reversed_with_the_panels_own() {
+    let panel = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
+    assert_eq!(drawn("\x1b[7mx"), (panel(PANEL_BG), panel(PANEL_FG)));
+    for n in 0..16 {
+        let fg = if n < 8 { 30 + n } else { 90 + n - 8 };
+        let bg = if n < 8 { 40 + n } else { 100 + n - 8 };
+        assert_eq!(
+            drawn(&format!("\x1b[{fg};7mx")),
+            (panel(PANEL_BG), xterm(n)),
+            "{n} text reversed"
+        );
+        assert_eq!(
+            drawn(&format!("\x1b[{bg};7mx")),
+            (xterm(n), panel(PANEL_FG)),
+            "{n} background reversed"
+        );
+    }
+    assert_eq!(drawn("x"), (panel(PANEL_FG), panel(PANEL_BG)));
+}
+
+#[test]
+fn the_16_with_the_240_and_the_240_are_xterms_own() {
+    assert_eq!(drawn("\x1b[97;48;5;236mx"), (xterm(15), "#303030".to_string()));
+    assert_eq!(drawn("\x1b[97;48;5;24mx"), (xterm(15), "#005f87".to_string()));
     assert_eq!(
-        drawn("\x1b[38;5;231;48;5;196mwhite on red", &LIGHT),
-        (rgb(231), rgb(196))
+        drawn("\x1b[38;5;16;48;5;46mx"),
+        ("#000000".to_string(), "#00ff00".to_string())
     );
-    // reversed, the screen's own background on a program's colour, as a terminal draws it
-    assert_eq!(drawn("\x1b[7;38;5;21mreversed", &DARK), (DARK.bg, rgb(21)));
-    // a colour on the screen's own stays the one made readable there
-    assert_eq!(drawn("\x1b[30mblack", &DARK).0, unhex(&colours(&DARK)[0][0]));
-    assert!(contrast(drawn("\x1b[30mblack", &DARK).0, DARK.bg) >= CONTRAST);
-    assert!(contrast(drawn("\x1b[48;5;46mon lime", &DARK).1, DARK.fg) >= CONTRAST);
+    assert_eq!(drawn("\x1b[38;5;196;44mx"), ("#ff0000".to_string(), xterm(4)));
+    for n in 0..=255usize {
+        assert_eq!(drawn(&format!("\x1b[38;5;{n};48;5;{n}mx")), (xterm(n), xterm(n)), "{n}");
+        assert_eq!(super::hex(rgb(n as u8)), xterm(n));
+    }
+    // a true colour background is the nearest fixed one, under white as xterm's white
+    let near = true_colour(48, 50, 49).unwrap();
+    assert_eq!(drawn("\x1b[97;48;2;48;50;49mx"), (xterm(15), xterm(near as usize)));
+}
+
+#[test]
+fn the_stylesheet_is_one_palette_for_both_looks() {
+    let css = css();
+    assert!(css.contains(".term{background:#141615}.screen{color:#e5e5e5}"));
+    assert!(!css.contains("prefers-color-scheme") && !css.contains("data-theme") && !css.contains("var("));
+    assert!(css.len() < 20 * 1024, "{} bytes", css.len());
 }
