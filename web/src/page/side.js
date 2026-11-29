@@ -328,20 +328,20 @@ function ageEl(r) {
  * for what a queued one waits on. */
 function rowEl(r, sel, key) {
   const on = isSel(r, sel), full = r.group === "needs", kind = kindOf(r);
-  const words = full || /^Waits on/.test(r.line) ? rowWords(r) : "";
+  const words = full || WAITS_ON.test(r.line) ? rowWords(r) : "";
   const cls = ["row", r.status === "needs" ? "wash" : "", r.status, placed(r, sel)].filter(Boolean).join(" ");
   return h("a", { class: cls, href: hashOf(r.repo, r.id, on ? sel.who : "worker"), "aria-current": on ? "page" : false,
     title: [r.title, r.line].filter(Boolean).join("\n"), "data-s": key, "data-k": `row ${key} ${r.id}`, "data-kinds": kind || false },
     h("span", { class: "mk" }, mark(markFor(r))),
     h("span", { class: "tx" },
       h("span", { class: "l1" }, h("span", { class: "t" }, h("span", { class: "id" }, r.id), " ", r.title), ageEl(r)),
-      words ? h("span", { class: "d" }, wordsEl(r, words)) : ""));
+      words || r.risk ? h("span", { class: "d" }, wordsEl(r, words)) : ""));
 }
 /** A row's words; a ready one's risk first, with its level's mark. */
 function wordsEl(r, words) {
   if (!r.risk) return words;
-  const said = words.match(/^(.*?)\s*((?:Low|Medium|High) risk.*)$/) || [0, words, `${upper(r.risk)} risk`];
-  return [h("span", { class: `risk-mark ${r.risk}` }), said[2], said[1] ? ` · ${said[1].replace(/\.$/, "")}` : ""];
+  const [risk, rest] = riskWords(r, words);
+  return [h("span", { class: `risk-mark ${r.risk}` }), risk, rest ? ` · ${rest}` : ""];
 }
 
 /** The tasks closed lately, behind one line. */

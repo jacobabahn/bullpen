@@ -168,7 +168,7 @@ sends and decides little itself.
   that has needed you over 5 minutes has its age in a filled pill. A section opens by itself
   when something in it starts to need you (or stops); a closed one has an amber bar, or red
   when it only hides what stopped. The counts at the top are everything's, in words ("2 need
-  you", "1 stopped", "3 ready"), with an arrow when some are scrolled out of sight that way:
+  you", "1 stopped", "3 ready"), with an arrow when some are scrolled out of sight that way, always on one line:
   press one to go to the next of its kind, the one waiting longest first. The tab's title
   counts what needs you or stopped, or else what's ready. The sidebar updates with each
   `fleet` event, in place: it keeps its scroll place, the keyboard's and what's moving.

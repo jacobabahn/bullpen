@@ -73,7 +73,8 @@ function keepLast(sel) {
 function picked() {
   const sel = route();
   if (shown === undefined || shown !== keyOf(sel)) {
-    const own = !shown && history.state && history.state.first; // the page's own choice (openFirst), not the person's
+    // the page's own choice (openFirst), as it's made or loaded again, isn't the person's
+    const own = choosing || (shown === undefined && history.state && history.state.first);
     if (sel) unaddressed = false;
     if (!own) keepLast(sel);
     shown = keyOf(sel);
@@ -110,6 +111,7 @@ function picked() {
 let unaddressed = !route();
 let guessing; // the timer that stops waiting
 let waited = false; // it has
+let choosing = false; // the page is opening one itself
 function openFirst() {
   if (!unaddressed || !fleet || fleet.error) return;
   const stay = route() || matchMedia("(max-width: 720px)").matches;
@@ -122,7 +124,9 @@ function openFirst() {
   clearTimeout(guessing);
   if (!c) return;
   history.replaceState({ first: true }, "", hashOf(c.repo, c.id, "worker")); // in its place: Back doesn't come here again
+  choosing = true;
   picked();
+  choosing = false;
 }
 
 readFold();

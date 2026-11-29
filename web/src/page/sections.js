@@ -111,15 +111,37 @@ function sectionsOf(f, all) {
   return out;
 }
 
-// What a key does on the board, at the end of its words: the page has buttons for it.
-const KEY_HINT = /(^|[.:!?] )(?:[a-z]|⏎) (?:resumes it|starts it|closes it|shows its screen|opens it|tells it to continue)(?:, keeping the branch)?\.$/;
+// What a key does on the board, wherever it is in its words (core's words.rs): the page has
+// buttons for it.
+const KEY_HINT = /(^|[.!?] )(?:[a-z]|⏎) (?:resumes it|starts it|closes it(?:, keeping the branch)?|shows its screen|opens it|tells it to continue)\.(?: |$)/g;
+const LOCAL_BRANCH = /(^|[.!?] )Local branch(?: \S+?)?(?:, |\.(?: |$))(.?)/;
+const BY_ITSELF = "Started by itself(?: \\([^)]*\\))?\\. "; // before the rest, for a task that did
+const NEEDS_YOU = new RegExp(`^(${BY_ITSELF})?Needs you \\((.+?)\\): ?`);
+const WAITS_ON = new RegExp(`^(?:${BY_ITSELF})?Waits on `);
 /** A task's words as its row says them: the board's, without its keys, and without what
- * its mark already says ("Needs you"), or every ready one does here ("Local branch"). */
+ * its mark already says ("Needs you"), or a ready one's chat does (its local branch). */
 function rowWords(r) {
-  const words = r.line.replace(KEY_HINT, (m, end) => end.trim()).replace(/([^.])\.$/, "$1");
-  if (r.status === "needs") return words.replace(/^Needs you \((.+?)\): ?/, (m, why) => `${upper(why)}: `);
-  return r.status === "ready" ? upper(words.replace(/^Local branch, /, "")) : words;
+  let words = r.line.replace(KEY_HINT, "$1");
+  if (r.status === "needs") words = words.replace(NEEDS_YOU, (m, itself, why) => `${itself || ""}${upper(why)}: `);
+  if (r.status === "ready") words = words.replace(LOCAL_BRANCH, (m, before, next) => before + next.toUpperCase());
+  return words.trim().replace(/([^.])\.$/, "$1");
 }
+
+/** A ready row's words as [its risk, the rest]: the risk's sentence, with its reason when
+ * that's in it as the board writes it. */
+function riskWords(r, words) {
+  const level = `${upper(r.risk)} risk`, why = (r.task.risk.why || "").trim();
+  for (const said of [`${level}: ${why}`, level]) {
+    const i = why || said === level ? words.indexOf(said) : -1;
+    if (i < 0) continue;
+    const end = i + said.length, rest = [words.slice(0, i), words.slice(end).replace(/^\. ?/, "")];
+    // a reason the page can't find whole stays with its risk
+    if (said === level && rest[1].startsWith(":")) return [words.slice(i), tidy(rest[0])];
+    return [said, rest.map(tidy).filter(Boolean).join(". ")];
+  }
+  return [level, words];
+}
+const tidy = (text) => text.trim().replace(/\.$/, "");
 
 /** The section a row is in. */
 function sectionFor(list, r) {
