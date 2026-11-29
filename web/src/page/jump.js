@@ -71,6 +71,7 @@ function goTo(r) {
   if (!r) return;
   openPalette(false);
   const here = isSel(r, route());
+  keepLast(r);
   reveal(r);
   drawSide();
   location.hash = hashOf(r.repo, r.id, "worker");

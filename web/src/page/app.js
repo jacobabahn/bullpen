@@ -18,6 +18,8 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("#theme")) return toggleTheme();
   const side = e.target.closest("#side [data-side]");
   if (side) return pressSide(side);
+  const on = e.target.closest('#side a[aria-current="page"]'); // pressed while shown, its address is the same
+  if (on) return keepLast(route());
   const pick = e.target.closest(".pal-row");
   if (pick) {
     if (e.metaKey || e.ctrlKey || e.shiftKey) return openPalette(false); // the link's own new tab
@@ -62,16 +64,22 @@ function toggleTheme() {
   try { localStorage.setItem("theme", root.dataset.theme); } catch (e) { /* kept for this visit only */ }
 }
 
+/** Keep the coordinator the person went to, to open a page with no address on. */
+function keepLast(sel) {
+  if (sel && isCoordId(sel.id)) keep("last", { repo: sel.repo, id: sel.id });
+}
+
 function picked() {
   const sel = route();
   if (shown === undefined || shown !== keyOf(sel)) {
+    const own = !shown && history.state && history.state.first; // the page's own choice (openFirst), not the person's
+    if (sel) unaddressed = false;
+    if (!own) keepLast(sel);
     shown = keyOf(sel);
     shownView = sel && sel.view;
     chat = null;
     resetActs(sel);
     paneScreen = null;
-    const own = history.state && history.state.first; // the page's own choice (openFirst), not the person's
-    if (sel && isCoordId(sel.id) && !own) keep("last", { repo: sel.repo, id: sel.id });
     const revealed = revealShown();
     noteScroll();
     drawMain();
@@ -100,12 +108,13 @@ function picked() {
  * the list. */
 let unaddressed = !route();
 let guessing; // the timer that stops waiting
-function openFirst(guess = false) {
+let waited = false; // it has
+function openFirst() {
   if (!unaddressed || !fleet || fleet.error) return;
   const stay = route() || matchMedia("(max-width: 720px)").matches;
-  const c = stay ? null : firstCoordinator(sections, oneOf(kept("last")), guess);
+  const c = stay ? null : firstCoordinator(sections, oneOf(kept("last")), waited);
   if (c === undefined) {
-    guessing = guessing || setTimeout(() => openFirst(true), 3000);
+    guessing = guessing || setTimeout(() => { waited = true; openFirst(); }, 3000);
     return;
   }
   unaddressed = false;
