@@ -149,7 +149,7 @@ function actions(r, sel) {
   const busy = act.running.get(`${r.repo}/${r.id}`);
   const b = (label, action, cls, title) => h("button", { class: `btn ${cls || ""}`, type: "button", "data-act": action,
     disabled: !!busy, title: title || false }, busy === action ? [mark("working"), DOING[action]] : label);
-  const rex = MAC ? b("Open in Rex", "go", "", "bullpen go --switch: the Rex app shows its pane") : "";
+  const rex = MAC ? b("Open in Rex", "go", "", "bullpen go --switch: the Rex app shows its pane") : null;
   if (r.kind === "coordinator") return [rex];
   const out = [];
   const st = r.status;

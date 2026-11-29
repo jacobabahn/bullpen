@@ -2,6 +2,7 @@
 "use strict";
 
 let paneScreen = null; // the screen the `screen` events last brought: {key, lines, at, prompt, error}
+const PHONE = matchMedia("(max-width: 720px)"); // app.css's phone layout
 let charWidth = 0; // a character's width in the screen's face at 1px, measured once
 
 /** >_ in place of the chat: whose pane it is, its screen, and under it the prompt's
@@ -37,9 +38,9 @@ function drawScreen() {
   else if (!s.lines.length) pre.textContent = "Its screen is empty.";
   else pre.innerHTML = s.lines.join("\n"); // escaped by the server's screen.rs: spans with classes, and text
   fit(pre);
-  if (atEnd) box.scrollTop = box.scrollHeight;
   $("screen-at").textContent = s && s.at ? `read at ${new Date(s.at).toLocaleTimeString()}` : "";
   drawKeys();
+  if (atEnd) box.scrollTop = box.scrollHeight; // once the keys have taken their room
 }
 
 /** The prompt's options as keys, each its key and its label, pressed in its pane as a
@@ -60,7 +61,8 @@ function drawKeys() {
 }
 
 /** The screen's face at the size that fits its widest line (80 columns at least)
- * across the view, from 9 to 13 px: below that a phone scrolls it sideways. */
+ * across the view, at most 13 px, and at least 9 (11 on a phone): below that it scrolls
+ * sideways, as it does on a phone. */
 function fit(pre) {
   if (!charWidth) {
     const probe = h("span", { class: "probe" }, "M".repeat(100));
@@ -71,7 +73,8 @@ function fit(pre) {
   const cols = Math.max(80, ...pre.textContent.split("\n").map((l) => [...l].length));
   const css = getComputedStyle(pre);
   const room = pre.parentElement.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
-  const size = Math.min(13, Math.max(9, Math.floor((room / (cols * charWidth)) * 10) / 10));
+  const least = PHONE.matches ? 11 : 9;
+  const size = Math.min(13, Math.max(least, Math.floor((room / (cols * charWidth)) * 10) / 10));
   pre.style.fontSize = `${size}px`; // set through the CSSOM: the page has no style attributes
 }
 

@@ -21,7 +21,7 @@ function header(sel, r) {
       ["worker", "reviewer"].map((w) => h("a", { href: hashOf(sel.repo, sel.id, w, sel.view), "aria-current": w === who ? "page" : false }, upper(w)))));
   }
   const term = sel.view === "term";
-  l3.push(h("span", { class: "seg", role: "group", "aria-label": "View" },
+  l3.push(h("span", { class: "seg view", role: "group", "aria-label": "View" },
     h("a", { href: hashOf(sel.repo, sel.id, who), "aria-current": term ? false : "page" }, "Chat"),
     h("a", { href: hashOf(sel.repo, sel.id, who, "term"), "aria-current": term ? "page" : false, title: "The pane's screen", "aria-label": "The pane's screen" },
       h("span", { class: "mono" }, ">_"))));

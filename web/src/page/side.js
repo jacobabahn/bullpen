@@ -103,5 +103,5 @@ function sideRow(r, sel) {
 }
 
 function risk(level, suffix, why) {
-  return h("span", { class: `risk ${level}`, title: why || false }, h("i"), level + suffix);
+  return h("span", { class: `risk ${level}`, title: why || false }, h("i"), level, suffix ? h("span", { class: "of" }, suffix) : null);
 }

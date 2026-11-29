@@ -159,13 +159,19 @@ sends and decides little itself.
   chats yet gets "Chat isn't served yet".
 - **`>_`**, beside Chat in the header, shows the agent's pane's screen in place of its
   chat: the end of it, in its colours, on a dark terminal panel in both themes, in a
-  monospace face sized so 80 columns (or its widest line) fit across, from 13 down to
-  9 px; narrower than that, it scrolls sideways. It updates with each `screen` event
+  monospace face sized so 80 columns (or its widest line) fit across, from 13 px down to
+  9 (11 on a phone); narrower than that, it scrolls sideways. It updates with each `screen` event
   (the stream is opened again with `screen=1`, from the chat's `cursor`, so the chat
   misses nothing meanwhile). Under it are the prompt's options as keys, when its agent
   waits at one, pressed as a card's are (`answer`, with the prompt's ID, so a prompt that
   changed meanwhile is refused and nothing is pressed: [Prompts](#prompts)), and the
   chat's composer (`tell`, or a coordinator's `say`). No other keys.
+- **On a phone** (720 px wide or less) the sidebar is a screen of its own, and a chat has
+  a back button to it. The header's actions are a row under it, a card's options are at
+  least 50 points tall, and a drawer takes the whole screen. The page never scrolls
+  sideways: a wide table, code and the pane's screen scroll in their own boxes. On any
+  touch screen the inputs are 16 px, so Safari doesn't zoom in, and the page keeps clear of
+  the notch and the home indicator (`env(safe-area-inset-…)`).
 - **Light and dark** follow the system; the sidebar's sun button switches, and the page
   remembers it in that browser.
 
