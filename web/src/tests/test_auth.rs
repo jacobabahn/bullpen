@@ -17,12 +17,17 @@ fn on_port(port: u16) -> Gate {
 fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
     let mut h = HeaderMap::new();
     for (k, v) in pairs {
-        h.insert(*k, HeaderValue::from_str(v).unwrap());
+        h.append(*k, HeaderValue::from_str(v).unwrap());
     }
     h
 }
 
-const OK: [(&str, &str); 2] = [(LOGIN, "ann@example.com"), ("host", "box.tail1.ts.net")];
+/// What `tailscale serve` sends the socket for a browser asking for the page.
+const OK: [(&str, &str); 3] = [
+    (LOGIN, "ann@example.com"),
+    ("host", "localhost"),
+    (FORWARDED_HOST, "box.tail1.ts.net"),
+];
 
 #[test]
 fn a_get_needs_a_login_it_names_and_its_host() {
@@ -31,7 +36,11 @@ fn a_get_needs_a_login_it_names_and_its_host() {
     assert_eq!(
         g.refusal(
             &Method::GET,
-            &headers(&[(LOGIN, "ANN@example.com"), ("host", "Box.tail1.ts.net:443")])
+            &headers(&[
+                (LOGIN, "ANN@example.com"),
+                OK[1],
+                (FORWARDED_HOST, "Box.tail1.ts.net:443")
+            ])
         ),
         None
     );
@@ -40,18 +49,91 @@ fn a_get_needs_a_login_it_names_and_its_host() {
         .unwrap()
         .contains("no Tailscale login"));
     let other = g
-        .refusal(&Method::GET, &headers(&[(LOGIN, "bob@example.com"), OK[1]]))
+        .refusal(&Method::GET, &headers(&[(LOGIN, "bob@example.com"), OK[1], OK[2]]))
         .unwrap();
     assert!(other.contains("bob@example.com isn't one of web_users"), "{other}");
     let host = g
-        .refusal(&Method::GET, &headers(&[OK[0], ("host", "evil.example")]))
+        .refusal(
+            &Method::GET,
+            &headers(&[OK[0], OK[1], (FORWARDED_HOST, "evil.example")]),
+        )
         .unwrap();
-    assert!(host.contains("\"evil.example\" isn't box.tail1.ts.net"), "{host}");
+    assert!(
+        host.contains("forwarded host \"evil.example\" isn't box.tail1.ts.net"),
+        "{host}"
+    );
+}
+
+#[test]
+fn the_host_is_localhost_and_the_name_is_forwarded_once() {
+    let g = gate();
+    let why = |pairs: &[(&'static str, &str)]| {
+        let mut all = vec![OK[0]];
+        all.extend(pairs);
+        g.refusal(&Method::GET, &headers(&all)).unwrap_or_default()
+    };
+    let name = (FORWARDED_HOST, "box.tail1.ts.net");
+    let local = ("host", "localhost");
+    assert_eq!(why(&[local, name]), "");
+    assert!(why(&[local]).contains("no forwarded host isn't"));
+    for forwarded in [
+        "",
+        "localhost",
+        "box.tail1.ts.net, evil.example",
+        "evil.example, box.tail1.ts.net",
+        "box.tail1.ts.net,",
+        "box.tail1.ts.net:443, box.tail1.ts.net:443",
+        "box.tail1.ts.net.evil.example",
+        "user@box.tail1.ts.net",
+        "https://box.tail1.ts.net",
+    ] {
+        assert!(!why(&[local, (FORWARDED_HOST, forwarded)]).is_empty(), "{forwarded}");
+    }
+    // sent twice, whether the same or not, and in either order
+    for other in ["box.tail1.ts.net", "evil.example"] {
+        assert!(!why(&[local, name, (FORWARDED_HOST, other)]).is_empty(), "{other}");
+        assert!(!why(&[local, (FORWARDED_HOST, other), name]).is_empty(), "{other}");
+    }
+    // the page's own name isn't what `tailscale serve` sends a socket
+    for host in [
+        "box.tail1.ts.net",
+        "evil.example",
+        "localhost:443",
+        "localhost.",
+        "LOCALHOST",
+        "127.0.0.1",
+        "",
+    ] {
+        let said = why(&[("host", host), name]);
+        assert!(
+            said.contains(&format!("host {host:?}, not the \"localhost\"")),
+            "{said}"
+        );
+    }
+    assert!(why(&[name]).contains("no host, not the"));
+    assert!(why(&[local, local, name]).contains("host \"localhost\", \"localhost\", not"));
+}
+
+#[test]
+fn a_funneled_request_is_refused_whatever_else_it_has() {
+    let g = gate();
+    for value in ["?1", "?0", ""] {
+        let mut h = OK.to_vec();
+        h.push((FUNNELED, value));
+        for method in [Method::GET, Method::HEAD, Method::POST] {
+            assert!(g.refusal(&method, &headers(&h)).unwrap().contains("funneled"));
+        }
+    }
+    // (Tailscale gives it no login, but that isn't why)
+    assert!(g
+        .refusal(&Method::GET, &headers(&[(FUNNELED, "?1")]))
+        .unwrap()
+        .contains("funneled"));
 }
 
 #[test]
 fn the_host_has_the_pages_port_left_out_only_on_443() {
-    let get = |g: &Gate, host: &str| g.refusal(&Method::GET, &headers(&[OK[0], ("host", host)]));
+    let get = |g: &Gate, host: &str| g.refusal(&Method::GET, &headers(&[OK[0], OK[1], (FORWARDED_HOST, host)]));
     let g = on_port(8444);
     assert_eq!(get(&g, "box.tail1.ts.net:8444"), None);
     assert_eq!(get(&g, "Box.tail1.ts.net.:8444"), None);
@@ -80,7 +162,8 @@ fn the_origin_has_the_pages_port() {
     let post = |g: &Gate, origin: &str| {
         let mut h = vec![
             (LOGIN, "ann@example.com"),
-            ("host", "box.tail1.ts.net:8444"),
+            ("host", "localhost"),
+            (FORWARDED_HOST, "box.tail1.ts.net:8444"),
             ("content-type", "application/json"),
             ("x-bullpen", "1"),
         ];

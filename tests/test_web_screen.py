@@ -7,7 +7,7 @@ import socket
 import time
 
 from support import setUpModule, tearDownModule  # a temp folder for each module
-from test_web import HOST, ME, POST, UnixConnection, WebCase
+from test_web import POST, SENT, UnixConnection, WebCase
 
 COLOURED = ("\x1b[1m● Bash\x1b[22m(git push)\n\n"
             " \x1b[38;2;215;119;87mDo you want to proceed?\x1b[39m\n"
@@ -43,7 +43,7 @@ class ScreenTest(WebCase):
 
     def events(self, query, timeout=5):
         c = UnixConnection(str(self.sock), timeout=timeout)
-        c.request("GET", f"/events?{query}", headers={"Tailscale-User-Login": ME, "Host": HOST})
+        c.request("GET", f"/events?{query}", headers=SENT)
         r = c.getresponse()
         self.addCleanup(c.close)
         self.assertEqual(r.status, 200)

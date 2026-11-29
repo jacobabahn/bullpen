@@ -369,18 +369,24 @@ person. The rule: it must give nobody a power they don't already have.
 29. **Reached through `tailscale serve`**, which proxies to a socket:
     `tailscale serve --bg unix:<state>/web.sock`. It serves HTTPS on the machine's
     tailnet name, only to the tailnet, and adds `Tailscale-User-Login` to each request,
-    replacing any the client sent. `bullpen web` prints this line; it never runs it.
-    Never `tailscale funnel`.
+    replacing any the client sent. `bullpen web` prints this line (with `sudo` on Linux,
+    where Tailscale lets only root, or an operator who may `sudo tailscale`, serve a Unix
+    socket); it never runs it. Never `tailscale funnel`: a funneled request
+    (`Tailscale-Funnel-Request`) is refused whatever else it carries.
 30. **Who.** A request's `Tailscale-User-Login` must be in `web_users` (a global
     setting). Unset, it is the login of the Tailscale user this machine is logged in
     as (`tailscale status --json`), so it works for the person alone with nothing to
     set. A tagged device or a shared-in user has another login, or none, and is refused.
     **Yours: yes, the machine's own login by default, `web_users` the override.**
-31. **Where.** The `Host` header must be the machine's tailnet name (`web_host`, else
-    from `tailscale status --json`), which stops DNS rebinding.
+31. **Where.** The name the browser asked for must be the machine's tailnet name
+    (`web_host`, else from `tailscale status --json`), with the page's port, which stops
+    DNS rebinding. For a Unix socket `tailscale serve` sets `Host` to `localhost`, and puts
+    the browser's `Host` in `X-Forwarded-Host`, replacing any it sent. So `Host` must be
+    `localhost` and `X-Forwarded-Host` the name, each sent once. The name as `Host` isn't
+    accepted: no Tailscale that serves Unix sockets (1.94 on) sends it.
 32. **What an unauthenticated request sees: nothing.** A bare 403 with no body, for the
     page, its files and the API alike; the refusal is logged (`web.log`, with the login
-    if there was one).
+    if there was one, the host and the forwarded host).
 33. **CSRF.** No cookies: the identity comes with every request. So a page on another
     site, opened in the person's browser on the tailnet, could post to the page. Each
     POST must have `Content-Type: application/json` and `X-Bullpen: 1` (a cross-site
@@ -393,7 +399,7 @@ person. The rule: it must give nobody a power they don't already have.
 35. **What's sent.** Chat items, never raw records; no attachment, system prompt or
     account record leaves the server.
 36. **Tests.** Every test talks to the socket in a temporary state folder, with the
-    identity header set and `web_users` and `web_host` set, so no test calls
+    headers `tailscale serve` sends and `web_users` and `web_host` set, so no test calls
     `tailscale` or opens a port, and no worker trips its permission checks by starting
     a server on a network address. A test checks the server refuses to start with a
     socket folder others can read.

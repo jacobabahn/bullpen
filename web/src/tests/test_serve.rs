@@ -137,20 +137,30 @@ fn this_socket_funneled_is_refused() {
 }
 
 #[test]
+fn the_line_has_sudo_on_linux_alone() {
+    let line = |linux, port| serve_line_on(linux, port, Path::new(SOCK));
+    assert_eq!(line(true, 443), "sudo tailscale serve --bg unix:/s/web.sock");
+    assert_eq!(
+        line(true, 8444),
+        "sudo tailscale serve --bg --https=8444 unix:/s/web.sock"
+    );
+    assert_eq!(line(false, 443), "tailscale serve --bg unix:/s/web.sock");
+    assert_eq!(line(false, 8444), "tailscale serve --bg --https=8444 unix:/s/web.sock");
+    assert_eq!(serve_line(443, Path::new(SOCK)), line(cfg!(target_os = "linux"), 443));
+}
+
+#[test]
 fn it_says_what_to_run_and_never_funnel() {
     let sock = Path::new(SOCK);
     let say = |plan, port| say(plan, "box.ts.net", port, sock, "ann@x.com").join("\n");
     let free = say(Ok(Plan::Serve), 443);
-    assert!(free.contains("\n  tailscale serve --bg unix:/s/web.sock\n"), "{free}");
+    assert!(free.contains(&format!("\n  {}\n", serve_line(443, sock))), "{free}");
     assert!(
         free.ends_with("then open https://box.ts.net/ (for ann@x.com)"),
         "{free}"
     );
     let free = say(Ok(Plan::Serve), 8444);
-    assert!(
-        free.contains("tailscale serve --bg --https=8444 unix:/s/web.sock"),
-        "{free}"
-    );
+    assert!(free.contains(&format!("\n  {}\n", serve_line(8444, sock))), "{free}");
     assert!(free.contains("https://box.ts.net:8444/"), "{free}");
     let there = say(Ok(Plan::Already), 8444);
     assert!(
@@ -161,7 +171,7 @@ fn it_says_what_to_run_and_never_funnel() {
     for line in [
         "refuses a funneled port",
         "\n  bullpen config --global --web-port 8444\n",
-        "\n  tailscale serve --bg --https=8444 unix:/s/web.sock\n",
+        &format!("\n  {}\n", serve_line(8444, sock)),
         "https://box.ts.net:8444/",
     ] {
         assert!(moved.contains(line), "{line:?} in {moved}");
@@ -186,10 +196,7 @@ fn it_says_what_to_run_and_never_funnel() {
         unread.starts_with("Couldn't read what Tailscale serves (`tailscale"),
         "{unread}"
     );
-    assert!(
-        unread.contains("\n  tailscale serve --bg unix:/s/web.sock\n"),
-        "{unread}"
-    );
+    assert!(unread.contains(&format!("\n  {}\n", serve_line(443, sock))), "{unread}");
     for said in [free, there, moved, elsewhere, unread] {
         assert!(!said.contains("tailscale funnel"), "{said}");
     }

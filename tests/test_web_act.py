@@ -10,7 +10,7 @@ from pathlib import Path
 
 from support import setUpModule, tearDownModule, sh  # a temp folder for each module
 from test_triage import TriageTest
-from test_web import HOST, ME, POST, UnixConnection, WebCase
+from test_web import POST, SENT, UnixConnection, WebCase
 
 ASKUSER = Path(__file__).parent / "fixtures" / "askuser"
 
@@ -33,7 +33,7 @@ class ActCase(WebCase):
     def events(self, query=""):
         """The event stream: a function that reads its next event as (name, data)."""
         c = UnixConnection(str(self.sock), timeout=8)
-        c.request("GET", f"/events{query}", headers={"Tailscale-User-Login": ME, "Host": HOST})
+        c.request("GET", f"/events{query}", headers=SENT)
         r = c.getresponse()
         self.addCleanup(c.close)
         self.assertEqual(r.status, 200)

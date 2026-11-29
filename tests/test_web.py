@@ -12,6 +12,7 @@ import re
 import signal
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -20,6 +21,11 @@ from support import setUpModule, tearDownModule, BULLPEN, BullpenTest  # a temp 
 ME = "me@example.com"
 HOST = "box.tail1.ts.net"
 PAGE = Path(__file__).resolve().parent.parent / "web" / "src" / "page"
+# what `tailscale serve` sends the socket for a browser asking for the page
+SENT = {"Host": "localhost", "X-Forwarded-Host": HOST, "X-Forwarded-Proto": "https", "X-Forwarded-For": "100.64.0.7",
+        "Tailscale-User-Login": ME}
+# serving a Unix socket needs root on Linux
+SUDO = "sudo " if sys.platform == "linux" else ""
 POST = {"Content-Type": "application/json", "X-Bullpen": "1", "Sec-Fetch-Site": "same-origin"}
 
 # `tailscale serve status --json` prints $FAKE_DIR/tailscale-serve.json, or fails without it
@@ -121,13 +127,15 @@ class WebCase(BullpenTest):
         self.fail("bullpen web's processes outlived it")
 
     def request(self, path, method="GET", headers=None, body=b""):
-        """(status, headers, body); a header given as None isn't sent. The request goes
+        """(status, headers, body); a header given as None isn't sent, and one given as a
+        list is sent once for each. The request goes
         in one write: a refusal can come, and the connection close, before a body sent
         apart is."""
-        h = {"Tailscale-User-Login": ME, "Host": HOST, **(headers or {})}
+        h = {**SENT, **(headers or {})}
         if method != "GET":
             h["Content-Length"] = str(len(body))
-        lines = [f"{method} {path} HTTP/1.1", *(f"{k}: {v}" for k, v in h.items() if v is not None), "", ""]
+        each = [(k, one) for k, v in h.items() if v is not None for one in (v if isinstance(v, list) else [v])]
+        lines = [f"{method} {path} HTTP/1.1", *(f"{k}: {v}" for k, v in each), "", ""]
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(10)
             s.connect(str(self.sock))
@@ -152,7 +160,7 @@ class WebTest(WebCase):
     def test_it_serves_on_a_socket_only_you_can_open_and_prints_how_to_reach_it(self):
         p, said = self.serve()
         self.assertEqual(self.sock.stat().st_mode & 0o777, 0o600)
-        self.assertIn(f"tailscale serve --bg unix:{self.sock}\n", said)
+        self.assertIn(f"\n  {SUDO}tailscale serve --bg unix:{self.sock}\n", said)
         self.assertIn(f"https://{HOST}/", said)
         status, headers, body = self.request("/")
         self.assertEqual(status, 200)
@@ -183,7 +191,7 @@ class WebTest(WebCase):
                       said)
         self.assertIn("refuses a funneled port", said)
         self.assertIn("\n  bullpen config --global --web-port 8444\n", said)
-        self.assertIn(f"\n  tailscale serve --bg --https=8444 unix:{self.sock}\n", said)
+        self.assertIn(f"\n  {SUDO}tailscale serve --bg --https=8444 unix:{self.sock}\n", said)
         self.assertIn(f"https://{HOST}:8444/", said)
         self.assertNotIn(f"tailscale serve --bg unix:", said)
         self.assertNotIn("tailscale funnel", said)
@@ -196,7 +204,7 @@ class WebTest(WebCase):
         _, said = self.serve()
         self.assertIn("Port 8444 is taken", said)
         self.assertIn("\n  bullpen config --global --web-port 8445\n", said)
-        self.assertIn(f"\n  tailscale serve --bg --https=8445 unix:{self.sock}\n", said)
+        self.assertIn(f"\n  {SUDO}tailscale serve --bg --https=8445 unix:{self.sock}\n", said)
 
     def test_a_port_this_socket_is_served_on_is_nothing_to_run(self):
         self.tailscale_serves({"TCP": {"8444": {"HTTPS": True}},
@@ -224,15 +232,15 @@ class WebTest(WebCase):
         self.tailscale_serves(None)
         _, said = self.serve()
         self.assertIn("Couldn't read what Tailscale serves (`tailscale serve status --json`: fake tailscale", said)
-        self.assertIn(f"\n  tailscale serve --bg unix:{self.sock}\n", said)
+        self.assertIn(f"\n  {SUDO}tailscale serve --bg unix:{self.sock}\n", said)
 
     def test_the_host_and_origin_have_the_port(self):
         self.bp("config", "--global", "--web-port", "8444")
         p, said = self.serve()
-        self.assertIn(f"tailscale serve --bg --https=8444 unix:{self.sock}", said)
-        here = {"Host": f"{HOST}:8444"}
+        self.assertIn(f"\n  {SUDO}tailscale serve --bg --https=8444 unix:{self.sock}\n", said)
+        here = {"X-Forwarded-Host": f"{HOST}:8444"}
         self.assertEqual(self.request("/", headers=here)[0], 200)
-        self.assertEqual(self.request("/", headers={"Host": HOST})[0], 403)
+        self.assertEqual(self.request("/")[0], 403)
         self.assertIn(f"isn't {HOST}:8444", self.log())
         self.assertEqual(self.request("/", "POST", {**POST, **here, "Sec-Fetch-Site": None,
                                                     "Origin": f"https://{HOST}:8444"}, b"{}")[0], 405)
@@ -243,15 +251,15 @@ class WebTest(WebCase):
         self.bp("config", "--global", "--unset", "web_port")
         self.serve()
         self.assertEqual(self.request("/", headers=here)[0], 403)
-        self.assertEqual(self.request("/", headers={"Host": f"{HOST}:443"})[0], 200)
+        self.assertEqual(self.request("/", headers={"X-Forwarded-Host": f"{HOST}:443"})[0], 200)
 
     def test_a_web_host_with_a_port_keeps_its_port(self):
         self.bp("config", "--global", "--web-host", f"{HOST}:8444")
         _, said = self.serve()
-        self.assertIn(f"tailscale serve --bg --https=8444 unix:{self.sock}", said)
+        self.assertIn(f"\n  {SUDO}tailscale serve --bg --https=8444 unix:{self.sock}\n", said)
         self.assertIn(f"https://{HOST}:8444/", said)
-        self.assertEqual(self.request("/", headers={"Host": f"{HOST}:8444"})[0], 200)
-        self.assertEqual(self.request("/", headers={"Host": HOST})[0], 403)
+        self.assertEqual(self.request("/", headers={"X-Forwarded-Host": f"{HOST}:8444"})[0], 200)
+        self.assertEqual(self.request("/")[0], 403)
 
     def test_the_page_and_its_files_are_served_with_the_csp(self):
         self.serve()
@@ -302,12 +310,38 @@ class WebTest(WebCase):
         self.serve()
         for headers, why in (({"Tailscale-User-Login": None}, "no Tailscale login"),
                              ({"Tailscale-User-Login": "bob@example.com"}, "bob@example.com isn't one of web_users"),
-                             ({"Host": "evil.example"}, '"evil.example" isn\'t box.tail1.ts.net')):
+                             ({"X-Forwarded-Host": "evil.example"},
+                              'forwarded host "evil.example" isn\'t box.tail1.ts.net'),
+                             ({"X-Forwarded-Host": f"{HOST}:8444"}, f'forwarded host "{HOST}:8444" isn\'t {HOST}'),
+                             ({"X-Forwarded-Host": None}, f"no forwarded host isn't {HOST}"),
+                             ({"X-Forwarded-Host": [HOST, HOST]},
+                              f'forwarded host "{HOST}", "{HOST}" isn\'t {HOST}'),
+                             ({"X-Forwarded-Host": [HOST, "evil.example"]},
+                              f'forwarded host "{HOST}", "evil.example" isn\'t {HOST}'),
+                             ({"X-Forwarded-Host": f"evil.example, {HOST}"},
+                              f'forwarded host "evil.example, {HOST}" isn\'t {HOST}'),
+                             ({"Host": "evil.example"}, 'host "evil.example", not the "localhost"'),
+                             ({"Host": HOST}, f'host "{HOST}", not the "localhost"'),
+                             ({"Host": HOST, "X-Forwarded-Host": None}, f'host "{HOST}", not the "localhost"'),
+                             ({"Tailscale-Funnel-Request": "?1"}, "funneled"),
+                             ({"Tailscale-Funnel-Request": "?1", "Tailscale-User-Login": None}, "funneled")):
             for path in ("/", "/api/fleet", "/events", "/nothing"):
                 status, _, body = self.request(path, headers=headers)
                 self.assertEqual((status, body), (403, b""), (path, headers))
             self.assertIn(why, self.log())
-        self.assertIn("refused GET /api/fleet: bob@example.com isn't one of web_users (login bob@example.com", self.log())
+        self.assertIn("refused GET /api/fleet: bob@example.com isn't one of web_users "
+                      f'(login bob@example.com, host "localhost", forwarded host "{HOST}")', self.log())
+
+    def test_what_tailscale_serve_sends_is_let_in(self):
+        self.serve()
+        for path in ("/", "/api/fleet"):
+            self.assertEqual(self.request(path)[0], 200, path)
+        self.assertEqual(self.request("/", "POST", POST, b"{}")[0], 405)  # past the checks: nothing to post to
+        c = UnixConnection(str(self.sock), timeout=5)
+        self.addCleanup(c.close)
+        c.request("GET", "/events", headers=SENT)
+        self.assertEqual(c.getresponse().status, 200)
+        self.assertFalse((self.state / "web.log").exists())
 
     def test_a_post_must_come_from_the_page_itself(self):
         self.serve()
@@ -367,7 +401,7 @@ class WebTest(WebCase):
         self.bp("add", "Task", "--brief", "Do it.")
         self.serve()
         c = UnixConnection(str(self.sock), timeout=5)
-        c.request("GET", "/events?watch=proj/BP-1", headers={"Tailscale-User-Login": ME, "Host": HOST})
+        c.request("GET", "/events?watch=proj/BP-1", headers=SENT)
         r = c.getresponse()
         self.addCleanup(c.close)
         self.assertEqual(r.status, 200)

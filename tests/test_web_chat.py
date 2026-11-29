@@ -8,7 +8,7 @@ import time
 import uuid
 
 from support import setUpModule, tearDownModule  # a temp folder for each module
-from test_web import HOST, ME, UnixConnection, WebCase
+from test_web import SENT, UnixConnection, WebCase
 
 # what records carry that must never leave the server
 RAW = ("SECRET-ATTACHMENT", "owner@example.com", "acct-4242", "SYSTEM-PROMPT-TEXT", "session-owner",
@@ -109,7 +109,7 @@ class ChatCase(WebCase):
         is the Last-Event-ID a browser opening it again sends."""
         c = UnixConnection(str(self.sock), timeout=5)
         again = {"Last-Event-ID": last} if last is not None else {}
-        c.request("GET", f"/events?{query}", headers={"Tailscale-User-Login": ME, "Host": HOST, **again})
+        c.request("GET", f"/events?{query}", headers={**SENT, **again})
         r = c.getresponse()
         self.addCleanup(c.close)
         self.assertEqual(r.status, 200)

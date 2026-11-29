@@ -24,6 +24,9 @@ never runs it itself:
 tailscale serve --bg unix:/Users/you/.local/state/bullpen/web.sock
 ```
 
+On Linux the line starts with `sudo`: there Tailscale lets only root serve a Unix socket
+(or an operator who may run `sudo tailscale`).
+
 Run that once: `tailscale serve` keeps it, across restarts, until `tailscale serve
 reset`. Tailscale then serves the page over HTTPS at your machine's tailnet name
 (`https://box.tail1234.ts.net/`), to your tailnet only. Never use `tailscale funnel`,
@@ -72,16 +75,24 @@ Whoever can use the page can type into agents running as you, so it lets in only
   unset, it's the login this machine is logged in to Tailscale as (`tailscale status
   --json`). A tagged device, or a user shared into your tailnet, has another login or
   none, and is refused.
-- **Only your machine's name and the page's port.** The request's `Host` must be
-  `web_host` (unset, this machine's tailnet name, from Tailscale) with `web_port`
+- **Only your machine's name and the page's port.** The name the browser asked for must
+  be `web_host` (unset, this machine's tailnet name, from Tailscale) with `web_port`
   (`box.tail1234.ts.net:8444`); on 443 the port may be left out, and on any other port
   it must be there. That stops a page elsewhere reaching it by DNS rebinding.
+  `tailscale serve` sends a Unix socket `Host: localhost` whatever was asked for, and
+  puts the browser's `Host` in `X-Forwarded-Host`, replacing any the browser sent. So
+  `Host` must be `localhost`, and `X-Forwarded-Host` the page's name: each there once,
+  and one name, not a list. Your machine's name as `Host` is refused: every Tailscale
+  that can serve a Unix socket (1.94 on) sends `localhost`.
+- **Never from the internet.** A request with `Tailscale-Funnel-Request`, which Tailscale
+  adds to a funneled one, is refused whatever else it carries.
 - **Only the page itself changes things.** A request other than a GET must be JSON, with
   `X-Bullpen: 1`, from the page's own origin (`Sec-Fetch-Site: same-origin`, or an
   `Origin` that is the page's, its port included), so another site open in your browser can't post to it.
 - **Anyone else sees nothing**: a bare 403, no body, for the page, its files and the API
   alike. Each refusal is a line in `~/.local/state/bullpen/web.log` with why, the login
-  (if there was one) and the host it asked for: look there when the page won't open.
+  (if there was one), the `Host` and the forwarded host: look there when the page won't
+  open.
 
 Every answer has `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`
 (no inline script, nothing from another site, never in a frame),
