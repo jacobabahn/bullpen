@@ -4,8 +4,9 @@
 // The scripts are plain ones sharing one scope, run in index.html's order, this one first
 // and app.js, which starts the page, last. The page draws what the server sends and
 // decides little itself: the groups, the board's words and the chat items are the
-// server's, and which section a row is under is sections.js's. What an agent said and a screen's lines come as HTML the server escaped and
-// go in as they are; everything else goes in as text.
+// server's, and which section a row is under is sections.js's. What an agent said and a
+// screen's lines come as HTML the server escaped and go in as they are; everything else
+// goes in as text.
 "use strict";
 
 const $ = (id) => document.getElementById(id);

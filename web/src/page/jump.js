@@ -65,12 +65,14 @@ function openPalette(on) {
   if (on) $("pal-in").focus();
 }
 
-/** Show a row's chat, its section opened: it may be the one shown, its section closed since. */
+/** Show a row's chat, its section opened: it may be the one shown, its section closed
+ * since. */
 function goTo(r) {
   if (!r) return;
   openPalette(false);
+  const here = isSel(r, route());
   reveal(r);
   drawSide();
   location.hash = hashOf(r.repo, r.id, "worker");
-  if (isSel(r, route())) showRow();
+  if (here) showRow(); // another's is once it's drawn as the one shown (picked)
 }

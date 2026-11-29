@@ -132,10 +132,10 @@ it doesn't start and says which to set.
 
 Each open task in the snapshot also has `confirm`: what Accept and Drop ask first, in
 the board's words (`{accept, drop, force}`, each `{ask, risky}`; `accept` is null
-unless it's ready or finished). A task's `group` is what ⌘K, `n` and the page's counts go by: `needs` (it needs you, it
-stopped, or it's ready or finished, waiting on your accept or close), `done` (closed in
-the last two days) or `active` (the rest). A coordinator is `needs` when it's blocked
-at a prompt, else `active`.
+unless it's ready or finished). A task's `group` is what ⌘K, `n` and the page's counts go
+by: `needs` (it needs you, it stopped, or it's ready or finished, waiting on your accept
+or close), `done` (closed in the last two days) or `active` (the rest). A coordinator is
+`needs` when it's blocked at a prompt, else `active`.
 
 ## The page
 
@@ -154,10 +154,10 @@ sends and decides little itself.
   it: what needs you or stopped, then what's ready or finished (each the longest waiting
   first), in review, working, with the coordinator, queued, each with the board's mark
   and its words, and at the end **Done today and yesterday**, a closed line with its
-  count (closed in the last two days, newest first). A task with no coordinator, or one that isn't listed, is under
-  its repository's first; a repository with none has a section of its own. **Quiet**, a
-  closed line at the bottom, has the coordinators that are gone and have nothing that
-  needs you, ready or finished, with whatever else is theirs.
+  count (closed in the last two days, newest first). A task with no coordinator, or one
+  that isn't listed, is under its repository's first; a repository with none has a section
+  of its own. **Quiet**, a closed line at the bottom, has the coordinators that are gone
+  and have nothing that needs you, ready or finished, with whatever else is theirs.
 - **What needs you** is on the amber wash where it is: a task's row, or the header of a
   coordinator blocked at a prompt. One that has needed you over 5 minutes has its age in
   a filled pill. A section opens by itself when something in it starts to need you (or

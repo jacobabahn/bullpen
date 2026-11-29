@@ -120,7 +120,7 @@ function sectionLine(s) {
 
 /** What in a section needs you, each by a word that's another's when it starts to anew. */
 function wanting(s) {
-  return [s.coord, ...s.tasks].filter((r) => r && wants(r)).map((r) => (r.kind === "task" ? `${r.id}@${r.task.since || ""}` : r.id));
+  return [s.coord, ...s.tasks].filter((r) => r && wants(r)).map((r) => `${r.id}@${(r.kind === "task" ? r.task.since : r.coord.at) || ""}`);
 }
 
 /** The one after `at` (its {repo, id}, or null) in list, round to the first. */
@@ -130,8 +130,13 @@ function after(list, at) {
 }
 
 /** The coordinator a page opened with no address shows: the one last opened in this
- * browser ({repo, id}, or null), if it's still listed, else the first live one. */
-function firstCoordinator(list, last) {
+ * browser ({repo, id}, or null), if it's still listed, else the first live one, else
+ * (`guess`) the first that isn't known to be gone. Null when there's none, undefined when
+ * it can't be told yet: a snapshot from before the server asked which are alive. */
+function firstCoordinator(list, last, guess) {
   const cs = list.map((s) => s.coord).filter(Boolean);
-  return (last && cs.find((c) => c.repo === last.repo && c.id === last.id)) || cs.find((c) => c.status !== "gone") || null;
+  const found = (last && cs.find((c) => c.repo === last.repo && c.id === last.id)) || cs.find((c) => c.coord.alive === true);
+  if (found) return found;
+  const unknown = cs.find((c) => c.coord.alive == null);
+  return unknown ? (guess ? unknown : undefined) : null;
 }

@@ -203,14 +203,14 @@ function ageEl(r) {
   return age ? h("span", { class: r.overdue ? "age over" : "age", title: r.overdue ? "Waiting over 5 minutes" : false }, age) : "";
 }
 
-/** A task's row: what needs you, stopped, is ready or finished has its title and words
- * in full; the rest a line each. */
+/** A task's row: what needs you, stopped, is ready or finished has up to two lines of its
+ * title and three of its words (more when it's shown); the rest a line each. */
 function rowEl(r, sel, key) {
   const on = isSel(r, sel), full = r.group === "needs", done = r.group === "done";
   const cls = ["row", full ? "" : "small", r.status === "needs" ? "wash" : "", on ? "sel" : "", done ? "dim" : ""].filter(Boolean).join(" ");
   const id = h("span", { class: "id" }, r.id), line = h("span", { class: "line" }, r.line);
   return h("a", { class: cls, href: hashOf(r.repo, r.id, on ? sel.who : "worker"), "aria-current": on ? "page" : false,
-    title: full ? false : r.line || false, "data-s": key, "data-k": `row ${key} ${r.id}` },
+    title: r.line || false, "data-s": key, "data-k": `row ${key} ${r.id}` },
     h("span", { class: "mk" }, mark(markFor(r))),
     h("span", {},
       h("span", { class: "l1" }, id, full ? "" : line, ageEl(r)),

@@ -70,7 +70,8 @@ function picked() {
     chat = null;
     resetActs(sel);
     paneScreen = null;
-    if (sel && isCoordId(sel.id)) keep("last", { repo: sel.repo, id: sel.id });
+    const own = history.state && history.state.first; // the page's own choice (openFirst), not the person's
+    if (sel && isCoordId(sel.id) && !own) keep("last", { repo: sel.repo, id: sel.id });
     const revealed = revealShown();
     noteScroll();
     drawMain();
@@ -94,16 +95,23 @@ function picked() {
   }
 }
 
-/** A page opened with no address goes to a coordinator's chat, once there's a snapshot;
- * a phone's stays on the list. */
+/** A page opened with no address goes to a coordinator's chat, once there's a snapshot
+ * that says which are alive (or, when none has in 3 seconds, without); a phone's stays on
+ * the list. */
 let unaddressed = !route();
-function openFirst() {
+let guessing; // the timer that stops waiting
+function openFirst(guess = false) {
   if (!unaddressed || !fleet || fleet.error) return;
+  const stay = route() || matchMedia("(max-width: 720px)").matches;
+  const c = stay ? null : firstCoordinator(sections, oneOf(kept("last")), guess);
+  if (c === undefined) {
+    guessing = guessing || setTimeout(() => openFirst(true), 3000);
+    return;
+  }
   unaddressed = false;
-  if (route() || matchMedia("(max-width: 720px)").matches) return;
-  const c = firstCoordinator(sections, oneOf(kept("last")));
+  clearTimeout(guessing);
   if (!c) return;
-  history.replaceState(null, "", hashOf(c.repo, c.id, "worker")); // in its place: Back doesn't come here again
+  history.replaceState({ first: true }, "", hashOf(c.repo, c.id, "worker")); // in its place: Back doesn't come here again
   picked();
 }
 

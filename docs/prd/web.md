@@ -492,11 +492,11 @@ Ten tasks. Wave 1 runs in parallel; each later wave needs the ones it names.
   arrive as one `chat` event; nothing raw (no `attachment`, no `session-owner`) in any
   answer. Rust for `markdown.rs`: each element it keeps, and hostile text (`<script>`,
   a `javascript:` link, an image) coming out inert.
-- **W6. The page: sidebar, ⌘K, chat.** Three groups (since replaced: decision 26), the marks, ⌘K, the chat's
-  bubbles, news lines, tool lines and dividers, light and dark, desktop first, as the
-  mockups have them (with the front-end design skill). *Tests:* Python: the page and
-  its files are served with the CSP, have no inline script and name no other origin.
-  The page itself has no test runner in this repository (Rust and Python only), so it
+- **W6. The page: sidebar, ⌘K, chat.** Three groups (since replaced: decision 26), the
+  marks, ⌘K, the chat's bubbles, news lines, tool lines and dividers, light and dark,
+  desktop first, as the mockups have them (with the front-end design skill). *Tests:*
+  Python: the page and its files are served with the CSP, have no inline script and name
+  no other origin. The page itself has no test runner in this repository (Rust and Python only), so it
   stays thin: it draws the server's items and posts actions, and the logic it would
   need tests for (grouping, Markdown, escaping) lives in Rust.
 
