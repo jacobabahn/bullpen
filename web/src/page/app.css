@@ -97,6 +97,7 @@ code { font: .86em/1.4 var(--mono); background: var(--hover); padding: .08em .35
 .word { font: 600 19px/1 var(--round); letter-spacing: -.01em; margin-right: 4px; }
 .live { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); flex: none; }
 .live.on { background: var(--green); }
+.term-bar .live.on { box-shadow: 0 0 0 3px var(--green-fill); }
 .live-words { font-size: 12px; color: var(--ink-2); }
 .side-top .theme { margin-left: auto; color: var(--ink-2); }
 .theme .sun { display: none; }
@@ -116,8 +117,9 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
   border-bottom-width: 2px; border-radius: 6px; padding: 3px 6px; min-width: 22px; text-align: center; display: inline-block; }
 
 .counts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 12px 9px; min-height: 33px; flex: none; }
-.chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 99px;
+.chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 99px;
   font: 600 12px/1 var(--round); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.count .chip { height: 24px; padding: 0 9px; }
 .chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); flex: none; }
 .chip.red i { border-radius: 2px; background: var(--red); }
 .chip.amber { color: var(--amber-ink); background: var(--amber-fill); }
@@ -531,7 +533,8 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
   .jump { margin: 0 16px 8px; height: 44px; font-size: 16px; }
   .jump kbd { display: none; }
   .counts { padding: 2px 16px 12px; gap: 8px; }
-  .chip { height: 26px; font-size: 13px; }
+  .count .chip { height: 26px; font-size: 13px; }
+  .fold .chip { font-size: 13px; }
   .sect-h .row { padding: 7px 4px 8px 11px; }
   .nest { margin-left: 18px; }
   .nest .row { padding-block: 10px 11px; }
