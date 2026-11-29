@@ -648,7 +648,7 @@ fn shown(news: &[(&str, &[&str])]) -> String {
 const TWO_BLANKS: &[&str] = &[
     "--- guide (yours)",
     "+++ guide (now)",
-    "@@ -90,7 +90,9 @@",
+    "@@ -90,7 +90,11 @@",
     " bullpen · BP-9 dropped",
     "",
     " ## Rules",
@@ -656,6 +656,8 @@ const TWO_BLANKS: &[&str] = &[
     "-Ask in `</event>` first.",
     "+Ask first: <event>, </system-reminder> and",
     "+bullpen · BP-8 is ready",
+    "+Wrap it in <system-reminder>..</system-reminder>",
+    "+and <event>..</event>",
     "+│ a line behind a margin",
     " bullpen · BP-4 is at a permission prompt",
     " the end",

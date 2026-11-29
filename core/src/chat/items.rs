@@ -410,7 +410,7 @@ fn news_in(text: &str) -> Vec<String> {
             (form, mine, diff, line) = (Some(f), false, Diff::No, rest);
         }
         let Some(f) = form else { continue };
-        let (line, closes) = match block_end(line, margin) {
+        let (line, closes) = match block_end(line, f, margin) {
             Some(p) => (&line[..p], true),
             None => (line, false),
         };
@@ -505,14 +505,16 @@ fn block_start(line: &str) -> Option<(Form, &str)> {
     after.find(": ").map(|q| (Form::Hook, &after[q + 2..]))
 }
 
-/// Where the block ends on this line, if it does; a line behind the margin may quote an
-/// ending, so only one at its end counts there.
-fn block_end(line: &str, margin: bool) -> Option<usize> {
+/// Where the block ends on this line, if it does. A line behind the margin may quote an
+/// ending: the Stop hook's own stands on a line of its own, so it never ends there; a
+/// monitor's comes right after its last line, which quotes one only escaped.
+fn block_end(line: &str, form: Form, margin: bool) -> Option<usize> {
     let mut ends = BLOCK_ENDS.iter();
-    if margin {
-        return ends.find_map(|end| line.strip_suffix(end)).map(str::len);
+    match (form, margin) {
+        (_, false) => ends.find_map(|end| line.find(end)),
+        (Form::Hook, true) => None,
+        (Form::Monitor, true) => ends.find_map(|end| line.strip_suffix(end)).map(str::len),
     }
-    ends.find_map(|end| line.find(end))
 }
 
 const STOP_HOOK: &str = "Stop hook blocking error from command ";
