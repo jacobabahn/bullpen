@@ -8,6 +8,7 @@ let sections = []; // the snapshot's, as sectionsOf has them
 let fold = { sections: {}, done: {}, quiet: false };
 let shownRow = ""; // the row shown ("repo/id") whose section has been opened for it
 const went = {}; // the row each count went to last, for a phone's list, where none is shown
+let lastRow = null; // the row shown last ({repo, id}): a phone's list marks it
 let listTop = 0; // where the list is scrolled to, kept while a phone shows a chat
 let listSeen = false; // it was there to be scrolled when last drawn
 
@@ -31,6 +32,10 @@ const keepFold = () => keep("side", fold);
 function isOpen(s) {
   const f = fold.sections[s.key];
   return isObject(f) ? f.open === true : !s.quiet;
+}
+/** Done is closed until it's opened, but for one that's all a section in Quiet has. */
+function doneOpen(s) {
+  return s.key in fold.done ? fold.done[s.key] === true : s.quiet && !s.tasks.length;
 }
 function setOpen(s, open) {
   fold.sections[s.key] = open ? { open } : { open, seen: wanting(s) };
@@ -65,6 +70,7 @@ function reveal(r) {
 /** Open what the row shown is in, once: the person may close it again. Whether it did. */
 function revealShown() {
   const sel = route(), key = sel ? `${sel.repo}/${sel.id}` : "";
+  if (sel) lastRow = { repo: sel.repo, id: sel.id };
   if (key === shownRow) return false;
   const r = rowFor(sel);
   if (sel && !r) return false; // not in the snapshot yet
@@ -79,16 +85,16 @@ function showRow() {
   if (el) el.scrollIntoView({ block: "nearest" });
 }
 
-/** Press on one of the sidebar's own buttons (the rows are links). */
-function pressSide(b) {
+/** Press on one of the sidebar's own buttons (the rows are links). `all`, with alt held,
+ * opens or closes every section. */
+function pressSide(b, all) {
   const s = sections.find((x) => x.key === b.dataset.s);
   if (b.dataset.side === "count") return goCount(b.dataset.kind);
   if (b.dataset.side === "quiet") fold.quiet = !fold.quiet;
-  else if (s && b.dataset.side === "section") setOpen(s, !isOpen(s));
-  else if (s && b.dataset.side === "done") {
-    if (fold.done[s.key]) delete fold.done[s.key];
-    else fold.done[s.key] = true;
-  }
+  else if (s && b.dataset.side === "section") {
+    const open = !isOpen(s);
+    for (const x of all ? sections.filter((y) => !y.quiet) : [s]) setOpen(x, open);
+  } else if (s && b.dataset.side === "done") fold.done[s.key] = !doneOpen(s);
   keepFold();
   drawSide();
 }
@@ -96,7 +102,7 @@ function pressSide(b) {
 /** Go to the next row a count counts, after the one shown, or the one it went to last
  * when none is (a phone's list). */
 function goCount(kind) {
-  const r = after(rows.filter(kind === "amber" ? wants : awaiting), route() || went[kind]);
+  const r = after(rows.filter((x) => kindOf(x) === kind), route() || went[kind]);
   if (!r) return;
   went[kind] = { repo: r.repo, id: r.id };
   goTo(r);
@@ -125,30 +131,117 @@ function drawSide() {
   for (const s of sections.filter((x) => !x.quiet)) kids.push(sectionEl(s, sel));
   const quiet = sections.filter((x) => x.quiet);
   if (quiet.length) {
-    kids.push(h("div", { class: "sect quiet" },
-      foldLine("quiet", "", fold.quiet, "Quiet", quiet.length), fold.quiet ? quiet.map((s) => sectionEl(s, sel)) : ""));
+    kids.push(h("div", { class: "sect quiet", "data-m": "quiet" },
+      foldLine("quiet", "", fold.quiet, "Quiet", quiet.length, "Coordinators that are gone, with nothing waiting on you"), fold.quiet ? quiet.map((s) => sectionEl(s, sel)) : ""));
   }
-  box.replaceChildren(...kids);
+  patchKids(box, kids);
 
-  const needs = rows.filter((r) => r.group === "needs");
-  const amber = needs.filter(wants).length, green = needs.length - amber;
-  $("counts").replaceChildren(
-    amber ? countEl("amber", `${amber} ${amber === 1 ? "needs" : "need"} you`, [h("span", { class: "dot" }), amber]) : "",
-    green ? countEl("green", `${green} ready or finished`, `✓ ${green}`) : "",
-  );
+  const n = tally(rows);
+  patchKids($("counts"), fleet && !fleet.error && rows.length ? countEls(n) : []);
   refocus();
   listSeen = box.clientHeight > 0;
   if (listSeen) box.scrollTop = listTop;
-  document.title = needs.length ? `${needs.length} ${needs.length === 1 ? "needs" : "need"} you · bullpen` : "bullpen";
-  const n = fleet && fleet.repos ? fleet.repos.length : 0;
+  markBeyond();
+  const waits = n.amber + n.red;
+  document.title = waits ? `${countWords("amber", waits)} · bullpen` : n.green ? `${countWords("green", n.green)} · bullpen` : "bullpen";
   $("live").classList.toggle("on", live);
-  $("live-words").textContent = live ? `Live · ${n} ${n === 1 ? "repository" : "repositories"}` : "Reconnecting…";
+  $("live").title = live ? "Live" : "Reconnecting…";
+  $("live-words").textContent = live ? "" : "Reconnecting…";
 }
 
-/** A count at the top: a button to the next row it counts. */
-function countEl(kind, words, kids) {
-  return h("button", { class: "count", type: "button", "data-side": "count", "data-kind": kind, "data-k": `count ${kind}`,
-    title: words, "aria-label": `${words}: go to the next` }, h("span", { class: `chip ${kind}` }, kids));
+/** The counts at the top: each a button to the next row it counts. */
+function countEls(n) {
+  const els = KINDS.filter((k) => n[k]).map((k) => {
+    const words = countWords(k, n[k]);
+    return h("button", { class: "count", type: "button", "data-side": "count", "data-kind": k, "data-k": `count ${k}`,
+      title: `Go to the next of the ${words}`, "aria-label": `${words}: go to the next` }, chip(k, words, true));
+  });
+  return n.amber + n.red ? els : [h("span", { class: "calm" }, "Nothing needs you"), ...els];
+}
+/** A count, with its kind's mark. */
+function chip(kind, words, way) {
+  return h("span", { class: `chip ${kind}` }, kind === "green" ? "✓" : h("i"), h("span", {}, words), way ? h("span", { class: "way", "aria-hidden": "true" }) : "");
+}
+
+/** Scrolled: say on the counts where what each counts is out of sight (above, below), and
+ * mark the header that's stuck at the top, so what goes under it has an edge. */
+function markBeyond() {
+  const box = $("groups").getBoundingClientRect();
+  const out = {};
+  for (const el of listSeen ? $("groups").querySelectorAll("[data-kinds]") : []) {
+    const r = el.getBoundingClientRect();
+    const head = el.matches(".sect-h") ? 0 : el.closest(".sect").firstChild.offsetHeight;
+    const way = r.bottom <= box.top + head ? "↑" : r.top > box.bottom - 20 ? "↓" : "";
+    for (const k of way ? el.dataset.kinds.split(" ") : []) out[k] = out[k] && out[k] !== way ? "↕" : way;
+  }
+  for (const b of $("counts").querySelectorAll(".count")) {
+    const at = b.querySelector(".way"), way = out[b.dataset.kind] || "";
+    if (at.textContent !== way) at.textContent = way;
+  }
+  for (const el of $("groups").querySelectorAll(".sect-h")) {
+    el.classList.toggle("stuck", el.parentElement.getBoundingClientRect().top < box.top - 1 && el.nextElementSibling !== null);
+  }
+}
+
+// ---------- patching: what's drawn stays the same elements, so a hover, a turning mark, the
+// keyboard's place and a turning arrow aren't lost to a redraw ----------
+const patchKey = (el) => (el.dataset && (el.dataset.m || el.dataset.k)) || "";
+function patchKids(box, kids) {
+  const nodes = kids.flat().filter((k) => k != null && k !== false && k !== "");
+  const keys = new Set(nodes.map(patchKey).filter(Boolean));
+  const mine = new Map([...box.children].filter(patchKey).map((el) => [patchKey(el), el]));
+  let at = box.firstChild;
+  for (const kid of nodes) {
+    while (at && patchKey(at) && !keys.has(patchKey(at))) at = dropped(at);
+    const k = patchKey(kid);
+    const el = k ? mine.get(k) : at && !patchKey(at) ? at : null;
+    if (!el) box.insertBefore(kid, at);
+    else {
+      if (el === at) at = at.nextSibling;
+      else box.insertBefore(el, at);
+      patch(el, kid);
+    }
+  }
+  while (at) at = dropped(at);
+}
+function dropped(node) {
+  const next = node.nextSibling;
+  node.remove();
+  return next;
+}
+function patch(el, to) {
+  if (el.nodeName !== to.nodeName) return el.replaceWith(to);
+  if (el.nodeType !== 1) {
+    if (el.data !== to.data) el.data = to.data;
+    return;
+  }
+  for (const { name } of [...el.attributes]) if (!to.hasAttribute(name)) el.removeAttribute(name);
+  for (const { name, value } of [...to.attributes]) if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+  patchKids(el, [...to.childNodes]);
+}
+
+// ---------- keys ----------
+/** The arrows in the list: up and down its rows, left and right close and open what one
+ * is in. Whether the key was one of them. */
+function sideKey(e) {
+  const at = document.activeElement;
+  if (!at || !at.dataset.k || !$("groups").contains(at) || e.metaKey || e.ctrlKey || e.altKey) return false;
+  const all = [...$("groups").querySelectorAll("a.row, .fold-line, .sect-h > div.row + .fold")];
+  const i = all.indexOf(at.matches(".fold") ? at.parentElement.querySelector("a.row, .fold") : at);
+  const to = { ArrowDown: all[i + 1], ArrowUp: all[i - 1], Home: all[0], End: all[all.length - 1] }[e.key];
+  if (to) to.focus();
+  else if (e.key === "ArrowLeft" || e.key === "ArrowRight") turn(at, e.key === "ArrowRight");
+  return !!to || e.key.startsWith("Arrow");
+}
+/** Open or close what a control opens, or its section; what's open already goes to its
+ * first row, and from a task's row, close goes to its section's header. */
+function turn(at, open) {
+  const sect = at.closest(".sect");
+  const b = at.matches("[aria-expanded]") ? at : at.closest(".sect-h") ? sect.querySelector(".fold") : null;
+  const first = at.closest(".sect-h") && sect.querySelector(".nest a.row, .nest .fold-line");
+  if (b && (b.getAttribute("aria-expanded") === "true") !== open) pressSide(b);
+  else if (open && first) first.focus();
+  else if (!open && at.closest(".nest")) (sect.querySelector(".sect-h a.row") || sect.querySelector(".fold")).focus();
 }
 
 /** Keep the keyboard's place over a redraw: the control with the same data-k, else its
@@ -158,6 +251,7 @@ function keepSideFocus() {
   if (!el || !el.dataset || !el.dataset.k || !$("side").contains(el)) return () => {};
   const { k, s } = el.dataset;
   return () => {
+    if (document.activeElement === el && el.isConnected) return;
     const all = [...$("side").querySelectorAll("[data-k]")];
     const to = all.find((x) => x.dataset.k === k) || (s && all.find((x) => x.dataset.s === s)) || $("jump");
     to.focus({ preventScroll: true });
@@ -168,34 +262,40 @@ function isSel(r, sel) {
   return sel && sel.repo === r.repo && sel.id === r.id;
 }
 
+/** The row marked as shown: the one shown, or on a phone's list, where none is, the last. */
+function placed(r, sel) {
+  return isSel(r, sel) ? "sel" : !sel && isSel(r, lastRow) ? "was" : "";
+}
+
 function sectionEl(s, sel) {
   const open = isOpen(s), name = s.coord ? `${s.repo} ${s.coord.id}` : s.repo;
   const kids = s.tasks.length + s.done.length > 0;
-  return h("div", { class: "sect", role: "group", "aria-label": name },
-    h("div", { class: "sect-h" }, s.coord ? coordEl(s, sel, open) : h("div", { class: "row coord" }, sectionWords(s, open)),
-      kids ? h("button", { class: "fold", type: "button", "data-side": "section", "data-s": s.key, "data-k": `fold ${s.key}`,
-        "aria-expanded": String(open), "aria-label": `${name}'s tasks` }, svg(ICON.chev)) : ""),
+  const n = tally(s.tasks), has = KINDS.filter((k) => n[k]);
+  const blocked = s.coord && s.coord.status === "blocked";
+  const holds = !open && (n.amber ? "holds" : n.red ? "holds red" : "");
+  const cls = ["sect-h", blocked ? "wash" : "", holds, open ? "" : "shut", s.coord ? placed(s.coord, sel) : "", kids ? "" : "lone"].filter(Boolean).join(" ");
+  const kinds = [blocked ? "amber" : "", ...(open ? [] : has)].filter(Boolean).join(" ");
+  return h("div", { class: "sect", role: "group", "aria-label": name, "data-m": `sect ${s.key}` },
+    h("div", { class: cls, "data-kinds": kinds || false }, coordEl(s, sel, !open && has.length > 0),
+      h("div", { class: "sect-end" }, blocked ? ageEl(s.coord) : "",
+        kids ? h("button", { class: "fold", type: "button", "data-side": "section", "data-s": s.key, "data-k": `fold ${s.key}`, tabindex: s.coord ? "-1" : false,
+          "aria-expanded": String(open), title: "Alt-click: every section", "aria-label": `${name}'s tasks${has.map((k) => `, ${countWords(k, n[k])}`).join("")}` },
+          has.map((k) => chip(k, n[k])), svg(ICON.chev)) : "")),
     open && kids ? h("div", { class: "nest" }, s.tasks.map((r) => rowEl(r, sel, s.key)), doneEl(s, sel)) : "");
 }
 
-/** A coordinator's row, its section's header: to its chat. */
-function coordEl(s, sel, open) {
-  const c = s.coord, on = isSel(c, sel);
-  const cls = ["row", "coord", c.status === "blocked" ? "wash" : "", on ? "sel" : ""].filter(Boolean).join(" ");
-  return h("a", { class: cls, href: hashOf(c.repo, c.id, "worker"), "aria-current": on ? "page" : false, title: c.coord.text || false,
-    "data-s": s.key, "data-k": `row ${s.key}` }, sectionWords(s, open));
-}
-function sectionWords(s, open) {
-  const c = s.coord, blocked = c && c.status === "blocked";
-  const amber = open ? 0 : s.tasks.filter(wants).length, green = open ? 0 : s.tasks.filter(awaiting).length;
-  return [h("span", { class: "mk" }, mark(c ? markFor(c) : "c-unknown")),
-    h("span", {},
-      h("span", { class: "l1" }, h("span", { class: "name" }, s.repo), c ? h("span", { class: "id" }, c.id) : "",
-        h("span", { class: "end" },
-          amber ? h("span", { class: "chip amber" }, h("span", { class: "dot" }), amber, h("span", { class: "hear" }, amber === 1 ? " needs you" : " need you")) : "",
-          green ? h("span", { class: "chip green" }, `✓ ${green}`, h("span", { class: "hear" }, " ready or finished")) : "",
-          blocked ? ageEl(c) : "")),
-      h("span", { class: "d" }, sectionLine(s)))];
+/** A coordinator's row, its section's header: to its chat (`brief`: beside the counts of
+ * what's hidden). Left and right close and open the section from it. */
+function coordEl(s, sel, brief) {
+  const c = s.coord;
+  const kids = [h("span", { class: "mk" }, mark(c ? markFor(c) : "c-unknown")),
+    h("span", { class: "tx" },
+      h("span", { class: "l1" }, h("span", { class: "name" }, s.repo), c ? h("span", { class: "id" }, c.id) : ""),
+      h("span", { class: "d" }, sectionLine(s, brief)),
+      c && c.status === "blocked" && c.coord.text ? h("span", { class: "asks" }, c.coord.text) : "")];
+  if (!c) return h("div", { class: "row coord" }, kids);
+  return h("a", { class: "row coord", href: hashOf(c.repo, c.id, "worker"), "aria-current": isSel(c, sel) ? "page" : false, title: c.coord.text || false,
+    "data-s": s.key, "data-k": `row ${s.key}` }, kids);
 }
 
 function ageEl(r) {
@@ -203,32 +303,38 @@ function ageEl(r) {
   return age ? h("span", { class: r.overdue ? "age over" : "age", title: r.overdue ? "Waiting over 5 minutes" : false }, age) : "";
 }
 
-/** A task's row: what needs you, stopped, is ready or finished has up to two lines of its
- * title and three of its words (more when it's shown); the rest a line each. */
+/** A task's row: its ID, title and age, and under them its words when it needs you,
+ * stopped, or is ready or finished; the rest say theirs in the tooltip and the chat, but
+ * for what a queued one waits on. */
 function rowEl(r, sel, key) {
-  const on = isSel(r, sel), full = r.group === "needs", done = r.group === "done";
-  const cls = ["row", full ? "" : "small", r.status === "needs" ? "wash" : "", on ? "sel" : "", done ? "dim" : ""].filter(Boolean).join(" ");
-  const id = h("span", { class: "id" }, r.id), line = h("span", { class: "line" }, r.line);
+  const on = isSel(r, sel), full = r.group === "needs", kind = kindOf(r);
+  const words = full || /^Waits on/.test(r.line) ? rowWords(r) : "";
+  const cls = ["row", r.status === "needs" ? "wash" : "", r.status, placed(r, sel)].filter(Boolean).join(" ");
   return h("a", { class: cls, href: hashOf(r.repo, r.id, on ? sel.who : "worker"), "aria-current": on ? "page" : false,
-    title: r.line || false, "data-s": key, "data-k": `row ${key} ${r.id}` },
+    title: [r.title, r.line].filter(Boolean).join("\n"), "data-s": key, "data-k": `row ${key} ${r.id}`, "data-kinds": kind || false },
     h("span", { class: "mk" }, mark(markFor(r))),
-    h("span", {},
-      h("span", { class: "l1" }, id, full ? "" : line, ageEl(r)),
-      h("span", { class: "t" }, r.title),
-      full ? h("span", { class: "d" }, line, r.risk ? risk(r.risk, "", r.task.risk.why) : "") : ""));
+    h("span", { class: "tx" },
+      h("span", { class: "l1" }, h("span", { class: "t" }, h("span", { class: "id" }, r.id), " ", r.title), ageEl(r)),
+      words ? h("span", { class: "d" }, wordsEl(r, words)) : ""));
+}
+/** A row's words; a ready one's risk first, with its level's mark. */
+function wordsEl(r, words) {
+  if (!r.risk) return words;
+  const said = words.match(/^(.*?)\s*((?:Low|Medium|High) risk.*)$/) || [0, words, `${upper(r.risk)} risk`];
+  return [h("span", { class: `risk-mark ${r.risk}` }), said[2], said[1] ? ` · ${said[1].replace(/\.$/, "")}` : ""];
 }
 
 /** The tasks closed lately, behind one line. */
 function doneEl(s, sel) {
   if (!s.done.length) return "";
-  const open = fold.done[s.key] === true;
-  return [foldLine("done", s.key, open, "Done today and yesterday", s.done.length), ...(open ? s.done.map((r) => rowEl(r, sel, s.key)) : [])];
+  const open = doneOpen(s);
+  return [foldLine("done", s.key, open, "Done", s.done.length, "Closed today and yesterday"), ...(open ? s.done.map((r) => rowEl(r, sel, s.key)) : [])];
 }
 
 /** One closed line with its count: Done at a section's end, Quiet at the list's. */
-function foldLine(what, key, open, words, n) {
+function foldLine(what, key, open, words, n, title) {
   return h("button", { class: `fold-line ${what}`, type: "button", "data-side": what, "data-s": key || false, "data-k": `${what} ${key}`,
-    "aria-expanded": String(open) }, svg(ICON.chev), h("span", {}, words), h("span", { class: "n" }, n));
+    "aria-expanded": String(open), title: title || false }, svg(ICON.chev), h("span", {}, words), h("span", { class: "n" }, n));
 }
 
 function risk(level, suffix, why) {

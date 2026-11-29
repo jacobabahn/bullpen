@@ -4,7 +4,7 @@
 
 const NEEDS_ORDER = { needs: 0, stopped: 0, ready: 1, finished: 2 };
 const ACTIVE_ORDER = { review: 0, working: 1, triage: 2, todo: 3 };
-const SECTION_ORDER = { needs: 0, stopped: 0, ready: 1, finished: 1, review: 2, working: 3, triage: 4, todo: 5 };
+const SECTION_ORDER = { needs: 0, stopped: 1, ready: 2, finished: 2, review: 3, working: 4, triage: 5, todo: 6 };
 const OVERDUE = 5 * 60 * 1000;
 
 function taskRow(repo, t) {
@@ -53,10 +53,26 @@ function rowsOf(f) {
   return [...needs, ...active, ...done].map((x) => x[0]);
 }
 
-/** Needs you now (or stopped), as the amber count has it; the rest of the server's needs
- * group is ready or finished, the green count's. */
-const wants = (r) => r.group === "needs" && (r.kind === "coordinator" || NEEDS_ORDER[r.status] === 0);
-const awaiting = (r) => r.group === "needs" && !wants(r);
+/** What a row of the server's needs group is counted as: amber when it needs you now (a
+ * task, or a coordinator blocked at a prompt), red when it stopped, green when it's ready
+ * or finished; "" for the rest. */
+function kindOf(r) {
+  if (r.group !== "needs") return "";
+  if (r.kind === "coordinator" || r.status === "needs") return "amber";
+  return r.status === "stopped" ? "red" : "green";
+}
+const KINDS = ["amber", "red", "green"];
+const wants = (r) => ["amber", "red"].includes(kindOf(r));
+/** How many rows are of each kind: {amber, red, green}. */
+function tally(list) {
+  const n = { amber: 0, red: 0, green: 0 };
+  for (const r of list) if (kindOf(r)) n[kindOf(r)]++;
+  return n;
+}
+/** A count in words: "2 need you", "1 stopped", "3 ready". */
+function countWords(kind, n) {
+  return `${n} ${kind === "amber" ? (n === 1 ? "needs you" : "need you") : kind === "red" ? "stopped" : "ready"}`;
+}
 
 /** The rows in their sections, in the server's order: one for each coordinator, its tasks
  * under it, and one of a repository's own when it has tasks and no coordinator. A task
@@ -87,12 +103,22 @@ function sectionsOf(f, all) {
     }
   }
   for (const s of out) {
-    const order = (r) => SECTION_ORDER[r.status] ?? 6;
+    const order = (r) => SECTION_ORDER[r.status] ?? 7;
     const wait = (r) => (r.group === "needs" ? r.since || Infinity : 0); // the rest stay as the rows are
     s.tasks.sort((a, b) => order(a) - order(b) || (wait(a) === wait(b) ? 0 : wait(a) - wait(b)));
     s.quiet = !!s.coord && s.coord.status === "gone" && !s.tasks.some((r) => r.group === "needs");
   }
   return out;
+}
+
+// What a key does on the board, at the end of its words: the page has buttons for it.
+const KEY_HINT = /(^|[.:!?] )(?:[a-z]|⏎) (?:resumes it|starts it|closes it|shows its screen|opens it|tells it to continue)(?:, keeping the branch)?\.$/;
+/** A task's words as its row says them: the board's, without its keys, and without what
+ * its mark already says ("Needs you"), or every ready one does here ("Local branch"). */
+function rowWords(r) {
+  const words = r.line.replace(KEY_HINT, (m, end) => end.trim()).replace(/([^.])\.$/, "$1");
+  if (r.status === "needs") return words.replace(/^Needs you \((.+?)\): ?/, (m, why) => `${upper(why)}: `);
+  return r.status === "ready" ? upper(words.replace(/^Local branch, /, "")) : words;
 }
 
 /** The section a row is in. */
@@ -101,21 +127,22 @@ function sectionFor(list, r) {
 }
 
 /** A section's short count: "2 running, 1 queued"; what waits on you when that's all
- * there is (its rows, or the counts on a closed header, say it otherwise). */
+ * there is (the counts on its header say it otherwise), then what's done. */
 function countLine(s) {
   const n = (...sts) => s.tasks.filter((r) => sts.includes(r.status)).length;
   const say = (pairs) => pairs.filter(([k]) => k).map(([k, w]) => `${k} ${w}`).join(", ");
   const need = n("needs");
   return say([[n("working", "review"), "running"], [n("triage"), "with the coordinator"], [n("todo"), "queued"]])
-    || say([[need, need === 1 ? "needs you" : "need you"], [n("stopped"), "stopped"], [n("ready"), "ready"], [n("finished"), "finished"]]);
+    || say([[need, need === 1 ? "needs you" : "need you"], [n("stopped"), "stopped"], [n("ready", "finished"), "ready"], [s.done.length, "done"]]);
 }
 
 /** A section's line under its name: its coordinator's state, or whose pane it shares, and
- * its count. */
-function sectionLine(s) {
+ * its count (`brief`, beside other counts: the count alone, when its mark says the rest). */
+function sectionLine(s, brief) {
   const count = countLine(s);
   if (s.pane) return `Same pane as ${s.pane}` + (count ? ` · ${count}` : "");
-  return `${s.coord ? COORD[s.coord.status] : "No coordinator"} · ${count || "nothing open"}`;
+  if (brief && count && s.coord && ["working", "idle"].includes(s.coord.status)) return count;
+  return `${s.coord ? COORD[s.coord.status] : "No coordinator"} · ${count || "no tasks"}`;
 }
 
 /** What in a section needs you, each by a word that's another's when it starts to anew. */

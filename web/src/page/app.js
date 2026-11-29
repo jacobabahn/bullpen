@@ -17,7 +17,7 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("#jump")) return openPalette(true);
   if (e.target.closest("#theme")) return toggleTheme();
   const side = e.target.closest("#side [data-side]");
-  if (side) return pressSide(side);
+  if (side) return pressSide(side, e.altKey);
   const on = e.target.closest('#side a[aria-current="page"]'); // pressed while shown, its address is the same
   if (on) return keepLast(route());
   const pick = e.target.closest(".pal-row");
@@ -53,6 +53,7 @@ document.addEventListener("keydown", (e) => {
     }
     return;
   }
+  if (sideKey(e)) return e.preventDefault();
   const typing = e.target.closest && e.target.closest("input, textarea, [contenteditable]");
   if (e.key === "n" && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) goTo(nextNeeding());
 });
@@ -129,6 +130,8 @@ try {
   const t = localStorage.getItem("theme");
   if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
 } catch (e) { /* the system's theme */ }
+$("groups").addEventListener("scroll", markBeyond, { passive: true });
+window.addEventListener("resize", markBeyond);
 window.addEventListener("hashchange", picked);
 document.addEventListener("visibilitychange", seen);
 window.addEventListener("pageshow", (e) => e.persisted && watch(route(), true)); // back from where the browser kept it: its stream is closed
