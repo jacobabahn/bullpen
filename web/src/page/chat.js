@@ -177,13 +177,13 @@ function drawItems(toEnd) {
     if (chat.more) kids.push(h("button", { class: "btn earlier", type: "button", id: "earlier" }, "Earlier"));
     if (chat.source === "none" || !chat.items.length) {
       kids.push(h("div", { class: "empty" }, h("b", {}, "No chat to show"),
-        chat.source === "none" ? "Its Claude Code transcript wasn't found: it may not have started, or it isn't Claude Code." : "Nothing has been said yet."));
+        chat.source === "none" ? chat.why || "Its Claude Code transcript wasn't found: it may not have started, or it isn't Claude Code." : "Nothing has been said yet."));
     }
     chat.items.forEach((item, i) => {
       const el = itemEl(item, sel);
       if (el) kids.push(el);
-      if (i === 0 && chat.source === "title" && !chat.more) {
-        kids.push(h("div", { class: "source" }, "Found by its title: it started before bullpen recorded which conversation is whose."));
+      if (i === 0 && chat.source === "title") {
+        kids.push(h("div", { class: "source" }, "Found by its title: bullpen hasn't recorded which conversation is its own, so this may be an earlier one."));
       }
     });
     kids.push(...actCards(sel));
@@ -228,7 +228,7 @@ async function readChat(sel, again = false) {
   if (res.status === 404 && !(body && body.error)) chat.state = "missing";
   else if (!res.ok || !body) Object.assign(chat, { state: "error", error: (body && body.error) || `It answered ${res.status}.`, lost: res.status >= 502 });
   else {
-    Object.assign(chat, { state: "ok", items: [], more: !!body.more, source: body.source, agent: body.agent,
+    Object.assign(chat, { state: "ok", items: [], more: !!body.more, source: body.source, why: body.why, agent: body.agent,
       cursor: body.cursor, transcript: body.transcript });
     merge(body.items || []);
   }

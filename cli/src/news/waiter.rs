@@ -5,9 +5,10 @@
 //! cursor and exits 2, which starts a turn in the idle session with those lines.
 //! `Waiter::step` is one look, given its time, so its tests bring their own clock.
 //!
-//! - Who: the coordinator whose pane runs it (`REX_BLOCK`, by the pane index). In any
-//!   other pane, unless news is `wake` (hook.rs installs it then), or while paused, it
-//!   exits 0 at once.
+//! - Who: the coordinator whose pane runs it (`REX_BLOCK`), in each repo that has one
+//!   there (one agent may coordinate several). In any other pane, unless news is `wake`
+//!   (hook.rs installs it then), or while paused, it exits 0 at once. One process waits
+//!   for all of them, and the first with news wakes it.
 //! - Newest wins: Claude Code starts one hook per turn end and stops none, so each
 //!   waiter writes itself into `news-<cid>.wait` and goes quietly once the file names
 //!   another.
@@ -21,12 +22,12 @@
 //! - It ends a minute before the hook's timeout (a hook killed there loses its exit
 //!   2), delivering what waits, and on TERM, HUP and INT without moving the cursor.
 //! - It starts no child process: one would outlive the session.
-//! - It keeps its coordinator's conversation (session and transcript) in the wait file.
+//! - It keeps its coordinators' conversation (session and transcript) in each one's wait file.
 
 use super::read::{news_cursor, news_size, set_news_cursor};
 use super::wake::{by_waiter, lock_path, unread, update_wait, wait_file, Unread};
 use super::{LINE_BREAK, NEWS_MARK};
-use crate::coordinators::{coordinator_at, coordinators};
+use crate::coordinators::{coordinator_at, coordinators, repos_of};
 use bullpen_core::config::load_config;
 use bullpen_core::json::{self, s, Obj};
 use bullpen_core::timeutil::{iso_micro, iso_seconds, now, seconds_since, Stamp};
@@ -115,19 +116,9 @@ fn running(pid: libc::pid_t) -> bool {
 }
 
 impl Waiter {
-    /// The waiter for the coordinator in pane block, started by hook event (`Stop`,
+    /// The waiter for repo's coordinator in pane block, started by hook event (`Stop`,
     /// `StopFailure`) of a session; it takes the wait over. None: nothing to wait for
     /// here (not a coordinator's pane, news that isn't `wake`, a pause).
-    pub fn start(block: &str, event: &str, session: &str, timeout: f64, at: Stamp) -> Res<Option<Waiter>> {
-        let entry = bullpen_core::repo::block_entry(block);
-        if s(&entry, "role") != "coordinator" || s(&entry, "repo").is_empty() {
-            return Ok(None);
-        }
-        let repo = Repo::new(s(&entry, "repo"))?;
-        Waiter::take(repo, block, event, session, timeout, at, crate::limit::limit_file())
-    }
-
-    /// start, in a repo.
     pub fn take(
         repo: Repo,
         block: &str,
@@ -440,52 +431,79 @@ fn hook_input() -> Obj {
         .unwrap_or_default()
 }
 
-/// Keep the conversation of the coordinator in pane block, whose turn just ended, as
-/// the wait file's `chat`: its session and transcript (the newest, after a `/clear`).
-fn keep_chat(block: &str, session: &str, transcript: &str) -> Res<()> {
-    let entry = bullpen_core::repo::block_entry(block);
-    if s(&entry, "role") != "coordinator" || s(&entry, "repo").is_empty() || session.is_empty() {
-        return Ok(());
-    }
-    let repo = Repo::new(s(&entry, "repo"))?;
-    let Some(cid) = coordinator_at(&repo, block, false).map(|c| s(c, "id").to_string()) else {
+/// Keep the conversation of repo's coordinator in pane block, whose turn just ended, as
+/// the wait file's `chat`: its session and transcript (the newest, after a `/clear`),
+/// and when.
+fn keep_chat(repo: &Repo, block: &str, session: &str, transcript: &str, at: Stamp) -> Res<()> {
+    let Some(cid) = coordinator_at(repo, block, false).map(|c| s(c, "id").to_string()) else {
         return Ok(());
     };
-    update_wait(&repo, &cid, |w| {
-        w.insert("chat".into(), json!({"session": session, "transcript": transcript}));
+    if session.is_empty() {
+        return Ok(());
+    }
+    let chat = json!({"session": session, "transcript": transcript, "at": iso_micro(&at)});
+    update_wait(repo, &cid, |w| {
+        w.insert("chat".into(), chat);
     })
 }
 
-/// `news --wake`: wait for this coordinator's news. Exit 2 with the lines on stderr
+/// One look of each waiter, the quiet ones gone: 2 when one woke (the rest give their
+/// waits up: its turn's end starts them again), 0 when none is left.
+fn look(waiters: &mut Vec<Waiter>, at: Stamp) -> Res<Option<i32>> {
+    let mut i = 0;
+    while i < waiters.len() {
+        match waiters[i].step(at)? {
+            Step::Wait => i += 1,
+            Step::Quit => waiters.remove(i).leave()?,
+            Step::Wake(_) => {
+                waiters.remove(i);
+                leave_all(waiters)?;
+                return Ok(Some(2));
+            }
+        }
+    }
+    Ok(waiters.is_empty().then_some(0))
+}
+
+fn leave_all(waiters: &[Waiter]) -> Res<()> {
+    waiters.iter().try_for_each(Waiter::leave)
+}
+
+/// `news --wake`: wait for this pane's coordinators' news. Exit 2 with the lines on stderr
 /// wakes its session; exit 0 is quiet.
 pub fn cmd_wake(every: f64, timeout: f64) -> Res<i32> {
     let block = std::env::var("REX_BLOCK").unwrap_or_default();
-    if bullpen_core::repo::block_entry(&block).is_empty() {
-        return Ok(0); // not a pane of bullpen's: every other Claude session's turn end
+    let repos = repos_of(&block)?;
+    if repos.is_empty() {
+        return Ok(0); // not a coordinator's pane: every other Claude session's turn end
     }
     let input = hook_input();
     let session = match s(&input, "session_id") {
         "" => std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default(),
         id => id.to_string(),
     };
-    let _ = keep_chat(&block, &session, s(&input, "transcript_path"));
+    for repo in &repos {
+        let _ = keep_chat(repo, &block, &session, s(&input, "transcript_path"), now());
+    }
     catch_signals();
-    let Some(mut waiter) = Waiter::start(&block, s(&input, "hook_event_name"), &session, timeout, now())? else {
+    let event = s(&input, "hook_event_name");
+    let mut waiters = Vec::new();
+    for repo in repos {
+        let limit = crate::limit::limit_file();
+        waiters.extend(Waiter::take(repo, &block, event, &session, timeout, now(), limit)?);
+    }
+    if waiters.is_empty() {
         return Ok(0);
-    };
+    }
     loop {
         if STOPPED.load(Ordering::SeqCst) || reader_gone() {
-            waiter.leave()?;
+            leave_all(&waiters)?;
             return Ok(0);
         }
-        match waiter.step(now())? {
-            Step::Wait => nap(every),
-            Step::Quit => {
-                waiter.leave()?;
-                return Ok(0);
-            }
-            Step::Wake(_) => return Ok(2),
+        if let Some(code) = look(&mut waiters, now())? {
+            return Ok(code);
         }
+        nap(every);
     }
 }
 

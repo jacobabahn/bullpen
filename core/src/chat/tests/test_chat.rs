@@ -95,22 +95,50 @@ fn a_recorded_session_is_found_in_any_project_folder_else_the_newest_titled_one(
     let elsewhere = transcript(&projects.join("-other"), "0a1b2c3d-0000-4000-8000-000000000004", "x", 0);
     let w = Agent::Worker("BP-3".into());
     // the newest of the worker's two, never the reviewer's (newer still)
-    assert_eq!(find(&projects, "", cwd, &w), Some((newer.clone(), Source::Title)));
+    assert_eq!(find(&projects, "", cwd, &w, None), Ok((newer.clone(), Source::Title)));
     std::fs::remove_file(&newer).unwrap();
-    assert_eq!(find(&projects, "", cwd, &w), Some((worker, Source::Title)));
+    assert_eq!(find(&projects, "", cwd, &w, None), Ok((worker, Source::Title)));
     let r = Agent::Reviewer("BP-3".into());
-    assert_eq!(find(&projects, "", cwd, &r), Some((review.clone(), Source::Title)));
+    assert_eq!(find(&projects, "", cwd, &r, None), Ok((review.clone(), Source::Title)));
     // recorded: wherever its file is
     let id = "0a1b2c3d-0000-4000-8000-000000000004";
-    assert_eq!(find(&projects, id, cwd, &w), Some((elsewhere, Source::Recorded)));
+    assert_eq!(find(&projects, id, cwd, &w, None), Ok((elsewhere, Source::Recorded)));
     // a recorded ID with no file yet, or that isn't an ID: by title
     assert_eq!(
-        find(&projects, "0a1b2c3d-dead", cwd, &r),
-        Some((review.clone(), Source::Title))
+        find(&projects, "0a1b2c3d-dead", cwd, &r, None),
+        Ok((review.clone(), Source::Title))
     );
-    assert_eq!(find(&projects, "../-other/x", cwd, &r), Some((review, Source::Title)));
-    assert_eq!(find(&projects, "", cwd, &Agent::Worker("BP-30".into())), None);
-    assert_eq!(find(&projects, "", Path::new("/nowhere"), &w), None);
+    assert_eq!(
+        find(&projects, "../-other/x", cwd, &r, None),
+        Ok((review, Source::Title))
+    );
+    assert_eq!(
+        find(&projects, "", cwd, &Agent::Worker("BP-30".into()), None),
+        Err(Unfound::Nothing)
+    );
+    assert_eq!(
+        find(&projects, "", Path::new("/nowhere"), &w, None),
+        Err(Unfound::Nothing)
+    );
+}
+
+#[test]
+fn a_title_match_from_before_the_agent_ran_isnt_its_own() {
+    let env = Env::new();
+    let projects = env.dir.join("projects");
+    let cwd = Path::new("/w/proj");
+    let here = folder(&projects, cwd);
+    let id = "0a1b2c3d-0000-4000-8000-000000000001";
+    let old = transcript(&here, id, "bullpen: proj", 300);
+    let c = Agent::Coordinator("proj".into());
+    let ago = |n| Some(SystemTime::now() - std::time::Duration::from_secs(n));
+    assert_eq!(find(&projects, "", cwd, &c, ago(100)), Err(Unfound::Old));
+    assert_eq!(find(&projects, "", cwd, &c, ago(400)), Ok((old.clone(), Source::Title)));
+    // recorded but not there (yet): the old one isn't it either; recorded and there, it is
+    assert_eq!(find(&projects, "0a1b2c3d-dead", cwd, &c, ago(100)), Err(Unfound::Old));
+    assert_eq!(find(&projects, id, cwd, &c, ago(100)), Ok((old, Source::Recorded)));
+    let newer = transcript(&here, "0a1b2c3d-0000-4000-8000-000000000002", "bullpen: proj", 50);
+    assert_eq!(find(&projects, "", cwd, &c, ago(100)), Ok((newer, Source::Title)));
 }
 
 #[test]

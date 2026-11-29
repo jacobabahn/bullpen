@@ -16,7 +16,7 @@ use crate::routes::App;
 use crate::screens::Screens;
 use crate::transcripts::{Missed, Open, Position, Transcripts, Update, Watching};
 use axum::response::sse::{Event, Sse};
-use bullpen_core::chat::Source;
+use bullpen_core::chat::{Source, Unfound};
 use serde_json::Value;
 use std::convert::Infallible;
 use std::path::PathBuf;
@@ -119,8 +119,9 @@ struct On {
 /// Send the watched chat's `chat` events until the stream goes: on connecting, what
 /// changed since the page read it (if it said how far); then each update. When the chat
 /// moves to another transcript (its agent's Stop hook moved its `chat`, or it had none
-/// and now has one), or its file is written anew, or the stream fell behind, its chat
-/// is sent whole (`reset`), as `/api/chat` has it.
+/// and now has one), or turns out to be the one recorded and no guess, or its file is
+/// written anew, or the stream fell behind, its chat is sent whole (`reset`), as
+/// `/api/chat` has it; empty, once its guess is too old to be its own.
 async fn follow(
     mut latest: Latest,
     all: Arc<Transcripts>,
@@ -129,15 +130,26 @@ async fn follow(
     tx: mpsc::Sender<Out>,
 ) {
     let mut place = locate(&latest, &target);
-    let mut on = None;
+    let mut on: Option<On> = None;
+    let mut old = false; // the page has been told its guess is too old
     if let Some(p) = &place {
-        if let Some((mut o, missed)) = start(&all, p, page).await {
-            match missed {
-                Missed::Nothing => {}
-                Missed::Items(m) => send(&tx, m).await,
-                Missed::Whole => whole(&tx, &mut o, p).await,
+        let has = page.as_ref().is_some_and(|p| p.cursor > 0);
+        match start(&all, p, page).await {
+            Ok((mut o, missed)) => {
+                match missed {
+                    Missed::Nothing => {}
+                    Missed::Items(m) => send(&tx, m).await,
+                    Missed::Whole => whole(&tx, &mut o, p).await,
+                }
+                on = Some(o);
             }
-            on = Some(o);
+            Err(Unfound::Old) => {
+                old = true;
+                if has {
+                    send(&tx, none(p)).await;
+                }
+            }
+            Err(Unfound::Nothing) => {}
         }
     }
     let mut look = tokio::time::interval(LOOK_EVERY);
@@ -153,7 +165,7 @@ async fn follow(
                 place = now.or(place);
                 if moved { Then::Look } else { Then::Wait }
             }
-            _ = look.tick(), if on.is_none() => Then::Look,
+            _ = look.tick(), if waits(&on, &place) => Then::Look,
             update = next(&mut on) => match update {
                 Ok(u) => match &*u {
                     Update::Items(v) => {
@@ -169,8 +181,20 @@ async fn follow(
         match (then, &place) {
             (Then::Wait, _) | (_, None) => continue,
             (Then::Look, Some(p)) => match start(&all, p, None).await {
-                Some((f, _)) if !on.as_ref().is_some_and(|o| o.path == f.path) => on = Some(f),
-                _ => continue, // none found, or the same: nothing to send
+                Ok((f, _)) => {
+                    old = false;
+                    let same = |o: &On| o.path == f.path && o.source == f.source;
+                    if on.as_ref().is_some_and(same) {
+                        continue; // nothing to send
+                    }
+                    on = Some(f);
+                }
+                Err(Unfound::Old) if !old => {
+                    (on, old) = (None, true);
+                    send(&tx, none(p)).await;
+                    continue;
+                }
+                Err(_) => continue, // what's shown stays
             },
             (Then::Whole, _) => {}
         }
@@ -184,13 +208,28 @@ async fn follow(
 async fn whole(tx: &mpsc::Sender<Out>, o: &mut On, place: &Where) {
     o.rx = o.rx.resubscribe(); // what's queued is in the chat sent now
     let (open, place, source) = (o.open.clone(), place.clone(), o.source);
-    let whole = tokio::task::spawn_blocking(move || {
-        let mut v = chat::answer(&place, Some(source), open.page(None));
-        v["reset"] = Value::Bool(true);
-        v
-    });
+    let whole = tokio::task::spawn_blocking(move || reset(chat::answer(&place, Ok(source), open.page(None))));
     if let Ok(v) = whole.await {
         send(tx, v).await;
+    }
+}
+
+/// An empty chat, as `/api/chat` has it, with `reset: true`: its guess is too old.
+fn none(place: &Where) -> Value {
+    reset(chat::answer(place, Err(Unfound::Old), None))
+}
+
+fn reset(mut answer: Value) -> Value {
+    answer["reset"] = Value::Bool(true);
+    answer
+}
+
+/// Is its transcript looked for again: there's none, or only a guess while the one
+/// recorded isn't there yet?
+fn waits(on: &Option<On>, place: &Option<Where>) -> bool {
+    match (on, place) {
+        (Some(o), Some(p)) => p.awaited(o.source),
+        (o, _) => o.is_none(),
     }
 }
 
@@ -216,17 +255,17 @@ fn locate(latest: &Latest, t: &Target) -> Option<Where> {
 }
 
 /// Find its transcript, read it, and start hearing its updates, with what a page that
-/// has read this far has missed; None when there's none yet.
-async fn start(all: &Arc<Transcripts>, place: &Where, page: Option<Position>) -> Option<(On, Missed)> {
+/// has read this far has missed; why not, when there's none (yet).
+async fn start(all: &Arc<Transcripts>, place: &Where, page: Option<Position>) -> Result<(On, Missed), Unfound> {
     let (all, place) = (all.clone(), place.clone());
     let found = tokio::task::spawn_blocking(move || {
         let (path, source) = place.find()?;
         let watching = all.watch(&path);
         let open = all.open(&path, source);
         let (rx, missed) = open.join(page.as_ref());
-        Some((path, source, open, rx, watching, missed))
+        Ok((path, source, open, rx, watching, missed))
     });
-    let (path, source, open, rx, watching, missed) = found.await.ok()??;
+    let (path, source, open, rx, watching, missed) = found.await.unwrap_or(Err(Unfound::Nothing))?;
     let on = On {
         path,
         source,
@@ -234,7 +273,7 @@ async fn start(all: &Arc<Transcripts>, place: &Where, page: Option<Position>) ->
         rx,
         _watching: watching,
     };
-    Some((on, missed))
+    Ok((on, missed))
 }
 
 async fn next(on: &mut Option<On>) -> Result<Arc<Update>, broadcast::error::RecvError> {

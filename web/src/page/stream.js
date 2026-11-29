@@ -64,7 +64,7 @@ function watch(sel, dropped = false) {
     // the chat drawn again from the start (it moved to another transcript): as /api/chat has it
     if (data.reset) {
       clearTimeout(reread);
-      Object.assign(chat, { state: "ok", lost: false, items: [], more: !!data.more, source: data.source, agent: data.agent });
+      Object.assign(chat, { state: "ok", lost: false, items: [], more: !!data.more, source: data.source, why: data.why, agent: data.agent });
     }
     if (chat.state !== "ok") return;
     if (data.cursor != null) Object.assign(chat, { cursor: data.cursor, transcript: data.transcript });

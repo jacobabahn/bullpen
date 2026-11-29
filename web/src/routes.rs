@@ -71,11 +71,12 @@ async fn chat_page(
     };
     let before = q.get("before").cloned();
     let read = tokio::task::spawn_blocking(move || {
-        let Some((path, source)) = place.find() else {
-            return before.is_none().then(|| chat::answer(&place, None, None));
+        let (path, source) = match place.find() {
+            Ok(found) => found,
+            Err(why) => return before.is_none().then(|| chat::answer(&place, Err(why), None)),
         };
         let page = app.transcripts.read(&path, source).page(before.as_deref())?;
-        Some(chat::answer(&place, Some(source), Some(page)))
+        Some(chat::answer(&place, Ok(source), Some(page)))
     });
     match read.await {
         Ok(Some(answer)) => Json(answer).into_response(),

@@ -122,7 +122,7 @@ it doesn't start and says which to set.
 | --- | --- |
 | `GET /` | the page (and its scripts, each at its name, as `/app.js`; `/app.css`; and `/screen.css`, the screen's colours) |
 | `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, with each task's and coordinator's `group`, and the tasks closed in the last two days after the open ones |
-| `GET /api/chat/{repo}/{id}?who=&before=` | an agent's chat: `{agent, source, items, cursor, transcript, more}` (below) |
+| `GET /api/chat/{repo}/{id}?who=&before=` | an agent's chat: `{agent, source, why, items, cursor, transcript, more}` (below) |
 | `GET /api/screen/{repo}/{id}?who=` | the end of an agent's pane's screen: `{lines, at, prompt, error}` (below) |
 | `GET /api/prompt/{repo}/{id}` | the prompt the agent is at: `{who, question, options, id, asked, review, draft}`, or `null` ([below](#prompts)) |
 | `GET /api/diff/{repo}/{id}` | `bullpen diff`'s change: `{files: [{path, added, removed, uncommitted, untracked, binary, hunks: [{at, lines}]}], note, cut}` |
@@ -208,16 +208,23 @@ sends and decides little itself.
 An agent's chat is read from its Claude Code transcript: a task's worker
 (`/api/chat/bullpen/BP-3`, or `?who=worker`), its reviewer (`?who=reviewer`), or a
 coordinator (`/api/chat/bullpen/c1`), named by its repository's name and its ID. The
-transcript is the one whose session ID bullpen recorded when it started the agent (the
-task's `chat`, its review's, the coordinator's entry's: see [Where things
-live](where-things-live.md)), else the newest in the agent's folder under
-`~/.claude/projects/` whose title is the agent's `-n` name (an agent started before
-bullpen recorded them).
+transcript is the one whose session ID bullpen recorded (the task's `chat`, its
+review's, a coordinator's: see [Where things live](where-things-live.md)), else the
+newest in the agent's folder under `~/.claude/projects/` whose title is the agent's `-n`
+name (an agent started before bullpen recorded them). A coordinator's is the one
+recorded last: by `up` on its entry, or by its Stop hook when a turn ends (`config --news
+wake`; `up --here` in its pane records it whatever its news). So after a `/clear` its chat
+moves at the end of the next turn.
+
+A chat matched by title is a guess, and says so in small type under its first message. A
+coordinator's guess that was last written before it started, or before its last turn, is
+an earlier conversation and isn't used: its chat is empty, and says why.
 
 | Field | What it is |
 | --- | --- |
 | `agent` | `{repo, id, who, title, mode}`: `who` is `worker`, `reviewer` or `coordinator`; the transcript's title and permission mode, or `null` |
-| `source` | how the transcript was found: `recorded`, `title` (matched by title), or `none` (no transcript yet, or an agent that isn't Claude Code: no items) |
+| `source` | how the transcript was found: `recorded`, `title` (matched by title), or `none` (no transcript yet, a guess too old to be its own, or an agent that isn't Claude Code: no items) |
+| `why` | why the chat is empty, when none is recorded and its guess was too old; else `null` |
 | `items` | the last 200 items, oldest first; with `before=ID`, the 200 before that item (a 404 when it isn't one) |
 | `cursor` | the byte offset the transcript is read to |
 | `transcript` | which transcript that is, in a word (never its name); `null` with none |
@@ -258,7 +265,8 @@ written between the two requests is missed (the page opens its stream once the c
 read). When the chat is to be drawn again from the start, the event is the
 whole chat as `/api/chat` answers it, with `reset: true`: its agent's conversation
 moved to another transcript (its Stop hook moved its `chat` after a `/clear`), one was
-found where there was none, the file was written anew, the stream fell too far behind,
+found where there was none, its guess turned out to be the one recorded or (then the chat
+is empty) too old to be its own, the file was written anew, the stream fell too far behind,
 or its `cursor` is from before this server read the file (the page's stream reconnects
 after `bullpen web` restarts, on a rebuild), past where it has read to, or another
 transcript's.

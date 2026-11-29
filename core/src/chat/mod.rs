@@ -1,9 +1,10 @@
 //! An agent's Claude Code transcript as a chat, for `bullpen web`: finding the file
 //! (`find`: the session ID bullpen recorded, else the newest transcript in the agent's
-//! folder whose title is the agent's `-n` name) and reading it on from a byte offset
+//! folder whose title is the agent's `-n` name, unless it's too old to be it) and reading it on from a byte offset
 //! to its last whole line (`Transcript::read`), its records made into chat items
 //! (items.rs) as docs/prd/web.md's "Transcripts into chat" says.
 
+pub mod coordinator;
 pub mod items;
 pub mod records;
 
@@ -53,6 +54,16 @@ impl Source {
     }
 }
 
+/// Why no transcript was found.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Unfound {
+    /// none is there (yet)
+    Nothing,
+    /// none is recorded, and the newest with its title was last written before the
+    /// agent started, or before its last turn
+    Old,
+}
+
 /// Claude Code's transcripts: `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`.
 pub fn projects() -> PathBuf {
     match std::env::var_os("CLAUDE_CONFIG_DIR") {
@@ -62,7 +73,7 @@ pub fn projects() -> PathBuf {
 }
 
 /// The session ID recorded for a task's agent: the task's `chat` (its worker's) or its
-/// review's `chat` (its reviewer's); a coordinator's is in its entry, `chat` too.
+/// review's `chat` (its reviewer's). A coordinator's is coordinator.rs's `own`.
 pub fn recorded(task: &Obj, reviewer: bool) -> &str {
     if reviewer {
         s(obj(task, "review"), "chat")
@@ -84,12 +95,22 @@ pub fn folder(projects: &Path, cwd: &Path) -> PathBuf {
 
 /// An agent's transcript: the recorded session's (`<projects>/*/<id>.jsonl`) when there
 /// is one, else the newest in the folder of `cwd` (where the agent runs) whose title
-/// names the agent. None when neither is there.
-pub fn find(projects: &Path, chat: &str, cwd: &Path, agent: &Agent) -> Option<(PathBuf, Source)> {
+/// names the agent, if it was written since the agent is known to have run (since).
+pub fn find(
+    projects: &Path,
+    chat: &str,
+    cwd: &Path,
+    agent: &Agent,
+    since: Option<SystemTime>,
+) -> Result<(PathBuf, Source), Unfound> {
     if let Some(path) = by_session(projects, chat) {
-        return Some((path, Source::Recorded));
+        return Ok((path, Source::Recorded));
     }
-    by_title(&folder(projects, cwd), agent).map(|p| (p, Source::Title))
+    let path = by_title(&folder(projects, cwd), agent).ok_or(Unfound::Nothing)?;
+    match since {
+        Some(t) if modified(&path) < t => Err(Unfound::Old),
+        _ => Ok((path, Source::Title)),
+    }
 }
 
 fn by_session(projects: &Path, id: &str) -> Option<PathBuf> {

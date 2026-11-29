@@ -1,17 +1,18 @@
 //! The snapshot the page's sidebar draws (`/api/fleet`, the `fleet` event): `bullpen
 //! repos --json`'s shape (bullpen_core::fleet), with each task's and coordinator's group
-//! (`needs`, `active`, `done`), what accepting or dropping it asks first, and the tasks
-//! closed in the last two days. A thread reads
+//! (`needs`, `active`, `done`), what accepting or dropping it asks first, each
+//! coordinator's own conversation, and the tasks closed in the last two days. A thread reads
 //! it again 100 ms after the state folder changes (watch.rs), and once a second in case
 //! a change was missed, through a kept Reader that reads a file again only when it
 //! changed. Whether a coordinator's pane is alive is Rex's to say: `bullpen repos --json`
 //! asks it, every 5 seconds, in a thread of its own.
 
+use bullpen_core::chat::coordinator::own;
 use bullpen_core::confirm::{risky, texts, Action};
 use bullpen_core::fleet::{Coordinator, Fleet, Reader, RepoState};
 use bullpen_core::json::s;
 use bullpen_core::task::{awaits_accept, is_closed, needs_you};
-use bullpen_core::timeutil::{now, parse, Stamp};
+use bullpen_core::timeutil::{iso_micro, now, parse, Stamp};
 use bullpen_core::words::{board_sentence, mark};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -145,9 +146,20 @@ fn repo(r: &RepoState, at: Stamp) -> Value {
     if let Some(cs) = v.get_mut("coordinators").and_then(Value::as_array_mut) {
         for (c, coordinator) in cs.iter_mut().zip(&r.coordinators) {
             c["group"] = json!(coordinator_group(coordinator));
+            c["chat"] = chat(r, &coordinator.id);
         }
     }
     v
+}
+
+/// Which conversation is coordinator cid's own, for chat.rs: `{session, since}`, the
+/// session as its Stop hook or `up` last recorded it.
+fn chat(r: &RepoState, cid: &str) -> Value {
+    let entry = bullpen_core::coordinators::list(&r.repo.cfg)
+        .into_iter()
+        .find(|c| s(c, "id") == cid);
+    let own = entry.map(|c| own(&r.repo.dir, c)).unwrap_or_default();
+    json!({"session": own.session, "since": own.since.map(|t| iso_micro(&t))})
 }
 
 /// What the page's Accept and Drop ask first, in the board's words (bullpen_core::confirm):

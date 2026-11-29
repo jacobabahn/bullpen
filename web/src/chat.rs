@@ -1,14 +1,17 @@
 //! A chat as the page gets it (`GET /api/chat/{repo}/{id}?who=&before=`, the `chat`
 //! event): whose it is (a task's worker or reviewer, or a coordinator, named by its
 //! repo's name and its ID), its transcript found from the snapshot (the session ID
-//! bullpen recorded, else matched by title: bullpen_core::chat::find), and its items as
+//! bullpen recorded, else matched by title: bullpen_core::chat::find; a coordinator's, as
+//! its Stop hook or `up` last recorded it), and its items as
 //! the page draws them: what the agent said as HTML (markdown.rs), an AskUserQuestion's
 //! fields alone, never a record. A page is the last 200 items, or the 200 before one.
 
 use crate::markdown;
-use bullpen_core::chat::{self, Agent, Item, Kind, Source};
+use bullpen_core::chat::{self, Agent, Item, Kind, Source, Unfound};
+use bullpen_core::timeutil::parse;
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 /// How many items a page has.
 pub const PAGE: usize = 200;
@@ -66,6 +69,8 @@ pub struct Where {
     whose: Agent,
     chat: String,
     cwd: PathBuf,
+    /// a transcript matched by title is its own only if written since then
+    since: Option<SystemTime>,
 }
 
 /// Why a chat can't be had: no such repo, task or coordinator in the snapshot (404), or
@@ -84,10 +89,7 @@ pub fn locate(snapshot: &Value, t: &Target) -> Result<Where, Missing> {
         .flatten()
         .find(|r| text(r, "name") == t.repo)
         .ok_or_else(|| Missing::Unknown(format!("no repo named {}", t.repo)))?;
-    let entries = repo
-        .get("settings")
-        .and_then(|s| s.get("coordinators"))
-        .and_then(Value::as_array);
+    let entries = repo.get("coordinators").and_then(Value::as_array);
     if let Some(c) = entries.into_iter().flatten().find(|c| text(c, "id") == t.id) {
         if t.reviewer {
             return Err(Missing::Wrong(format!("{} is a coordinator: it has no reviewer", t.id)));
@@ -95,8 +97,9 @@ pub fn locate(snapshot: &Value, t: &Target) -> Result<Where, Missing> {
         return Ok(Where {
             agent: json!({"repo": t.repo, "id": t.id, "who": "coordinator"}),
             whose: Agent::Coordinator(t.repo.clone()),
-            chat: text(c, "chat").into(),
+            chat: text(&c["chat"], "session").into(),
             cwd: text(repo, "root").into(),
+            since: parse(text(&c["chat"], "since")).map(SystemTime::from),
         });
     }
     let tasks = repo.get("tasks").and_then(Value::as_array);
@@ -114,24 +117,36 @@ pub fn locate(snapshot: &Value, t: &Target) -> Result<Where, Missing> {
         },
         chat: chat::recorded(task, t.reviewer).into(),
         cwd: task.get("worktree").and_then(Value::as_str).unwrap_or("").into(),
+        since: None,
     })
 }
 
 impl Where {
-    /// Its transcript, and how it was found; None when there's none (yet).
-    pub fn find(&self) -> Option<(PathBuf, Source)> {
-        chat::find(&chat::projects(), &self.chat, &self.cwd, &self.whose)
+    /// Its transcript, and how it was found; why not, when there's none (yet).
+    pub fn find(&self) -> Result<(PathBuf, Source), Unfound> {
+        chat::find(&chat::projects(), &self.chat, &self.cwd, &self.whose, self.since)
+    }
+
+    /// Whether a transcript found like this may be about to give way to the one recorded,
+    /// which isn't there yet.
+    pub fn awaited(&self, found: Source) -> bool {
+        found == Source::Title && !self.chat.is_empty()
     }
 }
+
+/// What the page says of a chat that is empty because none is recorded and the one to be
+/// guessed is too old.
+const OLD: &str = "bullpen hasn't recorded which conversation is its own, and the newest with its name is from \
+                   before it started, or before its last turn. `bullpen up --here` in its pane records it.";
 
 fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-/// The answer for a page of the chat: `{agent, source, items, cursor, transcript, more}`,
-/// the agent with its transcript's title and permission mode. `page` is Open::page's (None:
-/// no transcript, so no items).
-pub fn answer(w: &Where, source: Option<Source>, page: Option<Value>) -> Value {
+/// The answer for a page of the chat: `{agent, source, why, items, cursor, transcript,
+/// more}`, the agent with its transcript's title and permission mode. `page` is
+/// Open::page's (None: no transcript, so no items).
+pub fn answer(w: &Where, found: Result<Source, Unfound>, page: Option<Value>) -> Value {
     let page = page.unwrap_or_else(
         || json!({"title": null, "mode": null, "items": [], "cursor": 0, "transcript": null, "more": false}),
     );
@@ -140,7 +155,8 @@ pub fn answer(w: &Where, source: Option<Source>, page: Option<Value>) -> Value {
     agent["mode"] = page["mode"].clone();
     json!({
         "agent": agent,
-        "source": source.map_or("none", Source::word),
+        "source": found.map_or("none", Source::word),
+        "why": (found == Err(Unfound::Old) && w.chat.is_empty()).then_some(OLD),
         "items": page["items"],
         "cursor": page["cursor"],
         "transcript": page["transcript"],

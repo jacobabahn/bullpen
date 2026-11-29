@@ -211,11 +211,15 @@ The design:
     (no transcript) writes the turn record as before and moves no `chat`. The worker's turn goes in
     `turns/BP-3.json` as now; the reviewer's moves its review's `chat` and never touches
     the worker's record. The page follows a recorded `chat` when the hook moves it.
-    The coordinator's waiter keeps the path too.
+    The coordinator's waiter keeps its session and path too (in its wait file, and when),
+    for each coordinator in its pane; the page reads that or `up`'s, whichever was
+    recorded last.
 11. **Agents started before this ship** are matched by title: the newest `.jsonl` in
     the agent's folder whose `custom-title` is its `-n` name (a worker's by its `BP-3: `
     alone, since the task's title may have changed since). The chat says it was
-    matched by title (`source: "title"`), in small type under its first message.
+    matched by title (`source: "title"`), in small type under its first message. A
+    coordinator's that was last written before it started or had its last turn isn't
+    used: the chat is empty and says why.
 12. **A compacted conversation stays one file** (a `compact_boundary` record, then the
     summary and the rest): the chat shows "Conversation compacted" there and keeps what
     came before above it.

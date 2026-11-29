@@ -2,7 +2,9 @@
 ~/.claude/projects/ in the test's folder (the server's home is the test's), never the
 real one. Every test talks to the socket in the test's own state folder."""
 
+import datetime as dt
 import json
+import os
 import re
 import time
 import uuid
@@ -268,3 +270,116 @@ class ChatTest(ChatCase):
         e = self.next_chat(event)
         self.assertEqual((e["reset"], e["source"], e["more"]), (True, "recorded", False))
         self.assertEqual([i.get("html") for i in e["items"]], ["<p>A new conversation.</p>"])
+
+
+class CoordinatorChatTest(ChatCase):
+    """A coordinator's chat follows the conversation recorded last, and a guess too old
+    to be its own isn't shown."""
+
+    def setUp(self):
+        super().setUp()
+        self.config = next(self.state.rglob("repos/*/config.json"))
+        self.up = self.entry()["chat"]  # `up` recorded it
+
+    def entry(self):
+        return json.loads(self.config.read_text())["coordinators"][0]
+
+    def set_entry(self, **fields):
+        """Change c1's entry; a field that is None goes."""
+        cfg = json.loads(self.config.read_text())
+        c = {**cfg["coordinators"][0], **fields}
+        cfg["coordinators"][0] = {k: v for k, v in c.items() if v is not None}
+        self.config.write_text(json.dumps(cfg))
+
+    def set_wait(self, **fields):
+        path = self.config.parent / "news-c1.wait"
+        was = json.loads(path.read_text()) if path.exists() else {}
+        tmp = path.with_suffix(".new")
+        tmp.write_text(json.dumps({**was, **fields}))
+        tmp.rename(path)
+
+    def stamp(self, seconds=0):
+        return (dt.datetime.now().astimezone() + dt.timedelta(seconds=seconds)).isoformat()
+
+    def titled(self, name, *words, age=0):
+        """A transcript titled as the coordinator's, last written age seconds ago."""
+        path = self.transcript(name, [*opening("bullpen: proj"), *(said(w) for w in words)], cwd=self.repo)
+        when = time.time() - age
+        os.utime(path, (when, when))
+        return path
+
+    def html(self, chat):
+        return [i.get("html") for i in chat["items"]]
+
+    def test_the_one_recorded_last_is_read(self):
+        hooked = str(uuid.uuid4())
+        self.titled(self.up, "From up.")
+        self.titled(hooked, "From the hook.")
+        self.set_wait(chat={"session": hooked, "transcript": "/t", "at": self.stamp(5)})
+        self.serve()
+        self.assertEqual(self.html(self.chat_of("/api/chat/proj/c1")), ["<p>From the hook.</p>"])
+        self.set_entry(chat_at=self.stamp(10))  # `up --here` since
+        deadline = time.monotonic() + 3
+        while self.html(self.chat_of("/api/chat/proj/c1")) != ["<p>From up.</p>"]:
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+
+    def test_after_a_clear_the_open_chat_moves(self):
+        self.titled(self.up, "Before.")
+        self.serve()
+        chat = self.chat_of("/api/chat/proj/c1")
+        self.assertEqual((chat["source"], chat["why"]), ("recorded", None))
+        event, _ = self.events(f"watch=proj/c1&cursor={chat['cursor']}&transcript={chat['transcript']}")
+        self.assertEqual(event()["event"], "fleet")
+        time.sleep(0.3)  # the stream is following the first
+        fresh = str(uuid.uuid4())
+        self.titled(fresh, "After.")
+        self.set_wait(chat={"session": fresh, "transcript": "/t", "at": self.stamp(5)})
+        e = self.next_chat(event)
+        self.assertEqual((e["reset"], e["source"], self.html(e)), (True, "recorded", ["<p>After.</p>"]))
+
+    def test_a_guess_from_before_it_started_isnt_shown(self):
+        old = self.titled(str(uuid.uuid4()), "Weeks ago.", age=3600)
+        self.set_entry(chat=None, chat_at=None)
+        self.serve()
+        chat = self.chat_of("/api/chat/proj/c1")
+        self.assertEqual((chat["source"], chat["items"]), ("none", []))
+        self.assertIn("bullpen up --here", chat["why"])
+        # one written since is, and says it's a guess
+        self.append(old, [said("Today.")])
+        chat = self.chat_of("/api/chat/proj/c1")
+        self.assertEqual((chat["source"], chat["why"], self.html(chat)[-1]), ("title", None, "<p>Today.</p>"))
+
+    def test_an_open_guess_goes_once_its_last_turn_is_after_it_and_the_real_one_comes(self):
+        started = self.stamp(-7200)
+        self.set_entry(chat=None, chat_at=None, started=started)
+        self.titled(str(uuid.uuid4()), "A guess.", age=3600)
+        self.serve()
+        chat = self.chat_of("/api/chat/proj/c1")
+        self.assertEqual((chat["source"], self.html(chat)), ("title", ["<p>A guess.</p>"]))
+        event, _ = self.events(f"watch=proj/c1&cursor={chat['cursor']}&transcript={chat['transcript']}")
+        self.assertEqual(event()["event"], "fleet")
+        time.sleep(0.3)
+        self.set_wait(woke={"at": self.stamp()})  # its news woke it: the guess had no turn then
+        e = self.next_chat(event)
+        self.assertEqual((e["reset"], e["source"], e["items"]), (True, "none", []))
+        self.assertIn("bullpen up --here", e["why"])
+        own = str(uuid.uuid4())
+        self.titled(own, "Its own.")
+        self.set_wait(chat={"session": own, "transcript": "/t", "at": self.stamp()})
+        e = self.next_chat(event)
+        self.assertEqual((e["reset"], e["source"], self.html(e)), (True, "recorded", ["<p>Its own.</p>"]))
+
+    def test_a_guess_that_turns_out_to_be_the_one_recorded_says_so(self):
+        own = str(uuid.uuid4())
+        self.set_entry(chat=None, chat_at=None)
+        self.titled(own, "Its own.", age=-1)
+        self.serve()
+        chat = self.chat_of("/api/chat/proj/c1")
+        self.assertEqual(chat["source"], "title")
+        event, _ = self.events(f"watch=proj/c1&cursor={chat['cursor']}&transcript={chat['transcript']}")
+        self.assertEqual(event()["event"], "fleet")
+        time.sleep(0.3)
+        self.set_wait(chat={"session": own, "transcript": "/t", "at": self.stamp()})
+        e = self.next_chat(event)
+        self.assertEqual((e["reset"], e["source"], self.html(e)), (True, "recorded", ["<p>Its own.</p>"]))
