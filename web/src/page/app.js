@@ -562,7 +562,7 @@
   const act = {
     prompt: null, // the watched agent's prompt (the `prompt` event's card), or null
     pressed: {}, // prompt ID -> {key, sending, sent}
-    refused: "", // why the last press was refused: said on the card that replaces it
+    refused: "", // why the last press was refused: said with the prompt there then, until it goes
     running: new Map(), // "repo/id" -> the slow action this page started, until its done
     sent: [], // {key, text, at}: sent from here, a faint bubble until its chat has it
     hint: null, // {text, warn}: what the composer's last send said
@@ -571,7 +571,8 @@
     drawer: null, // {kind: diff|tour, key, state, data, error, open, steps}
     replied: {}, // "repo/id" -> {sending, sent, error}: a reply to the coordinator's question
     drafts: {}, // "repo/id" -> what's typed in its reply line
-    sending: false, // the composer's words are on their way
+    sending: new Set(), // the keys of the chats whose composer's words are on their way
+    went: 0, // how many times the prompt shown has gone: a press answered after that is about one gone
   };
   const enc = encodeURIComponent;
   const isCoordId = (id) => /^c\d+$/.test(id);
@@ -621,10 +622,17 @@
   }
 
   function resetActs(sel) {
-    Object.assign(act, { prompt: null, refused: "", hint: null, instead: false, confirm: null, drawer: null });
+    promptGone();
+    Object.assign(act, { prompt: null, hint: null, instead: false, confirm: null, drawer: null });
     overlay("confirm", null);
     overlay("drawer", null);
     if (sel) act.sent = act.sent.filter((s) => s.key !== keyOf(sel) || Date.now() - s.at < 5 * 60 * 1000);
+  }
+
+  /** The prompt shown has gone, and what was said of a press on it goes too: it isn't the next one's. */
+  function promptGone() {
+    act.refused = "";
+    act.went++;
   }
 
   function listenActs(es, key) {
@@ -633,7 +641,7 @@
       let p;
       try { p = JSON.parse(e.data); } catch (err) { return; }
       act.prompt = p && typeof p === "object" ? p : null;
-      if (!act.prompt) act.refused = "";
+      if (!act.prompt) promptGone();
       drawItems(false);
       drawKeys();
       drawHint();
@@ -665,8 +673,8 @@
    * may be written now. */
   function actFleet() {
     const d = act.drawer, sel = route(), ta = $("say");
-    if (sel && ta && !act.sending) {
-      ta.disabled = offFor(sel);
+    if (sel && ta) {
+      ta.disabled = offFor(sel) || act.sending.has(keyOf(sel));
       sized();
       drawHint();
     }
@@ -1009,13 +1017,16 @@
   async function press(key, pid, label) {
     const sel = route();
     if (!sel || !pid) return;
+    const went = act.went;
     act.pressed[pid] = { key, sending: true };
     drawItems(false);
     drawKeys();
     const out = await post(actUrl(sel, "answer"), { key, prompt: pid });
     act.pressed[pid] = out.ok ? { key, sent: true } : {};
-    act.refused = out.ok ? "" : (out.error || "It wasn't pressed").replace(/[.:]?\s*nothing was sent$/, "");
-    if (out.ok && /^No, and tell/i.test(label || "")) {
+    const why = out.ok ? "" : (out.error || "It wasn't pressed").replace(/[.:]?\s*nothing was sent$/, "");
+    if (went === act.went) act.refused = why;
+    else if (why) toast(out.error || why, true); // its prompt has gone: not the next one's to say
+    if (out.ok && /^No, and tell/i.test(label || "") && route() && keyOf(route()) === keyOf(sel)) {
       act.instead = true;
       drawDockAgain();
     }
@@ -1080,7 +1091,7 @@
     return h("div", { class: "dock", id: "dock" }, h("div", { class: "col" },
       sel.view === "term" ? h("div", { class: "keys", id: "keys", role: "group", "aria-label": "The prompt's keys", hidden: true }) : "",
       h("form", { class: "composer", id: "composer" },
-        h("textarea", { rows: "1", id: "say", placeholder, "aria-label": placeholder, disabled: off, enterkeyhint: "send" }),
+        h("textarea", { rows: "1", id: "say", placeholder, "aria-label": placeholder, disabled: off || act.sending.has(keyOf(sel)), enterkeyhint: "send" }),
         h("button", { class: "send", type: "submit", id: "send", "aria-label": "Send", disabled: true }, svg(ICON.up))),
       hintEl(sel, isCoord, off)));
   }
@@ -1126,15 +1137,18 @@
     if (!sel || !ta || ta.disabled) return;
     const text = ta.value.replace(/\s*\n\s*/g, " ").trim(); // one line: a line break is a space
     if (!text) return;
-    ta.disabled = act.sending = true;
+    const key = keyOf(sel), raw = ta.value;
+    act.sending.add(key);
+    ta.disabled = true;
     sized();
     const out = await post(actUrl(sel, "tell"), { text });
-    act.sending = false;
-    if (route() && keyOf(route()) !== keyOf(sel)) return;
-    ta.disabled = false;
+    act.sending.delete(key);
+    if (route() && keyOf(route()) !== key) return;
+    const now = $("say"); // the one on the page: going to >_ or back drew it again meanwhile
+    if (now) now.disabled = offFor(sel);
     if (out.ok) {
-      ta.value = "";
-      act.sent.push({ key: keyOf(sel), text, at: Date.now() });
+      if (now && now.value.startsWith(raw)) now.value = now.value.slice(raw.length).trimStart(); // what's typed since stays
+      act.sent.push({ key, text, at: Date.now() });
       act.hint = { text: out.said ? `${upper(out.said)}.` : "Sent." };
       if (act.instead) {
         act.instead = false;
@@ -1225,6 +1239,7 @@
     try { s = JSON.parse(data); } catch (e) { return; }
     for (const [id, pr] of Object.entries(act.pressed)) if (pr.sent) delete act.pressed[id]; // the screen went on: its keys work again
     screen = { key, lines: s.lines || [], at: s.at, prompt: s.prompt || null, error: s.error || null };
+    if (!screen.prompt) promptGone();
     drawScreen();
   }
 
@@ -1426,6 +1441,7 @@
       shownView = sel.view;
       screen = null;
       act.prompt = null; // the stream opened again sends it, if it's still there
+      promptGone();
       const typed = $("say") ? $("say").value : "";
       drawMain();
       if ($("say")) $("say").value = typed;
