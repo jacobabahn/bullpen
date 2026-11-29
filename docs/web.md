@@ -148,23 +148,33 @@ sends and decides little itself.
 
 - **The sidebar** has a section for each coordinator, in the server's order, which doesn't
   change as things do. Its header is the coordinator's row: its repository, its ID, its
-  mark, its state and a short count ("Working · 2 running, 1 queued"). Pressing it opens
-  its chat; the arrow beside it opens and closes the section. A second coordinator in the
-  same pane says "Same pane as bullpen's c4" in place of its state. Its tasks are under
-  it: what needs you or stopped, then what's ready or finished (each the longest waiting
-  first), in review, working, with the coordinator, queued, each with the board's mark
-  and its words, and at the end **Done today and yesterday**, a closed line with its
-  count (closed in the last two days, newest first). A task with no coordinator, or one
-  that isn't listed, is under its repository's first; a repository with none has a section
-  of its own. **Quiet**, a closed line at the bottom, has the coordinators that are gone
-  and have nothing that needs you, ready or finished, with whatever else is theirs.
+  mark, its state and a short count ("Working · 2 running, 1 queued"), and the counts of
+  what in it needs you, stopped, and is ready or finished. It stays at the top while its
+  tasks scroll under it. Pressing it opens its chat; the arrow beside it opens and closes
+  the section (with alt held, every section). A second coordinator in the same pane says
+  "Same pane as bullpen's c4" in place of its state. Its tasks are under it: what needs
+  you, what stopped, then what's ready or finished (each the longest waiting first), in
+  review, working, with the coordinator, queued, each with the board's mark, its ID, title
+  and age. What needs you, stopped, is ready or finished has its words under its title (a
+  ready one's risk first), and a queued one what it waits on; the rest say theirs in the
+  tooltip and the chat. The words are the board's without its keys ("r resumes it").
+  **Done**, at the end, is a closed line with its count (closed in the last two days,
+  newest first). A task with no coordinator, or one that isn't listed, is under its
+  repository's first; a repository with none has a section of its own. **Quiet**, a closed
+  line at the bottom, has the coordinators that are gone and have nothing that needs you,
+  ready or finished, with whatever else is theirs.
 - **What needs you** is on the amber wash where it is: a task's row, or the header of a
-  coordinator blocked at a prompt. One that has needed you over 5 minutes has its age in
-  a filled pill. A section opens by itself when something in it starts to need you (or
-  stops), and a closed one has the amber and green counts of what it hides. The counts at
-  the top are everything's: press one to go to the next of its kind, the one waiting
-  longest first. The tab's title counts them too. The sidebar updates with each `fleet`
-  event, and keeps its scroll place and the keyboard's.
+  coordinator blocked at a prompt, which says the prompt. What stopped is on a red one. One
+  that has needed you over 5 minutes has its age in a filled pill. A section opens by itself
+  when something in it starts to need you (or stops); a closed one has an amber bar, or red
+  when it only hides what stopped. The counts at the top are everything's, in words ("2 need
+  you", "1 stopped", "3 ready"), with an arrow when some are scrolled out of sight that way:
+  press one to go to the next of its kind, the one waiting longest first. The tab's title
+  counts what needs you or stopped, or else what's ready. The sidebar updates with each
+  `fleet` event, in place: it keeps its scroll place, the keyboard's and what's moving.
+- **The arrow keys** go through the sidebar from a row in it: up and down its rows, Home
+  and End to the first and last, right opens a section (or goes into an open one), left
+  closes it (or goes from a task to its header).
 - **⌘K** (ctrl-K) finds any row by ID, title or repository, in the server's groups (Needs
   you, Active, Done); its first row is the next that needs you. **n**, anywhere but a
   text box, goes straight there, and on to the next each time: what needs you or stopped
@@ -194,13 +204,13 @@ sends and decides little itself.
   waits at one, pressed as a card's are (`answer`, with the prompt's ID, so a prompt that
   changed meanwhile is refused and nothing is pressed: [Prompts](#prompts)), and the
   chat's composer (`tell`, or a coordinator's `say`). No other keys.
-- **On a phone** (720 px wide or less) the sidebar is a screen of its own, and a chat has
-  a back button to it. The header's actions are a row under it, a card's options are at
+- **On a phone** (720 px wide or less) the sidebar is a screen of its own, with the row you
+  were on outlined, and a chat has a back button to it. The header's actions are a row under it, a card's options are at
   least 50 points tall, and a drawer takes the whole screen. The page never scrolls
   sideways: a wide table, code and the pane's screen scroll in their own boxes. On any
   touch screen the inputs are 16 px, so Safari doesn't zoom in, and the page keeps clear of
   the notch and the home indicator (`env(safe-area-inset-…)`).
-- **Light and dark** follow the system; the sidebar's sun button switches, and the page
+- **Light and dark** follow the system; the sidebar's button at the top (a moon, or a sun in the dark) switches, and the page
   remembers it in that browser.
 
 ## Chats

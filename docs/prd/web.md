@@ -356,23 +356,28 @@ options that are buttons large enough for a thumb, each with its key.
 26. **A section for each coordinator**, across repositories, in the server's order, which
     doesn't change as things do: you talk to one coordinator and watch the tasks under it.
     (W6 built three groups by urgency; BP-248 replaced them.)
-    - **Its header is the coordinator's row**: its repository, its ID, its mark, its state
-      and a short count of its tasks. It opens its chat; an arrow beside it opens and
-      closes the section. A second coordinator in one pane says whose pane it shares in
+    - **Its header is the coordinator's row**: its repository, its ID, its mark, its state,
+      a short count of its tasks and the counts of what waits on you in it. It opens its
+      chat; an arrow beside it opens and closes the section. It stays at the top while its
+      tasks scroll under it. A second coordinator in one pane says whose pane it shares in
       place of its state.
-    - **Its tasks are under it**: what needs you or stopped, ready and finished (each the
+    - **Its tasks are under it**: what needs you, what stopped, ready and finished (each the
       longest waiting first), in review, working, the coordinator's, queued. A task whose
       coordinator isn't listed is under its repository's first, else in a section of the
-      repository's own: none is ever missing.
+      repository's own: none is ever missing. Words are only where they matter: what needs
+      you, stopped, is ready or finished says its words, without the board's keys; the rest
+      is its ID and title, with its words in the tooltip and the chat (BP-250: two reviewers'
+      rounds, which found every row's words cost the titles their room).
     - **What needs you is highlighted where it is**, with no group of its own: the amber
       wash with its bar on the task's row, or on the header when it's the coordinator that
-      is blocked; an age over 5 minutes turns into a filled pill. A section opens by itself
-      when something in it starts to need you, and a closed one counts what needs you and
-      what's ready on its header.
+      is blocked, with its prompt; an age over 5 minutes turns into a filled pill. What
+      stopped is red the same way. A section opens by itself when something in it starts to
+      need you; a closed one has the bar.
     - **Done** is a closed line at a section's end, and **Quiet** one at the list's:
       coordinators that are gone, with nothing that needs you, ready or finished.
-    - The amber and green counts at the top go to the next row of their kind. The server's
-      groups (`needs`, `active`, `done`) stay, for ⌘K, `n` and the counts.
+    - The counts at the top (amber, red, green) are in words, go to the next row of their
+      kind, and say which way one is that's scrolled out of sight. The server's groups
+      (`needs`, `active`, `done`) stay, for ⌘K and `n`.
     - A page opened with no address goes to the coordinator last opened in that browser,
       else the first live one; a phone's stays on the list.
 27. **⌘K** finds any of them by ID, title or repository; `n` first, the next that needs
