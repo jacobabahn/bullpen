@@ -149,8 +149,8 @@ else. It draws what the server sends and decides little itself.
   (`#bullpen/BP-3/term`). A link to it opens it.
 - **The chat** reads `/api/chat/{repo}/{id}?who=` and then the `chat` events for it: your
   messages and the coordinator's as bubbles (a paste folded to its line count), bullpen's
-  news lines (the task each names is a link), what the agent said, each run of tool calls
-  as one line that opens on a click, dividers ("Worked for 4 min 38 s", "Conversation
+  news lines and its own messages to a worker (the task each names is a link), what the
+  agent said, each run of tool calls as one line that opens on a click, dividers ("Worked for 4 min 38 s", "Conversation
   compacted", "Interrupted"), errors in red, and the cards that ask (below). What the agent said is the item's `html` (escaped by the server), else its
   text as plain text; everything else goes in as text. A server that doesn't serve
   chats yet gets "Chat isn't served yet".

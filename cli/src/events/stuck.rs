@@ -15,6 +15,7 @@ use crate::start::launch::hand_back;
 use crate::start::peek::py_int;
 use crate::stops::stop;
 use bullpen_core::json::{obj, s, Obj};
+use bullpen_core::marks::from_bullpen;
 use bullpen_core::repo::{known_repos, lookup_block};
 use bullpen_core::task::{clip, is_limited};
 use bullpen_core::text::split;
@@ -149,7 +150,7 @@ fn try_continue(repo: &Repo, t: &mut Obj, who: &str, id: &str) -> Res<String> {
     if who == "reviewer" {
         let reviewer = agent(t, "reviewer");
         if reviewer.alive()? {
-            reviewer.send(LIMIT_CONTINUE)?;
+            reviewer.send(&from_bullpen(LIMIT_CONTINUE))?;
             save(repo, t)?;
             return Ok(format!("{id}'s reviewer"));
         }

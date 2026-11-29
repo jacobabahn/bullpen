@@ -78,8 +78,13 @@ class ChatTest(BullpenTest):
         self.assertNotIn("--session-id", cmd)
         self.assertNotIn("--continue", cmd)
         self.gone(tid)
+        self.assertTrue(cmd[-1].startswith("bullpen · The reviewer asked for changes"), cmd)
         self.bp("resume", tid)
         self.assertEqual(self.flag(self.command(), "--resume"), chat)
+        self.assertTrue(self.command()[-1].startswith("bullpen · You were stopped before finishing."), self.command())
+        self.gone(tid)
+        self.bp("resume", tid, "Use the other file.")  # the person's words, as they are
+        self.assertEqual(self.command()[-1], "Use the other file.")
         self.assertEqual(self.show(tid)["chat"], chat)
 
     def test_a_worker_that_isnt_claude_gets_neither_flag(self):

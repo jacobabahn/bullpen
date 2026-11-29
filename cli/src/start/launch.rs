@@ -12,6 +12,7 @@ use crate::modes::task_base_ref;
 use crate::rules::{committed_rules_on, rule_sources, rules_text};
 use crate::saves::save;
 use bullpen_core::json::{py_str, s, truthy, Obj};
+use bullpen_core::marks::from_bullpen;
 use bullpen_core::paths::{prompts, self_bin};
 use bullpen_core::proc::{git, resolve};
 use bullpen_core::repo::{index_block, repo_root, unindex_block};
@@ -377,13 +378,14 @@ pub fn launch(repo: &Repo, t: &mut Obj, session: &str, first: &str, resume: bool
     save(repo, t)
 }
 
-/// Give the task's worker msg to act on: typed into its pane, or, with its pane gone,
-/// resumed in a new one with msg. Once the worker has it the task is working (saved),
-/// and its next event is never taken for a repeat. Returns None, or why the message
-/// didn't reach the worker: the task is left as it was, unsaved. A Fail when a new pane
-/// can't be started. back: why it goes back to work, for its timeline ("review",
-/// "rebase", "person", "pr", "limit").
+/// Give the task's worker msg to act on, marked as bullpen's own (marks.rs): typed into
+/// its pane, or, with its pane gone, resumed in a new one with msg. Once the worker has
+/// it the task is working (saved), and its next event is never taken for a repeat.
+/// Returns None, or why the message didn't reach the worker: the task is left as it was,
+/// unsaved. A Fail when a new pane can't be started. back: why it goes back to work, for
+/// its timeline ("review", "rebase", "person", "pr", "limit").
 pub fn hand_back(repo: &Repo, t: &mut Obj, msg: &str, back: &str) -> Res<Option<String>> {
+    let msg = &from_bullpen(msg);
     if !Agent::of(t).alive()? {
         timeline::send_back(t, back);
         let mut session = session_for(repo, None)?;
@@ -433,11 +435,11 @@ pub fn cmd_resume(argv: &[String]) -> Res<i32> {
         println!("{id} set up and started in pane {}", s(&t, "block"));
         return Ok(0);
     }
-    let msg = a
-        .arg("message")
-        .filter(|m| !m.is_empty())
-        .unwrap_or("You were stopped before finishing. Check where you were and carry on with your brief.");
-    launch(&repo, &mut t, &session, msg, true)?;
+    let msg = match a.arg("message").filter(|m| !m.is_empty()) {
+        Some(m) => m.to_string(),
+        None => from_bullpen("You were stopped before finishing. Check where you were and carry on with your brief."),
+    };
+    launch(&repo, &mut t, &session, &msg, true)?;
     println!("{id} resumed in pane {}", s(&t, "block"));
     Ok(0)
 }

@@ -343,7 +343,7 @@ class StatusTest(BullpenTest):
         self.assertEqual(len(self.typed()), before)
         self.reset_passed(tid, tid2)
         self.bp("_limit")
-        self.assertIn((worker, "The usage limit has reset. Carry on where you stopped."), self.typed())
+        self.assertIn((worker, "bullpen · The usage limit has reset. Carry on where you stopped."), self.typed())
         cmd = self.api("session.new_layer")[-1]["layout"]["block"]["options"]["command"]
         self.assertIn("--resume", cmd)  # BP-2, resumed in a new pane
         self.assertEqual(self.news()[-1], "bullpen · the usage limit has reset: continued BP-1, "
@@ -390,8 +390,8 @@ class StatusTest(BullpenTest):
         self.assertTrue(self.limit_file().exists())
         self.reset_passed(tid2)
         self.bp("_limit")
-        self.assertIn((worker2, "The usage limit has reset. Carry on where you stopped."), self.typed())
-        self.assertNotIn((worker, "The usage limit has reset. Carry on where you stopped."), self.typed())
+        self.assertIn((worker2, "bullpen · The usage limit has reset. Carry on where you stopped."), self.typed())
+        self.assertNotIn((worker, "bullpen · The usage limit has reset. Carry on where you stopped."), self.typed())
         self.assertEqual(self.news()[-1], "bullpen · the usage limit has reset: continued BP-2: nothing to do")
         self.assertNotIn("limit", self.show(tid2))
         self.assertFalse(self.limit_file().exists())
@@ -439,7 +439,7 @@ class StatusTest(BullpenTest):
         self.assertIn("BP-1's reviewer stopped at the usage limit", self.news()[-1])
         self.reset_passed(tid)
         self.bp("_limit")
-        self.assertIn((reviewer, "The usage limit has reset. Carry on where you stopped."), self.typed())
+        self.assertIn((reviewer, "bullpen · The usage limit has reset. Carry on where you stopped."), self.typed())
         self.assertEqual(self.news()[-1], "bullpen · the usage limit has reset: continued BP-1's reviewer: "
                                           "nothing to do")
         self.assertEqual(self.show(tid)["status"], "review")

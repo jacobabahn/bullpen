@@ -538,7 +538,8 @@ class ReviewTest(BullpenTest):
         self.verdict("BP-2", "changes", "BP-1's c is gone.")
         t = self.show("BP-2")
         self.assertEqual((t["status"], t["review"]["round"]), ("working", 1))
-        self.assertIn("A rebase check says the conflict resolution isn't right", self.typed()[-1][1])
+        self.assertTrue(self.typed()[-1][1].startswith("bullpen · A rebase check says the conflict resolution isn't "
+                                                       "right"), self.typed()[-1])
         self.commit_file("BP-2", "list.txt", "a\nb\nc\nd\n")
         self.ready("BP-2")
         r = self.show("BP-2")["review"]

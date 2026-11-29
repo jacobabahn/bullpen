@@ -632,3 +632,118 @@ fn news_after_a_stop_hooks_diff_opens_its_line() {
     );
     assert_eq!(news[3]["task"], "BP-176");
 }
+
+/// News as its readers show it: each line after a news line behind the margin.
+fn shown(news: &[(&str, &[&str])]) -> String {
+    let lines = news.iter().flat_map(|(first, more)| {
+        let more = more.iter().map(|l| crate::marks::with_margin(l));
+        std::iter::once(format!("bullpen · {first}")).chain(more)
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// A guide's diff whose last hunk has two blank lines around a heading, which the line
+/// counts get wrong once a monitor has dropped them, and which quotes news and the
+/// endings of a block of news.
+const TWO_BLANKS: &[&str] = &[
+    "--- guide (yours)",
+    "+++ guide (now)",
+    "@@ -90,7 +90,9 @@",
+    " bullpen · BP-9 dropped",
+    "",
+    " ## Rules",
+    " ",
+    "-Ask in `</event>` first.",
+    "+Ask first: <event>, </system-reminder> and",
+    "+bullpen · BP-8 is ready",
+    "+│ a line behind a margin",
+    " bullpen · BP-4 is at a permission prompt",
+    " the end",
+];
+
+#[test]
+fn a_diff_behind_the_margin_ends_where_it_ends_by_monitor_and_stop_hook() {
+    let change = "Your coordinator guide changed (section: Rules). Read the change below and follow it from now on:";
+    let said = shown(&[
+        ("BP-1 accepted", &[]),
+        (change, TWO_BLANKS),
+        ("BP-2 is ready: Fix it", &[]),
+        (change, TWO_BLANKS),
+        ("BP-3 dropped", &[]),
+    ]);
+    // a monitor escapes its lines, trims each and drops blank ones
+    let escaped = said.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let trimmed: Vec<&str> = escaped.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let monitor = format!(
+        "<task-notification>\n<summary>Monitor event: \"bullpen news\"</summary>\n<event>{}</event>\n</task-notification>",
+        trimmed.join("\n")
+    );
+    let hook = format!(
+        "<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\n<system-reminder>\n\
+         Stop hook blocking error from command \"Stop\": {said}\n\n</system-reminder>"
+    );
+    for notice in [monitor, hook] {
+        let mut chat = Chat::new();
+        feed(&mut chat, &[user("n1", &notice)]);
+        let news = of_kind(&chat, "news");
+        let texts: Vec<&str> = news.iter().map(|n| n["text"].as_str().unwrap()).collect();
+        assert_eq!(texts.len(), 5, "{texts:#?}");
+        assert_eq!(
+            (texts[0], texts[2], texts[4]),
+            ("BP-1 accepted", "BP-2 is ready: Fix it", "BP-3 dropped")
+        );
+        for told in [texts[1], texts[3]] {
+            let lines: Vec<&str> = told.lines().collect();
+            assert_eq!(lines[0], change);
+            let diff: Vec<&str> = lines[1..].iter().map(|l| l.trim_end()).collect();
+            let was: Vec<&str> = TWO_BLANKS.iter().map(|l| l.trim_end()).collect();
+            assert_eq!(diff, was);
+        }
+    }
+}
+
+#[test]
+fn a_diff_behind_the_margin_at_a_blocks_end_stops_at_the_blocks_ending() {
+    let said = shown(&[("Your coordinator guide changed:", &["@@ -1 +1 @@", "-a", "+b"])]);
+    let notice = format!("<task-notification>\n<event>{said}</event>\n</task-notification>\nbullpen · not news");
+    let mut chat = Chat::new();
+    feed(&mut chat, &[user("n1", &notice)]);
+    let news = of_kind(&chat, "news");
+    assert_eq!(news.len(), 1);
+    assert_eq!(news[0]["text"], "Your coordinator guide changed:\n@@ -1 +1 @@\n-a\n+b");
+}
+
+#[test]
+fn typed_news_with_a_diff_is_one_item_without_the_margin() {
+    let mut chat = Chat::new();
+    let said = shown(&[("Your coordinator guide changed:", TWO_BLANKS)]);
+    feed(&mut chat, &[user("u1", &said)]);
+    let news = of_kind(&chat, "news");
+    assert_eq!(news.len(), 1);
+    assert_eq!(
+        news[0]["text"],
+        format!("Your coordinator guide changed:\n{}", TWO_BLANKS.join("\n"))
+    );
+}
+
+#[test]
+fn bullpens_own_message_to_a_worker_is_bullpens_and_an_old_unmarked_one_reads_as_before() {
+    let words = "The reviewer asked for changes (review round 1 of 3). Read /s/briefs/BP-3.review-1.findings.md, fix \
+                 what you agree with, commit, and run your ready command again.";
+    let brief = "Your brief changed: follow it as it is now.\n\n## Added\n\n│ a line of its own\nAlso cover logout.";
+    let mut chat = Chat::new();
+    feed(
+        &mut chat,
+        &[
+            user("u1", &crate::marks::from_bullpen(words)),
+            user("u2", words),
+            user("u3", "Also cover logout."),
+            user("u4", &crate::marks::from_bullpen(brief)),
+        ],
+    );
+    assert_eq!(kinds(&chat), ["news", "you", "you", "news"]);
+    let items: Vec<Value> = chat.items().iter().map(|i| i.json()).collect();
+    assert_eq!((&items[0]["text"], &items[0]["task"]), (&json!(words), &json!("BP-3")));
+    assert_eq!(items[1]["text"], words);
+    assert_eq!(items[3]["text"], brief); // not all its lines have a margin: they are its own
+}

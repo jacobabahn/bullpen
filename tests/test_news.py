@@ -479,9 +479,11 @@ class NewsTest(BullpenTest):
         lines = msg.split("\n")
         self.assertEqual(lines[0], "bullpen · Your coordinator guide changed (section: News). "
                                    "Read the change below and follow it from now on:")
-        self.assertEqual(lines[1:3], ["--- guide (yours)", "+++ guide (now)"])
-        self.assertIn("-- Reply to each news line.", lines)
-        self.assertIn("+  Several news lines at once get one reply.", lines)
+        self.assertEqual(lines[1:3], ["│ --- guide (yours)", "│ +++ guide (now)"])
+        self.assertIn("│ -- Reply to each news line.", lines)
+        self.assertIn("│ +  Several news lines at once get one reply.", lines)
+        self.assertEqual([l for l in lines[1:] if not l.startswith("│ ")], [])
+        self.assertIn("\t-- Reply to each news line.\n", self.news_log())  # the log keeps the bare diff
         self.assertEqual(self.guide_hashes()["blk1"], hashlib.sha256(now.encode()).hexdigest())
         self.bp("up")
         self.assertEqual(len(self.guide_news()), 1)  # once
@@ -553,8 +555,10 @@ class NewsTest(BullpenTest):
         out = self.bp_in("blk1", "news").stdout.splitlines()
         self.assertEqual(out[0], "bullpen · Your coordinator guide changed (section: News). "
                                  "Read the change below and follow it from now on:")
-        self.assertEqual(out[1:3], ["--- guide (yours)", "+++ guide (now)"])
-        self.assertIn("-Old words.", out)
+        self.assertEqual(out[1:3], ["│ --- guide (yours)", "│ +++ guide (now)"])
+        self.assertIn("│ -Old words.", out)
+        # a monitor trims its lines and drops blank ones: every line of the diff stays one
+        self.assertEqual([l for l in out[1:] if not l.strip().startswith("│")], [])
         self.assertEqual(self.bp_in("blk1", "news").stdout, "")
         self.assertEqual(self.guide_news(), [])  # nothing typed
 

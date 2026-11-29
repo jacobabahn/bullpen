@@ -6,6 +6,7 @@
 use super::kind::Kind;
 use super::NEWS_MARK;
 use bullpen_core::json::dumps;
+use bullpen_core::marks::with_margin;
 use bullpen_core::Res;
 use serde_json::{json, Value};
 
@@ -125,7 +126,7 @@ pub fn raw(data: &[u8]) -> Vec<Vec<&[u8]>> {
 }
 
 /// What a reader shows of raw lines, if they are for coordinator cid: the first from
-/// `bullpen · ` on, and the lines after it. A first line that isn't a news line is for
+/// `bullpen · ` on, and the lines after it behind a margin (marks.rs). A first line that isn't a news line is for
 /// everyone, shown whole; a tab-led one with no line before it (a cursor left between
 /// them) is for no one.
 pub fn shown(raws: &[&[u8]], cid: &str, listed: &[String]) -> Option<Vec<String>> {
@@ -135,7 +136,7 @@ pub fn shown(raws: &[&[u8]], cid: &str, listed: &[String]) -> Option<Vec<String>
     }
     let at = first.find(NEWS_MARK).unwrap_or(0);
     let mut lines = vec![first[at..].to_string()];
-    lines.extend(raws[1..].iter().map(|l| more_line(l)));
+    lines.extend(raws[1..].iter().map(|l| with_margin(&more_line(l))));
     Some(lines)
 }
 

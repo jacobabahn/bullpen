@@ -34,7 +34,7 @@ class BriefTest(BullpenTest):
         self.assertEqual(out, "BP-1's brief changed, and its worker is told what changed\n")
         block, msg = self.typed()[-1]
         self.assertEqual(block, self.block(tid))
-        self.assertTrue(msg.startswith("Your brief changed: follow it as it is now. This was added to it"), msg)
+        self.assertTrue(msg.startswith("bullpen · Your brief changed: follow it as it is now. This was added to it"), msg)
         self.assertIn("you needn't read the rest again", msg)
         self.assertRegex(msg, r"\n\n## Added \d{4}-\d\d-\d\d \d\d:\d\d\n\nAlso cover logout\.$")
         self.assertRegex(self.bp("brief", tid).stdout,
@@ -152,6 +152,7 @@ class BriefReviewTest(BullpenTest):
         self.assertEqual(self.show(tid)["status"], "working")
         block, msg = self.typed()[-1]
         self.assertEqual(block, worker)
+        self.assertTrue(msg.startswith("bullpen · Your brief changed"), msg)
         self.assertIn("Also cover logout.", msg)
         self.assertIn("has been stopped: when you've done what changed, run your ready command again", msg)
         self.commit_and_ready(tid, 2)

@@ -263,6 +263,17 @@ class WaiterTest(WakeCase):
         self.bp("_wake_check")
         self.assertEqual(self.unread_typed(), [])  # nothing left for the backstop
 
+    def test_a_guides_section_comes_behind_a_margin(self):
+        p = self.wake()
+        self.parked(p)
+        self.bp("config", "--issues", "on")  # its section quotes a news line
+        self.assertEqual(p.wait(timeout=15), 2)
+        lines = p.stderr.read().splitlines()
+        at = lines.index("│ ## GitHub issues")
+        self.assertTrue(lines[at - 1].startswith("bullpen · Your coordinator guide changed"), lines)
+        self.assertTrue([l for l in lines if l.startswith("│ bullpen · ")], lines)
+        self.assertEqual([l for l in lines[at:] if not (l == "│" or l.startswith("│ "))], [])
+
     def test_it_exits_at_once_where_there_is_nothing_to_wait_for(self):
         self.assertEqual(self.wake("me").wait(timeout=10), 0)  # not a coordinator's pane
         self.assertEqual(self.wake("blk9").wait(timeout=10), 0)  # not a pane of bullpen's

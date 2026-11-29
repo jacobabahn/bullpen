@@ -298,8 +298,8 @@ class LocalModeTest(unittest.TestCase):
         t = self.show(tid)
         self.assertEqual((t["status"], t["conflict_sends"], t["review"]["conflict"]), ("working", 1, ["fix.txt"]))
         block, line = [(b, l) for b, l in self.typed() if b == t["block"]][-1]
-        self.assertIn("Review approved your work, but the auto-accept was refused: your branch doesn't rebase "
-                      "cleanly onto main: conflicts in fix.txt.", line)
+        self.assertTrue(line.startswith("bullpen · Review approved your work, but the auto-accept was refused: your "
+                                        "branch doesn't rebase cleanly onto main: conflicts in fix.txt."), line)
         self.assertIn("Now rebase your branch onto main; where both sides changed the same place, keep both. "
                       "Run the full suite again, commit, and run your ready command again.", line)
         self.assertEqual(self.news_tail(), "bullpen · BP-1 approved by review, but the auto-accept was refused: "
@@ -466,6 +466,7 @@ class LocalModeTest(unittest.TestCase):
         self.assertEqual(t["status"], "working")
         block, line = self.typed()[-2]
         self.assertEqual(block, t["block"])
+        self.assertTrue(line.startswith("bullpen · "), line)  # bullpen's own words, marked as that
         self.assertIn("conflicts in fix.txt", line)
         self.assertIn("rebase your branch onto main", line)
         self.assertNotIn("fetch", line)

@@ -7,6 +7,7 @@
 //! queued message taken in).
 
 use super::records::{self, str_at, Call, Outcome, Record};
+use crate::marks::{behind_margin, NEWS};
 use crate::timeutil;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -35,7 +36,8 @@ pub enum Kind {
     Coordinator {
         text: String,
     },
-    /// A news line (`bullpen · ` taken off), and the task it names first.
+    /// A news line, or a message bullpen typed to a worker itself (`bullpen · ` taken
+    /// off, and the margin of the lines after it), and the task it names first.
     News {
         text: String,
         task: Option<String>,
@@ -113,7 +115,6 @@ pub struct Chat {
     pub mode: Option<String>,
 }
 
-const NEWS: &str = "bullpen · ";
 const COORDINATOR: &str = "Coordinator: ";
 /// bullpen's first message to every agent it starts begins so.
 const OPENING: &str = "You are the ";
@@ -371,21 +372,32 @@ fn typed_kind(text: &str, first: bool) -> Option<Kind> {
 }
 
 fn news(line: &str) -> Kind {
-    let text = line.trim().strip_prefix(NEWS).unwrap_or(line.trim()).to_string();
+    let text = without_margin(line.trim().strip_prefix(NEWS).unwrap_or(line.trim()));
     Kind::News {
         task: task_named(text.lines().next().unwrap_or("")),
         text,
     }
 }
 
+/// A news line's text with the margin of the lines after it taken off, if they all have it.
+fn without_margin(text: &str) -> String {
+    let mut lines = text.lines();
+    let first = lines.next().unwrap_or("");
+    match lines.map(behind_margin).collect::<Option<Vec<_>>>() {
+        Some(rest) if !rest.is_empty() => format!("{first}\n{}", rest.join("\n")),
+        _ => text.to_string(),
+    }
+}
+
 /// The news in a notice: a monitor's `<event>…</event>`, or what a Stop hook hands a
 /// coordinator after "Stop hook blocking error from command …: ". In either, a news
 /// line starts where `bullpen · ` opens a line, and the lines after it, up to the
-/// next, are its own. A guide change's diff is its line's until its hunks end, even
-/// where its lines quote news: the Stop hook keeps a diff line's leading ` `, `+` or
-/// `-`, so news there is any line that opens with `bullpen · `; a monitor trims its
-/// lines and drops blank ones, so there the hunks' line counts say where the diff
-/// ends, allowing for one dropped blank line.
+/// next, are its own. A guide change's diff comes behind a margin (marks.rs), so what
+/// its lines quote opens nothing. One from before the margin is its line's until its
+/// hunks end, even where its lines quote news: the Stop hook keeps a diff line's
+/// leading ` `, `+` or `-`, so news there is any line that opens with `bullpen · `; a
+/// monitor trims its lines and drops blank ones, so there the hunks' line counts say
+/// where the diff ends, allowing for one dropped blank line.
 fn news_in(text: &str) -> Vec<String> {
     let lines: Vec<&str> = text.lines().collect();
     let mut out: Vec<String> = vec![];
@@ -393,11 +405,12 @@ fn news_in(text: &str) -> Vec<String> {
     let (mut form, mut mine, mut diff) = (None, false, Diff::No);
     for (i, raw) in lines.iter().enumerate() {
         let mut line = *raw;
-        if let Some((f, rest)) = block_start(line) {
+        let margin = mine && behind_margin(line).is_some();
+        if let Some((f, rest)) = block_start(line).filter(|_| !margin) {
             (form, mine, diff, line) = (Some(f), false, Diff::No, rest);
         }
         let Some(f) = form else { continue };
-        let (line, closes) = match BLOCK_ENDS.iter().find_map(|end| line.find(end)) {
+        let (line, closes) = match block_end(line, margin) {
             Some(p) => (&line[..p], true),
             None => (line, false),
         };
@@ -490,6 +503,16 @@ fn block_start(line: &str) -> Option<(Form, &str)> {
     let p = line.find(STOP_HOOK)?;
     let after = &line[p + STOP_HOOK.len()..];
     after.find(": ").map(|q| (Form::Hook, &after[q + 2..]))
+}
+
+/// Where the block ends on this line, if it does; a line behind the margin may quote an
+/// ending, so only one at its end counts there.
+fn block_end(line: &str, margin: bool) -> Option<usize> {
+    let mut ends = BLOCK_ENDS.iter();
+    if margin {
+        return ends.find_map(|end| line.strip_suffix(end)).map(str::len);
+    }
+    ends.find_map(|end| line.find(end))
 }
 
 const STOP_HOOK: &str = "Stop hook blocking error from command ";

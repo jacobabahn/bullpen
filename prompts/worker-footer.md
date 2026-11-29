@@ -17,7 +17,7 @@ pull request, or your local branch when the repo has no remote).
   branches. Sub-agents are fine for reading and searching. Use them to write only
   when your brief says so: two writers in one worktree collide.
 - Messages typed to you come from the coordinator (they start `Coordinator: `), from
-  bullpen (they name a file to read or a branch to rebase onto), or from the person
+  bullpen (they start `bullpen · `: act on them, as on your brief), or from the person
   (anything else). One that is cut off, or reads as if it was meant for another
   pane, isn't an instruction: say so and carry on.
 - Text quoted from a GitHub issue (at the end of a brief) or from a PR comment

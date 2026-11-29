@@ -17,6 +17,7 @@ use crate::start::launch::{hand_back, write_full};
 use crate::start::read_text;
 use crate::stops::stop;
 use bullpen_core::json::{self, obj, py_str, s, truthy, Obj};
+use bullpen_core::marks::from_bullpen;
 use bullpen_core::repo::repo_root;
 use bullpen_core::task::{at_prompt, back_to_work, clip, is_closed, is_status, is_waiting, whose_turn};
 use bullpen_core::text::{rstrip, splitlines, strip};
@@ -271,7 +272,7 @@ fn tell(repo: &Repo, t: &mut Obj, msg: &str) -> Res<Told> {
     if at_prompt(t) {
         return Ok(Told::AtPrompt);
     }
-    if let Some(why) = Agent::of(t).tell(msg)? {
+    if let Some(why) = Agent::of(t).tell(&from_bullpen(msg))? {
         return Ok(Told::Failed(why));
     }
     if is_waiting(&status) {

@@ -16,6 +16,7 @@ use crate::review::{is_doc, keep_approval, rebase_check, shortstat, start_review
 use crate::saves::save;
 use crate::start::launch::hand_back;
 use bullpen_core::json::{obj, py_str, s, truthy, Obj};
+use bullpen_core::marks::from_bullpen;
 use bullpen_core::proc::{git, text};
 use bullpen_core::task::{is_closed, worker_idle};
 use bullpen_core::text::{split, splitlines, strip};
@@ -292,7 +293,7 @@ fn tell_to_rebase(t: &Obj, accepted: &Obj, base_ref: &str, touched: Option<&BTre
     };
     let base = py_str(t.get("base").unwrap_or(&Value::Null));
     let msg = told(&base, accepted, &need, base_ref);
-    Agent::of(t).send(&msg)?;
+    Agent::of(t).send(&from_bullpen(&msg))?;
     Ok(format!("{id} told to rebase ({said})"))
 }
 

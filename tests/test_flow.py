@@ -341,6 +341,7 @@ class FlowTest(BullpenTest):
         self.assertEqual(t["status"], "working")
         block, line = self.typed()[-1]
         self.assertEqual(block, worker)  # the findings go to the worker, not the coordinator
+        self.assertTrue(line.startswith("bullpen · The reviewer asked for changes (review round 1 of 2). Read "), line)
         self.assertIn("BP-1.review-1.findings.md", line)
         self.commit_and_ready(tid, 2)
         self.assertEqual(self.show(tid)["review"]["round"], 2)

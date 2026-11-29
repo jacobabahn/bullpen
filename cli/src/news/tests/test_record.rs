@@ -113,7 +113,7 @@ fn what_a_reader_is_shown() {
     assert_eq!(
         shown,
         [
-            Some(vec!["bullpen · hi".to_string(), "+ a".to_string()]),
+            Some(vec!["bullpen · hi".to_string(), "│ + a".to_string()]),
             None,
             Some(vec!["junk".to_string()]), // not a news line: everyone's, whole
         ]

@@ -16,6 +16,7 @@ use crate::coordinators::{alive, calling_coordinator, coordinators, sees_to};
 use crate::host::Agent;
 use crate::rex;
 use bullpen_core::json::{s, Obj};
+use bullpen_core::marks::with_margin;
 use bullpen_core::paths::{safe, state};
 use bullpen_core::text::{splitlines, squash, strip};
 use bullpen_core::timeutil::iso_now;
@@ -24,7 +25,7 @@ use kind::Kind;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-pub const NEWS_MARK: &str = "bullpen · ";
+pub use bullpen_core::marks::NEWS as NEWS_MARK;
 
 /// An outbox holds one message a line; a message of several lines (news with a diff
 /// after it) keeps its line breaks as this, and gets them back when it is typed.
@@ -44,7 +45,7 @@ pub struct Opts<'a> {
     /// the IDs of the coordinators it is for, whoever owns what
     pub to: Option<Vec<String>>,
     /// lines that go after it, as they are (a diff): logged after it, each starting
-    /// with a tab, and typed with it as one message
+    /// with a tab, and shown after it (or typed with it as one message) behind a margin
     pub more: Vec<String>,
 }
 
@@ -83,7 +84,8 @@ pub fn news(repo: &Repo, task: &Obj, kind: Kind, text: &str, o: Opts) -> Res<()>
         // With no coordinator alive the line waits once, in the shared outbox: one copy
         // per coordinator would reach the first to come back once for each.
         let said = o.typed.filter(|t| !t.is_empty()).map_or(line, squash);
-        let message = std::iter::once(said).chain(o.more).collect::<Vec<_>>().join(LINE_BREAK);
+        let after = o.more.iter().map(|l| with_margin(l));
+        let message = std::iter::once(said).chain(after).collect::<Vec<_>>().join(LINE_BREAK);
         type_news(repo, &message, if waits { &[] } else { &to })?;
     }
     Ok(())

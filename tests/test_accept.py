@@ -36,6 +36,7 @@ class AcceptTest(BullpenTest):
                          "bullpen · BP-1's PR checks failed: test, ci/build. Sent back to its worker.")
         self.assertIn(" pr-sent-back: bullpen · BP-1's PR checks failed", self.news_log())  # rides along
         line = [l for b, l in self.typed() if b == worker][-1]
+        self.assertTrue(line.startswith("bullpen · "), line)  # bullpen's own words, marked as that
         self.assertIn("test, ci/build", line)
         self.assertIn("ready command again", line)
         t = self.show(tid)
@@ -258,6 +259,7 @@ class AcceptTest(BullpenTest):
         self.assertEqual(self.news_lines()[-1], "bullpen · BP-1's PR has 1 new comment: "
                          "ann Please also cover the logout path. Sent back to its worker.")
         line = [l for b, l in self.typed() if b == worker][-1]
+        self.assertTrue(line.startswith("bullpen · "), line)  # bullpen's own words, marked as that
         self.assertIn("Please also cover the logout path.", line)
         self.assertNotIn("\n", line)
         self.assertNotIn("Coverage", line)
@@ -501,7 +503,7 @@ class AcceptTest(BullpenTest):
         head = sh("git", "-C", wt, "rev-parse", "HEAD")
         line = self.accept_first()
         self.assertEqual(sh("git", "-C", wt, "rev-parse", "HEAD"), head)  # its worktree isn't touched
-        self.assertIn("main moved: BP-1 (First) was just accepted, and your branch conflicts with it in shared.txt. "
+        self.assertIn("bullpen · main moved: BP-1 (First) was just accepted, and your branch conflicts with it in shared.txt. "
                       "At a good point, ", line)
         self.assertIn("run `git fetch origin`, then rebase your branch onto origin/main; where both sides changed "
                       "the same place, keep both.", line)

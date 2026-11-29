@@ -23,6 +23,10 @@ class GuideSectionsTest(BullpenTest):
     def guide_typed(self, block="blk1"):
         return [l for b, l in self.typed(guide=True) if b == block and l.startswith("bullpen · Your coordinator guide")]
 
+    def words(self, told):
+        """What news says, without its lines' margin and breaks."""
+        return " ".join(re.sub(r"^│ ?", "", told, flags=re.M).split())
+
     def has_guide_now(self, block="blk1"):
         """Is the guide that coordinator was given the repo's guide now?"""
         c = next(c for c in self.coordinators() if c["block"] == block)
@@ -56,7 +60,8 @@ class GuideSectionsTest(BullpenTest):
         lines = told.split("\n")
         self.assertEqual(lines[0], "bullpen · Your coordinator guide changed with this repo's settings: it has the "
                                    "section Other coordinators now. Read it below and follow it from now on:")
-        self.assertEqual(lines[1], "## Other coordinators")
+        self.assertEqual(lines[1], "│ ## Other coordinators")
+        self.assertEqual([l for l in lines[1:] if not (l == "│" or l.startswith("│ "))], [])
         self.assertIn("Leave them alone", told)
         self.assertEqual(self.guide_typed(other), [])  # it read the guide with the section in it
         self.assertTrue(self.has_guide_now() and self.has_guide_now(other))
@@ -73,8 +78,8 @@ class GuideSectionsTest(BullpenTest):
         [told] = self.guide_typed()
         self.assertTrue(told.startswith("bullpen · Your coordinator guide changed with this repo's settings: it has "
                                         "the section Auto-accept now. Read it below and follow it from now on:\n"
-                                        "## Auto-accept\n"))
-        self.assertIn("run the full suite again and run `ready` again", " ".join(told.split()))
+                                        "│ ## Auto-accept\n"))
+        self.assertIn("run the full suite again and run `ready` again", self.words(told))
         self.assertTrue(self.has_guide_now())
         self.bp("config", "--max-running", "5")  # no section's setting
         self.bp("up")
@@ -93,8 +98,8 @@ class GuideSectionsTest(BullpenTest):
         [told] = self.guide_typed()
         self.assertTrue(told.startswith("bullpen · Your coordinator guide changed with this repo's settings: it has "
                                         "the section GitHub issues now. Read it below and follow it from now on:\n"
-                                        "## GitHub issues\n"))
-        text = " ".join(told.split())
+                                        "│ ## GitHub issues\n"))
+        text = self.words(told)
         for words in ("each new one becomes a backlog item that asks the person.",
                       "bullpen · 2 new issues to judge: #12 Board flickers on resize (ann), #15 Support fish shell "
                       "(bob). `bullpen issue 12` shows one.",

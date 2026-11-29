@@ -274,8 +274,8 @@ coordinator started, a remote added), the section comes after the line, whole:
 
 ```
 bullpen · Your coordinator guide changed with this repo's settings: it has the section Auto-accept now. Read it below and follow it from now on:
-## Auto-accept
-...
+│ ## Auto-accept
+│ ...
 ```
 
 A section that only stopped applying is no news: following it does no harm. Only
@@ -287,14 +287,16 @@ says news is no longer typed, carries the section for the new way.
 For any other change, when the diff is short (40
 lines or less) it comes after the line, as a unified diff (typed with it as one
 message, or printed after it by `bullpen news`, logged as lines starting with a
-tab):
+tab). Every line shown after a news line, a diff's or a section's, has a margin, `│ `,
+in front of it (the log doesn't), which a monitor neither trims nor drops, so whoever
+reads the transcript knows where the news goes on:
 
 ```
 bullpen · Your coordinator guide changed (section: News). Read the change below and follow it from now on:
---- guide (yours)
-+++ guide (now)
-@@ -314,4 +314,4 @@
-...
+│ --- guide (yours)
+│ +++ guide (now)
+│ @@ -314,4 +314,4 @@
+│ ...
 ```
 
 A longer change names the sections it touches instead:

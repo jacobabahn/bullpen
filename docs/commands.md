@@ -142,6 +142,10 @@ coordinator's own pane in place of a task's: `prompt` reads it as it is (`who` i
 `Coordinator: ` before the words; from anywhere else (your shell, the board, the
 stepper) it types them bare, as yours. The worker's instructions say what the prefix
 means, and that a line cut off or meant for another pane isn't an instruction.
+What bullpen itself types to a worker starts `bullpen · `: a reviewer's findings, a tour's
+comments or a pull request's feedback to act on, a rebase to do, a brief that changed, the
+usage limit's reset, and `resume` with no message (`bullpen web` shows these as
+bullpen's). With a message, `resume` passes it on as it is.
 It never types into a prompt the worker is at (its keys would answer it) or into
 something half-typed in its input box (which Enter would send along): it says so and
 sends nothing.

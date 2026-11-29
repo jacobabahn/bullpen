@@ -223,12 +223,12 @@ per-launch title, mode and owner records. The reader keeps a whitelist:
 | Record | In the chat |
 | --- | --- |
 | `user`, text, the first, when it is bullpen's opening (`You are the …`) | the brief: "Started from its brief", naming `BP-3.full.md` (or the review brief; a coordinator's names none) |
-| `user`, text, starting `bullpen · ` | a news line, apart from your messages, its task a link |
+| `user`, text, starting `bullpen · ` | a news line, or a message bullpen typed to a worker itself, apart from your messages, its task a link; the margin (`│ `) of the lines after it is taken off |
 | `user`, text, starting `Coordinator: ` | the coordinator's bubble, labelled with its ID |
 | `user`, text, other | your bubble; a `<pasted_content>` in it folds to "Pasted text, N lines" |
 | `user`, text with `isMeta` or `isCompactSummary` | hidden (image notes and the like; the summary after a compaction) |
 | `user`, text that is Claude Code's (`<command-…>`, `<local-command-…>`, `<bash-…>`, `<agent-message …>`, `<system-reminder>`) | hidden |
-| `user`, `<task-notification>` | hidden (a background job finishing; the tool line shows it), but for the news lines in it: a monitor's `<event>bullpen · …</event>`, and the lines a coordinator's Stop hook hands it ("Stop hook blocking error from command …: bullpen · …"): a news line where `bullpen · ` opens a line, with the lines after it up to the next its own (a guide change's diff, quoted news lines and all, stays in its line until its hunks end: the Stop hook keeps a diff line's leading ` `, `+` or `-`, so there a line that opens with `bullpen · ` is news; a monitor trims its lines and drops blank ones, so there the hunks' `@@ -a,b` counts say where the diff ends, allowing for one dropped blank line) |
+| `user`, `<task-notification>` | hidden (a background job finishing; the tool line shows it), but for the news lines in it: a monitor's `<event>bullpen · …</event>`, and the lines a coordinator's Stop hook hands it ("Stop hook blocking error from command …: bullpen · …"): a news line where `bullpen · ` opens a line, with the lines after it up to the next its own (a guide change's diff comes behind a margin, `│ `, taken off here, so nothing it quotes opens a news line; one from before the margin, quoted news lines and all, stays in its line until its hunks end: the Stop hook keeps a diff line's leading ` `, `+` or `-`, so there a line that opens with `bullpen · ` is news; a monitor trims its lines and drops blank ones, so there the hunks' `@@ -a,b` counts say where the diff ends, allowing for one dropped blank line) |
 | `user`, text `[Request interrupted by user]` (or `… for tool use`) | a divider: "Interrupted" (the person pressed esc; Claude Code writes it as a message) |
 | `user`, `tool_result` | not an item: it completes its call (done, or the error's first lines) |
 | `assistant`, `text` | the agent's words, as Markdown (below) |

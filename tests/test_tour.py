@@ -321,6 +321,7 @@ class TourTest(unittest.TestCase):
         self.assertIn("Line 26 should stay as it was.", text)
         block, line = self.typed()[-2]
         self.assertEqual(block, worker)
+        self.assertTrue(line.startswith("bullpen · The person went through your change"), line)
         self.assertIn(f"Read {sent}, address each comment", line)
         self.assertEqual(self.news()[-1], "bullpen · BP-1 sent back by the person after the tour: 2 comments")
         self.assertEqual(json.loads(self.bp("tour-comment", tid, "--json").stdout), [])  # no drafts left
@@ -345,7 +346,8 @@ class TourTest(unittest.TestCase):
         self.assertEqual(t["status"], "working")
         self.assertNotIn("tour_sent", t)
         self.assertIn("BP-1.tour-1.review.findings.md", self.typed()[-1][1])
-        self.assertIn("the person's comments aren't all addressed", self.typed()[-1][1])
+        self.assertTrue(self.typed()[-1][1].startswith("bullpen · The reviewer says the person's comments aren't all "
+                                                       "addressed"), self.typed()[-1])
         # the next ready is a follow-up of that review, and counts
         self.commit_file(tid, "fix1.txt", "fixed again\n")
         self.ready(tid)
