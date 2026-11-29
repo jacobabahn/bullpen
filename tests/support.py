@@ -188,6 +188,21 @@ def check_news(test):
                           f"nor has a row of the guide's table ({r['event']}): {r['text']}")
 
 
+def wait_for_jobs(test, running, held, secs=30):
+    """Wait until the background jobs a test's commands started (an auto-accept, say) have
+    ended, and what they started: a job outlives its command, and goes on writing in the
+    test's folder after what the test waited for is there (a task is `done` before its
+    accept is). Each has the write end of the test's pipe (bp passes it), so the pipe is
+    at its end once none is left."""
+    os.close(held)
+    try:
+        ended = select.select([running], [], [], secs)[0]
+    finally:
+        os.close(running)
+    if not ended:
+        test.fail(f"a background job the test's commands started is still running after {secs}s")
+
+
 class BullpenTest(unittest.TestCase):
     """A project with a local origin, fake rex and gh, and its own state folder.
     The test classes of each area build on it."""
@@ -195,6 +210,8 @@ class BullpenTest(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.addCleanup(check_news, self)  # before the folder goes
+        running, self.held = os.pipe()  # held: kept open by each command and every job it starts
+        self.addCleanup(wait_for_jobs, self, running, self.held)  # before either: they write in the folder
         fake = self.tmp / "fake"
         fake.mkdir()
         for name in ("rex", "gh"):  # tests/fakes, built by tests/run.py
@@ -230,7 +247,7 @@ class BullpenTest(unittest.TestCase):
 
     def bp(self, *args, cwd=None, ok=True):
         p = subprocess.run([str(BULLPEN), *args], cwd=cwd or self.repo, env=self.env,
-                           text=True, capture_output=True)
+                           text=True, capture_output=True, pass_fds=(self.held,))
         if ok and p.returncode != 0:
             self.fail(f"bullpen {' '.join(args)} failed: {p.stderr}")
         return p

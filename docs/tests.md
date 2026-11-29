@@ -56,7 +56,8 @@ token scopes `auth status` names),
 for `issue list` and `issue view`). The top of `tests/fakes/src/rex.rs` and
 `gh.rs` lists them all. They write JSON as Python's `json.dumps` does, since the tests
 read their files as text too. A test of a function on its own is a Rust test, beside
-its module (below). Each test removes its temp folder when it ends.
+its module (below). Each test removes its temp folder when it ends,
+once the background jobs its commands started (`bp`) have ended too.
 Each module runs inside a temp folder of its own and fails if anything is left in it
 afterwards.
 
