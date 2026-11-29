@@ -24,8 +24,9 @@ board runs. It updates by itself.
 ## What v1 is, and isn't
 
 **v1 is:**
-- the sidebar: every repository's coordinators and open tasks in three groups (Needs
-  you, Active, Done), with the board's marks, colours and words, and ⌘K to jump;
+- the sidebar: a section for each coordinator, across repositories, with its tasks under
+  it, what needs you highlighted in place, the board's marks, colours and words, and ⌘K to
+  jump;
 - a chat for each coordinator, worker and reviewer, from its Claude Code transcript;
 - prompt cards: a permission prompt (from the pane's screen), an AskUserQuestion
   (from the transcript), and a coordinator's `bullpen ask` question;
@@ -348,16 +349,31 @@ options that are buttons large enough for a thumb, each with its key.
     `>_` scrolls sideways rather than wrap a terminal's lines.
 
 ### The sidebar
-26. **Three groups, across repositories**, each row naming its repository:
-    - **Needs you**: what needs you or stopped, then what's ready or finished, then any
-      coordinator blocked at a prompt; the one waiting longest first, as `go --next
-      --all-repos` takes them. A task that needs you sits on the amber wash with its
-      bar; an age over 5 minutes turns into a filled pill.
-    - **Active**: each repository's coordinators (working, idle, gone), then its
-      tasks in review, working, the coordinator's, queued.
-    - **Done**: tasks closed in the last two days, dim.
+26. **A section for each coordinator**, across repositories, in the server's order, which
+    doesn't change as things do: you talk to one coordinator and watch the tasks under it.
+    (W6 built three groups by urgency; BP-248 replaced them.)
+    - **Its header is the coordinator's row**: its repository, its ID, its mark, its state
+      and a short count of its tasks. It opens its chat; an arrow beside it opens and
+      closes the section. A second coordinator in one pane says whose pane it shares in
+      place of its state.
+    - **Its tasks are under it**: what needs you or stopped, ready and finished (each the
+      longest waiting first), in review, working, the coordinator's, queued. A task whose
+      coordinator isn't listed is under its repository's first, else in a section of the
+      repository's own: none is ever missing.
+    - **What needs you is highlighted where it is**, with no group of its own: the amber
+      wash with its bar on the task's row, or on the header when it's the coordinator that
+      is blocked; an age over 5 minutes turns into a filled pill. A section opens by itself
+      when something in it starts to need you, and a closed one counts what needs you and
+      what's ready on its header.
+    - **Done** is a closed line at a section's end, and **Quiet** one at the list's:
+      coordinators that are gone, with nothing that needs you, ready or finished.
+    - The amber and green counts at the top go to the next row of their kind. The server's
+      groups (`needs`, `active`, `done`) stay, for ⌘K, `n` and the counts.
+    - A page opened with no address goes to the coordinator last opened in that browser,
+      else the first live one; a phone's stays on the list.
 27. **⌘K** finds any of them by ID, title or repository; `n` first, the next that needs
-    you. The page's title counts what needs you, so the tab says it.
+    you, the one waiting longest first, as `go --next --all-repos` takes them. Either opens
+    the section it goes to. The page's title counts what needs you, so the tab says it.
 
 ### Security
 The page types into agents running in auto mode: whoever can use it has a shell as the
@@ -476,7 +492,7 @@ Ten tasks. Wave 1 runs in parallel; each later wave needs the ones it names.
   arrive as one `chat` event; nothing raw (no `attachment`, no `session-owner`) in any
   answer. Rust for `markdown.rs`: each element it keeps, and hostile text (`<script>`,
   a `javascript:` link, an image) coming out inert.
-- **W6. The page: sidebar, ⌘K, chat.** The three groups, the marks, ⌘K, the chat's
+- **W6. The page: sidebar, ⌘K, chat.** Three groups (since replaced: decision 26), the marks, ⌘K, the chat's
   bubbles, news lines, tool lines and dividers, light and dark, desktop first, as the
   mockups have them (with the front-end design skill). *Tests:* Python: the page and
   its files are served with the CSP, have no inline script and name no other origin.

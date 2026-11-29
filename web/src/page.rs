@@ -18,6 +18,7 @@ const FILES: &[(&str, &str, &str)] = &[
     ("/", HTML, include_str!("page/index.html")),
     ("/app.css", CSS, include_str!("page/app.css")),
     ("/base.js", JS, include_str!("page/base.js")),
+    ("/sections.js", JS, include_str!("page/sections.js")),
     ("/side.js", JS, include_str!("page/side.js")),
     ("/chat.js", JS, include_str!("page/chat.js")),
     ("/stream.js", JS, include_str!("page/stream.js")),

@@ -16,7 +16,14 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("#earlier")) return void readEarlier();
   if (e.target.closest("#jump")) return openPalette(true);
   if (e.target.closest("#theme")) return toggleTheme();
-  if (e.target.closest(".pal-row")) return openPalette(false);
+  const side = e.target.closest("#side [data-side]");
+  if (side) return pressSide(side);
+  const pick = e.target.closest(".pal-row");
+  if (pick) {
+    if (e.metaKey || e.ctrlKey || e.shiftKey) return openPalette(false); // the link's own new tab
+    e.preventDefault();
+    return goTo(pal.picks[pick.dataset.pick].row);
+  }
   if (e.target.id === "veil") openPalette(false);
 });
 
@@ -63,8 +70,12 @@ function picked() {
     chat = null;
     resetActs(sel);
     paneScreen = null;
-    drawSide();
+    if (sel && isCoordId(sel.id)) keep("last", { repo: sel.repo, id: sel.id });
+    const revealed = revealShown();
+    noteScroll();
     drawMain();
+    drawSide(); // after drawMain: a phone's list is drawn once it's seen
+    if (revealed) showRow();
     if (!sel || !stream) watch(sel); // a new page hears at once; its chat's stream is opened once that's read
     if (sel) openChat(sel);
   } else if (sel && sel.view !== shownView) {
@@ -83,6 +94,20 @@ function picked() {
   }
 }
 
+/** A page opened with no address goes to a coordinator's chat, once there's a snapshot;
+ * a phone's stays on the list. */
+let unaddressed = !route();
+function openFirst() {
+  if (!unaddressed || !fleet || fleet.error) return;
+  unaddressed = false;
+  if (route() || matchMedia("(max-width: 720px)").matches) return;
+  const c = firstCoordinator(sections, oneOf(kept("last")));
+  if (!c) return;
+  history.replaceState(null, "", hashOf(c.repo, c.id, "worker")); // in its place: Back doesn't come here again
+  picked();
+}
+
+readFold();
 try {
   const t = localStorage.getItem("theme");
   if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;

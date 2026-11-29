@@ -120,7 +120,12 @@ function seen() {
 function setFleet(f) {
   fleet = f;
   rows = rowsOf(f);
+  sections = sectionsOf(f, rows);
+  if (!f.error) openWanting();
+  openFirst();
+  const revealed = revealShown();
   drawSide();
+  if (revealed) showRow();
   drawHead();
   actFleet();
   if (pal.on) drawPalette();

@@ -132,7 +132,7 @@ it doesn't start and says which to set.
 
 Each open task in the snapshot also has `confirm`: what Accept and Drop ask first, in
 the board's words (`{accept, drop, force}`, each `{ask, risky}`; `accept` is null
-unless it's ready or finished). A task's `group` is where the page's sidebar puts it: `needs` (it needs you, it
+unless it's ready or finished). A task's `group` is what ⌘K, `n` and the page's counts go by: `needs` (it needs you, it
 stopped, or it's ready or finished, waiting on your accept or close), `done` (closed in
 the last two days) or `active` (the rest). A coordinator is `needs` when it's blocked
 at a prompt, else `active`.
@@ -146,17 +146,33 @@ scripts share one scope and run in the order `index.html` names them: `base.js` 
 they all use) first, `app.js` (which starts the page) last. It draws what the server
 sends and decides little itself.
 
-- **The sidebar** has every repository's coordinators and the tasks open or closed in
-  the last two days, in the server's three groups, each row with the board's mark, its
-  words and its repository. **Needs you**: what needs you or stopped, then what's ready
-  or finished, then a coordinator blocked at a prompt, the one waiting longest first;
-  one that has needed you over 5 minutes has its age in a filled pill. **Active**: a
-  repository at a time, its coordinators, then its tasks in review, working, with the
-  coordinator, queued. **Done**: closed in the last two days, newest first. The tab's
-  title counts what needs you. It updates with each `fleet` event.
-- **⌘K** (ctrl-K) finds any row by ID, title or repository; its first row is the next
-  that needs you. **n**, anywhere but a text box, goes straight there, and on to the
-  next each time.
+- **The sidebar** has a section for each coordinator, in the server's order, which doesn't
+  change as things do. Its header is the coordinator's row: its repository, its ID, its
+  mark, its state and a short count ("Working · 2 running, 1 queued"). Pressing it opens
+  its chat; the arrow beside it opens and closes the section. A second coordinator in the
+  same pane says "Same pane as bullpen's c4" in place of its state. Its tasks are under
+  it: what needs you or stopped, then what's ready or finished (each the longest waiting
+  first), in review, working, with the coordinator, queued, each with the board's mark
+  and its words, and at the end **Done today and yesterday**, a closed line with its
+  count (closed in the last two days, newest first). A task with no coordinator, or one that isn't listed, is under
+  its repository's first; a repository with none has a section of its own. **Quiet**, a
+  closed line at the bottom, has the coordinators that are gone and have nothing that
+  needs you, ready or finished, with whatever else is theirs.
+- **What needs you** is on the amber wash where it is: a task's row, or the header of a
+  coordinator blocked at a prompt. One that has needed you over 5 minutes has its age in
+  a filled pill. A section opens by itself when something in it starts to need you (or
+  stops), and a closed one has the amber and green counts of what it hides. The counts at
+  the top are everything's: press one to go to the next of its kind, the one waiting
+  longest first. The tab's title counts them too. The sidebar updates with each `fleet`
+  event, and keeps its scroll place and the keyboard's.
+- **⌘K** (ctrl-K) finds any row by ID, title or repository, in the server's groups (Needs
+  you, Active, Done); its first row is the next that needs you. **n**, anywhere but a
+  text box, goes straight there, and on to the next each time: what needs you or stopped
+  first, then what's ready or finished, then a coordinator blocked at a prompt. Going to a
+  row opens its section.
+- **What's open and closed**, and the coordinator last opened, are kept in the browser, as
+  the theme is; with its storage refused they last for the visit. A page opened with no
+  address goes to that coordinator, or the first live one; on a phone it opens on the list.
 - **The address** names what's shown: `#bullpen/BP-3` (a task's worker),
   `#bullpen/BP-3/reviewer` (its reviewer, once it has one: the header switches between
   them), `#bullpen/c1` (a coordinator), and with `/term` at the end its pane's screen

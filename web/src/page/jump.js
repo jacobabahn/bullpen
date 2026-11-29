@@ -1,12 +1,11 @@
 // ⌘K: jump to any row by its ID, title or repository; and the next that needs you.
 "use strict";
 
+const GROUPS = [["needs", "Needs you"], ["active", "Active"], ["done", "Done"]];
+
 /** The next that needs you after the one shown, as go --next takes them. */
 function nextNeeding() {
-  const needs = rows.filter((r) => r.group === "needs");
-  if (!needs.length) return null;
-  const at = needs.findIndex((r) => isSel(r, route()));
-  return needs[(at + 1) % needs.length];
+  return after(rows.filter((r) => r.group === "needs"), route());
 }
 
 function palRows() {
@@ -17,7 +16,7 @@ function palRows() {
   if (next) out.push({ head: "Go" }, { row: next, key: "n", text: `The next that needs you: ${next.id}${next.since ? `, waiting ${ago(next.since)}` : ""}` });
   for (const [g, name] of GROUPS) {
     const these = hits.filter((r) => r.group === g);
-    if (these.length) out.push({ head: g === "done" ? "Done" : name }, ...these.map((r) => ({ row: r })));
+    if (these.length) out.push({ head: name }, ...these.map((r) => ({ row: r })));
   }
   return out;
 }
@@ -66,8 +65,12 @@ function openPalette(on) {
   if (on) $("pal-in").focus();
 }
 
+/** Show a row's chat, its section opened: it may be the one shown, its section closed since. */
 function goTo(r) {
   if (!r) return;
   openPalette(false);
+  reveal(r);
+  drawSide();
   location.hash = hashOf(r.repo, r.id, "worker");
+  if (isSel(r, route())) showRow();
 }

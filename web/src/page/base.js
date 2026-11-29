@@ -3,8 +3,8 @@
 // says what's shown (#repo/BP-3, #repo/BP-3/reviewer, #repo/c1, with /term its screen).
 // The scripts are plain ones sharing one scope, run in index.html's order, this one first
 // and app.js, which starts the page, last. The page draws what the server sends and
-// decides nothing worth a test: the groups, the board's words and the chat items are the
-// server's. What an agent said and a screen's lines come as HTML the server escaped and
+// decides little itself: the groups, the board's words and the chat items are the
+// server's, and which section a row is under is sections.js's. What an agent said and a screen's lines come as HTML the server escaped and
 // go in as they are; everything else goes in as text.
 "use strict";
 
@@ -12,7 +12,7 @@ const $ = (id) => document.getElementById(id);
 
 // ---------- state ----------
 let fleet = null; // the latest snapshot
-let rows = []; // the sidebar's rows, in their groups' order
+let rows = []; // the coordinators and tasks, in the server's groups' order (rowsOf)
 let live = false; // the event stream is open
 let stream = null;
 let retry; // the timer that opens a refused stream again
