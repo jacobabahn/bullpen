@@ -110,8 +110,8 @@ fn refused(status: StatusCode, error: String) -> Response {
 }
 
 /// The event stream, with the chat `watch` names (`{repo}/{id}[/{who}]`), from the
-/// offset `cursor` a page of it (of the transcript `transcript`, found as `source` says) was read to, and with
-/// `screen=1` its pane's screen. A stream the browser opens again by itself sends the
+/// offset `cursor` a page of it (of the transcript `transcript`, found as `source` says)
+/// was read to, and with `screen=1` its pane's screen. A stream the browser opens again by itself sends the
 /// `Last-Event-ID` it got to, which has all of that as it is now; one the page opens
 /// has the last event's id, on whatever stream, as `last`: the chat's part of that may
 /// be another chat's, so `cursor` says it.

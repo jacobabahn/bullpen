@@ -260,8 +260,8 @@ tool line whose call finished, a question answered, a queued message taken in). 
 page puts each where the item with its `id` is, or at the end.
 
 `cursor=N&transcript=T&source=S` are the `cursor`, `transcript` and `source` of the page
-of the chat the page has: on connecting, the stream first sends what changed since then, so nothing
-written between the two requests is missed (the page opens its stream once the chat is
+of the chat the page has: on connecting, the stream first sends what changed since then,
+so nothing written between the two requests is missed (the page opens its stream once the chat is
 read). When the chat is to be drawn again from the start, the event is the
 whole chat as `/api/chat` answers it, with `reset: true`: its agent's conversation
 moved to another transcript (its Stop hook moved its `chat` after a `/clear`), one was
@@ -275,10 +275,10 @@ transcript's.
 
 A phone that sleeps cuts its stream. Every event's `id` says where the stream is: which
 run of the server, the snapshot sent last, the last `done`, and how far the watched chat
-is read and how it was found (`web/src/resume.rs`). A browser opening a dropped stream again sends the last one
-it heard as `Last-Event-ID`; one the page opens itself (another chat, or a stream it gave
-up on) has it as `last`, with the chat's own `cursor`, `transcript` and `source`. The stream goes on
-from there, so nothing is lost and nothing comes twice:
+is read and how it was found (`web/src/resume.rs`). A browser opening a dropped stream
+again sends the last one it heard as `Last-Event-ID`; one the page opens itself (another chat, or a stream it gave
+up on) has it as `last`, with the chat's own `cursor`, `transcript` and `source`.
+The stream goes on from there, so nothing is lost and nothing comes twice:
 
 - **The snapshot**: only if it isn't the one the page has; else a `ping`, at once.
 - **The chat**: what changed since, as with `cursor`; whole (`reset`) when that can't be
