@@ -202,23 +202,29 @@ function chatUrl(sel, before) {
   return `/api/chat/${encodeURIComponent(sel.repo)}/${encodeURIComponent(sel.id)}?${q}`;
 }
 
+/** Read the chat; `again`, one that couldn't be read, which stays as it is (its error
+ * shown) until the answer. Whether the answer was taken: not when another chat was
+ * picked, this one is being read once more, or the stream brought it meanwhile. */
 async function readChat(sel, again = false) {
   const key = keyOf(sel);
-  const mine = { key, state: "loading", items: [] };
-  chat = mine;
-  if (!again) drawItems(true);
+  const reread = again && chat && chat.key === key && chat.state === "error";
+  if (!reread) chat = { key, state: "loading", items: [] };
+  const mine = chat, was = mine.state;
+  const turn = (mine.turn = (mine.turn || 0) + 1);
+  const late = () => chat !== mine || mine.turn !== turn || mine.state !== was;
+  if (!reread) drawItems(true);
   let res, body;
   try {
     res = await fetch(chatUrl(sel), { headers: { Accept: "application/json" } });
     body = await res.json().catch(() => null);
   } catch (e) {
-    if (chat === mine) {
-      Object.assign(chat, { state: "error", lost: true, error: "The server didn't answer. Is bullpen web still running?" });
-      drawItems(true);
-    }
-    return;
+    if (late()) return false;
+    Object.assign(chat, { state: "error", lost: true, error: "The server didn't answer. Is bullpen web still running?" });
+    drawItems(true);
+    return true;
   }
-  if (chat !== mine) return; // another chat was picked meanwhile, or this one is being read again
+  if (late()) return false;
+  chat.lost = false;
   if (res.status === 404 && !(body && body.error)) chat.state = "missing";
   else if (!res.ok || !body) Object.assign(chat, { state: "error", error: (body && body.error) || `It answered ${res.status}.`, lost: res.status >= 502 });
   else {
@@ -227,6 +233,7 @@ async function readChat(sel, again = false) {
     merge(body.items || []);
   }
   drawItems(true);
+  return true;
 }
 
 async function readEarlier() {

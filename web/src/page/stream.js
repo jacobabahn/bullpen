@@ -62,7 +62,10 @@ function watch(sel, dropped = false) {
     let data;
     try { data = JSON.parse(e.data); } catch (err) { return; }
     // the chat drawn again from the start (it moved to another transcript): as /api/chat has it
-    if (data.reset) Object.assign(chat, { state: "ok", items: [], more: !!data.more, source: data.source, agent: data.agent });
+    if (data.reset) {
+      clearTimeout(reread);
+      Object.assign(chat, { state: "ok", lost: false, items: [], more: !!data.more, source: data.source, agent: data.agent });
+    }
     if (chat.state !== "ok") return;
     if (data.cursor != null) Object.assign(chat, { cursor: data.cursor, transcript: data.transcript });
     merge(data.items || []);
@@ -93,11 +96,11 @@ function heardId(id) {
 async function openChat(sel, again = false) {
   const key = keyOf(sel);
   clearTimeout(reread);
-  await readChat(sel, again);
+  if (!(await readChat(sel, again))) return;
   const now = route(), c = chat;
-  if (!now || keyOf(now) !== key || !c || c.state === "loading") return;
+  if (!now || keyOf(now) !== key) return;
   if (c.state === "ok" || watched !== key) watch(now);
-  if (c.lost) reread = setTimeout(() => chat === c && route() && openChat(route(), true), 3000);
+  if (c.lost) reread = setTimeout(() => chat === c && c.state === "error" && openChat(route(), true), 3000);
 }
 
 /** Open the stream again if it has been quiet too long to be open. */
