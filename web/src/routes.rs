@@ -1,6 +1,5 @@
 //! The routes (docs/prd/web.md, Routes), each a few lines over the modules that do the
-//! work, all behind the checks in auth.rs. The page is three files in page/, compiled in,
-//! and the screen's stylesheet, made by screen.rs.
+//! work, all behind the checks in auth.rs. The page's files are page.rs's.
 
 use crate::act::Runner;
 use crate::auth::{check, Gate};
@@ -16,11 +15,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
-
-const INDEX: &str = include_str!("page/index.html");
-const APP_JS: &str = include_str!("page/app.js");
-const APP_CSS: &str = include_str!("page/app.css");
+use std::sync::Arc;
 
 /// What the routes share: the snapshot, the transcripts read, what runs bullpen's
 /// commands for the page (act.rs), and the screens polled.
@@ -40,37 +35,15 @@ impl FromRef<App> for Latest {
 
 pub fn app(gate: Arc<Gate>, app: App) -> Router {
     Router::new()
-        .route("/", get(index))
-        .route("/app.js", get(app_js))
-        .route("/app.css", get(app_css))
-        .route("/screen.css", get(screen_css))
         .route("/api/fleet", get(fleet))
         .route("/api/chat/{repo}/{id}", get(chat_page))
         .route("/api/screen/{repo}/{id}", get(screen))
         .route("/events", get(stream))
+        .merge(crate::page::routes())
         .merge(crate::act_routes::routes())
         .fallback(not_found)
         .with_state(app)
         .layer(axum::middleware::from_fn_with_state(gate, check))
-}
-
-async fn index() -> Response {
-    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], INDEX).into_response()
-}
-
-async fn app_js() -> Response {
-    ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], APP_JS).into_response()
-}
-
-async fn app_css() -> Response {
-    ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], APP_CSS).into_response()
-}
-
-/// The classes of a pane's screen, made once.
-async fn screen_css() -> Response {
-    static CSS: OnceLock<String> = OnceLock::new();
-    let css = CSS.get_or_init(crate::screen::css).clone();
-    ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], css).into_response()
 }
 
 /// The snapshot as it is now.

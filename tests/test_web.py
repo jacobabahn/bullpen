@@ -13,11 +13,13 @@ import signal
 import socket
 import subprocess
 import time
+from pathlib import Path
 
 from support import setUpModule, tearDownModule, BULLPEN, BullpenTest  # a temp folder for each module
 
 ME = "me@example.com"
 HOST = "box.tail1.ts.net"
+PAGE = Path(__file__).resolve().parent.parent / "web" / "src" / "page"
 POST = {"Content-Type": "application/json", "X-Bullpen": "1", "Sec-Fetch-Site": "same-origin"}
 
 # `tailscale serve status --json` prints $FAKE_DIR/tailscale-serve.json, or fails without it
@@ -253,18 +255,22 @@ class WebTest(WebCase):
 
     def test_the_page_and_its_files_are_served_with_the_csp(self):
         self.serve()
-        for path, kind in (("/", "text/html"), ("/app.js", "text/javascript"), ("/app.css", "text/css"),
-                           ("/screen.css", "text/css")):
+        page = Tags()
+        page.feed(self.request("/")[2].decode())
+        scripts = [dict(attrs)["src"] for tag, attrs, _ in page.tags if tag == "script"]
+        styles = [dict(attrs)["href"] for tag, attrs, _ in page.tags if tag == "link"]
+        # every script there is, once, what they all use first and what starts the page last
+        self.assertEqual(sorted(scripts), sorted(f"/{f.name}" for f in PAGE.glob("*.js")))
+        self.assertEqual((scripts[0], scripts[-1]), ("/base.js", "/app.js"))
+        self.assertEqual(styles, ["/app.css", "/screen.css"])
+        for path, kind in (("/", "text/html"), *((s, "text/javascript") for s in scripts),
+                           *((s, "text/css") for s in styles)):
             status, headers, body = self.request(path)
             self.assertEqual(status, 200, path)
             self.assertEqual(headers["Content-Type"], f"{kind}; charset=utf-8", path)
             self.assertEqual(headers["Content-Security-Policy"], "default-src 'self'; frame-ancestors 'none'", path)
             self.assertEqual(headers["X-Content-Type-Options"], "nosniff", path)
             self.assertTrue(body.strip(), path)
-        page = self.request("/")[2].decode()
-        self.assertIn('<script src="/app.js"', page)
-        self.assertIn('<link rel="stylesheet" href="/app.css">', page)
-        self.assertIn('<link rel="stylesheet" href="/screen.css">', page)
 
     def test_the_page_runs_nothing_inline_and_names_no_other_origin(self):
         """What the CSP would block (an inline script, an on…= handler, a style
@@ -278,17 +284,19 @@ class WebTest(WebCase):
             self.assertNotIn("style", names, tag)
             self.assertNotEqual(tag, "style")
             if tag == "script":
-                self.assertTrue(dict(attrs).get("src", "").startswith("/"), attrs)
+                self.assertRegex(dict(attrs).get("src", ""), r"^/[a-z]+\.js$")
+                self.assertIn("defer", names, attrs)  # run in order, once the page is read
                 self.assertEqual(text.strip(), "", "a script with a body")
-        js = self.request("/app.js")[2].decode()
+        scripts = {f.name: self.request(f"/{f.name}")[2].decode() for f in PAGE.glob("*.js")}
         css = self.request("/app.css")[2].decode() + self.request("/screen.css")[2].decode()
-        for name, text in (("index.html", self.request("/")[2].decode()), ("app.js", js), ("css", css)):
+        for name, text in (("index.html", self.request("/")[2].decode()), *scripts.items(), ("css", css)):
             self.assertIsNone(re.search(r"(https?:)?//[a-z0-9.-]+\.[a-z]{2,}", text, re.I), name)
             self.assertNotIn("javascript:", text, name)
         self.assertNotIn("@import", css)
         self.assertNotIn("url(", css)
         # nothing the script makes is a handler or a style attribute, and nothing runs text
-        self.assertIsNone(re.search(r"""(setAttribute\(\s*["'](on|style)|[\s"'(]on[a-z]+=|\beval\(|new Function)""", js), "app.js")
+        for name, js in scripts.items():
+            self.assertIsNone(re.search(r"""(setAttribute\(\s*["'](on|style)|[\s"'(]on[a-z]+=|\beval\(|new Function)""", js), name)
 
     def test_anyone_else_gets_a_bare_403_logged(self):
         self.serve()

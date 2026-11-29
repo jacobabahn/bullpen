@@ -1,0 +1,73 @@
+// ⌘K: jump to any row by its ID, title or repository; and the next that needs you.
+"use strict";
+
+/** The next that needs you after the one shown, as go --next takes them. */
+function nextNeeding() {
+  const needs = rows.filter((r) => r.group === "needs");
+  if (!needs.length) return null;
+  const at = needs.findIndex((r) => isSel(r, route()));
+  return needs[(at + 1) % needs.length];
+}
+
+function palRows() {
+  const q = pal.q.trim().toLowerCase();
+  const hits = rows.filter((r) => !q || `${r.id} ${r.title} ${r.repo}`.toLowerCase().includes(q));
+  const out = [];
+  const next = !q && nextNeeding();
+  if (next) out.push({ head: "Go" }, { row: next, key: "n", text: `The next that needs you: ${next.id}${next.since ? `, waiting ${ago(next.since)}` : ""}` });
+  for (const [g, name] of GROUPS) {
+    const these = hits.filter((r) => r.group === g);
+    if (these.length) out.push({ head: g === "done" ? "Done" : name }, ...these.map((r) => ({ row: r })));
+  }
+  return out;
+}
+
+/** Text with what matches the search underlined, as text nodes. */
+function marked(text, q) {
+  if (!q) return [text];
+  const out = [], low = text.toLowerCase();
+  let at = 0, i;
+  while (q && (i = low.indexOf(q, at)) >= 0) {
+    out.push(text.slice(at, i), h("mark", {}, text.slice(i, i + q.length)));
+    at = i + q.length;
+  }
+  out.push(text.slice(at));
+  return out;
+}
+
+function drawPalette() {
+  $("veil").classList.toggle("on", pal.on);
+  if (!pal.on) return;
+  const list = $("pal-list"), q = pal.q.trim().toLowerCase();
+  const items = palRows();
+  const picks = items.filter((x) => x.row);
+  pal.i = Math.min(pal.i, Math.max(0, picks.length - 1));
+  let n = 0;
+  const kids = items.map((x) => {
+    if (x.head) return h("div", { class: "pal-h" }, x.head);
+    const r = x.row, hl = n++ === pal.i;
+    return h("a", { class: hl ? "pal-row hl" : "pal-row", href: hashOf(r.repo, r.id, "worker"), "data-pick": n - 1 },
+      mark(r.mark), h("span", { class: "id" }, x.key || r.id),
+      h("span", { class: "tt" }, x.text ? x.text : marked(r.title, q)), h("span", { class: "rp" }, x.text ? "" : r.repo));
+  });
+  if (!picks.length) kids.push(h("div", { class: "pal-none" }, q ? `Nothing open or closed lately matches “${pal.q}”.` : "Nothing to jump to yet."));
+  list.replaceChildren(...kids);
+  const hl = list.querySelector(".hl");
+  if (hl) hl.scrollIntoView({ block: "nearest" });
+  pal.picks = picks;
+}
+
+function openPalette(on) {
+  pal.on = on;
+  pal.q = "";
+  pal.i = 0;
+  $("pal-in").value = "";
+  drawPalette();
+  if (on) $("pal-in").focus();
+}
+
+function goTo(r) {
+  if (!r) return;
+  openPalette(false);
+  location.hash = hashOf(r.repo, r.id, "worker");
+}

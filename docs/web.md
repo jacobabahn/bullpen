@@ -109,7 +109,7 @@ it doesn't start and says which to set.
 
 | Route | Returns |
 | --- | --- |
-| `GET /` | the page (and its `/app.js`, `/app.css`, and `/screen.css`, the screen's colours) |
+| `GET /` | the page (and its scripts, each at its name, as `/app.js`; `/app.css`; and `/screen.css`, the screen's colours) |
 | `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, with each task's and coordinator's `group`, and the tasks closed in the last two days after the open ones |
 | `GET /api/chat/{repo}/{id}?who=&before=` | an agent's chat: `{agent, source, items, cursor, more}` (below) |
 | `GET /api/screen/{repo}/{id}?who=` | the end of an agent's pane's screen: `{lines, at, prompt, error}` (below) |
@@ -128,9 +128,12 @@ at a prompt, else `active`.
 
 ## The page
 
-The page is three files (`web/src/page/`: `index.html`, `app.js`, `app.css`), built into
-the program: plain JavaScript and the system's fonts, nothing fetched from anywhere
-else. It draws what the server sends and decides little itself.
+The page is the files in `web/src/page/` (`index.html`, `app.css` and a script for each
+thing it does), built into the program as they are (`web/src/page.rs`): plain JavaScript
+with no build step, and the system's fonts, nothing fetched from anywhere else. Its
+scripts share one scope and run in the order `index.html` names them: `base.js` (what
+they all use) first, `app.js` (which starts the page) last. It draws what the server
+sends and decides little itself.
 
 - **The sidebar** has every repository's coordinators and the tasks open or closed in
   the last two days, in the server's three groups, each row with the board's mark, its

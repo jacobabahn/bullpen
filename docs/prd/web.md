@@ -72,9 +72,10 @@ board runs. It updates by itself.
    yes, these four.**
 5. **Server-sent events for pushes, POST for actions.** Updates only go one way; an
    action is a request with an answer. No WebSocket.
-6. **One static page with no build step**: `index.html`, `app.js` and `app.css`,
-   plain JavaScript, compiled into the program with `include_str!`. No framework, no
-   bundler, nothing fetched from the internet, so the repo stays Rust and Python.
+6. **One static page with no build step**: `index.html`, `app.css` and a few plain
+   scripts by what they do (`web/src/page/`), compiled into the program with
+   `include_str!`. No framework, no bundler, nothing fetched from the internet, so the
+   repo stays Rust and Python.
 7. **The page doesn't parse transcripts.** The server turns records into chat items
    and sends those, never a raw record (records carry system prompts, account IDs and
    e-mail addresses). See [Transcripts into chat](#transcripts-into-chat).
@@ -103,7 +104,7 @@ In `web/src/`:
 - `markdown.rs`: what an agent said, from Markdown into escaped HTML.
 - `screen.rs`: a screen's lines with SGR codes into escaped HTML spans.
 - `screens.rs`: the screens `>_` has open: one poll a second each, while it's watched.
-- `page/`: the page's three files.
+- `page.rs` and `page/`: the page's files, and serving each.
 
 ### Routes
 Every route needs the checks in [Security](#security); without them the answer is a
@@ -112,7 +113,7 @@ bare 403. A task or coordinator is named by its repository's name and its ID
 
 | Route | Returns |
 | --- | --- |
-| `GET /` | the page (and `/app.js`, `/app.css`) |
+| `GET /` | the page (and its scripts and stylesheets, each at its name) |
 | `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, plus each task's group (`needs`, `active`, `done`) and the closed tasks of the last two days |
 | `GET /api/chat/{repo}/{id}?who=&before=` | `{agent, source, items, cursor, more}`: the last 200 items (`before`: the 200 before an item), the transcript's `source` (`recorded`, `title` or `none`), and `cursor`, the byte offset read to |
 | `GET /api/prompt/{repo}/{id}` | `bullpen prompt` (its JSON, with W2's `draft`) as a card: `{who, question, options, id, asked, review, draft}`; `who` is whichever agent is at the prompt (`coordinator` for a coordinator's, with `--coordinator`), `asked` the lines above the question, `review` an AskUserQuestion's "Review your answers" (the screen itself is `>_`'s) |

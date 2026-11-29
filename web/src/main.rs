@@ -13,6 +13,7 @@ mod diff;
 mod events;
 mod fleet;
 mod markdown;
+mod page;
 mod prompt;
 mod routes;
 mod screen;
