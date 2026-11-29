@@ -27,6 +27,22 @@ fn append(path: &Path, text: &str) {
     f.write_all(text.as_bytes()).unwrap();
 }
 
+/// How far a page has read, from what it was answered.
+fn read_to(v: &Value) -> Position {
+    Position {
+        cursor: v["cursor"].as_u64().unwrap(),
+        transcript: v["transcript"].as_str().unwrap().into(),
+    }
+}
+
+/// An offset alone, as a page that doesn't say which transcript's it is.
+fn offset(cursor: u64) -> Position {
+    Position {
+        cursor,
+        transcript: String::new(),
+    }
+}
+
 fn texts(v: &Value) -> Vec<&str> {
     v["items"]
         .as_array()
@@ -48,7 +64,7 @@ fn a_read_sends_what_it_made_and_the_first_sends_nothing() {
     assert!(rx.try_recv().is_err(), "the whole file isn't an update");
     let page = open.page(None).unwrap();
     assert_eq!(texts(&page), ["one"]);
-    let cursor = page["cursor"].as_u64().unwrap();
+    let page = read_to(&page);
     append(&path, &format!("{}{}", typed("u2", "two"), typed("u3", "three")));
     append(&path, "{\"type\": \"user\", \"half");
     open.read_on();
@@ -57,11 +73,11 @@ fn a_read_sends_what_it_made_and_the_first_sends_nothing() {
     };
     assert_eq!(texts(v), ["two", "three"]);
     assert!(rx.try_recv().is_err(), "one update a read");
-    let Missed::Items(m) = open.since(cursor) else {
+    let Missed::Items(m) = open.since(&page) else {
         panic!("nothing missed")
     };
     assert_eq!(texts(&m), ["two", "three"]);
-    assert_eq!(open.since(v["cursor"].as_u64().unwrap()), Missed::Nothing);
+    assert_eq!(open.since(&read_to(v)), Missed::Nothing);
     assert!(
         v["cursor"].as_u64().unwrap() < std::fs::metadata(&path).unwrap().len(),
         "the half line waits"
@@ -76,9 +92,9 @@ fn joining_with_a_cursor_has_what_was_missed_once() {
     append(&path, &typed("u1", "one"));
     let all = Transcripts::start();
     let open = all.read(&path, Source::Recorded);
-    let cursor = open.page(None).unwrap()["cursor"].as_u64().unwrap();
+    let page = read_to(&open.page(None).unwrap());
     append(&path, &typed("u2", "two")); // written after the page, before the stream
-    let (mut rx, missed) = open.join(Some(cursor));
+    let (mut rx, missed) = open.join(Some(&page));
     let Missed::Items(m) = missed else {
         panic!("nothing missed")
     };
@@ -102,10 +118,14 @@ fn a_cursor_from_before_the_server_read_the_file_has_the_chat_whole() {
     append(&path, &typed("u2", "two"));
     let all = Transcripts::start();
     let open = all.read(&path, Source::Recorded);
-    assert_eq!(open.since(cursor), Missed::Whole);
-    assert_eq!(open.since(cursor + 10_000), Missed::Whole, "past where it has read to");
+    assert_eq!(open.since(&offset(cursor)), Missed::Whole);
+    assert_eq!(
+        open.since(&offset(cursor + 10_000)),
+        Missed::Whole,
+        "past where it has read to"
+    );
     let now = std::fs::metadata(&path).unwrap().len();
-    assert_eq!(open.since(now), Missed::Nothing);
+    assert_eq!(open.since(&offset(now)), Missed::Nothing);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -190,4 +210,31 @@ fn hearing_writes_waits_a_tenth_of_a_second_at_most() {
         "{:?}",
         t.elapsed()
     );
+}
+
+#[test]
+fn an_offset_in_another_transcript_or_in_the_file_as_it_was_has_the_chat_whole() {
+    let dir = folder();
+    let all = Transcripts::start();
+    let (one, two) = (dir.join("1.jsonl"), dir.join("2.jsonl"));
+    append(&one, &typed("u1", "one"));
+    append(&two, &typed("u2", "another conversation"));
+    let (a, b) = (all.read(&one, Source::Recorded), all.read(&two, Source::Recorded));
+    let was = read_to(&a.page(None).unwrap());
+    assert_eq!(a.since(&was), Missed::Nothing);
+    // the offset is one of b's too: only the name tells them apart
+    append(&two, &typed("u3", "which goes on"));
+    b.read_on();
+    let there = Position {
+        cursor: read_to(&b.page(None).unwrap()).cursor,
+        ..was.clone()
+    };
+    assert_eq!(b.since(&there), Missed::Whole);
+    // written anew, and grown past where the page had read to
+    std::fs::write(&one, "").unwrap();
+    a.read_on();
+    append(&one, &typed("u4", &"anew ".repeat(100)));
+    a.read_on();
+    assert_eq!(a.since(&was), Missed::Whole);
+    std::fs::remove_dir_all(dir).unwrap();
 }

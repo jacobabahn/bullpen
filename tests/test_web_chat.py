@@ -52,7 +52,9 @@ def opening(title):
     ]
 
 
-class ChatTest(WebCase):
+class ChatCase(WebCase):
+    """A task with a worktree, its transcript, and the event stream (no tests of its own)."""
+
     def setUp(self):
         super().setUp()
         self.home = self.tmp / "home"
@@ -102,10 +104,12 @@ class ChatTest(WebCase):
             call("toolu_2", "python3 tests/run.py"),
         ])
 
-    def events(self, query):
-        """The event stream for query: a function that reads its next event's fields."""
+    def events(self, query, last=None):
+        """The event stream for query: a function that reads its next event's fields. `last`
+        is the Last-Event-ID a browser opening it again sends."""
         c = UnixConnection(str(self.sock), timeout=5)
-        c.request("GET", f"/events?{query}", headers={"Tailscale-User-Login": ME, "Host": HOST})
+        again = {"Last-Event-ID": last} if last is not None else {}
+        c.request("GET", f"/events?{query}", headers={"Tailscale-User-Login": ME, "Host": HOST, **again})
         r = c.getresponse()
         self.addCleanup(c.close)
         self.assertEqual(r.status, 200)
@@ -128,6 +132,8 @@ class ChatTest(WebCase):
                 return json.loads(e["data"])
         self.fail("no chat event")
 
+
+class ChatTest(ChatCase):
     def test_a_workers_transcript_is_served_as_items(self):
         path = self.worker_transcript()
         self.serve()

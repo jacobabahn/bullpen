@@ -65,8 +65,8 @@ function picked() {
     paneScreen = null;
     drawSide();
     drawMain();
-    watch(sel);
-    if (sel) readChat(sel);
+    if (sel) openChat(sel);
+    else watch(sel);
   } else if (sel && sel.view !== shownView) {
     // the chat or >_ for the same agent: the chat is kept, the stream opened again for the screen or without it
     shownView = sel.view;
@@ -88,6 +88,10 @@ try {
   if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
 } catch (e) { /* the system's theme */ }
 window.addEventListener("hashchange", picked);
+document.addEventListener("visibilitychange", seen);
+window.addEventListener("pageshow", (e) => e.persisted && watch(route(), true)); // back from where the browser kept it: its stream is closed
+window.addEventListener("online", () => watch(route(), true));
+setInterval(awake, 10 * 1000);
 setInterval(drawSide, 30 * 1000); // ages move on
 picked();
 readFleet();

@@ -204,29 +204,28 @@ function chatUrl(sel, before) {
 
 async function readChat(sel) {
   const key = keyOf(sel);
-  chat = { key, state: "loading", items: [] };
-  pending = [];
+  const mine = { key, state: "loading", items: [] };
+  chat = mine;
   drawItems(true);
   let res, body;
   try {
     res = await fetch(chatUrl(sel), { headers: { Accept: "application/json" } });
     body = await res.json().catch(() => null);
   } catch (e) {
-    if (chat && chat.key === key) {
-      Object.assign(chat, { state: "error", error: "The server didn't answer. Is bullpen web still running?" });
+    if (chat === mine) {
+      Object.assign(chat, { state: "error", lost: true, error: "The server didn't answer. Is bullpen web still running?" });
       drawItems(true);
     }
     return;
   }
-  if (!chat || chat.key !== key) return; // another chat was picked meanwhile
+  if (chat !== mine) return; // another chat was picked meanwhile, or this one is being read again
   if (res.status === 404 && !(body && body.error)) chat.state = "missing";
-  else if (!res.ok || !body) Object.assign(chat, { state: "error", error: (body && body.error) || `It answered ${res.status}.` });
+  else if (!res.ok || !body) Object.assign(chat, { state: "error", error: (body && body.error) || `It answered ${res.status}.`, lost: res.status >= 502 });
   else {
-    Object.assign(chat, { state: "ok", items: [], more: !!body.more, source: body.source, agent: body.agent, cursor: body.cursor });
+    Object.assign(chat, { state: "ok", items: [], more: !!body.more, source: body.source, agent: body.agent,
+      cursor: body.cursor, transcript: body.transcript });
     merge(body.items || []);
-    for (const p of pending) merge(p);
   }
-  pending = [];
   drawItems(true);
 }
 

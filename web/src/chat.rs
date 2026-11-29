@@ -128,11 +128,13 @@ fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-/// The answer for a page of the chat: `{agent, source, items, cursor, more}`, the
-/// agent with its transcript's title and permission mode. `page` is Open::page's (None:
+/// The answer for a page of the chat: `{agent, source, items, cursor, transcript, more}`,
+/// the agent with its transcript's title and permission mode. `page` is Open::page's (None:
 /// no transcript, so no items).
 pub fn answer(w: &Where, source: Option<Source>, page: Option<Value>) -> Value {
-    let page = page.unwrap_or_else(|| json!({"title": null, "mode": null, "items": [], "cursor": 0, "more": false}));
+    let page = page.unwrap_or_else(
+        || json!({"title": null, "mode": null, "items": [], "cursor": 0, "transcript": null, "more": false}),
+    );
     let mut agent = w.agent.clone();
     agent["title"] = page["title"].clone();
     agent["mode"] = page["mode"].clone();
@@ -141,6 +143,7 @@ pub fn answer(w: &Where, source: Option<Source>, page: Option<Value>) -> Value {
         "source": source.map_or("none", Source::word),
         "items": page["items"],
         "cursor": page["cursor"],
+        "transcript": page["transcript"],
         "more": page["more"],
     })
 }

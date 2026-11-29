@@ -15,6 +15,7 @@ mod fleet;
 mod markdown;
 mod page;
 mod prompt;
+mod resume;
 mod routes;
 mod screen;
 mod screens;

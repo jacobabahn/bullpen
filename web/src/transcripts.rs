@@ -9,6 +9,7 @@ use crate::chat;
 use bullpen_core::chat::{Source, Transcript};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
@@ -27,10 +28,18 @@ const BEHIND: usize = 64;
 /// What a read of a transcript sends its watchers.
 #[derive(Clone, Debug)]
 pub enum Update {
-    /// the items made or changed, oldest first (as the page gets them), and the offset read to
+    /// the items made or changed, oldest first (as the page gets them), and how far it's read
     Items(Value),
     /// the file was written anew: its chat starts again
     Anew,
+}
+
+/// How far a page has read a chat: the offset, and which transcript's it is (Open's name).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Position {
+    pub cursor: u64,
+    /// empty when the page doesn't say
+    pub transcript: String,
 }
 
 /// One transcript: its chat so far, and its watchers.
@@ -49,6 +58,18 @@ struct Read {
     /// the offset its first read (or its read after it was written anew) went to:
     /// what changed before it isn't known apart
     known_from: u64,
+    /// how many times it was written anew
+    anew: u64,
+}
+
+impl Read {
+    /// Which transcript this is, in a word: an offset in one is nothing in another, nor
+    /// in the same file written anew.
+    fn name(&self) -> String {
+        let mut h = std::hash::DefaultHasher::new();
+        (&self.t.path, self.anew).hash(&mut h);
+        format!("{:x}", h.finish())
+    }
 }
 
 /// What a page read to an offset has missed.
@@ -56,10 +77,11 @@ struct Read {
 pub enum Missed {
     /// nothing
     Nothing,
-    /// these items, `{items, cursor}`
+    /// these items, `{items, cursor, transcript}`
     Items(Value),
     /// more than can be told apart (the offset is from before this server read the
-    /// file, or isn't one of its offsets): the chat is to be sent whole
+    /// file, isn't one of its offsets, or is another transcript's): the chat is to be
+    /// sent whole
     Whole,
 }
 
@@ -114,6 +136,7 @@ impl Transcripts {
                     changed: HashMap::new(),
                     once: false,
                     known_from: 0,
+                    anew: 0,
                 }),
                 tx: broadcast::channel(BEHIND).0,
             })
@@ -209,6 +232,7 @@ impl Open {
             r.known_from = offset;
         }
         if offset < was {
+            r.anew += 1;
             r.changed.clear();
             for i in r.t.chat.items() {
                 r.changed.insert(i.id.clone(), offset);
@@ -223,19 +247,18 @@ impl Open {
             return;
         }
         let items: Vec<Value> = changed.iter().map(chat::item).collect();
-        let _ = self
-            .tx
-            .send(Arc::new(Update::Items(json!({"items": items, "cursor": offset}))));
+        let update = json!({"items": items, "cursor": offset, "transcript": r.name()});
+        let _ = self.tx.send(Arc::new(Update::Items(update)));
     }
 
-    /// Read on, and start hearing its updates; with a page's `cursor`, also what that
-    /// page has missed. Done in one hold of the transcript, so nothing the read made is
+    /// Read on, and start hearing its updates; with how far a page has read it, also
+    /// what that page has missed. Done in one hold of the transcript, so nothing the read made is
     /// both missed and heard, and nothing read after is neither.
-    pub fn join(&self, cursor: Option<u64>) -> (broadcast::Receiver<Arc<Update>>, Missed) {
+    pub fn join(&self, page: Option<&Position>) -> (broadcast::Receiver<Arc<Update>>, Missed) {
         let mut guard = self.read.lock().unwrap();
         self.read_locked(&mut guard);
         let rx = self.tx.subscribe();
-        let missed = cursor.map_or(Missed::Nothing, |c| missed(&guard, c));
+        let missed = page.map_or(Missed::Nothing, |p| missed(&guard, p));
         (rx, missed)
     }
 
@@ -257,21 +280,24 @@ impl Open {
             "mode": r.t.chat.mode,
             "items": items,
             "cursor": r.t.offset,
+            "transcript": r.name(),
             "more": more,
         }))
     }
 
-    /// What a page read to the offset `cursor` has missed.
-    pub fn since(&self, cursor: u64) -> Missed {
-        missed(&self.read.lock().unwrap(), cursor)
+    /// What a page that has read this far has missed.
+    pub fn since(&self, page: &Position) -> Missed {
+        missed(&self.read.lock().unwrap(), page)
     }
 }
 
-/// The items changed since the offset `cursor` was read to, oldest first, and the
-/// offset now; the chat whole when the cursor is from before what this read knows (a
-/// page from before the server started again) or past where it has read to.
-fn missed(r: &Read, cursor: u64) -> Missed {
-    if cursor < r.known_from || cursor > r.t.offset {
+/// The items changed since the page's offset was read to, oldest first, and the offset
+/// now; the chat whole when that's from before what this read knows (a page from before
+/// the server started again), past where it has read to, or another transcript's.
+fn missed(r: &Read, page: &Position) -> Missed {
+    let cursor = page.cursor;
+    let other = !page.transcript.is_empty() && page.transcript != r.name();
+    if other || cursor < r.known_from || cursor > r.t.offset {
         return Missed::Whole;
     }
     let all = r.t.chat.all().iter();
@@ -279,7 +305,7 @@ fn missed(r: &Read, cursor: u64) -> Missed {
     let items: Vec<Value> = missed.map(chat::item).collect();
     match items.is_empty() {
         true => Missed::Nothing,
-        false => Missed::Items(json!({"items": items, "cursor": r.t.offset})),
+        false => Missed::Items(json!({"items": items, "cursor": r.t.offset, "transcript": r.name()})),
     }
 }
 

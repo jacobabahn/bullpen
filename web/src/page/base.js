@@ -18,8 +18,7 @@ let stream = null;
 let retry; // the timer that opens a refused stream again
 let shown; // the key of what's shown (keyOf), once something is
 let shownView; // and its view: "chat" or "term"
-let chat = null; // the chat shown: {key, state, items, more, source, agent, error}
-let pending = []; // chat events heard before the chat's first read came
+let chat = null; // the chat shown: {key, state, items, more, source, agent, cursor, transcript, error, lost}
 const opened = new Set(); // the tool lines opened, by item ID
 const pal = { on: false, q: "", i: 0 };
 

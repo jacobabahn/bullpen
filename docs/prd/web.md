@@ -97,6 +97,7 @@ In `web/src/`:
 - `fleet.rs`: the snapshot (`bullpen_core::fleet`), read again when the state folder
   changes, with the coordinators' liveness from `bullpen repos --json` every 5 seconds.
 - `events.rs`: the event stream: what each client watches, and what to send it.
+- `resume.rs`: an event's `id`: where its stream is, so one that drops goes on from there.
 - `watch.rs`: `notify` on the state folder and on the transcripts being watched.
 - `act.rs`: running a `bullpen` command for an action: in the task's repository, with
   `REX_BLOCK` unset (so a `tell` is the person's, not `Coordinator: `), one at a time
@@ -115,12 +116,12 @@ bare 403. A task or coordinator is named by its repository's name and its ID
 | --- | --- |
 | `GET /` | the page (and its scripts and stylesheets, each at its name) |
 | `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, plus each task's group (`needs`, `active`, `done`) and the closed tasks of the last two days |
-| `GET /api/chat/{repo}/{id}?who=&before=` | `{agent, source, items, cursor, more}`: the last 200 items (`before`: the 200 before an item), the transcript's `source` (`recorded`, `title` or `none`), and `cursor`, the byte offset read to |
+| `GET /api/chat/{repo}/{id}?who=&before=` | `{agent, source, items, cursor, transcript, more}`: the last 200 items (`before`: the 200 before an item), the transcript's `source` (`recorded`, `title` or `none`), `cursor`, the byte offset read to, and `transcript`, which one that is in |
 | `GET /api/prompt/{repo}/{id}` | `bullpen prompt` (its JSON, with W2's `draft`) as a card: `{who, question, options, id, asked, review, draft}`; `who` is whichever agent is at the prompt (`coordinator` for a coordinator's, with `--coordinator`), `asked` the lines above the question, `review` an AskUserQuestion's "Review your answers" (the screen itself is `>_`'s) |
 | `GET /api/screen/{repo}/{id}?who=` | `{lines, at, prompt, error}`: the end of the pane's screen as HTML spans, and the prompt its agent waits at (its keys) |
 | `GET /api/diff/{repo}/{id}` | `bullpen diff ID` as `{files: [{path, added, removed, hunks}]}` |
 | `GET /api/tour/{repo}/{id}[?step=N]` | `bullpen tour ID --show --json`, or `--step N --json` |
-| `GET /events?watch={repo}/{id}[/{who}]&cursor=N` | the event stream (below); `cursor`, the chat page's, gets what changed since it first |
+| `GET /events?watch={repo}/{id}[/{who}]&cursor=N&transcript=T&last=ID` | the event stream (below); `cursor` and `transcript`, the chat page's, get what changed since it first |
 | `POST /api/act/{repo}/{id}/tell` `{text}` | `bullpen tell` (a worker); for a coordinator, `bullpen say --coordinator` |
 | `POST /api/act/{repo}/{id}/answer` `{key, prompt}` | `bullpen answer ID KEY --prompt PID` |
 | `POST /api/act/{repo}/{id}/reply` `{text}` | `bullpen reply` (the coordinator asked) |
@@ -135,16 +136,19 @@ changes, and the line it said comes as a `done` event.
 ### Events
 One stream per page, `EventSource('/events?watch=…')`; switching chats opens a new one.
 Each event has an `id`, so a stream that drops (a phone waking) resumes with
-`Last-Event-ID` and gets what it missed, or a fresh `fleet` when that's too old.
+`Last-Event-ID` (or `last`, in a stream the page opens itself) and gets what it missed, or
+a fresh `fleet`, and the chat whole, when that's too old. The `id` says where the stream
+is: the server's run, the snapshot's number, the last `done`'s and the chat's offset and
+transcript.
 
 | Event | When | Data |
 | --- | --- | --- |
-| `fleet` | on connecting, then whenever the snapshot changes | the whole snapshot (a few tens of KB; sent only when its hash changes) |
-| `chat` | the watched transcript grew | `{items, cursor}`: the new items, and items changed (a tool line whose call finished) by their `id`; or the whole chat as `/api/chat` has it, with `reset: true`, when it moved to another transcript, the file was written anew or the stream fell behind |
-| `prompt` | the watched agent is blocked: read every second while it is, sent when it changes | the card `/api/prompt` has, or `null` when the prompt is gone |
+| `fleet` | on connecting (unless the page has it), then whenever the snapshot changes | the whole snapshot (a few tens of KB; sent only when its hash changes) |
+| `chat` | the watched transcript grew | `{items, cursor, transcript}`: the new items, and items changed (a tool line whose call finished) by their `id`; or the whole chat as `/api/chat` has it, with `reset: true`, when it moved to another transcript, the file was written anew or the stream fell behind |
+| `prompt` | on connecting, then when it changes: read every second while the watched agent is blocked | the card `/api/prompt` has, or `null` when the prompt is gone |
 | `screen` | `>_` is open, every second while it changes | `{lines, at, prompt, error}` |
 | `done` | an action ran in the background finished | `{repo, task, action, ok, said, error, force}` (`force`: a drop the worktree refused) |
-| `ping` | every 15 seconds | nothing; keeps proxies and Safari from closing the stream |
+| `ping` | every 15 seconds, and on connecting with nothing missed | `{}`; tells the page it's open, and keeps proxies and Safari from closing the stream |
 
 ### From a change on disk to the page
 - **The snapshot.** As mission control: a recursive `notify` watch on the state folder,

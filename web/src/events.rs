@@ -1,17 +1,20 @@
 //! The event stream (`GET /events?watch={repo}/{id}[/{who}]`), one per page: the
-//! snapshot as a `fleet` event on connecting and whenever it changes (its id is the
-//! snapshot's number), a `ping` every 15 seconds, which keeps proxies and Safari from
-//! closing a quiet stream, and the watched chat's `chat` events: what each read of its
+//! snapshot as a `fleet` event on connecting and whenever it changes, a `ping` every 15
+//! seconds, which keeps proxies and Safari from closing a quiet stream (and tells the
+//! page it's open), and the watched chat's `chat` events: what each read of its
 //! transcript made or changed; while the watched agent is blocked, its `prompt` card
 //! (prompt.rs); with `screen=1` the `screen` event: the pane's screen each time its poll
 //! reads it changed (screens.rs); and a `done` for each slow action that ends (act.rs),
-//! for any task.
+//! for any task. Each event's id says where the stream is (resume.rs): one opened again
+//! from it has what it missed, once.
 
+use crate::act::Done;
 use crate::chat::{self, Target, Where};
-use crate::fleet::Latest;
+use crate::fleet::{Latest, Snapshot};
+use crate::resume::At;
 use crate::routes::App;
 use crate::screens::Screens;
-use crate::transcripts::{Missed, Open, Transcripts, Update, Watching};
+use crate::transcripts::{Missed, Open, Position, Transcripts, Update, Watching};
 use axum::response::sse::{Event, Sse};
 use bullpen_core::chat::Source;
 use serde_json::Value;
@@ -27,15 +30,25 @@ const PING: Duration = Duration::from_secs(15);
 /// How often a watched chat with no transcript yet is looked for again.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 
-/// The chat a stream watches: whose, the offset the page read it to (`cursor`), and
-/// whether its pane's screen is watched too (`>_` is open).
+/// The chat a stream watches: whose, and whether its pane's screen is watched too (`>_`
+/// is open).
 pub struct Watch {
     pub target: Target,
-    pub cursor: Option<u64>,
     pub screen: bool,
 }
 
-pub fn stream(app: App, watch: Option<Watch>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+/// What a stream sends.
+pub enum Out {
+    Fleet(Arc<Snapshot>),
+    Chat(Value),
+    Prompt(Value),
+    Screen(Value),
+    Done(Done),
+    Ping,
+}
+
+/// The stream of a page that is `at` there (a new one: nowhere).
+pub fn stream(app: App, watch: Option<Watch>, mut at: At) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let (tx, rx) = mpsc::channel(16);
     let latest = app.latest.clone();
     if let Some(w) = watch {
@@ -50,18 +63,48 @@ pub fn stream(app: App, watch: Option<Watch>) -> Sse<impl Stream<Item = Result<E
         if w.screen {
             tokio::spawn(follow_screen(app.screens.clone(), w.target.clone(), tx.clone()));
         }
-        tokio::spawn(follow(latest.clone(), app.transcripts, w, tx));
+        tokio::spawn(follow(latest.clone(), app.transcripts, w.target, at.chat.clone(), tx));
     }
-    let done = BroadcastStream::new(app.runner.done()).filter_map(|d| {
-        let d = d.ok()?; // one missed while the stream lagged is gone
-        Some(Event::default().event("done").data(bullpen_core::json::dumps_line(&d)))
-    });
-    let fleet =
-        WatchStream::new(latest).map(|snap| Event::default().event("fleet").id(snap.n.to_string()).data(&snap.json));
+    let (heard, missed, done) = app.runner.done(at.done);
+    at.done = Some(heard);
+    // one missed while the stream lagged is gone
+    let done = tokio_stream::iter(missed).chain(BroadcastStream::new(done).filter_map(Result::ok));
+    let fleet = WatchStream::new(latest).map(Out::Fleet);
     let start = tokio::time::Instant::now() + PING;
-    let ping =
-        IntervalStream::new(tokio::time::interval_at(start, PING)).map(|_| Event::default().event("ping").data(""));
-    Sse::new(fleet.merge(ping).merge(done).merge(ReceiverStream::new(rx)).map(Ok))
+    let ping = IntervalStream::new(tokio::time::interval_at(start, PING)).map(|_| Out::Ping);
+    let out = fleet
+        .merge(ping)
+        .merge(done.map(Out::Done))
+        .merge(ReceiverStream::new(rx));
+    Sse::new(out.map(move |o| Ok(event(&mut at, o))))
+}
+
+/// The event as sent, its id where the page is once it has it. The snapshot the page
+/// has already is a `ping`: there's nothing to send, and the page hears it's open.
+fn event(at: &mut At, out: Out) -> Event {
+    let json = bullpen_core::json::dumps_line;
+    let (name, data) = match out {
+        Out::Fleet(snap) if snap.n == at.fleet => ("ping", "{}".into()),
+        Out::Fleet(snap) => {
+            at.fleet = snap.n;
+            ("fleet", snap.json.clone())
+        }
+        Out::Chat(v) => {
+            at.chat = v["cursor"].as_u64().map(|cursor| Position {
+                cursor,
+                transcript: v["transcript"].as_str().unwrap_or("").into(),
+            });
+            ("chat", json(&v))
+        }
+        Out::Prompt(v) => ("prompt", json(&v)),
+        Out::Screen(v) => ("screen", json(&v)),
+        Out::Done((n, v)) => {
+            at.done = Some(n);
+            ("done", json(&v))
+        }
+        Out::Ping => ("ping", "{}".into()),
+    };
+    Event::default().event(name).id(at.id()).data(data)
 }
 
 /// The transcript a stream follows: its file, its updates, and its watch.
@@ -74,18 +117,24 @@ struct On {
 }
 
 /// Send the watched chat's `chat` events until the stream goes: on connecting, what
-/// changed since the page's `cursor` (if it gave one); then each update. When the chat
+/// changed since the page read it (if it said how far); then each update. When the chat
 /// moves to another transcript (its agent's Stop hook moved its `chat`, or it had none
 /// and now has one), or its file is written anew, or the stream fell behind, its chat
 /// is sent whole (`reset`), as `/api/chat` has it.
-async fn follow(mut latest: Latest, all: Arc<Transcripts>, w: Watch, tx: mpsc::Sender<Event>) {
-    let mut place = locate(&latest, &w.target);
+async fn follow(
+    mut latest: Latest,
+    all: Arc<Transcripts>,
+    target: Target,
+    page: Option<Position>,
+    tx: mpsc::Sender<Out>,
+) {
+    let mut place = locate(&latest, &target);
     let mut on = None;
     if let Some(p) = &place {
-        if let Some((mut o, missed)) = start(&all, p, w.cursor).await {
+        if let Some((mut o, missed)) = start(&all, p, page).await {
             match missed {
                 Missed::Nothing => {}
-                Missed::Items(m) => send(&tx, &m).await,
+                Missed::Items(m) => send(&tx, m).await,
                 Missed::Whole => whole(&tx, &mut o, p).await,
             }
             on = Some(o);
@@ -99,7 +148,7 @@ async fn follow(mut latest: Latest, all: Arc<Transcripts>, w: Watch, tx: mpsc::S
                 if changed.is_err() {
                     return;
                 }
-                let now = locate(&latest, &w.target);
+                let now = locate(&latest, &target);
                 let moved = now.is_some() && now != place;
                 place = now.or(place);
                 if moved { Then::Look } else { Then::Wait }
@@ -108,7 +157,7 @@ async fn follow(mut latest: Latest, all: Arc<Transcripts>, w: Watch, tx: mpsc::S
             update = next(&mut on) => match update {
                 Ok(u) => match &*u {
                     Update::Items(v) => {
-                        send(&tx, v).await;
+                        send(&tx, v.clone()).await;
                         Then::Wait
                     }
                     Update::Anew => Then::Whole,
@@ -132,7 +181,7 @@ async fn follow(mut latest: Latest, all: Arc<Transcripts>, w: Watch, tx: mpsc::S
 }
 
 /// Send the chat whole, as `/api/chat` has it, with `reset: true`.
-async fn whole(tx: &mpsc::Sender<Event>, o: &mut On, place: &Where) {
+async fn whole(tx: &mpsc::Sender<Out>, o: &mut On, place: &Where) {
     o.rx = o.rx.resubscribe(); // what's queued is in the chat sent now
     let (open, place, source) = (o.open.clone(), place.clone(), o.source);
     let whole = tokio::task::spawn_blocking(move || {
@@ -141,7 +190,7 @@ async fn whole(tx: &mpsc::Sender<Event>, o: &mut On, place: &Where) {
         v
     });
     if let Ok(v) = whole.await {
-        send(tx, &v).await;
+        send(tx, v).await;
     }
 }
 
@@ -166,15 +215,15 @@ fn locate(latest: &Latest, t: &Target) -> Option<Where> {
     chat::locate(&snapshot, t).ok()
 }
 
-/// Find its transcript, read it, and start hearing its updates, with what a page read
-/// to `cursor` has missed; None when there's none yet.
-async fn start(all: &Arc<Transcripts>, place: &Where, cursor: Option<u64>) -> Option<(On, Missed)> {
+/// Find its transcript, read it, and start hearing its updates, with what a page that
+/// has read this far has missed; None when there's none yet.
+async fn start(all: &Arc<Transcripts>, place: &Where, page: Option<Position>) -> Option<(On, Missed)> {
     let (all, place) = (all.clone(), place.clone());
     let found = tokio::task::spawn_blocking(move || {
         let (path, source) = place.find()?;
         let watching = all.watch(&path);
         let open = all.open(&path, source);
-        let (rx, missed) = open.join(cursor);
+        let (rx, missed) = open.join(page.as_ref());
         Some((path, source, open, rx, watching, missed))
     });
     let (path, source, open, rx, watching, missed) = found.await.ok()??;
@@ -195,17 +244,14 @@ async fn next(on: &mut Option<On>) -> Result<Arc<Update>, broadcast::error::Recv
     }
 }
 
-async fn send(tx: &mpsc::Sender<Event>, data: &Value) {
-    let event = Event::default()
-        .event("chat")
-        .data(bullpen_core::json::dumps_line(data));
-    let _ = tx.send(event).await;
+async fn send(tx: &mpsc::Sender<Out>, data: Value) {
+    let _ = tx.send(Out::Chat(data)).await;
 }
 
 /// Send the watched screen's `screen` events until the stream goes: what its poll last
 /// read on connecting (once it has read it), then each read that changed it. Its watch
 /// goes with this, and the poll with the last watch.
-async fn follow_screen(screens: Arc<Screens>, t: Target, tx: mpsc::Sender<Event>) {
+async fn follow_screen(screens: Arc<Screens>, t: Target, tx: mpsc::Sender<Out>) {
     let mut watching = screens.watch(&t);
     watching.rx.mark_changed();
     loop {
@@ -217,8 +263,7 @@ async fn follow_screen(screens: Arc<Screens>, t: Target, tx: mpsc::Sender<Event>
                 }
                 let read = watching.rx.borrow_and_update().clone();
                 if let Some(v) = read {
-                    let event = Event::default().event("screen").data(bullpen_core::json::dumps_line(&v));
-                    let _ = tx.send(event).await;
+                    let _ = tx.send(Out::Screen((*v).clone())).await;
                 }
             }
         }

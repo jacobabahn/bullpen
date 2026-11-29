@@ -82,22 +82,21 @@ function promptGone() {
   act.went++;
 }
 
-function listenActs(es, key) {
-  es.addEventListener("prompt", (e) => {
-    if (!chat || chat.key !== key) return;
-    let p;
-    try { p = JSON.parse(e.data); } catch (err) { return; }
-    act.prompt = p && typeof p === "object" ? p : null;
-    if (!act.prompt) promptGone();
-    drawItems(false);
-    drawKeys();
-    drawHint();
-  });
-  es.addEventListener("done", (e) => {
-    let d;
-    try { d = JSON.parse(e.data); } catch (err) { return; }
-    finished(d);
-  });
+/** The watched agent's prompt, or null once it's gone. */
+function heardPrompt(e) {
+  let p;
+  try { p = JSON.parse(e.data); } catch (err) { return; }
+  act.prompt = p && typeof p === "object" ? p : null;
+  if (!act.prompt) promptGone();
+  drawItems(false);
+  drawKeys();
+  drawHint();
+}
+
+function heardDone(e) {
+  let d;
+  try { d = JSON.parse(e.data); } catch (err) { return; }
+  finished(d);
 }
 
 /** A slow action ended: say what it said; a drop the worktree refused asks to drop anyway. */

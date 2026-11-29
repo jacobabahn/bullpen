@@ -385,7 +385,7 @@ class WebTest(WebCase):
 
         first = event()  # on connecting: the snapshot as it is
         self.assertEqual(first["event"], "fleet")
-        self.assertTrue(first["id"].isdigit())
+        self.assertTrue(first["id"])  # where the stream is (test_web_resume.py)
         self.assertEqual(status(first), "todo")
         time.sleep(0.3)  # a change now isn't caught up in the start's own
         self.set_task("BP-1", "needs")
@@ -395,7 +395,7 @@ class WebTest(WebCase):
             self.assertLess(time.monotonic() - changed, 1.0, "no fleet event within a second of the change")
             if e["event"] == "fleet" and status(e) == "needs":
                 break
-        self.assertGreater(int(e["id"]), int(first["id"]))
+        self.assertNotEqual(e["id"], first["id"])
 
     def test_it_wont_start_with_a_socket_folder_others_can_open(self):
         self.state.chmod(0o755)

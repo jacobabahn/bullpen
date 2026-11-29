@@ -7,6 +7,7 @@
 //! while the agent is blocked it's read every second.
 
 use crate::act::{Runner, Whose};
+use crate::events::Out;
 use crate::fleet::Latest;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -161,9 +162,10 @@ pub async fn read(runner: &Arc<Runner>, w: &Whose) -> Value {
 }
 
 /// Send the watched agent's `prompt` events until the stream goes: its card while it's
-/// blocked, read every second and sent when it changes, then null once it isn't.
-pub async fn follow(latest: Latest, runner: Arc<Runner>, w: Whose, tx: mpsc::Sender<axum::response::sse::Event>) {
-    let mut last = Value::Null;
+/// blocked, read every second and sent when it changes, then null once it isn't. The
+/// first is sent whatever it is: a page whose stream dropped may show one that's gone.
+pub async fn follow(latest: Latest, runner: Arc<Runner>, w: Whose, tx: mpsc::Sender<Out>) {
+    let mut last = None;
     let mut tick = tokio::time::interval(EVERY);
     loop {
         tokio::select! {
@@ -175,16 +177,11 @@ pub async fn follow(latest: Latest, runner: Arc<Runner>, w: Whose, tx: mpsc::Sen
             true => read(&runner, &w).await,
             false => Value::Null,
         };
-        if now != last {
-            let data = bullpen_core::json::dumps_line(&now);
-            if tx
-                .send(axum::response::sse::Event::default().event("prompt").data(data))
-                .await
-                .is_err()
-            {
+        if last.as_ref() != Some(&now) {
+            if tx.send(Out::Prompt(now.clone())).await.is_err() {
                 return;
             }
-            last = now;
+            last = Some(now);
         }
     }
 }
