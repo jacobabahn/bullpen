@@ -48,11 +48,14 @@ function drawDockAgain() {
   drawKeys();
 }
 
-/** The textarea as tall as what's in it (up to six lines), and Send only with words. */
+/** The textarea as tall as what's in it (app.css has its least and most), and Send only with words. */
 function sized() {
   const ta = $("say");
   if (!ta) return;
-  ta.rows = Math.min(6, Math.max(1, ta.value.split("\n").length));
+  const box = $("scroll") || $("term"), atEnd = box && box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  ta.style.height = ""; // through the CSSOM: the page has no style attributes
+  if (ta.value) ta.style.height = `${ta.scrollHeight}px`;
+  if (atEnd) box.scrollTop = box.scrollHeight; // the taller it is, the less room there's above
   $("send").disabled = ta.disabled || !ta.value.trim();
 }
 

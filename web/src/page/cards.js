@@ -59,11 +59,12 @@ function promptCard(sel, p) {
     h("div", { class: "card-h" }, mark("needs"), h("span", {}, `${sel.id} needs your answer`), h("span", { class: "src" }, "Read from its pane")),
     h("div", { class: "card-b" },
       act.refused ? h("p", { class: "bad" }, `${act.refused}. This is the prompt there now.`) : "",
+      h("div", { class: "q" }, p.question || ""),
       what ? h("div", { class: "asked-h" }, what) : "",
       rest.length ? h("pre", { class: "asked" }, rest.join("\n")) : "",
-      h("div", { class: "q" }, p.question || ""),
       h("div", { class: "opts" }, (p.options || []).map((o) => optButton(p, o.key, o.label, "", true)))),
-    h("div", { class: "card-f" }, h("span", {}, pressedLine(p) || "Its option is pressed in its pane, as the board's i presses it.")));
+    h("div", { class: "card-f" }, pressedLine(p) ? h("span", {}, pressedLine(p)) : h("span", { class: "idle" }, "Its option is pressed in its pane, as the board's i presses it."),
+      h("span", { class: "sp" }), h("a", { href: hashOf(sel.repo, sel.id, sel.who, "term") }, "Show terminal")));
 }
 
 /** An AskUserQuestion, from the transcript: each question with its options and their

@@ -306,7 +306,7 @@ AskUserQuestion's "Review your answers". The screen itself isn't sent. Nothing i
 for an agent nobody watches.
 
 - **A permission prompt** (or a coordinator's own) is a card at the end of its chat:
-  the question, what it's about, and its options. A press posts `answer` with the
+  the question, what it's about, its options, and a link to its screen (`>_`). A press posts `answer` with the
   prompt's ID, so a prompt that changed meanwhile is refused and nothing is pressed;
   the card says so and shows the one there now. After "No, and tell Claude what to do
   differently" the composer asks "Tell it what to do instead".

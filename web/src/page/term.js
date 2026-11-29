@@ -81,4 +81,5 @@ function fit(pre) {
 window.addEventListener("resize", () => {
   const pre = $("screen");
   if (pre) fit(pre);
+  sized();
 });
