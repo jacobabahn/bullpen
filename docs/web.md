@@ -172,7 +172,8 @@ sends and decides little itself.
   row opens its section.
 - **What's open and closed**, and the coordinator last opened, are kept in the browser, as
   the theme is; with its storage refused they last for the visit. A page opened with no
-  address goes to that coordinator, or the first live one; on a phone it opens on the list.
+  address goes to that coordinator, or the first live one (its own choice isn't kept as
+  the last opened); on a phone it opens on the list.
 - **The address** names what's shown: `#bullpen/BP-3` (a task's worker),
   `#bullpen/BP-3/reviewer` (its reviewer, once it has one: the header switches between
   them), `#bullpen/c1` (a coordinator), and with `/term` at the end its pane's screen

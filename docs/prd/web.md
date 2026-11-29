@@ -496,9 +496,9 @@ Ten tasks. Wave 1 runs in parallel; each later wave needs the ones it names.
   marks, ⌘K, the chat's bubbles, news lines, tool lines and dividers, light and dark,
   desktop first, as the mockups have them (with the front-end design skill). *Tests:*
   Python: the page and its files are served with the CSP, have no inline script and name
-  no other origin. The page itself has no test runner in this repository (Rust and Python only), so it
-  stays thin: it draws the server's items and posts actions, and the logic it would
-  need tests for (grouping, Markdown, escaping) lives in Rust.
+  no other origin. The page itself has no test runner in this repository (Rust and
+  Python only), so it stays thin: it draws the server's items and posts actions, and the
+  logic it would need tests for (grouping, Markdown, escaping) lives in Rust.
 
 **Wave 3** (after W2 and W6; W7 and W8 in parallel)
 
