@@ -90,6 +90,8 @@ pub struct Waiter {
     say: fn(&str) -> bool,
     /// it has begun to hand over: signals are held, so the process ends after this look
     over: bool,
+    /// it is done waiting, but couldn't give its wait up yet
+    leaving: bool,
 }
 
 /// The wait file's `waiter` or `woke`, as an object.
@@ -153,6 +155,7 @@ impl Waiter {
             limit_file,
             say: say_on_stderr,
             over: false,
+            leaving: false,
         };
         let until = at + chrono::Duration::milliseconds((lasts * 1000.0) as i64);
         let took = update_wait(&me.repo, &me.cid, |w| {
@@ -455,31 +458,40 @@ fn keep_chat(repo: &Repo, block: &str, session: &str, transcript: &str, at: Stam
 /// One look of each waiter, the quiet ones gone: 2 when one woke (the rest give their
 /// waits up: its turn's end starts them again), 0 when none is left. One that fails goes
 /// too, and the rest wait on (its repo's own commands say why); the last one's error is
-/// the process's.
+/// the process's. One that can't give its wait up is kept, to try again at each look:
+/// while its wait file names this process, the backstop leaves its news alone.
 fn look(waiters: &mut Vec<Waiter>, at: Stamp) -> Res<Option<i32>> {
     let mut i = 0;
     while i < waiters.len() {
-        let stepped = waiters[i].step(at);
+        let stepped = if waiters[i].leaving {
+            Ok(Step::Quit)
+        } else {
+            waiters[i].step(at)
+        };
         if let Ok(Step::Wait) = stepped {
             i += 1;
             continue;
         }
-        let gone = waiters.remove(i);
-        if gone.over || waiters.is_empty() {
+        let last = !waiters.iter().enumerate().any(|(j, w)| j != i && !w.leaving);
+        if waiters[i].over || last {
             leave_all(waiters);
-            leave_all(&[gone]);
             return match stepped? {
                 Step::Wake(_) => Ok(Some(2)),
                 _ => Ok(Some(0)),
             };
         }
-        leave_all(&[gone]);
+        if waiters[i].leave().is_ok() {
+            waiters.remove(i);
+        } else {
+            waiters[i].leaving = true;
+            i += 1;
+        }
     }
     Ok(None)
 }
 
-/// Give up the waits. One that can't be changes nothing: it isn't live once this process
-/// is gone, and the lines of a wake may be out already.
+/// Give up the waits, as the process ends. One that can't be given up isn't live once
+/// the process is gone, and the lines of a wake may be out already.
 fn leave_all(waiters: &[Waiter]) {
     for w in waiters {
         let _ = w.leave();

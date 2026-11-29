@@ -44,10 +44,11 @@ class WakeCase(BullpenTest):
     def repo_file(self, name):
         return next((self.tmp / "state" / "repos").glob(f"*/{name}"), None)
 
-    def age_news(self, seconds):
-        """Every news line was logged this many seconds ago (same length: cursors hold)."""
+    def age_news(self, seconds, log=None):
+        """Every news line (of the only repo's log, or of this one) was logged this many
+        seconds ago (same length: cursors hold)."""
         at = (dt.datetime.now().astimezone() - dt.timedelta(seconds=seconds)).isoformat(timespec="seconds")
-        log = self.repo_file("news.log")
+        log = log or self.repo_file("news.log")
         log.write_text("".join(l if l.startswith("\t") else STAMP.sub(at, l) for l in
                                log.read_text().splitlines(keepends=True)))
 
@@ -321,6 +322,35 @@ class WaiterTest(WakeCase):
         while "waiter" not in self.proj_wait() and p.poll() is None and time.time() < end:
             time.sleep(0.02)
         self.assertEqual(self.proj_wait()["waiter"]["pid"], p.pid)
+        self.ask(self.tid, "Which one?")
+        self.assertEqual(p.wait(timeout=15), 2)
+        self.assertIn("Which one?", p.stderr.read())
+
+    def test_a_repo_that_failed_and_couldnt_give_its_wait_up_gets_its_news_typed_later(self):
+        shop = self.second_repo("wake")
+        log = shop.parent / "news.log"
+        (shop.parent / "news-c1.cursor").write_text(str(log.stat().st_size))  # it has read the switch
+        p = self.wake()
+        end = time.time() + 10
+        while time.time() < end and not ("waiter" in self.proj_wait() and "waiter" in self.read_wait(shop)):
+            time.sleep(0.02)
+        shop.parent.chmod(0o555)
+        self.addCleanup(shop.parent.chmod, 0o755)
+        at = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+        with log.open("a") as f:
+            f.write(f"{at} [c1] BP-1 needs-you: bullpen · BP-1 is at a prompt (question): In the shop?\n")
+        time.sleep(4)  # its batch settles (3 s), and it can't hand it over or give its wait up
+        self.assertIsNone(p.poll())
+        self.assertIn("waiter", self.read_wait(shop))
+        shop.parent.chmod(0o755)
+        end = time.time() + 10
+        while "waiter" in self.read_wait(shop) and time.time() < end:
+            time.sleep(0.02)
+        self.assertNotIn("waiter", self.read_wait(shop))
+        self.assertIsNone(p.poll())  # it waits on for the other
+        self.age_news(301, log)
+        self.bp("_wake_check")
+        self.assertIn("In the shop?", self.typed()[-1][1])
         self.ask(self.tid, "Which one?")
         self.assertEqual(p.wait(timeout=15), 2)
         self.assertIn("Which one?", p.stderr.read())
