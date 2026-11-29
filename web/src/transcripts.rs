@@ -40,6 +40,8 @@ pub struct Position {
     pub cursor: u64,
     /// empty when the page doesn't say
     pub transcript: String,
+    /// how the page was told it was found; None when it doesn't say
+    pub source: Option<Source>,
 }
 
 /// One transcript: its chat so far, and its watchers.

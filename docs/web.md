@@ -121,14 +121,14 @@ it doesn't start and says which to set.
 | Route | Returns |
 | --- | --- |
 | `GET /` | the page (and its scripts, each at its name, as `/app.js`; `/app.css`; and `/screen.css`, the screen's colours) |
-| `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, with each task's and coordinator's `group`, and the tasks closed in the last two days after the open ones |
+| `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, with each task's and coordinator's `group`, each coordinator's `chat` (`{session, since}`: its conversation recorded last, and the latest it is known to have started or had a turn), and the tasks closed in the last two days after the open ones |
 | `GET /api/chat/{repo}/{id}?who=&before=` | an agent's chat: `{agent, source, why, items, cursor, transcript, more}` (below) |
 | `GET /api/screen/{repo}/{id}?who=` | the end of an agent's pane's screen: `{lines, at, prompt, error}` (below) |
 | `GET /api/prompt/{repo}/{id}` | the prompt the agent is at: `{who, question, options, id, asked, review, draft}`, or `null` ([below](#prompts)) |
 | `GET /api/diff/{repo}/{id}` | `bullpen diff`'s change: `{files: [{path, added, removed, uncommitted, untracked, binary, hunks: [{at, lines}]}], note, cut}` |
 | `GET /api/tour/{repo}/{id}[?step=N]` | `bullpen tour --show --json` (each step's note as `html`), or step N with its hunks as `change` |
 | `POST /api/act/{repo}/{id}/{action}` | an action: `tell`, `reply`, `answer`, `accept`, `drop`, `start`, `resume`, `tour` or `go` ([below](#acting-from-the-page)) |
-| `GET /events?watch={repo}/{id}[/{who}]&cursor=N&transcript=T&screen=1&last=ID` | the event stream: `fleet` (the snapshot, on connecting and whenever it changes), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), with `screen=1` `screen` (its pane's screen, when it changes), `done` (a slow action ended), and `ping` every 15 seconds; each with an `id` to go on from ([below](#when-the-stream-drops)) |
+| `GET /events?watch={repo}/{id}[/{who}]&cursor=N&transcript=T&source=S&screen=1&last=ID` | the event stream: `fleet` (the snapshot, on connecting and whenever it changes), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), with `screen=1` `screen` (its pane's screen, when it changes), `done` (a slow action ended), and `ping` every 15 seconds; each with an `id` to go on from ([below](#when-the-stream-drops)) |
 
 Each open task in the snapshot also has `confirm`: what Accept and Drop ask first, in
 the board's words (`{accept, drop, force}`, each `{ask, risky}`; `accept` is null
@@ -259,8 +259,8 @@ one `chat` event, `{items, cursor, transcript}`: new items, and items that chang
 tool line whose call finished, a question answered, a queued message taken in). The
 page puts each where the item with its `id` is, or at the end.
 
-`cursor=N&transcript=T` are the `cursor` and `transcript` of the page of the chat the
-page has: on connecting, the stream first sends what changed since then, so nothing
+`cursor=N&transcript=T&source=S` are the `cursor`, `transcript` and `source` of the page
+of the chat the page has: on connecting, the stream first sends what changed since then, so nothing
 written between the two requests is missed (the page opens its stream once the chat is
 read). When the chat is to be drawn again from the start, the event is the
 whole chat as `/api/chat` answers it, with `reset: true`: its agent's conversation
@@ -275,9 +275,9 @@ transcript's.
 
 A phone that sleeps cuts its stream. Every event's `id` says where the stream is: which
 run of the server, the snapshot sent last, the last `done`, and how far the watched chat
-is read (`web/src/resume.rs`). A browser opening a dropped stream again sends the last one
+is read and how it was found (`web/src/resume.rs`). A browser opening a dropped stream again sends the last one
 it heard as `Last-Event-ID`; one the page opens itself (another chat, or a stream it gave
-up on) has it as `last`, with the chat's own `cursor` and `transcript`. The stream goes on
+up on) has it as `last`, with the chat's own `cursor`, `transcript` and `source`. The stream goes on
 from there, so nothing is lost and nothing comes twice:
 
 - **The snapshot**: only if it isn't the one the page has; else a `ping`, at once.

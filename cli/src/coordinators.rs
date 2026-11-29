@@ -6,7 +6,8 @@
 //!
 //! cfg["coordinators"] lists them, oldest (the primary) first: {"id": "c1", "block",
 //! "session", "board": {"block", "session"}, "board_others", "bullpen": the copy of
-//! bullpen it was started from (copies.rs)}. A task belongs to the one
+//! bullpen it was started from (copies.rs), "started": when, "chat", "chat_at": its
+//! conversation as `up` recorded it, and when (bullpen_core::chat::coordinator)}. A task belongs to the one
 //! that added it (t["coordinator"]). Who sees to it is that one alone while its pane is
 //! running, else every running coordinator: core's `sees_to` (core/src/coordinators.rs).
 
@@ -48,7 +49,7 @@ pub fn repos_of(block: &str) -> Res<Vec<Repo>> {
     }
     let mut out = Vec::new();
     for path in bullpen_core::repo::config_files()? {
-        // one caught half-written, or broken: that repo's own commands say so
+        // one that can't be read: that repo's own commands say so
         let Ok(Some(cfg)) = bullpen_core::json::read_obj(&path) else {
             continue;
         };
@@ -56,7 +57,7 @@ pub fn repos_of(block: &str) -> Res<Vec<Repo>> {
             .iter()
             .any(|c| s(c, "block") == block);
         if here && !s(&cfg, "root").is_empty() {
-            out.push(Repo::new(s(&cfg, "root"))?);
+            out.extend(Repo::new(s(&cfg, "root")));
         }
     }
     Ok(out)

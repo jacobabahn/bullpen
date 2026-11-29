@@ -90,9 +90,12 @@ fn event(at: &mut At, out: Out) -> Event {
             ("fleet", snap.json.clone())
         }
         Out::Chat(v) => {
+            let had = at.chat.as_ref().and_then(|p| p.source);
             at.chat = v["cursor"].as_u64().map(|cursor| Position {
                 cursor,
                 transcript: v["transcript"].as_str().unwrap_or("").into(),
+                // only a whole chat says it anew
+                source: v["source"].as_str().map_or(had, Source::named),
             });
             ("chat", json(&v))
         }
@@ -134,9 +137,12 @@ async fn follow(
     let mut old = false; // the page has been told its guess is too old
     if let Some(p) = &place {
         let has = page.as_ref().is_some_and(|p| p.cursor > 0);
+        let told = page.as_ref().and_then(|p| p.source);
         match start(&all, p, page).await {
             Ok((mut o, missed)) => {
                 match missed {
+                    // the page has it as a guess, and it's the one recorded (or the other way)
+                    _ if told.is_some_and(|s| s != o.source) => whole(&tx, &mut o, p).await,
                     Missed::Nothing => {}
                     Missed::Items(m) => send(&tx, m).await,
                     Missed::Whole => whole(&tx, &mut o, p).await,

@@ -24,6 +24,7 @@ function watch(sel, dropped = false) {
   if (sel && chat && chat.key === key && chat.state === "ok" && chat.cursor != null) {
     q.push(`cursor=${chat.cursor}`);
     if (chat.transcript) q.push(`transcript=${enc(chat.transcript)}`);
+    if (chat.source) q.push(`source=${enc(chat.source)}`);
   }
   if (lastId) q.push(`last=${enc(lastId)}`);
   const mine = new EventSource("/events" + (q.length ? "?" + q.join("&") : ""));

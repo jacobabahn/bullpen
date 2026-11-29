@@ -312,6 +312,19 @@ class WaiterTest(WakeCase):
         self.assertNotIn("waiter", self.proj_wait())
         self.assertNotIn("waiter", self.read_wait(shop))  # the turn's end parks the next
 
+    def test_a_second_repo_that_cant_be_written_is_left_out_of_the_wait(self):
+        shop = self.second_repo("wake")
+        shop.parent.chmod(0o555)
+        self.addCleanup(shop.parent.chmod, 0o755)
+        p = self.wake()
+        end = time.time() + 10
+        while "waiter" not in self.proj_wait() and p.poll() is None and time.time() < end:
+            time.sleep(0.02)
+        self.assertEqual(self.proj_wait()["waiter"]["pid"], p.pid)
+        self.ask(self.tid, "Which one?")
+        self.assertEqual(p.wait(timeout=15), 2)
+        self.assertIn("Which one?", p.stderr.read())
+
     def test_a_guides_section_comes_behind_a_margin(self):
         p = self.wake()
         self.parked(p)

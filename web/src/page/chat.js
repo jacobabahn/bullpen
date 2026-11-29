@@ -183,7 +183,7 @@ function drawItems(toEnd) {
       const el = itemEl(item, sel);
       if (el) kids.push(el);
       if (i === 0 && chat.source === "title") {
-        kids.push(h("div", { class: "source" }, "Found by its title: bullpen hasn't recorded which conversation is its own, so this may be an earlier one."));
+        kids.push(h("div", { class: "source" }, "Found by its title, so this may be an earlier conversation."));
       }
     });
     kids.push(...actCards(sel));

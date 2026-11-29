@@ -32,6 +32,7 @@ fn read_to(v: &Value) -> Position {
     Position {
         cursor: v["cursor"].as_u64().unwrap(),
         transcript: v["transcript"].as_str().unwrap().into(),
+        source: None,
     }
 }
 
@@ -40,6 +41,7 @@ fn offset(cursor: u64) -> Position {
     Position {
         cursor,
         transcript: String::new(),
+        source: None,
     }
 }
 

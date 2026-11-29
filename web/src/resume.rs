@@ -6,6 +6,7 @@
 //! says only the chat's: the snapshots and actions are numbered anew.
 
 use crate::transcripts::Position;
+use bullpen_core::chat::Source;
 use std::sync::OnceLock;
 
 /// What a page has of its stream.
@@ -20,11 +21,12 @@ pub struct At {
 }
 
 impl At {
-    /// An event's id: `server.snapshot.done[.cursor.transcript]`.
+    /// An event's id: `server.snapshot.done[.cursor.transcript.source]`.
     pub fn id(&self) -> String {
         let mut id = format!("{}.{}.{}", server(), self.fleet, self.done);
         if let Some(p) = &self.chat {
-            id.push_str(&format!(".{}.{}", p.cursor, p.transcript));
+            let source = p.source.map_or("", Source::word);
+            id.push_str(&format!(".{}.{}.{source}", p.cursor, p.transcript));
         }
         id
     }
@@ -43,6 +45,7 @@ impl At {
             chat: number(3).map(|cursor| Position {
                 cursor,
                 transcript: parts.get(4).copied().unwrap_or("").into(),
+                source: parts.get(5).and_then(|w| Source::named(w)),
             }),
         }
     }

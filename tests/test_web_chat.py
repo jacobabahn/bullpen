@@ -383,3 +383,33 @@ class CoordinatorChatTest(ChatCase):
         self.set_wait(chat={"session": own, "transcript": "/t", "at": self.stamp()})
         e = self.next_chat(event)
         self.assertEqual((e["reset"], e["source"], self.html(e)), (True, "recorded", ["<p>Its own.</p>"]))
+
+    def test_a_guess_recorded_while_the_stream_was_down_is_sent_again(self):
+        own = str(uuid.uuid4())
+        self.set_entry(chat=None, chat_at=None)
+        path = self.titled(own, "Its own.", age=-1)
+        self.serve()
+        chat = self.chat_of("/api/chat/proj/c1")
+        at = f"watch=proj/c1&cursor={chat['cursor']}&transcript={chat['transcript']}&source="
+        self.assertEqual(chat["source"], "title")
+        event, conn = self.events(at + "title")  # the browser's own: its last event's id
+        self.append(path, [said("Heard.")])
+        while (e := event()).get("event") != "chat":
+            pass
+        conn.close()
+        self.set_wait(chat={"session": own, "transcript": "/t", "at": self.stamp()})
+        deadline = time.monotonic() + 3
+        while self.chat_of("/api/chat/proj/c1")["source"] != "recorded":
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        for query, last in ((at + "title", None), (at + "title", e["id"])):
+            event, conn = self.events(query, last)
+            got = self.next_chat(event)
+            self.assertEqual((got.get("reset"), got["source"]), (True, "recorded"), last)
+            conn.close()
+        # one that has it as recorded hears what it missed alone
+        chat = self.chat_of("/api/chat/proj/c1")
+        event, conn = self.events(f"watch=proj/c1&cursor={chat['cursor']}&transcript={chat['transcript']}"
+                                  "&source=recorded")
+        self.append(path, [said("More.")])
+        self.assertNotIn("reset", self.next_chat(event))

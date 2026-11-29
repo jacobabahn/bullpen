@@ -391,3 +391,68 @@ fn lines_that_ask_wake_it_and_one_that_needs_nothing_rides_along() {
         );
     }
 }
+
+/// Nothing can be written in this home while it's held.
+struct ReadOnly<'a>(&'a Home);
+
+impl ReadOnly<'_> {
+    fn new(h: &Home) -> ReadOnly<'_> {
+        ReadOnly::mode(h, 0o555);
+        ReadOnly(h)
+    }
+
+    fn mode(h: &Home, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&h.dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+}
+
+impl Drop for ReadOnly<'_> {
+    fn drop(&mut self) {
+        ReadOnly::mode(self.0, 0o755);
+    }
+}
+
+#[test]
+fn a_wake_stays_one_when_another_wait_cant_be_given_up() {
+    let (one, two) = (Home::new(), Home::new());
+    let mut both = vec![one.waiter("Stop", 0).unwrap(), two.waiter("Stop", 0).unwrap()];
+    let shut = ReadOnly::new(&two);
+    one.log(1, "BP-1", "needs");
+    assert_eq!(look(&mut both, t(1)).unwrap(), None);
+    assert_eq!(look(&mut both, t(10)).unwrap(), Some(2));
+    assert!(one.wait().contains_key("woke"));
+    drop(shut);
+}
+
+#[test]
+fn a_wake_stays_one_when_its_own_notes_cant_be_written() {
+    let one = Home::new();
+    let mut w = one.waiter("Stop", 0).unwrap();
+    one.log(1, "BP-1", "needs");
+    assert_eq!(w.step(t(1)).unwrap(), Step::Wait);
+    std::fs::remove_file(one.dir.join("news-c1.wait.lock")).unwrap();
+    std::fs::create_dir(one.dir.join("news-c1.wait.lock")).unwrap(); // the wait file can't be changed
+    assert!(matches!(w.step(t(10)).unwrap(), Step::Wake(_)));
+}
+
+#[test]
+fn one_that_fails_goes_and_the_rest_wait_on() {
+    for broken in [0, 1] {
+        let homes = [Home::new(), Home::new()];
+        let mut both: Vec<Waiter> = homes.iter().map(|h| h.waiter("Stop", 0).unwrap()).collect();
+        homes[broken].log(1, "BP-9", "started");
+        std::fs::write(homes[broken].dir.join("config.json"), "{").unwrap();
+        assert_eq!(look(&mut both, t(1)).unwrap(), None);
+        assert_eq!(both.len(), 1);
+        homes[1 - broken].log(2, "BP-1", "needs");
+        assert_eq!(look(&mut both, t(2)).unwrap(), None);
+        assert_eq!(look(&mut both, t(10)).unwrap(), Some(2));
+    }
+    // alone, its error is the hook's
+    let home = Home::new();
+    let mut alone = vec![home.waiter("Stop", 0).unwrap()];
+    home.log(1, "BP-9", "started");
+    std::fs::write(home.dir.join("config.json"), "{").unwrap();
+    assert!(look(&mut alone, t(1)).is_err());
+}

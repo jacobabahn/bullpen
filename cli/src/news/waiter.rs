@@ -88,6 +88,8 @@ pub struct Waiter {
     limit_file: PathBuf,
     /// hands the lines to the session (stderr); false if nobody is there to read them
     say: fn(&str) -> bool,
+    /// it has begun to hand over: signals are held, so the process ends after this look
+    over: bool,
 }
 
 /// The wait file's `waiter` or `woke`, as an object.
@@ -150,6 +152,7 @@ impl Waiter {
             batch: None,
             limit_file,
             say: say_on_stderr,
+            over: false,
         };
         let until = at + chrono::Duration::milliseconds((lasts * 1000.0) as i64);
         let took = update_wait(&me.repo, &me.cid, |w| {
@@ -307,6 +310,7 @@ impl Waiter {
         let end = new.last().map_or(cursor, |r| r.end);
         // From here to the exit nothing stops it: printing and moving the cursor go together.
         hold_signals();
+        self.over = true;
         if STOPPED.load(Ordering::SeqCst) {
             return Ok(Step::Quit); // the session is going: the next reader has the lines
         }
@@ -315,7 +319,8 @@ impl Waiter {
             return Ok(Step::Quit); // nobody reads them (the session died): the cursor stays
         }
         set_news_cursor(&self.repo, end, &self.cid)?;
-        update_wait(&self.repo, &self.cid, |w| {
+        // the lines are out and past the cursor: whatever happens now, it wakes
+        let _ = update_wait(&self.repo, &self.cid, |w| {
             let mut told = part(w, "woke_for").clone();
             told.retain(|_, when| age(&json::py_str(when), at) < REPEAT_FOR);
             for what in woken.iter().filter(|what| repeats(what)) {
@@ -330,7 +335,7 @@ impl Waiter {
             if part(w, "woke_for").is_empty() {
                 w.remove("woke_for");
             }
-        })?;
+        });
         Ok(Step::Wake(said))
     }
 }
@@ -448,25 +453,37 @@ fn keep_chat(repo: &Repo, block: &str, session: &str, transcript: &str, at: Stam
 }
 
 /// One look of each waiter, the quiet ones gone: 2 when one woke (the rest give their
-/// waits up: its turn's end starts them again), 0 when none is left.
+/// waits up: its turn's end starts them again), 0 when none is left. One that fails goes
+/// too, and the rest wait on (its repo's own commands say why); the last one's error is
+/// the process's.
 fn look(waiters: &mut Vec<Waiter>, at: Stamp) -> Res<Option<i32>> {
     let mut i = 0;
     while i < waiters.len() {
-        match waiters[i].step(at)? {
-            Step::Wait => i += 1,
-            Step::Quit => waiters.remove(i).leave()?,
-            Step::Wake(_) => {
-                waiters.remove(i);
-                leave_all(waiters)?;
-                return Ok(Some(2));
-            }
+        let stepped = waiters[i].step(at);
+        if let Ok(Step::Wait) = stepped {
+            i += 1;
+            continue;
         }
+        let gone = waiters.remove(i);
+        if gone.over || waiters.is_empty() {
+            leave_all(waiters);
+            leave_all(&[gone]);
+            return match stepped? {
+                Step::Wake(_) => Ok(Some(2)),
+                _ => Ok(Some(0)),
+            };
+        }
+        leave_all(&[gone]);
     }
-    Ok(waiters.is_empty().then_some(0))
+    Ok(None)
 }
 
-fn leave_all(waiters: &[Waiter]) -> Res<()> {
-    waiters.iter().try_for_each(Waiter::leave)
+/// Give up the waits. One that can't be changes nothing: it isn't live once this process
+/// is gone, and the lines of a wake may be out already.
+fn leave_all(waiters: &[Waiter]) {
+    for w in waiters {
+        let _ = w.leave();
+    }
 }
 
 /// `news --wake`: wait for this pane's coordinators' news. Exit 2 with the lines on stderr
@@ -487,17 +504,20 @@ pub fn cmd_wake(every: f64, timeout: f64) -> Res<i32> {
     }
     catch_signals();
     let event = s(&input, "hook_event_name");
-    let mut waiters = Vec::new();
+    let (mut waiters, mut failed) = (Vec::new(), None);
     for repo in repos {
         let limit = crate::limit::limit_file();
-        waiters.extend(Waiter::take(repo, &block, event, &session, timeout, now(), limit)?);
+        match Waiter::take(repo, &block, event, &session, timeout, now(), limit) {
+            Ok(waiter) => waiters.extend(waiter),
+            Err(e) => failed = Some(e), // the other repos' wait all the same
+        }
     }
     if waiters.is_empty() {
-        return Ok(0);
+        return failed.map_or(Ok(0), Err);
     }
     loop {
         if STOPPED.load(Ordering::SeqCst) || reader_gone() {
-            leave_all(&waiters)?;
+            leave_all(&waiters);
             return Ok(0);
         }
         if let Some(code) = look(&mut waiters, now())? {

@@ -1,8 +1,8 @@
 //! An agent's Claude Code transcript as a chat, for `bullpen web`: finding the file
 //! (`find`: the session ID bullpen recorded, else the newest transcript in the agent's
-//! folder whose title is the agent's `-n` name, unless it's too old to be it) and reading it on from a byte offset
-//! to its last whole line (`Transcript::read`), its records made into chat items
-//! (items.rs) as docs/prd/web.md's "Transcripts into chat" says.
+//! folder whose title is the agent's `-n` name, unless it's too old to be it) and reading
+//! it on from a byte offset to its last whole line (`Transcript::read`), its records made
+//! into chat items (items.rs) as docs/prd/web.md's "Transcripts into chat" says.
 
 pub mod coordinator;
 pub mod items;
@@ -51,6 +51,11 @@ impl Source {
             Source::Recorded => "recorded",
             Source::Title => "title",
         }
+    }
+
+    /// The source with this word, if it is one's.
+    pub fn named(word: &str) -> Option<Source> {
+        [Source::Recorded, Source::Title].into_iter().find(|s| s.word() == word)
     }
 }
 

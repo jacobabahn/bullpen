@@ -7,6 +7,7 @@ fn at(fleet: u64, done: u64, chat: Option<(u64, &str)>) -> At {
         chat: chat.map(|(cursor, t)| Position {
             cursor,
             transcript: t.into(),
+            source: None,
         }),
     }
 }
@@ -16,6 +17,17 @@ fn an_events_id_says_where_its_stream_was() {
     for a in [at(7, 2, None), at(1, 0, Some((20_480_000, "9f3a")))] {
         assert_eq!(At::parse(&a.id()), a);
     }
+}
+
+#[test]
+fn an_events_id_says_how_its_chat_was_found() {
+    for source in [Some(Source::Title), Some(Source::Recorded), None] {
+        let mut a = at(7, 2, Some((120, "9f3a")));
+        a.chat.as_mut().unwrap().source = source;
+        assert_eq!(At::parse(&a.id()), a);
+    }
+    let a = at(7, 2, Some((120, "9f3a")));
+    assert_eq!(At::parse(&a.id().replace("9f3a.", "9f3a.boss")), a); // not a word of ours
 }
 
 #[test]

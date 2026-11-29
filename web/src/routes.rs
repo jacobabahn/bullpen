@@ -14,6 +14,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use bullpen_core::chat::Source;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -109,7 +110,7 @@ fn refused(status: StatusCode, error: String) -> Response {
 }
 
 /// The event stream, with the chat `watch` names (`{repo}/{id}[/{who}]`), from the
-/// offset `cursor` a page of it (of the transcript `transcript`) was read to, and with
+/// offset `cursor` a page of it (of the transcript `transcript`, found as `source` says) was read to, and with
 /// `screen=1` its pane's screen. A stream the browser opens again by itself sends the
 /// `Last-Event-ID` it got to, which has all of that as it is now; one the page opens
 /// has the last event's id, on whatever stream, as `last`: the chat's part of that may
@@ -126,6 +127,7 @@ async fn stream(State(app): State<App>, Query(q): Query<HashMap<String, String>>
     let given = q.get("cursor").and_then(|c| c.parse().ok()).map(|cursor| Position {
         cursor,
         transcript: q.get("transcript").cloned().unwrap_or_default(),
+        source: q.get("source").and_then(|w| Source::named(w)),
     });
     at.chat = again.and_then(|a| a.chat).or(given);
     let watch = q
