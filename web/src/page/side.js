@@ -81,8 +81,16 @@ function revealShown() {
 
 /** The row shown, scrolled to where it's seen. */
 function showRow() {
-  const el = $("groups").querySelector('[aria-current="page"]');
-  if (el) el.scrollIntoView({ block: "nearest" });
+  seeRow($("groups").querySelector('[aria-current="page"]'));
+}
+/** Scroll the list to where a row is seen: not under its section's header, which stays at
+ * the top. */
+function seeRow(el) {
+  if (!el) return;
+  const box = $("groups"), head = el.closest(".nest") ? el.closest(".sect").firstChild.offsetHeight : 0;
+  el.scrollIntoView({ block: "nearest" });
+  const under = box.getBoundingClientRect().top + head - el.getBoundingClientRect().top;
+  if (under > 0) box.scrollTop -= under + 4;
 }
 
 /** Press on one of the sidebar's own buttons (the rows are links). `all`, with alt held,
@@ -93,7 +101,7 @@ function pressSide(b, all) {
   if (b.dataset.side === "quiet") fold.quiet = !fold.quiet;
   else if (s && b.dataset.side === "section") {
     const open = !isOpen(s);
-    for (const x of all ? sections.filter((y) => !y.quiet) : [s]) setOpen(x, open);
+    for (const x of all && !s.quiet ? sections.filter((y) => !y.quiet) : [s]) setOpen(x, open);
   } else if (s && b.dataset.side === "done") fold.done[s.key] = !doneOpen(s);
   keepFold();
   drawSide();
@@ -221,15 +229,24 @@ function patch(el, to) {
 }
 
 // ---------- keys ----------
+/** What the arrows go through: the rows and the lines that open (a section's header with
+ * no coordinator is its arrow). */
+function stops() {
+  return [...$("groups").querySelectorAll("a.row, .fold-line, .sect-h > div.row + .sect-end > .fold")];
+}
+function goStop(el) {
+  el.focus({ preventScroll: true });
+  seeRow(el);
+}
 /** The arrows in the list: up and down its rows, left and right close and open what one
  * is in. Whether the key was one of them. */
 function sideKey(e) {
   const at = document.activeElement;
   if (!at || !at.dataset.k || !$("groups").contains(at) || e.metaKey || e.ctrlKey || e.altKey) return false;
-  const all = [...$("groups").querySelectorAll("a.row, .fold-line, .sect-h > div.row + .fold")];
-  const i = all.indexOf(at.matches(".fold") ? at.parentElement.querySelector("a.row, .fold") : at);
+  const all = stops();
+  const i = all.indexOf((at.matches(".fold") && at.closest(".sect-h").querySelector("a.row")) || at);
   const to = { ArrowDown: all[i + 1], ArrowUp: all[i - 1], Home: all[0], End: all[all.length - 1] }[e.key];
-  if (to) to.focus();
+  if (to) goStop(to);
   else if (e.key === "ArrowLeft" || e.key === "ArrowRight") turn(at, e.key === "ArrowRight");
   return !!to || e.key.startsWith("Arrow");
 }
@@ -240,20 +257,23 @@ function turn(at, open) {
   const b = at.matches("[aria-expanded]") ? at : at.closest(".sect-h") ? sect.querySelector(".fold") : null;
   const first = at.closest(".sect-h") && sect.querySelector(".nest a.row, .nest .fold-line");
   if (b && (b.getAttribute("aria-expanded") === "true") !== open) pressSide(b);
-  else if (open && first) first.focus();
-  else if (!open && at.closest(".nest")) (sect.querySelector(".sect-h a.row") || sect.querySelector(".fold")).focus();
+  else if (open && first) goStop(first);
+  else if (!open && at.closest(".nest")) goStop(sect.querySelector(".sect-h a.row") || sect.querySelector(".fold"));
 }
 
 /** Keep the keyboard's place over a redraw: the control with the same data-k, else its
- * section's header (a task closed, a section folded), else the list. */
+ * section's header (a task closed, a section folded), else the row that was next. */
 function keepSideFocus() {
   const el = document.activeElement;
   if (!el || !el.dataset || !el.dataset.k || !$("side").contains(el)) return () => {};
   const { k, s } = el.dataset;
+  const was = stops().map((x) => x.dataset.k), from = was.indexOf(k);
   return () => {
     if (document.activeElement === el && el.isConnected) return;
     const all = [...$("side").querySelectorAll("[data-k]")];
-    const to = all.find((x) => x.dataset.k === k) || (s && all.find((x) => x.dataset.s === s)) || $("jump");
+    const by = (key) => all.find((x) => x.dataset.k === key);
+    const next = from < 0 ? [] : [...was.slice(from), ...was.slice(0, from).reverse()];
+    const to = by(k) || (s && all.find((x) => x.dataset.s === s)) || next.map(by).find(Boolean) || $("jump");
     to.focus({ preventScroll: true });
   };
 }
@@ -278,7 +298,7 @@ function sectionEl(s, sel) {
   return h("div", { class: "sect", role: "group", "aria-label": name, "data-m": `sect ${s.key}` },
     h("div", { class: cls, "data-kinds": kinds || false }, coordEl(s, sel, !open && has.length > 0),
       h("div", { class: "sect-end" }, blocked ? ageEl(s.coord) : "",
-        kids ? h("button", { class: "fold", type: "button", "data-side": "section", "data-s": s.key, "data-k": `fold ${s.key}`, tabindex: s.coord ? "-1" : false,
+        kids ? h("button", { class: "fold", type: "button", "data-side": "section", "data-s": s.key, "data-k": `fold ${s.key}`,
           "aria-expanded": String(open), title: "Alt-click: every section", "aria-label": `${name}'s tasks${has.map((k) => `, ${countWords(k, n[k])}`).join("")}` },
           has.map((k) => chip(k, n[k])), svg(ICON.chev)) : "")),
     open && kids ? h("div", { class: "nest" }, s.tasks.map((r) => rowEl(r, sel, s.key)), doneEl(s, sel)) : "");
