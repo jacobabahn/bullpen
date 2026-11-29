@@ -65,8 +65,8 @@ function picked() {
     paneScreen = null;
     drawSide();
     drawMain();
+    if (!sel || !stream) watch(sel); // a new page hears at once; its chat's stream is opened once that's read
     if (sel) openChat(sel);
-    else watch(sel);
   } else if (sel && sel.view !== shownView) {
     // the chat or >_ for the same agent: the chat is kept, the stream opened again for the screen or without it
     shownView = sel.view;

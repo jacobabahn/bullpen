@@ -23,6 +23,13 @@ class ActCase(WebCase):
         status, _, out = self.request(path, "POST", {**POST, **(headers or {})}, json.dumps(body or {}).encode())
         return status, (json.loads(out) if out else None)
 
+    def slow(self, path):
+        """POST a slow action, answered at once; its ID, which its `done` has too."""
+        status, out = self.post(path)
+        self.assertEqual((status, out), (200, {"ok": True, "running": True, "act": out["act"]}))
+        self.assertTrue(out["act"])
+        return out["act"]
+
     def events(self, query=""):
         """The event stream: a function that reads its next event as (name, data)."""
         c = UnixConnection(str(self.sock), timeout=8)
@@ -81,7 +88,7 @@ class ActTest(ActCase):
         self.assertEqual((status, said["ok"], said["said"]), (200, True, "typed to c1 in proj"))
         self.assertEqual(self.typed()[-1], ("blk1", "Look at BP-1 first"))
         # a slow one answers at once, and its line comes as a done event
-        self.assertEqual(self.post("/api/act/proj/BP-2/start"), (200, {"ok": True, "running": True}))
+        self.slow("/api/act/proj/BP-2/start")
         done = self.next(event, "done")
         self.assertEqual({k: done[k] for k in ("repo", "task", "action", "ok", "error")},
                          {"repo": "proj", "task": "BP-2", "action": "start", "ok": True, "error": ""})
@@ -105,7 +112,7 @@ class ActTest(ActCase):
             self.bp("add", "Its task", "--brief", "x", cwd=d)
         self.serve()
         event = self.events()
-        self.assertEqual(self.post("/api/act/diff/BP-1/start"), (200, {"ok": True, "running": True}))
+        self.slow("/api/act/diff/BP-1/start")
         done = self.next(event, "done")
         self.assertEqual((done["repo"], done["task"], done["ok"]), ("diff", "BP-1", True))
         status, said = self.post("/api/act/chat/c1/tell", {"text": "Hello"})
@@ -119,7 +126,7 @@ class ActTest(ActCase):
         (self.fake / "meanwhile").write_text(json.dumps(["sleep", "1.5"]))  # a slow gh
         self.serve()
         event = self.events()
-        self.assertEqual(self.post(f"/api/act/proj/{tid}/accept"), (200, {"ok": True, "running": True}))
+        self.slow(f"/api/act/proj/{tid}/accept")
         status, said = self.post(f"/api/act/proj/{tid}/accept")
         self.assertEqual((status, said), (409, {"ok": False, "error": f"{tid} is busy: its accept is still running"}))
         self.assertEqual(self.post(f"/api/act/proj/{tid}/drop")[0], 409)  # nothing else either

@@ -247,15 +247,16 @@ from there, so nothing is lost and nothing comes twice:
 - **The snapshot**: only if it isn't the one the page has; else a `ping`, at once.
 - **The chat**: what changed since, as with `cursor`; whole (`reset`) when that can't be
   told (above).
-- **Slow actions** that ended meanwhile (the last 64): their `done`.
+- **Slow actions** that ended meanwhile (the last 64 of this run of the server's): their
+  `done`. A page knows its own by its `act`.
 - **The prompt and the screen**: as they are now, the prompt's `null` too, so a card that
   went while the phone slept goes.
 
 An `id` from before `bullpen web` started again gets a fresh snapshot, and the page forgets
-the actions it was waiting on. The page opens its stream again when it's seen after being
+the actions the earlier run took. The page opens its stream again when it's seen after being
 hidden for 5 seconds (or sooner, if its stream had dropped), when it's back online, and
-when it has heard nothing, not even a `ping`, for 40 seconds. A chat that couldn't be read
-is read once the server answers again.
+when it has heard nothing, not even a `ping`, for 40 seconds. A chat the server
+didn't answer for is read again every 3 seconds, and when a stream that dropped is back.
 
 ## Acting from the page
 
@@ -265,8 +266,9 @@ key, run by the server in the task's repository, with `REX_BLOCK` unset so it's 
 task or coordinator: a second, from this page or another, is refused (409) while the
 first runs. An action answers `{ok, said, error}`: the command's first line, or its
 error. Accept, drop, start, resume and writing a tour take seconds, so they answer
-`{ok, running: true}` at once, the task's mark spins, and what it said comes as a
-`done` event, `{repo, task, action, ok, said, error, force}`, to every page.
+`{ok, running: true, act}` at once, the task's mark spins, and what it said comes as a
+`done` event, `{act, repo, task, action, ok, said, error, force}`, to every page; the one
+that started it knows it by its `act`.
 
 | Action | Body | Runs |
 | --- | --- | --- |

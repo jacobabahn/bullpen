@@ -66,7 +66,7 @@ pub fn stream(app: App, watch: Option<Watch>, mut at: At) -> Sse<impl Stream<Ite
         tokio::spawn(follow(latest.clone(), app.transcripts, w.target, at.chat.clone(), tx));
     }
     let (heard, missed, done) = app.runner.done(at.done);
-    at.done = Some(heard);
+    at.done = heard;
     // one missed while the stream lagged is gone
     let done = tokio_stream::iter(missed).chain(BroadcastStream::new(done).filter_map(Result::ok));
     let fleet = WatchStream::new(latest).map(Out::Fleet);
@@ -99,7 +99,7 @@ fn event(at: &mut At, out: Out) -> Event {
         Out::Prompt(v) => ("prompt", json(&v)),
         Out::Screen(v) => ("screen", json(&v)),
         Out::Done((n, v)) => {
-            at.done = Some(n);
+            at.done = n;
             ("done", json(&v))
         }
         Out::Ping => ("ping", "{}".into()),

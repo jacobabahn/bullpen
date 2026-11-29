@@ -13,8 +13,8 @@ use std::sync::OnceLock;
 pub struct At {
     /// the snapshot's number; 0 when it has none of this server's
     pub fleet: u64,
-    /// the last `done` event's number; None when it has heard none of this server's
-    pub done: Option<u64>,
+    /// the last `done` event's number; 0 when it has heard none of this server's
+    pub done: u64,
     /// how far it has read the chat; None when it isn't known
     pub chat: Option<Position>,
 }
@@ -22,7 +22,7 @@ pub struct At {
 impl At {
     /// An event's id: `server.snapshot.done[.cursor.transcript]`.
     pub fn id(&self) -> String {
-        let mut id = format!("{}.{}.{}", server(), self.fleet, self.done.unwrap_or(0));
+        let mut id = format!("{}.{}.{}", server(), self.fleet, self.done);
         if let Some(p) = &self.chat {
             id.push_str(&format!(".{}.{}", p.cursor, p.transcript));
         }
@@ -39,7 +39,7 @@ impl At {
         let ours = parts[0] == server();
         At {
             fleet: if ours { fleet } else { 0 },
-            done: ours.then_some(done),
+            done: if ours { done } else { 0 },
             chat: number(3).map(|cursor| Position {
                 cursor,
                 transcript: parts.get(4).copied().unwrap_or("").into(),
@@ -49,7 +49,7 @@ impl At {
 }
 
 /// This run of the server.
-fn server() -> &'static str {
+pub fn server() -> &'static str {
     static NAME: OnceLock<String> = OnceLock::new();
     NAME.get_or_init(|| {
         let since = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();

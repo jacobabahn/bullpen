@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 
@@ -32,6 +33,7 @@ pub struct Runner {
     bullpen: PathBuf,
     state: PathBuf,
     busy: Arc<Mutex<HashMap<String, String>>>,
+    started: AtomicU64,
     ended: Mutex<Ended>,
     done: broadcast::Sender<Done>,
 }
@@ -55,6 +57,7 @@ impl Runner {
             bullpen: bullpen.to_path_buf(),
             state: state.to_path_buf(),
             busy: Arc::default(),
+            started: AtomicU64::new(0),
             ended: Mutex::default(),
             done: broadcast::channel(KEPT).0,
         }
@@ -93,19 +96,28 @@ impl Runner {
         })
     }
 
-    /// The `done` events for a stream whose page has heard them up to number `since`
-    /// (None: it's to hear those from now on): the number it has heard up to, those it
-    /// missed, and the ones to come, none of them twice.
-    pub fn done(&self, since: Option<u64>) -> (u64, Vec<Done>, broadcast::Receiver<Done>) {
+    /// A slow action's ID, in its answer and in its `done`: the page that started it
+    /// tells its end from any other's by it, and by its first part which run of the
+    /// server took it.
+    pub fn name(&self) -> String {
+        let n = self.started.fetch_add(1, Ordering::Relaxed) + 1;
+        format!("{}.{n}", crate::resume::server())
+    }
+
+    /// The `done` events for a stream whose page has heard them up to number `since` (a
+    /// new page: 0): the number it has heard up to, those it missed (of the last KEPT),
+    /// and the ones to come, none of them twice.
+    pub fn done(&self, since: u64) -> (u64, Vec<Done>, broadcast::Receiver<Done>) {
         let ended = self.ended.lock().unwrap();
-        let heard = since.unwrap_or(ended.n).min(ended.n);
+        let heard = since.min(ended.n);
         let missed = ended.last.iter().filter(|(n, _)| *n > heard).cloned().collect();
         (heard, missed, self.done.subscribe())
     }
 
-    /// Tell the streams a slow action ended.
-    pub fn finished(&self, repo: &str, id: &str, action: &str, said: &Said) {
+    /// Tell the streams a slow action (its `name`) ended.
+    pub fn finished(&self, name: &str, repo: &str, id: &str, action: &str, said: &Said) {
         let mut v = said.json();
+        v["act"] = json!(name);
         v["repo"] = json!(repo);
         v["task"] = json!(id);
         v["action"] = json!(action);

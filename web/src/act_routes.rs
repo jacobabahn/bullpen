@@ -45,7 +45,8 @@ async fn run(runner: &Arc<Runner>, w: &Whose, args: Vec<String>) -> act::Said {
 }
 
 /// An action: its command, one at a time per task. A quick one answers with what it
-/// said; a slow one answers `{ok, running: true}` now, and a `done` event later.
+/// said; a slow one answers `{ok, running: true, act}` now, and a `done` event with that
+/// `act` later.
 async fn act(
     State(app): State<App>,
     Path((repo, id, action)): Path<(String, String, String)>,
@@ -65,12 +66,14 @@ async fn act(
     };
     if act::slow(&action) {
         let runner = app.runner.clone();
+        let name = runner.name();
+        let answer = json!({"ok": true, "running": true, "act": name});
         tokio::task::spawn_blocking(move || {
             let said = runner.run(&w.root, &args);
             drop(claim); // free before the event: the page may act again on hearing it
-            runner.finished(&w.repo, &w.id, &action, &said);
+            runner.finished(&name, &w.repo, &w.id, &action, &said);
         });
-        return Json(json!({"ok": true, "running": true})).into_response();
+        return Json(answer).into_response();
     }
     let said = run(&app.runner, &w, args).await;
     drop(claim);

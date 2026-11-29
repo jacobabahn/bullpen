@@ -130,8 +130,8 @@ bare 403. A task or coordinator is named by its repository's name and its ID
 
 A POST answers `{ok, said, error}`: the command's first line, or its error. Accept,
 drop, start, resume and writing a tour take seconds, so they answer at once with
-`{ok, running: true}`; the task's mark spins (from the event stream) until its file
-changes, and the line it said comes as a `done` event.
+`{ok, running: true, act}`; the task's mark spins (from the event stream) until its file
+changes, and the line it said comes as a `done` event with the same `act`.
 
 ### Events
 One stream per page, `EventSource('/events?watch=…')`; switching chats opens a new one.
@@ -147,7 +147,7 @@ transcript.
 | `chat` | the watched transcript grew | `{items, cursor, transcript}`: the new items, and items changed (a tool line whose call finished) by their `id`; or the whole chat as `/api/chat` has it, with `reset: true`, when it moved to another transcript, the file was written anew or the stream fell behind |
 | `prompt` | on connecting, then when it changes: read every second while the watched agent is blocked | the card `/api/prompt` has, or `null` when the prompt is gone |
 | `screen` | `>_` is open, every second while it changes | `{lines, at, prompt, error}` |
-| `done` | an action ran in the background finished | `{repo, task, action, ok, said, error, force}` (`force`: a drop the worktree refused) |
+| `done` | an action ran in the background finished | `{act, repo, task, action, ok, said, error, force}` (`force`: a drop the worktree refused) |
 | `ping` | every 15 seconds, and on connecting with nothing missed | `{}`; tells the page it's open, and keeps proxies and Safari from closing the stream |
 
 ### From a change on disk to the page

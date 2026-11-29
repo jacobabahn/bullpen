@@ -111,21 +111,22 @@ fn a_task_is_acted_on_once_at_a_time() {
 #[test]
 fn a_stream_hears_each_ended_action_once() {
     let r = Runner::new(Path::new("/nowhere/bullpen"), Path::new("/nowhere"));
-    let end = |id: &str| r.finished("proj", id, "accept", &said(true, "done", ""));
+    let end = |id: &str| r.finished(&r.name(), "proj", id, "accept", &said(true, "done", ""));
     end("BP-1");
-    // a new page: from now on
-    let (heard, missed, mut rx) = r.done(None);
-    assert_eq!((heard, missed.len()), (1, 0));
+    // a new page: what's kept, which it knows none of, and those to come
+    let (heard, missed, mut rx) = r.done(0);
+    assert_eq!((heard, missed.len()), (0, 1));
     end("BP-2");
     let (n, v) = rx.try_recv().unwrap();
     assert_eq!((n, v["task"].as_str()), (2, Some("BP-2")));
+    assert_ne!(v["act"], missed[0].1["act"], "each action has an ID of its own");
     // one whose page heard up to the first: the second, and not again
-    let (heard, missed, mut rx) = r.done(Some(1));
+    let (heard, missed, mut rx) = r.done(1);
     assert_eq!(heard, 1);
     assert_eq!(missed.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [2]);
     assert!(rx.try_recv().is_err());
     // only the last are kept, and a number past them all is now
     (0..100).for_each(|_| end("BP-3"));
-    assert_eq!(r.done(Some(2)).1.len(), KEPT);
-    assert_eq!(r.done(Some(9999)).0, 102);
+    assert_eq!(r.done(2).1.len(), KEPT);
+    assert_eq!(r.done(9999).0, 102);
 }

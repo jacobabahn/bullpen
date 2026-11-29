@@ -184,10 +184,14 @@ class ResumeTest(ChatCase):
         status, _, out = self.request("/api/act/proj/BP-1/accept", "POST", POST, b"{}")  # it isn't ready: it fails
         self.assertEqual((status, json.loads(out)["running"]), (200, True))
         done, after = self.until(event, "done")
+        self.assertEqual(done["act"], json.loads(out)["act"])  # how the page that started it knows it
         self.assertEqual((done["task"], done["action"], done["ok"]), ("BP-1", "accept", False))
         conn.close()
-        for query, header, heard in (("watch=proj/BP-1", last, [done]), (f"watch=proj/BP-1&last={last}", None, [done]),
-                                     ("watch=proj/BP-1", after, []), ("", None, [])):
+        # a new page, and one whose stream is from an earlier run of the server, may have
+        # started it: they're told, and the page knows its own by `act`
+        earlier = ".".join(["1-1", *after.split(".")[1:]])
+        for query, header, heard in (("watch=proj/BP-1", earlier, [done]), (f"last={earlier}", None, [done]), ("watch=proj/BP-1", last, [done]), (f"watch=proj/BP-1&last={last}", None, [done]),
+                                     ("watch=proj/BP-1", after, []), ("", None, [done])):
             event, conn = self.events(query, header)
             self.assertEqual([d for n, d in self.heard(event, conn) if n == "done"], heard, (query, header))
             conn.close()

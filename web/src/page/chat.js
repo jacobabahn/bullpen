@@ -202,11 +202,11 @@ function chatUrl(sel, before) {
   return `/api/chat/${encodeURIComponent(sel.repo)}/${encodeURIComponent(sel.id)}?${q}`;
 }
 
-async function readChat(sel) {
+async function readChat(sel, again = false) {
   const key = keyOf(sel);
   const mine = { key, state: "loading", items: [] };
   chat = mine;
-  drawItems(true);
+  if (!again) drawItems(true);
   let res, body;
   try {
     res = await fetch(chatUrl(sel), { headers: { Accept: "application/json" } });

@@ -10,7 +10,7 @@ const act = {
   prompt: null, // the watched agent's prompt (the `prompt` event's card), or null
   pressed: {}, // prompt ID -> {key, sending, sent}
   refused: "", // why the last press was refused: said with the prompt there then, until it goes
-  running: new Map(), // "repo/id" -> the slow action this page started, until its done
+  running: new Map(), // "repo/id" -> the slow action this page started, until its done: {action, id (once the server took it), early}
   sent: [], // {key, text, at}: sent from here, a faint bubble until its chat has it
   hint: null, // {text, warn}: what the composer's last send said
   instead: false, // "No, and tell Claude…" was pressed: the composer asks what instead
@@ -102,7 +102,10 @@ function heardDone(e) {
 /** A slow action ended: say what it said; a drop the worktree refused asks to drop anyway. */
 function finished(d) {
   const k = `${d.repo}/${d.task}`;
-  if (!act.running.has(k)) return; // another page's
+  const r = act.running.get(k);
+  if (!r) return; // another page's
+  if (!r.id) return void r.early.push(d); // its POST isn't answered yet: whether this is its end is known then
+  if (r.id !== d.act) return; // another page's, or an earlier one's
   act.running.delete(k);
   toast(d.ok ? d.said || `${d.task}: done` : `${d.task}: ${d.error}`, !d.ok);
   const sel = route();
@@ -145,7 +148,7 @@ function overlay(id, el) {
  * or a coordinator, Open in Rex (on the Mac: it moves the Rex app). */
 function actions(r, sel) {
   if (!r) return [];
-  const busy = act.running.get(`${r.repo}/${r.id}`);
+  const busy = (act.running.get(`${r.repo}/${r.id}`) || {}).action;
   const b = (label, action, cls, title) => h("button", { class: `btn ${cls || ""}`, type: "button", "data-act": action,
     disabled: !!busy, title: title || false }, busy === action ? [mark("working"), DOING[action]] : label);
   const rex = MAC ? b("Open in Rex", "go", "", "bullpen go --switch: the Rex app shows its pane") : null;
@@ -169,12 +172,17 @@ async function run(action, body) {
   const sel = route();
   if (!sel) return null;
   const k = keyOfTask(sel), slow = action in DOING;
-  if (slow) act.running.set(k, action);
+  const mine = { action, id: null, early: [] };
+  if (slow) act.running.set(k, mine);
   drawHead();
   drawSide();
   const out = await post(actUrl(sel, action), body);
   if (slow && !out.running) act.running.delete(k);
-  if (slow && out.running) setTimeout(() => act.running.get(k) === action && (act.running.delete(k), drawHead(), drawSide()), 5 * 60 * 1000);
+  if (slow && out.running) {
+    mine.id = out.act;
+    for (const d of mine.early) finished(d);
+    setTimeout(() => act.running.get(k) === mine && (act.running.delete(k), drawHead(), drawSide()), 5 * 60 * 1000);
+  }
   if (!out.ok) toast(out.error || "It didn't work.", true);
   else if (!out.running && out.said) toast(out.said);
   drawHead();

@@ -3,6 +3,8 @@
 
 let lastId = ""; // the last event's id, on whatever stream: one opened again goes on from there
 let heardAt = 0; // when the stream was last heard, or opened: the server pings it every 15 s
+let watched; // the key of what the stream watches, once there's one
+let reread; // the timer that reads a chat again that couldn't be
 let hiddenAt = 0; // when the page was hidden (the phone slept, another tab)
 const QUIET = 40 * 1000; // a stream quiet for this long is dead, whatever the browser says
 const ASLEEP = 5 * 1000; // hidden for this long, the phone may have cut it without saying
@@ -16,6 +18,7 @@ function watch(sel, dropped = false) {
   clearTimeout(retry);
   heardAt = Date.now();
   const key = keyOf(sel), q = [];
+  watched = key;
   if (sel) q.push(`watch=${enc(sel.repo)}/${enc(sel.id)}${isCoordId(sel.id) ? "" : "/" + sel.who}`);
   if (sel && sel.view === "term") q.push("screen=1");
   if (sel && chat && chat.key === key && chat.state === "ok" && chat.cursor != null) {
@@ -29,9 +32,9 @@ function watch(sel, dropped = false) {
     live = true;
     heardAt = Date.now();
     drawSide();
-    const unread = chat && chat.key === key && chat.state === "error" && (dropped || chat.lost);
+    const unread = dropped && chat && chat.key === key && chat.state === "error";
     dropped = false;
-    if (unread) openChat(route());
+    if (unread) openChat(route(), true);
   };
   mine.onerror = () => {
     live = false;
@@ -68,24 +71,33 @@ function watch(sel, dropped = false) {
 }
 
 /** An event's id: its first part is the server's run. Another than before has forgotten
- * the actions the last one ran, so none of them will end here. */
+ * the actions the earlier one took, so none of them will end here; one it took itself,
+ * before this stream was open, will. */
 function heardId(id) {
   if (!id) return;
-  if (lastId && id.split(".")[0] !== lastId.split(".")[0] && act.running.size) {
-    act.running.clear();
-    drawSide();
-    drawHead();
+  const run = id.split(".")[0];
+  if (run !== lastId.split(".")[0]) {
+    const forgotten = [...act.running].filter(([, r]) => r.id && r.id.split(".")[0] !== run);
+    for (const [k] of forgotten) act.running.delete(k);
+    if (forgotten.length) {
+      drawSide();
+      drawHead();
+    }
   }
   lastId = id;
 }
 
 /** Read the chat, then open its stream from where it was read to, so nothing falls
- * between the two. */
-async function openChat(sel) {
+ * between the two. One the server didn't answer for is read again in 3 seconds (what's
+ * shown stays meanwhile), or when a stream that dropped is back. */
+async function openChat(sel, again = false) {
   const key = keyOf(sel);
-  await readChat(sel);
-  const now = route();
-  if (now && keyOf(now) === key) watch(now);
+  clearTimeout(reread);
+  await readChat(sel, again);
+  const now = route(), c = chat;
+  if (!now || keyOf(now) !== key || !c || c.state === "loading") return;
+  if (c.state === "ok" || watched !== key) watch(now);
+  if (c.lost) reread = setTimeout(() => chat === c && route() && openChat(route(), true), 3000);
 }
 
 /** Open the stream again if it has been quiet too long to be open. */
