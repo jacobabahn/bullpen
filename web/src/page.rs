@@ -26,7 +26,6 @@ const FILES: &[(&str, &str, &str)] = &[
     ("/strip.js", JS, include_str!("page/strip.js")),
     ("/stream.js", JS, include_str!("page/stream.js")),
     ("/act.js", JS, include_str!("page/act.js")),
-    ("/place.js", JS, include_str!("page/place.js")),
     ("/drawers.js", JS, include_str!("page/drawers.js")),
     ("/cards.js", JS, include_str!("page/cards.js")),
     ("/composer.js", JS, include_str!("page/composer.js")),

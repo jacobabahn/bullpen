@@ -30,7 +30,7 @@ board runs. It updates by itself.
 - a chat for each coordinator, worker and reviewer, from its Claude Code transcript;
 - prompt cards: a permission prompt (from the pane's screen), an AskUserQuestion
   (from the transcript), and a coordinator's `bullpen ask` question;
-- typing to a worker (`tell`) or a coordinator (`say`), and the header's actions:
+- typing to a worker (`tell`) or a coordinator (`say`), and the task's actions:
   accept, drop, diff, tour (read), start, resume;
 - `>_`: the pane's screen, live, in its colours;
 - pushed updates, a phone layout, light and dark;
@@ -322,10 +322,15 @@ options that are buttons large enough for a thumb, each with its key.
 19. **One line.** A line break in what you type is sent as a space in v1 (as a paste on
     the board is), since typing a line break into the pane would send it early.
 
-### The header's actions
-20. **The task's keys, as buttons, through the same commands.** A ready or finished
-    task: its risk chip, the size of its change, where it stands, then Diff, Tour, Drop
-    and Accept. A queued task: Start. A stopped one: Resume. Accept and drop ask first,
+### The header and the task's actions
+20. **The task's keys, as buttons, through the same commands**, in a strip right above the
+    message box, with what there is to decide: what you decide is by where you type, and
+    the header is one bar saying what you're looking at (BP-256, which the person picked
+    from prototypes). A ready or finished task: its risk, the size of its change, its pull
+    request or "Local branch", then Diff, Tour and Accept (Close). In review: its round,
+    Diff and Tour. A stopped one: why, Diff and Resume. A queued one: what it waits on, and
+    Start. With nothing to do there's no strip, nor for one that needs you: its card asks.
+    Drop, which nobody presses often, is in the header's `⋯`. Accept and drop ask first,
     in the board's words (`board/src/model/confirm.rs`), risky ones in red; a drop the
     worktree refuses offers "Drop anyway" (`--force`). The board's letters press them for
     the task that's open (`a` `d` `v` `g` `s` `r`): Accept takes two keys (`a`, then `y`
@@ -335,12 +340,13 @@ options that are buttons large enough for a thumb, each with its key.
     phone): `bullpen diff`'s files, then their hunks; a tour's steps with their notes
     and hunks from `--step`. With no tour, Tour starts writing one and opens it when
     the task's file says it's written. Commenting stays on the board.
-22. **Open in Rex** (`bullpen go --switch`) on the Mac only: it moves the Rex app.
+22. **Open in Rex** (`bullpen go --switch`) on the Mac only, in the header's `⋯`: it moves
+    the Rex app.
 
 ### `>_`: the pane's screen
 23. **The end of the screen, in its colours**, from `bullpen peek --vt` (the coloured
-    lines the board's `p` shows), as the chat's other view, polled each second while
-    open. `screen.rs` turns SGR codes into spans with classes (the CSP allows no inline
+    lines the board's `p` shows), as the chat's other view (one `>_` button in the header,
+    pressed while it shows), polled each second while open. `screen.rs` turns SGR codes into spans with classes (the CSP allows no inline
     style): the screen is a terminal panel in one palette, a dark background and xterm's
     256 colours as they are, the same in the page's light and dark (the page doesn't
     theme the 16), so each pair reads as it did in the pane; a true colour is the
@@ -350,8 +356,9 @@ options that are buttons large enough for a thumb, each with its key.
     No arbitrary keys in v1: the page's own keys (decisions 20, 27) never go to a pane.
 
 ### Phone
-25. **The sidebar is a screen of its own**; a chat has a back button, its actions move
-    to a row under the header, the card's options grow to 50 points, inputs are 16
+25. **The sidebar is a screen of its own**; a chat has a back button, Worker/Reviewer
+    is a row under the header, the strip's buttons a row under its words, 44 points tall
+    with Accept the widest, the card's options grow to 50 points, inputs are 16
     points (so Safari doesn't zoom), and the composer sits above the home indicator.
     `>_` scrolls sideways rather than wrap a terminal's lines.
 
@@ -383,8 +390,7 @@ options that are buttons large enough for a thumb, each with its key.
       (`needs`, `active`, `done`) stay, for ⌘K and `n`.
     - **Its width is the person's**: its right edge is dragged (or moved with the keys, as
       a `separator`), from 260 px to what leaves the main part 420, where a card still
-      fits and the chat's header does with its actions over its title (the confirm opens
-      under them, however many rows they take); 356 to begin with, and on a double-click.
+      fits and the chat's header does; 356 to begin with, and on a double-click.
       It's kept in that browser and there before the first paint; a window too small for it
       shows what fits and changes nothing kept. A phone has no edge to drag (BP-252).
     - A page opened with no address goes to the coordinator last opened in that browser,

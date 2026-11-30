@@ -309,7 +309,7 @@ class WebTest(WebCase):
 
     def test_the_pages_keys_are_documented(self):
         """Each key in the page's list (?) is in docs/web.md's table, and each letter that
-        presses a button of the header's is in the list and names a button there is."""
+        presses a button of the task's is in the list and names a button there is."""
         js = (PAGE / "keys.js").read_text()
         listed = {k for ks in re.findall(r'^    \["([^"]+)", "', js, re.M) for k in ks.split()}
         self.assertLessEqual({"j", "k", "a", "y", "?"}, listed)
@@ -318,9 +318,20 @@ class WebTest(WebCase):
         self.assertLessEqual(listed, set(re.findall(r"`([^`]+)`", rows)))
         pressed = dict(re.findall(r'(\w): "(\w+)"', re.search(r"const ACT_KEYS = \{(.+?)\}", js)[1]))
         self.assertLessEqual(set(pressed), listed)
-        act = (PAGE / "act.js").read_text()
         for action in pressed.values():
-            self.assertRegex(act, rf'\bb\([^\n]*"{action}"')
+            self.assertIn(action, self.buttons("strip.js") | self.buttons("head.js"))
+
+    def buttons(self, script):
+        """The actions a script of the page's makes a button for."""
+        return set(re.findall(r'\bactBtn\(r, .*?, "([a-z]+)"[,)]', (PAGE / script).read_text()))
+
+    def test_a_tasks_actions_are_in_the_strip_and_drop_in_the_headers_menu(self):
+        """Each is in one place, so a letter has one button to press."""
+        strip, menu = self.buttons("strip.js"), self.buttons("head.js")
+        self.assertEqual(strip, {"accept", "diff", "tour", "start", "resume"})
+        self.assertEqual(menu, {"drop", "go"})
+        for f in PAGE.glob("*.js"):
+            self.assertEqual("actBtn(r, " in f.read_text(), f.name in ("strip.js", "head.js"), f.name)
 
     def test_anyone_else_gets_a_bare_403_logged(self):
         self.serve()

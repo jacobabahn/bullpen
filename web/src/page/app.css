@@ -398,8 +398,8 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
 .strip.ready, .strip.finished { background: var(--green-fill); border-color: transparent; }
 .strip.stopped { border-color: var(--red); }
 .strip-words { flex: 1 1 auto; min-width: 0; max-width: 100%; display: flex; align-items: center; }
-.strip-words > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.strip-words > .num { flex-shrink: .02; } /* the last gives way first */
+.strip-words > * { flex-shrink: 50; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.strip-words > .num { flex-shrink: 1; } /* after the rest */
 .strip-words > .risk { flex: none; font-weight: 600; color: var(--amber-ink); }
 .strip-words > .risk.low { color: var(--green-ink); }
 .strip-words > .risk.high { color: var(--red-ink); }
@@ -499,7 +499,7 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
 .btn.red, .btn.red:hover:not(:disabled) { background: var(--red); border-color: var(--red); color: var(--on-go); }
 .btn .m { width: 13px; height: 13px; flex: none; }
 
-.confirm { position: absolute; right: 20px; top: var(--under, 64px); width: 340px; background: var(--raised); border-radius: 14px;
+.confirm { position: absolute; right: 20px; top: calc(64px + env(safe-area-inset-top)); width: 340px; background: var(--raised); border-radius: 14px;
   box-shadow: 0 0 0 1px var(--line-2), var(--shadow); padding: 16px; z-index: 12; }
 .confirm.risky { box-shadow: 0 0 0 1.5px var(--red), var(--shadow); }
 .confirm h4 { margin: 0 0 6px; font: 600 15px/1.35 var(--round); }

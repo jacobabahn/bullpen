@@ -179,9 +179,7 @@ first paint. The page draws what the server sends and decides little itself.
   the main part 420 (Esc during a drag puts it back, and a double-click sets the usual
   356). The edge takes the keyboard too: left and right move it 16 px, Home and End go to
   its limits, Enter sets the usual. The list keeps its place meanwhile. A window too small
-  for the width shows what fits, and a bigger one has it back. With little room beside the
-  chat's title its actions go over it, in as many rows as they take, and the confirm opens
-  under them.
+  for the width shows what fits, and a bigger one has it back.
 - **⌘K** (ctrl-K) finds any row by ID, title or repository, in the server's groups (Needs
   you, Active, Done); its first row is the next that needs you. **n** ([Keys](#keys))
   goes straight there, and on to the next each time: what needs you or stopped
@@ -202,8 +200,22 @@ first paint. The page draws what the server sends and decides little itself.
   compacted", "Interrupted"), errors in red, and the cards that ask (below). What the agent said is the item's `html` (escaped by the server), else its
   text as plain text; everything else goes in as text. A server that doesn't serve
   chats yet gets "Chat isn't served yet".
-- **`>_`**, beside Chat in the header, shows the agent's pane's screen in place of its
-  chat: the end of it, in its colours, on a dark terminal panel in both themes, in a
+- **The header** is one bar saying what's shown: its mark, its title on one line (whole in
+  its tooltip), and under it its ID, where it stands, the model (the worker's, or in a
+  reviewer's chat the reviewer's) and its repository, when the title doesn't name it. On
+  its right are Worker/Reviewer (once there's a review), `>_`, and `⋯` with Open in Rex and
+  Drop (when there's either: [Acting from the page](#acting-from-the-page)). The role is
+  said only where nothing else does (a reviewer's chat with no review to switch from). A
+  `fleet` event redraws it in place: an open menu stays open, with the keyboard.
+- **The strip**, right above the message box, in the chat and in `>_`, has what there is to
+  decide, and is there only when there's something to do: a ready task's risk (its reason
+  in the tooltip), the size of its change and its pull request, or "Local branch"; a
+  finished one's the same; in review, which round; a stopped one's why; what a queued one
+  waits on; and their buttons. It's green when it's ready or finished, and has a red edge
+  when it stopped. A task that needs you has its card in the chat, and no strip. A chat
+  (or a screen) at its end stays there when the strip comes and goes.
+- **`>_`**, a button in the header, shows the agent's pane's screen in place of its
+  chat, and is pressed while it does (it goes back to the chat): the end of it, in its colours, on a dark terminal panel in both themes, in a
   monospace face sized so 80 columns (or its widest line) fit across, from 13 px down to
   9 (11 on a phone); narrower than that, it scrolls sideways. It updates with each `screen` event
   (the stream is opened again with `screen=1`, from the chat's `cursor`, so the chat
@@ -212,10 +224,13 @@ first paint. The page draws what the server sends and decides little itself.
   changed meanwhile is refused and nothing is pressed: [Prompts](#prompts)), and the
   chat's composer (`tell`, or a coordinator's `say`). No other keys.
 - **On a phone** (720 px wide or less) the sidebar is a screen of its own, as wide as the
-  phone, with the row you were on outlined, and a chat has a back button to it. The header's actions are a row under it, a card's options are at
+  phone, with the row you were on outlined, and a chat has a back button to it. Worker/Reviewer is a row under the
+  header, the strip's words are on one line and its buttons on the next, 44 points tall with
+  Accept the widest, a card's options are at
   least 50 points tall, and a drawer takes the whole screen. The page never scrolls
   sideways: a wide table, code and the pane's screen scroll in their own boxes. On any
-  touch screen the inputs are 16 px, so Safari doesn't zoom in, and the page keeps clear of
+  touch screen the inputs are 16 px, so Safari doesn't zoom in, the header's and the
+  strip's buttons are 44 px, and the page keeps clear of
   the notch and the home indicator (`env(safe-area-inset-…)`).
 - **Light and dark** follow the system; the sidebar's button at the top (a moon, or a sun in the dark) switches, and the page
   remembers it in that browser.
@@ -236,13 +251,14 @@ an agent's pane.
 | `a` | ask to accept the task that's open, or to close a finished one |
 | `d` | ask to drop it |
 | `y` | yes to the question on screen |
-| `esc` | one thing a press, the one on top first: close ⌘K, the list of keys, the question (as Cancel) or the drawer, or leave the message box or a reply line |
+| `esc` | one thing a press, the one on top first: close ⌘K, the list of keys, the `⋯` menu, the question (as Cancel) or the drawer, or leave the message box or a reply line |
 | `v` `g` | its diff, its tour |
 | `s` `r` | start it, when it's queued; resume it, when it stopped |
 | `i` | the cursor in the message box |
 | `?` | the list of keys, and away again; the sidebar's `?` button opens it too (not on a phone) |
 
-- **A letter does what the header's button for it does** (its tooltip has the key), to the
+- **A letter does what the task's button for it does** (in the strip, or Drop in `⋯`, which
+  needn't be open; its tooltip has the key), to the
   task that's open, never the row highlighted; nothing when that button isn't there or is
   disabled, nor while the page is Reconnecting.
 - **Accept takes two keys**: `a` only asks. The question is the task's it names: it closes
@@ -256,10 +272,11 @@ an agent's pane.
   Enter doesn't press the button a question puts under it.
 - **Letters do nothing** in a text field, with ctrl, alt or ⌘ held, while composing, or
   while ⌘K is open; under a question only `y`, `esc` and `?` work, and in a drawer or the
-  list only `esc` and `?`. What's typed on while a message or a reply is being sent, in the
+  list only `esc` and `?`. In the `⋯` menu the arrows, `Home` and `End` go through it, `⏎`
+  chooses, `esc` and Tab close it, and the one letter that works is `d`, when Drop is in it. What's typed on while a message or a reply is being sent, in the
   half second after a reply's `⏎`, or when a text field goes from under it (a card answered
   elsewhere), isn't taken for letters either, until a pause of 2 seconds.
-- **Afterwards** the keyboard is back where it was (a row, a header's button) or on the
+- **Afterwards** the keyboard is back where it was (a row, a task's button, `⋯`) or on the
   page, never in the message box: after a message is sent the cursor goes back there (and to
   a reply's line when it's refused) only if you haven't gone elsewhere meanwhile. A drawer
   has the keyboard when it opens, and again after ⌘K or the list, so the arrows scroll it.
@@ -382,11 +399,13 @@ that started it knows it by its `act`.
   into something half-typed in the input box (Enter would send it along): it says so,
   under the composer, and sends nothing. `say` types once the coordinator's input is
   empty, as it always has. What you sent shows as a faint bubble until its chat has it.
-- **The header's actions** are the task's keys on the board: a ready or finished task
-  has its risk, Diff, Tour (ready only), Drop and Accept (Close when it's finished); a
-  queued one Start; a stopped one Resume; one in review Diff and Tour; any agent
-  running, and a coordinator, Open in Rex (not on a phone: it moves the Rex app). Most
-  have [a key](#keys).
+- **The task's actions** are its keys on the board, as buttons in the strip above the
+  message box: a ready or finished task has Diff, Tour (ready only) and Accept (Close when
+  it's finished); a queued one Start; a stopped one Diff and Resume; one in review Diff and
+  Tour. The header's `⋯` has Drop (queued, stopped, ready and finished ones) and, for any
+  agent running, and a coordinator, Open in Rex (not on a phone: it moves the Rex app). Most
+  have [a key](#keys). While one runs, its button says so and none can be pressed; a drop
+  says so on `⋯` and in the strip.
   Accept and Drop ask first in the board's words, red when it's risky; a drop the
   worktree refuses (uncommitted changes) asks again, to drop anyway (`--force`).
 - **Diff and Tour** open in a drawer beside the chat: `bullpen diff`'s files, then
