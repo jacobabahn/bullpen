@@ -3,17 +3,20 @@
 "use strict";
 const { CHAT, fleet, blocked, many, counted, iso } = require("./data.js");
 
-const asking = { who: "worker", id: "p1", question: "Do you want to proceed?", asked: ["Bash command", "rm -r " + "build/cache/".repeat(20)], options: [{ key: "1", label: "Yes" }, { key: "2", label: "No" }] };
+const asking = { who: "worker", id: "p1", question: "Do you want to proceed?", asked: ["Bash command", "rm -r " + "build/cache/".repeat(20)],
+  options: [{ key: "1", label: "Yes" }, { key: "2", label: "No" }] };
 
 // Each rule, and its check.
 module.exports = {
   "A phone opens on the list, which fills it; a row opens its chat, and back goes to where the list was, the row outlined": async (t) => {
     const v = await t.open("", { size: "phone", fleet: many() });
-    t.is("the list", [await v.hash(), await v.run(() => document.getElementById("side").offsetWidth), await v.run(() => document.getElementById("main").offsetWidth)], ["", 390, 0]);
+    t.is("the list", [await v.hash(), await v.run(() => document.getElementById("side").offsetWidth), await v.run(() => document.getElementById("main").offsetWidth)],
+      ["", 390, 0]);
     await v.run(() => { document.getElementById("groups").scrollTop = 300; });
     await v.settle();
     const { id, hash, x, y } = await v.run(() => { // one that's in sight, so that a tap needn't scroll to it
-      const box = document.getElementById("groups").getBoundingClientRect(), row = [...document.querySelectorAll("#groups .nest a.row")].find((e) => e.getBoundingClientRect().top > box.top + 150);
+      const box = document.getElementById("groups").getBoundingClientRect(),
+        row = [...document.querySelectorAll("#groups .nest a.row")].find((e) => e.getBoundingClientRect().top > box.top + 150);
       return { id: row.querySelector(".id").textContent, hash: row.hash, x: 150, y: row.getBoundingClientRect().top + 12 };
     });
     await v.p.touchscreen.tap(x, y);
@@ -27,7 +30,8 @@ module.exports = {
       const v = await t.open("", { size, fleet: blocked() });
       for (const s of ['[data-side="done"]', '[data-side="quiet"]']) await v.p.tap(`#side ${s}`);
       t.is(`${size}: small`, await v.small("#side a.row, #side button:not(.beyond)"), []);
-      t.is(`${size}: sideways`, [await v.sideways(), await v.run(() => { const g = document.getElementById("groups"); return g.scrollWidth <= g.clientWidth; })], [[], true]);
+      t.is(`${size}: sideways`, [await v.sideways(), await v.run(() => { const g = document.getElementById("groups"); return g.scrollWidth <= g.clientWidth; })],
+        [[], true]);
       t.is(`${size}: the keys' button`, await v.run(() => document.getElementById("help").getClientRects().length), 0);
     }
   },
@@ -44,7 +48,8 @@ module.exports = {
           tops.add(box.getBoundingClientRect().top);
           for (const c of document.querySelectorAll(".count")) {
             const r = c.querySelector(".chip").getBoundingClientRect();
-            for (const [x, at] of [[r.left + 3, r.top + r.height / 2], [r.right - 3, r.top + r.height / 2], [r.left + r.width / 2, r.top + 1], [r.left + r.width / 2, r.bottom - 1]]) {
+            for (const [x, at] of [[r.left + 3, r.top + r.height / 2], [r.right - 3, r.top + r.height / 2], [r.left + r.width / 2, r.top + 1],
+              [r.left + r.width / 2, r.bottom - 1]]) {
               const hit = document.elementFromPoint(x, at);
               if (!hit || hit.closest(".count") !== c) others.push(c.dataset.kind);
             }
@@ -67,7 +72,9 @@ module.exports = {
         t.is(`${at}: too faint`, await v.faint(".head, #strip"), []);
         t.is(`${at}: the rest`, await v.run(() => {
           const go = document.querySelector("#strip .go"), all = [...document.querySelectorAll("#strip .btn")];
-          return { widest: !go || all.every((b) => b === go || b.offsetWidth < go.offsetWidth), cut: all.filter((b) => { const s = b.querySelector("span"); return s.scrollWidth > s.clientWidth + 1; }).length, room: (document.getElementById("scroll") || document.getElementById("term")).clientHeight >= 200 };
+          return { widest: !go || all.every((b) => b === go || b.offsetWidth < go.offsetWidth),
+            cut: all.filter((b) => { const s = b.querySelector("span"); return s.scrollWidth > s.clientWidth + 1; }).length,
+            room: (document.getElementById("scroll") || document.getElementById("term")).clientHeight >= 200 };
         }), { widest: true, cut: 0, room: true });
         t.is(`${at}: at its end`, await v.atEnd(), true);
       }
@@ -78,7 +85,8 @@ module.exports = {
     const v = await t.open("#bullpen/BP-26", { size: "phone" });
     t.is("in rows", await v.run(() => {
       const box = (s) => document.querySelector(s).getBoundingClientRect();
-      return [box(".seg").top >= box(".head-title").bottom, box(".seg").width >= 390 - 24, box(".strip-acts").top >= box(".strip-words").bottom, box(".strip-words").height < 30];
+      return [box(".seg").top >= box(".head-title").bottom, box(".seg").width >= 390 - 24, box(".strip-acts").top >= box(".strip-words").bottom,
+        box(".strip-words").height < 30];
     }), [true, true, true, true]);
   },
 
@@ -96,9 +104,11 @@ module.exports = {
       await v.size(width, height);
       await v.focus("#say");
       t.is(`${width} by ${height}`, await v.run((least) => {
-        const box = (s) => document.querySelector(s).getBoundingClientRect(), words = [...document.querySelectorAll(".strip-words > *")].map((e) => e.getBoundingClientRect().right);
+        const box = (s) => document.querySelector(s).getBoundingClientRect(),
+          words = [...document.querySelectorAll(".strip-words > *")].map((e) => e.getBoundingClientRect().right);
         const oneRow = box(".strip-acts").top < box(".strip-words").bottom;
-        return { room: document.getElementById("scroll").clientHeight >= least, in: box(".composer").bottom <= innerHeight && box(".head").top === 0, meet: oneRow && Math.max(...words) > box(".strip-acts").left, wide: document.documentElement.scrollWidth > innerWidth };
+        return { room: document.getElementById("scroll").clientHeight >= least, in: box(".composer").bottom <= innerHeight && box(".head").top === 0,
+          meet: oneRow && Math.max(...words) > box(".strip-acts").left, wide: document.documentElement.scrollWidth > innerWidth };
       }, room), { room: true, in: true, meet: false, wide: false });
     }
   },
@@ -106,7 +116,8 @@ module.exports = {
   "The ⋯ menu opens whole, with 44 px items, and without Open in Rex; a press outside closes it": async (t) => {
     const v = await t.open("#bullpen/BP-26", { size: "narrow" });
     await v.p.tap("#more");
-    t.is("open", [await v.small("#menu button"), await v.covered("#menu button"), await v.run(() => { const r = document.getElementById("menu").getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })], [[], [], true]);
+    t.is("open", [await v.small("#menu button"), await v.covered("#menu button"),
+      await v.run(() => { const r = document.getElementById("menu").getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })], [[], [], true]);
     await v.p.touchscreen.tap(150, 350);
     t.is("closed", await v.top(), "");
     await v.p.tap("#more");
@@ -120,17 +131,23 @@ module.exports = {
 
   "A card's options are 50 px or more, and it, code, a table and the screen scroll in their own boxes": async (t) => {
     const wide = "wide ".repeat(60).trim();
-    const v = await t.open("#bullpen/BP-31", { size: "narrow", chat: [...CHAT, { id: "w", kind: "said", at: iso(1), html: `<pre><code>${wide.replace(/ /g, "_")}</code></pre><table><tr>${"<td>a_rather_long_cell</td>".repeat(12)}</tr></table>` }] });
+    const v = await t.open("#bullpen/BP-31", { size: "narrow",
+      chat: [...CHAT, { id: "w", kind: "said", at: iso(1),
+      html: `<pre><code>${wide.replace(/ /g, "_")}</code></pre><table><tr>${"<td>a_rather_long_cell</td>".repeat(12)}</tr></table>` }] });
     await v.send("prompt", asking);
-    t.is("the card", [await v.run(() => [...document.querySelectorAll(".opt")].every((e) => e.offsetHeight >= 50)), await v.sideways(), await v.run(() => { const s = document.getElementById("scroll"); return s.scrollWidth <= s.clientWidth; })], [true, [], true]);
+    t.is("the card", [await v.run(() => [...document.querySelectorAll(".opt")].every((e) => e.offsetHeight >= 50)), await v.sideways(),
+      await v.run(() => { const s = document.getElementById("scroll"); return s.scrollWidth <= s.clientWidth; })], [true, [], true]);
     await v.go("#bullpen/BP-31/term");
     await v.send("screen", { lines: ["M".repeat(200)] });
-    t.is("the screen", [await v.sideways(), await v.run(() => { const b = document.getElementById("term"); return [b.scrollWidth > b.clientWidth, parseFloat(getComputedStyle(document.getElementById("screen")).fontSize)]; })], [[], [true, 11]]);
+    t.is("the screen", [await v.sideways(), await v.run(() => { const b = document.getElementById("term"); return [b.scrollWidth > b.clientWidth,
+      parseFloat(getComputedStyle(document.getElementById("screen")).fontSize)]; })], [[], [true, 11]]);
   },
 
   "What's typed into is 16 px on any touch screen, and a drawer takes the whole phone": async (t) => {
-    const v = await t.open("#bullpen/BP-31", { size: "phone", fleet: (() => { const f = fleet(); Object.assign(f.repos[0].tasks[0].task, { ask: true, why: "Which?" }); return f; })() });
-    t.is("the box, a reply's line and ⌘K's", await v.run(() => ["#say", "[data-reply] input", "#pal-in"].map((s) => parseFloat(getComputedStyle(document.querySelector(s)).fontSize))), [16, 16, 16]);
+    const v = await t.open("#bullpen/BP-31", { size: "phone",
+      fleet: (() => { const f = fleet(); Object.assign(f.repos[0].tasks[0].task, { ask: true, why: "Which?" }); return f; })() });
+    t.is("the box, a reply's line and ⌘K's", await v.run(() => ["#say", "[data-reply] input",
+      "#pal-in"].map((s) => parseFloat(getComputedStyle(document.querySelector(s)).fontSize))), [16, 16, 16]);
     await v.go("#bullpen/BP-26");
     await v.p.tap("#strip [data-act=diff]");
     await v.sees("a drawer", () => { const r = document.getElementById("drawer").getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; }, [0, 0, 390, 664]);

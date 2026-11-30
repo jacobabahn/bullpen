@@ -23,7 +23,8 @@ async function pill(t, size, file, at) {
   const v = await t.open("#bullpen/BP-26", { size, chat: [{ id: "0", kind: "brief", at, file }, ...CHAT.slice(1)] });
   t.is(`${file} of ${at}, ${size}`, await v.run(() => {
     const el = document.querySelector(".brief"), kids = [...el.children], box = el.getBoundingClientRect();
-    return { tall: el.offsetHeight > 37, cut: kids.filter((x) => x.scrollWidth > x.clientWidth + 1 && !x.matches(".file, svg")).length, out: box.right > innerWidth || kids.some((x) => x.getBoundingClientRect().right > box.right), icon: kids[0].getBoundingClientRect().width };
+    return { tall: el.offsetHeight > 37, cut: kids.filter((x) => x.scrollWidth > x.clientWidth + 1 && !x.matches(".file, svg")).length,
+      out: box.right > innerWidth || kids.some((x) => x.getBoundingClientRect().right > box.right), icon: kids[0].getBoundingClientRect().width };
   }), { tall: false, cut: 0, out: false, icon: 14 });
 }
 
@@ -38,16 +39,20 @@ module.exports = {
       { id: "6", kind: "queued", text: bad }, { id: "7", kind: "coordinator", at: iso(8), text: bad }, { id: "8", kind: "brief", file: bad, at: iso(9) },
       { id: "9", kind: "said", html: "<p><b>the server's</b></p>" }] });
     await v.send("prompt", { ...PROMPT, question: bad, asked: [bad, bad], options: [{ key: "1", label: bad }] });
-    t.is("elements in the column", await v.run(() => [document.querySelectorAll("#col img").length, [...document.querySelectorAll("#col b")].map((e) => e.textContent), window.ran]), [0, ["the server's"], undefined]);
+    t.is("elements in the column", await v.run(() => [document.querySelectorAll("#col img").length, [...document.querySelectorAll("#col b")].map((e) => e.textContent),
+      window.ran]), [0, ["the server's"], undefined]);
     t.is("its text is there", await v.run((x) => document.getElementById("col").textContent.split(x).length > 8, bad), true);
   },
 
   "A chat event's items go in by their ID: a changed one in its place, a new one at the end, a queued one that's gone away": async (t) => {
-    const v = await t.open("#bullpen/BP-34", { chat: [{ id: "a", kind: "said", html: "<p>one</p>" }, { id: "q", kind: "queued", text: "wait" }, { id: "b", kind: "said", html: "<p>two</p>" }] });
-    await v.send("chat", { items: [{ id: "a", kind: "said", html: "<p>ONE</p>" }, { id: "q", kind: "queued", gone: true }, { id: "c", kind: "said", html: "<p>three</p>" }], cursor: 90, transcript: "t" });
+    const v = await t.open("#bullpen/BP-34", { chat: [{ id: "a", kind: "said", html: "<p>one</p>" }, { id: "q", kind: "queued", text: "wait" },
+      { id: "b", kind: "said", html: "<p>two</p>" }] });
+    await v.send("chat", { items: [{ id: "a", kind: "said", html: "<p>ONE</p>" }, { id: "q", kind: "queued", gone: true },
+      { id: "c", kind: "said", html: "<p>three</p>" }], cursor: 90, transcript: "t" });
     t.is("the column", await v.run(() => [...document.querySelectorAll("#col > *")].map((e) => e.textContent)), ["ONE", "two", "three"]);
     await v.send("chat", { reset: true, items: [{ id: "z", kind: "said", html: "<p>anew</p>" }], cursor: 5, transcript: "u", source: "title" });
-    t.is("a reset draws it anew", await v.run(() => [...document.querySelectorAll("#col > *")].map((e) => e.textContent)), ["anew", "Found by its title, so this may be an earlier conversation."]);
+    t.is("a reset draws it anew", await v.run(() => [...document.querySelectorAll("#col > *")].map((e) => e.textContent)),
+      ["anew", "Found by its title, so this may be an earlier conversation."]);
   },
 
   "A chat at its end stays there as more comes, one scrolled up stays where it is": async (t) => {
@@ -63,7 +68,8 @@ module.exports = {
 
   "A run of tool calls opens on a click, and stays open over a redraw": async (t) => {
     const v = await t.open("#bullpen/BP-34");
-    const open = () => [getComputedStyle(document.querySelector(".tools .calls")).display !== "none", document.querySelector(".tools > button").getAttribute("aria-expanded")];
+    const open = () => [getComputedStyle(document.querySelector(".tools .calls")).display !== "none",
+      document.querySelector(".tools > button").getAttribute("aria-expanded")];
     t.is("closed", await v.run(open), [false, "false"]);
     await v.click(".tools > button");
     t.is("open", await v.run(open), [true, "true"]);
@@ -72,13 +78,16 @@ module.exports = {
   },
 
   "Earlier puts the items before in front, and the place stays": async (t) => {
-    const v = await t.open("#bullpen/BP-34", { stage: { more: true, earlier: [{ id: "e1", kind: "said", html: "<p>Earlier still.</p>".repeat(20) }, { id: "brief", kind: "brief" }] } });
+    const v = await t.open("#bullpen/BP-34", { stage: { more: true,
+      earlier: [{ id: "e1", kind: "said", html: "<p>Earlier still.</p>".repeat(20) }, { id: "brief", kind: "brief" }] } });
     const before = await v.run(() => {
       document.getElementById("scroll").scrollTop = 0;
       return document.querySelector("#col .brief").getBoundingClientRect().top;
     });
     await v.run(() => document.getElementById("earlier").click());
-    await v.sees("there, once each, with no more to ask for", () => [document.querySelectorAll("#col .brief").length, document.querySelector("#col").textContent.startsWith("Earlier still."), !!document.getElementById("earlier")], [1, true, false]);
+    await v.sees("there, once each, with no more to ask for",
+      () => [document.querySelectorAll("#col .brief").length, document.querySelector("#col").textContent.startsWith("Earlier still."),
+      !!document.getElementById("earlier")], [1, true, false]);
     const moved = await v.run(() => document.querySelector("#col .brief").getBoundingClientRect().top) - before;
     t.is(`what was first is where it was (it moved ${moved} px)`, Math.abs(moved) <= 1, true);
   },
@@ -99,7 +108,8 @@ module.exports = {
 
   // ---------- reading it ----------
   "A chat that isn't served, or isn't there, says so": async (t) => {
-    for (const [how, says] of [[{ chatStatus: 404 }, "Chat isn't served yet"], [{ source: "none", chat: [] }, "No chat to show"], [{ chatStatus: 500 }, "This chat can't be readNo."]]) {
+    for (const [how, says] of [[{ chatStatus: 404 }, "Chat isn't served yet"], [{ source: "none", chat: [] }, "No chat to show"],
+      [{ chatStatus: 500 }, "This chat can't be readNo."]]) {
       const v = await t.open("#bullpen/BP-34", { stage: how });
       t.is(JSON.stringify(how), (await v.text("#col")).startsWith(says), true);
     }
@@ -109,7 +119,8 @@ module.exports = {
     const v = await t.open("#bullpen/BP-34", { stage: { holding: "chat" } });
     t.is("a stream before the chat", await v.run(() => [stage.opened.length, stage.streams.size]), [1, 1]);
     await v.run(() => stage.release());
-    await v.sees("then the chat's, and only that", () => [stage.opened.at(-1).split("?")[1].split("&").slice(0, 4), stage.streams.size], [["watch=bullpen/BP-34/worker", "cursor=70", "transcript=t", "source=recorded"], 1]);
+    await v.sees("then the chat's, and only that", () => [stage.opened.at(-1).split("?")[1].split("&").slice(0, 4), stage.streams.size],
+      [["watch=bullpen/BP-34/worker", "cursor=70", "transcript=t", "source=recorded"], 1]);
     await v.go("#bullpen/BP-34/term");
     await v.sees(">_", () => [stage.opened.at(-1).includes("&screen=1&cursor=70"), stage.streams.size, stage.reads.length], [true, 1, 1]);
   },
@@ -158,7 +169,8 @@ module.exports = {
   "A permission prompt is a card: a press posts its key with the prompt's ID, once, and the card goes with the prompt": async (t) => {
     const v = await t.open("#bullpen/BP-31", { stage: { holding: "act" } });
     await v.send("prompt", PROMPT);
-    t.is("its words", await v.run(() => [document.querySelector(".card .q").textContent, document.querySelector(".card .asked").textContent, document.querySelector(".card .card-f a").getAttribute("href")]), [PROMPT.question, "rm -r build/cache\nClear it", "#bullpen/BP-31/term"]);
+    t.is("its words", await v.run(() => [document.querySelector(".card .q").textContent, document.querySelector(".card .asked").textContent,
+      document.querySelector(".card .card-f a").getAttribute("href")]), [PROMPT.question, "rm -r build/cache\nClear it", "#bullpen/BP-31/term"]);
     t.is("nothing's typed into it", (await hint(v)).includes("Answer the card above first"), true);
     await v.click(".card .opt");
     t.is("the options while it's sent", await v.run(() => [...document.querySelectorAll(".card .opt")].every((e) => e.disabled)), true);
@@ -173,14 +185,16 @@ module.exports = {
     let v = await t.open("#bullpen/BP-31", { stage: no });
     await v.send("prompt", PROMPT);
     await v.click(".card .opt");
-    await v.sees("on the card", () => document.querySelector(".card .bad") && document.querySelector(".card .bad").textContent, "The prompt changed. This is the prompt there now.");
+    await v.sees("on the card", () => document.querySelector(".card .bad") && document.querySelector(".card .bad").textContent,
+      "The prompt changed. This is the prompt there now.");
     v = await t.open("#bullpen/BP-31", { stage: { ...no, holding: "act" } });
     await v.send("prompt", PROMPT);
     await v.click(".card .opt");
     await v.send("prompt", null);
     await v.send("prompt", { ...PROMPT, id: "p2" });
     await v.run(() => stage.release());
-    await v.sees("a toast", () => [document.getElementById("toast").textContent, document.querySelectorAll(".card .bad").length], ["The prompt changed: nothing was sent", 0]);
+    await v.sees("a toast", () => [document.getElementById("toast").textContent, document.querySelectorAll(".card .bad").length],
+      ["The prompt changed: nothing was sent", 0]);
   },
 
   "After “No, and tell Claude what to do differently” the composer asks what to do instead": async (t) => {
@@ -200,7 +214,8 @@ module.exports = {
     const v = await t.open("#bullpen/BP-31", { chat: items(QUESTIONS) });
     const can = () => [...document.querySelectorAll(".card [data-press]:not(:disabled)")].map((e) => [e.dataset.press, e.dataset.prompt]);
     t.is("before its screen shows it", await v.run(can), []);
-    await v.send("prompt", { ...PROMPT, id: "s1", question: "Which folder?", asked: [], options: [{ key: "1", label: "The old" }, { key: "2", label: "The new" }, { key: "3", label: "Type something" }] });
+    await v.send("prompt", { ...PROMPT, id: "s1", question: "Which folder?", asked: [],
+      options: [{ key: "1", label: "The old" }, { key: "2", label: "The new" }, { key: "3", label: "Type something" }] });
     t.is("the first", [await v.run(can), await v.count(".card")], [[["1", "s1"], ["2", "s1"]], 1]);
     await v.send("prompt", { ...PROMPT, id: "s2", question: "Which tests?", asked: [], options: [{ key: "1", label: "Unit" }, { key: "2", label: "Browser" }] });
     t.is("several", [await v.run(can), (await v.text(".card-b")).includes("answer this one in its pane")], [[], true]);
@@ -208,7 +223,8 @@ module.exports = {
     t.is("its review", await v.run(can), [["1", "s3"], ["2", "s3"]]);
     await v.send("prompt", null);
     await v.send("chat", { items: [{ ...QUESTIONS, answers: { "Which folder?": "The new", "Which tests?": "Unit, Browser" } }] });
-    t.is("answered", [await v.run(can), await v.run(() => [...document.querySelectorAll('.card [aria-pressed="true"]')].map((e) => e.textContent.slice(1)))], [[], ["The new", "Unit", "Browser"]]);
+    t.is("answered", [await v.run(can), await v.run(() => [...document.querySelectorAll('.card [aria-pressed="true"]')].map((e) => e.textContent.slice(1)))],
+      [[], ["The new", "Unit", "Browser"]]);
   },
 
   "A coordinator's question has a line whose reply goes to it, once; what's typed there outlives a redraw, and a refusal": async (t) => {
@@ -218,10 +234,12 @@ module.exports = {
     await v.send("chat", { items: [{ id: "m", kind: "said", html: "<p>x</p>" }] });
     t.is("over a redraw", await v.run(() => [document.activeElement.name, document.activeElement.value]), ["answer", "the new one"]);
     await v.key("Enter");
-    await v.sees("refused", () => [document.querySelector(".card .bad") && document.querySelector(".card .bad").textContent, document.querySelector("[data-reply] input").value], ["c4 isn't running", "the new one"]);
+    await v.sees("refused", () => [document.querySelector(".card .bad") && document.querySelector(".card .bad").textContent,
+      document.querySelector("[data-reply] input").value], ["c4 isn't running", "the new one"]);
     await v.stage({ answer: { ok: true, said: "" } });
     await v.key("Enter");
-    await v.sees("sent", () => [document.querySelector(".card .plain") && document.querySelector(".card .plain").textContent, stage.posts.length], ["Sent: the new one", 2]);
+    await v.sees("sent", () => [document.querySelector(".card .plain") && document.querySelector(".card .plain").textContent, stage.posts.length],
+      ["Sent: the new one", 2]);
     t.is("to the coordinator", (await v.posts())[1], 'bullpen/BP-31/reply {"text":"the new one"}');
   },
 
@@ -235,7 +253,8 @@ module.exports = {
     await v.type("two");
     t.is("not sent yet", await v.posts(), []);
     await v.key("Enter");
-    await v.sees("sent", () => [stage.posts, document.getElementById("say").value, document.querySelectorAll("#col .queued").length], [['bullpen/BP-34/tell {"text":"one two"}'], "", 1]);
+    await v.sees("sent", () => [stage.posts, document.getElementById("say").value, document.querySelectorAll("#col .queued").length],
+      [['bullpen/BP-34/tell {"text":"one two"}'], "", 1]);
     await v.send("chat", { items: [{ id: "y", kind: "you", at: iso(0), text: "one two" }] });
     t.is("its chat has it", [await v.count("#col .queued"), await v.count("#col .me")], [0, 2]);
   },
@@ -244,7 +263,8 @@ module.exports = {
     const v = await t.open("#bullpen/BP-34", { stage: { answer: { ok: false, error: "It's at a prompt" } } });
     await v.p.fill("#say", "hello");
     await v.key("Enter");
-    await v.sees("refused", () => [document.getElementById("hint").textContent, document.getElementById("say").value, document.getElementById("say").disabled, document.querySelectorAll("#col .queued").length], ["It's at a prompt", "hello", false, 0]);
+    await v.sees("refused", () => [document.getElementById("hint").textContent, document.getElementById("say").value, document.getElementById("say").disabled,
+      document.querySelectorAll("#col .queued").length], ["It's at a prompt", "hello", false, 0]);
     await v.type("!");
     t.is("the reason goes as it's typed on", (await hint(v)).startsWith("Typed into its pane"), true);
   },
@@ -273,7 +293,8 @@ module.exports = {
     const v = await t.open("#bullpen/BP-30");
     for (const hash of ["#bullpen/BP-30", "#bullpen/BP-99"]) {
       await v.go(hash);
-      t.is(hash, await v.run(() => [document.getElementById("say").disabled, document.getElementById("hint").textContent]), [true, "It isn't running: there's nothing to type to."]);
+      t.is(hash, await v.run(() => [document.getElementById("say").disabled, document.getElementById("hint").textContent]),
+        [true, "It isn't running: there's nothing to type to."]);
     }
   },
 
@@ -316,10 +337,12 @@ module.exports = {
     await v.send("screen", { lines: ["M".repeat(400)], prompt: { question: "?", id: "p", options: [["1", "Yes"], ["2", "No"]] }, at: new Date(NOW).toISOString() });
     t.is("400 columns", await px(), 9);
     t.is("the page isn't wider for it", await v.sideways(), []);
-    t.is("its keys, and no card", [await v.run(() => [...document.querySelectorAll("#keys .key")].map((e) => e.textContent)), await v.count(".card")], [["1Yes", "2No"], 0]);
+    t.is("its keys, and no card", [await v.run(() => [...document.querySelectorAll("#keys .key")].map((e) => e.textContent)), await v.count(".card")],
+      [["1Yes", "2No"], 0]);
     await v.click("#keys .key:nth-child(2)");
     await v.sees("pressed", () => stage.posts, ['bullpen/BP-31/answer {"key":"2","prompt":"p"}']);
     await v.send("screen", { lines: [], error: "BP-31's agent isn't running" });
-    t.is("an error", [await v.text("#screen"), await v.run(() => document.getElementById("keys").hidden)], ["Its screen can't be read: BP-31's agent isn't running", true]);
+    t.is("an error", [await v.text("#screen"), await v.run(() => document.getElementById("keys").hidden)],
+      ["Its screen can't be read: BP-31's agent isn't running", true]);
   },
 };

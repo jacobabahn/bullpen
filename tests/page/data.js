@@ -34,7 +34,8 @@ const fleet = () => ({ repos: [
     task("BP-28", "stopped", "Sort the board's marks by age within a group", "Its agent exited. r resumes it.", 41),
     ready("BP-26", "web: the sidebar's rows say what they wait on", "medium", 34),
     ready("BP-25", LONG, "high", 50, { pr: PR, local: false }),
-    task("BP-23", "finished", "Find out why the frost alarm fired twice", "Finished, nothing to merge: The sensor sends twice. a closes it.", 20, { diffstat: "1 file, +3 −0" }),
+    task("BP-23", "finished", "Find out why the frost alarm fired twice", "Finished, nothing to merge: The sensor sends twice. a closes it.", 20,
+      { diffstat: "1 file, +3 −0" }),
     task("BP-33", "review", "Keep a tour's step over a rebuild", "Full review on round 1 of 2.", 6, { review, diffstat: "2 files, +10 −2" }),
     task("BP-34", "working", "Count a paste's lines once", "Running the tests for the composer", 18),
     task("BP-37", "triage", "Name each colour", "Ended its turn without ready.", 8),
@@ -60,17 +61,20 @@ const blocked = (minutes = 8) => {
 /** More rows than a window has room for, each repository with something that needs you. */
 const many = () => ({ repos: ["bullpen", "orchard", "a-rather-long-repository-name", "saltmarsh", "millrace", "gatehouse"].map((name, i) =>
   repo(name, [coord(`c${i + 1}`, "working", 7 + i, `m${i}`)], ["needs", "ready", "review", "working", "working", "todo"].map((status, j) =>
-    task(`T-${i}${j}`, status, `${LONG.slice(0, 40 + 9 * j)}`, { needs: "Needs you (permission): Bash command: ls", ready: "Local branch b. Low risk." }[status] || "Running the tests", 10 + i * 6 + j,
+    task(`T-${i}${j}`, status, `${LONG.slice(0, 40 + 9 * j)}`,
+      { needs: "Needs you (permission): Bash command: ls", ready: "Local branch b. Low risk." }[status] || "Running the tests", 10 + i * 6 + j,
       { coordinator: `c${i + 1}`, ...(status === "ready" ? { risk: { level: "low", why: "" } } : {}) })))) });
 
 /** So many that need you, stopped and are ready, in one section. */
 const counted = (amber, red, green) => ({ repos: [repo("bullpen", [coord("c4", "working", 3, "b1")],
-  [...Array(amber + red + green).keys()].map((i) => task(`BP-${i}`, i < amber ? "needs" : i < amber + red ? "stopped" : "ready", "One of many", "Its agent exited. r resumes it.", 10)))] });
+  [...Array(amber + red + green).keys()].map((i) => task(`BP-${i}`, i < amber ? "needs" : i < amber + red ? "stopped" : "ready", "One of many",
+    "Its agent exited. r resumes it.", 10)))] });
 
 const CHAT = [
   { id: "brief", kind: "brief", at: iso(60), file: "BP-26.full.md" },
   { id: "you", kind: "you", at: iso(50), text: "What's left before the next release?" },
-  ...[...Array(12).keys()].map((i) => ({ id: `said${i}`, kind: "said", at: iso(40 - i), html: `<p>Part ${i + 1}. The tour keeps its step over a rebuild, which is in review now, and the settings page's section names wait on it.</p>` })),
+  ...[...Array(12).keys()].map((i) => ({ id: `said${i}`, kind: "said", at: iso(40 - i),
+    html: `<p>Part ${i + 1}. The tour keeps its step over a rebuild, which is in review now, and the settings page's section names wait on it.</p>` })),
   { id: "tools", kind: "tools", at: iso(24), summary: "Ran 3 commands", ms: 14000, calls: [{ name: "Bash", what: "ls -la", state: "done", tail: "total 8" }] },
   { id: "last", kind: "said", at: iso(23), html: "<p>THE LAST WORDS.</p>" },
 ];

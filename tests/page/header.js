@@ -32,7 +32,8 @@ module.exports = {
     for (const view of ["", "/term"]) {
       for (const [hash, [strip, more, words = null]] of Object.entries(THREADS)) {
         await v.go(hash + view);
-        t.is(`${hash}${view}`, [await acts(v, "#strip"), await acts(v, "#menu"), await v.count("#more"), await v.text(".strip-words")], [strip, more, more.length ? 1 : 0, words]);
+        t.is(`${hash}${view}`, [await acts(v, "#strip"), await acts(v, "#menu"), await v.count("#more"), await v.text(".strip-words")],
+          [strip, more, more.length ? 1 : 0, words]);
       }
     }
   },
@@ -41,18 +42,22 @@ module.exports = {
     const f = blocked();
     f.repos[0].tasks.find((x) => x.task.id === "BP-33").task.review.model = "sonnet";
     const v = await t.open("", { fleet: f });
-    for (const [hash, says] of [["#bullpen/c4", "c4·Working"], ["#bullpen/BP-26", "BP-26·Ready to accept·Opus·bullpen"], ["#bullpen/BP-33/reviewer", "BP-33·In review·Sonnet·bullpen"],
-      ["#bullpen/c9", "c9·Not running now·bullpen·Coordinator"], ["#bullpen/BP-34/reviewer", "BP-34·Working·bullpen·Reviewer"], ["#orchard/c1", "c1·Blocked at a prompt"]]) {
+    for (const [hash, says] of [["#bullpen/c4", "c4·Working"], ["#bullpen/BP-26", "BP-26·Ready to accept·Opus·bullpen"],
+      ["#bullpen/BP-33/reviewer", "BP-33·In review·Sonnet·bullpen"],
+      ["#bullpen/c9", "c9·Not running now·bullpen·Coordinator"], ["#bullpen/BP-34/reviewer", "BP-34·Working·bullpen·Reviewer"],
+        ["#orchard/c1", "c1·Blocked at a prompt"]]) {
       await v.go(hash);
       t.is(hash, await v.run(() => [...document.querySelectorAll(".about > *")].map((e) => e.textContent).join("·")), says);
     }
     await v.go("#bullpen/BP-25");
-    t.is("a long title is one line, whole in its tooltip", await v.run(() => { const e = document.querySelector(".head-title"); return [e.title, e.offsetHeight < 26]; }), [LONG, true]);
+    t.is("a long title is one line, whole in its tooltip", await v.run(() => { const e = document.querySelector(".head-title"); return [e.title, e.offsetHeight < 26]; }),
+      [LONG, true]);
   },
 
   "A pull request is a link when its address is a web page's, and the risk's reason is in its tooltip": async (t) => {
     const v = await t.open("#bullpen/BP-25");
-    t.is("the link", await v.run(() => { const a = document.querySelector(".strip-words a"); return [a.href, a.target, a.rel, a.textContent]; }), [PR, "_blank", "noreferrer", "Pull request #16"]);
+    t.is("the link", await v.run(() => { const a = document.querySelector(".strip-words a"); return [a.href, a.target, a.rel, a.textContent]; }),
+      [PR, "_blank", "noreferrer", "Pull request #16"]);
     t.is("the reason", await v.run(() => document.querySelector(".strip .risk").title), "changes how accept merges");
     await v.task("BP-25", { pr: "javascript:alert(1)//pull/3" });
     t.is("another kind of address", [await v.count(".strip-words a"), (await v.text(".strip-words")).endsWith("Pull request #3")], [0, true]);
@@ -97,15 +102,18 @@ module.exports = {
   },
 
   "While one runs its button says so and spins, none can be pressed, letters do nothing, and a snapshot changes none of that; its end says what it said": async (t) => {
-    for (const [id, keys, action, words] of [["BP-26", ["a", "y"], "accept", "Accepting…"], ["BP-28", ["r"], "resume", "Resuming…"], ["BP-35", ["s"], "start", "Starting…"], ["BP-26", ["d", "y"], "drop", "Dropping…"]]) {
+    for (const [id, keys, action, words] of [["BP-26", ["a", "y"], "accept", "Accepting…"], ["BP-28", ["r"], "resume", "Resuming…"],
+      ["BP-35", ["s"], "start", "Starting…"], ["BP-26", ["d", "y"], "drop", "Dropping…"]]) {
       const v = await t.open(`#bullpen/${id}`, { stage: SLOW });
       await v.key(...keys);
-      const state = () => [[...document.querySelectorAll("#strip span")].map((e) => e.textContent).find((x) => x.endsWith("…")), [...document.querySelectorAll("#strip [data-act], #menu [data-act]")].every((e) => e.disabled), !!document.querySelector("#strip .spin"), stage.posts.length];
+      const state = () => [[...document.querySelectorAll("#strip span")].map((e) => e.textContent).find((x) => x.endsWith("…")),
+        [...document.querySelectorAll("#strip [data-act], #menu [data-act]")].every((e) => e.disabled), !!document.querySelector("#strip .spin"), stage.posts.length];
       await v.sees(`${action}: running`, state, [words, true, true, 1]);
       await v.run(() => { window.was = document.querySelector("#strip .btn"); });
       await v.snapshot(fleet());
       await v.key("a", "d", "v", "r", "s", "y");
-      t.is(`${action}: after a snapshot and letters`, [await v.run(state), await v.top(), await v.run(() => document.querySelector("#strip .btn") === window.was)], [[words, true, true, 1], "", true]);
+      t.is(`${action}: after a snapshot and letters`, [await v.run(state), await v.top(), await v.run(() => document.querySelector("#strip .btn") === window.was)],
+        [[words, true, true, 1], "", true]);
       await v.send("done", { act: "1.6", repo: "bullpen", task: id, action, ok: true, said: "another's" });
       t.is(`${action}: another page's end isn't its`, await v.run(state), [words, true, true, 1]);
       await v.send("done", { act: "1.7", repo: "bullpen", task: id, action, ok: false, error: "it can't" });
@@ -121,7 +129,8 @@ module.exports = {
     await v.sees("on ⋯", () => [document.getElementById("more").title, !!document.querySelector("#more .spin")], ["Dropping…", true]);
     await v.sees("it's running", () => (act.running.get("bullpen/BP-28") || {}).id, "1.7");
     await v.send("done", { act: "1.7", repo: "bullpen", task: "BP-28", action: "drop", ok: false, error: "uncommitted changes", force: true });
-    t.is("what it asks", [await v.text("#confirm h4"), await v.text("#confirm .bad"), await v.run(() => document.getElementById("confirm").matches(".risky"))], ["BP-28: Discard uncommitted changes?", "uncommitted changes", true]);
+    t.is("what it asks", [await v.text("#confirm h4"), await v.text("#confirm .bad"), await v.run(() => document.getElementById("confirm").matches(".risky"))],
+      ["BP-28: Discard uncommitted changes?", "uncommitted changes", true]);
     await v.click("[data-confirm=yes]");
     await v.sees("with force", () => stage.posts[1], 'bullpen/BP-28/drop {"force":true}');
   },
@@ -153,8 +162,10 @@ module.exports = {
       await v.key("Escape");
       t.is("Esc goes back to ⋯", [await menu(v), await v.at()], [false, "more-btn"]);
     }
-    for (const [how, does, at] of [["Shift+Tab", (x) => x.key("Shift+Tab"), "more-btn"], ["Tab", (x) => x.key("Tab"), null], ["⋯", (x) => x.click("#more"), null], ["a press outside", (x) => x.p.mouse.click(700, 400), null],
-      ["⌘K", (x) => x.key("Control+k"), "pal-in"], ["the list", (x) => x.key("?"), null], [">_", (x) => x.click('.head [data-m="term"]'), null], ["another task", (x) => x.go("#bullpen/BP-25"), null]]) {
+    for (const [how, does, at] of [["Shift+Tab", (x) => x.key("Shift+Tab"), "more-btn"], ["Tab", (x) => x.key("Tab"), null], ["⋯", (x) => x.click("#more"), null],
+      ["a press outside", (x) => x.p.mouse.click(700, 400), null],
+      ["⌘K", (x) => x.key("Control+k"), "pal-in"], ["the list", (x) => x.key("?"), null], [">_", (x) => x.click('.head [data-m="term"]'), null],
+        ["another task", (x) => x.go("#bullpen/BP-25"), null]]) {
       const w = await t.open("#bullpen/BP-26");
       await w.click("#more");
       t.is(`open, before ${how}`, await menu(w), true);

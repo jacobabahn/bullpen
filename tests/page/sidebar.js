@@ -28,7 +28,8 @@ module.exports = {
     await v.click('#side [data-side="quiet"]');
     for (let n = 0; n < 9 && await v.count('#groups [aria-expanded="false"]'); n++) await v.click('#groups [aria-expanded="false"]');
     const rows = await v.run(() => [...document.querySelectorAll("#groups a.row")].map((a) => a.getAttribute("href")).sort());
-    t.is("the rows' addresses", rows, f.repos.flatMap((r) => [...r.coordinators.map((c) => `#${r.name}/${c.id}`), ...r.tasks.map((x) => `#${r.name}/${x.task.id}`)]).sort());
+    t.is("the rows' addresses", rows, f.repos.flatMap((r) => [...r.coordinators.map((c) => `#${r.name}/${c.id}`),
+      ...r.tasks.map((x) => `#${r.name}/${x.task.id}`)]).sort());
     t.is("the one not listed is under the repository's first", (await v.run(ids))[0], "BP-31");
   },
 
@@ -48,12 +49,15 @@ module.exports = {
       ["needs", "Usage limit, reset time unknown. t tells it to continue. From the backlog.", "Usage limit, reset time unknown. From the backlog"],
       ["needs", "Started by itself (L4). Needs you (permission): Bash command: ls", "Started by itself (L4). Permission: Bash command: ls"],
       ["needs", "A question about a token. a token is needed.", "A question about a token. a token is needed"],
-      ["finished", "Finished, branch to be kept: Ported the parser! a closes it, keeping the branch. Model: opus.", "Finished, branch to be kept: Ported the parser! Model: opus"],
+      ["finished", "Finished, branch to be kept: Ported the parser! a closes it, keeping the branch. Model: opus.",
+        "Finished, branch to be kept: Ported the parser! Model: opus"],
       ["todo", "Not started. s starts it. Model: opus.", "Not started. Model: opus"],
-      ["ready", "Local branch bullpen/bp-26-v1.2-x, approved by full review. Low risk: words only.", "Low risk: words only · Approved by full review", "low", "words only"],
+      ["ready", "Local branch bullpen/bp-26-v1.2-x, approved by full review. Low risk: words only.", "Low risk: words only · Approved by full review", "low",
+        "words only"],
       ["ready", "Local branch bullpen/bp-26-x, approved by full review. Rebased onto main. Medium risk: renames a.rs. And b.rs. Model: opus.",
         "Medium risk: renames a.rs. And b.rs · Approved by full review. Rebased onto main. Model: opus", "medium", "renames a.rs. And b.rs"],
-      ["ready", "Started by itself (L4). Local branch bullpen/bp-2, approved by light review. Low risk.", "Low risk · Started by itself (L4). Approved by light review", "low", ""],
+      ["ready", "Started by itself (L4). Local branch bullpen/bp-2, approved by light review. Low risk.", "Low risk · Started by itself (L4). Approved by light review",
+        "low", ""],
       ["ready", "Local branch bullpen/bp-2. Review still asks for changes.", "Review still asks for changes"],
       ["ready", "PR #41, approved by full review. High risk: changes how accept merges. Auto-accepts once its checks pass.",
         "High risk: changes how accept merges · PR #41, approved by full review. Auto-accepts once its checks pass", "high", "changes how accept merges"],
@@ -73,7 +77,8 @@ module.exports = {
       const d = r.querySelector(".d");
       return [r.querySelector(".id").textContent, d ? `${getComputedStyle(d).whiteSpace}, ${d.scrollWidth <= d.clientWidth + 1 ? "whole" : "cut"}` : "none"];
     })));
-    for (const [id, has] of [["BP-31", "normal, whole"], ["BP-28", "normal, whole"], ["BP-26", "normal, whole"], ["BP-23", "normal, whole"], ["BP-35", "normal, whole"], ["BP-33", "none"], ["BP-34", "none"]]) t.is(`${id}'s words`, lines[id], has);
+    for (const [id, has] of [["BP-31", "normal, whole"], ["BP-28", "normal, whole"], ["BP-26", "normal, whole"], ["BP-23", "normal, whole"], ["BP-35", "normal, whole"],
+      ["BP-33", "none"], ["BP-34", "none"]]) t.is(`${id}'s words`, lines[id], has);
     t.is("BP-35 says what it waits on", (await v.text(`${rowOf("BP-35")} .d`)).includes("Waits on BP-33"), true);
     t.is("BP-26's are whole", await v.run((s) => { const d = document.querySelector(s); return d.scrollHeight <= d.clientHeight; }, `${rowOf("BP-26")} .d`), true);
   },
@@ -84,7 +89,8 @@ module.exports = {
     const none = await back(rowOf("BP-34")), amber = await back(rowOf("BP-31"));
     t.is("a row that needs you has a wash", amber !== none, true);
     t.is("a stopped one, open, its own", [none, amber].includes(await back(rowOf("BP-28"))), false);
-    t.is("a blocked coordinator's header is amber too", await v.run((s) => document.querySelector(s).closest(".sect-h").matches(".wash"), rowOf("", "/state/orchard/c1")), true);
+    t.is("a blocked coordinator's header is amber too", await v.run((s) => document.querySelector(s).closest(".sect-h").matches(".wash"), rowOf("", "/state/orchard/c1")),
+      true);
     t.is("and says its prompt", (await v.text(`${rowOf("", "/state/orchard/c1")} .asks`)), "Bash command: git push --force-with-lease");
   },
 
@@ -184,7 +190,8 @@ module.exports = {
       await v.type(id);
       await v.key("Enter");
     };
-    for (const [how, does, to] of [["n", (v) => v.key("n"), "BP-28"], ["⌘K", palette("BP-34"), "BP-34"], ["the amber count", (v) => v.click('#counts [data-kind="amber"]'), "BP-31"],
+    for (const [how, does, to] of [["n", (v) => v.key("n"), "BP-28"], ["⌘K", palette("BP-34"), "BP-34"],
+      ["the amber count", (v) => v.click('#counts [data-kind="amber"]'), "BP-31"],
       ["the red count", (v) => v.click('#counts [data-kind="red"]'), "BP-28"], ["the green count", (v) => v.click('#counts [data-kind="green"]'), "BP-25"]]) {
       const v = await t.open("#orchard/c1");
       await v.click(foldOf());
@@ -232,7 +239,8 @@ module.exports = {
   "The counts stay one line, and the list's top where it is, whatever their arrows": async (t) => {
     for (const [counts, width] of [[[2, 1, 3], 356], [[12, 3, 10], 356], [[15, 13, 16], 356], [[2, 1, 3], 290], [[1, 1, 1], 260]]) {
       const v = await t.open("", { fleet: counted(...counts), size: { width: 1280, height: 700 }, storage: { width: `${width}` } });
-      t.is(`one line, with ${counts} at ${width}`, await v.run(() => new Set([...document.querySelectorAll(".count")].map((c) => c.getBoundingClientRect().top)).size), 1);
+      t.is(`one line, with ${counts} at ${width}`, await v.run(() => new Set([...document.querySelectorAll(".count")].map((c) => c.getBoundingClientRect().top)).size),
+        1);
       const tops = await v.run(async () => {
         const box = document.getElementById("groups"), out = new Set();
         for (let y = 0; y <= box.scrollHeight; y += 90) {
@@ -323,7 +331,8 @@ module.exports = {
       }
       return c.querySelector("#counts").innerHTML + c.querySelector("#groups").innerHTML;
     };
-    const states = { fleet: fleet(), many: many(), blocked: blocked(), none: { repos: [repo("bullpen", [coord("c4", "idle", 3, "b1")], [])] }, counted: counted(3, 1, 2) };
+    const states = { fleet: fleet(), many: many(), blocked: blocked(), none: { repos: [repo("bullpen", [coord("c4", "idle", 3, "b1")], [])] },
+      counted: counted(3, 1, 2) };
     const fresh = {};
     for (const name of Object.keys(states)) fresh[name] = await (await t.open("", { size: "phone", fleet: states[name] })).run(plain);
     const v = await t.open("", { size: "phone" });

@@ -193,7 +193,8 @@ class View {
   /** Press the row of a task (or, with none, its section's header). */
   row(id, dir = "/state/bullpen/c4") { return this.click(rowOf(id, dir)); }
   go(hash) {
-    return this.run((x) => { location.hash = x; }, hash).then(() => this.sees(`the address ${hash} is drawn`, () => shown === keyOf(route()) && shownView === (route() || {}).view, true));
+    return this.run((x) => { location.hash = x; }, hash).then(() => this.sees(`the address ${hash} is drawn`,
+      () => shown === keyOf(route()) && shownView === (route() || {}).view, true));
   }
   async size(width, height) {
     await this.p.setViewportSize({ width, height });
@@ -232,12 +233,14 @@ class View {
   covered(selector) { return this.run(COVERED, selector); }
   /** Of what a selector finds, those smaller than 44 px one way. */
   small(selector) {
-    return this.run((s) => [...document.querySelectorAll(s)].filter((e) => e.getClientRects().length).map((e) => [e.dataset.k || e.textContent.trim() || e.className, Math.round(e.offsetWidth), Math.round(e.offsetHeight)]).filter((x) => x[1] < 44 || x[2] < 44), selector);
+    return this.run((s) => [...document.querySelectorAll(s)].filter((e) => e.getClientRects().length).map((e) => [e.dataset.k || e.textContent.trim() || e.className,
+      Math.round(e.offsetWidth), Math.round(e.offsetHeight)]).filter((x) => x[1] < 44 || x[2] < 44), selector);
   }
   /** What makes the page scroll sideways, or leaves the main part. */
   sideways() {
     return this.run(() => {
-      const main = document.getElementById("main").getBoundingClientRect(), out = document.documentElement.scrollWidth > innerWidth ? [`the page is ${document.documentElement.scrollWidth} wide`] : [];
+      const main = document.getElementById("main").getBoundingClientRect(),
+        out = document.documentElement.scrollWidth > innerWidth ? [`the page is ${document.documentElement.scrollWidth} wide`] : [];
       if (!main.width) return out;
       for (const e of document.querySelectorAll(".head *, #strip *, .composer *, .card *")) {
         const r = e.getBoundingClientRect();

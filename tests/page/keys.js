@@ -42,7 +42,8 @@ module.exports = {
   "h and l close and open its section: h goes from a task to its header first, l from an open header to its first task": async (t) => {
     const v = await t.open("#bullpen/BP-34");
     const open = () => v.run((s) => document.querySelector(s).getAttribute("aria-expanded"), foldOf());
-    for (const [key, at, is] of [["h", "row /state/bullpen/c4", "true"], ["h", "row /state/bullpen/c4", "false"], ["l", "row /state/bullpen/c4", "true"], ["l", "row /state/bullpen/c4 BP-31", "true"]]) {
+    for (const [key, at, is] of [["h", "row /state/bullpen/c4", "true"], ["h", "row /state/bullpen/c4", "false"], ["l", "row /state/bullpen/c4", "true"],
+      ["l", "row /state/bullpen/c4 BP-31", "true"]]) {
       await v.key(key);
       t.is(`after ${key}`, [await v.at(), await open()], [at, is]);
     }
@@ -53,7 +54,8 @@ module.exports = {
     await v.key("ArrowDown");
     t.is("not in the list, they aren't its", await v.at(), "page");
     await v.focus(rowOf(""));
-    for (const [key, at] of [["ArrowDown", "row /state/bullpen/c4 BP-31"], ["ArrowUp", "row /state/bullpen/c4"], ["End", "quiet "], ["Home", "row /state/bullpen/c4"], ["ArrowRight", "row /state/bullpen/c4 BP-31"], ["ArrowLeft", "row /state/bullpen/c4"]]) {
+    for (const [key, at] of [["ArrowDown", "row /state/bullpen/c4 BP-31"], ["ArrowUp", "row /state/bullpen/c4"], ["End", "quiet "], ["Home", "row /state/bullpen/c4"],
+      ["ArrowRight", "row /state/bullpen/c4 BP-31"], ["ArrowLeft", "row /state/bullpen/c4"]]) {
       await v.key(key);
       t.is(`after ${key}`, await v.at(), at);
     }
@@ -132,9 +134,11 @@ module.exports = {
 
   "Each button's tooltip has its key, and the list of keys has every one": async (t) => {
     const v = await t.open("#bullpen/BP-26");
-    t.is("the tooltips", await v.run(() => Object.fromEntries([...document.querySelectorAll("#strip [data-act], #menu [data-act]")].map((e) => [e.dataset.act, [e.title, e.getAttribute("aria-keyshortcuts")]]))),
+    t.is("the tooltips", await v.run(() => Object.fromEntries([...document.querySelectorAll("#strip [data-act], #menu [data-act]")].map((e) => [e.dataset.act,
+      [e.title, e.getAttribute("aria-keyshortcuts")]]))),
       { drop: ["Key: d", "d"], diff: ["Key: v", "v"], tour: ["Key: g", "g"], accept: ["Key: a", "a"] });
-    t.is("not listed", await v.run(() => [...Object.keys(ACT_KEYS), ...Object.keys(SIDE_KEYS)].filter((k) => !KEYS.some(([, keys]) => keys.some(([ks]) => ks.split(" ").includes(k))))), []);
+    t.is("not listed", await v.run(() => [...Object.keys(ACT_KEYS),
+      ...Object.keys(SIDE_KEYS)].filter((k) => !KEYS.some(([, keys]) => keys.some(([ks]) => ks.split(" ").includes(k))))), []);
   },
 
   // ---------- the question ----------
@@ -307,7 +311,8 @@ module.exports = {
   },
 
   "The cursor doesn't come back to the box for one who has gone elsewhere meanwhile": async (t) => {
-    for (const [how, goes, at] of [["a click", (v) => v.click("#more"), "act drop"], ["Esc", (v) => v.key("Escape"), "page"], ["j", async (v) => v.key("Escape", "j"), "row /state/bullpen/c4 BP-23"]]) {
+    for (const [how, goes, at] of [["a click", (v) => v.click("#more"), "act drop"], ["Esc", (v) => v.key("Escape"), "page"],
+      ["j", async (v) => v.key("Escape", "j"), "row /state/bullpen/c4 BP-23"]]) {
       const v = await t.open("#bullpen/BP-26", { stage: { holding: "act" } });
       await v.key("i");
       await v.type("hello");
