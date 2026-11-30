@@ -19,3 +19,4 @@ tiny-skia-path.opt-level = 3
 miniz_oxide.opt-level = 3
 ttf-parser.opt-level = 3
 bullpen-draw.opt-level = 3
+adler2.opt-level = 3
