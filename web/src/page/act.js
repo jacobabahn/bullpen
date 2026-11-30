@@ -34,11 +34,24 @@ let toastTimer;
 function toast(text, bad) {
   toastEl.textContent = text;
   toastEl.className = bad ? "toast on bad" : "toast on";
-  const strip = document.querySelector(".strip"); // it's said over it, not on it
-  toastEl.style.bottom = strip ? `${innerHeight - strip.getBoundingClientRect().top + 8}px` : ""; // through the CSSOM: the page has no style attributes
+  placeToast();
+  toastPlaces.observe($("main"), { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "hidden"] });
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (toastEl.className = "toast"), bad ? 7000 : 4000);
+  toastTimer = setTimeout(() => {
+    toastEl.className = "toast";
+    toastPlaces.disconnect();
+  }, bad ? 7000 : 4000);
 }
+
+/** Over the strip, not on it, wherever it is now: it may come, go or move (another task is
+ * opened, the message box grows) while the toast shows. */
+function placeToast() {
+  const strip = document.querySelector(".strip");
+  const bottom = strip ? `${Math.round(innerHeight - strip.getBoundingClientRect().top) + 8}px` : "";
+  if (toastEl.style.bottom !== bottom) toastEl.style.bottom = bottom; // through the CSSOM: the page has no style attributes
+}
+const toastPlaces = new MutationObserver(placeToast); // watches the main part only while one shows
+window.addEventListener("resize", placeToast);
 
 /** POST an action as the page does (JSON, X-Bullpen): what the server answered. */
 async function post(url, body) {

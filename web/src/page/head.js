@@ -28,7 +28,7 @@ function header(sel, r) {
       h("div", { class: "head-sub" }, mark(kind), h("div", { class: "about", title: about.map((el) => el.textContent).join(" · ") }, about))),
     h("div", { class: "head-acts" },
       two ? h("span", { class: "seg", role: "group", "aria-label": "Whose chat", "data-m": "whose" },
-        ["worker", "reviewer"].map((w) => h("a", { href: hashOf(sel.repo, sel.id, w, sel.view), "data-m": `whose ${w}`, "aria-current": w === who ? "page" : false }, upper(w)))) : "",
+        ["worker", "reviewer"].map((w) => h("a", { href: hashOf(sel.repo, sel.id, w, sel.view), "data-m": `whose ${w}`, "aria-current": w === who ? "page" : false }, upper(w)))) : null, // not "": patched in, it would move the rest, and what's moved loses the keyboard
       h("button", { class: "btn icon-btn", type: "button", "data-m": "term", "aria-pressed": String(term), "aria-label": "The pane's screen",
         title: term ? "Back to the chat" : "The pane's screen" }, h("span", { class: "mono" }, ">_")),
       moreEl(r)));
@@ -52,14 +52,14 @@ function roleFor(sel, r) {
 }
 
 /** ⋯ and its menu: Open in Rex for an agent that's running (on the Mac: it moves the Rex
- * app), and Drop for a task that has it; "" with neither. */
+ * app), and Drop for a task that has it; null with neither. */
 function moreEl(r) {
   const rex = r && MAC && (r.kind === "coordinator" || ["review", "needs", "triage", "working"].includes(r.status));
   const drop = r && r.kind === "task" && ["todo", "stopped", "ready", "finished"].includes(r.status);
   const items = [
     rex ? actBtn(r, "Open in Rex", "go", "", "bullpen go --switch: the Rex app shows its pane") : "",
     drop ? actBtn(r, "Drop", "drop", "danger") : ""].filter(Boolean);
-  if (!items.length) return "";
+  if (!items.length) return null;
   for (const b of items) {
     b.setAttribute("role", "menuitem");
     b.setAttribute("tabindex", "-1");
@@ -108,12 +108,16 @@ function openMenu(on) {
   if (on) (menuItems()[0] || $("more")).focus({ preventScroll: true });
 }
 
-/** A key of the menu's: the arrows go round what's in it, or open it from ⋯. Whether it
- * was one. */
+/** A key of the menu's: the arrows go round what's in it, or open it from ⋯, and Shift+Tab
+ * goes back to ⋯. Whether it was one. */
 function menuKey(e) {
   if (!menuOn) {
     if (e.key !== "ArrowDown" || e.target.id !== "more") return false;
     openMenu(true);
+    return true;
+  }
+  if (e.key === "Tab" && e.shiftKey && $("menu").contains(e.target)) {
+    openMenu(false);
     return true;
   }
   const all = menuItems(), i = all.indexOf(document.activeElement), n = all.length;
