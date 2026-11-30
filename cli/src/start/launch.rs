@@ -7,7 +7,7 @@ use crate::args::{flag, pos, value, Arg, Args, Nargs};
 use crate::coordinators::{calling_coordinator, session_for};
 use crate::hooks::{hook_log, set_up};
 use crate::host::Agent;
-use crate::limit::{limit_active, limit_phrase};
+use crate::limit::{limit_for_worker, limit_phrase};
 use crate::modes::task_base_ref;
 use crate::rules::{committed_rules_on, rule_sources, rules_text};
 use crate::saves::save;
@@ -19,7 +19,8 @@ use bullpen_core::proc::{git, resolve};
 use bullpen_core::repo::{repo_root, unindex_block};
 use bullpen_core::settings::{PLACES, WAITING};
 use bullpen_core::task::{
-    back_to_work, is_claude, is_status, model_in, pr_short, set_auto_accept, set_status, slug, status_words, with_model,
+    back_to_work, is_antigravity, is_claude_alias, is_status, launch_argv, model_in, pr_short, set_auto_accept,
+    set_status, slug, status_words, supports_model, with_agy_trust, with_model,
 };
 use bullpen_core::text::strip;
 use bullpen_core::timeline;
@@ -115,7 +116,7 @@ pub fn start(argv: &[String]) -> Res<bullpen_core::Obj> {
         }
     }
     if !force {
-        if let Some(lim) = limit_active(None)? {
+        if let Some(lim) = limit_for_worker(&repo)? {
             return fail(format!(
                 "the usage limit is reached ({}): a worker started now would stop at once. `start` works again \
                  after the reset, or once a limited worker is working again; `start {id} --force` starts it anyway",
@@ -356,23 +357,26 @@ pub fn py_format(text: &str, fields: &[(&str, String)]) -> String {
 /// continuing its own conversation, chat_ids.rs), and save it as working.
 pub fn launch(repo: &Repo, t: &mut Obj, session: &str, first: &str, resume: bool) -> Res<()> {
     let worker: Vec<String> = bullpen_core::json::strs(&repo.cfg, "worker");
+    let usable = |v: &Value| truthy(Some(v)) && (!is_antigravity(&worker) || !is_claude_alias(&py_str(v)));
     let model = [t.get("worker_model"), repo.cfg.get("worker_model")]
         .into_iter()
         .flatten()
-        .find(|v| truthy(Some(v)))
+        .find(|v| usable(v))
         .map(py_str);
     let cmd = with_model(&worker, model.as_deref());
-    let running = if is_claude(&cmd) { model_in(&cmd) } else { None };
+    let running = if supports_model(&cmd) { model_in(&cmd) } else { None };
     t.insert("model".into(), json!(running));
-    crate::stop_hook::install(repo, t, &cmd); // Claude Code's: what it waits on when its turn ends
-    let mut argv = resolve(&cmd);
+    crate::stop_hook::install(repo, t, &cmd); // Claude Code's or Antigravity's: what it waits on when its turn ends
+    let cmd = with_agy_trust(&cmd, s(t, "worktree"));
+    let mut resolved = resolve(&cmd);
     let (chat, flags) = match resume {
         true => crate::chat_ids::resume(&cmd, t),
         false => crate::chat_ids::start(&cmd).map_or((None, vec![]), |(id, f)| (Some(id), f)),
     };
-    argv.extend(flags);
+    resolved.extend(flags);
     t.insert("chat".into(), json!(chat)); // its conversation (chat_ids.rs)
-    argv.extend(["-n".into(), format!("{}: {}", s(t, "id"), s(t, "title")), first.into()]);
+    let name = format!("{}: {}", s(t, "id"), s(t, "title"));
+    let argv = launch_argv(&resolved, &name, first, false);
     unindex_block(s(t, "block"))?;
     let label = format!("bullpen: {}", s(t, "id"));
     let host = crate::host::for_new(repo, t);

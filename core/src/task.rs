@@ -258,10 +258,59 @@ pub fn keeps_branch(t: &Obj) -> bool {
 
 // ---------- agents' commands ----------
 
+/// Is the command's program called name?
+fn runs(cmd: &[String], name: &str) -> bool {
+    cmd.first()
+        .is_some_and(|c| Path::new(c).file_name().is_some_and(|n| n == name))
+}
+
 /// Does the command run claude?
 pub fn is_claude(cmd: &[String]) -> bool {
-    cmd.first()
-        .is_some_and(|c| Path::new(c).file_name().is_some_and(|n| n == "claude"))
+    runs(cmd, "claude")
+}
+
+/// Does the command run Antigravity CLI (`agy`)?
+pub fn is_antigravity(cmd: &[String]) -> bool {
+    runs(cmd, "agy")
+}
+
+/// Does bullpen pass `--model` to this agent?
+pub fn supports_model(cmd: &[String]) -> bool {
+    is_claude(cmd) || is_antigravity(cmd)
+}
+
+/// Is model one of Claude Code's bare short aliases (not a valid Antigravity model ID)?
+pub fn is_claude_alias(model: &str) -> bool {
+    matches!(model, "opus" | "sonnet" | "haiku")
+}
+
+/// For Antigravity (`agy`), trust `dir` for this session only via `--settings` so a new
+/// worktree doesn't stall on the workspace trust prompt without touching the user's
+/// `~/.gemini/antigravity-cli/settings.json`. Left alone if `cmd` isn't `agy` or already
+/// passes `--settings`.
+pub fn with_agy_trust(cmd: &[String], dir: &str) -> Vec<String> {
+    if !is_antigravity(cmd) || dir.is_empty() || cmd.iter().any(|a| a == "--settings" || a.starts_with("--settings=")) {
+        return cmd.to_vec();
+    }
+    let mut out = cmd.to_vec();
+    out.extend(["--settings".into(), json!({"trustedWorkspaces": [dir]}).to_string()]);
+    out
+}
+
+/// The command with an interactive agent's first message: claude's name and message,
+/// or Antigravity's `--prompt-interactive`. `resume` asks to carry on the last
+/// conversation (`--continue`). Other agents get the name and message bullpen always gave them.
+pub fn launch_argv(cmd: &[String], name: &str, first: &str, resume: bool) -> Vec<String> {
+    let mut out = cmd.to_vec();
+    if resume {
+        out.push("--continue".into());
+    }
+    if is_antigravity(cmd) {
+        out.extend(["--prompt-interactive".into(), first.into()]);
+    } else {
+        out.extend(["-n".into(), name.into(), first.into()]);
+    }
+    out
 }
 
 /// The --model a command gives, if any.
@@ -277,10 +326,14 @@ pub fn model_in(cmd: &[String]) -> Option<String> {
     None
 }
 
-/// cmd with claude's --model set to model, replacing any it has. No model: cmd as
-/// it is; "default": no --model, so Claude Code picks. Other agents are left alone.
+/// cmd with `--model` set to model, replacing any it has (for Claude Code and Antigravity).
+/// No model: cmd as it is; "default": no `--model`, so the agent picks. Bare Claude aliases
+/// (`opus`, `sonnet`, `haiku`) are ignored for Antigravity, so Claude defaults or global
+/// settings don't break `agy`. Other agents are left alone.
 pub fn with_model(cmd: &[String], model: Option<&str>) -> Vec<String> {
-    let Some(model) = model.filter(|m| !m.is_empty() && is_claude(cmd)) else {
+    let Some(model) =
+        model.filter(|m| !m.is_empty() && supports_model(cmd) && !(is_antigravity(cmd) && is_claude_alias(m)))
+    else {
         return cmd.to_vec();
     };
     let mut out = Vec::new();
@@ -302,11 +355,14 @@ pub fn with_model(cmd: &[String], model: Option<&str>) -> Vec<String> {
 
 /// What model an agent with this command and setting runs, for `config`.
 pub fn model_phrase(cmd: &[String], model: Option<&str>) -> String {
-    if !is_claude(cmd) {
-        let what = cmd.first().map_or("empty", String::as_str);
-        return format!("not set by bullpen: the command is {what}, not claude");
+    if is_claude(cmd) {
+        return model_in(&with_model(cmd, model)).unwrap_or_else(|| "default (Claude Code picks)".into());
     }
-    model_in(&with_model(cmd, model)).unwrap_or_else(|| "default (Claude Code picks)".into())
+    if is_antigravity(cmd) {
+        return model_in(&with_model(cmd, model)).unwrap_or_else(|| "default (Antigravity picks)".into());
+    }
+    let what = cmd.first().map_or("empty", String::as_str);
+    format!("not set by bullpen: the command is {what}, not claude or agy")
 }
 
 // ---------- a task in words ----------

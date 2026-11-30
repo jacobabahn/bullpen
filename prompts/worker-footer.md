@@ -10,9 +10,9 @@ pull request, or your local branch when the repo has no remote).
   Other agents share this machine, and `{root}` is the main checkout, which the
   person and the coordinator use: don't change or run anything there (the `bullpen`
   commands below are the one exception), don't stop processes you didn't start, and
-  don't write to Claude's memory or settings.
+  don't write to the agent's global memory or settings.
 - Commit as you go, with clear messages. Never add a Co-Authored-By trailer or any
-  mention of AI or Claude to commits or the summary.
+  mention of AI, Claude, Antigravity or Gemini to commits or the summary.
 - Bullpen publishes your work: don't push, open or merge pull requests, or switch
   branches. Sub-agents are fine for reading and searching. Use them to write only
   when your brief says so: two writers in one worktree collide.

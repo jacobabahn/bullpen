@@ -18,8 +18,12 @@ use bullpen_core::{fail, Repo, Res};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-/// The settings file, from the repo's root.
+/// The settings file, from the repo's root (Claude Code).
 pub const FILE: &str = ".claude/settings.local.json";
+/// Antigravity CLI's project hooks file, from the repo's root.
+pub const AGY_FILE: &str = ".agents/hooks.json";
+/// The named hook key in Antigravity's `.agents/hooks.json`.
+pub const AGY_HOOK: &str = "bullpen-news-wake";
 /// The turn ends that park a waiter: one that went well, and one that ended in an API error.
 pub const EVENTS: [&str; 2] = ["Stop", "StopFailure"];
 /// How bullpen knows its own entries: their command ends with this.
@@ -27,6 +31,19 @@ const ENDING: &str = "news --wake";
 
 pub fn path(repo: &Repo) -> PathBuf {
     repo.root.join(FILE)
+}
+
+pub fn agy_path(repo: &Repo) -> PathBuf {
+    repo.root.join(AGY_FILE)
+}
+
+/// Which hook file applies to this repo's coordinator.
+pub fn hook_file(repo: &Repo) -> &'static str {
+    if antigravity(repo) {
+        AGY_FILE
+    } else {
+        FILE
+    }
 }
 
 /// The command the hook runs: the waiter, of the copy of bullpen the repo's coordinator
@@ -43,10 +60,15 @@ pub fn command(repo: &Repo) -> String {
     shell_join(&crate::rex::with_state(&argv))
 }
 
-/// The entry for a command.
+/// The entry for a command (Claude Code: asyncRewake Stop/StopFailure hook).
 fn handler(command: &str) -> Value {
     json!({"type": "command", "command": command, "asyncRewake": true,
            "timeout": super::waiter::TIMEOUT as u64})
+}
+
+/// The entry for Antigravity CLI's synchronous Stop hook (fast check, enforces `news --wait`).
+fn agy_handler(command: &str) -> Value {
+    json!({"type": "command", "command": command, "timeout": 10})
 }
 
 /// Is this handler one of bullpen's?
@@ -55,9 +77,14 @@ fn ours(h: &Value) -> bool {
     command.trim_end().ends_with(ENDING)
 }
 
-/// Is the coordinator's agent Claude Code? Only it has the hook.
+/// Is the coordinator's agent Claude Code?
 pub fn claude(repo: &Repo) -> bool {
-    program(repo).is_some_and(|p| Path::new(&p).file_name().is_some_and(|n| n == "claude"))
+    bullpen_core::task::is_claude(&strs(&repo.cfg, "coordinator_cmd"))
+}
+
+/// Is the coordinator's agent Antigravity CLI (`agy`)?
+pub fn antigravity(repo: &Repo) -> bool {
+    bullpen_core::task::is_antigravity(&strs(&repo.cfg, "coordinator_cmd"))
 }
 
 /// The program `coordinator_cmd` runs.
@@ -67,20 +94,28 @@ pub fn program(repo: &Repo) -> Option<String> {
 
 /// The settings as the file has them; None with no file. Err: it doesn't parse, or
 /// isn't an object.
-pub fn read(path: &Path) -> Res<Option<Obj>> {
+pub fn read_labeled(path: &Path, label: &str) -> Res<Option<Obj>> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return fail(format!("{FILE} can't be read ({e})")),
+        Err(e) => return fail(format!("{label} can't be read ({e})")),
     };
     if text.trim().is_empty() {
         return Ok(Some(Obj::new()));
     }
     match serde_json::from_str::<Value>(&text) {
         Ok(Value::Object(o)) => Ok(Some(o)),
-        Ok(_) => fail(format!("{FILE} isn't a JSON object")),
-        Err(e) => fail(format!("{FILE} doesn't parse ({e})")),
+        Ok(_) => fail(format!("{label} isn't a JSON object")),
+        Err(e) => fail(format!("{label} doesn't parse ({e})")),
     }
+}
+
+pub fn read(path: &Path) -> Res<Option<Obj>> {
+    read_labeled(path, FILE)
+}
+
+pub fn read_agy(path: &Path) -> Res<Option<Obj>> {
+    read_labeled(path, AGY_FILE)
 }
 
 /// An event's groups, each `{"matcher"?, "hooks": [handler, ...]}`: of bullpen's
@@ -224,13 +259,13 @@ pub fn write(path: &Path, settings: &Obj) -> Res<()> {
     Ok(())
 }
 
-/// Git leaves the file out of the checkout's commits: a line in `.git/info/exclude`.
-pub fn ignore(repo: &Repo) -> Res<()> {
-    let line = format!("/{FILE}");
+/// Git leaves `file` out of the checkout's commits: a line in `.git/info/exclude`.
+pub fn ignore_file(repo: &Repo, file: &str) -> Res<()> {
+    let line = format!("/{file}");
     let said = git(&repo.root, &["rev-parse", "--git-path", "info/exclude"], true)?;
     let exclude = repo.root.join(said.stdout.trim());
     let text = std::fs::read_to_string(&exclude).unwrap_or_default();
-    if text.lines().any(|l| l.trim() == line || l.trim() == FILE) {
+    if text.lines().any(|l| l.trim() == line || l.trim() == file) {
         return Ok(());
     }
     if let Some(dir) = exclude.parent() {
@@ -245,13 +280,104 @@ pub fn ignore(repo: &Repo) -> Res<()> {
     Ok(())
 }
 
-/// Does git ignore the file? (A committed one isn't ignored, whatever the excludes say.)
-pub fn ignored(repo: &Repo) -> Res<bool> {
-    Ok(git(&repo.root, &["check-ignore", "-q", FILE], false)?.ok())
+/// Git leaves `.claude/settings.local.json` out of the checkout's commits.
+pub fn ignore(repo: &Repo) -> Res<()> {
+    ignore_file(repo, FILE)
 }
 
-/// Write the hook, or bring it up to date. True if the file changed.
+/// Put bullpen's Antigravity Stop hook under `AGY_HOOK`, leaving all other entries alone.
+pub fn put_agy(hooks: &mut Obj, command: &str) -> bool {
+    let want = json!({"Stop": [agy_handler(command)]});
+    if hooks.get(AGY_HOOK) == Some(&want) {
+        return false;
+    }
+    hooks.insert(AGY_HOOK.into(), want);
+    true
+}
+
+/// Take bullpen's Antigravity news hook out of `.agents/hooks.json`. True if it was there.
+pub fn take_agy(hooks: &mut Obj) -> bool {
+    let mut changed = false;
+    if hooks.shift_remove(AGY_HOOK).is_some() {
+        changed = true;
+    }
+    // also remove any other entry whose Stop list contains bullpen's `news --wake`
+    let mut empty_keys = Vec::new();
+    for (k, v) in hooks.iter_mut() {
+        let Some(spec) = v.as_object_mut() else { continue };
+        let Some(stop) = spec.get_mut("Stop").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        let before = stop.len();
+        stop.retain(|h| !ours(h));
+        if stop.len() != before {
+            changed = true;
+            if stop.is_empty() {
+                spec.shift_remove("Stop");
+            }
+            if spec.is_empty() {
+                empty_keys.push(k.clone());
+            }
+        }
+    }
+    for k in empty_keys {
+        hooks.shift_remove(&k);
+    }
+    changed
+}
+
+/// (event, command) of each bullpen news-wake entry in `.agents/hooks.json`.
+pub fn found_agy(hooks: &Obj) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    for v in hooks.values() {
+        let Some(stop) = v.get("Stop").and_then(Value::as_array) else {
+            continue;
+        };
+        for h in stop.iter().filter(|h| ours(h)) {
+            out.push((
+                "Stop",
+                s(h.as_object().expect("it has a command"), "command").to_string(),
+            ));
+        }
+    }
+    out
+}
+
+/// Is bullpen's Antigravity news hook present and up to date for `command`?
+pub fn current_agy(hooks: &Obj, command: &str) -> bool {
+    hooks.get(AGY_HOOK) == Some(&json!({"Stop": [agy_handler(command)]}))
+}
+
+/// Does git ignore `file`? (A committed file isn't ignored, whatever the excludes say.)
+pub fn ignored_file(repo: &Repo, file: &str) -> Res<bool> {
+    Ok(git(&repo.root, &["check-ignore", "-q", file], false)?.ok())
+}
+
+/// Does git ignore `.claude/settings.local.json`?
+pub fn ignored(repo: &Repo) -> Res<bool> {
+    ignored_file(repo, FILE)
+}
+
+/// Is `file` tracked in git in this repo?
+pub fn git_tracked(repo: &Repo, file: &str) -> bool {
+    git(&repo.root, &["ls-files", "--error-unmatch", file], false).is_ok_and(|o| o.ok())
+}
+
+/// Write the hook, or bring it up to date (and remove the other agent's hook if present).
+/// True if the target file changed.
 pub fn install(repo: &Repo) -> Res<bool> {
+    if antigravity(repo) {
+        let _ = remove_claude(repo);
+        let path = agy_path(repo);
+        let mut hooks = read_agy(&path)?.unwrap_or_default();
+        ignore_file(repo, AGY_FILE)?;
+        if !put_agy(&mut hooks, &command(repo)) {
+            return Ok(false);
+        }
+        write(&path, &hooks)?;
+        return Ok(true);
+    }
+    let _ = remove_agy(repo);
     let path = path(repo);
     let mut settings = read(&path)?.unwrap_or_default();
     ignore(repo)?;
@@ -262,8 +388,7 @@ pub fn install(repo: &Repo) -> Res<bool> {
     Ok(true)
 }
 
-/// Remove the hook. True if it was there. A file left with nothing in it goes too.
-pub fn remove(repo: &Repo) -> Res<bool> {
+fn remove_claude(repo: &Repo) -> Res<bool> {
     let path = path(repo);
     let Some(mut settings) = read(&path)? else {
         return Ok(false);
@@ -279,14 +404,47 @@ pub fn remove(repo: &Repo) -> Res<bool> {
     Ok(true)
 }
 
-/// Why `wake` can't be this repo's news, if it can't: the coordinator isn't Claude Code.
+fn remove_agy(repo: &Repo) -> Res<bool> {
+    let path = agy_path(repo);
+    let Some(mut hooks) = read_agy(&path)? else {
+        return Ok(false);
+    };
+    if !take_agy(&mut hooks) {
+        return Ok(false);
+    }
+    if hooks.is_empty() {
+        std::fs::remove_file(&path)?;
+    } else {
+        write(&path, &hooks)?;
+    }
+    Ok(true)
+}
+
+/// Remove bullpen's news hook (from Claude Code and/or Antigravity). True if any was there.
+pub fn remove(repo: &Repo) -> Res<bool> {
+    let a = remove_claude(repo)?;
+    let b = remove_agy(repo)?;
+    Ok(a || b)
+}
+
+/// Why `wake` can't be this repo's news, if it can't: the coordinator isn't Claude Code or
+/// Antigravity (`agy`), or `.agents/hooks.json` is tracked in git.
 pub fn refusal(repo: &Repo) -> Option<String> {
     if claude(repo) {
         return None;
     }
+    if antigravity(repo) {
+        if git_tracked(repo, AGY_FILE) {
+            return Some(format!(
+                "{AGY_FILE} is tracked in git, so bullpen won't write its wake hook there: use `bullpen config \
+                 --news wait` (background waiter without a hook) or `bullpen config --news type`"
+            ));
+        }
+        return None;
+    }
     let runs = program(repo).map_or("nothing".to_string(), |p| format!("`{p}`"));
     Some(format!(
-        "`wake` needs Claude Code as the coordinator (its Stop hook parks the waiter), and this repo's \
+        "`wake` needs Claude Code as the coordinator (or Antigravity `agy`), and this repo's \
          coordinator_cmd runs {runs}: use `bullpen config --news type`"
     ))
 }
@@ -298,9 +456,16 @@ pub fn sync(repo: &Repo) -> Res<Option<String>> {
         if let Some(why) = refusal(repo) {
             return fail(why);
         }
-        return Ok(install(repo)?.then(|| format!("wrote the news hook to {FILE}")));
+        return Ok(install(repo)?.then(|| format!("wrote the news hook to {}", hook_file(repo))));
     }
-    Ok(remove(repo)?.then(|| format!("removed bullpen's news hook from {FILE}")))
+    let mut removed = Vec::new();
+    if remove_claude(repo)? {
+        removed.push(FILE);
+    }
+    if remove_agy(repo)? {
+        removed.push(AGY_FILE);
+    }
+    Ok((!removed.is_empty()).then(|| format!("removed bullpen's news hook from {}", removed.join(" and "))))
 }
 
 #[cfg(test)]

@@ -184,6 +184,15 @@ impl Host for Rex {
         rex::rex_send(&a.within, &a.id, key)
     }
 
+    /// Move `delta` rows (`> 0` down, `< 0` up) in an arrow-key menu and press Enter.
+    fn answer_nav(&self, a: &Agent, delta: isize) -> Res<()> {
+        let key = if delta >= 0 { "down" } else { "up" };
+        for _ in 0..delta.unsigned_abs() {
+            rex::rex_send_key(&a.within, &a.id, key)?;
+        }
+        rex::rex_send_key(&a.within, &a.id, "enter")
+    }
+
     fn has_draft(&self, a: &Agent) -> Res<bool> {
         Ok(crate::news::draft_in(&rex::capture_vt(&a.within, &a.id)?))
     }

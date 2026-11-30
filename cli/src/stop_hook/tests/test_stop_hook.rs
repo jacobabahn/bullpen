@@ -43,3 +43,21 @@ fn the_command_never_fails_the_turn() {
     assert!(ours(&json!({"command": CMD})));
     assert!(!ours(&json!({"command": "/b/bin/bullpen news --wake"})));
 }
+
+#[test]
+fn put_agy_adds_named_stop_hook_and_leaves_others() {
+    let other = json!({"PostToolUse": [{"matcher": "run_command", "hooks": [{"command": "lint"}]}]});
+    let mut hooks = obj(json!({"lint": other.clone()}));
+    assert!(put_agy(&mut hooks, CMD));
+    assert_eq!(hooks["lint"], other);
+    assert_eq!(
+        hooks[AGY_HOOK],
+        json!({"Stop": [{"type": "command", "command": CMD, "timeout": 10}]})
+    );
+    assert!(has_agy(&hooks, CMD));
+    assert!(!put_agy(&mut hooks, CMD));
+    let next = "/c/bin/bullpen _worker_stop /s/turns/BP-1.json 2>/dev/null || true";
+    assert!(!has_agy(&hooks, next));
+    assert!(put_agy(&mut hooks, next));
+    assert!(has_agy(&hooks, next));
+}

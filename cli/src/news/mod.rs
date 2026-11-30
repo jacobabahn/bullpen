@@ -212,6 +212,16 @@ pub fn follow_cmd() -> String {
     bullpen_core::text::shell_join(&rex::with_state(&me))
 }
 
+/// The command a coordinator waits for its news with (`config --news wait`).
+pub fn wait_cmd() -> String {
+    let me = vec![
+        bullpen_core::paths::self_bin().display().to_string(),
+        "news".into(),
+        "--wait".into(),
+    ];
+    bullpen_core::text::shell_join(&rex::with_state(&me))
+}
+
 /// One line saying how news reaches the coordinator.
 pub fn news_mode_line(repo: &Repo) -> String {
     if repo.cfg_str("news") == "monitor" {
@@ -220,16 +230,41 @@ pub fn news_mode_line(repo: &Repo) -> String {
             follow_cmd()
         );
     }
+    if wake::by_wait(repo) {
+        return format!(
+            "news: by wait. Nothing is typed: the coordinator runs `{}` in the background and restarts it after each \
+             batch (its guide says how).",
+            wait_cmd()
+        );
+    }
     if wake::by_waiter(repo) {
+        if hook::antigravity(repo) {
+            return format!(
+                "news: by wake. Nothing is typed: a hook in {} keeps `{}` armed in the background so news wakes the \
+                 coordinator.",
+                hook::AGY_FILE,
+                wait_cmd()
+            );
+        }
         return format!(
             "news: by wake. Nothing is typed and the coordinator starts nothing: a hook in {} parks a waiter \
              each time its turn ends, which wakes it with the news.",
             hook::FILE
         );
     }
-    "news: typed into the coordinator's pane (`bullpen config --news wake`: a hook in Claude Code wakes the \
-     coordinator instead, with nothing typed)."
-        .into()
+    if hook::claude(repo) {
+        "news: typed into the coordinator's pane (`bullpen config --news wake`: a hook in Claude Code wakes the \
+         coordinator instead, with nothing typed)."
+            .into()
+    } else if hook::antigravity(repo) {
+        "news: typed into the coordinator's pane (`bullpen config --news wake`: a Stop hook in Antigravity keeps a \
+         background waiter armed instead, with nothing typed)."
+            .into()
+    } else {
+        "news: typed into the coordinator's pane (`bullpen config --news wait`: the coordinator waits on `bullpen \
+         news --wait` in the background instead, with nothing typed)."
+            .into()
+    }
 }
 
 /// Append text to a file, made when missing.
@@ -368,9 +403,48 @@ pub fn deliver(repo: &Repo) -> Res<bool> {
 /// colour)? Typing news there would send it along (the Rex host's `has_draft`). Faint text
 /// there is Claude Code's suggestion or placeholder, not the person's: a suggestion can
 /// show for as long as the pane is idle, so it mustn't hold news. An input in shell mode is
-/// one, even when it's empty.
+/// one, even when it's empty. With no such input, an Antigravity one (`agy_draft_in`).
 pub fn draft_in(screen: &str) -> bool {
-    in_shell_mode(screen) || input_in(screen).is_some_and(|i| !i.typed.is_empty())
+    in_shell_mode(screen)
+        || match input_in(screen) {
+        Some(i) => !i.typed.is_empty(),
+        None => agy_draft_in(screen),
+    }
+}
+
+/// Is something half-typed in Antigravity's input: `>` inside the bottom pair of horizontal
+/// rules, with at most two footer lines below?
+fn agy_draft_in(screen: &str) -> bool {
+    let mut style = Style::default();
+    let joined = |l: &[(String, Style)]| l.iter().map(|(t, _)| t.as_str()).collect::<String>();
+    let non_faint = |l: &[(String, Style)]| {
+        l.iter()
+            .filter(|(_, s)| !s.faint)
+            .map(|(t, _)| t.as_str())
+            .collect::<String>()
+    };
+    let lines: Vec<Vec<(String, Style)>> = splitlines(screen)
+        .into_iter()
+        .map(|l| styled_line(l, &mut style))
+        .filter(|l| !strip(&joined(l)).is_empty())
+        .collect();
+    let tail = &lines[lines.len().saturating_sub(10)..];
+    let is_rule = |l: &[(String, Style)]| crate::screen::prompt::is_rule(&joined(l));
+    let Some(bot) = (tail.len().saturating_sub(3)..tail.len()).rev().find(|&i| is_rule(&tail[i])) else {
+        return false;
+    };
+    let Some(top) = (0..bot).rev().find(|&i| is_rule(&tail[i])) else {
+        return false;
+    };
+    let Some((first, rest)) = tail[top + 1..bot].split_first() else {
+        return false;
+    };
+    if !strip(&joined(first)).starts_with('>') {
+        return false;
+    }
+    let typed = non_faint(first);
+    let after = typed.split_once('>').map_or(typed.as_str(), |(_, r)| r);
+    !strip(after).is_empty() || rest.iter().any(|l| !strip(&non_faint(l)).is_empty())
 }
 
 /// What Claude Code puts in an empty input that is no suggestion, by how it starts: a new

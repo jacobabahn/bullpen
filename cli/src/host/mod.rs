@@ -126,6 +126,10 @@ pub trait Host: Sync {
     /// Answer its question with one of the options' keys (`question`'s).
     fn answer(&self, a: &Agent, key: &str) -> Res<()>;
 
+    /// Answer an arrow-key menu prompt by moving `delta` rows (`> 0` down, `< 0` up) and
+    /// confirming with Enter.
+    fn answer_nav(&self, a: &Agent, delta: isize) -> Res<()>;
+
     /// Is something half-typed in its input, which a message given now would send along (or
     /// run, in shell mode)?
     fn has_draft(&self, a: &Agent) -> Res<bool>;
@@ -263,6 +267,10 @@ impl Agent {
 
     pub fn answer(&self, key: &str) -> Res<()> {
         self.host.answer(self, key)
+    }
+
+    pub fn answer_nav(&self, delta: isize) -> Res<()> {
+        self.host.answer_nav(self, delta)
     }
 
     pub fn has_draft(&self) -> Res<bool> {

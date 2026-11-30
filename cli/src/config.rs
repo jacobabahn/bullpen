@@ -11,7 +11,7 @@ use bullpen_core::config::{config_source, global_config_path, inherited_config, 
 use bullpen_core::json::{self, dumps, dumps_line, py_str, s, Obj};
 use bullpen_core::paths::{home_path, homes, state};
 use bullpen_core::repo::{reindex, repo_root};
-use bullpen_core::settings::{defaults, is_internal, is_repo_only, setting, Kind as SKind, Setting, SETTINGS};
+use bullpen_core::settings::{defaults, is_internal, is_repo_only, setting, Kind as SKind, Setting, AGENT, SETTINGS};
 use bullpen_core::task::model_phrase;
 use bullpen_core::text::{len, ljust, shell_join, strip};
 use bullpen_core::{fail, Repo, Res};
@@ -58,6 +58,13 @@ fn spec() -> Vec<Arg> {
             "--json",
             "print the settings as JSON, with each one's source under \"sources\"",
         ),
+        value(
+            "--agent",
+            "AGENT",
+            "run the coordinator, workers, reviewers and tours with this agent: claude, or antigravity; sets worker, \
+             coordinator_cmd, reviewer and tour in config.json",
+        )
+        .choices(&["claude", "antigravity"]),
     ];
     for s in flagged() {
         let (name, help) = (leak(s.flag()), leak(s.full_help()));
@@ -90,8 +97,8 @@ fn spec() -> Vec<Arg> {
         value(
             "--model",
             "MODEL",
-            "claude's --model for workers and reviewers, follow-up ones too (an alias like opus, or a model ID; \
-             \"default\": let Claude Code pick)",
+            "the agent's --model for workers and reviewers, follow-up ones too (a Claude alias like opus, or a \
+             model ID; \"default\": let the agent pick)",
         ),
         value(
             "--board-others",
@@ -159,6 +166,20 @@ fn config_changes(a: &Args) -> Res<Obj> {
         for key in ["worker_model", "reviewer_model", "reviewer_followup_model"] {
             ch.entry(key).or_insert_with(|| Value::from(model));
         }
+    }
+    if let Some(agent) = a.opt("--agent") {
+        let (cmd, tour): (&[&str], &[&str]) = if agent == "antigravity" {
+            (&["agy", "--dangerously-skip-permissions"], &["agy"])
+        } else {
+            (&AGENT, &["claude"])
+        };
+        for key in ["worker", "coordinator_cmd", "reviewer"] {
+            ch.insert(key.into(), Value::Array(cmd.iter().map(|s| Value::from(*s)).collect()));
+        }
+        ch.insert(
+            "tour".into(),
+            Value::Array(tour.iter().map(|s| Value::from(*s)).collect()),
+        );
     }
     Ok(ch)
 }
@@ -264,10 +285,22 @@ pub fn cmd_config(argv: &[String]) -> Res<i32> {
     if let Some(paths) = risk {
         repo.set("risk_paths", paths);
     }
-    if ch.contains_key("news") {
-        let told = crate::news::switch::switched(&repo, &news_was)?; // before the save: `wake` can be refused
+    // switching coordinator_cmd while news is `monitor` (Claude-only) or `wake` (Claude/Antigravity):
+    // downgrade to `type` if the new coordinator doesn't support it; swap the hook if `wake` still applies.
+    let news_incompatible = ch.contains_key("coordinator_cmd")
+        && ((news_was == "monitor" && !crate::news::hook::claude(&repo))
+            || (news_was == "wake" && crate::news::hook::refusal(&repo).is_some()));
+    let switched_news = ch.contains_key("news") || news_incompatible;
+    if news_incompatible && !ch.contains_key("news") {
+        repo.set("news", Value::from("type"));
+    }
+    if switched_news {
+        let told = crate::news::switch::switched(&repo, &news_was)?; // before the save: `wake`/`monitor` can be refused
         eprintln!("{}", news_mode_line(&repo));
         crate::guide::told_by_switch(&mut repo, &told)?;
+    } else if ch.contains_key("coordinator_cmd") && repo.cfg_str("news") == "wake" {
+        // switched between Claude Code and Antigravity while keeping `wake`: swap the hook file
+        crate::news::hook::install(&repo)?;
     }
     repo.save()?;
     issues_soon(&a)?;

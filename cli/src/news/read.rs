@@ -48,10 +48,15 @@ const SPEC: &[crate::args::Arg] = &[
         "for a Claude Code Stop hook with asyncRewake: wait for this coordinator's news, then print it to stderr \
          and exit 2, which wakes the session",
     ),
+    flag(
+        "--wait",
+        "wait for this coordinator's next batch of news, print it to stdout and exit 0 (for agents that wake when \
+         a background command finishes)",
+    ),
     value(
         "--timeout",
         "SECONDS",
-        "with --wake: the hook's timeout (86400 without); the wait ends a minute before it",
+        "with --wake or --wait: seconds before the wait ends (86400 without; ends a minute before it)",
     ),
 ];
 
@@ -85,7 +90,7 @@ pub fn cmd_news(argv: &[String]) -> Res<i32> {
         return super::recent::print_recent(n, a.flag("--all-repos"), a.flag("--json"));
     }
     if a.flag("--pause") || a.flag("--resume") {
-        if follow || a.flag("--wake") || a.flag("--pause") && a.flag("--resume") {
+        if follow || a.flag("--wake") || a.flag("--wait") || a.flag("--pause") && a.flag("--resume") {
             crate::args::usage_error("news", SPEC, "--pause and --resume go alone");
         }
         return pause_or_resume(a.flag("--pause"));
@@ -103,11 +108,21 @@ pub fn cmd_news(argv: &[String]) -> Res<i32> {
         if follow {
             crate::args::usage_error("news", SPEC, "--wake and --follow don't go together");
         }
+        if a.flag("--wait") {
+            crate::args::usage_error("news", SPEC, "--wake and --wait don't go together");
+        }
         let timeout = seconds("--timeout").unwrap_or(super::waiter::TIMEOUT);
         return super::waiter::cmd_wake(seconds("--every").unwrap_or(1.0), timeout);
     }
+    if a.flag("--wait") {
+        if follow {
+            crate::args::usage_error("news", SPEC, "--wait and --follow don't go together");
+        }
+        let timeout = seconds("--timeout").unwrap_or(super::waiter::TIMEOUT);
+        return super::waiter::cmd_wait(seconds("--every").unwrap_or(0.5), timeout);
+    }
     if a.opt("--timeout").is_some() {
-        crate::args::usage_error("news", SPEC, "--timeout goes with --wake");
+        crate::args::usage_error("news", SPEC, "--timeout goes with --wake or --wait");
     }
     let every = seconds("--every").unwrap_or(0.5);
     // SAFETY: plain handlers set once, before anything is printed. Not SA_RESTART: a
@@ -163,6 +178,13 @@ pub fn cmd_news(argv: &[String]) -> Res<i32> {
                 // the waiter of its Stop hook brings the news: a monitor would only expire
                 say(&format!(
                     "{NEWS_MARK}news wakes you by itself now (`bullpen config --news wake`): \
+                     don't start the monitor again"
+                ));
+                return Ok(0);
+            }
+            if mode == "wait" {
+                say(&format!(
+                    "{NEWS_MARK}news comes by wait now (`bullpen config --news wait`): \
                      don't start the monitor again"
                 ));
                 return Ok(0);

@@ -30,6 +30,13 @@ pub fn switched(repo: &Repo, was: &str) -> Res<Vec<String>> {
         }
         hook::install(repo)?;
     }
+    if now == "monitor" && !hook::claude(repo) {
+        let runs = hook::program(repo).map_or("nothing".to_string(), |p| format!("`{p}`"));
+        return fail(format!(
+            "news by monitor needs Claude Code's Monitor tool, and this repo's coordinator_cmd runs {runs}: \
+             use `bullpen config --news type` (the default), which works with any coordinator agent"
+        ));
+    }
     if now == was {
         return Ok(Vec::new());
     }
@@ -43,14 +50,27 @@ pub fn switched(repo: &Repo, was: &str) -> Res<Vec<String>> {
         if let Err(e) = hook::remove(repo) {
             eprintln!("bullpen: the news hook wasn't removed: {e}. `bullpen doctor --fix` removes it.");
         }
-        for cid in &ids {
-            super::wake::end_waiter(repo, cid)?;
+        // Claude's `--wake` hook exits silently when cleared; Antigravity's `--wait` sees the
+        // new mode on its next poll tick and prints a clear stop line to stdout.
+        if !hook::antigravity(repo) {
+            for cid in &ids {
+                super::wake::end_waiter(repo, cid)?;
+            }
         }
     }
+    let agy = hook::antigravity(repo);
     let line = match now {
         "monitor" => format!(
             "{NEWS_MARK}news now comes by monitor and is no longer typed: start the Monitor tool now, as this \
              section of your guide says:"
+        ),
+        "wait" => format!(
+            "{NEWS_MARK}news now comes by wait and is no longer typed: start `bullpen news --wait` in the \
+             background now, as this section of your guide says:"
+        ),
+        "wake" if agy => format!(
+            "{NEWS_MARK}news now wakes you via a Stop hook and background waiter and is no longer typed: start \
+             `bullpen news --wait` in the background now, as this section of your guide says:"
         ),
         "wake" => format!(
             "{NEWS_MARK}news now wakes you by itself and is no longer typed: there is nothing to start, and a \
@@ -60,7 +80,12 @@ pub fn switched(repo: &Repo, was: &str) -> Res<Vec<String>> {
         // typed again: the follower or the waiter says so as it ends
         _ => return Ok(ids),
     };
-    let section = crate::guide::section_lines(&format!("news-{now}"))?;
+    let section_name = if now == "wake" && agy {
+        "news-wake-agy".to_string()
+    } else {
+        format!("news-{now}")
+    };
+    let section = crate::guide::section_lines(&section_name)?;
     let line = std::iter::once(line)
         .chain(section)
         .collect::<Vec<_>>()

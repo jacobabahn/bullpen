@@ -6,7 +6,7 @@
 //! gets neither flag. The Stop hooks move a `chat` that changed (stop_hook/whose.rs).
 
 use bullpen_core::json::{s, Obj};
-use bullpen_core::task::is_claude;
+use bullpen_core::task::{is_antigravity, is_claude};
 use std::io::Read;
 
 /// A new random UUID (version 4), as Claude Code's `--session-id` takes it.
@@ -48,7 +48,9 @@ pub fn start(cmd: &[String]) -> Option<(String, Vec<String>)> {
 /// newest conversation in its worktree, as does a worker that isn't Claude Code.
 pub fn resume(cmd: &[String], t: &Obj) -> (Option<String>, Vec<String>) {
     match s(t, "chat") {
-        id if is_claude(cmd) && !id.is_empty() => (Some(id.into()), vec!["--resume".into(), id.into()]),
+        id if (is_claude(cmd) || is_antigravity(cmd)) && !id.is_empty() => {
+            (Some(id.into()), vec!["--resume".into(), id.into()])
+        }
         _ => (None, vec!["--continue".into()]),
     }
 }

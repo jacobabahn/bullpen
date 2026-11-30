@@ -180,7 +180,7 @@ pub fn cmd_tour(argv: &[String]) -> Res<i32> {
     if let Some(out) = start_tour(&repo, &mut t, wait, None)? {
         return written(&out);
     }
-    let model = repo.cfg.get("tour_model").filter(|v| truthy(Some(v))).map(py_str);
+    let model = bullpen_core::task::model_in(&crate::tours::write::tour_command(&repo));
     println!(
         "writing a tour of {id} in the background ({}); `bullpen tour {id}` {shown} once it's done",
         model.as_deref().unwrap_or("default model")

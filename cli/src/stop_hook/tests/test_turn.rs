@@ -101,3 +101,51 @@ fn a_wait_keeps_its_start() {
     assert_eq!(t["job"]["since"], "2026-11-17T09:00:00-06:00");
     assert_eq!(job_what(&t).as_deref(), Some(""));
 }
+
+#[test]
+fn antigravity_stop_hook_reads_transcript_and_fully_idle() {
+    let path = std::env::temp_dir().join(format!("bullpen-agy-transcript-{}.jsonl", std::process::id()));
+    let lines = [
+        json!({"step_index": 0, "type": "USER_INPUT", "content": "Run tests"}),
+        json!({"step_index": 1, "type": "PLANNER_RESPONSE", "tool_calls": [
+            {"name": "run_command", "args": {"CommandLine": "cargo test --workspace", "toolSummary": "Run tests"}}
+        ]}),
+        json!({"step_index": 2, "type": "GENERIC", "status": "RUNNING", "content": "background task"}),
+        json!({"step_index": 3, "type": "PLANNER_RESPONSE", "content": "Started tests. Which config should I use?"}),
+    ];
+    let text = lines.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n") + "\n";
+    std::fs::write(&path, text).unwrap();
+
+    // fullyIdle: false -> extracts the running command and last assistant text
+    let running = obj(json!({
+        "conversationId": "conv-42",
+        "fullyIdle": false,
+        "hookEventName": "Stop",
+        "transcriptPath": path.display().to_string(),
+    }));
+    let rec = record(&running);
+    assert_eq!(rec["session"], "conv-42");
+    assert_eq!(rec["said"], "Started tests. Which config should I use?");
+    assert_eq!(jobs_phrase(&rec).as_deref(), Some("cargo test --workspace"));
+
+    // fullyIdle: true -> no running jobs, keeps last reply for question extraction
+    let idle = obj(json!({
+        "conversationId": "conv-42",
+        "fullyIdle": true,
+        "hookEventName": "Stop",
+        "transcriptPath": path.display().to_string(),
+    }));
+    let rec = record(&idle);
+    assert_eq!(rec["jobs"], json!([]));
+    assert_eq!(question(s(&rec, "said")).as_deref(), Some("Which config should I use?"));
+
+    // missing transcript with fullyIdle: false still records a generic background job
+    let missing = obj(json!({
+        "conversationId": "conv-43",
+        "fullyIdle": false,
+        "transcriptPath": "/nonexistent/transcript.jsonl",
+    }));
+    assert_eq!(jobs_phrase(&record(&missing)).as_deref(), Some("a background task"));
+
+    let _ = std::fs::remove_file(&path);
+}

@@ -134,14 +134,18 @@ pub fn cmd_answer(argv: &[String]) -> Res<i32> {
     };
     let given = a.arg("key").unwrap_or("");
     let key = given.to_lowercase();
-    let Some((_, label)) = p.options.iter().find(|(k, _)| *k == key) else {
+    let Some((idx, (_, label))) = p.options.iter().enumerate().find(|(_, (k, _))| *k == key) else {
         let keys: Vec<&str> = p.options.iter().map(|(k, _)| k.as_str()).collect();
         return fail(format!(
             "{given} isn't one of the prompt's options ({}): nothing was sent",
             keys.join(", ")
         ));
     };
-    agent.answer(&key)?;
+    if let Some(selected) = p.nav {
+        agent.answer_nav(idx as isize - selected as isize)?;
+    } else {
+        agent.answer(&key)?;
+    }
     println!("answered {whose}: {key} ({label})");
     Ok(0)
 }

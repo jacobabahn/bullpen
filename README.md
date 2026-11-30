@@ -81,7 +81,7 @@ Requirements:
 - **[Rex](https://www.superlogical.com/rex)** (`preview.13` or later, for minimized floating panes)
 - **git**
 - **Rust / `cargo`** (both `bullpen` and `bullpen-board` are Rust binaries; `install.sh` requires `cargo`)
-- **Claude Code** (default agent; customizable via `config.json`)
+- **Claude Code** (default) or **[Antigravity CLI (`agy`)](docs/antigravity.md)** (`bullpen config --agent antigravity`; customizable via `config.json`)
 - **`gh`** (signed in) — required for GitHub pull requests and issues; optional in [local mode](docs/local-mode.md)
 
 ## Docs
@@ -91,6 +91,7 @@ Requirements:
 - [The board](docs/board.md): groups, status marks, keys, the kitty-graphics image look, and answering from the board
 - [Keys](docs/keys.md): `cmd+;` keybindings in Rex and the cross-repo jump picker
 - [Commands](docs/commands.md): driving bullpen directly from a shell
+- [Antigravity](docs/antigravity.md): use Antigravity CLI (`agy`) as the coordinator, worker, reviewer, or tour agent
 - [Doctor](docs/doctor.md): what `bullpen doctor` checks and fixes
 - [Several coordinators](docs/several-coordinators.md): running more than one coordinator in a repo
 - [Several repositories](docs/several-repositories.md): working across multiple repos

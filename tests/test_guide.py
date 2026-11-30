@@ -8,8 +8,8 @@ import subprocess
 
 from support import setUpModule, tearDownModule, BullpenTest, BULLPEN, news_kinds, news_row  # a temp folder for each module
 
-SECTIONS = ["News by wake", "News by monitor", "Pull requests", "Auto-accept", "Pickup", "GitHub issues",
-            "Other coordinators"]
+SECTIONS = ["News by wake", "News by wake (Antigravity)", "News by monitor", "News by wait", "Pull requests",
+            "Auto-accept", "Pickup", "GitHub issues", "Other coordinators"]
 CORE = ["Rules", "Plan", "Commands", "News", "Triage", "Reporting"]
 
 
@@ -39,7 +39,8 @@ class GuideSectionsTest(BullpenTest):
         self.assertEqual(self.headings(), CORE)  # local mode: no pull requests
         for flags, section in ((["--auto-accept", "on"], "Auto-accept"), (["--pickup", "on"], "Pickup"),
                                (["--issues", "on"], "GitHub issues"),
-                               (["--news", "monitor"], "News by monitor")):
+                               (["--news", "monitor"], "News by monitor"),
+                               (["--news", "wait"], "News by wait")):
             self.bp("config", *flags)
             self.assertEqual(self.headings(), CORE[:5] + [section, "Reporting"], flags)
             self.bp("config", *[f if f != "on" else "off" for f in flags[:1]] + ["off" if flags[1] == "on" else "type"])

@@ -47,6 +47,12 @@ pub fn rex_send(session: &str, block: &str, text: &str) -> Res<()> {
     Ok(())
 }
 
+/// Press a key in a terminal (`rex send-key`).
+pub fn rex_send_key(session: &str, block: &str, key: &str) -> Res<()> {
+    run(&rex_argv(session, &["send-key"], &["-b", block, key]), true)?;
+    Ok(())
+}
+
 /// type_into, failing when it doesn't go through: without the words, which a failed command
 /// that's quoted would have.
 pub fn rex_type(session: &str, block: &str, text: &str) -> Res<()> {

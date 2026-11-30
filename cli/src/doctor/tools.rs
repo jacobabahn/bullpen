@@ -162,10 +162,10 @@ const AGENTS: DoctorCheck = DoctorCheck {
     ..DoctorCheck::NEW
 };
 
-/// The programs the coordinator, workers and reviewers run (claude, unless changed).
+/// The programs the coordinator, workers, reviewers and tour agent run (claude, unless changed).
 pub fn check_agents(cfg: &Obj) -> Check {
     let mut progs: Vec<(String, Vec<&str>)> = Vec::new();
-    for key in ["coordinator_cmd", "worker", "reviewer"] {
+    for key in ["coordinator_cmd", "worker", "reviewer", "tour"] {
         if !truthy(cfg.get(key)) {
             continue;
         }
@@ -181,10 +181,10 @@ pub fn check_agents(cfg: &Obj) -> Check {
         .iter()
         .filter(|(p, _)| which(p).is_none())
         .map(|(p, keys)| {
-            let what = if Path::new(p).file_name().is_some_and(|n| n == "claude") {
-                format!("{p} isn't on PATH: install Claude Code (https://claude.com/claude-code)")
-            } else {
-                format!("{p} isn't on PATH")
+            let what = match Path::new(p).file_name().and_then(|n| n.to_str()) {
+                Some("claude") => format!("{p} isn't on PATH: install Claude Code (https://claude.com/claude-code)"),
+                Some("agy") => format!("{p} isn't on PATH: install Antigravity CLI (https://antigravity.google)"),
+                _ => format!("{p} isn't on PATH"),
             };
             format!("{what} (config.json's {})", keys.join(", "))
         })

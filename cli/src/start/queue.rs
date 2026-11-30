@@ -11,7 +11,7 @@
 use super::by_id;
 use super::launch::start_task;
 use crate::coordinators::session_for;
-use crate::limit::{limit_active, limit_phrase};
+use crate::limit::{limit_for_worker, limit_phrase};
 use crate::news::kind::Kind;
 use crate::news::{news, say, Opts};
 use bullpen_core::json::{s, strs, truthy, Obj};
@@ -101,7 +101,7 @@ pub fn start_queued(repo: &Repo, by: &Obj, how: &str) -> Res<Vec<(String, Outcom
         return Ok(Vec::new());
     }
     let by_name = s(by, "id");
-    if let Some(lim) = limit_active(None)? {
+    if let Some(lim) = limit_for_worker(repo)? {
         let ids: Vec<&str> = queued.iter().map(|t| s(t, "id")).collect();
         let when = limit_phrase(lim.get("resets"), None);
         let line = format!(

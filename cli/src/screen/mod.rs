@@ -68,7 +68,8 @@ pub fn shell_re_search(line: &str) -> bool {
         }
         j += 1;
         let at = |j: usize| JOBS.iter().any(|n| noun_at(&c, j, n));
-        if (word_at(&c, j, "background ") && at(j + 11)) || at(j) {
+        if (word_at(&c, j, "background ") && at(j + 11)) || at(j) || (word_at(&c, j, "task(s)") && ends_word(&c, j + 7))
+        {
             return true;
         }
     }
@@ -114,15 +115,25 @@ pub fn compacting_in(msg: &str, text: &str) -> bool {
     COMPACTING.iter().any(|w| msg.starts_with(w)) || stripped_lines(text, 12).iter().any(|l| compact_re_match(l))
 }
 
-/// What Claude Code's screen shows: working (a spinner), blocked (a question), idle (its
-/// prompt), or None if it's none of those.
+/// What an agent's screen shows: working (a spinner), blocked (a question or permission
+/// prompt), idle (its input prompt), or None if it's none of those.
 pub fn screen_state(text: &str) -> Option<&'static str> {
     let lines = stripped_lines(text, 12);
     if lines.iter().any(|l| l.contains("esc to interrupt")) {
         Some("working")
-    } else if lines.iter().any(|l| l.starts_with("Do you want to")) {
+    } else if lines.iter().any(|l| {
+        l.starts_with("Do you want to")
+            || l.starts_with("Run this command?")
+            || l.starts_with("Do you trust the contents")
+    }) {
         Some("blocked")
-    } else if lines.iter().any(|l| l.starts_with('❯')) {
+    } else if lines.iter().any(|l| l.contains("esc to cancel")) {
+        Some("working")
+    } else if lines.iter().any(|l| l.starts_with('❯'))
+        || lines
+            .windows(2)
+            .any(|w| prompt::is_rule(w[0]) && (w[1] == ">" || w[1].starts_with("> ")))
+    {
         Some("idle")
     } else {
         None

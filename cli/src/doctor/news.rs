@@ -3,7 +3,7 @@
 
 use super::{Check, DoctorCheck, Fix, Fixer};
 use crate::coordinators::{alive, coordinators};
-use crate::news::hook::{self, FILE};
+use crate::news::hook::{self, AGY_FILE, FILE};
 use crate::news::wake::{has_waiter, paused};
 use bullpen_core::json::s;
 use bullpen_core::proc::run;
@@ -94,13 +94,39 @@ pub fn check_news(repo: Option<&Repo>, why_not: Option<&str>) -> Check {
     };
     let mode = repo.cfg_str("news");
     let settings = hook::read(&hook::path(repo));
+    let agy_hooks = hook::read_agy(&hook::agy_path(repo));
+    let left_claude = settings
+        .as_ref()
+        .ok()
+        .and_then(Option::as_ref)
+        .is_some_and(|st| !hook::found(st).is_empty());
+    let left_agy = agy_hooks
+        .as_ref()
+        .ok()
+        .and_then(Option::as_ref)
+        .is_some_and(|st| !hook::found_agy(st).is_empty());
     if mode != "wake" {
-        let left = settings.ok().flatten().is_some_and(|st| !hook::found(&st).is_empty());
-        if left {
+        if left_claude || left_agy {
+            let which = match (left_claude, left_agy) {
+                (true, true) => format!("{FILE} and {AGY_FILE}"),
+                (true, false) => FILE.into(),
+                (false, true) => AGY_FILE.into(),
+                (false, false) => unreachable!(),
+            };
             return Ok((
                 "fail",
                 format!(
-                    "news is `{mode}`, but {FILE} still has bullpen's news hook: `bullpen doctor --fix` removes it"
+                    "news is `{mode}`, but {which} still has bullpen's news hook: `bullpen doctor --fix` removes it"
+                ),
+            ));
+        }
+        if mode == "monitor" && !hook::claude(repo) {
+            let runs = hook::program(repo).map_or("nothing".to_string(), |p| format!("`{p}`"));
+            return Ok((
+                "fail",
+                format!(
+                    "news is `monitor`, which needs Claude Code's Monitor tool, and this repo's coordinator_cmd \
+                     runs {runs}: use `bullpen config --news type`"
                 ),
             ));
         }
@@ -110,25 +136,67 @@ pub fn check_news(repo: Option<&Repo>, why_not: Option<&str>) -> Check {
     if let Some(why) = hook::refusal(repo) {
         wrong.push(why);
     }
-    match settings {
-        Err(e) => wrong.push(format!("{e}: fix the file, then `bullpen up` writes the hook")),
-        Ok(None) => wrong.push(format!("{FILE} isn't there: `bullpen up` writes the hook")),
-        Ok(Some(st)) => {
-            let (found, command) = (hook::found(&st), hook::command(repo));
-            if found.is_empty() {
-                wrong.push(format!("the news hook isn't in {FILE}: `bullpen up` writes it"));
-            } else if !hook::current(&st, &command) {
-                let runs = found.iter().find(|(_, c)| *c != command).map(|(_, c)| c.as_str());
-                wrong.push(match runs {
-                    Some(c) => format!("the news hook in {FILE} runs `{c}`, not `{command}`: `bullpen up` fixes it"),
-                    None => format!("the news hook in {FILE} isn't as bullpen writes it: `bullpen up` fixes it"),
-                });
+    let is_agy = hook::antigravity(repo);
+    if is_agy {
+        if left_claude {
+            wrong.push(format!(
+                "{FILE} still has bullpen's Claude news hook: `bullpen doctor --fix` removes it"
+            ));
+        }
+        match agy_hooks {
+            Err(e) => wrong.push(format!("{e}: fix the file, then `bullpen up` writes the hook")),
+            Ok(None) => wrong.push(format!("{AGY_FILE} isn't there: `bullpen up` writes it")),
+            Ok(Some(st)) => {
+                let (found, command) = (hook::found_agy(&st), hook::command(repo));
+                if found.is_empty() {
+                    wrong.push(format!("the news hook isn't in {AGY_FILE}: `bullpen up` writes it"));
+                } else if !hook::current_agy(&st, &command) {
+                    let runs = found.iter().find(|(_, c)| *c != command).map(|(_, c)| c.as_str());
+                    wrong.push(match runs {
+                        Some(c) => {
+                            format!("the news hook in {AGY_FILE} runs `{c}`, not `{command}`: `bullpen up` fixes it")
+                        }
+                        None => {
+                            format!("the news hook in {AGY_FILE} isn't as bullpen writes it: `bullpen up` fixes it")
+                        }
+                    });
+                }
+                if !hook::ignored_file(repo, AGY_FILE)? {
+                    wrong.push(format!(
+                        "git doesn't ignore {AGY_FILE} (a committed file isn't ignored: `git rm --cached {AGY_FILE}`; \
+                         else `bullpen up` adds it to .git/info/exclude)"
+                    ));
+                }
             }
-            if !hook::ignored(repo)? {
-                wrong.push(format!(
-                    "git doesn't ignore {FILE} (a committed file isn't ignored: `git rm --cached {FILE}`; else \
-                     `bullpen up` adds it to .git/info/exclude)"
-                ));
+        }
+    } else {
+        if left_agy {
+            wrong.push(format!(
+                "{AGY_FILE} still has bullpen's Antigravity news hook: `bullpen doctor --fix` removes it"
+            ));
+        }
+        match settings {
+            Err(e) => wrong.push(format!("{e}: fix the file, then `bullpen up` writes the hook")),
+            Ok(None) => wrong.push(format!("{FILE} isn't there: `bullpen up` writes the hook")),
+            Ok(Some(st)) => {
+                let (found, command) = (hook::found(&st), hook::command(repo));
+                if found.is_empty() {
+                    wrong.push(format!("the news hook isn't in {FILE}: `bullpen up` writes it"));
+                } else if !hook::current(&st, &command) {
+                    let runs = found.iter().find(|(_, c)| *c != command).map(|(_, c)| c.as_str());
+                    wrong.push(match runs {
+                        Some(c) => {
+                            format!("the news hook in {FILE} runs `{c}`, not `{command}`: `bullpen up` fixes it")
+                        }
+                        None => format!("the news hook in {FILE} isn't as bullpen writes it: `bullpen up` fixes it"),
+                    });
+                }
+                if !hook::ignored(repo)? {
+                    wrong.push(format!(
+                        "git doesn't ignore {FILE} (a committed file isn't ignored: `git rm --cached {FILE}`; else \
+                         `bullpen up` adds it to .git/info/exclude)"
+                    ));
+                }
             }
         }
     }
@@ -154,7 +222,11 @@ pub fn check_news(repo: Option<&Repo>, why_not: Option<&str>) -> Check {
     }
     Ok((
         "ok",
-        format!("by wake: the hook is in {FILE} ({})", hook::EVENTS.join(", ")),
+        if is_agy {
+            format!("by wake: the hook is in {AGY_FILE} (Stop)")
+        } else {
+            format!("by wake: the hook is in {FILE} ({})", hook::EVENTS.join(", "))
+        },
     ))
 }
 

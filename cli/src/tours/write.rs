@@ -12,7 +12,7 @@ use bullpen_core::json::{dumps_line, obj, py_repr, py_str, s, truthy, Obj};
 use bullpen_core::paths::prompts;
 use bullpen_core::proc::{git, head, merge_base, resolve, text};
 use bullpen_core::repo::repo_root;
-use bullpen_core::task::{clip, is_claude, model_in, with_model};
+use bullpen_core::task::{clip, is_antigravity, is_claude, model_in, with_model};
 use bullpen_core::text::{rstrip, shell_join, split, splitlines, strip};
 use bullpen_core::timeutil::iso_now;
 use bullpen_core::{Fail, Repo, Res};
@@ -33,6 +33,8 @@ const TOUR_TOOLS: &[&str] = &[
     "Bash(git blame:*)",
     "Bash(git ls-files:*)",
 ];
+/// Read-only git commands allowed for an Antigravity headless tour (`--settings`).
+const AGY_TOUR_SETTINGS: &str = r#"{"permissions":{"allow":["command(git diff)","command(git log)","command(git show)","command(git status)","command(git blame)","command(git ls-files)"]}}"#;
 /// seconds before a tour agent counts as failed
 const TOUR_TIMEOUT: u64 = 20 * 60;
 /// longer, and the agent reads the diff with git itself
@@ -283,11 +285,13 @@ pub fn tour_steps(data: &Value, files: &[DiffFile]) -> Result<(Vec<Value>, Vec<S
     Ok((out, dropped))
 }
 
-/// A tour agent's answer: claude's structured output when it has one, else its text.
-/// Err for an agent error.
+/// A tour agent's answer: structured output when Claude Code or Antigravity returned one,
+/// else its text. Err for an agent error.
 pub fn tour_answer(out: &str) -> Result<Answer, String> {
     if let Ok(Value::Object(r)) = serde_json::from_str::<Value>(out) {
-        if s(&r, "type") == "result" {
+        let structured = s(&r, "type") == "result"
+            || (matches!(s(&r, "status"), "SUCCESS" | "ERROR") && r.contains_key("conversation_id"));
+        if structured {
             if let Some(data @ Value::Object(_)) = r.get("structured_output") {
                 agent_result(out)?; // an error is still an error
                 return Ok(Answer::Data(data.clone()));
@@ -297,12 +301,36 @@ pub fn tour_answer(out: &str) -> Result<Answer, String> {
     agent_result(out)
 }
 
-/// The answer of a headless claude: its --output-format json result, or the output as
-/// it is from another agent. Err for an agent error.
+/// The answer of a headless agent: Claude Code's or Antigravity's `--output-format json`
+/// result, or the output as it is from another agent. Err for an agent error.
 pub fn agent_result(out: &str) -> Result<Answer, String> {
     let Ok(Value::Object(r)) = serde_json::from_str::<Value>(out) else {
         return Ok(Answer::Text(out.into()));
     };
+    if matches!(s(&r, "status"), "SUCCESS" | "ERROR") && r.contains_key("conversation_id") {
+        if s(&r, "status") == "ERROR" {
+            let said = r
+                .get("error")
+                .filter(|v| truthy(Some(v)))
+                .or_else(|| r.get("finished_reason").filter(|v| truthy(Some(v))))
+                .map_or("error".into(), py_str);
+            return Err(format!("the agent failed: {}", clip(&said, 160)));
+        }
+        return Ok(match r.get("response").filter(|v| truthy(Some(v))) {
+            Some(Value::String(text)) => Answer::Text(text.clone()),
+            Some(other) if other.is_object() => Answer::Data(other.clone()),
+            Some(other) => Answer::Text(py_str(other)),
+            None => {
+                if r.get("denied_actions")
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| !a.is_empty())
+                {
+                    return Err("the agent failed: a tool permission was denied in headless mode".into());
+                }
+                Answer::Text(String::new())
+            }
+        });
+    }
     if s(&r, "type") != "result" {
         return Ok(Answer::Text(out.into()));
     }
@@ -414,6 +442,20 @@ pub fn tour_command(repo: &Repo) -> Vec<String> {
     let model = repo.cfg.get("tour_model").filter(|v| truthy(Some(v))).map(py_str);
     let cmd = with_model(&bullpen_core::json::strs(&repo.cfg, "tour"), model.as_deref());
     let mut argv = resolve(&cmd);
+    if is_antigravity(&cmd) {
+        // stdin gives the prompt (print mode); plan keeps it read-only, settings allow git read commands
+        argv.extend([
+            "--output-format".into(),
+            "json".into(),
+            "--mode".into(),
+            "plan".into(),
+            "--settings".into(),
+            AGY_TOUR_SETTINGS.into(),
+            "--json-schema".into(),
+            TOUR_SCHEMA.into(),
+        ]);
+        return argv;
+    }
     if !is_claude(&cmd) {
         return argv;
     }

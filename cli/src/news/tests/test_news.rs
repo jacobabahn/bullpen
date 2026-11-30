@@ -179,6 +179,30 @@ fn an_input_in_shell_mode_is_a_draft_even_when_its_empty() {
 }
 
 #[test]
+fn a_draft_in_antigravitys_ruled_input_box() {
+    let rule = "\x1b[0m\x1b[38;5;8m────────────────────\x1b[0m";
+    let foot = "\x1b[0m\x1b[38;5;8m? for shortcuts\x1b[0m\x1b[2m Gemini 4 Neon\x1b[0m";
+    // empty box (fresh and after backspace)
+    assert!(!draft_in(&format!(
+        "{rule}\n\x1b[0m\x1b[38;5;12m>\x1b[0m\n{rule}\n{foot}\n"
+    )));
+    assert!(!draft_in(&format!(
+        "{rule}\n\x1b[0m\x1b[38;5;12m>\x1b[1C\x1b[0m \n{rule}\n{foot}\n"
+    )));
+    // single-line and multiline drafts
+    assert!(draft_in(&format!(
+        "{rule}\n\x1b[0m\x1b[38;5;12m>\x1b[1C\x1b[0mhello draft\n{rule}\n{foot}\n"
+    )));
+    assert!(draft_in(&format!(
+        "{rule}\n\x1b[0m\x1b[38;5;12m>\x1b[0m first line\n  second line\n{rule}\n"
+    )));
+    // scrollback user message and menus outside a ruled box aren't drafts
+    assert!(!draft_in("\x1b[0m\x1b[1m\x1b[38;5;4m> continue\x1b[0m\nWorking...\n"));
+    assert!(!draft_in(&format!("Command\n{rule}\nRun this?\n> 1. Yes\n  2. No\n")));
+    assert!(!draft_in("Do you trust?\n> Yes, I trust this folder\n  No, exit\n"));
+}
+
+#[test]
 fn escapes_as_vt_esc_matches_them() {
     assert!(matches!(vt_esc("\x1b[1;2m"), Some((6, Esc::Sgr(p))) if p == "1;2"));
     assert!(matches!(vt_esc("\x1b[C"), Some((3, Esc::Forward(d))) if d.is_empty()));

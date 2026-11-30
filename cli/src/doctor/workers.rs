@@ -5,8 +5,8 @@
 use super::{Check, DoctorCheck, Fix, Fixer};
 use crate::host::Agent;
 use crate::stop_hook::{missing, rewrite};
-use bullpen_core::json::{s, truthy, Obj};
-use bullpen_core::task::is_closed;
+use bullpen_core::json::{s, strs, truthy, Obj};
+use bullpen_core::task::{is_antigravity, is_claude, is_closed};
 use bullpen_core::{Repo, Res};
 
 pub(super) const CHECKS: &[DoctorCheck] = &[WORKERS];
@@ -59,12 +59,20 @@ pub fn check_workers(repo: Option<&Repo>, why_not: Option<&str>) -> Check {
     }
     let hooked = tasks.iter().filter(|t| truthy(t.get("stop_hook"))).count();
     let before = tasks.len() - hooked;
+    let worker = strs(&repo.cfg, "worker");
+    if hooked == 0 && !is_claude(&worker) && !is_antigravity(&worker) {
+        let s = if before == 1 { "" } else { "s" };
+        return Ok((
+            "skip",
+            format!("{before} running worker{s} (Stop hook is for Claude Code and Antigravity)"),
+        ));
+    }
     let mut text = match hooked {
-        1 => "1 running Claude worker has its Stop hook".to_string(),
-        n => format!("{n} running Claude workers have their Stop hook"),
+        1 => "1 running worker has its Stop hook".to_string(),
+        n => format!("{n} running workers have their Stop hook"),
     };
     if before > 0 {
-        text += &format!(" ({before} other running, started before workers had one, or not Claude Code)");
+        text += &format!(" ({before} other running, started before workers had one, or another agent)");
     }
     Ok(("ok", text))
 }

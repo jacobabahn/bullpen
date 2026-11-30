@@ -19,7 +19,7 @@ use crate::args::{flag, Arg, Args};
 use crate::asked::Asked;
 use crate::coordinators::{alive, coordinators};
 use crate::news::kind::Kind;
-use crate::news::{follow_cmd, news, Opts};
+use crate::news::{follow_cmd, news, wait_cmd, Opts};
 use bullpen_core::json::{s, truthy, Obj};
 use bullpen_core::paths::{prompts, state};
 use bullpen_core::repo::{known_repos, repo_root};
@@ -97,10 +97,16 @@ const SECTIONS_MARK: &str = "{{sections}}\n";
 /// The sections a guide has only when they apply, in the guide's order: the file in
 /// `prompts/coordinator/`, its heading, and whether the repo's guide has it.
 const SECTIONS: &[(&str, &str, fn(&Repo, &Asked) -> Res<bool>)] = &[
-    ("news-wake", "News by wake", |r, _| Ok(r.cfg_str("news") == "wake")),
+    ("news-wake", "News by wake", |r, _| {
+        Ok(r.cfg_str("news") == "wake" && !crate::news::hook::antigravity(r))
+    }),
+    ("news-wake-agy", "News by wake (Antigravity)", |r, _| {
+        Ok(r.cfg_str("news") == "wake" && crate::news::hook::antigravity(r))
+    }),
     ("news-monitor", "News by monitor", |r, _| {
         Ok(r.cfg_str("news") == "monitor")
     }),
+    ("news-wait", "News by wait", |r, _| Ok(r.cfg_str("news") == "wait")),
     ("prs", "Pull requests", |r, asked| asked.has_origin(r)),
     ("auto-accept", "Auto-accept", |r, _| {
         Ok(on(r, "auto_accept") || (on(r, "pickup") && on(r, "pickup_auto_accept")))
@@ -130,7 +136,8 @@ pub fn guide_text(repo: Option<&Repo>, asked: &Asked) -> Res<String> {
     let text = read_text(&prompts().join("coordinator.md"))?;
     Ok(text
         .replace(SECTIONS_MARK, &sections)
-        .replace("{{follow}}", &follow_cmd()))
+        .replace("{{follow}}", &follow_cmd())
+        .replace("{{wait}}", &wait_cmd()))
 }
 
 /// The guide as a file, for the coordinator's system prompt.
@@ -320,7 +327,9 @@ fn sections_news(gone: &[String], came: &[Section]) -> Option<(String, Vec<Strin
 /// message that carries it.
 pub fn section_lines(name: &str) -> Res<Vec<String>> {
     let text = read_text(&prompts().join("coordinator").join(format!("{name}.md")))?;
-    let text = text.replace("{{follow}}", &follow_cmd());
+    let text = text
+        .replace("{{follow}}", &follow_cmd())
+        .replace("{{wait}}", &wait_cmd());
     Ok(splitlines(text.trim_end()).into_iter().map(String::from).collect())
 }
 

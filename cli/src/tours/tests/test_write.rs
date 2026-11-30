@@ -125,6 +125,54 @@ fn tour_answer_reads_claudes_result() {
 }
 
 #[test]
+fn tour_answer_reads_antigravitys_json_result() {
+    let structured = r#"{"conversation_id":"c1","status":"SUCCESS","response":"{}","structured_output":{"steps":[]}}"#;
+    assert_eq!(tour_answer(structured), Ok(Answer::Data(json!({"steps": []}))));
+    let plain = r#"{"conversation_id":"c1","status":"SUCCESS","response":"{\"steps\":[]}"}"#;
+    assert_eq!(tour_answer(plain), Ok(Answer::Text(r#"{"steps":[]}"#.into())));
+    let err = r#"{"conversation_id":"","status":"ERROR","response":"","error":"bad model"}"#;
+    assert_eq!(tour_answer(err), Err("the agent failed: bad model".into()));
+    let denied = r#"{"conversation_id":"c1","status":"SUCCESS","response":"","denied_actions":[{"action":"command"}]}"#;
+    assert_eq!(
+        tour_answer(denied),
+        Err("the agent failed: a tool permission was denied in headless mode".into())
+    );
+}
+
+#[test]
+fn antigravitys_tour_is_headless_and_read_only() {
+    let mut repo = Repo {
+        root: PathBuf::new(),
+        dir: PathBuf::new(),
+        cfg: json!({"tour": ["agy"], "tour_model": "sonnet"})
+            .as_object()
+            .unwrap()
+            .clone(),
+        own: Default::default(),
+    };
+    let argv = tour_command(&repo);
+    assert!(!argv.iter().any(|a| a == "--model")); // Claude's default alias is ignored for agy
+    let at = argv.iter().position(|a| a == "--output-format").unwrap();
+    assert_eq!(
+        &argv[at..],
+        [
+            "--output-format",
+            "json",
+            "--mode",
+            "plan",
+            "--settings",
+            AGY_TOUR_SETTINGS,
+            "--json-schema",
+            TOUR_SCHEMA
+        ]
+    );
+    repo.cfg.insert("tour_model".into(), json!("gemini-3.8-flash-medium"));
+    let argv = tour_command(&repo);
+    let m = argv.iter().position(|a| a == "--model").unwrap();
+    assert_eq!(argv[m + 1], "gemini-3.8-flash-medium");
+}
+
+#[test]
 fn review_number_reads_a_findings_files_round() {
     assert_eq!(review_number("BP-3.review-12.findings.md"), Some(12));
     assert_eq!(review_number("BP-3.review-x.findings.md"), None);
