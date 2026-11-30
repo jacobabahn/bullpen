@@ -219,9 +219,9 @@ function patchKids(box, kids) {
 function moveTo(box, el, at) {
   if (box.moveBefore) return box.moveBefore(el, at); // the keyboard's place too
   const turning = () => el.getAnimations({ subtree: true });
-  const was = new Map(turning().map((a) => [a.effect.target, a.currentTime]));
+  const was = new Map(turning().map((a) => [a.effect.target, a.startTime]));
   box.insertBefore(el, at);
-  for (const a of turning()) if (was.has(a.effect.target)) a.currentTime = was.get(a.effect.target);
+  for (const a of turning()) if (was.get(a.effect.target) != null) a.startTime = was.get(a.effect.target);
 }
 function dropped(node) {
   const next = node.nextSibling;
@@ -241,9 +241,9 @@ function patch(el, to) {
 
 // ---------- keys ----------
 /** What the arrows go through: the rows and the lines that open (a section's header with
- * no coordinator is its arrow). */
+ * no coordinator is its arrow), then Default order. */
 function stops() {
-  return [...$("groups").querySelectorAll("a.row, .fold-line, .sect-h > div.row + .sect-end > .fold")];
+  return [...$("groups").querySelectorAll("a.row, .fold-line, .sect-h > div.row + .sect-end > .fold, .order-back")];
 }
 function goStop(el) {
   el.focus({ preventScroll: true });

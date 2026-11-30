@@ -148,22 +148,22 @@ read: `base.js` (what they all use) first, `app.js` (which starts the page) last
 first paint. The page draws what the server sends and decides little itself.
 
 - **The sidebar** has a section for each coordinator, in the server's order until you move
-  them (below), which doesn't change as things do. Its header is the coordinator's row: its repository, its ID, its
-  mark, its state and a short count ("Working · 2 running, 1 queued"), and the counts of
-  what in it needs you, stopped, and is ready or finished. It stays at the top while its
-  tasks scroll under it. Pressing it opens its chat; the arrow beside it opens and closes
-  the section (with alt held, every section). A second coordinator in the same pane says
-  "Same pane as bullpen's c4" in place of its state. Its tasks are under it: what needs
-  you, what stopped, then what's ready or finished (each the longest waiting first), in
-  review, working, with the coordinator, queued, each with the board's mark, its ID, title
-  and age. What needs you, stopped, is ready or finished has its words under its title (a
-  ready one's risk first), and a queued one what it waits on; the rest say theirs in the
-  tooltip and the chat. The words are the board's without its keys ("r resumes it").
-  **Done**, at the end, is a closed line with its count (closed in the last two days,
-  newest first). A task with no coordinator, or one that isn't listed, is under its
-  repository's first; a repository with none has a section of its own. **Quiet**, a closed
-  line at the bottom, has the coordinators that are gone and have nothing that needs you,
-  ready or finished, with whatever else is theirs.
+  them (below); it doesn't change as things do. Its header is the coordinator's row: its
+  repository, its ID, its mark, its state and a short count ("Working · 2 running, 1
+  queued"), and the counts of what in it needs you, stopped, and is ready or finished. It
+  stays at the top while its tasks scroll under it. Pressing it opens its chat; the arrow
+  beside it opens and closes the section (with alt held, every section). A second
+  coordinator in the same pane says "Same pane as bullpen's c4" in place of its state. Its
+  tasks are under it: what needs you, what stopped, then what's ready or finished (each
+  the longest waiting first), in review, working, with the coordinator, queued, each with
+  the board's mark, its ID, title and age. What needs you, stopped, is ready or finished
+  has its words under its title (a ready one's risk first), and a queued one what it waits
+  on; the rest say theirs in the tooltip and the chat. The words are the board's without
+  its keys ("r resumes it"). **Done**, at the end, is a closed line with its count (closed
+  in the last two days, newest first). A task with no coordinator, or one that isn't
+  listed, is under its repository's first; a repository with none has a section of its
+  own. **Quiet**, a closed line at the bottom, has the coordinators that are gone and have
+  nothing that needs you, ready or finished, with whatever else is theirs.
 - **What needs you** is on the amber wash where it is: a task's row, or the header of a
   coordinator blocked at a prompt, which says the prompt. What stopped is on a red one. One
   that has needed you over 5 minutes has its age in a filled pill. A section opens by itself
@@ -199,9 +199,10 @@ first paint. The page draws what the server sends and decides little itself.
   first, then what's ready or finished, then a coordinator blocked at a prompt. Going to a
   row opens its section.
 - **What's open and closed**, the coordinator last opened, the sections' order and the
-  sidebar's width are kept in the browser, as the theme is; with its storage refused they last for the visit. A page opened with no
-  address goes to that coordinator, or the first live one in the list (its own choice isn't kept as
-  the last opened); on a phone it opens on the list.
+  sidebar's width are kept in the browser, as the theme is; with its storage refused they
+  last for the visit. A page opened with no address goes to that coordinator, or the first
+  live one in the list (its own choice isn't kept as the last opened); on a phone it opens
+  on the list.
 - **The address** names what's shown: `#bullpen/BP-3` (a task's worker),
   `#bullpen/BP-3/reviewer` (its reviewer, once it has one: the header switches between
   them), `#bullpen/c1` (a coordinator), and with `/term` at the end its pane's screen

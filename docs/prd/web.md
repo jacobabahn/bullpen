@@ -363,9 +363,9 @@ options that are buttons large enough for a thumb, each with its key.
     `>_` scrolls sideways rather than wrap a terminal's lines.
 
 ### The sidebar
-26. **A section for each coordinator**, across repositories, in the server's order, until
-    you move them, which doesn't change as things do: you talk to one coordinator and watch the tasks under it.
-    (W6 built three groups by urgency; BP-248 replaced them.)
+26. **A section for each coordinator**, across repositories, in the server's order until
+    you move them; it doesn't change as things do: you talk to one coordinator and watch
+    the tasks under it. (W6 built three groups by urgency; BP-248 replaced them.)
     - **Its header is the coordinator's row**: its repository, its ID, its mark, its state,
       a short count of its tasks and the counts of what waits on you in it. It opens its
       chat; an arrow beside it opens and closes the section. It stays at the top while its

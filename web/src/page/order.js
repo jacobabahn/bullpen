@@ -51,13 +51,16 @@ function orderChanged() {
   return sections.filter((s) => !s.quiet).some((s, i) => s !== now[i]);
 }
 
-/** Put a section before another, or after it, and keep the order. */
+/** Put a section before another, or after it, and keep the order: the live ones change
+ * places among themselves, and the rest (Quiet's, and those gone) stay where they were. */
 function putSection(key, by, after) {
   const list = placesNow(), has = new Set(list.map(([k]) => k));
   list.push(...sections.filter((s) => !has.has(s.key)).map((s) => [s.key, 0]));
-  const [it] = list.splice(list.findIndex(([k]) => k === key), 1);
-  list.splice(list.findIndex(([k]) => k === by) + (after ? 1 : 0), 0, it);
-  keepPlaces(list);
+  const live = new Set(sections.filter((s) => !s.quiet).map((s) => s.key));
+  const moved = list.filter(([k]) => live.has(k));
+  const [it] = moved.splice(moved.findIndex(([k]) => k === key), 1);
+  moved.splice(moved.findIndex(([k]) => k === by) + (after ? 1 : 0), 0, it);
+  keepPlaces(list.map((p) => (live.has(p[0]) ? moved.shift() : p)));
 }
 /** Keep an order: the server's is none, and of those not listed only the latest to go. */
 function keepPlaces(list) {
@@ -194,6 +197,7 @@ function redrawCarry() {
 /** Draw the drag, at most once a frame: the list scrolled near its edges, the copy, the line. */
 function drawCarry(now) {
   const c = carry, box = $("groups").getBoundingClientRect();
+  cancelAnimationFrame(c.frame); // one that's waiting, when this is a drop's
   c.frame = 0;
   c.inside = c.x >= box.left && c.x < box.right && c.y >= box.top && c.y < box.bottom;
   if (now) edgeScroll(c, box, now);
