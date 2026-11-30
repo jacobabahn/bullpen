@@ -1,0 +1,157 @@
+"""What a change can affect: the Python test modules and the crates whose tests a changed
+file can reach (docs/tests.md). `tests/run.py --changed` runs those; the table here is the
+only place that says it.
+
+A unit is a Python test module ("test_web") or a crate ("bullpen-web"). A path the table
+doesn't know affects every unit, so a file nobody thought of is never left out;
+tests/test_affected.py says when a tracked file has no row.
+"""
+
+import hashlib
+import os
+import re
+import subprocess
+from fnmatch import fnmatch
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PYTHON = ["test_*"]  # every Python module
+EVERYTHING = None
+# with every change, as any file can break them: a page of the docs links to files all over
+# and the rules name them; a new file needs a row here, and a test module may read another
+ALWAYS = {"test_docs", "test_affected"}
+
+# (a path, or a folder with its slash; the Python modules; the crates). The longest one
+# that matches a path counts. What follows by itself is added by Units.of: the crates that
+# depend on a crate, the modules that import a module or have a file's name in quotes, and ALWAYS.
+ROWS = [
+    # how everything is built and run
+    ("Cargo.toml", EVERYTHING),
+    ("Cargo.lock", EVERYTHING),
+    (".gitignore", EVERYTHING),
+    ("bin/bullpen-cargo", EVERYTHING),
+    ("tests/run.py", EVERYTHING),
+    ("tests/support.py", EVERYTHING),
+    ("tests/affected.py", EVERYTHING),
+    ("tests/changed.py", EVERYTHING),
+    ("tests/fakes/", EVERYTHING),
+    # the Python tests run the command line, which is built from these three
+    ("core/", PYTHON, ["bullpen-core"]),
+    ("draw/", PYTHON, ["bullpen-draw"]),
+    ("cli/", PYTHON, ["bullpen-cli"]),
+    # test_become_ready in cli reads the board's source, test_cli every module's header
+    ("board/", ["test_cli"], ["bullpen-board", "bullpen-cli"]),
+    ("web/", ["test_web*", "test_cli"], ["bullpen-web"]),
+    ("web/src/page/", ["test_web*"], ["bullpen-web"]),  # built into bullpen-web
+    # read by the command line as it runs; no Rust test reads them
+    ("bin/bullpen", PYTHON, []),
+    ("lua/", PYTHON, []),
+    ("prompts/", PYTHON, []),
+    ("bin/code-map", ["test_cli"], []),
+    ("bin/kitty-limit-check", [], []),
+    ("bin/kitty-quota-check", [], []),
+    ("bin/kitty-sharpness-check", [], []),
+    ("install.sh", ["test_cargo", "test_self_update", "test_board_build"], []),
+    ("tests/fixtures/askuser/", ["test_web_act"], []),
+    ("tests/test_*.py", [], []),  # itself, and what imports it
+    # read by test_docs, and by the modules that name one in quotes
+    ("docs/", [], []),
+    (".bullpen/rules.md", [], []),
+    ("GLOSSARY.md", [], []),
+    ("README.md", [], []),
+    ("rustfmt.toml", [], []),
+]
+
+
+def row(path):
+    """The table's row for a path, or None. A crate's own Cargo.toml is the workspace's."""
+    if path.rsplit("/", 1)[-1] == "Cargo.toml":
+        path = "Cargo.toml"
+    if re.fullmatch(r"tests/test_\w+\.py", path):
+        path = "tests/test_*.py"
+    fits = [r for r in ROWS if path == r[0] or r[0].endswith("/") and path.startswith(r[0])]
+    return max(fits, key=lambda r: len(r[0]), default=None)
+
+
+class Units:
+    """The units there are, and those a path affects."""
+
+    def __init__(self, root=ROOT):
+        texts = {p.stem: p.read_text() for p in sorted((root / "tests").glob("test_*.py"))}
+        self.modules = list(texts)
+        self.crates, self.needs = [], {}  # needs: a unit, and the units it's made with
+        members = re.search(r"(?ms)^members = \[(.*?)\]", (root / "Cargo.toml").read_text())[1]
+        toml = {m: (root / m / "Cargo.toml").read_text() for m in re.findall(r'"([^"]+)"', members)}
+        package = {m: re.search(r'(?m)^name = "(.+)"', t)[1] for m, t in toml.items()}
+        for m, t in toml.items():
+            self.crates.append(package[m])
+            self.needs[package[m]] = {package[os.path.normpath(os.path.join(m, p))]
+                                      for p in re.findall(r'\bpath = "(\.\.?/[^"]+)"', t)}
+        self.named = {}  # a file name, and the modules with it in quotes
+        for module, text in texts.items():
+            self.needs[module] = set(re.findall(r"(?m)^\s*(?:from|import) (test_\w+)", text)) & set(texts)
+            for word in re.findall(r"""["']([^"'\s]+)["']""", text):
+                self.named.setdefault(word.rsplit("/", 1)[-1], set()).add(module)
+        self.every = frozenset([*self.modules, *self.crates])
+
+    def of(self, path):
+        """The units a change to this file can affect."""
+        found = row(path)
+        if found is None or found[1] is EVERYTHING:
+            return self.every
+        _, modules, crates = found
+        units = {m for m in self.modules if any(fnmatch(m, pattern) for pattern in modules)} | set(crates) | ALWAYS
+        units |= self.named.get(path.rsplit("/", 1)[-1], set())
+        if found[0] == "tests/test_*.py":
+            units.add(Path(path).stem)
+        while more := {u for u, needs in self.needs.items() if needs & units} - units:
+            units |= more
+        return units & self.every  # (a deleted module isn't one)
+
+    def of_all(self, paths):
+        return set().union(*(self.of(p) for p in paths))
+
+
+def git(root, *args):
+    """git's output, or None when it fails."""
+    p = subprocess.run(["git", *args], cwd=root, text=True, capture_output=True, errors="surrogateescape")
+    return p.stdout if p.returncode == 0 else None
+
+
+def names(out):
+    return [n for n in (out or "").split("\0") if n]
+
+
+def base(root, ref=None):
+    """The commit a change is counted from: the merge-base with ref, or the nearer of
+    those with main and origin/main. None without one. All of them are on a branch that
+    was tested, and an older one only makes the change look bigger."""
+    found = [git(root, "merge-base", "HEAD", r) for r in ([ref] if ref else ["main", "origin/main"])]
+    found = [f.strip() for f in found if f]
+    return min(found, key=lambda f: int(git(root, "rev-list", "--count", f"{f}..HEAD")), default=None)
+
+
+def changed(root, commit):
+    """The files that differ from commit: committed or not, new ones and deleted ones, a
+    renamed one by both its names."""
+    return sorted({*names(git(root, "diff", "--name-only", "--no-renames", "-z", commit)), *untracked(root)})
+
+
+def untracked(root):
+    return names(git(root, "ls-files", "--others", "--exclude-standard", "-z"))
+
+
+def contents(units, root=ROOT, also=""):
+    """Each unit's content: a hash of every file that can affect it, as it is now, and of
+    `also` (what it's run with)."""
+    sums = {u: hashlib.sha256(also.encode()) for u in units.every}
+    for path in sorted({*names(git(root, "ls-files", "-z")), *untracked(root)}):
+        f = root / path
+        try:
+            data, mode = f.read_bytes(), f.stat().st_mode & 0o111
+        except OSError:
+            continue  # deleted, not yet in the index: its name is missing from the hash
+        line = f"{path}\0{bool(mode)}\0{hashlib.sha256(data).hexdigest()}\0".encode(errors="surrogateescape")
+        for u in units.of(path):
+            sums[u].update(line)
+    return {u: h.hexdigest() for u, h in sums.items()}

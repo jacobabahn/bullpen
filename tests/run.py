@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Build bullpen's command line, then run the tests across CPUs.
 
+    python3 tests/run.py --changed       # before `ready`: what your change can affect, and the crates'
+                                         # tests (tests/changed.py), but what passed already as it is
+    python3 tests/run.py --all           # the whole suite and every crate's tests
     python3 tests/run.py                 # the whole suite
     python3 tests/run.py board tour      # only tests whose module, class or name has one of these
     python3 tests/run.py -j 4            # 4 processes (default: one per CPU)
@@ -95,13 +98,15 @@ def lower_priority():
 
 
 def run_chunk(names):
+    """Run a chunk: (its module, how many ran, how many were skipped, what failed, each test's time)."""
+    module = names[0].split(".")[0]
     try:
         suite = unittest.defaultTestLoader.loadTestsFromNames(names)
         result = Result()
         suite.run(result)
-        return result.testsRun, len(result.skipped), result.bad, result.times
+        return module, result.testsRun, len(result.skipped), result.bad, result.times
     except Exception:
-        return 0, 0, [("ERROR", " ".join(names), traceback.format_exc())], {}
+        return module, 0, 0, [("ERROR", " ".join(names), traceback.format_exc())], {}
 
 
 def build():
@@ -136,42 +141,66 @@ def build():
         (target / "fakes.json").write_text(json.dumps({"source": fakes}, indent=2) + "\n")
 
 
+def discover():
+    """The ID of every test. Once built: the modules are imported here."""
+    os.environ["BULLPEN_TESTS_BUILT"] = "1"  # support.py checks the build only without run.py
+    loader = unittest.TestLoader()
+    suite = loader.discover(str(HERE), top_level_dir=str(HERE))
+    if loader.errors:  # a module that doesn't import: say why, run nothing
+        sys.exit("\n".join(loader.errors))
+    return list(ids(suite))
+
+
+def run_tests(names, jobs, slowest=0):
+    """Run the tests with these IDs across CPUs and print how it went. Returns the modules
+    that had a failure."""
+    start = time.monotonic()
+    ran = skipped = 0
+    bad, times, failed = [], {}, set()
+    with multiprocessing.get_context("fork" if hasattr(os, "fork") else "spawn").Pool(
+            min(jobs, len(names)), initializer=lower_priority) as pool:
+        for module, n, s, b, t in pool.imap_unordered(run_chunk, chunks(names)):
+            ran, skipped = ran + n, skipped + s
+            bad += b
+            times.update(t)
+            if b:
+                failed.add(module)
+            marks = "".join("F" if k == "FAIL" else "E" for k, _, _ in b)
+            print("." * max(0, n - len(b)) + marks, end="", flush=True)
+    print()
+    for kind, name, tb in bad:
+        print("=" * 70, f"{kind}: {name}", "-" * 70, tb, sep="\n")
+    for name, secs in sorted(times.items(), key=lambda x: -x[1])[:slowest]:
+        print(f"{secs:6.2f}s  {name}")
+    print("-" * 70)
+    print(f"Ran {ran} tests in {time.monotonic() - start:.1f}s ({min(jobs, len(names))} processes)")
+    print(f"\nFAILED ({len(bad)} failing)" if bad else "\nOK" + (f" (skipped={skipped})" if skipped else ""))
+    return failed
+
+
 def main():
     ap = argparse.ArgumentParser(description="Run the tests across CPUs.")
     ap.add_argument("only", nargs="*", help="run only tests whose ID has one of these words")
     ap.add_argument("-j", "--jobs", type=int, default=JOBS,
                     help=f"processes to run (default: one per CPU, {JOBS} here)")
     ap.add_argument("--slowest", type=int, default=0, metavar="N", help="list the N slowest tests")
+    ap.add_argument("--changed", action="store_true",
+                    help="run the Python modules and crates that what changed can affect, unless they passed as they are")
+    ap.add_argument("--base", metavar="REF", help="with --changed: changed since the merge-base with REF (default: main)")
+    ap.add_argument("--all", action="store_true", help="run every Python module and crate, whatever passed")
     args = ap.parse_args()
+    if args.only and (args.changed or args.all):
+        ap.error("--changed and --all say what to run: give no words with them")
+    if args.base and not args.changed:
+        ap.error("--base goes with --changed")
+    if args.changed or args.all:
+        import changed
+        sys.exit(changed.main(args))
     build()
-    os.environ["BULLPEN_TESTS_BUILT"] = "1"  # support.py checks the build only without run.py
-    loader = unittest.TestLoader()
-    suite = loader.discover(str(HERE), top_level_dir=str(HERE))
-    if loader.errors:  # a module that doesn't import: say why, run nothing
-        sys.exit("\n".join(loader.errors))
-    names = [n for n in ids(suite) if not args.only or any(w in n for w in args.only)]
+    names = [n for n in discover() if not args.only or any(w in n for w in args.only)]
     if not names:
         sys.exit(f"no tests match {' '.join(args.only)}")
-    start = time.monotonic()
-    ran = skipped = 0
-    bad, times = [], {}
-    with multiprocessing.get_context("fork" if hasattr(os, "fork") else "spawn").Pool(
-            min(args.jobs, len(names)), initializer=lower_priority) as pool:
-        for n, s, b, t in pool.imap_unordered(run_chunk, chunks(names)):
-            ran, skipped = ran + n, skipped + s
-            bad += b
-            times.update(t)
-            marks = "".join("F" if k == "FAIL" else "E" for k, _, _ in b)
-            print("." * max(0, n - len(b)) + marks, end="", flush=True)
-    print()
-    for kind, name, tb in bad:
-        print("=" * 70, f"{kind}: {name}", "-" * 70, tb, sep="\n")
-    for name, secs in sorted(times.items(), key=lambda x: -x[1])[:args.slowest]:
-        print(f"{secs:6.2f}s  {name}")
-    print("-" * 70)
-    print(f"Ran {ran} tests in {time.monotonic() - start:.1f}s ({min(args.jobs, len(names))} processes)")
-    print(f"\nFAILED ({len(bad)} failing)" if bad else "\nOK" + (f" (skipped={skipped})" if skipped else ""))
-    sys.exit(1 if bad else 0)
+    sys.exit(1 if run_tests(names, args.jobs, args.slowest) else 0)
 
 
 if __name__ == "__main__":

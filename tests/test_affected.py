@@ -1,0 +1,359 @@
+"""What `tests/run.py --changed` runs: the units a path affects (tests/affected.py), which
+paths changed, and which passes it remembers (tests/changed.py)."""
+
+import contextlib
+import io
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from support import setUpModule, tearDownModule, sh, ROOT  # a temp folder for each module
+
+import affected
+import changed
+
+
+def tracked():
+    return sh("git", "ls-files", "-z", cwd=ROOT).split("\0")[:-1]
+
+
+class TableTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.units = affected.Units()
+        cls.py = set(cls.units.modules)
+
+    def crates(self, *names):
+        return {f"bullpen-{n}" for n in names}
+
+    def test_each_tracked_path_has_a_row(self):
+        unknown = [p for p in tracked() if affected.row(p) is None]
+        self.assertEqual(unknown, [], "say in tests/affected.py's ROWS what reads these (they run everything until then)")
+
+    def test_each_row_is_a_path_and_names_units_there_are(self):
+        paths = tracked()
+        for path, *row in affected.ROWS:
+            with self.subTest(path):
+                self.assertTrue(any(affected.row(p)[0] == path for p in paths if affected.row(p)))
+                if row != [affected.EVERYTHING]:
+                    modules, crates = row
+                    self.assertLessEqual(set(crates), set(self.units.crates))
+                    for pattern in modules:
+                        self.assertTrue(any(affected.fnmatch(m, pattern) for m in self.py), pattern)
+
+    def test_a_path_it_does_not_know_affects_everything(self):
+        for path in ("new-thing", "docs", "bin/new-script", "tests/test_data/x.json", "tests/fixtures/other/a.txt",
+                     "rust-toolchain.toml", ".cargo/config.toml", "newcrate/src/main.rs"):
+            self.assertEqual(self.units.of(path), self.units.every, path)
+
+    def test_what_every_test_is_built_or_run_with_affects_everything(self):
+        for path in ("tests/support.py", "tests/run.py", "tests/affected.py", "tests/fakes/src/rex.rs", "Cargo.toml",
+                     "Cargo.lock", "web/Cargo.toml", "bin/bullpen-cargo"):
+            self.assertEqual(self.units.of(path), self.units.every, path)
+
+    def test_a_crate_affects_those_that_depend_on_it(self):
+        self.assertEqual(self.units.of("core/src/new.rs"), self.py | self.crates("core", "cli", "board", "web"))
+        self.assertEqual(self.units.of("draw/fonts/x.ttf"), self.py | self.crates("draw", "cli", "board"))
+        self.assertEqual(self.units.of("cli/src/new.rs"), self.py | self.crates("cli"))
+        # test_become_ready in cli reads the board's source
+        self.assertEqual(self.units.of("board/src/new.rs"), self.crates("board", "cli") | {"test_cli"} | affected.ALWAYS)
+
+    def test_the_crates_dependents_are_cargos(self):
+        p = subprocess.run([str(ROOT / "bin" / "bullpen-cargo"), "metadata", "--no-deps", "--offline",
+                            "--format-version", "1"], cwd=ROOT, text=True, capture_output=True, check=True)
+        for package in json.loads(p.stdout)["packages"]:
+            own = {d["name"] for d in package["dependencies"] if d.get("path")}
+            self.assertEqual(self.units.needs[package["name"]], own, package["name"])
+
+    def test_the_page_affects_the_web_modules(self):
+        web = {m for m in self.py if m.startswith("test_web")}
+        self.assertEqual(self.units.of("web/src/page/new.js"), web | affected.ALWAYS | {"bullpen-web"})
+        self.assertEqual(self.units.of("web/src/new.rs"), web | affected.ALWAYS | {"test_cli", "bullpen-web"})
+
+    def test_a_page_of_the_docs_affects_the_tests_that_read_it(self):
+        self.assertEqual(self.units.of("docs/news.md"), affected.ALWAYS)
+        self.assertIn("test_web", self.units.of("docs/web.md"))
+        self.assertIn("test_docs", self.units.of("README.md"))
+
+    def test_a_test_module_affects_itself_and_what_imports_it(self):
+        self.assertEqual(self.units.of("tests/test_stats.py"), {"test_stats"} | affected.ALWAYS)
+        self.assertIn("test_watch_build", self.units.of("tests/test_board_build.py"))
+        # through another module: test_web_resume imports test_web_chat, which imports test_web
+        self.assertIn("test_web_resume", self.units.of("tests/test_web.py"))
+        # one that's gone has nothing to run, but may be linked to
+        self.assertEqual(self.units.of("tests/test_gone.py"), affected.ALWAYS)
+
+    def test_a_module_that_reads_a_path_is_among_those_it_affects(self):
+        """Each ROOT / "a" / "b" in a test: the table knows that the module reads it."""
+        paths, missing, checked = tracked(), [], 0
+        for module in self.units.modules:
+            for m in re.finditer(r'ROOT((?: / "[\w.-]+")+)', (ROOT / "tests" / f"{module}.py").read_text()):
+                read = "/".join(re.findall(r'"([^"]+)"', m[1]))
+                under = [p for p in paths if p == read or p.startswith(read + "/")]
+                checked += len(under)
+                missing += [(module, p) for p in under if module not in self.units.of(p) and p.endswith((".rs", ".lua", ".md"))
+                            and not p.startswith("tests/")]
+        self.assertGreater(checked, 100)
+        self.assertEqual(missing, [])
+
+
+class Repo(unittest.TestCase):
+    """A small repository of its own, with a main and a branch."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "target").mkdir()
+        self.write({".gitignore": "/target/\n__pycache__/\n", "Cargo.toml": '[workspace]\nmembers = ["core", "web"]\n',
+                    "core/Cargo.toml": '[package]\nname = "bullpen-core"\n',
+                    "web/Cargo.toml": '[package]\nname = "bullpen-web"\n[dependencies]\n'
+                                      'bullpen-core = { path = "../core" }\n',
+                    "core/src/lib.rs": "", "web/src/main.rs": "", "web/src/page/app.js": "", "docs/a b.md": "",
+                    "docs/news.md": "", "tests/test_docs.py": "", "tests/test_web.py": "", "tests/test_cli.py": ""})
+        self.git("init", "-q", "-b", "main")
+        self.commit("start")
+        self.git("checkout", "-qb", "work")
+
+    def write(self, files):
+        for path, text in files.items():
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(text)
+
+    def git(self, *args):
+        return sh("git", "-C", str(self.root), "-c", "user.name=T", "-c", "user.email=t@example.com", *args)
+
+    def commit(self, message):
+        self.git("add", ".")
+        self.git("commit", "-qm", message)
+
+    def changed(self, ref=None):
+        return affected.changed(self.root, affected.base(self.root, ref))
+
+    def contents(self, also=""):
+        return affected.contents(affected.Units(self.root), self.root, also)
+
+
+class ChangedPathsTest(Repo):
+    def test_committed_staged_unstaged_new_and_deleted_files(self):
+        self.assertEqual(self.changed(), [])
+        self.write({"core/src/lib.rs": "// 1"})
+        self.commit("one")
+        self.write({"web/src/main.rs": "// 2"})
+        self.git("add", ".")
+        self.write({"docs/a b.md": "3", "new é.txt": "", "target/x": ""})
+        (self.root / "tests/test_web.py").unlink()
+        self.assertEqual(self.changed(), ["core/src/lib.rs", "docs/a b.md", "new é.txt", "tests/test_web.py",
+                                          "web/src/main.rs"])
+
+    def test_a_renamed_file_by_both_names(self):
+        self.git("mv", "docs/news.md", "docs/old.md")
+        self.commit("move")
+        self.assertEqual(self.changed(), ["docs/news.md", "docs/old.md"])
+
+    def test_what_main_did_since_is_not_the_change(self):
+        self.git("checkout", "-q", "main")
+        self.write({"core/src/lib.rs": "// main's"})
+        self.commit("main's")
+        self.git("checkout", "-q", "work")
+        self.write({"docs/news.md": "mine"})
+        self.assertEqual(self.changed(), ["docs/news.md"])
+
+    def test_the_base_can_be_given(self):
+        self.write({"core/src/lib.rs": "// below"})
+        self.commit("below")
+        self.git("checkout", "-qb", "above")
+        self.write({"docs/news.md": "above"})
+        self.assertEqual(self.changed("work"), ["docs/news.md"])
+        self.assertEqual(self.changed(), ["core/src/lib.rs", "docs/news.md"])
+
+    def test_the_nearer_of_main_and_origins_main(self):
+        self.write({"core/src/lib.rs": "// origin's"})
+        self.commit("origin's")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.write({"docs/news.md": "mine"})
+        self.assertEqual(self.changed(), ["docs/news.md"])
+
+    def test_with_no_base_everything_runs(self):
+        self.git("branch", "-qm", "main", "trunk")
+        units = affected.Units(self.root)
+        self.assertIsNone(affected.base(self.root))
+        self.assertEqual(changed.plan(units, root=self.root), (set(units.every), "everything: no merge-base with main here"))
+
+
+class ContentsTest(Repo):
+    def moved(self, files):
+        """The units whose content these files change."""
+        before = self.contents()
+        self.write(files)
+        after = self.contents()
+        return {u for u in after if after[u] != before.get(u)}
+
+    def test_a_units_content_is_the_files_that_can_affect_it(self):
+        self.assertEqual(self.moved({"docs/news.md": "x"}), {"test_docs"})
+        self.assertEqual(self.moved({"web/src/page/app.js": "x"}), {"test_docs", "test_web", "bullpen-web"})
+        self.assertEqual(self.moved({"unknown": "x"}), affected.Units(self.root).every)
+        self.assertEqual(self.moved({"target/x": "x"}), set())
+        self.assertEqual(self.moved({"docs/news.md": "x"}), set())  # the same again
+
+    def test_the_same_content_committed_or_not(self):
+        self.write({"core/src/lib.rs": "// 1"})
+        before = self.contents()
+        self.commit("one")
+        self.assertEqual(self.contents(), before)
+
+    def test_a_deleted_file_a_mode_and_the_tools_count(self):
+        before = self.contents()
+        (self.root / "core/src/lib.rs").chmod(0o755)
+        mode = self.contents()
+        self.assertNotEqual(mode["bullpen-core"], before["bullpen-core"])
+        (self.root / "core/src/lib.rs").unlink()
+        self.assertNotEqual(self.contents()["bullpen-core"], mode["bullpen-core"])
+        self.assertNotEqual(self.contents(also="another cargo")["test_docs"], self.contents()["test_docs"])
+
+
+class RunTest(Repo):
+    """changed.main in the small repository, with no real tests: `ran` is what each run
+    would have run, and `broken` the units that fail."""
+
+    def setUp(self):
+        super().setUp()
+        self.ran, self.broken, self.meanwhile = [], set(), None
+        test = self
+
+        class Cargo:
+            def __init__(self, crates, every):
+                self.crates = crates
+                test.ran[-1] |= set(crates)
+
+            def failed(self):
+                return test.broken & set(self.crates)
+
+            def stop(self):
+                pass
+
+        def run_tests(names, jobs, slowest):
+            test.ran[-1] |= {n.split(".")[0] for n in names}
+            if test.meanwhile:
+                test.write(test.meanwhile)
+            return {n.split(".")[0] for n in names} & test.broken
+
+        units = affected.Units
+        contents = affected.contents
+        for target, name, value in (
+                (changed, "ROOT", self.root), (changed, "PASSED", self.root / "target" / "tests-passed.json"),
+                (changed, "Cargo", Cargo), (changed, "tools", lambda: ""),
+                (changed, "plan", lambda u, e, r, plan=changed.plan: plan(u, e, r, self.root)),
+                (affected, "Units", lambda: units(self.root)),
+                (affected, "contents", lambda u, also="": contents(u, self.root, also)),
+                (changed.run, "build", lambda: None), (changed.run, "run_tests", run_tests),
+                (changed.run, "discover", lambda: [f"{m}.T.test" for m in units(self.root).modules])):
+            patch = mock.patch.object(target, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def go(self, everything=False, code=0):
+        """What a run ran, and what it said."""
+        self.ran.append(set())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            got = changed.main(types.SimpleNamespace(all=everything, base=None, jobs=1, slowest=0))
+        self.assertEqual(got, code, out.getvalue())
+        return self.ran[-1], out.getvalue()
+
+    def test_nothing_changed(self):
+        ran, said = self.go()
+        self.assertEqual(ran, set())
+        self.assertRegex(said, r"^nothing changed since \w{7}\. Nothing to run\n$")
+
+    def test_a_pass_is_not_run_twice(self):
+        self.write({"web/src/page/app.js": "x"})
+        ran, said = self.go()
+        self.assertEqual(ran, {"test_web", "test_docs", "bullpen-web"})
+        self.assertRegex(said, r"^changed since \w{7}: web/src/page/\. Running 2 of 3 Python modules \(test_docs, test_web\) "
+                               r"and 1 of 2 crates \(bullpen-web\)\n")
+        self.commit("committed")  # the content is the same
+        ran, said = self.go()
+        self.assertEqual(ran, set())
+        self.assertIn("Nothing to run: all 3 affected passed with this content", said)
+
+    def test_only_what_a_later_change_affects_runs_again(self):
+        self.write({"web/src/page/app.js": "x"})
+        self.go()
+        self.write({"docs/news.md": "y"})
+        ran, said = self.go()
+        self.assertEqual(ran, {"test_docs"})
+        self.assertIn("2 more passed with this content", said)
+        self.write({"web/src/page/app.js": "z"})
+        self.assertEqual(self.go()[0], {"test_web", "test_docs", "bullpen-web"})
+
+    def test_a_failure_is_never_remembered(self):
+        self.write({"web/src/page/app.js": "x"})
+        self.broken = {"test_web"}
+        self.assertIn("FAILED: test_web.", self.go(code=1)[1])
+        self.assertEqual(self.go(code=1)[0], {"test_web"})  # what passed beside it isn't run again
+        self.broken = {"bullpen-web"}
+        self.assertEqual(self.go()[0], {"test_web"})
+        self.write({"web/src/page/app.js": "y"})
+        self.go(code=1)
+        self.broken = set()
+        self.assertEqual(self.go()[0], {"bullpen-web"})
+        self.assertEqual(self.go()[0], set())
+
+    def test_a_failure_forgets_no_other_content_but_the_pass_before_is_not_this_one(self):
+        self.write({"docs/news.md": "good"})
+        self.go()
+        self.write({"docs/news.md": "bad"})
+        self.broken = {"test_docs"}
+        self.go(code=1)
+        self.go(code=1)
+        self.write({"docs/news.md": "good"})
+        self.assertEqual(self.go()[0], set())
+
+    def test_all_runs_everything_anyway(self):
+        everything = set(affected.Units().every)
+        ran, said = self.go(everything=True)
+        self.assertEqual(ran, everything)
+        self.assertIn("all 3 Python modules and all 2 crates", said)
+        self.assertEqual(self.go(everything=True)[0], everything)
+        self.write({"unknown": "x"})
+        ran, said = self.go()
+        self.assertEqual(ran, everything)
+        self.assertIn("unknown, which tests/affected.py doesn't know", said)
+
+    def test_files_that_change_during_the_run_are_not_remembered_as_passed(self):
+        self.write({"web/src/page/app.js": "x"})
+        self.meanwhile = {"web/src/page/app.js": "edited"}
+        self.go()
+        self.meanwhile = None
+        self.assertEqual(self.go()[0], {"test_web", "test_docs", "bullpen-web"})
+
+    def test_a_memory_that_cannot_be_read_is_no_memory(self):
+        self.write({"docs/news.md": "x", "target/tests-passed.json": "{"})
+        self.assertEqual(self.go()[0], {"test_docs"})
+
+
+class CargoTest(unittest.TestCase):
+    def test_the_crates_a_run_failed(self):
+        every = ["bullpen-cli", "bullpen-web"]
+        one = "test result: FAILED. 1 passed; 1 failed\n\nerror: 1 target failed:\n    `-p bullpen-web --bin bullpen-web`\n"
+        self.assertEqual(changed.failed_crates(0, one, every), set())
+        self.assertEqual(changed.failed_crates(101, one, every), {"bullpen-web"})
+        two = "error: 2 targets failed:\n    `-p bullpen-cli --bin bullpen`\n    `-p bullpen-web --bin bullpen-web`\n"
+        self.assertEqual(changed.failed_crates(101, two, every), set(every))
+        # no summary (it didn't build), or one of crates it doesn't know: none passed
+        self.assertEqual(changed.failed_crates(101, "error: could not compile `bullpen-web`\n", every), set(every))
+        self.assertEqual(changed.failed_crates(101, "error: 1 target failed:\n    `-p other --lib`\n", every), set(every))
+
+
+class ArgsTest(unittest.TestCase):
+    def test_words_do_not_go_with_changed_or_all(self):
+        for args in (["--changed", "web"], ["--all", "web"], ["--base", "main"]):
+            p = subprocess.run([sys.executable, str(ROOT / "tests" / "run.py"), *args], text=True, capture_output=True)
+            self.assertEqual(p.returncode, 2, args)
