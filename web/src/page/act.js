@@ -1,4 +1,4 @@
-// Acting from the page: the header's actions and the confirms they ask first, and what
+// Acting from the page: the task's actions and the confirms they ask first, and what
 // the person presses and types. Each action posts to the server, which runs the board's
 // bullpen command for it (act.rs): a quick one answers with what it said; a slow one
 // (accept, drop, start, resume, tour) answers at once, its mark spins, and what it said
@@ -34,6 +34,8 @@ let toastTimer;
 function toast(text, bad) {
   toastEl.textContent = text;
   toastEl.className = bad ? "toast on bad" : "toast on";
+  const strip = document.querySelector(".strip"); // it's said over it, not on it
+  toastEl.style.bottom = strip ? `${innerHeight - strip.getBoundingClientRect().top + 8}px` : ""; // through the CSSOM: the page has no style attributes
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (toastEl.className = "toast"), bad ? 7000 : 4000);
 }
@@ -143,31 +145,7 @@ function overlay(id, el) {
   else if (old) old.remove();
 }
 
-// ----- the header's actions -----
-/** The task's keys as buttons, as the board has them: a ready or finished task its risk,
- * Diff, Tour, Drop and Accept; a queued one Start; a stopped one Resume; one running,
- * or a coordinator, Open in Rex (on the Mac: it moves the Rex app). */
-function actions(r, sel) {
-  if (!r) return [];
-  const busy = (act.running.get(`${r.repo}/${r.id}`) || {}).action;
-  const b = (label, action, cls, title) => h("button", { class: `btn ${cls || ""}`, type: "button", "data-act": action,
-    disabled: !!busy, title: title || `Key: ${keyFor(action)}`, "aria-keyshortcuts": keyFor(action) || false }, busy === action ? [mark("working"), DOING[action]] : label);
-  const rex = MAC ? b("Open in Rex", "go", "", "bullpen go --switch: the Rex app shows its pane") : null;
-  if (r.kind === "coordinator") return [rex];
-  const out = [];
-  const st = r.status;
-  if (st === "ready" || st === "finished") {
-    if (r.task.risk && r.task.risk.level) out.push(risk(r.task.risk.level, " risk", r.task.risk.why));
-    out.push(b("Diff", "diff"));
-    if (st === "ready") out.push(b("Tour", "tour"));
-    out.push(b("Drop", "drop", "ghost danger"), b(st === "finished" ? "Close" : "Accept", "accept", "go"));
-  } else if (st === "todo") out.push(b("Drop", "drop", "ghost danger"), b("Start", "start", "primary"));
-  else if (st === "stopped") out.push(b("Diff", "diff"), b("Drop", "drop", "ghost danger"), b("Resume", "resume", "primary"));
-  else if (st === "review") out.push(b("Diff", "diff"), b("Tour", "tour"), rex);
-  else if (r.group !== "done") out.push(rex);
-  return out;
-}
-
+// ----- the task's actions (their buttons are the strip's and the header's ⋯) -----
 /** Run an action on what's shown. */
 async function run(action, body) {
   const sel = route();
@@ -189,6 +167,12 @@ async function run(action, body) {
   drawHead();
   drawSide();
   return out;
+}
+
+/** A button of the task's was pressed (or its letter): the ⋯ menu it may be in closes. */
+function choose(action) {
+  openMenu(false);
+  onAction(action);
 }
 
 function onAction(action) {
@@ -233,7 +217,7 @@ function confirmEl() {
       h("button", { class: q.risky ? "btn red" : "btn go", type: "button", "data-confirm": "yes" }, verb)));
 }
 
-/** All a question says: itself, and what the header says of the task's risk and review. */
+/** All a question says: itself, and the task's risk and its review's verdict. */
 function saidBy(el) {
   const { risk: level, review } = rowFor(route()).task;
   return el.outerHTML + JSON.stringify([level, review && review.verdict]);
@@ -295,7 +279,7 @@ function confirmed(yes) {
 document.addEventListener("click", (e) => {
   const t = e.target;
   const btn = t.closest("[data-act]");
-  if (btn) return void (btn.disabled || onAction(btn.dataset.act));
+  if (btn) return void (btn.disabled || choose(btn.dataset.act));
   const opt = t.closest("[data-press]");
   if (opt) return void (opt.disabled || press(opt.dataset.press, opt.dataset.prompt, opt.dataset.label));
   const yes = t.closest("[data-confirm]");

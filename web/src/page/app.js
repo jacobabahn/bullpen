@@ -72,12 +72,13 @@ function picked() {
     paneScreen = null;
     act.prompt = null; // the stream opened again sends it, if it's still there
     promptGone();
-    const typed = $("say") ? $("say").value : "";
+    const typed = $("say") ? $("say").value : "", back = placeNow();
     drawMain();
     if ($("say")) $("say").value = typed;
     sized();
     drawConfirm();
     drawDrawer();
+    back(); // to >_, pressed by keyboard
     watch(sel);
   }
 }

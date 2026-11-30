@@ -1,52 +1,5 @@
-// The chat the hash names: its header, its items, and reading them (/api/chat).
+// The chat the hash names: its items, and reading them (/api/chat).
 "use strict";
-
-// ---------- the chat: header ----------
-function header(sel, r) {
-  const isTask = !r || r.kind === "task";
-  const t = (r && r.task) || {};
-  const st = r ? r.status : "";
-  const hasReview = isTask && t.review && typeof t.review === "object";
-  const who = hasReview ? sel.who : "worker";
-  const role = !isTask ? "Coordinator" : who === "reviewer" ? "Reviewer" : "Worker";
-  const model = who === "reviewer" ? hasReview && t.review.model : t.worker_model || t.model;
-  const l3 = [h("span", { class: `status ${statusClass(st)}` }, r ? (isTask ? STATUS[st] || st : COORD[st]) : "Not running now")];
-  if (st === "ready" || st === "finished") {
-    if (typeof t.pr === "string" && t.pr) l3.push(prLink(t.pr));
-    else if (t.local) l3.push(h("span", { class: "wh" }, "Local branch"));
-    if (t.diffstat) l3.push(h("span", { class: "wh num" }, t.diffstat));
-  }
-  if (hasReview) {
-    l3.push(h("span", { class: "seg", role: "group", "aria-label": "Whose chat" },
-      ["worker", "reviewer"].map((w) => h("a", { href: hashOf(sel.repo, sel.id, w, sel.view), "aria-current": w === who ? "page" : false }, upper(w)))));
-  }
-  const term = sel.view === "term";
-  l3.push(h("span", { class: "seg view", role: "group", "aria-label": "View" },
-    h("a", { href: hashOf(sel.repo, sel.id, who), "aria-current": term ? false : "page" }, "Chat"),
-    h("a", { href: hashOf(sel.repo, sel.id, who, "term"), "aria-current": term ? "page" : false, title: "The pane's screen", "aria-label": "The pane's screen" },
-      h("span", { class: "mono" }, ">_"))));
-  return h("header", { class: "head" },
-    h("a", { class: "back", href: "#", "aria-label": "All coordinators and tasks" }, svg(ICON.back)),
-    h("div", { class: "head-main" },
-      h("div", { class: "head-l1" }, mark(r ? markFor(r) : "done"), h("span", { class: "id" }, sel.id), h("span", {}, sel.repo),
-        h("span", { class: "chip quiet" }, role + (model ? ` · ${upper(model)}` : ""))),
-      h("h1", { class: "head-title" }, r ? r.title : sel.id),
-      h("div", { class: "head-l3" }, l3)),
-    h("div", { class: "actions" }, actions(r, sel)));
-}
-
-/** A task's pull request (its `pr` is the URL) as a link: "Pull request #16", as the
- * board's pr_short reads the number. */
-function prLink(url) {
-  const n = (url.match(/\/pull\/(\d+)/) || [])[1];
-  const safe = /^https?:\/\//.test(url);
-  return h(safe ? "a" : "span", { class: "wh", href: safe ? url : false, target: safe ? "_blank" : false, rel: safe ? "noreferrer" : false },
-    n ? `Pull request #${n}` : "Pull request");
-}
-
-function statusClass(st) {
-  return { needs: "needs", blocked: "needs", stopped: "stopped", ready: "ready", finished: "ready", review: "review" }[st] || "";
-}
 
 // ---------- the chat: items ----------
 function parts(item) {
@@ -136,6 +89,7 @@ function rowFor(sel) {
 
 function drawMain() {
   const sel = route();
+  menuOn = false;
   $("app").classList.toggle("list", !sel);
   const main = $("main");
   if (!sel) {
@@ -152,12 +106,6 @@ function drawMain() {
   const scroll = h("div", { class: "scroll", id: "scroll" }, h("div", { class: "col", id: "col" }));
   main.replaceChildren(head, scroll, dock(sel, isCoord));
   drawItems(true);
-}
-
-/** Only the header again (the snapshot changed), keeping the chat as it is. */
-function drawHead() {
-  const sel = route(), old = document.querySelector(".head");
-  if (sel && old) old.replaceWith(header(sel, rowFor(sel)));
 }
 
 /** The chat's items into its column; at the bottom stays at the bottom. */

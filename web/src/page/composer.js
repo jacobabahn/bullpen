@@ -14,6 +14,7 @@ function dock(sel, isCoord) {
   const off = offFor(sel);
   return h("div", { class: "dock", id: "dock" }, h("div", { class: "col" },
     sel.view === "term" ? h("div", { class: "keys", id: "keys", role: "group", "aria-label": "The prompt's keys", hidden: true }) : "",
+    h("div", { id: "strip" }, stripEl(rowFor(sel))),
     h("form", { class: "composer", id: "composer" },
       h("textarea", { rows: "1", id: "say", placeholder, "aria-label": placeholder, disabled: off || act.sending.has(keyOf(sel)), enterkeyhint: "send" }),
       h("button", { class: "send", type: "submit", id: "send", "aria-label": "Send", disabled: true }, svg(ICON.up))),
@@ -77,10 +78,10 @@ function drawDockAgain(back = true) {
 function sized() {
   const ta = $("say");
   if (!ta) return;
-  const box = $("scroll") || $("term"), atEnd = box && box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  const toEnd = keepEnd();
   ta.style.height = ""; // through the CSSOM: the page has no style attributes
   if (ta.value) ta.style.height = `${ta.scrollHeight}px`;
-  if (atEnd) box.scrollTop = box.scrollHeight; // the taller it is, the less room there's above
+  toEnd(); // the taller it is, the less room there's above
   $("send").disabled = ta.disabled || !ta.value.trim();
 }
 

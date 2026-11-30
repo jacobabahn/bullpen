@@ -1,0 +1,79 @@
+// The strip above the message box: what there is to decide about the task that's open,
+// and where it stands, when there's something to do (it's ready, finished, in review,
+// stopped or queued). The prompt cards are the chat's (cards.js), so a task that needs you
+// has none; Drop and Open in Rex are in the header's ⋯ (head.js).
+"use strict";
+
+/** The slow action this page started on a row that's still running, or undefined. */
+const runningOn = (r) => (act.running.get(`${r.repo}/${r.id}`) || {}).action;
+
+/** One of the task's actions as a button; while one of them runs, none can be pressed, and
+ * its own says so. */
+function actBtn(r, label, action, cls, title) {
+  const busy = runningOn(r), key = keyFor(action);
+  return h("button", { class: `btn ${cls || ""}`, type: "button", "data-act": action, "data-m": `act ${action}`, disabled: !!busy,
+    title: title || `Key: ${key}`, "aria-keyshortcuts": key || false },
+    busy === action ? [mark("working"), h("span", {}, DOING[action])] : h("span", {}, label));
+}
+/** The button for an action that's on the page now, in the strip or the ⋯ menu. */
+const actionBtn = (action) => document.querySelector(`.head [data-act="${action}"], #strip [data-act="${action}"]`);
+
+/** A task's actions, as the board has them, the one that moves it on last: a ready one's
+ * Diff, Tour and Accept; a finished one's Diff and Close; in review, Diff and Tour; a
+ * stopped one's Diff and Resume; a queued one's Start. */
+function stripActions(r) {
+  const diff = () => actBtn(r, "Diff", "diff"), tour = () => actBtn(r, "Tour", "tour");
+  switch (r.status) {
+    case "ready": return [diff(), tour(), actBtn(r, "Accept", "accept", "go")];
+    case "finished": return [diff(), actBtn(r, "Close", "accept", "go")];
+    case "review": return [diff(), tour()];
+    case "stopped": return [diff(), actBtn(r, "Resume", "resume", "primary")];
+    case "todo": return [actBtn(r, "Start", "start", "primary")];
+    default: return [];
+  }
+}
+
+/** A ready or finished task's words: its risk, its size and where its change is. */
+function readyWords(t) {
+  const out = [], level = t.risk && t.risk.level;
+  if (level) out.push(h("span", { class: `risk ${level}`, title: t.risk.why || false }, `${upper(level)} risk`));
+  if (t.diffstat) out.push(h("span", { class: "num", title: t.diffstat }, t.diffstat));
+  if (typeof t.pr === "string" && t.pr) out.push(prLink(t.pr));
+  else if (t.local) out.push(h("span", {}, "Local branch"));
+  return out;
+}
+
+/** A task's pull request (its `pr` is the URL) as a link: "Pull request #16", as the
+ * board's pr_short reads the number. */
+function prLink(url) {
+  const n = (url.match(/\/pull\/(\d+)/) || [])[1];
+  const safe = /^https?:\/\//.test(url);
+  return h(safe ? "a" : "span", { "data-m": "pr", href: safe ? url : false, target: safe ? "_blank" : false, rel: safe ? "noreferrer" : false },
+    n ? `Pull request #${n}` : "Pull request");
+}
+
+/** The strip, or "" with nothing to decide. The rest say it as their row does. */
+function stripEl(r) {
+  const acts = r && r.kind === "task" ? stripActions(r) : [];
+  if (!acts.length) return "";
+  const own = r.status === "ready" || r.status === "finished" ? readyWords(r.task) : [rowWords(r)].filter(Boolean).map((w) => h("span", { title: w }, w));
+  const words = runningOn(r) === "drop" ? [h("span", { class: "doing" }, mark("working"), DOING.drop)]
+    : own.length ? own : [h("span", {}, STATUS[r.status])];
+  return h("section", { class: `strip ${r.status}`, "aria-label": `${r.id}: ${STATUS[r.status]}` },
+    h("div", { class: "strip-words" }, words), h("div", { class: "strip-acts" }, acts));
+}
+
+/** The strip again, in place. */
+function drawStrip(r) {
+  const at = $("strip");
+  if (at) patchKids(at, [stripEl(r)]);
+}
+
+/** Before what's around the chat (or the screen) changes its height: a function that puts
+ * it back at its end, if it's there now. */
+function keepEnd() {
+  const box = $("scroll") || $("term"), atEnd = box && box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  return () => {
+    if (atEnd) box.scrollTop = box.scrollHeight;
+  };
+}

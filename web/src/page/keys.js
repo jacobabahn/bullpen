@@ -1,11 +1,12 @@
 // The page's keys: the board's letters, from anywhere but a text field, and the list of
-// them (?). A letter does what the header's button for it does, to the task that's open; the
-// highlight j and k move is the keyboard's own place in the sidebar (side.js). Nothing here
-// is sent to a pane. What's on top of the page takes the keys: ⌘K, then the list, then a
-// question, then a drawer. Also where the keyboard goes back to once one of those closes.
+// them (?). A letter does what the task's button for it does (strip.js, head.js), to the task
+// that's open; the highlight j and k move is the keyboard's own place in the sidebar (side.js).
+// Nothing here is sent to a pane. What's on top of the page takes the keys: ⌘K, then the
+// list, then the ⋯ menu, then a question, then a drawer. Also where the keyboard goes back
+// to once one of those closes.
 "use strict";
 
-// What each letter does, by the header's button it presses (act.js's actions).
+// What each letter does, by the task's button it presses (act.js's onAction).
 const ACT_KEYS = { a: "accept", d: "drop", v: "diff", g: "tour", s: "start", r: "resume" };
 const keyFor = (action) => Object.keys(ACT_KEYS).find((k) => ACT_KEYS[k] === action);
 
@@ -43,9 +44,9 @@ const onPage = () => !document.activeElement || document.activeElement === docum
 function typedInto(el) {
   return !!(el && el.closest && (el.isContentEditable || el.closest("input, textarea, select")));
 }
-/** What's on top of the page, which takes the keys: "jump", "list", "question", "drawer" or "". */
+/** What's on top of the page, which takes the keys: "jump", "list", "menu", "question", "drawer" or "". */
 function onTop() {
-  return pal.on ? "jump" : listEl.classList.contains("on") ? "list" : act.confirm ? "question" : act.drawer ? "drawer" : "";
+  return pal.on ? "jump" : listEl.classList.contains("on") ? "list" : menuOn ? "menu" : act.confirm ? "question" : act.drawer ? "drawer" : "";
 }
 
 // A text field can go from under what's being typed into it (a card answered elsewhere, a
@@ -104,7 +105,7 @@ document.addEventListener("keydown", (e) => {
     return void sendTell();
   }
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (sideKey(e) || letter(e)) e.preventDefault();
+  if (menuKey(e) || sideKey(e) || letter(e)) e.preventDefault();
 });
 
 /** A letter, pressed anywhere but in a text field. Whether it's one of the page's. */
@@ -113,20 +114,21 @@ function letter(e) {
   const top = onTop();
   if (e.key === "?") return openList(top !== "list");
   if (top === "question" && e.key === "y") return sayYes(e);
+  if (top === "menu") return Object.hasOwn(ACT_KEYS, e.key) && !!actionBtn(ACT_KEYS[e.key])?.closest("#menu") && pressAct(ACT_KEYS[e.key]);
   if (top) return false;
   if (e.key in SIDE_KEYS) return sideLetter(e.key);
-  if (Object.hasOwn(ACT_KEYS, e.key)) return pressHead(ACT_KEYS[e.key]);
+  if (Object.hasOwn(ACT_KEYS, e.key)) return pressAct(ACT_KEYS[e.key]);
   if (e.key === "n") goTo(nextNeeding());
   else if (e.key === "i") return toBox();
   return e.key === "n";
 }
 
-/** Do what the header's button does; nothing when it isn't there, or is disabled, or what
+/** Do what the task's button does; nothing when it isn't there, or is disabled, or what
  * the page knows may be old (Reconnecting, an address not drawn yet). */
-function pressHead(action) {
-  const b = document.querySelector(`.head .actions [data-act="${action}"]`);
+function pressAct(action) {
+  const b = actionBtn(action);
   if (!b || b.disabled || !live || shown !== keyOf(route())) return false;
-  onAction(action);
+  choose(action);
   return true;
 }
 
@@ -135,6 +137,7 @@ function escape(typing) {
   const top = onTop();
   typedIn = null; // whatever it was, the person has stopped
   if (top === "list") openList(false);
+  else if (top === "menu") openMenu(false);
   else if (top === "question") confirmed(false);
   else if (top === "drawer") closeDrawer();
   else if (typing || (boxComes() && onPage())) {
@@ -149,13 +152,15 @@ function escape(typing) {
  * function that goes there, if the keyboard was in what closed. A row, a button and the
  * drawer are found again after a redraw; a text field is never gone back to. */
 function placeNow() {
-  const el = onPage() || typedInto(document.activeElement) ? null : document.activeElement;
-  const { k, act: action, confirm: answer } = el ? el.dataset : {};
+  const on = onPage() || typedInto(document.activeElement) ? null : document.activeElement;
+  const el = on && on.closest("#menu") ? $("more") : on; // the menu closes: its ⋯
+  const { k, act: action, confirm: answer, m } = el ? el.dataset : {};
   const inDrawer = el && el.closest("#drawer") ? { ...el.dataset } : {};
   return () => {
     if (!onPage()) return;
     const again = k ? [...$("side").querySelectorAll("[data-k]")].find((x) => x.dataset.k === k)
-      : action ? document.querySelector(`.head [data-act="${action}"]`)
+      : action ? actionBtn(action)
+      : m ? document.querySelector(`.head [data-m="${m}"]`)
       : answer && act.confirm ? document.querySelector(`#confirm [data-confirm="${act.confirm.force ? "no" : answer}"]`) : null;
     const to = el && el.isConnected ? el : again || drawerPlace(inDrawer);
     if (to) to.focus({ preventScroll: true });
