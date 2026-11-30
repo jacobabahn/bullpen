@@ -275,6 +275,8 @@ class BullpenTest(unittest.TestCase):
                     "GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@example.com",
                     "GIT_COMMITTER_NAME": "T", "GIT_COMMITTER_EMAIL": "t@example.com"}
         self.env.pop("CLAUDE_CODE_SESSION_ID", None)  # the agent running the tests: not the test's coordinator
+        self.env.pop("ANTIGRAVITY_CONVERSATION_ID", None)
+        self.env.pop("ANTIGRAVITY_APP_DATA_DIR", None)
 
     def bp(self, *args, cwd=None, ok=True):
         p = subprocess.run([str(BULLPEN), *args], cwd=cwd or self.repo, env=self.env,

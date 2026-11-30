@@ -49,7 +49,8 @@ pub fn whose(t: &Obj, id: &str, session: &str, title: impl FnOnce() -> Option<St
     }
 }
 
-/// The `custom-title` a transcript starts with, if it has one to read.
+/// The `custom-title` a transcript starts with (Claude Code), or a synthetic title
+/// inferred from an Antigravity transcript's opening `USER_INPUT` prompt.
 pub fn title(transcript: &Path) -> Option<String> {
     let mut head = String::new();
     std::fs::File::open(transcript)
@@ -57,11 +58,30 @@ pub fn title(transcript: &Path) -> Option<String> {
         .take(TITLE_WITHIN)
         .read_to_string(&mut head)
         .ok()?;
-    head.lines()
+    if let Some(custom) = head
+        .lines()
         .filter(|l| l.contains("\"custom-title\""))
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
         .find(|r| r.get("type").and_then(Value::as_str) == Some("custom-title"))
         .and_then(|r| r.get("customTitle").and_then(Value::as_str).map(str::to_string))
+    {
+        return Some(custom);
+    }
+    let opening = bullpen_core::chat::agy_opening(transcript)?;
+    let first = opening.lines().next().unwrap_or("");
+    if let Some(rest) = first.strip_prefix("You are the worker for bullpen task ") {
+        let id = rest.split('.').next().unwrap_or("").trim();
+        if !id.is_empty() {
+            return Some(format!("{id}: worker"));
+        }
+    }
+    if let Some(rest) = first.strip_prefix("You are the reviewer for bullpen task ") {
+        let id = rest.split('.').next().unwrap_or("").trim();
+        if !id.is_empty() {
+            return Some(format!("{id} review"));
+        }
+    }
+    None
 }
 
 /// Move the agent's `chat` to session, if it is somewhere else. True if the task changed.
@@ -99,8 +119,14 @@ pub fn settle(record: &Path, input: &Obj) -> Option<Agent> {
     let Ok(Some(mut t)) = read_obj(&path) else {
         return Some(Agent::Untold);
     };
-    let session = s(input, "session_id");
-    let transcript = s(input, "transcript_path");
+    let session = match s(input, "session_id") {
+        "" => s(input, "conversationId"),
+        id => id,
+    };
+    let transcript = match s(input, "transcript_path") {
+        "" => s(input, "transcriptPath"),
+        p => p,
+    };
     let who = whose(&t, &id, session, || match transcript {
         "" => None,
         p => title(Path::new(p)),

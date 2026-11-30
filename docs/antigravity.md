@@ -62,6 +62,15 @@ workspace trust prompt `> Yes, I trust this folder` / `No, exit`) work with
 `bullpen prompt`, `bullpen answer`, and the board's `i`. Multi-select checkbox
 questions (`[x]`/`[ ]`) open in the pane (`bullpen go BP-3`).
 
+**`bullpen web`.** Antigravity coordinator, worker and reviewer chats work in
+[bullpen web](web.md): transcripts are read from
+`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`
+(or `$ANTIGRAVITY_APP_DATA_DIR/brain`), with conversation IDs recorded by `up
+--here`, `news --wait`, and the `Stop` hooks (and matched from the opening
+prompt before the first hook fires). Tool calls, `ask_question` cards,
+`news --wait` batches, permission prompts and arrow-key menus all work from
+the web page.
+
 ## What differs
 
 - **Permissions.** `--agent antigravity` passes

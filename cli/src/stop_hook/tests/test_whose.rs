@@ -84,3 +84,36 @@ fn settle_moves_the_chat_in_the_tasks_file() {
     // a task there's no file for: untold
     assert_eq!(settle(&dir.join("turns/BP-9.json"), &input), Some(Agent::Untold));
 }
+
+#[test]
+fn settle_identifies_antigravity_worker_and_reviewer_from_opening() {
+    let dir = temp("agy-settle");
+    std::fs::create_dir_all(dir.join("tasks")).unwrap();
+    let path = dir.join("tasks/BP-3.json");
+    write_obj(
+        &path,
+        &task(json!({"id": "BP-3", "chat": null, "review": {"chat": null}})),
+    )
+    .unwrap();
+
+    let worker_tr = dir.join("worker.jsonl");
+    std::fs::write(
+        &worker_tr,
+        json!({"step_index": 0, "type": "USER_INPUT", "content": "<USER_REQUEST>\nYou are the worker for bullpen task BP-3. Read your brief.\n</USER_REQUEST>"}).to_string() + "\n",
+    )
+    .unwrap();
+    let w_in = task(json!({"conversationId": "agy-w1", "transcriptPath": worker_tr.display().to_string()}));
+    assert_eq!(settle(&dir.join("turns/BP-3.json"), &w_in), Some(Agent::Worker));
+
+    let rev_tr = dir.join("reviewer.jsonl");
+    std::fs::write(
+        &rev_tr,
+        json!({"step_index": 0, "type": "USER_INPUT", "content": "<USER_REQUEST>\nYou are the reviewer for bullpen task BP-3. Read /s/BP-3.review-1.md.\n</USER_REQUEST>"}).to_string() + "\n",
+    )
+    .unwrap();
+    let r_in = task(json!({"conversationId": "agy-r1", "transcriptPath": rev_tr.display().to_string()}));
+    assert_eq!(settle(&dir.join("turns/BP-3.json"), &r_in), Some(Agent::Reviewer));
+
+    let t = read_obj(&path).unwrap().unwrap();
+    assert_eq!((s(&t, "chat"), s(obj(&t, "review"), "chat")), ("agy-w1", "agy-r1"));
+}

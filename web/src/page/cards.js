@@ -3,7 +3,9 @@
 "use strict";
 
 const textOf = (i) => (i.parts ? i.parts.map((p) => (p.pasted != null ? p.pasted : p.text)).join("") : i.text || "").replace(/\s+/g, " ").trim();
-const same = (a, b) => String(a || "").replace(/^●\s*/, "").trim() === String(b || "").replace(/^●\s*/, "").trim();
+const same = (a, b) =>
+  String(a || "").replace(/^(?:●\s*|Question\s+\d+\/\d+:\s*)/, "").trim() ===
+  String(b || "").replace(/^(?:●\s*|Question\s+\d+\/\d+:\s*)/, "").trim();
 
 /** The AskUserQuestion still waiting on an answer, if the chat ends with one. */
 function pendingQuestion() {
@@ -106,14 +108,18 @@ function questionItem(item, sel) {
       (live.options || []).map((o) => h("button", { class: o.key === "1" ? "btn primary" : "btn", type: "button", "data-press": o.key,
         "data-prompt": live.id, "data-label": o.label, disabled: !!(act.pressed[live.id] && (act.pressed[live.id].sending || act.pressed[live.id].sent)) }, o.label)));
   } else if (!done) {
+    const multiOnly = !live && item === pendingQuestion() && !act.prompt && qs.some((q) => q.multiSelect);
     const words = live ? pressedLine(live) || "Each option is pressed in its pane. To type an answer of your own, use its pane."
+      : multiOnly ? "Several can be chosen here: answer this one in its pane."
       : item === pendingQuestion() && !act.prompt ? "Waiting for its pane to show the question…" : "Its pane doesn't show this question now: answer it there.";
-    foot = h("div", { class: "card-f" }, h("span", {}, words));
+    foot = h("div", { class: "card-f" }, h("span", {}, words),
+      multiOnly ? h("span", { class: "sp" }) : "",
+      multiOnly ? h("a", { href: hashOf(sel.repo, sel.id, sel.who, "term") }, "Show terminal") : "");
   }
   return h("section", { class: done ? "card msg answered" : "card msg", "aria-label": `${sel.id} asks` },
     h("div", { class: "card-h" }, mark(done ? "ready" : "needs"),
       h("span", {}, done ? `${sel.id} asked` : qs.length > 1 ? `${sel.id} asks ${qs.length} questions` : `${sel.id} asks`),
-      h("span", { class: "src" }, "AskUserQuestion, from the transcript")),
+      h("span", { class: "src" }, "Question, from the transcript")),
     h("div", { class: "card-b" }, body), foot);
 }
 

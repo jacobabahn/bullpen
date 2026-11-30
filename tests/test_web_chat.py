@@ -62,6 +62,7 @@ class ChatCase(WebCase):
         self.home = self.tmp / "home"
         self.env["HOME"] = str(self.home)  # the server's ~/.claude/projects is the test's
         self.env.pop("CLAUDE_CONFIG_DIR", None)
+        self.env.pop("ANTIGRAVITY_APP_DATA_DIR", None)
         self.projects = self.home / ".claude" / "projects"
         self.bp("up")
         self.bp("add", "Task", "--brief", "Do it.")
@@ -412,3 +413,38 @@ class CoordinatorChatTest(ChatCase):
                                   "&source=recorded")
         self.append(path, [said("More.")])
         self.assertNotIn("reset", self.next_chat(event))
+
+    def test_antigravity_transcript_is_served_and_streams_live(self):
+        agy_id = str(uuid.uuid4())
+        self.set_fields("BP-1", chat=agy_id)
+        logs = self.home / ".gemini" / "antigravity-cli" / "brain" / agy_id / ".system_generated" / "logs"
+        logs.mkdir(parents=True)
+        tr = logs / "transcript_full.jsonl"
+        self.append(tr, [
+            {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-11-30T10:00:00Z",
+             "content": f"<USER_REQUEST>\nYou are the worker for bullpen task BP-1. Read your brief at /s/briefs/BP-1.full.md and follow it.\n</USER_REQUEST>"},
+            {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-11-30T10:00:01Z",
+             "content": "Checking **files**.", "tool_calls": [
+                 {"name": "read_file", "args": {"Path": f"{self.worktree}/src/app.rs"}},
+             ]},
+            {"step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-11-30T10:00:02Z",
+             "content": "Created At: x\nCompleted At: y\nfn main() {}"},
+        ])
+        self.serve()
+        chat = self.chat_of("/api/chat/proj/BP-1")
+        self.assertEqual(chat["source"], "recorded")
+        kinds = [i["kind"] for i in chat["items"]]
+        self.assertEqual(kinds, ["brief", "said", "tools"])
+        self.assertEqual(chat["items"][0]["file"], "BP-1.full.md")
+        self.assertIn("<strong>files</strong>", chat["items"][1]["html"])
+        self.assertEqual(chat["items"][2]["calls"][0]["what"], "src/app.rs")
+        self.assertEqual(chat["items"][2]["calls"][0]["state"], "done")
+        # live append arrives over /events
+        event, _ = self.events(f"watch=proj/BP-1&cursor={chat['cursor']}&transcript={chat['transcript']}")
+        self.assertEqual(event()["event"], "fleet")
+        self.append(tr, [
+            {"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-11-30T10:00:03Z",
+             "content": "Done!"},
+        ])
+        got = self.next_chat(event)
+        self.assertEqual(self.html(got), ["<p>Done!</p>"])

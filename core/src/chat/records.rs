@@ -84,6 +84,7 @@ fn records(r: &Map<String, Value>) -> Vec<Record> {
         return vec![]; // a subagent's: they write files of their own
     }
     match str_of(r, "type") {
+        // Claude Code
         "custom-title" => one(Record::Title(str_of(r, "customTitle").into())),
         "permission-mode" => one(Record::Mode(str_of(r, "permissionMode").into())),
         "user" => user(r),
@@ -91,6 +92,16 @@ fn records(r: &Map<String, Value>) -> Vec<Record> {
         "system" => system(r),
         "queue-operation" => queue(r),
         "attachment" => absorbed(r),
+        // Antigravity CLI (transcript_full.jsonl / transcript.jsonl)
+        "USER_INPUT" => agy_user(r),
+        "PLANNER_RESPONSE" => agy_planner(r),
+        "GENERIC" => agy_generic(r),
+        "SYSTEM_MESSAGE" => agy_system(r),
+        "CHECKPOINT" => one(Record::Compacted {
+            uuid: agy_step_id(r),
+            at: str_of(r, "created_at").into(),
+        }),
+        "ERROR_MESSAGE" => agy_error(r),
         _ => vec![],
     }
 }
@@ -249,6 +260,173 @@ fn absorbed(r: &Map<String, Value>) -> Vec<Record> {
 
 fn flag(r: &Map<String, Value>, key: &str) -> bool {
     r.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+// ---------- Antigravity CLI records ----------
+
+fn agy_step_id(r: &Map<String, Value>) -> String {
+    match r.get("step_index").and_then(Value::as_u64) {
+        Some(n) => format!("step-{n}"),
+        None => String::new(),
+    }
+}
+
+/// Extract the body inside `<USER_REQUEST>...</USER_REQUEST>`, dropping Antigravity's
+/// `<ADDITIONAL_METADATA>` and `<USER_SETTINGS_CHANGE>` envelopes.
+pub(crate) fn unwrap_user_request(content: &str) -> String {
+    if let Some(start) = content.find("<USER_REQUEST>") {
+        let body = &content[start + "<USER_REQUEST>".len()..];
+        let body = match body.find("</USER_REQUEST>") {
+            Some(end) => &body[..end],
+            None => body,
+        };
+        return body.trim_matches('\n').to_string();
+    }
+    content.to_string()
+}
+
+fn agy_user(r: &Map<String, Value>) -> Vec<Record> {
+    let source = str_of(r, "source");
+    if !source.is_empty() && source != "USER_EXPLICIT" {
+        return vec![];
+    }
+    let text = unwrap_user_request(str_of(r, "content"));
+    if text.trim().is_empty() {
+        return vec![];
+    }
+    one(Record::Typed {
+        uuid: agy_step_id(r),
+        at: str_of(r, "created_at").into(),
+        text,
+    })
+}
+
+/// Compact `transcript.jsonl` JSON-stringifies every arg value (e.g. `"\"/tmp/a\""` or
+/// `"[...]"`), while `transcript_full.jsonl` keeps native JSON. Unwrap stringified JSON
+/// values when reading a compact transcript so tool labels and `ask_question` still work.
+fn normalize_agy_args(v: Option<&Value>) -> Value {
+    let Some(Value::Object(map)) = v else {
+        return v.cloned().unwrap_or(Value::Null);
+    };
+    let mut out = Map::with_capacity(map.len());
+    for (k, val) in map {
+        let norm = match val {
+            Value::String(s)
+                if (s.starts_with('"') && s.ends_with('"'))
+                    || (s.starts_with('[') && s.ends_with(']'))
+                    || (s.starts_with('{') && s.ends_with('}')) =>
+            {
+                serde_json::from_str::<Value>(s).unwrap_or_else(|_| val.clone())
+            }
+            _ => val.clone(),
+        };
+        out.insert(k.clone(), norm);
+    }
+    Value::Object(out)
+}
+
+fn agy_planner(r: &Map<String, Value>) -> Vec<Record> {
+    let uuid = agy_step_id(r);
+    let at = str_of(r, "created_at");
+    let mut out = vec![];
+    let content = str_of(r, "content");
+    if !content.trim().is_empty() {
+        out.push(Record::Said {
+            uuid: uuid.clone(),
+            at: at.into(),
+            message: uuid.clone(),
+            text: content.into(),
+        });
+    }
+    if let Some(calls) = r.get("tool_calls").and_then(Value::as_array) {
+        for (k, tc) in calls.iter().enumerate() {
+            let name = str_at(tc, "name");
+            if name.is_empty() {
+                continue;
+            }
+            out.push(Record::Call(Call {
+                uuid: uuid.clone(),
+                at: at.into(),
+                message: uuid.clone(),
+                id: format!("{uuid}-{k}"),
+                name: name.into(),
+                input: normalize_agy_args(tc.get("args")),
+                cwd: String::new(),
+            }));
+        }
+    }
+    out
+}
+
+/// Strip Antigravity's leading `Created At:` / `Completed At:` lines from a `GENERIC`
+/// tool result so errors, tails and `ask_question` answers start with the real content.
+fn strip_agy_timestamps(content: &str) -> String {
+    let normalized = content.replace("\r\n", "\n");
+    let mut rest: Vec<&str> = normalized.lines().collect();
+    while let Some(first) = rest.first() {
+        let t = first.trim();
+        if t.is_empty() || t.starts_with("Created At:") || t.starts_with("Completed At:") {
+            rest.remove(0);
+        } else {
+            break;
+        }
+    }
+    rest.join("\n")
+}
+
+fn agy_nonzero_exit(text: &str) -> bool {
+    text.lines().any(|l| {
+        l.trim()
+            .strip_prefix("Command exited with code ")
+            .and_then(|rest| rest.trim_end_matches('.').parse::<i32>().ok())
+            .is_some_and(|code| code != 0)
+    })
+}
+
+fn agy_generic(r: &Map<String, Value>) -> Vec<Record> {
+    let status = str_of(r, "status");
+    let err_field = str_of(r, "error");
+    let clean = strip_agy_timestamps(str_of(r, "content"));
+    let error = status != "RUNNING" && (status == "ERROR" || !err_field.is_empty() || agy_nonzero_exit(&clean));
+    let text = if !err_field.is_empty() && clean.is_empty() {
+        err_field.to_string()
+    } else {
+        clean
+    };
+    one(Record::Result(Outcome {
+        at: str_of(r, "created_at").into(),
+        id: String::new(), // positional FIFO match against the preceding PLANNER_RESPONSE
+        error,
+        text,
+        detail: Value::Null,
+    }))
+}
+
+fn agy_system(r: &Map<String, Value>) -> Vec<Record> {
+    let content = str_of(r, "content");
+    if !content.contains(crate::marks::NEWS) {
+        return vec![];
+    }
+    one(Record::Notice {
+        uuid: agy_step_id(r),
+        at: str_of(r, "created_at").into(),
+        text: content.replace("\r\n", "\n"),
+    })
+}
+
+fn agy_error(r: &Map<String, Value>) -> Vec<Record> {
+    let text = match str_of(r, "error") {
+        "" => str_of(r, "content"),
+        e => e,
+    };
+    if text.trim().is_empty() {
+        return vec![];
+    }
+    one(Record::Error {
+        uuid: agy_step_id(r),
+        at: str_of(r, "created_at").into(),
+        text: text.into(),
+    })
 }
 
 fn str_of<'a>(r: &'a Map<String, Value>, key: &str) -> &'a str {

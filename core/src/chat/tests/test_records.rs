@@ -184,3 +184,85 @@ fn the_title_and_permission_mode_feed_the_header() {
     let m = json!({"type": "permission-mode", "permissionMode": "auto"});
     assert_eq!(parse(&line(m)), vec![Record::Mode("auto".into())]);
 }
+
+#[test]
+fn antigravity_records_parse_into_chat_records() {
+    let u = json!({
+        "step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-11-30T10:00:00Z",
+        "content": "<USER_REQUEST>\nFix the bug\n</USER_REQUEST>\n<ADDITIONAL_METADATA>now</ADDITIONAL_METADATA>"
+    });
+    assert_eq!(
+        parse(&line(u)),
+        vec![Record::Typed {
+            uuid: "step-0".into(),
+            at: "2026-11-30T10:00:00Z".into(),
+            text: "Fix the bug".into(),
+        }]
+    );
+
+    let p = json!({
+        "step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-11-30T10:00:01Z",
+        "thinking": "secret", "content": "Checking files.",
+        "tool_calls": [
+            {"name": "read_file", "args": {"Path": "\"/repo/a.rs\""}},
+            {"name": "run_command", "args": {"CommandLine": "cargo test", "toolSummary": "Run tests"}}
+        ]
+    });
+    let recs = parse(&line(p));
+    assert_eq!(recs.len(), 3);
+    assert!(matches!(&recs[0], Record::Said { uuid, text, .. } if uuid == "step-1" && text == "Checking files."));
+    assert!(
+        matches!(&recs[1], Record::Call(c) if c.id == "step-1-0" && c.name == "read_file" && c.input["Path"] == "/repo/a.rs")
+    );
+    assert!(
+        matches!(&recs[2], Record::Call(c) if c.id == "step-1-1" && c.name == "run_command" && c.input["toolSummary"] == "Run tests")
+    );
+
+    let ok = json!({
+        "step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-11-30T10:00:02Z",
+        "content": "Created At: 2026-11-30\nCompleted At: 2026-11-30\nCommand exited with code 0.\n\nCommand output:\nok"
+    });
+    assert!(matches!(
+        parse(&line(ok)).as_slice(),
+        [Record::Result(o)] if !o.error && o.id.is_empty() && o.text.starts_with("Command exited with code 0.")
+    ));
+
+    let failed = json!({
+        "step_index": 3, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-11-30T10:00:03Z",
+        "content": "Created At: x\nCompleted At: y\nCommand exited with code 1.\n\nCommand output:\nboom"
+    });
+    assert!(matches!(parse(&line(failed)).as_slice(), [Record::Result(o)] if o.error));
+
+    let bg = json!({
+        "step_index": 4, "source": "MODEL", "type": "GENERIC", "status": "RUNNING", "created_at": "2026-11-30T10:00:04Z",
+        "content": "Tool is running as a background task with task id: t1"
+    });
+    assert!(matches!(parse(&line(bg)).as_slice(), [Record::Result(o)] if !o.error));
+
+    let reminder = json!({"step_index": 5, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "content": "Reminder"});
+    assert_eq!(parse(&line(reminder)), vec![]);
+    let news_msg = json!({
+        "step_index": 6, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "created_at": "T",
+        "content": "<SYSTEM_MESSAGE>\nCommand output:\r\nbullpen · BP-1 is ready\r\nLog: file:///x\n</SYSTEM_MESSAGE>"
+    });
+    assert!(matches!(parse(&line(news_msg)).as_slice(), [Record::Notice { .. }]));
+
+    let ckpt = json!({"step_index": 7, "source": "SYSTEM", "type": "CHECKPOINT", "created_at": "T"});
+    assert_eq!(
+        parse(&line(ckpt)),
+        vec![Record::Compacted {
+            uuid: "step-7".into(),
+            at: "T".into()
+        }]
+    );
+    let err =
+        json!({"step_index": 8, "source": "SYSTEM", "type": "ERROR_MESSAGE", "created_at": "T", "error": "rate limit"});
+    assert_eq!(
+        parse(&line(err)),
+        vec![Record::Error {
+            uuid: "step-8".into(),
+            at: "T".into(),
+            text: "rate limit".into()
+        }]
+    );
+}

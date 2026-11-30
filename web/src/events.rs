@@ -285,7 +285,7 @@ async fn start(all: &Arc<Transcripts>, place: &Where, page: Option<Position>) ->
     let found = tokio::task::spawn_blocking(move || {
         let (path, source) = place.find()?;
         let watching = all.watch(&path);
-        let open = all.open(&path, source);
+        let open = all.open_in(&path, source, &place.cwd);
         let (rx, missed) = open.join(page.as_ref());
         Ok((path, source, open, rx, watching, missed))
     });

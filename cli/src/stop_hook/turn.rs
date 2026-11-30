@@ -59,6 +59,7 @@ pub fn record(input: &Obj) -> Obj {
         let mut out = Obj::new();
         out.insert("at".into(), json!(iso_now_micro()));
         out.insert("session".into(), json!(s(input, "conversationId")));
+        out.insert("transcript".into(), json!(s(input, "transcriptPath")));
         out.insert("jobs".into(), json!(jobs));
         out.insert("said".into(), json!(said));
         return out;

@@ -82,7 +82,10 @@ async fn chat_page(
             Ok(found) => found,
             Err(why) => return before.is_none().then(|| chat::answer(&place, Err(why), None)),
         };
-        let page = app.transcripts.read(&path, source).page(before.as_deref())?;
+        let page = app
+            .transcripts
+            .read_in(&path, source, &place.cwd)
+            .page(before.as_deref())?;
         Some(chat::answer(&place, Ok(source), Some(page)))
     });
     match read.await {

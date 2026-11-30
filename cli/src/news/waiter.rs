@@ -219,14 +219,33 @@ impl Waiter {
             over: false,
             leaving: false,
         };
+        let session = std::env::var("ANTIGRAVITY_CONVERSATION_ID").unwrap_or_default();
+        let transcript = if !session.is_empty() {
+            let p = bullpen_core::chat::agy_brain()
+                .join(&session)
+                .join(".system_generated/logs/transcript_full.jsonl");
+            if p.is_file() {
+                p.display().to_string()
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        };
         let until = at + chrono::Duration::milliseconds((lasts * 1000.0) as i64);
         let took = update_wait(&me.repo, &me.cid, |w| {
             if w.contains_key("paused") {
                 return false;
             }
             let waiter = json!({"pid": me.pid, "started": me.started_as, "until": iso_seconds(&until),
-                                "event": "Wait", "session": ""});
+                                "event": "Wait", "session": session});
             w.insert("waiter".into(), waiter);
+            if !session.is_empty() {
+                w.insert(
+                    "chat".into(),
+                    json!({"session": session, "transcript": transcript, "at": iso_micro(&at)}),
+                );
+            }
             true
         })?;
         Ok(took.then_some(me))
@@ -684,11 +703,14 @@ pub fn agy_stop_decision(repo: &Repo, block: &str, input: &Obj, at: Stamp) -> Re
 /// Handle Antigravity's synchronous `Stop` hook invocation of `bullpen news --wake`.
 fn cmd_wake_agy(repos: &[Repo], block: &str, input: &Obj) -> Res<i32> {
     let at = now();
-    let session = s(input, "conversationId");
+    let session = match s(input, "conversationId") {
+        "" => std::env::var("ANTIGRAVITY_CONVERSATION_ID").unwrap_or_default(),
+        id => id.to_string(),
+    };
     let transcript = s(input, "transcriptPath");
     let mut decision = None;
     for repo in repos {
-        let _ = keep_chat(repo, block, session, transcript, at);
+        let _ = keep_chat(repo, block, &session, transcript, at);
         if decision.is_none() {
             decision = agy_stop_decision(repo, block, input, at)?;
         }

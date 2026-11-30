@@ -130,11 +130,16 @@ impl Transcripts {
 
     /// The transcript at path, as far as it has been read (nothing, the first time).
     pub fn open(&self, path: &Path, source: Source) -> Arc<Open> {
+        self.open_in(path, source, Path::new(""))
+    }
+
+    /// Like `open`, carrying the agent's working directory for relative path display.
+    pub fn open_in(&self, path: &Path, source: Source, cwd: &Path) -> Arc<Open> {
         let mut all = self.open.lock().unwrap();
         let o = all.entry(path.to_path_buf()).or_insert_with(|| {
             Arc::new(Open {
                 read: Mutex::new(Read {
-                    t: Transcript::new(path.to_path_buf(), source),
+                    t: Transcript::new_in(path.to_path_buf(), source, cwd.to_string_lossy().into_owned()),
                     changed: HashMap::new(),
                     once: false,
                     known_from: 0,
@@ -148,7 +153,12 @@ impl Transcripts {
 
     /// The transcript at path, read on to its end.
     pub fn read(&self, path: &Path, source: Source) -> Arc<Open> {
-        let open = self.open(path, source);
+        self.read_in(path, source, Path::new(""))
+    }
+
+    /// Like `read`, carrying the agent's working directory for relative path display.
+    pub fn read_in(&self, path: &Path, source: Source, cwd: &Path) -> Arc<Open> {
+        let open = self.open_in(path, source, cwd);
         open.read_on();
         open
     }

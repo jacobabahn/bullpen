@@ -210,3 +210,79 @@ fn a_file_written_anew_is_read_from_its_start() {
     assert_eq!(items.len(), 1);
     assert_eq!(t.chat.items().len(), 1);
 }
+
+#[test]
+fn find_in_locates_antigravity_by_session_transcript_or_opening() {
+    let env = Env::new();
+    let projects = env.dir.join("projects");
+    let brain = env.dir.join("brain");
+    let cwd = env.dir.join("repo");
+    let repo_dir = env.dir.join("state/repos/demo");
+    let cid = "11111111-2222-3333-4444-555555555555";
+    let logs = brain.join(cid).join(".system_generated/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let compact = logs.join("transcript.jsonl");
+    let full = logs.join("transcript_full.jsonl");
+    let opening = json!({
+        "step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-11-30T10:00:00Z",
+        "content": format!("<USER_REQUEST>\nYou are the worker for bullpen task BP-4. Read your brief at {}/briefs/BP-4.full.md and follow it.\n</USER_REQUEST>", repo_dir.display())
+    });
+    std::fs::write(&compact, format!("{opening}\n")).unwrap();
+    std::fs::write(&full, format!("{opening}\n")).unwrap();
+
+    // recorded transcript pointing at compact prefers transcript_full.jsonl beside it
+    let found = find_in(
+        &projects,
+        &brain,
+        "",
+        Some(&compact),
+        &cwd,
+        &Agent::Worker("BP-4".into()),
+        Some(&repo_dir),
+        None,
+    )
+    .unwrap();
+    assert_eq!(found, (full.clone(), Source::Recorded));
+
+    // recorded session ID finds transcript_full.jsonl in brain
+    let found = find_in(
+        &projects,
+        &brain,
+        cid,
+        None,
+        &cwd,
+        &Agent::Worker("BP-4".into()),
+        Some(&repo_dir),
+        None,
+    )
+    .unwrap();
+    assert_eq!(found, (full.clone(), Source::Recorded));
+
+    // unrecorded falls back to step 0 opening, filtered by repo_dir
+    let found = find_in(
+        &projects,
+        &brain,
+        "",
+        None,
+        &cwd,
+        &Agent::Worker("BP-4".into()),
+        Some(&repo_dir),
+        None,
+    )
+    .unwrap();
+    assert_eq!(found, (full.clone(), Source::Title));
+    let other_repo = env.dir.join("state/repos/other");
+    assert_eq!(
+        find_in(
+            &projects,
+            &brain,
+            "",
+            None,
+            &cwd,
+            &Agent::Worker("BP-4".into()),
+            Some(&other_repo),
+            None
+        ),
+        Err(Unfound::Nothing)
+    );
+}
