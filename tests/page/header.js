@@ -10,6 +10,7 @@ const SLOW = { answer: { ok: true, running: true, act: "1.7" } };
 // Each thread: its buttons in the strip, its ⋯ menu's, and the strip's words.
 const THREADS = {
   "#bullpen/c4": [[], ["go"]],
+  "#orchard/c1": [[], ["go"]], // blocked: any coordinator has it, whatever its state
   "#bullpen/BP-31": [[], ["go"]],
   "#bullpen/BP-28": [["diff", "resume"], ["drop"], "Its agent exited"],
   "#bullpen/BP-26": [["diff", "tour", "accept"], ["drop"], "Medium risk8 files, +475 −207Local branch"],
@@ -28,7 +29,7 @@ const THREADS = {
 module.exports = {
   // ---------- what's there ----------
   "Each status has its buttons in the strip and its ⋯, and the strip's words, in the chat and in >_; with nothing to decide there's no strip": async (t) => {
-    const v = await t.open();
+    const v = await t.open("", { fleet: blocked() });
     for (const view of ["", "/term"]) {
       for (const [hash, [strip, more, words = null]] of Object.entries(THREADS)) {
         await v.go(hash + view);
@@ -89,6 +90,7 @@ module.exports = {
       ["BP-35", press("#strip [data-act=start]"), "bullpen/BP-35/start {}"], ["BP-35", key("s"), "bullpen/BP-35/start {}"],
       ["BP-26", press("#more", "#menu [data-act=drop]", yes), "bullpen/BP-26/drop {}"], ["BP-26", key("d", "y"), "bullpen/BP-26/drop {}"],
       ["BP-33/reviewer", press("#more", "#menu [data-act=go]"), 'bullpen/BP-33/go {"who":"reviewer"}'],
+      ["c4", press("#more", "#menu [data-act=go]"), 'bullpen/c4/go {"who":"worker"}'],
     ]) {
       const v = await t.open(`#bullpen/${id}${how.length ? "" : "/term"}`, { stage: SLOW });
       await how(v);
@@ -219,6 +221,31 @@ module.exports = {
     t.is("nothing left", [await v.count("#more"), await v.at()], [0, "page"]);
     await v.key("k");
     t.is("and the letters work", (await v.at()) !== "page", true);
+  },
+
+  "Open in Rex closes the menu, goes back to ⋯ and posts once; while an action runs the menu opens on ⋯ with Drop off, and Esc closes it": async (t) => {
+    const v = await t.open("#bullpen/c4");
+    await v.click("#more");
+    await v.key("Enter");
+    await v.sees("Open in Rex", () => stage.posts, ['bullpen/c4/go {"who":"worker"}']);
+    t.is("after it", [await menu(v), await v.at()], [false, "more-btn"]);
+    const w = await t.open("#bullpen/BP-26", { stage: SLOW });
+    await w.key("a", "y");
+    await w.sees("running", () => document.querySelector("#menu [data-act=drop]").disabled, true);
+    await w.click("#more");
+    t.is("the menu", [await menu(w), await w.at()], [true, "more-btn"]);
+    await w.key("Escape");
+    t.is("Esc", await menu(w), false);
+  },
+
+  "A question is in the board's words, red only when it's risky": async (t) => {
+    const v = await t.open("#bullpen/BP-26");
+    for (const [key, words, red] of [["a", "BP-26: Accept and merge into main?", false], ["d", "BP-26: Drop it?", true]]) {
+      await v.key(key);
+      t.is(key, [await v.text("#confirm h4"), await v.run(() => document.getElementById("confirm").matches(".risky")), await v.count("#confirm .btn.red")],
+        [words, red, red ? 1 : 0]);
+      await v.key("Escape");
+    }
   },
 
   // ---------- >_, Worker/Reviewer ----------

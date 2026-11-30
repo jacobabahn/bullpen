@@ -183,6 +183,38 @@ module.exports = {
     }
   },
 
+  "A closed section has an amber bar when it hides what needs you, a red one when only what stopped, else none": async (t) => {
+    const v = await t.open("#orchard/c1", { fleet: counted(1, 1, 1) });
+    const bar = (f) => v.snapshot(f).then(() => v.run((s) => { const h = document.querySelector(s).closest(".sect-h"); return [h.matches(".holds"),
+      h.matches(".holds.red")]; }, foldOf()));
+    t.is("open", await bar(counted(1, 1, 1)), [false, false]);
+    await v.click(foldOf());
+    t.is("needs you and stopped", await bar(counted(1, 1, 1)), [true, false]);
+    t.is("stopped only", await bar(counted(0, 1, 1)), [true, true]);
+    t.is("ready only", await bar(counted(0, 0, 1)), [false, false]);
+  },
+
+  "A section's arrow is in Tab's order, and keeps the keyboard when it's pressed": async (t) => {
+    const v = await t.open();
+    await v.focus(rowOf(""));
+    await v.key("Tab");
+    t.is("Tab from its header", await v.at(), "fold /state/bullpen/c4");
+    await v.key("Enter");
+    await opened(t, "pressed", v, false);
+    t.is("the keyboard", await v.at(), "fold /state/bullpen/c4");
+  },
+
+  "A section's header stays at the top while its tasks scroll under it, and a count has an arrow the way what it counts is out of sight": async (t) => {
+    const v = await t.open("", { size: { width: 1280, height: 420 } });
+    const way = () => document.querySelector('#counts [data-kind="amber"] .way').textContent;
+    t.is("in sight", await v.run(way), "");
+    await v.run(() => { const g = document.getElementById("groups"); g.scrollTop = 400; });
+    await v.sees("scrolled past", way, "↑");
+    t.is("the header", await v.run((s) => Math.abs(document.querySelector(s).closest(".sect-h").getBoundingClientRect().top - document.getElementById("groups").getBoundingClientRect().top) < 2, foldOf()), true);
+    const w = await t.open("", { fleet: many(), size: { width: 1280, height: 420 } });
+    await w.sees("below", () => document.querySelector('#counts [data-kind="green"] .way').textContent, "↓");
+  },
+
   // ---------- going to a row ----------
   "n, ⌘K and the counts go into a closed section, and show the row": async (t) => {
     const palette = (id) => async (v) => {

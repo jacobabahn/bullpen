@@ -2,7 +2,9 @@
 
 bullpen's command line is Rust (it was Python until the port of BP-101's
 `rust-port-plan.md`, BP-103 to BP-116). The tests are still Python (`tests/`,
-docs/tests.md); their fake Rex and fake gh are Rust (`tests/fakes/`, BP-138).
+docs/tests.md), but for the checks of bullpen web's page (`tests/page/`: JavaScript, run in
+Chromium by `tests/page/run.py`); their fake Rex and fake gh are Rust (`tests/fakes/`,
+BP-138).
 
 - `bin/bullpen` is the entry everything runs: people, `install.sh`'s link, Lua, the key
   bindings, the board and bullpen's own background jobs. It's a small `sh` script that

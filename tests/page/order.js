@@ -110,6 +110,41 @@ module.exports = {
     await v.p.mouse.up();
   },
 
+  "A drag starts after 5 px, so a press is still a press; a touch is never one": async (t) => {
+    const v = await t.open("", { fleet: abc() });
+    const { x, y } = await v.run((s) => { const r = document.querySelector(s).getBoundingClientRect(); return { x: r.left + 60, y: r.top + r.height / 2 }; }, head("b"));
+    await v.p.mouse.move(x, y);
+    await v.p.mouse.down();
+    await v.p.mouse.move(x, y + 4);
+    await v.settle();
+    t.is("4 px", await v.count(".carry"), 0);
+    await v.p.mouse.up();
+    await v.sees("let go there, its chat opens", () => location.hash, "#b/c1");
+    await v.p.mouse.down();
+    await v.p.mouse.move(x, y + 10);
+    await v.settle();
+    t.is("6 px", await v.count(".carry"), 1);
+    await v.key("Escape");
+    await v.p.mouse.up();
+    await v.run(([s, px, py]) => { // a finger's pointer, the same way
+      const say = (kind, to) => document.querySelector(s).dispatchEvent(new PointerEvent(kind,
+        { pointerType: "touch", pointerId: 7, isPrimary: true, button: 0, buttons: 1, clientX: px, clientY: to, bubbles: true }));
+      say("pointerdown", py);
+      say("pointermove", py + 40);
+    }, [head("b"), x, y]);
+    await v.settle();
+    t.is("a touch, 40 px", await v.count(".carry"), 0);
+  },
+
+  "Of the coordinators that went, the latest 50 have their places kept": async (t) => {
+    const gone = [...Array(51).keys()].map((i) => [`/state/gone${i}/c1`, 1000 + i]);
+    const v = await t.open("", { fleet: abc(), storage: { order: JSON.stringify(gone) } });
+    await v.focus(head("a"));
+    await v.key("Alt+ArrowDown");
+    const kept = (await v.kept("order")).map(([k]) => k).filter((k) => k.includes("gone"));
+    t.is("how many, and the one that went first", [kept.length, kept.includes("/state/gone0/c1"), kept.includes("/state/gone50/c1")], [50, false, true]);
+  },
+
   "Esc, or letting go outside the list, puts a dragged section back; Esc is the drag's alone": async (t) => {
     const v = await t.open("#a/c1", { fleet: abc() });
     await v.focus("#say");

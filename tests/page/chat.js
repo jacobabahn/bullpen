@@ -100,6 +100,21 @@ module.exports = {
 
   "The brief's pill holds its date at 320 px too": known("L47", (t) => pill(t, "narrow", "BP-26.full.md", YEAR)),
 
+  "A paste is folded to its line count, and the dividers and an error (in red) are lines of their own": async (t) => {
+    const v = await t.open("#bullpen/BP-34", { chat: [
+      { id: "1", kind: "you", at: iso(9), parts: [{ text: "See " }, { pasted: "first\nsecond\nthird", lines: 3 }] },
+        { id: "2", kind: "you", at: iso(9), parts: [{ pasted: "one", lines: 1 }] },
+      { id: "3", kind: "worked", text: "Worked for 4 min 38 s" }, { id: "4", kind: "compacted", text: "Conversation compacted" },
+        { id: "5", kind: "interrupted", text: "Interrupted" },
+      { id: "6", kind: "error", text: "API error" }] });
+    t.is("the pastes", await v.run(() => [...document.querySelectorAll(".paste b")].map((e) => e.textContent)), ["Pasted text, 3 lines", "Pasted text, 1 line"]);
+    t.is("the rest of a paste isn't there", (await v.text("#col")).includes("second"), false);
+    t.is("the dividers", await v.run(() => [...document.querySelectorAll("#col .sysline")].map((e) => e.textContent)),
+      ["Worked for 4 min 38 s", "Conversation compacted", "Interrupted"]);
+    t.is("the error", [await v.text("#col .errline"), await v.run(() => { const [r, g,
+      b] = getComputedStyle(document.querySelector(".errline")).color.match(/\d+/g).map(Number); return r > 2 * g && r > 2 * b; })], ["API error", true]);
+  },
+
   "A task named in bullpen's news is a link to it": async (t) => {
     const v = await t.open("#bullpen/c4", { chat: [{ id: "n", kind: "news", at: iso(3), task: "BP-33", text: "BP-33 is in review\nmore" }] });
     await v.click("#col .news a");
@@ -163,6 +178,31 @@ module.exports = {
     await v.run(() => { const s = [...stage.streams][0]; s.close(); s.onerror(); });
     await v.pass(3100);
     t.is("refused: 3 seconds after", await v.run(() => stage.opened.length), 4);
+  },
+
+  "The stream is opened again when the page is seen after 5 seconds hidden, sooner only if it had dropped, and when it's back online": async (t) => {
+    const v = await t.open("#bullpen/BP-34", { clock: true });
+    await v.sees("its stream", () => stage.opened.length, 2);
+    const hide = async (ms) => {
+      const say = (hidden) => v.run((x) => {
+        Object.defineProperty(document, "hidden", { configurable: true, get: () => x });
+        document.dispatchEvent(new Event("visibilitychange"));
+      }, hidden);
+      await say(true);
+      await v.pass(ms);
+      await say(false);
+    };
+    const opened = (n, what) => v.run(() => stage.opened.length).then((was) => t.is(what, was, n));
+    await hide(4000);
+    await opened(2, "hidden 4 seconds");
+    await hide(5500);
+    await opened(3, "hidden 5.5 seconds");
+    await v.pass(100);
+    await v.run(() => { [...stage.streams][0].readyState = 0; });
+    await hide(1000);
+    await opened(4, "hidden a second, dropped");
+    await v.run(() => window.dispatchEvent(new Event("online")));
+    await opened(5, "back online");
   },
 
   // ---------- the cards ----------
@@ -259,6 +299,16 @@ module.exports = {
     t.is("its chat has it", [await v.count("#col .queued"), await v.count("#col .me")], [0, 2]);
   },
 
+  "A coordinator's composer says to it, and a reviewer's chat's goes to the worker, and says so": async (t) => {
+    for (const [hash, post, says] of [["#bullpen/c4", "bullpen/c4/tell", "bullpen say"], ["#bullpen/BP-33/reviewer", "bullpen/BP-33/tell", "This goes to its worker"]]) {
+      const v = await t.open(hash);
+      t.is(`${hash}: under the box`, (await hint(v)).includes(says), true);
+      await v.p.fill("#say", "hello");
+      await v.key("Enter");
+      await v.sees(`${hash}: posted`, () => stage.posts, [`${post} {"text":"hello"}`]);
+    }
+  },
+
   "A message refused says why under the box and keeps its words": async (t) => {
     const v = await t.open("#bullpen/BP-34", { stage: { answer: { ok: false, error: "It's at a prompt" } } });
     await v.p.fill("#say", "hello");
@@ -309,6 +359,17 @@ module.exports = {
     await v.click("#drawer [data-step='1']");
     await v.sees("a step's hunks", () => document.querySelectorAll("#drawer .l").length, 1);
     t.is("nothing posted", await v.posts(), []);
+  },
+
+  "A tour of older code says so, and a diff that's cut that it is": async (t) => {
+    const v = await t.open("#bullpen/BP-26", { stage: { tour: { state: "stale", why: "a.rs changed", steps: [{ n: 1, title: "One", html: "" }] },
+      diff: { files: [], note: "Nothing yet.", cut: true } } });
+    await v.key("g");
+    await v.sees("the tour", () => document.querySelector("#drawer .warnline") && document.querySelector("#drawer .warnline").textContent,
+      "This tour is of older code: a.rs changed.");
+    await v.key("Escape", "v");
+    await v.sees("the diff", () => [...document.querySelectorAll("#drawer p.dim:not(.foot)")].map((e) => e.textContent),
+      ["Nothing yet.", "It's long: the rest is cut. bullpen diff shows it whole."]);
   },
 
   "With no tour, or a failed one, Tour starts writing it, and shows it once the task says it's written": async (t) => {

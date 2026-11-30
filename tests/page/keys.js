@@ -2,7 +2,7 @@
 // and where the keyboard goes afterwards. The sidebar's n is sidebar.js's, the ⋯ menu's
 // keys header.js's, the width's width.js's.
 "use strict";
-const { fleet, blocked, task } = require("./data.js");
+const { fleet, blocked, task, repo } = require("./data.js");
 const { known, rowOf, foldOf } = require("./lib.js");
 
 const ACCEPT = "bullpen/BP-26/accept {}";
@@ -73,6 +73,21 @@ module.exports = {
     await w.key("ArrowUp");
     t.is("gone to", await w.at(), "row /state/orchard/c1 OR-12");
     t.is("below its header", await w.run(() => { const el = document.activeElement; return el.getBoundingClientRect().top >= el.closest(".sect").firstChild.getBoundingClientRect().bottom - 1; }), true);
+  },
+
+  "The arrows, j and k stop at a header with no coordinator, its arrow, and go on into it": async (t) => {
+    const f = fleet();
+    f.repos.push(repo("saltmarsh", [], [task("SM-1", "working", "Plant the west bank", "Planting", 4)]));
+    for (const [down, up] of [["ArrowDown", "ArrowUp"], ["j", "k"]]) {
+      const v = await t.open("", { fleet: f });
+      await v.focus(rowOf("OR-12", "/state/orchard/c1"));
+      const walk = [];
+      for (const k of [down, down, up, up]) {
+        await v.key(k);
+        walk.push(await v.at());
+      }
+      t.is(`${down} and ${up}`, walk, ["fold /state/saltmarsh/", "row /state/saltmarsh/ SM-1", "fold /state/saltmarsh/", "row /state/orchard/c1 OR-12"]);
+    }
   },
 
   // ---------- the open task's letters ----------
@@ -242,6 +257,10 @@ module.exports = {
     await v.focus("#strip [data-act=accept]");
     await hold(v, "Enter");
     t.is("a held Enter on Accept only asks", [await v.top(), await v.posts()], ["question", []]);
+    await v.key("Escape");
+    await v.focus("#more");
+    await hold(v, "Enter");
+    t.is("on ⋯ it only opens the menu", await v.top(), "menu");
     await v.key("Escape");
     await hold(v, "?");
     t.is("a held ? opens the list", await v.top(), "list");
@@ -423,6 +442,10 @@ module.exports = {
     await v.click("#strip [data-act=accept]");
     await v.key("Escape");
     t.is("from the box, by a click: not the box", (await v.at()) === "say", false);
+    await v.focus("#say");
+    await v.click("#more");
+    await v.key("Escape");
+    t.is("from the box, by ⋯", await v.at(), "more-btn");
   },
 
   "A drawer has the keyboard when it opens, and again after ⌘K, the list, a redraw or going to >_, so the arrows scroll it": async (t) => {
