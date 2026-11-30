@@ -69,7 +69,7 @@ files (`web/src/page/`), loaded from `file://`, with the server stood in for. No
 runs, and the live page is never touched.
 
 ```sh
-python3 tests/page/run.py                 # every area, side by side: about 11 s
+python3 tests/page/run.py                 # every area, side by side: about 12 s
 python3 tests/page/run.py keys width      # only these areas
 python3 tests/page/run.py keys -k accept  # only the checks whose rule has this word
 python3 tests/page/run.py --slowest 10    # and list the 10 slowest
@@ -82,6 +82,7 @@ python3 tests/page/run.py --page DIR      # another copy of web/src/page (a base
 | `keys` | what each key does, the question, when letters do nothing, where the keyboard goes afterwards |
 | `header` | the header, `⋯`, the strip and the actions, toasts |
 | `order` | the order of the sidebar's sections: dragged, moved with keys, kept |
+| `themes` | the theme and its side, and their menu |
 | `width` | the sidebar's width |
 | `chat` | the items, reading a chat and its stream, the cards, the composer, the drawers, `>_` |
 | `phone` | the list, sizes to press, what fits at 390 and 320 px |
