@@ -363,8 +363,8 @@ options that are buttons large enough for a thumb, each with its key.
     `>_` scrolls sideways rather than wrap a terminal's lines.
 
 ### The sidebar
-26. **A section for each coordinator**, across repositories, in the server's order, which
-    doesn't change as things do: you talk to one coordinator and watch the tasks under it.
+26. **A section for each coordinator**, across repositories, in the server's order, until
+    you move them, which doesn't change as things do: you talk to one coordinator and watch the tasks under it.
     (W6 built three groups by urgency; BP-248 replaced them.)
     - **Its header is the coordinator's row**: its repository, its ID, its mark, its state,
       a short count of its tasks and the counts of what waits on you in it. It opens its
@@ -393,6 +393,11 @@ options that are buttons large enough for a thumb, each with its key.
       fits and the chat's header does; 356 to begin with, and on a double-click.
       It's kept in that browser and there before the first paint; a window too small for it
       shows what fits and changes nothing kept. A phone has no edge to drag (BP-252).
+    - **Their order is the person's**: a section is dragged by its header, or moved with alt
+      and an arrow, and the order is kept in that browser; a new coordinator goes last, and
+      a repository's only one keeps the place when its number changes. One button puts the
+      server's order back. Nothing else moves a section: not a snapshot, nor needing you
+      (BP-254). A drag holds the list's redraw; a phone or touch screen has none.
     - A page opened with no address goes to the coordinator last opened in that browser,
       else the first live one; a phone's stays on the list.
 27. **⌘K** finds any of them by ID, title or repository; `n` first, the next that needs

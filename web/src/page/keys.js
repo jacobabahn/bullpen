@@ -16,6 +16,7 @@ const KEYS = [
     ["j k", "highlight the next or previous row (↓ ↑ too, once in it)"],
     ["⏎", "open the row highlighted"],
     ["h l", "close or open its section (← → too, once in it)"],
+    ["alt+↑ alt+↓", "on a header: move its section"],
     ["n", "open the next that needs you"],
     ["⌘K", "jump to any row (or ctrl-K)"],
   ]],
@@ -104,6 +105,7 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     return void sendTell();
   }
+  if (!typing && moveKey(e)) return void e.preventDefault();
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
   if (menuKey(e) || sideKey(e) || letter(e)) e.preventDefault();
 });

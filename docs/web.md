@@ -147,8 +147,8 @@ read: `base.js` (what they all use) first, `app.js` (which starts the page) last
 `width.js` (the sidebar's width) runs before them, so that the width is there at the
 first paint. The page draws what the server sends and decides little itself.
 
-- **The sidebar** has a section for each coordinator, in the server's order, which doesn't
-  change as things do. Its header is the coordinator's row: its repository, its ID, its
+- **The sidebar** has a section for each coordinator, in the server's order until you move
+  them (below), which doesn't change as things do. Its header is the coordinator's row: its repository, its ID, its
   mark, its state and a short count ("Working · 2 running, 1 queued"), and the counts of
   what in it needs you, stopped, and is ready or finished. It stays at the top while its
   tasks scroll under it. Pressing it opens its chat; the arrow beside it opens and closes
@@ -173,6 +173,19 @@ first paint. The page draws what the server sends and decides little itself.
   press one to go to the next of its kind, the one waiting longest first. The tab's title
   counts what needs you or stopped, or else what's ready. The sidebar updates with each
   `fleet` event, in place: it keeps its scroll place, the keyboard's and what's moving.
+- **Its order is yours**: drag a section by its header (with a mouse or trackpad, at any
+  width over 720 px), or press alt and an arrow on it. A drag starts after 5 px, so a
+  press is still a press, and the arrow only opens and closes. While a drag lasts the
+  header is in your hand, its tasks hidden, a line shows where it lands, and the list
+  scrolls near its edges; Esc, or letting go outside the list, puts it back. What happens
+  meanwhile is drawn once you let go; a section that goes ends it. Tasks within a section,
+  Done and Quiet aren't moved. The order is kept in the browser: a coordinator that's new
+  goes after the others, and one that comes back has its place (the latest 50 to go have
+  theirs kept). A repository's only coordinator has the place of the one before it,
+  whatever its number; with two or more, a new number is a new coordinator. **Default
+  order**, at the list's end, goes back to the server's; it's there only when yours
+  differs. `j` `k`, the arrows, Tab and the counts' arrows go by what's shown; `n`, ⌘K and
+  the counts' own steps stay by how long something has waited.
 - **Its keys** are the board's letters, from anywhere on the page, for the sidebar and the
   task that's open ([Keys](#keys)); `?` lists them.
 - **The sidebar's width** is set by dragging its right edge: from 260 px to what leaves
@@ -185,9 +198,9 @@ first paint. The page draws what the server sends and decides little itself.
   goes straight there, and on to the next each time: what needs you or stopped
   first, then what's ready or finished, then a coordinator blocked at a prompt. Going to a
   row opens its section.
-- **What's open and closed**, the coordinator last opened and the sidebar's width are kept
-  in the browser, as the theme is; with its storage refused they last for the visit. A page opened with no
-  address goes to that coordinator, or the first live one (its own choice isn't kept as
+- **What's open and closed**, the coordinator last opened, the sections' order and the
+  sidebar's width are kept in the browser, as the theme is; with its storage refused they last for the visit. A page opened with no
+  address goes to that coordinator, or the first live one in the list (its own choice isn't kept as
   the last opened); on a phone it opens on the list.
 - **The address** names what's shown: `#bullpen/BP-3` (a task's worker),
   `#bullpen/BP-3/reviewer` (its reviewer, once it has one: the header switches between
@@ -246,6 +259,7 @@ an agent's pane.
 | `⏎` | open the row highlighted |
 | `h` `l` | close or open its section: `h` goes from a task to its header first, `l` from an open header to its first task |
 | `↓` `↑` `←` `→` | the same as `j` `k` `h` `l`, once the keyboard is in the sidebar; `Home` and `End` are its first and last row |
+| `alt+↑` `alt+↓` | on a section's header, move the section one place up or down; the header keeps the keyboard, and its new place is said to a screen reader. Not for one in Quiet |
 | `n` | open the next that needs you |
 | `⌘K` | jump to any row (or `ctrl-K`) |
 | `a` | ask to accept the task that's open, or to close a finished one |

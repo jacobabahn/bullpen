@@ -93,7 +93,7 @@ let choosing = false; // the page is opening one itself
 function openFirst() {
   if (!unaddressed || !fleet || fleet.error) return;
   const stay = route() || matchMedia("(max-width: 720px)").matches;
-  const c = stay ? null : firstCoordinator(sections, oneOf(kept("last")), waited);
+  const c = stay ? null : firstCoordinator(inOrder(), oneOf(kept("last")), waited);
   if (c === undefined) {
     guessing = guessing || setTimeout(() => { waited = true; openFirst(); }, 3000);
     return;

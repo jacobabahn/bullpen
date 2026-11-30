@@ -163,15 +163,16 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
 .sect-h .row { flex: 1; min-width: 0; padding: 5px 4px 6px 9px; }
 .sect-end { flex: none; display: flex; flex-direction: column; align-items: flex-end; }
 .sect-end .age { margin: 6px 10px 0; }
+/* the arrow is in the middle of its box, alone or after the counts, and all of them in one column */
 .fold { flex: 1; min-width: 40px; min-height: 22px; border: 0; border-radius: 10px; background: none; color: var(--ink-2); display: flex; align-items: center;
-  justify-content: flex-end; gap: 7px; padding: 0 12px 0 8px; }
+  justify-content: center; gap: 7px; padding: 0 15px; }
 .fold .chip { height: auto; padding: 0; gap: 4px; background: none; }
 .shut .fold { gap: 4px; }
 .shut .fold .chip { height: 20px; padding: 0 7px; }
 .shut .chip.amber { background: var(--amber-fill); }
 .shut .chip.red { background: var(--red-fill); }
 .shut .chip.green { background: var(--green-fill); }
-.fold .chev { margin-left: 5px; }
+.fold .chip + .chev { margin-left: 5px; }
 .fold .chev, .fold-line .chev { flex: none; transition: transform .15s; }
 [aria-expanded="true"] > .chev { transform: rotate(90deg); }
 .sel .m .s-line2 { stroke: var(--ink-3); opacity: .6; }
@@ -185,6 +186,16 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
 .sect.quiet .sect + .sect { border-top: 0; }
 .sect.quiet .sect-h { position: relative; padding-top: 1px; }
 .sect.quiet .sect-h::before { inset: 1px 0; }
+.order-back { display: block; margin: 10px auto 0; padding: 4px 12px; border: 0; border-radius: 10px; background: none; color: var(--ink-2); font-size: 12.5px; line-height: 1.3; }
+/* a section dragged: its header in the hand, what's left of it in the list, and where it lands */
+.moving, .moving * { cursor: grabbing !important; -webkit-user-select: none !important; user-select: none !important; }
+.moving .groups { overflow-anchor: none; padding-bottom: calc(16px + env(safe-area-inset-bottom) + var(--spare, 0px)); }
+.sect.carried > .nest { height: 0; overflow: hidden; opacity: 0; } /* not display: the keyboard may be in it */
+.sect.carried > .sect-h > * { opacity: .3; }
+.carry { position: fixed; z-index: 13; pointer-events: none; border-radius: 10px; background: var(--side); box-shadow: 0 0 0 1px var(--line-2), var(--shadow); }
+.carry .sect-h { border-radius: 10px; }
+.carry.off { opacity: .6; }
+.carry-line { position: fixed; z-index: 14; height: 3px; border-radius: 3px; background: var(--blue); pointer-events: none; }
 
 .row { position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 0 8px; width: 100%;
   text-align: left; border-radius: 10px; text-decoration: none; color: var(--ink); scroll-margin: 64px 0 12px; }
@@ -223,7 +234,7 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
   font-size: 12.5px; line-height: 1.35; margin-top: 2px; }
 .sect.quiet .row.coord .name { color: var(--ink-2); font-weight: 500; }
 @media (hover: hover) {
-  .nest .row:not(.sel):hover, .fold-line:hover, .fold:hover { background-color: var(--press); }
+  .nest .row:not(.sel):hover, .fold-line:hover, .order-back:hover, .fold:hover { background-color: var(--press); }
   .sect-h:not(.sel):not(.wash):has(a.row:hover)::before { background: var(--press); }
   .nest .row.wash:hover, .nest .row.stopped:hover { background-image: linear-gradient(var(--press), var(--press)); }
   .nest .row.wash:not(.sel):hover { background-color: var(--amber-wash); }
@@ -555,8 +566,8 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
   .composer textarea, .reply input, .palette input { font-size: 16px; }
   button, a, .opt, .key { touch-action: manipulation; }
   /* the sidebar's: 44px to press, whatever is drawn */
-  .side .row, .fold-line, .fold-line.quiet, .jump { min-height: 44px; }
-  .fold { min-width: 48px; }
+  .side .row, .fold-line, .fold-line.quiet, .order-back, .jump { min-height: 44px; }
+  .fold { min-width: 48px; padding: 0 19px; }
   .grip { width: 16px; } /* for a finger: the main part's controls start further in */
   .sect-end:has(.age) .fold { min-height: 44px; }
   .count { min-width: 44px; min-height: 44px; margin-block: -10px; }

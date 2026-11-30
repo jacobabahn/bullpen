@@ -1,5 +1,6 @@
-// The sidebar: a section for each coordinator with its tasks under it (sections.js), what's
-// open and closed in it (kept in the browser), and the counts at the top.
+// The sidebar: a section for each coordinator with its tasks under it (sections.js; their
+// order is order.js's), what's open and closed in it (kept in the browser), and the counts
+// at the top.
 "use strict";
 
 let sections = []; // the snapshot's, as sectionsOf has them
@@ -79,9 +80,9 @@ function revealShown() {
   return !!r;
 }
 
-/** The row shown, scrolled to where it's seen. */
+/** The row shown, scrolled to where it's seen; not under a section that's being dragged. */
 function showRow() {
-  seeRow($("groups").querySelector('[aria-current="page"]'));
+  if (!listHeld()) seeRow($("groups").querySelector('[aria-current="page"]'));
 }
 /** Scroll the list to where a row is seen: not under its section's header, which stays at
  * the top. */
@@ -98,6 +99,7 @@ function seeRow(el) {
 function pressSide(b, all) {
   const s = sections.find((x) => x.key === b.dataset.s);
   if (b.dataset.side === "count") return goCount(b.dataset.kind);
+  if (b.dataset.side === "order") return defaultOrder();
   if (b.dataset.side === "quiet") fold.quiet = !fold.quiet;
   else if (s && b.dataset.side === "section") {
     const open = !isOpen(s);
@@ -125,7 +127,7 @@ function noteScroll() {
 
 function drawSide() {
   const sel = route();
-  const box = $("groups");
+  const box = $("groups"), held = listHeld();
   if (listSeen) noteScroll();
   const refocus = keepSideFocus();
   const kids = [];
@@ -136,13 +138,14 @@ function drawSide() {
   } else if (!rows.length) {
     kids.push(h("div", { class: "side-note" }, "Nothing yet. Run bullpen up in a repository to start its coordinator."));
   }
-  for (const s of sections.filter((x) => !x.quiet)) kids.push(sectionEl(s, sel));
+  for (const s of inOrder().filter((x) => !x.quiet)) kids.push(sectionEl(s, sel));
   const quiet = sections.filter((x) => x.quiet);
   if (quiet.length) {
     kids.push(h("div", { class: "sect quiet", "data-m": "quiet" },
       foldLine("quiet", "", fold.quiet, "Quiet", quiet.length, "Coordinators that are gone, with nothing waiting on you"), fold.quiet ? quiet.map((s) => sectionEl(s, sel)) : ""));
   }
-  patchKids(box, kids);
+  if (orderChanged()) kids.push(orderBack());
+  if (!held) patchKids(box, kids);
 
   const n = tally(rows);
   patchKids($("counts"), fleet && !fleet.error && rows.length ? countEls(n) : []);
@@ -206,11 +209,19 @@ function patchKids(box, kids) {
     if (!el) box.insertBefore(kid, at);
     else {
       if (el === at) at = at.nextSibling;
-      else box.insertBefore(el, at);
+      else moveTo(box, el, at);
       patch(el, kid);
     }
   }
   while (at) at = dropped(at);
+}
+/** Move an element that's there already; what's turning in it goes on from where it was. */
+function moveTo(box, el, at) {
+  if (box.moveBefore) return box.moveBefore(el, at); // the keyboard's place too
+  const turning = () => el.getAnimations({ subtree: true });
+  const was = new Map(turning().map((a) => [a.effect.target, a.currentTime]));
+  box.insertBefore(el, at);
+  for (const a of turning()) if (was.has(a.effect.target)) a.currentTime = was.get(a.effect.target);
 }
 function dropped(node) {
   const next = node.nextSibling;
@@ -348,7 +359,7 @@ function coordEl(s, sel, brief) {
       h("span", { class: "d" }, sectionLine(s, brief)),
       c && c.status === "blocked" && c.coord.text ? h("span", { class: "asks" }, c.coord.text) : "")];
   if (!c) return h("div", { class: "row coord" }, kids);
-  return h("a", { class: "row coord", href: hashOf(c.repo, c.id, "worker"), "aria-current": isSel(c, sel) ? "page" : false, title: c.coord.text || false,
+  return h("a", { class: "row coord", href: hashOf(c.repo, c.id, "worker"), draggable: "false", "aria-current": isSel(c, sel) ? "page" : false, title: c.coord.text || false,
     "data-s": s.key, "data-k": `row ${s.key}` }, kids);
 }
 
