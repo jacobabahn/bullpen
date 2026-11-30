@@ -317,10 +317,15 @@ an agent's pane.
 - **Accept takes two keys**: `a` only asks. The question is the task's it names: it closes
   when another is opened, or when that one isn't as it was (it was ready, and isn't now).
   One that changes while it shows (its words, red, the task's risk or its review's verdict)
-  takes no `y`, Enter or Space for a second after, by when the key went down; nor does
-  one that ⌘K, the list of keys or the themes' menu was over. `y` waits for Reconnecting to pass.
-- **Drop anyway has no key**: `y` doesn't answer it and Cancel has the focus when it opens
-  (or what you're typing in keeps it). Click it, or Tab to it.
+  takes no `y`, Enter or Space for a second after, by when that key went down (so a Space
+  held over the change is no answer, whatever else is pressed); nor does one that ⌘K,
+  the list of keys or the themes' menu was over. A press with no key (a screen reader's,
+  voice control's) waits that second too, by when it was made. `y` waits for Reconnecting
+  to pass.
+- **Drop anyway has no key**: `y` doesn't answer it and Cancel has the focus when it opens,
+  unless you're typing: in a text field, or on while a message or a reply is being sent or
+  after its field went. Then the cursor stays, or goes back to the message box once it's
+  sent. Click it, or Tab to it.
 - **A held key does nothing** after its first press, but for `j` `k` and the arrows: a held
   Enter doesn't press the button a question puts under it.
 - **Letters do nothing** in a text field, with ctrl, alt or ⌘ held, while composing, or
@@ -331,8 +336,9 @@ an agent's pane.
   elsewhere), isn't taken for letters either, until a pause of 2 seconds.
 - **Afterwards** the keyboard is back where it was (a row, a task's button, `⋯`) or on the
   page, never in the message box: after a message is sent the cursor goes back there (and to
-  a reply's line when it's refused) only if you haven't gone elsewhere meanwhile. A drawer
-  has the keyboard when it opens, and again after ⌘K or the list, so the arrows scroll it.
+  a reply's line when it's refused) only if you haven't gone elsewhere meanwhile
+  (Esc, Tab, a click; not a focus the page moved itself). A drawer has the keyboard when it
+  opens, and again after ⌘K or the list, so the arrows scroll it.
 
 ## Chats
 

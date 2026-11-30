@@ -48,8 +48,11 @@ function toBox() {
 /** Put it back there, unless the person has gone elsewhere meanwhile. */
 function backToBox() {
   const on = document.activeElement;
-  if (!onTop() && (onPage() || on === $("say") || on === $("send"))) toBox();
+  if (!covered() && (onPage() || on === $("say") || on === $("send"))) toBox();
 }
+/** Is something over the page that keeps the cursor from it? Not a question: one that's
+ * there while words are sent (Drop anyway) isn't what's being typed to. */
+const covered = () => !["", "question"].includes(onTop());
 /** Are words typed here (or a reply's, in its line) on their way, the person still there? */
 function boxComes() {
   const sel = route();

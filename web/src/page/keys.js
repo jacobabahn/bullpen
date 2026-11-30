@@ -62,20 +62,27 @@ function noteTyped(e) {
   typedAt = e.timeStamp;
   pause = e.key === "Enter" && e.target.closest("[data-reply]") ? BURST : PAUSE;
 }
+// Leaving it is the person's own move (Esc, Tab, a click), never a focus the page makes.
+function left() {
+  typedIn = null;
+  leftBox();
+}
 document.addEventListener("pointerdown", (e) => {
   typedIn = null;
   if (e.pointerType === "mouse" && !e.target.closest("#composer, [data-reply]")) leftBox();
 });
-document.addEventListener("focusin", (e) => {
-  if (typedInto(e.target)) return;
-  typedIn = null;
-  leftBox();
-});
+document.addEventListener("click", (e) => { // a tap's, or a screen reader's press: no mouse went down
+  if (e.target.closest("a, button") && !e.target.closest("#composer, [data-reply]")) left();
+}, true);
+/** Was there typing in a field that has gone, or is its box coming back, at this time? */
+function typingOn(at) {
+  const went = typedIn && (!typedIn.isConnected || typedIn.disabled) && at - typedAt < pause;
+  return !!went || boxComes();
+}
 /** Was this letter meant for the field that went? */
 function cutOff(e) {
   if (!onPage()) return false;
-  const went = typedIn && (!typedIn.isConnected || typedIn.disabled) && e.timeStamp - typedAt < pause;
-  if (!went && !boxComes()) {
+  if (!typingOn(e.timeStamp)) {
     typedIn = null;
     return false;
   }
@@ -88,7 +95,8 @@ function cutOff(e) {
 document.addEventListener("keydown", (e) => {
   const typing = typedInto(e.target);
   if (typing) noteTyped(e);
-  if (act.confirm && !e.repeat) act.confirm.down = e.timeStamp;
+  if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) left();
+  pressDown(e);
   if (e.isComposing || e.keyCode === 229) return; // 229: Safari's key that ends a composition
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();
@@ -110,6 +118,19 @@ document.addEventListener("keydown", (e) => {
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
   if (onTop() === "themes") return void (themesKey(e) && e.preventDefault());
   if (menuKey(e) || sideKey(e) || letter(e)) e.preventDefault();
+});
+
+// A press of the question's yes by Space or Enter is judged by when its key went down (act.js's
+// pressedAt), so that's noted until the press has clicked or its key is up.
+function pressDown(e) {
+  const c = act.confirm;
+  if (!c || (e.key !== " " && e.key !== "Enter") || !e.target.closest("[data-confirm=yes]")) return;
+  if (!e.repeat) c.downs.set(e.key, e.timeStamp);
+  else if (!c.downs.has(e.key)) c.downs.set(e.key, -Infinity); // held since before it was on yes
+}
+document.addEventListener("keyup", (e) => {
+  const c = act.confirm, down = c && c.downs.get(e.key);
+  if (down) setTimeout(() => c.downs.get(e.key) === down && c.downs.delete(e.key)); // after a Space's click
 });
 
 /** A letter, pressed anywhere but in a text field. Whether it's one of the page's. */

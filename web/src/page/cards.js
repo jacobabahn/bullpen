@@ -167,7 +167,7 @@ async function sendReply(form) {
   if (out.ok) delete act.drafts[k];
   drawItems(false);
   const line = $("col") && $("col").querySelector(`[data-reply="${CSS.escape(k)}"] input`);
-  if (line && mine.back && onPage() && !onTop()) { // refused: to be put right
+  if (line && mine.back && onPage() && !covered()) { // refused: to be put right
     line.focus();
     line.setSelectionRange(line.value.length, line.value.length);
   }

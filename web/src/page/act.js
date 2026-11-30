@@ -206,11 +206,11 @@ const READ = 1000; // how long a question that changed is there before a key say
 /** Ask before an accept or a drop of the task shown: the question is that task's, as it
  * is now ({action, key, status, force, error}), and the keyboard goes back (`from`) to
  * where it was. `drawn` is what it says, `changed` when that last changed while it showed,
- * `down` when the last key went down (keys.js). */
+ * `downs` when the Space or Enter that's down on its yes went down, by key (keys.js). */
 function askFirst(action, sel, more) {
   const r = rowFor(sel);
   const from = act.confirm ? act.confirm.from : placeNow();
-  act.confirm = { action, key: keyOfTask(sel), status: r && r.status, from, drawn: "", changed: -Infinity, ...more };
+  act.confirm = { action, key: keyOfTask(sel), status: r && r.status, from, drawn: "", changed: -Infinity, downs: new Map(), ...more };
 }
 
 /** The question, or null once it's not to be asked: another task is shown, or its own
@@ -247,9 +247,9 @@ function drawConfirm() {
   if (old && el.outerHTML === old.outerHTML) return; // as it is: keep its focus
   const on = document.activeElement, was = old && old.contains(on) ? on.dataset.confirm : "";
   overlay("confirm", el);
-  // one that asks by itself (to drop anyway) isn't answered by the next Enter, nor takes what's being typed
-  if (first && c.force) typedInto(on) || el.querySelector("[data-confirm=no]").focus();
-  else if (first || !old) el.querySelector(`[data-confirm=${c.force ? "no" : "yes"}]`).focus();
+  // one that asks by itself (to drop anyway) isn't answered by the next Enter; nor does one take what's being typed
+  const typing = (c.force && typedInto(on)) || typingOn(performance.now());
+  if (first || !old) typing || el.querySelector(`[data-confirm=${c.force ? "no" : "yes"}]`).focus();
   else if (was) el.querySelector(`[data-confirm=${was}]`).focus();
 }
 
@@ -257,9 +257,17 @@ function drawConfirm() {
 function unread() {
   act.confirm.changed = performance.now();
 }
-/** Is a press too soon after the question changed to be an answer to it? By when its key
- * went down, so one that was waiting behind a redraw is too, and a Space held over it. */
-const tooSoon = (e) => (act.confirm.down ?? e.timeStamp) - act.confirm.changed < READ;
+/** Is a press made then too soon after the question changed to be an answer to it? */
+const tooSoon = (at) => at - act.confirm.changed < READ;
+/** When a press of yes that isn't the mouse's was made: when its key went down, so one that
+ * was waiting behind a redraw is too soon, and a Space held over it; a screen reader's has no
+ * key. An Enter clicks as it goes down, so with both down this click is its. */
+function pressedAt(e) {
+  const { downs } = act.confirm, key = ["Enter", " "].find((k) => downs.has(k));
+  const at = key ? downs.get(key) : e.timeStamp;
+  downs.delete(key);
+  return at;
+}
 
 function closeConfirm() {
   const c = act.confirm;
@@ -273,7 +281,7 @@ function closeConfirm() {
  * anyway, and not while the page may not know how things are. */
 function sayYes(e) {
   const c = act.confirm;
-  if (c.force || !live || act.running.has(c.key) || tooSoon(e)) return false;
+  if (c.force || !live || act.running.has(c.key) || tooSoon(e.timeStamp)) return false;
   confirmed(true);
   return true;
 }
@@ -298,7 +306,7 @@ document.addEventListener("click", (e) => {
   const yes = t.closest("[data-confirm]");
   if (yes) {
     const ok = yes.dataset.confirm === "yes";
-    if (ok && e.detail === 0 && act.confirm && tooSoon(e)) return; // its Enter or Space (a click's detail is 1)
+    if (ok && e.detail === 0 && act.confirm && tooSoon(pressedAt(e))) return; // its Enter or Space (a click's detail is 1)
     return confirmed(ok);
   }
   if (t.closest("[data-close]")) return closeDrawer();
