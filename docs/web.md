@@ -261,16 +261,20 @@ and System, and what's picked then lasts for the visit.
 | Theme | Light | Dark | Based on |
 | --- | --- | --- | --- |
 | Bullpen | | | its own, the default |
-| Catppuccin | Latte | Mocha | Catppuccin's palette |
-| Gruvbox | light | dark | Gruvbox's palette (its aqua is the green: its own green is too near its yellow) |
-| Rosé Pine | Dawn | Main | Rosé Pine's palette (it has no green, so that one is ours) |
+| Catppuccin | Latte | Mocha | Catppuccin's palette (Mocha's blue is a little deeper) |
+| Gruvbox | light | dark | Gruvbox's palette (its aqua is the green, as its own is too near its yellow, and its blue is made bluer, as that's near the aqua) |
+| Rosé Pine | Dawn | Main | Rosé Pine's palette (it has no green, so that one is ours, and Dawn's blue, its pine, is a little stronger) |
 | Solarized | light | dark | Solarized's palette (its green's hue turned 18° from its yellow's) |
-| Tokyo Night | Day | Night | Tokyo Night's palette (Day's text is the Light one's, as Day's is blue, and its amber is Day's orange, as its yellow is a brown) |
+| Tokyo Night | Day | Night | Tokyo Night's palette (Day's text is the Light one's, as Day's is blue, and its amber is Day's orange, as its yellow is a brown; Night's blue is a little deeper) |
 | High contrast | | | black and white, its text at 7:1 |
 
 - **The colours mean the same in each**: amber needs you, red stopped or risky, green ready,
   blue in review, none of them the theme's accent (the focus ring, and the filled buttons that
-  aren't Accept). Bullpen's accent is its blue, as it always was. The marks keep their shapes.
+  aren't Accept). Bullpen's accent is its blue, as it always was. The marks keep their shapes,
+  and in review's blue is kept apart from working's grey, as their marks are the same shape.
+- **What's off looks off**: in Bullpen it's faded, in the others, where its words have to be
+  read, it has no fill and a dashed edge, and its words and key are the quiet ink. A message
+  that's waiting is the same: a dashed edge in place of its fill.
 - **They can be read**: text is at least 4.5:1 on what it's drawn on (7:1 in High contrast),
   marks, bars, focus rings, the outline of what's selected and a card's edge 3:1. Where a
   published colour falls short its lightness is moved until it's enough: the light sides'

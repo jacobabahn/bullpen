@@ -45,12 +45,12 @@ DRAWN = {
     "accent": ("side", "raised", "sel", "green-fill", *WASHES, "press side"),
     "sel-edge": ("side", "sel", "hover"),
 }
-# the pairs of Bullpen's own two sides that are below, as they always were
+# the pairs of Bullpen's own two sides that are below, as they always were (what's off is faded there, not ink-3)
 BELOW = {
-    "light": {"amber/page", "amber/raised", "amber/amber-fill", "ink-3/page", "ink-3/side", "ink-3/raised", "ink-3/hover", "amber-edge/page",
+    "light": {"ink-3/green-fill", "sel-edge/hover", "amber/page", "amber/raised", "amber/amber-fill", "ink-3/page", "ink-3/side", "ink-3/raised", "ink-3/hover", "amber-edge/page",
               "amber-edge/raised", "amber-edge/side", "amber-edge/amber-wash", "amber-edge/amber-fill",
               "amber-edge/press amber-wash", "amber-edge/press amber-fill", "sel-edge/side", "sel-edge/sel"},
-    "dark": {"ink-3/page", "ink-3/side", "ink-3/raised", "ink-3/hover", "ink-3/sel", "sel-edge/side", "sel-edge/sel",
+    "dark": {"ink-3/green-fill", "sel-edge/hover", "ink-3/page", "ink-3/side", "ink-3/raised", "ink-3/hover", "ink-3/sel", "sel-edge/side", "sel-edge/sel",
              "ink-2/press sel", "amber-ink/press sel", "red-ink/press sel", "green-ink/press sel"},
 }
 
@@ -120,7 +120,7 @@ class ThemesTest(WebCase):
         self.assertEqual([x.split(" {")[0] for x in literal], [".screen.note"])  # on the terminal panel, no theme's
         used = set(re.findall(r"var\(--([\w-]+)", rules))
         tokens = set(self.blocks["bullpen", "light"]) | set(re.findall(r"--([\w-]+):", shared))
-        self.assertEqual(used - tokens, {"side-w", "under"})  # lengths the scripts set
+        self.assertEqual(used - tokens, {"side-w"})  # a length width.js sets
         self.assertEqual(tokens - used, {"color-scheme"})
 
     def test_each_colour_can_be_read_on_what_its_drawn_on(self):
