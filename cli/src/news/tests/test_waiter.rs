@@ -359,6 +359,26 @@ fn news_nobody_reads_stays_unread() {
 }
 
 #[test]
+fn a_cursor_past_the_end_of_a_cut_log_stays_when_nobody_reads() {
+    let h = Home::new();
+    h.log(1, "BP-2", "ready");
+    let past = news_size(&h.repo()) + 500;
+    set_news_cursor(&h.repo(), past, "c1").unwrap(); // the log was cut: what's there is new to `bullpen news`
+    h.set_wait(|w| {
+        w.insert("woke".into(), json!({"at": iso_seconds(&t(0)), "from": 0}));
+    });
+    let mut w = h.waiter("StopFailure", 1).unwrap();
+    static SAID: AtomicBool = AtomicBool::new(false);
+    w.say = |_| {
+        SAID.store(true, Ordering::SeqCst);
+        false
+    };
+    assert_eq!(w.step(t(400)).unwrap(), Step::Quit);
+    assert!(SAID.load(Ordering::SeqCst)); // it got as far as saying the failed turn's news again
+    assert_eq!(h.cursor(), past);
+}
+
+#[test]
 fn lines_that_ask_wake_it_and_one_that_needs_nothing_rides_along() {
     // the keys line, pickup's asks, the queue's "couldn't start", an After line with a
     // task not rebased, auto-accept's accepts and closes: each wakes it by itself
