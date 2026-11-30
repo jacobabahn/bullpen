@@ -120,7 +120,7 @@ class ThemesTest(WebCase):
         self.assertEqual([x.split(" {")[0] for x in literal], [".screen.note"])  # on the terminal panel, no theme's
         used = set(re.findall(r"var\(--([\w-]+)", rules))
         tokens = set(self.blocks["bullpen", "light"]) | set(re.findall(r"--([\w-]+):", shared))
-        self.assertEqual(used - tokens, {"side-w"})  # a length width.js sets
+        self.assertEqual(used - tokens, {"side-w", "spare"})  # lengths the scripts set
         self.assertEqual(tokens - used, {"color-scheme"})
 
     def test_each_colour_can_be_read_on_what_its_drawn_on(self):

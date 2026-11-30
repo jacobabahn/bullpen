@@ -154,7 +154,7 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
 .carry { position: fixed; z-index: 13; pointer-events: none; border-radius: 10px; background: var(--side); box-shadow: 0 0 0 1px var(--line-2), var(--shadow); }
 .carry .sect-h { border-radius: 10px; }
 .carry.off { opacity: .6; }
-.carry-line { position: fixed; z-index: 14; height: 3px; border-radius: 3px; background: var(--blue); pointer-events: none; }
+.carry-line { position: fixed; z-index: 14; height: 3px; border-radius: 3px; background: var(--accent); pointer-events: none; }
 
 .row { position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 0 8px; width: 100%;
   text-align: left; border-radius: 10px; text-decoration: none; color: var(--ink); scroll-margin: 64px 0 12px; }
