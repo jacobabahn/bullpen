@@ -327,7 +327,10 @@ options that are buttons large enough for a thumb, each with its key.
     task: its risk chip, the size of its change, where it stands, then Diff, Tour, Drop
     and Accept. A queued task: Start. A stopped one: Resume. Accept and drop ask first,
     in the board's words (`board/src/model/confirm.rs`), risky ones in red; a drop the
-    worktree refuses offers "Drop anyway" (`--force`).
+    worktree refuses offers "Drop anyway" (`--force`). The board's letters press them for
+    the task that's open (`a` `d` `v` `g` `s` `r`): Accept takes two keys (`a`, then `y`
+    to the question, which is tied to the task it names), Drop anyway has none, and a
+    held key does nothing.
 21. **Diff and tour are read in a drawer** beside the chat (the whole screen on a
     phone): `bullpen diff`'s files, then their hunks; a tour's steps with their notes
     and hunks from `--step`. With no tour, Tour starts writing one and opens it when
@@ -344,7 +347,7 @@ options that are buttons large enough for a thumb, each with its key.
     nearest of the 240 past the 16; bold, dim, italic, underline, reverse. Never Rex's `--format html` passed through: the text is escaped, so
     nothing a pane prints can run in the page.
 24. **Its keys are the prompt's options** (through `answer`), and its line is `tell`'s.
-    No arbitrary keys in v1.
+    No arbitrary keys in v1: the page's own keys (decisions 20, 27) never go to a pane.
 
 ### Phone
 25. **The sidebar is a screen of its own**; a chat has a back button, its actions move
@@ -382,7 +385,9 @@ options that are buttons large enough for a thumb, each with its key.
       else the first live one; a phone's stays on the list.
 27. **⌘K** finds any of them by ID, title or repository; `n` first, the next that needs
     you, the one waiting longest first, as `go --next --all-repos` takes them. Either opens
-    the section it goes to. The page's title counts what needs you, so the tab says it.
+    the section it goes to. `j` `k` highlight rows and `h` `l` close and open sections, as
+    the arrows do once in the sidebar, `⏎` opens the one highlighted, `i` goes to the
+    message box, and `?` lists the keys. The page's title counts what needs you, so the tab says it.
 
 ### Security
 The page types into agents running in auto mode: whoever can use it has a shell as the

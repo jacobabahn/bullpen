@@ -3,10 +3,20 @@
 
 function openDrawer(kind) {
   const sel = route();
-  act.drawer = { kind, key: keyOfTask(sel), state: "loading", open: null, steps: {} };
+  const from = act.drawer ? act.drawer.from : placeNow();
+  act.drawer = { kind, key: keyOfTask(sel), state: "loading", open: null, steps: {}, from };
   drawDrawer();
+  $("drawer").querySelector(".drawer-b").focus({ preventScroll: true }); // so the arrows scroll it
   if (kind === "diff") readDiff();
   else readTour(true);
+}
+
+function closeDrawer() {
+  const { from } = act.drawer;
+  act.drawer = null;
+  letGo($("drawer"));
+  drawDrawer();
+  from();
 }
 
 async function readDiff() {
@@ -56,12 +66,17 @@ function drawDrawer() {
   else if (d.state === "error") body = [h("p", { class: "bad" }, d.error)];
   else body = d.kind === "diff" ? diffBody(d.data, sel) : tourBody(d);
   const old = $("drawer"), top = old ? old.querySelector(".drawer-b").scrollTop : 0;
+  const on = document.activeElement, was = old && old.contains(on) ? on.dataset : null;
   overlay("drawer", h("aside", { class: "drawer on", id: "drawer", "aria-label": title },
     h("div", { class: "drawer-h" }, h("span", {}, title), h("span", { class: "sp" }),
       d.kind === "diff" && r && r.task.diffstat ? h("span", { class: "num dim" }, r.task.diffstat) : "",
       h("button", { class: "btn icon-btn ghost", type: "button", "data-close": "drawer", "aria-label": "Close" }, "✕")),
-    h("div", { class: "drawer-b" }, body)));
-  $("drawer").querySelector(".drawer-b").scrollTop = top;
+    h("div", { class: "drawer-b", tabindex: "-1", role: "group", "aria-label": title }, body)));
+  const now = $("drawer"), box = now.querySelector(".drawer-b");
+  box.scrollTop = top;
+  if (!was) return;
+  const at = ["step", "file", "close"].find((k) => k in was); // the keyboard stays on the same control
+  ((at && now.querySelector(`[data-${at}="${was[at]}"]`)) || box).focus({ preventScroll: true });
 }
 
 function diffBody(c, sel) {

@@ -238,18 +238,52 @@ function goStop(el) {
   el.focus({ preventScroll: true });
   seeRow(el);
 }
+/** Where the keyboard is in the list, or null. */
+function sideAt() {
+  const at = document.activeElement;
+  return at && at.dataset.k && $("groups").contains(at) ? at : null;
+}
+const stopIndex = (all, at) => all.indexOf((at.matches(".fold") && at.closest(".sect-h").querySelector("a.row")) || at);
+
 /** The arrows in the list: up and down its rows, left and right close and open what one
  * is in. Whether the key was one of them. */
 function sideKey(e) {
-  const at = document.activeElement;
-  if (!at || !at.dataset.k || !$("groups").contains(at) || e.metaKey || e.ctrlKey || e.altKey) return false;
-  const all = stops();
-  const i = all.indexOf((at.matches(".fold") && at.closest(".sect-h").querySelector("a.row")) || at);
+  const at = sideAt();
+  if (!at) return false;
+  const all = stops(), i = stopIndex(all, at);
   const to = { ArrowDown: all[i + 1], ArrowUp: all[i - 1], Home: all[0], End: all[all.length - 1] }[e.key];
   if (to) goStop(to);
   else if (e.key === "ArrowLeft" || e.key === "ArrowRight") turn(at, e.key === "ArrowRight");
   return !!to || e.key.startsWith("Arrow");
 }
+// The letters (keys.js) that go through the list, from anywhere on the page: j and k down
+// and up its rows, h and l as left and right.
+const SIDE_KEYS = { j: 1, k: -1, h: false, l: true };
+/** A letter, from where the keyboard is in the list, else from the row that's open. Whether
+ * there's a list for it. */
+function sideLetter(key) {
+  const all = stops();
+  if (!all.length || !$("groups").clientHeight) return false; // a phone's, behind a chat
+  const here = sideAt(), at = here || openStop(), does = SIDE_KEYS[key];
+  if (typeof does === "number") {
+    const i = at ? stopIndex(all, at) : -1;
+    goStop(at ? all[i + does] || all[i] || all[0] : all[does > 0 ? 0 : all.length - 1]);
+  } else if (at) {
+    if (!here) goStop(at);
+    turn(at, does);
+  }
+  return true;
+}
+/** The row that's open, or the closed line that hides it; null with none. */
+function openStop() {
+  const box = $("groups"), r = rowFor(route()), s = r && sectionFor(sections, r);
+  const row = box.querySelector('[aria-current="page"]');
+  if (row || !s) return row;
+  const sect = [...box.querySelectorAll("[data-m]")].find((el) => el.dataset.m === `sect ${s.key}`);
+  if (!sect) return box.querySelector(".fold-line.quiet");
+  return (s.done.includes(r) && sect.querySelector(".fold-line.done")) || sect.querySelector(".sect-h a.row") || sect.querySelector(".fold");
+}
+
 /** Open or close what a control opens, or its section; what's open already goes to its
  * first row, and from a task's row, close goes to its section's header. */
 function turn(at, open) {

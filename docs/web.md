@@ -172,12 +172,11 @@ sends and decides little itself.
   press one to go to the next of its kind, the one waiting longest first. The tab's title
   counts what needs you or stopped, or else what's ready. The sidebar updates with each
   `fleet` event, in place: it keeps its scroll place, the keyboard's and what's moving.
-- **The arrow keys** go through the sidebar from a row in it: up and down its rows, Home
-  and End to the first and last, right opens a section (or goes into an open one), left
-  closes it (or goes from a task to its header).
+- **Its keys** are the board's letters, from anywhere on the page, for the sidebar and the
+  task that's open ([Keys](#keys)); `?` lists them.
 - **⌘K** (ctrl-K) finds any row by ID, title or repository, in the server's groups (Needs
-  you, Active, Done); its first row is the next that needs you. **n**, anywhere but a
-  text box, goes straight there, and on to the next each time: what needs you or stopped
+  you, Active, Done); its first row is the next that needs you. **n** ([Keys](#keys))
+  goes straight there, and on to the next each time: what needs you or stopped
   first, then what's ready or finished, then a coordinator blocked at a prompt. Going to a
   row opens its section.
 - **What's open and closed**, and the coordinator last opened, are kept in the browser, as
@@ -212,6 +211,50 @@ sends and decides little itself.
   the notch and the home indicator (`env(safe-area-inset-…)`).
 - **Light and dark** follow the system; the sidebar's button at the top (a moon, or a sun in the dark) switches, and the page
   remembers it in that browser.
+
+### Keys
+
+The letters are the board's ([Board](board.md)). They're for the page only: none is sent to
+an agent's pane.
+
+| Key | Does |
+| --- | --- |
+| `j` `k` | highlight the next or previous row of the sidebar, from the one highlighted, or with none the row that's open. The highlight is the keyboard's place (its focus ring): it opens nothing, and a redraw keeps it. Rows in a closed section are skipped |
+| `⏎` | open the row highlighted |
+| `h` `l` | close or open its section: `h` goes from a task to its header first, `l` from an open header to its first task |
+| `↓` `↑` `←` `→` | the same as `j` `k` `h` `l`, once the keyboard is in the sidebar; `Home` and `End` are its first and last row |
+| `n` | open the next that needs you |
+| `⌘K` | jump to any row (or `ctrl-K`) |
+| `a` | ask to accept the task that's open, or to close a finished one |
+| `d` | ask to drop it |
+| `y` | yes to the question on screen |
+| `esc` | one thing a press, the one on top first: close ⌘K, the list of keys, the question (as Cancel) or the drawer, or leave the message box or a reply line |
+| `v` `g` | its diff, its tour |
+| `s` `r` | start it, when it's queued; resume it, when it stopped |
+| `i` | the cursor in the message box |
+| `?` | the list of keys, and away again; the sidebar's `?` button opens it too (not on a phone) |
+
+- **A letter does what the header's button for it does** (its tooltip has the key), to the
+  task that's open, never the row highlighted; nothing when that button isn't there or is
+  disabled, nor while the page is Reconnecting.
+- **Accept takes two keys**: `a` only asks. The question is the task's it names: it closes
+  when another is opened, or when that one isn't as it was (it was ready, and isn't now).
+  One that changes while it shows (its words, red, the task's risk or its review's verdict)
+  takes no `y`, Enter or Space for a second after, by when the key went down; nor does
+  one that ⌘K or the list of keys was over. `y` waits for Reconnecting to pass.
+- **Drop anyway has no key**: `y` doesn't answer it and Cancel has the focus when it opens
+  (or what you're typing in keeps it). Click it, or Tab to it.
+- **A held key does nothing** after its first press, but for `j` `k` and the arrows: a held
+  Enter doesn't press the button a question puts under it.
+- **Letters do nothing** in a text field, with ctrl, alt or ⌘ held, while composing, or
+  while ⌘K is open; under a question only `y`, `esc` and `?` work, and in a drawer or the
+  list only `esc` and `?`. What's typed on while a message is being sent, or when a text
+  field goes from under it (a card answered elsewhere; until a pause of 2 seconds), isn't
+  taken for letters either.
+- **Afterwards** the keyboard is back where it was (a row, a header's button) or on the
+  page, never in the message box: after a message is sent the cursor goes back there only if
+  you haven't gone elsewhere meanwhile. A drawer has the keyboard while it's open, so the
+  arrows scroll it.
 
 ## Chats
 
@@ -334,7 +377,8 @@ that started it knows it by its `act`.
 - **The header's actions** are the task's keys on the board: a ready or finished task
   has its risk, Diff, Tour (ready only), Drop and Accept (Close when it's finished); a
   queued one Start; a stopped one Resume; one in review Diff and Tour; any agent
-  running, and a coordinator, Open in Rex (not on a phone: it moves the Rex app).
+  running, and a coordinator, Open in Rex (not on a phone: it moves the Rex app). Most
+  have [a key](#keys).
   Accept and Drop ask first in the board's words, red when it's risky; a drop the
   worktree refuses (uncommitted changes) asks again, to drop anyway (`--force`).
 - **Diff and Tour** open in a drawer beside the chat: `bullpen diff`'s files, then

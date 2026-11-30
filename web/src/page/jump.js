@@ -57,12 +57,31 @@ function drawPalette() {
 }
 
 function openPalette(on) {
+  if (on) openList(false);
+  if (pal.on && act.confirm) unread(); // it may have changed under this
   pal.on = on;
   pal.q = "";
   pal.i = 0;
   $("pal-in").value = "";
   drawPalette();
   if (on) $("pal-in").focus();
+  else $("pal-in").blur(); // a hidden field can keep the keyboard
+}
+
+/** A key while ⌘K is open. */
+function jumpKey(e) {
+  const picks = pal.picks || [];
+  if (e.key === "Escape") {
+    e.preventDefault();
+    openPalette(false);
+  } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && picks.length) {
+    e.preventDefault();
+    pal.i = (pal.i + (e.key === "ArrowDown" ? 1 : -1) + picks.length) % picks.length;
+    drawPalette();
+  } else if (e.key === "Enter" && picks[pal.i]) {
+    e.preventDefault();
+    goTo(picks[pal.i].row);
+  }
 }
 
 /** Show a row's chat, its section opened: it may be the one shown, its section closed

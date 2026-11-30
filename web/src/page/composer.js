@@ -36,14 +36,37 @@ function drawHint() {
   if (sel && old) old.replaceWith(hintEl(sel, isCoordId(sel.id), offFor(sel)));
 }
 
+// ----- the cursor in the message box -----
+/** Put the cursor in the message box. Whether it's there to be typed in. */
+function toBox() {
+  const ta = $("say");
+  if (!ta || ta.disabled) return false;
+  ta.focus();
+  return true;
+}
+/** Put it back there, unless the person has gone elsewhere meanwhile. */
+function backToBox() {
+  const on = document.activeElement;
+  if (!onTop() && (onPage() || on === $("say") || on === $("send"))) toBox();
+}
+/** Is it going back there, once the words on their way are sent? */
+function boxComes() {
+  const sel = route();
+  return !!sel && act.sending.get(keyOf(sel)) === true;
+}
+/** The person has left the box: it isn't going back. */
+function leftBox() {
+  for (const k of act.sending.keys()) act.sending.set(k, false);
+}
+
 /** The dock again (its placeholder changed), keeping what's typed. */
-function drawDockAgain() {
+function drawDockAgain(back = true) {
   const sel = route(), old = $("dock");
   if (!sel || !old) return;
   const typed = $("say").value;
   old.replaceWith(dock(sel, isCoordId(sel.id)));
   $("say").value = typed;
-  $("say").focus();
+  if (back) backToBox();
   sized();
   drawKeys();
 }
@@ -65,10 +88,11 @@ async function sendTell() {
   const text = ta.value.replace(/\s*\n\s*/g, " ").trim(); // one line: a line break is a space
   if (!text) return;
   const key = keyOf(sel), raw = ta.value;
-  act.sending.add(key);
+  act.sending.set(key, true);
   ta.disabled = true;
   sized();
   const out = await post(actUrl(sel, "tell"), { text });
+  const back = act.sending.get(key);
   act.sending.delete(key);
   if (route() && keyOf(route()) !== key) return;
   const now = $("say"); // the one on the page: going to >_ or back drew it again meanwhile
@@ -79,11 +103,11 @@ async function sendTell() {
     act.hint = { text: out.said ? `${upper(out.said)}.` : "Sent." };
     if (act.instead) {
       act.instead = false;
-      drawDockAgain();
+      drawDockAgain(false);
     }
     drawItems(true);
   } else act.hint = { text: out.error || "It wasn't sent.", warn: true };
   drawHint();
   sized();
-  if ($("say")) $("say").focus();
+  if (back) backToBox();
 }

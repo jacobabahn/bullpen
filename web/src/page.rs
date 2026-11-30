@@ -28,6 +28,7 @@ const FILES: &[(&str, &str, &str)] = &[
     ("/composer.js", JS, include_str!("page/composer.js")),
     ("/term.js", JS, include_str!("page/term.js")),
     ("/jump.js", JS, include_str!("page/jump.js")),
+    ("/keys.js", JS, include_str!("page/keys.js")),
     ("/app.js", JS, include_str!("page/app.js")),
 ];
 

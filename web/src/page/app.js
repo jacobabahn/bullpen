@@ -1,5 +1,5 @@
 // Starts the page, and what the person does that isn't an action (act.js): picking what's
-// shown, ⌘K, opening a tool line, the theme. Last: the scripts before it are what it uses.
+// shown, opening a tool line, the theme (its keys are keys.js's). Last: the scripts before it are what it uses.
 "use strict";
 
 // ---------- what the person does ----------
@@ -33,29 +33,6 @@ $("pal-in").addEventListener("input", (e) => {
   pal.q = e.target.value;
   pal.i = 0;
   drawPalette();
-});
-
-document.addEventListener("keydown", (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-    e.preventDefault();
-    return openPalette(!pal.on);
-  }
-  if (pal.on) {
-    const picks = pal.picks || [];
-    if (e.key === "Escape") openPalette(false);
-    else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && picks.length) {
-      e.preventDefault();
-      pal.i = (pal.i + (e.key === "ArrowDown" ? 1 : -1) + picks.length) % picks.length;
-      drawPalette();
-    } else if (e.key === "Enter" && picks[pal.i]) {
-      e.preventDefault();
-      goTo(picks[pal.i].row);
-    }
-    return;
-  }
-  if (sideKey(e)) return e.preventDefault();
-  const typing = e.target.closest && e.target.closest("input, textarea, [contenteditable]");
-  if (e.key === "n" && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) goTo(nextNeeding());
 });
 
 function toggleTheme() {

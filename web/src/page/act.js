@@ -14,11 +14,11 @@ const act = {
   sent: [], // {key, text, at}: sent from here, a faint bubble until its chat has it
   hint: null, // {text, warn}: what the composer's last send said
   instead: false, // "No, and tell Claude…" was pressed: the composer asks what instead
-  confirm: null, // {action, force, error}: an accept's or a drop's question, asked first
-  drawer: null, // {kind: diff|tour, key, state, data, error, open, steps}
+  confirm: null, // an accept's or a drop's question, asked first (askFirst)
+  drawer: null, // {kind: diff|tour, key, state, data, error, open, steps, from}
   replied: {}, // "repo/id" -> {sending, sent, error}: a reply to the coordinator's question
   drafts: {}, // "repo/id" -> what's typed in its reply line
-  sending: new Set(), // the keys of the chats whose composer's words are on their way
+  sending: new Map(), // the chats whose composer's words are on their way, by key: whether the cursor goes back there
   went: 0, // how many times the prompt shown has gone: a press answered after that is about one gone
 };
 const enc = encodeURIComponent;
@@ -69,6 +69,7 @@ function markFor(r) {
 }
 
 function resetActs(sel) {
+  leftBox();
   promptGone();
   Object.assign(act, { prompt: null, hint: null, instead: false, confirm: null, drawer: null });
   overlay("confirm", null);
@@ -110,7 +111,7 @@ function finished(d) {
   toast(d.ok ? d.said || `${d.task}: done` : `${d.task}: ${d.error}`, !d.ok);
   const sel = route();
   if (sel && keyOfTask(sel) === k) {
-    if (d.action === "drop" && d.force) act.confirm = { action: "drop", force: true, error: d.error };
+    if (d.action === "drop" && d.force) askFirst("drop", sel, { force: true, error: d.error });
     if (d.action === "tour" && act.drawer && act.drawer.kind === "tour") readTour(false);
   }
   drawSide();
@@ -150,7 +151,7 @@ function actions(r, sel) {
   if (!r) return [];
   const busy = (act.running.get(`${r.repo}/${r.id}`) || {}).action;
   const b = (label, action, cls, title) => h("button", { class: `btn ${cls || ""}`, type: "button", "data-act": action,
-    disabled: !!busy, title: title || false }, busy === action ? [mark("working"), DOING[action]] : label);
+    disabled: !!busy, title: title || `Key: ${keyFor(action)}`, "aria-keyshortcuts": keyFor(action) || false }, busy === action ? [mark("working"), DOING[action]] : label);
   const rex = MAC ? b("Open in Rex", "go", "", "bullpen go --switch: the Rex app shows its pane") : null;
   if (r.kind === "coordinator") return [rex];
   const out = [];
@@ -195,7 +196,7 @@ function onAction(action) {
   if (!sel) return;
   if (action === "diff" || action === "tour") return openDrawer(action);
   if (action === "accept" || action === "drop") {
-    act.confirm = { action };
+    askFirst(action, sel);
     return drawConfirm();
   }
   if (action === "go") return void run("go", { who: sel.who });
@@ -203,9 +204,22 @@ function onAction(action) {
 }
 
 // ----- the confirm, in the board's words (bullpen_core::confirm, on each task) -----
+const READ = 1000; // how long a question that changed is there before a key says yes to it
+
+/** Ask before an accept or a drop of the task shown: the question is that task's, as it
+ * is now ({action, key, status, force, error}), and the keyboard goes back (`from`) to
+ * where it was. `drawn` is what it says, `changed` when that last changed while it showed. */
+function askFirst(action, sel, more) {
+  const r = rowFor(sel);
+  const from = act.confirm ? act.confirm.from : placeNow();
+  act.confirm = { action, key: keyOfTask(sel), status: r && r.status, from, drawn: "", changed: -Infinity, ...more };
+}
+
+/** The question, or null once it's not to be asked: another task is shown, or its own
+ * isn't as it was when it was asked (ready, say). */
 function confirmEl() {
-  const c = act.confirm, sel = route(), r = sel && rowFor(sel);
-  const all = r && r.confirm;
+  const c = act.confirm, sel = route(), r = sel && keyOfTask(sel) === c.key && rowFor(sel);
+  const all = r && (c.force || r.status === c.status) && r.confirm;
   const q = all && (c.force ? all.force : c.action === "accept" ? all.accept : all.drop);
   if (!q || !q.ask) return null;
   const verb = c.force ? "Drop anyway" : c.action === "drop" ? "Drop" : r.status === "finished" ? "Close" : "Accept";
@@ -218,20 +232,60 @@ function confirmEl() {
       h("button", { class: q.risky ? "btn red" : "btn go", type: "button", "data-confirm": "yes" }, verb)));
 }
 
+/** All a question says: itself, and what the header says of the task's risk and review. */
+function saidBy(el) {
+  const { risk: level, review } = rowFor(route()).task;
+  return el.outerHTML + JSON.stringify([level, review && review.verdict]);
+}
+
 function drawConfirm() {
-  if (!act.confirm) return overlay("confirm", null);
-  const el = confirmEl(), old = $("confirm");
-  if (el && old && el.outerHTML === old.outerHTML) return; // as it is: keep its focus
+  const c = act.confirm, old = $("confirm");
+  if (!c) return overlay("confirm", null);
+  const el = confirmEl();
+  if (!el) return closeConfirm();
+  const said = saidBy(el), first = !c.drawn;
+  if (!first && said !== c.drawn) unread();
+  c.drawn = said;
+  if (old && el.outerHTML === old.outerHTML) return; // as it is: keep its focus
+  const on = document.activeElement, was = old && old.contains(on) ? on.dataset.confirm : "";
   overlay("confirm", el);
-  if (!el) act.confirm = null; // it isn't ready or open any more
-  else el.querySelector("[data-confirm=yes]").focus();
+  // one that asks by itself (to drop anyway) isn't answered by the next Enter, nor takes what's being typed
+  if (first && c.force) typedInto(on) || el.querySelector("[data-confirm=no]").focus();
+  else if (first || !old) el.querySelector(`[data-confirm=${c.force ? "no" : "yes"}]`).focus();
+  else if (was) el.querySelector(`[data-confirm=${was}]`).focus();
+}
+
+/** What the question says may not have been read: a key says yes to it in a moment. */
+function unread() {
+  act.confirm.changed = performance.now();
+}
+/** Is a press too soon after the question changed to be an answer to it? By when the key
+ * went down, so one that was waiting behind a redraw is too. */
+const tooSoon = (e) => e.timeStamp - act.confirm.changed < READ;
+
+function closeConfirm() {
+  const c = act.confirm;
+  act.confirm = null;
+  letGo($("confirm"));
+  drawConfirm();
+  c.from();
+}
+
+/** y: yes to the question on screen, for the task it names, as it was read. Never to drop
+ * anyway, and not while the page may not know how things are. */
+function sayYes(e) {
+  const c = act.confirm;
+  if (c.force || !live || act.running.has(c.key) || tooSoon(e)) return false;
+  confirmed(true);
+  return true;
 }
 
 function confirmed(yes) {
-  const c = act.confirm;
-  act.confirm = null;
-  drawConfirm();
-  if (!yes || !c) return;
+  const c = act.confirm, el = c && confirmEl();
+  if (!c) return;
+  const asked = el && saidBy(el) === c.drawn; // what's on screen is still what there is to answer
+  closeConfirm();
+  if (!yes || !asked) return;
   if (c.force) run("drop", { force: true });
   else run(c.action);
 }
@@ -244,11 +298,12 @@ document.addEventListener("click", (e) => {
   const opt = t.closest("[data-press]");
   if (opt) return void (opt.disabled || press(opt.dataset.press, opt.dataset.prompt, opt.dataset.label));
   const yes = t.closest("[data-confirm]");
-  if (yes) return confirmed(yes.dataset.confirm === "yes");
-  if (t.closest("[data-close]")) {
-    act.drawer = null;
-    return drawDrawer();
+  if (yes) {
+    const ok = yes.dataset.confirm === "yes";
+    if (ok && e.detail === 0 && act.confirm && tooSoon(e)) return; // its Enter or Space (a click's detail is 1)
+    return confirmed(ok);
   }
+  if (t.closest("[data-close]")) return closeDrawer();
   const step = t.closest("[data-step]");
   if (step) return void openStep(Number(step.dataset.step));
   const file = t.closest("[data-file]");
@@ -279,17 +334,4 @@ document.addEventListener("input", (e) => {
   }
   const form = e.target.closest && e.target.closest("[data-reply]");
   if (form) act.drafts[form.dataset.reply] = e.target.value;
-});
-
-document.addEventListener("keydown", (e) => {
-  if (e.target.id === "say" && e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-    e.preventDefault();
-    sendTell();
-  } else if (e.key === "Escape" && !pal.on && (act.confirm || act.drawer)) {
-    if (act.confirm) confirmed(false);
-    else {
-      act.drawer = null;
-      drawDrawer();
-    }
-  }
 });

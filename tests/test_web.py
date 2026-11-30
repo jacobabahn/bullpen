@@ -306,6 +306,21 @@ class WebTest(WebCase):
         for name, js in scripts.items():
             self.assertIsNone(re.search(r"""(setAttribute\(\s*["'](on|style)|[\s"'(]on[a-z]+=|\beval\(|new Function)""", js), name)
 
+    def test_the_pages_keys_are_documented(self):
+        """Each key in the page's list (?) is in docs/web.md's table, and each letter that
+        presses a button of the header's is in the list and names a button there is."""
+        js = (PAGE / "keys.js").read_text()
+        listed = {k for ks in re.findall(r'^    \["([^"]+)", "', js, re.M) for k in ks.split()}
+        self.assertLessEqual({"j", "k", "a", "y", "?"}, listed)
+        docs = (PAGE.parents[2] / "docs" / "web.md").read_text().split("### Keys")[1].split("\n- ")[0]
+        rows = "".join(line.split("|")[1] for line in docs.splitlines() if line.startswith("| `"))
+        self.assertLessEqual(listed, set(re.findall(r"`([^`]+)`", rows)))
+        pressed = dict(re.findall(r'(\w): "(\w+)"', re.search(r"const ACT_KEYS = \{(.+?)\}", js)[1]))
+        self.assertLessEqual(set(pressed), listed)
+        act = (PAGE / "act.js").read_text()
+        for action in pressed.values():
+            self.assertRegex(act, rf'\bb\([^\n]*"{action}"')
+
     def test_anyone_else_gets_a_bare_403_logged(self):
         self.serve()
         for headers, why in (({"Tailscale-User-Login": None}, "no Tailscale login"),

@@ -1,0 +1,187 @@
+// The page's keys: the board's letters, from anywhere but a text field, and the list of
+// them (?). A letter does what the header's button for it does, to the task that's open; the
+// highlight j and k move is the keyboard's own place in the sidebar (side.js). Nothing here
+// is sent to a pane. What's on top of the page takes the keys: ⌘K, then the list, then a
+// question, then a drawer. Also where the keyboard goes back to once one of those closes.
+"use strict";
+
+// What each letter does, by the header's button it presses (act.js's actions).
+const ACT_KEYS = { a: "accept", d: "drop", v: "diff", g: "tour", s: "start", r: "resume" };
+const keyFor = (action) => Object.keys(ACT_KEYS).find((k) => ACT_KEYS[k] === action);
+
+// The list, in its order: each key and what it does.
+const KEYS = [
+  ["The sidebar", [
+    ["j k", "highlight the next or previous row (↓ ↑ too, once in it)"],
+    ["⏎", "open the row highlighted"],
+    ["h l", "close or open its section (← → too, once in it)"],
+    ["n", "open the next that needs you"],
+    ["⌘K", "jump to any row (or ctrl-K)"],
+  ]],
+  ["The task that's open", [
+    ["a", "accept it, or close a finished one: asks first"],
+    ["d", "drop it: asks first"],
+    ["v", "its diff"],
+    ["g", "its tour"],
+    ["s", "start it, when it's queued"],
+    ["r", "resume it, when it stopped"],
+    ["i", "type to its agent"],
+  ]],
+  ["Everywhere", [
+    ["y", "yes to the question (not to Drop anyway)"],
+    ["esc", "close what's open, cancel, or leave the message box"],
+    ["?", "this list"],
+  ]],
+];
+const HELD = new Set(["j", "k", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"]); // the keys that go on while held
+const PAUSE = 2000; // typing that's cut off has stopped after this long without a key
+
+// ---------- where a key goes ----------
+const onPage = () => !document.activeElement || document.activeElement === document.body;
+/** Is what has the keyboard typed into? */
+function typedInto(el) {
+  return !!(el && el.closest && (el.isContentEditable || el.closest("input, textarea, select")));
+}
+/** What's on top of the page, which takes the keys: "jump", "list", "question", "drawer" or "". */
+function onTop() {
+  return pal.on ? "jump" : listEl.classList.contains("on") ? "list" : act.confirm ? "question" : act.drawer ? "drawer" : "";
+}
+
+// A text field can go from under what's being typed into it (a card answered elsewhere, a
+// message on its way, its box off meanwhile): what's typed on isn't taken for letters.
+let typedIn = null; // the field typed in last, until it's left
+let typedAt = 0; // when, by its key's timeStamp
+function noteTyped(e) {
+  const left = e.key === "Tab" || (e.key === "Enter" && e.target.closest("[data-reply]"));
+  typedIn = left ? null : e.target;
+  typedAt = e.timeStamp;
+}
+document.addEventListener("pointerdown", (e) => {
+  typedIn = null;
+  if (e.pointerType === "mouse" && !e.target.closest("#composer")) leftBox();
+});
+document.addEventListener("focusin", (e) => {
+  if (!typedInto(e.target)) typedIn = null;
+});
+/** Was this letter meant for the field that went? */
+function cutOff(e) {
+  if (!onPage()) return false;
+  if (boxComes()) return true;
+  const went = typedIn && (!typedIn.isConnected || typedIn.disabled) && e.timeStamp - typedAt < PAUSE;
+  if (went) typedAt = e.timeStamp; // until they stop
+  else typedIn = null;
+  return !!went;
+}
+
+// ---------- the keys ----------
+document.addEventListener("keydown", (e) => {
+  const typing = typedInto(e.target);
+  if (typing) noteTyped(e);
+  if (e.isComposing || e.keyCode === 229) return; // 229: Safari's key that ends a composition
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    if (!e.repeat) openPalette(!pal.on);
+    return;
+  }
+  if (e.repeat && !HELD.has(e.key)) {
+    const newLine = e.shiftKey && e.target.id === "say";
+    if (e.key === "Enter" && !newLine) e.preventDefault(); // or a held Enter presses what it's on again and again
+    return;
+  }
+  if (pal.on) return jumpKey(e);
+  if (e.key === "Escape") return void (escape(typing) && e.preventDefault());
+  if (e.target.id === "say" && e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    return void sendTell();
+  }
+  if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (sideKey(e) || letter(e)) e.preventDefault();
+});
+
+/** A letter, pressed anywhere but in a text field. Whether it's one of the page's. */
+function letter(e) {
+  if (cutOff(e)) return false;
+  const top = onTop();
+  if (e.key === "?") return openList(top !== "list");
+  if (top === "question" && e.key === "y") return sayYes(e);
+  if (top) return false;
+  if (e.key in SIDE_KEYS) return sideLetter(e.key);
+  if (Object.hasOwn(ACT_KEYS, e.key)) return pressHead(ACT_KEYS[e.key]);
+  if (e.key === "n") goTo(nextNeeding());
+  else if (e.key === "i") return toBox();
+  return e.key === "n";
+}
+
+/** Do what the header's button does; nothing when it isn't there, or is disabled, or what
+ * the page knows may be old (Reconnecting, an address not drawn yet). */
+function pressHead(action) {
+  const b = document.querySelector(`.head .actions [data-act="${action}"]`);
+  if (!b || b.disabled || !live || shown !== keyOf(route())) return false;
+  onAction(action);
+  return true;
+}
+
+/** Esc: close the one thing on top, or leave the text field. Whether it did. */
+function escape(typing) {
+  const top = onTop();
+  typedIn = null; // whatever it was, the person has stopped
+  if (top === "list") openList(false);
+  else if (top === "question") confirmed(false);
+  else if (top === "drawer") closeDrawer();
+  else if (typing || (boxComes() && onPage())) {
+    leftBox();
+    document.activeElement.blur();
+  } else return false;
+  return true;
+}
+
+// ---------- the keyboard's place ----------
+/** Where the keyboard is, to go back to once what's opening over the page has closed: a
+ * function that goes there, if the keyboard was in what closed. A row and a header's button
+ * are found again after a redraw; a text field is never gone back to. */
+function placeNow() {
+  const el = onPage() || typedInto(document.activeElement) ? null : document.activeElement;
+  const { k, act: action, confirm: answer } = el ? el.dataset : {};
+  return () => {
+    if (!onPage()) return;
+    const again = k ? [...$("side").querySelectorAll("[data-k]")].find((x) => x.dataset.k === k)
+      : action ? document.querySelector(`.head [data-act="${action}"]`)
+      : answer && act.confirm && !act.confirm.force ? document.querySelector(`#confirm [data-confirm="${answer}"]`) : null;
+    const to = el && el.isConnected ? el : again;
+    if (to) to.focus({ preventScroll: true });
+  };
+}
+/** Take the keyboard out of what's closing, so it can be put back where it was. */
+function letGo(el) {
+  if (el && el.contains(document.activeElement)) document.activeElement.blur();
+}
+
+// ---------- the list ----------
+let listFrom = null; // where the keyboard was when it opened
+const listEl = h("div", { class: "veil", id: "keylist" },
+  h("div", { class: "palette keylist", role: "dialog", "aria-modal": "true", "aria-label": "Keys" },
+    h("div", { class: "keylist-h" }, h("span", {}, "Keys"),
+      h("button", { class: "btn icon-btn ghost", type: "button", "aria-label": "Close" }, "✕")),
+    h("div", { class: "keylist-b" }, KEYS.map(([name, keys]) => h("section", {}, h("h4", {}, name),
+      h("dl", {}, keys.map(([ks, does]) => h("div", {},
+        h("dt", {}, ks.split(" ").map((k) => h("span", { class: "kbd" }, k))), h("dd", {}, does)))))))));
+document.body.append(listEl);
+
+/** Open or close the list. The rest of the page takes nothing while it's open. */
+function openList(on) {
+  if (on === listEl.classList.contains("on")) return true;
+  if (on) listFrom = placeNow();
+  listEl.classList.toggle("on", on);
+  $("app").inert = on;
+  if (on) listEl.querySelector("button").focus();
+  else {
+    letGo(listEl);
+    if (act.confirm) unread(); // it may have changed under the list
+    listFrom();
+  }
+  return true;
+}
+listEl.addEventListener("click", (e) => {
+  if (e.target === listEl || e.target.closest("button")) openList(false);
+});
+$("help").addEventListener("click", () => openList(true));
