@@ -59,6 +59,7 @@ function drawPalette() {
 /** Open ⌘K, or close it: back to where the keyboard was, unless it goes to a row (`back`). */
 function openPalette(on, back = true) {
   if (on) openList(false);
+  if (on) openThemes(false);
   if (on && !pal.on) pal.from = placeNow();
   const was = pal.on;
   if (was && act.confirm) unread(); // it may have changed under this

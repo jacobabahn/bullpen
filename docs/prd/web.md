@@ -348,7 +348,7 @@ options that are buttons large enough for a thumb, each with its key.
     lines the board's `p` shows), as the chat's other view (one `>_` button in the header,
     pressed while it shows), polled each second while open. `screen.rs` turns SGR codes into spans with classes (the CSP allows no inline
     style): the screen is a terminal panel in one palette, a dark background and xterm's
-    256 colours as they are, the same in the page's light and dark (the page doesn't
+    256 colours as they are, the same in every theme, light and dark (the page doesn't
     theme the 16), so each pair reads as it did in the pane; a true colour is the
     nearest of the 240 past the 16; bold, dim, italic, underline, reverse. Never Rex's `--format html` passed through: the text is escaped, so
     nothing a pane prints can run in the page.
@@ -400,6 +400,10 @@ options that are buttons large enough for a thumb, each with its key.
       (BP-254). A drag holds the list's redraw; a phone or touch screen has none.
     - A page opened with no address goes to the coordinator last opened in that browser,
       else the first live one; a phone's stays on the list.
+    - **Its colours are a theme's** (BP-255): seven, each with a light and a dark side, and
+      Light, Dark or System kept apart from which, in that browser, on before the first
+      paint. Picked from the button at its top, or with `t`. A theme is only token values:
+      the meanings (amber, red, green, blue), the marks and `>_` are the same in all.
 27. **⌘K** finds any of them by ID, title or repository; `n` first, the next that needs
     you, the one waiting longest first, as `go --next --all-repos` takes them. Either opens
     the section it goes to. `j` `k` highlight rows and `h` `l` close and open sections, as

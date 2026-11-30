@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>bullpen</title>
+<script src="/themes.js"></script><!-- not deferred, nor after the styles: the theme is there before the first paint -->
 <link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/themes.css">
 <link rel="stylesheet" href="/screen.css">
 <script src="/base.js" defer></script>
 <script src="/width.js"></script><!-- not deferred: the sidebar's width is there before the first paint -->
@@ -31,7 +33,7 @@
     <div class="side-top">
       <span class="word">bullpen</span>
       <span class="live" id="live"></span><span class="live-words" id="live-words">Connecting…</span>
-      <button class="btn ghost icon-btn theme" id="theme" type="button" title="Light or dark" aria-label="Light or dark">
+      <button class="btn ghost icon-btn theme" id="theme" type="button" title="Theme (t)" aria-label="Theme" aria-haspopup="menu" aria-expanded="false" aria-controls="themes" aria-keyshortcuts="t">
         <svg class="sun" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.2" fill="currentColor"/><g stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M8 1v1.6M8 13.4V15M1 8h1.6M13.4 8H15M3 3l1.1 1.1M11.9 11.9L13 13M3 13l1.1-1.1M11.9 4.1L13 3"/></g></svg>
         <svg class="moon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 9.9A5.6 5.6 0 0 1 6.1 2.8a5.6 5.6 0 1 0 7.1 7.1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
       </button>

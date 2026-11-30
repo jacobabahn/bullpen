@@ -120,7 +120,7 @@ it doesn't start and says which to set.
 
 | Route | Returns |
 | --- | --- |
-| `GET /` | the page (and its scripts, each at its name, as `/app.js`; `/app.css`; and `/screen.css`, the screen's colours) |
+| `GET /` | the page (and its scripts, each at its name, as `/app.js`; `/app.css`, `/themes.css`; and `/screen.css`, the screen's colours) |
 | `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, with each task's and coordinator's `group`, each coordinator's `chat` (`{session, since}`: its conversation recorded last, and the latest it is known to have started or had a turn), and the tasks closed in the last two days after the open ones |
 | `GET /api/chat/{repo}/{id}?who=&before=` | an agent's chat: `{agent, source, why, items, cursor, transcript, more}` (below) |
 | `GET /api/screen/{repo}/{id}?who=` | the end of an agent's pane's screen: `{lines, at, prompt, error}` (below) |
@@ -139,13 +139,13 @@ or close), `done` (closed in the last two days) or `active` (the rest). A coordi
 
 ## The page
 
-The page is the files in `web/src/page/` (`index.html`, `app.css` and a script for each
+The page is the files in `web/src/page/` (`index.html`, `app.css`, `themes.css` and a script for each
 thing it does), built into the program as they are (`web/src/page.rs`): plain JavaScript
 with no build step, and the system's fonts, nothing fetched from anywhere else. Its
 scripts share one scope and run in the order `index.html` names them, once the page is
 read: `base.js` (what they all use) first, `app.js` (which starts the page) last. Only
-`width.js` (the sidebar's width) runs before them, so that the width is there at the
-first paint. The page draws what the server sends and decides little itself.
+`themes.js` (the theme) and `width.js` (the sidebar's width) run before them, so that
+both are there at the first paint. The page draws what the server sends and decides little itself.
 
 - **The sidebar** has a section for each coordinator, in the server's order until you move
   them (below); it doesn't change as things do. Its header is the coordinator's row: its
@@ -229,7 +229,7 @@ first paint. The page draws what the server sends and decides little itself.
   when it stopped. A task that needs you has its card in the chat, and no strip. A chat
   (or a screen) at its end stays there when the strip comes and goes.
 - **`>_`**, a button in the header, shows the agent's pane's screen in place of its
-  chat, and is pressed while it does (it goes back to the chat): the end of it, in its colours, on a dark terminal panel in both themes, in a
+  chat, and is pressed while it does (it goes back to the chat): the end of it, in its colours, on a dark terminal panel, the same in every theme, in a
   monospace face sized so 80 columns (or its widest line) fit across, from 13 px down to
   9 (11 on a phone); narrower than that, it scrolls sideways. It updates with each `screen` event
   (the stream is opened again with `screen=1`, from the chat's `cursor`, so the chat
@@ -246,8 +246,41 @@ first paint. The page draws what the server sends and decides little itself.
   touch screen the inputs are 16 px, so Safari doesn't zoom in, the header's and the
   strip's buttons are 44 px, and the page keeps clear of
   the notch and the home indicator (`env(safe-area-inset-…)`).
-- **Light and dark** follow the system; the sidebar's button at the top (a moon, or a sun in the dark) switches, and the page
-  remembers it in that browser.
+- **Its colours** are a theme's, in its light or its dark side, picked from the sidebar's
+  button at the top (a moon, or a sun in the dark) or with `t` ([Themes](#themes)).
+
+### Themes
+
+The button's menu has two choices, kept apart in that browser: Light, Dark or System (the
+system's, as it changes), and the theme. Each theme shows a few of its own colours, in the
+side it would show now. One pressed applies at once and the menu stays open, to try another.
+The arrows move in it, `⏎` chooses, `esc` closes it (as does a press or Tab out of it). With
+nothing kept, or something that isn't a theme, or the browser's storage refused, it's Bullpen
+and System, and what's picked then lasts for the visit.
+
+| Theme | Light | Dark | Based on |
+| --- | --- | --- | --- |
+| Bullpen | | | its own, the default |
+| Catppuccin | Latte | Mocha | Catppuccin's palette |
+| Gruvbox | light | dark | Gruvbox's palette (its aqua is the green: its own green is too near its yellow) |
+| Rosé Pine | Dawn | Main | Rosé Pine's palette (it has no green, so that one is ours) |
+| Solarized | light | dark | Solarized's palette (its green's hue turned 18° from its yellow's) |
+| Tokyo Night | Day | Night | Tokyo Night's palette (Day's text is the Light one's, as Day's is blue, and its amber is Day's orange, as its yellow is a brown) |
+| High contrast | | | black and white, its text at 7:1 |
+
+- **The colours mean the same in each**: amber needs you, red stopped or risky, green ready,
+  blue in review, none of them the theme's accent (the focus ring, and the filled buttons that
+  aren't Accept). Bullpen's accent is its blue, as it always was. The marks keep their shapes.
+- **They can be read**: text is at least 4.5:1 on what it's drawn on (7:1 in High contrast),
+  marks, bars, focus rings, the outline of what's selected and a card's edge 3:1. Where a
+  published colour falls short its lightness is moved until it's enough: the light sides'
+  amber, green, red and quiet greys mostly (darker), and in the dark Gruvbox's, Rosé Pine's
+  and Solarized's red or blue (lighter). Bullpen's own two sides are as they were: their
+  quietest grey, the light side's amber and its edge, the outline of what's selected and the
+  words in a button that's off are below that.
+- **A theme is two blocks of `web/src/page/themes.css`**, the same tokens in each, and a line
+  in `themes.js`; every other rule uses the tokens. `tests/test_web_themes.py` checks both and
+  measures the main pairs. `>_` is the same dark panel in all of them.
 
 ### Keys
 
@@ -270,6 +303,7 @@ an agent's pane.
 | `v` `g` | its diff, its tour |
 | `s` `r` | start it, when it's queued; resume it, when it stopped |
 | `i` | the cursor in the message box |
+| `t` | pick [the theme](#themes), and light or dark: nothing on a phone's chat, where there's no sidebar. (On the board `t` tells an agent; here that's `i`.) |
 | `?` | the list of keys, and away again; the sidebar's `?` button opens it too (not on a phone) |
 
 - **A letter does what the task's button for it does** (in the strip, or Drop in `⋯`, which
@@ -280,14 +314,14 @@ an agent's pane.
   when another is opened, or when that one isn't as it was (it was ready, and isn't now).
   One that changes while it shows (its words, red, the task's risk or its review's verdict)
   takes no `y`, Enter or Space for a second after, by when the key went down; nor does
-  one that ⌘K or the list of keys was over. `y` waits for Reconnecting to pass.
+  one that ⌘K, the list of keys or the themes' menu was over. `y` waits for Reconnecting to pass.
 - **Drop anyway has no key**: `y` doesn't answer it and Cancel has the focus when it opens
   (or what you're typing in keeps it). Click it, or Tab to it.
 - **A held key does nothing** after its first press, but for `j` `k` and the arrows: a held
   Enter doesn't press the button a question puts under it.
 - **Letters do nothing** in a text field, with ctrl, alt or ⌘ held, while composing, or
-  while ⌘K is open; under a question only `y`, `esc` and `?` work, and in a drawer or the
-  list only `esc` and `?`. In the `⋯` menu the arrows, `Home` and `End` go through it, `⏎`
+  while ⌘K is open; under a question only `y`, `esc` and `?` work, in a drawer or the
+  list only `esc` and `?`, and in the themes' menu only its own keys, `esc` and `⌘K`. In the `⋯` menu the arrows, `Home` and `End` go through it, `⏎`
   chooses, `esc` and Tab close it, and the one letter that works is `d`, when Drop is in it. What's typed on while a message or a reply is being sent, in the
   half second after a reply's `⏎`, or when a text field goes from under it (a card answered
   elsewhere), isn't taken for letters either, until a pause of 2 seconds.
@@ -475,7 +509,7 @@ chat.
 
 **A line is HTML the server escaped**: its text, with each run in a style a `<span>`
 whose classes say how it looks, never a style of its own (the page's CSP allows none).
-The screen is a terminal panel, the same in the page's light and dark: a dark
+The screen is a terminal panel, the same in every theme, light and dark: a dark
 background with light text, and xterm's 256 colours as they are, so each pair of
 colours reads as it did in the pane. `c0`…`c255` are the colours as text and
 `g0`…`g255` as a background; a true colour is the nearest of the 240 past the 16.

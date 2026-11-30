@@ -2,7 +2,7 @@
 // them (?). A letter does what the task's button for it does (strip.js, head.js), to the task
 // that's open; the highlight j and k move is the keyboard's own place in the sidebar (side.js).
 // Nothing here is sent to a pane. What's on top of the page takes the keys: ⌘K, then the
-// list, then the ⋯ menu, then a question, then a drawer. Also where the keyboard goes back
+// list, then a menu (the themes', ⋯), then a question, then a drawer. Also where the keyboard goes back
 // to once one of those closes.
 "use strict";
 
@@ -31,6 +31,7 @@ const KEYS = [
   ]],
   ["Everywhere", [
     ["y", "yes to the question (not to Drop anyway)"],
+    ["t", "the theme, and light or dark"],
     ["esc", "close what's open, cancel, or leave the message box"],
     ["?", "this list"],
   ]],
@@ -45,9 +46,9 @@ const onPage = () => !document.activeElement || document.activeElement === docum
 function typedInto(el) {
   return !!(el && el.closest && (el.isContentEditable || el.closest("input, textarea, select")));
 }
-/** What's on top of the page, which takes the keys: "jump", "list", "menu", "question", "drawer" or "". */
+/** What's on top of the page, which takes the keys: "jump", "list", "themes", "menu", "question", "drawer" or "". */
 function onTop() {
-  return pal.on ? "jump" : listEl.classList.contains("on") ? "list" : menuOn ? "menu" : act.confirm ? "question" : act.drawer ? "drawer" : "";
+  return pal.on ? "jump" : listEl.classList.contains("on") ? "list" : themesOn() ? "themes" : menuOn ? "menu" : act.confirm ? "question" : act.drawer ? "drawer" : "";
 }
 
 // A text field can go from under what's being typed into it (a card answered elsewhere, a
@@ -107,6 +108,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (!typing && moveKey(e)) return void e.preventDefault();
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (onTop() === "themes") return void (themesKey(e) && e.preventDefault());
   if (menuKey(e) || sideKey(e) || letter(e)) e.preventDefault();
 });
 
@@ -121,6 +123,7 @@ function letter(e) {
   if (e.key in SIDE_KEYS) return sideLetter(e.key);
   if (Object.hasOwn(ACT_KEYS, e.key)) return pressAct(ACT_KEYS[e.key]);
   if (e.key === "n") goTo(nextNeeding());
+  else if (e.key === "t") return openThemes(true);
   else if (e.key === "i") return toBox();
   return e.key === "n";
 }
@@ -139,6 +142,7 @@ function escape(typing) {
   const top = onTop();
   typedIn = null; // whatever it was, the person has stopped
   if (top === "list") openList(false);
+  else if (top === "themes") openThemes(false);
   else if (top === "menu") openMenu(false);
   else if (top === "question") confirmed(false);
   else if (top === "drawer") closeDrawer();

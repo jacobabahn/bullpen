@@ -1,5 +1,5 @@
 // Starts the page, and what the person does that isn't an action (act.js): picking what's
-// shown, opening a tool line, the theme (its keys are keys.js's). Last: the scripts before it are what it uses.
+// shown, opening a tool line (its keys are keys.js's, the theme themes.js's). Last: the scripts before it are what it uses.
 "use strict";
 
 // ---------- what the person does ----------
@@ -15,7 +15,6 @@ document.addEventListener("click", (e) => {
   }
   if (e.target.closest("#earlier")) return void readEarlier();
   if (e.target.closest("#jump")) return openPalette(true);
-  if (e.target.closest("#theme")) return toggleTheme();
   const side = e.target.closest("#side [data-side]");
   if (side) return pressSide(side, e.altKey);
   const on = e.target.closest('#side a[aria-current="page"]'); // pressed while shown, its address is the same
@@ -34,13 +33,6 @@ $("pal-in").addEventListener("input", (e) => {
   pal.i = 0;
   drawPalette();
 });
-
-function toggleTheme() {
-  const root = document.documentElement;
-  const now = root.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-  root.dataset.theme = now === "dark" ? "light" : "dark";
-  try { localStorage.setItem("theme", root.dataset.theme); } catch (e) { /* kept for this visit only */ }
-}
 
 /** Keep the coordinator the person went to, to open a page with no address on. */
 function keepLast(sel) {
@@ -108,10 +100,6 @@ function openFirst() {
 }
 
 readFold();
-try {
-  const t = localStorage.getItem("theme");
-  if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
-} catch (e) { /* the system's theme */ }
 $("groups").addEventListener("scroll", markBeyond, { passive: true });
 window.addEventListener("resize", markBeyond);
 window.addEventListener("hashchange", picked);

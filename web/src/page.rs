@@ -17,6 +17,8 @@ const CSS: &str = "text/css; charset=utf-8";
 const FILES: &[(&str, &str, &str)] = &[
     ("/", HTML, include_str!("page/index.html")),
     ("/app.css", CSS, include_str!("page/app.css")),
+    ("/themes.css", CSS, include_str!("page/themes.css")),
+    ("/themes.js", JS, include_str!("page/themes.js")),
     ("/base.js", JS, include_str!("page/base.js")),
     ("/width.js", JS, include_str!("page/width.js")),
     ("/sections.js", JS, include_str!("page/sections.js")),
