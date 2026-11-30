@@ -20,3 +20,8 @@ miniz_oxide.opt-level = 3
 ttf-parser.opt-level = 3
 bullpen-draw.opt-level = 3
 adler2.opt-level = 3
+
+# A debug build keeps the line numbers a panic's backtrace names, not the variables a
+# debugger would show: less to write for each of the tests' programs.
+[profile.dev]
+debug = "line-tables-only"
