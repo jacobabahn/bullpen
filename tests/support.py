@@ -218,6 +218,8 @@ def make_project():
     sh("git", "init", "-q", "-b", "main", repo)
     sh("git", "-C", repo, "config", "user.email", "t@example.com")
     sh("git", "-C", repo, "config", "user.name", "T")
+    for at, key in ((origin, "receive.autogc"), (repo, "maintenance.auto")):  # no gc to look for
+        sh("git", "-C", at, "config", key, "false")
     Path(repo, "README").write_text("hi\n")
     sh("git", "-C", repo, "add", ".")
     sh("git", "-C", repo, "commit", "-qm", "init")
