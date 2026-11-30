@@ -146,10 +146,10 @@ lines come as a turn of their own once it is done.
 
 - It knows its coordinator by the pane it runs in (`REX_BLOCK`). An agent that
   coordinates several repositories (`up --here` in each) has one waiter for all of
-  those whose news is `wake`; the first with news wakes it, and one whose state can't be read or
-  written is left out. In any other
-  pane, unless news is `wake`, or while news is paused, it exits at once: that is
-  all another Claude session in the folder pays for the hook.
+  those whose news is `wake`; the first with news wakes it, and one whose state
+  can't be read or written is left out. In any other pane, unless news is `wake`,
+  or while news is paused, it exits at once: that is all another Claude session in
+  the folder pays for the hook.
 - Claude Code starts one per turn end and stops none, so the newest owns the
   wait (`news-c1.wait` names it) and an older one goes quietly within a second.
 - A coordinator is woken once a minute at most. A batch that settles sooner

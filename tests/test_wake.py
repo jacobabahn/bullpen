@@ -327,7 +327,18 @@ class WaiterTest(WakeCase):
         self.assertIn("Which one?", p.stderr.read())
 
     def test_a_repo_that_failed_and_couldnt_give_its_wait_up_gets_its_news_typed_later(self):
+        self.news_of_a_repo_shut_while_it_waited()
+
+    def test_a_repo_whose_cursor_cant_be_written_gets_its_news_typed_later(self):
+        self.news_of_a_repo_shut_while_it_waited(lock=True)
+
+    def news_of_a_repo_shut_while_it_waited(self, lock=False):
+        """lock: shop's read lock is there, as once anything has read its news."""
         shop = self.second_repo("wake")
+        if lock:
+            (shop.parent / "news-c1.lock").touch()
+        else:
+            (shop.parent / "news-c1.lock").unlink(missing_ok=True)
         log = shop.parent / "news.log"
         (shop.parent / "news-c1.cursor").write_text(str(log.stat().st_size))  # it has read the switch
         p = self.wake()
@@ -353,7 +364,9 @@ class WaiterTest(WakeCase):
         self.assertIn("In the shop?", self.typed()[-1][1])
         self.ask(self.tid, "Which one?")
         self.assertEqual(p.wait(timeout=15), 2)
-        self.assertIn("Which one?", p.stderr.read())
+        said = p.stderr.read()
+        self.assertIn("Which one?", said)
+        self.assertNotIn("In the shop?", said)
 
     def test_a_guides_section_comes_behind_a_margin(self):
         p = self.wake()

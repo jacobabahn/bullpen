@@ -311,6 +311,9 @@ impl Waiter {
             return Ok(Step::Wait);
         }
         let end = new.last().map_or(cursor, |r| r.end);
+        // where it is already: a cursor that can't be written fails here, with nothing said,
+        // and only this repo drops out
+        set_news_cursor(&self.repo, cursor, &self.cid)?;
         // From here to the exit nothing stops it: printing and moving the cursor go together.
         hold_signals();
         self.over = true;

@@ -437,6 +437,24 @@ fn a_wake_stays_one_when_its_own_notes_cant_be_written() {
 }
 
 #[test]
+fn nothing_is_said_when_the_cursor_cant_be_written() {
+    let homes = [Home::new(), Home::new()];
+    let mut both: Vec<Waiter> = homes.iter().map(|h| h.waiter("Stop", 0).unwrap()).collect();
+    both[0].say = |_| panic!("it was said");
+    let lock = lock_path(&homes[0].repo(), "c1");
+    std::fs::write(lock, "").unwrap(); // there, as once anything has read its news
+    homes[0].log(1, "BP-9", "needs");
+    let shut = ReadOnly::new(&homes[0]);
+    assert_eq!(look(&mut both, t(1)).unwrap(), None);
+    assert_eq!(look(&mut both, t(10)).unwrap(), None);
+    homes[1].log(11, "BP-1", "needs");
+    assert_eq!(look(&mut both, t(11)).unwrap(), None);
+    assert_eq!(look(&mut both, t(20)).unwrap(), Some(2));
+    drop(shut);
+    assert_eq!(homes[0].cursor(), 0); // its line is the next reader's
+}
+
+#[test]
 fn one_that_fails_goes_and_the_rest_wait_on() {
     for broken in [0, 1] {
         let homes = [Home::new(), Home::new()];

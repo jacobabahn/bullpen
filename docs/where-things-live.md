@@ -12,7 +12,8 @@
   reviewer's on the task's `review`, a coordinator's on its entry in the repo's
   `config.json` (with when, `chat_at`; its `started` is when it was made a coordinator).
   `resume`, and a hand-back to a worker whose pane is gone, take the worker's own
-  (`--resume <chat>`), never the reviewer's beside it in the worktree. When a `/clear` starts a new conversation, the agent's Stop hook moves its `chat`: the worker's turn
+  (`--resume <chat>`), never the reviewer's beside it in the worktree. When a `/clear`
+  starts a new conversation, the agent's Stop hook moves its `chat`: the worker's turn
   record (`turns/<ID>.json` beside the tasks) keeps its `session` and `transcript`, and a
   coordinator's `news-<id>.wait` keeps them as `chat`, with when (`at`), for each
   coordinator in the pane; whichever of a coordinator's two was recorded last is its own.
