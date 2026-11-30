@@ -4,6 +4,7 @@ local bare repo as origin.
 Run the tests: python3 tests/run.py (or python3 -m unittest discover -s tests).
 """
 
+import atexit
 import datetime as dt
 import hashlib
 import json
@@ -203,6 +204,40 @@ def wait_for_jobs(test, running, held, secs=30):
         test.fail(f"a background job the test's commands started is still running after {secs}s")
 
 
+PROJECT = "BULLPEN_TESTS_PROJECT"  # in the environment: the folder make_project made, for each process of tests/run.py
+
+
+def make_project():
+    """Make the project each test starts with (proj, with one commit, and origin.git, its
+    bare origin) in a folder of its own, which each test copies: git's hooks' samples left out.
+    tests/run.py makes it once for all its processes; a test run any other way, once for its own."""
+    d = tempfile.mkdtemp(prefix="bullpen-tests-project-")
+    atexit.register(shutil.rmtree, d, ignore_errors=True)
+    origin, repo = f"{d}/origin.git", f"{d}/proj"
+    sh("git", "init", "-q", "--bare", "-b", "main", origin)
+    sh("git", "init", "-q", "-b", "main", repo)
+    sh("git", "-C", repo, "config", "user.email", "t@example.com")
+    sh("git", "-C", repo, "config", "user.name", "T")
+    Path(repo, "README").write_text("hi\n")
+    sh("git", "-C", repo, "add", ".")
+    sh("git", "-C", repo, "commit", "-qm", "init")
+    sh("git", "-C", repo, "remote", "add", "origin", origin)
+    sh("git", "-C", repo, "push", "-q", "-u", "origin", "main")
+    for hooks in (f"{origin}/hooks", f"{repo}/.git/hooks"):
+        for f in Path(hooks).glob("*.sample"):
+            f.unlink()
+    os.environ[PROJECT] = d
+    return d
+
+
+def copy_project(to):
+    """Copy the project into a test's folder, its origin the copy there."""
+    made = os.environ.get(PROJECT) or make_project()
+    shutil.copytree(made, to, dirs_exist_ok=True)
+    config = to / "proj" / ".git" / "config"
+    config.write_text(config.read_text().replace(f"{made}/", f"{to}/"))
+
+
 class BullpenTest(unittest.TestCase):
     """A project with a local origin, fake rex and gh, and its own state folder.
     The test classes of each area build on it."""
@@ -217,17 +252,8 @@ class BullpenTest(unittest.TestCase):
         for name in ("rex", "gh"):  # tests/fakes, built by tests/run.py
             (fake / name).symlink_to(ROOT / "target" / f"fake-{name}")
         self.fake = fake
-        origin = self.tmp / "origin.git"
-        sh("git", "init", "-q", "--bare", "-b", "main", str(origin))
+        copy_project(self.tmp)
         self.repo = self.tmp / "proj"
-        sh("git", "init", "-q", "-b", "main", str(self.repo))
-        sh("git", "-C", str(self.repo), "config", "user.email", "t@example.com")
-        sh("git", "-C", str(self.repo), "config", "user.name", "T")
-        (self.repo / "README").write_text("hi\n")
-        sh("git", "-C", str(self.repo), "add", ".")
-        sh("git", "-C", str(self.repo), "commit", "-qm", "init")
-        sh("git", "-C", str(self.repo), "remote", "add", "origin", str(origin))
-        sh("git", "-C", str(self.repo), "push", "-q", "-u", "origin", "main")
         # A board of the test's own: bullpen never builds the real one (BULLPEN_BOARD set),
         # and never builds, or takes the build lock in, this checkout (BULLPEN_NO_BUILD):
         # the tests that are about building (test_board_build's) build a copy, without it.

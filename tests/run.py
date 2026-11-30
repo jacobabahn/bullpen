@@ -154,6 +154,8 @@ def discover():
 def run_tests(names, jobs, slowest=0):
     """Run the tests with these IDs across CPUs and print how it went. Returns the modules
     that had a failure, and those that skipped a test."""
+    import support
+    support.make_project()  # the project each test copies, once for every process
     start = time.monotonic()
     ran = skipped = 0
     bad, times, failed, missed = [], {}, set(), set()
