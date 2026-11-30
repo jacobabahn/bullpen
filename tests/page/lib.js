@@ -27,7 +27,14 @@ function pageFolder(src, to) {
 
 /** In the page, before its scripts: the server's part. `stage` is what a check changes and
  * reads: the snapshot, the chat, what each route answers, and what was asked of it. */
-function standIn({ fleet: first, chat, storage, refuse }) {
+function standIn({ fleet: first, chat, storage, refuse, now }) {
+  const Real = Date; // not Playwright's clock: it keeps what a timer or a frame throws to itself
+  if (now) {
+    window.Date = class extends Real {
+      constructor(...at) { super(...(at.length ? at : [now])); }
+      static now() { return now; }
+    };
+  }
   if (refuse) Object.defineProperty(window, "localStorage", { get() { throw new Error("refused"); } });
   for (const [k, v] of Object.entries(storage || {})) if (localStorage.getItem(k) === null) localStorage.setItem(k, v);
   const stage = window.stage = {
@@ -130,8 +137,7 @@ class Check {
     p.setDefaultTimeout(PATIENCE);
     p.on("pageerror", (e) => this.errors.push(e.message));
     if (clock) await p.clock.install({ time: NOW });
-    else await p.clock.setFixedTime(NOW);
-    await p.addInitScript(standIn, { fleet: f, chat, storage, refuse });
+    await p.addInitScript(standIn, { fleet: f, chat, storage, refuse, now: clock ? 0 : NOW });
     if (stage) await p.addInitScript((s) => Object.assign(window.stage, s), stage);
     await p.goto(this.url + hash);
     const view = new View(p);

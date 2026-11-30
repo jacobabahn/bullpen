@@ -69,7 +69,7 @@ files (`web/src/page/`), loaded from `file://`, with the server stood in for. No
 runs, and the live page is never touched.
 
 ```sh
-python3 tests/page/run.py                 # every area, side by side: about 15 s
+python3 tests/page/run.py                 # every area, side by side: about 11 s
 python3 tests/page/run.py keys width      # only these areas
 python3 tests/page/run.py keys -k accept  # only the checks whose rule has this word
 python3 tests/page/run.py --slowest 10    # and list the 10 slowest
@@ -81,6 +81,7 @@ python3 tests/page/run.py --page DIR      # another copy of web/src/page (a base
 | `sidebar` | the sections and rows, what's open and closed, the counts, `n`, what a page with no address opens |
 | `keys` | what each key does, the question, when letters do nothing, where the keyboard goes afterwards |
 | `header` | the header, `⋯`, the strip and the actions, toasts |
+| `order` | the order of the sidebar's sections: dragged, moved with keys, kept |
 | `width` | the sidebar's width |
 | `chat` | the items, reading a chat and its stream, the cards, the composer, the drawers, `>_` |
 | `phone` | the list, sizes to press, what fits at 390 and 320 px |
@@ -122,7 +123,8 @@ is a file whose exports are its rules, each with its check:
 - Wait on a condition (`sees`), never for a time. For a rule about time open with
   `clock: true` and move it on (`pass(1000)`). `settle` is for a check that something does
   *not* happen.
-- A check opens its own page, and fails by itself when the page throws.
+- A check opens its own page, and fails by itself when the page throws (but not from a timer
+  or a frame with `clock: true`: Playwright's clock keeps those).
 - Don't go through every width, theme and state: take the ones that tell. See it fail
   with the rule broken before you keep it.
 - A fault that's known and not fixed yet has its check marked `known("L45", ...)`, with its
