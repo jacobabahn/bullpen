@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/screen.css">
 <script src="/base.js" defer></script>
+<script src="/width.js"></script><!-- not deferred: the sidebar's width is there before the first paint -->
 <script src="/sections.js" defer></script>
 <script src="/side.js" defer></script>
 <script src="/chat.js" defer></script>
@@ -40,6 +41,8 @@
     <div class="counts" id="counts"></div>
     <div class="groups" id="groups"><div class="side-note">Reading what bullpen runs…</div></div>
   </nav>
+  <div class="grip" id="grip" role="separator" tabindex="0" aria-orientation="vertical" aria-label="The sidebar's width" aria-controls="side"
+    title="Drag to set the sidebar's width; double-click to set it back"></div>
   <main class="main" id="main"></main>
 </div>
 <div class="veil" id="veil">
