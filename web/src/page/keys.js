@@ -35,6 +35,7 @@ const KEYS = [
 ];
 const HELD = new Set(["j", "k", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"]); // the keys that go on while held
 const PAUSE = 2000; // typing that's cut off has stopped after this long without a key
+const BURST = 500; // a key this soon after the ⏎ that sent a reply is typing on, not a letter
 
 // ---------- where a key goes ----------
 const onPage = () => !document.activeElement || document.activeElement === document.body;
@@ -48,35 +49,43 @@ function onTop() {
 }
 
 // A text field can go from under what's being typed into it (a card answered elsewhere, a
-// message on its way, its box off meanwhile): what's typed on isn't taken for letters.
+// message or a reply on its way, its box off meanwhile): what's typed on isn't taken for
+// letters.
 let typedIn = null; // the field typed in last, until it's left
 let typedAt = 0; // when, by its key's timeStamp
+let pause = PAUSE; // and how long after that a key is still typing on
 function noteTyped(e) {
-  const left = e.key === "Tab" || (e.key === "Enter" && e.target.closest("[data-reply]"));
-  typedIn = left ? null : e.target;
+  typedIn = e.key === "Tab" ? null : e.target;
   typedAt = e.timeStamp;
+  pause = e.key === "Enter" && e.target.closest("[data-reply]") ? BURST : PAUSE;
 }
 document.addEventListener("pointerdown", (e) => {
   typedIn = null;
-  if (e.pointerType === "mouse" && !e.target.closest("#composer")) leftBox();
+  if (e.pointerType === "mouse" && !e.target.closest("#composer, [data-reply]")) leftBox();
 });
 document.addEventListener("focusin", (e) => {
-  if (!typedInto(e.target)) typedIn = null;
+  if (typedInto(e.target)) return;
+  typedIn = null;
+  leftBox();
 });
 /** Was this letter meant for the field that went? */
 function cutOff(e) {
   if (!onPage()) return false;
-  if (boxComes()) return true;
-  const went = typedIn && (!typedIn.isConnected || typedIn.disabled) && e.timeStamp - typedAt < PAUSE;
-  if (went) typedAt = e.timeStamp; // until they stop
-  else typedIn = null;
-  return !!went;
+  const went = typedIn && (!typedIn.isConnected || typedIn.disabled) && e.timeStamp - typedAt < pause;
+  if (!went && !boxComes()) {
+    typedIn = null;
+    return false;
+  }
+  typedAt = e.timeStamp; // until they stop
+  pause = PAUSE;
+  return true;
 }
 
 // ---------- the keys ----------
 document.addEventListener("keydown", (e) => {
   const typing = typedInto(e.target);
   if (typing) noteTyped(e);
+  if (act.confirm && !e.repeat) act.confirm.down = e.timeStamp;
   if (e.isComposing || e.keyCode === 229) return; // 229: Safari's key that ends a composition
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();
@@ -137,17 +146,18 @@ function escape(typing) {
 
 // ---------- the keyboard's place ----------
 /** Where the keyboard is, to go back to once what's opening over the page has closed: a
- * function that goes there, if the keyboard was in what closed. A row and a header's button
- * are found again after a redraw; a text field is never gone back to. */
+ * function that goes there, if the keyboard was in what closed. A row, a button and the
+ * drawer are found again after a redraw; a text field is never gone back to. */
 function placeNow() {
   const el = onPage() || typedInto(document.activeElement) ? null : document.activeElement;
   const { k, act: action, confirm: answer } = el ? el.dataset : {};
+  const inDrawer = el && el.closest("#drawer") ? { ...el.dataset } : {};
   return () => {
     if (!onPage()) return;
     const again = k ? [...$("side").querySelectorAll("[data-k]")].find((x) => x.dataset.k === k)
       : action ? document.querySelector(`.head [data-act="${action}"]`)
-      : answer && act.confirm && !act.confirm.force ? document.querySelector(`#confirm [data-confirm="${answer}"]`) : null;
-    const to = el && el.isConnected ? el : again;
+      : answer && act.confirm ? document.querySelector(`#confirm [data-confirm="${act.confirm.force ? "no" : answer}"]`) : null;
+    const to = el && el.isConnected ? el : again || drawerPlace(inDrawer);
     if (to) to.focus({ preventScroll: true });
   };
 }

@@ -16,7 +16,7 @@ const act = {
   instead: false, // "No, and tell Claude…" was pressed: the composer asks what instead
   confirm: null, // an accept's or a drop's question, asked first (askFirst)
   drawer: null, // {kind: diff|tour, key, state, data, error, open, steps, from}
-  replied: {}, // "repo/id" -> {sending, sent, error}: a reply to the coordinator's question
+  replied: {}, // "repo/id" -> {sending, back, sent, error}: a reply to the coordinator's question (back: the cursor goes back to its line)
   drafts: {}, // "repo/id" -> what's typed in its reply line
   sending: new Map(), // the chats whose composer's words are on their way, by key: whether the cursor goes back there
   went: 0, // how many times the prompt shown has gone: a press answered after that is about one gone
@@ -208,7 +208,8 @@ const READ = 1000; // how long a question that changed is there before a key say
 
 /** Ask before an accept or a drop of the task shown: the question is that task's, as it
  * is now ({action, key, status, force, error}), and the keyboard goes back (`from`) to
- * where it was. `drawn` is what it says, `changed` when that last changed while it showed. */
+ * where it was. `drawn` is what it says, `changed` when that last changed while it showed,
+ * `down` when the last key went down (keys.js). */
 function askFirst(action, sel, more) {
   const r = rowFor(sel);
   const from = act.confirm ? act.confirm.from : placeNow();
@@ -259,9 +260,9 @@ function drawConfirm() {
 function unread() {
   act.confirm.changed = performance.now();
 }
-/** Is a press too soon after the question changed to be an answer to it? By when the key
- * went down, so one that was waiting behind a redraw is too. */
-const tooSoon = (e) => e.timeStamp - act.confirm.changed < READ;
+/** Is a press too soon after the question changed to be an answer to it? By when its key
+ * went down, so one that was waiting behind a redraw is too, and a Space held over it. */
+const tooSoon = (e) => (act.confirm.down ?? e.timeStamp) - act.confirm.changed < READ;
 
 function closeConfirm() {
   const c = act.confirm;

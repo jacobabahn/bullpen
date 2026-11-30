@@ -49,14 +49,16 @@ function backToBox() {
   const on = document.activeElement;
   if (!onTop() && (onPage() || on === $("say") || on === $("send"))) toBox();
 }
-/** Is it going back there, once the words on their way are sent? */
+/** Are words typed here (or a reply's, in its line) on their way, the person still there? */
 function boxComes() {
   const sel = route();
-  return !!sel && act.sending.get(keyOf(sel)) === true;
+  const reply = sel && act.replied[keyOfTask(sel)];
+  return !!sel && (act.sending.get(keyOf(sel)) === true || !!(reply && reply.sending && reply.back));
 }
-/** The person has left the box: it isn't going back. */
+/** The person has gone elsewhere: the cursor isn't going back to the box, or a reply's line. */
 function leftBox() {
   for (const k of act.sending.keys()) act.sending.set(k, false);
+  for (const r of Object.values(act.replied)) r.back = false;
 }
 
 /** The dock again (its placeholder changed), keeping what's typed. */

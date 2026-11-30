@@ -248,13 +248,13 @@ an agent's pane.
   Enter doesn't press the button a question puts under it.
 - **Letters do nothing** in a text field, with ctrl, alt or ⌘ held, while composing, or
   while ⌘K is open; under a question only `y`, `esc` and `?` work, and in a drawer or the
-  list only `esc` and `?`. What's typed on while a message is being sent, or when a text
-  field goes from under it (a card answered elsewhere; until a pause of 2 seconds), isn't
-  taken for letters either.
+  list only `esc` and `?`. What's typed on while a message or a reply is being sent, in the
+  half second after a reply's `⏎`, or when a text field goes from under it (a card answered
+  elsewhere), isn't taken for letters either, until a pause of 2 seconds.
 - **Afterwards** the keyboard is back where it was (a row, a header's button) or on the
-  page, never in the message box: after a message is sent the cursor goes back there only if
-  you haven't gone elsewhere meanwhile. A drawer has the keyboard while it's open, so the
-  arrows scroll it.
+  page, never in the message box: after a message is sent the cursor goes back there (and to
+  a reply's line when it's refused) only if you haven't gone elsewhere meanwhile. A drawer
+  has the keyboard when it opens, and again after ⌘K or the list, so the arrows scroll it.
 
 ## Chats
 

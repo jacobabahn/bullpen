@@ -56,9 +56,12 @@ function drawPalette() {
   pal.picks = picks;
 }
 
-function openPalette(on) {
+/** Open ⌘K, or close it: back to where the keyboard was, unless it goes to a row (`back`). */
+function openPalette(on, back = true) {
   if (on) openList(false);
-  if (pal.on && act.confirm) unread(); // it may have changed under this
+  if (on && !pal.on) pal.from = placeNow();
+  const was = pal.on;
+  if (was && act.confirm) unread(); // it may have changed under this
   pal.on = on;
   pal.q = "";
   pal.i = 0;
@@ -66,6 +69,7 @@ function openPalette(on) {
   drawPalette();
   if (on) $("pal-in").focus();
   else $("pal-in").blur(); // a hidden field can keep the keyboard
+  if (was && !on && back) pal.from();
 }
 
 /** A key while ⌘K is open. */
@@ -88,8 +92,8 @@ function jumpKey(e) {
  * since. */
 function goTo(r) {
   if (!r) return;
-  openPalette(false);
   const here = isSel(r, route());
+  openPalette(false, here);
   keepLast(r);
   reveal(r);
   drawSide();

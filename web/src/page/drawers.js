@@ -74,9 +74,14 @@ function drawDrawer() {
     h("div", { class: "drawer-b", tabindex: "-1", role: "group", "aria-label": title }, body)));
   const now = $("drawer"), box = now.querySelector(".drawer-b");
   box.scrollTop = top;
-  if (!was) return;
-  const at = ["step", "file", "close"].find((k) => k in was); // the keyboard stays on the same control
-  ((at && now.querySelector(`[data-${at}="${was[at]}"]`)) || box).focus({ preventScroll: true });
+  if (was || (!old && onPage())) drawerPlace(was || {}).focus({ preventScroll: true });
+}
+
+/** Where the keyboard goes in the drawer that's open: the control it was on (by its data-),
+ * else what scrolls. */
+function drawerPlace(was) {
+  const el = $("drawer"), at = ["step", "file", "close"].find((k) => k in was);
+  return el && ((at && el.querySelector(`[data-${at}="${was[at]}"]`)) || el.querySelector(".drawer-b"));
 }
 
 function diffBody(c, sel) {

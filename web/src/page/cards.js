@@ -160,12 +160,17 @@ async function sendReply(form) {
   const sel = route(), k = form.dataset.reply, input = form.querySelector("input");
   const text = input.value.replace(/\s+/g, " ").trim();
   if (!sel || !text) return;
-  act.replied[k] = { sending: true };
+  const mine = (act.replied[k] = { sending: true, back: true });
   drawItems(false);
   const out = await post(actUrl(sel, "reply"), { text });
   act.replied[k] = out.ok ? { sent: text } : { error: out.error };
   if (out.ok) delete act.drafts[k];
   drawItems(false);
+  const line = $("col") && $("col").querySelector(`[data-reply="${CSS.escape(k)}"] input`);
+  if (line && mine.back && onPage() && !onTop()) { // refused: to be put right
+    line.focus();
+    line.setSelectionRange(line.value.length, line.value.length);
+  }
 }
 
 /** Keep what has focus in the chat's column (a reply line) across a redraw. */
