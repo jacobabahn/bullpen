@@ -382,10 +382,11 @@ options that are buttons large enough for a thumb, each with its key.
       kind, and say which way one is that's scrolled out of sight. The server's groups
       (`needs`, `active`, `done`) stay, for ⌘K and `n`.
     - **Its width is the person's**: its right edge is dragged (or moved with the keys, as
-      a `separator`), from 260 px to what leaves the main part 420, where the chat's header
-      and a card still fit; 356 to begin with, and on a double-click. It's kept in that
-      browser and there before the first paint; a window too small for it shows what fits
-      and changes nothing kept. A phone has no edge to drag (BP-252).
+      a `separator`), from 260 px to what leaves the main part 420, where a card still
+      fits and the chat's header does with its actions over its title (the confirm opens
+      under them, however many rows they take); 356 to begin with, and on a double-click.
+      It's kept in that browser and there before the first paint; a window too small for it
+      shows what fits and changes nothing kept. A phone has no edge to drag (BP-252).
     - A page opened with no address goes to the coordinator last opened in that browser,
       else the first live one; a phone's stays on the list.
 27. **⌘K** finds any of them by ID, title or repository; `n` first, the next that needs

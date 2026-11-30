@@ -260,7 +260,7 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
 /* ---------- chat header ---------- */
 .head { padding: calc(12px + env(safe-area-inset-top)) 20px 12px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap-reverse; gap: 8px 16px; align-items: flex-end; background: var(--page); }
 .back { display: none; }
-.head-main { min-width: 0; flex: 1 1 220px; } /* with less than that beside them, the actions go over it: where they were, and clear of the confirm */
+.head-main { min-width: 0; flex: 1 1 220px; } /* with less than that beside them, the actions go over it, where they were, in as many rows as they take */
 .head-l1 { display: flex; gap: 8px; align-items: center; font-size: 12.5px; color: var(--ink-2); flex-wrap: wrap; }
 .head-l1 .id { font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; }
 .head-title { font: 600 18px/1.3 var(--round); letter-spacing: -.005em; margin: 3px 0 0; max-width: 60ch; }
@@ -480,7 +480,7 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
 .btn .m { width: 13px; height: 13px; }
 .actions .risk { margin-right: 4px; }
 
-.confirm { position: absolute; right: 20px; top: 64px; width: 340px; background: var(--raised); border-radius: 14px;
+.confirm { position: absolute; right: 20px; top: var(--under, 64px); width: 340px; background: var(--raised); border-radius: 14px;
   box-shadow: 0 0 0 1px var(--line-2), var(--shadow); padding: 16px; z-index: 12; }
 .confirm.risky { box-shadow: 0 0 0 1.5px var(--red), var(--shadow); }
 .confirm h4 { margin: 0 0 6px; font: 600 15px/1.35 var(--round); }

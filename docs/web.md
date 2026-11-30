@@ -179,7 +179,9 @@ first paint. The page draws what the server sends and decides little itself.
   the main part 420 (Esc during a drag puts it back, and a double-click sets the usual
   356). The edge takes the keyboard too: left and right move it 16 px, Home and End go to
   its limits, Enter sets the usual. The list keeps its place meanwhile. A window too small
-  for the width shows what fits, and a bigger one has it back.
+  for the width shows what fits, and a bigger one has it back. With little room beside the
+  chat's title its actions go over it, in as many rows as they take, and the confirm opens
+  under them.
 - **⌘K** (ctrl-K) finds any row by ID, title or repository, in the server's groups (Needs
   you, Active, Done); its first row is the next that needs you. **n** ([Keys](#keys))
   goes straight there, and on to the next each time: what needs you or stopped
