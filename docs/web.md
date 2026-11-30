@@ -142,9 +142,10 @@ or close), `done` (closed in the last two days) or `active` (the rest). A coordi
 The page is the files in `web/src/page/` (`index.html`, `app.css` and a script for each
 thing it does), built into the program as they are (`web/src/page.rs`): plain JavaScript
 with no build step, and the system's fonts, nothing fetched from anywhere else. Its
-scripts share one scope and run in the order `index.html` names them: `base.js` (what
-they all use) first, `app.js` (which starts the page) last. It draws what the server
-sends and decides little itself.
+scripts share one scope and run in the order `index.html` names them, once the page is
+read: `base.js` (what they all use) first, `app.js` (which starts the page) last. Only
+`width.js` (the sidebar's width) runs before them, so that the width is there at the
+first paint. The page draws what the server sends and decides little itself.
 
 - **The sidebar** has a section for each coordinator, in the server's order, which doesn't
   change as things do. Its header is the coordinator's row: its repository, its ID, its
@@ -174,13 +175,18 @@ sends and decides little itself.
   `fleet` event, in place: it keeps its scroll place, the keyboard's and what's moving.
 - **Its keys** are the board's letters, from anywhere on the page, for the sidebar and the
   task that's open ([Keys](#keys)); `?` lists them.
+- **The sidebar's width** is set by dragging its right edge: from 260 px to what leaves
+  the main part 420 (Esc during a drag puts it back, and a double-click sets the usual
+  356). The edge takes the keyboard too: left and right move it 16 px, Home and End go to
+  its limits, Enter sets the usual. The list keeps its place meanwhile. A window too small
+  for the width shows what fits, and a bigger one has it back.
 - **⌘K** (ctrl-K) finds any row by ID, title or repository, in the server's groups (Needs
   you, Active, Done); its first row is the next that needs you. **n** ([Keys](#keys))
   goes straight there, and on to the next each time: what needs you or stopped
   first, then what's ready or finished, then a coordinator blocked at a prompt. Going to a
   row opens its section.
-- **What's open and closed**, and the coordinator last opened, are kept in the browser, as
-  the theme is; with its storage refused they last for the visit. A page opened with no
+- **What's open and closed**, the coordinator last opened and the sidebar's width are kept
+  in the browser, as the theme is; with its storage refused they last for the visit. A page opened with no
   address goes to that coordinator, or the first live one (its own choice isn't kept as
   the last opened); on a phone it opens on the list.
 - **The address** names what's shown: `#bullpen/BP-3` (a task's worker),
@@ -203,8 +209,8 @@ sends and decides little itself.
   waits at one, pressed as a card's are (`answer`, with the prompt's ID, so a prompt that
   changed meanwhile is refused and nothing is pressed: [Prompts](#prompts)), and the
   chat's composer (`tell`, or a coordinator's `say`). No other keys.
-- **On a phone** (720 px wide or less) the sidebar is a screen of its own, with the row you
-  were on outlined, and a chat has a back button to it. The header's actions are a row under it, a card's options are at
+- **On a phone** (720 px wide or less) the sidebar is a screen of its own, as wide as the
+  phone, with the row you were on outlined, and a chat has a back button to it. The header's actions are a row under it, a card's options are at
   least 50 points tall, and a drawer takes the whole screen. The page never scrolls
   sideways: a wide table, code and the pane's screen scroll in their own boxes. On any
   touch screen the inputs are 16 px, so Safari doesn't zoom in, and the page keeps clear of
