@@ -52,12 +52,13 @@ pub fn whose(t: &Obj, id: &str, session: &str, title: impl FnOnce() -> Option<St
 /// The `custom-title` a transcript starts with (Claude Code), or a synthetic title
 /// inferred from an Antigravity transcript's opening `USER_INPUT` prompt.
 pub fn title(transcript: &Path) -> Option<String> {
-    let mut head = String::new();
+    let mut bytes = Vec::new();
     std::fs::File::open(transcript)
         .ok()?
         .take(TITLE_WITHIN)
-        .read_to_string(&mut head)
+        .read_to_end(&mut bytes)
         .ok()?;
+    let head = String::from_utf8_lossy(&bytes);
     if let Some(custom) = head
         .lines()
         .filter(|l| l.contains("\"custom-title\""))

@@ -149,3 +149,49 @@ fn antigravity_stop_hook_reads_transcript_and_fully_idle() {
 
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn antigravity_transcript_tail_handles_split_multibyte_utf8() {
+    let path = std::env::temp_dir().join(format!("bullpen-agy-tail-utf8-{}.jsonl", std::process::id()));
+    let tail_lines = [
+        json!({"step_index": 98, "type": "PLANNER_RESPONSE", "tool_calls": [
+            {"name": "run_command", "args": {"CommandLine": "cargo test", "toolSummary": "Run tests"}}
+        ]}),
+        json!({"step_index": 99, "type": "PLANNER_RESPONSE", "content": "Finished the run. Should I deploy?"}),
+    ];
+    let tail = tail_lines.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n") + "\n";
+
+    // Build a >300 KB transcript and vary the prefix by 0..4 bytes so `len - TRANSCRIPT_TAIL`
+    // is guaranteed to land inside a 3-byte UTF-8 character (`—`, E2 80 94) on a cut line.
+    let pad_line = format!(
+        "{}\n",
+        json!({"step_index": 1, "type": "GENERIC", "content": "—".repeat(120_000)})
+    );
+    for extra in 0..4usize {
+        let mut data = String::new();
+        data.push_str(&format!(
+            "{}\n",
+            json!({"step_index": 0, "type": "USER_INPUT", "content": "x".repeat(extra)})
+        ));
+        data.push_str(&pad_line);
+        data.push_str(&tail);
+        assert!(data.len() as u64 > TRANSCRIPT_TAIL);
+        std::fs::write(&path, &data).unwrap();
+
+        let hook_in = obj(json!({
+            "conversationId": "conv-utf8",
+            "fullyIdle": false,
+            "hookEventName": "Stop",
+            "transcriptPath": path.display().to_string(),
+        }));
+        let rec = record(&hook_in);
+        assert_eq!(rec["said"], "Finished the run. Should I deploy?", "offset +{extra}");
+        assert_eq!(
+            question(s(&rec, "said")).as_deref(),
+            Some("Should I deploy?"),
+            "offset +{extra}"
+        );
+        assert_eq!(jobs_phrase(&rec).as_deref(), Some("cargo test"), "offset +{extra}");
+    }
+    let _ = std::fs::remove_file(&path);
+}

@@ -91,6 +91,9 @@ fn ready(repo: &Repo, t: &mut Obj, a: &Args) -> Res<()> {
     if !strip(&git(&wt, &["status", "--porcelain"], true)?.stdout).is_empty() {
         return fail("uncommitted changes: commit (or discard) them, then run ready again");
     }
+    if let Some(chat) = crate::chat_ids::own_in(s(t, "block")) {
+        t.insert("chat".into(), json!(chat));
+    }
     let summary = summary_text(a, "summary", false)?;
     if let Some(Value::Object(gh)) = t.get_mut("gh").filter(|v| truthy(Some(v))) {
         gh.shift_remove("sent"); // whatever GitHub sent it back for is answered now
@@ -215,6 +218,9 @@ fn finish(repo: &Repo, t: &mut Obj, a: &Args) -> Res<()> {
             "your branch changes {changes} against {base_ref}, so there is something to merge: run `ready` instead, \
              or `finish {id} --keep-branch` if your brief asked for the branch to be kept and not merged"
         ));
+    }
+    if let Some(chat) = crate::chat_ids::own_in(s(t, "block")) {
+        t.insert("chat".into(), json!(chat));
     }
     let summary = summary_text(a, "summary", true)?;
     close_reviewer(t)?;

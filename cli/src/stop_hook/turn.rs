@@ -93,11 +93,22 @@ fn read_agy_transcript(path: &str, has_bg: bool) -> (String, Vec<Value>) {
     let mut text = String::new();
     if !path.is_empty() {
         if let Ok(mut f) = std::fs::File::open(path) {
-            if let Ok(meta) = f.metadata() {
-                let start = meta.len().saturating_sub(TRANSCRIPT_TAIL);
+            let start = f.metadata().ok().map_or(0, |m| m.len().saturating_sub(TRANSCRIPT_TAIL));
+            if start > 0 {
                 let _ = f.seek(SeekFrom::Start(start));
             }
-            let _ = f.read_to_string(&mut text);
+            let mut bytes = Vec::new();
+            if f.read_to_end(&mut bytes).is_ok() {
+                let slice = if start > 0 {
+                    match bytes.iter().position(|&b| b == b'\n') {
+                        Some(nl) => &bytes[nl + 1..],
+                        None => &[],
+                    }
+                } else {
+                    &bytes[..]
+                };
+                text = String::from_utf8_lossy(slice).into_owned();
+            }
         }
     }
     let mut said = String::new();

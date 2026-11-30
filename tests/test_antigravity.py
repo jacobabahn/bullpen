@@ -1,10 +1,11 @@
 """Antigravity CLI (`agy`) as a coordinator, worker, reviewer or tour agent."""
 
 import json
+import subprocess
 import textwrap
 from pathlib import Path
 
-from support import setUpModule, tearDownModule, BullpenTest  # a temp folder for each module
+from support import setUpModule, tearDownModule, BULLPEN, BullpenTest  # a temp folder for each module
 
 
 FAKE_AGY = textwrap.dedent("""\
@@ -464,5 +465,43 @@ class AntigravityTest(BullpenTest):
             if proc2.poll() is None:
                 proc2.kill()
                 proc2.wait()
+
+    def test_antigravity_verdict_records_reviewer_chat_from_own_pane(self):
+        self.bp("config", "--agent", "antigravity")
+        self.bp("up")
+        tid = self.start_task()
+        wt = Path(self.show(tid)["worktree"])
+        (wt / "notes.md").write_text("hi\n")
+        subprocess.run(["git", "add", "notes.md"], cwd=wt, env=self.env, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "add notes"], cwd=wt, env=self.env, check=True, capture_output=True)
+        # Worker runs `ready` from its own pane: records task.chat without waiting for Stop hook
+        w_block = self.block(tid)
+        env_w = {**self.env, "REX_BLOCK": w_block, "ANTIGRAVITY_CONVERSATION_ID": "agy-worker-1"}
+        subprocess.run([str(BULLPEN), "ready", tid, "--summary", "Added notes."], cwd=wt, env=env_w, check=True, capture_output=True)
+        t = self.show(tid)
+        self.assertEqual(t["chat"], "agy-worker-1")
+        self.assertEqual(t["status"], "review")
+        self.assertIsNone(t["review"]["chat"])
+        # Reviewer runs `verdict` from its own pane (closes pane before Stop hook can fire): records review.chat
+        r_block = t["review"]["block"]
+        env_r = {**self.env, "REX_BLOCK": r_block, "ANTIGRAVITY_CONVERSATION_ID": "agy-reviewer-1"}
+        subprocess.run([str(BULLPEN), "verdict", tid, "approve", "--summary", "Looks good."], cwd=wt, env=env_r, check=True, capture_output=True)
+        t = self.show(tid)
+        self.assertEqual(t["status"], "ready")
+        self.assertEqual(t["review"]["chat"], "agy-reviewer-1")
+
+    def test_antigravity_verdict_from_other_pane_does_not_overwrite_reviewer_chat(self):
+        self.bp("config", "--agent", "antigravity")
+        self.bp("up")
+        tid = self.start_task()
+        wt = Path(self.show(tid)["worktree"])
+        (wt / "notes.md").write_text("hi\n")
+        subprocess.run(["git", "add", "notes.md"], cwd=wt, env=self.env, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "add notes"], cwd=wt, env=self.env, check=True, capture_output=True)
+        self.bp("ready", tid, "--summary", "Added notes.", cwd=wt)
+        # Verdict run from another pane (e.g., coordinator) must not record the caller's conversation ID
+        env_other = {**self.env, "REX_BLOCK": "blk-coord", "ANTIGRAVITY_CONVERSATION_ID": "agy-coord-9"}
+        subprocess.run([str(BULLPEN), "verdict", tid, "approve", "--summary", "Approved."], cwd=wt, env=env_other, check=True, capture_output=True)
+        self.assertIsNone(self.show(tid)["review"]["chat"])
 
 

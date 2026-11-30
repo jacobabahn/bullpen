@@ -311,9 +311,7 @@ fn keep_chat(repo: &mut Repo, cid: &str, chat: Option<String>) {
 /// The conversation of the agent running this command (`up --here` from its own pane):
 /// Claude Code's CLAUDE_CODE_SESSION_ID or Antigravity's ANTIGRAVITY_CONVERSATION_ID.
 fn own_chat() -> Option<String> {
-    ["CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"]
-        .into_iter()
-        .find_map(|k| std::env::var(k).ok().filter(|id| !id.is_empty()))
+    crate::chat_ids::own()
 }
 
 #[cfg(test)]

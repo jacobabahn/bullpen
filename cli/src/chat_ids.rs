@@ -55,6 +55,23 @@ pub fn resume(cmd: &[String], t: &Obj) -> (Option<String>, Vec<String>) {
     }
 }
 
+/// The conversation ID of the agent running this command, from its shell environment
+/// (`CLAUDE_CODE_SESSION_ID` or `ANTIGRAVITY_CONVERSATION_ID`).
+pub fn own() -> Option<String> {
+    ["CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"]
+        .into_iter()
+        .find_map(|k| std::env::var(k).ok().filter(|id| !id.is_empty()))
+}
+
+/// `own()`, only when this command runs inside `block`'s pane (`REX_BLOCK == block`), so
+/// a command run by hand or from another agent's pane never overwrites an agent's `chat`.
+pub fn own_in(block: &str) -> Option<String> {
+    if block.is_empty() || std::env::var("REX_BLOCK").ok().as_deref() != Some(block) {
+        return None;
+    }
+    own()
+}
+
 #[cfg(test)]
 #[path = "tests/test_chat_ids.rs"]
 mod tests;
