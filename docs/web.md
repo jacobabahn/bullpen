@@ -337,8 +337,8 @@ an agent's pane.
 - **Afterwards** the keyboard is back where it was (a row, a task's button, `⋯`) or on the
   page, never in the message box: after a message is sent the cursor goes back there (and to
   a reply's line when it's refused) only if you haven't gone elsewhere meanwhile
-  (Esc, Tab, a click; not a focus the page moved itself). A drawer has the keyboard when it
-  opens, and again after ⌘K or the list, so the arrows scroll it.
+  (Esc, but for ⌘K's, Tab or a click; not a focus the page moved itself). A drawer has the
+  keyboard when it opens, and again after ⌘K or the list, so the arrows scroll it.
 
 ## Chats
 

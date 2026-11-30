@@ -62,7 +62,7 @@ function noteTyped(e) {
   typedAt = e.timeStamp;
   pause = e.key === "Enter" && e.target.closest("[data-reply]") ? BURST : PAUSE;
 }
-// Leaving it is the person's own move (Esc, Tab, a click), never a focus the page makes.
+// Leaving it is the person's own move (Esc, but ⌘K's; Tab; a click), never a focus the page makes.
 function left() {
   typedIn = null;
   leftBox();
@@ -125,6 +125,7 @@ document.addEventListener("keydown", (e) => {
 function pressDown(e) {
   const c = act.confirm;
   if (!c || (e.key !== " " && e.key !== "Enter") || !e.target.closest("[data-confirm=yes]")) return;
+  if (e.key === "Enter" && (e.repeat || e.ctrlKey || e.altKey || e.metaKey)) return; // it doesn't click
   if (!e.repeat) c.downs.set(e.key, e.timeStamp);
   else if (!c.downs.has(e.key)) c.downs.set(e.key, -Infinity); // held since before it was on yes
 }
@@ -160,17 +161,15 @@ function pressAct(action) {
 
 /** Esc: close the one thing on top, or leave the text field. Whether it did. */
 function escape(typing) {
-  const top = onTop();
-  typedIn = null; // whatever it was, the person has stopped
+  const top = onTop(), coming = boxComes();
+  left();
   if (top === "list") openList(false);
   else if (top === "themes") openThemes(false);
   else if (top === "menu") openMenu(false);
   else if (top === "question") confirmed(false);
   else if (top === "drawer") closeDrawer();
-  else if (typing || (boxComes() && onPage())) {
-    leftBox();
-    document.activeElement.blur();
-  } else return false;
+  else if (typing || (coming && onPage())) document.activeElement.blur();
+  else return false;
   return true;
 }
 

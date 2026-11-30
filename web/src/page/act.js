@@ -261,10 +261,11 @@ function unread() {
 const tooSoon = (at) => at - act.confirm.changed < READ;
 /** When a press of yes that isn't the mouse's was made: when its key went down, so one that
  * was waiting behind a redraw is too soon, and a Space held over it; a screen reader's has no
- * key. An Enter clicks as it goes down, so with both down this click is its. */
+ * key. With both down the click is the Enter's, which clicks as it goes down; the earlier
+ * says when, so nothing pressed meanwhile makes a held Space an answer. */
 function pressedAt(e) {
   const { downs } = act.confirm, key = ["Enter", " "].find((k) => downs.has(k));
-  const at = key ? downs.get(key) : e.timeStamp;
+  const at = key ? Math.min(...downs.values()) : e.timeStamp;
   downs.delete(key);
   return at;
 }
