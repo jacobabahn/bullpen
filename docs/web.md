@@ -145,7 +145,8 @@ with no build step, and the system's fonts, nothing fetched from anywhere else. 
 scripts share one scope and run in the order `index.html` names them, once the page is
 read: `base.js` (what they all use) first, `app.js` (which starts the page) last. Only
 `themes.js` (the theme) and `width.js` (the sidebar's width) run before them, so that
-both are there at the first paint. The page draws what the server sends and decides little itself.
+both are there at the first paint. The page draws what the server sends and decides little
+itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pages-checks)).
 
 - **The sidebar** has a section for each coordinator, in the server's order until you move
   them (below); it doesn't change as things do. Its header is the coordinator's row: its

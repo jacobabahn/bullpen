@@ -7,6 +7,7 @@ python3 tests/run.py tour local_mode  # only tests whose module, class or name h
 python3 tests/run.py --slowest 20     # and list the 20 slowest
 python3 -m unittest discover -s tests # the same tests one at a time: about 2 minutes (build first)
 bin/bullpen-cargo test --workspace    # the Rust tests: core's, the command line's and the board's
+python3 tests/page/run.py             # bullpen web's page, in headless Chromium: The page's checks, below
 ```
 
 The tests run `bin/bullpen`, which runs the Rust build (`target/bullpen`), and the fake
@@ -60,6 +61,75 @@ its module (below). Each test removes its temp folder when it ends,
 once the background jobs its commands started (`bp`) have ended too.
 Each module runs inside a temp folder of its own and fails if anything is left in it
 afterwards.
+
+## The page's checks
+
+bullpen web's page (docs/web.md) is checked in headless Chromium, by `tests/page/`: its own
+files (`web/src/page/`), loaded from `file://`, with the server stood in for. No server
+runs, and the live page is never touched.
+
+```sh
+python3 tests/page/run.py                 # every area, side by side: about 15 s
+python3 tests/page/run.py keys width      # only these areas
+python3 tests/page/run.py keys -k accept  # only the checks whose rule has this word
+python3 tests/page/run.py --slowest 10    # and list the 10 slowest
+python3 tests/page/run.py --page DIR      # another copy of web/src/page (a base worktree's)
+```
+
+| Area | What it checks |
+| --- | --- |
+| `sidebar` | the sections and rows, what's open and closed, the counts, `n`, what a page with no address opens |
+| `keys` | what each key does, the question, when letters do nothing, where the keyboard goes afterwards |
+| `header` | the header, `⋯`, the strip and the actions, toasts |
+| `width` | the sidebar's width |
+| `chat` | the items, reading a chat and its stream, the cards, the composer, the drawers, `>_` |
+| `phone` | the list, sizes to press, what fits at 390 and 320 px |
+
+They need node and `playwright-core` with its Chromium, which aren't bullpen's: nothing here
+installs or downloads them. `BULLPEN_PLAYWRIGHT` names the `node_modules` folder that has
+it; else it's looked for in `node_modules` in the checkout, or in the main one for a
+worktree (git ignores it, and a link will do, so one link in the main checkout serves every
+worktree). Without them the command says so, checks nothing and exits 0. They aren't part of
+`tests/run.py`: a change to the page runs the areas it touches while it's made, and all of
+them once before `ready`.
+
+A failure says the rule, what was looked at, what was expected and what was there:
+
+```text
+FAIL keys: Accept takes two keys: a only asks, y says yes, once; under a question only y, Esc and ? work
+  a
+  expected ["BP-26: Accept and merge into main?",[]]
+  was      [null,["bullpen/BP-26/accept {}"]]
+```
+
+**Add one for each rule a change makes and each fault it fixes**, one check a rule. An area
+is a file whose exports are its rules, each with its check:
+
+```js
+"i puts the cursor in the message box": async (t) => {
+  const v = await t.open("#bullpen/BP-26");         // the page, at an address, once it's drawn
+  await v.key("i");
+  t.is("the keyboard", await v.at(), "say");        // now
+  await v.key("Escape");
+  await v.sees("out again", () => document.activeElement === document.body, true); // once it comes
+},
+```
+
+- `tests/page/lib.js` has what a check does and asks (`open`, `key`, `click`, `task`,
+  `snapshot`, `send`, `sees`, `posts`, `at`, `covered`, `sideways`, `faint`, ...) and the
+  stand-in for the server (`stage`: what it answers, what was posted);
+  `tests/page/data.js` the staged data. Both are shared: a check changes its own copy.
+- Wait on a condition (`sees`), never for a time. For a rule about time open with
+  `clock: true` and move it on (`pass(1000)`). `settle` is for a check that something does
+  *not* happen.
+- A check opens its own page, and fails by itself when the page throws.
+- Don't go through every width, theme and state: take the ones that tell. See it fail
+  with the rule broken before you keep it.
+- A fault that's known and not fixed yet has its check marked `known("L45", ...)`, with its
+  backlog entry: it's listed, fails no run, and says so once it holds, when its mark comes
+  off.
+
+A scratch script is only for what isn't a lasting rule: a screenshot, one reading of a claim.
 
 ## The machine's settings
 

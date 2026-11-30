@@ -337,6 +337,16 @@ class WebTest(WebCase):
         for f in PAGE.glob("*.js"):
             self.assertEqual("actBtn(r, " in f.read_text(), f.name in ("strip.js", "head.js"), f.name)
 
+    def test_the_pages_checks_say_so_without_playwright_and_their_areas_are_documented(self):
+        checks = PAGE.parents[2] / "tests" / "page"
+        p = subprocess.run([sys.executable, str(checks / "run.py")], text=True, capture_output=True,
+                           env={**os.environ, "BULLPEN_PLAYWRIGHT": "/nonexistent"})
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertRegex(p.stdout, "^Skipped, nothing was checked: .*BULLPEN_PLAYWRIGHT")
+        docs = (PAGE.parents[2] / "docs" / "tests.md").read_text().split("## The page's checks")[1].split("\n## ")[0]
+        areas = {f.stem for f in checks.glob("*.js")} - {"run", "lib", "data"}
+        self.assertEqual(areas, set(re.findall(r"^\| `(\w+)` \|", docs, re.M)))
+
     def test_anyone_else_gets_a_bare_403_logged(self):
         self.serve()
         for headers, why in (({"Tailscale-User-Login": None}, "no Tailscale login"),
