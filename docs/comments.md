@@ -4,29 +4,34 @@ Code says what it does, a test says what must hold, and an [ADR](adr/README.md) 
 is so. A comment is none of these, so there are no new ones, and those there are only go
 down.
 
-`tests/comments.json` is the baseline: each file's comment lines, as many as it may have. A
-file that isn't in it may have none. `tests/test_comments.py` checks it with every change
-(`python3 tests/run.py --changed`) and says the file and line:
+The whole repository may not have more counted comment lines than it had at the merge-base
+with main. Only the files that differ from it (committed or not, new ones too) are counted,
+as they were and as they are, since the rest is the same on both sides.
+`tests/test_comments.py` checks it with every change (`python3 tests/run.py --changed`), and
+names the comments the change adds:
 
 ```text
-cli/src/nap.rs has 1 comment lines and may have 0:
+1 comment lines over the merge-base with main (5995aeb). The change adds:
   cli/src/nap.rs:12: // the watcher asks again
-Say it in the code, in docs/adr/ or not at all (docs/comments.md).
+Say it in the code, in docs/adr/ or not at all, or take out as many (docs/comments.md).
 ```
 
 | Command | What it does |
 | --- | --- |
-| `python3 tests/comments.py check` | the same check, by itself: half a second |
-| `python3 tests/comments.py lower` | lowers the numbers of the files this change touches; it raises none. `--all`: every file's, and drops those that are gone |
+| `python3 tests/comments.py check` | the same check, by itself: a second or so |
 | `python3 tests/comments.py list [PATH...]` | every comment, as a line of JSON each: file, line, kind, text |
 | `python3 tests/comments.py count [PATH...]` | the comment lines by language and kind |
 | `python3 tests/comments.py same [A..B]` | each commit changed only comments: without them both versions are the same (below) |
 
-A change that takes comments out of a file lowers its number: the check says so, for the
-files the change touches. Other files' numbers are left alone, since one may be room another
-open task needs. Raising a number, or adding one for a new file, fails too. A renamed file
-takes along the number it has in the merge-base's baseline, however often it's renamed: the
-check says so, and `lower` writes it.
+The total is what counts, so nothing is written down and nothing needs to follow a rename, a
+file split in two or a comment moved: the total doesn't go up. What that costs:
+
+- A change that takes comments out of one file may add as many to another, or to a new one. A
+  reviewer sees those; the check doesn't.
+- The total on main never goes up, whichever order changes merge in, as each adds none of its
+  own. But a change isn't held to what main has taken out since it began.
+- With no merge-base to find (a shallow clone, no `main` or `origin/main`), the check says so
+  and is skipped. On main itself nothing differs, and it passes.
 
 ## What isn't counted
 

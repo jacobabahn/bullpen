@@ -1,6 +1,6 @@
 ---
 name: delete-comments
-description: Go through the code comments under a path and delete each, file it as a backlog item, or move it into an ADR, then lower the comment baseline. Use when asked to delete, sort or clean up comments, or to lower tests/comments.json.
+description: Go through the code comments under a path and delete each, file it as a backlog item, or move it into an ADR, so their number goes down. Use when asked to delete, sort or clean up comments.
 ---
 
 # Delete comments
@@ -31,8 +31,7 @@ counts as a comment and what to write instead.
    `docs/` or an ADR that says it already: point there, or add a line, rather than repeat it.
    A rule that can be a test is better as one.
 5. **Delete**, an area a commit (`refactor(<area>): ...`). Change nothing but comments, and the
-   blank lines they leave. Then format as `.bullpen/rules.md` says (not `board/` or `draw/`) and
-   `python3 tests/comments.py lower`.
+   blank lines they leave. Then format as `.bullpen/rules.md` says (not `board/` or `draw/`).
 6. **Show that only comments changed**: `python3 tests/comments.py same main..HEAD`. A commit
    it names has code in it: fix the commit, or say why. Read the diff of the files it leaves to
    be `read by eye` (CSS, HTML, shell) and say you did.

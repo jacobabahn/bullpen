@@ -57,7 +57,6 @@ ROWS = [
     ("install.sh", ["test_cargo", "test_self_update", "test_board_build"], []),
     ("tests/fixtures/askuser/", ["test_web_act"], []),
     ("tests/comments.py", [], []),
-    ("tests/comments.json", [], []),
     ("tests/lexers.py", [], []),
     (".claude/skills/", [], []),
     ("tests/test_*.py", [], []),  # itself, and what imports it

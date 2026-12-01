@@ -1,8 +1,7 @@
-"""The comments' ratchet (tests/comments.py, docs/comments.md): no file has more comment
-lines than its baseline, what's a comment in each language, and the check that a commit
-changed only comments."""
+"""The comments' ratchet (tests/comments.py, docs/comments.md): there are no more than at the
+merge-base with main, what's a comment in each language, and the check that a commit changed
+only comments."""
 
-import json
 import shutil
 import tempfile
 import unittest
@@ -24,8 +23,11 @@ def counted(path, text):
 
 
 class RatchetTest(unittest.TestCase):
-    def test_no_file_has_more_comments_than_it_may(self):
-        self.assertEqual("\n".join(comments.faults()), "")
+    def test_there_are_no_more_comments_than_at_the_merge_base(self):
+        found = comments.faults()
+        if found is None:
+            self.skipTest("there's no merge-base with main or origin/main to compare with")
+        self.assertEqual("\n".join(found), "")
 
 
 class LexersTest(unittest.TestCase):
@@ -50,7 +52,8 @@ class LexersTest(unittest.TestCase):
 
     def test_a_here_documents_word(self):
         for word, end in (("<<'E-F'", "E-F"), ('<<"E-F"', "E-F"), ("<<-'E-F'", "E-F"), ("<<E-F", "E-F"), ("<<1", "1"), ("<<!", "!"),
-                          ('<<E"OF"', "EOF"), ("<<\\EOF", "EOF")):
+                          ('<<E"OF"', "EOF"), ("<<\\EOF", "EOF"), ("<<'a\\b'", "a\\b"), ('<<"a\\b"', "a\\b"), ('<<"it\'s"', "it's"),
+                          ("<<'E\"F'", 'E"F'), ("<<''", ""), ('<<"a\\"b"', 'a"b')):
             text = f"cat {word}\n# no\n{end}\n# yes\n"
             self.assertEqual(counted("a.sh", text), ["# yes"], word)
         self.assertEqual(counted("a.sh", "x=$((1 << y))\n# yes\n"), ["# yes"])
@@ -126,9 +129,8 @@ class RepoTest(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root)
         self.git("init", "-qb", "main")
-        (self.root / "tests").mkdir()
         self.write("a.rs", "//! A.\n// one\n// two\nfn f() {}\n")
-        comments.lower(self.root, first=True)
+        self.write("z.rs", "// zed\nfn z() {}\n")
         self.commit("start")
         self.git("checkout", "-qb", "task")
 
@@ -136,113 +138,94 @@ class RepoTest(unittest.TestCase):
         sh("git", "-c", "user.name=t", "-c", "user.email=t@t", *args, cwd=self.root)
 
     def write(self, path, text):
+        (self.root / path).parent.mkdir(parents=True, exist_ok=True)
         (self.root / path).write_text(text)
 
     def commit(self, message):
         self.git("add", "-A")
         self.git("commit", "-qm", message)
 
-    def baseline(self):
-        return json.loads((self.root / "tests/comments.json").read_text())
+    def faults(self):
+        """What's said: with no commit yet, and the same once it's committed."""
+        now = comments.faults(self.root)
+        self.commit("the change")
+        self.assertEqual(comments.faults(self.root), now)
+        return now
 
     def test_nothing_changed(self):
-        self.assertEqual(self.baseline(), {"a.rs": 2})
         self.assertEqual(comments.faults(self.root), [])
 
-    def test_one_more_says_the_file_and_line(self):
+    def test_the_comments_a_change_adds_are_named(self):
         self.write("a.rs", "//! A.\n// one\n// two\nfn f() {} // three\n")
-        self.assertEqual(comments.faults(self.root)[0],
-                         "a.rs has 3 comment lines and may have 2:\n  a.rs:4: // three")
+        self.write("b.py", "x = 1\n# why\n")
+        said = self.faults()
+        self.assertRegex(said[0], r"^2 comment lines over the merge-base with main \(\w{7}\). The change adds:$")
+        self.assertEqual(said[1:3], ["  a.rs:4: // three", "  b.py:2: # why"])
 
-    def test_a_new_file_may_have_none(self):
-        self.write("b.py", "x = 1  # why\n")
-        self.assertEqual(comments.faults(self.root)[0], "b.py has 1 comment lines and may have 0:\n  b.py:1: # why")
-        self.write("b.py", "x = 1\n")
-        self.assertEqual(comments.faults(self.root), [])
+    def test_only_those_over_are_named(self):
+        self.write("a.rs", "//! A.\n// two\nfn f() {}\n")
+        self.write("b.rs", "// one\n// new\n// newer\n")
+        self.assertEqual(self.faults()[1:3], ["  b.rs:2: // new", "  b.rs:3: // newer"])
 
-    def test_fewer_is_lowered(self):
+    def test_the_total_counts(self):
         self.write("a.rs", "//! A.\n// one\nfn f() {}\n")
-        self.assertIn("a.rs has 1 comment lines, under the 2 of the baseline", comments.faults(self.root))
-        comments.lower(self.root)
-        self.assertEqual(self.baseline(), {"a.rs": 1})
-        self.assertEqual(comments.faults(self.root), [])
-
-    def test_what_another_task_took_out_is_not_this_ones(self):
-        self.write("a.rs", "//! A.\n// one\nfn f() {}\n")
-        self.git("checkout", "-q", "main")
-        self.commit("fewer on main, with the same number")
-        self.git("checkout", "-qB", "task2")
-        self.assertEqual(comments.faults(self.root), [])
-
-    def test_lower_never_raises(self):
-        self.write("a.rs", "// one\n// two\n// three\n")
         self.write("b.rs", "// new\n")
-        comments.lower(self.root)
-        self.assertEqual(self.baseline(), {"a.rs": 2})
+        self.assertEqual(self.faults(), [])
 
-    def test_the_baseline_may_not_be_raised(self):
-        self.write("a.rs", "// one\n// two\n// three\n")
-        self.write("tests/comments.json", '{"a.rs": 3}')
-        self.assertEqual(comments.faults(self.root),
-                         ["tests/comments.json lets a.rs have 3 and may only go down (it was 2)"])
+    def test_a_comment_moved_is_no_new_one(self):
+        self.write("a.rs", "//! A.\nfn f() {}\n")
+        self.write("b.rs", "// two\n// one\n")
+        self.assertEqual(self.faults(), [])
 
-    def test_a_renamed_file_takes_its_number_along(self):
-        for how in ("staged", "committed", "unknown to git"):
-            with self.subTest(how):
-                self.git("checkout", "-q", "main")
-                self.git("checkout", "-qB", "task3")
-                if how == "unknown to git":
-                    (self.root / "a.rs").rename(self.root / "b.rs")
-                else:
-                    self.git("mv", "a.rs", "b.rs")
-                if how == "committed":
-                    self.commit("renamed")
-                said = comments.faults(self.root)
-                self.assertEqual(said, ["b.rs isn't in the baseline and may have 2", "a.rs has 0 comment lines, under the 2 of the baseline",
-                                        "Lower it: python3 tests/comments.py lower"])
-                comments.lower(self.root)
-                self.assertEqual(self.baseline(), {"b.rs": 2})
-                self.assertEqual(comments.faults(self.root), [])
-                self.git("add", "-A")
-                self.git("reset", "-q", "--hard", "main")
-
-    def test_a_file_renamed_again_or_back_takes_its_number_along(self):
-        for last, commit in (("d.rs", False), ("d.rs", True), ("a.rs", False), ("a.rs", True)):
-            with self.subTest(last=last, commit=commit):
-                self.git("checkout", "-qB", "again", "main")
-                self.git("mv", "a.rs", "b.rs")
-                comments.lower(self.root)
-                self.assertEqual(self.baseline(), {"b.rs": 2})
-                self.commit("renamed")
-                self.git("mv", "b.rs", last)
-                if commit:
-                    self.commit("renamed again")
-                self.assertEqual(comments.faults(self.root), ["b.rs is in the baseline and isn't there",
-                                                              f"{last} isn't in the baseline and may have 2",
-                                                              "Lower it: python3 tests/comments.py lower"])
-                comments.lower(self.root)
-                self.assertEqual(self.baseline(), {last: 2})
-                self.assertEqual(comments.faults(self.root), [])
-                self.git("reset", "-q", "--hard")
-
-    def test_a_renamed_file_with_fewer_is_lowered(self):
+    def test_renames(self):
         self.git("mv", "a.rs", "b.rs")
-        self.write("b.rs", "//! A.\n// one\nfn f() {}\n")
-        comments.lower(self.root)
-        self.assertEqual(self.baseline(), {"b.rs": 1})
-        self.assertEqual(comments.faults(self.root), [])
+        self.git("mv", "z.rs", "a.rs")
+        self.assertEqual(self.faults(), [])
+        self.git("mv", "b.rs", "c.rs")
+        self.assertEqual(self.faults(), [])
 
-    def test_lower_leaves_what_the_change_does_not_touch(self):
-        self.write("tests/comments.json", '{"a.rs": 2, "gone.rs": 4, "other.rs": 3}')
-        self.write("other.rs", "// one\n")
+    def test_a_rename_unknown_to_git(self):
+        (self.root / "a.rs").rename(self.root / "b.rs")
+        self.assertEqual(self.faults(), [])
+
+    def test_a_module_split_into_a_folder(self):
+        self.git("mv", "a.rs", "n.rs")
+        self.write("a.rs", "mod n;\n")
+        self.assertEqual(self.faults(), [])
+        self.write("a.rs", "mod n;\n// again\n")
+        self.assertEqual(self.faults()[1], "  a.rs:2: // again")
+
+    def test_comments_taken_out_do_not_come_back(self):
+        self.write("a.rs", "//! A.\nfn f() {}\n")
+        self.commit("fewer")
         self.git("checkout", "-q", "main")
-        self.commit("another task's room")
-        self.git("checkout", "-qB", "task4")
+        self.git("merge", "-q", "--ff-only", "task")
+        self.git("checkout", "-qb", "later")
         self.write("a.rs", "//! A.\n// one\nfn f() {}\n")
-        comments.lower(self.root)
-        self.assertEqual(self.baseline(), {"a.rs": 1, "gone.rs": 4, "other.rs": 3})
-        comments.lower(self.root, every=True)
-        self.assertEqual(self.baseline(), {"a.rs": 1, "other.rs": 1})
+        self.assertEqual(self.faults()[1], "  a.rs:2: // one")
+
+    def test_a_path_that_becomes_a_folder_and_one_that_becomes_a_file(self):
+        self.write("bin/x.sh", "# one\n")
+        self.write("y.sh", "# one\n")
+        self.commit("paths")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--ff-only", "task")
+        self.git("checkout", "-qb", "paths")
+        self.git("rm", "-qr", "bin", "y.sh")
+        self.write("bin", "now a file\n")
+        self.write("y.sh/in.sh", "# one\n# one\n")
+        self.assertEqual(self.faults(), [])
+        self.write("y.sh/in.sh", "# one\n# one\n# one\n")
+        self.assertEqual(len(self.faults()), 3)
+
+    def test_no_merge_base_is_skipped(self):
+        self.git("branch", "-m", "main", "trunk")
+        self.write("b.rs", "// why\n")
+        self.assertIsNone(comments.faults(self.root))
+
+    def test_main_itself(self):
+        self.git("checkout", "-q", "main")
+        self.assertEqual(comments.faults(self.root), [])
 
     def test_a_file_that_is_half_written_is_named(self):
         self.write("b.py", "x = (\n")
@@ -276,6 +259,14 @@ class RepoTest(unittest.TestCase):
         self.assertEqual(self.same("e.js", "f(a /* x */, b);\n", "f(a, b);\n"), (["e.js"], 1))
         self.assertEqual(self.same("c.js", "return /*\n*/ a;\n", "return a;\n"), (["c.js"], 1))
         self.assertEqual(self.same("d.js", "s = 'a  b';\n", "s = 'a b';\n"), (["d.js"], 1))
+
+    def test_a_line_after_a_backslash_is_code(self):
+        self.assertEqual(self.same("a.py", "x = 1 \\\n    # why\n-y\n", "x = 1 \\\n-y\n"), (["a.py"], 1))
+        self.assertEqual(self.same("b.py", "x = 1 \\\n\n-y\n", "x = 1 \\\n-y\n"), (["b.py"], 1))
+        self.assertEqual(self.same("c.py", "x = 1 \\\n  - y\n# why\nz\n", "x = 1 \\\n  - y\nz\n"), ([], 1))
+
+    def test_a_nul_is_more_than_comments(self):
+        self.assertEqual(self.same("a.rs", 'const A: &str = "a\0b";\n', 'const A: &str = "a\nb";\n'), (["a.rs"], 1))
 
     def test_a_strings_lines_changed(self):
         self.assertEqual(self.same("a.rs", 'const A: &str = "\n\n// x\n";\n', 'const A: &str = "\n// x\n";\n'), (["a.rs"], 1))

@@ -5,6 +5,7 @@ scanner a language (Rust, JavaScript, Python, Lua, CSS, shell, TOML, HTML). Each
 
 import io
 import re
+import shlex
 import tokenize
 from pathlib import Path
 
@@ -156,7 +157,7 @@ def shell(text):
         if m.lastgroup in ("comment", "string"):
             yield (m.lastgroup, *m.span())
         elif m.lastgroup == "heredoc":
-            heredocs.append((re.sub(r"[\"'\\]", "", m["word"]), bool(m["dash"])))
+            heredocs.append((shlex.split(m["word"])[0], bool(m["dash"])))
         elif m.lastgroup == "newline" and heredocs:
             for word, dash in heredocs:
                 end = re.compile(rf"^{chr(9) + '*' if dash else ''}{re.escape(word)}$", re.M).search(text, at)
@@ -171,7 +172,7 @@ SHELL = re.compile(r"""
   | (?P<string>'[^']*'|"(?:\\.|[^"\\])*")
   | (?P<comment>(?<![^\s;|&(])\#[^\n]*)
   | (?P<here_string><<<)
-  | <<(?P<dash>-?)[ \t]*(?P<word>(?:"[^"\n]*"|'[^'\n]*'|\\.|[^\s;|&()<>"'\\])+)(?P<heredoc>)
+  | <<(?P<dash>-?)[ \t]*(?P<word>(?:"(?:\\.|[^"\\\n])*"|'[^'\n]*'|\\.|[^\s;|&()<>"'\\])+)(?P<heredoc>)
   | (?P<newline>\n)
 """, re.S | re.X)
 

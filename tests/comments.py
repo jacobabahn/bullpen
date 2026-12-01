@@ -1,27 +1,22 @@
 #!/usr/bin/env python3
 """The comments in bullpen's code: a ratchet that lets them only go down (docs/comments.md).
 
-    python3 tests/comments.py check           # the files with more comment lines than they may have (a test runs it)
-    python3 tests/comments.py lower [--all]   # lower the files this change touches to what's there now (or every file);
-                                              # it raises no number, and a renamed file takes its number along
+    python3 tests/comments.py check           # there are no more comment lines than at the merge-base with main (a test runs it)
     python3 tests/comments.py list [PATH...]  # every comment, as a line of JSON each
     python3 tests/comments.py count [PATH...] # the comment lines, by language and kind
     python3 tests/comments.py same [A..B]     # each commit of A..B (or HEAD) changed only comments
 
-The baseline is tests/comments.json: a file's name and the comment lines it may have. A
-file that isn't in it may have none. Not counted: a Rust or Lua module's header (bin/code-map
+Not counted: a Rust or Lua module's header (bin/code-map
 prints it), `// SAFETY:`, a shebang, `# noqa: CODE`, docstrings and everything else
 that is a string, and NOT_CODE: the fixtures, and what cargo writes.
 """
 
-import functools
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
-import tempfile
+from collections import Counter
 from pathlib import Path
 
 import affected
@@ -97,14 +92,9 @@ def allowed(c):
     return "header" if c.first and (c.kind == "header" or c.lang == "lua" and c.line == 1 and c.kind == "own") else None
 
 
-@functools.lru_cache(maxsize=None)
 def counted(path, text):
     """The comments the ratchet counts."""
     return [c for c in comments(path, text) if not allowed(c)]
-
-
-def lines(path, text):
-    return sum(c.lines for c in counted(path, text))
 
 
 def sources(root=ROOT, only=()):
@@ -121,149 +111,73 @@ def sources(root=ROOT, only=()):
             yield path, text
 
 
-def baseline(root=ROOT):
-    return json.loads((root / "tests" / "comments.json").read_text())
-
-
-def renames(root, commit):
-    """{new name: old name} of the files renamed since commit, committed or not, by git's
-    own likeness. Through an index of its own, so files git doesn't know yet count."""
-    with tempfile.TemporaryDirectory() as d:
-        env = {**os.environ, "GIT_INDEX_FILE": str(Path(d) / "index")}
-        index = Path(root, (affected.git(root, "rev-parse", "--git-path", "index") or "").strip())
-        if index.is_file():
-            shutil.copy(index, env["GIT_INDEX_FILE"])
-        subprocess.run(["git", "add", "-N", "-A"], cwd=root, env=env, capture_output=True)
-        out = subprocess.run(["git", "diff", "--name-status", "-M", "-z", "--diff-filter=R", commit], cwd=root, env=env,
-                             text=True, capture_output=True, errors="surrogateescape").stdout
-    found = affected.names(out)
-    return dict(zip(found[2::3], found[1::3]))
-
-
-def read_at(root, commit):
-    """The baseline as it was at commit, or None."""
-    text = commit and affected.git(root, "show", f"{commit}:tests/comments.json")
-    return json.loads(text) if text else None
-
-
-def count(root, path):
-    """A file's comment lines: 0 when it's gone, None when it can't be read."""
+def text_at(root, commit, path):
+    """A file's text at commit, or now (None for commit): "" when there's none, or it's no text."""
+    if commit:
+        return affected.git(root, "cat-file", "blob", f"{commit}:{path}") or ""
     try:
-        return lines(path, (root / path).read_text())
-    except FileNotFoundError:
-        return 0
-    except (lexers.Unreadable, UnicodeDecodeError):
-        return None
+        return (root / path).read_text()
+    except (OSError, UnicodeDecodeError):
+        return ""
 
 
-def limits(root, commit):
-    """What each file may have: the baseline as it's written, with what the merge-base's
-    says for a file whose own entry is missing (under the name it had there), without an entry
-    that's neither on disk nor in the merge-base's. And which names files had there."""
-    written, before = baseline(root), read_at(root, commit)
-    if before is None:
-        return written, {}
-    was = renames(root, commit)
-    may = {p: n for p, n in written.items() if p in before or (root / p).exists()}
-    for path in {*before, *was} - set(written):
-        n = before.get(was.get(path, path))
-        if n and count(root, path):
-            may[path] = n
-    return may, was
+def comment_lines(root, commit, path):
+    """(line number, text) of each counted comment line of a file, as text_at reads it."""
+    text = text_at(root, commit, path)
+    return [(c.line + i, line.strip()) for c in counted(path, text)
+            for i, line in enumerate(c.text.split("\n"))]
 
 
-def over(root, may):
-    """What has more comments than it may: (path, its number, how many it may have, its
-    comments), and the files that can't be read: (path, why)."""
-    out, unread = [], []
-    for path, text in sources(root):
-        try:
-            found = counted(path, text)
-        except lexers.Unreadable as e:
-            unread.append((path, str(e)))
-            continue
-        n = sum(c.lines for c in found)
-        if n > may.get(path, 0):
-            out.append((path, n, may.get(path, 0), found))
-    return out, unread
-
-
-def new_lines(root, path):
-    """The line numbers a file has that its merge-base doesn't: those to look at first."""
-    commit = affected.base(root)
-    diff = commit and affected.git(root, "diff", "-U0", commit, "--", path)
-    out = set()
-    for start, n in re.findall(r"(?m)^@@ -\S+ \+(\d+)(?:,(\d+))? @@", diff or ""):
-        out.update(range(int(start), int(start) + int(n or 1)))
+def unmatched(new, old, key):
+    """new without those that old has too, by key, each of old's once."""
+    left, out = Counter(map(key, old)), []
+    for at in new:
+        left[key(at)] -= 1
+        if left[key(at)] < 0:
+            out.append(at)
     return out
 
 
-def said(root, path, n, may, found):
-    """One file's fault, with the file and line of the comments this change added, if git knows."""
-    new = new_lines(root, path)
-    shown = [c for c in found if new & set(range(c.line, c.line + c.lines))] or found
-    places = [f"  {path}:{c.line}: {c.texts[0][:90]}" for c in shown[:8]]
-    more = [f"  and {len(shown) - 8} more"] if len(shown) > 8 else []
-    return "\n".join([f"{path} has {n} comment lines and may have {may}:", *places, *more])
-
-
-def raised(root, commit, was, may):
-    """The files this change lets have more than they had at commit: a renamed one keeps its number."""
-    before = read_at(root, commit)
-    if before is None:
-        return []
-    had = lambda p: max(before.get(p, 0), before.get(was.get(p), 0))
-    return [f"tests/comments.json lets {path} have {n} and may only go down (it was {had(path)})"
-            for path, n in may.items() if n > had(path)]
-
-
-def slack(root, commit, written, may):
-    """Why `lower` is to be run: the entries of files that aren't there, those that moved, and
-    the files this change touches that have fewer than they may."""
-    out = [f"{p} is in the baseline and isn't there" for p in written if p not in may]
-    out += [f"{p} isn't in the baseline and may have {n}" for p, n in may.items() if p not in written]
-    for path in affected.changed(root, commit):
-        n = count(root, path) if path in written and path in may else None
-        if n is not None and n < may[path]:
-            out.append(f"{path} has {n} comment lines, under the {may[path]} of the baseline")
-    return out
+def added(old, new):
+    """The (path, line, text) of new that old hasn't, in the same file or, moved, in another."""
+    in_file, anywhere = lambda at: (at[0], at[2]), lambda at: at[2]
+    return unmatched(unmatched(new, old, in_file), unmatched(old, new, in_file), anywhere)
 
 
 def faults(root=ROOT):
+    """What's wrong with the change since the merge-base with main: None when there's none to
+    find. Only the files that differ are counted, as the others are the same on both sides."""
     commit = affected.base(root)
-    may, was = limits(root, commit)
-    many, unread = over(root, may)
-    out = [f"{path}: {why}" for path, why in unread] + [said(root, *f) for f in many]
-    if many:
-        out.append("Say it in the code, in docs/adr/ or not at all (docs/comments.md).")
-    if commit:
-        out += raised(root, commit, was, may)
-        if less := slack(root, commit, baseline(root), may):
-            out += [*less, "Lower it: python3 tests/comments.py lower"]
+    if commit is None:
+        return None
+    old, new, out = [], [], []
+    for path in affected.changed(root, commit):
+        if path.startswith(NOT_CODE):
+            continue
+        try:
+            new += [(path, *at) for at in comment_lines(root, None, path)]
+        except lexers.Unreadable as e:
+            out.append(f"{path}: {e}")
+            continue
+        try:
+            old += [(path, *at) for at in comment_lines(root, commit, path)]
+        except lexers.Unreadable:
+            continue
+    over = len(new) - len(old)
+    if over > 0:
+        more = added(old, new)
+        out += [f"{over} comment lines over the merge-base with main ({commit[:7]}). The change adds:",
+                *(f"  {path}:{line}: {text[:90]}" for path, line, text in more[:20]),
+                *([f"  and {len(more) - 20} more"] if len(more) > 20 else []),
+                "Say it in the code, in docs/adr/ or not at all, or take out as many (docs/comments.md)."]
     return out
-
-
-def lower(root=ROOT, every=False, first=False):
-    """Write the baseline: no number goes up. Only the files this change touches, as another's
-    number is its own change's to lower, or every file; a file that's gone, or has no
-    comments, is left out then. `first` makes the baseline where there's none."""
-    commit = affected.base(root)
-    if first:
-        kept = {path: lines(path, text) for path, text in sources(root)}
-    else:
-        kept, _ = limits(root, commit)
-        for path in list(kept) if every or not commit else affected.changed(root, commit):
-            n = count(root, path)
-            if path in kept and n is not None:
-                kept[path] = min(n, kept[path])
-    kept = {p: n for p, n in kept.items() if n}
-    (root / "tests" / "comments.json").write_text(json.dumps(kept, indent=0, sort_keys=True) + "\n")
-    return kept
 
 
 def bare(path, text):
     """The text with a space, or a line break where it has one, in each comment's place, and
     its strings' line breaks as \0."""
+    if "\0" in text:
+        raise lexers.Unreadable("it has a NUL in it")
     lang = lexers.language(path, text)
     gone = {span for c in counted(path, text) for span in c.spans}
     out, at = [], 0
@@ -275,9 +189,14 @@ def bare(path, text):
 
 
 def without(path, text):
-    """The code alone, to compare: no comments, no blank lines, nothing at a line's end."""
-    kept = (line.rstrip() for line in bare(path, text).split("\n"))
-    return "\n".join(line for line in kept if line).replace("\0", "\n")
+    """The code alone, to compare: no comments, no blank lines (but after a backslash, where
+    one ends the statement), nothing at a line's end."""
+    kept, before = [], ""
+    for line in map(str.rstrip, bare(path, text).split("\n")):
+        if line or before.endswith("\\"):
+            kept.append(line)
+        before = line
+    return "\n".join(kept).replace("\0", "\n")
 
 
 def rustfmt():
@@ -312,7 +231,7 @@ def same(root, commit, parent=None):
     for path in affected.names(affected.git(root, "diff", "--name-only", "--no-renames", "-z", parent, commit)):
         old, new = (affected.git(root, "show", f"{c}:{path}") for c in (parent, commit))
         lang = lexers.language(path, old or new or "")
-        if path == "tests/comments.json" or not lang:
+        if not lang:
             continue
         if lang in BY_EYE:
             eye.append(path)
@@ -355,14 +274,11 @@ def cmd_count(argv):
 
 def cmd_check(_argv):
     found = faults()
-    print("\n".join(found) or "no file has more comments than it may")
+    if found is None:
+        print("skipped: there's no merge-base with main or origin/main to compare with")
+    else:
+        print("\n".join(found) or "no more comments than at the merge-base with main")
     return 1 if found else 0
-
-
-def cmd_lower(argv):
-    kept = lower(every="--all" in argv, first="--first" in argv)
-    print(f"{sum(kept.values())} comment lines in {len(kept)} files")
-    return 0
 
 
 def cmd_same(argv):
@@ -380,7 +296,7 @@ def cmd_same(argv):
     return int(worst)
 
 
-COMMANDS = {"check": cmd_check, "lower": cmd_lower, "list": cmd_list, "count": cmd_count, "same": cmd_same}
+COMMANDS = {"check": cmd_check, "list": cmd_list, "count": cmd_count, "same": cmd_same}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
