@@ -174,6 +174,7 @@ class PickTest(BullpenTest):
         sh("git", "-C", str(self.repo), "commit", "-q", "--allow-empty", "-m", "Later on main")
         sh("git", "-C", str(self.repo), "push", "-q", "origin", "main")
         sh("git", "-C", wt, "fetch", "-q", "origin")  # the base moved on: only the task's changes show
+        calls = self.rex_calls()
         out = self.bp("diff", tid, "--stat").stdout
         committed, loose = out.split("\n\n")
         self.assertIn("fix.txt | 2 ++", committed)
@@ -182,7 +183,7 @@ class PickTest(BullpenTest):
         self.assertTrue(loose.startswith("Uncommitted"))
         self.assertIn("README | 2 +-", loose)
         self.assertIn("untracked: scratch.txt", loose)
-        self.assertEqual(self.rex_calls()[-1][0], "api")  # no pane, no pager: nothing new in Rex
+        self.assertEqual(self.rex_calls(), calls)  # no pane, no pager: nothing new in Rex
 
     def test_diff_prints_the_changes_when_not_on_a_terminal(self):
         tid = self.start_task()
