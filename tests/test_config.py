@@ -232,7 +232,7 @@ class ConfigTest(BullpenTest):
         self.assertEqual(self.models(self.last_command()), ["sonnet"])
 
     def test_other_agents_commands_are_left_alone(self):
-        self.set_commands(worker=["codex", "--permission-mode", "auto"])
+        self.set_commands(worker=["sh"])
         cfg = json.loads(self.bp("config", "--model", "opus", "--json").stdout)
         self.assertIn("not claude", cfg["models"]["worker"])
         self.assertEqual(cfg["models"]["reviewer"], "opus")
@@ -240,6 +240,16 @@ class ConfigTest(BullpenTest):
         cmd = self.api("session.new_layer")[-1]["layout"]["block"]["options"]["command"]
         self.assertNotIn("--model", cmd)
         self.assertIsNone(self.show(tid).get("model"))
+
+    def test_codex_task_model_selects_the_worker_and_overrides_the_repo_default(self):
+        self.bp("up")
+        tid = self.bp("add", "Test Codex", "--brief", "Exercise model selection.",
+                      "--model", "codex:gpt-6.2-sol").stdout.strip()
+        self.bp("start", tid)
+        cmd = self.api("session.new_layer")[-1]["layout"]["block"]["options"]["command"]
+        self.assertEqual(Path(cmd[-4]).name, "codex")
+        self.assertEqual(cmd[-3:-1], ["--model", "gpt-6.2-sol"])
+        self.assertEqual(self.show(tid)["model"], "gpt-6.2-sol")
 
     # ---------- global config ----------
 
