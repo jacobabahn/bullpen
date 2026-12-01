@@ -416,7 +416,7 @@ class CoordinatorChatTest(ChatCase):
 
     def test_antigravity_transcript_is_served_and_streams_live(self):
         agy_id = str(uuid.uuid4())
-        self.set_fields("BP-1", chat=agy_id)
+        self.set_fields("BP-1", chat=agy_id, agent="agy")
         logs = self.home / ".gemini" / "antigravity-cli" / "brain" / agy_id / ".system_generated" / "logs"
         logs.mkdir(parents=True)
         tr = logs / "transcript_full.jsonl"
@@ -441,10 +441,35 @@ class CoordinatorChatTest(ChatCase):
         self.assertEqual(chat["items"][2]["calls"][0]["state"], "done")
         # live append arrives over /events
         event, _ = self.events(f"watch=proj/BP-1&cursor={chat['cursor']}&transcript={chat['transcript']}")
-        self.assertEqual(event()["event"], "fleet")
+        self.assertEqual([event()["event"], event()["event"]], ["page", "fleet"])
         self.append(tr, [
             {"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-11-30T10:00:03Z",
              "content": "Done!"},
         ])
         got = self.next_chat(event)
         self.assertEqual(self.html(got), ["<p>Done!</p>"])
+        # a message typed to it comes back as the person's, so one sent from the page is taken for it
+        self.append(tr, [{"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+                          "content": "<USER_REQUEST>\nAnd the docs\n</USER_REQUEST>"}])
+        got = self.next_chat(event)
+        self.assertEqual([(i["kind"], i["text"]) for i in got["items"]], [("you", "And the docs")])
+
+    def test_antigravitys_conversations_are_read_for_its_agents_alone(self):
+        agy_id = str(uuid.uuid4())
+        logs = self.home / ".gemini" / "antigravity-cli" / "brain" / agy_id / ".system_generated" / "logs"
+        logs.mkdir(parents=True)
+        state = next((self.tmp / "state" / "repos").iterdir())
+        words = f"You are the worker for bullpen task BP-1. Read your brief at {state}/briefs/BP-1.full.md and follow it."
+        self.append(logs / "transcript_full.jsonl", [{"step_index": 0, "type": "USER_INPUT", "content": words}])
+        self.serve()
+        for chat in (agy_id, None):
+            self.set_fields("BP-1", chat=chat)
+            self.assertEqual(self.chat_of("/api/chat/proj/BP-1")["source"], "none")
+            self.assertNotIn("agy", self.chat_of("/api/chat/proj/BP-1")["agent"])
+        self.set_fields("BP-1", chat=None, agent="agy")  # not recorded yet: by its opening words
+        deadline = time.monotonic() + 3
+        while (got := self.chat_of("/api/chat/proj/BP-1"))["source"] != "title":
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        self.assertTrue(got["agent"]["agy"])
+        self.assertEqual([i["kind"] for i in got["items"]], ["brief"])

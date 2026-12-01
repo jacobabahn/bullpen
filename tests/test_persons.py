@@ -226,5 +226,14 @@ class PersonsTest(BullpenTest):
         self.bp_in("me", "show", tid)
 
 
+class AntigravitysTest(PersonsTest):
+    """The same with Antigravity's agents: each sign is its pane's or its process's, whatever runs there."""
+
+    def setUp(self):
+        super().setUp()
+        agy = ["agy", "--dangerously-skip-permissions"]
+        self.set_commands(worker=agy, reviewer=agy, coordinator_cmd=agy)
+
+
 if __name__ == "__main__":
     unittest.main()

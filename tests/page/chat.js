@@ -267,6 +267,15 @@ module.exports = {
       [[], ["The new", "Unit", "Browser"]]);
   },
 
+  "An Antigravity agent's ask_question is called that, and one with several answers is its pane's from the start": async (t) => {
+    const one = { ...QUESTIONS, questions: [QUESTIONS.questions[1]] };
+    const v = await t.open("#bullpen/BP-31", { chat: items(one) });
+    const said = () => ["src", "card-f"].map((c) => document.querySelector(`.card .${c}`).textContent);
+    t.is("Claude Code's", await v.run(said), ["AskUserQuestion, from the transcript", "Waiting for its pane to show the question…"]);
+    await v.send("chat", { reset: true, agent: { title: "", who: "worker", agy: true }, items: items(one), cursor: 5, transcript: "u", source: "recorded" });
+    t.is("Antigravity's", await v.run(said), ["ask_question, from the transcript", "Several can be chosen here: answer this one in its pane."]);
+  },
+
   "A coordinator's question has a line whose reply goes to it, once; what's typed there outlives a redraw, and goes with its card": async (t) => {
     const v = await t.open("#bullpen/BP-31", { fleet: asks() });
     await v.focus("[data-reply] input");

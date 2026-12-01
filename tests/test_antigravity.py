@@ -1,11 +1,13 @@
-"""Antigravity CLI (`agy`) as a coordinator, worker, reviewer or tour agent."""
+"""Antigravity CLI (`agy`) as a coordinator, worker, reviewer or tour agent, by fakes and
+by what it has been seen to draw and write: agy itself is never run."""
 
 import json
 import subprocess
 import textwrap
+import time
 from pathlib import Path
 
-from support import setUpModule, tearDownModule, BULLPEN, BullpenTest  # a temp folder for each module
+from support import ROOT, setUpModule, tearDownModule, BULLPEN, BullpenTest, sh  # a temp folder for each module
 
 
 FAKE_AGY = textwrap.dedent("""\
@@ -67,14 +69,12 @@ class AntigravityTest(BullpenTest):
         hooks = json.loads((wt / ".agents" / "hooks.json").read_text())
         cmd = hooks["bullpen-worker-stop"]["Stop"][0]["command"]
         self.assertIn("_worker_stop", cmd)
-        self.assertTrue(cmd.endswith("|| true"))
+        self.assertTrue(cmd.endswith("|| true; echo '{}'"))
         # simulate agy Stop hook with transcriptPath + fullyIdle: false -> waits on background job
-        import subprocess
         transcript = self.tmp / "transcript_full.jsonl"
         transcript.write_text("\n".join([
-            json.dumps({"step_index": 1, "type": "PLANNER_RESPONSE", "tool_calls": [
-                {"name": "run_command", "args": {"CommandLine": "cargo test", "toolSummary": "Tests"}}
-            ]}),
+            json.dumps({"step_index": 1, "type": "GENERIC", "status": "RUNNING", "content":
+                        "Tool is running as a background task with task id: c/task-1\nTask Description: cargo test\n"}),
             json.dumps({"step_index": 2, "type": "PLANNER_RESPONSE", "content": "Waiting on tests."}),
         ]) + "\n")
         blk = self.block(tid)
@@ -87,7 +87,7 @@ class AntigravityTest(BullpenTest):
             }),
             env=self.env, text=True, capture_output=True, cwd=str(wt),
         )
-        self.assertEqual(p.returncode, 0)
+        self.assertEqual((p.returncode, p.stdout), (0, "{}\n"))
         self.bp("_event", blk, "idle", "", "")
         self.assertEqual(self.show(tid)["status"], "working")
         self.assertEqual(self.show(tid)["job"]["what"], "cargo test")
@@ -108,16 +108,39 @@ class AntigravityTest(BullpenTest):
         self.assertEqual(self.show(tid)["status"], "triage")
         self.assertIn("Which port should it listen on?", self.news()[-1])
 
-    def test_resume_continues_the_last_session_with_prompt_interactive(self):
-        tid = self.start_task()
+    def gone(self, tid):
         block = self.block(tid)
         (self.fake / "alive" / block).unlink()
         self.bp("_gone", block)
+
+    def test_resume_takes_the_workers_own_conversation(self):
+        tid = self.start_task()
+        self.gone(tid)
+        self.bp("resume", tid)  # none recorded, none found: it begins anew, told what it is
+        argv = self.last_argv()
+        self.assertNotIn("--continue", argv)  # the newest in the worktree may be its reviewer's
+        self.assertNotIn("--conversation", argv)
+        first = argv[argv.index("--prompt-interactive") + 1]
+        self.assertTrue(first.startswith(f"You are the worker for bullpen task {tid}. Read your brief at "), first)
+        self.assertIn("You were stopped before finishing", first)
+        # found by its opening words, before its first turn's end recorded it
+        logs = self.tmp / "antigravity" / "brain" / "abc-1" / ".system_generated" / "logs"
+        logs.mkdir(parents=True)
+        (logs / "transcript_full.jsonl").write_text(json.dumps({"type": "USER_INPUT", "content": first}) + "\n")
+        self.gone(tid)
         self.bp("resume", tid)
         argv = self.last_argv()
-        self.assertIn("--continue", argv)
-        self.assertIn("--prompt-interactive", argv)
-        self.assertLess(argv.index("--continue"), argv.index("--prompt-interactive"))
+        self.assertEqual(argv[argv.index("--conversation") + 1], "abc-1")
+        self.assertLess(argv.index("--conversation"), argv.index("--prompt-interactive"))
+        self.assertEqual(self.show(tid)["chat"], "abc-1")
+        # a worker that's another agent now never takes it
+        self.bp("config", "--agent", "claude")
+        self.gone(tid)
+        self.bp("resume", tid)
+        argv = self.last_argv()
+        self.assertNotIn("abc-1", argv)
+        self.assertEqual(self.show(tid)["chat"], argv[argv.index("--session-id") + 1])
+        self.assertIn(f"You are the worker for bullpen task {tid}", argv[-1])
 
     def test_a_reviewer_gets_prompt_interactive_and_skips_claude_default_alias(self):
         tid = self.start_task()
@@ -171,7 +194,7 @@ class AntigravityTest(BullpenTest):
     def test_news_by_monitor_needs_claude_while_wake_works_for_antigravity(self):
         p = self.bp("config", "--news", "monitor", ok=False)
         self.assertIn("needs Claude Code's Monitor tool", p.stderr)
-        self.assertIn("--news type", p.stderr)
+        self.assertIn("--news wake` or `--news type", p.stderr)
         self.assertEqual(json.loads(self.bp("config", "--json").stdout)["news"], "type")
         # `wake` works for Antigravity, writing `.agents/hooks.json` (never `.claude/settings.local.json`)
         self.bp("config", "--news", "wake")
@@ -181,10 +204,53 @@ class AntigravityTest(BullpenTest):
         self.assertFalse(claude_hook.exists())
         hooks = json.loads(agy_hook.read_text())
         self.assertIn("bullpen-news-wake", hooks)
-        self.assertTrue(hooks["bullpen-news-wake"]["Stop"][0]["command"].endswith("news --wake"))
-        # switching back to `type` removes `.agents/hooks.json`
+        self.assertIn("_agy_stop", hooks["bullpen-news-wake"]["Stop"][0]["command"])
+        self.assertIn("/.agents/hooks.json", self.excluded())
+        # back to `type`: nothing of it is left
         self.bp("config", "--news", "type")
-        self.assertFalse(agy_hook.exists())
+        self.assertFalse(agy_hook.parent.exists())
+        self.assertNotIn(".agents", self.excluded())
+
+    def excluded(self):
+        return (self.repo / ".git" / "info" / "exclude").read_text()
+
+    def test_the_hooks_leave_nothing_behind_and_touch_nothing_else(self):
+        own = {"lint": {"PostToolUse": [{"matcher": "run_command", "hooks": [{"command": "./lint"}]}]}}
+        hooks = self.repo / ".agents" / "hooks.json"
+        hooks.parent.mkdir()
+        hooks.write_text(json.dumps(own))
+        was = self.excluded()
+        self.bp("config", "--news", "wake")
+        tid = self.start_task()
+        wt = Path(self.show(tid)["worktree"])
+        self.assertEqual(sh("git", "status", "--porcelain", cwd=wt), "")
+        self.assertEqual(list(json.loads(hooks.read_text())), ["lint", "bullpen-news-wake"])
+        self.bp("config", "--news", "type")
+        self.assertEqual(json.loads(hooks.read_text()), own)
+        self.assertIn("/.agents/hooks.json", self.excluded())  # the worker's is there
+        self.gone(tid)
+        self.bp("config", "--agent", "claude")
+        self.bp("resume", tid)  # a Claude Code worker now
+        self.assertFalse((wt / ".agents").exists())
+        self.assertIs(self.show(tid)["stop_hook"], True)
+        self.assertEqual(self.excluded().replace("/.claude/settings.local.json\n", ""), was)
+        self.bp("config", "--agent", "antigravity")
+        other = self.start_task()
+        self.assertIn("/.agents/hooks.json", self.excluded())
+        self.bp("drop", other)
+        self.assertNotIn(".agents", self.excluded())
+
+    def test_a_hooks_file_that_isnt_bullpens_to_write_is_left_alone(self):
+        (self.repo / ".agents").mkdir()
+        (self.repo / ".agents" / "hooks.json").write_text("{}\n")
+        sh("git", "add", "-f", ".agents/hooks.json", cwd=self.repo)
+        sh("git", "commit", "-q", "-m", "hooks", cwd=self.repo)
+        sh("git", "push", "-q", "origin", "main", cwd=self.repo)
+        tid = self.start_task()
+        wt = Path(self.show(tid)["worktree"])
+        self.assertEqual((wt / ".agents" / "hooks.json").read_text(), "{}\n")
+        self.assertIsNone(self.show(tid).get("stop_hook"))
+        self.assertNotIn(".agents", self.excluded())
 
     def test_up_refuses_monitored_antigravity_and_tracked_hooks_for_wake(self):
         self.set_commands(news="monitor")
@@ -192,7 +258,6 @@ class AntigravityTest(BullpenTest):
         self.assertIn("needs Claude Code's Monitor tool", p.stderr)
         self.assertEqual([a for a in self.rex_calls() if a[0] == "run"], [])
         # if `.agents/hooks.json` is tracked in git, `wake` refuses cleanly rather than dirtying the repo
-        import subprocess
         self.set_commands(news="type")
         agy_hook = self.repo / ".agents" / "hooks.json"
         agy_hook.parent.mkdir(parents=True, exist_ok=True)
@@ -200,8 +265,9 @@ class AntigravityTest(BullpenTest):
         subprocess.run(["git", "-C", str(self.repo), "add", "-f", ".agents/hooks.json"], check=True)
         subprocess.run(["git", "-C", str(self.repo), "commit", "-m", "track hooks"], check=True, capture_output=True)
         p = self.bp("config", "--news", "wake", ok=False)
-        self.assertIn(".agents/hooks.json is tracked in git", p.stderr)
-        self.assertIn("--news wait", p.stderr)
+        self.assertIn("git tracks .agents/hooks.json", p.stderr)
+        self.assertIn("--news type", p.stderr)
+        self.assertEqual(agy_hook.read_text(), "{}\n")
 
     def test_doctor_names_antigravity_when_agy_is_missing(self):
         self.healthy()
@@ -315,9 +381,16 @@ class AntigravityTest(BullpenTest):
         p2 = json.loads(self.bp("prompt", tid).stdout)
         self.assertEqual(p2["question"], "Do you trust the contents of this project?")
         self.assertEqual(p2["options"], [["1", "Yes, I trust this folder"], ["2", "No, exit"]])
+        # Enter is pressed only once the screen says the option is chosen
+        keys = lambda: [c[-1] for c in self.rex_calls() if c[0] == "send-key" and blk in c]
+        p = self.bp("answer", tid, "2", "--prompt", p2["id"], ok=False)
+        self.assertIn("doesn't show that option as the one chosen", p.stderr)
+        self.assertEqual(keys()[-1:], ["down"])
+        self.assertNotIn("enter", keys())
+        trust = (self.fake / "screen").read_text()
+        (self.fake / f"on_down_{blk}").write_text(trust.replace("> Yes", "  Yes").replace("  No, exit", "> No, exit"))
         self.bp("answer", tid, "2", "--prompt", p2["id"])
-        keys = [c for c in self.rex_calls() if c[0] == "send-key" and blk in c]
-        self.assertEqual([k[-1] for k in keys[-2:]], ["down", "enter"])
+        self.assertEqual(keys()[-2:], ["down", "enter"])
 
     def test_doctor_checks_monitor_and_agy_worker_stop_hook(self):
         self.healthy()
@@ -329,7 +402,7 @@ class AntigravityTest(BullpenTest):
         tid = self.start_task()
         _, lines = self.doctor()
         self.assertEqual(lines["workers"][0], "ok")
-        self.assertIn("1 running worker has its Stop hook", lines["workers"][1])
+        self.assertIn("1 running Antigravity worker has its Stop hook", lines["workers"][1])
         # removing .agents/hooks.json is caught and fixed by doctor --fix
         hooks_file = Path(self.show(tid)["worktree"]) / ".agents" / "hooks.json"
         hooks_file.unlink()
@@ -344,58 +417,7 @@ class AntigravityTest(BullpenTest):
         self.assertEqual(lines["news"][0], "FAIL")
         self.assertIn("Monitor tool", lines["news"][1])
 
-    def test_news_by_wait_delivers_batch_to_stdout_and_stops_on_switch(self):
-        import subprocess, time
-        from support import BULLPEN
-        self.bp("config", "--news", "wait")
-        up_out = self.bp("up").stdout
-        self.assertIn("news: by wait", up_out)
-        argv = self.coordinator_argv()
-        prompt = argv[argv.index("--prompt-interactive") + 1]
-        self.assertIn("News comes by wait", prompt)
-        self.assertIn("## News by wait", prompt)
-        self.assertIn("news --wait", prompt)
-        # start `bullpen news --wait` as coordinator (blk1), then emit a wake-worthy news event
-        env = {**self.env, "REX_BLOCK": "blk1"}
-        proc = subprocess.Popen(
-            [str(BULLPEN), "news", "--wait", "--every", "0.05"],
-            cwd=self.repo, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        )
-        try:
-            # wait until waiter registers itself in news-c1.wait
-            wait_file = next((self.tmp / "state" / "repos").iterdir()) / "news-c1.wait"
-            end = time.time() + 5
-            while not wait_file.exists() and time.time() < end:
-                time.sleep(0.05)
-            self.assertTrue(wait_file.exists())
-            tid = self.start_task()
-            self.bp("_event", self.block(tid), "blocked", "permission", "Allow rm?")
-            out, err = proc.communicate(timeout=10)
-            self.assertEqual((proc.returncode, err), (0, ""))
-            self.assertIn("Allow rm?", out)
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait()
-        # switching away from `wait` tells a running `--wait` to stop
-        proc2 = subprocess.Popen(
-            [str(BULLPEN), "news", "--wait", "--every", "0.05"],
-            cwd=self.repo, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        )
-        try:
-            time.sleep(0.2)
-            self.bp("config", "--news", "type")
-            out, err = proc2.communicate(timeout=5)
-            self.assertEqual((proc2.returncode, err), (0, ""))
-            self.assertIn("news is typed into your pane now", out)
-        finally:
-            if proc2.poll() is None:
-                proc2.kill()
-                proc2.wait()
-
     def test_antigravity_news_by_wake_stop_hook_waiter_and_doctor(self):
-        import subprocess, time
-        from support import BULLPEN
         self.bp("config", "--news", "wake")
         self.healthy()
         agy = self.fake / "agy"
@@ -403,7 +425,8 @@ class AntigravityTest(BullpenTest):
         agy.chmod(0o755)
         argv = self.coordinator_argv()
         prompt = argv[argv.index("--prompt-interactive") + 1]
-        self.assertIn("## News by wake (Antigravity)", prompt)
+        self.assertIn("## News by wake", prompt)
+        self.assertIn("start your wait for it first", prompt)
         self.assertIn("news --wait", prompt)
         # doctor reports the Antigravity Stop hook as ok
         _, lines = self.doctor()
@@ -411,13 +434,14 @@ class AntigravityTest(BullpenTest):
         # Stop hook with no waiter running tells the coordinator to continue and start `news --wait`
         env = {**self.env, "REX_BLOCK": "blk1"}
         stop_in = json.dumps({
+            "conversationId": "conv-c1",
             "hookEventName": "Stop",
             "terminationReason": "NO_TOOL_CALL",
             "fullyIdle": True,
             "continuationActive": False,
         })
         p = subprocess.run(
-            [str(BULLPEN), "news", "--wake"],
+            [str(BULLPEN), "_agy_stop"],
             cwd=self.repo, env=env, input=stop_in, text=True, capture_output=True, check=True,
         )
         reply = json.loads(p.stdout)
@@ -435,7 +459,7 @@ class AntigravityTest(BullpenTest):
                 time.sleep(0.05)
             self.assertTrue(wait_file.exists())
             p2 = subprocess.run(
-                [str(BULLPEN), "news", "--wake"],
+                [str(BULLPEN), "_agy_stop"],
                 cwd=self.repo, env=env, input=stop_in, text=True, capture_output=True, check=True,
             )
             self.assertEqual(json.loads(p2.stdout), {})
@@ -459,7 +483,7 @@ class AntigravityTest(BullpenTest):
             self.bp("config", "--news", "type")
             out, err = proc2.communicate(timeout=5)
             self.assertEqual((proc2.returncode, err), (0, ""))
-            self.assertIn("news is typed into your pane now", out)
+            self.assertIn("news is typed into your pane now: don't start", out)
             self.assertFalse((self.repo / ".agents" / "hooks.json").exists())
         finally:
             if proc2.poll() is None:
@@ -504,4 +528,150 @@ class AntigravityTest(BullpenTest):
         subprocess.run([str(BULLPEN), "verdict", tid, "approve", "--summary", "Approved."], cwd=wt, env=env_other, check=True, capture_output=True)
         self.assertIsNone(self.show(tid)["review"]["chat"])
 
+    IDLE = "I looked.\n\n" + "─" * 40 + "\n>\n" + "─" * 40 + "\n? for shortcuts      Gemini 4 Neon\n"
 
+    def record(self, blk, state, app="agy"):
+        (self.fake / f"status_{blk}.json").write_text(json.dumps({"state": state, "app": app, "effective_app": app}))
+
+    def pressed(self, blk):
+        return [a[a.index("-b") + 2:] for a in self.rex_calls() if a[0] == "send-key" and blk in a and a[-1] != "enter"]
+
+    def test_now_presses_nothing_in_its_pane_and_says_so(self):
+        tid = self.start_task()
+        blk = self.block(tid)
+        queued = (ROOT / "cli" / "src" / "screen" / "tests" / "input" / "queued.vt").read_text()
+        cases = [("agy", self.IDLE), ("agy", queued), ("claude-code", self.IDLE), ("", "no such screen\n")]
+        for app, screen in cases:
+            self.record(blk, "working", app)
+            (self.fake / f"screen_{blk}").write_text(screen)
+            said = self.bp("tell", tid, "--now", "also say QUINCE").stdout
+            self.assertNotIn("taken in now", said)
+            self.assertIn(f" to {tid}" if screen != queued else f" for {tid}", said)
+            p = self.bp("tell", tid, "--now", "--queued", "also say QUINCE", ok=False)
+            self.assertIn("nothing was pressed" if screen != queued else "not sent now", p.stderr)
+        self.assertEqual(self.pressed(blk), [])
+        self.record(blk, "working")
+        (self.fake / f"screen_{blk}").write_text(self.IDLE)
+        self.assertIn("Antigravity runs in its pane", self.bp("tell", tid, "--now", "Hi").stdout)
+
+    def test_it_suggests_nothing_and_its_turn_has_no_clock(self):
+        tid = self.start_task()
+        blk = self.block(tid)
+        (self.fake / f"screen_{blk}").write_text(self.IDLE)
+        self.record(blk, "idle")
+        self.assertEqual(self.bp("_suggestion", tid).stdout, "null\n")
+        self.assertEqual(self.bp("_turn", tid).stdout, "false\n")
+        self.record(blk, "working")
+        self.assertEqual(json.loads(self.bp("_turn", tid).stdout), {"secs": None, "doing": None, "tool": None})
+
+    def test_a_coordinator_that_waits_for_its_news_isnt_said_to_work(self):
+        self.bp("config", "--news", "wake")
+        self.bp("up")
+        self.record("blk1", "working")
+        runs = {"secs": None, "doing": None, "tool": None}
+        self.assertEqual(json.loads(self.bp("_turn", "--coordinator", "c1").stdout), runs)
+        proc = subprocess.Popen([str(BULLPEN), "news", "--wait", "--every", "0.05"], cwd=self.repo, text=True,
+                                env={**self.env, "REX_BLOCK": "blk1"}, stdout=subprocess.PIPE)
+        self.addCleanup(lambda: (proc.kill(), proc.communicate()))
+        deadline = time.monotonic() + 5
+        while self.bp("_turn", "--coordinator", "c1").stdout != "null\n":
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        # an accept by the person wakes it, as it does a Claude Code one
+        tid = self.start_task()
+        self.commit_and_ready(tid)
+        self.verdict(tid, "approve")
+        self.bp("accept", tid)
+        out, _ = proc.communicate(timeout=15)
+        self.assertIn(tid, out)
+
+    def test_a_wait_is_only_for_a_coordinators_pane(self):
+        self.bp("config", "--news", "wake")
+        tid = self.start_task()
+        for block in (self.block(tid), None):
+            env = {k: v for k, v in self.env.items() if k != "REX_BLOCK"}
+            p = subprocess.run([str(BULLPEN), "news", "--wait"], cwd=self.repo, text=True, capture_output=True,
+                               env={**env, **({"REX_BLOCK": block} if block else {})}, timeout=10)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn("isn't one of a repository's coordinators", p.stdout)
+
+    def test_the_settings_are_the_persons_in_its_pane_too(self):
+        tid = self.start_task()
+        was = json.loads(self.bp("config", "--json").stdout)
+        for args in (["config", "--agent", "claude"], ["config", "--news", "wake"]):
+            p = self.bp_in(self.block(tid), *args, ok=False)
+            self.assertIn("the person's", p.stderr)
+        self.assertEqual(json.loads(self.bp("config", "--json").stdout), was)
+        self.assertFalse((self.repo / ".agents").exists())
+
+    def test_every_repositorys_agent_is_set_in_the_global_settings_alone(self):
+        self.set_commands(worker=["claude"])  # one that sets its own
+        self.bp("config", "--global", "--agent", "antigravity")
+        other = self.tmp / "other"
+        sh("git", "init", "-q", "-b", "main", str(other), cwd=self.tmp)
+        cfg = json.loads(self.bp("config", "--json", cwd=other).stdout)
+        self.assertEqual((cfg["worker"], cfg["tour"]), (["agy", "--dangerously-skip-permissions"], ["agy"]))
+        self.assertEqual(json.loads(self.bp("config", "--json").stdout)["worker"], ["claude"])
+
+    def test_permissions_are_skipped_only_where_the_person_asked_for_it(self):
+        flag = "--dangerously-skip-permissions"
+        self.set_commands(worker=["agy"], reviewer=["agy", "--mode", "accept-edits"], coordinator_cmd=["agy"])
+        tid = self.start_task()
+        self.assertNotIn(flag, self.last_argv())
+        self.commit_and_ready(tid)
+        self.assertNotIn(flag, self.last_argv())
+        self.assertNotIn(flag, self.coordinator_argv())
+
+
+class ClaudeAndCodexTest(BullpenTest):
+    """What Antigravity brought changes nothing for another agent."""
+
+    def test_claude_codes_commands_hooks_and_records_are_as_they_were(self):
+        self.bp("up")
+        tid = self.start_task()
+        t = self.show(tid)
+        argv = self.made()[-1]["options"]["command"]
+        self.assertEqual([a for a in argv[-5:] if a != t["chat"]],
+                         ["--session-id", "-n", f"{tid}: {t['title']}", argv[-1]])
+        self.assertNotIn("--settings", argv)
+        wt = Path(t["worktree"])
+        self.assertIs(t["stop_hook"], True)
+        self.assertFalse((wt / ".agents").exists())
+        hook = json.loads((wt / ".claude" / "settings.local.json").read_text())["hooks"]["Stop"][0]["hooks"][0]
+        self.assertTrue(hook["command"].endswith("2>/dev/null || true"), hook)
+        brief = (next((self.tmp / "state").rglob(f"{tid}.full.md"))).read_text()
+        self.assertIn("don't write to Claude's memory or settings.", brief)
+        self.assertIn("mention of AI or Claude to commits", brief)
+        chat = t["chat"]
+        env = {**self.env, "REX_BLOCK": self.block(tid), "ANTIGRAVITY_CONVERSATION_ID": "not-its-own"}
+        (wt / "a.txt").write_text("a\n")
+        sh("git", "add", "a.txt", cwd=wt)
+        sh("git", "commit", "-q", "-m", "a", cwd=wt)
+        subprocess.run([str(BULLPEN), "ready", tid, "--summary", "A."], cwd=wt, env=env, check=True, capture_output=True)
+        t = self.show(tid)
+        self.assertEqual(t["chat"], chat)
+        cfg = json.loads(self.bp("config", "--json").stdout)
+        for record in (t, t["review"], cfg["coordinators"][0] if "coordinators" in cfg else {}):
+            self.assertNotIn("agent", record)
+        self.assertNotIn(".agents", (self.repo / ".git" / "info" / "exclude").read_text())
+        self.assertIn("a hook in Claude Code wakes", self.bp("config", "--news", "type").stderr)
+
+    def test_another_agents_are_too(self):
+        codex = ["other-agent", "--yolo"]
+        self.set_commands(worker=codex, reviewer=codex, coordinator_cmd=codex)
+        self.bp("config", "--news", "monitor")  # it isn't refused what Antigravity is
+        self.bp("up")
+        tid = self.start_task()
+        argv = self.made()[-1]["options"]["command"]
+        argv = argv[argv.index("other-agent"):]
+        self.assertEqual(argv[:4], [*codex, "-n", f"{tid}: {self.show(tid)['title']}"])
+        self.assertIsNone(self.show(tid).get("stop_hook"))
+        block = self.block(tid)
+        (self.fake / "alive" / block).unlink()
+        self.bp("_gone", block)
+        self.bp("resume", tid)
+        self.assertIn("--continue", self.made()[-1]["options"]["command"])
+        p = self.bp("config", "--news", "wake", ok=False)
+        self.assertIn("`wake` needs Claude Code as the coordinator (its Stop hook parks the waiter)", p.stderr)
+        cfg = json.loads(self.bp("config", "--json").stdout)
+        self.assertEqual(cfg["models"]["worker"], "not set by bullpen: the command is other-agent, not claude")
