@@ -13,12 +13,15 @@ opt-level = 3
 
 # The tests draw real images: what they draw with is optimized in a debug build too
 # (a glyph's outline and a PNG's compression are 20 times slower without).
+# So are core and the JSON it reads: tests/run.py runs this build's programs in a worktree.
 [profile.dev.package]
 tiny-skia.opt-level = 3
 tiny-skia-path.opt-level = 3
 miniz_oxide.opt-level = 3
 ttf-parser.opt-level = 3
 bullpen-draw.opt-level = 3
+bullpen-core.opt-level = 2
+serde_json.opt-level = 2
 adler2.opt-level = 3
 
 # A debug build keeps the line numbers a panic's backtrace names, not the variables a

@@ -119,7 +119,9 @@ def run_chunk(names):
 def build():
     """Build the command line the tests run, bullpen web, and their fake rex and gh
     (tests/fakes), unless they're built from their source as it is, and put them in
-    place with their stamps, as `bullpen build` does (holding the build lock). Exits
+    place with their stamps, as `bullpen build` does (holding the build lock). In a
+    worktree they're cargo's dev build, which shares what `cargo test` compiles; in a
+    checkout of its own, which may be the bullpen someone runs, its release one. Exits
     with cargo's error when the build fails."""
     import fcntl
     import json
@@ -129,9 +131,10 @@ def build():
     if support.cli_built() and support.web_built() and support.fakes_built():
         return
     root = HERE.parent
+    profile, built = ("dev", "debug") if (root / ".git").is_file() else ("release", "release")
     target = root / "target"
     target.mkdir(exist_ok=True)
-    argv = [str(root / "bin" / "bullpen-cargo"), "build", "--release", "--manifest-path", str(root / "Cargo.toml"),
+    argv = [str(root / "bin" / "bullpen-cargo"), "build", "--profile", profile, "--manifest-path", str(root / "Cargo.toml"),
             "-p", "bullpen-cli", "-p", "bullpen-web", "-p", "bullpen-fakes"]
     with (target / "build.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -141,7 +144,7 @@ def build():
             sys.exit(f"bullpen's command line, bullpen web, or the tests' fakes, didn't build:\n\n{p.stdout}{p.stderr}")
         for name in ("bullpen", "bullpen-web", *support.FAKES):
             tmp = target / f".{name}.{os.getpid()}"  # a copy, renamed into place
-            shutil.copy2(target / "release" / name, tmp)
+            shutil.copy2(target / built / name, tmp)
             os.replace(tmp, target / name)
         (target / "bullpen.json").write_text(json.dumps({"source": source}, indent=2) + "\n")
         (target / "bullpen-web.json").write_text(json.dumps({"source": web}, indent=2) + "\n")
