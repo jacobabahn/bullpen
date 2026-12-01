@@ -120,12 +120,13 @@ class ScreenTest(WebCase):
         self.assertEqual(self.next_screen(event)["lines"], ['<span class="c1">first</span>'])
         screen.write_text("second\n")
         self.assertEqual(self.next_screen(event)["lines"], ["second"])
+        plain, quiet = self.events(f"watch=proj/{self.tid}", timeout=2.5)
         # the same screen read again sends nothing
         with self.assertRaises(socket.timeout):
             while True:
                 self.assertNotEqual(event().get("event"), "screen")
-        # a stream without screen=1 gets none
-        plain, _ = self.events(f"watch=proj/{self.tid}", timeout=2.5)
+        # nor, in the same seconds, does a stream without screen=1 get one
+        quiet.sock.settimeout(0.2)
         with self.assertRaises(socket.timeout):
             while True:
                 self.assertNotEqual(plain().get("event"), "screen")
@@ -147,5 +148,5 @@ class ScreenTest(WebCase):
         c2.close()
         time.sleep(1.5)  # a read under way when it went may still finish
         stopped = self.captures()
-        time.sleep(2.5)
+        time.sleep(1.5)  # longer than between two reads
         self.assertEqual(self.captures(), stopped)

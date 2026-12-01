@@ -7,6 +7,7 @@ own state folder."""
 import json
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 from support import setUpModule, tearDownModule  # a temp folder for each module
 from test_web import POST
@@ -57,6 +58,12 @@ class ResumeTest(ChatCase):
             if e.get("event") not in ("ping", "prompt"):
                 out.append((e["event"], json.loads(e["data"])))
         return out
+
+    def heard_at_once(self, streams, seconds=1.5):
+        """What each of these streams (its query, its Last-Event-ID) hears, in the same seconds."""
+        opened = [self.events(*s) for s in streams]
+        with ThreadPoolExecutor(len(opened)) as pool:
+            return list(pool.map(lambda o: self.heard(*o, seconds), opened))
 
     def html(self, chat):
         return [i.get("html") for i in chat["items"]]
@@ -147,10 +154,9 @@ class ResumeTest(ChatCase):
         self.assertTrue(heard["chat"]["reset"])
         self.assertEqual(self.html(heard["chat"])[-2:], ["<p>Heard.</p>", "<p>Missed.</p>"])
         # what isn't an id at all: the snapshot, and the chat from the URL's own cursor
-        for bad in ("7", "nothing.at.all", "x" * 2000):
-            event, conn = self.events(self.chat_url(), bad)
-            self.assertEqual([n for n, _ in self.heard(event, conn, 1)], ["fleet"], bad)
-            conn.close()
+        bad = [(self.chat_url(), i) for i in ("7", "nothing.at.all", "x" * 2000)]
+        for (_, i), heard in zip(bad, self.heard_at_once(bad, 1)):
+            self.assertEqual([n for n, _ in heard], ["fleet"], i)
 
     def test_a_chat_that_moved_meanwhile_is_sent_whole(self):
         url = self.chat_url()
@@ -167,13 +173,11 @@ class ResumeTest(ChatCase):
             self.assertLess(time.monotonic(), deadline, "the chat never moved")
             time.sleep(0.05)
         self.append(new, [said(f"It goes on, {n}. " + "And on. " * 40) for n in range(20)])
-        for query, header in ((url, last), (f"{url}&last={last}", None)):  # the browser's, and the page's own
-            event, conn = self.events(query, header)
-            heard = dict(self.heard(event, conn))
+        streams = [(url, last), (f"{url}&last={last}", None)]  # the browser's, and the page's own
+        for (query, _), heard in zip(streams, map(dict, self.heard_at_once(streams))):
             self.assertTrue(heard["chat"].get("reset"), query)
             self.assertEqual(self.html(heard["chat"])[0], "<p>A new conversation.</p>")
             self.assertEqual(len(heard["chat"]["items"]), 21)
-            conn.close()
 
     def test_an_action_that_ended_meanwhile_is_heard_once(self):
         event, conn = self.events("watch=proj/BP-1")
@@ -190,11 +194,10 @@ class ResumeTest(ChatCase):
         # a new page, and one whose stream is from an earlier run of the server, may have
         # started it: they're told, and the page knows its own by `act`
         earlier = ".".join(["1-1", *after.split(".")[1:]])
-        for query, header, heard in (("watch=proj/BP-1", earlier, [done]), (f"last={earlier}", None, [done]), ("watch=proj/BP-1", last, [done]), (f"watch=proj/BP-1&last={last}", None, [done]),
-                                     ("watch=proj/BP-1", after, []), ("", None, [done])):
-            event, conn = self.events(query, header)
-            self.assertEqual([d for n, d in self.heard(event, conn) if n == "done"], heard, (query, header))
-            conn.close()
+        wanted = [("watch=proj/BP-1", earlier, [done]), (f"last={earlier}", None, [done]), ("watch=proj/BP-1", last, [done]),
+                  (f"watch=proj/BP-1&last={last}", None, [done]), ("watch=proj/BP-1", after, []), ("", None, [done])]
+        for (query, header, want), got in zip(wanted, self.heard_at_once([w[:2] for w in wanted])):
+            self.assertEqual([d for n, d in got if n == "done"], want, (query, header))
 
     def test_a_prompt_gone_meanwhile_is_said_to_be(self):
         event, conn = self.events("watch=proj/BP-1")

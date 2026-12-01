@@ -218,7 +218,7 @@ class WaiterTest(WakeCase):
     def wake(self, block="blk1", event="Stop", *args, transcript="/t/sess-1.jsonl"):
         """Start `bullpen news --wake` as the hook of a pane's session would."""
         p = subprocess.Popen([str(BULLPEN), "news", "--wake", "--every", "0.05", *args], cwd=self.repo,
-                             env={**self.env, "REX_BLOCK": block}, stdin=subprocess.PIPE,
+                             env={**self.env, "REX_BLOCK": block, "BULLPEN_SETTLE_WAIT": "1"}, stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.addCleanup(lambda: (p.kill(), p.wait(), p.stdout.close(), p.stderr.close()))
         give_input(p, json.dumps({"session_id": "sess-1", "hook_event_name": event, "transcript_path": transcript}))
@@ -350,7 +350,7 @@ class WaiterTest(WakeCase):
         at = dt.datetime.now().astimezone().isoformat(timespec="seconds")
         with log.open("a") as f:
             f.write(f"{at} [c1] BP-1 needs-you: bullpen · BP-1 is at a prompt (question): In the shop?\n")
-        time.sleep(4)  # its batch settles (3 s), and it can't hand it over or give its wait up
+        time.sleep(2)  # its batch settles (1 s here), and it can't hand it over or give its wait up
         self.assertIsNone(p.poll())
         self.assertIn("waiter", self.read_wait(shop))
         shop.parent.chmod(0o755)

@@ -39,6 +39,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Seconds without a new line before a batch is delivered.
 pub const SETTLE: f64 = 3.0;
+/// SETTLE, or for the tests, BULLPEN_SETTLE_WAIT.
+fn settle() -> f64 {
+    std::env::var("BULLPEN_SETTLE_WAIT")
+        .ok()
+        .and_then(|w| w.parse().ok())
+        .unwrap_or(SETTLE)
+}
 /// Seconds a batch waits to settle at most.
 pub const SETTLE_AT_MOST: f64 = 20.0;
 /// Seconds between two wakes of a coordinator, at least.
@@ -249,7 +256,7 @@ impl Waiter {
     fn settled(&self, at: Stamp) -> bool {
         let since = |t: Stamp| (at - t).num_milliseconds() as f64 / 1000.0;
         self.batch
-            .is_none_or(|b| since(self.changed) >= SETTLE || since(b) >= SETTLE_AT_MOST)
+            .is_none_or(|b| since(self.changed) >= settle() || since(b) >= SETTLE_AT_MOST)
     }
 
     /// Do the bounds allow a wake now?
