@@ -453,11 +453,13 @@ fn input_in(screen: &str) -> Option<Input> {
     Some(input)
 }
 
-/// How text is drawn, as far as the input box goes.
+/// How text is drawn, as far as the input box and the queue above it (screen/queue.rs) go.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Style {
     pub faint: bool,
     pub reversed: bool,
+    /// it has a background colour of its own
+    pub background: bool,
 }
 
 /// What VT_ESC matched at the start of a string: its length, and what it was.
@@ -547,6 +549,12 @@ pub fn sgr_style(params: &str, mut style: Style) -> Style {
             "22" => style.faint = false,
             "7" => style.reversed = true,
             "27" => style.reversed = false,
+            "49" => style.background = false,
+            "40" | "41" | "42" | "43" | "44" | "45" | "46" | "47" | "48" => style.background = true,
+            "100" | "101" | "102" | "103" | "104" | "105" | "106" | "107" => style.background = true,
+            _ => {}
+        }
+        match p {
             "38" | "48" | "58" if !ps[i].contains(':') && i + 1 < ps.len() => {
                 i += match ps[i + 1] {
                     "5" => 2,

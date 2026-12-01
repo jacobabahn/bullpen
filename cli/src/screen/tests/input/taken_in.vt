@@ -1,0 +1,24 @@
+
+
+[0m[2m[38;5;7m✻[0m [0m[2m[38;5;7mCrunched for 20s · done 9:42 AM[0m
+
+[0m[38;5;7m[48;5;8m❯ [0m[38;5;15m[48;5;8mRun two foreground Bash calls one after another, waiting for each: 'sleep 12'[0m[48;5;8m [0m
+[0m[48;5;8m  [0m[38;5;15m[48;5;8mand then 'sleep 5'. Then say finished.[0m[48;5;8m                                        [0m
+     
+  [0m[2m[38;5;7mRan [0m[1m[38;5;7m1[0m[2m[38;5;7m shell command [0m
+
+[0m[38;5;7m[48;5;8m❯ first line of a message[0m[48;5;8m                                                       [0m
+[0m[48;5;8m  [0m[38;5;7m[48;5;8msecond line, which goes on for a while so that it has to wrap at the edge of [0m[48;5;8m [0m
+[0m[48;5;8m  [0m[38;5;7m[48;5;8mthis eighty column pane, and then some[0m[48;5;8m                                        [0m
+[0m[48;5;8m  [0m[38;5;7m[48;5;8mthird: say MANGO[0m[48;5;8m                                                              [0m
+
+[0m[38;5;7m[48;5;8m❯ and also say NUTMEG[0m[48;5;8m                                                           [0m
+
+[0m[38;5;9m✢[1CIncubating… [0m[2m[38;5;7m(10s · ↓[0m [0m[2m[38;5;7m118 tokens)[0m
+[0m[2m[38;5;7m  ⎿  Tip: Use Plan Mode to prepare for a complex request before making changes. [0m
+     [0m[2m[38;5;7mPress shift+tab twice to enable.[0m
+  [48C[0m[2m[38;5;7mctrl+y to paste deleted text[0m
+[0m[38;5;7m────────────────────────────────────────────────────────────────────────────────[0m
+[0m[2m[38;5;7m❯ [0m
+[0m[38;5;7m────────────────────────────────────────────────────────────────────────────────[0m
+[1C [0m[2m[38;5;7m-- INSERT --[1C[0m[38;5;7m⏸ manual mode on[0m[2m[38;5;7m · [0m[38;5;14m1 shell[0m[2m[38;5;7m · ← 1 agent[0m

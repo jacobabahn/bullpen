@@ -1,0 +1,24 @@
+
+
+[0m[38;5;15m●[0m This is the same placeholder paste as before, word1 through word260 ending
+  with "the end", and it has no instructions. I still have the numbered notes,
+[2Cwith[1Cno[1Crequest[1Cattached[1Cto[1Cthem.[1CWhat[1Cwould[1Cyou[1Clike[1Cme[1Cto[1Cdo?
+
+[0m[2m[38;5;7m✻[1CSautéed for 1s · done 9:45 AM[0m 
+  
+[0m[38;5;7m[48;5;8m❯ [0m[38;5;15m[48;5;8mFirst run the foreground Bash command 'sleep 8', and once it has ended use [0m[48;5;8m   [0m
+[0m[48;5;8m  [0m[38;5;15m[48;5;8mthe AskUserQuestion tool to ask me: tea or coffee? Then say finished.[0m[48;5;8m         [0m
+
+[0m[2m[38;5;7m●[0m Sleeping 8 seconds in the foreground[0m[2m[38;5;7m · 3s[0m
+[0m[2m[38;5;7m  ⎿  $ sleep 8 (3s)[0m
+[5C[0m[2m[38;5;7m(ctrl+b to run in background)[0m
+
+[0m[38;5;7m[48;5;8m❯ also say QUINCE[0m[48;5;8m                                                               [0m
+[0m[2m[38;5;7m  ⎿  Queued · ctrl+enter to send now[0m
+
+[0m[38;5;9m*[1CSymbioting… [0m[2m[38;5;7m(5s · ↓[1C86 tokens)[0m
+
+[0m[38;5;7m────────────────────────────────────────────────────────────────────────────────[0m
+[0m[2m[38;5;7m❯ [0m[2mPress up to edit queued messages[0m
+[0m[38;5;7m────────────────────────────────────────────────────────────────────────────────[0m
+[2C[0m[2m[38;5;7m-- INSERT --[0m [0m[38;5;11m⏵⏵ auto mode on[0m[2m[38;5;7m (shift+tab to cycle) · ← 1 agent[0m

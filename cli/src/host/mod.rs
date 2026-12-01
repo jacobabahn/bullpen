@@ -17,11 +17,13 @@
 //! host: implement `Host` in a file of its own here and add it to `named`.
 
 pub mod rex;
+pub mod steer;
 
 use crate::screen::prompt::Prompt;
 use bullpen_core::json::{py_str, truthy, Obj};
 use bullpen_core::{Repo, Res};
 use serde_json::{json, Value};
+use steer::{Ask, Now};
 
 /// Seconds a new idle, blocked or error state is left alone: its event may still be on the way.
 pub const SETTLE: f64 = 60.0;
@@ -64,6 +66,10 @@ pub trait Host: Sync {
     /// Give it a message (a line, or several) to act on. None if it went through, else
     /// why not, in a few words.
     fn tell(&self, a: &Agent, msg: &str) -> Res<Option<String>>;
+
+    /// Have it take in now a message it was given while it works, which waits in its queue.
+    /// Gives it nothing.
+    fn send_now(&self, a: &Agent, ask: &Ask) -> Res<Now>;
 
     /// tell, failing when it doesn't go through.
     fn send(&self, a: &Agent, msg: &str) -> Res<()>;
@@ -190,6 +196,10 @@ impl Agent {
 
     pub fn tell(&self, msg: &str) -> Res<Option<String>> {
         self.host.tell(self, msg)
+    }
+
+    pub fn send_now(&self, ask: &Ask) -> Res<Now> {
+        self.host.send_now(self, ask)
     }
 
     pub fn send(&self, msg: &str) -> Res<()> {

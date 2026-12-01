@@ -1,0 +1,163 @@
+//! Sending now what Claude Code has queued in a Rex pane (`tell --now`, `say --now`): the
+//! key its own screen names is pressed, once, and only when one screen shows all of it: the
+//! message is queued there, nothing is half-typed (the key sends that too), no prompt and
+//! no compaction is in the way, and no other message would go with it unasked. It types
+//! nothing. What the key does is in docs/web.md (Send now).
+
+use super::Agent;
+use crate::rex;
+use crate::screen::compacting_in;
+use crate::screen::prompt::read_prompt;
+use crate::screen::queue::{queue_in, Queue};
+use bullpen_core::json::{s, Obj};
+use bullpen_core::Res;
+use std::time::{Duration, Instant};
+
+/// How it went.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Now {
+    /// it was pressed, and the message was taken in
+    Taken,
+    /// the pane doesn't show it as queued: nothing was pressed
+    NotQueued,
+    /// it's still queued, and why; pressed says whether the key was
+    Left { why: String, pressed: bool },
+}
+
+/// What to send now, of what's queued.
+pub struct Ask<'a> {
+    /// the message, as it was typed
+    pub words: &'a str,
+    /// how many other messages queued there may go with it
+    pub others: usize,
+    /// it was typed just now, so it may take a moment to show as queued
+    pub fresh: bool,
+}
+
+const LOOK: Duration = Duration::from_millis(120);
+/// How long one just typed may take to show as queued, in an agent that works and in one
+/// that doesn't (its Rex record may be behind).
+const SHOWS: Duration = Duration::from_millis(1500);
+const SHOWS_IDLE: Duration = Duration::from_millis(400);
+/// How long after the press a message is looked for to be gone.
+const TAKES: Duration = Duration::from_secs(3);
+
+/// What one look at the pane says.
+enum Look {
+    Press(Vec<String>),
+    /// and whether the agent works
+    NotQueued(bool),
+    Left(String),
+}
+
+/// Send the message now, if its pane shows that it's queued.
+pub fn send_now(a: &Agent, ask: &Ask) -> Res<Now> {
+    let from = Instant::now();
+    let keys = loop {
+        match look(a, ask)? {
+            Look::Press(keys) => break keys,
+            Look::Left(why) => return Ok(Now::Left { why, pressed: false }),
+            Look::NotQueued(works) => {
+                let shows = if works && ask.fresh { SHOWS } else { SHOWS_IDLE };
+                if from.elapsed() >= shows {
+                    return Ok(Now::NotQueued);
+                }
+                std::thread::sleep(LOOK);
+            }
+        }
+    };
+    if let Some(why) = rex::press(&a.within, &a.id, &keys)? {
+        return Ok(Now::Left { why, pressed: false });
+    }
+    Ok(taken(a, ask.words))
+}
+
+/// Was it taken in, once the key is pressed? Gone in two looks, as one may come while the
+/// screen is drawn. From the press on, a look that fails is no failure.
+fn taken(a: &Agent, words: &str) -> Now {
+    let from = Instant::now();
+    let mut gone = 0;
+    let mut seen = true;
+    while from.elapsed() < TAKES {
+        match queue(a) {
+            Ok(Some(q)) if !q.has(words) => {
+                gone += 1;
+                if gone == 2 {
+                    return Now::Taken;
+                }
+            }
+            q => (gone, seen) = (0, matches!(q, Ok(Some(_)))),
+        }
+        std::thread::sleep(LOOK);
+    }
+    let why = match seen {
+        true => "its key was pressed, and it's still there: it's taken in once what's running ends",
+        false => "its key was pressed, and its screen doesn't show whether it was taken in",
+    };
+    Now::Left {
+        why: why.into(),
+        pressed: true,
+    }
+}
+
+/// The queue its screen shows (none is an empty one), None when the screen can't be read
+/// for it: it's blank, or a prompt covers it.
+fn queue(a: &Agent) -> Res<Option<Queue>> {
+    let screen = rex::capture_vt(&a.within, &a.id)?;
+    let plain = rex::without_sgr(&rex::forward_as_spaces(&screen));
+    if plain.trim().is_empty() || read_prompt(&plain).is_some() {
+        return Ok(None);
+    }
+    Ok(Some(queue_in(&screen).unwrap_or_default()))
+}
+
+/// One look: all of it is read off one screen, the last thing before the press.
+fn look(a: &Agent, ask: &Ask) -> Res<Look> {
+    let left = |why: &str| Ok(Look::Left(why.into()));
+    let status = rex::program_status(&a.within, &a.id)?.unwrap_or_default();
+    if !runs_claude(&status) {
+        return left("Rex doesn't say that Claude Code runs in its pane");
+    }
+    let screen = rex::capture_vt(&a.within, &a.id)?;
+    let plain = rex::without_sgr(&rex::forward_as_spaces(&screen));
+    if matches!(s(&status, "state"), "blocked") || read_prompt(&plain).is_some() {
+        return left("it's at a prompt, which comes first");
+    }
+    let Some(q) = queue_in(&screen).filter(|q| q.has(ask.words)) else {
+        return Ok(Look::NotQueued(s(&status, "state") == "working"));
+    };
+    if compacting_in(s(&status, "msg"), &plain) {
+        return left("it's compacting its conversation: it's taken in once that's done");
+    }
+    if crate::news::draft_in(&screen) {
+        return left("something is half-typed in its pane, which would go along");
+    }
+    if q.cut {
+        return left("its pane is too small to show all that's queued, and all of it would go");
+    }
+    let others = q.messages.len() - 1;
+    if others > ask.others {
+        let (n, them) = match others {
+            1 => ("another message is".to_string(), "it"),
+            n => (format!("{n} other messages are"), "they"),
+        };
+        return Ok(Look::Left(format!("{n} queued in its pane, and {them} would go too")));
+    }
+    Ok(match q.keys {
+        Some(keys) => Look::Press(keys),
+        None => Look::Left("its pane names no key for it that's safe to press".into()),
+    })
+}
+
+/// Does Rex's record of the pane's program say it's Claude Code?
+fn runs_claude(status: &Obj) -> bool {
+    let app = match s(status, "effective_app") {
+        "" => s(status, "app"),
+        app => app,
+    };
+    app == "claude-code"
+}
+
+#[cfg(test)]
+#[path = "tests/test_steer.rs"]
+mod tests;

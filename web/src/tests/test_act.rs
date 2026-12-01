@@ -38,6 +38,22 @@ fn each_action_runs_the_boards_command() {
         args(&["say", "--coordinator", "c1", "--", "-x"])
     );
     assert_eq!(
+        run("tell", &task(), json!({"text": "go", "now": true})),
+        args(&["tell", "BP-1", "--now", "--", "go"])
+    );
+    assert_eq!(
+        run("tell", &coordinator(), json!({"text": "go", "now": true})),
+        args(&["say", "--coordinator", "c1", "--now", "--", "go"])
+    );
+    assert_eq!(
+        run("now", &task(), json!({"text": "go", "others": 2})),
+        args(&["tell", "BP-1", "--now", "--queued", "--others", "2", "--", "go"])
+    );
+    assert_eq!(
+        run("now", &coordinator(), json!({"text": "go", "others": "--x"})),
+        args(&["say", "--coordinator", "c1", "--now", "--queued", "--others", "0", "--", "go"])
+    );
+    assert_eq!(
         run("reply", &task(), json!({"text": "Postgres"})),
         args(&["reply", "BP-1", "--", "Postgres"])
     );

@@ -9,11 +9,15 @@ use crate::go::repo_or_here;
 use crate::host::Agent;
 use crate::news::{type_news, LINE_BREAK};
 use crate::persons;
+use crate::steer::{self, Steer, NOW, OTHERS, QUEUED};
 use bullpen_core::json::{s, Obj};
 use bullpen_core::{fail, Repo, Res};
 
 const SAY: &[Arg] = &[
     pos("text", Nargs::Some, "what to say"),
+    NOW,
+    QUEUED,
+    OTHERS,
     value(
         "--coordinator",
         "ID",
@@ -29,6 +33,7 @@ const SAY: &[Arg] = &[
 /// `say`: type TEXT into a repo's coordinator's pane.
 pub fn cmd_say(argv: &[String]) -> Res<i32> {
     let a = Args::parse("say", argv, SAY);
+    let st = steer::asked(&a)?;
     let text = a.args("text").join(" ");
     if text.trim().is_empty() {
         return fail("say what? give the words to type");
@@ -41,7 +46,7 @@ pub fn cmd_say(argv: &[String]) -> Res<i32> {
         return fail(format!("this is {cid}'s own pane: type it here"));
     }
     let (repo, c) = running(repo, &cid)?;
-    say_to(&repo, &c, &text)
+    say_to(&repo, &c, &text, &st)
 }
 
 /// Coordinator cid's entry, its pane running: after a Rex restart its pane is found
@@ -89,10 +94,15 @@ pub fn which(repo: &Repo, named: &str) -> Res<String> {
 }
 
 /// Type text into c's pane now, or, while something is half-typed there, once it's
-/// empty (the watcher types it, as it does news).
-fn say_to(repo: &Repo, c: &Obj, text: &str) -> Res<i32> {
+/// empty (the watcher types it, as it does news; then nothing is sent now). With --queued
+/// it's typed already.
+fn say_to(repo: &Repo, c: &Obj, text: &str, st: &Steer) -> Res<i32> {
     let (cid, agent) = (s(c, "id"), Agent::of(c));
     let to = format!("{cid} in {}", repo.name());
+    if st.queued {
+        println!("{}", steer::send_queued(&agent, text, &to, st)?);
+        return Ok(0);
+    }
     if agent.has_draft()? {
         let line = text.replace("\r\n", "\n").replace('\n', LINE_BREAK);
         type_news(repo, &line, &[cid.to_string()])?;
@@ -102,6 +112,6 @@ fn say_to(repo: &Repo, c: &Obj, text: &str) -> Res<i32> {
     if let Some(why) = agent.tell(text)? {
         return fail(format!("couldn't type into {to}'s pane: {why}"));
     }
-    println!("typed to {to}");
+    println!("{}", steer::typed(&agent, text, "typed", &to, st));
     Ok(0)
 }

@@ -54,6 +54,25 @@ pub fn rex_type(session: &str, block: &str, text: &str) -> Res<()> {
     Ok(())
 }
 
+/// Press keys in a pane, one after another. None if it went through, else why not.
+pub fn press(session: &str, block: &str, keys: &[String]) -> Res<Option<String>> {
+    let mut after = vec!["-b", block];
+    after.extend(keys.iter().map(String::as_str));
+    let p = run(&rex_argv(session, &["send-key"], &after), false)?;
+    Ok((!p.ok()).then(|| why_not(&p)))
+}
+
+/// Why typing into a pane failed, in a line.
+fn why_not(p: &Done) -> String {
+    let said = bullpen_core::text::squash(if p.stderr.is_empty() { &p.stdout } else { &p.stderr });
+    let why = if said.is_empty() {
+        "typing into its pane failed".into()
+    } else {
+        said
+    };
+    bullpen_core::task::clip(&why, 160)
+}
+
 /// Type msg into a pane and press Enter. None if it went through, else why not.
 pub fn type_into(session: &str, block: &str, msg: &str) -> Res<Option<String>> {
     for argv in [
@@ -62,14 +81,7 @@ pub fn type_into(session: &str, block: &str, msg: &str) -> Res<Option<String>> {
     ] {
         let p = run(&argv, false)?;
         if !p.ok() {
-            let said = if p.stderr.is_empty() { &p.stdout } else { &p.stderr };
-            let said = bullpen_core::text::squash(said);
-            let why = if said.is_empty() {
-                "typing into its pane failed".into()
-            } else {
-                said
-            };
-            return Ok(Some(bullpen_core::task::clip(&why, 160)));
+            return Ok(Some(why_not(&p)));
         }
     }
     Ok(None)

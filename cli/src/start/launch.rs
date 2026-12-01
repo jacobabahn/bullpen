@@ -11,6 +11,7 @@ use crate::limit::{limit_active, limit_phrase};
 use crate::modes::task_base_ref;
 use crate::rules::{committed_rules_on, rule_sources, rules_text};
 use crate::saves::save;
+use crate::steer::{NOW, OTHERS, QUEUED};
 use bullpen_core::json::{py_str, s, truthy, Obj};
 use bullpen_core::marks::from_bullpen;
 use bullpen_core::paths::{prompts, self_bin};
@@ -64,7 +65,13 @@ const RESUME: &[Arg] = &[
     value("--pane", "PANE", PANE).choices(&PLACES),
 ];
 
-const TELL: &[Arg] = &[ID, pos("message", Nargs::Some, "the words to type")];
+const TELL: &[Arg] = &[
+    ID,
+    pos("message", Nargs::Some, "the words to type"),
+    NOW,
+    QUEUED,
+    OTHERS,
+];
 
 /// `start`: make a task's worktree and start its worker.
 pub fn cmd_start(argv: &[String]) -> Res<i32> {
@@ -459,11 +466,17 @@ const FROM_COORDINATOR: &str = "Coordinator: ";
 /// answer it) or into something half-typed in its input, which it would send along.
 pub fn cmd_tell(argv: &[String]) -> Res<i32> {
     let a = Args::parse("tell", argv, TELL);
+    let steer = crate::steer::asked(&a)?;
     let repo = Repo::new(repo_root()?)?;
     let mut t = repo.task(a.arg("id").unwrap_or(""))?;
     let id = s(&t, "id").to_string();
     if !Agent::of(&t).alive()? {
         return fail(format!("{id}'s agent isn't running; use `resume {id} \"...\"`"));
+    }
+    let words = told(&a.args("message").join(" "), calling_coordinator(&repo).is_some());
+    if steer.queued {
+        println!("{}", crate::steer::send_queued(&Agent::of(&t), &words, &id, &steer)?);
+        return Ok(0);
     }
     if Agent::of(&t).question()?.is_some() {
         return fail(format!(
@@ -475,7 +488,6 @@ pub fn cmd_tell(argv: &[String]) -> Res<i32> {
             "something is half-typed in {id}'s pane: nothing was sent (it would have gone with it)"
         ));
     }
-    let words = told(&a.args("message").join(" "), calling_coordinator(&repo).is_some());
     Agent::of(&t).send(&words)?;
     if matches!(s(&t, "status"), "needs" | "triage" | "ready" | "finished") {
         if matches!(s(&t, "status"), "ready" | "finished") {
@@ -485,7 +497,7 @@ pub fn cmd_tell(argv: &[String]) -> Res<i32> {
         t.insert("last".into(), Value::Null);
         save(&repo, &mut t)?;
     }
-    println!("sent to {id}");
+    println!("{}", crate::steer::typed(&Agent::of(&t), &words, "sent", &id, &steer));
     Ok(0)
 }
 

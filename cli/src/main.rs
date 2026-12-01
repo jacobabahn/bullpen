@@ -69,6 +69,7 @@ mod settings_guard;
 mod show;
 mod start;
 mod stats;
+mod steer;
 mod stepper;
 mod stop_hook;
 mod stops;

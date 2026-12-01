@@ -237,8 +237,21 @@ pub fn command(action: &str, w: &Whose, body: &Value) -> Result<Vec<String>, Str
         Ok(t)
     };
     let args: Vec<String> = match (action, &w.coordinator) {
-        ("tell", Some(_)) => vec!["say".into(), "--coordinator".into(), id, "--".into(), text()?],
-        ("tell", None) => vec!["tell".into(), id, "--".into(), text()?],
+        ("tell" | "now", c) => {
+            let mut v: Vec<String> = match c {
+                Some(_) => vec!["say".into(), "--coordinator".into(), id],
+                None => vec!["tell".into(), id],
+            };
+            if action == "now" || body["now"].as_bool() == Some(true) {
+                v.push("--now".into());
+            }
+            if action == "now" {
+                let others = body["others"].as_u64().unwrap_or(0);
+                v.extend(["--queued".into(), "--others".into(), others.to_string()]);
+            }
+            v.extend(["--".into(), text()?]);
+            v
+        }
         ("reply", None) => vec!["reply".into(), id, "--".into(), text()?],
         ("answer", c) => {
             let key = body["key"].as_str().unwrap_or("").to_lowercase();
@@ -280,7 +293,7 @@ pub fn command(action: &str, w: &Whose, body: &Value) -> Result<Vec<String>, Str
 
 /// Every action a POST can name.
 pub const ACTIONS: &[&str] = &[
-    "tell", "reply", "answer", "accept", "drop", "start", "resume", "tour", "go",
+    "tell", "now", "reply", "answer", "accept", "drop", "start", "resume", "tour", "go",
 ];
 
 fn done(action: &str) -> String {

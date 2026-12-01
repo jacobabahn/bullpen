@@ -9,6 +9,7 @@
 //!   send_fails_<block>      `send` and `send-key` to it fail
 //!   kills_tree_<block>      closing it kills the tree of the command that closed it
 //!   screen_<block>, screen  what `capture` shows (one pane's, else every pane's)
+//!   on_<key>_<block>        what its screen is once `send-key` pressed that key (a file taken then)
 //!   pid_<block>, prog_<block>  the process, and program, a pane runs (`process`)
 //!   status_<block>.json     the record `program_status` gives (else an older Rex)
 //!   server_down, server_version, reload_fails, actions.json, focused
@@ -169,6 +170,14 @@ impl Rex {
         let two = |x: &str, y: &str| a.len() >= 2 && a[0] == x && a[1] == y;
         if (first == "send" || first == "send-key") && self.file(&format!("send_fails_{}", opt(a, "-b")?)).exists() {
             return Err(exit_msg("rex: couldn't send to the block")); // what the tests make a pane refuse
+        }
+        if first == "send-key" {
+            let b = opt(a, "-b")?;
+            let key = a.last().map(String::as_str).unwrap_or("");
+            let on = self.file(&format!("on_{key}_{b}"));
+            if on.exists() {
+                std::fs::rename(&on, self.file(&format!("screen_{b}"))).map_err(io)?;
+            }
         }
         if first == "run" {
             let label = label(a)?;

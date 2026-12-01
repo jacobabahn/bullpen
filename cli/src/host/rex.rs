@@ -3,6 +3,7 @@
 //! status record of its program (`screen/`); messages are typed into it. Rex's own
 //! commands are `crate::rex`'s.
 
+use super::steer::{Ask, Now};
 use super::{Agent, Host, State, SETTLE};
 use crate::rex;
 use crate::screen::prompt::{read_prompt, Prompt};
@@ -54,6 +55,10 @@ impl Host for Rex {
 
     fn tell(&self, a: &Agent, msg: &str) -> Res<Option<String>> {
         rex::type_into(&a.within, &a.id, msg)
+    }
+
+    fn send_now(&self, a: &Agent, ask: &Ask) -> Res<Now> {
+        super::steer::send_now(a, ask)
     }
 
     fn send(&self, a: &Agent, msg: &str) -> Res<()> {
