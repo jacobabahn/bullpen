@@ -182,3 +182,6 @@ draft, submits it once and checks that it leaves the composer. An uncertain
 delivery asks the coordinator to inspect the pane. This confirms submission,
 not execution. Claude-specific Stop hooks and transcript features still require
 Claude Code.
+
+When Codex registers itself with `up --here`, news uses `codex queue` with its
+recorded thread ID. A pending draft in the coordinator pane remains editable.

@@ -334,12 +334,27 @@ pub fn deliver(repo: &Repo) -> Res<bool> {
         if !path.exists() {
             continue;
         }
-        if Agent::of(c).has_draft()? {
+        let thread = s(c, "codex_thread");
+        if thread.is_empty() && Agent::of(c).has_draft()? {
             done = false;
             continue;
         }
-        for line in take_lines(&path)? {
-            Agent::of(c).send(&line.replace(LINE_BREAK, "\n"))?;
+        let lines = take_lines(&path)?;
+        for (i, line) in lines.iter().enumerate() {
+            let message = line.replace(LINE_BREAK, "\n");
+            let sent = if thread.is_empty() {
+                Agent::of(c).send(&message)
+            } else {
+                bullpen_core::proc::run(&["codex", "queue", "--thread", thread, "--message", &message], true)
+                    .map(|_| ())
+            };
+            if let Err(error) = sent {
+                if thread.is_empty() { return Err(error); }
+                add_lines(&path, &lines[i..])?;
+                eprintln!("bullpen: Codex queue failed; news retained for retry: {error}");
+                done = false;
+                break;
+            }
         }
     }
     Ok(done)

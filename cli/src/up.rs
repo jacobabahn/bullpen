@@ -201,6 +201,14 @@ fn here(repo: &mut Repo, session: &str, live: &[(String, String)], monitor: bool
             cid
         }
     };
+    if let Ok(thread) = std::env::var("CODEX_THREAD_ID") {
+        let status = crate::rex::program_status(session, &block)?;
+        if !thread.is_empty() && status.as_ref().is_some_and(|r| s(r, "app") == "codex") {
+            if let Some(c) = coordinator_mut(repo, &cid) {
+                c.insert("codex_thread".into(), Value::String(thread));
+            }
+        }
+    }
     given_guide(repo, &cid)?; // it's told to read it now
     let follow = if monitor {
         " News comes by monitor: start it first, as the guide says."
