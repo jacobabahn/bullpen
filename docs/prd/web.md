@@ -236,7 +236,7 @@ per-launch title, mode and owner records. The reader keeps a whitelist:
 | `user`, text, the first, when it is bullpen's opening (`You are the …`) | the brief: "Started from its brief", naming `BP-3.full.md` (or the review brief; a coordinator's names none) |
 | `user`, text, starting `bullpen · ` | a news line, or a message bullpen typed to a worker itself, apart from your messages, its task a link; the margin (`│ `) of the lines after it is taken off |
 | `user`, text, starting `Coordinator: ` | the coordinator's bubble, labelled with its ID |
-| `user`, text, other | your bubble; a `<pasted_content>` in it folds to "Pasted text, N lines" |
+| `user`, text, other | your bubble; a `<pasted_content>` in it (its closing tag may have its ID too) folds to "Pasted text, N lines" |
 | `user`, text with `isMeta` or `isCompactSummary` | hidden (image notes and the like; the summary after a compaction) |
 | `user`, text that is Claude Code's (`<command-…>`, `<local-command-…>`, `<bash-…>`, `<agent-message …>`, `<system-reminder>`) | hidden |
 | `user`, `<task-notification>` | hidden (a background job finishing; the tool line shows it), but for the news lines in it: a monitor's `<event>bullpen · …</event>`, and the lines a coordinator's Stop hook hands it ("Stop hook blocking error from command …: bullpen · …"): a news line where `bullpen · ` opens a line, with the lines after it up to the next its own (a guide change's diff comes behind a margin, `│ `, taken off here, so nothing it quotes opens a news line; one from before the margin, quoted news lines and all, stays in its line until its hunks end: the Stop hook keeps a diff line's leading ` `, `+` or `-`, so there a line that opens with `bullpen · ` is news; a monitor trims its lines and drops blank ones, so there the hunks' `@@ -a,b` counts say where the diff ends, allowing for one dropped blank line) |
@@ -250,7 +250,7 @@ per-launch title, mode and owner records. The reader keeps a whitelist:
 | `system`, `compact_boundary` | a divider: "Conversation compacted" |
 | `system`, level `error` | a red line with its text |
 | `system`, other (`stop_hook_summary`, `away_summary`, `informational`) | hidden |
-| `queue-operation`, `enqueue` | a faint bubble, "waiting for its turn", until its `user` record or `queued_command` comes, or a `remove` takes it back (not for notifications or news, which wait unseen) |
+| `queue-operation`, `enqueue` | a faint bubble, "waiting for its turn", until its `user` record or `queued_command` comes, or a `remove` or `popAll` takes it back (not for notifications or news, which wait unseen) |
 | `attachment`, `queued_command` | what was typed while the agent worked, taken in mid-turn: Claude Code writes no `user` record for it, so it is read as one (your bubble, the coordinator's, a news line) |
 | any other `attachment`, `api-request*`, `data-flow-records`, `file-history-*`, `cost-state`, `tools-used`, `derived-from`, `custom-title`, `agent-name`, `mode`, `permission-mode`, `session-owner`, `atis-latch`, `last-prompt`, anything new | hidden; the title and permission mode feed the header |
 | `isSidechain: true` | hidden (subagents write files of their own) |
@@ -280,7 +280,7 @@ per-launch title, mode and owner records. The reader keeps a whitelist:
   `task`), `said` (`text`, Markdown; the server sends it as `html`), `tools` (`summary`, `doing` while a call in it
   runs, `ms`, and `calls`: `name`, `what`, `doing`, `state` (`running`, `done`,
   `failed`), `error`, `tail`), `question` (`questions`, then `answers` or `error`),
-  `worked`, `compacted` and `interrupted` (`text`), `error` (`text`), `queued` (`text`, `gone`).
+  `worked`, `compacted` and `interrupted` (`text`), `error` (`text`), `queued` (`text`, `parts`, `gone`).
 
 ### Prompt cards
 The one loud thing on a screen: an amber-edged card at the end of the chat, with

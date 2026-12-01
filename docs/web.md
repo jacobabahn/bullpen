@@ -92,7 +92,7 @@ Whoever can use the page can type into agents running as you, so it lets in only
 - **Anyone else sees nothing**: a bare 403, no body, for the page, its files and the API
   alike. Each refusal is a line in `~/.local/state/bullpen/web.log` with why, the login
   (if there was one), the `Host` and the forwarded host: look there when the page won't
-  open.
+  open. (It also has a line for each message posted: [below](#sent-once).)
 
 Every answer has `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`
 (no inline script, nothing from another site, never in a frame),
@@ -478,10 +478,10 @@ that started it knows it by its `act`.
 
 | Action | Body | Runs |
 | --- | --- | --- |
-| `tell` | `{text}` | `bullpen tell ID` for a task (from a reviewer's chat too: it goes to the worker, as the board's `t` does); `bullpen say --coordinator cN` for a coordinator |
-| `tell` with `now` | `{text, now, others}` | the same with `--now --others N`: a working agent takes it in at once ([Send now](#send-now)) |
-| `now` | `{text, others}` | `bullpen tell ID --now --queued --others N` (or `say`): a message queued in its pane already is sent now; nothing is typed |
-| `reply` | `{text}` | `bullpen reply ID`: the answer to what the coordinator asked (`bullpen ask`) |
+| `tell` | `{text, send}` | `bullpen tell ID` for a task (from a reviewer's chat too: it goes to the worker, as the board's `t` does); `bullpen say --coordinator cN` for a coordinator |
+| `tell` with `now` | `{text, send, now, others}` | the same with `--now --others N`: a working agent takes it in at once ([Send now](#send-now)) |
+| `now` | `{text, send, others}` | `bullpen tell ID --now --queued --others N` (or `say`): a message queued in its pane already is sent now; nothing is typed |
+| `reply` | `{text, send}` | `bullpen reply ID`: the answer to what the coordinator asked (`bullpen ask`) |
 | `answer` | `{key, prompt}` | `bullpen answer ID KEY --prompt PID` (`--coordinator cN` for a coordinator's own prompt) |
 | `accept`, `drop`, `start`, `resume` | `drop` takes `{force}` | that command; `drop --force` with `force` |
 | `tour` | | `bullpen tour ID`: starts writing a tour when it has none |
@@ -502,7 +502,8 @@ that started it knows it by its `act`.
   the cursor (and a phone its keyboard), so you type on. The mark goes when the command
   says it's typed; one a coordinator's input waits with (`say`) keeps it, with its words.
   When the chat has the message its own item takes the bubble's place, each item one
-  bubble's, so the same words sent twice are two. One the chat never has (a slash command)
+  bubble's, so the same words sent twice are two. One Claude Code took as a paste is known
+  too, whatever was typed around it. One the chat never has (a slash command)
   goes after 5 minutes, or when a later one's item comes; one a coordinator's input waits
   with, after an hour, or 5 seconds after a later one's item (the input was emptied, and the
   watcher types what waits within 3). One sent while its chat is still being read is told
@@ -514,14 +515,17 @@ that started it knows it by its `act`.
   posted when the one before is answered. They wait as bubbles. Another agent's don't wait
   for them, and they go on while another chat is shown.
 - **One that isn't sent stays**, its bubble outlined in red, with why in the command's words,
-  **Retry** (it goes again, as the last one sent) and **Edit** (its words back in the box,
+  **Retry** (it goes again, as the last one sent, as another message) and **Edit** (its words back in the box,
   before what's typed there since, and the bubble goes). Those waiting behind it aren't sent
   either, and each has its own Retry and Edit. It's there when you come back to its chat;
   while another is shown, a toast says it. Loading the page again keeps it ([A newer
   page](#a-newer-page)).
 - **When the answer is lost** (the request drops, a 5xx with no answer in it, none in a
   minute) it isn't known whether it was sent, and its bubble says that. Nothing is ever sent
-  again by itself: Retry is yours to press. If its item comes (and isn't that of one known to be sent), it was sent, and the bubble
+  again by itself: Retry is yours to press, and it's the same send ([below](#sent-once)), so
+  it's typed only if it wasn't before. One the server says may have been typed all the same
+  (the command failed once it was typing, or the server started again meanwhile) says so and
+  why: look in its pane first, as Retry does send that one again. If its item comes (and isn't that of one known to be sent), it was sent, and the bubble
   goes; so does its mark if the answer comes after all.
 - **A screen reader** hears once that a message was sent, or why it wasn't.
 - **The task's actions** are its keys on the board, as buttons in the strip above the
@@ -572,6 +576,28 @@ the task's change, one step at a time, as the board's stepper is.
   A tour written before there were checks has no amber boxes and nothing to tick.
 - **On a phone** it's one column, the code under the note, and Back, Comment and Next are
   at the bottom, large enough to tap.
+
+### Sent once
+
+A POST can come twice: a browser sends one again by itself, with no word to the page, when its
+connection is lost before the answer (Chromium does it for any request when the connection
+doesn't answer its HTTP/2 ping in 10 seconds, as when a laptop changes networks), and you may
+press Retry. So each `tell`, `say`, `reply` and Send now has an ID, the POST's `send`, and the
+server (`web/src/sends.rs`) runs the first POST of an ID and no other. Another with that ID
+is answered as the first was, or waits until it is; with another agent, action or text it's
+refused (409). A request whose connection drops runs to its end all the same.
+
+- **What's answered is final**: one refused before anything was typed is never run under that
+  ID, so Retry of it has a new one. Retry of one whose answer never came keeps its ID.
+- **One that failed once it was typing** is answered `{ok: false, unknown: true, error}`: the
+  commands exit 4 for that (`cli/src/typing.rs`), and 1 when nothing was typed.
+- **Over a restart**: the IDs are kept 30 days in `web-sends.jsonl` in the state folder, with
+  what was answered and a hash of the words, never the words. A line is written before the
+  command runs (one that can't be isn't run), so nothing is typed twice. One that was running
+  when the server was stopped or started itself again has no answer there: it's `unknown`.
+- **web.log** has a line for each such POST: when, the action, the agent, the start of its ID
+  (`no-id` from a page loaded before they had one) and what came of it, `sent`, `waits` (for
+  the coordinator's input to be empty, or still queued), `refused`, `unknown`, or `again` for one that came again.
 
 ### Prompts
 
