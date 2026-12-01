@@ -279,11 +279,22 @@ pub fn ignored(repo: &Repo) -> Res<bool> {
 pub fn install(repo: &Repo) -> Res<bool> {
     if antigravity(repo) {
         let changed = agy_hooks::put(repo, &repo.root, agy_hooks::NEWS, &super::agy::command(repo))?;
-        return remove_claudes(repo).map(|_| changed);
+        warn(FILE, remove_claudes(repo));
+        return Ok(changed);
     }
-    if let Err(e) = remove_antigravitys(repo) {
-        eprintln!("bullpen: the news hook wasn't removed from {}: {e}", agy_hooks::FILE);
+    let changed = install_claudes(repo)?;
+    warn(agy_hooks::FILE, remove_antigravitys(repo));
+    Ok(changed)
+}
+
+/// The other agent's hook, once the new one is there: it's in the way of nothing.
+fn warn(file: &str, removed: Res<bool>) {
+    if let Err(e) = removed {
+        eprintln!("bullpen: the news hook wasn't removed from {file}: {e}");
     }
+}
+
+fn install_claudes(repo: &Repo) -> Res<bool> {
     let path = path(repo);
     let mut settings = read(&path)?.unwrap_or_default();
     ignore(repo)?;
@@ -299,15 +310,14 @@ pub fn remove(repo: &Repo) -> Res<Vec<&'static str>> {
     let mut out = Vec::new();
     let (claudes, antigravitys) = (remove_claudes(repo), remove_antigravitys(repo));
     out.extend(claudes?.then_some(FILE));
-    let antigravitys = match antigravity(repo) {
-        true => antigravitys?,
-        false => antigravitys.unwrap_or(false), // a file that can't be read has none of bullpen's
-    };
-    out.extend(antigravitys.then_some(agy_hooks::FILE));
+    out.extend(antigravitys?.then_some(agy_hooks::FILE));
     Ok(out)
 }
 
 fn remove_antigravitys(repo: &Repo) -> Res<bool> {
+    if agy_hooks::found(&repo.root, agy_hooks::NEWS).is_err() && !antigravity(repo) {
+        return Ok(false); // a file that can't be read has none of bullpen's
+    }
     agy_hooks::take(repo, &repo.root, agy_hooks::NEWS)
 }
 

@@ -1,7 +1,7 @@
 //! Antigravity's (`agy`) screen: its input box (a `>` line between two whole rules, at most
 //! two footer lines under them), what's typed there, what it is doing, the background tasks
-//! its footer counts, and the menu it's at. Each is read only where the screen ends as
-//! Antigravity's does, so another agent's that quotes one isn't taken for it.
+//! its footer counts, and the menu it's at. It's read only of an agent whose record says it
+//! runs Antigravity (`Agent::agy`), and only where the screen ends as Antigravity's does.
 
 use super::prompt::{is_rule, option, prompt_id, prompt_top, Prompt, HINT_LINES};
 use super::{ends_word, word_at};
@@ -27,16 +27,29 @@ fn input_box<S: AsRef<str>>(lines: &[S]) -> Option<(usize, usize)> {
     let top = (0..bottom).rev().find(|&i| rule(&lines[i]))?;
     let first = lines.get(top + 1).filter(|_| top + 1 < bottom)?.as_ref();
     let rest = first.strip_prefix('>')?;
-    (rest.is_empty() || rest.starts_with([' ', '\u{a0}'])).then_some((top + 1, bottom))
+    let begins = rest.is_empty() || rest.starts_with([' ', '\u{a0}']);
+    // a draft's other lines are indented, and no input of another's is under the box
+    let goes_on = |l: &S| l.as_ref().is_empty() || l.as_ref().starts_with([' ', '\u{a0}']);
+    let drafts = lines[top + 2..bottom].iter().all(goes_on);
+    let ends = !lines[bottom + 1..].iter().any(|l| l.as_ref().starts_with('>'));
+    (begins && drafts && ends).then_some((top + 1, bottom))
 }
 
 /// Is its input box on the screen?
-pub fn has_input_box(text: &str) -> bool {
+fn has_input_box(text: &str) -> bool {
     input_box(&splitlines(text)).is_some()
 }
 
-/// Is something typed in its input box, on a screen captured in colour? None with no box.
-pub fn draft_in(screen: &str) -> Option<bool> {
+/// Would what's typed there now go along with something, or answer something? So it does
+/// with a draft in its input box, and at a menu of its, where Enter chooses. (A screen
+/// captured in colour.)
+pub fn holds_typing(screen: &str) -> bool {
+    let plain = crate::rex::without_sgr(&crate::rex::forward_as_spaces(screen));
+    at_menu(&plain) || draft_in(screen) == Some(true)
+}
+
+/// Is something typed in its input box? None with no box.
+fn draft_in(screen: &str) -> Option<bool> {
     let mut style = Style::default();
     let lines: Vec<Vec<(String, Style)>> = splitlines(screen)
         .into_iter()
@@ -56,10 +69,10 @@ pub fn draft_in(screen: &str) -> Option<bool> {
 
 /// What it is doing, as far as its screen says.
 pub fn state(text: &str) -> Option<&'static str> {
-    let last = super::stripped_lines(text, HINT_LINES);
-    if last.iter().any(|l| l.starts_with(MENU)) {
+    if at_menu(text) {
         return Some("blocked");
     }
+    let last = super::stripped_lines(text, HINT_LINES);
     if last.iter().any(|l| l.starts_with("esc to cancel")) {
         return Some("working");
     }
@@ -80,24 +93,24 @@ pub fn task_running(text: &str) -> bool {
     })
 }
 
-/// Does the screen end with one of its menus?
-pub fn at_menu(lines: &[String], filled: &[usize]) -> Option<usize> {
-    let last = filled.len().saturating_sub(HINT_LINES);
-    filled[last..]
-        .iter()
-        .copied()
-        .rev()
-        .find(|&i| strip(&lines[i]).starts_with(MENU))
+fn at_menu(text: &str) -> bool {
+    let last = super::stripped_lines(text, HINT_LINES);
+    last.iter().any(|l| l.starts_with(MENU))
 }
 
-/// The menu over its hint line. Where several can be chosen (checkboxes) none is read: they
-/// need Space, in the pane.
-pub fn read_menu(lines: &[String], hint: usize) -> Option<Prompt> {
-    if strip(&lines[hint]).contains("space Toggle") {
+/// The menu the screen ends with. Where several can be chosen (checkboxes) none is read:
+/// they need Space, in the pane.
+pub fn read_menu(text: &str) -> Option<Prompt> {
+    if !at_menu(text) {
+        return None;
+    }
+    let lines: Vec<String> = splitlines(text).into_iter().map(String::from).collect();
+    let hint = lines.iter().rposition(|l| strip(l).starts_with(MENU))?;
+    if lines[hint].contains("space Toggle") {
         return None;
     }
     let last = (0..hint).rev().find(|&i| !strip(&lines[i]).is_empty())?;
-    numbered(lines, last).or_else(|| arrows(lines, last))
+    numbered(&lines, last).or_else(|| arrows(&lines, last))
 }
 
 /// "> 1. Yes", "  2. No", answered by its number; a long label goes on at the margin. The

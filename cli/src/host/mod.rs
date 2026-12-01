@@ -175,6 +175,8 @@ pub struct Agent {
     pub host: &'static dyn Host,
     pub within: String,
     pub id: String,
+    /// its record says it runs Antigravity, so its screen is read as that
+    pub agy: bool,
 }
 
 impl std::fmt::Debug for Agent {
@@ -201,6 +203,7 @@ impl Agent {
             host: &rex::REX,
             within: session.into(),
             id: block.into(),
+            agy: false,
         }
     }
 
@@ -211,6 +214,7 @@ impl Agent {
             host: named(&text(rec.get("host"))).unwrap_or(&rex::REX),
             within: text(rec.get("session")),
             id: text(rec.get("block")),
+            agy: bullpen_core::task::runs_agy(rec),
         }
     }
 

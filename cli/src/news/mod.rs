@@ -382,10 +382,9 @@ pub fn deliver(repo: &Repo) -> Res<bool> {
 /// colour)? Typing news there would send it along (the Rex host's `has_draft`). Faint text
 /// there is Claude Code's suggestion or placeholder, not the person's: a suggestion can
 /// show for as long as the pane is idle, so it mustn't hold news. An input in shell mode is
-/// one, even when it's empty. Antigravity's input is screen/agy.rs's.
+/// one, even when it's empty.
 pub fn draft_in(screen: &str) -> bool {
-    let agy = crate::screen::agy::draft_in(screen);
-    in_shell_mode(screen) || agy.unwrap_or_else(|| input_in(screen).is_some_and(|i| !i.typed.is_empty()))
+    in_shell_mode(screen) || input_in(screen).is_some_and(|i| !i.typed.is_empty())
 }
 
 /// What Claude Code puts in an empty input that is no suggestion, by how it starts: a new

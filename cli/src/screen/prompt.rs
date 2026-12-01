@@ -6,7 +6,6 @@
 //! Claude Code's menus: "❯ 1. Yes", "  2. No" (the ❯ marks the chosen one). Its old boxed
 //! layout puts a │ at each edge.
 
-use super::agy;
 use bullpen_core::text::{is_space, lstrip, rstrip, splitlines, strip};
 
 /// Lines a menu can have below it: "Esc to cancel · Tab to amend", a rule.
@@ -141,12 +140,6 @@ pub fn read_prompt(text: &str) -> Option<Prompt> {
     let filled: Vec<usize> = (0..lines.len())
         .filter(|&i| !strip(&lines[i]).is_empty() && !is_rule(&lines[i]))
         .collect();
-    if let Some(hint) = agy::at_menu(&lines, &filled) {
-        return agy::read_menu(&lines, hint);
-    }
-    if agy::has_input_box(text) {
-        return None;
-    }
     let end = &filled[filled.len().saturating_sub(HINT_LINES)..];
     let shell_mode = |&i: &usize| i > 0 && lines[i].starts_with('!') && strip(&lines[i - 1]).ends_with('─');
     if end.iter().any(shell_mode) {

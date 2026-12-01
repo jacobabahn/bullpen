@@ -114,6 +114,14 @@ fn claudes_wrong(repo: &Repo, settings: Res<Option<Obj>>) -> Res<Vec<String>> {
     Ok(wrong)
 }
 
+/// How a hook that's left goes: not by bullpen from an Antigravity file it doesn't change.
+fn removes(repo: &Repo, antigravitys: bool) -> String {
+    match agy_hooks::refusal(&repo.root).filter(|_| antigravitys) {
+        Some(why) => format!("{why}: take {} out of it yourself", agy_hooks::NEWS),
+        None => "`bullpen doctor --fix` removes it".into(),
+    }
+}
+
 /// What's wrong with the hook in Antigravity's file.
 fn antigravitys_wrong(repo: &Repo) -> Res<Vec<String>> {
     let file = agy_hooks::FILE;
@@ -155,8 +163,9 @@ pub fn check_news(repo: Option<&Repo>, why_not: Option<&str>) -> Check {
             return Ok((
                 "fail",
                 format!(
-                    "news is `{mode}`, but {} still has bullpen's news hook: `bullpen doctor --fix` removes it",
-                    left.join(" and ")
+                    "news is `{mode}`, but {} still has bullpen's news hook: {}",
+                    left.join(" and "),
+                    removes(repo, antigravitys)
                 ),
             ));
         }
@@ -180,7 +189,8 @@ pub fn check_news(repo: Option<&Repo>, why_not: Option<&str>) -> Check {
     };
     if let Some(file) = other {
         wrong.push(format!(
-            "{file} still has bullpen's news hook for another agent: `bullpen doctor --fix` removes it"
+            "{file} still has bullpen's news hook for another agent: {}",
+            removes(repo, file == agy_hooks::FILE)
         ));
     }
     wrong.extend(too_old(repo));

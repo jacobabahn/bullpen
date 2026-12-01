@@ -455,9 +455,9 @@ class AntigravityTest(BullpenTest):
         try:
             wait_file = next((self.tmp / "state" / "repos").iterdir()) / "news-c1.wait"
             end = time.time() + 5
-            while not wait_file.exists() and time.time() < end:
+            while "waiter" not in json.loads(wait_file.read_text()) and time.time() < end:
                 time.sleep(0.05)
-            self.assertTrue(wait_file.exists())
+            self.assertIn("waiter", json.loads(wait_file.read_text()))
             p2 = subprocess.run(
                 [str(BULLPEN), "_agy_stop"],
                 cwd=self.repo, env=env, input=stop_in, text=True, capture_output=True, check=True,
@@ -613,6 +613,77 @@ class AntigravityTest(BullpenTest):
         self.assertEqual((cfg["worker"], cfg["tour"]), (["agy", "--dangerously-skip-permissions"], ["agy"]))
         self.assertEqual(json.loads(self.bp("config", "--json").stdout)["worker"], ["claude"])
 
+    def test_a_message_waits_at_a_menu_of_its(self):
+        self.bp("up")
+        menu = "Run this command?\n> 1. Yes, run command\n  2. No, cancel\n\n  ↑/↓ Navigate · space Toggle\nesc to cancel\n"
+        (self.fake / "screen_blk1").write_text(menu)
+        typed = self.typed()
+        self.bp("say", "Hello", ok=False)  # Enter would choose its first option
+        self.assertEqual(self.typed(), typed)
+
+    def test_an_exclude_that_isnt_text_keeps_every_byte(self):
+        exclude = self.repo / ".git" / "info" / "exclude"
+        was = b"/caf\xe9.txt\n/mine.txt"  # no line break at its end
+        exclude.write_bytes(was)
+        self.bp("config", "--news", "wake")
+        self.assertTrue(exclude.read_bytes().startswith(was + b"\n#"))
+        self.bp("config", "--news", "type")
+        self.assertEqual(exclude.read_bytes(), was + b"\n")
+
+    def test_an_exclude_that_cant_be_read_is_left_and_wake_refused(self):
+        exclude = self.repo / ".git" / "info" / "exclude"
+        exclude.unlink()
+        exclude.mkdir()
+        self.assertIn("can't be read", self.bp("config", "--news", "wake", ok=False).stderr)
+        self.assertFalse((self.repo / ".agents").exists())
+        self.assertEqual(json.loads(self.bp("config", "--json").stdout)["news"], "type")
+
+    def test_a_hooks_file_the_branch_committed_is_never_changed(self):
+        tid = self.start_task()
+        wt = Path(self.show(tid)["worktree"])
+        hooks = wt / ".agents" / "hooks.json"
+        text = hooks.read_text()
+        sh("git", "add", "-f", ".agents/hooks.json", cwd=wt)
+        sh("git", "commit", "-q", "-m", "hooks", cwd=wt)
+        self.gone(tid)
+        self.bp("config", "--agent", "claude")
+        said = self.bp("resume", tid).stderr
+        self.assertIn("git tracks .agents/hooks.json, so bullpen doesn't change it", said)
+        self.assertEqual(hooks.read_text(), text)
+        self.assertEqual(sh("git", "status", "--porcelain", cwd=wt), "")
+
+    def test_a_hook_behind_a_link_isnt_taken_out(self):
+        self.bp("config", "--news", "wake")
+        real = self.tmp / "elsewhere"
+        (self.repo / ".agents").rename(real)
+        (self.repo / ".agents").symlink_to(real)
+        text = (real / "hooks.json").read_text()
+        self.bp("config", "--news", "type")
+        self.assertEqual((real / "hooks.json").read_text(), text)
+        self.healthy()
+        said = self.doctor()[1]["news"]
+        self.assertEqual(said[0], "FAIL")
+        self.assertIn("take bullpen-news-wake out of it yourself", said[1])
+
+    def test_a_refused_switch_of_agents_changes_no_hook(self):
+        claudes, agys = self.repo / ".claude" / "settings.local.json", self.repo / ".agents" / "hooks.json"
+        self.bp("config", "--news", "wake")
+        was = agys.read_text()
+        claudes.parent.mkdir(exist_ok=True)
+        claudes.write_text("{not json")
+        p = self.bp("config", "--agent", "claude", ok=False)
+        self.assertIn("doesn't parse", p.stderr)
+        self.assertEqual(agys.read_text(), was)
+        self.assertEqual(json.loads(self.bp("config", "--json").stdout)["coordinator_cmd"][0], "agy")
+        # the other way round Claude Code's file isn't needed: it's said, and the switch is whole
+        claudes.unlink()
+        self.bp("config", "--agent", "claude")
+        claudes.write_text("{not json")
+        p = self.bp("config", "--agent", "antigravity")
+        self.assertIn("wasn't removed from .claude/settings.local.json", p.stderr)
+        self.assertEqual(json.loads(self.bp("config", "--json").stdout)["coordinator_cmd"][0], "agy")
+        self.assertEqual(agys.read_text(), was)
+
     def test_permissions_are_skipped_only_where_the_person_asked_for_it(self):
         flag = "--dangerously-skip-permissions"
         self.set_commands(worker=["agy"], reviewer=["agy", "--mode", "accept-edits"], coordinator_cmd=["agy"])
@@ -675,3 +746,25 @@ class ClaudeAndCodexTest(BullpenTest):
         self.assertIn("`wake` needs Claude Code as the coordinator (its Stop hook parks the waiter)", p.stderr)
         cfg = json.loads(self.bp("config", "--json").stdout)
         self.assertEqual(cfg["models"]["worker"], "not set by bullpen: the command is other-agent, not claude")
+
+    def test_another_agents_screen_is_read_as_ever(self):
+        self.set_commands(coordinator_cmd=["aider"])
+        self.bp("up")
+        rule = "─" * 40
+        turn = f"{rule}\n> fix the bug\n\nI fixed it.\n\n{rule}\n"
+        screens = [turn + "> \n", f"{rule}\n> fix the bug\n{rule}\n? for shortcuts\n"]
+        for n, screen in enumerate(screens):
+            (self.fake / "screen_blk1").write_text(screen)
+            self.assertFalse(json.loads(self.bp("prompt", "--coordinator", "c1").stdout)["draft"])
+            self.bp("say", f"Message {n}")
+            self.assertIn(("blk1", f"Message {n}"), self.typed())
+        (self.fake / "screen_blk1").write_text(turn + "Run shell command? (y/n)\n")
+        p = json.loads(self.bp("prompt", "--coordinator", "c1").stdout)
+        self.assertEqual(p["question"], "Run shell command? (y/n)")
+
+    def test_claude_code_hears_nothing_of_a_hooks_file_of_someone_elses(self):
+        (self.repo / ".agents").mkdir()
+        (self.repo / ".agents" / "hooks.json").write_text("[1]")
+        for args in (["config", "--news", "wake"], ["up"], ["config", "--news", "type"]):
+            self.assertNotIn(".agents", self.bp(*args).stderr)
+        self.assertEqual((self.repo / ".agents" / "hooks.json").read_text(), "[1]")

@@ -64,7 +64,7 @@ does: the watcher, the board, `check`, a worker's end of turn and `stuck_after` 
 | | With Antigravity |
 |---|---|
 | What is the person's (the guards) | The same. They go by the pane and the process a worker or reviewer was started with, not by what runs there. |
-| A draft in its input | Held for, as with Claude Code: its `>` box between two rules is read. |
+| A draft in its input | Held for, as with Claude Code: its `>` box between two rules is read. So is a menu of its, where Enter would choose. |
 | `tell --now`, `say --now`, Send now | Don't work, and say so: only Claude Code's queue can be read. The message is typed, and nothing is pressed. Antigravity takes it as its own Queued Messages setting says. |
 | A message sent from the page | The same. One typed while it works shows as sent until it's taken in: a queue of its isn't in its conversation. |
 | Suggestions | None. |
@@ -99,5 +99,6 @@ file is left as it is:
 While one is there `.git/info/exclude` has a line for the file, which goes with the last,
 so a `hooks.json` you mean to commit later isn't ignored; a file or folder bullpen leaves
 empty goes too. A `hooks.json` that git tracks, or that is behind a link, is never
-written: a worker there does without its hook, and `wake` is refused. `bullpen doctor`
+changed: a worker there does without its hook, and `wake` is refused. A hook of bullpen's
+that got into one is yours to take out. `bullpen doctor`
 checks both, and `--fix` writes or removes them.

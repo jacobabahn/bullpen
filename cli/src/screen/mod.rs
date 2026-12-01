@@ -1,8 +1,8 @@
 //! What Claude Code's screen in a pane says, for the Rex host (host/rex.rs): a background
 //! shell of its own still running, compacting, what it is doing (a spinner, a question,
 //! its prompt: `screen_state`), the prompt it is at (prompt.rs), the messages it has
-//! queued (queue.rs), and the line a running turn has (spinner.rs). Antigravity's screen
-//! is agy.rs's. The Python's regexes
+//! queued (queue.rs), and the line a running turn has (spinner.rs). An Antigravity agent's
+//! screen is agy.rs's. The Python's regexes
 //! are matched by hand.
 
 pub mod agy;
@@ -77,14 +77,12 @@ pub fn shell_re_search(line: &str) -> bool {
     false
 }
 
-/// Does Claude Code's footer say a background shell of its own still runs (or Antigravity's
-/// a background task)?
+/// Does Claude Code's footer say a background shell of its own still runs?
 pub fn shell_running(text: &str) -> bool {
     let lines = splitlines(text);
-    let shell = lines[lines.len().saturating_sub(6)..]
+    lines[lines.len().saturating_sub(6)..]
         .iter()
-        .any(|l| shell_re_search(l));
-    shell || agy::task_running(text)
+        .any(|l| shell_re_search(l))
 }
 
 /// COMPACT_RE.match: `^\W{0,2}\s*(?:Compacting conversation|Running Pre-?Compact hooks)`.
@@ -121,9 +119,6 @@ pub fn compacting_in(msg: &str, text: &str) -> bool {
 /// What Claude Code's screen shows: working (a spinner), blocked (a question), idle (its
 /// prompt), or None if it's none of those.
 pub fn screen_state(text: &str) -> Option<&'static str> {
-    if agy::has_input_box(text) {
-        return agy::state(text);
-    }
     let lines = stripped_lines(text, 12);
     if lines.iter().any(|l| l.contains("esc to interrupt")) {
         Some("working")
@@ -132,7 +127,7 @@ pub fn screen_state(text: &str) -> Option<&'static str> {
     } else if lines.iter().any(|l| l.starts_with('❯')) {
         Some("idle")
     } else {
-        agy::state(text)
+        None
     }
 }
 

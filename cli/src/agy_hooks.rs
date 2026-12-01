@@ -33,15 +33,13 @@ fn entry(command: &str) -> Value {
     json!({"Stop": [{"type": "command", "command": command, "timeout": TIMEOUT}]})
 }
 
-/// Why bullpen doesn't write the file in this checkout, if it doesn't.
+/// Why bullpen doesn't change the file in this checkout, if it doesn't.
 pub fn refusal(top: &Path) -> Option<String> {
     if [top.join(".agents"), path(top)].iter().any(|p| p.is_symlink()) {
-        return Some(format!(
-            "{FILE} is behind a link, so bullpen doesn't write its hook there"
-        ));
+        return Some(format!("{FILE} is behind a link, so bullpen doesn't change it"));
     }
     let tracked = git(top, &["ls-files", "--error-unmatch", FILE], false).is_ok_and(|p| p.ok());
-    tracked.then(|| format!("git tracks {FILE}, so bullpen doesn't write its hook there"))
+    tracked.then(|| format!("git tracks {FILE}, so bullpen doesn't change it"))
 }
 
 /// Put the hook called name in, or bring it up to date. True if the file changed.
@@ -69,6 +67,9 @@ pub fn take(repo: &Repo, top: &Path, name: &str) -> Res<bool> {
     };
     if hooks.shift_remove(name).is_none() {
         return Ok(false);
+    }
+    if let Some(why) = refusal(top) {
+        return fail(format!("{why}: take {name} out of it yourself"));
     }
     if hooks.is_empty() {
         std::fs::remove_file(&path)?;
@@ -100,21 +101,31 @@ fn exclude(repo: &Repo) -> Res<PathBuf> {
     Ok(repo.root.join(said.stdout.trim()))
 }
 
+/// The file's lines as they are (it may not be text), none when there's no file.
+fn lines_of(path: &Path) -> Res<Vec<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(text) => Ok(text.split_inclusive(|b| *b == b'\n').map(<[u8]>::to_vec).collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => fail(format!("{} can't be read ({e})", path.display())),
+    }
+}
+
 fn ignore(repo: &Repo) -> Res<()> {
     let path = exclude(repo)?;
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut lines = lines_of(&path)?;
     let line = format!("/{FILE}");
-    if text.lines().any(|l| l.trim() == line || l.trim() == FILE) {
+    let has = |l: &Vec<u8>| [line.as_bytes(), FILE.as_bytes()].contains(&l.trim_ascii());
+    if lines.iter().any(has) {
         return Ok(());
     }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let gap = match text.is_empty() || text.ends_with('\n') {
-        true => "",
-        false => "\n",
-    };
-    std::fs::write(&path, format!("{text}{gap}{MARK}\n{line}\n"))?;
+    if let Some(last) = lines.last_mut().filter(|l| !l.ends_with(b"\n")) {
+        last.push(b'\n');
+    }
+    lines.push(format!("{MARK}\n{line}\n").into_bytes());
+    std::fs::write(&path, lines.concat())?;
     Ok(())
 }
 
@@ -125,10 +136,12 @@ pub fn unignore(repo: &Repo) -> Res<()> {
         return Ok(());
     }
     let path = exclude(repo)?;
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
-    let left = text.replace(&format!("{MARK}\n/{FILE}\n"), "");
-    if left != text {
-        std::fs::write(&path, left)?;
+    let mut lines = lines_of(&path)?;
+    let line = format!("/{FILE}");
+    let mine = |w: &[Vec<u8>]| w[0].trim_ascii() == MARK.as_bytes() && w[1].trim_ascii() == line.as_bytes();
+    if let Some(i) = lines.windows(2).position(mine) {
+        lines.drain(i..i + 2);
+        std::fs::write(&path, lines.concat())?;
     }
     Ok(())
 }

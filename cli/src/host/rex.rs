@@ -9,7 +9,7 @@ use crate::rex;
 use crate::screen::prompt::{read_prompt, Prompt};
 use crate::screen::queue::in_shell_mode;
 use crate::screen::spinner::{spinner_in, Doing, Spinner};
-use crate::screen::{compacting_in, screen_state, shell_running};
+use crate::screen::{agy, compacting_in, screen_state, shell_running};
 use bullpen_core::json::{py_str, truthy, Obj};
 use bullpen_core::timeutil::seconds_since;
 use bullpen_core::{fail, Repo, Res};
@@ -67,6 +67,14 @@ fn turn_of(r: &Obj, screen: &str) -> Turn {
         doing: if compacting { Some(Doing::Compacting) } else { doing },
         tool: (!msg.is_empty() && !left && !compacting).then(|| (msg, text_of(r, "updated_at"))),
     })
+}
+
+/// What its screen shows it doing.
+fn state_in(a: &Agent, text: &str) -> Option<&'static str> {
+    match a.agy {
+        true => agy::state(text),
+        false => screen_state(text),
+    }
 }
 
 impl Host for Rex {
@@ -154,7 +162,7 @@ impl Host for Rex {
                     age,
                 }
             }
-            None => match screen_state(&self.read(a)?) {
+            None => match state_in(a, &self.read(a)?) {
                 Some(state) => bare(state),
                 None => return Ok(None),
             },
@@ -176,11 +184,19 @@ impl Host for Rex {
     }
 
     fn shell_running(&self, a: &Agent) -> Res<bool> {
-        Ok(shell_running(&self.read(a)?))
+        let text = self.read(a)?;
+        Ok(match a.agy {
+            true => agy::task_running(&text),
+            false => shell_running(&text),
+        })
     }
 
     fn question(&self, a: &Agent) -> Res<Option<Prompt>> {
-        Ok(read_prompt(&self.read(a)?))
+        let text = self.read(a)?;
+        Ok(match a.agy {
+            true => agy::read_menu(&text),
+            false => read_prompt(&text),
+        })
     }
 
     /// Press the option's key, as the person would in its pane.
@@ -214,7 +230,11 @@ impl Host for Rex {
     }
 
     fn has_draft(&self, a: &Agent) -> Res<bool> {
-        Ok(crate::news::draft_in(&rex::capture_vt(&a.within, &a.id)?))
+        let screen = rex::capture_vt(&a.within, &a.id)?;
+        Ok(match a.agy {
+            true => agy::holds_typing(&screen),
+            false => crate::news::draft_in(&screen),
+        })
     }
 
     /// Off its screen, which isn't read while its status record says it's working, blocked
@@ -228,9 +248,9 @@ impl Host for Rex {
         }
         let idle = match self.status(a)?.filter(|r| !r.is_empty()) {
             Some(r) => !matches!(text_of(&r, "state").as_str(), "working" | "blocked" | "error"),
-            None => screen_state(&self.read_end(a, 40, false)?.join("\n")) == Some("idle"),
+            None => state_in(a, &self.read_end(a, 40, false)?.join("\n")) == Some("idle"),
         };
-        if !idle {
+        if !idle || a.agy {
             return Ok(None);
         }
         Ok(crate::news::suggestion_in(&self.read_end(a, 40, true)?.join("\n")))
