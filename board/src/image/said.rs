@@ -73,8 +73,6 @@ impl Draw<'_> {
     /// whose top is y: in `color`, but the lines added in green and those taken out in
     /// red, a little dimmed, so its figures read as facts. Returns where it ends.
     pub(super) fn stat(&mut self, line: &str, x: f32, y: f32, color: [u8; 4]) -> f32 {
-        // (on a dark pane at their brightest and half way to the foreground, whole,
-        // where a terminal's red is dark)
         let (dark, fg) = (luminance(self.theme.bg) < luminance(self.theme.fg), self.theme.fg);
         let lift = |c: Rgb| {
             let (c, mix) = (bright(c), |a: u8, b: u8| ((a as u16 + b as u16) / 2) as u8);

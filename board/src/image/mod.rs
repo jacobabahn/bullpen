@@ -84,7 +84,6 @@ pub struct View {
     pub row: u16,
     pub rows_n: u16,
     pub foot_n: u16,
-    /// the list's columns
     pub cols: u16,
     /// the top line's and the bottom rows' columns: the list's on the board, the
     /// pane's on mission control, whose list has the page beside it
@@ -291,7 +290,6 @@ impl Picture {
         self.asking.is_none() && self.gate.open()
     }
 
-    /// The key reader has stopped: write the questions.
     pub fn parked(&mut self, out: &mut impl Write) {
         let graphics = self.asking.unwrap_or(false);
         let _ = out.write_all(term::questions(graphics.then_some(PROBE)).as_bytes());
@@ -302,8 +300,6 @@ impl Picture {
     /// The terminal's answers: whether it draws images, its colours and cell size.
     pub fn answered(&mut self, a: &term::Answers) {
         let graphics = self.asking.take().unwrap_or(false);
-        // all the answers came: the colours are what they say; some came late: what
-        // they say over what was known
         let known = if a.done { Theme::default() } else { self.theme };
         self.theme = known.with(&a.said);
         if a.cell.is_some() {
@@ -367,7 +363,6 @@ impl Picture {
         }
     }
 
-    /// Is a base image being drawn ahead on its thread?
     #[cfg(test)]
     pub fn busy(&self) -> bool {
         self.worker.as_ref().is_some_and(worker::Worker::busy)
@@ -434,7 +429,6 @@ fn wants(
 ) -> Result<(Vec<Want>, pieces::Plan, list::ListImage), String> {
     let (canvas, settling, motion) = (&p.canvas, p.settling, p.motion);
     let bare = |row: &Row| pieces::bare(row, motion, &|id| settling.contains_key(id));
-    // a turning mark turns with the text board's, from the board's start
     let began = |row: &Row| match row {
         Row::Task(t) if !sprite::turns(&t.mark) => settling.get(&t.who()).copied().unwrap_or(0),
         _ => 0,
@@ -546,7 +540,6 @@ fn fonts<'a>(slot: &'a mut Option<(Option<PathBuf>, Fonts)>, path: Option<&Path>
     Ok(&mut slot.as_mut().expect("loaded").1)
 }
 
-/// A cell's size from the window's size in pixels and in cells, when the terminal says both.
 fn window_cell() -> Option<(u32, u32)> {
     let s = ratatui::crossterm::terminal::window_size().ok()?;
     (s.width > 0 && s.height > 0 && s.columns > 0 && s.rows > 0)
@@ -576,7 +569,6 @@ impl Host for App {
         (self.top, self.page) = (top, page);
     }
 
-    /// Back to text, saying why on the message line.
     fn fall_back(&mut self, why: String) {
         self.look = Look::Text;
         self.msg = Note::info(why);

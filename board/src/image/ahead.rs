@@ -104,7 +104,6 @@ impl Picture {
         let plan = super::meter::time(|| "plan".into(), || super::pieces::plan(view, &canvas, fonts, prev));
         let list = self.list.as_ref();
         let paint = Paint { canvas, frame, side, size, motion, settling: &self.settling, ms: self.ms, list };
-        // the base image on the worker's thread, when there is one
         let mut jobs = Vec::new();
         let (wants, ..) = wants(view, plan, &paint, &self.screen, fonts, self.worker.is_some().then_some(&mut jobs))?;
         for mut job in jobs {

@@ -31,7 +31,6 @@ pub struct OtherRepos {
 }
 
 impl OtherRepos {
-    /// Look again if the last look is OTHERS_EVERY old.
     pub fn refresh(&mut self, me: &Path) {
         if self.looked.is_some_and(|t| t.elapsed() < OTHERS_EVERY) {
             return;

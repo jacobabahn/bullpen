@@ -99,7 +99,6 @@ impl Draw<'_> {
         let color = over.or(own).unwrap_or(dim);
         let ink = solid(self.theme.bg);
         match st {
-            // (a disc and a diamond look larger than a ring their size: a little under it)
             "needs" => self.disc(cx, cy, r * 0.88, color),
             "stopped" => {
                 if let Some(p) = rounded(cx - r * 0.9, cy - r * 0.9, r * 1.8, r * 1.8, r * 0.35) {
@@ -151,7 +150,6 @@ impl Draw<'_> {
         let dim = self.theme.dim();
         let lw = (r * 0.35).max(1.0);
         self.arc(cx, cy, r, -0.3 * PI, 1.25 * PI, lw, dim);
-        // the arrow's head, at the arc's start
         let (ax, ay) = (cx + r * (-0.3 * PI).cos(), cy + r * (-0.3 * PI).sin());
         let mut pb = PathBuilder::new();
         pb.move_to(ax - lw * 1.6, ay - lw * 0.6);

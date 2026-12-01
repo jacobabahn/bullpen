@@ -87,18 +87,16 @@ fn a_key_row_too_long_for_its_width_keeps_the_question_mark() {
     let foot_rows = Foot { lines: vec![(0, FootLine::Keys(many))] };
     let c = Canvas::new(Grid { cols: 24, cell_w: 10, cell_h: 20 }, TextSize::Large, Theme::default());
     let pm = foot(&foot_rows, 1, &c, &mut Fonts::builtin()).unwrap();
-    // `?` bare, just short of the scroll marks' column
     assert!(inked(&block(&pm, (200, 224), (0, 20))));
 }
 
-/// The rows of an image with a pixel of this colour (at its alpha, its colour within
 /// A chip's fill: its colour at its brightest, at 18%.
 fn fill(c: theme::Rgb) -> [u8; 4] {
     let b = theme::bright(c);
     [b.0, b.1, b.2, 46]
 }
 
-/// what storing it premultiplied rounds off).
+/// The rows of an image with a pixel of this colour (at its alpha, its colour within what storing it premultiplied rounds off).
 fn rows_with(pm: &Pixmap, c: [u8; 4]) -> Vec<u32> {
     (0..pm.height())
         .filter(|&y| block(pm, (0, pm.width()), (y, y + 1)).iter().any(|p| p[3] == c[3] && (0..3).all(|k| p[k].abs_diff(c[k]) <= 8)))
@@ -144,7 +142,6 @@ fn a_three_cell_header_has_the_status_bar_in_the_rules_place_and_only_the_chip_o
     // the bar, solid in its groups' colours, and no rule (a row of it across the line)
     let ruled = |pm: &Pixmap| (0..pm.height()).any(|y| block(pm, (c.left() as u32, c.right() as u32), (y, y + 1)).iter().all(|p| p[3] == t.rule()[3]));
     assert!(!ruled(&pm));
-    // (1.75 cells of 20 down)
     let bar = block(&pm, (0, 400), (35, 40));
     assert!(has(&bar, t.yellow) && has(&bar, t.green) && has(&bar, t.blue));
     // with no task open, the rule as before

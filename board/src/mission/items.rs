@@ -16,7 +16,6 @@ pub struct Item {
     pub task: usize,
 }
 
-/// A row of the list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
     /// "NEEDS YOU", "READY"
@@ -40,7 +39,6 @@ pub fn id(t: &TaskState) -> &str {
     s(&t.task, "id")
 }
 
-/// Is it in the inbox?
 pub fn in_inbox(t: &TaskState) -> bool {
     INBOX.iter().any(|(_, part)| part(status(t)))
 }
@@ -101,7 +99,6 @@ pub fn order(rows: &[Row]) -> Vec<Item> {
         .collect()
 }
 
-/// The task an item names.
 pub fn task(fleet: &Fleet, i: Item) -> &TaskState {
     &fleet.repos[i.repo].open[i.task]
 }
@@ -217,7 +214,6 @@ pub fn open_words(r: &RepoState) -> String {
     }
 }
 
-/// A path with the home folder as "~".
 pub fn tilde(path: &str) -> String {
     let home = std::env::var("HOME").unwrap_or_default();
     match path.strip_prefix(&home) {

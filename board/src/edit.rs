@@ -103,7 +103,6 @@ impl LineEdit {
         i
     }
 
-    /// Where the word after the cursor ends.
     fn word_end(&self) -> usize {
         let n = self.chars.len();
         let mut i = self.at;
@@ -150,7 +149,6 @@ mod tests {
         }
     }
 
-    /// The text with a | at the cursor.
     fn shown(e: &LineEdit) -> String {
         let mut s = e.chars.clone();
         s.insert(e.at, '|');
@@ -240,7 +238,6 @@ mod tests {
         assert_eq!(e.view(5), ("fghij".into(), 0));
         press(&mut e, KeyCode::Home, NONE);
         assert_eq!(e.view(5), ("abcde".into(), 0));
-        // a short line shows whole
         assert_eq!(LineEdit::from("hi").view(10), ("hi".into(), 2));
     }
 }

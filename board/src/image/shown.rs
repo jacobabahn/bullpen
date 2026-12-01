@@ -31,7 +31,6 @@ use super::sprite::Sprite;
 use std::collections::BTreeMap;
 use std::io::Write;
 
-/// The board's images, in the order a frame sends them.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Slot {
     /// the top line
@@ -61,7 +60,6 @@ pub struct Want {
     pub places: Vec<kitty::Place>,
 }
 
-/// An image sent, and where it's shown.
 struct Shown {
     /// its pieces' IDs (the first is the image's), where each is in it, and the cell
     ids: Vec<u32>,
@@ -76,7 +74,6 @@ struct Shown {
 }
 
 impl Shown {
-    /// A placement of the image as its pieces' placements, with their IDs.
     fn split(&self, at: &kitty::Place) -> Vec<kitty::Place> {
         bullpen_draw::cut::split(at, &self.cut, self.cell).into_iter().map(|(i, p)| kitty::Place { id: self.ids[i], ..p }).collect()
     }
@@ -186,7 +183,6 @@ impl Screen {
                 s.hide(out)?;
             }
         }
-        // the new images are up: now the old ones go, kept a while
         for (slot, s) in old {
             self.keep(slot, s, out)?;
         }

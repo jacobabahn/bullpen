@@ -21,7 +21,6 @@ fn selection_and_n_skip_the_other_coordinators_tasks() {
     assert_eq!(a.order().iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["BP-1", "BP-2", "BP-3"]);
     press(&mut a, 'k');
     assert_eq!(a.sel.as_deref(), Some("BP-2"));
-    // and o again hides them
     press(&mut a, 'o');
     assert!(!a.cfg.shows_others(Some("c1")));
     a.settle();

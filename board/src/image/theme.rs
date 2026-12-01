@@ -12,7 +12,6 @@ pub use bullpen_draw::theme::*;
 
 use crate::ui::rows::Flag;
 
-/// The colours of a task that needs you or stopped.
 pub trait Flags {
     fn flag_tint(&self, flag: Flag) -> [u8; 4];
     fn flag(&self, flag: Flag) -> Rgb;
@@ -27,7 +26,6 @@ impl Flags for Theme {
         faint(fill(self, flag), if luminance(self.bg) > luminance(self.fg) { 0.22 } else { 0.17 })
     }
 
-    /// A flag's colour: amber for a task that needs you, red for one whose agent stopped.
     fn flag(&self, flag: Flag) -> Rgb {
         match flag {
             Flag::Needs => self.yellow,
@@ -39,7 +37,6 @@ impl Flags for Theme {
     /// light theme's amber is dark, to read as text, and a wash of it is beige),
     /// faintly, so dim text on it still reads at 4.5:1 on a light theme's white.
     fn wash(&self, flag: Flag) -> [u8; 4] {
-        // (a stopped one's a little stronger on a dark pane, so it's red, not brown)
         let dark = luminance(self.bg) < luminance(self.fg);
         faint(fill(self, flag), if dark && flag == Flag::Stopped { 1.3 * WASH } else { WASH })
     }

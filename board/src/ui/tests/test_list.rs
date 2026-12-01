@@ -384,7 +384,7 @@ fn only_background_details_are_dim_and_a_stopped_tasks_age_turns_red() {
         t("BP-9", "review", 9),
         t("BP-10", "done", 9),
     ], 1, Layout::Grouped);
-    a.closed = true; // closed tasks shown
+    a.closed = true;
     a.sel = Some("BP-1".into());
     let mut term = Terminal::new(TestBackend::new(42, 48)).unwrap();
     term.draw(|f| draw(f, &mut a)).unwrap();

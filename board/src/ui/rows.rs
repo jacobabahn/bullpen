@@ -8,7 +8,6 @@ use crate::App;
 
 pub(crate) type Now = chrono::DateTime<chrono::FixedOffset>;
 
-/// One row of the list.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Row {
     /// a group's heading and how many it has
@@ -70,7 +69,6 @@ pub(crate) enum Flag {
     Stopped,
 }
 
-/// A task's row: its mark, ID, title, risk and age.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct TaskRow {
     pub id: String,
@@ -160,7 +158,6 @@ impl Row {
         matches!(self, Row::Detail(..) | Row::ItemDetail(..))
     }
 
-    /// The selected task's row, or the selected item's.
     pub(crate) fn is_selected(&self) -> bool {
         match self {
             Row::Task(t) => t.selected,
@@ -361,7 +358,6 @@ fn flag(t: &Task) -> Option<Flag> {
     t.flagged().then_some(if t.status == "stopped" { Flag::Stopped } else { Flag::Needs })
 }
 
-/// Has the task needed you STALE seconds?
 fn stale(t: &Task, now: Now) -> bool {
     t.needs_you() && model::seconds_in_status(t, now) >= STALE
 }
@@ -373,7 +369,6 @@ fn loud_detail(app: &App, t: &Task) -> bool {
     (t.needs_you() || t.awaits_accept()) && !app.cfg.theirs(t, app.me.as_deref())
 }
 
-/// An item's row.
 pub(super) fn item_row(app: &App, i: &Item, selection: bool) -> ItemRow {
     ItemRow {
         id: i.id.clone(),

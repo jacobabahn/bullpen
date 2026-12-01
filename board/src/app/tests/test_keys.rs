@@ -12,7 +12,6 @@ fn a_closes_a_finished_task_after_y() {
     press(&mut a, 'y');
     assert_eq!(a.job("BP-1"), Some(Job::Close));
     assert_eq!(Job::Close.args("BP-1"), vec!["accept", "BP-1"]);
-    // n cancels
     let mut a = App::for_test(vec![task("BP-1", "finished")]);
     a.settle();
     press(&mut a, 'a');
@@ -170,7 +169,6 @@ fn i_with_nothing_to_answer_says_so() {
     assert_eq!(a.msg, "BP-2 doesn't need you.");
 }
 
-/// An app whose bullpen is this script.
 fn with_bullpen(d: &Scratch, tasks: Vec<Task>, script: &str) -> App {
     let exe = d.0.join("bullpen");
     program(&exe, script);
@@ -194,7 +192,6 @@ fn a_failure_stays_until_the_next_action_on_a_task() {
     }
     key(&mut a, KeyCode::Down);
     assert_eq!(a.msg.kind, Kind::Failed);
-    // esc puts it away
     key(&mut a, KeyCode::Esc);
     assert!(a.msg.is_empty());
     // an action on a task does too, saying its own thing

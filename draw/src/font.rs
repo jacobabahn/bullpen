@@ -15,7 +15,6 @@ static SEMIBOLD: &[u8] = include_bytes!("../fonts/Inter-SemiBold.ttf");
 /// The tour's code (SIL Open Font License, fonts/JetBrainsMono-LICENSE.txt)
 static MONO: &[u8] = include_bytes!("../fonts/JetBrainsMonoNL-Regular.ttf");
 
-/// The weight a piece of text is drawn at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Weight {
     Regular,
@@ -115,7 +114,6 @@ impl Fonts {
         face.glyph_hor_advance(g).unwrap_or(0) as f32 * px / face.units_per_em() as f32
     }
 
-    /// The width of text at `px`.
     pub fn width(&self, text: &str, weight: Weight, px: f32) -> f32 {
         text.chars().map(|c| self.advance(weight, c, px)).sum()
     }
@@ -294,7 +292,6 @@ impl Fonts {
         let Some(mut outline) = Outline::of(face, gid) else { return none };
         let upem = face.units_per_em() as f32;
         if weight == Weight::Bold && self.fake_bold {
-            // a thirtieth of the em heavier, before it's fitted: its stems are solid too
             outline = outline.heavier(upem / 30.0);
         }
         let grid = outline.fitted(px / upem, upem, dx, hint::blues(face));

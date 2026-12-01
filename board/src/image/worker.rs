@@ -35,7 +35,6 @@ pub struct Ready {
     pub png: Result<bullpen_draw::cut::Pngs, String>,
 }
 
-/// The thread, and the images it's drawing.
 pub struct Worker {
     jobs: Sender<Job>,
     pending: HashSet<u64>,
@@ -57,7 +56,6 @@ impl Worker {
         Worker { jobs, pending: HashSet::new() }
     }
 
-    /// Draw this image, unless it's being drawn.
     pub fn draw(&mut self, job: Job) {
         if self.pending.insert(job.key) {
             let _ = self.jobs.send(job);
@@ -69,7 +67,6 @@ impl Worker {
         self.pending.remove(&key)
     }
 
-    /// Is an image being drawn?
     #[cfg(test)]
     pub fn busy(&self) -> bool {
         !self.pending.is_empty()

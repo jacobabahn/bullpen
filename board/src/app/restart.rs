@@ -107,7 +107,6 @@ pub fn parse_args(argv: impl IntoIterator<Item = String>) -> Result<Args, String
             "--bullpen" => bullpen = Some(PathBuf::from(v)),
             "--coordinator" => out.me = Some(v),
             "--select" => out.select = Some(v),
-            // --finished: what a board from before it was renamed restarts with
             "--closed" | "--finished" => out.closed = v == "on",
             "--reloaded" => out.reloaded = v == "on",
             "--look" => out.look = Some(if v == "image" { Look::Image } else { Look::Text }),

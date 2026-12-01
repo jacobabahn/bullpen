@@ -84,7 +84,6 @@ fn whole(view: &View, p: &Plan, c: &Canvas) -> Pixmap {
     render(&view.rows, &p.laid, Cut { at: p.at(), ..Cut::rows(p.top..p.end, room) }, c, &mut Fonts::builtin()).unwrap().pixmap
 }
 
-/// The most two images' channels differ by.
 fn most_apart(a: &Pixmap, b: &Pixmap) -> u8 {
     a.data().iter().zip(b.data()).map(|(x, y)| x.abs_diff(*y)).max().unwrap()
 }

@@ -12,7 +12,6 @@ use super::theme::{bright, luminance, Rgb};
 /// A chip's word is this far from each of its ends, of the word's size.
 const SIDE: f32 = 0.45;
 
-/// How wide a chip with this word is, in type `px`.
 pub fn width(fonts: &Fonts, text: &str, px: f32) -> f32 {
     fonts.width(text, Weight::Bold, px) + 2.0 * SIDE * px
 }
@@ -24,9 +23,7 @@ pub fn chip(d: &mut Draw, text: &str, px: f32, right: f32, cy: f32, color: [u8; 
     let w = width(d.fonts(), text, px);
     let h = (1.5 * px).round();
     let (x, top) = (right - w, (cy - h / 2.0).round());
-    // (the fill from the colour at its brightest: a light theme's amber is dark)
     let lit = bright(Rgb(color[0], color[1], color[2]));
-    // (stronger on a light theme, where 18% of amber on white is cream)
     let alpha = if luminance(d.theme().bg) > luminance(d.theme().fg) { 0.46 } else { 0.18 };
     let fill = [lit.0, lit.1, lit.2, (alpha * 255.0f32).round() as u8];
     d.rounded_fill(x, top, w, h, h / 2.0, fill);
@@ -35,7 +32,6 @@ pub fn chip(d: &mut Draw, text: &str, px: f32, right: f32, cy: f32, color: [u8; 
     x
 }
 
-/// How wide a risk's chip is: its dot, then its word, in type `px`.
 pub fn risk_width(fonts: &Fonts, text: &str, px: f32) -> f32 {
     width(fonts, text, px) + DOT * px
 }
@@ -84,7 +80,6 @@ fn lower_base(d: &Draw, px: f32, top: f32, h: f32) -> f32 {
 /// How much of a descender a lowercase word's centring counts.
 const HANG: f32 = 0.6;
 
-/// A risk's dot's width, in type `px`.
 fn dot_width(px: f32) -> f32 {
     (0.5 * px).round()
 }
@@ -104,13 +99,11 @@ pub fn solid(d: &mut Draw, text: &str, px: f32, right: f32, cy: f32, color: Rgb)
     x
 }
 
-/// How wide a key's cap and what it does after it are, in type `px`.
 pub fn keycap_width(fonts: &Fonts, key: &str, what: &str, px: f32) -> f32 {
     let cap = cap_width(fonts, key, px);
     if what.is_empty() { cap } else { cap + 0.4 * px + fonts.width(what, Weight::Regular, px) }
 }
 
-/// A key's cap: its letter with a third of the type each side, square at least.
 fn cap_width(fonts: &Fonts, key: &str, px: f32) -> f32 {
     (fonts.width(key, Weight::Bold, px) + 0.7 * px).max(1.45 * px)
 }
@@ -128,9 +121,6 @@ pub fn keycap(d: &mut Draw, key: &str, what: &str, px: f32, x: f32, cy: f32) -> 
     d.rounded_fill(x, top, w, h, r, theme.cap());
     d.rounded_edge(x, top, w, h, r, 1.0, theme.cap_edge());
     let kw = d.fonts().width(key, Weight::Bold, px);
-    // a lowercase letter's x-height and half a descender centred in its cap, so the
-    // letters share a baseline and a "g" clears the cap's foot; anything else its
-    // own ink centred
     let lower = key.chars().all(|c| c.is_ascii_lowercase());
     let line = lower_base(d, px, top, h);
     let (up, down) = d.fonts().ink(key, Weight::Bold, px);
@@ -139,6 +129,5 @@ pub fn keycap(d: &mut Draw, key: &str, what: &str, px: f32, x: f32, cy: f32) -> 
     if what.is_empty() {
         return x + w;
     }
-    // (what it does on the letters' baseline, so the row reads as one line)
     d.on_baseline(px, what, Weight::Regular, x + w + 0.4 * px, line, theme.dim())
 }

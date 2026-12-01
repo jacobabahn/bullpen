@@ -4,7 +4,6 @@
 
 use tiny_skia::Pixmap;
 
-/// The image as PNG bytes.
 pub fn encode(pm: &Pixmap) -> Vec<u8> {
     let (w, h) = (pm.width() as usize, pm.height() as usize);
     let un = unmultiplied();

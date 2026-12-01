@@ -254,10 +254,8 @@ fn csi_key(csi: &str) -> (Option<KeyEvent>, usize) {
     (code.map(|code| KeyEvent::new(code, mods)), len)
 }
 
-/// Where the key reader is, while the board asks the terminal something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
-    /// reading keys
     Keys,
     /// the board wants to ask: the reader is to stop at its next look
     Wanted,
@@ -336,7 +334,6 @@ impl Gate {
         }
     }
 
-    /// The answers are read: back to keys.
     pub fn done(&self) {
         self.set(Stage::Keys);
     }

@@ -29,7 +29,6 @@ fn detail(text: &str, selected: bool) -> Row {
     Row::Detail(DetailRow { text: text.into(), lines: 1, loud: false, lead: 0, selected, stale: false, flag: None, risk: None, stat: false })
 }
 
-/// A selected ready task, with its first key.
 fn selected_with_key(id: &str) -> TaskRow {
     TaskRow { selected: true, key: Some(("a".into(), "accept".into())), ..task(id, "ready") }
 }
@@ -742,7 +741,6 @@ fn the_selected_tasks_key_is_left_of_its_risks_chip_on_its_last_line() {
     let key = differ(&s, &bare);
     assert!(!key.is_empty());
     assert!(key.iter().all(|p| p.0 < chip_left), "{} {chip_left}", key.iter().map(|p| p.0).max().unwrap());
-    // and only there
     let everywhere = (0..s.pixmap.height()).flat_map(|y| (0..s.pixmap.width()).map(move |x| (x, y)));
     assert_eq!(everywhere.filter(|&(x, y)| px_at(&s, x, y) != px_at(&bare, x, y)).count(), key.len());
 }

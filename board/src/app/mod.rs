@@ -77,7 +77,6 @@ impl Note {
     pub fn failed(text: impl Into<String>) -> Note {
         Note::new(Kind::Failed, text)
     }
-    /// What a command said: the line given when it worked, else its error.
     fn of(ok: bool, worked: impl Into<String>, err: String) -> Note {
         if ok { Note::done(worked) } else { Note::failed(err) }
     }
@@ -170,7 +169,6 @@ pub enum Msg {
     Prompted { id: String, prompt: Option<Prompt>, out: String },
     /// the key reader has stopped so the board can ask the terminal something (image/term.rs)
     Parked,
-    /// what the terminal answered
     Answered(crate::image::term::Answers),
     /// a base image drawn ahead on its own thread (image/worker.rs)
     Ready(crate::image::worker::Ready),
@@ -289,7 +287,6 @@ impl App {
         model::shown_groups(&self.tasks, &self.cfg, self.me.as_deref(), self.closed)
     }
 
-    /// The tasks in the order the board shows them.
     pub fn order(&self) -> Vec<&Task> {
         self.groups().into_iter().flat_map(|(_, ts)| ts).collect()
     }

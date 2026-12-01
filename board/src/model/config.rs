@@ -188,7 +188,6 @@ impl Config {
         &self.obj
     }
 
-    /// These settings with these set too (for tests).
     #[cfg(test)]
     pub fn with(&self, more: Value) -> Config {
         let mut obj = self.obj.clone();

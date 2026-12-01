@@ -4,7 +4,6 @@
 use bullpen_core::text::char_width;
 pub use bullpen_core::text::width;
 
-/// The first of the texts that fits the width, else the last one cut.
 pub fn first_fit(texts: &[String], w: usize) -> String {
     match texts.iter().find(|t| width(t) <= w) {
         Some(t) => t.clone(),
@@ -17,7 +16,6 @@ pub fn fit(text: &str, w: usize) -> String {
     bullpen_core::text::fit(text, w as i64)
 }
 
-/// Pad text with spaces to width columns.
 pub fn pad(text: &str, w: usize) -> String {
     format!("{text}{}", " ".repeat(w.saturating_sub(width(text))))
 }

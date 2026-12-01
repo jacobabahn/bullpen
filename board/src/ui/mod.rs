@@ -35,7 +35,6 @@ pub(crate) fn rev() -> Style {
 }
 pub(crate) const AMBER: Color = Color::Yellow;
 
-/// A risk level's colour: green, amber, red.
 pub(crate) fn risk_style(level: &str) -> Style {
     match level {
         "high" => bold().fg(Color::Red),
@@ -129,7 +128,6 @@ pub(crate) const NARROW: usize = 36;
 /// The board's sizes, worked out once per frame: the list, the bottom rows and the
 /// compact panel all draw from them.
 struct Sizes {
-    /// the board's width
     w: usize,
     /// its height above the bottom gap: everything at the bottom (the detail panel,
     /// message line, keys, scroll mark) sits on top of it

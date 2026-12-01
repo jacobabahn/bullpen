@@ -250,8 +250,6 @@ fn render_writes_mission_control_as_the_image_look_draws_it() {
 
 #[test]
 fn a_new_cell_size_draws_every_image_again_at_it() {
-    // a floating pane opens at a placeholder cell and is sized a moment later: the
-    // images are drawn at the cell the pane has each frame, never stretched
     let s = State::new("look-cell");
     let mut m = fleet(&s);
     let mut p = Picture::answered_for_test((8, 16));

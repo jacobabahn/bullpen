@@ -43,7 +43,6 @@ fn frame(app: &mut App, p: &mut Picture) -> String {
     frame_in(app, p, 40, 12)
 }
 
-/// The same, on a board `w` by `h`.
 fn frame_in(app: &mut App, p: &mut Picture, w: u16, h: u16) -> String {
     let mut out = Vec::new();
     loop {
@@ -138,7 +137,6 @@ fn the_board_is_sent_as_images_placed_in_their_cells_and_its_rows_left_blank() {
     }
     assert!(covered.iter().all(|n| *n <= 1) && covered[..4].iter().all(|n| *n == 1), "{covered:?}");
     assert!(out.contains(&format!("a=p,i={SEL},p=1,")));
-    // nothing changed: nothing is sent
     assert_eq!(frame(&mut app, &mut p), "");
 }
 
@@ -304,7 +302,6 @@ fn a_terminal_without_kitty_graphics_gets_the_text_list_and_a_line_saying_why() 
     assert_eq!(app.look, Look::Text);
     assert_eq!(app.msg, "Drawing the list as text: the terminal doesn't draw kitty graphics.");
     assert!(screen(&mut app, 40, 12).iter().any(|l| l.contains("BP-1")));
-    // one that doesn't answer at all
     let (mut app, mut p) = (board(3), picture());
     p.show(&mut app, &mut out);
     p.answered(&term::Answers::default());
@@ -391,8 +388,6 @@ thread_local! {
 
 #[test]
 fn a_board_in_a_pane_not_sized_yet_is_drawn_again_at_its_cell_once_it_is() {
-    // Rex opens a pane at 80x24 cells of 8x16 pixels and sizes it a moment later: the
-    // board reads its cell from the window every frame, so a resize draws it at the new one
     WINDOW.with(|w| w.set((8, 16)));
     let (mut app, mut p) = (board(3), Picture { window: || Some(WINDOW.with(|w| w.get())), ..picture() });
     asked(&mut app, &mut p);
@@ -573,7 +568,6 @@ fn a_working_tasks_mark_turns_by_placing_another_frame_not_sending_the_list() {
     assert_eq!(next.len(), 1, "{next:?}");
     assert!(next[0].starts_with("a=p") && next[0] != marks[0]);
     assert!(out.len() < 100, "{} bytes", out.len());
-    // within the frame: nothing
     p.clock = Some(399);
     assert_eq!(frame(&mut app, &mut p), "");
     // round again: the first frame's placement

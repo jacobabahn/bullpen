@@ -7,7 +7,6 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// How often a peek reads the worker's screen again.
 const PEEK_EVERY: Duration = Duration::from_secs(1);
 
 /// A slow command, run in the background.
@@ -37,7 +36,6 @@ impl Job {
         a.iter().map(|s| s.to_string()).collect()
     }
 
-    /// While it runs: "Accepting".
     pub fn doing(self) -> &'static str {
         match self {
             Job::Accept => "Accepting",
@@ -48,7 +46,6 @@ impl Job {
         }
     }
 
-    /// Once it worked: "Accepted".
     fn done(self) -> &'static str {
         match self {
             Job::Accept => "Accepted",
@@ -91,14 +88,12 @@ pub(super) fn said(line: &str) -> String {
     }
 }
 
-/// The last line a command said, without its "bullpen: ".
 pub(super) fn last_line(text: &str) -> String {
     let last = text.trim().lines().last().unwrap_or("");
     last.strip_prefix("bullpen: ").unwrap_or(last).to_string()
 }
 
 impl App {
-    /// What's running for a task, if anything.
     pub fn job(&self, id: &str) -> Option<Job> {
         self.running.iter().find(|(x, _)| x == id).map(|(_, j)| *j)
     }

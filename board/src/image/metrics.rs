@@ -50,13 +50,10 @@ impl Metrics {
         let ch = cell_h as f32;
         let (t, d, l) = match size {
             TextSize::Small => (0.68, 0.61, 0.52),
-            // a terminal's own type is about 0.8 of its cell's height
             TextSize::Medium => (0.80, 0.70, 0.60),
             TextSize::Large => (0.92, 0.80, 0.69),
         };
         let (title, detail, label) = ((t * ch).max(6.0), (d * ch).max(6.0), (l * ch).max(5.0));
-        // a task's lines are smaller than its title by two steps, after a gap, so the
-        // two read apart though they start at the same edge
         let body = (BODY * detail).max(6.0);
         Metrics {
             title,

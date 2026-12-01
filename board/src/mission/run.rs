@@ -28,7 +28,6 @@ use std::time::{Duration, Instant};
 /// How often Rex is asked whether each coordinator's pane is alive.
 pub const ALIVE_EVERY: Duration = Duration::from_secs(5);
 
-/// The command line.
 #[derive(Debug, Default, PartialEq)]
 pub struct Args {
     pub state: PathBuf,
@@ -100,7 +99,6 @@ pub fn alive_from(json: &str) -> Option<Vec<(PathBuf, String, bool)>> {
     Some(out)
 }
 
-/// Ask `bullpen repos --json` every ALIVE_EVERY, in the background.
 fn ask_alive(bullpen: PathBuf, state: PathBuf, tx: Sender<MMsg>) {
     std::thread::spawn(move || loop {
         let out = Command::new(&bullpen).args(["repos", "--json"]).current_dir(&state).stdin(Stdio::null()).output();
@@ -161,7 +159,6 @@ pub fn main(argv: Vec<String>) {
         if stale || read.elapsed() >= Duration::from_secs(1) {
             m.reload();
             (stale, read) = (false, Instant::now());
-            // not while the image look asks the terminal: the answers would be the new one's keys
             if let Some((path, was)) = exe.as_ref().filter(|_| picture.idle()) {
                 if ExeId::of(path).is_some_and(|now| now != *was) && !m.busy() {
                     use std::os::unix::process::CommandExt;

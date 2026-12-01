@@ -77,12 +77,9 @@ impl Canvas {
     }
 }
 
-/// Where one row is in the image.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
-    /// its index in the rows
     pub row: usize,
-    /// its top, in pixels from the image's
     pub y: u32,
     pub h: u32,
     /// the task's or item's ID, on its own row
@@ -92,7 +89,6 @@ pub struct Place {
 /// The rows drawn: the image (premultiplied RGBA), and where each row is.
 pub struct Sheet {
     pub pixmap: Pixmap,
-    /// for the mouse, which the image look doesn't take yet
     #[cfg_attr(not(test), allow(dead_code))]
     pub places: Vec<Place>,
 }
@@ -142,7 +138,6 @@ pub fn lay(rows: &Rows, c: &Canvas, fonts: &Fonts) -> Laid {
             }
             Row::Item(i) => (&i.title, 1, title_weight(), c.right(), c.right()),
             Row::Detail(d) => {
-                // a stale age is semibold: the first line has that much less room
                 let (age, _) = crate::model::split_at_width(&d.text, d.lead);
                 let bolder = if d.stale { fonts.width(&age, Weight::Bold, c.m.body) - fonts.width(&age, Weight::Regular, c.m.body) } else { 0.0 };
                 let lines = g.with_risk(d, bolder, stacked[i], fonts);
@@ -158,11 +153,8 @@ pub fn lay(rows: &Rows, c: &Canvas, fonts: &Fonts) -> Laid {
                 continue;
             }
             _ => {
-                // the list's first group's name is clear of the header over it
                 let under = match row {
                     Row::Head { .. } if i == 0 => (c.m.gap / 2.0).round() as u32,
-                    // (a wash reaches under its block's last line: the space after a group
-                    // that ends in one is that much more, so it looks as far from the next)
                     Row::Gap if i > 0 && washed(&rows.rows[i - 1]) => (WASHED_GAP * c.m.below).round() as u32,
                     _ => 0,
                 };
@@ -211,7 +203,6 @@ pub fn fitting(laid: &Laid, top: usize, room: u32) -> usize {
     end
 }
 
-/// The space between a title's first line and its risk or age, of a title's size.
 const TITLE_GAP: f32 = 1.05;
 
 /// The least space between a line's text and its risk's chip at its right, of the line's type.
@@ -259,9 +250,6 @@ pub fn render(rows: &Rows, laid: &Laid, cut: Cut, c: &Canvas, fonts: &mut Fonts)
     let range = cut.range.start.min(rows.rows.len())..cut.range.end.min(rows.rows.len());
     let (width, height) = (c.grid.width().max(1), cut.h.max(1));
     let made = || format!("can't make an image {width}×{height} pixels");
-    // drawn with EDGE pixels more above and below, then cut to the window: a shape cut
-    // by an image's edge is smoothed there differently, and the window's rows must look
-    // as they do in any other
     let mut pm = Pixmap::new(width, height + 2 * EDGE).ok_or_else(made)?;
     let mut d = Draw::new(&mut pm, fonts, c, laid.idw);
     d.g.repow = laid.repow;
@@ -276,8 +264,6 @@ pub fn render(rows: &Rows, laid: &Laid, cut: Cut, c: &Canvas, fonts: &mut Fonts)
         places.push(Place { row: i, y, h: laid.heights[i], id });
         y += laid.heights[i];
     }
-    // the window: the rows are drawn where they are in the layout, moved up by its top
-    // (whole pixels), so a row's edges fall on the same fractions of a pixel in any image
     d.shift = (cut.at + cut.y) as f32 - EDGE as f32;
     // behind each task's block (its row and its lines): the selected one's card, or the
     // wash of one that needs you, and that one's bar
@@ -386,7 +372,6 @@ pub(super) fn mark_at(c: &Canvas) -> (f32, f32) {
     (Geo { c: *c, idw: 0.0, repow: 0.0 }.mark_x(), c.m.pad + c.m.line / 2.0)
 }
 
-/// How far a mark reaches from its centre at `scale` (Geo::mark_reach).
 pub(super) fn mark_reach(c: &Canvas, scale: f32) -> f32 {
     Geo { c: *c, idw: 0.0, repow: 0.0 }.mark_reach(scale)
 }
@@ -443,7 +428,6 @@ impl Geo {
         if self.narrow() { self.text_x() } else { self.title_x() }
     }
 
-    /// An ID's type: a detail's, at any width.
     fn id_px(&self) -> f32 {
         self.c.m.detail
     }
@@ -471,12 +455,10 @@ impl Geo {
         chip::keycap_width(fonts, key, what, px) + 0.8 * px
     }
 
-    /// The type of the selected task's key: a label's, as the key row's.
     fn key_px(&self) -> f32 {
         self.c.m.label
     }
 
-    /// A detail line's room: from its left edge to where text ends.
     fn detail_room(&self) -> f32 {
         self.c.right() - self.body_x()
     }
@@ -495,7 +477,6 @@ impl Geo {
         t.stale && t.asked.is_none()
     }
 
-    /// How wide a task's risk is: its chip.
     fn risk_width(&self, level: &str, fonts: &Fonts) -> f32 {
         chip::risk_width(fonts, level, self.c.m.label)
     }
@@ -509,7 +490,6 @@ impl Geo {
         self.repow + REPO_GAP * self.c.m.title
     }
 
-    /// Where a task's title's first line must end: short of its risk and age, by a gap.
     fn task_right(&self, t: &TaskRow, fonts: &Fonts) -> f32 {
         self.c.right() - self.age_width(t, fonts) - TITLE_GAP * self.c.m.title
     }
@@ -518,7 +498,6 @@ impl Geo {
     fn height(&self, row: &Row, lines: usize) -> u32 {
         let m = &self.c.m;
         let h = match row {
-            // (and a little under it, clear of a selected card's edge)
             Row::Head { .. } => m.head_pad + m.detail_line + (0.7 * m.title).round(),
             Row::Task(_) | Row::Item(_) => m.pad + lines as f32 * m.line + m.title_gap,
             Row::Later { .. } => m.pad + m.line,
@@ -566,7 +545,6 @@ impl<'a> Draw<'a> {
     fn m(&self) -> Metrics {
         self.g.c.m
     }
-    /// The height of the line being drawn.
     fn h(&self) -> f32 {
         self.line_h
     }
@@ -591,7 +569,6 @@ impl<'a> Draw<'a> {
         y + ((self.h() + self.fonts.cap_height(self.px())) / 2.0).round()
     }
 
-    /// The width of text in the type being drawn.
     pub(super) fn width(&self, s: &str, weight: Weight) -> f32 {
         self.fonts.width(s, weight, self.px)
     }
@@ -643,11 +620,9 @@ impl<'a> Draw<'a> {
         // (a task that needs you or stopped is edged in its flag's colour, its bar's)
         let edge = flag.map_or(self.theme.edge(), |f| solid(lit(self.theme.flag(f))));
         self.rounded_fill(x, y, w, h, r, fill);
-        // (a flag's edge a little heavier: it's told from the washes round it by more)
         self.rounded_edge(x, y, w, h, r, if flag.is_some() { FLAG_RING } else { RING }, edge);
     }
 
-    /// A card's and a wash's corners.
     fn radius(&self) -> f32 {
         0.35 * self.m().title
     }
@@ -688,7 +663,6 @@ impl<'a> Draw<'a> {
         chip::keycap(self, key, what, px, x, bottom - under - self.m().body_line / 2.0);
     }
 
-    /// A rectangle with rounded corners, filled.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn rounded_fill(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, color: [u8; 4]) {
         if let Some(p) = rounded(x, y, w, h, r) {
@@ -736,8 +710,6 @@ impl<'a> Draw<'a> {
             _ => self.set(m.title, m.line),
         }
         match row {
-            // a group's name at a detail's size, a little dim: the titles under it lead
-            // (at its row's foot: the first one's row has more room over it)
             Row::Head { name, count } => {
                 let y = y + h - m.detail_line;
                 self.set(m.detail, m.detail_line);
@@ -785,7 +757,6 @@ impl<'a> Draw<'a> {
                 let (weight, color) = if *first { (Weight::Bold, fg) } else { (Weight::Regular, dim) };
                 self.text(text, weight, left, y, full, color);
             }
-            // the Later group, as a group's name
             Row::Later { text, amber } => {
                 let y = y + m.pad;
                 self.set(m.detail, m.line);
@@ -807,8 +778,6 @@ impl<'a> Draw<'a> {
         }
     }
 
-    /// A task's row, whose top is y: the space above it, then its first
-    /// line (the mark, ID, title, risk and age), then the rest of its title's lines.
     fn task(&mut self, t: &TaskRow, lines: &[String], y: f32, bare: bool) {
         let y = y + self.m().pad;
         let (cx, cy) = (self.g.mark_x(), y + self.h() / 2.0);
@@ -826,8 +795,6 @@ impl<'a> Draw<'a> {
         let right = self.right();
         let age_w = self.g.age_width(t, self.fonts);
         if self.g.overdue(t) {
-            // an age that has waited too long: a chip of its task's flag's colour, whole
-            // (red with none), so it reads as a mark, not as an odd weight
             let color = t.flag.map_or(self.theme.red, |f| self.theme.flag(f));
             chip::solid(self, &t.age, self.m().label, right, cy, color);
         } else {

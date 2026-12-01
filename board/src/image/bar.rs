@@ -32,7 +32,6 @@ pub(super) fn mark(d: &mut Draw, x: f32, y: f32, w: f32, h: f32, status: &str) {
     d.rounded_fill(x, y, w, h, r, color);
 }
 
-/// The space between segments: a few pixels, as a cell's width sets it.
 fn gap(c: &Canvas) -> f32 {
     (0.18 * c.grid.cell_w as f32).round().max(2.0)
 }
@@ -82,7 +81,6 @@ fn counts(d: &mut Draw, tallies: &[Tally], l: f32, r: f32, y: f32, h: f32, px: f
         let dot = (DOT_R * 2.0 * px).round();
         let num = start + DOT * px;
         mark(d, start, (y + (h - dot) / 2.0).round(), dot, dot, t.status);
-        // (its figures tabular, so a 1 is as wide as a 3 and every word as far from its number)
         let end = d.boxed(px, &tabular(&t.n.to_string()), Weight::Bold, num, y, h, theme.text()) + AFTER * px;
         x = d.boxed(px, &format!(" {}", t.word), Weight::Regular, end, y, h, theme.dim());
     }

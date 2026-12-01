@@ -40,7 +40,6 @@ pub struct Piece {
     pub h: u32,
 }
 
-/// Is an image w by h pixels under the limit?
 pub fn fits(w: u32, h: u32) -> bool {
     w as usize * h as usize * 4 <= MAX_BYTES
 }

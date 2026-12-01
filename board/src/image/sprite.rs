@@ -30,7 +30,6 @@ pub const POP_MS: u128 = 40;
 const POP: [f32; 4] = [0.55, 0.85, 1.12, 1.0];
 const POP_MAX: f32 = 1.12;
 
-/// What a small image shows.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Sprite {
     /// a mark, frame by frame: one that turns, or one settling in
@@ -55,7 +54,6 @@ pub fn frames(mark: &Mark) -> (usize, u128) {
     }
 }
 
-/// How long a mark takes to settle in.
 pub fn settling_ms() -> u128 {
     POP.len() as u128 * POP_MS
 }
@@ -71,8 +69,6 @@ pub fn frame(mark: &Mark, ms: u128) -> usize {
     }
 }
 
-/// A tile's shape: its height, the row of pixels the mark's centre is on, how far the
-/// mark reaches, and the cells a mark covers at most.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Tile {
     h: u32,
@@ -97,7 +93,6 @@ pub fn draw(sprite: &Sprite, c: &Canvas, fonts: &mut Fonts) -> Result<Pixmap, St
             let t = tile(c);
             let (n, _) = frames(mark);
             let (x, y) = mark_at(c);
-            // the mark's centre is as far into its pixel as the list's
             let frac = y.fract();
             let w = cols(c) as u32 * cw;
             let mut pm = Pixmap::new(w, n as u32 * t.h).ok_or("can't make a mark's image")?;

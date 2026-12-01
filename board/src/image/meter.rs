@@ -16,7 +16,6 @@ thread_local! {
     static ON: std::cell::RefCell<Option<Tally>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Do `f`, noting how long it took as `part`.
 pub fn time<T>(part: impl FnOnce() -> String, f: impl FnOnce() -> T) -> T {
     #[cfg(test)]
     if ON.with(|on| on.borrow().is_some()) {
@@ -31,7 +30,6 @@ pub fn time<T>(part: impl FnOnce() -> String, f: impl FnOnce() -> T) -> T {
     f()
 }
 
-/// Note `n` bytes written as `part`.
 pub fn bytes(part: impl FnOnce() -> String, n: usize) {
     #[cfg(test)]
     ON.with(|on| on.borrow_mut().as_mut().map(|tally| *tally.bytes.entry(part()).or_default() += n));
@@ -39,19 +37,16 @@ pub fn bytes(part: impl FnOnce() -> String, n: usize) {
     let _ = (part, n);
 }
 
-/// Start noting, from nothing.
 #[cfg(test)]
 pub fn start() {
     ON.with(|on| *on.borrow_mut() = Some(Tally::default()));
 }
 
-/// What was noted since `start`, and start again.
 #[cfg(test)]
 pub fn take() -> Tally {
     ON.with(|on| on.borrow_mut().replace(Tally::default()).unwrap_or_default())
 }
 
-/// Stop noting.
 #[cfg(test)]
 pub fn stop() {
     ON.with(|on| *on.borrow_mut() = None);

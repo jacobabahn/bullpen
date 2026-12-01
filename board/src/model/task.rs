@@ -52,8 +52,6 @@ impl TourShow {
 /// Why a task waits on someone: {"by": "worker" | "reviewer", "kind": "prompt" | ...}.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Stop {
-    /// read only by the tests: who it waits on is core's rule, which reads the task's
-    /// object (once main.rs's `App` was in a private module, the compiler saw that)
     #[serde(default)]
     #[allow(dead_code)]
     pub by: String,
@@ -161,7 +159,6 @@ impl Task {
         &self.obj
     }
 
-    /// The task with these keys set too (for tests).
     #[cfg(test)]
     pub fn with(self, more: serde_json::Value) -> Task {
         let mut obj = self.obj.clone();
@@ -250,7 +247,6 @@ impl Task {
         matches!(self.status.as_str(), "ready" | "review")
     }
 
-    /// Is its tour being written now?
     pub fn tour_writing(&self) -> bool {
         self.tourable() && self.tour.as_ref().is_some_and(|r| r.state == "writing")
     }

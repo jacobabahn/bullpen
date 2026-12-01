@@ -17,7 +17,6 @@ use crate::ui::rows::{Mark, Row};
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 
-/// What a frame's list images are drawn from and with.
 pub struct Frame<'a> {
     pub view: &'a View,
     pub plan: &'a Plan,
@@ -66,7 +65,6 @@ pub struct ListImage {
     rows: Vec<u64>,
 }
 
-/// The base image a frame's plan would draw.
 pub fn list_image(f: &Frame) -> ListImage {
     let p = f.plan;
     let one = |what: &dyn Fn(&mut std::collections::hash_map::DefaultHasher)| {
@@ -122,7 +120,6 @@ pub fn wants(f: &Frame, k: u64, screen: &Screen, fonts: &mut Fonts, jobs: Option
     let ch = c.grid.cell_h;
     let mut wants = Vec::new();
 
-    // the base image, as its crops
     let png = if screen.has(&Slot::List, k) {
         None
     } else {

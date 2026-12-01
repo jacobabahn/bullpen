@@ -18,7 +18,6 @@ pub(crate) fn merge(how: &str) -> Config {
     Config::default_for_test().with(json!({"merge": how}))
 }
 
-/// A review that asks for changes, in this round.
 pub(crate) fn changes(round: u32) -> Value {
     json!({"round": round, "verdict": "changes"})
 }

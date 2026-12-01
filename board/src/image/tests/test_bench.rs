@@ -22,7 +22,6 @@ use serde_json::json;
 use std::sync::mpsc;
 use std::time::Instant;
 
-/// The terminal's output, counted.
 #[derive(Default, Clone)]
 struct Out {
     bytes: std::rc::Rc<std::cell::Cell<usize>>,
@@ -190,7 +189,6 @@ impl Board {
         }
     }
 
-    /// Wait for the worker's images to come back, and send them.
     fn settle(&mut self) {
         while self.picture.busy() {
             let m = self.rx.recv_timeout(Duration::from_secs(5)).expect("the worker's image");
@@ -210,7 +208,6 @@ impl Board {
     }
 }
 
-/// The value at fraction q of the sorted values.
 fn pct(v: &mut [f64], q: f64) -> f64 {
     v.sort_by(f64::total_cmp);
     v[((v.len() - 1) as f64 * q).round() as usize]
@@ -365,7 +362,6 @@ struct Held {
     most: f64,
 }
 
-/// Set a task's title on disk.
 fn retitle(dir: &Path, id: &str, title: &str) {
     let path = dir.join("tasks").join(format!("{id}.json"));
     let mut t: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();

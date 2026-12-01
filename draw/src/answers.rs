@@ -14,7 +14,6 @@ pub fn questions(graphics: Option<u32>) -> String {
     q
 }
 
-/// What the terminal answered.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Answers {
     /// it said OK to the graphics query

@@ -72,7 +72,6 @@ pub fn blues(face: &Face) -> [f32; 3] {
 }
 
 impl Outline {
-    /// A glyph's outline, if it has one.
     pub fn of(face: &Face, gid: GlyphId) -> Option<Outline> {
         let mut o = Outline { cmds: Vec::new() };
         face.outline_glyph(gid, &mut o)?;

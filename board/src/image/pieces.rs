@@ -103,8 +103,6 @@ pub fn plan(view: &View, c: &Canvas, fonts: &Fonts, prev: Option<(u32, u32)>) ->
     let win_at = laid.tall(0, win.start);
     let at0 = laid.tall(0, top) - win_at - win_y;
     let mut p = Plan { top, end, page, laid, whole: in_view.is_none(), win, win_at, win_y, win_h, crops: vec![], sel: None, tail: None, cap: None, ys, scroll };
-    // the cell where the last whole row ends: what's past it mustn't show, and the rest
-    // of that cell is an image of its own (the tail)
     let last = (p.laid.tall(top, end) / ch).min(rows_n as u32) as u16;
     let tail = |p: &mut Plan, past: u16| {
         if last >= past && last < rows_n {

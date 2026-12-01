@@ -35,7 +35,6 @@ const MESSAGE_LINES: usize = 3;
 /// Mission control's own keys, after the selected task's on the bottom row.
 pub(super) const OWN_KEYS: [(&str, &str); 3] = [("n", "next"), ("/", "find"), ("q", "quit")];
 
-/// The layout for a width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Size {
     Wide,
@@ -435,7 +434,6 @@ fn detail_texts(app: &App, t: &Task, ts: &TaskState, now: Now) -> Vec<(String, S
     out
 }
 
-/// A status in a few words, for the detail.
 pub(super) fn status_word(st: &str) -> &str {
     match st {
         "needs" => "needs you",

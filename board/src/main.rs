@@ -73,7 +73,6 @@ fn main() {
         return render(args, &path);
     }
     let (tx, rx) = mpsc::channel();
-    // The program as `bullpen board` named it: a rebuild replaces that file.
     let exe = std::env::args_os().next().map(PathBuf::from).filter(|p| p.is_absolute());
     let mut app = App::new(args, exe, tx.clone());
 
@@ -110,7 +109,6 @@ fn main() {
         if !keyed && (stale || read.elapsed() >= Duration::from_secs(1)) {
             app.reload();
             (stale, read) = (false, Instant::now());
-            // not while the image look asks the terminal: the answers would be the new board's keys
             if let Some(exe) = app.replaced().filter(|_| picture.idle()) {
                 use std::os::unix::process::CommandExt;
                 picture.clear(term.backend_mut());
@@ -230,8 +228,6 @@ fn read_keys(keys: mpsc::Sender<Msg>, gate: Arc<image::term::Gate>) {
             if keys.send(Msg::Answered(answers)).is_err() {
                 return;
             }
-            // what didn't come in time mustn't reach crossterm as keys: read it here, and
-            // since crossterm doesn't see a resize meanwhile, look for one here too
             if late {
                 let mut size = terminal::size().ok();
                 let typed = |typed| {
@@ -250,7 +246,6 @@ fn read_keys(keys: mpsc::Sender<Msg>, gate: Arc<image::term::Gate>) {
             }
             continue;
         }
-        // look for a key a tenth of a second at a time, so a wish to ask is seen soon
         match event::poll(Duration::from_millis(100)) {
             Ok(true) => {}
             Ok(false) => continue,

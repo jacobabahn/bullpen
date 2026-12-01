@@ -226,7 +226,6 @@ pub(crate) fn head(app: &App, groups: &[(&'static str, Vec<&Task>)], w: usize) -
     Head { name, auto, others: right.others, others_amber, counts: right.counts, sep: right.sep, tallies: tallies(groups) }
 }
 
-/// The header as text.
 fn draw_head(buf: &mut Buffer, area: Rect, head: &Head, w: usize) {
     let others_x = 1 + width(&head.name) + width(&head.auto) + 3;
     if !head.others.is_empty() {

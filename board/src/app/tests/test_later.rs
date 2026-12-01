@@ -122,12 +122,10 @@ fn s_starts_an_item_with_a_brief_in_the_background() {
     press(&mut a, 's');
     assert_eq!(a.job("L1"), Some(Job::StartItem));
     assert_eq!(Job::StartItem.args("L1"), ["later", "L1", "--start"]);
-    // it worked: the new task is selected, and the board says what it is
     a.done("L1".into(), Job::StartItem, true, "L1 is BP-7 now, started in /w/BP-7 (branch b, pane 3)".into());
     assert_eq!(a.sel.as_deref(), Some("BP-7"));
     assert_eq!(a.msg, Note::done("Started L1: it's BP-7 now."));
     assert!(a.running.is_empty());
-    // a start that failed says why
     a.done("L1".into(), Job::StartItem, false, "L1 is BP-7 now, but it didn't start: no session".into());
     assert_eq!(a.msg.kind, Kind::Failed);
     assert_eq!(a.msg, "L1 is BP-7 now, but it didn't start: no session");

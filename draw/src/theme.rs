@@ -10,7 +10,6 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
-/// The colours the image is drawn in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Theme {
     pub fg: Rgb,
@@ -82,7 +81,6 @@ impl Theme {
         }
     }
 
-    /// The foreground, at full strength.
     pub fn text(&self) -> [u8; 4] {
         solid(self.fg)
     }
@@ -147,8 +145,6 @@ impl Theme {
         faint(self.fg, 0.28)
     }
 
-    /// A risk's chip's line: the foreground, a little stronger than a keycap's edge, as
-    /// the chip has no fill.
     pub fn chip_edge(&self) -> [u8; 4] {
         faint(self.fg, 0.38)
     }
@@ -165,7 +161,6 @@ impl Theme {
             "needs" => Some(solid(self.yellow)),
             "stopped" => Some(solid(self.red)),
             "ready" => Some(solid(self.green)),
-            // (its own teal: the bar and its count tell it from what's ready)
             "finished" => Some(solid(self.teal())),
             "review" => Some(solid(self.blue)),
             _ => None,
@@ -179,7 +174,6 @@ impl Theme {
     pub fn group(&self, status: &str) -> [u8; 4] {
         match status {
             "needs" | "stopped" | "ready" | "finished" | "review" => self.shape(status).unwrap_or(self.text()),
-            // (quieter than the colours: what doesn't wait on you doesn't outshine them)
             "working" => faint(self.fg, 0.6),
             "triage" => solid(self.between()),
             _ => faint(self.fg, 0.42),

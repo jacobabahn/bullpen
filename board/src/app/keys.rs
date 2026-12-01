@@ -328,7 +328,6 @@ impl App {
         true
     }
 
-    /// Keys about the selected task.
     fn task_key(&mut self, code: KeyCode, ch: Option<char>) {
         let Some(cur) = self.current().cloned() else { return };
         let sel = cur.id.as_str();

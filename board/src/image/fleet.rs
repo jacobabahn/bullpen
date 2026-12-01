@@ -33,7 +33,6 @@ pub struct Fleet {
     pub lines: Vec<Vec<FleetRepo>>,
 }
 
-/// A repository in the header's bar.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FleetRepo {
     pub name: String,
@@ -171,7 +170,6 @@ fn bar_line(d: &mut Draw, c: &Canvas, repos: &[FleetRepo], y: f32) {
     }
 }
 
-/// A repository's name in the bar: semibold while its coordinator is blocked.
 fn name_weight(f: &FleetRepo) -> Weight {
     if f.word == "blocked" { Weight::Bold } else { Weight::Regular }
 }
@@ -193,8 +191,6 @@ fn runs(tasks: &[&'static str]) -> Vec<crate::ui::list::Tally> {
     out
 }
 
-/// What a coordinator's state's words are drawn in: blocked semibold amber, gone (or
-/// none) amber, working a step under the foreground, idle and unknown dim.
 fn coordinator_ink(theme: &Theme, word: &str) -> (Weight, [u8; 4]) {
     match word {
         "blocked" => (Weight::Bold, solid(theme.yellow)),
@@ -262,7 +258,6 @@ impl Draw<'_> {
         }
     }
 
-    /// How wide a repository's coordinators are in type px, with their words or without.
     fn coordinators_width(&self, r: &RepoRow, px: f32, words: bool) -> f32 {
         let each = |(text, word): &(String, &str)| {
             let text = if words { text.as_str() } else { short(text) };

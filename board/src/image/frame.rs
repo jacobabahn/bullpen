@@ -185,13 +185,11 @@ fn fit_keys(fonts: &Fonts, keys: &[(String, String)], px: f32, room: f32) -> (Ke
     (keys, help)
 }
 
-/// How wide keys in caps are, with the space between them.
 fn keys_width(fonts: &Fonts, keys: &[(String, String)], px: f32) -> f32 {
     let each: f32 = keys.iter().map(|(k, what)| chip::keycap_width(fonts, k, what, px)).sum();
     each + KEY_GAP * px * keys.len().saturating_sub(1) as f32
 }
 
-/// Keys in caps from x, centred on cy.
 fn draw_keys(d: &mut Draw, keys: &[(String, String)], mut x: f32, cy: f32, px: f32) {
     for (i, (key, what)) in keys.iter().enumerate() {
         if i > 0 {

@@ -21,8 +21,6 @@ impl Geo {
     pub(super) fn detail_lines(&self, text: &str, most: usize, less: f32, key: f32, fonts: &Fonts) -> Vec<String> {
         let room = self.detail_room() - key;
         let mut lines = fonts.wrap(text, Weight::Regular, self.c.m.body, (room - less, room), most);
-        // (a line cut with "…" ends clearly inside where text ends: the dots' ink reaches
-        // further right than a letter's)
         if lines.last().is_some_and(|l| l.ends_with('…')) {
             let room = room - CUT_IN * self.c.m.body;
             lines = fonts.wrap(text, Weight::Regular, self.c.m.body, (room - less, room), most);
@@ -43,7 +41,6 @@ impl Geo {
     /// chip on a line of its own. A stat line takes a second line when it must, and
     /// one `stacked` is a part a line, broken at its dots. Its figures are tabular.
     pub(super) fn with_risk(&self, d: &DetailRow, less: f32, stacked: bool, fonts: &Fonts) -> Vec<String> {
-        // (every figure tabular: a stat line's line up, and a 1 keeps its space)
         let (text, most) = (tabular(&d.text), if d.stat { d.lines.max(2) } else { d.lines });
         let parts: Vec<&str> = text.split(" · ").collect();
         let lines = if stacked && d.stat && parts.len() <= most {
@@ -96,7 +93,6 @@ impl Geo {
         (base + chip::risk_reach(fonts, m.label).1 - m.body_line).max(0.0).round() as u32
     }
 
-    /// The room a risk's chip takes after a line's text: its gap and its chip.
     pub(super) fn risk_room(&self, level: &str, fonts: &Fonts) -> f32 {
         RISK_GAP * self.c.m.body + self.risk_width(level, fonts)
     }

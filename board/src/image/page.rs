@@ -13,7 +13,6 @@ use crate::image::theme::{lit, solid, Rgb};
 use crate::ui::rows::Mark;
 use tiny_skia::Pixmap;
 
-/// The page's values.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Page {
     pub id: String,
@@ -33,7 +32,6 @@ pub struct Page {
     pub said: Vec<String>,
 }
 
-/// A line's colour: the foreground, a step under it, or dim.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Ink {
     Text,
@@ -97,13 +95,11 @@ impl Draw<'_> {
             Ink::Dim => theme.dim(),
         };
         let mut y = m.pad;
-        // the ID and where it is, small
         self.set(m.detail, m.detail_line);
         let end = self.text(&p.id, Weight::Bold, l, y, room, theme.dim());
         let gap = 0.6 * m.detail;
         self.text(&p.place, Weight::Regular, end + gap, y, right - end - gap, theme.dim());
         y += m.detail_line + (0.2 * m.title).round();
-        // the title, large, on up to three lines
         let px = (TITLE * m.title).round();
         let line = (TITLE_LINE * px).round();
         self.set(px, line);
@@ -114,7 +110,6 @@ impl Draw<'_> {
             y += line;
         }
         y += (0.35 * m.title).round();
-        // its mark and its status, in its colour, and its age
         self.set(m.title, m.line);
         let mr = self.mark_r();
         self.mark(&p.mark, l + mr, y + m.line / 2.0, 0.0);
@@ -125,7 +120,6 @@ impl Draw<'_> {
             self.text_in(m.detail, &format!("  ·  {}", p.age), Weight::Regular, end, y, right - end, theme.dim());
         }
         y += m.line;
-        // its keys in caps, as many as fit
         let kpx = m.label;
         let mut x = l;
         for (k, what) in &p.keys {
@@ -136,7 +130,6 @@ impl Draw<'_> {
             x = chip::keycap(self, k, what, kpx, x, y + m.detail_line / 2.0) + 1.1 * kpx;
         }
         y += m.detail_line + (0.4 * m.title).round();
-        // what its agent is doing, where it stands, its change
         self.set(m.body, m.body_line);
         for (text, i) in &p.lines {
             for s in self.fonts.wrap(text, Weight::Regular, m.body, (room, room), usize::MAX) {
@@ -150,7 +143,6 @@ impl Draw<'_> {
         if p.said.is_empty() {
             return y + m.pad;
         }
-        // what its worker said, under a rule
         y += (0.4 * m.title).round();
         if y < bottom {
             self.rounded_fill(l, y, room, 1.5, 0.0, theme.rule());
