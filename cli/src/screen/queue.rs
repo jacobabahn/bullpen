@@ -106,7 +106,7 @@ pub fn queue_in(screen: &str) -> Option<Queue> {
     // the last line that says so above the input box, with no message between
     let at = (0..top)
         .rev()
-        .find(|&i| hint(&lines[i]).is_some() || in_block(&lines[i]))?;
+        .find(|&i| (hint(&lines[i]).is_some() && is_own(&lines, i, top)) || in_block(&lines[i]))?;
     let keys = keys_of(&hint(&lines[at])?);
     let (messages, unsure) = messages_above(&lines, at);
     (!messages.is_empty() || unsure).then(|| Queue {
@@ -128,6 +128,15 @@ fn input_box(lines: &[Line]) -> Option<(usize, usize)> {
     (top + 1 < bottom && text(&lines[top + 1]).starts_with(STARTS)).then_some((top, bottom))
 }
 
+/// Is the last input box on the screen in shell mode, where what's typed runs as a command?
+pub fn in_shell_mode(screen: &str) -> bool {
+    let lines = lines_of(screen);
+    let last = (1..lines.len())
+        .rev()
+        .find(|&i| text(&lines[i]).starts_with(STARTS) && strip(&text(&lines[i - 1])).ends_with('─'));
+    last.is_some_and(|i| text(&lines[i]).starts_with('!'))
+}
+
 /// The input box's upper rule, on a screen's plain lines.
 pub fn input_box_in(lines: &[&str]) -> Option<usize> {
     let bottom = lines.iter().rposition(|l| rule(l))?;
@@ -145,16 +154,21 @@ fn rule(line: &str) -> bool {
 }
 
 /// Is nothing typed on the input box's lines? Faint text is Claude Code's own, but for the !
-/// of shell mode, which was typed.
+/// of shell mode, which was typed; so is the hint about the queue with the cursor on its first
+/// character, which isn't faint then.
 fn is_empty(inside: &[Line]) -> bool {
     let shell = inside.first().is_some_and(|l| text(l).starts_with('!'));
-    !shell
-        && inside.iter().enumerate().all(|(i, l)| {
-            l.iter().all(|(t, s)| {
-                let typed = if i == 0 { t.trim_start_matches('❯') } else { t };
-                s.faint || strip(typed).is_empty()
+    let hinted = matches!(inside, [l] if text(l).replace('\u{a0}', " ").starts_with("❯ Press up to ")
+        && matches!(&l[..], [_, (c, cursor), rest @ ..]
+            if c == "P" && cursor.reversed && rest.iter().all(|(t, s)| s.faint || strip(t).is_empty())));
+    hinted
+        || !shell
+            && inside.iter().enumerate().all(|(i, l)| {
+                l.iter().all(|(t, s)| {
+                    let typed = if i == 0 { t.trim_start_matches('❯') } else { t };
+                    s.faint || strip(typed).is_empty()
+                })
             })
-        })
 }
 
 /// The messages in the blocks above line `end`, and whether there may be more.
@@ -242,12 +256,24 @@ fn is_taken_in(block: &[Line]) -> bool {
     drawn.len() == 2 && drawn[0] == "❯" && drawn[1].chars().count() > 1
 }
 
-/// The key this line names, when it's the faint one under a queued message: "⎿  Queued ·
+/// Is the line at `at` drawn as Claude Code draws its own: faint, or, in a truecolor theme,
+/// right under a message, in the one colour its ❯ has or the input box's?
+fn is_own(lines: &[Line], at: usize, top: usize) -> bool {
+    let words = || lines[at].iter().filter(|(t, _)| !strip(t).is_empty()).map(|(_, s)| s);
+    if words().all(|s| s.faint) {
+        return true;
+    }
+    let end = if at > 0 && is_clip(&lines[at - 1]) { at - 1 } else { at };
+    let Some((first, Some(_))) = block(lines, end) else {
+        return false;
+    };
+    let marks = [first, top + 1].map(|i| lines[i].first().and_then(|(_, s)| s.colour));
+    marks.iter().any(|m| m.is_some() && words().all(|s| s.colour == *m))
+}
+
+/// The key this line names, when it's as the one under a queued message: "⎿  Queued ·
 /// ctrl+enter to send now", or in a pane too narrow for that, the end of it.
 fn hint(l: &Line) -> Option<String> {
-    if l.iter().any(|(t, s)| !strip(t).is_empty() && !s.faint) {
-        return None;
-    }
     let line = text(l);
     let line = strip(&line).trim_start_matches('⎿');
     let line = strip(line).strip_prefix("Queued · ").unwrap_or(strip(line));

@@ -29,6 +29,19 @@ fn reversed_follows_sgr() {
 }
 
 #[test]
+fn a_texts_colour_follows_sgr() {
+    let grey = sgr_style("38;2;153;153;153", Style::default());
+    assert_eq!(grey.colour, Some(Colour::Rgb(153, 153, 153)));
+    assert_eq!(sgr_style("48;2;55;55;55", grey).colour, grey.colour);
+    assert_eq!(sgr_style("38;5;7", grey).colour, Some(Colour::Of(7)));
+    assert_eq!(sgr_style("37", grey).colour, Some(Colour::Of(7)));
+    assert_eq!(sgr_style("97", grey).colour, Some(Colour::Of(15)));
+    for params in ["39", "0", "38:2::1:2:3", "38;2;1", "38"] {
+        assert_eq!(sgr_style(params, grey).colour, None, "{params}");
+    }
+}
+
+#[test]
 fn a_line_in_pieces_by_style() {
     let faint = Style {
         faint: true,
@@ -137,6 +150,34 @@ fn a_real_input_is_a_draft_only_with_something_typed() {
     }
 }
 
+/// A real pane's screen in shell mode, without any ❯ above its input box.
+fn shell_mode(name: &str) -> String {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/screen/tests/input");
+    let screen = std::fs::read_to_string(format!("{dir}/{name}.vt")).unwrap();
+    screen
+        .lines()
+        .filter(|l| !l.contains('❯'))
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
+
+#[test]
+fn an_input_in_shell_mode_is_a_draft_even_when_its_empty() {
+    for name in [
+        "shell_mode",
+        "shell_draft",
+        "shell_idle",
+        "shell_working",
+        "shell_truecolor",
+        "queued_dark_shell",
+    ] {
+        assert!(draft_in(&shell_mode(name)), "{name}");
+    }
+    assert!(draft_in("❯ taken in\n─── a name ─\n! \n  two\n  lines\n"));
+    assert!(!draft_in("● Output\n  ! not it\n────\n  ! nor this\n────\n❯ \n────\n"));
+    assert!(!draft_in("────\n! \n────\n● Later\n────\n❯ \n────\n")); // the last box counts
+}
+
 #[test]
 fn escapes_as_vt_esc_matches_them() {
     assert!(matches!(vt_esc("\x1b[1;2m"), Some((6, Esc::Sgr(p))) if p == "1;2"));
@@ -145,6 +186,9 @@ fn escapes_as_vt_esc_matches_them() {
     assert!(matches!(vt_esc("\x1b[ x"), Some((4, Esc::Other))));
     assert!(matches!(vt_esc("\x1b[\x01"), Some((2, Esc::Other)))); // ESC [ alone
     assert!(matches!(vt_esc("\x1bM"), Some((2, Esc::Other))));
+    assert!(matches!(vt_esc("\x1b]8;;\x1b\\x"), Some((7, Esc::Other)))); // a link's end
+    assert!(matches!(vt_esc("\x1b]0;t\x07x"), Some((6, Esc::Other))));
+    assert!(matches!(vt_esc("\x1b]8;;"), Some((2, Esc::Other))));
     assert!(vt_esc("\x1b!").is_none());
     assert!(vt_esc("x").is_none());
 }

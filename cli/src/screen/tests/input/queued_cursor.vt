@@ -1,0 +1,24 @@
+
+[0m[38;5;9m ▐[0m[38;5;9m[48;5;0m▛███▛█[0m [2C[0m[1mClaude Code[1C[0m[2m[38;5;7mv2.1.334[0m
+[0m[38;5;9m▝▜[0m[38;5;9m[48;5;0m█████[0m[38;5;9m█▀[2C[0m[2m[38;5;7mOpus 5.5 · API Usage Billing[0m
+[0m[38;5;9m ▝▝   ▝▝ [2C[0m[2m[38;5;7m/…/w[0m
+
+[0m[38;5;9m▎[1C[0m[1mAuto mode is now Claude Code's default permission mode.[0m
+[0m[38;5;9m▎[1C[0m[2m[38;5;7mAuto mode lets Claude handle permission prompts automatically. Claude checks [0m
+[0m[38;5;9m▎[1C[0m[2m[38;5;7meach tool call for risky actions and prompt injection before executing, runs [0m
+[0m[38;5;9m▎[1C[0m[2m[38;5;7mthe ones it assesses as lower-risk, and blocks the rest.[0m
+[0m[38;5;9m▎[1C[0m[2m[38;5;7m]8;id=awvmy8;https://code.claude.com/docs/en/permission-modes\https://code.claude.com/docs/en/permission-modes[0m
+
+[0m[38;5;7m[48;5;8m]8;;\❯ [0m[38;5;15m[48;5;8mSLOW please[0m[48;5;8m                                                                   [0m
+
+[0m[38;5;15m●[1C[0mWorking[1Con[1Cit.
+
+[0m[38;5;7m[48;5;8m❯ also say QUINCE[0m[48;5;8m                                                               [0m
+[0m[2m[38;5;7m  ⎿  Queued · ctrl+enter to send now[0m
+
+
+
+[0m[38;5;7m────────────────────────────────────────────────────────────────────────────────[0m
+[0m[2m[38;5;7m❯ [0m[7mP[0m[2mress up to edit queued messages[0m
+[0m[38;5;7m────────────────────────────────────────────────────────────────────────────────[0m
+[2C[0m[38;5;11m⏵⏵ auto mode on[0m[2m[38;5;7m (shift+tab to cycle) · esc to interrupt[0m

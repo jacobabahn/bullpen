@@ -1,6 +1,7 @@
 use super::*;
 
-/// A real pane's screen (Claude Code 2.1.333, in Rex; shell mode's and the transcript's 2.1.334).
+/// A real pane's screen (Claude Code 2.1.333, in Rex; shell mode's, the transcript's, the truecolor
+/// themes' and the drawn cursor's 2.1.334).
 fn screen(name: &str) -> String {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/screen/tests/input");
     std::fs::read_to_string(format!("{dir}/{name}.vt")).unwrap()
@@ -159,6 +160,61 @@ fn shell_mode_is_an_input_box_with_a_draft() {
     // the line over it is found
     let plain = crate::rex::without_sgr(&crate::rex::forward_as_spaces(&screen("shell_mode")));
     assert!(crate::screen::spinner::spinner_in(&plain).is_some());
+}
+
+#[test]
+fn a_queue_in_a_truecolor_theme() {
+    for name in ["queued_dark", "queued_light", "queued_cursor"] {
+        let q = queue_in(&screen(name)).unwrap();
+        assert_eq!(messages(name), ["alsosayQUINCE"], "{name}"); // one taken in is above it
+        assert_eq!(q.keys, Some(vec!["ctrl+enter".to_string()]), "{name}");
+        assert!(!q.unsure && !q.draft && !q.other_kind(), "{name}");
+    }
+    for name in ["queued_dark_draft", "queued_dark_shell"] {
+        assert!(queue_in(&screen(name)).unwrap().draft, "{name}");
+    }
+    let q = queue_in(&screen("queued_dark_clipped")).unwrap();
+    assert_eq!(q.messages.len(), 2);
+    assert!(q.messages[1].clipped && !q.unsure && q.has("also say QUINCE"));
+    let q = queue_in(&screen("queued_dark_bang")).unwrap();
+    assert!(q.messages.len() == 3 && q.other_kind());
+}
+
+#[test]
+fn a_line_like_it_that_isnt_drawn_as_claude_codes_own_is_not_it() {
+    let dark = screen("queued_dark");
+    let line = "\x1b[38;2;153;153;153m  ⎿  Queued";
+    let queued = |s: String| queue_in(&s).is_some();
+    assert!(dark.contains(line) && queued(dark.clone()));
+    for other in ["", "\x1b[38;2;153;153;154m", "\x1b[38;5;7m", "\x1b[38;2;255;255;255m"] {
+        assert!(!queued(dark.replace(line, &format!("{other}  ⎿  Queued"))), "{other}");
+    }
+    // in two colours, and not right under a message
+    assert!(!queued(
+        dark.replace(" to send now", " \x1b[38;2;255;255;255mto send now")
+    ));
+    assert!(!queued(dark.replace(line, &format!("\x1b[0m\r\n{line}"))));
+    assert!(!queued(dark.replace(line, &format!("● Said\r\n{line}"))));
+    // with no colour of its own the ❯ says nothing
+    let plain = format!(
+        "\x1b[48;5;8m❯ hello\x1b[0m\n  ⎿  Queued · ctrl+enter to send now\n\n{r}\n❯ \n{r}\n",
+        r = "─".repeat(20)
+    );
+    assert!(!queued(plain));
+}
+
+#[test]
+fn a_cursor_on_what_was_typed_is_a_draft() {
+    let hint = "\x1b[7mP\x1b[0m\x1b[2mress up to edit queued messages";
+    for typed in [
+        "\x1b[7mP",
+        "\x1b[7mP\x1b[0mress up",
+        "\x1b[7m/\x1b[0m\x1b[2mrename",
+        "P\x1b[2mress up to edit",
+    ] {
+        let s = screen("queued_dark").replace(hint, typed);
+        assert!(queue_in(&s).unwrap().draft, "{typed}");
+    }
 }
 
 #[test]

@@ -16,6 +16,7 @@ pub mod wake;
 use crate::coordinators::{alive, calling_coordinator, coordinators, sees_to};
 use crate::host::Agent;
 use crate::rex;
+use crate::screen::queue::in_shell_mode;
 use bullpen_core::json::{s, Obj};
 use bullpen_core::marks::with_margin;
 use bullpen_core::paths::{safe, state};
@@ -352,8 +353,12 @@ pub fn deliver(repo: &Repo) -> Res<bool> {
             done = false;
             continue;
         }
-        for line in take_lines(&path)? {
-            Agent::of(c).send(&line.replace(LINE_BREAK, "\n"))?;
+        let lines = take_lines(&path)?;
+        for (i, line) in lines.iter().enumerate() {
+            if let Err(e) = Agent::of(c).send(&line.replace(LINE_BREAK, "\n")) {
+                add_lines(&path, &lines[i..])?;
+                return Err(e);
+            }
         }
     }
     Ok(done)
@@ -362,9 +367,10 @@ pub fn deliver(repo: &Repo) -> Res<bool> {
 /// Is something half-typed in the input of the Claude Code on this captured screen (in
 /// colour)? Typing news there would send it along (the Rex host's `has_draft`). Faint text
 /// there is Claude Code's suggestion or placeholder, not the person's: a suggestion can
-/// show for as long as the pane is idle, so it mustn't hold news.
+/// show for as long as the pane is idle, so it mustn't hold news. An input in shell mode is
+/// one, even when it's empty.
 pub fn draft_in(screen: &str) -> bool {
-    input_in(screen).is_some_and(|i| !i.typed.is_empty())
+    in_shell_mode(screen) || input_in(screen).is_some_and(|i| !i.typed.is_empty())
 }
 
 /// What Claude Code puts in an empty input that is no suggestion, by how it starts: a new
@@ -458,8 +464,27 @@ fn input_in(screen: &str) -> Option<Input> {
 pub struct Style {
     pub faint: bool,
     pub reversed: bool,
+    /// its text's colour, when it has one
+    pub colour: Option<Colour>,
     /// it has a background colour of its own
     pub background: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Colour {
+    /// one of the terminal's, by its number
+    Of(u8),
+    Rgb(u8, u8, u8),
+}
+
+/// The colour an SGR's 38 names, by the numbers after it.
+fn colour(ps: &[&str]) -> Option<Colour> {
+    let n = |i: usize| ps.get(i)?.parse::<u8>().ok();
+    match n(0)? {
+        5 => Some(Colour::Of(n(1)?)),
+        2 => Some(Colour::Rgb(n(1)?, n(2)?, n(3)?)),
+        _ => None,
+    }
 }
 
 /// What VT_ESC matched at the start of a string: its length, and what it was.
@@ -471,7 +496,8 @@ enum Esc {
     Other,
 }
 
-/// news.VT_ESC at the start of text: `\x1b\[([0-9;:]*)m|\x1b\[(\d*)C|\x1b\[[0-9;:?<=>]*[ -/]*[@-~]|\x1b[@-_]`.
+/// news.VT_ESC at the start of text: `\x1b\[([0-9;:]*)m|\x1b\[(\d*)C|\x1b\[[0-9;:?<=>]*[ -/]*[@-~]|\x1b[@-_]`,
+/// and what's between ESC ] and its end (a link's address).
 fn vt_esc(text: &str) -> Option<(usize, Esc)> {
     let b = text.as_bytes();
     if b.first() != Some(&0x1b) {
@@ -494,6 +520,13 @@ fn vt_esc(text: &str) -> Option<(usize, Esc)> {
         let i = p + body[p..].bytes().take_while(|c| (0x20..=0x2f).contains(c)).count();
         if body.as_bytes().get(i).is_some_and(|c| (0x40..=0x7e).contains(c)) {
             return Some((2 + i + 1, Esc::Other));
+        }
+    }
+    if b.get(1) == Some(&b']') {
+        let end = [("\x07", 1), ("\x1b\\", 2)];
+        let ends = end.iter().filter_map(|(e, n)| text.find(e).map(|i| i + n));
+        if let Some(n) = ends.min() {
+            return Some((n, Esc::Other));
         }
     }
     b.get(1)
@@ -549,6 +582,13 @@ pub fn sgr_style(params: &str, mut style: Style) -> Style {
             "22" => style.faint = false,
             "7" => style.reversed = true,
             "27" => style.reversed = false,
+            "38" => style.colour = colour(&ps[i + 1..]).filter(|_| !ps[i].contains(':')),
+            "39" => style.colour = None,
+            "30" | "31" | "32" | "33" | "34" | "35" | "36" | "37" | "90" | "91" | "92" | "93" | "94" | "95" | "96"
+            | "97" => {
+                let n: u8 = p.parse().unwrap_or(0);
+                style.colour = Some(Colour::Of(if n < 90 { n - 30 } else { n - 82 }));
+            }
             "49" => style.background = false,
             "40" | "41" | "42" | "43" | "44" | "45" | "46" | "47" | "48" => style.background = true,
             "100" | "101" | "102" | "103" | "104" | "105" | "106" | "107" => style.background = true,
