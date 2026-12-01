@@ -305,6 +305,24 @@ module.exports = {
     t.is("its card went", await w.count("[data-send]"), 0);
   },
 
+  "A suggested message isn't back in the box a message has emptied, nor taken by Tab, on its way or refused; Retry puts one away too": async (t) => {
+    const v = await t.open("#bullpen/BP-34", held({ answer: NO }));
+    await v.send("suggestion", "run the tests");
+    const faint = () => !document.getElementById("suggest").hidden;
+    t.is("suggested", await v.run(faint), true);
+    await says(v, "one");
+    t.is("on its way", await v.run(faint), false);
+    await v.run(() => stage.release());
+    await v.sees("refused", () => document.querySelectorAll(".unsent").length, 1);
+    await v.key("Tab");
+    t.is("refused, and Tab", [await v.run(faint), (await v.run(box))[0]], [false, ""]);
+    await v.send("suggestion", "commit it");
+    t.is("another", await v.run(faint), true);
+    await v.stage({ holding: "act" });
+    await v.click("[data-again=retry]");
+    t.is("Retry", await v.run(faint), false);
+  },
+
   "A coordinator's that's typed once its input is empty keeps its mark, and says so": async (t) => {
     const v = await t.open("#bullpen/c4", { stage: { answer: { ok: true, said: "something is half-typed in c4 in bullpen's input: this is typed once it's empty" } } });
     await says(v, "hello");

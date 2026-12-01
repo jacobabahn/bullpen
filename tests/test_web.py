@@ -4,6 +4,7 @@ and web_host set, and a fake `tailscale` on PATH that prints what the test says 
 serves, so none runs the real one or opens a port."""
 
 import datetime as dt
+import email.utils
 import html.parser
 import http.client
 import json
@@ -173,6 +174,7 @@ class WebTest(WebCase):
         self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
         self.assertEqual(headers["Referrer-Policy"], "no-referrer")
         self.assertEqual(self.request("/api/fleet")[1]["Cache-Control"], "no-store")
+        self.assertIsNotNone(email.utils.parsedate(self.request("/api/fleet")[1]["Date"]))  # the page knows its clock by it
         # a second one is refused while this one answers
         again = self.bp("web", ok=False)
         self.assertEqual(again.returncode, 1)

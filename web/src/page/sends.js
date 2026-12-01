@@ -223,6 +223,8 @@ function sendAgain(n, what) {
   if (!s || !failed(s)) return;
   if (what === "retry") {
     sends = sends.filter((x) => x !== s);
+    if (s.kind === "tell") suggest.away = true; // as any message does
+    drawSuggest();
     return put(s); // the last sent now
   }
   if (!wordsBack(s)) return;
