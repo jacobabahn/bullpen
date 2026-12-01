@@ -16,6 +16,7 @@ const ASLEEP = 5 * 1000; // hidden for this long, the phone may have cut it with
 function watch(sel, dropped = false) {
   if (stream) stream.close();
   clearTimeout(retry);
+  if (dropped) noWorking();
   heardAt = Date.now();
   const key = keyOf(sel), q = [];
   watched = key;
@@ -41,6 +42,7 @@ function watch(sel, dropped = false) {
   mine.onerror = () => {
     live = false;
     dropped = true;
+    noWorking();
     drawSide();
     drawUpdate();
     if (mine.readyState === EventSource.CLOSED && stream === mine) retry = setTimeout(() => watch(route(), true), 3000);
@@ -61,6 +63,7 @@ function watch(sel, dropped = false) {
   on("done", true, heardDone);
   on("prompt", false, heardPrompt);
   on("suggestion", false, heardSuggestion);
+  on("working", false, heardWorking);
   on("screen", false, (e) => heardScreen(key, e.data));
   on("chat", false, (e) => {
     if (!chat || chat.key !== key || chat.state === "loading") return; // the stream opened once it's read sends this again

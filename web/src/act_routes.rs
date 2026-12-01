@@ -77,6 +77,9 @@ async fn act(
     }
     let said = run(&app.runner, &w, args).await;
     drop(claim);
+    if said.ok {
+        app.workings.typed(&w.repo, &w.id);
+    }
     Json(said.json()).into_response()
 }
 

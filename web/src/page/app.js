@@ -63,6 +63,7 @@ function picked() {
     shownView = sel.view;
     paneScreen = null;
     act.prompt = null; // the stream opened again sends it, if it's still there
+    noWorking(); // nor is it heard in >_
     promptGone();
     const typed = $("say") ? $("say").value : "", back = placeNow();
     drawMain();

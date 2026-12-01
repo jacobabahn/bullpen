@@ -83,6 +83,7 @@ function answered(s, turn, out) {
 function taken(s, said) {
   Object.assign(s, { state: "taken", said, why: "" });
   if (s.kind === "tell") endIn(s, waits(s) ? WAITED : NO_ITEM);
+  if (s.kind === "tell" && !waits(s)) workSoon(s);
   const words = said ? `${upper(said)}.` : "Sent.", sel = route();
   hear(words);
   if (sel && sel.view === "term" && shows(s, keyOf(sel))) { // the chat's bubble isn't seen there

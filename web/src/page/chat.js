@@ -103,7 +103,7 @@ function drawMain() {
     main.replaceChildren(head, ...termView(sel, isCoord));
     return void drawScreen();
   }
-  const scroll = h("div", { class: "scroll", id: "scroll" }, h("div", { class: "col", id: "col" }));
+  const scroll = h("div", { class: "scroll", id: "scroll" }, h("div", { class: "col", id: "col" }), workingEl());
   main.replaceChildren(head, scroll, dock(sel, isCoord));
   drawItems(true);
 }
@@ -141,6 +141,7 @@ function drawItems(toEnd) {
   const refocus = keepFocus(col);
   col.replaceChildren(...kids);
   refocus();
+  drawWorking();
   if (atEnd) scroll.scrollTop = scroll.scrollHeight;
 }
 

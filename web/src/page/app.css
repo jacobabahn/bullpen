@@ -269,6 +269,13 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
 /* ---------- the conversation ---------- */
 .scroll { flex: 1; overflow-y: auto; min-height: 0; scroll-padding-bottom: 24px; }
 .col { max-width: 46rem; margin: 0 auto; padding: 22px 24px 28px; }
+.turn { display: flex; align-items: center; gap: 8px; max-width: 46rem; margin: -18px auto 0; padding: 0 24px 22px; font-size: 13px; line-height: 20px; color: var(--ink-2); white-space: nowrap; }
+.turn[hidden] { display: none; }
+.turn .m { width: 13px; height: 13px; flex: none; }
+.turn span { flex: none; }
+.turn span:empty { display: none; }
+.turn .w-for { font-variant-numeric: tabular-nums; }
+.turn .w-doing { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .msg { margin: 0 0 14px; }
 .say { font-size: 15.5px; line-height: 1.6; overflow-wrap: anywhere; }
 .say p { margin: 0 0 .7em; max-width: 68ch; }
@@ -613,6 +620,7 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
   .menu .btn { font-size: 15px; }
 
   .col { padding: 16px 16px 20px; }
+  .turn { margin-top: -12px; padding: 0 16px 16px; font-size: 14px; }
   .say, .bubble { font-size: 16px; }
   .tools > button, .brief, .news { min-height: 36px; }
 

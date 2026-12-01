@@ -5,8 +5,8 @@
 //! page it's open), and the watched chat's `chat` events: what each read of its
 //! transcript made or changed; while the watched agent is blocked, its `prompt` card
 //! (prompt.rs); the message Claude Code suggests sending it, or null (suggestions.rs);
-//! with `screen=1` the `screen` event: the pane's screen each time its poll
-//! reads it changed (screens.rs); and a `done` for each slow action that ends (act.rs),
+//! whether it's working, `working` (workings.rs), or with `screen=1` in its place the
+//! `screen` event: the pane's screen each time its poll reads it changed (screens.rs); and a `done` for each slow action that ends (act.rs),
 //! for any task. Each event's id says where the stream is (resume.rs): one opened again
 //! from it has what it missed, once.
 
@@ -17,6 +17,7 @@ use crate::polls;
 use crate::resume::At;
 use crate::routes::App;
 use crate::transcripts::{Missed, Open, Position, Transcripts, Update, Watching};
+use crate::workings::{self, Workings};
 use axum::response::sse::{Event, Sse};
 use bullpen_core::chat::{Source, Unfound};
 use serde_json::{json, Value};
@@ -47,6 +48,7 @@ pub enum Out {
     Prompt(Value),
     Screen(Value),
     Suggestion(Value),
+    Working(Value),
     Done(Done),
     Ping,
 }
@@ -66,10 +68,14 @@ pub fn stream(app: App, watch: Option<Watch>, mut at: At) -> Sse<impl Stream<Ite
         }
         if w.screen {
             tokio::spawn(follow_poll(app.screens.watch(&w.target), Out::Screen, tx.clone()));
+        } else {
+            let working = app.workings.watch(&w.target);
+            tokio::spawn(follow_poll(working, Out::Working, tx.clone()));
         }
         let suggested = app.suggestions.watch(&w.target);
         tokio::spawn(follow_poll(suggested, Out::Suggestion, tx.clone()));
-        tokio::spawn(follow(latest.clone(), app.transcripts, w.target, at.chat.clone(), tx));
+        let edges = (app.transcripts, app.workings);
+        tokio::spawn(follow(latest.clone(), edges, w.target, at.chat.clone(), tx));
     }
     let (heard, missed, done) = app.runner.done(at.done);
     at.done = heard;
@@ -110,6 +116,7 @@ fn event(at: &mut At, out: Out) -> Event {
         Out::Prompt(v) => ("prompt", line(&v)),
         Out::Screen(v) => ("screen", line(&v)),
         Out::Suggestion(v) => ("suggestion", line(&v)),
+        Out::Working(v) => ("working", line(&workings::event(&v))),
         Out::Done((n, v)) => {
             at.done = n;
             ("done", line(&v))
@@ -133,10 +140,11 @@ struct On {
 /// moves to another transcript (its agent's Stop hook moved its `chat`, or it had none
 /// and now has one), or turns out to be the one recorded and no guess, or its file is
 /// written anew, or the stream fell behind, its chat is sent whole (`reset`), as
-/// `/api/chat` has it; empty, once its guess is too old to be its own.
+/// `/api/chat` has it; empty, once its guess is too old to be its own. An update at a turn's
+/// edge has its turn read at once.
 async fn follow(
     mut latest: Latest,
-    all: Arc<Transcripts>,
+    (all, workings): (Arc<Transcripts>, Workings),
     target: Target,
     page: Option<Position>,
     tx: mpsc::Sender<Out>,
@@ -184,6 +192,9 @@ async fn follow(
             update = next(&mut on) => match update {
                 Ok(u) => match &*u {
                     Update::Items(v) => {
+                        if workings::at_edge(v) {
+                            workings.nudge(&target);
+                        }
                         send(&tx, v.clone()).await;
                         Then::Wait
                     }

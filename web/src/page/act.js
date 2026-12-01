@@ -85,6 +85,7 @@ function markFor(r) {
 function resetActs() {
   promptGone();
   noSuggestion();
+  noWorking();
   Object.assign(act, { prompt: null, hint: null, instead: false, confirm: null, drawer: null });
   overlay("confirm", null);
   overlay("drawer", null);

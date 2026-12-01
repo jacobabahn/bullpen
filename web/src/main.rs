@@ -24,6 +24,7 @@ mod serve;
 mod suggestions;
 mod transcripts;
 mod watch;
+mod workings;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -87,6 +88,7 @@ fn run(argv: &[String]) -> Result<(), String> {
         let app = routes::App {
             screens: screens::Screens::new(args.bullpen.clone(), args.state.clone(), snapshot.clone()),
             suggestions: suggestions::Suggestions::new(runner.clone(), snapshot.clone()),
+            workings: workings::Workings::new(runner.clone(), snapshot.clone()),
             latest: snapshot,
             transcripts,
             runner,
