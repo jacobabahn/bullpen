@@ -36,6 +36,11 @@ async function loaded(v, how) {
   await v.p.waitForFunction(() => !window.before && document.readyState === "complete" && typeof shown !== "undefined");
   await v.drawn();
 }
+/** Is it still the page it was (its `before` set), once a reload under way would have come? */
+async function stayed(v) {
+  await new Promise((go) => setTimeout(go, 500));
+  return v.run(() => window.before === true);
+}
 const reload = (v) => loaded(v, () => v.click("#reload"));
 
 // Each rule, and its check.
@@ -143,7 +148,7 @@ module.exports = {
     await v.run(() => { stage.reconnecting(); window.dispatchEvent(new Event("online")); });
     await updated(v, "v3");
     await v.pass(30 * 60e3);
-    t.is("the same page", await v.run(() => window.before), true);
+    t.is("the same page", await stayed(v), true);
   },
 
   "Reload leaves the chat shown, what's typed in the box and in reply lines, and it's the server's page then": async (t) => {
@@ -224,8 +229,10 @@ module.exports = {
       const gone = fleet();
       Object.assign(gone.repos[0].tasks[0].task, { status });
       gone.repos[0].tasks[0].group = status === "done" ? "done" : "active";
-      await w.p.addInitScript((f) => { window.stage.fleet = f; }, gone);
+      await w.p.addInitScript(() => { window.stage.fleet = { repos: [], error: "not read" }; });
       await loaded(w, () => w.p.reload());
+      t.is(`${status}: not known yet`, [await w.run(() => chat.state), await w.count("[data-send]")], ["ok", 1]);
+      await w.snapshot(gone);
       await w.sees(`${status}: gone`, () => [chat.state, document.querySelectorAll("[data-send]").length], ["ok", 0]);
     }
   },
@@ -260,7 +267,7 @@ module.exports = {
     t.is("whatever chat is shown", await v.run(notice), [WAITS, false]);
     await v.run(() => stage.release());
     await v.sees("answered", notice, [WORDS, true]);
-    t.is("it didn't reload by itself", await v.run(() => window.before), true);
+    t.is("it didn't reload by itself", await stayed(v), true);
   },
 
   "One whose fate isn't known is said before Reload is pressed, is there after it as it was, and isn't sent again; its item still settles it": async (t) => {
@@ -332,14 +339,16 @@ module.exports = {
     await v.run(() => { window.before = true; });
     await v.click("#reload");
     await v.settle();
-    t.is("said", [await v.run(notice), await v.run(() => window.before), await v.run(() => document.getElementById("say").value)],
+    t.is("said", [await v.run(notice), await stayed(v), await v.run(() => document.getElementById("say").value)],
       [[LOSES, true], true, "half"]);
     await v.p.fill("#say", "");
     await v.sees("cleared: nothing to say", notice, [WORDS, true]);
     await v.p.fill("#say", "again");
-    await v.click("#reload", { clickCount: 2 });
+    await v.run(() => { // the button moves as the words come: both on it all the same
+      for (const detail of [1, 2]) document.getElementById("reload").dispatchEvent(new MouseEvent("click", { detail, bubbles: true }));
+    });
     await v.settle();
-    t.is("said again, and a double-click isn't an answer", [await v.run(notice), await v.run(() => window.before)], [[LOSES, true], true]);
+    t.is("said again, and a double-click isn't an answer", [await v.run(notice), await stayed(v)], [[LOSES, true], true]);
     await reload(v);
     t.is("pressed again", await v.run(notice), null);
     const w = await t.open("#bullpen/BP-31", { refuse: true, fleet: asks() });
