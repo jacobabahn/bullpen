@@ -12,6 +12,7 @@
 //! that dies before that says so, with the `gh issue close` command (`close_after_push`).
 
 use crate::args::{pos, value, Arg, Args, Nargs, SUPPRESS};
+use crate::asked::Asked;
 use crate::issues::write::close_fixed;
 use crate::modes::{push_base, push_remote, quiet_git};
 use crate::news::kind::Kind;
@@ -35,7 +36,7 @@ pub fn cmd_push(argv: &[String]) -> Res<i32> {
         .opt("--task")
         .filter(|t| !t.is_empty())
         .and_then(|t| repo.task(t).ok());
-    let Some(remote) = push_remote(&repo)? else {
+    let Some(remote) = push_remote(&repo, &Asked::default())? else {
         if let Some(t) = &task {
             close_fixed(&repo, t, false)?;
         }
@@ -128,14 +129,14 @@ pub fn push_reason(out: &str, remote: &str, base: &str) -> String {
 
 /// `up`: push the base branch when it has commits the push remote didn't get (after an
 /// offline spell, say), as far as this checkout last saw it. Says what it started.
-pub fn catch_up_push(repo: &Repo) -> Res<Option<String>> {
-    let Some(remote) = push_remote(repo)? else {
+pub fn catch_up_push(repo: &Repo, asked: &Asked) -> Res<Option<String>> {
+    let Some(remote) = push_remote(repo, asked)? else {
         return Ok(None);
     };
     if !git(&repo.root, &["remote", "get-url", &remote], false)?.ok() {
         return Ok(None);
     }
-    let base = repo.base()?;
+    let base = asked.base(repo)?;
     let local = format!("refs/heads/{base}");
     if !git(&repo.root, &["rev-parse", "-q", "--verify", &local], false)?.ok() {
         return Ok(None);
@@ -144,7 +145,7 @@ pub fn catch_up_push(repo: &Repo) -> Res<Option<String>> {
     if git(&repo.root, &["rev-parse", "-q", "--verify", &seen], false)?.ok() && ahead(repo, &seen, &local)? == 0 {
         return Ok(None);
     }
-    push_base(repo, &base, None)
+    push_base(repo, asked, &base, None)
 }
 
 /// How many commits `to` has that `from` doesn't.

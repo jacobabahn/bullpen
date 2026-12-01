@@ -1,6 +1,7 @@
 //! `up`: a repo's coordinator, its board and the watcher.
 
 use crate::args::{flag, value, Arg, Args};
+use crate::asked::Asked;
 use crate::board::ensure_board;
 use crate::build::rebuild_if_stale;
 use crate::coordinators::{add_coordinator, coordinator_at, coordinator_mut, coordinators, prune, session_for};
@@ -38,6 +39,7 @@ type Said = Vec<(String, String, String)>;
 pub fn cmd_up(argv: &[String]) -> Res<i32> {
     let a = Args::parse("up", argv, UP);
     let mut repo = Repo::new(repo_root()?)?;
+    let asked = Asked::default(); // nothing up does changes origin, the base or the base's ref
     let session = session_for(&repo, a.opt("--session"))?;
     if session.is_empty() {
         return fail("not inside Rex: pass --session");
@@ -53,7 +55,7 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
     let me = self_bin().display().to_string();
     let mut said: Said = Vec::new();
     let mine: Vec<String> = if a.flag("--here") {
-        vec![here(&mut repo, &session, &live, monitor, &me)?]
+        vec![here(&mut repo, &asked, &session, &live, monitor, &me)?]
     } else if !live.is_empty() {
         let name = if live.len() > 1 {
             format!("coordinators {}", ids(&live, " and ", false))
@@ -72,11 +74,11 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
         });
         let prompt = first_message(&repo.root.display().to_string(), &me, monitor);
         argv.extend(["-n".into(), label.clone(), "--append-system-prompt-file".into()]);
-        argv.extend([guide_file(&repo)?.display().to_string(), prompt]);
+        argv.extend([guide_file(&repo, &asked)?.display().to_string(), prompt]);
         let block = rex_run(&session, &repo.root, &label, &argv, true)?;
         let cid = add_coordinator(&mut repo, &block, &session)?;
         keep_chat(&mut repo, &cid, chat);
-        given_guide(&mut repo, &cid)?;
+        given_guide(&mut repo, &asked, &cid)?;
         said.push(("started".into(), "coordinator".into(), block));
         vec![cid]
     };
@@ -89,7 +91,7 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
     }
     after_up(&repo)?;
     let hook = news_hook(&repo);
-    tell_guide_changes(&mut repo); // the others (all of them, without --here), after a pull
+    tell_guide_changes(&mut repo, &asked); // the others (all of them, without --here), after a pull
     if !a.flag("--no-board") {
         for cid in &mine {
             ensure_board(&mut repo, &session, cid, Some(&mut said))?;
@@ -111,13 +113,13 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
     for line in unpaused.iter().chain(&hook) {
         println!("{line}");
     }
-    if let Some(pushed) = catch_up_push(&repo)? {
+    if let Some(pushed) = catch_up_push(&repo, &asked)? {
         println!("{pushed}");
     }
     if let Some(rebuilt) = rebuild_if_stale(&repo) {
         println!("{rebuilt}");
     }
-    if let Some(hint) = crate::doctor::up_hint() {
+    if let Some(hint) = crate::doctor::up_hint(&repo.root, &asked) {
         println!("{hint}");
     }
     if a.flag("--verbose") || monitor {
@@ -161,7 +163,14 @@ pub fn first_message(root: &str, me: &str, monitor: bool) -> String {
 
 /// `up --here`: the agent in this pane is a coordinator (it may be one already). Says
 /// so, and how to read the guide; its ID.
-fn here(repo: &mut Repo, session: &str, live: &[(String, String)], monitor: bool, me: &str) -> Res<String> {
+fn here(
+    repo: &mut Repo,
+    asked: &Asked,
+    session: &str,
+    live: &[(String, String)],
+    monitor: bool,
+    me: &str,
+) -> Res<String> {
     let block = std::env::var("REX_BLOCK").unwrap_or_default();
     if block.is_empty() {
         return fail("--here needs REX_BLOCK (run it from the agent's own Rex pane)");
@@ -192,7 +201,7 @@ fn here(repo: &mut Repo, session: &str, live: &[(String, String)], monitor: bool
             cid
         }
     };
-    given_guide(repo, &cid)?; // it's told to read it now
+    given_guide(repo, asked, &cid)?; // it's told to read it now
     let follow = if monitor {
         " News comes by monitor: start it first, as the guide says."
     } else {
@@ -203,8 +212,8 @@ fn here(repo: &mut Repo, session: &str, live: &[(String, String)], monitor: bool
 }
 
 /// Coordinator cid has the guide as it is now.
-fn given_guide(repo: &mut Repo, cid: &str) -> Res<()> {
-    let text = guide_text(Some(repo))?;
+fn given_guide(repo: &mut Repo, asked: &Asked, cid: &str) -> Res<()> {
+    let text = guide_text(Some(repo), asked)?;
     if let Some(c) = coordinator_mut(repo, cid) {
         give_guide(c, &text)?;
     }

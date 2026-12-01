@@ -137,27 +137,39 @@ impl Repo {
 
     /// No origin remote means local mode: tasks merge into the local base branch.
     pub fn has_origin(&self) -> Res<bool> {
-        Ok(git(&self.root, &["remote", "get-url", "origin"], false)?.ok())
+        Ok(self.ask_origin()?.0)
+    }
+
+    /// has_origin, and whether git answered: when it failed some other way than having no
+    /// such remote (2), that is taken as no origin too, but isn't an answer to keep.
+    pub fn ask_origin(&self) -> Res<(bool, bool)> {
+        let p = git(&self.root, &["remote", "get-url", "origin"], false)?;
+        Ok((p.ok(), p.ok() || p.code == 2))
     }
 
     /// The branch tasks start from: the config's, else origin's default, else the
     /// checked-out one, else main.
     pub fn base(&self) -> Res<String> {
+        Ok(self.ask_base()?.0)
+    }
+
+    /// base, and whether git answered: when asking for origin's default failed some other
+    /// way than there being none (1, with -q), the base is the checked-out branch too, but
+    /// that isn't an answer to keep.
+    pub fn ask_base(&self) -> Res<(String, bool)> {
         if truthy(self.cfg.get("base")) {
-            return Ok(json::py_str(&self.cfg["base"]));
+            return Ok((json::py_str(&self.cfg["base"]), true));
         }
-        let p = git(
-            &self.root,
-            &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-            false,
-        )?;
+        let origins = ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"];
+        let p = git(&self.root, &origins, false)?;
         if p.ok() {
             let b = strip(&p.stdout);
-            return Ok(b.split_once('/').map_or(b, |(_, rest)| rest).into());
+            return Ok((b.split_once('/').map_or(b, |(_, rest)| rest).into(), true));
         }
         let cur = git(&self.root, &["branch", "--show-current"], true)?;
         let cur = strip(&cur.stdout);
-        Ok(if cur.is_empty() { "main".into() } else { cur.into() })
+        let base = if cur.is_empty() { "main" } else { cur };
+        Ok((base.into(), p.code == 1))
     }
 
     pub fn task_path(&self, tid: &str) -> PathBuf {

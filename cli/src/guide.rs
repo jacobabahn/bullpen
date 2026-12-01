@@ -16,6 +16,7 @@
 //! guide again.
 
 use crate::args::{flag, Arg, Args};
+use crate::asked::Asked;
 use crate::coordinators::{alive, coordinators};
 use crate::news::kind::Kind;
 use crate::news::{follow_cmd, news, Opts};
@@ -95,20 +96,18 @@ const SECTIONS_MARK: &str = "{{sections}}\n";
 
 /// The sections a guide has only when they apply, in the guide's order: the file in
 /// `prompts/coordinator/`, its heading, and whether the repo's guide has it.
-const SECTIONS: &[(&str, &str, fn(&Repo) -> Res<bool>)] = &[
-    ("news-wake", "News by wake", |r| Ok(r.cfg_str("news") == "wake")),
-    (
-        "news-monitor",
-        "News by monitor",
-        |r| Ok(r.cfg_str("news") == "monitor"),
-    ),
-    ("prs", "Pull requests", |r| r.has_origin()),
-    ("auto-accept", "Auto-accept", |r| {
+const SECTIONS: &[(&str, &str, fn(&Repo, &Asked) -> Res<bool>)] = &[
+    ("news-wake", "News by wake", |r, _| Ok(r.cfg_str("news") == "wake")),
+    ("news-monitor", "News by monitor", |r, _| {
+        Ok(r.cfg_str("news") == "monitor")
+    }),
+    ("prs", "Pull requests", |r, asked| asked.has_origin(r)),
+    ("auto-accept", "Auto-accept", |r, _| {
         Ok(on(r, "auto_accept") || (on(r, "pickup") && on(r, "pickup_auto_accept")))
     }),
-    ("pickup", "Pickup", |r| Ok(on(r, "pickup"))),
-    ("issues", "GitHub issues", |r| Ok(on(r, "issues"))),
-    ("others", "Other coordinators", |r| Ok(coordinators(r).len() > 1)),
+    ("pickup", "Pickup", |r, _| Ok(on(r, "pickup"))),
+    ("issues", "GitHub issues", |r, _| Ok(on(r, "issues"))),
+    ("others", "Other coordinators", |r, _| Ok(coordinators(r).len() > 1)),
 ];
 
 fn on(repo: &Repo, key: &str) -> bool {
@@ -117,11 +116,11 @@ fn on(repo: &Repo, key: &str) -> bool {
 
 /// The coordinator's guide for the repo, with the sections that apply to it (None:
 /// every section) and this bullpen's own path in its commands.
-pub fn guide_text(repo: Option<&Repo>) -> Res<String> {
+pub fn guide_text(repo: Option<&Repo>, asked: &Asked) -> Res<String> {
     let mut sections = String::new();
     for (name, _, applies) in SECTIONS {
         if match repo {
-            Some(r) => applies(r)?,
+            Some(r) => applies(r, asked)?,
             None => true,
         } {
             let text = read_text(&prompts().join("coordinator").join(format!("{name}.md")))?;
@@ -135,10 +134,10 @@ pub fn guide_text(repo: Option<&Repo>) -> Res<String> {
 }
 
 /// The guide as a file, for the coordinator's system prompt.
-pub fn guide_file(repo: &Repo) -> Res<PathBuf> {
+pub fn guide_file(repo: &Repo, asked: &Asked) -> Res<PathBuf> {
     let path = repo.dir.join("coordinator.md");
     mkdirs(&repo.dir)?;
-    write_text(&path, &guide_text(Some(repo))?)?;
+    write_text(&path, &guide_text(Some(repo), asked)?)?;
     Ok(path)
 }
 
@@ -329,7 +328,7 @@ pub fn section_lines(name: &str) -> Res<Vec<String>> {
 /// the new way: each whose guide differs from the repo's now only in its "News by"
 /// sections has the guide as it is now, with no news of it.
 pub fn told_by_switch(repo: &mut Repo, cids: &[String]) -> Res<()> {
-    let text = guide_text(Some(repo))?;
+    let text = guide_text(Some(repo), &Asked::default())?;
     for cid in cids {
         let had = crate::coordinators::coordinator(repo, cid).map(|c| s(c, "guide").to_string());
         let Some(old) = old_guide(&had.unwrap_or_default())? else {
@@ -350,26 +349,26 @@ pub fn told_by_switch(repo: &mut Repo, cids: &[String]) -> Res<()> {
 
 /// Tell each running coordinator, in this repo and every other, whose guide isn't the
 /// current one what changed. Never fails the command that called it.
-pub fn tell_guide_changes(repo: &mut Repo) {
-    tell_changes(repo, true)
+pub fn tell_guide_changes(repo: &mut Repo, asked: &Asked) {
+    tell_changes(repo, asked, true)
 }
 
 /// The same, for `config`: nothing is printed (its --json is all it prints).
 pub fn tell_guide_changes_quietly(repo: &mut Repo) {
-    tell_changes(repo, false)
+    tell_changes(repo, &Asked::default(), false)
 }
 
-fn tell_changes(repo: &mut Repo, says: bool) {
-    if let Err(e) = tell_all(repo, says) {
+fn tell_changes(repo: &mut Repo, asked: &Asked, says: bool) {
+    if let Err(e) = tell_all(repo, asked, says) {
         eprintln!("bullpen: couldn't tell the coordinators about their guide: {e}");
     }
 }
 
-fn tell_all(repo: &mut Repo, says: bool) -> Res<()> {
+fn tell_all(repo: &mut Repo, asked: &Asked, says: bool) -> Res<()> {
     let mut others: Vec<Repo> = known_repos()?.into_iter().filter(|o| o.dir != repo.dir).collect();
-    tell_repo(repo, says.then_some(false))?;
+    tell_repo(repo, asked, says.then_some(false))?;
     for r in &mut others {
-        tell_repo(r, says.then_some(true))?;
+        tell_repo(r, &Asked::default(), says.then_some(true))?;
     }
     Ok(())
 }
@@ -379,7 +378,7 @@ fn tell_all(repo: &mut Repo, says: bool) -> Res<()> {
 pub fn tell_guide_changes_everywhere() {
     let told = || -> Res<()> {
         for r in &mut known_repos()? {
-            tell_repo(r, None)?;
+            tell_repo(r, &Asked::default(), None)?;
         }
         Ok(())
     };
@@ -391,15 +390,18 @@ pub fn tell_guide_changes_everywhere() {
 /// Tell repo r's running coordinators whose guide isn't r's guide now. says: print who
 /// was told (None: nothing), and whether r isn't the repo the command runs in, so the
 /// lines name its root.
-fn tell_repo(r: &mut Repo, says: Option<bool>) -> Res<()> {
-    let text = &guide_text(Some(r))?;
-    let h = &guide_hash(text);
+fn tell_repo(r: &mut Repo, asked: &Asked, says: Option<bool>) -> Res<()> {
     let list = r
         .cfg
         .get("coordinators")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    if !list.iter().filter_map(Value::as_object).any(crate::copies::ours) {
+        return Ok(()); // nobody here to tell: no need to know the guide
+    }
+    let text = &guide_text(Some(r), asked)?;
+    let h = &guide_hash(text);
     let mut told = Vec::new(); // by place in the list, all found before any is told
     for (n, c) in list.iter().enumerate() {
         let Some(c) = c.as_object() else { continue };
@@ -468,7 +470,7 @@ pub fn cmd_guide(argv: &[String]) -> Res<i32> {
         true => None,
         false => repo_root().ok().map(Repo::new).transpose()?,
     };
-    print!("{}\n", guide_text(repo.as_ref())?);
+    print!("{}\n", guide_text(repo.as_ref(), &Asked::default())?);
     Ok(0)
 }
 

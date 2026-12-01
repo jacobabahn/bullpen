@@ -2,7 +2,7 @@
 
 use super::builds::executable;
 use super::{Check, DoctorCheck};
-use crate::modes::repo_base_ref;
+use crate::asked::Asked;
 use bullpen_core::json::{py_str, truthy};
 use bullpen_core::proc::{git, run, run_in, run_input, which};
 use bullpen_core::text::{split, splitlines, strip};
@@ -13,13 +13,13 @@ pub(super) const CHECKS: &[DoctorCheck] = &[SETUP, TEARDOWN];
 
 const SETUP: DoctorCheck = DoctorCheck {
     name: "setup",
-    run: |c| check_hook(c.repo, "setup", c.why_not),
+    run: |c| check_hook(c.repo, c.asked, "setup", c.why_not),
     ..DoctorCheck::NEW
 };
 
 const TEARDOWN: DoctorCheck = DoctorCheck {
     name: "teardown",
-    run: |c| check_hook(c.repo, "teardown", c.why_not),
+    run: |c| check_hook(c.repo, c.asked, "teardown", c.why_not),
     ..DoctorCheck::NEW
 };
 
@@ -108,7 +108,7 @@ fn shell_word_found(word: &str, cwd: &Path) -> Res<bool> {
 
 /// The setup (or teardown) a new task would get: config.json's command, else
 /// .bullpen/<name>.sh as committed on the base. It must parse and find what it runs.
-pub fn check_hook(repo: Option<&Repo>, name: &str, why_not: Option<&str>) -> Check {
+pub fn check_hook(repo: Option<&Repo>, asked: &Asked, name: &str, why_not: Option<&str>) -> Check {
     let Some(repo) = repo else {
         return Ok((
             "skip",
@@ -134,7 +134,7 @@ pub fn check_hook(repo: Option<&Repo>, name: &str, why_not: Option<&str>) -> Che
         }
         return Ok(("ok", format!("{source}: {cmd}")));
     }
-    let r = repo_base_ref(repo)?;
+    let r = asked.base_ref(repo)?;
     let p = git(&repo.root, &["show", &format!("{r}:{path}")], false)?;
     if !p.ok() || strip(&p.stdout).is_empty() {
         if repo.root.join(&path).exists() {

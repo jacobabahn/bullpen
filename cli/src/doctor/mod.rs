@@ -21,6 +21,7 @@ mod tools;
 mod workers;
 
 use crate::args::{flag, Arg, Args};
+use crate::asked::Asked;
 use bullpen_core::config::read_global_file;
 use bullpen_core::json::dumps;
 use bullpen_core::paths::{homes, safe, state};
@@ -28,6 +29,7 @@ use bullpen_core::repo::repo_root;
 use bullpen_core::settings::defaults;
 use bullpen_core::{Obj, Repo, Res};
 use serde_json::{json, Value};
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -78,12 +80,13 @@ impl DoctorCheck {
 
 /// What a check is asked about: the repo (None outside one, or when its config doesn't
 /// parse, then why_not says why), its state folder, its settings (the defaults outside a
-/// repository) and the run.
+/// repository), what the command asked git already and the run.
 struct Ctx<'a> {
     repo: Option<&'a Repo>,
     dir: Option<&'a Path>,
     why_not: Option<&'static str>,
     cfg: &'a Obj,
+    asked: &'a Asked,
     run: Run,
 }
 
@@ -162,13 +165,14 @@ enum Run {
 pub type Line = (&'static str, &'static str, String);
 
 /// [(name, state, text)], in doctor's order.
-fn doctor_checks(place: &Place, run: Run) -> Vec<Line> {
+fn doctor_checks(place: &Place, run: Run, asked: &Asked) -> Vec<Line> {
     let cfg: Obj = place.repo.as_ref().map_or_else(defaults, |r| r.cfg.clone());
     let ctx = Ctx {
         repo: place.repo.as_ref(),
         dir: place.dir.as_deref(),
         why_not: place.why_not,
         cfg: &cfg,
+        asked,
         run,
     };
     all()
@@ -244,7 +248,7 @@ pub fn cmd_doctor(argv: &[String]) -> Res<i32> {
     if a.flag("--fix") {
         fix(&place, a.flag("--json"))?;
     }
-    let res = doctor_checks(&place, Run::Doctor);
+    let res = doctor_checks(&place, Run::Doctor, &Asked::default());
     let failed: Vec<String> = failed(&res).map(String::from).collect();
     if a.flag("--json") {
         let root = place.repo.as_ref().map(|r| r.root_str());
@@ -327,12 +331,15 @@ fn checks_json(res: &[Line]) -> Value {
         .collect()
 }
 
-/// `up`'s one line about problems doctor would find, or None.
-pub fn up_hint() -> Option<String> {
+/// `up`'s one line about problems doctor would find in the repo at root, or None. With
+/// what `up` asked git already.
+pub fn up_hint(root: &Path, asked: &Asked) -> Option<String> {
     // a hint must never break up: a panic is kept quiet and gives no hint
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
-    let res = std::panic::catch_unwind(|| doctor_checks(&Place::at(repo_root().ok()), Run::Up));
+    let res = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        doctor_checks(&Place::at(Some(root.into())), Run::Up, asked)
+    }));
     std::panic::set_hook(hook);
     let n = res.ok()?.iter().filter(|r| r.1 == "fail").count();
     (n > 0).then(|| format!("{}: run `bullpen doctor`", problems_phrase(n)))

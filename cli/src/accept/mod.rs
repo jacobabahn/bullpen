@@ -13,6 +13,7 @@ pub mod left_in_review;
 pub mod rebase;
 
 use crate::args::{pos, Arg, Args, Nargs};
+use crate::asked::Asked;
 use crate::build::rebuild_merged_into;
 use crate::close::{close, close_task};
 use crate::guide::tell_guide_changes;
@@ -144,7 +145,7 @@ fn accepted(
         (
             "telling the coordinators about guide changes",
             Box::new(|| {
-                tell_guide_changes(&mut Repo::new(&repo.root)?);
+                tell_guide_changes(&mut Repo::new(&repo.root)?, &Asked::default());
                 Ok(())
             }),
         ),

@@ -7,6 +7,7 @@
 //! (`refresh`), withdrawing it (`withdraw`, close and drop), and the one way to push
 //! (`quiet_git`, `push_base`).
 
+use crate::asked::Asked;
 use crate::jobs::{background, Job};
 use bullpen_core::json::{get, obj, py_str, s, truthy, Obj};
 use bullpen_core::paths::self_bin;
@@ -68,12 +69,7 @@ pub fn task_base_ref(repo: &Repo, t: &Obj) -> Res<String> {
 
 /// The base branch new work starts from: origin's copy when there is one.
 pub fn repo_base_ref(repo: &Repo) -> Res<String> {
-    let base = repo.base()?;
-    let on_origin = format!("origin/{base}");
-    if repo.has_origin()? && git(&repo.root, &["rev-parse", "-q", "--verify", &on_origin], false)?.ok() {
-        return Ok(on_origin);
-    }
-    Ok(base)
+    Asked::default().base_ref(repo)
 }
 
 // ---------- one way to push ----------
@@ -104,9 +100,9 @@ pub fn quiet_git_in(repo: &Repo, cwd: &Path, args: &[&str], timeout: u64) -> Res
 
 /// The remote accept pushes the base branch to in local mode, or None (unset, or the
 /// repo has an origin, where the setting does nothing).
-pub fn push_remote(repo: &Repo) -> Res<Option<String>> {
+pub fn push_remote(repo: &Repo, asked: &Asked) -> Res<Option<String>> {
     let name = repo.cfg_str("push_remote");
-    if name.is_empty() || repo.has_origin()? {
+    if name.is_empty() || asked.has_origin(repo)? {
         return Ok(None);
     }
     Ok(Some(name.to_string()))
@@ -121,8 +117,8 @@ pub fn push_branch(repo: &Repo, remote: &str, branch: &str, name: &str) -> Res<D
 /// Push base to the push remote in the background (`_push`; for an accepted task, which
 /// then closes its issue). Says what it started, or
 /// None when there's no push remote.
-pub fn push_base(repo: &Repo, base: &str, task: Option<&Obj>) -> Res<Option<String>> {
-    let Some(remote) = push_remote(repo)? else {
+pub fn push_base(repo: &Repo, asked: &Asked, base: &str, task: Option<&Obj>) -> Res<Option<String>> {
+    let Some(remote) = push_remote(repo, asked)? else {
         return Ok(None);
     };
     let mut argv = vec![self_bin().display().to_string(), "_push".into(), base.into()];
@@ -260,7 +256,7 @@ pub fn after_merge(repo: &Repo, t: &Obj) -> Res<Option<String>> {
         if !truthy(t.get("merged")) {
             return Ok(None);
         }
-        let pushing = push_base(repo, &base, Some(t))?;
+        let pushing = push_base(repo, &Asked::default(), &base, Some(t))?;
         if pushing.is_none() {
             crate::issues::write::close_fixed(repo, t, false)?; // no push remote: nothing to wait for
         }

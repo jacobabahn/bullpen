@@ -4,6 +4,7 @@
 //! refuses, so the work can't be lost; with neither, the local branch stays. Then the
 //! close step, keeping the branch: the task is done, with `kept` saying where.
 
+use crate::asked::Asked;
 use crate::close::{close, waiting_dep};
 use crate::modes::{push_branch, push_remote, task_base_ref, withdraw};
 use crate::news::kind::Kind;
@@ -89,10 +90,11 @@ pub fn keep_branch(repo: &Repo, t: &mut Obj, name: Option<&str>) -> Res<()> {
 
 /// Where a kept branch goes: origin in remote mode, else the push remote, else nowhere.
 fn keep_remote(repo: &Repo) -> Res<Option<String>> {
-    if repo.has_origin()? {
+    let asked = Asked::default();
+    if asked.has_origin(repo)? {
         return Ok(Some("origin".into()));
     }
-    push_remote(repo)
+    push_remote(repo, &asked)
 }
 
 /// Push branch to remote as name, never forced. A failure refuses: nothing has changed.

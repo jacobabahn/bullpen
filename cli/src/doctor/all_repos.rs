@@ -4,6 +4,7 @@
 //! whose checkout is gone is left out, as `ls --all-repos` does.
 
 use super::{checks_json, doctor_checks, print_lines, summary, Line, Place, Run};
+use crate::asked::Asked;
 use bullpen_core::fleet::{self, Unread};
 use bullpen_core::json::dumps;
 use bullpen_core::paths::{homes, state};
@@ -51,7 +52,7 @@ fn known() -> Vec<Known> {
             name: name(path),
             root,
             label,
-            checks: doctor_checks(&place, Run::EachRepo),
+            checks: doctor_checks(&place, Run::EachRepo, &Asked::default()),
         })
         .collect()
 }
@@ -125,7 +126,7 @@ fn problem_json(p: &Problem) -> Value {
 
 /// `doctor --all-repos`: the shared checks, then each repo's under its name.
 pub fn doctor_all(as_json: bool) -> Res<i32> {
-    let shared = doctor_checks(&Place::at(None), Run::Shared);
+    let shared = doctor_checks(&Place::at(None), Run::Shared, &Asked::default());
     let repos = known();
     let problems = problems(&shared, &repos);
     if as_json {
