@@ -2,7 +2,8 @@
 file can reach (docs/tests.md). `tests/run.py --changed` runs those; the table here is the
 only place that says it.
 
-A unit is a Python test module ("test_web") or a crate ("bullpen-web"). A path the table
+A unit is a Python test module ("test_web"), a crate ("bullpen-web"), or PAGE, the checks
+of bullpen web's page in Chromium (tests/page/). A path the table
 doesn't know affects every unit, so a file nobody thought of is never left out;
 tests/test_affected.py says when a tracked file has no row.
 """
@@ -17,11 +18,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PYTHON = ["test_*"]  # every Python module
 EVERYTHING = None
+PAGE = "page"
 # with every change, as any file can break them: a page of the docs links to files all over
 # and the rules name them; a new file needs a row here, and a test module may read another
 ALWAYS = {"test_docs", "test_affected"}
 
-# (a path, or a folder with its slash; the Python modules; the crates). The longest one
+# (a path, or a folder with its slash; the Python modules; the crates, and PAGE). The longest one
 # that matches a path counts. What follows by itself is added by Units.of: the crates that
 # depend on a crate, the modules that import a module or have a file's name in quotes, and ALWAYS.
 ROWS = [
@@ -42,7 +44,8 @@ ROWS = [
     # test_become_ready in cli reads the board's source, test_cli every module's header
     ("board/", ["test_cli"], ["bullpen-board", "bullpen-cli"]),
     ("web/", ["test_web*", "test_cli"], ["bullpen-web"]),
-    ("web/src/page/", ["test_web*"], ["bullpen-web"]),  # built into bullpen-web
+    ("web/src/page/", ["test_web*"], ["bullpen-web", PAGE]),  # built into bullpen-web
+    ("tests/page/", [], [PAGE]),
     # read by the command line as it runs; no Rust test reads them
     ("bin/bullpen", PYTHON, []),
     ("lua/", PYTHON, []),
@@ -92,7 +95,7 @@ class Units:
             self.needs[module] = set(re.findall(r"(?m)^\s*(?:from|import) (test_\w+)", text)) & set(texts)
             for word in re.findall(r"""["']([^"'\s]+)["']""", text):
                 self.named.setdefault(word.rsplit("/", 1)[-1], set()).add(module)
-        self.every = frozenset([*self.modules, *self.crates])
+        self.every = frozenset([*self.modules, *self.crates, PAGE])
 
     def of(self, path):
         """The units a change to this file can affect."""

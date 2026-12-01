@@ -4,6 +4,7 @@ paths changed, and which passes it remembers (tests/changed.py)."""
 import contextlib
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -43,7 +44,7 @@ class TableTest(unittest.TestCase):
                 self.assertTrue(any(affected.row(p)[0] == path for p in paths if affected.row(p)))
                 if row != [affected.EVERYTHING]:
                     modules, crates = row
-                    self.assertLessEqual(set(crates), set(self.units.crates))
+                    self.assertLessEqual(set(crates), {*self.units.crates, affected.PAGE})
                     for pattern in modules:
                         self.assertTrue(any(affected.fnmatch(m, pattern) for m in self.py), pattern)
 
@@ -73,8 +74,16 @@ class TableTest(unittest.TestCase):
 
     def test_the_page_affects_the_web_modules(self):
         web = {m for m in self.py if m.startswith("test_web")}
-        self.assertEqual(self.units.of("web/src/page/new.js"), web | affected.ALWAYS | {"bullpen-web"})
+        self.assertEqual(self.units.of("web/src/page/new.js"), web | affected.ALWAYS | {"bullpen-web", affected.PAGE})
         self.assertEqual(self.units.of("web/src/new.rs"), web | affected.ALWAYS | {"test_cli", "bullpen-web"})
+
+    def test_the_pages_checks_run_for_the_page_and_for_themselves(self):
+        self.assertLessEqual({affected.PAGE} | affected.ALWAYS, self.units.of("tests/page/new.js"))
+        self.assertFalse(self.units.of("tests/page/new.js") & set(self.units.crates))
+        for path in ("web/src/page/app.css", "tests/page/lib.js", "tests/page/run.py", "new-thing"):
+            self.assertIn(affected.PAGE, self.units.of(path), path)
+        for path in ("web/src/routes.rs", "docs/web.md", "core/src/proc.rs"):
+            self.assertNotIn(affected.PAGE, self.units.of(path), path)
 
     def test_a_page_of_the_docs_affects_the_tests_that_read_it(self):
         self.assertEqual(self.units.of("docs/news.md"), affected.ALWAYS)
@@ -197,7 +206,7 @@ class ContentsTest(Repo):
 
     def test_a_units_content_is_the_files_that_can_affect_it(self):
         self.assertEqual(self.moved({"docs/news.md": "x"}), {"test_docs"})
-        self.assertEqual(self.moved({"web/src/page/app.js": "x"}), {"test_docs", "test_web", "bullpen-web"})
+        self.assertEqual(self.moved({"web/src/page/app.js": "x"}), {"test_docs", "test_web", "bullpen-web", "page"})
         self.assertEqual(self.moved({"unknown": "x"}), affected.Units(self.root).every)
         self.assertEqual(self.moved({"target/x": "x"}), set())
         self.assertEqual(self.moved({"docs/news.md": "x"}), set())  # the same again
@@ -224,7 +233,7 @@ class RunTest(Repo):
 
     def setUp(self):
         super().setUp()
-        self.ran, self.broken, self.meanwhile = [], set(), None
+        self.ran, self.broken, self.meanwhile, self.page = [], set(), None, "passed"
         test = self
 
         class Cargo:
@@ -234,6 +243,17 @@ class RunTest(Repo):
 
             def failed(self):
                 return test.broken & set(self.crates)
+
+            def stop(self):
+                pass
+
+        class Page:
+            def __init__(self, wanted):
+                self.wanted = wanted
+                test.ran[-1] |= {"page"} if wanted else set()
+
+            def result(self):
+                return test.page if self.wanted else None
 
             def stop(self):
                 pass
@@ -248,7 +268,7 @@ class RunTest(Repo):
         contents = affected.contents
         for target, name, value in (
                 (changed, "ROOT", self.root), (changed, "PASSED", self.root / "target" / "tests-passed.json"),
-                (changed, "Cargo", Cargo), (changed, "tools", lambda: ""),
+                (changed, "Cargo", Cargo), (changed, "Page", Page), (changed, "tools", lambda: ""),
                 (changed, "plan", lambda u, e, r, plan=changed.plan: plan(u, e, r, self.root)),
                 (affected, "Units", lambda: units(self.root)),
                 (affected, "contents", lambda u, also="": contents(u, self.root, also)),
@@ -275,13 +295,13 @@ class RunTest(Repo):
     def test_a_pass_is_not_run_twice(self):
         self.write({"web/src/page/app.js": "x"})
         ran, said = self.go()
-        self.assertEqual(ran, {"test_web", "test_docs", "bullpen-web"})
-        self.assertRegex(said, r"^changed since \w{7}: web/src/page/\. Running 2 of 3 Python modules \(test_docs, test_web\) "
-                               r"and 1 of 2 crates \(bullpen-web\)\n")
+        self.assertEqual(ran, {"test_web", "test_docs", "bullpen-web", "page"})
+        self.assertRegex(said, r"^changed since \w{7}: web/src/page/\. Running 2 of 3 Python modules \(test_docs, test_web\), "
+                               r"1 of 2 crates \(bullpen-web\) and the page's checks\n")
         self.commit("committed")  # the content is the same
         ran, said = self.go()
         self.assertEqual(ran, set())
-        self.assertIn("Nothing to run: all 3 affected passed with this content", said)
+        self.assertIn("Nothing to run: all 4 affected passed with this content", said)
 
     def test_only_what_a_later_change_affects_runs_again(self):
         self.write({"web/src/page/app.js": "x"})
@@ -289,9 +309,9 @@ class RunTest(Repo):
         self.write({"docs/news.md": "y"})
         ran, said = self.go()
         self.assertEqual(ran, {"test_docs"})
-        self.assertIn("2 more passed with this content", said)
+        self.assertIn("3 more passed with this content", said)
         self.write({"web/src/page/app.js": "z"})
-        self.assertEqual(self.go()[0], {"test_web", "test_docs", "bullpen-web"})
+        self.assertEqual(self.go()[0], {"test_web", "test_docs", "bullpen-web", "page"})
 
     def test_a_failure_is_never_remembered(self):
         self.write({"web/src/page/app.js": "x"})
@@ -320,7 +340,7 @@ class RunTest(Repo):
         everything = set(affected.Units().every)
         ran, said = self.go(everything=True)
         self.assertEqual(ran, everything)
-        self.assertIn("all 3 Python modules and all 2 crates", said)
+        self.assertIn("all 3 Python modules, all 2 crates and the page's checks", said)
         self.assertEqual(self.go(everything=True)[0], everything)
         self.write({"unknown": "x"})
         ran, said = self.go()
@@ -332,7 +352,22 @@ class RunTest(Repo):
         self.meanwhile = {"web/src/page/app.js": "edited"}
         self.go()
         self.meanwhile = None
-        self.assertEqual(self.go()[0], {"test_web", "test_docs", "bullpen-web"})
+        self.assertEqual(self.go()[0], {"test_web", "test_docs", "bullpen-web", "page"})
+
+    def test_page_checks_that_were_skipped_are_not_remembered_as_passed(self):
+        self.write({"web/src/page/app.js": "x"})
+        self.page = "skipped"
+        self.assertIn("SKIPPED: the page's checks", self.go()[1])
+        ran, said = self.go()
+        self.assertEqual(ran, {"page"})
+        self.assertIn("SKIPPED", said)
+        self.page = "failed"
+        ran, said = self.go(code=1)
+        self.assertEqual(ran, {"page"})
+        self.assertIn("FAILED: page.", said)
+        self.page = "passed"
+        self.assertEqual(self.go()[0], {"page"})
+        self.assertEqual(self.go()[0], set())
 
     def test_a_memory_that_cannot_be_read_is_no_memory(self):
         self.write({"docs/news.md": "x", "target/tests-passed.json": "{"})
@@ -350,6 +385,24 @@ class CargoTest(unittest.TestCase):
         # no summary (it didn't build), or one of crates it doesn't know: none passed
         self.assertEqual(changed.failed_crates(101, "error: could not compile `bullpen-web`\n", every), set(every))
         self.assertEqual(changed.failed_crates(101, "error: 1 target failed:\n    `-p other --lib`\n", every), set(every))
+
+
+class PageTest(unittest.TestCase):
+    def test_only_a_count_of_checks_that_hold_is_a_pass(self):
+        self.assertEqual(changed.page_result(0, "...\n\n119 of 119 checks hold (chat, keys), 11.2 s\n"), "passed")
+        self.assertEqual(changed.page_result(1, "..F\n\n118 of 119 checks hold (chat, keys), 11.2 s\n"), "failed")
+        self.assertEqual(changed.page_result(2, ""), "failed")
+        self.assertEqual(changed.page_result(0, ""), "skipped")
+
+    def test_the_checks_own_skip_is_seen_as_one(self):
+        with tempfile.TemporaryDirectory() as empty:
+            p = subprocess.run([sys.executable, str(ROOT / "tests" / "page" / "run.py")], text=True, capture_output=True,
+                               env={**os.environ, "BULLPEN_PLAYWRIGHT": empty})
+        self.assertEqual(changed.page_result(p.returncode, p.stdout), "skipped")
+        self.assertIn("Skipped, nothing was checked", p.stdout)
+
+    def test_the_checks_still_say_how_many_hold(self):
+        self.assertIn("checks hold (", (ROOT / "tests" / "page" / "run.js").read_text())
 
 
 class ArgsTest(unittest.TestCase):

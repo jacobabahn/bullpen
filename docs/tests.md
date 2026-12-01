@@ -1,6 +1,8 @@
 # Tests
 
 ```sh
+python3 tests/run.py --changed        # before `ready`: what your change can affect, below
+python3 tests/run.py --all            # everything: the whole suite, every crate's tests and the page's checks
 python3 tests/run.py                  # builds the command line and the fakes, then the whole suite, across CPUs: about 12 s on 16
 python3 tests/run.py -j 8             # on 8 processes instead
 python3 tests/run.py tour local_mode  # only tests whose module, class or name has one of these
@@ -36,10 +38,10 @@ row of the coordinator guide's news table has to say what the coordinator does i
 so a line's wording can change without a test's pattern changing; only a line that
 carries its own instruction is held to its wording, and only to that instruction. A
 line of a kind that does neither fails the test that sent it: give it its instruction,
-or its kind a row. Run the tests for what you're changing while you work,
-and the full suite once, right before `ready`: `python3 tests/run.py` plus
-`bin/bullpen-cargo test --workspace` (plain `cargo` isn't on an agent's PATH; see
-docs/rebuilds.md). Reviewers run only the tests that check a claim, never a whole suite.
+or its kind a row. Run the tests for what you're changing while you work, and
+`python3 tests/run.py --changed` right before `ready` (below). Plain `cargo` isn't on an
+agent's PATH: `bin/bullpen-cargo` (docs/rebuilds.md). Reviewers run only the tests that
+check a claim, never a whole suite.
 
 The tests use fake `rex` and `gh` programs and a local bare repository as origin, and
 run `bin/bullpen` as you do. The fakes are Rust, in `tests/fakes/` (the crate
@@ -91,9 +93,9 @@ They need node and `playwright-core` with its Chromium, which aren't bullpen's: 
 installs or downloads them. `BULLPEN_PLAYWRIGHT` names the `node_modules` folder that has
 it; else it's looked for in `node_modules` in the checkout, or in the main one for a
 worktree (git ignores it, and a link will do, so one link in the main checkout serves every
-worktree). Without them the command says so, checks nothing and exits 0. They aren't part of
-`tests/run.py`: a change to the page runs the areas it touches while it's made, and all of
-them once before `ready`.
+worktree). Without them the command says so, checks nothing and exits 0. A plain
+`tests/run.py` doesn't run them: a change to the page runs the areas it touches while it's
+made, and `tests/run.py --changed` runs all of them before `ready`.
 
 A failure says the rule, what was looked at, what was expected and what was there:
 
@@ -133,6 +135,39 @@ is a file whose exports are its rules, each with its check:
   off.
 
 A scratch script is only for what isn't a lasting rule: a screenshot, one reading of a claim.
+
+## What a change can affect
+
+`python3 tests/run.py --changed` takes the files that differ from the merge-base with
+`main` (or `origin/main`, the nearer; `--base REF` for a task based on another branch:
+without it the change only looks bigger), committed or not, new and deleted ones too. It
+runs the Python modules, the crates and the page's checks those can affect, the three side
+by side, and says in one line what it runs and why:
+
+```text
+changed since 95c691b: web/src/page/ (2 files). Running 8 of 49 Python modules (...), 1 of 6 crates (bullpen-web) and the page's checks
+```
+
+- **What affects what** is one table, `ROWS` in `tests/affected.py`: a path or a folder, and
+  what reads it. Some of it follows by itself: the crates that depend on a crate, the
+  modules that import a test module or have the file's name in quotes, and `test_docs` and
+  `test_affected` with every change. **A path the table doesn't know runs everything**, and
+  so does one that everything is built or run with (`Cargo.toml`, `tests/support.py`, the
+  fakes). `tests/test_affected.py` fails while a tracked file has no row: give it one when a
+  new folder or top-level file needs it, and look for who reads it, in the Rust too. A new
+  test that reads a file of another area needs that area's row to name it.
+- **A pass is remembered** by the content it covered (every file that can affect that module,
+  crate or check, as it is in the checkout, with the Python and cargo it ran with) in
+  `target/tests-passed.json`: a run again with nothing relevant changed runs nothing, and
+  says so. After a fix, only what the fix affects and what failed runs. A failure is never
+  remembered, nor a pass whose files changed while it ran, nor a run of the page's checks
+  that skipped because there's no Playwright: that says `SKIPPED` at its end, and the next
+  run tries them again.
+- `--all` runs everything, whatever passed. cargo's output is in `target/tests-cargo.log` and
+  the page's in `target/tests-page.log`; a failure's is printed too.
+
+The tests run on the files as they are, so keep the output in a file
+(`python3 tests/run.py --changed > <file> 2>&1`): a failure doesn't need a second run.
 
 ## The machine's settings
 

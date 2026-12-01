@@ -1,7 +1,8 @@
-"""`tests/run.py --changed`, what a worker runs before `ready`: the Python modules and the
-crates that its change can affect (tests/affected.py), side by side, but those that passed
-already with the same content. A pass is kept in target/tests-passed.json by the content
-it covered; a failure never is.
+"""`tests/run.py --changed`, what a worker runs before `ready`: the Python modules, the
+crates and the page's checks that its change can affect (tests/affected.py), side by side,
+but those that passed already with the same content. A pass is kept in
+target/tests-passed.json by the content it covered; a failure never is, nor a run that
+skipped the page's checks.
 """
 
 import json
@@ -17,7 +18,6 @@ import run
 
 ROOT = affected.ROOT
 PASSED = ROOT / "target" / "tests-passed.json"
-CARGO_LOG = ROOT / "target" / "tests-cargo.log"
 
 
 def passed():
@@ -84,7 +84,8 @@ def said(units, wanted, todo, why):
     modules, crates = (listed([u for u in of if u in todo], of, noun) for of, noun in
                        ((units.modules, "Python modules"), (units.crates, "crates")))
     again = len(wanted) - len(todo)
-    return f"{why}. Running {modules} and {crates}" + (f"; {again} more passed with this content" if again else "")
+    parts = [modules, crates] + (["the page's checks"] if affected.PAGE in todo else [])
+    return f"{why}. Running {', '.join(parts[:-1])} and {parts[-1]}" + (f"; {again} more passed with this content" if again else "")
 
 
 def failed_crates(code, out, crates):
@@ -97,37 +98,76 @@ def failed_crates(code, out, crates):
     return named & set(crates) or set(crates)
 
 
-class Cargo:
-    """The crates' tests, running beside the Python ones; cargo's output is in CARGO_LOG."""
+def page_result(code, out):
+    """"passed", "failed", or "skipped": it exits 0 too when it finds no Chromium and checks
+    nothing, so only its count of the checks that hold is a pass."""
+    if code:
+        return "failed"
+    return "passed" if re.search(r"(?m)^\d+ of \d+ checks hold", out) else "skipped"
+
+
+class Beside:
+    """A program that runs beside the Python tests, its output in a log in target/."""
+
+    def __init__(self, log, argv):
+        self.log, self.start, self.p = ROOT / "target" / log, time.monotonic(), None
+        if argv:
+            with self.log.open("w") as out:
+                self.p = subprocess.Popen(argv, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=out,
+                                          stderr=subprocess.STDOUT, start_new_session=True)
+
+    def wait(self):
+        """Its exit status and its output, once it has ended."""
+        code = self.p.wait()
+        self.took = f"{time.monotonic() - self.start:.1f}s"
+        return code, self.log.read_text(errors="replace")
+
+    def stop(self):
+        if self.p and self.p.poll() is None:
+            os.killpg(self.p.pid, signal.SIGTERM)
+            self.p.wait()
+
+
+class Cargo(Beside):
+    """The crates' tests. At normal priority: some have a limit on the time they take, which
+    a busy machine would break at a low one."""
 
     def __init__(self, crates, every):
-        self.crates, self.start, self.p = crates, time.monotonic(), None
-        if crates:
-            which = ["--workspace"] if set(crates) == set(every) else [a for c in crates for a in ("-p", c)]
-            with CARGO_LOG.open("w") as log:
-                self.p = subprocess.Popen(["nice", str(ROOT / "bin" / "bullpen-cargo"), "test", "--no-fail-fast", *which],
-                                          cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                          start_new_session=True)
+        self.crates = crates
+        which = ["--workspace"] if set(crates) == set(every) else [a for c in crates for a in ("-p", c)]
+        super().__init__("tests-cargo.log",
+                         crates and [str(ROOT / "bin" / "bullpen-cargo"), "test", "--no-fail-fast", *which])
 
     def failed(self):
         """Wait for it, print how it went (the whole output but the passing tests when it
         failed), and return the crates that failed."""
         if not self.p:
             return set()
-        code = self.p.wait()
-        out = CARGO_LOG.read_text(errors="replace")
+        code, out = self.wait()
         if code:
             print("".join(line for line in out.splitlines(True) if not re.match(r"test .* ok$", line)))
         ran = sum(map(int, re.findall(r"(?m)^test result: .*?(\d+) passed", out)))
         bad = failed_crates(code, out, self.crates)
-        print(f"cargo: {ran} tests passed in {time.monotonic() - self.start:.1f}s" +
-              (f"; FAILED: {', '.join(sorted(bad))} (all of it: {CARGO_LOG})" if bad else ""))
+        print(f"cargo: {ran} tests passed in {self.took}" +
+              (f"; FAILED: {', '.join(sorted(bad))} (all of it: {self.log})" if bad else ""))
         return bad
 
-    def stop(self):
-        if self.p and self.p.poll() is None:
-            os.killpg(self.p.pid, signal.SIGTERM)
-            self.p.wait()
+
+class Page(Beside):
+    """The page's checks (tests/page/run.py)."""
+
+    def __init__(self, wanted):
+        super().__init__("tests-page.log", wanted and [sys.executable, str(ROOT / "tests" / "page" / "run.py")])
+
+    def result(self):
+        """Wait for them, print how they went, and return "passed", "failed" or "skipped"
+        (or None: they weren't to run)."""
+        if not self.p:
+            return None
+        code, out = self.wait()
+        result = page_result(code, out)
+        print(out.strip() if result == "failed" else f"page: {out.strip().splitlines()[-1] if out.strip() else 'it said nothing'}")
+        return result
 
 
 def main(args):
@@ -143,15 +183,21 @@ def main(args):
         return 0
     modules = [m for m in units.modules if m in todo]
     cargo = Cargo([c for c in units.crates if c in todo], units.crates)
+    page = Page(affected.PAGE in todo)
     try:
-        bad = set()
+        bad, skipped = set(), set()
         if modules:
             run.build()
             bad = run.run_tests([n for n in run.discover() if n.split(".")[0] in todo], args.jobs, args.slowest)
         bad |= cargo.failed()
+        result = page.result()
+        {"failed": bad, "skipped": skipped}.get(result, set()).add(affected.PAGE)
     finally:
         cargo.stop()
-    remember(todo - bad, before, affected.contents(affected.Units(), also=with_))
+        page.stop()
+    remember(todo - bad - skipped, before, affected.contents(affected.Units(), also=with_))
+    if skipped:
+        print("SKIPPED: the page's checks, so they haven't passed. Say so, or run this again with BULLPEN_PLAYWRIGHT set")
     if bad:
         print(f"FAILED: {', '.join(sorted(bad))}. A run of --changed again tries those, and what a fix affects")
     return 1 if bad else 0
