@@ -7,8 +7,9 @@
 
 const working = {
   on: null, // what was heard last for what's shown: {doing, tool, from (when the turn began, by this clock; 0: not known)}
-  soon: null, // a message just typed: {key (the chat its item comes in), until}
-  said: false, // a screen reader heard that it works
+  soon: null, // a message just typed: {s (its send, sends.js), until}
+  said: false, // a screen reader heard that it works, in this chat
+  ended: false, // and that turn was heard to end
 };
 const SOON = 2000; // how long a message just typed may take to be heard worked on
 const SILENT = 20 * 1000; // the server pings every 15 s: quieter than this, what was heard may be over
@@ -25,17 +26,17 @@ function workingEl() {
 
 /** Does it work, as far as is known now? */
 function works(sel) {
-  if (!working.on || Date.now() - heardAt > SILENT) return false;
-  const p = act.prompt;
-  return !(p && p.who === (isCoordId(sel.id) ? "coordinator" : sel.who));
+  return !!working.on && Date.now() - heardAt <= SILENT && !atPrompt(sel);
 }
+const atPrompt = (sel) => !!act.prompt && act.prompt.who === (isCoordId(sel.id) ? "coordinator" : sel.who);
 /** Was a message from here typed just now, or taken in before its answer came? */
 function onItsWay(sel) {
   const key = keyOf(sel), soon = working.soon;
   if (!live || act.prompt) return false;
-  if (soon && soon.key === key && Date.now() < soon.until) return true;
-  return sends.some((s) => s.to === key && s.state === "going" && s.item && s.item.kind !== "queued");
+  if (soon && soon.s.to === key && !soon.s.over && Date.now() < soon.until) return true;
+  return sends.some((s) => s.to === key && s.state === "going" && takenIn(s) && !s.over);
 }
+const takenIn = (s) => !!s.item && s.item.kind !== "queued";
 
 /** What it does, "" when that isn't known or a line of the chat says it: a tool is its own
  * line's while it runs, and over once the chat has anything later. */
@@ -60,10 +61,11 @@ function drawWorking() {
     el.hidden = !shows;
     toEnd();
   }
-  const say = shows && on;
-  if (say === working.said) return;
-  working.said = say;
-  heardWork.replaceChildren(say ? h("span", {}, "Working") : "");
+  if (atPrompt(sel)) working.ended = false; // the turn goes on once that's answered
+  if (!(shows && on)) return void (heardWork.hasChildNodes() && heardWork.replaceChildren());
+  if (working.said && !working.ended) return; // the same turn, though the stream dropped meanwhile
+  Object.assign(working, { said: true, ended: false });
+  heardWork.replaceChildren(h("span", {}, "Working"));
 }
 
 /** Whether the watched agent works, or null. */
@@ -73,12 +75,18 @@ function heardWorking(e) {
   const on = !!w && typeof w === "object";
   working.on = on ? { doing: w.doing, tool: w.tool, from: w.ms == null ? 0 : Date.now() - w.ms } : null;
   if (on) working.soon = null;
+  else {
+    working.ended = true;
+    const key = keyOf(route());
+    for (const s of [...sends, ...(working.soon ? [working.soon.s] : [])]) if (s.to === key && takenIn(s)) s.over = true;
+  }
   drawWorking();
 }
 
-/** A message from here was typed into its agent's pane. */
+/** A message from here was typed into its agent's pane. (`over`: the turn it was taken into
+ * was heard to end.) */
 function workSoon(s) {
-  working.soon = { key: s.to, until: Date.now() + SOON };
+  working.soon = { s, until: Date.now() + SOON };
   setTimeout(drawWorking, SOON + 50);
   drawWorking();
 }

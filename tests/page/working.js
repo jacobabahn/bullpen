@@ -15,6 +15,11 @@ const says = async (v, text) => {
   await v.p.fill("#say", text);
   await v.key("Enter");
 };
+/** Keep what a screen reader is told of it, as window.told. */
+const tells = (v) => v.run(() => {
+  window.told = [];
+  new MutationObserver(() => window.told.push(document.getElementById("heard-working").textContent)).observe(document.getElementById("heard-working"), { subtree: true, childList: true, characterData: true });
+});
 const JUST = ["On its way…", "", ""];
 const WORKS = ["Working", "42 s", ""];
 
@@ -137,6 +142,34 @@ module.exports = {
     t.is("it went to the worker", await r.run(line), null);
   },
 
+  "One whose turn was heard to end has none, before its answer and after; one still queued as a turn ends has it": async (t) => {
+    const sent = { ok: true, said: "sent to BP-34" }, item = (kind) => ({ items: [{ id: "y", kind, text: "hello", at: iso(0) }] });
+    const v = await t.open("#bullpen/BP-34", { stage: { answer: sent } });
+    await v.send("working", on());
+    await says(v, "hello");
+    await v.sees("answered", () => sends[0] && sends[0].state, "taken");
+    await v.send("chat", item("you"));
+    await v.send("working", null);
+    t.is("taken into the turn it worked in", await v.run(line), null);
+    const w = await t.open("#bullpen/BP-34", { stage: { holding: "act", answer: sent } });
+    await says(w, "hello");
+    await w.send("chat", item("you"));
+    t.is("its item came first", await w.run(line), JUST);
+    await w.send("working", on());
+    await w.send("working", null);
+    t.is("over, not answered yet", await w.run(line), null);
+    await w.run(() => stage.release());
+    await w.sees("answered", () => sends.length, 0);
+    t.is("answered", await w.run(line), null);
+    const q = await t.open("#bullpen/BP-34", { stage: { answer: sent } });
+    await q.send("working", on());
+    await says(q, "hello");
+    await q.sees("answered", () => sends[0] && sends[0].state, "taken");
+    await q.send("chat", item("queued"));
+    await q.send("working", null);
+    t.is("queued: the next turn is its own", await q.run(line), JUST);
+  },
+
   "A prompt's card has its place; another agent's doesn't, and it's back once the prompt is answered": async (t) => {
     const v = await t.open("#bullpen/BP-34");
     const prompt = (who) => ({ who, question: "Do you want to proceed?", options: [{ key: "1", label: "Yes" }], id: "p", asked: [], review: false });
@@ -199,10 +232,7 @@ module.exports = {
 
   "A screen reader hears once that it works, not each second, and again for the next turn": async (t) => {
     const v = await t.open("#bullpen/BP-34", { clock: true });
-    await v.run(() => {
-      window.told = [];
-      new MutationObserver(() => window.told.push(document.getElementById("heard-working").textContent)).observe(document.getElementById("heard-working"), { subtree: true, childList: true, characterData: true });
-    });
+    await tells(v);
     await v.send("working", on());
     await v.pass(5000);
     await v.send("working", on({ doing: "thinking" }));
@@ -211,6 +241,38 @@ module.exports = {
     await v.send("working", null);
     await v.send("working", on());
     t.is("the next turn", await v.run(() => window.told), ["Working", "", "Working"]);
+  },
+
+  "Nor again in one turn, over a stream that dropped or a prompt, whichever of the prompt and the line's end comes first; another chat's is heard": async (t) => {
+    const v = await t.open("#bullpen/BP-34", { clock: true });
+    await tells(v);
+    const told = () => v.run(() => window.told.filter(Boolean).length);
+    const prompt = { who: "worker", question: "Do you want to proceed?", options: [{ key: "1", label: "Yes" }], id: "p", asked: [], review: false };
+    await v.send("working", on());
+    await v.run(() => stage.reconnecting());
+    t.is("down: nothing's left there", [await v.run(line), await heard(v)], [null, ""]);
+    await v.run(() => { for (const s of stage.streams) s.onopen(); });
+    await v.send("working", on());
+    t.is("the stream dropped", [await v.run(line), await told()], [WORKS, 1]);
+    await v.pass(21000);
+    await v.send("ping", {});
+    await v.pass(1000);
+    t.is("it was quiet", [(await v.run(line))[0], await told()], ["Working", 1]);
+    for (const first of ["working", "prompt"]) {
+      for (const name of [first, first === "working" ? "prompt" : "working"]) await v.send(name, name === "prompt" ? prompt : null);
+      t.is(`at a prompt, ${first} first`, await v.run(line), null);
+      await v.send("prompt", null);
+      await v.send("working", on());
+      t.is("answered", [await v.run(line), await told()], [WORKS, 1]);
+    }
+    await v.run(() => stage.reconnecting());
+    await v.run(() => { for (const s of stage.streams) s.onopen(); });
+    await v.send("working", null);
+    await v.send("working", on());
+    t.is("back once it had ended", await told(), 2);
+    await v.go("#bullpen/c4");
+    await v.send("working", on());
+    t.is("another chat", await told(), 3);
   },
 
   "Its mark is still with reduced motion, its words can be read, and on a phone it's one line that fits, whatever the tool": async (t) => {

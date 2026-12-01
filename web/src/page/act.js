@@ -53,12 +53,13 @@ window.addEventListener("resize", placeToast);
 /** POST an action as the page does (JSON, X-Bullpen): what the server answered; `lost` when
  * it isn't known whether the action ran. */
 async function post(url, body) {
+  const from = Date.now();
   try {
     const res = await fetch(url, {
       method: "POST", body: JSON.stringify(body || {}),
       headers: { "Content-Type": "application/json", "X-Bullpen": "1", Accept: "application/json" },
     });
-    noteClock(res);
+    noteClock(res, from);
     const out = await res.json().catch(() => null);
     return out || { ok: false, lost: res.ok || res.status >= 500, error: `It answered ${res.status}.` };
   } catch (e) {
@@ -86,6 +87,7 @@ function resetActs() {
   promptGone();
   noSuggestion();
   noWorking();
+  working.said = false;
   Object.assign(act, { prompt: null, hint: null, instead: false, confirm: null, drawer: null });
   overlay("confirm", null);
   overlay("drawer", null);
