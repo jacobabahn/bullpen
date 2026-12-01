@@ -489,7 +489,8 @@ that started it knows it by its `act`.
   coordinator with `say`. A line break is sent as a space (typing one into a pane
   would send early). `tell` never types into a prompt (its keys would answer it) or
   into something half-typed in the input box (Enter would send it along), or a box in shell
-  mode, empty or not (Enter would run it): it says so and sends nothing. `say` types once the coordinator's input is empty, as it always has.
+  mode, empty or not (Enter would run it): it says so and sends nothing. `say`
+  types once the coordinator's input is empty, as it always has.
 - **What you send shows at once** (`web/src/page/sends.js`), as a bubble at the end of the
   chat, faint and "On its way…", before the server has answered. The box is empty and keeps
   the cursor (and a phone its keyboard), so you type on. The mark goes when the command
@@ -599,8 +600,8 @@ once, only when one look at the screen shows all of it: Rex says Claude Code run
 message is in the queue, with that line of Claude Code's own under it (a long one is shown cut
 short, "… +21 lines", and known by its start); nothing is half-typed on any line of the input
 box, and it isn't in shell mode (its `!` is typed too); no prompt and no compaction; no `!`
-command and no other message is queued. Otherwise it presses nothing and says why, and the message stays queued ("queued for BP-3, not sent now: …"): that's no
-failure, so that nobody sends it again. It says "queued" only when a look showed it there; when
+command and no other message is queued. Otherwise it presses nothing and says why, and the
+message stays queued ("queued for BP-3, not sent now: …"): that's no failure, so that nobody sends it again. It says "queued" only when a look showed it there; when
 the screen can't tell (a prompt or the transcript view, `ctrl+o`, covers the queue, Rex
 doesn't say what runs), it says it's sent, and that whether it's queued isn't known. Then it looks for up to 3 seconds and says whether
 the message was taken in. An agent that's idle has just taken it.
@@ -674,8 +675,8 @@ has no time: that turn began now.
 
 `working` events carry it: `{ms, doing, tool}`, how long the turn has run as it's sent,
 `thinking`, `compacting` or `null`, and the tool started last with when (`{text, at}`, or
-`null`); or `false` when the agent works in no turn (its pane gone too), `null` when that isn't known (at a prompt
-too, as its turn goes on once that's answered). While a stream watches a
+`null`); or `false` when the agent works in no turn (its pane gone too), `null` when that
+isn't known (at a prompt too, as its turn goes on once that's answered). While a stream watches a
 chat (not `>_`), the server runs `bullpen _turn` once a second, by one poll however many
 streams watch, and the event is sent when it changes. A message typed from the page, and a
 transcript's item that begins or ends a turn, have it read 0.1 s later. A read that fails is

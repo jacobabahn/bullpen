@@ -49,6 +49,13 @@ class SteerTest(BullpenTest):
         self.assertEqual(self.told()[-1:], [QUINCE])
         self.assertEqual(self.pressed(), [["ctrl+enter"]])
 
+    def test_so_does_one_under_a_truecolor_theme_or_with_its_cursor_drawn(self):
+        for n, screen in enumerate(("queued_dark", "queued_light", "queued_cursor"), 1):
+            self.put(screen)
+            self.put("taken_in", name="on_ctrl+enter")
+            self.assertEqual(self.now("--queued", QUINCE), f"sent to {self.tid} now", screen)
+            self.assertEqual(len(self.pressed()), n)
+
     def test_an_idle_agent_takes_it_as_it_takes_any(self):
         self.status(state="idle")
         self.assertEqual(self.now("Do this"), f"sent to {self.tid}")
@@ -94,6 +101,9 @@ class SteerTest(BullpenTest):
             ("draft_below", {}, "something is half-typed in its pane"),
             ("shell_mode", {}, "something is half-typed in its pane"),
             ("shell_draft", {}, "something is half-typed in its pane"),
+            ("queued_dark_draft", {}, "something is half-typed in its pane"),
+            ("queued_dark_shell", {}, "something is half-typed in its pane"),
+            ("queued_dark_bang", {}, "a ! command is queued there"),
             ("transcript", {}, "nothing was pressed: its pane doesn't show its input box"),
             ("compacting", {}, "it's compacting"),
             (PERMISSION, {}, "it's at a prompt"),
