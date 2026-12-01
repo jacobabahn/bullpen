@@ -4,48 +4,34 @@
 //! and ID, for the keys under it) and what went wrong reading it. It's read with
 //! `bullpen peek --vt`, or `bullpen prompt` while the snapshot says its agent waits at
 //! a prompt. Rex says nothing when a screen changes, so a screen a stream watches is
-//! read once a second, by one poll however many streams watch it; what it read goes
-//! out only when it changed, and the poll stops when the last stream watching goes.
+//! polled while any does (polls.rs), and what was read goes out only when it changed.
 
 use crate::chat::{self, Missing, Target};
 use crate::fleet::Latest;
+use crate::polls::{Polls, Watching};
 use crate::screen;
 use bullpen_core::task::waits_on;
 use bullpen_core::timeutil::iso_now;
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
-use tokio::sync::watch;
+use std::sync::Arc;
 
-/// How often a watched screen is read.
-const EVERY: Duration = Duration::from_secs(1);
 /// The most lines of a screen read: all of a pane's, in practice.
 const LINES: &str = "200";
 
-/// A screen as last read (None before its first read).
-pub type Read = Option<Arc<Value>>;
-
 /// Every screen polled, and how to read one.
+#[derive(Clone)]
 pub struct Screens {
+    reader: Arc<Reader>,
+    polls: Arc<Polls>,
+}
+
+/// How a screen is read.
+struct Reader {
     bullpen: PathBuf,
     state: PathBuf,
     latest: Latest,
-    polls: Mutex<HashMap<Target, Weak<Poll>>>,
-}
-
-/// One screen's poll: it runs while anyone holds it.
-struct Poll {
-    tx: watch::Sender<Read>,
-}
-
-/// A stream's watch on a screen: each read that changed it comes to `rx`, and the poll
-/// stops once every Watching on it has gone.
-pub struct Watching {
-    pub rx: watch::Receiver<Read>,
-    _poll: Arc<Poll>,
 }
 
 /// The pane a screen is read from: the repository's root, and how to name its pane to
@@ -60,17 +46,32 @@ pub struct Pane {
 }
 
 impl Screens {
-    pub fn new(bullpen: PathBuf, state: PathBuf, latest: Latest) -> Arc<Screens> {
-        Arc::new(Screens {
-            bullpen,
-            state,
-            latest,
-            polls: Mutex::default(),
-        })
+    pub fn new(bullpen: PathBuf, state: PathBuf, latest: Latest) -> Screens {
+        let reader = Arc::new(Reader { bullpen, state, latest });
+        let polled = reader.clone();
+        let read = move |t: &Target| match polled.read(t) {
+            Ok(v) => v,
+            Err(Missing::Unknown(e) | Missing::Wrong(e)) => answer(&[], None, Some(e)),
+        };
+        Screens {
+            reader,
+            polls: Polls::new(read, same),
+        }
     }
 
     /// Read the screen now (it runs `bullpen`: call it off the async threads).
     pub fn read(&self, t: &Target) -> Result<Value, Missing> {
+        self.reader.read(t)
+    }
+
+    /// Watch the screen: polled once a second from now, while any stream watches it.
+    pub fn watch(&self, t: &Target) -> Watching {
+        self.polls.watch(t)
+    }
+}
+
+impl Reader {
+    fn read(&self, t: &Target) -> Result<Value, Missing> {
         let snapshot: Value = serde_json::from_str(&self.latest.borrow().json).unwrap_or_default();
         let pane = pane(&snapshot, t)?;
         Ok(self.read_pane(&pane))
@@ -129,57 +130,6 @@ impl Screens {
             .find(|l| !l.trim().is_empty())
             .unwrap_or("its screen couldn't be read");
         Err(line.trim().trim_start_matches("bullpen: ").to_string())
-    }
-
-    /// Watch the screen: polled once a second from now, while any stream watches it.
-    pub fn watch(self: &Arc<Self>, t: &Target) -> Watching {
-        let mut polls = self.polls.lock().unwrap();
-        if let Some(poll) = polls.get(t).and_then(Weak::upgrade) {
-            return Watching {
-                rx: poll.tx.subscribe(),
-                _poll: poll,
-            };
-        }
-        let (tx, rx) = watch::channel(None);
-        let poll = Arc::new(Poll { tx });
-        polls.insert(t.clone(), Arc::downgrade(&poll));
-        tokio::spawn(self.clone().poll(t.clone(), Arc::downgrade(&poll)));
-        Watching { rx, _poll: poll }
-    }
-
-    /// Read the screen each second while its poll is held, and send what was read on
-    /// when it changed (`at` aside).
-    async fn poll(self: Arc<Self>, t: Target, poll: Weak<Poll>) {
-        let mut every = tokio::time::interval(EVERY);
-        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            every.tick().await;
-            if poll.strong_count() == 0 {
-                break;
-            }
-            let (all, target) = (self.clone(), t.clone());
-            let read = tokio::task::spawn_blocking(move || all.read(&target)).await;
-            let Some(p) = poll.upgrade() else {
-                break;
-            };
-            let mut now = Some(match read {
-                Ok(Ok(v)) => v,
-                Ok(Err(Missing::Unknown(e) | Missing::Wrong(e))) => answer(&[], None, Some(e)),
-                Err(_) => continue,
-            });
-            p.tx.send_if_modified(|was| {
-                let now = now.take().expect("read once");
-                if was.as_deref().is_some_and(|w| same(w, &now)) {
-                    return false;
-                }
-                *was = Some(Arc::new(now));
-                true
-            });
-        }
-        let mut polls = self.polls.lock().unwrap();
-        if polls.get(&t).is_some_and(|w| w.strong_count() == 0) {
-            polls.remove(&t);
-        }
     }
 }
 

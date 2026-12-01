@@ -86,6 +86,7 @@ function markFor(r) {
 function resetActs(sel) {
   leftBox();
   promptGone();
+  noSuggestion();
   Object.assign(act, { prompt: null, hint: null, instead: false, confirm: null, drawer: null });
   overlay("confirm", null);
   overlay("drawer", null);
@@ -107,6 +108,7 @@ function heardPrompt(e) {
   drawItems(false);
   drawKeys();
   drawHint();
+  drawSuggest();
 }
 
 function heardDone(e) {

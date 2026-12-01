@@ -16,26 +16,14 @@ COLOURED = ("\x1b[1m● Bash\x1b[22m(git push)\n\n"
 PROMPT = "\x1b[1m● Bash\x1b[22m(git push)\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n"
 
 
-class ScreenTest(WebCase):
+class PaneCase(WebCase):
+    """A started task, its worker in a pane a stream can watch."""
+
     def setUp(self):
         super().setUp()
         self.bp("config", "--workers", "background")
         self.tid = self.start_task()  # the coordinator is c1, in blk1
         self.blk = self.block(self.tid)
-
-    def screen_of(self, path, status=200):
-        got, headers, body = self.request(path)
-        self.assertEqual(got, status, body)
-        self.assertEqual(headers["Content-Type"], "application/json")
-        return json.loads(body)
-
-    def press(self, key, prompt):
-        """A key pressed as the page presses it: (status, what it said), and what's been typed since."""
-        was = len(self.typed())
-        body = json.dumps({"key": key, "prompt": prompt}).encode()
-        status, _, out = self.request(f"/api/act/proj/{self.tid}/answer", "POST", POST, body)
-        self.assertEqual(status, 200, out)
-        return json.loads(out), self.typed()[was:]
 
     def captures(self):
         """How many times the worker's screen was read."""
@@ -56,6 +44,22 @@ class ScreenTest(WebCase):
             return fields
 
         return event, c
+
+
+class ScreenTest(PaneCase):
+    def screen_of(self, path, status=200):
+        got, headers, body = self.request(path)
+        self.assertEqual(got, status, body)
+        self.assertEqual(headers["Content-Type"], "application/json")
+        return json.loads(body)
+
+    def press(self, key, prompt):
+        """A key pressed as the page presses it: (status, what it said), and what's been typed since."""
+        was = len(self.typed())
+        body = json.dumps({"key": key, "prompt": prompt}).encode()
+        status, _, out = self.request(f"/api/act/proj/{self.tid}/answer", "POST", POST, body)
+        self.assertEqual(status, 200, out)
+        return json.loads(out), self.typed()[was:]
 
     def next_screen(self, event, within=4.0):
         deadline = time.monotonic() + within

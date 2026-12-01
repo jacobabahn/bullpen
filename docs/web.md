@@ -128,7 +128,7 @@ it doesn't start and says which to set.
 | `GET /api/diff/{repo}/{id}` | `bullpen diff`'s change: `{files: [{path, added, removed, uncommitted, untracked, binary, hunks: [{at, lines}]}], note, cut}` |
 | `GET /api/tour/{repo}/{id}[?step=N]` | `bullpen tour --show --json` (each step's note as `html`), or step N with its hunks as `change` |
 | `POST /api/act/{repo}/{id}/{action}` | an action: `tell`, `reply`, `answer`, `accept`, `drop`, `start`, `resume`, `tour` or `go` ([below](#acting-from-the-page)) |
-| `GET /events?watch={repo}/{id}[/{who}]&cursor=N&transcript=T&source=S&screen=1&last=ID` | the event stream: `fleet` (the snapshot, on connecting and whenever it changes), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), with `screen=1` `screen` (its pane's screen, when it changes), `done` (a slow action ended), and `ping` every 15 seconds; each with an `id` to go on from ([below](#when-the-stream-drops)) |
+| `GET /events?watch={repo}/{id}[/{who}]&cursor=N&transcript=T&source=S&screen=1&last=ID` | the event stream: `fleet` (the snapshot, on connecting and whenever it changes), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), `suggestion` (what Claude Code suggests sending it, [below](#the-suggested-message)), with `screen=1` `screen` (its pane's screen, when it changes), `done` (a slow action ended), and `ping` every 15 seconds; each with an `id` to go on from ([below](#when-the-stream-drops)) |
 
 Each open task in the snapshot also has `confirm`: what Accept and Drop ask first, in
 the board's words (`{accept, drop, force}`, each `{ask, risky}`; `accept` is null
@@ -304,10 +304,11 @@ an agent's pane.
 | `a` | ask to accept the task that's open, or to close a finished one |
 | `d` | ask to drop it |
 | `y` | yes to the question on screen |
-| `esc` | one thing a press, the one on top first: close ⌘K, the list of keys, the `⋯` menu, the question (as Cancel) or the drawer, or leave the message box or a reply line |
+| `esc` | one thing a press, the one on top first: close ⌘K, the list of keys, the `⋯` menu, the question (as Cancel) or the drawer, put the [suggested message](#the-suggested-message) away, or leave the message box or a reply line |
 | `v` `g` | its diff, its tour |
 | `s` `r` | start it, when it's queued; resume it, when it stopped |
 | `i` | the cursor in the message box |
+| `tab` `→` | in the empty message box with a [suggested message](#the-suggested-message): put it in the box. Otherwise Tab moves on as ever; `shift+tab` always leaves the box |
 | `t` | pick [the theme](#themes), and light or dark: nothing on a phone's chat, where there's no sidebar. (On the board `t` tells an agent; here that's `i`.) |
 | `?` | the list of keys, and away again; the sidebar's `?` button opens it too (not on a phone) |
 
@@ -423,8 +424,8 @@ The stream goes on from there, so nothing is lost and nothing comes twice:
   told (above).
 - **Slow actions** that ended meanwhile (the last 64 of this run of the server's): their
   `done`. A page knows its own by its `act`.
-- **The prompt and the screen**: as they are now, the prompt's `null` too, so a card that
-  went while the phone slept goes.
+- **The prompt, the suggestion and the screen**: as they are now, the prompt's and the
+  suggestion's `null` too, so a card that went while the phone slept goes.
 
 An `id` from before `bullpen web` started again gets a fresh snapshot, and the page forgets
 the actions the earlier run took. The page opens its stream again when it's seen after being
@@ -498,6 +499,44 @@ for an agent nobody watches.
   pane.
 - **A coordinator's question** about a task (`bullpen ask`) is a card with a line to
   answer on, sent with `reply`, to the coordinator, never the worker.
+
+## The suggested message
+
+When an agent's turn ends, Claude Code may suggest what to say next, as faint text in its
+empty input. The message box of that chat, when it's empty, shows the same, faint, in place
+of its placeholder, with a "Tab" hint. Tab (or →) puts it in the box as ordinary text with
+the cursor at its end, to edit or send; a click on the hint does too, and on a touch screen
+it's a button, "Use", of 44 px or more. Nothing is sent but by Send or Enter on words in the
+box, by `tell` or `say` as any message is, and nothing is pressed in the pane. Esc puts it
+away until it goes, or another comes; Tab then moves on. Sending a message puts it away at
+once. It's never shown over words being typed, at a prompt, or while the box asks what to
+do instead; one that comes, changes or goes leaves what's typed as it is. A screen reader
+hears it once, politely, and the box keeps its label.
+
+It's only on the pane's screen, not in the transcript: `suggestion_in`
+(`cli/src/news/mod.rs`) reads it there, with the reader that tells what's half-typed
+(`draft_in`). It's the faint text after an idle pane's `❯`, between its box's rules. None
+of these is one: Claude Code's own placeholders (a new session's `Try "…"`, the hints about
+queued messages, what to do after an error), anything half-typed, a prompt's `❯ 1. Yes`,
+and one that doesn't fit the pane, which Claude Code cuts short with `…`. So a narrow pane
+gives a long one not at all.
+
+`suggestion` events carry it: its text, or `null`. While a stream watches a chat whose agent
+the snapshot says may be idle, the server reads it once a second with `bullpen
+_suggestion`, by one poll however many streams watch, and the event is sent when it
+changes (the first is sent whatever it is). That command also goes by the pane's own status:
+none while it's working, blocked at a prompt or failed. A working agent's pane isn't read,
+nor one nobody watches. A worker's chat and a coordinator's have it. A reviewer's chat has
+its worker's, as its box types to the worker.
+
+Claude Code stops suggesting for a while after 20 in a row that weren't used ("Showing fewer
+prompt suggestions · use one to bring them back"). Read from the program of 2.1.333, not
+tried: it judges a suggestion when the next message is sent in that pane. It counts as used
+when Tab took it there, or when the message equals it, whatever the capitals, however it
+was typed. So one sent from here as it is counts as used; one that was edited, or any other
+message, doesn't. A message a coordinator sends a worker has `Coordinator: ` before it, so
+it never counts. One that's used starts the count again and ends the pause. Bullpen changes
+no Claude Code setting.
 
 ## The pane's screen
 

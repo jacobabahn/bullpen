@@ -16,7 +16,7 @@ function dock(sel, isCoord) {
     sel.view === "term" ? h("div", { class: "keys", id: "keys", role: "group", "aria-label": "The prompt's keys", hidden: true }) : "",
     h("div", { id: "strip" }, stripEl(rowFor(sel))),
     h("form", { class: "composer", id: "composer" },
-      h("textarea", { rows: "1", id: "say", placeholder, "aria-label": placeholder, disabled: off || act.sending.has(keyOf(sel)), enterkeyhint: "send" }),
+      boxEl(placeholder, off || act.sending.has(keyOf(sel))), takeEl(),
       h("button", { class: "send", type: "submit", id: "send", "aria-label": "Send", disabled: true }, svg(ICON.up))),
     hintEl(sel, isCoord, off)));
 }
@@ -86,6 +86,7 @@ function sized() {
   if (ta.value) ta.style.height = `${ta.scrollHeight}px`;
   toEnd(); // the taller it is, the less room there's above
   $("send").disabled = ta.disabled || !ta.value.trim();
+  drawSuggest();
 }
 
 async function sendTell() {
@@ -106,6 +107,7 @@ async function sendTell() {
   if (out.ok) {
     if (now && now.value.startsWith(raw)) now.value = now.value.slice(raw.length).trimStart(); // what's typed since stays
     act.sent.push({ key, text, at: Date.now() });
+    suggest.away = true; // it answered what was said before this
     act.hint = { text: out.said ? `${upper(out.said)}.` : "Sent." };
     if (act.instead) {
       act.instead = false;

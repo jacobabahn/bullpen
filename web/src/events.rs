@@ -3,7 +3,8 @@
 //! seconds, which keeps proxies and Safari from closing a quiet stream (and tells the
 //! page it's open), and the watched chat's `chat` events: what each read of its
 //! transcript made or changed; while the watched agent is blocked, its `prompt` card
-//! (prompt.rs); with `screen=1` the `screen` event: the pane's screen each time its poll
+//! (prompt.rs); the message Claude Code suggests sending it, or null (suggestions.rs);
+//! with `screen=1` the `screen` event: the pane's screen each time its poll
 //! reads it changed (screens.rs); and a `done` for each slow action that ends (act.rs),
 //! for any task. Each event's id says where the stream is (resume.rs): one opened again
 //! from it has what it missed, once.
@@ -11,9 +12,9 @@
 use crate::act::Done;
 use crate::chat::{self, Target, Where};
 use crate::fleet::{Latest, Snapshot};
+use crate::polls;
 use crate::resume::At;
 use crate::routes::App;
-use crate::screens::Screens;
 use crate::transcripts::{Missed, Open, Position, Transcripts, Update, Watching};
 use axum::response::sse::{Event, Sse};
 use bullpen_core::chat::{Source, Unfound};
@@ -43,6 +44,7 @@ pub enum Out {
     Chat(Value),
     Prompt(Value),
     Screen(Value),
+    Suggestion(Value),
     Done(Done),
     Ping,
 }
@@ -61,8 +63,10 @@ pub fn stream(app: App, watch: Option<Watch>, mut at: At) -> Sse<impl Stream<Ite
             ));
         }
         if w.screen {
-            tokio::spawn(follow_screen(app.screens.clone(), w.target.clone(), tx.clone()));
+            tokio::spawn(follow_poll(app.screens.watch(&w.target), Out::Screen, tx.clone()));
         }
+        let suggested = app.suggestions.watch(&w.target);
+        tokio::spawn(follow_poll(suggested, Out::Suggestion, tx.clone()));
         tokio::spawn(follow(latest.clone(), app.transcripts, w.target, at.chat.clone(), tx));
     }
     let (heard, missed, done) = app.runner.done(at.done);
@@ -101,6 +105,7 @@ fn event(at: &mut At, out: Out) -> Event {
         }
         Out::Prompt(v) => ("prompt", json(&v)),
         Out::Screen(v) => ("screen", json(&v)),
+        Out::Suggestion(v) => ("suggestion", json(&v)),
         Out::Done((n, v)) => {
             at.done = n;
             ("done", json(&v))
@@ -293,11 +298,10 @@ async fn send(tx: &mpsc::Sender<Out>, data: Value) {
     let _ = tx.send(Out::Chat(data)).await;
 }
 
-/// Send the watched screen's `screen` events until the stream goes: what its poll last
-/// read on connecting (once it has read it), then each read that changed it. Its watch
-/// goes with this, and the poll with the last watch.
-async fn follow_screen(screens: Arc<Screens>, t: Target, tx: mpsc::Sender<Out>) {
-    let mut watching = screens.watch(&t);
+/// Send what a watched pane's poll reads until the stream goes: what it last read on
+/// connecting (once it has read it), then each read that changed it. Its watch goes with
+/// this, and the poll with the last watch.
+async fn follow_poll(mut watching: polls::Watching, out: fn(Value) -> Out, tx: mpsc::Sender<Out>) {
     watching.rx.mark_changed();
     loop {
         tokio::select! {
@@ -308,7 +312,7 @@ async fn follow_screen(screens: Arc<Screens>, t: Target, tx: mpsc::Sender<Out>) 
                 }
                 let read = watching.rx.borrow_and_update().clone();
                 if let Some(v) = read {
-                    let _ = tx.send(Out::Screen((*v).clone())).await;
+                    let _ = tx.send(out((*v).clone())).await;
                 }
             }
         }

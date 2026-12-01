@@ -28,11 +28,12 @@ const KEYS = [
     ["s", "start it, when it's queued"],
     ["r", "resume it, when it stopped"],
     ["i", "type to its agent"],
+    ["tab", "in the empty message box: take the message suggested (→ too)"],
   ]],
   ["Everywhere", [
     ["y", "yes to the question (not to Drop anyway)"],
     ["t", "the theme, and light or dark"],
-    ["esc", "close what's open, cancel, or leave the message box"],
+    ["esc", "close what's open, cancel, put the suggested message away, or leave the message box"],
     ["?", "this list"],
   ]],
 ];
@@ -94,6 +95,7 @@ function cutOff(e) {
 // ---------- the keys ----------
 document.addEventListener("keydown", (e) => {
   const typing = typedInto(e.target);
+  if (takesSuggestion(e)) return void e.preventDefault(); // the keyboard stays in the box
   if (typing) noteTyped(e);
   if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) left();
   pressDown(e);
@@ -162,6 +164,7 @@ function pressAct(action) {
 /** Esc: close the one thing on top, or leave the text field. Whether it did. */
 function escape(typing) {
   const top = onTop(), coming = boxComes();
+  if (!top && document.activeElement === $("say") && putAway()) return true;
   left();
   if (top === "list") openList(false);
   else if (top === "themes") openThemes(false);

@@ -14,12 +14,14 @@ mod events;
 mod fleet;
 mod markdown;
 mod page;
+mod polls;
 mod prompt;
 mod resume;
 mod routes;
 mod screen;
 mod screens;
 mod serve;
+mod suggestions;
 mod transcripts;
 mod watch;
 
@@ -84,6 +86,7 @@ fn run(argv: &[String]) -> Result<(), String> {
         let listener = tokio::net::UnixListener::from_std(listener).map_err(|e| e.to_string())?;
         let app = routes::App {
             screens: screens::Screens::new(args.bullpen.clone(), args.state.clone(), snapshot.clone()),
+            suggestions: suggestions::Suggestions::new(runner.clone(), snapshot.clone()),
             latest: snapshot,
             transcripts,
             runner,

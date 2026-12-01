@@ -57,6 +57,7 @@ function watch(sel, dropped = false) {
   });
   on("done", true, heardDone);
   on("prompt", false, heardPrompt);
+  on("suggestion", false, heardSuggestion);
   on("screen", false, (e) => heardScreen(key, e.data));
   on("chat", false, (e) => {
     if (!chat || chat.key !== key || chat.state === "loading") return; // the stream opened once it's read sends this again

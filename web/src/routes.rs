@@ -8,6 +8,7 @@ use crate::events;
 use crate::fleet::Latest;
 use crate::resume::At;
 use crate::screens::Screens;
+use crate::suggestions::Suggestions;
 use crate::transcripts::{Position, Transcripts};
 use axum::extract::{FromRef, Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -20,13 +21,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// What the routes share: the snapshot, the transcripts read, what runs bullpen's
-/// commands for the page (act.rs), and the screens polled.
+/// commands for the page (act.rs), and the screens and suggestions polled.
 #[derive(Clone)]
 pub struct App {
     pub latest: Latest,
     pub transcripts: Arc<Transcripts>,
     pub runner: Arc<Runner>,
-    pub screens: Arc<Screens>,
+    pub screens: Screens,
+    pub suggestions: Suggestions,
 }
 
 impl FromRef<App> for Latest {
