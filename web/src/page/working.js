@@ -9,7 +9,7 @@ const working = {
   on: null, // what was heard last for what's shown: {doing, tool, from (when the turn began, by this clock; 0: not known)}
   soon: null, // a message just typed: {s (its send, sends.js), until}
   said: false, // a screen reader heard that it works, in this chat
-  ended: false, // and that turn was heard to end
+  ended: false, // and a turn was heard to end since
 };
 const SOON = 2000; // how long a message just typed may take to be heard worked on
 const SILENT = 20 * 1000; // the server pings every 15 s: quieter than this, what was heard may be over
@@ -61,14 +61,13 @@ function drawWorking() {
     el.hidden = !shows;
     toEnd();
   }
-  if (atPrompt(sel)) working.ended = false; // the turn goes on once that's answered
   if (!(shows && on)) return void (heardWork.hasChildNodes() && heardWork.replaceChildren());
   if (working.said && !working.ended) return; // the same turn, though the stream dropped meanwhile
   Object.assign(working, { said: true, ended: false });
   heardWork.replaceChildren(h("span", {}, "Working"));
 }
 
-/** Whether the watched agent works, or null. */
+/** What the watched agent does, false when it works in no turn, or null when that isn't known. */
 function heardWorking(e) {
   let w;
   try { w = JSON.parse(e.data); } catch (err) { return; }
@@ -76,7 +75,7 @@ function heardWorking(e) {
   working.on = on ? { doing: w.doing, tool: w.tool, from: w.ms == null ? 0 : Date.now() - w.ms } : null;
   if (on) working.soon = null;
   else {
-    working.ended = true;
+    if (w === false) working.ended = true; // at a prompt it isn't known: the turn goes on once that's answered
     const key = keyOf(route());
     for (const s of [...sends, ...(working.soon ? [working.soon.s] : [])]) if (s.to === key && takenIn(s)) s.over = true;
   }

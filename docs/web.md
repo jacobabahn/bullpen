@@ -570,8 +570,8 @@ queued in the reviewer's own pane has no button. An item that's queued but wasn'
 here (typed in the pane, or by the coordinator) has the button as well: nothing is sent now
 without a press.
 
-What Claude Code does, seen in a real pane of 2.1.333 (its key is `ctrl+enter`; `ctrl+x
-ctrl+s` does the same, and it can be rebound, as `chat:sendNow`, by what its program says):
+What Claude Code does, seen in a real pane of 2.1.333 (2.1.334 for an input box in shell mode
+and for the transcript view; its key is `ctrl+enter`; `ctrl+x ctrl+s` does the same, and it can be rebound, as `chat:sendNow`, by what its program says):
 
 | When | What happens |
 | --- | --- |
@@ -664,12 +664,14 @@ record says `working` (`cli/src/screen/spinner.rs`; the line is the first at the
 the input box, and one that isn't understood is left out). With the line hidden the turn
 began when it was last known to have, or, when the read before found the agent idle, when
 it was first seen to work; else no time is said. One turn can follow another at once, the
-record saying `working` throughout. So a line with no time on it, or an item in the transcript
-that begins a turn, drops the start that was known, if that's more than 2.5 seconds ago.
+record saying `working` throughout. So a line with no time on it, which a turn has in its
+first second, says one began now; and with the line hidden, an item in the transcript that
+begins a turn drops a start known for more than 2.5 seconds.
 
 `working` events carry it: `{ms, doing, tool}`, how long the turn has run as it's sent,
 `thinking`, `compacting` or `null`, and the tool started last with when (`{text, at}`, or
-`null`); or `null` when the agent isn't working or that isn't known. While a stream watches a
+`null`); or `false` when the agent works in no turn, `null` when that isn't known (at a prompt
+too, as its turn goes on once that's answered). While a stream watches a
 chat (not `>_`), the server runs `bullpen _turn` once a second, by one poll however many
 streams watch, and the event is sent when it changes. A message typed from the page, and a
 transcript's item that begins or ends a turn, have it read 0.1 s later. A read that fails is

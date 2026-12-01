@@ -149,14 +149,14 @@ module.exports = {
     await says(v, "hello");
     await v.sees("answered", () => sends[0] && sends[0].state, "taken");
     await v.send("chat", item("you"));
-    await v.send("working", null);
+    await v.send("working", false);
     t.is("taken into the turn it worked in", await v.run(line), null);
     const w = await t.open("#bullpen/BP-34", { stage: { holding: "act", answer: sent } });
     await says(w, "hello");
     await w.send("chat", item("you"));
     t.is("its item came first", await w.run(line), JUST);
     await w.send("working", on());
-    await w.send("working", null);
+    await w.send("working", false);
     t.is("over, not answered yet", await w.run(line), null);
     await w.run(() => stage.release());
     await w.sees("answered", () => sends.length, 0);
@@ -166,7 +166,7 @@ module.exports = {
     await says(q, "hello");
     await q.sees("answered", () => sends[0] && sends[0].state, "taken");
     await q.send("chat", item("queued"));
-    await q.send("working", null);
+    await q.send("working", false);
     t.is("queued: the next turn is its own", await q.run(line), JUST);
   },
 
@@ -238,7 +238,7 @@ module.exports = {
     await v.send("working", on({ doing: "thinking" }));
     t.is("once", [await v.run(() => window.told), await heard(v)], [["Working"], "Working"]);
     t.is("the line isn't live itself", await v.count("#working[aria-live], #working [aria-live], #working[role=status]"), 0);
-    await v.send("working", null);
+    await v.send("working", false);
     await v.send("working", on());
     t.is("the next turn", await v.run(() => window.told), ["Working", "", "Working"]);
   },
@@ -258,21 +258,34 @@ module.exports = {
     await v.send("ping", {});
     await v.pass(1000);
     t.is("it was quiet", [(await v.run(line))[0], await told()], ["Working", 1]);
-    for (const first of ["working", "prompt"]) {
+    const atPrompt = async (first) => {
       for (const name of [first, first === "working" ? "prompt" : "working"]) await v.send(name, name === "prompt" ? prompt : null);
       t.is(`at a prompt, ${first} first`, await v.run(line), null);
+    };
+    for (const first of ["working", "prompt"]) {
+      await atPrompt(first);
       await v.send("prompt", null);
       await v.send("working", on());
       t.is("answered", [await v.run(line), await told()], [WORKS, 1]);
     }
-    await v.run(() => stage.reconnecting());
-    await v.run(() => { for (const s of stage.streams) s.onopen(); });
     await v.send("working", null);
     await v.send("working", on());
-    t.is("back once it had ended", await told(), 2);
+    t.is("it wasn't known for a moment", [await v.run(line), await told()], [WORKS, 1]);
+    let n = 1;
+    for (const first of ["working", "prompt"]) {
+      await atPrompt("working");
+      for (const name of [first, first === "working" ? "prompt" : "working"]) await v.send(name, name === "prompt" ? null : false);
+      await v.send("working", on());
+      t.is(`denied, its ${first} first: the next turn`, await told(), ++n);
+    }
+    await v.run(() => stage.reconnecting());
+    await v.run(() => { for (const s of stage.streams) s.onopen(); });
+    await v.send("working", false);
+    await v.send("working", on());
+    t.is("back once it had ended", await told(), ++n);
     await v.go("#bullpen/c4");
     await v.send("working", on());
-    t.is("another chat", await told(), 3);
+    t.is("another chat", await told(), ++n);
   },
 
   "Its mark is still with reduced motion, its words can be read, and on a phone it's one line that fits, whatever the tool": async (t) => {

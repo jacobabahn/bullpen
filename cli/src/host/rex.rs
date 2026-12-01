@@ -207,7 +207,7 @@ impl Host for Rex {
         match text_of(&r, "state").as_str() {
             "working" if !is_claude(&r) => Ok(Turn::Runs(Running::default())),
             "working" => Ok(turn_of(&r, &self.read_end(a, 60, false)?.join("\n"))),
-            "idle" | "done" => Ok(Turn::Idle),
+            "idle" | "done" | "error" => Ok(Turn::Idle), // error: its turn failed
             _ => Ok(Turn::Unknown),
         }
     }

@@ -53,7 +53,7 @@ class WorkingTest(PaneCase):
     def test_the_screen_is_read_only_while_the_record_says_it_works(self):
         self.put("thinking")
         was = self.captures()
-        for state, expected in (("idle", False), ("done", False), ("blocked", None), ("error", None)):
+        for state, expected in (("idle", False), ("done", False), ("error", False), ("blocked", None)):
             self.record(state)
             self.assertIs(self.turn(self.tid), expected, state)
         (self.fake / f"status_{self.blk}.json").unlink()  # no record: gone, or an older Rex
@@ -81,7 +81,7 @@ class WorkingTest(PaneCase):
         self.record("idle")
         self.serve()
         event, _ = self.events(f"watch=proj/{self.tid}")
-        self.assertIsNone(self.next_working(event))  # the first, whatever it is
+        self.assertIs(self.next_working(event), False)  # the first, whatever it is
         self.record("working")
         self.put("started")
         w = self.next_working(event)  # it was seen to begin
@@ -96,6 +96,8 @@ class WorkingTest(PaneCase):
         self.assertGreater(self.next_working(other)["ms"], 1000)
         self.record("blocked")
         self.assertIsNone(self.next_working(event))
+        self.record("idle")
+        self.assertIs(self.next_working(event), False)  # its prompt was denied: the turn's over
 
     def test_a_turn_that_follows_another_at_once_hasnt_its_time(self):
         self.record("working")
@@ -104,13 +106,13 @@ class WorkingTest(PaneCase):
         event, _ = self.events(f"watch=proj/{self.tid}")
         self.assertGreaterEqual(self.next_working(event)["ms"], 12000)
         self.put("started")  # the record says working throughout
-        self.assertIsNone(self.next_working(event)["ms"])
+        self.assertLess(self.next_working(event)["ms"], 1000)
+        time.sleep(1.2)
         self.put("none")
-        time.sleep(2)
+        time.sleep(1.2)
         later, _ = self.events(f"watch=proj/{self.tid}")
-        self.assertIsNone(self.next_working(later)["ms"])  # still not known
-        self.put("thinking")
-        self.assertLess(self.next_working(event)["ms"], 3000)
+        ms = self.next_working(later)["ms"]
+        self.assertTrue(2000 < ms < 5000, ms)  # the new turn's
 
     def test_its_transcript_says_a_turn_began_with_its_line_hidden(self):
         home = self.tmp / "home"
@@ -144,7 +146,7 @@ class WorkingTest(PaneCase):
         self.record("idle")
         self.serve()
         event, _ = self.events(f"watch=proj/{self.tid}")
-        self.assertIsNone(self.next_working(event))
+        self.assertIs(self.next_working(event), False)
         slowest = 0
         for _ in range(3):  # wherever in its second the poll is
             self.record("idle")

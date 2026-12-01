@@ -5,7 +5,7 @@
 //! sends them all now (it can be rebound). And whether the input box under them is empty:
 //! one in shell mode (a ! in place of its ❯) is not.
 //! What can't be read for certain is said (`unsure`), never left out: a press sends it too
-//! (Claude Code 2.1.333: docs/web.md, Send now).
+//! (Claude Code 2.1.333; shell mode 2.1.334: docs/web.md, Send now).
 
 use crate::news::{styled_line, Style};
 use bullpen_core::text::{splitlines, strip};

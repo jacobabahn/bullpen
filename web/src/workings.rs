@@ -1,9 +1,9 @@
 //! Whether the watched agent is working, for the line at its chat's end (the `working`
-//! event: `{ms, doing, tool}`, or null): how long its turn has run, whether it thinks or
-//! compacts, and the tool it started last. Read once a second with `bullpen _turn` by one
-//! poll however many streams watch it (polls.rs), and at once when something says that may
-//! have changed: a message was typed, or its transcript says a turn began or ended. What
-//! isn't known is null, never what was last read.
+//! event: `{ms, doing, tool}`, false for no turn, null when that isn't known): how long its
+//! turn has run, whether it thinks or compacts, and the tool it started last. Read once a
+//! second with `bullpen _turn` by one poll however many streams watch it (polls.rs), and at
+//! once when something says that may have changed: a message was typed, or its transcript
+//! says a turn began or ended. What isn't known is null, never what was last read.
 
 use crate::act::{self, Runner};
 use crate::chat::Target;
@@ -19,10 +19,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// How far two reads of one turn's start may be apart: the pane's line has whole seconds.
 const SAME: i64 = 1500;
-/// How long a turn's line may have no time on it, at its start: a start known that's older
-/// than this, when the line has none or the transcript says a turn began, was the turn's
-/// before.
-const FIRST: i64 = 2500;
+/// A turn seen to begin this long ago or less is the one its transcript then says began; a
+/// start known that's older was the turn's before.
+const JUST: i64 = 2500;
 /// The items that begin or end a turn, or stop it at a question.
 const EDGES: [&str; 9] = [
     "brief",
@@ -130,16 +129,23 @@ fn may_run(snapshot: &Value, t: &Target) -> bool {
 
 /// What `_turn` said, with when the turn began, by the time on its line; with none there
 /// (Claude Code hides it while it writes), as it was read before in the same turn, or now
-/// when the read before saw none run. A line with no time is a turn's first second, and
-/// `began` says its transcript has a turn's first item: the start read before is another
-/// turn's then, unless it was just now.
+/// when the read before saw none run. A line with no time is a turn's first second, so it
+/// began now, unless the read before had such a line too (`first`), or nothing was known then:
+/// the line may be one that isn't understood. A compaction's isn't told from one within a turn:
+/// nothing is known of it. `began` says its transcript has a turn's first item: with the line
+/// hidden, the start read before is another turn's, unless it was just now.
 fn of(turn: Value, was: Option<&Value>, began: bool, now: i64) -> Value {
     if !turn.is_object() {
         return if turn == false { turn } else { Value::Null };
     }
-    let new = began || (turn["line"] == true && turn["secs"].is_null());
+    let timeless = turn["line"] == true && turn["secs"].is_null();
+    let first = timeless && turn["doing"] != "compacting";
     let known = was.and_then(|w| w["since"].as_i64());
-    let before = known.filter(|b| !new || now - b < FIRST);
+    let before = match (first, was) {
+        (true, Some(w)) if w["first"] != true && !w.is_null() => Some(now),
+        (false, _) if (timeless || began) && known.is_some_and(|b| now - b >= JUST) => None,
+        _ => known,
+    };
     let since = match (turn["secs"].as_i64(), before) {
         (Some(secs), Some(b)) if (now - secs * 1000 - b).abs() < SAME => Some(b),
         (Some(secs), _) => Some(now - secs * 1000),
@@ -148,17 +154,18 @@ fn of(turn: Value, was: Option<&Value>, began: bool, now: i64) -> Value {
     };
     let at = timeutil::parse(turn["tool"]["at"].as_str().unwrap_or("")).map(|d| d.timestamp_millis());
     let tool = at.map(|at| json!({"text": turn["tool"]["text"], "at": at}));
-    json!({"since": since, "doing": turn["doing"], "tool": tool})
+    json!({"since": since, "first": first, "doing": turn["doing"], "tool": tool})
 }
 
-/// The event for what was read, as it's sent: how long the turn has run by then.
+/// The event for what was read, as it's sent: how long the turn has run by then; false when
+/// none runs, null when that isn't known.
 pub fn event(read: &Value) -> Value {
     event_at(read, now_ms())
 }
 
 fn event_at(read: &Value, now: i64) -> Value {
     if !read.is_object() {
-        return Value::Null;
+        return read.clone();
     }
     let ms = read["since"].as_i64().map(|since| (now - since).max(0));
     json!({"ms": ms, "doing": read["doing"], "tool": read["tool"]})

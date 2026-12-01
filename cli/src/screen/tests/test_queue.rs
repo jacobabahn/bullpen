@@ -1,6 +1,6 @@
 use super::*;
 
-/// A real pane's screen (Claude Code 2.1.333, in Rex).
+/// A real pane's screen (Claude Code 2.1.333, in Rex; shell mode's and the transcript's 2.1.334).
 fn screen(name: &str) -> String {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/screen/tests/input");
     std::fs::read_to_string(format!("{dir}/{name}.vt")).unwrap()
