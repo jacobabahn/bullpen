@@ -464,7 +464,11 @@ that started it knows it by its `act`.
   says it's typed; one a coordinator's input waits with (`say`) keeps it, with its words.
   When the chat has the message its own item takes the bubble's place, each item one
   bubble's, so the same words sent twice are two. One the chat never has (a slash command)
-  goes after 5 minutes, or when a later one's item comes. In `>_` the bubbles that aren't
+  goes after 5 minutes, or when a later one's item comes; one a coordinator's input waits
+  with, after an hour, or 5 seconds after a later one's item (the input was emptied, and the
+  watcher types what waits within 3). One sent while its chat is still being read is told
+  from older ones with its words by when the item says it is, on the server's clock (its
+  answers' `Date`). In `>_` the bubbles that aren't
   sent yet are over the box, and what was sent is said under it.
 - **Several go in order**, one at a time for an agent (a second would be refused), each
   posted when the one before is answered. They wait as bubbles. Another agent's don't wait
@@ -476,7 +480,7 @@ that started it knows it by its `act`.
   while another is shown, a toast says it. Loading the page again forgets it, and what still waits.
 - **When the answer is lost** (the request drops, a 5xx with no answer in it, none in a
   minute) it isn't known whether it was sent, and its bubble says that. Nothing is ever sent
-  again by itself: Retry is yours to press. If its item comes, it was sent, and the bubble
+  again by itself: Retry is yours to press. If its item comes (and isn't that of one known to be sent), it was sent, and the bubble
   goes; so does its mark if the answer comes after all.
 - **A screen reader** hears once that a message was sent, or why it wasn't.
 - **The task's actions** are its keys on the board, as buttons in the strip above the

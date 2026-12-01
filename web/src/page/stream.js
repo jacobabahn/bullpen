@@ -136,6 +136,7 @@ function setFleet(f) {
 async function readFleet() {
   try {
     const res = await fetch("/api/fleet", { headers: { Accept: "application/json" } });
+    noteClock(res);
     if (res.ok && !fleet) setFleet(await res.json());
   } catch (e) { /* the stream brings it */ }
 }

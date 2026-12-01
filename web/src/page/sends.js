@@ -8,13 +8,16 @@
 
 const ANSWER = 60 * 1000; // a send not answered in this long: it isn't known whether it was sent
 const NO_ITEM = 5 * 60 * 1000; // one sent whose chat never has it (a slash command) goes after this
+const WAITED = 60 * 60 * 1000; // and one a coordinator's input waits with, after this
 const TAKEN_IN = 3000; // how long a queued item that went may take to come back as a message
+const FLUSHED = 5000; // and one that waited, once a later one's item says the input was emptied (the watcher looks every 3 s)
+const APART = 5000; // how much earlier than it's sent, by the server's clock, an item may say it is
 
 // Each: {n, at, kind: "tell" or "reply", agent ("repo/id"), from (the chat it's sent from), to
 // (the chat its item comes in), ask (the question a reply answers), raw (as typed), text (as
-// sent), state, why, said, turn, before, item}. `state`: waiting (for its turn), going, taken,
+// sent), state, why, said, turn, end, before, item}. `state`: waiting (for its turn), going, taken,
 // refused or unknown. `before`: the items with its words its chat had already, or null when
-// that isn't known. `item`: its chat's own, {id, kind}.
+// that isn't known. `item`: its chat's own, {id, kind}. `end`: when one sent, with none, goes.
 let sends = [];
 let sendNo = 0;
 
@@ -36,7 +39,7 @@ function sendFrom(sel, kind, raw, ask) {
 
 /** At the end of what's sent, to go in its turn. */
 function put(s) {
-  Object.assign(s, { at: Date.now(), state: "waiting", why: "", said: "", item: null, went: 0, before: hadAlready(s) });
+  Object.assign(s, { at: Date.now(), state: "waiting", why: "", said: "", item: null, end: 0, before: hadAlready(s) });
   sends.push(s);
   next(s.agent);
   drawSends(true, s);
@@ -78,8 +81,8 @@ function answered(s, turn, out) {
 }
 
 function taken(s, said) {
-  Object.assign(s, { state: "taken", said, why: "", done: Date.now() });
-  setTimeout(() => sends.includes(s) && !s.item && drawSends(false), NO_ITEM + 1000);
+  Object.assign(s, { state: "taken", said, why: "" });
+  if (s.kind === "tell") endIn(s, waits(s) ? WAITED : NO_ITEM);
   const words = said ? `${upper(said)}.` : "Sent.", sel = route();
   hear(words);
   if (sel && sel.view === "term" && shows(s, keyOf(sel))) { // the chat's bubble isn't seen there
@@ -88,6 +91,15 @@ function taken(s, said) {
   }
   drawSends(false);
 }
+
+/** It goes in this long, or sooner if that's said already, unless its item comes. */
+function endIn(s, ms) {
+  const at = Date.now() + ms;
+  if (s.end && s.end <= at) return;
+  s.end = at;
+  setTimeout(() => sends.includes(s) && !s.item && drawSends(false), ms + 50);
+}
+const ended = (s) => s.state === "taken" && !s.item && !!s.end && Date.now() > s.end;
 
 /** It wasn't sent, or that isn't known: it stays, and so do those waiting behind it, for the
  * person to send again in the order they choose. */
@@ -112,29 +124,34 @@ function hear(text) {
 const shows = (s, key) => s.from === key || s.to === key;
 
 // ----- its chat's own item -----
-/** Give each send of the chat shown its own item, the oldest first, and forget those done with. */
+/** Give each send of the chat shown its own item, and forget those done with. An item is the
+ * oldest's of those known to be sent, or being sent, before it's one's of which it isn't known. */
 function settle() {
   if (!chat || chat.state !== "ok") return;
   const mine = sends.filter((s) => s.to === chat.key && s.kind === "tell");
-  const has = new Map(chat.items.map((i) => [i.id, i]));
+  const has = new Set(chat.items.map((i) => i.id));
   for (const s of mine) {
-    if (s.item && s.item.kind === "queued" && !has.has(s.item.id)) {
-      s.went = s.went || Date.now();
-      s.item = null;
-      setTimeout(() => drawSends(false), TAKEN_IN + 50);
-    }
-    if (s.item || !["going", "taken", "unknown"].includes(s.state)) continue;
-    const others = new Set(mine.filter((x) => x.item).map((x) => x.item.id));
-    const own = itemsLike(s).find((i) => !others.has(i.id) && (s.before ? !s.before.has(i.id) : !(stamp(i.at) < s.at - 5000)));
-    if (!own) continue;
-    s.item = { id: own.id, kind: own.kind };
-    if (s.state === "unknown") Object.assign(s, { state: "taken", why: "", done: Date.now() }); // known now
+    if (!s.item || s.item.kind !== "queued" || has.has(s.item.id)) continue;
+    s.item = null;
+    endIn(s, TAKEN_IN);
   }
-  const past = (s, i) => s.state === "taken" && !s.item && !waits(s) // its item isn't coming
-    && ((s.went && Date.now() - s.went > TAKEN_IN) || mine.slice(i + 1).some(landed));
-  const over = new Set(mine.filter(past));
+  for (const s of mine) if (["going", "taken"].includes(s.state)) claim(s, mine);
+  for (const s of mine) if (s.state === "unknown" && claim(s, mine)) Object.assign(s, { state: "taken", why: "" }); // known now
+  mine.forEach((s, i) => { // its item isn't coming, with a later one's there
+    if (s.state === "taken" && !s.item && mine.slice(i + 1).some(landed)) waits(s) ? endIn(s, FLUSHED) : (s.end = 1);
+  });
+  const over = new Set(mine.filter(ended));
   if (mine.every((s) => landed(s) || over.has(s))) mine.forEach((s) => over.add(s)); // until then an item is known as its send's
   sends = sends.filter((s) => !over.has(s));
+}
+
+/** Its item, if it's there and no other send's. Whether it has one. */
+function claim(s, mine) {
+  if (s.item) return true;
+  const others = new Set(mine.filter((x) => x.item).map((x) => x.item.id));
+  const own = itemsLike(s).find((i) => !others.has(i.id) && (s.before ? !s.before.has(i.id) : !(stamp(i.at) < s.at - (ahead ?? 0) - APART)));
+  if (own) s.item = { id: own.id, kind: own.kind };
+  return !!own;
 }
 
 /** More items from before came: none of them is what was sent since. */
@@ -160,22 +177,21 @@ function sendEl(s) {
       h("button", { class: "btn", type: "button", "data-again": "edit", disabled: s.kind === "reply" ? !replyLine(s) : offFor(route()) }, "Edit")) : ""));
 }
 
-/** Is it a reply to the question the task's card, in the chat, asks now? */
-function onCard(s, r) {
-  return s.kind === "reply" && asksFor(r) && !!chat && chat.state === "ok" && (r.task.why || "") === s.ask;
-}
-/** The line a reply is typed in, when its card is the one shown. */
-const replyLine = (s) => {
+/** Is it a reply to the question its task asks now; and is that question's card in the chat? */
+const asked = (s, r) => s.kind === "reply" && asksFor(r) && (r.task.why || "") === s.ask;
+const cardsOn = () => !!chat && chat.state === "ok" && !!$("col");
+const onCard = (s, r) => asked(s, r) && cardsOn();
+/** Is there a line its words can go back to? */
+function replyLine(s) {
   const r = rowFor(route());
-  return asksFor(r) && keyOfTask(r) === s.agent;
-};
+  return cardsOn() && asksFor(r) && keyOfTask(r) === s.agent;
+}
 
 /** The bubbles of a chat's sends, but for those its items show and a card's replies. */
 function sendEls(sel) {
   const r = rowFor(sel), key = keyOf(sel);
   settle();
-  sends = sends.filter((s) => !(s.state === "taken" && s.from === key && !s.item && !waits(s)
-    && (s.kind === "reply" ? !onCard(s, r) : Date.now() - s.done > NO_ITEM))); // its card went, or its chat never has it
+  sends = sends.filter((s) => !ended(s) && !(s.kind === "reply" && s.state === "taken" && shows(s, key) && !asked(s, r))); // its card went
   return sends.filter((s) => shows(s, key) && !s.item && !onCard(s, r)).map(sendEl);
 }
 /** A card's replies. */
@@ -184,7 +200,7 @@ const replyEls = (sel, r) => sends.filter((s) => s.agent === keyOfTask(sel) && o
 /** In >_, over the box: those not sent yet, or that weren't (the pane shows the rest). */
 function overBox(sel) {
   settle();
-  return sends.filter((s) => shows(s, keyOf(sel)) && !s.item && (s.state !== "taken" || waits(s))).map(sendEl);
+  return sends.filter((s) => shows(s, keyOf(sel)) && !s.item && !ended(s) && (s.state !== "taken" || waits(s))).map(sendEl);
 }
 
 /** The bubbles again, where they are: the chat's column, or over the box in >_. */

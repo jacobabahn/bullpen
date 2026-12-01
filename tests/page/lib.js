@@ -41,6 +41,7 @@ function standIn({ fleet: first, chat, storage, refuse, now }) {
     fleet: first, chat, more: false, source: "recorded",
     posts: [], // each action posted, as "bullpen/BP-3/accept {}"
     answer: { ok: true, said: "" }, // what an action answers; a number, that status with no body; null, nothing: the request is lost
+    behind: 0, // how far the server's clock is behind the page's, in ms
     chatStatus: 200, // what reading a chat answers
     holding: "", held: [], // "act" or "chat": its answers wait for release()
     tour: { state: "ready", steps: [{ n: 1, title: "One", html: "<p>The first step</p>" }] },
@@ -57,7 +58,8 @@ function standIn({ fleet: first, chat, storage, refuse, now }) {
     one() { stage.held.shift()(); }, // the first held is answered, the rest wait
   };
   const wait = (what) => (stage.holding === what ? new Promise((go) => stage.held.push(go)) : Promise.resolve());
-  const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
+  const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json",
+    Date: new Real(Date.now() - stage.behind).toUTCString() } });
   window.fetch = async (url, o) => {
     const u = String(url), at = u.split("?")[0];
     if (at.startsWith("/api/fleet")) return json(stage.fleet);

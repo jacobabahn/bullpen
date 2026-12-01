@@ -131,6 +131,31 @@ module.exports = {
     t.is("both", await w.run(mine, "yes"), 2);
   },
 
+  "Its item is known by the server's clock, whatever the browser's says, when it's sent while its chat is read": async (t) => {
+    for (const behind of [-600e3, 10e3, 600e3]) {
+      const server = (ms) => new Date(NOW - behind + ms).toISOString();
+      const v = await t.open("#bullpen/BP-34", { chat: [...CHAT, { ...you("old", "yes"), at: server(-60e3) }], stage: { behind, holding: "chat" } });
+      await says(v, "yes");
+      await v.run((c) => { stage.chat = c; }, [...CHAT, { ...you("old", "yes"), at: server(-60e3) }, { ...you("y", "yes"), at: server(0) }]);
+      await v.run(() => stage.release());
+      await v.sees("read", () => [chat.state, sends.length], ["ok", 0]);
+      t.is(`${behind} ms behind: the old one, and the one sent`, [await v.run(mine, "yes"), await v.count("[data-send]")], [2, 0]);
+    }
+  },
+
+  "An item goes to a message known to be sent before one of which it isn't known": async (t) => {
+    const v = await t.open("#bullpen/BP-34", { stage: { answer: null } });
+    await says(v, "yes");
+    await v.sees("not known", () => sends.map((s) => s.state), ["unknown"]);
+    await v.stage({ answer: { ok: true, said: "" } });
+    await says(v, "yes");
+    await v.sees("sent again", () => sends.map((s) => s.state), ["unknown", "taken"]);
+    await v.send("chat", { items: [you("y1", "yes")] });
+    t.is("one item: the first still isn't known", (await v.run(bubbles)).map((b) => b[2]), ["unsent"]);
+    await v.send("chat", { items: [you("y2", "yes")] });
+    t.is("two: both were sent", [await v.run(mine, "yes"), await v.count("[data-send]")], [2, 0]);
+  },
+
   "Messages to an agent go one at a time, in order, what waits as bubbles; another agent's doesn't wait": async (t) => {
     const v = await t.open("#bullpen/BP-34", held());
     await says(v, "one", "two", "three");
@@ -254,6 +279,32 @@ module.exports = {
     t.is("once", await v.run(mine, "hello"), 1);
   },
 
+  "One sent from a reviewer's chat that its worker's never has goes there too in 5 minutes, and a reply when its card goes": async (t) => {
+    const v = await t.open("#bullpen/BP-33/reviewer", { clock: true });
+    await says(v, "/compact");
+    await v.sees("sent", () => sends[0].state, "taken");
+    await v.go("#bullpen/BP-33");
+    t.is("there", await v.count("[data-send]"), 1);
+    await v.pass(5 * 60e3 + 500);
+    await v.sees("5 minutes on", () => document.querySelectorAll("[data-send]").length, 0);
+    await v.go("#bullpen/BP-33/reviewer");
+    await says(v, "/compact");
+    await v.sees("sent again", () => sends[0].state, "taken");
+    await v.pass(5 * 60e3 + 500);
+    await v.sees("and in the reviewer's", () => document.querySelectorAll("[data-send]").length, 0);
+    const f = asks();
+    f.repos[0].tasks[0].task.review = { kind: "full", round: 1, verdict: "" };
+    const w = await t.open("#bullpen/BP-31/reviewer", { fleet: f });
+    await w.focus("[data-reply] input");
+    await w.type("yes");
+    await w.key("Enter");
+    await w.sees("sent", () => sends[0].state, "taken");
+    await w.go("#bullpen/BP-31");
+    await w.sees("on its card", () => document.querySelectorAll(".card [data-send]").length, 1);
+    await w.task("BP-31", { status: "working", ask: false });
+    t.is("its card went", await w.count("[data-send]"), 0);
+  },
+
   "A coordinator's that's typed once its input is empty keeps its mark, and says so": async (t) => {
     const v = await t.open("#bullpen/c4", { stage: { answer: { ok: true, said: "something is half-typed in c4 in bullpen's input: this is typed once it's empty" } } });
     await says(v, "hello");
@@ -262,6 +313,41 @@ module.exports = {
     t.is("heard", await heard(v), words);
     await v.send("chat", { items: [you("y", "hello")] });
     t.is("typed", [await v.run(mine, "hello"), await v.count("[data-send]")], [1, 0]);
+  },
+
+  "One a coordinator's input waits with goes an hour on, or 5 seconds after a later one's item, if its chat never has it": async (t) => {
+    const waiting = { ok: true, said: "something is half-typed in c4 in bullpen's input: this is typed once it's empty" };
+    const v = await t.open("#bullpen/c4", { clock: true, stage: { answer: waiting } });
+    const left = () => document.querySelectorAll("[data-send]").length;
+    await says(v, "/compact");
+    await v.sees("waiting", () => sends[0].state, "taken");
+    await v.pass(50 * 60e3);
+    t.is("50 minutes on", await v.run(left), 1);
+    await v.pass(11 * 60e3);
+    await v.sees("61 minutes on", left, 0);
+    await says(v, "/compact");
+    await v.sees("waiting again", () => sends[0].state, "taken");
+    await v.stage({ answer: { ok: true, said: "typed to c4 in bullpen" } });
+    await says(v, "next");
+    await v.sees("a later one is sent", () => sends.map((s) => s.state), ["taken", "taken"]);
+    await v.send("chat", { items: [{ ...you("n", "next"), at: new Date(NOW + 62 * 60e3).toISOString() }] });
+    t.is("its item: the one before may be about to come", await v.run(left), 1);
+    await v.pass(5500);
+    await v.sees("it isn't", () => [document.querySelectorAll("[data-send]").length, sends.length], [0, 0]);
+  },
+
+  "Edit is there as the box is: off with its task closed, on once it isn't, with no event but the snapshot's": async (t) => {
+    const v = await t.open("#bullpen/BP-34", held({ answer: NO }));
+    await says(v, "one");
+    await v.task("BP-34", { status: "done" });
+    await v.run(() => stage.release());
+    const edit = () => [document.querySelector("[data-again=edit]").disabled, document.getElementById("say").disabled];
+    await v.sees("closed", () => !!document.querySelector("[data-again=edit]"), true);
+    t.is("closed", await v.run(edit), [true, true]);
+    await v.task("BP-34", { status: "working" });
+    t.is("working again", await v.run(edit), [false, false]);
+    await v.task("BP-34", { status: "done" });
+    t.is("closed again", await v.run(edit), [true, true]);
   },
 
   "A reply to a coordinator's question shows on its card at once, its line empty with the cursor; refused, it has why, Retry and Edit": async (t) => {

@@ -165,6 +165,7 @@ async function readChat(sel, again = false) {
   let res, body;
   try {
     res = await fetch(chatUrl(sel), { headers: { Accept: "application/json" } });
+    noteClock(res);
     body = await res.json().catch(() => null);
   } catch (e) {
     if (late()) return false;

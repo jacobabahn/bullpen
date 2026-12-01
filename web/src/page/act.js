@@ -58,6 +58,7 @@ async function post(url, body) {
       method: "POST", body: JSON.stringify(body || {}),
       headers: { "Content-Type": "application/json", "X-Bullpen": "1", Accept: "application/json" },
     });
+    noteClock(res);
     const out = await res.json().catch(() => null);
     return out || { ok: false, lost: res.ok || res.status >= 500, error: `It answered ${res.status}.` };
   } catch (e) {
@@ -136,12 +137,15 @@ function finished(d) {
  * may be written now. */
 function actFleet() {
   const d = act.drawer, sel = route(), ta = $("say");
+  let turned = false; // the box on or off, or a coordinator's card here or gone
   if (sel && ta) {
+    turned = ta.disabled !== offFor(sel);
     ta.disabled = offFor(sel);
     sized();
     drawHint();
   }
-  if (sel && $("col") && asksFor(rowFor(sel)) !== !!$("col").querySelector("[data-reply]")) drawItems(false); // its card came or went
+  if (sel && $("col")) turned = turned || asksFor(rowFor(sel)) !== !!$("col").querySelector("[data-reply]");
+  if (turned) drawSends(false);
   if (d && d.kind === "tour" && d.data && d.data.state === "writing" && sel) {
     const r = rowFor(sel), run = r && r.task && r.task.tour;
     if (run && run.state && run.state !== "writing") readTour(false);

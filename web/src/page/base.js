@@ -106,6 +106,12 @@ function clock(at) {
   const t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   return d.toDateString() === new Date().toDateString() ? t : `${d.toLocaleDateString([], { day: "numeric", month: "short" })}, ${t}`;
 }
+let ahead = null; // how far this browser's clock is ahead of the server's, in ms: the least an answer's Date has said
+/** Note the server's clock, by an answer that just came. */
+function noteClock(res) {
+  const at = stamp(res.headers.get("Date"));
+  if (at) ahead = Math.min(ahead ?? Infinity, Date.now() - at - 500); // a Date is whole seconds
+}
 const stamp = (s) => (s ? Date.parse(s) || 0 : 0);
 
 // ---------- where we are: the hash ----------
