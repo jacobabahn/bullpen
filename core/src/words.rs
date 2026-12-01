@@ -46,7 +46,7 @@ pub fn mark(status: &str) -> &'static str {
     }
 }
 
-/// Every status with a mark, in task_line.MARKS' order.
+/// Every status with a mark.
 pub const MARKED: [&str; 10] = [
     "needs", "stopped", "triage", "ready", "finished", "done", "review", "working", "todo", "dropped",
 ];
@@ -166,7 +166,7 @@ pub fn pr_phrase(t: &Obj) -> String {
     parts.join(", ")
 }
 
-/// start.open_deps: the tasks t waits on that aren't done, with their status (None: no such task).
+/// The tasks t waits on that aren't done, with their status (None: no such task).
 /// A task closed with its branch kept is open still: its work never reached the base branch.
 pub fn open_deps<'a>(t: &'a Obj, every: &'a Every) -> Vec<(String, Option<&'a str>)> {
     let after = t
@@ -187,7 +187,7 @@ pub fn open_deps<'a>(t: &'a Obj, every: &'a Every) -> Vec<(String, Option<&'a st
         .collect()
 }
 
-/// start.waits_phrase: "Waits on BP-8, BP-9 (dropped)" for a todo task with open
+/// "Waits on BP-8, BP-9 (dropped)" for a todo task with open
 /// dependencies, else "".
 pub fn waits_phrase(t: &Obj, every: &Every) -> String {
     if s(t, "status") != "todo" {
@@ -271,7 +271,6 @@ pub fn doing_said(t: &Obj, d: &Obj, at: Option<Stamp>) -> String {
     )
 }
 
-/// The board's words for a review's kind.
 pub fn board_kind(kind: Option<&Value>) -> Option<&'static str> {
     Some(match kind?.as_str()? {
         "full" => "full review",
@@ -299,7 +298,6 @@ pub fn first_sentence(summary: &str) -> String {
     String::new()
 }
 
-/// The sentence for a task stopped at the usage limit.
 pub fn limit_detail(lim: &Obj, at: Option<Stamp>) -> String {
     let reviewer = s(lim, "who") == "reviewer";
     let who = if reviewer {

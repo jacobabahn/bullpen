@@ -28,7 +28,6 @@ pub struct Fleet {
     pub repos: Vec<RepoState>,
 }
 
-/// One repo as it is now.
 #[derive(Debug, Clone)]
 pub struct RepoState {
     /// its root, state folder and settings (read, never migrated or saved)
@@ -130,7 +129,6 @@ pub struct Reader {
 }
 
 impl Reader {
-    /// The snapshot of every repo under the state folder.
     pub fn read(&mut self, state: &Path) -> Res<Fleet> {
         self.used.clear();
         let mut out = Vec::new();
@@ -159,7 +157,6 @@ impl Reader {
         RepoTasks { all, broken, doing }
     }
 
-    /// Forget the files the read just done didn't use.
     fn forget_unused(&mut self) {
         self.files.retain(|p, _| self.used.contains(p));
     }
@@ -280,7 +277,6 @@ impl Reader {
     }
 }
 
-/// The snapshot as it is now, read once.
 pub fn read() -> Res<Fleet> {
     Reader::default().read(&state())
 }
@@ -362,7 +358,6 @@ pub fn unread(state: &Path) -> Vec<Unread> {
         .collect()
 }
 
-/// What needs you, what's ready and what's running among these tasks.
 pub fn counts<'a>(tasks: impl Iterator<Item = &'a Obj>) -> Counts {
     let mut c = Counts::default();
     for t in tasks {

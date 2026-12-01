@@ -15,7 +15,6 @@ pub fn open(path: &Path) -> io::Result<File> {
     OpenOptions::new().create(true).append(true).open(path)
 }
 
-/// The lock at path, waiting while another holds it.
 pub fn lock(path: &Path) -> io::Result<File> {
     let f = open(path)?;
     f.lock()?;

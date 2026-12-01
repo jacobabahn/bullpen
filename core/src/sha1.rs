@@ -8,7 +8,6 @@ pub fn hex(data: &[u8]) -> String {
     digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The 20-byte digest of data.
 pub fn digest(data: &[u8]) -> [u8; 20] {
     let mut h = H0;
     let (blocks, rest) = data.as_chunks::<64>();
@@ -36,7 +35,6 @@ fn padded_tail(rest: &[u8], len: usize) -> Vec<u8> {
     tail
 }
 
-/// One 64-byte block into the state.
 fn compress(h: &mut [u32; 5], block: &[u8; 64]) {
     let mut w = [0u32; 80];
     for (i, word) in block.as_chunks::<4>().0.iter().enumerate() {

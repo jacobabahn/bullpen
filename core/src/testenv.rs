@@ -41,7 +41,6 @@ impl Env {
         self.dir.join("state")
     }
 
-    /// Write the global config.json.
     pub fn global(&self, text: &str) {
         let path = self.dir.join("config/bullpen/config.json");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

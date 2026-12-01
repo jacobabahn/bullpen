@@ -42,7 +42,6 @@ pub fn send_back(t: &mut Obj, why: &str) {
     t.insert(BACK.into(), json!(why));
 }
 
-/// An entry stamped now.
 pub fn entry(event: &str, fields: Value) -> Obj {
     let mut e = Obj::new();
     e.insert("at".into(), json!(iso_now()));

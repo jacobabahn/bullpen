@@ -104,8 +104,6 @@ pub fn config_source(repo: &Repo, key: &str) -> Res<&'static str> {
     })
 }
 
-// ---------- the migrations ----------
-
 /// A repo's task files (tasks/*.json, as pathlib's glob finds them: dot-files too), sorted.
 pub fn task_files(dir: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = std::fs::read_dir(dir.join("tasks"))
@@ -119,7 +117,7 @@ pub fn task_files(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// A task file for a migration: its object, or {} (core's `read_json(p) or {}`).
+/// A task file for a migration: its object, or {}.
 fn read_task(path: &Path) -> Res<Obj> {
     Ok(json::read_obj(path)?.unwrap_or_default())
 }

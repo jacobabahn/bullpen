@@ -213,7 +213,7 @@ pub fn textwrap_indent(text: &str, width: i64, first: &str, rest: &str) -> Vec<S
     lines
 }
 
-/// task_line.wrap: text in at most `lines` lines of w columns, the last ending in
+/// Text in at most `lines` lines of w columns, the last ending in
 /// " …" when cut.
 pub fn wrap(text: &str, w: i64, lines: usize) -> Vec<String> {
     let mut out = textwrap(text, w.max(1) as usize);

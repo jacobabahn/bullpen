@@ -27,7 +27,7 @@ fn each_setting_has_one_name_a_flag_and_help() {
 
 #[test]
 fn the_help_and_defaults_read_as_core_pys() {
-    // as core.py gave them, one setting of each kind of default
+    // one setting of each kind of default
     let help = |n: &str| setting(n).unwrap().full_help();
     assert_eq!(help("merge"), "how accept merges a PR (default rebase)");
     assert_eq!(
@@ -55,7 +55,7 @@ fn the_defaults_are_the_tables_in_its_order() {
     for s in SETTINGS.iter() {
         assert_eq!(d[s.name], s.default_value(), "{}", s.name);
     }
-    // json.dumps(core.DEFAULT_CONFIG, indent=2) writes them as Python did
+    // as Python's json.dumps(..., indent=2) writes them
     let text = dumps_obj(&d);
     assert!(text.starts_with("{\n  \"prefix\": \"BP\",\n  \"next\": 1,\n  \"base\": null,\n"));
     assert!(text.contains("\"worker\": [\n    \"claude\",\n    \"--permission-mode\",\n    \"auto\"\n  ],\n"));

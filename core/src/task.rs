@@ -23,8 +23,6 @@ use crate::settings::{CLOSED, STOPPED, WAITING};
 use serde_json::{json, Value};
 use std::path::Path;
 
-// ---------- the lifecycle ----------
-
 /// The one place a task's status changes. A new status ends ask and ok. stop: why it
 /// stopped now; a task that stays stopped without a new one (an ask, an escalation)
 /// keeps the one it had.
@@ -90,8 +88,6 @@ pub fn reviewers_stop(t: &Obj) -> bool {
     s(stop, "by") == "reviewer" && s(stop, "kind") != "limit"
 }
 
-// ---------- who it waits on ----------
-
 /// Is the record at key (stuck, limit) about the agent the task waits on now: its
 /// reviewer in review, its worker while working? One of the wrong shape (not an
 /// object) counts as none.
@@ -140,7 +136,6 @@ pub fn waits_on(t: &Obj) -> Option<&'static str> {
     }
 }
 
-/// Is the task's worker stopped at a prompt?
 pub fn at_prompt(t: &Obj) -> bool {
     t.get("stop") == Some(&json!({"by": "worker", "kind": "prompt"}))
 }
@@ -217,8 +212,6 @@ pub fn listed(tasks: Vec<Obj>, all: bool) -> Vec<Obj> {
         .collect()
 }
 
-// ---------- its own settings ----------
-
 /// The worker model a task chose for itself, if it isn't the config's (cfg: the repo's settings).
 pub fn own_model<'a>(cfg: &Obj, t: &'a Obj) -> Option<&'a str> {
     let m = t.get("worker_model").filter(|v| truthy(Some(v)))?;
@@ -256,15 +249,12 @@ pub fn keeps_branch(t: &Obj) -> bool {
     s(t, "status") == "finished" && truthy(t.get("keep_branch"))
 }
 
-// ---------- agents' commands ----------
-
 /// Is the command's program called name?
 fn runs(cmd: &[String], name: &str) -> bool {
     cmd.first()
         .is_some_and(|c| Path::new(c).file_name().is_some_and(|n| n == name))
 }
 
-/// Does the command run claude?
 pub fn is_claude(cmd: &[String]) -> bool {
     runs(cmd, "claude")
 }
@@ -328,7 +318,6 @@ pub fn usable_model(cmd: &[String], model: &Value) -> bool {
     truthy(Some(model)) && !(is_antigravity(cmd) && is_claude_alias(&py_str(model)))
 }
 
-/// The --model a command gives, if any.
 pub fn model_in(cmd: &[String]) -> Option<String> {
     for (i, a) in cmd.iter().enumerate() {
         if a == "--model" && i + 1 < cmd.len() {
@@ -380,8 +369,6 @@ pub fn model_phrase(cmd: &[String], model: Option<&str>) -> String {
     format!("not set by bullpen: the command is {what}, not claude")
 }
 
-// ---------- a task in words ----------
-
 /// "PR #12" for a pull request's URL; anything else as it is.
 pub fn pr_short(url: &str) -> String {
     // the first /pull/ followed by digits, as re.search(r"/pull/(\d+)") finds it
@@ -398,7 +385,7 @@ pub fn pr_short(url: &str) -> String {
 }
 
 /// What to call the task's work in news: its PR, else "" (a local branch, in a repo
-/// with no remote, goes without saying). core.where.
+/// with no remote, goes without saying).
 pub fn where_(t: &Obj) -> String {
     if truthy(t.get("pr")) && !truthy(t.get("local")) {
         pr_short(s(t, "pr"))
@@ -460,7 +447,6 @@ pub fn clip(text: &str, n: usize) -> String {
     out
 }
 
-/// "1 commit", "3 commits".
 pub fn commits(n: i64) -> String {
     format!("{n} commit{}", if n != 1 { "s" } else { "" })
 }

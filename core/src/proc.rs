@@ -20,30 +20,26 @@ pub struct Done {
 }
 
 impl Done {
-    /// Did it exit 0?
     pub fn ok(&self) -> bool {
         self.code == 0
     }
 }
 
-/// core.run: run argv and wait for it. Its stdin is /dev/null, so it never reads our
+/// Run argv and wait for it. Its stdin is /dev/null, so it never reads our
 /// terminal (from the board, it would wait there for keys meant for the board). With
 /// check, a failure is a Fail that quotes the command and what it said.
 pub fn run<S: AsRef<str>>(argv: &[S], check: bool) -> Res<Done> {
     run_with(argv, None, None, check)
 }
 
-/// run, in the folder cwd.
 pub fn run_in<S: AsRef<str>>(argv: &[S], cwd: &Path, check: bool) -> Res<Done> {
     run_with(argv, Some(cwd), None, check)
 }
 
-/// run, with input as its stdin.
 pub fn run_input<S: AsRef<str>>(argv: &[S], input: &str, check: bool) -> Res<Done> {
     run_with(argv, None, Some(input), check)
 }
 
-/// run, in cwd when given, with input as its stdin when given.
 pub fn run_with<S: AsRef<str>>(argv: &[S], cwd: Option<&Path>, input: Option<&str>, check: bool) -> Res<Done> {
     let argv: Vec<&str> = argv.iter().map(AsRef::as_ref).collect();
     let Some((prog, args)) = argv.split_first() else {
@@ -160,7 +156,6 @@ pub fn text(bytes: &[u8]) -> String {
     s.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-/// core.git: git -C repo, then args.
 pub fn git(repo: impl AsRef<Path>, args: &[&str], check: bool) -> Res<Done> {
     let repo = repo.as_ref().display().to_string();
     let mut argv = vec!["git", "-C", &repo];
@@ -168,7 +163,6 @@ pub fn git(repo: impl AsRef<Path>, args: &[&str], check: bool) -> Res<Done> {
     run(&argv, check)
 }
 
-/// The commit a worktree has checked out.
 pub fn head(wt: impl AsRef<Path>) -> Res<String> {
     Ok(crate::text::strip(&git(wt, &["rev-parse", "HEAD"], true)?.stdout).into())
 }
@@ -180,7 +174,7 @@ pub fn merge_base(wt: impl AsRef<Path>, base_ref: &str) -> Res<Option<String>> {
     Ok((!sha.is_empty()).then(|| sha.into()))
 }
 
-/// core.resolve: the command with its program's absolute path, so Rex panes don't
+/// The command with its program's absolute path, so Rex panes don't
 /// depend on PATH (as it is, when it isn't found).
 pub fn resolve(cmd: &[String]) -> Vec<String> {
     let mut out = cmd.to_vec();
@@ -211,7 +205,6 @@ pub fn which(name: &str) -> Option<String> {
         })
 }
 
-/// A file (not a folder) we may run.
 fn runnable(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     if !path.exists() || path.is_dir() {
@@ -224,7 +217,6 @@ fn runnable(path: &Path) -> bool {
     unsafe { libc::access(c.as_ptr(), libc::X_OK) == 0 }
 }
 
-/// core.file_hash: the file's SHA-256, in hex.
 pub fn file_hash(path: impl AsRef<Path>) -> Res<String> {
     Ok(crate::sha256::hex(&std::fs::read(path)?))
 }

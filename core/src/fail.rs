@@ -9,7 +9,6 @@ pub struct Fail(pub String);
 
 pub type Res<T> = Result<T, Fail>;
 
-/// Stop with msg.
 pub fn fail<T>(msg: impl Into<String>) -> Res<T> {
     Err(Fail(msg.into()))
 }

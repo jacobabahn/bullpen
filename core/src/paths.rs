@@ -4,7 +4,6 @@
 
 use std::path::{Path, PathBuf};
 
-/// Path.home(): $HOME ("/" when it isn't set).
 pub fn user_home() -> String {
     std::env::var("HOME").unwrap_or_else(|_| "/".into())
 }
@@ -35,7 +34,7 @@ fn source_home() -> PathBuf {
     core.parent().unwrap_or(core).to_path_buf()
 }
 
-/// bullpen's state folder (core.STATE): $BULLPEN_STATE, else ~/.local/state/bullpen.
+/// bullpen's state folder: $BULLPEN_STATE, else ~/.local/state/bullpen.
 pub fn state() -> PathBuf {
     match std::env::var("BULLPEN_STATE") {
         Ok(v) if !v.is_empty() => PathBuf::from(v),
@@ -74,18 +73,17 @@ pub fn resolve(p: &Path) -> PathBuf {
     out
 }
 
-/// The rex program (core.REX): $BULLPEN_REX, else "rex".
+/// The rex program: $BULLPEN_REX, else "rex".
 pub fn rex() -> String {
     std::env::var("BULLPEN_REX").unwrap_or_else(|_| "rex".into())
 }
 
-/// The entry script (core.SELF): what Lua, the key bindings and bullpen's own
+/// The entry script: what Lua, the key bindings and bullpen's own
 /// background jobs run.
 pub fn self_bin() -> PathBuf {
     home().join("bin/bullpen")
 }
 
-/// The agents' prompts.
 pub fn prompts() -> PathBuf {
     home().join("prompts")
 }
@@ -108,7 +106,7 @@ pub fn safe(name: &str) -> String {
         .collect()
 }
 
-/// A path with $HOME as ~, for people to read (core.home).
+/// A path with $HOME as ~, for people to read.
 pub fn home_path(path: impl AsRef<Path>) -> String {
     let path = path.as_ref().display().to_string();
     let h = user_home();
@@ -124,7 +122,7 @@ pub fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// Text with each path under $HOME written with ~, for people to read (core.homes):
+/// Text with each path under $HOME written with ~, for people to read:
 /// $HOME where the next character isn't a word character, "." or "-".
 pub fn homes(text: &str) -> String {
     let h = user_home();

@@ -9,7 +9,7 @@ pub fn now() -> Stamp {
     Local::now().fixed_offset()
 }
 
-/// core.now(): to the second, "2026-11-12T21:42:21-06:00".
+/// To the second, "2026-11-12T21:42:21-06:00".
 pub fn iso_now() -> String {
     iso_seconds(&now())
 }
@@ -58,13 +58,13 @@ pub fn parse(stamp: &str) -> Option<Stamp> {
     None
 }
 
-/// core.seconds_since, as a float. A stamp that doesn't parse counts as now (0).
+/// As a float. A stamp that doesn't parse counts as now (0).
 pub fn seconds_since(stamp: &str, at: Option<Stamp>) -> f64 {
     let at = at.unwrap_or_else(now);
     parse(stamp).map_or(0.0, |t| (at - t).num_microseconds().unwrap_or(0) as f64 / 1e6)
 }
 
-/// limit.clock: "3:00 PM", with the day when it isn't today: "Mon 12:00 AM", "Oct 9 3:00 PM".
+/// "3:00 PM", with the day when it isn't today: "Mon 12:00 AM", "Oct 9 3:00 PM".
 pub fn clock(when: Stamp, at: Option<Stamp>) -> String {
     let at = at.unwrap_or_else(now).with_timezone(&Local);
     let when = when.with_timezone(&Local);

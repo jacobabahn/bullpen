@@ -74,7 +74,6 @@ fn test_reviews_start_and_finish() {
     r.insert("block".into(), json!("b3"));
     t.insert("review".into(), Value::Object(r.clone()));
     assert!(changes(&old, &mut t).is_empty());
-    // the verdict
     let old = t.clone();
     r.insert("verdict".into(), json!("approved"));
     r.insert("block".into(), Value::Null);

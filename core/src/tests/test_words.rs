@@ -8,14 +8,13 @@ fn task(v: Value) -> Obj {
     v.as_object().unwrap().clone()
 }
 
-/// A repo's settings: review_rounds 2, and cfg's, as test_helpers' repo() had them.
+/// A repo's settings: review_rounds 2, and cfg's.
 fn config(cfg: Value) -> Obj {
     let mut c = task(json!({"review_rounds": 2}));
     c.extend(task(cfg));
     c
 }
 
-/// A stamp `minutes` ago.
 pub fn minutes_ago(minutes: i64) -> String {
     timeutil::isoformat(&(timeutil::now() - Duration::minutes(minutes)))
 }

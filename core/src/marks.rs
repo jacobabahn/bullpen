@@ -21,7 +21,6 @@ pub fn with_margin(line: &str) -> String {
     }
 }
 
-/// The line behind the margin, or None when it has none.
 pub fn behind_margin(line: &str) -> Option<&str> {
     let rest = line.strip_prefix(MARGIN)?;
     match rest {

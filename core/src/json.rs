@@ -13,8 +13,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// A JSON object, its keys in their order: a task, a config.
 pub type Obj = Map<String, Value>;
 
-// ---------- writing ----------
-
 /// `json.dumps(v, indent=2)`.
 pub fn dumps(v: &Value) -> String {
     let mut out = String::new();
@@ -164,9 +162,7 @@ pub fn float_repr(f: f64) -> String {
     format!("{sign}{mant}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
 }
 
-// ---------- files ----------
-
-/// A file's JSON (read_json); None when it is missing. Err with the reason when it
+/// A file's JSON; None when it is missing. Err with the reason when it
 /// can't be read or doesn't parse.
 pub fn read(path: &Path) -> Result<Option<Value>, String> {
     match std::fs::read(path) {
@@ -196,13 +192,12 @@ pub fn read_obj(path: &Path) -> Res<Option<Obj>> {
     }
 }
 
-/// Write JSON as core.write_json does: dumps and a newline, into a temporary file in
+/// Write JSON: dumps and a newline, into a temporary file in
 /// the same folder (.tmp-*) that then replaces the old one.
 pub fn write(path: &Path, v: &Value) -> io::Result<()> {
     write_text(path, &dumps(v))
 }
 
-/// write, for an object.
 pub fn write_obj(path: &Path, o: &Obj) -> io::Result<()> {
     write_text(path, &dumps_obj(o))
 }
@@ -214,7 +209,6 @@ fn write_text(path: &Path, text: &str) -> io::Result<()> {
         .unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join(format!(".tmp-{}", tmp_suffix()));
-    // mkstemp's mode, which the file keeps after the rename, as Python's does
     let mut f = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -241,8 +235,6 @@ fn tmp_suffix() -> String {
         COUNT.fetch_add(1, Ordering::Relaxed)
     )
 }
-
-// ---------- reading values as Python does ----------
 
 /// Python's truth: missing, null, false, 0, "", [] and {} are false.
 pub fn truthy(v: Option<&Value>) -> bool {

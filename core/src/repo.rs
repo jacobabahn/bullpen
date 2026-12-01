@@ -17,7 +17,6 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// A repository bullpen runs in.
 #[derive(Debug, Clone)]
 pub struct Repo {
     /// The main checkout.
@@ -37,7 +36,7 @@ fn py_path(p: &Path) -> PathBuf {
 
 impl Repo {
     /// The repo at root, its config read. A config.json from before a migration is
-    /// migrated (triage, stops, layers) and saved, as core.Repo's __init__ does.
+    /// migrated (triage, stops, layers) and saved.
     pub fn new(root: impl AsRef<Path>) -> Res<Repo> {
         let root = py_path(root.as_ref());
         let name = root.display().to_string().trim_matches('/').replace('/', "-");
@@ -63,12 +62,10 @@ impl Repo {
         Ok(repo)
     }
 
-    /// The root as text.
     pub fn root_str(&self) -> String {
         self.root.display().to_string()
     }
 
-    /// The repo folder's name.
     pub fn name(&self) -> String {
         self.root
             .file_name()
@@ -111,9 +108,9 @@ impl Repo {
     /// global config.json and the defaults, as they are each time they're read.
     pub fn save(&mut self) -> Res<()> {
         self.cfg.insert("root".into(), json!(self.root_str()));
-        self.cfg.insert("triage_migrated".into(), json!(true)); // tasks made from here on know triage
-        self.cfg.insert("stops_migrated".into(), json!(true)); // and record their stops
-        self.cfg.insert("layered".into(), json!(true)); // and keep only their own settings
+        self.cfg.insert("triage_migrated".into(), json!(true));
+        self.cfg.insert("stops_migrated".into(), json!(true));
+        self.cfg.insert("layered".into(), json!(true));
         let inherited = inherited_config()?;
         let own: Obj = self
             .cfg
@@ -126,7 +123,6 @@ impl Repo {
         Ok(())
     }
 
-    /// The gh program: $BULLPEN_GH, else the gh setting, else "gh".
     pub fn gh(&self) -> String {
         match std::env::var("BULLPEN_GH") {
             Ok(v) if !v.is_empty() => v,
@@ -208,7 +204,7 @@ impl Repo {
         Ok(out)
     }
 
-    /// core.Repo.save_task, up to writing it: stamp when it was updated and, when its
+    /// Up to writing it: stamp when it was updated and, when its
     /// status changed (or it has no since), when it entered it; a new status drops
     /// its note, stuck and auto_wait. Returns the task as it was saved before ({} for
     /// a new one): what a save sets off (the run queue, a notification, a PR to
@@ -278,8 +274,6 @@ pub fn repo_root_of(path: &Path) -> Res<PathBuf> {
     })
 }
 
-// ---------- panes bullpen knows (<state>/blocks), and finding the repo ----------
-
 fn block_path(block: &str) -> PathBuf {
     block_path_in(&state(), block)
 }
@@ -294,7 +288,6 @@ pub fn block_entry(block: &str) -> Obj {
     block_entry_in(&state(), block)
 }
 
-/// block_entry, in the state folder given.
 pub fn block_entry_in(state: &Path, block: &str) -> Obj {
     if block.is_empty() {
         return Obj::new();
