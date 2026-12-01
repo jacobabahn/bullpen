@@ -23,10 +23,3 @@ fn a_tilde_is_the_home_folder() {
     assert_eq!(expanduser("/x/keys.lua"), PathBuf::from("/x/keys.lua"));
     assert_eq!(expanduser("~other/x"), PathBuf::from("~other/x"));
 }
-
-#[test]
-fn a_path_that_isnt_there_resolves_what_is() {
-    let tmp = std::env::temp_dir().canonicalize().unwrap();
-    assert_eq!(resolve(&tmp.join("no-such-dir/../keys.lua")), tmp.join("keys.lua"));
-    assert_eq!(resolve(&tmp.join("nothing-here.lua")), tmp.join("nothing-here.lua"));
-}

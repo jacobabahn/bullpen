@@ -39,8 +39,39 @@ fn source_home() -> PathBuf {
 pub fn state() -> PathBuf {
     match std::env::var("BULLPEN_STATE") {
         Ok(v) if !v.is_empty() => PathBuf::from(v),
-        _ => PathBuf::from(user_home()).join(".local/state/bullpen"),
+        _ => default_state(),
     }
+}
+
+/// The state folder when BULLPEN_STATE doesn't move it: ~/.local/state/bullpen.
+pub fn default_state() -> PathBuf {
+    PathBuf::from(user_home()).join(".local/state/bullpen")
+}
+
+/// Path.resolve (not strict, as os.path.realpath): each part's link followed where
+/// it exists, ".." taking off the part before.
+pub fn resolve(p: &Path) -> PathBuf {
+    let p = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(p)
+    };
+    let mut out = PathBuf::from("/");
+    for part in p.components() {
+        match part {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::Normal(name) => {
+                out.push(name);
+                if let Ok(real) = out.canonicalize() {
+                    out = real;
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// The rex program (core.REX): $BULLPEN_REX, else "rex".

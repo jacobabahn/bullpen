@@ -3,7 +3,7 @@
 //! keys.lua changed.
 
 use crate::args::{flag, Arg, Args};
-use bullpen_core::paths::{home, rex, self_bin, state, user_home};
+use bullpen_core::paths::{home, resolve, rex, self_bin, state, user_home};
 use bullpen_core::proc::{file_hash, run, which};
 use bullpen_core::text::strip;
 use bullpen_core::{fail, Fail, Res};
@@ -56,32 +56,6 @@ fn expanduser(p: &str) -> PathBuf {
         Some(rest) if rest.starts_with('/') => PathBuf::from(format!("{}{rest}", user_home())),
         _ => PathBuf::from(p),
     }
-}
-
-/// Path.resolve (not strict, as os.path.realpath): each part's link followed where
-/// it exists, ".." taking off the part before.
-fn resolve(p: &Path) -> PathBuf {
-    let p = if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        std::env::current_dir().unwrap_or_default().join(p)
-    };
-    let mut out = PathBuf::from("/");
-    for part in p.components() {
-        match part {
-            std::path::Component::ParentDir => {
-                out.pop();
-            }
-            std::path::Component::Normal(name) => {
-                out.push(name);
-                if let Ok(real) = out.canonicalize() {
-                    out = real;
-                }
-            }
-            _ => {}
-        }
-    }
-    out
 }
 
 /// Is c one of the characters Python's `\s` matches?

@@ -17,6 +17,14 @@ bullpen config --unset merge             # this repo goes back to the global mer
 bullpen config --global --unset merge    # and the global one back to the default
 ```
 
+`config --global` won't write the default file, `~/.config/bullpen/config.json`, in two
+cases, as it is the person's and every repository goes by it: from a worker's or
+reviewer's pane, and from a bullpen whose state folder isn't the default one
+(`BULLPEN_STATE` set, `XDG_CONFIG_HOME` not). A trial run sets `XDG_CONFIG_HOME` to a
+folder of its own too, and changes the file there. Reading isn't refused. If you keep
+your own state folder elsewhere with `BULLPEN_STATE`, change the global settings with
+`env -u BULLPEN_STATE bullpen config --global ...`, or by hand.
+
 `--unset` takes the setting's name as `config.json` has it (`worker_model`,
 `review_rounds`). `--global` works outside a repository too. The prefix, the base
 branch, the news mode, the push remote, the issues' repository and the coordinators belong to one repository,

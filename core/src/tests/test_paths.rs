@@ -38,3 +38,10 @@ fn paths_under_home_are_written_with_a_tilde() {
     assert_eq!(homes(&text), format!("~/a, ~, {h}x, {h}.d, {h}-e, {h}é ~/é"));
     assert_eq!(homes(&format!("{h}{h}/a")), "~~/a");
 }
+
+#[test]
+fn a_path_that_isnt_there_resolves_what_is() {
+    let tmp = std::env::temp_dir().canonicalize().unwrap();
+    assert_eq!(resolve(&tmp.join("no-such-dir/../keys.lua")), tmp.join("keys.lua"));
+    assert_eq!(resolve(&tmp.join("nothing-here.lua")), tmp.join("nothing-here.lua"));
+}

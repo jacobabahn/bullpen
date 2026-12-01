@@ -210,14 +210,10 @@ pub fn cmd_config(argv: &[String]) -> Res<i32> {
     let sp = spec();
     let a = Args::parse("config", argv, &sp);
     check_ints(&a, &sp);
-    if a.opt("--pickup") == Some("on") {
-        // the watcher's timer looks within minutes (`_pickup` drops the flag if there's nothing)
-        std::fs::create_dir_all(bullpen_core::paths::state())?;
-        crate::news::touch(&crate::backlog::pickup::flag())?;
-    }
     if a.flag("--global") {
         return config_global(&a);
     }
+    pickup_soon(&a)?;
     let everywhere: Vec<String> = flagged()
         .filter(|s| s.global_only)
         .map(Setting::flag)
@@ -283,6 +279,16 @@ pub fn cmd_config(argv: &[String]) -> Res<i32> {
     Ok(0)
 }
 
+/// `--pickup on`: the watcher's timer looks within minutes (`_pickup` drops the flag if
+/// there's nothing).
+fn pickup_soon(a: &Args) -> Res<()> {
+    if a.opt("--pickup") == Some("on") {
+        std::fs::create_dir_all(state())?;
+        crate::news::touch(&crate::backlog::pickup::flag())?;
+    }
+    Ok(())
+}
+
 /// `--issues on` or `--issues-every`, once the setting is saved: the watcher's timer
 /// looks at its next tick (`_issues` reads only where a read is due). After the save,
 /// as an `_issues` that found the file but no repo with `issues` on would remove it.
@@ -319,6 +325,8 @@ fn config_global(a: &Args) -> Res<i32> {
     let path = global_config_path();
     let mut g = read_global_file()?;
     if !ch.is_empty() || !keys.is_empty() {
+        crate::settings_guard::check_global_write()?;
+        pickup_soon(a)?;
         for k in &keys {
             g.shift_remove(*k);
         }

@@ -14,9 +14,14 @@ use std::path::{Path, PathBuf};
 pub fn global_config_path() -> PathBuf {
     let base = match std::env::var("XDG_CONFIG_HOME") {
         Ok(v) if !v.is_empty() => PathBuf::from(v),
-        _ => PathBuf::from(crate::paths::user_home()).join(".config"),
+        _ => return default_config_path(),
     };
     base.join("bullpen").join("config.json")
+}
+
+/// The global config.json when XDG_CONFIG_HOME doesn't move it: ~/.config/bullpen/config.json.
+pub fn default_config_path() -> PathBuf {
+    PathBuf::from(crate::paths::user_home()).join(".config/bullpen/config.json")
 }
 
 /// The global config.json as it is ({} when there is none). Fail when it doesn't parse.

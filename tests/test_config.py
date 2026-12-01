@@ -306,6 +306,78 @@ class ConfigTest(BullpenTest):
         cfg = self.cfg()
         self.assertEqual((cfg["prefix"], cfg["merge"]), ("BP", "squash"))
 
+    def at_the_default_places(self):
+        """Settings and state where they are with nothing set, in a home of the test's own:
+        never the machine's. The path of its global config.json."""
+        home = self.tmp / "home"
+        home.mkdir()
+        self.env["HOME"] = str(home)
+        del self.env["XDG_CONFIG_HOME"], self.env["BULLPEN_STATE"]
+        return home / ".config" / "bullpen" / "config.json"
+
+    def test_an_agents_pane_cant_change_the_persons_global_settings(self):
+        path = self.at_the_default_places()
+        tid = self.start_task()
+        worker = self.block(tid)
+        self.commit_and_ready(tid)
+        reviewer = self.show(tid)["review"]["block"]
+        self.bp("config", "--global", "--web-users", "me@x.test")  # the person, in a pane of their own
+        before = path.read_text()
+        for block, who in ((worker, "worker"), (reviewer, "reviewer")):
+            for args in (["--web-users", "x@x.test"], ["--unset", "web_users"], ["--pickup", "on"], ["--model", "opus"]):
+                p = self.bp_in(block, "config", "--global", *args, ok=False)
+                self.assertEqual(p.returncode, 1)
+                self.assertIn(f"not changing ~/.config/bullpen/config.json: this is {tid}'s {who}'s pane", p.stderr)
+                self.assertIn("XDG_CONFIG_HOME", p.stderr)
+            self.assertEqual(path.read_text(), before)
+            self.assertIn("me@x.test", self.bp_in(block, "config", "--global").stdout)  # reading isn't refused
+            self.assertIn("me@x.test", self.bp_in(block, "config", "--global", "--json").stdout)
+        self.assertFalse((self.tmp / "home/.local/state/bullpen/pickup").exists())
+        # a settings file of its own is the agent's to change
+        self.env["XDG_CONFIG_HOME"] = str(self.tmp / "own")
+        self.bp_in(worker, "config", "--global", "--merge", "squash")
+        self.assertEqual(json.loads((self.tmp / "own/bullpen/config.json").read_text()), {"merge": "squash"})
+        self.assertEqual(path.read_text(), before)
+        # and the default one by another name is still the default one
+        (self.tmp / "link").symlink_to(self.tmp / "home" / ".config")
+        for config_home in (self.tmp / "link", self.tmp / "home" / ".config"):
+            self.env["XDG_CONFIG_HOME"] = str(config_home)
+            self.bp_in(worker, "config", "--global", "--merge", "squash", ok=False)
+        self.assertEqual(path.read_text(), before)
+
+    def test_the_person_the_board_and_the_coordinator_change_the_global_settings(self):
+        path = self.at_the_default_places()
+        self.start_task()
+        for n, block in enumerate(("me", "blk1", "blk2"), 2):  # a pane of the person's, the coordinator's, the board's
+            self.bp_in(block, "config", "--global", "--max-running", str(n))
+            self.assertEqual(json.loads(path.read_text()), {"max_running": n})
+        del self.env["REX_BLOCK"]  # a shell outside Rex
+        self.bp("config", "--global", "--max-running", "9")
+        self.assertEqual(json.loads(path.read_text()), {"max_running": 9})
+
+    def test_a_state_folder_apart_cant_change_the_default_global_settings(self):
+        path = self.at_the_default_places()
+        state = self.tmp / "home" / ".local" / "state" / "bullpen"
+        self.env["BULLPEN_STATE"] = str(self.tmp / "scratch")
+        for pane in (True, False):
+            if not pane:
+                del self.env["REX_BLOCK"]
+            for args in (["--web-users", "me@x.test"], ["--unset", "web_users"], ["--pickup", "on"]):
+                p = self.bp("config", "--global", *args, ok=False)
+                self.assertEqual(p.returncode, 1)
+                self.assertIn("not changing ~/.config/bullpen/config.json: BULLPEN_STATE is", p.stderr)
+                self.assertIn("XDG_CONFIG_HOME", p.stderr)
+            self.assertIn("(none yet)", self.bp("config", "--global").stdout)
+        self.assertFalse(path.exists() or (self.tmp / "scratch").exists())
+        # both apart, or the default state folder named (as the watcher and bullpen web do): as ever
+        self.env["XDG_CONFIG_HOME"] = str(self.tmp / "own")
+        self.bp("config", "--global", "--merge", "squash")
+        self.assertFalse(path.exists())
+        del self.env["XDG_CONFIG_HOME"]
+        self.env["BULLPEN_STATE"] = f"{state}/"
+        self.bp("config", "--global", "--merge", "squash")
+        self.assertEqual(json.loads(path.read_text()), {"merge": "squash"})
+
     def test_new_flags_check_their_numbers(self):
         for flag in ("--max-running", "--review-rounds"):
             p = self.bp("config", flag, "0", ok=False)

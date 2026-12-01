@@ -63,6 +63,7 @@ mod rules;
 mod saves;
 mod say;
 mod screen;
+mod settings_guard;
 mod show;
 mod start;
 mod stats;
