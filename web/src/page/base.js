@@ -106,11 +106,13 @@ function clock(at) {
   const t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   return d.toDateString() === new Date().toDateString() ? t : `${d.toLocaleDateString([], { day: "numeric", month: "short" })}, ${t}`;
 }
-let ahead = null; // how far this browser's clock is ahead of the server's, in ms: the least an answer's Date has said
-/** Note the server's clock, by an answer that just came. */
-function noteClock(res) {
+let ahead = null; // how far this browser's clock is ahead of the server's, in ms: the least an answer's Date has said, while that can be so
+/** Note the server's clock, by an answer that just came to what was asked `from` then. */
+function noteClock(res, from) {
   const at = stamp(res.headers.get("Date"));
-  if (at) ahead = Math.min(ahead ?? Infinity, Date.now() - at - 500); // a Date is whole seconds
+  if (!at) return;
+  const moved = ahead !== null && from - at - 1000 > ahead + 500; // it's more than the least even as it was asked: a clock was put right
+  ahead = Math.min(moved || ahead === null ? Infinity : ahead, Date.now() - at - 500); // a Date is whole seconds
 }
 const stamp = (s) => (s ? Date.parse(s) || 0 : 0);
 

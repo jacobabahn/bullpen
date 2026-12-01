@@ -341,6 +341,8 @@ module.exports = {
     await v.settle();
     t.is("said", [await v.run(notice), await stayed(v), await v.run(() => document.getElementById("say").value)],
       [[LOSES, true], true, "half"]);
+    t.is("heard", await heard(v), LOSES.slice(WORDS.length + 1));
+    await v.run(() => { window.was = document.querySelector("#heard-update span"); });
     await v.p.fill("#say", "");
     await v.sees("cleared: nothing to say", notice, [WORDS, true]);
     await v.p.fill("#say", "again");
@@ -349,6 +351,7 @@ module.exports = {
     });
     await v.settle();
     t.is("said again, and a double-click isn't an answer", [await v.run(notice), await stayed(v)], [[LOSES, true], true]);
+    t.is("heard again", [await heard(v), await v.run(() => document.querySelector("#heard-update span") !== window.was)], [LOSES.slice(WORDS.length + 1), true]);
     await reload(v);
     t.is("pressed again", await v.run(notice), null);
     const w = await t.open("#bullpen/BP-31", { refuse: true, fleet: asks() });

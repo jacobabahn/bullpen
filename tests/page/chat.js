@@ -293,6 +293,21 @@ module.exports = {
     await v.sees("sent", () => [stage.posts, document.getElementById("say").value], [['bullpen/BP-34/tell {"text":"one two"}'], ""]);
   },
 
+  "The chat stays at its end as the hint under the message box grows and shrinks; scrolled up, it stays where it is": async (t) => {
+    for (const size of ["wide", "small", "phone"]) {
+      const v = await t.open("#bullpen/BP-26", { size }), high = () => document.getElementById("hint").offsetHeight;
+      const hint = (text) => v.run((x) => { act.hint = x && { text: x }; drawHint(); }, text);
+      const was = await v.run(high);
+      await hint("A longer hint. ".repeat(30));
+      t.is(`${size}: it grew, and the end is in sight`, [await v.run(high) > was, await v.atEnd()], [true, true]);
+      await hint(null);
+      t.is(`${size}: it shrank`, [await v.run(high), await v.atEnd()], [was, true]);
+      await v.run(() => { document.getElementById("scroll").scrollTop = 20; });
+      await hint("A longer hint. ".repeat(30));
+      t.is(`${size}: scrolled up`, await v.run(() => document.getElementById("scroll").scrollTop), 20);
+    }
+  },
+
   "A coordinator's composer says to it, and a reviewer's chat's goes to the worker, and says so": async (t) => {
     for (const [hash, post, says] of [["#bullpen/c4", "bullpen/c4/tell", "bullpen say"], ["#bullpen/BP-33/reviewer", "bullpen/BP-33/tell", "This goes to its worker"]]) {
       const v = await t.open(hash);

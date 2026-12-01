@@ -143,6 +143,24 @@ module.exports = {
     }
   },
 
+  "Its item is known as one of the clocks is put right while the page is open, and a slow answer is no such thing": async (t) => {
+    for (const by of [20e3, -20e3]) {
+      const v = await t.open("#bullpen/BP-34");
+      await v.run((ms) => { const was = Date.now(); Date.now = () => was + ms; stage.behind = ms; }, by); // the server's clock stays
+      await v.stage({ holding: "chat", chat: [...CHAT, { ...you("old", "yes"), at: iso(1) }] });
+      await v.go("#bullpen/BP-33");
+      await says(v, "yes");
+      await v.run((c) => { stage.chat = c; }, [...CHAT, { ...you("old", "yes"), at: iso(1) }, { ...you("y", "yes"), at: iso(0) }]);
+      await v.run(() => stage.release());
+      await v.sees(`${by} ms: read`, () => [chat.state, sends.length], ["ok", 0]);
+      t.is("the old one, and the one sent", [await v.run(mine, "yes"), await v.count("[data-send]")], [2, 0]);
+    }
+    const v = await t.open("#bullpen/BP-34");
+    const was = await v.run(() => ahead);
+    await v.run(() => noteClock({ headers: new Map([["Date", new Date(Date.now() - 12e3).toUTCString()]]) }, Date.now() - 12e3));
+    t.is("slow", await v.run(() => ahead), was);
+  },
+
   "An item goes to a message known to be sent before one of which it isn't known": async (t) => {
     const v = await t.open("#bullpen/BP-34", { stage: { answer: null } });
     await says(v, "yes");
@@ -387,6 +405,21 @@ module.exports = {
     await v.snapshot(asks("Another question?"));
     await v.send("chat", { items: [{ id: "m", kind: "said", html: "<p>x</p>" }] });
     t.is("its question has gone: it's in the chat", [await v.run(card), await v.count("#col > .unsent")], [[], 1]);
+  },
+
+  "A refused reply's Edit is off in >_, however it's come to, and on in the chat": async (t) => {
+    const v = await t.open("#bullpen/BP-31", { fleet: asks(), stage: { answer: { ok: false, error: "c4 isn't running" } } });
+    await v.focus("[data-reply] input");
+    await v.type("the old");
+    await v.key("Enter");
+    const edit = () => [...document.querySelectorAll("[data-again=edit]")].map((e) => !e.disabled);
+    await v.sees("refused", edit, [true]);
+    for (const n of [1, 2]) {
+      await v.go("#bullpen/BP-31/worker/term");
+      t.is(`in >_, from the chat (${n})`, await v.run(edit), [false]);
+      await v.go("#bullpen/BP-31");
+      t.is("in the chat", [await v.run(edit), await v.count(".card [data-send]")], [[true], 1]);
+    }
   },
 
   "A button of a bubble keeps the keyboard over a redraw, Retry leaves it on its bubble, and a letter typed on there is a letter only then": async (t) => {

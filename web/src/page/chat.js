@@ -165,9 +165,10 @@ async function readChat(sel, again = false) {
   const late = () => chat !== mine || mine.turn !== turn || mine.state !== was;
   if (!reread) drawItems(true);
   let res, body;
+  const from = Date.now();
   try {
     res = await fetch(chatUrl(sel), { headers: { Accept: "application/json" } });
-    noteClock(res);
+    noteClock(res, from);
     body = await res.json().catch(() => null);
   } catch (e) {
     if (late()) return false;

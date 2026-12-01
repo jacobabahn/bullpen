@@ -68,7 +68,8 @@ $("reload").addEventListener("click", (e) => {
   if (reloadWaits()) return drawNotice();
   if (!keepPage() && losable() && (!update.stuck || e.detail > 1)) { // a double-click isn't an answer
     update.stuck = true;
-    return drawNotice();
+    drawNotice();
+    return heardUpdate.replaceChildren(h("span", {}, reloadSays())); // each press that's held back is answered
   }
   location.reload();
 });

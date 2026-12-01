@@ -42,7 +42,10 @@ function hintEl(sel, isCoord, off) {
 
 function drawHint() {
   const sel = route(), old = $("hint");
-  if (sel && old) old.replaceWith(hintEl(sel, isCoordId(sel.id), offFor(sel)));
+  if (!sel || !old) return;
+  const toEnd = keepEnd();
+  old.replaceWith(hintEl(sel, isCoordId(sel.id), offFor(sel)));
+  toEnd(); // it may be more lines now, or fewer
 }
 
 // ----- the cursor in the message box -----

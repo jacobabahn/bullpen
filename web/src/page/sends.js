@@ -15,9 +15,10 @@ const APART = 5000; // how much earlier than it's sent, by the server's clock, a
 
 // Each: {n, at, kind: "tell" or "reply", agent ("repo/id"), from (the chat it's sent from), to
 // (the chat its item comes in), ask (the question a reply answers), raw (as typed), text (as
-// sent), now (not to wait in its queue), state, why, said, turn, end, before, item}. `state`: waiting (for its turn), going, taken,
+// sent), now (not to wait in its queue), state, why, said, turn, end, before, item, over}. `state`: waiting (for its turn), going, taken,
 // refused or unknown. `before`: the items with its words its chat had already, or null when
 // that isn't known. `item`: its chat's own, {id, kind}. `end`: when one sent, with none, goes.
+// `over`: the turn that took it in was heard to end (working.js).
 let sends = [];
 let sendNo = 0;
 
@@ -39,7 +40,7 @@ function sendFrom(sel, kind, raw, ask, now = false) {
 
 /** At the end of what's sent, to go in its turn. */
 function put(s) {
-  Object.assign(s, { at: Date.now(), state: "waiting", why: "", said: "", item: null, end: 0, before: hadAlready(s) });
+  Object.assign(s, { at: Date.now(), state: "waiting", why: "", said: "", item: null, end: 0, over: false, before: hadAlready(s) });
   sends.push(s);
   next(s.agent);
   drawSends(true, s);
@@ -73,7 +74,7 @@ function answered(s, turn, out) {
   else if (s.state === "unknown" && out.lost) return;
   else if (out.lost) notSent(s, "unknown", "The server's answer didn't come, so it isn't known whether this was sent.");
   else {
-    s.item = null; // an item that looked like it wasn't
+    Object.assign(s, { item: null, over: false }); // an item that looked like it wasn't
     const why = out.error || "it wasn't sent";
     notSent(s, "refused", /nothing was sent/.test(why) ? `${upper(why)}.` : `Not sent: ${why.replace(/\.$/, "")}.`);
   }
@@ -181,7 +182,7 @@ function sendEl(s) {
 
 /** Is it a reply to the question its task asks now; and is that question's card in the chat? */
 const asked = (s, r) => s.kind === "reply" && asksFor(r) && (r.task.why || "") === s.ask;
-const cardsOn = () => !!chat && chat.state === "ok" && !!$("col");
+const cardsOn = () => !!chat && chat.state === "ok" && (route() || {}).view === "chat";
 const onCard = (s, r) => asked(s, r) && cardsOn();
 /** Is there a line its words can go back to? */
 function replyLine(s) {
