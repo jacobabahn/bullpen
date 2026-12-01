@@ -124,9 +124,19 @@ fn input_box(lines: &[Line]) -> Option<(usize, usize)> {
     (top + 1 < bottom && text(&lines[top + 1]).starts_with('❯')).then_some((top, bottom))
 }
 
+/// The input box's upper rule, on a screen's plain lines.
+pub fn input_box_in(lines: &[&str]) -> Option<usize> {
+    let bottom = lines.iter().rposition(|l| rule(l))?;
+    let top = (0..bottom).rev().find(|&i| rule(lines[i]))?;
+    (top + 1 < bottom && lines[top + 1].starts_with('❯')).then_some(top)
+}
+
 fn is_rule(l: &Line) -> bool {
-    let line = text(l);
-    let line = strip(&line);
+    rule(&text(l))
+}
+
+fn rule(line: &str) -> bool {
+    let line = strip(line);
     line.starts_with("───") && line.ends_with('─')
 }
 

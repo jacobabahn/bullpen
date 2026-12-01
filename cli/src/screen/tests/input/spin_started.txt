@@ -1,0 +1,24 @@
+
+● No: 1009 × 997 = 1,005,973, which is 5,973 from a million, while 1001 × 1002 =
+  1,003,002, which is only 3,002 away, so 1001 × 1002 is closer.
+
+✻ Brewed for 2s · done 11:38 AM
+
+❯ Think hard with no tools: is 1013 times 991 closer to a million than 1003     
+  times 1004? Explain at length in your head, answer in one line.               
+
+● Yes: 1013 × 991 = 1,003,883, which is 3,883 from a million, while 1003 × 1004
+  = 1,007,012, which is 7,012 away, so 1013 × 991 is closer.
+
+✻ Sautéed for 1s · done 11:38 AM
+
+❯ Think very hard with no tools: is 10007 prime? check the divisors one by one  
+  in your head, answer in one line.                                             
+
+✶ Mulling… 
+  ⎿  Tip: Use ctrl+v to paste images from your clipboard
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · esc to interrupt · ← 1 agent

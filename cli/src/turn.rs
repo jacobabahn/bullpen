@@ -1,0 +1,45 @@
+//! `_turn`: whether a task's worker or reviewer, or a coordinator, is working in a turn now,
+//! as JSON, for bullpen web's working line: `{secs, doing, tool}` (each null when it isn't
+//! known), `false` when no turn runs, `null` when that isn't known. It only reads the pane.
+
+use crate::agents::agent;
+use crate::args::{flag, pos, Arg, Args, Nargs};
+use crate::host::{Running, Turn};
+use crate::whose_pane::{named, Pane, COORDINATOR, REPO};
+use bullpen_core::json::dumps_line;
+use bullpen_core::Res;
+use serde_json::{json, Value};
+
+const TURN: &[Arg] = &[
+    pos("id", Nargs::Maybe, "the task, like BP-3 (none with --coordinator)"),
+    flag("--review", "its reviewer's, not its worker's"),
+    COORDINATOR,
+    REPO,
+];
+
+pub fn cmd_turn(argv: &[String]) -> Res<i32> {
+    let a = Args::parse("_turn", argv, TURN);
+    let agent = match named("_turn", TURN, &a)? {
+        (_, Pane::Task(t)) if a.flag("--review") => agent(&t, "reviewer"),
+        (_, Pane::Task(t)) => agent(&t, "worker"),
+        (_, Pane::Coordinator(_, agent)) => agent,
+    };
+    let turn = match agent.id.is_empty() {
+        true => Turn::Unknown,
+        false => agent.turn()?,
+    };
+    println!("{}", dumps_line(&said(&turn)));
+    Ok(0)
+}
+
+fn said(turn: &Turn) -> Value {
+    match turn {
+        Turn::Unknown => Value::Null,
+        Turn::Idle => json!(false),
+        Turn::Runs(Running { secs, doing, tool }) => json!({
+            "secs": secs,
+            "doing": doing.map(|d| d.word()),
+            "tool": tool.as_ref().map(|(text, at)| json!({"text": text, "at": at})),
+        }),
+    }
+}

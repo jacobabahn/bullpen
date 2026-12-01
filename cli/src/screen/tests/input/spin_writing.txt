@@ -1,0 +1,24 @@
+
+
+❯ Think very hard with no tools: is 10007 prime? check the divisors one by one  
+  in your head, answer in one line.                                             
+
+● Yes, 10007 is prime: none of the primes up to 97 (just under √10007 ≈ 100)
+  divides it, and the remainders range from 2 (for 23 and 29) to 67 (for 71).
+
+✻ Cogitated for 5s · done 11:41 AM
+
+❯ Read a.txt, then run 'sleep 5' (description: Wait five seconds), then write   
+  250 words about tea.                                                          
+
+● Waiting five seconds
+  ⎿  $ sleep 5
+ 
+✽ Befuddling… (12s · ↓ 200 tokens)
+  ⎿  Tip: Size a workflow in your prompt: try "use at most 5 agents", or set a 
+     default with Dynamic workflow size in /config
+  
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · esc to interrupt · ← 1 agent

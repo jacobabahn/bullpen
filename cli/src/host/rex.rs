@@ -4,9 +4,10 @@
 //! commands are `crate::rex`'s.
 
 use super::steer::{Ask, Now};
-use super::{Agent, Host, State, SETTLE};
+use super::{Agent, Host, Running, State, Turn, SETTLE};
 use crate::rex;
 use crate::screen::prompt::{read_prompt, Prompt};
+use crate::screen::spinner::{spinner_in, Doing, Spinner};
 use crate::screen::{compacting_in, screen_state, shell_running};
 use bullpen_core::json::{py_str, truthy, Obj};
 use bullpen_core::timeutil::seconds_since;
@@ -29,6 +30,35 @@ fn bare(state: &'static str) -> State {
         msg: String::new(),
         age: None,
     }
+}
+
+/// Does Rex's record of a pane's program say it's Claude Code?
+pub fn is_claude(r: &Obj) -> bool {
+    let app = match text_of(r, "effective_app") {
+        app if app.is_empty() => text_of(r, "app"),
+        app => app,
+    };
+    app == "claude-code"
+}
+
+/// A turn, by a record that says working and the screen. The record says that too once the
+/// turn is over and something of its own runs on in the background: "1 shell still running"
+/// is its message then, or the screen's line says it waits for an agent.
+fn turn_of(r: &Obj, screen: &str) -> Turn {
+    let msg = text_of(r, "msg");
+    let left = msg.starts_with(|c: char| c.is_ascii_digit()) && msg.ends_with(" still running");
+    let (secs, doing) = match spinner_in(screen) {
+        Some(Spinner::Running { secs, doing }) => (secs, doing),
+        Some(Spinner::Waiting) => return Turn::Idle,
+        None if left => return Turn::Idle,
+        None => (None, None),
+    };
+    let compacting = compacting_in(&msg, "");
+    Turn::Runs(Running {
+        secs,
+        doing: if compacting { Some(Doing::Compacting) } else { doing },
+        tool: (!msg.is_empty() && !left && !compacting).then(|| (msg, text_of(r, "updated_at"))),
+    })
 }
 
 impl Host for Rex {
@@ -165,6 +195,20 @@ impl Host for Rex {
             return Ok(None);
         }
         Ok(crate::news::suggestion_in(&self.read_end(a, 40, true)?.join("\n")))
+    }
+
+    /// Its status record says whether (and is gone with its program, or its pane); the
+    /// screen is read only while that says working, for the rest.
+    fn turn(&self, a: &Agent) -> Res<Turn> {
+        let Some(r) = self.status(a)? else {
+            return Ok(Turn::Unknown);
+        };
+        match text_of(&r, "state").as_str() {
+            "working" if !is_claude(&r) => Ok(Turn::Runs(Running::default())),
+            "working" => Ok(turn_of(&r, &self.read_end(a, 60, false)?.join("\n"))),
+            "idle" | "done" => Ok(Turn::Idle),
+            _ => Ok(Turn::Unknown),
+        }
     }
 
     fn show(&self, repo: &Repo, a: &Agent) -> Res<()> {

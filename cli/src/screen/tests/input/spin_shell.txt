@@ -1,0 +1,24 @@
+ 
+
+● Background command "Sleep 25 seconds in background" completed (exit code 0)
+
+● The background sleep 25 finished with exit code 0. Nothing else is pending.
+
+✻ Churned for 3s · done 11:42 AM
+
+❯ /compact                                                                      
+  ⎿  Compacted (ctrl+o to see full summary)
+  ⎿  Read a.txt (1 line)
+
+❯ Run 'sleep 15' with run_in_background true, then say ok and end your turn.    
+
+  Ran 1 shell command 
+
+● ok
+
+✻ Brewed for 3s · done 11:43 AM · 1 shell still running
+  You've used 93% of your 5-hour limit · resets 12pm (America/Los_Angeles) · …
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · 1 shell · ← 1 agent · ↓ to manage

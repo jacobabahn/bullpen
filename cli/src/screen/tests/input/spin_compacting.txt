@@ -1,0 +1,24 @@
+  body. Grind size, water temperature, and timing all change the result, and
+  small adjustments can turn a flat cup into a vivid one.
+ 
+  Coffee is also a daily ritual for millions of people. It marks the start of a
+  morning, fuels a long afternoon, and gives friends a reason to meet. For
+  something so simple, a roasted seed steeped in hot water, it carries a
+  surprising amount of culture, craft, and comfort.
+ 
+✻ Cooked for 6s · done 11:42 AM
+ 
+● Background command "Sleep 25 seconds in background" completed (exit code 0)
+ 
+● The background sleep 25 finished with exit code 0. Nothing else is pending.
+
+✻ Churned for 3s · done 11:42 AM
+ 
+❯ /compact                                                                      
+
+✽ Compacting conversation… (2s · ↓ 150 tokens)
+  
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · esc to interrupt · ← 1 agent

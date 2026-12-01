@@ -20,6 +20,7 @@ pub mod rex;
 pub mod steer;
 
 use crate::screen::prompt::Prompt;
+use crate::screen::spinner::Doing;
 use bullpen_core::json::{py_str, truthy, Obj};
 use bullpen_core::{Repo, Res};
 use serde_json::{json, Value};
@@ -38,6 +39,26 @@ pub struct State {
     pub kind: String,
     pub msg: String,
     pub age: Option<f64>,
+}
+
+/// Whether an agent is working in a turn.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Turn {
+    /// its host can't say, or it's at a prompt
+    Unknown,
+    /// no turn runs (a background shell or agent of its own may)
+    Idle,
+    Runs(Running),
+}
+
+/// What's known of a turn that runs.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Running {
+    /// how long it has run
+    pub secs: Option<u64>,
+    pub doing: Option<Doing>,
+    /// the tool it started last, in its host's words, and when they came: it may have ended
+    pub tool: Option<(String, String)>,
 }
 
 /// What bullpen asks of the host its agents run on. Each call names the agent by an
@@ -109,6 +130,9 @@ pub trait Host: Sync {
     /// The message it suggests sending it next, while it's idle with nothing typed; None
     /// when there's none, it's working or at a prompt, or it's gone. Fails when it can't be read.
     fn suggestion(&self, a: &Agent) -> Res<Option<String>>;
+
+    /// Whether it's working in a turn now, and what's known of that turn.
+    fn turn(&self, a: &Agent) -> Res<Turn>;
 
     /// Show it to the person, and put away whatever of bullpen's it shows instead.
     #[allow(dead_code)] // `go` and the hide key show and hide Rex panes (boards too) on Rex
@@ -244,6 +268,10 @@ impl Agent {
 
     pub fn suggestion(&self) -> Res<Option<String>> {
         self.host.suggestion(self)
+    }
+
+    pub fn turn(&self) -> Res<Turn> {
+        self.host.turn(self)
     }
 
     #[allow(dead_code)] // as Host::show

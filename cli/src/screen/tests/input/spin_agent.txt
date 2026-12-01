@@ -1,0 +1,24 @@
+ 
+
+● The background sleep 15 finished with exit code 0. Nothing else is pending.
+
+✻ Cogitated for 1s · done 11:43 AM
+
+❯ Start one Agent (subagent_type Explore, run_in_background true) with prompt   
+  'run the Bash command: sleep 8; then report', say ok and end your turn; do    
+  nothing else.                                                                 
+
+● Explore(Run sleep 8 and report)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+● ok
+
+✻ Waiting for 1 background agent to finish
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← 1 agent · ↓ to manage
+
+  ● main
+  ◯ Explore  Run sleep 8 and report                        4s · ↓ 10.5k tokens

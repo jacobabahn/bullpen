@@ -4,6 +4,7 @@
 //! no compaction is in the way, and no other message would go with it unasked. It types
 //! nothing. What the key does is in docs/web.md (Send now).
 
+use super::rex::is_claude;
 use super::Agent;
 use crate::rex;
 use crate::screen::compacting_in;
@@ -141,7 +142,7 @@ fn look(a: &Agent, ask: &Ask) -> Res<Look> {
 
 /// What's in the way in the pane, whatever is queued there.
 fn in_the_way(status: &Obj, plain: &str) -> Option<String> {
-    let why = if !runs_claude(status) {
+    let why = if !is_claude(status) {
         "Rex doesn't say that Claude Code runs in its pane"
     } else if s(status, "state") == "blocked" || read_prompt(plain).is_some() {
         "it's at a prompt, which comes first"
@@ -173,15 +174,6 @@ fn not_to_press(q: &Queue, ask: &Ask) -> Option<String> {
         n => (format!("{n} other messages are"), "they"),
     };
     Some(format!("{n} queued in its pane, and {them} would go too"))
-}
-
-/// Does Rex's record of the pane's program say it's Claude Code?
-fn runs_claude(status: &Obj) -> bool {
-    let app = match s(status, "effective_app") {
-        "" => s(status, "app"),
-        app => app,
-    };
-    app == "claude-code"
 }
 
 #[cfg(test)]

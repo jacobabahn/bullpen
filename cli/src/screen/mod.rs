@@ -1,10 +1,12 @@
 //! What Claude Code's screen in a pane says, for the Rex host (host/rex.rs): a background
 //! shell of its own still running, compacting, what it is doing (a spinner, a question,
-//! its prompt: `screen_state`), the prompt it is at (prompt.rs), and the messages it has
-//! queued (queue.rs). The Python's regexes are matched by hand.
+//! its prompt: `screen_state`), the prompt it is at (prompt.rs), the messages it has
+//! queued (queue.rs), and the line a running turn has (spinner.rs). The Python's regexes
+//! are matched by hand.
 
 pub mod prompt;
 pub mod queue;
+pub mod spinner;
 
 use bullpen_core::paths::is_word;
 use bullpen_core::text::{is_space, splitlines, strip};
