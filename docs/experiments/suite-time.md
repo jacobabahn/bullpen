@@ -336,8 +336,9 @@ What's left:
   37.6-38.1 (60 each, three runs each way in turn, load 2.6-3.3). The gain on the suite is
   far smaller than the estimate: test_review, test_queue and test_flow 25.1-25.2 -> 24.1-24.2
   (4%), test_coordinators, test_news and test_triage 24.9-25.8 -> 22.6-23.3 (about 9%) CPU-s
-  (8 jobs, three runs each way in turn, load 3-6). A third was what the whole `up` costs, and
-  git is only part of that: most is `rex` and bullpen's own start.
+  (8 jobs, three runs each way in turn, load 3-6).
+  The 6 to 8 calls that went cost about 1.3 ms each, 8-10 ms of an `up`'s 45-49; the rest
+  (the calls left, `rex`, and bullpen itself) wasn't split.
 - **The binaries one after the other.** `cargo test` runs each crate's in turn (about 9 s
   with 8 threads now); side by side needs another runner.
 - **`the_image_look_leaves_every_cell_blank...`** (L34) didn't fail in 165 runs of the
