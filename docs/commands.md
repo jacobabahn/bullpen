@@ -40,6 +40,7 @@ bullpen go BP-1 --switch        # and have the Rex app show its session (mission
 bullpen hide          # put the worker pane you're in away (into its capsule, or the background)
 bullpen board         # the task board, a live list of tasks to switch between (see board.md)
 bullpen guide                       # the coordinator's guide for this repository: only the sections its settings bring (--all: every section)
+bullpen config --agent antigravity   # the agents are agy, without permission prompts (docs/antigravity.md); --agent claude: back
 bullpen news --recent --all-repos   # the last 20 news lines of every repository (N: the last N); moves no cursor
 bullpen pick          # type part of any open task, in any repository, and go to it (the cmd+; j picker)
 bullpen pick --filter "lgn"   # just print the open tasks matching, best first

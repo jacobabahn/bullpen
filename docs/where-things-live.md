@@ -17,7 +17,9 @@
   record (`turns/<ID>.json` beside the tasks) keeps its `session` and `transcript`, and a
   coordinator's `news-<id>.wait` keeps them as `chat`, with when (`at`), for each
   coordinator in the pane; whichever of a coordinator's two was recorded last is its own.
-  An agent that isn't Claude Code has none.
+  An [Antigravity](antigravity.md) agent's is `~/.gemini/antigravity-cli/brain/<ID>/`, its
+  `chat` recorded when its first turn ends or it runs `ready`, `finish` or `verdict`. Any
+  other agent has none.
 - Each task's timeline, for `bullpen stats`: `timeline/<ID>.jsonl` beside the tasks.
   See [Stats](stats.md).
 - News: `news.log` beside the tasks (each line names the coordinators it is for,

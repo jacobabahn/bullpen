@@ -38,8 +38,8 @@ machine's tailnet name), and `--web-port PORT`, the HTTPS port `tailscale serve`
 it on the tailnet (unset: the port in `web_host`, as in `box.tail1234.ts.net:8444`,
 else 443; see [bullpen web](web.md#running-it)). The commands
 (`worker`, `reviewer`, `coordinator_cmd`, `tour`) have no flags: set them in either
-`config.json` by hand, or set all four at once with `--agent antigravity` (or back with
-`--agent claude`; see [Antigravity](antigravity.md)). `risk_paths`, the paths whose change makes a ready task's
+`config.json` by hand, or all four with `--agent antigravity` (which skips its permission
+prompts: see [Antigravity](antigravity.md)) and back with `--agent claude`. `risk_paths`, the paths whose change makes a ready task's
 risk high or medium, has its own flags, for one repository only: `bullpen config
 --risk-path PATTERN --level high|medium --why "..."` adds or changes a path and
 `--remove-risk-path PATTERN` drops one. `--risk-large-lines` (400) is how many changed
@@ -58,8 +58,7 @@ values that are just the default, so the global ones apply there.
 `bullpen config --auto-accept on` accepts approved tasks by themselves (off by
 default; see [Auto-accept](accept.md#auto-accept)). `bullpen config --news wake` changes how news reaches the coordinator (`type`
 by default; `wake` writes a hook into the repo's `.claude/settings.local.json` and needs Claude Code
-as the coordinator, `monitor` has a Claude Code coordinator follow it with its Monitor tool, and
-`wait` has any coordinator wait on `bullpen news --wait` in the background; see [News](news.md)). `bullpen config --merge squash` changes how `accept` merges (`rebase` by default;
+as the coordinator, `monitor` has the coordinator follow it with its Monitor tool; see [News](news.md)). `bullpen config --merge squash` changes how `accept` merges (`rebase` by default;
 `squash` or `merge`). `bullpen config --commits conventional` has `ready` refuse a task
 with a commit whose first line isn't `type(scope)!: summary` (`none`, any first line, by
 default; see [Conventional commits](commands.md#conventional-commits)). `bullpen config --stuck-after 45` sets how many minutes a
@@ -167,11 +166,10 @@ on its reviewer and goes to its coordinator (or to you, with none running), whos
 `bullpen config --model opus` sets the model for workers and reviewers (follow-up
 and light reviews too); `--worker-model`, `--reviewer-model` and
 `--reviewer-followup-model` set one each (`--tour-model` the tour agent's, see
-[Guided review tours](tours.md)). It takes anything `claude --model` or `agy --model`
-does (a Claude alias like `opus`, or a full model ID like `gemini-4-neon-high`), and
-`default` lets the agent pick again. Bullpen adds `--model` when it starts Claude Code
-or Antigravity, in place of any `--model` in its command (bare Claude aliases `opus`,
-`sonnet` and `haiku` are ignored for `agy`); it leaves other agents' commands alone. (To use a `--model` written in the
+[Guided review tours](tours.md)). It takes anything `claude --model`
+does (an alias like `opus`, or a full model ID), and `default` lets Claude Code pick
+again. Bullpen adds `--model` when it starts an agent, in place of any `--model` in its
+command; it leaves other agents' commands alone. (To use a `--model` written in the
 command instead, set `worker_model` or `reviewer_model` back to `null` in `config.json`,
 or `bullpen config --unset worker_model` when it was only set for this repository.) `bullpen config` shows the models in
 use, and `bullpen show BP-3` the one a worker was started with.

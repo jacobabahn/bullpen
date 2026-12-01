@@ -45,7 +45,7 @@ Bullpen reads that record when the worker's turn ends:
 - Otherwise: "BP-3 ended its turn without `ready`", as before. So is a turn the
   hook didn't see (one you interrupted: Claude Code runs no Stop hook then).
 
-A worker that isn't Claude Code gets no hook. `bullpen doctor` says when a running
+An [Antigravity](antigravity.md#the-hooks-it-writes) worker has a hook of its own; any other that isn't Claude Code gets none. `bullpen doctor` says when a running
 Claude worker has none (`workers`), and `doctor --fix` writes it again. Reviewers
 have none: they end in a verdict, and their screen's footer still tells a running
 shell.

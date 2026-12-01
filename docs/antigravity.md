@@ -1,96 +1,103 @@
 # Antigravity
 
-bullpen runs agents in Rex panes; by default they are Claude Code. The
-Antigravity CLI (`agy`) works as the coordinator, the workers, the reviewers and
-the tour agent too:
+Bullpen's agents are Claude Code unless you say otherwise. The Antigravity CLI (`agy`)
+can be a worker, a reviewer, a coordinator or the tour agent:
 
 ```sh
 bullpen config --agent antigravity           # this repository
 bullpen config --global --agent antigravity  # every repository that doesn't set its own
 ```
 
-That sets `worker`, `coordinator_cmd` and `reviewer` to
-`["agy", "--dangerously-skip-permissions"]` and `tour` to `["agy"]` in
-`config.json` (`--agent claude` puts the defaults back). Then `bullpen up` as
-usual.
+That sets `worker`, `reviewer` and `coordinator_cmd` to
+`["agy", "--dangerously-skip-permissions"]` and `tour` to `["agy"]`; `--agent claude` puts
+the defaults back. To mix agents, set the commands one by one in `config.json`: a worker
+can be Antigravity and its reviewer Claude Code, or the other way round. A running agent
+stays what it is; the next one started is the new one. Nothing here is on in a repository
+whose commands don't run `agy`.
 
-## What works
+**`--dangerously-skip-permissions` means Antigravity asks before nothing**: it edits files
+and runs commands by itself. Only `--agent antigravity` writes it, and bullpen never adds
+it to a command that doesn't have it. To have it ask, put your own command in
+`config.json`, like `["agy", "--mode", "accept-edits"]`.
 
-Antigravity reports what it is doing to its terminal (working, idle, blocked on
-a permission or a question) with Rex's program status protocol, as Claude Code
-does. So the watcher, the board, `check`, a worker's end of turn and
-`stuck_after` all work without a plugin.
+## What has been tried
 
-The worker's and reviewer's first message is `--prompt-interactive` (in `agy`,
-`--prompt` is non-interactive print mode), and `resume` adds `--continue`, which
-continues the last conversation in the task's worktree. Bullpen also passes
-`--settings '{"trustedWorkspaces":["<worktree>"]}'` (unless you already pass
-`--settings` in `config.json`), so new worktrees are trusted for that session
-without modifying `~/.gemini/antigravity-cli/settings.json`. The coordinator's
-first message carries its guide, since `agy` has no `--append-system-prompt-file`.
+One task has been run live, its worker and first-round review, in 25 minutes, with no
+stall. Nothing else has been tried with a running `agy`:
 
-**Models.** `agy` takes `--model` in both interactive and headless runs, so
-`--model`, `--worker-model`, `--reviewer-model`, `--reviewer-followup-model`,
-`--tour-model`, `add --model`, `start --model` and `model` all work with any
-model ID from `agy models` (like `gemini-4-neon-high` or
-`gemini-3.8-flash-high`), and `default` lets Antigravity pick. Claude Code's
-bare short aliases (`opus`, `sonnet`, `haiku` — including the defaults of
-`reviewer_followup_model` and `tour_model`) are ignored for `agy`, so a Claude
-default or global setting doesn't fail an Antigravity run.
+- a second round, or any message typed to its worker;
+- `resume`, and a hand-back to a worker whose pane is gone;
+- its prompts, answered with `bullpen answer` or from the board or the page;
+- an Antigravity coordinator, and its news by `type` or `wake`;
+- its chats in `bullpen web`;
+- tours;
+- changing a repository from one agent to the other and back.
 
-**Tours** run `agy --output-format json --mode plan --json-schema ...` with the
-prompt on stdin and read-only `git` commands allowed via `--settings` (no
-`--dangerously-skip-permissions`), reading Antigravity's `structured_output`
-JSON result.
+Those are tested with fakes, with screens drawn as `agy` 1.5.13 draws them, and against
+the conversations it keeps, whose records have been looked at.
 
-**Worker Stop hook.** When a task's worker is `agy`, bullpen writes a named
-`Stop` hook (`bullpen-worker-stop`) to its worktree's `.agents/hooks.json`
-(git-ignored through `.git/info/exclude`, and skipped if the repo tracks
-`.agents/hooks.json`). On each turn end, `_worker_stop` reads `fullyIdle` and
-`transcriptPath` so triage defers while a background command is running and
-quotes the worker's last question when it stops without `ready`. `bullpen
-doctor` checks and fixes it alongside Claude Code's hook.
+## How it's started
 
-**News.** Three modes work with Antigravity:
-- `news = "type"` (the default), with draft detection for `agy`'s ruled `>` input box and multiline messages.
-- `news = "wake"`, which installs a fast repo-local `Stop` hook (`bullpen-news-wake`) in `.agents/hooks.json` (git-ignored through `.git/info/exclude`, never touching `~/.gemini/config/hooks.json` and removed when you switch back to `type` or Claude). Whenever the coordinator tries to end its turn without a background `bullpen news --wait` running, the hook returns `{"decision": "continue", ...}` so the coordinator arms the waiter before going idle. While the waiter is running, the hook returns `{}` immediately (user input stays unblocked) and `agy`'s reactive background-task wakeup delivers each news batch on stdout. `bullpen doctor` checks and fixes the hook and flags idle coordinators without a live waiter.
-- `news = "wait"`, the same background `bullpen news --wait` flow without writing `.agents/hooks.json` (useful if your repo tracks `.agents/hooks.json` in git). Both `wake` and `wait` are covered by bullpen's 60-second typed backstop if a waiter ever lapses.
+- Its first message is `--prompt-interactive`. A coordinator's carries its guide, as
+  Antigravity takes no file for one.
+- Its worktree (for a coordinator, the repository) is trusted for that session
+  (`--settings '{"trustedWorkspaces": [...]}'`), so it doesn't wait at the question
+  whether to trust it, and the hooks a repository commits for Antigravity run. With a
+  `--settings` of your own in the command, bullpen adds none. Bullpen writes nothing
+  under `~/.gemini`.
+- `resume` takes the worker's own conversation (`--conversation <ID>`): the one recorded,
+  else the one that opens with its task. With none, or when the worker was another agent
+  before, it begins anew, told its brief again.
+- A model is passed as `--model`. Claude Code's own names (`opus`, `sonnet`, `haiku`,
+  `fable`, `best`, `opusplan`, the defaults among them) aren't, so one set for Claude Code
+  doesn't reach `agy`: it picks its own.
+- A tour runs `agy --output-format json --mode plan --json-schema ...`, with a few git
+  commands that read allowed, and without `--dangerously-skip-permissions`.
+- Bullpen notes `agent: "agy"` on a task, its review or a coordinator that runs it, and
+  nothing on any other.
 
-**Answering prompts from the board.** Both numbered tool permission / single-select
-`ask_question` prompts (`> 1. ...`) and unnumbered arrow-key menus (like the
-workspace trust prompt `> Yes, I trust this folder` / `No, exit`) work with
-`bullpen prompt`, `bullpen answer`, and the board's `i`. Multi-select checkbox
-questions (`[x]`/`[ ]`) open in the pane (`bullpen go BP-3`).
+## What works, and what doesn't
 
-**`bullpen web`.** Antigravity coordinator, worker and reviewer chats work in
-[bullpen web](web.md): transcripts are read from
-`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`
-(or `$ANTIGRAVITY_APP_DATA_DIR/brain`), with conversation IDs recorded by `up
---here`, `news --wait`, and the `Stop` hooks (and matched from the opening
-prompt before the first hook fires). Tool calls, `ask_question` cards,
-`news --wait` batches, permission prompts and arrow-key menus all work from
-the web page.
+Antigravity tells its terminal what it's doing with Rex's program status, as Claude Code
+does: the watcher, the board, `check`, a worker's end of turn and `stuck_after` go by it.
 
-## What differs
+| | With Antigravity |
+|---|---|
+| What is the person's (the guards) | The same. They go by the pane and the process a worker or reviewer was started with, not by what runs there. |
+| A draft in its input | Held for, as with Claude Code: its `>` box between two rules is read. |
+| `tell --now`, `say --now`, Send now | Don't work, and say so: only Claude Code's queue can be read. The message is typed, and nothing is pressed. Antigravity takes it as its own Queued Messages setting says. |
+| A message sent from the page | The same. One typed while it works shows as sent until it's taken in: a queue of its isn't in its conversation. |
+| Suggestions | None. |
+| The working line | Says that it works, with no time and no words. None for a coordinator whose `news --wait` runs: Antigravity says it works as long as a command of its does. |
+| Prompts (`prompt`, `answer`, the board's `i`, the page) | A numbered menu is answered by its number. A menu of arrows (its question whether to trust a folder) is answered by moving to the option, and Enter only once the screen says it's there. A question with several answers is for its pane. |
+| A worker waiting on its own command | The same ([Triage](triage.md#a-worker-that-ended-its-turn)), by a hook of its own. |
+| News | `type` and `wake`. `monitor` needs Claude Code: `config` and `up` refuse it, and `--agent antigravity` changes `monitor` to `type`. |
+| Accepts by the person | Wake the coordinator as they do with Claude Code. |
+| The usage limit | Is Claude's: it doesn't hold Antigravity's workers, and a limit of Antigravity's own isn't read. |
+| `bullpen web`'s chat | Its conversations are read from `~/.gemini/antigravity-cli/brain` (or `$ANTIGRAVITY_APP_DATA_DIR/brain`): by the ID recorded, else by their opening words. |
 
-- **Permissions.** `--agent antigravity` passes
-  `--dangerously-skip-permissions` so workers, reviewers and coordinators can
-  edit files and run commands without stopping on every prompt (`agy --mode
-  auto` needs Antigravity's terminal sandbox, which isn't available on every
-  host). On a host with the sandbox, or with your own `permissions.allow` rules
-  in `~/.gemini/antigravity-cli/settings.json`, you can replace that flag with
-  `--mode auto` or `--mode accept-edits` in `config.json`.
-- **News by monitor** (`bullpen config --news monitor`) needs Claude Code's
-  Monitor tool; with an Antigravity coordinator, `config --news monitor` and
-  `up` refuse it, and `config --agent antigravity` switches `monitor` back to
-  `type`. Switching between `--agent claude` and `--agent antigravity` while on
-  `wake` keeps `wake` and swaps `.claude/settings.local.json` and
-  `.agents/hooks.json` automatically.
-- **The usage limit** is Claude's subscription limit: a Claude usage limit does
-  not block starting or queueing Antigravity workers, and Antigravity's own
-  limits are not read by `bullpen start` and the watcher.
+## News by wake
 
-Mixing is fine: `worker` may be Antigravity while `reviewer` and
-`coordinator_cmd` stay Claude Code, or the other way round. `--agent
-antigravity` is only a shortcut for all four commands; set them one by one in
-`config.json` to mix.
+Antigravity's hooks can't wait in the background, but it wakes an agent when a command it
+left running ends. So the coordinator runs `bullpen news --wait` in the background: it
+ends with the next batch of news, and the coordinator acts on it and starts it again. Its
+Stop hook has a turn that ended by itself go on, once, when none runs. A turn you
+interrupt, or one that ends in an error, isn't held: news then waits for the next turn, or
+a minute for the [backstop](news.md), which types it. A `news --wait` says when not to
+start it again (news comes another way now, it's paused, another runs).
+
+## The hooks it writes
+
+Both are in a `.agents/hooks.json`, under names of their own, and everything else in the
+file is left as it is:
+
+- `bullpen-worker-stop`, in a worker's worktree: what the worker waits on when its turn
+  ends. It goes with the worktree, or when the worker is another agent's.
+- `bullpen-news-wake`, in the repository's root, with `news` at `wake`. It goes when news
+  is anything else, or the coordinator another agent's (Claude Code's hook is written then).
+
+While one is there `.git/info/exclude` has a line for the file, which goes with the last,
+so a `hooks.json` you mean to commit later isn't ignored; a file or folder bullpen leaves
+empty goes too. A `hooks.json` that git tracks, or that is behind a link, is never
+written: a worker there does without its hook, and `wake` is refused. `bullpen doctor`
+checks both, and `--fix` writes or removes them.
