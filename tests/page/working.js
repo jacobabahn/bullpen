@@ -98,8 +98,10 @@ module.exports = {
     t.is("on its way", await v.run(line), null);
     await v.run(() => stage.release());
     await v.sees("typed", line, JUST);
+    await v.settle();
     await v.send("chat", { items: [{ id: "y", kind: "you", text: "hello", at: iso(0) }] });
     t.is("its item is there", await v.run(line), JUST);
+    await v.settle();
     await v.send("working", on({ ms: 300 }));
     t.is("it works", await v.run(line), ["Working", "0 s", ""]);
     await v.settle();
