@@ -167,8 +167,7 @@ async fn follow(
             Err(Unfound::Nothing) => {}
         }
     }
-    let mut look = tokio::time::interval_at(tokio::time::Instant::now() + LOOK_EVERY, LOOK_EVERY);
-    look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut look = tokio::time::interval(LOOK_EVERY);
     loop {
         let then = tokio::select! {
             _ = tx.closed() => return,
@@ -196,26 +195,22 @@ async fn follow(
         };
         match (then, &place) {
             (Then::Wait, _) | (_, None) => continue,
-            (Then::Look, Some(p)) => {
-                let found = start(&all, p, None).await;
-                look.reset();
-                match found {
-                    Ok((f, _)) => {
-                        old = false;
-                        let same = |o: &On| o.path == f.path && o.source == f.source;
-                        if on.as_ref().is_some_and(same) {
-                            continue; // nothing to send
-                        }
-                        on = Some(f);
+            (Then::Look, Some(p)) => match start(&all, p, None).await {
+                Ok((f, _)) => {
+                    old = false;
+                    let same = |o: &On| o.path == f.path && o.source == f.source;
+                    if on.as_ref().is_some_and(same) {
+                        continue; // nothing to send
                     }
-                    Err(Unfound::Old) if !old => {
-                        (on, old) = (None, true);
-                        send(&tx, none(p)).await;
-                        continue;
-                    }
-                    Err(_) => continue, // what's shown stays
+                    on = Some(f);
                 }
-            }
+                Err(Unfound::Old) if !old => {
+                    (on, old) = (None, true);
+                    send(&tx, none(p)).await;
+                    continue;
+                }
+                Err(_) => continue, // what's shown stays
+            },
             (Then::Whole, _) => {}
         }
         if let (Some(o), Some(p)) = (&mut on, &place) {
