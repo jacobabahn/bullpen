@@ -5,7 +5,7 @@
 //! A session or block that Python has as None is "" here: Rex is given `-s` only for a
 //! session there is.
 
-use bullpen_core::fail::Res;
+use bullpen_core::fail::{fail, Res};
 use bullpen_core::json::{py_str, s, truthy, Obj};
 use bullpen_core::paths::rex;
 use bullpen_core::proc::{run, Done};
@@ -47,11 +47,13 @@ pub fn rex_send(session: &str, block: &str, text: &str) -> Res<()> {
     Ok(())
 }
 
-/// Type a message (a line, or several) into a terminal and press Enter.
+/// type_into, failing when it doesn't go through: without the words, which a failed command
+/// that's quoted would have.
 pub fn rex_type(session: &str, block: &str, text: &str) -> Res<()> {
-    rex_send(session, block, text)?;
-    run(&rex_argv(session, &["send-key"], &["-b", block, "enter"]), true)?;
-    Ok(())
+    match type_into(session, block, text)? {
+        None => Ok(()),
+        Some(why) => fail(format!("couldn't type into its pane: {why}")),
+    }
 }
 
 /// Press keys in a pane, one after another. None if it went through, else why not.
