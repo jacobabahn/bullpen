@@ -24,6 +24,9 @@ never runs it itself:
 tailscale serve --bg unix:/Users/you/.local/state/bullpen/web.sock
 ```
 
+On Linux the line starts with `sudo`: there Tailscale lets only root serve a Unix socket
+(or an operator who may run `sudo tailscale`).
+
 Run that once: `tailscale serve` keeps it, across restarts, until `tailscale serve
 reset`. Tailscale then serves the page over HTTPS at your machine's tailnet name
 (`https://box.tail1234.ts.net/`), to your tailnet only. Never use `tailscale funnel`,
@@ -72,16 +75,24 @@ Whoever can use the page can type into agents running as you, so it lets in only
   unset, it's the login this machine is logged in to Tailscale as (`tailscale status
   --json`). A tagged device, or a user shared into your tailnet, has another login or
   none, and is refused.
-- **Only your machine's name and the page's port.** The request's `Host` must be
-  `web_host` (unset, this machine's tailnet name, from Tailscale) with `web_port`
+- **Only your machine's name and the page's port.** The name the browser asked for must
+  be `web_host` (unset, this machine's tailnet name, from Tailscale) with `web_port`
   (`box.tail1234.ts.net:8444`); on 443 the port may be left out, and on any other port
   it must be there. That stops a page elsewhere reaching it by DNS rebinding.
+  `tailscale serve` sends a Unix socket `Host: localhost` whatever was asked for, and
+  puts the browser's `Host` in `X-Forwarded-Host`, replacing any the browser sent. So
+  `Host` must be `localhost`, and `X-Forwarded-Host` the page's name: each there once,
+  and one name, not a list. Your machine's name as `Host` is refused: every Tailscale
+  that can serve a Unix socket (1.94 on) sends `localhost`.
+- **Never from the internet.** A request with `Tailscale-Funnel-Request`, which Tailscale
+  adds to a funneled one, is refused whatever else it carries.
 - **Only the page itself changes things.** A request other than a GET must be JSON, with
   `X-Bullpen: 1`, from the page's own origin (`Sec-Fetch-Site: same-origin`, or an
   `Origin` that is the page's, its port included), so another site open in your browser can't post to it.
 - **Anyone else sees nothing**: a bare 403, no body, for the page, its files and the API
   alike. Each refusal is a line in `~/.local/state/bullpen/web.log` with why, the login
-  (if there was one) and the host it asked for: look there when the page won't open.
+  (if there was one), the `Host` and the forwarded host: look there when the page won't
+  open.
 
 Every answer has `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`
 (no inline script, nothing from another site, never in a frame),
@@ -109,40 +120,89 @@ it doesn't start and says which to set.
 
 | Route | Returns |
 | --- | --- |
-| `GET /` | the page (and its `/app.js`, `/app.css`, and `/screen.css`, the screen's colours) |
-| `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, with each task's and coordinator's `group`, and the tasks closed in the last two days after the open ones |
-| `GET /api/chat/{repo}/{id}?who=&before=` | an agent's chat: `{agent, source, items, cursor, more}` (below) |
+| `GET /` | the page (and its scripts, each at its name, as `/app.js`; `/app.css`, `/themes.css`; and `/screen.css`, the screen's colours) |
+| `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, with each task's and coordinator's `group`, each coordinator's `chat` (`{session, since}`: its conversation recorded last, and the latest it is known to have started or had a turn), and the tasks closed in the last two days after the open ones |
+| `GET /api/chat/{repo}/{id}?who=&before=` | an agent's chat: `{agent, source, why, items, cursor, transcript, more}` (below) |
 | `GET /api/screen/{repo}/{id}?who=` | the end of an agent's pane's screen: `{lines, at, prompt, error}` (below) |
 | `GET /api/prompt/{repo}/{id}` | the prompt the agent is at: `{who, question, options, id, asked, review, draft}`, or `null` ([below](#prompts)) |
 | `GET /api/diff/{repo}/{id}` | `bullpen diff`'s change: `{files: [{path, added, removed, uncommitted, untracked, binary, hunks: [{at, lines}]}], note, cut}` |
 | `GET /api/tour/{repo}/{id}[?step=N]` | `bullpen tour --show --json` (each step's note as `html`), or step N with its hunks as `change` |
 | `POST /api/act/{repo}/{id}/{action}` | an action: `tell`, `reply`, `answer`, `accept`, `drop`, `start`, `resume`, `tour` or `go` ([below](#acting-from-the-page)) |
-| `GET /events?watch={repo}/{id}[/{who}]&cursor=N&screen=1` | the event stream: `fleet` (the snapshot, on connecting and whenever it changes; its `id` grows with each), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), with `screen=1` `screen` (its pane's screen, when it changes), `done` (a slow action ended), and `ping` every 15 seconds |
+| `GET /events?watch={repo}/{id}[/{who}]&cursor=N&transcript=T&source=S&screen=1&last=ID` | the event stream: `fleet` (the snapshot, on connecting and whenever it changes), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), with `screen=1` `screen` (its pane's screen, when it changes), `done` (a slow action ended), and `ping` every 15 seconds; each with an `id` to go on from ([below](#when-the-stream-drops)) |
 
 Each open task in the snapshot also has `confirm`: what Accept and Drop ask first, in
 the board's words (`{accept, drop, force}`, each `{ask, risky}`; `accept` is null
-unless it's ready or finished). A task's `group` is where the page's sidebar puts it: `needs` (it needs you, it
-stopped, or it's ready or finished, waiting on your accept or close), `done` (closed in
-the last two days) or `active` (the rest). A coordinator is `needs` when it's blocked
-at a prompt, else `active`.
+unless it's ready or finished). A task's `group` is what ⌘K, `n` and the page's counts go
+by: `needs` (it needs you, it stopped, or it's ready or finished, waiting on your accept
+or close), `done` (closed in the last two days) or `active` (the rest). A coordinator is
+`needs` when it's blocked at a prompt, else `active`.
 
 ## The page
 
-The page is three files (`web/src/page/`: `index.html`, `app.js`, `app.css`), built into
-the program: plain JavaScript and the system's fonts, nothing fetched from anywhere
-else. It draws what the server sends and decides little itself.
+The page is the files in `web/src/page/` (`index.html`, `app.css`, `themes.css` and a script for each
+thing it does), built into the program as they are (`web/src/page.rs`): plain JavaScript
+with no build step, and the system's fonts, nothing fetched from anywhere else. Its
+scripts share one scope and run in the order `index.html` names them, once the page is
+read: `base.js` (what they all use) first, `app.js` (which starts the page) last. Only
+`themes.js` (the theme) and `width.js` (the sidebar's width) run before them, so that
+both are there at the first paint. The page draws what the server sends and decides little itself.
 
-- **The sidebar** has every repository's coordinators and the tasks open or closed in
-  the last two days, in the server's three groups, each row with the board's mark, its
-  words and its repository. **Needs you**: what needs you or stopped, then what's ready
-  or finished, then a coordinator blocked at a prompt, the one waiting longest first;
-  one that has needed you over 5 minutes has its age in a filled pill. **Active**: a
-  repository at a time, its coordinators, then its tasks in review, working, with the
-  coordinator, queued. **Done**: closed in the last two days, newest first. The tab's
-  title counts what needs you. It updates with each `fleet` event.
-- **⌘K** (ctrl-K) finds any row by ID, title or repository; its first row is the next
-  that needs you. **n**, anywhere but a text box, goes straight there, and on to the
-  next each time.
+- **The sidebar** has a section for each coordinator, in the server's order until you move
+  them (below); it doesn't change as things do. Its header is the coordinator's row: its
+  repository, its ID, its mark, its state and a short count ("Working · 2 running, 1
+  queued"), and the counts of what in it needs you, stopped, and is ready or finished. It
+  stays at the top while its tasks scroll under it. Pressing it opens its chat; the arrow
+  beside it opens and closes the section (with alt held, every section). A second
+  coordinator in the same pane says "Same pane as bullpen's c4" in place of its state. Its
+  tasks are under it: what needs you, what stopped, then what's ready or finished (each
+  the longest waiting first), in review, working, with the coordinator, queued, each with
+  the board's mark, its ID, title and age. What needs you, stopped, is ready or finished
+  has its words under its title (a ready one's risk first), and a queued one what it waits
+  on; the rest say theirs in the tooltip and the chat. The words are the board's without
+  its keys ("r resumes it"). **Done**, at the end, is a closed line with its count (closed
+  in the last two days, newest first). A task with no coordinator, or one that isn't
+  listed, is under its repository's first; a repository with none has a section of its
+  own. **Quiet**, a closed line at the bottom, has the coordinators that are gone and have
+  nothing that needs you, ready or finished, with whatever else is theirs.
+- **What needs you** is on the amber wash where it is: a task's row, or the header of a
+  coordinator blocked at a prompt, which says the prompt. What stopped is on a red one. One
+  that has needed you over 5 minutes has its age in a filled pill. A section opens by itself
+  when something in it starts to need you (or stops); a closed one has an amber bar, or red
+  when it only hides what stopped. The counts at the top are everything's, in words ("2 need
+  you", "1 stopped", "3 ready"), with an arrow when some are scrolled out of sight that way, always on one line:
+  press one to go to the next of its kind, the one waiting longest first. The tab's title
+  counts what needs you or stopped, or else what's ready. The sidebar updates with each
+  `fleet` event, in place: it keeps its scroll place, the keyboard's and what's moving.
+- **Its order is yours**: drag a section by its header (with a mouse or trackpad, at any
+  width over 720 px), or press alt and an arrow on it. A drag starts after 5 px, so a
+  press is still a press, and the arrow only opens and closes. While a drag lasts the
+  header is in your hand, its tasks hidden, a line shows where it lands, and the list
+  scrolls near its edges; Esc, or letting go outside the list, puts it back. What happens
+  meanwhile is drawn once you let go; a section that goes ends it. Tasks within a section,
+  Done and Quiet aren't moved. The order is kept in the browser: a coordinator that's new
+  goes after the others, and one that comes back has its place (the latest 50 to go have
+  theirs kept). A repository's only coordinator has the place of the one before it,
+  whatever its number; with two or more, a new number is a new coordinator. **Default
+  order**, at the list's end, goes back to the server's; it's there only when yours
+  differs. `j` `k`, the arrows, Tab and the counts' arrows go by what's shown; `n`, ⌘K and
+  the counts' own steps stay by how long something has waited.
+- **Its keys** are the board's letters, from anywhere on the page, for the sidebar and the
+  task that's open ([Keys](#keys)); `?` lists them.
+- **The sidebar's width** is set by dragging its right edge: from 260 px to what leaves
+  the main part 420 (Esc during a drag puts it back, and a double-click sets the usual
+  356). The edge takes the keyboard too: left and right move it 16 px, Home and End go to
+  its limits, Enter sets the usual. The list keeps its place meanwhile. A window too small
+  for the width shows what fits, and a bigger one has it back.
+- **⌘K** (ctrl-K) finds any row by ID, title or repository, in the server's groups (Needs
+  you, Active, Done); its first row is the next that needs you. **n** ([Keys](#keys))
+  goes straight there, and on to the next each time: what needs you or stopped
+  first, then what's ready or finished, then a coordinator blocked at a prompt. Going to a
+  row opens its section.
+- **What's open and closed**, the coordinator last opened, the sections' order and the
+  sidebar's width are kept in the browser, as the theme is; with its storage refused they
+  last for the visit. A page opened with no address goes to that coordinator, or the first
+  live one in the list (its own choice isn't kept as the last opened); on a phone it opens
+  on the list.
 - **The address** names what's shown: `#bullpen/BP-3` (a task's worker),
   `#bullpen/BP-3/reviewer` (its reviewer, once it has one: the header switches between
   them), `#bullpen/c1` (a coordinator), and with `/term` at the end its pane's screen
@@ -154,35 +214,151 @@ else. It draws what the server sends and decides little itself.
   compacted", "Interrupted"), errors in red, and the cards that ask (below). What the agent said is the item's `html` (escaped by the server), else its
   text as plain text; everything else goes in as text. A server that doesn't serve
   chats yet gets "Chat isn't served yet".
-- **`>_`**, beside Chat in the header, shows the agent's pane's screen in place of its
-  chat: the end of it, in its colours, on a dark terminal panel in both themes, in a
-  monospace face sized so 80 columns (or its widest line) fit across, from 13 down to
-  9 px; narrower than that, it scrolls sideways. It updates with each `screen` event
+- **The header** is one bar saying what's shown: its mark, its title on one line (whole in
+  its tooltip), and under it its ID, where it stands, the model (the worker's, or in a
+  reviewer's chat the reviewer's) and its repository, when the title doesn't name it. On
+  its right are Worker/Reviewer (once there's a review), `>_`, and `⋯` with Open in Rex and
+  Drop (when there's either: [Acting from the page](#acting-from-the-page)). The role is
+  said only where nothing else does (a reviewer's chat with no review to switch from). A
+  `fleet` event redraws it in place: an open menu stays open, with the keyboard.
+- **The strip**, right above the message box, in the chat and in `>_`, has what there is to
+  decide, and is there only when there's something to do: a ready task's risk (its reason
+  in the tooltip), the size of its change and its pull request, or "Local branch"; a
+  finished one's the same; in review, which round; a stopped one's why; what a queued one
+  waits on; and their buttons. It's green when it's ready or finished, and has a red edge
+  when it stopped. A task that needs you has its card in the chat, and no strip. A chat
+  (or a screen) at its end stays there when the strip comes and goes.
+- **`>_`**, a button in the header, shows the agent's pane's screen in place of its
+  chat, and is pressed while it does (it goes back to the chat): the end of it, in its colours, on a dark terminal panel, the same in every theme, in a
+  monospace face sized so 80 columns (or its widest line) fit across, from 13 px down to
+  9 (11 on a phone); narrower than that, it scrolls sideways. It updates with each `screen` event
   (the stream is opened again with `screen=1`, from the chat's `cursor`, so the chat
   misses nothing meanwhile). Under it are the prompt's options as keys, when its agent
   waits at one, pressed as a card's are (`answer`, with the prompt's ID, so a prompt that
   changed meanwhile is refused and nothing is pressed: [Prompts](#prompts)), and the
   chat's composer (`tell`, or a coordinator's `say`). No other keys.
-- **Light and dark** follow the system; the sidebar's sun button switches, and the page
-  remembers it in that browser.
+- **On a phone** (720 px wide or less) the sidebar is a screen of its own, as wide as the
+  phone, with the row you were on outlined, and a chat has a back button to it. Worker/Reviewer is a row under the
+  header, the strip's words are on one line and its buttons on the next, 44 points tall with
+  Accept the widest, a card's options are at
+  least 50 points tall, and a drawer takes the whole screen. The page never scrolls
+  sideways: a wide table, code and the pane's screen scroll in their own boxes. On any
+  touch screen the inputs are 16 px, so Safari doesn't zoom in, the header's and the
+  strip's buttons are 44 px, and the page keeps clear of
+  the notch and the home indicator (`env(safe-area-inset-…)`).
+- **Its colours** are a theme's, in its light or its dark side, picked from the sidebar's
+  button at the top (a moon, or a sun in the dark) or with `t` ([Themes](#themes)).
+
+### Themes
+
+The button's menu has two choices, kept apart in that browser: Light, Dark or System (the
+system's, as it changes), and the theme. Each theme shows a few of its own colours, in the
+side it would show now. One pressed applies at once and the menu stays open, to try another.
+The arrows move in it, `⏎` chooses, `esc` closes it (as does a press or Tab out of it). With
+nothing kept, or something that isn't a theme, or the browser's storage refused, it's Bullpen
+and System, and what's picked then lasts for the visit.
+
+| Theme | Light | Dark | Based on |
+| --- | --- | --- | --- |
+| Bullpen | | | its own, the default |
+| Catppuccin | Latte | Mocha | Catppuccin's palette (Mocha's blue is a little deeper) |
+| Gruvbox | light | dark | Gruvbox's palette (its aqua is the green, as its own is too near its yellow, and its blue is made bluer, as that's near the aqua) |
+| Rosé Pine | Dawn | Main | Rosé Pine's palette (it has no green, so that one is ours, and Dawn's blue, its pine, is a little stronger) |
+| Solarized | light | dark | Solarized's palette (its green's hue turned 18° from its yellow's) |
+| Tokyo Night | Day | Night | Tokyo Night's palette (Day's text is the Light one's, as Day's is blue, and its amber is Day's orange, as its yellow is a brown; Night's blue is a little deeper) |
+| High contrast | | | black and white, its text at 7:1 |
+
+- **The colours mean the same in each**: amber needs you, red stopped or risky, green ready,
+  blue in review, none of them the theme's accent (the focus ring, and the filled buttons that
+  aren't Accept). Bullpen's accent is its blue, as it always was. The marks keep their shapes,
+  and in review's blue is kept apart from working's grey, as their marks are the same shape.
+- **What's off looks off**: in Bullpen it's faded, in the others, where its words have to be
+  read, it has no fill and a dashed edge, and its words and key are the quiet ink. A message
+  that's waiting is the same: a dashed edge in place of its fill.
+- **They can be read**: text is at least 4.5:1 on what it's drawn on (7:1 in High contrast),
+  marks, bars, focus rings, the outline of what's selected and a card's edge 3:1. Where a
+  published colour falls short its lightness is moved until it's enough: the light sides'
+  amber, green, red and quiet greys mostly (darker), and in the dark Gruvbox's, Rosé Pine's
+  and Solarized's red or blue (lighter). Bullpen's own two sides are as they were: their
+  quietest grey, the light side's amber and its edge, the outline of what's selected and the
+  words in a button that's off are below that.
+- **A theme is two blocks of `web/src/page/themes.css`**, the same tokens in each, and a line
+  in `themes.js`; every other rule uses the tokens. `tests/test_web_themes.py` checks both and
+  measures the main pairs. `>_` is the same dark panel in all of them.
+
+### Keys
+
+The letters are the board's ([Board](board.md)). They're for the page only: none is sent to
+an agent's pane.
+
+| Key | Does |
+| --- | --- |
+| `j` `k` | highlight the next or previous row of the sidebar, from the one highlighted, or with none the row that's open. The highlight is the keyboard's place (its focus ring): it opens nothing, and a redraw keeps it. Rows in a closed section are skipped |
+| `⏎` | open the row highlighted |
+| `h` `l` | close or open its section: `h` goes from a task to its header first, `l` from an open header to its first task |
+| `↓` `↑` `←` `→` | the same as `j` `k` `h` `l`, once the keyboard is in the sidebar; `Home` and `End` are its first and last row |
+| `alt+↑` `alt+↓` | on a section's header, move the section one place up or down; the header keeps the keyboard, and its new place is said to a screen reader. Not for one in Quiet |
+| `n` | open the next that needs you |
+| `⌘K` | jump to any row (or `ctrl-K`) |
+| `a` | ask to accept the task that's open, or to close a finished one |
+| `d` | ask to drop it |
+| `y` | yes to the question on screen |
+| `esc` | one thing a press, the one on top first: close ⌘K, the list of keys, the `⋯` menu, the question (as Cancel) or the drawer, or leave the message box or a reply line |
+| `v` `g` | its diff, its tour |
+| `s` `r` | start it, when it's queued; resume it, when it stopped |
+| `i` | the cursor in the message box |
+| `t` | pick [the theme](#themes), and light or dark: nothing on a phone's chat, where there's no sidebar. (On the board `t` tells an agent; here that's `i`.) |
+| `?` | the list of keys, and away again; the sidebar's `?` button opens it too (not on a phone) |
+
+- **A letter does what the task's button for it does** (in the strip, or Drop in `⋯`, which
+  needn't be open; its tooltip has the key), to the
+  task that's open, never the row highlighted; nothing when that button isn't there or is
+  disabled, nor while the page is Reconnecting.
+- **Accept takes two keys**: `a` only asks. The question is the task's it names: it closes
+  when another is opened, or when that one isn't as it was (it was ready, and isn't now).
+  One that changes while it shows (its words, red, the task's risk or its review's verdict)
+  takes no `y`, Enter or Space for a second after, by when the key went down; nor does
+  one that ⌘K, the list of keys or the themes' menu was over. `y` waits for Reconnecting to pass.
+- **Drop anyway has no key**: `y` doesn't answer it and Cancel has the focus when it opens
+  (or what you're typing in keeps it). Click it, or Tab to it.
+- **A held key does nothing** after its first press, but for `j` `k` and the arrows: a held
+  Enter doesn't press the button a question puts under it.
+- **Letters do nothing** in a text field, with ctrl, alt or ⌘ held, while composing, or
+  while ⌘K is open; under a question only `y`, `esc` and `?` work, in a drawer or the
+  list only `esc` and `?`, and in the themes' menu only its own keys, `esc` and `⌘K`. In the `⋯` menu the arrows, `Home` and `End` go through it, `⏎`
+  chooses, `esc` and Tab close it, and the one letter that works is `d`, when Drop is in it. What's typed on while a message or a reply is being sent, in the
+  half second after a reply's `⏎`, or when a text field goes from under it (a card answered
+  elsewhere), isn't taken for letters either, until a pause of 2 seconds.
+- **Afterwards** the keyboard is back where it was (a row, a task's button, `⋯`) or on the
+  page, never in the message box: after a message is sent the cursor goes back there (and to
+  a reply's line when it's refused) only if you haven't gone elsewhere meanwhile. A drawer
+  has the keyboard when it opens, and again after ⌘K or the list, so the arrows scroll it.
 
 ## Chats
 
 An agent's chat is read from its Claude Code transcript: a task's worker
 (`/api/chat/bullpen/BP-3`, or `?who=worker`), its reviewer (`?who=reviewer`), or a
 coordinator (`/api/chat/bullpen/c1`), named by its repository's name and its ID. The
-transcript is the one whose session ID bullpen recorded when it started the agent (the
-task's `chat`, its review's, the coordinator's entry's: see [Where things
-live](where-things-live.md)), else the newest in the agent's folder under
-`~/.claude/projects/` whose title is the agent's `-n` name (an agent started before
-bullpen recorded them).
+transcript is the one whose session ID bullpen recorded (the task's `chat`, its
+review's, a coordinator's: see [Where things live](where-things-live.md)), else the
+newest in the agent's folder under `~/.claude/projects/` whose title is the agent's `-n`
+name (an agent started before bullpen recorded them). A coordinator's is the one
+recorded last: by `up` on its entry, or by its Stop hook when a turn ends (`config --news
+wake`; `up --here` in its pane records it whatever its news). So after a `/clear` its chat
+moves at the end of the next turn.
+
+A chat matched by title is a guess, and says so in small type under its first message. A
+coordinator's guess that was last written before it started, or before its last turn, is
+an earlier conversation and isn't used: its chat is empty, and says why.
 
 | Field | What it is |
 | --- | --- |
 | `agent` | `{repo, id, who, title, mode}`: `who` is `worker`, `reviewer` or `coordinator`; the transcript's title and permission mode, or `null` |
-| `source` | how the transcript was found: `recorded`, `title` (matched by title), or `none` (no transcript yet, or an agent that isn't Claude Code: no items) |
+| `source` | how the transcript was found: `recorded`, `title` (matched by title), or `none` (no transcript yet, a guess too old to be its own, or an agent that isn't Claude Code: no items) |
+| `why` | why the chat is empty, when none is recorded and its guess was too old; else `null` |
 | `items` | the last 200 items, oldest first; with `before=ID`, the 200 before that item (a 404 when it isn't one) |
 | `cursor` | the byte offset the transcript is read to |
+| `transcript` | which transcript that is, in a word (never its name); `null` with none |
 | `more` | whether there are items before these: "Earlier" asks for them with `before` set to the first one's `id` |
 
 An unknown repository, task or coordinator is a 404, and a `who` that isn't `worker` or
@@ -210,18 +386,44 @@ line (a line still being written waits for the next read).
 transcript, and only that one. A change to it is read within about 30 ms (100 ms at
 most while writes keep coming), and every watched transcript is read once a second
 whatever was heard, in case a change was missed. What a read made or changed comes as
-one `chat` event, `{items, cursor}`: new items, and items that changed, by their `id` (a
+one `chat` event, `{items, cursor, transcript}`: new items, and items that changed, by their `id` (a
 tool line whose call finished, a question answered, a queued message taken in). The
 page puts each where the item with its `id` is, or at the end.
 
-`cursor=N` is the `cursor` of the page of the chat the page has: on connecting, the
-stream first sends what changed since then, so nothing written between the two
-requests is missed. When the chat is to be drawn again from the start, the event is the
+`cursor=N&transcript=T&source=S` are the `cursor`, `transcript` and `source` of the page
+of the chat the page has: on connecting, the stream first sends what changed since then,
+so nothing written between the two requests is missed (the page opens its stream once the chat is
+read). When the chat is to be drawn again from the start, the event is the
 whole chat as `/api/chat` answers it, with `reset: true`: its agent's conversation
 moved to another transcript (its Stop hook moved its `chat` after a `/clear`), one was
-found where there was none, the file was written anew, the stream fell too far behind,
+found where there was none, its guess turned out to be the one recorded or (then the chat
+is empty) too old to be its own, the file was written anew, the stream fell too far behind,
 or its `cursor` is from before this server read the file (the page's stream reconnects
-after `bullpen web` restarts, on a rebuild) or past where it has read to.
+after `bullpen web` restarts, on a rebuild), past where it has read to, or another
+transcript's.
+
+### When the stream drops
+
+A phone that sleeps cuts its stream. Every event's `id` says where the stream is: which
+run of the server, the snapshot sent last, the last `done`, and how far the watched chat
+is read and how it was found (`web/src/resume.rs`). A browser opening a dropped stream
+again sends the last one it heard as `Last-Event-ID`; one the page opens itself (another chat, or a stream it gave
+up on) has it as `last`, with the chat's own `cursor`, `transcript` and `source`.
+The stream goes on from there, so nothing is lost and nothing comes twice:
+
+- **The snapshot**: only if it isn't the one the page has; else a `ping`, at once.
+- **The chat**: what changed since, as with `cursor`; whole (`reset`) when that can't be
+  told (above).
+- **Slow actions** that ended meanwhile (the last 64 of this run of the server's): their
+  `done`. A page knows its own by its `act`.
+- **The prompt and the screen**: as they are now, the prompt's `null` too, so a card that
+  went while the phone slept goes.
+
+An `id` from before `bullpen web` started again gets a fresh snapshot, and the page forgets
+the actions the earlier run took. The page opens its stream again when it's seen after being
+hidden for 5 seconds (or sooner, if its stream had dropped), when it's back online, and
+when it has heard nothing, not even a `ping`, for 40 seconds. A chat the server
+didn't answer for is read again every 3 seconds, and when a stream that dropped is back.
 
 ## Acting from the page
 
@@ -231,8 +433,9 @@ key, run by the server in the task's repository, with `REX_BLOCK` unset so it's 
 task or coordinator: a second, from this page or another, is refused (409) while the
 first runs. An action answers `{ok, said, error}`: the command's first line, or its
 error. Accept, drop, start, resume and writing a tour take seconds, so they answer
-`{ok, running: true}` at once, the task's mark spins, and what it said comes as a
-`done` event, `{repo, task, action, ok, said, error, force}`, to every page.
+`{ok, running: true, act}` at once, the task's mark spins, and what it said comes as a
+`done` event, `{act, repo, task, action, ok, said, error, force}`, to every page; the one
+that started it knows it by its `act`.
 
 | Action | Body | Runs |
 | --- | --- | --- |
@@ -249,10 +452,13 @@ error. Accept, drop, start, resume and writing a tour take seconds, so they answ
   into something half-typed in the input box (Enter would send it along): it says so,
   under the composer, and sends nothing. `say` types once the coordinator's input is
   empty, as it always has. What you sent shows as a faint bubble until its chat has it.
-- **The header's actions** are the task's keys on the board: a ready or finished task
-  has its risk, Diff, Tour (ready only), Drop and Accept (Close when it's finished); a
-  queued one Start; a stopped one Resume; one in review Diff and Tour; any agent
-  running, and a coordinator, Open in Rex (not on a phone: it moves the Rex app).
+- **The task's actions** are its keys on the board, as buttons in the strip above the
+  message box: a ready or finished task has Diff, Tour (ready only) and Accept (Close when
+  it's finished); a queued one Start; a stopped one Diff and Resume; one in review Diff and
+  Tour. The header's `⋯` has Drop (queued, stopped, ready and finished ones) and, for any
+  agent running, and a coordinator, Open in Rex (not on a phone: it moves the Rex app). Most
+  have [a key](#keys). While one runs, its button says so and none can be pressed; a drop
+  says so on `⋯` and in the strip.
   Accept and Drop ask first in the board's words, red when it's risky; a drop the
   worktree refuses (uncommitted changes) asks again, to drop anyway (`--force`).
 - **Diff and Tour** open in a drawer beside the chat: `bullpen diff`'s files, then
@@ -272,7 +478,7 @@ AskUserQuestion's "Review your answers". The screen itself isn't sent. Nothing i
 for an agent nobody watches.
 
 - **A permission prompt** (or a coordinator's own) is a card at the end of its chat:
-  the question, what it's about, and its options. A press posts `answer` with the
+  the question, what it's about, its options, and a link to its screen (`>_`). A press posts `answer` with the
   prompt's ID, so a prompt that changed meanwhile is refused and nothing is pressed;
   the card says so and shows the one there now. After "No, and tell Claude what to do
   differently" the composer asks "Tell it what to do instead".
@@ -307,7 +513,7 @@ chat.
 
 **A line is HTML the server escaped**: its text, with each run in a style a `<span>`
 whose classes say how it looks, never a style of its own (the page's CSP allows none).
-The screen is a terminal panel, the same in the page's light and dark: a dark
+The screen is a terminal panel, the same in every theme, light and dark: a dark
 background with light text, and xterm's 256 colours as they are, so each pair of
 colours reads as it did in the pane. `c0`…`c255` are the colours as text and
 `g0`…`g255` as a background; a true colour is the nearest of the 240 past the 16.

@@ -24,12 +24,13 @@ board runs. It updates by itself.
 ## What v1 is, and isn't
 
 **v1 is:**
-- the sidebar: every repository's coordinators and open tasks in three groups (Needs
-  you, Active, Done), with the board's marks, colours and words, and ⌘K to jump;
+- the sidebar: a section for each coordinator, across repositories, with its tasks under
+  it, what needs you highlighted in place, the board's marks, colours and words, and ⌘K to
+  jump;
 - a chat for each coordinator, worker and reviewer, from its Claude Code transcript;
 - prompt cards: a permission prompt (from the pane's screen), an AskUserQuestion
   (from the transcript), and a coordinator's `bullpen ask` question;
-- typing to a worker (`tell`) or a coordinator (`say`), and the header's actions:
+- typing to a worker (`tell`) or a coordinator (`say`), and the task's actions:
   accept, drop, diff, tour (read), start, resume;
 - `>_`: the pane's screen, live, in its colours;
 - pushed updates, a phone layout, light and dark;
@@ -72,9 +73,10 @@ board runs. It updates by itself.
    yes, these four.**
 5. **Server-sent events for pushes, POST for actions.** Updates only go one way; an
    action is a request with an answer. No WebSocket.
-6. **One static page with no build step**: `index.html`, `app.js` and `app.css`,
-   plain JavaScript, compiled into the program with `include_str!`. No framework, no
-   bundler, nothing fetched from the internet, so the repo stays Rust and Python.
+6. **One static page with no build step**: `index.html`, `app.css` and a few plain
+   scripts by what they do (`web/src/page/`), compiled into the program with
+   `include_str!`. No framework, no bundler, nothing fetched from the internet, so the
+   repo stays Rust and Python.
 7. **The page doesn't parse transcripts.** The server turns records into chat items
    and sends those, never a raw record (records carry system prompts, account IDs and
    e-mail addresses). See [Transcripts into chat](#transcripts-into-chat).
@@ -96,6 +98,7 @@ In `web/src/`:
 - `fleet.rs`: the snapshot (`bullpen_core::fleet`), read again when the state folder
   changes, with the coordinators' liveness from `bullpen repos --json` every 5 seconds.
 - `events.rs`: the event stream: what each client watches, and what to send it.
+- `resume.rs`: an event's `id`: where its stream is, so one that drops goes on from there.
 - `watch.rs`: `notify` on the state folder and on the transcripts being watched.
 - `act.rs`: running a `bullpen` command for an action: in the task's repository, with
   `REX_BLOCK` unset (so a `tell` is the person's, not `Coordinator: `), one at a time
@@ -103,7 +106,7 @@ In `web/src/`:
 - `markdown.rs`: what an agent said, from Markdown into escaped HTML.
 - `screen.rs`: a screen's lines with SGR codes into escaped HTML spans.
 - `screens.rs`: the screens `>_` has open: one poll a second each, while it's watched.
-- `page/`: the page's three files.
+- `page.rs` and `page/`: the page's files, and serving each.
 
 ### Routes
 Every route needs the checks in [Security](#security); without them the answer is a
@@ -112,14 +115,14 @@ bare 403. A task or coordinator is named by its repository's name and its ID
 
 | Route | Returns |
 | --- | --- |
-| `GET /` | the page (and `/app.js`, `/app.css`) |
+| `GET /` | the page (and its scripts and stylesheets, each at its name) |
 | `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, plus each task's group (`needs`, `active`, `done`) and the closed tasks of the last two days |
-| `GET /api/chat/{repo}/{id}?who=&before=` | `{agent, source, items, cursor, more}`: the last 200 items (`before`: the 200 before an item), the transcript's `source` (`recorded`, `title` or `none`), and `cursor`, the byte offset read to |
+| `GET /api/chat/{repo}/{id}?who=&before=` | `{agent, source, items, cursor, transcript, more}`: the last 200 items (`before`: the 200 before an item), the transcript's `source` (`recorded`, `title` or `none`), `cursor`, the byte offset read to, and `transcript`, which one that is in |
 | `GET /api/prompt/{repo}/{id}` | `bullpen prompt` (its JSON, with W2's `draft`) as a card: `{who, question, options, id, asked, review, draft}`; `who` is whichever agent is at the prompt (`coordinator` for a coordinator's, with `--coordinator`), `asked` the lines above the question, `review` an AskUserQuestion's "Review your answers" (the screen itself is `>_`'s) |
 | `GET /api/screen/{repo}/{id}?who=` | `{lines, at, prompt, error}`: the end of the pane's screen as HTML spans, and the prompt its agent waits at (its keys) |
 | `GET /api/diff/{repo}/{id}` | `bullpen diff ID` as `{files: [{path, added, removed, hunks}]}` |
 | `GET /api/tour/{repo}/{id}[?step=N]` | `bullpen tour ID --show --json`, or `--step N --json` |
-| `GET /events?watch={repo}/{id}[/{who}]&cursor=N` | the event stream (below); `cursor`, the chat page's, gets what changed since it first |
+| `GET /events?watch={repo}/{id}[/{who}]&cursor=N&transcript=T&last=ID` | the event stream (below); `cursor` and `transcript`, the chat page's, get what changed since it first |
 | `POST /api/act/{repo}/{id}/tell` `{text}` | `bullpen tell` (a worker); for a coordinator, `bullpen say --coordinator` |
 | `POST /api/act/{repo}/{id}/answer` `{key, prompt}` | `bullpen answer ID KEY --prompt PID` |
 | `POST /api/act/{repo}/{id}/reply` `{text}` | `bullpen reply` (the coordinator asked) |
@@ -128,22 +131,25 @@ bare 403. A task or coordinator is named by its repository's name and its ID
 
 A POST answers `{ok, said, error}`: the command's first line, or its error. Accept,
 drop, start, resume and writing a tour take seconds, so they answer at once with
-`{ok, running: true}`; the task's mark spins (from the event stream) until its file
-changes, and the line it said comes as a `done` event.
+`{ok, running: true, act}`; the task's mark spins (from the event stream) until its file
+changes, and the line it said comes as a `done` event with the same `act`.
 
 ### Events
 One stream per page, `EventSource('/events?watch=…')`; switching chats opens a new one.
 Each event has an `id`, so a stream that drops (a phone waking) resumes with
-`Last-Event-ID` and gets what it missed, or a fresh `fleet` when that's too old.
+`Last-Event-ID` (or `last`, in a stream the page opens itself) and gets what it missed, or
+a fresh `fleet`, and the chat whole, when that's too old. The `id` says where the stream
+is: the server's run, the snapshot's number, the last `done`'s and the chat's offset and
+transcript.
 
 | Event | When | Data |
 | --- | --- | --- |
-| `fleet` | on connecting, then whenever the snapshot changes | the whole snapshot (a few tens of KB; sent only when its hash changes) |
-| `chat` | the watched transcript grew | `{items, cursor}`: the new items, and items changed (a tool line whose call finished) by their `id`; or the whole chat as `/api/chat` has it, with `reset: true`, when it moved to another transcript, the file was written anew or the stream fell behind |
-| `prompt` | the watched agent is blocked: read every second while it is, sent when it changes | the card `/api/prompt` has, or `null` when the prompt is gone |
+| `fleet` | on connecting (unless the page has it), then whenever the snapshot changes | the whole snapshot (a few tens of KB; sent only when its hash changes) |
+| `chat` | the watched transcript grew | `{items, cursor, transcript}`: the new items, and items changed (a tool line whose call finished) by their `id`; or the whole chat as `/api/chat` has it, with `reset: true`, when it moved to another transcript, the file was written anew or the stream fell behind |
+| `prompt` | on connecting, then when it changes: read every second while the watched agent is blocked | the card `/api/prompt` has, or `null` when the prompt is gone |
 | `screen` | `>_` is open, every second while it changes | `{lines, at, prompt, error}` |
-| `done` | an action ran in the background finished | `{repo, task, action, ok, said, error, force}` (`force`: a drop the worktree refused) |
-| `ping` | every 15 seconds | nothing; keeps proxies and Safari from closing the stream |
+| `done` | an action ran in the background finished | `{act, repo, task, action, ok, said, error, force}` (`force`: a drop the worktree refused) |
+| `ping` | every 15 seconds, and on connecting with nothing missed | `{}`; tells the page it's open, and keeps proxies and Safari from closing the stream |
 
 ### From a change on disk to the page
 - **The snapshot.** As mission control: a recursive `notify` watch on the state folder,
@@ -205,11 +211,15 @@ The design:
     (no transcript) writes the turn record as before and moves no `chat`. The worker's turn goes in
     `turns/BP-3.json` as now; the reviewer's moves its review's `chat` and never touches
     the worker's record. The page follows a recorded `chat` when the hook moves it.
-    The coordinator's waiter keeps the path too.
+    The coordinator's waiter keeps its session and path too (in its wait file, and when),
+    for each coordinator in its pane; the page reads that or `up`'s, whichever was
+    recorded last.
 11. **Agents started before this ship** are matched by title: the newest `.jsonl` in
     the agent's folder whose `custom-title` is its `-n` name (a worker's by its `BP-3: `
     alone, since the task's title may have changed since). The chat says it was
-    matched by title (`source: "title"`), in small type under its first message.
+    matched by title (`source: "title"`), in small type under its first message. A
+    coordinator's that was last written before it started or had its last turn isn't
+    used: the chat is empty and says why.
 12. **A compacted conversation stays one file** (a `compact_boundary` record, then the
     summary and the rest): the chat shows "Conversation compacted" there and keeps what
     came before above it.
@@ -312,47 +322,93 @@ options that are buttons large enough for a thumb, each with its key.
 19. **One line.** A line break in what you type is sent as a space in v1 (as a paste on
     the board is), since typing a line break into the pane would send it early.
 
-### The header's actions
-20. **The task's keys, as buttons, through the same commands.** A ready or finished
-    task: its risk chip, the size of its change, where it stands, then Diff, Tour, Drop
-    and Accept. A queued task: Start. A stopped one: Resume. Accept and drop ask first,
+### The header and the task's actions
+20. **The task's keys, as buttons, through the same commands**, in a strip right above the
+    message box, with what there is to decide: what you decide is by where you type, and
+    the header is one bar saying what you're looking at (BP-256, which the person picked
+    from prototypes). A ready or finished task: its risk, the size of its change, its pull
+    request or "Local branch", then Diff, Tour and Accept (Close). In review: its round,
+    Diff and Tour. A stopped one: why, Diff and Resume. A queued one: what it waits on, and
+    Start. With nothing to do there's no strip, nor for one that needs you: its card asks.
+    Drop, which nobody presses often, is in the header's `⋯`. Accept and drop ask first,
     in the board's words (`board/src/model/confirm.rs`), risky ones in red; a drop the
-    worktree refuses offers "Drop anyway" (`--force`).
+    worktree refuses offers "Drop anyway" (`--force`). The board's letters press them for
+    the task that's open (`a` `d` `v` `g` `s` `r`): Accept takes two keys (`a`, then `y`
+    to the question, which is tied to the task it names), Drop anyway has none, and a
+    held key does nothing.
 21. **Diff and tour are read in a drawer** beside the chat (the whole screen on a
     phone): `bullpen diff`'s files, then their hunks; a tour's steps with their notes
     and hunks from `--step`. With no tour, Tour starts writing one and opens it when
     the task's file says it's written. Commenting stays on the board.
-22. **Open in Rex** (`bullpen go --switch`) on the Mac only: it moves the Rex app.
+22. **Open in Rex** (`bullpen go --switch`) on the Mac only, in the header's `⋯`: it moves
+    the Rex app.
 
 ### `>_`: the pane's screen
 23. **The end of the screen, in its colours**, from `bullpen peek --vt` (the coloured
-    lines the board's `p` shows), as the chat's other view, polled each second while
-    open. `screen.rs` turns SGR codes into spans with classes (the CSP allows no inline
+    lines the board's `p` shows), as the chat's other view (one `>_` button in the header,
+    pressed while it shows), polled each second while open. `screen.rs` turns SGR codes into spans with classes (the CSP allows no inline
     style): the screen is a terminal panel in one palette, a dark background and xterm's
-    256 colours as they are, the same in the page's light and dark (the page doesn't
+    256 colours as they are, the same in every theme, light and dark (the page doesn't
     theme the 16), so each pair reads as it did in the pane; a true colour is the
     nearest of the 240 past the 16; bold, dim, italic, underline, reverse. Never Rex's `--format html` passed through: the text is escaped, so
     nothing a pane prints can run in the page.
 24. **Its keys are the prompt's options** (through `answer`), and its line is `tell`'s.
-    No arbitrary keys in v1.
+    No arbitrary keys in v1: the page's own keys (decisions 20, 27) never go to a pane.
 
 ### Phone
-25. **The sidebar is a screen of its own**; a chat has a back button, its actions move
-    to a row under the header, the card's options grow to 50 points, inputs are 16
+25. **The sidebar is a screen of its own**; a chat has a back button, Worker/Reviewer
+    is a row under the header, the strip's buttons a row under its words, 44 points tall
+    with Accept the widest, the card's options grow to 50 points, inputs are 16
     points (so Safari doesn't zoom), and the composer sits above the home indicator.
     `>_` scrolls sideways rather than wrap a terminal's lines.
 
 ### The sidebar
-26. **Three groups, across repositories**, each row naming its repository:
-    - **Needs you**: what needs you or stopped, then what's ready or finished, then any
-      coordinator blocked at a prompt; the one waiting longest first, as `go --next
-      --all-repos` takes them. A task that needs you sits on the amber wash with its
-      bar; an age over 5 minutes turns into a filled pill.
-    - **Active**: each repository's coordinators (working, idle, gone), then its
-      tasks in review, working, the coordinator's, queued.
-    - **Done**: tasks closed in the last two days, dim.
+26. **A section for each coordinator**, across repositories, in the server's order until
+    you move them; it doesn't change as things do: you talk to one coordinator and watch
+    the tasks under it. (W6 built three groups by urgency; BP-248 replaced them.)
+    - **Its header is the coordinator's row**: its repository, its ID, its mark, its state,
+      a short count of its tasks and the counts of what waits on you in it. It opens its
+      chat; an arrow beside it opens and closes the section. It stays at the top while its
+      tasks scroll under it. A second coordinator in one pane says whose pane it shares in
+      place of its state.
+    - **Its tasks are under it**: what needs you, what stopped, ready and finished (each the
+      longest waiting first), in review, working, the coordinator's, queued. A task whose
+      coordinator isn't listed is under its repository's first, else in a section of the
+      repository's own: none is ever missing. Words are only where they matter: what needs
+      you, stopped, is ready or finished says its words, without the board's keys; the rest
+      is its ID and title, with its words in the tooltip and the chat (BP-250: two reviewers'
+      rounds, which found every row's words cost the titles their room).
+    - **What needs you is highlighted where it is**, with no group of its own: the amber
+      wash with its bar on the task's row, or on the header when it's the coordinator that
+      is blocked, with its prompt; an age over 5 minutes turns into a filled pill. What
+      stopped is red the same way. A section opens by itself when something in it starts to
+      need you; a closed one has the bar.
+    - **Done** is a closed line at a section's end, and **Quiet** one at the list's:
+      coordinators that are gone, with nothing that needs you, ready or finished.
+    - The counts at the top (amber, red, green) are in words, go to the next row of their
+      kind, and say which way one is that's scrolled out of sight. The server's groups
+      (`needs`, `active`, `done`) stay, for ⌘K and `n`.
+    - **Its width is the person's**: its right edge is dragged (or moved with the keys, as
+      a `separator`), from 260 px to what leaves the main part 420, where a card still
+      fits and the chat's header does; 356 to begin with, and on a double-click.
+      It's kept in that browser and there before the first paint; a window too small for it
+      shows what fits and changes nothing kept. A phone has no edge to drag (BP-252).
+    - **Their order is the person's**: a section is dragged by its header, or moved with alt
+      and an arrow, and the order is kept in that browser; a new coordinator goes last, and
+      a repository's only one keeps the place when its number changes. One button puts the
+      server's order back. Nothing else moves a section: not a snapshot, nor needing you
+      (BP-254). A drag holds the list's redraw; a phone or touch screen has none.
+    - A page opened with no address goes to the coordinator last opened in that browser,
+      else the first live one; a phone's stays on the list.
+    - **Its colours are a theme's** (BP-255): seven, each with a light and a dark side, and
+      Light, Dark or System kept apart from which, in that browser, on before the first
+      paint. Picked from the button at its top, or with `t`. A theme is only token values:
+      the meanings (amber, red, green, blue), the marks and `>_` are the same in all.
 27. **⌘K** finds any of them by ID, title or repository; `n` first, the next that needs
-    you. The page's title counts what needs you, so the tab says it.
+    you, the one waiting longest first, as `go --next --all-repos` takes them. Either opens
+    the section it goes to. `j` `k` highlight rows and `h` `l` close and open sections, as
+    the arrows do once in the sidebar, `⏎` opens the one highlighted, `i` goes to the
+    message box, and `?` lists the keys. The page's title counts what needs you, so the tab says it.
 
 ### Security
 The page types into agents running in auto mode: whoever can use it has a shell as the
@@ -364,18 +420,24 @@ person. The rule: it must give nobody a power they don't already have.
 29. **Reached through `tailscale serve`**, which proxies to a socket:
     `tailscale serve --bg unix:<state>/web.sock`. It serves HTTPS on the machine's
     tailnet name, only to the tailnet, and adds `Tailscale-User-Login` to each request,
-    replacing any the client sent. `bullpen web` prints this line; it never runs it.
-    Never `tailscale funnel`.
+    replacing any the client sent. `bullpen web` prints this line (with `sudo` on Linux,
+    where Tailscale lets only root, or an operator who may `sudo tailscale`, serve a Unix
+    socket); it never runs it. Never `tailscale funnel`: a funneled request
+    (`Tailscale-Funnel-Request`) is refused whatever else it carries.
 30. **Who.** A request's `Tailscale-User-Login` must be in `web_users` (a global
     setting). Unset, it is the login of the Tailscale user this machine is logged in
     as (`tailscale status --json`), so it works for the person alone with nothing to
     set. A tagged device or a shared-in user has another login, or none, and is refused.
     **Yours: yes, the machine's own login by default, `web_users` the override.**
-31. **Where.** The `Host` header must be the machine's tailnet name (`web_host`, else
-    from `tailscale status --json`), which stops DNS rebinding.
+31. **Where.** The name the browser asked for must be the machine's tailnet name
+    (`web_host`, else from `tailscale status --json`), with the page's port, which stops
+    DNS rebinding. For a Unix socket `tailscale serve` sets `Host` to `localhost`, and puts
+    the browser's `Host` in `X-Forwarded-Host`, replacing any it sent. So `Host` must be
+    `localhost` and `X-Forwarded-Host` the name, each sent once. The name as `Host` isn't
+    accepted: no Tailscale that serves Unix sockets (1.94 on) sends it.
 32. **What an unauthenticated request sees: nothing.** A bare 403 with no body, for the
     page, its files and the API alike; the refusal is logged (`web.log`, with the login
-    if there was one).
+    if there was one, the host and the forwarded host).
 33. **CSRF.** No cookies: the identity comes with every request. So a page on another
     site, opened in the person's browser on the tailnet, could post to the page. Each
     POST must have `Content-Type: application/json` and `X-Bullpen: 1` (a cross-site
@@ -388,7 +450,7 @@ person. The rule: it must give nobody a power they don't already have.
 35. **What's sent.** Chat items, never raw records; no attachment, system prompt or
     account record leaves the server.
 36. **Tests.** Every test talks to the socket in a temporary state folder, with the
-    identity header set and `web_users` and `web_host` set, so no test calls
+    headers `tailscale serve` sends and `web_users` and `web_host` set, so no test calls
     `tailscale` or opens a port, and no worker trips its permission checks by starting
     a server on a network address. A test checks the server refuses to start with a
     socket folder others can read.
@@ -465,13 +527,13 @@ Ten tasks. Wave 1 runs in parallel; each later wave needs the ones it names.
   arrive as one `chat` event; nothing raw (no `attachment`, no `session-owner`) in any
   answer. Rust for `markdown.rs`: each element it keeps, and hostile text (`<script>`,
   a `javascript:` link, an image) coming out inert.
-- **W6. The page: sidebar, ⌘K, chat.** The three groups, the marks, ⌘K, the chat's
-  bubbles, news lines, tool lines and dividers, light and dark, desktop first, as the
-  mockups have them (with the front-end design skill). *Tests:* Python: the page and
-  its files are served with the CSP, have no inline script and name no other origin.
-  The page itself has no test runner in this repository (Rust and Python only), so it
-  stays thin: it draws the server's items and posts actions, and the logic it would
-  need tests for (grouping, Markdown, escaping) lives in Rust.
+- **W6. The page: sidebar, ⌘K, chat.** Three groups (since replaced: decision 26), the
+  marks, ⌘K, the chat's bubbles, news lines, tool lines and dividers, light and dark,
+  desktop first, as the mockups have them (with the front-end design skill). *Tests:*
+  Python: the page and its files are served with the CSP, have no inline script and name
+  no other origin. The page itself has no test runner in this repository (Rust and
+  Python only), so it stays thin: it draws the server's items and posts actions, and the
+  logic it would need tests for (grouping, Markdown, escaping) lives in Rust.
 
 **Wave 3** (after W2 and W6; W7 and W8 in parallel)
 

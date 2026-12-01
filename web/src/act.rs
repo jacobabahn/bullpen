@@ -5,9 +5,10 @@
 //! resume, writing a tour) answers at once and sends what it said as a `done` event.
 
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 
@@ -32,8 +33,23 @@ pub struct Runner {
     bullpen: PathBuf,
     state: PathBuf,
     busy: Arc<Mutex<HashMap<String, String>>>,
-    done: broadcast::Sender<Value>,
+    started: AtomicU64,
+    ended: Mutex<Ended>,
+    done: broadcast::Sender<Done>,
 }
+
+/// A slow action that ended: its number, and its `done` event.
+pub type Done = (u64, Value);
+
+/// The slow actions that ended: how many, and the last of them, for a stream that missed some.
+#[derive(Default)]
+struct Ended {
+    n: u64,
+    last: VecDeque<Done>,
+}
+
+/// How many ended actions are kept.
+const KEPT: usize = 64;
 
 impl Runner {
     pub fn new(bullpen: &Path, state: &Path) -> Runner {
@@ -41,7 +57,9 @@ impl Runner {
             bullpen: bullpen.to_path_buf(),
             state: state.to_path_buf(),
             busy: Arc::default(),
-            done: broadcast::channel(64).0,
+            started: AtomicU64::new(0),
+            ended: Mutex::default(),
+            done: broadcast::channel(KEPT).0,
         }
     }
 
@@ -78,19 +96,40 @@ impl Runner {
         })
     }
 
-    /// The `done` events, for a stream.
-    pub fn done(&self) -> broadcast::Receiver<Value> {
-        self.done.subscribe()
+    /// A slow action's ID, in its answer and in its `done`: the page that started it
+    /// tells its end from any other's by it, and by its first part which run of the
+    /// server took it.
+    pub fn name(&self) -> String {
+        let n = self.started.fetch_add(1, Ordering::Relaxed) + 1;
+        format!("{}.{n}", crate::resume::server())
     }
 
-    /// Tell the streams a slow action ended.
-    pub fn finished(&self, repo: &str, id: &str, action: &str, said: &Said) {
+    /// The `done` events for a stream whose page has heard them up to number `since` (a
+    /// new page: 0): the number it has heard up to, those it missed (of the last KEPT),
+    /// and the ones to come, none of them twice.
+    pub fn done(&self, since: u64) -> (u64, Vec<Done>, broadcast::Receiver<Done>) {
+        let ended = self.ended.lock().unwrap();
+        let heard = since.min(ended.n);
+        let missed = ended.last.iter().filter(|(n, _)| *n > heard).cloned().collect();
+        (heard, missed, self.done.subscribe())
+    }
+
+    /// Tell the streams a slow action (its `name`) ended.
+    pub fn finished(&self, name: &str, repo: &str, id: &str, action: &str, said: &Said) {
         let mut v = said.json();
+        v["act"] = json!(name);
         v["repo"] = json!(repo);
         v["task"] = json!(id);
         v["action"] = json!(action);
         v["force"] = json!(action == "drop" && refused_dirty(&said.error));
-        let _ = self.done.send(v);
+        let mut ended = self.ended.lock().unwrap();
+        ended.n += 1;
+        let done = (ended.n, v);
+        ended.last.push_back(done.clone());
+        if ended.last.len() > KEPT {
+            ended.last.pop_front();
+        }
+        let _ = self.done.send(done); // in the lock: a stream joining has it once
     }
 }
 

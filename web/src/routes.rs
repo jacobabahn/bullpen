@@ -1,26 +1,23 @@
 //! The routes (docs/prd/web.md, Routes), each a few lines over the modules that do the
-//! work, all behind the checks in auth.rs. The page is three files in page/, compiled in,
-//! and the screen's stylesheet, made by screen.rs.
+//! work, all behind the checks in auth.rs. The page's files are page.rs's.
 
 use crate::act::Runner;
 use crate::auth::{check, Gate};
 use crate::chat::{self, Missing, Target};
 use crate::events;
 use crate::fleet::Latest;
+use crate::resume::At;
 use crate::screens::Screens;
-use crate::transcripts::Transcripts;
+use crate::transcripts::{Position, Transcripts};
 use axum::extract::{FromRef, Path, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use bullpen_core::chat::Source;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
-
-const INDEX: &str = include_str!("page/index.html");
-const APP_JS: &str = include_str!("page/app.js");
-const APP_CSS: &str = include_str!("page/app.css");
+use std::sync::Arc;
 
 /// What the routes share: the snapshot, the transcripts read, what runs bullpen's
 /// commands for the page (act.rs), and the screens polled.
@@ -40,37 +37,15 @@ impl FromRef<App> for Latest {
 
 pub fn app(gate: Arc<Gate>, app: App) -> Router {
     Router::new()
-        .route("/", get(index))
-        .route("/app.js", get(app_js))
-        .route("/app.css", get(app_css))
-        .route("/screen.css", get(screen_css))
         .route("/api/fleet", get(fleet))
         .route("/api/chat/{repo}/{id}", get(chat_page))
         .route("/api/screen/{repo}/{id}", get(screen))
         .route("/events", get(stream))
+        .merge(crate::page::routes())
         .merge(crate::act_routes::routes())
         .fallback(not_found)
         .with_state(app)
         .layer(axum::middleware::from_fn_with_state(gate, check))
-}
-
-async fn index() -> Response {
-    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], INDEX).into_response()
-}
-
-async fn app_js() -> Response {
-    ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], APP_JS).into_response()
-}
-
-async fn app_css() -> Response {
-    ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], APP_CSS).into_response()
-}
-
-/// The classes of a pane's screen, made once.
-async fn screen_css() -> Response {
-    static CSS: OnceLock<String> = OnceLock::new();
-    let css = CSS.get_or_init(crate::screen::css).clone();
-    ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], css).into_response()
 }
 
 /// The snapshot as it is now.
@@ -97,11 +72,12 @@ async fn chat_page(
     };
     let before = q.get("before").cloned();
     let read = tokio::task::spawn_blocking(move || {
-        let Some((path, source)) = place.find() else {
-            return before.is_none().then(|| chat::answer(&place, None, None));
+        let (path, source) = match place.find() {
+            Ok(found) => found,
+            Err(why) => return before.is_none().then(|| chat::answer(&place, Err(why), None)),
         };
         let page = app.transcripts.read(&path, source).page(before.as_deref())?;
-        Some(chat::answer(&place, Some(source), Some(page)))
+        Some(chat::answer(&place, Ok(source), Some(page)))
     });
     match read.await {
         Ok(Some(answer)) => Json(answer).into_response(),
@@ -134,17 +110,34 @@ fn refused(status: StatusCode, error: String) -> Response {
 }
 
 /// The event stream, with the chat `watch` names (`{repo}/{id}[/{who}]`), from the
-/// offset `cursor` a page of it was read to, and with `screen=1` its pane's screen.
-async fn stream(State(app): State<App>, Query(q): Query<HashMap<String, String>>) -> Response {
+/// offset `cursor` a page of it (of the transcript `transcript`, found as `source` says)
+/// was read to, and with `screen=1` its pane's screen. A stream the browser opens again by itself sends the
+/// `Last-Event-ID` it got to, which has all of that as it is now; one the page opens
+/// has the last event's id, on whatever stream, as `last`: the chat's part of that may
+/// be another chat's, so `cursor` says it.
+async fn stream(State(app): State<App>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap) -> Response {
+    let again = headers
+        .get("last-event-id")
+        .and_then(|id| id.to_str().ok())
+        .map(At::parse);
+    let mut at = again
+        .clone()
+        .or_else(|| q.get("last").map(|id| At::parse(id)))
+        .unwrap_or_default();
+    let given = q.get("cursor").and_then(|c| c.parse().ok()).map(|cursor| Position {
+        cursor,
+        transcript: q.get("transcript").cloned().unwrap_or_default(),
+        source: q.get("source").and_then(|w| Source::named(w)),
+    });
+    at.chat = again.and_then(|a| a.chat).or(given);
     let watch = q
         .get("watch")
         .and_then(|w| Target::watched(w))
         .map(|target| events::Watch {
             target,
-            cursor: q.get("cursor").and_then(|c| c.parse().ok()),
             screen: q.get("screen").is_some_and(|s| s == "1"),
         });
-    events::stream(app, watch).into_response()
+    events::stream(app, watch, at).into_response()
 }
 
 /// Nothing here: a bare 404.

@@ -10,12 +10,14 @@
 - Each Claude Code agent's conversation: `~/.claude/projects/*/<session ID>.jsonl`. Bullpen
   starts each with `--session-id` and keeps the ID as `chat`: the worker's on its task, the
   reviewer's on the task's `review`, a coordinator's on its entry in the repo's
-  `config.json`. `resume`, and a hand-back to a worker whose pane is gone, take the worker's
-  own (`--resume <chat>`), never the reviewer's beside it in the worktree. When a `/clear`
+  `config.json` (with when, `chat_at`; its `started` is when it was made a coordinator).
+  `resume`, and a hand-back to a worker whose pane is gone, take the worker's own
+  (`--resume <chat>`), never the reviewer's beside it in the worktree. When a `/clear`
   starts a new conversation, the agent's Stop hook moves its `chat`: the worker's turn
   record (`turns/<ID>.json` beside the tasks) keeps its `session` and `transcript`, and a
-  coordinator's `news-<id>.wait` keeps them as `chat`. An agent that isn't Claude Code has
-  none.
+  coordinator's `news-<id>.wait` keeps them as `chat`, with when (`at`), for each
+  coordinator in the pane; whichever of a coordinator's two was recorded last is its own.
+  An agent that isn't Claude Code has none.
 - Each task's timeline, for `bullpen stats`: `timeline/<ID>.jsonl` beside the tasks.
   See [Stats](stats.md).
 - News: `news.log` beside the tasks (each line names the coordinators it is for,

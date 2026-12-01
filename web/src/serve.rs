@@ -170,9 +170,16 @@ fn spare(ports: &BTreeMap<u16, Port>) -> u16 {
 
 /// The line that serves the socket on a port, to the tailnet only.
 pub fn serve_line(port: u16, sock: &Path) -> String {
+    serve_line_on(cfg!(target_os = "linux"), port, sock)
+}
+
+/// On Linux it needs sudo: Tailscale lets only root (or an operator who may `sudo
+/// tailscale`) serve a Unix socket there.
+fn serve_line_on(linux: bool, port: u16, sock: &Path) -> String {
+    let sudo = if linux { "sudo " } else { "" };
     match port {
-        443 => format!("tailscale serve --bg unix:{}", sock.display()),
-        _ => format!("tailscale serve --bg --https={port} unix:{}", sock.display()),
+        443 => format!("{sudo}tailscale serve --bg unix:{}", sock.display()),
+        _ => format!("{sudo}tailscale serve --bg --https={port} unix:{}", sock.display()),
     }
 }
 

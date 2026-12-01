@@ -20,6 +20,7 @@ use super::record::{self, Record};
 use super::{touch, LINE_BREAK, NEWS_MARK};
 use crate::coordinators::{alive, coordinators};
 use crate::host::Agent;
+use bullpen_core::chat::coordinator as conversation;
 use bullpen_core::json::{self, s, Obj};
 use bullpen_core::paths::{safe, state};
 use bullpen_core::timeutil::{iso_now, now, seconds_since};
@@ -136,9 +137,9 @@ pub(super) fn unread(repo: &Repo, offset: u64, cid: &str, listed: &[String]) -> 
 /// `news-<cid>.wait` holds what waking coordinator cid goes by: the pause (`paused`),
 /// the backstop's notes (`held`, `resumed`), the waiter that owns the wait (`waiter`),
 /// the last wake (`woke`, `woke_for`: waiter.rs) and the conversation whose turn last
-/// ended (`chat`: its `session` and `transcript`).
+/// ended (`chat`: its `session` and `transcript`, and when, `at`).
 fn wait_path(repo: &Repo, cid: &str) -> PathBuf {
-    repo.dir.join(format!("news-{}.wait", safe(cid)))
+    conversation::wait_path(&repo.dir, cid)
 }
 
 pub(super) fn wait_file(repo: &Repo, cid: &str) -> Obj {
@@ -148,7 +149,7 @@ pub(super) fn wait_file(repo: &Repo, cid: &str) -> Obj {
 /// Change `news-<cid>.wait`: read, change, written by rename, one writer at a time (the
 /// waiter, the backstop and `--pause` all write it, so none loses another's keys).
 pub(super) fn update_wait<T>(repo: &Repo, cid: &str, change: impl FnOnce(&mut Obj) -> T) -> Res<T> {
-    let _held = bullpen_core::lock::lock(&repo.dir.join(format!("news-{}.wait.lock", safe(cid))))?;
+    let _held = bullpen_core::lock::lock(&conversation::wait_lock(&repo.dir, cid))?;
     let path = wait_path(repo, cid);
     let mut w = wait_file(repo, cid);
     let before = w.clone();

@@ -1,10 +1,12 @@
 //! Who may use the page, and from where (docs/prd/web.md, Security). Every request must
 //! carry a `Tailscale-User-Login` that `web_users` names (unset: the login this machine
-//! is logged in to Tailscale as) and a `Host` that is the machine's tailnet name
-//! (`web_host`, else Tailscale's) with the page's port (`web_port`, else web_host's,
-//! else 443, which may be left out), and anything but a GET must come from the page
-//! itself (JSON, `X-Bullpen: 1`, same origin). Anything else is a bare 403, logged in
-//! `<state>/web.log`. Every answer gets the page's headers (its CSP among them).
+//! is logged in to Tailscale as), not be funneled, and have asked for the machine's
+//! tailnet name (`web_host`, else Tailscale's) with the page's port (`web_port`, else
+//! web_host's, else 443, which may be left out). `tailscale serve` says which name that
+//! was in `X-Forwarded-Host`, and sends a Unix socket the `Host` `localhost`. Anything
+//! but a GET must come from the page itself (JSON, `X-Bullpen: 1`, same origin).
+//! Anything else is a bare 403, logged in `<state>/web.log`. Every answer gets the
+//! page's headers (its CSP among them).
 
 use axum::body::Body;
 use axum::extract::{Request, State};
@@ -19,6 +21,16 @@ use std::sync::Arc;
 
 /// The header `tailscale serve` adds to each request, in place of any the client sent.
 pub const LOGIN: &str = "tailscale-user-login";
+
+/// The `Host` the browser asked for, set by `tailscale serve` in place of any the client sent.
+const FORWARDED_HOST: &str = "x-forwarded-host";
+
+/// The `Host` `tailscale serve` sends a Unix socket, whatever was asked for: every
+/// version that can serve one does, so the page's own name as `Host` isn't from it.
+const SOCKET_HOST: &str = "localhost";
+
+/// What `tailscale serve` adds to a request from the internet (Funnel).
+const FUNNELED: &str = "tailscale-funnel-request";
 
 /// The page's own: script, style and data from it alone, and never in a frame.
 const CSP: &str = "default-src 'self'; frame-ancestors 'none'";
@@ -91,6 +103,9 @@ impl Gate {
 
     /// Why this request is refused, if it is.
     pub fn refusal(&self, method: &Method, headers: &HeaderMap) -> Option<String> {
+        if headers.contains_key(FUNNELED) {
+            return Some("funneled: it came from the internet, not the tailnet".into());
+        }
         let login = value(headers, LOGIN);
         if login.is_empty() {
             return Some("no Tailscale login (not through `tailscale serve`?)".into());
@@ -98,14 +113,33 @@ impl Gate {
         if !self.users.iter().any(|u| u.eq_ignore_ascii_case(login)) {
             return Some(format!("{login} isn't one of web_users"));
         }
-        let host = value(headers, header::HOST.as_str());
-        if !self.is_host(host) {
-            return Some(format!("the host {host:?} isn't {}", self.address()));
+        if let Some(why) = self.other_host(headers) {
+            return Some(why);
         }
         if method != Method::GET && method != Method::HEAD {
             return self.cross_site(headers);
         }
         None
+    }
+
+    /// Why this request wasn't for the page's host, through `tailscale serve`, if it wasn't:
+    /// each header must be there once, since one sent twice has no one value to check.
+    fn other_host(&self, headers: &HeaderMap) -> Option<String> {
+        let host = only(headers, header::HOST.as_str());
+        if host != Some(SOCKET_HOST) {
+            return Some(format!(
+                "{}, not the {SOCKET_HOST:?} `tailscale serve` sends a socket",
+                said(headers, header::HOST.as_str(), "host")
+            ));
+        }
+        if only(headers, FORWARDED_HOST).is_some_and(|h| self.is_host(h)) {
+            return None;
+        }
+        Some(format!(
+            "{} isn't {}",
+            said(headers, FORWARDED_HOST, "forwarded host"),
+            self.address()
+        ))
     }
 
     /// The machine's tailnet name with the page's port (left out: 443).
@@ -136,7 +170,8 @@ impl Gate {
         ))
     }
 
-    /// A line in web.log for a refusal: when, what was asked, why, and who and which host asked.
+    /// A line in web.log for a refusal: when, what was asked, why, who asked, and the host
+    /// and forwarded host it came with.
     fn log(&self, method: &Method, path: &str, headers: &HeaderMap, why: &str) {
         let login = value(headers, LOGIN);
         let who = if login.is_empty() {
@@ -144,10 +179,11 @@ impl Gate {
         } else {
             format!("login {login}")
         };
-        let host = value(headers, header::HOST.as_str());
         let line = format!(
-            "{} refused {method} {path}: {why} ({who}, host {host:?})\n",
-            bullpen_core::timeutil::iso_now()
+            "{} refused {method} {path}: {why} ({who}, {}, {})\n",
+            bullpen_core::timeutil::iso_now(),
+            said(headers, header::HOST.as_str(), "host"),
+            said(headers, FORWARDED_HOST, "forwarded host"),
         );
         let file = std::fs::OpenOptions::new().create(true).append(true).open(&self.log);
         if let Ok(mut f) = file {
@@ -159,6 +195,23 @@ impl Gate {
 /// A header's value as text ("" when it's missing or not text).
 fn value<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
     headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("")
+}
+
+/// A header's value, when it was sent once and is text.
+fn only<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let mut all = headers.get_all(name).iter();
+    let one = all.next().filter(|_| all.next().is_none())?;
+    one.to_str().ok()
+}
+
+/// What was sent as a header, for a refusal: `host "a"`, `host "a", "b"` or `no host`.
+fn said(headers: &HeaderMap, name: &str, word: &str) -> String {
+    let text = |v: &HeaderValue| format!("{:?}", String::from_utf8_lossy(v.as_bytes()));
+    let all: Vec<String> = headers.get_all(name).iter().map(text).collect();
+    if all.is_empty() {
+        return format!("no {word}");
+    }
+    format!("{word} {}", all.join(", "))
 }
 
 /// A line with no control characters but its newline: what a client sent can't forge

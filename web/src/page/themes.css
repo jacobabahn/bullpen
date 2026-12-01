@@ -1,0 +1,196 @@
+/* bullpen web's themes: each one's tokens, a block for its light side and a block for its
+   dark, by data-colours and data-theme (themes.js sets both on the page, before its first
+   paint, and on the picker's swatches). Every block has the same tokens; the rules are
+   app.css's. Amber, red, green and blue mean what they do in all of them, and the accent is
+   none of them (Bullpen's own is its blue). What each is based on, and where it was moved
+   to be read, is in docs/web.md; tests/test_web_themes.py measures them. */
+
+/* ---------- Bullpen, the default ---------- */
+:root, [data-colours="bullpen"][data-theme="light"] {
+  --page: #fbfcfa; --side: #f0f2ee; --raised: #ffffff; --ink: #1b211e; --ink-2: #56615b; --ink-3: #8b958f;
+  --line: #dfe3dd; --line-2: #cfd5cd; --sel-edge: #cfd5cd; --track: #cfd5cd; --hover: #e6eae4; --sel: #ffffff; --press: rgba(27, 33, 30, .07);
+  --me: #e3e9e4; --coord: #e4ebf5; --code-bg: #f4f5f2; --code-fg: #26302b;
+  --amber: #b06f00; --amber-fill: #fff3dc; --amber-wash: #fbeed3; --amber-edge: #e2a83c; --amber-ink: #8a5600;
+  --red: #b4321f; --red-fill: #fde8e3; --red-wash: #f8e6e1; --red-ink: #b4321f;
+  --green: #2c7a4b; --green-fill: #e2f2e7; --green-ink: #20693f; --blue: #2f62a8; --blue-fill: #e3ecf8;
+  --accent: #2f62a8; --primary: #1b211e; --on-primary: #fbfcfa; --on-go: #ffffff;
+  --veil: rgba(20, 26, 23, .28);
+  --shadow: 0 1px 2px rgba(27, 33, 30, .06), 0 8px 28px rgba(27, 33, 30, .08);
+  color-scheme: light;
+}
+[data-colours="bullpen"][data-theme="dark"] {
+  --page: #161a18; --side: #1d221f; --raised: #232925; --ink: #e5eae6; --ink-2: #a3ada7; --ink-3: #6f7a74;
+  --line: #2d3430; --line-2: #3a423d; --sel-edge: #3a423d; --track: #3a423d; --hover: #272e2a; --sel: #323c36; --press: rgba(229, 234, 230, .08);
+  --me: #2b332e; --coord: #232c38; --code-bg: #121513; --code-fg: #d8ded9;
+  --amber: #eaa83a; --amber-fill: #3a2d14; --amber-wash: #2e2614; --amber-edge: #c98a22; --amber-ink: #eaa83a;
+  --red: #ec7a66; --red-fill: #3a201b; --red-wash: #2d1e1a; --red-ink: #f49a88;
+  --green: #62c08a; --green-fill: #1c3326; --green-ink: #62c08a; --blue: #7aa7e8; --blue-fill: #1e2a3d;
+  --accent: #7aa7e8; --primary: #e5eae6; --on-primary: #161a18; --on-go: #0f1a13;
+  --veil: rgba(0, 0, 0, .5);
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 10px 32px rgba(0, 0, 0, .35);
+  color-scheme: dark;
+}
+/* ---------- Catppuccin: Latte, Mocha ---------- */
+[data-colours="catppuccin"][data-theme="light"] {
+  --page: #eff1f5; --side: #e6e9ef; --raised: #f8f9fb; --ink: #4c4f69; --ink-2: #565971; --ink-3: #5f6278;
+  --line: #d6dae3; --line-2: #bcc0cc; --sel-edge: #7b7f8a; --track: #bcc0cc; --hover: #dce0e8; --sel: #f8f9fb; --press: rgba(76, 79, 105, .07);
+  --me: #dce0e8; --coord: #dfe5f4; --code-bg: #e6e9ef; --code-fg: #4c4f69;
+  --amber: #925900; --amber-fill: #f8e3bf; --amber-wash: #f3e4cb; --amber-edge: #af6c02; --amber-ink: #8a5404;
+  --red: #c20432; --red-fill: #f5d3db; --red-wash: #f3d9e0; --red-ink: #c20432;
+  --green: #1f7902; --green-fill: #d0e8d0; --green-ink: #1c6f02; --blue: #1b63f1; --blue-fill: #d2def5;
+  --accent: #812ee6; --primary: #812ee6; --on-primary: #eff1f5; --on-go: #ffffff;
+  --veil: rgba(76, 79, 105, .3);
+  --shadow: 0 1px 2px rgba(76, 79, 105, .06), 0 8px 28px rgba(76, 79, 105, .08);
+  color-scheme: light;
+}
+[data-colours="catppuccin"][data-theme="dark"] {
+  --page: #1e1e2e; --side: #181825; --raised: #26263a; --ink: #cdd6f4; --ink-2: #bac2de; --ink-3: #9ea4bd;
+  --line: #313244; --line-2: #45475a; --sel-edge: #797b90; --track: #45475a; --hover: #313244; --sel: #313244; --press: rgba(205, 214, 244, .08);
+  --me: #313244; --coord: #28304a; --code-bg: #181825; --code-fg: #cdd6f4;
+  --amber: #f9e2af; --amber-fill: #3f3b41; --amber-wash: #34323b; --amber-edge: #f9e2af; --amber-ink: #f9e2af;
+  --red: #f38ba8; --red-fill: #3e2e40; --red-wash: #33293a; --red-ink: #fe9ab5;
+  --green: #a6e3a1; --green-fill: #2b3f38; --green-ink: #a6e3a1; --blue: #7badff; --blue-fill: #2c334d;
+  --accent: #cba6f7; --primary: #cba6f7; --on-primary: #1e1e2e; --on-go: #11111b;
+  --veil: rgba(0, 0, 0, .5);
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 10px 32px rgba(0, 0, 0, .35);
+  color-scheme: dark;
+}
+/* ---------- Gruvbox ---------- */
+[data-colours="gruvbox"][data-theme="light"] {
+  --page: #fbf1c7; --side: #f2e5bc; --raised: #fdf6d8; --ink: #3c3836; --ink-2: #504945; --ink-3: #665c54;
+  --line: #e6d7ac; --line-2: #d5c4a1; --sel-edge: #8a7a59; --track: #d5c4a1; --hover: #ebdbb2; --sel: #fdf6d8; --press: rgba(60, 56, 54, .07);
+  --me: #ebdbb2; --coord: #e6e3c4; --code-bg: #f2e5bc; --code-fg: #3c3836;
+  --amber: #875603; --amber-fill: #f8d987; --amber-wash: #f7de9b; --amber-edge: #a26701; --amber-ink: #7d4f04;
+  --red: #9d0006; --red-fill: #f0c8a6; --red-wash: #f1d0ac; --red-ink: #9d0006;
+  --green: #316a48; --green-fill: #d5e2b2; --green-ink: #2b6443; --blue: #166287; --blue-fill: #dbddbe;
+  --accent: #8f3f71; --primary: #8f3f71; --on-primary: #fbf1c7; --on-go: #fbf1c7;
+  --veil: rgba(60, 56, 54, .3);
+  --shadow: 0 1px 2px rgba(60, 56, 54, .06), 0 8px 28px rgba(60, 56, 54, .08);
+  color-scheme: light;
+}
+[data-colours="gruvbox"][data-theme="dark"] {
+  --page: #282828; --side: #1d2021; --raised: #32302f; --ink: #ebdbb2; --ink-2: #cabb9f; --ink-3: #b7a892;
+  --line: #3c3836; --line-2: #504945; --sel-edge: #89817d; --track: #504945; --hover: #3c3836; --sel: #373331; --press: rgba(235, 219, 178, .08);
+  --me: #3c3836; --coord: #333b3b; --code-bg: #1d2021; --code-fg: #ebdbb2;
+  --amber: #fabd2f; --amber-fill: #483e29; --amber-wash: #3d3729; --amber-edge: #fabd2f; --amber-ink: #fabd2f;
+  --red: #fe7a66; --red-fill: #482d2a; --red-wash: #3d2b29; --red-ink: #ffa595;
+  --green: #8ec07c; --green-fill: #34432f; --green-ink: #97ca85; --blue: #60a8cd; --blue-fill: #303b41;
+  --accent: #db8da2; --primary: #d3869b; --on-primary: #282828; --on-go: #1d2021;
+  --veil: rgba(0, 0, 0, .5);
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 10px 32px rgba(0, 0, 0, .35);
+  color-scheme: dark;
+}
+/* ---------- Rosé Pine: Dawn, Main ---------- */
+[data-colours="rosepine"][data-theme="light"] {
+  --page: #faf4ed; --side: #f2e9e1; --raised: #fffaf3; --ink: #464261; --ink-2: #575279; --ink-3: #66627f;
+  --line: #e6dcd3; --line-2: #cecacd; --sel-edge: #848083; --track: #cecacd; --hover: #ece2d9; --sel: #fffaf3; --press: rgba(70, 66, 97, .07);
+  --me: #f2e9e1; --coord: #e9ebea; --code-bg: #f4ede8; --code-fg: #464261;
+  --amber: #915b03; --amber-fill: #fbe3bd; --amber-wash: #fae5c6; --amber-edge: #ad6d01; --amber-ink: #885504;
+  --red: #974960; --red-fill: #f4d8d9; --red-wash: #f5dcdc; --red-ink: #95475f;
+  --green: #406f43; --green-fill: #dcead8; --green-ink: #3b6a3f; --blue: #047895; --blue-fill: #d8e3e1;
+  --accent: #725c89; --primary: #6d5885; --on-primary: #faf4ed; --on-go: #fffaf3;
+  --veil: rgba(70, 66, 97, .3);
+  --shadow: 0 1px 2px rgba(70, 66, 97, .06), 0 8px 28px rgba(70, 66, 97, .08);
+  color-scheme: light;
+}
+[data-colours="rosepine"][data-theme="dark"] {
+  --page: #191724; --side: #1f1d2e; --raised: #26233a; --ink: #e0def4; --ink-2: #ada9c6; --ink-3: #9d99b7;
+  --line: #2a273f; --line-2: #403d52; --sel-edge: #7a778e; --track: #403d52; --hover: #2a273f; --sel: #312e45; --press: rgba(224, 222, 244, .08);
+  --me: #2a273f; --coord: #233240; --code-bg: #14121d; --code-fg: #e0def4;
+  --amber: #f6c177; --amber-fill: #3a3030; --amber-wash: #2f282c; --amber-edge: #f6c177; --amber-ink: #f6c177;
+  --red: #eb6f92; --red-fill: #382434; --red-wash: #2e202f; --red-ink: #fe87a7;
+  --green: #8fbf8f; --green-fill: #26382f; --green-ink: #8fbf8f; --blue: #5193af; --blue-fill: #1d2534;
+  --accent: #c4a7e7; --primary: #c4a7e7; --on-primary: #191724; --on-go: #191724;
+  --veil: rgba(0, 0, 0, .5);
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 10px 32px rgba(0, 0, 0, .35);
+  color-scheme: dark;
+}
+/* ---------- Solarized ---------- */
+[data-colours="solarized"][data-theme="light"] {
+  --page: #fdf6e3; --side: #eee8d5; --raised: #fffaf0; --ink: #073642; --ink-2: #495f66; --ink-3: #536870;
+  --line: #e6dfc9; --line-2: #d3cbb3; --sel-edge: #87806a; --track: #d3cbb3; --hover: #e9e2cc; --sel: #fffaf0; --press: rgba(7, 54, 66, .07);
+  --me: #eee8d5; --coord: #e3e9e2; --code-bg: #f5eedb; --code-fg: #073642;
+  --amber: #826204; --amber-fill: #fae5a8; --amber-wash: #f8e6b4; --amber-edge: #9a7404; --amber-ink: #785a05;
+  --red: #c6131a; --red-fill: #f8dbca; --red-wash: #fae2d1; --red-ink: #c00213;
+  --green: #327001; --green-fill: #e1edc6; --green-ink: #306c01; --blue: #0575b9; --blue-fill: #dfe7e1;
+  --accent: #595cad; --primary: #575aab; --on-primary: #fdf6e3; --on-go: #fdf6e3;
+  --veil: rgba(0, 43, 54, .3);
+  --shadow: 0 1px 2px rgba(0, 43, 54, .06), 0 8px 28px rgba(0, 43, 54, .08);
+  color-scheme: light;
+}
+[data-colours="solarized"][data-theme="dark"] {
+  --page: #002b36; --side: #01242d; --raised: #073642; --ink: #eee8d5; --ink-2: #a9b8b8; --ink-3: #94a6a8;
+  --line: #0b3d49; --line-2: #1c4f5b; --sel-edge: #5a8c99; --track: #1c4f5b; --hover: #0b3f4c; --sel: #0a404e; --press: rgba(238, 232, 213, .08);
+  --me: #0b3f4c; --coord: #0b3a56; --code-bg: #00212b; --code-fg: #eee8d5;
+  --amber: #bf931b; --amber-fill: #38320f; --amber-wash: #302d10; --amber-edge: #b58900; --amber-ink: #dcaf42;
+  --red: #ff7b6f; --red-fill: #40262b; --red-wash: #36242a; --red-ink: #fe9a8e;
+  --green: #66a944; --green-fill: #0e3d37; --green-ink: #82c762; --blue: #3899e1; --blue-fill: #06394d;
+  --accent: #959cf3; --primary: #8b92e8; --on-primary: #002b36; --on-go: #00212b;
+  --veil: rgba(0, 0, 0, .5);
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 10px 32px rgba(0, 0, 0, .35);
+  color-scheme: dark;
+}
+/* ---------- Tokyo Night: Day, Night ---------- */
+[data-colours="tokyonight"][data-theme="light"] {
+  --page: #e1e2e7; --side: #d8dae3; --raised: #eceef2; --ink: #343b58; --ink-2: #4c5377; --ink-3: #515881;
+  --line: #c9cdd9; --line-2: #b4b9cd; --sel-edge: #717588; --track: #b4b9cd; --hover: #cfd2de; --sel: #eceef2; --press: rgba(52, 59, 88, .07);
+  --me: #cfd2de; --coord: #cdd8ec; --code-bg: #d8dae3; --code-fg: #343b58;
+  --amber: #964d00; --amber-fill: #f0d9b0; --amber-wash: #ecd9b9; --amber-edge: #b15c00; --amber-ink: #8a4703;
+  --red: #ab282d; --red-fill: #f0cdd0; --red-wash: #ebcfd4; --red-ink: #a8252b;
+  --green: #506d31; --green-fill: #cddfbf; --green-ink: #456125; --blue: #0961cb; --blue-fill: #c8d4e7;
+  --accent: #713fb5; --primary: #6e3cb1; --on-primary: #e1e2e7; --on-go: #ffffff;
+  --veil: rgba(52, 59, 88, .3);
+  --shadow: 0 1px 2px rgba(52, 59, 88, .06), 0 8px 28px rgba(52, 59, 88, .08);
+  color-scheme: light;
+}
+[data-colours="tokyonight"][data-theme="dark"] {
+  --page: #1a1b26; --side: #16161e; --raised: #1f2335; --ink: #c0caf5; --ink-2: #a9b1d6; --ink-3: #979fc9;
+  --line: #292e42; --line-2: #3b4261; --sel-edge: #6e7799; --track: #3b4261; --hover: #292e42; --sel: #292e42; --press: rgba(192, 202, 245, .08);
+  --me: #292e42; --coord: #22304f; --code-bg: #16161e; --code-fg: #c0caf5;
+  --amber: #e0af68; --amber-fill: #383130; --amber-wash: #2e2a2d; --amber-edge: #e0af68; --amber-ink: #e0af68;
+  --red: #f7768e; --red-fill: #3b2936; --red-wash: #302430; --red-ink: #ff8399;
+  --green: #9ece6a; --green-fill: #2a3c2b; --green-ink: #9ece6a; --blue: #659ef7; --blue-fill: #252f45;
+  --accent: #bb9af7; --primary: #bb9af7; --on-primary: #1a1b26; --on-go: #15161e;
+  --veil: rgba(0, 0, 0, .55);
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 10px 32px rgba(0, 0, 0, .35);
+  color-scheme: dark;
+}
+/* ---------- High contrast: text at 7:1 ---------- */
+[data-colours="contrast"][data-theme="light"] {
+  --page: #ffffff; --side: #f2f2f2; --raised: #ffffff; --ink: #000000; --ink-2: #2b2b2b; --ink-3: #3d3d3d;
+  --line: #8a8a8a; --line-2: #6b6b6b; --sel-edge: #6b6b6b; --track: #b8b8b8; --hover: #e6e6e6; --sel: #ffffff; --press: rgba(0, 0, 0, .07);
+  --me: #e8e8e8; --coord: #dfe8f8; --code-bg: #f4f4f4; --code-fg: #000000;
+  --amber: #6d3f02; --amber-fill: #ffe29a; --amber-wash: #ffebbb; --amber-edge: #8a5000; --amber-ink: #5f3601;
+  --red: #980115; --red-fill: #ffdcdc; --red-wash: #ffe6e6; --red-ink: #850111;
+  --green: #00551c; --green-fill: #d9f2df; --green-ink: #024b19; --blue: #0b3fa8; --blue-fill: #e7ecf6;
+  --accent: #6a1090; --primary: #000000; --on-primary: #ffffff; --on-go: #ffffff;
+  --veil: rgba(0, 0, 0, .5);
+  --shadow: 0 1px 2px rgba(0, 0, 0, .06), 0 8px 28px rgba(0, 0, 0, .08);
+  color-scheme: light;
+}
+[data-colours="contrast"][data-theme="dark"] {
+  --page: #000000; --side: #0c0c0c; --raised: #141414; --ink: #ffffff; --ink-2: #dadada; --ink-3: #c8c8c8;
+  --line: #6e6e6e; --line-2: #8c8c8c; --sel-edge: #8c8c8c; --track: #444444; --hover: #222222; --sel: #1f1f1f; --press: rgba(255, 255, 255, .08);
+  --me: #262626; --coord: #14233f; --code-bg: #0a0a0a; --code-fg: #ffffff;
+  --amber: #ffc04d; --amber-fill: #241b0b; --amber-wash: #1a1308; --amber-edge: #ffc04d; --amber-ink: #ffc04d;
+  --red: #ff8d7d; --red-fill: #241311; --red-wash: #1a0e0c; --red-ink: #fea99c;
+  --green: #6fe08f; --green-fill: #0f2917; --green-ink: #6fe08f; --blue: #8fbcff; --blue-fill: #141a24;
+  --accent: #e3a8ff; --primary: #ffffff; --on-primary: #000000; --on-go: #000000;
+  --veil: rgba(0, 0, 0, .65);
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 10px 32px rgba(0, 0, 0, .35);
+  color-scheme: dark;
+}
+
+/* What Bullpen's own sides keep as they were, and the others can't: a field's placeholder
+   (the browser's own grey), the mark in a busy button, whose chat is shown, and what's off.
+   That's Bullpen's faded, so its words are too; in the others it has no fill and a dashed
+   edge, and its words are the quiet ink. */
+:root:not([data-colours="bullpen"]) ::placeholder { color: var(--ink-3); opacity: 1; }
+:root:not([data-colours="bullpen"]) .btn .m .s-ink2 { stroke: currentColor; }
+:root:not([data-colours="bullpen"]) .btn .m .s-line2 { stroke: currentColor; opacity: .3; }
+:root:not([data-colours="bullpen"]) .seg [aria-current="page"] { box-shadow: inset 0 0 0 1px var(--sel-edge); }
+:root:not([data-colours="bullpen"]) :is(.btn:disabled, .key:disabled, .card .opt:disabled:not([aria-pressed="true"])) {
+  opacity: 1; background: none; border-color: transparent; color: var(--ink-3); outline: 1px dashed var(--ink-3); outline-offset: -1px; }
+:root:not([data-colours="bullpen"]) :is(.key:disabled, .card .opt:disabled:not([aria-pressed="true"])) :is(.kbd, small) {
+  background: none; border-color: transparent; color: inherit; }
+:root:not([data-colours="bullpen"]) .queued .bubble { opacity: 1; background: none; outline: 1px dashed var(--ink-3); outline-offset: -1px; }

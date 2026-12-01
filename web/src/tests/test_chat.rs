@@ -4,7 +4,7 @@ fn snapshot() -> Value {
     json!({"repos": [{
         "name": "proj",
         "root": "/src/proj",
-        "settings": {"coordinators": [{"id": "c1", "chat": "c-chat"}]},
+        "coordinators": [{"id": "c1", "chat": {"session": "c-chat", "since": "2026-11-29T09:00:00.000000-08:00"}}],
         "tasks": [{"task": {"id": "BP-1", "worktree": "/wt/BP-1", "chat": "w-chat", "review": {"chat": "r-chat"}}}],
     }]})
 }
@@ -37,6 +37,8 @@ fn a_chat_is_located_from_the_snapshot() {
     assert_eq!(c.agent["who"], "coordinator");
     assert_eq!((c.chat.as_str(), c.cwd.to_str().unwrap()), ("c-chat", "/src/proj"));
     assert_eq!(c.whose, Agent::Coordinator("proj".into()));
+    assert_eq!(c.since, parse("2026-11-29T09:00:00-08:00").map(SystemTime::from));
+    assert_eq!(w.since, None);
     assert!(matches!(
         locate(&snap, &Target::new("proj", "c1", Some("reviewer")).unwrap()),
         Err(Missing::Wrong(_))
@@ -49,6 +51,24 @@ fn a_chat_is_located_from_the_snapshot() {
         locate(&snap, &Target::new("other", "BP-1", None).unwrap()),
         Err(Missing::Unknown(_))
     ));
+}
+
+#[test]
+fn an_empty_chat_says_why_when_its_guess_is_too_old() {
+    let mut w = locate(&snapshot(), &Target::new("proj", "c1", None).unwrap()).unwrap();
+    // recorded, and not written yet: it's only starting
+    assert_eq!(answer(&w, Err(Unfound::Old), None)["why"], Value::Null);
+    assert!(w.awaited(Source::Title) && !w.awaited(Source::Recorded)); // a guess gives way to it
+    w.chat = String::new();
+    let old = answer(&w, Err(Unfound::Old), None);
+    assert_eq!(
+        (&old["source"], &old["items"], &old["cursor"]),
+        (&json!("none"), &json!([]), &json!(0))
+    );
+    assert!(old["why"].as_str().unwrap().contains("up --here"), "{old}");
+    assert_eq!(answer(&w, Err(Unfound::Nothing), None)["why"], Value::Null);
+    assert_eq!(answer(&w, Ok(Source::Title), None)["why"], Value::Null);
+    assert!(!w.awaited(Source::Title));
 }
 
 fn you(n: usize) -> Item {

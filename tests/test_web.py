@@ -12,12 +12,20 @@ import re
 import signal
 import socket
 import subprocess
+import sys
 import time
+from pathlib import Path
 
 from support import setUpModule, tearDownModule, BULLPEN, BullpenTest  # a temp folder for each module
 
 ME = "me@example.com"
 HOST = "box.tail1.ts.net"
+PAGE = Path(__file__).resolve().parent.parent / "web" / "src" / "page"
+# what `tailscale serve` sends the socket for a browser asking for the page
+SENT = {"Host": "localhost", "X-Forwarded-Host": HOST, "X-Forwarded-Proto": "https", "X-Forwarded-For": "100.64.0.7",
+        "Tailscale-User-Login": ME}
+# serving a Unix socket needs root on Linux
+SUDO = "sudo " if sys.platform == "linux" else ""
 POST = {"Content-Type": "application/json", "X-Bullpen": "1", "Sec-Fetch-Site": "same-origin"}
 
 # `tailscale serve status --json` prints $FAKE_DIR/tailscale-serve.json, or fails without it
@@ -119,13 +127,15 @@ class WebCase(BullpenTest):
         self.fail("bullpen web's processes outlived it")
 
     def request(self, path, method="GET", headers=None, body=b""):
-        """(status, headers, body); a header given as None isn't sent. The request goes
+        """(status, headers, body); a header given as None isn't sent, and one given as a
+        list is sent once for each. The request goes
         in one write: a refusal can come, and the connection close, before a body sent
         apart is."""
-        h = {"Tailscale-User-Login": ME, "Host": HOST, **(headers or {})}
+        h = {**SENT, **(headers or {})}
         if method != "GET":
             h["Content-Length"] = str(len(body))
-        lines = [f"{method} {path} HTTP/1.1", *(f"{k}: {v}" for k, v in h.items() if v is not None), "", ""]
+        each = [(k, one) for k, v in h.items() if v is not None for one in (v if isinstance(v, list) else [v])]
+        lines = [f"{method} {path} HTTP/1.1", *(f"{k}: {v}" for k, v in each), "", ""]
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(10)
             s.connect(str(self.sock))
@@ -150,7 +160,7 @@ class WebTest(WebCase):
     def test_it_serves_on_a_socket_only_you_can_open_and_prints_how_to_reach_it(self):
         p, said = self.serve()
         self.assertEqual(self.sock.stat().st_mode & 0o777, 0o600)
-        self.assertIn(f"tailscale serve --bg unix:{self.sock}\n", said)
+        self.assertIn(f"\n  {SUDO}tailscale serve --bg unix:{self.sock}\n", said)
         self.assertIn(f"https://{HOST}/", said)
         status, headers, body = self.request("/")
         self.assertEqual(status, 200)
@@ -181,7 +191,7 @@ class WebTest(WebCase):
                       said)
         self.assertIn("refuses a funneled port", said)
         self.assertIn("\n  bullpen config --global --web-port 8444\n", said)
-        self.assertIn(f"\n  tailscale serve --bg --https=8444 unix:{self.sock}\n", said)
+        self.assertIn(f"\n  {SUDO}tailscale serve --bg --https=8444 unix:{self.sock}\n", said)
         self.assertIn(f"https://{HOST}:8444/", said)
         self.assertNotIn(f"tailscale serve --bg unix:", said)
         self.assertNotIn("tailscale funnel", said)
@@ -194,7 +204,7 @@ class WebTest(WebCase):
         _, said = self.serve()
         self.assertIn("Port 8444 is taken", said)
         self.assertIn("\n  bullpen config --global --web-port 8445\n", said)
-        self.assertIn(f"\n  tailscale serve --bg --https=8445 unix:{self.sock}\n", said)
+        self.assertIn(f"\n  {SUDO}tailscale serve --bg --https=8445 unix:{self.sock}\n", said)
 
     def test_a_port_this_socket_is_served_on_is_nothing_to_run(self):
         self.tailscale_serves({"TCP": {"8444": {"HTTPS": True}},
@@ -222,15 +232,15 @@ class WebTest(WebCase):
         self.tailscale_serves(None)
         _, said = self.serve()
         self.assertIn("Couldn't read what Tailscale serves (`tailscale serve status --json`: fake tailscale", said)
-        self.assertIn(f"\n  tailscale serve --bg unix:{self.sock}\n", said)
+        self.assertIn(f"\n  {SUDO}tailscale serve --bg unix:{self.sock}\n", said)
 
     def test_the_host_and_origin_have_the_port(self):
         self.bp("config", "--global", "--web-port", "8444")
         p, said = self.serve()
-        self.assertIn(f"tailscale serve --bg --https=8444 unix:{self.sock}", said)
-        here = {"Host": f"{HOST}:8444"}
+        self.assertIn(f"\n  {SUDO}tailscale serve --bg --https=8444 unix:{self.sock}\n", said)
+        here = {"X-Forwarded-Host": f"{HOST}:8444"}
         self.assertEqual(self.request("/", headers=here)[0], 200)
-        self.assertEqual(self.request("/", headers={"Host": HOST})[0], 403)
+        self.assertEqual(self.request("/")[0], 403)
         self.assertIn(f"isn't {HOST}:8444", self.log())
         self.assertEqual(self.request("/", "POST", {**POST, **here, "Sec-Fetch-Site": None,
                                                     "Origin": f"https://{HOST}:8444"}, b"{}")[0], 405)
@@ -241,30 +251,38 @@ class WebTest(WebCase):
         self.bp("config", "--global", "--unset", "web_port")
         self.serve()
         self.assertEqual(self.request("/", headers=here)[0], 403)
-        self.assertEqual(self.request("/", headers={"Host": f"{HOST}:443"})[0], 200)
+        self.assertEqual(self.request("/", headers={"X-Forwarded-Host": f"{HOST}:443"})[0], 200)
 
     def test_a_web_host_with_a_port_keeps_its_port(self):
         self.bp("config", "--global", "--web-host", f"{HOST}:8444")
         _, said = self.serve()
-        self.assertIn(f"tailscale serve --bg --https=8444 unix:{self.sock}", said)
+        self.assertIn(f"\n  {SUDO}tailscale serve --bg --https=8444 unix:{self.sock}\n", said)
         self.assertIn(f"https://{HOST}:8444/", said)
-        self.assertEqual(self.request("/", headers={"Host": f"{HOST}:8444"})[0], 200)
-        self.assertEqual(self.request("/", headers={"Host": HOST})[0], 403)
+        self.assertEqual(self.request("/", headers={"X-Forwarded-Host": f"{HOST}:8444"})[0], 200)
+        self.assertEqual(self.request("/")[0], 403)
 
     def test_the_page_and_its_files_are_served_with_the_csp(self):
         self.serve()
-        for path, kind in (("/", "text/html"), ("/app.js", "text/javascript"), ("/app.css", "text/css"),
-                           ("/screen.css", "text/css")):
+        page = Tags()
+        page.feed(self.request("/")[2].decode())
+        scripts = [dict(attrs)["src"] for tag, attrs, _ in page.tags if tag == "script"]
+        styles = [dict(attrs)["href"] for tag, attrs, _ in page.tags if tag == "link"]
+        # every script there is, once; of those deferred, what they all use first and what starts the page last
+        self.assertEqual(sorted(scripts), sorted(f"/{f.name}" for f in PAGE.glob("*.js")))
+        later = [dict(attrs)["src"] for tag, attrs, _ in page.tags if tag == "script" and "defer" in dict(attrs)]
+        self.assertEqual((later[0], later[-1]), ("/base.js", "/app.js"))
+        self.assertEqual(styles, ["/app.css", "/themes.css", "/screen.css"])
+        # the theme is put on before the styles, so it waits for none of them
+        self.assertLess([dict(a).get("src") for _, a, _ in page.tags].index("/themes.js"),
+                        [dict(a).get("href") for _, a, _ in page.tags].index("/app.css"))
+        for path, kind in (("/", "text/html"), *((s, "text/javascript") for s in scripts),
+                           *((s, "text/css") for s in styles)):
             status, headers, body = self.request(path)
             self.assertEqual(status, 200, path)
             self.assertEqual(headers["Content-Type"], f"{kind}; charset=utf-8", path)
             self.assertEqual(headers["Content-Security-Policy"], "default-src 'self'; frame-ancestors 'none'", path)
             self.assertEqual(headers["X-Content-Type-Options"], "nosniff", path)
             self.assertTrue(body.strip(), path)
-        page = self.request("/")[2].decode()
-        self.assertIn('<script src="/app.js"', page)
-        self.assertIn('<link rel="stylesheet" href="/app.css">', page)
-        self.assertIn('<link rel="stylesheet" href="/screen.css">', page)
 
     def test_the_page_runs_nothing_inline_and_names_no_other_origin(self):
         """What the CSP would block (an inline script, an on…= handler, a style
@@ -278,28 +296,83 @@ class WebTest(WebCase):
             self.assertNotIn("style", names, tag)
             self.assertNotEqual(tag, "style")
             if tag == "script":
-                self.assertTrue(dict(attrs).get("src", "").startswith("/"), attrs)
+                self.assertRegex(dict(attrs).get("src", ""), r"^/[a-z]+\.js$")
+                # run in order, once the page is read; the theme and the sidebar's width before anything is painted
+                self.assertEqual("defer" in names, dict(attrs)["src"] not in ("/themes.js", "/width.js"), attrs)
                 self.assertEqual(text.strip(), "", "a script with a body")
-        js = self.request("/app.js")[2].decode()
-        css = self.request("/app.css")[2].decode() + self.request("/screen.css")[2].decode()
-        for name, text in (("index.html", self.request("/")[2].decode()), ("app.js", js), ("css", css)):
+        scripts = {f.name: self.request(f"/{f.name}")[2].decode() for f in PAGE.glob("*.js")}
+        css = "".join(self.request(f"/{name}.css")[2].decode() for name in ("app", "themes", "screen"))
+        for name, text in (("index.html", self.request("/")[2].decode()), *scripts.items(), ("css", css)):
             self.assertIsNone(re.search(r"(https?:)?//[a-z0-9.-]+\.[a-z]{2,}", text, re.I), name)
             self.assertNotIn("javascript:", text, name)
         self.assertNotIn("@import", css)
         self.assertNotIn("url(", css)
         # nothing the script makes is a handler or a style attribute, and nothing runs text
-        self.assertIsNone(re.search(r"""(setAttribute\(\s*["'](on|style)|[\s"'(]on[a-z]+=|\beval\(|new Function)""", js), "app.js")
+        for name, js in scripts.items():
+            self.assertIsNone(re.search(r"""(setAttribute\(\s*["'](on|style)|[\s"'(]on[a-z]+=|\beval\(|new Function)""", js), name)
+
+    def test_the_pages_keys_are_documented(self):
+        """Each key in the page's list (?) is in docs/web.md's table, and each letter that
+        presses a button of the task's is in the list and names a button there is."""
+        js = (PAGE / "keys.js").read_text()
+        listed = {k for ks in re.findall(r'^    \["([^"]+)", "', js, re.M) for k in ks.split()}
+        self.assertLessEqual({"j", "k", "a", "y", "?"}, listed)
+        docs = (PAGE.parents[2] / "docs" / "web.md").read_text().split("### Keys")[1].split("\n- ")[0]
+        rows = "".join(line.split("|")[1] for line in docs.splitlines() if line.startswith("| `"))
+        self.assertLessEqual(listed, set(re.findall(r"`([^`]+)`", rows)))
+        pressed = dict(re.findall(r'(\w): "(\w+)"', re.search(r"const ACT_KEYS = \{(.+?)\}", js)[1]))
+        self.assertLessEqual(set(pressed), listed)
+        for action in pressed.values():
+            self.assertIn(action, self.buttons("strip.js") | self.buttons("head.js"))
+
+    def buttons(self, script):
+        """The actions a script of the page's makes a button for."""
+        return set(re.findall(r'\bactBtn\(r, .*?, "([a-z]+)"[,)]', (PAGE / script).read_text()))
+
+    def test_a_tasks_actions_are_in_the_strip_and_drop_in_the_headers_menu(self):
+        """Each is in one place, so a letter has one button to press."""
+        strip, menu = self.buttons("strip.js"), self.buttons("head.js")
+        self.assertEqual(strip, {"accept", "diff", "tour", "start", "resume"})
+        self.assertEqual(menu, {"drop", "go"})
+        for f in PAGE.glob("*.js"):
+            self.assertEqual("actBtn(r, " in f.read_text(), f.name in ("strip.js", "head.js"), f.name)
 
     def test_anyone_else_gets_a_bare_403_logged(self):
         self.serve()
         for headers, why in (({"Tailscale-User-Login": None}, "no Tailscale login"),
                              ({"Tailscale-User-Login": "bob@example.com"}, "bob@example.com isn't one of web_users"),
-                             ({"Host": "evil.example"}, '"evil.example" isn\'t box.tail1.ts.net')):
+                             ({"X-Forwarded-Host": "evil.example"},
+                              'forwarded host "evil.example" isn\'t box.tail1.ts.net'),
+                             ({"X-Forwarded-Host": f"{HOST}:8444"}, f'forwarded host "{HOST}:8444" isn\'t {HOST}'),
+                             ({"X-Forwarded-Host": None}, f"no forwarded host isn't {HOST}"),
+                             ({"X-Forwarded-Host": [HOST, HOST]},
+                              f'forwarded host "{HOST}", "{HOST}" isn\'t {HOST}'),
+                             ({"X-Forwarded-Host": [HOST, "evil.example"]},
+                              f'forwarded host "{HOST}", "evil.example" isn\'t {HOST}'),
+                             ({"X-Forwarded-Host": f"evil.example, {HOST}"},
+                              f'forwarded host "evil.example, {HOST}" isn\'t {HOST}'),
+                             ({"Host": "evil.example"}, 'host "evil.example", not the "localhost"'),
+                             ({"Host": HOST}, f'host "{HOST}", not the "localhost"'),
+                             ({"Host": HOST, "X-Forwarded-Host": None}, f'host "{HOST}", not the "localhost"'),
+                             ({"Tailscale-Funnel-Request": "?1"}, "funneled"),
+                             ({"Tailscale-Funnel-Request": "?1", "Tailscale-User-Login": None}, "funneled")):
             for path in ("/", "/api/fleet", "/events", "/nothing"):
                 status, _, body = self.request(path, headers=headers)
                 self.assertEqual((status, body), (403, b""), (path, headers))
             self.assertIn(why, self.log())
-        self.assertIn("refused GET /api/fleet: bob@example.com isn't one of web_users (login bob@example.com", self.log())
+        self.assertIn("refused GET /api/fleet: bob@example.com isn't one of web_users "
+                      f'(login bob@example.com, host "localhost", forwarded host "{HOST}")', self.log())
+
+    def test_what_tailscale_serve_sends_is_let_in(self):
+        self.serve()
+        for path in ("/", "/api/fleet"):
+            self.assertEqual(self.request(path)[0], 200, path)
+        self.assertEqual(self.request("/", "POST", POST, b"{}")[0], 405)  # past the checks: nothing to post to
+        c = UnixConnection(str(self.sock), timeout=5)
+        self.addCleanup(c.close)
+        c.request("GET", "/events", headers=SENT)
+        self.assertEqual(c.getresponse().status, 200)
+        self.assertFalse((self.state / "web.log").exists())
 
     def test_a_post_must_come_from_the_page_itself(self):
         self.serve()
@@ -359,7 +432,7 @@ class WebTest(WebCase):
         self.bp("add", "Task", "--brief", "Do it.")
         self.serve()
         c = UnixConnection(str(self.sock), timeout=5)
-        c.request("GET", "/events?watch=proj/BP-1", headers={"Tailscale-User-Login": ME, "Host": HOST})
+        c.request("GET", "/events?watch=proj/BP-1", headers=SENT)
         r = c.getresponse()
         self.addCleanup(c.close)
         self.assertEqual(r.status, 200)
@@ -377,7 +450,7 @@ class WebTest(WebCase):
 
         first = event()  # on connecting: the snapshot as it is
         self.assertEqual(first["event"], "fleet")
-        self.assertTrue(first["id"].isdigit())
+        self.assertTrue(first["id"])  # where the stream is (test_web_resume.py)
         self.assertEqual(status(first), "todo")
         time.sleep(0.3)  # a change now isn't caught up in the start's own
         self.set_task("BP-1", "needs")
@@ -387,7 +460,7 @@ class WebTest(WebCase):
             self.assertLess(time.monotonic() - changed, 1.0, "no fleet event within a second of the change")
             if e["event"] == "fleet" and status(e) == "needs":
                 break
-        self.assertGreater(int(e["id"]), int(first["id"]))
+        self.assertNotEqual(e["id"], first["id"])
 
     def test_it_wont_start_with_a_socket_folder_others_can_open(self):
         self.state.chmod(0o755)

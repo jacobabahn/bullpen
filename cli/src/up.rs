@@ -17,6 +17,7 @@ use bullpen_core::paths::self_bin;
 use bullpen_core::proc::resolve;
 use bullpen_core::repo::repo_root;
 use bullpen_core::text::upper_first;
+use bullpen_core::timeutil::iso_now_micro;
 use bullpen_core::{fail, Repo, Res};
 use serde_json::Value;
 
@@ -268,10 +269,12 @@ pub fn up_line(said: &[(String, String, String)], fresh: bool) -> String {
     line
 }
 
-/// Keep the coordinator's conversation (chat_ids.rs) on its entry, when it is known.
+/// Keep the coordinator's conversation (chat_ids.rs) on its entry, when it is known, and
+/// when: its Stop hook's is the newer one after that (bullpen_core::chat::coordinator).
 fn keep_chat(repo: &mut Repo, cid: &str, chat: Option<String>) {
     if let (Some(c), Some(chat)) = (coordinator_mut(repo, cid), chat) {
         c.insert("chat".into(), Value::String(chat));
+        c.insert("chat_at".into(), Value::String(iso_now_micro()));
     }
 }
 

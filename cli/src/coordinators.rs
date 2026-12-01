@@ -6,7 +6,8 @@
 //!
 //! cfg["coordinators"] lists them, oldest (the primary) first: {"id": "c1", "block",
 //! "session", "board": {"block", "session"}, "board_others", "bullpen": the copy of
-//! bullpen it was started from (copies.rs)}. A task belongs to the one
+//! bullpen it was started from (copies.rs), "started": when, "chat", "chat_at": its
+//! conversation as `up` recorded it, and when (bullpen_core::chat::coordinator)}. A task belongs to the one
 //! that added it (t["coordinator"]). Who sees to it is that one alone while its pane is
 //! running, else every running coordinator: core's `sees_to` (core/src/coordinators.rs).
 
@@ -40,6 +41,28 @@ pub fn coordinator_at<'a>(repo: &'a Repo, block: &str, boards: bool) -> Option<&
         .find(|c| s(c, "block") == block || (boards && s(obj(c, "board"), "block") == block))
 }
 
+/// The repos with a coordinator in pane block, by their settings. The pane index can't
+/// say: it names one repo, and an agent may coordinate several (`up --here` in each).
+pub fn repos_of(block: &str) -> Res<Vec<Repo>> {
+    if block.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for path in bullpen_core::repo::config_files()? {
+        // one that can't be read: that repo's own commands say so
+        let Ok(Some(cfg)) = bullpen_core::json::read_obj(&path) else {
+            continue;
+        };
+        let here = bullpen_core::coordinators::list(&cfg)
+            .iter()
+            .any(|c| s(c, "block") == block);
+        if here && !s(&cfg, "root").is_empty() {
+            out.extend(Repo::new(s(&cfg, "root")));
+        }
+    }
+    Ok(out)
+}
+
 /// The coordinator cid, to change (the caller saves the repo).
 pub fn coordinator_mut<'a>(repo: &'a mut Repo, cid: &str) -> Option<&'a mut Obj> {
     let list = repo.cfg.get_mut("coordinators").and_then(Value::as_array_mut)?;
@@ -53,7 +76,8 @@ pub fn add_coordinator(repo: &mut Repo, block: &str, session: &str) -> Res<Strin
     let n = repo.cfg.get("next_coordinator").and_then(Value::as_i64).unwrap_or(1);
     let cid = format!("c{n}");
     repo.cfg.insert("next_coordinator".into(), json!(n + 1));
-    let mut c = json!({"id": cid, "block": block, "session": session, "board": null});
+    let started = bullpen_core::timeutil::iso_now();
+    let mut c = json!({"id": cid, "block": block, "session": session, "board": null, "started": started});
     crate::copies::record(c.as_object_mut().expect("an object")); // the copy `up` runs from
     match repo.cfg.get_mut("coordinators").and_then(Value::as_array_mut) {
         Some(list) => list.push(c),

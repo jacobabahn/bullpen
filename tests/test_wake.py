@@ -44,10 +44,11 @@ class WakeCase(BullpenTest):
     def repo_file(self, name):
         return next((self.tmp / "state" / "repos").glob(f"*/{name}"), None)
 
-    def age_news(self, seconds):
-        """Every news line was logged this many seconds ago (same length: cursors hold)."""
+    def age_news(self, seconds, log=None):
+        """Every news line (of the only repo's log, or of this one) was logged this many
+        seconds ago (same length: cursors hold)."""
         at = (dt.datetime.now().astimezone() - dt.timedelta(seconds=seconds)).isoformat(timespec="seconds")
-        log = self.repo_file("news.log")
+        log = log or self.repo_file("news.log")
         log.write_text("".join(l if l.startswith("\t") else STAMP.sub(at, l) for l in
                                log.read_text().splitlines(keepends=True)))
 
@@ -243,7 +244,9 @@ class WaiterTest(WakeCase):
         self.parked(p)
         self.assertEqual(self.wait_json()["waiter"]["session"], "sess-1")
         # the coordinator's conversation is kept, and stays when the waiter goes
-        self.assertEqual(self.wait_json()["chat"], {"session": "sess-1", "transcript": "/t/sess-1.jsonl"})
+        chat = self.wait_json()["chat"]
+        self.assertEqual((chat["session"], chat["transcript"]), ("sess-1", "/t/sess-1.jsonl"))
+        self.assertLess(abs((dt.datetime.now().astimezone() - dt.datetime.fromisoformat(chat["at"])).total_seconds()), 60)
         self.bp("add", "Other", "--brief", "x")
         self.bp("start", "BP-2")
         self.bp("drop", "BP-2")  # rides along
@@ -262,6 +265,108 @@ class WaiterTest(WakeCase):
         self.age_news(61)
         self.bp("_wake_check")
         self.assertEqual(self.unread_typed(), [])  # nothing left for the backstop
+
+    def second_repo(self, news):
+        """c1's pane coordinates a second repo too, with news that way: the pane index then
+        names that repo alone. Its wait file."""
+        shop = self.other_repo("shop")
+        block = {"REX_BLOCK": "blk1", "CLAUDE_CODE_SESSION_ID": "sess-0"}
+        env, self.env = self.env, {**self.env, **block}
+        try:
+            self.bp("up", "--here", "--no-board", cwd=shop)
+            self.bp("config", "--news", news, cwd=shop)
+        finally:
+            self.env = env
+        entry = json.loads((self.state("blocks") / "blk1.json").read_text())
+        self.assertEqual(entry["repo"], str(shop))
+        return next((self.tmp / "state" / "repos").glob("*-shop")) / "news-c1.wait"
+
+    def proj_wait(self):
+        return self.read_wait(next((self.tmp / "state" / "repos").glob("*-proj")) / "news-c1.wait")
+
+    def read_wait(self, path):
+        return json.loads(path.read_text()) if path.exists() else {}
+
+    def test_two_coordinators_in_one_pane_each_keep_its_conversation(self):
+        shop = self.second_repo("type")
+        p = self.wake()
+        end = time.time() + 10
+        while "waiter" not in self.proj_wait() and time.time() < end:
+            time.sleep(0.02)
+        for wait in (self.proj_wait(), self.read_wait(shop)):
+            self.assertEqual(wait["chat"]["session"], "sess-1")
+        self.assertEqual(self.proj_wait()["waiter"]["pid"], p.pid)  # and the first's news still wakes it
+        self.assertNotIn("waiter", self.read_wait(shop))  # typed there
+        self.ask(self.tid, "Which one?")
+        self.assertEqual(p.wait(timeout=15), 2)
+        self.assertIn("Which one?", p.stderr.read())
+
+    def test_two_coordinators_in_one_pane_are_waited_for_by_one_process(self):
+        shop = self.second_repo("wake")
+        p = self.wake()
+        end = time.time() + 10
+        while time.time() < end and not ("waiter" in self.proj_wait() and "waiter" in self.read_wait(shop)):
+            time.sleep(0.02)
+        self.assertEqual({self.proj_wait()["waiter"]["pid"], self.read_wait(shop)["waiter"]["pid"]}, {p.pid})
+        self.ask(self.tid, "Which one?")
+        self.assertEqual(p.wait(timeout=15), 2)
+        self.assertNotIn("waiter", self.proj_wait())
+        self.assertNotIn("waiter", self.read_wait(shop))  # the turn's end parks the next
+
+    def test_a_second_repo_that_cant_be_written_is_left_out_of_the_wait(self):
+        shop = self.second_repo("wake")
+        shop.parent.chmod(0o555)
+        self.addCleanup(shop.parent.chmod, 0o755)
+        p = self.wake()
+        end = time.time() + 10
+        while "waiter" not in self.proj_wait() and p.poll() is None and time.time() < end:
+            time.sleep(0.02)
+        self.assertEqual(self.proj_wait()["waiter"]["pid"], p.pid)
+        self.ask(self.tid, "Which one?")
+        self.assertEqual(p.wait(timeout=15), 2)
+        self.assertIn("Which one?", p.stderr.read())
+
+    def test_a_repo_that_failed_and_couldnt_give_its_wait_up_gets_its_news_typed_later(self):
+        self.news_of_a_repo_shut_while_it_waited()
+
+    def test_a_repo_whose_cursor_cant_be_written_gets_its_news_typed_later(self):
+        self.news_of_a_repo_shut_while_it_waited(lock=True)
+
+    def news_of_a_repo_shut_while_it_waited(self, lock=False):
+        """lock: shop's read lock is there, as once anything has read its news."""
+        shop = self.second_repo("wake")
+        if lock:
+            (shop.parent / "news-c1.lock").touch()
+        else:
+            (shop.parent / "news-c1.lock").unlink(missing_ok=True)
+        log = shop.parent / "news.log"
+        (shop.parent / "news-c1.cursor").write_text(str(log.stat().st_size))  # it has read the switch
+        p = self.wake()
+        end = time.time() + 10
+        while time.time() < end and not ("waiter" in self.proj_wait() and "waiter" in self.read_wait(shop)):
+            time.sleep(0.02)
+        shop.parent.chmod(0o555)
+        self.addCleanup(shop.parent.chmod, 0o755)
+        at = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+        with log.open("a") as f:
+            f.write(f"{at} [c1] BP-1 needs-you: bullpen · BP-1 is at a prompt (question): In the shop?\n")
+        time.sleep(4)  # its batch settles (3 s), and it can't hand it over or give its wait up
+        self.assertIsNone(p.poll())
+        self.assertIn("waiter", self.read_wait(shop))
+        shop.parent.chmod(0o755)
+        end = time.time() + 10
+        while "waiter" in self.read_wait(shop) and time.time() < end:
+            time.sleep(0.02)
+        self.assertNotIn("waiter", self.read_wait(shop))
+        self.assertIsNone(p.poll())  # it waits on for the other
+        self.age_news(301, log)
+        self.bp("_wake_check")
+        self.assertIn("In the shop?", self.typed()[-1][1])
+        self.ask(self.tid, "Which one?")
+        self.assertEqual(p.wait(timeout=15), 2)
+        said = p.stderr.read()
+        self.assertIn("Which one?", said)
+        self.assertNotIn("In the shop?", said)
 
     def test_a_guides_section_comes_behind_a_margin(self):
         p = self.wake()
