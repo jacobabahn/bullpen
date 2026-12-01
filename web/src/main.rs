@@ -20,6 +20,7 @@ mod resume;
 mod routes;
 mod screen;
 mod screens;
+mod sends;
 mod serve;
 mod suggestions;
 mod transcripts;
@@ -77,6 +78,7 @@ fn run(argv: &[String]) -> Result<(), String> {
     say_how_to_reach(&sock, &gate);
     let snapshot = fleet::start(&args.state, &args.bullpen);
     let transcripts = transcripts::Transcripts::start();
+    let sends = Arc::new(sends::Sends::load(&args.state));
     let runner = Arc::new(act::Runner::new(&args.bullpen, &args.state));
     reload_on_rebuild(sock.clone());
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -92,6 +94,7 @@ fn run(argv: &[String]) -> Result<(), String> {
             latest: snapshot,
             transcripts,
             runner,
+            sends,
         };
         let app = routes::app(gate, app);
         axum::serve(listener, app).await.map_err(|e| e.to_string())

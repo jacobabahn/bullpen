@@ -61,6 +61,20 @@ module.exports = {
     t.is("never by itself", (await v.posts()).length, 3);
   },
 
+  "Pressed again when it isn't known, it's the same POST, by its ID; once it's answered, another": async (t) => {
+    const v = await open(t, "#bullpen/BP-34", { stage: { answer: null } });
+    const press = async (n, answer) => {
+      await v.stage({ answer });
+      await v.click("[data-now]");
+      await v.sees(`press ${n}`, (c) => stage.ids.length === c && ![...steers.values()].some((s) => s.going), true, n);
+    };
+    await press(1, null);
+    await press(2, 502);
+    await press(3, { ok: false, error: "not sent now" });
+    await press(4, { ok: false, error: "not sent now" });
+    t.is("IDs", await v.run(() => stage.ids.map((x) => stage.ids.indexOf(x))), [0, 0, 0, 3]);
+  },
+
   "A press with no answer in a minute isn't known, and what waited behind it goes": async (t) => {
     const v = await open(t, "#bullpen/BP-34", { clock: true, stage: { holding: "act" } });
     await v.click("[data-now]");

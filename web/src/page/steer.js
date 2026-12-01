@@ -7,7 +7,8 @@
 
 const NOW_DOES = "Send now cuts short what it's writing or reading; a command it's running goes on in the background.";
 
-// What was pressed, by the agent: {key (the item's), going, why}. The last of each agent's.
+// What was pressed, by the agent: {key (the item's), uid (its POST's ID), going, why, lost (it isn't
+// known: pressed again, it's the same POST)}. The last of each agent's.
 const steers = new Map();
 const steerKey = (item) => `${chat.key} ${item.id} ${item.text}`;
 /** Is a Send now of this agent's on its way? A message waits for it, as for another message. */
@@ -30,7 +31,7 @@ function queuedEl(item, sel) {
   const why = mine && st.why ? st.why : sent && sent.now && waits(sent) ? `${upper(sent.said)}.` : "";
   const canNow = sel.who !== "reviewer"; // what's sent from a reviewer's chat goes to its worker
   return h("div", { class: "msg me queued", "data-queued": item.id, tabindex: "-1" }, h("div", {},
-    h("div", { class: "bubble" }, item.text),
+    h("div", { class: "bubble" }, parts(item)),
     h("div", { class: why ? "meta why" : "meta" }, why || "Queued: it's taken in after the step it's on"),
     canNow ? h("div", { class: "now-b" },
       h("button", { class: "btn", type: "button", "data-now": item.id, title: NOW_DOES, disabled: offFor(sel) || busy(agent) },
@@ -45,17 +46,19 @@ const busy = (agent) => steering(agent) || sends.some((s) => s.agent === agent &
 async function sendNow(id) {
   const sel = route(), all = queuedNow(), item = all.find((i) => i.id === id);
   if (!sel || !item || sel.who === "reviewer") return;
-  const agent = keyOfTask(sel), st = { key: steerKey(item), going: true, why: "" };
+  const agent = keyOfTask(sel), was = steers.get(agent) || {}, again = !!was.lost && was.key === steerKey(item);
+  const st = { key: steerKey(item), uid: again ? was.uid : newId(), going: true, why: "" };
   steers.set(agent, st);
   drawSends(false);
   // none in as long as a message's answer may take is a lost one, so that messages go on
   let late;
   const lost = new Promise((go) => { late = setTimeout(() => go({ lost: true }), ANSWER); });
-  const out = await Promise.race([post(actUrl(sel, "now"), { text: item.text, others: all.length - 1 }), lost]);
+  const out = await Promise.race([post(actUrl(sel, "now"), { text: item.text, others: all.length - 1, send: st.uid }), lost]);
   clearTimeout(late);
   st.going = false;
+  st.lost = !!out.lost || (again && !!out.bare);
   const took = out.ok && /^sent /.test(out.said || "");
-  if (!took) st.why = out.lost ? "The server's answer didn't come, so it isn't known whether it was sent now." : `${upper(out.ok ? out.said : out.error || "it wasn't sent now")}.`.replace(/\.\.$/, ".");
+  if (!took) st.why = st.lost ? "The server's answer didn't come, so it isn't known whether it was sent now." : out.unknown ? `It isn't known whether it was sent now: ${out.error}.` : `${upper(out.ok ? out.said : out.error || "it wasn't sent now")}.`.replace(/\.\.$/, ".");
   const words = took ? `${upper(out.said)}.` : st.why, now = route();
   if (now && keyOfTask(now) === agent) hear(words);
   else if (!took) toast(`${sel.id}: ${words}`, true);

@@ -277,7 +277,7 @@ module.exports = {
     await updated(v);
     t.is("said", await v.run(notice), [`${WORDS} It isn't known whether a message was sent: it stays as it is, and isn't sent again.`, true]);
     await reload(v);
-    t.is("there", [await v.run(bubbles), await v.posts()], [[["x", "The server's answer didn't come, so it isn't known whether this was sent."]], []]);
+    t.is("there", [await v.run(bubbles), await v.posts()], [[["x", "The server's answer didn't come, so it isn't known whether this was sent. Retry sends it only if it wasn't."]], []]);
     await v.run(() => { stage.page = "v2"; stage.send("page", { version: "v2" }); });
     await v.send("chat", { items: [{ id: "y", kind: "you", text: "x", at: iso(0) }] });
     await v.sees("its item", () => document.querySelectorAll("[data-send]").length, 0);
@@ -299,7 +299,7 @@ module.exports = {
     await say(v, "two");
     await v.type("half");
     await loaded(v, () => v.p.reload());
-    await v.sees("there", bubbles, [["one", "The page was loaded again before the server's answer came, so it isn't known whether this was sent."],
+    await v.sees("there", bubbles, [["one", "The page was loaded again before the server's answer came, so it isn't known whether this was sent. Retry sends it only if it wasn't."],
       ["two", "Not sent: the one before it wasn't, or may not have been."]]);
     await v.settle();
     t.is("the box, and nothing posted", [await v.run(() => document.getElementById("say").value), await v.posts()], ["half", []]);

@@ -8,6 +8,7 @@ use crate::events;
 use crate::fleet::Latest;
 use crate::resume::At;
 use crate::screens::Screens;
+use crate::sends::Sends;
 use crate::suggestions::Suggestions;
 use crate::transcripts::{Position, Transcripts};
 use crate::workings::Workings;
@@ -22,12 +23,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// What the routes share: the snapshot, the transcripts read, what runs bullpen's
-/// commands for the page (act.rs), and the screens, suggestions and turns polled.
+/// commands for the page (act.rs), what was sent from it (sends.rs), and the screens, suggestions and turns polled.
 #[derive(Clone)]
 pub struct App {
     pub latest: Latest,
     pub transcripts: Arc<Transcripts>,
     pub runner: Arc<Runner>,
+    pub sends: Arc<Sends>,
     pub screens: Screens,
     pub suggestions: Suggestions,
     pub workings: Workings,

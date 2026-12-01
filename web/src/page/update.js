@@ -94,8 +94,8 @@ const losable = () => !!typedNow().trim() || draftsNow().some(([k, text]) => tex
 /** What's sent as the next page has it: what's on its way isn't answered here any more. */
 function asLeft(s) {
   const over = { ...s, before: s.before && [...s.before] };
-  if (s.state === "going") Object.assign(over, { state: "unknown", why: "The page was loaded again before the server's answer came, so it isn't known whether this was sent." });
-  if (s.state === "waiting") Object.assign(over, { state: "refused", why: "Not sent: the one before it wasn't, or may not have been." });
+  if (s.state === "going") Object.assign(over, { state: "unknown", why: `The page was loaded again before the server's answer came, so it isn't known whether this was sent. ${ONCE}` });
+  if (s.state === "waiting") Object.assign(over, unsent(s));
   return over;
 }
 

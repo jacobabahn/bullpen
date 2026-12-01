@@ -3,7 +3,9 @@
 // a time for an agent, as the server takes them, in the order they were sent. Then its
 // chat's own item takes its place. One refused, or whose answer never came, stays with why,
 // Retry and Edit, and nothing here sends it again by itself; those waiting behind it stay
-// too. composer.js and cards.js have the fields they're typed in.
+// too. Each POST has the send's ID, which the server runs once (sends.rs): Retry of one whose
+// answer never came keeps it, so it can't be typed twice; of one refused, it has a
+// new one. composer.js and cards.js have the fields they're typed in.
 "use strict";
 
 const ANSWER = 60 * 1000; // a send not answered in this long: it isn't known whether it was sent
@@ -11,11 +13,17 @@ const NO_ITEM = 5 * 60 * 1000; // one sent whose chat never has it (a slash comm
 const WAITED = 60 * 60 * 1000; // and one a coordinator's input waits with, after this
 const TAKEN_IN = 3000; // how long a queued item that went may take to come back as a message
 const FLUSHED = 5000; // and one that waited, once a later one's item says the input was emptied (the watcher looks every 3 s)
+const ONCE = "Retry sends it only if it wasn't.";
+const LOST = `The server's answer didn't come, so it isn't known whether this was sent. ${ONCE}`;
+const BEHIND = "Not sent: the one before it wasn't, or may not have been.";
+/** One waiting behind what wasn't sent: not sent either, but one posted before may have been. */
+const unsent = (s) => (s.again ? { state: "unknown", why: LOST } : { state: "refused", why: BEHIND });
 const APART = 5000; // how much earlier than it's sent, by the server's clock, an item may say it is
 
 // Each: {n, at, kind: "tell" or "reply", agent ("repo/id"), from (the chat it's sent from), to
 // (the chat its item comes in), ask (the question a reply answers), raw (as typed), text (as
-// sent), now (not to wait in its queue), state, why, said, turn, end, before, item, over}. `state`: waiting (for its turn), going, taken,
+// sent), now (not to wait in its queue), uid (its ID), again (it's posted again with it), maybe (the
+// server says it may have been typed: Retry types it again), state, why, said, turn, end, before, item, over}. `state`: waiting (for its turn), going, taken,
 // refused or unknown. `before`: the items with its words its chat had already, or null when
 // that isn't known. `item`: its chat's own, {id, kind}. `end`: when one sent, with none, goes.
 // `over`: the turn that took it in was heard to end, or it isn't known any more whether its
@@ -39,9 +47,10 @@ function sendFrom(sel, kind, raw, ask, now = false) {
   return true;
 }
 
-/** At the end of what's sent, to go in its turn. */
-function put(s) {
-  Object.assign(s, { at: Date.now(), state: "waiting", why: "", said: "", item: null, end: 0, over: false, before: hadAlready(s) });
+/** At the end of what's sent, to go in its turn; `again`: as the same send, which may have its item. */
+function put(s, again = false) {
+  if (!again) Object.assign(s, { at: Date.now(), uid: newId(), before: hadAlready(s) });
+  Object.assign(s, { again, maybe: false, state: "waiting", why: "", said: "", item: null, end: 0, over: false });
   sends.push(s);
   next(s.agent);
   drawSends(true, s);
@@ -53,7 +62,15 @@ function hadAlready(s) {
   if (!chat || chat.key !== s.to || chat.state !== "ok") return null;
   return new Set(itemsLike(s).map((i) => i.id));
 }
-const itemsLike = (s) => chat.items.filter((i) => OWN.has(i.kind) && textOf(i) === squash(s.text));
+const itemsLike = (s) => chat.items.filter((i) => OWN.has(i.kind) && isOf(i, s.text));
+/** Are these its words? Where a paste starts or ends their spaces aren't kept, and what was
+ * typed around it may be in the item too. */
+function isOf(item, text) {
+  if (textOf(item) === squash(text)) return true;
+  const bare = (t) => t.replace(/\s+/g, ""), want = bare(text);
+  const pastes = (item.parts || []).filter((p) => p.pasted != null);
+  return pastes.length > 0 && (bare(textOf(item)) === want || pastes.some((p) => bare(p.pasted) === want));
+}
 
 /** Post the agent's next, once none of its is going. */
 async function next(agent) {
@@ -63,7 +80,7 @@ async function next(agent) {
   s.state = "going";
   const turn = (s.turn = (s.turn || 0) + 1);
   const late = setTimeout(() => answered(s, turn, { lost: true }), ANSWER);
-  const out = await post(s.url, s.now ? { text: s.text, now: true, others: queuedHere(agent) } : { text: s.text });
+  const out = await post(s.url, { text: s.text, send: s.uid, ...(s.now ? { now: true, others: queuedHere(agent) } : {}) });
   clearTimeout(late);
   answered(s, turn, out);
 }
@@ -71,9 +88,14 @@ async function next(agent) {
 /** A send was answered; one whose answer came after all is put right. */
 function answered(s, turn, out) {
   if (s.turn !== turn || !sends.includes(s) || !["going", "unknown"].includes(s.state)) return;
-  if (out.ok || (out.lost && s.item)) taken(s, out.said || "");
-  else if (s.state === "unknown" && out.lost) return;
-  else if (out.lost) notSent(s, "unknown", "The server's answer didn't come, so it isn't known whether this was sent.");
+  const lost = out.lost || (s.again && out.bare); // a 403, say: the first may have been sent all the same
+  if (out.ok || ((lost || out.unknown) && s.item)) taken(s, out.said || "");
+  else if (s.state === "unknown" && lost) return;
+  else if (lost) notSent(s, "unknown", LOST);
+  else if (out.unknown) {
+    s.maybe = true;
+    notSent(s, "unknown", `It may have been sent all the same: ${(out.error || "").replace(/\.$/, "")}. Look in its pane first: Retry sends it again.`);
+  }
   else {
     Object.assign(s, { item: null, over: false }); // an item that looked like it wasn't
     const why = out.error || "it wasn't sent";
@@ -109,7 +131,7 @@ const ended = (s) => s.state === "taken" && !s.item && !!s.end && Date.now() > s
 function notSent(s, state, why) {
   Object.assign(s, { state, why });
   const behind = sends.filter((x) => x.agent === s.agent && x.state === "waiting");
-  for (const x of behind) Object.assign(x, { state: "refused", why: "Not sent: the one before it wasn't, or may not have been." });
+  for (const x of behind) Object.assign(x, unsent(x));
   const more = behind.length ? ` ${behind.length === 1 ? "The one" : `The ${behind.length}`} behind it ${behind.length === 1 ? "wasn't" : "weren't"} sent either.` : "";
   const sel = route();
   if (sel && shows(s, keyOf(sel))) hear(why + more);
@@ -233,7 +255,7 @@ function sendAgain(n, what) {
     sends = sends.filter((x) => x !== s);
     if (s.kind === "tell") suggest.away = true; // as any message does
     drawSuggest();
-    return put(s); // the last sent now
+    return put(s, s.state === "unknown" && !s.maybe && !!s.uid); // the last sent now
   }
   if (!wordsBack(s)) return;
   sends = sends.filter((x) => x !== s);

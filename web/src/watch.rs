@@ -38,7 +38,8 @@ pub fn state_folder(state: &Path, tx: Sender<Heard>) {
 
 /// The server's own files in the state folder.
 fn own(p: &Path) -> bool {
-    matches!(p.file_name().and_then(|n| n.to_str()), Some("web.sock" | "web.log"))
+    let name = p.file_name().and_then(|n| n.to_str());
+    matches!(name, Some("web.sock" | "web.log" | crate::sends::FILE))
 }
 
 /// `notify` on the folders of the transcripts someone is watching (a worktree's holds

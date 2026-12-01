@@ -3,6 +3,7 @@
 "use strict";
 const { NOW, CHAT, fleet, iso } = require("./data.js");
 
+const LOST = "The server's answer didn't come, so it isn't known whether this was sent. Retry sends it only if it wasn't.";
 const NO = { ok: false, error: "BP-34's agent is at a prompt" };
 /** The bubbles of what's sent, as [words, state's words, "away", "unsent" or ""]. */
 const bubbles = () => [...document.querySelectorAll("[data-send]")].map((e) => [e.querySelector(".bubble").textContent,
@@ -229,7 +230,7 @@ module.exports = {
       const v = await t.open("#bullpen/BP-34", { clock: true, ...held({ answer }) });
       await says(v, "x", "behind");
       await v.run(() => stage.release());
-      const unknown = "The server's answer didn't come, so it isn't known whether this was sent.";
+      const unknown = LOST;
       await v.sees(`${answer}: said`, () => [...document.querySelectorAll("[data-send] .meta")].map((e) => e.textContent),
         [unknown, "Not sent: the one before it wasn't, or may not have been."]);
       t.is("heard", (await heard(v)).startsWith(unknown), true);
@@ -245,6 +246,80 @@ module.exports = {
     await w.sees("no answer in a minute", () => sends[0].state, "unknown");
     await w.run(() => stage.release());
     await w.sees("one that comes after all", () => sends[0].state, "taken");
+  },
+
+  "Each message is posted with an ID: Retry of one whose answer never came keeps it, whatever it's in the way of, and of one refused has a new one": async (t) => {
+    const v = await t.open("#bullpen/BP-34", { stage: { answer: null } });
+    const ids = () => v.run(() => stage.ids.map((x) => stage.ids.indexOf(x)));
+    const retry = async (n, answer) => {
+      await v.stage({ answer });
+      await v.click("[data-again=retry]");
+      await v.sees(`retry ${n} answered`, (c) => stage.ids.length === c && !sends.some((s) => ["waiting", "going"].includes(s.state)), true, n);
+    };
+    await says(v, "x");
+    await v.sees("lost", () => sends.map((s) => s.state), ["unknown"]);
+    t.is("its ID", await v.run(() => /^[A-Za-z0-9-]{8,64}$/.test(stage.ids[0])), true);
+    await retry(2, 502);
+    await retry(3, 403); // its own answer isn't in it: the first may have been sent
+    t.is("not known still", (await v.run(bubbles)).map((b) => b.slice(1)), [[LOST, "unsent"]]);
+    await retry(4, NO);
+    t.is("the same ID, each time", [await ids(), (await v.run(bubbles))[0][1]], [[0, 0, 0, 0], "Not sent: BP-34's agent is at a prompt."]);
+    await retry(5, { ok: true, said: "sent to BP-34" });
+    t.is("a new one, once it's refused", await ids(), [0, 0, 0, 0, 4]);
+
+    const w = await t.open("#bullpen/BP-34", held({ answer: null }));
+    await says(w, "one");
+    await w.run(() => stage.one());
+    await w.sees("lost", () => sends.map((s) => s.state), ["unknown"]);
+    await says(w, "two");
+    await w.click("[data-again=retry]");
+    await w.run(() => { stage.holding = ""; });
+    await w.run(() => stage.one());
+    await w.sees("the Retry behind one that's lost isn't said not to be sent", bubbles, [["two", LOST, "unsent"], ["one", LOST, "unsent"]]);
+  },
+
+  "A message's item that came before its Retry is still its own": async (t) => {
+    const v = await t.open("#bullpen/BP-34", { clock: true, stage: { answer: null, holding: "chat" } });
+    await says(v, "x");
+    await v.sees("lost", () => sends.map((s) => s.state), ["unknown"]);
+    await v.pass(10 * 60e3);
+    await v.stage({ answer: { ok: true, said: "sent to BP-34" }, chat: [...CHAT, you("y", "x")] });
+    await v.click("[data-again=retry]");
+    await v.sees("sent", () => sends.map((s) => s.state), ["taken"]);
+    await v.run(() => stage.release());
+    await v.sees("once", () => [chat.state, [...document.querySelectorAll("#col .me .bubble")].filter((e) => e.textContent === "x").length, sends.length], ["ok", 1, 0]);
+  },
+
+  "One that may have been typed says so and why, and its Retry types it again, with another ID; its item settles it": async (t) => {
+    const maybe = { ok: false, unknown: true, error: "couldn't press Enter in BP-34's pane" };
+    const v = await t.open("#bullpen/BP-34", { stage: { answer: maybe } });
+    await says(v, "x");
+    const words = "It may have been sent all the same: couldn't press Enter in BP-34's pane. Look in its pane first: Retry sends it again.";
+    await v.sees("said", bubbles, [["x", words, "unsent"]]);
+    await v.click("[data-again=retry]");
+    await v.sees("posted again", () => stage.ids.length, 2);
+    t.is("another ID", await v.run(() => stage.ids[0] === stage.ids[1]), false);
+    await v.sees("not known again", () => sends.map((s) => s.state), ["unknown"]);
+    await v.send("chat", { items: [you("y", "x")] });
+    await v.sees("its item", () => [...document.querySelectorAll("[data-send]")].length, 0);
+  },
+
+  "A message taken as a paste is known as its own, with its spaces at the paste's ends gone or words typed around it, queued or not": async (t) => {
+    const long = "some words that go on and on";
+    for (const parts of [[{ pasted: long, lines: 1 }], [{ text: "some words" }, { pasted: "that go on\n and on", lines: 2 }],
+      [{ text: "Typed before" }, { pasted: long, lines: 1 }, { text: "and after" }]]) {
+      for (const kind of ["you", "queued"]) {
+        const v = await t.open("#bullpen/BP-34");
+        await says(v, long);
+        await v.sees("sent", () => sends.map((s) => s.state), ["taken"]);
+        await v.send("chat", { items: [{ ...you("y", "<pasted_content>", kind), parts }] });
+        t.is(`${kind}, ${parts.length} parts`, [await v.count("[data-send]"), await v.count("#col .me .paste")], [0, 1]);
+      }
+    }
+    const v = await t.open("#bullpen/BP-34");
+    await says(v, long);
+    await v.send("chat", { items: [{ ...you("y", "x"), parts: [{ text: long }, { pasted: "another paste", lines: 1 }] }] });
+    t.is("other words with a paste aren't it", await v.count("[data-send]"), 1);
   },
 
   "A failure in a chat that isn't shown is said at once, and is there with its Retry when that chat is gone to": async (t) => {

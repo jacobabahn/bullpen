@@ -20,6 +20,8 @@ pub struct Said {
     pub ok: bool,
     pub said: String,
     pub error: String,
+    /// it failed once what it types may have been typed
+    pub maybe: bool,
     /// the whole of what it printed, for the reads that parse it (diff, tour, prompt)
     pub out: String,
 }
@@ -75,11 +77,15 @@ impl Runner {
             .stdin(Stdio::null())
             .output();
         match out {
-            Ok(o) => said(
-                o.status.success(),
-                &String::from_utf8_lossy(&o.stdout),
-                &String::from_utf8_lossy(&o.stderr),
-            ),
+            Ok(o) => Said {
+                // 1 and 2 are failures from before it typed (cli/src/typing.rs)
+                maybe: !matches!(o.status.code(), Some(0..=2)),
+                ..said(
+                    o.status.success(),
+                    &String::from_utf8_lossy(&o.stdout),
+                    &String::from_utf8_lossy(&o.stderr),
+                )
+            },
             Err(e) => said(false, "", &format!("couldn't run bullpen: {e}")),
         }
     }
@@ -169,6 +175,7 @@ pub fn said(ok: bool, stdout: &str, stderr: &str) -> Said {
         } else {
             error.into()
         },
+        maybe: false,
         out: stdout.into(),
     }
 }

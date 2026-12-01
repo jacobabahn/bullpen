@@ -40,6 +40,7 @@ function standIn({ fleet: first, chat, storage, refuse, now }) {
   const stage = window.stage = {
     fleet: first, chat, more: false, source: "recorded",
     posts: [], // each action posted, as "bullpen/BP-3/accept {}"
+    ids: [], // the ID each message was posted with, in order
     answer: { ok: true, said: "" }, // what an action answers; a number, that status with no body; null, nothing: the request is lost
     behind: 0, // how far the server's clock is behind the page's, in ms
     chatStatus: 200, // what reading a chat answers
@@ -67,7 +68,9 @@ function standIn({ fleet: first, chat, storage, refuse, now }) {
     const u = String(url), at = u.split("?")[0];
     if (at.startsWith("/api/fleet")) return json(stage.fleet);
     if (at.startsWith("/api/act/")) {
-      stage.posts.push(`${at.slice("/api/act/".length)} ${(o && o.body) || "{}"}`);
+      const { send, ...body } = JSON.parse((o && o.body) || "{}");
+      stage.posts.push(`${at.slice("/api/act/".length)} ${JSON.stringify(body)}`);
+      if (send) stage.ids.push(send);
       await wait("act");
       if (stage.answer === null) throw new TypeError("Failed to fetch");
       if (typeof stage.answer === "number") return new Response("", { status: stage.answer });

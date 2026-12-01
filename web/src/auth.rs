@@ -180,15 +180,20 @@ impl Gate {
             format!("login {login}")
         };
         let line = format!(
-            "{} refused {method} {path}: {why} ({who}, {}, {})\n",
+            "{} refused {method} {path}: {why} ({who}, {}, {})",
             bullpen_core::timeutil::iso_now(),
             said(headers, header::HOST.as_str(), "host"),
             said(headers, FORWARDED_HOST, "forwarded host"),
         );
-        let file = std::fs::OpenOptions::new().create(true).append(true).open(&self.log);
-        if let Ok(mut f) = file {
-            let _ = f.write_all(printable(&line).as_bytes());
-        }
+        note(&self.log, &line);
+    }
+}
+
+/// Add a line to web.log.
+pub fn note(log: &Path, line: &str) {
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(log);
+    if let Ok(mut f) = file {
+        let _ = f.write_all(printable(line).as_bytes());
     }
 }
 

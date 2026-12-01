@@ -51,8 +51,12 @@ function placeToast() {
 const toastPlaces = new MutationObserver(placeToast); // watches the main part only while one shows
 window.addEventListener("resize", placeToast);
 
+/** An ID for what's sent: the server runs the first POST that has it, and no other (sends.rs). */
+const newId = () => (crypto.randomUUID ? crypto.randomUUID()
+  : [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join(""));
+
 /** POST an action as the page does (JSON, X-Bullpen): what the server answered; `lost` when
- * it isn't known whether the action ran. */
+ * it isn't known whether the action ran, `bare` when the answer isn't the action's own. */
 async function post(url, body) {
   const from = Date.now();
   try {
@@ -62,7 +66,7 @@ async function post(url, body) {
     });
     noteClock(res, from);
     const out = await res.json().catch(() => null);
-    return out || { ok: false, lost: res.ok || res.status >= 500, error: `It answered ${res.status}.` };
+    return out || { ok: false, bare: true, lost: res.ok || res.status >= 500, error: `It answered ${res.status}.` };
   } catch (e) {
     return { ok: false, lost: true, error: "The server didn't answer. Is bullpen web still running?" };
   }

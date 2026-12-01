@@ -8,6 +8,7 @@ use crate::diff;
 use crate::markdown;
 use crate::prompt;
 use crate::routes::App;
+use crate::sends::{self, Answer, Post, Taken};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -25,23 +26,25 @@ pub fn routes() -> Router<App> {
         .route("/api/act/{repo}/{id}/{action}", post(act)) // its own prefix: no read can take it
 }
 
-/// `{ok: false, error}` with this status.
 fn refused(status: StatusCode, error: impl Into<String>) -> Response {
-    (status, Json(json!({"ok": false, "error": error.into()}))).into_response()
+    Answer::refused(status, error).into_response()
 }
 
 /// Whom a route names, from the snapshot now; a 404 when it names nothing.
-fn named(app: &App, repo: &str, id: &str) -> Result<Whose, Response> {
+fn named(app: &App, repo: &str, id: &str) -> Result<Whose, Answer> {
     let snapshot: Value = serde_json::from_str(&app.latest.borrow().json).unwrap_or_default();
     act::whose(&snapshot, repo, id)
-        .ok_or_else(|| refused(StatusCode::NOT_FOUND, format!("no task or coordinator {id} in {repo}")))
+        .ok_or_else(|| Answer::refused(StatusCode::NOT_FOUND, format!("no task or coordinator {id} in {repo}")))
 }
 
 /// Run `bullpen ARGS` where w is, off the server's threads.
 async fn run(runner: &Arc<Runner>, w: &Whose, args: Vec<String>) -> act::Said {
     let (runner, root) = (runner.clone(), w.root.clone());
     let ran = tokio::task::spawn_blocking(move || runner.run(&root, &args)).await;
-    ran.unwrap_or_else(|e| act::said(false, "", &e.to_string()))
+    ran.unwrap_or_else(|e| act::Said {
+        maybe: true,
+        ..act::said(false, "", &e.to_string())
+    })
 }
 
 /// An action: its command, one at a time per task. A quick one answers with what it
@@ -52,9 +55,15 @@ async fn act(
     Path((repo, id, action)): Path<(String, String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
+    if sends::is(&action) {
+        // a task of its own: a request that's dropped (its connection lost) stops nothing
+        let sent = tokio::spawn(send(app, repo, id, action, body)).await;
+        let sent = sent.unwrap_or_else(|_| Answer::unknown("bullpen web failed while this was being sent"));
+        return sent.into_response();
+    }
     let w = match named(&app, &repo, &id) {
         Ok(w) => w,
-        Err(r) => return r,
+        Err(a) => return a.into_response(),
     };
     let args = match act::command(&action, &w, &body) {
         Ok(a) => a,
@@ -83,11 +92,70 @@ async fn act(
     Json(said.json()).into_response()
 }
 
+/// A message: run the first time its ID comes, and answered as it was then any other time.
+async fn send(app: App, repo: String, id: String, action: String, body: Value) -> Answer {
+    let post = match Post::new(&action, &repo, &id, &body) {
+        Ok(p) => p,
+        Err(a) => return a,
+    };
+    let text = body["text"].as_str().unwrap_or("");
+    let taken = post.id.as_ref().map(|id| app.sends.take(id, &post, text));
+    let end = match taken {
+        None => None,
+        Some(Taken::First(end)) => Some(end),
+        Some(Taken::Again(ended)) => {
+            app.sends.note(&post, "again");
+            return sends::answered(ended).await;
+        }
+        Some(Taken::Other) => {
+            app.sends.note(&post, "refused");
+            return Answer::refused(StatusCode::CONFLICT, "its ID is another message's: nothing was sent");
+        }
+        Some(Taken::Cant(why)) => {
+            app.sends.note(&post, "refused");
+            return Answer::refused(StatusCode::INTERNAL_SERVER_ERROR, why);
+        }
+    };
+    let answer = run_send(&app, &repo, &id, &action, &body).await;
+    app.sends.note_answer(&post, &answer);
+    if let Some(end) = end {
+        end.say(&answer);
+    }
+    answer
+}
+
+async fn run_send(app: &App, repo: &str, id: &str, action: &str, body: &Value) -> Answer {
+    let w = match named(app, repo, id) {
+        Ok(w) => w,
+        Err(a) => return a,
+    };
+    let args = match act::command(action, &w, body) {
+        Ok(a) => a,
+        Err(e) => return Answer::refused(StatusCode::BAD_REQUEST, e),
+    };
+    let claim = match app.runner.claim(&w.key(), action) {
+        Ok(c) => c,
+        Err(e) => return Answer::refused(StatusCode::CONFLICT, e),
+    };
+    let said = run(&app.runner, &w, args).await;
+    drop(claim);
+    if said.ok {
+        app.workings.typed(&w.repo, &w.id);
+    }
+    match said.maybe {
+        true => Answer::unknown(&said.error),
+        false => Answer {
+            status: 200,
+            body: said.json(),
+        },
+    }
+}
+
 /// The prompt it's at now: the card, or null.
 async fn read_prompt(State(app): State<App>, Path((repo, id)): Path<(String, String)>) -> Response {
     match named(&app, &repo, &id) {
         Ok(w) => Json(prompt::read(&app.runner, &w).await).into_response(),
-        Err(r) => r,
+        Err(a) => a.into_response(),
     }
 }
 
@@ -95,7 +163,7 @@ async fn read_prompt(State(app): State<App>, Path((repo, id)): Path<(String, Str
 async fn read_diff(State(app): State<App>, Path((repo, id)): Path<(String, String)>) -> Response {
     let w = match named(&app, &repo, &id) {
         Ok(w) => w,
-        Err(r) => return r,
+        Err(a) => return a.into_response(),
     };
     let said = run(&app.runner, &w, vec!["diff".into(), id]).await;
     if !said.ok {
@@ -112,7 +180,7 @@ async fn read_tour(
 ) -> Response {
     let w = match named(&app, &repo, &id) {
         Ok(w) => w,
-        Err(r) => return r,
+        Err(a) => return a.into_response(),
     };
     let step = q
         .get("step")
