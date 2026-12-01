@@ -92,6 +92,9 @@ class SteerTest(BullpenTest):
         for screen, status, why in (
             ("queued_draft", {}, "something is half-typed in its pane"),
             ("draft_below", {}, "something is half-typed in its pane"),
+            ("shell_mode", {}, "something is half-typed in its pane"),
+            ("shell_draft", {}, "something is half-typed in its pane"),
+            ("transcript", {}, "nothing was pressed: its pane doesn't show its input box"),
             ("compacting", {}, "it's compacting"),
             (PERMISSION, {}, "it's at a prompt"),
             ("question", {}, "it's at a prompt"),
@@ -131,6 +134,9 @@ class SteerTest(BullpenTest):
         self.assertIn(f"sent to {self.tid}, and whether it's queued there isn't known: it's at a prompt", self.now("x"))
         self.put("many")
         self.assertIn("isn't known: its pane doesn't show all that's queued", self.now("say LIME"))
+        self.put(EMPTY)
+        self.put("transcript", name="on_enter")  # ctrl+o, as it's typed
+        self.assertIn("isn't known: its pane doesn't show its input box", self.now("say LIME"))
         self.assertEqual(self.pressed(), [])
 
     def test_a_message_the_pane_cuts_short_is_found_and_counted(self):

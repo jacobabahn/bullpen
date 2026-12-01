@@ -20,7 +20,7 @@ pub enum Now {
     /// it was pressed, and the message was taken in
     Taken,
     /// the pane doesn't show it as queued, so nothing was pressed; and why that says little,
-    /// when it does (a prompt covers the queue)
+    /// when it does (a prompt, or the transcript view, covers the queue)
     NotQueued(Option<String>),
     /// its pane showed it queued, and it's still there, and why; pressed says whether the
     /// key was
@@ -125,10 +125,14 @@ fn look(a: &Agent, ask: &Ask) -> Res<Look> {
         Some(q) if q.has(ask.words) => q,
         q => {
             // what's queued there may be it, all the same
-            let part = q
-                .is_some_and(|q| q.unsure)
-                .then(|| "its pane doesn't show all that's queued".to_string());
-            return Ok(Look::NotQueued(s(&status, "state") == "working", why.or(part)));
+            let part = if !has_input_box(&screen) {
+                Some("its pane doesn't show its input box, or what's queued over it")
+            } else if q.is_some_and(|q| q.unsure) {
+                Some("its pane doesn't show all that's queued")
+            } else {
+                None
+            };
+            return Ok(Look::NotQueued(s(&status, "state") == "working", why.or(part.map(String::from))));
         }
     };
     if let Some(why) = why.or_else(|| not_to_press(&q, ask)) {

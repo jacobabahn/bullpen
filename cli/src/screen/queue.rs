@@ -2,7 +2,8 @@
 //! screen shows them in colour: each a block with a background of its own that starts ❯
 //! (a `!` command's starts !), one under another, a long one cut short with "… +21 lines",
 //! and right under the last "⎿  Queued · ctrl+enter to send now", which names the key that
-//! sends them all now (it can be rebound). And whether the input box under them is empty.
+//! sends them all now (it can be rebound). And whether the input box under them is empty:
+//! one in shell mode (a ! in place of its ❯) is not.
 //! What can't be read for certain is said (`unsure`), never left out: a press sends it too
 //! (Claude Code 2.1.333: docs/web.md, Send now).
 
@@ -116,19 +117,22 @@ pub fn queue_in(screen: &str) -> Option<Queue> {
     })
 }
 
-/// The input box: its upper and its lower rule, the last two, with the ❯ right under the
-/// upper (which may have the session's name in it).
+/// What the input box's first line starts with: its ❯, or the ! of shell mode.
+const STARTS: [char; 2] = ['❯', '!'];
+
+/// The input box: its upper and its lower rule, the last two, with what it starts with right
+/// under the upper (which may have the session's name in it).
 fn input_box(lines: &[Line]) -> Option<(usize, usize)> {
     let bottom = lines.iter().rposition(is_rule)?;
     let top = (0..bottom).rev().find(|&i| is_rule(&lines[i]))?;
-    (top + 1 < bottom && text(&lines[top + 1]).starts_with('❯')).then_some((top, bottom))
+    (top + 1 < bottom && text(&lines[top + 1]).starts_with(STARTS)).then_some((top, bottom))
 }
 
 /// The input box's upper rule, on a screen's plain lines.
 pub fn input_box_in(lines: &[&str]) -> Option<usize> {
     let bottom = lines.iter().rposition(|l| rule(l))?;
     let top = (0..bottom).rev().find(|&i| rule(lines[i]))?;
-    (top + 1 < bottom && lines[top + 1].starts_with('❯')).then_some(top)
+    (top + 1 < bottom && lines[top + 1].starts_with(STARTS)).then_some(top)
 }
 
 fn is_rule(l: &Line) -> bool {
@@ -140,9 +144,11 @@ fn rule(line: &str) -> bool {
     line.starts_with("───") && line.ends_with('─')
 }
 
-/// Is nothing typed on the input box's lines? Faint text is Claude Code's own.
+/// Is nothing typed on the input box's lines? Faint text is Claude Code's own, but for the !
+/// of shell mode, which was typed.
 fn is_empty(inside: &[Line]) -> bool {
-    inside.iter().enumerate().all(|(i, l)| {
+    let shell = inside.first().is_some_and(|l| text(l).starts_with('!'));
+    !shell && inside.iter().enumerate().all(|(i, l)| {
         l.iter().all(|(t, s)| {
             let typed = if i == 0 { t.trim_start_matches('❯') } else { t };
             s.faint || strip(typed).is_empty()

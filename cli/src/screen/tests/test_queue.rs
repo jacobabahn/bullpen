@@ -150,7 +150,21 @@ fn what_cant_be_told_from_a_queued_one_is_said() {
 }
 
 #[test]
+fn shell_mode_is_an_input_box_with_a_draft() {
+    for name in ["shell_mode", "shell_draft"] {
+        let q = queue_in(&screen(name)).unwrap();
+        assert!(q.has("also say QUINCE") && q.draft, "{name}");
+        assert_eq!(q.keys, Some(vec!["ctrl+enter".to_string()]), "{name}");
+    }
+    // the line over it is found
+    let plain = crate::rex::without_sgr(&crate::rex::forward_as_spaces(&screen("shell_mode")));
+    assert!(crate::screen::spinner::spinner_in(&plain).is_some());
+}
+
+#[test]
 fn no_queue_where_the_input_box_isnt() {
+    assert!(!has_input_box(&screen("transcript"))); // ctrl+o: its messages are there, what's queued isn't
+    assert_eq!(queue_in(&screen("transcript")), None);
     let no_box = under("  ⎿  Queued · ctrl+enter to send now").replace("❯ \n", "Esc to close\n");
     assert!(!has_input_box(&no_box));
     assert_eq!(queue_in(&no_box), None);
