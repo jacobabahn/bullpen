@@ -4,7 +4,10 @@
 
 use crate::agents::agent;
 use crate::args::{flag, pos, Arg, Args, Nargs};
-use crate::host::{Running, Turn};
+use crate::coordinators::coordinator;
+use crate::go::repo_or_here;
+use crate::host::{Agent, Running, Turn};
+use crate::say::which;
 use crate::whose_pane::{named, Pane, COORDINATOR, REPO};
 use bullpen_core::json::dumps_line;
 use bullpen_core::Res;
@@ -19,10 +22,13 @@ const TURN: &[Arg] = &[
 
 pub fn cmd_turn(argv: &[String]) -> Res<i32> {
     let a = Args::parse("_turn", argv, TURN);
-    let agent = match named("_turn", TURN, &a)? {
-        (_, Pane::Task(t)) if a.flag("--review") => agent(&t, "reviewer"),
-        (_, Pane::Task(t)) => agent(&t, "worker"),
-        (_, Pane::Coordinator(_, agent)) => agent,
+    let agent = match (a.arg("id"), a.opt("--coordinator")) {
+        (None, Some(cid)) => its_coordinator(&a, cid)?,
+        _ => match named("_turn", TURN, &a)? {
+            (_, Pane::Task(t)) if a.flag("--review") => agent(&t, "reviewer"),
+            (_, Pane::Task(t)) => agent(&t, "worker"),
+            (_, Pane::Coordinator(_, agent)) => agent,
+        },
     };
     let turn = match agent.id.is_empty() {
         true => Turn::Unknown,
@@ -30,6 +36,14 @@ pub fn cmd_turn(argv: &[String]) -> Res<i32> {
     };
     println!("{}", dumps_line(&said(&turn)));
     Ok(0)
+}
+
+/// A coordinator's agent, as its entry has it: Rex isn't asked whether its pane is there,
+/// nor is one that's gone looked for again, as this runs every second.
+fn its_coordinator(a: &Args, cid: &str) -> Res<Agent> {
+    let repo = repo_or_here(a.opt("--repo").unwrap_or(""), "")?;
+    let cid = which(&repo, cid)?;
+    Ok(coordinator(&repo, &cid).map_or_else(|| Agent::on_rex("", ""), Agent::of))
 }
 
 fn said(turn: &Turn) -> Value {

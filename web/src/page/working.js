@@ -25,7 +25,7 @@ function workingEl() {
 
 /** Does it work, as far as is known now? */
 function works(sel) {
-  if (!working.on || !live || Date.now() - heardAt > SILENT) return false;
+  if (!working.on || Date.now() - heardAt > SILENT) return false;
   const p = act.prompt;
   return !(p && p.who === (isCoordId(sel.id) ? "coordinator" : sel.who));
 }

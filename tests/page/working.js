@@ -111,6 +111,10 @@ module.exports = {
     await says(v, "hello");
     await v.send("chat", { items: [{ id: "y", kind: "you", text: "hello", at: iso(0) }] });
     t.is("no bubble, the line", [await v.count("[data-send]"), await v.run(line)], [0, JUST]);
+    const q = await t.open("#bullpen/BP-34", { stage: { holding: "act" } });
+    await says(q, "hello");
+    await q.send("chat", { items: [{ id: "q", kind: "queued", text: "hello", at: iso(0) }] });
+    t.is("queued: it hasn't been taken in", [await q.count("[data-queued]"), await q.run(line)], [1, null]);
   },
 
   "One that's never heard worked on (a slash command), was refused, waits, or isn't known to be sent leaves no line; nor one sent from a reviewer's chat": async (t) => {

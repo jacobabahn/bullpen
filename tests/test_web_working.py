@@ -58,6 +58,15 @@ class WorkingTest(PaneCase):
         self.assertIsNone(self.turn(self.tid))
         self.assertEqual(self.captures(), was)
 
+    def test_rex_is_asked_once_and_one_whose_pane_is_gone_isnt_looked_for(self):
+        self.record("idle")
+        self.record("idle", "blk1")
+        (self.fake / "alive" / "blk1").unlink()
+        for args in ((self.tid,), ("--coordinator", "c1")):
+            was = len(self.rex_calls())
+            self.assertIs(self.turn(*args), False)
+            self.assertEqual([a[-1] for a in self.rex_calls()[was:]], ["program_status"], args)
+
     def test_one_left_with_something_in_the_background_is_idle(self):
         self.record("working", msg="1 shell still running")
         self.put("shell")
