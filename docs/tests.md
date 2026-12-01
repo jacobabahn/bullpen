@@ -170,7 +170,7 @@ changed since 95c691b: web/src/page/ (2 files). Running 8 of 49 Python modules (
 - **What affects what** is one table, `ROWS` in `tests/affected.py`: a path or a folder, and
   what reads it. Some of it follows by itself: the crates that depend on a crate, the
   modules that import a test module or have the file's name in quotes, and `test_docs` and
-  `test_affected` with every change. **A path the table doesn't know runs everything**, and
+  `test_affected` and `test_comments` with every change. **A path the table doesn't know runs everything**, and
   so does one that everything is built or run with (`Cargo.toml`, `tests/support.py`, the
   fakes). `tests/test_affected.py` fails while a tracked file has no row: give it one when a
   new folder or top-level file needs it, and look for who reads it, in the Rust too. A new
