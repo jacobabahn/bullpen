@@ -20,8 +20,8 @@ PYTHON = ["test_*"]  # every Python module
 EVERYTHING = None
 PAGE = "page"
 # with every change, as any file can break them: a page of the docs links to files all over
-# and the rules name them; a new file needs a row here, and a test module may read another
-ALWAYS = {"test_docs", "test_affected"}
+# and the rules name them; a new file needs a row here, and a test module may read another; any has comments
+ALWAYS = {"test_docs", "test_affected", "test_comments"}
 
 # (a path, or a folder with its slash; the Python modules; the crates, and PAGE). The longest one
 # that matches a path counts. What follows by itself is added by Units.of: the crates that
@@ -56,6 +56,10 @@ ROWS = [
     ("bin/kitty-sharpness-check", [], []),
     ("install.sh", ["test_cargo", "test_self_update", "test_board_build"], []),
     ("tests/fixtures/askuser/", ["test_web_act"], []),
+    ("tests/comments.py", [], []),
+    ("tests/comments.json", [], []),
+    ("tests/lexers.py", [], []),
+    (".claude/skills/", [], []),
     ("tests/test_*.py", [], []),  # itself, and what imports it
     # read by test_docs, and by the modules that name one in quotes
     ("docs/", [], []),

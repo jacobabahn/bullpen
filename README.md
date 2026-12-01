@@ -124,6 +124,8 @@ Requirements:
 - [Where things live](docs/where-things-live.md): state, worktrees, and logs on disk
 - [The code](docs/code.md): crates, entry points, and `bin/code-map`
 - [Tests](docs/tests.md): running the Rust and Python test suites
+- [Comments](docs/comments.md): why there are no new ones, and the ratchet that says so
+- [Decisions](docs/adr/README.md): why it's so and not otherwise
 - [GLOSSARY.md](GLOSSARY.md): definitions of bullpen's terms
 - [docs/prd/](docs/prd/): design notes
 - [The Mojo experiment](docs/experiments/mojo.md): partial port to Mojo and benchmark (`mojo` branch)

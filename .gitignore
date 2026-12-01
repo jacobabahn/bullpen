@@ -1,3 +1,5 @@
 __pycache__/
 /target/
 /node_modules
+/.claude/*
+!/.claude/skills/

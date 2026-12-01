@@ -70,6 +70,9 @@ knows nothing of any one check. Its docs are a line in `docs/doctor.md` naming i
 
 ## Where things are
 
+Why something is so and not otherwise, when the code can't show it, is a record in
+[docs/adr/](adr/README.md); the code has no new [comments](comments.md).
+
 Each module says what it's for in its own header: the opening `//!` comment of a Rust
 file, the opening `--` comment of a Lua one. `bin/code-map` prints them as the code map,
 grouped by crate and folder, a line per file (each header's first paragraph):
