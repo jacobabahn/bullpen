@@ -70,8 +70,18 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
             chat
         });
         let prompt = first_message(&repo.root.display().to_string(), &me, monitor);
-        argv.extend(["-n".into(), label.clone(), "--append-system-prompt-file".into()]);
-        argv.extend([guide_file(&repo)?.display().to_string(), prompt]);
+        let guide = guide_file(&repo)?;
+        if bullpen_core::task::is_codex(&cmd) {
+            argv.push(format!("Read {} and follow it.\n\n{prompt}", guide.display()));
+        } else {
+            argv.extend([
+                "-n".into(),
+                label.clone(),
+                "--append-system-prompt-file".into(),
+                guide.display().to_string(),
+                prompt,
+            ]);
+        }
         let block = rex_run(&session, &repo.root, &label, &argv, true)?;
         let cid = add_coordinator(&mut repo, &block, &session)?;
         keep_chat(&mut repo, &cid, chat);

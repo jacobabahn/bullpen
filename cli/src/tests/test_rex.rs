@@ -71,3 +71,10 @@ fn with_state_carries_bullpens_settings_into_a_pane() {
         ["env", "BULLPEN_STATE=/s", "BULLPEN_REX=/x/rex", "bullpen", "board"]
     );
 }
+
+#[test]
+fn codex_draft_excludes_history_and_footer_and_joins_wrapping() {
+    let screen = "› old\n\n• working\n› Coordinator: run\n  both checks\n \n  GPT model";
+    assert_eq!(composer(screen).as_deref(), Some("Coordinator:runbothchecks"));
+    assert_eq!(composer("busy, no composer"), None);
+}

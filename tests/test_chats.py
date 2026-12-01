@@ -87,18 +87,19 @@ class ChatTest(BullpenTest):
         self.assertEqual(self.command()[-1], "Use the other file.")
         self.assertEqual(self.show(tid)["chat"], chat)
 
-    def test_a_worker_that_isnt_claude_gets_neither_flag(self):
+    def test_codex_uses_a_positional_prompt_and_its_resume_subcommand(self):
         self.bp("up")
         self.set_commands(worker=["codex"])
         tid = self.bp("add", "Fix it", "--brief", "Make it work.").stdout.strip()
         self.bp("start", tid)
         cmd = self.command()
-        self.assertEqual(cmd[-3:-1], ["-n", f"{tid}: Fix it"])
+        self.assertNotIn("-n", cmd)
+        self.assertTrue(cmd[-1].startswith("You are the worker"), cmd)
         self.assertFalse({"--session-id", "--resume"} & set(cmd))
         self.assertIsNone(self.show(tid)["chat"])
         self.gone(tid)
         self.bp("resume", tid)
-        self.assertFalse({"--session-id", "--resume"} & set(self.command()))
+        self.assertEqual(self.command()[-3:-1], ["resume", "--last"])
 
     def test_the_workers_turn_record_keeps_its_transcript(self):
         tid = self.start_task()

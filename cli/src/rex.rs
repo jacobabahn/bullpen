@@ -44,30 +44,88 @@ pub fn rex_send(session: &str, block: &str, text: &str) -> Res<()> {
 
 /// Type a message (a line, or several) into a terminal and press Enter.
 pub fn rex_type(session: &str, block: &str, text: &str) -> Res<()> {
-    rex_send(session, block, text)?;
-    run(&rex_argv(session, &["send-key"], &["-b", block, "enter"]), true)?;
-    Ok(())
+    match type_into(session, block, text)? {
+        Some(why) => bullpen_core::fail(why),
+        None => Ok(()),
+    }
 }
 
-/// Type msg into a pane and press Enter. None if it went through, else why not.
-pub fn type_into(session: &str, block: &str, msg: &str) -> Res<Option<String>> {
-    for argv in [
-        rex_argv(session, &["send"], &["-b", block, msg]),
-        rex_argv(session, &["send-key"], &["-b", block, "enter"]),
-    ] {
-        let p = run(&argv, false)?;
-        if !p.ok() {
-            let said = if p.stderr.is_empty() { &p.stdout } else { &p.stderr };
-            let said = bullpen_core::text::squash(said);
-            let why = if said.is_empty() {
-                "typing into its pane failed".into()
-            } else {
-                said
-            };
-            return Ok(Some(bullpen_core::task::clip(&why, 160)));
+/// Read the last composer, ignoring conversation and the status footer.
+fn composer(screen: &str) -> Option<String> {
+    let mut lines = screen.lines().rev().collect::<Vec<_>>();
+    let start = lines.iter().position(|line| line.trim_start().starts_with('›'))?;
+    lines.truncate(start + 1);
+    lines.reverse();
+    let mut result = lines[0].trim().trim_start_matches('›').trim().to_owned();
+    for line in &lines[1..] {
+        if line.trim().is_empty() {
+            break;
         }
+        result.push_str(line.trim());
     }
-    Ok(None)
+    Some(result.chars().filter(|c| !c.is_whitespace()).collect())
+}
+
+/// Send exactly once. In Codex a successful Rex key write can precede the
+/// paste being processed. Wait for the draft, then confirm it leaves the composer.
+pub fn type_into(session: &str, block: &str, msg: &str) -> Res<Option<String>> {
+    match deliver(session, block, msg) {
+        Err(error) => Ok(Some(error.0)),
+        result => result,
+    }
+}
+
+fn deliver(session: &str, block: &str, msg: &str) -> Res<Option<String>> {
+    let codex = program_status(session, block)?.is_some_and(|r| {
+        [r.get("app"), r.get("effective_app")]
+            .iter()
+            .any(|v| v.and_then(Value::as_str) == Some("codex"))
+    });
+    let before = if codex {
+        composer(&screen(session, block)?)
+    } else {
+        None
+    };
+    if codex && !matches!(before.as_deref(), Some("" | "AskCodextodoanything")) {
+        return Ok(Some("Codex composer is occupied or unavailable; message was not typed".into()));
+    }
+    rex_send(session, block, msg)?;
+    if !codex {
+        run(&rex_argv(session, &["send-key"], &["-b", block, "enter"]), true)?;
+        return Ok(None);
+    }
+    let expected: String = msg.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut draft = None;
+    for _ in 0..20 {
+        let current = composer(&screen(session, block)?);
+        if current != before
+            && current
+                .as_ref()
+                .is_some_and(|s| s == &expected || s.starts_with("[Pasted"))
+        {
+            draft = current;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    if draft.is_none() {
+        return Ok(Some(
+            "Could not confirm the pasted Codex message; inspect the pane".into(),
+        ));
+    }
+    // Let the terminal's paste burst settle before submitting.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    run(&rex_argv(session, &["send-key"], &["-b", block, "enter"]), true)?;
+    for _ in 0..20 {
+        let current = composer(&screen(session, block)?);
+        if current == before {
+            return Ok(None);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Ok(Some(
+        "Codex still shows the submitted draft; inspect the pane before retrying".into(),
+    ))
 }
 
 /// Call a Rex server API method; -s fills in session_id. None when it fails or says

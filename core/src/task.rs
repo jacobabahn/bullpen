@@ -264,6 +264,12 @@ pub fn is_claude(cmd: &[String]) -> bool {
         .is_some_and(|c| Path::new(c).file_name().is_some_and(|n| n == "claude"))
 }
 
+/// Interactive Codex uses a positional prompt and its own resume subcommand.
+pub fn is_codex(cmd: &[String]) -> bool {
+    cmd.first()
+        .is_some_and(|c| Path::new(c).file_name().is_some_and(|n| n == "codex"))
+}
+
 /// The --model a command gives, if any.
 pub fn model_in(cmd: &[String]) -> Option<String> {
     for (i, a) in cmd.iter().enumerate() {
@@ -280,7 +286,7 @@ pub fn model_in(cmd: &[String]) -> Option<String> {
 /// cmd with claude's --model set to model, replacing any it has. No model: cmd as
 /// it is; "default": no --model, so Claude Code picks. Other agents are left alone.
 pub fn with_model(cmd: &[String], model: Option<&str>) -> Vec<String> {
-    let Some(model) = model.filter(|m| !m.is_empty() && is_claude(cmd)) else {
+    let Some(model) = model.filter(|m| !m.is_empty() && (is_claude(cmd) || is_codex(cmd))) else {
         return cmd.to_vec();
     };
     let mut out = Vec::new();
@@ -288,7 +294,7 @@ pub fn with_model(cmd: &[String], model: Option<&str>) -> Vec<String> {
     for a in cmd {
         if skip {
             skip = false;
-        } else if a == "--model" {
+        } else if a == "--model" || (is_codex(cmd) && a == "-m") {
             skip = true;
         } else if !a.starts_with("--model=") {
             out.push(a.clone());
@@ -302,6 +308,9 @@ pub fn with_model(cmd: &[String], model: Option<&str>) -> Vec<String> {
 
 /// What model an agent with this command and setting runs, for `config`.
 pub fn model_phrase(cmd: &[String], model: Option<&str>) -> String {
+    if is_codex(cmd) {
+        return model_in(&with_model(cmd, model)).unwrap_or_else(|| "Codex default".into());
+    }
     if !is_claude(cmd) {
         let what = cmd.first().map_or("empty", String::as_str);
         return format!("not set by bullpen: the command is {what}, not claude");

@@ -32,5 +32,12 @@ fn resuming_takes_the_workers_own_conversation() {
     assert_eq!(resume(&claude, &t), (Some("abc".into()), strs(&["--resume", "abc"])));
     // none recorded, or not Claude Code: the newest in the worktree, as before
     assert_eq!(resume(&claude, &Obj::new()), (None, strs(&["--continue"])));
-    assert_eq!(resume(&strs(&["codex"]), &t), (None, strs(&["--continue"])));
+    assert_eq!(
+        resume(&strs(&["codex"]), json!({"codex_thread":"abc"}).as_object().unwrap()),
+        (Some("abc".into()), strs(&["resume", "abc"]))
+    );
+    assert_eq!(
+        resume(&strs(&["codex"]), &Obj::new()),
+        (None, strs(&["resume", "--last"]))
+    );
 }
