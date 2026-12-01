@@ -75,6 +75,21 @@ pub fn type_into(session: &str, block: &str, msg: &str) -> Res<Option<String>> {
     }
 }
 
+/// Keep the host's concise diagnostic when a pane rejects input. The message
+/// itself can be multiline and should not be repeated in a notification.
+fn send_checked(argv: &[String]) -> Res<()> {
+    let result = run(argv, false)?;
+    if result.ok() {
+        return Ok(());
+    }
+    let output = if result.stderr.is_empty() { &result.stdout } else { &result.stderr };
+    let reason = bullpen_core::text::squash(output);
+    if reason.is_empty() {
+        return bullpen_core::fail("typing into its pane failed");
+    }
+    bullpen_core::fail(bullpen_core::task::clip(&reason, 160))
+}
+
 fn deliver(session: &str, block: &str, msg: &str) -> Res<Option<String>> {
     let codex = program_status(session, block)?.is_some_and(|r| {
         [r.get("app"), r.get("effective_app")]
@@ -89,9 +104,9 @@ fn deliver(session: &str, block: &str, msg: &str) -> Res<Option<String>> {
     if codex && !matches!(before.as_deref(), Some("" | "AskCodextodoanything")) {
         return Ok(Some("Codex composer is occupied or unavailable; message was not typed".into()));
     }
-    rex_send(session, block, msg)?;
+    send_checked(&rex_argv(session, &["send"], &["-b", block, msg]))?;
     if !codex {
-        run(&rex_argv(session, &["send-key"], &["-b", block, "enter"]), true)?;
+        send_checked(&rex_argv(session, &["send-key"], &["-b", block, "enter"]))?;
         return Ok(None);
     }
     let expected: String = msg.chars().filter(|c| !c.is_whitespace()).collect();
@@ -115,7 +130,7 @@ fn deliver(session: &str, block: &str, msg: &str) -> Res<Option<String>> {
     }
     // Let the terminal's paste burst settle before submitting.
     std::thread::sleep(std::time::Duration::from_millis(200));
-    run(&rex_argv(session, &["send-key"], &["-b", block, "enter"]), true)?;
+    send_checked(&rex_argv(session, &["send-key"], &["-b", block, "enter"]))?;
     for _ in 0..20 {
         let current = composer(&screen(session, block)?);
         if current == before {
