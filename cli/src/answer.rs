@@ -17,6 +17,7 @@ use crate::news::{news, Opts};
 use crate::persons;
 use crate::saves::save;
 use crate::start::peek::py_int;
+use crate::typing::typing;
 use crate::whose_pane::{named, Pane, COORDINATOR, REPO};
 use bullpen_core::json::{dumps_line, obj, s, truthy, Obj};
 use bullpen_core::repo::repo_root;
@@ -189,13 +190,15 @@ pub fn cmd_reply(argv: &[String]) -> Res<i32> {
         );
     }
     save(&repo, &mut t)?;
-    let typed = format!("{id}: {text}");
-    let o = Opts {
-        typed: Some(&typed),
-        ..Opts::default()
-    };
-    let line = format!("{id}: the person answers \"{}\": {text}", clip(&question, 120));
-    news(&repo, &t, Kind::Answer, &line, o)?;
-    println!("sent {id}'s answer to its coordinator");
-    Ok(0)
+    typing(|| {
+        let typed = format!("{id}: {text}");
+        let o = Opts {
+            typed: Some(&typed),
+            ..Opts::default()
+        };
+        let line = format!("{id}: the person answers \"{}\": {text}", clip(&question, 120));
+        news(&repo, &t, Kind::Answer, &line, o)?;
+        println!("sent {id}'s answer to its coordinator");
+        Ok(())
+    })
 }

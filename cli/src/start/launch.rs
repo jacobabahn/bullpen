@@ -488,17 +488,19 @@ pub fn cmd_tell(argv: &[String]) -> Res<i32> {
             "something is half-typed in {id}'s pane: nothing was sent (it would have gone with it)"
         ));
     }
-    Agent::of(&t).send(&words)?;
-    if matches!(s(&t, "status"), "needs" | "triage" | "ready" | "finished") {
-        if matches!(s(&t, "status"), "ready" | "finished") {
-            timeline::send_back(&mut t, "person"); // a ready task told more: sent back
+    crate::typing::typing(|| {
+        Agent::of(&t).send(&words)?;
+        if matches!(s(&t, "status"), "needs" | "triage" | "ready" | "finished") {
+            if matches!(s(&t, "status"), "ready" | "finished") {
+                timeline::send_back(&mut t, "person"); // a ready task told more: sent back
+            }
+            back_to_work(&mut t);
+            t.insert("last".into(), Value::Null);
+            save(&repo, &mut t)?;
         }
-        back_to_work(&mut t);
-        t.insert("last".into(), Value::Null);
-        save(&repo, &mut t)?;
-    }
-    println!("{}", crate::steer::typed(&Agent::of(&t), &words, "sent", &id, &steer));
-    Ok(0)
+        println!("{}", crate::steer::typed(&Agent::of(&t), &words, "sent", &id, &steer));
+        Ok(())
+    })
 }
 
 #[cfg(test)]

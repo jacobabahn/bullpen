@@ -10,6 +10,7 @@ use crate::host::Agent;
 use crate::news::{type_news, LINE_BREAK};
 use crate::persons;
 use crate::steer::{self, Steer, NOW, OTHERS, QUEUED};
+use crate::typing::typing;
 use bullpen_core::json::{s, Obj};
 use bullpen_core::{fail, Repo, Res};
 
@@ -105,13 +106,17 @@ fn say_to(repo: &Repo, c: &Obj, text: &str, st: &Steer) -> Res<i32> {
     }
     if agent.has_draft()? {
         let line = text.replace("\r\n", "\n").replace('\n', LINE_BREAK);
-        type_news(repo, &line, &[cid.to_string()])?;
-        println!("something is half-typed in {to}'s input: this is typed once it's empty");
-        return Ok(0);
+        return typing(|| {
+            type_news(repo, &line, &[cid.to_string()])?;
+            println!("something is half-typed in {to}'s input: this is typed once it's empty");
+            Ok(())
+        });
     }
-    if let Some(why) = agent.tell(text)? {
-        return fail(format!("couldn't type into {to}'s pane: {why}"));
-    }
-    println!("{}", steer::typed(&agent, text, "typed", &to, st));
-    Ok(0)
+    typing(|| {
+        if let Some(why) = agent.tell(text)? {
+            return fail(format!("couldn't type into {to}'s pane: {why}"));
+        }
+        println!("{}", steer::typed(&agent, text, "typed", &to, st));
+        Ok(())
+    })
 }

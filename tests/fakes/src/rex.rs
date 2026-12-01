@@ -173,6 +173,9 @@ impl Rex {
         }
         if first == "send-key" {
             let b = opt(a, "-b")?;
+            if self.file(&format!("key_fails_{b}")).exists() {
+                return Err(exit_msg("rex: couldn't press a key in the block"));
+            }
             let key = a.last().map(String::as_str).unwrap_or("");
             let on = self.file(&format!("on_{key}_{b}"));
             if on.exists() {

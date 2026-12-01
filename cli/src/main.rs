@@ -79,6 +79,7 @@ mod task_line;
 mod tours;
 mod triage;
 mod turn;
+mod typing;
 mod up;
 mod watcher;
 mod web;
