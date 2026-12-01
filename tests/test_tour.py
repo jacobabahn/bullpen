@@ -430,9 +430,12 @@ class TourTest(unittest.TestCase):
                 r, _, _ = select.select([master], [], [], 10)
                 self.assertTrue(r, f"the stepper drew nothing: {seen!r}")
                 try:
-                    seen += os.read(master, 65536)
+                    chunk = os.read(master, 65536)
                 except OSError:
                     break
+                if not chunk:  # Darwin returns EOF when the stepper closes the slave.
+                    break
+                seen += chunk
             screens.append(re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", seen.decode(errors="replace")))
             if k is None:
                 break
