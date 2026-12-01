@@ -1,32 +1,53 @@
 use super::*;
 
-#[test]
-fn faint_follows_sgr() {
-    assert!(sgr_faint("2", false));
-    assert!(!sgr_faint("", true)); // \x1b[m resets
-    assert!(!sgr_faint("22", true));
-    assert!(sgr_faint("1;2", false));
-    assert!(sgr_faint("38;5;2", true)); // a colour's own 2 isn't faint, and doesn't reset it
-    assert!(!sgr_faint("38;2;2;2;2", false));
-    assert!(sgr_faint("38:5:2;2", false));
+fn after_sgr(params: &str, faint: bool) -> bool {
+    let style = Style {
+        faint,
+        ..Style::default()
+    };
+    sgr_style(params, style).faint
 }
 
 #[test]
-fn a_line_in_pieces_by_faintness() {
-    let mut faint = false;
-    let pieces = styled_line("❯ \x1b[2mTry \"fix\"\x1b[0m x\x1b[3Cy\r", &mut faint);
+fn faint_follows_sgr() {
+    assert!(after_sgr("2", false));
+    assert!(!after_sgr("", true)); // \x1b[m resets
+    assert!(!after_sgr("22", true));
+    assert!(after_sgr("1;2", false));
+    assert!(after_sgr("38;5;2", true)); // a colour's own 2 isn't faint, and doesn't reset it
+    assert!(!after_sgr("38;2;2;2;2", false));
+    assert!(after_sgr("38:5:2;2", false));
+}
+
+#[test]
+fn reversed_follows_sgr() {
+    let on = sgr_style("2;7", Style::default());
+    assert!(on.faint && on.reversed);
+    assert!(!sgr_style("27", on).reversed);
+    assert_eq!(sgr_style("0", on), Style::default());
+    assert!(!sgr_style("38;5;7", Style::default()).reversed);
+}
+
+#[test]
+fn a_line_in_pieces_by_style() {
+    let faint = Style {
+        faint: true,
+        ..Style::default()
+    };
+    let mut style = Style::default();
+    let pieces = styled_line("❯ \x1b[2mTry \"fix\"\x1b[0m x\x1b[3Cy\r", &mut style);
     let want = [
-        ("❯ ", false),
-        ("Try \"fix\"", true),
-        (" x", false),
-        ("   ", false),
-        ("y", false),
+        ("❯ ", Style::default()),
+        ("Try \"fix\"", faint),
+        (" x", Style::default()),
+        ("   ", Style::default()),
+        ("y", Style::default()),
     ];
-    assert_eq!(pieces, want.map(|(t, f)| (t.to_string(), f)));
-    // faint carries on to the next line
-    let mut faint = false;
-    styled_line("\x1b[2ma", &mut faint);
-    assert_eq!(styled_line("b", &mut faint), [("b".to_string(), true)]);
+    assert_eq!(pieces, want.map(|(t, s)| (t.to_string(), s)));
+    // a style carries on to the next line
+    let mut style = Style::default();
+    styled_line("\x1b[2ma", &mut style);
+    assert_eq!(styled_line("b", &mut style), [("b".to_string(), faint)]);
 }
 
 #[test]
@@ -39,6 +60,81 @@ fn a_draft_is_what_the_person_typed_at_the_prompt() {
     assert!(!draft_in("❯ old\n❯ \n"));
     let far = format!("❯ typed\n{}", "line\n".repeat(10));
     assert!(!draft_in(&far));
+}
+
+/// The end of a real pane's screen (Claude Code 2.1.333, `rex capture --format=vt`).
+macro_rules! screen {
+    ($name:literal) => {
+        include_str!(concat!("input/", $name, ".vt"))
+    };
+}
+
+#[test]
+fn a_suggestion_is_read_whole() {
+    let read = |s| suggestion_in(s);
+    assert_eq!(
+        read(screen!("suggestion")).unwrap(),
+        "Scan the git history for notable changes"
+    );
+    assert_eq!(read(screen!("suggestion_cursor")).unwrap(), "go ahead"); // its cursor on the g
+    assert_eq!(read(screen!("suggestion_narrow")).unwrap(), "write the summary file");
+    let named = read(screen!("suggestion_named_session")).unwrap();
+    assert_eq!(named, "check the BP-264 worktree for what's left");
+}
+
+#[test]
+fn nothing_else_in_the_input_is_a_suggestion() {
+    for (what, s) in [
+        ("a new session's example", screen!("example")),
+        ("the example, its cursor drawn", screen!("example_cursor")),
+        ("the queued messages' hint", screen!("queued")),
+        ("working", screen!("working")),
+        ("half typed", screen!("half_typed")),
+        ("one character typed", screen!("typed_cursor")),
+        ("typed, the cursor at its start", screen!("typed_cursor_home")),
+        ("empty", screen!("empty")),
+        ("empty, its cursor drawn", screen!("empty_cursor")),
+        ("a permission prompt", screen!("permission")),
+        ("cut short by a narrow pane", screen!("cut_short_cursor")),
+    ] {
+        assert_eq!(suggestion_in(s), None, "{what}");
+    }
+    let shown = |text: &str| format!("──────\n❯\u{a0}\x1b[2m{text}\x1b[0m\n──────\n footer\n");
+    assert_eq!(suggestion_in(&shown("run the tests")).unwrap(), "run the tests");
+    for text in PLACEHOLDERS {
+        assert_eq!(suggestion_in(&shown(&format!("{text}x"))), None, "{text}");
+    }
+    // one that wraps, and a ❯ that isn't the input's
+    assert_eq!(
+        suggestion_in("──────\n❯ \x1b[2mrun the\n  tests\x1b[0m\n──────\n"),
+        None
+    );
+    assert_eq!(suggestion_in("❯ \x1b[2mrun the tests\x1b[0m\n"), None);
+    // faint text after something typed (a command's arguments)
+    assert_eq!(suggestion_in("──────\n❯ /rename \x1b[2m[name]\x1b[0m\n──────\n"), None);
+}
+
+#[test]
+fn a_real_input_is_a_draft_only_with_something_typed() {
+    for s in [
+        screen!("half_typed"),
+        screen!("typed_cursor"),
+        screen!("typed_cursor_home"),
+    ] {
+        assert!(draft_in(s));
+    }
+    for s in [
+        screen!("suggestion"),
+        screen!("suggestion_cursor"),
+        screen!("cut_short_cursor"),
+        screen!("example_cursor"),
+        screen!("queued"),
+        screen!("working"),
+        screen!("empty"),
+        screen!("empty_cursor"),
+    ] {
+        assert!(!draft_in(s), "{s}");
+    }
 }
 
 #[test]

@@ -1,0 +1,22 @@
+[0m[38;5;7m[48;5;8m❯ [0m[38;5;15m[48;5;8mIn one line, no tools: which[0m[48;5;8m [0m
+[0m[48;5;8m  [0m[38;5;15m[48;5;8mtests would you write for [0m[48;5;8m   [0m
+[0m[48;5;8m  [0m[38;5;15m[48;5;8mthe changelog reader?[0m[48;5;8m        [0m
+  
+[0m[38;5;15m●[1C[0mI'd write tests[1Cthat[1Cparse[1Ca
+ [1CCHANGELOG with Unreleased and
+  versioned sections, and
+  check that entries come back
+  grouped by
+[2CAdded/Changed/Fixed/Removed
+ [1Cin order,[1Cthat[1Can[1Cempty[1Cor
+ [1Cmissing[1Cfile[1Creturns[1Cnothing,
+ [1Cand that malformed[1Cheadings
+  are skipped rather than
+  crashing.
+[2C   
+[0m[2m[38;5;7m✻[0m [0m[2m[38;5;7mSautéed for 1s · done 8:24 AM[0m
+
+[0m[38;5;7m───────────────────────────────[0m
+❯ [0m[7mw[0m[2mrite the tests for the chan…[0m
+[0m[38;5;7m───────────────────────────────[0m
+[2C[0m[2m[38;5;7m-- INSERT --[1C[0m[38;5;7m⏸ manual mode [0m

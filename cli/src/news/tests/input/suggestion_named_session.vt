@@ -1,0 +1,22 @@
+[0m[38;5;7m[48;5;8m❯ [0m[38;5;15m[48;5;8mIn one line, no tools: which tests would you write for the changelog reader?[0m[48;5;8m  [0m
+
+[0m[38;5;15m●[1C[0mTests[1Cfor[1Cthe[1Cchangelog[1Creader:[1Cparse[1Ca[1Csample[1CCHANGELOG[1Cwith[1Can[1CUnreleased
+  section and several versions, then assert that each version's date and grouped
+  entries[1C(Added, Changed, Fixed, etc.) come back in order, that an empty or
+ [1Cmissing section is handled, and[1Cthat malformed headings fail clearly instead
+[2Cof silently dropping entries.
+  
+[0m[2m[38;5;7m✻[1CSautéed for 1s · done 8:29 AM[0m
+
+[0m[38;5;7m[48;5;8m❯ [0m[38;5;15m[48;5;8mIn one line, no tools: what is still left to do before the changelog is done?[0m[48;5;8m [0m
+
+[0m[38;5;15m●[1C[0mI[1Ccan't[1Ctell[1Cfrom[1Cthis[1Cconversation:[1Cnothing[1Chere[1Cshows[1Ca[1Cchangelog[1Cfile,[1Ca
+ [1Creader[1Cimplementation,[1Cor[1Ca[1Ctask[1Clist,[1Cso[1CI'd[1Cneed[1Cto[1Clook[1Cat[1Cthe[1CBP-264
+[2Cworktree's[1Cstate[1Cto[1Csay[1Cwhat[1Cremains.
+
+[0m[2m[38;5;7m✻[0m [0m[2m[38;5;7mCogitated for 1s · done 8:29 AM[0m
+
+[0m[38;5;7m───────────────────────────────────────────────────────── BP-1: Sort the marks ─[0m
+❯ [0m[2mcheck the BP-264 worktree for what's left[0m
+[0m[38;5;7m────────────────────────────────────────────────────────────────────────────────[0m
+[2C[0m[2m[38;5;7m-- INSERT --[1C[0m[38;5;7m⏸ manual mode on[0m[2m[38;5;7m · ← 1 agent[0m

@@ -137,6 +137,18 @@ impl Host for Rex {
         Ok(crate::news::draft_in(&rex::capture_vt(&a.within, &a.id)?))
     }
 
+    /// Off its screen; by its status record too, which says it's working or blocked.
+    fn suggestion(&self, a: &Agent) -> Res<Option<String>> {
+        let Some(text) = crate::news::suggestion_in(&rex::capture_vt(&a.within, &a.id)?) else {
+            return Ok(None);
+        };
+        let busy = match self.status(a)?.filter(|r| !r.is_empty()) {
+            Some(r) => matches!(text_of(&r, "state").as_str(), "working" | "blocked" | "error"),
+            None => screen_state(&self.read(a)?) != Some("idle"),
+        };
+        Ok((!busy).then_some(text))
+    }
+
     fn show(&self, repo: &Repo, a: &Agent) -> Res<()> {
         crate::panes::show(repo, &a.within, &a.id)
     }

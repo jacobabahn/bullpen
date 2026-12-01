@@ -69,6 +69,7 @@ mod stats;
 mod stepper;
 mod stop_hook;
 mod stops;
+mod suggestion;
 mod task_line;
 mod tours;
 mod triage;

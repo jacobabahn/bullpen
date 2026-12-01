@@ -1,0 +1,22 @@
+
+[0m[38;5;7m[48;5;8m❯ [0m[38;5;15m[48;5;8mGood. In one line, no [0m[48;5;8m      [0m
+[0m[48;5;8m  [0m[38;5;15m[48;5;8mtools: say the CHANGELOG is[0m[48;5;8m [0m
+[0m[48;5;8m  [0m[38;5;15m[48;5;8mdrafted, and that the next[0m[48;5;8m  [0m
+[0m[48;5;8m  [0m[38;5;15m[48;5;8mthing to do is to write [0m[48;5;8m    [0m
+[0m[48;5;8m  [0m[38;5;15m[48;5;8mthe summary file, run the [0m[48;5;8m  [0m
+[0m[48;5;8m  [0m[38;5;15m[48;5;8mwhole test suite and then [0m[48;5;8m  [0m
+[0m[48;5;8m  [0m[38;5;15m[48;5;8mrun ready again for BP-12.[0m[48;5;8m  [0m
+
+[0m[38;5;15m●[1C[0mThe CHANGELOG is drafted;
+  next, write the summary
+  file, run the whole test
+  suite, then[1Crun[1Cready[1Cagain
+[2Cfor[1CBP-12.
+
+[0m[2m[38;5;7m✻[0m [0m[2m[38;5;7mCrunched for 1s · done 8:24 [0m
+  [0m[2m[38;5;7mAM[0m 
+  
+[0m[38;5;7m──────────────────────────────[0m
+❯ 
+[0m[38;5;7m──────────────────────────────[0m
+[2C[0m[2m[38;5;7m-- INSERT --[0m [0m[38;5;7m⏸ manual mode[0m

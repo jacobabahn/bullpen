@@ -1,0 +1,22 @@
+[0m[38;5;7m[48;5;8m❯ [0m[38;5;15m[48;5;8mIn one line, no tools: [0m[48;5;8m     [0m
+[0m[48;5;8m  [0m[38;5;15m[48;5;8mwhich tests would you write[0m[48;5;8m [0m
+[0m[48;5;8m  [0m[38;5;15m[48;5;8mfor the changelog reader?[0m[48;5;8m   [0m
+  
+[0m[38;5;15m●[1C[0mTests[1Cfor the changelog
+ [1Creader: parsing version
+  headings in newest-first
+  order, grouping entries
+  under Added/Changed/Deprecat
+[2Ced/Removed/Fixed/Security,
+ [1Cskipping empty sections,
+  handling[1Can[1Cunreleased
+  section at the[1Ctop,[1Cand
+  rejecting malformed headings
+[2Cwithout crashing.
+     
+[0m[2m[38;5;7m✻[0m [0m[2m[38;5;7mBaked for 1s · done 8:24 AM[0m
+  
+[0m[38;5;7m──────────────────────────────[0m
+❯ [0m[2mwrite the summary file[0m
+[0m[38;5;7m──────────────────────────────[0m
+[2C[0m[2m[38;5;7m-- INSERT --[0m [0m[38;5;7m⏸ manual mode[0m

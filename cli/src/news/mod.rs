@@ -1,7 +1,7 @@
 //! News for the coordinators: a news line, logged (`news`, `tell_coordinator`,
 //! `ready_news`), and the outboxes the watcher types into their panes (`deliver`,
-//! waiting behind a draft: the host's `has_draft`, `draft_in` on Rex). `bullpen news` (one-off and `--follow`) is in
-//! read.rs, `news --recent` in recent.rs; record.rs reads the log back.
+//! waiting behind a draft: the host's `has_draft`, `draft_in` on Rex, which reads Claude
+//! Code's input box, as `suggestion_in` does). `bullpen news` (one-off and `--follow`) is in read.rs, `news --recent` in recent.rs; record.rs reads the log back.
 
 pub mod hook;
 pub mod kind;
@@ -359,26 +359,104 @@ pub fn deliver(repo: &Repo) -> Res<bool> {
 }
 
 /// Is something half-typed in the input of the Claude Code on this captured screen (in
-/// colour)? Typing news there would send it along (the Rex host's `has_draft`). Reads
-/// Claude Code's input box: the last line starting ❯. Faint text there is Claude Code's
-/// suggestion or placeholder, not the person's: a suggestion can show for as long as the
-/// pane is idle, so it mustn't hold news.
+/// colour)? Typing news there would send it along (the Rex host's `has_draft`). Faint text
+/// there is Claude Code's suggestion or placeholder, not the person's: a suggestion can
+/// show for as long as the pane is idle, so it mustn't hold news.
 pub fn draft_in(screen: &str) -> bool {
-    let mut faint = false;
-    let lines: Vec<Vec<(String, bool)>> = splitlines(screen)
+    input_in(screen).is_some_and(|i| !i.typed.is_empty())
+}
+
+/// What Claude Code puts in an empty input that is no suggestion, by how it starts: a new
+/// session's example, queued messages, a message taken back, a teammate's view, what to do
+/// after an error, and the first screen's (2.1.333).
+const PLACEHOLDERS: &[&str] = &[
+    "Try \"",
+    "Press up to ",
+    "Press Enter to edit ",
+    "Taking your message back",
+    "Message @",
+    "Resend your message to try again",
+    "Once fixed, resend your message",
+    "Run /rewind to go back",
+    "Describe something to build, change, or fix",
+];
+
+/// The message Claude Code suggests in the empty input on this captured screen (in colour):
+/// the faint text there, when its ❯ isn't faint too (it is while the agent works) and the
+/// box is that one line. One cut short (a pane too narrow for it, its end a …) isn't one.
+pub fn suggestion_in(screen: &str) -> Option<String> {
+    let i = input_in(screen)?;
+    let own = PLACEHOLDERS.iter().any(|p| i.faint.starts_with(p));
+    (i.typed.is_empty() && i.ready && i.one_line && !i.faint.is_empty() && !i.faint.ends_with('…') && !own)
+        .then_some(i.faint)
+}
+
+/// Claude Code's input box on a captured screen.
+struct Input {
+    /// what's typed on its first line
+    typed: String,
+    /// the faint text there
+    faint: String,
+    /// its ❯ isn't faint
+    ready: bool,
+    /// it's a line between its two rules (the one above may have the session's name in it)
+    one_line: bool,
+}
+
+/// The input box: the last line starting ❯ of the last ten that aren't blank.
+fn input_in(screen: &str) -> Option<Input> {
+    let mut style = Style::default();
+    let lines: Vec<Vec<(String, Style)>> = splitlines(screen)
         .into_iter()
-        .map(|l| styled_line(l, &mut faint))
+        .map(|l| styled_line(l, &mut style))
         .collect();
-    let joined = |l: &[(String, bool)]| l.iter().map(|(t, _)| t.as_str()).collect::<String>();
-    let lines: Vec<&Vec<(String, bool)>> = lines.iter().filter(|l| !strip(&joined(l)).is_empty()).collect();
-    for line in lines[lines.len().saturating_sub(10)..].iter().rev() {
-        if strip(&joined(line)).starts_with('❯') {
-            let typed: String = line.iter().filter(|(_, f)| !f).map(|(t, _)| t.as_str()).collect();
-            let after = typed.split_once('❯').map_or(typed.as_str(), |(_, rest)| rest);
-            return !strip(after).is_empty();
+    let text = |l: &[(String, Style)]| l.iter().map(|(t, _)| t.as_str()).collect::<String>();
+    let lines: Vec<&Vec<(String, Style)>> = lines.iter().filter(|l| !strip(&text(l)).is_empty()).collect();
+    let from = lines.len().saturating_sub(10);
+    let at = (from..lines.len())
+        .rev()
+        .find(|&i| strip(&text(lines[i])).starts_with('❯'))?;
+    let rule = |l: &[(String, Style)]| strip(&text(l)).chars().all(|c| c == '─');
+    let above = at.checked_sub(1).is_some_and(|i| strip(&text(lines[i])).ends_with('─'));
+    let mut input = Input {
+        typed: String::new(),
+        faint: String::new(),
+        ready: false,
+        one_line: above && lines.get(at + 1).is_some_and(|l| rule(l)),
+    };
+    let (mut after, mut pieces) = (false, Vec::new());
+    for (t, style) in lines[at] {
+        match t.split_once('❯').filter(|_| !after) {
+            Some((_, rest)) => {
+                (after, input.ready) = (true, !style.faint);
+                pieces.push((rest, *style));
+            }
+            None if after => pieces.push((t.as_str(), *style)),
+            None => {}
         }
     }
-    false
+    // a cursor drawn on the faint text's first character isn't faint itself
+    let blank = |t: &str| strip(t).is_empty();
+    let first = pieces.iter().position(|(t, _)| !blank(t));
+    let cursor = first.filter(|&i| {
+        let (t, style) = pieces[i];
+        let mut rest = pieces[i + 1..].iter().filter(|(t, _)| !blank(t)).peekable();
+        style.reversed && t.chars().count() == 1 && rest.peek().is_some() && rest.all(|(_, s)| s.faint)
+    });
+    for (i, (t, style)) in pieces.iter().enumerate() {
+        let faint = style.faint || cursor == Some(i);
+        if faint { &mut input.faint } else { &mut input.typed }.push_str(t);
+    }
+    input.typed = strip(&input.typed).to_string();
+    input.faint = strip(&input.faint).to_string();
+    Some(input)
+}
+
+/// How text is drawn, as far as the input box goes.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Style {
+    pub faint: bool,
+    pub reversed: bool,
 }
 
 /// What VT_ESC matched at the start of a string: its length, and what it was.
@@ -420,40 +498,40 @@ fn vt_esc(text: &str) -> Option<(usize, Esc)> {
         .then_some((2, Esc::Other))
 }
 
-/// One line of a `rex capture --format=vt` screen as (text, faint) pieces. Faint (SGR
-/// 2) carries on from line to line until reset, so the state is shared: pass the lines
-/// of one capture in order.
-pub fn styled_line(raw: &str, faint: &mut bool) -> Vec<(String, bool)> {
-    let mut out: Vec<(String, bool)> = Vec::new();
+/// One line of a `rex capture --format=vt` screen in pieces, each with its style. A style
+/// carries on from line to line until reset, so the state is shared: pass the lines of one
+/// capture in order.
+pub fn styled_line(raw: &str, style: &mut Style) -> Vec<(String, Style)> {
+    let mut out: Vec<(String, Style)> = Vec::new();
     let (mut pos, mut i) = (0, 0);
     while i < raw.len() {
         let Some((n, esc)) = vt_esc(&raw[i..]) else {
             i += raw[i..].chars().next().map_or(1, char::len_utf8);
             continue;
         };
-        out.push((raw[pos..i].into(), *faint));
+        out.push((raw[pos..i].into(), *style));
         pos = i + n;
         i = pos;
         match esc {
-            Esc::Sgr(params) => *faint = sgr_faint(&params, *faint),
+            Esc::Sgr(params) => *style = sgr_style(&params, *style),
             Esc::Forward(digits) => {
                 let n = if digits.is_empty() {
                     1
                 } else {
                     digits.parse().unwrap_or(0)
                 };
-                out.push((" ".repeat(n), *faint)); // cursor forward: a gap
+                out.push((" ".repeat(n), *style)); // cursor forward: a gap
             }
             Esc::Other => {}
         }
     }
-    out.push((raw[pos..].replace('\r', ""), *faint));
+    out.push((raw[pos..].replace('\r', ""), *style));
     out.retain(|(t, _)| !t.is_empty());
     out
 }
 
-/// Is text faint after this SGR (`\x1b[<params>m`)?
-pub fn sgr_faint(params: &str, mut faint: bool) -> bool {
+/// The style of text after this SGR (`\x1b[<params>m`).
+pub fn sgr_style(params: &str, mut style: Style) -> Style {
     let ps: Vec<&str> = if params.is_empty() {
         vec!["0"]
     } else {
@@ -462,20 +540,24 @@ pub fn sgr_faint(params: &str, mut faint: bool) -> bool {
     let mut i = 0;
     while i < ps.len() {
         let p = ps[i].split(':').next().unwrap_or("");
-        if matches!(p, "" | "0" | "22") {
-            faint = false;
-        } else if p == "2" {
-            faint = true;
-        } else if matches!(p, "38" | "48" | "58") && !ps[i].contains(':') && i + 1 < ps.len() {
-            i += match ps[i + 1] {
-                "5" => 2,
-                "2" => 4,
-                _ => 1,
-            }; // a colour's own numbers
+        match p {
+            "" | "0" => style = Style::default(),
+            "2" => style.faint = true,
+            "22" => style.faint = false,
+            "7" => style.reversed = true,
+            "27" => style.reversed = false,
+            "38" | "48" | "58" if !ps[i].contains(':') && i + 1 < ps.len() => {
+                i += match ps[i + 1] {
+                    "5" => 2,
+                    "2" => 4,
+                    _ => 1,
+                }; // a colour's own numbers
+            }
+            _ => {}
         }
         i += 1;
     }
-    faint
+    style
 }
 
 #[cfg(test)]

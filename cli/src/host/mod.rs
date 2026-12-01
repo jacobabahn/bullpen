@@ -97,6 +97,10 @@ pub trait Host: Sync {
     /// Is something half-typed in its input, which a message given now would send along?
     fn has_draft(&self, a: &Agent) -> Res<bool>;
 
+    /// The message it suggests sending it next, while it's idle with nothing typed; None
+    /// when there's none, or it's working or at a prompt.
+    fn suggestion(&self, a: &Agent) -> Res<Option<String>>;
+
     /// Show it to the person, and put away whatever of bullpen's it shows instead.
     #[allow(dead_code)] // `go` and the hide key show and hide Rex panes (boards too) on Rex
     fn show(&self, repo: &Repo, a: &Agent) -> Res<()>;
@@ -219,6 +223,10 @@ impl Agent {
 
     pub fn has_draft(&self) -> Res<bool> {
         self.host.has_draft(self)
+    }
+
+    pub fn suggestion(&self) -> Res<Option<String>> {
+        self.host.suggestion(self)
     }
 
     #[allow(dead_code)] // as Host::show
