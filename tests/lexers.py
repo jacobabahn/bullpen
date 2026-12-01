@@ -8,8 +8,8 @@ import re
 import tokenize
 from pathlib import Path
 
-BY_EXT = {".rs": "rust", ".js": "js", ".py": "python", ".lua": "lua", ".css": "css", ".sh": "shell",
-          ".toml": "toml", ".html": "html"}
+BY_EXT = {".rs": "rust", ".js": "js", ".py": "python", ".lua": "lua", ".mjs": "js", ".cjs": "js", ".css": "css", ".sh": "shell",
+          ".bash": "shell", ".toml": "toml", ".html": "html"}
 BY_SHEBANG = (("python", "python"), ("sh", "shell"), ("bash", "shell"), ("node", "js"), ("lua", "lua"))
 
 
@@ -18,8 +18,15 @@ def language(path, text):
     ext = Path(path).suffix
     if ext or not text.startswith("#!"):
         return BY_EXT.get(ext)
-    program = re.split(r"[/\s]", text.split("\n", 1)[0].strip())[-1]
+    words = text.split("\n", 1)[0][2:].split()
+    if words and words[0].endswith("/env"):
+        words = [w for w in words[1:] if not w.startswith("-") and "=" not in w]
+    program = words[0].rsplit("/", 1)[-1] if words else ""
     return next((lang for name, lang in BY_SHEBANG if program.startswith(name)), None)
+
+
+class Unreadable(Exception):
+    """A file its own language doesn't read: half written, say."""
 
 
 def spans(lang, text):
@@ -80,8 +87,9 @@ BEFORE_REGEX = {"return", "typeof", "case", "in", "of", "delete", "void", "throw
 
 def js(text):
     """JavaScript's, where a / is a regex by what's before it and a template holds code
-    (`braces`: for each open brace, whether a template's ${ opened it)."""
-    at, before, braces = 0, "", []
+    (`braces`: for each open brace, whether a template's ${ opened it; `parens`: for each
+    open parenthesis, whether it's an if's or a loop's, after which a regex may come)."""
+    at, before, last, braces, parens = 0, "", "", [], []
     while at < len(text):
         if text[at] == "`" or (text[at] == "}" and braces and braces[-1]):
             if text[at] == "}":
@@ -107,17 +115,25 @@ def js(text):
             braces.append(False)
         elif kind == "punct" and text[at] == "}" and braces:
             braces.pop()
-        if kind not in ("space", "comment"):
-            before = "string" if kind in ("string", "regex") else text[at:end]
+        if kind == "punct" and text[at] == "(":
+            parens.append(before in ("if", "while", "for", "with") or before == "await" and last == "for")
+        closes = kind == "punct" and text[at] == ")" and parens and parens.pop()
+        if kind not in ("space", "comment") and text[at:end] not in ("++", "--"):
+            last, now = before, "string" if kind in ("string", "regex") else text[at:end]
+            before = "if)" if closes else "." + now if kind == "word" and last == "." else now
         at = end
 
 
 def python(text):
     starts = [0]
-    for line in text.splitlines(keepends=True):
-        starts.append(starts[-1] + len(line))
+    for line in text.split("\n"):
+        starts.append(starts[-1] + len(line) + 1)
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    except (tokenize.TokenError, SyntaxError) as e:
+        raise Unreadable(f"it can't be read as Python: {e}") from e
     depth, opened = 0, 0
-    for t in tokenize.generate_tokens(io.StringIO(text).readline):
+    for t in tokens:
         start, end = starts[t.start[0] - 1] + t.start[1], starts[min(t.end[0], len(starts)) - 1] + t.end[1]
         name = tokenize.tok_name[t.type]
         if name in ("FSTRING_START", "TSTRING_START"):
@@ -140,13 +156,13 @@ def shell(text):
         if m.lastgroup in ("comment", "string"):
             yield (m.lastgroup, *m.span())
         elif m.lastgroup == "heredoc":
-            heredocs.append((m["word"], bool(m["dash"])))
+            heredocs.append((m["quoted"] or m["word"], bool(m["dash"])))
         elif m.lastgroup == "newline" and heredocs:
             for word, dash in heredocs:
                 end = re.compile(rf"^{chr(9) + '*' if dash else ''}{re.escape(word)}$", re.M).search(text, at)
-                stop = end.end() if end else len(text)
-                yield "string", at, stop
-                at = stop
+                if end:
+                    yield "string", at, end.end()
+                    at = end.end()
             heredocs = []
 
 
@@ -155,15 +171,31 @@ SHELL = re.compile(r"""
   | (?P<string>'[^']*'|"(?:\\.|[^"\\])*")
   | (?P<comment>(?<![^\s;|&(])\#[^\n]*)
   | (?P<here_string><<<)
-  | <<(?P<dash>-?)\s*["'\\]?(?P<word>\w+)["']?(?P<heredoc>)
+  | <<(?P<dash>-?)[ \t]*(?:(?P<quote>["'])(?P<quoted>[^"'\n]+)(?P=quote)|\\?(?P<word>[A-Za-z_][\w.-]*))(?P<heredoc>)
   | (?P<newline>\n)
 """, re.S | re.X)
 
+HTML = re.compile(r"""
+    (?P<comment><!--.*?-->)
+  | <(?P<tag>script|style)\b[^>]*>(?P<inside>.*?)</(?P=tag)\s*>
+  | (?P<string>(?<==)"[^"]*"|(?<==)'[^']*')
+""", re.S | re.X | re.I)
+
+
+def html(text):
+    """HTML's own, and those of the scripts and styles in it."""
+    for m in HTML.finditer(text):
+        if not m["tag"]:
+            yield (m.lastgroup, *m.span())
+            continue
+        for kind, start, end in SCANNERS["js" if m["tag"].lower() == "script" else "css"](m["inside"]):
+            yield kind, m.start("inside") + start, m.start("inside") + end
+
+
 SCANNERS = {
-    "rust": rust, "js": js, "python": python, "shell": shell,
+    "rust": rust, "js": js, "python": python, "shell": shell, "html": html,
     "lua": by_pattern(r"""(?P<comment>--\[(?P<a>=*)\[.*?\](?P=a)\]|--[^\n]*)
         | (?P<string>"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\[(?P<b>=*)\[.*?\](?P=b)\])"""),
     "css": by_pattern(r"""(?P<comment>/\*.*?\*/) | (?P<string>"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')"""),
     "toml": by_pattern(r'''(?P<string>""".*?"""|\'\'\'.*?\'\'\'|"(?:\\.|[^"\\\n])*"|'[^'\n]*') | (?P<comment>\#[^\n]*)'''),
-    "html": by_pattern(r"""(?P<comment><!--.*?-->) | (?P<string>(?<==)"[^"]*"|(?<==)'[^']*')"""),
 }

@@ -17,21 +17,23 @@ Say it in the code, in docs/adr/ or not at all (docs/comments.md).
 | Command | What it does |
 | --- | --- |
 | `python3 tests/comments.py check` | the same check, by itself: half a second |
-| `python3 tests/comments.py lower` | lowers the baseline to what's there; it raises no number |
+| `python3 tests/comments.py lower` | lowers the numbers of the files this change touches; it raises none. `--all`: every file's, and drops those that are gone |
 | `python3 tests/comments.py list [PATH...]` | every comment, as a line of JSON each: file, line, kind, text |
 | `python3 tests/comments.py count [PATH...]` | the comment lines by language and kind |
 | `python3 tests/comments.py same [A..B]` | each commit changed only comments: without them both versions are the same (Rust: as rustfmt writes both) |
 
 A change that takes comments out of a file lowers its number: the check says so, for the
-files the change touches. Raising a number, or adding one for a new file, fails too; a
-renamed file takes its number along.
+files the change touches. Other files' numbers are left alone, since one may be room another
+open task needs. Raising a number, or adding one for a new file, fails too. A renamed file
+takes its number along: the check says so, and `lower` moves it.
 
 ## What isn't counted
 
 - A Rust or Lua module's header: the `//!` or `--` a file starts with. `bin/code-map`
   prints it, and tests check it's there. Other languages' are counted.
 - `// SAFETY:` and the lines under it.
-- A shebang, and a directive to a tool (`# noqa`, `# shellcheck`, `/* global ... */`).
+- A shebang on the first line, and a comment that's only a directive to a tool (`# noqa: E501`,
+  `# shellcheck disable=SC2086`, `/* global x */`): with prose beside or under it, it's counted.
 - A string: Python's docstrings, a program's help, code in a test's fixture. And
   `tests/fixtures/`, and `Cargo.lock`.
 
