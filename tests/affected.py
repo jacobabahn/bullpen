@@ -3,9 +3,9 @@ file can reach (docs/tests.md). `tests/run.py --changed` runs those; the table h
 only place that says it.
 
 A unit is a Python test module ("test_web"), a crate ("bullpen-web"), or PAGE, the checks
-of bullpen web's page in Chromium (tests/page/). A path the table
-doesn't know affects every unit, so a file nobody thought of is never left out;
-tests/test_affected.py says when a tracked file has no row.
+of bullpen web's page in Chromium (tests/page/). A path the table doesn't know affects
+every unit, so a file nobody thought of is never left out; tests/test_affected.py says when
+a file has no row.
 """
 
 import hashlib
@@ -146,8 +146,11 @@ def untracked(root):
 
 def contents(units, root=ROOT, also=""):
     """Each unit's content: a hash of every file that can affect it, as it is now, and of
-    `also` (what it's run with)."""
+    `also` (what it's run with). ALWAYS ask git which files are tracked, so for them that
+    counts too: an unknown new file, or one deleted, is otherwise the same once committed."""
     sums = {u: hashlib.sha256(also.encode()) for u in units.every}
+    for u in ALWAYS & units.every:
+        sums[u].update((git(root, "ls-files", "-z") or "").encode(errors="surrogateescape"))
     for path in sorted({*names(git(root, "ls-files", "-z")), *untracked(root)}):
         f = root / path
         try:

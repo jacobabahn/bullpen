@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Build bullpen's command line, then run the tests across CPUs.
 
-    python3 tests/run.py --changed       # before `ready`: what your change can affect, and the crates'
-                                         # tests (tests/changed.py), but what passed already as it is
-    python3 tests/run.py --all           # the whole suite and every crate's tests
+    python3 tests/run.py --changed       # before `ready`: the Python modules, the crates and the page's
+                                         # checks your change can affect (tests/changed.py)
+    python3 tests/run.py --all           # the whole suite, every crate's tests and the page's checks
     python3 tests/run.py                 # the whole suite
     python3 tests/run.py board tour      # only tests whose module, class or name has one of these
     python3 tests/run.py -j 4            # 4 processes (default: one per CPU)
@@ -153,10 +153,10 @@ def discover():
 
 def run_tests(names, jobs, slowest=0):
     """Run the tests with these IDs across CPUs and print how it went. Returns the modules
-    that had a failure."""
+    that had a failure, and those that skipped a test."""
     start = time.monotonic()
     ran = skipped = 0
-    bad, times, failed = [], {}, set()
+    bad, times, failed, missed = [], {}, set(), set()
     with multiprocessing.get_context("fork" if hasattr(os, "fork") else "spawn").Pool(
             min(jobs, len(names)), initializer=lower_priority) as pool:
         for module, n, s, b, t in pool.imap_unordered(run_chunk, chunks(names)):
@@ -165,6 +165,8 @@ def run_tests(names, jobs, slowest=0):
             times.update(t)
             if b:
                 failed.add(module)
+            if s:
+                missed.add(module)
             marks = "".join("F" if k == "FAIL" else "E" for k, _, _ in b)
             print("." * max(0, n - len(b)) + marks, end="", flush=True)
     print()
@@ -175,7 +177,7 @@ def run_tests(names, jobs, slowest=0):
     print("-" * 70)
     print(f"Ran {ran} tests in {time.monotonic() - start:.1f}s ({min(jobs, len(names))} processes)")
     print(f"\nFAILED ({len(bad)} failing)" if bad else "\nOK" + (f" (skipped={skipped})" if skipped else ""))
-    return failed
+    return failed, missed
 
 
 def main():
@@ -185,9 +187,9 @@ def main():
                     help=f"processes to run (default: one per CPU, {JOBS} here)")
     ap.add_argument("--slowest", type=int, default=0, metavar="N", help="list the N slowest tests")
     ap.add_argument("--changed", action="store_true",
-                    help="run the Python modules and crates that what changed can affect, unless they passed as they are")
+                    help="run the Python modules, crates and page's checks that what changed can affect, unless they passed as they are")
     ap.add_argument("--base", metavar="REF", help="with --changed: changed since the merge-base with REF (default: main)")
-    ap.add_argument("--all", action="store_true", help="run every Python module and crate, whatever passed")
+    ap.add_argument("--all", action="store_true", help="run every Python module and crate and the page's checks, whatever passed")
     args = ap.parse_args()
     if args.only and (args.changed or args.all):
         ap.error("--changed and --all say what to run: give no words with them")
@@ -200,7 +202,7 @@ def main():
     names = [n for n in discover() if not args.only or any(w in n for w in args.only)]
     if not names:
         sys.exit(f"no tests match {' '.join(args.only)}")
-    sys.exit(1 if run_tests(names, args.jobs, args.slowest) else 0)
+    sys.exit(1 if run_tests(names, args.jobs, args.slowest)[0] else 0)
 
 
 if __name__ == "__main__":

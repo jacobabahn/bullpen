@@ -2,7 +2,7 @@
 crates and the page's checks that its change can affect (tests/affected.py), side by side,
 but those that passed already with the same content. A pass is kept in
 target/tests-passed.json by the content it covered; a failure never is, nor a run that
-skipped the page's checks.
+skipped a test or the page's checks.
 """
 
 import json
@@ -30,20 +30,23 @@ def passed():
 
 def remember(units, before, after):
     """Keep the passes of units, but of one whose files changed while its tests ran."""
-    known = {**passed(), **{u: after[u] for u in units if before[u] == after[u]}}
+    known = {**passed(), **{u: before[u] for u in units if before[u] == after.get(u)}}
     tmp = PASSED.with_name(f".tests-passed.{os.getpid()}")
     tmp.write_text(json.dumps(known, indent=1, sort_keys=True) + "\n")
     os.replace(tmp, PASSED)
 
 
 def tools():
-    """What the tests run with: another Python or cargo and a pass no longer counts."""
-    cargo = subprocess.run([str(ROOT / "bin" / "bullpen-cargo"), "--which"], text=True, capture_output=True).stdout
+    """What the tests run with: another Python or cargo and a pass no longer counts. Which
+    cargo it is, not how it was found (--which says that too): the tests themselves run
+    doctor with another HOME, which finds it another way and writes that to target/cargo.env."""
+    cargo = subprocess.run([str(ROOT / "bin" / "bullpen-cargo"), "--version", "--verbose"], text=True,
+                           capture_output=True).stdout
     return f"{sys.version}\n{cargo}"
 
 
 def where(paths):
-    """The changed files by the table's rows: `web/src/page/ 2, docs/ 1`."""
+    """The changed files by the table's rows: `web/src/page/ (2 files), docs/`."""
     count = {}
     for p in paths:
         found = affected.row(p)
@@ -188,7 +191,7 @@ def main(args):
         bad, skipped = set(), set()
         if modules:
             run.build()
-            bad = run.run_tests([n for n in run.discover() if n.split(".")[0] in todo], args.jobs, args.slowest)
+            bad, skipped = run.run_tests([n for n in run.discover() if n.split(".")[0] in todo], args.jobs, args.slowest)
         bad |= cargo.failed()
         result = page.result()
         {"failed": bad, "skipped": skipped}.get(result, set()).add(affected.PAGE)
@@ -197,7 +200,9 @@ def main(args):
         page.stop()
     remember(todo - bad - skipped, before, affected.contents(affected.Units(), also=with_))
     if skipped:
-        print("SKIPPED: the page's checks, so they haven't passed. Say so, or run this again with BULLPEN_PLAYWRIGHT set")
+        print(f"SKIPPED, in whole or in part, so not kept as passed: {', '.join(sorted(skipped))}")
+        if affected.PAGE in skipped:
+            print("The page's checks need BULLPEN_PLAYWRIGHT (docs/tests.md). Run this again with it set, or say they were skipped")
     if bad:
         print(f"FAILED: {', '.join(sorted(bad))}. A run of --changed again tries those, and what a fix affects")
     return 1 if bad else 0

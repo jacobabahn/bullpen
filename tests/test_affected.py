@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -33,8 +34,9 @@ class TableTest(unittest.TestCase):
     def crates(self, *names):
         return {f"bullpen-{n}" for n in names}
 
-    def test_each_tracked_path_has_a_row(self):
-        unknown = [p for p in tracked() if affected.row(p) is None]
+    def test_each_path_has_a_row(self):
+        # one not committed yet too: after the commit it's the same content, and a pass
+        unknown = [p for p in [*tracked(), *affected.untracked(ROOT)] if affected.row(p) is None]
         self.assertEqual(unknown, [], "say in tests/affected.py's ROWS what reads these (they run everything until then)")
 
     def test_each_row_is_a_path_and_names_units_there_are(self):
@@ -217,6 +219,17 @@ class ContentsTest(Repo):
         self.commit("one")
         self.assertEqual(self.contents(), before)
 
+    def test_whether_a_file_is_tracked_counts_for_the_tests_that_ask_git(self):
+        self.write({"unknown": "x"})
+        before = self.contents()
+        self.git("add", ".")
+        after = self.contents()
+        self.assertEqual({u for u in after if after[u] != before[u]}, {"test_docs"})  # test_affected isn't in this one
+        (self.root / "docs/news.md").unlink()
+        before = self.contents()
+        self.commit("gone")
+        self.assertNotEqual(self.contents()["test_docs"], before["test_docs"])
+
     def test_a_deleted_file_a_mode_and_the_tools_count(self):
         before = self.contents()
         (self.root / "core/src/lib.rs").chmod(0o755)
@@ -233,7 +246,7 @@ class RunTest(Repo):
 
     def setUp(self):
         super().setUp()
-        self.ran, self.broken, self.meanwhile, self.page = [], set(), None, "passed"
+        self.ran, self.broken, self.skips, self.meanwhile, self.page = [], set(), set(), None, "passed"
         test = self
 
         class Cargo:
@@ -260,9 +273,12 @@ class RunTest(Repo):
 
         def run_tests(names, jobs, slowest):
             test.ran[-1] |= {n.split(".")[0] for n in names}
-            if test.meanwhile:
+            if callable(test.meanwhile):
+                test.meanwhile()
+            elif test.meanwhile:
                 test.write(test.meanwhile)
-            return {n.split(".")[0] for n in names} & test.broken
+            modules = {n.split(".")[0] for n in names}
+            return modules & test.broken, modules & test.skips
 
         units = affected.Units
         contents = affected.contents
@@ -357,7 +373,7 @@ class RunTest(Repo):
     def test_page_checks_that_were_skipped_are_not_remembered_as_passed(self):
         self.write({"web/src/page/app.js": "x"})
         self.page = "skipped"
-        self.assertIn("SKIPPED: the page's checks", self.go()[1])
+        self.assertIn("so not kept as passed: page\n", self.go()[1])
         ran, said = self.go()
         self.assertEqual(ran, {"page"})
         self.assertIn("SKIPPED", said)
@@ -368,6 +384,22 @@ class RunTest(Repo):
         self.page = "passed"
         self.assertEqual(self.go()[0], {"page"})
         self.assertEqual(self.go()[0], set())
+
+    def test_a_module_that_skipped_a_test_is_not_remembered_as_passed(self):
+        self.write({"web/src/page/app.js": "x"})
+        self.skips = {"test_web"}
+        self.assertIn("so not kept as passed: test_web\n", self.go()[1])
+        self.assertEqual(self.go()[0], {"test_web"})
+        self.skips = set()
+        self.assertEqual(self.go()[0], {"test_web"})
+        self.assertEqual(self.go()[0], set())
+
+    def test_a_module_removed_during_the_run_loses_no_other_pass(self):
+        self.write({"web/src/page/app.js": "x"})
+        self.meanwhile = (self.root / "tests/test_web.py").unlink
+        self.go()
+        self.assertIn("bullpen-web", changed.passed())
+        self.assertNotIn("test_web", changed.passed())
 
     def test_a_memory_that_cannot_be_read_is_no_memory(self):
         self.write({"docs/news.md": "x", "target/tests-passed.json": "{"})
@@ -403,6 +435,29 @@ class PageTest(unittest.TestCase):
 
     def test_the_checks_still_say_how_many_hold(self):
         self.assertIn("checks hold (", (ROOT / "tests" / "page" / "run.js").read_text())
+
+
+class ToolsTest(unittest.TestCase):
+    def test_how_cargo_was_found_is_not_what_it_is(self):
+        # the tests rewrite target/cargo.env, with the RUSTUP_HOME it took to find it
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "bin").mkdir()
+            shutil.copy2(ROOT / "bin" / "bullpen-cargo", root / "bin")
+            found = root / "target" / "cargo.env"
+            which = lambda: sh(str(root / "bin" / "bullpen-cargo"), "--which")
+            with mock.patch.object(changed, "ROOT", root):
+                tools = changed.tools()
+                plain = which()
+                self.assertIn("cargo", tools)
+                at = os.environ.get("RUSTUP_HOME") or os.path.expanduser("~/.rustup")
+                found.write_text("".join(line for line in found.read_text().splitlines(True)
+                                         if not line.startswith("RUSTUP_HOME=")) + f"RUSTUP_HOME={at}\n")
+                with_home = which()
+                self.assertEqual(changed.tools(), tools)
+            self.assertIn("RUSTUP_HOME=", with_home)
+            if "RUSTUP_HOME=" not in plain:
+                self.assertNotEqual(with_home, plain)
 
 
 class ArgsTest(unittest.TestCase):

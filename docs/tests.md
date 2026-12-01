@@ -160,9 +160,10 @@ changed since 95c691b: web/src/page/ (2 files). Running 8 of 49 Python modules (
   crate or check, as it is in the checkout, with the Python and cargo it ran with) in
   `target/tests-passed.json`: a run again with nothing relevant changed runs nothing, and
   says so. After a fix, only what the fix affects and what failed runs. A failure is never
-  remembered, nor a pass whose files changed while it ran, nor a run of the page's checks
-  that skipped because there's no Playwright: that says `SKIPPED` at its end, and the next
-  run tries them again.
+  remembered, nor a pass whose files changed while it ran, nor a Python module that skipped a
+  test (`test_watcher` without `rex`), nor the page's checks when they skipped because there's
+  no Playwright: a run with a skip says `SKIPPED` at its end, and the next one tries those
+  again. Playwright's own version isn't part of what's remembered.
 - `--all` runs everything, whatever passed. cargo's output is in `target/tests-cargo.log` and
   the page's in `target/tests-page.log`; a failure's is printed too.
 
