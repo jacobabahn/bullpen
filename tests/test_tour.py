@@ -523,7 +523,7 @@ class TourTest(unittest.TestCase):
         self.assertIn("step 1 of 2", screens[0])
         self.assertIn("The fix", screens[0])
         self.assertIn("step 2 of 2", screens[1])
-        self.assertIn("+line 2, changed", screens[1])  # its hunks, from git
+        self.assertIn("line 2, changed", screens[1])  # delta may omit the leading + on added lines
         self.assertIn("Comment on step 2:", screens[2])
         self.assertIn("Saved comment 1 on step 2.", screens[-2])
         self.assertIn("Keep line 26.", screens[-2])  # under the step's note
