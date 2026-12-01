@@ -148,7 +148,7 @@ is a file whose exports are its rules, each with its check:
   or a frame with `clock: true`: Playwright's clock keeps those).
 - Don't go through every width, theme and state: take the ones that tell. See it fail
   with the rule broken before you keep it.
-- A fault that's known and not fixed yet has its check marked `known("L45", ...)`, with its
+- A fault that's known and not fixed yet has its check marked `known("L47", ...)`, with its
   backlog entry: it's listed, fails no run, and says so once it holds, when its mark comes
   off.
 

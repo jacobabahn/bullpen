@@ -3,7 +3,7 @@
 // keys header.js's, the width's width.js's.
 "use strict";
 const { fleet, blocked, task, repo } = require("./data.js");
-const { known, rowOf, foldOf } = require("./lib.js");
+const { rowOf, foldOf } = require("./lib.js");
 
 const ACCEPT = "bullpen/BP-26/accept {}";
 const asked = (v) => v.run(() => { const h = document.querySelector("#confirm h4"); return h && h.textContent; });
@@ -368,7 +368,7 @@ module.exports = {
       [["bullpen/BP-28/drop {}", 'bullpen/BP-28/tell {"text":"hello"}'], "#bullpen/BP-28", "say", "question"]);
   },
 
-  "A press that isn't a key's own (a screen reader's) is judged by itself, however a key went down before the question changed": known("L45", async (t) => {
+  "A press that isn't a key's own (a screen reader's) is judged by itself, however a key went down before the question changed": async (t) => {
     const v = await t.open("#bullpen/BP-26", { clock: true });
     await v.key("a", "Tab", "Shift+Tab");
     await riskier(v);
@@ -376,9 +376,9 @@ module.exports = {
     await v.run(() => document.querySelector("#confirm [data-confirm=yes]").click());
     await v.settle();
     t.is("pressed 5 seconds after", await v.posts(), [ACCEPT]);
-  }),
+  },
 
-  "A Space held over a change says nothing, though another key goes down meanwhile": known("L45", async (t) => {
+  "A Space held over a change says nothing, though another key goes down meanwhile": async (t) => {
     const v = await t.open("#bullpen/BP-26", { clock: true });
     await v.key("a");
     await v.p.keyboard.down("Space");
@@ -388,7 +388,7 @@ module.exports = {
     await v.p.keyboard.up("Space");
     await v.settle();
     t.is("posted", await v.posts(), []);
-  }),
+  },
 
   "What's typed on after a reply's Enter goes in its line, which keeps the cursor; once its card goes, none of it is letters for half a second": async (t) => {
     const reply = async (stage) => {
