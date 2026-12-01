@@ -161,7 +161,7 @@ function sendReply(form) {
   sendFrom(sel, "reply", raw, r.task.why || "");
 }
 
-/** Keep what has focus in the bubbles and the cards (a reply line, a bubble's button) across a
+/** Keep what has focus in the bubbles and the cards (a reply line, a bubble's button, Send now) across a
  * redraw; a button that went leaves it on its bubble. */
 function keepFocus(box) {
   const el = document.activeElement;
@@ -170,6 +170,14 @@ function keepFocus(box) {
     return () => {
       const again = box.querySelector(`[data-send="${sent.dataset.send}"]`);
       const to = again && ((el.dataset.again && again.querySelector(`[data-again="${el.dataset.again}"]`)) || again);
+      if (to) to.focus({ preventScroll: true });
+    };
+  }
+  const queued = el && box.contains(el) && el.closest("[data-queued]");
+  if (queued) {
+    return () => {
+      const again = box.querySelector(`[data-queued="${CSS.escape(queued.dataset.queued)}"]`);
+      const to = again && ((el.dataset.now && again.querySelector("[data-now]:enabled")) || again);
       if (to) to.focus({ preventScroll: true });
     };
   }

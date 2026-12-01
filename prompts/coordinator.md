@@ -96,6 +96,8 @@ bullpen ask BP-3 "..."      # BP-3 needs the person: the question shows on the b
 bullpen note BP-3 "..."     # an informational line on the board (not a question: that's ask)
 bullpen tell BP-3 "..."     # type a message to the worker (guidance, a fix request); bullpen types `Coordinator: `
                             # before your words itself, so don't start them with "Coordinator here:"
+bullpen tell BP-3 --now "..."   # a working worker takes it in at once, not at its next step: it cuts short what it's writing (a command
+                            # goes on in the background). Only for what can't wait; never press keys in its pane yourself
 bullpen brief BP-3 --add "..."  # change what a task asks for: add a section to its brief (`--file FILE` replaces it; alone: print it); its worker and its next review hear of it
 bullpen ok BP-3             # a task in triage is seen to: back to working, nothing typed
 bullpen review BP-3         # a new reviewer, in place of one that stopped without a verdict

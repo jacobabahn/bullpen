@@ -28,6 +28,7 @@ const KEYS = [
     ["s", "start it, when it's queued"],
     ["r", "resume it, when it stopped"],
     ["i", "type to its agent"],
+    ["⌘⏎", "in the message box: send it now, cutting in on what it's doing (ctrl+⏎ too)"],
     ["tab", "in the empty message box: take the message suggested (→ too)"],
   ]],
   ["Everywhere", [
@@ -99,6 +100,7 @@ document.addEventListener("keydown", (e) => {
     if (!e.repeat) openPalette(!pal.on);
     return;
   }
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && e.target.id !== "say") return void e.preventDefault(); // the box's alone
   if (e.repeat && !HELD.has(e.key)) {
     const newLine = e.shiftKey && e.target.id === "say";
     if (e.key === "Enter" && !newLine) e.preventDefault(); // or a held Enter presses what it's on again and again
@@ -108,7 +110,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") return void (escape(typing) && e.preventDefault());
   if (e.target.id === "say" && e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
-    return void sendTell();
+    return void sendTell(e.metaKey || e.ctrlKey);
   }
   if (!typing && moveKey(e)) return void e.preventDefault();
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;

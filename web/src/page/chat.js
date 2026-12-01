@@ -70,7 +70,7 @@ function itemEl(item, sel) {
         h("div", { class: "bubble" }, h("span", { class: "who" }, from), parts(item)), h("div", { class: "meta num" }, clock(item.at))));
     }
     case "queued":
-      return h("div", { class: "msg me queued" }, h("div", {}, h("div", { class: "bubble" }, item.text), h("div", { class: "meta" }, "Waiting for its turn")));
+      return queuedEl(item, sel);
     case "news": return newsItem(item, sel);
     case "said": return saidItem(item);
     case "tools": return toolsItem(item);
@@ -114,6 +114,7 @@ function drawItems(toEnd) {
   if (!col || !sel) return;
   const atEnd = toEnd || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
   const kids = [];
+  settle(); // an item says whose it is
   if (!chat || chat.state === "loading") {
     kids.push(h("div", { class: "empty" }, "Reading its chat…"));
   } else if (chat.state === "missing") {
@@ -182,7 +183,7 @@ async function readChat(sel, again = false) {
       cursor: body.cursor, transcript: body.transcript });
     merge(body.items || []);
   }
-  drawItems(true);
+  drawSends(true); // in >_ too: what's queued
   return true;
 }
 

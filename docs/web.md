@@ -335,6 +335,7 @@ an agent's pane.
 | `v` `g` | its diff, its tour |
 | `s` `r` | start it, when it's queued; resume it, when it stopped |
 | `i` | the cursor in the message box |
+| `⌘⏎` | in the message box (or `ctrl+⏎`): send it [now](#send-now). An idle agent takes `⏎` and `⌘⏎` the same. It does nothing anywhere else on the page |
 | `tab` `→` | in the empty message box with a [suggested message](#the-suggested-message): put it in the box. Otherwise Tab moves on as ever; `shift+tab` always leaves the box |
 | `t` | pick [the theme](#themes), and light or dark: nothing on a phone's chat, where there's no sidebar. (On the board `t` tells an agent; here that's `i`.) |
 | `?` | the list of keys, and away again; the sidebar's `?` button opens it too (not on a phone) |
@@ -474,6 +475,8 @@ that started it knows it by its `act`.
 | Action | Body | Runs |
 | --- | --- | --- |
 | `tell` | `{text}` | `bullpen tell ID` for a task (from a reviewer's chat too: it goes to the worker, as the board's `t` does); `bullpen say --coordinator cN` for a coordinator |
+| `tell` with `{now: true}` | `{text, now}` | the same with `--now`: a working agent takes it in at once ([Send now](#send-now)) |
+| `now` | `{text, others}` | `bullpen tell ID --now --queued --others N` (or `say`): a message queued in its pane already is sent now; nothing is typed |
 | `reply` | `{text}` | `bullpen reply ID`: the answer to what the coordinator asked (`bullpen ask`) |
 | `answer` | `{key, prompt}` | `bullpen answer ID KEY --prompt PID` (`--coordinator cN` for a coordinator's own prompt) |
 | `accept`, `drop`, `start`, `resume` | `drop` takes `{force}` | that command; `drop --force` with `force` |
@@ -553,6 +556,60 @@ for an agent nobody watches.
   the card at once, as a message does in the chat, the line empty with the cursor in it, and
   the card goes when the task no longer asks. One not sent has Retry and Edit; its question
   gone, it's in the chat.
+
+## Send now
+
+A message sent to an agent that works is queued by its Claude Code. Its bubble says so and
+has **Send now**, which has it taken in at once; `⌘⏎` (or `ctrl+⏎`) in the message box sends
+one that way from the start. A worker's chat and a coordinator's have both; in `>_` what's
+queued is over the box. A reviewer's chat's box types to the worker, `⌘⏎` too, and what's
+queued in the reviewer's own pane has no button. An item that's queued but wasn't sent from
+here (typed in the pane, or by the coordinator) has the button as well: nothing is sent now
+without a press.
+
+What Claude Code does, seen in a real pane of 2.1.333 (its key is `ctrl+enter`; `ctrl+x
+ctrl+s` does the same, and it can be rebound: `chat:sendNow`):
+
+| When | What happens |
+| --- | --- |
+| Enter, a tool call running | queued; taken in when that step's calls end, before the next step |
+| Enter, it's writing text | queued; taken in when the turn ends, as the next turn |
+| Send now, a Bash command running | the command isn't stopped: it goes on in the background, and the message is taken in within about 2 seconds. The agent is told so, may end its turn, and hears when the command ends |
+| Send now, reading a file | the read is cut short ("interrupted") |
+| Send now, it's writing text | the text is cut off where it is, and the message starts the next turn |
+| Send now, several queued | all of them go, in order, with one press; the line that names the key is under the last alone |
+| Send now, a draft in the input | the draft is sent along, after what's queued |
+| Send now, idle | with an empty input, nothing; a draft is sent |
+| Send now, at a permission prompt or a question | nothing. The line isn't shown there; what was queued stays, and is taken in once it's answered |
+| Send now, compacting | nothing, though the line is shown: what's queued is taken in when that ends |
+| A dialog over the input (`/status`) | nothing: the line isn't shown |
+
+So the page says: it cuts short what it's writing or reading, and a command goes on in the
+background. What other tools do wasn't tried.
+
+**`bullpen tell ID --now WORDS`** (`say --now` for a coordinator; from a shell or a script
+too) types as `tell` does, then looks at the pane. It presses the key its own line names,
+once, only when one look at the screen shows all of it: Rex says Claude Code runs there; the
+message is in the queue, whole, with that faint line under it; nothing is half-typed; no
+prompt and no compaction; and no other message is queued. Otherwise it presses nothing and
+says why, and the message stays queued ("queued for BP-3, not sent now: …"): that's no
+failure, so that nobody sends it again. Then it looks for up to 3 seconds and says whether
+the message was taken in. An agent that's idle has just taken it.
+
+- **`--queued`** types nothing: the words are a message that's queued already. Anything in
+  the way is an error, as is a message that isn't there (taken in, or taken back).
+- **`--others N`**: up to N other messages queued there may go too. They all go with one
+  press, so with more than that it isn't made. The page's button counts those it shows
+  ("Send all 3 now") and gives that number, so one queued in the pane meanwhile isn't
+  sent unasked; `⌘⏎` gives none.
+- The key is pressed only when it has ctrl or alt (and isn't `ctrl+c`, `ctrl+d` or
+  `ctrl+z`), so it's never a letter, an Enter or an Esc. A line that names no key ("click to
+  send now") has it refused, as has a queue that reaches the top of the pane.
+
+The queue is read off the screen in colour (`cli/src/screen/queue.rs`): each message has a
+background of its own, and one that's queued has its words drawn as its `❯` is. Between the
+look and the press a person could start typing in the pane; that draft would go along. Two
+of them at once (a message and a press) wait for each other, as two messages do.
 
 ## The suggested message
 

@@ -22,14 +22,21 @@ function dock(sel, isCoord) {
     hintEl(sel, isCoord, off)));
 }
 
+/** Does what the box types to work now, by the snapshot? */
+function worksNow(sel) {
+  const r = rowFor(sel);
+  return !!r && r.status === "working" && sel.who !== "reviewer";
+}
+
 function hintEl(sel, isCoord, off) {
+  const now = worksNow(sel) ? " It's working: ⏎ queues it, ⌘⏎ (or ctrl+⏎) sends it now, cutting short what it writes or reads." : "";
   const words = act.hint ? act.hint.text
     : off ? "It isn't running: there's nothing to type to."
     : act.prompt && act.prompt.who === (isCoord ? "coordinator" : sel.who)
       ? `Answer ${sel.view === "term" ? "its prompt with the keys" : "the card"} above first: nothing is typed into a prompt.`
-    : isCoord ? "Typed into its pane as bullpen say types it: once its input is empty, on one line."
+    : isCoord ? `Typed into its pane as bullpen say types it: once its input is empty, on one line.${now}`
     : sel.who === "reviewer" ? "This goes to its worker, as the board's t does: on one line."
-    : "Typed into its pane as bullpen tell types it, on one line; never into something half-typed there.";
+    : `Typed into its pane as bullpen tell types it, on one line; never into something half-typed there.${now}`;
   return h("div", { class: act.hint && act.hint.warn ? "hint warn" : "hint", id: "hint" }, words);
 }
 
@@ -78,8 +85,9 @@ function sized() {
   drawSuggest();
 }
 
-/** Send what's in the box: it's empty at once, and the cursor stays in it. */
-function sendTell() {
+/** Send what's in the box (now: a working agent takes it in at once): it's empty at once, and
+ * the cursor stays in it. */
+function sendTell(now = false) {
   const sel = route(), ta = $("say");
   if (!sel || !ta || ta.disabled || !ta.value.trim()) return;
   const raw = ta.value;
@@ -93,7 +101,7 @@ function sendTell() {
   drawHint();
   sized();
   backToBox();
-  sendFrom(sel, "tell", raw);
+  sendFrom(sel, "tell", raw, undefined, now);
 }
 
 // A press of Send (the box's, or a reply's) doesn't take the keyboard out of what's typed in:

@@ -15,7 +15,7 @@ const APART = 5000; // how much earlier than it's sent, by the server's clock, a
 
 // Each: {n, at, kind: "tell" or "reply", agent ("repo/id"), from (the chat it's sent from), to
 // (the chat its item comes in), ask (the question a reply answers), raw (as typed), text (as
-// sent), state, why, said, turn, end, before, item}. `state`: waiting (for its turn), going, taken,
+// sent), now (not to wait in its queue), state, why, said, turn, end, before, item}. `state`: waiting (for its turn), going, taken,
 // refused or unknown. `before`: the items with its words its chat had already, or null when
 // that isn't known. `item`: its chat's own, {id, kind}. `end`: when one sent, with none, goes.
 let sends = [];
@@ -28,12 +28,12 @@ const failed = (s) => s.state === "refused" || s.state === "unknown";
 /** Is it done with: taken, and its chat has it, not only as one that waits there? */
 const landed = (s) => s.state === "taken" && !!s.item && s.item.kind !== "queued";
 
-/** Send these words from what's shown. Whether there was anything to send. */
-function sendFrom(sel, kind, raw, ask) {
+/** Send these words from what's shown (now: to be taken in at once, steer.js). Whether there was anything to send. */
+function sendFrom(sel, kind, raw, ask, now = false) {
   const text = sentAs(raw);
   if (!text) return false;
   const agent = keyOfTask(sel);
-  put({ n: ++sendNo, kind, agent, id: sel.id, url: actUrl(sel, kind), from: keyOf(sel), to: `${agent}/worker`, ask, raw, text });
+  put({ n: ++sendNo, kind, agent, id: sel.id, url: actUrl(sel, kind), from: keyOf(sel), to: `${agent}/worker`, ask, raw, text, now });
   return true;
 }
 
@@ -57,11 +57,11 @@ const itemsLike = (s) => chat.items.filter((i) => OWN.has(i.kind) && textOf(i) =
 async function next(agent) {
   const its = sends.filter((s) => s.agent === agent);
   const s = its.find((x) => x.state === "waiting");
-  if (!s || its.some((x) => x.state === "going")) return;
+  if (!s || its.some((x) => x.state === "going") || steering(agent)) return;
   s.state = "going";
   const turn = (s.turn = (s.turn || 0) + 1);
   const late = setTimeout(() => answered(s, turn, { lost: true }), ANSWER);
-  const out = await post(s.url, { text: s.text });
+  const out = await post(s.url, s.now ? { text: s.text, now: true } : { text: s.text });
   clearTimeout(late);
   answered(s, turn, out);
 }
@@ -133,6 +133,7 @@ function settle() {
   for (const s of mine) {
     if (!s.item || s.item.kind !== "queued" || has.has(s.item.id)) continue;
     s.item = null;
+    s.said = ""; // what it said of its queue is over
     endIn(s, TAKEN_IN);
   }
   for (const s of mine) if (["going", "taken"].includes(s.state)) claim(s, mine);
@@ -198,10 +199,12 @@ function sendEls(sel) {
 /** A card's replies. */
 const replyEls = (sel, r) => sends.filter((s) => s.agent === keyOfTask(sel) && onCard(s, r)).map(sendEl);
 
-/** In >_, over the box: those not sent yet, or that weren't (the pane shows the rest). */
+/** In >_, over the box: what's queued (its Send now), and those not sent yet, or that weren't
+ * (the pane shows the rest). */
 function overBox(sel) {
   settle();
-  return sends.filter((s) => shows(s, keyOf(sel)) && !s.item && !ended(s) && (s.state !== "taken" || waits(s))).map(sendEl);
+  const queued = chat && chat.key === keyOf(sel) ? queuedNow().map((i) => queuedEl(i, sel)) : [];
+  return [...queued, ...sends.filter((s) => shows(s, keyOf(sel)) && !s.item && !ended(s) && (s.state !== "taken" || waits(s))).map(sendEl)];
 }
 
 /** The bubbles again, where they are: the chat's column, or over the box in >_. */

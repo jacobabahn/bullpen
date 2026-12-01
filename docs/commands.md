@@ -25,6 +25,7 @@ bullpen answer BP-1 2 # press option 2 of that prompt (or y, n), as you would in
 bullpen prompt --coordinator c1 --repo ~/shop   # the same for a coordinator's own pane (peek and answer too)
 bullpen reply BP-1 "Postgres"   # answer the coordinator's `ask`: it goes to the coordinator
 bullpen say "Start BP-4 next"   # type a message to the coordinator (--repo PATH, --coordinator c2)
+bullpen tell BP-1 --now "Stop, use Postgres"   # a working agent takes it in now (say --now too); see below
 bullpen diff BP-1     # its changes against its base, in a pager (--stat: just the files)
 bullpen check         # tasks whose status is out of step with their agent; --fix catches up
 bullpen go BP-1       # focus its pane (`go` alone: the coordinator; --next: next needing you;
@@ -198,6 +199,12 @@ What bullpen itself types to a worker starts `bullpen · `: a reviewer's finding
 comments or a pull request's feedback to act on, a rebase to do, a brief that changed, the
 usage limit's reset, and `resume` with no message (`bullpen web` shows these as
 bullpen's). With a message, `resume` passes it on as it is.
+`tell --now` (and `say --now`) has a working Claude Code take the message in at once, not at
+its next step: it presses the key the pane's own line names ("ctrl+enter to send now"),
+only when the screen shows the message queued and nothing is in the way, and says whether it
+was taken in. What it's writing or reading is cut short; a running command goes on in the
+background. `--queued` types nothing (the message is queued already), and `--others N` lets N
+other queued messages go too, since one press sends them all. See [Send now](web.md#send-now).
 It never types into a prompt the worker is at (its keys would answer it) or into
 something half-typed in its input box (which Enter would send along): it says so and
 sends nothing.
