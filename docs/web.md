@@ -260,7 +260,8 @@ says the server's first, as a `page` event, `{version}`. When the two differ
 (`web/src/page/update.js`) a quiet notice says "This page was updated.", with **Reload** and
 a ✕: under the sidebar, or on a phone above the chat (under the list). It has room of its
 own, so nothing is under it. It takes no keyboard focus, and a screen reader hears it once for
-a version. Put away with ✕, it stays away for that version; it goes when the server has this
+a version (and each time a press of Reload is held back because it would lose something, why).
+Put away with ✕, it stays away for that version; it goes when the server has this
 page again. The page never reloads by itself.
 
 - **Nothing is lost by it.** The chat shown, what's typed in its message box and in reply
@@ -499,7 +500,8 @@ that started it knows it by its `act`.
   with, after an hour, or 5 seconds after a later one's item (the input was emptied, and the
   watcher types what waits within 3). One sent while its chat is still being read is told
   from older ones with its words by when the item says it is, on the server's clock (its
-  answers' `Date`). In `>_` the bubbles that aren't
+  answers' `Date`; a clock put right while the page is open is followed at the next answer).
+  In `>_` the bubbles that aren't
   sent yet are over the box, and what was sent is said under it.
 - **Several go in order**, one at a time for an agent (a second would be refused), each
   posted when the one before is answered. They wait as bubbles. Another agent's don't wait
@@ -594,12 +596,12 @@ background. What other tools do wasn't tried.
 too) types as `tell` does, then looks at the pane. It presses the key its own line names,
 once, only when one look at the screen shows all of it: Rex says Claude Code runs there; the
 message is in the queue, with that faint line under it (a long one is shown cut short, "… +21
-lines", and known by its start); nothing is half-typed on any line of the input box; no prompt
-and no compaction; no `!` command and no other message is queued. Otherwise it presses nothing
+lines", and known by its start); nothing is half-typed on any line of the input box, and it
+isn't in shell mode (its `!` is typed too); no prompt and no compaction; no `!` command and no other message is queued. Otherwise it presses nothing
 and says why, and the message stays queued ("queued for BP-3, not sent now: …"): that's no
 failure, so that nobody sends it again. It says "queued" only when a look showed it there; when
-the screen can't tell (a prompt covers the queue, Rex doesn't say what runs), it says it's
-sent, and that whether it's queued isn't known. Then it looks for up to 3 seconds and says whether
+the screen can't tell (a prompt or the transcript view, `ctrl+o`, covers the queue, Rex
+doesn't say what runs), it says it's sent, and that whether it's queued isn't known. Then it looks for up to 3 seconds and says whether
 the message was taken in. An agent that's idle has just taken it.
 
 - **`--queued`** types nothing: the words are a message that's queued already. Anything in
@@ -633,7 +635,8 @@ agent stops, a prompt or a question comes (its card says so) or the pane goes.
 
 - **A message you send has it at once.** As the command says the message is typed, its
   bubble's "On its way…" becomes the line's; the line says "Working" once the agent is
-  heard to work. One that never is (a slash command) leaves the line after 2 seconds.
+  heard to work. One that never is (a slash command) leaves the line after 2 seconds; one
+  that's in the chat as the agent's turn is heard to end leaves it then.
 - **A running tool keeps its own line**, and the working line then says neither the tool nor
   "Thinking". A tool that ended isn't said either: it's said only while the chat has nothing
   later than it, as when its input is still being written.
@@ -642,7 +645,9 @@ agent stops, a prompt or a question comes (its card says so) or the pane goes.
   so. A time or an activity that isn't known is left out.
 - **It moves nothing.** A chat at its end stays there as the line comes and goes; one
   scrolled up stays where it is. Each second changes its time alone. With reduced motion its
-  mark is still, and a screen reader hears "Working" once a turn. On a phone it's one line,
+  mark is still, and a screen reader hears "Working" once a turn: again only once a turn was
+  heard to end (or another chat is opened), not when the stream was down meanwhile, nor
+  after a prompt. On a phone it's one line,
   a long tool cut short.
 
 Where it's from, seen in real panes of Claude Code 2.1.333 (times are after Enter):
@@ -658,7 +663,9 @@ So whether it works is the record's; the pane is read for the rest, and only whi
 record says `working` (`cli/src/screen/spinner.rs`; the line is the first at the margin over
 the input box, and one that isn't understood is left out). With the line hidden the turn
 began when it was last known to have, or, when the read before found the agent idle, when
-it was first seen to work; else no time is said.
+it was first seen to work; else no time is said. One turn can follow another at once, the
+record saying `working` throughout. So a line with no time on it, or an item in the transcript
+that begins a turn, drops the start that was known, if that's more than 2.5 seconds ago.
 
 `working` events carry it: `{ms, doing, tool}`, how long the turn has run as it's sent,
 `thinking`, `compacting` or `null`, and the tool started last with when (`{text, at}`, or
