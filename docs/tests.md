@@ -7,7 +7,7 @@ python3 tests/run.py                  # builds the command line and the fakes, t
 python3 tests/run.py -j 8             # on 8 processes instead
 python3 tests/run.py tour local_mode  # only tests whose module, class or name has one of these
 python3 tests/run.py --slowest 20     # and list the 20 slowest
-python3 -m unittest discover -s tests # the same tests one at a time: about 5 minutes (build first)
+python3 -m unittest discover -s tests # the same tests one at a time (build first)
 bin/bullpen-cargo test --workspace    # the Rust tests: core's, the command line's and the board's: about 10 s once built
 python3 tests/page/run.py             # bullpen web's page, in headless Chromium: The page's checks, below
 ```

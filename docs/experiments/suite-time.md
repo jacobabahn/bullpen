@@ -286,27 +286,35 @@ BP-126's runs). Both now wait for that ref too.
 ## BP-260: both suites again
 
 A run had grown to about 3 minutes: 985 Python tests, and Rust tests of images that a debug
-build drew 20 times slower than an optimized one. Measured 2026-11-30 to 2026-12-01 on the
-same machine. The first three steps were taken with other tasks running (load 13-79), so
-their wall times mean little and their CPU runs high; the rest on a quiet machine (load 2-6,
-8 jobs at most), one run each way. Every number is CPU (user + sys) unless it says wall.
+build drew many times slower than an optimized one. Measured 2026-11-30 to 2026-12-01 on
+the same machine. Numbers are CPU (user + sys) unless they say wall; "quiet" is a load of
+1.7-5.6, with 8 jobs at most. Steps 1, 2, 4, 5 and 8 were taken first on a loaded machine
+or once only, and again at the end: three runs each way, one after the other in turn, so
+the range is over three. The others are one run each way. Other tasks ran for step 3
+(load 57-75), so its CPU runs high.
 
-| # | Step | Before -> after | Load (before, after) |
+| # | Step | Before -> after | Runs, load |
 |---|---|---|---|
-| 1 | What draws the images (tiny-skia, miniz_oxide, ttf-parser, `draw`) optimized in a debug build | board, cli and draw tests: 430 -> 96 | 13-79, 66-74 |
-| 2 | adler2, the PNGs' checksum, too | the same tests: 96 -> 68 | 66-74, 45-50 |
-| 3 | A debug build has line numbers only | cold test build: 217 -> 179 | 57-65, 67-75 |
-| 4 | Each test copies a project made once | a test's setUp: 47 -> 5 ms; 72 tests: 30.5 -> 21.2 | 63-66, 49-50 |
-| 5 | The project's repositories start no git maintenance | 72 tests: 18.5 -> 17.3 | 1.3, 2.2 |
-| 6 | The tests that wait on real time run first, one at a time | suite, 8 jobs: 46.3 -> 39.2 s wall | 2-4 |
-| 7 | Those waits are shorter, or side by side (a batch settles in 1 s in the tests) | suite, 8 jobs: 39.2 -> 34.9 s wall | 2-4 |
-| 8 | `show` in a test reads the task's file | 104 tests: 22.3 -> 21.0 | 3, 3-3.5 |
-| 9 | In a worktree the programs are cargo's dev build, core and serde_json optimized | cold builds: 243 -> 182; after an edit: 70 -> 2.2 (13.7 -> 1.3 s wall) | 2.5-5.5 |
+| 1 | What draws the images (tiny-skia, miniz_oxide, ttf-parser, `draw`) optimized in a debug build | board, cli and draw tests: 249-252 -> 47-49 | 3, quiet |
+| 2 | adler2, the PNGs' checksum, too | the same tests: 47-49 -> 37.8-38.0; wall with step 1, 8 threads: 73 -> 8 s | 3, quiet |
+| 3 | A debug build has line numbers only | cold test build: 217 -> 179; target/debug 1.3 -> 0.9 GB | 1, 57-75 |
+| 4 | Each test copies a project made once | a test's setUp: 47 -> 5 ms (load 50-63); 104 tests: 25.4-25.6 -> 22.9-24.2 | 3, quiet |
+| 5 | The project's repositories start no git maintenance | 104 tests: 22.9-24.2 -> 21.8-22.0 | 3, quiet |
+| 6 | The tests that wait on real time run first, one at a time | suite, 8 jobs: 46.3 -> 39.2 s wall | 1, 2-4 |
+| 7 | Those waits are shorter, or side by side (a batch settles in 1 s in the tests) | suite, 8 jobs: 39.2 -> 34.9 s wall | 1, 2-4 |
+| 8 | `show` in a test reads the task's file | 104 tests: 23.3-23.4 -> 21.8-22.0 | 3, quiet |
+| 9 | In a worktree the programs are cargo's dev build, core and serde_json optimized | cold builds: 243 -> 182; after an edit: 70 -> 2.2 (13.7 -> 1.3 s wall) | 1, 2.5-5.5 |
 
-Steps 3 and 9 were about the build, so they had a cold one each way. The whole of it, `tests/run.py --changed` with every unit
-(1,031 Python tests, 1,007 Rust tests and the page's checks; 4 Python processes, 3 test
-threads, 4 cargo jobs; load 5): 240 CPU-s, its Python part 69 s of wall. Both suites were about
-690 CPU-s before, builds and the page left out, on a busier machine.
+The steps 4, 5 and 8 are each measured with the other two in place, over test_review,
+test_queue and test_flow: together they take about 14% (25.5 -> 21.9). Step 4 looked like
+30% the first time, from a run each way at load 50-66: most of that was the load, which is
+why the end of the work was measured again. In steps 1 and 2 the draw crates and adler2
+are the only difference (the rest is as it is now, step 9's core and serde_json included).
+
+`tests/run.py --changed` with every unit (1,032 Python tests, 1,007 Rust tests and the
+page's checks; 4 Python processes, 3 test threads, 4 cargo jobs; load 5) was 240 CPU-s and
+69 s of wall. There's no such number from before: the brief's 95 + 37 + 61 + 69 s was a
+busy machine's.
 
 Not kept, or not worth it:
 
@@ -315,7 +323,7 @@ Not kept, or not worth it:
   Python suite, and the entry is what a person runs.
 - One `_news_log` read for several tests: 1.3%.
 - Dev programs without core and serde_json optimized: 63% more CPU for the Python tests.
-- opt-level 1 for the whole workspace: the Rust tests 94 -> 56, but a build of 149 -> 378.
+- opt-level 1 for the whole workspace: the Rust tests 94 -> 56 (load 31-74), but a build of 149 -> 378.
 
 What's left:
 

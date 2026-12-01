@@ -5,10 +5,11 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
-from support import setUpModule, tearDownModule, ROOT, BULLPEN, sh, BullpenTest  # a temp folder for each module
+from support import setUpModule, tearDownModule, ROOT, BULLPEN, PROJECT, sh, BullpenTest  # a temp folder for each module
 
 
 class CliTest(BullpenTest):
@@ -53,6 +54,16 @@ class CliTest(BullpenTest):
         p = self.bp(ok=False)  # nothing: the help
         self.assertEqual(p.returncode, 2)
         self.assertTrue(p.stdout.startswith("usage: bullpen COMMAND [ARGS]\n"))
+
+    def test_modules_run_without_run_py_share_one_project_and_leave_nothing(self):
+        env = {**os.environ, "TMPDIR": str(self.tmp / "t"), "BULLPEN_TESTS_BUILT": "1"}
+        env.pop(PROJECT)
+        (self.tmp / "t").mkdir()
+        p = subprocess.run([sys.executable, "-m", "unittest", "test_cli.CliTest.test_show_json_is_the_tasks_file",
+                            "test_overlap.OverlapTest.test_no_shared_files_say_nothing"], cwd=ROOT / "tests", env=env,
+                           text=True, capture_output=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(os.listdir(self.tmp / "t"), [])
 
     def test_show_json_is_the_tasks_file(self):
         """What lets the tests' own `show` read the file."""

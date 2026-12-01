@@ -32,6 +32,9 @@ NO_STATE = "/nonexistent/bullpen-tests/state"
 os.environ["XDG_CONFIG_HOME"] = NO_CONFIG
 os.environ["BULLPEN_STATE"] = NO_STATE
 
+SYSTEM_TMP = tempfile.gettempdir()  # before a module has one of its own (setUpModule)
+
+
 def sh(*cmd, cwd=None):
     return subprocess.run(cmd, cwd=cwd, check=True, text=True, capture_output=True).stdout
 
@@ -211,7 +214,7 @@ def make_project():
     """Make the project each test starts with (proj, with one commit, and origin.git, its
     bare origin) in a folder of its own, which each test copies: git's hooks' samples left out.
     tests/run.py makes it once for all its processes; a test run any other way, once for its own."""
-    d = tempfile.mkdtemp(prefix="bullpen-tests-project-")
+    d = tempfile.mkdtemp(prefix="bullpen-tests-project-", dir=SYSTEM_TMP)  # not in the module's folder, which goes
     atexit.register(shutil.rmtree, d, ignore_errors=True)
     origin, repo = f"{d}/origin.git", f"{d}/proj"
     sh("git", "init", "-q", "--bare", "-b", "main", origin)
