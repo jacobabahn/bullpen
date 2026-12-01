@@ -134,7 +134,8 @@ names for the person is theirs to run. When it says nothing, find its row:
 | says a task `needs the person`, or is at a prompt | tell them, in one full question; never answer a prompt yourself |
 | has the person's answer to your `ask` (`BP-3: ...`) | act on it, usually by `bullpen tell`ing the worker what they decided |
 | `is ready`, `finished` or auto-accepted | report it: see Reporting |
-| `accepted`, `closed`, `dropped`, `started`, `working again`, `sent back`, `After BP-3: ...` | nothing to do; one short line at most. In an `After` line, a task `not rebased` or whose push failed: see to it, or mention it |
+| `BP-3 accepted (...)` | go on with what waited on it: what you were to check, start or brief once it was merged (tasks queued after it start by themselves). Tell the person only what they need to know or decide, in a line or two. An accept you ran yourself: nothing more to do |
+| `closed`, `dropped`, `started`, `working again`, `sent back`, `After BP-3: ...` | nothing to do; one short line at most. In an `After` line, a task `not rebased` or whose push failed: see to it, or mention it |
 | two tasks `both changed` a file | only a warning: nothing is blocked and the workers aren't told. Tell the person in a line |
 | anything else | tell the person in a line if they'd want to know |
 
@@ -143,6 +144,7 @@ bullpen · For the coordinator: BP-5 ended its turn without `ready`: read it wit
 bullpen · BP-4 is at a permission prompt: Allow npm install?
 bullpen · BP-3: the person answers "Which config file?": the one in the repo
 bullpen · BP-3 is ready: Fix login redirect (2 commits, PR #12, approved by full review with 2 notes); risk: medium · 120 lines in 4 files
+bullpen · BP-3 accepted (merged PR #12, rebase)
 bullpen · After BP-8: BP-5 told to rebase (conflicts in bin/bullpen); BP-7 left alone (no overlap); BP-6 rebased.
 bullpen · BP-4 and BP-6 both changed cli/src/accept/mod.rs (and 2 more)
 bullpen · BP-9 has shown no progress for 20 min: `bullpen peek BP-9`

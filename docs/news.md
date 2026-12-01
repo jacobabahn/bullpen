@@ -77,7 +77,7 @@ notification for that batch ("Your coordinator (c1) has news it hasn't seen").
 A line that asks the coordinator to do something wakes it; one that needs nothing
 rides along with the next line that does (or waits for `bullpen news`). Each kind of
 line is in one table (`cli/src/news/kind.rs`), with the row of the guide's news
-table it belongs to, and that row decides. What rides along: `accepted`, `closed`,
+table it belongs to, and that row decides. What rides along: `closed`,
 `kept`, `dropped`, `started` and `working again` lines; a task `sent back` by the
 person after a tour (`tour-sent`), by auto-accept to rebase (`rebase_sent`), or with
 its PR's feedback (`pr-sent-back`); an `After BP-3: ...` line
@@ -85,7 +85,8 @@ where every task was brought up to date (event `rebased`); `not auto-accepted
 (nothing to do ...)`; pickup's "started its 4 for today, nothing to do" (`pickup`);
 the queue's "can start, but the usage limit is reached" and revert's "isn't started"
 (`queue`); "the usage limit has reset: continued ...: nothing to do"
-(`limit-continued`); and a worker's backlog item (`later`). Everything else wakes
+(`limit-continued`); a worker's backlog item (`later`); and, with `wake`, the
+`accepted` line of an accept the coordinator ran itself. Everything else wakes
 (bullpen writes no line without a kind; an event it doesn't know, in an old log,
 wakes too): among them the keys-changed line (`keys`), pickup's asks (`pickup-ask`),
 the queue's "couldn't start" (`queue-failed`), an `After` line with a task not
@@ -94,7 +95,12 @@ rebased, whose push failed or that a message didn't reach (`not-rebased`), PR fe
 where an agent wasn't continued (`limit-reset`), and auto-accept's "approved by review
 and auto-accepted" and "closed by auto-accept" lines, which the coordinator reports to
 the person, as it does a task that is ready or finished (`auto-accepted`,
-`auto-closed`). The line for
+`auto-closed`). An accept made
+by anyone but the coordinator that sees to the task (you, on the board, the page or in
+a shell, or another coordinator) wakes it, so it goes on with what waited on the task
+(`accepted-elsewhere`; every `accepted` line from before that event rides along). With
+`wake` that line is logged after the rebases, so the `After` line before it comes in the
+same wake. The line for
 new [GitHub issues](issues.md#on-a-timer) wakes: the coordinator judges each; so does the
 line for a judged issue that asks you, or one you said yes to that needs a brief
 (`issue-ask`), each of which says what to do. So does a write to an issue that failed,
@@ -236,7 +242,7 @@ The guide doesn't list news lines. It has one rule and a short table: a line say
 what happened and, when there is something for the coordinator to do, what (a command
 to run, or who to tell); a line that says nothing of the kind matches a row of the
 table (`For the coordinator:`, a task that needs you, your answer, ready or finished,
-the lines that need nothing, two tasks that changed the same file). Each kind of line
+accepted, the lines that need nothing, two tasks that changed the same file). Each kind of line
 says which (`Kind::row` in `cli/src/news/kind.rs`): its row of the table, or that its
 lines say what to do themselves (`Row::Own`, which also says whether they ask anything
 of the coordinator; `asks: false` when what they name is for later or for the person,

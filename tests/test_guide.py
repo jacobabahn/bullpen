@@ -189,7 +189,8 @@ class NewsTableTest(BullpenTest):
         ("finished", "BP-11 finished (branch to be kept, not merged): Tried the port"),
         ("auto-closed", "BP-11 finished (nothing to merge) and was closed by auto-accept: Recorded the demo video"),
         ("auto-accepted", "BP-3 approved by review with 2 notes and auto-accepted (merged PR #12, rebase)"),
-        ("accepted", "BP-3 accepted (merged PR #12, rebase)"),
+        ("accepted-elsewhere", "BP-3 accepted (merged PR #12, rebase)"),
+        ("accepted", "BP-8 accepted (merged into main, rebase)"),  # its own
         ("closed", "BP-11 closed (finished, nothing to merge)"),
         ("kept", "BP-11 closed without merging. Its branch is kept: try-a-port"),
         ("dropped", "BP-9 dropped"),

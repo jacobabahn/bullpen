@@ -208,6 +208,119 @@ class WakeTest(WakeCase):
         self.assertFalse(self.state("wake-due").exists())
 
 
+class AcceptCase(WakeCase):
+    """Ready tasks to accept, with news by wake."""
+    def setUp(self):
+        super().setUp()
+        self.bp("config", "--review", "off", "--news", "wake")
+        self.make_ready(self.tid)
+        self.read()
+
+    def make_ready(self, tid):
+        self.commit_file(tid, f"{tid}.txt", "done\n")
+        self.bp("ready", tid, "--summary", "done")
+
+    def another(self, title="Other"):
+        tid = self.bp("add", title, "--brief", "x").stdout.strip()
+        self.bp("start", tid)
+        return tid
+
+    def read(self):
+        """c1 has read all its news, and nothing waits for the backstop."""
+        self.bp_in("blk1", "news")
+        self.state("wake-due").unlink(missing_ok=True)
+        self.told = len(self.news())
+        self.logged = len(self.news_log().splitlines())
+
+    def accept(self, tid, block="me"):
+        """Accept it from pane block (None: from no pane)."""
+        self.merge_on_github(tid)
+        env, self.env = self.env, {k: v for k, v in self.env.items() if k != "REX_BLOCK"}
+        if block:
+            self.env["REX_BLOCK"] = block
+        try:
+            self.bp("accept", tid)
+        finally:
+            self.env = env
+        self.assertEqual(self.show(tid)["status"], "done")
+
+    def events(self):
+        """(whom, event) of each line logged since read()."""
+        lines = self.news_log().splitlines()[self.logged:]
+        return [re.match(r"\S+ \[(.*?)\] \S+ (\S+):", l).groups() for l in lines if not l.startswith("\t")]
+
+    def woken(self):
+        """What the backstop types a minute later."""
+        self.age_news(61)
+        self.bp("_wake_check")
+        return self.unread_typed()
+
+
+class AcceptTest(AcceptCase):
+    def wakes_from(self, block, whom="c1"):
+        self.accept(self.tid, block)
+        self.assertEqual(self.events(), [(whom, "accepted-elsewhere")])
+        self.assertTrue(self.state("wake-due").exists())
+        self.assertEqual(self.woken(), ["bullpen · BP-1 accepted (merged PR #7, rebase)"])
+
+    def test_an_accept_from_the_boards_pane_wakes(self):
+        self.wakes_from(self.coordinators()[0]["board"]["block"])
+
+    def test_an_accept_from_another_pane_wakes(self):
+        self.wakes_from("me")  # the person's shell
+
+    def test_an_accept_from_no_pane_wakes(self):
+        self.wakes_from(None)
+
+    def test_an_accept_from_another_coordinators_pane_wakes_the_tasks(self):
+        other = self.new_pane()
+        self.bp_in(other, "up", "--here")
+        self.read()
+        self.wakes_from(other)
+
+    def test_an_accept_from_its_coordinators_pane_wakes_nobody_and_rides_along(self):
+        tid = self.another()
+        self.read()
+        self.accept(self.tid, "blk1")
+        self.assertEqual(self.events()[-1], ("c1", "accepted"))
+        self.assertNotIn(("c1", "accepted-elsewhere"), self.events())
+        self.assertFalse(self.state("wake-due").exists())
+        self.assertEqual(self.woken(), [])
+        self.ask(tid, "Which one?")
+        typed = self.woken()
+        self.assertIn("bullpen · BP-1 accepted (merged PR #7, rebase)", typed)
+        self.assertIn("Which one?", typed[-1])
+
+    def test_the_after_line_is_in_the_same_wake(self):
+        other = self.another()
+        self.make_ready(other)
+        self.read()
+        self.accept(self.tid)
+        # the line that wakes is logged last: whatever the rebase took, the After line is there
+        self.assertEqual(self.events(), [("c1", "rebased"), ("c1", "accepted-elsewhere")])
+        self.assertEqual(self.woken(), ["bullpen · After BP-1: BP-2 rebased.",
+                                        "bullpen · BP-1 accepted (merged PR #7, rebase)"])
+
+    def test_an_accepted_line_of_an_old_log_wakes_nobody(self):
+        log = self.repo_file("news.log")
+        with open(log, "a") as f:
+            f.write("2026-11-30T14:36:19-08:00 [c1] BP-1 accepted: bullpen · BP-1 accepted (merged PR #7, rebase)\n")
+        self.state("wake-due").touch()
+        self.assertEqual(self.woken(), [])
+
+    def test_by_monitor_an_own_accept_is_still_not_logged_and_the_order_stays(self):
+        other = self.another()
+        self.make_ready(other)
+        self.bp("config", "--news", "monitor")
+        self.read()
+        self.accept(self.tid)
+        self.assertEqual(self.events(), [("c1", "accepted-elsewhere"), ("c1", "rebased")])
+        self.assertTrue(self.state("wake-due").exists())
+        self.read()
+        self.accept(other, "blk1")
+        self.assertEqual(self.events(), [])
+
+
 class WaiterTest(WakeCase):
     """`news --wake` as a process: what a Stop hook sees of it."""
     def setUp(self):
@@ -215,10 +328,10 @@ class WaiterTest(WakeCase):
         self.bp("config", "--news", "wake")  # one more typed line: the switch
         self.told = len(self.news())
 
-    def wake(self, block="blk1", event="Stop", *args, transcript="/t/sess-1.jsonl"):
+    def wake(self, block="blk1", event="Stop", *args, transcript="/t/sess-1.jsonl", settle="1"):
         """Start `bullpen news --wake` as the hook of a pane's session would."""
         p = subprocess.Popen([str(BULLPEN), "news", "--wake", "--every", "0.05", *args], cwd=self.repo,
-                             env={**self.env, "REX_BLOCK": block, "BULLPEN_SETTLE_WAIT": "1"}, stdin=subprocess.PIPE,
+                             env={**self.env, "REX_BLOCK": block, "BULLPEN_SETTLE_WAIT": settle}, stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.addCleanup(lambda: (p.kill(), p.wait(), p.stdout.close(), p.stderr.close()))
         give_input(p, json.dumps({"session_id": "sess-1", "hook_event_name": event, "transcript_path": transcript}))
@@ -265,6 +378,27 @@ class WaiterTest(WakeCase):
         self.age_news(61)
         self.bp("_wake_check")
         self.assertEqual(self.unread_typed(), [])  # nothing left for the backstop
+
+    def test_two_accepts_close_together_make_one_wake(self):
+        self.bp("config", "--review", "off")
+        self.bp("add", "Other", "--brief", "x")
+        self.bp("start", "BP-2")
+        for tid in (self.tid, "BP-2"):
+            self.commit_file(tid, f"{tid}.txt", "done\n")
+            self.bp("ready", tid, "--summary", "done")
+        self.bp_in("blk1", "news")  # it has read all of that
+        p = self.wake(settle="4")  # longer than an accept takes here
+        self.parked(p)
+        for tid in (self.tid, "BP-2"):
+            self.merge_on_github(tid)
+            self.bp("accept", tid)
+        self.assertEqual(p.wait(timeout=30), 2)
+        lines = p.stderr.read().splitlines()
+        self.assertEqual([l for l in lines if " accepted " in l],
+                         ["bullpen · BP-1 accepted (merged PR #7, rebase)",
+                          "bullpen · BP-2 accepted (merged PR #7, rebase)"], lines)
+        self.assertIn("bullpen · After BP-1: BP-2 rebased.", lines)
+        self.assertEqual(self.bp_in("blk1", "news").stdout, "")
 
     def second_repo(self, news):
         """c1's pane coordinates a second repo too, with news that way: the pane index then

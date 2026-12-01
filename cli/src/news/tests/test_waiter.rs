@@ -387,6 +387,7 @@ fn lines_that_ask_wake_it_and_one_that_needs_nothing_rides_along() {
         "pickup-ask",
         "queue-failed",
         "not-rebased",
+        "accepted-elsewhere",
         "auto-accepted",
         "auto-closed",
     ] {
@@ -396,8 +397,8 @@ fn lines_that_ask_wake_it_and_one_that_needs_nothing_rides_along() {
         let (at, said) = woke(&mut w, 1, 60).unwrap_or_else(|| panic!("{event} didn't wake it"));
         assert_eq!((at, said), (4, format!("{NEWS_MARK}BP-2 {event}")), "{event}");
     }
-    // "not auto-accepted (nothing to do ...)", and old logs' lines of the split events
-    for event in ["not-auto-accepted", "pickup", "queue", "rebased"] {
+    // the coordinator's own accept, "not auto-accepted (nothing to do ...)", and old logs' lines of the split events
+    for event in ["accepted", "not-auto-accepted", "pickup", "queue", "rebased"] {
         let h = Home::new();
         let mut w = h.waiter("Stop", 0).unwrap();
         h.log(1, "BP-2", event);

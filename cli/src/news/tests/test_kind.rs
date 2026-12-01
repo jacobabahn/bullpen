@@ -18,6 +18,7 @@ fn a_line_whose_row_asks_wakes_and_one_that_needs_nothing_rides_along() {
     }
     // the coordinator reports these, or does what they say
     for k in [
+        Kind::AcceptedElsewhere,
         Kind::AutoAccepted,
         Kind::AutoClosed,
         Kind::PrFeedback,
@@ -52,6 +53,7 @@ fn every_kind_is_listed() {
             | Kind::NotAutoAccepted
             | Kind::Finished
             | Kind::Accepted
+            | Kind::AcceptedElsewhere
             | Kind::AutoAccepted
             | Kind::Closed
             | Kind::AutoClosed
@@ -98,7 +100,7 @@ fn every_kind_is_listed() {
             | Kind::Board => k,
         }
     }
-    assert_eq!(ALL.len(), 48);
+    assert_eq!(ALL.len(), 49);
     assert!(ALL.iter().all(|&k| named(k) == k));
 }
 

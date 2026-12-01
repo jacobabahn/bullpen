@@ -137,6 +137,19 @@ class ActTest(ActCase):
         self.assertEqual((status, said["running"]), (200, True))
         self.assertFalse(self.next(event, "done")["ok"])
 
+    def test_an_accept_wakes_the_tasks_coordinator_even_from_a_server_in_its_pane(self):
+        tid = self.ready_with_a_commit()
+        self.bp("config", "--news", "wake")
+        due = self.tmp / "state" / "wake-due"
+        due.unlink(missing_ok=True)
+        self.env["REX_BLOCK"] = "blk1"  # the server was started there: an accept is the person's all the same
+        self.serve()
+        event = self.events()
+        self.slow(f"/api/act/proj/{tid}/accept")
+        self.assertTrue(self.next(event, "done")["ok"])
+        self.assertIn(f" [c1] {tid} accepted-elsewhere: ", self.news_log())
+        self.assertTrue(due.exists())
+
     def test_a_drop_the_worktree_refuses_offers_drop_anyway(self):
         tid = self.start_task()
         (Path(self.show(tid)["worktree"]) / "loose.txt").write_text("not committed\n")

@@ -18,8 +18,12 @@ pub enum Kind {
     NotAutoAccepted,
     /// `BP-3 finished (...)`
     Finished,
-    /// `BP-3 accepted (...)`
+    /// `BP-3 accepted (...)`, to the coordinator that accepted it itself (and every accept
+    /// in a log from before AcceptedElsewhere)
     Accepted,
+    /// the same line, to a coordinator that didn't run the accept: the person did (the
+    /// board, the page, a shell), or another coordinator
+    AcceptedElsewhere,
     /// auto-accept's `BP-3 approved by review and auto-accepted (...)`
     AutoAccepted,
     /// `BP-3 closed (...)`
@@ -129,8 +133,11 @@ pub enum Row {
     Answer,
     /// `is ready, finished or auto-accepted`: report it
     Report,
-    /// `accepted, closed, dropped, started, working again, sent back, After BP-3: ...`:
-    /// nothing to do
+    /// `BP-3 accepted (...)`: go on with what waited on it
+    Accepted,
+    /// the same row, for the coordinator's own accept: it saw the output
+    OwnAccept,
+    /// `closed, dropped, started, working again, sent back, After BP-3: ...`: nothing to do
     Done,
     /// the same row's `In an After line, a task not rebased or whose push failed: see to it`
     NotRebased,
@@ -142,12 +149,14 @@ pub enum Row {
 }
 
 /// The rows of the guide's table, in its order (but its last, `anything else`: a line
-/// that fits none has to say what to do itself). NotRebased shares Done's row.
+/// that fits none has to say what to do itself). NotRebased shares Done's row, and
+/// OwnAccept shares Accepted's.
 pub const ROWS: &[Row] = &[
     Row::Triage,
     Row::NeedsPerson,
     Row::Answer,
     Row::Report,
+    Row::Accepted,
     Row::Done,
     Row::BothChanged,
 ];
@@ -161,8 +170,9 @@ impl Row {
             Row::NeedsPerson => "says a task `needs the person`, or is at a prompt",
             Row::Answer => "has the person's answer to your `ask` (`BP-3: ...`)",
             Row::Report => "`is ready`, `finished` or auto-accepted",
+            Row::Accepted | Row::OwnAccept => "`BP-3 accepted (...)`",
             Row::Done | Row::NotRebased => {
-                "`accepted`, `closed`, `dropped`, `started`, `working again`, `sent back`, `After BP-3: ...`"
+                "`closed`, `dropped`, `started`, `working again`, `sent back`, `After BP-3: ...`"
             }
             Row::BothChanged => "two tasks `both changed` a file",
             Row::Own { .. } => return None,
@@ -171,7 +181,7 @@ impl Row {
 
     /// Does a line in this row ask the coordinator to do something?
     pub fn asks(self) -> bool {
-        !matches!(self, Row::Done | Row::Own { asks: false })
+        !matches!(self, Row::Done | Row::OwnAccept | Row::Own { asks: false })
     }
 }
 
@@ -181,6 +191,7 @@ pub const ALL: &[Kind] = &[
     Kind::NotAutoAccepted,
     Kind::Finished,
     Kind::Accepted,
+    Kind::AcceptedElsewhere,
     Kind::AutoAccepted,
     Kind::Closed,
     Kind::AutoClosed,
@@ -237,6 +248,7 @@ impl Kind {
             Kind::NotAutoAccepted => "not-auto-accepted",
             Kind::Finished => "finished",
             Kind::Accepted => "accepted",
+            Kind::AcceptedElsewhere => "accepted-elsewhere",
             Kind::AutoAccepted => "auto-accepted",
             Kind::Closed => "closed",
             Kind::AutoClosed => "auto-closed",
@@ -293,8 +305,9 @@ impl Kind {
     pub fn row(self) -> Row {
         match self {
             Kind::Ready | Kind::Finished | Kind::AutoAccepted | Kind::AutoClosed => Row::Report,
-            Kind::Accepted
-            | Kind::Closed
+            Kind::AcceptedElsewhere => Row::Accepted,
+            Kind::Accepted => Row::OwnAccept,
+            Kind::Closed
             | Kind::Kept
             | Kind::Dropped
             | Kind::Started

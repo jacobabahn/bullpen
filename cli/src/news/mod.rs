@@ -187,6 +187,24 @@ pub fn tell_coordinator(repo: &Repo, task: &Obj, kind: Kind, text: &str) -> Res<
     )
 }
 
+/// News that the task was accepted, not by auto-accept: it wakes the coordinators who see
+/// to it, but for the one whose pane ran the accept. That one isn't told, as in
+/// tell_coordinator; with news by wake its line rides along with the next that wakes.
+pub fn accepted_news(repo: &Repo, task: &Obj, text: &str) -> Res<()> {
+    tell_coordinator(repo, task, Kind::AcceptedElsewhere, text)?;
+    let Some(me) = calling_coordinator(repo).map(|c| s(c, "id").to_string()) else {
+        return Ok(());
+    };
+    if !wake::by_waiter(repo) || !news_to(repo, task, false)?.0.contains(&me) {
+        return Ok(());
+    }
+    let to = Opts {
+        to: Some(vec![me]),
+        ..Opts::default()
+    };
+    news(repo, task, Kind::Accepted, text, to)
+}
+
 /// The command a coordinator follows its news with (its guide and `up` name it).
 pub fn follow_cmd() -> String {
     let me = vec![

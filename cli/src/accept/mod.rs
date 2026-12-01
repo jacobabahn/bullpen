@@ -20,7 +20,7 @@ use crate::guide::tell_guide_changes;
 use crate::keys::{keys_hash, KEYS_CHANGED};
 use crate::modes::{after_merge, merge, task_base_ref};
 use crate::news::kind::Kind;
-use crate::news::{news, tell_coordinator, Opts};
+use crate::news::{accepted_news, news, wake, Opts};
 use crate::saves::run_later;
 use crate::watcher::refresh_watcher;
 use bullpen_core::json::{obj, py_str, s, truthy, Obj};
@@ -102,6 +102,10 @@ fn accepted(
         "nothing to merge".to_string()
     };
     let merged = how != "nothing to merge";
+    // with news by wake, the line that wakes goes after the rebases, however long their
+    // pushes take: the After line before it is in the same wake
+    let late = !auto && wake::by_waiter(repo);
+    let tell = || accepted_news(repo, t, &format!("{id} accepted ({how})"));
     let steps: Vec<Step> = vec![
         (
             "the accepted news",
@@ -110,8 +114,10 @@ fn accepted(
                     let notes = crate::notes::with_notes(t);
                     let line = format!("{id} approved by review{notes} and auto-accepted ({how})");
                     news(repo, t, Kind::AutoAccepted, &line, Opts::default())
+                } else if !late {
+                    tell()
                 } else {
-                    tell_coordinator(repo, t, Kind::Accepted, &format!("{id} accepted ({how})"))
+                    Ok(())
                 }
             }),
         ),
@@ -135,6 +141,7 @@ fn accepted(
                 false => Ok(()),
             }),
         ),
+        ("the accepted news", Box::new(|| if late { tell() } else { Ok(()) })),
         (
             "the run queue",
             Box::new(|| {
