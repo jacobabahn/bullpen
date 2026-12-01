@@ -21,6 +21,7 @@ use crate::keys::{keys_hash, KEYS_CHANGED};
 use crate::modes::{after_merge, merge, task_base_ref};
 use crate::news::kind::Kind;
 use crate::news::{accepted_news, news, wake, Opts};
+use crate::persons;
 use crate::saves::run_later;
 use crate::watcher::refresh_watcher;
 use bullpen_core::json::{obj, py_str, s, truthy, Obj};
@@ -39,6 +40,7 @@ pub fn cmd_accept(argv: &[String]) -> Res<i32> {
     let a = Args::parse("accept", argv, ACCEPT);
     let repo = Repo::new(repo_root()?)?;
     let mut t = repo.task(a.arg("id").unwrap_or(""))?;
+    persons::check(&repo, &format!("accepting {}", s(&t, "id")), persons::ENDS)?;
     accept(&repo, &mut t, false)?;
     Ok(0)
 }

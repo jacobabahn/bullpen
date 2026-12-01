@@ -2,8 +2,10 @@
 //! again by their labels. `go` runs it when the pane it would show is gone.
 
 use crate::coordinators::alive;
+use crate::host::Agent;
 use crate::news::kind::Kind;
 use crate::panes::{find, View};
+use crate::persons::index_agent;
 use crate::rex::{board_label, coordinator_label, find_pane, find_panes, review_label, rex_close, rex_view};
 use crate::saves::save;
 use crate::stops::stop;
@@ -155,7 +157,7 @@ pub fn relink(repo: &mut Repo, session: &str) -> Res<()> {
             Some(hit) => {
                 t.insert("block".into(), json!(hit.block));
                 t.insert("session".into(), json!(session));
-                index_block(&hit.block, repo, &id)?;
+                index_agent(&Agent::on_rex(session, &hit.block), repo, &id)?;
                 println!("{id}: found again ({})", hit.block);
             }
             None => {
@@ -187,7 +189,7 @@ fn relink_reviewers(repo: &Repo, session: &str, view: &mut View) -> Res<()> {
         }
         let id = s(&t, "id").to_string();
         if let Some(hit) = &hit {
-            index_block(&hit.block, repo, &format!("{id} review"))?;
+            index_agent(&Agent::on_rex(session, &hit.block), repo, &format!("{id} review"))?;
         } else if whose_turn(&t) == Some("reviewer") && !truthy(obj(&t, "review").get("verdict")) && !is_limited(&t) {
             // gone after a Rex restart (a background reviewer always is): its coordinator
             // hears of it, as of one that exited (a limited one starts again at the reset)

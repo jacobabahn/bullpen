@@ -15,7 +15,7 @@ use bullpen_core::json::{py_str, s, truthy, Obj};
 use bullpen_core::marks::from_bullpen;
 use bullpen_core::paths::{prompts, self_bin};
 use bullpen_core::proc::{git, resolve};
-use bullpen_core::repo::{index_block, repo_root, unindex_block};
+use bullpen_core::repo::{repo_root, unindex_block};
 use bullpen_core::settings::{PLACES, WAITING};
 use bullpen_core::task::{
     back_to_work, is_claude, is_status, model_in, pr_short, set_auto_accept, set_status, slug, status_words, with_model,
@@ -370,7 +370,7 @@ pub fn launch(repo: &Repo, t: &mut Obj, session: &str, first: &str, resume: bool
     let label = format!("bullpen: {}", s(t, "id"));
     let host = crate::host::for_new(repo, t);
     let (worker, at) = host.start(repo, t, session, &label, &argv, "worker")?;
-    index_block(&worker.id, repo, s(t, "id"))?;
+    crate::persons::index_agent(&worker, repo, s(t, "id"))?;
     set_status(t, "working", None, None);
     worker.record(t);
     t.insert("last".into(), Value::Null);

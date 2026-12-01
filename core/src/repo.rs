@@ -281,16 +281,49 @@ pub fn repo_root_of(path: &Path) -> Res<PathBuf> {
 // ---------- panes bullpen knows (<state>/blocks), and finding the repo ----------
 
 fn block_path(block: &str) -> PathBuf {
-    state().join("blocks").join(format!("{}.json", safe(block)))
+    block_path_in(&state(), block)
+}
+
+fn block_path_in(state: &Path, block: &str) -> PathBuf {
+    state.join("blocks").join(format!("{}.json", safe(block)))
 }
 
 /// What bullpen noted of the pane block ({"repo", "role", ...}); empty for a pane that
 /// isn't one of its own.
 pub fn block_entry(block: &str) -> Obj {
+    block_entry_in(&state(), block)
+}
+
+/// block_entry, in the state folder given.
+pub fn block_entry_in(state: &Path, block: &str) -> Obj {
     if block.is_empty() {
         return Obj::new();
     }
-    json::read_obj(&block_path(block)).ok().flatten().unwrap_or_default()
+    json::read_obj(&block_path_in(state, block))
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+
+/// What bullpen noted of each pane it knows, in the state folder given; one that can't
+/// be read is left out.
+pub fn block_entries_in(state: &Path) -> Vec<Obj> {
+    json_files(&state.join("blocks"))
+        .iter()
+        .filter_map(|p| json::read_obj(p).ok().flatten())
+        .collect()
+}
+
+/// Note in the pane's index entry the process it runs: its ID, and when it started (so
+/// that another process given the same ID isn't taken for it).
+pub fn note_process(block: &str, pid: i64, started: &str) -> Res<()> {
+    let mut entry = block_entry(block);
+    if !entry.is_empty() {
+        entry.insert("pid".into(), json!(pid));
+        entry.insert("started".into(), json!(started));
+        json::write_obj(&block_path(block), &entry)?;
+    }
+    Ok(())
 }
 
 /// Note the pane block as the repo's, in role ("worker", "reviewer", ...).

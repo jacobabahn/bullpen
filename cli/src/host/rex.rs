@@ -68,6 +68,12 @@ impl Host for Rex {
         rex::screen_end(&a.within, &a.id, n, colour)
     }
 
+    /// The pane's own program: every process in the pane is under it.
+    fn pid(&self, a: &Agent) -> Res<Option<i64>> {
+        let p = rex::pane_process(&a.within, &a.id)?;
+        Ok(p.and_then(|p| p.get("child")?.get("pid")?.as_i64()))
+    }
+
     fn status(&self, a: &Agent) -> Res<Option<Obj>> {
         rex::program_status(&a.within, &a.id)
     }

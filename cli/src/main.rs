@@ -8,6 +8,7 @@ mod lines; // first: the eprintln! and println! every module below uses
 
 mod accept;
 mod agents;
+mod ancestors;
 mod answer;
 mod args;
 mod asked;
@@ -48,6 +49,7 @@ mod notes;
 mod notifications;
 mod overlap;
 mod panes;
+mod persons;
 mod pick;
 mod prs;
 mod push_remote;

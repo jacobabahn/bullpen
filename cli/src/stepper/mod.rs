@@ -24,6 +24,7 @@ use crate::modes::task_base_ref;
 use crate::news::kind::Kind;
 use crate::news::read::py_int;
 use crate::news::tell_coordinator;
+use crate::persons;
 use crate::review::close_reviewer;
 use crate::rex::{find_pane, find_panes, rex_api, rex_close, rex_view, set_layer, with_state};
 use crate::start::launch::hand_back;
@@ -100,6 +101,7 @@ pub fn cmd_tour(argv: &[String]) -> Res<i32> {
     let mut t = repo.task(a.arg("id").unwrap_or(""))?;
     let id = s(&t, "id").to_string();
     if a.flag("--send") {
+        persons::check(&repo, &format!("sending {id} back"), persons::SAY)?;
         println!("{}", send_comments(&repo, &mut t)?);
         return Ok(0);
     }

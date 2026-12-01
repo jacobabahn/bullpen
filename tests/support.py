@@ -407,6 +407,15 @@ class BullpenTest(unittest.TestCase):
     def focused(self):
         return [a[-1] for a in self.rex_calls() if a[0] == "focus"]
 
+    def at_the_default_places(self):
+        """Settings and state where they are with nothing set, in a home of the test's own:
+        never the machine's. The path of its global config.json."""
+        home = self.tmp / "home"
+        home.mkdir()
+        self.env["HOME"] = str(home)
+        del self.env["XDG_CONFIG_HOME"], self.env["BULLPEN_STATE"]
+        return home / ".config" / "bullpen" / "config.json"
+
     def other_repo(self, name):
         """A second repository, with no remote (local mode), bullpen's state beside proj's."""
         d = self.tmp / name

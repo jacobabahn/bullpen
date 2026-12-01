@@ -75,6 +75,9 @@ pub trait Host: Sync {
     /// the colours, as escape codes.
     fn read_end(&self, a: &Agent, n: i64, colour: bool) -> Res<Vec<String>>;
 
+    /// The ID of the process it runs as, or None if the host can't say.
+    fn pid(&self, a: &Agent) -> Res<Option<i64>>;
+
     /// Its own status record, as the host keeps it: "state" (working, blocked, error,
     /// idle or done), "kind", "msg", "updated_at". None if the host can't say.
     fn status(&self, a: &Agent) -> Res<Option<Obj>>;
@@ -195,6 +198,10 @@ impl Agent {
 
     pub fn read_end(&self, n: i64, colour: bool) -> Res<Vec<String>> {
         self.host.read_end(self, n, colour)
+    }
+
+    pub fn pid(&self) -> Res<Option<i64>> {
+        self.host.pid(self)
     }
 
     pub fn status(&self) -> Res<Option<Obj>> {

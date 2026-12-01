@@ -283,6 +283,16 @@ the other tasks), and the worker's pane last, since the step may run in it. Each
 caller says only what to tell and how to merge. Nothing calls the run queue: the save
 moves it.
 
+## What is the person's
+
+`cli/src/persons.rs` is the one guard for what a worker or reviewer mustn't do
+(docs/commands.md, [What is the person's](commands.md#what-is-the-persons)). `check` is
+called in a command (`cmd_accept`, `cmd_drop`, ...), never in what it calls (`accept()`,
+`close()`), which auto-accept and pickup run under an agent. `index_agent` puts an agent's
+new pane in the pane index with its process (`pid`, `started`; `ancestors.rs` reads both);
+`settings_guard.rs` asks it about `config --global`. A new command that only the person
+should run calls `check` after it has its repository and task.
+
 ## Making a task ready
 
 `ready` (review off, or a branch with no commits), an approval kept at `ready`, the
@@ -330,8 +340,8 @@ working. Rex's `session.view` lists only placed blocks: `BACKGROUND.find` asks
 A task's worker and reviewer, and a coordinator, are agents on a host: Rex now, where
 an agent is a pane. What bullpen asks of a host is the `Host` trait in
 `cli/src/host/mod.rs`, in its own terms: start an agent for a task (with a label, in its
-worktree), tell it something, is it alive, read the end of what it shows, its status
-record and its state (working, blocked, idle, a shell still running, gone), is it
+worktree), tell it something, is it alive, read the end of what it shows, the
+process it runs as, its status record and its state (working, blocked, idle, a shell still running, gone), is it
 compacting, the question it's at and answering it, is something half-typed in its
 input, show, hide and close it, and set its title. Code reaches an agent through an
 `Agent` (its host, where on the host it lives and its ID there): `Agent::of(record)`

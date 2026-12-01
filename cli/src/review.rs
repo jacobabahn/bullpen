@@ -27,7 +27,7 @@ use crate::start::launch::py_format;
 use bullpen_core::json::{get, obj, py_str, s, truthy, Obj};
 use bullpen_core::paths::{home, prompts, self_bin};
 use bullpen_core::proc::{git, head, merge_base, resolve, run_input};
-use bullpen_core::repo::{index_block, repo_root, unindex_block};
+use bullpen_core::repo::{repo_root, unindex_block};
 use bullpen_core::task::{is_closed, is_status, set_status, whose_turn, with_model};
 use bullpen_core::{fail, Repo, Res};
 use serde_json::{json, Value};
@@ -693,7 +693,7 @@ pub fn start_review(repo: &Repo, t: &mut Obj, base_ref: &str, rebase: Option<Vec
     };
     let host = crate::host::for_new(repo, t);
     let (reviewer, at) = host.start(repo, t, &session, &review_label(t), &argv, "reviewer")?;
-    index_block(&reviewer.id, repo, &format!("{id} review"))?;
+    crate::persons::index_agent(&reviewer, repo, &format!("{id} review"))?;
     set_status(t, "review", None, None);
     let mut r = Obj::new();
     r.insert("round".into(), json!(n));

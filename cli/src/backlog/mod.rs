@@ -13,6 +13,7 @@ use crate::args::{flag, pos, value, Arg, Args, Nargs};
 use crate::coordinators::calling_coordinator;
 use crate::issues::Decision;
 use crate::news::kind::Kind;
+use crate::persons;
 use bullpen_core::backlog::{self, is_item_id, is_open, Move};
 use bullpen_core::json::{s, Obj};
 use bullpen_core::repo::{lookup_block, repo_root};
@@ -193,6 +194,10 @@ fn change(repo: &Repo, id: &str, a: &Args, who: &Caller) -> Res<i32> {
             "{}'s worker only adds to the backlog: the coordinator or the person decides on its items",
             s(t, "id")
         ));
+    }
+    if !viewing {
+        // a worker's where the pane alone doesn't say so: another repository's item, or REX_BLOCK not its own
+        persons::check(repo, &format!("changing {id}"), "A worker only adds to the backlog")?;
     }
     let moves = [
         ("--top", Move::Top),

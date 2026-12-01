@@ -14,6 +14,7 @@ use crate::coordinators::sees_to;
 use crate::host::Agent;
 use crate::news::kind::Kind;
 use crate::news::{news, Opts};
+use crate::persons;
 use crate::saves::save;
 use crate::start::peek::py_int;
 use crate::whose_pane::{named, Pane, COORDINATOR, REPO};
@@ -65,12 +66,17 @@ pub fn prompt_pane(t: &Obj) -> Res<(&'static str, Agent)> {
 /// coordinator), whose it is in the messages (BP-3's worker, c1 in proj) and its agent.
 /// A task fails unless it is stopped at a prompt; a coordinator's pane is read as it is.
 fn at_prompt(cmd: &str, spec: &[Arg], a: &Args) -> Res<(&'static str, String, Agent)> {
-    Ok(match named(cmd, spec, a)? {
-        (_, Pane::Task(t)) => {
+    let (repo, pane) = named(cmd, spec, a)?;
+    at_prompt_of(&repo, pane)
+}
+
+fn at_prompt_of(repo: &Repo, pane: Pane) -> Res<(&'static str, String, Agent)> {
+    Ok(match pane {
+        Pane::Task(t) => {
             let (who, agent) = prompt_pane(&t)?;
             (who, format!("{}'s {who}", s(&t, "id")), agent)
         }
-        (repo, Pane::Coordinator(cid, agent)) => ("coordinator", format!("{cid} in {}", repo.name()), agent),
+        Pane::Coordinator(cid, agent) => ("coordinator", format!("{cid} in {}", repo.name()), agent),
     })
 }
 
@@ -118,7 +124,9 @@ pub fn cmd_answer(argv: &[String]) -> Res<i32> {
         // a lone positional is taken as the key: the task's ID was given, its key wasn't
         usage_error("answer", ANSWER, "the following arguments are required: key");
     }
-    let (_, whose, agent) = at_prompt("answer", ANSWER, &a)?;
+    let (repo, pane) = named("answer", ANSWER, &a)?;
+    persons::check(&repo, "answering another agent's prompt", persons::SAY)?;
+    let (_, whose, agent) = at_prompt_of(&repo, pane)?;
     let p = agent.question()?;
     let Some(p) = p.filter(|p| a.opt("--prompt").is_none_or(|want| p.id == want)) else {
         return fail(format!("{whose} isn't at that prompt any more: nothing was sent"));
@@ -147,6 +155,7 @@ pub fn cmd_reply(argv: &[String]) -> Res<i32> {
     let repo = Repo::new(repo_root()?)?;
     let mut t = repo.task(a.arg("id").unwrap_or(""))?;
     let id = s(&t, "id").to_string();
+    persons::check(&repo, &format!("replying about {id}"), persons::SAY)?;
     if s(&t, "status") != "needs" || !truthy(t.get("ask")) {
         return fail(format!("{id} has no question from its coordinator to answer"));
     }

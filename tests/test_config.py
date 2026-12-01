@@ -306,15 +306,6 @@ class ConfigTest(BullpenTest):
         cfg = self.cfg()
         self.assertEqual((cfg["prefix"], cfg["merge"]), ("BP", "squash"))
 
-    def at_the_default_places(self):
-        """Settings and state where they are with nothing set, in a home of the test's own:
-        never the machine's. The path of its global config.json."""
-        home = self.tmp / "home"
-        home.mkdir()
-        self.env["HOME"] = str(home)
-        del self.env["XDG_CONFIG_HOME"], self.env["BULLPEN_STATE"]
-        return home / ".config" / "bullpen" / "config.json"
-
     def test_an_agents_pane_cant_change_the_persons_global_settings(self):
         path = self.at_the_default_places()
         tid = self.start_task()

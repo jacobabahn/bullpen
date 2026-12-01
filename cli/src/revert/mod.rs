@@ -10,6 +10,7 @@ pub mod commits;
 use crate::args::{pos, value, Arg, Args, Nargs};
 use crate::news::kind::Kind;
 use crate::news::tell_coordinator;
+use crate::persons;
 use crate::start::launch::py_format;
 use bullpen_core::json::{py_str, s, truthy, Obj};
 use bullpen_core::paths::prompts;
@@ -193,6 +194,7 @@ pub fn cmd_revert(argv: &[String]) -> Res<i32> {
     let repo = Repo::new(repo_root()?)?;
     let t = repo.task(a.arg("id").unwrap_or(""))?;
     let id = s(&t, "id");
+    persons::check(&repo, &format!("reverting {id}"), persons::SAY)?;
     if let Some(why) = not_accepted(&t) {
         return fail(why);
     }

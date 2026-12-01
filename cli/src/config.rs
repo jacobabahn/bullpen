@@ -213,7 +213,6 @@ pub fn cmd_config(argv: &[String]) -> Res<i32> {
     if a.flag("--global") {
         return config_global(&a);
     }
-    pickup_soon(&a)?;
     let everywhere: Vec<String> = flagged()
         .filter(|s| s.global_only)
         .map(Setting::flag)
@@ -234,6 +233,10 @@ pub fn cmd_config(argv: &[String]) -> Res<i32> {
     let news_was = repo.cfg_str("news").to_string();
     let issues_was = bullpen_core::json::truthy(repo.cfg.get("issues"));
     let changed = !ch.is_empty() || !unset.is_empty() || risk.is_some();
+    if changed || a.opt("--board-others").is_some() {
+        crate::persons::check_settings(&repo)?;
+    }
+    pickup_soon(&a)?;
     for k in unset {
         repo.unset(k)?;
     }

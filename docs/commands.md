@@ -105,6 +105,52 @@ review always reads the brief as it is now, and a round that follows another is 
 when the brief changed since that one, with the files that say what changed
 (docs/review.md).
 
+## What is the person's
+
+Some commands are the person's to run, or a coordinator's on their word, so they are
+refused to a worker and to a reviewer, in any repository; the refusal says whose pane it
+is and what to do instead:
+
+- `bullpen config` when it changes a repository's settings (any of them, `--unset`,
+  `--risk-path` and `--board-others` too). Reading them isn't refused. (`--global` has its
+  own rule: [Settings](settings.md).)
+- `accept`, `close` (`--keep-branch` too), `drop` and `revert`.
+- `answer` and `reply`, `tour --send`, and a `later` that changes an item (`--keep`,
+  `--drop`, `--start`, `--skip`, a move, a brief).
+
+Not refused: `ready`, `finish`, `verdict`, `note`, `tell`, a `later` that adds, anything
+that reads, and what the coordinator's commands do (`add`, `start`, ...). Nor what bullpen
+does by itself under an agent: a verdict's auto-accept, `finish`'s auto-close, pickup. The
+board, the page, the person's own panes and shells, and a coordinator's pane do it all as
+ever. A person typing in a worker's pane (`! bullpen accept BP-3`) is refused too: run it
+from your own pane, the board or the page.
+
+Whose command it is, bullpen tells by either of two signs, and refuses on either:
+
+- `REX_BLOCK`, the pane it runs in, is a worker's or reviewer's in the pane index
+  (`blocks/` in the state folder).
+- An agent's own process is above it: bullpen notes the process a pane runs, and when that
+  process started, as it starts the pane (or finds it again after a Rex restart). A process
+  ID used again by another process has another start, so it doesn't match. This catches an
+  agent that unset `REX_BLOCK`, or runs under another pane's.
+
+The check costs under a millisecond (0.6 ms with 60 panes known), and starting an agent
+asks Rex one more question (about 35 ms).
+
+The pane index is that of the state folder in use, and of the default one as well where
+the person's global settings or one of its repositories is at stake: a task's commands in a
+repository the default state folder has are refused under a `BULLPEN_STATE` of the agent's
+own too, as they would merge into, or delete, the real branches. A scratch repository with
+scratch state is the agent's own to do anything in, and so are the settings in scratch
+state.
+
+When neither sign says so, it's allowed, so something that can't be read never blocks the
+person's shell. That leaves gaps. With `REX_BLOCK` unset or another's, an agent isn't known
+if it was started before bullpen noted processes, if Rex couldn't say its process as it
+started, or if the command is detached from it (its parents ended, so the process is above
+it no more). Neither sign sees a `git merge`, a `gh pr merge` or an edited `config.json`.
+This guards against accidents, not against an agent set on getting round it.
+
 ## More on some commands
 
 `bullpen diff BP-1` shows `git diff <base>...HEAD` from the task's worktree, then

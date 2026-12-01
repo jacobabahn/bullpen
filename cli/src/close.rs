@@ -8,6 +8,7 @@ use crate::hooks::remove_worktree;
 use crate::modes::withdraw;
 use crate::news::kind::Kind;
 use crate::news::{news, tell_coordinator, Opts};
+use crate::persons;
 use crate::review::close_reviewer;
 use crate::saves::save;
 use bullpen_core::json::{s, truthy, Obj};
@@ -85,6 +86,7 @@ pub fn cmd_close(argv: &[String]) -> Res<i32> {
     let a = Args::parse("close", argv, CLOSE);
     let repo = Repo::new(repo_root()?)?;
     let mut t = repo.task(a.arg("id").unwrap_or(""))?;
+    persons::check(&repo, &format!("closing {}", s(&t, "id")), persons::ENDS)?;
     let name = a.opt("--as").filter(|n| !n.is_empty());
     if a.flag("--keep-branch") || keeps_branch(&t) {
         crate::keep::keep_branch(&repo, &mut t, name)?;
@@ -135,6 +137,7 @@ pub fn cmd_drop(argv: &[String]) -> Res<i32> {
     let a = Args::parse("drop", argv, DROP);
     let repo = Repo::new(repo_root()?)?;
     let mut t = repo.task(a.arg("id").unwrap_or(""))?;
+    persons::check(&repo, &format!("dropping {}", s(&t, "id")), persons::ENDS)?;
     let force = a.flag("--force");
     let wt = s(&t, "worktree");
     let dirty = |wt: &str| -> Res<bool> { Ok(!strip(&git(wt, &["status", "--porcelain"], true)?.stdout).is_empty()) };
