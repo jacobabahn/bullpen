@@ -8,7 +8,7 @@ use super::Agent;
 use crate::rex;
 use crate::screen::compacting_in;
 use crate::screen::prompt::read_prompt;
-use crate::screen::queue::{queue_in, Queue};
+use crate::screen::queue::{has_input_box, queue_in, Queue};
 use bullpen_core::json::{s, Obj};
 use bullpen_core::Res;
 use std::time::{Duration, Instant};
@@ -18,9 +18,11 @@ use std::time::{Duration, Instant};
 pub enum Now {
     /// it was pressed, and the message was taken in
     Taken,
-    /// the pane doesn't show it as queued: nothing was pressed
-    NotQueued,
-    /// it's still queued, and why; pressed says whether the key was
+    /// the pane doesn't show it as queued, so nothing was pressed; and why that says little,
+    /// when it does (a prompt covers the queue)
+    NotQueued(Option<String>),
+    /// its pane showed it queued, and it's still there, and why; pressed says whether the
+    /// key was
     Left { why: String, pressed: bool },
 }
 
@@ -45,8 +47,9 @@ const TAKES: Duration = Duration::from_secs(3);
 /// What one look at the pane says.
 enum Look {
     Press(Vec<String>),
-    /// and whether the agent works
-    NotQueued(bool),
+    /// whether the agent works, and why this look says little, when it does
+    NotQueued(bool, Option<String>),
+    /// it's queued, and why it isn't sent now
     Left(String),
 }
 
@@ -57,10 +60,10 @@ pub fn send_now(a: &Agent, ask: &Ask) -> Res<Now> {
         match look(a, ask)? {
             Look::Press(keys) => break keys,
             Look::Left(why) => return Ok(Now::Left { why, pressed: false }),
-            Look::NotQueued(works) => {
+            Look::NotQueued(works, why) => {
                 let shows = if works && ask.fresh { SHOWS } else { SHOWS_IDLE };
                 if from.elapsed() >= shows {
-                    return Ok(Now::NotQueued);
+                    return Ok(Now::NotQueued(why));
                 }
                 std::thread::sleep(LOOK);
             }
@@ -80,7 +83,7 @@ fn taken(a: &Agent, words: &str) -> Now {
     let mut seen = true;
     while from.elapsed() < TAKES {
         match queue(a) {
-            Ok(Some(q)) if !q.has(words) => {
+            Ok(Some(q)) if !q.as_ref().is_some_and(|q| q.has(words)) => {
                 gone += 1;
                 if gone == 2 {
                     return Now::Taken;
@@ -100,53 +103,76 @@ fn taken(a: &Agent, words: &str) -> Now {
     }
 }
 
-/// The queue its screen shows (none is an empty one), None when the screen can't be read
-/// for it: it's blank, or a prompt covers it.
-fn queue(a: &Agent) -> Res<Option<Queue>> {
+/// The queue its screen shows (Some(None): none), None when the screen can't be read for it
+/// (a prompt or a dialog covers it).
+fn queue(a: &Agent) -> Res<Option<Option<Queue>>> {
     let screen = rex::capture_vt(&a.within, &a.id)?;
     let plain = rex::without_sgr(&rex::forward_as_spaces(&screen));
-    if plain.trim().is_empty() || read_prompt(&plain).is_some() {
+    if !has_input_box(&screen) || read_prompt(&plain).is_some() {
         return Ok(None);
     }
-    Ok(Some(queue_in(&screen).unwrap_or_default()))
+    Ok(Some(queue_in(&screen)))
 }
 
 /// One look: all of it is read off one screen, the last thing before the press.
 fn look(a: &Agent, ask: &Ask) -> Res<Look> {
-    let left = |why: &str| Ok(Look::Left(why.into()));
     let status = rex::program_status(&a.within, &a.id)?.unwrap_or_default();
-    if !runs_claude(&status) {
-        return left("Rex doesn't say that Claude Code runs in its pane");
-    }
     let screen = rex::capture_vt(&a.within, &a.id)?;
     let plain = rex::without_sgr(&rex::forward_as_spaces(&screen));
-    if matches!(s(&status, "state"), "blocked") || read_prompt(&plain).is_some() {
-        return left("it's at a prompt, which comes first");
-    }
-    let Some(q) = queue_in(&screen).filter(|q| q.has(ask.words)) else {
-        return Ok(Look::NotQueued(s(&status, "state") == "working"));
+    let why = in_the_way(&status, &plain);
+    let q = match queue_in(&screen) {
+        Some(q) if q.has(ask.words) => q,
+        q => {
+            // what's queued there may be it, all the same
+            let part = q
+                .is_some_and(|q| q.unsure)
+                .then(|| "its pane doesn't show all that's queued".to_string());
+            return Ok(Look::NotQueued(s(&status, "state") == "working", why.or(part)));
+        }
     };
-    if compacting_in(s(&status, "msg"), &plain) {
-        return left("it's compacting its conversation: it's taken in once that's done");
-    }
-    if crate::news::draft_in(&screen) {
-        return left("something is half-typed in its pane, which would go along");
-    }
-    if q.cut {
-        return left("its pane is too small to show all that's queued, and all of it would go");
-    }
-    let others = q.messages.len() - 1;
-    if others > ask.others {
-        let (n, them) = match others {
-            1 => ("another message is".to_string(), "it"),
-            n => (format!("{n} other messages are"), "they"),
-        };
-        return Ok(Look::Left(format!("{n} queued in its pane, and {them} would go too")));
+    if let Some(why) = why.or_else(|| not_to_press(&q, ask)) {
+        return Ok(Look::Left(why));
     }
     Ok(match q.keys {
         Some(keys) => Look::Press(keys),
         None => Look::Left("its pane names no key for it that's safe to press".into()),
     })
+}
+
+/// What's in the way in the pane, whatever is queued there.
+fn in_the_way(status: &Obj, plain: &str) -> Option<String> {
+    let why = if !runs_claude(status) {
+        "Rex doesn't say that Claude Code runs in its pane"
+    } else if s(status, "state") == "blocked" || read_prompt(plain).is_some() {
+        "it's at a prompt, which comes first"
+    } else if compacting_in(s(status, "msg"), plain) {
+        "it's compacting its conversation: it's taken in once that's done"
+    } else {
+        return None;
+    };
+    Some(why.into())
+}
+
+/// Why this queue, with the message in it, isn't to be sent now: the press sends all of it.
+fn not_to_press(q: &Queue, ask: &Ask) -> Option<String> {
+    if q.draft {
+        return Some("something is half-typed in its pane, which would go along".into());
+    }
+    if q.other_kind() {
+        return Some("a ! command is queued there, which would go too, and stop what's running".into());
+    }
+    if q.unsure {
+        return Some("its pane doesn't show all that's queued, and all of it would go".into());
+    }
+    let others = q.messages.len() - 1;
+    if others <= ask.others {
+        return None;
+    }
+    let (n, them) = match others {
+        1 => ("another message is".to_string(), "it"),
+        n => (format!("{n} other messages are"), "they"),
+    };
+    Some(format!("{n} queued in its pane, and {them} would go too"))
 }
 
 /// Does Rex's record of the pane's program say it's Claude Code?

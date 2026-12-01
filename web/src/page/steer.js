@@ -48,7 +48,11 @@ async function sendNow(id) {
   const agent = keyOfTask(sel), st = { key: steerKey(item), going: true, why: "" };
   steers.set(agent, st);
   drawSends(false);
-  const out = await post(actUrl(sel, "now"), { text: item.text, others: all.length - 1 });
+  // none in as long as a message's answer may take is a lost one, so that messages go on
+  let late;
+  const lost = new Promise((go) => { late = setTimeout(() => go({ lost: true }), ANSWER); });
+  const out = await Promise.race([post(actUrl(sel, "now"), { text: item.text, others: all.length - 1 }), lost]);
+  clearTimeout(late);
   st.going = false;
   const took = out.ok && /^sent /.test(out.said || "");
   if (!took) st.why = out.lost ? "The server's answer didn't come, so it isn't known whether it was sent now." : `${upper(out.ok ? out.said : out.error || "it wasn't sent now")}.`.replace(/\.\.$/, ".");

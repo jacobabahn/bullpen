@@ -1,37 +1,66 @@
 //! The messages Claude Code has queued (typed while it works, not taken in yet), as its
-//! screen shows them in colour: each a block with a background of its own that starts ❯,
-//! one under another, and right under the last "⎿  Queued · ctrl+enter to send now", which
-//! names the key that sends them all now (it can be rebound). Nothing in a prompt, a
-//! dialog or an idle pane shows that line (Claude Code 2.1.333: docs/web.md, Send now).
+//! screen shows them in colour: each a block with a background of its own that starts ❯
+//! (a `!` command's starts !), one under another, a long one cut short with "… +21 lines",
+//! and right under the last "⎿  Queued · ctrl+enter to send now", which names the key that
+//! sends them all now (it can be rebound). And whether the input box under them is empty.
+//! What can't be read for certain is said (`unsure`), never left out: a press sends it too
+//! (Claude Code 2.1.333: docs/web.md, Send now).
 
 use crate::news::{styled_line, Style};
 use bullpen_core::text::{splitlines, strip};
 
+/// A queued message, as far as the screen shows it.
+#[derive(Debug, PartialEq)]
+pub struct Message {
+    /// its words, without their whitespace (`squeezed`)
+    pub words: String,
+    /// what its block starts with: ❯, or ! for a command
+    pub prefix: char,
+    /// its end isn't shown ("… +21 lines")
+    pub clipped: bool,
+    /// its start isn't: it's above the screen
+    pub headless: bool,
+}
+
+impl Message {
+    fn is(&self, words: &str) -> bool {
+        if self.words.is_empty() || self.prefix != '❯' {
+            return false;
+        }
+        match (self.clipped, self.headless) {
+            (false, false) => words == self.words,
+            (true, false) => words.starts_with(&self.words),
+            (false, true) => words.ends_with(&self.words),
+            (true, true) => words.contains(&self.words),
+        }
+    }
+}
+
 /// What a pane's screen shows as queued there.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct Queue {
-    /// the messages, oldest first, without their whitespace (`squeezed`)
-    pub messages: Vec<String>,
+    /// oldest first; the last is right over the line that names the key
+    pub messages: Vec<Message>,
     /// the key that sends them now, as Rex takes it (a chord is several), when the line
     /// names one to press
     pub keys: Option<Vec<String>>,
-    /// they reach the top of the screen, so there may be more
-    pub cut: bool,
-    /// the first of them starts above it: this is its end
-    pub part: bool,
+    /// there may be more than these: they reach the top of the screen, or what's above
+    /// them can't be told from a queued one
+    pub unsure: bool,
+    /// something is typed in its input box, or the box can't be read
+    pub draft: bool,
 }
 
 impl Queue {
-    /// Is this message one of them? The first may be shown only in part.
+    /// Is this message one of them, as far as they're shown?
     pub fn has(&self, words: &str) -> bool {
         let words = squeezed(words);
-        if words.is_empty() {
-            return false;
-        }
-        self.messages
-            .iter()
-            .enumerate()
-            .any(|(i, m)| *m == words || (i == 0 && self.part && !m.is_empty() && words.ends_with(m.as_str())))
+        self.messages.iter().any(|m| m.is(&words))
+    }
+
+    /// Is something that isn't a message (a `!` command) queued?
+    pub fn other_kind(&self) -> bool {
+        self.messages.iter().any(|m| m.prefix != '❯' && !m.headless)
     }
 }
 
@@ -52,44 +81,103 @@ fn text(l: &Line) -> String {
     l.iter().map(|(t, _)| t.as_str()).collect()
 }
 
-/// The queue on a captured screen (in colour), or None when it shows none.
-pub fn queue_in(screen: &str) -> Option<Queue> {
+fn blank(l: &Line) -> bool {
+    strip(&text(l)).is_empty()
+}
+
+fn lines_of(screen: &str) -> Vec<Line> {
     let mut style = Style::default();
-    let lines: Vec<Line> = splitlines(screen)
+    splitlines(screen)
         .into_iter()
         .map(|l| styled_line(l, &mut style))
-        .collect();
-    let input = lines.iter().rposition(|l| strip(&text(l)).starts_with('❯'))?;
+        .collect()
+}
+
+/// Is the input box on the screen? A prompt or a dialog in its place covers the queue too.
+pub fn has_input_box(screen: &str) -> bool {
+    input_box(&lines_of(screen)).is_some()
+}
+
+/// The queue on a captured screen (in colour), or None when it shows none.
+pub fn queue_in(screen: &str) -> Option<Queue> {
+    let lines = lines_of(screen);
+    let (top, bottom) = input_box(&lines)?;
     // the last line that says so above the input box, with no message between
-    let at = (0..input)
+    let at = (0..top)
         .rev()
         .find(|&i| hint(&lines[i]).is_some() || in_block(&lines[i]))?;
-    let keys = hint(&lines[at])?;
-    let mut queue = Queue {
-        keys: keys_of(&keys),
-        ..Queue::default()
-    };
-    let mut end = at;
-    while let Some((top, whole)) = block(&lines, end) {
+    let keys = keys_of(&hint(&lines[at])?);
+    let (messages, unsure) = messages_above(&lines, at);
+    (!messages.is_empty() || unsure).then(|| Queue {
+        messages,
+        keys,
+        unsure,
+        draft: !is_empty(&lines[top + 1..bottom]),
+    })
+}
+
+/// The input box: its upper and its lower rule, the last two, with the ❯ right under the
+/// upper (which may have the session's name in it).
+fn input_box(lines: &[Line]) -> Option<(usize, usize)> {
+    let bottom = lines.iter().rposition(is_rule)?;
+    let top = (0..bottom).rev().find(|&i| is_rule(&lines[i]))?;
+    (top + 1 < bottom && text(&lines[top + 1]).starts_with('❯')).then_some((top, bottom))
+}
+
+fn is_rule(l: &Line) -> bool {
+    let line = text(l);
+    let line = strip(&line);
+    line.starts_with("───") && line.ends_with('─')
+}
+
+/// Is nothing typed on the input box's lines? Faint text is Claude Code's own.
+fn is_empty(inside: &[Line]) -> bool {
+    inside.iter().enumerate().all(|(i, l)| {
+        l.iter().all(|(t, s)| {
+            let typed = if i == 0 { t.trim_start_matches('❯') } else { t };
+            s.faint || strip(typed).is_empty()
+        })
+    })
+}
+
+/// The messages in the blocks above line `end`, and whether there may be more.
+fn messages_above(lines: &[Line], mut end: usize) -> (Vec<Message>, bool) {
+    let mut found: Vec<Message> = Vec::new();
+    let mut unsure = false;
+    loop {
+        // what's between two blocks
+        while !found.is_empty() && end > 0 && blank(&lines[end - 1]) && !in_block(&lines[end - 1]) {
+            end -= 1;
+        }
+        let clipped = end > 0 && is_clip(&lines[end - 1]);
+        let last = if clipped { end - 1 } else { end };
+        let Some((top, prefix)) = block(lines, last) else {
+            // a line of the agent's ends the queue; one that hangs on a block (what came of
+            // it, what's attached to it) may be a queued one's
+            unsure = unsure || clipped || end == 0 || hangs_on_a_block(lines, end);
+            break;
+        };
         // the last is queued, whatever its words are drawn like: the line is under it
-        if end != at && whole && !is_queued(&lines[top]) {
+        if !found.is_empty() && !clipped && prefix == Some('❯') && is_taken_in(&lines[top..last]) {
             break;
         }
-        let words: String = lines[top..end].iter().map(text).collect();
+        let words: String = lines[top..last].iter().map(text).collect();
         let words = squeezed(&words);
-        queue
-            .messages
-            .push(words.strip_prefix('❯').unwrap_or(&words).to_string());
-        queue.part = !whole;
-        queue.cut = top <= 1;
-        // one blank line is between two of them
-        match top.checked_sub(1) {
-            Some(above) if strip(&text(&lines[above])).is_empty() => end = above,
-            _ => break,
+        let cut = prefix.map_or(0, char::len_utf8);
+        found.push(Message {
+            words: words[cut..].to_string(),
+            prefix: prefix.unwrap_or('❯'),
+            clipped,
+            headless: prefix.is_none(),
+        });
+        end = top;
+        if end == 0 {
+            unsure = true;
+            break;
         }
     }
-    queue.messages.reverse();
-    (!queue.messages.is_empty()).then_some(queue)
+    found.reverse();
+    (found, unsure)
 }
 
 /// Is it a line of a message's block: is its text, or its blank, on a background?
@@ -97,25 +185,44 @@ fn in_block(l: &Line) -> bool {
     l.first().is_some_and(|(_, s)| s.background)
 }
 
-/// The block that ends above line `end`: its first line, and whether it starts there (its
-/// ❯ is on the screen).
-fn block(lines: &[Line], end: usize) -> Option<(usize, bool)> {
+/// The block that ends above line `end`: its first line, and what it starts with (None
+/// when that's above the screen).
+fn block(lines: &[Line], end: usize) -> Option<(usize, Option<char>)> {
     let mut top = end;
     while top > 0 && in_block(&lines[top - 1]) {
         top -= 1;
-        if text(&lines[top]).starts_with('❯') {
-            return Some((top, true));
+        // its other lines are indented
+        if let Some(c) = text(&lines[top]).chars().next().filter(|c| !c.is_whitespace()) {
+            return Some((top, Some(c)));
         }
     }
-    (top < end && top == 0).then_some((0, false))
+    (top < end).then_some((top, None))
 }
 
-/// A message that's queued is drawn as its ❯ is; one taken in has a colour of its own.
-fn is_queued(first: &Line) -> bool {
-    first
-        .first()
-        .and_then(|(t, _)| t.split_once('❯'))
-        .is_some_and(|(_, rest)| !strip(rest).is_empty())
+/// "… +21 lines", under a block that isn't shown whole.
+fn is_clip(l: &Line) -> bool {
+    let line = text(l);
+    !in_block(l)
+        && strip(&line)
+            .strip_prefix("… +")
+            .is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// Does the run of lines that ends above `end` have a block right above it?
+fn hangs_on_a_block(lines: &[Line], end: usize) -> bool {
+    let run = (0..end).rev().find(|&i| blank(&lines[i]) || in_block(&lines[i]));
+    run.is_some_and(|i| in_block(&lines[i]))
+}
+
+/// A message that's queued is drawn as its ❯ is, but for words with colours of their own;
+/// one taken in has one colour, which isn't its ❯'s.
+fn is_taken_in(block: &[Line]) -> bool {
+    let drawn: Vec<&str> = block[0]
+        .iter()
+        .map(|(t, _)| strip(t))
+        .filter(|t| !t.is_empty())
+        .collect();
+    drawn.len() == 2 && drawn[0] == "❯" && drawn[1].chars().count() > 1
 }
 
 /// The key this line names, when it's the faint one under a queued message: "⎿  Queued ·

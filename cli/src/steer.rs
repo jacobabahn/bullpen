@@ -51,7 +51,10 @@ pub fn send_queued(agent: &Agent, words: &str, to: &str, st: &Steer) -> Res<Stri
     };
     match agent.send_now(&ask)? {
         Now::Taken => Ok(format!("sent to {to} now")),
-        Now::NotQueued => fail(format!(
+        Now::NotQueued(Some(why)) => fail(format!(
+            "{to}'s pane doesn't show that as queued, so nothing was pressed: {why}"
+        )),
+        Now::NotQueued(None) => fail(format!(
             "{to}'s pane doesn't show that as queued (it may have been taken in, or taken back): nothing was pressed"
         )),
         Now::Left { why, pressed: false } => fail(format!("not sent now, so it's still queued for {to}: {why}")),
@@ -72,7 +75,8 @@ pub fn typed(agent: &Agent, words: &str, verb: &str, to: &str, st: &Steer) -> St
     };
     match agent.send_now(&ask) {
         Ok(Now::Taken) => format!("{verb} to {to}, and taken in now"),
-        Ok(Now::NotQueued) => format!("{verb} to {to}"),
+        Ok(Now::NotQueued(None)) => format!("{verb} to {to}"),
+        Ok(Now::NotQueued(Some(why))) => format!("{verb} to {to}, and whether it's queued there isn't known: {why}"),
         Ok(Now::Left { why, pressed: false }) => format!("queued for {to}, not sent now: {why}"),
         Ok(Now::Left { why, .. }) => format!("queued for {to}: {why}"),
         Err(e) => format!("{verb} to {to}, but whether it was taken in now isn't known: {}", e.0),

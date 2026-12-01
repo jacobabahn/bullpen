@@ -1,0 +1,24 @@
+
+[0m[2m[38;5;7m✻[1CCogitated for 8s · done 10:23 AM[0m
+
+[0m[38;5;11m●[1CUnknown command: /cleary. Did you mean /clear?[0m
+
+[0m[38;5;7m[48;5;8m❯ [0m[38;5;15m[48;5;8mMake two separate foreground Bash calls, one at a time, waiting for each, [0m[48;5;8m    [0m
+[0m[48;5;8m  [0m[38;5;15m[48;5;8mnever in the background: 'sleep 20; echo e', then 'sleep 12; echo e2'. Then [0m[48;5;8m  [0m
+[0m[48;5;8m  [0m[38;5;15m[48;5;8msay finished.[0m[48;5;8m                                                                 [0m
+
+[0m[2m[38;5;7m●[1C[0mSleeping[1C20[1Cseconds[1Cthen[1Cecho[1Ce[0m[2m[38;5;7m · 6s[0m
+[0m[2m[38;5;7m  ⎿  $ sleep 20; echo e (6s)[0m
+     [0m[2m[38;5;7m(ctrl+b to run in background)[0m
+     
+[0m[38;5;7m[48;5;8m❯ /context[0m[48;5;8m                                                                      [0m
+
+[0m[38;5;7m[48;5;8m❯ [0m[38;5;1m[48;5;8mu[0m[38;5;9m[48;5;8ml[0m[38;5;3m[48;5;8mt[0m[38;5;2m[48;5;8mr[0m[38;5;6m[48;5;8ma[0m[38;5;4m[48;5;8mt[0m[38;5;5m[48;5;8mh[0m[38;5;1m[48;5;8mi[0m[38;5;9m[48;5;8mn[0m[38;5;3m[48;5;8mk[0m[48;5;8m                                                                    [0m
+[0m[2m[38;5;7m  ⎿  Queued · ctrl+enter to send now[0m
+
+[0m[38;5;9m·[0m [0m[38;5;11mLevitating…[0m[38;5;9m [0m[2m[38;5;7m(8s · ↓[0m [0m[2m[38;5;7m239 tokens)[0m
+                                   [1C  
+[0m[38;5;7m────────────────────────────────────────────────────────────────────────────────[0m
+[0m[2m[38;5;7m❯ [0m[2mPress up to edit queued messages[0m
+[0m[38;5;7m────────────────────────────────────────────────────────────────────────────────[0m
+[2C[0m[2m[38;5;7m-- INSERT --[0m [0m[38;5;11m⏵⏵ auto mode on[0m[2m[38;5;7m (shift+tab to cycle) · ← 1 agent[0m

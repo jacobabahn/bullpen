@@ -61,6 +61,18 @@ module.exports = {
     t.is("never by itself", (await v.posts()).length, 3);
   },
 
+  "A press with no answer in a minute isn't known, and what waited behind it goes": async (t) => {
+    const v = await open(t, "#bullpen/BP-34", { clock: true, stage: { holding: "act" } });
+    await v.click("[data-now]");
+    await says(v, "next");
+    await v.pass(59e3);
+    t.is("not yet", [(await v.posts()).length, (await v.run(bubbles))[0][2]], [1, "Sending…"]);
+    await v.pass(2e3);
+    const lost = "The server's answer didn't come, so it isn't known whether it was sent now.";
+    await v.sees("the message goes", () => stage.posts.slice(1), ['bullpen/BP-34/tell {"text":"next"}']);
+    t.is("said", (await v.run(bubbles))[0].slice(0, 3), ["x  y", lost, "Send now"]);
+  },
+
   "What's said of one that went isn't said of the next": async (t) => {
     const v = await open(t, "#bullpen/BP-34", { stage: { answer: { ok: false, error: "no" } } });
     await v.click("[data-now]");

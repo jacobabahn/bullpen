@@ -8,7 +8,8 @@ from support import ROOT, BullpenTest, setUpModule, tearDownModule  # a temp fol
 
 SCREENS = ROOT / "cli" / "src" / "screen" / "tests" / "input"
 QUINCE = "also say QUINCE"
-EMPTY = "● Working.\n\n❯ \n"
+EMPTY = "● Working.\n\n" + "─" * 20 + "\n❯ \n" + "─" * 20 + "\n"
+LONG = " ".join(f"word{i}" for i in range(1, 261)) + " the end"
 PERMISSION = "● Bash(git push)\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n"
 
 
@@ -90,6 +91,7 @@ class SteerTest(BullpenTest):
         typed = self.told()
         for screen, status, why in (
             ("queued_draft", {}, "something is half-typed in its pane"),
+            ("draft_below", {}, "something is half-typed in its pane"),
             ("compacting", {}, "it's compacting"),
             (PERMISSION, {}, "it's at a prompt"),
             ("question", {}, "it's at a prompt"),
@@ -101,7 +103,7 @@ class SteerTest(BullpenTest):
         ):
             self.put(screen)
             self.status(**status)
-            words = {"queued_draft": "and also say NUTMEG", "compacting": "say OLIVE"}.get(screen, QUINCE)
+            words = {"queued_draft": "and also say NUTMEG", "compacting": "say OLIVE", "draft_below": "say LYCHEE"}.get(screen, QUINCE)
             self.assertIn(why, self.now("--queued", "--others", "5", words, ok=False))
         (self.fake / f"status_{self.blk}.json").unlink()  # a Rex that doesn't say
         self.put("queued")
@@ -119,6 +121,40 @@ class SteerTest(BullpenTest):
         self.assertIn(f"queued for {self.tid}, not sent now: Rex doesn't say", self.now(QUINCE))
         self.assertEqual(self.pressed(), [])
 
+    def test_one_an_agent_took_isnt_said_to_be_queued_where_that_cant_be_told(self):
+        (self.fake / f"status_{self.blk}.json").unlink()  # idle, on a Rex that doesn't say
+        out = self.now("say LIME")
+        self.assertEqual(out, f"sent to {self.tid}, and whether it's queued there isn't known: Rex doesn't say that "
+                              "Claude Code runs in its pane")
+        self.status()
+        self.put(PERMISSION, name="on_enter")  # it took it, and is at a prompt
+        self.assertIn(f"sent to {self.tid}, and whether it's queued there isn't known: it's at a prompt", self.now("x"))
+        self.put("many")
+        self.assertIn("isn't known: its pane doesn't show all that's queued", self.now("say LIME"))
+        self.assertEqual(self.pressed(), [])
+
+    def test_a_message_the_pane_cuts_short_is_found_and_counted(self):
+        self.put("clipped", name="on_enter")
+        self.put("taken_in", name="on_ctrl+enter")
+        self.assertEqual(self.now(LONG), f"sent to {self.tid}, and taken in now")
+        self.put("clipped_then")
+        self.assertIn("another message is queued", self.now("--queued", "say KIWI", ok=False))
+        self.put("taken_in", name="on_ctrl+enter")
+        self.assertEqual(self.now("--queued", "--others", "1", LONG), f"sent to {self.tid} now")
+        self.assertEqual(len(self.pressed()), 2)
+
+    def test_a_queued_command_is_never_sent_and_words_in_colours_are_counted(self):
+        self.put("bang")
+        self.assertIn("a ! command is queued there", self.now("--queued", "--others", "9", "say FIG", ok=False))
+        self.put("ultrathink")
+        self.assertIn("another message is queued", self.now("--queued", "ultrathink", ok=False))
+        self.assertEqual(self.pressed(), [])
+
+    def test_a_dialog_over_the_input_after_the_press_says_nothing_of_it(self):
+        self.put("queued")
+        self.put("Settings\n\n  Esc to close\n", name="on_ctrl+enter")
+        self.assertIn("doesn't show whether it was taken in", self.now("--queued", QUINCE))
+
     def test_others_queued_there_go_only_when_asked(self):
         self.put("queued_two")
         self.assertIn("another message is queued", self.now("--queued", "and also say NUTMEG", ok=False))
@@ -130,7 +166,7 @@ class SteerTest(BullpenTest):
     def test_a_queue_that_reaches_the_top_of_the_pane_may_have_more_and_isnt_sent(self):
         queued = (SCREENS / "queued.vt").read_bytes().decode()
         self.put(queued[queued.index("\x1b[0m\x1b[38;5;7m\x1b[48;5;8m❯ also"):])
-        self.assertIn("too small to show all that's queued", self.now("--queued", "--others", "9", QUINCE, ok=False))
+        self.assertIn("doesn't show all that's queued", self.now("--queued", "--others", "9", QUINCE, ok=False))
         self.assertEqual(self.pressed(), [])
 
     def test_tell_still_refuses_a_prompt_and_a_draft_before_typing(self):

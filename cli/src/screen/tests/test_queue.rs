@@ -7,7 +7,8 @@ fn screen(name: &str) -> String {
 }
 
 fn messages(name: &str) -> Vec<String> {
-    queue_in(&screen(name)).map(|q| q.messages).unwrap_or_default()
+    let q = queue_in(&screen(name));
+    q.map_or(vec![], |q| q.messages.into_iter().map(|m| m.words).collect())
 }
 
 const LONG: &str =
@@ -22,7 +23,7 @@ fn a_queued_message_and_the_key_that_sends_it() {
     assert!(!q.has("First run the foreground Bash command")); // taken in: above it, not queued
     assert_eq!(q.messages.len(), 1);
     assert_eq!(q.keys, Some(vec!["ctrl+enter".to_string()]));
-    assert!(!q.cut && !q.part);
+    assert!(!q.unsure && !q.draft && !q.other_kind());
 }
 
 #[test]
@@ -45,15 +46,17 @@ fn no_queue_once_taken_in_nor_under_a_question_nor_without_colours() {
     for name in ["taken_in", "question"] {
         assert_eq!(queue_in(&screen(name)), None, "{name}");
     }
-    let plain = "❯ also say QUINCE\n  ⎿  Queued · ctrl+enter to send now\n\n❯ \n";
-    assert_eq!(queue_in(plain), None); // an agent's own words, or a file it printed
+    let rule = "─".repeat(20);
+    let plain = format!("❯ also say QUINCE\n  ⎿  Queued · ctrl+enter to send now\n\n{rule}\n❯ \n{rule}\n");
+    assert!(has_input_box(&plain));
+    assert_eq!(queue_in(&plain), None); // an agent's own words, or a file it printed
 }
 
 /// A queue's screen, with this line under its message.
 fn under(line: &str) -> String {
     format!(
-        "● Working\n\n\x1b[0m\x1b[48;5;8m❯ hello\x1b[0m\x1b[48;5;8m    \x1b[0m\n\x1b[2m{line}\x1b[0m\n\n{}\n❯ \n",
-        "─".repeat(20)
+        "● Working\n\n\x1b[0m\x1b[48;5;8m❯ hello\x1b[0m\x1b[48;5;8m    \x1b[0m\n\x1b[2m{line}\x1b[0m\n\n{rule}\n❯ \n{rule}\n",
+        rule = "─".repeat(20)
     )
 }
 
@@ -90,14 +93,71 @@ fn the_key_is_the_one_its_line_names() {
 fn a_queue_that_reaches_the_top_of_the_screen_may_have_more() {
     let top = under("  ⎿  Queued · ctrl+enter to send now").replace("● Working\n\n", "");
     let q = queue_in(&top).unwrap();
-    assert!(q.cut && !q.part && q.has("hello") && !q.has("well hello"));
-    let part = top.replace("❯ hello", "  hello");
-    let q = queue_in(&part).unwrap();
-    assert!(q.cut && q.part && q.has("well hello") && !q.has("hello there"));
+    assert!(q.unsure && q.has("hello") && !q.has("well hello"));
+    let headless = top.replace("❯ hello", "  hello");
+    let q = queue_in(&headless).unwrap();
+    assert!(q.unsure && q.has("well hello") && !q.has("hello there"));
+    assert!(queue_in(&screen("many")).unwrap().unsure);
+}
+
+#[test]
+fn a_long_one_is_cut_short_and_is_still_one() {
+    let long: Vec<String> = (1..=260).map(|i| format!("word{i}")).collect();
+    let long = format!("{} the end", long.join(" "));
+    for (name, n) in [("clipped", 1), ("clipped_then", 2)] {
+        let q = queue_in(&screen(name)).unwrap();
+        assert_eq!(q.messages.len(), n, "{name}");
+        assert!(q.has(&long) && !q.has("word1 word2") && !q.unsure, "{name}");
+    }
+    assert!(queue_in(&screen("clipped_then")).unwrap().has("say KIWI"));
+}
+
+#[test]
+fn a_command_and_words_in_colours_are_queued_too() {
+    let q = queue_in(&screen("bang")).unwrap();
+    assert_eq!(messages("bang"), ["echoHANDBANG", "sayFIG"]);
+    assert!(q.other_kind() && !q.has("echo HANDBANG") && !q.unsure);
+    assert_eq!(
+        messages("colours"),
+        ["echoHANDBANG", "sayFIG", "ultrathinksayBYHAND", "/initsay", "sayLYCHEE"]
+    );
+    assert_eq!(messages("ultrathink"), ["/context", "ultrathink"]);
+}
+
+#[test]
+fn a_draft_is_any_line_of_the_input_box() {
+    for (name, draft) in [("queued", false), ("queued_draft", true), ("draft_below", true)] {
+        assert_eq!(queue_in(&screen(name)).unwrap().draft, draft, "{name}");
+    }
+}
+
+/// A queue's screen, with this above its message.
+fn over(above: &str) -> Queue {
+    queue_in(&under("  ⎿  Queued · ctrl+enter to send now").replace("● Working\n", above)).unwrap()
+}
+
+#[test]
+fn what_cant_be_told_from_a_queued_one_is_said() {
+    let block = "\x1b[48;5;8m❯ look at this\x1b[0m\n";
+    assert!(!over("● Working\n  ⎿  $ sleep 20\n").unsure); // the agent's
+    assert!(over(&format!("● Working\n\n{block}  ⎿  [Image #1]\n")).unsure);
+    assert!(over("● Working\n\n  \x1b[2m… +3 lines\x1b[0m\n").unsure);
+    assert_eq!(over(&format!("● Working\n\n{block}")).messages.len(), 2);
+    let taken = "\x1b[48;5;8m❯ \x1b[38;5;15m\x1b[48;5;8mlook at this\x1b[0m\n";
+    assert_eq!(over(&format!("● Working\n\n{taken}")).messages.len(), 1);
+    let coloured = taken.replace("this", "\x1b[38;5;3m\x1b[48;5;8mthis");
+    assert_eq!(over(&format!("● Working\n\n{coloured}")).messages.len(), 2); // it may be a queued one
+}
+
+#[test]
+fn no_queue_where_the_input_box_isnt() {
+    let no_box = under("  ⎿  Queued · ctrl+enter to send now").replace("❯ \n", "Esc to close\n");
+    assert!(!has_input_box(&no_box));
+    assert_eq!(queue_in(&no_box), None);
 }
 
 #[test]
 fn the_tags_of_pasted_text_are_not_its_words() {
     assert_eq!(squeezed("<pasted_content id=\"20b7\">\na b\n</pasted_content>"), "ab");
-    assert!(!Queue::default().has(" \n"));
+    assert!(!queue_in(&screen("queued")).unwrap().has(" \n"));
 }

@@ -578,6 +578,8 @@ ctrl+s` does the same, and it can be rebound, as `chat:sendNow`, by what its pro
 | Send now, reading a file | the read is cut short ("interrupted") |
 | Send now, it's writing text | the text is cut off where it is, and the message starts the next turn |
 | Send now, several queued | all of them go, in order, with one press; the line that names the key is under the last alone |
+| Send now, a `!` command queued | it goes too, and what's running is stopped ("Interrupted"), a Bash command as well. So it's refused |
+| Send now, a slash command queued | the messages go first; it runs after, in a turn of its own |
 | Send now, a draft in the input | the draft is sent along, after what's queued |
 | Send now, idle | with an empty input, nothing; a draft is sent |
 | Send now, at a permission prompt or a question | nothing. The line isn't shown there; what was queued stays, and is taken in once it's answered |
@@ -590,10 +592,13 @@ background. What other tools do wasn't tried.
 **`bullpen tell ID --now WORDS`** (`say --now` for a coordinator; from a shell or a script
 too) types as `tell` does, then looks at the pane. It presses the key its own line names,
 once, only when one look at the screen shows all of it: Rex says Claude Code runs there; the
-message is in the queue, whole, with that faint line under it; nothing is half-typed; no
-prompt and no compaction; and no other message is queued. Otherwise it presses nothing and
-says why, and the message stays queued ("queued for BP-3, not sent now: …"): that's no
-failure, so that nobody sends it again. Then it looks for up to 3 seconds and says whether
+message is in the queue, with that faint line under it (a long one is shown cut short, "… +21
+lines", and known by its start); nothing is half-typed on any line of the input box; no prompt
+and no compaction; no `!` command and no other message is queued. Otherwise it presses nothing
+and says why, and the message stays queued ("queued for BP-3, not sent now: …"): that's no
+failure, so that nobody sends it again. It says "queued" only when a look showed it there; when
+the screen can't tell (a prompt covers the queue, Rex doesn't say what runs), it says it's
+sent, and that whether it's queued isn't known. Then it looks for up to 3 seconds and says whether
 the message was taken in. An agent that's idle has just taken it.
 
 - **`--queued`** types nothing: the words are a message that's queued already. Anything in
@@ -605,10 +610,15 @@ the message was taken in. An agent that's idle has just taken it.
   page, so that one queued by hand in the pane isn't sent by it.
 - The key is pressed only when it has ctrl or alt (and isn't `ctrl+c`, `ctrl+d` or
   `ctrl+z`), so it's never a letter, an Enter or an Esc. A line that names no key ("click to
-  send now") has it refused, as has a queue that reaches the top of the pane.
+  send now") has it refused.
 
 The queue is read off the screen in colour (`cli/src/screen/queue.rs`): each message has a
-background of its own, and one that's queued has its words drawn as its `❯` is. Between the
+background of its own. One that's queued has its words drawn as its `❯` is; one taken in right
+above has them in one other colour, and anything between (a word with colours of its own)
+counts as queued. What may be queued and can't be read (a queue that reaches the top of the
+pane, a line hanging on a message) has the press refused, whatever `--others` says. One message
+that is a single word Claude Code draws in one colour of its own would be taken for one taken
+in; none was seen. Between the
 look and the press a person could start typing in the pane; that draft would go along. On
 the page a message and a press of Send now wait for each other, as two messages do.
 
