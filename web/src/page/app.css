@@ -286,6 +286,12 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
 .bubble .who { display: block; font: 600 11.5px/1.2 var(--round); color: var(--accent); margin-bottom: 3px; white-space: normal; }
 .coord .bubble { background: var(--coord); }
 .queued .bubble { opacity: .6; }
+.unsent .bubble { box-shadow: inset 0 0 0 1px var(--red); }
+.unsent .meta { color: var(--red); }
+.unsent-b { display: flex; gap: 8px; margin-top: 6px; }
+.card .msg { margin: 0 0 10px; }
+.sends { max-height: 40vh; overflow-y: auto; }
+.sends > :first-child { margin-top: 8px; }
 .meta { font-size: 11.5px; color: var(--ink-3); text-align: right; margin-top: 3px; }
 .paste { display: flex; gap: 10px; align-items: center; background: var(--raised); border: 1px solid var(--line); border-radius: 12px;
   padding: 8px 10px; margin: 8px 0 2px; font-size: 13px; color: var(--ink-2); white-space: normal; }
@@ -545,7 +551,7 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
   .side-top .help { display: none; }
   .themes button { min-height: 44px; }
   /* the header's, the menu's and the strip's */
-  .head .btn, .strip .btn { height: 44px; }
+  .head .btn, .strip .btn, .unsent-b .btn { height: 44px; }
   .head .icon-btn { width: 44px; }
   .seg a { min-height: 44px; padding-inline: 14px; }
   .strip-words a { line-height: 44px; margin-block: -12px; }
@@ -604,7 +610,7 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
   .card-f a { padding: 10px 0; margin: -6px 0; }
   .card .opts .opt, .card .q:not(.now) + .opts .opt { min-height: 50px; font-size: 15.5px; }
   .card-f.review .btn { min-height: 50px; padding: 0 16px; font-size: 15.5px; }
-  .reply input, .reply .btn { height: 44px; }
+  .reply input, .reply .btn, .unsent-b .btn { height: 44px; }
 
   .dock { padding: 0 10px calc(10px + env(safe-area-inset-bottom)); }
   .strip { padding: 10px; font-size: 13.5px; }

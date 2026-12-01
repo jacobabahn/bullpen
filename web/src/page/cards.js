@@ -1,5 +1,5 @@
-// What the chat ends with: what was sent from here, and the cards that ask (a permission
-// prompt, the `prompt` event's; an AskUserQuestion; a coordinator's `bullpen ask`).
+// The cards that ask, at the chat's end: a permission prompt (the `prompt` event's), an
+// AskUserQuestion, a coordinator's `bullpen ask`.
 "use strict";
 
 const textOf = (i) => (i.parts ? i.parts.map((p) => (p.pasted != null ? p.pasted : p.text)).join("") : i.text || "").replace(/\s+/g, " ").trim();
@@ -21,14 +21,12 @@ function forQuestion(p) {
   return !!(q && p && (p.review || (q.questions || []).some((x) => same(x.question, p.question))));
 }
 
+/** Does this row's task have a coordinator's question to answer? */
+const asksFor = (r) => !!r && r.kind === "task" && r.status === "needs" && !!r.task.ask;
+
 function actCards(sel) {
-  const out = [], k = keyOf(sel);
-  act.sent = act.sent.filter((s) => s.key !== k || !chat.items.some((i) => ["you", "queued", "coordinator"].includes(i.kind) && textOf(i) === s.text));
-  for (const s of act.sent) {
-    if (s.key === k) out.push(h("div", { class: "msg me queued" }, h("div", {}, h("div", { class: "bubble" }, s.text), h("div", { class: "meta" }, "Sent: it shows here once it's taken in"))));
-  }
-  const r = rowFor(sel);
-  if (r && r.kind === "task" && r.status === "needs" && r.task.ask) out.push(askCard(sel, r));
+  const out = [], r = rowFor(sel);
+  if (asksFor(r)) out.push(askCard(sel, r));
   const p = act.prompt;
   if (p && !forQuestion(p)) {
     const who = isCoordId(sel.id) ? "coordinator" : sel.who;
@@ -142,45 +140,44 @@ async function press(key, pid, label) {
 
 /** The coordinator's question about a task (`bullpen ask`): answered with `reply`. */
 function askCard(sel, r) {
-  const k = keyOfTask(sel), st = act.replied[k] || {};
+  const k = keyOfTask(sel);
   const from = r.coordinator ? `${r.coordinator}, the coordinator,` : "Its coordinator";
   return h("section", { class: "card msg", "aria-label": `${from} asks about ${r.id}` },
     h("div", { class: "card-h" }, mark("needs"), h("span", {}, `${from} asks about ${r.id}`), h("span", { class: "src" }, "bullpen ask")),
     h("div", { class: "card-b" }, h("div", { class: "q" }, r.task.why || ""),
-      st.error ? h("p", { class: "bad" }, st.error) : "",
-      st.sent ? h("p", { class: "plain" }, `Sent: ${st.sent}`)
-        : h("form", { class: "reply", "data-reply": k },
-          h("input", { type: "text", name: "answer", value: act.drafts[k] || "", placeholder: "Your answer, for the coordinator",
-            "aria-label": "Your answer, for the coordinator", autocomplete: "off", disabled: !!st.sending }),
-          h("button", { class: "btn primary", type: "submit", disabled: !!st.sending }, "Send"))),
+      replyEls(sel, r),
+      h("form", { class: "reply", "data-reply": k },
+        h("input", { type: "text", name: "answer", value: act.drafts[k] || "", placeholder: "Your answer, for the coordinator",
+          "aria-label": "Your answer, for the coordinator", autocomplete: "off" }),
+        h("button", { class: "btn primary", type: "submit" }, "Send"))),
     h("div", { class: "card-f" }, h("span", {}, "It goes to the coordinator, as the board's i sends it, not to the worker.")));
 }
 
-async function sendReply(form) {
-  const sel = route(), k = form.dataset.reply, input = form.querySelector("input");
-  const text = input.value.replace(/\s+/g, " ").trim();
-  if (!sel || !text) return;
-  const mine = (act.replied[k] = { sending: true, back: true });
-  drawItems(false);
-  const out = await post(actUrl(sel, "reply"), { text });
-  act.replied[k] = out.ok ? { sent: text } : { error: out.error };
-  if (out.ok) delete act.drafts[k];
-  drawItems(false);
-  const line = $("col") && $("col").querySelector(`[data-reply="${CSS.escape(k)}"] input`);
-  if (line && mine.back && onPage() && !covered()) { // refused: to be put right
-    line.focus();
-    line.setSelectionRange(line.value.length, line.value.length);
-  }
+function sendReply(form) {
+  const sel = route(), r = rowFor(sel), input = form.querySelector("input"), raw = input.value;
+  if (!sel || !r || !raw.trim()) return;
+  delete act.drafts[form.dataset.reply];
+  input.value = "";
+  sendFrom(sel, "reply", raw, r.task.why || "");
 }
 
-/** Keep what has focus in the chat's column (a reply line) across a redraw. */
-function keepFocus(col) {
+/** Keep what has focus in the bubbles and the cards (a reply line, a bubble's button) across a
+ * redraw; a button that went leaves it on its bubble. */
+function keepFocus(box) {
   const el = document.activeElement;
-  const form = el && col.contains(el) && el.closest("[data-reply]");
+  const sent = el && box.contains(el) && el.closest("[data-send]");
+  if (sent) {
+    return () => {
+      const again = box.querySelector(`[data-send="${sent.dataset.send}"]`);
+      const to = again && ((el.dataset.again && again.querySelector(`[data-again="${el.dataset.again}"]`)) || again);
+      if (to) to.focus({ preventScroll: true });
+    };
+  }
+  const form = el && box.contains(el) && el.closest("[data-reply]");
   if (!form) return () => {};
   const at = [el.selectionStart, el.selectionEnd];
   return () => {
-    const again = col.querySelector(`[data-reply="${CSS.escape(form.dataset.reply)}"] input`);
+    const again = box.querySelector(`[data-reply="${CSS.escape(form.dataset.reply)}"] input`);
     if (again) {
       again.focus();
       again.setSelectionRange(at[0], at[1]);

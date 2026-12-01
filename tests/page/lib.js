@@ -40,7 +40,7 @@ function standIn({ fleet: first, chat, storage, refuse, now }) {
   const stage = window.stage = {
     fleet: first, chat, more: false, source: "recorded",
     posts: [], // each action posted, as "bullpen/BP-3/accept {}"
-    answer: { ok: true, said: "" }, // what an action answers
+    answer: { ok: true, said: "" }, // what an action answers; a number, that status with no body; null, nothing: the request is lost
     chatStatus: 200, // what reading a chat answers
     holding: "", held: [], // "act" or "chat": its answers wait for release()
     tour: { state: "ready", steps: [{ n: 1, title: "One", html: "<p>The first step</p>" }] },
@@ -54,6 +54,7 @@ function standIn({ fleet: first, chat, storage, refuse, now }) {
     snapshot(f) { stage.fleet = f; stage.send("fleet", f); },
     reconnecting() { for (const s of stage.streams) s.onerror(); },
     release() { stage.holding = ""; for (const go of stage.held.splice(0)) go(); },
+    one() { stage.held.shift()(); }, // the first held is answered, the rest wait
   };
   const wait = (what) => (stage.holding === what ? new Promise((go) => stage.held.push(go)) : Promise.resolve());
   const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
@@ -63,6 +64,8 @@ function standIn({ fleet: first, chat, storage, refuse, now }) {
     if (at.startsWith("/api/act/")) {
       stage.posts.push(`${at.slice("/api/act/".length)} ${(o && o.body) || "{}"}`);
       await wait("act");
+      if (stage.answer === null) throw new TypeError("Failed to fetch");
+      if (typeof stage.answer === "number") return new Response("", { status: stage.answer });
       return json(stage.answer);
     }
     if (at.startsWith("/api/chat/")) {

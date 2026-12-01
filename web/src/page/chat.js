@@ -134,8 +134,9 @@ function drawItems(toEnd) {
         kids.push(h("div", { class: "source" }, "Found by its title, so this may be an earlier conversation."));
       }
     });
-    kids.push(...actCards(sel));
   }
+  kids.push(...sendEls(sel));
+  if (chat && chat.state === "ok") kids.push(...actCards(sel));
   const refocus = keepFocus(col);
   col.replaceChildren(...kids);
   refocus();
@@ -193,6 +194,7 @@ async function readEarlier() {
     const body = await res.json();
     if (!res.ok || !chat || chat.key !== key) return;
     const have = new Set(chat.items.map((i) => i.id));
+    earlierCame(body.items || []);
     chat.items = [...(body.items || []).filter((i) => !have.has(i.id) && !gone(i)), ...chat.items];
     chat.more = !!body.more;
   } catch (e) {

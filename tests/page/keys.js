@@ -317,37 +317,41 @@ module.exports = {
   },
 
   // ---------- typing on ----------
-  "What's typed on while a message is being sent isn't letters, and the cursor is back once it's sent": async (t) => {
-    const v = await t.open("#bullpen/BP-26", { stage: { holding: "act" } });
-    await v.key("i");
-    await v.type("hello");
-    await v.key("Enter");
-    await v.sees("the box is off", () => document.activeElement === document.body, true);
-    await v.key("a", "y", "n", "d");
-    t.is("typed on", [await v.top(), await v.posts(), await v.hash()], ["", ['bullpen/BP-26/tell {"text":"hello"}'], "#bullpen/BP-26"]);
-    await v.run(() => stage.release());
-    await v.sees("the cursor", () => document.activeElement.id, "say");
-  },
-
-  "The cursor doesn't come back to the box for one who has gone elsewhere meanwhile": async (t) => {
-    for (const [how, goes, at] of [["a click", (v) => v.click("#more"), "act drop"], ["Esc", (v) => v.key("Escape"), "page"],
-      ["j", async (v) => v.key("Escape", "j"), "row /state/bullpen/c4 BP-23"]]) {
-      const v = await t.open("#bullpen/BP-26", { stage: { holding: "act" } });
+  "What's typed on after a message's Enter goes in the box, which keeps the cursor: none of it is letters, on its way, sent or refused": async (t) => {
+    for (const answer of [{ ok: true, said: "" }, { ok: false, error: "It's at a prompt" }, null]) {
+      const v = await t.open("#bullpen/BP-26", { stage: { holding: "act", answer } });
       await v.key("i");
       await v.type("hello");
       await v.key("Enter");
-      await v.sees("the box is off", () => document.activeElement === document.body, true);
-      await goes(v);
-      const there = await v.at();
+      await v.type("ayn");
+      t.is("on its way", [await v.at(), await v.p.inputValue("#say"), await v.top(), await v.posts(), await v.hash()],
+        ["say", "ayn", "", ['bullpen/BP-26/tell {"text":"hello"}'], "#bullpen/BP-26"]);
       await v.run(() => stage.release());
-      await v.sees(`sent, after ${how}`, () => act.sending.size, 0);
-      await v.settle();
-      t.is(`the keyboard stays where ${how} put it`, [await v.at()], [there]);
-      if (at !== "act drop") t.is(`where ${how} puts it`, there, at);
+      await v.sees("answered", () => sends.some((s) => s.state === "going"), false);
+      await v.type("dy");
+      t.is("answered", [await v.at(), await v.p.inputValue("#say"), await v.top(), (await v.posts()).length], ["say", "ayndy", "", 1]);
     }
   },
 
-  "What's typed on while a message is sent isn't letters, also once Drop anyway asks meanwhile": known("L45", async (t) => {
+  "An answer moves the cursor of no one who has gone elsewhere meanwhile": async (t) => {
+    for (const [how, goes] of [["a click", (v) => v.click("#more")], ["Esc", (v) => v.key("Escape")], ["j", (v) => v.key("Escape", "j")]]) {
+      for (const answer of [{ ok: true, said: "" }, { ok: false, error: "No." }]) {
+        const v = await t.open("#bullpen/BP-26", { stage: { holding: "act", answer } });
+        await v.key("i");
+        await v.type("hello");
+        await v.key("Enter");
+        await goes(v);
+        const there = await v.at();
+        t.is(`${how} leaves the box`, there === "say", false);
+        await v.run(() => stage.release());
+        await v.sees(`answered, after ${how}`, () => sends.some((s) => s.state === "going"), false);
+        await v.settle();
+        t.is(`the keyboard stays where ${how} put it`, await v.at(), there);
+      }
+    }
+  },
+
+  "What's typed on while a message is sent isn't letters, also once Drop anyway asks meanwhile": async (t) => {
     const v = await t.open("#bullpen/BP-28", { stage: { answer: { ok: true, running: true, act: "1.7" } } });
     await v.key("d", "y");
     await v.sees("the drop is running", () => (act.running.get("bullpen/BP-28") || {}).id, "1.7");
@@ -355,13 +359,14 @@ module.exports = {
     await v.key("i");
     await v.type("hello");
     await v.key("Enter");
-    await v.sees("the box is off", () => document.activeElement === document.body, true);
     await v.type("wait");
     await v.send("done", { act: "1.7", repo: "bullpen", task: "BP-28", action: "drop", ok: false, error: "uncommitted changes", force: true });
     await v.type(" and also my row");
+    await v.key("Enter");
     await v.settle();
-    t.is("what was done", [await v.posts(), await v.hash()], [["bullpen/BP-28/drop {}", 'bullpen/BP-28/tell {"text":"hello"}'], "#bullpen/BP-28"]);
-  }),
+    t.is("what was done", [await v.posts(), await v.hash(), await v.at(), await v.top()],
+      [["bullpen/BP-28/drop {}", 'bullpen/BP-28/tell {"text":"hello"}'], "#bullpen/BP-28", "say", "question"]);
+  },
 
   "A press that isn't a key's own (a screen reader's) is judged by itself, however a key went down before the question changed": known("L45", async (t) => {
     const v = await t.open("#bullpen/BP-26", { clock: true });
@@ -385,7 +390,7 @@ module.exports = {
     t.is("posted", await v.posts(), []);
   }),
 
-  "What's typed on after a reply's Enter isn't letters, while it's on its way and for half a second after; refused, the cursor is back in its line": async (t) => {
+  "What's typed on after a reply's Enter goes in its line, which keeps the cursor; once its card goes, none of it is letters for half a second": async (t) => {
     const reply = async (stage) => {
       const v = await t.open("#bullpen/BP-31", { fleet: asks(), clock: true, stage });
       await v.focus("[data-reply] input");
@@ -394,19 +399,21 @@ module.exports = {
       return v;
     };
     const sent = 'bullpen/BP-31/reply {"text":"yes"}';
+    const line = () => [document.activeElement.name, document.activeElement.value];
     let v = await reply({ holding: "act" });
-    await v.sees("the line is off", () => document.activeElement === document.body, true);
     await v.key("n", "a", "y");
-    t.is("on its way", [await v.hash(), await v.top(), await v.posts()], ["#bullpen/BP-31", "", [sent]]);
+    t.is("on its way", [await v.run(line), await v.hash(), await v.top(), await v.posts()], [["answer", "nay"], "#bullpen/BP-31", "", [sent]]);
     v = await reply({});
-    await v.sees("it's sent", () => act.replied["bullpen/BP-31"].sent, "yes");
+    await v.task("BP-31", { ask: false });
+    t.is("its card went", [await v.count("[data-reply]"), await v.at()], [0, "page"]);
     await v.key("n");
     t.is("just after", await v.hash(), "#bullpen/BP-31");
     await v.pass(2500);
     await v.key("n");
     await v.sees("after a pause n works", () => location.hash, "#bullpen/BP-25");
     v = await reply({ answer: { ok: false, error: "No." } });
-    await v.sees("refused: the line has the cursor and the words", () => [document.activeElement.name, document.activeElement.value], ["answer", "yes"]);
+    await v.sees("refused", () => document.querySelectorAll(".card .unsent").length, 1);
+    t.is("the line still has the cursor", await v.run(line), ["answer", ""]);
   },
 
   "When a text field goes from under what's typed into it, what's typed on isn't letters until a pause of 2 seconds": async (t) => {

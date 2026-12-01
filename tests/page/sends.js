@@ -1,0 +1,313 @@
+// What's sent from the page (sends.js; docs/web.md, Typing): its bubble at once, its turn, its
+// chat's own item in its place, and what's left of one that wasn't sent.
+"use strict";
+const { NOW, CHAT, fleet, iso } = require("./data.js");
+
+const NO = { ok: false, error: "BP-34's agent is at a prompt" };
+/** The bubbles of what's sent, as [words, state's words, "away", "unsent" or ""]. */
+const bubbles = () => [...document.querySelectorAll("[data-send]")].map((e) => [e.querySelector(".bubble").textContent,
+  e.querySelector(".meta").textContent, e.matches(".queued") ? "away" : e.matches(".unsent") ? "unsent" : ""]);
+const box = () => { const ta = document.getElementById("say"); return [ta.value, ta.disabled, document.activeElement === ta]; };
+const mine = (text) => [...document.querySelectorAll("#col .me .bubble")].filter((e) => e.textContent === text).length;
+const heard = (v) => v.text("#heard-send");
+const you = (id, text, kind = "you") => ({ id, kind, text, at: iso(0) });
+const at = new Date(NOW).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", timeZone: "America/Los_Angeles" });
+const says = async (v, ...texts) => {
+  for (const text of texts) {
+    await v.p.fill("#say", text);
+    await v.key("Enter");
+  }
+};
+const asks = (why = "Which folder?") => {
+  const f = fleet();
+  Object.assign(f.repos[0].tasks[0].task, { ask: true, why });
+  return f;
+};
+const held = (more = {}) => ({ stage: { holding: "act", ...more } });
+/** What the page shows just after what `fn` does, in the same task: before any answer or frame. */
+const sentBy = (v, how) => v.run(([x, b, m]) => {
+  const ta = document.getElementById("say");
+  ta.focus();
+  ta.value = "hello";
+  ta.dispatchEvent(new Event("input", { bubbles: true }));
+  if (x === "Enter") ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  else document.getElementById("send").click();
+  const s = document.getElementById("scroll");
+  return [eval(`(${b})()`), eval(`(${m})()`), document.getElementById("send").disabled, s.scrollHeight - s.scrollTop - s.clientHeight < 2];
+}, [how, String(bubbles), String(box)]);
+
+// Each rule, and its check.
+module.exports = {
+  "A message shows in the frame it's sent in, marked as on its way, at the end and scrolled to; the box is empty, enabled and has the cursor": async (t) => {
+    for (const size of ["wide", "phone"]) {
+      for (const how of ["Enter", "Send"]) {
+        const v = await t.open("#bullpen/BP-34", { size, ...held() });
+        await v.run(() => { document.getElementById("scroll").scrollTop = 0; });
+        t.is(`${how}, ${size}`, await sentBy(v, how), [[["hello", "On its way…", "away"]], ["", false, true], true, true]);
+        t.is("after the chat's last item", await v.run(() => document.getElementById("col").lastElementChild.matches("[data-send]")), true);
+        await v.run(() => stage.release());
+        await v.sees("taken in: no mark", bubbles, [["hello", at, ""]]);
+      }
+    }
+  },
+
+  "A press of Send leaves the keyboard in the box": async (t) => {
+    const v = await t.open("#bullpen/BP-34", held());
+    await v.focus("#say");
+    await v.type("hello");
+    await v.run(() => { window.outs = 0; document.getElementById("say").addEventListener("blur", () => { window.outs++; }); });
+    await v.click("#send");
+    t.is("sent, never out of it", [await v.run(box), await v.run(() => window.outs), (await v.posts()).length], [["", false, true], 0, 1]);
+    await v.type("more");
+    await v.key("Tab");
+    t.is("on Send, by Tab", await v.at(), "send");
+    await v.key("Enter");
+    t.is("back in the box", await v.run(box), ["", false, true]);
+  },
+
+  "Its chat's own item takes the bubble's place, whether it comes before the answer or after, and while it only waits there": async (t) => {
+    const only = async (v, what, n) => t.is(what, [await v.run(mine, "x  y"), await v.run(mine, "x y"), await v.count("[data-send]")], n);
+    for (const first of ["the answer", "the item"]) {
+      const v = await t.open("#bullpen/BP-34", held());
+      await says(v, "x  y");
+      const answer = async () => { await v.run(() => stage.release()); await v.sees("answered", () => sends.some((s) => s.state === "going"), false); };
+      if (first === "the answer") await answer();
+      await only(v, `${first} first, before its item`, [1, 0, 1]);
+      await v.send("chat", { items: [you("q", "x  y", "queued")] });
+      await only(v, `${first} first, waiting there`, [1, 0, 0]);
+      if (first === "the item") await answer();
+      await v.send("chat", { items: [{ id: "q", kind: "queued", gone: true }] }); // taken in: its message is read a moment later
+      await only(v, `${first} first, between`, [1, 0, 1]);
+      await v.send("chat", { items: [you("y", "x  y")] });
+      await only(v, `${first} first, taken in`, [1, 0, 0]);
+    }
+  },
+
+  "A queued message taken back in the pane goes in 3 seconds; one the chat never has (a slash command) in 5 minutes, or with a later one's item": async (t) => {
+    const v = await t.open("#bullpen/BP-34", { clock: true });
+    await says(v, "x");
+    await v.send("chat", { items: [you("q", "x", "queued")] });
+    await v.send("chat", { items: [{ id: "q", kind: "queued", gone: true }] });
+    t.is("just gone", await v.count("[data-send]"), 1);
+    await v.pass(3200);
+    await v.sees("taken back", () => document.querySelectorAll("[data-send]").length, 0);
+    await says(v, "/compact");
+    await v.sees("sent", () => sends.at(-1).state, "taken");
+    await v.pass(4 * 60e3);
+    t.is("4 minutes on", await v.count("[data-send]"), 1);
+    await v.pass(2 * 60e3);
+    await v.sees("6 minutes on", () => document.querySelectorAll("[data-send]").length, 0);
+    await says(v, "/compact", "next");
+    await v.sees("both sent", () => sends.map((s) => s.state), ["taken", "taken"]);
+    await v.send("chat", { items: [{ ...you("n", "next"), at: new Date(NOW + 10 * 60e3).toISOString() }] });
+    await v.sees("a later one's item", () => document.querySelectorAll("[data-send]").length, 0);
+  },
+
+  "The same words sent twice are two, through every order of their items": async (t) => {
+    const v = await t.open("#bullpen/BP-34", { chat: [...CHAT, you("old", "yes")] });
+    const n = async (what, items, bub) => t.is(what, [await v.run(mine, "yes"), await v.count("[data-send]")], [items, bub]);
+    await says(v, "yes", "yes");
+    await v.sees("both sent", () => sends.map((s) => s.state), ["taken", "taken"]);
+    await n("sent", 3, 2);
+    await v.send("chat", { items: [you("q1", "yes", "queued")] });
+    await n("one waits there", 3, 1);
+    await v.send("chat", { items: [{ id: "q1", kind: "queued", gone: true }, you("y1", "yes")] });
+    await n("one taken in", 3, 1);
+    await v.send("chat", { items: [you("y2", "yes")] });
+    await n("both taken in", 3, 0);
+  },
+
+  "An item from before, that Earlier brings or that's there once a chat is read, isn't the message just sent": async (t) => {
+    const v = await t.open("#bullpen/BP-34", { ...held(), stage: { holding: "act", more: true, earlier: [{ ...you("e", "yes"), at: iso(90) }] } });
+    await says(v, "yes");
+    await v.run(() => document.getElementById("earlier").click());
+    await v.sees("earlier came", () => chat.items[0].id, "e");
+    t.is("still a bubble", await v.count("[data-send]"), 1);
+    const w = await t.open("#bullpen/BP-34", { chat: [...CHAT, { ...you("old", "yes"), at: iso(9) }], stage: { holding: "chat" } });
+    await says(w, "yes");
+    t.is("sent while its chat is read", [await w.count("[data-send]"), await w.posts()], [1, ['bullpen/BP-34/tell {"text":"yes"}']]);
+    await w.run(() => stage.release());
+    await w.sees("read", () => chat.state, "ok");
+    t.is("both", await w.run(mine, "yes"), 2);
+  },
+
+  "Messages to an agent go one at a time, in order, what waits as bubbles; another agent's doesn't wait": async (t) => {
+    const v = await t.open("#bullpen/BP-34", held());
+    await says(v, "one", "two", "three");
+    const waiting = "Waiting: it goes after the one before it";
+    t.is("the first goes", [await v.posts(), await v.run(bubbles)], [['bullpen/BP-34/tell {"text":"one"}'],
+      [["one", "On its way…", "away"], ["two", waiting, "away"], ["three", waiting, "away"]]]);
+    await v.run(() => stage.one());
+    await v.sees("then the second", () => stage.posts.slice(1), ['bullpen/BP-34/tell {"text":"two"}']);
+    await v.go("#orchard/OR-12");
+    await says(v, "other");
+    t.is("another's", (await v.posts()).slice(2), ['orchard/OR-12/tell {"text":"other"}']);
+    await v.run(() => stage.release());
+    await v.sees("then the third, its chat shown or not", () => stage.posts.slice(3), ['bullpen/BP-34/tell {"text":"three"}']);
+  },
+
+  "One refused says why on its bubble, and keeps what's typed since; those behind it stay unsent; Retry sends it, as the person presses": async (t) => {
+    const v = await t.open("#bullpen/BP-34", held({ answer: NO }));
+    await says(v, "one", "two");
+    await v.type("typed since");
+    await v.run(() => stage.release());
+    const behind = "Not sent: the one before it wasn't, or may not have been.";
+    await v.sees("refused", bubbles, [["one", "Not sent: BP-34's agent is at a prompt.", "unsent"], ["two", behind, "unsent"]]);
+    t.is("the box", await v.run(box), ["typed since", false, true]);
+    t.is("a screen reader hears it, once", await heard(v), "Not sent: BP-34's agent is at a prompt. The one behind it wasn't sent either.");
+    await v.settle();
+    t.is("nor by a toast", await v.text("#toast"), "");
+    t.is("nothing more is posted", (await v.posts()).length, 1);
+    await v.stage({ answer: { ok: true, said: "sent to BP-34" } });
+    await v.click("[data-again=retry]");
+    await v.sees("again, last now", bubbles, [["two", behind, "unsent"], ["one", at, ""]]);
+    t.is("once", (await v.posts()).length, 2);
+    t.is("heard", await heard(v), "Sent to BP-34.");
+  },
+
+  "Edit puts the words back in the box, line breaks and all, before what's typed since, and takes the bubble away": async (t) => {
+    const v = await t.open("#bullpen/BP-34", held({ answer: NO }));
+    await v.focus("#say");
+    await v.type("a");
+    await v.key("Shift+Enter");
+    await v.type("b");
+    await v.key("Enter");
+    await v.type("since");
+    await v.run(() => stage.release());
+    await v.sees("refused", () => document.querySelectorAll(".unsent").length, 1);
+    await v.click("[data-again=edit]");
+    t.is("back", [await v.run(box), await v.count("[data-send]"), await v.run(() => document.getElementById("send").disabled)], [["a\nb\nsince", false, true], 0, false]);
+    await v.type("!");
+    t.is("the cursor is after them", (await v.run(box))[0], "a\nb!\nsince");
+  },
+
+  "An answer that's lost says it isn't known, is never sent again by itself, and its item settles it": async (t) => {
+    for (const answer of [null, 502]) {
+      const v = await t.open("#bullpen/BP-34", { clock: true, ...held({ answer }) });
+      await says(v, "x", "behind");
+      await v.run(() => stage.release());
+      const unknown = "The server's answer didn't come, so it isn't known whether this was sent.";
+      await v.sees(`${answer}: said`, () => [...document.querySelectorAll("[data-send] .meta")].map((e) => e.textContent),
+        [unknown, "Not sent: the one before it wasn't, or may not have been."]);
+      t.is("heard", (await heard(v)).startsWith(unknown), true);
+      await v.run(() => { stage.reconnecting(); window.dispatchEvent(new Event("online")); });
+      await v.pass(5 * 60e3);
+      t.is("posted once", (await v.posts()).length, 1);
+      await v.send("chat", { items: [{ ...you("y", "x"), at: new Date(NOW + 5 * 60e3).toISOString() }] });
+      t.is("its item came: it was sent", [await v.run(mine, "x"), await v.run(bubbles).then((b) => b.map((x) => x[0]))], [1, ["behind"]]);
+    }
+    const w = await t.open("#bullpen/BP-34", { clock: true, ...held() });
+    await says(w, "x");
+    await w.pass(61e3);
+    await w.sees("no answer in a minute", () => sends[0].state, "unknown");
+    await w.run(() => stage.release());
+    await w.sees("one that comes after all", () => sends[0].state, "taken");
+  },
+
+  "A failure in a chat that isn't shown is said at once, and is there with its Retry when that chat is gone to": async (t) => {
+    const v = await t.open("#bullpen/BP-34", held({ answer: NO }));
+    await says(v, "one");
+    await v.go("#bullpen/BP-26");
+    await v.run(() => stage.release());
+    await v.sees("said", () => document.getElementById("toast").textContent, "BP-34: Not sent: BP-34's agent is at a prompt.");
+    t.is("not in this chat, nor said twice", [await v.count("[data-send]"), await heard(v)], [0, ""]);
+    await v.run(() => { for (const s of sends) s.at -= 60 * 60e3; });
+    await v.go("#bullpen/BP-34");
+    await v.sees("there", bubbles, [["one", "Not sent: BP-34's agent is at a prompt.", "unsent"]]);
+    t.is("to press", await v.count("[data-again]"), 2);
+    const w = await t.open("#bullpen/BP-34", held());
+    await says(w, "two");
+    await w.go("#bullpen/BP-26");
+    await w.go("#bullpen/BP-34");
+    t.is("one still on its way is there too", (await w.run(bubbles)).map((b) => b[2]), ["away"]);
+  },
+
+  "In >_ what's on its way or wasn't sent is over the box; the box goes on, and what's sent is said under it": async (t) => {
+    const v = await t.open("#bullpen/BP-34/term", held({ answer: NO }));
+    await says(v, "one");
+    t.is("on its way", [await v.run(bubbles), await v.run(box)], [[["one", "On its way…", "away"]], ["", false, true]]);
+    await v.run(() => stage.release());
+    await v.sees("refused", () => document.querySelectorAll("#sends .unsent").length, 1);
+    await v.go("#bullpen/BP-34");
+    t.is("in the chat as well", await v.count("#col .unsent"), 1);
+    await v.go("#bullpen/BP-34/term");
+    await v.stage({ answer: { ok: true, said: "sent to BP-34" } });
+    await v.click("[data-again=retry]");
+    await v.sees("sent", () => [document.querySelectorAll("[data-send]").length, document.getElementById("hint").textContent], [0, "Sent to BP-34."]);
+    await v.stage({ answer: null });
+    await says(v, "two");
+    await v.sees("not known", () => document.querySelectorAll("#sends .unsent").length, 1);
+    await v.send("chat", { items: [you("y", "two")] });
+    await v.sees("its item came", () => document.querySelectorAll("[data-send]").length, 0);
+  },
+
+  "A message from a reviewer's chat shows there and in its worker's, and its item in the worker's takes both": async (t) => {
+    const v = await t.open("#bullpen/BP-33/reviewer");
+    await says(v, "hello");
+    await v.sees("sent", bubbles, [["hello", "Sent to its worker", ""]]);
+    await v.go("#bullpen/BP-33");
+    await v.sees("in its worker's", bubbles, [["hello", "Sent to its worker", ""]]);
+    await v.go("#bullpen/BP-33/reviewer");
+    await v.stage({ chat: [...CHAT, you("y", "hello")] });
+    await v.go("#bullpen/BP-33");
+    await v.sees("read", () => [chat.state, document.querySelectorAll("[data-send]").length], ["ok", 0]);
+    t.is("once", await v.run(mine, "hello"), 1);
+  },
+
+  "A coordinator's that's typed once its input is empty keeps its mark, and says so": async (t) => {
+    const v = await t.open("#bullpen/c4", { stage: { answer: { ok: true, said: "something is half-typed in c4 in bullpen's input: this is typed once it's empty" } } });
+    await says(v, "hello");
+    const words = "Something is half-typed in c4 in bullpen's input: this is typed once it's empty.";
+    await v.sees("waiting", bubbles, [["hello", words, "away"]]);
+    t.is("heard", await heard(v), words);
+    await v.send("chat", { items: [you("y", "hello")] });
+    t.is("typed", [await v.run(mine, "hello"), await v.count("[data-send]")], [1, 0]);
+  },
+
+  "A reply to a coordinator's question shows on its card at once, its line empty with the cursor; refused, it has why, Retry and Edit": async (t) => {
+    const v = await t.open("#bullpen/BP-31", { fleet: asks(), ...held({ answer: { ok: false, error: "c4 isn't running" } }) });
+    const card = () => [...document.querySelectorAll(".card [data-send]")].map((e) => [e.querySelector(".bubble").textContent, e.querySelector(".meta").textContent]);
+    const line = () => [document.activeElement.name, document.activeElement.value, document.activeElement.disabled];
+    await v.focus("[data-reply] input");
+    await v.type("the old");
+    await v.key("Enter");
+    t.is("at once", [await v.run(card), await v.run(line)], [[["the old", "On its way…"]], ["answer", "", false]]);
+    await v.type("since");
+    await v.run(() => stage.release());
+    await v.sees("refused", card, [["the old", "Not sent: c4 isn't running."]]);
+    t.is("heard, and what's typed since", [await heard(v), await v.run(line)], ["Not sent: c4 isn't running.", ["answer", "since", false]]);
+    await v.click("[data-again=edit]");
+    t.is("edited", [await v.run(card), await v.run(line)], [[], ["answer", "the old since", false]]);
+    await v.key("Enter");
+    await v.sees("refused again", card, [["the old since", "Not sent: c4 isn't running."]]);
+    await v.snapshot(asks("Another question?"));
+    await v.send("chat", { items: [{ id: "m", kind: "said", html: "<p>x</p>" }] });
+    t.is("its question has gone: it's in the chat", [await v.run(card), await v.count("#col > .unsent")], [[], 1]);
+  },
+
+  "A button of a bubble keeps the keyboard over a redraw, Retry leaves it on its bubble, and a letter typed on there is a letter only then": async (t) => {
+    const v = await t.open("#bullpen/BP-34", { stage: { answer: NO } });
+    await says(v, "one");
+    await v.sees("refused", () => document.querySelectorAll(".unsent").length, 1);
+    await v.focus("[data-again=retry]");
+    await v.send("chat", { items: [{ id: "m", kind: "said", html: "<p>x</p>" }] });
+    t.is("over a redraw", await v.run(() => document.activeElement.dataset.again), "retry");
+    await v.stage({ holding: "act" });
+    await v.key("Enter");
+    t.is("pressed", [await v.run(() => document.activeElement.dataset.send !== undefined), (await v.posts()).length], [true, 2]);
+  },
+
+  "Nothing of it leaves the page, or is too small or too faint, at 320 px": async (t) => {
+    const v = await t.open("#bullpen/BP-34", { size: "narrow", stage: { answer: { ok: false, error: "something is half-typed in BP-34's pane: nothing was sent (it would have gone with it)" } } });
+    await says(v, "w".repeat(200));
+    await v.sees("refused", () => document.querySelector(".unsent .meta").textContent,
+      "Something is half-typed in BP-34's pane: nothing was sent (it would have gone with it).");
+    t.is("out of it", await v.sideways(), []);
+    t.is("small", await v.small(".unsent-b .btn"), []);
+    t.is("faint", await v.faint(".unsent"), []);
+    const w = await t.open("#bullpen/BP-34", { theme: "dark", stage: { answer: NO } });
+    await says(w, "one");
+    await w.sees("refused", () => document.querySelectorAll(".unsent").length, 1);
+    t.is("faint, dark", await w.faint(".unsent"), []);
+  },
+};

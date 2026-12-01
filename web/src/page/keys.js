@@ -52,9 +52,8 @@ function onTop() {
   return pal.on ? "jump" : listEl.classList.contains("on") ? "list" : themesOn() ? "themes" : menuOn ? "menu" : act.confirm ? "question" : act.drawer ? "drawer" : "";
 }
 
-// A text field can go from under what's being typed into it (a card answered elsewhere, a
-// message or a reply on its way, its box off meanwhile): what's typed on isn't taken for
-// letters.
+// A text field can go from under what's being typed into it (a card answered, its task
+// closed): what's typed on isn't taken for letters.
 let typedIn = null; // the field typed in last, until it's left
 let typedAt = 0; // when, by its key's timeStamp
 let pause = PAUSE; // and how long after that a key is still typing on
@@ -66,19 +65,14 @@ function noteTyped(e) {
 // Leaving it is the person's own move (Esc, but ⌘K's; Tab; a click), never a focus the page makes.
 function left() {
   typedIn = null;
-  leftBox();
 }
-document.addEventListener("pointerdown", (e) => {
-  typedIn = null;
-  if (e.pointerType === "mouse" && !e.target.closest("#composer, [data-reply]")) leftBox();
-});
+document.addEventListener("pointerdown", left);
 document.addEventListener("click", (e) => { // a tap's, or a screen reader's press: no mouse went down
   if (e.target.closest("a, button") && !e.target.closest("#composer, [data-reply]")) left();
 }, true);
-/** Was there typing in a field that has gone, or is its box coming back, at this time? */
+/** Was there typing in a field that has gone, at this time? */
 function typingOn(at) {
-  const went = typedIn && (!typedIn.isConnected || typedIn.disabled) && at - typedAt < pause;
-  return !!went || boxComes();
+  return !!typedIn && (!typedIn.isConnected || typedIn.disabled) && at - typedAt < pause;
 }
 /** Was this letter meant for the field that went? */
 function cutOff(e) {
@@ -163,7 +157,7 @@ function pressAct(action) {
 
 /** Esc: close the one thing on top, or leave the text field. Whether it did. */
 function escape(typing) {
-  const top = onTop(), coming = boxComes();
+  const top = onTop();
   if (!top && document.activeElement === $("say") && putAway()) return true;
   left();
   if (top === "list") openList(false);
@@ -171,7 +165,7 @@ function escape(typing) {
   else if (top === "menu") openMenu(false);
   else if (top === "question") confirmed(false);
   else if (top === "drawer") closeDrawer();
-  else if (typing || (coming && onPage())) document.activeElement.blur();
+  else if (typing) document.activeElement.blur();
   else return false;
   return true;
 }

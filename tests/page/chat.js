@@ -267,24 +267,21 @@ module.exports = {
       [[], ["The new", "Unit", "Browser"]]);
   },
 
-  "A coordinator's question has a line whose reply goes to it, once; what's typed there outlives a redraw, and a refusal": async (t) => {
-    const v = await t.open("#bullpen/BP-31", { fleet: asks(), stage: { answer: { ok: false, error: "c4 isn't running" } } });
+  "A coordinator's question has a line whose reply goes to it, once; what's typed there outlives a redraw, and goes with its card": async (t) => {
+    const v = await t.open("#bullpen/BP-31", { fleet: asks() });
     await v.focus("[data-reply] input");
     await v.type("the new one");
     await v.send("chat", { items: [{ id: "m", kind: "said", html: "<p>x</p>" }] });
     t.is("over a redraw", await v.run(() => [document.activeElement.name, document.activeElement.value]), ["answer", "the new one"]);
-    await v.key("Enter");
-    await v.sees("refused", () => [document.querySelector(".card .bad") && document.querySelector(".card .bad").textContent,
-      document.querySelector("[data-reply] input").value], ["c4 isn't running", "the new one"]);
-    await v.stage({ answer: { ok: true, said: "" } });
-    await v.key("Enter");
-    await v.sees("sent", () => [document.querySelector(".card .plain") && document.querySelector(".card .plain").textContent, stage.posts.length],
-      ["Sent: the new one", 2]);
-    t.is("to the coordinator", (await v.posts())[1], 'bullpen/BP-31/reply {"text":"the new one"}');
+    await v.key("Enter", "Enter");
+    await v.sees("sent, to the coordinator", () => [stage.posts, document.querySelector(".card .msg .meta").textContent],
+      [['bullpen/BP-31/reply {"text":"the new one"}'], "Sent"]);
+    await v.task("BP-31", { status: "working", ask: false });
+    t.is("its card goes with the snapshot that says it's answered", [await v.count(".card"), await v.count("#col [data-send]")], [0, 0]);
   },
 
   // ---------- the composer ----------
-  "Enter sends, on one line, and Shift+Enter is a new line; what was sent is a faint bubble until the chat has it": async (t) => {
+  "Enter sends, on one line, and Shift+Enter is a new line": async (t) => {
     const v = await t.open("#bullpen/BP-34");
     t.is("nothing to send", await v.run(() => document.getElementById("send").disabled), true);
     await v.focus("#say");
@@ -293,10 +290,7 @@ module.exports = {
     await v.type("two");
     t.is("not sent yet", await v.posts(), []);
     await v.key("Enter");
-    await v.sees("sent", () => [stage.posts, document.getElementById("say").value, document.querySelectorAll("#col .queued").length],
-      [['bullpen/BP-34/tell {"text":"one two"}'], "", 1]);
-    await v.send("chat", { items: [{ id: "y", kind: "you", at: iso(0), text: "one two" }] });
-    t.is("its chat has it", [await v.count("#col .queued"), await v.count("#col .me")], [0, 2]);
+    await v.sees("sent", () => [stage.posts, document.getElementById("say").value], [['bullpen/BP-34/tell {"text":"one two"}'], ""]);
   },
 
   "A coordinator's composer says to it, and a reviewer's chat's goes to the worker, and says so": async (t) => {
@@ -306,36 +300,6 @@ module.exports = {
       await v.p.fill("#say", "hello");
       await v.key("Enter");
       await v.sees(`${hash}: posted`, () => stage.posts, [`${post} {"text":"hello"}`]);
-    }
-  },
-
-  "A message refused says why under the box and keeps its words": async (t) => {
-    const v = await t.open("#bullpen/BP-34", { stage: { answer: { ok: false, error: "It's at a prompt" } } });
-    await v.p.fill("#say", "hello");
-    await v.key("Enter");
-    await v.sees("refused", () => [document.getElementById("hint").textContent, document.getElementById("say").value, document.getElementById("say").disabled,
-      document.querySelectorAll("#col .queued").length], ["It's at a prompt", "hello", false, 0]);
-    await v.type("!");
-    t.is("the reason goes as it's typed on", (await hint(v)).startsWith("Typed into its pane"), true);
-  },
-
-  "A message on its way is sent once and cleared, whether the chat or >_ is shown when it's answered": async (t) => {
-    for (const path of [["/term"], ["/term", ""]]) {
-      const v = await t.open("#bullpen/BP-34", { stage: { holding: "act" } });
-      await v.p.fill("#say", "deploy it");
-      await v.key("Enter");
-      for (const view of path) {
-        await v.run((h) => { // and Enter at once, before the stream opened again says anything
-          location.hash = h;
-          picked();
-          document.getElementById("composer").requestSubmit();
-        }, `#bullpen/BP-34${view}`);
-        await v.settle();
-      }
-      await v.snapshot(fleet());
-      t.is(`held through ${path.join(" then ") || "the chat"}`, await v.run(() => [document.getElementById("say").disabled, stage.posts.length]), [true, 1]);
-      await v.run(() => stage.release());
-      await v.sees("answered", () => [document.getElementById("say").value, document.getElementById("say").disabled, stage.posts.length], ["", false, 1]);
     }
   },
 

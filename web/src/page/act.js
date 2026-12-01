@@ -3,7 +3,7 @@
 // bullpen command for it (act.rs): a quick one answers with what it said; a slow one
 // (accept, drop, start, resume, tour) answers at once, its mark spins, and what it said
 // comes as a `done` event. The prompt cards are in cards.js, the composer in composer.js,
-// the Diff and Tour drawers in drawers.js.
+// what both send in sends.js, the Diff and Tour drawers in drawers.js.
 "use strict";
 
 const act = {
@@ -11,14 +11,11 @@ const act = {
   pressed: {}, // prompt ID -> {key, sending, sent}
   refused: "", // why the last press was refused: said with the prompt there then, until it goes
   running: new Map(), // "repo/id" -> the slow action this page started, until its done: {action, id (once the server took it), early}
-  sent: [], // {key, text, at}: sent from here, a faint bubble until its chat has it
-  hint: null, // {text, warn}: what the composer's last send said
+  hint: null, // {text, warn}: what's said under the box in place of its usual words
   instead: false, // "No, and tell Claude…" was pressed: the composer asks what instead
   confirm: null, // an accept's or a drop's question, asked first (askFirst)
   drawer: null, // {kind: diff|tour, key, state, data, error, open, steps, from}
-  replied: {}, // "repo/id" -> {sending, back, sent, error}: a reply to the coordinator's question (back: the cursor goes back to its line)
   drafts: {}, // "repo/id" -> what's typed in its reply line
-  sending: new Map(), // the chats whose composer's words are on their way, by key: whether the cursor goes back there
   went: 0, // how many times the prompt shown has gone: a press answered after that is about one gone
 };
 const enc = encodeURIComponent;
@@ -53,7 +50,8 @@ function placeToast() {
 const toastPlaces = new MutationObserver(placeToast); // watches the main part only while one shows
 window.addEventListener("resize", placeToast);
 
-/** POST an action as the page does (JSON, X-Bullpen): what the server answered. */
+/** POST an action as the page does (JSON, X-Bullpen): what the server answered; `lost` when
+ * it isn't known whether the action ran. */
 async function post(url, body) {
   try {
     const res = await fetch(url, {
@@ -61,9 +59,9 @@ async function post(url, body) {
       headers: { "Content-Type": "application/json", "X-Bullpen": "1", Accept: "application/json" },
     });
     const out = await res.json().catch(() => null);
-    return out || { ok: false, error: `It answered ${res.status}.` };
+    return out || { ok: false, lost: res.ok || res.status >= 500, error: `It answered ${res.status}.` };
   } catch (e) {
-    return { ok: false, error: "The server didn't answer. Is bullpen web still running?" };
+    return { ok: false, lost: true, error: "The server didn't answer. Is bullpen web still running?" };
   }
 }
 
@@ -83,14 +81,12 @@ function markFor(r) {
   return act.running.has(`${r.repo}/${r.id}`) ? "working" : r.mark;
 }
 
-function resetActs(sel) {
-  leftBox();
+function resetActs() {
   promptGone();
   noSuggestion();
   Object.assign(act, { prompt: null, hint: null, instead: false, confirm: null, drawer: null });
   overlay("confirm", null);
   overlay("drawer", null);
-  if (sel) act.sent = act.sent.filter((s) => s.key !== keyOf(sel) || Date.now() - s.at < 5 * 60 * 1000);
 }
 
 /** The prompt shown has gone, and what was said of a press on it goes too: it isn't the next one's. */
@@ -141,10 +137,11 @@ function finished(d) {
 function actFleet() {
   const d = act.drawer, sel = route(), ta = $("say");
   if (sel && ta) {
-    ta.disabled = offFor(sel) || act.sending.has(keyOf(sel));
+    ta.disabled = offFor(sel);
     sized();
     drawHint();
   }
+  if (sel && $("col") && asksFor(rowFor(sel)) !== !!$("col").querySelector("[data-reply]")) drawItems(false); // its card came or went
   if (d && d.kind === "tour" && d.data && d.data.state === "writing" && sel) {
     const r = rowFor(sel), run = r && r.task && r.task.tour;
     if (run && run.state && run.state !== "writing") readTour(false);

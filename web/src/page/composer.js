@@ -15,8 +15,9 @@ function dock(sel, isCoord) {
   return h("div", { class: "dock", id: "dock" }, h("div", { class: "col" },
     sel.view === "term" ? h("div", { class: "keys", id: "keys", role: "group", "aria-label": "The prompt's keys", hidden: true }) : "",
     h("div", { id: "strip" }, stripEl(rowFor(sel))),
+    sel.view === "term" ? h("div", { class: "sends", id: "sends" }, overBox(sel)) : "",
     h("form", { class: "composer", id: "composer" },
-      boxEl(placeholder, off || act.sending.has(keyOf(sel))), takeEl(),
+      boxEl(placeholder, off), takeEl(),
       h("button", { class: "send", type: "submit", id: "send", "aria-label": "Send", disabled: true }, svg(ICON.up))),
     hintEl(sel, isCoord, off)));
 }
@@ -50,29 +51,17 @@ function backToBox() {
   const on = document.activeElement;
   if (!covered() && (onPage() || on === $("say") || on === $("send"))) toBox();
 }
-/** Is something over the page that keeps the cursor from it? Not a question: one that's
- * there while words are sent (Drop anyway) isn't what's being typed to. */
+/** Is something over the page that keeps the cursor from it? Not a question. */
 const covered = () => !["", "question"].includes(onTop());
-/** Are words typed here (or a reply's, in its line) on their way, the person still there? */
-function boxComes() {
-  const sel = route();
-  const reply = sel && act.replied[keyOfTask(sel)];
-  return !!sel && (act.sending.get(keyOf(sel)) === true || !!(reply && reply.sending && reply.back));
-}
-/** The person has gone elsewhere: the cursor isn't going back to the box, or a reply's line. */
-function leftBox() {
-  for (const k of act.sending.keys()) act.sending.set(k, false);
-  for (const r of Object.values(act.replied)) r.back = false;
-}
 
 /** The dock again (its placeholder changed), keeping what's typed. */
-function drawDockAgain(back = true) {
+function drawDockAgain() {
   const sel = route(), old = $("dock");
   if (!sel || !old) return;
   const typed = $("say").value;
   old.replaceWith(dock(sel, isCoordId(sel.id)));
   $("say").value = typed;
-  if (back) backToBox();
+  backToBox();
   sized();
   drawKeys();
 }
@@ -89,33 +78,27 @@ function sized() {
   drawSuggest();
 }
 
-async function sendTell() {
+/** Send what's in the box: it's empty at once, and the cursor stays in it. */
+function sendTell() {
   const sel = route(), ta = $("say");
-  if (!sel || !ta || ta.disabled) return;
-  const text = ta.value.replace(/\s*\n\s*/g, " ").trim(); // one line: a line break is a space
-  if (!text) return;
-  const key = keyOf(sel), raw = ta.value;
-  act.sending.set(key, true);
-  ta.disabled = true;
-  sized();
-  const out = await post(actUrl(sel, "tell"), { text });
-  const back = act.sending.get(key);
-  act.sending.delete(key);
-  if (route() && keyOf(route()) !== key) return;
-  const now = $("say"); // the one on the page: going to >_ or back drew it again meanwhile
-  if (now) now.disabled = offFor(sel);
-  if (out.ok) {
-    if (now && now.value.startsWith(raw)) now.value = now.value.slice(raw.length).trimStart(); // what's typed since stays
-    act.sent.push({ key, text, at: Date.now() });
-    suggest.away = true; // it answered what was said before this
-    act.hint = { text: out.said ? `${upper(out.said)}.` : "Sent." };
-    if (act.instead) {
-      act.instead = false;
-      drawDockAgain(false);
-    }
-    drawItems(true);
-  } else act.hint = { text: out.error || "It wasn't sent.", warn: true };
+  if (!sel || !ta || ta.disabled || !ta.value.trim()) return;
+  const raw = ta.value;
+  ta.value = "";
+  suggest.away = true; // it answered what was said before this: not for the box just emptied
+  if (act.instead) {
+    act.instead = false;
+    drawDockAgain();
+  }
+  act.hint = null;
   drawHint();
   sized();
-  if (back) backToBox();
+  backToBox();
+  sendFrom(sel, "tell", raw);
 }
+
+// A press of Send (the box's, or a reply's) doesn't take the keyboard out of what's typed in:
+// a phone's stays up.
+document.addEventListener("mousedown", (e) => {
+  const form = e.target.closest(".send, [data-reply] .btn") && e.target.closest("form");
+  if (form && form.contains(document.activeElement)) e.preventDefault();
+});

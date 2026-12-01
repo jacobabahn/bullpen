@@ -71,7 +71,7 @@ function watch(sel, dropped = false) {
     if (chat.state !== "ok") return;
     if (data.cursor != null) Object.assign(chat, { cursor: data.cursor, transcript: data.transcript });
     merge(data.items || []);
-    drawItems(false);
+    drawSends(false);
   });
 }
 

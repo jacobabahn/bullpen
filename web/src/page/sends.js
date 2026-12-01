@@ -1,0 +1,232 @@
+// What's sent from here: a message (tell, or a coordinator's say) or a reply to a
+// coordinator's question. Each shows at once, as a bubble, and is posted in its turn: one at
+// a time for an agent, as the server takes them, in the order they were sent. Then its
+// chat's own item takes its place. One refused, or whose answer never came, stays with why,
+// Retry and Edit, and nothing here sends it again by itself; those waiting behind it stay
+// too. composer.js and cards.js have the fields they're typed in.
+"use strict";
+
+const ANSWER = 60 * 1000; // a send not answered in this long: it isn't known whether it was sent
+const NO_ITEM = 5 * 60 * 1000; // one sent whose chat never has it (a slash command) goes after this
+const TAKEN_IN = 3000; // how long a queued item that went may take to come back as a message
+
+// Each: {n, at, kind: "tell" or "reply", agent ("repo/id"), from (the chat it's sent from), to
+// (the chat its item comes in), ask (the question a reply answers), raw (as typed), text (as
+// sent), state, why, said, turn, before, item}. `state`: waiting (for its turn), going, taken,
+// refused or unknown. `before`: the items with its words its chat had already, or null when
+// that isn't known. `item`: its chat's own, {id, kind}.
+let sends = [];
+let sendNo = 0;
+
+const sentAs = (raw) => raw.replace(/\s*\n\s*/g, " ").trim(); // one line: a line break is a space
+const squash = (text) => text.replace(/\s+/g, " ").trim();
+const OWN = new Set(["you", "queued", "coordinator"]); // the kinds of item a message can be
+const failed = (s) => s.state === "refused" || s.state === "unknown";
+/** Is it done with: taken, and its chat has it, not only as one that waits there? */
+const landed = (s) => s.state === "taken" && !!s.item && s.item.kind !== "queued";
+
+/** Send these words from what's shown. Whether there was anything to send. */
+function sendFrom(sel, kind, raw, ask) {
+  const text = sentAs(raw);
+  if (!text) return false;
+  const agent = keyOfTask(sel);
+  put({ n: ++sendNo, kind, agent, id: sel.id, url: actUrl(sel, kind), from: keyOf(sel), to: `${agent}/worker`, ask, raw, text });
+  return true;
+}
+
+/** At the end of what's sent, to go in its turn. */
+function put(s) {
+  Object.assign(s, { at: Date.now(), state: "waiting", why: "", said: "", item: null, went: 0, before: hadAlready(s) });
+  sends.push(s);
+  next(s.agent);
+  drawSends(true, s);
+}
+
+/** The IDs of the items with its words that are there before it's sent; null when its chat
+ * isn't the one shown, or isn't read yet. */
+function hadAlready(s) {
+  if (!chat || chat.key !== s.to || chat.state !== "ok") return null;
+  return new Set(itemsLike(s).map((i) => i.id));
+}
+const itemsLike = (s) => chat.items.filter((i) => OWN.has(i.kind) && textOf(i) === squash(s.text));
+
+/** Post the agent's next, once none of its is going. */
+async function next(agent) {
+  const its = sends.filter((s) => s.agent === agent);
+  const s = its.find((x) => x.state === "waiting");
+  if (!s || its.some((x) => x.state === "going")) return;
+  s.state = "going";
+  const turn = (s.turn = (s.turn || 0) + 1);
+  const late = setTimeout(() => answered(s, turn, { lost: true }), ANSWER);
+  const out = await post(s.url, { text: s.text });
+  clearTimeout(late);
+  answered(s, turn, out);
+}
+
+/** A send was answered; one whose answer came after all is put right. */
+function answered(s, turn, out) {
+  if (s.turn !== turn || !sends.includes(s) || !["going", "unknown"].includes(s.state)) return;
+  if (out.ok || (out.lost && s.item)) taken(s, out.said || "");
+  else if (s.state === "unknown" && out.lost) return;
+  else if (out.lost) notSent(s, "unknown", "The server's answer didn't come, so it isn't known whether this was sent.");
+  else {
+    s.item = null; // an item that looked like it wasn't
+    const why = out.error || "it wasn't sent";
+    notSent(s, "refused", /nothing was sent/.test(why) ? `${upper(why)}.` : `Not sent: ${why.replace(/\.$/, "")}.`);
+  }
+  next(s.agent);
+}
+
+function taken(s, said) {
+  Object.assign(s, { state: "taken", said, why: "", done: Date.now() });
+  setTimeout(() => sends.includes(s) && !s.item && drawSends(false), NO_ITEM + 1000);
+  const words = said ? `${upper(said)}.` : "Sent.", sel = route();
+  hear(words);
+  if (sel && sel.view === "term" && shows(s, keyOf(sel))) { // the chat's bubble isn't seen there
+    act.hint = { text: words };
+    drawHint();
+  }
+  drawSends(false);
+}
+
+/** It wasn't sent, or that isn't known: it stays, and so do those waiting behind it, for the
+ * person to send again in the order they choose. */
+function notSent(s, state, why) {
+  Object.assign(s, { state, why });
+  const behind = sends.filter((x) => x.agent === s.agent && x.state === "waiting");
+  for (const x of behind) Object.assign(x, { state: "refused", why: "Not sent: the one before it wasn't, or may not have been." });
+  const more = behind.length ? ` ${behind.length === 1 ? "The one" : `The ${behind.length}`} behind it ${behind.length === 1 ? "wasn't" : "weren't"} sent either.` : "";
+  const sel = route();
+  if (sel && shows(s, keyOf(sel))) hear(why + more);
+  else toast(`${s.id}: ${why}${more}`, true); // it's in its own chat; here it's only said
+  drawSends(false);
+}
+
+/** Say it to a screen reader, where it's seen already. */
+const hearEl = h("div", { class: "hear", id: "heard-send", role: "status", "aria-live": "polite" });
+document.body.append(hearEl);
+function hear(text) {
+  hearEl.replaceChildren(h("span", {}, text)); // a new element: the same words twice are said twice
+}
+
+const shows = (s, key) => s.from === key || s.to === key;
+
+// ----- its chat's own item -----
+/** Give each send of the chat shown its own item, the oldest first, and forget those done with. */
+function settle() {
+  if (!chat || chat.state !== "ok") return;
+  const mine = sends.filter((s) => s.to === chat.key && s.kind === "tell");
+  const has = new Map(chat.items.map((i) => [i.id, i]));
+  for (const s of mine) {
+    if (s.item && s.item.kind === "queued" && !has.has(s.item.id)) {
+      s.went = s.went || Date.now();
+      s.item = null;
+      setTimeout(() => drawSends(false), TAKEN_IN + 50);
+    }
+    if (s.item || !["going", "taken", "unknown"].includes(s.state)) continue;
+    const others = new Set(mine.filter((x) => x.item).map((x) => x.item.id));
+    const own = itemsLike(s).find((i) => !others.has(i.id) && (s.before ? !s.before.has(i.id) : !(stamp(i.at) < s.at - 5000)));
+    if (!own) continue;
+    s.item = { id: own.id, kind: own.kind };
+    if (s.state === "unknown") Object.assign(s, { state: "taken", why: "", done: Date.now() }); // known now
+  }
+  const past = (s, i) => s.state === "taken" && !s.item && !waits(s) // its item isn't coming
+    && ((s.went && Date.now() - s.went > TAKEN_IN) || mine.slice(i + 1).some(landed));
+  const over = new Set(mine.filter(past));
+  if (mine.every((s) => landed(s) || over.has(s))) mine.forEach((s) => over.add(s)); // until then an item is known as its send's
+  sends = sends.filter((s) => !over.has(s));
+}
+
+/** More items from before came: none of them is what was sent since. */
+function earlierCame(items) {
+  for (const s of sends) if (s.before && s.to === chat.key) for (const i of items) s.before.add(i.id);
+}
+
+// ----- drawing -----
+/** Was it taken in to be typed later (a coordinator's input has something half-typed)? */
+const waits = (s) => s.state === "taken" && !!s.said && !/^(sent|typed) /.test(s.said);
+
+/** A send's bubble: a quiet word while it's on its way, why and what to do when it wasn't. */
+function sendEl(s) {
+  const away = ["waiting", "going"].includes(s.state) || waits(s);
+  const other = s.from !== s.to && s.kind === "tell" && s.state === "taken";
+  const words = s.state === "waiting" ? "Waiting: it goes after the one before it" : s.state === "going" ? "On its way…"
+    : waits(s) ? `${upper(s.said)}.` : failed(s) ? s.why : other ? "Sent to its worker" : s.kind === "reply" ? "Sent" : clock(s.at);
+  return h("div", { class: `msg me ${away ? "queued" : failed(s) ? "unsent" : ""}`, "data-send": s.n, tabindex: "-1" }, h("div", {},
+    h("div", { class: "bubble" }, s.text),
+    h("div", { class: "meta num" }, words),
+    failed(s) ? h("div", { class: "unsent-b" },
+      h("button", { class: "btn", type: "button", "data-again": "retry" }, "Retry"),
+      h("button", { class: "btn", type: "button", "data-again": "edit", disabled: s.kind === "reply" ? !replyLine(s) : offFor(route()) }, "Edit")) : ""));
+}
+
+/** Is it a reply to the question the task's card, in the chat, asks now? */
+function onCard(s, r) {
+  return s.kind === "reply" && asksFor(r) && !!chat && chat.state === "ok" && (r.task.why || "") === s.ask;
+}
+/** The line a reply is typed in, when its card is the one shown. */
+const replyLine = (s) => {
+  const r = rowFor(route());
+  return asksFor(r) && keyOfTask(r) === s.agent;
+};
+
+/** The bubbles of a chat's sends, but for those its items show and a card's replies. */
+function sendEls(sel) {
+  const r = rowFor(sel), key = keyOf(sel);
+  settle();
+  sends = sends.filter((s) => !(s.state === "taken" && s.from === key && !s.item && !waits(s)
+    && (s.kind === "reply" ? !onCard(s, r) : Date.now() - s.done > NO_ITEM))); // its card went, or its chat never has it
+  return sends.filter((s) => shows(s, key) && !s.item && !onCard(s, r)).map(sendEl);
+}
+/** A card's replies. */
+const replyEls = (sel, r) => sends.filter((s) => s.agent === keyOfTask(sel) && onCard(s, r)).map(sendEl);
+
+/** In >_, over the box: those not sent yet, or that weren't (the pane shows the rest). */
+function overBox(sel) {
+  settle();
+  return sends.filter((s) => shows(s, keyOf(sel)) && !s.item && (s.state !== "taken" || waits(s))).map(sendEl);
+}
+
+/** The bubbles again, where they are: the chat's column, or over the box in >_. */
+function drawSends(toEnd, s) {
+  const sel = route();
+  if (!sel || (s && !shows(s, keyOf(sel)))) return;
+  drawItems(toEnd);
+  const at = $("sends");
+  if (!at) return;
+  const toLast = keepEnd(), refocus = keepFocus(at);
+  at.replaceChildren(...overBox(sel));
+  refocus();
+  at.scrollTop = at.scrollHeight;
+  toLast();
+}
+
+// ----- Retry and Edit -----
+function sendAgain(n, what) {
+  const s = sends.find((x) => x.n === n);
+  if (!s || !failed(s)) return;
+  if (what === "retry") {
+    sends = sends.filter((x) => x !== s);
+    return put(s); // the last sent now
+  }
+  if (!wordsBack(s)) return;
+  sends = sends.filter((x) => x !== s);
+  drawSends(false);
+}
+
+/** Its words into the field they were typed in, before what's typed there since. */
+function wordsBack(s) {
+  const el = s.kind === "reply" ? $("col") && $("col").querySelector("[data-reply] input") : $("say");
+  if (!el || el.disabled) return false;
+  const raw = s.raw.trim(), sep = s.kind === "reply" ? " " : "\n";
+  el.value = el.value.trim() ? raw + sep + el.value : raw;
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.focus();
+  el.setSelectionRange(raw.length, raw.length);
+  return true;
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-again]");
+  if (b && !b.disabled) sendAgain(Number(b.closest("[data-send]").dataset.send), b.dataset.again);
+});

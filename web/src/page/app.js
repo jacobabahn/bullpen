@@ -49,7 +49,7 @@ function picked() {
     shown = keyOf(sel);
     shownView = sel && sel.view;
     chat = null;
-    resetActs(sel);
+    resetActs();
     paneScreen = null;
     const revealed = revealShown();
     noteScroll();

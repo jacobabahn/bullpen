@@ -325,21 +325,20 @@ an agent's pane.
   voice control's) waits that second too, by when it was made. `y` waits for Reconnecting
   to pass.
 - **Drop anyway has no key**: `y` doesn't answer it and Cancel has the focus when it opens,
-  unless you're typing: in a text field, or on while a message or a reply is being sent or
-  after its field went. Then the cursor stays, or goes back to the message box once it's
-  sent. Click it, or Tab to it.
+  unless you're typing: in a text field, or on after it went. Then the cursor stays. Click
+  it, or Tab to it.
 - **A held key does nothing** after its first press, but for `j` `k` and the arrows: a held
   Enter doesn't press the button a question puts under it.
 - **Letters do nothing** in a text field, with ctrl, alt or ⌘ held, while composing, or
   while ⌘K is open; under a question only `y`, `esc` and `?` work, in a drawer or the
   list only `esc` and `?`, and in the themes' menu only its own keys, `esc` and `⌘K`. In the `⋯` menu the arrows, `Home` and `End` go through it, `⏎`
-  chooses, `esc` and Tab close it, and the one letter that works is `d`, when Drop is in it. What's typed on while a message or a reply is being sent, in the
-  half second after a reply's `⏎`, or when a text field goes from under it (a card answered
-  elsewhere), isn't taken for letters either, until a pause of 2 seconds.
+  chooses, `esc` and Tab close it, and the one letter that works is `d`, when Drop is in it. What's typed on after a message or a reply is sent goes in its
+  field, which is never off for it. When a text field goes from under what's typed (a card
+  answered), what's typed on isn't taken for letters either, until a pause of 2 seconds
+  (half a second, after a reply's `⏎`).
 - **Afterwards** the keyboard is back where it was (a row, a task's button, `⋯`) or on the
-  page, never in the message box: after a message is sent the cursor goes back there (and to
-  a reply's line when it's refused) only if you haven't gone elsewhere meanwhile
-  (Esc, but for ⌘K's, Tab or a click; not a focus the page moved itself). A drawer has the
+  page, never in the message box. A message's answer moves it nowhere; Retry leaves it on its
+  bubble, and Edit puts it in the box. A drawer has the
   keyboard when it opens, and again after ⌘K or the list, so the arrows scroll it.
 
 ## Chats
@@ -457,9 +456,29 @@ that started it knows it by its `act`.
 - **Typing.** The composer types to the chat's agent: a worker with `tell`, a
   coordinator with `say`. A line break is sent as a space (typing one into a pane
   would send early). `tell` never types into a prompt (its keys would answer it) or
-  into something half-typed in the input box (Enter would send it along): it says so,
-  under the composer, and sends nothing. `say` types once the coordinator's input is
-  empty, as it always has. What you sent shows as a faint bubble until its chat has it.
+  into something half-typed in the input box (Enter would send it along): it says so and
+  sends nothing. `say` types once the coordinator's input is empty, as it always has.
+- **What you send shows at once** (`web/src/page/sends.js`), as a bubble at the end of the
+  chat, faint and "On its way…", before the server has answered. The box is empty and keeps
+  the cursor (and a phone its keyboard), so you type on. The mark goes when the command
+  says it's typed; one a coordinator's input waits with (`say`) keeps it, with its words.
+  When the chat has the message its own item takes the bubble's place, each item one
+  bubble's, so the same words sent twice are two. One the chat never has (a slash command)
+  goes after 5 minutes, or when a later one's item comes. In `>_` the bubbles that aren't
+  sent yet are over the box, and what was sent is said under it.
+- **Several go in order**, one at a time for an agent (a second would be refused), each
+  posted when the one before is answered. They wait as bubbles. Another agent's don't wait
+  for them, and they go on while another chat is shown.
+- **One that isn't sent stays**, its bubble outlined in red, with why in the command's words,
+  **Retry** (it goes again, as the last one sent) and **Edit** (its words back in the box,
+  before what's typed there since, and the bubble goes). Those waiting behind it aren't sent
+  either, and each has its own Retry and Edit. It's there when you come back to its chat;
+  while another is shown, a toast says it. Loading the page again forgets it, and what still waits.
+- **When the answer is lost** (the request drops, a 5xx with no answer in it, none in a
+  minute) it isn't known whether it was sent, and its bubble says that. Nothing is ever sent
+  again by itself: Retry is yours to press. If its item comes, it was sent, and the bubble
+  goes; so does its mark if the answer comes after all.
+- **A screen reader** hears once that a message was sent, or why it wasn't.
 - **The task's actions** are its keys on the board, as buttons in the strip above the
   message box: a ready or finished task has Diff, Tour (ready only) and Accept (Close when
   it's finished); a queued one Start; a stopped one Diff and Resume; one in review Diff and
@@ -498,7 +517,10 @@ for an agent nobody watches.
   can be chosen, and an answer of your own ("Type something"), are answered in the
   pane.
 - **A coordinator's question** about a task (`bullpen ask`) is a card with a line to
-  answer on, sent with `reply`, to the coordinator, never the worker.
+  answer on, sent with `reply`, to the coordinator, never the worker. Your answer shows on
+  the card at once, as a message does in the chat, the line empty with the cursor in it, and
+  the card goes when the task no longer asks. One not sent has Retry and Edit; its question
+  gone, it's in the chat.
 
 ## The suggested message
 
