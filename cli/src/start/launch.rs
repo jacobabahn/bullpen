@@ -354,8 +354,15 @@ pub fn launch(repo: &Repo, t: &mut Obj, session: &str, first: &str, resume: bool
         .flatten()
         .find(|v| truthy(Some(v)))
         .map(py_str);
-    let cmd = with_model(&worker, model.as_deref());
-    let running = if is_claude(&cmd) { model_in(&cmd) } else { None };
+    let cmd = match model.as_deref().and_then(|m| m.strip_prefix("codex:")) {
+        Some(model) => with_model(&["codex".into()], Some(model)),
+        None => with_model(&worker, model.as_deref()),
+    };
+    let running = if is_claude(&cmd) || bullpen_core::task::is_codex(&cmd) {
+        model_in(&cmd)
+    } else {
+        None
+    };
     t.insert("model".into(), json!(running));
     crate::stop_hook::install(repo, t, &cmd); // Claude Code's: what it waits on when its turn ends
     let mut argv = resolve(&cmd);
@@ -365,7 +372,10 @@ pub fn launch(repo: &Repo, t: &mut Obj, session: &str, first: &str, resume: bool
     };
     argv.extend(flags);
     t.insert("chat".into(), json!(chat)); // its conversation (chat_ids.rs)
-    argv.extend(["-n".into(), format!("{}: {}", s(t, "id"), s(t, "title")), first.into()]);
+    if !bullpen_core::task::is_codex(&cmd) {
+        argv.extend(["-n".into(), format!("{}: {}", s(t, "id"), s(t, "title"))]);
+    }
+    argv.push(first.into());
     unindex_block(s(t, "block"))?;
     let label = format!("bullpen: {}", s(t, "id"));
     let host = crate::host::for_new(repo, t);

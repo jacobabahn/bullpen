@@ -268,3 +268,35 @@ class TellTest(BullpenTest):
         del self.env["REX_BLOCK"]  # no pane at all
         self.bp("tell", tid, "From a script.")
         self.assertEqual(self.typed()[-1], (blk, "From a script."))
+
+    def codex_composer(self):
+        task = self.start_task()
+        block = self.block(task)
+        (self.fake / f"status_{block}.json").write_text(json.dumps({"app": "codex", "state": "idle"}))
+        (self.fake / f"codex_composer_{block}").touch()
+        screen = self.fake / f"screen_{block}"
+        screen.write_text("› Ask Codex to do anything\n")
+        return task, block, screen
+
+    def test_codex_submission_leaves_the_composer(self):
+        task, block, screen = self.codex_composer()
+        self.assertIn(f"sent to {task}", self.bp("tell", task, "check the fixture").stdout)
+        self.assertEqual(screen.read_text(), "› Ask Codex to do anything\n")
+        self.assertEqual(self.typed()[-1], (block, "check the fixture"))
+
+    def test_codex_rejects_a_successful_key_write_if_the_draft_remains(self):
+        task, block, screen = self.codex_composer()
+        (self.fake / f"hold_enter_{block}").touch()
+        result = self.bp("tell", task, "check the fixture", ok=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("still shows the submitted draft", result.stderr)
+        self.assertIn("check the fixture", screen.read_text())
+        self.assertEqual(self.typed().count((block, "check the fixture")), 1)
+
+    def test_codex_keeps_an_existing_draft(self):
+        task, _, screen = self.codex_composer()
+        screen.write_text("› my pending draft\n")
+        previous = self.typed()
+        self.assertNotEqual(self.bp("tell", task, "another message", ok=False).returncode, 0)
+        self.assertEqual(self.typed(), previous)
+        self.assertEqual(screen.read_text(), "› my pending draft\n")

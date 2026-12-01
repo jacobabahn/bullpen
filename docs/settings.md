@@ -169,3 +169,19 @@ config's. A running worker isn't restarted: the change takes effect at its next 
 or resume. `bullpen start BP-3 --model sonnet` picks one as it starts, and keeps it
 for later resumes. `ls`, `show` and the board name a task's model when it isn't the
 config's.
+
+### Codex in Rex
+
+Use `bullpen add TITLE --model codex:gpt-6.2-sol` for a Codex worker in a mixed
+team. Its saved model selects Codex on resume. A configured worker or reviewer
+command beginning with `codex` also accepts a positional prompt. Codex resumes
+the latest session in the task worktree when no session ID is recorded.
+
+For Rex panes reporting Codex program status, delivery waits for the pasted
+draft, submits it once and checks that it leaves the composer. An uncertain
+delivery asks the coordinator to inspect the pane. This confirms submission,
+not execution. Claude-specific Stop hooks and transcript features still require
+Claude Code.
+
+When Codex registers itself with `up --here`, news uses `codex queue` with its
+recorded thread ID. A pending draft in the coordinator pane remains editable.

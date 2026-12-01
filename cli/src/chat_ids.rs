@@ -47,6 +47,14 @@ pub fn start(cmd: &[String]) -> Option<(String, Vec<String>)> {
 /// before bullpen recorded it, and no turn of its own has ended since) continues the
 /// newest conversation in its worktree, as does a worker that isn't Claude Code.
 pub fn resume(cmd: &[String], t: &Obj) -> (Option<String>, Vec<String>) {
+    if bullpen_core::task::is_codex(cmd) {
+        let chat = s(t, "codex_thread");
+        return if chat.is_empty() {
+            (None, vec!["resume".into(), "--last".into()])
+        } else {
+            (Some(chat.into()), vec!["resume".into(), chat.into()])
+        };
+    }
     match s(t, "chat") {
         id if is_claude(cmd) && !id.is_empty() => (Some(id.into()), vec!["--resume".into(), id.into()]),
         _ => (None, vec!["--continue".into()]),

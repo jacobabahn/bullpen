@@ -686,7 +686,10 @@ pub fn start_review(repo: &Repo, t: &mut Obj, base_ref: &str, rebase: Option<Vec
         argv.extend(flags);
         chat
     });
-    argv.extend(["-n".into(), format!("{id} review"), first]);
+    if !bullpen_core::task::is_codex(&cmd) {
+        argv.extend(["-n".into(), format!("{id} review")]);
+    }
+    argv.push(first);
     let session = match s(t, "session") {
         "" => session_for(repo, None)?,
         own => own.to_string(),

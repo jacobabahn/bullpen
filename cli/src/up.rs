@@ -71,8 +71,18 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
             chat
         });
         let prompt = first_message(&repo.root.display().to_string(), &me, monitor);
-        argv.extend(["-n".into(), label.clone(), "--append-system-prompt-file".into()]);
-        argv.extend([guide_file(&repo)?.display().to_string(), prompt]);
+        let guide = guide_file(&repo)?;
+        if bullpen_core::task::is_codex(&cmd) {
+            argv.push(format!("Read {} and follow it.\n\n{prompt}", guide.display()));
+        } else {
+            argv.extend([
+                "-n".into(),
+                label.clone(),
+                "--append-system-prompt-file".into(),
+                guide.display().to_string(),
+                prompt,
+            ]);
+        }
         let block = rex_run(&session, &repo.root, &label, &argv, true)?;
         let cid = add_coordinator(&mut repo, &block, &session)?;
         keep_chat(&mut repo, &cid, chat);
@@ -192,6 +202,14 @@ fn here(repo: &mut Repo, session: &str, live: &[(String, String)], monitor: bool
             cid
         }
     };
+    if let Ok(thread) = std::env::var("CODEX_THREAD_ID") {
+        let status = crate::rex::program_status(session, &block)?;
+        if !thread.is_empty() && status.as_ref().is_some_and(|r| s(r, "app") == "codex") {
+            if let Some(c) = coordinator_mut(repo, &cid) {
+                c.insert("codex_thread".into(), Value::String(thread));
+            }
+        }
+    }
     given_guide(repo, &cid)?; // it's told to read it now
     let follow = if monitor {
         " News comes by monitor: start it first, as the guide says."
