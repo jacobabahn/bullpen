@@ -370,7 +370,7 @@ fn bytes_at_a_large_pane() {
     assert!(j < 400 && n < 600 && n_cold > 10_000, "{j} {n} {n_cold}");
 }
 
-/// The bytes at a large floating pane (160×46 with a 2× cell) and the person's (211×65,
+/// The bytes at a large floating pane (160×46 with a 2× cell) and the person's (217×65,
 /// 19×37-pixel cells), on long steps, as docs/tours.md says them (half a minute in a
 /// debug build: `bin/bullpen-cargo test -p bullpen-cli bytes_at_large -- --ignored
 /// --nocapture`).

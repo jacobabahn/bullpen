@@ -204,7 +204,7 @@ impl Repo {
         Ok(out)
     }
 
-    /// Up to writing it: stamp when it was updated and, when its
+    /// Write the task, stamped with when it was updated and, when its
     /// status changed (or it has no since), when it entered it; a new status drops
     /// its note, stuck and auto_wait. Returns the task as it was saved before ({} for
     /// a new one): what a save sets off (the run queue, a notification, a PR to
