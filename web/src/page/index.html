@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
+<meta name="page-version" content="{{version}}">
 <title>bullpen</title>
 <script src="/themes.js"></script><!-- not deferred, nor after the styles: the theme is there before the first paint -->
 <link rel="stylesheet" href="/app.css">
@@ -27,6 +28,7 @@
 <script src="/term.js" defer></script>
 <script src="/jump.js" defer></script>
 <script src="/keys.js" defer></script>
+<script src="/update.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -48,6 +50,11 @@
     <div class="counts" id="counts"></div>
     <div class="groups" id="groups"><div class="side-note">Reading what bullpen runs…</div></div>
   </nav>
+  <div class="update" id="update" role="group" aria-label="The page was updated" hidden>
+    <span id="update-words"></span>
+    <button class="btn" id="reload" type="button" aria-describedby="update-words">Reload</button>
+    <button class="btn ghost icon-btn" id="update-away" type="button" aria-label="Put away" title="Put away">✕</button>
+  </div>
   <div class="grip" id="grip" role="separator" tabindex="0" aria-orientation="vertical" aria-label="The sidebar's width" aria-controls="side"
     title="Drag to set the sidebar's width; double-click to set it back"></div>
   <main class="main" id="main"></main>

@@ -1,6 +1,8 @@
 //! The page's files (page/), compiled in, and the screen's stylesheet, made by screen.rs:
 //! each is served at its own name, the page itself at `/`. A script is added by writing
-//! it, naming it here and in index.html.
+//! it, naming it here and in index.html. Also the page's version, made from those files:
+//! index.html has the one it was served with, and each event stream says the server's, so
+//! an open page knows when there's another (page/update.js).
 
 use crate::routes::App;
 use axum::http::header;
@@ -37,6 +39,7 @@ const FILES: &[(&str, &str, &str)] = &[
     ("/term.js", JS, include_str!("page/term.js")),
     ("/jump.js", JS, include_str!("page/jump.js")),
     ("/keys.js", JS, include_str!("page/keys.js")),
+    ("/update.js", JS, include_str!("page/update.js")),
     ("/app.js", JS, include_str!("page/app.js")),
 ];
 
@@ -44,8 +47,29 @@ const FILES: &[(&str, &str, &str)] = &[
 pub fn routes() -> Router<App> {
     let css = Router::new().route("/screen.css", get(screen_css));
     FILES.iter().fold(css, |r, &(path, kind, text)| {
+        let text = text.replace("{{version}}", version()); // index.html's
         r.route(path, get(move || async move { ([(header::CONTENT_TYPE, kind)], text) }))
     })
+}
+
+/// The version of the page this program serves: another only when a file of page/ is.
+pub fn version() -> &'static str {
+    static VERSION: OnceLock<String> = OnceLock::new();
+    VERSION.get_or_init(|| version_of(FILES.iter().map(|&(path, _, text)| (path, text)).collect()))
+}
+
+/// The 64-bit FNV-1a hash of each file's name and text, in their names' order. (Rust's own
+/// hasher may change with the compiler, and so would the version.)
+fn version_of(mut files: Vec<(&str, &str)>) -> String {
+    files.sort();
+    let bytes = files
+        .iter()
+        .flat_map(|(path, text)| [path, "\0", text, "\0"])
+        .flat_map(str::bytes);
+    let hash = bytes.fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    });
+    format!("{hash:016x}")
 }
 
 /// The classes of a pane's screen, made once.
@@ -54,3 +78,7 @@ async fn screen_css() -> Response {
     let text = TEXT.get_or_init(crate::screen::css).clone();
     ([(header::CONTENT_TYPE, CSS)], text).into_response()
 }
+
+#[cfg(test)]
+#[path = "tests/test_page.rs"]
+mod tests;

@@ -20,7 +20,7 @@ const SIZES = {
 function pageFolder(src, to) {
   for (const f of fs.readdirSync(src)) fs.copyFileSync(path.join(src, f), path.join(to, f));
   const index = path.join(to, "index.html");
-  fs.writeFileSync(index, fs.readFileSync(index, "utf8").replace(/(href|src)="\//g, '$1="./'));
+  fs.writeFileSync(index, fs.readFileSync(index, "utf8").replace(/(href|src)="\//g, '$1="./').replace("{{version}}", "v1"));
   fs.writeFileSync(path.join(to, "screen.css"), ".term{background:#121513}.screen{color:#d8ded9}");
   return `file://${index}`;
 }
@@ -35,7 +35,7 @@ function standIn({ fleet: first, chat, storage, refuse, now }) {
       static now() { return now; }
     };
   }
-  if (refuse) Object.defineProperty(window, "localStorage", { get() { throw new Error("refused"); } });
+  for (const name of refuse ? ["localStorage", "sessionStorage"] : []) Object.defineProperty(window, name, { get() { throw new Error("refused"); } });
   for (const [k, v] of Object.entries(storage || {})) if (localStorage.getItem(k) === null) localStorage.setItem(k, v);
   const stage = window.stage = {
     fleet: first, chat, more: false, source: "recorded",
@@ -50,6 +50,7 @@ function standIn({ fleet: first, chat, storage, refuse, now }) {
     reads: [], // each chat read, by its address
     opened: [], // each stream opened, by its address
     streams: new Set(), // the ones open now
+    page: "v1", // the version of the page the server has: the one it's loaded with
     run: "1", // the server's run, the first part of an event's id
     send(name, data) { for (const s of stage.streams) s.say(name, data); },
     snapshot(f) { stage.fleet = f; stage.send("fleet", f); },
@@ -92,6 +93,7 @@ function standIn({ fleet: first, chat, storage, refuse, now }) {
         if (this.readyState === 2) return;
         this.readyState = 1;
         this.onopen();
+        this.say("page", { version: stage.page });
         this.say("fleet", stage.fleet);
         if (url.includes("screen=1")) this.say("screen", { at: new Date().toISOString(), ...stage.screen });
       }, 0);

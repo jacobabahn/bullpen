@@ -207,7 +207,7 @@ class ChatTest(ChatCase):
         chat = self.chat_of("/api/chat/proj/BP-1")
         tools = chat["items"][-1]
         event, conn = self.events(f"watch=proj/BP-1&cursor={chat['cursor']}")
-        self.assertEqual(event()["event"], "fleet")
+        self.assertEqual([event()["event"], event()["event"]], ["page", "fleet"])
         self.append(other, [said("The reviewer's words.")])
         self.append(path, [result("toolu_2", "OK"), *opening("BP-1: Task"), said("All **green**.")])
         e = self.next_chat(event)
@@ -258,7 +258,7 @@ class ChatTest(ChatCase):
         self.worker_transcript()
         self.serve()
         event, _ = self.events("watch=proj/BP-1")
-        self.assertEqual(event()["event"], "fleet")
+        self.assertEqual([event()["event"], event()["event"]], ["page", "fleet"])
         time.sleep(0.3)  # the stream is following the first transcript
         fresh = str(uuid.uuid4())  # the worker's /clear: its Stop hook moves its chat
         self.transcript(fresh, [*opening("BP-1: Task"), said("A new conversation.")])
@@ -326,7 +326,7 @@ class CoordinatorChatTest(ChatCase):
         chat = self.chat_of("/api/chat/proj/c1")
         self.assertEqual((chat["source"], chat["why"]), ("recorded", None))
         event, _ = self.events(f"watch=proj/c1&cursor={chat['cursor']}&transcript={chat['transcript']}")
-        self.assertEqual(event()["event"], "fleet")
+        self.assertEqual([event()["event"], event()["event"]], ["page", "fleet"])
         time.sleep(0.3)  # the stream is following the first
         fresh = str(uuid.uuid4())
         self.titled(fresh, "After.")
@@ -354,7 +354,7 @@ class CoordinatorChatTest(ChatCase):
         chat = self.chat_of("/api/chat/proj/c1")
         self.assertEqual((chat["source"], self.html(chat)), ("title", ["<p>A guess.</p>"]))
         event, _ = self.events(f"watch=proj/c1&cursor={chat['cursor']}&transcript={chat['transcript']}")
-        self.assertEqual(event()["event"], "fleet")
+        self.assertEqual([event()["event"], event()["event"]], ["page", "fleet"])
         time.sleep(0.3)
         self.set_wait(woke={"at": self.stamp()})  # its news woke it: the guess had no turn then
         e = self.next_chat(event)
@@ -374,7 +374,7 @@ class CoordinatorChatTest(ChatCase):
         chat = self.chat_of("/api/chat/proj/c1")
         self.assertEqual(chat["source"], "title")
         event, _ = self.events(f"watch=proj/c1&cursor={chat['cursor']}&transcript={chat['transcript']}")
-        self.assertEqual(event()["event"], "fleet")
+        self.assertEqual([event()["event"], event()["event"]], ["page", "fleet"])
         time.sleep(0.3)
         self.set_wait(chat={"session": own, "transcript": "/t", "at": self.stamp()})
         e = self.next_chat(event)

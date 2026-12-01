@@ -29,17 +29,23 @@ code { font: .86em/1.4 var(--mono); background: var(--hover); padding: .08em .35
 
 /* ---------- the frame ---------- */
 /* the sidebar's width is the one kept (width.js), as far as it fits: 260px at least, and 420px left for the main part */
-.app { display: grid; grid-template-columns: clamp(260px, var(--side-w, 356px), 100% - 420px) minmax(0, 1fr); height: 100vh; height: 100dvh;
+.app { display: grid; grid-template-columns: clamp(260px, var(--side-w, 356px), 100% - 420px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; height: 100vh; height: 100dvh;
   padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
-.side { background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
-.main { grid-area: 1 / 2; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
+.side { grid-area: 1 / 1; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.main { grid-area: 1 / 2 / span 2; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
 /* the handle: the sidebar's line and the main part's first 7px, where nothing is (.term leaves them) */
-.grip { grid-area: 1 / 2; justify-self: start; width: 8px; margin-left: -1px; z-index: 11; cursor: col-resize; touch-action: none; }
+.grip { grid-area: 1 / 2 / span 2; justify-self: start; width: 8px; margin-left: -1px; z-index: 11; cursor: col-resize; touch-action: none; }
 .grip::before { content: ""; display: block; width: 3px; height: 100%; }
 .grip:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px; }
 @media (hover: hover) { .grip:hover::before { background: var(--ink-3); } }
 .grip:focus-visible::before, .resizing .grip::before { background: var(--accent); }
 .resizing, .resizing * { cursor: col-resize !important; -webkit-user-select: none !important; user-select: none !important; }
+
+/* a newer page: under the sidebar; on a phone over the chat. Never on anything */
+.update { grid-area: 2 / 1; display: flex; align-items: center; gap: 6px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)) 16px;
+  background: var(--side); border: solid var(--line); border-width: 1px 1px 0 0; font-size: 13px; line-height: 1.35; color: var(--ink-2); }
+.update span { flex: 1; min-width: 0; }
+.update .btn { flex: none; }
 
 /* ---------- sidebar ---------- */
 .side :focus-visible { outline-offset: -2px; border-radius: 10px; }
@@ -551,8 +557,8 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
   .side-top .help { display: none; }
   .themes button { min-height: 44px; }
   /* the header's, the menu's and the strip's */
-  .head .btn, .strip .btn, .unsent-b .btn { height: 44px; }
-  .head .icon-btn { width: 44px; }
+  .head .btn, .strip .btn, .unsent-b .btn, .update .btn { height: 44px; }
+  .head .icon-btn, .update .icon-btn { width: 44px; }
   .seg a { min-height: 44px; padding-inline: 14px; }
   .strip-words a { line-height: 44px; margin-block: -12px; }
 }
@@ -560,8 +566,12 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
 /* ---------- phone ---------- */
 @media (max-width: 720px) {
   body { font-size: 16px; }
-  .app { grid-template-columns: minmax(0, 1fr); }
-  .main { grid-area: 1 / 1; }
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
+  .main, .side { grid-area: 2 / 1; }
+  .update { grid-area: 1 / 1; border-width: 0 0 1px; padding: calc(4px + env(safe-area-inset-top)) 4px 4px 16px; }
+  .list > .update { grid-area: 3 / 1; border-width: 1px 0 0; padding: 4px 4px calc(4px + env(safe-area-inset-bottom)) 16px; }
+  .update .btn { height: 44px; }
+  .update .icon-btn { width: 44px; }
   .grip { display: none; }
   .app.list .main { display: none; }
   .app:not(.list) .side { display: none; }

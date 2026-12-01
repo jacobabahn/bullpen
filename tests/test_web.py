@@ -464,7 +464,8 @@ class WebTest(WebCase):
         def status(e):
             return json.loads(e["data"])["repos"][0]["tasks"][0]["task"]["status"]
 
-        first = event()  # on connecting: the snapshot as it is
+        self.assertEqual(event()["event"], "page")  # on connecting: the page's version
+        first = event()  # and the snapshot as it is
         self.assertEqual(first["event"], "fleet")
         self.assertTrue(first["id"])  # where the stream is (test_web_resume.py)
         self.assertEqual(status(first), "todo")

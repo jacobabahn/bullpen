@@ -205,6 +205,7 @@ function overBox(sel) {
 
 /** The bubbles again, where they are: the chat's column, or over the box in >_. */
 function drawSends(toEnd, s) {
+  drawUpdate(); // what Reload says of them
   const sel = route();
   if (!sel || (s && !shows(s, keyOf(sel)))) return;
   drawItems(toEnd);

@@ -144,6 +144,7 @@ transcript.
 
 | Event | When | Data |
 | --- | --- | --- |
+| `page` | first, on connecting | `{version}`: of the page the server has; an open page with another says there's a newer one |
 | `fleet` | on connecting (unless the page has it), then whenever the snapshot changes | the whole snapshot (a few tens of KB; sent only when its hash changes) |
 | `chat` | the watched transcript grew | `{items, cursor, transcript}`: the new items, and items changed (a tool line whose call finished) by their `id`; or the whole chat as `/api/chat` has it, with `reset: true`, when it moved to another transcript, the file was written anew or the stream fell behind |
 | `prompt` | on connecting, then when it changes: read every second while the watched agent is blocked | the card `/api/prompt` has, or `null` when the prompt is gone |

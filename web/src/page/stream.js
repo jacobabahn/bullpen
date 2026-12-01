@@ -33,6 +33,7 @@ function watch(sel, dropped = false) {
     live = true;
     heardAt = Date.now();
     drawSide();
+    drawUpdate();
     const unread = dropped && chat && chat.key === key && chat.state === "error";
     dropped = false;
     if (unread) openChat(route(), true);
@@ -41,6 +42,7 @@ function watch(sel, dropped = false) {
     live = false;
     dropped = true;
     drawSide();
+    drawUpdate();
     if (mine.readyState === EventSource.CLOSED && stream === mine) retry = setTimeout(() => watch(route(), true), 3000);
   };
   /** Hear an event: of what's shown only (the stream of the chat before stays open while
@@ -55,6 +57,7 @@ function watch(sel, dropped = false) {
     live = true;
     try { setFleet(JSON.parse(e.data)); } catch (err) { /* a bad snapshot: keep the last */ }
   });
+  on("page", true, heardPage);
   on("done", true, heardDone);
   on("prompt", false, heardPrompt);
   on("suggestion", false, heardSuggestion);

@@ -128,7 +128,7 @@ it doesn't start and says which to set.
 | `GET /api/diff/{repo}/{id}` | `bullpen diff`'s change: `{files: [{path, added, removed, uncommitted, untracked, binary, hunks: [{at, lines}]}], note, cut}` |
 | `GET /api/tour/{repo}/{id}[?step=N]` | `bullpen tour --show --json` (each step's note as `html`), or step N with its hunks as `change` |
 | `POST /api/act/{repo}/{id}/{action}` | an action: `tell`, `reply`, `answer`, `accept`, `drop`, `start`, `resume`, `tour` or `go` ([below](#acting-from-the-page)) |
-| `GET /events?watch={repo}/{id}[/{who}]&cursor=N&transcript=T&source=S&screen=1&last=ID` | the event stream: `fleet` (the snapshot, on connecting and whenever it changes), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), `suggestion` (what Claude Code suggests sending it, [below](#the-suggested-message)), with `screen=1` `screen` (its pane's screen, when it changes), `done` (a slow action ended), and `ping` every 15 seconds; each with an `id` to go on from ([below](#when-the-stream-drops)) |
+| `GET /events?watch={repo}/{id}[/{who}]&cursor=N&transcript=T&source=S&screen=1&last=ID` | the event stream: `page` (the version of the page the server has, first on connecting: [below](#a-newer-page)), `fleet` (the snapshot, on connecting and whenever it changes), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), `suggestion` (what Claude Code suggests sending it, [below](#the-suggested-message)), with `screen=1` `screen` (its pane's screen, when it changes), `done` (a slow action ended), and `ping` every 15 seconds; each with an `id` to go on from ([below](#when-the-stream-drops)) |
 
 Each open task in the snapshot also has `confirm`: what Accept and Drop ask first, in
 the board's words (`{accept, drop, force}`, each `{ask, risky}`; `accept` is null
@@ -249,6 +249,33 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   the notch and the home indicator (`env(safe-area-inset-…)`).
 - **Its colours** are a theme's, in its light or its dark side, picked from the sidebar's
   button at the top (a moon, or a sun in the dark) or with `t` ([Themes](#themes)).
+
+### A newer page
+
+After a rebuild `bullpen web` starts again and an open page's stream reconnects, but the page
+goes on running the scripts it was loaded with. The page has a version, the hash of its own
+files (`web/src/page/`, each one's name and text; `web/src/page.rs`), so a rebuild that
+didn't change them is the same one. `index.html` is served with it, and every event stream
+says the server's first, as a `page` event, `{version}`. When the two differ
+(`web/src/page/update.js`) a quiet notice says "This page was updated.", with **Reload** and
+a ✕: under the sidebar, or on a phone above the chat (under the list). It has room of its
+own, so nothing is under it. It takes no keyboard focus, and a screen reader hears it once for
+a version. Put away with ✕, it stays away for that version; it goes when the server has this
+page again. The page never reloads by itself.
+
+- **Nothing is lost by it.** The chat shown, what's typed in its message box and in reply
+  lines, and what was sent from the page and isn't in its chat yet (the messages that weren't
+  sent, with why, Retry and Edit; one whose fate isn't known) are there after it. They're kept
+  in that tab's session storage only from when the page goes to when the next is drawn, so
+  another tab, or a copy of this one, has none of them. The browser's own reload keeps them too.
+- **Nothing is sent by it.** Reload waits, and says so, while a message is on its way (a
+  minute at most), and while the page is Reconnecting (there's no page to load). One whose
+  fate isn't known is said beside Reload, and stays as it is. The browser's own reload doesn't
+  wait: a message on its way then isn't known to be sent, and those that waited behind it
+  weren't; each has its Retry.
+- **With the browser's storage refused**, Reload says that what's typed or wasn't sent
+  would be lost, and doesn't reload while there's any.
+- **No file is stale after it**: each is served `no-store`.
 
 ### Themes
 
@@ -477,7 +504,8 @@ that started it knows it by its `act`.
   **Retry** (it goes again, as the last one sent) and **Edit** (its words back in the box,
   before what's typed there since, and the bubble goes). Those waiting behind it aren't sent
   either, and each has its own Retry and Edit. It's there when you come back to its chat;
-  while another is shown, a toast says it. Loading the page again forgets it, and what still waits.
+  while another is shown, a toast says it. Loading the page again keeps it ([A newer
+  page](#a-newer-page)).
 - **When the answer is lost** (the request drops, a 5xx with no answer in it, none in a
   minute) it isn't known whether it was sent, and its bubble says that. Nothing is ever sent
   again by itself: Retry is yours to press. If its item comes (and isn't that of one known to be sent), it was sent, and the bubble

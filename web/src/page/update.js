@@ -1,0 +1,137 @@
+// A newer page than this one: after a rebuild the page that's open keeps running its old
+// scripts, so a quiet notice says it was updated, with Reload, when the version the server
+// has (the `page` event, on each connecting) isn't the one this page was served with
+// (index.html's). The page never reloads by itself. And what a load takes with it: what's
+// typed in the message box and the reply lines, and what's sent from here (sends.js), are
+// kept in the tab while it's loaded again, and nothing is posted by that.
+"use strict";
+
+const VERSION = document.querySelector('meta[name="page-version"]').content;
+const update = {
+  served: VERSION, // the version the server has
+  away: new Set(), // those whose notice was put away
+  heard: new Set(), // those a screen reader heard of
+  stuck: false, // Reload was pressed, and the browser wouldn't keep what there is
+};
+const heardUpdate = h("div", { class: "hear", id: "heard-update", role: "status", "aria-live": "polite" });
+document.body.append(heardUpdate);
+
+function heardPage(e) {
+  let p;
+  try { p = JSON.parse(e.data); } catch (err) { return; }
+  if (!p || typeof p.version !== "string") return;
+  update.served = p.version;
+  drawUpdate();
+}
+
+/** Why Reload can't be pressed now, or "". */
+function reloadWaits() {
+  if (sends.some((s) => ["going", "waiting"].includes(s.state))) return "A message is on its way: Reload waits for its answer.";
+  return live ? "" : "Reconnecting: Reload waits for the server.";
+}
+/** What else there is to say before it's pressed, or "". */
+function reloadSays() {
+  if (update.stuck && losable()) return "This browser keeps nothing over a reload: send or copy what's typed or wasn't sent first.";
+  return sends.some((s) => s.state === "unknown") ? "It isn't known whether a message was sent: it stays as it is, and isn't sent again." : "";
+}
+
+let updateDue = false;
+/** The notice, once what's changing now has changed. */
+function drawUpdate() {
+  if (updateDue) return;
+  updateDue = true;
+  queueMicrotask(() => {
+    updateDue = false;
+    drawNotice();
+  });
+}
+
+function drawNotice() {
+  const on = update.served !== VERSION && !update.away.has(update.served);
+  if (!on) heardUpdate.replaceChildren();
+  if (!on && $("update").hidden) return;
+  const waits = reloadWaits(), toEnd = keepEnd();
+  $("update-words").textContent = ["This page was updated.", waits || reloadSays()].join(" ").trim();
+  $("update").hidden = !on;
+  if (waits && document.activeElement === $("reload")) $("reload").blur(); // keys pressed on it would go nowhere
+  $("reload").disabled = !!waits;
+  toEnd(); // on a phone it's over the chat
+  markBeyond(); // else under the list
+  if (on && !update.heard.has(update.served)) {
+    update.heard.add(update.served);
+    heardUpdate.replaceChildren(h("span", {}, "This page was updated. Reload shows the new one."));
+  }
+}
+
+$("reload").addEventListener("click", () => {
+  if (reloadWaits()) return drawNotice();
+  update.stuck = !keepPage() && losable();
+  if (update.stuck) return drawNotice();
+  location.reload();
+});
+$("update-away").addEventListener("click", () => {
+  update.away.add(update.served);
+  drawNotice();
+});
+// A press of either doesn't take the keyboard out of what's typed in.
+$("update").addEventListener("mousedown", (e) => e.preventDefault());
+
+// ----- what's here, over a load -----
+const OVER = "over a load"; // its name in the tab's storage, there only from when the page goes to when it's back
+
+const typedNow = () => ($("say") ? $("say").value : "");
+const draftsNow = () => Object.entries(act.drafts).filter(([, text]) => text);
+/** Is there anything here that a load without keeping it would lose? */
+const losable = () => !!typedNow().trim() || draftsNow().length > 0 || sends.some((s) => s.state !== "taken");
+
+/** What's sent as the next page has it: what's on its way isn't answered here any more. */
+function asLeft(s) {
+  const over = { ...s, before: s.before && [...s.before] };
+  if (s.state === "going") Object.assign(over, { state: "unknown", why: "The page was loaded again before the server's answer came, so it isn't known whether this was sent." });
+  if (s.state === "waiting") Object.assign(over, { state: "refused", why: "Not sent: the one before it wasn't, or may not have been." });
+  return over;
+}
+
+/** Keep it in the tab. Whether it's kept. */
+function keepPage() {
+  try {
+    sessionStorage.setItem(OVER, JSON.stringify({ v: 1, key: keyOf(route()), typed: typedNow(), drafts: draftsNow(), sends: sends.map(asLeft) }));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+function forgetPage() {
+  try { sessionStorage.removeItem(OVER); } catch (e) { /* nothing was kept */ }
+}
+
+/** What was kept, or null: none, not this shape (another page's version kept it), or storage refused. */
+function readOver() {
+  let k = null;
+  try { k = JSON.parse(sessionStorage.getItem(OVER)); } catch (e) { /* none */ }
+  const whole = k && k.v === 1 && typeof k.typed === "string" && Array.isArray(k.drafts) && Array.isArray(k.sends);
+  return whole ? k : null;
+}
+
+const SEND_WORDS = ["kind", "agent", "id", "url", "from", "to", "raw", "text", "why", "said"];
+const isSend = (s) => s && Number.isInteger(s.n) && ["taken", "refused", "unknown"].includes(s.state) && SEND_WORDS.every((w) => typeof s[w] === "string");
+
+const keptOver = readOver();
+if (keptOver) {
+  sends = keptOver.sends.filter(isSend).map((s) => ({ ...s, before: Array.isArray(s.before) ? new Set(s.before) : null }));
+  sendNo = Math.max(0, ...sends.map((s) => s.n));
+  for (const d of keptOver.drafts) if (Array.isArray(d) && typeof d[1] === "string") act.drafts[d[0]] = d[1];
+  for (const s of sends) if (s.end) setTimeout(() => drawSends(false), Math.max(0, s.end - Date.now()) + 50);
+}
+
+/** The page is drawn: the message box has its words again, and what was kept is here now.
+ * Not before that: a load cut short leaves it for the next. */
+function pageBack() {
+  if (keptOver && keptOver.typed && $("say") && keyOf(route()) === keptOver.key) {
+    $("say").value = keptOver.typed;
+    sized();
+  }
+  forgetPage();
+  window.addEventListener("pagehide", keepPage);
+  window.addEventListener("pageshow", (e) => e.persisted && forgetPage()); // the browser kept the page itself
+}

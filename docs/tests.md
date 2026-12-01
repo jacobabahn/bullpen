@@ -99,6 +99,7 @@ python3 tests/page/run.py --page DIR      # another copy of web/src/page (a base
 | `header` | the header, `⋯`, the strip and the actions, toasts |
 | `order` | the order of the sidebar's sections: dragged, moved with keys, kept |
 | `sends` | what's sent from the page: its bubble, its turn, its item in its place, what's left of one not sent |
+| `update` | the notice of a newer page, its Reload, and what's here over a load |
 | `themes` | the theme and its side, and their menu |
 | `width` | the sidebar's width |
 | `chat` | the items, reading a chat and its stream, the cards, the composer, the drawers, `>_` |

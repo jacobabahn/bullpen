@@ -1,4 +1,5 @@
-//! The event stream (`GET /events?watch={repo}/{id}[/{who}]`), one per page: the
+//! The event stream (`GET /events?watch={repo}/{id}[/{who}]`), one per page: on connecting
+//! the version of the page this server has, as a `page` event (page.rs); the
 //! snapshot as a `fleet` event on connecting and whenever it changes, a `ping` every 15
 //! seconds, which keeps proxies and Safari from closing a quiet stream (and tells the
 //! page it's open), and the watched chat's `chat` events: what each read of its
@@ -18,7 +19,7 @@ use crate::routes::App;
 use crate::transcripts::{Missed, Open, Position, Transcripts, Update, Watching};
 use axum::response::sse::{Event, Sse};
 use bullpen_core::chat::{Source, Unfound};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::convert::Infallible;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -40,6 +41,7 @@ pub struct Watch {
 
 /// What a stream sends.
 pub enum Out {
+    Page,
     Fleet(Arc<Snapshot>),
     Chat(Value),
     Prompt(Value),
@@ -76,18 +78,20 @@ pub fn stream(app: App, watch: Option<Watch>, mut at: At) -> Sse<impl Stream<Ite
     let fleet = WatchStream::new(latest).map(Out::Fleet);
     let start = tokio::time::Instant::now() + PING;
     let ping = IntervalStream::new(tokio::time::interval_at(start, PING)).map(|_| Out::Ping);
-    let out = fleet
+    let rest = fleet
         .merge(ping)
         .merge(done.map(Out::Done))
         .merge(ReceiverStream::new(rx));
+    let out = tokio_stream::once(Out::Page).chain(rest);
     Sse::new(out.map(move |o| Ok(event(&mut at, o))))
 }
 
 /// The event as sent, its id where the page is once it has it. The snapshot the page
 /// has already is a `ping`: there's nothing to send, and the page hears it's open.
 fn event(at: &mut At, out: Out) -> Event {
-    let json = bullpen_core::json::dumps_line;
+    let line = bullpen_core::json::dumps_line;
     let (name, data) = match out {
+        Out::Page => ("page", line(&json!({ "version": crate::page::version() }))),
         Out::Fleet(snap) if snap.n == at.fleet => ("ping", "{}".into()),
         Out::Fleet(snap) => {
             at.fleet = snap.n;
@@ -101,14 +105,14 @@ fn event(at: &mut At, out: Out) -> Event {
                 // only a whole chat says it anew
                 source: v["source"].as_str().map_or(had, Source::named),
             });
-            ("chat", json(&v))
+            ("chat", line(&v))
         }
-        Out::Prompt(v) => ("prompt", json(&v)),
-        Out::Screen(v) => ("screen", json(&v)),
-        Out::Suggestion(v) => ("suggestion", json(&v)),
+        Out::Prompt(v) => ("prompt", line(&v)),
+        Out::Screen(v) => ("screen", line(&v)),
+        Out::Suggestion(v) => ("suggestion", line(&v)),
         Out::Done((n, v)) => {
             at.done = n;
-            ("done", json(&v))
+            ("done", line(&v))
         }
         Out::Ping => ("ping", "{}".into()),
     };

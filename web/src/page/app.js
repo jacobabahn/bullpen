@@ -109,4 +109,5 @@ window.addEventListener("online", () => watch(route(), true));
 setInterval(awake, 10 * 1000);
 setInterval(drawSide, 30 * 1000); // ages move on
 picked();
+pageBack();
 readFleet();
