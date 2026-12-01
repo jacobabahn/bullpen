@@ -138,7 +138,12 @@ pub fn read_prompt(text: &str) -> Option<Prompt> {
     let filled: Vec<usize> = (0..lines.len())
         .filter(|&i| !strip(&lines[i]).is_empty() && !is_rule(&lines[i]))
         .collect();
-    for &i in filled[filled.len().saturating_sub(HINT_LINES)..].iter().rev() {
+    let end = &filled[filled.len().saturating_sub(HINT_LINES)..];
+    let shell_mode = |&i: &usize| i > 0 && lines[i].starts_with('!') && strip(&lines[i - 1]).ends_with('─');
+    if end.iter().any(shell_mode) {
+        return None; // the agent's own input box, as below
+    }
+    for &i in end.iter().rev() {
         if is_yes_no(&lines[i]) {
             let options = vec![("y".into(), "Yes".into()), ("n".into(), "No".into())];
             let id = prompt_id(&lines[prompt_top(&lines, i)..=i]);

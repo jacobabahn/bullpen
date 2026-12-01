@@ -133,7 +133,7 @@ fn may_run(snapshot: &Value, t: &Target) -> bool {
 /// began now, unless the read before had such a line too (`first`), or nothing was known then:
 /// the line may be one that isn't understood. A compaction's isn't told from one within a turn:
 /// nothing is known of it. `began` says its transcript has a turn's first item: with the line
-/// hidden, the start read before is another turn's, unless it was just now.
+/// hidden, or still with no time, the start read before is another turn's, unless it was just now.
 fn of(turn: Value, was: Option<&Value>, began: bool, now: i64) -> Value {
     if !turn.is_object() {
         return if turn == false { turn } else { Value::Null };
@@ -141,9 +141,10 @@ fn of(turn: Value, was: Option<&Value>, began: bool, now: i64) -> Value {
     let timeless = turn["line"] == true && turn["secs"].is_null();
     let first = timeless && turn["doing"] != "compacting";
     let known = was.and_then(|w| w["since"].as_i64());
+    let old = known.is_some_and(|b| now - b >= JUST);
     let before = match (first, was) {
-        (true, Some(w)) if w["first"] != true && !w.is_null() => Some(now),
-        (false, _) if (timeless || began) && known.is_some_and(|b| now - b >= JUST) => None,
+        (true, Some(w)) if (w["first"] != true && !w.is_null()) || (began && old) => Some(now),
+        (false, _) if (timeless || began) && old => None,
         _ => known,
     };
     let since = match (turn["secs"].as_i64(), before) {

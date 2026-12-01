@@ -512,6 +512,13 @@ class AcceptTest(BullpenTest):
         self.assertEqual(self.news_lines()[-1],
                          "bullpen · After BP-1: BP-2 told to rebase (conflicts in shared.txt).")
 
+    def test_after_accept_a_working_task_in_shell_mode_isnt_typed_to(self):
+        self.two_tasks("shared.txt", "shared.txt")
+        (self.fake / f"screen_{self.block('BP-2')}").write_text("────\n! \n────\n")
+        self.assertIsNone(self.accept_first())
+        self.assertEqual(self.news_lines()[-1], "bullpen · After BP-1: BP-2 not rebased (its input box is in shell mode, "
+                                                "where a message would run as a command).")
+
     def test_after_accept_uncommitted_changes_in_a_touched_file_are_told(self):
         self.two_tasks()
         wt = self.show("BP-2")["worktree"]

@@ -18,7 +18,8 @@ const APART = 5000; // how much earlier than it's sent, by the server's clock, a
 // sent), now (not to wait in its queue), state, why, said, turn, end, before, item, over}. `state`: waiting (for its turn), going, taken,
 // refused or unknown. `before`: the items with its words its chat had already, or null when
 // that isn't known. `item`: its chat's own, {id, kind}. `end`: when one sent, with none, goes.
-// `over`: the turn that took it in was heard to end (working.js).
+// `over`: the turn that took it in was heard to end, or it isn't known any more whether its
+// agent works (working.js).
 let sends = [];
 let sendNo = 0;
 

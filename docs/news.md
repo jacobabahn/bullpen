@@ -9,7 +9,8 @@ sets how it reaches the coordinator, and `bullpen up --verbose` says which is in
   session is restarted, since nothing has to be running inside it. But news that
   arrives while you're typing there waits (in `outbox.txt`) until the input is
   empty, so it never gets sent along with half a message: it comes late, after
-  you send your own. Claude Code's dimmed prompt suggestion doesn't count as
+  you send your own. An input in shell mode (`!`) isn't empty, whatever is in it:
+  news typed there would run as a command. Claude Code's dimmed prompt suggestion doesn't count as
   typing (bullpen reads the input's styling with `rex capture --format=vt`), so
   news doesn't wait behind one.
 - `wake`: nothing is typed, and the coordinator starts nothing. Bullpen writes a

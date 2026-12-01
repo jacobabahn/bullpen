@@ -56,9 +56,27 @@ class WorkingTest(PaneCase):
         for state, expected in (("idle", False), ("done", False), ("error", False), ("blocked", None)):
             self.record(state)
             self.assertIs(self.turn(self.tid), expected, state)
-        (self.fake / f"status_{self.blk}.json").unlink()  # no record: gone, or an older Rex
+        (self.fake / f"status_{self.blk}.json").unlink()  # no record: its program is gone, or an older Rex
         self.assertIsNone(self.turn(self.tid))
         self.assertEqual(self.captures(), was)
+
+    def test_one_whose_pane_is_gone_works_in_no_turn(self):
+        self.assertIsNone(self.turn(self.tid))  # there, with no record
+        (self.fake / "alive" / self.blk).unlink()
+        self.assertIs(self.turn(self.tid), False)
+
+    def test_the_event_says_a_turn_cut_off_by_its_panes_end_is_over(self):
+        self.record("working")
+        self.put("thinking")
+        self.serve()
+        event, _ = self.events(f"watch=proj/{self.tid}")
+        self.assertEqual(self.next_working(event)["doing"], "thinking")
+        (self.fake / "alive" / self.blk).unlink()
+        (self.fake / f"status_{self.blk}.json").unlink()
+        heard = self.next_working(event)
+        while heard is None:  # its record was gone first
+            heard = self.next_working(event)
+        self.assertIs(heard, False)
 
     def test_rex_is_asked_once_and_one_whose_pane_is_gone_isnt_looked_for(self):
         self.record("idle")

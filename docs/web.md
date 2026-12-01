@@ -488,8 +488,8 @@ that started it knows it by its `act`.
 - **Typing.** The composer types to the chat's agent: a worker with `tell`, a
   coordinator with `say`. A line break is sent as a space (typing one into a pane
   would send early). `tell` never types into a prompt (its keys would answer it) or
-  into something half-typed in the input box (Enter would send it along): it says so and
-  sends nothing. `say` types once the coordinator's input is empty, as it always has.
+  into something half-typed in the input box (Enter would send it along), or a box in shell
+  mode, empty or not (Enter would run it): it says so and sends nothing. `say` types once the coordinator's input is empty, as it always has.
 - **What you send shows at once** (`web/src/page/sends.js`), as a bubble at the end of the
   chat, faint and "On its way…", before the server has answered. The box is empty and keeps
   the cursor (and a phone its keyboard), so you type on. The mark goes when the command
@@ -570,8 +570,9 @@ queued in the reviewer's own pane has no button. An item that's queued but wasn'
 here (typed in the pane, or by the coordinator) has the button as well: nothing is sent now
 without a press.
 
-What Claude Code does, seen in a real pane of 2.1.333 (2.1.334 for an input box in shell mode
-and for the transcript view; its key is `ctrl+enter`; `ctrl+x ctrl+s` does the same, and it can be rebound, as `chat:sendNow`, by what its program says):
+What Claude Code does, seen in a real pane of 2.1.333 (2.1.334 for an input box in shell mode,
+the transcript view and the truecolor themes; its key is `ctrl+enter`; `ctrl+x ctrl+s` does
+the same, and it can be rebound, as `chat:sendNow`, by what its program says):
 
 | When | What happens |
 | --- | --- |
@@ -595,10 +596,10 @@ background. What other tools do wasn't tried.
 **`bullpen tell ID --now WORDS`** (`say --now` for a coordinator; from a shell or a script
 too) types as `tell` does, then looks at the pane. It presses the key its own line names,
 once, only when one look at the screen shows all of it: Rex says Claude Code runs there; the
-message is in the queue, with that faint line under it (a long one is shown cut short, "… +21
-lines", and known by its start); nothing is half-typed on any line of the input box, and it
-isn't in shell mode (its `!` is typed too); no prompt and no compaction; no `!` command and no other message is queued. Otherwise it presses nothing
-and says why, and the message stays queued ("queued for BP-3, not sent now: …"): that's no
+message is in the queue, with that line of Claude Code's own under it (a long one is shown cut
+short, "… +21 lines", and known by its start); nothing is half-typed on any line of the input
+box, and it isn't in shell mode (its `!` is typed too); no prompt and no compaction; no `!`
+command and no other message is queued. Otherwise it presses nothing and says why, and the message stays queued ("queued for BP-3, not sent now: …"): that's no
 failure, so that nobody sends it again. It says "queued" only when a look showed it there; when
 the screen can't tell (a prompt or the transcript view, `ctrl+o`, covers the queue, Rex
 doesn't say what runs), it says it's sent, and that whether it's queued isn't known. Then it looks for up to 3 seconds and says whether
@@ -618,7 +619,9 @@ the message was taken in. An agent that's idle has just taken it.
 The queue is read off the screen in colour (`cli/src/screen/queue.rs`): each message has a
 background of its own. One that's queued has its words drawn as its `❯` is; one taken in right
 above has them in one other colour, and anything between (a word with colours of its own)
-counts as queued. What may be queued and can't be read (a queue that reaches the top of the
+counts as queued. The line that names the key is faint; under a truecolor theme (dark, light)
+it's grey, and it's known by being right under a message and in one colour, that message's
+`❯`'s or the input box's. What may be queued and can't be read (a queue that reaches the top of the
 pane, a line hanging on a message) has the press refused, whatever `--others` says. One message
 that is a single word Claude Code draws in one colour of its own would be taken for one taken
 in; none was seen. Between the
@@ -636,7 +639,8 @@ agent stops, a prompt or a question comes (its card says so) or the pane goes.
 - **A message you send has it at once.** As the command says the message is typed, its
   bubble's "On its way…" becomes the line's; the line says "Working" once the agent is
   heard to work. One that never is (a slash command) leaves the line after 2 seconds; one
-  that's in the chat as the agent's turn is heard to end leaves it then.
+  that's in the chat as the agent's turn is heard to end, or as it isn't known any more
+  whether the agent works, leaves it then.
 - **A running tool keeps its own line**, and the working line then says neither the tool nor
   "Thinking". A tool that ended isn't said either: it's said only while the chat has nothing
   later than it, as when its input is still being written.
@@ -647,8 +651,7 @@ agent stops, a prompt or a question comes (its card says so) or the pane goes.
   scrolled up stays where it is. Each second changes its time alone. With reduced motion its
   mark is still, and a screen reader hears "Working" once a turn: again only once a turn was
   heard to end (or another chat is opened), not when the stream was down meanwhile, nor
-  after a prompt. On a phone it's one line,
-  a long tool cut short.
+  after a prompt. On a phone it's one line, a long tool cut short.
 
 Where it's from, seen in real panes of Claude Code 2.1.333 (times are after Enter):
 
@@ -666,11 +669,12 @@ began when it was last known to have, or, when the read before found the agent i
 it was first seen to work; else no time is said. One turn can follow another at once, the
 record saying `working` throughout. So a line with no time on it, which a turn has in its
 first second, says one began now; and with the line hidden, an item in the transcript that
-begins a turn drops a start known for more than 2.5 seconds.
+begins a turn drops a start known for more than 2.5 seconds. So does one while the line still
+has no time: that turn began now.
 
 `working` events carry it: `{ms, doing, tool}`, how long the turn has run as it's sent,
 `thinking`, `compacting` or `null`, and the tool started last with when (`{text, at}`, or
-`null`); or `false` when the agent works in no turn, `null` when that isn't known (at a prompt
+`null`); or `false` when the agent works in no turn (its pane gone too), `null` when that isn't known (at a prompt
 too, as its turn goes on once that's answered). While a stream watches a
 chat (not `>_`), the server runs `bullpen _turn` once a second, by one poll however many
 streams watch, and the event is sent when it changes. A message typed from the page, and a

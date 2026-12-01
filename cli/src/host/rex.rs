@@ -7,6 +7,7 @@ use super::steer::{Ask, Now};
 use super::{Agent, Host, Running, State, Turn, SETTLE};
 use crate::rex;
 use crate::screen::prompt::{read_prompt, Prompt};
+use crate::screen::queue::in_shell_mode;
 use crate::screen::spinner::{spinner_in, Doing, Spinner};
 use crate::screen::{compacting_in, screen_state, shell_running};
 use bullpen_core::json::{py_str, truthy, Obj};
@@ -16,6 +17,8 @@ use bullpen_core::{fail, Repo, Res};
 pub struct Rex;
 
 pub static REX: Rex = Rex;
+
+const SHELL_MODE: &str = "its input box is in shell mode, where a message would run as a command";
 
 /// A record's value as text: "" when it's falsy.
 fn text_of(r: &Obj, key: &str) -> String {
@@ -85,6 +88,9 @@ impl Host for Rex {
     }
 
     fn tell(&self, a: &Agent, msg: &str) -> Res<Option<String>> {
+        if in_shell_mode(&rex::capture_vt(&a.within, &a.id)?) {
+            return Ok(Some(SHELL_MODE.into()));
+        }
         rex::type_into(&a.within, &a.id, msg)
     }
 
@@ -93,6 +99,9 @@ impl Host for Rex {
     }
 
     fn send(&self, a: &Agent, msg: &str) -> Res<()> {
+        if in_shell_mode(&rex::capture_vt(&a.within, &a.id)?) {
+            return fail(SHELL_MODE);
+        }
         rex::rex_type(&a.within, &a.id, msg)
     }
 
@@ -198,11 +207,12 @@ impl Host for Rex {
         Ok(crate::news::suggestion_in(&self.read_end(a, 40, true)?.join("\n")))
     }
 
-    /// Its status record says whether (and is gone with its program, or its pane); the
-    /// screen is read only while that says working, for the rest.
+    /// Its status record says whether (and is gone with its program, or its pane: a pane that
+    /// is gone works in no turn); the screen is read only while that says working, for the rest.
     fn turn(&self, a: &Agent) -> Res<Turn> {
         let Some(r) = self.status(a)? else {
-            return Ok(Turn::Unknown);
+            let gone = !self.alive(a)? && rex::answers()? && !self.alive(a)?;
+            return Ok(if gone { Turn::Idle } else { Turn::Unknown });
         };
         match text_of(&r, "state").as_str() {
             "working" if !is_claude(&r) => Ok(Turn::Runs(Running::default())),

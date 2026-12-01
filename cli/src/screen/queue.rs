@@ -1,11 +1,11 @@
 //! The messages Claude Code has queued (typed while it works, not taken in yet), as its
 //! screen shows them in colour: each a block with a background of its own that starts ❯
 //! (a `!` command's starts !), one under another, a long one cut short with "… +21 lines",
-//! and right under the last "⎿  Queued · ctrl+enter to send now", which names the key that
-//! sends them all now (it can be rebound). And whether the input box under them is empty:
+//! and right under the last, drawn as Claude Code's own (`is_own`), "⎿  Queued · ctrl+enter to
+//! send now", which names the key that sends them all now (it can be rebound). And whether the input box under them is empty:
 //! one in shell mode (a ! in place of its ❯) is not.
 //! What can't be read for certain is said (`unsure`), never left out: a press sends it too
-//! (Claude Code 2.1.333; shell mode 2.1.334: docs/web.md, Send now).
+//! (Claude Code 2.1.333; shell mode and the truecolor themes 2.1.334: docs/web.md, Send now).
 
 use crate::news::{styled_line, Style};
 use bullpen_core::text::{splitlines, strip};

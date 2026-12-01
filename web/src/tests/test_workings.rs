@@ -56,6 +56,11 @@ fn a_turn_that_follows_another_at_once_hasnt_its_time() {
     assert_eq!(next(turn(None), false, 9000), None);
     // with its line there, that has it
     assert_eq!(next(turn(Some(1)), true, 10_000), Some(NOW + 9000));
+    // a line that stays without a time: by its transcript too
+    assert_eq!(next(started(), false, 20_000), Some(NOW + 20_000));
+    assert_eq!(next(started(), false, 30_000), Some(NOW + 20_000));
+    assert_eq!(next(started(), true, 31_000), Some(NOW + 31_000));
+    assert_eq!(next(started(), true, 32_000), Some(NOW + 31_000)); // the same item
 }
 
 #[test]

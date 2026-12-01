@@ -51,6 +51,15 @@ fn test_the_boxed_layout_is_read_too() {
 }
 
 #[test]
+fn test_an_input_box_in_shell_mode_is_no_prompt() {
+    for said in ["Go on? (y/n)", "Which?\n❯ 1. Yes\n  2. No"] {
+        assert!(read_prompt(said).is_some());
+        let shell = format!("{said}\n\n────\n! \n────\n  ! for shell mode\n");
+        assert_eq!(read_prompt(&shell), None, "{said}");
+    }
+}
+
+#[test]
 fn test_a_yes_no_question_is_answered_by_y_or_n() {
     let p = read_prompt("Some output\nOverwrite it? [y/N]\n\n").unwrap();
     assert_eq!(p.question, "Overwrite it? [y/N]");

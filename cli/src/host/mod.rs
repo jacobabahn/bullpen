@@ -86,8 +86,8 @@ pub trait Host: Sync {
     /// Is it running?
     fn alive(&self, a: &Agent) -> Res<bool>;
 
-    /// Give it a message (a line, or several) to act on. None if it went through, else
-    /// why not, in a few words.
+    /// Give it a message (a line, or several) to act on; never where it would run as a
+    /// command. None if it went through, else why not, in a few words.
     fn tell(&self, a: &Agent, msg: &str) -> Res<Option<String>>;
 
     /// Have it take in now a message it was given while it works, which waits in its queue.
@@ -126,7 +126,8 @@ pub trait Host: Sync {
     /// Answer its question with one of the options' keys (`question`'s).
     fn answer(&self, a: &Agent, key: &str) -> Res<()>;
 
-    /// Is something half-typed in its input, which a message given now would send along?
+    /// Is something half-typed in its input, which a message given now would send along (or
+    /// run, in shell mode)?
     fn has_draft(&self, a: &Agent) -> Res<bool>;
 
     /// The message it suggests sending it next, while it's idle with nothing typed; None

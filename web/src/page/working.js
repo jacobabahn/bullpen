@@ -83,7 +83,7 @@ function heardWorking(e) {
 }
 
 /** A message from here was typed into its agent's pane. (`over`: the turn it was taken into
- * was heard to end.) */
+ * was heard to end, or it isn't known any more whether its agent works.) */
 function workSoon(s) {
   working.soon = { s, until: Date.now() + SOON };
   setTimeout(drawWorking, SOON + 50);

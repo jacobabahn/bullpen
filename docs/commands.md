@@ -207,8 +207,8 @@ was taken in. What it's writing or reading is cut short; a running command goes 
 background (so it's refused with a `!` command queued, which would stop it). `--queued` types nothing (the message is queued already), and `--others N` lets N
 other queued messages go too, since one press sends them all. See [Send now](web.md#send-now).
 It never types into a prompt the worker is at (its keys would answer it) or into
-something half-typed in its input box (which Enter would send along): it says so and
-sends nothing.
+something half-typed in its input box (which Enter would send along), or an input box in shell
+mode, empty or not (where Enter would run it as a command): it says so and sends nothing.
 
 ## Conventional commits
 
