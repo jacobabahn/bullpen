@@ -78,14 +78,9 @@ pub fn cmd_verdict(argv: &[String]) -> Res<i32> {
     remove_scratch(&r)?; // the findings are copied: the reviewer's own files can go
     let rounds = rounds(&repo);
     let reviewer = agent(&t, "reviewer");
-    let rev_chat = crate::chat_ids::own_in(s(&r, "block"));
     unindex_block(s(&r, "block"))?;
     if let Some(Value::Object(r)) = t.get_mut("review") {
-        if let Some(chat) = rev_chat {
-            // `verdict` closes the reviewer's pane before its turn can end, so an agent
-            // without `--session-id` (like `agy`) never fires its Stop hook on a one-turn review.
-            r.insert("chat".into(), json!(chat));
-        }
+        crate::chat_ids::keep_own(r);
         r.insert("verdict".into(), json!(if approve { "approved" } else { "changes" }));
         r.insert("findings".into(), json!(findings));
         r.insert("block".into(), Value::Null);

@@ -19,7 +19,7 @@ use crate::args::{flag, Arg, Args};
 use crate::asked::Asked;
 use crate::coordinators::{alive, coordinators};
 use crate::news::kind::Kind;
-use crate::news::{follow_cmd, news, wait_cmd, Opts};
+use crate::news::{agy, follow_cmd, hook, news, Opts};
 use bullpen_core::json::{s, truthy, Obj};
 use bullpen_core::paths::{prompts, state};
 use bullpen_core::repo::{known_repos, repo_root};
@@ -97,16 +97,10 @@ const SECTIONS_MARK: &str = "{{sections}}\n";
 /// The sections a guide has only when they apply, in the guide's order: the file in
 /// `prompts/coordinator/`, its heading, and whether the repo's guide has it.
 const SECTIONS: &[(&str, &str, fn(&Repo, &Asked) -> Res<bool>)] = &[
-    ("news-wake", "News by wake", |r, _| {
-        Ok(r.cfg_str("news") == "wake" && !crate::news::hook::antigravity(r))
-    }),
-    ("news-wake-agy", "News by wake (Antigravity)", |r, _| {
-        Ok(r.cfg_str("news") == "wake" && crate::news::hook::antigravity(r))
-    }),
+    ("news-wake", "News by wake", |r, _| Ok(r.cfg_str("news") == "wake")),
     ("news-monitor", "News by monitor", |r, _| {
         Ok(r.cfg_str("news") == "monitor")
     }),
-    ("news-wait", "News by wait", |r, _| Ok(r.cfg_str("news") == "wait")),
     ("prs", "Pull requests", |r, asked| asked.has_origin(r)),
     ("auto-accept", "Auto-accept", |r, _| {
         Ok(on(r, "auto_accept") || (on(r, "pickup") && on(r, "pickup_auto_accept")))
@@ -120,6 +114,16 @@ fn on(repo: &Repo, key: &str) -> bool {
     truthy(repo.cfg.get(key))
 }
 
+/// A section's text: for an Antigravity coordinator, news by wake has one of its own.
+fn section_text(repo: Option<&Repo>, name: &str) -> Res<String> {
+    let file = match name {
+        "news-wake" if repo.is_some_and(hook::antigravity) => "news-wake-agy",
+        name => name,
+    };
+    let text = read_text(&prompts().join("coordinator").join(format!("{file}.md")))?;
+    Ok(text.replace("{{wait}}", &agy::wait_command()))
+}
+
 /// The coordinator's guide for the repo, with the sections that apply to it (None:
 /// every section) and this bullpen's own path in its commands.
 pub fn guide_text(repo: Option<&Repo>, asked: &Asked) -> Res<String> {
@@ -129,15 +133,14 @@ pub fn guide_text(repo: Option<&Repo>, asked: &Asked) -> Res<String> {
             Some(r) => applies(r, asked)?,
             None => true,
         } {
-            let text = read_text(&prompts().join("coordinator").join(format!("{name}.md")))?;
+            let text = section_text(repo, name)?;
             sections += &format!("{}\n\n", text.trim_end());
         }
     }
     let text = read_text(&prompts().join("coordinator.md"))?;
     Ok(text
         .replace(SECTIONS_MARK, &sections)
-        .replace("{{follow}}", &follow_cmd())
-        .replace("{{wait}}", &wait_cmd()))
+        .replace("{{follow}}", &follow_cmd()))
 }
 
 /// The guide as a file, for the coordinator's system prompt.
@@ -325,11 +328,9 @@ fn sections_news(gone: &[String], came: &[Section]) -> Option<(String, Vec<Strin
 
 /// A section's lines as a guide has them (`prompts/coordinator/<name>.md`), for a
 /// message that carries it.
-pub fn section_lines(name: &str) -> Res<Vec<String>> {
-    let text = read_text(&prompts().join("coordinator").join(format!("{name}.md")))?;
-    let text = text
-        .replace("{{follow}}", &follow_cmd())
-        .replace("{{wait}}", &wait_cmd());
+pub fn section_lines(repo: &Repo, name: &str) -> Res<Vec<String>> {
+    let text = section_text(Some(repo), name)?;
+    let text = text.replace("{{follow}}", &follow_cmd());
     Ok(splitlines(text.trim_end()).into_iter().map(String::from).collect())
 }
 

@@ -7,7 +7,6 @@ fn shells_as_the_regex_finds_them() {
         "1 shell still running",
         "3 Background Shells",
         "x 1 shell",
-        "? for shortcuts   Gemini 3.8 Flash · low · 1 task(s) · /tasks",
     ] {
         assert!(shell_re_search(yes), "{yes}");
     }
@@ -51,21 +50,4 @@ fn the_screen_says_working_blocked_or_idle() {
     assert_eq!(screen_state("Do you want to proceed?\n❯ 1. Yes\n"), Some("blocked"));
     assert_eq!(screen_state("done\n❯ \n"), Some("idle"));
     assert_eq!(screen_state("$ ls\n"), None);
-    // Antigravity (`agy`)
-    assert_eq!(
-        screen_state("Running...\nesc to cancel    Gemini 4 Neon · high\n"),
-        Some("working")
-    );
-    assert_eq!(
-        screen_state("Run this command?\n> 1. Yes, run command\nesc to cancel\n"),
-        Some("blocked")
-    );
-    assert_eq!(
-        screen_state("Do you trust the contents of this project?\n> Yes, I trust this folder\n"),
-        Some("blocked")
-    );
-    assert_eq!(
-        screen_state("──────────\n>\n──────────\n? for shortcuts\n"),
-        Some("idle")
-    );
 }

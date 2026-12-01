@@ -32,14 +32,10 @@ fn an_up_again_says_what_was_running_and_what_started() {
 #[test]
 fn the_first_message_has_the_rules_read_before_ls() {
     assert_eq!(
-        first_message("/r", "/b/bullpen", "type"),
+        first_message("/r", "/b/bullpen", ""),
         "You are the bullpen coordinator for /r. The bullpen CLI is /b/bullpen. Run `/b/bullpen rules` and \
          `/b/bullpen ls`, then say in one short line that you are ready."
     );
-    let m = first_message("/r", "bp", "monitor");
+    let m = first_message("/r", "bp", "News comes by monitor: start it first");
     assert!(m.contains("bp. News comes by monitor: start it first, as your guide says. Run `bp rules` and `bp ls`,"));
-    let w = first_message("/r", "bp", "wait");
-    assert!(w.contains(
-        "bp. News comes by wait: start it in the background first, as your guide says. Run `bp rules` and `bp ls`,"
-    ));
 }

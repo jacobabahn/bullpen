@@ -68,9 +68,9 @@ pub struct Where {
     pub agent: Value,
     whose: Agent,
     chat: String,
-    transcript: Option<PathBuf>,
     pub cwd: PathBuf,
-    repo_dir: Option<PathBuf>,
+    /// its repo's state folder, when the agent is Antigravity
+    agy: Option<PathBuf>,
     /// a transcript matched by title is its own only if written since then
     since: Option<SystemTime>,
 }
@@ -91,26 +91,18 @@ pub fn locate(snapshot: &Value, t: &Target) -> Result<Where, Missing> {
         .flatten()
         .find(|r| text(r, "name") == t.repo)
         .ok_or_else(|| Missing::Unknown(format!("no repo named {}", t.repo)))?;
-    let repo_dir = match text(repo, "dir") {
-        "" => None,
-        d => Some(PathBuf::from(d)),
-    };
+    let dir = PathBuf::from(text(repo, "dir"));
     let entries = repo.get("coordinators").and_then(Value::as_array);
     if let Some(c) = entries.into_iter().flatten().find(|c| text(c, "id") == t.id) {
         if t.reviewer {
             return Err(Missing::Wrong(format!("{} is a coordinator: it has no reviewer", t.id)));
         }
-        let transcript = match text(&c["chat"], "transcript") {
-            "" => None,
-            p => Some(PathBuf::from(p)),
-        };
         return Ok(Where {
             agent: json!({"repo": t.repo, "id": t.id, "who": "coordinator"}),
             whose: Agent::Coordinator(t.repo.clone()),
             chat: text(&c["chat"], "session").into(),
-            transcript,
             cwd: text(repo, "root").into(),
-            repo_dir,
+            agy: (c["chat"]["agy"] == true).then_some(dir),
             since: parse(text(&c["chat"], "since")).map(SystemTime::from),
         });
     }
@@ -121,6 +113,10 @@ pub fn locate(snapshot: &Value, t: &Target) -> Result<Where, Missing> {
         .filter_map(|e| e.get("task").and_then(Value::as_object))
         .find(|task| task.get("id").and_then(Value::as_str) == Some(t.id.as_str()))
         .ok_or_else(|| Missing::Unknown(format!("no task or coordinator {} in {}", t.id, t.repo)))?;
+    let runs = match t.reviewer {
+        true => bullpen_core::json::obj(task, "review"),
+        false => task,
+    };
     Ok(Where {
         agent: json!({"repo": t.repo, "id": t.id, "who": t.who()}),
         whose: match t.reviewer {
@@ -128,9 +124,8 @@ pub fn locate(snapshot: &Value, t: &Target) -> Result<Where, Missing> {
             false => Agent::Worker(t.id.clone()),
         },
         chat: chat::recorded(task, t.reviewer).into(),
-        transcript: None,
         cwd: task.get("worktree").and_then(Value::as_str).unwrap_or("").into(),
-        repo_dir,
+        agy: bullpen_core::task::runs_agy(runs).then_some(dir),
         since: None,
     })
 }
@@ -138,16 +133,10 @@ pub fn locate(snapshot: &Value, t: &Target) -> Result<Where, Missing> {
 impl Where {
     /// Its transcript, and how it was found; why not, when there's none (yet).
     pub fn find(&self) -> Result<(PathBuf, Source), Unfound> {
-        chat::find_in(
-            &chat::projects(),
-            &chat::agy_brain(),
-            &self.chat,
-            self.transcript.as_deref(),
-            &self.cwd,
-            &self.whose,
-            self.repo_dir.as_deref(),
-            self.since,
-        )
+        match &self.agy {
+            Some(dir) => chat::agy::find(&chat::agy::brain(), &self.chat, &self.cwd, &self.whose, dir, self.since),
+            None => chat::find(&chat::projects(), &self.chat, &self.cwd, &self.whose, self.since),
+        }
     }
 
     /// Whether a transcript found like this may be about to give way to the one recorded,
@@ -176,6 +165,9 @@ pub fn answer(w: &Where, found: Result<Source, Unfound>, page: Option<Value>) ->
     let mut agent = w.agent.clone();
     agent["title"] = page["title"].clone();
     agent["mode"] = page["mode"].clone();
+    if w.agy.is_some() {
+        agent["agy"] = json!(true);
+    }
     json!({
         "agent": agent,
         "source": found.map_or("none", Source::word),
@@ -225,10 +217,7 @@ fn questions_only(questions: &Value) -> Vec<Value> {
     qs.map(|q| {
         let options = q.get("options").and_then(Value::as_array).into_iter().flatten();
         let options: Vec<Value> = options
-            .map(|o| match o.as_str() {
-                Some(label) => json!({"label": label, "description": ""}),
-                None => json!({"label": text(o, "label"), "description": text(o, "description")}),
-            })
+            .map(|o| json!({"label": text(o, "label"), "description": text(o, "description")}))
             .collect();
         json!({
             "question": text(q, "question"),

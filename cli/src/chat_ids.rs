@@ -5,9 +5,12 @@
 //! (`--resume <chat>`), never the newest in the folder. An agent that isn't Claude Code
 //! gets neither flag. The Stop hooks move a `chat` that changed (stop_hook/whose.rs).
 
+use bullpen_core::chat::{agy, Agent};
 use bullpen_core::json::{s, Obj};
-use bullpen_core::task::{is_antigravity, is_claude};
+use bullpen_core::task::{is_antigravity, is_claude, runs_agy};
+use bullpen_core::Repo;
 use std::io::Read;
+use std::path::Path;
 
 /// A new random UUID (version 4), as Claude Code's `--session-id` takes it.
 pub fn new_id() -> String {
@@ -48,28 +51,65 @@ pub fn start(cmd: &[String]) -> Option<(String, Vec<String>)> {
 /// newest conversation in its worktree, as does a worker that isn't Claude Code.
 pub fn resume(cmd: &[String], t: &Obj) -> (Option<String>, Vec<String>) {
     match s(t, "chat") {
-        id if (is_claude(cmd) || is_antigravity(cmd)) && !id.is_empty() => {
-            (Some(id.into()), vec!["--resume".into(), id.into()])
-        }
+        id if is_claude(cmd) && !id.is_empty() => (Some(id.into()), vec!["--resume".into(), id.into()]),
         _ => (None, vec!["--continue".into()]),
     }
 }
 
-/// The conversation ID of the agent running this command, from its shell environment
-/// (`CLAUDE_CODE_SESSION_ID` or `ANTIGRAVITY_CONVERSATION_ID`).
-pub fn own() -> Option<String> {
-    ["CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"]
-        .into_iter()
-        .find_map(|k| std::env::var(k).ok().filter(|id| !id.is_empty()))
-}
-
-/// `own()`, only when this command runs inside `block`'s pane (`REX_BLOCK == block`), so
-/// a command run by hand or from another agent's pane never overwrites an agent's `chat`.
-pub fn own_in(block: &str) -> Option<String> {
-    if block.is_empty() || std::env::var("REX_BLOCK").ok().as_deref() != Some(block) {
+/// resume, for a worker of a repo, whichever agent it is and was: None when it has no
+/// conversation to go on with, so it begins anew (it was another agent). An Antigravity
+/// worker has its own (the one recorded, else the one that opens with its task), never the
+/// newest in its worktree, which may be its reviewer's.
+pub fn resume_in(repo: &Repo, cmd: &[String], t: &Obj) -> Option<(Option<String>, Vec<String>)> {
+    if is_antigravity(cmd) != runs_agy(t) {
         return None;
     }
-    own()
+    if !is_antigravity(cmd) {
+        return Some(resume(cmd, t));
+    }
+    let found = || {
+        let (brain, who) = (agy::brain(), Agent::Worker(s(t, "id").into()));
+        let path = agy::find(&brain, "", Path::new(s(t, "worktree")), &who, &repo.dir, None)
+            .ok()?
+            .0;
+        let id = path.strip_prefix(&brain).ok()?.iter().next()?;
+        Some(id.to_string_lossy().into_owned())
+    };
+    let recorded = Some(s(t, "chat").to_string()).filter(|id| !id.is_empty());
+    let id = recorded.or_else(found)?;
+    Some((Some(id.clone()), vec!["--conversation".into(), id]))
+}
+
+/// The conversation of the agent whose command this is: Claude Code's
+/// CLAUDE_CODE_SESSION_ID, or Antigravity's ANTIGRAVITY_CONVERSATION_ID.
+pub fn own() -> Option<String> {
+    var("CLAUDE_CODE_SESSION_ID").or_else(own_agy)
+}
+
+fn own_agy() -> Option<String> {
+    var("ANTIGRAVITY_CONVERSATION_ID")
+}
+
+fn var(key: &str) -> Option<String> {
+    std::env::var(key).ok().filter(|v| !v.is_empty())
+}
+
+/// Does Antigravity run this command, and not Claude Code?
+pub fn in_agy() -> bool {
+    var("CLAUDE_CODE_SESSION_ID").is_none() && own_agy().is_some()
+}
+
+/// Keep the conversation of an Antigravity agent (a task's worker, or its review's reviewer)
+/// that runs this in its own pane: bullpen can't pick it as it picks Claude Code's, and its
+/// Stop hook may come too late (a reviewer's pane closes with its verdict).
+pub fn keep_own(record: &mut Obj) {
+    let here = std::env::var("REX_BLOCK").unwrap_or_default();
+    if !runs_agy(record) || here.is_empty() || here != s(record, "block") {
+        return;
+    }
+    if let Some(id) = own_agy() {
+        record.insert("chat".into(), serde_json::json!(id));
+    }
 }
 
 #[cfg(test)]

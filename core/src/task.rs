@@ -17,7 +17,7 @@
 //! A ready task with nothing to merge says so in a field of its own (`nothing_to_merge`).
 //! ask and ok are said of the status they were set in, and end with it.
 
-use crate::json::{get, obj, s, truthy, Obj};
+use crate::json::{get, obj, py_str, s, truthy, Obj};
 use crate::repo::Repo;
 use crate::settings::{CLOSED, STOPPED, WAITING};
 use serde_json::{json, Value};
@@ -279,9 +279,25 @@ pub fn supports_model(cmd: &[String]) -> bool {
     is_claude(cmd) || is_antigravity(cmd)
 }
 
-/// Is model one of Claude Code's bare short aliases (not a valid Antigravity model ID)?
+/// Is model one of Claude Code's own aliases ("opus", "sonnet[1m]"), which isn't an
+/// Antigravity model's name?
 pub fn is_claude_alias(model: &str) -> bool {
-    matches!(model, "opus" | "sonnet" | "haiku")
+    let name = model.split('[').next().unwrap_or("");
+    matches!(name, "opus" | "sonnet" | "haiku" | "fable" | "best" | "opusplan")
+}
+
+/// Keep with an agent's record (a task, its review, a coordinator) that it runs Antigravity,
+/// or that it doesn't any more: `agent` is "agy", and there's none for any other agent.
+pub fn note_agent(record: &mut Obj, cmd: &[String]) {
+    match is_antigravity(cmd) {
+        true => _ = record.insert("agent".into(), json!("agy")),
+        false => _ = record.shift_remove("agent"),
+    }
+}
+
+/// Does the agent of this record run Antigravity?
+pub fn runs_agy(record: &Obj) -> bool {
+    s(record, "agent") == "agy"
 }
 
 /// For Antigravity (`agy`), trust `dir` for this session only via `--settings` so a new
@@ -297,20 +313,19 @@ pub fn with_agy_trust(cmd: &[String], dir: &str) -> Vec<String> {
     out
 }
 
-/// The command with an interactive agent's first message: claude's name and message,
-/// or Antigravity's `--prompt-interactive`. `resume` asks to carry on the last
-/// conversation (`--continue`). Other agents get the name and message bullpen always gave them.
-pub fn launch_argv(cmd: &[String], name: &str, first: &str, resume: bool) -> Vec<String> {
-    let mut out = cmd.to_vec();
-    if resume {
-        out.push("--continue".into());
-    }
-    if is_antigravity(cmd) {
-        out.extend(["--prompt-interactive".into(), first.into()]);
-    } else {
-        out.extend(["-n".into(), name.into(), first.into()]);
-    }
-    out
+/// The command with an interactive agent's name and first message, as Claude Code takes
+/// them; Antigravity takes no name, and its message as `--prompt-interactive`.
+pub fn launch_argv(cmd: &[String], name: &str, first: &str) -> Vec<String> {
+    let last = match is_antigravity(cmd) {
+        true => ["--prompt-interactive", first].to_vec(),
+        false => ["-n", name, first].to_vec(),
+    };
+    cmd.iter().cloned().chain(last.into_iter().map(String::from)).collect()
+}
+
+/// The model a setting gives an agent with this command: not a Claude alias, for Antigravity.
+pub fn usable_model(cmd: &[String], model: &Value) -> bool {
+    truthy(Some(model)) && !(is_antigravity(cmd) && is_claude_alias(&py_str(model)))
 }
 
 /// The --model a command gives, if any.
@@ -362,7 +377,7 @@ pub fn model_phrase(cmd: &[String], model: Option<&str>) -> String {
         return model_in(&with_model(cmd, model)).unwrap_or_else(|| "default (Antigravity picks)".into());
     }
     let what = cmd.first().map_or("empty", String::as_str);
-    format!("not set by bullpen: the command is {what}, not claude or agy")
+    format!("not set by bullpen: the command is {what}, not claude")
 }
 
 // ---------- a task in words ----------

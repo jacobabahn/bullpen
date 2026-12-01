@@ -7,6 +7,7 @@
 use super::rex::is_claude;
 use super::Agent;
 use crate::rex;
+use crate::screen::agy;
 use crate::screen::compacting_in;
 use crate::screen::prompt::read_prompt;
 use crate::screen::queue::{has_input_box, queue_in, Queue};
@@ -149,7 +150,9 @@ fn look(a: &Agent, ask: &Ask) -> Res<Look> {
 
 /// What's in the way in the pane, whatever is queued there.
 fn in_the_way(status: &Obj, plain: &str) -> Option<String> {
-    let why = if !is_claude(status) {
+    let why = if agy::has_input_box(plain) {
+        "Antigravity runs in its pane, and only Claude Code's queue can be sent now"
+    } else if !is_claude(status) {
         "Rex doesn't say that Claude Code runs in its pane"
     } else if s(status, "state") == "blocked" || read_prompt(plain).is_some() {
         "it's at a prompt, which comes first"

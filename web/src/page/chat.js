@@ -30,13 +30,10 @@ function toolsItem(item) {
     h("div", { class: "calls" }, (item.calls || []).map(callLine)));
 }
 
-const WORDS = new Set([
-  "Agent", "Task", "WebSearch", "Skill", "ToolSearch",
-  "invoke_subagent", "search_web", "send_message", "schedule", "update_steps",
-]);
-/** Is what a call did in words (an agent's task, Bash/run_command's description), not
- * code? A Bash or run_command call with a description says it as it is while it runs. */
-const words = (c) => WORDS.has(c.name) || ((c.name === "Bash" || c.name === "run_command") && !!c.what && c.doing === c.what);
+const WORDS = new Set(["Agent", "Task", "WebSearch", "Skill", "ToolSearch", "invoke_subagent", "search_web", "send_message", "schedule"]);
+/** Is what a call did in words (an agent's task, Bash's description), not code? A Bash
+ * call (Antigravity's run_command) with a description says it as it is while it runs (items.rs, doing). */
+const words = (c) => WORDS.has(c.name) || (["Bash", "run_command"].includes(c.name) && !!c.what && c.doing === c.what);
 function callLine(c) {
   const st = c.state === "done" ? h("span", { class: "st ok", title: "Done" }, "✓")
     : c.state === "failed" ? h("span", { class: "st bad" }, "failed")
@@ -129,7 +126,7 @@ function drawItems(toEnd) {
     if (chat.more) kids.push(h("button", { class: "btn earlier", type: "button", id: "earlier" }, "Earlier"));
     if (chat.source === "none" || !chat.items.length) {
       kids.push(h("div", { class: "empty" }, h("b", {}, "No chat to show"),
-        chat.source === "none" ? chat.why || "Its transcript wasn't found: it may not have started, or its agent isn't supported." : "Nothing has been said yet."));
+        chat.source === "none" ? chat.why || (onAgy() ? "Its Antigravity transcript wasn't found: it may not have started." : "Its Claude Code transcript wasn't found: it may not have started, or it isn't Claude Code.") : "Nothing has been said yet."));
     }
     chat.items.forEach((item, i) => {
       const el = itemEl(item, sel);

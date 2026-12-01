@@ -1,6 +1,7 @@
 //! `config --news <value>`: what switching how news reaches the coordinators sets off.
 //!
-//! - To `wake`: refused, with the reason, unless the coordinator is Claude Code; the
+//! - To `wake`: refused, with the reason, unless the coordinator is Claude Code (or
+//!   Antigravity: agy.rs); the
 //!   hook is written (hook.rs). Running coordinators get one last typed line, which
 //!   also gives each a turn: the hook is read by the running session, so that turn's
 //!   end parks its first waiter.
@@ -30,12 +31,8 @@ pub fn switched(repo: &Repo, was: &str) -> Res<Vec<String>> {
         }
         hook::install(repo)?;
     }
-    if now == "monitor" && !hook::claude(repo) {
-        let runs = hook::program(repo).map_or("nothing".to_string(), |p| format!("`{p}`"));
-        return fail(format!(
-            "news by monitor needs Claude Code's Monitor tool, and this repo's coordinator_cmd runs {runs}: \
-             use `bullpen config --news type` (the default), which works with any coordinator agent"
-        ));
+    if now == "monitor" && hook::antigravity(repo) {
+        return fail(super::agy::NO_MONITOR);
     }
     if now == was {
         return Ok(Vec::new());
@@ -50,27 +47,20 @@ pub fn switched(repo: &Repo, was: &str) -> Res<Vec<String>> {
         if let Err(e) = hook::remove(repo) {
             eprintln!("bullpen: the news hook wasn't removed: {e}. `bullpen doctor --fix` removes it.");
         }
-        // Claude's `--wake` hook exits silently when cleared; Antigravity's `--wait` sees the
-        // new mode on its next poll tick and prints a clear stop line to stdout.
         if !hook::antigravity(repo) {
             for cid in &ids {
                 super::wake::end_waiter(repo, cid)?;
             }
-        }
+        } // a `news --wait` says why it ends, once the setting is saved
     }
-    let agy = hook::antigravity(repo);
     let line = match now {
         "monitor" => format!(
             "{NEWS_MARK}news now comes by monitor and is no longer typed: start the Monitor tool now, as this \
              section of your guide says:"
         ),
-        "wait" => format!(
-            "{NEWS_MARK}news now comes by wait and is no longer typed: start `bullpen news --wait` in the \
-             background now, as this section of your guide says:"
-        ),
-        "wake" if agy => format!(
-            "{NEWS_MARK}news now wakes you via a Stop hook and background waiter and is no longer typed: start \
-             `bullpen news --wait` in the background now, as this section of your guide says:"
+        "wake" if hook::antigravity(repo) => format!(
+            "{NEWS_MARK}news is no longer typed: you wait for it with `bullpen news --wait`, which wakes you when it \
+             ends. Start it now, as this section of your guide says:"
         ),
         "wake" => format!(
             "{NEWS_MARK}news now wakes you by itself and is no longer typed: there is nothing to start, and a \
@@ -80,12 +70,7 @@ pub fn switched(repo: &Repo, was: &str) -> Res<Vec<String>> {
         // typed again: the follower or the waiter says so as it ends
         _ => return Ok(ids),
     };
-    let section_name = if now == "wake" && agy {
-        "news-wake-agy".to_string()
-    } else {
-        format!("news-{now}")
-    };
-    let section = crate::guide::section_lines(&section_name)?;
+    let section = crate::guide::section_lines(repo, &format!("news-{now}"))?;
     let line = std::iter::once(line)
         .chain(section)
         .collect::<Vec<_>>()

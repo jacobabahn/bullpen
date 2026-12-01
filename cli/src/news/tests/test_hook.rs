@@ -95,23 +95,3 @@ fn settings_of_another_shape_are_refused_not_rewritten() {
     assert!(put(&mut st, CMD).unwrap());
     assert_eq!(st["hooks"]["Stop"].as_array().unwrap().len(), 3);
 }
-
-#[test]
-fn antigravity_put_take_and_current_leave_other_hooks_alone() {
-    let mut hooks = obj(json!({
-        "my-lint": {"PostToolUse": [{"matcher": "run_command", "hooks": [{"type": "command", "command": "lint"}]}]}
-    }));
-    assert!(put_agy(&mut hooks, CMD));
-    assert!(!put_agy(&mut hooks, CMD));
-    assert!(current_agy(&hooks, CMD));
-    assert_eq!(found_agy(&hooks), vec![("Stop", CMD.to_string())]);
-    assert!(hooks.contains_key("my-lint"));
-    let next = "/new/bin/bullpen news --wake";
-    assert!(!current_agy(&hooks, next));
-    assert!(put_agy(&mut hooks, next));
-    assert!(current_agy(&hooks, next));
-    assert!(take_agy(&mut hooks));
-    assert!(!take_agy(&mut hooks));
-    assert!(found_agy(&hooks).is_empty());
-    assert!(hooks.contains_key("my-lint"));
-}

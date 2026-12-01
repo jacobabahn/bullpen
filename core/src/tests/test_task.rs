@@ -311,11 +311,11 @@ fn models_in_agent_commands() {
     assert_eq!(model_phrase(&cmd(&["claude"]), None), "default (Claude Code picks)");
     assert_eq!(
         model_phrase(&cmd(&["codex"]), None),
-        "not set by bullpen: the command is codex, not claude or agy"
+        "not set by bullpen: the command is codex, not claude"
     );
     assert_eq!(
         model_phrase(&[], None),
-        "not set by bullpen: the command is empty, not claude or agy"
+        "not set by bullpen: the command is empty, not claude"
     );
 }
 
@@ -323,7 +323,7 @@ fn models_in_agent_commands() {
 fn antigravity_commands_and_models() {
     let claude = cmd(&["claude", "--permission-mode", "auto"]);
     assert_eq!(
-        launch_argv(&claude, "BP-3: Fix it", "Read your brief", false),
+        launch_argv(&claude, "BP-3: Fix it", "Read your brief"),
         cmd(&[
             "claude",
             "--permission-mode",
@@ -331,39 +331,17 @@ fn antigravity_commands_and_models() {
             "-n",
             "BP-3: Fix it",
             "Read your brief"
-        ])
-    );
-    assert_eq!(
-        launch_argv(&claude, "BP-3: Fix it", "Carry on", true),
-        cmd(&[
-            "claude",
-            "--permission-mode",
-            "auto",
-            "--continue",
-            "-n",
-            "BP-3: Fix it",
-            "Carry on"
         ])
     );
     let agy = cmd(&["/usr/local/bin/agy", "--dangerously-skip-permissions"]);
     assert!(is_antigravity(&agy) && !is_antigravity(&claude) && supports_model(&agy));
     assert_eq!(
-        launch_argv(&agy, "ignored", "Read your brief", false),
+        launch_argv(&agy, "ignored", "Read your brief"),
         cmd(&[
             "/usr/local/bin/agy",
             "--dangerously-skip-permissions",
             "--prompt-interactive",
             "Read your brief"
-        ])
-    );
-    assert_eq!(
-        launch_argv(&agy, "ignored", "Carry on", true),
-        cmd(&[
-            "/usr/local/bin/agy",
-            "--dangerously-skip-permissions",
-            "--continue",
-            "--prompt-interactive",
-            "Carry on"
         ])
     );
     assert_eq!(
@@ -376,7 +354,7 @@ fn antigravity_commands_and_models() {
         ])
     );
     // bare Claude aliases are ignored for agy so Claude defaults don't break it
-    for alias in ["opus", "sonnet", "haiku"] {
+    for alias in ["opus", "sonnet", "haiku", "opus[1m]", "fable"] {
         assert_eq!(with_model(&agy, Some(alias)), agy);
         assert_eq!(model_phrase(&agy, Some(alias)), "default (Antigravity picks)");
     }
@@ -399,6 +377,11 @@ fn antigravity_commands_and_models() {
     let agy_with_settings = cmd(&["agy", "--settings", r#"{"mode":"auto"}"#]);
     assert_eq!(with_agy_trust(&agy_with_settings, "/tmp/wt"), agy_with_settings);
     assert_eq!(with_agy_trust(&claude, "/tmp/wt"), claude);
+    let mut record = Obj::new();
+    note_agent(&mut record, &agy);
+    assert!(runs_agy(&record));
+    note_agent(&mut record, &claude);
+    assert!(record.is_empty());
 }
 
 #[test]

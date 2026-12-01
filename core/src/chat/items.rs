@@ -6,6 +6,7 @@
 //! its `id` as it changes (a tool line whose call finished, a question answered, a
 //! queued message taken in).
 
+use super::agy;
 use super::pastes::{self, Part};
 use super::records::{self, str_at, Call, Outcome, Record};
 use crate::marks::{behind_margin, NEWS};
@@ -114,13 +115,11 @@ pub struct Chat {
     removed: HashSet<String>,
     changed: BTreeSet<usize>,
     started: bool,
-    /// Working directory of the agent, used to shorten absolute paths when transcript
-    /// records (such as Antigravity's) don't carry a per-record `cwd`.
+    /// where the agent runs, as Antigravity's calls don't say
     cwd: String,
-    /// Call IDs from an Antigravity `PLANNER_RESPONSE` waiting for positional `GENERIC`
-    /// results, and the step/message they came from.
-    pending_positional: VecDeque<String>,
-    pending_message: String,
+    /// Antigravity's calls that wait for their results, which come in this order, and the
+    /// step that made them
+    unanswered: (String, VecDeque<String>),
     pub title: Option<String>,
     pub mode: Option<String>,
 }
@@ -185,11 +184,16 @@ impl Chat {
     }
 
     pub fn record(&mut self, r: Record) {
+        if matches!(
+            r,
+            Record::Typed { .. } | Record::Said { .. } | Record::Compacted { .. } | Record::Error { .. }
+        ) {
+            self.unanswered.1.clear();
+        }
         match r {
             Record::Title(t) => self.title = Some(t),
             Record::Mode(m) => self.mode = Some(m),
             Record::Typed { uuid, at, text } => {
-                self.pending_positional.clear();
                 self.unqueue(bash_input(&text).unwrap_or(&text));
                 self.typed(uuid, at, text);
             }
@@ -210,20 +214,11 @@ impl Chat {
                 at,
                 message,
                 text,
-            } => {
-                self.pending_positional.clear();
-                self.said(uuid, at, message, text);
-            }
+            } => self.said(uuid, at, message, text),
             Record::Call(c) => self.call(c),
             Record::Worked { uuid, at, ms } => _ = self.push(uuid, at, Kind::Worked { ms }),
-            Record::Compacted { uuid, at } => {
-                self.pending_positional.clear();
-                _ = self.push(uuid, at, Kind::Compacted);
-            }
-            Record::Error { uuid, at, text } => {
-                self.pending_positional.clear();
-                _ = self.push(uuid, at, Kind::Error { text });
-            }
+            Record::Compacted { uuid, at } => _ = self.push(uuid, at, Kind::Compacted),
+            Record::Error { uuid, at, text } => _ = self.push(uuid, at, Kind::Error { text }),
             Record::Queued { at, text } => self.queue(at, text),
             Record::Unqueued { text, delivery } => {
                 self.unqueue(&text);
@@ -283,28 +278,25 @@ impl Chat {
         }
     }
 
-    /// A tool call joins the open tool line, or starts one; an AskUserQuestion /
-    /// ask_question is an item of its own.
+    /// A tool call joins the open tool line, or starts one; an AskUserQuestion is an
+    /// item of its own.
     fn call(&mut self, mut c: Call) {
         if c.id.is_empty() || self.calls.contains_key(&c.id) {
             return;
         }
-        if c.cwd.is_empty() && !self.cwd.is_empty() {
+        if agy::is_call(&c.id) {
             c.cwd = self.cwd.clone();
-        }
-        if c.id.starts_with("step-") {
-            if self.pending_message != c.message {
-                self.pending_positional.clear();
-                self.pending_message = c.message.clone();
+            if self.unanswered.0 != c.message {
+                self.unanswered = (c.message.clone(), VecDeque::new());
             }
-            self.pending_positional.push_back(c.id.clone());
+            self.unanswered.1.push_back(c.id.clone());
+            if c.name == "ask_question" {
+                c.name = "AskUserQuestion".into();
+                c.input["questions"] = agy::questions(c.input.get("questions"));
+            }
         }
-        if c.name == "AskUserQuestion" || c.name == "ask_question" {
-            let questions = if c.name == "ask_question" {
-                normalize_agy_questions(c.input.get("questions"))
-            } else {
-                c.input.get("questions").cloned().unwrap_or(Value::Null)
-            };
+        if c.name == "AskUserQuestion" {
+            let questions = c.input.get("questions").cloned().unwrap_or(Value::Null);
             let kind = Kind::Question {
                 questions,
                 answers: None,
@@ -347,16 +339,11 @@ impl Chat {
     }
 
     /// A result completes its call; one whose call isn't in this chat is dropped.
-    fn result(&mut self, o: Outcome) {
-        let id = if o.id.is_empty() {
-            match self.pending_positional.pop_front() {
-                Some(id) => id,
-                None => return,
-            }
-        } else {
-            o.id.clone()
-        };
-        let Some(&(i, place)) = self.calls.get(&id) else {
+    fn result(&mut self, mut o: Outcome) {
+        if o.id.is_empty() {
+            o.id = self.unanswered.1.pop_front().unwrap_or_default();
+        }
+        let Some(&(i, place)) = self.calls.get(&o.id) else {
             return;
         };
         let error = o.error.then(|| first_lines(&untagged(&o.text), ERROR_LINES));
@@ -369,11 +356,10 @@ impl Chat {
                 },
                 None,
             ) => {
-                *answers = o
-                    .detail
-                    .get("answers")
-                    .cloned()
-                    .or_else(|| (!o.error).then(|| parse_agy_answers(questions, &o.text)).flatten());
+                *answers = match agy::is_call(&o.id) {
+                    true if !o.error => agy::answers(questions, &o.text),
+                    _ => o.detail.get("answers").cloned(),
+                };
                 *e = error;
             }
             (Kind::Tools { calls, until }, Some(k)) => {
@@ -597,14 +583,10 @@ fn old_lines(header: &str) -> Option<u32> {
 }
 
 /// Where a block of news starts on this line, and the block's form: what follows
-/// `<event>`, the Stop hook's "…from command "Stop": ", or an Antigravity background
-/// command's "Command output:".
+/// `<event>`, or the Stop hook's "…from command "Stop": ".
 fn block_start(line: &str) -> Option<(Form, &str)> {
     if let Some(p) = line.find("<event>") {
         return Some((Form::Monitor, &line[p + "<event>".len()..]));
-    }
-    if line.trim() == "Command output:" {
-        return Some((Form::Hook, ""));
     }
     let p = line.find(STOP_HOOK)?;
     let after = &line[p + STOP_HOOK.len()..];
@@ -624,13 +606,7 @@ fn block_end(line: &str, form: Form, margin: bool) -> Option<usize> {
 }
 
 const STOP_HOOK: &str = "Stop hook blocking error from command ";
-const BLOCK_ENDS: [&str; 5] = [
-    "</event>",
-    "</system-reminder>",
-    "</task-notification>",
-    "Log: file://",
-    "</SYSTEM_MESSAGE>",
-];
+const BLOCK_ENDS: [&str; 3] = ["</event>", "</system-reminder>", "</task-notification>"];
 
 /// A notification's text with its XML escapes undone.
 fn unescape(s: &str) -> String {
@@ -661,87 +637,17 @@ fn is_task_id(w: &str) -> bool {
         && num.chars().all(|c| c.is_ascii_digit())
 }
 
-/// The brief a first message names: the last part of its first `.md` path on its opening
-/// line (ignoring any inline coordinator guide appended on later lines).
+/// The brief a first message names: the last part of its first `.md` path.
 fn brief_file(text: &str) -> Option<String> {
-    let first_line = text.lines().next().unwrap_or("");
-    let words = first_line
+    let words = text
         .split_whitespace()
         .map(|w| w.trim_end_matches(|c: char| ",.;:)`'\"".contains(c)));
     let path = words.into_iter().find(|w| w.ends_with(".md"))?;
     Some(path.rsplit('/').next().unwrap_or(path).to_string())
 }
 
-/// Convert Antigravity's `ask_question` questions array (`options: [string]`,
-/// `is_multi_select`) into the shape `AskUserQuestion` and the web UI expect.
-fn normalize_agy_questions(v: Option<&Value>) -> Value {
-    let Some(qs) = v.and_then(Value::as_array) else {
-        return Value::Null;
-    };
-    let out: Vec<Value> = qs
-        .iter()
-        .map(|q| {
-            let options: Vec<Value> = q
-                .get("options")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .map(|o| match o.as_str() {
-                    Some(label) => json!({"label": label, "description": ""}),
-                    None => json!({"label": str_at(o, "label"), "description": str_at(o, "description")}),
-                })
-                .collect();
-            let multi = q
-                .get("is_multi_select")
-                .or_else(|| q.get("multiSelect"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            json!({
-                "question": str_at(q, "question"),
-                "header": str_at(q, "header"),
-                "multiSelect": multi,
-                "options": options,
-            })
-        })
-        .collect();
-    Value::Array(out)
-}
-
-/// Parse Antigravity's `ask_question` response text (`A1: <answer>\nA2: <answer>`) into
-/// `{ "<question>": "<answer>" }`.
-fn parse_agy_answers(questions: &Value, text: &str) -> Option<Value> {
-    let qs = questions.as_array()?;
-    let mut numbered: Vec<(usize, String)> = vec![];
-    for line in text.lines() {
-        let rest = line.strip_prefix('A');
-        let parsed = rest.and_then(|r| {
-            let (digits, body) = r.split_once(": ")?;
-            let n: usize = digits.parse().ok().filter(|&n| n >= 1)?;
-            Some((n, body.trim().to_string()))
-        });
-        if let Some(pair) = parsed {
-            numbered.push(pair);
-        } else if let Some((_, last)) = numbered.last_mut() {
-            if !line.trim().is_empty() {
-                last.push('\n');
-                last.push_str(line.trim());
-            }
-        }
-    }
-    if numbered.is_empty() {
-        return None;
-    }
-    let mut map = serde_json::Map::new();
-    for (n, ans) in numbered {
-        if let Some(q) = qs.get(n - 1).map(|q| str_at(q, "question")).filter(|q| !q.is_empty()) {
-            map.insert(q.to_string(), json!(ans));
-        }
-    }
-    (!map.is_empty()).then_some(Value::Object(map))
-}
-
-/// A call in a few words: Bash/run_command's description, else its command's first line;
-/// a file's path from the folder it ran in; an agent's description; a search's pattern.
+/// A call in a few words: Bash's description, else its command's first line; a file's
+/// path from the folder it ran in; an agent's description; a search's pattern.
 fn what(c: &Call) -> String {
     let i = &c.input;
     let w = match c.name.as_str() {
@@ -757,17 +663,14 @@ fn what(c: &Call) -> String {
         "read_file" | "write_file" | "edit_file" => relative(str_at(i, "Path"), &c.cwd),
         "NotebookEdit" => relative(str_at(i, "notebook_path"), &c.cwd),
         "Agent" | "Task" => str_at(i, "description").to_string(),
-        "invoke_subagent" => match str_at(i, "Role") {
-            "" => str_at(i, "TypeName").to_string(),
-            r => r.to_string(),
-        },
+        "invoke_subagent" => str_at(i, "Role").to_string(),
+        "manage_task" => str_at(i, "Action").to_string(),
+        "schedule" => str_at(i, "Prompt").lines().next().unwrap_or("").to_string(),
+        "send_message" => str_at(i, "Recipient").to_string(),
         "Grep" | "Glob" => str_at(i, "pattern").to_string(),
         "WebFetch" => str_at(i, "url").to_string(),
         "WebSearch" | "ToolSearch" | "search_web" => str_at(i, "query").to_string(),
         "Skill" => str_at(i, "skill").to_string(),
-        "manage_task" => str_at(i, "Action").to_string(),
-        "schedule" => str_at(i, "Prompt").lines().next().unwrap_or("").to_string(),
-        "send_message" => str_at(i, "Recipient").to_string(),
         _ => String::new(),
     };
     cut(w.trim(), WHAT_CHARS)
@@ -847,11 +750,13 @@ fn tally(tool: &str) -> (&'static str, &'static str, &'static str) {
     }
 }
 
-/// What a call's line says while it runs: Bash/run_command's description as it is, else
-/// the call's words after a verb: "Running python3 tests/run.py", "Reading cli/src/main.rs".
+/// What a call's line says while it runs: Bash's description as it is, else the
+/// call's words after a verb: "Running python3 tests/run.py", "Reading cli/src/main.rs".
 fn doing(c: &Call, what: &str) -> String {
-    if (c.name == "Bash" && !str_at(&c.input, "description").is_empty())
-        || (c.name == "run_command" && !str_at(&c.input, "toolSummary").is_empty())
+    let described = [("Bash", "description"), ("run_command", "toolSummary")];
+    if described
+        .iter()
+        .any(|(tool, key)| c.name == *tool && !str_at(&c.input, key).is_empty())
     {
         return what.to_string();
     }

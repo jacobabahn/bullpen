@@ -1,42 +1,41 @@
 //! The worker's Stop hook: what a worker that ended its turn is waiting on (docs/triage.md).
 //!
-//! When a Claude Code or Antigravity (`agy`) worker starts (`launch`), bullpen writes a
-//! Stop hook to its worktree: `.claude/settings.local.json` for Claude Code, or
-//! `.agents/hooks.json` for Antigravity (unless tracked in git; git-ignored through
-//! `.git/info/exclude`, so it goes with the worktree). On each Stop, the agent runs
-//! `bullpen _worker_stop <record>`, which writes the task's turn record
+//! When a Claude Code worker starts (`launch`), bullpen writes a Stop hook to its
+//! worktree's `.claude/settings.local.json` (git-ignored through `.git/info/exclude`, as
+//! the coordinator's news hook is; it goes with the worktree). On each Stop, Claude Code
+//! runs `bullpen _worker_stop <record>`, which writes the task's turn record
 //! (`turns/<ID>.json` in the repo's state folder, turn.rs): the background jobs the
 //! session still runs and the last thing the worker said. The reviewer, started in the
 //! same worktree, runs it too: its turns leave the record alone (whose.rs). The worker's end of turn
 //! (events/) reads it: a worker waiting on its own job isn't triage, and one that ended
 //! with a question has it in the triage line.
 //!
-//! The task keeps `stop_hook` (true for Claude Code, `"agy"` for Antigravity, once its
-//! hook was written: doctor checks those), `turn_at` (when its turn began: an older record
-//! is a past turn's) and `job` (what it waits on, while it does).
+//! An Antigravity worker's is in its worktree's `.agents/hooks.json` (agy_hooks.rs), and
+//! none where that isn't bullpen's to write.
+//!
+//! The task keeps `stop_hook` (true, or "agy", once its hook was written: doctor checks those),
+//! `turn_at` (when its turn began: an older record is a past turn's) and `job` (what it
+//! waits on, while it does).
 
+pub mod agy;
 pub mod turn;
 pub mod whose;
 
+use crate::agy_hooks;
 use crate::news::hook::{read, write};
 use bullpen_core::json::{s, truthy, Obj};
 use bullpen_core::paths::self_bin;
-use bullpen_core::proc::git;
 use bullpen_core::task::{is_antigravity, is_claude};
 use bullpen_core::text::shell_join;
 use bullpen_core::{Repo, Res};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-/// Claude Code's settings file, from the worktree's top.
+/// The settings file, from the worktree's top.
 pub const FILE: &str = ".claude/settings.local.json";
-/// Antigravity's hooks file, from the worktree's top.
-pub const AGY_FILE: &str = ".agents/hooks.json";
-/// The named hook key bullpen owns in `.agents/hooks.json`.
-pub const AGY_HOOK: &str = "bullpen-worker-stop";
 /// The internal command the hook runs.
 pub const COMMAND: &str = "_worker_stop";
-/// Seconds the agent gives the hook; it takes a few milliseconds.
+/// Seconds Claude Code gives the hook; it takes a few milliseconds.
 const TIMEOUT: u64 = 10;
 
 /// The task's turn record.
@@ -49,15 +48,9 @@ pub fn forget(repo: &Repo, id: &str) {
     let _ = std::fs::remove_file(record_path(repo, id));
 }
 
-/// Does this task use Antigravity's `.agents/hooks.json` Stop hook?
-pub fn is_agy_hook(t: &Obj) -> bool {
-    t.get("stop_hook").and_then(Value::as_str) == Some("agy")
-}
-
-/// The settings or hooks file in the task's worktree.
+/// The settings file in the task's worktree.
 pub fn path(t: &Obj) -> PathBuf {
-    let rel = if is_agy_hook(t) { AGY_FILE } else { FILE };
-    Path::new(s(t, "worktree")).join(rel)
+    Path::new(s(t, "worktree")).join(FILE)
 }
 
 /// What the hook runs. `|| true`: whatever happens to bullpen, the hook exits 0, so it
@@ -141,81 +134,54 @@ pub fn has(settings: &Obj, command: &str) -> bool {
         .any(|h| *h == want)
 }
 
-/// Put bullpen's named Stop hook into Antigravity's `.agents/hooks.json`, leaving other
-/// named hooks alone. True if that changed the file.
-pub fn put_agy(hooks: &mut Obj, command: &str) -> bool {
-    let want = json!({"Stop": [handler(command)]});
-    if hooks.get(AGY_HOOK) == Some(&want) {
-        return false;
-    }
-    hooks.insert(AGY_HOOK.into(), want);
-    true
+/// What Antigravity's runs: its answer is JSON, whatever happens to bullpen.
+fn agys_command(repo: &Repo, id: &str) -> String {
+    format!("{}; echo '{{}}'", command(repo, id))
 }
 
-/// Is bullpen's Stop hook, for this command, in Antigravity's `.agents/hooks.json`?
-pub fn has_agy(hooks: &Obj, command: &str) -> bool {
-    let want = handler(command);
-    hooks
-        .get(AGY_HOOK)
-        .and_then(|h| h.get("Stop"))
-        .and_then(Value::as_array)
-        .is_some_and(|list| list.iter().any(|h| *h == want))
-}
-
-/// Is `rel` tracked by git in `wt`? We never overwrite a tracked `.agents/hooks.json`.
-fn git_tracked(wt: &str, rel: &str) -> bool {
-    git(wt, &["ls-files", "--error-unmatch", rel], false).is_ok_and(|p| p.ok())
-}
-
-/// Write the Stop hook to the task's worktree when its worker is Claude Code or
-/// Antigravity (cmd: the command it starts with), and mark the task. A worker of another
-/// kind (or an Antigravity repo that commits `.agents/hooks.json`) gets none. Never fails
-/// the start: what went wrong is said on stderr, and doctor says it again.
+/// Write the Stop hook to the task's worktree when its worker is Claude Code (cmd: the
+/// command it starts with), and mark the task. A worker of another kind gets none. Never
+/// fails the start: what went wrong is said on stderr, and doctor says it again.
 pub fn install(repo: &Repo, t: &mut Obj, cmd: &[String]) {
-    let mark = if is_claude(cmd) {
-        json!(true)
-    } else if is_antigravity(cmd) {
-        json!("agy")
-    } else {
-        t.shift_remove("stop_hook");
-        return;
-    };
-    if !truthy(t.get("worktree")) {
-        return;
-    }
-    if mark == json!("agy") && git_tracked(s(t, "worktree"), AGY_FILE) {
-        t.shift_remove("stop_hook");
-        return;
-    }
-    let prev = t.insert("stop_hook".into(), mark);
-    if let Err(e) = rewrite(repo, t) {
-        eprintln!("{}: the worker's Stop hook wasn't written: {e}", s(t, "id"));
-        match prev {
-            Some(v) => {
-                t.insert("stop_hook".into(), v);
-            }
-            None => {
-                t.shift_remove("stop_hook");
-            }
+    if s(t, "stop_hook") == "agy" && !is_antigravity(cmd) {
+        t.shift_remove("stop_hook"); // it was Antigravity's
+        if let Err(e) = agy_hooks::take(repo, Path::new(s(t, "worktree")), agy_hooks::WORKER) {
+            eprintln!("{}: the worker's Stop hook wasn't removed: {e}", s(t, "id"));
         }
     }
+    if !(is_claude(cmd) || is_antigravity(cmd)) || !truthy(t.get("worktree")) {
+        return;
+    }
+    if is_antigravity(cmd) {
+        t.shift_remove("stop_hook");
+        if agy_hooks::refusal(Path::new(s(t, "worktree"))).is_some() {
+            return;
+        }
+        t.insert("stop_hook".into(), json!("agy"));
+        if let Err(e) = rewrite(repo, t) {
+            eprintln!("{}: the worker's Stop hook wasn't written: {e}", s(t, "id"));
+            t.shift_remove("stop_hook");
+        }
+        return;
+    }
+    if let Err(e) = rewrite(repo, t) {
+        eprintln!("{}: the worker's Stop hook wasn't written: {e}", s(t, "id"));
+        return;
+    }
+    t.insert("stop_hook".into(), json!(true));
 }
 
 /// Write (or bring up to date) the hook in the task's worktree.
 pub fn rewrite(repo: &Repo, t: &Obj) -> Res<()> {
+    if s(t, "stop_hook") == "agy" {
+        let (top, command) = (Path::new(s(t, "worktree")), agys_command(repo, s(t, "id")));
+        return agy_hooks::put(repo, top, agy_hooks::WORKER, &command).map(|_| ());
+    }
     let path = path(t);
     let mut settings = read(&path)?.unwrap_or_default();
-    let cmd = command(repo, s(t, "id"));
-    if is_agy_hook(t) {
-        crate::news::hook::ignore_file(repo, AGY_FILE)?;
-        if put_agy(&mut settings, &cmd) {
-            write(&path, &settings)?;
-        }
-    } else {
-        crate::news::hook::ignore(repo)?; // the exclude is the repository's: it covers each worktree
-        if put(&mut settings, &cmd) {
-            write(&path, &settings)?;
-        }
+    crate::news::hook::ignore(repo)?; // the exclude is the repository's: it covers each worktree
+    if put(&mut settings, &command(repo, s(t, "id"))) {
+        write(&path, &settings)?;
     }
     Ok(())
 }
@@ -226,18 +192,25 @@ pub fn missing(repo: &Repo, t: &Obj) -> Option<String> {
     if !truthy(t.get("stop_hook")) {
         return None;
     }
+    if s(t, "stop_hook") == "agy" {
+        let top = Path::new(s(t, "worktree"));
+        if agy_hooks::refusal(top).is_some() {
+            return None; // its branch has the file now
+        }
+        return match agy_hooks::current(top, agy_hooks::WORKER, &agys_command(repo, s(t, "id"))) {
+            Err(e) => Some(e.to_string()),
+            Ok(true) => None,
+            Ok(false) => Some(format!(
+                "{} doesn't have bullpen's Stop hook",
+                agy_hooks::path(top).display()
+            )),
+        };
+    }
     let shown = path(t);
-    let cmd = command(repo, s(t, "id"));
     match read(&shown) {
         Err(e) => Some(e.to_string()),
         Ok(None) => Some(format!("{} is gone", shown.display())),
-        Ok(Some(st))
-            if !(if is_agy_hook(t) {
-                has_agy(&st, &cmd)
-            } else {
-                has(&st, &cmd)
-            }) =>
-        {
+        Ok(Some(st)) if !has(&st, &command(repo, s(t, "id"))) => {
             Some(format!("{} doesn't have bullpen's Stop hook", shown.display()))
         }
         Ok(Some(_)) => None,

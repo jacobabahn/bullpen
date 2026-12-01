@@ -29,8 +29,8 @@ use bullpen_core::paths::{home, prompts, self_bin};
 use bullpen_core::proc::{git, head, merge_base, resolve, run_input};
 use bullpen_core::repo::{repo_root, unindex_block};
 use bullpen_core::task::{
-    is_antigravity, is_claude_alias, is_closed, is_status, launch_argv, model_in, set_status, supports_model,
-    whose_turn, with_agy_trust, with_model,
+    is_antigravity, is_closed, is_status, launch_argv, note_agent, set_status, usable_model, whose_turn,
+    with_agy_trust, with_model,
 };
 use bullpen_core::{fail, Repo, Res};
 use serde_json::{json, Value};
@@ -418,16 +418,18 @@ pub fn review_kind(r: &Obj) -> String {
     }
 }
 
-/// The reviewer's model for a review of this kind, from the config. For Antigravity,
-/// bare Claude aliases (`opus`, `sonnet`, `haiku`, including `reviewer_followup_model`'s
-/// default) are ignored so a follow-up falls back to `reviewer_model` or Antigravity's own.
+/// The reviewer's model for a review of this kind, from the config.
 fn review_model(repo: &Repo, kind: &str, reviewer: &[String]) -> Option<String> {
-    let usable = |v: &Value| truthy(Some(v)) && (!is_antigravity(reviewer) || !is_claude_alias(&py_str(v)));
-    let full = get(&repo.cfg, "reviewer_model").filter(|v| usable(v));
+    let usable = |v: &&Value| !is_antigravity(reviewer) || usable_model(reviewer, v);
+    let full = get(&repo.cfg, "reviewer_model").filter(usable);
     let m = if kind == "full" {
         full
     } else {
-        repo.cfg.get("reviewer_followup_model").filter(|v| usable(v)).or(full)
+        repo.cfg
+            .get("reviewer_followup_model")
+            .filter(|v| truthy(Some(v)))
+            .filter(usable)
+            .or(full)
     };
     m.map(py_str)
 }
@@ -684,14 +686,12 @@ pub fn start_review(repo: &Repo, t: &mut Obj, base_ref: &str, rebase: Option<Vec
     let reviewer = bullpen_core::json::strs(&repo.cfg, "reviewer");
     let model = review_model(repo, &kind, &reviewer);
     let cmd = with_model(&reviewer, model.as_deref());
-    let running = if supports_model(&cmd) { model_in(&cmd) } else { None };
-    let cmd = with_agy_trust(&cmd, &wt);
-    let mut resolved = resolve(&cmd);
+    let mut argv = resolve(&with_agy_trust(&cmd, &wt));
     let chat = crate::chat_ids::start(&cmd).map(|(chat, flags)| {
-        resolved.extend(flags);
+        argv.extend(flags);
         chat
     });
-    let argv = launch_argv(&resolved, &format!("{id} review"), &first, false);
+    let argv = launch_argv(&argv, &format!("{id} review"), &first);
     let session = match s(t, "session") {
         "" => session_for(repo, None)?,
         own => own.to_string(),
@@ -708,7 +708,8 @@ pub fn start_review(repo: &Repo, t: &mut Obj, base_ref: &str, rebase: Option<Vec
     r.insert("findings".into(), Value::Null);
     r.insert("kind".into(), json!(kind));
     r.insert("why".into(), json!(why));
-    r.insert("model".into(), json!(running));
+    r.insert("model".into(), json!(model));
+    note_agent(&mut r, &cmd);
     r.insert("chat".into(), json!(chat)); // the reviewer's conversation, never the worker's
     r.insert("prev".into(), prev.map_or(Value::Null, Value::Object));
     r.insert("scratch".into(), json!(scratch.display().to_string()));

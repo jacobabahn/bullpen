@@ -1,9 +1,11 @@
 //! What Claude Code's screen in a pane says, for the Rex host (host/rex.rs): a background
 //! shell of its own still running, compacting, what it is doing (a spinner, a question,
 //! its prompt: `screen_state`), the prompt it is at (prompt.rs), the messages it has
-//! queued (queue.rs), and the line a running turn has (spinner.rs). The Python's regexes
+//! queued (queue.rs), and the line a running turn has (spinner.rs). Antigravity's screen
+//! is agy.rs's. The Python's regexes
 //! are matched by hand.
 
+pub mod agy;
 pub mod prompt;
 pub mod queue;
 pub mod spinner;
@@ -68,20 +70,21 @@ pub fn shell_re_search(line: &str) -> bool {
         }
         j += 1;
         let at = |j: usize| JOBS.iter().any(|n| noun_at(&c, j, n));
-        if (word_at(&c, j, "background ") && at(j + 11)) || at(j) || (word_at(&c, j, "task(s)") && ends_word(&c, j + 7))
-        {
+        if (word_at(&c, j, "background ") && at(j + 11)) || at(j) {
             return true;
         }
     }
     false
 }
 
-/// Does Claude Code's footer say a background shell of its own still runs?
+/// Does Claude Code's footer say a background shell of its own still runs (or Antigravity's
+/// a background task)?
 pub fn shell_running(text: &str) -> bool {
     let lines = splitlines(text);
-    lines[lines.len().saturating_sub(6)..]
+    let shell = lines[lines.len().saturating_sub(6)..]
         .iter()
-        .any(|l| shell_re_search(l))
+        .any(|l| shell_re_search(l));
+    shell || agy::task_running(text)
 }
 
 /// COMPACT_RE.match: `^\W{0,2}\s*(?:Compacting conversation|Running Pre-?Compact hooks)`.
@@ -115,28 +118,21 @@ pub fn compacting_in(msg: &str, text: &str) -> bool {
     COMPACTING.iter().any(|w| msg.starts_with(w)) || stripped_lines(text, 12).iter().any(|l| compact_re_match(l))
 }
 
-/// What an agent's screen shows: working (a spinner), blocked (a question or permission
-/// prompt), idle (its input prompt), or None if it's none of those.
+/// What Claude Code's screen shows: working (a spinner), blocked (a question), idle (its
+/// prompt), or None if it's none of those.
 pub fn screen_state(text: &str) -> Option<&'static str> {
+    if agy::has_input_box(text) {
+        return agy::state(text);
+    }
     let lines = stripped_lines(text, 12);
     if lines.iter().any(|l| l.contains("esc to interrupt")) {
         Some("working")
-    } else if lines.iter().any(|l| {
-        l.starts_with("Do you want to")
-            || l.starts_with("Run this command?")
-            || l.starts_with("Do you trust the contents")
-    }) {
+    } else if lines.iter().any(|l| l.starts_with("Do you want to")) {
         Some("blocked")
-    } else if lines.iter().any(|l| l.contains("esc to cancel")) {
-        Some("working")
-    } else if lines.iter().any(|l| l.starts_with('❯'))
-        || lines
-            .windows(2)
-            .any(|w| prompt::is_rule(w[0]) && (w[1] == ">" || w[1].starts_with("> ")))
-    {
+    } else if lines.iter().any(|l| l.starts_with('❯')) {
         Some("idle")
     } else {
-        None
+        agy::state(text)
     }
 }
 

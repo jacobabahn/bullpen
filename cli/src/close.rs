@@ -64,6 +64,11 @@ pub fn close(
         t.insert((*k).into(), v.clone());
     }
     save(repo, t)?;
+    if s(t, "stop_hook") == "agy" {
+        if let Err(e) = crate::agy_hooks::unignore(repo) {
+            eprintln!("bullpen: .git/info/exclude still has {}: {e}", crate::agy_hooks::FILE);
+        }
+    }
     if !merged(t) {
         // an issue's task closed or dropped unmerged: before the pane this may run in goes
         crate::issues::write::unstarted(repo, t)?;

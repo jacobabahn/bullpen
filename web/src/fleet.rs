@@ -152,18 +152,19 @@ fn repo(r: &RepoState, at: Stamp) -> Value {
     v
 }
 
-/// Which conversation is coordinator cid's own, for chat.rs: `{session, transcript, since}`,
-/// the session as its Stop hook or `up` last recorded it.
+/// Which conversation is coordinator cid's own, for chat.rs: `{session, since}`, the
+/// session as its Stop hook or `up` last recorded it (and `agy`, when it's Antigravity's).
 fn chat(r: &RepoState, cid: &str) -> Value {
     let entry = bullpen_core::coordinators::list(&r.repo.cfg)
         .into_iter()
         .find(|c| s(c, "id") == cid);
+    let agy = entry.is_some_and(bullpen_core::task::runs_agy);
     let own = entry.map(|c| own(&r.repo.dir, c)).unwrap_or_default();
-    json!({
-        "session": own.session,
-        "transcript": own.transcript,
-        "since": own.since.map(|t| iso_micro(&t)),
-    })
+    let mut chat = json!({"session": own.session, "since": own.since.map(|t| iso_micro(&t))});
+    if agy {
+        chat["agy"] = json!(true);
+    }
+    chat
 }
 
 /// What the page's Accept and Drop ask first, in the board's words (bullpen_core::confirm):

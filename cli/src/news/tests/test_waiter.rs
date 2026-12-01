@@ -301,122 +301,11 @@ fn none_starts_unless_news_is_wake_or_in_another_pane() {
     assert!(Waiter::take(h.repo(), "blk9", "Stop", "", TIMEOUT, t(0), file)
         .unwrap()
         .is_none());
-    for news in ["type", "monitor", "wait"] {
+    for news in ["type", "monitor"] {
         h.config(news);
         assert!(h.waiter("Stop", 0).is_none());
         assert!(!h.wait().contains_key("waiter"));
     }
-}
-
-#[test]
-fn wait_mode_delivers_batches_without_the_minute_gap_and_stops_on_switch() {
-    let h = Home::new();
-    h.config("wait");
-    let mut w = Waiter::take_wait(h.repo(), "blk1", "c1".into(), TIMEOUT, t(0))
-        .unwrap()
-        .unwrap();
-    w.say = |_| true;
-    h.log(1, "BP-2", "ready");
-    let (at, said) = woke(&mut w, 1, 10).unwrap();
-    assert_eq!(at, 4);
-    assert_eq!(said, format!("{NEWS_MARK}BP-2 ready"));
-    // Immediately starting another wait does NOT wait a full minute like wake does.
-    let mut w2 = Waiter::take_wait(h.repo(), "blk1", "c1".into(), TIMEOUT, t(10))
-        .unwrap()
-        .unwrap();
-    w2.say = |_| true;
-    h.log(11, "BP-3", "ready");
-    let (at2, said2) = woke(&mut w2, 11, 20).unwrap();
-    assert_eq!(at2, 14);
-    assert_eq!(said2, format!("{NEWS_MARK}BP-3 ready"));
-    // Switching away from wait stops a waiting process without advancing the cursor.
-    let mut w3 = Waiter::take_wait(h.repo(), "blk1", "c1".into(), TIMEOUT, t(20))
-        .unwrap()
-        .unwrap();
-    w3.say = |_| true;
-    h.config("type");
-    h.log(21, "BP-4", "ready");
-    assert_eq!(w3.step(t(21)).unwrap(), Step::Quit);
-    // Starting in non-wait mode returns None.
-    assert!(Waiter::take_wait(h.repo(), "blk1", "c1".into(), TIMEOUT, t(22))
-        .unwrap()
-        .is_none());
-}
-
-#[test]
-fn agy_stop_hook_enforces_background_waiter_when_wake_is_on() {
-    let h = Home::new();
-    let set_cfg = |news: &str, cmd: &[&str]| {
-        let cfg = json!({
-            "news": news,
-            "coordinator_cmd": cmd,
-            "coordinators": [{"id": "c1", "block": "blk1", "session": "s", "board": null}]
-        });
-        std::fs::write(h.dir.join("config.json"), cfg.to_string()).unwrap();
-    };
-    let stop = |reason: &str, cont: bool| -> Obj {
-        json!({"hookEventName": "Stop", "terminationReason": reason, "continuationActive": cont})
-            .as_object()
-            .cloned()
-            .unwrap()
-    };
-    set_cfg("wake", &["agy", "--dangerously-skip-permissions"]);
-    // No waiter armed: Stop hook returns a continue reason naming `news --wait`.
-    let reason = agy_stop_decision(&h.repo(), "blk1", &stop("NO_TOOL_CALL", false), t(0))
-        .unwrap()
-        .unwrap();
-    assert!(reason.contains("news --wait"), "{reason}");
-    // USER_CANCELED, continuationActive, non-coordinator pane, and Claude coordinator all return None.
-    assert!(
-        agy_stop_decision(&h.repo(), "blk1", &stop("USER_CANCELED", false), t(1))
-            .unwrap()
-            .is_none()
-    );
-    assert!(agy_stop_decision(&h.repo(), "blk1", &stop("NO_TOOL_CALL", true), t(1))
-        .unwrap()
-        .is_none());
-    assert!(agy_stop_decision(&h.repo(), "blk9", &stop("NO_TOOL_CALL", false), t(1))
-        .unwrap()
-        .is_none());
-    // ERROR continues once, then paces within WAKE_GAP so a broken API won't spin.
-    assert!(agy_stop_decision(&h.repo(), "blk1", &stop("ERROR", false), t(10))
-        .unwrap()
-        .is_some());
-    assert!(agy_stop_decision(&h.repo(), "blk1", &stop("ERROR", false), t(30))
-        .unwrap()
-        .is_none());
-    assert!(agy_stop_decision(&h.repo(), "blk1", &stop("ERROR", false), t(75))
-        .unwrap()
-        .is_some());
-    // Once `news --wait` IS armed (allowed under `wake` for agy), Stop hook lets the turn end cleanly.
-    let w = Waiter::take_wait(h.repo(), "blk1", "c1".into(), TIMEOUT, t(80))
-        .unwrap()
-        .unwrap();
-    assert!(
-        agy_stop_decision(&h.repo(), "blk1", &stop("NO_TOOL_CALL", false), t(81))
-            .unwrap()
-            .is_none()
-    );
-    w.leave().unwrap();
-    // Paused coordinator is left alone.
-    h.set_wait(|w| {
-        w.insert("paused".into(), json!(iso_seconds(&t(82))));
-    });
-    assert!(
-        agy_stop_decision(&h.repo(), "blk1", &stop("NO_TOOL_CALL", false), t(83))
-            .unwrap()
-            .is_none()
-    );
-    // Under Claude coordinator, `take_wait` refuses `wake` and `agy_stop_decision` returns None.
-    set_cfg("wake", &["claude", "--permission-mode", "auto"]);
-    assert!(Waiter::take_wait(h.repo(), "blk1", "c1".into(), TIMEOUT, t(90))
-        .unwrap()
-        .is_none());
-    assert!(
-        agy_stop_decision(&h.repo(), "blk1", &stop("NO_TOOL_CALL", false), t(90))
-            .unwrap()
-            .is_none()
-    );
 }
 
 #[test]
@@ -605,4 +494,39 @@ fn one_that_fails_goes_and_the_rest_wait_on() {
     home.log(1, "BP-9", "started");
     std::fs::write(home.dir.join("config.json"), "{").unwrap();
     assert!(look(&mut alone, t(1)).is_err());
+}
+
+#[test]
+fn a_wait_for_antigravity_is_paced_by_its_settling_alone() {
+    let h = Home::new();
+    let config = |news: &str, program: &str| {
+        let cfg = json!({"news": news, "coordinator_cmd": [program],
+                         "coordinators": [{"id": "c1", "block": "blk1", "session": "s", "board": null}]});
+        std::fs::write(h.dir.join("config.json"), cfg.to_string()).unwrap();
+    };
+    let wait = || {
+        let mut w = Waiter::take_waited(h.repo(), "blk1", "sess", TIMEOUT).unwrap()?;
+        w.say = |_| true;
+        Some(w)
+    };
+    config("wake", "claude");
+    assert!(wait().is_none());
+    config("wake", "agy");
+    for (at, task) in [(1, "BP-2"), (11, "BP-3")] {
+        let mut w = wait().unwrap();
+        h.log(at, task, "ready");
+        assert_eq!(
+            woke(&mut w, at, at + 9).unwrap(),
+            (at + 3, format!("{NEWS_MARK}{task} ready"))
+        );
+    }
+    // it ends once news comes another way, its news left for that
+    let mut w = wait().unwrap();
+    assert!(w.still_waits().unwrap());
+    config("type", "agy");
+    assert!(!w.still_waits().unwrap());
+    h.log(21, "BP-4", "ready");
+    assert_eq!(w.step(t(21)).unwrap(), Step::Quit);
+    config("wake", "agy");
+    assert_eq!(wait().unwrap().unread().unwrap().1.len(), 1);
 }

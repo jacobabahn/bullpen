@@ -8,6 +8,7 @@ mod lines; // first: the eprintln! and println! every module below uses
 
 mod accept;
 mod agents;
+mod agy_hooks;
 mod ancestors;
 mod answer;
 mod args;

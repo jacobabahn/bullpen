@@ -13,6 +13,10 @@ use crate::screen::{compacting_in, screen_state, shell_running};
 use bullpen_core::json::{py_str, truthy, Obj};
 use bullpen_core::timeutil::seconds_since;
 use bullpen_core::{fail, Repo, Res};
+use std::time::{Duration, Instant};
+
+/// How long a menu may take to show an arrow that was pressed.
+const MOVES: Duration = Duration::from_millis(1500);
 
 pub struct Rex;
 
@@ -184,13 +188,29 @@ impl Host for Rex {
         rex::rex_send(&a.within, &a.id, key)
     }
 
-    /// Move `delta` rows (`> 0` down, `< 0` up) in an arrow-key menu and press Enter.
-    fn answer_nav(&self, a: &Agent, delta: isize) -> Res<()> {
-        let key = if delta >= 0 { "down" } else { "up" };
-        for _ in 0..delta.unsigned_abs() {
-            rex::rex_send_key(&a.within, &a.id, key)?;
+    /// Move to it with the arrows, and press Enter once its screen says it's there.
+    fn choose(&self, a: &Agent, prompt: &Prompt, option: usize) -> Res<()> {
+        let at = prompt.chosen.unwrap_or(0);
+        let key = if option > at { "down" } else { "up" };
+        for _ in 0..option.abs_diff(at) {
+            if let Some(why) = rex::press(&a.within, &a.id, &[key.into()])? {
+                return fail(format!("not answered: {why}"));
+            }
         }
-        rex::rex_send_key(&a.within, &a.id, "enter")
+        let from = Instant::now();
+        loop {
+            match self.question(a)? {
+                Some(p) if p.id == prompt.id && p.chosen == Some(option) => break,
+                _ if from.elapsed() >= MOVES => {
+                    return fail("not answered: its pane doesn't show that option as the one chosen")
+                }
+                _ => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+        match rex::press(&a.within, &a.id, &["enter".into()])? {
+            Some(why) => fail(format!("not answered: {why}")),
+            None => Ok(()),
+        }
     }
 
     fn has_draft(&self, a: &Agent) -> Res<bool> {

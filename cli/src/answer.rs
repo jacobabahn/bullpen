@@ -141,10 +141,9 @@ pub fn cmd_answer(argv: &[String]) -> Res<i32> {
             keys.join(", ")
         ));
     };
-    if let Some(selected) = p.nav {
-        agent.answer_nav(idx as isize - selected as isize)?;
-    } else {
-        agent.answer(&key)?;
+    match p.chosen {
+        Some(_) => agent.choose(&p, idx)?,
+        None => agent.answer(&key)?,
     }
     println!("answered {whose}: {key} ({label})");
     Ok(0)

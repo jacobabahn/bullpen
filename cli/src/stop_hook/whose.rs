@@ -8,6 +8,7 @@
 //! to read is untold: its turn record is written, as every Stop's was before the
 //! reviewer was told apart, and no `chat` moves on a guess.
 
+use super::agy;
 use bullpen_core::json::{obj, read_obj, s, write_obj, Obj};
 use serde_json::{json, Value};
 use std::io::Read;
@@ -49,40 +50,39 @@ pub fn whose(t: &Obj, id: &str, session: &str, title: impl FnOnce() -> Option<St
     }
 }
 
-/// The `custom-title` a transcript starts with (Claude Code), or a synthetic title
-/// inferred from an Antigravity transcript's opening `USER_INPUT` prompt.
+/// The `custom-title` a transcript starts with, if it has one to read.
 pub fn title(transcript: &Path) -> Option<String> {
-    let mut bytes = Vec::new();
+    let mut head = String::new();
     std::fs::File::open(transcript)
         .ok()?
         .take(TITLE_WITHIN)
-        .read_to_end(&mut bytes)
+        .read_to_string(&mut head)
         .ok()?;
-    let head = String::from_utf8_lossy(&bytes);
-    if let Some(custom) = head
-        .lines()
+    head.lines()
         .filter(|l| l.contains("\"custom-title\""))
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
         .find(|r| r.get("type").and_then(Value::as_str) == Some("custom-title"))
         .and_then(|r| r.get("customTitle").and_then(Value::as_str).map(str::to_string))
-    {
-        return Some(custom);
-    }
-    let opening = bullpen_core::chat::agy_opening(transcript)?;
-    let first = opening.lines().next().unwrap_or("");
-    if let Some(rest) = first.strip_prefix("You are the worker for bullpen task ") {
-        let id = rest.split('.').next().unwrap_or("").trim();
-        if !id.is_empty() {
-            return Some(format!("{id}: worker"));
-        }
-    }
-    if let Some(rest) = first.strip_prefix("You are the reviewer for bullpen task ") {
-        let id = rest.split('.').next().unwrap_or("").trim();
-        if !id.is_empty() {
-            return Some(format!("{id} review"));
-        }
-    }
-    None
+}
+
+/// The same for an Antigravity conversation, which has no title: by its opening words. One
+/// that opens as no agent of a task's is titled for none.
+fn opening_title(transcript: &Path) -> Option<String> {
+    let opening = bullpen_core::chat::agy::opening(transcript)?;
+    let id = |role: &str| {
+        Some(
+            opening
+                .strip_prefix(&format!("You are the {role} for bullpen task "))?
+                .split_once('.')?
+                .0,
+        )
+    };
+    let worker = id("worker").map(|id| format!("{id}: "));
+    Some(
+        worker
+            .or_else(|| id("reviewer").map(|id| format!("{id} review")))
+            .unwrap_or_default(),
+    )
 }
 
 /// Move the agent's `chat` to session, if it is somewhere else. True if the task changed.
@@ -120,16 +120,14 @@ pub fn settle(record: &Path, input: &Obj) -> Option<Agent> {
     let Ok(Some(mut t)) = read_obj(&path) else {
         return Some(Agent::Untold);
     };
-    let session = match s(input, "session_id") {
-        "" => s(input, "conversationId"),
-        id => id,
-    };
-    let transcript = match s(input, "transcript_path") {
-        "" => s(input, "transcriptPath"),
-        p => p,
+    let antigravity = agy::is_input(input);
+    let (session, transcript) = match antigravity {
+        true => (s(input, "conversationId"), s(input, "transcriptPath")),
+        false => (s(input, "session_id"), s(input, "transcript_path")),
     };
     let who = whose(&t, &id, session, || match transcript {
         "" => None,
+        p if antigravity => opening_title(Path::new(p)),
         p => title(Path::new(p)),
     })?;
     if follow(&mut t, who, session) {

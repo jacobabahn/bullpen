@@ -37,7 +37,7 @@ use bullpen_core::paths::self_bin;
 use bullpen_core::proc::{head, merge_base};
 use bullpen_core::repo::repo_root;
 use bullpen_core::settings::TERMINAL;
-use bullpen_core::task::{clip, is_status};
+use bullpen_core::task::{clip, is_status, usable_model};
 use bullpen_core::text::rjust;
 use bullpen_core::timeutil::iso_now;
 use bullpen_core::{fail, Repo, Res};
@@ -180,7 +180,12 @@ pub fn cmd_tour(argv: &[String]) -> Res<i32> {
     if let Some(out) = start_tour(&repo, &mut t, wait, None)? {
         return written(&out);
     }
-    let model = bullpen_core::task::model_in(&crate::tours::write::tour_command(&repo));
+    let tour = bullpen_core::json::strs(&repo.cfg, "tour");
+    let model = repo
+        .cfg
+        .get("tour_model")
+        .filter(|v| usable_model(&tour, v))
+        .map(py_str);
     println!(
         "writing a tour of {id} in the background ({}); `bullpen tour {id}` {shown} once it's done",
         model.as_deref().unwrap_or("default model")

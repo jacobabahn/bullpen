@@ -13,11 +13,12 @@ use crate::panes::gather;
 use crate::push_remote::catch_up_push;
 use crate::rex::{coordinator_label, rex_run};
 use crate::watcher::ensure_watcher;
+use bullpen_core::chat::agy::GUIDE_FOLLOWS;
 use bullpen_core::json::{s, strs};
 use bullpen_core::paths::self_bin;
 use bullpen_core::proc::resolve;
 use bullpen_core::repo::repo_root;
-use bullpen_core::task::{is_antigravity, is_claude, with_agy_trust};
+use bullpen_core::task::{note_agent, with_agy_trust};
 use bullpen_core::text::upper_first;
 use bullpen_core::timeutil::iso_now_micro;
 use bullpen_core::{fail, Repo, Res};
@@ -56,13 +57,17 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
         .iter()
         .map(|c| (s(c, "id").to_string(), s(c, "block").to_string()))
         .collect();
-    let news_mode = repo.cfg_str("news").to_string();
-    let monitor = news_mode == "monitor";
-    let wait_mode = news_mode == "wait";
+    let monitor = repo.cfg_str("news") == "monitor";
+    let agy = crate::news::hook::antigravity(&repo);
+    let follow = match repo.cfg_str("news") {
+        "monitor" => "News comes by monitor: start it first",
+        "wake" if agy => "News comes by wake: start your wait for it first",
+        _ => "",
+    };
     let me = self_bin().display().to_string();
     let mut said: Said = Vec::new();
     let mine: Vec<String> = if a.flag("--here") {
-        vec![here(&mut repo, &asked, &session, &live, &news_mode, &me)?]
+        vec![here(&mut repo, &asked, &session, &live, follow, &me)?]
     } else if !live.is_empty() {
         let name = if live.len() > 1 {
             format!("coordinators {}", ids(&live, " and ", false))
@@ -74,38 +79,19 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
     } else {
         let label = coordinator_label(&repo);
         let cmd = strs(&repo.cfg, "coordinator_cmd");
-        let mut argv = resolve(&cmd);
-        if monitor && !is_claude(&argv) {
-            return fail(format!(
-                "news comes by monitor, which needs Claude Code's Monitor tool, and the coordinator command is {}: \
-                 run `bullpen config --news type` (the default) first",
-                argv.first().map_or("empty", String::as_str)
-            ));
+        if agy && monitor {
+            return fail(crate::news::agy::NO_MONITOR);
         }
-        if news_mode == "wake" {
-            if let Some(why) = crate::news::hook::refusal(&repo) {
-                return fail(why);
-            }
-        }
+        let mut argv = resolve(&with_agy_trust(&cmd, &repo.root_str()));
         let chat = crate::chat_ids::start(&cmd).map(|(chat, flags)| {
             argv.extend(flags);
             chat
         });
-        let agy_wake = news_mode == "wake" && is_antigravity(&argv);
-        let prompt = first_message(
-            &repo.root.display().to_string(),
-            &me,
-            if agy_wake { "wake-agy" } else { &news_mode },
-        );
-        if is_antigravity(&argv) {
-            argv = with_agy_trust(&argv, &repo.root.display().to_string());
-            argv.extend([
-                "--prompt-interactive".into(),
-                format!(
-                    "{prompt}\nYour guide follows. Follow it from now on.\n\n{}",
-                    guide_text(Some(&repo), &asked)?
-                ),
-            ]);
+        let prompt = first_message(&repo.root.display().to_string(), &me, follow);
+        if agy {
+            // it has no file for a system prompt
+            let prompt = format!("{prompt}{GUIDE_FOLLOWS}\n\n{}", guide_text(Some(&repo), &asked)?);
+            argv.extend(["--prompt-interactive".into(), prompt]);
         } else {
             argv.extend(["-n".into(), label.clone(), "--append-system-prompt-file".into()]);
             argv.extend([guide_file(&repo, &asked)?.display().to_string(), prompt]);
@@ -113,6 +99,7 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
         let block = rex_run(&session, &repo.root, &label, &argv, true)?;
         let cid = add_coordinator(&mut repo, &block, &session)?;
         keep_chat(&mut repo, &cid, chat);
+        note_coordinator(&mut repo, &cid, &cmd);
         given_guide(&mut repo, &asked, &cid)?;
         said.push(("started".into(), "coordinator".into(), block));
         vec![cid]
@@ -157,7 +144,7 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
     if let Some(hint) = crate::doctor::up_hint(&repo.root, &asked) {
         println!("{hint}");
     }
-    if a.flag("--verbose") || monitor || wait_mode {
+    if a.flag("--verbose") || monitor {
         println!("{}", news_mode_line(&repo));
     }
     crate::backlog::pickup::soon(&repo); // a Rex session now: there may be room
@@ -169,14 +156,14 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
 /// the copy of bullpen its coordinator uses (written, or brought up to date). The line
 /// saying so, or why it couldn't be; None when it was fine, or isn't wanted.
 fn news_hook(repo: &Repo) -> Option<String> {
-    if !crate::news::wake::by_waiter(repo) || crate::news::hook::refusal(repo).is_some() {
+    if !crate::news::wake::by_waiter(repo) {
         return None;
     }
     match crate::news::hook::install(repo) {
         Ok(false) => None,
         Ok(true) => Some(format!(
             "News hook written to {}: it wakes the coordinator with its news.",
-            crate::news::hook::hook_file(repo)
+            crate::news::hook::file(repo)
         )),
         Err(e) => Some(format!("The news hook isn't in place: {e}. See `bullpen doctor`.")),
     }
@@ -184,12 +171,10 @@ fn news_hook(repo: &Repo) -> Option<String> {
 
 /// What a new coordinator is told first: who it is, where bullpen is, and to read the
 /// standing rules (so its briefs don't repeat them) and the tasks before it says it's ready.
-pub fn first_message(root: &str, me: &str, news: &str) -> String {
-    let follow = match news {
-        "monitor" => "News comes by monitor: start it first, as your guide says. ",
-        "wait" => "News comes by wait: start it in the background first, as your guide says. ",
-        "wake-agy" => "News comes by wake: start the background news waiter first, as your guide says. ",
-        _ => "",
+pub fn first_message(root: &str, me: &str, follow: &str) -> String {
+    let follow = match follow {
+        "" => String::new(),
+        follow => format!("{follow}, as your guide says. "),
     };
     format!(
         "You are the bullpen coordinator for {root}. The bullpen CLI is {me}. {follow}Run `{me} rules` and \
@@ -204,7 +189,7 @@ fn here(
     asked: &Asked,
     session: &str,
     live: &[(String, String)],
-    news: &str,
+    follow: &str,
     me: &str,
 ) -> Res<String> {
     let block = std::env::var("REX_BLOCK").unwrap_or_default();
@@ -218,13 +203,13 @@ fn here(
                 c.insert("session".into(), Value::String(session.into()));
                 crate::copies::record(c); // its agent ran this copy's bullpen
             }
-            keep_chat(repo, &cid, own_chat());
+            keep_chat(repo, &cid, crate::chat_ids::own());
             print!("coordinator {cid}: this pane ({block}), already. ");
             cid
         }
         None => {
             let cid = add_coordinator(repo, &block, session)?;
-            keep_chat(repo, &cid, own_chat());
+            keep_chat(repo, &cid, crate::chat_ids::own());
             let others = if live.is_empty() {
                 String::new()
             } else {
@@ -237,14 +222,16 @@ fn here(
             cid
         }
     };
+    let agent = if crate::chat_ids::in_agy() {
+        vec!["agy".to_string()]
+    } else {
+        vec![]
+    };
+    note_coordinator(repo, &cid, &agent);
     given_guide(repo, asked, &cid)?; // it's told to read it now
-    let follow = match news {
-        "monitor" => " News comes by monitor: start it first, as the guide says.",
-        "wait" => " News comes by wait: start it in the background first, as the guide says.",
-        "wake" if crate::news::hook::antigravity(repo) => {
-            " News comes by wake: start the background news waiter first, as the guide says."
-        }
-        _ => "",
+    let follow = match follow {
+        "" => String::new(),
+        follow => format!(" {follow}, as the guide says."),
     };
     println!("Run `{me} guide` to read the coordinator's guide.{follow}");
     Ok(cid)
@@ -308,10 +295,11 @@ fn keep_chat(repo: &mut Repo, cid: &str, chat: Option<String>) {
     }
 }
 
-/// The conversation of the agent running this command (`up --here` from its own pane):
-/// Claude Code's CLAUDE_CODE_SESSION_ID or Antigravity's ANTIGRAVITY_CONVERSATION_ID.
-fn own_chat() -> Option<String> {
-    crate::chat_ids::own()
+/// Which agent the coordinator is (core's note_agent).
+fn note_coordinator(repo: &mut Repo, cid: &str, cmd: &[String]) {
+    if let Some(c) = coordinator_mut(repo, cid) {
+        note_agent(c, cmd);
+    }
 }
 
 #[cfg(test)]

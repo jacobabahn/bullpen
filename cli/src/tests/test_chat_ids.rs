@@ -34,3 +34,29 @@ fn resuming_takes_the_workers_own_conversation() {
     assert_eq!(resume(&claude, &Obj::new()), (None, strs(&["--continue"])));
     assert_eq!(resume(&strs(&["codex"]), &t), (None, strs(&["--continue"])));
 }
+
+#[test]
+fn an_antigravity_worker_goes_on_with_its_own_conversation_or_begins_anew() {
+    let agy = strs(&["agy", "--dangerously-skip-permissions"]);
+    let repo = Repo {
+        root: "/proj".into(),
+        dir: "/nowhere/repos/proj".into(),
+        cfg: Default::default(),
+        own: Default::default(),
+    };
+    let t = |v: serde_json::Value| v.as_object().unwrap().clone();
+    let own = t(json!({"id": "BP-1", "chat": "abc", "agent": "agy"}));
+    assert_eq!(
+        resume_in(&repo, &agy, &own),
+        Some((Some("abc".into()), strs(&["--conversation", "abc"])))
+    );
+    assert_eq!(resume_in(&repo, &agy, &t(json!({"id": "BP-1", "chat": "abc"}))), None); // Claude Code's
+    assert_eq!(resume_in(&repo, &strs(&["claude"]), &own), None); // and the other way round
+    let claudes = t(json!({"id": "BP-1", "chat": "abc"}));
+    assert_eq!(
+        resume_in(&repo, &strs(&["claude"]), &claudes),
+        Some(resume(&strs(&["claude"]), &claudes))
+    );
+    let codex = strs(&["codex"]);
+    assert_eq!(resume_in(&repo, &codex, &claudes), Some((None, strs(&["--continue"]))));
+}

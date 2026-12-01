@@ -289,9 +289,7 @@ pub fn tour_steps(data: &Value, files: &[DiffFile]) -> Result<(Vec<Value>, Vec<S
 /// else its text. Err for an agent error.
 pub fn tour_answer(out: &str) -> Result<Answer, String> {
     if let Ok(Value::Object(r)) = serde_json::from_str::<Value>(out) {
-        let structured = s(&r, "type") == "result"
-            || (matches!(s(&r, "status"), "SUCCESS" | "ERROR") && r.contains_key("conversation_id"));
-        if structured {
+        if s(&r, "type") == "result" || is_agys(&r) {
             if let Some(data @ Value::Object(_)) = r.get("structured_output") {
                 agent_result(out)?; // an error is still an error
                 return Ok(Answer::Data(data.clone()));
@@ -301,35 +299,34 @@ pub fn tour_answer(out: &str) -> Result<Answer, String> {
     agent_result(out)
 }
 
+/// Is this result Antigravity's?
+fn is_agys(r: &Obj) -> bool {
+    r.contains_key("conversation_id") && matches!(s(r, "status"), "SUCCESS" | "ERROR")
+}
+
+fn agys_result(r: &Obj) -> Result<Answer, String> {
+    if s(r, "status") == "ERROR" {
+        let said = [s(r, "error"), s(r, "finished_reason")];
+        let why = said.into_iter().find(|w| !w.is_empty()).unwrap_or("error");
+        return Err(format!("the agent failed: {}", clip(why, 160)));
+    }
+    let denied = r.get("denied_actions").and_then(Value::as_array);
+    match s(r, "response") {
+        "" if denied.is_some_and(|d| !d.is_empty()) => {
+            Err("the agent failed: a tool permission was denied in headless mode".into())
+        }
+        text => Ok(Answer::Text(text.into())),
+    }
+}
+
 /// The answer of a headless agent: Claude Code's or Antigravity's `--output-format json`
 /// result, or the output as it is from another agent. Err for an agent error.
 pub fn agent_result(out: &str) -> Result<Answer, String> {
     let Ok(Value::Object(r)) = serde_json::from_str::<Value>(out) else {
         return Ok(Answer::Text(out.into()));
     };
-    if matches!(s(&r, "status"), "SUCCESS" | "ERROR") && r.contains_key("conversation_id") {
-        if s(&r, "status") == "ERROR" {
-            let said = r
-                .get("error")
-                .filter(|v| truthy(Some(v)))
-                .or_else(|| r.get("finished_reason").filter(|v| truthy(Some(v))))
-                .map_or("error".into(), py_str);
-            return Err(format!("the agent failed: {}", clip(&said, 160)));
-        }
-        return Ok(match r.get("response").filter(|v| truthy(Some(v))) {
-            Some(Value::String(text)) => Answer::Text(text.clone()),
-            Some(other) if other.is_object() => Answer::Data(other.clone()),
-            Some(other) => Answer::Text(py_str(other)),
-            None => {
-                if r.get("denied_actions")
-                    .and_then(Value::as_array)
-                    .is_some_and(|a| !a.is_empty())
-                {
-                    return Err("the agent failed: a tool permission was denied in headless mode".into());
-                }
-                Answer::Text(String::new())
-            }
-        });
+    if is_agys(&r) {
+        return agys_result(&r);
     }
     if s(&r, "type") != "result" {
         return Ok(Answer::Text(out.into()));

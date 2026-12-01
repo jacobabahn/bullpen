@@ -16,11 +16,11 @@
 
 use crate::agents::pane;
 use crate::news::kind::Kind;
-use bullpen_core::json::{self, obj, s, strs, truthy, Obj};
+use bullpen_core::json::{self, obj, s, truthy, Obj};
 use bullpen_core::paths::{is_word, rex, state};
 use bullpen_core::proc::run;
 use bullpen_core::repo::Repo;
-use bullpen_core::task::{clip, is_claude, is_limited, is_waiting, set_status};
+use bullpen_core::task::{clip, is_antigravity, is_limited, is_waiting, runs_agy, set_status};
 use bullpen_core::text::{is_space, splitlines, squash, strip};
 use bullpen_core::timeutil::{clock, iso_now, iso_seconds, now, parse, seconds_since, Stamp};
 use bullpen_core::Res;
@@ -52,13 +52,12 @@ pub fn limit_active(at: Option<Stamp>) -> Res<Option<Obj>> {
     limit_in(&limit_file(), at)
 }
 
-/// The usage limit in force for this repo's worker agent, or None: Claude Code's
-/// subscription limit never blocks a repo whose worker isn't Claude Code.
+/// The limit in force for the repo's workers: none for Antigravity's, as it's Claude's.
 pub fn limit_for_worker(repo: &Repo) -> Res<Option<Obj>> {
-    if !is_claude(&strs(&repo.cfg, "worker")) {
-        return Ok(None);
+    match is_antigravity(&json::strs(&repo.cfg, "worker")) {
+        true => Ok(None),
+        false => limit_active(None),
     }
-    limit_active(None)
 }
 
 /// limit_active, for the limit noted in a file.
@@ -138,8 +137,8 @@ pub fn limit_text(session: &str, block: &str, state: &str, msg: &str, seen: Opti
 /// Did this event (its block, state and msg) say the agent stopped at the usage limit?
 /// Then note it on the task and for `start`, with one line of news, and return true.
 pub fn limit_hit(repo: &Repo, t: &mut Obj, who: &str, block: &str, state: &str, msg: &str) -> Res<bool> {
-    if !is_claude(&strs(&repo.cfg, who)) {
-        return Ok(false); // only Claude Code's subscription limit is read here
+    if runs_agy(if who == "reviewer" { json::obj(t, "review") } else { t }) {
+        return Ok(false);
     }
     let (session, _) = pane(t, who);
     let msg = strip(msg);

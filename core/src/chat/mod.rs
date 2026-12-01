@@ -4,6 +4,7 @@
 //! it on from a byte offset to its last whole line (`Transcript::read`), its records made
 //! into chat items (items.rs) as docs/prd/web.md's "Transcripts into chat" says.
 
+pub mod agy;
 pub mod coordinator;
 pub mod items;
 pub mod pastes;
@@ -78,15 +79,6 @@ pub fn projects() -> PathBuf {
     }
 }
 
-/// Antigravity CLI's conversation folders: `$ANTIGRAVITY_APP_DATA_DIR/brain`, else
-/// `~/.gemini/antigravity-cli/brain`.
-pub fn agy_brain() -> PathBuf {
-    match std::env::var_os("ANTIGRAVITY_APP_DATA_DIR") {
-        Some(d) if !d.is_empty() => PathBuf::from(d).join("brain"),
-        _ => PathBuf::from(crate::paths::user_home()).join(".gemini/antigravity-cli/brain"),
-    }
-}
-
 /// The session ID recorded for a task's agent: the task's `chat` (its worker's) or its
 /// review's `chat` (its reviewer's). A coordinator's is coordinator.rs's `own`.
 pub fn recorded(task: &Obj, reviewer: bool) -> &str {
@@ -128,55 +120,6 @@ pub fn find(
     }
 }
 
-/// Like `find`, also searching Antigravity CLI's conversation folders (`brain`) and an
-/// optional recorded `transcript` path. When `chat` is unrecorded (e.g. during an
-/// Antigravity agent's first turn before its Stop hook fires), falls back to matching
-/// step 0's opening prompt in `brain` (disambiguated by `repo_dir` for workers/reviewers).
-#[allow(clippy::too_many_arguments)]
-pub fn find_in(
-    projects: &Path,
-    brain: &Path,
-    chat: &str,
-    transcript: Option<&Path>,
-    cwd: &Path,
-    agent: &Agent,
-    repo_dir: Option<&Path>,
-    since: Option<SystemTime>,
-) -> Result<(PathBuf, Source), Unfound> {
-    if let Some(path) = transcript.and_then(prefer_full_jsonl) {
-        return Ok((path, Source::Recorded));
-    }
-    if let Some(path) = by_session(projects, chat).or_else(|| by_session_agy(brain, chat)) {
-        return Ok((path, Source::Recorded));
-    }
-    let claude = by_title(&folder(projects, cwd), agent);
-    let agy = by_opening_agy(brain, cwd, agent, repo_dir);
-    let path = [claude, agy]
-        .into_iter()
-        .flatten()
-        .max_by_key(|p| modified(p))
-        .ok_or(Unfound::Nothing)?;
-    match since {
-        Some(t) if modified(&path) < t => Err(Unfound::Old),
-        _ => Ok((path, Source::Title)),
-    }
-}
-
-/// If a recorded transcript path points to Antigravity's compact `transcript.jsonl`,
-/// prefer `transcript_full.jsonl` alongside it when present (untruncated, native JSON).
-fn prefer_full_jsonl(path: &Path) -> Option<PathBuf> {
-    if path.extension().is_none_or(|e| e != "jsonl") {
-        return None;
-    }
-    if path.file_name().and_then(|n| n.to_str()) == Some("transcript.jsonl") {
-        let full = path.with_file_name("transcript_full.jsonl");
-        if full.is_file() {
-            return Some(full);
-        }
-    }
-    path.is_file().then(|| path.to_path_buf())
-}
-
 fn by_session(projects: &Path, id: &str) -> Option<PathBuf> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
         return None; // a session ID is a UUID: nothing else is looked for
@@ -184,82 +127,6 @@ fn by_session(projects: &Path, id: &str) -> Option<PathBuf> {
     let file = format!("{id}.jsonl");
     let dirs = std::fs::read_dir(projects).ok()?;
     dirs.flatten().map(|d| d.path().join(&file)).find(|p| p.is_file())
-}
-
-fn by_session_agy(brain: &Path, id: &str) -> Option<PathBuf> {
-    if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
-        return None;
-    }
-    let logs = brain.join(id).join(".system_generated/logs");
-    let full = logs.join("transcript_full.jsonl");
-    if full.is_file() {
-        return Some(full);
-    }
-    let compact = logs.join("transcript.jsonl");
-    compact.is_file().then_some(compact)
-}
-
-fn by_opening_agy(brain: &Path, cwd: &Path, agent: &Agent, repo_dir: Option<&Path>) -> Option<PathBuf> {
-    let entries = std::fs::read_dir(brain).ok()?;
-    let mut best: Option<(SystemTime, PathBuf)> = None;
-    for entry in entries.flatten() {
-        let logs = entry.path().join(".system_generated/logs");
-        let path = {
-            let full = logs.join("transcript_full.jsonl");
-            if full.is_file() {
-                full
-            } else {
-                let compact = logs.join("transcript.jsonl");
-                if compact.is_file() {
-                    compact
-                } else {
-                    continue;
-                }
-            }
-        };
-        let mtime = modified(&path);
-        if best.as_ref().is_some_and(|(t, _)| mtime <= *t) {
-            continue;
-        }
-        if agy_opening(&path).is_some_and(|open| matches_agy_opening(&open, cwd, agent, repo_dir)) {
-            best = Some((mtime, path));
-        }
-    }
-    best.map(|(_, p)| p)
-}
-
-/// First `USER_INPUT` text (unwrapped from `<USER_REQUEST>`) of an Antigravity transcript.
-pub fn agy_opening(path: &Path) -> Option<String> {
-    let mut head = vec![];
-    File::open(path).ok()?.take(TITLE_BYTES).read_to_end(&mut head).ok()?;
-    let head = String::from_utf8_lossy(&head);
-    head.lines().take(5).find_map(|l| {
-        let v: serde_json::Value = serde_json::from_str(l).ok()?;
-        (v.get("type").and_then(|t| t.as_str()) == Some("USER_INPUT")).then(|| {
-            let content = v.get("content").and_then(|c| c.as_str()).unwrap_or("");
-            records::unwrap_user_request(content)
-        })
-    })
-}
-
-fn matches_agy_opening(opening: &str, cwd: &Path, agent: &Agent, repo_dir: Option<&Path>) -> bool {
-    let first = opening.lines().next().unwrap_or("");
-    let in_repo = |line: &str| {
-        repo_dir.is_none_or(|d| {
-            let ds = d.to_string_lossy();
-            ds.is_empty() || line.contains(ds.as_ref())
-        })
-    };
-    match agent {
-        Agent::Worker(id) => first.starts_with(&format!("You are the worker for bullpen task {id}.")) && in_repo(first),
-        Agent::Reviewer(id) => {
-            first.starts_with(&format!("You are the reviewer for bullpen task {id}.")) && in_repo(first)
-        }
-        Agent::Coordinator(_) => {
-            let cwd = cwd.to_string_lossy();
-            !cwd.is_empty() && first.starts_with(&format!("You are the bullpen coordinator for {cwd}."))
-        }
-    }
 }
 
 fn by_title(folder: &Path, agent: &Agent) -> Option<PathBuf> {

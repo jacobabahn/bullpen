@@ -61,8 +61,8 @@ fn spec() -> Vec<Arg> {
         value(
             "--agent",
             "AGENT",
-            "run the coordinator, workers, reviewers and tours with this agent: claude, or antigravity; sets worker, \
-             coordinator_cmd, reviewer and tour in config.json",
+            "run the coordinator, workers, reviewers and tours with claude, or with antigravity (agy, with \
+             --dangerously-skip-permissions: it asks before nothing). Sets worker, coordinator_cmd, reviewer and tour",
         )
         .choices(&["claude", "antigravity"]),
     ];
@@ -97,8 +97,8 @@ fn spec() -> Vec<Arg> {
         value(
             "--model",
             "MODEL",
-            "the agent's --model for workers and reviewers, follow-up ones too (a Claude alias like opus, or a \
-             model ID; \"default\": let the agent pick)",
+            "claude's --model for workers and reviewers, follow-up ones too (an alias like opus, or a model ID; \
+             \"default\": let Claude Code pick)",
         ),
         value(
             "--board-others",
@@ -252,6 +252,7 @@ pub fn cmd_config(argv: &[String]) -> Res<i32> {
     check_unset(&unset, Some(&repo))?;
     let risk = risk_paths::changed(&repo, &a)?;
     let news_was = repo.cfg_str("news").to_string();
+    let was_agy = crate::news::hook::antigravity(&repo);
     let issues_was = bullpen_core::json::truthy(repo.cfg.get("issues"));
     let changed = !ch.is_empty() || !unset.is_empty() || risk.is_some();
     if changed || a.opt("--board-others").is_some() {
@@ -285,21 +286,22 @@ pub fn cmd_config(argv: &[String]) -> Res<i32> {
     if let Some(paths) = risk {
         repo.set("risk_paths", paths);
     }
-    // switching coordinator_cmd while news is `monitor` (Claude-only) or `wake` (Claude/Antigravity):
-    // downgrade to `type` if the new coordinator doesn't support it; swap the hook if `wake` still applies.
-    let news_incompatible = ch.contains_key("coordinator_cmd")
-        && ((news_was == "monitor" && !crate::news::hook::claude(&repo))
-            || (news_was == "wake" && crate::news::hook::refusal(&repo).is_some()));
-    let switched_news = ch.contains_key("news") || news_incompatible;
-    if news_incompatible && !ch.contains_key("news") {
+    // an Antigravity coordinator has no monitor, and its hook for `wake` is in another file
+    let swapped = was_agy != crate::news::hook::antigravity(&repo);
+    let given = ch.contains_key("news");
+    let cant = match news_was.as_str() {
+        "monitor" => crate::news::hook::antigravity(&repo),
+        "wake" => crate::news::hook::refusal(&repo).is_some(),
+        _ => false,
+    };
+    if swapped && !given && cant {
         repo.set("news", Value::from("type"));
     }
-    if switched_news {
-        let told = crate::news::switch::switched(&repo, &news_was)?; // before the save: `wake`/`monitor` can be refused
+    if given || repo.cfg_str("news") != news_was {
+        let told = crate::news::switch::switched(&repo, &news_was)?; // before the save: `wake` can be refused
         eprintln!("{}", news_mode_line(&repo));
         crate::guide::told_by_switch(&mut repo, &told)?;
-    } else if ch.contains_key("coordinator_cmd") && repo.cfg_str("news") == "wake" {
-        // switched between Claude Code and Antigravity while keeping `wake`: swap the hook file
+    } else if swapped && news_was == "wake" {
         crate::news::hook::install(&repo)?;
     }
     repo.save()?;

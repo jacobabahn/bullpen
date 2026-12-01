@@ -7,7 +7,7 @@ Start with `git -C {worktree} log --oneline {base_ref}..HEAD` and
 2. Is it correct? Look for bugs, missed cases and broken behaviour. Read the code,
    and try the change by hand where you can.
 3. Does it follow the repository's conventions (the rules above if any, AGENTS.md,
-   CLAUDE.md, GEMINI.md, the code around it), with tests where the repo has them?
+   CLAUDE.md, the code around it), with tests where the repo has them?
 
 A finding is anything this change gets wrong: a case you can name where it
 does the wrong thing (however rare), something the brief asked for that is

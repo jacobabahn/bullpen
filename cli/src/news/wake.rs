@@ -40,9 +40,9 @@ pub fn typed(repo: &Repo) -> bool {
     typed_mode(repo.cfg_str("news"))
 }
 
-/// Is this value of the `news` setting one that types news? (`monitor`, `wake` and `wait` don't.)
+/// Is this value of the `news` setting one that types news? (`monitor` and `wake` don't.)
 pub fn typed_mode(news: &str) -> bool {
-    !matches!(news, "monitor" | "wake" | "wait")
+    !matches!(news, "monitor" | "wake")
 }
 
 /// Does a waiter in the coordinator's Stop hook bring the news (`config --news wake`)?
@@ -50,15 +50,9 @@ pub fn by_waiter(repo: &Repo) -> bool {
     repo.cfg_str("news") == "wake"
 }
 
-/// Does the coordinator wait for news via background `bullpen news --wait` (`config --news wait`)?
+/// Does an Antigravity coordinator wait for its news with `news --wait` (agy.rs)?
 pub fn by_wait(repo: &Repo) -> bool {
-    repo.cfg_str("news") == "wait"
-}
-
-/// Does this repo's coordinator use `bullpen news --wait` as its background waiter
-/// (`config --news wait`, or `config --news wake` with an Antigravity coordinator)?
-pub fn by_wait_mode(repo: &Repo) -> bool {
-    by_wait(repo) || (by_waiter(repo) && super::hook::antigravity(repo))
+    by_waiter(repo) && super::hook::antigravity(repo)
 }
 
 /// Does a live waiter own coordinator cid's wait?

@@ -114,6 +114,13 @@ fn settle_identifies_antigravity_worker_and_reviewer_from_opening() {
     let r_in = task(json!({"conversationId": "agy-r1", "transcriptPath": rev_tr.display().to_string()}));
     assert_eq!(settle(&dir.join("turns/BP-3.json"), &r_in), Some(Agent::Reviewer));
 
+    // one the person began in the worktree is nobody's here, whatever it opens with
+    let mine = dir.join("mine.jsonl");
+    let words = json!({"type": "USER_INPUT", "content": "<USER_REQUEST>\nBP-3: what is this?\n</USER_REQUEST>"});
+    std::fs::write(&mine, format!("{words}\n")).unwrap();
+    let mine = task(json!({"conversationId": "me", "transcriptPath": mine.display().to_string()}));
+    assert_eq!(settle(&dir.join("turns/BP-3.json"), &mine), None);
+
     let t = read_obj(&path).unwrap().unwrap();
     assert_eq!((s(&t, "chat"), s(obj(&t, "review"), "chat")), ("agy-w1", "agy-r1"));
 }

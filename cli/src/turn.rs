@@ -8,6 +8,7 @@ use crate::args::{flag, pos, Arg, Args, Nargs};
 use crate::coordinators::coordinator;
 use crate::go::repo_or_here;
 use crate::host::{Agent, Running, Turn};
+use crate::news::wake::{by_wait, has_waiter};
 use crate::say::which;
 use crate::whose_pane::{named, Pane, COORDINATOR, REPO};
 use bullpen_core::json::dumps_line;
@@ -35,6 +36,10 @@ pub fn cmd_turn(argv: &[String]) -> Res<i32> {
         true => Turn::Unknown,
         false => agent.turn()?,
     };
+    let turn = match (a.opt("--coordinator"), &turn) {
+        (Some(cid), Turn::Runs(_)) if waits_for_news(&a, cid)? => Turn::Unknown,
+        _ => turn,
+    };
     println!("{}", dumps_line(&said(&turn)));
     Ok(0)
 }
@@ -45,6 +50,14 @@ fn its_coordinator(a: &Args, cid: &str) -> Res<Agent> {
     let repo = repo_or_here(a.opt("--repo").unwrap_or(""), "")?;
     let cid = which(&repo, cid)?;
     Ok(coordinator(&repo, &cid).map_or_else(|| Agent::on_rex("", ""), Agent::of))
+}
+
+/// Does an Antigravity coordinator's wait for its news run? Antigravity says it works as
+/// long as a command of its runs in the background, so that says nothing of a turn.
+fn waits_for_news(a: &Args, cid: &str) -> Res<bool> {
+    let repo = repo_or_here(a.opt("--repo").unwrap_or(""), "")?;
+    let cid = which(&repo, cid)?;
+    Ok(by_wait(&repo) && has_waiter(&repo, &cid))
 }
 
 fn said(turn: &Turn) -> Value {

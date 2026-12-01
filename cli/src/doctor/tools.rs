@@ -5,6 +5,7 @@ use super::{Check, DoctorCheck};
 use bullpen_core::json::{py_str, strs, truthy, Obj};
 use bullpen_core::paths::rex;
 use bullpen_core::proc::{run, which};
+use bullpen_core::task::is_antigravity;
 use bullpen_core::text::{splitlines, strip};
 use bullpen_core::Repo;
 use serde_json::Value;
@@ -162,11 +163,11 @@ const AGENTS: DoctorCheck = DoctorCheck {
     ..DoctorCheck::NEW
 };
 
-/// The programs the coordinator, workers, reviewers and tour agent run (claude, unless changed).
+/// The programs the coordinator, workers and reviewers run (claude, unless changed).
 pub fn check_agents(cfg: &Obj) -> Check {
     let mut progs: Vec<(String, Vec<&str>)> = Vec::new();
     for key in ["coordinator_cmd", "worker", "reviewer", "tour"] {
-        if !truthy(cfg.get(key)) {
+        if !truthy(cfg.get(key)) || key == "tour" && !is_antigravity(&strs(cfg, key)) {
             continue;
         }
         let Some(p) = strs(cfg, key).into_iter().next() else {
@@ -181,10 +182,12 @@ pub fn check_agents(cfg: &Obj) -> Check {
         .iter()
         .filter(|(p, _)| which(p).is_none())
         .map(|(p, keys)| {
-            let what = match Path::new(p).file_name().and_then(|n| n.to_str()) {
-                Some("claude") => format!("{p} isn't on PATH: install Claude Code (https://claude.com/claude-code)"),
-                Some("agy") => format!("{p} isn't on PATH: install Antigravity CLI (https://antigravity.google)"),
-                _ => format!("{p} isn't on PATH"),
+            let what = if Path::new(p).file_name().is_some_and(|n| n == "claude") {
+                format!("{p} isn't on PATH: install Claude Code (https://claude.com/claude-code)")
+            } else if Path::new(p).file_name().is_some_and(|n| n == "agy") {
+                format!("{p} isn't on PATH: install Antigravity CLI (https://antigravity.google)")
+            } else {
+                format!("{p} isn't on PATH")
             };
             format!("{what} (config.json's {})", keys.join(", "))
         })

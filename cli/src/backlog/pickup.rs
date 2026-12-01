@@ -327,10 +327,12 @@ fn flags(repo: &Repo) -> Vec<String> {
     } else {
         "--no-auto-accept".to_string()
     }];
-    let worker = json::strs(&repo.cfg, "worker");
-    if let Some(m) = repo.cfg.get("pickup_model").and_then(Value::as_str).filter(|m| {
-        !m.is_empty() && !(bullpen_core::task::is_antigravity(&worker) && bullpen_core::task::is_claude_alias(m))
-    }) {
+    if let Some(m) = repo
+        .cfg
+        .get("pickup_model")
+        .and_then(Value::as_str)
+        .filter(|m| !m.is_empty())
+    {
         out.extend(["--model".into(), m.to_string()]);
     }
     out

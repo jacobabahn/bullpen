@@ -19,8 +19,8 @@ use bullpen_core::proc::{git, resolve};
 use bullpen_core::repo::{repo_root, unindex_block};
 use bullpen_core::settings::{PLACES, WAITING};
 use bullpen_core::task::{
-    back_to_work, is_antigravity, is_claude_alias, is_status, launch_argv, model_in, pr_short, set_auto_accept,
-    set_status, slug, status_words, supports_model, with_agy_trust, with_model,
+    back_to_work, is_antigravity, is_status, launch_argv, model_in, note_agent, pr_short, set_auto_accept, set_status,
+    slug, status_words, supports_model, usable_model, with_agy_trust, with_model,
 };
 use bullpen_core::text::strip;
 use bullpen_core::timeline;
@@ -195,10 +195,7 @@ pub fn start_task(repo: &Repo, t: &mut Obj, session: &str, model: Option<&str>) 
     };
     std::fs::write(repo.dir.join("briefs").join(format!("{id}.rules.md")), saved)?;
     let full = write_full(repo, t, &rules)?;
-    let first = format!(
-        "You are the worker for bullpen task {id}. Read your brief at {} and follow it.",
-        full.display()
-    );
+    let first = opening(&id, &full);
     if let Some(m) = model {
         t.insert("worker_model".into(), json!(m)); // this task's own, over the config's
     }
@@ -310,6 +307,14 @@ fn findings_of(repo: &Repo, d: &str) -> Vec<String> {
     out
 }
 
+/// The repo's workers' agent, by name: the one whose memory and settings a worker leaves alone.
+fn agent_name(repo: &Repo) -> &'static str {
+    match is_antigravity(&bullpen_core::json::strs(&repo.cfg, "worker")) {
+        true => "Antigravity",
+        false => "Claude",
+    }
+}
+
 /// The worker's footer (prompts/worker-footer.md), filled in for t.
 fn footer(repo: &Repo, t: &Obj) -> Res<String> {
     let text = read_text(&prompts().join("worker-footer.md"))?;
@@ -322,6 +327,7 @@ fn footer(repo: &Repo, t: &Obj) -> Res<String> {
         ("base", py_str(t.get("base").unwrap_or(&Value::Null))),
         ("bin", bin),
         ("root", repo.root_str().to_string()),
+        ("agent", agent_name(repo).to_string()),
         ("briefs", repo.dir.join("briefs").display().to_string()),
     ];
     Ok(py_format(&text, &fields))
@@ -353,30 +359,51 @@ pub fn py_format(text: &str, fields: &[(&str, String)]) -> String {
     out
 }
 
+/// A worker's first words: what it is, and its brief (core's chat/agy.rs knows it by these).
+fn opening(id: &str, brief: &std::path::Path) -> String {
+    format!(
+        "You are the worker for bullpen task {id}. Read your brief at {} and follow it.",
+        brief.display()
+    )
+}
+
 /// Start the task's worker (in a new pane, on Rex), with first as its first message (resume:
 /// continuing its own conversation, chat_ids.rs), and save it as working.
 pub fn launch(repo: &Repo, t: &mut Obj, session: &str, first: &str, resume: bool) -> Res<()> {
     let worker: Vec<String> = bullpen_core::json::strs(&repo.cfg, "worker");
-    let usable = |v: &Value| truthy(Some(v)) && (!is_antigravity(&worker) || !is_claude_alias(&py_str(v)));
     let model = [t.get("worker_model"), repo.cfg.get("worker_model")]
         .into_iter()
         .flatten()
-        .find(|v| usable(v))
+        .find(|v| usable_model(&worker, v))
         .map(py_str);
     let cmd = with_model(&worker, model.as_deref());
     let running = if supports_model(&cmd) { model_in(&cmd) } else { None };
     t.insert("model".into(), json!(running));
-    crate::stop_hook::install(repo, t, &cmd); // Claude Code's or Antigravity's: what it waits on when its turn ends
-    let cmd = with_agy_trust(&cmd, s(t, "worktree"));
-    let mut resolved = resolve(&cmd);
-    let (chat, flags) = match resume {
-        true => crate::chat_ids::resume(&cmd, t),
-        false => crate::chat_ids::start(&cmd).map_or((None, vec![]), |(id, f)| (Some(id), f)),
+    let hooked = s(t, "stop_hook") == "agy";
+    crate::stop_hook::install(repo, t, &cmd); // what it waits on when its turn ends
+    let mut argv = resolve(&with_agy_trust(&cmd, s(t, "worktree")));
+    let resumed = if resume {
+        crate::chat_ids::resume_in(repo, &cmd, t)
+    } else {
+        None
     };
-    resolved.extend(flags);
+    let anew = resume && resumed.is_none();
+    let first = match anew {
+        true => format!(
+            "{}\n{first}",
+            opening(
+                s(t, "id"),
+                &repo.dir.join("briefs").join(format!("{}.full.md", s(t, "id")))
+            )
+        ),
+        false => first.to_string(),
+    };
+    let (chat, flags) =
+        resumed.unwrap_or_else(|| crate::chat_ids::start(&cmd).map_or((None, vec![]), |(id, f)| (Some(id), f)));
+    argv.extend(flags);
     t.insert("chat".into(), json!(chat)); // its conversation (chat_ids.rs)
-    let name = format!("{}: {}", s(t, "id"), s(t, "title"));
-    let argv = launch_argv(&resolved, &name, first, false);
+    note_agent(t, &cmd);
+    let argv = launch_argv(&argv, &format!("{}: {}", s(t, "id"), s(t, "title")), &first);
     unindex_block(s(t, "block"))?;
     let label = format!("bullpen: {}", s(t, "id"));
     let host = crate::host::for_new(repo, t);
@@ -386,7 +413,11 @@ pub fn launch(repo: &Repo, t: &mut Obj, session: &str, first: &str, resume: bool
     worker.record(t);
     t.insert("last".into(), Value::Null);
     t.insert("pane".into(), json!(at));
-    save(repo, t)
+    save(repo, t)?;
+    if hooked && s(t, "stop_hook") != "agy" {
+        crate::agy_hooks::unignore(repo)?;
+    }
+    Ok(())
 }
 
 /// Give the task's worker msg to act on, marked as bullpen's own (marks.rs): typed into

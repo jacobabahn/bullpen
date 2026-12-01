@@ -12,18 +12,17 @@
 //! `{"at", "session", "transcript", "jobs": [{"command", "description"}], "said"}`, for
 //! the worker's turns only (whose.rs).
 
+use super::agy;
 use bullpen_core::json::{obj, s, write_obj, Obj};
 use bullpen_core::task::clip;
 use bullpen_core::timeutil::{iso_now, iso_now_micro, seconds_since};
 use bullpen_core::{Repo, Res};
 use serde_json::{json, Value};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::Read;
 use std::path::Path;
 
 /// The most of the worker's last reply the record keeps: its end.
-const SAID_MAX: usize = 2000;
-/// The most of an Antigravity transcript tail we scan for the last reply and running command.
-const TRANSCRIPT_TAIL: u64 = 256 << 10;
+pub(super) const SAID_MAX: usize = 2000;
 /// The most of its input the hook reads.
 const INPUT_MAX: u64 = 4 << 20;
 /// How long the question in a triage line may be.
@@ -48,21 +47,10 @@ pub fn cmd_worker_stop(argv: &[String]) -> Res<i32> {
     Ok(0)
 }
 
-/// The record for a Stop hook's input: Claude Code's snake_case payload or Antigravity's
-/// camelCase payload (`conversationId`, `fullyIdle`, `transcriptPath`).
+/// The record for a Stop hook's input.
 pub fn record(input: &Obj) -> Obj {
-    if input.contains_key("conversationId") {
-        let has_bg = input.get("fullyIdle") == Some(&Value::Bool(false));
-        let (said, jobs) = read_agy_transcript(s(input, "transcriptPath"), has_bg);
-        let n = said.chars().count();
-        let said: String = said.chars().skip(n.saturating_sub(SAID_MAX)).collect();
-        let mut out = Obj::new();
-        out.insert("at".into(), json!(iso_now_micro()));
-        out.insert("session".into(), json!(s(input, "conversationId")));
-        out.insert("transcript".into(), json!(s(input, "transcriptPath")));
-        out.insert("jobs".into(), json!(jobs));
-        out.insert("said".into(), json!(said));
-        return out;
+    if agy::is_input(input) {
+        return agy::record(input);
     }
     let jobs: Vec<Value> = input
         .get("background_tasks")
@@ -77,77 +65,17 @@ pub fn record(input: &Obj) -> Obj {
     let said = s(input, "last_assistant_message");
     let n = said.chars().count();
     let said: String = said.chars().skip(n.saturating_sub(SAID_MAX)).collect();
+    entry(s(input, "session_id"), s(input, "transcript_path"), jobs, said)
+}
+
+pub(super) fn entry(session: &str, transcript: &str, jobs: Vec<Value>, said: String) -> Obj {
     let mut out = Obj::new();
     out.insert("at".into(), json!(iso_now_micro()));
-    out.insert("session".into(), json!(s(input, "session_id")));
-    out.insert("transcript".into(), json!(s(input, "transcript_path")));
+    out.insert("session".into(), json!(session));
+    out.insert("transcript".into(), json!(transcript));
     out.insert("jobs".into(), json!(jobs));
     out.insert("said".into(), json!(said));
     out
-}
-
-/// Read the tail of an Antigravity `transcript_full.jsonl` for the last assistant reply
-/// (`PLANNER_RESPONSE` with non-empty `content`) and, when `has_bg` (`fullyIdle: false`),
-/// the command it started in the background.
-fn read_agy_transcript(path: &str, has_bg: bool) -> (String, Vec<Value>) {
-    let mut text = String::new();
-    if !path.is_empty() {
-        if let Ok(mut f) = std::fs::File::open(path) {
-            let start = f.metadata().ok().map_or(0, |m| m.len().saturating_sub(TRANSCRIPT_TAIL));
-            if start > 0 {
-                let _ = f.seek(SeekFrom::Start(start));
-            }
-            let mut bytes = Vec::new();
-            if f.read_to_end(&mut bytes).is_ok() {
-                let slice = if start > 0 {
-                    match bytes.iter().position(|&b| b == b'\n') {
-                        Some(nl) => &bytes[nl + 1..],
-                        None => &[],
-                    }
-                } else {
-                    &bytes[..]
-                };
-                text = String::from_utf8_lossy(slice).into_owned();
-            }
-        }
-    }
-    let mut said = String::new();
-    let mut jobs: Vec<Value> = Vec::new();
-    for line in text.lines().rev() {
-        let Ok(Value::Object(step)) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        if s(&step, "type") != "PLANNER_RESPONSE" {
-            continue;
-        }
-        if said.is_empty() {
-            let content = s(&step, "content");
-            if !content.trim().is_empty() {
-                said = content.to_string();
-            }
-        }
-        if has_bg && jobs.is_empty() {
-            if let Some(calls) = step.get("tool_calls").and_then(Value::as_array) {
-                for call in calls.iter().rev().filter_map(Value::as_object) {
-                    if s(call, "name") == "run_command" {
-                        let args = obj(call, "args");
-                        let cmd = s(args, "CommandLine");
-                        let desc = s(args, "toolSummary");
-                        if !cmd.is_empty() || !desc.is_empty() {
-                            jobs.push(json!({"command": cmd, "description": desc}));
-                        }
-                    }
-                }
-            }
-        }
-        if !said.is_empty() && (!has_bg || !jobs.is_empty()) {
-            break;
-        }
-    }
-    if has_bg && jobs.is_empty() {
-        jobs.push(json!({"command": "", "description": "a background task"}));
-    }
-    (said, jobs)
 }
 
 /// The task's turn record, if the hook wrote it in the turn that just ended: not before

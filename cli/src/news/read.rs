@@ -50,13 +50,12 @@ const SPEC: &[crate::args::Arg] = &[
     ),
     flag(
         "--wait",
-        "wait for this coordinator's next batch of news, print it to stdout and exit 0 (for agents that wake when \
-         a background command finishes)",
+        "for an Antigravity coordinator, in the background: wait for this coordinator's next news, print it and end",
     ),
     value(
         "--timeout",
         "SECONDS",
-        "with --wake or --wait: seconds before the wait ends (86400 without; ends a minute before it)",
+        "with --wake or --wait: the hook's timeout (86400 without); the wait ends a minute before it",
     ),
 ];
 
@@ -108,9 +107,6 @@ pub fn cmd_news(argv: &[String]) -> Res<i32> {
         if follow {
             crate::args::usage_error("news", SPEC, "--wake and --follow don't go together");
         }
-        if a.flag("--wait") {
-            crate::args::usage_error("news", SPEC, "--wake and --wait don't go together");
-        }
         let timeout = seconds("--timeout").unwrap_or(super::waiter::TIMEOUT);
         return super::waiter::cmd_wake(seconds("--every").unwrap_or(1.0), timeout);
     }
@@ -119,7 +115,7 @@ pub fn cmd_news(argv: &[String]) -> Res<i32> {
             crate::args::usage_error("news", SPEC, "--wait and --follow don't go together");
         }
         let timeout = seconds("--timeout").unwrap_or(super::waiter::TIMEOUT);
-        return super::waiter::cmd_wait(seconds("--every").unwrap_or(0.5), timeout);
+        return super::agy::cmd_wait(seconds("--every").unwrap_or(1.0), timeout);
     }
     if a.opt("--timeout").is_some() {
         crate::args::usage_error("news", SPEC, "--timeout goes with --wake or --wait");
@@ -178,13 +174,6 @@ pub fn cmd_news(argv: &[String]) -> Res<i32> {
                 // the waiter of its Stop hook brings the news: a monitor would only expire
                 say(&format!(
                     "{NEWS_MARK}news wakes you by itself now (`bullpen config --news wake`): \
-                     don't start the monitor again"
-                ));
-                return Ok(0);
-            }
-            if mode == "wait" {
-                say(&format!(
-                    "{NEWS_MARK}news comes by wait now (`bullpen config --news wait`): \
                      don't start the monitor again"
                 ));
                 return Ok(0);
