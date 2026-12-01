@@ -128,7 +128,7 @@ it doesn't start and says which to set.
 | `GET /api/diff/{repo}/{id}` | `bullpen diff`'s change: `{files: [{path, added, removed, uncommitted, untracked, binary, hunks: [{at, lines}]}], note, cut}` |
 | `GET /api/tour/{repo}/{id}[?step=N]` | `bullpen tour --show --json` (each step's note as `html`), or step N with its hunks as `change` |
 | `POST /api/act/{repo}/{id}/{action}` | an action: `tell`, `reply`, `answer`, `accept`, `drop`, `start`, `resume`, `tour` or `go` ([below](#acting-from-the-page)) |
-| `GET /events?watch={repo}/{id}[/{who}]&cursor=N&transcript=T&source=S&screen=1&last=ID` | the event stream: `page` (the version of the page the server has, first on connecting: [below](#a-newer-page)), `fleet` (the snapshot, on connecting and whenever it changes), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), `suggestion` (what Claude Code suggests sending it, [below](#the-suggested-message)), with `screen=1` `screen` (its pane's screen, when it changes), `done` (a slow action ended), and `ping` every 15 seconds; each with an `id` to go on from ([below](#when-the-stream-drops)) |
+| `GET /events?watch={repo}/{id}[/{who}]&cursor=N&transcript=T&source=S&screen=1&last=ID` | the event stream: `page` (the version of the page the server has, first on connecting: [below](#a-newer-page)), `fleet` (the snapshot, on connecting and whenever it changes), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), `suggestion` (what Claude Code suggests sending it, [below](#the-suggested-message)), `working` (whether it works, [below](#the-working-line); not with `screen=1`), with `screen=1` `screen` (its pane's screen, when it changes), `done` (a slow action ended), and `ping` every 15 seconds; each with an `id` to go on from ([below](#when-the-stream-drops)) |
 
 Each open task in the snapshot also has `confirm`: what Accept and Drop ask first, in
 the board's words (`{accept, drop, force}`, each `{ask, risky}`; `accept` is null
@@ -212,7 +212,7 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   messages and the coordinator's as bubbles (a paste folded to its line count), bullpen's
   news lines and its own messages to a worker (the task each names is a link), what the
   agent said, each run of tool calls as one line that opens on a click, dividers ("Worked for 4 min 38 s", "Conversation
-  compacted", "Interrupted"), errors in red, and the cards that ask (below). What the agent said is the item's `html` (escaped by the server), else its
+  compacted", "Interrupted"), errors in red, the cards that ask (below), and [the working line](#the-working-line). What the agent said is the item's `html` (escaped by the server), else its
   text as plain text; everything else goes in as text. A server that doesn't serve
   chats yet gets "Chat isn't served yet".
 - **The header** is one bar saying what's shown: its mark, its title on one line (whole in
@@ -451,8 +451,9 @@ The stream goes on from there, so nothing is lost and nothing comes twice:
   told (above).
 - **Slow actions** that ended meanwhile (the last 64 of this run of the server's): their
   `done`. A page knows its own by its `act`.
-- **The prompt, the suggestion and the screen**: as they are now, the prompt's and the
-  suggestion's `null` too, so a card that went while the phone slept goes.
+- **The prompt, the suggestion, the turn and the screen**: as they are now, the first
+  three's `null` too, so a card that went while the phone slept goes. Until the turn's
+  comes the chat says nothing of it.
 
 An `id` from before `bullpen web` started again gets a fresh snapshot, and the page forgets
 the actions the earlier run took. The page opens its stream again when it's seen after being
@@ -621,6 +622,51 @@ that is a single word Claude Code draws in one colour of its own would be taken 
 in; none was seen. Between the
 look and the press a person could start typing in the pane; that draft would go along. On
 the page a message and a press of Send now wait for each other, as two messages do.
+
+## The working line
+
+While its agent works, a chat ends with one quiet line: "Working", how long the turn has
+run, and what the agent does when that's known and the chat doesn't say it already
+("Thinking", "Compacting the conversation", or the tool it has started). A worker's chat, a
+reviewer's (the reviewer's own) and a coordinator's have it. It goes when the turn ends, the
+agent stops, a prompt or a question comes (its card says so) or the pane goes.
+
+- **A message you send has it at once.** As the command says the message is typed, its
+  bubble's "On its way…" becomes the line's; the line says "Working" once the agent is
+  heard to work. One that never is (a slash command) leaves the line after 2 seconds.
+- **A running tool keeps its own line**, and the working line then says neither the tool nor
+  "Thinking". A tool that ended isn't said either: it's said only while the chat has nothing
+  later than it, as when its input is still being written.
+- **What isn't known isn't said.** Not while the stream is down, nor when the server hasn't
+  been heard for 20 seconds (it pings every 15), nor once the stream is back until it says
+  so. A time or an activity that isn't known is left out.
+- **It moves nothing.** A chat at its end stays there as the line comes and goes; one
+  scrolled up stays where it is. Each second changes its time alone. With reduced motion its
+  mark is still, and a screen reader hears "Working" once a turn. On a phone it's one line,
+  a long tool cut short.
+
+Where it's from, seen in real panes of Claude Code 2.1.333 (times are after Enter):
+
+| Source | What it gives | When it lags or is wrong |
+| --- | --- | --- |
+| Rex's status record (`program_status`) | `working` within 0.2 s; not working (`done`, `idle`, `blocked`) within 0.1 s; no record once the program is gone (killed too) | it says `working` after a turn that left a shell ("1 shell still running" is its `msg`) or an agent of its own in the background |
+| its `msg` | the tool as its input begins to be written, before the transcript has it | it stays after the tool has ended, until the next tool or the turn's end; a tool may have none. So the page shows it only as above |
+| the pane's line (`✢ Forging… (7m 28s · …)`) | the turn's time (without what it waited at a prompt), thinking, compacting; a background agent it waits for | no time in its first second or two; it often isn't there while text is written; "thinking" stays a moment into the text |
+| the transcript | your message, 0.15 to 0.2 s; the turn's end | nothing while a block is written |
+
+So whether it works is the record's; the pane is read for the rest, and only while the
+record says `working` (`cli/src/screen/spinner.rs`; the line is the first at the margin over
+the input box, and one that isn't understood is left out). With the line hidden the turn
+began when it was last known to have, or, when the read before found the agent idle, when
+it was first seen to work; else no time is said.
+
+`working` events carry it: `{ms, doing, tool}`, how long the turn has run as it's sent,
+`thinking`, `compacting` or `null`, and the tool started last with when (`{text, at}`, or
+`null`); or `null` when the agent isn't working or that isn't known. While a stream watches a
+chat (not `>_`), the server runs `bullpen _turn` once a second, by one poll however many
+streams watch, and the event is sent when it changes. A message typed from the page, and a
+transcript's item that begins or ends a turn, have it read 0.1 s later. A read that fails is
+`null`. A task that's queued or closed is never read, nor is an agent nobody watches.
 
 ## The suggested message
 

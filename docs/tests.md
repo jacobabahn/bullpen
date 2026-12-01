@@ -100,6 +100,7 @@ python3 tests/page/run.py --page DIR      # another copy of web/src/page (a base
 | `order` | the order of the sidebar's sections: dragged, moved with keys, kept |
 | `sends` | what's sent from the page: its bubble, its turn, its item in its place, what's left of one not sent |
 | `update` | the notice of a newer page, its Reload, and what's here over a load |
+| `working` | the working line at the chat's end: when it's there, what it says, what it leaves as it is |
 | `steer` | Send now: a queued message's button, ⌘⏎ in the message box, and what each says |
 | `themes` | the theme and its side, and their menu |
 | `width` | the sidebar's width |

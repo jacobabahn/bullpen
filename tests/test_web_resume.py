@@ -47,7 +47,7 @@ class ResumeTest(ChatCase):
         self.fail(f"no {name} event")
 
     def heard(self, event, conn, seconds=1.5):
-        """The events in that time, but pings, the page's version and the watched agent's first (no) prompt and suggestion: [(name, data)]."""
+        """The events in that time, but pings, the page's version and the watched agent's first (no) prompt, suggestion and turn: [(name, data)]."""
         out, deadline = [], time.monotonic() + seconds
         while (left := deadline - time.monotonic()) > 0:
             conn.sock.settimeout(left)
@@ -55,7 +55,7 @@ class ResumeTest(ChatCase):
                 e = event()
             except TimeoutError:
                 break
-            if e.get("event") not in ("ping", "page", "prompt", "suggestion"):
+            if e.get("event") not in ("ping", "page", "prompt", "suggestion", "working"):
                 out.append((e["event"], json.loads(e["data"])))
         return out
 
@@ -74,11 +74,11 @@ class ResumeTest(ChatCase):
     def test_every_event_says_where_the_stream_is(self):
         event, conn = self.events(self.chat_url())
         names = []
-        for _ in range(4):  # the page's version, the snapshot, and that there's no prompt and no suggestion
+        for _ in range(5):  # the page's version, the snapshot, and that there's no prompt, no suggestion and no turn
             e = event()
             self.assertTrue(e["id"], e)
             names.append(e["event"])
-        self.assertEqual(sorted(names), ["fleet", "page", "prompt", "suggestion"])
+        self.assertEqual(sorted(names), ["fleet", "page", "prompt", "suggestion", "working"])
         self.append(self.path, [said("More.")])
         chat, last = self.until(event, "chat")
         self.assertIn(f".{chat['cursor']}.{chat['transcript']}", last)

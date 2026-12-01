@@ -33,7 +33,7 @@ CHUNK = 3  # tests of one class run together: few enough to keep every CPU busy 
 # The classes whose tests wait on real time (a stream's silence, a batch settling): run first
 # and one at a time, so none is still waiting when the rest are done. Only an order.
 FIRST = ("test_web_resume.ResumeTest", "test_web_screen.ScreenTest", "test_wake.WaiterTest", "test_web.WebTest",
-         "test_watch_build.WatchBuildTest", "test_web_act.ActTest", "test_web_chat.ChatTest")
+         "test_watch_build.WatchBuildTest", "test_web_act.ActTest", "test_web_chat.ChatTest", "test_web_working.WorkingTest")
 JOBS = os.cpu_count() or 1  # every CPU: nice 10 already gives way to everything else
 NICE = 10
 
