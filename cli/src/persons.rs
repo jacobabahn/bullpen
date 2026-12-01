@@ -1,8 +1,9 @@
 //! What only the person (or a coordinator, on their word) does, refused to a worker and
 //! a reviewer: changing a repository's settings, accepting, closing, dropping or
-//! reverting a task, deciding on the backlog, answering a prompt, replying as the person
-//! (docs/code.md, "What is the person's"). The check is in each command, never in what
-//! it calls, so auto-accept, pickup and the like aren't refused.
+//! reverting a task, deciding on the backlog, answering a prompt, speaking as the person
+//! (`reply`, `say`, `tour --send`), making a pane a coordinator's (docs/code.md, "What is
+//! the person's"). The check is in each command, never in what auto-accept, pickup and
+//! the like run too, so those aren't refused.
 //!
 //! Whose command it is, by either of two signs: its pane (`REX_BLOCK`) is an agent's in
 //! the pane index, or an agent's own process, as noted when its pane was started, is

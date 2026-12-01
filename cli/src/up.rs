@@ -39,6 +39,10 @@ type Said = Vec<(String, String, String)>;
 pub fn cmd_up(argv: &[String]) -> Res<i32> {
     let a = Args::parse("up", argv, UP);
     let mut repo = Repo::new(repo_root()?)?;
+    if a.flag("--here") {
+        // an agent's pane made a coordinator's would be an agent's no more (persons.rs)
+        crate::persons::check(&repo, "making this pane a coordinator", crate::persons::SAY)?;
+    }
     let asked = Asked::default(); // nothing up does changes origin, the base or the base's ref
     let session = session_for(&repo, a.opt("--session"))?;
     if session.is_empty() {

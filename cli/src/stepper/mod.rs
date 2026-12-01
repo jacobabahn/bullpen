@@ -101,7 +101,6 @@ pub fn cmd_tour(argv: &[String]) -> Res<i32> {
     let mut t = repo.task(a.arg("id").unwrap_or(""))?;
     let id = s(&t, "id").to_string();
     if a.flag("--send") {
-        persons::check(&repo, &format!("sending {id} back"), persons::SAY)?;
         println!("{}", send_comments(&repo, &mut t)?);
         return Ok(0);
     }
@@ -455,8 +454,9 @@ fn comments_text(t: &Obj, comments: &[Obj]) -> String {
 /// Send the person's draft comments to the worker, as a findings-style file: the task
 /// goes back to working, and its next ready gets a review of them. Returns what to say.
 pub fn send_comments(repo: &Repo, t: &mut Obj) -> Res<String> {
-    tour_status(t)?;
     let id = s(t, "id").to_string();
+    persons::check(repo, &format!("sending {id} back"), persons::SAY)?;
+    tour_status(t)?;
     let drafts: Vec<Obj> = read_comments(repo, t)?
         .get("comments")
         .and_then(Value::as_array)

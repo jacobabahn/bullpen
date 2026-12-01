@@ -288,7 +288,8 @@ moves it.
 `cli/src/persons.rs` is the one guard for what a worker or reviewer mustn't do
 (docs/commands.md, [What is the person's](commands.md#what-is-the-persons)). `check` is
 called in a command (`cmd_accept`, `cmd_drop`, ...), never in what it calls (`accept()`,
-`close()`), which auto-accept and pickup run under an agent. `index_agent` puts an agent's
+`close()`), which auto-accept and pickup run under an agent (`send_comments` has it, for
+`tour --send` and the stepper's `s`, as nothing else calls it). `index_agent` puts an agent's
 new pane in the pane index with its process (`pid`, `started`; `ancestors.rs` reads both);
 `settings_guard.rs` asks it about `config --global`. A new command that only the person
 should run calls `check` after it has its repository and task.

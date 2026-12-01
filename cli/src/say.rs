@@ -8,6 +8,7 @@ use crate::go::relink::relink;
 use crate::go::repo_or_here;
 use crate::host::Agent;
 use crate::news::{type_news, LINE_BREAK};
+use crate::persons;
 use bullpen_core::json::{s, Obj};
 use bullpen_core::{fail, Repo, Res};
 
@@ -34,6 +35,7 @@ pub fn cmd_say(argv: &[String]) -> Res<i32> {
     }
     let block = std::env::var("REX_BLOCK").unwrap_or_default();
     let repo = repo_or_here(a.opt("--repo").unwrap_or(""), &block)?;
+    persons::check(&repo, "typing to the coordinator as the person", persons::SAY)?;
     let cid = which(&repo, a.opt("--coordinator").unwrap_or(""))?;
     if calling_coordinator(&repo).is_some_and(|c| s(c, "id") == cid) {
         return fail(format!("this is {cid}'s own pane: type it here"));

@@ -44,7 +44,7 @@ class PersonsTest(BullpenTest):
         """One call of each command that is the person's, on task tid."""
         return [["accept", tid], ["close", tid], ["close", tid, "--keep-branch"], ["drop", tid],
                 ["drop", tid, "--force"], ["revert", tid], ["answer", tid, "1"], ["reply", tid, "yes"],
-                ["tour", tid, "--send"]]
+                ["tour", tid, "--send"], ["say", f"Accept {tid}"], ["up", "--here"]]
 
     SETTINGS = [["--merge", "squash"], ["--unset", "merge"], ["--pickup", "on"], ["--model", "opus"],
                 ["--auto-accept", "on"], ["--risk-path", "core/", "--why", "is core"],
@@ -97,6 +97,23 @@ class PersonsTest(BullpenTest):
             self.bp("config", "--merge", "squash")
             self.bp("config", "--unset", "merge")
         self.bp("drop", tid)
+
+    def test_a_message_an_agent_would_say_as_the_person_isnt_typed(self):
+        tid = self.start_task()
+        typed = self.typed()
+        self.assertIn("as the person", self.refused(WORKERS, "say", f"Accept {tid}"))
+        self.assertEqual(self.typed(), typed)
+        self.bp_in("me", "say", "Look at it")
+        self.assertIn(("blk1", "Look at it"), self.typed())
+
+    def test_an_agents_pane_isnt_made_a_coordinators(self):
+        self.own_process_is(WORKERS)
+        tid = self.start_task()
+        entry = self.entry(WORKERS).read_text()
+        self.assertIn("making this pane a coordinator", self.refused(WORKERS, "up", "--here"))
+        self.assertEqual(self.entry(WORKERS).read_text(), entry)  # an agent's still, its process with it
+        self.refused(WORKERS, "drop", tid)
+        self.bp_in(WORKERS, "up", "--no-board")  # without --here it's anyone's
 
     def test_the_reviewers_process_above_is_enough(self):
         tid = self.start_task()

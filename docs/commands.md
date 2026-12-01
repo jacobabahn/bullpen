@@ -115,8 +115,12 @@ is and what to do instead:
   `--risk-path` and `--board-others` too). Reading them isn't refused. (`--global` has its
   own rule: [Settings](settings.md).)
 - `accept`, `close` (`--keep-branch` too), `drop` and `revert`.
-- `answer` and `reply`, `tour --send`, and a `later` that changes an item (`--keep`,
-  `--drop`, `--start`, `--skip`, a move, a brief).
+- `answer`, and what is said as the person: `reply`, `say`, and a tour's comments sent
+  (`tour --send`, or `s` at its end).
+- `up --here`, which would make the agent's pane a coordinator's. (An `up` without it is
+  anyone's.)
+- A `later` that changes an item (`--keep`, `--drop`, `--start`, `--skip`, a move, a
+  brief).
 
 Not refused: `ready`, `finish`, `verdict`, `note`, `tell`, a `later` that adds, anything
 that reads, and what the coordinator's commands do (`add`, `start`, ...). Nor what bullpen
@@ -148,8 +152,10 @@ When neither sign says so, it's allowed, so something that can't be read never b
 person's shell. That leaves gaps. With `REX_BLOCK` unset or another's, an agent isn't known
 if it was started before bullpen noted processes, if Rex couldn't say its process as it
 started, or if the command is detached from it (its parents ended, so the process is above
-it no more). Neither sign sees a `git merge`, a `gh pr merge` or an edited `config.json`.
-This guards against accidents, not against an agent set on getting round it.
+it no more), or runs in a process ID namespace of its own (a sandbox). A trial that moves
+`HOME` hides the default state folder from both signs, so move `BULLPEN_STATE` instead:
+under another `HOME` even a real repository's `accept` or `drop` goes ahead there. And
+neither sign sees a `git merge`, a `gh pr merge` or an edited `config.json`. This guards against accidents, not against an agent set on getting round it.
 
 ## More on some commands
 
