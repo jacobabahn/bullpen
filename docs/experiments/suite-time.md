@@ -305,7 +305,7 @@ the range is over three. The others are one run each way. Other tasks ran for st
 | 8 | `show` in a test reads the task's file | 104 tests: 23.3-23.4 -> 21.8-22.0 | 3, quiet |
 | 9 | In a worktree the programs are cargo's dev build, core and serde_json optimized | cold builds: 243 -> 182; after an edit: 70 -> 2.2 (13.7 -> 1.3 s wall) | 1, 2.5-5.5 |
 
-The steps 4, 5 and 8 are each measured with the other two in place, over test_review,
+Steps 4, 5 and 8 are each measured with the other two in place, over test_review,
 test_queue and test_flow: together they take about 14% (25.5 -> 21.9). Step 4 looked like
 30% the first time, from a run each way at load 50-66: most of that was the load, which is
 why the end of the work was measured again. In steps 1 and 2 the draw crates and adler2
@@ -313,7 +313,7 @@ are the only difference (the rest is as it is now, step 9's core and serde_json 
 
 `tests/run.py --changed` with every unit (1,032 Python tests, 1,007 Rust tests and the
 page's checks; 4 Python processes, 3 test threads, 4 cargo jobs; load 5) was 240 CPU-s and
-69 s of wall. There's no such number from before: the brief's 95 + 37 + 61 + 69 s was a
+70 s of wall. There's no such number from before: the brief's 95 + 37 + 61 + 69 s was a
 busy machine's.
 
 Not kept, or not worth it:
