@@ -10,7 +10,7 @@
 
 The baseline is tests/comments.json: a file's name and the comment lines it may have. A
 file that isn't in it may have none. Not counted: a Rust or Lua module's header (bin/code-map
-prints it), `// SAFETY:`, a shebang, a directive to a tool, docstrings and everything else
+prints it), `// SAFETY:`, a shebang, `# noqa: CODE`, docstrings and everything else
 that is a string, and NOT_CODE: the fixtures, and what cargo writes.
 """
 
@@ -28,12 +28,9 @@ import affected
 import lexers
 
 ROOT = affected.ROOT
-BASELINE = ROOT / "tests" / "comments.json"
 NOT_CODE = ("tests/fixtures/", "Cargo.lock")
-DIRECTIVE = re.compile(r"""
-    (?://\s*(?:eslint-|prettier-ignore|@ts-)[^\n]*|/\*\s*(?:eslint\b[^\n]*|prettier-ignore\s*|globals?\s[\w$,:\s]+)\*/
-      |\#\s*(?:noqa(?::[\sA-Z0-9,]+)?|type:\s*ignore(?:\[[\w,\s-]+\])?|pragma:\s*no\s+cover
-        |(?:pylint|ruff|fmt|isort):\s*[\w=,-]+|shellcheck\s+\w+=\S+|-\*-[^\n]*-\*-)|--\s*luacheck:[^\n]*)\s*""", re.X)
+DIRECTIVE = re.compile(r"# noqa: [A-Z]+[0-9]+(?:, [A-Z]+[0-9]+)*")
+BY_EYE = ("css", "html", "shell")
 SAFETY = re.compile(r"//\s*SAFETY:")
 
 
@@ -64,7 +61,7 @@ def kind_of(lang, text, alone):
 
 
 def directive(line, indent, text):
-    """Is this one comment a shebang, or only a directive to a tool?"""
+    """Is this one comment a shebang, or only a directive that the repository uses?"""
     return line == 1 and indent == 0 and text.startswith("#!") or bool(DIRECTIVE.fullmatch(text))
 
 
@@ -143,13 +140,36 @@ def renames(root, commit):
     return dict(zip(found[2::3], found[1::3]))
 
 
-def moved(may, was):
-    """The baseline with each renamed file's number at its new name, where it has none of its own."""
-    may = dict(may)
-    for new, old in was.items():
-        if new not in may and old in may:
-            may[new] = may.pop(old)
-    return may
+def read_at(root, commit):
+    """The baseline as it was at commit, or None."""
+    text = commit and affected.git(root, "show", f"{commit}:tests/comments.json")
+    return json.loads(text) if text else None
+
+
+def count(root, path):
+    """A file's comment lines: 0 when it's gone, None when it can't be read."""
+    try:
+        return lines(path, (root / path).read_text())
+    except FileNotFoundError:
+        return 0
+    except (lexers.Unreadable, UnicodeDecodeError):
+        return None
+
+
+def limits(root, commit):
+    """What each file may have: the baseline as it's written, with what the merge-base's
+    says for a file whose own entry is missing (under the name it had there), without an entry
+    that's neither on disk nor in the merge-base's. And which names files had there."""
+    written, before = baseline(root), read_at(root, commit)
+    if before is None:
+        return written, {}
+    was = renames(root, commit)
+    may = {p: n for p, n in written.items() if p in before or (root / p).exists()}
+    for path in {*before, *was} - set(written):
+        n = before.get(was.get(path, path))
+        if n and count(root, path):
+            may[path] = n
+    return may, was
 
 
 def over(root, may):
@@ -187,44 +207,38 @@ def said(root, path, n, may, found):
     return "\n".join([f"{path} has {n} comment lines and may have {may}:", *places, *more])
 
 
-def raised(root, commit, was):
+def raised(root, commit, was, may):
     """The files this change lets have more than they had at commit: a renamed one keeps its number."""
-    before = affected.git(root, "show", f"{commit}:tests/comments.json")
+    before = read_at(root, commit)
     if before is None:
         return []
-    before = json.loads(before)
-    before = {**moved(before, was), **before}
-    return [f"tests/comments.json lets {path} have {n} and may only go down (it was {before.get(path, 0)})"
-            for path, n in baseline(root).items() if n > before.get(path, 0)]
+    had = lambda p: max(before.get(p, 0), before.get(was.get(p), 0))
+    return [f"tests/comments.json lets {path} have {n} and may only go down (it was {had(path)})"
+            for path, n in may.items() if n > had(path)]
 
 
-def slack(root, paths, may):
-    """The files among paths that have fewer than they may: their number goes down with them."""
-    out = []
-    for path in paths:
-        f = root / path
-        n = lines(path, f.read_text()) if path in may and f.exists() else 0
-        if n < may.get(path, 0):
+def slack(root, commit, written, may):
+    """Why `lower` is to be run: the entries of files that aren't there, those that moved, and
+    the files this change touches that have fewer than they may."""
+    out = [f"{p} is in the baseline and isn't there" for p in written if p not in may]
+    out += [f"{p} isn't in the baseline and may have {n}" for p, n in may.items() if p not in written]
+    for path in affected.changed(root, commit):
+        n = count(root, path) if path in written and path in may else None
+        if n is not None and n < may[path]:
             out.append(f"{path} has {n} comment lines, under the {may[path]} of the baseline")
     return out
 
 
 def faults(root=ROOT):
     commit = affected.base(root)
-    was = renames(root, commit) if commit else {}
-    written = baseline(root)
-    may = moved(written, was)
+    may, was = limits(root, commit)
     many, unread = over(root, may)
     out = [f"{path}: {why}" for path, why in unread] + [said(root, *f) for f in many]
     if many:
         out.append("Say it in the code, in docs/adr/ or not at all (docs/comments.md).")
     if commit:
-        out += raised(root, commit, was)
-        unreadable = {path for path, _ in unread}
-        less = slack(root, [p for p in affected.changed(root, commit) if p not in unreadable], may)
-        less += [f"{new} was {old}: its number goes with it" for new, old in was.items()
-                 if new in may and new not in written and not any(s.startswith(new + " ") for s in less)]
-        if less:
+        out += raised(root, commit, was, may)
+        if less := slack(root, commit, baseline(root), may):
             out += [*less, "Lower it: python3 tests/comments.py lower"]
     return out
 
@@ -234,60 +248,36 @@ def lower(root=ROOT, every=False, first=False):
     number is its own change's to lower, or every file; a file that's gone, or has no
     comments, is left out then. `first` makes the baseline where there's none."""
     commit = affected.base(root)
-    was = renames(root, commit) if commit else {}
-    may = {} if first else moved(baseline(root), was)
-    touched = set(affected.changed(root, commit)) if commit else None
-    kept = dict(may)
-    for path in list(may):
-        if every or first or touched is None or path in touched:
-            f = root / path
-            try:
-                n = lines(path, f.read_text()) if f.exists() else 0
-            except lexers.Unreadable:
-                continue
-            kept[path] = min(n, may[path])
     if first:
         kept = {path: lines(path, text) for path, text in sources(root)}
+    else:
+        kept, _ = limits(root, commit)
+        for path in list(kept) if every or not commit else affected.changed(root, commit):
+            n = count(root, path)
+            if path in kept and n is not None:
+                kept[path] = min(n, kept[path])
     kept = {p: n for p, n in kept.items() if n}
     (root / "tests" / "comments.json").write_text(json.dumps(kept, indent=0, sort_keys=True) + "\n")
     return kept
 
 
-def bare(path, text, keep=None):
-    """The text without its comments: in a block comment's place a space, or a line break
-    where it has one, so it parts what it parted. `keep` writes what stays of the rest."""
+def bare(path, text):
+    """The text with a space, or a line break where it has one, in each comment's place, and
+    its strings' line breaks as \0."""
     lang = lexers.language(path, text)
     gone = {span for c in counted(path, text) for span in c.spans}
     out, at = [], 0
     for kind, start, end in lexers.spans(lang, text) if lang else ():
-        out.append(text[at:start])
-        if (start, end) in gone:
-            block = text[start:start + 2] in ("/*", "--") and text[end - 2:end] in ("*/", "]]") or text[start:start + 4] == "<!--"
-            out.append(("\n" if "\n" in text[start:end] else " ") if block else "")
-        else:
-            out.append(keep(text[start:end]) if keep else text[start:end])
+        part = text[start:end]
+        out += [text[at:start], part.replace("\n", "\0") if (start, end) not in gone else "\n" if "\n" in part else " "]
         at = end
     return "".join([*out, text[at:]])
 
 
 def without(path, text):
-    """The code alone, to compare: no comments, no blank lines, and, where comments can be
-    inside a line, spaces only where they part words or operators. Strings as they are."""
-    strings = []
-
-    def keep(s):
-        strings.append(s)
-        return f"\0{len(strings) - 1}\0"
-
-    lang = lexers.language(path, text)
-    text = bare(path, text, keep)
-    if lang in ("rust", "js", "css", "html", "lua"):
-        text = re.sub(r"(?m)^[ \t]+", "", text) if lang != "lua" else text
-        text = re.sub(r"(?<=\S)[ \t]+", " ", text)
-    if lang in ("rust", "js"):
-        text = re.sub(r" ?([()\[\]{},;:]) ?", r"\1", text)
-    kept = "\n".join(line.rstrip() for line in text.split("\n") if line.strip())
-    return re.sub("\0(\\d+)\0", lambda m: strings[int(m[1])], kept)
+    """The code alone, to compare: no comments, no blank lines, nothing at a line's end."""
+    kept = (line.rstrip() for line in bare(path, text).split("\n"))
+    return "\n".join(line for line in kept if line).replace("\0", "\n")
 
 
 def rustfmt():
@@ -309,24 +299,28 @@ def formatted(text):
 def same_code(path, old, new):
     try:
         return without(path, old) == without(path, new) or path.endswith(".rs") and (
-            without(path, formatted(bare(path, old))) == without(path, formatted(bare(path, new))))
+            without(path, formatted(without(path, old))) == without(path, formatted(without(path, new))))
     except lexers.Unreadable:
         return False
 
 
 def same(root, commit, parent=None):
-    """The code files of a commit that differ by more than comments from its parent's, and
-    how many it changed."""
+    """Of a commit's code files: those that differ by more than comments from its parent's,
+    those to be read by eye, and how many it compared."""
     parent = parent or f"{commit}~1"
-    bad, n = [], 0
+    bad, eye, n = [], [], 0
     for path in affected.names(affected.git(root, "diff", "--name-only", "--no-renames", "-z", parent, commit)):
         old, new = (affected.git(root, "show", f"{c}:{path}") for c in (parent, commit))
-        if path == "tests/comments.json" or not (Path(path).suffix in lexers.BY_EXT or (old or new or "").startswith("#!")):
+        lang = lexers.language(path, old or new or "")
+        if path == "tests/comments.json" or not lang:
+            continue
+        if lang in BY_EYE:
+            eye.append(path)
             continue
         n += 1
         if old is None or new is None or not same_code(path, old, new):
             bad.append(path)
-    return bad, n
+    return bad, eye, n
 
 
 def readable(path, text):
@@ -378,9 +372,10 @@ def cmd_same(argv):
         raise SystemExit(f"comments.py: no commits {where}")
     worst = 0
     for commit in commits.split():
-        bad, n = same(ROOT, commit)
+        bad, eye, n = same(ROOT, commit)
         title = affected.git(ROOT, "log", "-1", "--format=%h %s", commit).strip()
-        print(f"{title}: {n} files of code, " + (f"more than comments in {', '.join(bad)}" if bad else "only comments"))
+        print(f"{title}: {n} files of code, " + (f"more than comments in {', '.join(bad)}" if bad else "only comments")
+              + (f"; read by eye: {', '.join(eye)}" if eye else ""))
         worst |= bool(bad)
     return int(worst)
 

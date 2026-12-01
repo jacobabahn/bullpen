@@ -34,7 +34,8 @@ counts as a comment and what to write instead.
    blank lines they leave. Then format as `.bullpen/rules.md` says (not `board/` or `draw/`) and
    `python3 tests/comments.py lower`.
 6. **Show that only comments changed**: `python3 tests/comments.py same main..HEAD`. A commit
-   it names has code in it: fix the commit, or say why.
+   it names has code in it: fix the commit, or say why. Read the diff of the files it leaves to
+   be `read by eye` (CSS, HTML, shell) and say you did.
 7. **Say** the counts by category, the ADRs, the backlog items, and the deletions you're least
    sure of, each with its file and line and its text.
 

@@ -49,8 +49,9 @@ class LexersTest(unittest.TestCase):
             self.assertEqual([c[2] for c in found("a.js", code + " // why\n")], ["// why"], code)
 
     def test_a_here_documents_word(self):
-        for word in ("<<'E-F'", '<<"E-F"', "<<-'E-F'", "<<E-F"):
-            text = f"cat {word}\n# no\nE-F\n# yes\n"
+        for word, end in (("<<'E-F'", "E-F"), ('<<"E-F"', "E-F"), ("<<-'E-F'", "E-F"), ("<<E-F", "E-F"), ("<<1", "1"), ("<<!", "!"),
+                          ('<<E"OF"', "EOF"), ("<<\\EOF", "EOF")):
+            text = f"cat {word}\n# no\n{end}\n# yes\n"
             self.assertEqual(counted("a.sh", text), ["# yes"], word)
         self.assertEqual(counted("a.sh", "x=$((1 << y))\n# yes\n"), ["# yes"])
 
@@ -94,8 +95,8 @@ class CountedTest(unittest.TestCase):
                 ("a.rs", "fn f() {\n    // SAFETY: it lives as long.\n    // And here's why.\n    unsafe { g() }\n}\n"),
                 ("a.lua", "-- A header.\n-- More of it.\nlocal x\n"),
                 ("a.py", "import x  # noqa: F401\n"),
-                ("a.sh", "#!/bin/sh\n# shellcheck disable=SC1\n"),
-                ("a.js", "/* global x */\n")):
+                ("a.py", "import x  # noqa: F401, E402\n"),
+                ("a.sh", "#!/bin/sh\n")):
             self.assertEqual(counted(path, text), [], text)
 
     def test_a_header_is_only_the_first(self):
@@ -104,12 +105,12 @@ class CountedTest(unittest.TestCase):
 
     def test_prose_beside_a_directive_is_counted(self):
         for path, text, want in (
-                ("a.py", "import x  # noqa\n# why\n", "# why"),
                 ("a.py", "# noqa: E1\n# why\n", "# why"),
-                ("a.sh", "x\n# shellcheck disable=SC1\n# why\n", "# why"),
-                ("a.js", "/* global x */\n// why\n", "// why"),
-                ("a.js", "/* global x\n   and why it is so. */\n", "/* global x\n   and why it is so. */"),
-                ("a.py", "x = 1  # noqa, as it is hard to say\n", "# noqa, as it is hard to say"),
+                ("a.py", "import x  # noqa: F401 as it is hard to say\n", "# noqa: F401 as it is hard to say"),
+                ("a.py", "import x  # noqa\n", "# noqa"),
+                ("a.sh", "# shellcheck disable=SC1\n", "# shellcheck disable=SC1"),
+                ("a.js", "// @ts-ignore the host closes it\n", "// @ts-ignore the host closes it"),
+                ("a.js", "/* global x */\n", "/* global x */"),
                 ("a.py", "x = 1  #! why\n", "#! why"),
                 ("a.py", "y = 2\n#! why\n", "#! why")):
             self.assertEqual(counted(path, text), [want], text)
@@ -197,12 +198,32 @@ class RepoTest(unittest.TestCase):
                 if how == "committed":
                     self.commit("renamed")
                 said = comments.faults(self.root)
-                self.assertEqual(said, ["b.rs was a.rs: its number goes with it", "Lower it: python3 tests/comments.py lower"])
+                self.assertEqual(said, ["b.rs isn't in the baseline and may have 2", "a.rs has 0 comment lines, under the 2 of the baseline",
+                                        "Lower it: python3 tests/comments.py lower"])
                 comments.lower(self.root)
                 self.assertEqual(self.baseline(), {"b.rs": 2})
                 self.assertEqual(comments.faults(self.root), [])
                 self.git("add", "-A")
                 self.git("reset", "-q", "--hard", "main")
+
+    def test_a_file_renamed_again_or_back_takes_its_number_along(self):
+        for last, commit in (("d.rs", False), ("d.rs", True), ("a.rs", False), ("a.rs", True)):
+            with self.subTest(last=last, commit=commit):
+                self.git("checkout", "-qB", "again", "main")
+                self.git("mv", "a.rs", "b.rs")
+                comments.lower(self.root)
+                self.assertEqual(self.baseline(), {"b.rs": 2})
+                self.commit("renamed")
+                self.git("mv", "b.rs", last)
+                if commit:
+                    self.commit("renamed again")
+                self.assertEqual(comments.faults(self.root), ["b.rs is in the baseline and isn't there",
+                                                              f"{last} isn't in the baseline and may have 2",
+                                                              "Lower it: python3 tests/comments.py lower"])
+                comments.lower(self.root)
+                self.assertEqual(self.baseline(), {last: 2})
+                self.assertEqual(comments.faults(self.root), [])
+                self.git("reset", "-q", "--hard")
 
     def test_a_renamed_file_with_fewer_is_lowered(self):
         self.git("mv", "a.rs", "b.rs")
@@ -234,7 +255,9 @@ class RepoTest(unittest.TestCase):
         self.commit("old")
         self.write(path, new)
         self.commit("new")
-        return comments.same(self.root, "HEAD")
+        bad, eye, n = comments.same(self.root, "HEAD")
+        self.assertEqual(eye, [])
+        return bad, n
 
     def test_only_comments_changed(self):
         self.assertEqual(self.same("a.rs", "// a\nfn f() {\n    g(); // b\n\n    h();\n}\n",
@@ -246,8 +269,11 @@ class RepoTest(unittest.TestCase):
 
     def test_a_comment_between_parts_is_no_code(self):
         self.assertEqual(self.same("a.rs", "fn f() { g(a/**/b) }\n", "fn f() { g(ab) }\n"), (["a.rs"], 1))
-        self.assertEqual(self.same("a.js", "f(a /* x */, b);\n", "f(a, b);\n"), ([], 1))
-        self.assertEqual(self.same("b.js", "a /* x */ + b;\n", "a + b;\n"), ([], 1))
+        self.assertEqual(self.same("b.rs", "fn f() { g(a /* x */, b) }\n", "fn f() { g(a, b) }\n"), ([], 1))
+        self.assertEqual(self.same("c.rs", "fn f() { m!(a: :b) }\n", "fn f() { m!(a::b) }\n"), (["c.rs"], 1))
+        self.assertEqual(self.same("a.lua", "return a--[=[x]=]b\n", "return ab\n"), (["a.lua"], 1))
+        self.assertEqual(self.same("b.js", "a(); /* x */\n", "a();\n"), ([], 1))
+        self.assertEqual(self.same("e.js", "f(a /* x */, b);\n", "f(a, b);\n"), (["e.js"], 1))
         self.assertEqual(self.same("c.js", "return /*\n*/ a;\n", "return a;\n"), (["c.js"], 1))
         self.assertEqual(self.same("d.js", "s = 'a  b';\n", "s = 'a b';\n"), (["d.js"], 1))
 
@@ -263,7 +289,16 @@ class RepoTest(unittest.TestCase):
         self.assertEqual(self.same("b.rs", "fn f() {}\n", "fn f() {}\n// a\n"), ([], 1))
         self.git("rm", "-q", "b.rs")
         self.commit("gone")
-        self.assertEqual(comments.same(self.root, "HEAD"), (["b.rs"], 1))
+        self.assertEqual(comments.same(self.root, "HEAD"), (["b.rs"], [], 1))
+
+    def test_css_html_and_shell_are_read_by_eye(self):
+        for path in ("a.css", "a.html", "a.sh"):
+            self.write(path, "a\n")
+        self.commit("old")
+        for path in ("a.css", "a.html", "a.sh"):
+            self.write(path, "b\n")
+        self.commit("new")
+        self.assertEqual(comments.same(self.root, "HEAD"), ([], ["a.css", "a.html", "a.sh"], 0))
 
 
 if __name__ == "__main__":
