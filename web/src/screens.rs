@@ -50,8 +50,8 @@ impl Screens {
         let reader = Arc::new(Reader { bullpen, state, latest });
         let polled = reader.clone();
         let read = move |t: &Target| match polled.read(t) {
-            Ok(v) => v,
-            Err(Missing::Unknown(e) | Missing::Wrong(e)) => answer(&[], None, Some(e)),
+            Ok(v) => Some(v),
+            Err(Missing::Unknown(e) | Missing::Wrong(e)) => Some(answer(&[], None, Some(e))),
         };
         Screens {
             reader,

@@ -93,6 +93,10 @@ class WebCase(BullpenTest):
         else:
             f.write_text(json.dumps(status))
 
+    def set_fields(self, tid, **fields):
+        f = self.task_file(tid)
+        f.write_text(json.dumps({**json.loads(f.read_text()), **fields}))
+
     def serve(self):
         """Start `bullpen web`; returns it, and what it printed first (up to the page's
         address), once it serves."""

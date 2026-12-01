@@ -16,8 +16,9 @@ const EVERY: Duration = Duration::from_secs(1);
 /// What was last read (None before the first read).
 pub type Read = Option<Arc<Value>>;
 
-/// How a pane is read (off the async threads), and whether two reads say the same.
-type Reads = dyn Fn(&Target) -> Value + Send + Sync;
+/// How a pane is read (off the async threads; None: it couldn't be, so what was last read
+/// stays), and whether two reads say the same.
+type Reads = dyn Fn(&Target) -> Option<Value> + Send + Sync;
 type Same = fn(&Value, &Value) -> bool;
 
 /// Every pane polled, and how to read one.
@@ -40,7 +41,7 @@ pub struct Watching {
 }
 
 impl Polls {
-    pub fn new(read: impl Fn(&Target) -> Value + Send + Sync + 'static, same: Same) -> Arc<Polls> {
+    pub fn new(read: impl Fn(&Target) -> Option<Value> + Send + Sync + 'static, same: Same) -> Arc<Polls> {
         Arc::new(Polls {
             read: Box::new(read),
             same,
@@ -79,7 +80,7 @@ impl Polls {
             let Some(p) = poll.upgrade() else {
                 break;
             };
-            let Ok(now) = read else {
+            let Ok(Some(now)) = read else {
                 continue;
             };
             p.tx.send_if_modified(|was| {

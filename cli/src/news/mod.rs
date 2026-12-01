@@ -1,7 +1,8 @@
 //! News for the coordinators: a news line, logged (`news`, `tell_coordinator`,
 //! `ready_news`), and the outboxes the watcher types into their panes (`deliver`,
 //! waiting behind a draft: the host's `has_draft`, `draft_in` on Rex, which reads Claude
-//! Code's input box, as `suggestion_in` does). `bullpen news` (one-off and `--follow`) is in read.rs, `news --recent` in recent.rs; record.rs reads the log back.
+//! Code's input box, as `suggestion_in` does). `bullpen news` (one-off and `--follow`) is
+//! in read.rs, `news --recent` in recent.rs; record.rs reads the log back.
 
 pub mod hook;
 pub mod kind;

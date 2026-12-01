@@ -36,6 +36,11 @@ pub fn alive(session: &str, block: &str) -> Res<bool> {
     Ok(run(&argv, false)?.ok())
 }
 
+/// Does Rex's server answer?
+pub fn answers() -> Res<bool> {
+    Ok(run(&[rex().as_str(), "server", "status", "--json"], false)?.ok())
+}
+
 /// Type text into a terminal (no Enter).
 pub fn rex_send(session: &str, block: &str, text: &str) -> Res<()> {
     run(&rex_argv(session, &["send"], &["-b", block, text]), true)?;

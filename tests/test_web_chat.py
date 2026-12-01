@@ -69,10 +69,6 @@ class ChatCase(WebCase):
         self.chat = str(uuid.uuid4())
         self.set_fields("BP-1", worktree=str(self.worktree), chat=self.chat)
 
-    def set_fields(self, tid, **fields):
-        f = self.task_file(tid)
-        f.write_text(json.dumps({**json.loads(f.read_text()), **fields}))
-
     def transcript(self, name, records, cwd=None):
         """A transcript in the folder Claude Code keeps cwd's in (the worktree's by default)."""
         folder = re.sub(r"[^A-Za-z0-9]", "-", str(cwd or self.worktree))

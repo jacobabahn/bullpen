@@ -524,9 +524,9 @@ gives a long one not at all.
 `suggestion` events carry it: its text, or `null`. While a stream watches a chat whose agent
 the snapshot says may be idle, the server reads it once a second with `bullpen
 _suggestion`, by one poll however many streams watch, and the event is sent when it
-changes (the first is sent whatever it is). That command also goes by the pane's own status:
-none while it's working, blocked at a prompt or failed. A working agent's pane isn't read,
-nor one nobody watches. A worker's chat and a coordinator's have it. A reviewer's chat has
+changes (the first is sent whatever it is); a read that fails sends nothing, and the last
+one stays. That command asks for the pane's own status first: while it's working, blocked
+at a prompt or failed there's none, and the pane isn't read. Nor is one nobody watches. A worker's chat and a coordinator's have it. A reviewer's chat has
 its worker's, as its box types to the worker.
 
 Claude Code stops suggesting for a while after 20 in a row that weren't used ("Showing fewer

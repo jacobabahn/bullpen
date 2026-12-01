@@ -9,7 +9,7 @@ use crate::screen::prompt::{read_prompt, Prompt};
 use crate::screen::{compacting_in, screen_state, shell_running};
 use bullpen_core::json::{py_str, truthy, Obj};
 use bullpen_core::timeutil::seconds_since;
-use bullpen_core::{Repo, Res};
+use bullpen_core::{fail, Repo, Res};
 
 pub struct Rex;
 
@@ -137,16 +137,23 @@ impl Host for Rex {
         Ok(crate::news::draft_in(&rex::capture_vt(&a.within, &a.id)?))
     }
 
-    /// Off its screen; by its status record too, which says it's working or blocked.
+    /// Off its screen, which isn't read while its status record says it's working, blocked
+    /// or failed; with no record, its screen says that too. Fails when Rex can't say.
     fn suggestion(&self, a: &Agent) -> Res<Option<String>> {
-        let Some(text) = crate::news::suggestion_in(&rex::capture_vt(&a.within, &a.id)?) else {
+        if !self.alive(a)? {
+            return match rex::answers()? && !self.alive(a)? {
+                true => Ok(None), // gone
+                false => fail("Rex didn't answer"),
+            };
+        }
+        let idle = match self.status(a)?.filter(|r| !r.is_empty()) {
+            Some(r) => !matches!(text_of(&r, "state").as_str(), "working" | "blocked" | "error"),
+            None => screen_state(&self.read_end(a, 40, false)?.join("\n")) == Some("idle"),
+        };
+        if !idle {
             return Ok(None);
-        };
-        let busy = match self.status(a)?.filter(|r| !r.is_empty()) {
-            Some(r) => matches!(text_of(&r, "state").as_str(), "working" | "blocked" | "error"),
-            None => screen_state(&self.read(a)?) != Some("idle"),
-        };
-        Ok((!busy).then_some(text))
+        }
+        Ok(crate::news::suggestion_in(&self.read_end(a, 40, true)?.join("\n")))
     }
 
     fn show(&self, repo: &Repo, a: &Agent) -> Res<()> {

@@ -21,7 +21,7 @@ pub fn cmd_suggestion(argv: &[String]) -> Res<i32> {
         (_, Pane::Task(t)) => agent(&t, "worker"),
         (_, Pane::Coordinator(_, agent)) => agent,
     };
-    let text = match agent.id.is_empty() || !agent.alive()? {
+    let text = match agent.id.is_empty() {
         true => None,
         false => agent.suggestion()?,
     };

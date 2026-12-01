@@ -37,19 +37,17 @@ impl Suggestions {
     }
 }
 
-/// Its suggestion now; null with none, or when it can't be read.
-fn read(runner: &Runner, snapshot: &Value, t: &Target) -> Value {
+/// Its suggestion now, null with none; None when it couldn't be read: the last one stays.
+fn read(runner: &Runner, snapshot: &Value, t: &Target) -> Option<Value> {
     if !may_be_idle(snapshot, t) {
-        return Value::Null;
+        return Some(Value::Null);
     }
     let Some(w) = act::whose(snapshot, &t.repo, &t.id) else {
-        return Value::Null;
+        return Some(Value::Null);
     };
     let said = runner.run(&w.root, &args(&w));
-    match said.ok.then(|| serde_json::from_str(&said.out)) {
-        Some(Ok(Value::String(text))) => Value::String(text),
-        _ => Value::Null,
-    }
+    let printed: Option<Value> = said.ok.then(|| serde_json::from_str(&said.out).ok())?;
+    printed.filter(|v| v.is_string() || v.is_null())
 }
 
 fn args(w: &act::Whose) -> Vec<String> {

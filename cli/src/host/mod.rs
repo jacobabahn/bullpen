@@ -98,7 +98,7 @@ pub trait Host: Sync {
     fn has_draft(&self, a: &Agent) -> Res<bool>;
 
     /// The message it suggests sending it next, while it's idle with nothing typed; None
-    /// when there's none, or it's working or at a prompt.
+    /// when there's none, it's working or at a prompt, or it's gone. Fails when it can't be read.
     fn suggestion(&self, a: &Agent) -> Res<Option<String>>;
 
     /// Show it to the person, and put away whatever of bullpen's it shows instead.

@@ -56,11 +56,17 @@ class SuggestionTest(PaneCase):
         self.put("suggestion")
         for state in ("working", "blocked", "error"):
             (self.fake / f"status_{self.blk}.json").write_text(json.dumps({"state": state}))
+            was = self.captures()
             self.assertIsNone(self.suggestion(self.tid), state)
+            self.assertEqual(self.captures(), was, state)  # its pane wasn't read
         (self.fake / f"status_{self.blk}.json").unlink()  # an older Rex: its screen says
         self.assertEqual(self.suggestion(self.tid), TEXT)
-        (self.fake / "alive" / self.blk).unlink()
+        alive = self.fake / "alive" / self.blk
+        alive.unlink()
         self.assertIsNone(self.suggestion(self.tid))
+        # Rex not answering isn't the pane gone
+        (self.fake / "server_down").write_text("")
+        self.assertIn("Rex didn't answer", self.bp("_suggestion", self.tid, ok=False).stderr)
 
     def test_the_event_comes_when_it_changes_and_null_once_its_gone(self):
         self.serve()
@@ -75,6 +81,36 @@ class SuggestionTest(PaneCase):
         self.assertEqual(self.next_suggestion(event), "write the summary file")
         self.put("half_typed")
         self.assertIsNone(self.next_suggestion(event))
+
+    def test_a_read_that_fails_keeps_the_last_one_and_sends_nothing(self):
+        self.put("suggestion")
+        self.serve()
+        event, conn = self.events(f"watch=proj/{self.tid}")
+        self.assertEqual(self.next_suggestion(event), TEXT)
+        pane = self.fake / f"screen_{self.blk}"
+        pane.unlink()
+        pane.mkdir()  # `capture` fails
+        self.assertNotEqual(self.bp("_suggestion", self.tid, ok=False).returncode, 0)
+        time.sleep(2.5)
+        pane.rmdir()
+        self.put("suggestion")
+        time.sleep(1.5)
+        self.put("suggestion_narrow")  # the next event is this one: neither a null nor the same again
+        self.assertEqual(self.next_suggestion(event), "write the summary file")
+
+    def test_a_worker_back_at_work_after_ready_or_in_review_isnt_read(self):
+        self.put("suggestion")
+        (self.fake / f"status_{self.blk}.json").write_text(json.dumps({"state": "working"}))
+        self.serve()
+        for status in ("ready", "review"):
+            self.set_fields(self.tid, status=status)
+            time.sleep(0.6)  # the snapshot has it
+            start = self.captures()
+            event, conn = self.events(f"watch=proj/{self.tid}")
+            self.assertIsNone(self.next_suggestion(event), status)
+            time.sleep(2)
+            self.assertEqual(self.captures(), start, status)
+            conn.close()
 
     def test_two_streams_share_one_poll_and_it_stops_when_nobody_watches(self):
         self.put("suggestion")
