@@ -241,8 +241,6 @@ class ConfigTest(BullpenTest):
         self.assertNotIn("--model", cmd)
         self.assertIsNone(self.show(tid).get("model"))
 
-    # ---------- global config ----------
-
     def global_cfg(self):
         path = self.tmp / "xdg" / "bullpen" / "config.json"
         return json.loads(path.read_text()) if path.exists() else None
@@ -542,8 +540,6 @@ class ConfigTest(BullpenTest):
         (self.fake / "actions.json").write_text(json.dumps({"actions": []}))
         out = self.bp("up").stdout.splitlines()
         self.assertEqual(out[-1], "2 problems: run `bullpen doctor`")
-
-    # ---------- one table of settings ----------
 
     def test_rebase_others_and_gh_have_flags(self):
         cfg = self.cfg("--rebase-others", "off", "--gh", "/opt/gh/bin/gh")

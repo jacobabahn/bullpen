@@ -476,7 +476,7 @@ class ReviewTest(BullpenTest):
         self.assertNotIn("left_in_review", t)
         self.assertEqual(sh("git", "-C", wt, "rev-parse", "HEAD").strip(), head)
         pushed = sh("git", "-C", str(self.tmp / "origin.git"), "rev-parse", t["branch"]).strip()
-        self.assertEqual(pushed, head)  # nothing pushed either
+        self.assertEqual(pushed, head)
         self.assertIn("bullpen · BP-2 is ready: Second", self.news()[-1])
 
     def test_an_auto_accept_of_a_task_left_in_review_that_conflicts_is_not_tried(self):

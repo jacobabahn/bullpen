@@ -207,7 +207,7 @@ class TourTest(unittest.TestCase):
         self.assertEqual((t["status"], t["tour"]["state"]), ("ready", "failed"))
         self.assertTrue(t["note"].startswith("tour failed: its tour doesn't parse"))
         self.assertIn("Here is your tour!", next((self.tmp / "state").rglob(f"{tid}.tour.log")).read_text())
-        self.assertEqual(len(self.typed()), before)  # no news
+        self.assertEqual(len(self.typed()), before)
         (self.fake / "tour_out").write_text('{"steps": [{"title": "x", "note": "y", "hunks": "a.txt"}]}')
         self.assertIn("isn't in the format: step 1's note must be text and its hunks a list",
                       self.bp("tour", tid, "--wait", ok=False).stderr)
@@ -375,7 +375,7 @@ class TourTest(unittest.TestCase):
         self.assertTrue(line.startswith("bullpen · The person went through your change"), line)
         self.assertIn(f"Read {sent}, address each comment", line)
         self.assertEqual(self.news()[-1], "bullpen · BP-1 sent back by the person after the tour: 2 comments")
-        self.assertEqual(json.loads(self.bp("tour-comment", tid, "--json").stdout), [])  # no drafts left
+        self.assertEqual(json.loads(self.bp("tour-comment", tid, "--json").stdout), [])
         self.assertIn("is working", self.bp("tour", tid, "--send", ok=False).stderr)
 
     def test_the_review_of_the_persons_comments_doesnt_count_toward_the_rounds(self):
@@ -386,7 +386,7 @@ class TourTest(unittest.TestCase):
         self.commit_file(tid, "a.txt", "".join(f"line {i}\n" for i in range(1, 31)).replace("line 2\n", "line 2, changed\n"))
         self.assertIn("checks that the person's comments are addressed", self.ready(tid).stdout)
         r = self.show(tid)["review"]
-        self.assertEqual((r["round"], r["kind"], r["tour"]), (1, "tour", 1))  # still round 1
+        self.assertEqual((r["round"], r["kind"], r["tour"]), (1, "tour", 1))
         prompt = next((self.tmp / "state").rglob(f"{tid}.tour-1.review.md")).read_text()
         self.assertIn("Keep line 26.", prompt)
         self.assertIn("-line 26, changed", prompt)  # what changed since they were sent

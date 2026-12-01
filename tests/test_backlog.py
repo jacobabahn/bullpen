@@ -36,7 +36,6 @@ class BacklogTest(BullpenTest):
         state = next((self.tmp / "state" / "repos").iterdir())
         self.assertEqual((state / "briefs" / "L3.md").read_text(), "Do the thing.\n")
         self.assertEqual(json.loads((state / "backlog.json").read_text())["next"], 4)
-        # moves, among the open ones
         self.assertEqual(self.later("L3", "--top").stdout, "L3 is 1 of 3 on the list\n")
         self.later("l2", "--down")
         self.assertEqual([i["id"] for i in self.items()], ["L3", "L1", "L2"])
@@ -97,7 +96,6 @@ class BacklogTest(BullpenTest):
         self.bp_in("blk1", "later", "L2", "--start")
         self.assertEqual(self.show("BP-2")["started_by"], "c1")
         self.assertIn("started by c1", self.bp("show", "BP-2").stdout)
-        # once its task closes, the item leaves the list
         self.bp("drop", "BP-1")
         self.assertNotIn("L1", self.later().stdout)
         self.assertEqual(self.item("L1")["state"], "started")
@@ -129,7 +127,6 @@ class BacklogTest(BullpenTest):
         # --from, from anywhere
         self.later("Another aside", "--from", "1")
         self.assertEqual(self.item("L2")["state"], "asks")
-        # the coordinator says yes
         self.bp_in("blk1", "later", "L1", "--keep")
         self.assertEqual(self.item("L1")["state"], "kept")
         # a coordinator's own item is kept from the start

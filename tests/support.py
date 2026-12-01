@@ -21,7 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BULLPEN = ROOT / "bin" / "bullpen"
-sys.path.insert(0, str(ROOT))  # the bullpen package, for the tests that call it directly
+sys.path.insert(0, str(ROOT))
 
 # No test reads this machine's settings or state: the global config.json
 # ($XDG_CONFIG_HOME/bullpen) and the state folder ($BULLPEN_STATE, with each repo's own

@@ -43,7 +43,7 @@ class NewsTest(BullpenTest):
         self.ask(tid, "second")
         self.ask(tid, "third")
         self.assertEqual([l.rsplit(" ", 1)[-1] for l in lines(2)], ["second", "third"])
-        self.assertIsNone(p.poll())  # still running
+        self.assertIsNone(p.poll())
 
     def test_a_restarted_follower_prints_what_it_missed_once(self):
         tid = self.start_task()
@@ -442,8 +442,6 @@ class NewsTest(BullpenTest):
         line = self.typed()[-1][1]
         self.assertEqual(line, "bullpen · BP-1 is at a prompt (question): Which one? A or B")
 
-    # ---------- telling coordinators that their guide changed ----------
-
     def guide(self):
         return self.bp("guide").stdout[:-1]  # print's own newline
 
@@ -486,7 +484,7 @@ class NewsTest(BullpenTest):
         self.assertIn("\t-- Reply to each news line.\n", self.news_log())  # the log keeps the bare diff
         self.assertEqual(self.guide_hashes()["blk1"], hashlib.sha256(now.encode()).hexdigest())
         self.bp("up")
-        self.assertEqual(len(self.guide_news()), 1)  # once
+        self.assertEqual(len(self.guide_news()), 1)
 
     def test_an_unchanged_guide_is_no_news(self):
         tid = self.ready_with_a_commit()
@@ -583,7 +581,7 @@ class NewsTest(BullpenTest):
         first = nxt("elsewhere")
         self.assertEqual(first, self.block(b))  # waiting longest comes first
         self.assertEqual(nxt(first), self.block(a))
-        self.assertEqual(nxt(self.block(a)), self.block(b))  # wraps around
+        self.assertEqual(nxt(self.block(a)), self.block(b))
 
     def test_go_next_falls_through_to_a_ready_task_on_the_board(self):
         self.start_task("Working")

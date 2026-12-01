@@ -62,13 +62,13 @@ class PickTest(BullpenTest):
         theirs = self.bp_in(other, "add", "Theirs", "--brief", "x").stdout.strip()
         f = next((self.tmp / "state").rglob("config.json"))
         cfg = json.loads(f.read_text())
-        cfg["coordinators"][1]["board"] = None  # c2 has no board
+        cfg["coordinators"][1]["board"] = None
         f.write_text(json.dumps(cfg))
         sel = f.parent / "select"
         p = self.bp("go", theirs, "--board", ok=False)  # c1's board hides c2's tasks
         self.assertIn(f"no board shows {theirs}: it is c2's, which has no board (o on a board shows it)", p.stderr)
         self.assertFalse(sel.exists())
-        self.bp("config", "--board-others", "on", "--coordinator", "c1")  # now c1's shows it
+        self.bp("config", "--board-others", "on", "--coordinator", "c1")
         self.bp("go", theirs, "--board")
         self.assertEqual(self.focused()[-1], board1)
         self.assertEqual((sel / "c1").read_text(), f"{theirs}\n")

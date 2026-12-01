@@ -131,7 +131,7 @@ class CoordinatorsTest(BullpenTest):
 
     def test_board_others_is_a_setting_per_board(self):
         other = self.two_coordinators()
-        self.assertNotIn("board_others", self.coordinators()[0])  # off by default
+        self.assertNotIn("board_others", self.coordinators()[0])
         self.bp("config", "--board-others", "on", "--coordinator", "c1")  # as the board runs it
         self.assertEqual([c.get("board_others") for c in self.coordinators()], [True, None])
         self.bp_in(other, "config", "--board-others", "on")  # in c2's pane: c2's
@@ -160,7 +160,6 @@ class CoordinatorsTest(BullpenTest):
         self.assertEqual(nxt("elsewhere"), self.block(theirs))  # not a coordinator's pane: every task
         self.bp("config", "--board-others", "on", "--coordinator", "c1")
         self.assertEqual(nxt(self.block(mine)), self.block(theirs))
-        # c2's board is unchanged
         self.assertEqual(nxt(other), self.block(theirs))
         self.assertEqual(nxt(self.block(theirs)), self.block(theirs))
 
@@ -357,8 +356,6 @@ class CoordinatorsTest(BullpenTest):
         self.bp("go")  # from elsewhere: the primary one
         self.assertEqual(self.focused()[-1], "blk1")
 
-    # ---------- who sees to a task ----------
-
     def test_a_gone_owners_task_is_on_the_running_coordinators_boards(self):
         other = self.two_coordinators()
         a = self.bp_in(other, "add", "Theirs", "--brief", "x").stdout.strip()
@@ -394,14 +391,12 @@ class CoordinatorsTest(BullpenTest):
         other = self.two_coordinators()
         reg = self.fake / "reg.json"
         R = json.loads(reg.read_text())
-        # Rex restarted and its pane came back under a new ID: `up` finds it again
         (self.fake / "alive" / "blk1").unlink()
         R["blocks"]["blk99"] = dict(R["blocks"]["blk1"])
         (self.fake / "alive" / "blk99").write_text("")
         reg.write_text(json.dumps(R))
         self.gone_now("blk1")
         self.assertEqual([c["id"] for c in self.coordinators()], ["c1", "c2"])
-        # Rex is down, or came back with a new session: nobody can tell, so nobody is dropped
         R["session"] = "session:2"
         reg.write_text(json.dumps(R))
         (self.fake / "alive" / other).unlink()

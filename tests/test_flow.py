@@ -268,7 +268,7 @@ class FlowTest(BullpenTest):
         self.assertEqual(out, "Coordinator already running. Watcher restarted (watch.lua or bullpen changed).\n")
         self.assertNotEqual(new["block"], old["block"])
         self.assertEqual(new["stamp"], old["stamp"])  # what runs now
-        self.assertFalse((self.fake / "alive" / old["block"]).exists())  # the old one is closed
+        self.assertFalse((self.fake / "alive" / old["block"]).exists())
         self.assertTrue((self.fake / "alive" / new["block"]).exists())
         self.assertEqual(len(self.api("session.new_block")), 2)
         self.bp("up")  # current now: left alone
@@ -317,7 +317,7 @@ class FlowTest(BullpenTest):
         prompt = next((self.tmp / "state").rglob("BP-1.review-1.md")).read_text()
         self.assertIn("verdict BP-1 approve", prompt)
         self.assertIn("Did it.", prompt)
-        self.assertFalse(any("is ready" in l for _, l in self.typed()))  # not ready yet
+        self.assertFalse(any("is ready" in l for _, l in self.typed()))
         self.assertTrue((self.fake / "alive" / reviewer).exists())
 
     def test_approval_makes_it_ready_and_closes_the_reviewer(self):

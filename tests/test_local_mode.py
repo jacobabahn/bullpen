@@ -71,7 +71,7 @@ class LocalModeTest(unittest.TestCase):
         t = self.show(tid)
         self.assertEqual((t["status"], t["closed"]), ("done", True))
         self.assertFalse(Path(wt).exists())
-        self.assertEqual(self.git("rev-parse", "main"), main)  # nothing merged
+        self.assertEqual(self.git("rev-parse", "main"), main)
 
     def test_start_uses_the_local_base(self):
         tid = self.start_task()
@@ -235,8 +235,6 @@ class LocalModeTest(unittest.TestCase):
         rebase = self.git("rev-parse", "--path-format=absolute", "--git-path", "rebase-merge", cwd=wt)
         self.assertFalse(Path(rebase).exists())  # no rebase left half done
 
-    # ---- auto-accept ----
-
     def news_tail(self):
         return [l for b, l in self.typed() if b == "blk1"][-1]
 
@@ -288,7 +286,7 @@ class LocalModeTest(unittest.TestCase):
             f.write_text(json.dumps({**t, "conflict_sends": sends}))
         head = self.git("rev-parse", "HEAD", cwd=wt)
         self.bp("verdict", tid, "approve", "--summary", "Fine.", cwd=wt)
-        self.assertEqual(self.git("rev-parse", "HEAD", cwd=wt), head)  # its branch as it was
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=wt), head)
         self.assertEqual(self.git("status", "--porcelain", cwd=wt), "")
         return tid, wt
 
@@ -563,7 +561,7 @@ class LocalModeTest(unittest.TestCase):
         t = self.show("BP-2")
         self.assertEqual((t["status"], t["review"]["conflict"]), ("working", ["fix.txt"]))
         self.assertNotIn("left_in_review", t)
-        self.assertEqual(self.git("rev-parse", "HEAD", cwd=wt), head)  # its branch as it was
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=wt), head)
         self.assertEqual(self.news_lines()[-1], "bullpen · After BP-1: BP-2 conflicts in fix.txt, sent back.")
         self.assertFalse([l for l in self.news_lines() if "BP-2 is ready" in l])
         line = [l for b, l in self.typed() if b == t["block"]][-1]
@@ -589,7 +587,7 @@ class LocalModeTest(unittest.TestCase):
         t = self.show("BP-2")
         self.assertEqual(t["status"], "ready")
         self.assertNotIn("left_in_review", t)
-        self.assertEqual(self.git("rev-parse", "HEAD", cwd=wt), head)  # not rebased
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=wt), head)
         self.assertNotIn("rebased", t)
         self.assertIn("bullpen · BP-2 is ready: Second", self.news_lines()[-1])
 

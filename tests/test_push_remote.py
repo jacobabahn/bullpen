@@ -199,7 +199,7 @@ class PushRemoteTest(unittest.TestCase):
         for d in ("bin", "prompts", "lua"):
             shutil.copytree(support.ROOT / d, self.repo / d)
         (self.repo / ".gitignore").write_text("/target/\n")
-        # its build, as every checkout has one (the run queue is Rust's `_queue`)
+        # its build, as every checkout has one
         (self.repo / "target").mkdir()
         shutil.copy2(support.ROOT / "target" / "bullpen", self.repo / "target" / "bullpen")
         self.git("add", ".")

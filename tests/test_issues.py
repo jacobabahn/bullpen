@@ -800,8 +800,6 @@ class IssuesWriteTest(IssuesWriteBase):
                                              "-R", "me/proj"])
 
     def test_an_auto_closed_finish_takes_the_label_off_before_its_pane_closes(self):
-        # finish runs in the worker's pane, and auto-accept's close closes that pane last:
-        # Claude Code kills finish's tree as it ends
         self.bp("config", "--auto-accept", "on")
         self.github_issues(issue(12, "Board flickers", author="me"))
         self.now()

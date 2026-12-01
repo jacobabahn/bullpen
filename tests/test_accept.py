@@ -413,8 +413,6 @@ class AcceptTest(BullpenTest):
         self.assertEqual(self.gh_views(), [])
         self.assertFalse((self.tmp / "state" / "prs").exists())
 
-    # ---------- rebase after accept ----------
-
     def two_tasks(self, one="one.txt", two="two.txt", same=False):
         """BP-1 and BP-2 started, review off, each with a commit (BP-2's: a file named
         two, written as BP-1 writes its own when same); BP-1 ready."""

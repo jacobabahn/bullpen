@@ -146,7 +146,7 @@ class RevertLocalTest(RevertHelpers, BullpenTest):
         self.assertEqual(p.returncode, 1)
         self.assertIn("BP-1's record doesn't say how it was merged", p.stderr)
         self.assertIn("its branch had 3 commits: a rebase and a squash leave different commits", p.stderr)
-        self.assertEqual(len(json.loads(self.bp("ls", "--all", "--json").stdout)), 1)  # no task was added
+        self.assertEqual(len(json.loads(self.bp("ls", "--all", "--json").stdout)), 1)
 
     def test_an_older_record_of_a_merge_commit_is_told_by_its_two_parents(self):
         tid, _, after = self.accepted(2, merge="merge")

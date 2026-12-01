@@ -526,7 +526,6 @@ impl Rex {
     }
 }
 
-/// The --label value, else none.
 fn label(a: &[String]) -> Res<Value> {
     Ok(if a.iter().any(|x| x == "--label") {
         json!(opt(a, "--label")?)

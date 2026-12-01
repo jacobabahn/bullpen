@@ -297,7 +297,6 @@ class TabTest(PanesBase):
         self.assertEqual(made[0]["layout"]["block"]["label"], f"bullpen: {a} · ctrl+esc hides")
         tab = self.where(self.block(a))[0]
         self.assertNotEqual(tab, "w1")  # not the coordinator's
-        # Rex keeps one pane up in a tab of floats: the first stays up, the next is a capsule
         self.assertEqual([self.where(self.block(t)) for t in (a, b)], [(tab, "normal"), (tab, "minimized")])
         self.assertEqual([self.show(t)["pane"] for t in (a, b)], ["tab", "tab"])
         self.assertEqual(self.focused(), [])
@@ -310,7 +309,7 @@ class TabTest(PanesBase):
         self.assertEqual([self.where(self.block(t)) for t in (a, b)], [(tab, "minimized"), (tab, "normal")])
         self.assertEqual(self.api("session.set_layer_state")[-2], {"layer_id": self.reg()["blocks"][blk]["layer"],
                                                                    "state": "normal", "focus": True})
-        self.bp("hide", "--from", blk)  # the last one up in its tab: Rex keeps it up
+        self.bp("hide", "--from", blk)
         self.assertEqual(self.focused()[-1], "blk2")  # back on the board, in its tab
         self.bp("go", a)
         self.bp("hide", "--from", self.block(a))

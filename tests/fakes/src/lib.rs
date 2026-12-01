@@ -30,7 +30,6 @@ pub fn exit_code(code: i32) -> Fail {
     Fail { code, msg: None }
 }
 
-/// What raised an exception in the Python: exit 1, saying why.
 pub fn broke(what: &str) -> Fail {
     Fail {
         code: 1,
@@ -38,7 +37,6 @@ pub fn broke(what: &str) -> Fail {
     }
 }
 
-/// Exit as the Python would have: Ok is 0.
 pub fn finish(r: Res<()>) -> ! {
     let code = match r {
         Ok(()) => 0,
@@ -79,7 +77,6 @@ pub fn loads(s: &str) -> Res<Value> {
     serde_json::from_str(s).map_err(|e| broke(&format!("bad JSON: {e}")))
 }
 
-/// Add a line to a log file.
 pub fn append(p: &Path, line: &str) -> Res<()> {
     use std::io::Write;
     let mut f = std::fs::OpenOptions::new()

@@ -133,7 +133,7 @@ class KeepBranchLocalTest(unittest.TestCase):
         self.assertIn(f"{tid} finished, its branch to be kept. The person closes it: end your turn.", p.stdout)
         k = self.show(tid)
         self.assertEqual((k["status"], k["keep_branch"]), ("finished", True))
-        self.assertIsNone(k.get("review"))  # no review
+        self.assertIsNone(k.get("review"))
         self.assertTrue(Path(t["worktree"]).exists())
         self.assertTrue((self.fake / "alive" / t["block"]).exists())
         self.assertEqual(self.news()[-1], "bullpen · BP-1 finished (branch to be kept, not merged): "

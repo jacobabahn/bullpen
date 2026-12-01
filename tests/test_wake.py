@@ -621,7 +621,7 @@ class WaiterTest(WakeCase):
         self.age_news(61)
         self.bp("_wake_check")
         self.assertEqual(len(self.unread_typed()), 1)  # the backstop types it
-        self.assertEqual(self.bp_in("blk1", "news").stdout, "")  # once
+        self.assertEqual(self.bp_in("blk1", "news").stdout, "")
 
     def test_wake_goes_alone(self):
         p = self.bp_in("blk1", "news", "--wake", "--follow", ok=False)

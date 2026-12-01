@@ -41,7 +41,7 @@ class BriefTest(BullpenTest):
                          r"^Make it work\.\n\n## Added [\d\- :]+\n\nAlso cover logout\.\n$")
         full = self.full_brief()
         self.assertIn("Also cover logout.\n", full)
-        self.assertIn("## How you work (bullpen)", full)  # the footer is still there
+        self.assertIn("## How you work (bullpen)", full)
         self.assertEqual(self.show(tid)["status"], "working")
         kept = self.briefs() / "BP-1.brief-1.md"
         self.assertTrue(kept.read_text().endswith("Also cover logout.\n"))
@@ -75,7 +75,7 @@ class BriefTest(BullpenTest):
         self.assertIn("BP-1 is ready to accept: its brief can't change under work that's done", p.stderr)
         self.assertIn('`bullpen tell BP-1 "..."`', p.stderr)
         self.assertIn("follow-up task", p.stderr)
-        self.assertEqual(self.bp("brief", tid).stdout, "Make it work.\n")  # printing still works
+        self.assertEqual(self.bp("brief", tid).stdout, "Make it work.\n")
         done = self.done_dependency()
         p = self.bp("brief", done, "--add", "More.", ok=False)
         self.assertIn("is closed (done): add a follow-up task", p.stderr)

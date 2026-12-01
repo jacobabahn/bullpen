@@ -39,7 +39,7 @@ class FinishTest(BullpenTest):
         t = self.show(tid)
         self.assertEqual(t["status"], "finished")
         self.assertIn("Saved to ~/Movies/demo.mov.", t["summary"])
-        self.assertIsNone(t.get("review"))  # no review
+        self.assertIsNone(t.get("review"))
         self.assertTrue((self.fake / "alive" / t["block"]).exists())  # the person closes it
         self.assertFalse((self.fake / "gh.log").exists())  # no push, no PR
         self.assertEqual(self.news()[-1], "bullpen · BP-1 finished (nothing to merge): Recorded the demo video")

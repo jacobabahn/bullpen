@@ -227,7 +227,7 @@ class FooterTest(BullpenTest):
         briefs = next((self.tmp / "state").rglob(f"{tid}.full.md")).parent
         self.assertIn(f"goes in `{briefs}`, not\n  `/tmp`", foot)
         self.assertIn("fails on `main` too", foot)
-        self.assertNotRegex(foot, r"\{[a-z]+\}")  # every field filled in
+        self.assertNotRegex(foot, r"\{[a-z]+\}")
 
     def test_the_footer_says_how_to_end_each_kind_of_task(self):
         tid = self.start_task()

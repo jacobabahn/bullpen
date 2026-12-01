@@ -96,7 +96,6 @@ class StatsTest(BullpenTest):
         self.assertIn("Review rounds 2 (reviews: light 1, followup 1); trips back: review 1", out)
         self.assertIn("Changes: 2 commits, +2 −0", out)
         self.assertIn("accepted, 2h 30m from added to closed", out)
-        # across closed tasks
         every = json.loads(self.bp("stats", "--json").stdout)
         self.assertEqual((every["count"], every["with_timeline"], every["outcomes"]), (1, 1, {"accepted": 1}))
         self.assertEqual(every["phases"]["working"]["median"], 65 * 60)

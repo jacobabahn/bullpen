@@ -235,7 +235,7 @@ class TriageTest(BullpenTest):
         self.bp("ok", tid)
         t = self.show(tid)
         self.assertEqual((t["status"], t["why"], t["ok"]), ("working", None, True))
-        self.assertEqual(len(self.typed()), typed)  # nothing typed anywhere
+        self.assertEqual(len(self.typed()), typed)
         self.agent(blk, "idle")
         self.assertEqual(self.check(), [])  # the coordinator said it's fine
         self.agent(blk, "blocked", "permission", "Allow?")
@@ -283,8 +283,7 @@ class TriageTest(BullpenTest):
         self.assertEqual(self.news()[before:], ["bullpen · BP-1 needs the person: Failed: boom "
                                                 "(coordinator didn't resolve it)"])
         self.bp("check", "--fix", "--quiet")
-        self.assertEqual(len(self.news()), before + 1)  # once
-        # the repo's own setting
+        self.assertEqual(len(self.news()), before + 1)
         tid2 = self.bp("add", "Two", "--brief", "x").stdout.strip()
         self.bp("start", tid2)
         self.bp("config", "--triage-minutes", "30")

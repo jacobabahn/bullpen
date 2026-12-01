@@ -81,8 +81,6 @@ class SelfUpdateTest(unittest.TestCase):
         self.assert_rebuilt_and_pushed()
 
     def test_an_auto_accept_from_a_reviewer_whose_pane_closes_rebuilds_and_pushes(self):
-        # BP-118: the verdict closes the reviewer's pane last, and Claude Code kills the
-        # verdict's tree as it ends: the push and the build were still its children
         self.bp("config", "--auto-accept", "on")
         tid, wt = self.task_moving_a_command()
         reviewer = self.show(tid)["review"]["block"]
@@ -158,10 +156,10 @@ class SelfUpdateTest(unittest.TestCase):
         (self.home / "cli" / "src" / "main.rs").write_text("// moved: _t11b\nfn main() { _t11b() }\n")
         self.git("commit", "-qam", "_coordinator_gone is new")
         self.old_build("_coordinator_gone")
-        (self.fake / "alive" / block).unlink()  # its pane closed
+        (self.fake / "alive" / block).unlink()
         self.env["BULLPEN_GONE_WAIT"] = "0"  # look now, and wait for the look
         self.bp("_gone", block)
-        self.assertEqual(json.loads(cfg.read_text())["coordinators"], [])  # dropped
+        self.assertEqual(json.loads(cfg.read_text())["coordinators"], [])
         self.assertNotIn("# old", self.board("bullpen"))  # the new build is in place
         self.assertEqual(self.bp("_t11b").stdout, "_t11b runs in the new build\n")
         self.settle()
@@ -296,7 +294,7 @@ class SelfUpdateTest(unittest.TestCase):
         call = subprocess.Popen([str(self.bin), "_t11b"], cwd=self.home, env=self.env, text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         time.sleep(0.5)
-        self.assertIsNone(call.poll())  # waiting on it
+        self.assertIsNone(call.poll())
         lock.close()  # it's done (it didn't build: the call builds it)
         out, err = call.communicate(timeout=15)
         self.assertIn("`_t11b` is in the build that's running: waiting for it", err)

@@ -234,8 +234,6 @@ class StatusTest(BullpenTest):
         self.assertNotIn("stuck", self.show(tid))
         self.assertEqual(len(self.news()), 1)  # just the permission prompt
 
-    # ----- the usage limit -----
-
     def limit_msg(self, minutes=60):
         """A limit message whose reset time is this many minutes from now."""
         import datetime as dt

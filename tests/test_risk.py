@@ -283,7 +283,7 @@ class RiskPathsTest(RiskTest):
         self.assertEqual(self.paths()["cli/src/accept/"], {"level": "medium", "why": "changes accept"})
         out = self.bp("config", "--remove-risk-path", "bin/", "--remove-risk-path", "cli/src/accept/").stdout
         self.assertEqual(self.paths(), {"cli/src/review.rs": {"level": "medium", "why": "changes how review runs"}})
-        self.assertIn('{"cli/src/review.rs": {"level": "medium", "why": "changes how review runs"}}', out)  # listed
+        self.assertIn('{"cli/src/review.rs": {"level": "medium", "why": "changes how review runs"}}', out)
         self.bp("config", "--remove-risk-path", "cli/src/review.rs")
         self.assertEqual(self.paths(), {})
 
