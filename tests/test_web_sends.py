@@ -119,6 +119,29 @@ class SendsTest(ActCase):
             self.assertEqual(self.times(f"half to {agent}"), 1)
         self.assertIn("unknown", self.log())
 
+    def test_a_send_that_fails_keeps_and_says_none_of_its_words(self):
+        self.bp("ask", self.tid, "Which?")
+        self.serve()
+        for blk in (self.blk, "blk1"):
+            (self.fake / f"send_fails_{blk}").write_text("")
+        for agent, action in ((self.tid, "tell"), ("c1", "tell"), (self.tid, "reply")):
+            out = self.tell("SECRETWORDS here", str(uuid.uuid4()), agent, action)[1]
+            self.assertEqual((out["ok"], out.get("unknown")), (False, True), (agent, action, out))
+            self.assertIn("couldn't send to the block", out["error"])
+            self.assertNotIn("SECRETWORDS", out["error"])
+        self.assertNotIn("SECRETWORDS", self.log() + (self.state / "web-sends.jsonl").read_text())
+
+    def test_one_after_a_line_cut_short_is_still_typed_once(self):
+        p, _ = self.serve()
+        self.tell("one", str(uuid.uuid4()))
+        with (self.state / "web-sends.jsonl").open("a") as f:
+            f.write('\n{"id":"abcd')
+        send = str(uuid.uuid4())
+        first = self.tell("two", send)
+        self.restart(p)
+        self.assertEqual(self.tell("two", send), first)
+        self.assertEqual(self.times("two"), 1)
+
     def test_one_the_restart_cut_short_isnt_known(self):
         p, _ = self.serve()
         send = str(uuid.uuid4())

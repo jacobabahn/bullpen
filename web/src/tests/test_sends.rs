@@ -109,6 +109,30 @@ fn one_that_cant_be_kept_isnt_run() {
 }
 
 #[test]
+fn one_after_a_line_cut_short_is_kept() {
+    let d = Dir::new("torn");
+    let torn = || {
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(d.0.join(FILE))
+            .unwrap();
+        f.write_all(b"\n{\"id\":\"abcd").unwrap();
+    };
+    let s = Sends::load(&d.0);
+    torn();
+    let end = first(&s, "x");
+    torn();
+    end.say(&sent());
+    let s = Sends::load(&d.0);
+    assert_eq!(*again(&s, "x").borrow(), Some(sent()));
+    // and after the file was written anew
+    torn();
+    let s = Sends::load(&d.0);
+    assert_eq!(*again(&s, "x").borrow(), Some(sent()));
+}
+
+#[test]
 fn the_old_and_what_cant_be_read_are_dropped() {
     let old = json!({"id": "old-old-old", "of": "x", "at": 1}).to_string();
     let end = ended_line("old-old-old", &sent());

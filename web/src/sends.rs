@@ -249,9 +249,10 @@ fn ended_line(id: &str, a: &Answer) -> String {
     json!({"id": id, "status": a.status, "body": a.body}).to_string()
 }
 
+/// The line starts with its line break: what was before it may be one cut short.
 fn append(file: &Path, line: &str) -> std::io::Result<()> {
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(file)?;
-    f.write_all(format!("{line}\n").as_bytes())
+    f.write_all(format!("\n{line}").as_bytes())
 }
 
 fn now() -> u64 {
