@@ -66,6 +66,27 @@ fn composer(screen: &str) -> Option<String> {
     Some(result.chars().filter(|c| !c.is_whitespace()).collect())
 }
 
+/// A blank row can separate paragraphs inside the composer. Match through it
+/// only when the entire expected draft is visible before the footer.
+fn multiline_draft_matches(screen: &str, expected: &str) -> bool {
+    let lines: Vec<_> = screen.lines().collect();
+    let Some(start) = lines.iter().rposition(|line| line.trim_start().starts_with('›')) else {
+        return false;
+    };
+    let mut draft = String::new();
+    for (offset, line) in lines[start..].iter().enumerate() {
+        let line = if offset == 0 { line.trim_start().trim_start_matches('›') } else { line };
+        draft.extend(line.chars().filter(|c| !c.is_whitespace()));
+        if !expected.starts_with(&draft) {
+            return false;
+        }
+        if draft == expected {
+            return lines.get(start + offset + 1).is_none_or(|next| next.trim().is_empty());
+        }
+    }
+    false
+}
+
 /// Send exactly once. In Codex a successful Rex key write can precede the
 /// paste being processed. Wait for the draft, then confirm it leaves the composer.
 pub fn type_into(session: &str, block: &str, msg: &str) -> Res<Option<String>> {
@@ -112,11 +133,12 @@ fn deliver(session: &str, block: &str, msg: &str) -> Res<Option<String>> {
     let expected: String = msg.chars().filter(|c| !c.is_whitespace()).collect();
     let mut draft = None;
     for _ in 0..20 {
-        let current = composer(&screen(session, block)?);
+        let snapshot = screen(session, block)?;
+        let current = composer(&snapshot);
         if current != before
             && current
                 .as_ref()
-                .is_some_and(|s| s == &expected || s.starts_with("[Pasted"))
+                .is_some_and(|s| s == &expected || s.starts_with("[Pasted") || multiline_draft_matches(&snapshot, &expected))
         {
             draft = current;
             break;

@@ -78,3 +78,10 @@ fn codex_draft_excludes_history_and_footer_and_joins_wrapping() {
     assert_eq!(composer(screen).as_deref(), Some("Coordinator:runbothchecks"));
     assert_eq!(composer("busy, no composer"), None);
 }
+
+#[test]
+fn multiline_codex_draft_matches_across_wrapped_paragraphs() {
+    let screen = "› First para\n  graph\n\n  Second para\n  graph\n\n  GPT model";
+    assert!(multiline_draft_matches(screen, "FirstparagraphSecondparagraph"));
+    assert!(!multiline_draft_matches(screen, "FirstparagraphSecond"));
+}
