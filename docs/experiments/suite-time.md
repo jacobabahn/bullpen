@@ -334,7 +334,7 @@ What's left:
   default branch, the checked-out branch, origin's copy of the base, and the two hooks. An
   `up` took 48.4-48.9 ms of CPU the first time and 45.3-46.1 again, and takes 38.0-38.3 and
   37.6-38.1 (60 each, three runs each way in turn, load 2.6-3.3). The gain on the suite is
-  far smaller than the estimate: test_review, test_queue and test_flow 25.1-25.2 -> 24.1-24.2
+  far smaller than the estimate: test_review, test_queue and test_flow 25.1-25.2 -> 24.0-24.2
   (4%), test_coordinators, test_news and test_triage 24.9-25.8 -> 22.6-23.3 (about 9%) CPU-s
   (8 jobs, three runs each way in turn, load 3-6).
   The 6 to 8 calls that went cost about 1.3 ms each, 8-10 ms of an `up`'s 45-49; the rest
