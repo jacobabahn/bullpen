@@ -362,11 +362,11 @@ class CoordinatorChatTest(ChatCase):
         self.assertIn("bullpen up --here", e["why"])
         own = str(uuid.uuid4())
         self.titled(own, "Its own.")
+        # its file is there before its Stop hook records it: till then it's a guess, found by the next look
+        e = self.next_chat(event)
+        self.assertEqual((e["reset"], e["source"], self.html(e)), (True, "title", ["<p>Its own.</p>"]))
         self.set_wait(chat={"session": own, "transcript": "/t", "at": self.stamp()})
         e = self.next_chat(event)
-        if e["source"] == "title":  # the 1s poll read the new file before the wait file settled
-            self.assertEqual((e["reset"], self.html(e)), (True, ["<p>Its own.</p>"]))
-            e = self.next_chat(event)
         self.assertEqual((e["reset"], e["source"], self.html(e)), (True, "recorded", ["<p>Its own.</p>"]))
 
     def test_a_guess_that_turns_out_to_be_the_one_recorded_says_so(self):
