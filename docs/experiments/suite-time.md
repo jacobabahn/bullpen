@@ -282,3 +282,47 @@ commit, the other didn't wait at all after `up` caught up a missed push. git the
 `refs/remotes/backup/main` into the test's folder after its clean-up, and the module's
 check for leftover files failed (about one run in three with the faster fakes; once in
 BP-126's runs). Both now wait for that ref too.
+
+## BP-260: both suites again
+
+A run had grown to about 3 minutes: 985 Python tests, and Rust tests of images that a debug
+build drew 20 times slower than an optimized one. Measured 2026-11-30 to 2026-12-01 on the
+same machine. The first three steps were taken with other tasks running (load 13-79), so
+their wall times mean little and their CPU runs high; the rest on a quiet machine (load 2-6,
+8 jobs at most), one run each way. Every number is CPU (user + sys) unless it says wall.
+
+| # | Step | Before -> after | Load (before, after) |
+|---|---|---|---|
+| 1 | What draws the images (tiny-skia, miniz_oxide, ttf-parser, `draw`) optimized in a debug build | board, cli and draw tests: 430 -> 96 | 13-79, 66-74 |
+| 2 | adler2, the PNGs' checksum, too | the same tests: 96 -> 68 | 66-74, 45-50 |
+| 3 | A debug build has line numbers only | cold test build: 217 -> 179 | 57-65, 67-75 |
+| 4 | Each test copies a project made once | a test's setUp: 47 -> 5 ms; 72 tests: 30.5 -> 21.2 | 63-66, 49-50 |
+| 5 | The project's repositories start no git maintenance | 72 tests: 18.5 -> 17.3 | 1.3, 2.2 |
+| 6 | The tests that wait on real time run first, one at a time | suite, 8 jobs: 46.3 -> 39.2 s wall | 2-4 |
+| 7 | Those waits are shorter, or side by side (a batch settles in 1 s in the tests) | suite, 8 jobs: 39.2 -> 34.9 s wall | 2-4 |
+| 8 | `show` in a test reads the task's file | 104 tests: 22.3 -> 21.0 | 3, 3-3.5 |
+| 9 | In a worktree the programs are cargo's dev build, core and serde_json optimized | cold builds: 243 -> 182; after an edit: 70 -> 2.2 (13.7 -> 1.3 s wall) | 2.5-5.5 |
+
+Steps 3 and 9 were about the build, so they had a cold one each way. The whole of it, `tests/run.py --changed` with every unit
+(1,031 Python tests, 1,007 Rust tests and the page's checks; 4 Python processes, 3 test
+threads, 4 cargo jobs; load 5): 240 CPU-s, its Python part 69 s of wall. Both suites and
+their builds were about 690 CPU-s before the work, on a busier machine and without the page's.
+
+Not kept, or not worth it:
+
+- `GIT_CONFIG_GLOBAL=/dev/null`, a short PATH, `LC_ALL=C`: no change to a git call.
+- Running `target/bullpen` instead of its `sh` entry: 0.65 ms a call, about 4% of the
+  Python suite, and the entry is what a person runs.
+- One `_news_log` read for several tests: 1.3%.
+- Dev programs without core and serde_json optimized: 63% more CPU for the Python tests.
+- opt-level 1 for the whole workspace: the Rust tests 94 -> 56, but a build of 149 -> 378.
+
+What's left:
+
+- **`up`**: 17 git calls, half of them asked twice or more, at about a third of the Python
+  suite's CPU (backlog L52). It's the program's own, so a person's `up` pays it too.
+- **The binaries one after the other.** `cargo test` runs each crate's in turn (about 9 s
+  with 8 threads now); side by side needs another runner.
+- **`the_image_look_leaves_every_cell_blank...`** (L34) didn't fail in 165 runs of the
+  board's tests on a quiet machine, and it doesn't change with time alone (sleeps between
+  its frames change nothing). It may need a busy one. Not fixed.
