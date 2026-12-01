@@ -86,7 +86,8 @@ where every task was brought up to date (event `rebased`); `not auto-accepted
 the queue's "can start, but the usage limit is reached" and revert's "isn't started"
 (`queue`); "the usage limit has reset: continued ...: nothing to do"
 (`limit-continued`); a worker's backlog item (`later`); and, with `wake`, the
-`accepted` line of an accept the coordinator ran itself. Everything else wakes
+`accepted` line of an accept the coordinator ran itself (when no other coordinator is
+told of it). Everything else wakes
 (bullpen writes no line without a kind; an event it doesn't know, in an old log,
 wakes too): among them the keys-changed line (`keys`), pickup's asks (`pickup-ask`),
 the queue's "couldn't start" (`queue-failed`), an `After` line with a task not

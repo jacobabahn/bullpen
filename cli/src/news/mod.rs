@@ -188,21 +188,16 @@ pub fn tell_coordinator(repo: &Repo, task: &Obj, kind: Kind, text: &str) -> Res<
 }
 
 /// News that the task was accepted, not by auto-accept: it wakes the coordinators who see
-/// to it, but for the one whose pane ran the accept. That one isn't told, as in
-/// tell_coordinator; with news by wake its line rides along with the next that wakes.
+/// to it, but for the one whose pane ran the accept, which isn't told (tell_coordinator).
+/// When that one alone would hear it, with news by wake, its line rides along with the
+/// next that wakes. One record either way: `news --recent` shows an accept once.
 pub fn accepted_news(repo: &Repo, task: &Obj, text: &str) -> Res<()> {
-    tell_coordinator(repo, task, Kind::AcceptedElsewhere, text)?;
-    let Some(me) = calling_coordinator(repo).map(|c| s(c, "id").to_string()) else {
-        return Ok(());
-    };
-    if !wake::by_waiter(repo) || !news_to(repo, task, false)?.0.contains(&me) {
-        return Ok(());
+    let me = calling_coordinator(repo).map(|c| s(c, "id"));
+    let (to, _) = news_to(repo, task, false)?;
+    if wake::by_waiter(repo) && me.is_some() && to.iter().all(|c| Some(c.as_str()) == me) {
+        return say(repo, task, Kind::Accepted, text);
     }
-    let to = Opts {
-        to: Some(vec![me]),
-        ..Opts::default()
-    };
-    news(repo, task, Kind::Accepted, text, to)
+    tell_coordinator(repo, task, Kind::AcceptedElsewhere, text)
 }
 
 /// The command a coordinator follows its news with (its guide and `up` name it).

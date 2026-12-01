@@ -291,6 +291,19 @@ class AcceptTest(AcceptCase):
         self.assertIn("bullpen · BP-1 accepted (merged PR #7, rebase)", typed)
         self.assertIn("Which one?", typed[-1])
 
+    def test_a_gone_owners_task_accepted_by_one_of_two_coordinators_is_one_line(self):
+        others = [self.new_pane(), self.new_pane()]
+        for block in others:
+            self.bp_in(block, "up", "--here")
+        (self.fake / "alive" / "blk1").unlink()
+        self.read()
+        self.accept(self.tid, others[0])
+        self.assertEqual(self.events(), [("c3", "accepted-elsewhere")])
+        line = "BP-1 accepted (merged PR #7, rebase)"
+        self.assertEqual(self.bp("news", "--recent").stdout.count(line), 1)
+        self.assertNotIn(line, self.bp_in(others[0], "news").stdout)  # it saw the output
+        self.assertIn(line, self.bp_in(others[1], "news").stdout)
+
     def test_the_after_line_is_in_the_same_wake(self):
         other = self.another()
         self.make_ready(other)
