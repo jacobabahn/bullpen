@@ -1,10 +1,12 @@
 // A newer page than the one that's open (update.js; docs/web.md, A newer page): the notice,
 // its Reload, and what's here over a load.
 "use strict";
+const fs = require("fs"), { fileURLToPath } = require("url");
 const { CHAT, fleet, iso } = require("./data.js");
 
 const WORDS = "This page was updated.";
 const WAITS = `${WORDS} A message is on its way: Reload waits for its answer.`;
+const LOSES = `${WORDS} This browser keeps nothing over a reload: what's typed or wasn't sent would be lost. Press Reload again to reload anyway.`;
 const NO = { ok: false, error: "BP-34's agent is at a prompt" };
 /** The notice: its words and whether Reload can be pressed, or null. */
 const notice = () => {
@@ -203,6 +205,44 @@ module.exports = {
     t.is("not sent again", await v.posts(), []);
   },
 
+  "Reload leaves a reply that was sent on its card, while its question is asked; not asked any more, it goes": async (t) => {
+    const v = await t.open("#bullpen/BP-31", { fleet: asks() });
+    await v.focus("[data-reply] input");
+    await v.type("src");
+    await v.key("Enter");
+    await v.sees("sent", () => sends.map((s) => s.state), ["taken"]);
+    await updated(v);
+    await reload(v);
+    await v.sees("on its card", () => [...document.querySelectorAll(".card [data-send] .bubble")].map((e) => e.textContent), ["src"]);
+    t.is("once, not posted again", [await v.count("[data-send]"), await v.posts()], [1, []]);
+    for (const status of ["working", "done"]) {
+      const w = await t.open("#bullpen/BP-31", { fleet: asks() });
+      await w.focus("[data-reply] input");
+      await w.type("src");
+      await w.key("Enter");
+      await w.sees("sent", () => sends.map((s) => s.state), ["taken"]);
+      const gone = fleet();
+      Object.assign(gone.repos[0].tasks[0].task, { status });
+      gone.repos[0].tasks[0].group = status === "done" ? "done" : "active";
+      await w.p.addInitScript((f) => { window.stage.fleet = f; }, gone);
+      await loaded(w, () => w.p.reload());
+      await w.sees(`${status}: gone`, () => [chat.state, document.querySelectorAll("[data-send]").length], ["ok", 0]);
+    }
+  },
+
+  "On a phone with a notch its room is left once: over the notice, not again by the header or a drawer under it": async (t) => {
+    const css = (v) => fs.readFileSync(fileURLToPath(new URL("app.css", v.p.url())), "utf8").replace(/env\(safe-area-inset-top\)/g, "59px");
+    const v = await t.open("#bullpen/BP-26", { size: "phone" });
+    await v.p.addStyleTag({ content: css(v) });
+    const tops = () => [".update", ".head", ".drawer-h"].map((s) => { const e = document.querySelector(s); return e && e.getClientRects().length ? parseFloat(getComputedStyle(e).paddingTop) : null; });
+    t.is("without it", await v.run(tops), [null, 59, null]);
+    await updated(v);
+    await v.click("[data-act=diff]");
+    await v.sees("with it, and a drawer", tops, [63, 0, 8]);
+    await v.click("#update-away");
+    await v.sees("put away", tops, [null, 59, 67]);
+  },
+
   "Reload waits while a message is on its way, and says so, and can be pressed once it's answered": async (t) => {
     const v = await t.open("#bullpen/BP-34", { stage: { holding: "act" } });
     await updated(v);
@@ -285,7 +325,7 @@ module.exports = {
     }
   },
 
-  "With the browser's storage refused, Reload says what it would lose and doesn't; with nothing to lose it reloads": async (t) => {
+  "With the browser's storage refused, Reload says what it would lose and doesn't until it's pressed again, unless there's nothing to lose": async (t) => {
     const v = await t.open("#bullpen/BP-34", { refuse: true });
     await v.p.fill("#say", "half");
     await updated(v);
@@ -293,9 +333,28 @@ module.exports = {
     await v.click("#reload");
     await v.settle();
     t.is("said", [await v.run(notice), await v.run(() => window.before), await v.run(() => document.getElementById("say").value)],
-      [[`${WORDS} This browser keeps nothing over a reload: send or copy what's typed or wasn't sent first.`, true], true, "half"]);
+      [[LOSES, true], true, "half"]);
     await v.p.fill("#say", "");
+    await v.sees("cleared: nothing to say", notice, [WORDS, true]);
+    await v.p.fill("#say", "again");
+    await v.click("#reload", { clickCount: 2 });
+    await v.settle();
+    t.is("said again, and a double-click isn't an answer", [await v.run(notice), await v.run(() => window.before)], [[LOSES, true], true]);
     await reload(v);
-    t.is("reloaded", await v.run(notice), null);
+    t.is("pressed again", await v.run(notice), null);
+    const w = await t.open("#bullpen/BP-31", { refuse: true, fleet: asks() });
+    await w.focus("[data-reply] input");
+    await w.type("  ");
+    await updated(w);
+    await reload(w);
+    await w.focus("[data-reply] input");
+    await w.type("half");
+    await updated(w);
+    await w.click("#reload");
+    await w.sees("a reply's line", notice, [LOSES, true]);
+    await w.task("BP-31", { status: "working", ask: false });
+    await w.sees("its question went, and its line", notice, [WORDS, true]);
+    await reload(w);
+    t.is("nothing to lose", await w.run(notice), null);
   },
 };

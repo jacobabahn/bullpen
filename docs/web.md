@@ -273,8 +273,8 @@ page again. The page never reloads by itself.
   fate isn't known is said beside Reload, and stays as it is. The browser's own reload doesn't
   wait: a message on its way then isn't known to be sent, and those that waited behind it
   weren't; each has its Retry.
-- **With the browser's storage refused**, Reload says that what's typed or wasn't sent
-  would be lost, and doesn't reload while there's any.
+- **With the browser's storage refused**, and something typed or not sent, Reload says it
+  would be lost; pressed again, it reloads.
 - **No file is stale after it**: each is served `no-store`.
 
 ### Themes

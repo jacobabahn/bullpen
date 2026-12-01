@@ -639,6 +639,9 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
 
   .drawer { width: 100%; box-shadow: none; }
   .drawer-h { padding-top: calc(8px + env(safe-area-inset-top)); }
+  /* the notch's room is the notice's, over them */
+  .update:not([hidden]) ~ .main .head { padding-top: 0; }
+  .update:not([hidden]) ~ .main .drawer-h { padding-top: 8px; }
   .drawer-h .icon-btn { width: 44px; height: 44px; }
   .files li { padding: 10px 0; }
   .confirm { left: 12px; right: 12px; width: auto; top: auto; bottom: calc(90px + env(safe-area-inset-bottom)); }

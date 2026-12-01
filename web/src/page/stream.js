@@ -123,6 +123,7 @@ function seen() {
 }
 
 function setFleet(f) {
+  const first = !fleet || !!fleet.error;
   fleet = f;
   rows = rowsOf(f);
   sections = sectionsOf(f, rows);
@@ -133,6 +134,8 @@ function setFleet(f) {
   if (revealed) showRow();
   drawHead();
   actFleet();
+  if (first) drawSends(false); // a reply from before a load: whether its card went is known now
+  drawUpdate();
   if (pal.on) drawPalette();
 }
 

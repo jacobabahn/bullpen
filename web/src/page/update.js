@@ -11,7 +11,7 @@ const update = {
   served: VERSION, // the version the server has
   away: new Set(), // those whose notice was put away
   heard: new Set(), // those a screen reader heard of
-  stuck: false, // Reload was pressed, and the browser wouldn't keep what there is
+  stuck: false, // Reload was pressed, the browser won't keep what there is, and that's said: pressed again, it reloads
 };
 const heardUpdate = h("div", { class: "hear", id: "heard-update", role: "status", "aria-live": "polite" });
 document.body.append(heardUpdate);
@@ -31,7 +31,7 @@ function reloadWaits() {
 }
 /** What else there is to say before it's pressed, or "". */
 function reloadSays() {
-  if (update.stuck && losable()) return "This browser keeps nothing over a reload: send or copy what's typed or wasn't sent first.";
+  if (update.stuck) return "This browser keeps nothing over a reload: what's typed or wasn't sent would be lost. Press Reload again to reload anyway.";
   return sends.some((s) => s.state === "unknown") ? "It isn't known whether a message was sent: it stays as it is, and isn't sent again." : "";
 }
 
@@ -50,6 +50,7 @@ function drawNotice() {
   const on = update.served !== VERSION && !update.away.has(update.served);
   if (!on) heardUpdate.replaceChildren();
   if (!on && $("update").hidden) return;
+  if (!losable()) update.stuck = false;
   const waits = reloadWaits(), toEnd = keepEnd();
   $("update-words").textContent = ["This page was updated.", waits || reloadSays()].join(" ").trim();
   $("update").hidden = !on;
@@ -63,12 +64,15 @@ function drawNotice() {
   }
 }
 
-$("reload").addEventListener("click", () => {
+$("reload").addEventListener("click", (e) => {
   if (reloadWaits()) return drawNotice();
-  update.stuck = !keepPage() && losable();
-  if (update.stuck) return drawNotice();
+  if (!keepPage() && losable() && (!update.stuck || e.detail > 1)) { // a double-click isn't an answer
+    update.stuck = true;
+    return drawNotice();
+  }
   location.reload();
 });
+document.addEventListener("input", drawUpdate);
 $("update-away").addEventListener("click", () => {
   update.away.add(update.served);
   drawNotice();
@@ -81,8 +85,10 @@ const OVER = "over a load"; // its name in the tab's storage, there only from wh
 
 const typedNow = () => ($("say") ? $("say").value : "");
 const draftsNow = () => Object.entries(act.drafts).filter(([, text]) => text);
+/** Is there a line for this draft: its question is still asked, as far as that's known? */
+const draftAsked = (k) => !fleet || !!fleet.error || rows.some((r) => asksFor(r) && keyOfTask(r) === k);
 /** Is there anything here that a load without keeping it would lose? */
-const losable = () => !!typedNow().trim() || draftsNow().length > 0 || sends.some((s) => s.state !== "taken");
+const losable = () => !!typedNow().trim() || draftsNow().some(([k, text]) => text.trim() && draftAsked(k)) || sends.some((s) => s.state !== "taken");
 
 /** What's sent as the next page has it: what's on its way isn't answered here any more. */
 function asLeft(s) {

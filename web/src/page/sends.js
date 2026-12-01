@@ -191,7 +191,8 @@ function replyLine(s) {
 function sendEls(sel) {
   const r = rowFor(sel), key = keyOf(sel);
   settle();
-  sends = sends.filter((s) => !ended(s) && !(s.kind === "reply" && s.state === "taken" && shows(s, key) && !asked(s, r))); // its card went
+  const known = !!fleet && !fleet.error; // else whether its card went isn't known
+  sends = sends.filter((s) => !ended(s) && !(known && s.kind === "reply" && s.state === "taken" && shows(s, key) && !asked(s, r))); // its card went
   return sends.filter((s) => shows(s, key) && !s.item && !onCard(s, r)).map(sendEl);
 }
 /** A card's replies. */
