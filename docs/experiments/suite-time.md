@@ -327,8 +327,17 @@ Not kept, or not worth it:
 
 What's left:
 
-- **`up`**: 17 git calls, half of them asked twice or more, at about a third of the Python
-  suite's CPU (backlog L52). It's the program's own, so a person's `up` pays it too.
+- **`up`** (BP-262, done; it was "17 git calls, about a third of the Python suite's CPU"). It
+  made 15 git calls the first time and 13 again (with a push remote 20 and 18), half of them
+  asked before. Each is asked once now: 7 and 7 (10 and 10; 5 with the base set, where there
+  were 11 and 9). What's left are seven different questions: the repository's root, origin, its
+  default branch, the checked-out branch, origin's copy of the base, and the two hooks. An
+  `up` took 48.4-48.9 ms of CPU the first time and 45.3-46.1 again, and takes 38.0-38.3 and
+  37.6-38.1 (60 each, three runs each way in turn, load 2.6-3.3). The gain on the suite is
+  far smaller than the estimate: test_review, test_queue and test_flow 25.1-25.2 -> 24.1-24.2
+  (4%), test_coordinators, test_news and test_triage 24.9-25.8 -> 22.6-23.3 (about 9%) CPU-s
+  (8 jobs, three runs each way in turn, load 3-6). A third was what the whole `up` costs, and
+  git is only part of that: most is `rex` and bullpen's own start.
 - **The binaries one after the other.** `cargo test` runs each crate's in turn (about 9 s
   with 8 threads now); side by side needs another runner.
 - **`the_image_look_leaves_every_cell_blank...`** (L34) didn't fail in 165 runs of the

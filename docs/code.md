@@ -369,6 +369,11 @@ never lets git wait on a prompt. It runs git through core's `proc::quiet` (no te
 a session of its own, a timeout), as `issues/repo.rs`'s `gh_quiet` runs gh for every
 issue read and write.
 
+A command that wants origin, the base or the ref new work starts from more than once makes
+one `Asked` (`cli/src/asked.rs`) and passes it along, as `up` and doctor's hooks do: each is
+asked of git once, and goes with the command. Nothing that runs on keeps one, and what git
+failed at isn't an answer.
+
 ## Start-up
 
 Agents, hooks, the board and the watcher call bullpen all the time, so a call stays
