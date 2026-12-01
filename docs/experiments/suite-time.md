@@ -305,8 +305,8 @@ their wall times mean little and their CPU runs high; the rest on a quiet machin
 
 Steps 3 and 9 were about the build, so they had a cold one each way. The whole of it, `tests/run.py --changed` with every unit
 (1,031 Python tests, 1,007 Rust tests and the page's checks; 4 Python processes, 3 test
-threads, 4 cargo jobs; load 5): 240 CPU-s, its Python part 69 s of wall. Both suites and
-their builds were about 690 CPU-s before the work, on a busier machine and without the page's.
+threads, 4 cargo jobs; load 5): 240 CPU-s, its Python part 69 s of wall. Both suites were about
+690 CPU-s before, builds and the page left out, on a busier machine.
 
 Not kept, or not worth it:
 
