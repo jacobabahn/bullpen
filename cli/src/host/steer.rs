@@ -132,7 +132,10 @@ fn look(a: &Agent, ask: &Ask) -> Res<Look> {
             } else {
                 None
             };
-            return Ok(Look::NotQueued(s(&status, "state") == "working", why.or(part.map(String::from))));
+            return Ok(Look::NotQueued(
+                s(&status, "state") == "working",
+                why.or(part.map(String::from)),
+            ));
         }
     };
     if let Some(why) = why.or_else(|| not_to_press(&q, ask)) {

@@ -148,12 +148,13 @@ fn rule(line: &str) -> bool {
 /// of shell mode, which was typed.
 fn is_empty(inside: &[Line]) -> bool {
     let shell = inside.first().is_some_and(|l| text(l).starts_with('!'));
-    !shell && inside.iter().enumerate().all(|(i, l)| {
-        l.iter().all(|(t, s)| {
-            let typed = if i == 0 { t.trim_start_matches('❯') } else { t };
-            s.faint || strip(typed).is_empty()
+    !shell
+        && inside.iter().enumerate().all(|(i, l)| {
+            l.iter().all(|(t, s)| {
+                let typed = if i == 0 { t.trim_start_matches('❯') } else { t };
+                s.faint || strip(typed).is_empty()
+            })
         })
-    })
 }
 
 /// The messages in the blocks above line `end`, and whether there may be more.

@@ -56,6 +56,8 @@ pub enum Turn {
 pub struct Running {
     /// how long it has run
     pub secs: Option<u64>,
+    /// its line is there, whether or not a time is on it (with none, it has just begun)
+    pub line: bool,
     pub doing: Option<Doing>,
     /// the tool it started last, in its host's words, and when they came: it may have ended
     pub tool: Option<(String, String)>,

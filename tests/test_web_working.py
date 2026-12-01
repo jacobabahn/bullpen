@@ -2,10 +2,12 @@
 status record and a real pane's screen, read while a stream watches it and never after."""
 
 import json
+import re
 import time
 
 from support import ROOT, setUpModule, tearDownModule  # a temp folder for each module
 from test_web import POST
+from test_web_chat import opening, typed
 from test_web_screen import PaneCase
 
 SCREENS = ROOT / "cli" / "src" / "screen" / "tests" / "input"  # real panes' screens
@@ -40,10 +42,10 @@ class WorkingTest(PaneCase):
         self.record("working", msg="Reading a.txt")
         self.put("tool")
         tool = {"text": "Reading a.txt", "at": "2026-12-01T11:24:04-08:00"}
-        self.assertEqual(self.turn(self.tid), {"secs": 5, "doing": None, "tool": tool})
+        self.assertEqual(self.turn(self.tid), {"secs": 5, "line": True, "doing": None, "tool": tool})
         self.record("working", "blk1")
         self.put("thinking", "blk1")
-        self.assertEqual(self.turn("--coordinator", "c1"), {"secs": 1, "doing": "thinking", "tool": None})
+        self.assertEqual(self.turn("--coordinator", "c1"), {"secs": 1, "line": True, "doing": "thinking", "tool": None})
         self.assertIsNone(self.turn(self.tid, "--review"))  # it has none
         # nothing was pressed or typed to read them
         self.assertEqual([a for a in self.rex_calls() if a[:1] in (["send"], ["send-key"]) and self.blk in a], [])
@@ -94,6 +96,40 @@ class WorkingTest(PaneCase):
         self.assertGreater(self.next_working(other)["ms"], 1000)
         self.record("blocked")
         self.assertIsNone(self.next_working(event))
+
+    def test_a_turn_that_follows_another_at_once_hasnt_its_time(self):
+        self.record("working")
+        self.put("writing")
+        self.serve()
+        event, _ = self.events(f"watch=proj/{self.tid}")
+        self.assertGreaterEqual(self.next_working(event)["ms"], 12000)
+        self.put("started")  # the record says working throughout
+        self.assertIsNone(self.next_working(event)["ms"])
+        self.put("none")
+        time.sleep(2)
+        later, _ = self.events(f"watch=proj/{self.tid}")
+        self.assertIsNone(self.next_working(later)["ms"])  # still not known
+        self.put("thinking")
+        self.assertLess(self.next_working(event)["ms"], 3000)
+
+    def test_its_transcript_says_a_turn_began_with_its_line_hidden(self):
+        home = self.tmp / "home"
+        self.env["HOME"] = str(home)  # the server's ~/.claude/projects is the test's
+        self.env.pop("CLAUDE_CONFIG_DIR", None)
+        worktree = self.tmp / "wt"
+        self.set_fields(self.tid, worktree=str(worktree), chat="c")
+        path = home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(worktree)) / "c.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_text("".join(json.dumps(r) + "\n" for r in opening(f"{self.tid}: Task")))
+        self.record("working")
+        self.put("writing")
+        self.serve()
+        event, _ = self.events(f"watch=proj/{self.tid}")
+        self.assertGreaterEqual(self.next_working(event)["ms"], 12000)
+        self.put("none")
+        with path.open("a") as f:
+            f.write(json.dumps(typed("and this")) + "\n")
+        self.assertIsNone(self.next_working(event)["ms"])
 
     def test_what_cant_be_read_isnt_known(self):
         self.record("working")

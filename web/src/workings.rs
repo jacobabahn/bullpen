@@ -13,11 +13,16 @@ use bullpen_core::json::s;
 use bullpen_core::task::is_closed;
 use bullpen_core::timeutil;
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// How far two reads of one turn's start may be apart: the pane's line has whole seconds.
 const SAME: i64 = 1500;
+/// How long a turn's line may have no time on it, at its start: a start known that's older
+/// than this, when the line has none or the transcript says a turn began, was the turn's
+/// before.
+const FIRST: i64 = 2500;
 /// The items that begin or end a turn, or stop it at a question.
 const EDGES: [&str; 9] = [
     "brief",
@@ -30,29 +35,49 @@ const EDGES: [&str; 9] = [
     "compacted",
     "error",
 ];
+/// Those of them that begin one (or come into one that runs).
+const BEGIN: [&str; 4] = ["brief", "you", "coordinator", "news"];
 
 /// The agents' turns, polled while watched.
 #[derive(Clone)]
-pub struct Workings(Arc<Polls>);
+pub struct Workings {
+    polls: Arc<Polls>,
+    /// those whose transcript said a turn began, until it's read
+    begun: Arc<Mutex<HashSet<Target>>>,
+}
 
 impl Workings {
     pub fn new(runner: Arc<Runner>, latest: Latest) -> Workings {
-        Workings(Polls::following(
+        let begun = Arc::new(Mutex::new(HashSet::new()));
+        let its = begun.clone();
+        let polls = Polls::following(
             move |t, was| {
+                let began = its.lock().unwrap().remove(t);
                 let snapshot: Value = serde_json::from_str(&latest.borrow().json).unwrap_or_default();
-                Some(read(&runner, &snapshot, t, was))
+                Some(read(&runner, &snapshot, t, was, began))
             },
             |a, b| a == b,
-        ))
+        );
+        Workings { polls, begun }
     }
 
     pub fn watch(&self, t: &Target) -> Watching {
-        self.0.watch(t)
+        self.polls.watch(t)
     }
 
     /// Its turn may have begun or ended: read it now, if anyone watches it.
     pub fn nudge(&self, t: &Target) {
-        self.0.nudge(t);
+        self.polls.nudge(t);
+    }
+
+    /// What its transcript's read brought may begin or end a turn: read it now then.
+    pub fn heard(&self, t: &Target, update: &Value) {
+        if has(update, &BEGIN) {
+            self.begun.lock().unwrap().insert(t.clone());
+        }
+        if has(update, &EDGES) {
+            self.nudge(t);
+        }
     }
 
     /// A task's agents' (or a coordinator's) turns may have: something was typed to one.
@@ -67,22 +92,20 @@ impl Workings {
     }
 }
 
-/// Does what a transcript's read brought say a turn may have begun or ended?
-pub fn at_edge(update: &Value) -> bool {
-    let items = update["items"].as_array().into_iter().flatten();
-    items
-        .into_iter()
-        .any(|i| i["kind"].as_str().is_some_and(|k| EDGES.contains(&k)))
+/// Is an item of one of these kinds in what a transcript's read brought?
+fn has(update: &Value, kinds: &[&str]) -> bool {
+    let mut items = update["items"].as_array().into_iter().flatten();
+    items.any(|i| i["kind"].as_str().is_some_and(|k| kinds.contains(&k)))
 }
 
 /// Its turn now: `{since, doing, tool}`, false when none runs, null when that isn't known.
-fn read(runner: &Runner, snapshot: &Value, t: &Target, was: &Read) -> Value {
+fn read(runner: &Runner, snapshot: &Value, t: &Target, was: &Read, began: bool) -> Value {
     let Some(w) = act::whose(snapshot, &t.repo, &t.id).filter(|_| may_run(snapshot, t)) else {
         return Value::Null;
     };
     let said = runner.run(&w.root, &args(&w, t));
     let turn = said.ok.then(|| serde_json::from_str(&said.out).ok()).flatten();
-    of(turn.unwrap_or(Value::Null), was.as_deref(), now_ms())
+    of(turn.unwrap_or(Value::Null), was.as_deref(), began, now_ms())
 }
 
 fn args(w: &act::Whose, t: &Target) -> Vec<String> {
@@ -107,12 +130,16 @@ fn may_run(snapshot: &Value, t: &Target) -> bool {
 
 /// What `_turn` said, with when the turn began, by the time on its line; with none there
 /// (Claude Code hides it while it writes), as it was read before in the same turn, or now
-/// when the read before saw none run.
-fn of(turn: Value, was: Option<&Value>, now: i64) -> Value {
+/// when the read before saw none run. A line with no time is a turn's first second, and
+/// `began` says its transcript has a turn's first item: the start read before is another
+/// turn's then, unless it was just now.
+fn of(turn: Value, was: Option<&Value>, began: bool, now: i64) -> Value {
     if !turn.is_object() {
         return if turn == false { turn } else { Value::Null };
     }
-    let before = was.and_then(|w| w["since"].as_i64());
+    let new = began || (turn["line"] == true && turn["secs"].is_null());
+    let known = was.and_then(|w| w["since"].as_i64());
+    let before = known.filter(|b| !new || now - b < FIRST);
     let since = match (turn["secs"].as_i64(), before) {
         (Some(secs), Some(b)) if (now - secs * 1000 - b).abs() < SAME => Some(b),
         (Some(secs), _) => Some(now - secs * 1000),

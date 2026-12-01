@@ -47,15 +47,16 @@ pub fn is_claude(r: &Obj) -> bool {
 fn turn_of(r: &Obj, screen: &str) -> Turn {
     let msg = text_of(r, "msg");
     let left = msg.starts_with(|c: char| c.is_ascii_digit()) && msg.ends_with(" still running");
-    let (secs, doing) = match spinner_in(screen) {
-        Some(Spinner::Running { secs, doing }) => (secs, doing),
+    let (secs, line, doing) = match spinner_in(screen) {
+        Some(Spinner::Running { secs, doing }) => (secs, true, doing),
         Some(Spinner::Waiting) => return Turn::Idle,
         None if left => return Turn::Idle,
-        None => (None, None),
+        None => (None, false, None),
     };
     let compacting = compacting_in(&msg, "");
     Turn::Runs(Running {
         secs,
+        line,
         doing: if compacting { Some(Doing::Compacting) } else { doing },
         tool: (!msg.is_empty() && !left && !compacting).then(|| (msg, text_of(r, "updated_at"))),
     })

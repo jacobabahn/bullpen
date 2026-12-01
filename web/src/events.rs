@@ -192,9 +192,7 @@ async fn follow(
             update = next(&mut on) => match update {
                 Ok(u) => match &*u {
                     Update::Items(v) => {
-                        if workings::at_edge(v) {
-                            workings.nudge(&target);
-                        }
+                        workings.heard(&target, v);
                         send(&tx, v.clone()).await;
                         Then::Wait
                     }

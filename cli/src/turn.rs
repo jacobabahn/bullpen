@@ -1,6 +1,7 @@
 //! `_turn`: whether a task's worker or reviewer, or a coordinator, is working in a turn now,
-//! as JSON, for bullpen web's working line: `{secs, doing, tool}` (each null when it isn't
-//! known), `false` when no turn runs, `null` when that isn't known. It only reads the pane.
+//! as JSON, for bullpen web's working line: `{secs, line, doing, tool}` (each null when it
+//! isn't known; `line`, whether its line is on the screen), `false` when no turn runs, `null`
+//! when that isn't known. It only reads the pane.
 
 use crate::agents::agent;
 use crate::args::{flag, pos, Arg, Args, Nargs};
@@ -50,8 +51,14 @@ fn said(turn: &Turn) -> Value {
     match turn {
         Turn::Unknown => Value::Null,
         Turn::Idle => json!(false),
-        Turn::Runs(Running { secs, doing, tool }) => json!({
+        Turn::Runs(Running {
+            secs,
+            line,
+            doing,
+            tool,
+        }) => json!({
             "secs": secs,
+            "line": line,
             "doing": doing.map(|d| d.word()),
             "tool": tool.as_ref().map(|(text, at)| json!({"text": text, "at": at})),
         }),

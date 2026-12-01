@@ -25,25 +25,33 @@ fn turn(msg: &str, screen: &str) -> Turn {
     turn_of(r.as_object().unwrap(), &text)
 }
 
-fn runs(secs: Option<u64>, doing: Option<Doing>, tool: Option<&str>) -> Turn {
+fn runs(secs: Option<u64>, line: bool, doing: Option<Doing>, tool: Option<&str>) -> Turn {
     let tool = tool.map(|t| (t.to_string(), "T".to_string()));
-    Turn::Runs(Running { secs, doing, tool })
+    Turn::Runs(Running {
+        secs,
+        line,
+        doing,
+        tool,
+    })
 }
 
 #[test]
 fn a_turn_is_the_records_and_the_screens_line_together() {
-    assert_eq!(turn("", "started"), runs(None, None, None));
-    assert_eq!(turn("", "thinking"), runs(Some(1), Some(Doing::Thinking), None));
+    assert_eq!(turn("", "started"), runs(None, true, None, None));
+    assert_eq!(turn("", "thinking"), runs(Some(1), true, Some(Doing::Thinking), None));
     assert_eq!(
         turn("Reading a.txt", "tool"),
-        runs(Some(5), None, Some("Reading a.txt"))
+        runs(Some(5), true, None, Some("Reading a.txt"))
     );
-    assert_eq!(turn("", "none"), runs(None, None, None));
-    assert_eq!(turn("", "compacting"), runs(Some(2), Some(Doing::Compacting), None));
+    assert_eq!(turn("", "none"), runs(None, false, None, None));
+    assert_eq!(
+        turn("", "compacting"),
+        runs(Some(2), true, Some(Doing::Compacting), None)
+    );
     // another Claude Code's record says so itself
     assert_eq!(
         turn("Compacting conversation…", "started"),
-        runs(None, Some(Doing::Compacting), None)
+        runs(None, true, Some(Doing::Compacting), None)
     );
 }
 
@@ -55,11 +63,11 @@ fn a_turn_thats_over_but_for_the_background_is_idle() {
     // its message may be behind a new turn's line
     assert_eq!(
         turn("1 shell still running", "thinking"),
-        runs(Some(1), Some(Doing::Thinking), None)
+        runs(Some(1), true, Some(Doing::Thinking), None)
     );
     // a tool's words aren't that message
     assert_eq!(
         turn("Check what is still running", "none"),
-        runs(None, None, Some("Check what is still running"))
+        runs(None, false, None, Some("Check what is still running"))
     );
 }

@@ -3,17 +3,26 @@ use super::*;
 const NOW: i64 = 1_000_000_000;
 
 fn turn(secs: Option<i64>) -> Value {
-    json!({"secs": secs, "doing": null, "tool": null})
+    json!({"secs": secs, "line": secs.is_some(), "doing": null, "tool": null})
+}
+
+/// A turn whose line has no time yet.
+fn started() -> Value {
+    json!({"secs": null, "line": true, "doing": null, "tool": null})
+}
+
+fn began(since: Option<i64>) -> Value {
+    json!({"since": since, "doing": null, "tool": null})
 }
 
 /// The start of a turn read now, given what was read before.
 fn since(secs: Option<i64>, was: Value) -> Option<i64> {
-    of(turn(secs), Some(&was), NOW)["since"].as_i64()
+    of(turn(secs), Some(&was), false, NOW)["since"].as_i64()
 }
 
 #[test]
 fn a_turn_began_as_long_ago_as_its_line_says() {
-    let began = |since: i64| json!({"since": since, "doing": null, "tool": null});
+    let began = |since| began(Some(since));
     assert_eq!(since(Some(7), json!(false)), Some(NOW - 7000));
     // its line counts whole seconds: the same start, so no new event each second
     assert_eq!(since(Some(7), began(NOW - 7900)), Some(NOW - 7900));
@@ -23,11 +32,37 @@ fn a_turn_began_as_long_ago_as_its_line_says() {
 
 #[test]
 fn with_no_time_on_its_line_it_is_the_one_known_or_when_it_was_seen_to_begin() {
-    let began = json!({"since": NOW - 60_000, "doing": null, "tool": null});
-    assert_eq!(since(None, began), Some(NOW - 60_000)); // it writes: its line is hidden
+    assert_eq!(since(None, began(Some(NOW - 60_000))), Some(NOW - 60_000)); // it writes: its line is hidden
     assert_eq!(since(None, json!(false)), Some(NOW)); // it was idle a second ago
     assert_eq!(since(None, Value::Null), None); // not known
-    assert_eq!(of(turn(None), None, NOW)["since"], Value::Null); // the first read
+    assert_eq!(of(turn(None), None, false, NOW)["since"], Value::Null); // the first read
+}
+
+#[test]
+fn a_turn_that_follows_another_at_once_hasnt_its_time() {
+    let mut was = of(turn(Some(12)), Some(&json!(false)), false, NOW);
+    let mut next = |turn: Value, began: bool, at: i64| {
+        was = of(turn, Some(&was), began, NOW + at);
+        was["since"].as_i64()
+    };
+    assert_eq!(next(turn(None), false, 1000), Some(NOW - 12_000)); // it writes
+    assert_eq!(next(started(), false, 2000), None); // the next turn's line
+    assert_eq!(next(turn(None), false, 3000), None); // it writes before its time was read
+    assert_eq!(next(turn(Some(2)), false, 4000), Some(NOW + 2000));
+    // by its transcript, with the line hidden
+    assert_eq!(next(turn(None), true, 8000), None);
+    assert_eq!(next(turn(None), false, 9000), None);
+    // with its line there, that has it
+    assert_eq!(next(turn(Some(1)), true, 10_000), Some(NOW + 9000));
+}
+
+#[test]
+fn one_just_seen_to_begin_keeps_its_start() {
+    let seen = Some(NOW - 1000); // it was idle before that
+    for (turn, edge) in [(started(), false), (turn(None), true), (started(), true)] {
+        assert_eq!(of(turn, Some(&began(seen)), edge, NOW)["since"].as_i64(), seen);
+    }
+    assert_eq!(of(started(), Some(&json!(false)), true, NOW)["since"], NOW);
 }
 
 #[test]
@@ -37,7 +72,7 @@ fn whats_not_understood_is_not_known() {
         (json!(true), Value::Null),
         (json!("x"), Value::Null),
     ] {
-        assert_eq!(of(said, Some(&json!({"since": 1})), NOW), expected);
+        assert_eq!(of(said, Some(&json!({"since": 1})), false, NOW), expected);
     }
 }
 
@@ -46,6 +81,7 @@ fn the_event_has_the_time_as_its_sent_and_null_for_no_turn() {
     let read = of(
         json!({"secs": 7, "doing": "thinking", "tool": {"text": "Reading a.txt", "at": "2026-12-01T11:24:04.364828215-08:00"}}),
         None,
+        false,
         NOW,
     );
     let tool = json!({"text": "Reading a.txt", "at": 1_796_153_044_364_i64});
@@ -63,10 +99,13 @@ fn the_event_has_the_time_as_its_sent_and_null_for_no_turn() {
 fn an_edge_is_what_begins_or_ends_a_turn() {
     let items = |kind: &str| json!({"items": [{"kind": "said"}, {"kind": kind}]});
     for kind in ["you", "coordinator", "news", "worked", "interrupted", "question"] {
-        assert!(at_edge(&items(kind)), "{kind}");
+        assert!(has(&items(kind), &EDGES), "{kind}");
     }
     for kind in ["said", "tools", "queued"] {
-        assert!(!at_edge(&items(kind)), "{kind}");
+        assert!(!has(&items(kind), &EDGES), "{kind}");
+    }
+    for (kind, begins) in [("you", true), ("news", true), ("worked", false), ("question", false)] {
+        assert_eq!(has(&items(kind), &BEGIN), begins, "{kind}");
     }
 }
 
