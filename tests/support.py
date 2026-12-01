@@ -306,6 +306,14 @@ class BullpenTest(unittest.TestCase):
         return out
 
     def show(self, tid):
+        """The task's record, as `show --json` prints it: read from its file, or by the
+        command when it isn't where a task of this repository's is (test_cli checks
+        that they're the same)."""
+        root = str(self.repo.resolve())
+        for config in (self.tmp / "state" / "repos").glob("*/config.json"):
+            f = config.parent / "tasks" / f"{tid}.json"
+            if f.exists() and json.loads(config.read_text()).get("root") == root:
+                return json.loads(f.read_text())
         return json.loads(self.bp("show", tid, "--json").stdout)
 
     def start_task(self, title="Fix the thing"):

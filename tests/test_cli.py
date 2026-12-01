@@ -54,6 +54,11 @@ class CliTest(BullpenTest):
         self.assertEqual(p.returncode, 2)
         self.assertTrue(p.stdout.startswith("usage: bullpen COMMAND [ARGS]\n"))
 
+    def test_show_json_is_the_tasks_file(self):
+        """What lets the tests' own `show` read the file."""
+        self.start_task()
+        self.assertEqual(json.loads(self.bp("show", "BP-1", "--json").stdout), self.show("BP-1"))
+
     def test_ls_and_show_say_a_task_as_the_board_does(self):
         self.bp("up")
         self.bp("add", "Later", "--brief", "Then this.")
