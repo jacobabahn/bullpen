@@ -30,6 +30,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))  # the test modules import by name, here and in each process
 CHUNK = 3  # tests of one class run together: few enough to keep every CPU busy at the end
+# The classes whose tests wait on real time (a stream's silence, a batch settling): run first
+# and one at a time, so none is still waiting when the rest are done. Only an order.
+FIRST = ("test_web_resume.ResumeTest", "test_web_screen.ScreenTest", "test_wake.WaiterTest", "test_web.WebTest",
+         "test_watch_build.WatchBuildTest", "test_web_act.ActTest", "test_web_chat.ChatTest")
 JOBS = os.cpu_count() or 1  # every CPU: nice 10 already gives way to everything else
 NICE = 10
 
@@ -43,9 +47,12 @@ def ids(suite):
 
 
 def chunks(names):
-    """Consecutive tests of one class, CHUNK at a time."""
-    out = []
+    """Those of FIRST one at a time, then consecutive tests of one class, CHUNK at a time."""
+    of = {n: n.rsplit(".", 1)[0] for n in names}
+    out = [[n] for n in sorted((n for n in names if of[n] in FIRST), key=lambda n: FIRST.index(of[n]))]
     for name in names:
+        if of[name] in FIRST:
+            continue
         cls = name.rsplit(".", 1)[0]
         if out and len(out[-1]) < CHUNK and out[-1][0].rsplit(".", 1)[0] == cls:
             out[-1].append(name)
