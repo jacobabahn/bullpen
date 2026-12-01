@@ -3,12 +3,12 @@
 ```sh
 python3 tests/run.py --changed        # before `ready`: what your change can affect, below
 python3 tests/run.py --all            # everything: the whole suite, every crate's tests and the page's checks
-python3 tests/run.py                  # builds the command line and the fakes, then the whole suite, across CPUs: about 12 s on 16
+python3 tests/run.py                  # builds the command line and the fakes, then the whole suite, across CPUs: about 25 s on 16
 python3 tests/run.py -j 8             # on 8 processes instead
 python3 tests/run.py tour local_mode  # only tests whose module, class or name has one of these
 python3 tests/run.py --slowest 20     # and list the 20 slowest
-python3 -m unittest discover -s tests # the same tests one at a time: about 2 minutes (build first)
-bin/bullpen-cargo test --workspace    # the Rust tests: core's, the command line's and the board's
+python3 -m unittest discover -s tests # the same tests one at a time: about 5 minutes (build first)
+bin/bullpen-cargo test --workspace    # the Rust tests: core's, the command line's and the board's: about 10 s once built
 python3 tests/page/run.py             # bullpen web's page, in headless Chromium: The page's checks, below
 ```
 
@@ -18,7 +18,12 @@ low priority, when their source changed since the last build (it writes the buil
 stamps, `target/bullpen.json` as `bullpen build` does and `target/fakes.json`), and
 stops with cargo's error if they don't build. A test module run any other way
 says so when a build is missing or older than its source: run `tests/run.py` (for the
-command line, `bin/bullpen build` does too). The board isn't built for the tests: they give bullpen a fake one
+command line, `bin/bullpen build` does too). In a worktree those programs are cargo's dev
+build: it shares what `cargo test` compiles, so a worktree compiles no release of its own,
+and an edit rebuilds in a second or two. A checkout whose `.git` is a folder, which may be
+the bullpen that someone runs, gets the release build, as `bullpen build` makes it. What
+the tests spend time in (core, the JSON, and what the images are drawn with) is optimized
+in the dev build too, in `Cargo.toml`. The board isn't built for the tests: they give bullpen a fake one
 (`BULLPEN_BOARD`). Nor is this checkout, by anything a test runs: `tests/support.py`
 sets `BULLPEN_NO_BUILD=1`, so bullpen never builds, or takes the build lock in, the
 checkout it runs from (docs/rebuilds.md). The tests about building build a copy of
@@ -63,6 +68,14 @@ its module (below). Each test removes its temp folder when it ends,
 once the background jobs its commands started (`bp`) have ended too.
 Each module runs inside a temp folder of its own and fails if anything is left in it
 afterwards.
+
+Each test starts from a copy of one project (`make_project` in `tests/support.py`), made
+once a run, so a test's set-up runs no git. `self.show(tid)` reads the task's file, as
+`show --json` prints it. The classes that wait on real time (`FIRST` in `tests/run.py`) run
+first, a test at a time, so none is left waiting alone at the end: give a new one a place
+there. A test that waits for a stream to stay silent listens to several streams at once
+(`heard_at_once`), and a program's own wait is shortened by a variable only the tests set
+(`BULLPEN_SETTLE_WAIT`, the seconds a waiter's batch settles).
 
 ## The page's checks
 
