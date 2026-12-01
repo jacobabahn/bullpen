@@ -6,6 +6,7 @@
 //! its `id` as it changes (a tool line whose call finished, a question answered, a
 //! queued message taken in).
 
+use super::pastes::{self, Part};
 use super::records::{self, str_at, Call, Outcome, Record};
 use crate::marks::{behind_margin, NEWS};
 use crate::timeutil;
@@ -109,6 +110,8 @@ pub struct Chat {
     seen: HashSet<String>,
     /// Queued items not yet gone, oldest first.
     queued: Vec<usize>,
+    /// The deliveries whose removal from the queue came, and not yet what was delivered.
+    removed: HashSet<String>,
     changed: BTreeSet<usize>,
     started: bool,
     pub title: Option<String>,
@@ -174,8 +177,21 @@ impl Chat {
         match r {
             Record::Title(t) => self.title = Some(t),
             Record::Mode(m) => self.mode = Some(m),
-            Record::Typed { uuid, at, text } => self.typed(uuid, at, text),
-            Record::Notice { uuid, at, text } => self.notice(uuid, at, &text),
+            Record::Typed { uuid, at, text } => {
+                self.unqueue(bash_input(&text).unwrap_or(&text));
+                self.typed(uuid, at, text);
+            }
+            Record::Notice { uuid, at, text } => {
+                self.unqueue(&text);
+                self.notice(uuid, at, &text);
+            }
+            Record::Absorbed { delivery, record } => {
+                if delivery.is_empty() || !self.removed.remove(&delivery) {
+                    self.record(*record);
+                } else {
+                    self.taken_in(*record);
+                }
+            }
             Record::Result(o) => self.result(o),
             Record::Said {
                 uuid,
@@ -188,7 +204,13 @@ impl Chat {
             Record::Compacted { uuid, at } => _ = self.push(uuid, at, Kind::Compacted),
             Record::Error { uuid, at, text } => _ = self.push(uuid, at, Kind::Error { text }),
             Record::Queued { at, text } => self.queue(at, text),
-            Record::Unqueued { text } => self.unqueue(&text),
+            Record::Unqueued { text, delivery } => {
+                self.unqueue(&text);
+                if !delivery.is_empty() {
+                    self.removed.insert(delivery);
+                }
+            }
+            Record::AllUnqueued => self.unqueue_all(),
         }
     }
 
@@ -207,7 +229,6 @@ impl Chat {
     }
 
     fn typed(&mut self, uuid: String, at: String, text: String) {
-        self.unqueue(&text);
         if let Some(kind) = typed_kind(&text, !self.started) {
             self.started = true;
             self.push(uuid, at, kind);
@@ -217,7 +238,6 @@ impl Chat {
     /// A notice says nothing but for the news lines in it (news by monitor, or handed
     /// to a coordinator by its Stop hook): an item each.
     fn notice(&mut self, uuid: String, at: String, text: &str) {
-        self.unqueue(text);
         for (n, line) in news_in(text).into_iter().enumerate() {
             let id = if n == 0 { uuid.clone() } else { format!("{uuid}.{n}") };
             self.push(id, at.clone(), news(&line));
@@ -339,12 +359,39 @@ impl Chat {
         });
         if let Some(n) = at {
             let i = self.queued.remove(n);
-            if let Kind::Queued { gone, .. } = &mut self.items[i].kind {
-                *gone = true;
-            }
-            self.changed.insert(i);
+            self.gone(i);
         }
     }
+
+    /// All that's queued was taken back into the input box.
+    fn unqueue_all(&mut self) {
+        for i in std::mem::take(&mut self.queued) {
+            self.gone(i);
+        }
+    }
+
+    fn gone(&mut self, i: usize) {
+        if let Kind::Queued { gone, .. } = &mut self.items[i].kind {
+            *gone = true;
+        }
+        self.changed.insert(i);
+    }
+
+    /// A message taken in mid-turn whose removal from the queue came first: another with
+    /// the same words still waits.
+    fn taken_in(&mut self, r: Record) {
+        match r {
+            Record::Typed { uuid, at, text } => self.typed(uuid, at, text),
+            Record::Notice { uuid, at, text } => self.notice(uuid, at, &text),
+            _ => {}
+        }
+    }
+}
+
+/// The command of a `!` command's record: what it was queued as, without its `!`.
+fn bash_input(text: &str) -> Option<&str> {
+    let rest = text.trim().strip_prefix("<bash-input>")?;
+    rest.strip_suffix("</bash-input>")
 }
 
 /// What typed text is in the chat: None for Claude Code's own.
@@ -705,24 +752,18 @@ fn ms_between(from: &str, to: &str) -> u64 {
     }
 }
 
-/// Typed text in parts: the words, and each `<pasted_content>` in it folded to its
-/// line count.
+/// Typed text in parts: the words, and each paste in it folded to its line count.
 pub fn parts(text: &str) -> Vec<Value> {
     let mut out = vec![];
-    let mut rest = text;
-    while let Some(p) = rest.find("<pasted_content") {
-        push_words(&mut out, &rest[..p]);
-        let after = &rest[p..];
-        let body_at = after.find('>').map(|i| i + 1).unwrap_or(after.len());
-        let (body, next) = match after.find("</pasted_content>") {
-            Some(e) => (&after[body_at.min(e)..e], &after[e + "</pasted_content>".len()..]),
-            None => (&after[body_at..], ""),
-        };
-        let body = body.trim_matches('\n');
-        out.push(json!({"pasted": body, "lines": body.lines().count()}));
-        rest = next;
+    for part in pastes::split(text) {
+        match part {
+            Part::Words(words) => push_words(&mut out, words),
+            Part::Pasted(body) => {
+                let body = body.trim_matches('\n');
+                out.push(json!({"pasted": body, "lines": body.lines().count()}));
+            }
+        }
     }
-    push_words(&mut out, rest);
     out
 }
 
@@ -759,7 +800,9 @@ impl Item {
             Kind::Compacted => json!({"kind": "compacted", "text": "Conversation compacted"}),
             Kind::Interrupted => json!({"kind": "interrupted", "text": "Interrupted"}),
             Kind::Error { text } => json!({"kind": "error", "text": text}),
-            Kind::Queued { text, gone } => json!({"kind": "queued", "text": text, "gone": gone}),
+            Kind::Queued { text, gone } => {
+                json!({"kind": "queued", "text": text, "parts": parts(text), "gone": gone})
+            }
         };
         v["id"] = json!(self.id);
         v["at"] = json!(self.at);

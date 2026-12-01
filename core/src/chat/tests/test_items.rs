@@ -347,6 +347,8 @@ fn pasted_text_folds_to_its_line_count() {
     let text = "What do you think?\n\n<pasted_content id=\"d536\">\none\ntwo\nthree\n</pasted_content>\nThanks";
     let want = json!([{"text": "What do you think?"}, {"pasted": "one\ntwo\nthree", "lines": 3}, {"text": "Thanks"}]);
     assert_eq!(Value::Array(parts(text)), want);
+    let now = text.replace("</pasted_content>", "</pasted_content id=\"d536\">");
+    assert_eq!(Value::Array(parts(&now)), want);
     assert_eq!(Value::Array(parts("plain")), json!([{"text": "plain"}]));
 }
 
@@ -394,6 +396,82 @@ fn a_message_typed_mid_turn_is_queued_until_it_is_taken_in() {
     assert_eq!(changed[1]["gone"], true);
     assert_eq!(changed[2]["kind"], "you");
     assert_eq!(kinds(&chat), ["tools", "you"]);
+}
+
+fn queue_op(operation: &str, content: Option<&str>, delivery: &str) -> Value {
+    let mut v = json!({"type": "queue-operation", "operation": operation, "timestamp": "T"});
+    if let Some(c) = content {
+        v["content"] = json!(c);
+    }
+    if !delivery.is_empty() {
+        v["deliveryId"] = json!(delivery);
+        v["reason"] = json!("absorbed_mid_turn");
+    }
+    v
+}
+
+fn queued_command(uuid: &str, delivery: &str, text: &str) -> Value {
+    json!({"type": "attachment", "uuid": uuid, "timestamp": "T",
+        "attachment": {"type": "queued_command", "commandMode": "prompt", "delivery_id": delivery, "prompt": text}})
+}
+
+#[test]
+fn the_same_words_queued_twice_are_taken_in_one_at_a_time() {
+    let mut chat = Chat::new();
+    let queued = || queue_op("enqueue", Some("yes"), "");
+    feed(&mut chat, &[user("u1", "go"), queued(), queued()]);
+    assert_eq!(kinds(&chat), ["you", "queued", "queued"]);
+    feed(
+        &mut chat,
+        &[queue_op("remove", Some("yes"), "d1"), queued_command("t1", "d1", "yes")],
+    );
+    assert_eq!(kinds(&chat), ["you", "queued", "you"]);
+    feed(&mut chat, &[queue_op("dequeue", None, ""), user("t2", "yes")]);
+    assert_eq!(kinds(&chat), ["you", "you", "you"]);
+    // a delivery that was never removed takes its own
+    feed(&mut chat, &[queued(), queued_command("t3", "d3", "yes")]);
+    assert_eq!(kinds(&chat), ["you", "you", "you", "you"]);
+}
+
+#[test]
+fn what_is_queued_goes_when_it_is_all_taken_back_or_is_a_command() {
+    let mut chat = Chat::new();
+    let queued = |text| queue_op("enqueue", Some(text), "");
+    feed(
+        &mut chat,
+        &[
+            user("u1", "go"),
+            queued("a"),
+            queued("b"),
+            queue_op("popAll", Some("a\nb"), ""),
+        ],
+    );
+    assert_eq!(kinds(&chat), ["you"]);
+    // a `!` command is queued without its !, and comes as its input
+    feed(
+        &mut chat,
+        &[
+            queued("ls -l"),
+            queue_op("dequeue", None, ""),
+            user("u2", "<bash-input>ls -l</bash-input>"),
+        ],
+    );
+    assert_eq!(kinds(&chat), ["you"]);
+}
+
+#[test]
+fn a_queued_paste_is_the_message_it_becomes() {
+    let mut chat = Chat::new();
+    let text = "<pasted_content id=\"c12f\">\nsome words\n</pasted_content id=\"c12f\">";
+    let want = json!([{"pasted": "some words", "lines": 1}]);
+    feed(&mut chat, &[user("u1", "go"), queue_op("enqueue", Some(text), "")]);
+    assert_eq!(chat.items()[1].json()["parts"], want);
+    feed(
+        &mut chat,
+        &[queue_op("remove", Some(text), "d1"), queued_command("t1", "d1", text)],
+    );
+    assert_eq!(kinds(&chat), ["you", "you"]);
+    assert_eq!(chat.items()[1].json()["parts"], want);
 }
 
 #[test]

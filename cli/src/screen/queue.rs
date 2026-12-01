@@ -68,11 +68,7 @@ impl Queue {
 /// A message without its whitespace, which wrapping changes, and without the tags Claude
 /// Code's transcript puts around pasted text.
 pub fn squeezed(words: &str) -> String {
-    let mut text = words.replace("</pasted_content>", "");
-    while let Some(i) = text.find("<pasted_content") {
-        let Some(end) = text[i..].find('>') else { break };
-        text.replace_range(i..=i + end, "");
-    }
+    let text = bullpen_core::chat::pastes::untagged(words);
     text.chars().filter(|c| !c.is_whitespace()).collect()
 }
 

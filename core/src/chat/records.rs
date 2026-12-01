@@ -39,8 +39,13 @@ pub enum Record {
     /// `queue-operation` enqueue: something typed while the agent works waits its turn.
     Queued { at: String, text: String },
     /// `queue-operation` remove: what waited is taken back, or taken in mid-turn (a
-    /// dequeue says nothing: the user record it leads to has the text).
-    Unqueued { text: String },
+    /// dequeue says nothing: the user record it leads to has the text), and as which
+    /// delivery ("" for none).
+    Unqueued { text: String, delivery: String },
+    /// `queue-operation` popAll: all that waited is back in the input box, to edit.
+    AllUnqueued,
+    /// What was taken in mid-turn (a `Typed` or a `Notice`), and as which delivery.
+    Absorbed { delivery: String, record: Box<Record> },
 }
 
 /// A tool call: its ID, the tool's name, its input, and the folder it ran in.
@@ -215,7 +220,11 @@ fn queue(r: &Map<String, Value>) -> Vec<Record> {
             at: str_of(r, "timestamp").into(),
             text,
         }),
-        ("remove", Some(text)) => one(Record::Unqueued { text }),
+        ("remove", Some(text)) => one(Record::Unqueued {
+            text,
+            delivery: str_of(r, "deliveryId").into(),
+        }),
+        ("popAll", _) => one(Record::AllUnqueued),
         _ => vec![],
     }
 }
@@ -232,7 +241,10 @@ fn absorbed(r: &Map<String, Value>) -> Vec<Record> {
     if text.trim().is_empty() {
         return vec![];
     }
-    one(typed(str_of(r, "uuid").into(), str_of(r, "timestamp").into(), text))
+    one(Record::Absorbed {
+        delivery: a.map(|a| str_at(a, "delivery_id")).unwrap_or("").into(),
+        record: Box::new(typed(str_of(r, "uuid").into(), str_of(r, "timestamp").into(), text)),
+    })
 }
 
 fn flag(r: &Map<String, Value>, key: &str) -> bool {

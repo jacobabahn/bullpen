@@ -285,5 +285,9 @@ fn no_queue_where_the_input_box_isnt() {
 #[test]
 fn the_tags_of_pasted_text_are_not_its_words() {
     assert_eq!(squeezed("<pasted_content id=\"20b7\">\na b\n</pasted_content>"), "ab");
+    assert_eq!(
+        squeezed("<pasted_content id=\"20b7\">\na b\n</pasted_content id=\"20b7\">"),
+        "ab"
+    );
     assert!(!queue_in(&screen("queued")).unwrap().has(" \n"));
 }

@@ -147,20 +147,32 @@ fn the_queue_and_a_message_taken_in_mid_turn() {
             text: "wait".into()
         }]
     );
-    let r = json!({"type": "queue-operation", "operation": "remove", "content": "wait"});
-    assert_eq!(parse(&line(r)), vec![Record::Unqueued { text: "wait".into() }]);
+    let r = json!({"type": "queue-operation", "operation": "remove", "content": "wait", "deliveryId": "d1"});
+    assert_eq!(
+        parse(&line(r)),
+        vec![Record::Unqueued {
+            text: "wait".into(),
+            delivery: "d1".into()
+        }]
+    );
     assert_eq!(
         parse(&line(json!({"type": "queue-operation", "operation": "dequeue"}))),
         vec![]
     );
     let taken = json!({"type": "attachment", "uuid": "t1", "timestamp": "T",
-        "attachment": {"type": "queued_command", "prompt": "bullpen · BP-3 started", "origin": {"kind": "human"}}});
+        "attachment": {"type": "queued_command", "delivery_id": "d1", "prompt": "bullpen · BP-3 started", "origin": {"kind": "human"}}});
     let want = Record::Typed {
         uuid: "t1".into(),
         at: "T".into(),
         text: "bullpen · BP-3 started".into(),
     };
+    let want = Record::Absorbed {
+        delivery: "d1".into(),
+        record: Box::new(want),
+    };
     assert_eq!(parse(&line(taken)), vec![want]);
+    let all = json!({"type": "queue-operation", "operation": "popAll", "content": "wait"});
+    assert_eq!(parse(&line(all)), vec![Record::AllUnqueued]);
     let other = json!({"type": "attachment", "attachment": {"type": "skill_listing", "content": "x"}});
     assert_eq!(parse(&line(other)), vec![]);
 }
