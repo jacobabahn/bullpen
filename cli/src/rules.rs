@@ -1,6 +1,6 @@
 //! The rules every worker and reviewer gets: the repo's
-//! .bullpen/rules.md as committed, then the person's own (`task_rules`), and the `rules`
-//! command.
+//! .bullpen/rules.md as committed, then the person's own, then the commits' form while
+//! it's on (`task_rules`), and the `rules` command.
 
 use crate::args::{flag, Args};
 use bullpen_core::proc::git;
@@ -16,7 +16,8 @@ pub fn personal_rules(repo: &Repo) -> PathBuf {
     repo.dir.join("rules.md")
 }
 
-/// [(where it came from, text)]: the repo's rules file first, then the personal one.
+/// [(where it came from, text)]: the repo's rules file first, then the personal one, then
+/// bullpen's own for the commits while the repository has it on (conventional.rs).
 pub fn rule_sources(repo: &Repo, committed: Option<&str>, at: &str) -> Res<Vec<(String, String)>> {
     let mut out = Vec::new();
     if let Some(text) = committed.filter(|c| !strip(c).is_empty()) {
@@ -31,6 +32,9 @@ pub fn rule_sources(repo: &Repo, committed: Option<&str>, at: &str) -> Res<Vec<(
         if !strip(&text).is_empty() {
             out.push((p.display().to_string(), strip(&text).to_string()));
         }
+    }
+    if let Some(rule) = crate::conventional::rule(repo) {
+        out.push(("`bullpen config --commits conventional`".into(), rule));
     }
     Ok(out)
 }

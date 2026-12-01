@@ -58,7 +58,9 @@ values that are just the default, so the global ones apply there.
 default; see [Auto-accept](accept.md#auto-accept)). `bullpen config --news wake` changes how news reaches the coordinator (`type`
 by default; `wake` writes a hook into the repo's `.claude/settings.local.json` and needs Claude Code
 as the coordinator, `monitor` has the coordinator follow it with its Monitor tool; see [News](news.md)). `bullpen config --merge squash` changes how `accept` merges (`rebase` by default;
-`squash` or `merge`). `bullpen config --stuck-after 45` sets how many minutes a
+`squash` or `merge`). `bullpen config --commits conventional` has `ready` refuse a task
+with a commit whose first line isn't `type(scope)!: summary` (`none`, any first line, by
+default; see [Conventional commits](commands.md#conventional-commits)). `bullpen config --stuck-after 45` sets how many minutes a
 working agent can show no progress before you hear of it (20 by default, `0` for
 never). `bullpen config --triage-minutes 15` sets how long a task can wait on its
 coordinator before it goes to you (10 by default; see [Triage](triage.md)). `bullpen config

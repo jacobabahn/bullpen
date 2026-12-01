@@ -139,6 +139,7 @@ pub static SETTINGS: &[Setting] = &[
     Setting { help: "the branch tasks start from and open PRs against", repo_only: true, none: Some("the repo's default branch"), ..base("base", Null, Some("Tasks"), Text) },
     Setting { help: "tasks working at once (review doesn't count); the queue starts more as they hand off", least: Some(1), says: Some("a number of tasks, 1 or more"), metavar: Some("N"), ..base("max_running", Int(3), Some("Tasks"), Number) },
     Setting { help: "how accept merges a PR", choices: Some(&["rebase", "squash", "merge"]), ..base("merge", Str("rebase"), Some("Tasks"), Choice) },
+    Setting { help: "the form `ready` holds the first line of a task's commits to: any (none), or a conventional commit's, type(scope)!: summary (conventional; docs/commands.md)", choices: Some(&["none", "conventional"]), ..base("commits", Str("none"), Some("Tasks"), Choice) },
     Setting { help: "accept rebases the other open tasks onto the new base", ..base("rebase_others", Bool(true), Some("Tasks"), OnOff) },
     Setting { help: "local mode: push the base branch to this remote (a backup, not origin) after each accept, and when `up` finds it behind (\"\" turns it off)", repo_only: true, metavar: Some("REMOTE"), none: Some("none"), clears: true, ..base("push_remote", Null, Some("Tasks"), Text) },
     Setting { help: "accept (merge) a task by itself once review approves it", ..base("auto_accept", Bool(false), Some("Tasks"), OnOff) },

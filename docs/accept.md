@@ -175,7 +175,8 @@ the coordinator runs it only when you ask.
 
 bullpen writes the new task's brief (from `prompts/revert.md`). It names the commits
 to revert, newest first, and tells the worker to revert them as one commit (`git
-revert --no-commit <commits>`, then one `git commit`), to keep the later work where
+revert --no-commit <commits>`, then one `git commit`, its line `Revert BP-3: <title>`, or
+`revert: <title> (BP-3)` with `config --commits conventional`), to keep the later work where
 the revert conflicts with it, to run the full suite, and to say in its summary
 anything that couldn't be cleanly taken back: a later task that built on it, or a
 change to settings or a state file that the older code can't read. `--why` goes into

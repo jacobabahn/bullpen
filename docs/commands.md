@@ -169,9 +169,10 @@ takes you back to the board.
 A worker finishes with `bullpen ready <ID> --summary-file <file>`, which refuses
 uncommitted changes, pushes the branch and opens (or updates) the pull request, or,
 when the task leaves nothing to merge, with `bullpen finish <ID> --summary-file <file>`
-(`--keep-branch` when its branch is to be kept unmerged: see finish.md). A reviewer
-ends with `bullpen verdict <ID> approve --summary-file <file>`, or `changes` to send the
-task back with its findings (see review.md).
+(`--keep-branch` when its branch is to be kept unmerged: see finish.md). `ready` also
+refuses commits that aren't [conventional](#conventional-commits), when the repository
+wants that. A reviewer ends with `bullpen verdict <ID> approve --summary-file <file>`, or
+`changes` to send the task back with its findings (see review.md).
 
 The pull request's title is the task's title alone, with no ID: a squash merge makes
 the title a commit's subject on the base, where `BP-3` means nothing. Its description is
@@ -208,3 +209,24 @@ other queued messages go too, since one press sends them all. See [Send now](web
 It never types into a prompt the worker is at (its keys would answer it) or into
 something half-typed in its input box (which Enter would send along): it says so and
 sends nothing.
+
+## Conventional commits
+
+With `bullpen config --commits conventional` (`none` by default), `ready` refuses a branch
+with a commit whose first line isn't `type(scope)!: summary`, before anything is pushed. It
+lists each one (its short hash and first line) and the form wanted; the worker rewords them
+however suits. The type is `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `chore`,
+`build`, `ci`, `style` or `revert`, and the `(scope)` and the `!` are optional. A merge
+commit's `Merge ...` passes. `Revert "..."` (write `revert: ...`, as the task `bullpen
+revert` adds is told to), `fixup!` and `squash!` don't: accept would land them as they are.
+
+The commits looked at are those of the branch's own line (first parents) above its base:
+what a merge commit brought in isn't counted, and another task's commits fast-forwarded or
+rebased onto the branch by hand are. A task stacked on this one is refused for this one's
+old commit once it is reworded: the way out is to rebase onto the base again (git drops the
+commit).
+
+A worker and its reviewer are told the rule with the repository's rules. A task started
+before the setting was on is held to it at its next `ready`. Only `ready` checks: a branch
+that becomes ready another way (a verdict, a rebase, a turn that leaves it as approved)
+isn't checked again.

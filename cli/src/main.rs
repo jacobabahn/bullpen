@@ -25,6 +25,7 @@ mod claude_tmp;
 mod close;
 mod commands;
 mod config;
+mod conventional;
 mod coordinators;
 mod copies;
 mod diff;

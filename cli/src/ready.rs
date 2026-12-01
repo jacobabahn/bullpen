@@ -150,6 +150,7 @@ fn ready(repo: &Repo, t: &mut Obj, a: &Args) -> Res<()> {
         println!("no commits: marked ready with nothing to merge");
         return Ok(());
     }
+    crate::conventional::refuse(repo, t, &base_ref)?; // before anything is pushed or saved
     t.insert("diffstat".into(), json!(shortstat(&wt, &base_ref)?)); // for the board, worked out once per ready
     let published = publish(repo, t, ahead, &base_ref, &summary)?; // pushed and a PR, or nothing
     t.insert("why".into(), Value::Null);

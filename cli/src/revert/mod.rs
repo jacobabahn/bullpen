@@ -140,7 +140,10 @@ fn brief(repo: &Repo, t: &Obj, taken: &Taken, why: &str) -> Res<String> {
         revert.extend(["-m", "1"]);
     }
     revert.extend(taken.commits.iter().map(String::as_str));
-    let message = format!("Revert {id}: {title}");
+    let message = match crate::conventional::on(repo) {
+        true => format!("revert: {title} ({id})"),
+        false => format!("Revert {id}: {title}"),
+    };
     let one = match (taken.mainline, taken.commits.len()) {
         (true, _) => {
             "It is a merge commit: `-m 1` reverts it against its first parent, the base as it was, which takes \
