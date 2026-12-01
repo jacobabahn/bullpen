@@ -1,9 +1,9 @@
 //! The messages Claude Code has queued (typed while it works, not taken in yet), as its
 //! screen shows them in colour: each a block with a background of its own that starts ❯
 //! (a `!` command's starts !), one under another, a long one cut short with "… +21 lines",
-//! and right under the last, drawn as Claude Code's own (`is_own`), "⎿  Queued · ctrl+enter to
-//! send now", which names the key that sends them all now (it can be rebound). And whether the input box under them is empty:
-//! one in shell mode (a ! in place of its ❯) is not.
+//! and right under the last, drawn as Claude Code's own (`hint`), "⎿  Queued · ctrl+enter to
+//! send now", which names the key that sends them all now (it can be rebound). And whether
+//! the input box under them is empty: one in shell mode (a ! in place of its ❯) is not.
 //! What can't be read for certain is said (`unsure`), never left out: a press sends it too
 //! (Claude Code 2.1.333; shell mode and the truecolor themes 2.1.334: docs/web.md, Send now).
 
@@ -106,8 +106,8 @@ pub fn queue_in(screen: &str) -> Option<Queue> {
     // the last line that says so above the input box, with no message between
     let at = (0..top)
         .rev()
-        .find(|&i| (hint(&lines[i]).is_some() && is_own(&lines, i, top)) || in_block(&lines[i]))?;
-    let keys = keys_of(&hint(&lines[at])?);
+        .find(|&i| in_block(&lines[i]) || hint(&lines, i, top).is_some())?;
+    let keys = keys_of(&hint(&lines, at, top)?);
     let (messages, unsure) = messages_above(&lines, at);
     (!messages.is_empty() || unsure).then(|| Queue {
         messages,
@@ -256,26 +256,34 @@ fn is_taken_in(block: &[Line]) -> bool {
     drawn.len() == 2 && drawn[0] == "❯" && drawn[1].chars().count() > 1
 }
 
-/// Is the line at `at` drawn as Claude Code draws its own: faint, or, in a truecolor theme,
-/// right under a message, in the one colour its ❯ has or the input box's?
-fn is_own(lines: &[Line], at: usize, top: usize) -> bool {
+/// The key the line at `at` names, when it's the Queued line: no message's own, and drawn as
+/// Claude Code draws its own: faint, or, in a truecolor theme, right under a message, in the
+/// one colour its ❯ has or the input box's (with its start above the screen, the box's).
+fn hint(lines: &[Line], at: usize, top: usize) -> Option<String> {
+    if in_block(&lines[at]) {
+        return None;
+    }
+    let key = key_in(&text(&lines[at]))?;
     let words = || lines[at].iter().filter(|(t, _)| !strip(t).is_empty()).map(|(_, s)| s);
     if words().all(|s| s.faint) {
-        return true;
+        return Some(key);
     }
     let end = if at > 0 && is_clip(&lines[at - 1]) { at - 1 } else { at };
-    let Some((first, Some(_))) = block(lines, end) else {
-        return false;
+    let first = match block(lines, end) {
+        Some((first, Some(_))) => first,
+        Some((0, None)) => top + 1,
+        None if end == 0 => top + 1,
+        _ => return None,
     };
     let marks = [first, top + 1].map(|i| lines[i].first().and_then(|(_, s)| s.colour));
-    marks.iter().any(|m| m.is_some() && words().all(|s| s.colour == *m))
+    let own = marks.iter().any(|m| m.is_some() && words().all(|s| s.colour == *m));
+    own.then_some(key)
 }
 
-/// The key this line names, when it's as the one under a queued message: "⎿  Queued ·
-/// ctrl+enter to send now", or in a pane too narrow for that, the end of it.
-fn hint(l: &Line) -> Option<String> {
-    let line = text(l);
-    let line = strip(&line).trim_start_matches('⎿');
+/// The key in "⎿  Queued · ctrl+enter to send now", or in a pane too narrow for that, the end
+/// of it.
+fn key_in(line: &str) -> Option<String> {
+    let line = strip(line).trim_start_matches('⎿');
     let line = strip(line).strip_prefix("Queued · ").unwrap_or(strip(line));
     line.strip_suffix(" to send now").map(|key| key.to_string())
 }

@@ -203,6 +203,62 @@ fn a_line_like_it_that_isnt_drawn_as_claude_codes_own_is_not_it() {
     assert!(!queued(plain));
 }
 
+/// The colours of the two kinds of theme: a block's ❯ and its words, and the Queued line's and
+/// the working input box's.
+const THEMES: [(&str, &str, &str); 2] = [
+    (
+        "\x1b[0m\x1b[38;5;7m\x1b[48;5;8m",
+        "\x1b[0m\x1b[38;5;15m\x1b[48;5;8m",
+        "\x1b[0m\x1b[2m\x1b[38;5;7m",
+    ),
+    (
+        "\x1b[0m\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m",
+        "\x1b[0m\x1b[38;2;255;255;255m\x1b[48;2;55;55;55m",
+        "\x1b[0m\x1b[38;2;153;153;153m",
+    ),
+];
+const BOX: &str = "────────\n";
+
+#[test]
+fn a_messages_own_last_line_is_not_it() {
+    for (mark, words, own) in THEMES {
+        for colour in [mark, words] {
+            let taken = format!("{mark}❯ {colour}Say it with\n{mark}  {colour}ctrl+enter to send now\n\x1b[0m\n");
+            let s = format!("● Hello\n\n{taken}● Ok\n\n{BOX}{own}❯ \x1b[0m\n{BOX}");
+            assert!(has_input_box(&s));
+            assert_eq!(queue_in(&s), None);
+            let s = s.replace("● Ok\n", "");
+            assert_eq!(queue_in(&s), None); // right over the box
+            let q = queue_in(&s.replace(
+                "now\n\x1b[0m\n",
+                &format!("now\n{own}  ⎿  Queued · ctrl+s to send now\x1b[0m\n\n"),
+            ));
+            let q = q.unwrap(); // its last line is the message's, not the key's
+            assert!(q.has("Say it with ctrl+enter to send now"));
+            assert_eq!(q.keys, Some(vec!["ctrl+s".to_string()]));
+        }
+    }
+}
+
+#[test]
+fn a_queue_whose_start_is_above_the_screen_is_unsure_in_any_theme() {
+    for (mark, _, own) in THEMES {
+        let hint = format!("{own}  ⎿  Queued · ctrl+enter to send now\x1b[0m\n\n{BOX}{own}❯ \x1b[0m\n{BOX}");
+        for above in [
+            format!("{mark}  ginger\x1b[0m\n"),
+            format!("{own}  … +21 lines\x1b[0m\n"),
+            format!("{mark}  ginger\n{own}  … +21 lines\x1b[0m\n"),
+            String::new(),
+        ] {
+            let q = queue_in(&format!("{above}{hint}")).unwrap();
+            assert!(q.unsure, "{above}");
+        }
+        assert!(queue_in(&format!("{mark}  ginger\x1b[0m\n{hint}"))
+            .unwrap()
+            .has("say ginger"));
+    }
+}
+
 #[test]
 fn a_cursor_on_what_was_typed_is_a_draft() {
     let hint = "\x1b[7mP\x1b[0m\x1b[2mress up to edit queued messages";
