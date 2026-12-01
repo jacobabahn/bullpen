@@ -243,11 +243,11 @@ pub fn command(action: &str, w: &Whose, body: &Value) -> Result<Vec<String>, Str
                 None => vec!["tell".into(), id],
             };
             if action == "now" || body["now"].as_bool() == Some(true) {
-                v.push("--now".into());
+                let others = body["others"].as_u64().unwrap_or(0);
+                v.extend(["--now".into(), "--others".into(), others.to_string()]);
             }
             if action == "now" {
-                let others = body["others"].as_u64().unwrap_or(0);
-                v.extend(["--queued".into(), "--others".into(), others.to_string()]);
+                v.push("--queued".into());
             }
             v.extend(["--".into(), text()?]);
             v

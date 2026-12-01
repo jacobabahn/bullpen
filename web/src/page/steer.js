@@ -15,6 +15,13 @@ const steering = (agent) => !!(steers.get(agent) || {}).going;
 
 const queuedNow = () => (chat && chat.state === "ok" ? chat.items.filter((i) => i.kind === "queued") : []);
 
+/** How many of what's queued were sent from here, to this agent: ⌘⏎ sends them along. One
+ * queued by hand in the pane isn't counted, so it isn't sent by it. */
+function queuedHere(agent) {
+  const ids = new Set(queuedNow().map((i) => i.id));
+  return sends.filter((s) => s.agent === agent && s.to === (chat && chat.key) && s.item && ids.has(s.item.id)).length;
+}
+
 /** A queued message's bubble: that it waits, or why it wasn't sent now, and Send now. */
 function queuedEl(item, sel) {
   const all = queuedNow(), agent = keyOfTask(sel), last = all.at(-1) === item;
@@ -37,7 +44,7 @@ const busy = (agent) => steering(agent) || sends.some((s) => s.agent === agent &
 /** Send what's queued now: this one, and all that's shown as queued with it. Nothing is typed. */
 async function sendNow(id) {
   const sel = route(), all = queuedNow(), item = all.find((i) => i.id === id);
-  if (!sel || !item || sel.who === "reviewer" || busy(keyOfTask(sel))) return;
+  if (!sel || !item || sel.who === "reviewer") return;
   const agent = keyOfTask(sel), st = { key: steerKey(item), going: true, why: "" };
   steers.set(agent, st);
   drawSends(false);

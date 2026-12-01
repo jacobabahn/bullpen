@@ -12,6 +12,7 @@ from support import setUpModule, tearDownModule, sh  # a temp folder for each mo
 from test_triage import TriageTest
 from test_web import POST, SENT, UnixConnection, WebCase
 
+STEER = Path(__file__).parents[1] / "cli" / "src" / "screen" / "tests" / "input"
 ASKUSER = Path(__file__).parent / "fixtures" / "askuser"
 
 
@@ -234,6 +235,28 @@ class ActTest(ActCase):
         self.assertEqual(len(self.typed()), sent)
         (self.fake / f"screen_{blk}").write_text("● Done.\n\n❯ \n")
         self.assertTrue(self.post(f"/api/act/proj/{tid}/tell", {"text": "Also this"})[1]["ok"])
+
+    def test_a_queued_message_is_sent_now_and_one_is_told_to_be_taken_in_now(self):
+        tid = self.start_task()
+        blk = self.block(tid)
+        queued, taken = ((STEER / f"{n}.vt").read_text() for n in ("queued", "taken_in"))
+        status = json.dumps({"state": "working", "app": "claude-code"})
+        (self.fake / f"status_{blk}.json").write_text(status)
+        self.serve()
+        for action, body, typed, said in (
+            ("now", {"others": 0}, 0, f"sent to {tid} now"),
+            ("tell", {"now": True}, 1, f"sent to {tid}, and taken in now"),
+        ):
+            screen = queued if action == "now" else "● Working.\n\n❯ \n"
+            (self.fake / f"screen_{blk}").write_text(screen)
+            (self.fake / f"on_enter_{blk}").write_text(queued)
+            (self.fake / f"on_ctrl+enter_{blk}").write_text(taken)
+            was = len(self.typed())
+            status, out = self.post(f"/api/act/proj/{tid}/{action}", {"text": "also say QUINCE", **body})
+            self.assertEqual((status, out), (200, {"ok": True, "said": said, "error": ""}))
+            self.assertEqual(len(self.typed()) - was, typed)
+        out = self.post(f"/api/act/proj/{tid}/now", {"text": "also say QUINCE"})[1]
+        self.assertIn("doesn't show that as queued", out["error"])
 
     def test_every_route_that_acts_needs_the_page_itself(self):
         tid = self.start_task()

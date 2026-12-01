@@ -475,7 +475,7 @@ that started it knows it by its `act`.
 | Action | Body | Runs |
 | --- | --- | --- |
 | `tell` | `{text}` | `bullpen tell ID` for a task (from a reviewer's chat too: it goes to the worker, as the board's `t` does); `bullpen say --coordinator cN` for a coordinator |
-| `tell` with `{now: true}` | `{text, now}` | the same with `--now`: a working agent takes it in at once ([Send now](#send-now)) |
+| `tell` with `now` | `{text, now, others}` | the same with `--now --others N`: a working agent takes it in at once ([Send now](#send-now)) |
 | `now` | `{text, others}` | `bullpen tell ID --now --queued --others N` (or `say`): a message queued in its pane already is sent now; nothing is typed |
 | `reply` | `{text}` | `bullpen reply ID`: the answer to what the coordinator asked (`bullpen ask`) |
 | `answer` | `{key, prompt}` | `bullpen answer ID KEY --prompt PID` (`--coordinator cN` for a coordinator's own prompt) |
@@ -568,7 +568,7 @@ here (typed in the pane, or by the coordinator) has the button as well: nothing 
 without a press.
 
 What Claude Code does, seen in a real pane of 2.1.333 (its key is `ctrl+enter`; `ctrl+x
-ctrl+s` does the same, and it can be rebound: `chat:sendNow`):
+ctrl+s` does the same, and it can be rebound, as `chat:sendNow`, by what its program says):
 
 | When | What happens |
 | --- | --- |
@@ -601,15 +601,16 @@ the message was taken in. An agent that's idle has just taken it.
 - **`--others N`**: up to N other messages queued there may go too. They all go with one
   press, so with more than that it isn't made. The page's button counts those it shows
   ("Send all 3 now") and gives that number, so one queued in the pane meanwhile isn't
-  sent unasked; `⌘⏎` gives none.
+  sent unasked; `⌘⏎` gives the ones queued from this
+  page, so that one queued by hand in the pane isn't sent by it.
 - The key is pressed only when it has ctrl or alt (and isn't `ctrl+c`, `ctrl+d` or
   `ctrl+z`), so it's never a letter, an Enter or an Esc. A line that names no key ("click to
   send now") has it refused, as has a queue that reaches the top of the pane.
 
 The queue is read off the screen in colour (`cli/src/screen/queue.rs`): each message has a
 background of its own, and one that's queued has its words drawn as its `❯` is. Between the
-look and the press a person could start typing in the pane; that draft would go along. Two
-of them at once (a message and a press) wait for each other, as two messages do.
+look and the press a person could start typing in the pane; that draft would go along. On
+the page a message and a press of Send now wait for each other, as two messages do.
 
 ## The suggested message
 

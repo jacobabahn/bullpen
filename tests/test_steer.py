@@ -127,6 +127,12 @@ class SteerTest(BullpenTest):
         self.assertEqual(self.now("--queued", "--others", "1", "and also say NUTMEG"), f"sent to {self.tid} now")
         self.assertEqual(self.pressed(), [["ctrl+enter"]])
 
+    def test_a_queue_that_reaches_the_top_of_the_pane_may_have_more_and_isnt_sent(self):
+        queued = (SCREENS / "queued.vt").read_bytes().decode()
+        self.put(queued[queued.index("\x1b[0m\x1b[38;5;7m\x1b[48;5;8m❯ also"):])
+        self.assertIn("too small to show all that's queued", self.now("--queued", "--others", "9", QUINCE, ok=False))
+        self.assertEqual(self.pressed(), [])
+
     def test_tell_still_refuses_a_prompt_and_a_draft_before_typing(self):
         typed = self.told()
         self.put(PERMISSION)

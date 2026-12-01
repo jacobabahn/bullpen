@@ -85,7 +85,7 @@ module.exports = {
     for (const at of ["#bullpen/BP-34", "#bullpen/c4", "#bullpen/BP-34/term", "#bullpen/BP-33/reviewer"]) {
       const v = await t.open(at, { stage: { answer: { ok: true, said: "sent to it, and taken in now" } } });
       const to = at.slice(1).split("/").slice(0, 2).join("/");
-      for (const [key, more] of [["Meta+Enter", ',"now":true'], ["Control+Enter", ',"now":true'], ["Enter", ""]]) {
+      for (const [key, more] of [["Meta+Enter", ',"now":true,"others":0'], ["Control+Enter", ',"now":true,"others":0'], ["Enter", ""]]) {
         await says(v, key, key);
         await v.sees(`${at} ${key}`, () => stage.posts.splice(0), [`${to}/tell {"text":"${key}"${more}}`]);
         await v.sees("answered", () => sends.some((s) => s.state !== "taken"), false);
@@ -134,12 +134,25 @@ module.exports = {
     t.is("between", await v.run(() => document.querySelector("[data-send] .meta").textContent.startsWith("Queued")), false);
   },
 
+  "⌘⏎ sends along what's queued from this page, and not what was queued by hand in the pane": async (t) => {
+    const v = await t.open("#bullpen/BP-34", { chat: [...CHAT, queued("h", "by hand")], stage: { answer: { ok: true, said: "sent to BP-34" } } });
+    await says(v, "one");
+    await v.sees("sent", () => sends.at(-1).state, "taken");
+    await v.send("chat", { items: [queued("q", "one")] });
+    await says(v, "two", "Meta+Enter");
+    t.is("the one from here", (await v.posts()).at(-1), 'bullpen/BP-34/tell {"text":"two","now":true,"others":1}');
+    await v.sees("sent too", () => sends.at(-1).state, "taken");
+    await v.send("chat", { items: [gone("q")] });
+    await says(v, "three", "Meta+Enter");
+    t.is("once it's taken in, none", (await v.posts()).at(-1), 'bullpen/BP-34/tell {"text":"three","now":true,"others":0}');
+  },
+
   "Retry of one that wasn't sent now sends it now": async (t) => {
     const v = await t.open("#bullpen/BP-34", { stage: { answer: { ok: false, error: "BP-34's agent is at a prompt" } } });
     await says(v, "x", "Meta+Enter");
     await v.sees("refused", () => document.querySelectorAll(".unsent").length, 1);
     await v.click("[data-again=retry]");
-    t.is("again", await v.posts(), Array(2).fill('bullpen/BP-34/tell {"text":"x","now":true}'));
+    t.is("again", await v.posts(), Array(2).fill('bullpen/BP-34/tell {"text":"x","now":true,"others":0}'));
   },
 
   "In >_ what's queued is over the box, with Send now; in a reviewer's chat what's queued there has none": async (t) => {

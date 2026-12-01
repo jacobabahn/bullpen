@@ -61,7 +61,7 @@ async function next(agent) {
   s.state = "going";
   const turn = (s.turn = (s.turn || 0) + 1);
   const late = setTimeout(() => answered(s, turn, { lost: true }), ANSWER);
-  const out = await post(s.url, s.now ? { text: s.text, now: true } : { text: s.text });
+  const out = await post(s.url, s.now ? { text: s.text, now: true, others: queuedHere(agent) } : { text: s.text });
   clearTimeout(late);
   answered(s, turn, out);
 }
