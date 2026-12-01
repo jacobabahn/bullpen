@@ -364,6 +364,9 @@ class CoordinatorChatTest(ChatCase):
         self.titled(own, "Its own.")
         self.set_wait(chat={"session": own, "transcript": "/t", "at": self.stamp()})
         e = self.next_chat(event)
+        if e["source"] == "title":  # the 1s poll read the new file before the wait file settled
+            self.assertEqual((e["reset"], self.html(e)), (True, ["<p>Its own.</p>"]))
+            e = self.next_chat(event)
         self.assertEqual((e["reset"], e["source"], self.html(e)), (True, "recorded", ["<p>Its own.</p>"]))
 
     def test_a_guess_that_turns_out_to_be_the_one_recorded_says_so(self):
