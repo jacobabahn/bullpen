@@ -73,7 +73,6 @@ fn save(session: &str, block: &str) -> Res<()> {
     Ok(())
 }
 
-/// What mission control's pane runs.
 fn argv() -> Vec<String> {
     with_state(&[self_bin().display().to_string(), "mission".into(), "--here".into()])
 }

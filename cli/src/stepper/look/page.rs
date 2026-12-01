@@ -9,7 +9,6 @@ use super::code::{self, File};
 use super::ink::{Face, Ink};
 use bullpen_draw::theme::{faint, solid};
 
-/// A step's page: what it says.
 pub struct Step<'a> {
     pub title: &'a str,
     /// each file it covers and its line ranges ("1–8")

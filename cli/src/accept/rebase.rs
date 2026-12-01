@@ -171,7 +171,7 @@ pub fn rebase_task(repo: &Repo, t: &mut Obj, by: &str, base_ref: &str) -> Res<St
             if s(t, "status") == "ready" {
                 make_ready(repo, t, base_ref, How::Rebased)?; // labelled for its code now
             } else {
-                save(repo, t)?; // same status: it stays where it was
+                save(repo, t)?;
             }
             return Ok(format!("{rebased}; its approval carried over ({why})"));
         }
@@ -189,7 +189,7 @@ pub fn rebase_task(repo: &Repo, t: &mut Obj, by: &str, base_ref: &str) -> Res<St
             });
         }
     }
-    save(repo, t)?; // same status: it stays where it was
+    save(repo, t)?;
     Ok(rebased)
 }
 
@@ -417,7 +417,6 @@ fn keep_both_sides(wt: &str, path: &str) -> bool {
         return false;
     }
     match both_sides(&text(&bytes)) {
-        // read as Python's text mode does: \r\n and \r are \n
         Some(out) => std::fs::write(&file, out).is_ok(),
         None => false,
     }
@@ -478,7 +477,6 @@ fn rebase_conflict(repo: &Repo, t: &mut Obj, by: &str, base_ref: &str, files: &[
     Ok(format!("{id} conflicts in {names}, sent back"))
 }
 
-/// The conflicting files in words.
 pub fn names_of(files: &[String]) -> String {
     if files.is_empty() {
         "some files".to_string()

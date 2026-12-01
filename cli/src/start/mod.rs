@@ -90,7 +90,6 @@ const REVIEW_MODE: &[Arg] = &[
     .choices(&REVIEW_MODES),
 ];
 
-/// The tasks by ID.
 pub type Tasks = HashMap<String, Obj>;
 
 pub fn by_id(repo: &Repo) -> Res<Tasks> {

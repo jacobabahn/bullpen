@@ -48,7 +48,7 @@ pub fn close(
     force: bool,
     fields: &[(&str, Value)],
 ) -> Res<()> {
-    std::env::set_current_dir(&repo.root)?; // we may be running in the worktree this removes
+    std::env::set_current_dir(&repo.root)?;
     let worker = agent(t, "worker");
     unindex_block(s(t, "block"))?;
     close_reviewer(t)?;
@@ -70,7 +70,6 @@ pub fn close(
         }
     }
     if !merged(t) {
-        // an issue's task closed or dropped unmerged: before the pane this may run in goes
         crate::issues::write::unstarted(repo, t)?;
     }
     then(t)?;
@@ -134,8 +133,6 @@ pub fn close_task(repo: &Repo, t: &mut Obj, auto: bool, first: &str) -> Res<()> 
     let fields = [("closed", json!(true)), ("auto_accepted", json!(auto))];
     close(repo, t, "done", said, true, true, &fields)
 }
-
-// ---------- drop ----------
 
 /// `drop`: stop a task, close its PR, remove its worktree.
 pub fn cmd_drop(argv: &[String]) -> Res<i32> {

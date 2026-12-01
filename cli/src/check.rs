@@ -85,7 +85,7 @@ pub fn worker_drift(t: &Obj, a: &State, limit: f64) -> Option<(String, &'static 
             "{tid} is marked working but its agent has been idle at its prompt for {m} min, \
              with a background shell still running: `bullpen peek` it"
         );
-        return Some((line, "shell")); // else busy: it takes another turn when its shell ends
+        return Some((line, "shell"));
     }
     if st == "working" && a.state != "working" {
         if truthy(t.get("ok")) && a.state != "blocked" {
@@ -117,7 +117,7 @@ pub fn reviewer_drift(t: &Obj, a: &State, limit: f64) -> Option<(String, &'stati
     let idle = format!("{tid} is in review but its reviewer is idle without a verdict");
     if a.state == "shell" {
         if st != "review" || shell_minutes(a, limit).is_none() || truthy(t.get("ok")) {
-            return None; // busy: it takes another turn when its shell ends
+            return None;
         }
         return Some((idle, "shell")); // its shell has run too long to count as busy
     }
@@ -242,7 +242,7 @@ fn check_repo(repo: &Repo, ids: &[String], fix: bool, quiet: bool) -> Res<usize>
         };
         let block = agent.id.clone();
         if a.state == "working" && agent.compacting(&a.msg)? {
-            continue; // compacting by itself: no turn, so no drift
+            continue;
         }
         // How long an idle agent's shell may run before it is drift. stuck_after 0 turns
         // off only the "no progress" news: this check still runs, on the default.

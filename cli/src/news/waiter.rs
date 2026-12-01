@@ -39,7 +39,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Seconds without a new line before a batch is delivered.
 pub const SETTLE: f64 = 3.0;
-/// SETTLE, or for the tests, BULLPEN_SETTLE_WAIT.
 fn settle() -> f64 {
     std::env::var("BULLPEN_SETTLE_WAIT")
         .ok()
@@ -62,7 +61,6 @@ pub const EXPIRE_BEFORE: f64 = 60.0;
 /// (triage's "ended its turn without `ready` 22 / 25 / 28 min ago").
 pub const REPEATS: &[&str] = &["quiet"];
 
-/// What a waiter does next.
 #[derive(Debug, PartialEq)]
 pub enum Step {
     /// look again in a second
@@ -206,7 +204,6 @@ impl Waiter {
         waiter.get("pid").and_then(Value::as_u64) == Some(self.pid.into()) && s(waiter, "started") == self.started_as
     }
 
-    /// Give the wait up, if it is still this waiter's.
     pub fn leave(&self) -> Res<()> {
         update_wait(&self.repo, &self.cid, |w| {
             if self.named_in(w) {
@@ -215,7 +212,6 @@ impl Waiter {
         })
     }
 
-    /// Is this pane still a coordinator that waits for its news? (Settings read again.)
     pub(super) fn still_waits(&mut self) -> Res<bool> {
         self.repo.cfg = load_config(&self.repo.dir)?;
         let me = coordinator_at(&self.repo, &self.block, false);
@@ -274,14 +270,12 @@ impl Waiter {
         self.deliver(at, again)
     }
 
-    /// Has the batch settled: SETTLE seconds with no new line, or SETTLE_AT_MOST in all?
     fn settled(&self, at: Stamp) -> bool {
         let since = |t: Stamp| (at - t).num_milliseconds() as f64 / 1000.0;
         self.batch
             .is_none_or(|b| since(self.changed) >= settle() || since(b) >= SETTLE_AT_MOST)
     }
 
-    /// Do the bounds allow a wake now?
     fn may_wake(&self, w: &Obj, at: Stamp) -> Res<bool> {
         if self.waited {
             return Ok(true);
@@ -343,22 +337,18 @@ impl Waiter {
             return Ok(Step::Wait);
         }
         let end = new.last().map_or(cursor, |r| r.end);
-        // where it is already (past the end of a log that was cut, too): a cursor that can't
-        // be written fails here, with nothing said, and only this repo drops out
         let held = news_cursor(&self.repo, &self.cid)?.unwrap_or(cursor);
         set_news_cursor(&self.repo, held, &self.cid)?;
-        // From here to the exit nothing stops it: printing and moving the cursor go together.
         hold_signals();
         self.over = true;
         if STOPPED.load(Ordering::SeqCst) {
-            return Ok(Step::Quit); // the session is going: the next reader has the lines
+            return Ok(Step::Quit);
         }
         let said = lines.join("\n").replace(LINE_BREAK, "\n");
         if !(self.say)(&said) {
-            return Ok(Step::Quit); // nobody reads them (the session died): the cursor stays
+            return Ok(Step::Quit);
         }
         set_news_cursor(&self.repo, end, &self.cid)?;
-        // the lines are out and past the cursor: whatever happens now, it wakes
         let _ = update_wait(&self.repo, &self.cid, |w| {
             let mut told = part(w, "woke_for").clone();
             told.retain(|_, when| age(&json::py_str(when), at) < REPEAT_FOR);

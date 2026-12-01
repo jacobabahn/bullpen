@@ -74,7 +74,7 @@ pub fn cmd_note(argv: &[String]) -> Res<i32> {
     let repo = Repo::new(repo_root()?)?;
     let mut t = repo.task(a.arg("id").unwrap_or(""))?;
     t.insert("note".into(), json!(squash(&a.args("text").join(" "))));
-    json::write_obj(&repo.task_path(s(&t, "id")), &t)?; // not a save: the status didn't change
+    json::write_obj(&repo.task_path(s(&t, "id")), &t)?;
     println!("noted on {}", s(&t, "id"));
     Ok(0)
 }

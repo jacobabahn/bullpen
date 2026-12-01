@@ -53,7 +53,6 @@ const LATER: &[Arg] = &[
     flag("--all", "dropped items too, and started ones whose task closed"),
 ];
 
-/// Who runs the command.
 pub enum Caller {
     Person,
     /// a coordinator, by ID
@@ -63,7 +62,6 @@ pub enum Caller {
 }
 
 impl Caller {
-    /// The item's `by`: person, the coordinator's ID, or the task's.
     fn by(&self) -> String {
         match self {
             Caller::Person => "person".into(),
@@ -160,7 +158,6 @@ fn add(repo: &Repo, title: &str, a: &Args, who: &Caller) -> Res<i32> {
     Ok(0)
 }
 
-/// --brief-file's text, if given.
 fn brief_text(a: &Args) -> Res<Option<String>> {
     match a.opt("--brief-file").filter(|f| !f.is_empty()) {
         Some(f) => Ok(Some(brief_text_of(f)?)),

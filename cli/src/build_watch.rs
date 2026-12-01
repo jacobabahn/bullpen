@@ -16,7 +16,6 @@ use bullpen_core::{Repo, Res};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// The folders whose uncommitted changes keep a build back: the programs' source and the watcher's.
 const SOURCE: [&str; 4] = ["core", "cli", "board", "lua"];
 
 /// What this check last did: `skipped` (the reason it said in news), `seen` (a build it
@@ -96,8 +95,6 @@ fn unsettled(h: &Path) -> Res<Option<Unsettled>> {
     const KEEPS: &str = "Commands and boards keep running the old build";
     let at = h.display();
     if building()? {
-        // the lock's pid isn't running when it's held by what that pid started (cargo, after
-        // the build was killed): name none, never `kill 0`
         let (key, who, stop) = match holder() {
             Some(pid) => (
                 format!("building {pid}"),

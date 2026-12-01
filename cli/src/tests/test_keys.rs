@@ -9,7 +9,7 @@ fn the_config_line_is_found_however_it_is_spaced() {
 #[test]
 fn other_files_and_other_calls_are_not_the_keys_line() {
     assert!(keys_in_config("dofile(\"/a/lua/watch.lua\").setup{}").is_empty());
-    assert!(keys_in_config("dofile(\"/a/keys.lua\")").is_empty()); // no setup
+    assert!(keys_in_config("dofile(\"/a/keys.lua\")").is_empty());
     assert!(keys_in_config("dofile(\"/a/keys.lua\").start{}").is_empty());
     assert!(keys_in_config("dofile(\"/a/\"keys.lua\").setup{}").is_empty()); // a quote inside
                                                                              // a match that fails doesn't hide the next one

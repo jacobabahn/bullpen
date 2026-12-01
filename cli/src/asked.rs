@@ -17,7 +17,6 @@ pub struct Asked {
 }
 
 impl Asked {
-    /// Repo::has_origin.
     pub fn has_origin(&self, repo: &Repo) -> Res<bool> {
         if let Some(has) = self.origin.get() {
             return Ok(*has);
@@ -29,7 +28,6 @@ impl Asked {
         Ok(has)
     }
 
-    /// Repo::base.
     pub fn base(&self, repo: &Repo) -> Res<String> {
         if let Some(base) = self.base.get() {
             return Ok(base.clone());

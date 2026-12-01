@@ -67,7 +67,7 @@ impl Placement {
         matches!(self, Float | Tab)
     }
 
-    /// Is it a capsule (Python's isinstance(p, Float))?
+    /// Is it a capsule?
     fn floats(self) -> bool {
         matches!(self, Float | Tab)
     }
@@ -151,7 +151,6 @@ pub fn detached(block: &str) -> Where {
     }
 }
 
-/// FLOAT_BOUNDS as JSON.
 fn float_bounds() -> Value {
     json!(FLOAT_BOUNDS)
 }
@@ -196,7 +195,6 @@ fn block_of(t: &Obj, who: &str) -> String {
     crate::agents::pane(t, who).1
 }
 
-/// The task whose worker or reviewer pane block is, or None.
 fn owner_task(repo: &Repo, block: &str) -> Res<Option<Obj>> {
     Ok(repo
         .tasks()?
@@ -290,7 +288,6 @@ pub fn find(session: &str, view: &mut View, block: &str, label: &str) -> Res<Opt
     background::find(session, view, block, label)
 }
 
-/// The blocks of every worker and reviewer pane the repo knows.
 fn mine(repo: &Repo) -> Res<HashSet<String>> {
     let mut out = HashSet::new();
     for t in repo.tasks()? {
@@ -355,7 +352,6 @@ pub fn show(repo: &Repo, session: &str, block: &str) -> Res<()> {
     if !shown {
         rex_focus(session, block)?;
     }
-    // after, not before: Rex won't minimize the last pane up in a workers tab
     put_away_others(repo, session, view.as_ref().expect("a view"), block)
 }
 

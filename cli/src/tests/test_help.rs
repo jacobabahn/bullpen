@@ -104,7 +104,6 @@ fn the_help_fits_its_width_and_lists_every_group() {
 
 #[test]
 fn test_every_command_is_in_one_help_group() {
-    // once test_helpers.py's, over Python's parser
     let titles: Vec<&str> = GROUPS.iter().map(|(t, _)| *t).collect();
     for c in crate::commands::COMMANDS {
         assert_eq!(c.group.is_none(), c.name.starts_with('_'), "{}", c.name);

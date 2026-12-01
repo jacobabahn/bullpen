@@ -46,7 +46,6 @@ pub fn comments_path(repo: &Repo, t: &Obj) -> PathBuf {
         .join(format!("{}.tour-comments.json", s(t, "id")))
 }
 
-/// Append text to a log, making it if need be.
 pub fn append(log: &Path, text: &str) -> std::io::Result<()> {
     std::fs::OpenOptions::new()
         .create(true)
@@ -73,8 +72,6 @@ pub fn update_task(repo: &Repo, tid: &str, change: impl FnOnce(&mut Obj) -> bool
     }
     Ok(t)
 }
-
-// ---------- the diff ----------
 
 /// One hunk of a diff: its old and new (start, count), and its text (the @@ line on).
 #[derive(Debug, Clone, PartialEq)]
@@ -243,8 +240,6 @@ pub fn covers(r: &Obj, f: &DiffFile, h: &Hunk) -> bool {
     }
     sides.into_iter().map(span).any(|(lo, hi)| a <= hi && lo <= b)
 }
-
-// ---------- its state ----------
 
 /// The tour wasn't written: a line on the board and in the log. No news, no triage.
 pub fn tour_failed(repo: &Repo, tid: &str, why: &str) -> Res<()> {

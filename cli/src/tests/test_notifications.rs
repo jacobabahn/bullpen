@@ -31,7 +31,7 @@ fn what_a_status_change_tells_the_person() {
     let late = needs("Failed: boom (coordinator didn't resolve it)");
     let want = "BP-3 needs you: Failed: boom (coordinator didn't resolve it)";
     assert_eq!(n(&late, &t("triage", json!({}))), Some((Needs, want.into())));
-    assert_eq!(n(&perm, &perm), None); // no change
+    assert_eq!(n(&perm, &perm), None);
     let asked = t("needs", json!({"why": "Use SQLite?", "ask": true}));
     assert_eq!(n(&asked, &perm), Some((Needs, "BP-3 needs you: Use SQLite?".into()))); // asked at a prompt
     assert_eq!(n(&asked, &asked), None);

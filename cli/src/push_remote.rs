@@ -93,7 +93,6 @@ pub fn cmd_push(argv: &[String]) -> Res<i32> {
     Ok(1)
 }
 
-/// Why git push (or ls-remote) failed, in a few words.
 pub fn push_reason(out: &str, remote: &str, base: &str) -> String {
     if out.contains("[rejected]") || out.contains("non-fast-forward") || out.contains("fetch first") {
         return format!(

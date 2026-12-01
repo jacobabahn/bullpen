@@ -57,7 +57,6 @@ pub fn names(dir: &str, args: &[&str]) -> Res<Option<Vec<String>>> {
     Ok(p.ok().then(|| names_of(&p.stdout)))
 }
 
-/// The names in `-z` output, NUL-separated.
 pub fn names_of(out: &str) -> Vec<String> {
     out.split('\0').filter(|f| !f.is_empty()).map(String::from).collect()
 }

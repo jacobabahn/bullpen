@@ -24,7 +24,6 @@ fn rex_argv(session: &str, before: &[&str], after: &[&str]) -> Vec<String> {
     argv
 }
 
-/// Is the pane there? (`rex block inspect`, in its session when given.)
 pub fn alive(session: &str, block: &str) -> Res<bool> {
     if block.is_empty() {
         return Ok(false);
@@ -36,7 +35,6 @@ pub fn alive(session: &str, block: &str) -> Res<bool> {
     Ok(run(&argv, false)?.ok())
 }
 
-/// Does Rex's server answer?
 pub fn answers() -> Res<bool> {
     Ok(run(&[rex().as_str(), "server", "status", "--json"], false)?.ok())
 }
@@ -231,8 +229,6 @@ pub fn rex_select(session: &str, window: Option<&str>) -> Res<Option<String>> {
     }))
 }
 
-/// Close a pane this command may run in: last, after the work it set off (run_later),
-/// since closing it may end this process.
 pub fn close_last(session: &str, block: &str) -> Res<()> {
     crate::saves::run_later();
     let _ = std::io::Write::flush(&mut std::io::stdout());

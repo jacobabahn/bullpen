@@ -149,7 +149,6 @@ pub fn term_width() -> Option<i64> {
         .then(|| crate::help::term_width() as i64)
 }
 
-/// In colour: on a terminal, unless NO_COLOR is set.
 pub fn colored() -> bool {
     use std::io::IsTerminal;
     std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())

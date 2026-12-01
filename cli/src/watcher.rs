@@ -49,7 +49,6 @@ pub fn ensure_watcher(session: &str, copy: &Path, said: Option<&mut Vec<(String,
             Some(theirs) if !crate::copies::same(&theirs, copy) => {} // the same contents, another copy's bin
             Some(_) => return Ok(()),
             None => {
-                // started before the copy was recorded, from these very contents: it is this copy's
                 let mut w = w;
                 w.insert("home".into(), json!(home));
                 return write_obj(&watcher_json(), &w).map_err(Into::into);
@@ -74,7 +73,7 @@ pub fn ensure_watcher(session: &str, copy: &Path, said: Option<&mut Vec<(String,
         _ => return fail("couldn't start the watcher"),
     };
     if running {
-        rex_close(s(&w, "session"), s(&w, "block"))?; // only once the new one is up
+        rex_close(s(&w, "session"), s(&w, "block"))?;
     }
     let record = json!({"block": block, "session": session, "stamp": stamp, "home": home});
     write_obj(&watcher_json(), record.as_object().expect("an object"))?;

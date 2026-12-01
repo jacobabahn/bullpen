@@ -144,7 +144,6 @@ fn ls_repos(all: bool, as_json: bool) -> Res<i32> {
             out.push(String::new());
         }
         out.push(format!("{}  ({})", r.name(), r.root_str()));
-        // Python's `width and width - 2`: a width of 0 is no width
         let w = cols.filter(|w| *w != 0).map(|w| w - 2);
         for line in ls_lines(&r, ts, w, colored(), &every)? {
             out.push(format!("  {line}"));

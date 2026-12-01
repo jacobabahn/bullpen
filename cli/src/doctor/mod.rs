@@ -46,12 +46,10 @@ const MODULES: &[&[DoctorCheck]] = &[
     remote::CHECKS,
 ];
 
-/// Every check, in doctor's order.
 fn all() -> impl Iterator<Item = &'static DoctorCheck> {
     MODULES.iter().flat_map(|m| m.iter())
 }
 
-/// One of doctor's checks: all doctor knows of it.
 struct DoctorCheck {
     /// its line's name
     name: &'static str,
@@ -90,7 +88,6 @@ struct Ctx<'a> {
     run: Run,
 }
 
-/// A check's fix for `doctor --fix`: its words in the flag's help, and the fix.
 struct Fix {
     help: &'static str,
     run: Fixer,
@@ -107,7 +104,6 @@ enum Fixer {
     },
 }
 
-/// A check's result.
 pub type Check = Res<(&'static str, String)>;
 
 /// The repo a run of the checks is about: its Repo, its state folder, and why there's
@@ -148,7 +144,6 @@ impl Place {
     }
 }
 
-/// Which of the checks a run makes.
 #[derive(Clone, Copy, PartialEq)]
 enum Run {
     /// `doctor` in one repo: all of them.
@@ -298,7 +293,6 @@ fn fix(place: &Place, json: bool) -> Res<()> {
     Ok(())
 }
 
-/// The names of the checks that failed.
 fn failed(res: &[Line]) -> impl Iterator<Item = &'static str> + '_ {
     res.iter().filter(|r| r.1 == "fail").map(|r| r.0)
 }

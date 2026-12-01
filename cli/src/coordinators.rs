@@ -180,7 +180,7 @@ pub fn cmd_coordinator_gone(argv: &[String]) -> Res<i32> {
         return Ok(0);
     }
     let Some(view) = crate::rex::rex_view(s(&c, "session"))? else {
-        return Ok(0); // Rex is down, or restarted with a new session: nobody can tell
+        return Ok(0);
     };
     let taken: Vec<&str> = coordinators(&repo).into_iter().map(|o| s(o, "block")).collect();
     let label = crate::rex::coordinator_label(&repo);
@@ -188,7 +188,7 @@ pub fn cmd_coordinator_gone(argv: &[String]) -> Res<i32> {
         .iter()
         .any(|h| !taken.contains(&h.block.as_str()))
     {
-        return Ok(0); // a restart brought it back under a new ID
+        return Ok(0);
     }
     drop_coordinator(&mut repo, &c)?;
     repo.save()?;
@@ -222,7 +222,6 @@ pub fn session_for(repo: &Repo, given: Option<&str>) -> Res<String> {
     Ok(if here.is_empty() { c.into() } else { here })
 }
 
-/// Is the coordinator running?
 pub fn alive(c: Option<&Obj>) -> Res<bool> {
     match c {
         Some(c) if !c.is_empty() => crate::host::Agent::of(c).alive(),

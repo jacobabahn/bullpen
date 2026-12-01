@@ -87,7 +87,6 @@ pub fn cmd_start(argv: &[String]) -> Res<i32> {
     Ok(0)
 }
 
-/// Start the task as `start` would with these arguments; the task, started.
 pub fn start(argv: &[String]) -> Res<bullpen_core::Obj> {
     let a = Args::parse("start", argv, START);
     let repo = Repo::new(repo_root()?)?;

@@ -49,13 +49,11 @@ pub fn run_by(repo: &Repo, words: &[&str]) -> Vec<String> {
     crate::rex::with_state(&argv)
 }
 
-/// The entry for a command.
 fn handler(command: &str) -> Value {
     json!({"type": "command", "command": command, "asyncRewake": true,
            "timeout": super::waiter::TIMEOUT as u64})
 }
 
-/// Is this handler one of bullpen's?
 fn ours(h: &Value) -> bool {
     let command = h.get("command").and_then(Value::as_str).unwrap_or("");
     command.trim_end().ends_with(ENDING)
@@ -79,7 +77,6 @@ pub fn file(repo: &Repo) -> &'static str {
     }
 }
 
-/// The program `coordinator_cmd` runs.
 pub fn program(repo: &Repo) -> Option<String> {
     strs(&repo.cfg, "coordinator_cmd").into_iter().next()
 }

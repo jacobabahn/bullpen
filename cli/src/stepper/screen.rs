@@ -244,7 +244,6 @@ impl Stepper {
         lines.join("\n").trim_matches('\n').to_string()
     }
 
-    /// The drafts on step i of this tour.
     fn on_step(&self, i: usize) -> Vec<&Obj> {
         let n = Value::from(i as i64 + 1);
         self.comments
@@ -337,7 +336,6 @@ impl Stepper {
         (height - rows.len() as i64 + row, col + 1)
     }
 
-    /// The keys while something is typed, the longest that fits width.
     pub fn typing_keys(&self, width: i64) -> &'static str {
         let keys = if self.mode == Mode::Comment {
             COMMENT_KEYS

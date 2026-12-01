@@ -4,7 +4,6 @@
 use super::super::terminal::Terminal;
 use super::*;
 
-/// An image of 100×100 pixels: 40,000 bytes decoded.
 fn image() -> Pixmap {
     Pixmap::new(100, 100).unwrap()
 }

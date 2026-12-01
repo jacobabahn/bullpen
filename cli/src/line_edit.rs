@@ -263,7 +263,6 @@ fn key_len(text: &str) -> usize {
     }
 }
 
-/// The keys in what the terminal sent.
 pub fn split_keys(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -339,10 +338,9 @@ pub fn read_keys(fd: i32, decoder: &mut Decoder) -> Vec<String> {
         return vec!["\x03".into()]; // the terminal went away
     }
     if data == b"\x1b" && ready(fd, 30) {
-        data.extend(read_fd(fd, 1024)); // the rest of an arrow, not esc
+        data.extend(read_fd(fd, 1024));
     }
     let mut text = decoder.decode(&data);
-    // a paste is one key however many reads it takes (unended after a second: its keys)
     while let Some(at) = text.rfind(PASTE_START) {
         if text[at..].contains(PASTE_END) {
             break;

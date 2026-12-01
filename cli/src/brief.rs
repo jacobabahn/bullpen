@@ -44,7 +44,6 @@ pub struct Change {
     pub what: String,
 }
 
-/// How telling the worker went.
 enum Told {
     /// the task hasn't started: its worker will read the new brief
     NotStarted,
@@ -110,7 +109,7 @@ pub fn cmd_brief(argv: &[String]) -> Res<i32> {
     }
     let told = tell(&repo, &mut t, &message(&change, &full, &kept))?;
     if !matches!(told, Told::Yes | Told::ReviewStopped(_)) {
-        json::write_obj(&repo.task_path(&id), &t)?; // not a save: its status didn't change
+        json::write_obj(&repo.task_path(&id), &t)?;
     }
     let later = shell_quoted(&pointer(&full, &kept));
     match told {

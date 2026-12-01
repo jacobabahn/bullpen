@@ -5,11 +5,11 @@
 #   bullpen-cargo --which    say which cargo it would use, and how (doctor)
 #
 # Every place that runs cargo on bullpen runs this, so they all find the same one:
-# `bullpen build` and the background rebuild (cli/src/build.rs), the Python's twin
-# (bullpen/board_build.py, which tests/run.py builds with) and install.sh.
+# `bullpen build` and the background rebuild (cli/src/build.rs), tests/run.py and
+# install.sh.
 #
 # A rebuild starts wherever the command that set it off runs: an interactive shell, an
-# agent's pane, the watcher, a double-forked job, a test's or compare.sh's fixture. So
+# agent's pane, the watcher, a double-forked job, a test's fixture. So
 # their PATH and HOME differ, and cargo is often rustup's proxy (or mise's shim of it),
 # which reads its toolchain from $RUSTUP_HOME, by default $HOME/.rustup: with HOME
 # pointing elsewhere it has "no default". The candidates, in order:

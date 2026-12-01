@@ -38,7 +38,6 @@ pub fn login(repo: &Repo) -> Res<String> {
     Ok(l)
 }
 
-/// The logins `issues_trusted` names, separated by commas or spaces.
 pub fn named(repo: &Repo) -> Vec<String> {
     let all = repo.cfg_str("issues_trusted");
     all.split([',', ' '])

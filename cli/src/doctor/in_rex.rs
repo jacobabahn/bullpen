@@ -24,7 +24,7 @@ const KEYS: DoctorCheck = DoctorCheck {
     ..DoctorCheck::NEW
 };
 
-/// Rex lists the actions its config defines: bullpen's keys define four.
+/// Rex lists the actions its config defines.
 pub fn check_keys() -> Check {
     let r = rex();
     if which(&r).is_none() {
@@ -42,7 +42,6 @@ pub fn check_keys() -> Check {
         ));
     };
     let have: Vec<&Obj> = actions.iter().filter_map(Value::as_object).collect();
-    // the last action of a name wins, as a dict built from the list keeps it
     let named = |n: &str| {
         have.iter()
             .rev()

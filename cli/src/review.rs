@@ -73,7 +73,6 @@ pub fn cmd_review(argv: &[String]) -> Res<i32> {
     Ok(0)
 }
 
-/// The repo's review_rounds.
 pub fn rounds(repo: &Repo) -> i64 {
     repo.cfg.get("review_rounds").and_then(Value::as_i64).unwrap_or(0)
 }
@@ -127,8 +126,6 @@ pub fn review_at_ready(repo: &Repo, t: &mut Obj, base_ref: &str) -> Res<String> 
     ))
 }
 
-// ---------- what a review covers ----------
-
 /// The stable patch-id of the branch's change against its base, or None if there's none.
 pub fn patch_id(wt: &str, base_ref: &str) -> Res<Option<String>> {
     let diff = git(wt, &["diff", "--binary", &format!("{base_ref}...HEAD")], true)?.stdout;
@@ -163,7 +160,6 @@ pub fn own_lines_of(diff: &str) -> Obj {
     for line in diff.split('\n') {
         if let Some(pair) = line.strip_prefix("diff --git ") {
             let path = header_path(pair);
-            // a path seen again starts afresh, in its first place (a dict's key)
             at = Some(match files.iter().position(|(p, _)| *p == path) {
                 Some(i) => {
                     files[i].1.clear();
@@ -199,7 +195,6 @@ fn header_path(pair: &str) -> String {
     chars.iter().skip(2).take(n).collect()
 }
 
-/// What the task's approval needs now.
 #[derive(Debug, PartialEq)]
 pub enum Check {
     /// it still covers the code: why, in a few words
@@ -228,7 +223,7 @@ pub fn rebase_check(t: &Obj, base_ref: &str) -> Res<Option<Check>> {
         })));
     }
     let Some(Value::Object(before)) = get(r, "own") else {
-        return Ok(None); // reviewed before bullpen kept own lines
+        return Ok(None);
     };
     let own = own_lines(wt, base_ref)?;
     let changed: BTreeSet<&String> = own
@@ -347,7 +342,6 @@ pub fn kind_of_change(changed: &[Changed], limit: i64) -> (String, Option<String
     kind_by_size(files, lines, docs, limit)
 }
 
-/// change_size from the changed files (git_names::numstat).
 pub fn change_size_of(changed: &[Changed]) -> (i64, Option<i64>, bool) {
     let (mut files, mut lines, mut docs) = (0, Some(0), true);
     for f in changed {
@@ -377,7 +371,6 @@ fn first_kind(repo: &Repo, t: &Obj, base_ref: &str) -> Res<(String, Option<Strin
     Ok(kind_of_change(&changed, limit))
 }
 
-/// The first review's kind for a change of this size.
 pub fn kind_by_size(files: i64, lines: Option<i64>, docs: bool, limit: i64) -> (String, Option<String>) {
     if docs {
         return ("light".into(), Some("docs only".into()));
@@ -418,7 +411,6 @@ pub fn review_kind(r: &Obj) -> String {
     }
 }
 
-/// The reviewer's model for a review of this kind, from the config.
 fn review_model(repo: &Repo, kind: &str, reviewer: &[String]) -> Option<String> {
     let usable = |v: &&Value| !is_antigravity(reviewer) || usable_model(reviewer, v);
     let full = get(&repo.cfg, "reviewer_model").filter(usable);
@@ -527,7 +519,7 @@ pub fn shortstat_of(out: &str) -> Option<String> {
     Some(format!("{files} file{}, +{ins} −{del}", plural(files)))
 }
 
-/// Start a reviewer agent on the task's branch, in its own capsule. The first round is
+/// Start a reviewer agent on the task's branch. The first round is
 /// a full review, or a light one for a small change; later rounds follow up on the last
 /// verdict: its findings and what changed since, or are a full review when the change
 /// now touches a prompt or the rules in a way no full review has read. Comments the person sent back after a

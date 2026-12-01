@@ -10,7 +10,6 @@ fn git_in(root: &Path, args: &[&str]) {
     run(&argv, true).unwrap();
 }
 
-/// A folder of the test's own, gone when it is dropped.
 struct Tmp(PathBuf);
 
 impl Tmp {

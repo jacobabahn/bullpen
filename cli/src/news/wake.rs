@@ -40,7 +40,6 @@ pub fn typed(repo: &Repo) -> bool {
     typed_mode(repo.cfg_str("news"))
 }
 
-/// Is this value of the `news` setting one that types news? (`monitor` and `wake` don't.)
 pub fn typed_mode(news: &str) -> bool {
     !matches!(news, "monitor" | "wake")
 }
@@ -212,7 +211,6 @@ pub(super) fn lock_path(repo: &Repo, cid: &str) -> PathBuf {
     repo.dir.join(format!("news-{}.lock", safe(cid)))
 }
 
-/// How the backstop left a coordinator.
 #[derive(Debug, PartialEq)]
 pub enum Left {
     /// nothing unread worth a wake (or typed now)
@@ -225,10 +223,10 @@ pub enum Left {
 fn check(repo: &Repo, c: &Obj, listed: &[String]) -> Res<Left> {
     let cid = s(c, "id");
     if paused(repo, cid) {
-        return Ok(Left::Done); // resume looks again
+        return Ok(Left::Done);
     }
     let Some(cursor) = news_cursor(repo, cid)? else {
-        return Ok(Left::Done); // never read: before_logged starts it before a line that wakes
+        return Ok(Left::Done);
     };
     let cursor = cursor.min(news_size(repo));
     let records = unread(repo, cursor, cid, listed)?;
@@ -236,7 +234,7 @@ fn check(repo: &Repo, c: &Obj, listed: &[String]) -> Res<Left> {
         return Ok(Left::Done);
     };
     if !alive(Some(c))? {
-        return Ok(Left::Done); // `up` looks again when it's back
+        return Ok(Left::Done);
     }
     let w = wait_file(repo, cid);
     let resumed = w.get("resumed").map(json::py_str).unwrap_or_default();
@@ -255,13 +253,12 @@ fn check(repo: &Repo, c: &Obj, listed: &[String]) -> Res<Left> {
     let Some(_lock) = bullpen_core::lock::try_lock(&lock_path(repo, cid))? else {
         return Ok(Left::Waits); // a reader came
     };
-    // again under the lock: a reader may have moved the cursor since
     let cursor = news_cursor(repo, cid)?.unwrap_or(cursor).min(news_size(repo));
     for r in unread(repo, cursor, cid, listed)? {
         if let Some(said) = &r.said {
             Agent::of(c).send(&said.replace(LINE_BREAK, "\n"))?;
         }
-        set_news_cursor(repo, r.end, cid)?; // after typing: each line is typed once
+        set_news_cursor(repo, r.end, cid)?;
     }
     update_wait(repo, cid, |w| {
         for key in ["held", "resumed"] {
@@ -275,7 +272,6 @@ fn check(repo: &Repo, c: &Obj, listed: &[String]) -> Res<Left> {
 /// person hears once for it.
 fn held_by(repo: &Repo, c: &Obj, cursor: u64, hold: Hold) -> Res<()> {
     let cid = s(c, "id");
-    // noted as told first: told once, even if sending fails
     let tell = update_wait(repo, cid, |w| {
         let mut held = w.get("held").and_then(Value::as_object).cloned().unwrap_or_default();
         if held.get("batch").and_then(Value::as_u64) != Some(cursor) {

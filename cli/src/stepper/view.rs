@@ -28,7 +28,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-/// The drafts as objects.
 fn drafts(repo: &Repo, t: &Obj) -> Res<Vec<Obj>> {
     Ok(read_comments(repo, t)?
         .get("comments")
@@ -56,7 +55,6 @@ fn bp(repo: &Repo, args: &[&str]) -> (bool, String) {
     (p.ok(), last.strip_prefix("bullpen: ").unwrap_or(last).to_string())
 }
 
-/// How the tour is shown: as text, or drawn (look/).
 enum Show {
     Text,
     Image(Box<Look>),
@@ -149,7 +147,6 @@ fn stepper_tui(
     let mut run = || -> Res<()> {
         let (mut size, mut win) = ((0, 0), None);
         let mut dirty = true;
-        // in a pane Rex hasn't sized yet, text until it's sized (or SETTLE passes)
         let mut settling = (ask::window(0) == Some(ask::UNSIZED)).then(|| Instant::now() + SETTLE);
         loop {
             let now = term_size();
@@ -159,8 +156,6 @@ fn stepper_tui(
                 dirty = true;
                 let _ = write!(out, "\x1b[H\x1b[2J");
             }
-            // the cell is read again every time round: a pane resized, or sized at last,
-            // has the tour drawn anew at its cell, never stretched from the old one
             if let (Show::Image(look), Some(w), None) = (&mut show, w, settling) {
                 dirty |= look.set_cell(ask::cell_of(w), &mut out).unwrap_or(false);
             }

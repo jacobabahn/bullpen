@@ -29,7 +29,6 @@ use std::process::{Command, Stdio};
 /// The log is cut to its last half past this.
 const LOG_MAX: u64 = 256 * 1024;
 
-/// A job to start: what it runs, where, where its output goes, and what it is in words.
 pub struct Job<'a> {
     pub argv: Vec<String>,
     pub cwd: &'a Path,
@@ -51,7 +50,6 @@ pub fn background(job: &Job, wait: bool) -> Option<u32> {
     if wait {
         return supervise(job, None);
     }
-    // what this command printed is its own, not the supervisor's
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
     let mut fds = [0 as RawFd; 2];
@@ -60,8 +58,6 @@ pub fn background(job: &Job, wait: bool) -> Option<u32> {
         return None;
     }
     let (r, w) = (fds[0], fds[1]);
-    // Neither end may reach the job (as os.pipe's can't): EOF on r must come when the
-    // supervisor writes the pid, not when the job and all it starts have ended.
     for fd in fds {
         // SAFETY: plain fcntl on fds this process just made (pipe2 isn't on macOS)
         unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
@@ -74,7 +70,7 @@ pub fn background(job: &Job, wait: bool) -> Option<u32> {
             libc::close(r);
             libc::setsid();
             if libc::fork() != 0 {
-                libc::_exit(0); // the supervisor's parent ends now: it leaves this command's tree
+                libc::_exit(0);
             }
             quiet();
             supervise(job, Some(w));
@@ -140,7 +136,6 @@ fn supervise(job: &Job, tell: Option<RawFd>) -> Option<u32> {
         },
     };
     if tell.is_some() {
-        // the supervisor's copy of a lock the job held: free once it's done
         for &fd in &job.pass_fds {
             unsafe { libc::close(fd) };
         }
@@ -234,7 +229,7 @@ pub fn trim(log: &Path) {
 }
 
 /// A background job failed without saying so: news to the task's coordinator, or to
-/// everyone (news.py's job_failed).
+/// everyone.
 fn job_failed(cwd: &Path, tid: Option<&str>, line: &str) -> Res<()> {
     let repo = Repo::new(repo_root_of(cwd)?)?;
     let job: Obj = json!({"id": "job"}).as_object().cloned().unwrap_or_default();

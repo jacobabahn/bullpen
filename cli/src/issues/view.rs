@@ -61,7 +61,6 @@ pub fn cmd_issue(argv: &[String]) -> Res<i32> {
     Ok(0)
 }
 
-/// The issue numbered n, as gh views it.
 pub fn fetch(repo: &Repo, slug: &str, n: u32) -> Res<Obj> {
     let args = ["issue", "view", &n.to_string(), "--json", FIELDS];
     let got = repo::gh_json(repo, slug, &args, &format!("show {slug}'s issue {n}"))?;

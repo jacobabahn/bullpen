@@ -77,7 +77,6 @@ fn text(v: Option<&Value>) -> String {
     v.filter(|v| !v.is_null()).map_or(String::new(), py_str)
 }
 
-/// --from, else the pane this runs in (REX_BLOCK).
 fn from_block(a: &Args) -> String {
     a.opt("--from")
         .map(str::to_string)
@@ -87,7 +86,6 @@ fn from_block(a: &Args) -> String {
 /// The pane's target: (repo, session, block, name).
 type Target = (Repo, String, String, String);
 
-/// What `go` should focus.
 fn go_target(repo: &Repo, g: &Go) -> Res<Target> {
     if !g.next {
         let (session, block, name) = pane_target(repo, g)?;
@@ -370,7 +368,6 @@ pub fn cmd_go(argv: &[String]) -> Res<i32> {
         Err(e) => return Err(e),
     };
     if !crate::rex::alive(&session, &block)? {
-        // after a Rex restart its ID changed (and maybe its session's)
         relink(&mut repo, &relink_session(&g, &session))?;
         home = Repo::new(&home.root)?;
         (repo, session, block, name) = go_target(&home, &g)?;
@@ -415,7 +412,6 @@ fn switch_to(session: &str, block: &str, name: &str) -> Res<()> {
 fn board_for_go(mut repo: Repo, g: &Go) -> Res<Repo> {
     let mut c = coordinator_for(&repo, &g.from_block)?;
     if c.is_some() && !alive(c.as_ref())? {
-        // after a Rex restart its ID changed (and maybe its session's)
         let stored = text(c.as_ref().and_then(|c| c.get("session")));
         relink(&mut repo, &relink_session(g, &stored))?;
         repo = Repo::new(&repo.root)?;

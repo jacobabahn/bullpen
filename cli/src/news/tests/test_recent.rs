@@ -70,7 +70,7 @@ fn lines_for_a_terminal() {
     diffed.more = vec!["+a".into(), "-b".into()];
     let items = vec![(repo("shop"), line("garbled", "first")), (repo("proj-long"), diffed)];
     let today = when("2026-11-15T14:03:00-06:00", now);
-    let w = len("garbled").max(len(&today)); // the times' column
+    let w = len("garbled").max(len(&today));
     let pad = |t: &str| format!("{t}{}", " ".repeat(w - len(t)));
     assert_eq!(
         text_lines(&items, true, now),

@@ -145,7 +145,6 @@ fn decoded(raw: &[u8]) -> String {
     String::from_utf8_lossy(raw).trim_end_matches('\n').to_string()
 }
 
-/// A tab-led line without its tab.
 fn more_line(raw: &[u8]) -> String {
     decoded(raw).chars().skip(1).collect()
 }

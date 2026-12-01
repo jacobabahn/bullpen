@@ -62,13 +62,12 @@ pub fn label_late(repo: &Repo, tid: &str) -> Res<bool> {
     let text = approval_path(&repo.dir.join("briefs"), &t).and_then(|p| std::fs::read_to_string(p).ok());
     let said = text.as_deref().map_or(Said::Nothing, Said::Round);
     assess(repo, &mut t, &base_ref, said)?;
-    // the diff took a while: only the label goes onto the task as it is now
     let mut now = repo.task(tid)?;
     if !unlabelled(&now) {
         return Ok(false);
     }
     now.insert("risk".into(), t.get("risk").cloned().unwrap_or(Value::Null));
-    write_obj(&repo.task_path(tid), &now)?; // not a save: its status didn't change
+    write_obj(&repo.task_path(tid), &now)?;
     let Some((level, why)) = stored(&now) else {
         return Ok(false); // no worktree to read a diff from: it has none, and that is kept
     };

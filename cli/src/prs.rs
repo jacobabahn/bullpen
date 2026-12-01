@@ -134,7 +134,6 @@ fn follow_pr(repo: &Repo, t: &Obj) -> Res<()> {
     let Some(pr) = pr_view(repo, t)? else {
         return Ok(()); // offline or rate limited: next time
     };
-    // gh took a while: accept, a verdict or an event may have changed the task meanwhile
     let mut t = repo.task(s(t, "id"))?;
     if !followed(&t) {
         return Ok(());
@@ -204,7 +203,7 @@ fn follow_pr(repo: &Repo, t: &Obj) -> Res<()> {
         return run_auto_accept(repo, &mut t);
     }
     if new_failed.is_empty() && new_notes.is_empty() {
-        write_obj(&path, &t)?; // not a save: the status didn't change
+        write_obj(&path, &t)?;
         return Ok(());
     }
     let (mut lines, mut asks) = (Vec::new(), Vec::new());

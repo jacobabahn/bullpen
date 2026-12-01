@@ -52,7 +52,6 @@ fn others(repo: &Repo, first: &Path) -> String {
     named.collect()
 }
 
-/// Are these the same folder?
 pub fn same(a: &Path, b: &Path) -> bool {
     let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     canon(a) == canon(b)

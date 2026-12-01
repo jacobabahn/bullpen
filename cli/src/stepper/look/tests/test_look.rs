@@ -47,7 +47,6 @@ fn look(cell: (u32, u32)) -> Look {
 const SIZE: (i64, i64) = (120, 30);
 const CELL: (u32, u32) = (8, 17);
 
-/// A frame's bytes.
 fn frame(l: &mut Look, st: &mut Stepper, size: (i64, i64)) -> String {
     let mut out = Vec::new();
     l.frame(st, size, &mut out).unwrap();
@@ -201,7 +200,6 @@ fn crops(out: &str) -> Vec<(u32, u32, u32, u32)> {
 
 #[test]
 fn a_new_cell_deletes_what_was_drawn_at_the_old_one_and_draws_at_the_new() {
-    // a floating pane just opened says 8x16 cells; Rex sizes it to 19x37 a moment later
     let (mut l, mut st) = (look((8, 16)), stepper());
     let first = frame(&mut l, &mut st, SIZE);
     let mut out = Vec::new();
@@ -249,7 +247,6 @@ fn the_end_page_follows_the_last_step() {
     assert_eq!(uploads(&out), 4);
 }
 
-/// A step whose patch is `lines` added lines long.
 fn long(lines: usize) -> PatchFn {
     Box::new(move |_| {
         let mut p = format!("diff --git a/big.rs b/big.rs\n--- a/big.rs\n+++ b/big.rs\n@@ -0,0 +1,{lines} @@\n");
@@ -355,7 +352,6 @@ fn bytes(size: (i64, i64), cell: (u32, u32)) -> [usize; 7] {
     [first, ahead.len(), largest, j, down, n, n_cold]
 }
 
-/// The bytes of the keys that matter, at a large floating pane (160×46) with a 2× cell.
 #[test]
 fn bytes_at_a_large_pane() {
     let size = (160, 46);
@@ -374,7 +370,7 @@ fn bytes_at_a_large_pane() {
     assert!(j < 400 && n < 600 && n_cold > 10_000, "{j} {n} {n_cold}");
 }
 
-/// The bytes at a large floating pane (160×46 with a 2× cell) and the person's (217×65,
+/// The bytes at a large floating pane (160×46 with a 2× cell) and the person's (211×65,
 /// 19×37-pixel cells), on long steps, as docs/tours.md says them (half a minute in a
 /// debug build: `bin/bullpen-cargo test -p bullpen-cli bytes_at_large -- --ignored
 /// --nocapture`).
@@ -545,7 +541,6 @@ fn a_pages_strips_are_the_page_drawn_whole_cut_up() {
     }
 }
 
-/// A tour of n steps, each titled.
 fn tour_of(n: usize) -> Stepper {
     let steps: Vec<Value> = (0..n)
         .map(|i| json!({"title": format!("Step {i} of the tour"), "note": "", "hunks": []}))

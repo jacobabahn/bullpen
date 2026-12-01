@@ -72,7 +72,7 @@ fn test_stepper_keys() {
     st.key("k", 20);
     assert_eq!(st.top, 8);
     st.key("n", 20);
-    assert_eq!(st.top, 0); // a new step starts at its top
+    assert_eq!(st.top, 0);
     assert_eq!(st.key("c", 20), None);
     typed(&mut st, "Line 3 is off");
     st.key("\x7f", 20);
@@ -238,7 +238,6 @@ fn test_a_comment_can_have_lines_and_a_tell_is_one() {
 
 #[test]
 fn wrap_text_keeps_lines_and_hangs_list_items() {
-    // stepper.wrap_text("1. one two three four\n\n- five six", 14, "  ") in Python
     assert_eq!(
         wrap_text("1. one two three four\n\n- five six", 14, "  "),
         ["  1. one two", "     three", "     four", "", "  - five six"]

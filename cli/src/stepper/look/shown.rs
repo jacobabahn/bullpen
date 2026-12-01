@@ -75,7 +75,6 @@ impl Shown {
         }
     }
 
-    /// The most bytes kept.
     pub fn budget(&self) -> usize {
         self.budget
     }
@@ -99,13 +98,11 @@ impl Shown {
         Some(id)
     }
 
-    /// The bytes of the images on screen.
     pub fn placed_bytes(&self) -> usize {
         let ids: HashSet<u32> = self.placed.keys().map(|(id, _)| *id).collect();
         ids.iter().map(|id| self.bytes.get(id).copied().unwrap_or(0)).sum()
     }
 
-    /// The bytes of every image kept on the terminal.
     #[cfg(test)]
     pub fn kept_bytes(&self) -> usize {
         self.total
@@ -183,7 +180,6 @@ impl Shown {
     /// Show these placements: each new or moved one is placed, and any on screen that
     /// isn't one of them is taken off (its image kept).
     pub fn show(&mut self, places: &[Place], out: &mut impl Write) -> std::io::Result<()> {
-        // those taken off or moved
         let mut gone: Vec<Place> = self.placed.values().filter(|p| !places.contains(p)).copied().collect();
         gone.sort_by_key(|p| (p.id, p.p));
         let now: Vec<Place> = places

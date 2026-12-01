@@ -18,7 +18,6 @@ fn step<'a>(comments: Vec<&'a str>) -> Page<'a> {
 /// A 1× cell's pixels.
 const CELL: (u32, u32) = (8, 17);
 
-/// The page's height, measured, and the page drawn that high.
 fn drawn(page: &Page, th: Theme) -> (f32, tiny_skia::Pixmap) {
     let mut ty = Type::new(Fonts::builtin());
     let sz = Sizes::of(CELL, &mut ty);

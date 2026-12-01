@@ -14,7 +14,6 @@ use bullpen_draw::shape::{paint, rounded};
 use bullpen_draw::theme::{faint, Theme};
 use tiny_skia::{FillRule, Pixmap, Rect, Stroke, Transform};
 
-/// The faces text is drawn in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Face {
     Ui,
@@ -118,7 +117,6 @@ pub fn words(text: &str) -> Vec<Word> {
 /// The sizes the tour is drawn at on a terminal, from its cell (pixels).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sizes {
-    /// a cell's width and height
     pub cell: (f32, f32),
     /// the room, marks and cards: 1 at a 2× cell (34 pixels high)
     pub s: f32,
@@ -135,7 +133,7 @@ pub struct Sizes {
 }
 
 /// The board's medium type, of a cell's height: its titles, its details and its labels
-/// (board/src/image/render.rs's `Metrics`); large is about 1.15 times it. The page's
+/// (board/src/image/metrics.rs's `Metrics`); large is about 1.15 times it. The page's
 /// title is a step above.
 const BODY: f32 = 0.80;
 const DETAIL: f32 = 0.70;
@@ -204,7 +202,6 @@ impl Ink<'_> {
         Some(ink)
     }
 
-    /// Does the band from y, h high, show in the image?
     pub fn shows(&self, y: f32, h: f32) -> bool {
         y + h > self.oy && y < self.oy + self.pm.height() as f32
     }
@@ -347,7 +344,6 @@ impl Ink<'_> {
         y - top
     }
 
-    /// How tall prose would be.
     pub fn prose_height(&mut self, text: &str, bold: bool, px: f32, max: f32, lh: f32) -> f32 {
         text.split('\n')
             .map(|l| self.lines(l, bold, px, max).len())
@@ -380,7 +376,6 @@ impl Ink<'_> {
     }
 }
 
-/// Code in a note is a little smaller than the prose around it.
 const CODE_IN_PROSE: f32 = 0.86;
 
 /// A keycap's cap alone.

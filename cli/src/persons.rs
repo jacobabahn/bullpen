@@ -52,7 +52,6 @@ fn agent_in(state: &Path) -> Option<String> {
     })
 }
 
-/// Is the state folder in use the default one?
 pub fn in_default_state() -> bool {
     resolve(&state()) == resolve(&default_state())
 }
@@ -74,7 +73,6 @@ fn agent_of(role: &str) -> Option<String> {
     })
 }
 
-/// Does the default state folder have the repository?
 fn in_default(repo: &Repo) -> bool {
     let name = repo.dir.file_name().unwrap_or_default();
     default_state().join("repos").join(name).join("config.json").exists()

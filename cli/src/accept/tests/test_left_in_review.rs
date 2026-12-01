@@ -49,7 +49,7 @@ fn mark_adds_each_accept_to_the_task_as_it_is_on_disk() {
     mark(&repo, "BP-2", "BP-3").unwrap();
     let t = repo.task("BP-2").unwrap();
     assert_eq!(ids(&t), v(&["BP-1", "BP-3"]));
-    assert_eq!(s(obj(&t, "review"), "block"), "b1"); // the rest as it was
+    assert_eq!(s(obj(&t, "review"), "block"), "b1");
     std::fs::remove_dir_all(&repo.dir).unwrap();
 }
 

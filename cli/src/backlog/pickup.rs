@@ -64,7 +64,6 @@ fn kept(b: &Backlog) -> Vec<Obj> {
     b.open().filter(|i| s(i, "state") == "kept").cloned().collect()
 }
 
-/// The tasks pickup started that aren't closed.
 fn self_started(tasks: &[Obj]) -> Vec<&Obj> {
     tasks
         .iter()
@@ -82,7 +81,6 @@ pub fn started_on(tasks: &[Obj], day: NaiveDate) -> i64 {
         .count() as i64
 }
 
-/// What holds pickup back now, if anything.
 #[derive(Debug, PartialEq)]
 pub enum Held {
     /// a task needs the person (needs or stopped): new work waits for their answer

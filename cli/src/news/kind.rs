@@ -9,7 +9,6 @@
 //! log's) still wakes when read back, and record.rs reads an old line of an event since
 //! split by its wording.
 
-/// A kind of news line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// `BP-3 is ready: ...` (ready_news)
@@ -296,12 +295,10 @@ impl Kind {
         }
     }
 
-    /// The kind a logged event names, if any.
     pub fn of_event(event: &str) -> Option<Kind> {
         ALL.iter().copied().find(|k| k.event() == event)
     }
 
-    /// Its row in the guide's news table.
     pub fn row(self) -> Row {
         match self {
             Kind::Ready | Kind::Finished | Kind::AutoAccepted | Kind::AutoClosed => Row::Report,

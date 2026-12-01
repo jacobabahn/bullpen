@@ -145,7 +145,6 @@ fn install_keys() -> Res<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        // a blank line after what's there
         let gap = if text.is_empty() {
             ""
         } else if text.ends_with('\n') {

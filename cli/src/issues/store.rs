@@ -29,7 +29,6 @@ pub fn change<T>(repo: &Repo, f: impl FnOnce(&mut Obj) -> Res<T>) -> Res<T> {
     Ok(out)
 }
 
-/// A record for an issue just read: undecided.
 pub fn record(item: &str, updated: &str) -> Value {
     json!({"item": item, "decided": null, "at": iso_now(), "updated": updated})
 }
@@ -54,7 +53,6 @@ pub fn settle(rec: &mut Obj, item: &Obj) -> bool {
     !s(rec, "decided").is_empty()
 }
 
-/// The record's item ID.
 pub fn item_of(rec: &Value) -> &str {
     rec.get("item").and_then(Value::as_str).unwrap_or("")
 }

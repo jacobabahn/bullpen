@@ -10,7 +10,6 @@
 use super::ink::{keys_width, Face, Ink, Sizes, Type};
 use bullpen_draw::theme::{bright, faint, solid};
 
-/// What the rail shows.
 #[derive(Debug, Clone, Hash)]
 pub struct Rail {
     pub tid: String,
@@ -244,7 +243,7 @@ const END_KEYS: &[&[(&str, &str)]] = &[
     &[("s", "send"), ("a", "accept"), ("esc", "close")],
 ];
 
-/// The foot, two rows: the message at the left of the first (or how much is under, at
+/// The foot, two rows: the message at the left of the first (or that more is under, at
 /// its right), a rule, and the keys on the second.
 pub fn foot(ink: &mut Ink, foot: &Foot, cell_h: f32) {
     let (th, s) = (ink.th, ink.s);

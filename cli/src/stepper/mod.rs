@@ -214,7 +214,6 @@ fn tour_pane(repo: &Repo, t: &mut Obj, state: &str, new: bool, session: Value, f
             println!("{id}'s tour is being written: it opens when it's done");
             return Ok(());
         }
-        // its writer finished since the task was read: go by what it left
         let (now, _, _) = tour_state(repo, t)?;
         return tour_pane(repo, t, now, false, session, from);
     }
@@ -305,8 +304,6 @@ fn start_tour(repo: &Repo, t: &mut Obj, wait: bool, opener: Option<Value>) -> Re
     if let Some(opener) = opener {
         run["open"] = opener;
     }
-    // Onto the task as it is, not checked again: the caller found no tour being written.
-    // Should another command have started a writer since, both write the same code's tour.
     *t = update_task(repo, &id, |t| {
         t.insert("tour".into(), run);
         if s(t, "note").starts_with("tour failed") {

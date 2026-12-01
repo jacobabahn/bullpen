@@ -36,7 +36,7 @@ pub use bullpen_core::marks::NEWS as NEWS_MARK;
 /// paste), and only the Enter after it sends it.
 pub const LINE_BREAK: &str = "\x1f";
 
-/// What a line of news may say besides its words (news()'s keyword arguments).
+/// What a line of news may say besides its words.
 #[derive(Default)]
 pub struct Opts<'a> {
     /// for all the coordinators, as news that isn't about one task is
@@ -53,10 +53,10 @@ pub struct Opts<'a> {
 }
 
 /// One line of news, `bullpen · <what happened>`, for the coordinator that owns the
-/// task (with everyone: for all of them): logged, and typed into their prompts unless
-/// they follow the log (config --news monitor).
+/// task (with everyone: for all of them): logged, and typed into their prompts where
+/// news is typed (config --news).
 pub fn news(repo: &Repo, task: &Obj, kind: Kind, text: &str, o: Opts) -> Res<()> {
-    let line = format!("{NEWS_MARK}{}", squash(text)); // one line: a newline would send it early
+    let line = format!("{NEWS_MARK}{}", squash(text));
     let (mut to, waits) = match o.to {
         Some(to) if !to.is_empty() => (to, false),
         _ => news_to(repo, task, o.everyone)?,
@@ -80,12 +80,9 @@ pub fn news(repo: &Repo, task: &Obj, kind: Kind, text: &str, o: Opts) -> Res<()>
     for l in &o.more {
         record += &format!("\t{l}\n");
     }
-    // one write: a reader never sees half
     append(&repo.dir.join("news.log"), &record)?;
     wake::after_logged(repo, kind)?;
     if wake::typed(repo) {
-        // With no coordinator alive the line waits once, in the shared outbox: one copy
-        // per coordinator would reach the first to come back once for each.
         let said = o.typed.filter(|t| !t.is_empty()).map_or(line, squash);
         let after = o.more.iter().map(|l| with_margin(l));
         let message = std::iter::once(said).chain(after).collect::<Vec<_>>().join(LINE_BREAK);
@@ -94,7 +91,6 @@ pub fn news(repo: &Repo, task: &Obj, kind: Kind, text: &str, o: Opts) -> Res<()>
     Ok(())
 }
 
-/// news() with nothing but its words.
 pub fn say(repo: &Repo, task: &Obj, kind: Kind, text: &str) -> Res<()> {
     news(repo, task, kind, text, Opts::default())
 }
@@ -140,7 +136,7 @@ pub fn ready_news(repo: &Repo, t: &mut Obj, facts: &[String], then: &str, again:
         said = if moved { " again after a rebase" } else { " again" };
     }
     t.insert("ready_told".into(), serde_json::json!(base.unwrap_or_default()));
-    bullpen_core::json::write_obj(&repo.task_path(s(t, "id")), t)?; // not a save: the status didn't change here
+    bullpen_core::json::write_obj(&repo.task_path(s(t, "id")), t)?;
     let facts: Vec<&str> = facts.iter().map(String::as_str).filter(|f| !f.is_empty()).collect();
     let mut text = format!("{} is ready{said}: {}", s(t, "id"), s(t, "title"));
     if !facts.is_empty() {
@@ -213,7 +209,6 @@ pub fn follow_cmd() -> String {
     bullpen_core::text::shell_join(&rex::with_state(&me))
 }
 
-/// One line saying how news reaches the coordinator.
 pub fn news_mode_line(repo: &Repo) -> String {
     if repo.cfg_str("news") == "monitor" {
         return format!(
@@ -246,7 +241,6 @@ pub fn news_mode_line(repo: &Repo) -> String {
         .into()
 }
 
-/// Append text to a file, made when missing.
 fn append(path: &Path, text: &str) -> Res<()> {
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
     f.write_all(text.as_bytes())?;
@@ -501,7 +495,7 @@ fn colour(ps: &[&str]) -> Option<Colour> {
     }
 }
 
-/// What VT_ESC matched at the start of a string: its length, and what it was.
+/// What vt_esc matched at the start of a string: its length, and what it was.
 enum Esc {
     /// `\x1b[<params>m`
     Sgr(String),
@@ -510,7 +504,7 @@ enum Esc {
     Other,
 }
 
-/// news.VT_ESC at the start of text: `\x1b\[([0-9;:]*)m|\x1b\[(\d*)C|\x1b\[[0-9;:?<=>]*[ -/]*[@-~]|\x1b[@-_]`,
+/// An escape at the start of text: `\x1b\[([0-9;:]*)m|\x1b\[(\d*)C|\x1b\[[0-9;:?<=>]*[ -/]*[@-~]|\x1b[@-_]`,
 /// and what's between ESC ] and its end (a link's address).
 fn vt_esc(text: &str) -> Option<(usize, Esc)> {
     let b = text.as_bytes();
@@ -580,7 +574,6 @@ pub fn styled_line(raw: &str, style: &mut Style) -> Vec<(String, Style)> {
     out
 }
 
-/// The style of text after this SGR (`\x1b[<params>m`).
 pub fn sgr_style(params: &str, mut style: Style) -> Style {
     let ps: Vec<&str> = if params.is_empty() {
         vec!["0"]

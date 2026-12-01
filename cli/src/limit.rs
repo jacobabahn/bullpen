@@ -41,7 +41,6 @@ const MONTHS: [&str; 12] = [
     "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
 ];
 
-/// <state>/limit.json (LIMIT_FILE).
 pub fn limit_file() -> PathBuf {
     state().join("limit.json")
 }
@@ -95,8 +94,6 @@ pub fn limited(t: &Obj, who: &str) -> bool {
 pub fn limit_why(lim: &Obj, at: Option<Stamp>) -> String {
     format!("Usage limit, {}", limit_phrase(lim.get("resets"), at))
 }
-
-// ---------- reading a limit ----------
 
 /// The limit message an agent's turn ended with, or None. It is the record's msg, or
 /// (for a turn that failed or went idle, not one that finished) among the last lines
@@ -236,8 +233,6 @@ pub fn limit_over(t: &mut Obj) -> Res<bool> {
     Ok(true)
 }
 
-// ---------- when it resets ----------
-
 /// When a limit message says the limit resets, as a local time, or None if it doesn't
 /// say so in a way we can read. Reads "resets 3pm", "resets 3:45pm", "resets Mon
 /// 12:00am", "resets Oct 9, 3pm", "reset at 3pm (America/New_York)" and "resets
@@ -249,7 +244,6 @@ pub fn limit_reset(text: &str, at: Option<Stamp>) -> Option<Stamp> {
     let at = at.unwrap_or_else(now);
     let t: Vec<char> = text.chars().collect();
     if let Some(secs) = unix_time(&t) {
-        // older Claude Code: a Unix time
         return Local.timestamp_opt(secs, 0).single().map(|w| w.fixed_offset());
     }
     let r = (0..t.len()).find_map(|i| reset_at(&t, i))?;
@@ -266,8 +260,6 @@ pub fn limit_reset(text: &str, at: Option<Stamp>) -> Option<Stamp> {
     if hour > 23 || minute > 59 {
         return None;
     }
-    // fold: the second time the zone's clock shows it (fall back); replace keeps it,
-    // adding a timedelta clears it
     let (here, mut fold) = match &r.tz {
         None => (at.naive_local(), false),
         Some(tz) => {
@@ -287,7 +279,6 @@ pub fn limit_reset(text: &str, at: Option<Stamp>) -> Option<Stamp> {
         let date = r.date.unwrap_or(0);
         when = NaiveDate::from_ymd_opt(when.year(), month as u32 + 1, date)?.and_time(when.time());
         if when < here - Duration::days(1) {
-            // Python raises here (Feb 29 into a year without one): read as no time
             when = NaiveDate::from_ymd_opt(when.year() + 1, when.month(), when.day())?.and_time(when.time());
         }
     } else if let Some(day) = r.day {

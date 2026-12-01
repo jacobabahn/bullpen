@@ -183,12 +183,10 @@ fn clock() -> f64 {
         .map_or(0.0, |d| d.as_secs_f64())
 }
 
-/// A number in notify.json (st.get(key, 0)).
 fn num(st: &Obj, key: &str) -> f64 {
     st.get(key).and_then(Value::as_f64).unwrap_or(0.0)
 }
 
-/// The IDs in notify.json's "ids" (st.get("ids") or []).
 fn ids_of(st: &Obj) -> Vec<String> {
     json::strs(st, "ids")
 }
@@ -430,8 +428,6 @@ pub(crate) fn folders_with(want: impl Fn(&str) -> bool) -> Vec<PathBuf> {
 /// `_flush` (the watcher): deliver news, and send notifications, that had to wait.
 pub fn cmd_flush(argv: &[String]) -> Res<i32> {
     Args::parse("_flush", argv, &[]);
-    // the mark goes before the round and is made again after it: news that has to wait
-    // meanwhile makes it too, and that one stays
     crate::news::wake::remove_mark(&state().join("outbox"))?;
     let mut waiting = false;
     let outbox = |n: &str| n.starts_with("outbox") && n.ends_with(".txt") && n.len() >= "outbox.txt".len();

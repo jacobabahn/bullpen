@@ -129,7 +129,6 @@ pub fn commits_of(repo: &Repo, t: &Obj) -> Res<Taken> {
     let base = py_str(t.get("base").unwrap_or(&Value::Null));
     let mut t = t.clone();
     let merged = match s(&t, "merged") {
-        // an older record: gh says now what the accept would have kept
         "" => pr_merge_commit(repo, &t).map(|(oid, had)| {
             if let Some(n) = had {
                 t.insert("merged_commits".into(), serde_json::json!(n));

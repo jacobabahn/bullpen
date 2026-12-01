@@ -146,8 +146,6 @@ pub fn cmd_news(argv: &[String]) -> Res<i32> {
     } else {
         format!("news-{}.lock", safe(&cid))
     };
-    // One reader at a time, or lines would come twice. A second follower waits for the
-    // first to go (a monitor being replaced); a one-off read doesn't.
     let lock = match bullpen_core::lock::take(&repo.dir.join(name), follow) {
         Err(e) if e.kind() == std::io::ErrorKind::Interrupted => return Ok(0), // Ctrl-C while waiting
         held => held?,
@@ -171,7 +169,6 @@ pub fn cmd_news(argv: &[String]) -> Res<i32> {
         if follow {
             let mode = news_mode(&repo)?;
             if mode == "wake" {
-                // the waiter of its Stop hook brings the news: a monitor would only expire
                 say(&format!(
                     "{NEWS_MARK}news wakes you by itself now (`bullpen config --news wake`): \
                      don't start the monitor again"
@@ -179,7 +176,6 @@ pub fn cmd_news(argv: &[String]) -> Res<i32> {
                 return Ok(0);
             }
             if mode != "monitor" {
-                // Typed news is logged too: following it would give every line twice.
                 say(&format!(
                     "{NEWS_MARK}news is typed into your pane now (`bullpen config --news type`): \
                      don't start the monitor again"
@@ -193,7 +189,7 @@ pub fn cmd_news(argv: &[String]) -> Res<i32> {
             return Ok(0);
         }
         match print_news(&repo, offset, &cid)? {
-            (_, Out::Gone) => return Ok(0), // the cursor stays before the lost line
+            (_, Out::Gone) => return Ok(0),
             (at, Out::Read) => offset = at,
         }
         if !follow || INTERRUPTED.load(Ordering::SeqCst) {
@@ -279,7 +275,7 @@ pub fn news_cursor(repo: &Repo, cid: &str) -> Res<Option<u64>> {
         if let Some(n) = py_int(&text) {
             return match u64::try_from(n) {
                 Ok(n) => Ok(Some(n)),
-                Err(_) => fail(format!("negative seek position {n}")), // Python's seek fails on it too
+                Err(_) => fail(format!("negative seek position {n}")),
             };
         }
     }
@@ -346,8 +342,6 @@ fn print_news(repo: &Repo, mut offset: u64, cid: &str) -> Res<(u64, Out)> {
         if INTERRUPTED.load(Ordering::SeqCst) {
             break;
         }
-        // Printing and moving the cursor go together: being stopped in between (a
-        // monitor expiring) would print the line again next time.
         let held = block_signals();
         if let Some(lines) = record::shown(&raws, cid, &listed) {
             let mut out = std::io::stdout().lock();
@@ -357,7 +351,7 @@ fn print_news(repo: &Repo, mut offset: u64, cid: &str) -> Res<(u64, Out)> {
             }
         }
         offset += raws.iter().map(|r| r.len() as u64).sum::<u64>();
-        let moved = set_news_cursor(repo, offset, cid); // after printing: if nobody was reading, it comes again
+        let moved = set_news_cursor(repo, offset, cid);
         restore_signals(&held);
         moved?;
     }

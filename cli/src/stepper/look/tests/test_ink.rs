@@ -75,7 +75,6 @@ fn codes_advance_is_a_cell_and_prose_is_the_boards_medium_at_least() {
     assert!(Sizes::of((19, 37), &mut ty).body > 0.9 * 37.0);
 }
 
-/// The columns of a pixmap's row band with any ink.
 fn inked(pm: &Pixmap) -> Vec<u32> {
     (0..pm.width())
         .filter(|&x| (0..pm.height()).any(|y| pm.pixel(x, y).unwrap().alpha() > 0))

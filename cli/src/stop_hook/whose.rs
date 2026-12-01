@@ -14,7 +14,6 @@ use serde_json::{json, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// Whose turn it was.
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Agent {
     Worker,
@@ -131,7 +130,6 @@ pub fn settle(record: &Path, input: &Obj) -> Option<Agent> {
         p => title(Path::new(p)),
     })?;
     if follow(&mut t, who, session) {
-        // as it is now, read just above: only `chat` changes (by rename)
         let _ = write_obj(&path, &t);
     }
     Some(who)

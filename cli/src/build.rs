@@ -35,7 +35,6 @@ use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 
-/// The workspace's files: both programs are built from them.
 const SHARED: [&str; 2] = ["Cargo.toml", "Cargo.lock"];
 
 /// One of the workspace's programs: its crates, and where its build goes. What runs is
@@ -126,7 +125,6 @@ impl Program {
         self.stamp_in(&home())
     }
 
-    /// Its stamp in the copy of bullpen at root.
     pub fn stamp_in(&self, root: &Path) -> Res<Obj> {
         Ok(read_obj(&self.stamp_path_in(root))?.unwrap_or_default())
     }
@@ -162,7 +160,6 @@ impl Program {
         self.source_hash_in(&home())
     }
 
-    /// The hash of its source in the copy of bullpen at root.
     pub fn source_hash_in(&self, root: &Path) -> Res<String> {
         let mut parts: Vec<(String, String)> = Vec::new();
         for f in self.files(root) {
@@ -248,7 +245,6 @@ pub fn programs(background: bool) -> Vec<&'static Program> {
     programs_in(&home(), background)
 }
 
-/// The programs the copy of bullpen at h has the source of.
 fn programs_in(h: &Path, background: bool) -> Vec<&'static Program> {
     if !h.join("Cargo.toml").exists() {
         return vec![];
@@ -412,7 +408,7 @@ pub(crate) fn start_rebuild(repo: &Repo, root: &Path) -> Res<Option<String>> {
         return Ok(None);
     }
     let Some(lock) = bullpen_core::lock::take(&target_in(root).join("build.lock"), false)? else {
-        return Ok(None); // a build is running: it checks the sources again when it's done
+        return Ok(None);
     };
     let fd = lock.as_raw_fd();
     let log = repo.dir.join("jobs.log");
@@ -517,7 +513,6 @@ fn run_cargo(log: &mut File, progs: &[&Program], nice: bool) -> Res<Result<(), S
     Ok(Err(format!("cargo failed: {err}")))
 }
 
-/// What a build did: the programs that failed, why, and the ones built.
 pub struct Built {
     pub failed: Vec<&'static Program>,
     pub why: Option<String>,
@@ -576,7 +571,6 @@ pub fn build(progs: Vec<&'static Program>, background: bool, nice: bool) -> Res<
         });
     }
     for (p, src) in progs.iter().zip(&srcs) {
-        // A copy, renamed into place: a running program never sees a half-written file.
         let tmp = target().join(format!(".{}.{}", p.name, std::process::id()));
         std::fs::copy(p.cargo_out(), &tmp)?;
         std::fs::rename(&tmp, p.installed())?;
@@ -710,7 +704,6 @@ pub fn catch_up(argv: &[std::ffi::OsString]) -> Res<bool> {
     if st.get("source") == Some(&src) {
         return Ok(false);
     }
-    // this very call, run again: not the jobs a call that caught up starts, which may need to catch up too
     let me = std::process::id().to_string();
     if st.get("failed") == Some(&src) || std::env::var("BULLPEN_CAUGHT_UP").is_ok_and(|v| v == me) {
         return Ok(true);
@@ -730,7 +723,6 @@ pub fn catch_up(argv: &[std::ffi::OsString]) -> Res<bool> {
             build_log().display()
         );
         mark(&lock, std::process::id())?;
-        // the board too: an accept's rebuild that finds this build running leaves it to it
         let done = build(programs(true), true, false)?;
         watcher_after(&done.built);
         if done.failed.contains(&&CLI) {

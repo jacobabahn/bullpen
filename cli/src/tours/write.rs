@@ -50,13 +50,13 @@ const TOUR_SCHEMA: &str = concat!(
     r#""minItems":2,"maxItems":2}}}}}}}}}"#
 );
 
-/// How writing a tour went wrong, as the Python's exceptions: a ValueError (the tour
-/// failed: recorded on the task), a Fail (said, nothing recorded), or anything else
+/// How writing a tour went wrong: the tour
+/// failed (recorded on the task), a Fail (said, nothing recorded), or anything else
 /// (recorded by `_tour`).
 #[derive(Debug)]
 pub enum Wrong {
     Value(String),
-    /// what it said: `_tour` exits 1 without saying it, as tours.py's did
+    /// what it said: `_tour` exits 1 without saying it
     Fail(#[allow(dead_code)] Fail),
     Other(String),
 }
@@ -95,8 +95,6 @@ type Wr<T> = Result<T, Wrong>;
 fn value<T>(msg: impl Into<String>) -> Wr<T> {
     Err(Wrong::Value(msg.into()))
 }
-
-// ---------- reading its answer ----------
 
 /// A hunk reference's lines, as [start, end]: from [a, b], [a], a or "a-b". None for
 /// the whole file. Err (a ValueError's words) for anything else.
@@ -348,8 +346,6 @@ pub fn agent_result(out: &str) -> Result<Answer, String> {
     })
 }
 
-// ---------- running it ----------
-
 /// What the tour agent is given: the brief, the worker's summary, the review findings,
 /// the diff (or how to get it) and its hunks.
 fn tour_inputs(repo: &Repo, t: &Obj, base_ref: &str, files: &[DiffFile]) -> Res<Vec<(&'static str, String)>> {
@@ -495,7 +491,7 @@ pub fn write_tour(repo: &Repo, tid: &str) -> Wr<PathBuf> {
                       "patch": patch_id(wt, &base_ref)?, "written": iso_now(),
                       "model": model_in(&tour_command(repo)), "steps": steps});
     bullpen_core::json::write(&path, &tour)?;
-    let mut opener = None; // read again: it may have changed while the agent ran
+    let mut opener = None;
     let t = update_task(repo, tid, |t| {
         opener = obj(t, "tour").get("open").filter(|v| truthy(Some(v))).cloned();
         t.insert(
@@ -555,7 +551,7 @@ fn agent_tour(repo: &Repo, t: &Obj, log: &Path) -> Wr<(String, Option<String>, S
 }
 
 /// Run the tour agent once, its output in the log (a new log on the first attempt).
-/// Returns its stdout; a ValueError if it didn't finish.
+/// Returns its stdout; fails if it didn't finish.
 fn run_tour_agent(argv: &[String], prompt: &str, wt: &str, log: &Path, attempt: u32) -> Wr<String> {
     let said = format!(
         "{} attempt {attempt}: {}\n(the prompt on stdin: {} characters)\n\n",
@@ -643,8 +639,6 @@ fn run_timed(
     }))
 }
 
-// ---------- `_tour` ----------
-
 const TOUR_BG: &[Arg] = &[pos("id", Nargs::One, "")];
 
 /// `_tour` (internal): write a task's tour, away from whoever asked for it.
@@ -674,8 +668,6 @@ pub fn cmd_tour_bg(argv: &[String]) -> Res<i32> {
         }
     }
 }
-
-// ---------- opening it ----------
 
 /// The tour the person asked for on the board is written: open it where they asked.
 fn open_when_written(repo: &Repo, t: &Obj, opener: &Value) {

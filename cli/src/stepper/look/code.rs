@@ -111,7 +111,6 @@ fn range(part: Option<&str>) -> (u32, u32) {
     (start, it.next().and_then(|s| s.parse().ok()).unwrap_or(1))
 }
 
-/// What a piece of code is, for its colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tok {
     Plain,
@@ -207,7 +206,6 @@ fn lang(file: &str) -> Option<Lang> {
     }
 }
 
-/// A line of code in pieces, each with what it is.
 pub fn tokens(file: &str, text: &str) -> Vec<(String, Tok)> {
     let Some(lang) = lang(file) else {
         return vec![(text.to_string(), Tok::Plain)];
@@ -315,7 +313,6 @@ pub fn height(files: &[File], ch: f32) -> f32 {
     rows(files) as f32 * ch
 }
 
-/// The gutter's digits: the most a line number of the files has, two at least.
 fn digits(files: &[File]) -> usize {
     let lines = files.iter().flat_map(|f| &f.hunks).flat_map(|h| &h.lines);
     lines.map(|l| l.n.to_string().len()).max().unwrap_or(0).max(2)

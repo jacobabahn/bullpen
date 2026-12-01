@@ -59,12 +59,10 @@ pub fn window(fd: i32) -> Option<Window> {
     (win.0 > 0 && win.1 > 0 && win.2 > 0 && win.3 > 0).then_some(win)
 }
 
-/// A cell's size in a window: its pixels over its cells.
 pub fn cell_of((w, h, c, r): Window) -> (u32, u32) {
     (w / c.max(1), h / r.max(1))
 }
 
-/// A cell's size from the window's size in pixels and in cells, when it says both.
 pub fn window_cell(fd: i32) -> Option<(u32, u32)> {
     window(fd).map(cell_of)
 }

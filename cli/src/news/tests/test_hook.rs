@@ -15,7 +15,7 @@ fn put_writes_both_entries_into_empty_settings() {
         Value::Object(st.clone()),
         json!({"hooks": {"Stop": entry, "StopFailure": entry}})
     );
-    assert!(!put(&mut st, CMD).unwrap()); // current: nothing to change
+    assert!(!put(&mut st, CMD).unwrap());
     assert!(current(&st, CMD));
     assert_eq!(
         found(&st),

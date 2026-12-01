@@ -109,8 +109,6 @@ fn since(w: &str, at: Stamp) -> Option<Stamp> {
     parse(w).or_else(|| parse(&format!("{w}T00:00")))
 }
 
-// ---------- one task ----------
-
 /// A task's stats: what it is, its times, its totals, and (with events) its timeline.
 /// One with no timeline of its own (from before them) has its news for one, and its
 /// phases unknown (null).
@@ -166,7 +164,6 @@ pub fn task_stats(repo: &Repo, t: &Obj, news: &[Obj], at: Stamp, events: bool) -
         json!(lines(t).map(|(a, r)| json!({"added": a, "removed": r}))),
     );
     if events {
-        // the news from before the timeline was recorded, then the timeline
         let first = recorded.first().and_then(|e| parse(s(e, "at")));
         let before = news
             .iter()
@@ -214,7 +211,6 @@ fn num(v: Option<&Value>) -> String {
     v.and_then(Value::as_i64).map_or("unknown".into(), |n| n.to_string())
 }
 
-/// What a timeline entry says, in words.
 pub fn describe(e: &Obj) -> String {
     let why = |e: &Obj| match s(e, "why") {
         "" => String::new(),
@@ -269,7 +265,6 @@ fn outcome_of(e: &Obj) -> &'static str {
     }
 }
 
-/// One task's stats as stats prints them.
 fn task_text(st: &Obj) -> String {
     let mut out = vec![format!("{} {}", s(st, "id"), s(st, "title"))];
     let state = st
@@ -329,8 +324,6 @@ fn changes(st: &Obj) -> String {
     }
 }
 
-// ---------- across tasks ----------
-
 fn median(mut v: Vec<i64>) -> Option<i64> {
     if v.is_empty() {
         return None;
@@ -348,7 +341,6 @@ fn ints<'a>(tasks: impl Iterator<Item = &'a Obj>, f: impl Fn(&Obj) -> Option<i64
     tasks.filter_map(|t| f(t)).collect()
 }
 
-/// Add counts into sum.
 fn add_counts(sum: &mut Obj, v: Option<&Value>) {
     for (k, n) in v.and_then(Value::as_object).into_iter().flatten() {
         let was = sum.get(k).and_then(Value::as_i64).unwrap_or(0);

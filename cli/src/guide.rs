@@ -151,7 +151,6 @@ pub fn guide_file(repo: &Repo, asked: &Asked) -> Res<PathBuf> {
     Ok(path)
 }
 
-/// The guide's hash: sha256, in hex.
 pub fn guide_hash(text: &str) -> String {
     bullpen_core::sha256::hex(text.as_bytes())
 }
@@ -271,7 +270,6 @@ fn listed(names: &[&str]) -> String {
     }
 }
 
-/// A section of a guide: its heading and its lines.
 type Section = (String, Vec<String>);
 
 /// (the headings that went, the sections that came) when the guides differ only in

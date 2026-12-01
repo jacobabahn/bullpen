@@ -138,7 +138,6 @@ pub fn repo_with(name: &str, task: Value) -> Repo {
     repo
 }
 
-/// The pid of a process that has ended.
 pub fn dead_pid() -> u32 {
     let mut p = std::process::Command::new("true").spawn().unwrap();
     p.wait().unwrap();

@@ -10,7 +10,7 @@ fn own_lines_hash_each_files_lines_without_context() {
     let diff = "diff --git a/a.py b/a.py\nindex 1..2 100644\n--- a/a.py\n+++ b/a.py\n@@ -0,0 +1 @@\n+x = 1\n\
                 diff --git a/b.md b/b.md\nnew file mode 100644\nindex 0..3\n--- /dev/null\n+++ b/b.md\n@@ -0,0 +1 @@\n+hi\n";
     let own = own_lines_of(diff);
-    // what review.py gives (its hashlib.sha1), in the diff's order; the last file ends with the blank line after the diff
+    // in the diff's order; the last file ends with the blank line after the diff
     let want = json!({"a.py": "9affda4cff351d59a27ec0d606e8e3a4ba09608e",
                       "b.md": "f9abf8bd34122392e1d6fb3881b0c526aa0b2221"});
     assert_eq!(own.keys().collect::<Vec<_>>(), ["a.py", "b.md"]);

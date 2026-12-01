@@ -8,8 +8,6 @@ use bullpen_core::json::{s, truthy, Obj};
 use bullpen_core::{fail, Repo, Res};
 use serde_json::json;
 
-/// What a task made from the item says it came from: the backlog, or (later) a check,
-/// something bullpen found, an issue.
 fn origin(item: &Obj) -> &'static str {
     match s(item, "by") {
         b if b.starts_with("check:") => "check",
@@ -43,7 +41,6 @@ pub fn start(repo: &Repo, id: &str, brief: Option<&str>, who: &Caller) -> Res<i3
 /// Make item id a task (todo), with brief as its brief (else the item's own), started_by
 /// on it and `add`'s flags given; its ID. The item records it.
 pub fn make_task(repo: &Repo, id: &str, brief: Option<&str>, started_by: &str, flags: &[String]) -> Res<String> {
-    // under the backlog's lock, so two starts of one item make one task
     let tid = backlog::change(repo, |b| {
         let item = b.item(id)?;
         if !is_open(item) {

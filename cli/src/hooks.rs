@@ -16,7 +16,6 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Where the task's setup or teardown writes what it says.
 pub fn hook_log(repo: &Repo, t: &Obj, name: &str) -> PathBuf {
     repo.dir.join("briefs").join(format!("{}.{name}.log", s(t, "id")))
 }
@@ -152,7 +151,7 @@ pub fn remove_worktree(repo: &Repo, t: &Obj, force: bool) -> Res<()> {
     crate::stop_hook::forget(repo, s(t, "id")); // its worker's turn record goes with its worktree
     let branch = s(t, "branch");
     if !branch.is_empty() && !truthy(t.get("kept")) {
-        // a task closed with --keep-branch keeps it (close::keep_branch)
+        // a task closed with --keep-branch keeps it
         git(&repo.root, &["branch", "-D", branch], false)?;
     }
     Ok(())

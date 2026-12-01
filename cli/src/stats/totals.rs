@@ -18,7 +18,6 @@ pub const PHASES: [(&str, &str); 8] = [
     ("queued", "queued"),
 ];
 
-/// Where a task is, as its timeline goes.
 #[derive(Default)]
 struct State {
     status: String,
@@ -73,7 +72,6 @@ fn seconds(a: Stamp, b: Stamp) -> i64 {
     (b - a).num_seconds().max(0)
 }
 
-/// Add n to counts[key].
 fn bump(counts: &mut Obj, key: &str) {
     let n = counts.get(key).and_then(Value::as_i64).unwrap_or(0);
     counts.insert(key.into(), json!(n + 1));

@@ -40,7 +40,6 @@ impl Home {
         }
     }
 
-    /// A waiter for c1, started at second `at` by a hook event.
     fn waiter(&self, event: &str, at: i64) -> Option<Waiter> {
         let file = self.dir.join("limit.json");
         let mut w = Waiter::take(self.repo(), "blk1", event, "sess", TIMEOUT, t(at), file).unwrap();
@@ -50,7 +49,6 @@ impl Home {
         w
     }
 
-    /// Log a line of news for c1 at second `at`.
     fn log(&self, at: i64, task: &str, event: &str) {
         self.log_to("c1", at, task, event);
     }
@@ -87,7 +85,6 @@ impl Drop for Home {
     }
 }
 
-/// Second n of the test's clock.
 fn t(n: i64) -> Stamp {
     parse("2026-11-16T10:00:00-08:00").unwrap() + chrono::Duration::seconds(n)
 }
@@ -108,7 +105,7 @@ fn woke(w: &mut Waiter, from: i64, to: i64) -> Option<(i64, String)> {
 fn news_wakes_it_once_the_batch_has_settled_with_what_rode_along() {
     let h = Home::new();
     let mut w = h.waiter("Stop", 0).unwrap();
-    assert_eq!(woke(&mut w, 0, 100), None); // nothing logged: nothing happens
+    assert_eq!(woke(&mut w, 0, 100), None);
     h.log(100, "BP-1", "started");
     assert_eq!(woke(&mut w, 100, 200), None); // bookkeeping wakes nobody
     h.log(200, "BP-2", "ready");
@@ -289,7 +286,7 @@ fn a_pause_ends_it_and_none_starts_while_paused() {
     assert_eq!(w.step(t(5)).unwrap(), Step::Quit);
     w.leave().unwrap();
     let wait = h.wait();
-    assert!(wait.contains_key("paused") && !wait.contains_key("waiter")); // the pause stays
+    assert!(wait.contains_key("paused") && !wait.contains_key("waiter"));
     assert!(h.waiter("Stop", 6).is_none());
     assert_eq!(h.cursor(), 0);
 }
@@ -341,7 +338,7 @@ fn a_waiter_is_live_while_its_process_runs_and_it_hasnt_expired() {
     let soon = t(60);
     assert!(live(&waiter(std::process::id().into(), soon), t(0)));
     assert!(!live(&waiter(std::process::id().into(), t(-60)), t(0)));
-    assert!(!live(&waiter(i32::MAX.into(), soon), t(0))); // no such process
+    assert!(!live(&waiter(i32::MAX.into(), soon), t(0)));
     assert!(!live(&Obj::new(), t(0)));
 }
 

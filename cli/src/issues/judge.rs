@@ -231,7 +231,6 @@ fn item_of(repo: &Repo, n: u32) -> Res<String> {
     }
 }
 
-/// What became of the item, in words.
 fn outcome(repo: &Repo, item: &Obj, was: &str, by_itself: bool, asks: &Option<String>, n: u32) -> Res<String> {
     let id = s(item, "id");
     if was != "asks" && !by_itself {
@@ -288,7 +287,6 @@ fn tell(repo: &Repo, item: &Obj, score: &Score, why: &str, asks: &str) -> Res<()
     )
 }
 
-/// A brief for an issue's item: the coordinator's text, then the issue quoted.
 pub fn with_quote(brief: &str, issue: &Obj) -> String {
     format!("{}\n\n{}", brief.trim_end(), text::quoted(issue))
 }

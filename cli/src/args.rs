@@ -33,7 +33,6 @@ pub enum Kind {
     Pos(Nargs),
 }
 
-/// One argument a command takes.
 pub struct Arg {
     /// `--all`, or a positional's name (`tid`)
     pub name: &'static str,
@@ -119,7 +118,6 @@ impl Arg {
     }
 }
 
-/// The arguments a command was given, read against its spec.
 #[derive(Default)]
 pub struct Args {
     flags: Vec<&'static str>,
@@ -190,7 +188,6 @@ impl Args {
     }
 }
 
-/// Why reading stopped.
 #[derive(Debug, PartialEq)]
 enum Stop {
     Help,

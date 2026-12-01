@@ -91,7 +91,6 @@ pub fn event(ev: &Event) -> Res<()> {
     }
     let status = s(&t, "status").to_string();
     if state == "working" && status != "working" && Agent::of(&t).compacting(msg)? {
-        // Claude Code compacting the conversation by itself: not a new turn
         if !truthy(t.get("compacting")) {
             t.insert("compacting".into(), json!(iso_now()));
             mark_compacting(&ev.block, true)?;
@@ -101,7 +100,6 @@ pub fn event(ev: &Event) -> Res<()> {
     if truthy(t.shift_remove("compacting").as_ref()) {
         mark_compacting(&ev.block, false)?;
         if (state == "done" || state == "idle") && status != "working" {
-            // the compaction is over: its end is no end of a turn
             t.insert("last".into(), json!(key));
             return save(&repo, &mut t);
         }
@@ -197,7 +195,6 @@ pub fn event(ev: &Event) -> Res<()> {
             if shell_min.is_none() {
                 let jobs = turn.as_ref().and_then(jobs_phrase).is_some();
                 if Agent::of(&t).shell_running()? || (jobs && !waited) {
-                    // a background job of its own still runs: it takes another turn when that ends
                     wait_on_job(&mut t, turn.as_ref());
                     return save(&repo, &mut t);
                 }
@@ -296,7 +293,6 @@ fn review_event(repo: &Repo, t: &mut Obj, ev: &Event) -> Res<()> {
     }
     let reviewer = agent(t, "reviewer");
     if state == "working" && stuck && reviewer.compacting(msg)? {
-        // compacting by itself: it stays where its coordinator or the person has it
         let r = review_mut(t).expect("a review");
         if !truthy(r.get("compacting")) {
             r.insert("compacting".into(), json!(iso_now()));
@@ -305,8 +301,6 @@ fn review_event(repo: &Repo, t: &mut Obj, ev: &Event) -> Res<()> {
         return save(repo, t);
     }
     if truthy(review_mut(t).and_then(|r| r.shift_remove("compacting")).as_ref()) {
-        // the compaction is over. Its end changes nothing here: a reviewer stopped in
-        // triage or needs stays there, and one in review (`ok`) ended a real turn.
         mark_compacting(&ev.block, false)?;
         woke = true; // save the task
     }
@@ -343,7 +337,6 @@ fn review_event(repo: &Repo, t: &mut Obj, ev: &Event) -> Res<()> {
         }
         "done" | "idle" | "error" if status == "review" => {
             if state != "error" && ev.shell_min.is_none() && reviewer.shell_running()? {
-                // a background shell of its own still runs (the tests?): it takes another turn
                 if woke {
                     save(repo, t)?;
                 }

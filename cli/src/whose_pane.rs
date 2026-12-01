@@ -19,7 +19,6 @@ pub const REPO: Arg = value(
     "the repository (default: the pane's, else this folder's)",
 );
 
-/// What the arguments name.
 pub enum Pane {
     /// a task, by its ID
     Task(Obj),

@@ -33,12 +33,10 @@ use std::path::{Path, PathBuf};
 
 /// The settings file, from the worktree's top.
 pub const FILE: &str = ".claude/settings.local.json";
-/// The internal command the hook runs.
 pub const COMMAND: &str = "_worker_stop";
 /// Seconds Claude Code gives the hook; it takes a few milliseconds.
 const TIMEOUT: u64 = 10;
 
-/// The task's turn record.
 pub fn record_path(repo: &Repo, id: &str) -> PathBuf {
     repo.dir.join("turns").join(format!("{id}.json"))
 }
@@ -48,7 +46,6 @@ pub fn forget(repo: &Repo, id: &str) {
     let _ = std::fs::remove_file(record_path(repo, id));
 }
 
-/// The settings file in the task's worktree.
 pub fn path(t: &Obj) -> PathBuf {
     Path::new(s(t, "worktree")).join(FILE)
 }
@@ -119,7 +116,6 @@ pub fn put(settings: &mut Obj, command: &str) -> bool {
     changed
 }
 
-/// Is bullpen's handler, for this command, in the settings?
 pub fn has(settings: &Obj, command: &str) -> bool {
     let want = handler(command);
     let groups = settings
@@ -171,7 +167,6 @@ pub fn install(repo: &Repo, t: &mut Obj, cmd: &[String]) {
     t.insert("stop_hook".into(), json!(true));
 }
 
-/// Write (or bring up to date) the hook in the task's worktree.
 pub fn rewrite(repo: &Repo, t: &Obj) -> Res<()> {
     if s(t, "stop_hook") == "agy" {
         let (top, command) = (Path::new(s(t, "worktree")), agys_command(repo, s(t, "id")));

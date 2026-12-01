@@ -191,8 +191,6 @@ fn relink_reviewers(repo: &Repo, session: &str, view: &mut View) -> Res<()> {
         if let Some(hit) = &hit {
             index_agent(&Agent::on_rex(session, &hit.block), repo, &format!("{id} review"))?;
         } else if whose_turn(&t) == Some("reviewer") && !truthy(obj(&t, "review").get("verdict")) && !is_limited(&t) {
-            // gone after a Rex restart (a background reviewer always is): its coordinator
-            // hears of it, as of one that exited (a limited one starts again at the reset)
             let line =
                 format!("{id}'s reviewer's pane was gone after a Rex restart: `bullpen review {id}` starts a new one");
             stop(

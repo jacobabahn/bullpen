@@ -41,7 +41,7 @@ fn move_queue(repo: &Repo, t: &Obj, old: &Obj) {
     });
 }
 
-/// prs.followed: does the watcher look at this task's PR? Only an open PR of a task that
+/// Does the watcher look at this task's PR? Only an open PR of a task that
 /// waits on review or the person: a working task is about to push anyway.
 pub fn followed(t: &Obj) -> bool {
     let open = match obj(t, "gh").get("state") {

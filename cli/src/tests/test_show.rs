@@ -10,7 +10,7 @@ fn task(v: Value) -> Obj {
     v.as_object().unwrap().clone()
 }
 
-/// A repo with only a config (review_rounds 2), as test_helpers' repo() is.
+/// A repo with only a config (review_rounds 2).
 fn repo() -> Repo {
     let cfg = task(json!({"review_rounds": 2}));
     Repo {

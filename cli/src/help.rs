@@ -39,7 +39,6 @@ fn listed(group: &str) -> impl Iterator<Item = &'static Command> + '_ {
     COMMANDS.iter().filter(move |c| c.group == Some(group))
 }
 
-/// The top-level help for a terminal `cols` wide.
 pub fn top_help(cols: usize) -> String {
     let width = (cols as i64 - 2).max(40) as usize;
     let name_w = GROUPS
@@ -73,8 +72,6 @@ pub fn unknown_command(name: &str) -> String {
         .unwrap_or_default();
     format!("bullpen: no command `{name}`.{hint} `bullpen --help` lists them.")
 }
-
-// ---------- textwrap ----------
 
 fn is_ws(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\x0b' | '\x0c' | '\r' | ' ')
@@ -224,8 +221,6 @@ pub fn wrap_lines(text: &str, width: usize) -> Vec<String> {
         lines
     }
 }
-
-// ---------- difflib ----------
 
 /// SequenceMatcher(None, a, b).ratio(): 2 * matched / total, matched summing the
 /// longest matching blocks found recursively (no junk: bullpen's names are short).

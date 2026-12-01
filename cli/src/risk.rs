@@ -45,7 +45,6 @@ pub enum Said<'a> {
     Nothing,
 }
 
-/// A level and why.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Part {
     pub level: &'static str,
@@ -152,9 +151,6 @@ fn light_floor(r: &Obj, changed: &[Changed], small: i64) -> Option<Part> {
     })
 }
 
-// ---------- the rules ----------
-
-/// What a changed path is, for the rules.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Area {
     Docs,
@@ -398,8 +394,6 @@ pub fn adds_dependency(diff: &str) -> bool {
     }
     added.iter().any(|k| !removed.contains(k))
 }
-
-// ---------- the reviewer's part ----------
 
 /// The reviewer's level and why from its findings' `## Risk` part: its first line,
 /// like `medium: changes when the queue starts a task` (`risk: high · ...`, a list

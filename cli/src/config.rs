@@ -40,7 +40,7 @@ fn metavar(s: &Setting) -> &'static str {
 }
 
 /// config's arguments: its own, a flag for each setting that has one, then --model,
-/// --board-others and --coordinator, in config.py's order.
+/// --board-others and --coordinator.
 fn spec() -> Vec<Arg> {
     let mut out = vec![
         flag(
@@ -122,7 +122,6 @@ enum Given<'a> {
     Number(i64),
 }
 
-/// The value config's flag gives setting s, checked.
 fn setting_value(s: &Setting, v: &Given) -> Res<Value> {
     match (s.kind, v) {
         (SKind::OnOff, Given::Text(v)) => return Ok(Value::Bool(*v == "on")),

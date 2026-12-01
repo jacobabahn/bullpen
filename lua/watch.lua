@@ -49,9 +49,6 @@ local function stuck_after(block)
   return tonumber(e:match('"stuck_after":%s*(%d+)')) or 20
 end
 
--- bullpen notes in the entry that the pane's agent is compacting its conversation
--- (Claude Code calls that working): its working events go through then, as one of
--- them may be the start of a real turn.
 local function compacting(block)
   local e = entry(block)
   return e ~= nil and e:match('"compacting":%s*true') ~= nil

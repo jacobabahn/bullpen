@@ -156,7 +156,7 @@ pub fn cmd_verdict(argv: &[String]) -> Res<i32> {
         make_ready(&repo, &mut t, &base_ref, how)?;
     }
     println!("verdict recorded: {}", a.arg("verdict").unwrap_or(""));
-    reviewer.close_last()?; // last: this closes the pane we may be running in
+    reviewer.close_last()?;
     Ok(0)
 }
 
@@ -177,8 +177,6 @@ pub fn start_auto_accept(repo: &Repo, id: &str, wait: bool) {
     };
     background(&job, wait);
 }
-
-// ---------- auto-accept ----------
 
 const AUTO_ACCEPT: &[Arg] = &[pos("id", Nargs::One, "the task, like BP-3")];
 
@@ -210,7 +208,7 @@ fn accept_approved(repo: &Repo, t: &mut Obj) -> Res<()> {
             }
             "running" => {
                 t.insert("auto_wait".into(), json!(true));
-                write_obj(&repo.task_path(s(t, "id")), t)?; // not a save: the status didn't change
+                write_obj(&repo.task_path(s(t, "id")), t)?;
                 return ready_news(repo, t, &facts, "; it auto-accepts once its PR's checks pass", false);
             }
             _ => {}
@@ -254,7 +252,7 @@ pub fn pr_view(repo: &Repo, t: &Obj) -> Res<Option<Obj>> {
 /// base sends the task back to its worker to rebase (up to CONFLICT_SENDS times); any
 /// other refusal, or one past that, leaves the task ready, with news.
 pub fn run_auto_accept(repo: &Repo, t: &mut Obj) -> Res<()> {
-    std::env::set_current_dir(&repo.root)?; // we may be running in the worktree accept removes
+    std::env::set_current_dir(&repo.root)?;
     let Err(e) = accept(repo, t, true) else {
         return Ok(());
     };

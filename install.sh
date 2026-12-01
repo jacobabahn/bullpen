@@ -27,7 +27,7 @@ build_cli || { echo "install.sh: bullpen wasn't built (see above; log: $log)" >&
 rm -f "$log.status"
 cp "$here/target/release/bullpen" "$here/target/.bullpen.install"
 mv "$here/target/.bullpen.install" "$here/target/bullpen"
-# then both programs, with their stamps
+# then every program, with their stamps
 "$here/bin/bullpen" build || { echo "install.sh: bullpen wasn't built (see above)" >&2; exit 1; }
 
 dir=${BIN_DIR:-$HOME/.local/bin}

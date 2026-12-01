@@ -36,7 +36,7 @@ pub fn recorded_remote(t: &Obj) -> Option<bool> {
     if let Some(local) = get(t, "local") {
         return Some(!truthy(Some(local)));
     }
-    truthy(t.get("pr")).then_some(true) // published before the record was kept
+    truthy(t.get("pr")).then_some(true)
 }
 
 /// Withdraw what was published of the task, unmerged: in remote mode close its PR (and
@@ -71,8 +71,6 @@ pub fn task_base_ref(repo: &Repo, t: &Obj) -> Res<String> {
 pub fn repo_base_ref(repo: &Repo) -> Res<String> {
     Asked::default().base_ref(repo)
 }
-
-// ---------- one way to push ----------
 
 /// git that never waits for a password or a key's passphrase: it fails instead.
 fn push_env(repo: &Repo, cmd: &mut Command) -> Res<()> {
@@ -208,8 +206,6 @@ pub fn publish(repo: &Repo, t: &mut Obj, ahead: i64, base_ref: &str, summary: &s
     Ok(format!("pushed {branch}; pull request: {}", s(t, "pr")))
 }
 
-// ---------- accept: merging, and what follows ----------
-
 /// Merge the task: its PR on GitHub (unless it was merged there already) in remote
 /// mode, its branch into the local base branch in local mode. Fails, leaving the task
 /// as it was, when it can't.
@@ -296,7 +292,6 @@ fn checked_out_at(repo: &Repo, branch: &str) -> Res<Option<String>> {
     Ok(None)
 }
 
-/// git's stdout, stripped.
 fn git_out(dir: impl AsRef<Path>, args: &[&str]) -> Res<String> {
     Ok(strip(&git(dir, args, true)?.stdout).to_string())
 }

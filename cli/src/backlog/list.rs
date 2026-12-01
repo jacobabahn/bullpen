@@ -56,7 +56,6 @@ pub fn lines(items: &[&Obj], statuses: &HashMap<String, String>, color: bool) ->
     out
 }
 
-/// One item's line: its mark, ID and title, and what's to know about it.
 fn line(item: &Obj, idw: usize, statuses: &HashMap<String, String>) -> String {
     let id = s(item, "id");
     let mark = match s(item, "state") {
@@ -118,7 +117,6 @@ pub fn detail(repo: &Repo, item: &Obj) -> Res<String> {
     Ok(out.join("\n"))
 }
 
-/// What can be done with the item now.
 fn next_steps(item: &Obj) -> String {
     let id = s(item, "id");
     match s(item, "state") {

@@ -159,7 +159,6 @@ const PICK_DOWN: &[&str] = &["\x1b[B", "\x1bOB", "\x0e"]; // ↓, ctrl+n
 const PICK_PROMPT: &str = "jump to> ";
 const PICK_HINT: &str = "⏎ go · esc close · ↑↓ move";
 
-/// What a key does to the picker.
 #[derive(Debug, PartialEq)]
 pub enum Act {
     Choose,

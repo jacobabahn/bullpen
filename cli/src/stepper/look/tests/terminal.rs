@@ -17,11 +17,9 @@ pub struct Terminal {
     placed: HashSet<(u32, u32)>,
     /// the images placed that weren't there
     pub blanks: Vec<u32>,
-    /// the most bytes kept at once
     pub most: usize,
 }
 
-/// A command's control keys, as (key, value).
 fn keys(control: &str) -> Vec<(&str, &str)> {
     control.split(',').filter_map(|kv| kv.split_once('=')).collect()
 }
@@ -41,7 +39,6 @@ impl Terminal {
         }
     }
 
-    /// The bytes of the images kept.
     pub fn bytes(&self) -> usize {
         self.images.iter().map(|(_, b)| b).sum()
     }

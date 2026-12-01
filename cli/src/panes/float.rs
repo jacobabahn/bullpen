@@ -25,7 +25,6 @@ pub(super) fn key(v: &Value, k: &str) -> Res<String> {
     }
 }
 
-/// The first of a reply's block_ids.
 pub(super) fn first_block(v: &Value) -> Res<String> {
     match v.get("block_ids").and_then(|b| b.get(0)) {
         Some(b) => Ok(py_str(b)),

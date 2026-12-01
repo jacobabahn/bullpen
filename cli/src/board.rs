@@ -71,7 +71,7 @@ pub fn ensure_board(
     index_block(&block, repo, "board")?;
     repo.save()?;
     if let Some(old) = &old {
-        rex_close(s(old, "session"), s(old, "block"))?; // only once the new one is up
+        rex_close(s(old, "session"), s(old, "block"))?;
     }
     let what = if old.is_some() {
         "restarted (it ran an older build)"

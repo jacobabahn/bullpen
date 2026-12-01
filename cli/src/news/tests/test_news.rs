@@ -57,7 +57,6 @@ fn a_line_in_pieces_by_style() {
         ("y", Style::default()),
     ];
     assert_eq!(pieces, want.map(|(t, s)| (t.to_string(), s)));
-    // a style carries on to the next line
     let mut style = Style::default();
     styled_line("\x1b[2ma", &mut style);
     assert_eq!(styled_line("b", &mut style), [("b".to_string(), faint)]);

@@ -14,7 +14,6 @@ use bullpen_core::json::get;
 use bullpen_core::{fail, Obj, Repo, Res};
 use serde_json::{json, Value};
 
-/// One sensitive area.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub pattern: String,
@@ -88,15 +87,12 @@ fn glob(pat: &[u8], text: &[u8]) -> bool {
     }
 }
 
-// ---------- config's flags ----------
-
 pub const ADD: &str = "--risk-path";
 pub const LEVEL: &str = "--level";
 pub const WHY: &str = "--why";
 pub const REMOVE: &str = "--remove-risk-path";
 pub const LEVELS: &[&str] = &["high", "medium"];
 
-/// Whether config was given any of the risk paths' flags.
 pub fn asked(a: &Args) -> bool {
     [ADD, LEVEL, WHY, REMOVE].iter().any(|f| a.opt(f).is_some())
 }
@@ -164,8 +160,6 @@ fn removed(repo: &Repo, patterns: &[&str]) -> Res<Value> {
 fn as_obj(v: &Value) -> Obj {
     v.as_object().cloned().unwrap_or_default()
 }
-
-// ---------- doctor's line ----------
 
 /// doctor's `risk` line: how many areas the repo has, or that it has none and what the
 /// label goes by then. Never a problem.

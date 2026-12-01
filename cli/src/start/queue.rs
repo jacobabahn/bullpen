@@ -36,14 +36,12 @@ pub fn why(by: &str, how: &str) -> String {
     }
 }
 
-/// The queued tasks: todo, with dependencies, all done; in ID order.
 pub fn queued(tasks: &super::Tasks) -> Vec<Obj> {
     let mut out: Vec<Obj> = tasks.values().filter(|t| is_queued(t, tasks)).cloned().collect();
     out.sort_by_key(task_num);
     out
 }
 
-/// Is t queued: todo, with dependencies, all done?
 fn is_queued(t: &Obj, tasks: &super::Tasks) -> bool {
     s(t, "status") == "todo" && truthy(t.get("after")) && open_deps(t, tasks).is_empty()
 }

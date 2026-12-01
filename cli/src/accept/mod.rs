@@ -104,8 +104,6 @@ fn accepted(
         "nothing to merge".to_string()
     };
     let merged = how != "nothing to merge";
-    // with news by wake, the line that wakes goes after the rebases, however long their
-    // pushes take: the After line before it is in the same wake
     let late = !auto && wake::by_waiter(repo);
     let tell = || accepted_news(repo, t, &format!("{id} accepted ({how})"));
     let steps: Vec<Step> = vec![
@@ -133,8 +131,8 @@ fn accepted(
                 Ok(())
             }),
         ),
-        // before the rest: a command the merge moved runs in neither the old build nor the
-        // new Python until it's built (a call in that window waits for it: the catch-up)
+        // before the rest: a command the merge moved runs in no build until it's
+        // built (a call in that window waits for it: the catch-up)
         ("rebuilding bullpen and the board", Box::new(|| rebuild(repo))),
         (
             "rebasing the other tasks",

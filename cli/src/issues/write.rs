@@ -37,12 +37,10 @@ const LABELS: [(&str, &str, &str); 2] = [
 /// How long one gh write may take before it is given up.
 const TIMEOUT: u64 = 60;
 
-/// Does bullpen write to this repo's issues: issues on, and `issues_write` not off?
 pub fn writes(repo: &Repo) -> bool {
     truthy(repo.cfg.get("issues")) && repo.cfg_str("issues_write") != "off"
 }
 
-/// Does it comment too (`issues_write comments`)?
 fn comments(repo: &Repo) -> bool {
     repo.cfg_str("issues_write") == "comments"
 }
@@ -149,7 +147,6 @@ fn edit(repo: &Repo, slug: &str, args: &[&str]) -> Result<(), String> {
     res
 }
 
-/// The issue's repository, or why there isn't one.
 fn slug(repo: &Repo) -> Result<String, String> {
     issues_repo(repo).map_err(|e| e.0)
 }
@@ -180,7 +177,6 @@ fn mark(
     Ok(())
 }
 
-/// The issue number on a backlog item, if it is an issue's.
 fn number_of_item(item: &Obj) -> Option<i64> {
     if s(item, "by") != "issue" {
         return None;
@@ -331,7 +327,6 @@ pub fn close_fixed(repo: &Repo, t: &Obj, pushed: bool) -> Res<()> {
     Ok(())
 }
 
-/// The command that closes the issue by hand, when its repository is known.
 fn by_hand(n: i64, slug: &Result<String, String>) -> Option<String> {
     slug.as_ref().ok().map(|slug| format!("`gh issue close {n} -R {slug}`"))
 }

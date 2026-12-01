@@ -68,7 +68,6 @@ pub struct Lay {
     pub view: u16,
 }
 
-/// The rows the foot has.
 const FOOT: u16 = 2;
 
 /// The rail's share of a pane's columns (percent), 24 to 48 columns: its steps' titles
@@ -181,13 +180,11 @@ impl Look {
         Ok(true)
     }
 
-    /// How many images are kept on the terminal.
     #[cfg(test)]
     pub fn kept(&self) -> usize {
         self.shown.kept()
     }
 
-    /// The bytes (decoded) of the images kept on the terminal.
     #[cfg(test)]
     pub fn kept_bytes(&self) -> usize {
         self.shown.kept_bytes()
@@ -340,7 +337,6 @@ impl Look {
         (r, k, rows)
     }
 
-    /// The rail at step i drawn, on an image `rows` high.
     fn rail_image(&mut self, r: &rail::Rail, rows: u16, lay: Lay) -> std::io::Result<Pixmap> {
         let (w, h) = (lay.rail as u32 * self.cell.0, rows as u32 * self.cell.1);
         let mut ink = self.ink(w, h, 0.0)?;
@@ -385,12 +381,10 @@ impl Look {
         Ok(Some(self.shown.send(k, &pm, out)?))
     }
 
-    /// What the foot shows, as a key.
     fn foot_key(&self, f: &rail::Foot, lay: Lay) -> u64 {
         key((f, lay.page_cols, self.cell, self.th))
     }
 
-    /// The foot sent: its ID.
     fn foot(&mut self, f: &rail::Foot, lay: Lay, out: &mut impl Write) -> std::io::Result<Option<u32>> {
         let k = self.foot_key(f, lay);
         if let Some(id) = self.shown.id(k) {
@@ -573,7 +567,6 @@ impl Look {
         Ok(false)
     }
 
-    /// What drawing ahead would send, the likeliest first.
     fn jobs(&self, st: &Stepper, lay: Lay) -> Vec<Ahead> {
         let tile = lay.tile as i64;
         let (first, last) = (st.top / tile, (st.top + lay.view as i64 - 1) / tile);

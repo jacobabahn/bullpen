@@ -42,7 +42,6 @@ fn test_line_edit_moves_and_cuts_at_the_cursor() {
     for k in ["\r", "\x1b", "\x03", "\x1b[Z"] {
         assert!(!e.key(k), "{k:?}"); // for the caller
     }
-    // no cap
     e.key(&format!("\x1b[200~{}\x1b[201~", "x".repeat(3000)));
     assert_eq!(e.text().chars().count(), 3000);
 }

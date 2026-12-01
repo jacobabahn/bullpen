@@ -79,8 +79,6 @@ pub fn switched(repo: &Repo, was: &str) -> Res<Vec<String>> {
         .chain(section)
         .collect::<Vec<_>>()
         .join(LINE_BREAK);
-    // The last typed line: running coordinators have to hear of the switch. Not the one
-    // that ran `config` itself: it sees the answer.
     let me = calling_coordinator(repo).map(|c| c as *const Obj);
     let mut told = Vec::new();
     for c in coordinators(repo) {

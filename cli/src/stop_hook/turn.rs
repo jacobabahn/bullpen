@@ -47,7 +47,6 @@ pub fn cmd_worker_stop(argv: &[String]) -> Res<i32> {
     Ok(0)
 }
 
-/// The record for a Stop hook's input.
 pub fn record(input: &Obj) -> Obj {
     if agy::is_input(input) {
         return agy::record(input);

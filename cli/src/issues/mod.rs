@@ -31,7 +31,6 @@ use bullpen_core::timeutil::iso_now;
 use bullpen_core::{fail, Repo, Res};
 use serde_json::{json, Value};
 
-/// What gh is asked for, about each open issue.
 const FIELDS: &str = "number,title,author,labels,updatedAt,url";
 /// The most issues one read takes. With this many back, there may be more: an issue
 /// that isn't among them can't be taken for closed.
@@ -85,7 +84,6 @@ pub struct Change {
     pub asks: Option<String>,
 }
 
-/// What a read found: the repository, how many issues are open there, what changed.
 pub struct Read {
     pub slug: String,
     pub open: usize,
