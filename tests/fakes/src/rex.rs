@@ -170,6 +170,17 @@ impl Rex {
         if (first == "send" || first == "send-key") && self.file(&format!("send_fails_{}", opt(a, "-b")?)).exists() {
             return Err(exit_msg("rex: couldn't send to the block")); // what the tests make a pane refuse
         }
+        if first == "send" || first == "send-key" {
+            let block = opt(a, "-b")?;
+            if self.file(&format!("codex_composer_{block}")).exists() {
+                let screen = self.file(&format!("screen_{block}"));
+                if first == "send" {
+                    std::fs::write(screen, format!("› {}\n", a.last().unwrap())).map_err(io)?;
+                } else if !self.file(&format!("hold_enter_{block}")).exists() {
+                    std::fs::write(screen, "› Ask Codex to do anything\n").map_err(io)?;
+                }
+            }
+        }
         if first == "run" {
             let label = label(a)?;
             let w = self.new_window()?;

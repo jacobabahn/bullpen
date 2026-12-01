@@ -13,6 +13,13 @@ use std::cell::RefCell;
 
 /// Save the task, then run what the save sets off, in one fixed order.
 pub fn save(repo: &Repo, t: &mut Obj) -> Res<()> {
+    // A worker running a Bullpen command knows its exact Codex thread. A
+    // reviewer can share its worktree, so match the Rex pane as well.
+    if let (Ok(block), Ok(thread)) = (std::env::var("REX_BLOCK"), std::env::var("CODEX_THREAD_ID")) {
+        if !block.is_empty() && block == s(t, "block") && !thread.is_empty() {
+            t.insert("codex_thread".into(), serde_json::Value::String(thread));
+        }
+    }
     let old = repo.save_task(t)?;
     crate::copies::note_command(repo);
     move_queue(repo, t, &old);

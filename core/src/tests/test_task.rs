@@ -305,14 +305,11 @@ fn models_in_agent_commands() {
     assert_eq!(with_model(&c, None), c);
     assert_eq!(
         with_model(&cmd(&["codex", "--model", "x"]), Some("y")),
-        cmd(&["codex", "--model", "x"])
+        cmd(&["codex", "--model", "y"])
     );
     assert_eq!(model_phrase(&cmd(&["claude"]), Some("opus")), "opus");
     assert_eq!(model_phrase(&cmd(&["claude"]), None), "default (Claude Code picks)");
-    assert_eq!(
-        model_phrase(&cmd(&["codex"]), None),
-        "not set by bullpen: the command is codex, not claude"
-    );
+    assert_eq!(model_phrase(&cmd(&["codex"]), None), "Codex default");
     assert_eq!(
         model_phrase(&[], None),
         "not set by bullpen: the command is empty, not claude"

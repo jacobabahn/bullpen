@@ -408,7 +408,8 @@ fn say_on_stderr(lines: &str) -> bool {
 fn reader_gone() -> bool {
     let mut fd = libc::pollfd {
         fd: 2,
-        events: 0,
+        // Darwin reports a closed pipe reader to a writer polling for output.
+        events: libc::POLLOUT,
         revents: 0,
     };
     // SAFETY: one valid pollfd, no wait

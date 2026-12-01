@@ -237,6 +237,27 @@ class NewsTest(BullpenTest):
         self.ask(tid, "one")
         self.assertEqual(len([l for b, l in self.typed() if b == "blk1"]), 1)
 
+    def test_codex_news_uses_the_registered_thread_and_retries_a_failed_queue(self):
+        tid = self.start_task()
+        config = next((self.tmp / "state").rglob("config.json"))
+        cfg = json.loads(config.read_text())
+        cfg["coordinators"][0]["codex_thread"] = "test-thread"
+        config.write_text(json.dumps(cfg))
+        codex = self.tmp / "codex"
+        self.env["PATH"] = str(self.tmp) + ":" + self.env["PATH"]
+        codex.write_text("#!/bin/sh\nexit 1\n")
+        codex.chmod(0o755)
+        self.ask(tid, "check delivery")
+        outbox = next((self.tmp / "state").rglob("outbox-*.txt"))
+        self.assertIn("check delivery", outbox.read_text())
+        record = self.tmp / "queued"
+        codex.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{record}"\n')
+        self.bp("_flush")
+        args = record.read_text().splitlines()
+        self.assertEqual(args[:4], ["queue", "--thread", "test-thread", "--message"])
+        self.assertIn("check delivery", args[4])
+        self.assertFalse(outbox.exists())
+
     def test_the_switch_line_waits_for_an_empty_input_like_other_typed_news(self):
         self.start_task()
         (self.fake / "screen").write_text("❯ half a message\n")
