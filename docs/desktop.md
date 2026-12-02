@@ -180,6 +180,8 @@ As the page has them ([web/src/page/strip.js](../web/src/page/strip.js), `head.j
   taken at once.
 - **`a`** asks to accept (or close) the task that's open, as the page's key does, from
   anywhere but a text field: in the message box it's a letter typed. Esc leaves the box.
+  While a question shows it does nothing; Drop chosen from `⋯` meanwhile asks in its place,
+  keeping where the keyboard goes back to, and counts as a change of what it says.
 - **Running.** Each posts `accept`, `start`, `resume` or `drop` (`{"force": true}` to drop
   anyway), which answers `{ok, running: true, act}` at once. While it runs, the row's mark
   spins, its button says so ("Accepting…") and none of the task's actions can be pressed; a

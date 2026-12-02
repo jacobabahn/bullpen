@@ -2,7 +2,8 @@
 //! head.js): Accept (Close for a finished task), Start, Resume, and Drop. Accept and Drop ask
 //! first, in the board's words from the snapshot's `confirm`; a drop the worktree refuses asks
 //! again, to drop anyway. A yes within a second of what the question says changing isn't
-//! taken: it may be to what was there before. Each answers `{ok, running: true, act}` at once and ends as a `done`
+//! taken: it may be to what was there before. One asked over another keeps where the
+//! keyboard goes back to, and counts as a change. Each answers `{ok, running: true, act}` at once and ends as a `done`
 //! event, ours when its `act` is the one our POST was answered with; meanwhile the row's mark
 //! spins and none of its actions can be pressed. What it said shows for a few seconds. Plain
 //! state: app.rs posts what this says to and feeds back what came.
@@ -113,8 +114,13 @@ impl Acts {
         }
     }
 
-    pub fn ask(&mut self, action: &str, row: &Row, entry: Option<&Value>, from: Option<String>) -> bool {
+    pub fn ask(&mut self, action: &str, row: &Row, entry: Option<&Value>, from: Option<String>, clock: f64) -> bool {
         self.menu = false;
+        let up = self.confirm.take().filter(|c| c.target == row.target);
+        let (from, drawn, changed) = match up {
+            Some(c) => (c.from, c.drawn, c.changed),
+            None => (from, String::new(), f64::NEG_INFINITY),
+        };
         self.confirm = Some(Confirm {
             action: action.into(),
             target: row.target.clone(),
@@ -122,10 +128,10 @@ impl Acts {
             force: false,
             error: String::new(),
             from,
-            drawn: String::new(),
-            changed: f64::NEG_INFINITY,
+            drawn,
+            changed,
         });
-        self.seen(Some(row), entry, f64::NEG_INFINITY)
+        self.seen(Some(row), entry, clock)
     }
 
     pub fn seen(&mut self, row: Option<&Row>, entry: Option<&Value>, clock: f64) -> bool {

@@ -457,7 +457,10 @@ impl App {
         }
         if action == "accept" || action == "drop" {
             let entry = self.entry().cloned();
-            if self.acts.ask(action, &r, entry.as_ref(), back_to(tx.focused())) {
+            if self
+                .acts
+                .ask(action, &r, entry.as_ref(), back_to(tx.focused()), tx.clock())
+            {
                 tx.focus("confirm/yes", true);
             }
             return;
@@ -548,7 +551,7 @@ impl App {
 
 pub fn key(s: &mut App, key: &KeyEvent, tx: &mut Tx) -> bool {
     let bare = !(key.mods.cmd || key.mods.ctrl || key.mods.alt || key.mods.shift);
-    if !bare || tx.text_focused() || key.key != rune::Key::Text("a".into()) {
+    if !bare || tx.text_focused() || s.acts.confirm.is_some() || key.key != rune::Key::Text("a".into()) {
         return false;
     }
     if !s

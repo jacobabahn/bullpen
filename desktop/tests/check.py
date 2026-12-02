@@ -595,7 +595,8 @@ def acting(tmp):
         {"t": 7.4, "type": "mark", "name": "ready"},
         {"t": 7.5, "type": "tap", "key": "strip/accept"},
         {"t": 7.9, "type": "mark", "name": "asked"},
-        {"t": 8.0, "type": "tap", "key": "confirm/no"},
+        {"t": 8.0, "type": "key", "name": "a"},
+        {"t": 8.1, "type": "tap", "key": "confirm/no"},
         {"t": 8.4, "type": "mark", "name": "cancelled"},
         {"t": 8.5, "type": "key", "name": "a"},
         {"t": 8.8, "type": "mark", "name": "again"},
@@ -654,8 +655,8 @@ def acting(tmp):
           and {"Medium risk", "+40 -3", "Pull request #29"} <= set(texts(at["ready"])))
     check("Accept asks first, red when it's risky", text_of(at["asked"], "confirm/ask") == "MP-3: Checks failing. Accept and merge anyway?"
           and keys["asked"]["confirm/ask"]["color"] == red)
-    check("Cancel sends nothing, puts the question away and gives the keyboard back to what asked",
-          "confirm" not in keys["cancelled"] and keys["cancelled"]["strip/accept"]["focused"])
+    check("a does nothing while the question shows; Cancel sends nothing, puts it away and gives the keyboard back to what asked",
+          "confirm" not in keys["cancelled"] and keys["cancelled"]["strip/accept"]["focused"] and not text_of(at["cancelled"], "say"))
     check("so a there asks again, and Esc puts it away the same way",
           keys["again"]["confirm/yes"]["focused"] and "confirm" not in keys["escaped"] and keys["escaped"]["strip/accept"]["focused"])
     check("a typed in the message box is typed, and asks nothing", text_of(at["typed"], "say") == "a" and "confirm" not in keys["typed"])
