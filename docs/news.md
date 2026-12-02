@@ -104,9 +104,11 @@ again.
 looks at the input and types. It waits for a delivery under way, since that's usually
 done in well under a second, and its words then come after the news that delivery
 types. It waits no more than 2 seconds: a delivery stuck on Rex mustn't hang it, so after
-that it puts its words in the coordinator's outbox, after the news there, and says news is
-being typed into that pane and its words are typed once that's done; the watcher types them
-on its next round. With `--now --queued` it presses nothing then, and says to try again.
+that it puts its words in the coordinator's outbox, after the news there, and says something
+is being typed to the repository's coordinators and its words are typed into that pane once
+that's done; the watcher types them on its next round. The lock is the repository's, so this
+holds for a delivery to another coordinator, or another `say`, too. With `--now --queued` it
+presses nothing then, and says to try again.
 
 ## The backstop
 

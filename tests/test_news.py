@@ -246,11 +246,11 @@ class NewsTest(BullpenTest):
         self.bp("_flush")
         self.assertEqual(len([l for b, l in self.typed() if b == "blk1"]), 1)
 
-    def queue_news(self, *lines):
-        """Typed news that waits in c1's outbox: a draft held it."""
+    def queue_news(self, *lines, to=()):
+        """Typed news that waits in c1's outbox (to: say's --coordinator): a draft held it."""
         (self.fake / "screen").write_text("❯ half a message\n")
         for line in lines:
-            self.bp("say", line)
+            self.bp("say", *to, line)
         (self.fake / "screen").write_text("❯ \n")
 
     def enters(self):
@@ -323,10 +323,10 @@ class NewsTest(BullpenTest):
         self.bp("_flush", ok=False)
         self.assertTrue((self.tmp / "state" / "outbox").exists())
 
-    def deliver_partway(self):
+    def deliver_partway(self, to=()):
         """A delivery of c1's two lines, held by Rex in the middle of typing the first: the
         delivery's process, and the file whose removal lets it go on."""
-        self.queue_news("Look at this", "And then this")
+        self.queue_news("Look at this", "And then this", to=to)
         (self.fake / "send_waits_blk1").write_text("")
         delivery = subprocess.Popen([str(BULLPEN), "_flush"], cwd=self.repo, env=self.env)
         self.addCleanup(delivery.wait)
@@ -337,8 +337,8 @@ class NewsTest(BullpenTest):
             time.sleep(0.02)
         return delivery, sending
 
-    def say_meanwhile(self, words):
-        p = subprocess.Popen([str(BULLPEN), "say", words], cwd=self.repo, env=self.env,
+    def say_meanwhile(self, *args):
+        p = subprocess.Popen([str(BULLPEN), "say", *args], cwd=self.repo, env=self.env,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.addCleanup(p.communicate)
         return p
@@ -376,7 +376,7 @@ class NewsTest(BullpenTest):
         before = len(self.typed())
         delivery, sending = self.deliver_partway()
         out, err = self.say_meanwhile("Me too").communicate(timeout=15)
-        self.assertEqual(out, "news is being typed into c1 in proj's pane: this is typed once that's done\n")
+        self.assertEqual(out, "something is being typed to proj's coordinators: this is typed into c1's pane once that's done\n")
         self.assertEqual(self.typed()[before:], [("blk1", "Look at this")])
         sending.unlink()
         self.assertEqual(delivery.wait(timeout=15), 0)
@@ -386,13 +386,24 @@ class NewsTest(BullpenTest):
         self.assertEqual(news, ["Look at this", "And then this", "Me too"])
         self.assertEqual(list((self.tmp / "state").rglob("outbox*.txt")), [])
 
+    def test_say_to_another_coordinator_behind_a_delivery_names_the_pane_its_words_wait_for(self):
+        other = self.two_coordinators()
+        before = len(self.typed())
+        delivery, sending = self.deliver_partway(to=("--coordinator", "c1"))
+        out, err = self.say_meanwhile("--coordinator", "c2", "Me too").communicate(timeout=15)
+        self.assertEqual(out, "something is being typed to proj's coordinators: this is typed into c2's pane once that's done\n")
+        sending.unlink()
+        self.assertEqual(delivery.wait(timeout=15), 0)
+        self.bp("_flush")
+        self.assertEqual(self.typed()[before:], [("blk1", "Look at this"), ("blk1", "And then this"), (other, "Me too")])
+
     def test_say_now_queued_presses_nothing_while_a_delivery_goes_on(self):
         self.bp("up")
         calls = len(self.rex_calls())
         delivery, sending = self.deliver_partway()
         p = self.bp("say", "--now", "--queued", "Me too", ok=False)
         self.assertEqual(p.returncode, 1)
-        self.assertIn("news is being typed into c1 in proj's pane, so nothing was pressed", p.stderr)
+        self.assertIn("something is being typed to proj's coordinators, so nothing was pressed in c1's pane", p.stderr)
         self.assertEqual([a[0] for a in self.rex_calls()[calls:] if a[0] in ("send", "send-key")], ["send"])
         sending.unlink()
         self.assertEqual(delivery.wait(timeout=15), 0)

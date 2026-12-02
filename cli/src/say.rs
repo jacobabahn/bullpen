@@ -112,12 +112,13 @@ fn say_to(repo: &Repo, c: &Obj, text: &str, st: &Steer) -> Res<i32> {
     let (cid, agent) = (s(c, "id"), Agent::of(c));
     let to = format!("{cid} in {}", repo.name());
     let Some(alone) = lock::take_within(&delivery_lock(repo), WAIT_FOR_A_DELIVERY_UNDER_WAY_UP_TO)? else {
+        let busy = format!("something is being typed to {}'s coordinators", repo.name());
         if st.queued {
             return fail(format!(
-                "news is being typed into {to}'s pane, so nothing was pressed: try again in a moment"
+                "{busy}, so nothing was pressed in {cid}'s pane: try again in a moment"
             ));
         }
-        let said = format!("news is being typed into {to}'s pane: this is typed once that's done");
+        let said = format!("{busy}: this is typed into {cid}'s pane once that's done");
         return leave_to_watcher(repo, cid, text, &said);
     };
     if st.queued {
