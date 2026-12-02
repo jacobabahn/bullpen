@@ -195,7 +195,7 @@ pub struct Chat {
 impl Chat {
     pub fn from_page(page: &Value) -> Chat {
         let mut chat = Chat {
-            items: arr(&page["items"]).to_vec(),
+            items: arr(&page["items"]).iter().map(prepared).collect(),
             more: page["more"].as_bool().unwrap_or(false),
             ..Chat::default()
         };
@@ -212,15 +212,15 @@ impl Chat {
         }
         for item in arr(&event["items"]) {
             match self.items.iter_mut().find(|i| i["id"] == item["id"]) {
-                Some(old) => *old = item.clone(),
-                None => self.items.push(item.clone()),
+                Some(old) => *old = prepared(item),
+                None => self.items.push(prepared(item)),
             }
         }
         self.take_position(event);
     }
 
     pub fn prepend(&mut self, page: &Value) {
-        let mut earlier = arr(&page["items"]).to_vec();
+        let mut earlier: Vec<Value> = arr(&page["items"]).iter().map(prepared).collect();
         earlier.retain(|i| !self.items.iter().any(|j| j["id"] == i["id"]));
         earlier.append(&mut self.items);
         self.items = earlier;
@@ -282,6 +282,14 @@ impl Working {
             format!("Working · {time} · {what}")
         })
     }
+}
+
+fn prepared(item: &Value) -> Value {
+    let mut item = item.clone();
+    if let Some(html) = item["html"].as_str() {
+        item["markdown"] = Value::String(crate::html::to_markdown(html));
+    }
+    item
 }
 
 pub fn arr(v: &Value) -> &[Value] {

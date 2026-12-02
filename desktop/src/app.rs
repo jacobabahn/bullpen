@@ -128,6 +128,7 @@ impl App {
                 if let (Ok(page), ChatState::Ready(chat)) = (page, &mut self.chat) {
                     chat.prepend(&page);
                 }
+                self.near_top.set(false);
                 true
             }
             Incoming::Event { generation, name, data } if generation == self.stream => self.event(&name, data, clock),

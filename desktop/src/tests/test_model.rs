@@ -96,3 +96,9 @@ fn a_task_is_watched_as_its_worker() {
         "r/c12"
     );
 }
+
+#[test]
+fn what_the_agent_said_is_made_markdown_once_as_it_comes() {
+    let chat = Chat::from_page(&json!({"items": [{"id": "a", "kind": "said", "html": "<p><strong>b</strong></p>"}]}));
+    assert_eq!(chat.items[0]["markdown"], "**b**");
+}

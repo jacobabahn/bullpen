@@ -9,7 +9,6 @@ use rune_kit::{Kit, Markdown};
 use serde_json::Value;
 
 use crate::app::{App, ChatState};
-use crate::html;
 use crate::model::{Chat, arr, row_for, s};
 use crate::theme::Pal;
 
@@ -192,10 +191,10 @@ fn bubble(words: &str, who: &str, fill: rune::Color, mine: bool, p: &Pal) -> El 
 }
 
 fn said(item: &Value, kit: &Kit) -> El {
-    let source = match item["html"].as_str() {
-        Some(h) => html::to_markdown(h),
-        None => s(&item["text"]),
-    };
+    let source = item["markdown"]
+        .as_str()
+        .map(String::from)
+        .unwrap_or_else(|| s(&item["text"]));
     col()
         .w_full()
         .child(Markdown::new(source).selectable(true).build(kit).selection_group(false))
