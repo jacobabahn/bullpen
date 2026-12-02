@@ -167,9 +167,17 @@ As the page has them ([web/src/page/strip.js](../web/src/page/strip.js), `head.j
   failing. Accept and merge anyway?", red when it's risky (a drop always is), with Cancel
   and the verb (Accept, Close, Drop). Its yes has the keyboard. It goes when another chat is
   opened, or when the task isn't as it was when it asked (another page accepted it, say),
-  and Esc or Cancel puts it away, sending nothing. A drop the worktree refuses (uncommitted
+  and Esc or Cancel puts it away, sending nothing. Afterwards the keyboard is back where it
+  was (the button, `⋯` for a Drop from its menu; after a yes on the strip's button, which
+  can't be pressed while it runs, the message box). A drop the worktree refuses (uncommitted
   changes) asks again, with why, to **Drop anyway**: Cancel has the keyboard then, so an
   Enter already on its way doesn't answer it. Start and Resume don't ask.
+- **A question that changes** while it shows (its words, red or not, the task's risk or its
+  review's verdict, from a new snapshot) takes no yes for a second, as the page's takes no
+  key: it may be a yes to what was there before, a plain "Accept?" that has just become
+  "Checks failing. Accept and merge anyway?". The page still takes a click then; here a click
+  isn't taken either, since Rune doesn't say whether a press came from a key. Cancel is
+  taken at once.
 - **`a`** asks to accept (or close) the task that's open, as the page's key does, from
   anywhere but a text field: in the message box it's a letter typed. Esc leaves the box.
 - **Running.** Each posts `accept`, `start`, `resume` or `drop` (`{"force": true}` to drop
@@ -190,8 +198,10 @@ message](web.md#the-suggested-message)), in `desktop/src/suggest.rs`: the stream
 `suggestion` event is what Claude Code suggests sending next, and the empty message box
 shows it, faint, in place of its placeholder, with a "Tab" chip beside it. **Tab** or **→**
 puts it in the box as ordinary text, the cursor at its end, to edit or send; so does
-pressing the chip. It's never sent by itself. **Esc** puts it away until
-it goes or another comes; Tab then moves on, as it does with nothing suggested. Typing
+pressing the chip. It's never sent by itself. The key that took it, held on, does nothing
+more while its repeats keep coming; any other key, or 2 seconds without a repeat, ends that
+(the page ends it when the key is let go). **Esc** puts it away until it goes or another
+comes; Tab then moves on, as it does with nothing suggested. Typing
 anything hides it, and it's back when the box is empty again; sending a message puts it
 away. It isn't shown at a prompt, while the box asks what to do instead, or in a box that has
 nothing to type to. A screen reader has it as the box's description ("Suggested message: …

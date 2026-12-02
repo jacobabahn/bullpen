@@ -31,7 +31,7 @@ pub fn view(st: &App, target: &Target, p: &Pal) -> El {
             tx.request_poll();
         })
         .on_input_key(|s: &mut App, key: &KeyEvent, tx| {
-            if s.suggest_key(key, tx.key_repeat()) {
+            if s.suggest_key(key, tx.key_repeat(), tx.clock()) {
                 return true;
             }
             if key.key != Key::Enter || !(key.mods.cmd || key.mods.ctrl) {

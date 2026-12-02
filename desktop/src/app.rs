@@ -268,9 +268,8 @@ impl App {
                     let fleet = &self.fleet;
                     self.sends.answered_replies(|t| row_for(fleet, t).and_then(|r| r.ask));
                     self.fold.open_wanting(&sections(fleet));
-                    if self.acts.question(self.row().as_ref(), self.entry()).is_none() {
-                        self.acts.confirm = None;
-                    }
+                    let (row, entry) = (self.row(), self.entry().cloned());
+                    self.acts.seen(row.as_ref(), entry.as_ref(), clock);
                 }
                 self.heard_fleet();
                 true
@@ -457,11 +456,9 @@ impl App {
             return;
         }
         if action == "accept" || action == "drop" {
-            self.acts.ask(action, &r);
-            if self.acts.question(Some(&r), self.entry()).is_some() {
+            let entry = self.entry().cloned();
+            if self.acts.ask(action, &r, entry.as_ref(), back_to(tx.focused())) {
                 tx.focus("confirm/yes", true);
-            } else {
-                self.acts.confirm = None;
             }
             return;
         }
@@ -473,11 +470,19 @@ impl App {
         let r = self.row();
         let target = self.acts.confirm.as_ref().map(|c| c.target.clone());
         let entry = self.entry().cloned();
+        let from = self.acts.confirm.as_ref().and_then(|c| c.from.clone());
         let posted = self.acts.answer(yes, r.as_ref(), entry.as_ref(), tx.clock());
+        if self.acts.confirm.is_some() {
+            return;
+        }
         if let Some(target) = target {
             self.post_act(&target, posted);
         }
-        tx.focus("say", false);
+        match from {
+            Some(key) if yes && key.starts_with("strip/") => tx.focus("say", false),
+            Some(key) => tx.focus(key, true),
+            None => {}
+        }
     }
 
     fn post_act(&self, target: &Target, posted: Option<(String, Value)>) {
@@ -512,7 +517,7 @@ impl App {
         self.suggest.shown(&self.field())
     }
 
-    pub fn suggest_key(&mut self, key: &KeyEvent, repeat: bool) -> bool {
+    pub fn suggest_key(&mut self, key: &KeyEvent, repeat: bool, clock: f64) -> bool {
         let (off, prompt) = (self.off(), self.prompt_first());
         let field = Field {
             off,
@@ -520,7 +525,7 @@ impl App {
             instead: self.instead,
             prompt,
         };
-        match self.suggest.key(key, repeat, &field) {
+        match self.suggest.key(key, repeat, clock, &field) {
             Some(Taken::Text(text)) => {
                 self.take(text);
                 true
@@ -600,9 +605,20 @@ fn acted(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
         tx.wake_at(due);
     }
     if let Some(key) = s.focus.take() {
+        if let Some(c) = s.acts.confirm.as_mut().filter(|c| c.from.is_none()) {
+            c.from = back_to(tx.focused());
+        }
         tx.focus(key, true);
     }
     changed
+}
+
+fn back_to(focused: Option<&str>) -> Option<String> {
+    match focused? {
+        k if k.starts_with("menu/") => Some("head/more".into()),
+        k if k.starts_with("confirm/") => None,
+        k => Some(k.into()),
+    }
 }
 
 fn aged(s: &mut App, clock: f64, tx: &mut Tx) -> bool {

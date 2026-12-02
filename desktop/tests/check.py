@@ -598,23 +598,28 @@ def acting(tmp):
         {"t": 8.0, "type": "tap", "key": "confirm/no"},
         {"t": 8.4, "type": "mark", "name": "cancelled"},
         {"t": 8.5, "type": "key", "name": "a"},
-        {"t": 8.7, "type": "mark", "name": "typed"},
-        {"t": 8.8, "type": "key", "name": "Escape"},
-        {"t": 8.9, "type": "key", "name": "a"},
-        {"t": 9.3, "type": "mark", "name": "key"},
-        {"t": 9.4, "type": "tap", "key": "confirm/yes"},
-        {"t": 9.7, "type": "mark", "name": "running"},
-        {"t": 11.3, "type": "mark", "name": "accepted"},
-        {"t": 11.4, "type": "tap", "key": "row/lanternroom/LR-5", "wait_s": 5},
-        {"t": 12.3, "type": "mark", "name": "queued"},
-        {"t": 12.4, "type": "tap", "key": "strip/start"},
-        {"t": 12.7, "type": "mark", "name": "starting"},
-        {"t": 12.8, "type": "tap", "key": "row/lanternroom/LR-4", "wait_s": 5},
-        {"t": 13.7, "type": "mark", "name": "stopped"},
-        {"t": 13.8, "type": "tap", "key": "strip/resume"},
-        {"t": 15.4, "type": "mark", "name": "end"},
+        {"t": 8.8, "type": "mark", "name": "again"},
+        {"t": 8.9, "type": "key", "name": "Escape"},
+        {"t": 9.2, "type": "mark", "name": "escaped"},
+        {"t": 9.3, "type": "tap", "key": "say"},
+        {"t": 9.4, "type": "key", "name": "a"},
+        {"t": 9.6, "type": "mark", "name": "typed"},
+        {"t": 9.7, "type": "key", "name": "Escape"},
+        {"t": 9.8, "type": "key", "name": "a"},
+        {"t": 10.2, "type": "mark", "name": "key"},
+        {"t": 10.3, "type": "tap", "key": "confirm/yes"},
+        {"t": 10.6, "type": "mark", "name": "running"},
+        {"t": 12.2, "type": "mark", "name": "accepted"},
+        {"t": 12.3, "type": "tap", "key": "row/lanternroom/LR-5", "wait_s": 5},
+        {"t": 13.2, "type": "mark", "name": "queued"},
+        {"t": 13.3, "type": "tap", "key": "strip/start"},
+        {"t": 13.6, "type": "mark", "name": "starting"},
+        {"t": 13.7, "type": "tap", "key": "row/lanternroom/LR-4", "wait_s": 5},
+        {"t": 14.6, "type": "mark", "name": "stopped"},
+        {"t": 14.7, "type": "tap", "key": "strip/resume"},
+        {"t": 16.3, "type": "mark", "name": "end"},
     ]
-    marks = ["esc", "outside", "menu", "drop", "dropping", "refused", "dropped", "ready", "asked", "cancelled", "typed", "key", "running", "accepted",
+    marks = ["esc", "outside", "menu", "drop", "dropping", "refused", "dropped", "ready", "asked", "cancelled", "again", "escaped", "typed", "key", "running", "accepted",
              "queued", "starting", "stopped"]
     try:
         trees = run(port, tmp, "acting", events, "light", marks)
@@ -635,6 +640,7 @@ def acting(tmp):
     check("while a drop runs, ⋯ and the strip say so, its mark spins, and nothing can be pressed",
           keys["dropping"]["head/more"]["label"] == "More (Dropping…)" and "Dropping…" in texts(at["dropping"])
           and mark_of(at["dropping"], "row/millpond/MP-4") == "working" and not keys["dropping"]["strip/start"]["focusable"]
+          and keys["dropping"]["head/more"]["focused"]
           and "confirm" not in keys["dropping"])
     check("a drop the worktree refused asks again, to drop anyway, with why, Cancel first",
           text_of(at["refused"], "confirm/ask") == "MP-4: Discard uncommitted changes?"
@@ -648,7 +654,10 @@ def acting(tmp):
           and {"Medium risk", "+40 -3", "Pull request #29"} <= set(texts(at["ready"])))
     check("Accept asks first, red when it's risky", text_of(at["asked"], "confirm/ask") == "MP-3: Checks failing. Accept and merge anyway?"
           and keys["asked"]["confirm/ask"]["color"] == red)
-    check("Cancel sends nothing and puts the question away", "confirm" not in keys["cancelled"])
+    check("Cancel sends nothing, puts the question away and gives the keyboard back to what asked",
+          "confirm" not in keys["cancelled"] and keys["cancelled"]["strip/accept"]["focused"])
+    check("so a there asks again, and Esc puts it away the same way",
+          keys["again"]["confirm/yes"]["focused"] and "confirm" not in keys["escaped"] and keys["escaped"]["strip/accept"]["focused"])
     check("a typed in the message box is typed, and asks nothing", text_of(at["typed"], "say") == "a" and "confirm" not in keys["typed"])
     check("a, outside the message box, asks to accept", keys["key"]["confirm/yes"]["focused"]
           and text_of(at["key"], "confirm/ask").startswith("MP-3: Checks failing"))

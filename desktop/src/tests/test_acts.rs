@@ -43,7 +43,7 @@ fn each_state_has_the_boards_action_and_drop() {
 fn accept_asks_in_the_boards_words_and_only_while_the_task_is_as_it_was() {
     let mut a = Acts::default();
     let r = row("ready");
-    a.ask("accept", &r);
+    a.ask("accept", &r, Some(&entry(r.status.as_str())), None);
     let q = a.question(Some(&r), Some(&entry("ready"))).unwrap();
     assert_eq!(
         (q.ask.as_str(), q.risky, q.verb),
@@ -61,7 +61,7 @@ fn accept_asks_in_the_boards_words_and_only_while_the_task_is_as_it_was() {
 fn yes_posts_once_and_nothing_can_be_pressed_until_its_done() {
     let mut a = Acts::default();
     let r = row("ready");
-    a.ask("accept", &r);
+    a.ask("accept", &r, Some(&entry(r.status.as_str())), None);
     let (path, body) = a.answer(true, Some(&r), Some(&entry("ready")), 0.0).unwrap();
     assert_eq!((path.as_str(), body), ("/api/act/orchard/OR-2/accept", json!({})));
     assert_eq!(a.running(&r.target), Some("accept"));
@@ -101,7 +101,7 @@ fn a_done_before_the_answer_waits_for_it() {
 fn a_refused_drop_asks_again_to_drop_anyway_with_force() {
     let mut a = Acts::default();
     let r = row("stopped");
-    a.ask("drop", &r);
+    a.ask("drop", &r, Some(&entry(r.status.as_str())), None);
     let (_, body) = a.answer(true, Some(&r), Some(&entry("stopped")), 0.0).unwrap();
     assert_eq!(body, json!({}));
     a.answered(&r.target, running("s1.2"), 0.0);
@@ -126,7 +126,7 @@ fn a_refused_drop_asks_again_to_drop_anyway_with_force() {
 fn cancel_posts_nothing() {
     let mut a = Acts::default();
     let r = row("ready");
-    a.ask("drop", &r);
+    a.ask("drop", &r, Some(&entry(r.status.as_str())), None);
     assert!(a.answer(false, Some(&r), Some(&entry("ready")), 0.0).is_none());
     assert_eq!(a.running(&r.target), None);
 }
@@ -163,4 +163,37 @@ fn one_never_done_is_let_go_after_five_minutes_and_its_words_go() {
     assert!(!a.expire(309.0));
     assert!(a.expire(310.0));
     assert_eq!(a.running(&r.target), None);
+}
+
+#[test]
+fn a_yes_within_a_second_of_the_question_changing_isnt_taken() {
+    let mut a = Acts::default();
+    let r = row("ready");
+    let mut plain = entry("ready");
+    plain["confirm"]["accept"] = json!({"ask": "Accept and merge?", "risky": false});
+    assert!(a.ask("accept", &r, Some(&plain), Some("strip/accept".into())));
+    assert!(!a.too_soon(0.0), "the question as first asked");
+    a.seen(Some(&r), Some(&plain), 5.0);
+    assert!(!a.too_soon(5.1), "nothing changed");
+    a.seen(Some(&r), Some(&entry("ready")), 6.0);
+    assert!(a.answer(true, Some(&r), Some(&entry("ready")), 6.5).is_none());
+    assert!(a.confirm.is_some(), "it stays, to be read");
+    let mut risked = entry("ready");
+    risked["task"]["risk"] = json!({"level": "high", "why": "the gate"});
+    a.seen(Some(&r), Some(&risked), 7.0);
+    assert!(a.too_soon(7.9), "the task's risk is what it says too");
+    assert!(a.answer(false, Some(&r), Some(&risked), 7.2).is_none());
+    assert!(a.confirm.is_none(), "no is taken at once");
+    a.ask("accept", &r, Some(&risked), None);
+    a.seen(Some(&r), Some(&risked), 8.0);
+    assert!(a.answer(true, Some(&r), Some(&risked), 8.0).is_some());
+}
+
+#[test]
+fn a_question_whose_task_moved_on_goes() {
+    let mut a = Acts::default();
+    let r = row("ready");
+    a.ask("accept", &r, Some(&entry("ready")), None);
+    assert!(!a.seen(Some(&row("done")), Some(&entry("done")), 1.0));
+    assert!(a.confirm.is_none());
 }

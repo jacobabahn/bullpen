@@ -1,7 +1,8 @@
 //! The task's actions, as bullpen web's page has them (web/src/page/act.js, strip.js,
 //! head.js): Accept (Close for a finished task), Start, Resume, and Drop. Accept and Drop ask
 //! first, in the board's words from the snapshot's `confirm`; a drop the worktree refuses asks
-//! again, to drop anyway. Each answers `{ok, running: true, act}` at once and ends as a `done`
+//! again, to drop anyway. A yes within a second of what the question says changing isn't
+//! taken: it may be to what was there before. Each answers `{ok, running: true, act}` at once and ends as a `done`
 //! event, ours when its `act` is the one our POST was answered with; meanwhile the row's mark
 //! spins and none of its actions can be pressed. What it said shows for a few seconds. Plain
 //! state: app.rs posts what this says to and feeds back what came.
@@ -16,6 +17,7 @@ use crate::send::{Answer, act_path};
 const GIVE_UP: f64 = 5.0 * 60.0;
 const SHOWN: f64 = 4.0;
 const SHOWN_BAD: f64 = 7.0;
+const READ: f64 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
@@ -70,6 +72,9 @@ pub struct Confirm {
     pub status: String,
     pub force: bool,
     pub error: String,
+    pub from: Option<String>,
+    drawn: String,
+    changed: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -108,7 +113,7 @@ impl Acts {
         }
     }
 
-    pub fn ask(&mut self, action: &str, row: &Row) {
+    pub fn ask(&mut self, action: &str, row: &Row, entry: Option<&Value>, from: Option<String>) -> bool {
         self.menu = false;
         self.confirm = Some(Confirm {
             action: action.into(),
@@ -116,7 +121,29 @@ impl Acts {
             status: row.status.clone(),
             force: false,
             error: String::new(),
+            from,
+            drawn: String::new(),
+            changed: f64::NEG_INFINITY,
         });
+        self.seen(Some(row), entry, f64::NEG_INFINITY)
+    }
+
+    pub fn seen(&mut self, row: Option<&Row>, entry: Option<&Value>, clock: f64) -> bool {
+        let said = self.question(row, entry).map(|q| said(&q, entry));
+        let Some(c) = self.confirm.as_mut() else { return false };
+        let Some(said) = said else {
+            self.confirm = None;
+            return false;
+        };
+        if !c.drawn.is_empty() && c.drawn != said {
+            c.changed = clock;
+        }
+        c.drawn = said;
+        true
+    }
+
+    pub fn too_soon(&self, clock: f64) -> bool {
+        self.confirm.as_ref().is_some_and(|c| clock - c.changed < READ)
     }
 
     pub fn question(&self, row: Option<&Row>, entry: Option<&Value>) -> Option<Question> {
@@ -162,6 +189,9 @@ impl Acts {
         clock: f64,
     ) -> Option<(String, Value)> {
         let asked = self.question(row, entry).is_some();
+        if yes && asked && self.too_soon(clock) {
+            return None;
+        }
         let c = self.confirm.take()?;
         if !yes || !asked {
             return None;
@@ -242,6 +272,9 @@ impl Acts {
             status: String::new(),
             force: true,
             error: s(&d["error"]),
+            from: None,
+            drawn: String::new(),
+            changed: f64::NEG_INFINITY,
         })
     }
 
@@ -276,6 +309,18 @@ impl Acts {
         self.confirm = None;
         self.menu = false;
     }
+}
+
+fn said(q: &Question, entry: Option<&Value>) -> String {
+    let task = entry.map_or(&Value::Null, |e| &e["task"]);
+    json!([
+        q.ask,
+        q.risky,
+        q.error,
+        task["risk"]["level"],
+        task["review"]["verdict"]
+    ])
+    .to_string()
 }
 
 #[cfg(test)]

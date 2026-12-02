@@ -2,16 +2,19 @@
 //! bullpen web's page shows it (web/src/page/suggest.js): faint in the empty message box, in
 //! place of its placeholder. Tab or → puts it in the box as ordinary text, to edit or send:
 //! it's never sent from here. Esc puts it away until it goes or another comes; so does
-//! sending a message.
+//! sending a message. The key that took it, held on, does nothing more while its repeats
+//! keep coming; any other key, or a pause, ends that.
 
 use rune::{Key, KeyEvent};
 use serde_json::Value;
+
+const HELD: f64 = 2.0;
 
 #[derive(Default)]
 pub struct Suggest {
     pub text: String,
     away: bool,
-    held: Option<Key>,
+    held: Option<(Key, f64)>,
 }
 
 pub struct Field<'a> {
@@ -43,16 +46,24 @@ impl Suggest {
         *self = Suggest::default();
     }
 
-    pub fn key(&mut self, key: &KeyEvent, repeat: bool, b: &Field) -> Option<Taken> {
+    pub fn key(&mut self, key: &KeyEvent, repeat: bool, clock: f64, b: &Field) -> Option<Taken> {
+        let held = self
+            .held
+            .take()
+            .filter(|(k, at)| repeat && *k == key.key && clock - at < HELD);
+        if held.is_some() {
+            self.held = Some((key.key.clone(), clock));
+            return Some(Taken::Held);
+        }
         let m = key.mods;
         if m.shift || m.ctrl || m.alt || m.cmd {
             return None;
         }
         match key.key {
-            Key::Tab | Key::Right if repeat => (self.held.as_ref() == Some(&key.key)).then_some(Taken::Held),
+            Key::Tab | Key::Right if repeat => None,
             Key::Tab | Key::Right => {
                 let text = self.shown(b).map(String::from);
-                self.held = text.as_ref().map(|_| key.key.clone());
+                self.held = text.as_ref().map(|_| (key.key.clone(), clock));
                 text.map(Taken::Text)
             }
             Key::Escape if self.shown(b).is_some() => {
