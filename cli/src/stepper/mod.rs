@@ -31,8 +31,8 @@ use crate::start::launch::hand_back;
 use crate::stops::stop;
 use crate::tours::comments::read_comments;
 use crate::tours::{comments_path, step_diff, step_files, tour_diff, tour_failed, tour_log, tour_path};
-use crate::tours::{tour_state, update_task};
-use bullpen_core::json::{self, obj, py_str, s, truthy, Obj};
+use crate::tours::{tour_stale, tour_state, update_task};
+use bullpen_core::json::{self, obj, py_str, read_obj, s, truthy, Obj};
 use bullpen_core::paths::self_bin;
 use bullpen_core::proc::{head, merge_base};
 use bullpen_core::repo::repo_root;
@@ -55,6 +55,11 @@ const TOUR: &[Arg] = &[
     flag("--new", "write a new tour even though there is one"),
     flag("--show", "the tour's state and steps, starting nothing"),
     value("--step", "N", "step N's hunks from git, as a patch"),
+    value(
+        "--at",
+        "N",
+        "keep step N (one past the last: its end) as where you are: opening it again resumes there",
+    ),
     flag("--json", "with --show or --step: as JSON (for the board)"),
     flag(
         "--send",
@@ -102,6 +107,13 @@ pub fn cmd_tour(argv: &[String]) -> Res<i32> {
     let id = s(&t, "id").to_string();
     if a.flag("--send") {
         println!("{}", send_comments(&repo, &mut t)?);
+        return Ok(0);
+    }
+    if let Some(v) = a.opt("--at") {
+        let Some(n) = py_int(v) else {
+            usage_error("tour", TOUR, &format!("argument --at: invalid int value: '{v}'"))
+        };
+        keep_place(&repo, &mut t, n)?;
         return Ok(0);
     }
     if a.flag("--show") || step.is_some() {
@@ -373,16 +385,28 @@ fn show_tour(repo: &Repo, t: &mut Obj, step: Option<i64>, as_json: bool) -> Res<
             .enumerate()
             .map(|(i, st)| {
                 let on = drafts.iter().filter(|c| c.get("step") == Some(&json!(i + 1))).count();
-                json!({"n": i + 1, "title": field(st, "title"), "note": field(st, "note"),
+                json!({"n": i + 1, "title": field(st, "title"), "note": field(st, "note"), "check": check(st),
                        "hunks": field(st, "hunks"), "files": step_files(st), "comments": on})
             })
             .collect();
         if as_json {
             let tour_field = |k: &str| tour.as_ref().map_or(Value::Null, |o| field(o, k));
+            let at = match &tour {
+                Some(o) => place(repo, t, &field(o, "commit"))?,
+                None => 1,
+            };
+            let mine: Vec<Value> = drafts
+                .iter()
+                .map(|c| {
+                    let here = c.get("commit") == Some(&tour_field("commit"));
+                    json!({"id": c.get("id"), "step": c.get("step"), "title": c.get("title"),
+                           "text": c.get("text"), "here": here})
+                })
+                .collect();
             let out = json!({"id": id, "state": state, "why": why,
                              "path": tour.as_ref().map(|_| tour_path(repo, t).display().to_string()),
                              "commit": tour_field("commit"), "written": tour_field("written"),
-                             "comments": drafts.len(), "steps": shown});
+                             "comments": drafts.len(), "at": at, "drafts": mine, "steps": shown});
             println!("{}", json::dumps(&out));
             return Ok(());
         }
@@ -419,7 +443,7 @@ fn show_tour(repo: &Repo, t: &mut Obj, step: Option<i64>, as_json: bool) -> Res<
     };
     if as_json {
         let out = json!({"n": n, "of": steps.len(), "title": field(st, "title"), "note": field(st, "note"),
-                         "hunks": field(st, "hunks"), "files": step_files(st), "diff": diff});
+                         "check": check(st), "hunks": field(st, "hunks"), "files": step_files(st), "diff": diff});
         println!("{}", json::dumps(&out));
         return Ok(());
     }
@@ -510,6 +534,65 @@ pub fn send_comments(repo: &Repo, t: &mut Obj) -> Res<String> {
     let text = format!("{id} sent back by the person after the tour: {said}");
     tell_coordinator(repo, t, Kind::TourSent, &text)?;
     Ok(format!("sent {said} to {id}'s worker ({})", path.display()))
+}
+
+/// A step's check: what to look at before accepting, "" for none (and in a tour written
+/// before there were checks).
+fn check(step: &Obj) -> &str {
+    step.get("check").and_then(Value::as_str).unwrap_or("")
+}
+
+/// `tour --at N` (the page's tour): keep step N (or, one past the last, the end) as
+/// where the person is, and mark the tour opened, as the board's stepper does.
+fn keep_place(repo: &Repo, t: &mut Obj, n: i64) -> Res<()> {
+    let id = s(t, "id").to_string();
+    let Some(tour) = read_obj(&tour_path(repo, t))?.filter(|o| !o.is_empty()) else {
+        return fail(format!("{id} has no tour: `bullpen tour {id}` writes one"));
+    };
+    let steps = tour.get("steps").and_then(Value::as_array).map_or(0, Vec::len) as i64;
+    if n < 1 || n > steps + 1 {
+        return fail(format!(
+            "{id}'s tour has steps 1 to {steps}, and {} for its end",
+            steps + 1
+        ));
+    }
+    mark_opened(repo, t, &tour)?;
+    let commit = tour.get("commit").cloned().unwrap_or(Value::Null);
+    save_place(repo, t, &commit, n as usize - 1)
+}
+
+/// Mark the tour toured (not the old code's tour): if it is still this tour, under the
+/// tours' lock, and not one being written since the task was read. t is the task as it is.
+fn mark_opened(repo: &Repo, t: &mut Obj, tour: &Obj) -> Res<()> {
+    let commit = tour.get("commit").cloned().unwrap_or(Value::Null);
+    let run = obj(t, "tour");
+    if s(run, "state") != "written" || truthy(run.get("stale")) || tour_stale(repo, t, tour)?.is_some() {
+        return Ok(());
+    }
+    *t = update_task(repo, &s(t, "id").to_string(), |t| match t.get_mut("tour") {
+        Some(Value::Object(run))
+            if run.get("state") == Some(&json!("written"))
+                && !truthy(run.get("stale"))
+                && run.get("commit") == Some(&commit) =>
+        {
+            run.insert("opened".into(), commit.clone());
+            true
+        }
+        _ => false,
+    })?;
+    Ok(())
+}
+
+/// The step the person was on in the tour written on this commit (from 1; one past the
+/// last is its end), else 1.
+fn place(repo: &Repo, t: &Obj, commit: &Value) -> Res<i64> {
+    let comments = read_comments(repo, t)?;
+    let at = obj(&comments, "at");
+    Ok(if at.get("commit").unwrap_or(&Value::Null) == commit {
+        at.get("step").and_then(Value::as_i64).unwrap_or(1).max(1)
+    } else {
+        1
+    })
 }
 
 /// Where the person is in the tour, kept with the drafts: opening it again resumes there.

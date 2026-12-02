@@ -82,6 +82,19 @@ fn each_action_runs_the_boards_command() {
     );
     assert_eq!(run("tour", &task(), json!({})), args(&["tour", "BP-1"]));
     assert_eq!(
+        run("comment", &task(), json!({"step": 2, "text": " Keep it.\nAnd this. "})),
+        args(&["tour-comment", "BP-1", "2", "--", "Keep it.\nAnd this."])
+    );
+    assert_eq!(
+        run("uncomment", &task(), json!({"n": 3})),
+        args(&["tour-comment", "BP-1", "--remove", "3"])
+    );
+    assert_eq!(run("send", &task(), json!({})), args(&["tour", "BP-1", "--send"]));
+    assert_eq!(
+        run("place", &task(), json!({"step": 4})),
+        args(&["tour", "BP-1", "--at", "4"])
+    );
+    assert_eq!(
         run("go", &task(), json!({"who": "reviewer"})),
         args(&["go", "BP-1", "--review", "--switch"])
     );
@@ -104,6 +117,23 @@ fn a_wrong_request_runs_nothing() {
     assert_eq!(
         run("accept", &coordinator(), json!({})),
         "c1 is a coordinator: it can't be accepted"
+    );
+    assert_eq!(
+        run("comment", &task(), json!({"step": 1, "text": " "})),
+        "say what the comment is"
+    );
+    assert_eq!(
+        run("comment", &task(), json!({"step": "1; rm", "text": "x"})),
+        "step must be a number from 1"
+    );
+    assert_eq!(
+        run("place", &task(), json!({"step": 0})),
+        "step must be a number from 1"
+    );
+    assert_eq!(run("uncomment", &task(), json!({})), "n must be a number from 1");
+    assert_eq!(
+        run("send", &coordinator(), json!({})),
+        "c1 is a coordinator: it can't be toured"
     );
     assert_eq!(run("rm", &task(), json!({})), "rm isn't something the page does");
 }

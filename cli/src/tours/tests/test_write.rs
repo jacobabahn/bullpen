@@ -7,7 +7,7 @@ fn the_schema_is_the_pythons() {
     let v: Value = serde_json::from_str(TOUR_SCHEMA).unwrap();
     assert_eq!(
         v["properties"]["steps"]["items"]["required"],
-        json!(["title", "note", "hunks"])
+        json!(["title", "note", "check", "hunks"])
     );
     assert_eq!(dumps_line(&v).replace(", ", ",").replace(": ", ":"), TOUR_SCHEMA);
 }
@@ -46,17 +46,17 @@ fn json_objects_finds_the_outermost_ones() {
 fn tour_steps_keeps_what_matches_and_adds_other_changes() {
     let files = diff_of(DIFF);
     let tour = json!({"steps": [
-        {"title": "  First   one ", "note": " n ", "hunks": [{"file": "a.txt", "lines": [2, 2]},
+        {"title": "  First   one ", "note": " n ", "check": " Is  the\n end kept? ", "hunks": [{"file": "a.txt", "lines": [2, 2]},
                                                              {"file": "nope.txt"}, {"file": "old.txt", "lines": "1-2"}]},
         {"title": "Pic", "hunks": [{"file": "img.png"}]}]});
     let (steps, dropped) = tour_steps(&tour, &files).unwrap();
     assert_eq!(
         Value::Array(steps),
         json!([
-            {"title": "First one", "note": "n", "hunks": [{"file": "a.txt", "lines": [2, 2]},
+            {"title": "First one", "note": "n", "check": "Is the end kept?", "hunks": [{"file": "a.txt", "lines": [2, 2]},
                                                           {"file": "old.txt", "lines": [1, 2]}]},
-            {"title": "Pic", "note": "", "hunks": [{"file": "img.png"}]},
-            {"title": "Other changes", "note": "The changes no step above covers.",
+            {"title": "Pic", "note": "", "check": "", "hunks": [{"file": "img.png"}]},
+            {"title": "Other changes", "note": "The changes no step above covers.", "check": "",
              "hunks": [{"file": "a.txt", "lines": [20, 21]}, {"file": "x y.txt", "lines": [6, 6]}]}])
     );
     assert_eq!(dropped, ["step 1: nope.txt"]);
@@ -72,6 +72,10 @@ fn tour_steps_says_why_a_tour_isnt_the_format() {
     assert_eq!(
         err(json!({"steps": [{"title": "a", "note": null}]})),
         "step 1's note must be text and its hunks a list"
+    );
+    assert_eq!(
+        err(json!({"steps": [{"title": "a", "check": ["x"]}]})),
+        "step 1's check must be text"
     );
     assert_eq!(
         err(json!({"steps": [{"title": "a", "hunks": [{"lines": [1, 2]}]}]})),

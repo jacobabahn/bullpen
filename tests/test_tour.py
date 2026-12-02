@@ -287,6 +287,8 @@ class TourTest(unittest.TestCase):
         args = (self.fake / "tour.log").read_text().split()
         schema = json.loads(args[args.index("--json-schema") + 1])
         self.assertEqual(schema["required"], ["steps"])
+        step = schema["properties"]["steps"]["items"]
+        self.assertEqual((step["required"], step["properties"]["check"]), (["title", "note", "check", "hunks"], {"type": "string"}))
         self.assertIn("-p", args)
 
     def toured(self):
@@ -296,6 +298,55 @@ class TourTest(unittest.TestCase):
                                                               {"file": "a.txt", "lines": [26, 26]}]}])
         self.bp("tour", tid, "--wait")
         return tid
+
+    def test_a_steps_check_is_kept_and_shown(self):
+        tid = self.two_file_task()
+        self.answer([{"title": "The fix", "note": "n", "check": " A failed  write is ignored. ",
+                      "hunks": [{"file": "fix1.txt", "lines": [1, 1]}]},
+                     {"title": "a.txt", "note": "n", "check": "", "hunks": [{"file": "a.txt", "lines": [2, 2]}]},
+                     {"title": "No check said", "note": "n", "hunks": [{"file": "a.txt", "lines": [26, 26]}]}])
+        self.bp("tour", tid, "--wait")
+        self.assertEqual([st["check"] for st in self.tour_file(tid)["steps"]], ["A failed write is ignored.", "", ""])
+        shown = json.loads(self.bp("tour", tid, "--show", "--json").stdout)
+        self.assertEqual([st["check"] for st in shown["steps"]], ["A failed write is ignored.", "", ""])
+        step = json.loads(self.bp("tour", tid, "--step", "1", "--json").stdout)
+        self.assertEqual(step["check"], "A failed write is ignored.")
+        prompt = (self.fake / "tour_prompt.md").read_text()
+        self.assertIn('"check": "..."', prompt)
+
+    def test_a_tour_written_before_checks_still_opens(self):
+        tid = self.toured()
+        path = next((self.tmp / "state").rglob(f"{tid}.tour.json"))
+        old = json.loads(path.read_text())
+        for st in old["steps"]:
+            st.pop("check")
+        path.write_text(json.dumps(old))
+        shown = json.loads(self.bp("tour", tid, "--show", "--json").stdout)
+        self.assertEqual((shown["state"], [st["check"] for st in shown["steps"]]), ("current", ["", ""]))
+        self.assertEqual(json.loads(self.bp("tour", tid, "--step", "2", "--json").stdout)["check"], "")
+        self.bp("tour-comment", tid, "2", "Fine.")
+        self.bp("tour", tid, "--at", "2")
+        screens, code = self.stepper_on_a_terminal(tid, ["q"])
+        self.assertEqual(code, 0)
+        self.assertIn("step 2 of 2", screens[0])
+
+    def test_at_keeps_the_place_for_the_page_and_marks_it_toured(self):
+        tid = self.toured()  # steps: The fix, a.txt
+        shown = json.loads(self.bp("tour", tid, "--show", "--json").stdout)
+        self.assertEqual((shown["at"], shown["drafts"]), (1, []))
+        self.assertNotIn("opened", self.show(tid)["tour"])
+        self.bp("tour-comment", tid, "2", "Keep line 26.")
+        self.assertEqual(self.bp("tour", tid, "--at", "2").stdout, "")
+        self.assertEqual(self.show(tid)["tour"]["opened"], self.tour_file(tid)["commit"])  # toured
+        shown = json.loads(self.bp("tour", tid, "--show", "--json").stdout)
+        self.assertEqual(shown["at"], 2)
+        self.assertEqual(shown["drafts"], [{"id": 1, "step": 2, "title": "a.txt", "text": "Keep line 26.", "here": True}])
+        screens, _ = self.stepper_on_a_terminal(tid, ["q"])
+        self.assertIn("step 2 of 2", screens[0])  # the board resumes where the page was
+        self.bp("tour", tid, "--at", "3")  # the end
+        self.assertEqual(json.loads(self.bp("tour", tid, "--show", "--json").stdout)["at"], 3)
+        self.assertIn("steps 1 to 2, and 3 for its end", self.bp("tour", tid, "--at", "4", ok=False).stderr)
+        self.assertIn("invalid int value: 'x'", self.bp("tour", tid, "--at", "x", ok=False).stderr)
 
     def test_comments_are_drafts_until_sent_back_to_the_worker(self):
         tid = self.toured()

@@ -262,10 +262,12 @@ class ActTest(ActCase):
         tid = self.start_task()
         self.serve()
         sent = len(self.typed())
-        for action in ("tell", "reply", "answer", "accept", "drop", "start", "resume", "tour", "go"):
+        for action in ("tell", "reply", "answer", "accept", "drop", "start", "resume", "tour", "go", "comment", "uncomment",
+                       "send", "place"):
             for headers in ({"X-Bullpen": None}, {"Content-Type": "text/plain"},
                             {"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"}):
-                status, said = self.post(f"/api/act/proj/{tid}/{action}", {"text": "x", "key": "1", "prompt": "ab"}, headers)
+                status, said = self.post(f"/api/act/proj/{tid}/{action}",
+                                         {"text": "x", "key": "1", "prompt": "ab", "step": 1, "n": 1}, headers)
                 self.assertEqual((status, said), (403, None), (action, headers))
         self.assertEqual(len(self.typed()), sent)
         self.assertEqual(self.show(tid)["status"], "working")
@@ -298,6 +300,35 @@ class ActTest(ActCase):
         self.assertEqual([(o["key"], o["label"]) for o in card["options"]][:3], [("1", "Apple"), ("2", "Banana"), ("3", "Cherry")])
         self.post(f"/api/act/proj/{tid}/answer", {"key": "2", "prompt": card["id"]})
         self.assertEqual(self.typed()[-1], (blk, "2"))
+
+    def test_a_tour_is_commented_on_kept_at_and_sent_back_from_the_page(self):
+        tid = self.ready_with_a_commit()
+        head = sh("git", "-C", self.show(tid)["worktree"], "rev-parse", "HEAD").strip()
+        briefs = next(p for p in (self.tmp / "state").rglob("briefs") if p.is_dir())
+        (briefs / f"{tid}.tour.json").write_text(json.dumps({"commit": head, "steps": [
+            {"title": "The fix", "note": "Why.", "check": "Is `fix.txt` right?", "hunks": [{"file": "fix.txt"}]}]}))
+        self.serve()
+        event = self.events()
+
+        def tour():
+            status, _, body = self.request(f"/api/tour/proj/{tid}")
+            self.assertEqual(status, 200, body)
+            return json.loads(body)
+
+        self.assertEqual(tour()["steps"][0]["check_html"], "<p>Is <code>fix.txt</code> right?</p>")
+        self.assertEqual(self.post(f"/api/act/proj/{tid}/comment", {"step": 1, "text": "Keep\nit."}),
+                         (200, {"ok": True, "said": "1", "error": ""}))
+        self.assertEqual(tour()["drafts"], [{"id": 1, "step": 1, "title": "The fix", "text": "Keep\nit.", "here": True}])
+        self.assertEqual(self.post(f"/api/act/proj/{tid}/place", {"step": 2})[1]["ok"], True)  # the end
+        self.assertEqual(tour()["at"], 2)
+        self.assertEqual(self.post(f"/api/act/proj/{tid}/uncomment", {"n": 1})[1]["ok"], True)
+        self.assertEqual(tour()["drafts"], [])
+        self.post(f"/api/act/proj/{tid}/comment", {"step": 1, "text": "Say why."})
+        act = self.slow(f"/api/act/proj/{tid}/send")
+        done = self.next(event, "done", until=lambda d: d["act"] == act)
+        self.assertEqual((done["ok"], done["action"]), (True, "send"))
+        self.assertIn("sent 1 comment", done["said"])
+        self.assertEqual(self.show(tid)["status"], "working")
 
     def test_the_drawers_read_a_tasks_diff_and_tour(self):
         tid = self.ready_with_a_commit()

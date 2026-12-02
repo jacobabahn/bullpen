@@ -9,20 +9,20 @@
 use super::look::ink::Type;
 use super::look::{ask, Look, PatchFn};
 use super::screen::{diff_lines, Act, Mode, Stepper};
-use super::{save_place, send_comments};
+use super::{mark_opened, place, save_place, send_comments};
 use crate::coordinators::home_of;
 use crate::line_edit::{read_keys, ready, split_keys, term_size, Decoder, Raw, PASTE_OFF, PASTE_ON};
 use crate::rex::{alive, rex_focus};
 use crate::tours::comments::{add_comment, read_comments};
-use crate::tours::{step_diff, tour_diff, tour_path, tour_stale, update_task};
-use bullpen_core::json::{obj, read_obj, s, truthy, Obj};
+use crate::tours::{step_diff, tour_diff, tour_path};
+use bullpen_core::json::{obj, read_obj, s, Obj};
 use bullpen_core::paths::self_bin;
 use bullpen_core::proc::{run_with, which};
 use bullpen_core::text::{splitlines, strip};
 use bullpen_core::{fail, Fail, Repo, Res};
 use bullpen_draw::font::Fonts;
 use bullpen_draw::theme::Theme;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -225,29 +225,8 @@ pub fn view_tour(repo: &Repo, t: &mut Obj, back: bool) -> Res<()> {
         return fail("the tour needs a terminal (the board's g opens it in a pane)");
     }
     let commit = tour.get("commit").cloned().unwrap_or(Value::Null);
-    let run = obj(t, "tour");
-    if s(run, "state") == "written" && !truthy(run.get("stale")) && tour_stale(repo, t, &tour)?.is_none() {
-        // the board marks it toured (not for the old code's tour): if it is still this
-        // tour, under the tours' lock, and not one being written since the task was read
-        *t = update_task(repo, &id, |t| match t.get_mut("tour") {
-            Some(Value::Object(run))
-                if run.get("state") == Some(&json!("written"))
-                    && !truthy(run.get("stale"))
-                    && run.get("commit") == Some(&commit) =>
-            {
-                run.insert("opened".into(), commit.clone());
-                true
-            }
-            _ => false,
-        })?;
-    }
-    let comments = read_comments(repo, t)?;
-    let place = obj(&comments, "at");
-    let at = if place.get("commit").unwrap_or(&Value::Null) == &commit {
-        place.get("step").and_then(Value::as_i64).unwrap_or(1) - 1
-    } else {
-        0
-    };
+    mark_opened(repo, t, &tour)?;
+    let at = place(repo, t, &commit)? - 1;
     let wt = s(t, "worktree");
     let files = if !wt.is_empty() && Path::new(wt).is_dir() {
         tour_diff(repo, t, &tour)?

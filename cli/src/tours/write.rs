@@ -42,8 +42,8 @@ const TOUR_ATTEMPTS: u32 = 2;
 /// the answer's shape, for claude's structured output (--json-schema); tour_steps checks the rest
 const TOUR_SCHEMA: &str = concat!(
     r#"{"type":"object","required":["steps"],"properties":{"steps":{"type":"array","minItems":1,"items":"#,
-    r#"{"type":"object","required":["title","note","hunks"],"properties":{"title":{"type":"string"},"#,
-    r#""note":{"type":"string"},"hunks":{"type":"array","items":{"type":"object","required":["file"],"#,
+    r#"{"type":"object","required":["title","note","check","hunks"],"properties":{"title":{"type":"string"},"#,
+    r#""note":{"type":"string"},"check":{"type":"string"},"hunks":{"type":"array","items":{"type":"object","required":["file"],"#,
     r#""properties":{"file":{"type":"string"},"lines":{"type":"array","items":{"type":"integer"},"#,
     r#""minItems":2,"maxItems":2}}}}}}}}}"#
 );
@@ -222,6 +222,10 @@ pub fn tour_steps(data: &Value, files: &[DiffFile]) -> Result<(Vec<Value>, Vec<S
         let (Some(note), Some(hunks)) = (note, hunks) else {
             return Err(format!("step {i}'s note must be text and its hunks a list"));
         };
+        // what to check before accepting: none in a tour written before there were checks
+        let Some(check) = st.get("check").filter(|c| !c.is_null()).map_or(Some(""), Value::as_str) else {
+            return Err(format!("step {i}'s check must be text"));
+        };
         let mut refs = Vec::new();
         for r in hunks {
             let Some(file) = r.get("file").and_then(Value::as_str).filter(|_| r.is_object()) else {
@@ -255,7 +259,8 @@ pub fn tour_steps(data: &Value, files: &[DiffFile]) -> Result<(Vec<Value>, Vec<S
             covered.extend(hit);
             refs.push(Value::Object(reference));
         }
-        out.push(json!({"title": split(title).join(" "), "note": strip(note), "hunks": refs}));
+        let check = split(check).join(" ");
+        out.push(json!({"title": split(title).join(" "), "note": strip(note), "check": check, "hunks": refs}));
     }
     let mut rest = Vec::new();
     for (fi, f) in files.iter().enumerate() {
@@ -273,7 +278,7 @@ pub fn tour_steps(data: &Value, files: &[DiffFile]) -> Result<(Vec<Value>, Vec<S
         }
     }
     if !rest.is_empty() {
-        out.push(json!({"title": OTHER, "note": "The changes no step above covers.", "hunks": rest}));
+        out.push(json!({"title": OTHER, "note": "The changes no step above covers.", "check": "", "hunks": rest}));
     }
     Ok((out, dropped))
 }

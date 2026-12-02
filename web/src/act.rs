@@ -2,7 +2,9 @@
 //! the board runs, run in the task's repository with `REX_BLOCK` unset (so a `tell` is
 //! the person's, not `Coordinator: `), one at a time per task or coordinator. A quick one
 //! answers with its first line of output, or its error; a slow one (accept, drop, start,
-//! resume, writing a tour) answers at once and sends what it said as a `done` event.
+//! resume, writing a tour, sending a tour's comments) answers at once and sends what it
+//! said as a `done` event. The tour's own (comment, uncomment, send, place) are `tour-comment`
+//! and `tour`'s, as the board's stepper does them.
 
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -178,7 +180,7 @@ pub fn refused_dirty(error: &str) -> bool {
 
 /// The actions that take seconds: they answer at once and end as a `done` event.
 pub fn slow(action: &str) -> bool {
-    matches!(action, "accept" | "drop" | "start" | "resume" | "tour")
+    matches!(action, "accept" | "drop" | "start" | "resume" | "tour" | "send")
 }
 
 /// Whom an action is for, from the snapshot: its repository's checkout, and a
@@ -275,6 +277,16 @@ pub fn command(action: &str, w: &Whose, body: &Value) -> Result<Vec<String>, Str
             }
         }
         ("accept" | "start" | "resume" | "tour", None) => vec![action.into(), id],
+        ("comment", None) => {
+            let t = body["text"].as_str().unwrap_or("").trim();
+            if t.is_empty() {
+                return Err("say what the comment is".into());
+            }
+            vec!["tour-comment".into(), id, step(body)?, "--".into(), t.into()]
+        }
+        ("uncomment", None) => vec!["tour-comment".into(), id, "--remove".into(), number(body, "n")?],
+        ("send", None) => vec!["tour".into(), id, "--send".into()],
+        ("place", None) => vec!["tour".into(), id, "--at".into(), step(body)?],
         ("drop", None) => {
             let mut v = vec!["drop".into(), id];
             if body["force"].as_bool() == Some(true) {
@@ -291,9 +303,35 @@ pub fn command(action: &str, w: &Whose, body: &Value) -> Result<Vec<String>, Str
     Ok(args)
 }
 
+/// A tour's step, from the request's body.
+fn step(body: &Value) -> Result<String, String> {
+    number(body, "step")
+}
+
+/// A whole number from 1, from the request's body, as an argument.
+fn number(body: &Value, key: &str) -> Result<String, String> {
+    match body[key].as_u64() {
+        Some(n) if n > 0 => Ok(n.to_string()),
+        _ => Err(format!("{key} must be a number from 1")),
+    }
+}
+
 /// Every action a POST can name.
 pub const ACTIONS: &[&str] = &[
-    "tell", "now", "reply", "answer", "accept", "drop", "start", "resume", "tour", "go",
+    "tell",
+    "now",
+    "reply",
+    "answer",
+    "accept",
+    "drop",
+    "start",
+    "resume",
+    "tour",
+    "go",
+    "comment",
+    "uncomment",
+    "send",
+    "place",
 ];
 
 fn done(action: &str) -> String {
@@ -303,7 +341,7 @@ fn done(action: &str) -> String {
         "drop" => "dropped".into(),
         "start" => "started".into(),
         "resume" => "resumed".into(),
-        "tour" => "toured".into(),
+        "tour" | "comment" | "uncomment" | "send" | "place" => "toured".into(),
         a => format!("{a}ed"),
     }
 }
