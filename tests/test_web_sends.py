@@ -131,6 +131,15 @@ class SendsTest(ActCase):
             self.assertNotIn("SECRETWORDS", out["error"])
         self.assertNotIn("SECRETWORDS", self.log() + (self.state / "web-sends.jsonl").read_text())
 
+    def test_a_message_that_starts_with_a_dash_is_typed(self):
+        self.bp("ask", self.tid, "Which?")
+        self.serve()
+        for agent, action in ((self.tid, "reply"), (self.tid, "tell"), ("c1", "tell")):
+            out = self.tell("- a point", str(uuid.uuid4()), agent, action)[1]
+            self.assertTrue(out["ok"], (agent, action, out))
+        typed = [t for _, t in self.typed()]
+        self.assertEqual([t for t in typed if t.startswith("- a point")], ["- a point", "- a point"], typed)
+
     def test_one_after_a_line_cut_short_is_still_typed_once(self):
         p, _ = self.serve()
         self.tell("one", str(uuid.uuid4()))

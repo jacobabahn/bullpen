@@ -43,7 +43,7 @@ pub fn answers() -> Res<bool> {
 
 /// Type text into a terminal (no Enter).
 pub fn rex_send(session: &str, block: &str, text: &str) -> Res<()> {
-    run(&rex_argv(session, &["send"], &["-b", block, text]), true)?;
+    run(&rex_argv(session, &["send"], &["-b", block, "--", text]), true)?;
     Ok(())
 }
 
@@ -61,14 +61,20 @@ pub fn press(session: &str, block: &str, keys: &[String]) -> Res<Option<String>>
     let mut after = vec!["-b", block];
     after.extend(keys.iter().map(String::as_str));
     let p = run(&rex_argv(session, &["send-key"], &after), false)?;
-    Ok((!p.ok()).then(|| why_not(&p)))
+    Ok((!p.ok()).then(|| why_not(&p, "")))
 }
 
-/// Why typing into a pane failed, in a line.
-fn why_not(p: &Done) -> String {
+/// Why typing into a pane failed, in a line, never with what was typed.
+fn why_not(p: &Done, msg: &str) -> String {
     let said = bullpen_core::text::squash(if p.stderr.is_empty() { &p.stdout } else { &p.stderr });
+    let quotes = msg
+        .lines()
+        .map(bullpen_core::text::squash)
+        .any(|l| l.len() >= 4 && said.contains(&l));
     let why = if said.is_empty() {
         "typing into its pane failed".into()
+    } else if quotes {
+        "rex refused it (what it said quotes the message)".into()
     } else {
         said
     };
@@ -78,12 +84,12 @@ fn why_not(p: &Done) -> String {
 /// Type msg into a pane and press Enter. None if it went through, else why not.
 pub fn type_into(session: &str, block: &str, msg: &str) -> Res<Option<String>> {
     for argv in [
-        rex_argv(session, &["send"], &["-b", block, msg]),
+        rex_argv(session, &["send"], &["-b", block, "--", msg]),
         rex_argv(session, &["send-key"], &["-b", block, "enter"]),
     ] {
         let p = run(&argv, false)?;
         if !p.ok() {
-            return Ok(Some(why_not(&p)));
+            return Ok(Some(why_not(&p, msg)));
         }
     }
     Ok(None)

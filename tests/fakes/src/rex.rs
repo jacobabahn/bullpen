@@ -15,6 +15,8 @@
 //!   server_down, server_version, reload_fails, actions.json, focused
 //!   select_fails            `do session.select` fails (no app to show a session)
 //!
+//! A `send` of text that starts with `-` fails without `--` before it, as Rex's own does.
+//!
 //! It stops early (exit 1, reg.json left as it was) where the Python it replaces raised.
 
 use std::path::PathBuf;
@@ -170,6 +172,13 @@ impl Rex {
         let two = |x: &str, y: &str| a.len() >= 2 && a[0] == x && a[1] == y;
         if (first == "send" || first == "send-key") && self.file(&format!("send_fails_{}", opt(a, "-b")?)).exists() {
             return Err(exit_msg("rex: couldn't send to the block")); // what the tests make a pane refuse
+        }
+        if first == "send" && a[a.len() - 1].starts_with('-') && a[a.len().saturating_sub(2)] != "--" {
+            let msg = format!("Error: unknown shorthand flag: ' ' in {}", a[a.len() - 1]);
+            return Err(bullpen_fakes::Fail {
+                code: 2,
+                msg: Some(msg),
+            });
         }
         if first == "send-key" {
             let b = opt(a, "-b")?;

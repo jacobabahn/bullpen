@@ -71,3 +71,20 @@ fn with_state_carries_bullpens_settings_into_a_pane() {
         ["env", "BULLPEN_STATE=/s", "BULLPEN_REX=/x/rex", "bullpen", "board"]
     );
 }
+
+#[test]
+fn why_typing_failed_never_quotes_the_message() {
+    let done = |err: &str| bullpen_core::proc::Done {
+        code: 2,
+        stdout: String::new(),
+        stderr: err.into(),
+    };
+    let msg = "- first point\n- second point";
+    let why = why_not(
+        &done("Error: unknown shorthand flag: ' ' in - first point\nUsage: ..."),
+        msg,
+    );
+    assert!(!why.contains("first point"), "{why}");
+    assert_eq!(why_not(&done("block blk9 not found"), msg), "block blk9 not found");
+    assert_eq!(why_not(&done(""), msg), "typing into its pane failed");
+}
