@@ -30,7 +30,7 @@ pub fn line_still_waits_on_enter(agent: &Agent, outbox: &Path) -> Res<bool> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e.into()),
     };
-    let Some(line) = splitlines(&text).first().and_then(|l| unentered(l)) else {
+    let Some(line) = splitlines(&text).into_iter().find_map(unentered) else {
         return Ok(false);
     };
     if agent.typed_in_box()?.is_some_and(|t| box_holds_just(&t, line)) && agent.enter().is_err() {

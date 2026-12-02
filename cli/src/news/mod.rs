@@ -363,13 +363,19 @@ pub fn deliver(repo: &Repo) -> Res<bool> {
             done = false;
             continue;
         }
-        let lines = take_lines(&path)?;
+        let mut lines = take_lines(&path)?;
+        lines.retain(|l| enter::unentered(l).is_none());
         for (i, line) in lines.iter().enumerate() {
             match agent.type_message(&line.replace(LINE_BREAK, "\n")) {
                 Ok(Sent::Entered) => {}
                 Ok(Sent::NotEntered(_)) => {
-                    add_lines(&path, &[enter::mark(line)])?;
-                    add_lines(&path, &lines[i + 1..])?;
+                    let came_meanwhile = take_lines(&path)?;
+                    let marked = std::iter::once(enter::mark(line));
+                    let left: Vec<String> = marked
+                        .chain(lines[i + 1..].iter().cloned())
+                        .chain(came_meanwhile)
+                        .collect();
+                    add_lines(&path, &left)?;
                     done = false;
                     break;
                 }

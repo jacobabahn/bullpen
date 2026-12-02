@@ -292,6 +292,21 @@ class NewsTest(BullpenTest):
         self.bp("_flush")
         self.assertEqual(self.typed(), [("blk1", "Look at this"), ("blk1", "And then this")])
 
+    def test_a_line_waiting_on_its_enter_behind_newer_news_is_never_typed(self):
+        self.bp("up")
+        for box, enter_works in (("Look at this", True), ("", False)):
+            (self.fake / "screen_blk1").unlink(missing_ok=True)
+            self.queue_news("Newer")
+            outbox = next((self.tmp / "state").rglob("outbox-c1.txt"))
+            outbox.write_text("Newer\n\x15Look at this\nAnd then this\n")
+            self.in_box(box)
+            (self.fake / "on_enter_blk1").write_text("❯ \n")
+            typed, enters = len(self.typed()), self.enters()
+            self.bp("_flush")
+            self.assertEqual(self.typed()[typed:], [("blk1", "Newer"), ("blk1", "And then this")], box)
+            self.assertEqual(self.enters() - enters, 3 if enter_works else 2, box)
+            self.assertFalse(outbox.exists())
+
     def test_a_line_whose_text_failed_is_put_back_and_typed_later(self):
         self.bp("up")
         self.queue_news("Look at this", "And then this")
