@@ -1,7 +1,9 @@
 # bullpen desktop
 
-A read-only native window on `bullpen web`, built with [Rune](https://github.com/anomalyco/rune):
-a prototype, to judge Rune. What it does and how it works: [docs/desktop.md](../docs/desktop.md).
+A native window on `bullpen web`, built with [Rune](https://github.com/anomalyco/rune): a
+prototype, to judge Rune. It reads every chat, and sends messages, answers to a coordinator's
+questions and presses on a prompt as the page does. What it does and how it works:
+[docs/desktop.md](../docs/desktop.md).
 
 ## On a Mac
 
@@ -22,7 +24,8 @@ a prototype, to judge Rune. What it does and how it works: [docs/desktop.md](../
    or set `BULLPEN_DESKTOP_SERVER`. The Mac must be on the tailnet, logged in as a login that
    `web_users` lets in ([Who can use it](../docs/web.md#who-can-use-it)).
 
-Light or dark follows the system. Nothing in it can change anything: it only reads.
+Light or dark follows the system. What it sends goes to the server it reads, as the page's
+sends do: messages, replies and presses on a prompt, nothing else (no accept, drop or start).
 
 ## On Linux
 
@@ -39,8 +42,7 @@ package `build.rs` links the runtime library.
 
 ## What hasn't been tried
 
-It was built and checked on Linux, headless. It has never been run on a Mac, nor in a real
-window, nor against the real server: its code type-checks for `aarch64-apple-darwin`
-(`cargo check --target aarch64-apple-darwin`, with Rune's Metal backend and the rest of its
-macOS code), but it hasn't been linked or run there. Its first run on a Mac is the first run
-on a Mac.
+It's built and checked on Linux, headless, and it has run on a Mac against the real server,
+reading. Sending has been checked only against the stand-in: the first message sent from a
+Mac is the first one the real server takes from it. Where the window's buttons sit is
+checked with Rune's headless `--chrome`, which places them as macOS 26 does.

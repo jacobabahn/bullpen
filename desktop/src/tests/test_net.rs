@@ -51,3 +51,13 @@ fn a_reconnect_goes_on_from_where_the_chat_got_to() {
     w.follow(&serde_json::json!({"reset": true, "items": [], "cursor": 12, "transcript": "t2", "source": "title"}));
     assert!(events_url("https://h", &w, "s1.10").contains("cursor=12&transcript=t2&source=title"));
 }
+
+#[test]
+fn a_posts_origin_is_the_servers_own_address() {
+    assert_eq!(
+        origin("https://m7.example.ts.net:8445"),
+        "https://m7.example.ts.net:8445"
+    );
+    assert_eq!(origin("https://h.example.ts.net/"), "https://h.example.ts.net");
+    assert_eq!(origin("http://127.0.0.1:9000/x?y"), "http://127.0.0.1:9000");
+}

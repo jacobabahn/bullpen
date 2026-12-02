@@ -49,6 +49,19 @@ pub struct Row {
     pub state: &'static str,
     pub words: String,
     pub tone: Tone,
+    pub status: String,
+    pub group: String,
+    pub ask: Option<String>,
+}
+
+impl Row {
+    pub fn closed(&self) -> bool {
+        self.group == "done"
+    }
+
+    pub fn works(&self) -> bool {
+        self.status == "working"
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -110,10 +123,13 @@ fn coordinator_row(repo: &str, c: &Value) -> Row {
             repo: repo.into(),
             id: s(&c["id"]),
         },
-        title: format!("{repo} · {}", s(&c["id"])),
+        title: format!("{repo}'s coordinator"),
         state: coordinator_state(&word),
         words: s(&c["text"]),
         tone,
+        status: word,
+        group: s(&c["group"]),
+        ask: None,
     }
 }
 
@@ -140,7 +156,15 @@ fn task_row(repo: &str, t: &Value) -> Row {
         state,
         words: s(&t["words"]),
         tone,
+        ask: asked(task, &status),
+        status,
+        group: s(&t["group"]),
     }
+}
+
+fn asked(task: &Value, status: &str) -> Option<String> {
+    let asks = !matches!(task["ask"], Value::Null | Value::Bool(false)) && task["ask"] != "";
+    (status == "needs" && asks).then(|| s(&task["why"]))
 }
 
 pub fn status_of(status: &str) -> (&'static str, Tone) {

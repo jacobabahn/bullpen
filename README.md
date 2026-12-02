@@ -97,7 +97,7 @@ Requirements:
 - [Several repositories](docs/several-repositories.md): working across multiple repos
 - [Mission control](docs/mission.md): every repository on one screen (`cmd+;` `m`)
 - [bullpen web](docs/web.md): every coordinator and task as a page on your tailnet, through `tailscale serve`
-- [bullpen desktop](docs/desktop.md): a prototype, read-only native window on bullpen web, built with Rune
+- [bullpen desktop](docs/desktop.md): a prototype native window on bullpen web, built with Rune
 
 ### Workflows and automation
 

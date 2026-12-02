@@ -20,7 +20,7 @@ fn a_coordinator_heads_its_tasks_with_what_needs_you_first() {
     let s = sections(&fleet());
     assert_eq!(s.len(), 2);
     let head = s[0].head.as_ref().unwrap();
-    assert_eq!((head.title.as_str(), head.state), ("orchard · c1", "Working"));
+    assert_eq!((head.title.as_str(), head.state), ("orchard's coordinator", "Working"));
     let ids: Vec<_> = s[0].tasks.iter().map(|r| r.target.id.as_str()).collect();
     assert_eq!(ids, ["OR-3", "OR-2"]);
     assert_eq!(s[0].tasks[0].tone, Tone::Amber);

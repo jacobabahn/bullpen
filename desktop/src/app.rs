@@ -1,17 +1,20 @@
 //! The app's state, and how what the server sends changes it: `poll` takes in what the
 //! network threads heard (net.rs) each time they wake the app, and opening a row reads its
-//! chat and then watches it.
+//! chat and then watches it. What the person sends (send.rs) and presses on a prompt
+//! (prompt.rs) is posted from here.
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use rune::{Tx, Waker};
+use rune::{TextEdit, Tx, Waker};
 use rune_kit::Kit;
 use serde_json::Value;
 
-use crate::model::{Chat, Target, Working};
-use crate::net::{Incoming, Net, Request, Watch};
+use crate::model::{Chat, Row, Target, Working, row_for};
+use crate::net::{Incoming, Net, Posted, Request, Watch};
+use crate::prompt::Prompt;
+use crate::send::{Kind, Post, Sends, Typed};
 use crate::theme::pal;
 
 const RETRY: f64 = 3.0;
@@ -48,6 +51,14 @@ pub struct App {
     pub retry_at: Option<f64>,
     pub near_top: Rc<Cell<bool>>,
     pub kits: [Kit; 2],
+    pub draft: TextEdit,
+    pub drafts: HashMap<String, TextEdit>,
+    pub sends: Sends,
+    pub prompt: Prompt,
+    pub instead: bool,
+    pub clock: f64,
+    pub sends_wake: Option<f64>,
+    pub unseen_failure: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -77,6 +88,14 @@ impl App {
             retry_at: None,
             near_top: Rc::new(Cell::new(false)),
             kits: [pal(false).kit(), pal(true).kit()],
+            draft: TextEdit::default(),
+            drafts: HashMap::new(),
+            sends: Sends::default(),
+            prompt: Prompt::default(),
+            instead: false,
+            clock: 0.0,
+            sends_wake: None,
+            unseen_failure: String::new(),
         }
     }
 
@@ -101,6 +120,9 @@ impl App {
         self.working = Working::Unknown;
         self.earlier = false;
         self.retry_at = None;
+        self.prompt.reset();
+        self.instead = false;
+        self.unseen_failure.clear();
         if let Some(net) = &self.net {
             net.ask(Request::Chat {
                 generation: self.generation,
@@ -153,6 +175,18 @@ impl App {
                 self.working = Working::Unknown;
                 true
             }
+            Incoming::Posted { what, answer } => {
+                match what {
+                    Posted::Send { n, turn } => {
+                        let posts = self.sends.answered(n, turn, answer, clock);
+                        self.post_all(posts);
+                        self.settle(clock);
+                        self.say_failure_elsewhere(n);
+                    }
+                    Posted::Press(press) => self.instead |= self.prompt.pressed(press, answer),
+                }
+                true
+            }
             _ => false,
         }
     }
@@ -168,6 +202,7 @@ impl App {
                     source: chat.source.clone(),
                 };
                 self.chat = ChatState::Ready(chat);
+                self.settle(clock);
                 self.stream = self.generation;
                 if let Some(net) = &self.net {
                     net.watch(self.stream, watch);
@@ -186,16 +221,25 @@ impl App {
         let changed = match name {
             "fleet" => {
                 self.fleet = data;
+                if self.fleet["error"].is_null() {
+                    let fleet = &self.fleet;
+                    self.sends.answered_replies(|t| row_for(fleet, t).and_then(|r| r.ask));
+                }
                 true
             }
-            "chat" | "working" if self.stream != self.generation => false,
+            "chat" | "working" | "prompt" if self.stream != self.generation => false,
             "chat" => match &mut self.chat {
                 ChatState::Ready(chat) => {
                     chat.hear(&data);
+                    self.settle(clock);
                     true
                 }
                 _ => false,
             },
+            "prompt" => {
+                self.prompt.heard(data);
+                true
+            }
             "working" => {
                 self.working = Working::from(&data);
                 self.working_at = clock;
@@ -234,11 +278,132 @@ impl App {
     }
 }
 
+impl App {
+    pub fn row(&self) -> Option<Row> {
+        self.selected.as_ref().and_then(|t| row_for(&self.fleet, t))
+    }
+
+    pub fn off(&self) -> bool {
+        self.row().is_none_or(|r| r.closed())
+    }
+
+    fn settle(&mut self, clock: f64) {
+        if let (Some(target), ChatState::Ready(chat)) = (&self.selected, &self.chat) {
+            self.sends.settle(target, &chat.items, clock);
+        }
+    }
+
+    fn post_all(&self, posts: Vec<Post>) {
+        let Some(net) = &self.net else { return };
+        for p in posts {
+            net.post(Posted::Send { n: p.n, turn: p.turn }, &p.path, p.body);
+        }
+    }
+
+    pub fn send_box(&mut self, now: bool, clock: f64) {
+        let Some(target) = self.selected.clone() else { return };
+        if self.off() || self.draft.text.trim().is_empty() {
+            return;
+        }
+        let raw = std::mem::take(&mut self.draft.text);
+        self.draft.clear();
+        self.instead = false;
+        self.clock = clock;
+        let typed = Typed {
+            kind: Kind::Tell,
+            target: &target,
+            raw: &raw,
+            ask: "",
+            now: now && self.row().is_some_and(|r| r.works()),
+        };
+        let items = items_of(&self.selected, &self.chat, &target);
+        let posts = self.sends.put(typed, items, clock);
+        self.post_all(posts);
+    }
+
+    pub fn send_reply(&mut self, clock: f64) {
+        let (Some(target), Some(ask)) = (self.selected.clone(), self.row().and_then(|r| r.ask)) else {
+            return;
+        };
+        let Some(line) = self.drafts.get_mut(&target.key()) else {
+            return;
+        };
+        let raw = std::mem::take(&mut line.text);
+        line.clear();
+        self.clock = clock;
+        let typed = Typed {
+            kind: Kind::Reply,
+            target: &target,
+            raw: &raw,
+            ask: &ask,
+            now: false,
+        };
+        let posts = self.sends.put(typed, None, clock);
+        self.post_all(posts);
+    }
+
+    fn say_failure_elsewhere(&mut self, n: u64) {
+        let Some(send) = self.sends.of(n).filter(|s| s.failed()) else {
+            return;
+        };
+        if self.selected.as_ref() != Some(&send.target) {
+            self.unseen_failure = format!("{}: {}", send.target.id, send.why);
+        }
+    }
+
+    pub fn send_again(&mut self, n: u64, clock: f64) {
+        self.clock = clock;
+        let target = self.sends.of(n).map(|s| s.target.clone());
+        let items = target.as_ref().and_then(|t| items_of(&self.selected, &self.chat, t));
+        let posts = self.sends.retry(n, items, clock);
+        self.post_all(posts);
+    }
+
+    pub fn edit(&mut self, n: u64) {
+        let Some(send) = self.sends.of(n) else { return };
+        let (kind, key) = (send.kind, send.target.key());
+        let field = match kind {
+            Kind::Tell if !self.off() => &mut self.draft,
+            Kind::Reply if self.row().is_some_and(|r| r.ask.is_some()) => self.drafts.entry(key).or_default(),
+            _ => return,
+        };
+        let Some(raw) = self.sends.take_back(n) else { return };
+        let raw = raw.trim();
+        let sep = if kind == Kind::Reply { " " } else { "\n" };
+        let had = field.text.trim().to_string();
+        let words = if had.is_empty() {
+            raw.to_string()
+        } else {
+            format!("{raw}{sep}{had}")
+        };
+        *field = TextEdit::new(words);
+        field.set_caret(raw.len());
+    }
+
+    pub fn press(&mut self, key: &str, label: &str) {
+        let Some(target) = self.selected.clone() else { return };
+        let Some((press, path, body)) = self.prompt.press(&target, key, label) else {
+            return;
+        };
+        if let Some(net) = &self.net {
+            net.post(Posted::Press(press), &path, body);
+        }
+    }
+}
+
+fn items_of<'a>(selected: &Option<Target>, chat: &'a ChatState, target: &Target) -> Option<&'a [Value]> {
+    match chat {
+        ChatState::Ready(chat) if selected.as_ref() == Some(target) => Some(&chat.items),
+        _ => None,
+    }
+}
+
 pub fn setup(s: &mut App, waker: Waker) {
     s.waker = Some(waker);
 }
 
 pub fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
+    s.clock = clock;
     let mut changed = false;
     let heard: Vec<Incoming> = s.net.as_ref().map(|n| n.inbox.try_iter().collect()).unwrap_or_default();
     for message in heard {
@@ -255,7 +420,19 @@ pub fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
         Retry::Read => true,
         Retry::None => false,
     };
-    changed | retried | s.tick(clock, tx)
+    changed | retried | s.tick(clock, tx) | sent(s, clock, tx)
+}
+
+fn sent(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
+    let posts = s.sends.overdue(clock);
+    let late = !posts.is_empty() || s.sends_wake.is_some_and(|t| t <= clock);
+    s.post_all(posts);
+    s.settle(clock);
+    s.sends_wake = s.sends.wake(clock);
+    if let Some(due) = s.sends_wake {
+        tx.wake_at(due);
+    }
+    late
 }
 
 #[cfg(test)]

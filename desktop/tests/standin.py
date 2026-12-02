@@ -2,15 +2,20 @@
 """A stand-in for `bullpen web`, for checking bullpen desktop headless: plain HTTP on
 127.0.0.1, the routes the app reads (/api/fleet, /api/chat/{repo}/{id}, /events) in the
 shapes the server sends (web/src/fleet.rs, web/src/chat.rs, web/src/events.rs), with
-made-up content. On /events it sends the snapshot, then, watching a chat, a working line,
-a new item, a changed tool line and a snapshot where a task became ready. Every request's
-method and path goes to stdout, so a check can see the app only ever GETs.
+made-up content, and the POSTs it sends (/api/act/{repo}/{id}/{tell|reply|answer}). On
+/events it sends the snapshot, then, watching a chat, a working line, a new item, a changed
+tool line and a snapshot where a task became ready; watching OR-14, the prompt it's at. A
+POST is refused, as the server refuses it, without JSON, `X-Bullpen: 1` and this server's
+own address as its Origin; a message with "refuse" in it is refused as a busy agent's; one
+taken comes back to every stream watching its chat as a `you` item. Every request's method
+and path goes to stdout, a POST's with its body and those headers as JSON after it.
 
     python3 desktop/tests/standin.py PORT
 """
 
 import json
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -34,11 +39,25 @@ def repo(name, coordinators, tasks):
             "counts": {}, "tasks": tasks, "broken": [], "settings": {}}
 
 
+def asking(t, why):
+    t["task"]["ask"] = True
+    t["task"]["why"] = why
+    return t
+
+
+PROMPT = {"who": "worker", "question": "Do you want to proceed?", "id": "a1b2c3",
+          "options": [{"key": "1", "label": "Yes"}, {"key": "2", "label": "Yes, and don't ask again"},
+                      {"key": "3", "label": "No, and tell Claude what to do differently"}],
+          "asked": ["Bash command", "ls rows/", "List the rows"], "review": False, "draft": False}
+
+
 def fleet(later=False):
     harvest = ("ready", "Local branch b. Low risk.", "needs") if later else ("working", "Writing the column headings", "active")
     return {"repos": [
         repo("orchard", [coordinator("c1", "working")], [
             task("OR-14", "needs", "Pick the apple varieties to list", "Needs you (permission): Bash command: ls", "needs"),
+            asking(task("OR-16", "needs", "Weigh the crates", "Your coordinator asks: kilograms or pounds?", "needs"),
+                   "Kilograms or pounds for the crates?"),
             task("OR-12", harvest[0], "Export the season's harvest as a spreadsheet", harvest[1], harvest[2]),
             task("OR-15", "review", "Name the orchard's rows", "Full review on round 1 of 2.", "active"),
             task("OR-9", "done", "Count the crates", "Accepted. Merged into main.", "done"),
@@ -60,6 +79,7 @@ def chat_items():
         {"id": "you1", "at": STAMP, "kind": "you", "text": "Which columns does it need?",
          "parts": [{"text": "Which columns does it need?"}]},
     ]
+    long = "A long message from you, " + "with words that go on and on past the chat's right edge, " * 8 + "to the end."
     for i in range(30):
         items.append(said(i, f"<p>Part {i + 1}. The <strong>harvest</strong> has a row for each crate, "
                              f"and <code>weight_kg</code> is its weight.</p>"))
@@ -72,10 +92,43 @@ def chat_items():
                             {"id": "t2", "name": "Bash", "what": "cat rows/1.csv", "doing": "", "state": "failed",
                              "error": "No such file"}]})
     items.append({"id": "worked1", "at": STAMP, "kind": "worked", "ms": 64000, "text": "Worked for 1 min 4 s"})
+    items.append({"id": "youlong", "at": STAMP, "kind": "you", "text": long, "parts": [{"text": long}]})
     return items
 
 
 ITEMS = chat_items()
+SENT = []
+SENT_LOCK = threading.Lock()
+
+
+def body_of(handler):
+    n = int(handler.headers.get("Content-Length") or 0)
+    raw = handler.rfile.read(n) if n else b""
+    try:
+        return json.loads(raw or b"null")
+    except ValueError:
+        return None
+
+
+def own_page(handler):
+    """As the server's same-origin check (web/src/auth.rs): JSON, X-Bullpen: 1, its Origin."""
+    kind = (handler.headers.get("Content-Type") or "").split(";")[0].strip()
+    origin = handler.headers.get("Origin") or ""
+    return kind == "application/json" and handler.headers.get("X-Bullpen") == "1" \
+        and origin == f"http://{handler.headers.get('Host')}"
+
+
+def answer(action, rid, body):
+    text = (body or {}).get("text", "")
+    if action == "answer":
+        if (body or {}).get("prompt") != PROMPT["id"]:
+            return 409, {"ok": False, "error": "the prompt there now isn't that one: nothing was sent"}
+        return 200, {"ok": True, "said": f"pressed {body.get('key')}", "error": ""}
+    if not text.strip():
+        return 400, {"ok": False, "error": "say what? there's nothing to send"}
+    if "refuse" in text:
+        return 409, {"ok": False, "error": f"{rid} is busy: nothing was sent"}
+    return 200, {"ok": True, "said": f"sent to {rid}", "error": ""}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -96,8 +149,25 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        self.heard()
-        self.send_json({"error": "read-only"}, 405)
+        body = body_of(self)
+        seen = {"body": body, "type": self.headers.get("Content-Type"), "x-bullpen": self.headers.get("X-Bullpen"),
+                "origin": self.headers.get("Origin")}
+        print(f"POST {self.path} {json.dumps(seen)}", flush=True)
+        if not own_page(self):
+            self.send_response(403)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        parts = [unquote(p) for p in urlsplit(self.path).path.strip("/").split("/")]
+        if len(parts) != 5 or parts[:2] != ["api", "act"]:
+            return self.send_json({"ok": False, "error": "no such action"}, 404)
+        status, out = answer(parts[4], parts[3], body)
+        if out["ok"] and parts[4] == "tell":
+            with SENT_LOCK:
+                n = len(SENT) + 1
+                SENT.append((f"{parts[2]}/{parts[3]}", {"id": f"sent{n}", "at": STAMP, "kind": "you", "text": body["text"],
+                                                       "parts": [{"text": body["text"]}]}))
+        self.send_json(out, status)
 
     def do_GET(self):
         self.heard()
@@ -135,10 +205,16 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(f"event: {name}\nid: s1.{n[0]}\ndata: {json.dumps(data)}\n\n".encode())
             self.wfile.flush()
 
+        watch = q.get("watch", [""])[0]
+        chat = "/".join(watch.split("/")[:2])
+        with SENT_LOCK:
+            told = len(SENT)
         try:
             send("page", {"version": "standin"})
             send("fleet", fleet())
-            if "watch" in q:
+            if watch == "orchard/OR-14/worker":
+                send("prompt", PROMPT)
+            elif "watch" in q:
                 send("working", {"ms": 4000, "doing": "thinking", "tool": None})
                 time.sleep(1.0)
                 send("chat", {"items": [{"id": "said99", "at": STAMP, "kind": "said",
@@ -147,9 +223,18 @@ class Handler(BaseHTTPRequestHandler):
                 send("working", {"ms": 5000, "doing": None, "tool": {"text": "Bash: ls rows/", "at": STAMP}})
                 time.sleep(0.5)
                 send("fleet", fleet(later=True))
+            quiet = 0.0
             while True:
-                time.sleep(2)
-                send("ping", {})
+                time.sleep(0.1)
+                quiet += 0.1
+                with SENT_LOCK:
+                    new, told = SENT[told:], len(SENT)
+                items = [item for to, item in new if to == chat]
+                if items:
+                    send("chat", {"items": items, "cursor": 2000 + told, "transcript": "t1"})
+                if quiet >= 2:
+                    quiet = 0.0
+                    send("ping", {})
         except (BrokenPipeError, ConnectionResetError):
             pass
 

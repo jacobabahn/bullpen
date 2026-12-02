@@ -2,7 +2,9 @@
 //! the event stream on a thread of its own that reconnects from the last event's id. Both
 //! put what they heard in one channel and wake the app, whose `poll` takes it in. Each
 //! request and stream carries the generation it was made for (which chat was open), so what
-//! comes back for a chat that's been left is dropped there. Only GETs: nothing here sends.
+//! comes back for a chat that's been left is dropped there. A POST (a message, a reply, a
+//! press on a prompt) goes on a thread of its own, as the page posts it: JSON, `X-Bullpen: 1`,
+//! and the server's own address as its `Origin`, which its same-origin check asks for.
 
 use std::io::{BufRead, BufReader, Read};
 use std::ops::ControlFlow;
@@ -15,11 +17,14 @@ use rune::Waker;
 use serde_json::Value;
 
 use crate::model::Target;
+use crate::prompt::Press;
+use crate::send::Answer;
 use crate::sse;
 
 const QUIET: Duration = Duration::from_secs(40);
 const RETRY: Duration = Duration::from_secs(3);
 const LIMIT: u64 = 64 << 20;
+const POSTED: Duration = Duration::from_secs(120);
 
 pub enum Request {
     Chat {
@@ -51,6 +56,16 @@ pub enum Incoming {
         generation: u64,
         why: String,
     },
+    Posted {
+        what: Posted,
+        answer: Answer,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Posted {
+    Send { n: u64, turn: u64 },
+    Press(Press),
 }
 
 #[derive(Clone, Default)]
@@ -118,6 +133,23 @@ impl Net {
 
     pub fn ask(&self, request: Request) {
         let _ = self.requests.send(request);
+    }
+
+    pub fn post(&self, what: Posted, path: &str, body: serde_json::Value) {
+        let (base, out, wake) = (self.base.clone(), self.out.clone(), self.wake.clone());
+        let url = format!("{base}{path}");
+        let back = what.clone();
+        let spawned = std::thread::Builder::new().name("bullpen-post".into()).spawn(move || {
+            let answer = post_json(&base, &url, &body);
+            let _ = out.send(Incoming::Posted { what, answer });
+            wake();
+        });
+        if spawned.is_err() {
+            let _ = self.out.send(Incoming::Posted {
+                what: back,
+                answer: Answer::none(),
+            });
+        }
     }
 
     pub fn watch(&self, generation: u64, watch: Watch) {
@@ -201,6 +233,31 @@ pub fn get_json(base: &str, url: &str) -> Result<Value, String> {
         return Err(format!("{url} answered {status}"));
     }
     serde_json::from_slice(&body).map_err(|e| format!("{url}: {e}"))
+}
+
+fn post_json(base: &str, url: &str, body: &serde_json::Value) -> Answer {
+    let sent = agent(base, Some(POSTED))
+        .post(url)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json")
+        .header("X-Bullpen", "1")
+        .header("Origin", origin(base))
+        .send(body.to_string());
+    let Ok(mut resp) = sent else {
+        return Answer::none();
+    };
+    let status = resp.status().as_u16();
+    let mut read = Vec::new();
+    let _ = resp.body_mut().as_reader().take(LIMIT).read_to_end(&mut read);
+    let json: Option<serde_json::Value> = serde_json::from_slice(&read).ok();
+    Answer::read(status, json.as_ref())
+}
+
+pub fn origin(base: &str) -> String {
+    let rest = base.split_once("://").map_or(base, |(_, r)| r);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let scheme = base.split_once("://").map_or("https", |(s, _)| s);
+    format!("{scheme}://{host}")
 }
 
 fn stream(base: &str, generation: u64, mut watch: Watch, live: &AtomicU64, out: &Sender<Incoming>, wake: &Waker) {

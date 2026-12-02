@@ -1,7 +1,8 @@
 //! The chat: a header saying what's open, then its items as bullpen web's page draws them
 //! (your messages and the coordinator's as bubbles, what the agent said as Markdown, each run
-//! of tool calls as one line that opens on a press, dividers, errors) and the working line.
-//! Read-only: there's no message box. Older items load when it's scrolled to the top.
+//! of tool calls as one line that opens on a press, dividers, errors), what's sent until its
+//! item comes and the cards that ask (dock.rs), and the working line; the message box under
+//! it. Older items load when it's scrolled to the top.
 
 use rune::tok::type_;
 use rune::{El, ScrollSpec, col, el, row, text};
@@ -9,6 +10,7 @@ use rune_kit::{Kit, Markdown};
 use serde_json::Value;
 
 use crate::app::{App, ChatState};
+use crate::dock;
 use crate::model::{Chat, arr, row_for, s};
 use crate::theme::Pal;
 
@@ -19,7 +21,7 @@ pub fn view(st: &App, p: &Pal, kit: &Kit) -> El {
         ChatState::Failed(why) => note(&format!("The chat couldn't be read: {why}"), p),
         ChatState::Ready(chat) => items(st, chat, p, kit),
     };
-    col()
+    let main = col()
         .key("main")
         .grow(1.0)
         .h_full()
@@ -27,7 +29,11 @@ pub fn view(st: &App, p: &Pal, kit: &Kit) -> El {
         .min_h(0.0)
         .fill(p.page)
         .child(header(st, p))
-        .child(body)
+        .child(body);
+    match &st.selected {
+        Some(target) => main.child(dock::view(st, target, p)),
+        None => main,
+    }
 }
 
 fn note(words: &str, p: &Pal) -> El {
@@ -36,7 +42,7 @@ fn note(words: &str, p: &Pal) -> El {
         .grow(1.0)
         .w_full()
         .center()
-        .child(text(words).font(type_::BODY).color(p.ink3))
+        .child(text(words).font(type_::BODY).color(p.ink3).wrap())
 }
 
 fn header(st: &App, p: &Pal) -> El {
@@ -62,7 +68,7 @@ fn header(st: &App, p: &Pal) -> El {
         .px(20.0)
         .py(12.0)
         .gap(2.0)
-        .border(1.0, p.line)
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.line)
         .child(row_title(&title, color, p))
         .child(
             text(under.join(" · "))
@@ -115,10 +121,14 @@ fn items(st: &App, chat: &Chat, p: &Pal, kit: &Kit) -> El {
         );
     }
     if let Some(why) = &chat.why {
-        list = list.child(text(why).font(type_::BODY).color(p.ink3));
+        list = list.child(text(why).font(type_::BODY).color(p.ink3).wrap());
     }
     for item in &chat.items {
         list = list.child(one(st, item, p, kit));
+    }
+    if let Some(target) = &st.selected {
+        list = list.children(dock::bubbles(st, target, p));
+        list = list.children(dock::cards(st, target, p));
     }
     if let Some(line) = st.working_line() {
         list = list.child(text(line).key("chat/working").font(type_::LABEL).color(p.ink3));
@@ -154,7 +164,11 @@ fn one(st: &App, item: &Value, p: &Pal, kit: &Kit) -> El {
         "brief" => quiet(&format!("Brief: {}", s(&item["file"])), p),
         "news" => quiet(&s(&item["text"]), p),
         "question" => question(item, p),
-        "error" => text(s(&item["text"])).font(type_::BODY).color(p.red).selectable(true),
+        "error" => text(s(&item["text"]))
+            .font(type_::BODY)
+            .color(p.red)
+            .wrap_anywhere()
+            .selectable(true),
         "worked" | "compacted" | "interrupted" => divider(&s(&item["text"]), p),
         _ => quiet(&s(&item["text"]), p),
     };
@@ -177,11 +191,25 @@ fn typed(item: &Value) -> String {
 }
 
 fn bubble(words: &str, who: &str, fill: rune::Color, mine: bool, p: &Pal) -> El {
-    let mut b = col().max_w(620.0).px(12.0).py(8.0).gap(2.0).radius(10.0).fill(fill);
+    let mut b = col()
+        .max_w(620.0)
+        .min_w(0.0)
+        .shrink()
+        .px(12.0)
+        .py(8.0)
+        .gap(2.0)
+        .radius(10.0)
+        .fill(fill);
     if !who.is_empty() {
         b = b.child(text(who).font(type_::LABEL).color(p.ink2));
     }
-    b = b.child(text(words).font(type_::BODY).color(p.ink).selectable(true));
+    b = b.child(
+        text(words)
+            .font(type_::BODY)
+            .color(p.ink)
+            .wrap_anywhere()
+            .selectable(true),
+    );
     let r = row().w_full();
     if mine {
         r.child(el().grow(1.0)).child(b)
@@ -248,11 +276,18 @@ fn call_line(call: &Value, p: &Pal) -> El {
         text(format!("{}  {}", s(&call["name"]), s(&call["what"])))
             .font(type_::LABEL.mono())
             .color(color)
+            .wrap_anywhere()
             .selectable(true),
     );
     let error = s(&call["error"]);
     if !error.is_empty() {
-        c = c.child(text(error).font(type_::LABEL).color(p.red).selectable(true));
+        c = c.child(
+            text(error)
+                .font(type_::LABEL)
+                .color(p.red)
+                .wrap_anywhere()
+                .selectable(true),
+        );
     }
     c
 }
@@ -267,7 +302,7 @@ fn question(item: &Value, p: &Pal) -> El {
         .border(1.0, p.line);
     for q in arr(&item["questions"]) {
         let words = q["question"].as_str().map(String::from).unwrap_or_else(|| s(q));
-        c = c.child(text(words).font(type_::BODY).color(p.ink).selectable(true));
+        c = c.child(text(words).font(type_::BODY).color(p.ink).wrap().selectable(true));
     }
     for a in arr(&item["answers"]) {
         let words = a["answer"].as_str().map(String::from).unwrap_or_else(|| s(a));
@@ -275,6 +310,7 @@ fn question(item: &Value, p: &Pal) -> El {
             text(format!("→ {words}"))
                 .font(type_::BODY)
                 .color(p.ink2)
+                .wrap()
                 .selectable(true),
         );
     }
@@ -282,7 +318,11 @@ fn question(item: &Value, p: &Pal) -> El {
 }
 
 fn quiet(words: &str, p: &Pal) -> El {
-    text(words).font(type_::LABEL).color(p.ink3).selectable(true)
+    text(words)
+        .font(type_::LABEL)
+        .color(p.ink3)
+        .wrap_anywhere()
+        .selectable(true)
 }
 
 fn divider(words: &str, p: &Pal) -> El {

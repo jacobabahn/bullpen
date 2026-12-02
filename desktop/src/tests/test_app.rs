@@ -145,3 +145,81 @@ fn while_a_chat_loads_the_last_ones_stream_says_nothing_of_it() {
         "its snapshot still counts"
     );
 }
+
+fn fleet() -> Value {
+    json!({"repos": [{"name": "orchard", "coordinators": [{"id": "c1", "word": "working", "group": "active"}], "tasks": [
+        {"words": "", "group": "active", "task": {"id": "OR-1", "status": "working", "title": "A", "coordinator": "c1"}},
+        {"words": "", "group": "done", "task": {"id": "OR-2", "status": "done", "title": "B", "coordinator": "c1"}},
+    ]}]})
+}
+
+#[test]
+fn there_is_nothing_to_type_to_but_a_row_that_runs() {
+    let mut app = App::new("http://h".into());
+    app.open(target("OR-1"));
+    assert!(app.off(), "not in the snapshot yet");
+    app.hear(event(0, "fleet", fleet()), 0.0);
+    assert!(!app.off());
+    app.open(target("OR-2"));
+    assert!(app.off(), "closed");
+    app.draft = TextEdit::new("hello");
+    app.send_box(false, 0.0);
+    assert_eq!(app.draft.text, "hello", "nothing sent, and its words kept");
+}
+
+#[test]
+fn a_message_sent_shows_at_once_and_empties_the_box() {
+    let mut app = App::new("http://h".into());
+    app.hear(event(0, "fleet", fleet()), 0.0);
+    app.open(target("OR-1"));
+    app.draft = TextEdit::new("weigh them");
+    app.send_box(false, 1.0);
+    assert!(app.draft.text.is_empty());
+    let shown = app.sends.bubbles(&target("OR-1"), 1.0);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].text, "weigh them");
+}
+
+#[test]
+fn the_prompt_is_the_open_chats_and_goes_with_it() {
+    let mut app = App::new("http://h".into());
+    app.open(target("OR-1"));
+    app.hear(
+        Incoming::Chat {
+            generation: 1,
+            page: Ok(json!({"items": [], "cursor": 1})),
+        },
+        0.0,
+    );
+    app.hear(
+        event(1, "prompt", json!({"who": "worker", "id": "ab", "options": []})),
+        0.0,
+    );
+    assert!(app.prompt.card.is_some());
+    app.open(target("OR-2"));
+    assert!(app.prompt.card.is_none());
+    app.hear(event(1, "prompt", json!({"who": "worker", "id": "ab"})), 0.0);
+    assert!(
+        app.prompt.card.is_none(),
+        "the last chat's stream says nothing of this one"
+    );
+}
+
+#[test]
+fn a_message_refused_while_another_chat_is_open_is_said_under_its_box() {
+    let mut app = App::new("http://h".into());
+    app.hear(event(0, "fleet", fleet()), 0.0);
+    app.open(target("OR-1"));
+    app.draft = TextEdit::new("weigh them");
+    app.send_box(false, 1.0);
+    app.open(target("c1"));
+    let refused = crate::send::Answer::read(409, Some(&json!({"ok": false, "error": "busy: nothing was sent"})));
+    let posted = Incoming::Posted {
+        what: Posted::Send { n: 1, turn: 1 },
+        answer: refused,
+    };
+    assert!(app.hear(posted, 2.0));
+    assert_eq!(app.unseen_failure, "OR-1: Busy: nothing was sent.");
+    app.open(target("OR-1"));
+    assert!(app.unseen_failure.is_empty(), "its own chat shows it");
+}

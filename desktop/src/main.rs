@@ -1,12 +1,15 @@
-//! bullpen desktop: a read-only window on `bullpen web`, on Rune. The sidebar has every
-//! repository's coordinators and tasks, the main part the open one's chat, both kept up to
-//! date by the server's event stream. It only reads: it sends nothing (docs/desktop.md).
+//! bullpen desktop: a window on `bullpen web`, on Rune. The sidebar has every repository's
+//! coordinators and tasks, the main part the open one's chat with a message box under it,
+//! both kept up to date by the server's event stream (docs/desktop.md).
 
 mod app;
 mod chat;
+mod dock;
 mod html;
 mod model;
 mod net;
+mod prompt;
+mod send;
 mod side;
 mod sse;
 mod theme;
@@ -39,7 +42,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .w_full()
         .h_full()
         .fill(p.page)
-        .child(side::view(s, &p))
+        .child(side::view(s, &p, cx.titlebar_inset()))
         .child(chat::view(s, &p, kit))
 }
 
