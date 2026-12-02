@@ -127,3 +127,28 @@ fn whats_wanting_is_named_by_its_id_and_time() {
     );
     assert!(wanting(&s[5]).is_empty(), "ready isn't wanting");
 }
+
+#[test]
+fn a_count_goes_to_its_rows_as_the_page_does_longest_waiting_first_tasks_before_coordinators() {
+    let f = json!({"repos": [
+        {"name": "a", "dir": "/a", "coordinators": [{"id": "c1", "word": "blocked", "group": "needs", "at": 10}], "tasks": [
+            task("A-1", "ready", "needs", "c1", "2026-12-02T12:59:00Z"),
+            task("A-2", "needs", "needs", "c1", "2026-12-02T12:30:00Z"),
+            task("A-3", "ready", "needs", "c1", ""),
+        ]},
+        {"name": "b", "dir": "/b", "coordinators": [{"id": "c1", "word": "idle", "group": "active"}], "tasks": [
+            task("B-1", "ready", "needs", "c1", "2026-12-02T11:00:00Z"),
+            task("B-2", "finished", "needs", "c1", "2026-12-02T10:00:00Z"),
+            task("B-3", "needs", "needs", "c1", "2026-12-02T12:40:00Z"),
+        ]},
+    ]});
+    let all = sections(&f);
+    let ids = |kind| {
+        counted(&all, kind)
+            .into_iter()
+            .map(|t| format!("{}/{}", t.repo, t.id))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(Kind::Green), ["b/B-1", "a/A-1", "a/A-3", "b/B-2"]);
+    assert_eq!(ids(Kind::Amber), ["a/A-2", "b/B-3", "a/c1"]);
+}

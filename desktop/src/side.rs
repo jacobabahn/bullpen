@@ -11,7 +11,7 @@ use rune::{El, ScrollSpec, TextStyle, col, el, row, text};
 
 use crate::app::{App, Link};
 use crate::rows::{chevron, section};
-use crate::sections::{KINDS, Kind, Section, count_words, kind_of, sections, tally};
+use crate::sections::{KINDS, Kind, Section, count_words, counted, sections, tally};
 use crate::theme::Pal;
 
 const WINDOW_BUTTONS_BAND: f32 = 28.0;
@@ -243,12 +243,7 @@ pub fn chip(kind: Kind, words: &str, pill: Pill, p: &Pal) -> El {
 impl App {
     pub fn go_count(&mut self, kind: Kind) {
         let all = sections(&self.fleet);
-        let rows: Vec<_> = all
-            .iter()
-            .flat_map(|s| s.coord.iter().chain(&s.tasks))
-            .filter(|r| kind_of(r) == Some(kind))
-            .map(|r| r.target.clone())
-            .collect();
+        let rows = counted(&all, kind);
         if rows.is_empty() {
             return;
         }

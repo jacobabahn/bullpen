@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::model::{Row, arr, coordinator_row, s, task_row};
+use crate::model::{Row, Target, arr, coordinator_row, s, task_row};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Section {
@@ -202,6 +202,28 @@ pub fn coordinator_word(status: &str) -> &'static str {
         "gone" => "Gone",
         _ => "Not known",
     }
+}
+
+pub fn counted(all: &[Section], kind: Kind) -> Vec<Target> {
+    let mut rows: Vec<&Row> = all
+        .iter()
+        .flat_map(|s| s.coord.iter().chain(&s.tasks))
+        .filter(|r| kind_of(r) == Some(kind))
+        .collect();
+    let rank = |r: &Row| match r.status.as_str() {
+        _ if r.target.is_coordinator() => 3,
+        "needs" | "stopped" => 0,
+        "ready" => 1,
+        "finished" => 2,
+        _ => 4,
+    };
+    let since = |r: &Row| if r.since > 0.0 { r.since } else { f64::INFINITY };
+    rows.sort_by(|a, b| {
+        rank(a)
+            .cmp(&rank(b))
+            .then(since(a).partial_cmp(&since(b)).unwrap_or(Ordering::Equal))
+    });
+    rows.into_iter().map(|r| r.target.clone()).collect()
 }
 
 pub fn wanting(sec: &Section) -> Vec<String> {
