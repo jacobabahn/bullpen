@@ -61,6 +61,20 @@ pub struct Watch {
     pub source: Option<String>,
 }
 
+impl Watch {
+    pub fn follow(&mut self, chat: &Value) {
+        if let Some(c) = chat["cursor"].as_u64() {
+            self.cursor = Some(c);
+        }
+        if let Some(t) = chat["transcript"].as_str() {
+            self.transcript = Some(t.to_string());
+        }
+        if let Some(s) = chat["source"].as_str() {
+            self.source = Some(s.to_string());
+        }
+    }
+}
+
 pub struct Net {
     base: String,
     wake: Waker,
@@ -189,12 +203,12 @@ pub fn get_json(base: &str, url: &str) -> Result<Value, String> {
     serde_json::from_slice(&body).map_err(|e| format!("{url}: {e}"))
 }
 
-fn stream(base: &str, generation: u64, watch: Watch, live: &AtomicU64, out: &Sender<Incoming>, wake: &Waker) {
+fn stream(base: &str, generation: u64, mut watch: Watch, live: &AtomicU64, out: &Sender<Incoming>, wake: &Waker) {
     let mut last = String::new();
     let current = || live.load(Ordering::SeqCst) == generation;
     while current() {
         let url = events_url(base, &watch, &last);
-        let why = match read_events(base, &url, generation, &current, &mut last, out, wake) {
+        let why = match read_events(base, &url, generation, &current, (&mut last, &mut watch), out, wake) {
             Ok(()) => "the stream ended".to_string(),
             Err(e) => e,
         };
@@ -238,7 +252,7 @@ fn read_events(
     url: &str,
     generation: u64,
     current: &dyn Fn() -> bool,
-    last: &mut String,
+    (last, watch): (&mut String, &mut Watch),
     out: &Sender<Incoming>,
     wake: &Waker,
 ) -> Result<(), String> {
@@ -268,6 +282,9 @@ fn read_events(
             *last = event.id.clone();
         }
         let data = serde_json::from_str(&event.data).unwrap_or(Value::Null);
+        if event.name == "chat" {
+            watch.follow(&data);
+        }
         if out
             .send(Incoming::Event {
                 generation,

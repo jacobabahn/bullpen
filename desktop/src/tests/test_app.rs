@@ -85,3 +85,63 @@ fn a_tool_line_opens_and_closes() {
     app.toggle_tools("t1");
     assert!(app.open_tools.is_empty());
 }
+
+#[test]
+fn a_chat_that_failed_is_read_again_after_a_while() {
+    let mut app = App::new("http://h".into());
+    app.open(target("OR-1"));
+    app.hear(
+        Incoming::Chat {
+            generation: 1,
+            page: Err("refused".into()),
+        },
+        10.0,
+    );
+    assert!(matches!(app.chat, ChatState::Failed(_)));
+    assert_eq!(app.retry(11.0), Retry::At(13.0));
+    assert_eq!(app.retry(13.0), Retry::Read);
+    assert!(matches!(app.chat, ChatState::Loading));
+    assert_eq!(app.generation, 2);
+    assert_eq!(app.retry(20.0), Retry::None, "once read, it waits for the answer");
+}
+
+#[test]
+fn pressing_a_chat_that_failed_reads_it_again() {
+    let mut app = App::new("http://h".into());
+    app.open(target("OR-1"));
+    app.open(target("OR-1"));
+    assert_eq!(app.generation, 1, "one that's loading isn't read twice");
+    app.hear(
+        Incoming::Chat {
+            generation: 1,
+            page: Err("refused".into()),
+        },
+        0.0,
+    );
+    app.open(target("OR-1"));
+    assert!(matches!(app.chat, ChatState::Loading));
+    assert_eq!(app.generation, 2);
+}
+
+#[test]
+fn while_a_chat_loads_the_last_ones_stream_says_nothing_of_it() {
+    let mut app = App::new("http://h".into());
+    app.open(target("OR-1"));
+    app.hear(
+        Incoming::Chat {
+            generation: 1,
+            page: Ok(json!({"items": [], "cursor": 1})),
+        },
+        0.0,
+    );
+    app.open(target("OR-2"));
+    app.hear(
+        event(1, "working", json!({"ms": 1000, "doing": "thinking", "tool": null})),
+        0.0,
+    );
+    assert_eq!(app.working_line(), None);
+    assert!(
+        app.hear(event(1, "fleet", json!({"repos": []})), 0.0),
+        "its snapshot still counts"
+    );
+}

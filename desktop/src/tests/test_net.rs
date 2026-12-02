@@ -37,3 +37,17 @@ fn a_coordinator_is_watched_by_its_id_alone() {
     };
     assert_eq!(events_url("https://h", &w, ""), "https://h/events?watch=my%20repo/c4");
 }
+
+#[test]
+fn a_reconnect_goes_on_from_where_the_chat_got_to() {
+    let mut w = Watch {
+        target: Some(target("BP-3")),
+        cursor: Some(120),
+        transcript: Some("t1".into()),
+        source: Some("recorded".into()),
+    };
+    w.follow(&serde_json::json!({"items": [], "cursor": 480, "transcript": "t1"}));
+    assert!(events_url("https://h", &w, "s1.9").contains("cursor=480&transcript=t1&source=recorded"));
+    w.follow(&serde_json::json!({"reset": true, "items": [], "cursor": 12, "transcript": "t2", "source": "title"}));
+    assert!(events_url("https://h", &w, "s1.10").contains("cursor=12&transcript=t2&source=title"));
+}

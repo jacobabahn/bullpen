@@ -14,6 +14,15 @@ use crate::model::{Chat, Target, Working};
 use crate::net::{Incoming, Net, Request, Watch};
 use crate::theme::pal;
 
+const RETRY: f64 = 3.0;
+
+#[derive(Debug, PartialEq)]
+pub enum Retry {
+    None,
+    At(f64),
+    Read,
+}
+
 pub enum ChatState {
     Empty,
     Loading,
@@ -36,6 +45,7 @@ pub struct App {
     pub working_secs: u64,
     pub open_tools: HashSet<String>,
     pub earlier: bool,
+    pub retry_at: Option<f64>,
     pub near_top: Rc<Cell<bool>>,
     pub kits: [Kit; 2],
 }
@@ -64,6 +74,7 @@ impl App {
             working_secs: 0,
             open_tools: HashSet::new(),
             earlier: false,
+            retry_at: None,
             near_top: Rc::new(Cell::new(false)),
             kits: [pal(false).kit(), pal(true).kit()],
         }
@@ -77,14 +88,19 @@ impl App {
     }
 
     pub fn open(&mut self, target: Target) {
-        if self.selected.as_ref() == Some(&target) {
+        if self.selected.as_ref() == Some(&target) && !matches!(self.chat, ChatState::Failed(_)) {
             return;
         }
+        self.read(target);
+    }
+
+    fn read(&mut self, target: Target) {
         self.generation += 1;
         self.selected = Some(target.clone());
         self.chat = ChatState::Loading;
         self.working = Working::Unknown;
         self.earlier = false;
+        self.retry_at = None;
         if let Some(net) = &self.net {
             net.ask(Request::Chat {
                 generation: self.generation,
@@ -120,7 +136,7 @@ impl App {
     pub fn hear(&mut self, message: Incoming, clock: f64) -> bool {
         match message {
             Incoming::Chat { generation, page } if generation == self.generation => {
-                self.chat_page(page);
+                self.chat_page(page, clock);
                 true
             }
             Incoming::Earlier { generation, page } if generation == self.generation => {
@@ -141,7 +157,7 @@ impl App {
         }
     }
 
-    fn chat_page(&mut self, page: Result<Value, String>) {
+    fn chat_page(&mut self, page: Result<Value, String>, clock: f64) {
         match page {
             Ok(page) => {
                 let chat = Chat::from_page(&page);
@@ -157,7 +173,10 @@ impl App {
                     net.watch(self.stream, watch);
                 }
             }
-            Err(why) => self.chat = ChatState::Failed(why),
+            Err(why) => {
+                self.chat = ChatState::Failed(why);
+                self.retry_at = Some(clock + RETRY);
+            }
         }
     }
 
@@ -169,6 +188,7 @@ impl App {
                 self.fleet = data;
                 true
             }
+            "chat" | "working" if self.stream != self.generation => false,
             "chat" => match &mut self.chat {
                 ChatState::Ready(chat) => {
                     chat.hear(&data);
@@ -189,6 +209,17 @@ impl App {
 
     pub fn working_line(&self) -> Option<String> {
         self.working.line(self.working_secs * 1000)
+    }
+
+    pub fn retry(&mut self, clock: f64) -> Retry {
+        let (Some(due), Some(target)) = (self.retry_at, self.selected.clone()) else {
+            return Retry::None;
+        };
+        if clock < due {
+            return Retry::At(due);
+        }
+        self.read(target);
+        Retry::Read
     }
 
     fn tick(&mut self, clock: f64, tx: &mut Tx) -> bool {
@@ -216,7 +247,15 @@ pub fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
     if s.near_top.get() {
         s.ask_earlier();
     }
-    changed | s.tick(clock, tx)
+    let retried = match s.retry(clock) {
+        Retry::At(due) => {
+            tx.wake_at(due);
+            false
+        }
+        Retry::Read => true,
+        Retry::None => false,
+    };
+    changed | retried | s.tick(clock, tx)
 }
 
 #[cfg(test)]
