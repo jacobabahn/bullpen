@@ -1,24 +1,26 @@
 //! The app's state, and how what the server sends changes it: `poll` takes in what the
 //! network threads heard (net.rs) each time they wake the app, and opening a row reads its
-//! chat and then watches it. What the person sends (send.rs) and presses on a prompt
-//! (prompt.rs) is posted from here.
+//! chat and then watches it. What the person sends (send.rs), presses on a prompt
+//! (prompt.rs) and the task's actions (acts.rs) are posted from here.
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use rune::{TextEdit, Tx, Waker};
+use rune::{KeyEvent, TextEdit, Tx, Waker};
 use rune_kit::Kit;
 use serde_json::Value;
 
+use crate::acts::Acts;
 use crate::carry::{Hand, tick};
 use crate::fold::Fold;
-use crate::model::{Chat, Row, Target, Working, arr, row_for};
+use crate::model::{Chat, Row, Target, Working, arr, entry_for, row_for};
 use crate::net::{Incoming, Net, Posted, Request, Watch};
 use crate::order::Order;
 use crate::prompt::Prompt;
 use crate::sections::sections;
 use crate::send::{Kind, Post, Sends, Typed, wall_now};
+use crate::suggest::{Field, Suggest, Taken};
 use crate::theme::pal;
 use crate::width::Width;
 
@@ -70,6 +72,9 @@ pub struct App {
     pub order: Order,
     pub hand: Hand,
     pub side_scroll: Rc<Cell<[f32; 2]>>,
+    pub acts: Acts,
+    pub suggest: Suggest,
+    pub focus: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -113,6 +118,9 @@ impl App {
             order: Order::default(),
             hand: Hand::default(),
             side_scroll: Rc::new(Cell::new([0.0; 2])),
+            acts: Acts::default(),
+            suggest: Suggest::default(),
+            focus: None,
         }
     }
 
@@ -140,6 +148,8 @@ impl App {
         self.prompt.reset();
         self.instead = false;
         self.unseen_failure.clear();
+        self.suggest.reset();
+        self.acts.left();
         if let Some(net) = &self.net {
             net.ask(Request::Chat {
                 generation: self.generation,
@@ -189,6 +199,11 @@ impl App {
                 self.near_top.set(false);
                 true
             }
+            Incoming::Event { name, data, .. } if name == "done" => {
+                let again = self.acts.done(&data, clock);
+                self.ask_again(again);
+                true
+            }
             Incoming::Event { generation, name, data } if generation == self.stream => self.event(&name, data, clock),
             Incoming::Down { generation, why } if generation == self.stream => {
                 self.link = Link::Down(why);
@@ -207,6 +222,10 @@ impl App {
                         let here = self.selected.as_ref() == Some(&press.target);
                         let instead = self.prompt.pressed(press, answer);
                         self.instead |= here && instead;
+                    }
+                    Posted::Act(target) => {
+                        let again = self.acts.answered(&target, answer, clock);
+                        self.ask_again(again);
                     }
                 }
                 true
@@ -249,11 +268,18 @@ impl App {
                     let fleet = &self.fleet;
                     self.sends.answered_replies(|t| row_for(fleet, t).and_then(|r| r.ask));
                     self.fold.open_wanting(&sections(fleet));
+                    if self.acts.question(self.row().as_ref(), self.entry()).is_none() {
+                        self.acts.confirm = None;
+                    }
                 }
                 self.heard_fleet();
                 true
             }
-            "chat" | "working" | "prompt" if self.stream != self.generation => false,
+            "chat" | "working" | "prompt" | "suggestion" if self.stream != self.generation => false,
+            "suggestion" => {
+                self.suggest.heard(&data);
+                true
+            }
             "chat" => match &mut self.chat {
                 ChatState::Ready(chat) => {
                     chat.hear(&data);
@@ -334,6 +360,7 @@ impl App {
         let raw = std::mem::take(&mut self.draft.text);
         self.draft.clear();
         self.instead = false;
+        self.suggest.put_away();
         self.clock = clock;
         let typed = Typed {
             kind: Kind::Tell,
@@ -417,6 +444,118 @@ impl App {
     }
 }
 
+impl App {
+    pub fn entry(&self) -> Option<&Value> {
+        self.selected.as_ref().and_then(|t| entry_for(&self.fleet, t))
+    }
+
+    pub fn choose(&mut self, action: &str, tx: &mut Tx) {
+        let Some(r) = self.row().filter(|r| !r.target.is_coordinator()) else {
+            return;
+        };
+        if self.acts.running(&r.target).is_some() {
+            return;
+        }
+        if action == "accept" || action == "drop" {
+            self.acts.ask(action, &r);
+            if self.acts.question(Some(&r), self.entry()).is_some() {
+                tx.focus("confirm/yes", true);
+            } else {
+                self.acts.confirm = None;
+            }
+            return;
+        }
+        let posted = self.acts.run(&r.target, action, serde_json::json!({}), tx.clock());
+        self.post_act(&r.target, posted);
+    }
+
+    pub fn confirmed(&mut self, yes: bool, tx: &mut Tx) {
+        let r = self.row();
+        let target = self.acts.confirm.as_ref().map(|c| c.target.clone());
+        let entry = self.entry().cloned();
+        let posted = self.acts.answer(yes, r.as_ref(), entry.as_ref(), tx.clock());
+        if let Some(target) = target {
+            self.post_act(&target, posted);
+        }
+        tx.focus("say", false);
+    }
+
+    fn post_act(&self, target: &Target, posted: Option<(String, Value)>) {
+        let (Some(net), Some((path, body))) = (&self.net, posted) else {
+            return;
+        };
+        net.post(Posted::Act(target.clone()), &path, body);
+    }
+
+    fn ask_again(&mut self, again: Option<crate::acts::Confirm>) {
+        if let Some(c) = again
+            && self.acts.ask_again(c, self.selected.as_ref())
+        {
+            self.focus = Some("confirm/no");
+        }
+    }
+
+    pub fn field(&self) -> Field<'_> {
+        Field {
+            off: self.off(),
+            typed: &self.draft.text,
+            instead: self.instead,
+            prompt: self.prompt_first(),
+        }
+    }
+
+    fn prompt_first(&self) -> bool {
+        self.prompt.card.as_ref().is_some_and(|c| c["who"] != "reviewer")
+    }
+
+    pub fn suggestion(&self) -> Option<&str> {
+        self.suggest.shown(&self.field())
+    }
+
+    pub fn suggest_key(&mut self, key: &KeyEvent, repeat: bool) -> bool {
+        let (off, prompt) = (self.off(), self.prompt_first());
+        let field = Field {
+            off,
+            typed: &self.draft.text,
+            instead: self.instead,
+            prompt,
+        };
+        match self.suggest.key(key, repeat, &field) {
+            Some(Taken::Text(text)) => {
+                self.take(text);
+                true
+            }
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    pub fn take_suggestion(&mut self) {
+        if let Some(text) = self.suggestion().map(String::from) {
+            self.take(text);
+        }
+    }
+
+    fn take(&mut self, text: String) {
+        self.draft.insert(&text);
+    }
+}
+
+pub fn key(s: &mut App, key: &KeyEvent, tx: &mut Tx) -> bool {
+    let bare = !(key.mods.cmd || key.mods.ctrl || key.mods.alt || key.mods.shift);
+    if !bare || tx.text_focused() || key.key != rune::Key::Text("a".into()) {
+        return false;
+    }
+    if !s
+        .row()
+        .is_some_and(|r| crate::acts::strip(&r.status).is_some_and(|a| a.action == "accept"))
+    {
+        return false;
+    }
+    s.choose("accept", tx);
+    true
+}
+
 fn items_of<'a>(selected: &Option<Target>, chat: &'a ChatState, target: &Target) -> Option<&'a [Value]> {
     match chat {
         ChatState::Ready(chat) if selected.as_ref() == Some(target) => Some(&chat.items),
@@ -446,7 +585,24 @@ pub fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
         Retry::Read => true,
         Retry::None => false,
     };
-    changed | retried | s.tick(clock, tx) | sent(s, clock, tx) | aged(s, clock, tx) | tick(s, clock, tx)
+    changed
+        | retried
+        | s.tick(clock, tx)
+        | sent(s, clock, tx)
+        | aged(s, clock, tx)
+        | tick(s, clock, tx)
+        | acted(s, clock, tx)
+}
+
+fn acted(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
+    let changed = s.acts.expire(clock);
+    if let Some(due) = s.acts.wake() {
+        tx.wake_at(due);
+    }
+    if let Some(key) = s.focus.take() {
+        tx.focus(key, true);
+    }
+    changed
 }
 
 fn aged(s: &mut App, clock: f64, tx: &mut Tx) -> bool {

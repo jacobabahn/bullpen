@@ -3,7 +3,7 @@
 //! put what they heard in one channel and wake the app, whose `poll` takes it in. Each
 //! request and stream carries the generation it was made for (which chat was open), so what
 //! comes back for a chat that's been left is dropped there. A POST (a message, a reply, a
-//! press on a prompt) goes on a thread of its own, as the page posts it: JSON, `X-Bullpen: 1`,
+//! press on a prompt, one of the task's actions) goes on a thread of its own, as the page posts it: JSON, `X-Bullpen: 1`,
 //! and the server's own address as its `Origin`, which its same-origin check asks for.
 
 use std::io::{BufRead, BufReader, Read};
@@ -66,6 +66,7 @@ pub enum Incoming {
 pub enum Posted {
     Send { n: u64, turn: u64 },
     Press(Press),
+    Act(Target),
 }
 
 #[derive(Clone, Default)]

@@ -175,6 +175,14 @@ pub fn status_of(status: &str) -> (&'static str, Tone) {
     }
 }
 
+pub fn entry_for<'a>(fleet: &'a Value, target: &Target) -> Option<&'a Value> {
+    arr(&fleet["repos"])
+        .iter()
+        .filter(|r| r["name"] == target.repo.as_str())
+        .flat_map(|r| arr(&r["tasks"]))
+        .find(|t| t["task"]["id"] == target.id.as_str())
+}
+
 pub fn row_for(fleet: &Value, target: &Target) -> Option<Row> {
     crate::sections::sections(fleet)
         .into_iter()

@@ -3,9 +3,14 @@
 127.0.0.1, the routes the app reads (/api/fleet, /api/chat/{repo}/{id}, /events) in the
 shapes the server sends (web/src/fleet.rs, web/src/chat.rs, web/src/events.rs), with
 made-up content (`--calm`: a snapshot where nothing needs you; `--moved`: one where a coordinator
-has gone, one has a new number and one is new), and the POSTs it sends (/api/act/{repo}/{id}/{tell|reply|answer}). On
-/events it sends the snapshot, then, watching a chat, a working line, a new item, a changed
-tool line and a snapshot where a task became ready; watching OR-14, the prompt it's at. A
+has gone, one has a new number and one is new), and the POSTs it sends
+(/api/act/{repo}/{id}/{tell|reply|answer|accept|start|resume|drop}). On /events it sends the
+snapshot, then, watching a chat, a working line, a new item, a changed tool line and a
+snapshot where a task became ready; watching OR-14, the prompt it's at; watching OR-15, the
+message Claude Code suggests. Each task has the board's questions (`confirm`). Accept, start,
+resume and drop answer `running` at once, and a second later every stream hears their `done`
+and a snapshot where the task has moved on; a task's first drop without `force` is refused
+for its worktree's uncommitted changes. A
 POST is refused, as the server refuses it, without JSON, `X-Bullpen: 1` and this server's
 own address as its Origin; a message with "refuse" in it is refused as a busy agent's; one
 taken comes back to every stream watching its chat as a `you` item. Every request's method
@@ -24,6 +29,13 @@ from urllib.parse import parse_qs, unquote, urlsplit
 STAMP = "2026-06-10T10:00:00Z"
 CALM = False
 MOVED = False
+SUGGESTION = "Run the tests again"
+SLOW = {"accept", "start", "resume", "drop"}
+MOVES = {"accept": ("done", "Accepted."), "start": ("working", ""), "resume": ("working", ""), "drop": ("dropped", "Dropped.")}
+STATUS = {}
+REFUSED = set()
+DONE = []
+DONE_LOCK = threading.Lock()
 
 
 def ago(secs):
@@ -32,9 +44,29 @@ def ago(secs):
 
 
 def task(tid, status, title, words, group, coordinator="c1", since=0):
-    return {"mark": "", "words": words, "group": group, "doing": None,
+    if tid in STATUS:
+        status, words = STATUS[tid]
+        group = "done" if status in ("done", "dropped") else "active"
+    return {"mark": "", "words": words, "group": group, "doing": None, "confirm": confirm(status),
             "task": {"id": tid, "status": status, "title": title, "coordinator": coordinator,
                      "updated": ago(since), "since": ago(since)}}
+
+
+def confirm(status):
+    """The board's questions, as web/src/fleet.rs's confirm gives them."""
+    accept = {"ready": {"ask": "Accept and merge?", "risky": False},
+              "finished": {"ask": "Close it and remove its worktree?", "risky": False}}.get(status)
+    return {"accept": accept, "drop": {"ask": "Drop it?", "risky": True},
+            "force": {"ask": "Discard uncommitted changes?", "risky": True}}
+
+
+def failing(t, pr):
+    t["task"]["pr"] = pr
+    t["task"]["diffstat"] = "+40 -3"
+    if t["confirm"]["accept"]:
+        t["confirm"]["accept"] = {"ask": "Checks failing. Accept and merge anyway?", "risky": True}
+    t["confirm"]["drop"]["ask"] = "Drop it and close PR #29?"
+    return t
 
 
 def coordinator(cid, word, group="active", text="", block=None, since=0):
@@ -84,8 +116,8 @@ def fleet(later=False):
             task("LR-5", "todo", "Light the lamps at dusk", "Not started. s starts it.", "active"),
         ]),
         repo("millpond", [coordinator("c2", "gone")], [
-            risky(task("MP-3", "ready", "Let the wheel turn at night", "PR #29, approved by follow-up review. Medium risk: the gate's timing.",
-                       "needs", "c2", since=3600), "medium", "the gate's timing"),
+            failing(risky(task("MP-3", "ready", "Let the wheel turn at night", "PR #29, approved by follow-up review. Medium risk: the gate's timing.",
+                               "needs", "c2", since=3600), "medium", "the gate's timing"), "https://github.com/o/millpond/pull/29"),
             task("MP-4", "todo", "Oil the wheel", "Waits on MP-3. s starts it.", "active", "c2"),
         ]),
         repo("ferry", [coordinator("c1", "idle", block="b-orchard")], []),
@@ -167,6 +199,33 @@ def own_page(handler):
         and origin == f"http://{handler.headers.get('Host')}"
 
 
+def act(repo_name, rid, action, body):
+    """A slow action: `running` now, its `done` a second later, to every stream."""
+    with DONE_LOCK:
+        n = len(DONE) + 1
+    name = f"s1.{n}"
+    force = bool((body or {}).get("force"))
+    refused = action == "drop" and not force and rid not in REFUSED
+    if refused:
+        REFUSED.add(rid)
+
+    def end():
+        time.sleep(1.0)
+        done = {"act": name, "repo": repo_name, "task": rid, "action": action, "ok": not refused, "said": "", "error": "",
+                "force": refused}
+        if refused:
+            done["error"] = f"{rid}'s worktree has uncommitted changes: drop --force discards them"
+        else:
+            done["said"] = {"accept": f"Accepted {rid}.", "drop": f"Dropped {rid}.", "start": f"Started {rid}.",
+                            "resume": f"Resumed {rid}."}[action]
+            STATUS[rid] = MOVES[action]
+        with DONE_LOCK:
+            DONE.append(done)
+
+    threading.Thread(target=end, daemon=True).start()
+    return 200, {"ok": True, "running": True, "act": name, "said": "", "error": ""}
+
+
 def answer(action, rid, body):
     text = (body or {}).get("text", "")
     if action == "answer":
@@ -210,7 +269,10 @@ class Handler(BaseHTTPRequestHandler):
         parts = [unquote(p) for p in urlsplit(self.path).path.strip("/").split("/")]
         if len(parts) != 5 or parts[:2] != ["api", "act"]:
             return self.send_json({"ok": False, "error": "no such action"}, 404)
-        status, out = answer(parts[4], parts[3], body)
+        if parts[4] in SLOW:
+            status, out = act(parts[2], parts[3], parts[4], body)
+        else:
+            status, out = answer(parts[4], parts[3], body)
         if out["ok"] and parts[4] == "tell":
             with SENT_LOCK:
                 n = len(SENT) + 1
@@ -258,12 +320,16 @@ class Handler(BaseHTTPRequestHandler):
         chat = "/".join(watch.split("/")[:2])
         with SENT_LOCK:
             told = len(SENT)
+        with DONE_LOCK:
+            ended = len(DONE)
         try:
             send("page", {"version": "standin"})
             send("fleet", fleet())
             if watch == "orchard/OR-14/worker":
                 send("prompt", PROMPT)
             elif "watch" in q:
+                if watch == "orchard/OR-15/worker":
+                    send("suggestion", SUGGESTION)
                 send("working", {"ms": 4000, "doing": "thinking", "tool": None})
                 time.sleep(1.0)
                 send("chat", {"items": [{"id": "said99", "at": STAMP, "kind": "said",
@@ -281,6 +347,12 @@ class Handler(BaseHTTPRequestHandler):
                 items = [item for to, item in new if to == chat]
                 if items:
                     send("chat", {"items": items, "cursor": 2000 + told, "transcript": "t1"})
+                with DONE_LOCK:
+                    dones, ended = DONE[ended:], len(DONE)
+                for done in dones:
+                    send("done", done)
+                if dones:
+                    send("fleet", fleet())
                 if quiet >= 2:
                     quiet = 0.0
                     send("ping", {})

@@ -293,7 +293,7 @@ fn task(s: &App, r: &Row, p: &Pal) -> El {
         tx = tx.child(words.mt(2.0));
     }
     let target = r.target.clone();
-    c.child(mark_of(&r.mark(), r.state, p).mt(2.0))
+    c.child(mark_of(&s.acts.mark(r), r.state, p).mt(2.0))
         .child(tx)
         .on_press_tx(move |s: &mut App, tx| {
             s.open(target.clone());

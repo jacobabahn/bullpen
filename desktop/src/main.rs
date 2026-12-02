@@ -2,6 +2,7 @@
 //! coordinators and tasks, the main part the open one's chat with a message box under it,
 //! both kept up to date by the server's event stream (docs/desktop.md).
 
+mod acts;
 mod app;
 mod carry;
 mod chat;
@@ -19,6 +20,8 @@ mod send;
 mod settings;
 mod side;
 mod sse;
+mod strip;
+mod suggest;
 mod theme;
 mod width;
 mod words;
@@ -54,6 +57,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .fill(p.page)
         .child(side::view(s, &p, cx.titlebar_inset(), window))
         .child(chat::view(s, &p, kit))
+        .children(strip::overlays(s, &p))
 }
 
 fn main() {
@@ -61,6 +65,7 @@ fn main() {
     let spec = AppSpec {
         setup: Some(app::setup),
         poll: Some(app::poll),
+        on_key: Some(app::key),
         ..AppSpec::new("bullpen", (1180.0, 760.0), || unreachable!(), view)
     };
     let app = rune::App::new(spec);

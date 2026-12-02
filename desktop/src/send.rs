@@ -131,6 +131,8 @@ pub struct Answer {
     pub unknown: bool,
     pub lost: bool,
     pub bare: bool,
+    pub running: bool,
+    pub act: String,
 }
 
 impl Answer {
@@ -148,6 +150,8 @@ impl Answer {
             said: s(&body["said"]),
             error: s(&body["error"]),
             unknown: body["unknown"] == true,
+            running: body["running"] == true,
+            act: s(&body["act"]),
             ..Answer::default()
         }
     }

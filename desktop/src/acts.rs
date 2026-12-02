@@ -1,0 +1,283 @@
+//! The task's actions, as bullpen web's page has them (web/src/page/act.js, strip.js,
+//! head.js): Accept (Close for a finished task), Start, Resume, and Drop. Accept and Drop ask
+//! first, in the board's words from the snapshot's `confirm`; a drop the worktree refuses asks
+//! again, to drop anyway. Each answers `{ok, running: true, act}` at once and ends as a `done`
+//! event, ours when its `act` is the one our POST was answered with; meanwhile the row's mark
+//! spins and none of its actions can be pressed. What it said shows for a few seconds. Plain
+//! state: app.rs posts what this says to and feeds back what came.
+
+use std::collections::HashMap;
+
+use serde_json::{Value, json};
+
+use crate::model::{Row, Target, s};
+use crate::send::{Answer, act_path};
+
+const GIVE_UP: f64 = 5.0 * 60.0;
+const SHOWN: f64 = 4.0;
+const SHOWN_BAD: f64 = 7.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    Go,
+    Primary,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Act {
+    pub action: &'static str,
+    pub label: &'static str,
+    pub look: Look,
+}
+
+pub fn strip(status: &str) -> Option<Act> {
+    let (action, label, look) = match status {
+        "ready" => ("accept", "Accept", Look::Go),
+        "finished" => ("accept", "Close", Look::Go),
+        "stopped" => ("resume", "Resume", Look::Primary),
+        "todo" => ("start", "Start", Look::Primary),
+        _ => return None,
+    };
+    Some(Act { action, label, look })
+}
+
+pub fn drops(status: &str) -> bool {
+    matches!(status, "todo" | "stopped" | "ready" | "finished")
+}
+
+pub fn doing(action: &str) -> &'static str {
+    match action {
+        "accept" => "Accepting…",
+        "drop" => "Dropping…",
+        "start" => "Starting…",
+        "resume" => "Resuming…",
+        _ => "Working…",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Running {
+    action: String,
+    id: Option<String>,
+    early: Vec<Value>,
+    until: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Confirm {
+    pub action: String,
+    pub target: Target,
+    pub status: String,
+    pub force: bool,
+    pub error: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Question {
+    pub ask: String,
+    pub risky: bool,
+    pub verb: &'static str,
+    pub error: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Toast {
+    pub text: String,
+    pub bad: bool,
+    until: f64,
+}
+
+#[derive(Default)]
+pub struct Acts {
+    running: HashMap<String, Running>,
+    pub confirm: Option<Confirm>,
+    pub toast: Option<Toast>,
+    pub menu: bool,
+}
+
+impl Acts {
+    pub fn running(&self, target: &Target) -> Option<&str> {
+        self.running.get(&target.key()).map(|r| r.action.as_str())
+    }
+
+    pub fn mark(&self, r: &Row) -> String {
+        if self.running.contains_key(&r.target.key()) {
+            "working".into()
+        } else {
+            r.mark()
+        }
+    }
+
+    pub fn ask(&mut self, action: &str, row: &Row) {
+        self.menu = false;
+        self.confirm = Some(Confirm {
+            action: action.into(),
+            target: row.target.clone(),
+            status: row.status.clone(),
+            force: false,
+            error: String::new(),
+        });
+    }
+
+    pub fn question(&self, row: Option<&Row>, entry: Option<&Value>) -> Option<Question> {
+        let c = self.confirm.as_ref()?;
+        let (row, entry) = (row?, entry?);
+        if row.target != c.target || !(c.force || row.status == c.status) {
+            return None;
+        }
+        let which = if c.force {
+            "force"
+        } else if c.action == "accept" {
+            "accept"
+        } else {
+            "drop"
+        };
+        let q = &entry["confirm"][which];
+        let ask = s(&q["ask"]);
+        if ask.is_empty() {
+            return None;
+        }
+        let verb = if c.force {
+            "Drop anyway"
+        } else if c.action == "drop" {
+            "Drop"
+        } else if row.status == "finished" {
+            "Close"
+        } else {
+            "Accept"
+        };
+        Some(Question {
+            ask,
+            risky: q["risky"] == true,
+            verb,
+            error: c.error.clone(),
+        })
+    }
+
+    pub fn answer(
+        &mut self,
+        yes: bool,
+        row: Option<&Row>,
+        entry: Option<&Value>,
+        clock: f64,
+    ) -> Option<(String, Value)> {
+        let asked = self.question(row, entry).is_some();
+        let c = self.confirm.take()?;
+        if !yes || !asked {
+            return None;
+        }
+        let body = if c.force { json!({"force": true}) } else { json!({}) };
+        self.run(&c.target, &c.action, body, clock)
+    }
+
+    pub fn run(&mut self, target: &Target, action: &str, body: Value, clock: f64) -> Option<(String, Value)> {
+        self.menu = false;
+        let key = target.key();
+        if self.running.contains_key(&key) {
+            return None;
+        }
+        self.running.insert(
+            key,
+            Running {
+                action: action.into(),
+                id: None,
+                early: vec![],
+                until: clock + GIVE_UP,
+            },
+        );
+        Some((act_path(target, action), body))
+    }
+
+    pub fn answered(&mut self, target: &Target, out: Answer, clock: f64) -> Option<Confirm> {
+        let key = target.key();
+        if !out.running {
+            self.running.remove(&key);
+            if !out.ok {
+                let error = if out.error.is_empty() {
+                    "It didn't work.".to_string()
+                } else {
+                    out.error
+                };
+                self.say(error, true, clock);
+            } else if !out.said.is_empty() {
+                self.say(out.said, false, clock);
+            }
+            return None;
+        }
+        let early = match self.running.get_mut(&key) {
+            Some(r) => {
+                r.id = Some(out.act);
+                std::mem::take(&mut r.early)
+            }
+            None => return None,
+        };
+        early.into_iter().filter_map(|d| self.done(&d, clock)).last()
+    }
+
+    pub fn done(&mut self, d: &Value, clock: f64) -> Option<Confirm> {
+        let target = Target {
+            repo: s(&d["repo"]),
+            id: s(&d["task"]),
+        };
+        let key = target.key();
+        let r = self.running.get_mut(&key)?;
+        let Some(id) = &r.id else {
+            r.early.push(d.clone());
+            return None;
+        };
+        if *id != s(&d["act"]) {
+            return None;
+        }
+        self.running.remove(&key);
+        let ok = d["ok"] == true;
+        let text = match (ok, s(&d["said"])) {
+            (true, said) if !said.is_empty() => said,
+            (true, _) => format!("{}: done", target.id),
+            (false, _) => format!("{}: {}", target.id, s(&d["error"])),
+        };
+        self.say(text, !ok, clock);
+        (s(&d["action"]) == "drop" && d["force"] == true).then(|| Confirm {
+            action: "drop".into(),
+            target,
+            status: String::new(),
+            force: true,
+            error: s(&d["error"]),
+        })
+    }
+
+    pub fn ask_again(&mut self, c: Confirm, open: Option<&Target>) -> bool {
+        let here = open == Some(&c.target);
+        if here {
+            self.confirm = Some(c);
+        }
+        here
+    }
+
+    fn say(&mut self, text: String, bad: bool, clock: f64) {
+        let until = clock + if bad { SHOWN_BAD } else { SHOWN };
+        self.toast = Some(Toast { text, bad, until });
+    }
+
+    pub fn expire(&mut self, clock: f64) -> bool {
+        let before = (self.running.len(), self.toast.is_some());
+        self.running.retain(|_, r| r.until > clock);
+        if self.toast.as_ref().is_some_and(|t| t.until <= clock) {
+            self.toast = None;
+        }
+        before != (self.running.len(), self.toast.is_some())
+    }
+
+    pub fn wake(&self) -> Option<f64> {
+        let ends = self.running.values().map(|r| r.until);
+        ends.chain(self.toast.as_ref().map(|t| t.until)).reduce(f64::min)
+    }
+
+    pub fn left(&mut self) {
+        self.confirm = None;
+        self.menu = false;
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/test_acts.rs"]
+mod tests;

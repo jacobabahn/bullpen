@@ -40,11 +40,11 @@ def start_standin(port, log, *more):
     raise SystemExit("the stand-in didn't start")
 
 
-def run(port, tmp, name, events, theme, marks, more=(), settings=None):
+def run(port, tmp, name, events, theme, marks, more=(), settings=None, size="1180x760"):
     script = tmp / f"{name}.json"
     script.write_text(json.dumps({"events": events}))
     tree = tmp / f"{name}.tree.json"
-    args = [str(APP), "--realtime", "--script", str(script), "--tree", str(tree), "--size", "1180x760", "--theme", theme, *more]
+    args = [str(APP), "--realtime", "--script", str(script), "--tree", str(tree), "--size", size, "--theme", theme, *more]
     if marks:
         args += ["--tree-at", ",".join(f"mark:{m}" for m in marks)]
     home = str(tmp / "settings" / (settings or name))
@@ -68,6 +68,10 @@ def posted(log):
             _, path, seen = line.split(" ", 2)
             out.append(dict(json.loads(seen), path=path))
     return out
+
+
+def label_of(tree, key):
+    return by_key(tree).get(key, {}).get("label")
 
 
 def text_of(tree, key):
@@ -132,6 +136,7 @@ def main():
             reading = len((tmp / "standin.log").read_text().splitlines())
             sending(port, tmp)
             asking(port, tmp)
+            suggesting(port, tmp)
         finally:
             standin.kill()
             standin.wait()
@@ -157,6 +162,7 @@ def main():
               any(p["path"] == "/api/act/orchard/OR-16/reply" and p["body"]["text"] == "Kilograms" for p in posts))
         check("Edit sends nothing", len(posts) == 5)
         calm(tmp)
+        acting(tmp)
     if FAILED:
         raise SystemExit(f"{len(FAILED)} failed")
 
@@ -170,7 +176,7 @@ def light(port, tmp):
         {"t": 3.1, "type": "drag", "key": "item/said29", "to": "item/said99", "dur": 0.4},
         {"t": 4.0, "type": "mark", "name": "end"},
     ]
-    opened, tools, end = run(port, tmp, "light", events, "light", ["opened", "tools"])
+    opened, tools, end = run(port, tmp, "light", events, "light", ["opened", "tools"], size="1180x860")
     keys = by_key(opened)
     check("the sidebar has each coordinator and its tasks",
           all(f"row/{r}" in keys for r in ["orchard/c1", "orchard/OR-14", "orchard/OR-12", "orchard/OR-15", "lanternroom/c1", "lanternroom/LR-4", "lanternroom/LR-5"]))
@@ -187,6 +193,7 @@ def light(port, tmp):
     check("Done is in the nest, with its tasks", keys["side/done0"]["rect"][0] == keys["row/orchard/OR-12"]["rect"][0]
           and keys["side/done0"]["label"] == "Done: 1")
     check("the header says what's open", by_key(opened)["head/under"]["text"] == "OR-12 · Working · orchard")
+    check("a working task has no strip and no ⋯", "strip" not in keys and "head/more" not in keys)
     check("the chat's last page is read", "item/said14" in keys and "item/said13" not in keys)
     check("what the agent said is Markdown: a list, a table, a fence",
           {"variety", "Column", 'fn main() {\n    println!("harvest");\n}'} <= set(texts(opened)))
@@ -198,6 +205,8 @@ def light(port, tmp):
           and final["item/said99"]["rect"][1] > final["item/worked1"]["rect"][1])
     check("the working line says what it does", any(t.startswith("Working · ") and t.endswith("Bash: ls rows/") for t in texts(end)))
     check("at the end, it hasn't loaded the items before", "item/brief" not in final and "chat/earlier" in final)
+    check("one that became ready has Accept above the box", label_of(end, "strip/accept") == "Accept"
+          and final["strip"]["rect"][1] < final["composer"]["rect"][1])
     check("the stream is live: a green dot, and no word", final["side/live"]["label"] == "Live"
           and final["side/live"]["fill"] == "#2c7a4bff" and "side/link" not in final)
     long = under(end, "item/youlong")
@@ -221,6 +230,7 @@ def dark(port, tmp):
     check("the dark side is themes.css's", keys["side"].get("fill") == "#1d221fff")
     check("a coordinator's chat opens from its row", keys["head/under"]["text"].startswith("c1 · Working"))
     check("its header names it once", keys["head/title"]["text"] == "orchard's coordinator")
+    check("a coordinator has no strip and no ⋯", "strip" not in keys and "head/more" not in keys)
     check("nothing is under a Mac's window buttons", "traffic lights at" in RUNS["dark"]
           and " 0 overlapping elements" in RUNS["dark"])
     check("nothing is under the box when there's nothing to warn about, taking no space",
@@ -527,19 +537,172 @@ def edge(port, tmp):
 
 
 def calm(tmp):
-    port = free_port()
-    with open(tmp / "calm.log", "w") as log:
-        standin = start_standin(port, log, "--calm")
-        try:
-            (end,) = run(port, tmp, "calm", [{"t": 1.0, "type": "mark", "name": "end"}], "light", [])
-        finally:
-            standin.kill()
-            standin.wait()
+    port, log, standin = own_standin(tmp, "calm", "--calm")
+    events = [
+        {"t": 1.0, "type": "mark", "name": "start"},
+        {"t": 1.1, "type": "tap", "key": "row/orchard/OR-21", "wait_s": 5},
+        {"t": 2.0, "type": "tap", "key": "strip/accept"},
+        {"t": 2.4, "type": "mark", "name": "asked"},
+        {"t": 2.5, "type": "tap", "key": "confirm/yes"},
+        {"t": 2.7, "type": "mark", "name": "closing"},
+        {"t": 4.0, "type": "mark", "name": "end"},
+    ]
+    try:
+        end, asked, closing, _ = run(port, tmp, "calm", events, "light", ["start", "asked", "closing"])
+    finally:
+        standin.kill()
+        standin.wait()
+        log.close()
+    keys = by_key(asked)
+    check("a finished task's strip has Close, which asks first, not red",
+          keys["strip/accept"]["label"] == "Close" and text_of(asked, "confirm/ask") == "OR-21: Close it and remove its worktree?"
+          and keys["confirm/ask"]["color"] != "#b4321fff" and keys["confirm/yes"]["label"] == "Close")
+    check("Close is an accept", [p["path"] for p in posted((tmp / "calm.log").read_text().splitlines())] == ["/api/act/orchard/OR-21/accept"]
+          and by_key(closing)["strip/accept"]["label"] == "Accepting…")
     keys = by_key(end)
     check("with nothing needing you, the top says so beside what's ready",
           keys["side/calm"]["text"] == "Nothing needs you" and keys["side/count/green"]["label"] == "2 ready: go to the next"
           and "side/count/amber" not in keys and keys["side/count/green"]["rect"][0] > keys["side/calm"]["rect"][0])
     check("a finished one's mark is the board's", mark_of(end, "row/orchard/OR-21") == "finished")
+
+
+def own_standin(tmp, name, *more):
+    port = free_port()
+    log = open(tmp / f"{name}.log", "w")
+    return port, log, start_standin(port, log, *more)
+
+
+def acting(tmp):
+    port, log, standin = own_standin(tmp, "acting")
+    events = [
+        {"t": 0.5, "type": "tap", "key": "row/millpond/MP-4", "wait_s": 5},
+        {"t": 1.2, "type": "tap", "key": "head/more"},
+        {"t": 1.4, "type": "key", "name": "Escape"},
+        {"t": 1.6, "type": "mark", "name": "esc"},
+        {"t": 1.7, "type": "tap", "key": "head/more"},
+        {"t": 1.9, "type": "tap", "key": "chat/items"},
+        {"t": 2.1, "type": "mark", "name": "outside"},
+        {"t": 2.2, "type": "tap", "key": "head/more"},
+        {"t": 2.4, "type": "mark", "name": "menu"},
+        {"t": 2.5, "type": "tap", "key": "menu/drop"},
+        {"t": 2.9, "type": "mark", "name": "drop"},
+        {"t": 3.0, "type": "tap", "key": "confirm/yes"},
+        {"t": 3.3, "type": "mark", "name": "dropping"},
+        {"t": 4.8, "type": "mark", "name": "refused"},
+        {"t": 4.9, "type": "tap", "key": "confirm/yes"},
+        {"t": 6.4, "type": "mark", "name": "dropped"},
+        {"t": 6.5, "type": "tap", "key": "row/millpond/MP-3", "wait_s": 5},
+        {"t": 7.4, "type": "mark", "name": "ready"},
+        {"t": 7.5, "type": "tap", "key": "strip/accept"},
+        {"t": 7.9, "type": "mark", "name": "asked"},
+        {"t": 8.0, "type": "tap", "key": "confirm/no"},
+        {"t": 8.4, "type": "mark", "name": "cancelled"},
+        {"t": 8.5, "type": "key", "name": "a"},
+        {"t": 8.7, "type": "mark", "name": "typed"},
+        {"t": 8.8, "type": "key", "name": "Escape"},
+        {"t": 8.9, "type": "key", "name": "a"},
+        {"t": 9.3, "type": "mark", "name": "key"},
+        {"t": 9.4, "type": "tap", "key": "confirm/yes"},
+        {"t": 9.7, "type": "mark", "name": "running"},
+        {"t": 11.3, "type": "mark", "name": "accepted"},
+        {"t": 11.4, "type": "tap", "key": "row/lanternroom/LR-5", "wait_s": 5},
+        {"t": 12.3, "type": "mark", "name": "queued"},
+        {"t": 12.4, "type": "tap", "key": "strip/start"},
+        {"t": 12.7, "type": "mark", "name": "starting"},
+        {"t": 12.8, "type": "tap", "key": "row/lanternroom/LR-4", "wait_s": 5},
+        {"t": 13.7, "type": "mark", "name": "stopped"},
+        {"t": 13.8, "type": "tap", "key": "strip/resume"},
+        {"t": 15.4, "type": "mark", "name": "end"},
+    ]
+    marks = ["esc", "outside", "menu", "drop", "dropping", "refused", "dropped", "ready", "asked", "cancelled", "typed", "key", "running", "accepted",
+             "queued", "starting", "stopped"]
+    try:
+        trees = run(port, tmp, "acting", events, "light", marks)
+    finally:
+        standin.kill()
+        standin.wait()
+        log.close()
+    at = dict(zip(marks + ["end"], trees))
+    keys = {m: by_key(tree) for m, tree in at.items()}
+    red = "#b4321fff"
+    check("Esc, or a press outside it, closes the ⋯ menu, Esc giving the keyboard back to ⋯",
+          "menu" not in keys["esc"] and keys["esc"]["head/more"]["focused"] and "menu" not in keys["outside"])
+    check("a queued task's strip has Start, and its ⋯ has Drop",
+          label_of(at["menu"], "strip/start") == "Start" and keys["menu"]["menu/drop"]["focused"])
+    check("Drop asks first, in the board's words, red",
+          text_of(at["drop"], "confirm/ask") == "MP-4: Drop it?" and keys["drop"]["confirm/ask"]["color"] == red
+          and keys["drop"]["confirm/yes"]["label"] == "Drop" and keys["drop"]["confirm/yes"]["focused"])
+    check("while a drop runs, ⋯ and the strip say so, its mark spins, and nothing can be pressed",
+          keys["dropping"]["head/more"]["label"] == "More (Dropping…)" and "Dropping…" in texts(at["dropping"])
+          and mark_of(at["dropping"], "row/millpond/MP-4") == "working" and not keys["dropping"]["strip/start"]["focusable"]
+          and "confirm" not in keys["dropping"])
+    check("a drop the worktree refused asks again, to drop anyway, with why, Cancel first",
+          text_of(at["refused"], "confirm/ask") == "MP-4: Discard uncommitted changes?"
+          and text_of(at["refused"], "confirm/error") == "MP-4's worktree has uncommitted changes: drop --force discards them"
+          and keys["refused"]["confirm/yes"]["label"] == "Drop anyway" and keys["refused"]["confirm/no"]["focused"]
+          and keys["refused"]["toast"]["fill"] == red)
+    check("what an action said shows", text_of(at["dropped"], "head/under").startswith("MP-4 · Dropped")
+          and keys["dropped"]["toast"]["label"] == "Dropped MP-4." and "strip" not in keys["dropped"])
+    check("a ready task's strip has its risk, its size, its pull request and Accept",
+          label_of(at["ready"], "strip/accept") == "Accept" and "head/more" in keys["ready"]
+          and {"Medium risk", "+40 -3", "Pull request #29"} <= set(texts(at["ready"])))
+    check("Accept asks first, red when it's risky", text_of(at["asked"], "confirm/ask") == "MP-3: Checks failing. Accept and merge anyway?"
+          and keys["asked"]["confirm/ask"]["color"] == red)
+    check("Cancel sends nothing and puts the question away", "confirm" not in keys["cancelled"])
+    check("a typed in the message box is typed, and asks nothing", text_of(at["typed"], "say") == "a" and "confirm" not in keys["typed"])
+    check("a, outside the message box, asks to accept", keys["key"]["confirm/yes"]["focused"]
+          and text_of(at["key"], "confirm/ask").startswith("MP-3: Checks failing"))
+    check("while an accept runs its button says so and can't be pressed, and its row's mark spins",
+          keys["running"]["strip/accept"]["label"] == "Accepting…" and not keys["running"]["strip/accept"]["focusable"]
+          and mark_of(at["running"], "row/millpond/MP-3") == "working" and state_of(at["running"], "row/millpond/MP-3") == "Ready")
+    check("its done ends it", keys["accepted"]["toast"]["label"] == "Accepted MP-3." and "strip" not in keys["accepted"])
+    check("Start goes without asking", label_of(at["queued"], "strip/start") == "Start"
+          and keys["starting"]["strip/start"]["label"] == "Starting…" and "confirm" not in keys["starting"])
+    check("a stopped task's strip has Resume", label_of(at["stopped"], "strip/resume") == "Resume"
+          and keys["end"]["toast"]["label"] == "Resumed LR-4.")
+    posts = [(p["path"], p["body"]) for p in posted((tmp / "acting.log").read_text().splitlines())]
+    check("each action is posted once, as the page posts it, a drop anyway with force",
+          posts == [("/api/act/millpond/MP-4/drop", {}), ("/api/act/millpond/MP-4/drop", {"force": True}),
+                    ("/api/act/millpond/MP-3/accept", {}), ("/api/act/lanternroom/LR-5/start", {}),
+                    ("/api/act/lanternroom/LR-4/resume", {})])
+
+
+def suggesting(port, tmp):
+    events = [
+        {"t": 0.5, "type": "tap", "key": "row/orchard/OR-15", "wait_s": 5},
+        {"t": 1.5, "type": "mark", "name": "shown"},
+        {"t": 1.6, "type": "key", "name": "Tab"},
+        {"t": 1.9, "type": "mark", "name": "tab"},
+        {"t": 2.0, "type": "key", "name": "a", "cmd": True},
+        {"t": 2.1, "type": "key", "name": "Backspace"},
+        {"t": 2.4, "type": "mark", "name": "cleared"},
+        {"t": 2.5, "type": "key", "name": "ArrowRight"},
+        {"t": 2.8, "type": "mark", "name": "right"},
+        {"t": 2.9, "type": "key", "name": "a", "cmd": True},
+        {"t": 3.0, "type": "key", "name": "Backspace"},
+        {"t": 3.1, "type": "type", "text": "x"},
+        {"t": 3.4, "type": "mark", "name": "typing"},
+        {"t": 3.5, "type": "key", "name": "Backspace"},
+        {"t": 3.8, "type": "mark", "name": "back"},
+        {"t": 3.9, "type": "key", "name": "Escape"},
+        {"t": 4.2, "type": "mark", "name": "esc"},
+        {"t": 4.3, "type": "key", "name": "Tab"},
+        {"t": 4.6, "type": "mark", "name": "end"},
+    ]
+    marks = ["shown", "tab", "cleared", "right", "typing", "back", "esc"]
+    at = dict(zip(marks + ["end"], run(port, tmp, "suggesting", events, "light", marks)))
+    said = "Run the tests again"
+    shown = lambda m: said in (by_key(at[m])["say"].get("description") or "") and "take" in by_key(at[m])
+    check("the message suggested is in the empty box, with Tab", shown("shown") and not text_of(at["shown"], "say"))
+    check("a task in review has no strip and no ⋯", "strip" not in by_key(at["shown"]) and "head/more" not in by_key(at["shown"]))
+    check("Tab puts it in the box, to edit or send", text_of(at["tab"], "say") == said and not shown("tab")
+          and by_key(at["tab"])["say"]["focused"])
+    check("the box emptied, it's back", shown("cleared"))
+    check("→ puts it in the box too", text_of(at["right"], "say") == said)
+    check("typing hides it, and it's back when the box is empty", text_of(at["typing"], "say") == "x" and not shown("typing")
+          and shown("back"))
+    check("Esc puts it away, in the box", not shown("esc") and by_key(at["esc"])["say"]["focused"])
+    check("put away, Tab moves on and takes nothing", not text_of(at["end"], "say") and not by_key(at["end"])["say"]["focused"])
 
 
 if __name__ == "__main__":

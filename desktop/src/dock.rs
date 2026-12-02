@@ -1,4 +1,5 @@
-//! Sending, drawn: the message box under the chat, with a warning under it when there is one
+//! Sending, drawn: the message box under the chat, with the task's strip over it (strip.rs),
+//! the message suggested faint in it (suggest.rs) and a warning under it when there is one
 //! (bullpen web's composer, web/src/page/composer.js), the bubbles of what's sent until the
 //! chat has it, and the cards that ask at the chat's end: a prompt's options, and a
 //! coordinator's question about the task with its answer line (cards.js).
@@ -10,14 +11,16 @@ use crate::app::{App, ChatState};
 use crate::model::{Row, Target, arr, s};
 use crate::prompt::Pressed;
 use crate::send::Send;
+use crate::strip;
 use crate::theme::Pal;
 
 pub fn view(st: &App, target: &Target, p: &Pal) -> El {
     let off = st.off();
-    let field = text_input(&st.draft, type_::BODY)
+    let suggested = st.suggestion();
+    let mut field = text_input(&st.draft, type_::BODY)
         .key("say")
         .label("Message")
-        .placeholder(placeholder(st, target), p.ink3)
+        .placeholder(suggested.map_or_else(|| placeholder(st, target), String::from), p.ink3)
         .color(p.ink)
         .disabled(off)
         .read_only(off)
@@ -28,6 +31,9 @@ pub fn view(st: &App, target: &Target, p: &Pal) -> El {
             tx.request_poll();
         })
         .on_input_key(|s: &mut App, key: &KeyEvent, tx| {
+            if s.suggest_key(key, tx.key_repeat()) {
+                return true;
+            }
             if key.key != Key::Enter || !(key.mods.cmd || key.mods.ctrl) {
                 return false;
             }
@@ -35,6 +41,9 @@ pub fn view(st: &App, target: &Target, p: &Pal) -> El {
             tx.request_poll();
             true
         });
+    if let Some(text) = suggested {
+        field = field.description(format!("Suggested message: {text}. Tab takes it, Escape puts it away."));
+    }
     let typed = !off && !st.draft.text.trim().is_empty();
     let send = el()
         .key("send")
@@ -66,6 +75,7 @@ pub fn view(st: &App, target: &Target, p: &Pal) -> El {
         .border(1.0, p.line)
         .center_y()
         .child(col().grow(1.0).min_w(0.0).child(auto_grow(field, 1, 8)))
+        .children(suggested.map(|_| take(p)))
         .child(send);
     let mut inner = col()
         .w_full()
@@ -75,6 +85,7 @@ pub fn view(st: &App, target: &Target, p: &Pal) -> El {
         .pt(10.0)
         .pb(12.0)
         .gap(6.0)
+        .children(strip::view(st, p))
         .child(boxed);
     if let Some((words, warn)) = warning(st, target, off) {
         inner = inner.child(
@@ -86,6 +97,22 @@ pub fn view(st: &App, target: &Target, p: &Pal) -> El {
         );
     }
     col().key("dock").w_full().fill(p.page).child(inner)
+}
+
+fn take(p: &Pal) -> El {
+    el().key("take")
+        .role("button")
+        .label("Use the suggested message")
+        .focusable(false)
+        .px(6.0)
+        .py(1.0)
+        .radius(4.0)
+        .border(1.0, p.line)
+        .child(text("Tab").font(type_::LABEL.mono()).color(p.ink3))
+        .on_press_tx(|s: &mut App, tx| {
+            s.take_suggestion();
+            tx.focus("say", false);
+        })
 }
 
 fn placeholder(st: &App, target: &Target) -> String {

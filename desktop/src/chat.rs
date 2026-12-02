@@ -2,7 +2,7 @@
 //! (your messages and the coordinator's as bubbles, what the agent said as Markdown, each run
 //! of tool calls as one line that opens on a press, dividers, errors), what's sent until its
 //! item comes and the cards that ask (dock.rs), and the working line; the message box under
-//! it. Older items load when it's scrolled to the top.
+//! it. The header's ⋯ is strip.rs's. Older items load when it's scrolled to the top.
 
 use rune::tok::type_;
 use rune::{El, ScrollSpec, col, el, row, text};
@@ -12,6 +12,7 @@ use serde_json::Value;
 use crate::app::{App, ChatState};
 use crate::dock;
 use crate::model::{Chat, arr, row_for, s};
+use crate::strip;
 use crate::theme::Pal;
 
 pub fn view(st: &App, p: &Pal, kit: &Kit) -> El {
@@ -49,26 +50,23 @@ fn header(st: &App, p: &Pal) -> El {
     let Some(target) = &st.selected else {
         return el().key("head");
     };
-    let row = row_for(&st.fleet, target);
-    let title = row
+    let shown = row_for(&st.fleet, target);
+    let title = shown
         .as_ref()
         .map(|r| r.title.clone())
         .unwrap_or_else(|| target.id.clone());
     let mut under = vec![target.id.clone()];
-    if let Some(r) = &row {
+    if let Some(r) = &shown {
         under.push(r.state.to_string());
     }
     if !target.is_coordinator() {
         under.push(target.repo.clone());
     }
-    let color = row.map(|r| p.tone(r.tone)).unwrap_or(p.ink3);
-    col()
-        .key("head")
-        .w_full()
-        .px(20.0)
-        .py(12.0)
+    let color = shown.map(|r| p.tone(r.tone)).unwrap_or(p.ink3);
+    let about = col()
+        .grow(1.0)
+        .min_w(0.0)
         .gap(2.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.line)
         .child(row_title(&title, color, p))
         .child(
             text(under.join(" · "))
@@ -76,7 +74,20 @@ fn header(st: &App, p: &Pal) -> El {
                 .font(type_::LABEL)
                 .color(p.ink2)
                 .truncate(),
-        )
+        );
+    let head = row()
+        .key("head")
+        .w_full()
+        .px(20.0)
+        .py(12.0)
+        .gap(12.0)
+        .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.line)
+        .child(about);
+    match strip::more(st, p) {
+        Some(more) => head.child(more),
+        None => head,
+    }
 }
 
 fn row_title(title: &str, color: rune::Color, p: &Pal) -> El {
