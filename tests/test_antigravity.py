@@ -562,13 +562,14 @@ class AntigravityTest(BullpenTest):
         self.assertEqual(self.bp("_suggestion", tid).stdout, "null\n")
         self.assertEqual(self.bp("_turn", tid).stdout, "false\n")
         self.record(blk, "working")
-        self.assertEqual(json.loads(self.bp("_turn", tid).stdout), {"secs": None, "doing": None, "tool": None})
+        runs = {"secs": None, "line": False, "doing": None, "tool": None}
+        self.assertEqual(json.loads(self.bp("_turn", tid).stdout), runs)
 
     def test_a_coordinator_that_waits_for_its_news_isnt_said_to_work(self):
         self.bp("config", "--news", "wake")
         self.bp("up")
         self.record("blk1", "working")
-        runs = {"secs": None, "doing": None, "tool": None}
+        runs = {"secs": None, "line": False, "doing": None, "tool": None}
         self.assertEqual(json.loads(self.bp("_turn", "--coordinator", "c1").stdout), runs)
         proc = subprocess.Popen([str(BULLPEN), "news", "--wait", "--every", "0.05"], cwd=self.repo, text=True,
                                 env={**self.env, "REX_BLOCK": "blk1"}, stdout=subprocess.PIPE)
