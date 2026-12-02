@@ -51,8 +51,27 @@ What the page's sidebar has, drawn the same way:
   the tasks closed lately, newest first.
 - **Quiet**, at the end: the sections whose coordinator is gone with nothing waiting on
   you, folded, each closed until it's opened (and its Done open when that's all it has).
+- **Its width** is set by dragging its right edge, which has a resize cursor and a line
+  on hover: from 260 pt to what leaves the main part 420, as the page's. Esc during a drag
+  puts it back, and a double-click sets the usual 356. The edge takes the keyboard too, once
+  it's pressed or reached with Tab: left and right move it 16 pt, Home and End go to its
+  limits, Enter sets the usual. The row at the top of the list stays where it is meanwhile
+  (Rune's scroll anchoring, which skips the sections' headers stuck there; the page keeps
+  the first whole row under them instead, so a row half under a header can move a little
+  here). A window too small for the width shows what fits, and a bigger one has it back,
+  without changing what's kept.
 - What's open and closed is kept while the app runs (the page keeps it in the browser).
-  The ages move on each minute.
+  The ages move on each minute. The width is kept across launches: see
+  [What it keeps](#what-it-keeps).
+
+## What it keeps
+
+The sidebar's width, in `settings.json` in the platform's place for an app's settings:
+`~/Library/Application Support/bullpen-desktop/` on a Mac, `%APPDATA%\bullpen-desktop\` on
+Windows, and `$XDG_CONFIG_HOME/bullpen-desktop/` (or `~/.config/bullpen-desktop/`) elsewhere
+(`desktop/src/settings.rs`). It's written when a drag, a key or a double-click sets a new
+width, and read at the start; a file that's missing or can't be read, or a width under 260,
+means the usual 356. One that can't be written leaves the width as it is for the run.
 
 ## Sending
 
@@ -140,16 +159,19 @@ certificates).
 
 - `cd desktop && ../bin/bullpen-cargo test`: the HTML into Markdown, the event stream's
   lines, the sidebar's sections, their lines and counts, a row's words and age, what's open
-  and closed, merging a chat's items, the stream's address, the generations, what's sent and
-  when (one at a time, refused, unknown, Retry, Edit, its item), a prompt's presses, and a
-  POST's `Origin`.
+  and closed, the sidebar's width and its limits, what's kept and read back, merging a
+  chat's items, the stream's address, the generations, what's sent and when (one at a time,
+  refused, unknown, Retry, Edit, its item), a prompt's presses, and a POST's `Origin`.
 - `python3 desktop/tests/check.py`, after a debug build: it starts a stand-in server
   (`desktop/tests/standin.py`, plain HTTP on 127.0.0.1, made-up content in the server's
   shapes, refusing a POST without the headers the server's check asks for; `--calm`, a
   snapshot where nothing needs you) and runs the app headless with Rune's tooling
   (`--realtime --script --tree`, and `--chrome` for what's under a Mac's window buttons): it
   presses rows, folds and opens sections, Done and Quiet, presses a count, scrolls the
-  sidebar, opens a tool line, drags a selection, scrolls to the top, types and sends
-  messages, has one refused and edits it, presses a prompt's option and answers a
-  coordinator's question, and checks the element trees, that reading only GETs, and every
-  POST the stand-in heard. It never takes a picture and never reaches the real server.
+  sidebar, drags its edge (its limits, Esc, a double-click, its keys, a smaller window, the
+  list's place, and the width read back at the next start), opens a tool line, drags a
+  selection, scrolls to the top, types and sends messages, has one refused and edits it,
+  presses a prompt's option and answers a coordinator's question, and checks the element
+  trees, that reading only GETs, and every POST the stand-in heard. Each run has `HOME`,
+  `XDG_CONFIG_HOME` and `APPDATA` in a scratch folder of its own, so it keeps its settings
+  there. It never takes a picture and never reaches the real server.

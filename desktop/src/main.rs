@@ -14,9 +14,11 @@ mod prompt;
 mod rows;
 mod sections;
 mod send;
+mod settings;
 mod side;
 mod sse;
 mod theme;
+mod width;
 mod words;
 
 use rune::{AppSpec, Cx, El, row};
@@ -43,11 +45,12 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let dark = cx.system_dark();
     let p = theme::pal(dark);
     let kit = &s.kits[usize::from(dark)];
+    let (window, _) = cx.window_size();
     row()
         .w_full()
         .h_full()
         .fill(p.page)
-        .child(side::view(s, &p, cx.titlebar_inset()))
+        .child(side::view(s, &p, cx.titlebar_inset(), window))
         .child(chat::view(s, &p, kit))
 }
 
@@ -60,7 +63,10 @@ fn main() {
     };
     let app = rune::App::new(spec);
     let handle = app.handle();
-    app.init(move || App::new(base))
-        .on_ready(move |_| handle.update(|s, _| s.connect()))
-        .run();
+    app.init(move || App {
+        width: width::Width::kept_in(settings::path()),
+        ..App::new(base)
+    })
+    .on_ready(move |_| handle.update(|s, _| s.connect()))
+    .run();
 }

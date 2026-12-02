@@ -111,7 +111,11 @@ fn header(s: &App, i: usize, sec: &Section, open: bool, kids: bool, p: &Pal) -> 
         .pb(1.0)
         .fill(p.side)
         .child(boxed);
-    if sec.quiet { head } else { head.sticky_top(0.0) }
+    if sec.quiet {
+        head
+    } else {
+        head.sticky_top(0.0).no_scroll_anchor()
+    }
 }
 
 fn fold(i: usize, sec: &Section, open: bool, has: &[Kind], n: &std::collections::HashMap<Kind, usize>, p: &Pal) -> El {

@@ -13,14 +13,15 @@ use crate::app::{App, Link};
 use crate::rows::{chevron, section};
 use crate::sections::{KINDS, Kind, Section, count_words, counted, sections, tally};
 use crate::theme::Pal;
+use crate::width;
 
 const WINDOW_BUTTONS_BAND: f32 = 28.0;
 
-pub fn view(s: &App, p: &Pal, window_buttons: f32) -> El {
+pub fn view(s: &App, p: &Pal, window_buttons: f32, window: f32) -> El {
     let all = sections(&s.fleet);
     col()
         .key("side")
-        .w(330.0)
+        .w(s.width.shown(window))
         .h_full()
         .min_h(0.0)
         .fill(p.side)
@@ -33,8 +34,10 @@ pub fn view(s: &App, p: &Pal, window_buttons: f32) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec { stick_bottom: false })
+                .scroll_anchor()
                 .child(list(s, &all, p)),
         )
+        .child(width::grip(s, p, window))
 }
 
 fn list(s: &App, all: &[Section], p: &Pal) -> El {

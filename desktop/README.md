@@ -46,3 +46,6 @@ It's built and checked on Linux, headless, and it has run on a Mac against the r
 reading. Sending has been checked only against the stand-in: the first message sent from a
 Mac is the first one the real server takes from it. Where the window's buttons sit is
 checked with Rune's headless `--chrome`, which places them as macOS 26 does.
+The sidebar's edge has been dragged only headless: on a Mac, look at the resize cursor and
+the line on hover, a drag's feel, the list holding still under it, and that the width is
+there at the next launch (in `~/Library/Application Support/bullpen-desktop/settings.json`).

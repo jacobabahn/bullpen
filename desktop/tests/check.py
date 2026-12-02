@@ -3,8 +3,8 @@
 (standin.py), runs the app's debug build with Rune's headless tooling (`--realtime`, so
 its network threads run on the wall clock; `--script` presses rows and lines and types;
 `--tree` dumps the element tree; `--chrome` says what's under a Mac's window buttons), and
-checks what the trees say and what the stand-in was sent. No screenshots, never the real
-server. Build first: `cd desktop && ../bin/bullpen-cargo build`.
+checks what the trees say and what the stand-in was sent. Each run keeps its settings in a
+folder of its own under the scratch one. No screenshots, never the real server. Build first: `cd desktop && ../bin/bullpen-cargo build`.
 
     python3 desktop/tests/check.py
 """
@@ -40,14 +40,15 @@ def start_standin(port, log, *more):
     raise SystemExit("the stand-in didn't start")
 
 
-def run(port, tmp, name, events, theme, marks, more=()):
+def run(port, tmp, name, events, theme, marks, more=(), settings=None):
     script = tmp / f"{name}.json"
     script.write_text(json.dumps({"events": events}))
     tree = tmp / f"{name}.tree.json"
     args = [str(APP), "--realtime", "--script", str(script), "--tree", str(tree), "--size", "1180x760", "--theme", theme, *more]
     if marks:
         args += ["--tree-at", ",".join(f"mark:{m}" for m in marks)]
-    env = dict(os.environ, BULLPEN_DESKTOP_SERVER=f"http://127.0.0.1:{port}")
+    home = str(tmp / "settings" / (settings or name))
+    env = dict(os.environ, BULLPEN_DESKTOP_SERVER=f"http://127.0.0.1:{port}", HOME=home, XDG_CONFIG_HOME=home, APPDATA=home)
     out = subprocess.run(args, env=env, capture_output=True, text=True, timeout=120)
     if out.returncode != 0:
         raise SystemExit(f"{name}: the app exited {out.returncode}\n{out.stderr[-2000:]}")
@@ -125,6 +126,7 @@ def main():
             light(port, tmp)
             dark(port, tmp)
             sidebar(port, tmp)
+            width(port, tmp)
             reading = len((tmp / "standin.log").read_text().splitlines())
             sending(port, tmp)
             asking(port, tmp)
@@ -364,6 +366,64 @@ def sidebar(port, tmp):
     check("scrolled, a section's header stays at the top while its tasks go under it",
           after["side/head0"]["rect"][1] == before["side/head0"]["rect"][1]
           and after["row/orchard/OR-14"]["rect"][1] < before["row/orchard/OR-14"]["rect"][1])
+
+
+def width(port, tmp):
+    events = [
+        {"t": 0.3, "type": "resize", "dw": 0, "dh": -420, "dur": 0.2},
+        {"t": 0.8, "type": "wheel", "key": "side/list", "dy": -150},
+        {"t": 1.1, "type": "move", "key": "side/grip"},
+        {"t": 1.3, "type": "mark", "name": "start"},
+        {"t": 1.4, "type": "drag", "key": "side/grip", "dx": -96, "dur": 0.4},
+        {"t": 1.9, "type": "mark", "name": "narrow"},
+        {"t": 2.0, "type": "drag", "key": "side/grip", "dx": 900, "dur": 0.4},
+        {"t": 2.6, "type": "mark", "name": "most"},
+        {"t": 2.7, "type": "drag", "key": "side/grip", "dx": -300, "dur": 1.0},
+        {"t": 3.2, "type": "mark", "name": "mid"},
+        {"t": 3.3, "type": "key", "name": "Escape"},
+        {"t": 3.9, "type": "mark", "name": "esc"},
+        {"t": 4.0, "type": "resize", "dw": -500, "dh": 0, "dur": 0.2},
+        {"t": 4.5, "type": "mark", "name": "small"},
+        {"t": 4.6, "type": "resize", "dw": 500, "dh": 0, "dur": 0.2},
+        {"t": 5.1, "type": "mark", "name": "big"},
+        {"t": 5.2, "type": "double-click", "key": "side/grip"},
+        {"t": 5.8, "type": "mark", "name": "double"},
+        {"t": 6.0, "type": "key", "name": "ArrowLeft"},
+        {"t": 6.2, "type": "mark", "name": "left"},
+        {"t": 6.3, "type": "key", "name": "End"},
+        {"t": 6.5, "type": "mark", "name": "end"},
+        {"t": 6.6, "type": "key", "name": "Home"},
+        {"t": 6.8, "type": "mark", "name": "home"},
+        {"t": 6.9, "type": "key", "name": "Enter"},
+        {"t": 7.1, "type": "mark", "name": "enter"},
+        {"t": 7.2, "type": "drag", "key": "side/grip", "dx": 44, "dur": 0.4},
+        {"t": 7.9, "type": "mark", "name": "last"},
+    ]
+    marks = ["start", "narrow", "most", "mid", "esc", "small", "big", "double", "left", "end", "home", "enter"]
+    trees = run(port, tmp, "width", events, "light", marks)
+    shown = {m: by_key(t)["side"]["rect"][2] for m, t in zip(marks + ["last"], trees)}
+    start, narrow, mid = trees[0], trees[1], trees[3]
+    grip = by_key(start)["side/grip"]
+    check("the sidebar's right edge is a handle, with a resize cursor and a line on hover, and the usual width",
+          shown["start"] == 356 and grip["role"] == "separator" and grip.get("cursor") == "col-resize"
+          and grip["rect"][0] == 355 and by_key(start)["side/grip/bar"].get("opacity") == 1)
+    check("dragged, it goes from 260 to what leaves the main part 420", (shown["narrow"], shown["most"]) == (260, 760))
+    check("while it's dragged its line is the accent", 260 < shown["mid"] < 760
+          and by_key(mid)["side/grip/bar"]["fill"] == "#2f62a8ff")
+    check("Esc during a drag puts it back", shown["esc"] == 760)
+    check("a window too small for it shows what fits, and a bigger one has it back", (shown["small"], shown["big"]) == (260, 760))
+    check("a double-click sets the usual width", shown["double"] == 356)
+    check("on the handle, the arrows move it 16, End and Home go to its limits, Enter sets the usual",
+          [shown[m] for m in ["left", "end", "home", "enter"]] == [340, 760, 260, 356] and by_key(trees[8])["side/grip"]["focused"])
+    view = by_key(start)["side/scroll"]["rect"][1]
+    top = [k for k, e in by_key(start).items() if k.startswith("row/") and e["rect"][1] < view < e["rect"][1] + e["rect"][3]
+           and k.split("/")[2][:1] != "c"]
+    check("the list keeps its place while it's dragged", len(top) == 1 and by_key(start)[top[0]]["rect"][1] == by_key(narrow)[top[0]]["rect"][1]
+          and by_key(narrow)["row/orchard/OR-15"]["rect"][1] != by_key(start)["row/orchard/OR-15"]["rect"][1])
+    (again,) = run(port, tmp, "again", [{"t": 1.0, "type": "mark", "name": "end"}], "light", [], settings="width")
+    kept = json.loads((tmp / "settings" / "width" / "bullpen-desktop" / "settings.json").read_text())
+    check("the width is kept, and read back at the next start", shown["last"] == 400 and kept == {"width": 400}
+          and by_key(again)["side"]["rect"][2] == 400)
 
 
 def calm(tmp):

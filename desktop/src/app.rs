@@ -18,6 +18,7 @@ use crate::prompt::Prompt;
 use crate::sections::sections;
 use crate::send::{Kind, Post, Sends, Typed, wall_now};
 use crate::theme::pal;
+use crate::width::Width;
 
 const RETRY: f64 = 3.0;
 
@@ -63,6 +64,7 @@ pub struct App {
     pub unseen_failure: String,
     pub fold: Fold,
     pub minute: u64,
+    pub width: Width,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -102,6 +104,7 @@ impl App {
             unseen_failure: String::new(),
             fold: Fold::default(),
             minute: 0,
+            width: Width::default(),
         }
     }
 
