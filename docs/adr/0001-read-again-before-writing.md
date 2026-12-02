@@ -1,4 +1,4 @@
-# 2. A task is read again before it's written, and a write isn't always a save
+# 1. A task is read again before it's written, and a write isn't always a save
 
 Several processes write one task's file: commands, the watcher's, jobs, agents. One that
 read the task, waited (on gh, a diff, an agent, a person) and wrote what it had would undo

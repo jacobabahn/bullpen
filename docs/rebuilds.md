@@ -23,6 +23,10 @@ builds that program again in the background:
 - The build copies cargo's output and renames the copy into place, so nothing ever
   runs a half-written file. A command that's running keeps its old program; the next
   call runs the new one.
+- A call that finds a build running leaves it to that build, which checks the sources
+  again when it's done, so the build a late call sets off builds the board too. Only
+  that same call, run again, is kept from catching up twice (its pid in
+  `BULLPEN_CAUGHT_UP`): the jobs it starts may need to.
 - Each running board checks its program every second. Once it's replaced, the board
   runs the new one in its own pane, keeping the selected task and `f` (`l` and `o`
   are settings already), and says "Reloaded: the board was rebuilt." It waits while
@@ -51,9 +55,11 @@ builds that program again in the background:
   pid in `target/build.lock`, and a call that waits for it (a new internal command,
   `bullpen build`) gives up after 10 minutes: `` bullpen: the build that's running (pid 1234)
   still isn't done after 600s: if it's stuck, stop it (`kill 1234`) and run this again ``,
-  exiting 1.
+  exiting 1. The lock can be held by what the build started (cargo, after the build was
+  killed): then the pid in it may be gone, or 0, and none is named to stop.
 - A new command line replaces the running watcher of its own copy, so its calls run
-  the new build. Another copy's watcher is left alone: see [One watcher, from the
+  the new build. A board or a watcher that can't replace itself is closed only once the
+  new one is up. Another copy's watcher is left alone: see [One watcher, from the
   coordinator's copy](#one-watcher-from-the-coordinators-copy).
 - Every build runs cargo through one lookup, `bin/bullpen-cargo` (see below), so a
   build finds the same working cargo whether it starts in your shell, an agent's pane,

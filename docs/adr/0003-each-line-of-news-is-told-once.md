@@ -1,4 +1,4 @@
-# 6. Each line of news is told once, and none is lost
+# 3. Each line of news is told once, and none is lost
 
 [News](../news.md) says how news travels. What keeps a line from coming twice or never:
 

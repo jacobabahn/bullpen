@@ -102,7 +102,13 @@ What an accept starts in the background (the push, the rebuild, an auto-accept, 
 tour, ...) leaves the command's process tree at once (a double fork), so it outlives
 the command and its pane. An auto-accept runs in the reviewer's pane and closes it
 last, and Claude Code kills the whole tree of the command it ran as it ends, new
-sessions too: a job still the command's child died with it (BP-118). A job's output
+sessions too: a job still the command's child died with it (BP-118). So a pane a command
+may run in is closed last (`close_last`), after the news, saves and jobs it sets off, and
+before a worktree is removed the process moves to the repository's root. Before the fork
+both outputs are flushed, so the job doesn't print the command's words again; the pipe
+that carries the job's pid closes on exec, or its reader would wait for the job and all
+it starts; and the command closes its copy of a lock it passed on, so the lock is free
+once the job is done. A job's output
 goes to `jobs.log` in the repo's state folder, and a job that fails without saying so
 itself (killed, or a traceback) is one news line: `Pushing main to backup failed:
 ... Log: .../jobs.log`. Jobs often run at once (an accept's push and its rebuild), all

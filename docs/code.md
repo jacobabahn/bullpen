@@ -70,8 +70,9 @@ knows nothing of any one check. Its docs are a line in `docs/doctor.md` naming i
 
 ## Where things are
 
-Why something is so and not otherwise, when the code can't show it, is a record in
-[docs/adr/](adr/README.md); the code has no new [comments](comments.md).
+Why something is so and not otherwise, when the code can't show it, is in the page of
+`docs/` for its topic, or a record in [docs/adr/](adr/README.md) when none fits; the code has
+no new [comments](comments.md).
 
 Each module says what it's for in its own header: the opening `//!` comment of a Rust
 file, the opening `--` comment of a Lua one. `bin/code-map` prints them as the code map,
@@ -111,7 +112,10 @@ image's selected task the lines it has unselected), so there is one layout, the 
 stay where they are, and scrolling moves them. The window on the terminal stays
 while the rows shown are as it drew them (`list::still`). Every piece draws its rows
 where they are in the whole list (`render::Cut::at`), so the pieces match the list
-drawn whole to the bit. The marks that
+drawn whole to the bit: moved up by whole pixels, each image drawn `EDGE` pixels taller
+above and below and cut (a shape cut by an image's edge is smoothed differently), and a
+cell that a whole row ends in an image of its own. New images are placed before the old
+ones go. The marks that
 move and the scroll marks are small images sent once (`sprite.rs`): a mark on screen
 is a placement of its strip of frames, and a tick changes which frame it crops; the
 list's images leave those marks out. `list.rs` says which images a frame wants, each
@@ -135,7 +139,11 @@ its columns, a row a line. Asking the terminal (`term.rs`) needs its input, so t
 the image look starts or comes back and on a resize, never on a timer: the key reader
 (`main.rs`) stops at the board's wish (a `Gate`), marks itself parked before it tells
 the board, and reads the answers itself, up to the terminal's last; the gate opens to
-keys again when the reader's `Open` drops, on every way out. What's typed or asked at
+keys again when the reader's `Open` drops, on every way out. While a question is out
+the board doesn't start itself again (nor mission control): the answers would be the
+new program's keys. Answers that come late are read off by the board, not by crossterm,
+which would take them for keys, and a resize is looked for meanwhile; what they say goes
+over the colours known. What's typed or asked at
 the bottom and overlays stay text.
 
 Mission control's image look (docs/mission.md) is the same code: `Picture` draws for a

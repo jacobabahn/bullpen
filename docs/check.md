@@ -67,5 +67,7 @@ An agent that compacts its conversation by itself (Claude Code's auto-compaction
 turn. Bullpen goes by the screen and leaves the task as it was: a ready or finished
 task stays so, with its approval and summary, and a task in triage or waiting on you
 stays there. When the compaction ends, its end of turn gives no news either, and
-`check` sees no drift while it lasts. A real turn after it (typed input, `tell`, or
+`check` sees no drift while it lasts. The watcher passes on the working events that
+follow a compaction, which it otherwise drops as repeats, as one of them may start a
+real turn. A real turn after it (typed input, `tell`, or
 the agent going on by itself) counts as usual.
