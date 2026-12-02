@@ -59,7 +59,8 @@ pub fn put(repo: &Repo, top: &Path, name: &str, command: &str) -> Res<bool> {
 }
 
 /// Take the hook called name out; the file and its folder go when that leaves them empty.
-/// True if it was there.
+/// True if it was there. Refused, changing nothing, where the file isn't bullpen's to
+/// change or `.git/info/exclude` can't be read (its line couldn't go with the last hook).
 pub fn take(repo: &Repo, top: &Path, name: &str) -> Res<bool> {
     let path = path(top);
     let Some(mut hooks) = read_named(&path, FILE)? else {
@@ -71,6 +72,7 @@ pub fn take(repo: &Repo, top: &Path, name: &str) -> Res<bool> {
     if let Some(why) = refusal(top) {
         return fail(format!("{why}: take {name} out of it yourself"));
     }
+    lines_of(&exclude(repo)?)?; // read first: with no hook left, nothing would take its line out
     if hooks.is_empty() {
         std::fs::remove_file(&path)?;
         let _ = std::fs::remove_dir(top.join(".agents")); // only when it's empty

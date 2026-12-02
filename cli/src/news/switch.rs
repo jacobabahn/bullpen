@@ -16,6 +16,7 @@
 use super::read::{news_size, set_news_cursor};
 use super::wake::typed_mode;
 use super::{hook, type_news, LINE_BREAK, NEWS_MARK};
+use crate::agy_hooks;
 use crate::coordinators::{alive, calling_coordinator, coordinators};
 use bullpen_core::json::{s, Obj};
 use bullpen_core::{fail, Repo, Res};
@@ -45,7 +46,10 @@ pub fn switched(repo: &Repo, was: &str) -> Res<Vec<String>> {
     }
     if was == "wake" {
         if let Err(e) = hook::remove(repo) {
-            eprintln!("bullpen: the news hook wasn't removed: {e}. `bullpen doctor --fix` removes it.");
+            eprintln!(
+                "bullpen: the news hook wasn't removed: {e}.{}",
+                fixes(repo, &e.to_string())
+            );
         }
         if !hook::antigravity(repo) {
             for cid in &ids {
@@ -88,4 +92,13 @@ pub fn switched(repo: &Repo, was: &str) -> Res<Vec<String>> {
         type_news(repo, &line, &told)?;
     }
     Ok(told)
+}
+
+/// What removes a hook that `remove` couldn't, as its error says: not `doctor --fix` from
+/// an Antigravity file bullpen doesn't change (doctor/news.rs says so too).
+fn fixes(repo: &Repo, error: &str) -> &'static str {
+    match agy_hooks::refusal(&repo.root) {
+        Some(why) if error.starts_with(&why) => "",
+        _ => " `bullpen doctor --fix` removes it.",
+    }
 }

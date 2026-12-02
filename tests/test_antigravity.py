@@ -681,6 +681,30 @@ class AntigravityTest(BullpenTest):
         self.assertFalse((self.repo / ".agents").exists())
         self.assertEqual(json.loads(self.bp("config", "--json").stdout)["news"], "type")
 
+    def test_a_hook_stays_while_the_exclude_cant_be_read_and_goes_with_its_line_after(self):
+        self.bp("config", "--news", "wake")
+        exclude, hooks = self.repo / ".git" / "info" / "exclude", self.repo / ".agents" / "hooks.json"
+        was, text = exclude.read_text(), hooks.read_text()
+        exclude.unlink()
+        exclude.mkdir()
+        said = self.bp("config", "--news", "type").stderr
+        self.assertIn("the news hook wasn't removed", said)
+        self.assertIn("can't be read", said)
+        self.assertEqual(hooks.read_text(), text)  # as said: nothing changed
+        exclude.rmdir()
+        exclude.write_text(was)
+        self.bp("doctor", "--fix", ok=False)
+        self.assertFalse(hooks.exists())
+        self.assertNotIn(".agents", self.excluded())
+
+    def test_a_hook_in_a_tracked_file_isnt_said_to_go_by_doctor(self):
+        self.bp("config", "--news", "wake")
+        sh("git", "add", "-f", ".agents/hooks.json", cwd=self.repo)
+        sh("git", "commit", "-q", "-m", "hooks", cwd=self.repo)
+        said = self.bp("config", "--news", "type").stderr
+        self.assertIn("git tracks .agents/hooks.json, so bullpen doesn't change it: take bullpen-news-wake out", said)
+        self.assertNotIn("doctor --fix", said)
+
     def test_a_hooks_file_the_branch_committed_is_never_changed(self):
         tid = self.start_task()
         wt = Path(self.show(tid)["worktree"])
@@ -701,7 +725,9 @@ class AntigravityTest(BullpenTest):
         (self.repo / ".agents").rename(real)
         (self.repo / ".agents").symlink_to(real)
         text = (real / "hooks.json").read_text()
-        self.bp("config", "--news", "type")
+        said = self.bp("config", "--news", "type").stderr
+        self.assertIn("is behind a link, so bullpen doesn't change it: take bullpen-news-wake out of it yourself", said)
+        self.assertNotIn("doctor --fix", said)  # it doesn't
         self.assertEqual((real / "hooks.json").read_text(), text)
         self.healthy()
         said = self.doctor()[1]["news"]

@@ -101,5 +101,6 @@ While one is there `.git/info/exclude` has a line for the file, which goes with 
 so a `hooks.json` you mean to commit later isn't ignored; a file or folder bullpen leaves
 empty goes too. A `hooks.json` that git tracks, or that is behind a link, is never
 changed: a worker there does without its hook, and `wake` is refused. A hook of bullpen's
-that got into one is yours to take out. `bullpen doctor`
+that got into one is yours to take out, as `config --news` and doctor say. Nor is a hook
+taken out while `.git/info/exclude` can't be read, since its line would stay. `bullpen doctor`
 checks both, and `--fix` writes or removes them.
