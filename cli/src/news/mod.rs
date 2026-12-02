@@ -291,10 +291,21 @@ pub fn type_news(repo: &Repo, line: &str, to: &[String]) -> Res<()> {
     for cid in to {
         append(&outbox_path(repo, Some(cid)), &format!("{line}\n"))?;
     }
-    if !deliver(repo)? {
-        touch(&state().join("outbox"))?; // the watcher retries while this exists
+    deliver_or_leave_to_watcher(repo)
+}
+
+/// The watcher delivers the outboxes again while `<state>/outbox` exists.
+pub fn watcher_retry_path() -> PathBuf {
+    state().join("outbox")
+}
+
+/// deliver, and when some has to wait or it failed, the watcher's mark to try again.
+pub fn deliver_or_leave_to_watcher(repo: &Repo) -> Res<()> {
+    let delivered = deliver(repo);
+    if !matches!(delivered, Ok(true)) {
+        touch(&watcher_retry_path())?;
     }
-    Ok(())
+    delivered.map(|_| ())
 }
 
 fn take_lines(path: &Path) -> Res<Vec<String>> {
@@ -321,9 +332,20 @@ fn add_lines(path: &Path, lines: &[String]) -> Res<()> {
 }
 
 /// Type each coordinator's waiting news into its pane, oldest first. News for a
-/// coordinator whose pane is gone goes to the live ones instead. False if some has to
-/// wait: no live coordinator, or the person is typing there.
+/// coordinator whose pane is gone goes to the live ones instead. One delivery at a time
+/// per repo: one that finds another under way leaves its news to the watcher. False if
+/// some has to wait: another delivery, no live coordinator, or the person typing there.
 pub fn deliver(repo: &Repo) -> Res<bool> {
+    if outboxes(&repo.dir).is_empty() {
+        return Ok(true);
+    }
+    let Some(_one_at_a_time) = bullpen_core::lock::try_lock(&repo.dir.join("deliver.lock"))? else {
+        return Ok(false);
+    };
+    deliver_alone(repo)
+}
+
+fn deliver_alone(repo: &Repo) -> Res<bool> {
     let files = outboxes(&repo.dir);
     if files.is_empty() {
         return Ok(true);

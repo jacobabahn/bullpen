@@ -6,9 +6,9 @@
 //! until the person speaks. So a line worth a wake (its kind `wakes`) touches `<state>/wake-due`, and while that exists the watcher
 //! runs `_wake_check` every 3 s. For each live coordinator that isn't paused and has
 //! such news past its cursor, a minute old, with no live reader (a `news --follow`, or
-//! the waiter its Stop hook parks: waiter.rs), it types every line
-//! since the cursor into the coordinator's pane, as typed news is, and moves the cursor:
-//! each line is typed once. It waits behind a draft in the input, as typed news does;
+//! the waiter its Stop hook parks: waiter.rs), it puts every line since the cursor
+//! in the coordinator's outbox and moves the cursor, and the outbox is delivered as
+//! typed news is (`deliver`): each line is typed once. It waits behind a draft in the input, as typed news does;
 //! after 10 minutes of that it tells the person once for the batch.
 //!
 //! A pause (`news-<cid>.wait`, `{"paused": <stamp>}`) quiets the backstop for that
@@ -250,21 +250,23 @@ fn check(repo: &Repo, c: &Obj, listed: &[String]) -> Res<Left> {
         held_by(repo, c, cursor, hold)?;
         return Ok(Left::Waits);
     }
-    let Some(_lock) = bullpen_core::lock::try_lock(&lock_path(repo, cid))? else {
+    let Some(reading) = bullpen_core::lock::try_lock(&lock_path(repo, cid))? else {
         return Ok(Left::Waits); // a reader came
     };
     let cursor = news_cursor(repo, cid)?.unwrap_or(cursor).min(news_size(repo));
-    for r in unread(repo, cursor, cid, listed)? {
-        if let Some(said) = &r.said {
-            Agent::of(c).send(&said.replace(LINE_BREAK, "\n"))?;
-        }
-        set_news_cursor(repo, r.end, cid)?;
+    let records = unread(repo, cursor, cid, listed)?;
+    let said: Vec<String> = records.iter().filter_map(|r| r.said.clone()).collect();
+    super::add_lines(&super::outbox_path(repo, Some(cid)), &said)?;
+    if let Some(last) = records.last() {
+        set_news_cursor(repo, last.end, cid)?;
     }
+    drop(reading);
     update_wait(repo, cid, |w| {
         for key in ["held", "resumed"] {
             w.remove(key);
         }
     })?;
+    super::deliver_or_leave_to_watcher(repo)?;
     Ok(Left::Done)
 }
 

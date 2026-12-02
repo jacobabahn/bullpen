@@ -102,6 +102,25 @@ class WakeTest(WakeCase):
         self.assertIn("BP-2", typed[0])  # dropped
         self.assertIn("Which one?", typed[1])
 
+    def test_a_line_the_backstop_typed_whose_enter_failed_is_entered_not_typed_again(self):
+        self.ask(self.tid, "Which one?")
+        self.age_news(61)
+        (self.fake / "key_fails_blk1").write_text("")
+        self.bp("_wake_check")
+        line = "bullpen · BP-1 is at a prompt (question): Which one?"
+        self.assertEqual(self.unread_typed(), [line])
+        self.assertTrue(self.state("outbox").exists())
+        (self.fake / "key_fails_blk1").unlink()
+        rule = "─" * 10
+        (self.fake / "screen").write_text(f"{rule}\n❯ {line}\n{rule}\n  ? for shortcuts\n")
+        (self.fake / "on_enter_blk1").write_text("❯ \n")
+        self.bp("_wake_check")
+        self.bp("_flush")
+        self.assertEqual(self.unread_typed(), [line])
+        enter_was_pressed = not (self.fake / "on_enter_blk1").exists()
+        self.assertTrue(enter_was_pressed)
+        self.assertEqual(list((self.tmp / "state").rglob("outbox*.txt")), [])
+
     def test_a_live_reader_holds_the_backstop(self):
         self.ask(self.tid, "Which one?")
         self.age_news(61)

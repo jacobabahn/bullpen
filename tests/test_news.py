@@ -316,6 +316,35 @@ class NewsTest(BullpenTest):
         self.bp("_flush")
         self.assertEqual([t for _, t in self.typed()], ["Look at this", "Look at this", "And then this"])
 
+    def test_a_failed_delivery_leaves_the_watcher_its_mark(self):
+        self.bp("up")
+        self.queue_news("Look at this")
+        (self.fake / "send_fails_blk1").write_text("")
+        self.bp("_flush", ok=False)
+        self.assertTrue((self.tmp / "state" / "outbox").exists())
+
+    def test_two_deliveries_at_once_type_each_line_once_and_in_order(self):
+        tid = self.start_task()
+        self.queue_news("Look at this", "And then this")
+        before = len(self.typed())
+        (self.fake / "send_waits_blk1").write_text("")
+        first = subprocess.Popen([str(BULLPEN), "_flush"], cwd=self.repo, env=self.env)
+        self.addCleanup(first.wait)
+        sending = self.fake / "sending_blk1"
+        self.addCleanup(sending.unlink, missing_ok=True)
+        end = time.time() + 10
+        while not sending.exists() and time.time() < end:
+            time.sleep(0.02)
+        self.ask(tid, "Which one?")
+        self.bp("_flush")
+        self.assertEqual(self.typed()[before:], [("blk1", "Look at this")])
+        sending.unlink()
+        self.assertEqual(first.wait(timeout=15), 0)
+        self.assertTrue((self.tmp / "state" / "outbox").exists())
+        self.bp("_flush")
+        news = [t for _, t in self.typed()[before:]]
+        self.assertEqual(news, ["Look at this", "And then this", "bullpen · BP-1 is at a prompt (question): Which one?"])
+
     def test_switching_to_monitor_types_nothing_from_the_coordinators_pane_or_without_one(self):
         self.bp("config", "--news", "monitor")  # no coordinator yet
         self.bp("config", "--news", "type")

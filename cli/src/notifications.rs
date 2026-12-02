@@ -228,7 +228,7 @@ fn held(repo: &Repo, t: &Obj, text: &str) -> Res<bool> {
             }
             st.insert("ids".into(), json!(ids));
             st.insert("last".into(), json!(now));
-            touch(&state().join("outbox"))?; // the watcher's outbox round sends it
+            touch(&crate::news::watcher_retry_path())?; // the watcher's outbox round sends it
             return Ok(true);
         }
         if now - num(st, "at") >= NOTIFY_BURST {
@@ -428,12 +428,18 @@ pub(crate) fn folders_with(want: impl Fn(&str) -> bool) -> Vec<PathBuf> {
 /// `_flush` (the watcher): deliver news, and send notifications, that had to wait.
 pub fn cmd_flush(argv: &[String]) -> Res<i32> {
     Args::parse("_flush", argv, &[]);
-    crate::news::wake::remove_mark(&state().join("outbox"))?;
-    let mut waiting = false;
+    let mark = crate::news::watcher_retry_path();
+    crate::news::wake::remove_mark(&mark)?;
+    let (mut waiting, mut failed) = (false, None);
     let outbox = |n: &str| n.starts_with("outbox") && n.ends_with(".txt") && n.len() >= "outbox.txt".len();
     for d in folders_with(outbox) {
-        if !deliver(&repo_at(&d)?)? {
-            waiting = true;
+        match repo_at(&d).and_then(|repo| deliver(&repo)) {
+            Ok(true) => {}
+            Ok(false) => waiting = true,
+            Err(e) => {
+                waiting = true;
+                failed.get_or_insert(e);
+            }
         }
     }
     for d in folders_with(|n| n == "notify.json") {
@@ -443,9 +449,9 @@ pub fn cmd_flush(argv: &[String]) -> Res<i32> {
     }
     crate::news::wake::mark_wait();
     if waiting {
-        touch(&state().join("outbox"))?;
+        touch(&mark)?;
     }
-    Ok(0)
+    failed.map_or(Ok(0), Err)
 }
 
 #[cfg(test)]

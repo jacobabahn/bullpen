@@ -8,6 +8,8 @@
 //!
 //!   send_fails_<block>      `send` and `send-key` to it fail
 //!   key_fails_<block>       `send-key` to it fails (a `send` still types)
+//!   send_waits_<block>      the next `send` to it takes this file as `sending_<block>`,
+//!                           and goes on once the test removes that (two deliveries at once)
 //!   kills_tree_<block>      closing it kills the tree of the command that closed it
 //!   screen_<block>, screen  what `capture` shows (one pane's, else every pane's)
 //!   on_<key>_<block>        what its screen is once `send-key` pressed that key (a file taken then)
@@ -36,6 +38,9 @@ fn main() {
 fn run(a: &[String]) -> Res<()> {
     let d = fake_dir()?;
     append(&d.join("rex.log"), &dumps(&json!(a)))?;
+    if a.first().is_some_and(|c| c == "send") {
+        wait_while_held(&d, opt(a, "-b")?)?;
+    }
     let alive = d.join("alive");
     if !alive.is_dir() {
         std::fs::create_dir(&alive)
@@ -51,6 +56,21 @@ fn run(a: &[String]) -> Res<()> {
     let mut rex = Rex { d, alive, reg, r };
     rex.answer(a)?;
     rex.save()
+}
+
+fn wait_while_held(d: &std::path::Path, block: &str) -> Res<()> {
+    let sending = d.join(format!("sending_{block}"));
+    if std::fs::rename(d.join(format!("send_waits_{block}")), &sending).is_err() {
+        return Ok(());
+    }
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while sending.exists() {
+        if std::time::Instant::now() > until {
+            return Err(broke("sending_<block> was never removed"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    Ok(())
 }
 
 struct Rex {
