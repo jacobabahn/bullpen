@@ -3,8 +3,10 @@
 A larger change reads better in order. `bullpen tour BP-3` asks a cheap agent for a
 **tour** of a ready task (or one in review): the change in reading order, one
 **step** per logical change, each with a title, a note on why it changed and what
-to look at, and the hunks it covers. You step through it on the board (`g`),
-comment on steps, then accept or send the comments back. The design is in
+to look at, what to **check** before accepting (when there's something), and the hunks
+it covers. You step through it on the board (`g`) or in [bullpen web](web.md#the-tour)
+(`g`, in the chat's place), comment on steps, then accept or send the comments back.
+Both keep the same drafts and the same place. The design is in
 [docs/prd/guided-review.md](prd/guided-review.md).
 
 **On the board**, `g` on a ready task (or one in review) opens its tour in a large
@@ -41,7 +43,8 @@ bullpen tour BP-3 --wait      # write it now, then step through it (or print its
 bullpen tour BP-3 --path      # its path, even on a terminal
 bullpen tour BP-3 --new       # a new tour, even though there is one
 bullpen tour BP-3 --show      # its state (writing, failed, current, stale or none) and steps; --json
-bullpen tour BP-3 --step 2    # step 2's hunks, from git, as a patch (--json: with its title and note)
+bullpen tour BP-3 --step 2    # step 2's hunks, from git, as a patch (--json: with its title, note and check)
+bullpen tour BP-3 --at 2      # keep step 2 as where you are (3 steps: 4 is the end), and mark it toured
 bullpen tour-comment BP-3 2 "Line 40 should log the error."   # a draft comment on step 2
 bullpen tour-comment BP-3     # the drafts (--json); --remove N removes one
 bullpen tour BP-3 --send      # send the drafts back to the worker
@@ -64,11 +67,23 @@ bullpen tour BP-3 --view      # step through it on this terminal (the board's g:
   the extra text in the log. An answer that still isn't a tour is asked for once
   more, both attempts in the log, before the tour fails.
 - **The tour file** is `briefs/<ID>.tour.json`: the commit and patch-id it was
-  written on, and its steps, each `{"title", "note", "hunks": [{"file", "lines":
+  written on, and its steps, each `{"title", "note", "check", "hunks": [{"file", "lines":
   [start, end]}]}` (lines in the new file; a binary file has none). Hunks that
   match nothing in the diff are left out, and any hunk no step covers goes into a
   last step, "Other changes". Code is always shown from git (`--step`), never from
   the agent's text.
+- **What to check.** A step's `check` is one sentence on what the person should look
+  at before accepting, or empty when there's nothing: the agent takes it from the review's
+  findings and notes, the worker's summary and what's risky in the step's code. It's in the
+  JSON schema (required, and may be `""`) and the prompt, and `--show --json` gives each
+  step's (`""` for none). A tour written before there were checks has none, and opens as
+  ever. bullpen web shows a step's in an amber box and lists them all at the end to tick;
+  the board doesn't show them yet.
+- **Where you are** is kept with the drafts (`at`: the tour's commit and the step), by
+  the board's stepper as you move and by bullpen web through `tour --at`; either opens the
+  tour again there. `--show --json` gives it as `at` (1 for a tour written since), with the
+  drafts as `drafts` (`{id, step, title, text, here}`, `here` when it's on this tour's
+  commit).
 - **Current or stale.** A tour stays current while the patch is the same: the same
   commit, or the same patch-id after a clean rebase, as review approvals carry over.
   Otherwise it is stale: `tour` says so and shows the old one, and `--new`

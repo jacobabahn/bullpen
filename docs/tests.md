@@ -105,6 +105,7 @@ python3 tests/page/run.py --page DIR      # another copy of web/src/page (a base
 | `themes` | the theme and its side, and their menu |
 | `width` | the sidebar's width |
 | `chat` | the items, reading a chat and its stream, the cards, the composer, the drawers, `>_` |
+| `tour` | the tour in the chat's place: moving, its keys and place, comments, checks and the end, the tours not there yet, on a phone |
 | `phone` | the list, sizes to press, what fits at 390 and 320 px |
 
 They need node and `playwright-core` with its Chromium, which aren't bullpen's: nothing here

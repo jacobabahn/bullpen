@@ -135,15 +135,18 @@ async fn read_tour(
     }
 }
 
-/// A tour as the page reads it: each note and check as HTML (`html` and `check_html`,
-/// from markdown.rs) in place of its Markdown, a step's patch as hunks (`change`,
-/// diff.rs), and not the tour file's path.
+/// A tour as the page reads it: each note as HTML (`html`, from markdown.rs) in place of
+/// its Markdown, each check as HTML too (`check_html`, beside its text, which an Ask
+/// quotes), a step's patch as hunks (`change`, diff.rs), and not the tour file's path.
 pub fn tour(mut v: Value) -> Value {
     fn html(o: &mut serde_json::Map<String, Value>) {
-        for (from, to) in [("note", "html"), ("check", "check_html")] {
-            if let Some(text) = o.remove(from) {
-                o.insert(to.into(), json!(markdown::html(text.as_str().unwrap_or(""))));
-            }
+        let md = |v: &Value| json!(markdown::html(v.as_str().unwrap_or("")));
+        if let Some(note) = o.remove("note") {
+            o.insert("html".into(), md(&note));
+        }
+        if let Some(check) = o.get("check") {
+            let shown = md(check);
+            o.insert("check_html".into(), shown);
         }
     }
     if let Some(o) = v.as_object_mut() {

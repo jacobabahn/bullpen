@@ -126,8 +126,8 @@ it doesn't start and says which to set.
 | `GET /api/screen/{repo}/{id}?who=` | the end of an agent's pane's screen: `{lines, at, prompt, error}` (below) |
 | `GET /api/prompt/{repo}/{id}` | the prompt the agent is at: `{who, question, options, id, asked, review, draft}`, or `null` ([below](#prompts)) |
 | `GET /api/diff/{repo}/{id}` | `bullpen diff`'s change: `{files: [{path, added, removed, uncommitted, untracked, binary, hunks: [{at, lines}]}], note, cut}` |
-| `GET /api/tour/{repo}/{id}[?step=N]` | `bullpen tour --show --json` (each step's note as `html`), or step N with its hunks as `change` |
-| `POST /api/act/{repo}/{id}/{action}` | an action: `tell`, `reply`, `answer`, `accept`, `drop`, `start`, `resume`, `tour` or `go` ([below](#acting-from-the-page)) |
+| `GET /api/tour/{repo}/{id}[?step=N]` | `bullpen tour --show --json` (each step's note as `html`, its check as `check_html` beside its text; the place to open at, `at`; and the draft comments, `drafts`), or step N with its hunks as `change` |
+| `POST /api/act/{repo}/{id}/{action}` | an action: `tell`, `reply`, `answer`, `accept`, `drop`, `start`, `resume`, `tour`, `go`, or the tour's `comment`, `uncomment`, `send` and `place` ([below](#acting-from-the-page)) |
 | `GET /events?watch={repo}/{id}[/{who}]&cursor=N&transcript=T&source=S&screen=1&last=ID` | the event stream: `page` (the version of the page the server has, first on connecting: [below](#a-newer-page)), `fleet` (the snapshot, on connecting and whenever it changes), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), `suggestion` (what Claude Code suggests sending it, [below](#the-suggested-message)), `working` (whether it works, [below](#the-working-line); not with `screen=1`), with `screen=1` `screen` (its pane's screen, when it changes), `done` (a slow action ended), and `ping` every 15 seconds; each with an `id` to go on from ([below](#when-the-stream-drops)) |
 
 Each open task in the snapshot also has `confirm`: what Accept and Drop ask first, in
@@ -332,8 +332,10 @@ an agent's pane.
 | `a` | ask to accept the task that's open, or to close a finished one |
 | `d` | ask to drop it |
 | `y` | yes to the question on screen |
-| `esc` | one thing a press, the one on top first: close ⌘K, the list of keys, the `⋯` menu, the question (as Cancel) or the drawer, put the [suggested message](#the-suggested-message) away, or leave the message box or a reply line |
-| `v` `g` | its diff, its tour |
+| `esc` | one thing a press, the one on top first: close ⌘K, the list of keys, the `⋯` menu, the question (as Cancel), a comment being written in the tour, or the drawer or the tour, put the [suggested message](#the-suggested-message) away, or leave the message box or a reply line |
+| `v` `g` | its diff, its [tour](#the-tour) |
+| `→` `j`, `←` `k` | in the tour: the next step (then the end), the step before |
+| `c` | in the tour: comment on the step (`⏎` adds it, `shift+⏎` starts a new line) |
 | `s` `r` | start it, when it's queued; resume it, when it stopped |
 | `i` | the cursor in the message box |
 | `⌘⏎` | in the message box (or `ctrl+⏎`): send it [now](#send-now). An idle agent takes `⏎` and `⌘⏎` the same. It does nothing anywhere else on the page |
@@ -469,7 +471,7 @@ key, run by the server in the task's repository, with `REX_BLOCK` unset so it's 
 (a `tell` is typed bare, never after `Coordinator: `). One action runs at a time per
 task or coordinator: a second, from this page or another, is refused (409) while the
 first runs. An action answers `{ok, said, error}`: the command's first line, or its
-error. Accept, drop, start, resume and writing a tour take seconds, so they answer
+error. Accept, drop, start, resume, writing a tour and sending its comments take seconds, so they answer
 `{ok, running: true, act}` at once, the task's mark spins, and what it said comes as a
 `done` event, `{act, repo, task, action, ok, said, error, force}`, to every page; the one
 that started it knows it by its `act`.
@@ -483,6 +485,10 @@ that started it knows it by its `act`.
 | `answer` | `{key, prompt}` | `bullpen answer ID KEY --prompt PID` (`--coordinator cN` for a coordinator's own prompt) |
 | `accept`, `drop`, `start`, `resume` | `drop` takes `{force}` | that command; `drop --force` with `force` |
 | `tour` | | `bullpen tour ID`: starts writing a tour when it has none |
+| `comment` | `{step, text}` | `bullpen tour-comment ID STEP -- TEXT`: a draft comment on a step of its tour (its lines kept) |
+| `uncomment` | `{n}` | `bullpen tour-comment ID --remove N` |
+| `send` | | `bullpen tour ID --send`: the drafts back to the worker |
+| `place` | `{step}` | `bullpen tour ID --at STEP`: where you are in its tour (one past the last step is its end), which marks it toured |
 | `go` | `{who}` | `bullpen go ID --switch` (`--review` for its reviewer; a coordinator's pane by `--from`): the Rex app shows the pane |
 
 - **Typing.** The composer types to the chat's agent: a worker with `tell`, a
@@ -527,10 +533,45 @@ that started it knows it by its `act`.
   says so on `⋯` and in the strip.
   Accept and Drop ask first in the board's words, red when it's risky; a drop the
   worktree refuses (uncommitted changes) asks again, to drop anyway (`--force`).
-- **Diff and Tour** open in a drawer beside the chat: `bullpen diff`'s files, then
-  their hunks; a tour's steps with their notes, each opening to its hunks. With no tour,
-  Tour starts writing one and shows it once the task's file says it's written.
-  Commenting on a tour stays on the board's stepper.
+- **Diff** opens in a drawer beside the chat: `bullpen diff`'s files, then their hunks.
+  **Tour** opens the [tour](#the-tour) in the chat's place.
+
+### The tour
+
+Tour (`g`) takes the chat's place (`web/src/page/tour.js`): a [guided tour](tours.md) of
+the task's change, one step at a time, as the board's stepper is.
+
+- **At the top** the task's title, its ID and the step it's on ("Tour, step 2 of 5"), the
+  back arrow (`esc`) to the chat, and a mark for each step (seen, here, not yet): pressing
+  one goes to that step.
+- **A step** is its title, its note, what to check (in an amber box, when the step has a
+  [check](tours.md)), your draft comments on it, then its code beside them, or under them
+  when there's no room for two columns. The code is from git (`?step=N`, `bullpen tour
+  --step`), never the agent's text: each file the step names, its hunks' lines numbered in
+  the new file (a removed line has no number), added lines on green and removed on red.
+  Lines don't wrap: a long one scrolls sideways in its box. When a step's code doesn't all
+  fit, a note at its foot says how many files and hunks it has, until it's scrolled to its end.
+  The next step's code is read ahead.
+- **Moving.** Back and Next at the bottom, Next naming the next step's title (the last
+  step's: the end), and `→` `j`, `←` `k`. Each move is kept as your place (`tour --at`,
+  with the drafts), so the tour opens again there, on the page or on the board; opening it
+  marks it toured, as the board does.
+- **Comments.** Comment (`c`) opens a box under the step's note: `⏎` adds it as a draft
+  (`tour-comment`, so the board sees the same drafts), `shift+⏎` starts a new line, `esc`
+  or Cancel drops it. A draft shows under its step, with Remove.
+- **The end**, after the last step: every step's check as a tick list, each with its step
+  (pressed, it goes there) and **Ask the worker**, which adds a draft comment on that step
+  asking for it. Ticks are the page's own, kept per tour in this browser only (none if it
+  keeps nothing), and never bullpen's. Then your comments, and **Send comments** (`tour
+  --send`: the tour closes once they're sent, the task working again) and **Accept
+  anyway**, or **Accept** when there are none, asking first as the strip's Accept does; the
+  tour closes once it's said yes to. A task in review has no Accept.
+- **A tour that isn't there yet** says so in the same place: with none (or a failed one),
+  Tour starts writing one and shows it once the task's file says it's written; a failed one
+  says why, and a stale one ("of older code") says so over its steps, which still step.
+  A tour written before there were checks has no amber boxes and nothing to tick.
+- **On a phone** it's one column, the code under the note, and Back, Comment and Next are
+  at the bottom, large enough to tap.
 
 ### Prompts
 

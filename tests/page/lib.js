@@ -46,6 +46,8 @@ function standIn({ fleet: first, chat, storage, refuse, now }) {
     holding: "", held: [], // "act" or "chat": its answers wait for release()
     tour: { state: "ready", steps: [{ n: 1, title: "One", html: "<p>The first step</p>" }] },
     diff: { files: [{ path: "a.rs", added: 1, removed: 0, hunks: [{ at: "@@", lines: ["+added"] }] }] },
+    stepCode: {}, // a tour step's code, by its number: else the diff's
+    toured: [], // each read of the tour ("tour") or a step's code ("step 2")
     screen: { lines: [...Array(60).keys()].map((i) => `line ${i}`).concat("THE LAST LINE"), prompt: null, error: null },
     reads: [], // each chat read, by its address
     opened: [], // each stream opened, by its address
@@ -79,7 +81,11 @@ function standIn({ fleet: first, chat, storage, refuse, now }) {
       return json({ agent: { title: "", who: "worker" }, source: stage.source, items: stage.chat, cursor: 70, transcript: "t", more: stage.more });
     }
     if (at.startsWith("/api/diff/")) return json(stage.diff);
-    if (at.startsWith("/api/tour/")) return json(u.includes("step=") ? { change: stage.diff } : stage.tour);
+    if (at.startsWith("/api/tour/")) {
+      const n = (/step=(\d+)/.exec(u) || [])[1];
+      stage.toured.push(n ? `step ${n}` : "tour");
+      return json(n ? (stage.stepCode[n] || { change: stage.diff }) : stage.tour);
+    }
     throw new Error(`no stand-in for ${u}`);
   };
   window.EventSource = class extends EventTarget {

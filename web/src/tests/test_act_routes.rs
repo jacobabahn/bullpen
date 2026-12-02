@@ -15,7 +15,7 @@ fn a_tours_notes_come_as_html_and_a_steps_patch_as_hunks() {
     );
     assert!(shown["steps"][0].get("note").is_none());
     assert_eq!(shown["steps"][0]["check_html"], "<p>Is <code>x</code> kept?</p>");
-    assert!(shown["steps"][0].get("check").is_none());
+    assert_eq!(shown["steps"][0]["check"], "Is `x` kept?"); // for an Ask
     assert!(shown["steps"][1].get("check_html").is_none()); // a tour that's older than checks
 
     let step = tour(json!({"n": 1, "of": 2, "title": "The parser", "note": "Look.",

@@ -328,16 +328,15 @@ module.exports = {
   },
 
   // ---------- the drawers ----------
-  "Diff opens its files and hunks in a drawer, and a tour's step its hunks; closed, the keyboard's back on the button": async (t) => {
+  "Diff opens its files and hunks in a drawer, and the tour its first step's code; closed, the keyboard's back on the button": async (t) => {
     const v = await t.open("#bullpen/BP-26");
     await v.click("#strip [data-act=diff]");
     await v.sees("the diff", () => [...document.querySelectorAll("#drawer .l")].map((e) => [e.textContent, e.className]), [["+added", "l add"]]);
     await v.click("#drawer [data-close]");
     t.is("closed", [await v.top(), await v.at()], ["", "diff"]);
     await v.click("#strip [data-act=tour]");
-    await v.click("#drawer [data-step='1']");
-    await v.sees("a step's hunks", () => document.querySelectorAll("#drawer .l").length, 1);
-    t.is("nothing posted", await v.posts(), []);
+    await v.sees("its first step's code", () => [...document.querySelectorAll("#drawer .ln:not(.hh)")].map((e) => e.textContent), ["+added"]);
+    t.is("only its place posted", await v.posts(), ['bullpen/BP-26/place {"step":1}']);
   },
 
   "A tour of older code says so, and a diff that's cut that it is": async (t) => {
@@ -359,7 +358,7 @@ module.exports = {
       t.is(`${state}: says so`, [(await v.text("#drawer")).includes("A tour is being written"), (await v.text("#strip")).includes("Writing a tour…")], [true, true]);
       await v.stage({ tour: { state: "ready", steps: [{ n: 1, title: "The first", html: "" }] } });
       await v.task("BP-33", { tour: { state: "ready" } });
-      await v.sees(`${state}: written`, () => [...document.querySelectorAll("#drawer .step-h")].map((e) => e.textContent), ["1The first"]);
+      await v.sees(`${state}: written`, () => document.querySelector("#drawer .tour-note h3") && document.querySelector("#drawer .tour-note h3").textContent, "The first");
     }
   },
 

@@ -1,9 +1,10 @@
 // Acting from the page: the task's actions and the confirms they ask first, and what
 // the person presses and types. Each action posts to the server, which runs the board's
 // bullpen command for it (act.rs): a quick one answers with what it said; a slow one
-// (accept, drop, start, resume, tour) answers at once, its mark spins, and what it said
-// comes as a `done` event. The prompt cards are in cards.js, the composer in composer.js,
-// what both send in sends.js, the Diff and Tour drawers in drawers.js.
+// (accept, drop, start, resume, tour, sending a tour's comments) answers at once, its mark
+// spins, and what it said comes as a `done` event. The prompt cards are in cards.js, the
+// composer in composer.js, what both send in sends.js, the Diff drawer in drawers.js, the
+// Tour in tour.js.
 "use strict";
 
 const act = {
@@ -14,7 +15,7 @@ const act = {
   hint: null, // {text, warn}: what's said under the box in place of its usual words
   instead: false, // "No, and tell Claude…" was pressed: the composer asks what instead
   confirm: null, // an accept's or a drop's question, asked first (askFirst)
-  drawer: null, // {kind: diff|tour, key, state, data, error, open, steps, from}
+  drawer: null, // {kind: diff|tour, key, state, data, error, steps, from}, and a tour's own (tour.js)
   drafts: {}, // "repo/id" -> what's typed in its reply line
   went: 0, // how many times the prompt shown has gone: a press answered after that is about one gone
 };
@@ -23,7 +24,7 @@ const isCoordId = (id) => /^c\d+$/.test(id);
 const keyOfTask = (sel) => `${sel.repo}/${sel.id}`;
 const actUrl = (sel, action) => `/api/act/${enc(sel.repo)}/${enc(sel.id)}/${action}`;
 const MAC = !/iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-const DOING = { accept: "Accepting…", drop: "Dropping…", start: "Starting…", resume: "Resuming…", tour: "Writing a tour…" };
+const DOING = { accept: "Accepting…", drop: "Dropping…", start: "Starting…", resume: "Resuming…", tour: "Writing a tour…", send: "Sending comments…" };
 
 const toastEl = h("div", { class: "toast", id: "toast", role: "status", "aria-live": "polite" });
 document.body.append(toastEl);
@@ -129,11 +130,14 @@ function finished(d) {
   const sel = route();
   if (sel && keyOfTask(sel) === k) {
     if (d.action === "drop" && d.force) askFirst("drop", sel, { force: true, error: d.error });
-    if (d.action === "tour" && act.drawer && act.drawer.kind === "tour") readTour(false);
+    const tour = act.drawer && act.drawer.kind === "tour";
+    if (d.action === "tour" && tour) readTour(false);
+    if (d.action === "send" && tour) d.ok ? closeDrawer() : readTour(false); // sent: back to the chat, where it's working again
   }
   drawSide();
   drawHead();
   drawConfirm();
+  if (act.drawer && act.drawer.kind === "tour") drawDrawer();
 }
 
 /** The snapshot changed: whether there's anything to type to, and a tour being written
@@ -185,6 +189,7 @@ async function run(action, body) {
   else if (!out.running && out.said) toast(out.said);
   drawHead();
   drawSide();
+  if (act.drawer && act.drawer.kind === "tour") drawDrawer(); // its Send and Accept, while one runs
   return out;
 }
 
@@ -299,6 +304,7 @@ function confirmed(yes) {
   const asked = el && saidBy(el) === c.drawn; // what's on screen is still what there is to answer
   closeConfirm();
   if (!yes || !asked) return;
+  if (c.action === "accept" && act.drawer && act.drawer.kind === "tour") closeDrawer(); // accepted from its end
   if (c.force) run("drop", { force: true });
   else run(c.action);
 }
@@ -317,8 +323,6 @@ document.addEventListener("click", (e) => {
     return confirmed(ok);
   }
   if (t.closest("[data-close]")) return closeDrawer();
-  const step = t.closest("[data-step]");
-  if (step) return void openStep(Number(step.dataset.step));
   const file = t.closest("[data-file]");
   if (file) {
     const el = $(`file-${file.dataset.file}`);

@@ -99,7 +99,8 @@ module.exports = {
         await v.key(k);
         await v.settle();
         const did = [await v.top(), (await v.posts()).length - before];
-        t.is(`${k} on ${id}`, did, !keys.includes(k) ? ["", 0] : "ad".includes(k) ? ["question", 0] : "vg".includes(k) ? ["drawer", 0] : ["", 1]);
+        // g's tour keeps its place (tour --at) as it opens, which marks it toured: that's all it posts
+        t.is(`${k} on ${id}`, did, !keys.includes(k) ? ["", 0] : "ad".includes(k) ? ["question", 0] : k === "v" ? ["drawer", 0] : k === "g" ? ["drawer", 1] : ["", 1]);
         await v.key("Escape");
       }
     }

@@ -2,7 +2,8 @@
 // them (?). A letter does what the task's button for it does (strip.js, head.js), to the task
 // that's open; the highlight j and k move is the keyboard's own place in the sidebar (side.js).
 // Nothing here is sent to a pane. What's on top of the page takes the keys: ⌘K, then the
-// list, then a menu (the themes', ⋯), then a question, then a drawer. Also where the keyboard goes back
+// list, then a menu (the themes', ⋯), then a question, then a drawer (the tour's keys are
+// tour.js's). Also where the keyboard goes back
 // to once one of those closes.
 "use strict";
 
@@ -30,6 +31,12 @@ const KEYS = [
     ["i", "type to its agent"],
     ["⌘⏎", "in the message box: send it now, cutting in on what it's doing (ctrl+⏎ too)"],
     ["tab", "in the empty message box: take the message suggested (→ too)"],
+  ]],
+  ["The tour (g)", [
+    ["→ j", "the next step, then the end"],
+    ["← k", "the step before"],
+    ["c", "comment on the step: ⏎ adds it, esc drops it"],
+    ["esc", "back to the chat"],
   ]],
   ["Everywhere", [
     ["y", "yes to the question (not to Drop anyway)"],
@@ -113,6 +120,7 @@ document.addEventListener("keydown", (e) => {
     return void sendTell(e.metaKey || e.ctrlKey);
   }
   if (!typing && moveKey(e)) return void e.preventDefault();
+  if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey && tourKey(e)) return void e.preventDefault();
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
   if (onTop() === "themes") return void (themesKey(e) && e.preventDefault());
   if (menuKey(e) || sideKey(e) || letter(e)) e.preventDefault();
@@ -166,7 +174,7 @@ function escape(typing) {
   else if (top === "themes") openThemes(false);
   else if (top === "menu") openMenu(false);
   else if (top === "question") confirmed(false);
-  else if (top === "drawer") closeDrawer();
+  else if (top === "drawer") tourEscape() || closeDrawer();
   else if (typing) document.activeElement.blur();
   else return false;
   return true;
