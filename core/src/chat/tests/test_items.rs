@@ -343,6 +343,24 @@ fn typed_text_is_the_brief_your_bubble_the_coordinators_or_news() {
 }
 
 #[test]
+fn news_or_a_coordinators_message_taken_as_a_paste_is_still_theirs() {
+    let pasted = |id: &str, words: &str| format!("<pasted_content id=\"{id}\">{words}</pasted_content id=\"{id}\">");
+    let mut chat = Chat::new();
+    feed(
+        &mut chat,
+        &[
+            user("u1", &pasted("a1", "Coordinator: rebase onto main")),
+            user("u2", &pasted("b2", "bullpen · After BP-4: BP-3 rebased")),
+            user("u3", &format!("see {}", pasted("c3", "Coordinator: not theirs"))),
+        ],
+    );
+    let items: Vec<Value> = chat.items().iter().map(|i| i.json()).collect();
+    assert_eq!(kinds(&chat), ["coordinator", "news", "you"]);
+    assert_eq!(items[0]["text"], "rebase onto main");
+    assert_eq!(items[1]["task"], "BP-4");
+}
+
+#[test]
 fn pasted_text_folds_to_its_line_count() {
     let text = "What do you think?\n\n<pasted_content id=\"d536\">\none\ntwo\nthree\n</pasted_content>\nThanks";
     let want = json!([{"text": "What do you think?"}, {"pasted": "one\ntwo\nthree", "lines": 3}, {"text": "Thanks"}]);

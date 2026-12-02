@@ -396,10 +396,11 @@ fn bash_input(text: &str) -> Option<&str> {
 
 /// What typed text is in the chat: None for Claude Code's own.
 fn typed_kind(text: &str, first: bool) -> Option<Kind> {
-    let t = text.trim_start();
-    if HIDDEN_TAGS.iter().any(|tag| t.starts_with(tag)) {
+    if HIDDEN_TAGS.iter().any(|tag| text.trim_start().starts_with(tag)) {
         return None;
     }
+    let plain = pastes::untagged(text);
+    let t = plain.trim_start();
     if t.starts_with(INTERRUPTED) {
         return Some(Kind::Interrupted);
     }
