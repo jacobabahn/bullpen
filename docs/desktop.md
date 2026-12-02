@@ -28,10 +28,15 @@ another; `tailscale serve` adds the login, so a GET needs nothing else.
 - One event stream at a time. Until a row is pressed it watches nothing and hears `fleet`;
   once the chat is read, a new stream watches it from the chat's `cursor`, `transcript` and
   `source`, so nothing written in between is missed. A dropped stream is opened again 3
-  seconds later with `last` set to the last event's `id`, and one quiet for 40 seconds (the
-  server pings every 15) counts as dropped.
+  seconds later with `last` set to the last event's `id` and the chat's `cursor`,
+  `transcript` and `source` as its last `chat` event left them (the server takes the chat's
+  place from those, not from `last`), and one quiet for 40 seconds (the server pings every
+  15) counts as dropped.
+- A chat that couldn't be read is read again 3 seconds later, as the page does, or at once
+  when its row is pressed.
 - Each request and stream carries the generation of the chat it was for: what comes back
-  for a chat that's been left is dropped.
+  for a chat that's been left is dropped, and while a chat is read the stream of the one
+  before still brings the snapshot but nothing of its chat.
 - What the agent said comes as the server's HTML (`said`'s `html`). Rune's Markdown reads
   Markdown, so `desktop/src/html.rs` turns the few tags the server makes back into it,
   escaping the text so that nothing becomes markup the server didn't make.
