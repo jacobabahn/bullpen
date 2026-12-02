@@ -2,22 +2,24 @@
 
 `desktop/` is a native window on [bullpen web](web.md), built with
 [Rune](https://github.com/anomalyco/rune), the Rust UI framework OpenCode's desktop app
-uses. It was made to judge Rune, not to replace the page: it reads, and sends messages and
-answers as the page does. How to build and run it, on a Mac too, is in
+uses. It was made to judge Rune, not to replace the page: it reads, sends messages and
+answers, and runs a task's actions, as the page does. How to build and run it, on a Mac too, is in
 [`desktop/README.md`](../desktop/README.md).
 
 - **Left**, the sidebar, as bullpen web's page draws it (`web/src/page/side.js`,
   `sections.js`, `app.css`; see [The sidebar](#the-sidebar)).
 - **Right**, the chat of the row pressed, under a header with its title (a coordinator's is
-  "orchard's coordinator") and its ID and state: your messages and the coordinator's as
+  "orchard's coordinator"), its ID and state, and a task's `⋯`: your messages and the coordinator's as
   bubbles, what the agent said as Markdown, each run of tool calls as one line that opens
   to its calls, dividers, errors, and the working line. Text can be selected across items
   and copied. Scrolled to the top, it reads the 200 items before.
 - **The message box** under the chat, and the cards that ask at its end: see
-  [Sending](#sending).
-- **Not in it**: accept, drop, start, the tour, the diff, `>_`, a queued message's Send now,
-  the reviewer's chat, and the suggestion Claude Code makes; in the sidebar, the page's Jump
-  to… box, its theme and help buttons, and the keys that go through it.
+  [Sending](#sending). Over it, the task's strip: see [The task's actions](#the-tasks-actions).
+  In it, when it's empty, what Claude Code suggests: see [The suggested
+  message](#the-suggested-message).
+- **Not in it**: Diff, Tour and Open in Rex (left out for now), `>_`, a queued message's
+  Send now, the reviewer's chat, and the page's letter keys but `a`; in the sidebar, the
+  page's Jump to… box, its theme and help buttons, and the keys that go through it.
 - **Light and dark** follow the system, in Bullpen's colours from `web/src/page/themes.css`.
 
 ## The sidebar
@@ -146,12 +148,61 @@ can be used side by side:
 - **A coordinator's question** about a task (`bullpen ask`) is a card with an answer line;
   its answer goes as `reply`, and shows under the question until the question goes.
 
+## The task's actions
+
+As the page has them ([web/src/page/strip.js](../web/src/page/strip.js), `head.js`, `act.js`;
+[Acting from the page](web.md#acting-from-the-page)), in `desktop/src/acts.rs` and
+`strip.rs`:
+
+- **The strip** above the message box, for a task with something to decide: where it stands
+  on the left (a ready or finished one's risk, its size and its pull request or "Local
+  branch"; the others' words, as its row says them) and on the right the action that moves
+  it on: **Accept** for a ready task, **Close** for a finished one, **Start** for a queued
+  one, **Resume** for a stopped one. A ready or finished one's strip is green, a stopped
+  one's has a red edge. Diff and Tour aren't in it yet.
+- **`⋯`** at the header's right, for a queued, stopped, ready or finished task: its menu has
+  **Drop**. Esc or a press outside closes it. Open in Rex isn't in it yet.
+- **Accept and Drop ask first**, in the board's words from the snapshot's `confirm`, in a
+  card under the header on the right (in the app, not a system dialog): "MP-3: Checks
+  failing. Accept and merge anyway?", red when it's risky (a drop always is), with Cancel
+  and the verb (Accept, Close, Drop). Its yes has the keyboard. It goes when another chat is
+  opened, or when the task isn't as it was when it asked (another page accepted it, say),
+  and Esc or Cancel puts it away, sending nothing. A drop the worktree refuses (uncommitted
+  changes) asks again, with why, to **Drop anyway**: Cancel has the keyboard then, so an
+  Enter already on its way doesn't answer it. Start and Resume don't ask.
+- **`a`** asks to accept (or close) the task that's open, as the page's key does, from
+  anywhere but a text field: in the message box it's a letter typed. Esc leaves the box.
+- **Running.** Each posts `accept`, `start`, `resume` or `drop` (`{"force": true}` to drop
+  anyway), which answers `{ok, running: true, act}` at once. While it runs, the row's mark
+  spins, its button says so ("Accepting…") and none of the task's actions can be pressed; a
+  drop says "Dropping…" in the strip and on `⋯`. It ends with the `done` event whose `act`
+  is the one its POST was answered with (one that comes before that answer waits for it),
+  from any of the app's streams: every page hears every `done`, so others' are let be. One
+  whose `done` never comes is let go after 5 minutes, as on the page.
+- **What it said** shows over the message box for 4 seconds, or its error, on red, for 7:
+  the command's first line ("Accepted MP-3."), or "MP-3: " and why it failed. One refused at
+  once (busy with another action) says why the same way.
+
+## The suggested message
+
+As the page shows it ([web/src/page/suggest.js](../web/src/page/suggest.js); [The suggested
+message](web.md#the-suggested-message)), in `desktop/src/suggest.rs`: the stream's
+`suggestion` event is what Claude Code suggests sending next, and the empty message box
+shows it, faint, in place of its placeholder, with a "Tab" chip beside it. **Tab** or **→**
+puts it in the box as ordinary text, the cursor at its end, to edit or send; so does
+pressing the chip. It's never sent by itself. **Esc** puts it away until
+it goes or another comes; Tab then moves on, as it does with nothing suggested. Typing
+anything hides it, and it's back when the box is empty again; sending a message puts it
+away. It isn't shown at a prompt, while the box asks what to do instead, or in a box that has
+nothing to type to. A screen reader has it as the box's description ("Suggested message: …
+Tab takes it, Escape puts it away."), not said aloud as it comes, as the page's is.
+
 ## How it talks to the server
 
 It's a client of `bullpen web` as it runs, nothing changed there: `GET /api/chat/{repo}/{id}`
 for a chat's last page (and `?before=` for the one before), `/events` for the rest
-([What it serves](web.md#what-it-serves)), and `POST /api/act/{repo}/{id}/{tell|reply|answer}`
-to send. The server's address is `https://m7.tail745af4.ts.net:8445` unless `--server URL`
+([What it serves](web.md#what-it-serves)), and `POST /api/act/{repo}/{id}/{action}` to send
+(`tell`, `reply`, `answer`) and act (`accept`, `start`, `resume`, `drop`). The server's address is `https://m7.tail745af4.ts.net:8445` unless `--server URL`
 or `BULLPEN_DESKTOP_SERVER` says another; `tailscale serve` adds the login, so a GET needs
 nothing else.
 
@@ -171,7 +222,8 @@ nothing else.
   when its row is pressed.
 - Each request and stream carries the generation of the chat it was for: what comes back
   for a chat that's been left is dropped, and while a chat is read the stream of the one
-  before still brings the snapshot but nothing of its chat.
+  before still brings the snapshot but nothing of its chat. A `done` is taken from any
+  stream: it's known by its `act`, not by its chat.
 - What the agent said comes as the server's HTML (`said`'s `html`). Rune's Markdown reads
   Markdown, so `desktop/src/html.rs` turns the few tags the server makes back into it,
   escaping the text so that nothing becomes markup the server didn't make.
@@ -200,11 +252,17 @@ certificates).
   fast the list scrolls near its edges, a snapshot heard during a drag, what's kept and read
   back, merging a
   chat's items, the stream's address, the generations, what's sent and when (one at a time,
-  refused, unknown, Retry, Edit, its item), a prompt's presses, and a POST's `Origin`.
+  refused, unknown, Retry, Edit, its item), a prompt's presses, a POST's `Origin`, each
+  state's action, the questions, an action's run to its `done` (another's, one before its
+  answer, a refused drop asked again with `force`, one refused at once, one never done), and
+  when the suggestion shows and what Tab, → and Esc do with it.
 - `python3 desktop/tests/check.py`, after a debug build: it starts a stand-in server
   (`desktop/tests/standin.py`, plain HTTP on 127.0.0.1, made-up content in the server's
-  shapes, refusing a POST without the headers the server's check asks for; `--calm`, a
-  snapshot where nothing needs you) and runs the app headless with Rune's tooling
+  shapes, refusing a POST without the headers the server's check asks for, with the board's
+  questions on each task, the slow actions answering `running` and then a `done` and a
+  snapshot where the task moved on, a task's first drop without `force` refused, and a
+  suggestion for OR-15; `--calm`, a snapshot where nothing needs you) and runs the app
+  headless with Rune's tooling
   (`--realtime --script --tree`, and `--chrome` for what's under a Mac's window buttons): it
   presses rows, folds and opens sections, Done and Quiet, presses a count, scrolls the
   sidebar, drags its edge (its limits, Esc, a double-click, its keys, a smaller window, the
@@ -214,7 +272,11 @@ certificates).
   the next start with a coordinator gone, one new and one renumbered (`standin.py
   --moved`), then the first come back), opens a tool line, drags a
   selection, scrolls to the top, types and sends messages, has one refused and edits it,
-  presses a prompt's option and answers a coordinator's question, and checks the element
-  trees, that reading only GETs, and every POST the stand-in heard. Each run has `HOME`,
+  presses a prompt's option and answers a coordinator's question, checks each state's
+  strip and `⋯`, opens and closes the menu, asks and cancels, accepts with `a`, closes,
+  starts, resumes, drops, is refused and drops anyway, watches the running state, takes the
+  suggestion with Tab and →, hides it by typing and puts it away with Esc, and checks the
+  element trees, that reading only GETs, and every POST the stand-ins heard. The actions run
+  against stand-ins of their own, as they change what the snapshot says. Each run has `HOME`,
   `XDG_CONFIG_HOME` and `APPDATA` in a scratch folder of its own, so it keeps its settings
   there. It never takes a picture and never reaches the real server.

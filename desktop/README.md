@@ -1,8 +1,9 @@
 # bullpen desktop
 
 A native window on `bullpen web`, built with [Rune](https://github.com/anomalyco/rune): a
-prototype, to judge Rune. It reads every chat, and sends messages, answers to a coordinator's
-questions and presses on a prompt as the page does. What it does and how it works:
+prototype, to judge Rune. It reads every chat, sends messages, answers to a coordinator's
+questions and presses on a prompt, and accepts, closes, starts, resumes and drops tasks, as
+the page does. What it does and how it works:
 [docs/desktop.md](../docs/desktop.md).
 
 ## On a Mac
@@ -25,7 +26,8 @@ questions and presses on a prompt as the page does. What it does and how it work
    `web_users` lets in ([Who can use it](../docs/web.md#who-can-use-it)).
 
 Light or dark follows the system. What it sends goes to the server it reads, as the page's
-sends do: messages, replies and presses on a prompt, nothing else (no accept, drop or start).
+sends do: messages, replies, presses on a prompt, and a task's accept (or close), start,
+resume and drop, each asked first where the page asks.
 
 ## On Linux
 
