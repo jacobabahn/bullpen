@@ -20,6 +20,7 @@ const NO_ITEM: f64 = 5.0 * 60.0;
 const WAITED: f64 = 60.0 * 60.0;
 const TAKEN_IN: f64 = 3.0;
 const FLUSHED: f64 = 5.0;
+const APART: f64 = 5.0;
 const ONCE: &str = "Retry sends it only if it wasn't.";
 const BEHIND: &str = "Not sent: the one before it wasn't, or may not have been.";
 const OWN: [&str; 3] = ["you", "queued", "coordinator"];
@@ -69,6 +70,7 @@ pub struct Send {
     end: Option<f64>,
     item: Option<Item>,
     before: Option<HashSet<String>>,
+    wall: f64,
 }
 
 impl Send {
@@ -174,13 +176,13 @@ pub struct Typed<'a> {
 }
 
 impl Sends {
-    pub fn put(&mut self, typed: Typed, items: Option<&[Value]>, clock: f64) -> Vec<Post> {
+    pub fn put(&mut self, typed: Typed, items: Option<&[Value]>, clock: f64, wall: f64) -> Vec<Post> {
         let text = one_line(typed.raw);
         if text.is_empty() {
             return vec![];
         }
         self.count += 1;
-        let before = items.map(|items| own_items(items, &text).map(|i| s(&i["id"])).collect());
+        let before = had_already(items, &text);
         let send = Send {
             n: self.count,
             kind: typed.kind,
@@ -200,6 +202,7 @@ impl Sends {
             end: None,
             item: None,
             before,
+            wall,
         };
         self.list.push(send);
         self.next(typed.target, items, clock).into_iter().collect()
@@ -375,7 +378,11 @@ impl Sends {
         let s = &self.list[i];
         let own = own_items(items, &s.text).find(|item| {
             let id = s_id(item);
-            !others.contains(&id) && s.before.as_ref().is_none_or(|b| !b.contains(&id))
+            !others.contains(&id)
+                && match &s.before {
+                    Some(before) => !before.contains(&id),
+                    None => stamp(&s_id_at(item)).is_none_or(|at| at >= s.wall - APART),
+                }
         });
         let Some(own) = own else { return false };
         let item = Item {
@@ -405,7 +412,7 @@ impl Sends {
             .retain(|s| s.kind != Kind::Reply || s.state != State::Taken || asks(&s.target).as_deref() == Some(&s.ask));
     }
 
-    pub fn retry(&mut self, n: u64, items: Option<&[Value]>, clock: f64) -> Vec<Post> {
+    pub fn retry(&mut self, n: u64, items: Option<&[Value]>, clock: f64, wall: f64) -> Vec<Post> {
         let Some(at) = self.list.iter().position(|s| s.n == n && s.failed()) else {
             return vec![];
         };
@@ -413,6 +420,8 @@ impl Sends {
         s.again = s.state == State::Unknown && !s.maybe;
         if !s.again {
             s.uid = new_id();
+            s.before = had_already(items, &s.text);
+            s.wall = wall;
         }
         s.state = State::Waiting;
         s.maybe = false;
@@ -423,6 +432,14 @@ impl Sends {
         let target = s.target.clone();
         self.list.push(s);
         self.next(&target, items, clock).into_iter().collect()
+    }
+
+    pub fn earlier_came(&mut self, target: &Target, items: &[Value]) {
+        for send in self.list.iter_mut().filter(|s| &s.target == target) {
+            if let Some(before) = &mut send.before {
+                before.extend(items.iter().map(s_id));
+            }
+        }
     }
 
     pub fn take_back(&mut self, n: u64) -> Option<String> {
@@ -485,6 +502,52 @@ fn text_of(item: &Value) -> String {
 
 fn s_id(item: &Value) -> String {
     s(&item["id"])
+}
+
+fn s_id_at(item: &Value) -> String {
+    s(&item["at"])
+}
+
+fn had_already(items: Option<&[Value]>, text: &str) -> Option<HashSet<String>> {
+    items.map(|items| own_items(items, text).map(s_id).collect())
+}
+
+pub fn wall_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
+pub fn stamp(at: &str) -> Option<f64> {
+    let (date, time) = at.split_once('T')?;
+    let mut ymd = date.split('-').map(|p| p.parse::<i64>().ok());
+    let (y, m, d) = (ymd.next()??, ymd.next()??, ymd.next()??);
+    let zone_at = time.find(['Z', 'z', '+', '-']).unwrap_or(time.len());
+    let (clock, zone) = time.split_at(zone_at);
+    let mut hms = clock.split(':');
+    let h: f64 = hms.next()?.parse().ok()?;
+    let mi: f64 = hms.next()?.parse().ok()?;
+    let sec: f64 = hms.next().map_or(Some(0.0), |x| x.parse().ok())?;
+    let offset = match zone.chars().next() {
+        Some(sign @ ('+' | '-')) => {
+            let (oh, om) = zone[1..]
+                .split_once(':')
+                .unwrap_or((&zone[1..3.min(zone.len())], &zone[3.min(zone.len())..]));
+            let mins = oh.parse::<f64>().ok()? * 60.0 + om.parse::<f64>().unwrap_or(0.0);
+            if sign == '+' { mins * 60.0 } else { -mins * 60.0 }
+        }
+        _ => 0.0,
+    };
+    Some(days_from_civil(y, m, d) as f64 * 86400.0 + h * 3600.0 + mi * 60.0 + sec - offset)
+}
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
 }
 
 fn squash(t: &str) -> String {

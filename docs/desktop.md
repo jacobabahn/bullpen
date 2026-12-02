@@ -37,7 +37,9 @@ can be used side by side:
   as the page's do; a closed task, or one not in the snapshot, has nothing to type to. A row
   pressed puts the cursor in its box.
 - **Its bubble** shows at once ("On its way…"), and goes when the chat has the message as an
-  item: one with its words that wasn't there when it was sent. One taken but never seen
+  item: one with its words that wasn't there when it was sent (nor in the older items read
+  after), or, sent before the chat was read, one no more than 5 seconds older than the send
+  by its time. One taken but never seen
   goes after 5 minutes (a slash command), or an hour when the answer said it waits to be
   typed (a coordinator with something half-typed). An agent's messages go one at a time,
   in the order sent.
@@ -51,8 +53,9 @@ can be used side by side:
   with its question, what it asks about and its options; pressing one posts `answer` with
   its key and the prompt's ID, which the server refuses if the prompt changed meanwhile. A
   refusal is said on the card; one for a prompt that's gone is said under the box. "No, and
-  tell Claude…" pressed, the box asks what to do instead. An AskUserQuestion is answered the
-  same way, from this card: its options are the prompt's. A prompt of another agent's (a
+  tell Claude…" pressed, that chat's box asks what to do instead. An AskUserQuestion is
+  answered the same way, from this card: its options are the prompt's; one where several
+  can be chosen is answered in its pane, as the page says. A prompt of another agent's (a
   task's reviewer) is only said.
 - **A coordinator's question** about a task (`bullpen ask`) is a card with an answer line;
   its answer goes as `reply`, and shows under the question until the question goes.

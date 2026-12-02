@@ -35,7 +35,7 @@ fn you(id: &str, text: &str) -> Value {
 fn a_message_is_posted_on_one_line_with_an_id() {
     let mut sends = Sends::default();
     let t = target("OR-1");
-    let posts = sends.put(tell(&t, "one\n  two "), Some(&[]), 0.0);
+    let posts = sends.put(tell(&t, "one\n  two "), Some(&[]), 0.0, 0.0);
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].path, "/api/act/orchard/OR-1/tell");
     assert_eq!(posts[0].body["text"], "one two");
@@ -47,12 +47,15 @@ fn a_message_is_posted_on_one_line_with_an_id() {
 fn an_agents_messages_go_one_at_a_time_in_order() {
     let mut sends = Sends::default();
     let t = target("OR-1");
-    let first = sends.put(tell(&t, "a"), None, 0.0);
-    assert!(sends.put(tell(&t, "b"), None, 0.0).is_empty(), "b waits for a's answer");
+    let first = sends.put(tell(&t, "a"), None, 0.0, 0.0);
+    assert!(
+        sends.put(tell(&t, "b"), None, 0.0, 0.0).is_empty(),
+        "b waits for a's answer"
+    );
     assert_eq!(sends.of(2).unwrap().words(), "Waiting: it goes after the one before it");
     let other = target("OR-2");
     assert_eq!(
-        sends.put(tell(&other, "c"), None, 0.0).len(),
+        sends.put(tell(&other, "c"), None, 0.0, 0.0).len(),
         1,
         "another agent's goes at once"
     );
@@ -64,8 +67,8 @@ fn an_agents_messages_go_one_at_a_time_in_order() {
 fn one_refused_stays_with_why_and_those_behind_it_stay_too() {
     let mut sends = Sends::default();
     let t = target("OR-1");
-    let first = sends.put(tell(&t, "a"), None, 0.0);
-    sends.put(tell(&t, "b"), None, 0.0);
+    let first = sends.put(tell(&t, "a"), None, 0.0, 0.0);
+    sends.put(tell(&t, "b"), None, 0.0, 0.0);
     let next = sends.answered(1, first[0].turn, refused("OR-1 is busy: nothing was sent"), 1.0);
     assert!(next.is_empty(), "nothing is sent again by itself");
     assert_eq!(sends.of(1).unwrap().state, State::Refused);
@@ -79,7 +82,7 @@ fn one_refused_stays_with_why_and_those_behind_it_stay_too() {
 fn a_refusal_that_says_nothing_of_it_says_not_sent() {
     let mut sends = Sends::default();
     let t = target("OR-1");
-    let first = sends.put(tell(&t, "a"), None, 0.0);
+    let first = sends.put(tell(&t, "a"), None, 0.0, 0.0);
     sends.answered(1, first[0].turn, refused("no task OR-1 in orchard"), 1.0);
     assert_eq!(sends.of(1).unwrap().why, "Not sent: no task OR-1 in orchard.");
 }
@@ -88,13 +91,13 @@ fn a_refusal_that_says_nothing_of_it_says_not_sent() {
 fn an_answer_that_never_came_is_unknown_and_retry_keeps_its_id() {
     let mut sends = Sends::default();
     let t = target("OR-1");
-    let first = sends.put(tell(&t, "a"), None, 0.0);
+    let first = sends.put(tell(&t, "a"), None, 0.0, 0.0);
     assert!(sends.overdue(59.0).is_empty());
     assert_eq!(sends.wake(0.0), Some(ANSWER + 0.05));
     sends.overdue(61.0);
     assert_eq!(sends.of(1).unwrap().state, State::Unknown);
     assert!(sends.of(1).unwrap().why.starts_with("The server's answer didn't come"));
-    let again = sends.retry(1, None, 62.0);
+    let again = sends.retry(1, None, 62.0, 0.0);
     assert_eq!(again[0].body["send"], first[0].body["send"], "it can't be typed twice");
 }
 
@@ -102,9 +105,9 @@ fn an_answer_that_never_came_is_unknown_and_retry_keeps_its_id() {
 fn retry_of_one_refused_has_a_new_id() {
     let mut sends = Sends::default();
     let t = target("OR-1");
-    let first = sends.put(tell(&t, "a"), None, 0.0);
+    let first = sends.put(tell(&t, "a"), None, 0.0, 0.0);
     sends.answered(1, first[0].turn, refused("busy: nothing was sent"), 1.0);
-    let again = sends.retry(1, None, 2.0);
+    let again = sends.retry(1, None, 2.0, 0.0);
     assert_ne!(again[0].body["send"], first[0].body["send"]);
 }
 
@@ -112,7 +115,7 @@ fn retry_of_one_refused_has_a_new_id() {
 fn a_late_answer_puts_it_right() {
     let mut sends = Sends::default();
     let t = target("OR-1");
-    let first = sends.put(tell(&t, "a"), None, 0.0);
+    let first = sends.put(tell(&t, "a"), None, 0.0, 0.0);
     sends.overdue(61.0);
     sends.answered(1, first[0].turn, ok("sent to OR-1"), 62.0);
     assert_eq!(sends.of(1).unwrap().state, State::Taken);
@@ -132,7 +135,7 @@ fn its_item_takes_its_place_but_not_one_there_before() {
     let mut sends = Sends::default();
     let t = target("OR-1");
     let before = [you("old", "same words")];
-    let first = sends.put(tell(&t, "same words"), Some(&before), 0.0);
+    let first = sends.put(tell(&t, "same words"), Some(&before), 0.0, 0.0);
     sends.answered(1, first[0].turn, ok("sent to OR-1"), 1.0);
     sends.settle(&t, &before, 1.0);
     assert_eq!(sends.bubbles(&t, 1.0).len(), 1, "the old item isn't its");
@@ -146,7 +149,7 @@ fn its_item_takes_its_place_but_not_one_there_before() {
 fn one_sent_whose_item_never_comes_goes_in_a_while() {
     let mut sends = Sends::default();
     let t = target("OR-1");
-    let first = sends.put(tell(&t, "/compact"), Some(&[]), 0.0);
+    let first = sends.put(tell(&t, "/compact"), Some(&[]), 0.0, 0.0);
     sends.answered(1, first[0].turn, ok("sent to OR-1"), 1.0);
     assert_eq!(sends.of(1).unwrap().words(), "Sent");
     assert_eq!(sends.bubbles(&t, 100.0).len(), 1);
@@ -157,7 +160,7 @@ fn one_sent_whose_item_never_comes_goes_in_a_while() {
 fn one_taken_to_be_typed_later_says_so() {
     let mut sends = Sends::default();
     let t = target("c1");
-    let first = sends.put(tell(&t, "hello"), Some(&[]), 0.0);
+    let first = sends.put(tell(&t, "hello"), Some(&[]), 0.0, 0.0);
     sends.answered(
         1,
         first[0].turn,
@@ -173,7 +176,7 @@ fn one_taken_to_be_typed_later_says_so() {
 fn now_sends_along_whats_queued_from_here() {
     let mut sends = Sends::default();
     let t = target("OR-1");
-    let first = sends.put(tell(&t, "later"), Some(&[]), 0.0);
+    let first = sends.put(tell(&t, "later"), Some(&[]), 0.0, 0.0);
     sends.answered(1, first[0].turn, ok("sent to OR-1"), 1.0);
     let items = [json!({"id": "q1", "kind": "queued", "text": "later"})];
     sends.settle(&t, &items, 1.5);
@@ -181,7 +184,7 @@ fn now_sends_along_whats_queued_from_here() {
         now: true,
         ..tell(&t, "now")
     };
-    let posts = sends.put(now, Some(&items), 2.0);
+    let posts = sends.put(now, Some(&items), 2.0, 0.0);
     assert_eq!(posts[0].body["now"], true);
     assert_eq!(posts[0].body["others"], 1);
 }
@@ -190,7 +193,7 @@ fn now_sends_along_whats_queued_from_here() {
 fn edit_takes_its_words_back_only_from_one_not_sent() {
     let mut sends = Sends::default();
     let t = target("OR-1");
-    let first = sends.put(tell(&t, "words\nhere"), None, 0.0);
+    let first = sends.put(tell(&t, "words\nhere"), None, 0.0, 0.0);
     assert_eq!(sends.take_back(1), None, "one on its way stays");
     sends.answered(1, first[0].turn, refused("busy: nothing was sent"), 1.0);
     assert_eq!(sends.take_back(1).as_deref(), Some("words\nhere"));
@@ -206,7 +209,7 @@ fn a_reply_goes_to_reply_and_is_forgotten_once_its_question_is() {
         ask: "Kilograms or pounds?",
         ..tell(&t, "Kilograms")
     };
-    let posts = sends.put(reply, None, 0.0);
+    let posts = sends.put(reply, None, 0.0, 0.0);
     assert_eq!(posts[0].path, "/api/act/orchard/OR-1/reply");
     sends.answered(1, posts[0].turn, ok("replied to OR-1"), 1.0);
     assert_eq!(sends.replies(&t, "Kilograms or pounds?").len(), 1);
@@ -225,4 +228,45 @@ fn an_id_is_one_the_server_takes() {
     let (a, b) = (new_id(), new_id());
     assert_ne!(a, b);
     assert!((8..=64).contains(&a.len()) && a.chars().all(|c| c.is_ascii_alphanumeric()));
+}
+
+fn at(id: &str, text: &str, at: &str) -> Value {
+    json!({"id": id, "kind": "you", "text": text, "at": at})
+}
+
+#[test]
+fn with_its_chat_unknown_when_sent_an_older_item_isnt_its() {
+    let mut sends = Sends::default();
+    let t = target("OR-1");
+    let sent_at = stamp("2026-06-10T10:00:00Z").unwrap();
+    let first = sends.put(tell(&t, "yes"), None, 0.0, sent_at);
+    let old = at("old", "yes", "2026-06-10T09:00:00Z");
+    sends.settle(&t, std::slice::from_ref(&old), 0.5);
+    assert_eq!(sends.bubbles(&t, 0.5).len(), 1, "an hour older: not its");
+    sends.answered(1, first[0].turn, ok("sent to OR-1"), 1.0);
+    let new = at("new", "yes", "2026-06-10T10:00:01Z");
+    sends.settle(&t, &[old, new], 1.5);
+    assert!(sends.of(1).is_none(), "its own came");
+}
+
+#[test]
+fn items_from_before_that_load_later_arent_its() {
+    let mut sends = Sends::default();
+    let t = target("OR-1");
+    let first = sends.put(tell(&t, "yes"), Some(&[]), 0.0, 0.0);
+    sends.answered(1, first[0].turn, ok("sent to OR-1"), 1.0);
+    let earlier = [you("e1", "yes")];
+    sends.earlier_came(&t, &earlier);
+    sends.settle(&t, &earlier, 1.5);
+    assert_eq!(sends.bubbles(&t, 1.5).len(), 1);
+}
+
+#[test]
+fn a_stamp_is_read_as_the_server_writes_it() {
+    assert_eq!(stamp("1970-01-02T00:00:00Z"), Some(86400.0));
+    assert_eq!(
+        stamp("2026-06-10T10:00:00.5+02:00"),
+        Some(stamp("2026-06-10T08:00:00Z").unwrap() + 0.5)
+    );
+    assert_eq!(stamp("nonsense"), None);
 }

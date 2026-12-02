@@ -223,3 +223,34 @@ fn a_message_refused_while_another_chat_is_open_is_said_under_its_box() {
     app.open(target("OR-1"));
     assert!(app.unseen_failure.is_empty(), "its own chat shows it");
 }
+
+#[test]
+fn no_and_tell_answered_after_its_chat_is_left_doesnt_change_the_box_shown() {
+    let mut app = App::new("http://h".into());
+    app.open(target("OR-1"));
+    app.hear(
+        Incoming::Chat {
+            generation: 1,
+            page: Ok(json!({"items": [], "cursor": 1})),
+        },
+        0.0,
+    );
+    app.hear(
+        event(1, "prompt", json!({"who": "worker", "id": "ab", "options": []})),
+        0.0,
+    );
+    let (press, _, _) = app
+        .prompt
+        .press(&target("OR-1"), "3", "No, and tell Claude what to do differently")
+        .unwrap();
+    app.open(target("OR-2"));
+    let ok = crate::send::Answer::read(200, Some(&json!({"ok": true})));
+    app.hear(
+        Incoming::Posted {
+            what: Posted::Press(press),
+            answer: ok,
+        },
+        1.0,
+    );
+    assert!(!app.instead);
+}

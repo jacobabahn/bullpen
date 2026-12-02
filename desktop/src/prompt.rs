@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use crate::model::{Target, s};
+use crate::model::{Target, arr, s};
 use crate::send::{Answer, act_path};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -18,6 +18,7 @@ pub enum Pressed {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Press {
+    pub target: Target,
     pub prompt: String,
     pub key: String,
     pub label: String,
@@ -66,6 +67,18 @@ impl Prompt {
         self.card.as_ref().filter(|_| self.elsewhere(target).is_none())
     }
 
+    pub fn several_chosen(&self, items: &[Value]) -> bool {
+        let Some(card) = self.card.as_ref().filter(|c| c["review"] != true) else {
+            return false;
+        };
+        let Some(asked) = pending_question(items) else {
+            return false;
+        };
+        arr(&asked["questions"])
+            .iter()
+            .any(|q| q["multiSelect"] == true && same(&s(&q["question"]), &s(&card["question"])))
+    }
+
     pub fn state(&self, prompt: &str) -> Option<&Pressed> {
         self.pressed.get(prompt)
     }
@@ -82,6 +95,7 @@ impl Prompt {
         self.pressed.insert(id.clone(), Pressed::Sending(key.into()));
         self.notice.clear();
         let press = Press {
+            target: target.clone(),
             prompt: id.clone(),
             key: key.into(),
             label: label.into(),
@@ -120,6 +134,17 @@ impl Prompt {
             Pressed::Sent(key) => Some(format!("Pressed {key} in its pane: the chat goes on when it does.")),
         }
     }
+}
+
+fn pending_question(items: &[Value]) -> Option<&Value> {
+    let last = items.iter().rev().find(|i| i["kind"] == "question")?;
+    let done = !last["answers"].is_null() || !last["error"].is_null();
+    (!done).then_some(last)
+}
+
+fn same(a: &str, b: &str) -> bool {
+    let bare = |t: &str| t.trim().trim_start_matches('●').trim().to_string();
+    bare(a) == bare(b)
 }
 
 #[cfg(test)]

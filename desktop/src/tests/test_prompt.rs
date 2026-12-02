@@ -73,3 +73,29 @@ fn a_prompt_of_another_agents_is_said_but_not_answered_here() {
     p.heard(card("coordinator"));
     assert!(p.ours(&target("c1")).is_some());
 }
+
+fn question(multi: bool, answers: Value) -> Value {
+    json!({"id": "q", "kind": "question", "answers": answers,
+           "questions": [{"question": "Proceed?", "multiSelect": multi, "options": [{"label": "Yes"}]}]})
+}
+
+#[test]
+fn a_question_where_several_can_be_chosen_is_answered_in_its_pane() {
+    let mut p = Prompt::default();
+    p.heard(card("worker"));
+    assert!(p.several_chosen(&[question(true, Value::Null)]));
+    assert!(
+        !p.several_chosen(&[question(false, Value::Null)]),
+        "one choice is pressed here"
+    );
+    assert!(
+        !p.several_chosen(&[question(true, json!({"Proceed?": "Yes"}))]),
+        "one answered isn't the prompt's"
+    );
+    assert!(!p.several_chosen(&[]), "a permission prompt");
+    p.heard(json!({"who": "worker", "question": "Review your answers", "id": "r", "review": true}));
+    assert!(
+        !p.several_chosen(&[question(true, Value::Null)]),
+        "its review step is pressed here"
+    );
+}

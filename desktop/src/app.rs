@@ -11,10 +11,10 @@ use rune::{TextEdit, Tx, Waker};
 use rune_kit::Kit;
 use serde_json::Value;
 
-use crate::model::{Chat, Row, Target, Working, row_for};
+use crate::model::{Chat, Row, Target, Working, arr, row_for};
 use crate::net::{Incoming, Net, Posted, Request, Watch};
 use crate::prompt::Prompt;
-use crate::send::{Kind, Post, Sends, Typed};
+use crate::send::{Kind, Post, Sends, Typed, wall_now};
 use crate::theme::pal;
 
 const RETRY: f64 = 3.0;
@@ -165,6 +165,9 @@ impl App {
                 self.earlier = false;
                 if let (Ok(page), ChatState::Ready(chat)) = (page, &mut self.chat) {
                     chat.prepend(&page);
+                    if let Some(target) = &self.selected {
+                        self.sends.earlier_came(target, arr(&page["items"]));
+                    }
                 }
                 self.near_top.set(false);
                 true
@@ -183,7 +186,11 @@ impl App {
                         self.settle(clock);
                         self.say_failure_elsewhere(n);
                     }
-                    Posted::Press(press) => self.instead |= self.prompt.pressed(press, answer),
+                    Posted::Press(press) => {
+                        let here = self.selected.as_ref() == Some(&press.target);
+                        let instead = self.prompt.pressed(press, answer);
+                        self.instead |= here && instead;
+                    }
                 }
                 true
             }
@@ -317,7 +324,7 @@ impl App {
             now: now && self.row().is_some_and(|r| r.works()),
         };
         let items = items_of(&self.selected, &self.chat, &target);
-        let posts = self.sends.put(typed, items, clock);
+        let posts = self.sends.put(typed, items, clock, wall_now());
         self.post_all(posts);
     }
 
@@ -338,7 +345,7 @@ impl App {
             ask: &ask,
             now: false,
         };
-        let posts = self.sends.put(typed, None, clock);
+        let posts = self.sends.put(typed, None, clock, wall_now());
         self.post_all(posts);
     }
 
@@ -355,7 +362,7 @@ impl App {
         self.clock = clock;
         let target = self.sends.of(n).map(|s| s.target.clone());
         let items = target.as_ref().and_then(|t| items_of(&self.selected, &self.chat, t));
-        let posts = self.sends.retry(n, items, clock);
+        let posts = self.sends.retry(n, items, clock, wall_now());
         self.post_all(posts);
     }
 

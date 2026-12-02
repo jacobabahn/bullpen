@@ -6,7 +6,7 @@
 use rune::tok::type_;
 use rune::{El, Key, KeyEvent, TextStyle, auto_grow, col, el, row, text, text_input};
 
-use crate::app::App;
+use crate::app::{App, ChatState};
 use crate::model::{Row, Target, arr, s};
 use crate::prompt::Pressed;
 use crate::send::Send;
@@ -279,6 +279,19 @@ fn prompt_card(st: &App, target: &Target, p: &Pal) -> El {
                 ),
             );
         }
+    }
+    let items = match &st.chat {
+        ChatState::Ready(chat) => chat.items.as_slice(),
+        _ => &[],
+    };
+    if st.prompt.several_chosen(items) {
+        return c.child(
+            text("Several can be chosen here: answer this one in its pane.")
+                .key("card/foot")
+                .font(type_::LABEL)
+                .color(p.ink3)
+                .wrap(),
+        );
     }
     let busy = st.prompt.busy(&id);
     let mut opts = col().w_full().gap(4.0);
