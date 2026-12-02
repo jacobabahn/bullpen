@@ -6,6 +6,8 @@ mod acts;
 mod app;
 mod carry;
 mod chat;
+mod code;
+mod diff;
 mod dock;
 mod fold;
 mod html;

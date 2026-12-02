@@ -137,6 +137,8 @@ def main():
             sending(port, tmp)
             asking(port, tmp)
             suggesting(port, tmp)
+            diffing(port, tmp)
+            diff_dark(port, tmp)
         finally:
             standin.kill()
             standin.wait()
@@ -161,6 +163,7 @@ def main():
         check("an answer to the coordinator's question is a reply",
               any(p["path"] == "/api/act/orchard/OR-16/reply" and p["body"]["text"] == "Kilograms" for p in posts))
         check("Edit sends nothing", len(posts) == 5)
+        check("Diff reads the task's diff", any(line.startswith("GET /api/diff/orchard/OR-15") for line in heard))
         calm(tmp)
         acting(tmp)
     if FAILED:
@@ -704,7 +707,7 @@ def suggesting(port, tmp):
     said = "Run the tests again"
     shown = lambda m: said in (by_key(at[m])["say"].get("description") or "") and "take" in by_key(at[m])
     check("the message suggested is in the empty box, with Tab", shown("shown") and not text_of(at["shown"], "say"))
-    check("a task in review has no strip and no ⋯", "strip" not in by_key(at["shown"]) and "head/more" not in by_key(at["shown"]))
+    check("a task in review has Diff in its strip and no ⋯", "strip/diff" in by_key(at["shown"]) and "head/more" not in by_key(at["shown"]))
     check("Tab puts it in the box, to edit or send", text_of(at["tab"], "say") == said and not shown("tab")
           and by_key(at["tab"])["say"]["focused"])
     check("the box emptied, it's back", shown("cleared"))
@@ -713,6 +716,116 @@ def suggesting(port, tmp):
           and shown("back"))
     check("Esc puts it away, in the box", not shown("esc") and by_key(at["esc"])["say"]["focused"])
     check("put away, Tab moves on and takes nothing", not text_of(at["end"], "say") and not by_key(at["end"])["say"]["focused"])
+
+
+def diffing(port, tmp):
+    events = [
+        {"t": 0.5, "type": "tap", "key": "row/lanternroom/LR-5", "wait_s": 5},
+        {"t": 1.1, "type": "key", "name": "Escape"},
+        {"t": 1.2, "type": "key", "name": "v"},
+        {"t": 1.5, "type": "mark", "name": "queued"},
+        {"t": 1.6, "type": "tap", "key": "row/orchard/OR-15", "wait_s": 5},
+        {"t": 2.4, "type": "mark", "name": "review"},
+        {"t": 2.5, "type": "tap", "key": "strip/diff"},
+        {"t": 3.3, "type": "mark", "name": "open"},
+        {"t": 3.4, "type": "key", "name": "ArrowRight"},
+        {"t": 3.5, "type": "key", "name": "ArrowRight"},
+        {"t": 3.8, "type": "mark", "name": "sideways"},
+        {"t": 3.9, "type": "key", "name": "a"},
+        {"t": 4.0, "type": "tap", "key": "drawer/file/3"},
+        {"t": 4.5, "type": "mark", "name": "jumped"},
+        {"t": 4.6, "type": "key", "name": "Escape"},
+        {"t": 4.9, "type": "mark", "name": "closed"},
+        {"t": 5.0, "type": "key", "name": "v"},
+        {"t": 5.6, "type": "mark", "name": "again"},
+        {"t": 5.7, "type": "tap", "key": "drawer/close"},
+        {"t": 6.0, "type": "mark", "name": "shut"},
+        {"t": 6.1, "type": "tap", "key": "say"},
+        {"t": 6.2, "type": "key", "name": "v"},
+        {"t": 6.5, "type": "mark", "name": "typed"},
+        {"t": 6.6, "type": "key", "name": "Escape"},
+        {"t": 6.7, "type": "key", "name": "v"},
+        {"t": 7.2, "type": "mark", "name": "reopened"},
+        {"t": 7.3, "type": "tap", "key": "row/lanternroom/LR-4", "wait_s": 5},
+        {"t": 8.1, "type": "mark", "name": "left"},
+        {"t": 8.2, "type": "tap", "key": "strip/diff"},
+        {"t": 8.9, "type": "mark", "name": "none"},
+        {"t": 9.0, "type": "tap", "key": "row/millpond/MP-3", "wait_s": 5},
+        {"t": 9.8, "type": "tap", "key": "strip/diff"},
+        {"t": 10.6, "type": "mark", "name": "end"},
+    ]
+    marks = ["queued", "review", "open", "sideways", "jumped", "closed", "again", "shut", "typed", "reopened", "left", "none"]
+    at = dict(zip(marks + ["end"], run(port, tmp, "diffing", events, "light", marks)))
+    keys = {m: by_key(tree) for m, tree in at.items()}
+    check("a queued task has no Diff, and v there opens nothing", "strip/diff" not in keys["queued"] and "drawer" not in keys["queued"]
+          and not text_of(at["queued"], "say"))
+    check("a task in review has a strip with Diff alone", label_of(at["review"], "strip/diff") == "Diff"
+          and not any(k.startswith("strip/") and k not in ("strip/diff", "strip/words") for k in keys["review"]))
+    o = keys["open"]
+    check("Diff opens the drawer over the chat's right side, 560 wide, its body with the keyboard",
+          o["drawer"]["rect"][2] == 560 and o["drawer"]["rect"][0] + 560 == o["main"]["rect"][0] + o["main"]["rect"][2]
+          and o["drawer"]["fill"] == "#ffffffff" and o["drawer/body"]["focused"] and text_of(at["open"], "drawer/title") == "OR-15's change")
+    line = lambda m, key: [e.get("text") for e in under(at[m], key) if e.get("text")]
+    check("its files are listed with their counts and marks, each a button",
+          [label_of(at["open"], f"drawer/file/{i}") for i in range(4)] == ["src/wheel.rs", "src/gate.rs", "notes/night.md", "img/wheel.png"]
+          and line("open", "drawer/files") == ["src/wheel.rs", "+123", "−1", "src/gate.rs", "+1", "−1", "not committed", "notes/night.md", "untracked",
+                       "img/wheel.png", "binary"])
+    check("then each file's hunks, numbered in the new file, a removed line without one",
+          line("open", "code/0/0")[0] == "@@ -10,4 +10,5 @@ impl Wheel" and line("open", "code/0/0/0") == ["10", "fn turn(&mut self) {"]
+          and line("open", "code/0/0/1") == ["−", "    self.at += 1;"] and line("open", "code/0/0/2") == ["11", "+", "    self.at += self.step;"])
+    check("added lines on green, removed on red, as themes.css has them",
+          o["code/0/0/2"]["fill"] == "#e2f2e7ff" and o["code/0/0/1"]["fill"] == "#fde8e3ff" and o["code/0/0/0"]["fill"] == "#ffffffff")
+    wide = [e for e in under(at["open"], "code/0/0/3") if e.get("key") == "text"][0]["rect"]
+    check("a long line doesn't wrap: it runs past the drawer on one line", wide[3] == 20 and wide[0] + wide[2] > 1180)
+    side = [e for e in under(at["sideways"], "code/0/0/3") if e.get("key") in ("text", "gutter")]
+    check("→ scrolls it sideways under the numbers, which stay",
+          side[1]["rect"][0] == wide[0] - 80 and side[0]["rect"][0] == o["drawer"]["rect"][0] and side[0].get("stuck") == 80)
+    check("a long change builds only what's near the view", "code/0/1/119" not in o and "code/3" not in o)
+    check("the cut is said, and where it's from", text_of(at["open"], "drawer/cut") is None
+          and "It's long: the rest is cut. bullpen diff shows it whole." in texts(at["open"])
+          and "From bullpen diff OR-15: its branch against the base, then what isn't committed yet." in texts(at["open"]))
+    j = keys["jumped"]
+    check("a press on a file goes to it; one without hunks says why",
+          "code/3" in j and j["code/3"]["rect"][1] < j["drawer"]["rect"][1] + j["drawer"]["rect"][3]
+          and line("jumped", "code/3/none") == ["A binary file."] and line("jumped", "code/2/none") == ["Not tracked yet."])
+    check("a does nothing while it's open", "confirm" not in keys["jumped"])
+    check("Esc closes it, the keyboard back on Diff", "drawer" not in keys["closed"] and keys["closed"]["strip/diff"]["focused"])
+    check("v opens it again, and ✕ closes it the same way", "drawer/files" in keys["again"]
+          and "drawer" not in keys["shut"] and keys["shut"]["strip/diff"]["focused"])
+    check("v in the message box is typed", text_of(at["typed"], "say") == "v" and "drawer" not in keys["typed"])
+    check("Esc there leaves the box, and v opens it", "drawer" in keys["reopened"] and keys["reopened"]["drawer/body"]["focused"])
+    check("another chat closes it; a stopped task has Diff and Resume, Diff first", "drawer" not in keys["left"]
+          and keys["left"]["strip/diff"]["rect"][0] < keys["left"]["strip/resume"]["rect"][0])
+    check("a diff with no changes says so", text_of(at["none"], "drawer/note") is None
+          and "LR-4 has no changes against main." in texts(at["none"]) and "drawer/files" not in keys["none"])
+    e = keys["end"]
+    check("one the server refuses says why, in red",
+          "MP-3's worktree is gone: there's nothing to diff" in texts(at["end"])
+          and [x["color"] for x in under(at["end"], "drawer/error") if x.get("text")] == ["#b4321fff"]
+          and e["strip/diff"]["rect"][0] < e["strip/accept"]["rect"][0])
+
+
+def diff_dark(port, tmp):
+    events = [
+        {"t": 0.5, "type": "tap", "key": "row/orchard/OR-15", "wait_s": 5},
+        {"t": 1.1, "type": "key", "name": "Escape"},
+        {"t": 1.2, "type": "key", "name": "Escape"},
+        {"t": 1.3, "type": "key", "name": "v"},
+        {"t": 2.1, "type": "mark", "name": "open"},
+        {"t": 2.2, "type": "key", "name": "ArrowDown"},
+        {"t": 2.5, "type": "mark", "name": "down"},
+        {"t": 2.6, "type": "key", "name": "PageDown"},
+        {"t": 2.9, "type": "mark", "name": "page"},
+        {"t": 3.0, "type": "key", "name": "End"},
+        {"t": 3.4, "type": "mark", "name": "end"},
+    ]
+    o, down, page, end = [by_key(t) for t in run(port, tmp, "diff_dark", events, "dark", ["open", "down", "page"], size="800x700")]
+    check("in a narrow window the drawer is the main part's width", o["drawer"]["rect"][2] == o["main"]["rect"][2] < 560)
+    check("dark, its lines are themes.css's too", o["drawer"]["fill"] == "#232925ff" and o["code/0/0/2"]["fill"] == "#1c3326ff"
+          and o["code/0/0/1"]["fill"] == "#3a201bff")
+    check("↓ scrolls it, Page Down pages it and End goes to its end", down["code/0/0/0"]["rect"][1] == o["code/0/0/0"]["rect"][1] - 40
+          and page["code/0/1/10"]["rect"][1] < down["code/0/1/10"]["rect"][1] - 300
+          and end["drawer/foot"]["rect"][1] + end["drawer/foot"]["rect"][3] <= end["drawer"]["rect"][3] + 0.5)
 
 
 if __name__ == "__main__":

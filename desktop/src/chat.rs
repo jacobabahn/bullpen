@@ -10,6 +10,7 @@ use rune_kit::{Kit, Markdown};
 use serde_json::Value;
 
 use crate::app::{App, ChatState};
+use crate::diff;
 use crate::dock;
 use crate::model::{Chat, arr, row_for, s};
 use crate::strip;
@@ -31,10 +32,11 @@ pub fn view(st: &App, p: &Pal, kit: &Kit) -> El {
         .fill(p.page)
         .child(header(st, p))
         .child(body);
-    match &st.selected {
+    let main = match &st.selected {
         Some(target) => main.child(dock::view(st, target, p)),
         None => main,
-    }
+    };
+    main.children(diff::view(st, p))
 }
 
 fn note(words: &str, p: &Pal) -> El {

@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::acts::Acts;
 use crate::carry::{Hand, tick};
+use crate::diff::Diff;
 use crate::fold::Fold;
 use crate::model::{Chat, Row, Target, Working, arr, entry_for, row_for};
 use crate::net::{Incoming, Net, Posted, Request, Watch};
@@ -75,6 +76,7 @@ pub struct App {
     pub acts: Acts,
     pub suggest: Suggest,
     pub focus: Option<&'static str>,
+    pub diff: Diff,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -121,6 +123,7 @@ impl App {
             acts: Acts::default(),
             suggest: Suggest::default(),
             focus: None,
+            diff: Diff::default(),
         }
     }
 
@@ -139,6 +142,7 @@ impl App {
     }
 
     fn read(&mut self, target: Target) {
+        self.diff.left(&target);
         self.generation += 1;
         self.selected = Some(target.clone());
         self.chat = ChatState::Loading;
@@ -199,6 +203,7 @@ impl App {
                 self.near_top.set(false);
                 true
             }
+            Incoming::Diff { n, change } => self.diff.heard(n, change),
             Incoming::Event { name, data, .. } if name == "done" => {
                 let again = self.acts.done(&data, clock);
                 self.ask_again(again);
@@ -469,6 +474,34 @@ impl App {
         self.post_act(&r.target, posted);
     }
 
+    pub fn open_diff(&mut self, tx: &mut Tx) -> bool {
+        let Some(r) = self
+            .row()
+            .filter(|r| !r.target.is_coordinator() && crate::acts::diffs(&r.status))
+        else {
+            return false;
+        };
+        if self.acts.running(&r.target).is_some() {
+            return false;
+        }
+        self.acts.menu = false;
+        let n = self.diff.open(&r.target, crate::diff::back_to(tx.focused()));
+        if let Some(net) = &self.net {
+            net.ask(Request::Diff { n, target: r.target });
+        }
+        tx.focus("drawer/body", false);
+        true
+    }
+
+    pub fn close_diff(&mut self, tx: &mut Tx) {
+        if self.diff.open.is_none() {
+            return;
+        }
+        if let Some(key) = self.diff.close() {
+            tx.focus(key, true);
+        }
+    }
+
     pub fn confirmed(&mut self, yes: bool, tx: &mut Tx) {
         let r = self.row();
         let target = self.acts.confirm.as_ref().map(|c| c.target.clone());
@@ -521,6 +554,9 @@ impl App {
     }
 
     pub fn suggest_key(&mut self, key: &KeyEvent, repeat: bool, clock: f64) -> bool {
+        if key.key == rune::Key::Escape && self.diff.open.is_some() {
+            return false;
+        }
         let (off, prompt) = (self.off(), self.prompt_first());
         let field = Field {
             off,
@@ -551,16 +587,17 @@ impl App {
 
 pub fn key(s: &mut App, key: &KeyEvent, tx: &mut Tx) -> bool {
     let bare = !(key.mods.cmd || key.mods.ctrl || key.mods.alt || key.mods.shift);
-    if !bare || tx.text_focused() || s.acts.confirm.is_some() || key.key != rune::Key::Text("a".into()) {
+    if !bare || tx.text_focused() || s.acts.confirm.is_some() || s.diff.open.is_some() {
         return false;
     }
-    if !s
-        .row()
-        .is_some_and(|r| crate::acts::strip(&r.status).is_some_and(|a| a.action == "accept"))
-    {
-        return false;
+    let Some(r) = s.row() else { return false };
+    match &key.key {
+        rune::Key::Text(t) if t == "a" && crate::acts::strip(&r.status).is_some_and(|a| a.action == "accept") => {
+            s.choose("accept", tx)
+        }
+        rune::Key::Text(t) if t == "v" => return s.open_diff(tx),
+        _ => return false,
     }
-    s.choose("accept", tx);
     true
 }
 

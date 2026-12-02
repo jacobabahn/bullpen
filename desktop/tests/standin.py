@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """A stand-in for `bullpen web`, for checking bullpen desktop headless: plain HTTP on
-127.0.0.1, the routes the app reads (/api/fleet, /api/chat/{repo}/{id}, /events) in the
-shapes the server sends (web/src/fleet.rs, web/src/chat.rs, web/src/events.rs), with
+127.0.0.1, the routes the app reads (/api/fleet, /api/chat/{repo}/{id}, /api/diff/{repo}/{id},
+/events) in the shapes the server sends (web/src/fleet.rs, web/src/chat.rs, web/src/diff.rs,
+web/src/events.rs), with
 made-up content (`--calm`: a snapshot where nothing needs you; `--moved`: one where a coordinator
 has gone, one has a new number and one is new), and the POSTs it sends
 (/api/act/{repo}/{id}/{tell|reply|answer|accept|start|resume|drop}). On /events it sends the
 snapshot, then, watching a chat, a working line, a new item, a changed tool line and a
 snapshot where a task became ready; watching OR-14, the prompt it's at; watching OR-15, the
-message Claude Code suggests. Each task has the board's questions (`confirm`). Accept, start,
+message Claude Code suggests. A task's diff has a file of each kind (committed, not committed,
+untracked, binary), a long line and a long hunk, and is cut; LR-4's has no changes, and MP-3's
+is refused as the server refuses one whose worktree is gone. Each task has the board's questions (`confirm`). Accept, start,
 resume and drop answer `running` at once, and a second later every stream hears their `done`
 and a snapshot where the task has moved on; a task's first drop without `force` is refused
 for its worktree's uncommitted changes. A
@@ -182,6 +185,28 @@ SENT = []
 SENT_LOCK = threading.Lock()
 
 
+WIDE = "+    let night = Wheel::new(" + ", ".join(f"spoke_{i}" for i in range(40)) + ");"
+
+
+def change(rid):
+    """`bullpen diff`'s change, as web/src/diff.rs gives it: a status and its JSON."""
+    if rid == "LR-4":
+        return 200, {"files": [], "note": "LR-4 has no changes against main.", "cut": False}
+    if rid == "MP-3":
+        return 409, {"ok": False, "error": "MP-3's worktree is gone: there's nothing to diff"}
+    wheel = [" fn turn(&mut self) {", "-    self.at += 1;", "+    self.at += self.step;", WIDE, "     self.check();", " }"]
+    nights = [f"+// night {n}" for n in range(1, 121)]
+    gate = ["-pub const OPEN: u8 = 1;", "+pub const OPEN: u8 = 2;", " pub const SHUT: u8 = 0;", "\\ No newline at end of file"]
+    return 200, {"files": [
+        {"path": "src/wheel.rs", "added": 123, "removed": 1, "uncommitted": False, "untracked": False, "binary": False,
+         "hunks": [{"at": "@@ -10,4 +10,5 @@ impl Wheel", "lines": wheel}, {"at": "@@ -40,0 +41,120 @@", "lines": nights}]},
+        {"path": "src/gate.rs", "added": 1, "removed": 1, "uncommitted": True, "untracked": False, "binary": False,
+         "hunks": [{"at": "@@ -1,2 +1,2 @@", "lines": gate}]},
+        {"path": "notes/night.md", "added": 0, "removed": 0, "uncommitted": True, "untracked": True, "binary": False, "hunks": []},
+        {"path": "img/wheel.png", "added": 0, "removed": 0, "uncommitted": False, "untracked": False, "binary": True, "hunks": []},
+    ], "note": "", "cut": True}
+
+
 def body_of(handler):
     n = int(handler.headers.get("Content-Length") or 0)
     raw = handler.rfile.read(n) if n else b""
@@ -287,6 +312,9 @@ class Handler(BaseHTTPRequestHandler):
         parts = [unquote(p) for p in url.path.strip("/").split("/")]
         if parts == ["api", "fleet"]:
             return self.send_json(fleet())
+        if len(parts) == 4 and parts[:2] == ["api", "diff"]:
+            status, out = change(parts[3])
+            return self.send_json(out, status)
         if len(parts) == 4 and parts[:2] == ["api", "chat"]:
             return self.send_json(self.chat_page(parts[2], parts[3], q.get("before", [None])[0]))
         if parts == ["events"]:

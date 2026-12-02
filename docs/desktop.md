@@ -3,7 +3,7 @@
 `desktop/` is a native window on [bullpen web](web.md), built with
 [Rune](https://github.com/anomalyco/rune), the Rust UI framework OpenCode's desktop app
 uses. It was made to judge Rune, not to replace the page: it reads, sends messages and
-answers, and runs a task's actions, as the page does. How to build and run it, on a Mac too, is in
+answers, runs a task's actions and shows its diff, as the page does. How to build and run it, on a Mac too, is in
 [`desktop/README.md`](../desktop/README.md).
 
 - **Left**, the sidebar, as bullpen web's page draws it (`web/src/page/side.js`,
@@ -15,10 +15,11 @@ answers, and runs a task's actions, as the page does. How to build and run it, o
   and copied. Scrolled to the top, it reads the 200 items before.
 - **The message box** under the chat, and the cards that ask at its end: see
   [Sending](#sending). Over it, the task's strip: see [The task's actions](#the-tasks-actions).
+  Over the chat's right side, a task's diff: see [The diff](#the-diff).
   In it, when it's empty, what Claude Code suggests: see [The suggested
   message](#the-suggested-message).
-- **Not in it**: Diff, Tour and Open in Rex (left out for now), `>_`, a queued message's
-  Send now, the reviewer's chat, and the page's letter keys but `a`; in the sidebar, the
+- **Not in it**: Tour and Open in Rex (left out for now), `>_`, a queued message's
+  Send now, the reviewer's chat, and the page's letter keys but `a` and `v`; in the sidebar, the
   page's Jump to… box, its theme and help buttons, and the keys that go through it.
 - **Light and dark** follow the system, in Bullpen's colours from `web/src/page/themes.css`.
 
@@ -156,10 +157,11 @@ As the page has them ([web/src/page/strip.js](../web/src/page/strip.js), `head.j
 
 - **The strip** above the message box, for a task with something to decide: where it stands
   on the left (a ready or finished one's risk, its size and its pull request or "Local
-  branch"; the others' words, as its row says them) and on the right the action that moves
+  branch"; the others' words, as its row says them) and on the right **Diff** (a ready,
+  finished, stopped or in-review task: see [The diff](#the-diff)), then the action that moves
   it on: **Accept** for a ready task, **Close** for a finished one, **Start** for a queued
-  one, **Resume** for a stopped one. A ready or finished one's strip is green, a stopped
-  one's has a red edge. Diff and Tour aren't in it yet.
+  one, **Resume** for a stopped one; one in review has Diff alone. A ready or finished one's
+  strip is green, a stopped one's has a red edge. Tour isn't in it yet.
 - **`⋯`** at the header's right, for a queued, stopped, ready or finished task: its menu has
   **Drop**. Esc or a press outside closes it. Open in Rex isn't in it yet.
 - **Accept and Drop ask first**, in the board's words from the snapshot's `confirm`, in a
@@ -180,7 +182,7 @@ As the page has them ([web/src/page/strip.js](../web/src/page/strip.js), `head.j
   taken at once.
 - **`a`** asks to accept (or close) the task that's open, as the page's key does, from
   anywhere but a text field: in the message box it's a letter typed. Esc leaves the box.
-  While a question shows it does nothing; Drop chosen from `⋯` meanwhile asks in its place,
+  While a question shows, or the diff, it does nothing; Drop chosen from `⋯` meanwhile asks in its place,
   keeping where the keyboard goes back to, and counts as a change of what it says.
 - **Running.** Each posts `accept`, `start`, `resume` or `drop` (`{"force": true}` to drop
   anyway), which answers `{ok, running: true, act}` at once. While it runs, the row's mark
@@ -192,6 +194,46 @@ As the page has them ([web/src/page/strip.js](../web/src/page/strip.js), `head.j
 - **What it said** shows over the message box for 4 seconds, or its error, on red, for 7:
   the command's first line ("Accepted MP-3."), or "MP-3: " and why it failed. One refused at
   once (busy with another action) says why the same way.
+
+## The diff
+
+As the page has it ([web/src/page/drawers.js](../web/src/page/drawers.js); Diff in [Acting
+from the page](web.md#acting-from-the-page)), in `desktop/src/diff.rs` (the drawer) and
+`code.rs` (the code in it):
+
+- **Diff** in the strip, or **`v`** from anywhere but a text field, opens a drawer over the
+  chat's right side, 560 pt wide (the main part's width when that's less), on the raised
+  colour with a line and a shadow at its left edge. While one of the task's actions runs it
+  can't be opened, as Diff can't be pressed. It reads `GET /api/diff/{repo}/{id}`
+  ("Reading its diff…" meanwhile) and has the keyboard, so ↑ ↓ ← → scroll it 40 pt, Home and
+  End go to its ends, and Page Up and Page Down page it.
+- **At the top** "OR-12's change", the task's size ("+40 -3") and ✕. Under it the files,
+  each with its counts ("+3 −1"), or "untracked" or "binary", and "not committed" for one
+  that isn't in any commit yet; pressing one goes to its hunks.
+- **Then each file**: its path and the same counts and marks on the sidebar's colour, then
+  its hunks: the `@@` line, then each line with its number in the new file (a removed line
+  has none), added lines on green with a `+`, removed ones on red with a `−`, in
+  `themes.css`'s `--green-fill` and `--red-fill`, light and dark. A file with no hunks says
+  "A binary file.", "Not tracked yet." or "No lines changed." Lines don't wrap: a long one
+  runs on, and the code scrolls sideways under the numbers, which stay, as do the headers,
+  the list of files and what's under the code.
+- **At the end**, when the server cut a long change, "It's long: the rest is cut. bullpen diff
+  shows it whole.", and where it's from ("From bullpen diff OR-12: its branch against the
+  base, then what isn't committed yet."). A change with no files says the server's note
+  ("OR-12 has no changes against main.") or "No changes."; one the server refuses says why,
+  in red.
+- **Esc** or ✕ closes it, the keyboard back where it was (Diff, when that opened it; never
+  the message box). Opening another chat closes it; it isn't kept past the run, as the page
+  keeps it no longer than its page. While it's open, `a` and `v` do nothing.
+- Where it isn't the page's: the page's diff drawer wraps long lines and has no numbers;
+  these are drawn as its tour draws a step's code (`tour.js`'s `fileCode`), as asked.
+  `code.rs` reads the server's `{files, note, cut}`, which a tour step's code is too, so the
+  tour can draw its steps with it.
+- It's drawn on Rune's virtual list (`virtual_rows`): only the rows near what shows are built,
+  so a change of 6,000 lines (the most the server sends) costs what a short one does. rune-kit's
+  `DiffView` wasn't used: its colours are tints it makes from its kit's palette (fixed
+  fractions of the way from the page to the green or red, in OKLab), which can't be given
+  `themes.css`'s fills (dark, an added line would be `#202c25`, not `#1c3326`).
 
 ## The suggested message
 
@@ -212,7 +254,8 @@ Tab takes it, Escape puts it away."), not said aloud as it comes, as the page's 
 ## How it talks to the server
 
 It's a client of `bullpen web` as it runs, nothing changed there: `GET /api/chat/{repo}/{id}`
-for a chat's last page (and `?before=` for the one before), `/events` for the rest
+for a chat's last page (and `?before=` for the one before), `GET /api/diff/{repo}/{id}` for
+a task's diff, `/events` for the rest
 ([What it serves](web.md#what-it-serves)), and `POST /api/act/{repo}/{id}/{action}` to send
 (`tell`, `reply`, `answer`) and act (`accept`, `start`, `resume`, `drop`). The server's address is `https://m7.tail745af4.ts.net:8445` unless `--server URL`
 or `BULLPEN_DESKTOP_SERVER` says another; `tailscale serve` adds the login, so a GET needs
@@ -266,14 +309,17 @@ certificates).
   chat's items, the stream's address, the generations, what's sent and when (one at a time,
   refused, unknown, Retry, Edit, its item), a prompt's presses, a POST's `Origin`, each
   state's action, the questions, an action's run to its `done` (another's, one before its
-  answer, a refused drop asked again with `force`, one refused at once, one never done), and
-  when the suggestion shows and what Tab, → and Esc do with it.
+  answer, a refused drop asked again with `force`, one refused at once, one never done),
+  when the suggestion shows and what Tab, → and Esc do with it, a change's rows and their
+  numbers, the diff drawer's reading, what's late for it and where the keyboard goes back
+  to, and what a refused read says.
 - `python3 desktop/tests/check.py`, after a debug build: it starts a stand-in server
   (`desktop/tests/standin.py`, plain HTTP on 127.0.0.1, made-up content in the server's
   shapes, refusing a POST without the headers the server's check asks for, with the board's
   questions on each task, the slow actions answering `running` and then a `done` and a
-  snapshot where the task moved on, a task's first drop without `force` refused, and a
-  suggestion for OR-15; `--calm`, a snapshot where nothing needs you) and runs the app
+  snapshot where the task moved on, a task's first drop without `force` refused, a
+  suggestion for OR-15, and a diff with a file of each kind, a long line, a long hunk and
+  cut, one with no changes for LR-4 and one refused for MP-3; `--calm`, a snapshot where nothing needs you) and runs the app
   headless with Rune's tooling
   (`--realtime --script --tree`, and `--chrome` for what's under a Mac's window buttons): it
   presses rows, folds and opens sections, Done and Quiet, presses a count, scrolls the
@@ -287,7 +333,11 @@ certificates).
   presses a prompt's option and answers a coordinator's question, checks each state's
   strip and `⋯`, opens and closes the menu, asks and cancels, accepts with `a`, closes,
   starts, resumes, drops, is refused and drops anyway, watches the running state, takes the
-  suggestion with Tab and →, hides it by typing and puts it away with Esc, and checks the
+  suggestion with Tab and →, hides it by typing and puts it away with Esc, opens the diff
+  (each state's Diff, `v` and where it's typed, the files and their marks, the hunks and
+  their numbers, the colours light and dark, a long line scrolled sideways with the numbers
+  held, what's built, a press on a file, Esc and ✕ and where the keyboard goes back, another
+  chat, no changes, a refusal, ↓, a narrow window), and checks the
   element trees, that reading only GETs, and every POST the stand-ins heard. The actions run
   against stand-ins of their own, as they change what the snapshot says. Each run has `HOME`,
   `XDG_CONFIG_HOME` and `APPDATA` in a scratch folder of its own, so it keeps its settings

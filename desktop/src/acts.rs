@@ -44,6 +44,10 @@ pub fn strip(status: &str) -> Option<Act> {
     Some(Act { action, label, look })
 }
 
+pub fn diffs(status: &str) -> bool {
+    matches!(status, "ready" | "finished" | "review" | "stopped")
+}
+
 pub fn drops(status: &str) -> bool {
     matches!(status, "todo" | "stopped" | "ready" | "finished")
 }

@@ -61,3 +61,14 @@ fn a_posts_origin_is_the_servers_own_address() {
     assert_eq!(origin("https://h.example.ts.net/"), "https://h.example.ts.net");
     assert_eq!(origin("http://127.0.0.1:9000/x?y"), "http://127.0.0.1:9000");
 }
+
+#[test]
+fn a_read_answers_its_json_or_what_the_server_said_was_wrong() {
+    assert_eq!(answered(200, br#"{"files": []}"#), Ok(serde_json::json!({"files": []})));
+    assert_eq!(
+        answered(409, br#"{"ok": false, "error": "OR-3's worktree is gone"}"#),
+        Err("OR-3's worktree is gone".into())
+    );
+    assert_eq!(answered(502, b"Bad Gateway"), Err("It answered 502.".into()));
+    assert_eq!(answered(200, b"not json"), Err("It answered 200.".into()));
+}

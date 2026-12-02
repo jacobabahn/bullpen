@@ -11,6 +11,7 @@ use crate::model::Tone;
 pub struct Pal {
     pub page: Color,
     pub side: Color,
+    pub raised: Color,
     pub ink: Color,
     pub ink2: Color,
     pub ink3: Color,
@@ -49,6 +50,7 @@ pub fn pal(dark: bool) -> Pal {
         Pal {
             page: c("#161a18"),
             side: c("#1d221f"),
+            raised: c("#232925"),
             ink: c("#e5eae6"),
             ink2: c("#a3ada7"),
             ink3: c("#6f7a74"),
@@ -81,6 +83,7 @@ pub fn pal(dark: bool) -> Pal {
         Pal {
             page: c("#fbfcfa"),
             side: c("#f0f2ee"),
+            raised: c("#ffffff"),
             ink: c("#1b211e"),
             ink2: c("#56615b"),
             ink3: c("#8b958f"),

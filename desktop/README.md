@@ -2,8 +2,8 @@
 
 A native window on `bullpen web`, built with [Rune](https://github.com/anomalyco/rune): a
 prototype, to judge Rune. It reads every chat, sends messages, answers to a coordinator's
-questions and presses on a prompt, and accepts, closes, starts, resumes and drops tasks, as
-the page does. What it does and how it works:
+questions and presses on a prompt, accepts, closes, starts, resumes and drops tasks, and
+shows a task's diff, as the page does. What it does and how it works:
 [docs/desktop.md](../docs/desktop.md).
 
 ## On a Mac
@@ -55,3 +55,6 @@ The sections have been moved only headless too: on a Mac, look at a drag by a he
 click still opens and closes, and that the arrow never starts one), the copy in the hand and
 its shadow, the line, the list scrolling near its edges, Esc, alt and an arrow on a header
 with VoiceOver saying the place, and the order there at the next launch.
+The diff has been drawn only headless: on a Mac, look at the drawer's shadow and edge over
+the chat, the code's font and line height, the green and red in light and dark, scrolling
+sideways with a trackpad (the numbers holding still), a press on a file in the list, and Esc.

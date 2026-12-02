@@ -37,6 +37,11 @@ fn each_state_has_the_boards_action_and_drop() {
         .filter(|s| drops(s))
         .collect();
     assert_eq!(dropping, ["todo", "stopped", "ready", "finished"]);
+    let diffing: Vec<_> = ["todo", "stopped", "ready", "finished", "review", "working", "needs"]
+        .into_iter()
+        .filter(|s| diffs(s))
+        .collect();
+    assert_eq!(diffing, ["stopped", "ready", "finished", "review"]);
 }
 
 #[test]

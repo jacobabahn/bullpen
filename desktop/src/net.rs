@@ -25,6 +25,7 @@ const QUIET: Duration = Duration::from_secs(40);
 const RETRY: Duration = Duration::from_secs(3);
 const LIMIT: u64 = 64 << 20;
 const POSTED: Duration = Duration::from_secs(120);
+const NO_ANSWER: &str = "The server didn't answer. Is bullpen web still running?";
 
 pub enum Request {
     Chat {
@@ -36,6 +37,10 @@ pub enum Request {
         target: Target,
         before: String,
     },
+    Diff {
+        n: u64,
+        target: Target,
+    },
 }
 
 pub enum Incoming {
@@ -46,6 +51,10 @@ pub enum Incoming {
     Earlier {
         generation: u64,
         page: Result<Value, String>,
+    },
+    Diff {
+        n: u64,
+        change: Result<Value, String>,
     },
     Event {
         generation: u64,
@@ -215,12 +224,20 @@ fn fetch(base: &str, r: Request) -> Incoming {
                 page: get_json(base, &url),
             }
         }
+        Request::Diff { n, target } => {
+            let url = format!("{base}/api/diff/{}/{}", enc(&target.repo), enc(&target.id));
+            Incoming::Diff {
+                n,
+                change: read_json(base, &url),
+            }
+        }
     }
 }
 
-pub fn get_json(base: &str, url: &str) -> Result<Value, String> {
+fn get(base: &str, url: &str) -> Result<(u16, Vec<u8>), String> {
     let mut resp = agent(base, Some(Duration::from_secs(30)))
         .get(url)
+        .header("Accept", "application/json")
         .call()
         .map_err(|e| e.to_string())?;
     let status = resp.status().as_u16();
@@ -230,6 +247,28 @@ pub fn get_json(base: &str, url: &str) -> Result<Value, String> {
         .take(LIMIT)
         .read_to_end(&mut body)
         .map_err(|e| e.to_string())?;
+    Ok((status, body))
+}
+
+fn read_json(base: &str, url: &str) -> Result<Value, String> {
+    match get(base, url) {
+        Ok((status, body)) => answered(status, &body),
+        Err(_) => Err(NO_ANSWER.into()),
+    }
+}
+
+pub fn answered(status: u16, body: &[u8]) -> Result<Value, String> {
+    let json: Option<Value> = serde_json::from_slice(body).ok();
+    match json {
+        Some(v) if status == 200 => Ok(v),
+        v => Err(v
+            .and_then(|v| v["error"].as_str().filter(|e| !e.is_empty()).map(String::from))
+            .unwrap_or_else(|| format!("It answered {status}."))),
+    }
+}
+
+pub fn get_json(base: &str, url: &str) -> Result<Value, String> {
+    let (status, body) = get(base, url)?;
     if status != 200 {
         return Err(format!("{url} answered {status}"));
     }

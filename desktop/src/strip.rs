@@ -2,7 +2,8 @@
 //! head.js, act.js): the strip above the message box, with where the task stands and the
 //! action that moves it on; `⋯` in the header, whose menu has Drop; the question Accept and
 //! Drop ask first, under the header on the right, red when it's risky; and what an action
-//! said, over the message box for a few seconds. The state is acts.rs's.
+//! said, over the message box for a few seconds. The state is acts.rs's; Diff opens diff.rs's
+//! drawer.
 
 use rune::tok::type_;
 use rune::{Align, Color, El, Side, TextStyle, Tx, col, el, row, text};
@@ -17,7 +18,10 @@ use crate::words::row_words;
 
 pub fn view(st: &App, p: &Pal) -> Option<El> {
     let r = st.row().filter(|r| !r.target.is_coordinator())?;
-    let act = acts::strip(&r.status)?;
+    let act = acts::strip(&r.status);
+    if act.is_none() && !acts::diffs(&r.status) {
+        return None;
+    }
     let busy = st.acts.running(&r.target);
     let words = if busy == Some("drop") {
         row()
@@ -46,7 +50,8 @@ pub fn view(st: &App, p: &Pal) -> Option<El> {
             .border(1.0, edge)
             .center_y()
             .child(words.key("strip/words").grow(1.0).shrink().min_w(0.0))
-            .child(button(act, busy, p)),
+            .children(acts::diffs(&r.status).then(|| diff_button(busy, p)))
+            .children(act.map(|act| button(act, busy, p))),
     )
 }
 
@@ -145,6 +150,32 @@ fn button(act: Act, busy: Option<&str>, p: &Pal) -> El {
     }
     let action = act.action;
     b.on_press_tx(move |s: &mut App, tx| s.choose(action, tx))
+}
+
+fn diff_button(busy: Option<&str>, p: &Pal) -> El {
+    let b = row()
+        .key("strip/diff")
+        .role("button")
+        .label("Diff")
+        .focusable(busy.is_none())
+        .disabled(busy.is_some())
+        .px(12.0)
+        .py(5.0)
+        .radius(8.0)
+        .fill(p.raised)
+        .border(1.0, p.line2)
+        .center_y()
+        .child(
+            text("Diff")
+                .font(bold())
+                .color(if busy.is_some() { p.ink3 } else { p.ink }),
+        );
+    if busy.is_some() {
+        return b;
+    }
+    b.on_press_tx(|s: &mut App, tx| {
+        s.open_diff(tx);
+    })
 }
 
 fn shade(hex: &str) -> Color {
