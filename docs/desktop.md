@@ -17,8 +17,7 @@ answers as the page does. How to build and run it, on a Mac too, is in
   [Sending](#sending).
 - **Not in it**: accept, drop, start, the tour, the diff, `>_`, a queued message's Send now,
   the reviewer's chat, and the suggestion Claude Code makes; in the sidebar, the page's Jump
-  to… box, its theme and help buttons, the keys that go through it, and moving sections
-  (so no Default order).
+  to… box, its theme and help buttons, and the keys that go through it.
 - **Light and dark** follow the system, in Bullpen's colours from `web/src/page/themes.css`.
 
 ## The sidebar
@@ -30,7 +29,8 @@ What the page's sidebar has, drawn the same way:
   you ("2 need you", "1 stopped", "✓ 2 ready"), or "Nothing needs you" before what's ready.
   Pressing a count opens the next row it counts, after the one open, opening what it's in.
   On a Mac it starts below the window's buttons, which are drawn over the sidebar.
-- **A section for each coordinator**, in the server's order, with a line between them; one
+- **A section for each coordinator**, in the server's order until you move one (see
+  [Its order](#its-order)), with a line between them; one
   of a repository's own when it has tasks and no coordinator. Its header is the
   coordinator's row: its mark, its repository and ID, and a line under them with its state
   and count ("Idle · 2 running", "Gone · 1 queued") or whose pane it shares ("Same pane as
@@ -61,17 +61,53 @@ What the page's sidebar has, drawn the same way:
   here). A window too small for the width shows what fits, and a bigger one has it back,
   without changing what's kept.
 - What's open and closed is kept while the app runs (the page keeps it in the browser).
-  The ages move on each minute. The width is kept across launches: see
-  [What it keeps](#what-it-keeps).
+  The ages move on each minute. The width and the sections' order are kept across launches:
+  see [What it keeps](#what-it-keeps).
+
+## Its order
+
+The sections are moved as the page moves them (`web/src/page/order.js`, and "Its order is
+yours" in [web.md](web.md)), in `desktop/src/order.rs` (the order) and `carry.rs` (the drag
+and the keys):
+
+- **A drag by a header** starts once the pointer has gone 5 pt, so a press still opens a
+  chat or folds a section; one on its arrow never starts one. While it lasts a copy of the
+  header follows the pointer, inside the list, the section stays where it was seen as a faded
+  header with its tasks hidden, a line in the accent shows where it lands (past the middle of
+  each section above the pointer), and the list scrolls within 48 pt of its top and bottom,
+  faster nearer the edge. Letting go puts it there, its header where the line was; Esc, or
+  letting go outside the list, puts it back, the list where it was.
+- **alt and an arrow** on a header (its coordinator's row or its arrow, reached with Tab)
+  moves it one place. Rune's `on_key` on the header hears the keys of what's focused in it, so
+  this was easy. A screen reader is told the place ("orchard c1, 2 of 4"), as after a drag.
+- Tasks within a section, Done and Quiet don't move.
+- **What happens meanwhile**: the sidebar is drawn from the snapshot the drag started with,
+  and what came since once it's let go; a section that goes, or goes quiet, ends the drag.
+- **The order kept**: a coordinator that's new goes after the others, and one that comes back
+  has its place (of those that went, the latest 50 keep theirs). A repository's only
+  coordinator has the place of the one before it, whatever its number; with two or more, a
+  new number is a new coordinator.
+- **Default order**, at the list's end, goes back to the server's; it's there only when the
+  order differs.
+- Where it isn't the page's: one that begins on the coordinator's row starts only when the
+  pointer goes more up or down than across (Rune's `claims_drag_axis`, which takes the press
+  from the row); one that goes across first stays a press. The press gives the row the keyboard, and it keeps it
+  after the drag (the page gives it back to what had it). A press on the arrow that wobbles
+  more than 4 pt doesn't fold, since the arrow has a drag of its own that does nothing, to
+  keep the header's from taking it.
 
 ## What it keeps
 
-The sidebar's width, in `settings.json` in the platform's place for an app's settings:
+The sidebar's width and the sections' order, in `settings.json` in the platform's place for
+an app's settings:
 `~/Library/Application Support/bullpen-desktop/` on a Mac, `%APPDATA%\bullpen-desktop\` on
 Windows, and `$XDG_CONFIG_HOME/bullpen-desktop/` (or `~/.config/bullpen-desktop/`) elsewhere
-(`desktop/src/settings.rs`). It's written when a drag, a key or a double-click sets a new
-width, and read at the start; a file that's missing or can't be read, or a width under 260,
-means the usual 356. One that can't be written leaves the width as it is for the run.
+(`desktop/src/settings.rs`). The width is written when a drag, a key or a double-click sets
+a new one, and the order (`order`: each section's key, its state folder and coordinator, with
+when it was last listed as one was moved) when a section is moved or Default order pressed;
+the server's order is kept as none. Both are read at the start. A file that's missing or
+can't be read, or a width under 260, means the usual 356 and the server's order. One that
+can't be written leaves them as they are for the run.
 
 ## Sending
 
@@ -159,7 +195,10 @@ certificates).
 
 - `cd desktop && ../bin/bullpen-cargo test`: the HTML into Markdown, the event stream's
   lines, the sidebar's sections, their lines and counts, a row's words and age, what's open
-  and closed, the sidebar's width and its limits, what's kept and read back, merging a
+  and closed, the sidebar's width and its limits, the sections' order (moved, by a key,
+  Default order, new, gone and back, renumbered, the latest 50), where a drag lands and how
+  fast the list scrolls near its edges, a snapshot heard during a drag, what's kept and read
+  back, merging a
   chat's items, the stream's address, the generations, what's sent and when (one at a time,
   refused, unknown, Retry, Edit, its item), a prompt's presses, and a POST's `Origin`.
 - `python3 desktop/tests/check.py`, after a debug build: it starts a stand-in server
@@ -169,7 +208,11 @@ certificates).
   (`--realtime --script --tree`, and `--chrome` for what's under a Mac's window buttons): it
   presses rows, folds and opens sections, Done and Quiet, presses a count, scrolls the
   sidebar, drags its edge (its limits, Esc, a double-click, its keys, a smaller window, the
-  list's place, and the width read back at the next start), opens a tool line, drags a
+  list's place, and the width read back at the next start), moves sections (a drag and its
+  copy, line and faded header, a press that stays one, Esc, letting go outside, the arrow,
+  alt and an arrow, Default order, holding near the list's end, and the order read back at
+  the next start with a coordinator gone, one new and one renumbered (`standin.py
+  --moved`), then the first come back), opens a tool line, drags a
   selection, scrolls to the top, types and sends messages, has one refused and edits it,
   presses a prompt's option and answers a coordinator's question, and checks the element
   trees, that reading only GETs, and every POST the stand-in heard. Each run has `HOME`,

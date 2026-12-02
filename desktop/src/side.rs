@@ -7,9 +7,10 @@
 //! buttons, which are drawn over it.
 
 use rune::tok::type_;
-use rune::{El, ScrollSpec, TextStyle, col, el, row, text};
+use rune::{El, LiveRegion, ScrollSpec, TextStyle, col, el, row, text};
 
 use crate::app::{App, Link};
+use crate::carry;
 use crate::rows::{chevron, section};
 use crate::sections::{KINDS, Kind, Section, count_words, counted, sections, tally};
 use crate::theme::Pal;
@@ -18,7 +19,8 @@ use crate::width;
 const WINDOW_BUTTONS_BAND: f32 = 28.0;
 
 pub fn view(s: &App, p: &Pal, window_buttons: f32, window: f32) -> El {
-    let all = sections(&s.fleet);
+    let all = sections(s.hand.held().unwrap_or(&s.fleet));
+    let at = s.side_scroll.clone();
     col()
         .key("side")
         .w(s.width.shown(window))
@@ -35,13 +37,15 @@ pub fn view(s: &App, p: &Pal, window_buttons: f32, window: f32) -> El {
                 .min_h(0.0)
                 .scroll(ScrollSpec { stick_bottom: false })
                 .scroll_anchor()
+                .on_scroll_offset(move |pos| at.set([pos.offset[1], pos.max[1]]))
                 .child(list(s, &all, p)),
         )
         .child(width::grip(s, p, window))
+        .children(carry::ghost(s, p))
 }
 
 fn list(s: &App, all: &[Section], p: &Pal) -> El {
-    let mut list = col().key("side/list").w_full().px(8.0).pb(16.0);
+    let mut list = col().key("side/list").w_full().px(8.0).pb(16.0 + s.hand.spare());
     if let Some(note) = note(s, all) {
         let color = if s.fleet["error"].is_null() { p.ink2 } else { p.red };
         list = list.child(
@@ -55,15 +59,37 @@ fn list(s: &App, all: &[Section], p: &Pal) -> El {
         );
     }
     let mut first = true;
-    for (i, sec) in all.iter().enumerate().filter(|(_, sec)| !sec.quiet) {
-        list = list.child(apart(section(s, i, sec, p), first, p));
+    for i in s.order.shown(all).into_iter().filter(|&i| !all[i].quiet) {
+        list = list.child(apart(section(s, i, &all[i], p), first, p));
         first = false;
     }
     let quiet: Vec<(usize, &Section)> = all.iter().enumerate().filter(|(_, sec)| sec.quiet).collect();
     if !quiet.is_empty() {
         list = list.child(apart(quiet_group(s, &quiet, p), first, p));
     }
-    list
+    if s.order.changed(all) {
+        list = list.child(default_order(p));
+    }
+    list.children(carry::line(s, p))
+}
+
+fn default_order(p: &Pal) -> El {
+    let button = text("Default order")
+        .key("side/order")
+        .role("button")
+        .label("Default order: put the coordinators back in bullpen's own order")
+        .focusable(true)
+        .font(TextStyle::new(12.5, 400.0).lh(16.0))
+        .color(p.ink2)
+        .px(12.0)
+        .py(4.0)
+        .radius(10.0)
+        .hover(p.press)
+        .on_press_tx(|s: &mut App, tx| {
+            s.order.reset();
+            tx.announce("The default order", LiveRegion::Polite);
+        });
+    row().w_full().mt(10.0).center().child(button)
 }
 
 fn note(s: &App, all: &[Section]) -> Option<String> {

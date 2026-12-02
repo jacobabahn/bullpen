@@ -11,6 +11,7 @@ use rune::shape::{LineCap, Shape};
 use rune::{Color, El, Span, TextStyle, canvas, col, el, rich, row, text};
 
 use crate::app::App;
+use crate::carry;
 use crate::marks::mark;
 use crate::model::Row;
 use crate::sections::{KINDS, Kind, Section, count_words, section_line, tally};
@@ -24,12 +25,13 @@ const OVERDUE: f64 = 5.0 * 60.0;
 pub fn section(s: &App, i: usize, sec: &Section, p: &Pal) -> El {
     let open = s.fold.is_open(sec);
     let kids = !sec.tasks.is_empty() || !sec.done.is_empty();
+    let carried = s.hand.carries(&sec.key);
     let mut c = col()
         .key(format!("side/section{i}"))
         .w_full()
         .pb(if sec.quiet { 0.0 } else { 5.0 });
-    c = c.child(header(s, i, sec, open, kids, p));
-    if open && kids {
+    c = c.child(header(s, Some(i), sec, p));
+    if open && kids && !carried {
         let mut nest = col()
             .key(format!("side/nest{i}"))
             .w_full()
@@ -50,7 +52,7 @@ pub fn section(s: &App, i: usize, sec: &Section, p: &Pal) -> El {
                 }
             }
         }
-        c = c.child(col().w_full().pl(16.0).child(nest));
+        c = c.child(col().key(format!("side/nestbox{i}")).w_full().pl(16.0).child(nest));
     }
     c
 }
@@ -67,7 +69,9 @@ fn turn(s: &mut App, key: &str) {
     }
 }
 
-fn header(s: &App, i: usize, sec: &Section, open: bool, kids: bool, p: &Pal) -> El {
+pub fn header(s: &App, i: Option<usize>, sec: &Section, p: &Pal) -> El {
+    let open = s.fold.is_open(sec);
+    let kids = !sec.tasks.is_empty() || !sec.done.is_empty();
     let n = tally(&sec.tasks);
     let has: Vec<Kind> = KINDS.into_iter().filter(|k| n.contains_key(k)).collect();
     let blocked = sec.coord.as_ref().is_some_and(|c| c.status == "blocked");
@@ -75,7 +79,10 @@ fn header(s: &App, i: usize, sec: &Section, open: bool, kids: bool, p: &Pal) -> 
         .coord
         .as_ref()
         .is_some_and(|c| s.selected.as_ref() == Some(&c.target));
-    let mut boxed = row().key(format!("side/head{i}")).w_full().radius(10.0);
+    let mut boxed = row().w_full().radius(10.0);
+    if let Some(i) = i {
+        boxed = boxed.key(format!("side/head{i}"));
+    }
     boxed = match (on, blocked) {
         (true, true) => boxed.fill(p.amber_fill).border(1.5, p.amber_edge),
         (true, false) => boxed.fill(p.sel).border(1.0, p.sel_edge),
@@ -96,7 +103,7 @@ fn header(s: &App, i: usize, sec: &Section, open: bool, kids: bool, p: &Pal) -> 
                 .fill(edge),
         );
     }
-    boxed = boxed.child(coordinator(sec, !open && !has.is_empty(), p));
+    boxed = boxed.child(coordinator(sec, !open && !has.is_empty(), i.is_some(), p));
     let mut end = col().items_end();
     if let Some(c) = sec.coord.as_ref().filter(|_| blocked) {
         end = end.child(age(c, p).mt(6.0).mx(10.0));
@@ -110,25 +117,33 @@ fn header(s: &App, i: usize, sec: &Section, open: bool, kids: bool, p: &Pal) -> 
         .pt(if sec.quiet { 1.0 } else { 4.0 })
         .pb(1.0)
         .fill(p.side)
-        .child(boxed);
-    if sec.quiet {
-        head
-    } else {
-        head.sticky_top(0.0).no_scroll_anchor()
+        .radius(if i.is_none() { 10.0 } else { 0.0 });
+    match i {
+        None => head.child(boxed),
+        Some(_) if sec.quiet => head.child(boxed),
+        Some(i) => {
+            let head = head.key(format!("side/header{i}")).sticky_top(0.0).no_scroll_anchor();
+            let carried = s.hand.carries(&sec.key);
+            let boxed = if carried { boxed.opacity(0.3) } else { boxed };
+            carry::handle(head.child(boxed), i, &sec.key, carried)
+        }
     }
 }
 
-fn fold(i: usize, sec: &Section, open: bool, has: &[Kind], n: &std::collections::HashMap<Kind, usize>, p: &Pal) -> El {
+fn fold(
+    i: Option<usize>,
+    sec: &Section,
+    open: bool,
+    has: &[Kind],
+    n: &std::collections::HashMap<Kind, usize>,
+    p: &Pal,
+) -> El {
     let name = match &sec.coord {
         Some(c) => format!("{} {}", sec.repo, c.target.id),
         None => sec.repo.clone(),
     };
     let said: String = has.iter().map(|k| format!(", {}", count_words(*k, n[k]))).collect();
     let mut b = row()
-        .key(format!("side/fold{i}"))
-        .role("button")
-        .label(format!("{name}'s tasks{said}"))
-        .focusable(true)
         .min_w(40.0)
         .min_h(22.0)
         .px(15.0)
@@ -144,9 +159,16 @@ fn fold(i: usize, sec: &Section, open: bool, has: &[Kind], n: &std::collections:
             p,
         ));
     }
+    b = b.child(chevron(open, p).ml(if has.is_empty() { 0.0 } else { 1.0 }));
+    let Some(i) = i else { return b };
     let key = sec.key.clone();
-    b.child(chevron(open, p).ml(if has.is_empty() { 0.0 } else { 1.0 }))
-        .on_press(move |s: &mut App| turn(s, &key))
+    let b = b
+        .key(format!("side/fold{i}"))
+        .role("button")
+        .label(format!("{name}'s tasks{said}"))
+        .focusable(true)
+        .on_press(move |s: &mut App| turn(s, &key));
+    if sec.quiet { b } else { carry::not_handle(b) }
 }
 
 pub fn chevron(open: bool, p: &Pal) -> El {
@@ -158,7 +180,7 @@ pub fn chevron(open: bool, p: &Pal) -> El {
         .rotate(if open { FRAC_PI_2 } else { 0.0 })
 }
 
-fn coordinator(sec: &Section, brief: bool, p: &Pal) -> El {
+fn coordinator(sec: &Section, brief: bool, live: bool, p: &Pal) -> El {
     let c = sec.coord.as_ref();
     let kind = c.map_or("c-unknown".to_string(), Row::mark);
     let (name_color, name_weight) = if sec.quiet { (p.ink2, 500.0) } else { (p.ink, 650.0) };
@@ -202,7 +224,7 @@ fn coordinator(sec: &Section, brief: bool, p: &Pal) -> El {
         .gap(8.0)
         .child(mark_of(&kind, state, p).mt(2.0))
         .child(tx);
-    let Some(c) = c else { return r };
+    let Some(c) = c.filter(|_| live) else { return r };
     let target = c.target.clone();
     r.key(format!("row/{}", target.key()))
         .role("button")

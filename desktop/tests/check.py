@@ -127,6 +127,8 @@ def main():
             dark(port, tmp)
             sidebar(port, tmp)
             width(port, tmp)
+            order(port, tmp)
+            edge(port, tmp)
             reading = len((tmp / "standin.log").read_text().splitlines())
             sending(port, tmp)
             asking(port, tmp)
@@ -424,6 +426,104 @@ def width(port, tmp):
     kept = json.loads((tmp / "settings" / "width" / "bullpen-desktop" / "settings.json").read_text())
     check("the width is kept, and read back at the next start", shown["last"] == 400 and kept == {"width": 400}
           and by_key(again)["side"]["rect"][2] == 400)
+
+
+def shown(tree):
+    """The sections' repositories, top to bottom, as drawn: not Quiet's."""
+    keys = by_key(tree)
+    sects = sorted((e["rect"][1], k) for k, e in keys.items() if k.startswith("side/section") and "row/oldmill/c6" not in
+                   {x.get("key") for x in under(tree, k)})
+    return " ".join(keyed(tree, k, "name") or "" for _, k in sects)
+
+
+def order(port, tmp):
+    events = [
+        {"t": 0.8, "type": "mark", "name": "start"},
+        {"t": 1.0, "type": "drag", "key": "side/header2", "to": "side/header0", "dur": 1.0},
+        {"t": 1.7, "type": "mark", "name": "mid"},
+        {"t": 2.5, "type": "mark", "name": "dropped"},
+        {"t": 2.6, "type": "drag", "key": "row/ferry/c1", "dy": 3, "dur": 0.2},
+        {"t": 3.3, "type": "mark", "name": "pressed"},
+        {"t": 3.4, "type": "drag", "key": "side/header1", "dy": 200, "dur": 1.0},
+        {"t": 4.0, "type": "mark", "name": "carrying"},
+        {"t": 4.1, "type": "key", "name": "Escape"},
+        {"t": 4.7, "type": "mark", "name": "esc"},
+        {"t": 4.8, "type": "drag", "key": "side/header1", "dx": 600, "dy": 40, "dur": 0.5},
+        {"t": 5.6, "type": "mark", "name": "outside"},
+        {"t": 5.7, "type": "drag", "key": "side/fold0", "dy": 90, "dur": 0.5},
+        {"t": 6.0, "type": "mark", "name": "fold"},
+        {"t": 6.5, "type": "tap", "key": "side/fold1"},
+        {"t": 6.8, "type": "tap", "key": "side/fold1"},
+        {"t": 7.1, "type": "key", "name": "ArrowUp", "alt": True},
+        {"t": 7.5, "type": "mark", "name": "key"},
+        {"t": 7.55, "type": "wheel", "key": "side/scroll", "dy": -2000},
+        {"t": 8.1, "type": "tap", "key": "side/order"},
+        {"t": 8.5, "type": "mark", "name": "default"},
+        {"t": 8.6, "type": "wheel", "key": "side/scroll", "dy": 2000},
+        {"t": 9.1, "type": "drag", "key": "side/header3", "to": "side/header0", "dur": 0.6},
+        {"t": 10.0, "type": "mark", "name": "end"},
+    ]
+    marks = ["start", "mid", "dropped", "pressed", "carrying", "esc", "outside", "fold", "key", "default"]
+    trees = run(port, tmp, "order", events, "light", marks, settings="order")
+    at = dict(zip(marks + ["end"], trees))
+    keys = by_key(at["start"])
+    check("in the server's order to begin with, with no Default order", shown(at["start"]) == "orchard lanternroom millpond ferry"
+          and "side/order" not in keys)
+    mid = by_key(at["mid"])
+    check("dragged, the header is in the hand, its tasks hidden, and a line shows where it lands",
+          "side/carry" in mid and "side/carry/line" in mid and "side/nest2" not in mid and abs(mid["side/head2"]["opacity"] - 0.3) < 0.01
+          and mid["side/carry/line"]["fill"] == "#2f62a8ff"
+          and abs(mid["side/carry/line"]["rect"][1] - mid["side/section0"]["rect"][1]) < 3
+          and shown(at["mid"]) == shown(at["start"]))
+    dropped = by_key(at["dropped"])
+    check("let go, it goes where the line was, and nothing of the drag is left",
+          shown(at["dropped"]) == "millpond orchard lanternroom ferry" and "side/carry" not in dropped and "side/nest2" in dropped
+          and dropped["side/order"]["rect"][1] > dropped["side/section3"]["rect"][1])
+    check("a press that moves less than 5 is still a press", shown(at["pressed"]) == shown(at["dropped"])
+          and text_of(at["pressed"], "head/title") == "ferry's coordinator")
+    check("Esc during a drag puts it back", "side/carry" in by_key(at["carrying"]) and "side/carry" not in by_key(at["esc"])
+          and shown(at["esc"]) == shown(at["dropped"]))
+    check("let go outside the list, it goes back", shown(at["outside"]) == shown(at["dropped"]))
+    check("from its arrow there's no drag", "side/carry" not in by_key(at["fold"]) and shown(at["fold"]) == shown(at["dropped"]))
+    check("alt and an arrow on a header moves it one place", shown(at["key"]) == "millpond lanternroom orchard ferry")
+    check("Default order goes back to the server's, and goes", shown(at["default"]) == "orchard lanternroom millpond ferry"
+          and "side/order" not in by_key(at["default"]))
+    check("the order is kept", shown(at["end"]) == "ferry orchard lanternroom millpond")
+    port2 = free_port()
+    with open(tmp / "moved.log", "w") as log:
+        standin = start_standin(port2, log, "--moved")
+        try:
+            events = [{"t": 0.8, "type": "mark", "name": "start"},
+                      {"t": 1.0, "type": "drag", "key": "side/header3", "to": "side/header1", "dur": 0.6},
+                      {"t": 2.0, "type": "mark", "name": "end"}]
+            start, moved = run(port2, tmp, "moved", events, "light", ["start"], settings="order")
+        finally:
+            standin.kill()
+            standin.wait()
+    check("read back at the next start: a new coordinator goes last, and a repository's only one keeps its place with a new number",
+          shown(start) == "ferry orchard millpond quarry" and "row/ferry/c4" in by_key(start))
+    (back,) = run(port, tmp, "back", [{"t": 1.0, "type": "mark", "name": "end"}], "light", [], settings="order")
+    check("one that comes back has its place", shown(moved) == "ferry orchard quarry millpond"
+          and shown(back) == "ferry orchard lanternroom millpond")
+
+
+def edge(port, tmp):
+    events = [
+        {"t": 0.3, "type": "resize", "dw": 0, "dh": -420, "dur": 0.2},
+        {"t": 0.8, "type": "mark", "name": "start"},
+        {"t": 1.0, "type": "down", "key": "side/header0"},
+        {"t": 1.1, "type": "move", "x": 120, "y": 250},
+        {"t": 1.2, "type": "move", "x": 120, "y": 330},
+        {"t": 1.8, "type": "mark", "name": "held"},
+        {"t": 2.5, "type": "up", "x": 120, "y": 330},
+        {"t": 3.0, "type": "mark", "name": "end"},
+    ]
+    start, held, end = run(port, tmp, "edge", events, "light", ["start", "held"])
+    keys, box = by_key(held), by_key(held)["side/scroll"]["rect"]
+    check("held near the list's end, the list scrolls, and the header in the hand stays inside it",
+          keys["side/list"]["rect"][1] < by_key(start)["side/list"]["rect"][1] - 100
+          and abs(keys["side/carry"]["rect"][1] + keys["side/carry"]["rect"][3] - box[1] - box[3]) < 0.5)
+    check("let go there, it goes last", shown(end) == "lanternroom millpond ferry orchard")
 
 
 def calm(tmp):

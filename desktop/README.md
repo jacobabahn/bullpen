@@ -49,3 +49,7 @@ checked with Rune's headless `--chrome`, which places them as macOS 26 does.
 The sidebar's edge has been dragged only headless: on a Mac, look at the resize cursor and
 the line on hover, a drag's feel, the list holding still under it, and that the width is
 there at the next launch (in `~/Library/Application Support/bullpen-desktop/settings.json`).
+The sections have been moved only headless too: on a Mac, look at a drag by a header (that a
+click still opens and closes, and that the arrow never starts one), the copy in the hand and
+its shadow, the line, the list scrolling near its edges, Esc, alt and an arrow on a header
+with VoiceOver saying the place, and the order there at the next launch.

@@ -2,7 +2,8 @@
 """A stand-in for `bullpen web`, for checking bullpen desktop headless: plain HTTP on
 127.0.0.1, the routes the app reads (/api/fleet, /api/chat/{repo}/{id}, /events) in the
 shapes the server sends (web/src/fleet.rs, web/src/chat.rs, web/src/events.rs), with
-made-up content (`--calm`: a snapshot where nothing needs you), and the POSTs it sends (/api/act/{repo}/{id}/{tell|reply|answer}). On
+made-up content (`--calm`: a snapshot where nothing needs you; `--moved`: one where a coordinator
+has gone, one has a new number and one is new), and the POSTs it sends (/api/act/{repo}/{id}/{tell|reply|answer}). On
 /events it sends the snapshot, then, watching a chat, a working line, a new item, a changed
 tool line and a snapshot where a task became ready; watching OR-14, the prompt it's at. A
 POST is refused, as the server refuses it, without JSON, `X-Bullpen: 1` and this server's
@@ -10,7 +11,7 @@ own address as its Origin; a message with "refuse" in it is refused as a busy ag
 taken comes back to every stream watching its chat as a `you` item. Every request's method
 and path goes to stdout, a POST's with its body and those headers as JSON after it.
 
-    python3 desktop/tests/standin.py PORT [--calm]
+    python3 desktop/tests/standin.py PORT [--calm | --moved]
 """
 
 import json
@@ -22,6 +23,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 STAMP = "2026-06-10T10:00:00Z"
 CALM = False
+MOVED = False
 
 
 def ago(secs):
@@ -65,6 +67,8 @@ PROMPT = {"who": "worker", "question": "Do you want to proceed?", "id": "a1b2c3"
 def fleet(later=False):
     if CALM:
         return calm()
+    if MOVED:
+        return moved()
     harvest = ("ready", "Local branch b. Low risk.", "needs") if later else ("working", "Running cd /src/orchard && make", "active")
     return {"repos": [
         repo("orchard", [coordinator("c1", "working", block="b-orchard")], [
@@ -98,6 +102,19 @@ def calm():
             task("OR-20", "ready", "Count the baskets", "PR #3, approved by full review.", "needs", since=300),
             task("OR-21", "finished", "Paint the gate", "Finished: it changed nothing.", "needs", since=200),
         ]),
+    ]}
+
+
+def moved():
+    """The snapshot after some time: lanternroom's coordinator has gone, ferry's only one has a
+    new number, and quarry's is new."""
+    return {"repos": [
+        repo("orchard", [coordinator("c1", "working", block="b-orchard")], [
+            task("OR-12", "working", "Export the season's harvest", "Running make", "active"),
+        ]),
+        repo("millpond", [coordinator("c2", "idle")], [task("MP-4", "todo", "Oil the wheel", "Not started.", "active", "c2")]),
+        repo("ferry", [coordinator("c4", "idle")], []),
+        repo("quarry", [coordinator("c1", "idle")], []),
     ]}
 
 
@@ -274,6 +291,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
     CALM = "--calm" in sys.argv
+    MOVED = "--moved" in sys.argv
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.daemon_threads = True
     print(f"standin on {port}", flush=True)

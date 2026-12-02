@@ -11,9 +11,11 @@ use rune::{TextEdit, Tx, Waker};
 use rune_kit::Kit;
 use serde_json::Value;
 
+use crate::carry::{Hand, tick};
 use crate::fold::Fold;
 use crate::model::{Chat, Row, Target, Working, arr, row_for};
 use crate::net::{Incoming, Net, Posted, Request, Watch};
+use crate::order::Order;
 use crate::prompt::Prompt;
 use crate::sections::sections;
 use crate::send::{Kind, Post, Sends, Typed, wall_now};
@@ -65,6 +67,9 @@ pub struct App {
     pub fold: Fold,
     pub minute: u64,
     pub width: Width,
+    pub order: Order,
+    pub hand: Hand,
+    pub side_scroll: Rc<Cell<[f32; 2]>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -105,6 +110,9 @@ impl App {
             fold: Fold::default(),
             minute: 0,
             width: Width::default(),
+            order: Order::default(),
+            hand: Hand::default(),
+            side_scroll: Rc::new(Cell::new([0.0; 2])),
         }
     }
 
@@ -242,6 +250,7 @@ impl App {
                     self.sends.answered_replies(|t| row_for(fleet, t).and_then(|r| r.ask));
                     self.fold.open_wanting(&sections(fleet));
                 }
+                self.heard_fleet();
                 true
             }
             "chat" | "working" | "prompt" if self.stream != self.generation => false,
@@ -437,7 +446,7 @@ pub fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
         Retry::Read => true,
         Retry::None => false,
     };
-    changed | retried | s.tick(clock, tx) | sent(s, clock, tx) | aged(s, clock, tx)
+    changed | retried | s.tick(clock, tx) | sent(s, clock, tx) | aged(s, clock, tx) | tick(s, clock, tx)
 }
 
 fn aged(s: &mut App, clock: f64, tx: &mut Tx) -> bool {

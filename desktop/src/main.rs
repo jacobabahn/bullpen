@@ -3,6 +3,7 @@
 //! both kept up to date by the server's event stream (docs/desktop.md).
 
 mod app;
+mod carry;
 mod chat;
 mod dock;
 mod fold;
@@ -10,6 +11,7 @@ mod html;
 mod marks;
 mod model;
 mod net;
+mod order;
 mod prompt;
 mod rows;
 mod sections;
@@ -65,6 +67,7 @@ fn main() {
     let handle = app.handle();
     app.init(move || App {
         width: width::Width::kept_in(settings::path()),
+        order: order::Order::kept_in(settings::path()),
         ..App::new(base)
     })
     .on_ready(move |_| handle.update(|s, _| s.connect()))
