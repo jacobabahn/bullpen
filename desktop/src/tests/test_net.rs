@@ -1,0 +1,39 @@
+use super::*;
+
+fn target(id: &str) -> Target {
+    Target {
+        repo: "my repo".into(),
+        id: id.into(),
+    }
+}
+
+#[test]
+fn the_stream_watches_nothing_until_a_chat_is_open() {
+    assert_eq!(
+        events_url("https://h:8445", &Watch::default(), ""),
+        "https://h:8445/events"
+    );
+}
+
+#[test]
+fn a_task_is_watched_as_its_worker_from_the_chats_cursor() {
+    let w = Watch {
+        target: Some(target("BP-3")),
+        cursor: Some(120),
+        transcript: Some("t1".into()),
+        source: Some("recorded".into()),
+    };
+    assert_eq!(
+        events_url("https://h", &w, "s1.2.3"),
+        "https://h/events?watch=my%20repo/BP-3/worker&cursor=120&transcript=t1&source=recorded&last=s1.2.3"
+    );
+}
+
+#[test]
+fn a_coordinator_is_watched_by_its_id_alone() {
+    let w = Watch {
+        target: Some(target("c4")),
+        ..Watch::default()
+    };
+    assert_eq!(events_url("https://h", &w, ""), "https://h/events?watch=my%20repo/c4");
+}
