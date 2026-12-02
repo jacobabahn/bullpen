@@ -29,7 +29,7 @@ async function readTour(start) {
       d.data.state = "writing";
       run("tour");
     }
-    if (tourSteps(d).length && d.at == null) {
+    if (tourSteps(d).length && d.at == null && d.data.state !== "writing") {
       const at = Math.min(Math.max(Number(out.body.at) || 1, 1), tourEnd(d));
       for (let n = 1; n < at; n++) d.seen.add(n); // behind the place it opens at
       goStep(at, true);

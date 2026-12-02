@@ -173,6 +173,11 @@ module.exports = {
     t.is("nothing to step through, nor posted", [await w.count(".tour-f"), await w.posts()], [0, []]);
     await w.key("Escape");
     t.is("esc", await w.count("#drawer"), 0);
+    const again = await t.open("#bullpen/BP-33", { stage: { tour: { ...TOUR(), state: "failed", why: "x" }, answer: { ok: true, running: true, act: "1.9" } } });
+    await again.key("g");
+    await again.sees("a failed one with an old tour's steps is written again, not stepped through", () => [stage.posts,
+      document.querySelector("#drawer .tour-b").textContent, document.querySelectorAll(".tour-f").length],
+    [["bullpen/BP-33/tour {}"], " A tour is being written. It opens here once it's written.", 0]);
     const f = await t.open("#bullpen/BP-33", { stage: { tour: { state: "none", steps: [] }, answer: { ok: true, running: true, act: "1.9" } } });
     await f.key("g");
     await f.sees("writing", () => stage.posts, ["bullpen/BP-33/tour {}"]);
