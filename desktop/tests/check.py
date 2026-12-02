@@ -201,7 +201,9 @@ def dark(port, tmp):
     check("its header names it once", keys["head/title"]["text"] == "orchard's coordinator")
     check("nothing is under a Mac's window buttons", "traffic lights at" in RUNS["dark"]
           and " 0 overlapping elements" in RUNS["dark"])
-    check("it says how to type to a coordinator", "as bullpen say types it" in keys["hint"]["text"])
+    check("nothing is under the box when there's nothing to warn about, taking no space",
+          "hint" not in keys and keys["dock"]["rect"][3] == keys["composer"]["rect"][3] + 22)
+    check("no line above the box, which keeps its own", "borderColor" not in keys["dock"] and "borderColor" in keys["composer"])
     check("scrolled to the top, it loads the items before", "item/brief" in keys and "item/said0" in keys and "chat/earlier" not in keys)
 
 
@@ -221,7 +223,7 @@ def sending(port, tmp):
         {"t": 6.5, "type": "mark", "name": "end"},
     ]
     typed, taken, refused, end = run(port, tmp, "sending", events, "light", ["typed", "taken", "refused"])
-    check("the box says how it's typed in, and ⌘⏎ while it works", "⌘⏎" in text_of(typed, "hint") and "bullpen say" in text_of(typed, "hint"))
+    check("while it works, nothing is under the box", text_of(typed, "hint") is None)
     check("a row pressed, what's typed goes in its box", text_of(typed, "say") == "Add a weight column")
     keys = by_key(taken)
     check("once its chat has it, a message is its item, and the box is empty",

@@ -1,7 +1,7 @@
-//! Sending, drawn: the message box under the chat with the words under it (bullpen web's
-//! composer, web/src/page/composer.js), the bubbles of what's sent until the chat has it, and
-//! the cards that ask at the chat's end: a prompt's options, and a coordinator's question
-//! about the task with its answer line (cards.js).
+//! Sending, drawn: the message box under the chat, with a warning under it when there is one
+//! (bullpen web's composer, web/src/page/composer.js), the bubbles of what's sent until the
+//! chat has it, and the cards that ask at the chat's end: a prompt's options, and a
+//! coordinator's question about the task with its answer line (cards.js).
 
 use rune::tok::type_;
 use rune::{El, Key, KeyEvent, TextStyle, auto_grow, col, el, row, text, text_input};
@@ -67,30 +67,25 @@ pub fn view(st: &App, target: &Target, p: &Pal) -> El {
         .center_y()
         .child(col().grow(1.0).min_w(0.0).child(auto_grow(field, 1, 8)))
         .child(send);
-    let (words, warn) = hint(st, target, off);
-    col()
-        .key("dock")
+    let mut inner = col()
         .w_full()
-        .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
-        .fill(p.page)
-        .child(
-            col()
-                .w_full()
-                .max_w(860.0)
-                .self_center()
-                .px(20.0)
-                .pt(10.0)
-                .pb(12.0)
-                .gap(6.0)
-                .child(boxed)
-                .child(
-                    text(words)
-                        .key("hint")
-                        .font(type_::LABEL)
-                        .color(if warn { p.amber } else { p.ink3 })
-                        .wrap(),
-                ),
-        )
+        .max_w(860.0)
+        .self_center()
+        .px(20.0)
+        .pt(10.0)
+        .pb(12.0)
+        .gap(6.0)
+        .child(boxed);
+    if let Some((words, warn)) = warning(st, target, off) {
+        inner = inner.child(
+            text(words)
+                .key("hint")
+                .font(type_::LABEL)
+                .color(if warn { p.amber } else { p.ink3 })
+                .wrap(),
+        );
+    }
+    col().key("dock").w_full().fill(p.page).child(inner)
 }
 
 fn placeholder(st: &App, target: &Target) -> String {
@@ -104,35 +99,23 @@ fn placeholder(st: &App, target: &Target) -> String {
     }
 }
 
-fn hint(st: &App, target: &Target, off: bool) -> (String, bool) {
+fn warning(st: &App, target: &Target, off: bool) -> Option<(String, bool)> {
     if !st.unseen_failure.is_empty() {
-        return (st.unseen_failure.clone(), true);
+        return Some((st.unseen_failure.clone(), true));
     }
     if !st.prompt.notice.is_empty() {
-        return (st.prompt.notice.clone(), true);
+        return Some((st.prompt.notice.clone(), true));
     }
     if off {
-        return ("It isn't running: there's nothing to type to.".into(), false);
+        return Some(("It isn't running: there's nothing to type to.".into(), false));
     }
     if st.prompt.ours(target).is_some() {
-        return (
+        return Some((
             "Answer the card above first: nothing is typed into a prompt.".into(),
             false,
-        );
+        ));
     }
-    let now = if st.row().is_some_and(|r| r.works()) {
-        " It's working: ⏎ queues it, ⌘⏎ (or ctrl+⏎) sends it now, cutting short what it writes or reads."
-    } else {
-        ""
-    };
-    let words = if target.is_coordinator() {
-        format!("Typed into its pane as bullpen say types it: once its input is empty, on one line.{now}")
-    } else {
-        format!(
-            "Typed into its pane as bullpen tell types it, on one line; never into something half-typed there.{now}"
-        )
-    };
-    (words, false)
+    None
 }
 
 pub fn bubbles(st: &App, target: &Target, p: &Pal) -> Vec<El> {

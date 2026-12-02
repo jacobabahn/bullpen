@@ -33,9 +33,10 @@ can be used side by side:
 - **A message**: typed in the box and sent with ⏎ (⇧⏎ is a new line; it's sent on one
   line) to the row that's open: a task's worker (`tell`) or a coordinator (`tell`, which the
   server runs as `say`). While it works, ⌘⏎ (ctrl+⏎ off a Mac) sends it now, with how many of
-  what's queued in its chat were sent from here. The words under the box say how it's typed,
-  as the page's do; a closed task, or one not in the snapshot, has nothing to type to. A row
-  pressed puts the cursor in its box.
+  what's queued in its chat were sent from here. Under the box is nothing, and no space, unless
+  there's something to warn about: a send that failed in another chat, a prompt's notice, a
+  task that isn't running (closed, or not in the snapshot: nothing to type to), or a prompt's
+  card to answer first. A row pressed puts the cursor in its box.
 - **Its bubble** shows at once ("On its way…"), and goes when the chat has the message as an
   item: one with its words that wasn't there when it was sent (nor in the older items read
   after), or, sent before the chat was read, one no more than 5 seconds older than the send
