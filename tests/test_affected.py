@@ -55,6 +55,12 @@ class TableTest(unittest.TestCase):
                      "rust-toolchain.toml", ".cargo/config.toml", "newcrate/src/main.rs"):
             self.assertEqual(self.units.of(path), self.units.every, path)
 
+    def test_the_desktop_app_is_built_by_no_test(self):
+        for path in ("desktop/Cargo.toml", "desktop/Cargo.lock", "desktop/src/main.rs", "desktop/tests/check.py"):
+            units = self.units.of(path)
+            self.assertNotEqual(units, self.units.every, path)
+            self.assertFalse({u for u in units if u.startswith("bullpen-")} | units & {affected.PAGE}, path)
+
     def test_what_every_test_is_built_or_run_with_affects_everything(self):
         for path in ("tests/support.py", "tests/run.py", "tests/affected.py", "tests/fakes/src/rex.rs", "Cargo.toml",
                      "Cargo.lock", "web/Cargo.toml", "bin/bullpen-cargo"):

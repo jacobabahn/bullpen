@@ -44,6 +44,9 @@ BP-138).
   `cli` use `tiny-skia` too. A module's Rust tests are in a `tests/` folder
   beside it, as `test_<module>.rs`. rustfmt with `max_width = 120` (`rustfmt.toml`)
   for `core`, `cli`, `web` and `tests/fakes`; the board and `draw` aren't formatted yet.
+- `desktop/` (`bullpen-desktop`, a prototype native window on bullpen web, built with
+  Rune: docs/desktop.md) is a cargo workspace of its own, outside the one above (the root
+  `Cargo.toml` excludes it), with its own toolchain, `Cargo.lock` and `target/`.
 - The files bullpen writes (tasks, config, news, stamps) are as the Python wrote them:
   JSON as Python's `json` (indent 2, ASCII only, keys in order), stamps as `isoformat`,
   cuts as Python's. Comments that say "as Python's" name what's kept. The width of text

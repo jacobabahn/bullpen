@@ -66,12 +66,14 @@ ROWS = [
     ("GLOSSARY.md", [], []),
     ("README.md", [], []),
     ("rustfmt.toml", [], []),
+    ("desktop/", [], []),
 ]
+OWN_WORKSPACES = ("desktop/",)
 
 
 def row(path):
     """The table's row for a path, or None. A crate's own Cargo.toml is the workspace's."""
-    if path.rsplit("/", 1)[-1] == "Cargo.toml":
+    if path.rsplit("/", 1)[-1] == "Cargo.toml" and not path.startswith(OWN_WORKSPACES):
         path = "Cargo.toml"
     if re.fullmatch(r"tests/test_\w+\.py", path):
         path = "tests/test_*.py"

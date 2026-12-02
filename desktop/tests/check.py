@@ -110,6 +110,7 @@ def light(port, tmp):
         {"t": 0.9, "type": "mark", "name": "opened"},
         {"t": 2.6, "type": "tap", "key": "line", "wait_s": 3},
         {"t": 2.9, "type": "mark", "name": "tools"},
+        {"t": 3.1, "type": "drag", "key": "item/said28", "to": "item/said99", "dur": 0.4},
         {"t": 4.0, "type": "mark", "name": "end"},
     ]
     opened, tools, end = run(port, tmp, "light", events, "light", ["opened", "tools"])
@@ -133,6 +134,9 @@ def light(port, tmp):
     check("the working line says what it does", any(t.startswith("Working · ") and t.endswith("Bash: ls rows/") for t in texts(end)))
     check("at the end, it hasn't loaded the items before", "item/brief" not in final and "chat/earlier" in final)
     check("the stream is live", final["side/link"]["text"] == "Live")
+    chosen = {e.get("text") for e in end["elements"] if e.get("selected")}
+    check("a drag selects across items, a table and a fence",
+          {"The columns:", "Column", "A new item, heard live."} <= chosen and any(t and t.startswith("fn main") for t in chosen))
 
 
 def dark(port, tmp):
