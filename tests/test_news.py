@@ -246,6 +246,61 @@ class NewsTest(BullpenTest):
         self.bp("_flush")
         self.assertEqual(len([l for b, l in self.typed() if b == "blk1"]), 1)
 
+    def queue_news(self, *lines):
+        """Typed news that waits in c1's outbox: a draft held it."""
+        (self.fake / "screen").write_text("❯ half a message\n")
+        for line in lines:
+            self.bp("say", line)
+        (self.fake / "screen").write_text("❯ \n")
+
+    def enters(self):
+        return sum(a[0] == "send-key" and a[-2:] == ["blk1", "enter"] for a in self.rex_calls())
+
+    def in_box(self, typed):
+        (self.fake / "screen").write_text(f"──────────\n❯ {typed}\n──────────\n  ? for shortcuts\n")
+
+    def test_a_line_whose_enter_failed_is_entered_and_never_typed_again(self):
+        self.bp("up")
+        self.queue_news("Look at this", "And then this")
+        (self.fake / "key_fails_blk1").write_text("")
+        self.bp("_flush")
+        self.assertEqual(self.typed(), [("blk1", "Look at this")])
+        watcher_comes_back = (self.tmp / "state" / "outbox").exists()
+        self.assertTrue(watcher_comes_back)
+        self.in_box("Look at this")
+        enters = self.enters()
+        self.bp("_flush")
+        self.assertEqual((self.typed(), self.enters()), ([("blk1", "Look at this")], enters + 1))
+        (self.fake / "key_fails_blk1").unlink()
+        (self.fake / "on_enter_blk1").write_text("❯ \n")
+        self.bp("_flush")
+        self.assertEqual(self.typed(), [("blk1", "Look at this"), ("blk1", "And then this")])
+        self.assertEqual(self.enters(), enters + 3)
+        self.assertEqual(list((self.tmp / "state").rglob("outbox*.txt")), [])
+
+    def test_a_line_whose_enter_failed_is_left_to_a_box_that_holds_more(self):
+        self.bp("up")
+        self.queue_news("Look at this", "And then this")
+        (self.fake / "key_fails_blk1").write_text("")
+        self.bp("_flush")
+        (self.fake / "key_fails_blk1").unlink()
+        enters = self.enters()
+        self.in_box("Look at this and my own words")
+        self.bp("_flush")
+        self.assertEqual((self.typed(), self.enters()), ([("blk1", "Look at this")], enters))
+        self.in_box("")
+        self.bp("_flush")
+        self.assertEqual(self.typed(), [("blk1", "Look at this"), ("blk1", "And then this")])
+
+    def test_a_line_whose_text_failed_is_put_back_and_typed_later(self):
+        self.bp("up")
+        self.queue_news("Look at this", "And then this")
+        (self.fake / "send_fails_blk1").write_text("")
+        self.bp("_flush", ok=False)
+        (self.fake / "send_fails_blk1").unlink()
+        self.bp("_flush")
+        self.assertEqual([t for _, t in self.typed()], ["Look at this", "Look at this", "And then this"])
+
     def test_switching_to_monitor_types_nothing_from_the_coordinators_pane_or_without_one(self):
         self.bp("config", "--news", "monitor")  # no coordinator yet
         self.bp("config", "--news", "type")

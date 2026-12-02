@@ -96,20 +96,21 @@ fn what_is_typed_in_its_box_is_a_draft_and_no_menu() {
     assert_eq!(state(&typed), Some("idle"));
     assert!(!shows_menu(&typed) && has_draft(&typed));
     let line = |inside: &str| {
-        draft_in(&idle(
+        typed_in(&idle(
             inside,
             "\x1b[38;5;8m? for shortcuts\x1b[0m\x1b[2m Gemini 4 Neon\x1b[0m",
         ))
     };
-    assert_eq!(line("\x1b[38;5;12m>\x1b[0m"), Some(false));
-    assert_eq!(line("\x1b[38;5;12m>\x1b[1C\x1b[0m "), Some(false));
-    assert_eq!(line("> \x1b[2mAsk anything\x1b[0m"), Some(false));
-    assert_eq!(line("\x1b[38;5;12m>\x1b[1C\x1b[0mhello"), Some(true));
-    assert_eq!(line("> first line\n  second line"), Some(true));
-    assert_eq!(line(&format!("> {}", "a line\n  ".repeat(14))), Some(true));
+    assert_eq!(line("\x1b[38;5;12m>\x1b[0m").unwrap(), "");
+    assert_eq!(line("\x1b[38;5;12m>\x1b[1C\x1b[0m ").unwrap(), "");
+    assert_eq!(line("> \x1b[2mAsk anything\x1b[0m").unwrap(), "");
+    assert_eq!(line("\x1b[38;5;12m>\x1b[1C\x1b[0mhello").unwrap(), "hello");
+    assert_eq!(line("> first line\n  second line").unwrap(), "first line\nsecond line");
+    let long = line(&format!("> {}", "a line\n  ".repeat(14))).unwrap();
+    assert_eq!(long, ["a line"; 14].join("\n"));
     // no box of its: nothing is said of it
     for other in ["> continue\nWorking...\n", "❯ hello\n", TRUST, PERMISSION] {
-        assert_eq!(draft_in(other), None, "{other}");
+        assert_eq!(typed_in(other), None, "{other}");
     }
 }
 
@@ -135,10 +136,10 @@ fn a_menu_of_its_is_told_from_a_draft() {
 fn two_rules_round_anything_else_are_no_box_of_its() {
     let turn = format!("{RULE}\n> fix the bug\n\nI fixed it.\n\n{RULE}\n");
     for under in ["> ", "> half", "? for shortcuts", "Run shell command? (y/n)"] {
-        assert_eq!(draft_in(&format!("{turn}{under}\n")), None, "{under}");
+        assert_eq!(typed_in(&format!("{turn}{under}\n")), None, "{under}");
     }
     let short = format!("{RULE}\n> fix the bug\n{RULE}\n> \n");
-    assert_eq!(draft_in(&short), None);
+    assert_eq!(typed_in(&short), None);
 }
 
 #[test]

@@ -149,6 +149,18 @@ fn a_real_input_is_a_draft_only_with_something_typed() {
     }
 }
 
+#[test]
+fn whats_typed_is_read_down_to_the_rule_under_the_box() {
+    assert_eq!(typed_in(screen!("half_typed")).unwrap(), "half a tho");
+    for s in [screen!("suggestion"), screen!("empty"), screen!("empty_cursor")] {
+        assert_eq!(typed_in(s).unwrap(), "", "{s}");
+    }
+    let wrapped = "──────\n❯ a line of news that\n  wraps \x1b[2mfaint\x1b[0m\n──────\n  ? for shortcuts\n";
+    assert_eq!(typed_in(wrapped).unwrap(), "a line of news that\nwraps");
+    assert_eq!(typed_in("❯ no rule under it\n  footer\n").unwrap(), "no rule under it");
+    assert_eq!(typed_in("no box here\n"), None);
+}
+
 /// A real pane's screen in shell mode, without any ❯ above its input box.
 fn shell_mode(name: &str) -> String {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/screen/tests/input");

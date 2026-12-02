@@ -5,6 +5,7 @@
 //! in read.rs, `news --recent` in recent.rs; record.rs reads the log back.
 
 pub mod agy;
+pub mod enter;
 pub mod hook;
 pub mod kind;
 pub mod read;
@@ -15,7 +16,7 @@ pub mod waiter;
 pub mod wake;
 
 use crate::coordinators::{alive, calling_coordinator, coordinators, sees_to};
-use crate::host::Agent;
+use crate::host::{Agent, Sent};
 use crate::rex;
 use crate::screen::queue::in_shell_mode;
 use bullpen_core::json::{s, Obj};
@@ -345,8 +346,8 @@ pub fn deliver(repo: &Repo) -> Res<bool> {
         if cid.as_deref().is_some_and(|cid| live.iter().any(|c| s(c, "id") == cid)) {
             continue;
         }
-        // shared, or for a coordinator that's gone: the live ones have it
-        let lines = take_lines(path)?;
+        let mut lines = take_lines(path)?;
+        lines.retain(|l| enter::unentered(l).is_none());
         for c in &live {
             add_lines(&outbox_path(repo, Some(s(c, "id"))), &lines)?;
         }
@@ -357,15 +358,25 @@ pub fn deliver(repo: &Repo) -> Res<bool> {
         if !path.exists() {
             continue;
         }
-        if Agent::of(c).holds()?.is_some() {
+        let agent = Agent::of(c);
+        if enter::line_still_waits_on_enter(&agent, &path)? || agent.holds()?.is_some() {
             done = false;
             continue;
         }
         let lines = take_lines(&path)?;
         for (i, line) in lines.iter().enumerate() {
-            if let Err(e) = Agent::of(c).send(&line.replace(LINE_BREAK, "\n")) {
-                add_lines(&path, &lines[i..])?;
-                return Err(e);
+            match agent.type_message(&line.replace(LINE_BREAK, "\n")) {
+                Ok(Sent::Entered) => {}
+                Ok(Sent::NotEntered(_)) => {
+                    add_lines(&path, &[enter::mark(line)])?;
+                    add_lines(&path, &lines[i + 1..])?;
+                    done = false;
+                    break;
+                }
+                Err(e) => {
+                    add_lines(&path, &lines[i..])?;
+                    return Err(e);
+                }
             }
         }
     }
@@ -406,10 +417,18 @@ pub fn suggestion_in(screen: &str) -> Option<String> {
         .then_some(i.faint)
 }
 
+/// What's typed in Claude Code's input box on this captured screen (in colour), a line each.
+pub fn typed_in(screen: &str) -> Option<String> {
+    let i = input_in(screen)?;
+    let rows: Vec<String> = std::iter::once(i.typed).chain(i.typed_below_down_to_its_rule).collect();
+    Some(strip(&rows.join("\n")).to_string())
+}
+
 /// Claude Code's input box on a captured screen.
 struct Input {
     /// what's typed on its first line
     typed: String,
+    typed_below_down_to_its_rule: Vec<String>,
     /// the faint text there
     faint: String,
     /// its ❯ isn't faint
@@ -433,8 +452,13 @@ fn input_in(screen: &str) -> Option<Input> {
         .find(|&i| strip(&text(lines[i])).starts_with('❯'))?;
     let rule = |l: &[(String, Style)]| strip(&text(l)).chars().all(|c| c == '─');
     let above = at.checked_sub(1).is_some_and(|i| strip(&text(lines[i])).ends_with('─'));
+    let under = lines[at + 1..].iter().position(|l| rule(l)).unwrap_or(0);
+    let own =
+        |l: &[(String, Style)]| -> String { l.iter().filter(|(_, s)| !s.faint).map(|(t, _)| t.as_str()).collect() };
+    let more = lines[at + 1..at + 1 + under].iter().map(|l| strip(&own(l)).to_string());
     let mut input = Input {
         typed: String::new(),
+        typed_below_down_to_its_rule: more.collect(),
         faint: String::new(),
         ready: false,
         one_line: above && lines.get(at + 1).is_some_and(|l| rule(l)),

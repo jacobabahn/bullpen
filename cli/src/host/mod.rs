@@ -35,6 +35,12 @@ pub enum Hold {
     Menu,
 }
 
+#[derive(Debug, PartialEq)]
+pub enum Sent {
+    Entered,
+    NotEntered(String),
+}
+
 /// Seconds a new idle, blocked or error state is left alone: its event may still be on the way.
 pub const SETTLE: f64 = 60.0;
 
@@ -103,8 +109,12 @@ pub trait Host: Sync {
     /// Gives it nothing.
     fn send_now(&self, a: &Agent, ask: &Ask) -> Res<Now>;
 
-    /// tell, failing when it doesn't go through.
-    fn send(&self, a: &Agent, msg: &str) -> Res<()>;
+    /// Give it a message, as tell does; fails when nothing of it was typed.
+    fn type_message(&self, a: &Agent, msg: &str) -> Res<Sent>;
+
+    fn typed_in_box(&self, a: &Agent) -> Res<Option<String>>;
+
+    fn enter(&self, a: &Agent) -> Res<()>;
 
     /// The latest of what it shows (a screen, or messages), as text; "" if the host can't say.
     fn read(&self, a: &Agent) -> Res<String>;
@@ -246,7 +256,22 @@ impl Agent {
     }
 
     pub fn send(&self, msg: &str) -> Res<()> {
-        self.host.send(self, msg)
+        match self.type_message(msg)? {
+            Sent::Entered => Ok(()),
+            Sent::NotEntered(why) => bullpen_core::fail(format!("typed into its pane, but Enter failed: {why}")),
+        }
+    }
+
+    pub fn type_message(&self, msg: &str) -> Res<Sent> {
+        self.host.type_message(self, msg)
+    }
+
+    pub fn typed_in_box(&self) -> Res<Option<String>> {
+        self.host.typed_in_box(self)
+    }
+
+    pub fn enter(&self) -> Res<()> {
+        self.host.enter(self)
     }
 
     pub fn read_end(&self, n: i64, colour: bool) -> Res<Vec<String>> {

@@ -49,11 +49,11 @@ pub fn shows_menu(screen: &str) -> bool {
 /// Is something typed in its input box, which what's typed now would go along with? (A
 /// screen captured in colour.)
 pub fn has_draft(screen: &str) -> bool {
-    draft_in(screen) == Some(true)
+    typed_in(screen).is_some_and(|t| !t.is_empty())
 }
 
-/// Is something typed in its input box? None with no box.
-fn draft_in(screen: &str) -> Option<bool> {
+/// What's typed in its input box (a screen captured in colour), a line each; None with no box.
+pub fn typed_in(screen: &str) -> Option<String> {
     let mut style = Style::default();
     let lines: Vec<Vec<(String, Style)>> = splitlines(screen)
         .into_iter()
@@ -68,7 +68,12 @@ fn draft_in(screen: &str) -> Option<bool> {
     };
     let first_line = typed(&lines[first]);
     let after = first_line.strip_prefix('>').unwrap_or(&first_line);
-    Some(!strip(after).is_empty() || lines[first + 1..end].iter().any(|l| !strip(&typed(l)).is_empty()))
+    let rest: Vec<String> = lines[first + 1..end].iter().map(typed).collect();
+    let rows: Vec<&str> = std::iter::once(after)
+        .chain(rest.iter().map(String::as_str))
+        .map(strip)
+        .collect();
+    Some(strip(&rows.join("\n")).to_string())
 }
 
 /// What it is doing, as far as its screen says.

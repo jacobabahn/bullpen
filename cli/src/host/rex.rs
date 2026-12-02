@@ -4,7 +4,7 @@
 //! commands are `crate::rex`'s.
 
 use super::steer::{Ask, Now};
-use super::{Agent, Hold, Host, Running, State, Turn, SETTLE};
+use super::{Agent, Hold, Host, Running, Sent, State, Turn, SETTLE};
 use crate::rex;
 use crate::screen::prompt::{read_prompt, Prompt};
 use crate::screen::queue::in_shell_mode;
@@ -110,11 +110,31 @@ impl Host for Rex {
         super::steer::send_now(a, ask)
     }
 
-    fn send(&self, a: &Agent, msg: &str) -> Res<()> {
+    fn type_message(&self, a: &Agent, msg: &str) -> Res<Sent> {
         if in_shell_mode(&rex::capture_vt(&a.within, &a.id)?) {
             return fail(SHELL_MODE);
         }
-        rex::rex_type(&a.within, &a.id, msg)
+        match rex::type_in(&a.within, &a.id, msg)? {
+            rex::Typing::Entered => Ok(Sent::Entered),
+            rex::Typing::NotTyped(why) => fail(format!("couldn't type into its pane: {why}")),
+            rex::Typing::NotEntered(why) => Ok(Sent::NotEntered(why)),
+        }
+    }
+
+    fn typed_in_box(&self, a: &Agent) -> Res<Option<String>> {
+        let screen = rex::capture_vt(&a.within, &a.id)?;
+        Ok(match a.agy {
+            true => agy::typed_in(&screen),
+            false if in_shell_mode(&screen) => None,
+            false => crate::news::typed_in(&screen),
+        })
+    }
+
+    fn enter(&self, a: &Agent) -> Res<()> {
+        match rex::press(&a.within, &a.id, &["enter".into()])? {
+            Some(why) => fail(format!("Enter wasn't pressed: {why}")),
+            None => Ok(()),
+        }
     }
 
     fn read(&self, a: &Agent) -> Res<String> {

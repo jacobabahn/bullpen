@@ -5,7 +5,7 @@
 //! A session or block that Python has as None is "" here: Rex is given `-s` only for a
 //! session there is.
 
-use bullpen_core::fail::{fail, Res};
+use bullpen_core::fail::Res;
 use bullpen_core::json::{py_str, s, truthy, Obj};
 use bullpen_core::paths::rex;
 use bullpen_core::proc::{run, Done};
@@ -45,15 +45,6 @@ pub fn rex_send(session: &str, block: &str, text: &str) -> Res<()> {
     Ok(())
 }
 
-/// type_into, failing when it doesn't go through: without the words, which a failed command
-/// that's quoted would have.
-pub fn rex_type(session: &str, block: &str, text: &str) -> Res<()> {
-    match type_into(session, block, text)? {
-        None => Ok(()),
-        Some(why) => fail(format!("couldn't type into its pane: {why}")),
-    }
-}
-
 /// Press keys in a pane, one after another. None if it went through, else why not.
 pub fn press(session: &str, block: &str, keys: &[String]) -> Res<Option<String>> {
     let mut after = vec!["-b", block];
@@ -81,16 +72,29 @@ fn why_not(p: &Done, msg: &str) -> String {
 
 /// Type msg into a pane and press Enter. None if it went through, else why not.
 pub fn type_into(session: &str, block: &str, msg: &str) -> Res<Option<String>> {
-    for argv in [
-        rex_argv(session, &["send"], &["-b", block, "--", msg]),
-        rex_argv(session, &["send-key"], &["-b", block, "enter"]),
-    ] {
-        let p = run(&argv, false)?;
-        if !p.ok() {
-            return Ok(Some(why_not(&p, msg)));
-        }
+    Ok(match type_in(session, block, msg)? {
+        Typing::Entered => None,
+        Typing::NotTyped(why) | Typing::NotEntered(why) => Some(why),
+    })
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Typing {
+    Entered,
+    NotTyped(String),
+    NotEntered(String),
+}
+
+pub fn type_in(session: &str, block: &str, msg: &str) -> Res<Typing> {
+    let p = run(&rex_argv(session, &["send"], &["-b", block, "--", msg]), false)?;
+    if !p.ok() {
+        return Ok(Typing::NotTyped(why_not(&p, msg)));
     }
-    Ok(None)
+    Ok(match press(session, block, &["enter".into()]) {
+        Ok(None) => Typing::Entered,
+        Ok(Some(why)) => Typing::NotEntered(why),
+        Err(e) => Typing::NotEntered(e.to_string()),
+    })
 }
 
 /// Call a Rex server API method; -s fills in session_id. None when it fails or says

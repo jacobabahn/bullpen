@@ -7,6 +7,7 @@
 //! The files:
 //!
 //!   send_fails_<block>      `send` and `send-key` to it fail
+//!   key_fails_<block>       `send-key` to it fails (a `send` still types)
 //!   kills_tree_<block>      closing it kills the tree of the command that closed it
 //!   screen_<block>, screen  what `capture` shows (one pane's, else every pane's)
 //!   on_<key>_<block>        what its screen is once `send-key` pressed that key (a file taken then)

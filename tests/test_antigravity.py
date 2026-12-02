@@ -641,6 +641,24 @@ class AntigravityTest(BullpenTest):
         self.assertNotIn("half-typed", p.stderr)
         self.assertEqual(self.typed(), typed)
 
+    def test_news_whose_enter_failed_is_entered_in_its_box_and_not_typed_again(self):
+        self.bp("up")
+        rule = "─" * 40
+        box = lambda typed: (self.fake / "screen_blk1").write_text(f"{rule}\n> {typed}\n{rule}\n? for shortcuts\n")
+        box("half")
+        self.bp("say", "Look at this")
+        box("")
+        (self.fake / "key_fails_blk1").write_text("")
+        self.bp("_flush")
+        (self.fake / "key_fails_blk1").unlink()
+        box("Look at this")
+        (self.fake / "on_enter_blk1").write_text(self.IDLE)
+        self.bp("_flush")
+        self.assertEqual([t for b, t in self.typed() if b == "blk1"], ["Look at this"])
+        enter_was_pressed = not (self.fake / "on_enter_blk1").exists()
+        self.assertTrue(enter_was_pressed)
+        self.assertEqual(list((self.tmp / "state").rglob("outbox*.txt")), [])
+
     def test_news_held_by_a_menu_of_its_says_so_to_the_person(self):
         self.bp("config", "--news", "wake")
         self.bp("up")
@@ -830,6 +848,23 @@ class ClaudeAndCodexTest(BullpenTest):
         (self.fake / "screen_blk1").write_text(turn + "Run shell command? (y/n)\n")
         p = json.loads(self.bp("prompt", "--coordinator", "c1").stdout)
         self.assertEqual(p["question"], "Run shell command? (y/n)")
+
+    def test_another_agents_news_whose_enter_failed_isnt_entered_or_typed_again(self):
+        self.set_commands(coordinator_cmd=["codex"])
+        self.bp("up")
+        (self.fake / "screen_blk1").write_text("❯ half\n")
+        self.bp("say", "Look at this")
+        (self.fake / "screen_blk1").write_text("› \n")
+        (self.fake / "key_fails_blk1").write_text("")
+        self.bp("_flush")
+        (self.fake / "key_fails_blk1").unlink()
+        a_box_bullpen_cant_read = "› Look at this\n"
+        (self.fake / "screen_blk1").write_text(a_box_bullpen_cant_read)
+        enters = lambda: sum(a[0] == "send-key" and a[-2:] == ["blk1", "enter"] for a in self.rex_calls())
+        pressed = enters()
+        self.bp("_flush")
+        self.assertEqual((self.typed()[-1], enters()), (("blk1", "Look at this"), pressed))
+        self.assertEqual(list((self.tmp / "state").rglob("outbox*.txt")), [])
 
     def test_claude_code_hears_nothing_of_a_hooks_file_of_someone_elses(self):
         (self.repo / ".agents").mkdir()

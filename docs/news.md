@@ -63,6 +63,27 @@ for the first to end and then takes over. The first run starts
 from the end of the log, and switching to `monitor` starts from there too, so
 old news is never printed again.
 
+## A line typed whose Enter failed
+
+Rex types a line and presses Enter in two steps (`rex send`, then `rex send-key enter`).
+When the first fails, nothing was typed: the line goes back in the outbox, with those
+after it, and is typed again later. When only Enter fails, the line is in the
+coordinator's input box already, and it is never typed again: it waits at the head of
+the outbox, marked as typed, and the watcher's next round (a few seconds on) presses
+Enter if the box holds that line and nothing else. That is compared without blanks,
+since the box wraps a long line where it likes and a line of news may have a diff after
+it. If the box holds anything else, or is empty (you sent the line, or cleared it), Enter
+isn't pressed and the line is dropped: what's in the box is yours, and holds the news
+after it as a draft does.
+
+It presses Enter rather than leaving the line for you because news is for the
+coordinator, which often works with nobody watching: a line left in its box would hold
+every line after it until you came back, and Enter fails when Rex hiccups, which the next
+round usually doesn't. Claude Code's box and Antigravity's are read off the screen
+(`rex capture --format=vt`). Another agent's (Codex) isn't: bullpen can't see what's in
+it, so it presses nothing there and drops the line, which goes along with the next line
+of news typed, as one message.
+
 ## The backstop
 
 A monitor can lapse: it expires every 30 minutes, and the coordinator may not
