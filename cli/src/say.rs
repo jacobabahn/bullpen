@@ -7,12 +7,13 @@ use crate::coordinators::{alive, calling_coordinator, coordinator, coordinators}
 use crate::go::relink::relink;
 use crate::go::repo_or_here;
 use crate::host::{Agent, Hold};
-use crate::news::{type_news, LINE_BREAK};
+use crate::news::{delivery_lock, type_news, LINE_BREAK};
 use crate::persons;
 use crate::steer::{self, Steer, NOW, OTHERS, QUEUED};
 use crate::typing::typing;
 use bullpen_core::json::{s, Obj};
-use bullpen_core::{fail, Repo, Res};
+use bullpen_core::{fail, lock, Repo, Res};
+use std::time::Duration;
 
 const SAY: &[Arg] = &[
     pos("text", Nargs::Some, "what to say"),
@@ -102,29 +103,45 @@ pub fn which(repo: &Repo, named: &str) -> Res<String> {
     Ok(ids[0].into())
 }
 
+const WAIT_FOR_A_DELIVERY_UNDER_WAY_UP_TO: Duration = Duration::from_secs(2);
+
 /// Type text into c's pane now, or, while something is half-typed there, once it's
 /// empty, and at a menu of Antigravity's, once that's answered (the watcher types it, as
 /// it does news; then nothing is sent now). With --queued it's typed already.
 fn say_to(repo: &Repo, c: &Obj, text: &str, st: &Steer) -> Res<i32> {
     let (cid, agent) = (s(c, "id"), Agent::of(c));
     let to = format!("{cid} in {}", repo.name());
+    let Some(alone) = lock::take_within(&delivery_lock(repo), WAIT_FOR_A_DELIVERY_UNDER_WAY_UP_TO)? else {
+        if st.queued {
+            return fail(format!(
+                "news is being typed into {to}'s pane, so nothing was pressed: try again in a moment"
+            ));
+        }
+        let said = format!("news is being typed into {to}'s pane: this is typed once that's done");
+        return leave_to_watcher(repo, cid, text, &said);
+    };
     if st.queued {
         println!("{}", steer::send_queued(&agent, text, &to, st)?);
         return Ok(0);
     }
     if let Some(hold) = agent.holds()? {
-        let line = text.replace("\r\n", "\n").replace('\n', LINE_BREAK);
-        return typing(|| {
-            type_news(repo, &line, &[cid.to_string()])?;
-            println!("{}", held(hold, &to));
-            Ok(())
-        });
+        drop(alone);
+        return leave_to_watcher(repo, cid, text, &held(hold, &to));
     }
     typing(|| {
         if let Some(why) = agent.tell(text)? {
             return fail(format!("couldn't type into {to}'s pane: {why}"));
         }
         println!("{}", steer::typed(&agent, text, "typed", &to, st));
+        Ok(())
+    })
+}
+
+fn leave_to_watcher(repo: &Repo, cid: &str, text: &str, said: &str) -> Res<i32> {
+    let line = text.replace("\r\n", "\n").replace('\n', LINE_BREAK);
+    typing(|| {
+        type_news(repo, &line, &[cid.to_string()])?;
+        println!("{said}");
         Ok(())
     })
 }

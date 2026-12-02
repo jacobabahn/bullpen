@@ -336,10 +336,14 @@ pub fn deliver(repo: &Repo) -> Res<bool> {
     if outboxes(&repo.dir).is_empty() {
         return Ok(true);
     }
-    let Some(_one_at_a_time) = bullpen_core::lock::try_lock(&repo.dir.join("deliver.lock"))? else {
+    let Some(_one_at_a_time) = bullpen_core::lock::try_lock(&delivery_lock(repo))? else {
         return Ok(false);
     };
     deliver_alone(repo)
+}
+
+pub fn delivery_lock(repo: &Repo) -> PathBuf {
+    repo.dir.join("deliver.lock")
 }
 
 fn deliver_alone(repo: &Repo) -> Res<bool> {

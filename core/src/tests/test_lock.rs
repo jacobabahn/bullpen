@@ -27,3 +27,16 @@ fn a_held_lock_isnt_taken_twice() {
     drop(again);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_lock_held_past_the_limit_isnt_taken_and_one_let_go_is() {
+    let dir = std::env::temp_dir().join(format!("bullpen-core-lock-within-{}", std::process::id()));
+    let path = dir.join("deliver.lock");
+    let held = try_lock(&path).unwrap().expect("a free lock is taken");
+    let start = std::time::Instant::now();
+    assert!(take_within(&path, Duration::from_millis(100)).unwrap().is_none());
+    assert!(start.elapsed() >= Duration::from_millis(100));
+    drop(held);
+    assert!(take_within(&path, Duration::from_secs(2)).unwrap().is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -6,6 +6,7 @@
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// Open the lock file at path (made, with its folder, when missing; never emptied).
 pub fn open(path: &Path) -> io::Result<File> {
@@ -28,6 +29,19 @@ pub fn try_lock(path: &Path) -> io::Result<Option<File>> {
         Ok(()) => Ok(Some(f)),
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(e)) => Err(e),
+    }
+}
+
+pub fn take_within(path: &Path, limit: Duration) -> io::Result<Option<File>> {
+    let until = Instant::now() + limit;
+    loop {
+        if let Some(f) = try_lock(path)? {
+            return Ok(Some(f));
+        }
+        if Instant::now() >= until {
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 

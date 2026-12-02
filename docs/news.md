@@ -100,6 +100,14 @@ for another's, or hang with it when Rex does; the next round is never more than 
 seconds off. A delivery that fails leaves `<state>/outbox` too, so the watcher tries
 again.
 
+`bullpen say` types into a coordinator's pane too, so it holds the same lock while it
+looks at the input and types. It waits for a delivery under way, since that's usually
+done in well under a second, and its words then come after the news that delivery
+types. It waits no more than 2 seconds: a delivery stuck on Rex mustn't hang it, so after
+that it puts its words in the coordinator's outbox, after the news there, and says news is
+being typed into that pane and its words are typed once that's done; the watcher types them
+on its next round. With `--now --queued` it presses nothing then, and says to try again.
+
 ## The backstop
 
 A monitor can lapse: it expires every 30 minutes, and the coordinator may not

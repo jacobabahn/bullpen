@@ -25,7 +25,7 @@
 - News: `news.log` beside the tasks (each line names the coordinators it is for,
   as `[c1]`), with `news-<id>.cursor` (how far each coordinator's `bullpen news`
   has read), `outbox-<id>.txt` (typed news waiting for an empty input; `deliver.lock` while one is
-  delivered) and
+  delivered, or `say` types) and
   `news-<id>.wait` (a pause, the waiter that owns the wait, the last wake, the
   coordinator's conversation). With
   `config --news wake`, the hook that parks the waiter is in the repo's own

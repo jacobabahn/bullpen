@@ -323,18 +323,30 @@ class NewsTest(BullpenTest):
         self.bp("_flush", ok=False)
         self.assertTrue((self.tmp / "state" / "outbox").exists())
 
-    def test_two_deliveries_at_once_type_each_line_once_and_in_order(self):
-        tid = self.start_task()
+    def deliver_partway(self):
+        """A delivery of c1's two lines, held by Rex in the middle of typing the first: the
+        delivery's process, and the file whose removal lets it go on."""
         self.queue_news("Look at this", "And then this")
-        before = len(self.typed())
         (self.fake / "send_waits_blk1").write_text("")
-        first = subprocess.Popen([str(BULLPEN), "_flush"], cwd=self.repo, env=self.env)
-        self.addCleanup(first.wait)
+        delivery = subprocess.Popen([str(BULLPEN), "_flush"], cwd=self.repo, env=self.env)
+        self.addCleanup(delivery.wait)
         sending = self.fake / "sending_blk1"
         self.addCleanup(sending.unlink, missing_ok=True)
         end = time.time() + 10
         while not sending.exists() and time.time() < end:
             time.sleep(0.02)
+        return delivery, sending
+
+    def say_meanwhile(self, words):
+        p = subprocess.Popen([str(BULLPEN), "say", words], cwd=self.repo, env=self.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(p.communicate)
+        return p
+
+    def test_two_deliveries_at_once_type_each_line_once_and_in_order(self):
+        tid = self.start_task()
+        before = len(self.typed())
+        first, sending = self.deliver_partway()
         self.ask(tid, "Which one?")
         self.bp("_flush")
         self.assertEqual(self.typed()[before:], [("blk1", "Look at this")])
@@ -344,6 +356,46 @@ class NewsTest(BullpenTest):
         self.bp("_flush")
         news = [t for _, t in self.typed()[before:]]
         self.assertEqual(news, ["Look at this", "And then this", "bullpen · BP-1 is at a prompt (question): Which one?"])
+
+    def test_say_during_a_delivery_is_typed_after_it(self):
+        self.bp("up")
+        before = len(self.typed())
+        delivery, sending = self.deliver_partway()
+        say = self.say_meanwhile("Me too")
+        time.sleep(0.5)
+        self.assertEqual(self.typed()[before:], [("blk1", "Look at this")])
+        sending.unlink()
+        self.assertEqual(delivery.wait(timeout=15), 0)
+        out, err = say.communicate(timeout=15)
+        self.assertEqual((say.returncode, out, err), (0, "typed to c1 in proj\n", ""))
+        news = [t for _, t in self.typed()[before:]]
+        self.assertEqual(news, ["Look at this", "And then this", "Me too"])
+
+    def test_say_behind_a_delivery_that_goes_on_is_left_to_the_watcher(self):
+        self.bp("up")
+        before = len(self.typed())
+        delivery, sending = self.deliver_partway()
+        out, err = self.say_meanwhile("Me too").communicate(timeout=15)
+        self.assertEqual(out, "news is being typed into c1 in proj's pane: this is typed once that's done\n")
+        self.assertEqual(self.typed()[before:], [("blk1", "Look at this")])
+        sending.unlink()
+        self.assertEqual(delivery.wait(timeout=15), 0)
+        self.assertTrue((self.tmp / "state" / "outbox").exists())
+        self.bp("_flush")
+        news = [t for _, t in self.typed()[before:]]
+        self.assertEqual(news, ["Look at this", "And then this", "Me too"])
+        self.assertEqual(list((self.tmp / "state").rglob("outbox*.txt")), [])
+
+    def test_say_now_queued_presses_nothing_while_a_delivery_goes_on(self):
+        self.bp("up")
+        calls = len(self.rex_calls())
+        delivery, sending = self.deliver_partway()
+        p = self.bp("say", "--now", "--queued", "Me too", ok=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("news is being typed into c1 in proj's pane, so nothing was pressed", p.stderr)
+        self.assertEqual([a[0] for a in self.rex_calls()[calls:] if a[0] in ("send", "send-key")], ["send"])
+        sending.unlink()
+        self.assertEqual(delivery.wait(timeout=15), 0)
 
     def test_switching_to_monitor_types_nothing_from_the_coordinators_pane_or_without_one(self):
         self.bp("config", "--news", "monitor")  # no coordinator yet
