@@ -53,7 +53,8 @@ class LexersTest(unittest.TestCase):
     def test_a_here_documents_word(self):
         for word, end in (("<<'E-F'", "E-F"), ('<<"E-F"', "E-F"), ("<<-'E-F'", "E-F"), ("<<E-F", "E-F"), ("<<1", "1"), ("<<!", "!"),
                           ('<<E"OF"', "EOF"), ("<<\\EOF", "EOF"), ("<<'a\\b'", "a\\b"), ('<<"a\\b"', "a\\b"), ('<<"it\'s"', "it's"),
-                          ("<<'E\"F'", 'E"F'), ("<<''", ""), ('<<"a\\"b"', 'a"b')):
+                          ("<<'E\"F'", 'E"F'), ("<<''", ""), ('<<"a\\"b"', 'a"b'), ('<<"a\\$b"', "a$b"),
+                          ('<<"a\\`b"', "a`b"), ("<<'a\\$b'", "a\\$b")):
             text = f"cat {word}\n# no\n{end}\n# yes\n"
             self.assertEqual(counted("a.sh", text), ["# yes"], word)
         self.assertEqual(counted("a.sh", "x=$((1 << y))\n# yes\n"), ["# yes"])
@@ -232,6 +233,23 @@ class RepoTest(unittest.TestCase):
         said = comments.faults(self.root)
         self.assertEqual(len(said), 1)
         self.assertRegex(said[0], r"^b\.py: it can't be read as Python")
+
+    def test_a_file_that_is_not_utf8_counts_on_both_sides(self):
+        (self.root / "a.rs").write_bytes(b"//! A.\n// one\n// two\nfn f() { b'\xff'; }\n")
+        self.commit("not UTF-8")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--ff-only", "task")
+        self.git("checkout", "-qb", "later")
+        (self.root / "a.rs").write_bytes(b"//! A.\n// one\n// two\nfn f() { b'\xfe'; }\n")
+        self.write("n.rs", "// new\n// newer\n")
+        self.assertEqual(self.faults()[1:3], ["  n.rs:1: // new", "  n.rs:2: // newer"])
+
+    def test_a_name_that_is_not_utf8_is_printed(self):
+        name = b"z\xff.rs".decode(errors="surrogateescape")
+        (self.root / name).write_text("// new\n")
+        said = comments.printable("\n".join(self.faults()))
+        self.assertIn("  z\\xff.rs:1: // new", said)
+        said.encode()
 
     def same(self, path, old, new):
         self.write(path, old)

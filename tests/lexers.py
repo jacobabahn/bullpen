@@ -5,7 +5,6 @@ scanner a language (Rust, JavaScript, Python, Lua, CSS, shell, TOML, HTML). Each
 
 import io
 import re
-import shlex
 import tokenize
 from pathlib import Path
 
@@ -149,6 +148,13 @@ def python(text):
             yield "comment", start, end
 
 
+def unquoted(word):
+    """A here document's word as bash ends it: quotes taken off, and in double quotes a
+    backslash only before $, `, " or itself."""
+    return "".join(q[1:-1] if q[0] == "'" else re.sub(r'\\([$`"\\])', r"\1", q[1:-1]) if q[0] == '"'
+                   else q[-1] for q in re.findall(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.|.""", word))
+
+
 def shell(text):
     """A shell script's: a # starts one only where a word does, and a here document is a string."""
     at, heredocs = 0, []
@@ -157,7 +163,7 @@ def shell(text):
         if m.lastgroup in ("comment", "string"):
             yield (m.lastgroup, *m.span())
         elif m.lastgroup == "heredoc":
-            heredocs.append((shlex.split(m["word"])[0], bool(m["dash"])))
+            heredocs.append((unquoted(m["word"]), bool(m["dash"])))
         elif m.lastgroup == "newline" and heredocs:
             for word, dash in heredocs:
                 end = re.compile(rf"^{chr(9) + '*' if dash else ''}{re.escape(word)}$", re.M).search(text, at)

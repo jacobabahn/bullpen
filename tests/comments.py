@@ -112,12 +112,13 @@ def sources(root=ROOT, only=()):
 
 
 def text_at(root, commit, path):
-    """A file's text at commit, or now (None for commit): "" when there's none, or it's no text."""
+    """A file's text at commit, or now (None for commit), what isn't UTF-8 in it read the same on
+    both sides: "" when there's none."""
     if commit:
         return affected.git(root, "cat-file", "blob", f"{commit}:{path}") or ""
     try:
-        return (root / path).read_text()
-    except (OSError, UnicodeDecodeError):
+        return (root / path).read_bytes().decode(errors="surrogateescape")
+    except OSError:
         return ""
 
 
@@ -169,7 +170,7 @@ def faults(root=ROOT):
         out += [f"{over} comment lines over the merge-base with main ({commit[:7]}). The change adds:",
                 *(f"  {path}:{line}: {text[:90]}" for path, line, text in more[:20]),
                 *([f"  and {len(more) - 20} more"] if len(more) > 20 else []),
-                "Say it in the code, in docs/adr/ or not at all, or take out as many (docs/comments.md)."]
+                "Say it in the code, in docs/ or not at all, or take out as many (docs/comments.md)."]
     return out
 
 
@@ -272,12 +273,17 @@ def cmd_count(argv):
     return 0
 
 
+def printable(text):
+    """The text with what isn't UTF-8 in it (a file's name, or its line) as \\x escapes."""
+    return text.encode(errors="surrogateescape").decode(errors="backslashreplace")
+
+
 def cmd_check(_argv):
     found = faults()
     if found is None:
         print("skipped: there's no merge-base with main or origin/main to compare with")
     else:
-        print("\n".join(found) or "no more comments than at the merge-base with main")
+        print(printable("\n".join(found)) or "no more comments than at the merge-base with main")
     return 1 if found else 0
 
 

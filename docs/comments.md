@@ -1,7 +1,7 @@
 # Comments
 
-Code says what it does, a test says what must hold, and an [ADR](adr/README.md) says why it
-is so. A comment is none of these, so there are no new ones, and those there are only go
+Code says what it does, a test says what must hold, and the page of `docs/` for its topic (or,
+when none fits, an [ADR](adr/README.md)) says why it is so. A comment is none of these, so there are no new ones, and those there are only go
 down.
 
 The whole repository may not have more counted comment lines than it had at the merge-base
@@ -13,7 +13,7 @@ names the comments the change adds:
 ```text
 1 comment lines over the merge-base with main (5995aeb). The change adds:
   cli/src/nap.rs:12: // the watcher asks again
-Say it in the code, in docs/adr/ or not at all, or take out as many (docs/comments.md).
+Say it in the code, in docs/ or not at all, or take out as many (docs/comments.md).
 ```
 
 | Command | What it does |
@@ -28,8 +28,9 @@ file split in two or a comment moved: the total doesn't go up. What that costs:
 
 - A change that takes comments out of one file may add as many to another, or to a new one. A
   reviewer sees those; the check doesn't.
-- The total on main never goes up, whichever order changes merge in, as each adds none of its
-  own. But a change isn't held to what main has taken out since it began.
+- Two changes that take out the same comments each count them, so with both merged main may
+  have more than it had, unless the second is checked again after its rebase (which names
+  what it adds). And a change isn't held to what main has taken out since it began.
 - With no merge-base to find (a shallow clone, no `main` or `origin/main`), the check says so
   and is skipped. On main itself nothing differs, and it passes.
 
@@ -43,6 +44,9 @@ file split in two or a comment moved: the total doesn't go up. What that costs:
   in `tests/comments.py` when one is needed.
 - A string: Python's docstrings, a program's help, code in a test's fixture. And
   `tests/fixtures/`, and `Cargo.lock`.
+
+A `#` in quotes inside `$(...)` inside quotes (`"$(echo "x # y")"`) is counted, though the
+shell reads it as a string: the scanner doesn't follow quotes that deep.
 
 `///` on an item is counted: rustdoc isn't read here, and a name and types can say most of it.
 
@@ -63,7 +67,7 @@ deleted the comments, or a reviewer, reads their diff.
 - What a value may be or mean: an enum or a struct's field rather than `""`, None or a tuple.
 - A rule, or a fault that mustn't come back: a test whose name says it.
 - Why it's so and not otherwise (another program's quirk, a race, a measured limit, a choice):
-  an ADR.
+  a line in the page of `docs/` for its topic, or an ADR when no page fits.
 - A hack to be fixed: `bullpen later "..."`, or fix it.
 
 The comments there are were sorted into these (`/delete-comments`, in

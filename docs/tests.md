@@ -169,14 +169,15 @@ changed since 95c691b: web/src/page/ (2 files). Running 8 of 49 Python modules (
 
 - **What affects what** is one table, `ROWS` in `tests/affected.py`: a path or a folder, and
   what reads it. Some of it follows by itself: the crates that depend on a crate, the
-  modules that import a test module or have the file's name in quotes, and `test_docs` and
+  modules that import a test module or have the file's name in quotes, and `test_docs`,
   `test_affected` and `test_comments` with every change. **A path the table doesn't know runs everything**, and
   so does one that everything is built or run with (`Cargo.toml`, `tests/support.py`, the
   fakes). `tests/test_affected.py` fails while a tracked file has no row: give it one when a
   new folder or top-level file needs it, and look for who reads it, in the Rust too. A new
   test that reads a file of another area needs that area's row to name it.
 - **A pass is remembered** by the content it covered (every file that can affect that module,
-  crate or check, as it is in the checkout, with the Python and cargo it ran with) in
+  crate or check, as it is in the checkout, with the Python and cargo it ran with, and for
+  `test_comments` the merge-base with main it counted from) in
   `target/tests-passed.json`: a run again with nothing relevant changed runs nothing, and
   says so. After a fix, only what the fix affects and what failed runs. A failure is never
   remembered, nor a pass whose files changed while it ran, nor a Python module that skipped a

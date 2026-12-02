@@ -230,6 +230,18 @@ class ContentsTest(Repo):
         self.commit("gone")
         self.assertNotEqual(self.contents()["test_docs"], before["test_docs"])
 
+    def test_the_merge_base_counts_for_the_comments_test(self):
+        self.git("checkout", "-q", "main")
+        self.write({"tests/test_comments.py": "", "core/src/lib.rs": "// the same"})
+        self.commit("on main")
+        self.git("checkout", "-q", "work")
+        self.write({"tests/test_comments.py": "", "core/src/lib.rs": "// the same"})
+        self.commit("on work")
+        before = self.contents()
+        self.git("rebase", "-q", "main")
+        after = self.contents()
+        self.assertEqual({u for u in after if after[u] != before[u]}, {"test_comments"})
+
     def test_a_deleted_file_a_mode_and_the_tools_count(self):
         before = self.contents()
         (self.root / "core/src/lib.rs").chmod(0o755)
