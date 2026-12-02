@@ -1,8 +1,8 @@
 # Comments
 
-Code says what it does, a test says what must hold, and the page of `docs/` for its topic (or,
-when none fits, an [ADR](adr/README.md)) says why it is so. A comment is none of these, so there are no new ones, and those there are only go
-down.
+Code says what it does, a test says what must hold, and the page of `docs/` for its topic
+(or, when none fits, an [ADR](adr/README.md)) says why it is so. A comment is none of these,
+so there are no new ones, and those there are only go down.
 
 The whole repository may not have more counted comment lines than it had at the merge-base
 with main. Only the files that differ from it (committed or not, new ones too) are counted,
@@ -36,8 +36,9 @@ file split in two or a comment moved: the total doesn't go up. What that costs:
 
 ## What isn't counted
 
-- A Rust or Lua module's header: the `//!` or `--` a file starts with. `bin/code-map`
-  prints it, and tests check it's there. Other languages' are counted.
+- A module's header: the `//!` or `--` a Rust or Lua file starts with (`bin/code-map`
+  prints it, and tests check it's there), and the comment on a JavaScript file's first line
+  (the web page's scripts and their checks start with one). Other languages' are counted.
 - `// SAFETY:` and the lines under it.
 - A shebang on the first line, and `# noqa: F401` (codes apart by `, `, and nothing else): the
   one directive the repository uses. Any other is counted: add its exact form to `DIRECTIVE`

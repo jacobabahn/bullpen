@@ -73,7 +73,7 @@ class LexersTest(unittest.TestCase):
     def test_a_pages_scripts_and_styles(self):
         text = '<p title="// no">// no</p>\n<script>x(); // yes\n</script>\n<style>a { /* yes too */ }</style>\n'
         self.assertEqual(counted("a.html", text), ["// yes", "/* yes too */"])
-        self.assertEqual(counted("a.mjs", "// yes\n"), ["// yes"])
+        self.assertEqual(counted("a.mjs", "x();\n// yes\n"), ["// yes"])
 
     def test_the_others(self):
         for path, text, want in (
@@ -98,6 +98,8 @@ class CountedTest(unittest.TestCase):
                 ("a.rs", "//! A header.\n//! More of it.\nfn f() {}\n"),
                 ("a.rs", "fn f() {\n    // SAFETY: it lives as long.\n    // And here's why.\n    unsafe { g() }\n}\n"),
                 ("a.lua", "-- A header.\n-- More of it.\nlocal x\n"),
+                ("a.js", "// A header.\n// More of it.\n\"use strict\";\n"),
+                ("a.js", "/* A header. */\nlet x;\n"),
                 ("a.py", "import x  # noqa: F401\n"),
                 ("a.py", "import x  # noqa: F401, E402\n"),
                 ("a.sh", "#!/bin/sh\n")):
@@ -106,6 +108,9 @@ class CountedTest(unittest.TestCase):
     def test_a_header_is_only_the_first(self):
         self.assertEqual(counted("a.rs", "//! A header.\n\nuse a;\n//! Another.\n"), ["//! Another."])
         self.assertEqual(counted("a.lua", "local x\n-- not a header\n"), ["-- not a header"])
+        self.assertEqual(counted("a.js", "let x;\n// not a header\n"), ["// not a header"])
+        self.assertEqual(counted("a.js", "// A header.\n\n// not one\nlet x;\n"), ["// not one"])
+        self.assertEqual(counted("a.html", "<script>\n// not a header\n</script>\n"), ["// not a header"])
 
     def test_prose_beside_a_directive_is_counted(self):
         for path, text, want in (
@@ -113,8 +118,8 @@ class CountedTest(unittest.TestCase):
                 ("a.py", "import x  # noqa: F401 as it is hard to say\n", "# noqa: F401 as it is hard to say"),
                 ("a.py", "import x  # noqa\n", "# noqa"),
                 ("a.sh", "# shellcheck disable=SC1\n", "# shellcheck disable=SC1"),
-                ("a.js", "// @ts-ignore the host closes it\n", "// @ts-ignore the host closes it"),
-                ("a.js", "/* global x */\n", "/* global x */"),
+                ("a.js", "x();\n// @ts-ignore the host closes it\n", "// @ts-ignore the host closes it"),
+                ("a.js", "x();\n/* global x */\n", "/* global x */"),
                 ("a.py", "x = 1  #! why\n", "#! why"),
                 ("a.py", "y = 2\n#! why\n", "#! why")):
             self.assertEqual(counted(path, text), [want], text)

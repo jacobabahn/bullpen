@@ -6,8 +6,8 @@
     python3 tests/comments.py count [PATH...] # the comment lines, by language and kind
     python3 tests/comments.py same [A..B]     # each commit of A..B (or HEAD) changed only comments
 
-Not counted: a Rust or Lua module's header (bin/code-map
-prints it), `// SAFETY:`, a shebang, `# noqa: CODE`, docstrings and everything else
+Not counted: a Rust, Lua or JavaScript module's header (bin/code-map
+prints Rust's and Lua's), `// SAFETY:`, a shebang, `# noqa: CODE`, docstrings and everything else
 that is a string, and NOT_CODE: the fixtures, and what cargo writes.
 """
 
@@ -89,7 +89,7 @@ def allowed(c):
     """Why a comment isn't counted, or None."""
     if c.directive or SAFETY.match(c.text):
         return "directive" if c.directive else "safety"
-    return "header" if c.first and (c.kind == "header" or c.lang == "lua" and c.line == 1 and c.kind == "own") else None
+    return "header" if c.first and (c.kind == "header" or c.lang in ("lua", "js") and c.line == 1 and c.kind == "own") else None
 
 
 def counted(path, text):
