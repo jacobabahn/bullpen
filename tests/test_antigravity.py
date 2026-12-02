@@ -1,7 +1,9 @@
 """Antigravity CLI (`agy`) as a coordinator, worker, reviewer or tour agent, by fakes and
 by what it has been seen to draw and write: agy itself is never run."""
 
+import datetime as dt
 import json
+import re
 import subprocess
 import textwrap
 import time
@@ -614,13 +616,53 @@ class AntigravityTest(BullpenTest):
         self.assertEqual((cfg["worker"], cfg["tour"]), (["agy", "--dangerously-skip-permissions"], ["agy"]))
         self.assertEqual(json.loads(self.bp("config", "--json").stdout)["worker"], ["claude"])
 
-    def test_a_message_waits_at_a_menu_of_its(self):
+    def test_a_message_waits_at_a_menu_of_its_which_isnt_said_to_be_a_draft(self):
         self.bp("up")
+        # a menu `prompt` doesn't read (several can be chosen): its pane answers it
         menu = "Run this command?\n> 1. Yes, run command\n  2. No, cancel\n\n  ↑/↓ Navigate · space Toggle\nesc to cancel\n"
         (self.fake / "screen_blk1").write_text(menu)
         typed = self.typed()
-        self.bp("say", "Hello", ok=False)  # Enter would choose its first option
+        said = self.bp("say", "Hello").stdout  # Enter would choose its first option
+        to = f"c1 in {self.repo.name}"
+        self.assertEqual(said, f"{to} is at a menu, where Enter would choose: this is typed once it's answered\n")
         self.assertEqual(self.typed(), typed)
+        p = json.loads(self.bp("prompt", "--coordinator", "c1").stdout)
+        self.assertEqual((p["question"], p["draft"]), (None, False))
+        rule = "─" * 40
+        (self.fake / "screen_blk1").write_text(f"{rule}\n> half\n{rule}\n? for shortcuts\n")
+        said = self.bp("say", "Hello").stdout
+        self.assertEqual(said, f"something is half-typed in {to}'s input: this is typed once it's empty\n")
+        self.assertTrue(json.loads(self.bp("prompt", "--coordinator", "c1").stdout)["draft"])
+        tid = self.start_task()
+        (self.fake / f"screen_{self.block(tid)}").write_text(menu)
+        p = self.bp("tell", tid, "Hello", ok=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn(f"{tid}'s agent is at a menu, where Enter would choose: answer it in its pane first", p.stderr)
+        self.assertNotIn("half-typed", p.stderr)
+        self.assertEqual(self.typed(), typed)
+
+    def test_news_held_by_a_menu_of_its_says_so_to_the_person(self):
+        self.bp("config", "--news", "wake")
+        self.bp("up")
+        state = next((self.tmp / "state" / "repos").iterdir())
+        (self.fake / "screen_blk1").write_text(
+            "Run this command?\n> 1. Yes\n  2. No\n\n  ↑/↓ Navigate · enter Select\nesc to cancel\n")
+        self.ask(self.start_task(), "Which one?")
+        ago = lambda s: (dt.datetime.now().astimezone() - dt.timedelta(seconds=s)).isoformat(timespec="seconds")
+        log = state / "news.log"
+        log.write_text("".join(l if l.startswith("\t") else re.sub(r"^\S+", ago(61), l)
+                               for l in log.read_text().splitlines(keepends=True)))
+        typed = self.typed()
+        self.bp("_wake_check")
+        wait = state / "news-c1.wait"
+        w = json.loads(wait.read_text())
+        w["held"]["since"] = ago(601)
+        wait.write_text(json.dumps(w))
+        self.bp("_wake_check")
+        self.assertEqual(self.typed(), typed)
+        said = (state / "notify.log").read_text()
+        self.assertIn("a menu in its pane, waiting on an answer, has held it for 10 minutes", said)
+        self.assertNotIn("draft", said)
 
     def test_an_exclude_that_isnt_text_keeps_every_byte(self):
         exclude = self.repo / ".git" / "info" / "exclude"

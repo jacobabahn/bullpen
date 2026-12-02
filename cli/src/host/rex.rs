@@ -4,7 +4,7 @@
 //! commands are `crate::rex`'s.
 
 use super::steer::{Ask, Now};
-use super::{Agent, Host, Running, State, Turn, SETTLE};
+use super::{Agent, Hold, Host, Running, State, Turn, SETTLE};
 use crate::rex;
 use crate::screen::prompt::{read_prompt, Prompt};
 use crate::screen::queue::in_shell_mode;
@@ -229,11 +229,12 @@ impl Host for Rex {
         }
     }
 
-    fn has_draft(&self, a: &Agent) -> Res<bool> {
+    fn holds(&self, a: &Agent) -> Res<Option<Hold>> {
         let screen = rex::capture_vt(&a.within, &a.id)?;
         Ok(match a.agy {
-            true => agy::holds_typing(&screen),
-            false => crate::news::draft_in(&screen),
+            true if agy::shows_menu(&screen) => Some(Hold::Menu),
+            true => agy::has_draft(&screen).then_some(Hold::Draft),
+            false => crate::news::draft_in(&screen).then_some(Hold::Draft),
         })
     }
 

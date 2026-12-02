@@ -26,6 +26,15 @@ use bullpen_core::{Repo, Res};
 use serde_json::{json, Value};
 use steer::{Ask, Now};
 
+/// What would take what's typed into an agent's pane now: something half-typed in its
+/// input, which it would send along (or run, in shell mode), or a menu of Antigravity's,
+/// where Enter would choose.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Hold {
+    Draft,
+    Menu,
+}
+
 /// Seconds a new idle, blocked or error state is left alone: its event may still be on the way.
 pub const SETTLE: f64 = 60.0;
 
@@ -130,9 +139,8 @@ pub trait Host: Sync {
     /// (`Prompt::chosen`).
     fn choose(&self, a: &Agent, prompt: &Prompt, option: usize) -> Res<()>;
 
-    /// Is something half-typed in its input, which a message given now would send along (or
-    /// run, in shell mode)?
-    fn has_draft(&self, a: &Agent) -> Res<bool>;
+    /// What would take a message typed now along with it, if anything does (`Hold`).
+    fn holds(&self, a: &Agent) -> Res<Option<Hold>>;
 
     /// The message it suggests sending it next, while it's idle with nothing typed; None
     /// when there's none, it's working or at a prompt, or it's gone. Fails when it can't be read.
@@ -277,8 +285,8 @@ impl Agent {
         self.host.choose(self, prompt, option)
     }
 
-    pub fn has_draft(&self) -> Res<bool> {
-        self.host.has_draft(self)
+    pub fn holds(&self) -> Res<Option<Hold>> {
+        self.host.holds(self)
     }
 
     pub fn suggestion(&self) -> Res<Option<String>> {

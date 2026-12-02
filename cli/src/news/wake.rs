@@ -19,7 +19,7 @@ use super::read::{news_cursor, news_size, set_news_cursor};
 use super::record::{self, Record};
 use super::{touch, LINE_BREAK, NEWS_MARK};
 use crate::coordinators::{alive, coordinators};
-use crate::host::Agent;
+use crate::host::{Agent, Hold};
 use bullpen_core::chat::coordinator as conversation;
 use bullpen_core::json::{self, s, Obj};
 use bullpen_core::paths::{safe, state};
@@ -248,8 +248,8 @@ fn check(repo: &Repo, c: &Obj, listed: &[String]) -> Res<Left> {
     if unread_for < UNREAD_FOR || live_reader(repo, cid, &w)? {
         return Ok(Left::Waits);
     }
-    if Agent::of(c).has_draft()? {
-        held_by_draft(repo, c, cursor)?;
+    if let Some(hold) = Agent::of(c).holds()? {
+        held_by(repo, c, cursor, hold)?;
         return Ok(Left::Waits);
     }
     let Some(_lock) = bullpen_core::lock::try_lock(&lock_path(repo, cid))? else {
@@ -271,9 +271,9 @@ fn check(repo: &Repo, c: &Obj, listed: &[String]) -> Res<Left> {
     Ok(Left::Done)
 }
 
-/// A draft holds the batch that starts at the cursor: after DRAFT_FOR, the person hears
-/// once for it.
-fn held_by_draft(repo: &Repo, c: &Obj, cursor: u64) -> Res<()> {
+/// A draft (or a menu) holds the batch that starts at the cursor: after DRAFT_FOR, the
+/// person hears once for it.
+fn held_by(repo: &Repo, c: &Obj, cursor: u64, hold: Hold) -> Res<()> {
     let cid = s(c, "id");
     // noted as told first: told once, even if sending fails
     let tell = update_wait(repo, cid, |w| {
@@ -296,8 +296,12 @@ fn held_by_draft(repo: &Repo, c: &Obj, cursor: u64) -> Res<()> {
     if !tell {
         return Ok(());
     }
+    let by = match hold {
+        Hold::Draft => "your draft in its input",
+        Hold::Menu => "a menu in its pane, waiting on an answer,",
+    };
     let text = format!(
-        "Your coordinator ({cid}) has news it hasn't seen: your draft in its input has held it for {} minutes.",
+        "Your coordinator ({cid}) has news it hasn't seen: {by} has held it for {} minutes.",
         (DRAFT_FOR / 60.0) as i64
     );
     crate::notifications::tell_person_from_coordinator(repo, c, &text);

@@ -90,6 +90,11 @@ fn what_is_typed_in_its_box_is_a_draft_and_no_menu() {
     for inside in ["> 1. fix it", "> (y/n)"] {
         assert_eq!(read_menu(&idle(inside, "? for shortcuts")), None, "{inside}");
     }
+    // a menu's lines typed there, its hint too: no menu to answer, and a draft
+    let typed = idle("> 1. Yes\n  2. No\n  ↑/↓ Navigate · enter Confirm", "? for shortcuts");
+    assert_eq!(read_menu(&typed), None);
+    assert_eq!(state(&typed), Some("idle"));
+    assert!(!shows_menu(&typed) && has_draft(&typed));
     let line = |inside: &str| {
         draft_in(&idle(
             inside,
@@ -111,15 +116,19 @@ fn what_is_typed_in_its_box_is_a_draft_and_no_menu() {
 #[test]
 fn a_shell_prompt_in_what_it_shows_is_no_draft_of_its() {
     let screen = format!("❯ ls\na  b\n{}", idle(">", "? for shortcuts"));
-    assert!(!holds_typing(&screen));
+    assert!(!has_draft(&screen) && !shows_menu(&screen));
     assert_eq!(state(&screen), Some("idle"));
 }
 
 #[test]
-fn nothing_is_typed_at_a_menu_of_its() {
-    assert!(holds_typing(PERMISSION) && holds_typing(TRUST));
-    assert!(!holds_typing(&idle(">", "? for shortcuts")));
-    assert!(holds_typing(&idle("> half", "? for shortcuts")));
+fn a_menu_of_its_is_told_from_a_draft() {
+    for menu in [PERMISSION, TRUST] {
+        assert!(shows_menu(menu) && !has_draft(menu), "{menu}");
+    }
+    let empty = idle(">", "? for shortcuts");
+    assert!(!shows_menu(&empty) && !has_draft(&empty));
+    let half = idle("> half", "? for shortcuts");
+    assert!(!shows_menu(&half) && has_draft(&half));
 }
 
 #[test]

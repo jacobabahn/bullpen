@@ -11,7 +11,7 @@
 use crate::agents::{agent, running};
 use crate::args::{pos, usage_error, value, Arg, Args, Nargs};
 use crate::coordinators::sees_to;
-use crate::host::Agent;
+use crate::host::{Agent, Hold};
 use crate::news::kind::Kind;
 use crate::news::{news, Opts};
 use crate::persons;
@@ -96,7 +96,7 @@ pub fn cmd_prompt(argv: &[String]) -> Res<i32> {
     let mut out = json!({"who": who});
     let o = out.as_object_mut().expect("an object");
     let question = agent.question()?;
-    let draft = question.is_none() && agent.has_draft()?;
+    let draft = question.is_none() && agent.holds()? == Some(Hold::Draft);
     match question {
         Some(p) => {
             let options: Vec<Value> = p.options.iter().map(|(k, l)| json!([k, l])).collect();

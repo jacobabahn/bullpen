@@ -343,8 +343,8 @@ an agent is a pane. What bullpen asks of a host is the `Host` trait in
 `cli/src/host/mod.rs`, in its own terms: start an agent for a task (with a label, in its
 worktree), tell it something, is it alive, read the end of what it shows, the
 process it runs as, its status record and its state (working, blocked, idle, a shell still running, gone), is it
-compacting, the question it's at and answering it, is something half-typed in its
-input, sending now what it has queued (`steer.rs`), show, hide and close it, and set its title. Code reaches an agent through an
+compacting, the question it's at and answering it, what would take a message typed now
+along (something half-typed in its input, or a menu of Antigravity's: `holds`), sending now what it has queued (`steer.rs`), show, hide and close it, and set its title. Code reaches an agent through an
 `Agent` (its host, where on the host it lives and its ID there): `Agent::of(record)`
 for a task or coordinator, `agents::agent(t, who)` for a task's worker or reviewer.
 Nothing there assumes a pane or a screen: Rex reads its screens (`screen/`) to answer

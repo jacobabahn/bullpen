@@ -6,7 +6,7 @@ use crate::args::{pos, value, Arg, Args, Nargs};
 use crate::coordinators::{alive, calling_coordinator, coordinator, coordinators};
 use crate::go::relink::relink;
 use crate::go::repo_or_here;
-use crate::host::Agent;
+use crate::host::{Agent, Hold};
 use crate::news::{type_news, LINE_BREAK};
 use crate::persons;
 use crate::steer::{self, Steer, NOW, OTHERS, QUEUED};
@@ -48,6 +48,14 @@ pub fn cmd_say(argv: &[String]) -> Res<i32> {
     }
     let (repo, c) = running(repo, &cid)?;
     say_to(&repo, &c, &text, &st)
+}
+
+/// What `say` says of a message held back from to's pane.
+fn held(hold: Hold, to: &str) -> String {
+    match hold {
+        Hold::Draft => format!("something is half-typed in {to}'s input: this is typed once it's empty"),
+        Hold::Menu => format!("{to} is at a menu, where Enter would choose: this is typed once it's answered"),
+    }
 }
 
 /// Coordinator cid's entry, its pane running: after a Rex restart its pane is found
@@ -95,8 +103,8 @@ pub fn which(repo: &Repo, named: &str) -> Res<String> {
 }
 
 /// Type text into c's pane now, or, while something is half-typed there, once it's
-/// empty (the watcher types it, as it does news; then nothing is sent now). With --queued
-/// it's typed already.
+/// empty, and at a menu of Antigravity's, once that's answered (the watcher types it, as
+/// it does news; then nothing is sent now). With --queued it's typed already.
 fn say_to(repo: &Repo, c: &Obj, text: &str, st: &Steer) -> Res<i32> {
     let (cid, agent) = (s(c, "id"), Agent::of(c));
     let to = format!("{cid} in {}", repo.name());
@@ -104,11 +112,11 @@ fn say_to(repo: &Repo, c: &Obj, text: &str, st: &Steer) -> Res<i32> {
         println!("{}", steer::send_queued(&agent, text, &to, st)?);
         return Ok(0);
     }
-    if agent.has_draft()? {
+    if let Some(hold) = agent.holds()? {
         let line = text.replace("\r\n", "\n").replace('\n', LINE_BREAK);
         return typing(|| {
             type_news(repo, &line, &[cid.to_string()])?;
-            println!("something is half-typed in {to}'s input: this is typed once it's empty");
+            println!("{}", held(hold, &to));
             Ok(())
         });
     }

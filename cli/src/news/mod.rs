@@ -1,7 +1,7 @@
 //! News for the coordinators: a news line, logged (`news`, `tell_coordinator`,
 //! `ready_news`), and the outboxes the watcher types into their panes (`deliver`,
-//! waiting behind a draft: the host's `has_draft`, `draft_in` on Rex, which reads Claude
-//! Code's input box, as `suggestion_in` does). `bullpen news` (one-off and `--follow`) is
+//! waiting behind a draft or a menu: the host's `holds`, `draft_in` on Rex, which reads
+//! Claude Code's input box, as `suggestion_in` does). `bullpen news` (one-off and `--follow`) is
 //! in read.rs, `news --recent` in recent.rs; record.rs reads the log back.
 
 pub mod agy;
@@ -363,7 +363,7 @@ pub fn deliver(repo: &Repo) -> Res<bool> {
         if !path.exists() {
             continue;
         }
-        if Agent::of(c).has_draft()? {
+        if Agent::of(c).holds()?.is_some() {
             done = false;
             continue;
         }
@@ -379,7 +379,7 @@ pub fn deliver(repo: &Repo) -> Res<bool> {
 }
 
 /// Is something half-typed in the input of the Claude Code on this captured screen (in
-/// colour)? Typing news there would send it along (the Rex host's `has_draft`). Faint text
+/// colour)? Typing news there would send it along (the Rex host's `holds`). Faint text
 /// there is Claude Code's suggestion or placeholder, not the person's: a suggestion can
 /// show for as long as the pane is idle, so it mustn't hold news. An input in shell mode is
 /// one, even when it's empty.

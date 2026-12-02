@@ -6,7 +6,7 @@ use super::by_id;
 use crate::args::{flag, pos, value, Arg, Args, Nargs};
 use crate::coordinators::{calling_coordinator, session_for};
 use crate::hooks::{hook_log, set_up};
-use crate::host::Agent;
+use crate::host::{Agent, Hold};
 use crate::limit::{limit_for_worker, limit_phrase};
 use crate::modes::task_base_ref;
 use crate::rules::{committed_rules_on, rule_sources, rules_text};
@@ -498,7 +498,8 @@ fn told(words: &str, coordinator: bool) -> String {
 const FROM_COORDINATOR: &str = "Coordinator: ";
 
 /// `tell`: type a message to a task's worker; never into a prompt's menu (its keys would
-/// answer it) or into something half-typed in its input, which it would send along.
+/// answer it), Antigravity's included, or into something half-typed in its input, which it
+/// would send along.
 pub fn cmd_tell(argv: &[String]) -> Res<i32> {
     let a = Args::parse("tell", argv, TELL);
     let steer = crate::steer::asked(&a)?;
@@ -518,10 +519,18 @@ pub fn cmd_tell(argv: &[String]) -> Res<i32> {
             "{id}'s agent is at a prompt: answer it first (`bullpen prompt {id}`); nothing was sent"
         ));
     }
-    if Agent::of(&t).has_draft()? {
-        return fail(format!(
-            "something is half-typed in {id}'s pane: nothing was sent (it would have gone with it)"
-        ));
+    match Agent::of(&t).holds()? {
+        Some(Hold::Draft) => {
+            return fail(format!(
+                "something is half-typed in {id}'s pane: nothing was sent (it would have gone with it)"
+            ))
+        }
+        Some(Hold::Menu) => {
+            return fail(format!(
+                "{id}'s agent is at a menu, where Enter would choose: answer it in its pane first; nothing was sent"
+            ))
+        }
+        None => {}
     }
     crate::typing::typing(|| {
         Agent::of(&t).send(&words)?;

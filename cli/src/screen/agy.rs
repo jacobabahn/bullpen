@@ -40,12 +40,16 @@ fn has_input_box(text: &str) -> bool {
     input_box(&splitlines(text)).is_some()
 }
 
-/// Would what's typed there now go along with something, or answer something? So it does
-/// with a draft in its input box, and at a menu of its, where Enter chooses. (A screen
-/// captured in colour.)
-pub fn holds_typing(screen: &str) -> bool {
-    let plain = crate::rex::without_sgr(&crate::rex::forward_as_spaces(screen));
-    at_menu(&plain) || draft_in(screen) == Some(true)
+/// Is it at a menu of its, where Enter (or a key typed) would choose? (A screen captured in
+/// colour.)
+pub fn shows_menu(screen: &str) -> bool {
+    at_menu(&crate::rex::without_sgr(&crate::rex::forward_as_spaces(screen)))
+}
+
+/// Is something typed in its input box, which what's typed now would go along with? (A
+/// screen captured in colour.)
+pub fn has_draft(screen: &str) -> bool {
+    draft_in(screen) == Some(true)
 }
 
 /// Is something typed in its input box? None with no box.
@@ -93,7 +97,12 @@ pub fn task_running(text: &str) -> bool {
     })
 }
 
+/// Its menus show no input box: what's typed in the box (a `↑/↓ Navigate` line too) is a
+/// draft.
 fn at_menu(text: &str) -> bool {
+    if has_input_box(text) {
+        return false;
+    }
     let last = super::stripped_lines(text, HINT_LINES);
     last.iter().any(|l| l.starts_with(MENU))
 }
