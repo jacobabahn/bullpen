@@ -294,12 +294,10 @@ pub fn type_news(repo: &Repo, line: &str, to: &[String]) -> Res<()> {
     deliver_or_leave_to_watcher(repo)
 }
 
-/// The watcher delivers the outboxes again while `<state>/outbox` exists.
 pub fn watcher_retry_path() -> PathBuf {
     state().join("outbox")
 }
 
-/// deliver, and when some has to wait or it failed, the watcher's mark to try again.
 pub fn deliver_or_leave_to_watcher(repo: &Repo) -> Res<()> {
     let delivered = deliver(repo);
     if !matches!(delivered, Ok(true)) {
@@ -331,10 +329,9 @@ fn add_lines(path: &Path, lines: &[String]) -> Res<()> {
     Ok(())
 }
 
-/// Type each coordinator's waiting news into its pane, oldest first. News for a
-/// coordinator whose pane is gone goes to the live ones instead. One delivery at a time
-/// per repo: one that finds another under way leaves its news to the watcher. False if
-/// some has to wait: another delivery, no live coordinator, or the person typing there.
+/// Type each coordinator's waiting news into its pane, oldest first; a gone one's goes to
+/// the live ones. One delivery at a time per repo (docs/news.md). False if some has to
+/// wait: another delivery is under way, no coordinator is live, or the person is typing.
 pub fn deliver(repo: &Repo) -> Res<bool> {
     if outboxes(&repo.dir).is_empty() {
         return Ok(true);
