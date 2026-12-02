@@ -28,8 +28,8 @@ def free_port():
         return s.getsockname()[1]
 
 
-def start_standin(port, log):
-    proc = subprocess.Popen([sys.executable, "-I", str(HERE / "standin.py"), str(port)], stdout=log, stderr=subprocess.STDOUT)
+def start_standin(port, log, *more):
+    proc = subprocess.Popen([sys.executable, "-I", str(HERE / "standin.py"), str(port), *more], stdout=log, stderr=subprocess.STDOUT)
     for _ in range(50):
         try:
             socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
@@ -74,7 +74,8 @@ def text_of(tree, key):
 
 
 def by_key(tree):
-    return {e["key"]: e for e in tree["elements"] if e.get("key")}
+    """What's drawn, by its key: not what's on its way out."""
+    return {e["key"]: e for e in tree["elements"] if e.get("key") and not e.get("exiting")}
 
 
 def texts(tree):
@@ -83,12 +84,24 @@ def texts(tree):
 
 def under(tree, key):
     path = by_key(tree)[key]["path"]
-    return [e for e in tree["elements"] if e["path"].startswith(path)]
+    return [e for e in tree["elements"] if e["path"].startswith(path) and not e.get("exiting")]
 
 
 def state_of(tree, row):
-    words = [e["text"] for e in under(tree, row) if e.get("key") == "state"]
-    return words[0] if words else None
+    """A row's state, as its mark says it ("working: Working")."""
+    marks = [e["label"] for e in under(tree, row) if e.get("key") == "row:mark"]
+    return marks[0].split(": ", 1)[1] if marks else None
+
+
+def mark_of(tree, row):
+    marks = [e["label"] for e in under(tree, row) if e.get("key") == "row:mark"]
+    return marks[0].split(": ", 1)[0] if marks else None
+
+
+def keyed(tree, row, key):
+    """The text of what's keyed `key` in a row."""
+    found = [e.get("text") for e in under(tree, row) if e.get("key") == f"row:{key}"]
+    return found[0] if found else None
 
 
 FAILED = []
@@ -111,6 +124,7 @@ def main():
         try:
             light(port, tmp)
             dark(port, tmp)
+            sidebar(port, tmp)
             reading = len((tmp / "standin.log").read_text().splitlines())
             sending(port, tmp)
             asking(port, tmp)
@@ -138,6 +152,7 @@ def main():
         check("an answer to the coordinator's question is a reply",
               any(p["path"] == "/api/act/orchard/OR-16/reply" and p["body"]["text"] == "Kilograms" for p in posts))
         check("Edit sends nothing", len(posts) == 5)
+        calm(tmp)
     if FAILED:
         raise SystemExit(f"{len(FAILED)} failed")
 
@@ -160,11 +175,13 @@ def light(port, tmp):
     check("what needs you is on the amber wash", keys["row/orchard/OR-14"].get("fill") == "#fbeed3ff")
     check("the light side is themes.css's", keys["side"].get("fill") == "#f0f2eeff")
     side = keys["side"]["rect"]
-    check("a coordinator's tasks are nested under it, inside the sidebar",
-          all(keys[f"row/orchard/{t}"]["rect"][0] - keys["row/orchard/c1"]["rect"][0] == 16
-              and sum(keys[f"row/orchard/{t}"]["rect"][::2]) <= side[0] + side[2] for t in ["OR-14", "OR-12", "OR-15"]))
+    nest = keys["side/nest0"]["rect"]
+    check("a coordinator's tasks are nested under it, inside the sidebar, right of the line they hang from",
+          nest[0] - keys["row/orchard/c1"]["rect"][0] == 16
+          and all(keys[f"row/orchard/{t}"]["rect"][0] == nest[0] + 1.5
+                  and sum(keys[f"row/orchard/{t}"]["rect"][::2]) <= side[0] + side[2] for t in ["OR-14", "OR-12", "OR-15"]))
     check("Done is in the nest, with its tasks", keys["side/done0"]["rect"][0] == keys["row/orchard/OR-12"]["rect"][0]
-          and keys["side/done0"]["text"] == "Done · 1")
+          and keys["side/done0"]["label"] == "Done: 1")
     check("the header says what's open", by_key(opened)["head/under"]["text"] == "OR-12 · Working · orchard")
     check("the chat's last page is read", "item/said14" in keys and "item/said13" not in keys)
     check("what the agent said is Markdown: a list, a table, a fence",
@@ -177,7 +194,8 @@ def light(port, tmp):
           and final["item/said99"]["rect"][1] > final["item/worked1"]["rect"][1])
     check("the working line says what it does", any(t.startswith("Working · ") and t.endswith("Bash: ls rows/") for t in texts(end)))
     check("at the end, it hasn't loaded the items before", "item/brief" not in final and "chat/earlier" in final)
-    check("the stream is live", final["side/link"]["text"] == "Live")
+    check("the stream is live: a green dot, and no word", final["side/live"]["label"] == "Live"
+          and final["side/live"]["fill"] == "#2c7a4bff" and "side/link" not in final)
     long = under(end, "item/youlong")
     chat = final["chat/items"]["rect"]
     check("a long message of yours wraps inside the chat",
@@ -256,6 +274,112 @@ def asking(port, tmp):
     keys = by_key(end)
     check("the coordinator's question about a task is a card with an answer line", "card/ask" in keys and "reply" in keys)
     check("an answer sent shows under its question", any(t == "Sent" for t in texts(end)) and not text_of(end, "reply"))
+
+
+def sidebar(port, tmp):
+    events = [
+        {"t": 0.9, "type": "mark", "name": "start"},
+        {"t": 1.0, "type": "wheel", "key": "side/list", "dy": -60},
+        {"t": 1.5, "type": "mark", "name": "scrolled"},
+        {"t": 1.6, "type": "wheel", "key": "side/list", "dy": 2000},
+        {"t": 2.0, "type": "tap", "key": "side/fold0"},
+        {"t": 2.6, "type": "mark", "name": "closed"},
+        {"t": 2.7, "type": "tap", "key": "side/fold0"},
+        {"t": 3.3, "type": "tap", "key": "side/done0"},
+        {"t": 3.9, "type": "mark", "name": "done"},
+        {"t": 4.0, "type": "wheel", "key": "side/list", "dy": -2000},
+        {"t": 4.5, "type": "tap", "key": "side/quiet"},
+        {"t": 5.1, "type": "mark", "name": "quiet"},
+        {"t": 5.2, "type": "wheel", "key": "side/list", "dy": -2000},
+        {"t": 5.7, "type": "tap", "key": "side/fold4"},
+        {"t": 6.3, "type": "mark", "name": "oldmill"},
+        {"t": 6.4, "type": "tap", "key": "side/count/red", "wait_s": 5},
+        {"t": 7.4, "type": "mark", "name": "end"},
+    ]
+    marks = ["start", "scrolled", "closed", "done", "quiet", "oldmill"]
+    start, scrolled, closed, done, quiet, oldmill, counted = run(port, tmp, "sidebar", events, "dark", marks)
+    keys = by_key(start)
+    tasks = ["orchard/OR-14", "orchard/OR-16", "orchard/OR-15", "orchard/OR-12", "lanternroom/LR-4", "lanternroom/LR-5",
+             "millpond/MP-3", "millpond/MP-4"]
+    check("the top says bullpen, with a green dot for a live stream",
+          keys["side/name"]["text"] == "bullpen" and keys["side/live"]["label"] == "Live" and keys["side/live"]["fill"] == "#62c08aff")
+    check("the top counts what waits on you, and doesn't say nothing does when something does",
+          [keys[f"side/count/{k}"]["label"] for k in ["amber", "red", "green"]]
+          == ["3 need you: go to the next", "1 stopped: go to the next", "1 ready: go to the next"] and "side/calm" not in keys)
+    check("a task's ID starts its title, and never gives way: they're one text",
+          all(keyed(start, f"row/{t}", "title").startswith(t.split("/")[1] + " ") for t in tasks))
+    title = [e for e in under(start, "row/orchard/OR-12") if e.get("key") == "row:title"][0]
+    check("a long title wraps to two lines, and stops there", 36 <= title["rect"][3] <= 38)
+    check("a row's state is its mark, on its left, and there's no state word on the right",
+          [mark_of(start, f"row/{r}") for r in ["orchard/OR-12", "orchard/OR-15", "lanternroom/LR-4", "lanternroom/LR-5", "millpond/MP-3",
+                                                 "orchard/c1", "lanternroom/c1", "millpond/c2", "ferry/c1"]]
+          == ["working", "review", "stopped", "todo", "ready", "c-working", "c-blocked", "c-gone", "c-idle"]
+          and not any(e.get("key") == "state" or e.get("text") in ("Working", "Ready", "Queued") for e in start["elements"])
+          and keys["row/orchard/OR-14"]["rect"][0] < [e for e in under(start, "row/orchard/OR-14") if e.get("key") == "row:mark"][0]["rect"][0] < keys["row/orchard/OR-14"]["rect"][0] + 16)
+    check("a working one's mark turns", any(e.get("loopPhase") is not None for e in under(start, "row/orchard/OR-12")))
+    ages = {t: keyed(start, f"row/{t}", "age") for t in ["orchard/OR-12", "orchard/OR-14", "orchard/OR-15", "lanternroom/LR-4"]}
+    over = [e for e in under(start, "row/orchard/OR-14") if e.get("key") == "row:age"][0]
+    check("the time is on the right, as the board says an age; one waiting on you over 5 minutes on amber",
+          ages == {"orchard/OR-12": "now", "orchard/OR-14": "7m", "orchard/OR-15": "2h", "lanternroom/LR-4": "10m"}
+          and over["fill"] == "#eaa83aff")
+    check("a working task says nothing under its title; one waiting on you or on another task says it",
+          keyed(start, "row/orchard/OR-12", "words") is None and keyed(start, "row/orchard/OR-15", "words") is None
+          and keyed(start, "row/orchard/OR-14", "words") == "Permission: Bash command: ls"
+          and keyed(start, "row/lanternroom/LR-4", "words") == "Its agent exited"
+          and keyed(start, "row/millpond/MP-4", "words") == "Waits on MP-3")
+    check("a ready one says its risk first",
+          [e.get("text") for e in under(start, "row/millpond/MP-3") if e.get("text", "").startswith("Medium")]
+          == ["Medium risk: the gate's timing · PR #29, approved by follow-up review"])
+    check("a coordinator's row says its state and its count, or whose pane it shares, with an arrow to fold it",
+          [keyed(start, f"row/{c}", "line") for c in ["orchard/c1", "lanternroom/c1", "millpond/c2", "ferry/c1"]]
+          == ["Working · 2 running", "Blocked at a prompt · 1 queued", "Gone · 1 queued", "Same pane as orchard's c1"]
+          and keyed(start, "row/lanternroom/c1", "asks") == "Bash command: git push"
+          and keys["side/fold2"]["label"] == "millpond c2's tasks, 1 ready" and "side/fold3" not in keys)
+    check("Done is a line that folds, with its count, closed", keys["side/done0"]["label"] == "Done: 1"
+          and keyed(start, "side/done0", "n") == "1" and "row/orchard/OR-9" not in keys)
+    nest = keys["side/nest0"]
+    check("the tasks hang from one line, which no row draws over",
+          nest["borderColor"] == "#3a423dff" and all(keys[f"row/{t}"]["fill"] == "#00000000" for t in ["orchard/OR-15", "orchard/OR-12"]))
+    tops = [keys[k]["rect"][1] for k in ["side/section0", "side/section1", "side/section2", "side/section3", "side/quietgroup"]]
+    check("there's a line between coordinators, in the server's order, quiet ones last",
+          tops == sorted(tops) and "borderColor" not in keys["side/section0"]
+          and all(keys[k].get("borderColor") == "#2d3430ff" for k in ["side/section1", "side/section2", "side/section3", "side/quietgroup"]))
+    check("a gone coordinator with nothing waiting on you is behind Quiet, closed",
+          keys["side/quiet"]["label"] == "Quiet: 1" and "row/oldmill/c6" not in keys)
+    keys = by_key(closed)
+    fold = under(closed, "side/fold0")
+    check("its arrow folds a coordinator's tasks, which its row then counts, with its edge",
+          "side/nest0" not in keys and "row/orchard/OR-14" not in keys and keyed(closed, "row/orchard/c1", "line") == "2 running"
+          and any(e.get("fill") == "#3a2d14ff" for e in fold)
+          and any(e.get("fill") == "#c98a22ff" for e in under(closed, "side/head0")))
+    check("Done opens to the tasks closed lately", "row/orchard/OR-9" in by_key(done) and "row/orchard/OR-14" in by_key(done))
+    keys = by_key(quiet)
+    check("Quiet opens to its sections, each closed", "row/oldmill/c6" in keys and "row/oldmill/OM-2" not in keys
+          and keys["row/oldmill/c6"]["rect"][0] > keys["row/ferry/c1"]["rect"][0])
+    check("one opened shows its Done open, when that's all it has", "row/oldmill/OM-2" in by_key(oldmill))
+    keys = by_key(counted)
+    check("a count goes to the next row it counts", keys["head/under"]["text"].startswith("LR-4 · Stopped")
+          and keys["row/lanternroom/LR-4"]["fill"] == "#3a201bff")
+    before, after = by_key(start), by_key(scrolled)
+    check("scrolled, a section's header stays at the top while its tasks go under it",
+          after["side/head0"]["rect"][1] == before["side/head0"]["rect"][1]
+          and after["row/orchard/OR-14"]["rect"][1] < before["row/orchard/OR-14"]["rect"][1])
+
+
+def calm(tmp):
+    port = free_port()
+    with open(tmp / "calm.log", "w") as log:
+        standin = start_standin(port, log, "--calm")
+        try:
+            (end,) = run(port, tmp, "calm", [{"t": 1.0, "type": "mark", "name": "end"}], "light", [])
+        finally:
+            standin.kill()
+            standin.wait()
+    keys = by_key(end)
+    check("with nothing needing you, the top says so beside what's ready",
+          keys["side/calm"]["text"] == "Nothing needs you" and keys["side/count/green"]["label"] == "2 ready: go to the next"
+          and "side/count/amber" not in keys and keys["side/count/green"]["rect"][0] > keys["side/calm"]["rect"][0])
+    check("a finished one's mark is the board's", mark_of(end, "row/orchard/OR-21") == "finished")
 
 
 if __name__ == "__main__":

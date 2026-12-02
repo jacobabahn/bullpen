@@ -2,36 +2,24 @@ use serde_json::json;
 
 use super::*;
 
-fn fleet() -> Value {
-    json!({"repos": [
-        {"name": "orchard", "coordinators": [{"id": "c1", "word": "working", "group": "active", "text": ""}], "tasks": [
-            {"mark": "", "words": "Running the tests", "group": "active", "task": {"id": "OR-2", "status": "working", "title": "Count", "coordinator": "c1"}},
-            {"mark": "", "words": "Needs you (permission): Bash", "group": "needs", "task": {"id": "OR-3", "status": "needs", "title": "Ask", "coordinator": "c1"}},
-            {"mark": "", "words": "Accepted.", "group": "done", "task": {"id": "OR-1", "status": "done", "title": "Old", "coordinator": "c1"}},
-        ]},
-        {"name": "loose", "coordinators": [], "tasks": [
-            {"mark": "", "words": "Not started.", "group": "active", "task": {"id": "LO-1", "status": "todo", "title": "Later", "coordinator": ""}},
-        ]},
-    ]})
+#[test]
+fn a_task_row_has_its_time_and_a_ready_ones_risk() {
+    let t = json!({"words": "PR #2.", "group": "needs", "task": {"id": "OR-2", "status": "ready", "title": "Count",
+        "since": "2026-12-02T12:00:00Z", "risk": {"level": "low", "why": "small"}}});
+    let r = task_row("orchard", &t);
+    assert_eq!(r.since, 1_796_212_800.0);
+    assert_eq!(r.risk.as_ref().map(|k| k.level.as_str()), Some("low"));
+    assert_eq!(r.mark(), "ready");
 }
 
 #[test]
-fn a_coordinator_heads_its_tasks_with_what_needs_you_first() {
-    let s = sections(&fleet());
-    assert_eq!(s.len(), 2);
-    let head = s[0].head.as_ref().unwrap();
-    assert_eq!((head.title.as_str(), head.state), ("orchard's coordinator", "Working"));
-    let ids: Vec<_> = s[0].tasks.iter().map(|r| r.target.id.as_str()).collect();
-    assert_eq!(ids, ["OR-3", "OR-2"]);
-    assert_eq!(s[0].tasks[0].tone, Tone::Amber);
-    assert_eq!(s[0].done, 1, "a closed task is only counted");
-}
-
-#[test]
-fn a_repository_with_no_coordinator_has_a_section_of_its_own() {
-    let s = sections(&fleet());
-    assert!(s[1].head.is_none());
-    assert_eq!(s[1].tasks[0].state, "Queued");
+fn a_coordinator_row_is_marked_by_its_word() {
+    let c = coordinator_row(
+        "orchard",
+        &json!({"id": "c4", "word": "gone", "group": "active", "at": 100}),
+    );
+    assert_eq!((c.mark().as_str(), c.since), ("c-gone", 100.0));
+    assert_eq!(coordinator_row("orchard", &json!({"id": "c4"})).mark(), "c-idle");
 }
 
 #[test]

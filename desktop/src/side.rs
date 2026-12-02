@@ -1,24 +1,23 @@
-//! The sidebar: a section for each coordinator, its row on top and its tasks nested under
-//! it, as bullpen web's sidebar has them, each with its state's word and colour, and a wash
-//! for what needs you or stopped. Pressing a row opens its chat. On a Mac the top keeps
-//! clear of the window's buttons, which are drawn over it.
+//! The sidebar, as bullpen web's page draws it (web/src/page/side.js, app.css): the top with
+//! "bullpen", a dot for a live stream and the counts of what waits on the person; then a
+//! section for each coordinator, its header (its mark, name and line, and an arrow that
+//! folds its tasks) and its tasks nested under it, each with its mark, ID, title and age,
+//! and the tasks closed lately behind a Done line; quiet sections behind a Quiet line at the
+//! end. Pressing a row opens its chat. On a Mac the top keeps clear of the window's
+//! buttons, which are drawn over it.
 
 use rune::tok::type_;
 use rune::{El, ScrollSpec, TextStyle, col, el, row, text};
 
 use crate::app::{App, Link};
-use crate::model::{Row, Section, Target, sections};
+use crate::rows::{chevron, section};
+use crate::sections::{KINDS, Kind, Section, count_words, kind_of, sections, tally};
 use crate::theme::Pal;
 
 const WINDOW_BUTTONS_BAND: f32 = 28.0;
-const NEST: f32 = 16.0;
-const DOT_COLUMN: f32 = 10.0 + 8.0 + 8.0;
 
 pub fn view(s: &App, p: &Pal, window_buttons: f32) -> El {
-    let mut list = col().key("side/list").w_full().gap(10.0).padding(8.0);
-    for (i, sec) in sections(&s.fleet).iter().enumerate() {
-        list = list.child(section(i, sec, s.selected.as_ref(), p));
-    }
+    let all = sections(&s.fleet);
     col()
         .key("side")
         .w(330.0)
@@ -26,7 +25,7 @@ pub fn view(s: &App, p: &Pal, window_buttons: f32) -> El {
         .min_h(0.0)
         .fill(p.side)
         .border_sides([0.0, 1.0, 0.0, 0.0], p.line)
-        .child(top(s, p, window_buttons))
+        .child(top(s, &all, p, window_buttons))
         .child(
             col()
                 .key("side/scroll")
@@ -34,110 +33,228 @@ pub fn view(s: &App, p: &Pal, window_buttons: f32) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec { stick_bottom: false })
-                .child(list),
+                .child(list(s, &all, p)),
         )
 }
 
-fn top(s: &App, p: &Pal, window_buttons: f32) -> El {
-    let (word, color) = match &s.link {
-        Link::Connecting => ("Connecting…".to_string(), p.ink3),
-        Link::Live => ("Live".to_string(), p.green),
-        Link::Down(why) => (format!("Reconnecting: {why}"), p.red),
-    };
-    let band = if window_buttons > 0.0 { WINDOW_BUTTONS_BAND } else { 0.0 };
-    col()
-        .key("side/top")
-        .w_full()
-        .px(14.0)
-        .pt(14.0 + band)
-        .pb(8.0)
-        .gap(2.0)
-        .child(text("bullpen").key("side/name").font(type_::TITLE).color(p.ink))
-        .child(text(word).key("side/link").font(type_::LABEL).color(color).truncate())
-}
-
-fn section(i: usize, sec: &Section, selected: Option<&Target>, p: &Pal) -> El {
-    let mut c = col().key(format!("side/section{i}")).w_full().gap(2.0);
-    match &sec.head {
-        Some(head) => c = c.child(item(head, true, selected, p)),
-        None => c = c.child(text(&sec.repo).font(type_::SECTION).color(p.ink2).px(10.0).py(4.0)),
-    }
-    if sec.tasks.is_empty() && sec.done == 0 {
-        return c;
-    }
-    let mut nest = col()
-        .key(format!("side/nest{i}"))
-        .w_full()
-        .gap(2.0)
-        .border_sides([0.0, 0.0, 0.0, 1.5], p.line);
-    for r in &sec.tasks {
-        nest = nest.child(item(r, false, selected, p));
-    }
-    if sec.done > 0 {
-        nest = nest.child(
-            text(format!("Done · {}", sec.done))
-                .key(format!("side/done{i}"))
-                .font(type_::LABEL)
-                .color(p.ink3)
-                .pl(DOT_COLUMN)
-                .py(4.0),
+fn list(s: &App, all: &[Section], p: &Pal) -> El {
+    let mut list = col().key("side/list").w_full().px(8.0).pb(16.0);
+    if let Some(note) = note(s, all) {
+        let color = if s.fleet["error"].is_null() { p.ink2 } else { p.red };
+        list = list.child(
+            text(note)
+                .key("side/note")
+                .font(type_::BODY)
+                .color(color)
+                .wrap()
+                .px(10.0)
+                .py(18.0),
         );
     }
-    c.child(col().w_full().pl(NEST).child(nest))
+    let mut first = true;
+    for (i, sec) in all.iter().enumerate().filter(|(_, sec)| !sec.quiet) {
+        list = list.child(apart(section(s, i, sec, p), first, p));
+        first = false;
+    }
+    let quiet: Vec<(usize, &Section)> = all.iter().enumerate().filter(|(_, sec)| sec.quiet).collect();
+    if !quiet.is_empty() {
+        list = list.child(apart(quiet_group(s, &quiet, p), first, p));
+    }
+    list
 }
 
-fn item(r: &Row, head: bool, selected: Option<&Target>, p: &Pal) -> El {
-    let on = selected == Some(&r.target);
-    let fill = if on { p.sel } else { p.wash(r.tone).unwrap_or(p.side) };
-    let mark = el().size(8.0, 8.0).radius(4.0).fill(p.tone(r.tone));
-    let (first, second) = if head {
-        (
-            text(&r.target.repo).font(TextStyle::new(14.0, 650.0)).color(p.ink),
-            text(&r.target.id).font(type_::BODY).color(p.ink2),
-        )
+fn note(s: &App, all: &[Section]) -> Option<String> {
+    if s.fleet.is_null() {
+        Some("Reading what bullpen runs…".into())
+    } else if let Some(why) = s.fleet["error"].as_str() {
+        Some(format!("bullpen's state can't be read: {why}"))
+    } else if all.is_empty() {
+        Some("Nothing yet. Run bullpen up in a repository to start its coordinator.".into())
     } else {
-        (
-            text(&r.target.id).font(TextStyle::new(12.0, 600.0)).color(p.ink2),
-            text(&r.title).font(type_::BODY).color(p.ink),
-        )
-    };
+        None
+    }
+}
+
+fn apart(sect: El, first: bool, p: &Pal) -> El {
+    if first {
+        sect
+    } else {
+        sect.border_sides([1.0, 0.0, 0.0, 0.0], p.line).border_layout()
+    }
+}
+
+fn quiet_group(s: &App, quiet: &[(usize, &Section)], p: &Pal) -> El {
+    let open = s.fold.quiet;
     let line = row()
+        .key("side/quiet")
+        .role("button")
+        .label(format!("Quiet: {}", quiet.len()))
+        .focusable(true)
+        .w_full()
+        .min_h(36.0)
+        .mt(4.0)
+        .pl(9.0)
+        .pr(10.0)
+        .gap(8.0)
+        .center_y()
+        .radius(10.0)
+        .hover(p.press)
+        .child(chevron(open, p))
+        .child(text("Quiet").font(TextStyle::new(13.0, 600.0)).color(p.ink2).grow(1.0))
+        .child(
+            text(quiet.len().to_string())
+                .font(TextStyle::new(12.0, 400.0))
+                .color(p.ink2),
+        )
+        .on_press(|s: &mut App| s.fold.quiet = !s.fold.quiet);
+    let mut c = col().key("side/quietgroup").w_full().child(line);
+    if open {
+        for (i, sec) in quiet {
+            c = c.child(section(s, *i, sec, p).pl(16.0));
+        }
+    }
+    c
+}
+
+fn top(s: &App, all: &[Section], p: &Pal, window_buttons: f32) -> El {
+    let (live, words) = match &s.link {
+        Link::Connecting => (false, "Connecting…".to_string()),
+        Link::Live => (true, String::new()),
+        Link::Down(why) => (false, format!("Reconnecting: {why}")),
+    };
+    let band = if window_buttons > 0.0 { WINDOW_BUTTONS_BAND } else { 0.0 };
+    let dot = el()
+        .key("side/live")
+        .label(if live { "Live" } else { "Reconnecting…" })
+        .size(7.0, 7.0)
+        .radius(3.5)
+        .fill(if live { p.green } else { p.amber });
+    let mut name = row()
         .w_full()
         .gap(8.0)
         .center_y()
-        .child(mark)
         .child(
-            row()
-                .gap(6.0)
-                .shrink()
-                .min_w(0.0)
-                .center_y()
-                .child(first.truncate().shrink())
-                .child(second.truncate().shrink()),
+            text("bullpen")
+                .key("side/name")
+                .font(TextStyle::new(19.0, 600.0))
+                .color(p.ink)
+                .mr(4.0),
         )
-        .child(el().grow(1.0))
-        .child(text(r.state).key("state").font(type_::LABEL).color(p.tone(r.tone)));
+        .child(dot);
+    if !words.is_empty() {
+        name = name.child(
+            text(words)
+                .key("side/link")
+                .font(type_::LABEL)
+                .color(p.ink2)
+                .truncate()
+                .shrink(),
+        );
+    }
     let mut c = col()
-        .key(format!("row/{}", r.target.key()))
-        .role("button")
-        .label(format!("{} {}", r.target.id, r.state))
-        .focusable(true)
+        .key("side/top")
         .w_full()
-        .px(10.0)
-        .py(6.0)
-        .gap(2.0)
-        .radius(6.0)
-        .fill(fill)
-        .child(line);
-    if on {
-        c = c.border(1.0, p.line);
+        .pt(10.0 + band)
+        .gap(8.0)
+        .child(name.px(16.0).min_h(28.0));
+    if let Some(counts) = counts(all, p) {
+        c = c.child(counts);
     }
-    if !r.words.is_empty() {
-        c = c.child(text(&r.words).font(type_::LABEL).color(p.ink2).truncate().pl(16.0));
+    c.pb(9.0).border_sides([0.0, 0.0, 1.0, 0.0], p.line).border_layout()
+}
+
+fn counts(all: &[Section], p: &Pal) -> Option<El> {
+    if all.is_empty() {
+        return None;
     }
-    let target = r.target.clone();
-    c.on_press_tx(move |s: &mut App, tx| {
-        s.open(target.clone());
-        tx.focus("say", false);
-    })
+    let n = tally(all.iter().flat_map(|s| s.coord.iter().chain(&s.tasks)));
+    let mut c = row()
+        .key("side/counts")
+        .w_full()
+        .px(12.0)
+        .min_h(24.0)
+        .gap(6.0)
+        .center_y();
+    if !n.contains_key(&Kind::Amber) && !n.contains_key(&Kind::Red) {
+        c = c.child(
+            text("Nothing needs you")
+                .key("side/calm")
+                .font(TextStyle::new(12.5, 400.0))
+                .color(p.ink2)
+                .px(4.0)
+                .truncate()
+                .shrink(),
+        );
+    }
+    for kind in KINDS {
+        let Some(&k) = n.get(&kind) else { continue };
+        let words = count_words(kind, k);
+        let chip = chip(kind, &words, Pill::Top, p)
+            .key(format!("side/count/{}", kind_name(kind)))
+            .role("button")
+            .label(format!("{words}: go to the next"))
+            .focusable(true)
+            .on_press(move |s: &mut App| s.go_count(kind));
+        c = c.child(chip);
+    }
+    Some(c)
+}
+
+pub fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Amber => "amber",
+        Kind::Red => "red",
+        Kind::Green => "green",
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Pill {
+    None,
+    Small,
+    Top,
+}
+
+pub fn chip(kind: Kind, words: &str, pill: Pill, p: &Pal) -> El {
+    let (ink, fill) = match kind {
+        Kind::Amber => (p.amber_ink, p.amber_fill),
+        Kind::Red => (p.red_ink, p.red_fill),
+        Kind::Green => (p.green_ink, p.green_fill),
+    };
+    let font = TextStyle::new(12.0, 600.0);
+    let mark = match kind {
+        Kind::Amber => el().size(7.0, 7.0).radius(3.5).fill(p.amber),
+        Kind::Red => el().size(7.0, 7.0).radius(2.0).fill(p.red),
+        Kind::Green => text("✓").font(font).color(ink),
+    };
+    let c = row()
+        .gap(if pill == Pill::None { 4.0 } else { 5.0 })
+        .center_y()
+        .radius(99.0)
+        .child(mark)
+        .child(text(words).font(font).color(ink));
+    match pill {
+        Pill::None => c,
+        Pill::Small => c.h(20.0).px(7.0).fill(fill),
+        Pill::Top => c.h(24.0).px(9.0).fill(fill),
+    }
+}
+
+impl App {
+    pub fn go_count(&mut self, kind: Kind) {
+        let all = sections(&self.fleet);
+        let rows: Vec<_> = all
+            .iter()
+            .flat_map(|s| s.coord.iter().chain(&s.tasks))
+            .filter(|r| kind_of(r) == Some(kind))
+            .map(|r| r.target.clone())
+            .collect();
+        if rows.is_empty() {
+            return;
+        }
+        let at = self.selected.as_ref().and_then(|t| rows.iter().position(|r| r == t));
+        let next = rows[at.map_or(0, |i| (i + 1) % rows.len())].clone();
+        self.fold.reveal(&all, &next);
+        self.open(next);
+    }
 }

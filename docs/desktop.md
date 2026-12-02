@@ -6,13 +6,8 @@ uses. It was made to judge Rune, not to replace the page: it reads, and sends me
 answers as the page does. How to build and run it, on a Mac too, is in
 [`desktop/README.md`](../desktop/README.md).
 
-- **Left**, every repository with its coordinators and tasks, as the page's sidebar has
-  them: a coordinator's row (its repository, then its ID), and its tasks nested under it,
-  what needs you first, each with its ID, its title, its state in its colour (amber needs
-  you, red stopped, green ready or finished, blue in review) and the board's words under it.
-  A closed task is only counted ("Done · 2"), at the end of its coordinator's tasks. The top
-  says whether the stream is live; on a Mac it starts below the window's buttons, which are
-  drawn over the sidebar.
+- **Left**, the sidebar, as bullpen web's page draws it (`web/src/page/side.js`,
+  `sections.js`, `app.css`; see [The sidebar](#the-sidebar)).
 - **Right**, the chat of the row pressed, under a header with its title (a coordinator's is
   "orchard's coordinator") and its ID and state: your messages and the coordinator's as
   bubbles, what the agent said as Markdown, each run of tool calls as one line that opens
@@ -21,8 +16,43 @@ answers as the page does. How to build and run it, on a Mac too, is in
 - **The message box** under the chat, and the cards that ask at its end: see
   [Sending](#sending).
 - **Not in it**: accept, drop, start, the tour, the diff, `>_`, a queued message's Send now,
-  the reviewer's chat, and the suggestion Claude Code makes.
+  the reviewer's chat, and the suggestion Claude Code makes; in the sidebar, the page's Jump
+  to… box, its theme and help buttons, the keys that go through it, and moving sections
+  (so no Default order).
 - **Light and dark** follow the system, in Bullpen's colours from `web/src/page/themes.css`.
+
+## The sidebar
+
+What the page's sidebar has, drawn the same way:
+
+- **The top**: "bullpen", with a green dot while the stream is live (amber, and the words
+  "Connecting…" or "Reconnecting: …", while it isn't); under it the counts of what waits on
+  you ("2 need you", "1 stopped", "✓ 2 ready"), or "Nothing needs you" before what's ready.
+  Pressing a count opens the next row it counts, after the one open, opening what it's in.
+  On a Mac it starts below the window's buttons, which are drawn over the sidebar.
+- **A section for each coordinator**, in the server's order, with a line between them; one
+  of a repository's own when it has tasks and no coordinator. Its header is the
+  coordinator's row: its mark, its repository and ID, and a line under them with its state
+  and count ("Idle · 2 running", "Gone · 1 queued") or whose pane it shares ("Same pane as
+  bullpen's c4"); what it's blocked at under that, on the amber wash. The header stays at
+  the top while its tasks scroll under it.
+- **Its arrow** folds its tasks. Beside it are the counts of what in them waits on you, on
+  their pill while it's closed ("✓ 2"), and a closed one holding what needs you has an amber
+  (or red) edge. A closed section opens again when something in it starts to need you that
+  didn't when it was closed.
+- **A task's row** hangs from one line down the section's left: its mark (a ring, the
+  working spinner, a tick for ready, × for a gone coordinator, the board's marks as
+  `web/src/page/base.js` draws them), its ID then its title, wrapped to two lines (the title
+  gives way, never the ID), and its age on the right ("now", "6m"). Under them its words
+  when it waits on you (a ready one's risk first) or on another task ("Waits on BP-16"),
+  without the board's keys; a working one says nothing there. What needs you is on the amber
+  wash, what stopped on the red, each with an edge over the line.
+- **Done**, at the end of a section's tasks, is a line that folds, with its count; opened,
+  the tasks closed lately, newest first.
+- **Quiet**, at the end: the sections whose coordinator is gone with nothing waiting on
+  you, folded, each closed until it's opened (and its Done open when that's all it has).
+- What's open and closed is kept while the app runs (the page keeps it in the browser).
+  The ages move on each minute.
 
 ## Sending
 
@@ -109,15 +139,17 @@ certificates).
 ## Its checks
 
 - `cd desktop && ../bin/bullpen-cargo test`: the HTML into Markdown, the event stream's
-  lines, the sidebar's sections, merging a chat's items, the stream's address, the
-  generations, what's sent and when (one at a time, refused, unknown, Retry, Edit, its item),
-  a prompt's presses, and a POST's `Origin`.
+  lines, the sidebar's sections, their lines and counts, a row's words and age, what's open
+  and closed, merging a chat's items, the stream's address, the generations, what's sent and
+  when (one at a time, refused, unknown, Retry, Edit, its item), a prompt's presses, and a
+  POST's `Origin`.
 - `python3 desktop/tests/check.py`, after a debug build: it starts a stand-in server
   (`desktop/tests/standin.py`, plain HTTP on 127.0.0.1, made-up content in the server's
-  shapes, refusing a POST without the headers the server's check asks for) and runs the app
-  headless with Rune's tooling (`--realtime --script --tree`, and `--chrome` for what's under
-  a Mac's window buttons): it presses rows, opens a tool line, drags a selection, scrolls to
-  the top, types and sends messages, has one refused and edits it, presses a prompt's
-  option and answers a coordinator's question, and checks the element trees, that reading
-  only GETs, and every POST the stand-in heard. It never takes a picture and never reaches
-  the real server.
+  shapes, refusing a POST without the headers the server's check asks for; `--calm`, a
+  snapshot where nothing needs you) and runs the app headless with Rune's tooling
+  (`--realtime --script --tree`, and `--chrome` for what's under a Mac's window buttons): it
+  presses rows, folds and opens sections, Done and Quiet, presses a count, scrolls the
+  sidebar, opens a tool line, drags a selection, scrolls to the top, types and sends
+  messages, has one refused and edits it, presses a prompt's option and answers a
+  coordinator's question, and checks the element trees, that reading only GETs, and every
+  POST the stand-in heard. It never takes a picture and never reaches the real server.

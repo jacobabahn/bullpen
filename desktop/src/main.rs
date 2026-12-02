@@ -5,14 +5,19 @@
 mod app;
 mod chat;
 mod dock;
+mod fold;
 mod html;
+mod marks;
 mod model;
 mod net;
 mod prompt;
+mod rows;
+mod sections;
 mod send;
 mod side;
 mod sse;
 mod theme;
+mod words;
 
 use rune::{AppSpec, Cx, El, row};
 

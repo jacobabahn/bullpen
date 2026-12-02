@@ -1,6 +1,6 @@
-//! The app's data, from the server's JSON: the snapshot as the sidebar's sections (a
-//! coordinator and its tasks, in the order bullpen web's page puts them), and a chat's items
-//! merged by their `id` as `chat` events bring new and changed ones.
+//! The app's data, from the server's JSON: the snapshot's rows (a coordinator, a task; the
+//! sidebar's sections of them are sections.rs's), and a chat's items merged by their `id` as
+//! `chat` events bring new and changed ones.
 
 use serde_json::Value;
 
@@ -52,6 +52,16 @@ pub struct Row {
     pub status: String,
     pub group: String,
     pub ask: Option<String>,
+    pub since: f64,
+    pub risk: Option<Risk>,
+    pub coordinator: String,
+    pub block: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Risk {
+    pub level: String,
+    pub why: String,
 }
 
 impl Row {
@@ -62,57 +72,21 @@ impl Row {
     pub fn works(&self) -> bool {
         self.status == "working"
     }
-}
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Section {
-    pub repo: String,
-    pub head: Option<Row>,
-    pub tasks: Vec<Row>,
-    pub done: usize,
-}
-
-pub fn sections(fleet: &Value) -> Vec<Section> {
-    let mut out = vec![];
-    for repo in arr(&fleet["repos"]) {
-        let name = s(&repo["name"]);
-        let first = out.len();
-        for c in arr(&repo["coordinators"]) {
-            out.push(Section {
-                repo: name.clone(),
-                head: Some(coordinator_row(&name, c)),
-                tasks: vec![],
-                done: 0,
-            });
-        }
-        for t in arr(&repo["tasks"]) {
-            let coord = s(&t["task"]["coordinator"]);
-            let at = (first..out.len())
-                .find(|&i| out[i].head.as_ref().is_some_and(|h| h.target.id == coord))
-                .unwrap_or(first);
-            if at == out.len() {
-                out.push(Section {
-                    repo: name.clone(),
-                    head: None,
-                    tasks: vec![],
-                    done: 0,
-                });
-            }
-            if s(&t["group"]) == "done" {
-                out[at].done += 1;
-            } else {
-                out[at].tasks.push(task_row(&name, t));
-            }
+    pub fn mark(&self) -> String {
+        if self.target.is_coordinator() {
+            format!("c-{}", self.status)
+        } else {
+            self.status.clone()
         }
     }
-    for sec in &mut out {
-        sec.tasks.sort_by_key(|r| rank(r.state));
-    }
-    out
 }
 
-fn coordinator_row(repo: &str, c: &Value) -> Row {
-    let word = s(&c["word"]);
+pub fn coordinator_row(repo: &str, c: &Value) -> Row {
+    let word = match s(&c["word"]) {
+        w if w.is_empty() => "idle".to_string(),
+        w => w,
+    };
     let tone = if s(&c["group"]) == "needs" {
         Tone::Amber
     } else {
@@ -130,6 +104,10 @@ fn coordinator_row(repo: &str, c: &Value) -> Row {
         status: word,
         group: s(&c["group"]),
         ask: None,
+        since: c["at"].as_f64().unwrap_or(0.0),
+        risk: None,
+        coordinator: String::new(),
+        block: s(&c["block"]),
     }
 }
 
@@ -143,10 +121,17 @@ fn coordinator_state(word: &str) -> &'static str {
     }
 }
 
-fn task_row(repo: &str, t: &Value) -> Row {
+pub fn task_row(repo: &str, t: &Value) -> Row {
     let task = &t["task"];
     let status = s(&task["status"]);
     let (state, tone) = status_of(&status);
+    let since = [&task["since"], &task["updated"]]
+        .into_iter()
+        .find_map(|v| v.as_str().filter(|v| !v.is_empty()))
+        .and_then(crate::words::seconds_of)
+        .unwrap_or(0.0);
+    let awaits = status == "ready" || status == "finished";
+    let level = s(&task["risk"]["level"]);
     Row {
         target: Target {
             repo: repo.into(),
@@ -159,6 +144,13 @@ fn task_row(repo: &str, t: &Value) -> Row {
         ask: asked(task, &status),
         status,
         group: s(&t["group"]),
+        since,
+        risk: (awaits && !level.is_empty()).then(|| Risk {
+            level,
+            why: s(&task["risk"]["why"]),
+        }),
+        coordinator: s(&task["coordinator"]),
+        block: String::new(),
     }
 }
 
@@ -183,26 +175,10 @@ pub fn status_of(status: &str) -> (&'static str, Tone) {
     }
 }
 
-fn rank(state: &str) -> usize {
-    [
-        "Needs you",
-        "Stopped",
-        "Ready",
-        "Finished",
-        "In review",
-        "Working",
-        "With its coordinator",
-        "Queued",
-    ]
-    .iter()
-    .position(|s| *s == state)
-    .unwrap_or(8)
-}
-
 pub fn row_for(fleet: &Value, target: &Target) -> Option<Row> {
-    sections(fleet)
+    crate::sections::sections(fleet)
         .into_iter()
-        .flat_map(|s| s.head.into_iter().chain(s.tasks))
+        .flat_map(|s| s.coord.into_iter().chain(s.tasks).chain(s.done))
         .find(|r| &r.target == target)
 }
 

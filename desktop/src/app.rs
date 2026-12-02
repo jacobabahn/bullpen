@@ -11,9 +11,11 @@ use rune::{TextEdit, Tx, Waker};
 use rune_kit::Kit;
 use serde_json::Value;
 
+use crate::fold::Fold;
 use crate::model::{Chat, Row, Target, Working, arr, row_for};
 use crate::net::{Incoming, Net, Posted, Request, Watch};
 use crate::prompt::Prompt;
+use crate::sections::sections;
 use crate::send::{Kind, Post, Sends, Typed, wall_now};
 use crate::theme::pal;
 
@@ -59,6 +61,8 @@ pub struct App {
     pub clock: f64,
     pub sends_wake: Option<f64>,
     pub unseen_failure: String,
+    pub fold: Fold,
+    pub minute: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -96,6 +100,8 @@ impl App {
             clock: 0.0,
             sends_wake: None,
             unseen_failure: String::new(),
+            fold: Fold::default(),
+            minute: 0,
         }
     }
 
@@ -231,6 +237,7 @@ impl App {
                 if self.fleet["error"].is_null() {
                     let fleet = &self.fleet;
                     self.sends.answered_replies(|t| row_for(fleet, t).and_then(|r| r.ask));
+                    self.fold.open_wanting(&sections(fleet));
                 }
                 true
             }
@@ -427,7 +434,16 @@ pub fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
         Retry::Read => true,
         Retry::None => false,
     };
-    changed | retried | s.tick(clock, tx) | sent(s, clock, tx)
+    changed | retried | s.tick(clock, tx) | sent(s, clock, tx) | aged(s, clock, tx)
+}
+
+fn aged(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
+    let wall = wall_now();
+    tx.wake_at(clock + 60.0 - wall % 60.0);
+    let minute = (wall / 60.0) as u64;
+    let changed = minute != s.minute;
+    s.minute = minute;
+    changed
 }
 
 fn sent(s: &mut App, clock: f64, tx: &mut Tx) -> bool {

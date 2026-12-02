@@ -2,7 +2,7 @@
 """A stand-in for `bullpen web`, for checking bullpen desktop headless: plain HTTP on
 127.0.0.1, the routes the app reads (/api/fleet, /api/chat/{repo}/{id}, /events) in the
 shapes the server sends (web/src/fleet.rs, web/src/chat.rs, web/src/events.rs), with
-made-up content, and the POSTs it sends (/api/act/{repo}/{id}/{tell|reply|answer}). On
+made-up content (`--calm`: a snapshot where nothing needs you), and the POSTs it sends (/api/act/{repo}/{id}/{tell|reply|answer}). On
 /events it sends the snapshot, then, watching a chat, a working line, a new item, a changed
 tool line and a snapshot where a task became ready; watching OR-14, the prompt it's at. A
 POST is refused, as the server refuses it, without JSON, `X-Bullpen: 1` and this server's
@@ -10,7 +10,7 @@ own address as its Origin; a message with "refuse" in it is refused as a busy ag
 taken comes back to every stream watching its chat as a `you` item. Every request's method
 and path goes to stdout, a POST's with its body and those headers as JSON after it.
 
-    python3 desktop/tests/standin.py PORT
+    python3 desktop/tests/standin.py PORT [--calm]
 """
 
 import json
@@ -21,17 +21,23 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
 STAMP = "2026-06-10T10:00:00Z"
+CALM = False
 
 
-def task(tid, status, title, words, group, coordinator="c1"):
+def ago(secs):
+    """A time `secs` before now, as the server writes one."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - secs))
+
+
+def task(tid, status, title, words, group, coordinator="c1", since=0):
     return {"mark": "", "words": words, "group": group, "doing": None,
             "task": {"id": tid, "status": status, "title": title, "coordinator": coordinator,
-                     "updated": STAMP, "since": STAMP}}
+                     "updated": ago(since), "since": ago(since)}}
 
 
-def coordinator(cid, word, group="active", text=""):
-    return {"id": cid, "block": f"b-{cid}", "session": "s", "alive": word != "gone", "word": word,
-            "state": word, "text": text, "at": 0, "group": group, "chat": None}
+def coordinator(cid, word, group="active", text="", block=None, since=0):
+    return {"id": cid, "block": block or f"b-{cid}-{word}", "session": "s", "alive": word != "gone", "word": word,
+            "state": word, "text": text, "at": time.time() - since, "group": group, "chat": None}
 
 
 def repo(name, coordinators, tasks):
@@ -45,6 +51,11 @@ def asking(t, why):
     return t
 
 
+def risky(t, level, why):
+    t["task"]["risk"] = {"level": level, "why": why}
+    return t
+
+
 PROMPT = {"who": "worker", "question": "Do you want to proceed?", "id": "a1b2c3",
           "options": [{"key": "1", "label": "Yes"}, {"key": "2", "label": "Yes, and don't ask again"},
                       {"key": "3", "label": "No, and tell Claude what to do differently"}],
@@ -52,19 +63,40 @@ PROMPT = {"who": "worker", "question": "Do you want to proceed?", "id": "a1b2c3"
 
 
 def fleet(later=False):
-    harvest = ("ready", "Local branch b. Low risk.", "needs") if later else ("working", "Writing the column headings", "active")
+    if CALM:
+        return calm()
+    harvest = ("ready", "Local branch b. Low risk.", "needs") if later else ("working", "Running cd /src/orchard && make", "active")
     return {"repos": [
-        repo("orchard", [coordinator("c1", "working")], [
-            task("OR-14", "needs", "Pick the apple varieties to list", "Needs you (permission): Bash command: ls", "needs"),
-            asking(task("OR-16", "needs", "Weigh the crates", "Your coordinator asks: kilograms or pounds?", "needs"),
+        repo("orchard", [coordinator("c1", "working", block="b-orchard")], [
+            task("OR-14", "needs", "Pick the apple varieties to list", "Needs you (permission): Bash command: ls", "needs", since=420),
+            asking(task("OR-16", "needs", "Weigh the crates", "Your coordinator asks: kilograms or pounds?", "needs", since=30),
                    "Kilograms or pounds for the crates?"),
-            task("OR-12", harvest[0], "Export the season's harvest as a spreadsheet", harvest[1], harvest[2]),
-            task("OR-15", "review", "Name the orchard's rows", "Full review on round 1 of 2.", "active"),
-            task("OR-9", "done", "Count the crates", "Accepted. Merged into main.", "done"),
+            task("OR-12", harvest[0], "Export the season's harvest as a spreadsheet, one sheet for each row of trees", harvest[1], harvest[2]),
+            task("OR-15", "review", "Name the orchard's rows", "Full review on round 1 of 2.", "active", since=7200),
+            task("OR-9", "done", "Count the crates", "Accepted. Merged into main.", "done", since=86400),
         ]),
-        repo("lanternroom", [coordinator("c1", "blocked", "needs", "Bash command: git push")], [
-            task("LR-4", "stopped", "Dim the lamps by the minute", "Its agent exited. r resumes it.", "needs"),
+        repo("lanternroom", [coordinator("c1", "blocked", "needs", "Bash command: git push", since=60)], [
+            task("LR-4", "stopped", "Dim the lamps by the minute", "Its agent exited. r resumes it.", "needs", since=600),
             task("LR-5", "todo", "Light the lamps at dusk", "Not started. s starts it.", "active"),
+        ]),
+        repo("millpond", [coordinator("c2", "gone")], [
+            risky(task("MP-3", "ready", "Let the wheel turn at night", "PR #29, approved by follow-up review. Medium risk: the gate's timing.",
+                       "needs", "c2", since=3600), "medium", "the gate's timing"),
+            task("MP-4", "todo", "Oil the wheel", "Waits on MP-3. s starts it.", "active", "c2"),
+        ]),
+        repo("ferry", [coordinator("c1", "idle", block="b-orchard")], []),
+        repo("oldmill", [coordinator("c6", "gone")], [
+            task("OM-2", "done", "Sweep the floor", "Accepted.", "done", "c6", since=7200),
+        ]),
+    ]}
+
+
+def calm():
+    """A snapshot where nothing needs you: two ready, the rest idle."""
+    return {"repos": [
+        repo("orchard", [coordinator("c1", "idle")], [
+            task("OR-20", "ready", "Count the baskets", "PR #3, approved by full review.", "needs", since=300),
+            task("OR-21", "finished", "Paint the gate", "Finished: it changed nothing.", "needs", since=200),
         ]),
     ]}
 
@@ -241,6 +273,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
+    CALM = "--calm" in sys.argv
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.daemon_threads = True
     print(f"standin on {port}", flush=True)
