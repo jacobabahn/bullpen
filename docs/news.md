@@ -86,6 +86,20 @@ round usually doesn't. Claude Code's box and Antigravity's are read off the scre
 it, so it presses nothing there and drops the line, which goes along with the next line
 of news typed, as one message.
 
+## One delivery at a time
+
+More than one thing delivers the outboxes: the command that logged a line, the
+watcher's round (`bullpen _flush`, while `<state>/outbox` exists) and the backstop
+(below). Two at once could type a line twice, or into the middle of another, so a
+repository's outboxes are delivered by one at a time: it holds `deliver.lock` beside
+the tasks while it delivers. One that finds another under way doesn't wait for it: it
+leaves its news to the watcher (it makes `<state>/outbox`), which delivers it on its
+next round, a few seconds on. A delivery waits on Rex for each coordinator's pane (a
+capture, the typing, Enter), and a command that logged a line shouldn't wait on that
+for another's, or hang with it when Rex does; the next round is never more than 3
+seconds off. A delivery that fails leaves `<state>/outbox` too, so the watcher tries
+again.
+
 ## The backstop
 
 A monitor can lapse: it expires every 30 minutes, and the coordinator may not
@@ -95,8 +109,9 @@ acting on is logged, the watcher looks every 3 seconds (`bullpen _wake_check`,
 while `<state>/wake-due` exists). Once such a line has gone a minute unread by
 a coordinator whose pane is running, and no reader takes its news (a
 `news --follow` holds `news-c1.lock`; a waiter, below, is named in
-`news-c1.wait` while its process runs), bullpen types every line since the coordinator's cursor
-into its pane, as `type` would, and moves the cursor: each line is typed once,
+`news-c1.wait` while its process runs), bullpen puts every line since the coordinator's
+cursor in its outbox and moves the cursor, and the outbox is delivered as typed news
+is: each line is typed once (one whose Enter failed is entered, [above](#a-line-typed-whose-enter-failed)),
 and `bullpen news` won't print it again. It waits behind a draft in the input,
 as typed news does; if a draft holds it for 10 minutes, you get one
 notification for that batch ("Your coordinator (c1) has news it hasn't seen").
