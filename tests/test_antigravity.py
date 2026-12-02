@@ -368,7 +368,7 @@ class AntigravityTest(BullpenTest):
         self.assertEqual(p["question"], "Run this command?")
         self.assertEqual([k for k, _ in p["options"]], ["1", "2", "3"])
         self.bp("answer", tid, "1", "--prompt", p["id"])
-        self.assertIn(["send", "-s", "session:1", "-b", blk, "1"], self.rex_calls())
+        self.assertIn(["send", "-s", "session:1", "-b", blk, "--", "1"], self.rex_calls())
         # unnumbered workspace trust prompt -> answered with arrow keys + enter
         (self.fake / "screen").write_text(
             "Accessing workspace:\n\n/tmp/wt\n\n"
