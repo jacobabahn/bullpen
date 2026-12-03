@@ -93,7 +93,8 @@ python3 tests/page/run.py --page DIR      # another copy of web/src/page (a base
 
 | Area | What it checks |
 | --- | --- |
-| `sidebar` | the sections and rows, what's open and closed, the counts, `n`, what a page with no address opens |
+| `sidebar` | the sections and rows, what's open and closed, the counts, `n` |
+| `mission` | Mission: what a page with no address opens, its row and `m`, the header's top line, the inbox's order and its rows' actions, the repositories' cards and Start, the chief's column, on a phone |
 | `suggest` | the message Claude Code suggests: what shows it in the message box, takes it and puts it away |
 | `keys` | what each key does, the question, when letters do nothing, where the keyboard goes afterwards |
 | `header` | the header, `⋯`, the strip and the actions, toasts |
