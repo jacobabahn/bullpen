@@ -37,7 +37,7 @@ mod touring;
 mod width;
 mod words;
 
-use rune::{AppSpec, Cx, El, row};
+use rune::{AppSpec, Chrome, Cx, El, row};
 
 use app::App;
 
@@ -82,7 +82,11 @@ fn main() {
         poll: Some(app::poll),
         ..AppSpec::new("bullpen", (1180.0, 760.0), || unreachable!(), view)
     };
-    let app = rune::App::new(spec).on_key_capture(keys::capture);
+    let lights = Chrome {
+        traffic_lights: Some(side::LIGHTS),
+        ..Chrome::DEFAULT
+    };
+    let app = rune::App::new(spec).chrome(lights).on_key_capture(keys::capture);
     let handle = app.handle();
     app.init(move || App {
         width: width::Width::kept_in(settings::path()),

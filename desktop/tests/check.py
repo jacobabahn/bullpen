@@ -10,6 +10,7 @@ folder of its own under the scratch one. No screenshots, never the real server. 
 """
 
 import json
+import re
 import tempfile
 from pathlib import Path
 
@@ -90,7 +91,8 @@ def light(port, tmp):
         {"t": 3.1, "type": "drag", "key": "item/said29", "to": "item/said99", "dur": 0.4},
         {"t": 4.0, "type": "mark", "name": "end"},
     ]
-    opened, tools, end = run(port, tmp, "light", events, "light", ["opened", "tools"], size="1180x860")
+    opened, tools, end = run(port, tmp, "light", events, "light", ["opened", "tools"], ["--chrome"], size="1180x860")
+    mac_top("light", opened)
     keys = by_key(opened)
     check("the sidebar has each coordinator and its tasks",
           all(f"row/{r}" in keys for r in ["orchard/c1", "orchard/OR-14", "orchard/OR-12", "orchard/OR-15", "lanternroom/c1", "lanternroom/LR-4", "lanternroom/LR-5"]))
@@ -145,16 +147,35 @@ def dark(port, tmp):
     check("a coordinator's chat opens from its row", keys["head/under"]["text"].startswith("c1 · Working"))
     check("its header names it once", keys["head/title"]["text"] == "orchard's coordinator")
     check("a coordinator has no strip and no ⋯", "strip" not in keys and "head/more" not in keys)
-    check("nothing is under a Mac's window buttons", "traffic lights at" in RUNS["dark"]
-          and " 0 overlapping elements" in RUNS["dark"])
-    bar, name, dot, jump, counts = (keys[k]["rect"] for k in ["side/titlebar", "side/name", "side/live", "side/jump", "side/counts"])
-    check("on a Mac, bullpen and its dot are on the window buttons' row, right of them and level with them; Jump to… and the counts under it",
-          bar[1] == 0 and name[0] > 67 and abs(dot[1] + dot[3] / 2 - 13) < 0.5 and abs(name[1] + name[3] / 2 - 13) < 1.5
-          and jump[1] - (bar[1] + bar[3]) <= 6 and counts[1] - (jump[1] + jump[3]) <= 6)
+    mac_top("dark", end)
     check("nothing is under the box when there's nothing to warn about, taking no space",
           "hint" not in keys and keys["dock"]["rect"][3] == keys["composer"]["rect"][3] + 22)
     check("no line above the box, which keeps its own", "borderColor" not in keys["dock"] and "borderColor" in keys["composer"])
     check("scrolled to the top, it loads the items before", "item/brief" in keys and "item/said0" in keys and "chat/earlier" not in keys)
+
+
+LIGHTS = re.compile(r"traffic lights at \[([\d.]+), ([\d.]+), ([\d.]+), ([\d.]+)\], (\d+) overlapping")
+
+
+def mac_top(name, tree):
+    found = LIGHTS.search(RUNS[name])
+    check(f"{name}: nothing is under a Mac's window buttons", bool(found) and found[5] == "0")
+    if not found:
+        return
+    x, y, size = float(found[1]), float(found[2]), float(found[3])
+    keys = by_key(tree)
+    rect = {k: keys[k]["rect"] for k in ["side/titlebar", "side/name", "side/live", "side/help", "side/jump", "side/counts", "side/top"]}
+    middle = y + size / 2
+    check(f"{name}: on a Mac, the window buttons, bullpen, its dot and ? share one middle, the buttons' row's",
+          all(abs(r[1] + r[3] / 2 - middle) < 0.5 for k, r in rect.items() if k in ("side/titlebar", "side/name", "side/live", "side/help")))
+    bottom = lambda r: r[1] + r[3]
+    gaps = [y, rect["side/jump"][1] - (y + size), rect["side/counts"][1] - bottom(rect["side/jump"]),
+            bottom(rect["side/top"]) - 1 - bottom(rect["side/counts"])]
+    check(f"{name}: on a Mac, the top keeps one rhythm, above and under the buttons, the box and the counts {gaps}",
+          max(gaps) - min(gaps) < 0.5)
+    marks = [e["rect"][0] for e in tree["elements"] if e.get("key") == "row:mark"]
+    check(f"{name}: on a Mac, the buttons start where the rows' marks do, and the box's edge is the rows'",
+          bool(marks) and x == min(marks) and rect["side/jump"][0] == keys["row/orchard/c1"]["rect"][0])
 
 
 def sending(port, tmp):

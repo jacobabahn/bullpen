@@ -3,12 +3,13 @@
 //! section for each coordinator, its header (its mark, name and line, and an arrow that
 //! folds its tasks) and its tasks nested under it, each with its mark, ID, title and age,
 //! and the tasks closed lately behind a Done line; quiet sections behind a Quiet line at the
-//! end. Pressing a row opens its chat. On a Mac "bullpen" and its dot share the window's
-//! buttons' row, right of them, a row the window is dragged by.
+//! end. Pressing a row opens its chat. On a Mac the window's buttons are placed in line with
+//! the rows' marks (`LIGHTS`), and "bullpen", its dot and `?` share their row, a row the window
+//! is dragged by, over a top that keeps one rhythm.
 
 use rune::shape::{LineCap, Shape};
 use rune::tok::type_;
-use rune::{El, LiveRegion, ScrollSpec, TextStyle, canvas, col, el, row, text};
+use rune::{Chrome, El, LiveRegion, ScrollSpec, TextStyle, canvas, col, el, row, text};
 
 use crate::app::{App, Link};
 use crate::carry;
@@ -17,7 +18,11 @@ use crate::sections::{KINDS, Kind, Section, count_words, counted, sections, tall
 use crate::theme::Pal;
 use crate::width;
 
-const WINDOW_BUTTONS_ROW: f32 = 26.0;
+pub const LIGHTS: (f32, f32) = (EDGE + MARK_INSET, RHYTHM);
+const TITLE_ROW: f32 = 2.0 * LIGHTS.1 + Chrome::TRAFFIC_LIGHT;
+const RHYTHM: f32 = 10.0;
+const EDGE: f32 = 8.0;
+const MARK_INSET: f32 = 9.0;
 
 pub fn view(s: &App, p: &Pal, window_buttons: f32, window: f32) -> El {
     let all = sections(s.hand.held().unwrap_or(&s.fleet));
@@ -147,6 +152,24 @@ fn quiet_group(s: &App, quiet: &[(usize, &Section)], p: &Pal) -> El {
 }
 
 fn top(s: &App, all: &[Section], p: &Pal, window_buttons: f32) -> El {
+    let mac = window_buttons > 0.0;
+    let mut c = col()
+        .key("side/top")
+        .w_full()
+        .pt(if mac { 0.0 } else { 10.0 })
+        .gap(if mac { 0.0 } else { 8.0 })
+        .child(name_row(s, p, window_buttons))
+        .child(jump_box(p, mac));
+    if let Some(counts) = counts(all, p, mac) {
+        c = c.child(counts);
+    }
+    c.pb(if mac { RHYTHM } else { 9.0 })
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.line)
+        .border_layout()
+}
+
+fn name_row(s: &App, p: &Pal, window_buttons: f32) -> El {
+    let mac = window_buttons > 0.0;
     let (live, words) = match &s.link {
         Link::Connecting => (false, "Connecting…".to_string()),
         Link::Live => (true, String::new()),
@@ -158,20 +181,20 @@ fn top(s: &App, all: &[Section], p: &Pal, window_buttons: f32) -> El {
         .size(7.0, 7.0)
         .radius(3.5)
         .fill(if live { p.green } else { p.amber });
-    let mut name = row()
+    let name = text("bullpen").key("side/name").color(p.ink);
+    let name = if mac {
+        name.font(TextStyle::new(15.0, 600.0).lh(20.0))
+    } else {
+        name.font(TextStyle::new(19.0, 600.0)).mr(4.0)
+    };
+    let mut row = row()
         .w_full()
-        .gap(8.0)
+        .gap(if mac { 7.0 } else { 8.0 })
         .center_y()
-        .child(
-            text("bullpen")
-                .key("side/name")
-                .font(TextStyle::new(19.0, 600.0))
-                .color(p.ink)
-                .mr(4.0),
-        )
+        .child(name)
         .child(dot);
     if !words.is_empty() {
-        name = name.child(
+        row = row.child(
             text(words)
                 .key("side/link")
                 .font(type_::LABEL)
@@ -180,27 +203,16 @@ fn top(s: &App, all: &[Section], p: &Pal, window_buttons: f32) -> El {
                 .shrink(),
         );
     }
-    let name = name.child(el().grow(1.0)).child(help(p));
-    let name = if window_buttons > 0.0 {
-        name.key("side/titlebar")
-            .h(WINDOW_BUTTONS_ROW)
-            .pl(window_buttons + 14.0)
-            .pr(10.0)
+    let row = row.child(el().grow(1.0)).child(help(p));
+    if mac {
+        row.key("side/titlebar")
+            .h(TITLE_ROW)
+            .pl(window_buttons + 16.0)
+            .pr(EDGE)
             .window_drag()
     } else {
-        name.pl(16.0).pr(10.0).min_h(28.0)
-    };
-    let mut c = col()
-        .key("side/top")
-        .w_full()
-        .pt(if window_buttons > 0.0 { 0.0 } else { 10.0 })
-        .gap(if window_buttons > 0.0 { 4.0 } else { 8.0 })
-        .child(name)
-        .child(jump_box(p));
-    if let Some(counts) = counts(all, p) {
-        c = c.child(counts);
+        row.pl(16.0).pr(10.0).min_h(28.0)
     }
-    c.pb(9.0).border_sides([0.0, 0.0, 1.0, 0.0], p.line).border_layout()
 }
 
 fn help(p: &Pal) -> El {
@@ -223,7 +235,7 @@ fn help(p: &Pal) -> El {
 
 pub const JUMP_KEY: &str = if cfg!(target_os = "macos") { "⌘K" } else { "Ctrl K" };
 
-fn jump_box(p: &Pal) -> El {
+fn jump_box(p: &Pal, mac: bool) -> El {
     let glass = Shape::new()
         .stroke_svg(
             "M11.6 7a4.6 4.6 0 1 1-9.2 0a4.6 4.6 0 1 1 9.2 0M10.5 10.5l3.2 3.2",
@@ -237,10 +249,10 @@ fn jump_box(p: &Pal) -> El {
         .role("button")
         .label(format!("Jump to… ({JUMP_KEY})"))
         .focusable(true)
-        .mx(12.0)
-        .mt(2.0)
+        .mx(if mac { EDGE } else { 12.0 })
+        .mt(if mac { 0.0 } else { 2.0 })
         .h(36.0)
-        .px(10.0)
+        .px(if mac { MARK_INSET } else { 10.0 })
         .gap(8.0)
         .center_y()
         .radius(10.0)
@@ -262,7 +274,7 @@ fn jump_box(p: &Pal) -> El {
         })
 }
 
-fn counts(all: &[Section], p: &Pal) -> Option<El> {
+fn counts(all: &[Section], p: &Pal, mac: bool) -> Option<El> {
     if all.is_empty() {
         return None;
     }
@@ -270,7 +282,8 @@ fn counts(all: &[Section], p: &Pal) -> Option<El> {
     let mut c = row()
         .key("side/counts")
         .w_full()
-        .px(12.0)
+        .mt(if mac { RHYTHM } else { 0.0 })
+        .px(if mac { EDGE } else { 12.0 })
         .min_h(24.0)
         .gap(6.0)
         .center_y();
@@ -280,7 +293,8 @@ fn counts(all: &[Section], p: &Pal) -> Option<El> {
                 .key("side/calm")
                 .font(TextStyle::new(12.5, 400.0))
                 .color(p.ink2)
-                .px(4.0)
+                .pl(if mac { MARK_INSET } else { 4.0 })
+                .pr(4.0)
                 .truncate()
                 .shrink(),
         );

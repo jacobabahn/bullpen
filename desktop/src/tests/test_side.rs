@@ -1,15 +1,21 @@
 use std::collections::HashMap;
 
-use rune::{Cx, El, Env, Runtime};
+use rune::{Chrome, Cx, El, Env, Runtime};
 use serde_json::json;
 
 use super::*;
 use crate::theme::pal;
 
-const BUTTONS: f32 = 67.0;
-
 fn view_with_buttons(s: &App, cx: &mut Cx<App>) -> El {
     view(s, &pal(false), cx.titlebar_inset(), 1180.0)
+}
+
+fn buttons_end() -> f32 {
+    Chrome {
+        traffic_lights: Some(LIGHTS),
+        ..Chrome::DEFAULT
+    }
+    .titlebar_inset()
 }
 
 fn drawn(inset: f32) -> HashMap<String, [f32; 4]> {
@@ -22,35 +28,67 @@ fn drawn(inset: f32) -> HashMap<String, [f32; 4]> {
     rt.set_titlebar_inset(inset);
     rt.frame(0.0);
     rt.frame(0.1);
-    rt.elements()
-        .into_iter()
-        .filter(|e| !e.exiting)
-        .filter_map(|e| Some((e.key?, e.rect)))
-        .collect()
+    let mut at = HashMap::new();
+    for e in rt.elements().into_iter().filter(|e| !e.exiting) {
+        if let Some(key) = e.key {
+            at.entry(key).or_insert(e.rect);
+        }
+    }
+    at
 }
 
 fn middle(r: [f32; 4]) -> f32 {
     r[1] + r[3] / 2.0
 }
 
+fn bottom(r: [f32; 4]) -> f32 {
+    r[1] + r[3]
+}
+
 #[test]
-fn on_a_mac_bullpen_and_its_dot_are_on_the_window_buttons_row_right_of_them() {
-    let at = drawn(BUTTONS);
-    let (name, dot, row) = (at["side/name"], at["side/live"], at["side/titlebar"]);
+fn on_a_mac_the_buttons_bullpen_its_dot_and_the_help_share_one_middle() {
+    let at = drawn(buttons_end());
+    let lights = LIGHTS.1 + Chrome::TRAFFIC_LIGHT / 2.0;
+    let row = at["side/titlebar"];
     assert_eq!(row[1], 0.0);
-    assert!(name[0] > BUTTONS, "{name:?}");
     assert!(
-        (middle(row) - 13.0).abs() < 0.5,
-        "the buttons' middle is 13 pt down: {row:?}"
+        (middle(row) - lights).abs() < 0.01,
+        "the row is the buttons' band: {row:?}"
     );
-    assert!((middle(name) - 13.0).abs() < 1.5, "{name:?}");
-    assert!((middle(dot) - 13.0).abs() < 0.5, "{dot:?}");
-    let (jump, counts) = (at["side/jump"], at["side/counts"]);
-    assert!(
-        jump[1] - (row[1] + row[3]) <= 6.0,
-        "Jump to… follows straight under: {jump:?}"
-    );
-    assert!(counts[1] - (jump[1] + jump[3]) <= 6.0, "then the counts: {counts:?}");
+    for key in ["side/name", "side/live", "side/help"] {
+        assert!((middle(at[key]) - lights).abs() < 0.5, "{key}: {:?}", at[key]);
+    }
+}
+
+#[test]
+fn on_a_mac_bullpen_is_a_window_title_clear_of_the_buttons() {
+    let at = drawn(buttons_end());
+    let name = at["side/name"];
+    assert!(name[0] - buttons_end() >= 16.0, "{name:?}");
+    assert!(name[3] <= 20.0, "a title's height, not a heading's: {name:?}");
+}
+
+#[test]
+fn on_a_mac_the_top_keeps_one_rhythm() {
+    let at = drawn(buttons_end());
+    let lights_bottom = LIGHTS.1 + Chrome::TRAFFIC_LIGHT;
+    let (jump, counts, top) = (at["side/jump"], at["side/counts"], at["side/top"]);
+    let gaps = [
+        LIGHTS.1,
+        jump[1] - lights_bottom,
+        counts[1] - bottom(jump),
+        bottom(top) - 1.0 - bottom(counts),
+    ];
+    assert!(gaps.iter().all(|g| (g - gaps[0]).abs() < 0.01), "{gaps:?}");
+}
+
+#[test]
+fn on_a_mac_the_top_lines_up_with_the_rows_under_it() {
+    let at = drawn(buttons_end());
+    let (row, mark) = (at["row/orchard/c1"], at["row:mark"]);
+    assert_eq!(at["side/jump"][0], row[0]);
+    assert_eq!(LIGHTS.0, mark[0], "the buttons start where the rows' marks do");
+    assert_eq!(at["side/calm"][0] + MARK_INSET, mark[0], "so does what the counts say");
 }
 
 #[test]
@@ -61,4 +99,5 @@ fn with_no_window_buttons_the_top_is_as_it_was() {
     assert!(name[0] < 20.0 && name[1] >= 10.0, "{name:?}");
     assert!(at["side/jump"][1] > name[1] + name[3]);
     assert!(at["side/counts"][1] > at["side/jump"][1]);
+    assert_eq!(at["side/jump"][0], 12.0);
 }

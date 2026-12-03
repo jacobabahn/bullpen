@@ -33,10 +33,18 @@ What the page's sidebar has, drawn the same way:
   "Connecting…" or "Reconnecting: …", while it isn't); under it the counts of what waits on
   you ("2 need you", "1 stopped", "✓ 2 ready"), or "Nothing needs you" before what's ready.
   Pressing a count opens the next row it counts, after the one open, opening what it's in.
-  On a Mac "bullpen" and its dot are on the row of the window's buttons, which are drawn over
-  the sidebar, to their right and level with them, and the window is dragged by that row;
-  elsewhere, with no buttons over it, the top is a row of its own. The page's `?` is at that
-  row's end, and its **Jump to…** box under it, then the counts: see [Keys](#keys).
+  The page's `?` is at the end of the row with "bullpen", and its **Jump to…** box under it,
+  then the counts: see [Keys](#keys). Elsewhere than on a Mac the top is the page's.
+- **On a Mac** the top is a unified toolbar's: the app places the window's buttons itself
+  (Rune's `Chrome::traffic_lights`, `side::LIGHTS`), 10 pt down, and in from the left where
+  the rows' marks start (17 pt), so they don't move between macOS versions (macOS 26 puts its
+  own at 9, 9). Their row is 34 pt tall, the buttons in its middle, and "bullpen" (15 pt
+  semibold, a window title's size), its dot, and `?` share that middle; "bullpen" starts
+  16 pt after the buttons (Rune's `titlebar_inset`), and the window is dragged by the row.
+  Under it the top keeps one rhythm, 10 pt: above the buttons, under them to the Jump to…
+  box, then to the counts, then to the line. The box's edge is the rows' (8 pt in), and its
+  glass, the counts' first mark and "Nothing needs you" start where the rows' marks do. In
+  full screen, with no buttons over it, the top is the page's.
 - **A section for each coordinator**, in the server's order until you move one (see
   [Its order](#its-order)), with a line between them; one
   of a repository's own when it has tasks and no coordinator. Its header is the
