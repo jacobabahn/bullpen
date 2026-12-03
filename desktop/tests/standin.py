@@ -202,6 +202,7 @@ def chat_items():
 ITEMS = chat_items()
 SENT = []
 SENT_LOCK = threading.Lock()
+STREAMED = set()
 
 
 WIDE = "+    let night = Wheel::new(" + ", ".join(f"spoke_{i}" for i in range(40)) + ");"
@@ -396,8 +397,8 @@ def answer(action, rid, body):
 
 def told(chat, text):
     """A message taken: its `you` item, to every stream watching its chat. One with "queue" in it
-    is queued as an agent that works queues it: its `queued` item is streamed before the POST is
-    answered, and two seconds later it's taken in, the queued item again with `gone` and its `you` item."""
+    is queued as an agent that works queues it: the POST is answered once its `queued` item is
+    streamed, and two seconds later it's taken in, the queued item again with `gone` and its `you` item."""
     you = {"at": STAMP, "kind": "you", "text": text, "parts": [{"text": text}]}
     with SENT_LOCK:
         n = len(SENT) + 1
@@ -406,7 +407,11 @@ def told(chat, text):
             return
         queued = {"id": f"queued{n}", "at": STAMP, "kind": "queued", "text": text}
         SENT.append((chat, queued))
-    time.sleep(0.5)
+    for _ in range(100):
+        with SENT_LOCK:
+            if queued["id"] in STREAMED:
+                break
+        time.sleep(0.05)
 
     def taken_in():
         time.sleep(2.0)
@@ -530,6 +535,8 @@ class Handler(BaseHTTPRequestHandler):
                 items = [item for to, item in new if to == chat]
                 if items:
                     send("chat", {"items": items, "cursor": 2000 + told, "transcript": "t1"})
+                    with SENT_LOCK:
+                        STREAMED.update(item["id"] for item in items)
                 with DONE_LOCK:
                     dones, ended = DONE[ended:], len(DONE)
                 for done in dones:

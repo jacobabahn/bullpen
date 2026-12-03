@@ -193,16 +193,18 @@ def queueing(port, tmp):
         {"t": 0.5, "type": "tap", "key": "row/orchard/c1", "wait_s": 5},
         {"t": 1.6, "type": "type", "text": QUEUED},
         {"t": 2.2, "type": "key", "name": "Enter"},
-        {"t": 3.6, "type": "mark", "name": "queued"},
-        {"t": 7.0, "type": "mark", "name": "end"},
+        {"t": 2.8, "type": "mark", "name": "a"},
+        {"t": 3.4, "type": "mark", "name": "b"},
+        {"t": 4.0, "type": "mark", "name": "c"},
+        {"t": 8.0, "type": "mark", "name": "end"},
     ]
-    queued, end = run(port, tmp, "queueing", events, "light", ["queued"])
+    *trees, end = run(port, tmp, "queueing", events, "light", ["a", "b", "c"])
 
     def shown(tree):
         return [e for e in tree["elements"] if e.get("text") == QUEUED and not e.get("exiting")]
 
     check("one sent while it works, its queued item streamed before the answer, shows once",
-          len(shown(queued)) == 1 and any(k.startswith("item/queued") for k in by_key(queued)))
+          all(len(shown(t)) == 1 for t in trees) and any(k.startswith("item/queued") for t in trees for k in by_key(t)))
     check("taken in, it's its item alone: the queued one goes and no bubble stays",
           len(shown(end)) == 1 and not [k for k in by_key(end) if k.startswith(("item/queued", "send/"))])
 
