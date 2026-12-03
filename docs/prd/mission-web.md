@@ -406,11 +406,11 @@ with no chief; M4 to M7 add the chief, read-only first, acting last.
   shouldn't; an ask made void by a changed task; `yes` refused from the chief's pane; hold
   refuses every act; two acts on one task, the second refused with who holds it; a hand
   whose process died taken over; every act and ask in the log.
-  As built: the chief's reason is `--reason` on each act. Until M5's digest can carry a
-  line to the chief alone (today news.log has no line only the chief reads: one `to:
-  ["chief"]` is every coordinator's), what the chief hears of its asks and its brake is
-  typed into its pane as `bullpen · ...` when nothing is half-typed there
-  (`chief::hear`), and kept in its log; M5 or M7 moves it into the digest. The brake's
+  As built: the chief's reason is `--reason` on each act. M6 was built beside M5, before
+  news.log had lines for the chief alone, so what the chief hears of its asks and its
+  brake is typed into its pane as `bullpen · ...` when nothing is half-typed there
+  (`chief::hear`), and kept in its log; moving it into M5's digest, as a `[chief]` line,
+  is a later task (backlog L85). The brake's
   line in Health waits for the Health panel (M2, M3): `chief/hold.json` says `by:
   "brake"`.
 - **M7. The chief on the Mission view.** Its chat column (and drawer), composer, working

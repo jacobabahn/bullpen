@@ -186,8 +186,7 @@ person, in its repository's folder, with `REX_BLOCK` unset, as the page's action
 refused. An ask whose task changed since (its status, or the prompt an answer was for,
 a coordinator's included) is void: `yes` runs nothing and says why. The chief is told each answer, typed into its pane
 as `bullpen · The person said yes to A3: accept tally BP-41; it's done` when nothing is
-half-typed there (its news digest is to bring these: [the Mission PRD](prd/mission-web.md),
-M5); the log keeps every one.
+half-typed there (not yet through [its news](#its-news)); the log keeps every one.
 
 ## Its log
 
