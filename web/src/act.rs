@@ -3,7 +3,8 @@
 //! the person's, not `Coordinator: `), one at a time per task or coordinator. A quick one
 //! answers with its first line of output, or its error; a slow one (accept, drop, start,
 //! resume, writing a tour, sending a tour's comments) answers at once and sends what it
-//! said as a `done` event. The tour's own (comment, uncomment, send, place) are `tour-comment`
+//! said as a `done` event. `up` starts a coordinator that's gone (or a repository's
+//! first), as `bullpen up` in its repository does. The tour's own (comment, uncomment, send, place) are `tour-comment`
 //! and `tour`'s, as the board's stepper does them.
 
 use serde_json::{json, Value};
@@ -180,6 +181,17 @@ pub fn said(ok: bool, stdout: &str, stderr: &str) -> Said {
     }
 }
 
+/// What an action said, for the page: `up` first says which coordinators it dropped as
+/// gone (cli/src/coordinators.rs), and then what it started, which is what's said.
+pub fn told(action: &str, mut said: Said) -> Said {
+    if action == "up" {
+        let mut lines = said.out.lines().map(str::trim).filter(|l| !l.is_empty());
+        let started = lines.find(|l| !l.ends_with(": its pane is gone, so it is dropped"));
+        said.said = started.unwrap_or(&said.said).to_string();
+    }
+    said
+}
+
 /// A drop refused for the worktree's uncommitted changes: the page offers "Drop anyway".
 pub fn refused_dirty(error: &str) -> bool {
     error.contains("uncommitted changes") && error.contains("--force")
@@ -187,7 +199,7 @@ pub fn refused_dirty(error: &str) -> bool {
 
 /// The actions that take seconds: they answer at once and end as a `done` event.
 pub fn slow(action: &str) -> bool {
-    matches!(action, "accept" | "drop" | "start" | "resume" | "tour" | "send")
+    matches!(action, "accept" | "drop" | "start" | "resume" | "tour" | "send" | "up")
 }
 
 /// Whom an action is for, from the snapshot: its repository's checkout, and a
@@ -205,6 +217,43 @@ impl Whose {
     pub fn key(&self) -> String {
         format!("{}/{}", self.repo, self.id)
     }
+}
+
+/// Whom `up` is for: a coordinator in the snapshot, or a repository's first (cN) when it
+/// lists none; and the Rex session to start it in when the repository has none of its own
+/// to go by (another repository's coordinator's).
+pub fn whose_up(snapshot: &Value, repo: &str, id: &str) -> Option<(Whose, Option<String>)> {
+    let repos = snapshot["repos"].as_array()?;
+    let r = repos.iter().find(|r| r["name"] == repo)?;
+    let none = r["coordinators"].as_array().is_none_or(Vec::is_empty);
+    let w = match whose(snapshot, repo, id) {
+        Some(w) if w.coordinator.is_some() => w,
+        None if none && is_coordinator_id(id) => Whose {
+            repo: repo.into(),
+            id: id.into(),
+            root: PathBuf::from(r["root"].as_str()?),
+            coordinator: Some(String::new()),
+        },
+        _ => return None,
+    };
+    let sessions = repos
+        .iter()
+        .flat_map(|r| r["coordinators"].as_array().into_iter().flatten());
+    let session = sessions.filter_map(|c| c["session"].as_str()).find(|s| !s.is_empty());
+    Some((w, session.filter(|_| none).map(String::from)))
+}
+
+/// c1, c2: a coordinator's ID.
+fn is_coordinator_id(id: &str) -> bool {
+    id.strip_prefix('c')
+        .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// `bullpen up`, in the given session when there is one.
+pub fn up(session: Option<String>) -> Vec<String> {
+    let mut v = vec!["up".to_string()];
+    v.extend(session.into_iter().flat_map(|s| ["--session".to_string(), s]));
+    v
 }
 
 /// The repo named and its task or coordinator id, from the snapshot as the page has it.
@@ -304,6 +353,8 @@ pub fn command(action: &str, w: &Whose, body: &Value) -> Result<Vec<String>, Str
         ("go", Some(block)) => vec!["go".into(), "--switch".into(), "--from".into(), block.clone()],
         ("go", None) if body["who"] == "reviewer" => vec!["go".into(), id, "--review".into(), "--switch".into()],
         ("go", None) => vec!["go".into(), id, "--switch".into()],
+        ("up", Some(_)) => up(None),
+        ("up", None) => return Err(format!("{id} is a task: up starts a coordinator")),
         (a, Some(_)) if ACTIONS.contains(&a) => return Err(format!("{id} is a coordinator: it can't be {}", done(a))),
         (a, _) => return Err(format!("{a} isn't something the page does")),
     };
@@ -339,6 +390,7 @@ pub const ACTIONS: &[&str] = &[
     "uncomment",
     "send",
     "place",
+    "up",
 ];
 
 fn done(action: &str) -> String {

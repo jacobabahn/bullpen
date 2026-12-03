@@ -26,3 +26,37 @@ fn a_coordinator_at_a_prompt_needs_you() {
     c.alive = Some(false);
     assert_eq!(coordinator_group(&c), "active");
 }
+
+#[test]
+fn running_counts_the_working_tasks_against_max_running_and_what_waits_for_a_slot() {
+    let task = |id: &str, status: &str, after: &[&str]| bullpen_core::fleet::TaskState {
+        task: serde_json::from_value(json!({"id": id, "status": status, "after": after})).unwrap(),
+        mark: "",
+        words: String::new(),
+        doing: String::new(),
+    };
+    let open = vec![
+        task("BP-1", "working", &[]),
+        task("BP-2", "review", &[]),
+        task("BP-3", "todo", &[]),
+        task("BP-4", "todo", &["BP-1"]),
+    ];
+    let r = RepoState {
+        repo: bullpen_core::Repo {
+            root: PathBuf::from("/dev/proj"),
+            dir: PathBuf::from("/nowhere"),
+            cfg: serde_json::from_value(json!({"max_running": 2})).unwrap(),
+            own: Default::default(),
+        },
+        coordinators: vec![],
+        every: open
+            .iter()
+            .map(|t| (s(&t.task, "id").to_string(), t.task.clone()))
+            .collect(),
+        open,
+        all: vec![],
+        counts: Default::default(),
+        broken: vec![],
+    };
+    assert_eq!(running(&r), json!({"now": 1, "max": 2, "queued": 1}));
+}

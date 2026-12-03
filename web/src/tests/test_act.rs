@@ -136,6 +136,39 @@ fn a_wrong_request_runs_nothing() {
         "c1 is a coordinator: it can't be toured"
     );
     assert_eq!(run("rm", &task(), json!({})), "rm isn't something the page does");
+    assert_eq!(run("up", &task(), json!({})), "BP-1 is a task: up starts a coordinator");
+}
+
+#[test]
+fn up_starts_a_listed_coordinator_or_the_first_of_a_repository_with_none() {
+    let mut snap = snapshot();
+    snap["repos"][0]["coordinators"][0]["session"] = json!("s1");
+    snap["repos"].as_array_mut().unwrap().push(json!({
+        "name": "shop", "root": "/src/shop", "coordinators": [], "tasks": [{"task": {"id": "BP-1"}}],
+    }));
+    let (w, session) = whose_up(&snap, "proj", "c1").unwrap();
+    assert_eq!((w.coordinator.as_deref(), session), (Some("blk1"), None)); // its own session is up's to find
+    assert_eq!(command("up", &w, &json!({})), Ok(vec!["up".to_string()]));
+    let (w, session) = whose_up(&snap, "shop", "c1").unwrap();
+    assert_eq!(
+        (w.root, session.clone()),
+        (PathBuf::from("/src/shop"), Some("s1".to_string()))
+    );
+    assert_eq!(up(session), ["up", "--session", "s1"]);
+    assert_eq!(whose_up(&snap, "proj", "c2"), None); // proj has its own: c2 isn't one
+    assert_eq!(whose_up(&snap, "shop", "BP-1"), None);
+    assert_eq!(whose_up(&snap, "shop", "c"), None);
+    assert_eq!(whose_up(&snap, "other", "c1"), None);
+    assert!(slow("up"));
+    let out = "coordinator c1: its pane is gone, so it is dropped\nCoordinator, board and watcher started.\n";
+    assert_eq!(
+        told("up", said(true, out, "")).said,
+        "Coordinator, board and watcher started."
+    );
+    assert_eq!(
+        told("accept", said(true, out, "")).said,
+        "coordinator c1: its pane is gone, so it is dropped"
+    );
 }
 
 #[test]

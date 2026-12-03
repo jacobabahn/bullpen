@@ -106,6 +106,46 @@ class ActTest(ActCase):
         self.assertIn("no question from its coordinator to answer", said["error"])
         self.assertEqual(len(self.typed()), sent)
 
+    def test_up_starts_a_coordinator_thats_gone_in_its_repository(self):
+        self.bp("up")
+        tid = self.bp("add", "Its task", "--brief", "x").stdout.strip()
+        gone = self.coordinators()[0]["block"]
+        (self.fake / "alive" / gone).unlink()  # its pane closed
+        self.serve()
+
+        def c1():
+            return json.loads(self.request("/api/fleet")[2])["repos"][0]["coordinators"][0]
+
+        deadline = time.monotonic() + 8  # Rex is asked every 5 seconds
+        while c1()["word"] != "gone" and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertEqual(c1()["word"], "gone")
+        event = self.events()
+        self.slow("/api/act/proj/c1/up")
+        done = self.next(event, "done")
+        self.assertEqual({k: done[k] for k in ("repo", "task", "action", "ok", "error")},
+                         {"repo": "proj", "task": "c1", "action": "up", "ok": True, "error": ""})
+        self.assertTrue(done["said"].startswith("Coordinator and board started."), done["said"])
+        started, = self.coordinators()
+        self.assertNotEqual(started["block"], gone)
+        self.assertTrue((self.fake / "alive" / started["block"]).exists())
+        # a task isn't started with it, nor a coordinator the repository doesn't have
+        status, said = self.post(f"/api/act/proj/{tid}/up")
+        self.assertEqual((status, said["error"]), (400, f"{tid} is a task: up starts a coordinator"))
+        self.assertEqual(self.post("/api/act/proj/c7/up")[0], 404)
+
+    def test_up_starts_the_first_coordinator_of_a_repository_with_none(self):
+        self.bp("up")
+        shop = self.other_repo("shop")
+        self.bp("add", "Shop's", "--brief", "x", cwd=shop)  # known, with no coordinator
+        self.serve()
+        event = self.events()
+        self.slow("/api/act/shop/c1/up")
+        done = self.next(event, "done")
+        self.assertEqual((done["task"], done["ok"]), ("c1", True), done)
+        cfg = json.loads(self.bp("config", "--json", cwd=shop).stdout)
+        self.assertEqual([c["id"] for c in cfg["coordinators"]], ["c1"])
+
     def test_a_repository_named_like_a_read_is_acted_on_all_the_same(self):
         for name in ("diff", "chat"):
             d = self.other_repo(name)
@@ -263,7 +303,7 @@ class ActTest(ActCase):
         self.serve()
         sent = len(self.typed())
         for action in ("tell", "reply", "answer", "accept", "drop", "start", "resume", "tour", "go", "comment", "uncomment",
-                       "send", "place"):
+                       "send", "place", "up"):
             for headers in ({"X-Bullpen": None}, {"Content-Type": "text/plain"},
                             {"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"}):
                 status, said = self.post(f"/api/act/proj/{tid}/{action}",

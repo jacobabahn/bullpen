@@ -1,7 +1,8 @@
 //! The snapshot the page's sidebar draws (`/api/fleet`, the `fleet` event): `bullpen
 //! repos --json`'s shape (bullpen_core::fleet), with each task's and coordinator's group
 //! (`needs`, `active`, `done`), what accepting or dropping it asks first, each
-//! coordinator's own conversation, and the tasks closed in the last two days. A thread reads
+//! coordinator's own conversation, each repository's `running` against `max_running`, and
+//! the tasks closed in the last two days. A thread reads
 //! it again 100 ms after the state folder changes (watch.rs), and once a second in case
 //! a change was missed, through a kept Reader that reads a file again only when it
 //! changed. Whether a coordinator's pane is alive is Rex's to say: `bullpen repos --json`
@@ -13,7 +14,7 @@ use bullpen_core::fleet::{Coordinator, Fleet, Reader, RepoState};
 use bullpen_core::json::s;
 use bullpen_core::task::{awaits_accept, is_closed, needs_you};
 use bullpen_core::timeutil::{iso_micro, now, parse, Stamp};
-use bullpen_core::words::{board_sentence, mark};
+use bullpen_core::words::{board_sentence, mark, open_deps};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -149,7 +150,23 @@ fn repo(r: &RepoState, at: Stamp) -> Value {
             c["chat"] = chat(r, &coordinator.id);
         }
     }
+    v["running"] = running(r);
     v
+}
+
+/// How much of its `max_running` a repository uses: `{now, max, queued}`, the tasks
+/// working (a slot each, as the run queue counts them), the setting, and the tasks queued
+/// with nothing left to wait on but a slot or their coordinator.
+pub fn running(r: &RepoState) -> Value {
+    let status = |t: &&bullpen_core::fleet::TaskState| s(&t.task, "status").to_string();
+    let now = r.open.iter().filter(|t| status(t) == "working").count();
+    let queued = r
+        .open
+        .iter()
+        .filter(|t| status(t) == "todo" && open_deps(&t.task, &r.every).is_empty())
+        .count();
+    let max = r.repo.cfg.get("max_running").and_then(Value::as_i64).unwrap_or(0);
+    json!({"now": now, "max": max, "queued": queued})
 }
 
 /// Which conversation is coordinator cid's own, for chat.rs: `{session, since}`, the

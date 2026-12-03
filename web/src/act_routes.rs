@@ -37,6 +37,20 @@ fn named(app: &App, repo: &str, id: &str) -> Result<Whose, Answer> {
         .ok_or_else(|| Answer::refused(StatusCode::NOT_FOUND, format!("no task or coordinator {id} in {repo}")))
 }
 
+/// Whom an action is for and its command; `up` may name a repository's first
+/// coordinator, which the snapshot doesn't list.
+fn aimed(app: &App, repo: &str, id: &str, action: &str, body: &Value) -> Result<(Whose, Vec<String>), Answer> {
+    if action == "up" {
+        let snapshot: Value = serde_json::from_str(&app.latest.borrow().json).unwrap_or_default();
+        if let Some((w, session)) = act::whose_up(&snapshot, repo, id) {
+            return Ok((w, act::up(session)));
+        }
+    }
+    let w = named(app, repo, id)?;
+    let args = act::command(action, &w, body).map_err(|e| Answer::refused(StatusCode::BAD_REQUEST, e))?;
+    Ok((w, args))
+}
+
 /// Run `bullpen ARGS` where w is, off the server's threads.
 async fn run(runner: &Arc<Runner>, w: &Whose, args: Vec<String>) -> act::Said {
     let (runner, root) = (runner.clone(), w.root.clone());
@@ -61,13 +75,9 @@ async fn act(
         let sent = sent.unwrap_or_else(|_| Answer::unknown("bullpen web failed while this was being sent"));
         return sent.into_response();
     }
-    let w = match named(&app, &repo, &id) {
-        Ok(w) => w,
-        Err(a) => return a.into_response(),
-    };
-    let args = match act::command(&action, &w, &body) {
+    let (w, args) = match aimed(&app, &repo, &id, &action, &body) {
         Ok(a) => a,
-        Err(e) => return refused(StatusCode::BAD_REQUEST, e),
+        Err(a) => return a.into_response(),
     };
     let claim = match app.runner.claim(&w.key(), &action) {
         Ok(c) => c,
@@ -78,7 +88,7 @@ async fn act(
         let name = runner.name();
         let answer = json!({"ok": true, "running": true, "act": name});
         tokio::task::spawn_blocking(move || {
-            let said = runner.run(&w.root, &args);
+            let said = act::told(&action, runner.run(&w.root, &args));
             drop(claim); // free before the event: the page may act again on hearing it
             runner.finished(&name, &w.repo, &w.id, &action, &said);
         });

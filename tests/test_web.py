@@ -426,6 +426,19 @@ class WebTest(WebCase):
         self.assertEqual([(c["id"], c["group"]) for c in repo["coordinators"]], [("c1", "active")])
         self.assertEqual(repo["counts"], {"needs": 1, "ready": 1, "running": 1})
 
+    def test_each_repository_says_how_many_of_max_running_work_and_how_many_wait_for_a_slot(self):
+        self.bp("up")
+        self.bp("config", "--max-running", "2")
+        for n in range(1, 6):
+            self.bp("add", f"Task {n}", "--brief", "Do it.")
+        self.set_task("BP-1", "working")
+        self.set_task("BP-2", "review")  # takes no slot
+        self.set_fields("BP-4", after=["BP-1"])  # waits on BP-1, not a slot
+        self.set_task("BP-5", "done")
+        self.serve()
+        repo, = json.loads(self.request("/api/fleet")[2])["repos"]
+        self.assertEqual(repo["running"], {"now": 1, "max": 2, "queued": 1})
+
     def test_a_coordinators_liveness_comes_from_rex(self):
         self.bp("up")
         self.serve()
