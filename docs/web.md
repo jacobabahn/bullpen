@@ -197,8 +197,8 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   its limits, Enter sets the usual. The list keeps its place meanwhile. A window too small
   for the width shows what fits, and a bigger one has it back.
 - **⌘K** (ctrl-K) finds any row by ID, title or repository, in the server's groups (Needs
-  you, Active, Done); its first row is Mission (found by its name too), and the next the
-  next that needs you. **n** ([Keys](#keys))
+  you, Active, Done); its first row is Mission (found by its name too), then the next
+  that needs you. **n** ([Keys](#keys))
   goes straight there, and on to the next each time: what needs you or stopped
   first, then what's ready or finished, then a coordinator blocked at a prompt. Going to a
   row opens its section.

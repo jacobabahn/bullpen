@@ -87,6 +87,8 @@ module.exports = {
     await v.sees("its options", () => [...document.querySelectorAll('.ib[data-m="ib bullpen/BP-31"] .opt')].map((o) => o.textContent),
       ["1Yes", "2No, and tell Claude what to do differently"]);
     t.is("read once", await v.run(() => stage.promptReads.filter((k) => k === "bullpen/BP-31").length), 1);
+    t.is("side by side, each as wide as its words", await v.run(() => { const [a, b] = document.querySelectorAll('.ib[data-m="ib bullpen/BP-31"] .opt');
+      return [a.getBoundingClientRect().top === b.getBoundingClientRect().top, a.offsetHeight < 40]; }), [true, true]);
     await v.click(`${ib("bullpen/BP-31")} [data-inpress="1"]`);
     await v.sees("pressed", () => stage.posts, ['bullpen/BP-31/answer {"key":"1","prompt":"ab12"}']);
     await v.sees("and said", () => document.querySelector('.ib[data-m="ib bullpen/BP-31"] .said').textContent, "Pressed 1 in its pane.");
@@ -162,6 +164,12 @@ module.exports = {
     t.is("nothing sideways", await phone.sideways(), []);
     await phone.click(".mission-h .back");
     await phone.sees("back to the list", () => document.getElementById("app").classList.contains("list"), true);
+  },
+
+  "Mission's styles are its own: a tour's code header keeps its line with no gap under it": async (t) => {
+    const v = await t.open("#mission");
+    t.is("a .fh outside Mission", await v.run(() => { const e = document.body.appendChild(Object.assign(document.createElement("div"), { className: "code" }));
+      e.innerHTML = '<div class="fh">x</div>'; return getComputedStyle(e.firstChild).marginBottom; }), "0px");
   },
 
   "Mission's text is at least 4.5:1, light and dark": async (t) => {
