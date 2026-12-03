@@ -6,7 +6,7 @@
 
 use rune::Cursor;
 use rune::tok::type_;
-use rune::{Color, El, Span, TextStyle, col, el, rich, row, text};
+use rune::{Color, El, Link, LinkPaint, Span, TextStyle, col, el, rich, row, text};
 use rune_kit::{Kit, Markdown};
 use serde_json::Value;
 
@@ -25,7 +25,7 @@ pub fn one(st: &App, item: &Value, p: &Pal, kit: &Kit) -> El {
         "said" => said(item, kit),
         "tools" => tools(st, &id, item, p),
         "brief" => brief(item, p),
-        "news" => news(st, &id, item, p),
+        "news" => news(st, item, p),
         "question" => question(st, item, p),
         "error" => error(&s(&item["text"]), p),
         "worked" | "compacted" | "interrupted" => divider(&s(&item["text"]), p),
@@ -179,10 +179,9 @@ pub fn news_of(st: &App, item: &Value) -> News {
     }
 }
 
-fn news(st: &App, id: &str, item: &Value, p: &Pal) -> El {
+fn news(st: &App, item: &Value, p: &Pal) -> El {
     let n = news_of(st, item);
-    let hovered = st.hovered_link.as_deref() == Some(id);
-    let (whole, spans) = first_line(&n, hovered, p);
+    let (whole, spans, link) = first_line(&n, p);
     let color = if n.task.is_some() { p.ink } else { p.ink2 };
     let mut first = rich(whole, spans)
         .key("news/first")
@@ -190,21 +189,11 @@ fn news(st: &App, id: &str, item: &Value, p: &Pal) -> El {
         .color(color)
         .wrap_anywhere()
         .selectable(true);
-    if let Some(task) = n.task.clone() {
-        let id = id.to_string();
+    if let (Some(task), Some(link)) = (n.task.clone(), link) {
         first = first
-            .role("link")
-            .label(format!("Open {}", task.id))
-            .focusable(true)
-            .cursor(Cursor::Pointer)
-            .on_hover_change(move |s: &mut App, inside, _| {
-                if inside {
-                    s.hovered_link = Some(id.clone());
-                } else if s.hovered_link.as_deref() == Some(id.as_str()) {
-                    s.hovered_link = None;
-                }
-            })
-            .on_press_tx(move |s: &mut App, tx| {
+            .link(link)
+            .link_cursor(Cursor::Pointer)
+            .on_link(move |s: &mut App, _, tx| {
                 s.open(task.clone());
                 if !tx.by_keys() {
                     tx.focus("say", false);
@@ -242,14 +231,16 @@ fn news(st: &App, id: &str, item: &Value, p: &Pal) -> El {
         .child(words)
 }
 
-pub fn first_line(n: &News, hovered: bool, p: &Pal) -> (String, Vec<Span>) {
+pub fn first_line(n: &News, p: &Pal) -> (String, Vec<Span>, Option<Link>) {
     let lead = format!("{FROM}\u{2002}");
     let whole = format!("{lead}{}", n.first);
-    let mut spans = vec![Span::new(0, FROM.len()).size(11.5).weight(600.0).color(p.ink3)];
-    if n.task.is_some() && hovered {
-        spans.push(Span::new(lead.len(), whole.len()).underline(p.ink));
-    }
-    (whole, spans)
+    let spans = vec![Span::new(0, FROM.len()).size(11.5).weight(600.0).color(p.ink3)];
+    let link = n.task.as_ref().map(|task| {
+        Link::new(lead.len()..whole.len(), task.key())
+            .label(format!("Open {}", task.id))
+            .hover(LinkPaint::new().underline(p.ink))
+    });
+    (whole, spans, link)
 }
 
 fn brief(item: &Value, p: &Pal) -> El {
@@ -567,7 +558,7 @@ fn option(n: usize, label: &str, about: &str, on: bool, p: &Pal) -> El {
         words = words.child(text(about).font(TextStyle::new(12.5, 400.0)).color(p.ink2).wrap());
     }
     let r = row()
-        .key("question/option")
+        .key(format!("question/option/{n}"))
         .label(if on {
             format!("{label}: chosen")
         } else {

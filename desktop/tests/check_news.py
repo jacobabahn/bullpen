@@ -20,25 +20,26 @@ def part(tree, item, key):
     return found[0] if found else None
 
 
-def news_card(tmp, theme):
-    name = f"news_{theme}"
-    events = [
-        {"t": 0.5, "type": "tap", "key": "row/lanternroom/c1", "wait_s": 5},
-        {"t": 1.6, "type": "mark", "name": "chat"},
-        {"t": 1.7, "type": "move", "key": "item/news1"},
-        {"t": 2.0, "type": "move", "key": "news/first"},
-        {"t": 2.3, "type": "mark", "name": "hover"},
-        {"t": 2.4, "type": "tap", "key": "news/first", "wait_s": 5},
-        {"t": 3.4, "type": "mark", "name": "end"},
-    ]
+def trees(tmp, name, theme, events):
+    marks = [e["name"] for e in events if e["type"] == "mark"]
     port, log, standin = own_standin(tmp, name)
     try:
-        chat, hover, end, _ = run(port, tmp, name, events + [{"t": 3.5, "type": "mark", "name": "last"}], theme,
-                                  ["chat", "hover", "end"])
+        found = run(port, tmp, name, events + [{"t": events[-1]["t"] + 0.1, "type": "mark", "name": "last"}], theme, marks)
     finally:
         standin.kill()
         standin.wait()
         log.close()
+    return dict(zip(marks, found))
+
+
+OPEN = [
+    {"t": 0.5, "type": "tap", "key": "row/lanternroom/c1", "wait_s": 5},
+    {"t": 2.8, "type": "wheel", "key": "chat/items", "dy": 4000},
+]
+
+
+def news_card(tmp, theme):
+    chat = trees(tmp, f"news_{theme}", theme, OPEN + [{"t": 3.4, "type": "mark", "name": "chat"}])["chat"]
     c = THEMES[theme]
     keys = by_key(chat)
     card = keys["item/news1"]
@@ -48,23 +49,50 @@ def news_card(tmp, theme):
     first = part(chat, "item/news1", "news/first")
     check(f"{theme}: its mark is the named task's own, 13 pt, at its top left",
           mark is not None and mark["label"] == "stopped" and mark["rect"][2:] == [13, 13]
-          and mark["rect"][0] == card["rect"][0] + 13 and mark["rect"][1] > card["rect"][1] + 9 and mark["rect"][1] < first["rect"][1] + 6)
-    check(f"{theme}: it says bullpen, then its first line, in ink, as a link to its task",
-          first["text"] == "bullpen LR-4 stopped: its agent exited." and first.get("role") == "link"
-          and first.get("color") == c["ink"] and first["rect"][0] > mark["rect"][0] + 13)
+          and mark["rect"][0] == card["rect"][0] + 13 and mark["rect"][1] > card["rect"][1] + 9
+          and mark["rect"][1] < first["rect"][1] + 6)
+    check(f"{theme}: it says bullpen, then its first line, in ink",
+          first["text"] == "bullpen\u2002LR-4 stopped: its agent exited." and first.get("color") == c["ink"]
+          and first["rect"][0] > mark["rect"][0] + 13)
     more = part(chat, "item/news2", "news/more")
     check(f"{theme}: news with several lines has the rest under its first, in the monospace face",
           more is not None and more["text"] == "-Ask first.\n+Ask before you merge."
           and more["rect"][1] > part(chat, "item/news2", "news/first")["rect"][1] and more.get("color") == c["ink2"])
     lone = part(chat, "item/news3", "news/first")
     check(f"{theme}: news naming no task is marked done and links nowhere, in the quieter ink",
-          part(chat, "item/news3", "news/mark")["label"] == "done" and lone.get("role") != "link"
+          part(chat, "item/news3", "news/mark")["label"] == "done" and not lone.get("links")
           and lone.get("color") == c["ink2"] and part(chat, "item/news3", "news/more") is None)
-    check(f"{theme}: the link takes a hand under the pointer",
-          part(hover, "item/news1", "news/first").get("cursor") == "pointer")
-    check(f"{theme}: pressing it opens the task's chat, as its row does",
-          by_key(end)["head/under"]["text"].startswith("LR-4 · Stopped"))
+    link = by_key(chat).get("lanternroom/LR-4", {})
+    check(f"{theme}: only the first line's words are the link to its task",
+          link.get("role") == "link" and link.get("text") == "LR-4 stopped: its agent exited."
+          and link["rect"][0] > first["rect"][0] + 40)
+    pointing(tmp, theme, first["rect"], link["rect"])
     return chat
+
+
+def pointing(tmp, theme, rect, link):
+    """Only the first line's words are the link: not "bullpen" before them, nor the card's
+    empty space after them."""
+    x, y, w, h = rect
+    mid = y + h / 2
+    at = trees(tmp, f"news_{theme}_pointing", theme, OPEN + [
+        {"t": 3.5, "type": "move", "x": x + 8, "y": mid},
+        {"t": 3.8, "type": "mark", "name": "lead"},
+        {"t": 3.9, "type": "tap", "x": x + 8, "y": mid},
+        {"t": 4.0, "type": "move", "x": x + w - 10, "y": mid},
+        {"t": 4.2, "type": "mark", "name": "blank"},
+        {"t": 4.3, "type": "tap", "x": x + w - 10, "y": mid},
+        {"t": 4.7, "type": "move", "x": link[0] + 20, "y": mid},
+        {"t": 5.0, "type": "mark", "name": "over"},
+        {"t": 5.1, "type": "tap", "x": link[0] + 20, "y": mid},
+        {"t": 6.1, "type": "mark", "name": "end"},
+    ])
+    cursor = lambda tree: tree["pointer"]["cursor"]
+    check(f"{theme}: over bullpen, or the space after the first line, the pointer is no hand and a press opens nothing",
+          cursor(at["lead"]) != "pointer" and cursor(at["blank"]) != "pointer"
+          and by_key(at["over"])["head/under"]["text"].startswith("c1 ·"))
+    check(f"{theme}: over the first line's words it's a hand, and a press opens the task's chat, as its row does",
+          cursor(at["over"]) == "pointer" and by_key(at["end"])["head/under"]["text"].startswith("LR-4 · Stopped"))
 
 
 def other_kinds(chat, theme):

@@ -37,8 +37,9 @@ way, in `desktop/src/items.rs`:
   first line, in ink when it names a task and links to that task's chat (pressed, it opens
   that row as a press on its sidebar row does; the pointer is a hand over it and it's
   underlined while the pointer is on it), in the second ink when it doesn't. Its other lines
-  (a diff, a guide's change) are under it in the monospace face, 12 pt, wrapped. The link is
-  the whole first line with "bullpen" before it, so a press on "bullpen" opens it too.
+  (a diff, a guide's change) are under it in the monospace face, 12 pt, wrapped. Only the
+  first line's words are the link (Rune's inline `Link`), as on the page: "bullpen" before
+  them and the card's space after them are plain text, which can be selected.
 - **The brief** it started from is a pill on the sidebar's colour: a page icon, "Started
   from its brief" and the file's name (which gives way when it's narrow), or "Started by
   bullpen".
@@ -478,7 +479,7 @@ certificates).
   Default order, new, gone and back, renumbered, the latest 50), where a drag lands and how
   fast the list scrolls near its edges, a snapshot heard during a drag, what's kept and read
   back, merging a
-  chat's items, what a news item names and links to, a pasted part, a call in words, a
+  chat's items, what a news item names and links to (its first line's words only), a pasted part, a call in words, a
   time said as the page says it, a question's answer, the stream's address, the generations, what's sent and when (one at a time,
   refused, unknown, Retry, Edit, its item), a prompt's presses, a POST's `Origin`, each
   state's action, the questions, an action's run to its `done` (another's, one before its
@@ -511,7 +512,8 @@ certificates).
   one queued (its item streamed before the answer) and taken in, reads a chat of each item
   kind (`desktop/tests/check_news.py`, lanternroom's c1: news naming a task, with several
   lines and naming none, its card's parts and colours light and dark, the link's hand and
-  the task's chat it opens; a pasted text's chip, a chat found by its title, an error, a
+  the task's chat it opens, and no hand and nothing opened over "bullpen" or the space after
+  the line; a pasted text's chip, a chat found by its title, an error, a
   question answered, a tool line running) and the brief's pill,
   presses a prompt's option and answers a coordinator's question, checks each state's
   strip and `⋯`, opens and closes the menu, asks and cancels, accepts with `a`, closes,

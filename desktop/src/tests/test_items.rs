@@ -91,15 +91,19 @@ fn a_questions_answer_is_read_from_its_answers() {
 }
 
 #[test]
-fn the_first_line_says_bullpen_small_and_is_underlined_only_under_the_pointer() {
+fn the_first_line_says_bullpen_small_and_links_only_its_own_words() {
     let st = app_on("orchard", "c1");
     let p = crate::theme::pal(false);
     let linked = news_of(&st, &json!({"text": "Ready", "task": "OR-7"}));
-    let (whole, spans) = first_line(&linked, false, &p);
+    let (whole, spans, link) = first_line(&linked, &p);
     assert_eq!(whole, "bullpen\u{2002}Ready");
     assert_eq!((spans.len(), spans[0].end, spans[0].size), (1, 7, Some(11.5)));
-    let (_, spans) = first_line(&linked, true, &p);
-    assert_eq!(spans[1].underline, Some(p.ink));
+    let link = link.expect("a link to OR-7");
+    assert_eq!(
+        (link.start as usize, link.end as usize),
+        (whole.len() - "Ready".len(), whole.len())
+    );
+    assert_eq!((link.id.as_str(), link.hover.underline), ("orchard/OR-7", Some(p.ink)));
     let lone = news_of(&st, &json!({"text": "Ready"}));
-    assert_eq!(first_line(&lone, true, &p).1.len(), 1);
+    assert!(first_line(&lone, &p).2.is_none());
 }

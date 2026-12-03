@@ -1,7 +1,7 @@
 //! The chat: a header saying what's open, then its items as bullpen web's page draws them
 //! (items.rs), what's sent until its item comes and the cards that ask (dock.rs), and the
-//! working line; the message box under it. The header's ⋯ is strip.rs's. Older items load when it's scrolled to the top. The
-//! tour, open, takes the place of all of it (tour_view.rs).
+//! working line; the message box under it. The header's ⋯ is strip.rs's. Older items load
+//! when it's scrolled to the top. The tour, open, takes the place of all of it (tour_view.rs).
 
 use rune::tok::type_;
 use rune::{El, ScrollSpec, col, el, row, text};
