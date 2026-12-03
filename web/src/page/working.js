@@ -28,7 +28,7 @@ function workingEl() {
 function works(sel) {
   return !!working.on && Date.now() - heardAt <= SILENT && !atPrompt(sel);
 }
-const atPrompt = (sel) => !!act.prompt && act.prompt.who === (isCoordId(sel.id) ? "coordinator" : sel.who);
+const atPrompt = (sel) => !!act.prompt && act.prompt.who === whoOf(sel);
 /** Was a message from here typed just now, or taken in before its answer came? */
 function onItsWay(sel) {
   const key = keyOf(sel), soon = working.soon;

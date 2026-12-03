@@ -19,6 +19,7 @@ const KEYS = [
     ["h l", "close or open its section (← → too, once in it)"],
     ["alt+↑ alt+↓", "on a header: move its section"],
     ["m", "Mission: the whole fleet"],
+    ["c", "on Mission: the chief's message box"],
     ["n", "open the next that needs you"],
     ["⌘K", "jump to any row (or ctrl-K)"],
   ]],
@@ -153,6 +154,7 @@ function letter(e) {
   if (Object.hasOwn(ACT_KEYS, e.key)) return pressAct(ACT_KEYS[e.key]);
   if (e.key === "n") goTo(nextNeeding());
   else if (e.key === "m") return goMission();
+  else if (e.key === "c") return toChief();
   else if (e.key === "t") return openThemes(true);
   else if (e.key === "i") return toBox();
   return e.key === "n";
@@ -178,6 +180,7 @@ function escape(typing) {
   else if (top === "question") confirmed(false);
   else if (top === "drawer") tourEscape() || closeDrawer();
   else if (typing) document.activeElement.blur();
+  else if (chief.drawer && onMission()) chiefDrawer(false);
   else return false;
   return true;
 }

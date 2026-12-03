@@ -39,7 +39,6 @@ struct Reader {
 #[derive(Debug, PartialEq)]
 pub struct Pane {
     root: String,
-    /// `--repo ROOT` names its repository (the chief's is no repository's)
     in_repo: bool,
     named: Vec<String>,
     reviewer: bool,

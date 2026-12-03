@@ -16,7 +16,7 @@ class ChiefWebTest(ActCase):
     def setUp(self):
         super().setUp()
         self.home = self.tmp / "home"
-        self.env["HOME"] = str(self.home)  # the server's ~/.claude/projects is the test's
+        self.env["HOME"] = str(self.home)
         self.env.pop("CLAUDE_CONFIG_DIR", None)
 
     def chief(self):
@@ -170,4 +170,4 @@ class ChiefWebTest(ActCase):
         status, out = self.post("/api/act/chief/c1/tell", {"text": "Hello"})
         self.assertEqual((status, out["said"]), (200, "typed to c1 in chief"))
         self.assertEqual(self.request("/api/chat/chief/c1")[0], 200)
-        self.assertEqual(self.request("/api/chat/chief")[0], 404)  # no chief was started
+        self.assertEqual(self.request("/api/chat/chief")[0], 404)

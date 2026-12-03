@@ -18,16 +18,12 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// How many of the log's entries a page of it has.
 pub const LOG_PAGE: usize = 50;
 
-/// The chief's folder, from the snapshot; None when no chief was ever started.
 pub fn folder(snapshot: &Value) -> Option<PathBuf> {
     snapshot["chief"]["folder"].as_str().map(PathBuf::from)
 }
 
-/// Whom the chief's actions are for: they run in its folder, or before any chief was
-/// started (Start) in the state folder.
 pub fn whose(snapshot: &Value, state: &Path) -> Whose {
     Whose {
         repo: String::new(),
@@ -39,7 +35,6 @@ pub fn whose(snapshot: &Value, state: &Path) -> Whose {
     }
 }
 
-/// The command an action on the chief runs; Err for a request that's wrong.
 pub fn command(action: &str, body: &Value) -> Result<Vec<String>, String> {
     let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<String>>();
     Ok(match action {
@@ -77,7 +72,6 @@ pub fn command(action: &str, body: &Value) -> Result<Vec<String>, String> {
     })
 }
 
-/// The command that answers an ask (`yes` or `no`); Err when the request is wrong.
 pub fn answer(ask: &str, said: &str) -> Result<Vec<String>, String> {
     let is_ask = ask.len() > 1 && ask.starts_with('A') && ask[1..].chars().all(|c| c.is_ascii_digit());
     if !is_ask {
@@ -89,11 +83,6 @@ pub fn answer(ask: &str, said: &str) -> Result<Vec<String>, String> {
     }
 }
 
-// ---------- its log ----------
-
-/// A page of the log, newest first: the LOG_PAGE entries before the one at byte `before`
-/// (or the end), each with `at`, where its line starts: `{entries, more}`. A line that
-/// doesn't parse is left out.
 pub fn log_page(folder: &Path, before: Option<u64>) -> Value {
     let (lines, more) = last_lines(&folder.join("log.jsonl"), before, LOG_PAGE);
     let entries: Vec<Value> = lines
@@ -110,9 +99,6 @@ pub fn log_page(folder: &Path, before: Option<u64>) -> Value {
     json!({"entries": entries, "more": more})
 }
 
-/// The last n whole lines before byte `before` (a line's start, or the end), each with where
-/// it starts, and whether there are earlier ones. Read from there back, a block at a time:
-/// the log is never pruned. A last line not yet ended is left out: it's being written.
 fn last_lines(path: &Path, before: Option<u64>, n: usize) -> (Vec<(u64, String)>, bool) {
     const BLOCK: u64 = 16 * 1024;
     let Ok(mut f) = std::fs::File::open(path) else {
@@ -132,7 +118,7 @@ fn last_lines(path: &Path, before: Option<u64>, n: usize) -> (Vec<(u64, String)>
     let mut lines = Vec::new();
     let mut at = start;
     for (i, piece) in buf.split_inclusive(|&b| b == b'\n').enumerate() {
-        let cut = i == 0 && start > 0; // it may begin mid-line
+        let cut = i == 0 && start > 0;
         let text = String::from_utf8_lossy(piece).trim().to_string();
         if !cut && piece.ends_with(b"\n") && !text.is_empty() {
             lines.push((at, text));
@@ -144,9 +130,6 @@ fn last_lines(path: &Path, before: Option<u64>, n: usize) -> (Vec<(u64, String)>
     (lines.split_off(skip), more)
 }
 
-// ---------- its asks ----------
-
-/// The asks that wait, polled while a stream watches the chief: one poll however many do.
 #[derive(Clone)]
 pub struct Asks(Arc<Polls>);
 
@@ -166,8 +149,6 @@ impl Asks {
     }
 }
 
-/// The asks that wait now, with `void` (`bullpen chief asks --json`); none without a chief
-/// or while the snapshot says none waits; None when they couldn't be read.
 pub fn waiting(runner: &Runner, snapshot: &Value) -> Option<Value> {
     let Some(dir) = folder(snapshot).filter(|_| snapshot["chief"]["asks"].as_u64().unwrap_or(0) > 0) else {
         return Some(json!([]));

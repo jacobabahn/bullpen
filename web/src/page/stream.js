@@ -20,9 +20,10 @@ function watch(sel, dropped = false) {
   heardAt = Date.now();
   const key = keyOf(sel), q = [];
   watched = key;
-  if (sel) q.push(`watch=${enc(sel.repo)}/${enc(sel.id)}${isCoordId(sel.id) ? "" : "/" + sel.who}`);
+  if (isChief(sel)) q.push("watch=chief");
+  else if (sel) q.push(`watch=${enc(sel.repo)}/${enc(sel.id)}${isCoordId(sel.id) ? "" : "/" + sel.who}`);
   if (sel && sel.view === "term") q.push("screen=1");
-  if (!sel && onMission() && panelQuery()) q.push(`panels=${panelQuery()}`);
+  if (onMission() && panelQuery()) q.push(`panels=${panelQuery()}`);
   if (sel && chat && chat.key === key && chat.state === "ok" && chat.cursor != null) {
     q.push(`cursor=${chat.cursor}`);
     if (chat.transcript) q.push(`transcript=${enc(chat.transcript)}`);
@@ -63,6 +64,8 @@ function watch(sel, dropped = false) {
   on("page", true, heardPage);
   on("done", true, heardDone);
   on("mission", false, heardMission);
+  on("asks", false, heardAsks);
+  on("chief-log", false, heardLog);
   on("prompt", false, heardPrompt);
   on("suggestion", false, heardSuggestion);
   on("working", false, heardWorking);
@@ -137,6 +140,7 @@ function setFleet(f) {
   drawSide();
   if (revealed) showRow();
   drawHead();
+  chiefFleet();
   actFleet();
   if (first) drawSends(false); // a reply from before a load: whether its card went is known now
   drawUpdate();

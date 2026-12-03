@@ -8,7 +8,7 @@ let charWidth = 0; // a character's width in the screen's face at 1px, measured 
 /** >_ in place of the chat: whose pane it is, its screen, and under it the prompt's
  * keys and the line to type to it. */
 function termView(sel, isCoord) {
-  const whose = isCoord ? `${sel.id}'s pane` : `${sel.id}'s ${sel.who} pane`;
+  const whose = isChief(sel) ? "the chief's pane" : isCoord ? `${sel.id}'s pane` : `${sel.id}'s ${sel.who} pane`;
   return [
     h("div", { class: "term-bar" }, h("span", { class: "live on" }), h("span", {}, `Live from Rex: ${whose}`), h("span", { class: "at num", id: "screen-at" })),
     h("div", { class: "term", id: "term" }, h("pre", { class: "screen", id: "screen" })),

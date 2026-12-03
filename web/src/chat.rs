@@ -39,7 +39,6 @@ impl Target {
         })
     }
 
-    /// The chief's chat (chief.rs): no repository's.
     pub fn chief() -> Target {
         Target {
             repo: String::new(),
@@ -149,7 +148,6 @@ pub fn locate(snapshot: &Value, t: &Target) -> Result<Where, Missing> {
     })
 }
 
-/// The chief's chat: its own conversation, in its folder, named `bullpen: chief`.
 fn chief(snapshot: &Value) -> Result<Where, Missing> {
     let c = &snapshot["chief"];
     if !c.is_object() {

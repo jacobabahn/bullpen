@@ -77,6 +77,7 @@ function moreEl(r) {
  * place: what's pressed, the keyboard's place and the open menu aren't lost to it. */
 function drawHead() {
   const sel = route(), old = document.querySelector(".head");
+  if (isChief(sel)) return drawChief();
   if (!sel || !old) return;
   const on = document.activeElement, inMenu = !!on && !!on.closest("#menu");
   const toEnd = keepEnd(), r = rowFor(sel);
@@ -128,7 +129,7 @@ function menuKey(e) {
 
 document.addEventListener("click", (e) => {
   if (e.target.closest("#more")) return openMenu(!menuOn);
-  const term = e.target.closest('.head [data-m="term"]'), sel = term && route();
+  const term = e.target.closest('.head [data-m="term"], .chief-h [data-m="term"]'), sel = term && route();
   if (sel) location.hash = hashOf(sel.repo, sel.id, isCoordId(sel.id) ? "worker" : sel.who, sel.view === "term" ? "chat" : "term");
 });
 document.addEventListener("pointerdown", (e) => {

@@ -22,7 +22,9 @@ const act = {
 const enc = encodeURIComponent;
 const isCoordId = (id) => /^c\d+$/.test(id);
 const keyOfTask = (sel) => `${sel.repo}/${sel.id}`;
-const actUrl = (sel, action) => `/api/act/${enc(sel.repo)}/${enc(sel.id)}/${action}`;
+const actUrl = (sel, action) => (sel.ask ? `/api/act/chief/asks/${enc(sel.id)}/${action}` : isChief(sel) ? `/api/act/chief/${action}`
+  : `/api/act/${enc(sel.repo)}/${enc(sel.id)}/${action}`);
+const whoOf = (sel) => (isCoordId(sel.id) ? "coordinator" : isChief(sel) ? "chief" : sel.who);
 const MAC = !/iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
 const DOING = { accept: "Accepting…", drop: "Dropping…", start: "Starting…", resume: "Resuming…", tour: "Writing a tour…", send: "Sending comments…", up: "Starting…" };
 const whereNow = () => (onMission() ? "mission" : keyOf(route()));
@@ -312,7 +314,8 @@ function confirmed(yes) {
   if (!yes || !asked) return;
   if (c.action === "accept" && act.drawer && act.drawer.kind === "tour") closeDrawer(); // accepted from its end
   const on = c.where === "mission" ? c.t : undefined;
-  if (c.force) run("drop", { force: true }, on);
+  if (c.ask) run("yes", undefined, { repo: "", id: c.ask, ask: true });
+  else if (c.force) run("drop", { force: true }, on);
   else run(c.action, undefined, on);
 }
 

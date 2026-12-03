@@ -69,6 +69,10 @@ function itemEl(item, sel) {
       return h("div", { class: "msg me coord" }, h("div", {},
         h("div", { class: "bubble" }, h("span", { class: "who" }, from), parts(item)), h("div", { class: "meta num" }, clock(item.at))));
     }
+    case "chief":
+      return h("div", { class: "msg me coord chief-says" }, h("div", {},
+        h("div", { class: "bubble" }, h("span", { class: "who" }, "The chief"), parts(item)), h("div", { class: "meta num" }, clock(item.at))));
+    case "logged": return loggedItem(item);
     case "queued":
       return queuedEl(item, sel);
     case "news": return newsItem(item, sel);
@@ -84,6 +88,7 @@ function itemEl(item, sel) {
 
 // ---------- the chat: drawing ----------
 function rowFor(sel) {
+  if (isChief(sel)) return chiefRow();
   return sel && rows.find((r) => isSel(r, sel));
 }
 
@@ -129,7 +134,7 @@ function drawItems(toEnd) {
       kids.push(h("div", { class: "empty" }, h("b", {}, "No chat to show"),
         chat.source === "none" ? chat.why || (onAgy() ? "Its Antigravity transcript wasn't found: it may not have started." : "Its Claude Code transcript wasn't found: it may not have started, or it isn't Claude Code.") : "Nothing has been said yet."));
     }
-    chat.items.forEach((item, i) => {
+    (isChief(sel) ? withLog(chat.items) : chat.items).forEach((item, i) => {
       const el = itemEl(item, sel);
       if (el) kids.push(el);
       if (i === 0 && chat.source === "title") {
@@ -149,8 +154,9 @@ function drawItems(toEnd) {
 // ---------- the chat: reading it ----------
 function chatUrl(sel, before) {
   const q = new URLSearchParams();
-  if (!/^c\d+$/.test(sel.id)) q.set("who", sel.who);
+  if (!/^c\d+$/.test(sel.id) && !isChief(sel)) q.set("who", sel.who);
   if (before) q.set("before", before);
+  if (isChief(sel)) return `/api/chat/chief?${q}`;
   return `/api/chat/${encodeURIComponent(sel.repo)}/${encodeURIComponent(sel.id)}?${q}`;
 }
 
@@ -159,6 +165,10 @@ function chatUrl(sel, before) {
  * picked, this one is being read once more, or the stream brought it meanwhile. */
 async function readChat(sel, again = false) {
   const key = keyOf(sel);
+  if (isChief(sel) && fleet && !fleet.error && !fleet.chief) {
+    chat = { key, state: "ok", items: [], source: "none" };
+    return true;
+  }
   const reread = again && chat && chat.key === key && chat.state === "error";
   if (!reread) chat = { key, state: "loading", items: [] };
   const mine = chat, was = mine.state;

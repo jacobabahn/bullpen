@@ -25,8 +25,7 @@ use std::time::{Duration, SystemTime};
 mod chief;
 pub use chief::Chief;
 
-/// Every known repo whose checkout is still there, by state folder, and the chief, once
-/// one was started with this state folder.
+/// Every known repo whose checkout is still there, by state folder, and the chief.
 #[derive(Debug, Clone, Default)]
 pub struct Fleet {
     pub repos: Vec<RepoState>,
@@ -393,8 +392,7 @@ impl Fleet {
         });
     }
 
-    /// The whole snapshot as JSON: {"repos": [...], "chief": {...} or null}, for `bullpen
-    /// repos --json`.
+    /// The whole snapshot as JSON: {"repos": [...], "chief"}, for `bullpen repos --json`.
     pub fn to_json(&self) -> Value {
         json!({
             "repos": self.repos.iter().map(RepoState::to_json).collect::<Vec<_>>(),

@@ -10,7 +10,7 @@ function offFor(sel) {
 
 function dock(sel, isCoord) {
   const to = isCoord ? `${sel.id}, ${sel.repo}'s coordinator` : `${sel.id}'s worker`;
-  const placeholder = act.instead ? "Tell it what to do instead" : `Message ${to}`;
+  const placeholder = act.instead ? "Tell it what to do instead" : isChief(sel) ? "Ask the chief" : `Message ${to}`;
   const off = offFor(sel);
   return h("div", { class: "dock", id: "dock" }, h("div", { class: "col" },
     sel.view === "term" ? h("div", { class: "keys", id: "keys", role: "group", "aria-label": "The prompt's keys", hidden: true }) : "",
@@ -32,8 +32,9 @@ function hintEl(sel, isCoord, off) {
   const now = worksNow(sel) ? " It's working: ⏎ queues it, ⌘⏎ (or ctrl+⏎) sends it now, cutting short what it writes or reads." : "";
   const words = act.hint ? act.hint.text
     : off ? "It isn't running: there's nothing to type to."
-    : act.prompt && act.prompt.who === (isCoord ? "coordinator" : sel.who)
+    : act.prompt && act.prompt.who === whoOf(sel)
       ? `Answer ${sel.view === "term" ? "its prompt with the keys" : "the card"} above first: nothing is typed into a prompt.`
+    : isChief(sel) ? `Typed into its pane as bullpen chief tell types it, on one line; c comes here from anywhere on Mission.${now}`
     : isCoord ? `Typed into its pane as bullpen say types it: once its input is empty, on one line.${now}`
     : sel.who === "reviewer" ? "This goes to its worker, as the board's t does: on one line."
     : `Typed into its pane as bullpen tell types it, on one line; never into something half-typed there.${now}`;

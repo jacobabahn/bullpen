@@ -60,11 +60,11 @@ async function pressIn(r, key, label) {
 }
 
 function inboxEl(list) {
-  const repos = new Set(list.map((r) => r.repo)).size;
+  const repos = new Set(list.map((r) => r.repo)).size, asks = askRows(list);
   const sub = list.length ? `across ${repos === 1 ? "1 repository" : `${repos} repositories`}, the longest waiting first` : "";
   return h("section", { class: "block inbox-b", "aria-label": "Inbox", "data-m": "inbox" },
     h("div", { class: "fh" }, h("h3", {}, "Inbox"), sub ? h("span", { class: "sub" }, sub) : ""),
-    list.length ? h("div", { class: "inbox" }, list.map(inboxRow)) : h("div", { class: "calm-line" }, "Nothing needs you", h("span", {}, runningWords())));
+    list.length || asks.length ? h("div", { class: "inbox" }, asks, list.map(inboxRow)) : h("div", { class: "calm-line" }, "Nothing needs you", h("span", {}, runningWords())));
 }
 
 function inboxRow(r) {
@@ -78,7 +78,7 @@ function inboxRow(r) {
         h("span", { class: "t" }, coord ? `${r.id} is blocked at a prompt` : r.title)),
       words ? h("span", { class: "d" }, coord ? words : wordsEl(r, words)) : ""),
     h("div", { class: "acts" }, ageEl(r), inboxActs(r)),
-    answerOf(r));
+    answerOf(r), askLines(r));
 }
 
 function inboxActs(r) {
@@ -126,7 +126,8 @@ document.addEventListener("click", (e) => {
     if (b.disabled || !r) return;
     if (b.dataset.ib === "diff") return openDrawer("diff", r);
     if (b.dataset.ib === "accept") {
-      askFirst("accept", r);
+      const ask = asksOn(r).find((a) => !a.void && ownAnswer(r, a));
+      askFirst("accept", r, ask ? { ask: ask.id } : undefined);
       return drawConfirm();
     }
     return void run(b.dataset.ib, undefined, aimOf(r));

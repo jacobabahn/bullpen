@@ -70,7 +70,7 @@ function reveal(r) {
 
 /** Open what the row shown is in, once: the person may close it again. Whether it did. */
 function revealShown() {
-  const sel = route(), key = sel ? `${sel.repo}/${sel.id}` : "";
+  const sel = isChief(route()) ? null : route(), key = sel ? `${sel.repo}/${sel.id}` : "";
   if (sel) lastRow = { repo: sel.repo, id: sel.id };
   if (key === shownRow) return false;
   const r = rowFor(sel);

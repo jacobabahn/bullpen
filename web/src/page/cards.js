@@ -30,9 +30,10 @@ const asksFor = (r) => !!r && r.kind === "task" && r.status === "needs" && !!r.t
 function actCards(sel) {
   const out = [], r = rowFor(sel);
   if (asksFor(r)) out.push(askCard(sel, r));
+  if (isChief(sel)) out.push(...chief.asks.map(chiefAskCard));
   const p = act.prompt;
   if (p && !forQuestion(p)) {
-    const who = isCoordId(sel.id) ? "coordinator" : sel.who;
+    const who = whoOf(sel);
     if (p.who === who) out.push(promptCard(sel, p));
     else out.push(h("div", { class: "warnline" }, `Its ${p.who} is at a prompt: `, h("a", { href: hashOf(sel.repo, sel.id, p.who) }, `answer it in the ${p.who}'s chat`)));
   }

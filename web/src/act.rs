@@ -69,7 +69,6 @@ impl Runner {
         }
     }
 
-    /// The state folder it runs bullpen's commands with.
     pub fn state(&self) -> &Path {
         &self.state
     }
@@ -222,7 +221,6 @@ impl Whose {
         format!("{}/{}", self.repo, self.id)
     }
 
-    /// The chief's (chief.rs): no repository's, its ID `chief`.
     pub fn is_chief(&self) -> bool {
         self.repo.is_empty() && self.id == "chief"
     }
@@ -286,8 +284,7 @@ pub fn up(session: Option<String>) -> Vec<String> {
     v
 }
 
-/// The repo named and its task or coordinator id, from the snapshot as the page has it;
-/// or with no repo, the chief (`chief`), once one was started.
+/// The repo named and its task or coordinator id (or the chief), from the snapshot.
 pub fn whose(snapshot: &Value, repo: &str, id: &str) -> Option<Whose> {
     if repo.is_empty() {
         return (id == "chief" && crate::chief::folder(snapshot).is_some())

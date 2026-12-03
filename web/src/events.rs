@@ -353,8 +353,6 @@ async fn follow_poll(mut watching: polls::Watching, out: fn(Value) -> Out, tx: m
     }
 }
 
-/// Send the newest page of the chief's log on connecting, and again each time the snapshot
-/// says it grew, until the stream goes.
 async fn follow_log(mut latest: Latest, tx: mpsc::Sender<Out>) {
     let mut sent: Option<u64> = None;
     loop {

@@ -107,4 +107,8 @@ const panels = () => ({
   },
 });
 
-module.exports = { NOW, iso, task, coord, repo, review, ready, LONG, PR, fleet, blocked, many, counted, CHAT, panels };
+const chiefOf = (state = "idle", more = {}) => ({ state, alive: state !== "gone", block: "bc", text: "", at: NOW / 1000,
+  chat: { session: "cs", since: iso(90) }, folder: "/state/chief", hold: null, asks: 0, log: 0, ...more });
+const withChief = (state, more, f = fleet()) => Object.assign(f, { chief: chiefOf(state, more) });
+
+module.exports = { chiefOf, withChief, NOW, iso, task, coord, repo, review, ready, LONG, PR, fleet, blocked, many, counted, CHAT, panels };

@@ -46,8 +46,7 @@ pub type Latest = watch::Receiver<Arc<Snapshot>>;
 pub enum Heard {
     /// something under the state folder changed
     Changed,
-    /// coordinators' liveness: (repo's state folder, coordinator's ID) -> alive; the
-    /// chief's is ("", "chief")
+    /// coordinators' liveness: (repo's state folder, coordinator's ID) -> alive; the chief's ("", "chief")
     Alive(HashMap<(String, String), bool>),
 }
 

@@ -24,8 +24,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// What the routes share: the snapshot, the transcripts read, what runs bullpen's
-/// commands for the page (act.rs), what was sent from it (sends.rs), the screens,
-/// suggestions and turns polled, Mission's panels, and the chief's asks polled (chief.rs).
+/// commands for the page (act.rs), what was sent from it (sends.rs), and what's polled for it.
 #[derive(Clone)]
 pub struct App {
     pub latest: Latest,
@@ -82,7 +81,6 @@ async fn chat_page(
     }
 }
 
-/// A page of the chief's chat, as any agent's.
 async fn chief_chat(State(app): State<App>, Query(q): Query<HashMap<String, String>>) -> Response {
     chat_of(app, Target::chief(), q.get("before").cloned()).await
 }
@@ -138,7 +136,6 @@ async fn screen_of(app: App, target: Target) -> Response {
     }
 }
 
-/// A page of the chief's log, newest first: the last, or those before the entry at `before`.
 async fn chief_log(State(app): State<App>, Query(q): Query<HashMap<String, String>>) -> Response {
     let before = match q.get("before").map(|b| b.parse::<u64>()) {
         None => None,
@@ -160,7 +157,6 @@ async fn chief_log(State(app): State<App>, Query(q): Query<HashMap<String, Strin
     }
 }
 
-/// The chief's asks that wait, with `void`.
 async fn chief_asks(State(app): State<App>) -> Response {
     let snapshot: Value = serde_json::from_str(&app.latest.borrow().json).unwrap_or_default();
     let runner = app.runner.clone();

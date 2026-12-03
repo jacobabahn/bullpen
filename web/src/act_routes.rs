@@ -37,8 +37,7 @@ fn refused(status: StatusCode, error: impl Into<String>) -> Response {
     Answer::refused(status, error).into_response()
 }
 
-/// Whom a route names, from the snapshot now; a 404 when it names nothing. The chief is
-/// named even before one was started, so Start can start it.
+/// Whom a route names, from the snapshot now (the chief even before it starts); else a 404.
 fn named(app: &App, repo: &str, id: &str) -> Result<Whose, Answer> {
     let snapshot: Value = serde_json::from_str(&app.latest.borrow().json).unwrap_or_default();
     if repo.is_empty() && id == "chief" {
@@ -81,7 +80,6 @@ async fn act(
     act_on(app, repo, id, action, body).await
 }
 
-/// An action on the chief, as any agent's.
 async fn act_chief(State(app): State<App>, Path(action): Path<String>, Json(body): Json<Value>) -> Response {
     act_on(app, String::new(), "chief".into(), action, body).await
 }
@@ -197,8 +195,6 @@ async fn run_send(app: &App, repo: &str, id: &str, action: &str, body: &Value) -
     }
 }
 
-/// The person's answer to one of the chief's asks: `chief yes A3` runs the act it asked
-/// for, so it ends as a `done` event (its `task` the ask); `chief no A3` answers at once.
 async fn answer_ask(
     State(app): State<App>,
     Path((ask, answer)): Path<(String, String)>,
@@ -232,7 +228,6 @@ async fn answer_ask(
     Json(said.json()).into_response()
 }
 
-/// The chief's prompt now: the card, or null.
 async fn read_chief_prompt(State(app): State<App>) -> Response {
     match named(&app, "", "chief") {
         Ok(w) => Json(prompt::read(&app.runner, &w).await).into_response(),

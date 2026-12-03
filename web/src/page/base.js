@@ -1,6 +1,7 @@
 // bullpen web's page (docs/prd/web.md): what every script here uses: what the page knows
 // (its state), elements and icons, the board's marks and words, times, and the hash that
-// says what's shown (#mission, #repo/BP-3, #repo/BP-3/reviewer, #repo/c1, with /term its screen).
+// says what's shown (#mission, #repo/BP-3, #repo/BP-3/reviewer, #repo/c1, with /term its screen;
+// on Mission, what's shown is the chief's chat, #mission/term its screen).
 // The scripts are plain ones sharing one scope, run in index.html's order, this one first
 // and app.js, which starts the page, last. The page draws what the server sends and
 // decides little itself: the groups, the board's words and the chat items are the
@@ -119,15 +120,18 @@ const stamp = (s) => (s ? Date.parse(s) || 0 : 0);
 
 // ---------- where we are: the hash ----------
 const MISSION = "#mission";
-const onMission = () => location.hash === MISSION;
-/** {repo, id, who, view} from #repo/ID[/reviewer][/term], or null. */
+const onMission = () => location.hash === MISSION || location.hash === `${MISSION}/term`;
+const isChief = (sel) => !!sel && sel.repo === "" && sel.id === "chief";
+/** {repo, id, who, view} from #repo/ID[/reviewer][/term], or null; on Mission, the chief's. */
 function route() {
+  if (onMission()) return { repo: "", id: "chief", who: "worker", view: location.hash.endsWith("/term") ? "term" : "chat" };
   const parts = location.hash.slice(1).split("/").filter(Boolean).map(decodeURIComponent);
   if (parts.length < 2) return null;
   const view = parts.length > 2 && parts[parts.length - 1] === "term" ? "term" : "chat";
   return { repo: parts[0], id: parts[1], who: parts[2] === "reviewer" ? "reviewer" : "worker", view };
 }
 function hashOf(repo, id, who, view) {
+  if (isChief({ repo, id })) return MISSION + (view === "term" ? "/term" : "");
   return "#" + [repo, id].map(encodeURIComponent).join("/") + (who === "reviewer" ? "/reviewer" : "") + (view === "term" ? "/term" : "");
 }
 const keyOf = (r) => r && `${r.repo}/${r.id}/${r.who}`;

@@ -10,17 +10,11 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default)]
 pub struct Chief {
-    /// its pane, as a coordinator's (`id` is "chief")
     pub pane: Coordinator,
-    /// <state>/chief: its folder, where it runs and its safeguards' files are
     pub folder: PathBuf,
-    /// chief.json: its session, pane, conversation (`chat`, `chat_at`) and `started`
     pub record: Obj,
-    /// chief/hold.json, while it's on hold
     pub hold: Option<Obj>,
-    /// how many of its asks (chief/asks/A3.json) wait for the person's answer
     pub asks: usize,
-    /// chief/log.jsonl's length in bytes: it only grows
     pub log: u64,
 }
 
@@ -54,9 +48,6 @@ impl Reader {
 }
 
 impl Chief {
-    /// `{state, alive, block, text, at, chat: {session, since}, folder, hold, asks, log}`:
-    /// `state` is its pane's word (working, idle, blocked, gone, unknown), `chat` its own
-    /// conversation as a coordinator's is in the snapshot, `hold` hold.json or null.
     pub fn to_json(&self) -> Value {
         let since = Some(s(&self.record, "chat_at"))
             .filter(|t| !t.is_empty())

@@ -1,6 +1,7 @@
 // Mission (docs/prd/mission-web.md): the page's home, #mission. The whole fleet in the main
 // part: a header with mission control's top line, then the inbox (inbox.js), a card for
-// each repository and the panels (panels.js), with the chief's column beside them, which says no chief runs. Its row
+// each repository, the panels (panels.js) and the chief's log, with the chief's column
+// beside them (chief.js). Its row
 // heads the sidebar, `m` goes to it, and ⌘K lists it first. Drawn from the snapshot alone,
 // and patched in place as it changes, as the sidebar is.
 "use strict";
@@ -14,7 +15,7 @@ function goMission() {
 function totals() {
   const open = rows.filter((r) => r.kind === "task" && r.group !== "done");
   const n = (...sts) => open.filter((r) => sts.includes(r.status)).length;
-  return { blocked: rows.filter((r) => r.kind === "coordinator" && r.status === "blocked").length, needs: n("needs", "stopped"),
+  return { blocked: rows.filter((r) => r.kind === "coordinator" && r.status === "blocked").length, needs: n("needs", "stopped"), asks: (chiefNow() || {}).asks || 0,
     ready: n("ready", "finished"), running: n("working", "review"), open: open.length, repos: fleet && !fleet.error ? (fleet.repos || []).length : 0 };
 }
 
@@ -26,6 +27,7 @@ function topLine() {
   const t = totals(), out = [];
   if (t.blocked) out.push(h("span", { class: "warn" }, `${t.blocked} ${t.blocked === 1 ? "coordinator" : "coordinators"} blocked`));
   if (t.needs) out.push(h("span", { class: "warn" }, countWords("amber", t.needs)));
+  if (t.asks) out.push(h("span", { class: "warn" }, `the chief asks ${t.asks}`));
   if (t.ready) out.push(h("span", {}, countWords("green", t.ready)));
   if (runningWords(t)) out.push(h("span", {}, runningWords(t)));
   out.push(h("span", {}, t.repos === 1 ? "1 repo" : `${t.repos} repos`));
@@ -33,8 +35,10 @@ function topLine() {
 }
 
 function missionWords() {
-  const n = tally(rows), waits = KINDS.slice(0, 2).filter((k) => n[k]).map((k) => countWords(k, n[k])).join(" · ");
-  return [waits ? h("b", {}, waits) : fleet && !fleet.error ? "Nothing needs you" : "", n.green ? ` · ${countWords("green", n.green)}` : ""];
+  const n = tally(rows), c = chiefNow(), asks = c && c.asks ? [`the chief asks ${c.asks}`] : [];
+  const waits = [...KINDS.slice(0, 2).filter((k) => n[k]).map((k) => countWords(k, n[k])), ...asks].join(" · ");
+  return [waits ? h("b", {}, waits) : fleet && !fleet.error ? "Nothing needs you" : "", n.green ? ` · ${countWords("green", n.green)}` : "",
+    c ? ` · chief ${(COORD[c.state] || c.state || "").toLowerCase()}` : ""];
 }
 
 function missionRow() {
@@ -51,7 +55,7 @@ function missionHead() {
     h("a", { class: "back", href: "#", "aria-label": "All coordinators and tasks" }, svg(ICON.back)),
     h("div", { class: "head-main" }, h("h1", { class: "head-title" }, "Mission"),
       h("div", { class: "head-sub" }, h("div", { class: "about" }, fleet && !fleet.error ? topLine() : []))),
-    h("div", { class: "head-acts" }, h("span", { class: "time num" }, when)));
+    h("div", { class: "head-acts" }, h("span", { class: "time num" }, when), chiefBtn()));
 }
 
 function missionView() {
@@ -65,14 +69,7 @@ function fleetEls() {
   if (fleet.error) return [h("div", { class: "empty" }, h("b", {}, "bullpen's state can't be read"), fleet.error)];
   const list = inboxOf(rows);
   readPrompts(list);
-  return [inboxEl(list), reposEl(), panelsEl()];
-}
-
-function chiefEl() {
-  return h("aside", { class: "chief", "aria-label": "The chief" },
-    h("div", { class: "chief-h" }, mark("c-unknown"), h("div", { class: "tt" }, h("div", { class: "n" }, "Chief"), h("div", { class: "s" }, "Not running"))),
-    h("div", { class: "chief-none" }, h("b", {}, "No chief is running"),
-      "The chief is an agent of its own for every repository: it answers questions across them, and passes the work to each one's coordinator."));
+  return [inboxEl(list), reposEl(), panelsEl(), logEl()];
 }
 
 function drawMission() {
@@ -80,6 +77,7 @@ function drawMission() {
   if (!onMission() || !main.querySelector(".mission-h")) return;
   patch(main.querySelector(".mission-h"), missionHead());
   patchKids($("fleet"), fleetEls());
+  drawChief();
 }
 
 function reposInOrder() {

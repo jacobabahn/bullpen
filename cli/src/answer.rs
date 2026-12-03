@@ -188,8 +188,6 @@ pub fn cmd_answer(argv: &[String]) -> Res<i32> {
     Ok(0)
 }
 
-/// `answer --chief KEY`: the person presses an option of the chief's own prompt. Never the
-/// chief's own doing, nor a worker's or a reviewer's.
 fn answer_chief(a: &Args) -> Res<i32> {
     if persons::chief_here() {
         return fail(

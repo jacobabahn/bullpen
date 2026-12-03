@@ -54,9 +54,6 @@ pub fn named(cmd: &str, spec: &[Arg], a: &Args) -> Res<(Repo, Pane)> {
     }
 }
 
-/// With `--chief`, the chief's agent (never with a task's ID or `--coordinator`), as its
-/// record has it: `running`, only when its pane is there (else it fails); else as it's
-/// recorded, Rex not asked, for what runs every second. None without `--chief`.
 pub fn chief(cmd: &str, spec: &[Arg], a: &Args, running: bool) -> Res<Option<Agent>> {
     if !a.flag("--chief") {
         return Ok(None);

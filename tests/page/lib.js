@@ -53,6 +53,9 @@ function standIn({ fleet: first, chat, mission, storage, refuse, now }) {
     reads: [], // each chat read, by its address
     prompts: {},
     promptReads: [],
+    asks: [], log: { entries: [], more: false },
+    earlierLog: { entries: [], more: false }, logReads: [],
+
     opened: [], // each stream opened, by its address
     streams: new Set(), // the ones open now
     page: "v1", // the version of the page the server has: the one it's loaded with
@@ -86,6 +89,10 @@ function standIn({ fleet: first, chat, mission, storage, refuse, now }) {
       return json({ agent: { title: "", who: "worker" }, source: stage.source, items: stage.chat, cursor: 70, transcript: "t", more: stage.more });
     }
     if (at.startsWith("/api/diff/")) return json(stage.diff);
+    if (at.startsWith("/api/chief/log")) {
+      stage.logReads.push(u);
+      return json(stage.earlierLog);
+    }
     if (at.startsWith("/api/prompt/")) {
       const k = at.slice("/api/prompt/".length).split("/").map(decodeURIComponent).join("/");
       stage.promptReads.push(k);
@@ -113,6 +120,10 @@ function standIn({ fleet: first, chat, mission, storage, refuse, now }) {
         this.say("fleet", stage.fleet);
         const named = /[?&]panels=([^&]*)/.exec(url);
         if (named) this.say("mission", Object.fromEntries(decodeURIComponent(named[1]).split(",").map((k) => [k, stage.mission[k]])));
+        if (url.includes("watch=chief")) {
+          this.say("asks", stage.asks);
+          this.say("chief-log", stage.log);
+        }
         if (url.includes("screen=1")) this.say("screen", { at: new Date().toISOString(), ...stage.screen });
       }, 0);
     }
