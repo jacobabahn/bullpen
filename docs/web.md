@@ -261,7 +261,7 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
 
 ### Mission
 
-Mission (`web/src/page/mission.js`, its inbox `inbox.js`, its panels `panels.js`, the chief `chief.js`) is the page's
+Mission (`web/src/page/mission.js`, its inbox `inbox.js`, its panels `panels.js`, the chief `chief.js`, its tabs on a phone `tabs.js`) is the page's
 home, `#mission`: the whole fleet, as [mission control](mission.md) has it in Rex, from the
 snapshot, with the panels the server works out ([the design](prd/mission-web.md)). Its row heads the sidebar, above the first section, with
 what waits there in its words ("2 need you · 1 stopped · the chief asks 1 · 3 ready · chief working", the amber first), and the
@@ -298,14 +298,31 @@ first row.
 - **The chief's log**, last (once a chief was started): [The chief](chief.md#on-bullpen-web).
 - **The chief's column**, on the right ([The chief](chief.md#on-bullpen-web)). Under 1,100 px of main
   part it's a drawer from the right, opened by the header's **Chief** button (its mark,
-  and how many asks wait); on a phone, a link to `#mission` shows the fleet in one
-  column, with the back button to the list, and the Chief button.
+  and how many asks wait).
+- **On a phone** (720 px wide or less) the sidebar's list is still the first screen, with
+  Mission's row at its top, and Mission is a screen of three tabs under its header, with
+  the back button to the list:
+  - **Inbox**: the inbox, then the repositories' cards. The tab says how many rows the
+    inbox has.
+  - **Chief**: the chief's column, the whole screen, with its message box at the bottom,
+    clear of the home indicator. The tab has the chief's mark and how many of its asks wait;
+    `c` goes to it, and so does a press on an inbox row of an ask about no task (a
+    coordinator's prompt, say), whose card is in its chat.
+  - **Panels**: the panels that are on, one to a row, then the chief's log. Their switches
+    are the header's **⋯** menu (Usage limit, Throughput, Backlogs and PRs, Health, each
+    checked while it's on), which stays open while you switch, until `esc` or a press
+    elsewhere; each panel's ✕ switches it off too.
+
+  The tab you're on is kept in the browser (`mission-tab`), and each of Inbox and Panels
+  keeps where it was scrolled to while the page is open. The arrows go between the tabs.
+  Wider than a phone there are no tabs and no ⋯: the fleet and the chief are side by side,
+  or the chief is a drawer.
 
 ### The panels
 
 Mission's four panels (`web/src/page/panels.js`) are under the repositories' cards, two to
 a row (one when the fleet is under 600 px wide), with a row of switches over them, one a
-panel, and a ✕ on each that switches it off too. Which are off is kept in the browser
+panel (on a phone, the header's `⋯` menu: [Mission](#mission)), and a ✕ on each that switches it off too. Which are off is kept in the browser
 (`panels-off`), as the sidebar's order is; all four are on to begin with. The page asks
 only for those on: Mission's stream names them with `panels=` (none at all with every one
 off, and a chat's stream names none), and is opened again when a switch changes, so a panel
@@ -459,7 +476,7 @@ an agent's pane.
 | `↓` `↑` `←` `→` | the same as `j` `k` `h` `l`, once the keyboard is in the sidebar; `Home` and `End` are its first and last row |
 | `alt+↑` `alt+↓` | on a section's header, move the section one place up or down; the header keeps the keyboard, and its new place is said to a screen reader. Not for one in Quiet |
 | `m` | go to [Mission](#mission) |
-| `c` | on Mission: the cursor in [the chief](chief.md#on-bullpen-web)'s message box, its drawer opened first |
+| `c` | on Mission: the cursor in [the chief](chief.md#on-bullpen-web)'s message box, its drawer (on a phone, its tab) opened first |
 | `n` | open the next that needs you |
 | `⌘K` | jump to any row (or `ctrl-K`) |
 | `a` | ask to accept the task that's open, or to close a finished one |

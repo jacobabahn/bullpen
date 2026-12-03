@@ -99,7 +99,8 @@ On [bullpen web](web.md)'s [Mission](web.md#mission) the address is the chief's 
 working line, Send now, the suggested message, `>_` and cards for its prompts. Its
 composer types to it with `bullpen chief tell` ("Ask the chief"); `c` puts the cursor
 there from anywhere on Mission, opening the drawer first when it's one, and `esc`
-closes the drawer.
+closes the drawer. On a phone it's Mission's Chief tab, the whole screen
+([Mission](web.md#mission)).
 
 - **The snapshot's `chief`** is null until one was started, then `{state, alive, block,
   text, at, chat: {session, since}, folder, hold, asks, log}`: its pane's word (working,

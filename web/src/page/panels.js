@@ -53,7 +53,8 @@ function panelsEl() {
         return h("button", { class: "pswitch", type: "button", "aria-pressed": String(shown), "data-panel": p.key, "data-m": `sw ${p.key}`,
           title: shown ? `Hide ${p.name}` : `Show ${p.name}` }, h("span", { class: "pbox" }), p.name);
       }))),
-    on.length ? h("div", { class: "panels" }, on.map(panelEl)) : h("div", { class: "calm-line" }, "Every panel is off: a switch above shows it again."));
+    on.length ? h("div", { class: "panels" }, on.map(panelEl)) : h("div", { class: "calm-line" }, "Every panel is off: ",
+      h("span", { class: "wide-only" }, "a switch above shows it again."), h("span", { class: "phone-only" }, "⋯ shows it again.")));
 }
 
 function panelEl(p) {
@@ -236,7 +237,7 @@ const DRAW = { limit: limitPanel, stats: statsPanel, backlog: backlogPanel, heal
 
 document.addEventListener("click", (e) => {
   const sw = e.target.closest("[data-panel]");
-  if (sw) return setPanel(sw.dataset.panel, sw.getAttribute("aria-pressed") !== "true");
+  if (sw) return setPanel(sw.dataset.panel, !panelsOn().some((p) => p.key === sw.dataset.panel));
   const hide = e.target.closest("[data-hide]");
   if (hide) return setPanel(hide.dataset.hide, false);
   const check = e.target.closest("[data-check]");

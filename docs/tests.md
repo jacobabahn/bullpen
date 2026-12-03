@@ -96,6 +96,7 @@ python3 tests/page/run.py --page DIR      # another copy of web/src/page (a base
 | `sidebar` | the sections and rows, what's open and closed, the counts, `n` |
 | `mission` | Mission: what a page with no address opens, its row and `m`, the header's top line, the inbox's order and its rows' actions, the repositories' cards and Start, the chief's column, on a phone |
 | `chief` | the chief on Mission: its column with none started and Start, its chat with its log's items, its box and `>_`, an ask's card and its Yes and Not now, a void ask, the inbox's ask lines and rows, Hold and Release, its log newest first with Earlier and its fold, the drawer and `c`, a `Chief: ` bubble in a coordinator's chat |
+| `missionphone` | Mission on a phone: its three tabs, what each shows, kept, their counts and arrows, `c` and an ask's row to Chief, the chief's box at the bottom, the Panels menu in `⋯`, nothing sideways at 390 and 320 px, 44 px to press, contrast |
 | `panels` | Mission's panels: their switches and ✕, kept, a panel that's off never asked for, each panel drawn from the server's data, Keep and Drop, Check now |
 | `suggest` | the message Claude Code suggests: what shows it in the message box, takes it and puts it away |
 | `keys` | what each key does, the question, when letters do nothing, where the keyboard goes afterwards |

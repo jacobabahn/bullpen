@@ -101,7 +101,8 @@ const asDrawer = () => { const b = document.querySelector(".chief-btn"); return 
 
 function toChief() {
   if (!onMission()) return false;
-  if (asDrawer() && !chief.drawer) chiefDrawer(true);
+  if (tabbed()) showTab("chief");
+  else if (asDrawer() && !chief.drawer) chiefDrawer(true);
   if (!toBox()) {
     const b = $("chief").querySelector('[data-chief="start"]');
     if (b && !b.disabled) b.focus();

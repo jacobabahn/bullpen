@@ -440,8 +440,14 @@ with no chief; M4 to M7 add the chief, read-only first, acting last.
   ask's card is the question, its button named for what it runs ("Close, keep its
   branch", "Press 1"), and runs at once. The prompt's option is named by its key, as the
   ask keeps it, not its label.
-- **M8. Mission on a phone.** The three tabs, the composer over the home indicator, the
+- **M8. Mission on a phone.** Done ([bullpen web: Mission](../web.md#mission)). The three tabs, the composer over the home indicator, the
   Panels menu in `⋯`. *Tests:* the page's checks at phone width.
+  As built: the Panels tab has no row of switches, since its switches are the `⋯` menu's
+  (decision 20 says "their switches, then the panels"; this line says "the Panels menu in
+  `⋯`", and one place for them is the simpler). `⋯` is in Mission's header on a phone,
+  whichever tab is on, and the menu stays open while you switch. The tab you're on is kept in the
+  browser, and a press on an inbox row of an ask about no task opens the Chief tab, where its
+  card is, since the row has no chat of its own to open.
 
 M2 needs M1; M3 needs M2. M4 can go beside M1 to M3; M5 and M6 need M4 and go side by side
 (they touch different files: `news/` and the commands' checks); M7 needs M1, M5 and M6; M8

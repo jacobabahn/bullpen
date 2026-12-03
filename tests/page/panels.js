@@ -18,20 +18,20 @@ module.exports = {
     t.is("the stream asks for them", await v.run(asked), "limit,stats,backlog,health");
     await v.click(`${panel("stats")} [data-hide]`);
     await v.sees("its ✕ hides it", names, ["Usage limit", "Backlogs and PRs", "Health"]);
-    t.is("its switch is off", await v.run(() => document.querySelector('[data-panel="stats"]').getAttribute("aria-pressed")), "false");
+    t.is("its switch is off", await v.run(() => document.querySelector('.pswitch[data-panel="stats"]').getAttribute("aria-pressed")), "false");
     t.is("the stream asks for the rest", await v.run(asked), "limit,backlog,health");
-    await v.click('[data-panel="health"]');
+    await v.click('.pswitch[data-panel="health"]');
     await v.sees("so does its switch", names, ["Usage limit", "Backlogs and PRs"]);
     t.is("kept", await v.kept("panels-off"), ["stats", "health"]);
 
     const w = await t.open("#mission", { storage: { "panels-off": '["stats","health"]' } });
     t.is("a page opened later has them off", await w.run(names), ["Usage limit", "Backlogs and PRs"]);
     t.is("and never asks for them", await w.run(() => stage.opened.filter((u) => /stats|health/.test(u))), []);
-    await w.click('[data-panel="limit"]');
-    await w.click('[data-panel="backlog"]');
-    await w.sees("all off: a line says so", () => document.querySelector(".panels-b .calm-line").textContent, "Every panel is off: a switch above shows it again.");
+    await w.click('.pswitch[data-panel="limit"]');
+    await w.click('.pswitch[data-panel="backlog"]');
+    await w.sees("all off: a line says so", () => document.querySelector(".panels-b .calm-line").innerText, "Every panel is off: a switch above shows it again.");
     t.is("and nothing is asked for", await w.run(asked), null);
-    await w.click('[data-panel="stats"]');
+    await w.click('.pswitch[data-panel="stats"]');
     await w.sees("on again, it's asked for and drawn", () => [/[?&]panels=([^&]*)/.exec(stage.opened.at(-1))[1],
       document.querySelector('.panel[data-m="panel stats"] .big').textContent], ["stats", "20"]);
     t.is("kept", await w.kept("panels-off"), ["health", "limit", "backlog"]);
@@ -157,10 +157,11 @@ module.exports = {
     const [a, b, c] = await v.run(tops);
     t.is("two to a row", [a === b, c > a], [true, true]);
     const phone = await t.open("#mission", { size: "phone" });
+    await phone.click("#tab-panels");
     const [p, q] = await phone.run(tops);
     t.is("a phone's, one to a row", q > p, true);
     t.is("nothing sideways", await phone.sideways(), []);
-    t.is("switches and ✕ big enough to press", await phone.small(".pswitch, .panel-h .btn"), []);
+    t.is("✕ big enough to press", await phone.small(".panel-h .btn"), []);
   },
 
   "A long line wraps inside its panel: a backlog that can't be read, a PR's title, a health line": async (t) => {
@@ -169,7 +170,7 @@ module.exports = {
     data.backlog.repos[2].error = long;
     data.health.lines.push({ level: "warn", kind: "doctor", repo: null, id: null, text: `web: ${long}` });
     for (const size of ["wide", "phone"]) {
-      const v = await t.open("#mission", { size, mission: data });
+      const v = await t.open("#mission", { size, mission: data, storage: { "mission-tab": '"panels"' } });
       t.is(`${size}: the error wraps`, await v.run(() => { const e = document.querySelector('.bk[data-m="bk lanternroom"] .note');
         return [e.textContent.length > 100, e.getClientRects().length && e.offsetHeight > 30, getComputedStyle(e).whiteSpace]; }), [true, true, "normal"]);
       t.is(`${size}: no panel runs over`, await v.run(() => [...document.querySelectorAll(".panel, #fleet")].filter((e) => e.scrollWidth > e.clientWidth + 1)

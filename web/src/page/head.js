@@ -77,7 +77,7 @@ function moreEl(r) {
  * place: what's pressed, the keyboard's place and the open menu aren't lost to it. */
 function drawHead() {
   const sel = route(), old = document.querySelector(".head");
-  if (isChief(sel)) return drawChief();
+  if (isChief(sel)) return drawMission();
   if (!sel || !old) return;
   const on = document.activeElement, inMenu = !!on && !!on.closest("#menu");
   const toEnd = keepEnd(), r = rowFor(sel);
