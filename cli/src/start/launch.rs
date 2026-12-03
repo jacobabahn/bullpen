@@ -103,7 +103,6 @@ pub fn cmd_start(argv: &[String]) -> Res<i32> {
     Ok(0)
 }
 
-/// Do max_running tasks work in repo already?
 fn full(repo: &Repo) -> Res<bool> {
     let most = repo.cfg.get("max_running").and_then(Value::as_i64).unwrap_or(3);
     let working = repo.tasks()?.iter().filter(|t| s(t, "status") == "working").count() as i64;

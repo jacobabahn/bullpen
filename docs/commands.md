@@ -37,6 +37,9 @@ bullpen chief up      # start it without going there (--here: make the agent in 
 bullpen chief tell "What's waiting everywhere?"   # type to the chief, as say does to a coordinator (--now)
 bullpen chief guide   # the chief's guide
 bullpen chief news    # the chief's news since it last heard, as one digest (its own pane only; --follow)
+bullpen chief asks    # the chief's acts that wait for your yes (--json); chief yes A3 / chief no A3 [WHY] answers one
+bullpen chief log     # what the chief did and asked (--json, --since 2h)
+bullpen chief hold    # stop the chief's acts at once; --release lets them go again
 bullpen web           # every coordinator and task as a page for your tailnet, on a Unix socket: prints the
                       #   `tailscale serve` line that reaches it, never runs it (see web.md)
 bullpen go BP-1 --repo ~/shop   # a task of another repository
@@ -136,9 +139,16 @@ board, the page, the person's own panes and shells, and a coordinator's pane do 
 ever. A person typing in a worker's pane (`! bullpen accept BP-3`) is refused too: run it
 from your own pane, the board or the page.
 
-The chief's pane has rules of its own: it may read and `say`, and every act is refused
-there for now, these included ([The chief](chief.md#what-it-may-run)). A `say` from it
-types `Chief: ` first.
+The chief's pane has rules of its own: it may read and `say`, and of these it may run
+`accept`, `close`, `drop`, `revert`, `answer` and `reply` (and `start` and `resume`), each
+held to its safeguards; the rest are refused there ([The chief](chief.md#what-it-may-run)).
+A `say` from it types `Chief: ` first.
+
+Every command that changes a task (`accept`, `close`, `drop`, `start`, `resume`, `answer`,
+`reply`, `tell`, `brief --file`/`--add` and `review`) takes the task's hand while it runs:
+whoever acts (you, a coordinator, the chief), a second act on the same task waits up to 2
+seconds, then is refused with who holds it: `BP-3: c1 is starting it; try again once that's
+done` ([The chief](chief.md#one-act-at-a-time)).
 
 Whose command it is, bullpen tells by either of two signs, and refuses on either:
 

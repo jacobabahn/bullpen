@@ -119,10 +119,6 @@ pub fn started_here() -> bool {
     record_path().exists()
 }
 
-/// Tell the chief something of its own acts and asks: typed into its pane, as
-/// `bullpen · LINE`, when it's running and nothing is half-typed there or a menu up.
-/// The chief's news digest (docs/prd/mission-web.md, M5) is where these belong; the log
-/// has each of them meanwhile.
 pub fn hear(line: &str) {
     let Ok(Some(rec)) = running() else { return };
     let agent = crate::host::Agent::on_rex(s(&rec, "session"), s(&rec, "block"));

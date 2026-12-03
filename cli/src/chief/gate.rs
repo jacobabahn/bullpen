@@ -23,22 +23,17 @@ use std::sync::Mutex;
 pub const BURST_MINUTES: i64 = 10;
 const BURST: i64 = 20;
 
-/// One act, as its command is about to do it.
 pub struct Act<'a> {
     pub verb: &'static str,
-    /// the command's arguments, after its name (to run it again as the person)
     pub argv: &'a [String],
     pub repo: &'a Repo,
     pub task: Option<&'a Obj>,
     pub coordinator: Option<&'a str>,
-    /// the rule of `chief_asks` it falls under (rules.rs), if any
     pub rule: Option<&'static str>,
-    /// the prompt an answer is for
     pub prompt: Option<&'a str>,
 }
 
 impl<'a> Act<'a> {
-    /// An act on task t, under no rule.
     pub fn on(argv: &'a [String], repo: &'a Repo, t: &'a Obj, verb: &'static str) -> Act<'a> {
         Act {
             verb,
@@ -65,7 +60,6 @@ pub fn cleared() -> bool {
     CLEARED.load(Ordering::Relaxed)
 }
 
-/// " by the chief", for the news of an act of the chief's.
 pub fn by() -> &'static str {
     if cleared() {
         " by the chief"
@@ -105,7 +99,6 @@ pub fn gate(act: Act) -> Res<Go> {
     Ok(Go::On)
 }
 
-/// A `say` from the chief's pane, logged once it's done (it is never held or asked).
 pub fn saying(repo: &Repo, coordinator: &str, text: &str) {
     let mut e = Obj::new();
     e.insert("act".into(), json!("say"));
@@ -115,7 +108,6 @@ pub fn saying(repo: &Repo, coordinator: &str, text: &str) {
     *pending() = Some(e);
 }
 
-/// A command the chief may not run at all, refused (acts::check).
 pub fn refused_outright(name: &str, argv: &[String], why: &str) {
     let mut e = Obj::new();
     e.insert("act".into(), json!(name));
@@ -123,7 +115,6 @@ pub fn refused_outright(name: &str, argv: &[String], why: &str) {
     let _ = refused(e, why);
 }
 
-/// After the command: log the act it went on with, as done or failed.
 pub fn finish(result: &Res<i32>) {
     let Some(mut e) = pending().take() else { return };
     let outcome = match result {
@@ -143,7 +134,6 @@ pub fn finish(result: &Res<i32>) {
     }
 }
 
-/// Take `--reason WHY` (or `--reason=WHY`) off an act's arguments, before `--`.
 pub fn take_reason(argv: &mut Vec<String>) {
     let end = argv.iter().position(|a| a == "--").unwrap_or(argv.len());
     let Some(at) = argv[..end]
@@ -208,7 +198,6 @@ fn entry(act: &Act) -> Obj {
     e
 }
 
-/// `chief_burst`: how many acts in BURST_MINUTES put the chief on hold.
 pub fn burst() -> i64 {
     let cfg = inherited_config().unwrap_or_default();
     cfg.get("chief_burst")
@@ -217,8 +206,6 @@ pub fn burst() -> i64 {
         .unwrap_or(BURST)
 }
 
-/// The chief's acts in the last BURST_MINUTES: those done, failed or asked (not a `say`,
-/// a refusal, or the person's yes).
 fn acts_lately() -> i64 {
     let from = now() - chrono::Duration::minutes(BURST_MINUTES);
     log::since(log::entries(), from)

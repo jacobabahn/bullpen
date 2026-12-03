@@ -30,7 +30,6 @@ pub fn path(repo: &Repo, id: &str) -> PathBuf {
     repo.dir.join("hands").join(format!("{id}.json"))
 }
 
-/// Take task id's hand for doing ("starting it"), for as long as this process runs.
 pub fn take(repo: &Repo, id: &str, doing: &str) -> Res<()> {
     let p = path(repo, id);
     if held().iter().any(|(q, _)| *q == p) {
@@ -62,15 +61,12 @@ fn held() -> std::sync::MutexGuard<'static, Vec<(PathBuf, File)>> {
     HELD.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Task arg, its hand taken for doing: read again once it's taken, since whoever held
-/// it may have changed it.
 pub fn task(repo: &Repo, arg: &str, doing: &str) -> Res<Obj> {
     let id = s(&repo.task(arg)?, "id").to_string();
     take(repo, &id, doing)?;
     repo.task(&id)
 }
 
-/// Let go of every hand this process holds (main.rs, once its command is done).
 pub fn release() {
     for (_, f) in held().drain(..) {
         let _ = f.set_len(0);
@@ -92,7 +88,6 @@ fn held_above(h: &Obj) -> bool {
         .any(|(p, at)| Some(*p) == pid && at == s(h, "started"))
 }
 
-/// Who acts, as the hand keeps it: "chief", a coordinator's ID, or "person".
 fn who(repo: &Repo) -> String {
     if crate::persons::chief_here() {
         return "chief".into();

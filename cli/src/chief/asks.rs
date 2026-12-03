@@ -51,7 +51,6 @@ fn number(id: &str) -> i64 {
     id.trim_start_matches('A').parse().unwrap_or(0)
 }
 
-/// Record an ask for act, under rule, with the chief's reason: its ID.
 pub fn make(act: &Act, rule: &str, why: &str) -> Res<String> {
     std::fs::create_dir_all(dir())?;
     let _held = bullpen_core::lock::lock(&dir().join(".lock"))?;
@@ -92,7 +91,6 @@ pub fn command(verb: &str, argv: &[String]) -> String {
     format!("bullpen {verb} {}", words.join(" ")).trim_end().to_string()
 }
 
-/// Why an ask can't be answered yes any more: its task changed since it was made.
 pub fn void(a: &Obj) -> Option<String> {
     let tid = s(a, "task");
     if tid.is_empty() {
@@ -147,7 +145,6 @@ fn the_persons(doing: &str) -> Res<()> {
     crate::persons::check_anywhere(doing, crate::persons::SAY)
 }
 
-/// "accept tally BP-41", for what the chief is told.
 fn what(a: &Obj) -> String {
     let on = [s(a, "repo"), s(a, "task"), s(a, "coordinator")]
         .into_iter()
@@ -245,8 +242,6 @@ pub fn cmd_yes(argv: &[String]) -> Res<i32> {
     Ok(if ok { 0 } else { 1 })
 }
 
-/// Run `bullpen <act> <args>` in folder as the person: (whether it worked, the end of
-/// what it said on failure). Its output goes through.
 fn run_as_person(folder: &Path, act: &str, args: &[String]) -> Res<(bool, String)> {
     let out = std::process::Command::new(self_bin())
         .arg(act)

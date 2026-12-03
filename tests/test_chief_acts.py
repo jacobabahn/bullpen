@@ -66,7 +66,7 @@ class ChiefActsTest(BullpenTest):
         self.assertEqual(e["command"], f"bullpen accept {tid}")
 
     def test_each_accept_rule_asks_when_it_should_and_nothing_is_done(self):
-        tid = self.ready_with_a_commit()  # review off: no review approved it
+        tid = self.ready_with_a_commit()
         chief = self.chief()
         aid = self.asks_first(chief, "accept", tid, "--reason", "it's ready")
         a = self.ask(aid)
@@ -189,7 +189,7 @@ class ChiefActsTest(BullpenTest):
             self.assertIn("the chief is on hold (since ", said, args)
         self.assertEqual(self.show(tid)["status"], "ready")
         self.assertEqual({e["outcome"] for e in self.log()}, {"refused"})
-        self.bp_in(chief, "say", "hello")  # it still delegates
+        self.bp_in(chief, "say", "hello")
         self.assertIn("only the person lets it act again",
                       self.bp_in(chief, "chief", "hold", "--release", ok=False).stderr)
         self.assertEqual(self.bp("chief", "hold", "--release").stdout, "the chief may act again\n")
@@ -223,15 +223,15 @@ class ChiefActsTest(BullpenTest):
         holder.wait()
         self.bp("tell", tid, "hi")
         self.assertEqual(self.typed()[-1], (self.block(tid), "hi"))
-        self.assertEqual(path.read_text(), "")  # let go once done
+        self.assertEqual(path.read_text(), "")
 
     def test_every_act_ask_and_say_is_in_the_log(self):
         tid = self.start_task()
         chief = self.chief()
         self.bp_in(chief, "say", "the person wants a look at BP-1")
         self.asks_first(chief, "drop", tid, "--reason", "the person gave up on it")
-        self.bp_in(chief, "start", tid, ok=False)  # it runs already: failed
-        self.bp_in(chief, "tell", tid, "hi", ok=False)  # not the chief's: refused
+        self.bp_in(chief, "start", tid, ok=False)
+        self.bp_in(chief, "tell", tid, "hi", ok=False)
         log = self.log()
         self.assertEqual([(e["act"], e["outcome"]) for e in log],
                          [("say", "done"), ("drop", "asked"), ("start", "failed"), ("tell", "refused")])

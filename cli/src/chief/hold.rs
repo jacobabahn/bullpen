@@ -21,7 +21,6 @@ pub fn on() -> Option<Obj> {
     read_obj(&path()).ok().flatten()
 }
 
-/// Put it on: by "person" or "brake", with why in words.
 pub fn put(by: &str, why: &str) -> Res<()> {
     std::fs::create_dir_all(folder())?;
     let rec = json!({"since": iso_now(), "by": by, "why": why});
@@ -29,7 +28,6 @@ pub fn put(by: &str, why: &str) -> Res<()> {
     Ok(())
 }
 
-/// What the chief is told when an act is refused for it: "the chief is on hold (...)".
 pub fn words(h: &Obj) -> String {
     let since: String = s(h, "since").chars().skip(11).take(5).collect();
     let by = match s(h, "by") {

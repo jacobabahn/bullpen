@@ -399,13 +399,20 @@ with no chief; M4 to M7 add the chief, read-only first, acting last.
   *Tests:* each kind's column is set (as `test_guide` holds the rows); a batch across two
   repositories is one digest, grouped; a line that never reaches it doesn't; a coordinator's
   cursor isn't moved.
-- **M6. The chief's acts and their safeguards.** The checks in `accept`, `close`, `drop`,
+- **M6. The chief's acts and their safeguards.** Done ([Its safeguards](../chief.md#its-safeguards)). The checks in `accept`, `close`, `drop`,
   `answer`, `reply`, `start`, `resume` run from its pane; `chief_asks` and asks; `chief
   asks`, `yes`, `no`; the log; hold and the brake; the task's hand for everyone; news lines
   that say "by the chief". *Tests:* Python: each rule asks when it should and not when it
   shouldn't; an ask made void by a changed task; `yes` refused from the chief's pane; hold
   refuses every act; two acts on one task, the second refused with who holds it; a hand
   whose process died taken over; every act and ask in the log.
+  As built: the chief's reason is `--reason` on each act. Until M5's digest can carry a
+  line to the chief alone (today news.log has no line only the chief reads: one `to:
+  ["chief"]` is every coordinator's), what the chief hears of its asks and its brake is
+  typed into its pane as `bullpen · ...` when nothing is half-typed there
+  (`chief::hear`), and kept in its log; M5 or M7 moves it into the digest. The brake's
+  line in Health waits for the Health panel (M2, M3): `chief/hold.json` says `by:
+  "brake"`.
 - **M7. The chief on the Mission view.** Its chat column (and drawer), composer, working
   line and `>_`; the log's items in its chat; asks as cards in its chat and in the inbox;
   the log panel; Start the chief; Hold. *Tests:* the page's checks for an ask's card, its

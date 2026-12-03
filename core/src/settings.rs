@@ -12,7 +12,6 @@ pub const NOTIFY: [&str; 3] = ["all", "needs", "off"];
 /// Where a worker's or reviewer's pane can live (panes.py).
 pub const PLACES: [&str; 4] = ["float", "tab", "tabs", "background"];
 
-/// The rules of the chief's acts that ask the person first, unless `chief_asks` says otherwise.
 pub const CHIEF_ASKS: [&str; 8] = [
     "accept-high",
     "accept-open",

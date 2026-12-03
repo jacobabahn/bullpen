@@ -10,7 +10,6 @@ use serde_json::Value;
 
 pub use bullpen_core::settings::CHIEF_ASKS as RULES;
 
-/// What `chief_asks` says: every act asks, none does, or those under these rules.
 #[derive(Debug, PartialEq)]
 pub enum Asks {
     All(String),
@@ -42,7 +41,6 @@ pub fn of(v: Option<&Value>) -> Asks {
     Asks::Rules(names.into_iter().filter(|n| n != "none").collect())
 }
 
-/// The rule that asks for an act under rule (None: none does), as `chief_asks` says.
 pub fn asking(asks: &Asks, rule: Option<&str>) -> Option<String> {
     match asks {
         Asks::All(why) => Some(why.clone()),
@@ -50,8 +48,6 @@ pub fn asking(asks: &Asks, rule: Option<&str>) -> Option<String> {
     }
 }
 
-/// An accept's rule: a branch kept (keep-branch), else for a ready task with a change,
-/// high risk, findings left open when its review rounds ran out, or no review's yes.
 pub fn accept(t: &Obj) -> Option<&'static str> {
     if keeps_branch(t) {
         return Some("keep-branch");
@@ -71,19 +67,14 @@ pub fn accept(t: &Obj) -> Option<&'static str> {
     }
 }
 
-/// A close's: keeping the branch (--keep-branch, or a task finished to keep it).
 pub fn close(t: &Obj, keep: bool) -> Option<&'static str> {
     (keep || keeps_branch(t)).then_some("keep-branch")
 }
 
-/// A start's: past the usage limit with --force, or into a repository whose
-/// max_running tasks work already.
 pub fn start(past_limit: bool, full: bool) -> Option<&'static str> {
     (past_limit || full).then_some("force")
 }
 
-/// An answer's: an option that lets the prompt go ahead (Yes, Allow, Always), not one
-/// that refuses.
 pub fn prompt(label: &str) -> Option<&'static str> {
     let first = label
         .trim_start_matches(|c: char| !c.is_alphanumeric())

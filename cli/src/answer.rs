@@ -49,7 +49,6 @@ const PROMPT: &[Arg] = &[
     REPO,
 ];
 
-/// The ID of the prompt task t's agent is at now, if it's at one.
 pub fn prompt_now(t: &Obj) -> Option<String> {
     let (_, agent) = prompt_pane(t).ok()?;
     agent.question().ok().flatten().map(|p| p.id)

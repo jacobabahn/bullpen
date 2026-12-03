@@ -41,7 +41,10 @@ else 443; see [bullpen web](web.md#running-it)). The commands
 `config.json` by hand, or all four with `--agent antigravity` (which skips its permission
 prompts: see [Antigravity](antigravity.md)) and back with `--agent claude`. `chief_cmd`,
 the command [the chief](chief.md) runs, is in the global `config.json` only, set by hand
-(unset: `coordinator_cmd`'s); it must run Claude Code. `risk_paths`, the paths whose change makes a ready task's
+(unset: `coordinator_cmd`'s); it must run Claude Code. Two more of the chief's are global
+only: `chief_asks`, set by hand, the rules under which its acts ask you first (the list of
+eight, `all` or `none`), and `chief_burst` (`config --global --chief-burst N`, 20), how many
+acts in 10 minutes put it on hold by itself ([The chief's safeguards](chief.md#its-safeguards)). `risk_paths`, the paths whose change makes a ready task's
 risk high or medium, has its own flags, for one repository only: `bullpen config
 --risk-path PATTERN --level high|medium --why "..."` adds or changes a path and
 `--remove-risk-path PATTERN` drops one. `--risk-large-lines` (400) is how many changed

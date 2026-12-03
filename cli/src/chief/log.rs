@@ -27,7 +27,6 @@ pub fn path() -> PathBuf {
     folder().join("log.jsonl")
 }
 
-/// Add an entry, with the time first.
 pub fn add(entry: Obj) -> Res<()> {
     let mut line = Obj::new();
     line.insert("time".into(), Value::from(iso_now()));
@@ -76,7 +75,6 @@ pub fn cmd_log(argv: &[String]) -> Res<i32> {
     Ok(0)
 }
 
-/// --since: a stamp, a date, or a span back from at (30m, 2h, 7d).
 pub fn when(w: &str, at: Stamp) -> Option<Stamp> {
     let w = w.trim();
     let back = |unit: char, span: fn(i64) -> chrono::Duration| {
@@ -91,7 +89,6 @@ pub fn when(w: &str, at: Stamp) -> Option<Stamp> {
         .or_else(|| parse(&format!("{w}T00:00")))
 }
 
-/// "14:02  tally BP-41  accept: done (the person asked for it)"
 pub fn line(e: &Obj) -> String {
     let time: String = s(e, "time").chars().skip(11).take(5).collect();
     let on = [s(e, "repo"), s(e, "task"), s(e, "coordinator")]

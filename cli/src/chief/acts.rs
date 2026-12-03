@@ -64,7 +64,6 @@ const READS: &[Read] = &[
     },
 ];
 
-/// The chief's acts: what waits on the person, done on the person's word.
 pub const ACTS: &[&str] = &[
     "accept", "close", "drop", "revert", "answer", "reply", "start", "resume",
 ];

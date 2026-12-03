@@ -7,11 +7,12 @@ coordinator whose repository it is. Each repository keeps its own coordinator; t
 chief works through them. The plan it comes from, with what's still to build, is
 [the Mission PRD](prd/mission-web.md).
 
-For now it only reads and delegates: **the chief can't act yet**. Accepting, closing,
-dropping, answering a prompt and every other act is refused from its pane (see
+It acts itself only on what waits on the person (accepting, closing, dropping or
+reverting a task, answering a prompt, replying to a coordinator's question, starting or
+resuming a task), only on the person's word, and within the safeguards the person sets
+([Its safeguards](#its-safeguards)); everything else is refused from its pane (see
 [What it may run](#what-it-may-run)). It hears what happens everywhere as [its
-news](#its-news). Its acts with their safeguards, and its chat on bullpen web's Mission
-view, come later.
+news](#its-news). Its chat on bullpen web's Mission view comes later.
 
 ## Starting it
 
@@ -107,15 +108,16 @@ news](news.md#the-chiefs-news).
 
 ## What it may run
 
-From the chief's pane, bullpen runs only what reads, `say`, and `chief` itself:
+From the chief's pane, bullpen runs only what reads, `say`, `chief` itself, and its acts:
 `repos`, `ls`, `show`, `diff`, `prompt`, `peek`, `stats`, `later`, `issues`, `issue`,
-`rules`, `guide`, `doctor` and `news --recent`. Any other command is refused before it
-does anything:
+`rules`, `guide`, `doctor` and `news --recent` read; `accept`, `close`, `drop`, `revert`,
+`answer`, `reply`, `start` and `resume` act. Any other command is refused before it does
+anything:
 
 ```text
-bullpen: not running `bullpen accept`: this is the chief's pane, and the chief can't act yet. It reads every
-repository and delegates work to their coordinators with `bullpen say --repo REPO`; what only the person
-decides, it says in its chat for the person to do
+bullpen: not running `bullpen tell`: this is the chief's pane, and that isn't the chief's to do. It reads
+every repository, delegates work to their coordinators with `bullpen say --repo REPO`, and acts only on what
+waits on the person (accept, close, drop, revert, answer, reply, start, resume), on the person's word
 ```
 
 A flag of a reading command that acts is refused too: `doctor --fix`, `issues --now`,
@@ -126,3 +128,83 @@ chief's. `later` lists the backlog for the chief, but adding an item is refused 
 would be the person's, and pickup could start it), and so is changing one, by [What is
 the person's](commands.md#what-is-the-persons), with the same words as above. bullpen's own internal commands (`_...`) are never refused. As with a worker,
 this guards against a mistake, not an agent set on getting round it.
+
+## Its acts
+
+The chief runs an act as the person would, in the task's repository's folder, with
+`--reason "..."`: a line saying why, for its log (bullpen takes it off before the
+command reads its arguments). A news line about an act of the chief's says so, so the
+coordinator knows: `BP-41 accepted by the chief (...)`, `BP-3 dropped by the chief`,
+`BP-3 closed by the chief`, `BP-4 started by the chief`, `BP-4 resumed by the chief`.
+Its `reply` reaches the coordinator as `BP-3: Chief: ...`, and its news line says the chief
+answered for the person.
+
+## Its safeguards
+
+Each act from the chief's pane goes through these, in order, before it does anything:
+
+1. **Hold.** While the chief is on hold, every act is refused ("the chief is on hold
+   (since 14:02, by the person); `bullpen chief hold --release` lets it act again, and
+   that's the person's to do"). It still reads, answers and delegates with `say`.
+   `bullpen chief hold` puts it on; `bullpen chief hold --release` takes it off, refused
+   from the chief's own pane. The record is `chief/hold.json` in the state folder.
+2. **The brake on bursts.** When the chief has done or asked `chief_burst` acts (20 by
+   default) in the last 10 minutes, the next one puts it on hold by itself, and is
+   refused; the chief is told so. Releasing the hold lets it act again.
+3. **Asks.** When a rule of `chief_asks` (global) covers the act, nothing is done: the
+   act is recorded as an ask, `chief/asks/A3.json`, and the command prints `Asked the
+   person (A3): you'll hear their answer as news. Nothing was done yet`. The rules, all
+   on by default:
+
+   | Rule | Asks for |
+   | --- | --- |
+   | `accept-high` | accepting a ready task whose risk is high |
+   | `accept-open` | accepting a ready task whose review rounds ran out with findings open |
+   | `accept-unreviewed` | accepting a ready task no review approved |
+   | `drop` | every drop |
+   | `keep-branch` | `close --keep-branch`, and accepting a task finished to keep its branch |
+   | `revert` | every revert |
+   | `prompt-runs` | answering a prompt with an option that lets it go on (its label starts Yes, Allow, Always, OK, Proceed or Approve); a No doesn't ask |
+   | `force` | `start --force` while the usage limit is in force, and a start while `max_running` tasks work |
+
+   Set `chief_asks` in the global `config.json`, by hand, to a list of these (`["drop",
+   "revert"]`), to `"all"` (every act asks: a chief that reads and advises) or to
+   `"none"`. A name that isn't a rule makes every act ask, so a typo never lets one
+   through.
+
+Otherwise the act goes on.
+
+`bullpen chief asks` lists the asks that wait (`--json`: all of them, with `void` for one
+that can't be answered yes any more). `bullpen chief yes A3` runs the asked command as the
+person, in its repository's folder, with `REX_BLOCK` unset, as the page's actions are;
+`bullpen chief no A3 [WHY]` says no. Neither is the chief's: from its pane they're
+refused. An ask whose task changed since (its status, or the prompt an answer was for) is
+void: `yes` runs nothing and says why. The chief is told each answer, typed into its pane
+as `bullpen · The person said yes to A3: accept tally BP-41; it's done` when nothing is
+half-typed there (its news digest is to bring these: [the Mission PRD](prd/mission-web.md),
+M5); the log keeps every one.
+
+## Its log
+
+`chief/log.jsonl` in the state folder has a line for each act and ask of the chief's, each
+`say` it delegates with, and each command refused from its pane: its time, the act, its
+repository, task or coordinator, the command, the chief's reason (`why`), and what came of
+it (`outcome`: `done`, `failed`, `asked` or `refused`, with `said`: the error, the ask, or
+why it was refused), with `ask` and `yes` when the person said yes to an ask. bullpen never
+prunes it. `bullpen chief log` prints it a line each (`14:02  tally BP-41  accept: done ·
+why: you asked for it`); `--json` as it's kept, `--since` from a time, a date, or `30m`,
+`2h` or `7d` back.
+
+## One act at a time
+
+Every command that changes a task, whoever runs it, takes the task's hand while it runs:
+`accept`, `close`, `drop`, `start`, `resume`, `answer`, `reply`, `tell`, `brief` (with
+`--file` or `--add`) and `review`. The hand is a lock on `hands/BP-3.json` in the
+repository's state folder, with who holds it (`person`, a coordinator's ID, or `chief`) and
+what it's doing. A second command on the same task waits up to 2 seconds, then is refused:
+`BP-3: c1 is starting it; try again once that's done`. The lock is the system's, so it goes
+with the process that held it: a hand whose process is gone is taken over. A command run
+under one that holds the hand (a process above it) goes ahead, as part of the same act.
+With the prompt's ID (an answer to a prompt that changed is refused) and the guides' rules
+(the chief acts on what waits on the person, a coordinator on the rest), the chief and a
+coordinator don't act on one task at once.
