@@ -336,7 +336,7 @@ pub fn cmd_wake_check(argv: &[String]) -> Res<i32> {
             waits = true;
         }
     }
-    if super::chief::backstop::check()? {
+    if super::chief_backstop::check()? {
         waits = true;
     }
     mark_wait();

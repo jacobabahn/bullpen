@@ -6,6 +6,9 @@
 
 pub mod agy;
 pub mod chief;
+pub mod chief_backstop;
+mod chief_digest;
+pub mod chief_waiter;
 pub mod enter;
 pub mod hook;
 pub mod kind;

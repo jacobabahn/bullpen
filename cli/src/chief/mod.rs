@@ -2,7 +2,7 @@
 //! repository's state and delegates to each one's coordinator (docs/chief.md), in a Rex
 //! session of its own (`chief`). `bullpen chief` goes to its pane, starting it when none
 //! runs; `cmd+;` `h` runs it (lua/keys.lua). Its subcommands: `up` (`--here`), `tell`, `news`
-//! (news/chief/) and `guide`.
+//! (news/chief.rs) and `guide`.
 //!
 //! Where it runs is kept in <state>/chief.json (`record`: {"session", "block", "chat",
 //! "chat_at", "started"}); its pane is in the pane index as ROLE, `chief`, and its label

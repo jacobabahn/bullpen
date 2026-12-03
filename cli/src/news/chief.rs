@@ -1,17 +1,15 @@
 //! The chief's news (docs/news.md, The chief's news): a digest of every repository's
-//! news.log, read through the chief's own cursors (digest.rs), never a coordinator's.
-//! Its waiter is parked by a Stop hook in the chief's folder (waiter.rs, `install_hook`),
-//! and the watcher's `_wake_check` types what no waiter took (backstop.rs).
+//! news.log, read through the chief's own cursors (chief_digest.rs), never a coordinator's.
+//! Its waiter is parked by a Stop hook in the chief's folder (chief_waiter.rs, `install_hook`),
+//! and the watcher's `_wake_check` types what no waiter took (chief_backstop.rs).
 //! `bullpen chief news [--follow]` prints it in the chief's own pane.
 //!
 //! Two lines are the chief's alone (`[chief]` in news.log, which no coordinator reads):
 //! a coordinator blocked at a prompt for a minute (`_coordinator_blocked`, from the
 //! watcher) and a coordinator gone (`gone`, when bullpen drops one whose pane closed).
 
-pub mod backstop;
-mod digest;
-pub mod waiter;
-
+use super::chief_digest as digest;
+use super::chief_waiter as waiter;
 use super::kind::{Chief, Kind};
 use super::read::news_size;
 use super::NEWS_MARK;
@@ -25,7 +23,7 @@ use bullpen_core::{fail, Repo, Res};
 use std::io::Write;
 use std::path::PathBuf;
 
-fn folder() -> PathBuf {
+pub(super) fn folder() -> PathBuf {
     crate::chief::folder()
 }
 

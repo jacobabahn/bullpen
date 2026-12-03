@@ -31,11 +31,11 @@ impl Unread {
 }
 
 fn cursors_path() -> PathBuf {
-    super::folder().join("cursors.json")
+    super::chief::folder().join("cursors.json")
 }
 
 fn cursors_lock() -> PathBuf {
-    super::folder().join("cursors.lock")
+    super::chief::folder().join("cursors.lock")
 }
 
 pub fn key(repo: &Repo) -> String {
@@ -49,7 +49,7 @@ fn cursors() -> Obj {
 }
 
 fn update_cursors(change: impl FnOnce(&mut Obj)) -> Res<()> {
-    std::fs::create_dir_all(super::folder())?;
+    std::fs::create_dir_all(super::chief::folder())?;
     let _held = bullpen_core::lock::lock(&cursors_lock())?;
     let mut c = cursors();
     let before = c.clone();
@@ -138,5 +138,5 @@ pub fn digest(read: &[Unread], at: Stamp) -> Option<String> {
 }
 
 #[cfg(test)]
-#[path = "tests/test_digest.rs"]
+#[path = "tests/test_chief_digest.rs"]
 mod tests;

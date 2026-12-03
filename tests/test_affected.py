@@ -94,7 +94,7 @@ class TableTest(unittest.TestCase):
             self.assertNotIn(affected.PAGE, self.units.of(path), path)
 
     def test_a_page_of_the_docs_affects_the_tests_that_read_it(self):
-        self.assertEqual(self.units.of("docs/news.md"), affected.ALWAYS)
+        self.assertEqual(self.units.of("docs/backlog.md"), affected.ALWAYS)
         self.assertIn("test_web", self.units.of("docs/web.md"))
         self.assertIn("test_docs", self.units.of("README.md"))
 

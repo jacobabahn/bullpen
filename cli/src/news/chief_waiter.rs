@@ -1,5 +1,5 @@
 //! `chief news --wake`: the waiter the chief's Stop hook parks, as a coordinator's is
-//! (news/waiter.rs), across every repository. It looks at the news logs' sizes once a
+//! (waiter.rs), across every repository. It looks at the news logs' sizes once a
 //! second; when a line that wakes the chief is logged, it lets the batch settle (3 s with
 //! no new line, 20 at most, a minute after the last wake; five after a turn that ended in
 //! an API error; none before a known usage-limit reset), prints the digest to stderr,
@@ -9,7 +9,7 @@
 //! quietly once the file names another. It keeps the chief's conversation in chief.json
 //! (`chat`, the newest after a `/clear`).
 
-use super::digest::{self, first_wake};
+use super::chief_digest::{self as digest, first_wake};
 use crate::news::read::news_size;
 use crate::news::waiter::{
     catch_signals, hook_input, live, nap, reader_gone, settle, Step, FAILED_GAP, SETTLE_AT_MOST, STOPPED, WAKE_GAP,
@@ -24,11 +24,11 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 fn wait_path() -> PathBuf {
-    super::folder().join("news.wait")
+    super::chief::folder().join("news.wait")
 }
 
 pub(super) fn lock_path() -> PathBuf {
-    super::folder().join("news.lock")
+    super::chief::folder().join("news.lock")
 }
 
 pub(super) fn wait_file() -> Obj {
@@ -36,8 +36,8 @@ pub(super) fn wait_file() -> Obj {
 }
 
 fn update_wait<T>(change: impl FnOnce(&mut Obj) -> T) -> Res<T> {
-    std::fs::create_dir_all(super::folder())?;
-    let _held = bullpen_core::lock::lock(&super::folder().join("news.wait.lock"))?;
+    std::fs::create_dir_all(super::chief::folder())?;
+    let _held = bullpen_core::lock::lock(&super::chief::folder().join("news.wait.lock"))?;
     let mut w = wait_file();
     let before = w.clone();
     let out = change(&mut w);

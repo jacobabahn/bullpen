@@ -5,8 +5,8 @@
 //! the chief's pane, and the chief's cursors moved past it. While a draft or a menu holds
 //! it, it waits.
 
-use super::digest::{self, first_wake};
-use super::waiter::{has_waiter, lock_path};
+use super::chief_digest::{self as digest, first_wake};
+use super::chief_waiter::{has_waiter, lock_path};
 use crate::host::Agent;
 use crate::news::wake::UNREAD_FOR;
 use bullpen_core::json::s;
@@ -14,7 +14,7 @@ use bullpen_core::timeutil::{now, seconds_since};
 use bullpen_core::Res;
 
 pub fn check() -> Res<bool> {
-    if !super::started_here() {
+    if !super::chief::started_here() {
         return Ok(false);
     }
     let Some(rec) = crate::chief::running()? else {

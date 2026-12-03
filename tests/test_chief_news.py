@@ -1,4 +1,4 @@
-"""The chief's news (cli/src/news/chief/): the kind table's chief column, its own
+"""The chief's news (cli/src/news/chief*.rs): the kind table's chief column, its own
 cursors, the digest across repositories, its waiter and the backstop for its pane,
 `bullpen chief news`, and the lines for the chief alone."""
 
