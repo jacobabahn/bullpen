@@ -2,10 +2,11 @@
 
 `bullpen web` serves every coordinator and task bullpen runs, across repositories, as a
 page for a browser on your tailnet: on a Mac, or on an iPhone in Safari. It's being
-built in steps ([the design](prd/web.md)). The page shows the sidebar, with ⌘K to
-jump, and each agent's chat, from its transcript, and its pane's screen, live, in its
-colours ([The page](#the-page), [Chats](#chats), [The pane's
-screen](#the-panes-screen)); from it you type to agents, answer their prompts, and
+built in steps ([the design](prd/web.md)). The page opens on [Mission](#mission), the
+whole fleet: what needs you across repositories, and each repository's coordinators and
+work. It shows the sidebar, with ⌘K to jump, and each agent's chat, from its transcript,
+and its pane's screen, live, in its colours ([The page](#the-page), [Chats](#chats), [The
+pane's screen](#the-panes-screen)); from it you type to agents, answer their prompts, and
 accept, drop, start or resume tasks, through the commands the board runs ([Acting from
 the page](#acting-from-the-page)).
 
@@ -121,13 +122,13 @@ it doesn't start and says which to set.
 | Route | Returns |
 | --- | --- |
 | `GET /` | the page (and its scripts, each at its name, as `/app.js`; `/app.css`, `/themes.css`; and `/screen.css`, the screen's colours) |
-| `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, with each task's and coordinator's `group`, each coordinator's `chat` (`{session, since}`: its conversation recorded last, and the latest it is known to have started or had a turn), and the tasks closed in the last two days after the open ones |
+| `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, with each task's and coordinator's `group`, each coordinator's `chat` (`{session, since}`: its conversation recorded last, and the latest it is known to have started or had a turn), each repository's `running` (`{now, max, queued}`: its tasks working, each a slot as the run queue counts them, its `max_running`, and its queued tasks with nothing to wait on but a slot or their coordinator), and the tasks closed in the last two days after the open ones |
 | `GET /api/chat/{repo}/{id}?who=&before=` | an agent's chat: `{agent, source, why, items, cursor, transcript, more}` (below) |
 | `GET /api/screen/{repo}/{id}?who=` | the end of an agent's pane's screen: `{lines, at, prompt, error}` (below) |
 | `GET /api/prompt/{repo}/{id}` | the prompt the agent is at: `{who, question, options, id, asked, review, draft}`, or `null` ([below](#prompts)) |
 | `GET /api/diff/{repo}/{id}` | `bullpen diff`'s change: `{files: [{path, added, removed, uncommitted, untracked, binary, hunks: [{at, lines}]}], note, cut}` |
 | `GET /api/tour/{repo}/{id}[?step=N]` | `bullpen tour --show --json` (each step's note as `html`, its check as `check_html` beside its text; the place to open at, `at`; and the draft comments, `drafts`), or step N with its hunks as `change` |
-| `POST /api/act/{repo}/{id}/{action}` | an action: `tell`, `reply`, `answer`, `accept`, `drop`, `start`, `resume`, `tour`, `go`, or the tour's `comment`, `uncomment`, `send` and `place` ([below](#acting-from-the-page)) |
+| `POST /api/act/{repo}/{id}/{action}` | an action: `tell`, `reply`, `answer`, `accept`, `drop`, `start`, `resume`, `tour`, `go`, `up` (a coordinator's), or the tour's `comment`, `uncomment`, `send` and `place` ([below](#acting-from-the-page)) |
 | `GET /events?watch={repo}/{id}[/{who}]&cursor=N&transcript=T&source=S&screen=1&last=ID` | the event stream: `page` (the version of the page the server has, first on connecting: [below](#a-newer-page)), `fleet` (the snapshot, on connecting and whenever it changes), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), `suggestion` (what Claude Code suggests sending it, [below](#the-suggested-message)), `working` (whether it works, [below](#the-working-line); not with `screen=1`), with `screen=1` `screen` (its pane's screen, when it changes), `done` (a slow action ended), and `ping` every 15 seconds; each with an `id` to go on from ([below](#when-the-stream-drops)) |
 
 Each open task in the snapshot also has `confirm`: what Accept and Drop ask first, in
@@ -148,8 +149,9 @@ read: `base.js` (what they all use) first, `app.js` (which starts the page) last
 both are there at the first paint. The page draws what the server sends and decides little
 itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pages-checks)).
 
-- **The sidebar** has a section for each coordinator, in the server's order until you move
-  them (below); it doesn't change as things do. Its header is the coordinator's row: its
+- **The sidebar** has [Mission](#mission)'s row at its top, then a section for each
+  coordinator, in the server's order until you move them (below); it doesn't change as
+  things do. Its header is the coordinator's row: its
   repository, its ID, its mark, its state and a short count ("Working · 2 running, 1
   queued"), and the counts of what in it needs you, stopped, and is ready or finished. It
   stays at the top while its tasks scroll under it. Pressing it opens its chat; the arrow
@@ -195,16 +197,16 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   its limits, Enter sets the usual. The list keeps its place meanwhile. A window too small
   for the width shows what fits, and a bigger one has it back.
 - **⌘K** (ctrl-K) finds any row by ID, title or repository, in the server's groups (Needs
-  you, Active, Done); its first row is the next that needs you. **n** ([Keys](#keys))
+  you, Active, Done); its first row is Mission (found by its name too), and the next the
+  next that needs you. **n** ([Keys](#keys))
   goes straight there, and on to the next each time: what needs you or stopped
   first, then what's ready or finished, then a coordinator blocked at a prompt. Going to a
   row opens its section.
-- **What's open and closed**, the coordinator last opened, the sections' order and the
-  sidebar's width are kept in the browser, as the theme is; with its storage refused they
-  last for the visit. A page opened with no address goes to that coordinator, or the first
-  live one in the list (its own choice isn't kept as the last opened); on a phone it opens
-  on the list.
-- **The address** names what's shown: `#bullpen/BP-3` (a task's worker),
+- **What's open and closed**, the sections' order and the sidebar's width are kept in the
+  browser, as the theme is; with its storage refused they last for the visit. A page opened
+  with no address opens on [Mission](#mission), in that address's place (Back doesn't come
+  to it again); on a phone it opens on the list.
+- **The address** names what's shown: `#mission`, `#bullpen/BP-3` (a task's worker),
   `#bullpen/BP-3/reviewer` (its reviewer, once it has one: the header switches between
   them), `#bullpen/c1` (a coordinator), and with `/term` at the end its pane's screen
   (`#bullpen/BP-3/term`). A link to it opens it.
@@ -249,6 +251,44 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   the notch and the home indicator (`env(safe-area-inset-…)`).
 - **Its colours** are a theme's, in its light or its dark side, picked from the sidebar's
   button at the top (a moon, or a sun in the dark) or with `t` ([Themes](#themes)).
+
+### Mission
+
+Mission (`web/src/page/mission.js`, its inbox `inbox.js`) is the page's home, `#mission`: the
+whole fleet, as [mission control](mission.md) has it in Rex, from the snapshot alone
+([the design](prd/mission-web.md)). Its row heads the sidebar, above the first section, with
+what waits there in its words ("2 need you · 1 stopped · 3 ready", the amber first), and the
+arrows go to it as to any row; `m` goes there from anywhere on the page, and so does ⌘K's
+first row.
+
+- **The header** is "Mission" and mission control's top line ("1 coordinator blocked · 2
+  need you · 3 ready · 4 of 11 running · 3 repos"), what waits on you in amber, with the
+  time on its right.
+- **The inbox**, first, is what needs you across repositories in one list: tasks that need
+  you or stopped, then coordinators blocked at a prompt, then what's ready or finished,
+  each the longest waiting first. Each row is a sidebar row (its mark, its repository's
+  name, its ID, title, age and words, on the amber, red or green wash); a coordinator's
+  says "c1 is blocked at a prompt", with its prompt. Its heading stays at the top while the
+  fleet scrolls. With nothing in it, one line says "Nothing needs you", and what's running.
+- **Its rows act in place**, with the strip's commands and questions ([Acting from the
+  page](#acting-from-the-page)): a ready one has Diff (the drawer, over Mission) and
+  Accept, a finished one Close, a stopped one Resume; Accept and Close ask first, as the
+  strip's do, and `y` answers. A row at a permission prompt (a task's, or a coordinator's
+  own) has the prompt's options, read from `/api/prompt` when it comes to need you and
+  again after each press, pressed with the prompt's ID, so one that changed is refused and
+  said. One the coordinator asks about (`bullpen ask`) has a line to reply on, sent with
+  `reply`, its answer shown on the row as a card's is. A press anywhere else on a row opens
+  its chat.
+- **A card for each repository**, in the sidebar's order: its name and folder, how much of
+  `max_running` it uses ("3 of 3 running · 1 queued", amber when every slot works and more
+  wait), its coordinators (each with its mark, state and what the watcher says it's doing),
+  how many of its task files don't parse, and its open tasks not in the inbox, a line each
+  in the board's order, with their words. Past five, "and 4 more" opens its coordinator's
+  chat. A coordinator gone, or a repository with none, is said in amber with **Start**,
+  which runs `bullpen up` there (the `up` action).
+- **The chief's column**, on the right, says no chief runs and what one is for. Under
+  1,100 px of main part the fleet is alone; on a phone, a link to `#mission` shows the
+  fleet in one column, with the back button to the list.
 
 ### A newer page
 
@@ -327,6 +367,7 @@ an agent's pane.
 | `h` `l` | close or open its section: `h` goes from a task to its header first, `l` from an open header to its first task |
 | `↓` `↑` `←` `→` | the same as `j` `k` `h` `l`, once the keyboard is in the sidebar; `Home` and `End` are its first and last row |
 | `alt+↑` `alt+↓` | on a section's header, move the section one place up or down; the header keeps the keyboard, and its new place is said to a screen reader. Not for one in Quiet |
+| `m` | go to [Mission](#mission) |
 | `n` | open the next that needs you |
 | `⌘K` | jump to any row (or `ctrl-K`) |
 | `a` | ask to accept the task that's open, or to close a finished one |
@@ -484,6 +525,7 @@ that started it knows it by its `act`.
 | `reply` | `{text, send}` | `bullpen reply ID`: the answer to what the coordinator asked (`bullpen ask`) |
 | `answer` | `{key, prompt}` | `bullpen answer ID KEY --prompt PID` (`--coordinator cN` for a coordinator's own prompt) |
 | `accept`, `drop`, `start`, `resume` | `drop` takes `{force}` | that command; `drop --force` with `force` |
+| `up` | | `bullpen up`, for a coordinator that's gone, or `c1` of a repository with none (in another repository's coordinator's Rex session, `--session`, as it has none of its own): Mission's Start. What it says is what it started, not the gone ones it dropped first |
 | `tour` | | `bullpen tour ID`: starts writing a tour when it has none |
 | `comment` | `{step, text}` | `bullpen tour-comment ID STEP -- TEXT`: a draft comment on a step of its tour (its lines kept) |
 | `uncomment` | `{n}` | `bullpen tour-comment ID --remove N` |

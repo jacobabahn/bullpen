@@ -358,7 +358,7 @@ left open:
 Eight tasks, each built and accepted alone, in this order. M1 to M3 make Mission useful
 with no chief; M4 to M7 add the chief, read-only first, acting last.
 
-- **M1. The Mission view, with the inbox and the repositories.** The page opens on
+- **M1. The Mission view, with the inbox and the repositories.** Done ([bullpen web: Mission](../web.md#mission)). The page opens on
   `#mission`; the Mission row, `m`, ⌘K's first row; the header's top line; the fleet
   column's inbox (rows acting in place, with the strip's commands) and repository cards
   (from the snapshot, plus `running`); the chat column's "no chief" note without its
