@@ -120,9 +120,10 @@ closes the drawer.
 - **Each ask** that waits (the `asks` event) is a card at the end of its chat, amber:
   what it wants to do ("Accept bullpen BP-26: its title?"), its reason, its ID and the
   rule that asked, the act's own button (Accept, "Close, keep its branch", "Press 1" for a
-  prompt's option, "Start anyway") and **Not now**. The button runs `bullpen chief yes
+  prompt's option, "Start anyway", "Drop anyway") and **Not now**. The button runs `bullpen chief yes
   A3`, as you. An ask that runs the strip's own command (accepting a ready or finished
-  task, closing a finished one, dropping one) asks first with the strip's question; any
+  task, closing a finished one, dropping one, or dropping it anyway with `--force`, which
+  asks the strip's red Drop anyway question) asks first with the strip's question; any
   other's card is the question, so its button runs at once. Not now runs `bullpen chief
   no A3`. A void ask (its task changed since) says why, and has only
   Not now.

@@ -86,6 +86,22 @@ module.exports = {
     await v.sees("pressed at once", () => stage.posts.at(-1), "chief/asks/A10/yes {}");
   },
 
+  "A drop --force ask says so, and asks first with the strip's Drop anyway question; only its yes answers the ask": async (t) => {
+    const force = ask("A11", { act: "drop", argv: ["BP-34", "--force"], command: "bullpen drop BP-34 --force", task: "BP-34", status: "working", rule: "drop" });
+    const v = await t.open("#mission", { size: WIDE, fleet: withChief("idle", { asks: 1 }), stage: { asks: [force] } });
+    await v.sees("its card names it", () => [document.querySelector('.chief [data-m="ask A11"] .q').textContent, document.querySelector('.chief [data-ask="A11"][data-say="yes"]').textContent],
+      ["Drop bullpen BP-34 anyway, its uncommitted changes too: Count a paste's lines once?", "Drop anyway"]);
+    await v.click('.chief [data-ask="A11"][data-say="yes"]');
+    t.is("the risky question", [await v.top(), await v.text("#confirm h4"), await v.text("#confirm [data-confirm=yes]"), await v.run(() => document.getElementById("confirm").classList.contains("risky"))],
+      ["question", "BP-34: Discard uncommitted changes?", "Drop anyway", true]);
+    t.is("nothing posted yet", await v.posts(), []);
+    await v.click("#confirm [data-confirm=no]");
+    t.is("Cancel runs nothing", await v.posts(), []);
+    await v.click('.chief [data-ask="A11"][data-say="yes"]');
+    await v.click("#confirm [data-confirm=yes]");
+    await v.sees("its yes answers the ask", () => stage.posts, ["chief/asks/A11/yes {}"]);
+  },
+
   "A void ask says why, and has nothing to run: only Not now": async (t) => {
     const why = "BP-26 was ready when the chief asked, and is working now";
     const v = await t.open("#mission", { size: WIDE, fleet: withChief("idle", { asks: 1 }), stage: { asks: [ask("A5", { void: why })] } });

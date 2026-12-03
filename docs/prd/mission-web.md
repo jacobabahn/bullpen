@@ -435,8 +435,8 @@ with no chief; M4 to M7 add the chief, read-only first, acting last.
   line, since the transcript doesn't say which call made which entry. The column's header
   has no `⋯` (nothing to put in it yet), and its edge isn't dragged: it's 430 px (backlog
   L87). Only an ask that runs the strip's own command (an accept of a ready or finished
-  task, a plain close of a finished one, a plain drop) asks first with the strip's
-  confirm, and only such an ask is answered by its inbox row's Accept or Close; any other
+  task, a plain close of a finished one, a plain drop, and `drop --force`, with the
+  strip's Drop anyway question) asks first with the strip's confirm, and only such an ask is answered by its inbox row's Accept or Close; any other
   ask's card is the question, its button named for what it runs ("Close, keep its
   branch", "Press 1"), and runs at once. The prompt's option is named by its key, as the
   ask keeps it, not its label.

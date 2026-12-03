@@ -131,16 +131,20 @@ function verbOf(a) {
   if (a.act === "answer" && askKey(a)) return `Press ${askKey(a)}`;
   if (a.act === "close" && flags(a).includes("--keep-branch")) return "Close, keep its branch";
   if (a.act === "start" && flags(a).includes("--force")) return "Start anyway";
+  if (a.act === "drop" && flags(a).includes("--force")) return "Drop anyway";
   return ASK_VERB[a.act] || upper(a.act || "");
 }
 function doing(a, it) {
   if (a.act === "answer" && askKey(a)) return `press ${askKey(a)} at ${it === "it" ? "its" : `${it}'s`} prompt`;
   if (a.act === "close" && flags(a).includes("--keep-branch")) return `close ${it} and keep its branch`;
   if (a.act === "start" && flags(a).includes("--force")) return `start ${it} anyway`;
+  if (a.act === "drop" && flags(a).includes("--force")) return `drop ${it} anyway, its uncommitted changes too`;
   return `${(ASK_VERB[a.act] || a.act || "").toLowerCase()} ${it}`;
 }
 function stripAsks(a, r) {
-  if (!r || a.void || flags(a).length) return "";
+  if (!r || a.void) return "";
+  if (a.act === "drop" && flags(a).join(" ") === "--force") return "force";
+  if (flags(a).length) return "";
   if ((a.act === "accept" && ["ready", "finished"].includes(r.status)) || (a.act === "close" && r.status === "finished")) return "accept";
   return a.act === "drop" ? "drop" : "";
 }
@@ -204,6 +208,10 @@ function askRows(list) {
 function answerAsk(id, say) {
   const a = chief.asks.find((x) => x.id === id), r = a && askTask(a);
   if (!a) return;
+  if (say === "yes" && stripAsks(a, r) === "force") {
+    askFirst("drop", aimOf(r), { force: true, ask: id });
+    return drawConfirm();
+  }
   if (say === "yes" && stripAsks(a, r)) {
     askFirst(stripAsks(a, r), aimOf(r), { ask: id });
     return drawConfirm();
