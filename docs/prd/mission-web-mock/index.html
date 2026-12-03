@@ -1,0 +1,663 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mission on bullpen web: a mock</title>
+<style>
+:root {
+  --sans: system-ui, -apple-system, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  --round: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, "DejaVu Sans Mono", monospace;
+  --under-stuck: rgba(0, 0, 0, .16); --under-seg: rgba(0, 0, 0, .12);
+}
+[data-theme="light"] {
+  --page: #fbfcfa; --side: #f0f2ee; --raised: #ffffff; --ink: #1b211e; --ink-2: #56615b; --ink-3: #8b958f;
+  --line: #dfe3dd; --line-2: #cfd5cd; --sel-edge: #cfd5cd; --track: #cfd5cd; --hover: #e6eae4; --sel: #ffffff; --press: rgba(27, 33, 30, .07);
+  --me: #e3e9e4; --coord: #e4ebf5; --code-bg: #f4f5f2; --code-fg: #26302b;
+  --amber: #b06f00; --amber-fill: #fff3dc; --amber-wash: #fbeed3; --amber-edge: #e2a83c; --amber-ink: #8a5600;
+  --red: #b4321f; --red-fill: #fde8e3; --red-wash: #f8e6e1; --red-ink: #b4321f;
+  --green: #2c7a4b; --green-fill: #e2f2e7; --green-ink: #20693f; --blue: #2f62a8; --blue-fill: #e3ecf8;
+  --accent: #2f62a8; --primary: #1b211e; --on-primary: #fbfcfa; --on-go: #ffffff;
+  --shadow: 0 1px 2px rgba(27, 33, 30, .06), 0 8px 28px rgba(27, 33, 30, .08);
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  --page: #161a18; --side: #1d221f; --raised: #232925; --ink: #e5eae6; --ink-2: #a3ada7; --ink-3: #6f7a74;
+  --line: #2d3430; --line-2: #3a423d; --sel-edge: #3a423d; --track: #3a423d; --hover: #272e2a; --sel: #323c36; --press: rgba(229, 234, 230, .08);
+  --me: #2b332e; --coord: #232c38; --code-bg: #121513; --code-fg: #d8ded9;
+  --amber: #eaa83a; --amber-fill: #3a2d14; --amber-wash: #2e2614; --amber-edge: #c98a22; --amber-ink: #eaa83a;
+  --red: #ec7a66; --red-fill: #3a201b; --red-wash: #2d1e1a; --red-ink: #f49a88;
+  --green: #62c08a; --green-fill: #1c3326; --green-ink: #62c08a; --blue: #7aa7e8; --blue-fill: #1e2a3d;
+  --accent: #7aa7e8; --primary: #e5eae6; --on-primary: #161a18; --on-go: #0f1a13;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 10px 32px rgba(0, 0, 0, .35);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: #8e9692; font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; padding: 28px 0 60px; }
+.shot { width: 1440px; margin: 0 auto 40px; }
+.shot h2 { font: 600 15px/1.3 var(--round); color: #fff; margin: 0 0 10px 4px; }
+.shot h2 span { font-weight: 400; opacity: .8; }
+.frame { background: var(--page); color: var(--ink); height: 1400px; border-radius: 12px; overflow: hidden; box-shadow: 0 20px 60px rgba(0, 0, 0, .3); }
+button { font: inherit; color: inherit; cursor: pointer; }
+a { color: inherit; }
+code { font: .86em/1.4 var(--mono); background: var(--hover); padding: .08em .35em; border-radius: 5px; }
+.num { font-variant-numeric: tabular-nums; }
+
+.app { display: grid; grid-template-columns: 300px minmax(0, 1fr); height: 100%; }
+.side { background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+
+.side-top { padding: 10px 10px 6px 16px; display: flex; align-items: center; gap: 8px; }
+.word { font: 600 19px/1 var(--round); letter-spacing: -.01em; margin-right: 4px; }
+.live { width: 7px; height: 7px; border-radius: 50%; background: var(--green); flex: none; }
+.live-words { font-size: 12px; color: var(--ink-2); }
+.side-top .theme { margin-left: auto; color: var(--ink-2); }
+.side-top .help { color: var(--ink-2); font: 600 15px/1 var(--round); }
+.jump { margin: 0 12px 8px; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; flex: none;
+  border: 1px solid var(--line-2); border-radius: 10px; background: var(--raised); color: var(--ink-2); font-size: 14px; text-align: left; }
+.jump span { flex: 1; }
+kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(--page); border: 1px solid var(--line-2);
+  border-bottom-width: 2px; border-radius: 6px; padding: 3px 6px; min-width: 22px; text-align: center; display: inline-block; }
+.counts { display: flex; align-items: center; gap: 6px; padding: 0 12px 9px; min-height: 33px; flex: none; }
+.chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 99px;
+  font: 600 12px/1 var(--round); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); flex: none; }
+.chip.red i { border-radius: 2px; background: var(--red); }
+.chip.amber { color: var(--amber-ink); background: var(--amber-fill); }
+.chip.red { color: var(--red-ink); background: var(--red-fill); }
+.chip.green { color: var(--green-ink); background: var(--green-fill); }
+.chip.quiet { color: var(--ink-2); background: var(--hover); }
+.groups { overflow-y: auto; padding: 0 8px 16px; flex: 1; min-height: 0; border-top: 1px solid var(--line); }
+
+.missionrow { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 0 8px; margin: 8px 0 6px; padding: 8px 10px 8px 9px; border-radius: 10px;
+  text-decoration: none; background: var(--sel); box-shadow: inset 0 0 0 1px var(--sel-edge); }
+.missionrow .name { font: 650 15px/1.3 var(--round); }
+.missionrow .d { display: block; font-size: 12.5px; line-height: 1.35; color: var(--ink-2); }
+.missionrow .d b { color: var(--amber-ink); font-weight: 600; }
+.missionrow svg { margin-top: 3px; color: var(--ink); }
+
+.sect { padding-bottom: 5px; border-top: 1px solid var(--line); }
+.sect-h { position: relative; display: flex; align-items: stretch; padding: 4px 0 1px; isolation: isolate; }
+.sect-h::before { content: ""; position: absolute; inset: 4px 0 1px; border-radius: 10px; z-index: -1; }
+.sect-h.wash::before { background: var(--amber-wash); }
+.sect-h.wash::after { content: ""; position: absolute; left: 2px; width: 3px; border-radius: 3px; background: var(--amber-edge); top: 11px; bottom: 8px; }
+.sect-h .row { flex: 1; min-width: 0; padding: 5px 4px 6px 9px; }
+.sect-end { flex: none; display: flex; flex-direction: column; align-items: flex-end; }
+.sect-end .age { margin: 6px 10px 0; }
+.fold { flex: 1; min-width: 40px; min-height: 22px; border: 0; background: none; color: var(--ink-2); display: flex; align-items: center; justify-content: center; padding: 0 15px; }
+.chev { transform: rotate(90deg); }
+.nest { margin-left: 16px; border-left: 1.5px solid var(--line-2); }
+
+.row { position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 0 8px; width: 100%;
+  text-align: left; border-radius: 10px; text-decoration: none; color: var(--ink); }
+.row .mk { padding-top: 2px; }
+.row .tx { min-width: 0; }
+.row .l1 { display: flex; align-items: baseline; gap: 8px; }
+.age { margin-left: auto; flex: none; font-size: 12px; line-height: 1.3; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.age.over { color: var(--on-primary); background: var(--amber-ink); padding: 1px 6px; border-radius: 99px; font-weight: 600; }
+.nest .row { padding: 4px 10px 5px 8px; gap: 0 6px; border-radius: 0 10px 10px 0; }
+.nest .row.needs, .nest .row.stopped, .nest .row.ready { padding-block: 6px 7px; }
+.row .t { font: 500 14px/1.32 var(--round); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .id { font-weight: 600; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; margin-right: 1px; }
+.row .d { display: block; font-size: 12.5px; line-height: 1.35; color: var(--ink-2); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row.needs .t { font-weight: 600; }
+.row.todo .t, .row.done .t { color: var(--ink-2); font-weight: 400; }
+.row.wash { background: var(--amber-wash); }
+.row.stopped { background: var(--red-wash); }
+.row.wash::after, .row.stopped::after { content: ""; position: absolute; left: -2.5px; width: 3.5px; border-radius: 3px; background: var(--amber-edge); top: 0; bottom: 0; }
+.row.stopped::after { background: var(--red); }
+.nest .row.wash, .nest .row.stopped { margin-bottom: 2px; }
+.row.wash .d, .wash .coord .d { color: var(--ink); }
+.row.coord .l1 { gap: 6px; }
+.row.coord .name { font: 650 15px/1.3 var(--round); color: var(--ink); }
+.row.coord .id { font-weight: 400; }
+.row.coord .asks { display: block; font-size: 12.5px; line-height: 1.35; margin-top: 2px; }
+.risk-mark { display: inline-block; width: 3px; height: 9px; border-radius: 2px; background: var(--amber); margin-right: 5px; }
+.risk-mark.low { background: var(--green); }
+.risk-mark.high { background: var(--red); }
+.fold-line { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: 0 6px; width: 100%; min-height: 28px; padding: 2px 10px 2px 8px;
+  border: 0; background: none; color: var(--ink-2); font-size: 12.5px; text-align: left; }
+.fold-line .chev { transform: none; margin-left: 3px; }
+
+.m { width: 16px; height: 16px; display: block; flex: none; }
+.m .f-amber { fill: var(--amber); }
+.m .f-red { fill: var(--red); }
+.m .f-green { fill: var(--green); }
+.m .f-ink3 { fill: var(--ink-3); }
+.m .s-amber { stroke: var(--amber); fill: none; }
+.m .s-green { stroke: var(--green); fill: none; }
+.m .s-blue { stroke: var(--blue); fill: none; }
+.m .s-blue-fill { stroke: var(--blue-fill); fill: none; }
+.m .s-ink2 { stroke: var(--ink-2); fill: none; }
+.m .s-ink3 { stroke: var(--ink-3); fill: none; }
+.m .s-line2 { stroke: var(--track); fill: none; }
+.spin { animation: spin 1.6s linear infinite; transform-origin: 50% 50%; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+
+.head { min-height: 56px; padding: 0 16px 0 20px; border-bottom: 1px solid var(--line); display: flex; gap: 12px; align-items: center; background: var(--page); flex: none; }
+.head-main { min-width: 0; flex: 1; }
+.head-title { font: 600 16px/1.3 var(--round); letter-spacing: -.005em; margin: 0; }
+.head-sub { display: flex; gap: 6px; align-items: center; font-size: 12.5px; line-height: 1.4; color: var(--ink-2); margin-top: 1px; }
+.about > * + *::before { content: "·"; display: inline-block; margin: 0 6px; font-weight: 400; color: var(--ink-2); }
+.about .warn { color: var(--amber-ink); font-weight: 600; }
+.head-acts { display: flex; gap: 8px; align-items: center; flex: none; }
+.btn { height: 32px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line-2); background: var(--raised);
+  font-size: 13.5px; font-weight: 550; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.btn.small { height: 28px; padding: 0 10px; font-size: 13px; border-radius: 8px; }
+.btn.go { background: var(--green); border-color: var(--green); color: var(--on-go); }
+.btn.ghost { border-color: transparent; background: none; }
+.btn[aria-pressed="true"] { background: var(--hover); border-color: var(--ink-2); }
+.icon-btn { width: 32px; padding: 0; justify-content: center; }
+.btn .m { width: 13px; height: 13px; }
+.mono { font-family: var(--mono); font-weight: 700; letter-spacing: -.04em; }
+.time { font-size: 12.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+.mgrid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 430px; }
+.fleet { overflow-y: auto; min-height: 0; padding: 18px 22px 40px; }
+.fh { display: flex; align-items: baseline; gap: 10px; margin: 0 0 8px; }
+.fh h3 { font: 650 14px/1.3 var(--round); margin: 0; }
+.fh .sub { font-size: 12.5px; color: var(--ink-2); }
+.fh .sp { flex: 1; }
+.block + .block { margin-top: 26px; }
+
+.inbox { display: grid; gap: 4px; }
+.ib { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 0 10px; align-items: start; padding: 9px 12px 10px 12px; border-radius: 10px; position: relative; }
+.ib.wash { background: var(--amber-wash); }
+.ib.stopped { background: var(--red-wash); }
+.ib.ready { background: var(--green-fill); }
+.ib.finished { background: var(--green-fill); }
+.ib.wash::after, .ib.stopped::after { content: ""; position: absolute; left: 0; width: 3.5px; border-radius: 3px; background: var(--amber-edge); top: 0; bottom: 0; }
+.ib.stopped::after { background: var(--red); }
+.ib .mk { padding-top: 2px; }
+.ib .l1 { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.ib .repo { font-size: 12px; color: var(--ink-2); flex: none; }
+.ib .id { font-weight: 600; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; flex: none; }
+.ib .t { font: 600 14px/1.32 var(--round); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib.coordrow .t { font-weight: 650; }
+.ib .d { font-size: 12.8px; line-height: 1.4; color: var(--ink); margin-top: 2px; }
+.ib.ready .d, .ib.finished .d { color: var(--ink-2); }
+.ib .acts { display: flex; gap: 6px; align-items: center; align-self: center; }
+.ib .age { margin-left: 0; }
+.ib .opts { grid-column: 2 / 4; display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.opt { display: inline-flex; gap: 8px; align-items: center; border: 1px solid var(--line-2); background: var(--raised);
+  border-radius: 10px; padding: 4px 11px 4px 5px; font-size: 13px; color: var(--ink); text-align: left; }
+.opt .kbd { font-size: 11px; min-width: 22px; padding: 3px 6px; }
+.askline { grid-column: 2 / 4; display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 10px; border-radius: 9px;
+  background: var(--raised); box-shadow: 0 0 0 1.5px var(--amber-edge); font-size: 12.8px; }
+.askline b { font: 650 12px/1 var(--round); color: var(--amber-ink); }
+.askline span { flex: 1; min-width: 0; }
+
+.repos { display: grid; gap: 10px; }
+.repo-c { border: 1px solid var(--line); border-radius: 13px; background: var(--raised); padding: 10px 14px 8px; }
+.repo-h { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.repo-h .name { font: 650 15px/1.3 var(--round); }
+.repo-h .dir { font: 12px var(--mono); color: var(--ink-3); }
+.repo-h .run { margin-left: auto; font-size: 12.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.repo-h .run.full { color: var(--amber-ink); font-weight: 600; }
+.coords { display: flex; flex-direction: column; gap: 3px; margin: 6px 0 6px; }
+.co { display: grid; grid-template-columns: 16px auto minmax(0, 1fr); gap: 8px; align-items: center; font-size: 13px; }
+.co .who { font-weight: 600; font-variant-numeric: tabular-nums; }
+.co .w { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.co.blocked .w { color: var(--amber-ink); font-weight: 600; }
+.tl { border-top: 1px solid var(--line); padding-top: 4px; }
+.tline { display: grid; grid-template-columns: 16px 52px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 3px 0; font-size: 13.5px; }
+.tline .id { font-weight: 600; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.tline .t { font: 500 13.5px/1.3 var(--round); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tline .w { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; }
+.tline.done .t, .tline.todo .t { color: var(--ink-2); font-weight: 400; }
+.tline .w.blue { color: var(--blue); }
+.tline .w.green { color: var(--green-ink); }
+
+.switches { display: flex; gap: 6px; flex-wrap: wrap; }
+.sw { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px 0 8px; border-radius: 99px; border: 1px solid var(--line-2); background: var(--raised);
+  font: 600 12.5px/1 var(--round); color: var(--ink); }
+.sw .box { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid var(--ink-2); display: grid; place-items: center; }
+.sw[aria-pressed="true"] .box { background: var(--accent); border-color: var(--accent); }
+.sw[aria-pressed="true"] .box::after { content: ""; width: 7px; height: 4px; border: solid var(--on-primary); border-width: 0 0 1.8px 1.8px; transform: rotate(-45deg) translate(1px, -1px); }
+.sw[aria-pressed="false"] { color: var(--ink-2); border-style: dashed; background: none; }
+.panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.panel { border: 1px solid var(--line); border-radius: 13px; background: var(--raised); padding: 10px 14px 12px; min-width: 0; }
+.panel-h { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.panel-h h4 { margin: 0; font: 650 13.5px/1.3 var(--round); }
+.panel-h .sp { flex: 1; }
+.panel-h .btn { height: 24px; color: var(--ink-2); }
+.panel-h .icon-btn { width: 24px; }
+.big { font: 650 22px/1.2 var(--round); font-variant-numeric: tabular-nums; }
+.big.green { color: var(--green-ink); }
+.small { font-size: 12.5px; color: var(--ink-2); line-height: 1.45; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 12.8px; margin-top: 8px; }
+.kv dt { color: var(--ink-2); }
+.kv dd { margin: 0; font-variant-numeric: tabular-nums; }
+.bars { display: flex; align-items: flex-end; gap: 6px; height: 52px; margin: 8px 0 2px; }
+.bars i { flex: 1; background: var(--accent); border-radius: 3px 3px 1px 1px; opacity: .8; min-height: 2px; }
+.bars i.h0 { height: 2px; opacity: .35; } .bars i.h1 { height: 17%; } .bars i.h2 { height: 33%; } .bars i.h3 { height: 50%; }
+.bars i.h4 { height: 67%; } .bars i.h5 { height: 83%; } .bars i.h6 { height: 100%; }
+.days { display: flex; gap: 6px; font-size: 10.5px; color: var(--ink-3); }
+.days span { flex: 1; text-align: center; }
+.share { display: flex; height: 8px; border-radius: 4px; overflow: hidden; margin: 10px 0 5px; gap: 2px; }
+.share i { display: block; }
+.share .w1 { width: 41%; background: var(--ink-2); } .share .w2 { width: 18%; background: var(--blue); } .share .w3 { width: 27%; background: var(--amber); }
+.share .w4 { width: 4%; background: var(--ink-3); } .share .w5 { width: 6%; background: var(--red); } .share .w6 { width: 4%; background: var(--track); }
+.legend { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 11.5px; color: var(--ink-2); }
+.legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: 0; }
+.legend .c1 { background: var(--ink-2); } .legend .c2 { background: var(--blue); } .legend .c3 { background: var(--amber); }
+.legend .c4 { background: var(--ink-3); } .legend .c5 { background: var(--red); } .legend .c6 { background: var(--track); }
+.mini { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 8px; font-variant-numeric: tabular-nums; }
+.mini td { padding: 3px 0; border-top: 1px solid var(--line); vertical-align: top; }
+.mini td + td { text-align: right; color: var(--ink-2); padding-left: 10px; white-space: nowrap; }
+.mini td.l { text-align: left; color: var(--ink); white-space: normal; }
+.mini .rn { font-weight: 600; }
+.bk { font-size: 12.8px; }
+.bk + .bk { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
+.bk .rn { font-weight: 650; font-family: var(--round); }
+.bk .ln { display: flex; gap: 8px; align-items: baseline; margin-top: 2px; color: var(--ink-2); }
+.bk .ln .tt { color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.bk .ln .ok { color: var(--green-ink); }
+.bk .ln .note { color: var(--amber-ink); }
+.bk .ask { display: flex; gap: 6px; align-items: center; margin-top: 4px; padding: 4px 6px 4px 8px; border-radius: 8px; background: var(--amber-wash); }
+.bk .ask .tt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hl { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; font-size: 12.8px; line-height: 1.4; padding: 5px 0; }
+.hl + .hl { border-top: 1px solid var(--line); }
+.hl .rn { font-weight: 650; font-family: var(--round); }
+.hl .fix { color: var(--ink-2); }
+.dot { width: 9px; height: 9px; border-radius: 50%; margin: 4px 0 0 3px; }
+.dot.amber { background: var(--amber); }
+.dot.red { background: var(--red); border-radius: 2px; }
+.dot.quiet { background: var(--ink-3); }
+
+.log { border: 1px solid var(--line); border-radius: 13px; background: var(--raised); overflow: hidden; }
+.lg { display: grid; grid-template-columns: 62px 18px 128px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 7px 14px; font-size: 13px; }
+.lg + .lg { border-top: 1px solid var(--line); }
+.lg .at { color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.lg .ic { font: 700 12px/1 var(--round); color: var(--ink-2); }
+.lg .v { font-weight: 600; }
+.lg .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.lg .what b { color: var(--ink); font-weight: 600; }
+.res { font-size: 12px; font-weight: 600; white-space: nowrap; }
+.res.ok { color: var(--green-ink); }
+.res.wait { color: var(--amber-ink); }
+.res.no { color: var(--ink-2); }
+.lg.asked { background: var(--amber-wash); }
+
+.chief { border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; background: var(--page); }
+.chief-h { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--line); flex: none; }
+.chief-h .tt { flex: 1; min-width: 0; }
+.chief-h .n { font: 650 15px/1.25 var(--round); }
+.chief-h .s { font-size: 12px; color: var(--ink-2); }
+.scroll { flex: 1; overflow-y: auto; min-height: 0; }
+.col { padding: 16px 18px 8px; }
+.msg { margin: 0 0 12px; }
+.say { font-size: 14.5px; line-height: 1.55; }
+.say p { margin: 0 0 .6em; }
+.say ul { margin: 0 0 .6em; padding-left: 1.25em; }
+.say li { margin: .2em 0; }
+.say > :last-child { margin-bottom: 0; }
+.say a { text-decoration-color: var(--line-2); text-underline-offset: 3px; }
+.me { display: flex; justify-content: flex-end; }
+.bubble { background: var(--me); border-radius: 18px 18px 6px 18px; padding: 8px 13px; max-width: 88%; font-size: 14.5px; line-height: 1.5; }
+.meta { font-size: 11.5px; color: var(--ink-3); text-align: right; margin-top: 3px; }
+.tools { margin: 2px 0 12px; }
+.tools > button { border: 0; background: none; padding: 3px 6px 3px 2px; margin-left: -2px; border-radius: 7px; display: inline-flex;
+  align-items: center; gap: 7px; color: var(--ink-2); font-size: 13px; }
+.tools .dur { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.tools .chev { transform: none; }
+.sysline { display: flex; align-items: center; gap: 10px; color: var(--ink-3); font-size: 12px; margin: 4px 0 14px; }
+.sysline::before, .sysline::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.news { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; color: var(--ink-2); margin: 8px 0 12px; padding: 7px 11px;
+  border-radius: 12px; background: var(--side); border: 1px solid var(--line); }
+.news .from { font: 600 11px/1.6 var(--round); color: var(--ink-3); margin-right: .5em; }
+.news .ln { display: block; }
+.news .rn { color: var(--ink); font-weight: 600; }
+.acts-run { display: grid; gap: 6px; margin: 4px 0 14px; }
+.act { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 2px 8px; align-items: baseline; padding: 7px 10px; border-radius: 11px;
+  border: 1px solid var(--line); background: var(--raised); font-size: 13px; }
+.act .ic { font: 700 13px/1 var(--round); color: var(--accent); }
+.act .ic.ok { color: var(--green); }
+.act .v b { font-weight: 650; }
+.act .v a { font-weight: 600; text-decoration: none; }
+.act .q { grid-column: 2 / 4; color: var(--ink-2); font-size: 12.8px; line-height: 1.45; border-left: 2px solid var(--coord); padding-left: 8px; margin-top: 2px; }
+.act .q .who { font: 600 11px/1 var(--round); color: var(--accent); }
+.card { border-radius: 16px; background: var(--raised); box-shadow: 0 0 0 1.5px var(--amber-edge), var(--shadow); overflow: hidden; margin: 6px 0 14px; }
+.card-h { display: flex; gap: 8px; align-items: center; padding: 11px 14px 0; font: 600 12.5px/1.2 var(--round); color: var(--amber); }
+.card-h .src { margin-left: auto; font: 500 11.5px var(--sans); color: var(--ink-3); }
+.card-b { padding: 6px 14px 12px; }
+.card .q { font: 600 15px/1.35 var(--round); margin: 4px 0 6px; }
+.card .why { font-size: 13px; color: var(--ink-2); margin: 0 0 10px; }
+.card .why b { color: var(--red-ink); font-weight: 600; }
+.card .row-b { display: flex; gap: 8px; }
+.card-f { display: flex; gap: 10px; align-items: center; padding: 8px 14px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-3); background: var(--side); }
+.turn { display: flex; align-items: center; gap: 8px; padding: 0 18px 10px; font-size: 12.5px; color: var(--ink-2); }
+.turn .m { width: 13px; height: 13px; }
+.dock { padding: 0 14px 14px; }
+.composer { display: flex; align-items: flex-end; gap: 8px; background: var(--raised); border: 1px solid var(--line-2); border-radius: 18px;
+  padding: 7px 7px 7px 14px; box-shadow: var(--shadow); }
+.composer .ph { flex: 1; color: var(--ink-3); font-size: 14.5px; padding: 6px 0; }
+.send { width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--primary); color: var(--on-primary); display: grid; place-items: center; flex: none; opacity: .35; }
+.hint { font-size: 11.5px; color: var(--ink-3); padding: 6px 6px 0; }
+.holdbtn .bar { display: inline-block; width: 9px; height: 10px; border: solid currentColor; border-width: 0 2.5px; }
+</style>
+</head>
+<body>
+<template id="view">
+<div class="app">
+  <nav class="side" aria-label="Coordinators and tasks">
+    <div class="side-top">
+      <span class="word">bullpen</span>
+      <span class="live"></span><span class="live-words">Live</span>
+      <button class="btn ghost icon-btn theme" type="button" aria-label="Theme"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 9.9A5.6 5.6 0 0 1 6.1 2.8a5.6 5.6 0 1 0 7.1 7.1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
+      <button class="btn ghost icon-btn help" type="button" aria-label="Keys">?</button>
+    </div>
+    <button class="jump" type="button">
+      <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5l3.2 3.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <span>Jump to…</span><kbd>⌘K</kbd>
+    </button>
+    <div class="counts">
+      <span class="chip amber"><i></i>2 need you</span>
+      <span class="chip red"><i></i>1 stopped</span>
+      <span class="chip green">2 ready</span>
+    </div>
+    <div class="groups">
+      <a class="missionrow" href="#mission" aria-current="page">
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="currentColor"><rect x="2" y="2" width="5" height="5" rx="1.4"/><rect x="9" y="2" width="5" height="5" rx="1.4"/><rect x="2" y="9" width="5" height="5" rx="1.4"/><rect x="9" y="9" width="5" height="5" rx="1.4" opacity=".45"/></g></svg>
+        <span><span class="name">Mission</span><span class="d"><b>2 need you · the chief asks 1</b> · chief working</span></span>
+      </a>
+
+      <div class="sect">
+        <div class="sect-h">
+          <a class="row coord" href="#tally/c1"><span class="mk"><i data-m="c-working"></i></span>
+            <span class="tx"><span class="l1"><span class="name">tally</span><span class="id">c1</span></span><span class="d">Working · 1 running, 1 queued</span></span></a>
+          <div class="sect-end"><button class="fold" type="button" aria-expanded="true"><svg class="chev" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 2l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+        </div>
+        <div class="nest">
+          <a class="row finished" href="#tally/BP-38"><span class="mk"><i data-m="finished"></i></span><span class="tx"><span class="l1"><span class="t"><span class="id">BP-38</span> Time the import on a year of data</span><span class="age">1h</span></span><span class="d">Finished: the report is in briefs/</span></span></a>
+          <a class="row working" href="#tally/BP-44"><span class="mk"><i data-m="working"></i></span><span class="tx"><span class="l1"><span class="t"><span class="id">BP-44</span> Parse the import's dates as UTC</span><span class="age">24m</span></span></span></a>
+          <a class="row todo" href="#tally/BP-45"><span class="mk"><i data-m="todo"></i></span><span class="tx"><span class="l1"><span class="t"><span class="id">BP-45</span> Split the ledger view</span></span><span class="d">Waits on BP-44</span></span></a>
+          <button class="fold-line" type="button"><svg class="chev" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 2l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Done</span><span class="n">4</span></button>
+        </div>
+      </div>
+
+      <div class="sect">
+        <div class="sect-h">
+          <a class="row coord" href="#shop/c1"><span class="mk"><i data-m="c-idle"></i></span>
+            <span class="tx"><span class="l1"><span class="name">shop</span><span class="id">c1</span></span><span class="d">Idle · 3 running, 1 queued</span></span></a>
+          <div class="sect-end"><button class="fold" type="button" aria-expanded="true"><svg class="chev" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 2l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+        </div>
+        <div class="nest">
+          <a class="row wash needs" href="#shop/BP-17"><span class="mk"><i data-m="needs"></i></span><span class="tx"><span class="l1"><span class="t"><span class="id">BP-17</span> Test the cart with vitest</span><span class="age over">12m</span></span><span class="d">Asks: Allow <code>npm install --save-dev vitest</code>?</span></span></a>
+          <a class="row stopped" href="#shop/BP-12"><span class="mk"><i data-m="stopped"></i></span><span class="tx"><span class="l1"><span class="t"><span class="id">BP-12</span> Gift card balances</span><span class="age">31m</span></span><span class="d">Its agent exited</span></span></a>
+          <a class="row review" href="#shop/BP-19"><span class="mk"><i data-m="review"></i></span><span class="tx"><span class="l1"><span class="t"><span class="id">BP-19</span> Checkout totals in cents</span><span class="age">8m</span></span></span></a>
+          <a class="row working" href="#shop/BP-20"><span class="mk"><i data-m="working"></i></span><span class="tx"><span class="l1"><span class="t"><span class="id">BP-20</span> Search suggestions</span><span class="age">41m</span></span></span></a>
+          <a class="row todo" href="#shop/BP-21"><span class="mk"><i data-m="todo"></i></span><span class="tx"><span class="l1"><span class="t"><span class="id">BP-21</span> Store credit at checkout</span></span><span class="d">Waits for a free slot (3 of 3 running)</span></span></a>
+        </div>
+      </div>
+
+      <div class="sect">
+        <div class="sect-h wash">
+          <a class="row coord" href="#shop/c2"><span class="mk"><i data-m="c-blocked"></i></span>
+            <span class="tx"><span class="l1"><span class="name">shop</span><span class="id">c2</span></span><span class="d">Blocked at a prompt</span><span class="asks">Allow <code>rm -rf build/</code>?</span></span></a>
+          <div class="sect-end"><span class="age over">9m</span></div>
+        </div>
+      </div>
+
+      <div class="sect">
+        <div class="sect-h">
+          <a class="row coord" href="#orchard/c1"><span class="mk"><i data-m="c-working"></i></span>
+            <span class="tx"><span class="l1"><span class="name">orchard</span><span class="id">c1</span></span><span class="d">Working · 1 running, 1 starting</span></span></a>
+          <div class="sect-end"><button class="fold" type="button" aria-expanded="true"><svg class="chev" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 2l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+        </div>
+        <div class="nest">
+          <a class="row ready" href="#orchard/BP-9"><span class="mk"><i data-m="ready"></i></span><span class="tx"><span class="l1"><span class="t"><span class="id">BP-9</span> Check the payment webhook's signature</span><span class="age">18m</span></span><span class="d"><span class="risk-mark high"></span>High risk · PR #31, approved by full review</span></span></a>
+          <a class="row working" href="#orchard/BP-11"><span class="mk"><i data-m="working"></i></span><span class="tx"><span class="l1"><span class="t"><span class="id">BP-11</span> Cache the price list</span><span class="age">12m</span></span></span></a>
+          <a class="row todo" href="#orchard/BP-13"><span class="mk"><i data-m="todo"></i></span><span class="tx"><span class="l1"><span class="t"><span class="id">BP-13</span> CSV export for the ledger</span><span class="age">now</span></span></span></a>
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <main class="main">
+    <div class="head">
+      <div class="head-main">
+        <h1 class="head-title">Mission</h1>
+        <div class="head-sub about"><span class="warn">2 need you</span><span>2 ready</span><span>4 of 11 running</span><span>3 repos</span></div>
+      </div>
+      <div class="head-acts"><span class="time">Thu 3 Dec 14:08</span></div>
+    </div>
+
+    <div class="mgrid">
+      <div class="fleet">
+
+        <section class="block">
+          <div class="fh"><h3>Inbox</h3><span class="sub">across 3 repositories, the longest waiting first</span></div>
+          <div class="inbox">
+            <div class="ib wash needs">
+              <span class="mk"><i data-m="needs"></i></span>
+              <div><div class="l1"><span class="repo">shop</span><span class="id">BP-17</span><span class="t">Test the cart with vitest</span></div>
+                <div class="d">Asks: Allow <code>npm install --save-dev vitest</code>?</div></div>
+              <div class="acts"><span class="age over">12m</span></div>
+              <div class="opts"><button class="opt" type="button"><span class="kbd">1</span>Yes</button><button class="opt" type="button"><span class="kbd">2</span>Yes, and don't ask again for <code>npm install</code></button><button class="opt" type="button"><span class="kbd">3</span>No, and tell Claude what to do differently</button></div>
+            </div>
+            <div class="ib wash coordrow">
+              <span class="mk"><i data-m="c-blocked"></i></span>
+              <div><div class="l1"><span class="repo">shop</span><span class="t">c2 is blocked at a prompt</span></div>
+                <div class="d">Allow <code>rm -rf build/</code>? (Bash command: clear the old build before rebuilding the assets)</div></div>
+              <div class="acts"><span class="age over">9m</span></div>
+              <div class="opts"><button class="opt" type="button"><span class="kbd">1</span>Yes</button><button class="opt" type="button"><span class="kbd">2</span>No, and tell Claude what to do differently</button></div>
+            </div>
+            <div class="ib stopped">
+              <span class="mk"><i data-m="stopped"></i></span>
+              <div><div class="l1"><span class="repo">shop</span><span class="id">BP-12</span><span class="t">Gift card balances</span></div>
+                <div class="d">Its agent exited. Resume continues its conversation.</div></div>
+              <div class="acts"><span class="age">31m</span><button class="btn small" type="button">Resume</button></div>
+            </div>
+            <div class="ib ready">
+              <span class="mk"><i data-m="ready"></i></span>
+              <div><div class="l1"><span class="repo">orchard</span><span class="id">BP-9</span><span class="t">Check the payment webhook's signature</span></div>
+                <div class="d"><span class="risk-mark high"></span><b>High risk</b> · changes payments/webhook.rs · 212 lines in 6 files · PR #31, approved by full review</div></div>
+              <div class="acts"><span class="age">18m</span><button class="btn small" type="button">Diff</button><button class="btn small go" type="button">Accept</button></div>
+              <div class="askline"><b>The chief asks</b><span>to accept it, as you asked; its risk is high, so it waits for you.</span><button class="btn small ghost" type="button">Not now</button></div>
+            </div>
+            <div class="ib finished">
+              <span class="mk"><i data-m="finished"></i></span>
+              <div><div class="l1"><span class="repo">tally</span><span class="id">BP-38</span><span class="t">Time the import on a year of data</span></div>
+                <div class="d">Finished, nothing to merge: the timings are in briefs/BP-38-timings.md</div></div>
+              <div class="acts"><span class="age">1h</span><button class="btn small" type="button">Close</button></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="block">
+          <div class="fh"><h3>Repositories</h3><span class="sub">their coordinators, and the work not in the inbox</span></div>
+          <div class="repos">
+            <div class="repo-c">
+              <div class="repo-h"><span class="name">tally</span><span class="dir">~/dev/tally</span><span class="run">1 of 3 running · 1 queued</span></div>
+              <div class="coords"><div class="co"><i data-m="c-working"></i><span class="who">c1</span><span class="w">Working: adding a task to find why test_import_retry flakes</span></div></div>
+              <div class="tl">
+                <div class="tline working"><i data-m="working"></i><span class="id">BP-44</span><span class="t">Parse the import's dates as UTC</span><span class="w">Running the tests · 24m</span></div>
+                <div class="tline todo"><i data-m="todo"></i><span class="id">BP-45</span><span class="t">Split the ledger view</span><span class="w">Waits on BP-44</span></div>
+                <div class="tline done"><i data-m="done"></i><span class="id">BP-41</span><span class="t">Retry the import on a timeout</span><span class="w green">Accepted by the chief · just now</span></div>
+              </div>
+            </div>
+            <div class="repo-c">
+              <div class="repo-h"><span class="name">shop</span><span class="dir">~/dev/shop</span><span class="run full">3 of 3 running · 1 queued</span></div>
+              <div class="coords">
+                <div class="co"><i data-m="c-idle"></i><span class="who">c1</span><span class="w">Idle</span></div>
+                <div class="co blocked"><i data-m="c-blocked"></i><span class="who">c2</span><span class="w">Blocked at a prompt (in the inbox)</span></div>
+              </div>
+              <div class="tl">
+                <div class="tline review"><i data-m="review"></i><span class="id">BP-19</span><span class="t">Checkout totals in cents</span><span class="w blue">In review, round 1 · 8m</span></div>
+                <div class="tline working"><i data-m="working"></i><span class="id">BP-20</span><span class="t">Search suggestions</span><span class="w">Editing search/suggest.ts · 41m</span></div>
+                <div class="tline todo"><i data-m="todo"></i><span class="id">BP-21</span><span class="t">Store credit at checkout</span><span class="w">Waits for a free slot</span></div>
+              </div>
+            </div>
+            <div class="repo-c">
+              <div class="repo-h"><span class="name">orchard</span><span class="dir">~/dev/orchard</span><span class="run">1 of 2 running · 1 starting</span></div>
+              <div class="coords"><div class="co"><i data-m="c-working"></i><span class="who">c1</span><span class="w">Working: starting L4 from the backlog, as the chief asked</span></div></div>
+              <div class="tl">
+                <div class="tline working"><i data-m="working"></i><span class="id">BP-11</span><span class="t">Cache the price list</span><span class="w">Reading prices/cache.rs · 12m</span></div>
+                <div class="tline todo"><i data-m="todo"></i><span class="id">BP-13</span><span class="t">CSV export for the ledger</span><span class="w">Starting: setting up its worktree</span></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="block">
+          <div class="fh"><h3>Panels</h3><span class="sp"></span>
+            <div class="switches" role="group" aria-label="Panels shown">
+              <button class="sw" type="button" aria-pressed="true"><span class="box"></span>Usage limit</button>
+              <button class="sw" type="button" aria-pressed="true"><span class="box"></span>Throughput</button>
+              <button class="sw" type="button" aria-pressed="true"><span class="box"></span>Backlogs and PRs</button>
+              <button class="sw" type="button" aria-pressed="true"><span class="box"></span>Health</button>
+            </div>
+          </div>
+          <div class="panels">
+            <div class="panel">
+              <div class="panel-h"><h4>Usage limit</h4><span class="sp"></span><button class="btn ghost icon-btn" type="button" aria-label="Hide">✕</button></div>
+              <div class="big green">Clear</div>
+              <div class="small">No agent is at the limit. The last one was hit Tue 14:10, and reset at 15:00; 3 tasks were continued then.</div>
+              <dl class="kv">
+                <dt>Running now</dt><dd>4 workers · 1 reviewer · 4 coordinators · the chief</dd>
+                <dt>Queued</dt><dd>2 (start isn't held back)</dd>
+              </dl>
+            </div>
+            <div class="panel">
+              <div class="panel-h"><h4>Throughput</h4><span class="small">last 7 days</span><span class="sp"></span><button class="btn ghost icon-btn" type="button" aria-label="Hide">✕</button></div>
+              <div><span class="big">21</span> <span class="small">closed: 18 accepted, 1 closed, 2 dropped · median 3 h 10 min from added to closed</span></div>
+              <div class="bars"><i class="h3"></i><i class="h5"></i><i class="h2"></i><i class="h0"></i><i class="h1"></i><i class="h6"></i><i class="h4"></i></div>
+              <div class="days"><span>Fri</span><span>Sat</span><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span></div>
+              <div class="share"><i class="w1"></i><i class="w2"></i><i class="w3"></i><i class="w4"></i><i class="w5"></i><i class="w6"></i></div>
+              <div class="legend"><span><i class="c1"></i>working 41%</span><span><i class="c2"></i>review 18%</span><span><i class="c3"></i>waiting for you 27%</span><span><i class="c4"></i>coordinator 4%</span><span><i class="c5"></i>stalled 6%</span><span><i class="c6"></i>queued 4%</span></div>
+              <table class="mini">
+                <tr><td class="l rn">tally</td><td>9 closed</td><td>median 2 h 40</td><td>1.3 rounds</td></tr>
+                <tr><td class="l rn">shop</td><td>8 closed</td><td>median 4 h 05</td><td>1.6 rounds</td></tr>
+                <tr><td class="l rn">orchard</td><td>4 closed</td><td>median 3 h 30</td><td>1.2 rounds</td></tr>
+              </table>
+            </div>
+            <div class="panel">
+              <div class="panel-h"><h4>Backlogs and PRs</h4><span class="sp"></span><button class="btn ghost icon-btn" type="button" aria-label="Hide">✕</button></div>
+              <div class="bk"><span class="rn">tally</span> <span class="small">6 on the backlog</span>
+                <div class="ln">Next<span class="tt">L12 Retry webhooks with a backoff</span></div></div>
+              <div class="bk"><span class="rn">shop</span> <span class="small">9 on the backlog · 2 issues to judge</span>
+                <div class="ln">PR<span class="tt">#57 BP-19 Checkout totals in cents</span><span class="ok">checks pass</span></div>
+                <div class="ask"><span class="tt"><b>L7</b> Board flickers on resize (#12)</span><button class="btn small" type="button">Keep</button><button class="btn small ghost" type="button">Drop</button></div></div>
+              <div class="bk"><span class="rn">orchard</span> <span class="small">3 on the backlog</span>
+                <div class="ln">PR<span class="tt">#31 BP-9 Check the payment webhook's signature</span><span class="note">1 comment</span></div>
+                <div class="ln">Next<span class="tt">L5 Price history per item</span></div></div>
+            </div>
+            <div class="panel">
+              <div class="panel-h"><h4>Health</h4><span class="small">doctor 6 min ago</span><span class="sp"></span><button class="btn small ghost" type="button">Check now</button><button class="btn ghost icon-btn" type="button" aria-label="Hide">✕</button></div>
+              <div class="hl"><span class="dot red"></span><span><span class="rn">shop</span> BP-12's agent exited 31 min ago. <span class="fix">It's in the inbox.</span></span></div>
+              <div class="hl"><span class="dot amber"></span><span><span class="rn">shop</span> is at max_running, 3 of 3, with BP-21 queued.</span></div>
+              <div class="hl"><span class="dot amber"></span><span><span class="rn">shop</span> c2 has been blocked at a prompt for 9 min.</span></div>
+              <div class="hl"><span class="dot amber"></span><span><span class="rn">tally</span> BP-44 has shown no progress for 22 min. <span class="fix">Its coordinator was told.</span></span></div>
+              <div class="hl"><span class="dot quiet"></span><span>doctor: /tmp is 91% full (3.2 GB free). <span class="fix"><code>bullpen doctor --fix</code> removes 41 scratch folders of closed tasks.</span></span></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="block">
+          <div class="fh"><h3>The chief's log</h3><span class="sub">everything it did or asked, newest first</span></div>
+          <div class="log">
+            <div class="lg asked"><span class="at">14:07:41</span><span class="ic">?</span><span class="v">Asked you</span><span class="what">to accept <b>orchard BP-9</b>: risk high (accept-high)</span><span class="res wait">waiting</span></div>
+            <div class="lg"><span class="at">14:07:32</span><span class="ic">✓</span><span class="v">Accepted</span><span class="what"><b>tally BP-41</b>, as you asked: low risk, approved by full review</span><span class="res ok">merged PR #88</span></div>
+            <div class="lg"><span class="at">14:07:20</span><span class="ic">→</span><span class="v">Said to</span><span class="what"><b>orchard c1</b>: "Start L4, CSV export for the ledger…"</span><span class="res ok">typed</span></div>
+            <div class="lg"><span class="at">14:07:18</span><span class="ic">→</span><span class="v">Said to</span><span class="what"><b>tally c1</b>: "test_import_retry failed in 3 of the last 5 runs…"</span><span class="res ok">typed</span></div>
+            <div class="lg"><span class="at">11:02:05</span><span class="ic">↻</span><span class="v">Resumed</span><span class="what"><b>tally BP-44</b>, as you asked</span><span class="res ok">done</span></div>
+            <div class="lg"><span class="at">10:55:40</span><span class="ic">?</span><span class="v">Asked you</span><span class="what">to drop <b>shop BP-15</b>: every drop asks (drop)</span><span class="res no">you said yes · dropped</span></div>
+          </div>
+        </section>
+      </div>
+
+      <aside class="chief" aria-label="The chief">
+        <div class="chief-h">
+          <i data-m="c-working"></i>
+          <div class="tt"><div class="n">Chief</div><div class="s">Working · Opus · news from 3 repositories</div></div>
+          <button class="btn small holdbtn" type="button" title="Stop every act of the chief's at once"><span class="bar"></span>Hold</button>
+          <button class="btn ghost icon-btn mono" type="button" aria-label="Its pane's screen">&gt;_</button>
+          <button class="btn ghost icon-btn" type="button" aria-label="More"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="currentColor"><circle cx="3" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="13" cy="8" r="1.5"/></g></svg></button>
+        </div>
+        <div class="scroll">
+          <div class="col">
+            <div class="news"><span><span class="from">bullpen ·</span>news from 2 repositories since 13:58:
+              <span class="ln"><span class="rn">tally</span>: BP-41 is ready: Retry the import on a timeout (2 commits, PR #88, approved by full review); risk: low</span>
+              <span class="ln"><span class="rn">shop</span>: c2 is blocked at a prompt: Allow <code>rm -rf build/</code>?</span></span></div>
+
+            <div class="msg me"><div><div class="bubble">What's waiting on me across everything? Have tally look at that flaky import test, and get orchard going on the CSV export from its backlog. If tally's BP-41 came through review clean, accept it. Same for orchard's BP-9.</div><div class="meta">14:07</div></div></div>
+
+            <div class="tools"><button type="button"><svg class="chev" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 2l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Ran 5 commands</span><span class="dur">3 s</span></button></div>
+
+            <div class="msg say">
+              <p>Six things wait on you. I've taken one off your list and asked you about another:</p>
+              <ul>
+                <li><b>shop BP-17</b> asks to <code>npm install --save-dev vitest</code>: a dev dependency, as its brief says.</li>
+                <li><b>shop c2</b> asks to <code>rm -rf build/</code>. I'm leaving that one to you: it deletes files.</li>
+                <li><b>shop BP-12</b> stopped: its agent exited. Resume picks it up.</li>
+                <li><b>tally BP-41</b> is ready, low risk, approved by full review with no notes: accepting it now.</li>
+                <li><b>orchard BP-9</b> is ready but high risk (the payment webhook), so accepting it asks you first: below.</li>
+                <li><b>tally BP-38</b> finished: its timings are in briefs/BP-38-timings.md, waiting for you to close it.</li>
+              </ul>
+            </div>
+
+            <div class="acts-run">
+              <div class="act"><span class="ic">→</span><span class="v"><b>Said to</b> <a href="#tally/c1">tally c1</a></span><span class="res ok">typed</span>
+                <span class="q"><span class="who">Chief:</span> test_import_retry failed in 3 of the last 5 runs (BP-38's and BP-41's reviews). Add a task to find why and fix it, and start it.</span></div>
+              <div class="act"><span class="ic">→</span><span class="v"><b>Said to</b> <a href="#orchard/c1">orchard c1</a></span><span class="res ok">typed</span>
+                <span class="q"><span class="who">Chief:</span> Start L4, CSV export for the ledger, from the backlog. It has a brief already.</span></div>
+              <div class="act"><span class="ic ok">✓</span><span class="v"><b>Accepted</b> <a href="#tally/BP-41">tally BP-41</a> Retry the import on a timeout</span><span class="res ok">merged PR #88</span></div>
+            </div>
+
+            <div class="card">
+              <div class="card-h"><i data-m="needs"></i>The chief asks you<span class="src">A3 · accept-high</span></div>
+              <div class="card-b">
+                <div class="q">Accept orchard BP-9: Check the payment webhook's signature?</div>
+                <p class="why"><b>Risk: high</b> · changes payments/webhook.rs, a sensitive path · 212 lines in 6 files · PR #31, approved by full review, 1 comment on it</p>
+                <div class="row-b"><button class="btn small go" type="button">Accept</button><button class="btn small" type="button">Diff</button><button class="btn small ghost" type="button">Not now</button></div>
+              </div>
+              <div class="card-f"><span>Accepting a high-risk task asks you first: <code>chief_asks</code> says which acts do.</span></div>
+            </div>
+
+            <div class="news"><span><span class="from">bullpen ·</span>news from tally: c1 added BP-46 "Find why test_import_retry flakes" and started it</span></div>
+          </div>
+        </div>
+        <div class="turn"><i data-m="c-working"></i><span>Working</span><span class="num">6 s</span><span>Reading tally's news</span></div>
+        <div class="dock">
+          <div class="composer"><span class="ph">Ask the chief…</span><button class="send" type="button" aria-label="Send"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3.5M3.8 7.5L8 3.3l4.2 4.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+          <div class="hint">⏎ sends · ⌘⏎ sends now · <kbd>c</kbd> here from anywhere on Mission</div>
+        </div>
+      </aside>
+    </div>
+  </main>
+</div>
+</template>
+
+<section class="shot"><h2>Mission, light <span>· 1440 px wide · bullpen web's own look</span></h2><div class="frame" data-theme="light" id="light"></div></section>
+<section class="shot"><h2>Mission, dark</h2><div class="frame" data-theme="dark" id="dark"></div></section>
+
+<script>
+const RING = (cls) => `<circle cx="8" cy="8" r="5" class="${cls}" stroke-width="2"/>`;
+const ARC = (cls, d) => `<g class="spin"><path d="${d}" class="${cls}" stroke-width="2" stroke-linecap="round"/></g>`;
+const MARKS = {
+  needs: '<circle cx="8" cy="8" r="5" class="f-amber"/>',
+  stopped: '<rect x="3" y="3" width="10" height="10" rx="2.5" class="f-red"/>',
+  ready: '<path d="M3.5 8.4l3 3 6-6.6" class="s-green" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+  finished: '<path d="M8 2.5l5.5 5.5L8 13.5 2.5 8z" class="f-green"/>',
+  review: RING("s-blue-fill") + ARC("s-blue", "M8 3a5 5 0 0 1 5 5"),
+  working: RING("s-line2") + ARC("s-ink2", "M8 3a5 5 0 0 1 4.3 2.5"),
+  todo: '<circle cx="8" cy="8" r="5" class="s-ink3" stroke-width="1.6" stroke-dasharray="1.6 2.3"/>',
+  done: '<circle cx="8" cy="8" r="2.2" class="f-ink3"/>',
+  "c-working": RING("s-line2") + ARC("s-ink2", "M8 3a5 5 0 0 1 4.3 2.5"),
+  "c-idle": '<circle cx="8" cy="8" r="5" class="s-ink3" stroke-width="1.6"/>',
+  "c-blocked": '<circle cx="8" cy="8" r="5" class="f-amber"/>',
+};
+const view = document.getElementById("view");
+for (const id of ["light", "dark"]) document.getElementById(id).append(view.content.cloneNode(true));
+for (const i of document.querySelectorAll("i[data-m]")) {
+  i.outerHTML = `<svg class="m" viewBox="0 0 16 16" aria-hidden="true">${MARKS[i.dataset.m]}</svg>`;
+}
+for (const s of document.querySelectorAll(".chief .scroll")) s.scrollTop = s.scrollHeight;
+</script>
+</body>
+</html>
