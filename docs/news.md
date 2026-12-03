@@ -373,3 +373,69 @@ bullpen · Your coordinator guide changed (sections: Plan, News), 63 lines of di
 A coordinator from before this (no hash),
 or one whose old text is gone, is told once that its guide may have changed, to run
 `bullpen guide`, with no diff.
+
+## The chief's news
+
+[The chief](chief.md) hears every repository's news, as one digest, through cursors of its
+own: `~/.local/state/bullpen/chief/cursors.json`, an offset in each repository's
+`news.log` (keyed by its state folder). A coordinator's cursor never moves for it, and
+the `news` setting doesn't matter: the chief's news is never typed line by line. The
+first time the chief reads a repository it starts at the end of the log, so old news stays
+old (a line logged once a chief has started is new to it, as for a coordinator).
+
+Each kind of line has a column for the chief (`Kind::for_chief` in
+`cli/src/news/kind.rs`; `bullpen _news_kinds` prints it as `chief`):
+
+- **Wakes**: `ready`, `finished`, `auto-accepted`, `auto-closed`, `accept_failed`, `needs-you`, `ask`, `limit`, `limit-continued`, `limit-reset`, `pr-merged`, `pr-closed`, `coordinator-blocked`, `coordinator-gone`
+- **Wakes unless triage**: `quiet`, `failed`, `stopped`, `not-sent`
+- **Rides**: `accepted`, `accepted-elsewhere`, `closed`, `kept`, `dropped`, `started`, `working`, `tour-sent`, `rebased`, `rebase_sent`, `keys`, `queue`, `queue-failed`, `stuck`, `risk`, `overlap`, `pr-sent-back`, `issue-ask`, `dropped-dependency`
+- **Never**: `not-auto-accepted`, `not-rebased`, `pickup`, `pickup-ask`, `later`, `answer`, `pr-feedback`, `job`, `push`, `guide`, `issues`, `issue-write`, `build`, `board`
+
+A line that wakes is something for the person: a task that needs them or stopped, is
+ready, finished or auto-accepted, the usage limit hit or reset, an accept that failed, a
+pull request merged or closed outside bullpen. A stop's line wakes the chief only when it
+went to the person: one that starts `For the coordinator:` is triage, its coordinator's
+to settle, and never reaches it. A line that rides along goes in the next digest that a
+line wakes. A line that never reaches it is a coordinator's chore (triage, a worker's
+backlog aside, issues to judge, a guide's diff, a failed job). `tests/test_chief_news.py`
+holds the lists above to the table.
+
+Two lines are the chief's alone, logged in the repository's `news.log` as `[chief]`,
+which no coordinator reads (`Record::is_for`), and only once a chief has started in this
+state folder: a coordinator blocked at a prompt for a minute (the watcher calls
+`_coordinator_blocked` when its pane is still blocked on the same prompt 60 seconds
+later), and a coordinator gone (bullpen drops one whose pane closed). Both wake it.
+
+The digest is bullpen's, not the agent's: every line since the chief's cursors that
+reaches it, grouped by repository (the one with the oldest line first), each line as it
+was logged:
+
+```text
+bullpen · news from 2 repositories since 2:02 PM:
+│ orchard: c1 is blocked at a prompt: Allow `rm -rf build/`?
+│ tally: BP-41 is ready: Retry the import on a timeout (2 commits, PR #88, approved by full review); risk: low · 40 lines in 2 files
+│ tally: BP-44 dropped
+```
+
+It comes by a waiter, as a coordinator's does with `config --news wake`: bullpen writes a
+Stop and a StopFailure hook into the chief's folder's `.claude/settings.local.json`
+(`<bullpen> chief news --wake`, beside the tools it denies) as it starts the chief.
+Each time the chief's turn ends, the hook parks the waiter (`<state>/chief/news.wait`,
+the newest wins). When a line that wakes it is logged in any repository, it waits for
+the batch to settle, as a coordinator's waiter does (3 seconds with no new line, 20 at
+most, a minute between wakes, five after a turn that ended in an API error, none before a
+known usage-limit reset), prints the digest to stderr, moves the chief's cursors and exits
+2, which wakes the session. It also keeps the chief's conversation in `chief.json`
+(`chat`, `transcript`): after a `/clear` it is the new one.
+
+The backstop: a line that wakes the chief also makes `<state>/wake-due`, and the
+watcher's `_wake_check` looks at the chief's news beside the coordinators'. Once a line
+that wakes it has been unread for a minute, with no live waiter and nothing half-typed
+or a menu in its input, the whole digest is typed into the chief's pane and its cursors
+move. A chief made with `chief up --here`, in an agent started outside its folder, has
+no hook: its news always comes this way.
+
+`bullpen chief news` prints the digest since the chief's cursors (lines that only ride
+along too) and moves them; `--follow` keeps going. Each runs in the chief's own pane
+only, and one at a time (`<state>/chief/news.lock`, which the waiter and the backstop
+take too). `bullpen news --recent --all-repos` shows the news anywhere, moving nothing.

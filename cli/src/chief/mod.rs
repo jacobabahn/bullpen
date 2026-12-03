@@ -1,8 +1,8 @@
 //! `chief`: the chief, one Claude Code agent for the machine that reads every
 //! repository's state and delegates to each one's coordinator (docs/chief.md), in a Rex
 //! session of its own (`chief`). `bullpen chief` goes to its pane, starting it when none
-//! runs; `cmd+;` `h` runs it (lua/keys.lua). Its subcommands: `up` (`--here`), `tell` and
-//! `guide`.
+//! runs; `cmd+;` `h` runs it (lua/keys.lua). Its subcommands: `up` (`--here`), `tell`, `news`
+//! (news/chief/) and `guide`.
 //!
 //! Where it runs is kept in <state>/chief.json (`record`: {"session", "block", "chat",
 //! "chat_at", "started"}); its pane is in the pane index as ROLE, `chief`, and its label
@@ -32,6 +32,7 @@ const SUBCOMMANDS: &[(&str, Run)] = &[
     ("up", start::cmd_up),
     ("tell", tell::cmd_tell),
     ("guide", guide::cmd_guide),
+    ("news", crate::news::chief::cmd_news),
 ];
 
 const CHIEF: &[Arg] = &[
@@ -39,9 +40,9 @@ const CHIEF: &[Arg] = &[
         "command",
         Nargs::Maybe,
         "up: start it without going there (--here: make the agent in this pane the chief); tell: type a message to \
-         it; guide: print its guide",
+         it; guide: print its guide; news: its news, in its own pane",
     )
-    .choices(&["up", "tell", "guide"]),
+    .choices(&["up", "tell", "guide", "news"]),
     value(
         "--from",
         "BLOCK",
@@ -84,7 +85,7 @@ pub fn record() -> Obj {
     read_obj(&record_path()).ok().flatten().unwrap_or_default()
 }
 
-fn save(rec: &Obj) -> Res<()> {
+pub(crate) fn save(rec: &Obj) -> Res<()> {
     let _ = std::fs::create_dir_all(state());
     if let Err(e) = std::fs::write(record_path(), dumps(&serde_json::Value::Object(rec.clone())) + "\n") {
         return fail(format!("can't write {}: {e}", record_path().display()));
@@ -99,6 +100,10 @@ pub fn running() -> Res<Option<Obj>> {
 
 pub fn runs() -> Res<bool> {
     Ok(ever() && running()?.is_some())
+}
+
+pub fn started_here() -> bool {
+    record_path().exists()
 }
 
 pub fn ever() -> bool {

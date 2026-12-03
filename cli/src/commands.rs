@@ -86,6 +86,7 @@ pub const COMMANDS: &[Command] = &[
     c("keys", SETUP, "print the Rex config line for bullpen's key bindings", crate::keys::cmd_keys),
     c("doctor", SETUP, "check bullpen's setup: one line per check, with the fix for what's wrong", crate::doctor::cmd_doctor),
     c("_coordinator_gone", INTERNAL, "", crate::coordinators::cmd_coordinator_gone),
+    c("_coordinator_blocked", INTERNAL, "", crate::news::chief::cmd_coordinator_blocked),
     c("_flush", INTERNAL, "", crate::notifications::cmd_flush),
     c("_wake_check", INTERNAL, "", crate::news::wake::cmd_wake_check),
     c("_news_kinds", INTERNAL, "", crate::news::kind::cmd_news_kinds),

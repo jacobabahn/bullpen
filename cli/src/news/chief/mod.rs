@@ -1,0 +1,148 @@
+//! The chief's news (docs/news.md, The chief's news): a digest of every repository's
+//! news.log, read through the chief's own cursors (digest.rs), never a coordinator's.
+//! Its waiter is parked by a Stop hook in the chief's folder (waiter.rs, `install_hook`),
+//! and the watcher's `_wake_check` types what no waiter took (backstop.rs).
+//! `bullpen chief news [--follow]` prints it in the chief's own pane.
+//!
+//! Two lines are the chief's alone (`[chief]` in news.log, which no coordinator reads):
+//! a coordinator blocked at a prompt for a minute (`_coordinator_blocked`, from the
+//! watcher) and a coordinator gone (`gone`, when bullpen drops one whose pane closed).
+
+pub mod backstop;
+mod digest;
+pub mod waiter;
+
+use super::kind::{Chief, Kind};
+use super::read::news_size;
+use super::NEWS_MARK;
+use crate::args::{flag, pos, value, Arg, Args, Nargs, SUPPRESS};
+use crate::coordinators::coordinator_at;
+use bullpen_core::paths::self_bin;
+use bullpen_core::repo::lookup_block;
+use bullpen_core::text::{shell_join, squash};
+use bullpen_core::timeutil::{iso_now, now};
+use bullpen_core::{fail, Repo, Res};
+use std::io::Write;
+use std::path::PathBuf;
+
+fn folder() -> PathBuf {
+    crate::chief::folder()
+}
+
+pub fn started_here() -> bool {
+    crate::chief::started_here()
+}
+
+pub fn before_logged(repo: &Repo) -> Res<()> {
+    if started_here() && digest::cursor(repo).is_none() {
+        digest::start_at(repo, news_size(repo))?;
+    }
+    Ok(())
+}
+
+pub fn wakes_maybe(kind: Kind) -> bool {
+    started_here() && matches!(kind.for_chief(), Chief::Wakes | Chief::UnlessTriage)
+}
+
+fn for_the_chief(repo: &Repo, cid: &str, kind: Kind, text: &str) -> Res<()> {
+    if !started_here() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(&repo.dir)?;
+    before_logged(repo)?;
+    let line = format!(
+        "{} [{}] {cid} {}: {NEWS_MARK}{}\n",
+        iso_now(),
+        crate::chief::ROLE,
+        kind.event(),
+        squash(text)
+    );
+    super::append(&repo.dir.join("news.log"), &line)?;
+    super::touch(&super::wake::wake_due_path())
+}
+
+pub fn gone(repo: &Repo, cid: &str) -> Res<()> {
+    let text = format!(
+        "{cid} of {} is gone: its pane closed, so bullpen dropped it. Tell the person: `bullpen up` in {} starts one \
+         again",
+        repo.name(),
+        repo.root_str()
+    );
+    for_the_chief(repo, cid, Kind::CoordinatorGone, &text)
+}
+
+const BLOCKED: &[Arg] = &[pos("block", Nargs::One, ""), pos("msg", Nargs::Maybe, "")];
+
+pub fn cmd_coordinator_blocked(argv: &[String]) -> Res<i32> {
+    let a = Args::parse("_coordinator_blocked", argv, BLOCKED);
+    let block = a.arg("block").unwrap_or("");
+    let Some((repo, _)) = lookup_block(Some(block))? else {
+        return Ok(0);
+    };
+    let Some(cid) = coordinator_at(&repo, block, false).map(|c| bullpen_core::json::s(c, "id").to_string()) else {
+        return Ok(0);
+    };
+    let text = match a.arg("msg").map(str::trim).filter(|m| !m.is_empty()) {
+        Some(msg) => format!("{cid} is blocked at a prompt: {msg}"),
+        None => format!("{cid} is blocked at a prompt"),
+    };
+    for_the_chief(&repo, &cid, Kind::CoordinatorBlocked, &text)?;
+    Ok(0)
+}
+
+pub fn install_hook() -> Res<()> {
+    let path = folder().join(super::hook::FILE);
+    let mut settings = super::hook::read(&path)?.unwrap_or_default();
+    let me = vec![
+        self_bin().display().to_string(),
+        "chief".into(),
+        "news".into(),
+        "--wake".into(),
+    ];
+    if super::hook::put(&mut settings, &shell_join(&crate::rex::with_state(&me)))? {
+        super::hook::write(&path, &settings)?;
+    }
+    Ok(())
+}
+
+const NEWS: &[Arg] = &[
+    flag("--follow", "keep running and print each digest as it comes"),
+    flag(
+        "--wake",
+        "for the chief's Stop hook: wait for its news, then print it to stderr and exit 2, which wakes it",
+    ),
+    value("--every", "EVERY", SUPPRESS),
+    value("--timeout", "SECONDS", SUPPRESS),
+];
+
+pub fn cmd_news(argv: &[String]) -> Res<i32> {
+    let a = Args::parse("chief news", argv, NEWS);
+    let seconds = |name: &str, or: f64| a.opt(name).and_then(|e| e.trim().parse::<f64>().ok()).unwrap_or(or);
+    if a.flag("--wake") {
+        return waiter::cmd_wake(seconds("--every", 1.0), seconds("--timeout", super::waiter::TIMEOUT));
+    }
+    if !crate::persons::chief_here() {
+        return fail(
+            "this isn't the chief's pane: its news is read there (`bullpen news --recent --all-repos` shows the news \
+             of every repository anywhere)",
+        );
+    }
+    let follow = a.flag("--follow");
+    let Some(_lock) = bullpen_core::lock::take(&waiter::lock_path(), follow)? else {
+        return fail("the chief's news is being read already (`bullpen chief news --follow` is running)");
+    };
+    loop {
+        let read = digest::unread()?;
+        if let Some(said) = digest::digest(&read, now()) {
+            let mut out = std::io::stdout().lock();
+            if writeln!(out, "{said}").and_then(|_| out.flush()).is_err() {
+                return Ok(0);
+            }
+        }
+        digest::moved(&read)?;
+        if !follow {
+            return Ok(0);
+        }
+        std::thread::sleep(std::time::Duration::from_secs_f64(seconds("--every", 0.5)));
+    }
+}

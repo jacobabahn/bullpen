@@ -116,6 +116,14 @@ local function forget_doing(block)
   doing[block] = nil
 end
 
+local function exists(path)
+  local f = io.open(path, "r")
+  if f then f:close() end
+  return f ~= nil
+end
+
+local blocked_after = tonumber(rex.args.blocked or "") or 60
+
 local function call(...)
   local r, err = rex.exec({ "env", "BULLPEN_STATE=" .. state_dir, bin, ... })
   if not r then
@@ -141,6 +149,12 @@ rex.on("terminal.program_status_changed", function(ctx, ev)
       and not (state == "working" and compacting(block)) then return end
   local n = (prev and prev.n or 0) + 1
   last[block] = { state = state, msg = r.msg, n = n }
+  if state == "blocked" and role(block) == "coordinator" and exists(state_dir .. "/chief.json") then
+    rex.after(blocked_after, function()
+      local cur = last[block]
+      if cur and cur.n == n then call("_coordinator_blocked", block, r.msg or "") end
+    end)
+  end
   if state == "done" or state == "idle" then
     -- An agent can end a turn and pick up again moments later (a background
     -- agent finishing, its own follow-up): only report it if it stays quiet.
@@ -163,12 +177,6 @@ end
 
 rex.on("terminal.child_exited", gone)
 rex.on("block_closed", gone)
-
-local function exists(path)
-  local f = io.open(path, "r")
-  if f then f:close() end
-  return f ~= nil
-end
 
 -- News that couldn't be typed (the person was typing in the coordinator's
 -- input) waits in an outbox; <state>/outbox exists while any does.

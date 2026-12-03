@@ -9,8 +9,9 @@ chief works through them. The plan it comes from, with what's still to build, is
 
 For now it only reads and delegates: **the chief can't act yet**. Accepting, closing,
 dropping, answering a prompt and every other act is refused from its pane (see
-[What it may run](#what-it-may-run)). Its news, its acts with their safeguards, and its
-chat on bullpen web's Mission view come later.
+[What it may run](#what-it-may-run)). It hears what happens everywhere as [its
+news](#its-news). Its acts with their safeguards, and its chat on bullpen web's Mission
+view, come later.
 
 ## Starting it
 
@@ -89,6 +90,20 @@ person's would be; it is never the person's yes on what only the person decides
 `Chief: ` message in a coordinator's chat an item of its own kind, `chief`, which starts a
 turn as the person's message does; the page doesn't draw that kind yet, so it leaves it
 out of the chat until it does.
+
+## Its news
+
+bullpen tells the chief what happened in every repository as one message, a digest,
+grouped by repository, read through cursors of its own: a coordinator's news is never
+taken from it. A line for the person (a task that needs you or stopped, is ready,
+finished or auto-accepted, the usage limit hit or reset, a coordinator blocked at a
+prompt for a minute or gone) wakes it, with what rode along since (closed, started,
+dropped, working again); a coordinator's own chores (triage, its backlog, issues to
+judge) never reach it. It comes by a waiter its Stop hook parks (written into its
+folder's `.claude/settings.local.json` as it starts), or, a minute unread, typed into its
+pane by the watcher. `bullpen chief news` prints it in the chief's own pane. Which line
+does what, the digest's wording and how it settles: [News: the chief's
+news](news.md#the-chiefs-news).
 
 ## What it may run
 

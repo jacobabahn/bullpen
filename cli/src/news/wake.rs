@@ -74,6 +74,7 @@ pub fn wake_due_path() -> PathBuf {
 /// read news starts reading here, so the line is new to it (old news stays old, as for
 /// a first `bullpen news`).
 pub fn before_logged(repo: &Repo, to: &[String]) -> Res<()> {
+    super::chief::before_logged(repo)?;
     if typed(repo) {
         return Ok(());
     }
@@ -89,7 +90,7 @@ pub fn before_logged(repo: &Repo, to: &[String]) -> Res<()> {
 
 /// After news() logged a line that isn't typed: the watcher looks for unread news.
 pub fn after_logged(repo: &Repo, kind: Kind) -> Res<()> {
-    if !typed(repo) && kind.wakes() {
+    if !typed(repo) && kind.wakes() || super::chief::wakes_maybe(kind) {
         touch(&wake_due_path())?;
     }
     Ok(())
@@ -334,6 +335,9 @@ pub fn cmd_wake_check(argv: &[String]) -> Res<i32> {
         if check_repo(&repo)? == Left::Waits {
             waits = true;
         }
+    }
+    if super::chief::backstop::check()? {
+        waits = true;
     }
     mark_wait();
     if waits {

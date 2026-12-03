@@ -97,10 +97,12 @@ fn every_kind_is_listed() {
             | Kind::IssueWrite
             | Kind::DroppedDependency
             | Kind::Build
-            | Kind::Board => k,
+            | Kind::Board
+            | Kind::CoordinatorBlocked
+            | Kind::CoordinatorGone => k,
         }
     }
-    assert_eq!(ALL.len(), 49);
+    assert_eq!(ALL.len(), 51);
     assert!(ALL.iter().all(|&k| named(k) == k));
 }
 
@@ -140,4 +142,47 @@ fn each_row_of_the_guides_table_is_listed_once_and_every_kinds_row_is_one() {
             None => assert!(matches!(k.row(), Row::Own { .. }), "{k:?}"),
         }
     }
+}
+
+#[test]
+fn the_chief_wakes_for_what_waits_on_the_person_and_never_hears_a_coordinators_chores() {
+    for k in [
+        Kind::Ready,
+        Kind::Finished,
+        Kind::AutoAccepted,
+        Kind::NeedsYou,
+        Kind::Limit,
+        Kind::LimitReset,
+        Kind::CoordinatorBlocked,
+        Kind::CoordinatorGone,
+    ] {
+        assert_eq!(k.for_chief(), Chief::Wakes, "{k:?}");
+    }
+    for k in [
+        Kind::Closed,
+        Kind::AcceptedElsewhere,
+        Kind::Started,
+        Kind::Working,
+        Kind::Rebased,
+    ] {
+        assert_eq!(k.for_chief(), Chief::Rides, "{k:?}");
+    }
+    for k in [Kind::Later, Kind::Guide, Kind::Issues, Kind::PickupAsk] {
+        assert_eq!(k.for_chief(), Chief::Never, "{k:?}");
+    }
+    assert!(!Kind::CoordinatorBlocked.wakes() && !Kind::CoordinatorGone.wakes());
+}
+
+#[test]
+fn a_stop_wakes_the_chief_unless_its_coordinator_sees_to_it_first() {
+    let stopped = Kind::Stopped.for_chief();
+    assert_eq!(
+        stopped.of_line("BP-7 stopped before saying ready: `bullpen resume BP-7` continues it"),
+        Chief::Wakes
+    );
+    assert_eq!(
+        stopped.of_line("For the coordinator: BP-5 ended its turn without `ready`"),
+        Chief::Never
+    );
+    assert_eq!(Chief::Rides.of_line("For the coordinator: x"), Chief::Rides);
 }

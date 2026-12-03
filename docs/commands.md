@@ -36,6 +36,7 @@ bullpen chief         # the chief, one agent across every repository, in its own
 bullpen chief up      # start it without going there (--here: make the agent in this pane the chief)
 bullpen chief tell "What's waiting everywhere?"   # type to the chief, as say does to a coordinator (--now)
 bullpen chief guide   # the chief's guide
+bullpen chief news    # the chief's news since it last heard, as one digest (its own pane only; --follow)
 bullpen web           # every coordinator and task as a page for your tailnet, on a Unix socket: prints the
                       #   `tailscale serve` line that reaches it, never runs it (see web.md)
 bullpen go BP-1 --repo ~/shop   # a task of another repository

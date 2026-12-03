@@ -187,6 +187,8 @@ def check_news(test):
                           check=True)
     for log in json.loads(read.stdout):
         for r in log["records"]:
+            if r["to"] == ["chief"]:
+                continue
             if r["said"].startswith("bullpen · ") and r["event"] not in own and news_row(r["event"], r["text"]) is None:
                 test.fail(f"a news line of a kind the table doesn't have, or that neither says what to do "
                           f"nor has a row of the guide's table ({r['event']}): {r['text']}")

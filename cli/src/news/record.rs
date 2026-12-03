@@ -3,7 +3,7 @@
 //! (a diff). The backstop (wake.rs), `news`, `news --recent`, the last line about a
 //! task (ready_news) and the tests' news check (`_news_log`) all read it through here.
 
-use super::kind::Kind;
+use super::kind::{Chief, Kind};
 use super::NEWS_MARK;
 use bullpen_core::json::dumps;
 use bullpen_core::marks::with_margin;
@@ -83,9 +83,20 @@ impl Record {
         self.kind().is_none_or(Kind::wakes)
     }
 
+    pub fn for_chief(&self) -> Chief {
+        self.kind().map_or(Chief::Rides, |k| k.for_chief().of_line(self.text()))
+    }
+
+    pub fn chiefs_alone(&self) -> bool {
+        !self.to.is_empty() && self.to.iter().all(|c| c == crate::chief::ROLE)
+    }
+
     /// Is it for coordinator cid? One that names none, or only coordinators no longer
     /// listed, is for everyone; with no coordinator (cid empty), all news is.
     pub fn is_for(&self, cid: &str, listed: &[String]) -> bool {
+        if self.chiefs_alone() {
+            return false;
+        }
         self.to.is_empty()
             || cid.is_empty()
             || self.to.iter().any(|c| c == cid)

@@ -118,6 +118,8 @@ pub enum Kind {
     Build,
     /// `the board wasn't rebuilt: ...`
     Board,
+    CoordinatorBlocked,
+    CoordinatorGone,
 }
 
 /// What the coordinator guide's news table (prompts/coordinator.md, "News") says of a line.
@@ -235,6 +237,8 @@ pub const ALL: &[Kind] = &[
     Kind::DroppedDependency,
     Kind::Build,
     Kind::Board,
+    Kind::CoordinatorBlocked,
+    Kind::CoordinatorGone,
 ];
 
 impl Kind {
@@ -292,6 +296,8 @@ impl Kind {
             Kind::DroppedDependency => "dropped-dependency",
             Kind::Build => "build",
             Kind::Board => "board",
+            Kind::CoordinatorBlocked => "coordinator-blocked",
+            Kind::CoordinatorGone => "coordinator-gone",
         }
     }
 
@@ -319,9 +325,13 @@ impl Kind {
             Kind::Quiet | Kind::Failed | Kind::Stopped | Kind::NotSent => Row::Triage,
             Kind::Overlap => Row::BothChanged,
             // a command for later or for whoever decides, or that there's nothing to do
-            Kind::NotAutoAccepted | Kind::Pickup | Kind::Queue | Kind::Later | Kind::LimitContinued => {
-                Row::Own { asks: false }
-            }
+            Kind::NotAutoAccepted
+            | Kind::Pickup
+            | Kind::Queue
+            | Kind::Later
+            | Kind::LimitContinued
+            | Kind::CoordinatorBlocked
+            | Kind::CoordinatorGone => Row::Own { asks: false },
             Kind::Keys
             | Kind::AcceptFailed
             | Kind::QueueFailed
@@ -350,6 +360,88 @@ impl Kind {
     pub fn wakes(self) -> bool {
         self.row().asks()
     }
+
+    pub fn for_chief(self) -> Chief {
+        match self {
+            Kind::Ready
+            | Kind::Finished
+            | Kind::AutoAccepted
+            | Kind::AutoClosed
+            | Kind::NeedsYou
+            | Kind::Ask
+            | Kind::Limit
+            | Kind::LimitReset
+            | Kind::LimitContinued
+            | Kind::AcceptFailed
+            | Kind::PrMerged
+            | Kind::PrClosed
+            | Kind::CoordinatorBlocked
+            | Kind::CoordinatorGone => Chief::Wakes,
+            Kind::Quiet | Kind::Failed | Kind::Stopped | Kind::NotSent => Chief::UnlessTriage,
+            Kind::Accepted
+            | Kind::AcceptedElsewhere
+            | Kind::Closed
+            | Kind::Kept
+            | Kind::Dropped
+            | Kind::Started
+            | Kind::Working
+            | Kind::TourSent
+            | Kind::RebaseSent
+            | Kind::PrSentBack
+            | Kind::Rebased
+            | Kind::Queue
+            | Kind::QueueFailed
+            | Kind::Stuck
+            | Kind::Risk
+            | Kind::Overlap
+            | Kind::Keys
+            | Kind::IssueAsk
+            | Kind::DroppedDependency => Chief::Rides,
+            Kind::NotAutoAccepted
+            | Kind::NotRebased
+            | Kind::Pickup
+            | Kind::PickupAsk
+            | Kind::Later
+            | Kind::Answer
+            | Kind::PrFeedback
+            | Kind::Job
+            | Kind::Push
+            | Kind::Guide
+            | Kind::Issues
+            | Kind::IssueWrite
+            | Kind::Build
+            | Kind::Board => Chief::Never,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Chief {
+    Wakes,
+    Rides,
+    Never,
+    UnlessTriage,
+}
+
+pub const TRIAGE: &str = "For the coordinator:";
+
+impl Chief {
+    pub fn word(self) -> &'static str {
+        match self {
+            Chief::Wakes => "wakes",
+            Chief::Rides => "rides",
+            Chief::Never => "never",
+            Chief::UnlessTriage => "wakes unless triage",
+        }
+    }
+
+    pub fn of_line(self, text: &str) -> Chief {
+        match self {
+            Chief::UnlessTriage if text.starts_with(TRIAGE) => Chief::Never,
+            Chief::UnlessTriage => Chief::Wakes,
+            c => c,
+        }
+    }
 }
 
 /// `_news_kinds`: the table as JSON, for the tests (support.py's `check_news` looks a
@@ -364,6 +456,7 @@ pub fn cmd_news_kinds(argv: &[String]) -> bullpen_core::Res<i32> {
                 "row": k.row().cell(),
                 "asks": k.row().asks(),
                 "wakes": k.wakes(),
+                "chief": k.for_chief().word(),
             })
         })
         .collect();

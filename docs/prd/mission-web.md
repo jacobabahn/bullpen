@@ -381,7 +381,12 @@ with no chief; M4 to M7 add the chief, read-only first, acting last.
   Python with fake rex: the command line it starts, its guide, `say`'s prefix from its
   pane and not from elsewhere, the coordinator's guide getting the section while a chief
   runs, an accept from its pane refused.
-- **M5. The chief's news.** The kind table's chief column; its cursors; the digest's
+- **M5. The chief's news.** Done ([News: the chief's news](../news.md#the-chiefs-news)). Built as
+  decisions 25 and 26 say, with two choices: a stop's line (`quiet`, `failed`, `stopped`,
+  `not-sent`) wakes the chief unless it is triage (`For the coordinator:`), and a chief made
+  with `up --here` in an agent started outside its folder has no Stop hook there, so its
+  news always comes by the backstop. Doctor's check of its hook (decision 41) is left for
+  later. The kind table's chief column; its cursors; the digest's
   wording and settling; the waiter and the backstop for its pane; `bullpen chief news`.
   *Tests:* each kind's column is set (as `test_guide` holds the rows); a batch across two
   repositories is one digest, grouped; a line that never reaches it doesn't; a coordinator's

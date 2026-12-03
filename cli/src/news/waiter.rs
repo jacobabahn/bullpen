@@ -39,7 +39,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Seconds without a new line before a batch is delivered.
 pub const SETTLE: f64 = 3.0;
-fn settle() -> f64 {
+pub(super) fn settle() -> f64 {
     std::env::var("BULLPEN_SETTLE_WAIT")
         .ok()
         .and_then(|w| w.parse().ok())
@@ -405,7 +405,7 @@ pub(super) fn catch_signals() {
     }
 }
 
-fn hold_signals() {
+pub(super) fn hold_signals() {
     // SAFETY: sigset_t is plain data, filled by sigemptyset
     unsafe {
         let mut set: libc::sigset_t = std::mem::zeroed();

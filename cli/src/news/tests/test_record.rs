@@ -93,6 +93,28 @@ fn whose_news() {
     assert!(is_for("t [c7] BP-1 x: bullpen · hi", "c2")); // for a coordinator no longer listed
     assert!(is_for("t BP-1 x: bullpen · [c1]", "c2")); // after the mark it's words
     assert!(is_for("t [c1] BP-1 x: bullpen · hi", "")); // no coordinator: all news
+    assert!(!is_for("t [chief] c1 coordinator-blocked: bullpen · hi", "c1"));
+    assert!(!is_for("t [chief] c1 coordinator-blocked: bullpen · hi", ""));
+}
+
+#[test]
+fn what_a_line_is_to_the_chief() {
+    let chief = |line: &str| rec(line).for_chief();
+    assert_eq!(chief("t [c1] BP-1 ready: bullpen · BP-1 is ready: x"), Chief::Wakes);
+    assert_eq!(chief("t [c1] BP-1 started: bullpen · BP-1 started"), Chief::Rides);
+    assert_eq!(
+        chief("t [c1] BP-1 guide: bullpen · Your coordinator guide changed"),
+        Chief::Never
+    );
+    assert_eq!(
+        chief("t [c1] BP-1 quiet: bullpen · For the coordinator: BP-1 ended"),
+        Chief::Never
+    );
+    assert_eq!(
+        chief("t BP-1 quiet: bullpen · BP-1 ended its turn. No coordinator"),
+        Chief::Wakes
+    );
+    assert_eq!(chief("t [c1] BP-1 odd: bullpen · new"), Chief::Rides);
 }
 
 #[test]

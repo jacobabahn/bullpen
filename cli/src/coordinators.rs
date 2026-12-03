@@ -192,6 +192,7 @@ pub fn cmd_coordinator_gone(argv: &[String]) -> Res<i32> {
     }
     drop_coordinator(&mut repo, &c)?;
     repo.save()?;
+    crate::news::chief::gone(&repo, s(&c, "id"))?;
     Ok(0)
 }
 

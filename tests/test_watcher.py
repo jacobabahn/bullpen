@@ -147,6 +147,22 @@ return table.concat(calls, "|")
         calls = self.lua(script, watch=ROOT / "lua" / "watch.lua", state=state).split("|")
         self.assertEqual(calls, ["_event blk1 working  ", "_event blk1 working  Passed on"])
 
+    def test_a_coordinator_still_blocked_after_a_minute_is_news_for_a_chief(self):
+        state = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, state, ignore_errors=True)
+        (state / "blocks").mkdir()
+        (state / "blocks" / "blk1.json").write_text(json.dumps({"repo": "/r", "role": "coordinator"}))
+        script = WATCH_LUA.split("status(\"blk1\", \"working\", \"Reading\", 0)")[0] + """
+status("blk1", "blocked", "Allow?", 0)
+local f = io.open(args.state .. "/chief.json", "w") f:write("{}") f:close()
+status("blk1", "blocked", "Allow rm?", 1)
+return table.concat(calls, "|")
+"""
+        calls = self.lua(script, watch=ROOT / "lua" / "watch.lua", state=state).split("|")
+        self.assertEqual(calls, ["_event blk1 blocked  Allow?",
+                                 "_coordinator_blocked blk1 Allow rm?",
+                                 "_event blk1 blocked  Allow rm?"])
+
     def test_the_watcher_reports_and_clears_a_quiet_pane(self):
         state = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, state, ignore_errors=True)

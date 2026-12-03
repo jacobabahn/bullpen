@@ -44,6 +44,7 @@ pub fn start() -> Res<Obj> {
     let cmd = command()?;
     let dir = folder();
     deny_writes()?;
+    crate::news::chief::install_hook()?;
     let me = self_bin().display().to_string();
     let mut argv = resolve(&cmd);
     let chat = crate::chat_ids::start(&cmd).map(|(chat, flags)| {
@@ -144,6 +145,7 @@ fn here() -> Res<i32> {
             ));
         }
         deny_writes()?;
+        crate::news::chief::install_hook()?;
         keep(&session, &block, crate::chat_ids::own())?;
         told_coordinators();
         println!("the chief: this pane ({block}).");

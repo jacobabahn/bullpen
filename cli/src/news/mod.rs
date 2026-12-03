@@ -5,6 +5,7 @@
 //! in read.rs, `news --recent` in recent.rs; record.rs reads the log back.
 
 pub mod agy;
+pub mod chief;
 pub mod enter;
 pub mod hook;
 pub mod kind;

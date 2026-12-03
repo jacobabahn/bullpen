@@ -10,7 +10,7 @@
 //! running, it needs the person ("needs"), as prompts and `ask` do at once.
 
 use crate::coordinators::sees_to;
-use crate::news::kind::Kind;
+use crate::news::kind::{Kind, TRIAGE};
 use crate::news::say;
 use crate::saves::save;
 use bullpen_core::json::{py_str, s, Obj};
@@ -43,7 +43,7 @@ pub fn stop(
     } else if by == "worker" && matches!(kind, "exited" | "pane_gone") {
         ("stopped", Box::new(|line: &str| line.to_string()))
     } else if !sees_to(repo, t)?.is_empty() {
-        let f = move |line: &str| format!("For the coordinator: {line} (still here in {m} min, it goes to the person)");
+        let f = move |line: &str| format!("{TRIAGE} {line} (still here in {m} min, it goes to the person)");
         ("triage", Box::new(f))
     } else {
         let f = |line: &str| format!("{line}. No coordinator is running to see to it, so it needs the person");
