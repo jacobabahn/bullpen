@@ -41,3 +41,13 @@ fn news_is_the_chiefs_only_as_recent_lines() {
     assert!(may("news", &argv(&["--recent", "--all-repos"])));
     assert!(may("news", &argv(&["--rec=5"])));
 }
+
+#[test]
+fn its_acts_are_what_waits_on_the_person_and_none_of_them_reads() {
+    for name in ACTS {
+        assert!(!may(name, &argv(&[])), "{name}");
+    }
+    for name in ["tell", "brief", "add", "config", "up", "later"] {
+        assert!(!ACTS.contains(&name), "{name}");
+    }
+}

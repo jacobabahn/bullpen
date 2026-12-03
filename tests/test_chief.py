@@ -1,13 +1,14 @@
-"""The chief, reading only: `bullpen chief`, `up`, `up --here`, `tell` and `guide`, its
-session and folder, `say`'s prefix from its pane, the coordinator's guide section while
-it runs, and every act from its pane refused (cli/src/chief/)."""
+"""The chief: `bullpen chief`, `up`, `up --here`, `tell` and `guide`, its session and
+folder, `say`'s prefix from its pane, the coordinator's guide section while it runs, and
+every command from its pane that isn't its own refused (cli/src/chief/). Its acts and
+their safeguards are test_chief_acts's."""
 
 import json
 import os
 
 from support import setUpModule, tearDownModule, BullpenTest, BULLPEN  # noqa: F401
 
-CANT = "the chief can't act yet"
+CANT = "that isn't the chief's to do"
 
 
 class ChiefTest(BullpenTest):
@@ -97,7 +98,8 @@ class ChiefTest(BullpenTest):
         self.assertNotIn("{{", guide)
         for heading in ("## Rules", "## Reading", "## Delegating", "## Reporting"):
             self.assertIn(heading, guide)
-        self.assertIn("**You can't act yet.**", guide)
+        self.assertIn("**Act yourself only on what waits on the person**", guide)
+        self.assertIn("more than 20 acts in 10 minutes puts you on hold", guide)
 
     def test_say_from_its_pane_types_chief_first_and_from_anywhere_else_not(self):
         self.bp("up")
@@ -131,19 +133,19 @@ class ChiefTest(BullpenTest):
         (self.fake / "alive" / chief).unlink()
         self.assertNotIn("## The chief", self.bp("guide").stdout)
 
-    def test_an_accept_from_its_pane_is_refused_and_so_is_every_act(self):
+    def test_a_command_that_isnt_the_chiefs_is_refused_from_its_pane_and_changes_nothing(self):
         tid = self.ready_with_a_commit()
         self.bp("later", "An idea")
         chief = self.chief()
         tasks = sorted((self.state() / "repos").rglob("tasks/*.json"))
         before = {p: p.read_text() for p in tasks}
-        said = self.bp_in(chief, "accept", tid, ok=False).stderr
-        self.assertEqual(said, f"bullpen: not running `bullpen accept`: this is the chief's pane, and {CANT}. It "
-                               "reads every repository and delegates work to their coordinators with `bullpen say "
-                               "--repo REPO`; what only the person decides, it says in its chat for the person to "
-                               "do\n")
-        for args in (["drop", tid], ["close", tid], ["start", tid], ["tell", tid, "hi"], ["config", "--merge",
-                     "squash"], ["doctor", "--fix"], ["news"], ["add", "More"], ["up", "--here"], ["rules", "--edit"],
+        said = self.bp_in(chief, "tell", tid, "hi", ok=False).stderr
+        self.assertEqual(said, f"bullpen: not running `bullpen tell`: this is the chief's pane, and {CANT}. It "
+                               "reads every repository, delegates work to their coordinators with `bullpen say "
+                               "--repo REPO`, and acts only on what waits on the person (accept, close, drop, "
+                               "revert, answer, reply, start, resume), on the person's word\n")
+        for args in (["config", "--merge", "squash"], ["doctor", "--fix"], ["news"], ["add", "More"],
+                     ["up", "--here"], ["rules", "--edit"], ["brief", tid, "--add", "More"],
                      ["issue", "12", "--score", "clear,small,low,yes", "--why", "Worth it"], ["diff", tid, "--pane"]):
             self.assertIn(CANT, self.bp_in(chief, *args, ok=False).stderr, args)
         self.assertIn(f"not changing L1: this is the chief's pane, and {CANT}",

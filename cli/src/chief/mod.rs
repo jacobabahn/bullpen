@@ -2,7 +2,8 @@
 //! repository's state and delegates to each one's coordinator (docs/chief.md), in a Rex
 //! session of its own (`chief`). `bullpen chief` goes to its pane, starting it when none
 //! runs; `cmd+;` `h` runs it (lua/keys.lua). Its subcommands: `up` (`--here`), `tell`, `news`
-//! (news/chief.rs) and `guide`.
+//! (news/chief.rs), `guide`, and for its acts' safeguards (gate.rs) `asks`, `yes`, `no`, `log`
+//! and `hold`.
 //!
 //! Where it runs is kept in <state>/chief.json (`record`: {"session", "block", "chat",
 //! "chat_at", "started"}); its pane is in the pane index as ROLE, `chief`, and its label
@@ -12,7 +13,12 @@
 //! neither has, no command is the chief's.
 
 pub mod acts;
+mod asks;
+pub mod gate;
 mod guide;
+mod hold;
+mod log;
+pub mod rules;
 mod start;
 mod tell;
 
@@ -33,6 +39,11 @@ const SUBCOMMANDS: &[(&str, Run)] = &[
     ("tell", tell::cmd_tell),
     ("guide", guide::cmd_guide),
     ("news", crate::news::chief::cmd_news),
+    ("asks", asks::cmd_asks),
+    ("yes", asks::cmd_yes),
+    ("no", asks::cmd_no),
+    ("log", log::cmd_log),
+    ("hold", hold::cmd_hold),
 ];
 
 const CHIEF: &[Arg] = &[
@@ -40,9 +51,11 @@ const CHIEF: &[Arg] = &[
         "command",
         Nargs::Maybe,
         "up: start it without going there (--here: make the agent in this pane the chief); tell: type a message to \
-         it; guide: print its guide; news: its news, in its own pane",
+         it; guide: print its guide; news: its news, in its own pane; asks, yes A3, no A3: the acts it asks you \
+         first about, and your answer; log: what it did and asked; hold (--release): stop its acts, and let them go \
+         again",
     )
-    .choices(&["up", "tell", "guide", "news"]),
+    .choices(&["up", "tell", "guide", "news", "asks", "yes", "no", "log", "hold"]),
     value(
         "--from",
         "BLOCK",
@@ -104,6 +117,18 @@ pub fn runs() -> Res<bool> {
 
 pub fn started_here() -> bool {
     record_path().exists()
+}
+
+/// Tell the chief something of its own acts and asks: typed into its pane, as
+/// `bullpen · LINE`, when it's running and nothing is half-typed there or a menu up.
+/// The chief's news digest (docs/prd/mission-web.md, M5) is where these belong; the log
+/// has each of them meanwhile.
+pub fn hear(line: &str) {
+    let Ok(Some(rec)) = running() else { return };
+    let agent = crate::host::Agent::on_rex(s(&rec, "session"), s(&rec, "block"));
+    if matches!(agent.holds(), Ok(None)) {
+        let _ = agent.tell(&format!("{}{line}", crate::news::NEWS_MARK));
+    }
 }
 
 pub fn ever() -> bool {

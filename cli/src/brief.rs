@@ -66,6 +66,9 @@ pub fn cmd_brief(argv: &[String]) -> Res<i32> {
     let path = briefs.join(format!("{id}.md"));
     let old = read_text(&path.display().to_string())?;
     let (file, add) = (a.opt("--file"), a.opt("--add"));
+    if file.is_some() || add.is_some() {
+        crate::hands::take(&repo, &id, "changing its brief")?;
+    }
     let change = match (file, add) {
         (None, None) => {
             print!("{old}");

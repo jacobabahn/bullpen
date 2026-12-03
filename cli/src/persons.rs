@@ -11,8 +11,8 @@
 //! on getting round it can.
 //!
 //! The chief (chief/) is known by the same two signs (`chief_here`). It isn't a worker,
-//! and what it may do is its own (chief/acts.rs): `check` refuses it every act of the
-//! person's for now, but `check_agents`, which `say` calls, lets it speak.
+//! and what it may do is its own (chief/acts.rs): `check` lets it by only for an act its
+//! safeguards let go on (chief/gate.rs), and `check_agents`, which `say` calls, lets it speak.
 
 use crate::ancestors;
 use crate::host::Agent;
@@ -109,6 +109,9 @@ fn in_default(repo: &Repo) -> bool {
 /// the repository is one of its own, since a state folder apart still has the real
 /// repository's branches. Never for a scratch repository in a state folder of its own.
 pub fn check(repo: &Repo, doing: &str, instead: &str) -> Res<()> {
+    if crate::chief::gate::cleared() {
+        return Ok(());
+    }
     if chief_here() {
         return crate::chief::acts::refuse(doing);
     }

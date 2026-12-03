@@ -44,7 +44,7 @@ const REVIEW: &[Arg] = &[pos("id", Nargs::One, "the task, like BP-3")];
 pub fn cmd_review(argv: &[String]) -> Res<i32> {
     let a = Args::parse("review", argv, REVIEW);
     let repo = Repo::new(repo_root()?)?;
-    let mut t = repo.task(a.arg("id").unwrap_or(""))?;
+    let mut t = crate::hands::task(&repo, a.arg("id").unwrap_or(""), "starting its reviewer")?;
     let id = s(&t, "id").to_string();
     let r = obj(&t, "review").clone();
     let has_wt = truthy(t.get("worktree"));

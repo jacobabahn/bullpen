@@ -4,6 +4,7 @@
 
 use crate::agents::agent;
 use crate::args::{flag, pos, value, Arg, Args, Nargs};
+use crate::chief::gate::{by, gate, Act, Go};
 use crate::hooks::remove_worktree;
 use crate::modes::withdraw;
 use crate::news::kind::Kind;
@@ -89,7 +90,14 @@ fn merged(t: &Obj) -> bool {
 pub fn cmd_close(argv: &[String]) -> Res<i32> {
     let a = Args::parse("close", argv, CLOSE);
     let repo = Repo::new(repo_root()?)?;
-    let mut t = repo.task(a.arg("id").unwrap_or(""))?;
+    let mut t = crate::hands::task(&repo, a.arg("id").unwrap_or(""), "closing it")?;
+    let act = Act {
+        rule: crate::chief::rules::close(&t, a.flag("--keep-branch")),
+        ..Act::on(argv, &repo, &t, "close")
+    };
+    if let Go::Asked = gate(act)? {
+        return Ok(0);
+    }
     persons::check(&repo, &format!("closing {}", s(&t, "id")), persons::ENDS)?;
     let name = a.opt("--as").filter(|n| !n.is_empty());
     if a.flag("--keep-branch") || keeps_branch(&t) {
@@ -126,7 +134,7 @@ pub fn close_task(repo: &Repo, t: &mut Obj, auto: bool, first: &str) -> Res<()> 
                 repo,
                 t,
                 Kind::Closed,
-                &format!("{id} closed (finished, nothing to merge)"),
+                &format!("{id} closed{} (finished, nothing to merge)", by()),
             )
         }
     };
@@ -138,7 +146,14 @@ pub fn close_task(repo: &Repo, t: &mut Obj, auto: bool, first: &str) -> Res<()> 
 pub fn cmd_drop(argv: &[String]) -> Res<i32> {
     let a = Args::parse("drop", argv, DROP);
     let repo = Repo::new(repo_root()?)?;
-    let mut t = repo.task(a.arg("id").unwrap_or(""))?;
+    let mut t = crate::hands::task(&repo, a.arg("id").unwrap_or(""), "dropping it")?;
+    let act = Act {
+        rule: Some("drop"),
+        ..Act::on(argv, &repo, &t, "drop")
+    };
+    if let Go::Asked = gate(act)? {
+        return Ok(0);
+    }
     persons::check(&repo, &format!("dropping {}", s(&t, "id")), persons::ENDS)?;
     let force = a.flag("--force");
     let wt = s(&t, "worktree");
@@ -152,7 +167,7 @@ pub fn cmd_drop(argv: &[String]) -> Res<i32> {
     let said = |t: &Obj| -> Res<()> {
         let id = s(t, "id");
         println!("{id} dropped");
-        tell_coordinator(&repo, t, Kind::Dropped, &format!("{id} dropped"))?;
+        tell_coordinator(&repo, t, Kind::Dropped, &format!("{id} dropped{}", by()))?;
         dropped_dep(&repo, t)
     };
     close(&repo, &mut t, "dropped", said, true, force, &[])?;

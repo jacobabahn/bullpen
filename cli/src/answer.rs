@@ -10,6 +10,7 @@
 
 use crate::agents::{agent, running};
 use crate::args::{pos, usage_error, value, Arg, Args, Nargs};
+use crate::chief::gate::{gate, Act, Go};
 use crate::coordinators::sees_to;
 use crate::host::{Agent, Hold};
 use crate::news::kind::Kind;
@@ -47,6 +48,12 @@ const PROMPT: &[Arg] = &[
     COORDINATOR,
     REPO,
 ];
+
+/// The ID of the prompt task t's agent is at now, if it's at one.
+pub fn prompt_now(t: &Obj) -> Option<String> {
+    let (_, agent) = prompt_pane(t).ok()?;
+    agent.question().ok().flatten().map(|p| p.id)
+}
 
 /// (who, agent) the task is stopped on at a prompt. Fails when it isn't at one, or its
 /// agent isn't running.
@@ -126,7 +133,13 @@ pub fn cmd_answer(argv: &[String]) -> Res<i32> {
         usage_error("answer", ANSWER, "the following arguments are required: key");
     }
     let (repo, pane) = named("answer", ANSWER, &a)?;
-    persons::check(&repo, "answering another agent's prompt", persons::SAY)?;
+    let (task, coordinator) = match &pane {
+        Pane::Task(t) => (Some(t.clone()), None),
+        Pane::Coordinator(cid, _) => (None, Some(cid.clone())),
+    };
+    if let Some(t) = &task {
+        crate::hands::take(&repo, s(t, "id"), "answering its prompt")?;
+    }
     let (_, whose, agent) = at_prompt_of(&repo, pane)?;
     let p = agent.question()?;
     let Some(p) = p.filter(|p| a.opt("--prompt").is_none_or(|want| p.id == want)) else {
@@ -141,6 +154,19 @@ pub fn cmd_answer(argv: &[String]) -> Res<i32> {
             keys.join(", ")
         ));
     };
+    let act = Act {
+        verb: "answer",
+        argv,
+        repo: &repo,
+        task: task.as_ref(),
+        coordinator: coordinator.as_deref(),
+        rule: crate::chief::rules::prompt(label),
+        prompt: Some(&p.id),
+    };
+    if let Go::Asked = gate(act)? {
+        return Ok(0);
+    }
+    persons::check(&repo, "answering another agent's prompt", persons::SAY)?;
     match p.chosen {
         Some(_) => agent.choose(&p, idx)?,
         None => agent.answer(&key)?,
@@ -157,8 +183,11 @@ pub fn cmd_answer(argv: &[String]) -> Res<i32> {
 pub fn cmd_reply(argv: &[String]) -> Res<i32> {
     let a = Args::parse("reply", argv, REPLY);
     let repo = Repo::new(repo_root()?)?;
-    let mut t = repo.task(a.arg("id").unwrap_or(""))?;
+    let mut t = crate::hands::task(&repo, a.arg("id").unwrap_or(""), "replying about it")?;
     let id = s(&t, "id").to_string();
+    if let Go::Asked = gate(Act::on(argv, &repo, &t, "reply"))? {
+        return Ok(0);
+    }
     persons::check(&repo, &format!("replying about {id}"), persons::SAY)?;
     if s(&t, "status") != "needs" || !truthy(t.get("ask")) {
         return fail(format!("{id} has no question from its coordinator to answer"));
@@ -194,12 +223,19 @@ pub fn cmd_reply(argv: &[String]) -> Res<i32> {
     }
     save(&repo, &mut t)?;
     typing(|| {
-        let typed = format!("{id}: {text}");
+        let typed = match crate::chief::gate::cleared() {
+            true => format!("{id}: Chief: {text}"),
+            false => format!("{id}: {text}"),
+        };
+        let who = match crate::chief::gate::cleared() {
+            true => "the chief answers for the person",
+            false => "the person answers",
+        };
         let o = Opts {
             typed: Some(&typed),
             ..Opts::default()
         };
-        let line = format!("{id}: the person answers \"{}\": {text}", clip(&question, 120));
+        let line = format!("{id}: {who} \"{}\": {text}", clip(&question, 120));
         news(&repo, &t, Kind::Answer, &line, o)?;
         println!("sent {id}'s answer to its coordinator");
         Ok(())

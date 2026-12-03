@@ -15,6 +15,7 @@ pub mod rebase;
 use crate::args::{pos, Arg, Args, Nargs};
 use crate::asked::Asked;
 use crate::build::rebuild_merged_into;
+use crate::chief::gate::{gate, Act, Go};
 use crate::close::{close, close_task};
 use crate::guide::tell_guide_changes;
 use crate::keys::{keys_hash, KEYS_CHANGED};
@@ -39,7 +40,14 @@ const ACCEPT: &[Arg] = &[pos("id", Nargs::One, "the task, like BP-3")];
 pub fn cmd_accept(argv: &[String]) -> Res<i32> {
     let a = Args::parse("accept", argv, ACCEPT);
     let repo = Repo::new(repo_root()?)?;
-    let mut t = repo.task(a.arg("id").unwrap_or(""))?;
+    let mut t = crate::hands::task(&repo, a.arg("id").unwrap_or(""), "accepting it")?;
+    let act = Act {
+        rule: crate::chief::rules::accept(&t),
+        ..Act::on(argv, &repo, &t, "accept")
+    };
+    if let Go::Asked = gate(act)? {
+        return Ok(0);
+    }
     persons::check(&repo, &format!("accepting {}", s(&t, "id")), persons::ENDS)?;
     accept(&repo, &mut t, false)?;
     Ok(0)
@@ -105,7 +113,8 @@ fn accepted(
     };
     let merged = how != "nothing to merge";
     let late = !auto && wake::by_waiter(repo);
-    let tell = || accepted_news(repo, t, &format!("{id} accepted ({how})"));
+    let by = crate::chief::gate::by();
+    let tell = || accepted_news(repo, t, &format!("{id} accepted{by} ({how})"));
     let steps: Vec<Step> = vec![
         (
             "the accepted news",

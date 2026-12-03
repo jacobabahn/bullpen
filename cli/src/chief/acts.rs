@@ -1,16 +1,15 @@
 //! What the chief may run from its pane: the commands that read every repository's
-//! state, `say` to delegate to a coordinator, and its own `chief` (READS). Any other
+//! state, `say` to delegate to a coordinator, its own `chief` (READS), and the acts on
+//! what waits on the person (ACTS), each held to its safeguards by gate.rs. Any other
 //! command run there is refused before it does anything (`check`, from main.rs), and so
-//! is each of the person's acts that `persons::check` guards (`refuse`): the chief can't
-//! act yet. bullpen's own internal commands (`_...`) are never refused.
+//! is each of the person's acts that `persons::check` guards outside ACTS (`refuse`).
+//! bullpen's own internal commands (`_...`) are never refused.
 //!
 //! A command that only reads may still have a flag that changes something (`doctor
 //! --fix`, `issues --now`, `issue --score`, `rules --edit`, `diff --pane`): those flags
 //! are refused (`never`). A `later` that adds an item is refused by backlog's `add`, and
 //! one that changes an item by `persons::check`. `news` reads a
 //! coordinator's news and moves its cursor, so only `news --recent` is the chief's.
-//! The chief's acts and their safeguards (docs/prd/mission-web.md, M6) take the place of
-//! `refuse` for the acts it will be let do.
 
 use bullpen_core::{fail, Res};
 
@@ -65,6 +64,11 @@ const READS: &[Read] = &[
     },
 ];
 
+/// The chief's acts: what waits on the person, done on the person's word.
+pub const ACTS: &[&str] = &[
+    "accept", "close", "drop", "revert", "answer", "reply", "start", "resume",
+];
+
 pub fn may(name: &str, argv: &[String]) -> bool {
     let Some(r) = READS.iter().find(|r| r.name == name) else {
         return false;
@@ -79,17 +83,21 @@ fn names(arg: &str, flag: &str) -> bool {
 }
 
 pub fn check(name: &str, argv: &[String]) -> Res<()> {
-    if name.starts_with('_') || may(name, argv) || !crate::persons::chief_here() {
+    if name.starts_with('_') || may(name, argv) || ACTS.contains(&name) || !crate::persons::chief_here() {
         return Ok(());
     }
+    super::gate::refused_outright(name, argv, NOT_ITS);
     refuse(&format!("running `bullpen {name}`"))
 }
 
+const NOT_ITS: &str = "that isn't the chief's to do";
+
 pub fn refuse(doing: &str) -> Res<()> {
     fail(format!(
-        "not {doing}: this is the chief's pane, and the chief can't act yet. It reads every repository and \
-         delegates work to their coordinators with `bullpen say --repo REPO`; what only the person decides, it \
-         says in its chat for the person to do"
+        "not {doing}: this is the chief's pane, and {NOT_ITS}. It reads every repository, delegates work to \
+         their coordinators with `bullpen say --repo REPO`, and acts only on what waits on the person ({}), \
+         on the person's word",
+        ACTS.join(", ")
     ))
 }
 

@@ -4,6 +4,7 @@
 
 use super::by_id;
 use crate::args::{flag, pos, value, Arg, Args, Nargs};
+use crate::chief::gate::{gate, Act, Go};
 use crate::coordinators::{calling_coordinator, session_for};
 use crate::hooks::{hook_log, set_up};
 use crate::host::{Agent, Hold};
@@ -76,7 +77,22 @@ const TELL: &[Arg] = &[
 
 /// `start`: make a task's worktree and start its worker.
 pub fn cmd_start(argv: &[String]) -> Res<i32> {
+    let a = Args::parse("start", argv, START);
+    let repo = Repo::new(repo_root()?)?;
+    let t = crate::hands::task(&repo, a.arg("id").unwrap_or(""), "starting it")?;
+    let past_limit = a.flag("--force") && limit_for_worker(&repo)?.is_some();
+    let act = Act {
+        rule: crate::chief::rules::start(past_limit, full(&repo)?),
+        ..Act::on(argv, &repo, &t, "start")
+    };
+    if let Go::Asked = gate(act)? {
+        return Ok(0);
+    }
     let t = start(argv)?;
+    if crate::chief::gate::cleared() {
+        let line = format!("{} started by the chief", s(&t, "id"));
+        crate::news::tell_coordinator(&repo, &t, crate::news::kind::Kind::Started, &line)?;
+    }
     println!(
         "{} started in {} (branch {}, pane {})",
         s(&t, "id"),
@@ -85,6 +101,13 @@ pub fn cmd_start(argv: &[String]) -> Res<i32> {
         s(&t, "block")
     );
     Ok(0)
+}
+
+/// Do max_running tasks work in repo already?
+fn full(repo: &Repo) -> Res<bool> {
+    let most = repo.cfg.get("max_running").and_then(Value::as_i64).unwrap_or(3);
+    let working = repo.tasks()?.iter().filter(|t| s(t, "status") == "working").count() as i64;
+    Ok(working >= most)
 }
 
 pub fn start(argv: &[String]) -> Res<bullpen_core::Obj> {
@@ -452,8 +475,11 @@ pub fn hand_back(repo: &Repo, t: &mut Obj, msg: &str, back: &str) -> Res<Option<
 pub fn cmd_resume(argv: &[String]) -> Res<i32> {
     let a = Args::parse("resume", argv, RESUME);
     let repo = Repo::new(repo_root()?)?;
-    let mut t = repo.task(a.arg("id").unwrap_or(""))?;
+    let mut t = crate::hands::task(&repo, a.arg("id").unwrap_or(""), "resuming it")?;
     let id = s(&t, "id").to_string();
+    if let Go::Asked = gate(Act::on(argv, &repo, &t, "resume"))? {
+        return Ok(0);
+    }
     if Agent::of(&t).alive()? {
         return fail(format!("{id}'s agent is still running; use `tell`"));
     }
@@ -482,6 +508,10 @@ pub fn cmd_resume(argv: &[String]) -> Res<i32> {
     };
     launch(&repo, &mut t, &session, &msg, true)?;
     println!("{id} resumed in pane {}", s(&t, "block"));
+    if crate::chief::gate::cleared() {
+        let line = format!("{id} resumed by the chief");
+        crate::news::tell_coordinator(&repo, &t, crate::news::kind::Kind::Started, &line)?;
+    }
     Ok(0)
 }
 
@@ -503,7 +533,7 @@ pub fn cmd_tell(argv: &[String]) -> Res<i32> {
     let a = Args::parse("tell", argv, TELL);
     let steer = crate::steer::asked(&a)?;
     let repo = Repo::new(repo_root()?)?;
-    let mut t = repo.task(a.arg("id").unwrap_or(""))?;
+    let mut t = crate::hands::task(&repo, a.arg("id").unwrap_or(""), "telling its worker something")?;
     let id = s(&t, "id").to_string();
     if !Agent::of(&t).alive()? {
         return fail(format!("{id}'s agent isn't running; use `resume {id} \"...\"`"));

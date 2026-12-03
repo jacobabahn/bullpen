@@ -2,7 +2,8 @@
 //! table (commands.rs): no command or `--help` prints the help, a command runs, and a
 //! name bullpen doesn't have is one line (an internal one first catches up with a newer
 //! build: build::catch_up). A command the chief may not run is refused in its pane
-//! before it runs (chief/acts.rs).
+//! before it runs (chief/acts.rs); an act of the chief's is logged once it's done
+//! (chief/gate.rs), and the task's hand it took is let go (hands.rs).
 
 #[macro_use]
 mod lines; // first: the eprintln! and println! every module below uses
@@ -37,6 +38,7 @@ mod events;
 mod git_names;
 mod go;
 mod guide;
+mod hands;
 mod help;
 mod hooks;
 mod host;
@@ -96,8 +98,14 @@ use std::ffi::OsString;
 
 /// Run a command: its error is "bullpen: …", exit 1; what its saves set off runs after.
 fn run(cmd: &commands::Command, argv: &[OsString]) -> i32 {
-    let rest: Vec<String> = argv[1..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
-    let code = match chief::acts::check(cmd.name, &rest).and_then(|_| (cmd.run)(&rest)) {
+    let mut rest: Vec<String> = argv[1..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    if chief::acts::ACTS.contains(&cmd.name) {
+        chief::gate::take_reason(&mut rest);
+    }
+    let result = chief::acts::check(cmd.name, &rest).and_then(|_| (cmd.run)(&rest));
+    chief::gate::finish(&result);
+    hands::release();
+    let code = match result {
         Ok(code) => code,
         Err(e) => {
             eprintln!("bullpen: {e}");

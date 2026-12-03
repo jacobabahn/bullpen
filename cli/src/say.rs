@@ -2,7 +2,8 @@
 //! into the coordinator's pane as if typed there, once its input is empty (as typed
 //! news waits), whatever the repo's news setting: it's the person talking, not news.
 //! From the chief's pane it's the chief talking: bullpen types `Chief: ` before its words
-//! (FROM_CHIEF), so the chief can't leave it out, and a message without it is the person's.
+//! (FROM_CHIEF), so the chief can't leave it out, and a message without it is the person's;
+//! and it goes in the chief's log (chief/gate.rs).
 
 use crate::args::{pos, value, Arg, Args, Nargs};
 use crate::coordinators::{alive, calling_coordinator, coordinator, coordinators};
@@ -45,8 +46,12 @@ pub fn cmd_say(argv: &[String]) -> Res<i32> {
     let block = std::env::var("REX_BLOCK").unwrap_or_default();
     let repo = repo_or_here(a.opt("--repo").unwrap_or(""), &block)?;
     persons::check_agents(&repo, "typing to the coordinator as the person", persons::SAY)?;
-    let text = if persons::chief_here() { from_chief(&text) } else { text };
+    let chief = persons::chief_here();
+    let text = if chief { from_chief(&text) } else { text };
     let cid = which(&repo, a.opt("--coordinator").unwrap_or(""))?;
+    if chief {
+        crate::chief::gate::saying(&repo, &cid, &text);
+    }
     if calling_coordinator(&repo).is_some_and(|c| s(c, "id") == cid) {
         return fail(format!("this is {cid}'s own pane: type it here"));
     }

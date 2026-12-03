@@ -12,6 +12,18 @@ pub const NOTIFY: [&str; 3] = ["all", "needs", "off"];
 /// Where a worker's or reviewer's pane can live (panes.py).
 pub const PLACES: [&str; 4] = ["float", "tab", "tabs", "background"];
 
+/// The rules of the chief's acts that ask the person first, unless `chief_asks` says otherwise.
+pub const CHIEF_ASKS: [&str; 8] = [
+    "accept-high",
+    "accept-open",
+    "accept-unreviewed",
+    "drop",
+    "keep-branch",
+    "revert",
+    "prompt-runs",
+    "force",
+];
+
 /// Rex's block type for a terminal pane.
 pub const TERMINAL: &str = "com.superlogical.terminal.shell";
 /// A floating pane's place: the bottom right of the window, as x, y, w, h.
@@ -149,6 +161,8 @@ pub static SETTINGS: &[Setting] = &[
     base("worker", List(&AGENT), Some("Agents"), File),
     base("coordinator_cmd", List(&AGENT), Some("Agents"), File),
     Setting { global_only: true, none: Some("coordinator_cmd's"), ..base("chief_cmd", Null, Some("Agents"), File) },
+    Setting { help: "the chief's acts that ask the person first: a list of its rules (docs/chief.md), all, or none", global_only: true, ..base("chief_asks", List(&CHIEF_ASKS), Some("Agents"), File) },
+    Setting { help: "the chief's acts in 10 minutes that put it on hold by itself", global_only: true, least: Some(1), says: Some("a number of acts, 1 or more"), metavar: Some("N"), ..base("chief_burst", Int(20), Some("Agents"), Number) },
     base("reviewer", List(&AGENT), Some("Agents"), File),
     base("tour", List(&["claude"]), Some("Agents"), File),
     Setting { help: "new workers as capsules in the coordinator's tab (float), as capsules in one workers tab (tab), a tab each (tabs), or in the background: in no tab until `go` shows one", choices: Some(&PLACES), ..base("workers", Str("float"), Some("Agents"), Choice) },
