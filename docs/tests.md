@@ -110,6 +110,7 @@ python3 tests/page/run.py --page DIR      # another copy of web/src/page (a base
 | `themes` | the theme and its side, and their menu |
 | `width` | the sidebar's width |
 | `chiefcol` | the chief's column on Mission: its width (dragged, its keys, kept, clamped), hidden and shown again (its buttons, `]`, `c` and ⌘K's row, found past its first word), the asks on the header's button, kept over a reload, where it's a drawer, a phone, the slide |
+| `sides` | the sidebar and the chief's column on either side: each arrangement's order and its edges, ⌘K's rows that move them, kept from the first paint, their edges' drags and keys, their buttons and the header's, both on one side, the drawer, a phone |
 | `chat` | the items, reading a chat and its stream, the cards, the composer, the drawers, `>_` |
 | `tour` | the tour in the chat's place: moving, its keys and place, comments, checks and the end, the tours not there yet, on a phone |
 | `phone` | the list, sizes to press, what fits at 390 and 320 px |

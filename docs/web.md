@@ -152,7 +152,7 @@ thing it does), built into the program as they are (`web/src/page.rs`): plain Ja
 with no build step, and the system's fonts, nothing fetched from anywhere else. Its
 scripts share one scope and run in the order `index.html` names them, once the page is
 read: `base.js` (what they all use) first, `app.js` (which starts the page) last. Only
-`themes.js` (the theme) and `width.js` (the sidebar's and the chief's widths, and whether they're hidden) run before them, so that
+`themes.js` (the theme) and `width.js` (the sidebar's and the chief's widths, sides, and whether they're hidden) run before them, so that
 both are there at the first paint. The page draws what the server sends and decides little
 itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pages-checks)).
 
@@ -198,16 +198,18 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   the counts' own steps stay by how long something has waited.
 - **Its keys** are the board's letters, from anywhere on the page, for the sidebar and the
   task that's open ([Keys](#keys)); `?` lists them.
-- **The sidebar's width** is set by dragging its right edge: from 260 px to what leaves
+- **The sidebar's width** is set by dragging its inner edge (its right one, or its left
+  once [it's on the right](#the-columns-sides)): from 260 px to what leaves
   the main part 420 (Esc during a drag puts it back, and a double-click sets the usual
-  356). The edge takes the keyboard too: left and right move it 16 px, Home and End go to
+  356). The edge takes the keyboard too: left and right move it 16 px (toward the main part
+  narrows it), Home and End go to
   its limits, Enter sets the usual. The list keeps its place meanwhile. A window too small
   for the width shows what fits, and a bigger one has it back.
 - **The sidebar can be hidden**, at desktop width: by the button at the right of its top
-  row, by `[`, or by ⌘K's row "Hide the sidebar" (found by a search each of whose words,
+  row (its left, on the right), by `[`, or by ⌘K's row "Hide the sidebar" (found by a search each of whose words,
   but "the", starts "hide", "sidebar", "collapse" or "expand", so "hide the sidebar" finds
   it too; after the rows it finds). The main part then has the whole width (Mission's two columns, or a
-  chat), and a button at the left of its header shows the sidebar again, as `[` and ⌘K's
+  chat), and a button at the left of its header (its right, on the right) shows the sidebar again, as `[` and ⌘K's
   "Show the sidebar" do, at the width it had. That button has what needs you and what
   stopped as the counts at the sidebar's top have them, an amber chip and a red one with
   their numbers (the whole count in its label), updated with each `fleet` event, so
@@ -225,7 +227,7 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   goes straight there, and on to the next each time: what needs you or stopped
   first, then what's ready or finished, then a coordinator blocked at a prompt. Going to a
   row opens its section.
-- **What's open and closed**, the sections' order, the sidebar's width and whether it's
+- **What's open and closed**, the sections' order, the sidebar's width, its side and whether it's
   hidden are kept in the browser, as the theme is; with its storage refused they last for
   the visit. A page opened
   with no address opens on [Mission](#mission), in that address's place (Back doesn't come
@@ -313,20 +315,20 @@ first row.
 - **The panels**, under the cards ([below](#the-panels)): Usage limit, Throughput,
   Backlogs and PRs, and Health, two to a row.
 - **The chief's log**, last (once a chief was started): [The chief](chief.md#on-bullpen-web).
-- **The chief's column**, on the right ([The chief](chief.md#on-bullpen-web)). Under 1,100 px of main
-  part it's a drawer from the right, opened by the header's **Chief** button (its mark,
+- **The chief's column**, on the right, or the left once [moved](#the-columns-sides) ([The chief](chief.md#on-bullpen-web)). Under 1,100 px of main
+  part it's a drawer from its side, opened by the header's **Chief** button (its mark,
   and how many asks wait).
 - **The chief's column's width** is set as the sidebar's is (`width.js` has both): by
-  dragging its left edge, from 320 px to what leaves the fleet 560 (Esc during a drag
+  dragging its inner edge (its left one, or its right on the left), from 320 px to what leaves the fleet 560 (Esc during a drag
   puts it back, a double-click sets the usual 430), or with the keyboard on that edge:
-  left widens it 16 px and right narrows it, Home and End go to its limits, Enter sets the
+  each arrow moves it 16 px (toward the fleet widens it), Home and End go to its limits, Enter sets the
   usual. It's kept in the browser (`chief-width`), from the first paint; a window too
   small for it shows what fits, and a bigger one has it back.
 - **The chief's column can be hidden**, as the sidebar can: by the button at the right of
-  its header, by `]`, or by ⌘K's row "Hide the chief" (found by a search each of whose
+  its header (its left, on the left), by `]`, or by ⌘K's row "Hide the chief" (found by a search each of whose
   words, but "the", starts "hide", "chief", "column", "collapse" or "expand"; "hide the
   chief" finds it). The fleet then has the whole width, and a button at the right of
-  Mission's header shows it again, as `]` and ⌘K's "Show the chief" do, at the width it
+  Mission's header (its left, on the left) shows it again, as `]` and ⌘K's "Show the chief" do, at the width it
   had; so does `c`, and a press on an inbox row of an ask about no task. That button has
   how many of the chief's asks wait, an amber chip (the count in its label, "it asks you
   2"), updated with each `fleet` event. The keyboard goes from one button to the other, it
@@ -351,6 +353,39 @@ first row.
   keeps where it was scrolled to while the page is open. The arrows go between the tabs.
   Wider than a phone there are no tabs and no ⋯: the fleet and the chief are side by side,
   or the chief is a drawer.
+
+### The columns' sides
+
+The sidebar and the chief's column each go on the left or the right of the main part
+(`width.js`): the sidebar on the left and the chief on the right to begin with.
+
+- **⌘K moves them**: its rows "Move the sidebar to the right" (or the left) and "Move the
+  chief to the left" (or the right), under The page, found by a search each of whose
+  words, but "the", starts "move", the column's words ("sidebar"; "chief", "column"),
+  "to" or the side it goes to ("move", "move the chief", "sidebar right"). An unsearched
+  ⌘K hasn't them: a side is picked once, not every day. The chief's is there only where
+  its hide row is, on Mission with the chief beside the fleet.
+- **Four arrangements**: the sidebar, the fleet, the chief (the default); the sidebar, the
+  chief, the fleet; the fleet, the chief, the sidebar; the chief, the fleet, the sidebar.
+  With both on one side the sidebar is the outer one: the chief's column is Mission's,
+  under its header, in the main part.
+- **What follows a column** to its side: its handle, on the edge that faces the main part
+  (the chief's, the fleet), whose arrows move that edge the way they point; its hide
+  button, at the end of its header that mirrors where it was; the button that shows it
+  again, at that side's end of the main part's header (with both on one side, the
+  sidebar's the outer one); its icon, turned round; its slide; and under 1,100 px the
+  chief's drawer, from its side. `[` and `]` stay its keys, and Tab goes through the page
+  in the same order wherever they are: the sidebar, then the main part.
+- **Kept** in the browser (`side-at` and `chief-at`, "left" or "right"), from the first
+  paint, as the width is. A column keeps its width, and hidden or shown, when it moves.
+- **A phone is unchanged**, whatever side is kept: the list is a screen of its own,
+  Mission's chief a tab, and ⌘K has no row to move either.
+- **The chief's column stays on Mission.** On any other view the main part is a chat, and
+  the page shows one chat at a time: its stream, composer, working line and `>_` are the
+  page's (`chat.js`), and on Mission they're the chief's, whose address it is. The chief
+  beside another chat would be two chats at once, each with its stream and box, and the
+  chat would give up 320 px or more at the widths where it's read. So the chief is where
+  Mission is, and `c` or `m` goes there from anywhere.
 
 ### The panels
 

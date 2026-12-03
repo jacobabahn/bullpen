@@ -15,7 +15,9 @@ function palRows() {
   const next = !q && nextNeeding();
   if (!q || "mission".includes(q)) out.push({ head: "Go" }, { row: { mission: true }, key: "m", text: "Mission: the whole fleet" });
   if (next) out.push(...(out.length ? [] : [{ head: "Go" }]), { row: next, key: "n", text: `The next that needs you: ${next.id}${next.since ? `, waiting ${ago(next.since)}` : ""}` });
-  const cols = Object.values(COLS).filter((c) => c.can() && colFound(c, q)).map((c) => ({ row: { col: c.id }, key: c.key, text: colWords(c) }));
+  const can = Object.values(COLS).filter((c) => c.can());
+  const cols = [...can.filter((c) => colFound(c, q)).map((c) => ({ row: { col: c.id }, key: c.key, text: colWords(c) })),
+    ...can.filter((c) => q && moveFound(c, q)).map((c) => ({ row: { col: c.id, move: true }, text: moveWords(c) }))];
   const page = cols.length ? [{ head: "The page" }, ...cols] : [];
   if (!q) out.push(...page);
   for (const [g, name] of GROUPS) {
@@ -28,9 +30,12 @@ function palRows() {
 
 /** Whether a search finds a column's row: each of its words, but "the", starts one of the row's. */
 function colFound(c, q) {
-  const words = [c.hidden ? "show" : "hide", ...c.words, "collapse", "expand"];
+  return !q || wordsFound([c.hidden ? "show" : "hide", ...c.words, "collapse", "expand"], q);
+}
+const moveFound = (c, q) => wordsFound(["move", ...c.words, "to", otherSide(c)], q);
+function wordsFound(words, q) {
   const asked = q.split(/\s+/).filter((w) => w && w !== "the");
-  return !q || (asked.length > 0 && asked.every((a) => words.some((w) => w.startsWith(a))));
+  return asked.length > 0 && asked.every((a) => words.some((w) => w.startsWith(a)));
 }
 
 /** Text with what matches the search underlined, as text nodes. */
@@ -57,7 +62,7 @@ function drawPalette() {
   const kids = items.map((x) => {
     if (x.head) return h("div", { class: "pal-h" }, x.head);
     const r = x.row, hl = n++ === pal.i;
-    return h("a", { class: hl ? "pal-row hl" : "pal-row", href: r.col ? false : r.mission ? MISSION : hashOf(r.repo, r.id, "worker"), "data-pick": n - 1 },
+    return h("a", { class: hl ? "pal-row hl" : "pal-row", href: r.col ? false : r.mission ? MISSION : hashOf(r.repo, r.id, "worker"), "data-pick": n - 1, "data-col": r.col },
       r.mission ? svg(ICON.mission) : r.col ? svg(ICON[r.col]) : mark(r.mark), h("span", { class: "id" }, x.key || r.id),
       h("span", { class: "tt" }, x.text ? x.text : marked(r.title, q)), h("span", { class: "rp" }, x.text ? "" : r.repo));
   });
@@ -106,7 +111,7 @@ function jumpKey(e) {
 function goTo(r) {
   if (!r) return;
   if (r.mission) return void goMission();
-  if (r.col) return void (openPalette(false), hideCol(COLS[r.col], !COLS[r.col].hidden));
+  if (r.col) return void (openPalette(false), r.move ? moveCol(COLS[r.col]) : hideCol(COLS[r.col], !COLS[r.col].hidden));
   const here = isSel(r, route());
   openPalette(false, here);
   reveal(r);

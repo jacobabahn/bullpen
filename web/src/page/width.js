@@ -1,18 +1,20 @@
 // The page's two columns that keep a width and can be hidden: the sidebar, on the left, and
-// on Mission the chief's, on the right (chief.js). Each has a handle on its inner edge
-// (dragged, or moved with the keys), its width kept in this browser, and buttons and a key
-// ([ and ]) that hide it and show it again, which is kept too. With themes.js it isn't
-// deferred: it runs before there's anything to paint, so the page is never drawn at one
-// width and then another. It sets --side-w and --chief-w; the CSS clamps them to what fits,
-// so a window made smaller shows less without changing what's kept. Hidden is the class
-// side-away or chief-away on the page's root, at desktop width only.
+// on Mission the chief's, on the right (chief.js); either can be moved to the other side of
+// the main part (the class side-right or chief-left on the page's root). Each has a handle on
+// its inner edge (dragged, or moved with the keys), its width kept in this browser, and
+// buttons and a key ([ and ]) that hide it and show it again, which is kept too, as its side
+// is. With themes.js it isn't deferred: it runs before there's anything to paint, so the
+// page is never drawn at one width or side and then another. It sets --side-w and
+// --chief-w; the CSS clamps them to what fits, so a window made smaller shows less without
+// changing what's kept. Hidden is the class side-away or chief-away on the page's root, at
+// desktop width only.
 "use strict";
 
 // app.css and mission.css have these too, in the columns: what's shown before there's a handle
 const COLS = {
-  side: { id: "side", name: "the sidebar", usual: 356, least: 260, main: 420, edge: 1, key: "[", width: "width", grip: "grip",
+  side: { id: "side", name: "the sidebar", usual: 356, least: 260, main: 420, home: "left", key: "[", width: "width", grip: "grip",
     words: ["sidebar"], inside: "#side, #grip", box: () => $("app"), can: () => !phoneWide(), place: () => listPlace() },
-  chief: { id: "chief", name: "the chief", usual: 430, least: 320, main: 560, edge: -1, key: "]", width: "chief-width", grip: "chief-grip",
+  chief: { id: "chief", name: "the chief", usual: 430, least: 320, main: 560, home: "right", key: "]", width: "chief-width", grip: "chief-grip",
     words: ["chief", "column"], inside: "#chief, #chief-grip", box: () => document.querySelector(".mgrid"), can: () => onMission() && !phoneWide() && !asDrawer(),
     place: () => null },
 };
@@ -22,6 +24,9 @@ for (const c of Object.values(COLS)) {
   setWanted(c, readWidth(c));
   c.hidden = kept(`${c.id}-hidden`) === true;
   document.documentElement.classList.toggle(`${c.id}-away`, c.hidden);
+  const at = kept(`${c.id}-at`);
+  c.at = ["left", "right"].includes(at) ? at : c.home;
+  placeCol(c);
 }
 
 function keep(name, value) {
@@ -53,6 +58,7 @@ function colMost(c) {
 }
 const colFits = (c, w) => Math.round(Math.min(colMost(c), Math.max(c.least, w)));
 const colShown = (c) => colFits(c, c.wanted);
+const edgeOf = (c) => (c.at === "left" ? 1 : -1);
 
 function tellWidth(c) {
   const grip = $(c.grip);
@@ -66,12 +72,17 @@ function tellWidth(c) {
  * and the rest of the page told as it is of a window's resize: markBeyond, the composer
  * and the screen measure then. */
 function showWidth(c, w, place) {
-  const box = $("scroll") || $("term");
-  const atEnd = box && box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  const back = holdEnd();
   setWanted(c, w);
   putBack(place);
   window.dispatchEvent(new Event("resize")); // tellWidth too
-  if (atEnd) box.scrollTop = box.scrollHeight;
+  back();
+}
+
+function holdEnd() {
+  const box = $("scroll") || $("term");
+  const atEnd = box && box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  return () => atEnd && box.isConnected && (box.scrollTop = box.scrollHeight);
 }
 
 /** Go to a width and keep it. One that shows as it does now keeps what was kept: at the
@@ -121,7 +132,7 @@ function startDrag(e) {
 function moveDrag(e) {
   const d = colDrag;
   if (!d || e.pointerId !== d.id) return;
-  d.width = colFits(d.col, d.from + d.col.edge * (e.clientX - d.x));
+  d.width = colFits(d.col, d.from + edgeOf(d.col) * (e.clientX - d.x));
   d.frame = d.frame || requestAnimationFrame(drawDrag);
 }
 /** The drag's width, at most once a frame. */
@@ -159,7 +170,7 @@ const overDrag = (e) => colDrag && e.pointerId === colDrag.id && endDrag(false);
 function gripKey(e) {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const c = colOf(e.currentTarget), now = colShown(c);
-  const to = { ArrowLeft: now - c.edge * STEP, ArrowRight: now + c.edge * STEP, Home: c.least, End: colMost(c) }[e.key];
+  const to = { ArrowLeft: now - edgeOf(c) * STEP, ArrowRight: now + edgeOf(c) * STEP, Home: c.least, End: colMost(c) }[e.key];
   if (to === undefined && e.key !== "Enter") return;
   e.preventDefault();
   e.stopPropagation();
@@ -190,8 +201,7 @@ const colAway = (c) => c.hidden && c.can();
 
 function hideCol(c, on) {
   if (on === c.hidden || !c.can() || colDrag) return false;
-  const box = $("scroll") || $("term");
-  const atEnd = box && box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  const back = holdEnd();
   const from = document.activeElement, root = document.documentElement;
   root.style.setProperty(`--${c.id}-was`, `${colShown(c)}px`);
   root.classList.add(`${c.id}-sliding`);
@@ -204,11 +214,29 @@ function hideCol(c, on) {
   c.timer = setTimeout(() => {
     root.classList.remove(`${c.id}-sliding`);
     window.dispatchEvent(new Event("resize"));
-    if (atEnd && box.isConnected) box.scrollTop = box.scrollHeight;
+    back();
   }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : SLIDE);
   return true;
 }
 const colWords = (c) => `${c.hidden ? "Show" : "Hide"} ${c.name}`;
+
+// ---------- its side ----------
+const otherSide = (c) => (c.at === "left" ? "right" : "left");
+function placeCol(c) {
+  document.documentElement.classList.toggle(`${c.id}-${c.home === "left" ? "right" : "left"}`, c.at !== c.home);
+}
+
+function moveCol(c) {
+  if (!c.can() || colDrag) return false;
+  const back = holdEnd();
+  c.at = otherSide(c);
+  keep(`${c.id}-at`, c.at);
+  placeCol(c);
+  window.dispatchEvent(new Event("resize"));
+  back();
+  return true;
+}
+const moveWords = (c) => `Move ${c.name} to the ${otherSide(c)}`;
 
 function hideColBtn(c) {
   return h("button", { class: `btn ghost icon-btn hide-col hide-${c.id}`, id: `hide-${c.id}`, type: "button", "data-col": c.id,
