@@ -13,7 +13,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from check_keys import gone_row, jumping, question_keys, sidebar_keys
+from check_keys import gone_row, jumping, question_keys, sidebar_keys, tour_side
 from check_tour import tour_dark, touring, writing
 from headless import (APP, FAILED, RUNS, by_key, check, free_port, keyed, label_of, mark_of, own_standin, posted, run,
                       start_standin, state_of, text_of, texts, under)
@@ -74,6 +74,7 @@ def main():
         sidebar_keys(tmp)
         question_keys(tmp)
         gone_row(tmp)
+        tour_side(tmp)
     if FAILED:
         raise SystemExit(f"{len(FAILED)} failed")
 

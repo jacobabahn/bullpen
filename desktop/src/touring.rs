@@ -61,7 +61,7 @@ impl App {
         tx.scroll_to_x(SCROLLER, 0.0);
         tx.scroll_to_y(SCROLLER, 0.0);
         tx.scroll_to_y(BODY, 0.0);
-        if !tx.focused().is_some_and(|k| stays(k, end)) {
+        if !tx.focused().is_some_and(|k| stays(k, end) || !k.starts_with("tour/")) {
             tx.focus(if end { BODY } else { SCROLLER }, false);
         }
         self.tour_do(dos);

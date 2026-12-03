@@ -84,10 +84,10 @@ pub fn capture(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             _ => false,
         };
     }
-    if matches!(top, Top::None | Top::Question | Top::Drawer) && !m.shift && s.side_key(&ev.key, focused, tx) {
+    if top == Top::Drawer && s.tour.open.is_some() && !m.shift && crate::touring::key(s, ev, tx) {
         return true;
     }
-    if top == Top::Drawer && s.tour.open.is_some() && !m.shift && crate::touring::key(s, ev, tx) {
+    if matches!(top, Top::None | Top::Question | Top::Drawer) && !m.shift && s.side_key(&ev.key, focused, tx) {
         return true;
     }
     if top == Top::Menu && ev.key == Key::Tab {

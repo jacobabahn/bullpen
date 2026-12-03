@@ -295,3 +295,25 @@ def gone_row(tmp):
     check("after a yes the keyboard is back on the row that asked, and when that row goes into a closed Done, on its header",
           focus(at["accepting"]) == ["row/orchard/OR-20"] and "row/orchard/OR-20" not in k["accepted"]
           and focus(at["accepted"]) == ["row/orchard/c1"] and posts == [("/api/act/orchard/OR-20/accept", {})])
+
+
+def tour_side(tmp):
+    events = [
+        {"t": 0.5, "type": "tap", "key": "row/orchard/OR-15", "wait_s": 5},
+        key(1.4, "Escape"),
+        key(1.45, "Escape"),
+        key(1.5, "g"),
+        {"t": 2.6, "type": "tap", "key": "row/orchard/OR-15"},
+        mark(2.8, "onrow"),
+        key(2.9, "ArrowRight"),
+        mark(3.2, "right"),
+        key(3.3, "ArrowDown"),
+        mark(3.5, "down"),
+    ]
+    at, _ = trees_of(tmp, "tour_side", events)
+    k = {m: by_key(t) for m, t in at.items()}
+    where = text_of(at["onrow"], "tour/where") or ""
+    check("with the tour open and the keyboard on a sidebar row, → steps the tour, and ↓ still moves in the sidebar",
+          "tour" in k["onrow"] and focus(at["onrow"]) == ["row/orchard/OR-15"] and where.startswith("Tour, step")
+          and text_of(at["right"], "tour/where") not in (None, where) and focus(at["right"]) == ["row/orchard/OR-15"]
+          and focus(at["down"]) not in ([], ["row/orchard/OR-15"]) and "tour" in k["down"])

@@ -271,8 +271,8 @@ pressed, read and posted), `tour_view.rs` and `tour_end.rs` (drawn):
   last), and `→` `j`, `←` `k` (held, they move once). Each move posts `place` with the step (one
   past the last is the end), so the tour opens there again, here, on the page or on the board;
   opening it posts it too, which marks it toured. It opens at the place the server gives (`at`),
-  the steps before it counted as seen. The keyboard stays on what had it if that's still there,
-  else goes to the code (where ↑ ↓ scroll; ← → move between steps, as on the page) or, at the
+  the steps before it counted as seen. The keyboard stays on what had it if that's still there
+  or outside the tour (a row in the sidebar, say, as on the page), else goes to the code (where ↑ ↓ scroll; ← → move between steps, as on the page) or, at the
   end, to what scrolls.
 - **Comments.** Comment or `c` opens a box under the note, with the keyboard: ⏎ adds what's in
   it as a draft (`comment`, its lines kept), ⇧⏎ is a new line, Esc or Cancel drops it. Each step
@@ -348,7 +348,8 @@ keyboard:
   composes (Rune sends none then). **What's on top takes the keys**, in the page's order: ⌘K;
   the list (only Esc and `?`); the `⋯` menu (Tab closes it, and `d` is its one letter); a
   question (only `y`, Esc and `?`); the diff (only Esc and `?`) or the tour (its keys, Esc and
-  `?`). The sidebar's arrows still go through it while the keyboard is there.
+  `?`), the tour's → ← `j` `k` winning wherever the keyboard is; with the keyboard in the
+  sidebar, ↑ ↓ Home and End still move there under a question, the diff or the tour.
 - **Esc** does one thing a press, the one on top first: close ⌘K, the list, the `⋯` menu, the
   question (as Cancel), a comment being written in the tour, or the drawer or the tour; then put
   the suggested message away; then leave the message box or a reply line.
@@ -485,7 +486,7 @@ certificates).
   keyboard goes after; `d` and its question reworded by the stand-in's later snapshot, `y` under
   a question that just changed (Drop from `⋯` in Accept's place), Drop anyway's `y`, `a` and `j` with the diff open, `a` and `d` in
   `⋯`, `s` held and `r`, and, with `--calm`, the keyboard's place when its row goes into a
-  closed Done), and checks the
+  closed Done; → stepping the tour with the keyboard on a sidebar row, ↓ still moving there), and checks the
   element trees, that reading only GETs, and every POST the stand-ins heard. The actions run
   against stand-ins of their own, as they change what the snapshot says. Each run has `HOME`,
   `XDG_CONFIG_HOME` and `APPDATA` in a scratch folder of its own, so it keeps its settings
