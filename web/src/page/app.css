@@ -66,6 +66,8 @@ code { font: .86em/1.4 var(--mono); background: var(--hover); padding: .08em .35
   .side-right .btn.show-side { order: 3; margin-left: 0; }
   .side-right [data-col="side"] svg, .chief-left [data-col="chief"] svg { transform: scaleX(-1); }
   .side-right.side-away .app { grid-template-columns: minmax(0, 1fr) 0; }
+  .side-right.side-away .side { min-width: 0; overflow: hidden; }
+  .side-right.side-away:not(.side-sliding) .side { border-left-width: 0; }
   .side-right.side-away .main { grid-area: 1 / 1; }
   .side-right.side-away .update { grid-area: 2 / 1; border-width: 1px 0 0; }
   .side-right.side-sliding .side { align-items: flex-end; }

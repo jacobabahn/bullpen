@@ -121,6 +121,16 @@ module.exports = {
     t.is("shown again, on their sides", [await v.run(order, ["side", "fleet", "chief"]), await v.run(widths)], [["chief", "fleet", "side"], [356, 430]]);
   },
 
+  "Hidden on the right, the sidebar leaves nothing past the window: the page doesn't scroll sideways, in a chat or on Mission": async (t) => {
+    const wide = () => [document.scrollingElement.scrollWidth, innerWidth, document.scrollingElement.scrollLeft, document.getElementById("main").getBoundingClientRect().left];
+    const v = await t.open("#bullpen/c4", { size: WIDE, fleet: withChief("idle"), storage: at({ "side-at": "right", "side-hidden": true }) });
+    t.is("a chat", await v.run(wide), [1600, 1600, 0, 0]);
+    await v.go("#mission");
+    t.is("Mission", await v.run(wide), [1600, 1600, 0, 0]);
+    await v.go("#bullpen/c4");
+    t.is("a chat again", await v.run(wide), [1600, 1600, 0, 0]);
+  },
+
   "Both on one side, the sidebar is the outer one, and its header button too": async (t) => {
     for (const [where, want, ends] of [[{ "chief-at": "left" }, ["side", "chief", "fleet"], ["show-side", "show-chief"]],
       [{ "side-at": "right" }, ["fleet", "chief", "side"], ["show-chief", "show-side"]]]) {

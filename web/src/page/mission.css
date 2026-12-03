@@ -92,6 +92,7 @@
 
 .chief-grip { position: absolute; grid-area: 1 / 2; top: 0; bottom: 0; left: 0; margin: 0; z-index: 4; }
 .chief-h .hide-chief { display: none; }
+.mission-h > .show-chief { margin-left: -4px; }
 
 @container (max-width: 1099px) {
   .mgrid { grid-template-columns: minmax(0, 1fr); }
