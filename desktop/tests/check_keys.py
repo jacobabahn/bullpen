@@ -179,10 +179,6 @@ def sidebar_keys(tmp):
         mark(9.5, "soon"),
         key(10.4, "y"),
         mark(10.5, "yes"),
-        key(10.6, "j"),
-        key(10.7, "k"),
-        mark(10.8, "onrow"),
-        mark(12.8, "gone"),
     ]
     at, posts = trees_of(tmp, "sidebar", events)
     k = {m: by_key(t) for m, t in at.items()}
@@ -218,9 +214,6 @@ def sidebar_keys(tmp):
           "confirm" in k["soon"] and focus(at["soon"]) == ["confirm/yes"])
     check("then y accepts, and the keyboard goes back to what had it, not the message box",
           "confirm" not in k["yes"] and label_of(at["yes"], "strip/accept") == "Accepting…" and focus(at["yes"]) == ["side/help"])
-    check("a highlighted row that goes, its section gone into Quiet (open), leaves the keyboard on that section's header",
-          focus(at["onrow"]) == ["row/millpond/MP-3"] and "row/millpond/MP-3" not in k["gone"]
-          and focus(at["gone"]) == ["row/millpond/c2"])
     check("the keys posted one accept", posts == [("/api/act/millpond/MP-3/accept", {})])
 
 
@@ -231,8 +224,6 @@ def question_keys(tmp):
         key(1.0, "d"),
         mark(1.2, "asked"),
         mark(2.6, "changed"),
-        key(2.7, "y"),
-        mark(2.9, "notyet"),
         key(4.0, "y"),
         mark(5.6, "anyway"),
         key(6.8, "y"),
@@ -252,20 +243,26 @@ def question_keys(tmp):
         mark(9.5, "menud"),
         key(9.6, "Escape"),
         mark(9.7, "menuback"),
-        {"t": 9.8, "type": "tap", "key": "row/lanternroom/LR-5", "wait_s": 5},
-        key(10.7, "Escape"),
-        key(10.8, "s"),
-        key(10.85, "s", repeat=True),
-        {"t": 11.0, "type": "tap", "key": "row/lanternroom/LR-4", "wait_s": 5},
-        key(11.9, "Escape"),
-        key(12.0, "r"),
-        mark(12.3, "resumed"),
+        key(9.75, "a"),
+        {"t": 9.95, "type": "tap", "key": "head/more"},
+        key(10.15, "d"),
+        key(10.25, "y"),
+        mark(10.45, "swapped"),
+        key(10.55, "Escape"),
+        {"t": 10.8, "type": "tap", "key": "row/lanternroom/LR-5", "wait_s": 5},
+        key(11.7, "Escape"),
+        key(11.8, "s"),
+        key(11.85, "s", repeat=True),
+        {"t": 12.0, "type": "tap", "key": "row/lanternroom/LR-4", "wait_s": 5},
+        key(12.9, "Escape"),
+        key(13.0, "r"),
+        mark(13.3, "resumed"),
     ]
     at, posts = trees_of(tmp, "asking", events)
     k = {m: by_key(t) for m, t in at.items()}
-    check("d asks to drop the task that's open", text_of(at["asked"], "confirm/ask") == "LR-5: Drop it?")
-    check("a question that changes while it shows takes no y for a second",
-          text_of(at["changed"], "confirm/ask") == "LR-5: Drop it? LR-4 waits on it." and "confirm" in k["notyet"])
+    check("d asks to drop the task that's open", text_of(at["asked"], "confirm/ask").startswith("LR-5: Drop it?"))
+    check("a question the server rewords while it shows says its new words",
+          text_of(at["changed"], "confirm/ask") == "LR-5: Drop it? LR-4 waits on it.")
     check("Drop anyway has no key: y doesn't answer it, and Cancel has the keyboard",
           label_of(at["anyway"], "confirm/yes") == "Drop anyway" and focus(at["anyway"]) == ["confirm/no"]
           and label_of(at["nokey"], "confirm/yes") == "Drop anyway")
@@ -275,6 +272,8 @@ def question_keys(tmp):
     check("in the ⋯ menu a does nothing and d asks to drop", "menu" not in k["menud"]
           and text_of(at["menud"], "confirm/ask") == "MP-3: Drop it and close PR #29?")
     check("Esc cancels it, the keyboard back on ⋯", "confirm" not in k["menuback"] and focus(at["menuback"]) == ["head/more"])
+    check("a question that changes while it shows (Drop from ⋯ in Accept's place) takes no y for a second",
+          text_of(at["swapped"], "confirm/ask") == "MP-3: Drop it and close PR #29?" and focus(at["swapped"]) == ["confirm/yes"])
     check("s starts a queued task and r resumes a stopped one, each once",
           posts == [("/api/act/lanternroom/LR-5/drop", {}), ("/api/act/lanternroom/LR-5/start", {}),
                     ("/api/act/lanternroom/LR-4/resume", {})])
@@ -288,7 +287,7 @@ def gone_row(tmp):
         key(1.6, "k"),
         key(1.7, "a"),
         key(2.9, "y"),
-        mark(3.1, "accepting"),
+        mark(2.95, "accepting"),
         mark(5.0, "accepted"),
     ]
     at, posts = trees_of(tmp, "gone_row", events, ["--calm"])

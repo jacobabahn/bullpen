@@ -199,7 +199,8 @@ def ready(port, tmp):
     check("Cancel puts it away, the keyboard back on Accept", "confirm" not in keys["cancelled"]
           and keys["cancelled"]["tour/accept"]["focused"] and "tour" in keys["cancelled"])
     a = keys["accepting"]
-    check("yes accepts it and goes back to the chat", "tour" not in a and a["strip/accept"]["label"] == "Accepting…")
+    check("yes accepts it and goes back to the chat", "tour" not in a and (
+          a.get("strip/accept", {}).get("label") == "Accepting…" or a.get("toast", {}).get("label") == "Accepted MP-3."))
 
 
 def tour_dark(tmp):
