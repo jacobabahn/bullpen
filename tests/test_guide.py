@@ -9,7 +9,7 @@ import subprocess
 from support import setUpModule, tearDownModule, BullpenTest, BULLPEN, news_kinds, news_row  # a temp folder for each module
 
 SECTIONS = ["News by wake", "News by monitor", "Pull requests", "Auto-accept", "Pickup", "GitHub issues",
-            "Other coordinators"]
+            "Other coordinators", "The chief"]
 CORE = ["Rules", "Plan", "Commands", "News", "Triage", "Reporting"]
 
 

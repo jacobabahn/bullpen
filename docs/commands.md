@@ -32,6 +32,10 @@ bullpen go BP-1       # focus its pane (`go` alone: the coordinator; --next: nex
                       #   --board: the board, started first if none runs)
 bullpen go --next --all-repos   # the next task needing you in any repository
 bullpen mission       # mission control: every repository on one screen, in its own Rex session (cmd+; m)
+bullpen chief         # the chief, one agent across every repository, in its own Rex session (cmd+; h; see chief.md)
+bullpen chief up      # start it without going there (--here: make the agent in this pane the chief)
+bullpen chief tell "What's waiting everywhere?"   # type to the chief, as say does to a coordinator (--now)
+bullpen chief guide   # the chief's guide
 bullpen web           # every coordinator and task as a page for your tailnet, on a Unix socket: prints the
                       #   `tailscale serve` line that reaches it, never runs it (see web.md)
 bullpen go BP-1 --repo ~/shop   # a task of another repository
@@ -130,6 +134,10 @@ does by itself under an agent: a verdict's auto-accept, `finish`'s auto-close, p
 board, the page, the person's own panes and shells, and a coordinator's pane do it all as
 ever. A person typing in a worker's pane (`! bullpen accept BP-3`) is refused too: run it
 from your own pane, the board or the page.
+
+The chief's pane has rules of its own: it may read and `say`, and every act is refused
+there for now, these included ([The chief](chief.md#what-it-may-run)). A `say` from it
+types `Chief: ` first.
 
 Whose command it is, bullpen tells by either of two signs, and refuses on either:
 

@@ -373,7 +373,7 @@ with no chief; M4 to M7 add the chief, read-only first, acting last.
   browser, and Keep and Drop on a backlog item that asks. *Tests:* the page's checks for
   the switches (kept, and a panel that's off is never asked for) and each panel drawn
   from a fixture.
-- **M4. The chief, reading only.** `bullpen chief`, `up`, `up --here`, `tell`, `guide`;
+- **M4. The chief, reading only.** Done ([The chief](../chief.md)). `bullpen chief`, `up`, `up --here`, `tell`, `guide`;
   its session and folder; `chief.json`; the pane index's `chief`; `say` from its pane
   typing `Chief: `; `prompts/chief.md`; the coordinator's guide section `chief.md`; the
   chat reader's `chief` bubble. The chief can read and delegate; every act from its pane

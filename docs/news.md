@@ -287,6 +287,7 @@ repository's guide has one only when it applies:
 | Pickup | `pickup.md` | `pickup` is on |
 | GitHub issues | `issues.md` | `issues` is on |
 | Other coordinators | `others.md` | the repository has more than one coordinator |
+| The chief | `chief.md` | [the chief](chief.md) runs |
 
 `bullpen guide` prints the guide for the repository it runs in; `bullpen guide --all`
 (and `bullpen guide` outside a repository) prints it with every section.
@@ -329,7 +330,8 @@ records the hash of the guide it was given, and the text is kept in
 pull or a merge may have changed it) or `bullpen config` (a setting may have brought
 a section) finds that a running coordinator's guide is
 out of date, in any repository, it sends that coordinator alone one news line, and
-records the new hash, so each change is told once.
+records the new hash, so each change is told once. Starting the chief (`bullpen chief`,
+`chief up`) does the same in every repository, since it brings the chief's section.
 
 When a setting brought the guide a section (auto-accept, pickup or issues turned on, a second
 coordinator started, a remote added), the section comes after the line, whole:
@@ -340,8 +342,9 @@ bullpen · Your coordinator guide changed with this repo's settings: it has the 
 │ ...
 ```
 
+The chief's section comes the same way, the line saying "changed now that the chief runs".
 A section that only stopped applying is no news: following it does no harm. Only
-these six sections are told this way: a section a merge adds to the guide or takes out
+these sections are told this way: a section a merge adds to the guide or takes out
 of it is a change like any other, told by diff. A switch
 of `news` to `wake` or `monitor` needs no such line either: the last typed line, which
 says news is no longer typed, carries the section for the new way.

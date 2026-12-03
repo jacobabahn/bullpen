@@ -39,7 +39,9 @@ it on the tailnet (unset: the port in `web_host`, as in `box.tail1234.ts.net:844
 else 443; see [bullpen web](web.md#running-it)). The commands
 (`worker`, `reviewer`, `coordinator_cmd`, `tour`) have no flags: set them in either
 `config.json` by hand, or all four with `--agent antigravity` (which skips its permission
-prompts: see [Antigravity](antigravity.md)) and back with `--agent claude`. `risk_paths`, the paths whose change makes a ready task's
+prompts: see [Antigravity](antigravity.md)) and back with `--agent claude`. `chief_cmd`,
+the command [the chief](chief.md) runs, is in the global `config.json` only, set by hand
+(unset: `coordinator_cmd`'s); it must run Claude Code. `risk_paths`, the paths whose change makes a ready task's
 risk high or medium, has its own flags, for one repository only: `bullpen config
 --risk-path PATTERN --level high|medium --why "..."` adds or changes a path and
 `--remove-risk-path PATTERN` drops one. `--risk-large-lines` (400) is how many changed

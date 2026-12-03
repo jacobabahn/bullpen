@@ -19,7 +19,7 @@ use crate::stop_hook::turn::{ended_line, jobs_phrase, this_turn, wait_on_job};
 use crate::stops::stop;
 use bullpen_core::json::{s, truthy, Obj};
 use bullpen_core::proc::git;
-use bullpen_core::repo::{lookup_block, mark_compacting, unindex_block};
+use bullpen_core::repo::{block_entry, lookup_block, mark_compacting, unindex_block};
 use bullpen_core::task::{back_to_work, is_closed, is_stopped, is_waiting, on_reviewer, set_status, whose_turn};
 use bullpen_core::text::{split, strip};
 use bullpen_core::timeutil::iso_now;
@@ -384,6 +384,9 @@ pub fn cmd_gone(argv: &[String]) -> Res<i32> {
 
 /// A pane bullpen knows closed (lua/watch.lua, or `check --fix` for one it missed).
 pub fn gone(block: &str) -> Res<()> {
+    if s(&block_entry(block), "role") == crate::chief::ROLE {
+        return unindex_block(block);
+    }
     let Some((repo, role)) = lookup_block(Some(block))? else {
         return Ok(());
     };

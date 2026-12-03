@@ -49,7 +49,9 @@ pub fn cmd_tell(argv: &[String]) -> Res<i32> {
 
 fn held(hold: Hold) -> String {
     match hold {
-        Hold::Draft => "something is half-typed in the chief's input: nothing was typed; try again once it's empty".into(),
+        Hold::Draft => {
+            "something is half-typed in the chief's input: nothing was typed; try again once it's empty".into()
+        }
         Hold::Menu => "the chief is at a menu, where Enter would choose: nothing was typed; answer it first".into(),
     }
 }

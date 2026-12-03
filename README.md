@@ -96,6 +96,7 @@ Requirements:
 - [Several coordinators](docs/several-coordinators.md): running more than one coordinator in a repo
 - [Several repositories](docs/several-repositories.md): working across multiple repos
 - [Mission control](docs/mission.md): every repository on one screen (`cmd+;` `m`)
+- [The chief](docs/chief.md): one agent across every repository, that reads them and delegates to their coordinators (`cmd+;` `h`)
 - [bullpen web](docs/web.md): every coordinator and task as a page on your tailnet, through `tailscale serve`
 - [bullpen desktop](docs/desktop.md): a prototype native window on bullpen web, built with Rune
 

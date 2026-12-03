@@ -28,7 +28,11 @@ pub const SESSION: &str = "chief";
 pub const LABEL: &str = "bullpen: chief";
 pub const ROLE: &str = "chief";
 
-const SUBCOMMANDS: &[(&str, Run)] = &[("up", start::cmd_up), ("tell", tell::cmd_tell), ("guide", guide::cmd_guide)];
+const SUBCOMMANDS: &[(&str, Run)] = &[
+    ("up", start::cmd_up),
+    ("tell", tell::cmd_tell),
+    ("guide", guide::cmd_guide),
+];
 
 const CHIEF: &[Arg] = &[
     pos(
@@ -51,7 +55,10 @@ const CHIEF: &[Arg] = &[
 ];
 
 pub fn cmd_chief(argv: &[String]) -> Res<i32> {
-    if let Some((_, run)) = argv.first().and_then(|w| SUBCOMMANDS.iter().find(|(name, _)| name == w)) {
+    if let Some((_, run)) = argv
+        .first()
+        .and_then(|w| SUBCOMMANDS.iter().find(|(name, _)| name == w))
+    {
         return run(&argv[1..]);
     }
     Args::parse("chief", argv, CHIEF);

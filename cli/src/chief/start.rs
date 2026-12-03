@@ -61,7 +61,11 @@ pub fn start() -> Res<Obj> {
 fn command() -> Res<Vec<String>> {
     let cfg = inherited_config()?;
     let own = strs(&cfg, "chief_cmd");
-    let cmd = if own.is_empty() { strs(&cfg, "coordinator_cmd") } else { own };
+    let cmd = if own.is_empty() {
+        strs(&cfg, "coordinator_cmd")
+    } else {
+        own
+    };
     if !is_claude(&cmd) {
         return fail(format!(
             "the chief runs Claude Code only, and its command is `{}`: set `chief_cmd` in the global config.json to \

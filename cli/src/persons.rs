@@ -129,7 +129,7 @@ pub fn check_agents(repo: &Repo, doing: &str, instead: &str) -> Res<()> {
 }
 
 pub fn check_anywhere(doing: &str, instead: &str) -> Res<()> {
-    refuse(agent_here(), doing, "that is the person's to do", instead)
+    refuse(agent_in(&state()), doing, "that is the person's to do", instead)
 }
 
 /// Fails when a worker or reviewer runs this: the repository's settings, in the state
