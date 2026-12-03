@@ -152,7 +152,7 @@ thing it does), built into the program as they are (`web/src/page.rs`): plain Ja
 with no build step, and the system's fonts, nothing fetched from anywhere else. Its
 scripts share one scope and run in the order `index.html` names them, once the page is
 read: `base.js` (what they all use) first, `app.js` (which starts the page) last. Only
-`themes.js` (the theme) and `width.js` (the sidebar's width, and whether it's hidden) run before them, so that
+`themes.js` (the theme) and `width.js` (the sidebar's and the chief's widths, and whether they're hidden) run before them, so that
 both are there at the first paint. The page draws what the server sends and decides little
 itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pages-checks)).
 
@@ -204,8 +204,9 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   its limits, Enter sets the usual. The list keeps its place meanwhile. A window too small
   for the width shows what fits, and a bigger one has it back.
 - **The sidebar can be hidden**, at desktop width: by the button at the right of its top
-  row, by `[`, or by ⌘K's row "Hide the sidebar" (found by a search that starts "hide",
-  "sidebar", "collapse" or "expand", after the rows it finds). The main part then has the whole width (Mission's two columns, or a
+  row, by `[`, or by ⌘K's row "Hide the sidebar" (found by a search each of whose words,
+  but "the", starts "hide", "sidebar", "collapse" or "expand", so "hide the sidebar" finds
+  it too; after the rows it finds). The main part then has the whole width (Mission's two columns, or a
   chat), and a button at the left of its header shows the sidebar again, as `[` and ⌘K's
   "Show the sidebar" do, at the width it had. That button has what needs you and what
   stopped as the counts at the sidebar's top have them, an amber chip and a red one with
@@ -315,6 +316,23 @@ first row.
 - **The chief's column**, on the right ([The chief](chief.md#on-bullpen-web)). Under 1,100 px of main
   part it's a drawer from the right, opened by the header's **Chief** button (its mark,
   and how many asks wait).
+- **The chief's column's width** is set as the sidebar's is (`width.js` has both): by
+  dragging its left edge, from 320 px to what leaves the fleet 560 (Esc during a drag
+  puts it back, a double-click sets the usual 430), or with the keyboard on that edge:
+  left widens it 16 px and right narrows it, Home and End go to its limits, Enter sets the
+  usual. It's kept in the browser (`chief-width`), from the first paint; a window too
+  small for it shows what fits, and a bigger one has it back.
+- **The chief's column can be hidden**, as the sidebar can: by the button at the right of
+  its header, by `]`, or by ⌘K's row "Hide the chief" (found by a search each of whose
+  words, but "the", starts "hide", "chief", "column", "collapse" or "expand"; "hide the
+  chief" finds it). The fleet then has the whole width, and a button at the right of
+  Mission's header shows it again, as `]` and ⌘K's "Show the chief" do, at the width it
+  had; so does `c`, and a press on an inbox row of an ask about no task. That button has
+  how many of the chief's asks wait, an amber chip (the count in its label, "it asks you
+  2"), updated with each `fleet` event. The keyboard goes from one button to the other, it
+  slides out and in as the sidebar does, and hidden or shown is kept in the browser
+  (`chief-hidden`), from the first paint. Where it's a drawer, and on a phone, it's
+  unchanged: there's no button to hide it, `]` does nothing and ⌘K has no row for it.
 - **On a phone** (720 px wide or less) the sidebar's list is still the first screen, with
   Mission's row at its top, and Mission is a screen of three tabs under its header, with
   the back button to the list:
@@ -492,10 +510,11 @@ an agent's pane.
 | `↓` `↑` `←` `→` | the same as `j` `k` `h` `l`, once the keyboard is in the sidebar; `Home` and `End` are its first and last row |
 | `alt+↑` `alt+↓` | on a section's header, move the section one place up or down; the header keeps the keyboard, and its new place is said to a screen reader. Not for one in Quiet |
 | `m` | go to [Mission](#mission) |
-| `c` | on Mission: the cursor in [the chief](chief.md#on-bullpen-web)'s message box, its drawer (on a phone, its tab) opened first |
+| `c` | on Mission: the cursor in [the chief](chief.md#on-bullpen-web)'s message box, its drawer (on a phone, its tab) opened first, or its column shown when it's hidden |
 | `n` | open the next that needs you |
 | `⌘K` | jump to any row (or `ctrl-K`) |
 | `[` | hide the sidebar, or show it again ([at desktop width](#the-page)) |
+| `]` | on Mission: hide the chief's column, or show it again ([where it's beside the fleet](#mission)) |
 | `a` | ask to accept the task that's open, or to close a finished one |
 | `d` | ask to drop it |
 | `y` | yes to the question on screen |

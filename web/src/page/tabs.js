@@ -71,9 +71,10 @@ document.addEventListener("click", (e) => {
   const tab = e.target.closest(".mtabs [data-tab]");
   if (tab) return showTab(tab.dataset.tab);
   const ask = e.target.closest(".askrow");
-  if (ask && tabbed() && ask.dataset.open === MISSION && !e.target.closest("button, input, form")) {
+  if (ask && ask.dataset.open === MISSION && !e.target.closest("button, input, form") && (tabbed() || colAway(COLS.chief))) {
     e.preventDefault();
-    showTab("chief");
+    if (tabbed()) showTab("chief");
+    else hideCol(COLS.chief, false);
   }
 });
 document.addEventListener("keydown", tabKey);

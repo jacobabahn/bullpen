@@ -13,7 +13,7 @@
 <link rel="stylesheet" href="/themes.css">
 <link rel="stylesheet" href="/screen.css">
 <script src="/base.js" defer></script>
-<script src="/width.js"></script><!-- not deferred: the sidebar's width, and whether it's hidden, are there before the first paint -->
+<script src="/width.js"></script><!-- not deferred: the sidebar's and the chief's widths, and whether they're hidden, are there before the first paint -->
 <script src="/sections.js" defer></script>
 <script src="/side.js" defer></script>
 <script src="/order.js" defer></script>
@@ -52,7 +52,7 @@
         <svg class="moon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 9.9A5.6 5.6 0 0 1 6.1 2.8a5.6 5.6 0 1 0 7.1 7.1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
       </button>
       <button class="btn ghost icon-btn help" id="help" type="button" title="Keys (?)" aria-label="Keys">?</button>
-      <button class="btn ghost icon-btn hide-side" id="hide-side" type="button" title="Hide the sidebar ([)" aria-label="Hide the sidebar" aria-keyshortcuts="[">
+      <button class="btn ghost icon-btn hide-col hide-side" id="hide-side" type="button" data-col="side" title="Hide the sidebar ([)" aria-label="Hide the sidebar" aria-keyshortcuts="[">
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.7" y="2.7" width="12.6" height="10.6" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6.2 3v10" stroke="currentColor" stroke-width="1.4"/></svg>
       </button>
     </div>
@@ -68,7 +68,7 @@
     <button class="btn" id="reload" type="button" aria-describedby="update-words">Reload</button>
     <button class="btn ghost icon-btn" id="update-away" type="button" aria-label="Put away" title="Put away">✕</button>
   </div>
-  <div class="grip" id="grip" role="separator" tabindex="0" aria-orientation="vertical" aria-label="The sidebar's width" aria-controls="side"
+  <div class="grip" id="grip" data-col="side" role="separator" tabindex="0" aria-orientation="vertical" aria-label="The sidebar's width" aria-controls="side"
     title="Drag to set the sidebar's width; double-click to set it back"></div>
   <main class="main" id="main"></main>
 </div>

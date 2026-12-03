@@ -270,7 +270,7 @@ const SIDE_KEYS = { j: 1, k: -1, h: false, l: true };
  * there's a list for it. */
 function sideLetter(key) {
   const all = stops();
-  if (!all.length || !$("groups").clientHeight || sideAway()) return false; // a phone's, behind a chat, or hidden
+  if (!all.length || !$("groups").clientHeight || colAway(COLS.side)) return false; // a phone's, behind a chat, or hidden
   const here = sideAt(), at = here || openStop(), does = SIDE_KEYS[key];
   if (typeof does === "number") {
     const i = at ? stopIndex(all, at) : -1;

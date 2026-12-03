@@ -41,8 +41,9 @@ code { font: .86em/1.4 var(--mono); background: var(--hover); padding: .08em .35
 .grip:focus-visible::before, .resizing .grip::before { background: var(--accent); }
 .resizing, .resizing * { cursor: col-resize !important; -webkit-user-select: none !important; user-select: none !important; }
 
-.btn.show-side { display: none; gap: 6px; padding: 0 8px; margin-left: -10px; color: var(--ink-2); flex: none; }
-.show-side .chip { height: 20px; padding: 0 7px; font-size: 12px; font-weight: 600; }
+.btn.show-col { display: none; gap: 6px; padding: 0 8px; color: var(--ink-2); flex: none; }
+.btn.show-side { margin-left: -10px; }
+.show-col .chip { height: 20px; padding: 0 7px; font-size: 12px; font-weight: 600; }
 @media (min-width: 721px) {
   .side-away .app { grid-template-columns: 0 minmax(0, 1fr); }
   .side-away .side { visibility: hidden; }
@@ -51,12 +52,12 @@ code { font: .86em/1.4 var(--mono); background: var(--hover); padding: .08em .35
   .side-away .update { grid-area: 2 / 2; border-width: 1px 0 0; }
   .side-away .btn.show-side { display: inline-flex; }
   .side-away .empty .btn.show-side { display: flex; margin: 0 auto 16px; }
-  .sliding .app { transition: grid-template-columns .2s ease; }
-  .sliding .side { min-width: 0; overflow: hidden; }
-  .sliding.side-away .side { transition: visibility 0s .2s; }
-  .sliding .side > * { width: var(--side-was); flex-shrink: 0; }
+  .side-sliding .app { transition: grid-template-columns .2s ease; }
+  .side-sliding .side { min-width: 0; overflow: hidden; }
+  .side-sliding.side-away .side { transition: visibility 0s .2s; }
+  .side-sliding .side > * { width: var(--side-was); flex-shrink: 0; }
 }
-@media (prefers-reduced-motion: reduce) { .sliding .app, .sliding.side-away .side { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .side-sliding .app, .side-sliding.side-away .side { transition: none; } }
 
 /* a newer page: under the sidebar; on a phone over the chat. Never on anything */
 .update { grid-area: 2 / 1; display: flex; align-items: center; gap: 6px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)) 16px;

@@ -6,7 +6,7 @@ const side = () => { const s = document.getElementById("side"), seen = getComput
 const main = () => document.getElementById("main").offsetWidth;
 const showBtn = () => { const b = document.querySelector("#main .show-side"); return b ? getComputedStyle(b).display !== "none" : null; };
 const away = () => document.documentElement.classList.contains("side-away");
-const slid = (v) => v.p.waitForFunction(() => !document.documentElement.classList.contains("sliding"));
+const slid = (v) => v.p.waitForFunction(() => !document.documentElement.classList.contains("side-sliding"));
 
 module.exports = {
   "The sidebar's button hides it and the header's shows it again, the keyboard going from one to the other; the main part has the width meanwhile": async (t) => {
@@ -110,7 +110,7 @@ module.exports = {
   "With reduced motion it doesn't slide": async (t) => {
     const v = await t.open("#bullpen/c4");
     await v.p.emulateMedia({ reducedMotion: "no-preference" });
-    const slides = (on) => v.run((x) => { hideSide(x); return document.getElementById("app").getAnimations().map((a) => a.transitionProperty); }, on);
+    const slides = (on) => v.run((x) => { hideCol(COLS.side, x); return document.getElementById("app").getAnimations().map((a) => a.transitionProperty); }, on);
     t.is("a slide, by default", await slides(true), ["grid-template-columns"]);
     await slid(v);
     t.is("and back", await slides(false), ["grid-template-columns"]);

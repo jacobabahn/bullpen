@@ -55,13 +55,13 @@ function missionHead() {
     h("a", { class: "back", href: "#", "aria-label": "All coordinators and tasks" }, svg(ICON.back)),
     h("div", { class: "head-main" }, h("h1", { class: "head-title" }, "Mission"),
       h("div", { class: "head-sub" }, h("div", { class: "about" }, fleet && !fleet.error ? topLine() : []))),
-    h("div", { class: "head-acts" }, h("span", { class: "time num" }, when), chiefBtn(), panelsMenu(), tabsEl()));
+    h("div", { class: "head-acts" }, h("span", { class: "time num" }, when), chiefBtn(), panelsMenu(), tabsEl(), showChiefBtn()));
 }
 
 function missionView() {
   return [missionHead(), h("div", { class: "mgrid", "data-shows": mtab.on },
     h("div", { class: "fleet", id: "fleet", role: "region", "aria-label": "The fleet" }, fleetEls()),
-    chiefEl())];
+    chiefGrip(), chiefEl())];
 }
 
 function fleetEls() {

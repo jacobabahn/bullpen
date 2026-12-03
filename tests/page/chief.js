@@ -27,7 +27,7 @@ module.exports = {
     t.is("the inbox as it was", await v.count(".ib"), 5);
     await v.snapshot(withChief("gone"));
     t.is("gone, it has Start, and its box is off", [await v.run(buttons, ".chief-h"), await v.run(() => document.getElementById("say").disabled)],
-      [["Start", "Hold", ">_", "✕"], true]);
+      [["Start", "Hold", ">_", "✕", ""], true]);
   },
 
   "Its chat is any agent's: its box types to it, >_ is its screen, and what it did, from its log, is between what it said": async (t) => {

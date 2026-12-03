@@ -12,7 +12,8 @@
 .mission-h .time { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; padding-right: 4px; }
 
 .main:has(.mgrid) { container-type: inline-size; }
-.mgrid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 430px; }
+/* the chief's width is the one kept (width.js), as far as it fits: 320px at least, and 560px left for the fleet */
+.mgrid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, var(--chief-w, 430px), 100% - 560px); }
 .fleet { overflow-y: auto; min-height: 0; padding: 0 22px 40px; }
 .fleet > .empty { padding-top: 18px; }
 .fleet .block { padding-top: 18px; }
@@ -89,10 +90,25 @@
 .chief-none { display: flex; flex-direction: column; gap: 6px; padding: 28px 24px; font-size: 13.5px; line-height: 1.5; color: var(--ink-2); }
 .chief-none b { font: 600 15px/1.3 var(--round); color: var(--ink); }
 
+.chief-grip { position: absolute; grid-area: 1 / 2; top: 0; bottom: 0; left: 0; margin: 0; z-index: 4; }
+.chief-h .hide-chief { display: none; }
+
 @container (max-width: 1099px) {
   .mgrid { grid-template-columns: minmax(0, 1fr); }
-  .chief { display: none; }
+  .chief, .chief-grip { display: none; }
 }
+@container (min-width: 1100px) {
+  .chief-h .hide-chief { display: inline-flex; }
+  .chief-away .mgrid { grid-template-columns: minmax(0, 1fr) 0; }
+  .chief-away .chief { visibility: hidden; min-width: 0; overflow: hidden; }
+  .chief-away .chief-grip { display: none; }
+  .chief-away .btn.show-chief { display: inline-flex; }
+  .chief-sliding .mgrid { transition: grid-template-columns .2s ease; }
+  .chief-sliding .chief { min-width: 0; overflow: hidden; }
+  .chief-sliding.chief-away .chief { transition: visibility 0s .2s; }
+  .chief-sliding .chief > * { width: var(--chief-was); }
+}
+@media (prefers-reduced-motion: reduce) { .chief-sliding .mgrid, .chief-sliding.chief-away .chief { transition: none; } }
 
 @media (max-width: 720px) {
   .mission-h .time { display: none; }

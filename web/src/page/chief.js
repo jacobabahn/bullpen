@@ -60,7 +60,8 @@ function chiefHead() {
     c ? holdBtn(c) : "",
     c ? h("button", { class: "btn ghost icon-btn", type: "button", "data-m": "term", "aria-pressed": String(term), "aria-label": "Its pane's screen",
       title: term ? "Back to the chat" : "Its pane's screen" }, h("span", { class: "mono" }, ">_")) : "",
-    h("button", { class: "btn ghost icon-btn chief-shut", type: "button", "data-chief": "shut", "aria-label": "Close the chief's drawer", title: "Close (esc)" }, "✕"));
+    h("button", { class: "btn ghost icon-btn chief-shut", type: "button", "data-chief": "shut", "aria-label": "Close the chief's drawer", title: "Close (esc)" }, "✕"),
+    hideColBtn(COLS.chief));
 }
 
 function chiefEl() {
@@ -97,12 +98,17 @@ function chiefDrawer(on) {
   if (on) toBox() || ($("chief").querySelector("button:not(:disabled)") || $("chief")).focus();
   else if ($("chief").contains(document.activeElement)) document.querySelector(".chief-btn").focus();
 }
+function showChiefBtn() {
+  const asks = (chiefNow() || {}).asks || 0;
+  return showColBtn(COLS.chief, asks ? [["amber", asks, `it asks you ${asks}`]] : []);
+}
 const asDrawer = () => { const b = document.querySelector(".chief-btn"); return !!b && b.getClientRects().length > 0; };
 
 function toChief() {
   if (!onMission()) return false;
   if (tabbed()) showTab("chief");
   else if (asDrawer() && !chief.drawer) chiefDrawer(true);
+  else if (colAway(COLS.chief)) hideCol(COLS.chief, false);
   if (!toBox()) {
     const b = $("chief").querySelector('[data-chief="start"]');
     if (b && !b.disabled) b.focus();

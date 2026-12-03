@@ -23,6 +23,7 @@ const KEYS = [
     ["n", "open the next that needs you"],
     ["⌘K", "jump to any row (or ctrl-K)"],
     ["[", "hide it, or show it again"],
+    ["]", "on Mission: hide the chief's column, or show it again"],
   ]],
   ["The task that's open", [
     ["a", "accept it, or close a finished one: asks first"],
@@ -158,7 +159,8 @@ function letter(e) {
   else if (e.key === "c") return toChief();
   else if (e.key === "t") return openThemes(true);
   else if (e.key === "i") return toBox();
-  else if (e.key === "[") return hideSide(!sideHidden);
+  const col = Object.values(COLS).find((c) => c.key === e.key);
+  if (col) return hideCol(col, !col.hidden);
   return e.key === "n";
 }
 

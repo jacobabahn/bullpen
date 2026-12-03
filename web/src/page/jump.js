@@ -15,15 +15,22 @@ function palRows() {
   const next = !q && nextNeeding();
   if (!q || "mission".includes(q)) out.push({ head: "Go" }, { row: { mission: true }, key: "m", text: "Mission: the whole fleet" });
   if (next) out.push(...(out.length ? [] : [{ head: "Go" }]), { row: next, key: "n", text: `The next that needs you: ${next.id}${next.since ? `, waiting ${ago(next.since)}` : ""}` });
-  const side = sideHidden ? "Show the sidebar" : "Hide the sidebar";
-  const sideRow = !phoneWide() && (!q || [side.split(" ")[0].toLowerCase(), "sidebar", "collapse", "expand"].some((w) => w.startsWith(q)));
-  if (sideRow && !q) out.push({ head: "The page" }, { row: { side: true }, key: "[", text: side });
+  const cols = Object.values(COLS).filter((c) => c.can() && colFound(c, q)).map((c) => ({ row: { col: c.id }, key: c.key, text: colWords(c) }));
+  const page = cols.length ? [{ head: "The page" }, ...cols] : [];
+  if (!q) out.push(...page);
   for (const [g, name] of GROUPS) {
     const these = hits.filter((r) => r.group === g);
     if (these.length) out.push({ head: name }, ...these.map((r) => ({ row: r })));
   }
-  if (sideRow && q) out.push({ head: "The page" }, { row: { side: true }, key: "[", text: side });
+  if (q) out.push(...page);
   return out;
+}
+
+/** Whether a search finds a column's row: each of its words, but "the", starts one of the row's. */
+function colFound(c, q) {
+  const words = [c.hidden ? "show" : "hide", ...c.words, "collapse", "expand"];
+  const asked = q.split(/\s+/).filter((w) => w && w !== "the");
+  return !q || (asked.length > 0 && asked.every((a) => words.some((w) => w.startsWith(a))));
 }
 
 /** Text with what matches the search underlined, as text nodes. */
@@ -50,8 +57,8 @@ function drawPalette() {
   const kids = items.map((x) => {
     if (x.head) return h("div", { class: "pal-h" }, x.head);
     const r = x.row, hl = n++ === pal.i;
-    return h("a", { class: hl ? "pal-row hl" : "pal-row", href: r.side ? false : r.mission ? MISSION : hashOf(r.repo, r.id, "worker"), "data-pick": n - 1 },
-      r.mission ? svg(ICON.mission) : r.side ? svg(ICON.side) : mark(r.mark), h("span", { class: "id" }, x.key || r.id),
+    return h("a", { class: hl ? "pal-row hl" : "pal-row", href: r.col ? false : r.mission ? MISSION : hashOf(r.repo, r.id, "worker"), "data-pick": n - 1 },
+      r.mission ? svg(ICON.mission) : r.col ? svg(ICON[r.col]) : mark(r.mark), h("span", { class: "id" }, x.key || r.id),
       h("span", { class: "tt" }, x.text ? x.text : marked(r.title, q)), h("span", { class: "rp" }, x.text ? "" : r.repo));
   });
   if (!picks.length) kids.push(h("div", { class: "pal-none" }, q ? `Nothing open or closed lately matches “${pal.q}”.` : "Nothing to jump to yet."));
@@ -99,7 +106,7 @@ function jumpKey(e) {
 function goTo(r) {
   if (!r) return;
   if (r.mission) return void goMission();
-  if (r.side) return void (openPalette(false), hideSide(!sideHidden));
+  if (r.col) return void (openPalette(false), hideCol(COLS[r.col], !COLS[r.col].hidden));
   const here = isSel(r, route());
   openPalette(false, here);
   reveal(r);
