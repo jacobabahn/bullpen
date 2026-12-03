@@ -90,3 +90,21 @@ fn what_the_agent_said_is_made_markdown_once_as_it_comes() {
     let chat = Chat::from_page(&json!({"items": [{"id": "a", "kind": "said", "html": "<p><strong>b</strong></p>"}]}));
     assert_eq!(chat.items[0]["markdown"], "**b**");
 }
+
+#[test]
+fn a_queued_item_thats_gone_goes() {
+    let gone = json!({"id": "q", "kind": "queued", "text": "later", "gone": true});
+    let mut chat = Chat::from_page(&json!({"items": [{"id": "a"}, gone], "more": true}));
+    assert_eq!(chat.items.len(), 1, "a page leaves it out");
+    chat.hear(&json!({"items": [{"id": "q", "kind": "queued", "text": "later"}]}));
+    chat.hear(&json!({"items": [gone, {"id": "y", "kind": "you", "text": "later"}]}));
+    let ids: Vec<_> = chat.items.iter().map(|i| s(&i["id"])).collect();
+    assert_eq!(ids, ["a", "y"]);
+    chat.hear(&json!({"items": [gone]}));
+    chat.prepend(&json!({"items": [{"id": "z", "kind": "queued", "gone": true}], "more": false}));
+    assert_eq!(
+        chat.items.len(),
+        2,
+        "nor does an event or an earlier page bring one back"
+    );
+}

@@ -36,6 +36,7 @@ def main():
             edge(port, tmp)
             reading = len((tmp / "standin.log").read_text().splitlines())
             sending(port, tmp)
+            queueing(port, tmp)
             asking(port, tmp)
             suggesting(port, tmp)
             diffing(port, tmp)
@@ -54,8 +55,9 @@ def main():
                                   and p["origin"] == f"http://127.0.0.1:{port}" for p in posts))
         tells = [p for p in posts if p["path"] == "/api/act/orchard/c1/tell"]
         check("a message is a tell, with its words and an ID",
-              [t["body"]["text"] for t in tells] == ["Add a weight column", "Stop and weigh them", "please refuse this"]
-              and len({t["body"]["send"] for t in tells}) == 3)
+              [t["body"]["text"] for t in tells]
+              == ["Add a weight column", "Stop and weigh them", "please refuse this", QUEUED]
+              and len({t["body"]["send"] for t in tells}) == 4)
         check("⌘⏎ sends it now", tells[1]["body"].get("now") is True and tells[1]["body"].get("others") == 0
               and "now" not in tells[0]["body"])
         check("a press on a prompt's option answers it with its key and the prompt's ID",
@@ -63,7 +65,7 @@ def main():
               [{"path": p["path"], **p["body"]} for p in posts])
         check("an answer to the coordinator's question is a reply",
               any(p["path"] == "/api/act/orchard/OR-16/reply" and p["body"]["text"] == "Kilograms" for p in posts))
-        check("Edit sends nothing", len(posts) == 5)
+        check("Edit sends nothing", len(posts) == 6)
         check("Diff reads the task's diff", any(line.startswith("GET /api/diff/orchard/OR-15") for line in heard))
         calm(tmp)
         acting(tmp)
@@ -181,6 +183,28 @@ def sending(port, tmp):
           text_of(refused, "send/3/words") == "C1 is busy: nothing was sent."
           and {"send/3/retry", "send/3/edit"} <= set(keys) and "item/sent3" not in keys)
     check("Edit puts its words back in the box", text_of(end, "say") == "please refuse this" and "send/3" not in by_key(end))
+
+
+QUEUED = "and queue the rest"
+
+
+def queueing(port, tmp):
+    events = [
+        {"t": 0.5, "type": "tap", "key": "row/orchard/c1", "wait_s": 5},
+        {"t": 1.6, "type": "type", "text": QUEUED},
+        {"t": 2.2, "type": "key", "name": "Enter"},
+        {"t": 3.0, "type": "mark", "name": "queued"},
+        {"t": 4.5, "type": "mark", "name": "end"},
+    ]
+    queued, end = run(port, tmp, "queueing", events, "light", ["queued"])
+
+    def shown(tree):
+        return [e for e in tree["elements"] if e.get("text") == QUEUED and not e.get("exiting")]
+
+    check("one sent while it works, its queued item streamed before the answer, shows once",
+          len(shown(queued)) == 1 and any(k.startswith("item/queued") for k in by_key(queued)))
+    check("taken in, it's its item alone: the queued one goes and no bubble stays",
+          len(shown(end)) == 1 and not [k for k in by_key(end) if k.startswith(("item/queued", "send/"))])
 
 
 def asking(port, tmp):

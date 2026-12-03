@@ -21,7 +21,8 @@ and a snapshot where the task has moved on; a task's first drop without `force` 
 for its worktree's uncommitted changes. A
 POST is refused, as the server refuses it, without JSON, `X-Bullpen: 1` and this server's
 own address as its Origin; a message with "refuse" in it is refused as a busy agent's; one
-taken comes back to every stream watching its chat as a `you` item. Every request's method
+taken comes back to every stream watching its chat as a `you` item, and one with "queue" in it
+is queued first, as an agent that works queues it. Every request's method
 and path goes to stdout, a POST's with its body and those headers as JSON after it.
 
     python3 desktop/tests/standin.py PORT [--calm | --moved]
@@ -393,6 +394,28 @@ def answer(action, rid, body):
     return 200, {"ok": True, "said": f"sent to {rid}", "error": ""}
 
 
+def told(chat, text):
+    """A message taken: its `you` item, to every stream watching its chat. One with "queue" in it
+    is queued as an agent that works queues it: its `queued` item is streamed before the POST is
+    answered, and a second later it's taken in, the queued item again with `gone` and its `you` item."""
+    you = {"at": STAMP, "kind": "you", "text": text, "parts": [{"text": text}]}
+    with SENT_LOCK:
+        n = len(SENT) + 1
+        if "queue" not in text:
+            SENT.append((chat, dict(you, id=f"sent{n}")))
+            return
+        queued = {"id": f"queued{n}", "at": STAMP, "kind": "queued", "text": text}
+        SENT.append((chat, queued))
+    time.sleep(0.5)
+
+    def taken_in():
+        time.sleep(1.0)
+        with SENT_LOCK:
+            SENT.extend([(chat, dict(queued, gone=True)), (chat, dict(you, id=f"sent{n}"))])
+
+    threading.Thread(target=taken_in, daemon=True).start()
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -430,10 +453,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             status, out = answer(parts[4], parts[3], body)
         if out["ok"] and parts[4] == "tell":
-            with SENT_LOCK:
-                n = len(SENT) + 1
-                SENT.append((f"{parts[2]}/{parts[3]}", {"id": f"sent{n}", "at": STAMP, "kind": "you", "text": body["text"],
-                                                       "parts": [{"text": body["text"]}]}))
+            told(f"{parts[2]}/{parts[3]}", body["text"])
         self.send_json(out, status)
 
     def do_GET(self):

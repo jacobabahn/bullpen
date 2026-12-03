@@ -138,7 +138,9 @@ can be used side by side:
   by its time. One taken but never seen
   goes after 5 minutes (a slash command), or an hour when the answer said it waits to be
   typed (a coordinator with something half-typed). An agent's messages go one at a time,
-  in the order sent.
+  in the order sent. One sent while the agent works is its `queued` item (which can come
+  before the server's answer) until it's taken in: then that item comes again with `gone`
+  and goes, as on the page, and its `you` item takes its place.
 - **One that wasn't sent** stays, saying why (the server's words), with Retry and Edit; those
   sent after it to the same agent stay too, unsent. Edit puts its words back in the box,
   before what's typed there. One that fails while another chat is open is said under the
@@ -462,7 +464,8 @@ certificates).
   alt and an arrow, Default order, holding near the list's end, and the order read back at
   the next start with a coordinator gone, one new and one renumbered (`standin.py
   --moved`), then the first come back), opens a tool line, drags a
-  selection, scrolls to the top, types and sends messages, has one refused and edits it,
+  selection, scrolls to the top, types and sends messages, has one refused and edits it, has
+  one queued (its item streamed before the answer) and taken in,
   presses a prompt's option and answers a coordinator's question, checks each state's
   strip and `⋯`, opens and closes the menu, asks and cancels, accepts with `a`, closes,
   starts, resumes, drops, is refused and drops anyway, watches the running state, takes the

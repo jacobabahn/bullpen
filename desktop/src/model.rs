@@ -203,7 +203,7 @@ pub struct Chat {
 impl Chat {
     pub fn from_page(page: &Value) -> Chat {
         let mut chat = Chat {
-            items: arr(&page["items"]).iter().map(prepared).collect(),
+            items: arr(&page["items"]).iter().filter(|i| !gone(i)).map(prepared).collect(),
             more: page["more"].as_bool().unwrap_or(false),
             ..Chat::default()
         };
@@ -219,8 +219,13 @@ impl Chat {
             return;
         }
         for item in arr(&event["items"]) {
-            match self.items.iter_mut().find(|i| i["id"] == item["id"]) {
-                Some(old) => *old = prepared(item),
+            let at = self.items.iter().position(|i| i["id"] == item["id"]);
+            match at {
+                Some(at) if gone(item) => {
+                    self.items.remove(at);
+                }
+                Some(at) => self.items[at] = prepared(item),
+                None if gone(item) => {}
                 None => self.items.push(prepared(item)),
             }
         }
@@ -229,7 +234,7 @@ impl Chat {
 
     pub fn prepend(&mut self, page: &Value) {
         let mut earlier: Vec<Value> = arr(&page["items"]).iter().map(prepared).collect();
-        earlier.retain(|i| !self.items.iter().any(|j| j["id"] == i["id"]));
+        earlier.retain(|i| !gone(i) && !self.items.iter().any(|j| j["id"] == i["id"]));
         earlier.append(&mut self.items);
         self.items = earlier;
         self.more = page["more"].as_bool().unwrap_or(false);
@@ -290,6 +295,10 @@ impl Working {
             format!("Working · {time} · {what}")
         })
     }
+}
+
+fn gone(item: &Value) -> bool {
+    item["kind"] == "queued" && item["gone"] == true
 }
 
 fn prepared(item: &Value) -> Value {

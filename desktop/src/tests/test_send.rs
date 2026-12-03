@@ -270,3 +270,22 @@ fn a_stamp_is_read_as_the_server_writes_it() {
     );
     assert_eq!(stamp("nonsense"), None);
 }
+
+#[test]
+fn one_queued_while_it_works_shows_once_when_its_taken_in() {
+    let mut sends = Sends::default();
+    let t = target("c2");
+    let mut chat = crate::model::Chat::from_page(&json!({"items": [you("y1", "go ahead")], "cursor": 1}));
+    let words = "and start the tasks with agy";
+    let first = sends.put(tell(&t, words), Some(&chat.items), 0.0, 0.0);
+    let queued = json!({"id": "q1", "kind": "queued", "text": words, "at": "2026-12-02T05:14:29.853Z"});
+    chat.hear(&json!({"items": [queued], "cursor": 2}));
+    sends.settle(&t, &chat.items, 0.5);
+    sends.answered(1, first[0].turn, ok("sent to c2"), 1.0);
+    sends.settle(&t, &chat.items, 1.0);
+    let gone = json!({"id": "q1", "kind": "queued", "text": words, "gone": true});
+    chat.hear(&json!({"items": [gone, you("y2", words)], "cursor": 3}));
+    sends.settle(&t, &chat.items, 2.0);
+    let shown = chat.items.iter().filter(|i| text_of(i) == words).count();
+    assert_eq!(shown + sends.bubbles(&t, 2.0).len(), 1, "{:?}", chat.items);
+}
