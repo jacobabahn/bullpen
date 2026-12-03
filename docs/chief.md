@@ -143,7 +143,7 @@ answered for the person.
 
 Each act from the chief's pane goes through these, in order, once the command has found it
 can be done (the task is ready to accept, finished or kept to close, not closed to drop,
-waiting to start, its agent gone to resume, asked about to reply, at that prompt to
+waiting to start, with nothing it waits on still open and, without `--force`, no usage limit in force, its agent gone to resume, asked about to reply, at that prompt to
 answer), and before it does anything:
 
 1. **Hold.** While the chief is on hold, every act is refused ("the chief is on hold
@@ -193,7 +193,7 @@ M5); the log keeps every one.
 
 `chief/log.jsonl` in the state folder has a line for each act and ask of the chief's, each
 `say` it delegates with, each command refused from its pane, and each act that failed
-before it reached its safeguards (no such task, not ready, no prompt): its time, the act, its
+before it reached its safeguards (no such task, not ready, no prompt), or that ended with a code other than 0: its time, the act, its
 repository, task or coordinator, the command, the chief's reason (`why`), and what came of
 it (`outcome`: `done`, `failed`, `asked` or `refused`, with `said`: the error, the ask, or
 why it was refused), with `ask` and `yes` when the person said yes to an ask. bullpen never

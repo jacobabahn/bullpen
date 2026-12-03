@@ -127,6 +127,9 @@ pub fn finish(name: &str, argv: &[String], result: &Res<i32>) {
         Ok(0) => "done",
         _ => "failed",
     };
+    if let Some(n) = result.as_ref().ok().filter(|n| **n != 0) {
+        e.insert("said".into(), json!(format!("it exited {n}")));
+    }
     e.insert("outcome".into(), json!(outcome));
     if let Err(err) = result {
         let said = match s(&e, "said") {

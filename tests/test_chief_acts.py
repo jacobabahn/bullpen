@@ -132,7 +132,12 @@ class ChiefActsTest(BullpenTest):
         self.assertEqual(self.ask_rec(self.asks_first(chief, "start", two))["rule"], "force")
         self.assertEqual(self.show(two)["status"], "todo")
         self.assertIn("use `resume` or `tell`", self.bp_in(chief, "start", one, ok=False).stderr)
+        later = self.bp("add", "Later", "--brief", "Do it.").stdout.strip()
+        self.bp("after", later, one)
+        said = self.bp_in(chief, "start", later, ok=False).stderr
+        self.assertIn(f"{later} waits on {one}", said)
         self.assertEqual(len(json.loads(self.bp("chief", "asks", "--json").stdout)), 1)
+        self.assertEqual((self.log()[-1]["act"], self.log()[-1]["outcome"]), ("start", "failed"))
         self.global_config(chief_asks="all")
         self.bp_in(chief, "drop", one, "--force", ok=False)
         self.assertEqual(self.ask_rec("A2")["rule"], "all")

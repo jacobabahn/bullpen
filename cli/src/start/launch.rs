@@ -80,7 +80,7 @@ pub fn cmd_start(argv: &[String]) -> Res<i32> {
     let a = Args::parse("start", argv, START);
     let repo = Repo::new(repo_root()?)?;
     let t = crate::hands::task(&repo, a.arg("id").unwrap_or(""), "starting it")?;
-    startable(&t)?;
+    may_start(&repo, &t, a.flag("--force"))?;
     let past_limit = a.flag("--force") && limit_for_worker(&repo)?.is_some();
     let act = Act {
         rule: crate::chief::rules::start(past_limit, full(&repo)?),
@@ -113,21 +113,12 @@ fn startable(t: &Obj) -> Res<()> {
     Ok(())
 }
 
-fn full(repo: &Repo) -> Res<bool> {
-    let most = repo.cfg.get("max_running").and_then(Value::as_i64).unwrap_or(3);
-    Ok(super::queue::running_count(&repo.tasks()?) >= most)
-}
-
-pub fn start(argv: &[String]) -> Res<bullpen_core::Obj> {
-    let a = Args::parse("start", argv, START);
-    let repo = Repo::new(repo_root()?)?;
-    let mut t = repo.task(a.arg("id").unwrap_or(""))?;
-    let (id, status) = (s(&t, "id").to_string(), s(&t, "status").to_string());
-    let force = a.flag("--force");
-    startable(&t)?;
+fn may_start(repo: &Repo, t: &Obj, force: bool) -> Res<()> {
+    let (id, status) = (s(t, "id"), s(t, "status"));
+    startable(t)?;
     if !force && status == "todo" {
-        let tasks = by_id(&repo)?;
-        let deps = open_deps(&t, &tasks);
+        let tasks = by_id(repo)?;
+        let deps = open_deps(t, &tasks);
         if !deps.is_empty() {
             let said: Vec<String> = deps
                 .iter()
@@ -143,7 +134,7 @@ pub fn start(argv: &[String]) -> Res<bullpen_core::Obj> {
         }
     }
     if !force {
-        if let Some(lim) = limit_for_worker(&repo)? {
+        if let Some(lim) = limit_for_worker(repo)? {
             return fail(format!(
                 "the usage limit is reached ({}): a worker started now would stop at once. `start` works again \
                  after the reset, or once a limited worker is working again; `start {id} --force` starts it anyway",
@@ -151,6 +142,20 @@ pub fn start(argv: &[String]) -> Res<bullpen_core::Obj> {
             ));
         }
     }
+    Ok(())
+}
+
+fn full(repo: &Repo) -> Res<bool> {
+    let most = repo.cfg.get("max_running").and_then(Value::as_i64).unwrap_or(3);
+    Ok(super::queue::running_count(&repo.tasks()?) >= most)
+}
+
+pub fn start(argv: &[String]) -> Res<bullpen_core::Obj> {
+    let a = Args::parse("start", argv, START);
+    let repo = Repo::new(repo_root()?)?;
+    let mut t = repo.task(a.arg("id").unwrap_or(""))?;
+    let id = s(&t, "id").to_string();
+    may_start(&repo, &t, a.flag("--force"))?;
     let session = session_for(&repo, a.opt("--session"))?;
     if session.is_empty() {
         return fail("no Rex session: run `bullpen up` first or pass --session");
