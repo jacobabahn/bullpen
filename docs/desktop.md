@@ -462,7 +462,10 @@ nothing else.
 build, its toolchain (`desktop/rust-toolchain.toml`, Rune's own: 1.99.1) and its
 `[patch.crates-io]` block touch nothing else, and `tests/run.py` never builds it. It pins
 Rune's `dev` at one revision; every Rune line in `desktop/Cargo.toml` names the same one,
-as Rune's README asks. It reads the server's JSON with `serde_json` (it doesn't use
+as Rune's README asks, and the `[patch.crates-io]` block lists what Rune's own does at it.
+At `8cbec84` the release binary is 55.3 MB (43.0 MB stripped) on Linux, and a clean
+`build --release` took 3 min 25 s on 16 cores, with the machine busy (`e598e8f` before it: 55.0 MB,
+42.7 MB stripped, 4 min 2 s); the times move with the load. It reads the server's JSON with `serde_json` (it doesn't use
 `bullpen-core`'s types) and makes its requests with `ureq` (rustls, with the web's root
 certificates).
 
