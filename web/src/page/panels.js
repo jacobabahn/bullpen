@@ -57,9 +57,9 @@ function panelsEl() {
 }
 
 function panelEl(p) {
-  const d = panels.data[p.key], [sub, body] = d ? DRAW[p.key](d) : ["", [h("div", { class: "small" }, "Reading…")]];
+  const d = panels.data[p.key], [sub, body] = d ? DRAW[p.key](d) : ["", [h("div", { class: "pdim" }, "Reading…")]];
   return h("div", { class: `panel ${p.key}`, role: "group", "aria-label": p.name, "data-m": `panel ${p.key}` },
-    h("div", { class: "panel-h" }, h("h4", {}, p.name), sub ? h("span", { class: "small" }, sub) : "", h("span", { class: "sp" }),
+    h("div", { class: "panel-h" }, h("h4", {}, p.name), sub ? h("span", { class: "pdim" }, sub) : "", h("span", { class: "sp" }),
       p.key === "health" ? checkBtn(d) : "",
       h("button", { class: "btn ghost icon-btn", type: "button", "data-hide": p.key, "aria-label": `Hide ${p.name}`, title: "Hide" }, "✕")),
     h("div", { class: "panel-b" }, body));
@@ -68,8 +68,9 @@ function panelEl(p) {
 const taskLink = (t) => h("a", { href: hashOf(t.repo, t.id, "worker"), title: t.title }, `${t.repo} ${t.id}`);
 const joined = (els, by = ", ") => els.flatMap((e, i) => (i ? [by, e] : [e]));
 
+const SVG = svg("<svg></svg>").namespaceURI;
 function svgEl(tag, attrs, ...kids) {
-  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  const el = document.createElementNS(SVG, tag);
   for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
   el.append(...kids);
   return el;
@@ -83,7 +84,7 @@ function limitPanel(d) {
       : "No agent has hit the limit.";
   return ["", [
     d.limited ? h("div", { class: "big amber" }, "At the limit") : h("div", { class: "big green" }, "Clear"),
-    h("div", { class: "small", title: (last && last.text) || false }, words),
+    h("div", { class: "pdim", title: (last && last.text) || false }, words),
     h("dl", { class: "kv" },
       h("dt", { title: "What spends the usage limit" }, "Running now"), h("dd", {}, agentWords(d.agents || {})),
       waiting.length ? [h("dt", {}, "Waiting for it"), h("dd", {}, joined(waiting.map(taskLink)))] : ""),
@@ -106,12 +107,12 @@ function statsPanel(d) {
   const per = [d.rounds_per_task != null ? `${d.rounds_per_task} review rounds` : "", d.trips_per_task != null ? `${d.trips_per_task} trips back` : ""]
     .filter(Boolean).join(" · ");
   return ["last 7 days", [
-    h("div", { class: "count" }, h("span", { class: "big" }, d.count || 0), " ",
-      h("span", { class: "small" }, `closed${of ? `: ${of}` : ""}${d.median != null ? ` · median ${span(d.median * 1000)} from added to closed` : ""}`)),
+    h("div", { class: "closed-n" }, h("span", { class: "big" }, d.count || 0), " ",
+      h("span", { class: "pdim" }, `closed${of ? `: ${of}` : ""}${d.median != null ? ` · median ${span(d.median * 1000)} from added to closed` : ""}`)),
     barsEl(days),
     h("div", { class: "days" }, days.map((x) => h("span", {}, new Date(`${x.day}T12:00:00`).toLocaleDateString([], { weekday: "short" })))),
     ...shareEls(d.shares || {}),
-    per ? h("div", { class: "small per" }, `${per} per task`) : "",
+    per ? h("div", { class: "pdim per" }, `${per} per task`) : "",
     (d.repos || []).length ? h("table", { class: "mini" }, inFleetOrder(d.repos).map((r) => h("tr", {}, h("td", { class: "l rn" }, r.repo),
       r.error ? h("td", { class: "l bad", colspan: "2" }, r.error)
         : [h("td", {}, `${r.count} closed`), h("td", {}, r.median != null ? `median ${span(r.median * 1000)}` : "")]))) : "",
@@ -152,7 +153,7 @@ const CHECKS = { passing: ["ok", "checks pass"], failing: ["bad", "checks fail"]
 
 function backlogPanel(d) {
   const repos = inFleetOrder(d.repos || []);
-  return ["", repos.length ? repos.map(backlogRepo) : [h("div", { class: "small" }, "No repository has a backlog yet.")]];
+  return ["", repos.length ? repos.map(backlogRepo) : [h("div", { class: "pdim" }, "No repository has a backlog yet.")]];
 }
 
 function backlogRepo(r) {
@@ -160,7 +161,7 @@ function backlogRepo(r) {
   const words = [`${r.length} on the backlog`, r.asks ? `${r.asks} ${r.asks === 1 ? "asks" : "ask"} for a yes` : "",
     r.issues ? `${plural(r.issues, "issue")} to judge` : ""].filter(Boolean).join(" · ");
   const more = (r.asking || []).length < r.asks ? r.asks - (r.asking || []).length : 0;
-  return h("div", { class: "bk", "data-m": `bk ${r.repo}` }, h("span", { class: "rn" }, r.repo), " ", h("span", { class: "small" }, words),
+  return h("div", { class: "bk", "data-m": `bk ${r.repo}` }, h("span", { class: "rn" }, r.repo), " ", h("span", { class: "pdim" }, words),
     r.error ? h("div", { class: "ln note" }, r.error) : "",
     (r.prs || []).map((pr) => prLine(r.repo, pr)),
     asking.map((i) => askLine(r.repo, i)),
@@ -202,7 +203,7 @@ async function later(k, action) {
 
 function healthPanel(d) {
   const doc = d.doctor || {}, lines = (d.lines || []).map(healthLine);
-  if (doc.error) lines.push(h("div", { class: "hl" }, h("span", { class: "dot quiet" }), h("span", {}, `doctor couldn't run: ${doc.error}`)));
+  if (doc.error) lines.push(h("div", { class: "hline" }, h("span", { class: "dot quiet" }), h("span", {}, `doctor couldn't run: ${doc.error}`)));
   return [doctorWords(doc), lines.length ? lines : [h("div", { class: "big green" }, "All well")]];
 }
 
@@ -215,7 +216,7 @@ function doctorWords(doc) {
 
 function healthLine(l) {
   const tag = l.id ? "a" : "div";
-  return h(tag, { class: `hl ${l.level}`, href: l.id ? hashOf(l.repo, l.id, "worker") : false },
+  return h(tag, { class: `hline ${l.level}`, href: l.id ? hashOf(l.repo, l.id, "worker") : false },
     h("span", { class: `dot ${l.level === "fail" ? "red" : "amber"}` }),
     h("span", {}, l.repo ? [h("span", { class: "rn" }, l.repo), " "] : "", l.text));
 }

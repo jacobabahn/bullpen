@@ -277,7 +277,7 @@ class WebTest(WebCase):
         self.assertEqual(sorted(scripts), sorted(f"/{f.name}" for f in PAGE.glob("*.js")))
         later = [dict(attrs)["src"] for tag, attrs, _ in page.tags if tag == "script" and "defer" in dict(attrs)]
         self.assertEqual((later[0], later[-1]), ("/base.js", "/app.js"))
-        self.assertEqual(styles, ["/app.css", "/mission.css", "/themes.css", "/screen.css"])
+        self.assertEqual(styles, ["/app.css", "/mission.css", "/panels.css", "/themes.css", "/screen.css"])
         # the theme is put on before the styles, so it waits for none of them
         self.assertLess([dict(a).get("src") for _, a, _ in page.tags].index("/themes.js"),
                         [dict(a).get("href") for _, a, _ in page.tags].index("/app.css"))
@@ -307,7 +307,7 @@ class WebTest(WebCase):
                 self.assertEqual("defer" in names, dict(attrs)["src"] not in ("/themes.js", "/width.js"), attrs)
                 self.assertEqual(text.strip(), "", "a script with a body")
         scripts = {f.name: self.request(f"/{f.name}")[2].decode() for f in PAGE.glob("*.js")}
-        css = "".join(self.request(f"/{name}.css")[2].decode() for name in ("app", "themes", "screen"))
+        css = "".join(self.request(f"/{name}.css")[2].decode() for name in ("app", "mission", "panels", "themes", "screen"))
         for name, text in (("index.html", self.request("/")[2].decode()), *scripts.items(), ("css", css)):
             self.assertIsNone(re.search(r"(https?:)?//[a-z0-9.-]+\.[a-z]{2,}", text, re.I), name)
             self.assertNotIn("javascript:", text, name)

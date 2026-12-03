@@ -48,26 +48,26 @@ module.exports = {
 
   "Usage limit: Clear, with when the last one was hit and reset, or At the limit with the tasks waiting for it; and the agents running now": async (t) => {
     const v = await t.open("#mission");
-    t.is("clear", [await v.text(`${panel("limit")} .big`), await v.text(`${panel("limit")} .small`)],
+    t.is("clear", [await v.text(`${panel("limit")} .big`), await v.text(`${panel("limit")} .pdim`)],
       ["Clear", "No agent is at the limit. The last one was hit Jun 9, 08:30 AM, and reset at Jun 9, 09:30 AM."]);
     t.is("what runs now", await v.text(`${panel("limit")} dd`), "3 workers · 1 reviewer · 1 coordinator");
     const at = iso(10), resets = iso(-60);
     await v.send("mission", { limit: { limited: true, last: { at, resets, text: "You've hit your limit" },
       waiting: [{ repo: "bullpen", id: "BP-28", title: "Sort the board's marks" }, { repo: "orchard", id: "OR-12", title: "Export" }],
       agents: { workers: 0, reviewers: 0, coordinators: 2, chief: 1 } } });
-    await v.sees("at the limit", () => [...document.querySelectorAll('.panel[data-m="panel limit"] .big, .panel[data-m="panel limit"] .small')].map((e) => e.textContent),
+    await v.sees("at the limit", () => [...document.querySelectorAll('.panel[data-m="panel limit"] .big, .panel[data-m="panel limit"] .pdim')].map((e) => e.textContent),
       ["At the limit", "An agent hit it 10:20 AM. It resets at 11:30 AM."]);
     t.is("in amber", await v.run(() => document.querySelector('.panel[data-m="panel limit"] .big').className), "big amber");
     t.is("the tasks waiting, each opening its chat", await v.run(() => [...document.querySelectorAll('.panel[data-m="panel limit"] dd')].map((e) => e.textContent)),
       ["2 coordinators · the chief", "bullpen BP-28, orchard OR-12"]);
     t.is("links", await v.run(() => [...document.querySelectorAll('.panel[data-m="panel limit"] dd a')].map((a) => a.getAttribute("href"))), ["#bullpen/BP-28", "#orchard/OR-12"]);
     await v.send("mission", { limit: { limited: false, last: null, waiting: [], agents: { workers: 0, reviewers: 0, coordinators: 0, chief: 0 } } });
-    await v.sees("none ever hit, nothing running", texts, ["No agent has hit the limit.", "No agent"], '.panel[data-m="panel limit"] .small, .panel[data-m="panel limit"] dd');
+    await v.sees("none ever hit, nothing running", texts, ["No agent has hit the limit.", "No agent"], '.panel[data-m="panel limit"] .pdim, .panel[data-m="panel limit"] dd');
   },
 
   "Throughput: the tasks closed in 7 days, a bar a day, the median, where the time went, rounds and trips, and each repository's in the sidebar's order": async (t) => {
     const v = await t.open("#mission");
-    t.is("closed", await v.text(`${panel("stats")} .count`), "20 closed: 17 accepted, 1 closed, 2 dropped · median 3 h 10 min from added to closed");
+    t.is("closed", await v.text(`${panel("stats")} .closed-n`), "20 closed: 17 accepted, 1 closed, 2 dropped · median 3 h 10 min from added to closed");
     t.is("a bar a day, as tall as its count", await v.run(() => [...document.querySelectorAll('.panel[data-m="panel stats"] .bars rect')].map((r) => [r.getAttribute("height"), r.getAttribute("class")])),
       [["22", "on"], ["30", "on"], ["7", "on"], ["2", "none"], ["7", "on"], ["52", "on"], ["30", "on"]]);
     t.is("its days", await v.run(texts, '.panel[data-m="panel stats"] .days span'), ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]);
@@ -80,14 +80,14 @@ module.exports = {
       [["bullpen", "14 closed", "median 2 h 40 min"], ["orchard", "6 closed", "median 4 h 10 min"], ["lanternroom", "LR-9.json doesn't parse"]]);
     t.is("a press opens nothing", await v.count(`${panel("stats")} a`), 0);
     await v.send("mission", { stats: { days: [], count: 0, median: null, shares: {}, rounds_per_task: null, trips_per_task: null, repos: [] } });
-    await v.sees("none closed", () => [document.querySelector('.panel[data-m="panel stats"] .count').textContent,
+    await v.sees("none closed", () => [document.querySelector('.panel[data-m="panel stats"] .closed-n').textContent,
       document.querySelectorAll('.panel[data-m="panel stats"] .share, .panel[data-m="panel stats"] .per').length], ["0 closed", 0]);
   },
 
   "Backlogs and PRs: each repository's backlog, the items that ask, the next, and its tasks' PRs with their checks and feedback": async (t) => {
     const v = await t.open("#mission");
     t.is("in the sidebar's order", await v.run(() => [...document.querySelectorAll(".bk > .rn")].map((e) => e.textContent)), ["bullpen", "orchard", "lanternroom"]);
-    t.is("orchard's words", await v.text('.bk[data-m="bk orchard"] > .small'), "9 on the backlog · 2 ask for a yes · 1 issue to judge");
+    t.is("orchard's words", await v.text('.bk[data-m="bk orchard"] > .pdim'), "9 on the backlog · 2 ask for a yes · 1 issue to judge");
     t.is("its PR", await v.run(() => [...document.querySelectorAll('.bk[data-m="bk orchard"] .pr > *')].map((e) => e.textContent)),
       ["OR-12 Export the season's harvest as a spreadsheet", "checks pass", "1 new comment"]);
     t.is("named as its forge names it", await v.run(() => document.querySelector('.bk[data-m="bk orchard"] .pr').firstChild.textContent), "PR #16");
@@ -134,21 +134,21 @@ module.exports = {
 
   "Health: what's wrong, a line each, fails first, its repository named and a task's or coordinator's opening its chat; else All well; Check now runs doctor": async (t) => {
     const v = await t.open("#mission");
-    t.is("its lines", await v.run(() => [...document.querySelectorAll(".hl")].map((e) => [e.querySelector(".dot").className, e.textContent, e.getAttribute("href")])), [
+    t.is("its lines", await v.run(() => [...document.querySelectorAll(".hline")].map((e) => [e.querySelector(".dot").className, e.textContent, e.getAttribute("href")])), [
       ["dot red", "bullpen BP-28's worker is gone", "#bullpen/BP-28"],
       ["dot red", "lanternroom c1 is gone", "#lanternroom/c1"],
       ["dot amber", "bullpen 3 of 3 running, 1 queued", null],
       ["dot amber", "watcher: not running. bullpen up starts it", null],
     ]);
-    t.is("when doctor ran", await v.text(`${panel("health")} .panel-h .small`), "doctor 6m ago");
+    t.is("when doctor ran", await v.text(`${panel("health")} .panel-h .pdim`), "doctor 6m ago");
     await v.click(`${panel("health")} [data-check]`);
     await v.sees("Check now", () => stage.posts, ["mission/check {}"]);
     await v.send("mission", { health: { lines: [], doctor: { at: null, running: true, error: null } } });
-    await v.sees("doctor runs", () => [document.querySelector('.panel[data-m="panel health"] .panel-h .small').textContent,
+    await v.sees("doctor runs", () => [document.querySelector('.panel[data-m="panel health"] .panel-h .pdim').textContent,
       document.querySelector('.panel[data-m="panel health"] [data-check]').disabled], ["doctor runs now…", true]);
     t.is("all well", await v.text(`${panel("health")} .big`), "All well");
     await v.send("mission", { health: { lines: [], doctor: { at: iso(0), running: false, error: "bullpen doctor said no JSON" } } });
-    await v.sees("doctor that couldn't run is said", () => document.querySelector('.panel[data-m="panel health"] .hl').textContent, "doctor couldn't run: bullpen doctor said no JSON");
+    await v.sees("doctor that couldn't run is said", () => document.querySelector('.panel[data-m="panel health"] .hline').textContent, "doctor couldn't run: bullpen doctor said no JSON");
   },
 
   "The panels are two to a row beside the chief, one to a row when the fleet is narrow, and nothing goes sideways on a phone": async (t) => {
