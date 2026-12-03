@@ -397,7 +397,7 @@ def answer(action, rid, body):
 def told(chat, text):
     """A message taken: its `you` item, to every stream watching its chat. One with "queue" in it
     is queued as an agent that works queues it: its `queued` item is streamed before the POST is
-    answered, and a second later it's taken in, the queued item again with `gone` and its `you` item."""
+    answered, and two seconds later it's taken in, the queued item again with `gone` and its `you` item."""
     you = {"at": STAMP, "kind": "you", "text": text, "parts": [{"text": text}]}
     with SENT_LOCK:
         n = len(SENT) + 1
@@ -409,7 +409,7 @@ def told(chat, text):
     time.sleep(0.5)
 
     def taken_in():
-        time.sleep(1.0)
+        time.sleep(2.0)
         with SENT_LOCK:
             SENT.extend([(chat, dict(queued, gone=True)), (chat, dict(you, id=f"sent{n}"))])
 

@@ -193,8 +193,8 @@ def queueing(port, tmp):
         {"t": 0.5, "type": "tap", "key": "row/orchard/c1", "wait_s": 5},
         {"t": 1.6, "type": "type", "text": QUEUED},
         {"t": 2.2, "type": "key", "name": "Enter"},
-        {"t": 3.0, "type": "mark", "name": "queued"},
-        {"t": 4.5, "type": "mark", "name": "end"},
+        {"t": 3.6, "type": "mark", "name": "queued"},
+        {"t": 7.0, "type": "mark", "name": "end"},
     ]
     queued, end = run(port, tmp, "queueing", events, "light", ["queued"])
 
