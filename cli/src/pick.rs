@@ -375,7 +375,7 @@ pub fn cmd_pick(argv: &[String]) -> Res<i32> {
 /// in; it closes itself when you choose or press esc. One picker at a time.
 fn pick_pane(from_block: &str, session: &str) -> Res<()> {
     let session = if session.is_empty() {
-        std::env::var("REX_SESSION").unwrap_or_default()
+        crate::rex::session_here()
     } else {
         session.to_string()
     };

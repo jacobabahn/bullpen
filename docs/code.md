@@ -375,6 +375,16 @@ move between Rex panes, boards included), finding panes again after a Rex restar
 (`go/relink.rs`), starting a coordinator (`up`), notifications sent through a pane's
 terminal, and kitty graphics. `host/mod.rs`'s header lists which parts are which.
 
+The Rex session a command runs in is the one Rex says holds its pane:
+`rex::session_here` (in `core/src/rex.rs`, as the board needs it too) asks
+`rex block inspect "$REX_BLOCK" --json` for its `session_id`, which preview.21 already
+gives. Rex 0.1.0-preview.23 and later set no `REX_SESSION` in a new terminal, only
+`REX_BLOCK`, and take a block ID for `-s`; an older Rex refuses one, so bullpen never
+passes `-s "$REX_BLOCK"`. Only when
+there's no `REX_BLOCK`, or Rex can't find it, is `REX_SESSION` used, as an older Rex
+set it. Every command that works in "the session you're in" (`up`, `chief up --here`,
+`go`'s relink, `pick --pane`, `tour --pane`, mission control's diff pane) goes through it.
+
 To add a host: implement `Host` in a file of its own in `cli/src/host/` (Rex's is
 `rex.rs`), add it to `host::named`, and have `for_new` start agents on it when it
 should. The Rex-only code above goes through tasks' blocks (gather, relink, the block

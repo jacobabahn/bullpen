@@ -100,6 +100,15 @@ class PickTest(BullpenTest):
         self.assertFalse((self.fake / "alive" / "blk5").exists())
         self.assertTrue((self.fake / "alive" / "blk6").exists())
 
+    def test_pick_pane_opens_in_the_session_rex_says_holds_this_pane_else_rex_session(self):
+        self.rex_session("session:7")
+        self.bp("pick", "--pane", "--from", "me", cwd=self.tmp)
+        self.rex_lost("me", "session:7")
+        self.bp("pick", "--pane", "--from", "me", cwd=self.tmp)
+        self.assertEqual(self.api_sessions("session.new_layer"), ["session:7", "session:7"])
+        commands = [la["layout"]["block"]["options"]["command"][-2:] for la in self.api("session.new_layer")]
+        self.assertEqual(commands, [["--session", "session:7"]] * 2)
+
     def pick_on_a_terminal(self, keys, cwd=None):
         """Run `bullpen pick` on a terminal of its own, type keys, and return how it exited."""
         import pty

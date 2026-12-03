@@ -185,3 +185,17 @@ class ChiefTest(BullpenTest):
         self.bp("start", tid)
         said = self.bp_in(self.block(tid), "chief", "up", "--here", ok=False).stderr
         self.assertIn(f"not making this pane the chief: this is {tid}'s worker's pane", said)
+
+    def test_up_here_keeps_the_session_rex_says_holds_this_pane_else_rex_session(self):
+        self.rex_session("session:7")
+        pane = self.new_pane()
+        self.bp_in(pane, "chief", "up", "--here")
+        self.assertEqual(self.record()["session"], "session:7")
+        other = self.new_pane()
+        self.rex_lost(other)
+        said = self.bp_in(other, "chief", "up", "--here", ok=False).stderr
+        self.assertIn(f"Rex can't say which session holds this pane ({other})", said)
+        (self.fake / "alive" / pane).unlink()
+        self.rex_lost(other, "session:8")
+        self.bp_in(other, "chief", "up", "--here")
+        self.assertEqual(self.record()["session"], "session:8")

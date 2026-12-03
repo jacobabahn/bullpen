@@ -58,6 +58,9 @@ class TourTest(unittest.TestCase):
     news = BullpenTest.news
     commit_file = BullpenTest.commit_file
     ready = BullpenTest.ready
+    rex_session = BullpenTest.rex_session
+    rex_lost = BullpenTest.rex_lost
+    api_sessions = BullpenTest.api_sessions
 
     def setUp(self):
         self.setUp_bullpen()
@@ -440,6 +443,14 @@ class TourTest(unittest.TestCase):
         self.assertEqual(len(self.api("session.new_layer")), before + 1)
         self.assertEqual(len(closes()), closed + 1)
         self.assertEqual(self.agent_runs(), 1)  # no new tour
+
+    def test_g_opens_in_the_session_rex_says_holds_this_pane_else_rex_session(self):
+        tid = self.toured()
+        self.rex_session("session:7")
+        self.bp("tour", tid, "--pane", "--from", "blk1")
+        self.rex_lost("me", "session:7")
+        self.bp("tour", tid, "--pane", "--from", "blk1")
+        self.assertEqual(self.api_sessions("session.new_layer")[-2:], ["session:7", "session:7"])
 
     def test_g_with_no_tour_writes_one_and_opens_it_once_written(self):
         tid = self.two_file_task()

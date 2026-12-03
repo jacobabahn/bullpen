@@ -110,7 +110,7 @@ impl Mission {
             page: 1,
             height: 0,
             started: Instant::now(),
-            session: std::env::var("REX_SESSION").ok().filter(|s| !s.is_empty()),
+            session: Some(bullpen_core::rex::session_here()).filter(|s| !s.is_empty()),
             look: cfg.look,
             look_set: cfg.look,
             cfg,

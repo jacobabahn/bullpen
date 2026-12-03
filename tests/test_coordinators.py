@@ -6,6 +6,17 @@ from support import setUpModule, tearDownModule, BullpenTest  # a temp folder fo
 
 
 class CoordinatorsTest(BullpenTest):
+    def test_up_starts_in_the_session_rex_says_holds_this_pane(self):
+        self.rex_session("session:7")
+        self.bp("up")
+        self.assertEqual(self.coordinators()[0]["session"], "session:7")
+
+    def test_up_starts_in_rex_session_when_rex_cant_say(self):
+        self.rex_session("session:8")
+        self.rex_lost("me", "session:8")
+        self.bp("up")
+        self.assertEqual(self.coordinators()[0]["session"], "session:8")
+
     def test_a_second_up_here_keeps_the_first_coordinator(self):
         other = self.two_coordinators()
         cs = self.coordinators()

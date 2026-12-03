@@ -9,6 +9,7 @@ use bullpen_core::fail::Res;
 use bullpen_core::json::{py_str, s, truthy, Obj};
 use bullpen_core::paths::rex;
 use bullpen_core::proc::{run, Done};
+pub use bullpen_core::rex::session_here;
 use bullpen_core::Repo;
 use serde_json::{json, Value};
 use std::path::Path;

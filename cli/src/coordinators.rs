@@ -216,7 +216,7 @@ pub fn session_for(repo: &Repo, given: Option<&str>) -> Res<String> {
         return Ok(s.into());
     }
     let c = primary(repo).map_or("", |c| s(c, "session"));
-    let here = std::env::var("REX_SESSION").unwrap_or_default();
+    let here = crate::rex::session_here();
     if !c.is_empty() && (c == here || crate::rex::rex_view(c)?.is_some()) {
         return Ok(c.into());
     }

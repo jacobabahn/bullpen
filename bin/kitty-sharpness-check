@@ -140,11 +140,24 @@ def rex_api(session, method, args):
     return json.loads(out) if out.strip() else {}
 
 
+def session_of(block):
+    """The session Rex says holds the block, else REX_SESSION (a Rex before 0.1.0-preview.23)."""
+    found = ""
+    if block:
+        p = subprocess.run(["rex", "block", "inspect", block, "--json"], capture_output=True, text=True)
+        try:
+            found = json.loads(p.stdout).get("session_id", "") if p.returncode == 0 else ""
+        except ValueError:
+            pass
+    return found or os.environ.get("REX_SESSION", "")
+
+
 def float_pane():
     """Open this check in a floating pane over this pane's window, as the tour opens."""
-    session, block = os.environ.get("REX_SESSION", ""), os.environ.get("REX_BLOCK", "")
+    block = os.environ.get("REX_BLOCK", "")
+    session = session_of(block)
     if not session:
-        sys.exit("kitty-sharpness-check: --float needs a Rex pane (no REX_SESSION)")
+        sys.exit("kitty-sharpness-check: --float needs a Rex pane (no REX_BLOCK that Rex knows)")
     view = rex_api(session, "session.view", {})
     window = view.get("active_window_id")
     for w in view.get("windows", []):

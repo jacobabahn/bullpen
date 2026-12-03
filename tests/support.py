@@ -270,7 +270,7 @@ class BullpenTest(unittest.TestCase):
         self.env = {**os.environ, "BULLPEN_STATE": str(self.tmp / "state"), "BULLPEN_BOARD": str(board),
                     "BULLPEN_NO_BUILD": "1",
                     "BULLPEN_REX": str(fake / "rex"), "BULLPEN_GH": str(fake / "gh"),
-                    "FAKE_DIR": str(fake), "REX_SESSION": "session:1", "REX_BLOCK": "me",
+                    "FAKE_DIR": str(fake), "REX_BLOCK": "me",
                     "XDG_CONFIG_HOME": str(self.tmp / "xdg"),
                     # Claude Code's scratch folders (cli/src/claude_tmp.rs): the test's own, never the real /tmp
                     "BULLPEN_CLAUDE_TMP": str(self.tmp / "ctmp"),
@@ -278,6 +278,7 @@ class BullpenTest(unittest.TestCase):
                     "GIT_COMMITTER_NAME": "T", "GIT_COMMITTER_EMAIL": "t@example.com"}
         self.env.pop("CLAUDE_CODE_SESSION_ID", None)  # the agent running the tests: not the test's coordinator
         self.env.pop("ANTIGRAVITY_CONVERSATION_ID", None)
+        self.env.pop("REX_SESSION", None)
         self.env["ANTIGRAVITY_APP_DATA_DIR"] = str(self.tmp / "antigravity")  # never the person's conversations
 
     def bp(self, *args, cwd=None, ok=True):
@@ -496,6 +497,25 @@ class BullpenTest(unittest.TestCase):
         (self.fake / "alive").mkdir(exist_ok=True)
         (self.fake / "alive" / b).write_text("")
         return b
+
+    def rex_session(self, sid):
+        """Rex's one session has this ID from now on: the one it says holds a pane."""
+        reg = self.fake / "reg.json"
+        R = json.loads(reg.read_text()) if reg.exists() else {"blocks": {}, "layers": {}, "windows": []}
+        R["session"] = sid
+        reg.write_text(json.dumps(R))
+
+    def rex_lost(self, block, sid=None):
+        """Rex can't say which session holds the pane: REX_SESSION, which a Rex before
+        0.1.0-preview.23 sets, is all there is (none without sid)."""
+        (self.fake / f"lost_{block}").write_text("")
+        if sid:
+            self.env["REX_SESSION"] = sid
+
+    def api_sessions(self, method):
+        """The -s of each `rex api call` to method."""
+        calls = [a for a in self.rex_calls() if a[:2] == ["api", "call"] and method in a]
+        return [a[a.index("-s") + 1] if "-s" in a else None for a in calls]
 
     def bp_in(self, block, *args, ok=True):
         """bullpen run from another pane."""

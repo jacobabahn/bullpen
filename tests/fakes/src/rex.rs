@@ -17,6 +17,8 @@
 //!   status_<block>.json     the record `program_status` gives (else an older Rex)
 //!   server_down, server_version, reload_fails, actions.json, focused
 //!   select_fails            `do session.select` fails (no app to show a session)
+//!   lost_<block>            `block inspect --json` can't find it (else it finds a live
+//!                           block, and the pane the command runs in, REX_BLOCK)
 //!
 //! A `send` of text that starts with `-` fails without `--` before it, as Rex's own does.
 //!
@@ -26,7 +28,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use bullpen_fakes::{
-    append, broke, dumps, exit_code, exit_msg, fake_dir, finish, loads, print, read_json, read_text, truthy, Res,
+    append, broke, dumps, exit_code, exit_msg, fake_dir, finish, loads, print, read_json, read_text, truthy, Fail, Res,
 };
 use serde_json::{json, Map, Value};
 
@@ -249,6 +251,8 @@ impl Rex {
             };
             let b = self.new_block(label, Value::Null, window)?;
             print(&dumps(&json!({"block_ids": [b]})));
+        } else if two("block", "inspect") && a.iter().any(|x| x == "--json") {
+            self.inspect(arg(a, 2)?)?;
         } else if two("block", "inspect") {
             return Err(exit_code(if self.is_alive(arg(a, 2)?) { 0 } else { 1 }));
         } else if two("block", "close") {
@@ -293,6 +297,19 @@ impl Rex {
         } else if two("api", "call") {
             self.api(&a[2..])?;
         }
+        Ok(())
+    }
+
+    fn inspect(&self, b: &str) -> Res<()> {
+        let own = std::env::var("REX_BLOCK").is_ok_and(|v| v == b);
+        if self.file(&format!("lost_{b}")).exists() || !(own || self.is_alive(b)) {
+            return Err(Fail {
+                code: 3,
+                msg: Some(format!("Error: block target \"{b}\" not found")),
+            });
+        }
+        let sid = self.r.get("session").cloned().unwrap_or(json!("session:1"));
+        print(&dumps(&json!({"session_id": sid, "block": {"block_id": b}})));
         Ok(())
     }
 

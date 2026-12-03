@@ -309,7 +309,7 @@ fn pane_coordinator(repo: &Repo, block: &str) -> Res<Option<Obj>> {
 
 /// The session to relink in: --session, else the one this runs in, else stored.
 fn relink_session(g: &Go, stored: &str) -> String {
-    let here = std::env::var("REX_SESSION").unwrap_or_default();
+    let here = crate::rex::session_here();
     let found = [g.session.as_str(), here.as_str(), stored]
         .into_iter()
         .find(|s| !s.is_empty());

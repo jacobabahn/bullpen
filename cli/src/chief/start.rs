@@ -121,9 +121,14 @@ fn deny_writes() -> Res<()> {
 
 fn here() -> Res<i32> {
     let block = std::env::var("REX_BLOCK").unwrap_or_default();
-    let session = std::env::var("REX_SESSION").unwrap_or_default();
-    if block.is_empty() || session.is_empty() {
-        return fail("--here needs REX_BLOCK and REX_SESSION (run it from the agent's own Rex pane)");
+    if block.is_empty() {
+        return fail("--here needs REX_BLOCK (run it from the agent's own Rex pane)");
+    }
+    let session = crate::rex::session_here();
+    if session.is_empty() {
+        return fail(format!(
+            "--here: Rex can't say which session holds this pane ({block}); is its server up?"
+        ));
     }
     crate::persons::check_anywhere("making this pane the chief", crate::persons::SAY)?;
     if crate::chat_ids::in_agy() {

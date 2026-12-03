@@ -130,7 +130,7 @@ pub fn cmd_tour(argv: &[String]) -> Res<i32> {
     if a.flag("--pane") {
         let session = some(a.opt("--session"))
             .map(str::to_string)
-            .or_else(|| std::env::var("REX_SESSION").ok().filter(|v| !v.is_empty()))
+            .or_else(|| Some(crate::rex::session_here()).filter(|v| !v.is_empty()))
             .map(Value::from)
             .unwrap_or_else(|| t.get("session").cloned().unwrap_or(Value::Null));
         tour_pane(&repo, &mut t, state, a.flag("--new"), session, from_block)?;

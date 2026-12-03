@@ -102,11 +102,8 @@ class BacklogTest(BullpenTest):
 
     def test_a_start_that_fails_still_records_the_task(self):
         self.later("Tidy", "--brief-file", self.brief())  # no `up`: no Rex session
-        env, self.env = self.env, {k: v for k, v in self.env.items() if k != "REX_SESSION"}
-        try:
-            p = self.later("L1", "--start", ok=False)
-        finally:
-            self.env = env
+        (self.fake / "lost_me").write_text("")
+        p = self.later("L1", "--start", ok=False)
         self.assertIn("L1 is BP-1 now, but it didn't start", p.stderr)
         self.assertEqual(self.show("BP-1")["status"], "todo")
         self.assertEqual(self.item("L1")["task"], "BP-1")

@@ -19,7 +19,6 @@ class NewsTest(BullpenTest):
         R = json.loads(reg.read_text())
         if new_session:
             R["session"] = "session:2"
-            self.env["REX_SESSION"] = "session:2"
         for b, info in list(R["blocks"].items()):
             if (self.fake / "alive" / b).exists():
                 (self.fake / "alive" / b).unlink()
@@ -586,7 +585,7 @@ class NewsTest(BullpenTest):
     def test_go_after_a_restart_that_renamed_the_session(self):
         tid = self.start_task()
         self.restart_rex(new_session=True)
-        env = {k: v for k, v in self.env.items() if k != "REX_SESSION"}  # as a key binding runs it
+        env = {k: v for k, v in self.env.items() if k != "REX_BLOCK"}  # as a key binding runs it
         p = subprocess.run([str(BULLPEN), "go", tid, "--session", "session:2", "--from", "x"],
                            cwd=self.tmp, env=env, text=True, capture_output=True)
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -597,6 +596,16 @@ class NewsTest(BullpenTest):
         self.restart_rex()
         self.bp("go", tid)
         self.assertEqual(self.block(tid), "blk7")
+
+    def test_go_relinks_in_the_session_rex_says_holds_this_pane_else_rex_session(self):
+        tid = self.start_task()
+        self.restart_rex(new_session=True)
+        self.bp("go", tid)
+        self.assertEqual(self.block(tid), "blk7")
+        self.restart_rex()
+        self.rex_lost("me", "session:2")
+        self.bp("go", tid)
+        self.assertEqual(self.block(tid), "blk10")
 
     def test_news_is_one_line(self):
         tid = self.start_task()

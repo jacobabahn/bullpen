@@ -18,6 +18,7 @@ pub mod paths;
 pub mod printable;
 pub mod proc;
 pub mod repo;
+pub mod rex;
 pub mod risk;
 pub mod settings;
 pub mod sha1;

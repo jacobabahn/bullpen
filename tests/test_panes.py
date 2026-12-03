@@ -13,7 +13,7 @@ class PanesBase(BullpenTest):
     def gather(self, tid):
         """Run what puts stray panes back where they belong (gather), through `adopt`
         from the coordinator's pane: the task is its own already, so nothing else changes."""
-        env, self.env = self.env, {**self.env, "REX_BLOCK": "blk1", "REX_SESSION": "session:1"}
+        env, self.env = self.env, {**self.env, "REX_BLOCK": "blk1"}
         try:
             return self.bp("adopt", tid)
         finally:
@@ -78,7 +78,7 @@ class PanesTest(PanesBase):
         tid = self.start_task()
         before = len(self.rex_calls())
         self.gather(tid)
-        self.assertEqual(self.rex_calls()[before:], [])
+        self.assertEqual([a for a in self.rex_calls()[before:] if a[:2] != ["block", "inspect"]], [])
 
     def test_gather_brings_a_stray_float_back_as_a_capsule(self):
         tid = self.start_task()
@@ -168,7 +168,8 @@ class BackgroundTest(PanesBase):
         tid, _ = self.background_task()
         before = len(self.rex_calls())
         self.gather(tid)
-        self.assertEqual([a for a in self.rex_calls()[before:] if "session.view" not in a], [])
+        asks = lambda a: "session.view" in a or a[:2] == ["block", "inspect"]
+        self.assertEqual([a for a in self.rex_calls()[before:] if not asks(a)], [])
 
     def test_peek_tell_answer_and_the_watcher_work_in_the_background(self):
         tid, blk = self.background_task()
