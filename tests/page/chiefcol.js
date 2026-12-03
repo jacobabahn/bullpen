@@ -9,14 +9,15 @@ const away = () => [document.documentElement.classList.contains("chief-away"), g
 const showBtn = () => { const b = document.querySelector("#main .show-chief"); return b ? getComputedStyle(b).display !== "none" : null; };
 const slid = (v) => v.p.waitForFunction(() => !document.documentElement.classList.contains("chief-sliding"));
 const grip = (v) => v.run(() => { const r = document.getElementById("chief-grip").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 300 }; });
-async function drag(v, by) {
+async function drag(v, by, letGo = true) {
   const { x, y } = await grip(v);
   await v.p.mouse.move(x, y);
   await v.p.mouse.down();
   await v.p.mouse.move(x + by / 2, y);
   await v.p.mouse.move(x + by, y);
-  await v.p.mouse.up();
+  if (letGo) await v.p.mouse.up();
 }
+const lit = () => ["grip", "chief-grip"].map((id) => getComputedStyle(document.getElementById(id), "::before").backgroundColor !== "rgba(0, 0, 0, 0)");
 
 module.exports = {
   "Dragging its left edge sets its width, from 320 to what leaves the fleet 560, and keeps it": async (t) => {
@@ -30,6 +31,20 @@ module.exports = {
     await v.sees("the least", shown, 320);
     await drag(v, -1200);
     await v.sees("the fleet at its least", fleetW, 560);
+  },
+
+  "With the sidebar hidden its edge is still there to drag, and a drag lights only the edge dragged": async (t) => {
+    const v = await t.open("#mission", { size: WIDE, fleet: withChief("idle"), storage: { "side-hidden": "true" } });
+    t.is("the sidebar's edge away, the chief's there", await v.run(() => ["grip", "chief-grip"].map((id) => getComputedStyle(document.getElementById(id)).display)), ["none", "block"]);
+    await drag(v, -100);
+    await v.sees("100 wider", shown, 530);
+    await v.p.mouse.move(0, 0);
+    await v.key("[");
+    await drag(v, -40, false);
+    t.is("only the chief's edge lit, while it's dragged", await v.run(lit), [false, true]);
+    await v.p.mouse.up();
+    await v.p.mouse.move(800, 400);
+    t.is("and neither after, the mouse away", await v.run(lit), [false, false]);
   },
 
   "Its edge's keys: left widens it 16 px and right narrows it, Home and End are its limits, Enter the usual; it says where it is": async (t) => {

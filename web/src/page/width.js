@@ -115,6 +115,7 @@ function startDrag(e) {
   el.setPointerCapture(e.pointerId);
   colDrag = { col: c, el, id: e.pointerId, x: e.clientX, from: colShown(c), was: c.wanted, width: colShown(c), frame: 0, place: c.place() };
   document.documentElement.classList.add("resizing");
+  el.classList.add("dragged");
   window.addEventListener("keydown", escDrag, true);
 }
 function moveDrag(e) {
@@ -139,6 +140,7 @@ function endDrag(back) {
   drawDrag();
   colDrag = null;
   document.documentElement.classList.remove("resizing");
+  d.el.classList.remove("dragged");
   window.removeEventListener("keydown", escDrag, true);
   if (d.el.hasPointerCapture(d.id)) d.el.releasePointerCapture(d.id);
   if (d.width === d.from) setWanted(d.col, d.was);
