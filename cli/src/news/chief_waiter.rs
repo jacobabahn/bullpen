@@ -15,6 +15,7 @@ use crate::news::waiter::{
     catch_signals, hook_input, live, nap, reader_gone, settle, Step, FAILED_GAP, SETTLE_AT_MOST, STOPPED, WAKE_GAP,
 };
 use bullpen_core::json::{self, s, Obj};
+use bullpen_core::marks::NEWS;
 use bullpen_core::paths::state;
 use bullpen_core::timeutil::{iso_micro, iso_now_micro, iso_seconds, now, seconds_since, Stamp};
 use bullpen_core::Res;
@@ -35,7 +36,7 @@ pub(super) fn wait_file() -> Obj {
     json::read_obj(&wait_path()).ok().flatten().unwrap_or_default()
 }
 
-fn update_wait<T>(change: impl FnOnce(&mut Obj) -> T) -> Res<T> {
+pub(super) fn update_wait<T>(change: impl FnOnce(&mut Obj) -> T) -> Res<T> {
     std::fs::create_dir_all(super::chief::folder())?;
     let _held = bullpen_core::lock::lock(&super::chief::folder().join("news.wait.lock"))?;
     let mut w = wait_file();
@@ -86,6 +87,11 @@ impl Waiter {
             let waiter = json!({"pid": me.pid, "started": me.started_as, "until": iso_seconds(&until),
                                 "event": event, "session": session});
             w.insert("waiter".into(), waiter);
+            if !me.failed {
+                if let Some(woke) = w.get_mut("woke").and_then(Value::as_object_mut) {
+                    woke.remove("from");
+                }
+            }
         })?;
         Ok(me)
     }
@@ -122,14 +128,15 @@ impl Waiter {
             let worth = first_wake(&digest::unread()?).is_some();
             self.batch = if worth { self.batch.or(Some(at)) } else { None };
         }
+        let again = self.failed && json::obj(&w, "woke").contains_key("from");
         let expiring = since(self.started, at) >= self.lasts;
-        if self.batch.is_none() {
+        if self.batch.is_none() && !again {
             return Ok(if expiring { Step::Quit } else { Step::Wait });
         }
         if !expiring && !(self.settled(at) && self.may_wake(&w, at)?) {
             return Ok(Step::Wait);
         }
-        self.deliver(at)
+        self.deliver(at, again)
     }
 
     fn settled(&self, at: Stamp) -> bool {
@@ -149,7 +156,7 @@ impl Waiter {
         Ok(last.is_empty() || seconds_since(last, Some(at)) >= gap)
     }
 
-    fn deliver(&mut self, at: Stamp) -> Res<Step> {
+    fn deliver(&mut self, at: Stamp, again: bool) -> Res<Step> {
         if !self.still_waits() {
             return Ok(Step::Quit);
         }
@@ -157,27 +164,55 @@ impl Waiter {
             self.seen = None;
             return Ok(Step::Wait);
         };
-        if !self.named_in(&wait_file()) {
+        let w = wait_file();
+        if !self.named_in(&w) {
             return Ok(Step::Quit);
         }
         let read = digest::unread()?;
-        let said = digest::digest(&read, at).filter(|_| first_wake(&read).is_some());
-        let Some(said) = said else {
-            self.batch = None;
-            return Ok(Step::Wait);
+        let from = json::obj(json::obj(&w, "woke"), "from").clone();
+        let lost = if again {
+            digest::already_read(&from)?
+        } else {
+            Vec::new()
         };
+        let new = digest::digest(&read, at).filter(|_| again || first_wake(&read).is_some());
+        let mut said: Vec<String> = Vec::new();
+        if let Some(old) = digest::digest(&lost, at) {
+            said.push(format!("{NEWS}{AGAIN}"));
+            said.push(old);
+        }
+        said.extend(new);
+        if said.is_empty() {
+            self.batch = None;
+            if again {
+                update_wait(|w| {
+                    if let Some(woke) = w.get_mut("woke").and_then(Value::as_object_mut) {
+                        woke.remove("from");
+                    }
+                })?;
+            }
+            return Ok(Step::Wait);
+        }
+        let said = said.join("\n");
         crate::news::waiter::hold_signals();
         if STOPPED.load(Ordering::SeqCst) || !(self.say)(&said) {
             return Ok(Step::Quit);
         }
         digest::moved(&read)?;
+        let mut starts = if again { from } else { Obj::new() };
+        for u in &read {
+            let was = starts.get(&digest::key(&u.repo)).and_then(Value::as_u64);
+            starts.insert(digest::key(&u.repo), json!(was.map_or(u.start, |w| w.min(u.start))));
+        }
         let _ = update_wait(|w| {
-            w.insert("woke".into(), json!({"at": iso_seconds(&at)}));
+            w.insert("woke".into(), json!({"at": iso_seconds(&at), "from": starts}));
             w.remove("waiter");
         });
         Ok(Step::Wake(said))
     }
 }
+
+const AGAIN: &str = "your last turn ended in an error, so here is its news again, in case it wasn't acted on:";
 
 fn since(t: Stamp, at: Stamp) -> f64 {
     (at - t).num_milliseconds() as f64 / 1000.0

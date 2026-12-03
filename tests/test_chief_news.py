@@ -56,12 +56,12 @@ class ChiefNewsCase(BullpenTest):
         path = self.state() / "chief" / "cursors.json"
         return json.loads(path.read_text()) if path.exists() else {}
 
-    def wake(self, block, *args, settle="1"):
+    def wake(self, block, *args, settle="1", event="Stop"):
         p = subprocess.Popen([str(BULLPEN), "chief", "news", "--wake", "--every", "0.05", *args], cwd=self.tmp,
                              env={**self.env, "REX_BLOCK": block, "BULLPEN_SETTLE_WAIT": settle},
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.addCleanup(lambda: (p.kill(), p.wait(), p.stdout.close(), p.stderr.close()))
-        give_input(p, json.dumps({"session_id": "sess-9", "hook_event_name": "Stop",
+        give_input(p, json.dumps({"session_id": "sess-9", "hook_event_name": event,
                                   "transcript_path": "/t/sess-9.jsonl"}))
         return p
 
@@ -176,3 +176,43 @@ class ChiefNewsTest(ChiefNewsCase):
         self.assertEqual(out[1], "│ proj: c1 is blocked at a prompt: Allow `rm -rf build/`?")
         self.assertRegex(out[2], r"^│ proj: c2 of proj is gone: its pane closed, so bullpen dropped it\. Tell the "
                                  r"person: `bullpen up` in \S+ starts one again$")
+
+    def test_a_wake_whose_turn_ended_in_an_api_error_is_said_again_once(self):
+        tid = self.start_task()
+        block = self.chief()
+        p = self.wake(block)
+        self.parked(p)
+        self.ask(tid, "Which one?")
+        self.assertEqual(p.wait(timeout=15), 2)
+        line = f"│ proj: {tid} is at a prompt (question): Which one?"
+        self.assertIn(line, p.stderr.read().splitlines())
+        failed = self.wake(block, "--timeout", "61.5", event="StopFailure")
+        self.assertEqual(failed.wait(timeout=15), 2)
+        lines = failed.stderr.read().splitlines()
+        self.assertEqual(lines[0], "bullpen · your last turn ended in an error, so here is its news again, in case it "
+                                   "wasn't acted on:")
+        self.assertIn(line, lines)
+        well = self.wake(block, "--timeout", "61.5")
+        self.assertEqual(well.wait(timeout=15), 0)
+        self.assertEqual(well.stderr.read(), "")
+
+    def test_a_digest_the_backstop_typed_whose_enter_failed_is_entered_not_typed_again(self):
+        tid = self.start_task()
+        block = self.chief()
+        self.ask(tid, "Which one?")
+        self.age_news(61, self.repo_dir("proj") / "news.log")
+        (self.fake / f"key_fails_{block}").write_text("")
+        self.bp("_wake_check")
+        typed = self.typed_to(block)
+        self.assertEqual(len(typed), 1, typed)
+        self.assertTrue((self.state() / "wake-due").exists())
+        (self.fake / f"key_fails_{block}").unlink()
+        rule = "─" * 10
+        box = typed[0].splitlines()
+        (self.fake / "screen").write_text("\n".join([rule, f"❯ {box[0]}", *(f"  {l}" for l in box[1:]), rule,
+                                                     "  ? for shortcuts", ""]))
+        (self.fake / f"on_enter_{block}").write_text("❯ \n")
+        self.bp("_wake_check")
+        self.assertFalse((self.fake / f"on_enter_{block}").exists())
+        self.assertEqual(len(self.typed_to(block)), 1)
+        self.assertEqual(self.bp_in(block, "chief", "news").stdout, "")

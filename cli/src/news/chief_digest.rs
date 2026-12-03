@@ -19,6 +19,7 @@ use std::path::PathBuf;
 
 pub struct Unread {
     pub repo: Repo,
+    pub start: u64,
     pub end: u64,
     pub records: Vec<Record>,
 }
@@ -71,11 +72,33 @@ pub fn start_at(repo: &Repo, offset: u64) -> Res<()> {
 }
 
 pub fn moved(read: &[Unread]) -> Res<()> {
+    move_to(&ends(read))
+}
+
+pub fn ends(read: &[Unread]) -> Obj {
+    read.iter().map(|u| (key(&u.repo), json!(u.end))).collect()
+}
+
+pub fn move_to(ends: &Obj) -> Res<()> {
     update_cursors(|c| {
-        for u in read {
-            c.insert(key(&u.repo), json!(u.end));
+        for (k, end) in ends {
+            c.insert(k.clone(), end.clone());
         }
     })
+}
+
+pub fn already_read(from: &Obj) -> Res<Vec<Unread>> {
+    let mut out = Vec::new();
+    for repo in bullpen_core::fleet::repos(&state())? {
+        let Some(start) = from.get(&key(&repo)).and_then(Value::as_u64) else {
+            continue;
+        };
+        let to = cursor(&repo).unwrap_or(0).min(news_size(&repo));
+        if start < to {
+            out.push(read_from(repo, start, to)?);
+        }
+    }
+    Ok(out)
 }
 
 pub fn unread() -> Res<Vec<Unread>> {
@@ -91,24 +114,29 @@ pub fn unread() -> Res<Vec<Unread>> {
             }
         };
         if at < size {
-            out.push(read_from(repo, at)?);
+            out.push(read_from(repo, at, size)?);
         }
     }
     Ok(out)
 }
 
-fn read_from(repo: Repo, at: u64) -> Res<Unread> {
+fn read_from(repo: Repo, start: u64, to: u64) -> Res<Unread> {
     let mut f = std::fs::File::open(repo.dir.join("news.log"))?;
-    f.seek(SeekFrom::Start(at))?;
+    f.seek(SeekFrom::Start(start))?;
     let mut data = Vec::new();
-    f.read_to_end(&mut data)?;
-    let mut end = at;
+    f.take(to - start).read_to_end(&mut data)?;
+    let mut end = start;
     let mut records = Vec::new();
     for raws in record::raw(&data) {
         end += raws.iter().map(|r| r.len() as u64).sum::<u64>();
         records.extend(Record::read(&raws).filter(|r| r.for_chief() != Chief::Never));
     }
-    Ok(Unread { repo, end, records })
+    Ok(Unread {
+        repo,
+        start,
+        end,
+        records,
+    })
 }
 
 pub fn first_wake(read: &[Unread]) -> Option<&str> {

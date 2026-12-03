@@ -6,12 +6,14 @@
 //! it, it waits.
 
 use super::chief_digest::{self as digest, first_wake};
-use super::chief_waiter::{has_waiter, lock_path};
-use crate::host::Agent;
+use super::chief_waiter::{has_waiter, lock_path, update_wait, wait_file};
+use crate::host::{Agent, Sent};
+use crate::news::enter::box_holds_just;
 use crate::news::wake::UNREAD_FOR;
-use bullpen_core::json::s;
+use bullpen_core::json::{self, s, Obj};
 use bullpen_core::timeutil::{now, seconds_since};
 use bullpen_core::Res;
+use serde_json::{json, Value};
 
 pub fn check() -> Res<bool> {
     if !super::chief::started_here() {
@@ -20,6 +22,10 @@ pub fn check() -> Res<bool> {
     let Some(rec) = crate::chief::running()? else {
         return Ok(false);
     };
+    let agent = Agent::on_rex(s(&rec, "session"), s(&rec, "block"));
+    if still_waits_on_enter(&agent)? {
+        return Ok(true);
+    }
     let read = digest::unread()?;
     let Some(first) = first_wake(&read) else {
         return Ok(false);
@@ -27,7 +33,6 @@ pub fn check() -> Res<bool> {
     if seconds_since(first, None) < UNREAD_FOR || has_waiter() {
         return Ok(true);
     }
-    let agent = Agent::on_rex(s(&rec, "session"), s(&rec, "block"));
     if agent.holds()?.is_some() {
         return Ok(true);
     }
@@ -38,7 +43,32 @@ pub fn check() -> Res<bool> {
     let Some(said) = digest::digest(&read, now()) else {
         return Ok(false);
     };
-    agent.type_message(&said)?;
+    if let Sent::NotEntered(_) = agent.type_message(&said)? {
+        let ends = digest::ends(&read);
+        update_wait(|w| {
+            w.insert(UNENTERED.into(), json!({"said": said, "ends": ends}));
+        })?;
+        return Ok(true);
+    }
     digest::moved(&read)?;
+    Ok(false)
+}
+
+const UNENTERED: &str = "unentered";
+
+fn still_waits_on_enter(agent: &Agent) -> Res<bool> {
+    let w = wait_file();
+    let Some(Value::Object(typed)) = w.get(UNENTERED) else {
+        return Ok(false);
+    };
+    let said = s(typed, "said");
+    if agent.typed_in_box()?.is_some_and(|t| box_holds_just(&t, said)) && agent.enter().is_err() {
+        return Ok(true);
+    }
+    let ends: Obj = json::obj(typed, "ends").clone();
+    digest::move_to(&ends)?;
+    update_wait(|w| {
+        w.remove(UNENTERED);
+    })?;
     Ok(false)
 }

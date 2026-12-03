@@ -199,7 +199,7 @@ safeguards the person sets, with every action in a log on the Mission view.
     most, a minute between wakes), then hands the chief one message with every line since
     its cursors, grouped by repository, each line as it was logged:
     ```
-    bullpen · news from 2 repositories since 14:02:
+    bullpen · news from 2 repositories since 2:02 PM:
     │ tally: BP-41 is ready: Retry the import on a timeout (2 commits, PR #88, approved by full review); risk: low · 40 lines in 2 files
     │ tally: BP-44 started
     │ orchard: c1 is blocked at a prompt: Allow `rm -rf build/`?

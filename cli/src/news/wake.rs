@@ -336,13 +336,15 @@ pub fn cmd_wake_check(argv: &[String]) -> Res<i32> {
             waits = true;
         }
     }
-    if super::chief_backstop::check()? {
+    let chief = super::chief_backstop::check();
+    if !matches!(chief, Ok(false)) {
         waits = true;
     }
     mark_wait();
     if waits {
         touch(&wake_due_path())?;
     }
+    chief?;
     Ok(0)
 }
 

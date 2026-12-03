@@ -425,14 +425,22 @@ the newest wins). When a line that wakes it is logged in any repository, it wait
 the batch to settle, as a coordinator's waiter does (3 seconds with no new line, 20 at
 most, a minute between wakes, five after a turn that ended in an API error, none before a
 known usage-limit reset), prints the digest to stderr, moves the chief's cursors and exits
-2, which wakes the session. It also keeps the chief's conversation in `chief.json`
+2, which wakes the session. When that turn ends in an API error, the StopFailure waiter
+says the same digest again, after `your last turn ended in an error, so here is its
+news again, in case it wasn't acted on:` (and what came since), as a coordinator's does:
+the wait file keeps where the wake began in each repository until a turn ends well. It
+also keeps the chief's conversation in `chief.json`
 (`chat`, `transcript`): after a `/clear` it is the new one.
 
 The backstop: a line that wakes the chief also makes `<state>/wake-due`, and the
 watcher's `_wake_check` looks at the chief's news beside the coordinators'. Once a line
 that wakes it has been unread for a minute, with no live waiter and nothing half-typed
 or a menu in its input, the whole digest is typed into the chief's pane and its cursors
-move. A chief made with `chief up --here`, in an agent started outside its folder, has
+move. When its Enter fails, the cursors stay and the wait file keeps the digest
+(`unentered`): it is never typed again. The next look presses Enter when the input holds
+just that digest; otherwise (the person sent it, or cleared it) it moves the cursors past
+it, as a coordinator's line whose Enter failed is dropped. An error in the chief's
+backstop leaves `wake-due` in place, for the coordinators' news too. A chief made with `chief up --here`, in an agent started outside its folder, has
 no hook: its news always comes this way.
 
 `bullpen chief news` prints the digest since the chief's cursors (lines that only ride

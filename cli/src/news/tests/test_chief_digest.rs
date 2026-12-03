@@ -8,7 +8,12 @@ fn repo(name: &str) -> Repo {
 
 fn news(repo: Repo, lines: &[&str]) -> Unread {
     let records = lines.iter().map(|l| Record::parse(l).unwrap()).collect();
-    Unread { repo, end: 1, records }
+    Unread {
+        repo,
+        start: 0,
+        end: 1,
+        records,
+    }
 }
 
 fn at(stamp: &str) -> Stamp {
