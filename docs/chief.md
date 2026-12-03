@@ -103,9 +103,11 @@ repository and delegates work to their coordinators with `bullpen say --repo REP
 decides, it says in its chat for the person to do
 ```
 
-A flag of a reading command that acts is refused too: `doctor --fix`, `issues --now`.
-Plain `news` is a coordinator's (it moves that coordinator's cursor), so only `news
---recent` is the chief's. A `later` that changes an item is refused as it is to a
-worker, by [What is the person's](commands.md#what-is-the-persons), with the same words
-as above. bullpen's own internal commands (`_...`) are never refused. As with a worker,
+A flag of a reading command that acts is refused too: `doctor --fix`, `issues --now`,
+`issue --score` (with `--why`, `--area` and `--brief-file`: a coordinator's triage),
+`rules --edit`, and `diff --pane` (a pane in the person's view). Plain `news` is a
+coordinator's (it moves that coordinator's cursor), so only `news --recent` is the
+chief's. `later` lists the backlog for the chief, but adding an item is refused (it
+would be the person's, and pickup could start it), and so is changing one, by [What is
+the person's](commands.md#what-is-the-persons), with the same words as above. bullpen's own internal commands (`_...`) are never refused. As with a worker,
 this guards against a mistake, not an agent set on getting round it.

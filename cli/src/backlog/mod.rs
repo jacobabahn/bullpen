@@ -125,6 +125,9 @@ fn item_flag(a: &Args) -> Option<&'static str> {
 /// whose coordinator hears of it.
 fn add(repo: &Repo, title: &str, a: &Args, who: &Caller) -> Res<i32> {
     let title = strip(title).to_string();
+    if crate::persons::chief_here() {
+        crate::chief::acts::refuse(&format!("adding \"{title}\" to {}'s backlog", repo.name()))?;
+    }
     let doing = ["--up", "--down", "--bottom", "--keep", "--drop", "--start"];
     if let Some(f) = doing.iter().find(|f| a.flag(f)) {
         return fail(format!("{f} is for an item already on the list, like `later L7 {f}`"));

@@ -143,10 +143,14 @@ class ChiefTest(BullpenTest):
                                "--repo REPO`; what only the person decides, it says in its chat for the person to "
                                "do\n")
         for args in (["drop", tid], ["close", tid], ["start", tid], ["tell", tid, "hi"], ["config", "--merge",
-                     "squash"], ["doctor", "--fix"], ["news"], ["add", "More"], ["up", "--here"]):
+                     "squash"], ["doctor", "--fix"], ["news"], ["add", "More"], ["up", "--here"], ["rules", "--edit"],
+                     ["issue", "12", "--score", "clear,small,low,yes", "--why", "Worth it"], ["diff", tid, "--pane"]):
             self.assertIn(CANT, self.bp_in(chief, *args, ok=False).stderr, args)
         self.assertIn(f"not changing L1: this is the chief's pane, and {CANT}",
                       self.bp_in(chief, "later", "L1", "--drop", ok=False).stderr)
+        self.assertIn(f"not adding \"Another idea\" to {self.repo.name}'s backlog: this is the chief's pane, and {CANT}",
+                      self.bp_in(chief, "later", "Another idea", ok=False).stderr)
+        self.assertEqual([i["title"] for i in json.loads(self.bp("later", "--json").stdout)], ["An idea"])
         self.assertEqual({p: p.read_text() for p in tasks}, before)
         self.assertEqual(self.show(tid)["status"], "ready")
         for args in (["ls", "--all-repos"], ["show", tid], ["repos", "--json"], ["news", "--recent"],

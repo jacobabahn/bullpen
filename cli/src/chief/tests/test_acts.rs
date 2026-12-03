@@ -25,6 +25,13 @@ fn a_flag_that_acts_is_refused_by_any_prefix_argparse_takes() {
     assert!(!may("issues", &argv(&["--now"])));
     assert!(may("doctor", &argv(&["--all-repos", "--json"])));
     assert!(may("show", &argv(&["BP-3", "--", "--fix"])));
+    assert!(!may("rules", &argv(&["--edit"])));
+    assert!(!may("diff", &argv(&["BP-3", "--pane"])));
+    assert!(may("diff", &argv(&["BP-3", "--stat"])));
+    for flag in ["--score=clear,small,low,yes", "--why", "--area", "--brief-file"] {
+        assert!(!may("issue", &argv(&["12", flag])), "{flag}");
+    }
+    assert!(may("issue", &argv(&["12"])));
 }
 
 #[test]

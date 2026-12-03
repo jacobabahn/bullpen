@@ -5,7 +5,9 @@
 //! act yet. bullpen's own internal commands (`_...`) are never refused.
 //!
 //! A command that only reads may still have a flag that changes something (`doctor
-//! --fix`, `issues --now`): those flags are refused (`never`). `news` reads a
+//! --fix`, `issues --now`, `issue --score`, `rules --edit`, `diff --pane`): those flags
+//! are refused (`never`). A `later` that adds an item is refused by backlog's `add`, and
+//! one that changes an item by `persons::check`. `news` reads a
 //! coordinator's news and moves its cursor, so only `news --recent` is the chief's.
 //! The chief's acts and their safeguards (docs/prd/mission-web.md, M6) take the place of
 //! `refuse` for the acts it will be let do.
@@ -30,13 +32,22 @@ const READS: &[Read] = &[
     read("repos"),
     read("ls"),
     read("show"),
-    read("diff"),
+    Read {
+        never: &["--pane", "--session"],
+        ..read("diff")
+    },
     read("prompt"),
     read("peek"),
     read("stats"),
     read("later"),
-    read("issue"),
-    read("rules"),
+    Read {
+        never: &["--score", "--why", "--area", "--brief-file"],
+        ..read("issue")
+    },
+    Read {
+        never: &["--edit"],
+        ..read("rules")
+    },
     read("guide"),
     read("say"),
     read("chief"),
