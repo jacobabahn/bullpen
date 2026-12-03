@@ -15,6 +15,7 @@ import tempfile
 from pathlib import Path
 
 from check_keys import gone_row, jumping, question_keys, sidebar_keys, tour_side
+from check_news import news
 from check_tour import tour_dark, touring, writing
 from headless import (APP, FAILED, RUNS, by_key, check, free_port, keyed, label_of, mark_of, own_standin, posted, run,
                       start_standin, state_of, text_of, texts, under)
@@ -78,6 +79,7 @@ def main():
         question_keys(tmp)
         gone_row(tmp)
         tour_side(tmp)
+        news(tmp)
     if FAILED:
         raise SystemExit(f"{len(FAILED)} failed")
 
@@ -115,8 +117,10 @@ def light(port, tmp):
     check("the chat's last page is read", "item/said14" in keys and "item/said13" not in keys)
     check("what the agent said is Markdown: a list, a table, a fence",
           {"variety", "Column", 'fn main() {\n    println!("harvest");\n}'} <= set(texts(opened)))
-    check("a tool line is one line, closed", "Ran 2 commands" in texts(opened) and "Bash  cat rows/1.csv" not in texts(opened))
-    check("pressed, it opens to its calls", {"Bash  cat rows/1.csv", "No such file"} <= set(texts(tools)))
+    check("a tool line is one line, closed, with how long it took",
+          "Ran 2 commands" in texts(opened) and "cat rows/1.csv" not in texts(opened) and text_of(opened, "line/took") == "2 s")
+    check("pressed, it opens to its calls: each one's name, what it did, its state and its error",
+          {"Bash", "cat rows/1.csv", "failed", "✓", "No such file"} <= set(texts(tools)))
     final = by_key(end)
     check("a fleet event changes a row in place", state_of(end, "row/orchard/OR-12") == "Ready")
     check("a chat event adds its item at the end", "item/said99" in final
@@ -156,6 +160,9 @@ def dark(port, tmp):
           "hint" not in keys and keys["dock"]["rect"][3] == keys["composer"]["rect"][3] + 22)
     check("no line above the box, which keeps its own", "borderColor" not in keys["dock"] and "borderColor" in keys["composer"])
     check("scrolled to the top, it loads the items before", "item/brief" in keys and "item/said0" in keys and "chat/earlier" not in keys)
+    check("the brief it started from is a pill on the sidebar's colour, with its file's name",
+          text_of(end, "brief/words") == "Started from its brief" and text_of(end, "brief/file") == "OR-12.full.md"
+          and keys["brief"]["fill"] == "#1d221fff" and keys["brief"]["radius"] == 99)
 
 
 LIGHTS = re.compile(r"traffic lights at \[([\d.]+), ([\d.]+), ([\d.]+), ([\d.]+)\], (\d+) overlapping")

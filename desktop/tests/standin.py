@@ -199,7 +199,28 @@ def chat_items():
     return items
 
 
+def kinds_items():
+    """lanternroom/c1's chat: bullpen's news (naming LR-4, with several lines, naming no task),
+    a message with a pasted text, an error, a question answered and a tool line still running."""
+    return [
+        {"id": "news1", "at": STAMP, "kind": "news", "text": "LR-4 stopped: its agent exited.", "task": "LR-4"},
+        {"id": "news2", "at": STAMP, "kind": "news", "text": "Your coordinator guide changed:\n-Ask first.\n+Ask before you merge.",
+         "task": None},
+        {"id": "news3", "at": STAMP, "kind": "news", "text": "Nothing waits on you.", "task": None},
+        {"id": "paste1", "at": STAMP, "kind": "you", "text": "Use these:\nrow,variety\n1,Gala",
+         "parts": [{"text": "Use these:"}, {"pasted": "row,variety\n1,Gala", "lines": 2}]},
+        {"id": "err1", "at": STAMP, "kind": "error", "text": "API Error: overloaded"},
+        {"id": "ask1", "at": STAMP, "kind": "question", "answers": {"Which lamp first?": "The porch"},
+         "questions": [{"question": "Which lamp first?", "header": "Lamp",
+                        "options": [{"label": "The porch", "description": "By the door"}, {"label": "The hall"}]}]},
+        {"id": "tools2", "at": STAMP, "kind": "tools", "summary": "Ran a command", "doing": "Running make", "ms": 3000,
+         "calls": [{"id": "t9", "name": "Bash", "what": "make", "doing": "Running make", "state": "running", "error": None,
+                    "tail": "cc -o lamp lamp.c"}]},
+    ]
+
+
 ITEMS = chat_items()
+KINDS = kinds_items()
 SENT = []
 SENT_LOCK = threading.Lock()
 STREAMED = set()
@@ -482,6 +503,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({"error": "no such route"}, 404)
 
     def chat_page(self, repo, cid, before):
+        if (repo, cid) == ("lanternroom", "c1"):
+            return {"agent": {"repo": repo, "id": cid, "who": "coordinator", "title": None, "mode": None},
+                    "source": "title", "why": None, "items": KINDS, "cursor": 1000, "transcript": "t1", "more": False}
         items = ITEMS
         if before:
             at = next((i for i, item in enumerate(items) if item["id"] == before), len(items))

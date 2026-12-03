@@ -9,10 +9,9 @@ answers, runs a task's actions and shows its diff and its tour, as the page does
 - **Left**, the sidebar, as bullpen web's page draws it (`web/src/page/side.js`,
   `sections.js`, `app.css`; see [The sidebar](#the-sidebar)).
 - **Right**, the chat of the row pressed, under a header with its title (a coordinator's is
-  "orchard's coordinator"), its ID and state, and a task's `⋯`: your messages and the coordinator's as
-  bubbles, what the agent said as Markdown, each run of tool calls as one line that opens
-  to its calls, dividers, errors, and the working line. Text can be selected across items
-  and copied. Scrolled to the top, it reads the 200 items before.
+  "orchard's coordinator"), its ID and state, and a task's `⋯`: its items as the page draws
+  them (see [The chat's items](#the-chats-items)), and the working line. Text can be selected
+  across items and copied. Scrolled to the top, it reads the 200 items before.
 - **The message box** under the chat, and the cards that ask at its end: see
   [Sending](#sending). Over it, the task's strip: see [The task's actions](#the-tasks-actions).
   Over the chat's right side, a task's diff: see [The diff](#the-diff). In the place of all of
@@ -20,10 +19,42 @@ answers, runs a task's actions and shows its diff and its tour, as the page does
   In it, when it's empty, what Claude Code suggests: see [The suggested
   message](#the-suggested-message).
 - **Not in it**: Open in Rex (left out for now), `>_`, a queued message's
-  Send now, the reviewer's chat, and the page's theme button and its `t`: light and dark
+  Send now, the reviewer's chat, the time under your messages (the app reads no time zone), and the page's theme button and its `t`: light and dark
   follow the system.
 - **⌘K and the page's keys**: see [Keys](#keys).
 - **Light and dark** follow the system, in Bullpen's colours from `web/src/page/themes.css`.
+
+## The chat's items
+
+Each kind the page draws (`web/src/page/chat.js`, `cards.js`, `app.css`) is drawn the same
+way, in `desktop/src/items.rs`:
+
+- **bullpen's news** (a line bullpen typed, or woke the coordinator with: "OR-7 is ready…",
+  "Your coordinator guide changed…") is a card: a rounded box on the sidebar's colour with a
+  line around it, padded 8 × 12; at its top left the mark of the task it names, 13 pt (the
+  row's own, from the snapshot: a working one turns), or the done dot when it names none or
+  one the sidebar doesn't list; then "bullpen" (11.5 pt semibold, the quietest ink) and its
+  first line, in ink when it names a task and links to that task's chat (pressed, it opens
+  that row as a press on its sidebar row does; the pointer is a hand over it and it's
+  underlined while the pointer is on it), in the second ink when it doesn't. Its other lines
+  (a diff, a guide's change) are under it in the monospace face, 12 pt, wrapped. The link is
+  the whole first line with "bullpen" before it, so a press on "bullpen" opens it too.
+- **The brief** it started from is a pill on the sidebar's colour: a page icon, "Started
+  from its brief" and the file's name (which gives way when it's narrow), or "Started by
+  bullpen".
+- **Your messages and the coordinator's** are bubbles on the right; the coordinator's says
+  whose it is in the accent ("c1, the coordinator"). A pasted text is a chip in it: a TXT
+  tile, "Pasted text, 2 lines" and its first line.
+- **A chat found by its title** says so under its first item, as the page does.
+- **A run of tool calls** is one line with how long it took ("2 s"), or, while one runs,
+  the working mark and what it does in the accent; opened, each call has its name, what it
+  did (in words for an agent or a described command, otherwise in the monospace face), ✓,
+  "failed" or "…", and its error and last lines under it, on a line down the left.
+- **A question** asked is a card: who asked ("OR-14 asked", amber while unanswered), each
+  question and its options with their numbers, the answer chosen on the amber fill (or
+  "Answered: …" when it's none of them). One not answered yet says to answer it in the card
+  at the chat's end (see [Sending](#sending)), or, when its pane doesn't show it, there.
+- **An error** is on the red fill; **dividers** ("Worked for 1 min 4 s") are as before.
 
 ## The sidebar
 
@@ -447,7 +478,8 @@ certificates).
   Default order, new, gone and back, renumbered, the latest 50), where a drag lands and how
   fast the list scrolls near its edges, a snapshot heard during a drag, what's kept and read
   back, merging a
-  chat's items, the stream's address, the generations, what's sent and when (one at a time,
+  chat's items, what a news item names and links to, a pasted part, a call in words, a
+  time said as the page says it, a question's answer, the stream's address, the generations, what's sent and when (one at a time,
   refused, unknown, Retry, Edit, its item), a prompt's presses, a POST's `Origin`, each
   state's action, the questions, an action's run to its `done` (another's, one before its
   answer, a refused drop asked again with `force`, one refused at once, one never done),
@@ -476,7 +508,11 @@ certificates).
   the next start with a coordinator gone, one new and one renumbered (`standin.py
   --moved`), then the first come back), opens a tool line, drags a
   selection, scrolls to the top, types and sends messages, has one refused and edits it, has
-  one queued (its item streamed before the answer) and taken in,
+  one queued (its item streamed before the answer) and taken in, reads a chat of each item
+  kind (`desktop/tests/check_news.py`, lanternroom's c1: news naming a task, with several
+  lines and naming none, its card's parts and colours light and dark, the link's hand and
+  the task's chat it opens; a pasted text's chip, a chat found by its title, an error, a
+  question answered, a tool line running) and the brief's pill,
   presses a prompt's option and answers a coordinator's question, checks each state's
   strip and `⋯`, opens and closes the menu, asks and cancels, accepts with `a`, closes,
   starts, resumes, drops, is refused and drops anyway, watches the running state, takes the

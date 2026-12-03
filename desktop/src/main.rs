@@ -11,6 +11,7 @@ mod diff;
 mod dock;
 mod fold;
 mod html;
+mod items;
 mod jump;
 mod jump_view;
 mod keylist;

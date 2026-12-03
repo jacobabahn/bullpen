@@ -16,10 +16,14 @@ const TURN: &[Beat] = &[
 ];
 
 pub fn mark(kind: &str, p: &Pal) -> El {
+    mark_at(kind, p, SIZE)
+}
+
+pub fn mark_at(kind: &str, p: &Pal, size: f32) -> El {
     match kind {
-        "review" => turning(p.blue_fill, p.blue, "M8 3a5 5 0 0 1 5 5"),
-        "working" | "c-working" => turning(p.track, p.ink2, "M8 3a5 5 0 0 1 4.3 2.5"),
-        _ => still(drawn(kind, p)),
+        "review" => turning(p.blue_fill, p.blue, "M8 3a5 5 0 0 1 5 5", size),
+        "working" | "c-working" => turning(p.track, p.ink2, "M8 3a5 5 0 0 1 4.3 2.5", size),
+        _ => still(drawn(kind, p), size),
     }
 }
 
@@ -73,12 +77,12 @@ fn dotted(mut shape: Shape, color: Color) -> Shape {
     shape
 }
 
-fn still(shape: Shape) -> El {
-    canvas(shape.view_box(SIZE, SIZE)).size(SIZE, SIZE)
+fn still(shape: Shape, size: f32) -> El {
+    canvas(shape.view_box(SIZE, SIZE)).size(size, size)
 }
 
-fn turning(track: Color, arc: Color, d: &str) -> El {
+fn turning(track: Color, arc: Color, d: &str, size: f32) -> El {
     let ring = Shape::new().stroke_svg(&ring(5.0), 2.0, LineCap::Butt, track);
     let arc = Shape::new().stroke_svg(d, 2.0, LineCap::Round, arc);
-    still(ring).child(still(arc).sequence(Sequence::new(TURN).repeating()))
+    still(ring, size).child(still(arc, size).sequence(Sequence::new(TURN).repeating()))
 }
