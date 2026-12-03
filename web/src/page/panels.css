@@ -3,9 +3,9 @@
 .switches { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .pswitch { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px 0 8px; border-radius: 99px; border: 1px solid var(--line-2);
   background: var(--raised); font: 600 12.5px/1 var(--round); color: var(--ink); cursor: pointer; }
-.pswitch .box { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid var(--ink-2); display: grid; place-items: center; }
-.pswitch[aria-pressed="true"] .box { background: var(--accent); border-color: var(--accent); }
-.pswitch[aria-pressed="true"] .box::after { content: ""; width: 7px; height: 4px; border: solid var(--on-primary); border-width: 0 0 1.8px 1.8px;
+.pswitch .pbox { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid var(--ink-2); display: grid; place-items: center; }
+.pswitch[aria-pressed="true"] .pbox { background: var(--accent); border-color: var(--accent); }
+.pswitch[aria-pressed="true"] .pbox::after { content: ""; width: 7px; height: 4px; border: solid var(--on-primary); border-width: 0 0 1.8px 1.8px;
   transform: rotate(-45deg) translate(1px, -1px); }
 .pswitch[aria-pressed="false"] { color: var(--ink-2); border-style: dashed; background: none; }
 @media (hover: hover) { .pswitch:hover { background-image: linear-gradient(var(--press), var(--press)); } }
@@ -49,12 +49,12 @@
 .mini td.bad { color: var(--red-ink); }
 .mini .rn { font-weight: 600; }
 
-.bk { font-size: 12.8px; }
+.bk { font-size: 12.8px; overflow-wrap: anywhere; }
 .bk + .bk { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
 .bk .rn { font-weight: 650; font-family: var(--round); }
-.bk .ln { display: flex; gap: 8px; align-items: baseline; margin-top: 2px; color: var(--ink-2); text-decoration: none; min-width: 0; }
-.bk .ln .tt { color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-.bk .ln b, .bk .ask b { font-weight: 600; }
+.bk .bline { display: flex; gap: 8px; align-items: baseline; margin-top: 2px; color: var(--ink-2); text-decoration: none; min-width: 0; }
+.bk .bline .tt { color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.bk .bline b, .bk .ask b { font-weight: 600; }
 .bk .ok { color: var(--green-ink); }
 .bk .bad { color: var(--red-ink); }
 .bk .note { color: var(--amber-ink); }
@@ -62,7 +62,7 @@
 .bk .ask .tt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bk .ask .q { font-weight: 600; color: var(--amber-ink); }
 .bk .ask .said { color: var(--ink-2); }
-@media (hover: hover) { .bk a.ln:hover .tt { text-decoration: underline; } }
+@media (hover: hover) { .bk a.bline:hover .tt { text-decoration: underline; } }
 
 .hline { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; font-size: 12.8px; line-height: 1.4; padding: 5px 0; color: var(--ink);
   text-decoration: none; overflow-wrap: anywhere; }

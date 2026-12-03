@@ -95,13 +95,13 @@ module.exports = {
     t.is("its items that ask, with Keep and Drop", await v.run(() => [...document.querySelectorAll('.bk[data-m="bk orchard"] .ask')].map((e) =>
       [e.querySelector(".tt").textContent, ...[...e.querySelectorAll("button")].map((b) => b.textContent)])),
     [["L7 Board flickers on resize (#12)", "Keep", "Drop"], ["L8 Sort the export by date", "Keep", "Drop"]]);
-    t.is("and the next", await v.text('.bk[data-m="bk orchard"] .ln:last-child'), "NextL5 Price history per item");
+    t.is("and the next", await v.text('.bk[data-m="bk orchard"] .bline:last-child'), "NextL5 Price history per item");
     t.is("bullpen's failing checks", await v.text('.bk[data-m="bk bullpen"] .pr .bad'), "checks fail");
     t.is("an empty backlog", await v.text('.bk[data-m="bk lanternroom"]'), "lanternroom 0 on the backlog");
     const many = panels().backlog;
     many.repos[0].asks = 14;
     await v.send("mission", { backlog: many });
-    await v.sees("past the first ten that ask", () => [...document.querySelectorAll('.bk[data-m="bk orchard"] .ln')].map((e) => e.textContent).includes(
+    await v.sees("past the first ten that ask", () => [...document.querySelectorAll('.bk[data-m="bk orchard"] .bline')].map((e) => e.textContent).includes(
       "and 12 more that ask: bullpen later lists them"), true);
   },
 
@@ -161,6 +161,20 @@ module.exports = {
     t.is("a phone's, one to a row", q > p, true);
     t.is("nothing sideways", await phone.sideways(), []);
     t.is("switches and ✕ big enough to press", await phone.small(".pswitch, .panel-h .btn"), []);
+  },
+
+  "A long line wraps inside its panel: a backlog that can't be read, a PR's title, a health line": async (t) => {
+    const long = "backlog.json doesn't parse: expected value at line 1 column 1 in /home/someone/.local/state/bullpen/repos/a-rather-long-repository-name/backlog.json";
+    const data = panels();
+    data.backlog.repos[2].error = long;
+    data.health.lines.push({ level: "warn", kind: "doctor", repo: null, id: null, text: `web: ${long}` });
+    for (const size of ["wide", "phone"]) {
+      const v = await t.open("#mission", { size, mission: data });
+      t.is(`${size}: the error wraps`, await v.run(() => { const e = document.querySelector('.bk[data-m="bk lanternroom"] .note');
+        return [e.textContent.length > 100, e.getClientRects().length && e.offsetHeight > 30, getComputedStyle(e).whiteSpace]; }), [true, true, "normal"]);
+      t.is(`${size}: no panel runs over`, await v.run(() => [...document.querySelectorAll(".panel, #fleet")].filter((e) => e.scrollWidth > e.clientWidth + 1)
+        .map((e) => e.dataset.m || e.id)), []);
+    }
   },
 
   "The panels' text is at least 4.5:1, light and dark": async (t) => {

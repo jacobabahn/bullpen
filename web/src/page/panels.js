@@ -51,7 +51,7 @@ function panelsEl() {
       h("div", { class: "switches", role: "group", "aria-label": "Panels shown" }, PANELS.map((p) => {
         const shown = on.includes(p);
         return h("button", { class: "pswitch", type: "button", "aria-pressed": String(shown), "data-panel": p.key, "data-m": `sw ${p.key}`,
-          title: shown ? `Hide ${p.name}` : `Show ${p.name}` }, h("span", { class: "box" }), p.name);
+          title: shown ? `Hide ${p.name}` : `Show ${p.name}` }, h("span", { class: "pbox" }), p.name);
       }))),
     on.length ? h("div", { class: "panels" }, on.map(panelEl)) : h("div", { class: "calm-line" }, "Every panel is off: a switch above shows it again."));
 }
@@ -162,16 +162,16 @@ function backlogRepo(r) {
     r.issues ? `${plural(r.issues, "issue")} to judge` : ""].filter(Boolean).join(" · ");
   const more = (r.asking || []).length < r.asks ? r.asks - (r.asking || []).length : 0;
   return h("div", { class: "bk", "data-m": `bk ${r.repo}` }, h("span", { class: "rn" }, r.repo), " ", h("span", { class: "pdim" }, words),
-    r.error ? h("div", { class: "ln note" }, r.error) : "",
+    r.error ? h("div", { class: "bline note" }, r.error) : "",
     (r.prs || []).map((pr) => prLine(r.repo, pr)),
     asking.map((i) => askLine(r.repo, i)),
-    more ? h("div", { class: "ln" }, `and ${more} more that ask: bullpen later lists them`) : "",
-    r.next ? h("div", { class: "ln" }, "Next", h("span", { class: "tt" }, h("b", {}, r.next.id), ` ${r.next.title}`)) : "");
+    more ? h("div", { class: "bline" }, `and ${more} more that ask: bullpen later lists them`) : "",
+    r.next ? h("div", { class: "bline" }, "Next", h("span", { class: "tt" }, h("b", {}, r.next.id), ` ${r.next.title}`)) : "");
 }
 
 function prLine(repo, pr) {
   const [cls, checks] = CHECKS[pr.checks] || ["", ""];
-  return h("a", { class: "ln pr", href: hashOf(repo, pr.id, "worker"), title: `${pr.id}: ${pr.title}`, "data-m": `pr ${repo}/${pr.id}` }, pr.name,
+  return h("a", { class: "bline pr", href: hashOf(repo, pr.id, "worker"), title: `${pr.id}: ${pr.title}`, "data-m": `pr ${repo}/${pr.id}` }, pr.name,
     h("span", { class: "tt" }, `${pr.id} ${pr.title}`), checks ? h("span", { class: cls }, checks) : "",
     pr.feedback ? h("span", { class: "note" }, plural(pr.feedback, "new comment")) : "");
 }
