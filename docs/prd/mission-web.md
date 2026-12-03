@@ -1,8 +1,9 @@
 # PRD: Mission control on the web, and the chief
 
-Status: proposed 2026-12-03 (BP-299). The person's four decisions (placement, a real
-agent, its authority, the panels) were made before this was written; the safeguards and
-everything marked **Yours** are proposals for the person to agree to. A static mock of
+Status: agreed 2026-12-03 (BP-299). The person's four decisions (placement, a real
+agent, its authority, the panels) were made before this was written; the safeguards were
+proposed with it, and the person agreed them, taking the recommendation on each question
+it left open ([decisions 42 to 49](#what-the-person-decided)). A static mock of
 the Mission view, light and dark, is in [`mission-web-mock/index.html`](mission-web-mock/index.html).
 
 ## Problem
@@ -98,7 +99,7 @@ safeguards the person sets, with every action in a log on the Mission view.
     waiting for the reset; else "Clear" and when the last one was hit and reset. Beside it,
     how many agents run now (workers, reviewers, coordinators, the chief), since that's what
     spends it. bullpen knows nothing of how close the account is to its limit before it's
-    hit (see [Open questions](#open-questions)).
+    hit (decision 45: a reliable source of it is a later task).
 12. **Throughput**, from `bullpen stats --json` in each repository: tasks closed in the
     last 7 days (accepted, closed, dropped), a bar a day across the fleet; the median time
     from added to closed; where the time went, as one bar of shares (working, in review,
@@ -153,8 +154,7 @@ safeguards the person sets, with every action in a log on the Mission view.
 ### The chief
 21. **One chief for the machine**, not per repository: an agent in a Rex session of its
     own, `chief`, with one pane, as mission control's is. `bullpen chief` goes to it in Rex,
-    starting it the first time (with a Rex key of its own, if the person wants one: see
-    [Open questions](#open-questions)); `bullpen chief up` starts it without going there;
+    starting it the first time (its Rex key is `cmd+;` `h`: decision 46); `bullpen chief up` starts it without going there;
     `bullpen chief up --here` makes the pane you're in the chief, as `up --here` does a
     coordinator. Where it runs is kept in `chief.json` in the state folder.
 22. **It runs in its own folder**, `~/.local/state/bullpen/chief/`, not in any repository's
@@ -228,7 +228,7 @@ safeguards the person sets, with every action in a log on the Mission view.
     a worker's chat. A news line about something the chief did says so ("BP-41 accepted
     by the chief"), so the coordinator, and the `accepted-elsewhere` row of its guide, know.
 
-### Safeguards (proposals for the person to agree to)
+### Safeguards
 30. **Some acts ask the person first**, by the `chief_asks` setting (global only). The
     command, run from the chief's pane, doesn't act: it records an **ask**
     (`chief/asks/A3.json`: the command, its repository and task, the rule that asked, the
@@ -248,12 +248,12 @@ safeguards the person sets, with every action in a log on the Mission view.
     `chief_asks` is a list of these rules by name (`accept-high`, `accept-open`,
     `accept-unreviewed`, `drop`, `keep-branch`, `revert`, `prompt-runs`, `force`), or
     `all` (the chief asks for everything it would do: a read-and-advise chief), or `none`.
-    **Yours.**
+    The list is the default (decision 42).
 31. **Standing orders, written by the person.** "Accept low-risk tasks review approved in
     tally" is the person's word for later, not the chief's idea. Such orders live in
     `chief/orders.md`, which the person edits (`bullpen chief orders --edit`) and the
     chief reads but never writes (decision 32). Without an order, the chief acts only when asked in
-    its chat. **Yours** whether to have them in the first version.
+    its chat. Not in the first version (decision 43): orders are a later task.
 32. **Never the chief's, at all**: changing settings (`config`, `chief_asks` included),
     rules, keys; `up --here` in a repository; pausing a coordinator's news; editing a
     brief's file or anything in the state folder; answering its own asks (`chief yes`
@@ -285,7 +285,7 @@ safeguards the person sets, with every action in a log on the Mission view.
     the chief and a coordinator can't act on one task at once, and rarely want to.
 36. **A brake on bursts**: more than 20 acts in 10 minutes puts the chief on hold by
     itself, with a line in Health and a news line to the chief. The number is
-    `chief_burst` (global). **Yours** whether to have it.
+    `chief_burst` (global): 20 in 10 minutes by default (decision 44).
 
 ### What the server needs
 37. **`/api/fleet` grows a `chief`** (`{state, session, since, hold, asks}`: working,
@@ -332,26 +332,27 @@ safeguards the person sets, with every action in a log on the Mission view.
     chief's pane runs the program `bullpen` runs now, as it does a coordinator's board,
     and that its waiter's hook is written.
 
-## Open questions
-1. **Which acts ask first** (decision 30): the default list, `all`, or `none`? The
-   recommendation is the list, with `all` the easy way to start cautious.
-2. **Standing orders** (decision 31): in the first version, or does the chief act only on
-   what's said in its chat? Recommended: later; the first version acts only when asked.
-3. **The brake on bursts** (decision 36): 20 in 10 minutes, another number, or none?
-4. **Usage before the limit.** bullpen only knows a limit once an agent hits it. Claude
-   Code shows the account's usage (`/usage`), but bullpen has no supported way to read
-   it. The panel could read it off a pane's screen, or the person could tell bullpen the
-   plan's window. Recommended: the panel says what's known for now, and a later task
-   looks for a reliable source.
-5. **A key in Rex** for the chief: wanted? `cmd+;` `c` is the coordinator's already;
-   `cmd+;` `h` (the head) is free.
-6. **Does Mission in Rex get the chief too?** Mission control in Rex has no panels by
-   decision; its `t` could type to the chief. Recommended: no, the page is where the
-   chief lives; `bullpen chief` goes to its pane.
-7. **The chief's command**: the coordinators' (`coordinator_cmd`) by default, with
-   `chief_cmd` for another model; or its own from the start?
-8. **Several machines**: one chief per state folder is one per machine; a fleet on two
-   machines has two. Fine for now?
+### What the person decided
+The person agreed this PRD on 2026-12-03 and took the recommendation on each question it
+left open:
+
+42. **Which acts ask first**: `chief_asks` defaults to the list in decision 30
+    (`accept-high`, `accept-open`, `accept-unreviewed`, `drop`, `keep-branch`, `revert`,
+    `prompt-runs`, `force`); `all` and `none` stay available.
+43. **No standing orders in the first version**: the chief acts only when asked in its
+    chat. Orders (decision 31) are a later task.
+44. **The brake on bursts**: 20 acts in 10 minutes (`chief_burst`).
+45. **Usage before the limit**: the usage panel says only what bullpen knows. bullpen
+    only knows a limit once an agent hits it, and has no supported way to read Claude
+    Code's `/usage`; a reliable source of usage before the limit is a later task.
+46. **A key in Rex**: `cmd+;` `h` (the head) goes to the chief, as `cmd+;` `c` goes to a
+    coordinator.
+47. **Mission in Rex doesn't get the chief**: mission control in Rex stays as it is; the
+    page is where the chief lives, and `bullpen chief` goes to its pane.
+48. **The chief's command**: the global `coordinator_cmd` by default, with `chief_cmd`
+    to choose another.
+49. **One chief per state folder**, so one per machine: a fleet on two machines has two.
+    Fine for now.
 
 ## The build
 Eight tasks, each built and accepted alone, in this order. M1 to M3 make Mission useful
