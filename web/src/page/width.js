@@ -220,7 +220,6 @@ function hideCol(c, on) {
 }
 const colWords = (c) => `${c.hidden ? "Show" : "Hide"} ${c.name}`;
 
-// ---------- its side ----------
 const otherSide = (c) => (c.at === "left" ? "right" : "left");
 function placeCol(c) {
   document.documentElement.classList.toggle(`${c.id}-${c.home === "left" ? "right" : "left"}`, c.at !== c.home);

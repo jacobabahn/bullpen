@@ -11,7 +11,6 @@ const roots = () => ["side-right", "chief-left"].filter((c) => document.document
 const slid = (v) => v.p.waitForFunction(() => !/-sliding/.test(document.documentElement.className));
 const rows = () => [...document.querySelectorAll("#pal-list .pal-row .tt")].map((x) => x.textContent);
 
-/** Whether each handle is on its column's edge that faces the main part (or the fleet). */
 function facing() {
   const r = (id) => document.getElementById(id).getBoundingClientRect(), root = document.documentElement.classList;
   const on = (grip, x) => r(grip).left <= x && x <= r(grip).right;
