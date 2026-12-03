@@ -433,6 +433,12 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
         <section class="block">
           <div class="fh"><h3>Inbox</h3><span class="sub">across 3 repositories, the longest waiting first</span></div>
           <div class="inbox">
+            <div class="ib stopped">
+              <span class="mk"><i data-m="stopped"></i></span>
+              <div><div class="l1"><span class="repo">shop</span><span class="id">BP-12</span><span class="t">Gift card balances</span></div>
+                <div class="d">Its agent exited. Resume continues its conversation.</div></div>
+              <div class="acts"><span class="age">31m</span><button class="btn small" type="button">Resume</button></div>
+            </div>
             <div class="ib wash needs">
               <span class="mk"><i data-m="needs"></i></span>
               <div><div class="l1"><span class="repo">shop</span><span class="id">BP-17</span><span class="t">Test the cart with vitest</span></div>
@@ -447,11 +453,11 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
               <div class="acts"><span class="age over">9m</span></div>
               <div class="opts"><button class="opt" type="button"><span class="kbd">1</span>Yes</button><button class="opt" type="button"><span class="kbd">2</span>No, and tell Claude what to do differently</button></div>
             </div>
-            <div class="ib stopped">
-              <span class="mk"><i data-m="stopped"></i></span>
-              <div><div class="l1"><span class="repo">shop</span><span class="id">BP-12</span><span class="t">Gift card balances</span></div>
-                <div class="d">Its agent exited. Resume continues its conversation.</div></div>
-              <div class="acts"><span class="age">31m</span><button class="btn small" type="button">Resume</button></div>
+            <div class="ib finished">
+              <span class="mk"><i data-m="finished"></i></span>
+              <div><div class="l1"><span class="repo">tally</span><span class="id">BP-38</span><span class="t">Time the import on a year of data</span></div>
+                <div class="d">Finished, nothing to merge: the timings are in briefs/BP-38-timings.md</div></div>
+              <div class="acts"><span class="age">1h</span><button class="btn small" type="button">Close</button></div>
             </div>
             <div class="ib ready">
               <span class="mk"><i data-m="ready"></i></span>
@@ -459,12 +465,6 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
                 <div class="d"><span class="risk-mark high"></span><b>High risk</b> · changes payments/webhook.rs · 212 lines in 6 files · PR #31, approved by full review</div></div>
               <div class="acts"><span class="age">18m</span><button class="btn small" type="button">Diff</button><button class="btn small go" type="button">Accept</button></div>
               <div class="askline"><b>The chief asks</b><span>to accept it, as you asked; its risk is high, so it waits for you.</span><button class="btn small ghost" type="button">Not now</button></div>
-            </div>
-            <div class="ib finished">
-              <span class="mk"><i data-m="finished"></i></span>
-              <div><div class="l1"><span class="repo">tally</span><span class="id">BP-38</span><span class="t">Time the import on a year of data</span></div>
-                <div class="d">Finished, nothing to merge: the timings are in briefs/BP-38-timings.md</div></div>
-              <div class="acts"><span class="age">1h</span><button class="btn small" type="button">Close</button></div>
             </div>
           </div>
         </section>
