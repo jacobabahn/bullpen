@@ -1,10 +1,12 @@
 //! The routes that act, and those the page reads before it acts (docs/prd/web.md,
-//! Routes): `POST /api/act/{repo}/{id}/{action}` (act.rs runs its command), Keep and Drop
-//! on a backlog item (`POST /api/later/{repo}/{item}/{keep|drop}`), the prompt a
+//! Routes): `POST /api/act/{repo}/{id}/{action}` (act.rs runs its command), the chief's,
+//! `POST /api/act/chief/{action}` and its asks' answers (chief.rs), Keep and Drop on a
+//! backlog item (`POST /api/later/{repo}/{item}/{keep|drop}`), the prompt a
 //! watched agent is at, a task's diff and its tour. Each is a few lines over act.rs,
 //! prompt.rs and diff.rs, behind the checks in auth.rs like every route.
 
 use crate::act::{self, Runner, Whose};
+use crate::chief;
 use crate::diff;
 use crate::markdown;
 use crate::prompt;
@@ -22,19 +24,26 @@ use std::sync::Arc;
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/prompt/{repo}/{id}", get(read_prompt))
+        .route("/api/prompt/chief", get(read_chief_prompt))
         .route("/api/diff/{repo}/{id}", get(read_diff))
         .route("/api/tour/{repo}/{id}", get(read_tour))
         .route("/api/act/{repo}/{id}/{action}", post(act)) // its own prefix: no read can take it
         .route("/api/later/{repo}/{item}/{action}", post(later))
+        .route("/api/act/chief/{action}", post(act_chief))
+        .route("/api/act/chief/asks/{ask}/{answer}", post(answer_ask))
 }
 
 fn refused(status: StatusCode, error: impl Into<String>) -> Response {
     Answer::refused(status, error).into_response()
 }
 
-/// Whom a route names, from the snapshot now; a 404 when it names nothing.
+/// Whom a route names, from the snapshot now; a 404 when it names nothing. The chief is
+/// named even before one was started, so Start can start it.
 fn named(app: &App, repo: &str, id: &str) -> Result<Whose, Answer> {
     let snapshot: Value = serde_json::from_str(&app.latest.borrow().json).unwrap_or_default();
+    if repo.is_empty() && id == "chief" {
+        return Ok(chief::whose(&snapshot, app.runner.state()));
+    }
     act::whose(&snapshot, repo, id)
         .ok_or_else(|| Answer::refused(StatusCode::NOT_FOUND, format!("no task or coordinator {id} in {repo}")))
 }
@@ -69,6 +78,15 @@ async fn act(
     Path((repo, id, action)): Path<(String, String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
+    act_on(app, repo, id, action, body).await
+}
+
+/// An action on the chief, as any agent's.
+async fn act_chief(State(app): State<App>, Path(action): Path<String>, Json(body): Json<Value>) -> Response {
+    act_on(app, String::new(), "chief".into(), action, body).await
+}
+
+async fn act_on(app: App, repo: String, id: String, action: String, body: Value) -> Response {
     if sends::is(&action) {
         // a task of its own: a request that's dropped (its connection lost) stops nothing
         let sent = tokio::spawn(send(app, repo, id, action, body)).await;
@@ -176,6 +194,49 @@ async fn run_send(app: &App, repo: &str, id: &str, action: &str, body: &Value) -
             status: 200,
             body: said.json(),
         },
+    }
+}
+
+/// The person's answer to one of the chief's asks: `chief yes A3` runs the act it asked
+/// for, so it ends as a `done` event (its `task` the ask); `chief no A3` answers at once.
+async fn answer_ask(
+    State(app): State<App>,
+    Path((ask, answer)): Path<(String, String)>,
+    _body: Json<Value>,
+) -> Response {
+    let args = match chief::answer(&ask, &answer) {
+        Ok(a) => a,
+        Err(e) => return refused(StatusCode::BAD_REQUEST, e),
+    };
+    let w = match named(&app, "", "chief") {
+        Ok(w) => Whose { id: ask.clone(), ..w },
+        Err(a) => return a.into_response(),
+    };
+    let claim = match app.runner.claim(&w.key(), &answer) {
+        Ok(c) => c,
+        Err(e) => return refused(StatusCode::CONFLICT, e),
+    };
+    if answer == "yes" {
+        let runner = app.runner.clone();
+        let name = runner.name();
+        let reply = json!({"ok": true, "running": true, "act": name});
+        tokio::task::spawn_blocking(move || {
+            let said = runner.run(&w.root, &args);
+            drop(claim);
+            runner.finished(&name, "", &ask, "yes", &said);
+        });
+        return Json(reply).into_response();
+    }
+    let said = run(&app.runner, &w, args).await;
+    drop(claim);
+    Json(said.json()).into_response()
+}
+
+/// The chief's prompt now: the card, or null.
+async fn read_chief_prompt(State(app): State<App>) -> Response {
+    match named(&app, "", "chief") {
+        Ok(w) => Json(prompt::read(&app.runner, &w).await).into_response(),
+        Err(a) => a.into_response(),
     }
 }
 

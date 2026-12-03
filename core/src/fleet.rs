@@ -22,10 +22,15 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-/// Every known repo whose checkout is still there, by state folder.
+mod chief;
+pub use chief::Chief;
+
+/// Every known repo whose checkout is still there, by state folder, and the chief, once
+/// one was started with this state folder.
 #[derive(Debug, Clone, Default)]
 pub struct Fleet {
     pub repos: Vec<RepoState>,
+    pub chief: Option<Chief>,
 }
 
 #[derive(Debug, Clone)]
@@ -135,8 +140,9 @@ impl Reader {
         for repo in repos(state)? {
             out.push(self.repo_state(state, repo));
         }
+        let chief = self.chief(state);
         self.forget_unused();
-        Ok(Fleet { repos: out })
+        Ok(Fleet { repos: out, chief })
     }
 
     /// One repo's tasks and what their agents are doing, from its state folder (dir,
@@ -378,7 +384,8 @@ impl Fleet {
     /// answer), all at once: each question is a Rex call of its own.
     pub fn ask_alive(&mut self, alive: impl Fn(&str, &str) -> Res<bool> + Sync) {
         let alive = &alive;
-        let cs: Vec<&mut Coordinator> = self.repos.iter_mut().flat_map(|r| r.coordinators.iter_mut()).collect();
+        let mut cs: Vec<&mut Coordinator> = self.repos.iter_mut().flat_map(|r| r.coordinators.iter_mut()).collect();
+        cs.extend(self.chief.as_mut().map(|c| &mut c.pane));
         std::thread::scope(|scope| {
             for c in cs {
                 scope.spawn(move || c.alive = Some(alive(&c.session, &c.block).unwrap_or(false)));
@@ -386,9 +393,13 @@ impl Fleet {
         });
     }
 
-    /// The whole snapshot as JSON: {"repos": [...]}, for `bullpen repos --json`.
+    /// The whole snapshot as JSON: {"repos": [...], "chief": {...} or null}, for `bullpen
+    /// repos --json`.
     pub fn to_json(&self) -> Value {
-        json!({"repos": self.repos.iter().map(RepoState::to_json).collect::<Vec<_>>()})
+        json!({
+            "repos": self.repos.iter().map(RepoState::to_json).collect::<Vec<_>>(),
+            "chief": self.chief.as_ref().map_or(Value::Null, Chief::to_json),
+        })
     }
 }
 

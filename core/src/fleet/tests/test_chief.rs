@@ -1,0 +1,65 @@
+use super::super::read;
+use crate::testenv::Env;
+use serde_json::{json, Value};
+
+fn write(path: std::path::PathBuf, v: Value) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, v.to_string()).unwrap();
+}
+
+#[test]
+fn no_chief_until_one_was_started() {
+    let _env = Env::new();
+    let fleet = read().unwrap();
+    assert!(fleet.chief.is_none());
+    assert_eq!(fleet.to_json()["chief"], Value::Null);
+}
+
+#[test]
+fn its_pane_conversation_hold_waiting_asks_and_log() {
+    let env = Env::new();
+    let state = env.state();
+    write(
+        state.join("chief.json"),
+        json!({"session": "chief", "block": "b9", "chat": "c0ffee", "started": "2026-12-03T14:00:00"}),
+    );
+    write(
+        state.join("doing/b9.json"),
+        json!({"state": "working", "text": "reading tally's news"}),
+    );
+    write(
+        state.join("chief/hold.json"),
+        json!({"since": "2026-12-03T14:02:00", "by": "person"}),
+    );
+    write(state.join("chief/asks/A1.json"), json!({"id": "A1", "answer": "yes"}));
+    write(state.join("chief/asks/A2.json"), json!({"id": "A2", "answer": null}));
+    write(state.join("chief/asks/A3.json"), json!({"id": "A3", "answer": null}));
+    std::fs::write(state.join("chief/log.jsonl"), "{\"act\": \"say\"}\n").unwrap();
+    let mut fleet = read().unwrap();
+    fleet.ask_alive(|session, block| Ok(session == "chief" && block == "b9"));
+    let c = fleet.to_json()["chief"].clone();
+    assert_eq!(c["state"], "working");
+    assert_eq!(c["text"], "reading tally's news");
+    assert_eq!(c["chat"], json!({"session": "c0ffee", "since": "2026-12-03T14:00:00"}));
+    assert_eq!(c["hold"]["by"], "person");
+    assert_eq!(c["asks"], 2);
+    assert_eq!(c["log"], 15);
+    assert_eq!(c["folder"], state.join("chief").display().to_string());
+    fleet.ask_alive(|_, _| Ok(false));
+    assert_eq!(fleet.to_json()["chief"]["state"], "gone");
+}
+
+#[test]
+fn its_conversation_since_its_last_turn_once_its_hook_said() {
+    let env = Env::new();
+    write(
+        env.state().join("chief.json"),
+        json!({"block": "b9", "chat": "c0ffee", "chat_at": "2026-12-03T15:00:00", "started": "2026-12-03T14:00:00"}),
+    );
+    let c = read().unwrap().to_json()["chief"].clone();
+    assert_eq!(c["chat"]["since"], "2026-12-03T15:00:00");
+    assert_eq!(
+        (c["hold"].clone(), c["asks"].clone(), c["log"].clone()),
+        (Value::Null, json!(0), json!(0))
+    );
+}

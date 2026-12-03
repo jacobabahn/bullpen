@@ -6,7 +6,9 @@
 //! transcript made or changed; while the watched agent is blocked, its `prompt` card
 //! (prompt.rs); the message Claude Code suggests sending it, or null (suggestions.rs);
 //! whether it's working, `working` (workings.rs), or with `screen=1` in its place the
-//! `screen` event: the pane's screen each time its poll reads it changed (screens.rs); and a `done` for each slow action that ends (act.rs),
+//! `screen` event: the pane's screen each time its poll reads it changed (screens.rs); with
+//! the chief's chat (`watch=chief`) its asks that wait (`asks`) and the newest of its log
+//! (`chief-log`), on connecting and when they change (chief.rs); and a `done` for each slow action that ends (act.rs),
 //! for any task. Each event's id says where the stream is (resume.rs): one opened again
 //! from it has what it missed, once.
 
@@ -52,6 +54,8 @@ pub enum Out {
     Working(Value),
     Done(Done),
     Mission(String),
+    Asks(Value),
+    ChiefLog(Value),
     Ping,
 }
 
@@ -81,6 +85,10 @@ pub fn stream(
         } else {
             let working = app.workings.watch(&w.target);
             tokio::spawn(follow_poll(working, Out::Working, tx.clone()));
+        }
+        if w.target.is_chief() {
+            tokio::spawn(follow_poll(app.asks.watch(), Out::Asks, tx.clone()));
+            tokio::spawn(follow_log(latest.clone(), tx.clone()));
         }
         let suggested = app.suggestions.watch(&w.target);
         tokio::spawn(follow_poll(suggested, Out::Suggestion, tx.clone()));
@@ -132,6 +140,8 @@ fn event(at: &mut At, out: Out) -> Event {
             ("done", line(&v))
         }
         Out::Mission(json) => ("mission", json),
+        Out::Asks(v) => ("asks", line(&v)),
+        Out::ChiefLog(v) => ("chief-log", line(&v)),
         Out::Ping => ("ping", "{}".into()),
     };
     Event::default().event(name).id(at.id()).data(data)
@@ -339,6 +349,39 @@ async fn follow_poll(mut watching: polls::Watching, out: fn(Value) -> Out, tx: m
                     let _ = tx.send(out((*v).clone())).await;
                 }
             }
+        }
+    }
+}
+
+/// Send the newest page of the chief's log on connecting, and again each time the snapshot
+/// says it grew, until the stream goes.
+async fn follow_log(mut latest: Latest, tx: mpsc::Sender<Out>) {
+    let mut sent: Option<u64> = None;
+    loop {
+        let (folder, size) = {
+            let snapshot: Value = serde_json::from_str(&latest.borrow_and_update().json).unwrap_or_default();
+            (
+                crate::chief::folder(&snapshot),
+                snapshot["chief"]["log"].as_u64().unwrap_or(0),
+            )
+        };
+        if sent != Some(size) {
+            let page = match folder {
+                Some(f) => tokio::task::spawn_blocking(move || crate::chief::log_page(&f, None))
+                    .await
+                    .ok(),
+                None => Some(json!({"entries": [], "more": false})),
+            };
+            if let Some(page) = page {
+                if tx.send(Out::ChiefLog(page)).await.is_err() {
+                    return;
+                }
+                sent = Some(size);
+            }
+        }
+        tokio::select! {
+            _ = tx.closed() => return,
+            changed = latest.changed() => if changed.is_err() { return },
         }
     }
 }

@@ -39,8 +39,24 @@ impl Target {
         })
     }
 
-    /// From `/events?watch={repo}/{id}[/{who}]`.
+    /// The chief's chat (chief.rs): no repository's.
+    pub fn chief() -> Target {
+        Target {
+            repo: String::new(),
+            id: "chief".into(),
+            reviewer: false,
+        }
+    }
+
+    pub fn is_chief(&self) -> bool {
+        self.repo.is_empty() && self.id == "chief"
+    }
+
+    /// From `/events?watch={repo}/{id}[/{who}]`, or `watch=chief`.
     pub fn watched(watch: &str) -> Option<Target> {
+        if watch == "chief" {
+            return Some(Target::chief());
+        }
         let mut parts = watch.split('/');
         let (repo, id) = (parts.next()?, parts.next()?);
         let who = parts.next();
@@ -85,6 +101,9 @@ pub enum Missing {
 
 /// Where the chat is, from the snapshot as the page has it (fleet.rs's JSON).
 pub fn locate(snapshot: &Value, t: &Target) -> Result<Where, Missing> {
+    if t.is_chief() {
+        return chief(snapshot);
+    }
     let repos = snapshot.get("repos").and_then(Value::as_array);
     let repo = repos
         .into_iter()
@@ -127,6 +146,24 @@ pub fn locate(snapshot: &Value, t: &Target) -> Result<Where, Missing> {
         cwd: task.get("worktree").and_then(Value::as_str).unwrap_or("").into(),
         agy: bullpen_core::task::runs_agy(runs).then_some(dir),
         since: None,
+    })
+}
+
+/// The chief's chat: its own conversation, in its folder, named `bullpen: chief`.
+fn chief(snapshot: &Value) -> Result<Where, Missing> {
+    let c = &snapshot["chief"];
+    if !c.is_object() {
+        return Err(Missing::Unknown(
+            "no chief has started: Start the chief starts one".into(),
+        ));
+    }
+    Ok(Where {
+        agent: json!({"repo": "", "id": "chief", "who": "chief"}),
+        whose: Agent::Coordinator("chief".into()),
+        chat: text(&c["chat"], "session").into(),
+        cwd: text(c, "folder").into(),
+        agy: None,
+        since: parse(text(&c["chat"], "since")).map(SystemTime::from),
     })
 }
 

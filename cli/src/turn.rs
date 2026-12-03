@@ -1,4 +1,4 @@
-//! `_turn`: whether a task's worker or reviewer, or a coordinator, is working in a turn now,
+//! `_turn`: whether a task's worker or reviewer, a coordinator, or the chief, is working in a turn now,
 //! as JSON, for bullpen web's working line: `{secs, line, doing, tool}` (each null when it
 //! isn't known; `line`, whether its line is on the screen), `false` when no turn runs, `null`
 //! when that isn't known. It only reads the pane.
@@ -10,7 +10,7 @@ use crate::go::repo_or_here;
 use crate::host::{Agent, Running, Turn};
 use crate::news::wake::{by_wait, has_waiter};
 use crate::say::which;
-use crate::whose_pane::{named, Pane, COORDINATOR, REPO};
+use crate::whose_pane::{chief, named, Pane, CHIEF, COORDINATOR, REPO};
 use bullpen_core::json::dumps_line;
 use bullpen_core::Res;
 use serde_json::{json, Value};
@@ -19,12 +19,14 @@ const TURN: &[Arg] = &[
     pos("id", Nargs::Maybe, "the task, like BP-3 (none with --coordinator)"),
     flag("--review", "its reviewer's, not its worker's"),
     COORDINATOR,
+    CHIEF,
     REPO,
 ];
 
 pub fn cmd_turn(argv: &[String]) -> Res<i32> {
     let a = Args::parse("_turn", argv, TURN);
     let agent = match (a.arg("id"), a.opt("--coordinator")) {
+        _ if a.flag("--chief") => chief("_turn", TURN, &a, false)?.expect("--chief"),
         (None, Some(cid)) => its_coordinator(&a, cid)?,
         _ => match named("_turn", TURN, &a)? {
             (_, Pane::Task(t)) if a.flag("--review") => agent(&t, "reviewer"),

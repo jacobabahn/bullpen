@@ -9,6 +9,7 @@ mod act;
 mod act_routes;
 mod auth;
 mod chat;
+mod chief;
 mod diff;
 mod events;
 mod fleet;
@@ -99,6 +100,7 @@ fn run(argv: &[String]) -> Result<(), String> {
                 },
                 snapshot.clone(),
             ),
+            asks: chief::Asks::new(runner.clone(), snapshot.clone()),
             latest: snapshot,
             transcripts,
             runner,

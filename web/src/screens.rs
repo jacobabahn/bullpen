@@ -39,6 +39,8 @@ struct Reader {
 #[derive(Debug, PartialEq)]
 pub struct Pane {
     root: String,
+    /// `--repo ROOT` names its repository (the chief's is no repository's)
+    in_repo: bool,
     named: Vec<String>,
     reviewer: bool,
     who: &'static str,
@@ -139,7 +141,9 @@ impl Pane {
     fn args(&self, cmd: &str, more: &[&str]) -> Vec<String> {
         let mut args = vec![cmd.to_string()];
         args.extend(self.named.iter().cloned());
-        args.extend(["--repo".to_string(), self.root.clone()]);
+        if self.in_repo {
+            args.extend(["--repo".to_string(), self.root.clone()]);
+        }
         args.extend(more.iter().map(|m| m.to_string()));
         args
     }
@@ -159,6 +163,16 @@ fn same(a: &Value, b: &Value) -> bool {
 /// the chat's (chat::locate).
 pub fn pane(snapshot: &Value, t: &Target) -> Result<Pane, Missing> {
     let place = chat::locate(snapshot, t)?;
+    if t.is_chief() {
+        return Ok(Pane {
+            root: place.cwd.display().to_string(),
+            in_repo: false,
+            named: vec!["--chief".into()],
+            reviewer: false,
+            who: "chief",
+            at_prompt: snapshot["chief"]["state"] == "blocked",
+        });
+    }
     let repos = snapshot.get("repos").and_then(Value::as_array).into_iter().flatten();
     let repo = repos
         .into_iter()
@@ -172,6 +186,7 @@ pub fn pane(snapshot: &Value, t: &Target) -> Result<Pane, Missing> {
             .any(|c| c["id"] == t.id.as_str() && c["group"] == "needs");
         return Ok(Pane {
             root,
+            in_repo: true,
             named: vec!["--coordinator".into(), t.id.clone()],
             reviewer: false,
             who: "coordinator",
@@ -190,6 +205,7 @@ pub fn pane(snapshot: &Value, t: &Target) -> Result<Pane, Missing> {
     });
     Ok(Pane {
         root,
+        in_repo: true,
         named: vec![t.id.clone()],
         reviewer: t.reviewer,
         who,

@@ -110,6 +110,10 @@ fn read(runner: &Runner, snapshot: &Value, t: &Target, was: &Read, began: bool) 
 
 fn args(w: &act::Whose, t: &Target) -> Vec<String> {
     let mut args = vec!["_turn".to_string()];
+    if w.is_chief() {
+        args.push("--chief".into());
+        return args;
+    }
     if w.coordinator.is_some() {
         args.push("--coordinator".into());
     } else if t.reviewer {

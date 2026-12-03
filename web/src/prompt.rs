@@ -21,6 +21,9 @@ const CONTEXT: usize = 8;
 
 /// The arguments of `bullpen prompt` for it.
 pub fn args(w: &Whose) -> Vec<String> {
+    if w.is_chief() {
+        return vec!["prompt".into(), "--chief".into()];
+    }
     match &w.coordinator {
         Some(_) => vec!["prompt".into(), "--coordinator".into(), w.id.clone()],
         None => vec!["prompt".into(), w.id.clone()],
@@ -128,8 +131,11 @@ pub fn plain(line: &str) -> String {
 }
 
 /// Whether the watched agent is blocked at a prompt now, by the snapshot: a task
-/// stopped at one (its worker's or its reviewer's), or a coordinator blocked.
+/// stopped at one (its worker's or its reviewer's), or a coordinator (or the chief) blocked.
 pub fn blocked(snapshot: &Value, w: &Whose) -> bool {
+    if w.is_chief() {
+        return snapshot["chief"]["state"] == "blocked";
+    }
     let Some(r) = snapshot["repos"]
         .as_array()
         .into_iter()

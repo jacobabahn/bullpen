@@ -1,8 +1,8 @@
 //! The snapshot the page's sidebar draws (`/api/fleet`, the `fleet` event): `bullpen
 //! repos --json`'s shape (bullpen_core::fleet), with each task's and coordinator's group
 //! (`needs`, `active`, `done`), what accepting or dropping it asks first, each
-//! coordinator's own conversation, each repository's `running` against `max_running`, and
-//! the tasks closed in the last two days. A thread reads
+//! coordinator's own conversation, each repository's `running` against `max_running`, the
+//! tasks closed in the last two days, and the chief, once one was started (core's fleet/chief.rs). A thread reads
 //! it again 100 ms after the state folder changes (watch.rs), and once a second in case
 //! a change was missed, through a kept Reader that reads a file again only when it
 //! changed. Whether a coordinator's pane is alive is Rex's to say: `bullpen repos --json`
@@ -46,7 +46,8 @@ pub type Latest = watch::Receiver<Arc<Snapshot>>;
 pub enum Heard {
     /// something under the state folder changed
     Changed,
-    /// coordinators' liveness: (repo's state folder, coordinator's ID) -> alive
+    /// coordinators' liveness: (repo's state folder, coordinator's ID) -> alive; the
+    /// chief's is ("", "chief")
     Alive(HashMap<(String, String), bool>),
 }
 
@@ -113,6 +114,9 @@ fn read(reader: &mut Reader, state: &Path, alive: &HashMap<(String, String), boo
                     c.alive = alive.get(&(dir.clone(), c.id.clone())).copied();
                 }
             }
+            if let Some(c) = fleet.chief.as_mut() {
+                c.pane.alive = alive.get(&(String::new(), "chief".into())).copied();
+            }
             snapshot(&fleet, now())
         }
         Err(e) => json!({"repos": [], "error": e.0}),
@@ -125,7 +129,8 @@ fn read(reader: &mut Reader, state: &Path, alive: &HashMap<(String, String), boo
 /// after the open ones.
 pub fn snapshot(fleet: &Fleet, at: Stamp) -> Value {
     let repos: Vec<Value> = fleet.repos.iter().map(|r| repo(r, at)).collect();
-    json!({ "repos": repos })
+    let chief = fleet.chief.as_ref().map_or(Value::Null, |c| c.to_json());
+    json!({ "repos": repos, "chief": chief })
 }
 
 fn repo(r: &RepoState, at: Stamp) -> Value {
@@ -273,6 +278,9 @@ fn alive(state: &Path, bullpen: &Path) -> Option<HashMap<(String, String), bool>
                 map.insert((dir.to_string(), id.to_string()), a);
             }
         }
+    }
+    if let Some(a) = v["chief"]["alive"].as_bool() {
+        map.insert((String::new(), "chief".into()), a);
     }
     Some(map)
 }

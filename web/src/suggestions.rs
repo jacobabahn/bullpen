@@ -52,6 +52,10 @@ fn read(runner: &Runner, snapshot: &Value, t: &Target) -> Option<Value> {
 
 fn args(w: &act::Whose) -> Vec<String> {
     let mut args = vec!["_suggestion".to_string()];
+    if w.is_chief() {
+        args.push("--chief".into());
+        return args;
+    }
     if w.coordinator.is_some() {
         args.push("--coordinator".into());
     }
@@ -61,8 +65,11 @@ fn args(w: &act::Whose) -> Vec<String> {
 
 /// May the agent be idle, as far as the snapshot says? A worker isn't while its task is
 /// queued, working (but for one its coordinator saw to where it stands: `ok`) or closed, or
-/// it's stopped at a prompt; a coordinator only when its word is idle.
+/// it's stopped at a prompt; a coordinator (or the chief) only when its word is idle.
 pub fn may_be_idle(snapshot: &Value, t: &Target) -> bool {
+    if t.is_chief() {
+        return snapshot["chief"]["state"] == "idle";
+    }
     let repos = snapshot["repos"].as_array().into_iter().flatten();
     let Some(repo) = repos.into_iter().find(|r| r["name"] == t.repo.as_str()) else {
         return false;

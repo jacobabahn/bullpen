@@ -24,7 +24,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// What the routes share: the snapshot, the transcripts read, what runs bullpen's
-/// commands for the page (act.rs), what was sent from it (sends.rs), and the screens, suggestions and turns polled.
+/// commands for the page (act.rs), what was sent from it (sends.rs), the screens,
+/// suggestions and turns polled, Mission's panels, and the chief's asks polled (chief.rs).
 #[derive(Clone)]
 pub struct App {
     pub latest: Latest,
@@ -35,6 +36,7 @@ pub struct App {
     pub suggestions: Suggestions,
     pub workings: Workings,
     pub mission: Arc<Mission>,
+    pub asks: crate::chief::Asks,
 }
 
 impl FromRef<App> for Latest {
@@ -47,7 +49,11 @@ pub fn app(gate: Arc<Gate>, app: App) -> Router {
     Router::new()
         .route("/api/fleet", get(fleet))
         .route("/api/chat/{repo}/{id}", get(chat_page))
+        .route("/api/chat/chief", get(chief_chat))
         .route("/api/screen/{repo}/{id}", get(screen))
+        .route("/api/screen/chief", get(chief_screen))
+        .route("/api/chief/log", get(chief_log))
+        .route("/api/chief/asks", get(chief_asks))
         .route("/api/mission", get(mission_panels))
         .route("/api/mission/check", post(check_now))
         .route("/events", get(stream))
@@ -70,17 +76,25 @@ async fn chat_page(
     Path((repo, id)): Path<(String, String)>,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
-    let target = match Target::new(&repo, &id, q.get("who").map(String::as_str)) {
-        Ok(t) => t,
-        Err(e) => return refused(StatusCode::BAD_REQUEST, e),
-    };
+    match Target::new(&repo, &id, q.get("who").map(String::as_str)) {
+        Ok(t) => chat_of(app, t, q.get("before").cloned()).await,
+        Err(e) => refused(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+/// A page of the chief's chat, as any agent's.
+async fn chief_chat(State(app): State<App>, Query(q): Query<HashMap<String, String>>) -> Response {
+    chat_of(app, Target::chief(), q.get("before").cloned()).await
+}
+
+async fn chat_of(app: App, target: Target, before: Option<String>) -> Response {
     let snapshot: Value = serde_json::from_str(&app.latest.borrow().json).unwrap_or_default();
     let place = match chat::locate(&snapshot, &target) {
         Ok(p) => p,
         Err(Missing::Unknown(e)) => return refused(StatusCode::NOT_FOUND, e),
         Err(Missing::Wrong(e)) => return refused(StatusCode::BAD_REQUEST, e),
     };
-    let before = q.get("before").cloned();
+    let asked = before.clone().unwrap_or_default();
     let read = tokio::task::spawn_blocking(move || {
         let (path, source) = match place.find() {
             Ok(found) => found,
@@ -94,7 +108,7 @@ async fn chat_page(
     });
     match read.await {
         Ok(Some(answer)) => Json(answer).into_response(),
-        Ok(None) => refused(StatusCode::NOT_FOUND, format!("no item {} in this chat", q["before"])),
+        Ok(None) => refused(StatusCode::NOT_FOUND, format!("no item {asked} in this chat")),
         Err(e) => refused(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -105,14 +119,57 @@ async fn screen(
     Path((repo, id)): Path<(String, String)>,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
-    let target = match Target::new(&repo, &id, q.get("who").map(String::as_str)) {
-        Ok(t) => t,
-        Err(e) => return refused(StatusCode::BAD_REQUEST, e),
-    };
+    match Target::new(&repo, &id, q.get("who").map(String::as_str)) {
+        Ok(t) => screen_of(app, t).await,
+        Err(e) => refused(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+async fn chief_screen(State(app): State<App>) -> Response {
+    screen_of(app, Target::chief()).await
+}
+
+async fn screen_of(app: App, target: Target) -> Response {
     match tokio::task::spawn_blocking(move || app.screens.read(&target)).await {
         Ok(Ok(v)) => Json(v).into_response(),
         Ok(Err(Missing::Unknown(e))) => refused(StatusCode::NOT_FOUND, e),
         Ok(Err(Missing::Wrong(e))) => refused(StatusCode::BAD_REQUEST, e),
+        Err(e) => refused(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// A page of the chief's log, newest first: the last, or those before the entry at `before`.
+async fn chief_log(State(app): State<App>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let before = match q.get("before").map(|b| b.parse::<u64>()) {
+        None => None,
+        Some(Ok(b)) => Some(b),
+        Some(Err(_)) => {
+            return refused(
+                StatusCode::BAD_REQUEST,
+                "before is where an entry starts: a number".into(),
+            )
+        }
+    };
+    let snapshot: Value = serde_json::from_str(&app.latest.borrow().json).unwrap_or_default();
+    let Some(folder) = crate::chief::folder(&snapshot) else {
+        return Json(json!({"entries": [], "more": false})).into_response();
+    };
+    match tokio::task::spawn_blocking(move || crate::chief::log_page(&folder, before)).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => refused(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// The chief's asks that wait, with `void`.
+async fn chief_asks(State(app): State<App>) -> Response {
+    let snapshot: Value = serde_json::from_str(&app.latest.borrow().json).unwrap_or_default();
+    let runner = app.runner.clone();
+    match tokio::task::spawn_blocking(move || crate::chief::waiting(&runner, &snapshot)).await {
+        Ok(Some(v)) => Json(v).into_response(),
+        Ok(None) => refused(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "the chief's asks couldn't be read".into(),
+        ),
         Err(e) => refused(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -142,7 +199,7 @@ fn refused(status: StatusCode, error: String) -> Response {
     (status, Json(json!({ "error": error }))).into_response()
 }
 
-/// The event stream, with the chat `watch` names (`{repo}/{id}[/{who}]`), from the
+/// The event stream, with the chat `watch` names (`{repo}/{id}[/{who}]`, or `chief`), from the
 /// offset `cursor` a page of it (of the transcript `transcript`, found as `source` says)
 /// was read to, and with `screen=1` its pane's screen. A stream the browser opens again by itself sends the
 /// `Last-Event-ID` it got to, which has all of that as it is now; one the page opens

@@ -63,6 +63,7 @@ fn a_line_per_repository() {
     let none = repo_state("new", vec![], Counts::default(), 0);
     let fleet = Fleet {
         repos: vec![shop, web, quiet, none],
+        chief: None,
     };
     assert_eq!(
         repo_lines(&fleet),

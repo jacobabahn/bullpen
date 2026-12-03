@@ -69,6 +69,11 @@ impl Runner {
         }
     }
 
+    /// The state folder it runs bullpen's commands with.
+    pub fn state(&self) -> &Path {
+        &self.state
+    }
+
     /// Run `bullpen ARGS` in the folder (blocking): what it said.
     pub fn run(&self, cwd: &Path, args: &[String]) -> Said {
         let out = Command::new(&self.bullpen)
@@ -216,6 +221,11 @@ impl Whose {
     pub fn key(&self) -> String {
         format!("{}/{}", self.repo, self.id)
     }
+
+    /// The chief's (chief.rs): no repository's, its ID `chief`.
+    pub fn is_chief(&self) -> bool {
+        self.repo.is_empty() && self.id == "chief"
+    }
 }
 
 pub fn whose_up(snapshot: &Value, repo: &str, id: &str) -> Option<(Whose, Option<String>)> {
@@ -276,8 +286,13 @@ pub fn up(session: Option<String>) -> Vec<String> {
     v
 }
 
-/// The repo named and its task or coordinator id, from the snapshot as the page has it.
+/// The repo named and its task or coordinator id, from the snapshot as the page has it;
+/// or with no repo, the chief (`chief`), once one was started.
 pub fn whose(snapshot: &Value, repo: &str, id: &str) -> Option<Whose> {
+    if repo.is_empty() {
+        return (id == "chief" && crate::chief::folder(snapshot).is_some())
+            .then(|| crate::chief::whose(snapshot, Path::new("")));
+    }
     let r = snapshot["repos"].as_array()?.iter().find(|r| r["name"] == repo)?;
     let root = PathBuf::from(r["root"].as_str()?);
     let coordinators = r["coordinators"].as_array().into_iter().flatten();
@@ -306,6 +321,9 @@ pub fn one_line(text: &str) -> String {
 
 /// The command an action runs, from the request's body; Err for a request that's wrong.
 pub fn command(action: &str, w: &Whose, body: &Value) -> Result<Vec<String>, String> {
+    if w.is_chief() {
+        return crate::chief::command(action, body);
+    }
     let id = w.id.clone();
     let text = || -> Result<String, String> {
         let t = one_line(body["text"].as_str().unwrap_or(""));
@@ -426,7 +444,7 @@ fn done(action: &str) -> String {
 }
 
 /// A prompt's option: its number, or y or n.
-fn is_key(k: &str) -> bool {
+pub fn is_key(k: &str) -> bool {
     matches!(k, "y" | "n") || (1..=2).contains(&k.len()) && k.chars().all(|c| c.is_ascii_digit())
 }
 

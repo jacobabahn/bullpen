@@ -1,8 +1,8 @@
 //! `peek`: the end of a worker's screen (start.py's cmd_peek), or of its reviewer's
-//! (`peek --review`), or of a coordinator's (`peek --coordinator c1`).
+//! (`peek --review`), or of a coordinator's (`peek --coordinator c1`), or the chief's (`peek --chief`).
 
 use crate::args::{flag, pos, usage_error, value, Arg, Args, Nargs};
-use crate::whose_pane::{named, Pane, COORDINATOR, REPO};
+use crate::whose_pane::{chief, named, Pane, CHIEF, COORDINATOR, REPO};
 use bullpen_core::json::s;
 use bullpen_core::{fail, Res};
 
@@ -12,6 +12,7 @@ const PEEK: &[Arg] = &[
     flag("--vt", "keep the screen's colours, as terminal escape codes"),
     flag("--review", "the task's reviewer, not its worker"),
     COORDINATOR,
+    CHIEF,
     REPO,
 ];
 
@@ -48,8 +49,15 @@ pub fn cmd_peek(argv: &[String]) -> Res<i32> {
         },
     };
     let review = a.flag("--review");
-    if review && a.opt("--coordinator").is_some() {
-        usage_error("peek", PEEK, "--review is a task's reviewer: not with --coordinator");
+    if review && (a.opt("--coordinator").is_some() || a.flag("--chief")) {
+        usage_error(
+            "peek",
+            PEEK,
+            "--review is a task's reviewer: not with --coordinator or --chief",
+        );
+    }
+    if let Some(agent) = chief("peek", PEEK, &a, true)? {
+        return show(&a, &agent, n);
     }
     let t = match named("peek", PEEK, &a)? {
         (_, Pane::Task(t)) => t,

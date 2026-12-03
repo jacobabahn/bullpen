@@ -1,7 +1,8 @@
 //! Whose pane `prompt`, `answer` and `peek` work on: a task's (its ID), or with
-//! `--coordinator cN` a coordinator's own, in this repository or the one `--repo` names.
+//! `--coordinator cN` a coordinator's own, in this repository or the one `--repo` names;
+//! or with `--chief` the chief's (`chief`), for bullpen web's chief column.
 
-use crate::args::{usage_error, value, Arg, Args};
+use crate::args::{flag, usage_error, value, Arg, Args};
 use crate::go::repo_or_here;
 use crate::host::Agent;
 use bullpen_core::json::Obj;
@@ -18,6 +19,8 @@ pub const REPO: Arg = value(
     "REPO",
     "the repository (default: the pane's, else this folder's)",
 );
+
+pub const CHIEF: Arg = flag("--chief", "the chief's pane, in place of a task's");
 
 pub enum Pane {
     /// a task, by its ID
@@ -49,4 +52,29 @@ pub fn named(cmd: &str, spec: &[Arg], a: &Args) -> Res<(Repo, Pane)> {
             Ok((repo, Pane::Coordinator(cid, Agent::of(&c))))
         }
     }
+}
+
+/// With `--chief`, the chief's agent (never with a task's ID or `--coordinator`), as its
+/// record has it: `running`, only when its pane is there (else it fails); else as it's
+/// recorded, Rex not asked, for what runs every second. None without `--chief`.
+pub fn chief(cmd: &str, spec: &[Arg], a: &Args, running: bool) -> Res<Option<Agent>> {
+    if !a.flag("--chief") {
+        return Ok(None);
+    }
+    if a.arg("id").is_some() || a.opt("--coordinator").is_some() {
+        usage_error(
+            cmd,
+            spec,
+            "--chief is the chief's pane: not with a task's ID or --coordinator",
+        );
+    }
+    let rec = match running {
+        true => match crate::chief::running()? {
+            Some(rec) => rec,
+            None => return bullpen_core::fail("no chief is running: `bullpen chief up` starts one"),
+        },
+        false => crate::chief::record(),
+    };
+    let field = |k: &str| rec.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+    Ok(Some(Agent::on_rex(&field("session"), &field("block"))))
 }

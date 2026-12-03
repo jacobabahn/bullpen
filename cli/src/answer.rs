@@ -5,7 +5,8 @@
 //! host for the question and its options (Rex reads them off the pane's screen,
 //! screen/prompt.rs), and `answer` gives one of them, once it has asked again and found
 //! the same question there. A coordinator's own pane is read and answered the same way
-//! (`--coordinator`, whose_pane.rs). A task the coordinator asked the person about (`ask`) is answered with `reply`:
+//! (`--coordinator`, whose_pane.rs), and so is the chief's (`--chief`), whose prompts are
+//! the person's alone to answer. A task the coordinator asked the person about (`ask`) is answered with `reply`:
 //! the answer goes to the coordinator, never to the worker.
 
 use crate::agents::{agent, running};
@@ -19,7 +20,7 @@ use crate::persons;
 use crate::saves::save;
 use crate::start::peek::py_int;
 use crate::typing::typing;
-use crate::whose_pane::{named, Pane, COORDINATOR, REPO};
+use crate::whose_pane::{chief, named, Pane, CHIEF, COORDINATOR, REPO};
 use bullpen_core::json::{dumps_line, obj, s, truthy, Obj};
 use bullpen_core::repo::repo_root;
 use bullpen_core::task::{clip, ok, set_status, waits_on};
@@ -39,6 +40,7 @@ const ANSWER: &[Arg] = &[
         "refuse unless it is still this prompt (its id from `prompt`)",
     ),
     COORDINATOR,
+    CHIEF,
     REPO,
 ];
 const REPLY: &[Arg] = &[ID, pos("answer", Nargs::Some, "the answer")];
@@ -46,6 +48,7 @@ const PROMPT: &[Arg] = &[
     TASK,
     value("--lines", "LINES", "how many lines of screen (default 40)"),
     COORDINATOR,
+    CHIEF,
     REPO,
 ];
 
@@ -78,6 +81,9 @@ pub fn prompt_pane(t: &Obj) -> Res<(&'static str, Agent)> {
 /// coordinator), whose it is in the messages (BP-3's worker, c1 in proj) and its agent.
 /// A task fails unless it is stopped at a prompt; a coordinator's pane is read as it is.
 fn at_prompt(cmd: &str, spec: &[Arg], a: &Args) -> Res<(&'static str, String, Agent)> {
+    if let Some(agent) = chief(cmd, spec, a, true)? {
+        return Ok(("chief", "the chief".into(), agent));
+    }
     let (repo, pane) = named(cmd, spec, a)?;
     at_prompt_of(&repo, pane)
 }
@@ -132,6 +138,9 @@ pub fn cmd_prompt(argv: &[String]) -> Res<i32> {
 /// prompt (--prompt, its id from `prompt`).
 pub fn cmd_answer(argv: &[String]) -> Res<i32> {
     let a = Args::parse("answer", argv, ANSWER);
+    if a.flag("--chief") {
+        return answer_chief(&a);
+    }
     if a.arg("id").is_none() && a.opt("--coordinator").is_none() {
         // a lone positional is taken as the key: the task's ID was given, its key wasn't
         usage_error("answer", ANSWER, "the following arguments are required: key");
@@ -176,6 +185,37 @@ pub fn cmd_answer(argv: &[String]) -> Res<i32> {
         None => agent.answer(&key)?,
     }
     println!("answered {whose}: {key} ({label})");
+    Ok(0)
+}
+
+/// `answer --chief KEY`: the person presses an option of the chief's own prompt. Never the
+/// chief's own doing, nor a worker's or a reviewer's.
+fn answer_chief(a: &Args) -> Res<i32> {
+    if persons::chief_here() {
+        return fail(
+            "not answering the chief's prompt: this is the chief's pane, and its prompts are the person's to answer",
+        );
+    }
+    persons::check_anywhere("answering the chief's prompt", persons::SAY)?;
+    let key_given = a.arg("id").or(a.arg("key")).unwrap_or("");
+    let agent = chief("answer", ANSWER, a, true)?.expect("--chief");
+    let p = agent.question()?;
+    let Some(p) = p.filter(|p| a.opt("--prompt").is_none_or(|want| p.id == want)) else {
+        return fail("the chief isn't at that prompt any more: nothing was sent");
+    };
+    let key = key_given.to_lowercase();
+    let Some((idx, (_, label))) = p.options.iter().enumerate().find(|(_, (k, _))| *k == key) else {
+        let keys: Vec<&str> = p.options.iter().map(|(k, _)| k.as_str()).collect();
+        return fail(format!(
+            "{key_given} isn't one of the prompt's options ({}): nothing was sent",
+            keys.join(", ")
+        ));
+    };
+    match p.chosen {
+        Some(_) => agent.choose(&p, idx)?,
+        None => agent.answer(&key)?,
+    }
+    println!("answered the chief: {key} ({label})");
     Ok(0)
 }
 
