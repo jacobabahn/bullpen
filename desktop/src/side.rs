@@ -5,7 +5,7 @@
 //! and the tasks closed lately behind a Done line; quiet sections behind a Quiet line at the
 //! end. Pressing a row opens its chat. On a Mac the window's buttons are placed in line with
 //! the rows' marks (`LIGHTS`), and "bullpen", its dot and `?` share their row, a row the window
-//! is dragged by, over a top that keeps one rhythm.
+//! is dragged by, with extra room above Jump to… and an even rhythm across the rest of the top.
 
 use rune::shape::{LineCap, Shape};
 use rune::tok::type_;
@@ -21,6 +21,7 @@ use crate::width;
 pub const LIGHTS: (f32, f32) = (EDGE + MARK_INSET, RHYTHM);
 const TITLE_ROW: f32 = 2.0 * LIGHTS.1 + Chrome::TRAFFIC_LIGHT;
 const RHYTHM: f32 = 10.0;
+const JUMP_GAP: f32 = 16.0;
 const EDGE: f32 = 8.0;
 const MARK_INSET: f32 = 9.0;
 
@@ -216,17 +217,15 @@ fn name_row(s: &App, p: &Pal, window_buttons: f32) -> El {
 }
 
 fn help(p: &Pal) -> El {
-    text("?")
-        .key("side/help")
+    el().key("side/help")
         .role("button")
         .label("Keys")
         .focusable(true)
-        .font(TextStyle::new(15.0, 600.0))
-        .color(p.ink2)
         .size(28.0, 28.0)
         .center()
         .radius(8.0)
         .hover(p.hover)
+        .child(text("?").font(TextStyle::new(15.0, 600.0)).color(p.ink2))
         .on_press_tx(|s: &mut App, tx| {
             let focused = tx.focused().map(String::from);
             s.open_list(false, focused.as_deref(), tx);
@@ -250,7 +249,7 @@ fn jump_box(p: &Pal, mac: bool) -> El {
         .label(format!("Jump to… ({JUMP_KEY})"))
         .focusable(true)
         .mx(if mac { EDGE } else { 12.0 })
-        .mt(if mac { 0.0 } else { 2.0 })
+        .mt(if mac { JUMP_GAP - RHYTHM } else { 2.0 })
         .h(36.0)
         .px(if mac { MARK_INSET } else { 10.0 })
         .gap(8.0)

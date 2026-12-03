@@ -51,8 +51,9 @@ reading. Sending has been checked only against the stand-in: the first message s
 Mac is the first one the real server takes from it. The app places the window's buttons
 itself; that they land there, and that nothing is under them, is checked with Rune's headless
 `--chrome`: on a Mac, look at the sidebar's top in light and dark (the buttons, "bullpen", its
-dot and `?` on one line, the even gaps down to the line under the counts, the buttons' left
-edge over the rows' marks), in full screen, and that the window still drags by that row.
+dot and `?` on one line, `?` centred in its hover fill, the room above the Jump to… box and
+the even gaps down to the line under the counts, the buttons' left edge over the rows' marks),
+in full screen, and that the window still drags by that row.
 The sidebar's edge has been dragged only headless: on a Mac, look at the resize cursor and
 the line on hover, a drag's feel, the list holding still under it, and that the width is
 there at the next launch (in `~/Library/Application Support/bullpen-desktop/settings.json`).

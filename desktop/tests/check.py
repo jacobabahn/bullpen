@@ -86,13 +86,15 @@ def light(port, tmp):
     events = [
         {"t": 0.5, "type": "tap", "key": "row/orchard/OR-12", "wait_s": 5},
         {"t": 0.9, "type": "mark", "name": "opened"},
+        {"t": 1.0, "type": "move", "key": "side/help"},
+        {"t": 1.4, "type": "mark", "name": "helphover"},
         {"t": 2.6, "type": "tap", "key": "line", "wait_s": 3},
         {"t": 2.9, "type": "mark", "name": "tools"},
         {"t": 3.1, "type": "drag", "key": "item/said29", "to": "item/said99", "dur": 0.4},
         {"t": 4.0, "type": "mark", "name": "end"},
     ]
-    opened, tools, end = run(port, tmp, "light", events, "light", ["opened", "tools"], ["--chrome"], size="1180x860")
-    mac_top("light", opened)
+    opened, helphover, tools, end = run(port, tmp, "light", events, "light", ["opened", "helphover", "tools"], ["--chrome"], size="1180x860")
+    mac_top("light", opened, helphover)
     keys = by_key(opened)
     check("the sidebar has each coordinator and its tasks",
           all(f"row/{r}" in keys for r in ["orchard/c1", "orchard/OR-14", "orchard/OR-12", "orchard/OR-15", "lanternroom/c1", "lanternroom/LR-4", "lanternroom/LR-5"]))
@@ -139,15 +141,17 @@ def dark(port, tmp):
         {"t": 0.5, "type": "tap", "key": "row/orchard/c1", "wait_s": 5},
         {"t": 1.5, "type": "wheel", "key": "chat/items", "dy": 4000},
         {"t": 1.6, "type": "wheel", "key": "chat/items", "dy": -4000},
+        {"t": 2.3, "type": "mark", "name": "rest"},
+        {"t": 2.4, "type": "move", "key": "side/help"},
         {"t": 3.0, "type": "mark", "name": "end"},
     ]
-    (end,) = run(port, tmp, "dark", events, "dark", [], ["--chrome"])
+    rest, end = run(port, tmp, "dark", events, "dark", ["rest"], ["--chrome"])
     keys = by_key(end)
     check("the dark side is themes.css's", keys["side"].get("fill") == "#1d221fff")
     check("a coordinator's chat opens from its row", keys["head/under"]["text"].startswith("c1 · Working"))
     check("its header names it once", keys["head/title"]["text"] == "orchard's coordinator")
     check("a coordinator has no strip and no ⋯", "strip" not in keys and "head/more" not in keys)
-    mac_top("dark", end)
+    mac_top("dark", rest, end)
     check("nothing is under the box when there's nothing to warn about, taking no space",
           "hint" not in keys and keys["dock"]["rect"][3] == keys["composer"]["rect"][3] + 22)
     check("no line above the box, which keeps its own", "borderColor" not in keys["dock"] and "borderColor" in keys["composer"])
@@ -157,7 +161,7 @@ def dark(port, tmp):
 LIGHTS = re.compile(r"traffic lights at \[([\d.]+), ([\d.]+), ([\d.]+), ([\d.]+)\], (\d+) overlapping")
 
 
-def mac_top(name, tree):
+def mac_top(name, tree, hovered):
     found = LIGHTS.search(RUNS[name])
     check(f"{name}: nothing is under a Mac's window buttons", bool(found) and found[5] == "0")
     if not found:
@@ -166,16 +170,31 @@ def mac_top(name, tree):
     keys = by_key(tree)
     rect = {k: keys[k]["rect"] for k in ["side/titlebar", "side/name", "side/live", "side/help", "side/jump", "side/counts", "side/top"]}
     middle = y + size / 2
-    check(f"{name}: on a Mac, the window buttons, bullpen, its dot and ? share one middle, the buttons' row's",
-          all(abs(r[1] + r[3] / 2 - middle) < 0.5 for k, r in rect.items() if k in ("side/titlebar", "side/name", "side/live", "side/help")))
+    cx = lambda r: r[0] + r[2] / 2
+    cy = lambda r: r[1] + r[3] / 2
     bottom = lambda r: r[1] + r[3]
-    gaps = [y, rect["side/jump"][1] - (y + size), rect["side/counts"][1] - bottom(rect["side/jump"]),
-            bottom(rect["side/top"]) - 1 - bottom(rect["side/counts"])]
-    check(f"{name}: on a Mac, the top keeps one rhythm, above and under the buttons, the box and the counts {gaps}",
-          max(gaps) - min(gaps) < 0.5)
+    right = lambda r: r[0] + r[2]
+    glyphs = [e for e in under(tree, "side/help") if e.get("text") == "?"]
+    check(f"{name}: on a Mac, the window buttons, bullpen, its dot and ? share one middle, the buttons' row's",
+          len(glyphs) == 1
+          and all(abs(cy(r) - middle) < 0.5 for k, r in rect.items() if k in ("side/titlebar", "side/name", "side/live", "side/help"))
+          and abs(cy(glyphs[0]["rect"]) - middle) < 0.5)
+    jump_gap = rect["side/jump"][1] - (y + size)
+    rest_gaps = [y, rect["side/counts"][1] - bottom(rect["side/jump"]),
+                 bottom(rect["side/top"]) - 1 - bottom(rect["side/counts"])]
+    check(f"{name}: on a Mac, Jump to… sits 16 pt under the buttons and the rest of the top keeps one rhythm ({jump_gap}, {rest_gaps})",
+          abs(jump_gap - 16) < 0.5 and max(rest_gaps) - min(rest_gaps) < 0.5)
     marks = [e["rect"][0] for e in tree["elements"] if e.get("key") == "row:mark"]
-    check(f"{name}: on a Mac, the buttons start where the rows' marks do, and the box's edge is the rows'",
-          bool(marks) and x == min(marks) and rect["side/jump"][0] == keys["row/orchard/c1"]["rect"][0])
+    check(f"{name}: on a Mac, the buttons start where the rows' marks do, the box's edge is the rows', and ? lines up with the box's right edge",
+          bool(marks) and x == min(marks) and rect["side/jump"][0] == keys["row/orchard/c1"]["rect"][0]
+          and abs(right(rect["side/help"]) - right(rect["side/jump"])) < 0.5)
+    btn = keys["side/help"]
+    hov = by_key(hovered)["side/help"]
+    check(f"{name}: ? sits centred in a 28x28 rounded button that takes a hover fill",
+          len(glyphs) == 1 and btn["rect"][2] == 28 and btn["rect"][3] == 28 and btn.get("radius") == 8
+          and abs(cx(glyphs[0]["rect"]) - cx(btn["rect"])) < 0.5
+          and abs(cy(glyphs[0]["rect"]) - cy(btn["rect"])) < 0.5
+          and btn.get("fill") == "#00000000" and btn.get("hover", 0) == 0 and hov.get("hover", 0) > 0.99)
 
 
 def sending(port, tmp):
@@ -280,6 +299,12 @@ def sidebar(port, tmp):
              "millpond/MP-3", "millpond/MP-4"]
     check("the top says bullpen, with a green dot for a live stream",
           keys["side/name"]["text"] == "bullpen" and keys["side/live"]["label"] == "Live" and keys["side/live"]["fill"] == "#62c08aff")
+    help_btn = keys["side/help"]
+    help_glyphs = [e for e in under(start, "side/help") if e.get("text") == "?"]
+    check("off a Mac too, ? sits centred in its 28x28 rounded button",
+          len(help_glyphs) == 1 and help_btn["rect"][2] == 28 and help_btn["rect"][3] == 28 and help_btn.get("radius") == 8
+          and abs((help_glyphs[0]["rect"][0] + help_glyphs[0]["rect"][2] / 2) - (help_btn["rect"][0] + help_btn["rect"][2] / 2)) < 0.5
+          and abs((help_glyphs[0]["rect"][1] + help_glyphs[0]["rect"][3] / 2) - (help_btn["rect"][1] + help_btn["rect"][3] / 2)) < 0.5)
     check("the top counts what waits on you, and doesn't say nothing does when something does",
           [keys[f"side/count/{k}"]["label"] for k in ["amber", "red", "green"]]
           == ["3 need you: go to the next", "1 stopped: go to the next", "1 ready: go to the next"] and "side/calm" not in keys)
