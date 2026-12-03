@@ -365,10 +365,18 @@ with no chief; M4 to M7 add the chief, read-only first, acting last.
   button yet; `/api/act/{repo}/{cN}/up`. Documented in `docs/web.md`. *Tests:* the page's
   checks for the address, the inbox's order and its rows' actions, a coordinator gone with
   Start; Python for `running` in `/api/fleet` and the `up` action.
-- **M2. The panels' data.** `/api/mission`, the `mission` event and the server's
+- **M2. The panels' data.** Done ([The panels' data](../web.md#the-panels-data)). `/api/mission`, the `mission` event and the server's
   reading of limit, stats, backlog and health, each only while wanted. *Tests:* Python: each
   panel's shape from a scratch state; no `stats` work with the panel off; `doctor` run at
   most every 10 minutes; a task closing sends a `mission` event within a second.
+  As built, four points differ from decision 38, each the simpler way: the backlog is read
+  from `backlog.json` itself, not `later --json`, and the issues waiting are its items that
+  ask and came from an issue (no `issues.json`); the watcher not running and the server
+  older than its source are doctor's `watcher` and `web` checks, so Health has them from
+  doctor's runs, not each second; `stats` runs with `--since` six days ago's date, so its 7
+  bars are whole days; and a stream names its panels with `panels=` beside any `watch`
+  (`watch=mission` alone is all four), so M7's stream can watch the chief's chat and the
+  panels at once.
 - **M3. The panels on the page**, with the Panels menu, each one's Hide, kept in the
   browser, and Keep and Drop on a backlog item that asks. *Tests:* the page's checks for
   the switches (kept, and a panel that's off is never asked for) and each panel drawn

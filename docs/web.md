@@ -129,7 +129,9 @@ it doesn't start and says which to set.
 | `GET /api/diff/{repo}/{id}` | `bullpen diff`'s change: `{files: [{path, added, removed, uncommitted, untracked, binary, hunks: [{at, lines}]}], note, cut}` |
 | `GET /api/tour/{repo}/{id}[?step=N]` | `bullpen tour --show --json` (each step's note as `html`, its check as `check_html` beside its text; the place to open at, `at`; and the draft comments, `drafts`), or step N with its hunks as `change` |
 | `POST /api/act/{repo}/{id}/{action}` | an action: `tell`, `reply`, `answer`, `accept`, `drop`, `start`, `resume`, `tour`, `go`, `up` (a coordinator's), or the tour's `comment`, `uncomment`, `send` and `place` ([below](#acting-from-the-page)) |
-| `GET /events?watch={repo}/{id}[/{who}]&cursor=N&transcript=T&source=S&screen=1&last=ID` | the event stream: `page` (the version of the page the server has, first on connecting: [below](#a-newer-page)), `fleet` (the snapshot, on connecting and whenever it changes), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), `suggestion` (what Claude Code suggests sending it, [below](#the-suggested-message)), `working` (whether it works, [below](#the-working-line); not with `screen=1`), with `screen=1` `screen` (its pane's screen, when it changes), `done` (a slow action ended), and `ping` every 15 seconds; each with an `id` to go on from ([below](#when-the-stream-drops)) |
+| `GET /api/mission?panels=limit,stats,backlog,health` | Mission's panels, those named (all four with no `panels`): `{limit, stats, backlog, health}`, in the order asked ([below](#the-panels-data)) |
+| `POST /api/mission/check` | run `bullpen doctor --all-repos` now, for the Health panel ("Check now") |
+| `GET /events?watch={repo}/{id}[/{who}]&cursor=N&transcript=T&source=S&screen=1&last=ID&panels=P` | the event stream: `page` (the version of the page the server has, first on connecting: [below](#a-newer-page)), `fleet` (the snapshot, on connecting and whenever it changes), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), `suggestion` (what Claude Code suggests sending it, [below](#the-suggested-message)), `working` (whether it works, [below](#the-working-line); not with `screen=1`), with `screen=1` `screen` (its pane's screen, when it changes), `done` (a slow action ended), with `panels=` (or `watch=mission`, all four) `mission` (the panels named, on connecting and whenever one changes: [below](#the-panels-data)), and `ping` every 15 seconds; each with an `id` to go on from ([below](#when-the-stream-drops)) |
 
 Each open task in the snapshot also has `confirm`: what Accept and Drop ask first, in
 the board's words (`{accept, drop, force}`, each `{ask, risky}`; `accept` is null
@@ -289,6 +291,53 @@ first row.
 - **The chief's column**, on the right, says no chief runs and what one is for. Under
   1,100 px of main part the fleet is alone; on a phone, a link to `#mission` shows the
   fleet in one column, with the back button to the list.
+
+### The panels' data
+
+Mission's four panels ([the design](prd/mission-web.md#the-panels), decisions 10 to 14)
+are the server's to work out (`web/src/mission/`), each only while a page wants it: a
+stream with `panels=` names those it shows, and `GET /api/mission?panels=` asks for some
+once. A panel no page wants is never read, and what it kept goes; with no page on Mission,
+nothing is. While any is wanted, one worker works out those wanted once a second and
+whenever the snapshot changes, and a stream gets a `mission` event with its panels when
+one of them changed (as JSON, compared as the snapshot is). Each is a few KB:
+
+- **`limit`**: `{limited, last, waiting, agents}`. `last` is the limit `limit.json` notes
+  (`{at, resets, text}`: it stays there after its reset), null when none was ever hit;
+  `limited` says whether it's in force now (until its reset, or 5 hours with none known),
+  `waiting` the tasks whose agent stopped at it (`{repo, id, title}`), and `agents` how many
+  spend it now: `{workers, reviewers, coordinators, chief}`, the tasks working and in
+  review and the coordinators working (the chief once the snapshot has one). bullpen
+  knows nothing of the account's usage before a limit is hit.
+- **`stats`**: `bullpen stats --json --since <six days ago>` in each repository, across the
+  fleet: `days` (the last 7, oldest first, `{day, accepted, closed, dropped}`: a task closed
+  with its branch kept is `closed`), `count` and `median` (seconds from added to closed),
+  `shares` (where the time went, in percent: `working` with rebasing, `review` with waiting
+  for one, `person`, `coordinator`, `stalled`, `queued`), `rounds_per_task` and
+  `trips_per_task` (null with none to count), and `repos`, each `{repo, count, median}` or
+  `{repo, error}` (one with a task file that doesn't parse can't say). A repository's stats
+  are run again only when a task there closes (the snapshot's closed tasks change) or the
+  day does.
+- **`backlog`**: `{repos}`, each `{repo, length, asks, next, asking, issues, prs}`: the
+  backlog's open items, how many ask for a yes, the next kept one, the first ten that ask
+  (`{id, title, by, issue}`, `issue` the GitHub issue's number for one read from an issue),
+  with `issues` on how many of those came from issues (else null), and its tasks' open pull
+  requests (`{id, title, status, pr, name, checks, feedback}`: `checks` passing, failing,
+  running or null and `feedback` the new comments, as `_prs` last followed them; the server
+  never calls `gh`). A backlog.json is read again only when it changed.
+- **`health`**: `{lines, doctor}`. Each line is `{level, kind, repo, id, text}`, `fail`
+  ones first, then `warn`: from the snapshot each second, task files that don't parse
+  (`broken`), a coordinator gone (`gone`) or blocked at a prompt (`blocked`), a repository
+  with every `max_running` slot working and tasks queued (`full`), a worker gone
+  (`agent-gone`), a reviewer stopped without a verdict (`verdict`), an agent with no
+  progress (`stuck`) and a task its coordinator triages (`triage`); then doctor's FAIL and
+  WARN checks with their fix (`doctor`, its repository null for the setup's), which is
+  where the watcher not running and a build older than its source (this server's too)
+  come from. `id` is the task or coordinator, whose chat the line opens, or null.
+  `bullpen doctor --all-repos --json` runs in the background when the panel is first
+  wanted and then at most every 10 minutes while it is, one at a time, and at once on
+  `POST /api/mission/check`; `doctor` says when it last ran (`at`), whether it runs now and
+  what stopped it (`error`), and its lines stay until the next run.
 
 ### A newer page
 
