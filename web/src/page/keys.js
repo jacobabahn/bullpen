@@ -22,6 +22,7 @@ const KEYS = [
     ["c", "on Mission: the chief's message box"],
     ["n", "open the next that needs you"],
     ["⌘K", "jump to any row (or ctrl-K)"],
+    ["[", "hide it, or show it again"],
   ]],
   ["The task that's open", [
     ["a", "accept it, or close a finished one: asks first"],
@@ -157,6 +158,7 @@ function letter(e) {
   else if (e.key === "c") return toChief();
   else if (e.key === "t") return openThemes(true);
   else if (e.key === "i") return toBox();
+  else if (e.key === "[") return hideSide(!sideHidden);
   return e.key === "n";
 }
 

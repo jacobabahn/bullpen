@@ -99,7 +99,7 @@ function drawMain() {
   const main = $("main");
   if (onMission()) return void main.replaceChildren(...missionView());
   if (!sel) {
-    main.replaceChildren(h("div", { class: "scroll" }, h("div", { class: "empty" },
+    main.replaceChildren(h("div", { class: "scroll" }, h("div", { class: "empty" }, showSideBtn(),
       h("b", {}, "Pick a coordinator or a task"), "⌘K jumps to one by its ID, title or repository; n goes to the next that needs you.")));
     return;
   }

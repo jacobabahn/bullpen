@@ -152,7 +152,7 @@ thing it does), built into the program as they are (`web/src/page.rs`): plain Ja
 with no build step, and the system's fonts, nothing fetched from anywhere else. Its
 scripts share one scope and run in the order `index.html` names them, once the page is
 read: `base.js` (what they all use) first, `app.js` (which starts the page) last. Only
-`themes.js` (the theme) and `width.js` (the sidebar's width) run before them, so that
+`themes.js` (the theme) and `width.js` (the sidebar's width, and whether it's hidden) run before them, so that
 both are there at the first paint. The page draws what the server sends and decides little
 itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pages-checks)).
 
@@ -203,14 +203,30 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   356). The edge takes the keyboard too: left and right move it 16 px, Home and End go to
   its limits, Enter sets the usual. The list keeps its place meanwhile. A window too small
   for the width shows what fits, and a bigger one has it back.
+- **The sidebar can be hidden**, at desktop width: by the button at the right of its top
+  row, by `[`, or by ⌘K's row "Hide the sidebar" (found by "sidebar", "collapse" or
+  "expand" too). The main part then has the whole width (Mission's two columns, or a
+  chat), and a button at the left of its header shows the sidebar again, as `[` and ⌘K's
+  "Show the sidebar" do, at the width it had. That button has what needs you and what
+  stopped as the counts at the sidebar's top have them, an amber chip and a red one with
+  their numbers (the whole count in its label), updated with each `fleet` event, so
+  nothing waits out of sight. The keyboard in the sidebar goes to that button when it's
+  hidden, and from it to the sidebar's button when it's shown. Hidden, the sidebar's
+  letters (`j` `k` `h` `l`) and `t` do nothing; `n`, `m` and ⌘K go where they always do.
+  It slides out and in, in 0.2 s, what's in it cut off at its width rather than wrapped
+  (none with reduced motion), and a chat at its end stays there. Hidden or shown is kept
+  in the browser (`side-hidden`), from the first paint, as the width is (`width.js`). A
+  phone is unchanged: there the list is a screen of its own, with no button to hide it,
+  and `[` does nothing.
 - **⌘K** (ctrl-K) finds any row by ID, title or repository, in the server's groups (Needs
   you, Active, Done); its first row is Mission (found by its name too), then the next
   that needs you. **n** ([Keys](#keys))
   goes straight there, and on to the next each time: what needs you or stopped
   first, then what's ready or finished, then a coordinator blocked at a prompt. Going to a
   row opens its section.
-- **What's open and closed**, the sections' order and the sidebar's width are kept in the
-  browser, as the theme is; with its storage refused they last for the visit. A page opened
+- **What's open and closed**, the sections' order, the sidebar's width and whether it's
+  hidden are kept in the browser, as the theme is; with its storage refused they last for
+  the visit. A page opened
   with no address opens on [Mission](#mission), in that address's place (Back doesn't come
   to it again); on a phone it opens on the list.
 - **The address** names what's shown: `#mission`, `#bullpen/BP-3` (a task's worker),
@@ -479,6 +495,7 @@ an agent's pane.
 | `c` | on Mission: the cursor in [the chief](chief.md#on-bullpen-web)'s message box, its drawer (on a phone, its tab) opened first |
 | `n` | open the next that needs you |
 | `⌘K` | jump to any row (or `ctrl-K`) |
+| `[` | hide the sidebar, or show it again ([at desktop width](#the-page)) |
 | `a` | ask to accept the task that's open, or to close a finished one |
 | `d` | ask to drop it |
 | `y` | yes to the question on screen |
@@ -490,7 +507,7 @@ an agent's pane.
 | `i` | the cursor in the message box |
 | `⌘⏎` | in the message box (or `ctrl+⏎`): send it [now](#send-now). An idle agent takes `⏎` and `⌘⏎` the same. It does nothing anywhere else on the page |
 | `tab` `→` | in the empty message box with a [suggested message](#the-suggested-message): put it in the box. Otherwise Tab moves on as ever; `shift+tab` always leaves the box |
-| `t` | pick [the theme](#themes), and light or dark: nothing on a phone's chat, where there's no sidebar. (On the board `t` tells an agent; here that's `i`.) |
+| `t` | pick [the theme](#themes), and light or dark: nothing on a phone's chat, where there's no sidebar, nor with the sidebar hidden. (On the board `t` tells an agent; here that's `i`.) |
 | `?` | the list of keys, and away again; the sidebar's `?` button opens it too (not on a phone) |
 
 - **A letter does what the task's button for it does** (in the strip, or Drop in `⋯`, which

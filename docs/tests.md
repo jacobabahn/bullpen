@@ -101,6 +101,7 @@ python3 tests/page/run.py --page DIR      # another copy of web/src/page (a base
 | `suggest` | the message Claude Code suggests: what shows it in the message box, takes it and puts it away |
 | `keys` | what each key does, the question, when letters do nothing, where the keyboard goes afterwards |
 | `header` | the header, `⋯`, the strip and the actions, toasts |
+| `hide` | the sidebar hidden and shown again: its buttons, `[` and ⌘K's row, the keyboard's place, kept with its width, the header's counts, the slide and reduced motion, a phone |
 | `order` | the order of the sidebar's sections: dragged, moved with keys, kept |
 | `sends` | what's sent from the page: its bubble, its turn, its item in its place, what's left of one not sent |
 | `update` | the notice of a newer page, its Reload, and what's here over a load |

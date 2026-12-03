@@ -15,6 +15,8 @@ function palRows() {
   const next = !q && nextNeeding();
   if (!q || "mission".includes(q)) out.push({ head: "Go" }, { row: { mission: true }, key: "m", text: "Mission: the whole fleet" });
   if (next) out.push(...(out.length ? [] : [{ head: "Go" }]), { row: next, key: "n", text: `The next that needs you: ${next.id}${next.since ? `, waiting ${ago(next.since)}` : ""}` });
+  const side = sideHidden ? "Show the sidebar" : "Hide the sidebar";
+  if (!phoneWide() && (!q || `${side.toLowerCase()} collapse expand`.includes(q))) out.push({ head: "The page" }, { row: { side: true }, key: "[", text: side });
   for (const [g, name] of GROUPS) {
     const these = hits.filter((r) => r.group === g);
     if (these.length) out.push({ head: name }, ...these.map((r) => ({ row: r })));
@@ -46,8 +48,8 @@ function drawPalette() {
   const kids = items.map((x) => {
     if (x.head) return h("div", { class: "pal-h" }, x.head);
     const r = x.row, hl = n++ === pal.i;
-    return h("a", { class: hl ? "pal-row hl" : "pal-row", href: r.mission ? MISSION : hashOf(r.repo, r.id, "worker"), "data-pick": n - 1 },
-      r.mission ? svg(ICON.mission) : mark(r.mark), h("span", { class: "id" }, x.key || r.id),
+    return h("a", { class: hl ? "pal-row hl" : "pal-row", href: r.side ? false : r.mission ? MISSION : hashOf(r.repo, r.id, "worker"), "data-pick": n - 1 },
+      r.mission ? svg(ICON.mission) : r.side ? svg(ICON.side) : mark(r.mark), h("span", { class: "id" }, x.key || r.id),
       h("span", { class: "tt" }, x.text ? x.text : marked(r.title, q)), h("span", { class: "rp" }, x.text ? "" : r.repo));
   });
   if (!picks.length) kids.push(h("div", { class: "pal-none" }, q ? `Nothing open or closed lately matches “${pal.q}”.` : "Nothing to jump to yet."));
@@ -95,6 +97,7 @@ function jumpKey(e) {
 function goTo(r) {
   if (!r) return;
   if (r.mission) return void goMission();
+  if (r.side) return void (openPalette(false), hideSide(!sideHidden));
   const here = isSel(r, route());
   openPalette(false, here);
   reveal(r);

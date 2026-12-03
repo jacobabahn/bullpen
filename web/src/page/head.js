@@ -20,7 +20,7 @@ function header(sel, r) {
     names(title, sel.repo) ? "" : h("span", {}, sel.repo),
     roleFor(sel, r) ? h("span", {}, roleFor(sel, r)) : ""].filter(Boolean);
   const kind = r ? markFor(r) : "done";
-  return h("header", { class: "head" },
+  return h("header", { class: "head" }, showSideBtn(),
     h("a", { class: "back", href: "#", "aria-label": "All coordinators and tasks" }, svg(ICON.back)),
     h("span", { class: "head-mark" }, mark(kind)),
     h("div", { class: "head-main" },

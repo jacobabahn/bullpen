@@ -51,7 +51,7 @@ function missionRow() {
 function missionHead() {
   const now = new Date();
   const when = now.toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-  return h("header", { class: "head mission-h" },
+  return h("header", { class: "head mission-h" }, showSideBtn(),
     h("a", { class: "back", href: "#", "aria-label": "All coordinators and tasks" }, svg(ICON.back)),
     h("div", { class: "head-main" }, h("h1", { class: "head-title" }, "Mission"),
       h("div", { class: "head-sub" }, h("div", { class: "about" }, fleet && !fleet.error ? topLine() : []))),

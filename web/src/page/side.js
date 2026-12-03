@@ -14,12 +14,6 @@ let listTop = 0; // where the list is scrolled to, kept while a phone shows a ch
 let listSeen = false; // it was there to be scrolled when last drawn
 
 // ---------- kept in the browser ----------
-function keep(name, value) {
-  try { localStorage.setItem(name, JSON.stringify(value)); } catch (e) { /* kept for this visit only */ }
-}
-function kept(name) {
-  try { return JSON.parse(localStorage.getItem(name)); } catch (e) { return null; }
-}
 const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 const oneOf = (v) => (isObject(v) ? v : {});
 function readFold() {
@@ -158,6 +152,7 @@ function drawSide() {
   $("live").classList.toggle("on", live);
   $("live").title = live ? "Live" : "Reconnecting…";
   $("live-words").textContent = live ? "" : "Reconnecting…";
+  drawShowSide();
   drawMission();
 }
 
@@ -275,7 +270,7 @@ const SIDE_KEYS = { j: 1, k: -1, h: false, l: true };
  * there's a list for it. */
 function sideLetter(key) {
   const all = stops();
-  if (!all.length || !$("groups").clientHeight) return false; // a phone's, behind a chat
+  if (!all.length || !$("groups").clientHeight || sideAway()) return false; // a phone's, behind a chat, or hidden
   const here = sideAt(), at = here || openStop(), does = SIDE_KEYS[key];
   if (typeof does === "number") {
     const i = at ? stopIndex(all, at) : -1;

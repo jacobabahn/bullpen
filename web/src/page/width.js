@@ -1,8 +1,9 @@
 // The sidebar's width: the handle on its right edge (dragged, or moved with the keys), and
-// the width kept in this browser. Alone of the scripts it isn't deferred: it runs before
-// there's anything to paint, so the page is never drawn at one width and then another. It
-// sets --side-w; app.css clamps that to what fits, so a window made smaller shows less
-// without changing what's kept.
+// the width kept in this browser; and the sidebar hidden and shown again ([, its buttons),
+// which is kept too. With themes.js it isn't deferred: it runs before there's anything to
+// paint, so the page is never drawn at one width and then another. It sets --side-w;
+// app.css clamps that to what fits, so a window made smaller shows less without changing
+// what's kept. Hidden is the class side-away on the page's root, at desktop width only.
 "use strict";
 
 // app.css has these too, in .app's columns: what's shown before there's a handle
@@ -11,11 +12,19 @@ const SIDE = { usual: 356, least: 260, main: 420, step: 16 };
 let sideWanted = readWidth(); // the width kept, whatever fits now
 let sideDrag = null; // a drag under way: {id, x, from, width, was, frame, place}
 setWanted(sideWanted);
+let sideHidden = kept("side-hidden") === true;
+document.documentElement.classList.toggle("side-away", sideHidden);
+
+function keep(name, value) {
+  try { localStorage.setItem(name, JSON.stringify(value)); } catch (e) { /* kept for this visit only */ }
+}
+function kept(name) {
+  try { return JSON.parse(localStorage.getItem(name)); } catch (e) { return null; }
+}
 
 /** The width kept, or the usual one: none kept, not one, or storage refused. */
 function readWidth() {
-  let w = null;
-  try { w = JSON.parse(localStorage.getItem("width")); } catch (e) { /* the usual one */ }
+  const w = kept("width");
   return Number.isFinite(w) && w >= SIDE.least ? w : SIDE.usual;
 }
 
@@ -143,7 +152,43 @@ function gripKey(e) {
   else goWidth(to);
 }
 
+const SLIDE = 200;
+const phoneWide = () => matchMedia("(max-width: 720px)").matches;
+const sideAway = () => sideHidden && !phoneWide();
+
+function hideSide(on) {
+  if (on === sideHidden || phoneWide() || sideDrag) return false;
+  const box = $("scroll") || $("term");
+  const atEnd = box && box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  const from = document.activeElement, root = document.documentElement;
+  root.style.setProperty("--side-was", `${sideShown()}px`);
+  root.classList.add("sliding");
+  sideHidden = on;
+  root.classList.toggle("side-away", on);
+  keep("side-hidden", on);
+  const to = on ? document.querySelector("#main .show-side") : $("hide-side");
+  if (from && from.closest(on ? "#side, #grip" : ".show-side")) to ? to.focus({ preventScroll: true }) : from.blur();
+  clearTimeout(hideSide.timer);
+  hideSide.timer = setTimeout(() => {
+    root.classList.remove("sliding");
+    window.dispatchEvent(new Event("resize"));
+    if (atEnd && box.isConnected) box.scrollTop = box.scrollHeight;
+  }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : SLIDE);
+  return true;
+}
+
+function showSideBtn() {
+  const n = tally(rows), waits = KINDS.slice(0, 2).filter((k) => n[k]);
+  const words = waits.map((k) => countWords(k, n[k])).join(", ");
+  return h("button", { class: "btn ghost show-side", type: "button", "data-m": "show-side", title: "Show the sidebar ([)",
+    "aria-label": words ? `Show the sidebar: ${words}` : "Show the sidebar", "aria-keyshortcuts": "[" },
+    svg(ICON.side), waits.map((k) => h("span", { class: `chip ${k}`, "data-m": k }, h("i"), h("span", { class: "num" }, n[k]))));
+}
+const drawShowSide = () => document.querySelectorAll(".show-side").forEach((b) => patch(b, showSideBtn()));
+
 document.addEventListener("DOMContentLoaded", () => {
+  $("hide-side").addEventListener("click", () => hideSide(true));
+  document.addEventListener("click", (e) => e.target.closest(".show-side") && hideSide(false));
   const grip = $("grip");
   grip.addEventListener("mousedown", (e) => e.preventDefault()); // the keyboard's place stays, and no text is selected
   grip.addEventListener("pointerdown", startDrag);
