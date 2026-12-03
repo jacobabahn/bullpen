@@ -245,27 +245,27 @@ impl App {
     }
 
     pub fn keep_side_place(&mut self, focused: Option<&str>, tx: &mut Tx) {
-        let all = self.stops();
-        match focused {
-            Some(k) => {
-                self.side_was = self.stop_index(&all, k).map(|i| {
-                    let head = all
-                        .iter()
-                        .find(|s| s.sect == all[i].sect && matches!(s.what, What::Head(_)));
-                    (k.to_string(), head.map(|h| h.key.clone()))
-                });
-            }
-            None => {
-                let Some((was, head)) = self.side_was.take() else {
-                    return;
-                };
-                if self.stop_index(&all, &was).is_none()
-                    && let Some(head) = head.filter(|h| self.stop_index(&all, h).is_some())
-                {
-                    tx.focus(head, true);
-                }
-            }
+        let in_side = |k: &str| k.starts_with("row/") || k.starts_with("side/");
+        if self.side_was.is_none() && !focused.is_some_and(in_side) {
+            return;
         }
+        let all = self.stops();
+        if let (Some(k), Some((was, head))) = (focused, self.side_was.take())
+            && k == was
+            && self.stop_index(&all, k).is_none()
+        {
+            if let Some(head) = head.filter(|h| self.stop_index(&all, h).is_some()) {
+                tx.focus(head, true);
+            }
+            return;
+        }
+        self.side_was = focused.and_then(|k| {
+            let i = self.stop_index(&all, k)?;
+            let head = all
+                .iter()
+                .find(|s| s.sect == all[i].sect && matches!(s.what, What::Head(_)));
+            Some((k.to_string(), head.map(|h| h.key.clone())))
+        });
     }
 }
 

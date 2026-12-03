@@ -484,7 +484,8 @@ certificates).
   `v` `j` under its question, `y` after ⌘K closed over it and a second later, and where the
   keyboard goes after; `d`, `y` under a question that changed (the stand-in's later snapshot
   words LR-5's drop again), Drop anyway's `y`, `a` and `j` with the diff open, `a` and `d` in
-  `⋯`, `s` held and `r`), and checks the
+  `⋯`, `s` held and `r`, and the keyboard's place when its row goes, into Quiet and, with
+  `--calm`, into a closed Done), and checks the
   element trees, that reading only GETs, and every POST the stand-ins heard. The actions run
   against stand-ins of their own, as they change what the snapshot says. Each run has `HOME`,
   `XDG_CONFIG_HOME` and `APPDATA` in a scratch folder of its own, so it keeps its settings

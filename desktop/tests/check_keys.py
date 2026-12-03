@@ -2,7 +2,7 @@
 its search, groups, first row, choosing and Esc; the sidebar's j k h l, arrows, Home, End and
 ⏎; n, i, ? and the list of keys; and the rules: letters in a text field or with a modifier, a
 held key, what's on top, y under a changed question, Drop anyway, and where the keyboard goes
-back to.
+back to, and where it goes when its row goes.
 """
 
 from headless import by_key, check, label_of, own_standin, posted, run, text_of, texts, under
@@ -178,7 +178,11 @@ def sidebar_keys(tmp):
         key(9.25, "y"),
         mark(9.5, "soon"),
         key(10.4, "y"),
-        mark(10.7, "yes"),
+        mark(10.5, "yes"),
+        key(10.6, "j"),
+        key(10.7, "k"),
+        mark(10.8, "onrow"),
+        mark(12.8, "gone"),
     ]
     at, posts = trees_of(tmp, "sidebar", events)
     k = {m: by_key(t) for m, t in at.items()}
@@ -214,6 +218,9 @@ def sidebar_keys(tmp):
           "confirm" in k["soon"] and focus(at["soon"]) == ["confirm/yes"])
     check("then y accepts, and the keyboard goes back to what had it, not the message box",
           "confirm" not in k["yes"] and label_of(at["yes"], "strip/accept") == "Accepting…" and focus(at["yes"]) == ["side/help"])
+    check("a highlighted row that goes, its section gone into Quiet (open), leaves the keyboard on that section's header",
+          focus(at["onrow"]) == ["row/millpond/MP-3"] and "row/millpond/MP-3" not in k["gone"]
+          and focus(at["gone"]) == ["row/millpond/c2"])
     check("the keys posted one accept", posts == [("/api/act/millpond/MP-3/accept", {})])
 
 
@@ -271,3 +278,21 @@ def question_keys(tmp):
     check("s starts a queued task and r resumes a stopped one, each once",
           posts == [("/api/act/lanternroom/LR-5/drop", {}), ("/api/act/lanternroom/LR-5/start", {}),
                     ("/api/act/lanternroom/LR-4/resume", {})])
+
+
+def gone_row(tmp):
+    events = [
+        {"t": 0.5, "type": "tap", "key": "row/orchard/OR-20", "wait_s": 5},
+        key(1.4, "Escape"),
+        key(1.5, "j"),
+        key(1.6, "k"),
+        key(1.7, "a"),
+        key(2.9, "y"),
+        mark(3.1, "accepting"),
+        mark(5.0, "accepted"),
+    ]
+    at, posts = trees_of(tmp, "gone_row", events, ["--calm"])
+    k = {m: by_key(t) for m, t in at.items()}
+    check("after a yes the keyboard is back on the row that asked, and when that row goes into a closed Done, on its header",
+          focus(at["accepting"]) == ["row/orchard/OR-20"] and "row/orchard/OR-20" not in k["accepted"]
+          and focus(at["accepted"]) == ["row/orchard/c1"] and posts == [("/api/act/orchard/OR-20/accept", {})])
