@@ -418,7 +418,7 @@ with no chief; M4 to M7 add the chief, read-only first, acting last.
   is a later task (backlog L85). The brake's
   line in Health waits for the Health panel (M2, M3): `chief/hold.json` says `by:
   "brake"`.
-- **M7. The chief on the Mission view.** Done ([bullpen web: The chief](../web.md#the-chief)). Its chat column (and drawer), composer, working
+- **M7. The chief on the Mission view.** Done ([The chief: On bullpen web](../chief.md#on-bullpen-web)). Its chat column (and drawer), composer, working
   line and `>_`; the log's items in its chat; asks as cards in its chat and in the inbox;
   the log panel; Start the chief; Hold. *Tests:* the page's checks for an ask's card, its
   Yes running the command as the person, a void ask, Hold's button, the log's newest first.
@@ -434,8 +434,12 @@ with no chief; M4 to M7 add the chief, read-only first, acting last.
   by the server into `/api/chat/chief`; the tool call that ran each is still in its tool
   line, since the transcript doesn't say which call made which entry. The column's header
   has no `⋯` (nothing to put in it yet), and its edge isn't dragged: it's 430 px (backlog
-  L87). Of an ask's acts, accept, close and drop ask first with the strip's confirm; the
-  rest run at once.
+  L87). Only an ask that runs the strip's own command (an accept of a ready or finished
+  task, a plain close of a finished one, a plain drop) asks first with the strip's
+  confirm, and only such an ask is answered by its inbox row's Accept or Close; any other
+  ask's card is the question, its button named for what it runs ("Close, keep its
+  branch", "Press 1"), and runs at once. The prompt's option is named by its key, as the
+  ask keeps it, not its label.
 - **M8. Mission on a phone.** The three tabs, the composer over the home indicator, the
   Panels menu in `⋯`. *Tests:* the page's checks at phone width.
 

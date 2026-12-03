@@ -12,8 +12,7 @@ reverting a task, answering a prompt, replying to a coordinator's question, star
 resuming a task), only on the person's word, and within the safeguards the person sets
 ([Its safeguards](#its-safeguards)); everything else is refused from its pane (see
 [What it may run](#what-it-may-run)). It hears what happens everywhere as [its
-news](#its-news). Its chat is on bullpen web's Mission view ([bullpen web: The
-chief](web.md#the-chief)), with its asks as cards, Hold, and its log.
+news](#its-news). Its chat is on bullpen web's Mission view ([On bullpen web](#on-bullpen-web)), with its asks as cards, Hold, and its log.
 
 ## Starting it
 
@@ -91,6 +90,52 @@ person's would be; it is never the person's yes on what only the person decides
 (accepting, closing, dropping, answering a prompt). bullpen web's chat reader makes a
 `Chief: ` message in a coordinator's chat an item of its own kind, `chief`, which starts a
 turn as the person's message does; the page draws it as a bubble of its own, "The chief".
+
+## On bullpen web
+
+On [bullpen web](web.md)'s [Mission](web.md#mission) the address is the chief's (`#mission`, its screen
+`#mission/term`), so its column is a chat as any other is, from its transcript
+(`/api/chat/chief`, and the stream with `watch=chief`): its bubbles, tool lines, the
+working line, Send now, the suggested message, `>_` and cards for its prompts. Its
+composer types to it with `bullpen chief tell` ("Ask the chief"); `c` puts the cursor
+there from anywhere on Mission, opening the drawer first when it's one, and `esc`
+closes the drawer.
+
+- **The snapshot's `chief`** is null until one was started, then `{state, alive, block,
+  text, at, chat: {session, since}, folder, hold, asks, log}`: its pane's word (working,
+  idle, blocked, gone), its own conversation as a coordinator's `chat` is, its folder,
+  `chief/hold.json` (or null), how many asks wait, and its log's length in bytes (the
+  stream sends `chief-log` again when that grows). `bullpen repos --json` has it too.
+- **Its header**: its mark and state ("Working · on hold · asks you 1"), **Hold**
+  (`bullpen chief hold`: every act of the chief's is refused until **Release**, which
+  shows in its place while it's held, by you or the brake), `>_`, and **Start** when its
+  pane is gone, which runs `bullpen chief up`. With no chief started, the column says
+  so, and what one is for, with **Start the chief**; everything else on Mission works
+  without one.
+- **What it did is in its chat where it did it**: each entry of its log (`chief-log`
+  events, and Earlier's) is an item between what it said, by its time ("Accepted bullpen
+  BP-23", "Said to bullpen c4"), with what came of it, a link to the task or
+  coordinator, its reason and its command. The tool call that ran it is still in its tool
+  line too.
+- **Each ask** that waits (the `asks` event) is a card at the end of its chat, amber:
+  what it wants to do ("Accept bullpen BP-26: its title?"), its reason, its ID and the
+  rule that asked, the act's own button (Accept, "Close, keep its branch", "Press 1" for a
+  prompt's option, "Start anyway") and **Not now**. The button runs `bullpen chief yes
+  A3`, as you. An ask that runs the strip's own command (accepting a ready or finished
+  task, closing a finished one, dropping one) asks first with the strip's question; any
+  other's card is the question, so its button runs at once. Not now runs `bullpen chief
+  no A3`. A void ask (its task changed since) says why, and has only
+  Not now.
+- **In the inbox** an ask is a line on its task's row ("The chief asks to accept it: its
+  reason (accept-high)"), where the row's own Accept or Close answers it when the ask
+  runs that same command, and Not now says no; any other ask (`close --keep-branch` of
+  a ready task, say) has its own button on the line. An ask
+  whose task isn't in the inbox (a start, a drop of a working task) is a row of its own,
+  first, with its button and Not now.
+- **The chief's log**, under the panels: every act and ask, newest first (the time, what
+  it did, its repository and task or coordinator, what came of it), the command and its
+  reason on hover. Earlier reads the 50 before; it folds, and stays folded in that browser.
+- In a coordinator's chat, a `Chief: ` message is a bubble of its own, "The chief".
 
 ## Its news
 
@@ -184,7 +229,7 @@ that can't be answered yes any more). `bullpen chief yes A3` runs the asked comm
 person, in its repository's folder, with `REX_BLOCK` unset, as the page's actions are;
 `bullpen chief no A3 [WHY]` says no. On bullpen web each ask is a card in the chief's chat
 and a line in Mission's inbox, whose button runs `yes` and whose Not now runs `no`
-([bullpen web: The chief](web.md#the-chief)). Neither is the chief's: from its pane they're
+([On bullpen web](#on-bullpen-web)). Neither is the chief's: from its pane they're
 refused. An ask whose task changed since (its status, or the prompt an answer was for,
 a coordinator's included) is void: `yes` runs nothing and says why. The chief is told each answer, typed into its pane
 as `bullpen · The person said yes to A3: accept tally BP-41; it's done` when nothing is

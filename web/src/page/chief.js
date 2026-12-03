@@ -17,7 +17,6 @@ const chief = {
 };
 const ASK_VERB = { accept: "Accept", close: "Close", drop: "Drop", start: "Start", resume: "Resume", answer: "Answer", reply: "Reply" };
 const LOG_VERB = { accept: "Accepted", close: "Closed", drop: "Dropped", start: "Started", resume: "Resumed", answer: "Answered", reply: "Replied to", say: "Said to" };
-const CONFIRMS = { accept: "accept", close: "accept", drop: "drop" };
 DOING.yes = "Doing it…";
 const FOR = "The chief is an agent of its own for every repository: it answers questions across them, and passes the work to each one's coordinator.";
 
@@ -123,7 +122,28 @@ function chiefFleet() {
 const askAim = (id) => ({ repo: "", id, ask: true });
 const askTask = (a) => rows.find((r) => r.kind === "task" && r.repo === a.repo && r.id === a.task);
 const asksOn = (r) => chief.asks.filter((a) => r.kind === "task" && a.repo === r.repo && a.task === r.id);
-const verbOf = (a) => ASK_VERB[a.act] || upper(a.act || "");
+const flags = (a) => (a.argv || []).filter((x) => x.startsWith("--") && x !== "--prompt");
+function askKey(a) {
+  const words = (a.argv || []).filter((x, i, all) => !x.startsWith("--") && !/^--(prompt|coordinator|repo)$/.test(all[i - 1] || ""));
+  return words.at(-1) || "";
+}
+function verbOf(a) {
+  if (a.act === "answer" && askKey(a)) return `Press ${askKey(a)}`;
+  if (a.act === "close" && flags(a).includes("--keep-branch")) return "Close, keep its branch";
+  if (a.act === "start" && flags(a).includes("--force")) return "Start anyway";
+  return ASK_VERB[a.act] || upper(a.act || "");
+}
+function doing(a, it) {
+  if (a.act === "answer" && askKey(a)) return `press ${askKey(a)} at ${it === "it" ? "its" : `${it}'s`} prompt`;
+  if (a.act === "close" && flags(a).includes("--keep-branch")) return `close ${it} and keep its branch`;
+  if (a.act === "start" && flags(a).includes("--force")) return `start ${it} anyway`;
+  return `${(ASK_VERB[a.act] || a.act || "").toLowerCase()} ${it}`;
+}
+function stripAsks(a, r) {
+  if (!r || a.void || flags(a).length) return "";
+  if ((a.act === "accept" && ["ready", "finished"].includes(r.status)) || (a.act === "close" && r.status === "finished")) return "accept";
+  return a.act === "drop" ? "drop" : "";
+}
 
 function heardAsks(e) {
   let a;
@@ -134,7 +154,7 @@ function heardAsks(e) {
 }
 
 function askWords(a) {
-  return `to ${verbOf(a).toLowerCase()} ${a.task ? "it" : [a.repo, a.coordinator].filter(Boolean).join(" ")}${a.why ? `: ${a.why}` : ""} (${a.rule})`;
+  return `to ${doing(a, a.task ? "it" : [a.repo, a.coordinator].filter(Boolean).join(" "))}${a.why ? `: ${a.why}` : ""} (${a.rule})`;
 }
 
 function askBtn(a, small = true) {
@@ -150,11 +170,11 @@ function chiefAskCard(a) {
   return h("section", { class: a.void ? "card msg ask void" : "card msg ask", "aria-label": `The chief asks you (${a.id})`, "data-m": `ask ${a.id}` },
     h("div", { class: "card-h" }, mark("needs"), h("span", {}, "The chief asks you"), h("span", { class: "src" }, `${a.id} · ${a.rule}`)),
     h("div", { class: "card-b" },
-      h("div", { class: "q" }, `${verbOf(a)} ${on}${r ? `: ${r.title}` : ""}?`),
+      h("div", { class: "q" }, `${upper(doing(a, on))}${r ? `: ${r.title}` : ""}?`),
       a.why ? h("p", { class: "why" }, a.why) : "",
       a.void ? h("p", { class: "bad" }, `It's void: ${a.void}.`) : "",
       h("div", { class: "row-b" }, a.void ? "" : askBtn(a),
-        r && !a.void && CONFIRMS[a.act] === "accept" ? h("button", { class: "btn small", type: "button", "data-ib": "diff", "data-key": keyOfTask(r), disabled: !live }, "Diff") : "",
+        stripAsks(a, r) === "accept" ? h("button", { class: "btn small", type: "button", "data-ib": "diff", "data-key": keyOfTask(r), disabled: !live }, "Diff") : "",
         notNow(a))),
     h("div", { class: "card-f" }, a.void ? h("span", {}, "Not now tells the chief: there's nothing left to run.")
       : h("span", {}, `${verbOf(a)} runs `, h("code", {}, a.command), " as you; Not now tells the chief no.")));
@@ -165,7 +185,7 @@ function askLines(r) {
     h("b", {}, "The chief asks"), h("span", { class: "tt", title: askWords(a) }, a.void ? `${askWords(a)}; it's void: ${a.void}` : askWords(a)),
     a.void || ownAnswer(r, a) ? "" : askBtn(a), notNow(a)));
 }
-const ownAnswer = (r, a) => CONFIRMS[a.act] === "accept" && ["ready", "finished"].includes(r.status);
+const ownAnswer = (r, a) => stripAsks(a, r) === "accept";
 
 function askRows(list) {
   const there = new Set(list.map(keyOfTask));
@@ -184,8 +204,8 @@ function askRows(list) {
 function answerAsk(id, say) {
   const a = chief.asks.find((x) => x.id === id), r = a && askTask(a);
   if (!a) return;
-  if (say === "yes" && CONFIRMS[a.act] && r && !a.void) {
-    askFirst(CONFIRMS[a.act], aimOf(r), { ask: id });
+  if (say === "yes" && stripAsks(a, r)) {
+    askFirst(stripAsks(a, r), aimOf(r), { ask: id });
     return drawConfirm();
   }
   run(say, undefined, askAim(id));

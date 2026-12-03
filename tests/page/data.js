@@ -9,7 +9,7 @@ const groupOf = (status) => (["needs", "stopped", "ready", "finished"].includes(
 const task = (id, status, title, words, minutes, more = {}) => ({
   mark: "", words, group: groupOf(status),
   confirm: {
-    accept: { ask: status === "finished" ? "Close it and remove its worktree?" : "Accept and merge into main?", risky: false },
+    accept: ["ready", "finished"].includes(status) ? { ask: status === "finished" ? "Close it and remove its worktree?" : "Accept and merge into main?", risky: false } : null,
     drop: { ask: "Drop it?", risky: true }, force: { ask: "Discard uncommitted changes?", risky: true },
   },
   task: { id, status, title, coordinator: "c4", worker_model: "opus", updated: iso(minutes), since: iso(minutes), ...more },

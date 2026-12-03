@@ -67,6 +67,25 @@ module.exports = {
     t.is("Mission's row and top line say it", [(await v.text(".missionrow .d b")).endsWith("the chief asks 2"), (await v.text(".mission-h .about")).includes("the chief asks 2")], [true, true]);
   },
 
+  "Only an ask that runs the strip's own command asks with the strip's question; another's card is the question, its button named for what it runs": async (t) => {
+    const keep = (id, task, status) => ask(id, { act: "close", argv: [task, "--keep-branch"], command: `bullpen close ${task} --keep-branch`, task, status, rule: "keep-branch" });
+    const press = ask("A10", { act: "answer", argv: ["BP-31", "1", "--prompt", "ab12"], command: "bullpen answer BP-31 1 --prompt ab12", task: "BP-31", status: "needs", rule: "prompt-runs" });
+    const v = await t.open("#mission", { size: WIDE, fleet: withChief("idle", { asks: 3 }), stage: { asks: [keep("A8", "BP-34", "working"), keep("A9", "BP-26", "ready"), press] } });
+    await v.sees("a keep-branch ask's card", () => [document.querySelector('.chief [data-m="ask A8"] .q').textContent, document.querySelector('.chief [data-ask="A8"][data-say="yes"]').textContent],
+      ["Close bullpen BP-34 and keep its branch: Count a paste's lines once?", "Close, keep its branch"]);
+    await v.click('.chief [data-ask="A8"][data-say="yes"]');
+    await v.sees("runs at once, on a working task", () => [onTop(), stage.posts], ["", ["chief/asks/A8/yes {}"]]);
+    t.is("on a ready task, its own button on the row's line", await v.run(buttons, '[data-m="askline A9"]'), ["Close, keep its branch", "Not now"]);
+    await v.click('.ib[data-m="ib bullpen/BP-26"] [data-ib="accept"]');
+    t.is("and the row's Accept is the strip's", await v.text("#confirm h4"), "BP-26: Accept and merge into main?");
+    await v.key("y");
+    await v.sees("which accepts, not the ask", () => stage.posts.at(-1), "bullpen/BP-26/accept {}");
+    t.is("an answer's button is its option", [await v.text('.chief [data-ask="A10"][data-say="yes"]'), await v.text('.chief [data-m="ask A10"] .q')],
+      ["Press 1", "Press 1 at bullpen BP-31's prompt: Retry the watcher's reads when the state folder moves?"]);
+    await v.click('.chief [data-ask="A10"][data-say="yes"]');
+    await v.sees("pressed at once", () => stage.posts.at(-1), "chief/asks/A10/yes {}");
+  },
+
   "A void ask says why, and has nothing to run: only Not now": async (t) => {
     const why = "BP-26 was ready when the chief asked, and is working now";
     const v = await t.open("#mission", { size: WIDE, fleet: withChief("idle", { asks: 1 }), stage: { asks: [ask("A5", { void: why })] } });
