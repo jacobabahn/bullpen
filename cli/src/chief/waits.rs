@@ -5,7 +5,8 @@
 //! one the watcher's word that its pane went idle) `settle` reads its transcript: the
 //! messages it has taken in by then are answered by the last thing it said after them
 //! (replies.rs), and no longer waited on. A message it hasn't taken in yet (typed while
-//! it worked, still queued) waits for a later turn's end. `say --chief` answers them all.
+//! it worked, still queued) waits for a later turn's end. `say --chief` answers those it
+//! has taken in (all of them when its transcript can't be found).
 
 use super::replies;
 use crate::coordinators::{calling_coordinator, coordinator_at};
@@ -102,8 +103,18 @@ pub fn answering_the_chief(repo: &Repo) -> bool {
     calling_coordinator(repo).is_some_and(|c| waiting(repo, s(c, "id")))
 }
 
-pub fn take_all(repo: &Repo, cid: &str) -> Res<Vec<Asked>> {
-    change(repo, cid, |asked| Ok(std::mem::take(asked)))
+pub fn take_answered(repo: &Repo, c: &Obj) -> Res<Vec<Asked>> {
+    let cid = s(c, "id");
+    if !waiting(repo, cid) {
+        return Ok(vec![]);
+    }
+    let transcript = own_transcript(repo, c).map(|file| tail(&file));
+    change(repo, cid, |asked| {
+        Ok(match &transcript {
+            Some(text) => take(asked, &taken_in(asked, &records(text)).0),
+            None => std::mem::take(asked),
+        })
+    })
 }
 
 pub fn turn_ended(repo: &Repo, block: &str, transcript: &Path, said: &str) -> Res<()> {
@@ -121,17 +132,25 @@ pub fn went_idle(repo: &Repo, block: &str) -> Res<()> {
         return Ok(());
     };
     let cid = s(&c, "id").to_string();
-    if !waiting(repo, &cid) || bullpen_core::task::runs_agy(&c) {
+    if !waiting(repo, &cid) {
         return Ok(());
     }
-    let own = bullpen_core::chat::coordinator::own(&repo.dir, &c);
+    match own_transcript(repo, &c) {
+        Some(file) => settle(repo, &cid, &tail(&file), ""),
+        None => Ok(()),
+    }
+}
+
+fn own_transcript(repo: &Repo, c: &Obj) -> Option<PathBuf> {
+    if bullpen_core::task::runs_agy(c) {
+        return None;
+    }
+    let own = bullpen_core::chat::coordinator::own(&repo.dir, c);
     let agent = bullpen_core::chat::Agent::Coordinator(repo.name());
     let since = own.since.map(std::time::SystemTime::from);
     let projects = bullpen_core::chat::projects();
-    let Ok((file, _)) = bullpen_core::chat::find(&projects, &own.session, &repo.root, &agent, since) else {
-        return Ok(());
-    };
-    settle(repo, &cid, &tail(&file), "")
+    let found = bullpen_core::chat::find(&projects, &own.session, &repo.root, &agent, since);
+    found.ok().map(|(file, _)| file)
 }
 
 fn tail(transcript: &Path) -> String {
@@ -165,26 +184,38 @@ pub fn settle(repo: &Repo, cid: &str, transcript: &str, said: &str) -> Res<()> {
 }
 
 pub fn answer(asked: &mut Vec<Asked>, transcript: &str, said: &str) -> Option<(Vec<Asked>, String)> {
-    let records: Vec<Record> = transcript.lines().flat_map(records_of).map(unwrapped).collect();
-    let mut last_taken = None;
-    let mut taken = vec![];
-    for (i, a) in asked.iter().enumerate() {
-        let found = records.iter().position(|r| takes_in(r, a));
-        if let Some(at) = found {
-            taken.push(i);
-            last_taken = last_taken.max(Some(at));
-        }
-    }
+    let records = records(transcript);
+    let (taken, last_taken) = taken_in(asked, &records);
     let after = last_taken?;
     let reply = match said.trim() {
         "" => records[after..].iter().rev().find_map(spoken)?,
         s => s.to_string(),
     };
+    Some((take(asked, &taken), reply))
+}
+
+fn records(transcript: &str) -> Vec<Record> {
+    transcript.lines().flat_map(records_of).map(unwrapped).collect()
+}
+
+fn taken_in(asked: &[Asked], records: &[Record]) -> (Vec<usize>, Option<usize>) {
+    let mut last_taken = None;
+    let mut taken = vec![];
+    for (i, a) in asked.iter().enumerate() {
+        if let Some(at) = records.iter().position(|r| takes_in(r, a)) {
+            taken.push(i);
+            last_taken = last_taken.max(Some(at));
+        }
+    }
+    (taken, last_taken)
+}
+
+fn take(asked: &mut Vec<Asked>, taken: &[usize]) -> Vec<Asked> {
     let mut out = vec![];
-    for i in taken.into_iter().rev() {
+    for &i in taken.iter().rev() {
         out.insert(0, asked.remove(i));
     }
-    Some((out, reply))
+    out
 }
 
 fn unwrapped(r: Record) -> Record {

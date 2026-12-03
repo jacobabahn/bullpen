@@ -1,5 +1,6 @@
 //! Tasks on the chief's word: one the chief starts itself, or that a coordinator adds or
-//! starts while the chief waits on its answer (waits.rs), is marked `"by": "chief"`. What
+//! starts while the chief waits on its answer (waits.rs), is marked `"by": "chief"`, by
+//! `add`, `later --start` and `start` before its worker starts; never one pickup made. What
 //! happens to such a task (kind.rs's `for_chiefs_task`: started, accepted, closed,
 //! dropped, queued) wakes the chief, where for any other task it rides along. A line about
 //! an act of the chief's own (`... by the chief`) doesn't: it did that itself. And a start
@@ -34,17 +35,25 @@ pub fn column(kind: Kind, chiefs: bool, text: &str) -> Chief {
     column.of_line(text)
 }
 
-pub fn started(repo: &Repo, mut t: Obj) -> Res<Obj> {
-    if !is_chiefs(&t) && on_its_word(repo) {
+pub fn mark_before_start(repo: &Repo, tid: &str) -> Res<()> {
+    if !on_its_word(repo) {
+        return Ok(());
+    }
+    let mut t = repo.task(tid)?;
+    if !is_chiefs(&t) {
         mark(&mut t);
         crate::saves::save(repo, &mut t)?;
     }
-    if is_chiefs(&t) && !super::gate::cleared() {
+    Ok(())
+}
+
+pub fn started(repo: &Repo, t: &Obj) -> Res<()> {
+    if is_chiefs(t) && !super::gate::cleared() {
         let by = crate::coordinators::calling_coordinator(repo).map_or("the person".to_string(), |c| s(c, "id").into());
-        let line = format!("{} started by {by}, on the chief's word", s(&t, "id"));
-        crate::news::tell_coordinator(repo, &t, Kind::Started, &line)?;
+        let line = format!("{} started by {by}, on the chief's word", s(t, "id"));
+        crate::news::tell_coordinator(repo, t, Kind::Started, &line)?;
     }
-    Ok(t)
+    Ok(())
 }
 
 #[cfg(test)]

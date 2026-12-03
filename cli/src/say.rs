@@ -55,6 +55,14 @@ pub fn cmd_say(argv: &[String]) -> Res<i32> {
     let block = std::env::var("REX_BLOCK").unwrap_or_default();
     let repo = repo_or_here(a.opt("--repo").unwrap_or(""), &block)?;
     if a.flag("--chief") {
+        if let Some(other) = ["--now", "--queued", "--others", "--coordinator"]
+            .into_iter()
+            .find(|f| given(argv, f))
+        {
+            return fail(format!(
+                "{other} is for a message to a coordinator: `say --chief` sends the chief a result"
+            ));
+        }
         return to_the_chief(&repo, &text);
     }
     persons::check_agents(&repo, "typing to the coordinator as the person", persons::SAY)?;
@@ -76,11 +84,17 @@ pub fn cmd_say(argv: &[String]) -> Res<i32> {
     Ok(said)
 }
 
+fn given(argv: &[String], flag: &str) -> bool {
+    argv.iter()
+        .take_while(|a| *a != "--")
+        .any(|a| a == flag || a.starts_with(&format!("{flag}=")))
+}
+
 fn to_the_chief(repo: &Repo, text: &str) -> Res<i32> {
     if persons::chief_here() {
         return fail("this is the chief's own pane: `say --chief` is a coordinator's, to send the chief a result");
     }
-    let Some(cid) = calling_coordinator(repo).map(|c| s(c, "id").to_string()) else {
+    let Some(c) = calling_coordinator(repo).cloned() else {
         return fail(format!(
             "only a coordinator of {} sends the chief a result, from its own pane: say it in your chat",
             repo.name()
@@ -89,8 +103,8 @@ fn to_the_chief(repo: &Repo, text: &str) -> Res<i32> {
     if !crate::chief::started_here() {
         return fail("no chief has started on this machine: there's nobody to send it to");
     }
-    let asked = waits::take_all(repo, &cid)?;
-    let id = replies::sent(repo, &cid, &asked, text)?;
+    let asked = waits::take_answered(repo, &c)?;
+    let id = replies::sent(repo, s(&c, "id"), &asked, text)?;
     println!("sent to the chief as {id}: it hears it as news");
     Ok(0)
 }

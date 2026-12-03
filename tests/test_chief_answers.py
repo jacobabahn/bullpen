@@ -117,6 +117,31 @@ class ChiefAnswersTest(ChiefNewsCase):
         self.bp("_event", "blk1", "idle")
         self.assertIn("│ proj: c1 answered the chief: BP-3 is fine.", self.bp_in(chief, "chief", "news").stdout)
 
+    def test_say_chief_answers_only_what_the_coordinator_took_in(self):
+        self.bp("up")
+        chief = self.chief()
+        self.bp_in(chief, "say", "first thing")
+        self.bp_in(chief, "say", "second thing")
+        self.transcript([typed("Chief: first thing"), said("On it.")], name=self.coordinators()[0]["chat"])
+        self.bp_in("blk1", "say", "--chief", "The first is done")
+        self.assertEqual(self.replies()[0]["asked"], ["first thing"])
+        waiting = json.loads(next((self.repo_dir("proj") / "chief-waits").glob("*.json")).read_text())
+        self.assertEqual([a["line"] for a in waiting["asked"]], ["second thing"])
+        refused = self.bp_in("blk1", "say", "--chief", "--now", "x", ok=False).stderr
+        self.assertIn("--now is for a message to a coordinator", refused)
+
+    def test_a_task_pickup_starts_by_itself_is_never_the_chiefs(self):
+        self.bp("up")
+        self.bp("config", "--pickup", "on")
+        chief = self.chief()
+        self.bp_in(chief, "say", "how is the backlog?")
+        brief = self.tmp / "b.md"
+        brief.write_text("Do the thing.\n")
+        self.bp_in("blk1", "later", "Tidy", "--brief-file", str(brief))
+        t = self.show("BP-1")
+        self.assertEqual(t["started_by"], "itself")
+        self.assertNotIn("by", t)
+
     def test_say_chief_sends_a_result_from_a_coordinators_pane_only(self):
         tid = self.start_task()
         chief = self.chief()

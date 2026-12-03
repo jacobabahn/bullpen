@@ -111,15 +111,16 @@ The chief hears back from what it starts without looking at a coordinator's pane
 - **The first turn end answers it.** A piece of work that takes several turns, or a
   result that comes long after (a task, a subagent, a job), the coordinator sends when it
   has it: `bullpen say --chief "..."` from its own pane, which the chief hears the same
-  way (`c4 sent the chief: ...`) and which answers whatever the chief still waits on from
-  it. It's refused from any other pane: a worker's, a reviewer's, the chief's own, a
+  way (`c4 sent the chief: ...`) and which answers the chief's messages it has taken in
+  (a message still queued in its input waits on). It's refused from any other pane: a worker's, a reviewer's, the chief's own, a
   shell's. The coordinator's guide says both (`prompts/coordinator/chief.md`).
 - **The whole reply** is kept in `chief/replies.jsonl` in the state folder (its ID, time,
   repository, coordinator, the first line of each message it answers, the reply, and
   `how`: `turn` or `sent`). `bullpen chief replies` lists the last 20, a line each; `chief
   replies R3` prints one whole; `--json` and `--since` as for `chief log`.
 - **Tasks on its word.** A task the chief starts itself, or that a coordinator adds or
-  starts while the chief waits on its answer, is marked `"by": "chief"`. What happens to
+  starts (`add`, `later --start`, `start`) while the chief waits on its answer, is marked
+  `"by": "chief"` before its worker starts; one pickup starts by itself never is. What happens to
   it (started, accepted, closed, dropped, queued) wakes the chief, where for another task
   it only rides along, so it hears promptly that its request was taken up. When the
   coordinator starts it itself, which it would otherwise not be told of, the line is the

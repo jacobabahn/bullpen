@@ -89,7 +89,9 @@ pub fn cmd_start(argv: &[String]) -> Res<i32> {
     if let Go::Asked = gate(act)? {
         return Ok(0);
     }
-    let t = crate::chief::word::started(&repo, start(argv)?)?;
+    crate::chief::word::mark_before_start(&repo, s(&t, "id"))?;
+    let t = start(argv)?;
+    crate::chief::word::started(&repo, &t)?;
     if crate::chief::gate::cleared() {
         let line = format!("{} started by the chief", s(&t, "id"));
         crate::news::tell_coordinator(&repo, &t, crate::news::kind::Kind::Started, &line)?;

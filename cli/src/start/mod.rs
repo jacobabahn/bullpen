@@ -205,7 +205,11 @@ pub fn read_text(path: &str) -> Res<String> {
 /// `add`: add a task; prints its ID. One whose dependencies are all done already starts
 /// as their accept would have started it, saying so (on stderr: stdout is the ID).
 pub fn cmd_add(argv: &[String]) -> Res<i32> {
-    let tid = add(argv, Obj::new())?;
+    let mut extra = Obj::new();
+    if crate::chief::word::on_its_word(&Repo::new(repo_root()?)?) {
+        crate::chief::word::mark(&mut extra);
+    }
+    let tid = add(argv, extra)?;
     println!("{tid}");
     if let Some(line) = start_saved(&tid, || Repo::new(repo_root()?)) {
         eprintln!("{line}");
@@ -290,9 +294,6 @@ pub fn add_in(mut repo: Repo, argv: &[String], extra: Obj) -> Res<String> {
         t.insert("placement".into(), json!(pane)); // over the workers setting, from its next start
     }
     t.extend(extra);
-    if crate::chief::word::on_its_word(&repo) {
-        crate::chief::word::mark(&mut t);
-    }
     let briefs = repo.dir.join("briefs");
     std::fs::create_dir_all(&briefs)?;
     std::fs::write(briefs.join(format!("{tid}.md")), format!("{}\n", rstrip(&brief)))?;
