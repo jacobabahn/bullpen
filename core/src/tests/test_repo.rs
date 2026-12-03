@@ -162,6 +162,9 @@ fn panes_are_indexed_by_block() {
     assert_eq!((found.root, role.as_str()), (PathBuf::from("/r"), "worker"));
     assert!(lookup_block(Some("other")).unwrap().is_none());
     assert!(lookup_block(None).unwrap().is_none());
+    index_unowned("blk/9", "chief").unwrap();
+    assert_eq!(read(&env.state().join("blocks/blk_9.json"))["role"], json!("chief"));
+    assert!(lookup_block(Some("blk/9")).unwrap().is_none()); // no repo's
     assert_eq!(find_repo(Some("blk/1")).unwrap().root, PathBuf::from("/r"));
     std::fs::write(env.state().join("doing/blk_1.json"), "{}").unwrap();
     unindex_block("blk/1").unwrap();

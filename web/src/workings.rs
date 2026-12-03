@@ -23,10 +23,11 @@ const SAME: i64 = 1500;
 /// start known that's older was the turn's before.
 const JUST: i64 = 2500;
 /// The items that begin or end a turn, or stop it at a question.
-const EDGES: [&str; 9] = [
+const EDGES: [&str; 10] = [
     "brief",
     "you",
     "coordinator",
+    "chief",
     "news",
     "question",
     "worked",
@@ -35,7 +36,7 @@ const EDGES: [&str; 9] = [
     "error",
 ];
 /// Those of them that begin one (or come into one that runs).
-const BEGIN: [&str; 4] = ["brief", "you", "coordinator", "news"];
+const BEGIN: [&str; 5] = ["brief", "you", "coordinator", "chief", "news"];
 
 /// The agents' turns, polled while watched.
 #[derive(Clone)]

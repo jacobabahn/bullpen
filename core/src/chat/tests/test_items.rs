@@ -343,6 +343,21 @@ fn typed_text_is_the_brief_your_bubble_the_coordinators_or_news() {
 }
 
 #[test]
+fn the_chiefs_message_is_its_own_bubble() {
+    let mut chat = Chat::new();
+    feed(
+        &mut chat,
+        &[
+            user("u1", "Chief: the person wants BP-3 started next"),
+            user("u2", "chief: lower case is the person's"),
+        ],
+    );
+    let items: Vec<Value> = chat.items().iter().map(|i| i.json()).collect();
+    assert_eq!(kinds(&chat), ["chief", "you"]);
+    assert_eq!(items[0]["text"], "the person wants BP-3 started next");
+}
+
+#[test]
 fn news_or_a_coordinators_message_taken_as_a_paste_is_still_theirs() {
     let pasted = |id: &str, words: &str| format!("<pasted_content id=\"{id}\">{words}</pasted_content id=\"{id}\">");
     let mut chat = Chat::new();

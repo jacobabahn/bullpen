@@ -329,6 +329,14 @@ pub fn index_block(block: &str, repo: &Repo, role: &str) -> Res<()> {
     Ok(())
 }
 
+/// Note the pane block as one of bullpen's that belongs to no repository, in role
+/// ("chief"): `lookup_block` finds no repo for it.
+pub fn index_unowned(block: &str, role: &str) -> Res<()> {
+    std::fs::create_dir_all(state().join("doing"))?;
+    json::write(&block_path(block), &json!({"role": role}))?;
+    Ok(())
+}
+
 /// Give the repo's panes its settings again (after `config` changed them).
 pub fn reindex(repo: &Repo) -> Res<()> {
     let root = repo.root_str();
@@ -389,12 +397,12 @@ pub fn unindex_block(block: &str) -> Res<()> {
 }
 
 /// The repo that owns the pane block, and the pane's role there; None for a pane
-/// bullpen doesn't know.
+/// bullpen doesn't know, or one that is no repository's (`index_unowned`).
 pub fn lookup_block(block: Option<&str>) -> Res<Option<(Repo, String)>> {
     let Some(block) = block.filter(|b| !b.is_empty()) else {
         return Ok(None);
     };
-    let Some(entry) = json::read_obj(&block_path(block))?.filter(|e| !e.is_empty()) else {
+    let Some(entry) = json::read_obj(&block_path(block))?.filter(|e| !s(e, "repo").is_empty()) else {
         return Ok(None);
     };
     Ok(Some((Repo::new(s(&entry, "repo"))?, s(&entry, "role").into())))

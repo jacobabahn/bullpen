@@ -38,6 +38,10 @@ pub enum Kind {
     Coordinator {
         text: String,
     },
+    /// What the chief said, by `say` from its pane (`Chief: ` taken off).
+    Chief {
+        text: String,
+    },
     /// A news line, or a message bullpen typed to a worker itself (`bullpen · ` taken
     /// off, and the margin of the lines after it), and the task it names first.
     News {
@@ -125,6 +129,7 @@ pub struct Chat {
 }
 
 const COORDINATOR: &str = "Coordinator: ";
+const CHIEF: &str = "Chief: ";
 /// bullpen's first message to every agent it starts begins so.
 const OPENING: &str = "You are the ";
 /// What Claude Code writes as a user's message when the person presses esc ("… for
@@ -379,7 +384,7 @@ impl Chat {
     fn queue(&mut self, at: String, text: String) {
         if !matches!(
             typed_kind(&text, false),
-            Some(Kind::You { .. } | Kind::Coordinator { .. })
+            Some(Kind::You { .. } | Kind::Coordinator { .. } | Kind::Chief { .. })
         ) {
             return;
         }
@@ -449,6 +454,9 @@ fn typed_kind(text: &str, first: bool) -> Option<Kind> {
     }
     if let Some(rest) = t.strip_prefix(COORDINATOR) {
         return Some(Kind::Coordinator { text: rest.into() });
+    }
+    if let Some(rest) = t.strip_prefix(CHIEF) {
+        return Some(Kind::Chief { text: rest.into() });
     }
     if first && t.starts_with(OPENING) {
         return Some(Kind::Brief {
@@ -834,6 +842,7 @@ impl Item {
             Kind::Brief { text, file } => json!({"kind": "brief", "text": text, "file": file}),
             Kind::You { text } => json!({"kind": "you", "text": text, "parts": parts(text)}),
             Kind::Coordinator { text } => json!({"kind": "coordinator", "text": text, "parts": parts(text)}),
+            Kind::Chief { text } => json!({"kind": "chief", "text": text, "parts": parts(text)}),
             Kind::News { text, task } => json!({"kind": "news", "text": text, "task": task}),
             Kind::Said { text } => json!({"kind": "said", "text": text}),
             Kind::Tools { calls, until } => json!({
