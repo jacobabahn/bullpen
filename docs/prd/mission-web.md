@@ -378,9 +378,14 @@ with no chief; M4 to M7 add the chief, read-only first, acting last.
   (`watch=mission` alone is all four), so M7's stream can watch the chief's chat and the
   panels at once.
 - **M3. The panels on the page**, with the Panels menu, each one's Hide, kept in the
-  browser, and Keep and Drop on a backlog item that asks. *Tests:* the page's checks for
+  browser, and Keep and Drop on a backlog item that asks. Done ([The panels](../web.md#the-panels)).
+  *Tests:* the page's checks for
   the switches (kept, and a panel that's off is never asked for) and each panel drawn
-  from a fixture.
+  from a fixture. As built: Keep and Drop are a route of their own, `POST
+  /api/later/{repo}/{item}/{keep|drop}` (an item isn't a task, so `/api/act` doesn't name
+  it), and Drop asks first in the item's line, as the board's `n` on an item does; the page
+  names the panels on with `panels=` alone, never `watch=mission`, which would mean all four
+  when every one is off.
 - **M4. The chief, reading only.** Done ([The chief](../chief.md)). `bullpen chief`, `up`, `up --here`, `tell`, `guide`;
   its session and folder; `chief.json`; the pane index's `chief`; `say` from its pane
   typing `Chief: `; `prompts/chief.md`; the coordinator's guide section `chief.md`; the

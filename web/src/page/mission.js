@@ -1,6 +1,6 @@
 // Mission (docs/prd/mission-web.md): the page's home, #mission. The whole fleet in the main
-// part: a header with mission control's top line, then the inbox (inbox.js) and a card for
-// each repository, with the chief's column beside them, which says no chief runs. Its row
+// part: a header with mission control's top line, then the inbox (inbox.js), a card for
+// each repository and the panels (panels.js), with the chief's column beside them, which says no chief runs. Its row
 // heads the sidebar, `m` goes to it, and ⌘K lists it first. Drawn from the snapshot alone,
 // and patched in place as it changes, as the sidebar is.
 "use strict";
@@ -65,7 +65,7 @@ function fleetEls() {
   if (fleet.error) return [h("div", { class: "empty" }, h("b", {}, "bullpen's state can't be read"), fleet.error)];
   const list = inboxOf(rows);
   readPrompts(list);
-  return [inboxEl(list), reposEl()];
+  return [inboxEl(list), reposEl(), panelsEl()];
 }
 
 function chiefEl() {

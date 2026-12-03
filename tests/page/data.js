@@ -1,4 +1,4 @@
-// The staged data: a snapshot with every status in it, one with more than fits, and a chat.
+// The staged data: a snapshot with every status in it, one with more than fits, a chat, and Mission's panels.
 // All made up, and as the server sends it (web/src/fleet.rs, web/src/chat.rs).
 "use strict";
 const NOW = Date.parse("2026-06-10T10:30:00-07:00");
@@ -79,4 +79,32 @@ const CHAT = [
   { id: "last", kind: "said", at: iso(23), html: "<p>THE LAST WORDS.</p>" },
 ];
 
-module.exports = { NOW, iso, task, coord, repo, review, ready, LONG, PR, fleet, blocked, many, counted, CHAT };
+const panels = () => ({
+  limit: { limited: false, last: { at: iso(26 * 60), resets: iso(25 * 60), text: "You've hit your limit · resets 3pm" }, waiting: [],
+    agents: { workers: 3, reviewers: 1, coordinators: 1, chief: 0 } },
+  stats: {
+    days: ["2026-06-04", "2026-06-05", "2026-06-06", "2026-06-07", "2026-06-08", "2026-06-09", "2026-06-10"].map((day, i) =>
+      ({ day, accepted: [2, 4, 1, 0, 1, 6, 3][i], closed: [0, 0, 0, 0, 0, 1, 0][i], dropped: [1, 0, 0, 0, 0, 0, 1][i] })),
+    count: 20, median: 11400, shares: { working: 41, review: 18, person: 27, coordinator: 4, stalled: 6, queued: 4 }, rounds_per_task: 1.3, trips_per_task: 0.4,
+    repos: [{ repo: "orchard", count: 6, median: 15000 }, { repo: "bullpen", count: 14, median: 9600 }, { repo: "lanternroom", error: "LR-9.json doesn't parse" }],
+  },
+  backlog: { repos: [
+    { repo: "orchard", length: 9, asks: 2, issues: 1, next: { id: "L5", title: "Price history per item", by: "you", issue: null },
+      asking: [{ id: "L7", title: "Board flickers on resize", by: "issue", issue: 12 }, { id: "L8", title: "Sort the export by date", by: "OR-3", issue: null }],
+      prs: [{ id: "OR-12", title: "Export the season's harvest as a spreadsheet", status: "working", pr: PR, name: "PR #16", checks: "passing", feedback: 1 }] },
+    { repo: "bullpen", length: 6, asks: 0, issues: null, next: { id: "L12", title: "Retry webhooks with a backoff", by: "you", issue: null }, asking: [],
+      prs: [{ id: "BP-25", title: LONG, status: "ready", pr: PR, name: "PR #16", checks: "failing", feedback: 0 }] },
+    { repo: "lanternroom", length: 0, asks: 0, issues: null, next: null, asking: [], prs: [] },
+  ] },
+  health: {
+    lines: [
+      { level: "fail", kind: "agent-gone", repo: "bullpen", id: "BP-28", text: "BP-28's worker is gone" },
+      { level: "fail", kind: "gone", repo: "lanternroom", id: "c1", text: "c1 is gone" },
+      { level: "warn", kind: "full", repo: "bullpen", id: null, text: "3 of 3 running, 1 queued" },
+      { level: "warn", kind: "doctor", repo: null, id: null, text: "watcher: not running. bullpen up starts it" },
+    ],
+    doctor: { at: iso(6), running: false, error: null },
+  },
+});
+
+module.exports = { NOW, iso, task, coord, repo, review, ready, LONG, PR, fleet, blocked, many, counted, CHAT, panels };

@@ -1,5 +1,6 @@
 //! The routes that act, and those the page reads before it acts (docs/prd/web.md,
-//! Routes): `POST /api/act/{repo}/{id}/{action}` (act.rs runs its command), the prompt a
+//! Routes): `POST /api/act/{repo}/{id}/{action}` (act.rs runs its command), Keep and Drop
+//! on a backlog item (`POST /api/later/{repo}/{item}/{keep|drop}`), the prompt a
 //! watched agent is at, a task's diff and its tour. Each is a few lines over act.rs,
 //! prompt.rs and diff.rs, behind the checks in auth.rs like every route.
 
@@ -24,6 +25,7 @@ pub fn routes() -> Router<App> {
         .route("/api/diff/{repo}/{id}", get(read_diff))
         .route("/api/tour/{repo}/{id}", get(read_tour))
         .route("/api/act/{repo}/{id}/{action}", post(act)) // its own prefix: no read can take it
+        .route("/api/later/{repo}/{item}/{action}", post(later))
 }
 
 fn refused(status: StatusCode, error: impl Into<String>) -> Response {
@@ -97,6 +99,24 @@ async fn act(
     if said.ok {
         app.workings.typed(&w.repo, &w.id);
     }
+    Json(said.json()).into_response()
+}
+
+async fn later(State(app): State<App>, Path((repo, item, action)): Path<(String, String, String)>) -> Response {
+    let args = match act::later(&item, &action) {
+        Ok(a) => a,
+        Err(e) => return refused(StatusCode::BAD_REQUEST, e),
+    };
+    let snapshot: Value = serde_json::from_str(&app.latest.borrow().json).unwrap_or_default();
+    let Some(w) = act::whose_item(&snapshot, &repo, &item) else {
+        return refused(StatusCode::NOT_FOUND, format!("no repository {repo}"));
+    };
+    let claim = match app.runner.claim(&w.key(), &action) {
+        Ok(c) => c,
+        Err(e) => return refused(StatusCode::CONFLICT, e),
+    };
+    let said = run(&app.runner, &w, args).await;
+    drop(claim);
     Json(said.json()).into_response()
 }
 

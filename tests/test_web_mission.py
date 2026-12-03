@@ -1,5 +1,6 @@
-"""bullpen web's Mission panels (docs/prd/mission-web.md, M2): `/api/mission`, the
-`mission` event, and the server reading each panel only while a page wants it. The
+"""bullpen web's Mission panels (docs/prd/mission-web.md, M2 and M3): `/api/mission`, the
+`mission` event, the server reading each panel only while a page wants it, and Keep and
+Drop on a backlog item (`/api/later`). The
 server runs a `bullpen` of the test's own, which notes each command it's asked to run
 and then runs the real one, so a test can say what work the server did."""
 
@@ -212,3 +213,36 @@ class MissionTest(WebCase):
         broken.unlink()
         fixed = self.next_mission(event, 5)["stats"]["repos"][0]
         self.assertEqual((fixed["count"], fixed.get("error")), (1, None))
+
+    def test_keep_and_drop_on_a_backlog_item_that_asks_run_later_in_its_repository(self):
+        self.bp("up")
+        self.bp("add", "Task", "--brief", "Do it.")
+        (self.state_dir() / "backlog.json").write_text(json.dumps({"next": 3, "items": [
+            {"id": "L1", "title": "Asked by a worker", "state": "asks", "by": "BP-1"},
+            {"id": "L2", "title": "Another", "state": "asks", "by": "BP-1"},
+        ]}))
+        self.serve()
+        event = self.watch("backlog")
+        self.assertEqual(self.next_mission(event, 5)["backlog"]["repos"][0]["asks"], 2)
+        status, said = self.post("/api/later/proj/L1/keep")
+        self.assertEqual((status, said), (200, {"ok": True, "said": "L1 is on the list: Asked by a worker", "error": ""}))
+        status, said = self.post("/api/later/proj/L2/drop")
+        self.assertEqual((status, said), (200, {"ok": True, "said": "L2 dropped: Another", "error": ""}))
+        items = json.loads((self.state_dir() / "backlog.json").read_text())["items"]
+        self.assertEqual([i["state"] for i in items], ["kept", "dropped"])
+        deadline = time.monotonic() + 5
+        while (repo := self.next_mission(event, 5)["backlog"]["repos"][0])["asks"]:
+            self.assertLess(time.monotonic(), deadline, "the panel still lists them")
+        self.assertEqual((repo["next"]["id"], repo["asking"]), ("L1", []))
+        status, said = self.post("/api/later/proj/L2/drop")
+        self.assertEqual((status, said["ok"]), (200, False))
+        self.assertEqual(said["error"], "L2 was dropped: `bullpen later L2 --keep` puts it back first")
+        self.assertEqual(self.post("/api/later/proj/L1/start")[0], 400)
+        self.assertEqual(self.post("/api/later/proj/BP-1/keep")[0], 400)
+        self.assertEqual(self.post("/api/later/shop/L1/keep")[0], 404)
+        status, _, _ = self.request("/api/later/proj/L1/keep", "POST", {**POST, "X-Bullpen": None}, b"{}")
+        self.assertEqual(status, 403)
+
+    def post(self, path):
+        status, _, out = self.request(path, "POST", POST, b"{}")
+        return status, json.loads(out)

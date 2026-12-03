@@ -219,3 +219,25 @@ fn a_stream_hears_each_ended_action_once() {
     assert_eq!(r.done(2).1.len(), KEPT);
     assert_eq!(r.done(9999).0, 102);
 }
+
+#[test]
+fn keep_and_drop_on_a_backlog_item_are_laters() {
+    let w = whose_item(&snapshot(), "proj", "L7").unwrap();
+    assert_eq!((w.key(), w.root), ("proj/L7".to_string(), PathBuf::from("/src/proj")));
+    assert_eq!(whose_item(&snapshot(), "other", "L7"), None);
+    assert_eq!(
+        later("L7", "keep"),
+        Ok(vec!["later".into(), "L7".into(), "--keep".into()])
+    );
+    assert_eq!(
+        later("L12", "drop"),
+        Ok(vec!["later".into(), "L12".into(), "--drop".into()])
+    );
+    assert!(later("L7", "start").unwrap_err().contains("it keeps or drops one"));
+    for item in ["BP-1", "L", "L7x", "--keep"] {
+        assert!(
+            later(item, "keep").unwrap_err().contains("isn't a backlog item"),
+            "{item}"
+        );
+    }
+}

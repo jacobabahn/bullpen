@@ -131,6 +131,7 @@ it doesn't start and says which to set.
 | `POST /api/act/{repo}/{id}/{action}` | an action: `tell`, `reply`, `answer`, `accept`, `drop`, `start`, `resume`, `tour`, `go`, `up` (a coordinator's), or the tour's `comment`, `uncomment`, `send` and `place` ([below](#acting-from-the-page)) |
 | `GET /api/mission?panels=limit,stats,backlog,health` | Mission's panels, those named (all four with no `panels`): `{limit, stats, backlog, health}`, in the order asked ([below](#the-panels-data)) |
 | `POST /api/mission/check` | run `bullpen doctor --all-repos` now, for the Health panel ("Check now") |
+| `POST /api/later/{repo}/{item}/{action}` | Keep or Drop on a backlog item that asks, `keep` or `drop`: `bullpen later ITEM --keep` or `--drop` in its repository, answered as an action is ([below](#the-panels)) |
 | `GET /events?watch={repo}/{id}[/{who}]&cursor=N&transcript=T&source=S&screen=1&last=ID&panels=P` | the event stream: `page` (the version of the page the server has, first on connecting: [below](#a-newer-page)), `fleet` (the snapshot, on connecting and whenever it changes), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), `suggestion` (what Claude Code suggests sending it, [below](#the-suggested-message)), `working` (whether it works, [below](#the-working-line); not with `screen=1`), with `screen=1` `screen` (its pane's screen, when it changes), `done` (a slow action ended), with `panels=` (or `watch=mission`, all four) `mission` (the panels named, on connecting and whenever one changes: [below](#the-panels-data)), and `ping` every 15 seconds; each with an `id` to go on from ([below](#when-the-stream-drops)) |
 
 Each open task in the snapshot also has `confirm`: what Accept and Drop ask first, in
@@ -256,9 +257,9 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
 
 ### Mission
 
-Mission (`web/src/page/mission.js`, its inbox `inbox.js`) is the page's home, `#mission`: the
-whole fleet, as [mission control](mission.md) has it in Rex, from the snapshot alone
-([the design](prd/mission-web.md)). Its row heads the sidebar, above the first section, with
+Mission (`web/src/page/mission.js`, its inbox `inbox.js`, its panels `panels.js`) is the page's
+home, `#mission`: the whole fleet, as [mission control](mission.md) has it in Rex, from the
+snapshot, with the panels the server works out ([the design](prd/mission-web.md)). Its row heads the sidebar, above the first section, with
 what waits there in its words ("2 need you · 1 stopped · 3 ready", the amber first), and the
 arrows go to it as to any row; `m` goes there from anywhere on the page, and so does ⌘K's
 first row.
@@ -288,9 +289,43 @@ first row.
   in the board's order, with their words. Past five, "and 4 more" opens its coordinator's
   chat. A coordinator gone, or a repository with none, is said in amber with **Start**,
   which runs `bullpen up` there (the `up` action).
+- **The panels**, under the cards ([below](#the-panels)): Usage limit, Throughput,
+  Backlogs and PRs, and Health, two to a row.
 - **The chief's column**, on the right, says no chief runs and what one is for. Under
   1,100 px of main part the fleet is alone; on a phone, a link to `#mission` shows the
   fleet in one column, with the back button to the list.
+
+### The panels
+
+Mission's four panels (`web/src/page/panels.js`) are under the repositories' cards, two to
+a row (one when the fleet is under 600 px wide), with a row of switches over them, one a
+panel, and a ✕ on each that switches it off too. Which are off is kept in the browser
+(`panels-off`), as the sidebar's order is; all four are on to begin with. The page asks
+only for those on: Mission's stream names them with `panels=` (none at all with every one
+off, and a chat's stream names none), and is opened again when a switch changes, so a panel
+that's off costs the server nothing ([below](#the-panels-data)). Each says "Reading…"
+until its first `mission` event comes.
+
+- **Usage limit**: "Clear", with when the last limit was hit and when it reset, or "At the
+  limit" in amber, with when it resets and the tasks waiting for it (each opening its
+  chat); then the agents running now, which spend it ("3 workers · 1 reviewer · 1
+  coordinator"). bullpen knows nothing of the account's usage before a limit is hit.
+- **Throughput**, the last 7 days: how many tasks closed (accepted, closed, dropped) and
+  the median from added to closed, a bar a day, where the time went as one bar of shares
+  with its legend, review rounds and trips back per task, and each repository's closed
+  count and median (or why its stats can't be read), in the sidebar's order. A press opens
+  nothing: `bullpen stats` says more.
+- **Backlogs and PRs**, a repository each, in the sidebar's order: the backlog's length, how
+  many items ask for a yes, the issues to judge (with `issues` on); its tasks' open pull
+  requests, each with its checks and new comments, opening the task's chat; the items that
+  ask (the first ten, then how many more); and the next on the list. An item that asks
+  has **Keep** and **Drop**: Keep runs `bullpen later ITEM --keep`, and Drop asks first in
+  the item's own line ("Drop it?", as the board's `n` does), then runs `--drop`. What it
+  said is a toast, and the item goes from the panel at once.
+- **Health**: a line for each thing that's wrong, fails (a red square) before warnings (an
+  amber dot), each with its repository's name, and one about a task or coordinator opens
+  its chat; else "All well". Its header says when doctor last ran ("doctor 6m ago", or
+  "doctor runs now…"), and **Check now** runs it (`POST /api/mission/check`).
 
 ### The panels' data
 

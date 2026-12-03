@@ -5,7 +5,8 @@
 //! resume, writing a tour, sending a tour's comments) answers at once and sends what it
 //! said as a `done` event. `up` starts a coordinator that's gone (or a repository's
 //! first), as `bullpen up` in its repository does. The tour's own (comment, uncomment, send, place) are `tour-comment`
-//! and `tour`'s, as the board's stepper does them.
+//! and `tour`'s, as the board's stepper does them. Keep and Drop on a backlog item that asks
+//! are `bullpen later`'s, as the board's y and n on one are.
 
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -239,8 +240,34 @@ pub fn whose_up(snapshot: &Value, repo: &str, id: &str) -> Option<(Whose, Option
 }
 
 fn is_coordinator_id(id: &str) -> bool {
-    id.strip_prefix('c')
+    numbered(id, 'c')
+}
+
+fn numbered(id: &str, prefix: char) -> bool {
+    id.strip_prefix(prefix)
         .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+pub fn whose_item(snapshot: &Value, repo: &str, item: &str) -> Option<Whose> {
+    let r = snapshot["repos"].as_array()?.iter().find(|r| r["name"] == repo)?;
+    Some(Whose {
+        repo: repo.into(),
+        id: item.into(),
+        root: PathBuf::from(r["root"].as_str()?),
+        coordinator: None,
+    })
+}
+
+pub fn later(item: &str, action: &str) -> Result<Vec<String>, String> {
+    if !numbered(item, 'L') {
+        return Err(format!("{item} isn't a backlog item: they are L1, L2 and so on"));
+    }
+    match action {
+        "keep" | "drop" => Ok(vec!["later".into(), item.into(), format!("--{action}")]),
+        a => Err(format!(
+            "{a} isn't something the page does to a backlog item: it keeps or drops one"
+        )),
+    }
 }
 
 pub fn up(session: Option<String>) -> Vec<String> {

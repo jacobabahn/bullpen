@@ -2,7 +2,7 @@
 // and EventSource), what a check does to it and asks of it, and how it says what's wrong.
 "use strict";
 const fs = require("fs"), path = require("path");
-const { NOW, CHAT, fleet } = require("./data.js");
+const { NOW, CHAT, fleet, panels } = require("./data.js");
 
 const PATIENCE = 6000; // how long a condition is waited for
 
@@ -27,7 +27,7 @@ function pageFolder(src, to) {
 
 /** In the page, before its scripts: the server's part. `stage` is what a check changes and
  * reads: the snapshot, the chat, what each route answers, and what was asked of it. */
-function standIn({ fleet: first, chat, storage, refuse, now }) {
+function standIn({ fleet: first, chat, mission, storage, refuse, now }) {
   const Real = Date; // not Playwright's clock: it keeps what a timer or a frame throws to itself
   if (now) {
     window.Date = class extends Real {
@@ -38,8 +38,8 @@ function standIn({ fleet: first, chat, storage, refuse, now }) {
   for (const name of refuse ? ["localStorage", "sessionStorage"] : []) Object.defineProperty(window, name, { get() { throw new Error("refused"); } });
   for (const [k, v] of Object.entries(storage || {})) if (localStorage.getItem(k) === null) localStorage.setItem(k, v);
   const stage = window.stage = {
-    fleet: first, chat, more: false, source: "recorded",
-    posts: [], // each action posted, as "bullpen/BP-3/accept {}"
+    fleet: first, chat, mission, more: false, source: "recorded",
+    posts: [], // each action posted, as "bullpen/BP-3/accept {}"; any other POST by its path after /api/, as "later/orchard/L7/keep {}"
     ids: [], // the ID each message was posted with, in order
     answer: { ok: true, said: "" }, // what an action answers; a number, that status with no body; null, nothing: the request is lost
     behind: 0, // how far the server's clock is behind the page's, in ms
@@ -69,9 +69,9 @@ function standIn({ fleet: first, chat, storage, refuse, now }) {
   window.fetch = async (url, o) => {
     const u = String(url), at = u.split("?")[0];
     if (at.startsWith("/api/fleet")) return json(stage.fleet);
-    if (at.startsWith("/api/act/")) {
-      const { send, ...body } = JSON.parse((o && o.body) || "{}");
-      stage.posts.push(`${at.slice("/api/act/".length)} ${JSON.stringify(body)}`);
+    if (o && o.method === "POST") {
+      const { send, ...body } = JSON.parse(o.body || "{}");
+      stage.posts.push(`${at.slice(at.startsWith("/api/act/") ? "/api/act/".length : "/api/".length)} ${JSON.stringify(body)}`);
       if (send) stage.ids.push(send);
       await wait("act");
       if (stage.answer === null) throw new TypeError("Failed to fetch");
@@ -111,6 +111,8 @@ function standIn({ fleet: first, chat, storage, refuse, now }) {
         this.onopen();
         this.say("page", { version: stage.page });
         this.say("fleet", stage.fleet);
+        const named = /[?&]panels=([^&]*)/.exec(url);
+        if (named) this.say("mission", Object.fromEntries(decodeURIComponent(named[1]).split(",").map((k) => [k, stage.mission[k]])));
         if (url.includes("screen=1")) this.say("screen", { at: new Date().toISOString(), ...stage.screen });
       }, 0);
     }
@@ -152,7 +154,7 @@ class Check {
 
   /** The page, at an address ("#bullpen/BP-26"), once it's drawn. `clock`: its time is the
    * check's to move (View.pass), else Date stands still and timers run. */
-  async open(hash = "", { size = "wide", theme = "light", fleet: f = fleet(), chat = CHAT, storage = null, refuse = false, clock = false, stage = null } = {}) {
+  async open(hash = "", { size = "wide", theme = "light", fleet: f = fleet(), chat = CHAT, mission = panels(), storage = null, refuse = false, clock = false, stage = null } = {}) {
     const opt = SIZES[size] || { viewport: size };
     const context = await this.browser.newContext({ ...opt, colorScheme: theme, timezoneId: "America/Los_Angeles", locale: "en-US", reducedMotion: "reduce" });
     this.contexts.push(context);
@@ -160,7 +162,7 @@ class Check {
     p.setDefaultTimeout(PATIENCE);
     p.on("pageerror", (e) => this.errors.push(e.message));
     if (clock) await p.clock.install({ time: NOW });
-    await p.addInitScript(standIn, { fleet: f, chat, storage, refuse, now: clock ? 0 : NOW });
+    await p.addInitScript(standIn, { fleet: f, chat, mission, storage, refuse, now: clock ? 0 : NOW });
     if (stage) await p.addInitScript((s) => Object.assign(window.stage, s), stage);
     await p.goto(this.url + hash);
     const view = new View(p);
