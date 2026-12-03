@@ -14,6 +14,7 @@
 //! inside (a revert's) isn't asked again, and its news says "by the chief" (`by`).
 
 use super::{asks, hear, hold, log, rules};
+use crate::news::kind::Kind;
 use bullpen_core::config::inherited_config;
 use bullpen_core::json::{s, Obj};
 use bullpen_core::timeutil::now;
@@ -83,9 +84,10 @@ pub fn gate(act: Act) -> Res<Go> {
     if acts_lately() >= most {
         let why = format!("{most} acts in {BURST_MINUTES} minutes");
         hold::put("brake", &why)?;
-        hear(&format!(
+        let line = format!(
             "You're on hold: your brake stopped you after {why}. The person releases it with `bullpen chief hold --release`"
-        ));
+        );
+        hear(act.repo, super::ROLE, Kind::Brake, &line);
         return refused(e, &hold::words(&hold::on().unwrap_or_default()));
     }
     if let Some(rule) = rules::asking(&rules::asks(), act.rule) {

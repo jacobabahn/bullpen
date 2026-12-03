@@ -24,7 +24,7 @@ pub fn start(repo: &Repo, id: &str, brief: Option<&str>, who: &Caller) -> Res<i3
         _ => "person".into(),
     };
     let tid = make_task(repo, id, brief, &started_by, &[])?;
-    match crate::start::launch::start(std::slice::from_ref(&tid)) {
+    match crate::start::launch::start(std::slice::from_ref(&tid)).and_then(|t| crate::chief::word::started(repo, t)) {
         Ok(t) => {
             println!(
                 "{id} is {tid} now, started in {} (branch {}, pane {})",

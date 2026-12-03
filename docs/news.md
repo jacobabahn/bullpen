@@ -386,7 +386,7 @@ old (a line logged once a chief has started is new to it, as for a coordinator).
 Each kind of line has a column for the chief (`Kind::for_chief` in
 `cli/src/news/kind.rs`; `bullpen _news_kinds` prints it as `chief`):
 
-- **Wakes**: `ready`, `finished`, `auto-accepted`, `auto-closed`, `accept_failed`, `needs-you`, `ask`, `limit`, `limit-continued`, `limit-reset`, `pr-merged`, `pr-closed`, `coordinator-blocked`, `coordinator-gone`
+- **Wakes**: `ready`, `finished`, `auto-accepted`, `auto-closed`, `accept_failed`, `needs-you`, `ask`, `limit`, `limit-continued`, `limit-reset`, `pr-merged`, `pr-closed`, `coordinator-blocked`, `coordinator-gone`, `chief-answer`, `ask-answered`, `brake`
 - **Wakes unless triage**: `quiet`, `failed`, `stopped`, `not-sent`
 - **Rides**: `accepted`, `accepted-elsewhere`, `closed`, `kept`, `dropped`, `started`, `working`, `tour-sent`, `rebased`, `rebase_sent`, `keys`, `queue`, `queue-failed`, `stuck`, `risk`, `overlap`, `pr-sent-back`, `issue-ask`, `dropped-dependency`
 - **Never**: `not-auto-accepted`, `not-rebased`, `pickup`, `pickup-ask`, `later`, `answer`, `pr-feedback`, `job`, `push`, `guide`, `issues`, `issue-write`, `build`, `board`
@@ -400,11 +400,32 @@ line wakes. A line that never reaches it is a coordinator's chore (triage, a wor
 backlog aside, issues to judge, a guide's diff, a failed job). `tests/test_chief_news.py`
 holds the lists above to the table.
 
-Two lines are the chief's alone, logged in the repository's `news.log` as `[chief]`,
+A task on the chief's word (`"by": "chief"` on the task: [The chief: What comes
+back](chief.md#what-comes-back)) has a column of its own for what happens to it
+(`Kind::for_chiefs_task`): `started`, `accepted`, `accepted-elsewhere`, `closed`, `kept`,
+`dropped`, `queue`, `queue-failed`, `stuck` and `dropped-dependency` wake the chief, where
+for any other task they ride along; `working`, `rebased` and the rest of a task's churn
+still ride. A line about the chief's own act (`BP-4 started by the chief`) doesn't wake it:
+it did that itself.
+
+Some lines are the chief's alone, logged in the repository's `news.log` as `[chief]`,
 which no coordinator reads (`Record::is_for`), and only once a chief has started in this
-state folder: a coordinator blocked at a prompt for a minute (the watcher calls
-`_coordinator_blocked` when its pane is still blocked on the same prompt 60 seconds
-later), and a coordinator gone (bullpen drops one whose pane closed). Both wake it.
+state folder. Each wakes it:
+
+- `coordinator-blocked`: a coordinator blocked at a prompt for a minute (the watcher calls
+  `_coordinator_blocked` when its pane is still blocked on the same prompt 60 seconds
+  later).
+- `coordinator-gone`: a coordinator gone (bullpen drops one whose pane closed).
+- `chief-answer`: a coordinator's answer to a `Chief: ` message (`c4 answered the chief:
+  ...`), or a result it sent with `say --chief` (`c4 sent the chief: ...`), with the
+  reply's next six lines after it and, for a longer one, `bullpen chief replies R3` for the
+  whole ([The chief: What comes back](chief.md#what-comes-back)).
+- `ask-answered`: the person's yes or no to an ask of the chief's, or an ask that was void
+  (`The person said yes to A3: accept tally BP-41; it's done`), in the ask's repository.
+- `brake`: the brake on bursts put the chief on hold.
+- `started`, about a task on the chief's word that the coordinator started itself: the
+  coordinator that ran it isn't told its own act, so only the chief hears it (`BP-5 started
+  by c4, on the chief's word`).
 
 The digest is bullpen's, not the agent's: every line since the chief's cursors that
 reaches it, grouped by repository (the one with the oldest line first), each line as it

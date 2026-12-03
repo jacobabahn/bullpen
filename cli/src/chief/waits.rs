@@ -1,0 +1,216 @@
+//! What the chief waits on: each `say` from its pane (say.rs) notes, in the repo's state
+//! folder, `chief-waits/<cid>.json` (`{"asked": [{"at", "line"}, ...]}`), the first line
+//! of each `Chief: ` message to that coordinator not answered yet. At the coordinator's
+//! next turn end (`turn_ended`: its Stop hook, `news --wake`, or for a coordinator without
+//! one the watcher's word that its pane went idle) `settle` reads its transcript: the
+//! messages it has taken in by then are answered by the last thing it said after them
+//! (replies.rs), and no longer waited on. A message it hasn't taken in yet (typed while
+//! it worked, still queued) waits for a later turn's end. `say --chief` answers them all.
+
+use super::replies;
+use crate::coordinators::{calling_coordinator, coordinator_at};
+use bullpen_core::chat::records::{parse as records_of, Record};
+use bullpen_core::json::{read_obj, s, write_obj, Obj};
+use bullpen_core::paths::safe;
+use bullpen_core::timeutil::{parse, Stamp};
+use bullpen_core::{Repo, Res};
+use serde_json::{json, Value};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+const TRANSCRIPT_TAIL: u64 = 8 << 20;
+const LINE_MATCHED: usize = 80;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asked {
+    pub at: String,
+    pub line: String,
+}
+
+fn dir(repo: &Repo) -> PathBuf {
+    repo.dir.join("chief-waits")
+}
+
+fn path(repo: &Repo, cid: &str) -> PathBuf {
+    dir(repo).join(format!("{}.json", safe(cid)))
+}
+
+fn lock_path(repo: &Repo, cid: &str) -> PathBuf {
+    dir(repo).join(format!("{}.lock", safe(cid)))
+}
+
+pub fn first_line(text: &str) -> String {
+    let words = text.strip_prefix(super::FROM_CHIEF).unwrap_or(text);
+    words
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .to_string()
+}
+
+fn read(repo: &Repo, cid: &str) -> Vec<Asked> {
+    let w = read_obj(&path(repo, cid)).ok().flatten().unwrap_or_default();
+    let list = w.get("asked").and_then(Value::as_array).cloned().unwrap_or_default();
+    list.iter()
+        .filter_map(Value::as_object)
+        .map(|a| Asked {
+            at: s(a, "at").into(),
+            line: s(a, "line").into(),
+        })
+        .collect()
+}
+
+fn write(repo: &Repo, cid: &str, asked: &[Asked]) -> Res<()> {
+    let p = path(repo, cid);
+    if asked.is_empty() {
+        let _ = std::fs::remove_file(p);
+        return Ok(());
+    }
+    let list: Vec<Value> = asked.iter().map(|a| json!({"at": a.at, "line": a.line})).collect();
+    let mut w = Obj::new();
+    w.insert("asked".into(), Value::Array(list));
+    write_obj(&p, &w)?;
+    Ok(())
+}
+
+fn change<T>(repo: &Repo, cid: &str, f: impl FnOnce(&mut Vec<Asked>) -> Res<T>) -> Res<T> {
+    std::fs::create_dir_all(dir(repo))?;
+    let _held = bullpen_core::lock::lock(&lock_path(repo, cid))?;
+    let mut asked = read(repo, cid);
+    let before = asked.clone();
+    let out = f(&mut asked)?;
+    if asked != before {
+        write(repo, cid, &asked)?;
+    }
+    Ok(out)
+}
+
+pub fn note(repo: &Repo, cid: &str, text: &str, at: String) -> Res<()> {
+    let line = first_line(text);
+    change(repo, cid, |asked| {
+        asked.push(Asked { at, line });
+        Ok(())
+    })
+}
+
+pub fn waiting(repo: &Repo, cid: &str) -> bool {
+    path(repo, cid).exists() && !read(repo, cid).is_empty()
+}
+
+pub fn answering_the_chief(repo: &Repo) -> bool {
+    calling_coordinator(repo).is_some_and(|c| waiting(repo, s(c, "id")))
+}
+
+pub fn take_all(repo: &Repo, cid: &str) -> Res<Vec<Asked>> {
+    change(repo, cid, |asked| Ok(std::mem::take(asked)))
+}
+
+pub fn turn_ended(repo: &Repo, block: &str, transcript: &Path, said: &str) -> Res<()> {
+    let Some(cid) = coordinator_at(repo, block, false).map(|c| s(c, "id").to_string()) else {
+        return Ok(());
+    };
+    if !waiting(repo, &cid) {
+        return Ok(());
+    }
+    settle(repo, &cid, &tail(transcript), said)
+}
+
+pub fn went_idle(repo: &Repo, block: &str) -> Res<()> {
+    let Some(c) = coordinator_at(repo, block, false).cloned() else {
+        return Ok(());
+    };
+    let cid = s(&c, "id").to_string();
+    if !waiting(repo, &cid) || bullpen_core::task::runs_agy(&c) {
+        return Ok(());
+    }
+    let own = bullpen_core::chat::coordinator::own(&repo.dir, &c);
+    let agent = bullpen_core::chat::Agent::Coordinator(repo.name());
+    let since = own.since.map(std::time::SystemTime::from);
+    let projects = bullpen_core::chat::projects();
+    let Ok((file, _)) = bullpen_core::chat::find(&projects, &own.session, &repo.root, &agent, since) else {
+        return Ok(());
+    };
+    settle(repo, &cid, &tail(&file), "")
+}
+
+fn tail(transcript: &Path) -> String {
+    let Ok(mut f) = std::fs::File::open(transcript) else {
+        return String::new();
+    };
+    let size = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let from = size.saturating_sub(TRANSCRIPT_TAIL);
+    let mut data = Vec::new();
+    if f.seek(SeekFrom::Start(from))
+        .and_then(|_| f.read_to_end(&mut data))
+        .is_err()
+    {
+        return String::new();
+    }
+    let text = String::from_utf8_lossy(&data).into_owned();
+    match from {
+        0 => text,
+        _ => text
+            .split_once('\n')
+            .map_or(String::new(), |(_, rest)| rest.to_string()),
+    }
+}
+
+pub fn settle(repo: &Repo, cid: &str, transcript: &str, said: &str) -> Res<()> {
+    let answered = change(repo, cid, |asked| Ok(answer(asked, transcript, said)))?;
+    if let Some((asked, reply)) = answered {
+        replies::answered(repo, cid, &asked, &reply)?;
+    }
+    Ok(())
+}
+
+pub fn answer(asked: &mut Vec<Asked>, transcript: &str, said: &str) -> Option<(Vec<Asked>, String)> {
+    let records: Vec<Record> = transcript.lines().flat_map(records_of).map(unwrapped).collect();
+    let mut last_taken = None;
+    let mut taken = vec![];
+    for (i, a) in asked.iter().enumerate() {
+        let found = records.iter().position(|r| takes_in(r, a));
+        if let Some(at) = found {
+            taken.push(i);
+            last_taken = last_taken.max(Some(at));
+        }
+    }
+    let after = last_taken?;
+    let reply = match said.trim() {
+        "" => records[after..].iter().rev().find_map(spoken)?,
+        s => s.to_string(),
+    };
+    let mut out = vec![];
+    for i in taken.into_iter().rev() {
+        out.insert(0, asked.remove(i));
+    }
+    Some((out, reply))
+}
+
+fn unwrapped(r: Record) -> Record {
+    match r {
+        Record::Absorbed { record, .. } => *record,
+        r => r,
+    }
+}
+
+fn takes_in(r: &Record, a: &Asked) -> bool {
+    let Record::Typed { at, text, .. } = r else {
+        return false;
+    };
+    let asked_at = parse(&a.at).map(|t| t - chrono::Duration::seconds(1));
+    let typed_at: Option<Stamp> = parse(at);
+    let line: String = a.line.chars().take(LINE_MATCHED).collect();
+    text.trim_start().starts_with(super::FROM_CHIEF) && text.contains(&line) && typed_at >= asked_at
+}
+
+fn spoken(r: &Record) -> Option<String> {
+    match r {
+        Record::Said { text, .. } if !text.trim().is_empty() => Some(text.trim().to_string()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/test_waits.rs"]
+mod tests;

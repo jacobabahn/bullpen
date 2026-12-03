@@ -4,9 +4,11 @@
 //! and the watcher's `_wake_check` types what no waiter took (chief_backstop.rs).
 //! `bullpen chief news [--follow]` prints it in the chief's own pane.
 //!
-//! Two lines are the chief's alone (`[chief]` in news.log, which no coordinator reads):
-//! a coordinator blocked at a prompt for a minute (`_coordinator_blocked`, from the
-//! watcher) and a coordinator gone (`gone`, when bullpen drops one whose pane closed).
+//! Some lines are the chief's alone (`[chief]` in news.log, which no coordinator reads,
+//! `for_the_chief`): a coordinator blocked at a prompt for a minute (`_coordinator_blocked`,
+//! from the watcher), a coordinator gone (`gone`, when bullpen drops one whose pane
+//! closed), a coordinator's answer (chief/replies.rs), the person's answer to an ask and the
+//! brake (chief::hear).
 
 use super::chief_digest as digest;
 use super::chief_waiter as waiter;
@@ -38,23 +40,26 @@ pub fn before_logged(repo: &Repo) -> Res<()> {
     Ok(())
 }
 
-pub fn wakes_maybe(kind: Kind) -> bool {
-    started_here() && matches!(kind.for_chief(), Chief::Wakes | Chief::UnlessTriage)
+pub fn wakes_maybe(chief: Chief) -> bool {
+    started_here() && chief == Chief::Wakes
 }
 
-fn for_the_chief(repo: &Repo, cid: &str, kind: Kind, text: &str) -> Res<()> {
+pub fn for_the_chief(repo: &Repo, about: &str, kind: Kind, text: &str, more: &[String]) -> Res<()> {
     if !started_here() {
         return Ok(());
     }
     std::fs::create_dir_all(&repo.dir)?;
     before_logged(repo)?;
-    let line = format!(
-        "{} [{}] {cid} {}: {NEWS_MARK}{}\n",
+    let mut line = format!(
+        "{} [{}] {about} {}: {NEWS_MARK}{}\n",
         iso_now(),
         crate::chief::ROLE,
         kind.event(),
         squash(text)
     );
+    for l in more {
+        line += &format!("\t{}\n", l.replace(['\n', '\r'], " "));
+    }
     super::append(&repo.dir.join("news.log"), &line)?;
     super::touch(&super::wake::wake_due_path())
 }
@@ -66,7 +71,7 @@ pub fn gone(repo: &Repo, cid: &str) -> Res<()> {
         repo.name(),
         repo.root_str()
     );
-    for_the_chief(repo, cid, Kind::CoordinatorGone, &text)
+    for_the_chief(repo, cid, Kind::CoordinatorGone, &text, &[])
 }
 
 const BLOCKED: &[Arg] = &[pos("block", Nargs::One, ""), pos("msg", Nargs::Maybe, "")];
@@ -84,7 +89,7 @@ pub fn cmd_coordinator_blocked(argv: &[String]) -> Res<i32> {
         Some(msg) => format!("{cid} is blocked at a prompt: {msg}"),
         None => format!("{cid} is blocked at a prompt"),
     };
-    for_the_chief(&repo, &cid, Kind::CoordinatorBlocked, &text)?;
+    for_the_chief(&repo, &cid, Kind::CoordinatorBlocked, &text, &[])?;
     Ok(0)
 }
 

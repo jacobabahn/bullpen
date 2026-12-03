@@ -3,9 +3,12 @@
 //! news waits), whatever the repo's news setting: it's the person talking, not news.
 //! From the chief's pane it's the chief talking: bullpen types `Chief: ` before its words
 //! (FROM_CHIEF), so the chief can't leave it out, and a message without it is the person's;
-//! and it goes in the chief's log (chief/gate.rs).
+//! and it goes in the chief's log (chief/gate.rs), and the chief waits on the
+//! coordinator's answer (chief/waits.rs). `say --chief`, from a coordinator's own pane, is
+//! the other way: a result for the chief, which hears it as news (chief/replies.rs).
 
-use crate::args::{pos, value, Arg, Args, Nargs};
+use crate::args::{flag, pos, value, Arg, Args, Nargs};
+use crate::chief::{replies, waits, FROM_CHIEF};
 use crate::coordinators::{alive, calling_coordinator, coordinator, coordinators};
 use crate::go::relink::relink;
 use crate::go::repo_or_here;
@@ -15,6 +18,7 @@ use crate::persons;
 use crate::steer::{self, Steer, NOW, OTHERS, QUEUED};
 use crate::typing::typing;
 use bullpen_core::json::{s, Obj};
+use bullpen_core::timeutil::iso_now_micro;
 use bullpen_core::{fail, lock, Repo, Res};
 use std::time::Duration;
 
@@ -23,6 +27,11 @@ const SAY: &[Arg] = &[
     NOW,
     QUEUED,
     OTHERS,
+    flag(
+        "--chief",
+        "from a coordinator's own pane: send the chief a result (it hears it as news), say when a job ends long \
+         after its message",
+    ),
     value(
         "--coordinator",
         "ID",
@@ -45,6 +54,9 @@ pub fn cmd_say(argv: &[String]) -> Res<i32> {
     }
     let block = std::env::var("REX_BLOCK").unwrap_or_default();
     let repo = repo_or_here(a.opt("--repo").unwrap_or(""), &block)?;
+    if a.flag("--chief") {
+        return to_the_chief(&repo, &text);
+    }
     persons::check_agents(&repo, "typing to the coordinator as the person", persons::SAY)?;
     let chief = persons::chief_here();
     let text = if chief { from_chief(&text) } else { text };
@@ -56,10 +68,32 @@ pub fn cmd_say(argv: &[String]) -> Res<i32> {
         return fail(format!("this is {cid}'s own pane: type it here"));
     }
     let (repo, c) = running(repo, &cid)?;
-    say_to(&repo, &c, &text, &st)
+    let at = iso_now_micro();
+    let said = say_to(&repo, &c, &text, &st)?;
+    if chief {
+        waits::note(&repo, &cid, &text, at)?;
+    }
+    Ok(said)
 }
 
-const FROM_CHIEF: &str = "Chief: ";
+fn to_the_chief(repo: &Repo, text: &str) -> Res<i32> {
+    if persons::chief_here() {
+        return fail("this is the chief's own pane: `say --chief` is a coordinator's, to send the chief a result");
+    }
+    let Some(cid) = calling_coordinator(repo).map(|c| s(c, "id").to_string()) else {
+        return fail(format!(
+            "only a coordinator of {} sends the chief a result, from its own pane: say it in your chat",
+            repo.name()
+        ));
+    };
+    if !crate::chief::started_here() {
+        return fail("no chief has started on this machine: there's nobody to send it to");
+    }
+    let asked = waits::take_all(repo, &cid)?;
+    let id = replies::sent(repo, &cid, &asked, text)?;
+    println!("sent to the chief as {id}: it hears it as news");
+    Ok(0)
+}
 
 fn from_chief(words: &str) -> String {
     match words.starts_with(FROM_CHIEF) {

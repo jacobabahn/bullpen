@@ -23,6 +23,7 @@
 //!   2), delivering what waits, and on TERM, HUP and INT without moving the cursor.
 //! - It starts no child process: one would outlive the session.
 //! - It keeps its coordinators' conversation (session and transcript) in each one's wait file.
+//! - A turn's end answers what the chief asked of its coordinator (chief/waits.rs).
 
 use super::read::{news_cursor, news_size, set_news_cursor};
 use super::wake::{by_wait, by_waiter, lock_path, unread, update_wait, wait_file, Unread};
@@ -542,11 +543,16 @@ pub fn cmd_wake(every: f64, timeout: f64) -> Res<i32> {
         "" => std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default(),
         id => id.to_string(),
     };
+    let event = s(&input, "hook_event_name");
     for repo in &repos {
         let _ = keep_chat(repo, &block, &session, s(&input, "transcript_path"), now());
+        if event != "StopFailure" {
+            let transcript = std::path::Path::new(s(&input, "transcript_path"));
+            let said = s(&input, "last_assistant_message");
+            let _ = crate::chief::waits::turn_ended(repo, &block, transcript, said);
+        }
     }
     catch_signals();
-    let event = s(&input, "hook_event_name");
     let (mut waiters, mut failed) = (Vec::new(), None);
     for repo in repos {
         let limit = crate::limit::limit_file();

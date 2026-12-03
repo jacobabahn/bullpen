@@ -66,16 +66,22 @@ pub fn news(repo: &Repo, task: &Obj, kind: Kind, text: &str, o: Opts) -> Res<()>
         Some(to) if !to.is_empty() => (to, false),
         _ => news_to(repo, task, o.everyone)?,
     };
+    let chiefs = crate::chief::word::is_chiefs(task);
+    let mut chief_alone = false;
     if let Some(skip) = o.skip.filter(|s| !s.is_empty()) {
         if to.iter().any(|c| c == skip) {
             to.retain(|c| c != skip);
-            if to.is_empty() {
+            if to.is_empty() && !(chiefs && chief::started_here()) {
                 return Ok(()); // only the coordinator that did it would hear it
             }
+            chief_alone = to.is_empty();
         }
     }
     std::fs::create_dir_all(&repo.dir)?;
-    wake::before_logged(repo, if waits { &[] } else { &to })?;
+    wake::before_logged(repo, if waits || chief_alone { &[] } else { &to })?;
+    if chief_alone {
+        to = vec![crate::chief::ROLE.to_string()];
+    }
     let whom = if to.is_empty() {
         String::new()
     } else {
@@ -86,8 +92,8 @@ pub fn news(repo: &Repo, task: &Obj, kind: Kind, text: &str, o: Opts) -> Res<()>
         record += &format!("\t{l}\n");
     }
     append(&repo.dir.join("news.log"), &record)?;
-    wake::after_logged(repo, kind)?;
-    if wake::typed(repo) {
+    wake::after_logged(repo, kind, crate::chief::word::column(kind, chiefs, text))?;
+    if wake::typed(repo) && !chief_alone {
         let said = o.typed.filter(|t| !t.is_empty()).map_or(line, squash);
         let after = o.more.iter().map(|l| with_margin(l));
         let message = std::iter::once(said).chain(after).collect::<Vec<_>>().join(LINE_BREAK);

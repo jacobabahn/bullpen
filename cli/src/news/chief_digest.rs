@@ -2,8 +2,10 @@
 //! (<state>/chief/cursors.json, `{"<repo's state folder>": <offset in its news.log>}`),
 //! the coordinators' cursors left alone. A line whose kind never reaches the chief
 //! (kind.rs's chief column) is passed over; the rest go in one message, grouped by
-//! repository, each line as it was logged.
+//! repository, each line as it was logged. A line about a task on the chief's word has
+//! that task's column (chief/word.rs): its tasks are `chiefs`.
 
+use crate::chief::word::is_chiefs;
 use crate::news::kind::Chief;
 use crate::news::read::news_size;
 use crate::news::recent::when;
@@ -14,6 +16,7 @@ use bullpen_core::paths::state;
 use bullpen_core::timeutil::{parse, Stamp};
 use bullpen_core::{Repo, Res};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 
@@ -22,12 +25,17 @@ pub struct Unread {
     pub start: u64,
     pub end: u64,
     pub records: Vec<Record>,
+    pub chiefs: HashSet<String>,
 }
 
 impl Unread {
     pub fn wakes_since(&self) -> Option<&str> {
-        let first = self.records.iter().find(|r| r.for_chief() == Chief::Wakes);
+        let first = self.records.iter().find(|r| self.column(r) == Chief::Wakes);
         first.map(|r| r.stamp.as_str())
+    }
+
+    fn column(&self, r: &Record) -> Chief {
+        r.for_chief_on(self.chiefs.contains(&r.task))
     }
 }
 
@@ -137,15 +145,23 @@ fn read_from(repo: Repo, start: u64, to: u64) -> Res<Unread> {
     f.take(to - start).read_to_end(&mut data)?;
     let mut end = start;
     let mut records = Vec::new();
+    let (mut chiefs, mut seen) = (HashSet::new(), HashSet::new());
     for raws in record::raw(&data) {
         end += raws.iter().map(|r| r.len() as u64).sum::<u64>();
-        records.extend(Record::read(&raws).filter(|r| r.for_chief() != Chief::Never));
+        let Some(r) = Record::read(&raws) else { continue };
+        if seen.insert(r.task.clone()) && repo.task(&r.task).is_ok_and(|t| is_chiefs(&t)) {
+            chiefs.insert(r.task.clone());
+        }
+        if r.for_chief_on(chiefs.contains(&r.task)) != Chief::Never {
+            records.push(r);
+        }
     }
     Ok(Unread {
         repo,
         start,
         end,
         records,
+        chiefs,
     })
 }
 

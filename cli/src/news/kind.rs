@@ -120,6 +120,9 @@ pub enum Kind {
     Board,
     CoordinatorBlocked,
     CoordinatorGone,
+    ChiefAnswer,
+    AskAnswered,
+    Brake,
 }
 
 /// What the coordinator guide's news table (prompts/coordinator.md, "News") says of a line.
@@ -239,6 +242,9 @@ pub const ALL: &[Kind] = &[
     Kind::Board,
     Kind::CoordinatorBlocked,
     Kind::CoordinatorGone,
+    Kind::ChiefAnswer,
+    Kind::AskAnswered,
+    Kind::Brake,
 ];
 
 impl Kind {
@@ -298,6 +304,9 @@ impl Kind {
             Kind::Board => "board",
             Kind::CoordinatorBlocked => "coordinator-blocked",
             Kind::CoordinatorGone => "coordinator-gone",
+            Kind::ChiefAnswer => "chief-answer",
+            Kind::AskAnswered => "ask-answered",
+            Kind::Brake => "brake",
         }
     }
 
@@ -331,7 +340,10 @@ impl Kind {
             | Kind::Later
             | Kind::LimitContinued
             | Kind::CoordinatorBlocked
-            | Kind::CoordinatorGone => Row::Own { asks: false },
+            | Kind::CoordinatorGone
+            | Kind::ChiefAnswer
+            | Kind::AskAnswered
+            | Kind::Brake => Row::Own { asks: false },
             Kind::Keys
             | Kind::AcceptFailed
             | Kind::QueueFailed
@@ -376,7 +388,10 @@ impl Kind {
             | Kind::PrMerged
             | Kind::PrClosed
             | Kind::CoordinatorBlocked
-            | Kind::CoordinatorGone => Chief::Wakes,
+            | Kind::CoordinatorGone
+            | Kind::ChiefAnswer
+            | Kind::AskAnswered
+            | Kind::Brake => Chief::Wakes,
             Kind::Quiet | Kind::Failed | Kind::Stopped | Kind::NotSent => Chief::UnlessTriage,
             Kind::Accepted
             | Kind::AcceptedElsewhere
@@ -411,6 +426,22 @@ impl Kind {
             | Kind::IssueWrite
             | Kind::Build
             | Kind::Board => Chief::Never,
+        }
+    }
+
+    pub fn for_chiefs_task(self) -> Chief {
+        match self {
+            Kind::Accepted
+            | Kind::AcceptedElsewhere
+            | Kind::Closed
+            | Kind::Kept
+            | Kind::Dropped
+            | Kind::Started
+            | Kind::Queue
+            | Kind::QueueFailed
+            | Kind::Stuck
+            | Kind::DroppedDependency => Chief::Wakes,
+            k => k.for_chief(),
         }
     }
 }

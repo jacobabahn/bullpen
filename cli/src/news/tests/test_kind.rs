@@ -99,10 +99,13 @@ fn every_kind_is_listed() {
             | Kind::Build
             | Kind::Board
             | Kind::CoordinatorBlocked
-            | Kind::CoordinatorGone => k,
+            | Kind::CoordinatorGone
+            | Kind::ChiefAnswer
+            | Kind::AskAnswered
+            | Kind::Brake => k,
         }
     }
-    assert_eq!(ALL.len(), 51);
+    assert_eq!(ALL.len(), 54);
     assert!(ALL.iter().all(|&k| named(k) == k));
 }
 
@@ -171,6 +174,18 @@ fn the_chief_wakes_for_what_waits_on_the_person_and_never_hears_a_coordinators_c
         assert_eq!(k.for_chief(), Chief::Never, "{k:?}");
     }
     assert!(!Kind::CoordinatorBlocked.wakes() && !Kind::CoordinatorGone.wakes());
+}
+
+#[test]
+fn what_happens_to_a_task_on_the_chiefs_word_wakes_it_and_its_churn_still_rides() {
+    for k in [Kind::Started, Kind::Accepted, Kind::Closed, Kind::Dropped, Kind::Queue] {
+        assert_eq!(k.for_chiefs_task(), Chief::Wakes, "{k:?}");
+    }
+    for k in [Kind::Working, Kind::Rebased, Kind::RebaseSent, Kind::PrSentBack] {
+        assert_eq!(k.for_chiefs_task(), Chief::Rides, "{k:?}");
+    }
+    assert_eq!(Kind::Later.for_chiefs_task(), Chief::Never);
+    assert_eq!(Kind::Ready.for_chiefs_task(), Chief::Wakes);
 }
 
 #[test]

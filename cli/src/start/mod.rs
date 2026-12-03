@@ -290,6 +290,9 @@ pub fn add_in(mut repo: Repo, argv: &[String], extra: Obj) -> Res<String> {
         t.insert("placement".into(), json!(pane)); // over the workers setting, from its next start
     }
     t.extend(extra);
+    if crate::chief::word::on_its_word(&repo) {
+        crate::chief::word::mark(&mut t);
+    }
     let briefs = repo.dir.join("briefs");
     std::fs::create_dir_all(&briefs)?;
     std::fs::write(briefs.join(format!("{tid}.md")), format!("{}\n", rstrip(&brief)))?;

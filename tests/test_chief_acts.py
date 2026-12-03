@@ -160,15 +160,17 @@ class ChiefActsTest(BullpenTest):
         self.assertEqual((e["act"], e["outcome"], e["yes"], e["ask"], e["why"]), ("accept", "done", True, aid,
                                                                                      "it's done"))
         self.assertIn(f"{tid} accepted (", self.news_log())
-        self.assertIn(f"The person said yes to {aid}: accept", self.typed()[-1][1])
+        heard = self.bp_in(chief, "chief", "news").stdout
+        self.assertIn(f"│ {self.repo.name}: The person said yes to {aid}: accept", heard)
+        self.assertNotIn("The person said", "".join(text for _, text in self.typed()))
         self.assertIn("was answered already", self.bp("chief", "no", aid, ok=False).stderr)
         nid = self.asks_first(chief, "drop", other)
         self.assertIn("this is the chief's pane", self.bp_in(chief, "chief", "no", nid, ok=False).stderr)
         self.bp("chief", "no", nid, "not", "yet")
         self.assertEqual(self.show(other)["status"], "working")
         self.assertEqual((self.log()[-1]["outcome"], self.log()[-1]["said"]), ("refused", "the person said no: not yet"))
-        self.assertEqual(self.typed()[-1][1], f"bullpen · The person said no to {nid} (drop {self.repo.name} {other}): "
-                                              "not yet")
+        self.assertIn(f"│ {self.repo.name}: The person said no to {nid} (drop {self.repo.name} {other}): not yet\n",
+                      self.bp_in(chief, "chief", "news").stdout)
         self.assertEqual(self.bp("chief", "asks").stdout, "no ask of the chief's waits\n")
 
     def test_an_ask_whose_task_changed_is_void_and_yes_runs_nothing(self):
@@ -235,7 +237,8 @@ class ChiefActsTest(BullpenTest):
         self.asks_first(chief, "drop", tid)
         said = self.bp_in(chief, "drop", tid, ok=False).stderr
         self.assertIn("by its brake: 2 acts in 10 minutes", said)
-        self.assertIn("You're on hold: your brake stopped you after 2 acts", self.typed()[-1][1])
+        self.assertIn("You're on hold: your brake stopped you after 2 acts", self.bp_in(chief, "chief", "news").stdout)
+        self.assertIn(" [chief] chief brake: ", self.news_log())
         self.assertIn("on hold", self.bp_in(chief, "drop", tid, ok=False).stderr)
         self.bp("chief", "hold", "--release")
         self.asks_first(chief, "drop", tid)

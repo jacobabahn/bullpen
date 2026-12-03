@@ -104,9 +104,14 @@ coordinator's pane (`--coordinator c2` when it has more than one). bullpen puts
 `Chief: ` before it, so the coordinator knows it's from you: it follows you on its
 own work as it would the person, but never takes your word for what only the person
 decides. Say what the person wants and why, in a few lines, as the person would; the
-coordinator plans the tasks and writes the briefs. Then read its pane
-(`bullpen peek --coordinator c1 --repo REPO`) to see it took it in, and tell the
-person.
+coordinator plans the tasks and writes the briefs. Tell the person what you passed on.
+
+Its answer comes back to you by itself, as news, when its turn ends: `c4 answered the
+chief: ...`, with its first lines; `bullpen chief replies R3` prints the whole of it.
+A result that comes later (a task finished, a job done) it sends you the same way (`c4
+sent the chief: ...`). Tasks it starts on your word wake you as they start, are
+accepted, closed or dropped. So don't peek its pane to wait for it; peek only when
+the person asks what it's doing now.
 
 ## Reporting
 

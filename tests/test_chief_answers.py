@@ -1,0 +1,150 @@
+"""The chief hears back from what it starts (cli/src/chief/waits.rs, replies.rs, word.rs): a
+coordinator's answer to a `Chief: ` message at its turn's end, a result sent with `say
+--chief`, `bullpen chief replies`, and the news of a task started on the chief's word."""
+
+import datetime as dt
+import json
+import subprocess
+
+from support import setUpModule, tearDownModule, BullpenTest, BULLPEN  # noqa: F401
+from test_wake import give_input
+from test_chief_news import ChiefNewsCase
+
+REPLY = "Three changes matter:\n" + "\n".join(f"- change {i}" for i in range(1, 11))
+
+
+def stamp(seconds=0):
+    at = dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=seconds)
+    return at.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def typed(text, seconds=1):
+    return {"type": "user", "uuid": f"u{seconds}", "timestamp": stamp(seconds),
+            "message": {"role": "user", "content": text}}
+
+
+def said(text, seconds=2):
+    return {"type": "assistant", "uuid": f"a{seconds}", "timestamp": stamp(seconds),
+            "message": {"id": f"m{seconds}", "role": "assistant", "content": [{"type": "text", "text": text}]}}
+
+
+class ChiefAnswersTest(ChiefNewsCase):
+    def setUp(self):
+        super().setUp()
+        self.env["CLAUDE_CONFIG_DIR"] = str(self.tmp / "claude")
+
+    def transcript(self, records, name="coordinator"):
+        path = self.tmp / "claude" / "projects" / "-proj" / f"{name}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(r) + "\n" for r in records))
+        return path
+
+    def turn_ends(self, block, transcript, last=""):
+        """The coordinator's Stop hook, `news --wake`, as Claude Code runs it at a turn's end,
+        with its news read first, so the waiter has nothing to wake it for."""
+        self.bp_in(block, "news")
+        p = subprocess.Popen([str(BULLPEN), "news", "--wake", "--every", "0.05", "--timeout", "61.2"],
+                             cwd=self.repo, env={**self.env, "REX_BLOCK": block}, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (p.kill(), p.wait(), p.stdout.close(), p.stderr.close()))
+        give_input(p, json.dumps({"session_id": "sess-c1", "hook_event_name": "Stop",
+                                  "transcript_path": str(transcript), "last_assistant_message": last}))
+        self.assertEqual(p.wait(timeout=15), 0, p.stderr.read())
+
+    def replies(self):
+        out = self.bp("chief", "replies", "--json").stdout
+        return [json.loads(l) for l in out.splitlines()]
+
+    def answers(self):
+        return [l for l in self.news_log().splitlines() if " chief-answer: " in l]
+
+    def test_the_coordinators_answer_at_its_turns_end_reaches_the_chief_from_its_transcript(self):
+        self.bp("up")
+        self.bp("config", "--news", "wake")
+        chief = self.chief()
+        self.bp_in(chief, "say", "review Rex's changelogs\nand say what matters")
+        transcript = self.transcript([typed("Chief: review Rex's changelogs"), said("Looking."), said(REPLY, 3)])
+        p = self.wake(chief)
+        self.parked(p)
+        self.turn_ends("blk1", transcript)
+        self.assertEqual(p.wait(timeout=15), 2)
+        lines = p.stderr.read().splitlines()
+        self.assertEqual(lines[1], "│ proj: c1 answered the chief: Three changes matter:")
+        self.assertEqual(lines[2:8], [f"│   - change {i}" for i in range(1, 7)])
+        self.assertEqual(lines[8], "│   (4 more lines; the whole reply: `bullpen chief replies R1`)")
+        (r,) = self.replies()
+        self.assertEqual((r["id"], r["repo"], r["coordinator"], r["asked"], r["said"], r["how"]),
+                         ("R1", "proj", "c1", ["review Rex's changelogs"], REPLY, "turn"))
+        self.assertIn("answering \"review Rex's changelogs\":\n\nThree changes matter:\n- change 1\n",
+                      self.bp_in(chief, "chief", "replies", "R1").stdout)
+        self.assertNotIn("answered the chief", self.bp_in("blk1", "news").stdout)
+        self.turn_ends("blk1", transcript)
+        self.assertEqual(len(self.answers()), 1)
+
+    def test_a_turns_end_with_no_chief_message_waiting_logs_nothing(self):
+        self.bp("up")
+        self.bp("config", "--news", "wake")
+        self.chief()
+        self.bp("say", "from the person")
+        transcript = self.transcript([typed("Chief: an old one", -3600), said("Old answer.", -3599),
+                                      typed("from the person"), said("Done.")])
+        self.turn_ends("blk1", transcript, last="Done.")
+        self.assertEqual(self.answers(), [])
+        self.assertEqual(self.replies(), [])
+
+    def test_a_message_still_queued_waits_for_the_turn_that_takes_it_in(self):
+        self.bp("up")
+        self.bp("config", "--news", "wake")
+        chief = self.chief()
+        self.bp_in(chief, "say", "look at BP-3")
+        before = [typed("fix the flaky test", -5), said("Fixed.", -4)]
+        self.turn_ends("blk1", self.transcript(before), last="Fixed.")
+        self.assertEqual(self.answers(), [])
+        self.turn_ends("blk1", self.transcript([*before, typed("Chief: look at BP-3"), said("BP-3 is fine.")]),
+                       last="BP-3 is fine.")
+        self.assertEqual(len(self.answers()), 1)
+        self.assertTrue(self.answers()[0].endswith(" [chief] c1 chief-answer: bullpen · c1 answered the chief: BP-3 "
+                                                   "is fine."), self.answers())
+
+    def test_without_the_hook_the_watcher_seeing_its_pane_go_idle_answers(self):
+        self.bp("up")
+        chief = self.chief()
+        self.bp_in(chief, "say", "look at BP-3")
+        chat = self.coordinators()[0]["chat"]
+        self.bp("_event", "blk1", "idle")
+        self.assertEqual(self.answers(), [])
+        self.transcript([typed("Chief: look at BP-3"), said("BP-3 is fine.")], name=chat)
+        self.bp("_event", "blk1", "idle")
+        self.assertIn("│ proj: c1 answered the chief: BP-3 is fine.", self.bp_in(chief, "chief", "news").stdout)
+
+    def test_say_chief_sends_a_result_from_a_coordinators_pane_only(self):
+        tid = self.start_task()
+        chief = self.chief()
+        self.bp_in(chief, "say", "run the long job")
+        out = self.bp_in("blk1", "say", "--chief", "The job is done:", "all green").stdout
+        self.assertEqual(out, "sent to the chief as R1: it hears it as news\n")
+        self.assertIn("│ proj: c1 sent the chief: The job is done: all green", self.bp_in(chief, "chief", "news").stdout)
+        self.assertEqual(self.replies()[0]["asked"], ["run the long job"])
+        self.assertEqual(list((self.repo_dir("proj") / "chief-waits").glob("*.json")), [])
+        worker = self.bp_in(self.block(tid), "say", "--chief", "hi", ok=False).stderr
+        self.assertIn("only a coordinator of proj sends the chief a result", worker)
+        own = self.bp_in(chief, "say", "--chief", "hi", ok=False).stderr
+        self.assertIn("this is the chief's own pane", own)
+        self.assertEqual(len(self.replies()), 1)
+
+    def test_a_task_started_on_the_chiefs_word_wakes_it_on_started(self):
+        self.bp("up")
+        chief = self.chief()
+        other = self.bp_in("blk1", "add", "Not the chief's", "--brief", "x").stdout.strip()
+        self.bp_in("blk1", "start", other)
+        self.assertNotIn(f"{other} started", self.bp_in(chief, "chief", "news").stdout)
+        self.bp_in(chief, "say", "start a task for the parser")
+        p = self.wake(chief)
+        self.parked(p)
+        tid = self.bp_in("blk1", "add", "Split the parser", "--brief", "x").stdout.strip()
+        self.assertEqual(self.show(tid)["by"], "chief")
+        self.bp_in("blk1", "start", tid)
+        self.assertEqual(p.wait(timeout=15), 2)
+        self.assertIn(f"│ proj: {tid} started by c1, on the chief's word", p.stderr.read())
+        self.assertIn(f" [chief] {tid} started: ", self.news_log())
+        self.assertNotIn("by", self.show(other))

@@ -14,7 +14,7 @@
 //! A pause (`news-<cid>.wait`, `{"paused": <stamp>}`) quiets the backstop for that
 //! coordinator until `news --resume` or its next `bullpen up`; news is still logged.
 
-use super::kind::Kind;
+use super::kind::{Chief, Kind};
 use super::read::{news_cursor, news_size, set_news_cursor};
 use super::record::{self, Record};
 use super::{touch, LINE_BREAK, NEWS_MARK};
@@ -89,8 +89,8 @@ pub fn before_logged(repo: &Repo, to: &[String]) -> Res<()> {
 }
 
 /// After news() logged a line that isn't typed: the watcher looks for unread news.
-pub fn after_logged(repo: &Repo, kind: Kind) -> Res<()> {
-    if !typed(repo) && kind.wakes() || super::chief::wakes_maybe(kind) {
+pub fn after_logged(repo: &Repo, kind: Kind, chief: Chief) -> Res<()> {
+    if !typed(repo) && kind.wakes() || super::chief::wakes_maybe(chief) {
         touch(&wake_due_path())?;
     }
     Ok(())

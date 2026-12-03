@@ -9,6 +9,7 @@
 
 use super::{folder, gate::Act, hear, log};
 use crate::args::{flag, pos, Arg, Args, Nargs};
+use crate::news::kind::Kind;
 use bullpen_core::json::{read_obj, s, write_obj, Obj};
 use bullpen_core::paths::self_bin;
 use bullpen_core::text::squash;
@@ -224,10 +225,8 @@ pub fn cmd_yes(argv: &[String]) -> Res<i32> {
     if let Some(why) = void(&ask) {
         answered(&mut ask, "void", &why)?;
         log::add(entry(&ask, "refused", &format!("void: {why}")))?;
-        hear(&format!(
-            "Your ask {id} ({}) is void: {why}. Nothing was done",
-            what(&ask)
-        ));
+        let line = format!("Your ask {id} ({}) is void: {why}. Nothing was done", what(&ask));
+        heard(&ask, &line);
         return fail(format!("{id} is void, so nothing was run: {why}"));
     }
     let args: Vec<String> = ask["argv"]
@@ -244,8 +243,15 @@ pub fn cmd_yes(argv: &[String]) -> Res<i32> {
     } else {
         format!("it failed: {said}")
     };
-    hear(&format!("The person said yes to {id}: {}; {came}", what(&ask)));
+    heard(&ask, &format!("The person said yes to {id}: {}; {came}", what(&ask)));
     Ok(if ok { 0 } else { 1 })
+}
+
+fn heard(ask: &Obj, line: &str) {
+    match Repo::new(s(ask, "folder")) {
+        Ok(repo) => hear(&repo, s(ask, "id"), Kind::AskAnswered, line),
+        Err(e) => eprintln!("bullpen: the chief wasn't told ({e}): {line}"),
+    }
 }
 
 fn run_as_person(folder: &Path, act: &str, args: &[String]) -> Res<(bool, String)> {
@@ -283,7 +289,7 @@ pub fn cmd_no(argv: &[String]) -> Res<i32> {
     } else {
         format!(": {why}")
     };
-    hear(&format!("The person said no to {id} ({}){because}", what(&ask)));
+    heard(&ask, &format!("The person said no to {id} ({}){because}", what(&ask)));
     println!("told the chief no to {id}");
     Ok(0)
 }

@@ -18,9 +18,12 @@ pub mod gate;
 mod guide;
 mod hold;
 mod log;
+pub mod replies;
 pub mod rules;
 mod start;
 mod tell;
+pub mod waits;
+pub mod word;
 
 use crate::args::{pos, value, Arg, Args, Nargs};
 use crate::commands::Run;
@@ -33,6 +36,7 @@ use std::path::PathBuf;
 pub const SESSION: &str = "chief";
 pub const LABEL: &str = "bullpen: chief";
 pub const ROLE: &str = "chief";
+pub const FROM_CHIEF: &str = "Chief: ";
 
 const SUBCOMMANDS: &[(&str, Run)] = &[
     ("up", start::cmd_up),
@@ -44,6 +48,7 @@ const SUBCOMMANDS: &[(&str, Run)] = &[
     ("no", asks::cmd_no),
     ("log", log::cmd_log),
     ("hold", hold::cmd_hold),
+    ("replies", replies::cmd_replies),
 ];
 
 const CHIEF: &[Arg] = &[
@@ -53,9 +58,11 @@ const CHIEF: &[Arg] = &[
         "up: start it without going there (--here: make the agent in this pane the chief); tell: type a message to \
          it; guide: print its guide; news: its news, in its own pane; asks, yes A3, no A3: the acts it asks you \
          first about, and your answer; log: what it did and asked; hold (--release): stop its acts, and let them go \
-         again",
+         again; replies (R3): what the coordinators answered it",
     )
-    .choices(&["up", "tell", "guide", "news", "asks", "yes", "no", "log", "hold"]),
+    .choices(&[
+        "up", "tell", "guide", "news", "asks", "yes", "no", "log", "hold", "replies",
+    ]),
     value(
         "--from",
         "BLOCK",
@@ -119,11 +126,9 @@ pub fn started_here() -> bool {
     record_path().exists()
 }
 
-pub fn hear(line: &str) {
-    let Ok(Some(rec)) = running() else { return };
-    let agent = crate::host::Agent::on_rex(s(&rec, "session"), s(&rec, "block"));
-    if matches!(agent.holds(), Ok(None)) {
-        let _ = agent.tell(&format!("{}{line}", crate::news::NEWS_MARK));
+pub fn hear(repo: &bullpen_core::Repo, about: &str, kind: crate::news::kind::Kind, line: &str) {
+    if let Err(e) = crate::news::chief::for_the_chief(repo, about, kind, line, &[]) {
+        eprintln!("bullpen: the chief wasn't told ({e}): {line}");
     }
 }
 

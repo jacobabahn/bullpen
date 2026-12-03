@@ -1,6 +1,7 @@
 //! What the watcher (lua/watch.lua) reports: an agent's events (`_event`, `event`), and a
 //! pane that closed (`_gone`, `gone`). An agent that shows no progress and the usage limit's reset are in
 //! stuck.rs. `check --fix` applies the events the watcher missed through the same paths.
+//! A coordinator's pane gone idle may answer what the chief asked of it (chief/waits.rs).
 
 pub mod stuck;
 
@@ -70,6 +71,12 @@ pub fn event(ev: &Event) -> Res<()> {
     let Some((repo, role)) = lookup_block(Some(&ev.block))? else {
         return Ok(());
     };
+    if role == "coordinator" && matches!(ev.state.as_str(), "idle" | "done") {
+        if let Err(e) = crate::chief::waits::went_idle(&repo, &ev.block) {
+            eprintln!("bullpen: the coordinator's answer to the chief wasn't read: {e}");
+        }
+        return Ok(());
+    }
     if role == "coordinator" || role == "board" {
         return Ok(());
     }

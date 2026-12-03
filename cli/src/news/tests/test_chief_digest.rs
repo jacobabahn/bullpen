@@ -13,6 +13,7 @@ fn news(repo: Repo, lines: &[&str]) -> Unread {
         start: 0,
         end: 1,
         records,
+        chiefs: Default::default(),
     }
 }
 

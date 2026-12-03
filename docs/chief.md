@@ -12,7 +12,7 @@ reverting a task, answering a prompt, replying to a coordinator's question, star
 resuming a task), only on the person's word, and within the safeguards the person sets
 ([Its safeguards](#its-safeguards)); everything else is refused from its pane (see
 [What it may run](#what-it-may-run)). It hears what happens everywhere as [its
-news](#its-news). Its chat is on bullpen web's Mission view ([On bullpen web](#on-bullpen-web)), with its asks as cards, Hold, and its log.
+news](#its-news), with the coordinators' answers to it ([What comes back](#what-comes-back)). Its chat is on bullpen web's Mission view ([On bullpen web](#on-bullpen-web)), with its asks as cards, Hold, and its log.
 
 ## Starting it
 
@@ -91,6 +91,40 @@ person's would be; it is never the person's yes on what only the person decides
 `Chief: ` message in a coordinator's chat an item of its own kind, `chief`, which starts a
 turn as the person's message does; the page draws it as a bubble of its own, "The chief".
 
+## What comes back
+
+The chief hears back from what it starts without looking at a coordinator's pane.
+
+- **An answer comes back by itself.** Each `say` from the chief's pane notes that the
+  chief waits on that coordinator: in the repository's state folder,
+  `chief-waits/c4.json`, the time and the first line of each `Chief: ` message not
+  answered yet. At the coordinator's next turn end bullpen reads its transcript (the whole
+  text, not the screen): once the coordinator has taken the message in, the last thing it
+  said after it is its answer, and the chief hears it as news, `c4 answered the chief:
+  <its first line>`, with the next six lines after it ([News: the chief's
+  news](news.md#the-chiefs-news)). A message typed while the coordinator works, still
+  queued when that turn ends, waits for the turn that takes it in. The turn end is the
+  coordinator's Stop hook, `news --wake`, with `news` set to `wake`; with another setting
+  it is the watcher's word that the coordinator's pane went idle (30 seconds after its
+  turn ended), and the transcript is the coordinator's own (`chat` on its entry). Only a
+  Claude Code coordinator's answer comes back by itself.
+- **The first turn end answers it.** A piece of work that takes several turns, or a
+  result that comes long after (a task, a subagent, a job), the coordinator sends when it
+  has it: `bullpen say --chief "..."` from its own pane, which the chief hears the same
+  way (`c4 sent the chief: ...`) and which answers whatever the chief still waits on from
+  it. It's refused from any other pane: a worker's, a reviewer's, the chief's own, a
+  shell's. The coordinator's guide says both (`prompts/coordinator/chief.md`).
+- **The whole reply** is kept in `chief/replies.jsonl` in the state folder (its ID, time,
+  repository, coordinator, the first line of each message it answers, the reply, and
+  `how`: `turn` or `sent`). `bullpen chief replies` lists the last 20, a line each; `chief
+  replies R3` prints one whole; `--json` and `--since` as for `chief log`.
+- **Tasks on its word.** A task the chief starts itself, or that a coordinator adds or
+  starts while the chief waits on its answer, is marked `"by": "chief"`. What happens to
+  it (started, accepted, closed, dropped, queued) wakes the chief, where for another task
+  it only rides along, so it hears promptly that its request was taken up. When the
+  coordinator starts it itself, which it would otherwise not be told of, the line is the
+  chief's alone: `BP-5 started by c4, on the chief's word`.
+
 ## On bullpen web
 
 On [bullpen web](web.md)'s [Mission](web.md#mission) the address is the chief's (`#mission`, its screen
@@ -152,7 +186,8 @@ judge) never reach it. It comes by a waiter its Stop hook parks (written into it
 folder's `.claude/settings.local.json` as it starts), or, a minute unread, typed into its
 pane by the watcher. `bullpen chief news` prints it in the chief's own pane. Which line
 does what, the digest's wording and how it settles: [News: the chief's
-news](news.md#the-chiefs-news).
+news](news.md#the-chiefs-news). What comes back from the coordinators it delegates to:
+[What comes back](#what-comes-back).
 
 ## What it may run
 
@@ -202,7 +237,7 @@ answer), and before it does anything:
    in the state folder. On bullpen web, Hold and Release are in the chief's column.
 2. **The brake on bursts.** When the chief has done or asked `chief_burst` acts (20 by
    default) in the last 10 minutes, the next one puts it on hold by itself, and is
-   refused; the chief is told so. Releasing the hold lets it act again: the count
+   refused; the chief is told so, and hears it again as [its news](#its-news) (`brake`). Releasing the hold lets it act again: the count
    starts again from the release.
 3. **Asks.** When a rule of `chief_asks` (global) covers the act, nothing is done: the
    act is recorded as an ask, `chief/asks/A3.json`, and the command prints `Asked the
@@ -234,9 +269,9 @@ person, in its repository's folder, with `REX_BLOCK` unset, as the page's action
 and a line in Mission's inbox, whose button runs `yes` and whose Not now runs `no`
 ([On bullpen web](#on-bullpen-web)). Neither is the chief's: from its pane they're
 refused. An ask whose task changed since (its status, or the prompt an answer was for,
-a coordinator's included) is void: `yes` runs nothing and says why. The chief is told each answer, typed into its pane
-as `bullpen · The person said yes to A3: accept tally BP-41; it's done` when nothing is
-half-typed there (not yet through [its news](#its-news)); the log keeps every one.
+a coordinator's included) is void: `yes` runs nothing and says why. The chief hears each answer as [its news](#its-news)
+(`ask-answered`, in the ask's repository): `The person said yes to A3: accept tally BP-41;
+it's done`; the log keeps every one.
 
 ## Its log
 

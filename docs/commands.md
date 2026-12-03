@@ -25,6 +25,7 @@ bullpen answer BP-1 2 # press option 2 of that prompt (or y, n), as you would in
 bullpen prompt --coordinator c1 --repo ~/shop   # the same for a coordinator's own pane (peek and answer too)
 bullpen reply BP-1 "Postgres"   # answer the coordinator's `ask`: it goes to the coordinator
 bullpen say "Start BP-4 next"   # type a message to the coordinator (--repo PATH, --coordinator c2)
+bullpen say --chief "The import is fixed"   # from a coordinator's pane: send the chief a result, as news
 bullpen tell BP-1 --now "Stop, use Postgres"   # a working agent takes it in now (say --now too); see below
 bullpen diff BP-1     # its changes against its base, in a pager (--stat: just the files)
 bullpen check         # tasks whose status is out of step with their agent; --fix catches up
@@ -40,6 +41,7 @@ bullpen chief news    # the chief's news since it last heard, as one digest (its
 bullpen chief asks    # the chief's acts that wait for your yes (--json); chief yes A3 / chief no A3 [WHY] answers one
 bullpen chief log     # what the chief did and asked (--json, --since 2h)
 bullpen chief hold    # stop the chief's acts at once; --release lets them go again
+bullpen chief replies # what the coordinators answered the chief (--json, --since 2h); chief replies R3 prints one whole
 bullpen web           # every coordinator and task as a page for your tailnet, on a Unix socket: prints the
                       #   `tailscale serve` line that reaches it, never runs it (see web.md)
 bullpen go BP-1 --repo ~/shop   # a task of another repository

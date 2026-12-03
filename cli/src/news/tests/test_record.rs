@@ -99,7 +99,7 @@ fn whose_news() {
 
 #[test]
 fn what_a_line_is_to_the_chief() {
-    let chief = |line: &str| rec(line).for_chief();
+    let chief = |line: &str| rec(line).for_chief_on(false);
     assert_eq!(chief("t [c1] BP-1 ready: bullpen · BP-1 is ready: x"), Chief::Wakes);
     assert_eq!(chief("t [c1] BP-1 started: bullpen · BP-1 started"), Chief::Rides);
     assert_eq!(
