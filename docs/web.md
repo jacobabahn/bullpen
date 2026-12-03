@@ -122,17 +122,21 @@ it doesn't start and says which to set.
 | Route | Returns |
 | --- | --- |
 | `GET /` | the page (and its scripts, each at its name, as `/app.js`; `/app.css`, `/themes.css`; and `/screen.css`, the screen's colours) |
-| `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, with each task's and coordinator's `group`, each coordinator's `chat` (`{session, since}`: its conversation recorded last, and the latest it is known to have started or had a turn), each repository's `running` (`{now, max, queued}`: its tasks working, each a slot as the run queue counts them, its `max_running`, and its queued tasks with nothing to wait on but a slot or their coordinator), and the tasks closed in the last two days after the open ones |
-| `GET /api/chat/{repo}/{id}?who=&before=` | an agent's chat: `{agent, source, why, items, cursor, transcript, more}` (below) |
-| `GET /api/screen/{repo}/{id}?who=` | the end of an agent's pane's screen: `{lines, at, prompt, error}` (below) |
-| `GET /api/prompt/{repo}/{id}` | the prompt the agent is at: `{who, question, options, id, asked, review, draft}`, or `null` ([below](#prompts)) |
+| `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, with each task's and coordinator's `group`, each coordinator's `chat` (`{session, since}`: its conversation recorded last, and the latest it is known to have started or had a turn), each repository's `running` (`{now, max, queued}`: its tasks working, each a slot as the run queue counts them, its `max_running`, and its queued tasks with nothing to wait on but a slot or their coordinator), the tasks closed in the last two days after the open ones, and `chief` ([below](#the-chief)) |
+| `GET /api/chat/{repo}/{id}?who=&before=` | an agent's chat: `{agent, source, why, items, cursor, transcript, more}` (below); `/api/chat/chief?before=` is the chief's |
+| `GET /api/screen/{repo}/{id}?who=` | the end of an agent's pane's screen: `{lines, at, prompt, error}` (below); `/api/screen/chief` is the chief's |
+| `GET /api/prompt/{repo}/{id}` | the prompt the agent is at: `{who, question, options, id, asked, review, draft}`, or `null` ([below](#prompts)); `/api/prompt/chief` is the chief's (`who` is `chief`) |
+| `GET /api/chief/log?before=AT` | a page of [the chief's log](chief.md#its-log), newest first: `{entries, more}`, the last 50 (or the 50 before the entry starting at byte `AT`), each entry as the log has it with `at`, where its line starts |
+| `GET /api/chief/asks` | the chief's asks that wait, as `bullpen chief asks --json` has them (with `void`) |
 | `GET /api/diff/{repo}/{id}` | `bullpen diff`'s change: `{files: [{path, added, removed, uncommitted, untracked, binary, hunks: [{at, lines}]}], note, cut}` |
 | `GET /api/tour/{repo}/{id}[?step=N]` | `bullpen tour --show --json` (each step's note as `html`, its check as `check_html` beside its text; the place to open at, `at`; and the draft comments, `drafts`), or step N with its hunks as `change` |
 | `POST /api/act/{repo}/{id}/{action}` | an action: `tell`, `reply`, `answer`, `accept`, `drop`, `start`, `resume`, `tour`, `go`, `up` (a coordinator's), or the tour's `comment`, `uncomment`, `send` and `place` ([below](#acting-from-the-page)) |
+| `POST /api/act/chief/{action}` | an action on the chief: `tell` and `now` (`bullpen chief tell`), `answer` (`bullpen answer --chief`), `start` (`bullpen chief up`), `hold` and `release` (`bullpen chief hold [--release]`) |
+| `POST /api/act/chief/asks/{A3}/{answer}` | the person's answer to one of the chief's asks: `yes` (`bullpen chief yes A3`, a slow action, its `done` with the ask as its `task`) or `no` (`bullpen chief no A3`) |
 | `GET /api/mission?panels=limit,stats,backlog,health` | Mission's panels, those named (all four with no `panels`): `{limit, stats, backlog, health}`, in the order asked ([below](#the-panels-data)) |
 | `POST /api/mission/check` | run `bullpen doctor --all-repos` now, for the Health panel ("Check now") |
 | `POST /api/later/{repo}/{item}/{action}` | Keep or Drop on a backlog item that asks, `keep` or `drop`: `bullpen later ITEM --keep` or `--drop` in its repository, answered as an action is ([below](#the-panels)) |
-| `GET /events?watch={repo}/{id}[/{who}]&cursor=N&transcript=T&source=S&screen=1&last=ID&panels=P` | the event stream: `page` (the version of the page the server has, first on connecting: [below](#a-newer-page)), `fleet` (the snapshot, on connecting and whenever it changes), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), `suggestion` (what Claude Code suggests sending it, [below](#the-suggested-message)), `working` (whether it works, [below](#the-working-line); not with `screen=1`), with `screen=1` `screen` (its pane's screen, when it changes), `done` (a slow action ended), with `panels=` (or `watch=mission`, all four) `mission` (the panels named, on connecting and whenever one changes: [below](#the-panels-data)), and `ping` every 15 seconds; each with an `id` to go on from ([below](#when-the-stream-drops)) |
+| `GET /events?watch={repo}/{id}[/{who}]&cursor=N&transcript=T&source=S&screen=1&last=ID&panels=P` | the event stream: `page` (the version of the page the server has, first on connecting: [below](#a-newer-page)), `fleet` (the snapshot, on connecting and whenever it changes), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), `suggestion` (what Claude Code suggests sending it, [below](#the-suggested-message)), `working` (whether it works, [below](#the-working-line); not with `screen=1`), with `screen=1` `screen` (its pane's screen, when it changes), `done` (a slow action ended), with `panels=` (or `watch=mission`, all four) `mission` (the panels named, on connecting and whenever one changes: [below](#the-panels-data)), with `watch=chief` (the chief's chat, in `{repo}/{id}`'s place) `asks` (its asks that wait) and `chief-log` (the newest page of its log), each on connecting and whenever it changes, and `ping` every 15 seconds; each with an `id` to go on from ([below](#when-the-stream-drops)) |
 
 Each open task in the snapshot also has `confirm`: what Accept and Drop ask first, in
 the board's words (`{accept, drop, force}`, each `{ask, risky}`; `accept` is null
@@ -257,10 +261,10 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
 
 ### Mission
 
-Mission (`web/src/page/mission.js`, its inbox `inbox.js`, its panels `panels.js`) is the page's
+Mission (`web/src/page/mission.js`, its inbox `inbox.js`, its panels `panels.js`, the chief `chief.js`) is the page's
 home, `#mission`: the whole fleet, as [mission control](mission.md) has it in Rex, from the
 snapshot, with the panels the server works out ([the design](prd/mission-web.md)). Its row heads the sidebar, above the first section, with
-what waits there in its words ("2 need you · 1 stopped · 3 ready", the amber first), and the
+what waits there in its words ("2 need you · 1 stopped · the chief asks 1 · 3 ready · chief working", the amber first), and the
 arrows go to it as to any row; `m` goes there from anywhere on the page, and so does ⌘K's
 first row.
 
@@ -291,9 +295,53 @@ first row.
   which runs `bullpen up` there (the `up` action).
 - **The panels**, under the cards ([below](#the-panels)): Usage limit, Throughput,
   Backlogs and PRs, and Health, two to a row.
-- **The chief's column**, on the right, says no chief runs and what one is for. Under
-  1,100 px of main part the fleet is alone; on a phone, a link to `#mission` shows the
-  fleet in one column, with the back button to the list.
+- **The chief's log**, last (once a chief was started): [below](#the-chief).
+- **The chief's column**, on the right ([below](#the-chief)). Under 1,100 px of main
+  part it's a drawer from the right, opened by the header's **Chief** button (its mark,
+  and how many asks wait); on a phone, a link to `#mission` shows the fleet in one
+  column, with the back button to the list, and the Chief button.
+
+### The chief
+
+On Mission the address is [the chief](chief.md)'s (`#mission`, its screen
+`#mission/term`), so its column is a chat as any other is, from its transcript
+(`/api/chat/chief`, and the stream with `watch=chief`): its bubbles, tool lines, the
+working line, Send now, the suggested message, `>_` and cards for its prompts. Its
+composer types to it with `bullpen chief tell` ("Ask the chief"); `c` puts the cursor
+there from anywhere on Mission, opening the drawer first when it's one, and `esc`
+closes the drawer.
+
+- **The snapshot's `chief`** is null until one was started, then `{state, alive, block,
+  text, at, chat: {session, since}, folder, hold, asks, log}`: its pane's word (working,
+  idle, blocked, gone), its own conversation as a coordinator's `chat` is, its folder,
+  `chief/hold.json` (or null), how many asks wait, and its log's length in bytes (the
+  stream sends `chief-log` again when that grows). `bullpen repos --json` has it too.
+- **Its header**: its mark and state ("Working · on hold · asks you 1"), **Hold**
+  (`bullpen chief hold`: every act of the chief's is refused until **Release**, which
+  shows in its place while it's held, by you or the brake), `>_`, and **Start** when its
+  pane is gone, which runs `bullpen chief up`. With no chief started, the column says
+  so, and what one is for, with **Start the chief**; everything else on Mission works
+  without one.
+- **What it did is in its chat where it did it**: each entry of its log (`chief-log`
+  events, and Earlier's) is an item between what it said, by its time ("Accepted bullpen
+  BP-23", "Said to bullpen c4"), with what came of it, a link to the task or
+  coordinator, its reason and its command. The tool call that ran it is still in its tool
+  line too.
+- **Each ask** that waits (the `asks` event) is a card at the end of its chat, amber:
+  what it wants to do ("Accept bullpen BP-26: its title?"), its reason, its ID and the
+  rule that asked, the act's own button and **Not now**. The button runs `bullpen chief
+  yes A3`, as you; an accept, a close or a drop asks first, as the strip's do. Not now
+  runs `bullpen chief no A3`. A void ask (its task changed since) says why, and has only
+  Not now.
+- **In the inbox** an ask is a line on its task's row ("The chief asks to accept it: its
+  reason (accept-high)"), where the row's own Accept or Close answers it, and Not now
+  says no; or, for an act there's no button for on the row, its own button too. An ask
+  whose task isn't in the inbox (a start, a drop of a working task) is a row of its own,
+  first, with its button and Not now.
+- **The chief's log**, under the panels: every act and ask, newest first (the time, what
+  it did, its repository and task or coordinator, what came of it), the command and its
+  reason on hover. Earlier reads the 50 before; it folds, and stays folded in that browser.
+- In a coordinator's chat, a `Chief: ` message is a bubble of its own, "The chief".
 
 ### The panels
 
@@ -453,6 +501,7 @@ an agent's pane.
 | `↓` `↑` `←` `→` | the same as `j` `k` `h` `l`, once the keyboard is in the sidebar; `Home` and `End` are its first and last row |
 | `alt+↑` `alt+↓` | on a section's header, move the section one place up or down; the header keeps the keyboard, and its new place is said to a screen reader. Not for one in Quiet |
 | `m` | go to [Mission](#mission) |
+| `c` | on Mission: the cursor in [the chief](#the-chief)'s message box, its drawer opened first |
 | `n` | open the next that needs you |
 | `⌘K` | jump to any row (or `ctrl-K`) |
 | `a` | ask to accept the task that's open, or to close a finished one |

@@ -418,10 +418,24 @@ with no chief; M4 to M7 add the chief, read-only first, acting last.
   is a later task (backlog L85). The brake's
   line in Health waits for the Health panel (M2, M3): `chief/hold.json` says `by:
   "brake"`.
-- **M7. The chief on the Mission view.** Its chat column (and drawer), composer, working
+- **M7. The chief on the Mission view.** Done ([bullpen web: The chief](../web.md#the-chief)). Its chat column (and drawer), composer, working
   line and `>_`; the log's items in its chat; asks as cards in its chat and in the inbox;
   the log panel; Start the chief; Hold. *Tests:* the page's checks for an ask's card, its
   Yes running the command as the person, a void ask, Hold's button, the log's newest first.
+  As built, each the simpler way: on Mission the page's address is the chief's, so its
+  column is the chat every agent has, and the server's chat, screen, prompt, turn and
+  suggestion are its for the target `chief` (with `--chief` on `prompt`, `answer`, `peek`,
+  `_turn` and `_suggestion`). The snapshot's `chief` (decision 37) is `{state, alive,
+  block, text, at, chat: {session, since}, folder, hold, asks, log}`: its conversation as a
+  coordinator's `chat` is, its folder, and its log's length, so the stream sends the log
+  again when it grows. The asks that wait come as an `asks` event of their own, not in
+  `prompt` (decision 39), which stays the pane's prompt. Decision 17's items are put
+  between the chat's by the page, by their times, from the `chief-log` events, not merged
+  by the server into `/api/chat/chief`; the tool call that ran each is still in its tool
+  line, since the transcript doesn't say which call made which entry. The column's header
+  has no `⋯` (nothing to put in it yet), and its edge isn't dragged: it's 430 px (backlog
+  L87). Of an ask's acts, accept, close and drop ask first with the strip's confirm; the
+  rest run at once.
 - **M8. Mission on a phone.** The three tabs, the composer over the home indicator, the
   Panels menu in `⋯`. *Tests:* the page's checks at phone width.
 

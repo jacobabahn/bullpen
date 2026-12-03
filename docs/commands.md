@@ -210,7 +210,9 @@ then). It refuses a task that isn't stopped at a prompt. `bullpen answer BP-1 2
 --prompt <id>` presses option 2, and sends nothing unless the screen still shows that
 prompt. `--coordinator c1` (with `--repo PATH` for another repository's) works on that
 coordinator's own pane in place of a task's: `prompt` reads it as it is (`who` is
-`coordinator`), and `peek` and `answer` as for a worker.
+`coordinator`), and `peek` and `answer` as for a worker. `--chief` works on [the
+chief](chief.md)'s pane the same way (`who` is `chief`); `answer --chief` is the person's
+alone, refused from the chief's own pane.
 
 `bullpen tell` says who is typing. Run from a coordinator's own pane it types
 `Coordinator: ` before the words; from anywhere else (your shell, the board, the

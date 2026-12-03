@@ -12,7 +12,8 @@ reverting a task, answering a prompt, replying to a coordinator's question, star
 resuming a task), only on the person's word, and within the safeguards the person sets
 ([Its safeguards](#its-safeguards)); everything else is refused from its pane (see
 [What it may run](#what-it-may-run)). It hears what happens everywhere as [its
-news](#its-news). Its chat on bullpen web's Mission view comes later.
+news](#its-news). Its chat is on bullpen web's Mission view ([bullpen web: The
+chief](web.md#the-chief)), with its asks as cards, Hold, and its log.
 
 ## Starting it
 
@@ -89,8 +90,7 @@ briefing, telling workers, triage, the backlog's order) and is followed as the
 person's would be; it is never the person's yes on what only the person decides
 (accepting, closing, dropping, answering a prompt). bullpen web's chat reader makes a
 `Chief: ` message in a coordinator's chat an item of its own kind, `chief`, which starts a
-turn as the person's message does; the page doesn't draw that kind yet, so it leaves it
-out of the chat until it does.
+turn as the person's message does; the page draws it as a bubble of its own, "The chief".
 
 ## Its news
 
@@ -151,7 +151,7 @@ answer), and before it does anything:
    that's the person's to do"). It still reads, answers and delegates with `say`.
    `bullpen chief hold` puts it on; `bullpen chief hold --release` takes it off, refused
    from the chief's own pane, a worker's and a reviewer's. The record is `chief/hold.json`
-   in the state folder.
+   in the state folder. On bullpen web, Hold and Release are in the chief's column.
 2. **The brake on bursts.** When the chief has done or asked `chief_burst` acts (20 by
    default) in the last 10 minutes, the next one puts it on hold by itself, and is
    refused; the chief is told so. Releasing the hold lets it act again: the count
@@ -182,7 +182,9 @@ Otherwise the act goes on.
 `bullpen chief asks` lists the asks that wait (`--json`: all of them, with `void` for one
 that can't be answered yes any more). `bullpen chief yes A3` runs the asked command as the
 person, in its repository's folder, with `REX_BLOCK` unset, as the page's actions are;
-`bullpen chief no A3 [WHY]` says no. Neither is the chief's: from its pane they're
+`bullpen chief no A3 [WHY]` says no. On bullpen web each ask is a card in the chief's chat
+and a line in Mission's inbox, whose button runs `yes` and whose Not now runs `no`
+([bullpen web: The chief](web.md#the-chief)). Neither is the chief's: from its pane they're
 refused. An ask whose task changed since (its status, or the prompt an answer was for,
 a coordinator's included) is void: `yes` runs nothing and says why. The chief is told each answer, typed into its pane
 as `bullpen · The person said yes to A3: accept tally BP-41; it's done` when nothing is
@@ -198,7 +200,8 @@ it (`outcome`: `done`, `failed`, `asked` or `refused`, with `said`: the error, t
 why it was refused), with `ask` and `yes` when the person said yes to an ask. bullpen never
 prunes it. `bullpen chief log` prints it a line each (`14:02  tally BP-41  accept: done ·
 why: you asked for it`); `--json` as it's kept, `--since` from a time, a date, or `30m`,
-`2h` or `7d` back.
+`2h` or `7d` back. bullpen web shows it under Mission's panels, newest first, and each
+entry in the chief's chat where it was done.
 
 ## One act at a time
 
