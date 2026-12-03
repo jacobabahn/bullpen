@@ -234,7 +234,9 @@ fn coordinator(sec: &Section, brief: bool, live: bool, p: &Pal) -> El {
         .hover(p.press)
         .on_press_tx(move |s: &mut App, tx| {
             s.open(target.clone());
-            tx.focus("say", false);
+            if !tx.by_keys() {
+                tx.focus("say", false);
+            }
         })
 }
 
@@ -297,7 +299,9 @@ fn task(s: &App, r: &Row, p: &Pal) -> El {
         .child(tx)
         .on_press_tx(move |s: &mut App, tx| {
             s.open(target.clone());
-            tx.focus("say", false);
+            if !tx.by_keys() {
+                tx.focus("say", false);
+            }
         })
 }
 

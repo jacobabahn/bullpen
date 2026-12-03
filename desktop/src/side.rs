@@ -6,8 +6,9 @@
 //! end. Pressing a row opens its chat. On a Mac "bullpen" and its dot share the window's
 //! buttons' row, right of them, a row the window is dragged by.
 
+use rune::shape::{LineCap, Shape};
 use rune::tok::type_;
-use rune::{El, LiveRegion, ScrollSpec, TextStyle, col, el, row, text};
+use rune::{El, LiveRegion, ScrollSpec, TextStyle, canvas, col, el, row, text};
 
 use crate::app::{App, Link};
 use crate::carry;
@@ -179,25 +180,86 @@ fn top(s: &App, all: &[Section], p: &Pal, window_buttons: f32) -> El {
                 .shrink(),
         );
     }
+    let name = name.child(el().grow(1.0)).child(help(p));
     let name = if window_buttons > 0.0 {
         name.key("side/titlebar")
             .h(WINDOW_BUTTONS_ROW)
             .pl(window_buttons + 14.0)
-            .pr(16.0)
+            .pr(10.0)
             .window_drag()
     } else {
-        name.px(16.0).min_h(28.0)
+        name.pl(16.0).pr(10.0).min_h(28.0)
     };
     let mut c = col()
         .key("side/top")
         .w_full()
         .pt(if window_buttons > 0.0 { 0.0 } else { 10.0 })
         .gap(if window_buttons > 0.0 { 4.0 } else { 8.0 })
-        .child(name);
+        .child(name)
+        .child(jump_box(p));
     if let Some(counts) = counts(all, p) {
         c = c.child(counts);
     }
     c.pb(9.0).border_sides([0.0, 0.0, 1.0, 0.0], p.line).border_layout()
+}
+
+fn help(p: &Pal) -> El {
+    text("?")
+        .key("side/help")
+        .role("button")
+        .label("Keys")
+        .focusable(true)
+        .font(TextStyle::new(15.0, 600.0))
+        .color(p.ink2)
+        .size(28.0, 28.0)
+        .center()
+        .radius(8.0)
+        .hover(p.hover)
+        .on_press_tx(|s: &mut App, tx| {
+            let focused = tx.focused().map(String::from);
+            s.open_list(false, focused.as_deref(), tx);
+        })
+}
+
+pub const JUMP_KEY: &str = if cfg!(target_os = "macos") { "⌘K" } else { "Ctrl K" };
+
+fn jump_box(p: &Pal) -> El {
+    let glass = Shape::new()
+        .stroke_svg(
+            "M11.6 7a4.6 4.6 0 1 1-9.2 0a4.6 4.6 0 1 1 9.2 0M10.5 10.5l3.2 3.2",
+            1.6,
+            LineCap::Round,
+            p.ink2,
+        )
+        .view_box(16.0, 16.0);
+    row()
+        .key("side/jump")
+        .role("button")
+        .label(format!("Jump to… ({JUMP_KEY})"))
+        .focusable(true)
+        .mx(12.0)
+        .mt(2.0)
+        .h(36.0)
+        .px(10.0)
+        .gap(8.0)
+        .center_y()
+        .radius(10.0)
+        .fill(p.raised)
+        .border(1.0, p.line2)
+        .child(canvas(glass).size(15.0, 15.0))
+        .child(
+            text("Jump to…")
+                .font(TextStyle::new(14.0, 400.0))
+                .color(p.ink2)
+                .grow(1.0)
+                .truncate()
+                .shrink(),
+        )
+        .child(crate::jump_view::kbd(JUMP_KEY, p))
+        .on_press_tx(|s: &mut App, tx| {
+            let focused = tx.focused().map(String::from);
+            s.turn_jump(false, focused.as_deref(), tx);
+        })
 }
 
 fn counts(all: &[Section], p: &Pal) -> Option<El> {

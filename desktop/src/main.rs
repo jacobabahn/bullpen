@@ -11,6 +11,10 @@ mod diff;
 mod dock;
 mod fold;
 mod html;
+mod jump;
+mod jump_view;
+mod keylist;
+mod keys;
 mod marks;
 mod model;
 mod net;
@@ -21,6 +25,7 @@ mod sections;
 mod send;
 mod settings;
 mod side;
+mod side_keys;
 mod sse;
 mod strip;
 mod suggest;
@@ -56,14 +61,18 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let dark = cx.system_dark();
     let p = theme::pal(dark);
     let kit = &s.kits[usize::from(dark)];
-    let (window, _) = cx.window_size();
+    let (window, height) = cx.window_size();
+    let covered = s.jump.on || s.list.on;
+    let under = |e: El| if covered { e.inert() } else { e };
     row()
         .w_full()
         .h_full()
         .fill(p.page)
-        .child(side::view(s, &p, cx.titlebar_inset(), window))
-        .child(chat::view(s, &p, kit))
-        .children(strip::overlays(s, &p))
+        .child(under(side::view(s, &p, cx.titlebar_inset(), window)))
+        .child(under(chat::view(s, &p, kit)))
+        .children(strip::overlays(s, &p).into_iter().map(under))
+        .children(jump_view::view(s, &p, (window, height)))
+        .children(keylist::view(s, &p, (window, height)))
 }
 
 fn main() {
@@ -71,10 +80,9 @@ fn main() {
     let spec = AppSpec {
         setup: Some(app::setup),
         poll: Some(app::poll),
-        on_key: Some(app::key),
         ..AppSpec::new("bullpen", (1180.0, 760.0), || unreachable!(), view)
     };
-    let app = rune::App::new(spec);
+    let app = rune::App::new(spec).on_key_capture(keys::capture);
     let handle = app.handle();
     app.init(move || App {
         width: width::Width::kept_in(settings::path()),

@@ -40,7 +40,7 @@ impl App {
         }
         match self.tour.close() {
             Some(key) => tx.focus(key, true),
-            None => tx.focus("say", false),
+            None => tx.blur(),
         }
     }
 
@@ -168,10 +168,7 @@ impl App {
         for e in std::mem::take(&mut self.acts.ended) {
             match self.tour.ended(&e.target, &e.action, e.ok) {
                 Ended::Do(dos) => self.tour_do(dos),
-                Ended::Close => {
-                    self.tour.close();
-                    self.focus = Some("say");
-                }
+                Ended::Close => self.focus = self.tour.close(),
                 Ended::Nothing => {}
             }
         }

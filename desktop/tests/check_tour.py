@@ -137,7 +137,8 @@ def touring(tmp):
           label_of(at["asked"], "tour/ask/3") == "Asked" and not keys["asked"]["tour/ask/3"].get("focusable")
           and "Before this is accepted, please check: Read the notes before accepting." in words(at["asked"], "tour/all"))
     check("a check's step, pressed, goes there", text_of(at["back"], "tour/where") == "Tour, step 1 of 3")
-    check("Esc goes back to the chat", "tour" not in keys["closed"] and "head/under" in keys["closed"] and keys["closed"]["say"]["focused"])
+    check("Esc goes back to the chat, the keyboard nowhere as when it opened, not in the message box",
+          "tour" not in keys["closed"] and "head/under" in keys["closed"] and not any(e.get("focused") for e in keys["closed"].values()))
     check("opened again, it's where it was left", text_of(at["again"], "tour/where") == "Tour, step 1 of 3")
     check("the back arrow goes back to the chat, the keyboard on Tour", "tour" not in keys["last"] and keys["last"]["strip/tour"]["focused"])
     kept = json.loads((tmp / "settings" / "touring" / "bullpen-desktop" / "settings.json").read_text())

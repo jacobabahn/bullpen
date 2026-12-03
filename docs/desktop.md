@@ -20,8 +20,9 @@ answers, runs a task's actions and shows its diff and its tour, as the page does
   In it, when it's empty, what Claude Code suggests: see [The suggested
   message](#the-suggested-message).
 - **Not in it**: Open in Rex (left out for now), `>_`, a queued message's
-  Send now, the reviewer's chat, and the page's letter keys but `a`, `v` and `g`; in the sidebar, the
-  page's Jump to… box, its theme and help buttons, and the keys that go through it.
+  Send now, the reviewer's chat, and the page's theme button and its `t`: light and dark
+  follow the system.
+- **⌘K and the page's keys**: see [Keys](#keys).
 - **Light and dark** follow the system, in Bullpen's colours from `web/src/page/themes.css`.
 
 ## The sidebar
@@ -32,7 +33,10 @@ What the page's sidebar has, drawn the same way:
   "Connecting…" or "Reconnecting: …", while it isn't); under it the counts of what waits on
   you ("2 need you", "1 stopped", "✓ 2 ready"), or "Nothing needs you" before what's ready.
   Pressing a count opens the next row it counts, after the one open, opening what it's in.
-  On a Mac it starts below the window's buttons, which are drawn over the sidebar.
+  On a Mac "bullpen" and its dot are on the row of the window's buttons, which are drawn over
+  the sidebar, to their right and level with them, and the window is dragged by that row;
+  elsewhere, with no buttons over it, the top is a row of its own. The page's `?` is at that
+  row's end, and its **Jump to…** box under it, then the counts: see [Keys](#keys).
 - **A section for each coordinator**, in the server's order until you move one (see
   [Its order](#its-order)), with a line between them; one
   of a repository's own when it has tasks and no coordinator. Its header is the
@@ -175,7 +179,7 @@ As the page has them ([web/src/page/strip.js](../web/src/page/strip.js), `head.j
   opened, or when the task isn't as it was when it asked (another page accepted it, say),
   and Esc or Cancel puts it away, sending nothing. Afterwards the keyboard is back where it
   was (the button, `⋯` for a Drop from its menu; after a yes on the strip's button, which
-  can't be pressed while it runs, the message box). A drop the worktree refuses (uncommitted
+  can't be pressed while it runs, nowhere), never the message box. A drop the worktree refuses (uncommitted
   changes) asks again, with why, to **Drop anyway**: Cancel has the keyboard then, so an
   Enter already on its way doesn't answer it. Start and Resume don't ask.
 - **A question that changes** while it shows (its words, red or not, the task's risk or its
@@ -184,10 +188,10 @@ As the page has them ([web/src/page/strip.js](../web/src/page/strip.js), `head.j
   "Checks failing. Accept and merge anyway?". The page still takes a click then; here a click
   isn't taken either, since Rune doesn't say whether a press came from a key. Cancel is
   taken at once.
-- **`a`** asks to accept (or close) the task that's open, as the page's key does, from
-  anywhere but a text field: in the message box it's a letter typed. Esc leaves the box.
-  While a question shows, or the diff or the tour, it does nothing; Drop chosen from `⋯` meanwhile asks in its place,
-  keeping where the keyboard goes back to, and counts as a change of what it says.
+- **`a`** asks to accept (or close) the task that's open and **`d`** to drop it, `s` starts it
+  and `r` resumes it, as the page's keys do (see [Keys](#keys)). Drop chosen from `⋯` while a
+  question shows asks in its place, keeping where the keyboard goes back to, and counts as a
+  change of what it says.
 - **Running.** Each posts `accept`, `start`, `resume` or `drop` (`{"force": true}` to drop
   anyway), which answers `{ok, running: true, act}` at once. While it runs, the row's mark
   spins, its button says so ("Accepting…") and none of the task's actions can be pressed; a
@@ -249,7 +253,8 @@ pressed, read and posted), `tour_view.rs` and `tour_end.rs` (drawn):
   field, opens it in the chat's place: the header, the chat and the message box give way to it,
   the sidebar stays. While one of the task's actions runs it can't be opened, as Tour can't be
   pressed. **Esc** or the back arrow goes back to the chat, the keyboard back where it was when it
-  opened (Tour, say), or in the message box when it was nowhere. Opening another chat closes it.
+  opened (Tour, say), or nowhere, never the message box. Opening another chat closes it, and so
+  does Send comments sent, the keyboard back where it was too.
 - **At the top** the task's title, "OR-15 · Tour, step 2 of 3" ("Tour, the end" after the last
   step), the back arrow, and a mark for each step: the accent where it is, darker for one seen,
   light for one not yet. Pressing one goes there. A screen reader has each as "Step 2: The gate
@@ -294,6 +299,65 @@ pressed, read and posted), `tour_view.rs` and `tour_end.rs` (drawn):
   hunks in this step: scroll for the rest" at the code's foot; the code is one list with a header
   for each file, as the diff drawer's, not a box for each file; and a ticked check isn't struck
   through. While it's open, `a` and `v` do nothing, as the page's letters do.
+
+## Keys
+
+As the page has them ([web/src/page/keys.js](../web/src/page/keys.js), `jump.js`, `side.js`'s
+keys; [Keys](web.md#keys)), in `desktop/src/keys.rs` (where a key goes), `jump.rs` and
+`jump_view.rs` (⌘K), `side_keys.rs` (the sidebar) and `keylist.rs` (the list). Every key comes
+to `keys.rs` first (Rune's `on_key_capture`), so the page's order holds whatever has the
+keyboard:
+
+- **⌘K** (ctrl+K off a Mac), from anywhere, a text field too, or the sidebar's **Jump to…**
+  box with its ⌘K hint, opens Jump to over a veil, the keyboard in its search; ⌘K again closes
+  it. It finds any row by ID, title or repository (case aside), in the server's groups: Needs
+  you (what stopped or needs you, longest waiting first, then ready, finished, and a
+  coordinator at a prompt), Active (by repository) and Done (newest first). With no search its
+  first row is "The next that needs you: LR-4, waiting 10m", after the one open. ↑ ↓ move the
+  highlight, round the ends, and it starts again at the first as the search changes; ⏎ or a press
+  opens the row, opening its section (and its Done, for a closed task), the keyboard nowhere;
+  Esc, ⌘K or a press outside closes it, the keyboard back where it was (never in a text field).
+  "Nothing open or closed lately matches “…”." when nothing does. While it's open nothing else
+  takes keys: the rest of the window is inert.
+- **The sidebar's place**: `j` `k` move the highlight, which is the keyboard's place (its
+  focus ring) and opens nothing, to the next or previous row (from the one highlighted, or with
+  none the row that's open, or the closed line it's behind): each section's coordinator (or its
+  arrow, with none), its tasks, Done and its tasks when open, then Quiet and its sections when
+  open, then Default order. **⏎** opens the row (the keyboard staying on it; a press with the
+  pointer still puts it in the message box) or presses the line. `h` `l` close or open what it's
+  in: `h` goes from a task to its header first, `l` from an open header to its first task. Once
+  the keyboard is in the sidebar ↓ ↑ ← → are the same, and Home and End go to its first and
+  last. A row that goes from under it (a task closed into a Done that's closed) leaves the
+  keyboard on its section's header.
+- **`n`** opens the next that needs you (after the one open, as ⌘K's first row), opening its
+  section. **`i`** puts the keyboard in the message box. **`v`** and **`g`** open the diff and
+  the tour.
+- **`?`**, or the sidebar's `?` button, lists the keys, in the page's words, over a veil;
+  `?`, Esc, ✕ or a press outside closes it, the keyboard back where it was. It says there's no
+  `t`: the theme follows the system's light and dark.
+- **A letter does what the task's button does** (the strip's, or Drop in `⋯`, which needn't be
+  open), to the task that's open, never the row highlighted: nothing when the button isn't
+  there or can't be pressed (one of its actions runs), nor while the stream is down
+  (Connecting… or Reconnecting). **Accept takes two keys**: `a` only asks, and **`y`** is yes
+  to the question, but not within a second of it changing, nor of ⌘K or the list closing over
+  it, nor while the stream is down. **Drop anyway has no key**: `y` doesn't answer it.
+- **A held key does nothing** after its first press, but `j`, `k` and the arrows; a held ⏎
+  doesn't press again what it's on (⇧⏎ in a text field still starts lines). ⌘⏎ does nothing
+  but in the message box.
+- **Letters do nothing** in a text field, with ctrl, alt or ⌘ held, or while an input method
+  composes (Rune sends none then). **What's on top takes the keys**, in the page's order: ⌘K;
+  the list (only Esc and `?`); the `⋯` menu (Tab closes it, and `d` is its one letter); a
+  question (only `y`, Esc and `?`); the diff (only Esc and `?`) or the tour (its keys, Esc and
+  `?`). The sidebar's arrows still go through it while the keyboard is there.
+- **Esc** does one thing a press, the one on top first: close ⌘K, the list, the `⋯` menu, the
+  question (as Cancel), a comment being written in the tour, or the drawer or the tour; then put
+  the suggested message away; then leave the message box or a reply line.
+- **Afterwards** the keyboard is back where it was (a row, a task's button, `⋯`, the `?`
+  button), or nowhere, never in the message box.
+- Where it isn't the page's: the page's "typing on" rule (a letter typed just after a text field
+  went, a card answered, is taken as typing for 2 seconds) isn't here, nor its `t`. A row pressed
+  with the pointer still puts the keyboard in the message box, as it did; the page's row is a
+  link, which keeps it.
 
 ## The suggested message
 
@@ -361,7 +425,9 @@ certificates).
 
 ## Its checks
 
-- `cd desktop && ../bin/bullpen-cargo test`: the HTML into Markdown, the event stream's
+- `cd desktop && ../bin/bullpen-cargo test`: the sidebar's top with and without a Mac's window
+  buttons, ⌘K's rows, groups, search, next and highlight, the sidebar's stops, what each letter
+  can press and when, what's on top, a question ⌘K was over, the keys that go on held, the HTML into Markdown, the event stream's
   lines, the sidebar's sections, their lines and counts, a row's words and age, what's open
   and closed, the sidebar's width and its limits, the sections' order (moved, by a key,
   Default order, new, gone and back, renumbered, the latest 50), where a drag lands and how
@@ -409,7 +475,16 @@ certificates).
   end's checks, a tick and Ask the worker, a check's step, Esc and the back arrow and where the
   keyboard goes, the place opened at again, every `place` posted, the ticks read back at the next
   start, Send comments, a stale tour, a step with no code, Accept with its question, Cancel and
-  yes, a tour written that fails and then one written, dark), and checks the
+  yes, a tour written that fails and then one written, dark), takes the keys
+  (`desktop/tests/check_keys.py`: ⌘K's groups, its first row and highlight, a search, ↓ and ⏎,
+  ⌘K from the message box and Esc, the Jump to… box, letters typed in its search, a closed task
+  under Done, and the keyboard back after Esc or a press outside; `j` `k` held, `h` `l`, ↓ End →
+  Home and ⏎ in the sidebar, `n` held, `i` and letters typed in the box, Esc leaving it, `?` and
+  the `?` button, a letter under the list, `?` held, `a` with alt, ctrl or as a repeat, `a` and
+  `v` `j` under its question, `y` after ⌘K closed over it and a second later, and where the
+  keyboard goes after; `d`, `y` under a question that changed (the stand-in's later snapshot
+  words LR-5's drop again), Drop anyway's `y`, `a` and `j` with the diff open, `a` and `d` in
+  `⋯`, `s` held and `r`), and checks the
   element trees, that reading only GETs, and every POST the stand-ins heard. The actions run
   against stand-ins of their own, as they change what the snapshot says. Each run has `HOME`,
   `XDG_CONFIG_HOME` and `APPDATA` in a scratch folder of its own, so it keeps its settings

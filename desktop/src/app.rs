@@ -16,6 +16,8 @@ use crate::acts::Acts;
 use crate::carry::{Hand, tick};
 use crate::diff::Diff;
 use crate::fold::Fold;
+use crate::jump::Jump;
+use crate::keylist::List;
 use crate::model::{Chat, Row, Target, Working, arr, entry_for, row_for};
 use crate::net::{Incoming, Net, Posted, Request, Watch};
 use crate::order::Order;
@@ -77,9 +79,12 @@ pub struct App {
     pub side_scroll: Rc<Cell<[f32; 2]>>,
     pub acts: Acts,
     pub suggest: Suggest,
-    pub focus: Option<&'static str>,
+    pub focus: Option<String>,
     pub diff: Diff,
     pub tour: Tours,
+    pub jump: Jump,
+    pub list: List,
+    pub side_was: Option<(String, Option<String>)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -128,6 +133,9 @@ impl App {
             focus: None,
             diff: Diff::default(),
             tour: Tours::default(),
+            jump: Jump::default(),
+            list: List::default(),
+            side_was: None,
         }
     }
 
@@ -531,14 +539,11 @@ impl App {
             self.post_act(&target, posted);
         }
         let toured = from.as_deref().is_some_and(|k| k.starts_with("tour/"));
-        if ran && toured {
-            self.tour.close();
-        }
+        let from = if ran && toured { self.tour.close() } else { from };
         match from {
-            Some(key) if yes && key.starts_with("strip/") => tx.focus("say", false),
-            Some(_) if ran && toured => tx.focus("say", false),
+            Some(key) if ran && key.starts_with("strip/") => tx.blur(),
             Some(key) => tx.focus(key, true),
-            None => {}
+            None => tx.blur(),
         }
     }
 
@@ -553,7 +558,7 @@ impl App {
         if let Some(c) = again
             && self.acts.ask_again(c, self.selected.as_ref())
         {
-            self.focus = Some("confirm/no");
+            self.focus = Some("confirm/no".into());
         }
     }
 
@@ -606,26 +611,6 @@ impl App {
     }
 }
 
-pub fn key(s: &mut App, key: &KeyEvent, tx: &mut Tx) -> bool {
-    let bare = !(key.mods.cmd || key.mods.ctrl || key.mods.alt || key.mods.shift);
-    if !bare || tx.text_focused() || s.acts.confirm.is_some() || s.diff.open.is_some() {
-        return false;
-    }
-    if s.tour.open.is_some() {
-        return crate::touring::key(s, key, tx);
-    }
-    let Some(r) = s.row() else { return false };
-    match &key.key {
-        rune::Key::Text(t) if t == "a" && crate::acts::strip(&r.status).is_some_and(|a| a.action == "accept") => {
-            s.choose("accept", tx)
-        }
-        rune::Key::Text(t) if t == "v" => return s.open_diff(tx),
-        rune::Key::Text(t) if t == "g" => return s.open_tour(tx),
-        _ => return false,
-    }
-    true
-}
-
 fn items_of<'a>(selected: &Option<Target>, chat: &'a ChatState, target: &Target) -> Option<&'a [Value]> {
     match chat {
         ChatState::Ready(chat) if selected.as_ref() == Some(target) => Some(&chat.items),
@@ -674,6 +659,7 @@ fn acted(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
     {
         tx.focus_when_shown(key, false);
     }
+    s.keep_side_place(tx.focused().map(String::from).as_deref(), tx);
     if let Some(key) = s.focus.take() {
         if let Some(c) = s.acts.confirm.as_mut().filter(|c| c.from.is_none()) {
             c.from = back_to(tx.focused());

@@ -7,7 +7,7 @@ made-up content (`--calm`: a snapshot where nothing needs you; `--moved`: one wh
 has gone, one has a new number and one is new), and the POSTs it sends
 (/api/act/{repo}/{id}/{tell|reply|answer|accept|start|resume|drop|tour|send|comment|uncomment|place}). On /events it sends the
 snapshot, then, watching a chat, a working line, a new item, a changed tool line and a
-snapshot where a task became ready; watching OR-14, the prompt it's at; watching OR-15, the
+snapshot where a task became ready (and LR-5's drop asks in other words); watching OR-14, the prompt it's at; watching OR-15, the
 message Claude Code suggests. A task's diff has a file of each kind (committed, not committed,
 untracked, binary), a long line and a long hunk, and is cut; LR-4's has no changes, and MP-3's
 is refused as the server refuses one whose worktree is gone. OR-15's tour has three steps (the
@@ -84,6 +84,12 @@ def failing(t, pr):
     return t
 
 
+def reworded(t, later):
+    if later:
+        t["confirm"]["drop"]["ask"] = "Drop it? LR-4 waits on it."
+    return t
+
+
 def coordinator(cid, word, group="active", text="", block=None, since=0):
     return {"id": cid, "block": block or f"b-{cid}-{word}", "session": "s", "alive": word != "gone", "word": word,
             "state": word, "text": text, "at": time.time() - since, "group": group, "chat": None}
@@ -128,7 +134,7 @@ def fleet(later=False):
         ]),
         repo("lanternroom", [coordinator("c1", "blocked", "needs", "Bash command: git push", since=60)], [
             task("LR-4", "stopped", "Dim the lamps by the minute", "Its agent exited. r resumes it.", "needs", since=600),
-            task("LR-5", "todo", "Light the lamps at dusk", "Not started. s starts it.", "active"),
+            reworded(task("LR-5", "todo", "Light the lamps at dusk", "Not started. s starts it.", "active"), later),
         ]),
         repo("millpond", [coordinator("c2", "gone")], [
             failing(risky(task("MP-3", "ready", "Let the wheel turn at night", "PR #29, approved by follow-up review. Medium risk: the gate's timing.",

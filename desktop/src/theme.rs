@@ -39,6 +39,7 @@ pub struct Pal {
     pub blue: Color,
     pub blue_fill: Color,
     pub accent: Color,
+    pub veil: Color,
 }
 
 fn c(hex: &str) -> Color {
@@ -78,6 +79,7 @@ pub fn pal(dark: bool) -> Pal {
             blue: c("#7aa7e8"),
             blue_fill: c("#1e2a3d"),
             accent: c("#7aa7e8"),
+            veil: c("#00000080"),
         }
     } else {
         Pal {
@@ -111,6 +113,7 @@ pub fn pal(dark: bool) -> Pal {
             blue: c("#2f62a8"),
             blue_fill: c("#e3ecf8"),
             accent: c("#2f62a8"),
+            veil: c("#141a1747"),
         }
     }
 }

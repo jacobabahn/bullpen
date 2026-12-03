@@ -39,11 +39,18 @@ fn on_a_mac_bullpen_and_its_dot_are_on_the_window_buttons_row_right_of_them() {
     let (name, dot, row) = (at["side/name"], at["side/live"], at["side/titlebar"]);
     assert_eq!(row[1], 0.0);
     assert!(name[0] > BUTTONS, "{name:?}");
-    assert!((middle(row) - 13.0).abs() < 0.5, "the buttons' middle is 13 pt down: {row:?}");
+    assert!(
+        (middle(row) - 13.0).abs() < 0.5,
+        "the buttons' middle is 13 pt down: {row:?}"
+    );
     assert!((middle(name) - 13.0).abs() < 1.5, "{name:?}");
     assert!((middle(dot) - 13.0).abs() < 0.5, "{dot:?}");
-    let counts = at["side/counts"];
-    assert!(counts[1] - (row[1] + row[3]) <= 4.0, "the counts follow straight under: {counts:?}");
+    let (jump, counts) = (at["side/jump"], at["side/counts"]);
+    assert!(
+        jump[1] - (row[1] + row[3]) <= 6.0,
+        "Jump to… follows straight under: {jump:?}"
+    );
+    assert!(counts[1] - (jump[1] + jump[3]) <= 6.0, "then the counts: {counts:?}");
 }
 
 #[test]
@@ -52,5 +59,6 @@ fn with_no_window_buttons_the_top_is_as_it_was() {
     assert!(!at.contains_key("side/titlebar"));
     let name = at["side/name"];
     assert!(name[0] < 20.0 && name[1] >= 10.0, "{name:?}");
-    assert!(at["side/counts"][1] > name[1] + name[3]);
+    assert!(at["side/jump"][1] > name[1] + name[3]);
+    assert!(at["side/counts"][1] > at["side/jump"][1]);
 }

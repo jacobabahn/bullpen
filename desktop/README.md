@@ -3,7 +3,8 @@
 A native window on `bullpen web`, built with [Rune](https://github.com/anomalyco/rune): a
 prototype, to judge Rune. It reads every chat, sends messages, answers to a coordinator's
 questions and presses on a prompt, accepts, closes, starts, resumes and drops tasks, and
-shows a task's diff and steps through its tour, as the page does. What it does and how it works:
+shows a task's diff and steps through its tour, with the page's ⌘K and keys, as the page does.
+What it does and how it works:
 [docs/desktop.md](../docs/desktop.md).
 
 ## On a Mac
@@ -64,3 +65,11 @@ real server (a tour's place, comments and Send comments go to it), the marks and
 in light and dark next to the page's, the note's Markdown, the code beside the note and, in a
 narrow window, under it, typing a comment with ⇧⏎ and ⏎, ← → and `j` `k` with the keyboard on the
 code, the ticks there at the next launch, and VoiceOver on the marks and the ticks.
+The keys and ⌘K have been pressed only headless: on a Mac, look at ⌘K from the message box and
+from the chat (ctrl+K too, as on the page, so it isn't a text field's delete to the line's end
+there), the veil and the
+palette's shadow in light and dark, the focus ring as `j` `k` move it down the sidebar and the
+list scrolling to it, held `j` and a held letter, `y` under a question that just changed, Esc one
+thing at a time, and VoiceOver on Jump to's rows and the list of keys. The top: "bullpen" and its
+dot level with the window's buttons, a drag on that row moving the window and a double-click on
+it zooming, and the `?` button and Jump to… box there still taking their presses.

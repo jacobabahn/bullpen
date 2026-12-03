@@ -13,6 +13,7 @@ import json
 import tempfile
 from pathlib import Path
 
+from check_keys import jumping, question_keys, sidebar_keys
 from check_tour import tour_dark, touring, writing
 from headless import (APP, FAILED, RUNS, by_key, check, free_port, keyed, label_of, mark_of, own_standin, posted, run,
                       start_standin, state_of, text_of, texts, under)
@@ -69,6 +70,9 @@ def main():
         touring(tmp)
         tour_dark(tmp)
         writing(tmp)
+        jumping(tmp)
+        sidebar_keys(tmp)
+        question_keys(tmp)
     if FAILED:
         raise SystemExit(f"{len(FAILED)} failed")
 
@@ -139,10 +143,10 @@ def dark(port, tmp):
     check("a coordinator has no strip and no ⋯", "strip" not in keys and "head/more" not in keys)
     check("nothing is under a Mac's window buttons", "traffic lights at" in RUNS["dark"]
           and " 0 overlapping elements" in RUNS["dark"])
-    bar, name, dot, counts = (keys[k]["rect"] for k in ["side/titlebar", "side/name", "side/live", "side/counts"])
-    check("on a Mac, bullpen and its dot are on the window buttons' row, right of them and level with them, the counts under it",
+    bar, name, dot, jump, counts = (keys[k]["rect"] for k in ["side/titlebar", "side/name", "side/live", "side/jump", "side/counts"])
+    check("on a Mac, bullpen and its dot are on the window buttons' row, right of them and level with them; Jump to… and the counts under it",
           bar[1] == 0 and name[0] > 67 and abs(dot[1] + dot[3] / 2 - 13) < 0.5 and abs(name[1] + name[3] / 2 - 13) < 1.5
-          and counts[1] - (bar[1] + bar[3]) <= 4)
+          and jump[1] - (bar[1] + bar[3]) <= 6 and counts[1] - (jump[1] + jump[3]) <= 6)
     check("nothing is under the box when there's nothing to warn about, taking no space",
           "hint" not in keys and keys["dock"]["rect"][3] == keys["composer"]["rect"][3] + 22)
     check("no line above the box, which keeps its own", "borderColor" not in keys["dock"] and "borderColor" in keys["composer"])

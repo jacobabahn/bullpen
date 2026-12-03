@@ -166,6 +166,12 @@ impl Acts {
         true
     }
 
+    pub fn unread(&mut self, clock: f64) {
+        if let Some(c) = self.confirm.as_mut() {
+            c.changed = clock;
+        }
+    }
+
     pub fn too_soon(&self, clock: f64) -> bool {
         self.confirm.as_ref().is_some_and(|c| clock - c.changed < READ)
     }
