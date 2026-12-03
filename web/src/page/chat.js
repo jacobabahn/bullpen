@@ -90,8 +90,9 @@ function rowFor(sel) {
 function drawMain() {
   const sel = route();
   menuOn = false;
-  $("app").classList.toggle("list", !sel);
+  $("app").classList.toggle("list", !sel && !onMission());
   const main = $("main");
+  if (onMission()) return void main.replaceChildren(...missionView());
   if (!sel) {
     main.replaceChildren(h("div", { class: "scroll" }, h("div", { class: "empty" },
       h("b", {}, "Pick a coordinator or a task"), "⌘K jumps to one by its ID, title or repository; n goes to the next that needs you.")));

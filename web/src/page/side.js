@@ -130,7 +130,7 @@ function drawSide() {
   const box = $("groups"), held = listHeld();
   if (listSeen) noteScroll();
   const refocus = keepSideFocus();
-  const kids = [];
+  const kids = [missionRow()];
   if (!fleet) {
     kids.push(h("div", { class: "side-note" }, "Reading what bullpen runs…"));
   } else if (fleet.error) {
@@ -158,6 +158,7 @@ function drawSide() {
   $("live").classList.toggle("on", live);
   $("live").title = live ? "Live" : "Reconnecting…";
   $("live-words").textContent = live ? "" : "Reconnecting…";
+  drawMission();
 }
 
 /** The counts at the top: each a button to the next row it counts. */
@@ -243,7 +244,7 @@ function patch(el, to) {
 /** What the arrows go through: the rows and the lines that open (a section's header with
  * no coordinator is its arrow), then Default order. */
 function stops() {
-  return [...$("groups").querySelectorAll("a.row, .fold-line, .sect-h > div.row + .sect-end > .fold, .order-back")];
+  return [...$("groups").querySelectorAll("a.missionrow, a.row, .fold-line, .sect-h > div.row + .sect-end > .fold, .order-back")];
 }
 function goStop(el) {
   el.focus({ preventScroll: true });

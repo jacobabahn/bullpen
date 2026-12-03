@@ -110,13 +110,13 @@ class ActTest(ActCase):
         self.bp("up")
         tid = self.bp("add", "Its task", "--brief", "x").stdout.strip()
         gone = self.coordinators()[0]["block"]
-        (self.fake / "alive" / gone).unlink()  # its pane closed
+        (self.fake / "alive" / gone).unlink()
         self.serve()
 
         def c1():
             return json.loads(self.request("/api/fleet")[2])["repos"][0]["coordinators"][0]
 
-        deadline = time.monotonic() + 8  # Rex is asked every 5 seconds
+        deadline = time.monotonic() + 8
         while c1()["word"] != "gone" and time.monotonic() < deadline:
             time.sleep(0.1)
         self.assertEqual(c1()["word"], "gone")
@@ -129,7 +129,6 @@ class ActTest(ActCase):
         started, = self.coordinators()
         self.assertNotEqual(started["block"], gone)
         self.assertTrue((self.fake / "alive" / started["block"]).exists())
-        # a task isn't started with it, nor a coordinator the repository doesn't have
         status, said = self.post(f"/api/act/proj/{tid}/up")
         self.assertEqual((status, said["error"]), (400, f"{tid} is a task: up starts a coordinator"))
         self.assertEqual(self.post("/api/act/proj/c7/up")[0], 404)
@@ -137,7 +136,7 @@ class ActTest(ActCase):
     def test_up_starts_the_first_coordinator_of_a_repository_with_none(self):
         self.bp("up")
         shop = self.other_repo("shop")
-        self.bp("add", "Shop's", "--brief", "x", cwd=shop)  # known, with no coordinator
+        self.bp("add", "Shop's", "--brief", "x", cwd=shop)
         self.serve()
         event = self.events()
         self.slow("/api/act/shop/c1/up")

@@ -177,15 +177,3 @@ function after(list, at) {
   const i = at ? list.findIndex((r) => r.repo === at.repo && r.id === at.id) : -1;
   return list.length ? list[(i + 1) % list.length] : null;
 }
-
-/** The coordinator a page opened with no address shows: the one last opened in this
- * browser ({repo, id}, or null), if it's still listed, else the first live one, else
- * (`guess`) the first that isn't known to be gone. Null when there's none, undefined when
- * it can't be told yet: a snapshot from before the server asked which are alive. */
-function firstCoordinator(list, last, guess) {
-  const cs = list.map((s) => s.coord).filter(Boolean);
-  const found = (last && cs.find((c) => c.repo === last.repo && c.id === last.id)) || cs.find((c) => c.coord.alive === true);
-  if (found) return found;
-  const unknown = cs.find((c) => c.coord.alive == null);
-  return unknown ? (guess ? unknown : undefined) : null;
-}

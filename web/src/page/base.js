@@ -1,6 +1,6 @@
 // bullpen web's page (docs/prd/web.md): what every script here uses: what the page knows
 // (its state), elements and icons, the board's marks and words, times, and the hash that
-// says what's shown (#repo/BP-3, #repo/BP-3/reviewer, #repo/c1, with /term its screen).
+// says what's shown (#mission, #repo/BP-3, #repo/BP-3/reviewer, #repo/c1, with /term its screen).
 // The scripts are plain ones sharing one scope, run in index.html's order, this one first
 // and app.js, which starts the page, last. The page draws what the server sends and
 // decides little itself: the groups, the board's words and the chat items are the
@@ -52,6 +52,7 @@ const ICON = {
   back: '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   more: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="currentColor"><circle cx="3" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="13" cy="8" r="1.5"/></g></svg>',
   doc: '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.8h5.2L12.5 5v9.2H4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
+  mission: '<svg class="m" viewBox="0 0 16 16" aria-hidden="true"><g fill="currentColor"><rect x="2" y="2" width="5" height="5" rx="1.4"/><rect x="9" y="2" width="5" height="5" rx="1.4"/><rect x="2" y="9" width="5" height="5" rx="1.4"/><rect x="9" y="9" width="5" height="5" rx="1.4" opacity=".45"/></g></svg>',
 };
 
 // The board's marks, drawn: a task's by its status, a coordinator's by its word.
@@ -117,6 +118,8 @@ function noteClock(res, from) {
 const stamp = (s) => (s ? Date.parse(s) || 0 : 0);
 
 // ---------- where we are: the hash ----------
+const MISSION = "#mission";
+const onMission = () => location.hash === MISSION;
 /** {repo, id, who, view} from #repo/ID[/reviewer][/term], or null. */
 function route() {
   const parts = location.hash.slice(1).split("/").filter(Boolean).map(decodeURIComponent);

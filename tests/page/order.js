@@ -98,7 +98,7 @@ module.exports = {
       [false, 0]);
     await v.p.mouse.up();
     await v.sees("let go", shown, "c a b");
-    t.is("nothing left of the drag, nor opened", [await v.count(".carry, .carry-line, .carried"), await v.hash()], [0, "#a/c1"]);
+    t.is("nothing left of the drag, nor opened", [await v.count(".carry, .carry-line, .carried"), await v.hash()], [0, "#mission"]);
     await v.row("", "/state/b/c1");
     await v.sees("a press opens its chat", () => location.hash, "#b/c1");
     const box = await v.p.locator(foldOf("/state/b/c1")).boundingBox();
@@ -204,9 +204,10 @@ module.exports = {
     t.is("another number", await v.run(shown), "c a b d");
   },
 
-  "A page with no address opens the first live coordinator in the order shown; with storage refused a move lasts for the visit": async (t) => {
+  "Mission's repositories are in the order shown; with storage refused a move lasts for the visit": async (t) => {
     const v = await t.open("", { fleet: abc(), storage: { order: JSON.stringify([["/state/b/c1", 1], ["/state/a/c1", 1]]) } });
-    t.is("it opens", [await v.hash(), await v.run(shown)], ["#b/c1", "b a c"]);
+    const cards = () => [...document.querySelectorAll(".repo-c .name")].map((e) => e.textContent).join(" ");
+    t.is("Mission's cards", [await v.hash(), await v.run(shown), await v.run(cards)], ["#mission", "b a c", "b a c"]);
     const w = await t.open("", { fleet: abc(), refuse: true });
     await w.focus(head("a"));
     await w.key("Alt+ArrowDown");

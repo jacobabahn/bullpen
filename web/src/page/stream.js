@@ -131,7 +131,6 @@ function setFleet(f) {
   rows = rowsOf(f);
   sections = sectionsOf(f, rows);
   if (!f.error) openWanting();
-  openFirst();
   const revealed = revealShown();
   drawSide();
   if (revealed) showRow();

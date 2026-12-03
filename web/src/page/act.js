@@ -24,7 +24,9 @@ const isCoordId = (id) => /^c\d+$/.test(id);
 const keyOfTask = (sel) => `${sel.repo}/${sel.id}`;
 const actUrl = (sel, action) => `/api/act/${enc(sel.repo)}/${enc(sel.id)}/${action}`;
 const MAC = !/iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-const DOING = { accept: "Accepting…", drop: "Dropping…", start: "Starting…", resume: "Resuming…", tour: "Writing a tour…", send: "Sending comments…" };
+const DOING = { accept: "Accepting…", drop: "Dropping…", start: "Starting…", resume: "Resuming…", tour: "Writing a tour…", send: "Sending comments…", up: "Starting…" };
+const whereNow = () => (onMission() ? "mission" : keyOf(route()));
+const aimOf = (r) => ({ repo: r.repo, id: r.id });
 
 const toastEl = h("div", { class: "toast", id: "toast", role: "status", "aria-live": "polite" });
 document.body.append(toastEl);
@@ -173,9 +175,9 @@ function overlay(id, el) {
 }
 
 // ----- the task's actions (their buttons are the strip's and the header's ⋯) -----
-/** Run an action on what's shown. */
-async function run(action, body) {
-  const sel = route();
+/** Run an action on what's shown, or on `on` ({repo, id}: a row of Mission's). */
+async function run(action, body, on) {
+  const sel = on || route();
   if (!sel) return null;
   const k = keyOfTask(sel), slow = action in DOING;
   const mine = { action, id: null, early: [] };
@@ -189,7 +191,7 @@ async function run(action, body) {
     for (const d of mine.early) finished(d);
     setTimeout(() => act.running.get(k) === mine && (act.running.delete(k), drawHead(), drawSide()), 5 * 60 * 1000);
   }
-  if (!out.ok) toast(out.error || "It didn't work.", true);
+  if (!out.ok) toast(on ? `${sel.id}: ${out.error || "It didn't work."}` : out.error || "It didn't work.", true);
   else if (!out.running && out.said) toast(out.said);
   drawHead();
   drawSide();
@@ -218,20 +220,20 @@ function onAction(action) {
 // ----- the confirm, in the board's words (bullpen_core::confirm, on each task) -----
 const READ = 1000; // how long a question that changed is there before a key says yes to it
 
-/** Ask before an accept or a drop of the task shown: the question is that task's, as it
- * is now ({action, key, status, force, error}), and the keyboard goes back (`from`) to
- * where it was. `drawn` is what it says, `changed` when that last changed while it showed,
+/** Ask before an accept or a drop of the task shown (or of a row of Mission's): the
+ * question is that task's, as it is now ({action, key, t, where, status, force, error}),
+ * asked where the page is, and the keyboard goes back (`from`) to where it was. `drawn` is what it says, `changed` when that last changed while it showed,
  * `downs` when the Space or Enter that's down on its yes went down, by key (keys.js). */
 function askFirst(action, sel, more) {
   const r = rowFor(sel);
   const from = act.confirm ? act.confirm.from : placeNow();
-  act.confirm = { action, key: keyOfTask(sel), status: r && r.status, from, drawn: "", changed: -Infinity, downs: new Map(), ...more };
+  act.confirm = { action, key: keyOfTask(sel), t: aimOf(sel), where: whereNow(), status: r && r.status, from, drawn: "", changed: -Infinity, downs: new Map(), ...more };
 }
 
-/** The question, or null once it's not to be asked: another task is shown, or its own
- * isn't as it was when it was asked (ready, say). */
+/** The question, or null once it's not to be asked: the page has gone elsewhere, or its
+ * task isn't as it was when it was asked (ready, say). */
 function confirmEl() {
-  const c = act.confirm, sel = route(), r = sel && keyOfTask(sel) === c.key && rowFor(sel);
+  const c = act.confirm, r = c.where === whereNow() && rowFor(c.t);
   const all = r && (c.force || r.status === c.status) && r.confirm;
   const q = all && (c.force ? all.force : c.action === "accept" ? all.accept : all.drop);
   if (!q || !q.ask) return null;
@@ -247,7 +249,7 @@ function confirmEl() {
 
 /** All a question says: itself, and the task's risk and its review's verdict. */
 function saidBy(el) {
-  const { risk: level, review } = rowFor(route()).task;
+  const { risk: level, review } = rowFor(act.confirm.t).task;
   return el.outerHTML + JSON.stringify([level, review && review.verdict]);
 }
 
@@ -309,8 +311,9 @@ function confirmed(yes) {
   closeConfirm();
   if (!yes || !asked) return;
   if (c.action === "accept" && act.drawer && act.drawer.kind === "tour") closeDrawer(); // accepted from its end
-  if (c.force) run("drop", { force: true });
-  else run(c.action);
+  const on = c.where === "mission" ? c.t : undefined;
+  if (c.force) run("drop", { force: true }, on);
+  else run(c.action, undefined, on);
 }
 
 // ----- what the person does -----

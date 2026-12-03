@@ -147,7 +147,7 @@ fn up_starts_a_listed_coordinator_or_the_first_of_a_repository_with_none() {
         "name": "shop", "root": "/src/shop", "coordinators": [], "tasks": [{"task": {"id": "BP-1"}}],
     }));
     let (w, session) = whose_up(&snap, "proj", "c1").unwrap();
-    assert_eq!((w.coordinator.as_deref(), session), (Some("blk1"), None)); // its own session is up's to find
+    assert_eq!((w.coordinator.as_deref(), session), (Some("blk1"), None));
     assert_eq!(command("up", &w, &json!({})), Ok(vec!["up".to_string()]));
     let (w, session) = whose_up(&snap, "shop", "c1").unwrap();
     assert_eq!(
@@ -155,7 +155,7 @@ fn up_starts_a_listed_coordinator_or_the_first_of_a_repository_with_none() {
         (PathBuf::from("/src/shop"), Some("s1".to_string()))
     );
     assert_eq!(up(session), ["up", "--session", "s1"]);
-    assert_eq!(whose_up(&snap, "proj", "c2"), None); // proj has its own: c2 isn't one
+    assert_eq!(whose_up(&snap, "proj", "c2"), None);
     assert_eq!(whose_up(&snap, "shop", "BP-1"), None);
     assert_eq!(whose_up(&snap, "shop", "c"), None);
     assert_eq!(whose_up(&snap, "other", "c1"), None);

@@ -1,5 +1,5 @@
-// The sidebar: its sections and rows, what's open and closed, its counts, what a page with
-// no address opens, and what a snapshot leaves as it was.
+// The sidebar: its sections and rows, what's open and closed, its counts, and what a
+// snapshot leaves as it was. (What a page with no address opens is mission.js's.)
 "use strict";
 const { NOW, fleet, blocked, many, counted, task, coord, repo } = require("./data.js");
 const { rowOf, foldOf } = require("./lib.js");
@@ -10,13 +10,6 @@ const opened = async (t, what, v, expected, dir) => {
   const [fn, sel] = isOpen(dir);
   await v.sees(what, fn, expected, sel);
 };
-/** The snapshot with no coordinator known to be alive, as it is right after bullpen web starts. */
-const unknown = () => {
-  const f = fleet();
-  for (const r of f.repos) for (const c of r.coordinators) Object.assign(c, { alive: null, word: "idle" });
-  return f;
-};
-
 // Each rule, and its check.
 module.exports = {
   // ---------- what's in it ----------
@@ -284,56 +277,6 @@ module.exports = {
       });
       t.is(`the list's tops, with ${counts} at ${width}`, tops, 1);
     }
-  },
-
-  // ---------- a page with no address ----------
-  "A page with no address opens the first live coordinator; that choice is kept as the last opened only once the person goes to it": async (t) => {
-    const own = () => t.open();
-    let v = await own();
-    t.is("it opens", await v.hash(), "#bullpen/c4");
-    t.is("not kept", await v.kept("last"), null);
-    await v.p.reload();
-    await v.drawn();
-    t.is("nor over a reload", await v.kept("last"), null);
-    await v.row("");
-    await v.sees("pressing its row keeps it", () => (kept("last") || {}).id, "c4");
-    v = await own();
-    await v.key("Control+k");
-    await v.type("bullpen's coord");
-    await v.key("Enter");
-    await v.sees("⌘K to it keeps it", () => (kept("last") || {}).id, "c4");
-    v = await own();
-    await v.row("BP-34");
-    await v.sees("a task opened", () => shown, "bullpen/BP-34/worker");
-    t.is("isn't kept", await v.kept("last"), null);
-    await v.run(() => history.back());
-    await v.sees("Back to it keeps it", () => (kept("last") || {}).id, "c4");
-    v = await own();
-    await v.size(600, 800);
-    await v.click(".back");
-    await v.sees("the list", () => shown, null);
-    await v.run(() => history.back());
-    await v.sees("Back to it from the list keeps it", () => (kept("last") || {}).id, "c4");
-  },
-
-  "A page with no address opens the coordinator last opened": async (t) => {
-    const v = await t.open("", { storage: { last: JSON.stringify({ repo: "orchard", id: "c1" }) } });
-    t.is("it opens", await v.hash(), "#orchard/c1");
-  },
-
-  "A page opened before it's known which coordinators live waits 3 seconds for that; an error meanwhile doesn't end the wait": async (t) => {
-    const v = await t.open("", { fleet: unknown(), clock: true });
-    t.is("waits", await v.hash(), "");
-    const f = fleet();
-    Object.assign(f.repos[0].coordinators[0], { alive: false, word: "gone" });
-    await v.snapshot(f);
-    await v.sees("goes to the one that lives", () => location.hash, "#orchard/c1");
-    const w = await t.open("", { fleet: unknown(), clock: true });
-    await w.snapshot({ repos: [], error: "x" });
-    await w.pass(3200);
-    t.is("none on an error", await w.hash(), "");
-    await w.snapshot(unknown());
-    await w.sees("the first not known to be gone, after it", () => location.hash, "#bullpen/c4");
   },
 
   // ---------- what a snapshot leaves ----------

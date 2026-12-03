@@ -1,4 +1,4 @@
-// ⌘K: jump to any row by its ID, title or repository; and the next that needs you.
+// ⌘K: jump to any row by its ID, title or repository; Mission, first; and the next that needs you.
 "use strict";
 
 const GROUPS = [["needs", "Needs you"], ["active", "Active"], ["done", "Done"]];
@@ -13,7 +13,8 @@ function palRows() {
   const hits = rows.filter((r) => !q || `${r.id} ${r.title} ${r.repo}`.toLowerCase().includes(q));
   const out = [];
   const next = !q && nextNeeding();
-  if (next) out.push({ head: "Go" }, { row: next, key: "n", text: `The next that needs you: ${next.id}${next.since ? `, waiting ${ago(next.since)}` : ""}` });
+  if (!q || "mission".includes(q)) out.push({ head: "Go" }, { row: { mission: true }, key: "m", text: "Mission: the whole fleet" });
+  if (next) out.push(...(out.length ? [] : [{ head: "Go" }]), { row: next, key: "n", text: `The next that needs you: ${next.id}${next.since ? `, waiting ${ago(next.since)}` : ""}` });
   for (const [g, name] of GROUPS) {
     const these = hits.filter((r) => r.group === g);
     if (these.length) out.push({ head: name }, ...these.map((r) => ({ row: r })));
@@ -45,8 +46,8 @@ function drawPalette() {
   const kids = items.map((x) => {
     if (x.head) return h("div", { class: "pal-h" }, x.head);
     const r = x.row, hl = n++ === pal.i;
-    return h("a", { class: hl ? "pal-row hl" : "pal-row", href: hashOf(r.repo, r.id, "worker"), "data-pick": n - 1 },
-      mark(r.mark), h("span", { class: "id" }, x.key || r.id),
+    return h("a", { class: hl ? "pal-row hl" : "pal-row", href: r.mission ? MISSION : hashOf(r.repo, r.id, "worker"), "data-pick": n - 1 },
+      r.mission ? svg(ICON.mission) : mark(r.mark), h("span", { class: "id" }, x.key || r.id),
       h("span", { class: "tt" }, x.text ? x.text : marked(r.title, q)), h("span", { class: "rp" }, x.text ? "" : r.repo));
   });
   if (!picks.length) kids.push(h("div", { class: "pal-none" }, q ? `Nothing open or closed lately matches “${pal.q}”.` : "Nothing to jump to yet."));
@@ -93,9 +94,9 @@ function jumpKey(e) {
  * since. */
 function goTo(r) {
   if (!r) return;
+  if (r.mission) return void goMission();
   const here = isSel(r, route());
   openPalette(false, here);
-  keepLast(r);
   reveal(r);
   drawSide();
   location.hash = hashOf(r.repo, r.id, "worker");

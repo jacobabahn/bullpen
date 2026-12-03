@@ -51,6 +51,8 @@ function standIn({ fleet: first, chat, storage, refuse, now }) {
     toured: [], // each read of the tour ("tour") or a step's code ("step 2")
     screen: { lines: [...Array(60).keys()].map((i) => `line ${i}`).concat("THE LAST LINE"), prompt: null, error: null },
     reads: [], // each chat read, by its address
+    prompts: {},
+    promptReads: [],
     opened: [], // each stream opened, by its address
     streams: new Set(), // the ones open now
     page: "v1", // the version of the page the server has: the one it's loaded with
@@ -84,6 +86,11 @@ function standIn({ fleet: first, chat, storage, refuse, now }) {
       return json({ agent: { title: "", who: "worker" }, source: stage.source, items: stage.chat, cursor: 70, transcript: "t", more: stage.more });
     }
     if (at.startsWith("/api/diff/")) return json(stage.diff);
+    if (at.startsWith("/api/prompt/")) {
+      const k = at.slice("/api/prompt/".length).split("/").map(decodeURIComponent).join("/");
+      stage.promptReads.push(k);
+      return json(stage.prompts[k] ?? null);
+    }
     if (at.startsWith("/api/tour/")) {
       const n = (/step=(\d+)/.exec(u) || [])[1];
       stage.toured.push(n ? `step ${n}` : "tour");

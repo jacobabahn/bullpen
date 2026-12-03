@@ -154,9 +154,6 @@ fn repo(r: &RepoState, at: Stamp) -> Value {
     v
 }
 
-/// How much of its `max_running` a repository uses: `{now, max, queued}`, the tasks
-/// working (a slot each, as the run queue counts them), the setting, and the tasks queued
-/// with nothing left to wait on but a slot or their coordinator.
 pub fn running(r: &RepoState) -> Value {
     let status = |t: &&bullpen_core::fleet::TaskState| s(&t.task, "status").to_string();
     let now = r.open.iter().filter(|t| status(t) == "working").count();

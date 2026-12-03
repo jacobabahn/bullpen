@@ -158,7 +158,9 @@ function askCard(sel, r) {
 }
 
 function sendReply(form) {
-  const sel = route(), r = rowFor(sel), input = form.querySelector("input"), raw = input.value;
+  const shown = route(), r = rows.find((x) => x.kind === "task" && keyOfTask(x) === form.dataset.reply);
+  const sel = shown && isSel(r || {}, shown) ? shown : r && { ...aimOf(r), who: "worker" };
+  const input = form.querySelector("input"), raw = input.value;
   if (!sel || !r || !raw.trim()) return;
   delete act.drafts[form.dataset.reply];
   input.value = "";

@@ -2,10 +2,10 @@
 // draws it and does what's pressed in it).
 "use strict";
 
-function openDrawer(kind) {
-  const sel = route();
+function openDrawer(kind, on) {
+  const sel = on || route();
   const from = act.drawer ? act.drawer.from : placeNow();
-  act.drawer = { kind, key: keyOfTask(sel), state: "loading", steps: {}, from,
+  act.drawer = { kind, key: keyOfTask(sel), t: aimOf(sel), where: whereNow(), state: "loading", steps: {}, from,
     at: null, seen: new Set(), box: {}, saving: false, focusSay: false, ticked: null }; // a tour's: tour.js
   if (kind === "tour") return void (drawDrawer(), readTour(true));
   drawDrawer();
@@ -22,7 +22,7 @@ function closeDrawer() {
 }
 
 async function readDiff() {
-  const d = act.drawer, sel = route();
+  const d = act.drawer, sel = d.t;
   const out = await read(`/api/diff/${enc(sel.repo)}/${enc(sel.id)}`);
   if (act.drawer !== d) return;
   Object.assign(d, out.ok ? { state: "ok", data: out.body } : { state: "error", error: out.error });
@@ -30,9 +30,10 @@ async function readDiff() {
 }
 
 function drawDrawer() {
-  const d = act.drawer, sel = route();
-  if (!d || !sel || d.key !== keyOfTask(sel)) return overlay("drawer", null);
-  if (d.kind === "tour") return drawTour(d, sel);
+  const d = act.drawer;
+  if (!d || d.where !== whereNow()) return overlay("drawer", null);
+  if (d.kind === "tour") return drawTour(d, route());
+  const sel = d.t;
   const r = rowFor(sel);
   const title = `${sel.id}'s change`;
   let body;

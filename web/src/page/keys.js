@@ -18,6 +18,7 @@ const KEYS = [
     ["⏎", "open the row highlighted"],
     ["h l", "close or open its section (← → too, once in it)"],
     ["alt+↑ alt+↓", "on a header: move its section"],
+    ["m", "Mission: the whole fleet"],
     ["n", "open the next that needs you"],
     ["⌘K", "jump to any row (or ctrl-K)"],
   ]],
@@ -151,6 +152,7 @@ function letter(e) {
   if (e.key in SIDE_KEYS) return sideLetter(e.key);
   if (Object.hasOwn(ACT_KEYS, e.key)) return pressAct(ACT_KEYS[e.key]);
   if (e.key === "n") goTo(nextNeeding());
+  else if (e.key === "m") return goMission();
   else if (e.key === "t") return openThemes(true);
   else if (e.key === "i") return toBox();
   return e.key === "n";

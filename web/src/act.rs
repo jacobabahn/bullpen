@@ -181,8 +181,6 @@ pub fn said(ok: bool, stdout: &str, stderr: &str) -> Said {
     }
 }
 
-/// What an action said, for the page: `up` first says which coordinators it dropped as
-/// gone (cli/src/coordinators.rs), and then what it started, which is what's said.
 pub fn told(action: &str, mut said: Said) -> Said {
     if action == "up" {
         let mut lines = said.out.lines().map(str::trim).filter(|l| !l.is_empty());
@@ -219,9 +217,6 @@ impl Whose {
     }
 }
 
-/// Whom `up` is for: a coordinator in the snapshot, or a repository's first (cN) when it
-/// lists none; and the Rex session to start it in when the repository has none of its own
-/// to go by (another repository's coordinator's).
 pub fn whose_up(snapshot: &Value, repo: &str, id: &str) -> Option<(Whose, Option<String>)> {
     let repos = snapshot["repos"].as_array()?;
     let r = repos.iter().find(|r| r["name"] == repo)?;
@@ -243,13 +238,11 @@ pub fn whose_up(snapshot: &Value, repo: &str, id: &str) -> Option<(Whose, Option
     Some((w, session.filter(|_| none).map(String::from)))
 }
 
-/// c1, c2: a coordinator's ID.
 fn is_coordinator_id(id: &str) -> bool {
     id.strip_prefix('c')
         .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// `bullpen up`, in the given session when there is one.
 pub fn up(session: Option<String>) -> Vec<String> {
     let mut v = vec!["up".to_string()];
     v.extend(session.into_iter().flat_map(|s| ["--session".to_string(), s]));

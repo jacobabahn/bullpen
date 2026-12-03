@@ -54,7 +54,7 @@ module.exports = {
     await v.key("ArrowDown");
     t.is("not in the list, they aren't its", await v.at(), "page");
     await v.focus(rowOf(""));
-    for (const [key, at] of [["ArrowDown", "row /state/bullpen/c4 BP-31"], ["ArrowUp", "row /state/bullpen/c4"], ["End", "quiet "], ["Home", "row /state/bullpen/c4"],
+    for (const [key, at] of [["ArrowDown", "row /state/bullpen/c4 BP-31"], ["ArrowUp", "row /state/bullpen/c4"], ["End", "quiet "], ["Home", "mission"], ["ArrowDown", "row /state/bullpen/c4"],
       ["ArrowRight", "row /state/bullpen/c4 BP-31"], ["ArrowLeft", "row /state/bullpen/c4"]]) {
       await v.key(key);
       t.is(`after ${key}`, await v.at(), at);
@@ -474,10 +474,16 @@ module.exports = {
     await v.sees("the arrows scroll it", () => document.querySelector(".drawer-b").scrollTop > 0, true);
   },
 
-  "⌘K finds by ID, title or repository, its first row the next that needs you; Enter goes to the row picked": async (t) => {
+  "⌘K finds by ID, title or repository, its first row Mission and the next the next that needs you; Enter goes to the row picked": async (t) => {
     const v = await t.open("#bullpen/BP-34");
     await v.key("Control+k");
-    t.is("its first row", (await v.text(".pal-row .tt")).startsWith("The next that needs you: BP-28"), true);
+    t.is("its first rows", await v.run(() => [...document.querySelectorAll(".pal-row .tt")].slice(0, 2).map((e) => e.textContent.split(":")[0])),
+      ["Mission", "The next that needs you"]);
+    await v.key("Enter");
+    await v.sees("Enter goes to Mission", () => location.hash, "#mission");
+    await v.key("Control+k");
+    await v.p.fill("#pal-in", "miss");
+    t.is("found by its name", await v.text(".pal-row .tt"), "Mission: the whole fleet");
     for (const [q, id] of [["BP-33", "BP-33"], ["harvest", "OR-12"], ["lanternroom", "c1"]]) {
       await v.p.fill("#pal-in", q);
       t.is(`for ${q}`, await v.text(".pal-row .id"), id);

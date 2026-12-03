@@ -207,10 +207,10 @@ function sendEl(s) {
 const asked = (s, r) => s.kind === "reply" && asksFor(r) && (r.task.why || "") === s.ask;
 const cardsOn = () => !!chat && chat.state === "ok" && (route() || {}).view === "chat";
 const onCard = (s, r) => asked(s, r) && cardsOn();
-/** Is there a line its words can go back to? */
+/** Is there a line its words can go back to: its card's in the chat shown, or its row's on Mission? */
 function replyLine(s) {
-  const r = rowFor(route());
-  return cardsOn() && asksFor(r) && keyOfTask(r) === s.agent;
+  const r = rows.find((x) => x.kind === "task" && keyOfTask(x) === s.agent);
+  return asksFor(r) && (onMission() || (cardsOn() && rowFor(route()) === r));
 }
 
 /** The bubbles of a chat's sends, but for those its items show and a card's replies. */
@@ -235,6 +235,7 @@ function overBox(sel) {
 /** The bubbles again, where they are: the chat's column, or over the box in >_. */
 function drawSends(toEnd, s) {
   drawUpdate(); // what Reload says of them
+  drawMission();
   const sel = route();
   if (!sel || (s && !shows(s, keyOf(sel)))) return;
   drawItems(toEnd);
@@ -264,7 +265,7 @@ function sendAgain(n, what) {
 
 /** Its words into the field they were typed in, before what's typed there since. */
 function wordsBack(s) {
-  const el = s.kind === "reply" ? $("col") && $("col").querySelector("[data-reply] input") : $("say");
+  const el = s.kind === "reply" ? document.querySelector(`[data-reply="${CSS.escape(s.agent)}"] input`) : $("say");
   if (!el || el.disabled) return false;
   const raw = s.raw.trim(), sep = s.kind === "reply" ? " " : "\n";
   el.value = el.value.trim() ? raw + sep + el.value : raw;

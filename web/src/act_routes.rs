@@ -37,8 +37,6 @@ fn named(app: &App, repo: &str, id: &str) -> Result<Whose, Answer> {
         .ok_or_else(|| Answer::refused(StatusCode::NOT_FOUND, format!("no task or coordinator {id} in {repo}")))
 }
 
-/// Whom an action is for and its command; `up` may name a repository's first
-/// coordinator, which the snapshot doesn't list.
 fn aimed(app: &App, repo: &str, id: &str, action: &str, body: &Value) -> Result<(Whose, Vec<String>), Answer> {
     if action == "up" {
         let snapshot: Value = serde_json::from_str(&app.latest.borrow().json).unwrap_or_default();

@@ -17,8 +17,6 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("#jump")) return openPalette(true);
   const side = e.target.closest("#side [data-side]");
   if (side) return pressSide(side, e.altKey);
-  const on = e.target.closest('#side a[aria-current="page"]'); // pressed while shown, its address is the same
-  if (on) return keepLast(route());
   const pick = e.target.closest(".pal-row");
   if (pick) {
     if (e.metaKey || e.ctrlKey || e.shiftKey) return openPalette(false); // the link's own new tab
@@ -34,19 +32,13 @@ $("pal-in").addEventListener("input", (e) => {
   drawPalette();
 });
 
-/** Keep the coordinator the person went to, to open a page with no address on. */
-function keepLast(sel) {
-  if (sel && isCoordId(sel.id)) keep("last", { repo: sel.repo, id: sel.id });
-}
+let shownMission = false;
 
 function picked() {
   const sel = route();
-  if (shown === undefined || shown !== keyOf(sel)) {
-    // the page's own choice (openFirst), as it's made or loaded again, isn't the person's
-    const own = choosing || (shown === undefined && history.state && history.state.first);
-    if (sel) unaddressed = false;
-    if (!own) keepLast(sel);
+  if (shown === undefined || shown !== keyOf(sel) || shownMission !== onMission()) {
     shown = keyOf(sel);
+    shownMission = onMission();
     shownView = sel && sel.view;
     chat = null;
     resetActs();
@@ -76,28 +68,9 @@ function picked() {
   }
 }
 
-/** A page opened with no address goes to a coordinator's chat, once there's a snapshot
- * that says which are alive (or, when none has in 3 seconds, without); a phone's stays on
- * the list. */
-let unaddressed = !route();
-let guessing; // the timer that stops waiting
-let waited = false; // it has
-let choosing = false; // the page is opening one itself
-function openFirst() {
-  if (!unaddressed || !fleet || fleet.error) return;
-  const stay = route() || matchMedia("(max-width: 720px)").matches;
-  const c = stay ? null : firstCoordinator(inOrder(), oneOf(kept("last")), waited);
-  if (c === undefined) {
-    guessing = guessing || setTimeout(() => { waited = true; openFirst(); }, 3000);
-    return;
-  }
-  unaddressed = false;
-  clearTimeout(guessing);
-  if (!c) return;
-  history.replaceState({ first: true }, "", hashOf(c.repo, c.id, "worker")); // in its place: Back doesn't come here again
-  choosing = true;
-  picked();
-  choosing = false;
+function openHome() {
+  if (location.hash.length > 1 || matchMedia("(max-width: 720px)").matches) return;
+  history.replaceState(null, "", MISSION);
 }
 
 readFold();
@@ -108,7 +81,8 @@ document.addEventListener("visibilitychange", seen);
 window.addEventListener("pageshow", (e) => e.persisted && watch(route(), true)); // back from where the browser kept it: its stream is closed
 window.addEventListener("online", () => watch(route(), true));
 setInterval(awake, 10 * 1000);
-setInterval(drawSide, 30 * 1000); // ages move on
+setInterval(drawSide, 30 * 1000); // ages and the clock move on
+openHome();
 picked();
 pageBack();
 readFleet();

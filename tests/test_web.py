@@ -432,8 +432,8 @@ class WebTest(WebCase):
         for n in range(1, 6):
             self.bp("add", f"Task {n}", "--brief", "Do it.")
         self.set_task("BP-1", "working")
-        self.set_task("BP-2", "review")  # takes no slot
-        self.set_fields("BP-4", after=["BP-1"])  # waits on BP-1, not a slot
+        self.set_task("BP-2", "review")
+        self.set_fields("BP-4", after=["BP-1"])
         self.set_task("BP-5", "done")
         self.serve()
         repo, = json.loads(self.request("/api/fleet")[2])["repos"]
