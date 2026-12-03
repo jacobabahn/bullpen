@@ -197,6 +197,7 @@ pub fn cmd_revert(argv: &[String]) -> Res<i32> {
     let repo = Repo::new(repo_root()?)?;
     let t = repo.task(a.arg("id").unwrap_or(""))?;
     let id = s(&t, "id");
+    persons::check_agents(&repo, &format!("reverting {id}"), persons::SAY)?;
     if let Some(why) = not_accepted(&t) {
         return fail(why);
     }
@@ -210,7 +211,6 @@ pub fn cmd_revert(argv: &[String]) -> Res<i32> {
     if let crate::chief::gate::Go::Asked = crate::chief::gate::gate(act)? {
         return Ok(0);
     }
-    persons::check(&repo, &format!("reverting {id}"), persons::SAY)?;
     let taken = commits::commits_of(&repo, &t)?;
     let text = brief(&repo, &t, &taken, a.opt("--why").unwrap_or(""))?;
     let base = py_str(t.get("base").unwrap_or(&Value::Null));

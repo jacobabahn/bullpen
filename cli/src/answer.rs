@@ -136,6 +136,7 @@ pub fn cmd_answer(argv: &[String]) -> Res<i32> {
         Pane::Task(t) => (Some(t.clone()), None),
         Pane::Coordinator(cid, _) => (None, Some(cid.clone())),
     };
+    persons::check_agents(&repo, "answering another agent's prompt", persons::SAY)?;
     if let Some(t) = &task {
         crate::hands::take(&repo, s(t, "id"), "answering its prompt")?;
     }
@@ -165,7 +166,6 @@ pub fn cmd_answer(argv: &[String]) -> Res<i32> {
     if let Go::Asked = gate(act)? {
         return Ok(0);
     }
-    persons::check(&repo, "answering another agent's prompt", persons::SAY)?;
     match p.chosen {
         Some(_) => agent.choose(&p, idx)?,
         None => agent.answer(&key)?,
