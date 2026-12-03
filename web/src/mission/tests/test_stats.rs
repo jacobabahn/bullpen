@@ -96,3 +96,42 @@ fn stats_are_run_again_only_when_a_task_closes_there_or_the_day_changes() {
     assert_eq!(ran.borrow().len(), 3);
     assert_eq!(ran.borrow()[2].1, "2026-11-28");
 }
+
+#[test]
+fn a_failed_run_isnt_kept_past_a_short_wait_nor_once_its_broken_files_change() {
+    let snapshot = |broken: &[&str]| json!({"repos": [{"name": "tally", "dir": "/s/tally", "root": "/r/tally", "tasks": [], "broken": broken}]});
+    let ran = RefCell::new(0);
+    let run = |_: &Path, _: &str| {
+        *ran.borrow_mut() += 1;
+        match *ran.borrow() {
+            1 => Err("BP-9.json doesn't parse".to_string()),
+            _ => Ok(json!({"count": 0, "tasks": []})),
+        }
+    };
+    let today = bullpen_core::timeutil::parse("2026-12-03T12:00:00").unwrap();
+    let mut st = Stats::default();
+    let p = st.panel(&snapshot(&["BP-9.json"]), today, run);
+    assert_eq!(p["repos"][0]["error"], "BP-9.json doesn't parse");
+    st.panel(&snapshot(&["BP-9.json"]), today, run);
+    assert_eq!(*ran.borrow(), 1);
+    let p = st.panel(&snapshot(&[]), today, run);
+    assert_eq!((*ran.borrow(), p["repos"][0]["count"].clone()), (2, json!(0)));
+
+    let ran = RefCell::new(0);
+    let fails_once = |_: &Path, _: &str| {
+        *ran.borrow_mut() += 1;
+        match *ran.borrow() {
+            1 => Err("bin/bullpen is being rebuilt".to_string()),
+            _ => Ok(json!({"count": 0, "tasks": []})),
+        }
+    };
+    let mut st = Stats {
+        retry: Duration::ZERO,
+        ..Stats::default()
+    };
+    st.panel(&snapshot(&[]), today, fails_once);
+    let p = st.panel(&snapshot(&[]), today, fails_once);
+    assert_eq!((*ran.borrow(), p["repos"][0]["count"].clone()), (2, json!(0)));
+    st.panel(&snapshot(&[]), today, fails_once);
+    assert_eq!(*ran.borrow(), 2);
+}

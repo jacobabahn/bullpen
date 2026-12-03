@@ -11,8 +11,10 @@ use bullpen_core::timeutil::{day, days_ending, parse, Stamp};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 const DAYS: u64 = 7;
+const RETRY: Duration = Duration::from_secs(10);
 const SHARES: [(&str, &[&str]); 6] = [
     ("working", &["working", "rebasing"]),
     ("review", &["review", "review_wait"]),
@@ -22,9 +24,30 @@ const SHARES: [(&str, &[&str]); 6] = [
     ("queued", &["queued"]),
 ];
 
-#[derive(Default)]
 pub struct Stats {
-    repos: HashMap<String, (String, Value)>,
+    repos: HashMap<String, Ran>,
+    retry: Duration,
+}
+
+struct Ran {
+    key: String,
+    stats: Value,
+    failed: Option<Instant>,
+}
+
+impl Ran {
+    fn holds(&self, key: &str, retry: Duration) -> bool {
+        self.key == key && self.failed.is_none_or(|at| at.elapsed() < retry)
+    }
+}
+
+impl Default for Stats {
+    fn default() -> Stats {
+        Stats {
+            repos: HashMap::new(),
+            retry: RETRY,
+        }
+    }
 }
 
 impl Stats {
@@ -35,19 +58,30 @@ impl Stats {
         let mut each = Vec::new();
         for r in snapshot.get("repos").and_then(Value::as_array).into_iter().flatten() {
             let dir = r.get("dir").and_then(Value::as_str).unwrap_or("").to_string();
-            let key = format!("{since} {}", closed(r).join(" "));
-            let st = match self.repos.remove(&dir) {
-                Some((k, v)) if k == key => v,
+            let key = format!("{since} {} {}", closed(r).join(" "), r["broken"]);
+            let ran = match self.repos.remove(&dir) {
+                Some(ran) if ran.holds(&key, self.retry) => ran,
                 _ => {
                     let root = r.get("root").and_then(Value::as_str).unwrap_or("");
-                    run(Path::new(root), &since).unwrap_or_else(|e| json!({ "error": e }))
+                    match run(Path::new(root), &since) {
+                        Ok(stats) => Ran {
+                            key,
+                            stats,
+                            failed: None,
+                        },
+                        Err(e) => Ran {
+                            key,
+                            stats: json!({ "error": e }),
+                            failed: Some(Instant::now()),
+                        },
+                    }
                 }
             };
             each.push((
                 r.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
-                st.clone(),
+                ran.stats.clone(),
             ));
-            seen.insert(dir, (key, st));
+            seen.insert(dir, ran);
         }
         self.repos = seen;
         fleet(&each, &days)

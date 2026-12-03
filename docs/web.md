@@ -298,7 +298,7 @@ Mission's four panels ([the design](prd/mission-web.md#the-panels), decisions 10
 are the server's to work out (`web/src/mission/`), each only while a page wants it: a
 stream with `panels=` names those it shows, and `GET /api/mission?panels=` asks for some
 once. A panel no page wants is never read, and what it kept goes; with no page on Mission,
-nothing is. While any is wanted, one worker works out those wanted once a second and
+nothing is, and the worker sleeps until a page wants one. While any is wanted, one worker works out those wanted once a second and
 whenever the snapshot changes, and a stream gets a `mission` event with its panels when
 one of them changed (as JSON, compared as the snapshot is). Each is a few KB:
 
@@ -316,8 +316,9 @@ one of them changed (as JSON, compared as the snapshot is). Each is a few KB:
   for one, `person`, `coordinator`, `stalled`, `queued`), `rounds_per_task` and
   `trips_per_task` (null with none to count), and `repos`, each `{repo, count, median}` or
   `{repo, error}` (one with a task file that doesn't parse can't say). A repository's stats
-  are run again only when a task there closes (the snapshot's closed tasks change) or the
-  day does.
+  are run again only when a task there closes (the snapshot's closed tasks change), its
+  task files that don't parse change, or the day does; a run that failed is run again 10
+  seconds on, so a cause that's gone (a build under way) doesn't stay on the panel.
 - **`backlog`**: `{repos}`, each `{repo, length, asks, next, asking, issues, prs}`: the
   backlog's open items, how many ask for a yes, the next kept one, the first ten that ask
   (`{id, title, by, issue}`, `issue` the GitHub issue's number for one read from an issue),

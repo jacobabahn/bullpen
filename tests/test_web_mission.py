@@ -198,3 +198,17 @@ class MissionTest(WebCase):
         self.assertLess(time.monotonic() - changed, 1.0, "no mission event within a second of the task closing")
         self.assertEqual(then["stats"]["count"], 1)
         self.assertEqual(then["stats"]["days"][-1]["accepted"], 1)
+
+    def test_a_repositorys_stats_come_back_once_its_broken_task_file_is_fixed(self):
+        self.bp("up")
+        self.bp("add", "Task", "--brief", "Do it.")
+        self.set_task("BP-1", "done")
+        self.serve()
+        event = self.watch("stats")
+        self.assertEqual(self.next_mission(event, 10)["stats"]["repos"][0]["count"], 1)
+        broken = self.state_dir() / "tasks" / "BP-99.json"
+        broken.write_text("{not json")
+        self.assertIn("BP-99.json doesn't parse", self.next_mission(event, 5)["stats"]["repos"][0]["error"])
+        broken.unlink()
+        fixed = self.next_mission(event, 5)["stats"]["repos"][0]
+        self.assertEqual((fixed["count"], fixed.get("error")), (1, None))

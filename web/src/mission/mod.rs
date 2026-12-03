@@ -16,6 +16,7 @@ pub mod stats;
 use crate::fleet::Latest;
 use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{watch, Notify};
@@ -93,6 +94,7 @@ pub struct Mission {
     tx: watch::Sender<Arc<Panels>>,
     wake: Notify,
     doctor: Arc<doctor::Doctor>,
+    rounds: AtomicU64,
 }
 
 pub struct Watching {
@@ -122,6 +124,7 @@ impl Mission {
             tx,
             wake: Notify::new(),
             doctor: doctor::Doctor::new(inputs.clone()),
+            rounds: AtomicU64::new(0),
         });
         tokio::spawn(mission.clone().work(inputs, latest));
         mission
@@ -162,28 +165,38 @@ impl Mission {
 
     async fn work(self: Arc<Self>, inputs: Inputs, mut latest: Latest) {
         let kept = Arc::new(Mutex::new(Kept::default()));
-        let mut every = tokio::time::interval(EVERY);
-        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            tokio::select! {
-                _ = every.tick() => {}
-                _ = self.wake.notified() => {}
-                changed = latest.changed() => if changed.is_err() { return },
-            }
             let wanted = self.wanted();
-            let snapshot = latest.borrow().clone();
+            if !wanted.contains(&true) {
+                *kept.lock().unwrap() = Kept::default();
+                self.send(Default::default());
+                self.wake.notified().await;
+                continue;
+            }
+            self.rounds.fetch_add(1, Ordering::Relaxed);
+            let snapshot = latest.borrow_and_update().clone();
             let (kept, inputs, doctor) = (kept.clone(), inputs.clone(), self.doctor.clone());
             let worked =
                 tokio::task::spawn_blocking(move || kept.lock().unwrap().work(wanted, &snapshot, &inputs, &doctor));
-            let Ok(json) = worked.await else { continue };
-            self.tx.send_if_modified(|p| {
-                if p.json == json {
-                    return false;
-                }
-                *p = Arc::new(Panels { n: p.n + 1, json });
-                true
-            });
+            if let Ok(json) = worked.await {
+                self.send(json);
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(EVERY) => {}
+                _ = self.wake.notified() => {}
+                changed = latest.changed() => if changed.is_err() { return },
+            }
         }
+    }
+
+    fn send(&self, json: [Option<Arc<str>>; 4]) {
+        self.tx.send_if_modified(|p| {
+            if p.json == json {
+                return false;
+            }
+            *p = Arc::new(Panels { n: p.n + 1, json });
+            true
+        });
     }
 }
 
