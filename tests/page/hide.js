@@ -38,13 +38,19 @@ module.exports = {
       return [r.left, r.right];
     }), [0, 1280]);
     await v.key("Control+k");
-    await v.type("sidebar");
+    await v.type("expand");
     t.is("⌘K's row says what it does", await v.text("#pal-list .pal-row.hl"), "[Show the sidebar");
     await v.key("Enter");
     await slid(v);
     t.is("shown by ⌘K, which closed", [await v.run(side), await v.top()], [["visible", 356], ""]);
     await v.key("Control+k");
     t.is("unsearched, it's there too", await v.run(() => [...document.querySelectorAll("#pal-list .pal-row .tt")].map((x) => x.textContent).includes("Hide the sidebar")), true);
+    await v.key("Escape", "Control+k");
+    for (const [q, side] of [["t", false], ["the", false], ["c", false], ["sidebar", false], ["collapse", true]]) {
+      await v.key("ControlOrMeta+a", "Backspace");
+      await v.type(q);
+      t.is(`"${q}": the row highlighted is the sidebar's`, (await v.text("#pal-list .pal-row.hl")).startsWith("[Hide the sidebar"), side);
+    }
     await v.key("Escape", "[", "[");
     await slid(v);
     t.is("[ again", await v.run(away), false);

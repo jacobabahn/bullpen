@@ -16,11 +16,13 @@ function palRows() {
   if (!q || "mission".includes(q)) out.push({ head: "Go" }, { row: { mission: true }, key: "m", text: "Mission: the whole fleet" });
   if (next) out.push(...(out.length ? [] : [{ head: "Go" }]), { row: next, key: "n", text: `The next that needs you: ${next.id}${next.since ? `, waiting ${ago(next.since)}` : ""}` });
   const side = sideHidden ? "Show the sidebar" : "Hide the sidebar";
-  if (!phoneWide() && (!q || `${side.toLowerCase()} collapse expand`.includes(q))) out.push({ head: "The page" }, { row: { side: true }, key: "[", text: side });
+  const sideRow = !phoneWide() && (!q || [side.split(" ")[0].toLowerCase(), "sidebar", "collapse", "expand"].some((w) => w.startsWith(q)));
+  if (sideRow && !q) out.push({ head: "The page" }, { row: { side: true }, key: "[", text: side });
   for (const [g, name] of GROUPS) {
     const these = hits.filter((r) => r.group === g);
     if (these.length) out.push({ head: name }, ...these.map((r) => ({ row: r })));
   }
+  if (sideRow && q) out.push({ head: "The page" }, { row: { side: true }, key: "[", text: side });
   return out;
 }
 

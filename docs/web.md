@@ -204,8 +204,8 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   its limits, Enter sets the usual. The list keeps its place meanwhile. A window too small
   for the width shows what fits, and a bigger one has it back.
 - **The sidebar can be hidden**, at desktop width: by the button at the right of its top
-  row, by `[`, or by ⌘K's row "Hide the sidebar" (found by "sidebar", "collapse" or
-  "expand" too). The main part then has the whole width (Mission's two columns, or a
+  row, by `[`, or by ⌘K's row "Hide the sidebar" (found by a search that starts "hide",
+  "sidebar", "collapse" or "expand", after the rows it finds). The main part then has the whole width (Mission's two columns, or a
   chat), and a button at the left of its header shows the sidebar again, as `[` and ⌘K's
   "Show the sidebar" do, at the width it had. That button has what needs you and what
   stopped as the counts at the sidebar's top have them, an amber chip and a red one with
