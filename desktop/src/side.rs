@@ -3,8 +3,8 @@
 //! section for each coordinator, its header (its mark, name and line, and an arrow that
 //! folds its tasks) and its tasks nested under it, each with its mark, ID, title and age,
 //! and the tasks closed lately behind a Done line; quiet sections behind a Quiet line at the
-//! end. Pressing a row opens its chat. On a Mac the top keeps clear of the window's
-//! buttons, which are drawn over it.
+//! end. Pressing a row opens its chat. On a Mac "bullpen" and its dot share the window's
+//! buttons' row, right of them, a row the window is dragged by.
 
 use rune::tok::type_;
 use rune::{El, LiveRegion, ScrollSpec, TextStyle, col, el, row, text};
@@ -16,7 +16,7 @@ use crate::sections::{KINDS, Kind, Section, count_words, counted, sections, tall
 use crate::theme::Pal;
 use crate::width;
 
-const WINDOW_BUTTONS_BAND: f32 = 28.0;
+const WINDOW_BUTTONS_ROW: f32 = 26.0;
 
 pub fn view(s: &App, p: &Pal, window_buttons: f32, window: f32) -> El {
     let all = sections(s.hand.held().unwrap_or(&s.fleet));
@@ -151,7 +151,6 @@ fn top(s: &App, all: &[Section], p: &Pal, window_buttons: f32) -> El {
         Link::Live => (true, String::new()),
         Link::Down(why) => (false, format!("Reconnecting: {why}")),
     };
-    let band = if window_buttons > 0.0 { WINDOW_BUTTONS_BAND } else { 0.0 };
     let dot = el()
         .key("side/live")
         .label(if live { "Live" } else { "Reconnecting…" })
@@ -180,12 +179,21 @@ fn top(s: &App, all: &[Section], p: &Pal, window_buttons: f32) -> El {
                 .shrink(),
         );
     }
+    let name = if window_buttons > 0.0 {
+        name.key("side/titlebar")
+            .h(WINDOW_BUTTONS_ROW)
+            .pl(window_buttons + 14.0)
+            .pr(16.0)
+            .window_drag()
+    } else {
+        name.px(16.0).min_h(28.0)
+    };
     let mut c = col()
         .key("side/top")
         .w_full()
-        .pt(10.0 + band)
-        .gap(8.0)
-        .child(name.px(16.0).min_h(28.0));
+        .pt(if window_buttons > 0.0 { 0.0 } else { 10.0 })
+        .gap(if window_buttons > 0.0 { 4.0 } else { 8.0 })
+        .child(name);
     if let Some(counts) = counts(all, p) {
         c = c.child(counts);
     }
@@ -282,3 +290,7 @@ impl App {
         self.open(next);
     }
 }
+
+#[cfg(test)]
+#[path = "tests/test_side.rs"]
+mod tests;
