@@ -20,7 +20,7 @@ use bullpen_core::words::open_deps;
 use bullpen_core::{Fail, Repo, Res};
 
 /// The tasks that take a max_running slot: those working (not in review).
-fn running_count(tasks: &[Obj]) -> i64 {
+pub fn running_count(tasks: &[Obj]) -> i64 {
     tasks.iter().filter(|t| s(t, "status") == "working").count() as i64
 }
 

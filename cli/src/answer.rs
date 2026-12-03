@@ -54,6 +54,11 @@ pub fn prompt_now(t: &Obj) -> Option<String> {
     agent.question().ok().flatten().map(|p| p.id)
 }
 
+pub fn coordinator_prompt_now(repo: &Repo, cid: &str) -> Option<String> {
+    let c = crate::coordinators::coordinator(repo, cid)?;
+    Agent::of(c).question().ok().flatten().map(|p| p.id)
+}
+
 /// (who, agent) the task is stopped on at a prompt. Fails when it isn't at one, or its
 /// agent isn't running.
 pub fn prompt_pane(t: &Obj) -> Res<(&'static str, Agent)> {
@@ -184,10 +189,7 @@ pub fn cmd_reply(argv: &[String]) -> Res<i32> {
     let repo = Repo::new(repo_root()?)?;
     let mut t = crate::hands::task(&repo, a.arg("id").unwrap_or(""), "replying about it")?;
     let id = s(&t, "id").to_string();
-    if let Go::Asked = gate(Act::on(argv, &repo, &t, "reply"))? {
-        return Ok(0);
-    }
-    persons::check(&repo, &format!("replying about {id}"), persons::SAY)?;
+    persons::check_agents(&repo, &format!("replying about {id}"), persons::SAY)?;
     if s(&t, "status") != "needs" || !truthy(t.get("ask")) {
         return fail(format!("{id} has no question from its coordinator to answer"));
     }
@@ -199,6 +201,9 @@ pub fn cmd_reply(argv: &[String]) -> Res<i32> {
         return fail(format!(
             "no coordinator is running to take the answer: `bullpen tell {id}` tells its worker instead"
         ));
+    }
+    if let Go::Asked = gate(Act::on(argv, &repo, &t, "reply"))? {
+        return Ok(0);
     }
     let question = t
         .get("why")

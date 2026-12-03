@@ -91,23 +91,16 @@ pub fn cmd_close(argv: &[String]) -> Res<i32> {
     let a = Args::parse("close", argv, CLOSE);
     let repo = Repo::new(repo_root()?)?;
     let mut t = crate::hands::task(&repo, a.arg("id").unwrap_or(""), "closing it")?;
-    let act = Act {
-        rule: crate::chief::rules::close(&t, a.flag("--keep-branch")),
-        ..Act::on(argv, &repo, &t, "close")
-    };
-    if let Go::Asked = gate(act)? {
-        return Ok(0);
-    }
-    persons::check(&repo, &format!("closing {}", s(&t, "id")), persons::ENDS)?;
+    persons::check_agents(&repo, &format!("closing {}", s(&t, "id")), persons::ENDS)?;
     let name = a.opt("--as").filter(|n| !n.is_empty());
-    if a.flag("--keep-branch") || keeps_branch(&t) {
-        crate::keep::keep_branch(&repo, &mut t, name)?;
-        return Ok(0);
+    let keep = a.flag("--keep-branch") || keeps_branch(&t);
+    if keep && CLOSED.contains(&s(&t, "status")) {
+        return fail(is_status(&t));
     }
-    if name.is_some() {
+    if !keep && name.is_some() {
         return fail("--as names the branch --keep-branch keeps: pass both");
     }
-    if s(&t, "status") != "finished" {
+    if !keep && s(&t, "status") != "finished" {
         let id = s(&t, "id");
         let hint = match s(&t, "status") {
             "ready" => format!(": `accept {id}` merges it"),
@@ -115,6 +108,17 @@ pub fn cmd_close(argv: &[String]) -> Res<i32> {
             _ => format!(": `close {id} --keep-branch` ends it and keeps its branch unmerged"),
         };
         return fail(format!("{}, not finished{hint}", is_status(&t)));
+    }
+    let act = Act {
+        rule: crate::chief::rules::close(&t, keep),
+        ..Act::on(argv, &repo, &t, "close")
+    };
+    if let Go::Asked = gate(act)? {
+        return Ok(0);
+    }
+    if keep {
+        crate::keep::keep_branch(&repo, &mut t, name)?;
+        return Ok(0);
     }
     close_task(&repo, &mut t, false, "")?;
     Ok(0)
@@ -147,6 +151,10 @@ pub fn cmd_drop(argv: &[String]) -> Res<i32> {
     let a = Args::parse("drop", argv, DROP);
     let repo = Repo::new(repo_root()?)?;
     let mut t = crate::hands::task(&repo, a.arg("id").unwrap_or(""), "dropping it")?;
+    persons::check_agents(&repo, &format!("dropping {}", s(&t, "id")), persons::ENDS)?;
+    if CLOSED.contains(&s(&t, "status")) {
+        return fail(is_status(&t));
+    }
     let act = Act {
         rule: Some("drop"),
         ..Act::on(argv, &repo, &t, "drop")
@@ -154,7 +162,6 @@ pub fn cmd_drop(argv: &[String]) -> Res<i32> {
     if let Go::Asked = gate(act)? {
         return Ok(0);
     }
-    persons::check(&repo, &format!("dropping {}", s(&t, "id")), persons::ENDS)?;
     let force = a.flag("--force");
     let wt = s(&t, "worktree");
     let dirty = |wt: &str| -> Res<bool> { Ok(!strip(&git(wt, &["status", "--porcelain"], true)?.stdout).is_empty()) };

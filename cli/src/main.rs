@@ -103,7 +103,7 @@ fn run(cmd: &commands::Command, argv: &[OsString]) -> i32 {
         chief::gate::take_reason(&mut rest);
     }
     let result = chief::acts::check(cmd.name, &rest).and_then(|_| (cmd.run)(&rest));
-    chief::gate::finish(&result);
+    chief::gate::finish(cmd.name, &rest, &result);
     hands::release();
     let code = match result {
         Ok(code) => code,

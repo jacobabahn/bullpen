@@ -4,7 +4,9 @@
 //! Hold put on, when it would be more than `chief_burst` acts in BURST (the brake on
 //! bursts); recorded as an ask, doing nothing, when a rule of `chief_asks` says so
 //! (rules.rs, asks.rs); else it goes on. Every one of these is logged (log.rs): what
-//! came of an act that went on is logged by main.rs (`finish`) once its command is done.
+//! came of an act that went on, or of one that failed before it got here, is logged by
+//! main.rs (`finish`) once its command is done. The brake counts from the person's last
+//! release (hold.rs), so a release lets the chief act again.
 //!
 //! The chief's reason for an act is `--reason WHY`, which main.rs takes off the act's
 //! arguments before the command reads them (`take_reason`). An act that went through
@@ -53,6 +55,7 @@ pub enum Go {
 }
 
 static CLEARED: AtomicBool = AtomicBool::new(false);
+static LOGGED: AtomicBool = AtomicBool::new(false);
 static PENDING: Mutex<Option<Obj>> = Mutex::new(None);
 static REASON: Mutex<String> = Mutex::new(String::new());
 
@@ -87,6 +90,7 @@ pub fn gate(act: Act) -> Res<Go> {
     }
     if let Some(rule) = rules::asking(&rules::asks(), act.rule) {
         let id = asks::make(&act, &rule, &reason())?;
+        LOGGED.store(true, Ordering::Relaxed);
         e.insert("outcome".into(), json!("asked"));
         e.insert("ask".into(), json!(id));
         e.insert("said".into(), json!(format!("asks first: {rule}")));
@@ -115,8 +119,10 @@ pub fn refused_outright(name: &str, argv: &[String], why: &str) {
     let _ = refused(e, why);
 }
 
-pub fn finish(result: &Res<i32>) {
-    let Some(mut e) = pending().take() else { return };
+pub fn finish(name: &str, argv: &[String], result: &Res<i32>) {
+    let Some(mut e) = pending().take().or_else(|| failed_early(name, argv, result)) else {
+        return;
+    };
     let outcome = match result {
         Ok(0) => "done",
         _ => "failed",
@@ -132,6 +138,26 @@ pub fn finish(result: &Res<i32>) {
     if let Err(err) = log::add(e) {
         eprintln!("bullpen: the chief's log wasn't written: {err}");
     }
+}
+
+fn failed_early(name: &str, argv: &[String], result: &Res<i32>) -> Option<Obj> {
+    if result.is_ok() || LOGGED.load(Ordering::Relaxed) || !super::acts::ACTS.contains(&name) {
+        return None;
+    }
+    if !crate::persons::chief_here() {
+        return None;
+    }
+    let mut e = Obj::new();
+    e.insert("act".into(), json!(name));
+    if let Ok(repo) = bullpen_core::repo::repo_root().and_then(Repo::new) {
+        e.insert("repo".into(), json!(repo.name()));
+    }
+    e.insert("command".into(), json!(asks::command(name, argv)));
+    let why = reason();
+    if !why.is_empty() {
+        e.insert("why".into(), json!(why));
+    }
+    Some(e)
 }
 
 pub fn take_reason(argv: &mut Vec<String>) {
@@ -160,6 +186,7 @@ fn pending() -> std::sync::MutexGuard<'static, Option<Obj>> {
 }
 
 fn refused(mut e: Obj, why: &str) -> Res<Go> {
+    LOGGED.store(true, Ordering::Relaxed);
     e.insert("outcome".into(), json!("refused"));
     e.insert("said".into(), json!(why));
     if let Err(err) = log::add(e.clone()) {
@@ -207,7 +234,8 @@ pub fn burst() -> i64 {
 }
 
 fn acts_lately() -> i64 {
-    let from = now() - chrono::Duration::minutes(BURST_MINUTES);
+    let window = now() - chrono::Duration::minutes(BURST_MINUTES);
+    let from = hold::released().filter(|r| *r > window).unwrap_or(window);
     log::since(log::entries(), from)
         .iter()
         .filter(|e| matches!(s(e, "outcome"), "done" | "failed" | "asked"))

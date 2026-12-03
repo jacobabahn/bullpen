@@ -6,7 +6,7 @@
 use super::folder;
 use crate::args::{flag, Arg, Args};
 use bullpen_core::json::{read_obj, s, write_obj, Obj};
-use bullpen_core::timeutil::iso_now;
+use bullpen_core::timeutil::{iso_now, iso_now_micro};
 use bullpen_core::{fail, Res};
 use serde_json::json;
 use std::path::PathBuf;
@@ -15,6 +15,14 @@ const HOLD: &[Arg] = &[flag("--release", "let the chief act again")];
 
 fn path() -> PathBuf {
     folder().join("hold.json")
+}
+
+fn released_path() -> PathBuf {
+    folder().join("released")
+}
+
+pub fn released() -> Option<bullpen_core::timeutil::Stamp> {
+    bullpen_core::timeutil::parse(std::fs::read_to_string(released_path()).ok()?.trim())
 }
 
 pub fn on() -> Option<Obj> {
@@ -52,11 +60,13 @@ pub fn cmd_hold(argv: &[String]) -> Res<i32> {
     if crate::persons::chief_here() {
         return fail("not releasing the chief's hold: this is the chief's pane, and only the person lets it act again");
     }
+    crate::persons::check_anywhere("releasing the chief's hold", crate::persons::SAY)?;
     if on().is_none() {
         println!("the chief isn't on hold");
         return Ok(0);
     }
     std::fs::remove_file(path())?;
+    std::fs::write(released_path(), iso_now_micro())?;
     println!("the chief may act again");
     Ok(0)
 }

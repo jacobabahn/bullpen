@@ -8,7 +8,7 @@
 use super::folder;
 use crate::args::{flag, value, Arg, Args};
 use bullpen_core::json::{dumps_line, s, Obj};
-use bullpen_core::timeutil::{iso_now, now, parse, Stamp};
+use bullpen_core::timeutil::{iso_now_micro, now, parse, Stamp};
 use bullpen_core::{fail, Res};
 use serde_json::Value;
 use std::io::Write;
@@ -29,7 +29,7 @@ pub fn path() -> PathBuf {
 
 pub fn add(entry: Obj) -> Res<()> {
     let mut line = Obj::new();
-    line.insert("time".into(), Value::from(iso_now()));
+    line.insert("time".into(), Value::from(iso_now_micro()));
     line.extend(entry);
     std::fs::create_dir_all(folder())?;
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path())?;

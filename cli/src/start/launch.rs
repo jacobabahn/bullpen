@@ -80,6 +80,7 @@ pub fn cmd_start(argv: &[String]) -> Res<i32> {
     let a = Args::parse("start", argv, START);
     let repo = Repo::new(repo_root()?)?;
     let t = crate::hands::task(&repo, a.arg("id").unwrap_or(""), "starting it")?;
+    startable(&t)?;
     let past_limit = a.flag("--force") && limit_for_worker(&repo)?.is_some();
     let act = Act {
         rule: crate::chief::rules::start(past_limit, full(&repo)?),
@@ -103,10 +104,18 @@ pub fn cmd_start(argv: &[String]) -> Res<i32> {
     Ok(0)
 }
 
+fn startable(t: &Obj) -> Res<()> {
+    let status = s(t, "status");
+    let waiting = WAITING.contains(&status);
+    if !matches!(status, "todo" | "stopped") && !(truthy(t.get("needs_setup")) && waiting) {
+        return fail(format!("{}; use `resume` or `tell`", is_status(t)));
+    }
+    Ok(())
+}
+
 fn full(repo: &Repo) -> Res<bool> {
     let most = repo.cfg.get("max_running").and_then(Value::as_i64).unwrap_or(3);
-    let working = repo.tasks()?.iter().filter(|t| s(t, "status") == "working").count() as i64;
-    Ok(working >= most)
+    Ok(super::queue::running_count(&repo.tasks()?) >= most)
 }
 
 pub fn start(argv: &[String]) -> Res<bullpen_core::Obj> {
@@ -115,10 +124,7 @@ pub fn start(argv: &[String]) -> Res<bullpen_core::Obj> {
     let mut t = repo.task(a.arg("id").unwrap_or(""))?;
     let (id, status) = (s(&t, "id").to_string(), s(&t, "status").to_string());
     let force = a.flag("--force");
-    let waiting = WAITING.contains(&status.as_str());
-    if !matches!(status.as_str(), "todo" | "stopped") && !(truthy(t.get("needs_setup")) && waiting) {
-        return fail(format!("{}; use `resume` or `tell`", is_status(&t)));
-    }
+    startable(&t)?;
     if !force && status == "todo" {
         let tasks = by_id(&repo)?;
         let deps = open_deps(&t, &tasks);
@@ -476,14 +482,14 @@ pub fn cmd_resume(argv: &[String]) -> Res<i32> {
     let repo = Repo::new(repo_root()?)?;
     let mut t = crate::hands::task(&repo, a.arg("id").unwrap_or(""), "resuming it")?;
     let id = s(&t, "id").to_string();
-    if let Go::Asked = gate(Act::on(argv, &repo, &t, "resume"))? {
-        return Ok(0);
-    }
     if Agent::of(&t).alive()? {
         return fail(format!("{id}'s agent is still running; use `tell`"));
     }
     if !truthy(t.get("worktree")) {
         return fail(format!("{id} never started; use `start`"));
+    }
+    if let Go::Asked = gate(Act::on(argv, &repo, &t, "resume"))? {
+        return Ok(0);
     }
     set_placement(&mut t, a.opt("--pane"));
     let mut session = session_for(&repo, a.opt("--session"))?;

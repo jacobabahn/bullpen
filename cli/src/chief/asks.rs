@@ -92,13 +92,19 @@ pub fn command(verb: &str, argv: &[String]) -> String {
 }
 
 pub fn void(a: &Obj) -> Option<String> {
-    let tid = s(a, "task");
-    if tid.is_empty() {
+    let (tid, cid) = (s(a, "task"), s(a, "coordinator"));
+    if tid.is_empty() && cid.is_empty() {
         return None;
     }
     let Ok(repo) = Repo::new(s(a, "folder")) else {
         return Some(format!("{} isn't a repository bullpen can read now", s(a, "folder")));
     };
+    if tid.is_empty() {
+        let asked = prompt_of(a)?;
+        let shown = crate::answer::coordinator_prompt_now(&repo, cid);
+        return (shown.as_deref() != Some(asked))
+            .then(|| format!("{cid} isn't at the prompt the chief asked about any more"));
+    }
     let Ok(t) = repo.task(tid) else {
         return Some(format!("{tid} is gone"));
     };

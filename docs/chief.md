@@ -141,16 +141,21 @@ answered for the person.
 
 ## Its safeguards
 
-Each act from the chief's pane goes through these, in order, before it does anything:
+Each act from the chief's pane goes through these, in order, once the command has found it
+can be done (the task is ready to accept, finished or kept to close, not closed to drop,
+waiting to start, its agent gone to resume, asked about to reply, at that prompt to
+answer), and before it does anything:
 
 1. **Hold.** While the chief is on hold, every act is refused ("the chief is on hold
    (since 14:02, by the person); `bullpen chief hold --release` lets it act again, and
    that's the person's to do"). It still reads, answers and delegates with `say`.
    `bullpen chief hold` puts it on; `bullpen chief hold --release` takes it off, refused
-   from the chief's own pane. The record is `chief/hold.json` in the state folder.
+   from the chief's own pane, a worker's and a reviewer's. The record is `chief/hold.json`
+   in the state folder.
 2. **The brake on bursts.** When the chief has done or asked `chief_burst` acts (20 by
    default) in the last 10 minutes, the next one puts it on hold by itself, and is
-   refused; the chief is told so. Releasing the hold lets it act again.
+   refused; the chief is told so. Releasing the hold lets it act again: the count
+   starts again from the release.
 3. **Asks.** When a rule of `chief_asks` (global) covers the act, nothing is done: the
    act is recorded as an ask, `chief/asks/A3.json`, and the command prints `Asked the
    person (A3): you'll hear their answer as news. Nothing was done yet`. The rules, all
@@ -178,8 +183,8 @@ Otherwise the act goes on.
 that can't be answered yes any more). `bullpen chief yes A3` runs the asked command as the
 person, in its repository's folder, with `REX_BLOCK` unset, as the page's actions are;
 `bullpen chief no A3 [WHY]` says no. Neither is the chief's: from its pane they're
-refused. An ask whose task changed since (its status, or the prompt an answer was for) is
-void: `yes` runs nothing and says why. The chief is told each answer, typed into its pane
+refused. An ask whose task changed since (its status, or the prompt an answer was for,
+a coordinator's included) is void: `yes` runs nothing and says why. The chief is told each answer, typed into its pane
 as `bullpen · The person said yes to A3: accept tally BP-41; it's done` when nothing is
 half-typed there (its news digest is to bring these: [the Mission PRD](prd/mission-web.md),
 M5); the log keeps every one.
@@ -187,7 +192,8 @@ M5); the log keeps every one.
 ## Its log
 
 `chief/log.jsonl` in the state folder has a line for each act and ask of the chief's, each
-`say` it delegates with, and each command refused from its pane: its time, the act, its
+`say` it delegates with, each command refused from its pane, and each act that failed
+before it reached its safeguards (no such task, not ready, no prompt): its time, the act, its
 repository, task or coordinator, the command, the chief's reason (`why`), and what came of
 it (`outcome`: `done`, `failed`, `asked` or `refused`, with `said`: the error, the ask, or
 why it was refused), with `ask` and `yes` when the person said yes to an ask. bullpen never

@@ -41,6 +41,8 @@ pub fn cmd_accept(argv: &[String]) -> Res<i32> {
     let a = Args::parse("accept", argv, ACCEPT);
     let repo = Repo::new(repo_root()?)?;
     let mut t = crate::hands::task(&repo, a.arg("id").unwrap_or(""), "accepting it")?;
+    persons::check_agents(&repo, &format!("accepting {}", s(&t, "id")), persons::ENDS)?;
+    acceptable(&t)?;
     let act = Act {
         rule: crate::chief::rules::accept(&t),
         ..Act::on(argv, &repo, &t, "accept")
@@ -48,7 +50,6 @@ pub fn cmd_accept(argv: &[String]) -> Res<i32> {
     if let Go::Asked = gate(act)? {
         return Ok(0);
     }
-    persons::check(&repo, &format!("accepting {}", s(&t, "id")), persons::ENDS)?;
     accept(&repo, &mut t, false)?;
     Ok(0)
 }
@@ -65,9 +66,7 @@ pub fn accept(repo: &Repo, t: &mut Obj, auto: bool) -> Res<()> {
     if status == "finished" && !merged_outside {
         return close_task(repo, t, false, ""); // the person's yes on work with nothing to merge
     }
-    if status != "ready" && !merged_outside {
-        return fail(format!("{}, not ready to accept or finished", is_status(t)));
-    }
+    acceptable(t)?;
     let keys = keys_hash();
     let touched = changed_files(repo, t)?; // before the merge: what the others are checked against
     merge(repo, t)?; // fails, leaving the task as it was, if it can't
@@ -76,6 +75,20 @@ pub fn accept(repo: &Repo, t: &mut Obj, auto: bool) -> Res<()> {
         Ok(())
     };
     close(repo, t, "done", then, false, true, &[("auto_accepted", json!(auto))])
+}
+
+fn acceptable(t: &Obj) -> Res<()> {
+    let ok = if s(obj(t, "gh"), "state") == "merged" {
+        true
+    } else if keeps_branch(t) {
+        !bullpen_core::task::is_closed(s(t, "status"))
+    } else {
+        matches!(s(t, "status"), "ready" | "finished")
+    };
+    match ok {
+        true => Ok(()),
+        false => fail(format!("{}, not ready to accept or finished", is_status(t))),
+    }
 }
 
 /// One step after the merge, by what it does in words.
