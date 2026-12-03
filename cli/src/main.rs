@@ -1,7 +1,8 @@
 //! bullpen's entry (bin/bullpen runs target/bullpen). It looks the command up in the
 //! table (commands.rs): no command or `--help` prints the help, a command runs, and a
 //! name bullpen doesn't have is one line (an internal one first catches up with a newer
-//! build: build::catch_up).
+//! build: build::catch_up). A command the chief may not run is refused in its pane
+//! before it runs (chief/acts.rs).
 
 #[macro_use]
 mod lines; // first: the eprintln! and println! every module below uses
@@ -22,6 +23,7 @@ mod build;
 mod build_watch;
 mod chat_ids;
 mod check;
+mod chief;
 mod claude_tmp;
 mod close;
 mod commands;
@@ -93,9 +95,9 @@ use bullpen_core::paths;
 use std::ffi::OsString;
 
 /// Run a command: its error is "bullpen: …", exit 1; what its saves set off runs after.
-fn run(f: fn(&[String]) -> bullpen_core::fail::Res<i32>, argv: &[OsString]) -> i32 {
+fn run(cmd: &commands::Command, argv: &[OsString]) -> i32 {
     let rest: Vec<String> = argv[1..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
-    let code = match f(&rest) {
+    let code = match chief::acts::check(cmd.name, &rest).and_then(|_| (cmd.run)(&rest)) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("bullpen: {e}");
@@ -132,5 +134,5 @@ fn main() {
         }
         std::process::exit(2);
     };
-    std::process::exit(run(cmd.run, &argv));
+    std::process::exit(run(cmd, &argv));
 }

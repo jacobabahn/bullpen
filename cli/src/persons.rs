@@ -9,6 +9,10 @@
 //! the pane index, or an agent's own process, as noted when its pane was started, is
 //! above this one. When neither says so, it's allowed. Against accidents: an agent set
 //! on getting round it can.
+//!
+//! The chief (chief/) is known by the same two signs (`chief_here`). It isn't a worker,
+//! and what it may do is its own (chief/acts.rs): `check` refuses it every act of the
+//! person's for now, but `check_agents`, which `say` calls, lets it speak.
 
 use crate::ancestors;
 use crate::host::Agent;
@@ -28,6 +32,10 @@ pub const SAY: &str = "Say in your chat what you need";
 /// process it runs when its host can say.
 pub fn index_agent(a: &Agent, repo: &Repo, role: &str) -> Res<()> {
     index_block(&a.id, repo, role)?;
+    note_agent_process(a)
+}
+
+pub fn note_agent_process(a: &Agent) -> Res<()> {
     let pid = a.pid().ok().flatten();
     match pid.and_then(|pid| Some((pid, ancestors::started(pid)?))) {
         Some((pid, started)) => note_process(&a.id, pid, &started),
@@ -38,18 +46,36 @@ pub fn index_agent(a: &Agent, repo: &Repo, role: &str) -> Res<()> {
 /// The worker or reviewer whose command this is, as the state folder knows its agents,
 /// in words: "this is BP-3's worker's pane". None for anyone else's.
 fn agent_in(state: &Path) -> Option<String> {
+    match whose_in(state, agent_of)? {
+        (who, true) => Some(format!("this is {who}'s pane")),
+        (who, false) => Some(format!("this was run by {who}")),
+    }
+}
+
+fn whose_in(state: &Path, pick: fn(&str) -> Option<String>) -> Option<(String, bool)> {
     let block = std::env::var("REX_BLOCK").unwrap_or_default();
-    let by_pane = agent_of(s(&block_entry_in(state, &block), "role"));
-    by_pane.map(|who| format!("this is {who}'s pane")).or_else(|| {
-        let above = ancestors::above();
-        let entries = block_entries_in(state);
-        let mut at = entries.iter().filter(|e| {
-            let pid = e.get("pid").and_then(Value::as_i64);
-            above.iter().any(|(p, at)| Some(*p) == pid && at == s(e, "started"))
-        });
-        at.find_map(|e| agent_of(s(e, "role")))
-            .map(|who| format!("this was run by {who}"))
-    })
+    if let Some(who) = pick(s(&block_entry_in(state, &block), "role")) {
+        return Some((who, true));
+    }
+    let above = ancestors::above();
+    let entries = block_entries_in(state);
+    let mut at = entries.iter().filter(|e| {
+        let pid = e.get("pid").and_then(Value::as_i64);
+        above.iter().any(|(p, at)| Some(*p) == pid && at == s(e, "started"))
+    });
+    at.find_map(|e| pick(s(e, "role"))).map(|who| (who, false))
+}
+
+fn chief_of(role: &str) -> Option<String> {
+    (role == crate::chief::ROLE).then(|| "the chief".into())
+}
+
+pub fn chief_here() -> bool {
+    if !crate::chief::ever() {
+        return false;
+    }
+    let other = || whose_in(&default_state(), chief_of).filter(|_| !in_default_state());
+    whose_in(&state(), chief_of).or_else(other).is_some()
 }
 
 pub fn in_default_state() -> bool {
@@ -64,7 +90,7 @@ pub fn agent_here() -> Option<String> {
 
 /// A pane's role, when it is an agent's: "BP-3" is its worker's, "BP-3 review" its reviewer's.
 fn agent_of(role: &str) -> Option<String> {
-    if matches!(role, "" | "coordinator" | "board") {
+    if matches!(role, "" | "coordinator" | "board" | crate::chief::ROLE) {
         return None;
     }
     Some(match role.strip_suffix(" review") {
@@ -83,6 +109,13 @@ fn in_default(repo: &Repo) -> bool {
 /// the repository is one of its own, since a state folder apart still has the real
 /// repository's branches. Never for a scratch repository in a state folder of its own.
 pub fn check(repo: &Repo, doing: &str, instead: &str) -> Res<()> {
+    if chief_here() {
+        return crate::chief::acts::refuse(doing);
+    }
+    check_agents(repo, doing, instead)
+}
+
+pub fn check_agents(repo: &Repo, doing: &str, instead: &str) -> Res<()> {
     let here = match in_default(repo) {
         true => agent_here(),
         false => agent_in(&state()),
@@ -93,6 +126,10 @@ pub fn check(repo: &Repo, doing: &str, instead: &str) -> Res<()> {
         "that is the person's to do, or a coordinator's on their word",
         instead,
     )
+}
+
+pub fn check_anywhere(doing: &str, instead: &str) -> Res<()> {
+    refuse(agent_here(), doing, "that is the person's to do", instead)
 }
 
 /// Fails when a worker or reviewer runs this: the repository's settings, in the state

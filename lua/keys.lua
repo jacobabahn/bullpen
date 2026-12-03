@@ -2,7 +2,7 @@
 --
 --   dofile("/path/to/bullpen/lua/keys.lua").setup{ bin = "/path/to/bullpen/bin/bullpen" }
 --
--- `bullpen keys` prints that line with your paths filled in. It defines five
+-- `bullpen keys` prints that line with your paths filled in. It defines six
 -- actions, which also show in the command palette, and binds a key to each:
 --
 --   bullpen_next         cmd+;>n  the next task that needs you (again: the one after)
@@ -10,12 +10,13 @@
 --   bullpen_coordinator  cmd+;>c  the coordinator
 --   bullpen_jump         cmd+;>j  type part of any open task, in any repository, and go to it
 --   bullpen_mission      cmd+;>m  mission control: every repository on one screen
+--   bullpen_chief        cmd+;>h  the chief: one agent across every repository
 --
 -- and ctrl+escape, in a worker's or reviewer's floating pane, puts it away (back
 -- into its capsule, or into the background) and returns to the board. Anywhere
 -- else the key goes through.
 --
--- Options: prefix = "ctrl+b" moves all five behind another key;
+-- Options: prefix = "ctrl+b" moves all six behind another key;
 -- keys = { next = "cmd+shift+j", hide = "cmd+." } sets single ones (false leaves one unbound;
 -- hide also takes a list of keys);
 -- state = "..." when you set BULLPEN_STATE.
@@ -53,6 +54,7 @@ function M.setup(opts)
     { name = "bullpen_coordinator", title = "Bullpen: Coordinator", cmd = "go", flag = nil, key = "c" },
     { name = "bullpen_jump", title = "Bullpen: Jump to a Task", cmd = "pick", flag = "--pane", key = "j" },
     { name = "bullpen_mission", title = "Bullpen: Mission Control", cmd = "mission", flag = nil, key = "m" },
+    { name = "bullpen_chief", title = "Bullpen: Chief", cmd = "chief", flag = nil, key = "h" },
   }
   for _, a in ipairs(actions) do
     rex.action{

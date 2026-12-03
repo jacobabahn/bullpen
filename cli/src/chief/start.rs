@@ -1,0 +1,154 @@
+//! Starting the chief: `chief up`, and `bullpen chief` when none runs. It is Claude Code,
+//! run as `chief_cmd` says, else the global `coordinator_cmd`, in its own folder
+//! (<state>/chief/), named LABEL, with a session ID bullpen picks and its guide as its
+//! system prompt; in a tab of the `chief` session (a new session when there is none).
+//! `chief up --here` makes the agent in this pane the chief instead.
+//!
+//! Its folder's `.claude/settings.local.json` denies it the tools that write files
+//! (DENIED), whatever else the file holds. Its pane goes into the pane index as the
+//! chief's, with the process it runs, so `persons::chief_here` knows its commands. Once
+//! it runs, every coordinator's guide has its section (prompts/coordinator/chief.md):
+//! each running coordinator is told.
+
+use super::{folder, guide, record, running, save, LABEL, ROLE, SESSION};
+use crate::args::{flag, Arg, Args};
+use crate::host::Agent;
+use crate::rex::run_in_own_session;
+use bullpen_core::config::inherited_config;
+use bullpen_core::json::{s, strs, Obj};
+use bullpen_core::paths::self_bin;
+use bullpen_core::proc::resolve;
+use bullpen_core::repo::{block_entry, index_unowned};
+use bullpen_core::task::is_claude;
+use bullpen_core::timeutil::iso_now_micro;
+use bullpen_core::{fail, Res};
+use serde_json::json;
+
+const UP: &[Arg] = &[flag("--here", "make the agent in this pane the chief")];
+
+const DENIED: &[&str] = &["Write", "Edit", "NotebookEdit"];
+
+pub fn cmd_up(argv: &[String]) -> Res<i32> {
+    let a = Args::parse("chief up", argv, UP);
+    if a.flag("--here") {
+        return here();
+    }
+    match running()? {
+        Some(rec) => println!("the chief is running already: {}", s(&rec, "block")),
+        None => println!("the chief started: {}", s(&start()?, "block")),
+    }
+    Ok(0)
+}
+
+pub fn start() -> Res<Obj> {
+    let cmd = command()?;
+    let dir = folder();
+    deny_writes()?;
+    let me = self_bin().display().to_string();
+    let mut argv = resolve(&cmd);
+    let chat = crate::chat_ids::start(&cmd).map(|(chat, flags)| {
+        argv.extend(flags);
+        chat
+    });
+    argv.extend(["-n".into(), LABEL.into(), "--append-system-prompt-file".into()]);
+    argv.extend([guide::file()?.display().to_string(), first_message(&me)]);
+    let (session, block) = run_in_own_session(SESSION, "Chief", &dir, LABEL, &argv)?;
+    let rec = keep(&session, &block, chat)?;
+    told_coordinators();
+    Ok(rec)
+}
+
+fn command() -> Res<Vec<String>> {
+    let cfg = inherited_config()?;
+    let own = strs(&cfg, "chief_cmd");
+    let cmd = if own.is_empty() { strs(&cfg, "coordinator_cmd") } else { own };
+    if !is_claude(&cmd) {
+        return fail(format!(
+            "the chief runs Claude Code only, and its command is `{}`: set `chief_cmd` in the global config.json to \
+             a claude command",
+            cmd.join(" ")
+        ));
+    }
+    Ok(cmd)
+}
+
+pub fn first_message(me: &str) -> String {
+    format!(
+        "You are the bullpen chief. The bullpen CLI is {me}. Run `{me} repos` and `{me} ls --all-repos`, then say \
+         in one short line that you are ready."
+    )
+}
+
+fn keep(session: &str, block: &str, chat: Option<String>) -> Res<Obj> {
+    let mut rec = Obj::new();
+    rec.insert("session".into(), json!(session));
+    rec.insert("block".into(), json!(block));
+    if let Some(chat) = chat {
+        rec.insert("chat".into(), json!(chat));
+        rec.insert("chat_at".into(), json!(iso_now_micro()));
+    }
+    rec.insert("started".into(), json!(iso_now_micro()));
+    save(&rec)?;
+    index_unowned(block, ROLE)?;
+    crate::persons::note_agent_process(&Agent::on_rex(session, block))?;
+    Ok(rec)
+}
+
+fn deny_writes() -> Res<()> {
+    let path = folder().join(crate::news::hook::FILE);
+    let mut settings = crate::news::hook::read(&path)?.unwrap_or_default();
+    let permissions = settings.entry("permissions").or_insert_with(|| json!({}));
+    let Some(permissions) = permissions.as_object_mut() else {
+        return fail(format!("{}: its permissions aren't an object", path.display()));
+    };
+    let deny = permissions.entry("deny").or_insert_with(|| json!([]));
+    let Some(deny) = deny.as_array_mut() else {
+        return fail(format!("{}: its permissions.deny isn't a list", path.display()));
+    };
+    let missing: Vec<&&str> = DENIED.iter().filter(|t| !deny.contains(&json!(t))).collect();
+    if missing.is_empty() && path.exists() {
+        return Ok(());
+    }
+    deny.extend(missing.into_iter().map(|t| json!(t)));
+    crate::news::hook::write(&path, &settings)
+}
+
+fn here() -> Res<i32> {
+    let block = std::env::var("REX_BLOCK").unwrap_or_default();
+    let session = std::env::var("REX_SESSION").unwrap_or_default();
+    if block.is_empty() || session.is_empty() {
+        return fail("--here needs REX_BLOCK and REX_SESSION (run it from the agent's own Rex pane)");
+    }
+    crate::persons::check_anywhere("making this pane the chief", crate::persons::SAY)?;
+    if crate::chat_ids::in_agy() {
+        return fail("the chief runs Claude Code only: this pane runs Antigravity");
+    }
+    let role = s(&block_entry(&block), "role").to_string();
+    if !role.is_empty() && role != ROLE {
+        return fail(format!(
+            "this pane is bullpen's already (its {role}'s): make the chief in a pane of its own"
+        ));
+    }
+    let rec = record();
+    if role == ROLE && s(&rec, "block") == block {
+        println!("the chief: this pane ({block}), already.");
+    } else {
+        if let Some(other) = running()? {
+            return fail(format!(
+                "the chief runs already, in {}: there is one for each state folder. Close its pane first",
+                s(&other, "block")
+            ));
+        }
+        deny_writes()?;
+        keep(&session, &block, crate::chat_ids::own())?;
+        told_coordinators();
+        println!("the chief: this pane ({block}).");
+    }
+    let me = self_bin().display().to_string();
+    println!("Run `{me} chief guide` to read the chief's guide, and follow it.");
+    Ok(0)
+}
+
+fn told_coordinators() {
+    crate::guide::tell_guide_changes_everywhere();
+}

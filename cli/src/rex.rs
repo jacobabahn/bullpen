@@ -191,6 +191,43 @@ pub fn rex_run(session: &str, cwd: &Path, label: &str, argv: &[String], focus: b
     first_block(&run(&cmd, true)?.stdout)
 }
 
+pub fn run_in_own_session(name: &str, window: &str, cwd: &Path, label: &str, argv: &[String]) -> Res<(String, String)> {
+    if let Some(session) = session_named(name)? {
+        let block = rex_run(&session, cwd, label, argv, true)?;
+        return Ok((session, block));
+    }
+    let mut cmd = vec![rex(), "new".into(), name.into(), "--json".into()];
+    cmd.extend(["--window".into(), window.into(), "-c".into()]);
+    cmd.push(cwd.display().to_string());
+    cmd.push("--".into());
+    cmd.extend(with_state(argv));
+    let out = run(&cmd, true)?.stdout;
+    let v: Value = match serde_json::from_str(&out) {
+        Ok(v) => v,
+        Err(e) => return bullpen_core::fail(format!("rex new said what isn't JSON: {e}")),
+    };
+    let session = v.get("session_id").and_then(Value::as_str);
+    let block = v.pointer("/initial_windows/0/block_ids/0").and_then(Value::as_str);
+    match (session, block) {
+        (Some(s), Some(b)) => Ok((s.into(), b.into())),
+        _ => bullpen_core::fail("rex new said no session or block"),
+    }
+}
+
+fn session_named(name: &str) -> Res<Option<String>> {
+    let p = run(&[rex(), "ls".into(), "--json".into()], false)?;
+    let v: Value = serde_json::from_str(&p.stdout).unwrap_or(Value::Null);
+    let sessions = v.get("sessions").and_then(Value::as_array);
+    let found = sessions
+        .into_iter()
+        .flatten()
+        .find(|x| x.get("label").and_then(Value::as_str) == Some(name));
+    Ok(found
+        .and_then(|x| x.get("session_id"))
+        .and_then(Value::as_str)
+        .map(String::from))
+}
+
 /// The first of block_ids in what `rex run` or `rex split` printed.
 pub fn first_block(out: &str) -> Res<String> {
     let v: Value = match serde_json::from_str(out) {

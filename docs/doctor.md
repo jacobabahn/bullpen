@@ -24,7 +24,7 @@ isn't a failure). It checks:
   With `BULLPEN_BOARD` or `BULLPEN_WEB` set, the program it names only has to be
   executable; a copy of bullpen with no `web/` has no web server to build (`--`)
 - the keys are in your Rex config: Rex lists the `bullpen_next`, `bullpen_board`,
-  `bullpen_coordinator`, `bullpen_jump` and `bullpen_mission` actions (`rex actions`). With some of them
+  `bullpen_coordinator`, `bullpen_jump`, `bullpen_mission` and `bullpen_chief` actions (`rex actions`). With some of them
   listed and one missing, the line is there but Rex loaded an older `keys.lua`: the
   fix is `rex config reload`. With none listed, it's `bullpen keys --install`
 - the watcher is running, from the current `watch.lua` and bullpen build (the build's

@@ -168,8 +168,8 @@ class CliTest(BullpenTest):
             {"name": n, "source": "/x/lua/keys.lua:62"}
             for n in ("bullpen_next", "bullpen_board", "bullpen_coordinator")]}))
         _, lines = self.doctor()
-        self.assertEqual(lines["keys"], ("FAIL", "bullpen_jump, bullpen_mission missing: Rex loaded an older keys.lua. "
-                                                 "Run `rex config reload`"))
+        self.assertEqual(lines["keys"], ("FAIL", "bullpen_jump, bullpen_mission, bullpen_chief missing: Rex loaded an "
+                                                 "older keys.lua. Run `rex config reload`"))
 
     def keys_install(self, ok=True):
         self.env.pop("REX_CONFIG", None)

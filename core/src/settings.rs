@@ -148,6 +148,7 @@ pub static SETTINGS: &[Setting] = &[
     Setting { help: "the gh program, if not the one on PATH; BULLPEN_GH wins (\"\" clears it)", metavar: Some("PATH"), none: Some("gh on PATH"), clears: true, ..base("gh", Null, Some("Tasks"), Text) },
     base("worker", List(&AGENT), Some("Agents"), File),
     base("coordinator_cmd", List(&AGENT), Some("Agents"), File),
+    Setting { global_only: true, ..base("chief_cmd", Null, Some("Agents"), File) },
     base("reviewer", List(&AGENT), Some("Agents"), File),
     base("tour", List(&["claude"]), Some("Agents"), File),
     Setting { help: "new workers as capsules in the coordinator's tab (float), as capsules in one workers tab (tab), a tab each (tabs), or in the background: in no tab until `go` shows one", choices: Some(&PLACES), ..base("workers", Str("float"), Some("Agents"), Choice) },

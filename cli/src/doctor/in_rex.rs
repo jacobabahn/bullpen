@@ -9,12 +9,13 @@ use serde_json::Value;
 
 pub(super) const CHECKS: &[DoctorCheck] = &[KEYS, WATCHER];
 
-const KEY_ACTIONS: [&str; 5] = [
+const KEY_ACTIONS: [&str; 6] = [
     "bullpen_next",
     "bullpen_board",
     "bullpen_coordinator",
     "bullpen_jump",
     "bullpen_mission",
+    "bullpen_chief",
 ];
 
 const KEYS: DoctorCheck = DoctorCheck {

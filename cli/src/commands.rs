@@ -49,6 +49,7 @@ pub const COMMANDS: &[Command] = &[
     c("_sharpness_sample", INTERNAL, "", crate::stepper::look::sample::cmd_sharpness_sample),
     c("tour-comment", YOU, "draft comments on a tour's steps: add, list (no STEP) or remove", crate::tours::comments::cmd_tour_comment),
     c("stats", YOU, "where tasks' time went: one task's timeline and totals, or the totals across closed tasks", crate::stats::cmd_stats),
+    c("chief", YOU, "the chief: one agent that reads every repository and delegates to their coordinators, in a Rex session of its own (cmd+; h); up, tell, guide", crate::chief::cmd_chief),
     c("mission", YOU, "mission control: every repository on one screen, in a Rex session of its own (cmd+; m)", crate::mission::cmd_mission),
     c("web", YOU, "every coordinator and task as a page, for a browser on your tailnet: serves it on a Unix socket for `tailscale serve` (see docs/web.md)", crate::web::cmd_web),
     c("repos", YOU, "every repository bullpen knows, a line each: its coordinators, alive or gone, and what needs you, what's ready, what's running", crate::repos::cmd_repos),

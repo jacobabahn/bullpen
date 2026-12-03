@@ -7,12 +7,11 @@
 
 use crate::args::{flag, value, Arg, Args};
 use crate::board::board_exe;
-use crate::rex::{alive, rex_focus, rex_run, with_state};
+use crate::rex::{alive, rex_focus, run_in_own_session};
 use bullpen_core::json::{dumps, read_obj, s, Obj};
-use bullpen_core::paths::{rex, self_bin, state, user_home};
-use bullpen_core::proc::run;
+use bullpen_core::paths::{self_bin, state, user_home};
 use bullpen_core::{fail, Res};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 
@@ -74,47 +73,11 @@ fn save(session: &str, block: &str) -> Res<()> {
 }
 
 fn argv() -> Vec<String> {
-    with_state(&[self_bin().display().to_string(), "mission".into(), "--here".into()])
+    vec![self_bin().display().to_string(), "mission".into(), "--here".into()]
 }
 
-/// Start mission control: in a new tab of the `mission` session when there is one (its
-/// pane was closed, or Rex restarted it), else in a new session of that name.
 fn start() -> Res<(String, String)> {
-    if let Some(session) = session_id()? {
-        let block = rex_run(&session, std::path::Path::new(&user_home()), LABEL, &argv(), true)?;
-        return Ok((session, block));
-    }
-    let mut cmd = vec![rex(), "new".into(), SESSION.into(), "--json".into()];
-    cmd.extend(["--window".into(), "Mission".into(), "-c".into()]);
-    cmd.push(user_home());
-    cmd.push("--".into());
-    cmd.extend(argv());
-    let out = run(&cmd, true)?.stdout;
-    let v: Value = match serde_json::from_str(&out) {
-        Ok(v) => v,
-        Err(e) => return fail(format!("rex new said what isn't JSON: {e}")),
-    };
-    let session = v.get("session_id").and_then(Value::as_str);
-    let block = v.pointer("/initial_windows/0/block_ids/0").and_then(Value::as_str);
-    match (session, block) {
-        (Some(s), Some(b)) => Ok((s.into(), b.into())),
-        _ => fail("rex new said no session or block"),
-    }
-}
-
-/// The ID of the session labelled `mission`, if there is one.
-fn session_id() -> Res<Option<String>> {
-    let p = run(&[rex(), "ls".into(), "--json".into()], false)?;
-    let v: Value = serde_json::from_str(&p.stdout).unwrap_or(Value::Null);
-    let sessions = v.get("sessions").and_then(Value::as_array);
-    let found = sessions
-        .into_iter()
-        .flatten()
-        .find(|x| x.get("label").and_then(Value::as_str) == Some(SESSION));
-    Ok(found
-        .and_then(|x| x.get("session_id"))
-        .and_then(Value::as_str)
-        .map(String::from))
+    run_in_own_session(SESSION, "Mission", std::path::Path::new(&user_home()), LABEL, &argv())
 }
 
 /// `--here`: the board's program as mission control, in this terminal.

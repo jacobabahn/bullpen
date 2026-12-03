@@ -572,7 +572,7 @@ class BullpenTest(unittest.TestCase):
         (self.fake / "actions.json").write_text(json.dumps({"actions": [
             {"name": n, "source": "/x/lua/keys.lua:62"}
             for n in ("bullpen_next", "bullpen_board", "bullpen_coordinator", "bullpen_jump",
-                      "bullpen_mission")]}))
+                      "bullpen_mission", "bullpen_chief")]}))
         board = self.fake / "board"
         board.write_text("#!/bin/sh\n")
         board.chmod(0o755)

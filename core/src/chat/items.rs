@@ -38,7 +38,6 @@ pub enum Kind {
     Coordinator {
         text: String,
     },
-    /// What the chief said, by `say` from its pane (`Chief: ` taken off).
     Chief {
         text: String,
     },

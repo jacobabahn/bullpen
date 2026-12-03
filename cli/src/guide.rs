@@ -3,7 +3,8 @@
 //! The guide is `prompts/coordinator.md` with the sections that apply to the repo put
 //! in at its `{{sections}}` line, each from a file of its own in `prompts/coordinator/`
 //! (SECTIONS): how news arrives when it isn't typed, pull requests, auto-accept, pickup,
-//! GitHub issues, other coordinators. So a repo's guide changes with its settings.
+//! GitHub issues, other coordinators, and the chief while one runs. So a repo's guide
+//! changes with its settings, and when a chief starts.
 //!
 //! A coordinator gets its guide once, in its system prompt or by reading `bullpen guide`
 //! (`up --here`), and can't load it again. Each records the hash of the guide it was
@@ -108,7 +109,10 @@ const SECTIONS: &[(&str, &str, fn(&Repo, &Asked) -> Res<bool>)] = &[
     ("pickup", "Pickup", |r, _| Ok(on(r, "pickup"))),
     ("issues", "GitHub issues", |r, _| Ok(on(r, "issues"))),
     ("others", "Other coordinators", |r, _| Ok(coordinators(r).len() > 1)),
+    ("chief", CHIEF, |_, _| crate::chief::runs()),
 ];
+
+const CHIEF: &str = "The chief";
 
 fn on(repo: &Repo, key: &str) -> bool {
     truthy(repo.cfg.get(key))
@@ -310,9 +314,13 @@ fn sections_news(gone: &[String], came: &[Section]) -> Option<(String, Vec<Strin
         _ => format!(", and its sections {} no longer apply", names(gone.iter().collect())),
     };
     let one = came.len() == 1;
+    let why = match came.iter().all(|(h, _)| h == CHIEF) {
+        true => "now that the chief runs",
+        false => "with this repo's settings",
+    };
     let line = format!(
-        "Your coordinator guide changed with this repo's settings: it has the section{} {} now{and}. Read {} \
-         below and follow it from now on:",
+        "Your coordinator guide changed {why}: it has the section{} {} now{and}. Read {} below and follow it from \
+         now on:",
         if one { "" } else { "s" },
         names(came.iter().map(|(h, _)| h).collect()),
         if one { "it" } else { "them" }
