@@ -41,6 +41,15 @@ pub enum Request {
         n: u64,
         target: Target,
     },
+    Tour {
+        n: u64,
+        target: Target,
+    },
+    TourStep {
+        n: u64,
+        step: usize,
+        target: Target,
+    },
 }
 
 pub enum Incoming {
@@ -55,6 +64,15 @@ pub enum Incoming {
     Diff {
         n: u64,
         change: Result<Value, String>,
+    },
+    Tour {
+        n: u64,
+        tour: Result<Value, String>,
+    },
+    TourStep {
+        n: u64,
+        step: usize,
+        got: Result<Value, String>,
     },
     Event {
         generation: u64,
@@ -76,6 +94,15 @@ pub enum Posted {
     Send { n: u64, turn: u64 },
     Press(Press),
     Act(Target),
+    Tour { n: u64, saved: Saved },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Saved {
+    Place,
+    Comment(usize),
+    Ask,
+    Removed,
 }
 
 #[derive(Clone, Default)]
@@ -231,7 +258,20 @@ fn fetch(base: &str, r: Request) -> Incoming {
                 change: read_json(base, &url),
             }
         }
+        Request::Tour { n, target } => Incoming::Tour {
+            n,
+            tour: read_json(base, &tour_url(base, &target)),
+        },
+        Request::TourStep { n, step, target } => Incoming::TourStep {
+            n,
+            step,
+            got: read_json(base, &format!("{}?step={step}", tour_url(base, &target))),
+        },
     }
+}
+
+fn tour_url(base: &str, target: &Target) -> String {
+    format!("{base}/api/tour/{}/{}", enc(&target.repo), enc(&target.id))
 }
 
 fn get(base: &str, url: &str) -> Result<(u16, Vec<u8>), String> {

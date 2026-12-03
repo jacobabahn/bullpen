@@ -2,8 +2,8 @@
 //! head.js, act.js): the strip above the message box, with where the task stands and the
 //! action that moves it on; `⋯` in the header, whose menu has Drop; the question Accept and
 //! Drop ask first, under the header on the right, red when it's risky; and what an action
-//! said, over the message box for a few seconds. The state is acts.rs's; Diff opens diff.rs's
-//! drawer.
+//! said, over the message box for a few seconds (over the tour's foot while it's open). The
+//! state is acts.rs's; Diff opens diff.rs's drawer, Tour the tour (touring.rs).
 
 use rune::tok::type_;
 use rune::{Align, Color, El, Side, TextStyle, Tx, col, el, row, text};
@@ -50,7 +50,8 @@ pub fn view(st: &App, p: &Pal) -> Option<El> {
             .border(1.0, edge)
             .center_y()
             .child(words.key("strip/words").grow(1.0).shrink().min_w(0.0))
-            .children(acts::diffs(&r.status).then(|| diff_button(busy, p)))
+            .children(acts::diffs(&r.status).then(|| quiet_button("diff", "Diff", busy, p)))
+            .children(acts::tours(&r.status).then(|| quiet_button("tour", "Tour", busy, p)))
             .children(act.map(|act| button(act, busy, p))),
     )
 }
@@ -152,29 +153,39 @@ fn button(act: Act, busy: Option<&str>, p: &Pal) -> El {
     b.on_press_tx(move |s: &mut App, tx| s.choose(action, tx))
 }
 
-fn diff_button(busy: Option<&str>, p: &Pal) -> El {
-    let b = row()
-        .key("strip/diff")
+fn quiet_button(action: &'static str, label: &'static str, busy: Option<&str>, p: &Pal) -> El {
+    let own = busy == Some(action);
+    let words = if own { acts::doing(action) } else { label };
+    let mut b = row()
+        .key(format!("strip/{action}"))
         .role("button")
-        .label("Diff")
+        .label(words)
         .focusable(busy.is_none())
         .disabled(busy.is_some())
+        .gap(6.0)
         .px(12.0)
         .py(5.0)
         .radius(8.0)
         .fill(p.raised)
         .border(1.0, p.line2)
-        .center_y()
-        .child(
-            text("Diff")
-                .font(bold())
-                .color(if busy.is_some() { p.ink3 } else { p.ink }),
-        );
+        .center_y();
+    if own {
+        b = b.child(mark("working", p));
+    }
+    b = b.child(
+        text(words)
+            .font(bold())
+            .color(if busy.is_some() { p.ink3 } else { p.ink }),
+    );
     if busy.is_some() {
         return b;
     }
-    b.on_press_tx(|s: &mut App, tx| {
-        s.open_diff(tx);
+    b.on_press_tx(move |s: &mut App, tx| {
+        if action == "tour" {
+            s.open_tour(tx);
+        } else {
+            s.open_diff(tx);
+        }
     })
 }
 
@@ -308,7 +319,12 @@ fn confirm(st: &App, p: &Pal) -> Option<El> {
                 .child(answer("confirm/no", "Cancel", p.page, p.ink, p, false))
                 .child(answer("confirm/yes", q.verb, yes_fill, p.page, p, true)),
         )
-        .anchored("head", Side::Bottom, Align::End, 8.0)
+        .anchored(
+            if st.tour.open.is_some() { "tour/head" } else { "head" },
+            Side::Bottom,
+            Align::End,
+            8.0,
+        )
         .on_escape(|s: &mut App, tx| s.confirmed(false, tx));
     Some(c)
 }
@@ -342,6 +358,11 @@ fn toast(st: &App, p: &Pal) -> Option<El> {
             .radius(10.0)
             .fill(fill)
             .child(text(&t.text).font(type_::BODY).color(ink).wrap())
-            .anchored("dock", Side::Top, Align::Center, 8.0),
+            .anchored(
+                if st.tour.open.is_some() { "tour/foot" } else { "dock" },
+                Side::Top,
+                Align::Center,
+                8.0,
+            ),
     )
 }

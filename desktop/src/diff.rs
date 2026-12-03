@@ -106,6 +106,7 @@ pub fn view(st: &App, p: &Pal) -> Option<El> {
             *p,
             vec![files(c, p)],
             after(c, &d.target, p),
+            true,
         ),
     };
     let wide = rune::memo::layout("main").map_or(WIDE, |r| r[2].min(WIDE));

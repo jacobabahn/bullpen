@@ -48,6 +48,10 @@ pub fn diffs(status: &str) -> bool {
     matches!(status, "ready" | "finished" | "review" | "stopped")
 }
 
+pub fn tours(status: &str) -> bool {
+    matches!(status, "ready" | "review")
+}
+
 pub fn drops(status: &str) -> bool {
     matches!(status, "todo" | "stopped" | "ready" | "finished")
 }
@@ -58,6 +62,8 @@ pub fn doing(action: &str) -> &'static str {
         "drop" => "Dropping…",
         "start" => "Starting…",
         "resume" => "Resuming…",
+        "tour" => "Writing a tour…",
+        "send" => "Sending comments…",
         _ => "Working…",
     }
 }
@@ -97,12 +103,20 @@ pub struct Toast {
     until: f64,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ended {
+    pub target: Target,
+    pub action: String,
+    pub ok: bool,
+}
+
 #[derive(Default)]
 pub struct Acts {
     running: HashMap<String, Running>,
     pub confirm: Option<Confirm>,
     pub toast: Option<Toast>,
     pub menu: bool,
+    pub ended: Vec<Ended>,
 }
 
 impl Acts {
@@ -276,6 +290,11 @@ impl Acts {
             (false, _) => format!("{}: {}", target.id, s(&d["error"])),
         };
         self.say(text, !ok, clock);
+        self.ended.push(Ended {
+            target: target.clone(),
+            action: s(&d["action"]),
+            ok,
+        });
         (s(&d["action"]) == "drop" && d["force"] == true).then(|| Confirm {
             action: "drop".into(),
             target,
@@ -296,7 +315,7 @@ impl Acts {
         here
     }
 
-    fn say(&mut self, text: String, bad: bool, clock: f64) {
+    pub fn say(&mut self, text: String, bad: bool, clock: f64) {
         let until = clock + if bad { SHOWN_BAD } else { SHOWN };
         self.toast = Some(Toast { text, bad, until });
     }

@@ -218,3 +218,35 @@ fn a_question_asked_over_another_keeps_its_guard_and_where_the_keyboard_goes_bac
     assert!(a.too_soon(7.5), "another question in its place is a change too");
     assert_eq!(a.confirm.as_ref().and_then(|c| c.from.as_deref()), Some("strip/accept"));
 }
+
+#[test]
+fn a_ready_task_or_one_in_review_has_a_tour_which_writes_and_sends_slowly() {
+    let touring: Vec<_> = ["ready", "review", "finished", "stopped", "todo", "working"]
+        .into_iter()
+        .filter(|st| tours(st))
+        .collect();
+    assert_eq!(touring, ["ready", "review"]);
+    assert_eq!((doing("tour"), doing("send")), ("Writing a tour…", "Sending comments…"));
+}
+
+#[test]
+fn only_our_own_ends_are_noted_whenever_their_done_comes() {
+    let mut a = Acts::default();
+    let r = row("ready");
+    a.run(&r.target, "send", json!({}), 0.0);
+    let sent = json!({"act": "s1.2", "repo": "orchard", "task": "OR-2", "action": "send", "ok": true});
+    a.done(&sent, 0.5);
+    assert!(a.ended.is_empty(), "its answer hasn't come");
+    a.answered(&r.target, running("s1.2"), 0.6);
+    assert_eq!(
+        a.ended,
+        [Ended {
+            target: r.target.clone(),
+            action: "send".into(),
+            ok: true
+        }]
+    );
+    a.ended.clear();
+    a.done(&sent, 0.7);
+    assert!(a.ended.is_empty(), "another page's");
+}

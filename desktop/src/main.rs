@@ -25,6 +25,10 @@ mod sse;
 mod strip;
 mod suggest;
 mod theme;
+mod tour;
+mod tour_end;
+mod tour_view;
+mod touring;
 mod width;
 mod words;
 
@@ -75,6 +79,7 @@ fn main() {
     app.init(move || App {
         width: width::Width::kept_in(settings::path()),
         order: order::Order::kept_in(settings::path()),
+        tour: tour::Tours::kept_in(settings::path()),
         ..App::new(base)
     })
     .on_ready(move |_| handle.update(|s, _| s.connect()))

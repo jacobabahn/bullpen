@@ -2,7 +2,8 @@
 //! (your messages and the coordinator's as bubbles, what the agent said as Markdown, each run
 //! of tool calls as one line that opens on a press, dividers, errors), what's sent until its
 //! item comes and the cards that ask (dock.rs), and the working line; the message box under
-//! it. The header's ⋯ is strip.rs's. Older items load when it's scrolled to the top.
+//! it. The header's ⋯ is strip.rs's. Older items load when it's scrolled to the top. The
+//! tour, open, takes the place of all of it (tour_view.rs).
 
 use rune::tok::type_;
 use rune::{El, ScrollSpec, col, el, row, text};
@@ -15,23 +16,20 @@ use crate::dock;
 use crate::model::{Chat, arr, row_for, s};
 use crate::strip;
 use crate::theme::Pal;
+use crate::tour_view;
 
 pub fn view(st: &App, p: &Pal, kit: &Kit) -> El {
+    let main = col().key("main").grow(1.0).h_full().min_w(0.0).min_h(0.0).fill(p.page);
+    if let Some(tour) = tour_view::view(st, p, kit) {
+        return main.child(tour);
+    }
     let body = match &st.chat {
         ChatState::Empty => note("Pick a coordinator or a task.", p),
         ChatState::Loading => note("Reading the chat…", p),
         ChatState::Failed(why) => note(&format!("The chat couldn't be read: {why}"), p),
         ChatState::Ready(chat) => items(st, chat, p, kit),
     };
-    let main = col()
-        .key("main")
-        .grow(1.0)
-        .h_full()
-        .min_w(0.0)
-        .min_h(0.0)
-        .fill(p.page)
-        .child(header(st, p))
-        .child(body);
+    let main = main.child(header(st, p)).child(body);
     let main = match &st.selected {
         Some(target) => main.child(dock::view(st, target, p)),
         None => main,

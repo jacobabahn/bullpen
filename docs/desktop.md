@@ -3,7 +3,7 @@
 `desktop/` is a native window on [bullpen web](web.md), built with
 [Rune](https://github.com/anomalyco/rune), the Rust UI framework OpenCode's desktop app
 uses. It was made to judge Rune, not to replace the page: it reads, sends messages and
-answers, runs a task's actions and shows its diff, as the page does. How to build and run it, on a Mac too, is in
+answers, runs a task's actions and shows its diff and its tour, as the page does. How to build and run it, on a Mac too, is in
 [`desktop/README.md`](../desktop/README.md).
 
 - **Left**, the sidebar, as bullpen web's page draws it (`web/src/page/side.js`,
@@ -15,11 +15,12 @@ answers, runs a task's actions and shows its diff, as the page does. How to buil
   and copied. Scrolled to the top, it reads the 200 items before.
 - **The message box** under the chat, and the cards that ask at its end: see
   [Sending](#sending). Over it, the task's strip: see [The task's actions](#the-tasks-actions).
-  Over the chat's right side, a task's diff: see [The diff](#the-diff).
+  Over the chat's right side, a task's diff: see [The diff](#the-diff). In the place of all of
+  it, a task's tour: see [The tour](#the-tour).
   In it, when it's empty, what Claude Code suggests: see [The suggested
   message](#the-suggested-message).
-- **Not in it**: Tour and Open in Rex (left out for now), `>_`, a queued message's
-  Send now, the reviewer's chat, and the page's letter keys but `a` and `v`; in the sidebar, the
+- **Not in it**: Open in Rex (left out for now), `>_`, a queued message's
+  Send now, the reviewer's chat, and the page's letter keys but `a`, `v` and `g`; in the sidebar, the
   page's Jump to… box, its theme and help buttons, and the keys that go through it.
 - **Light and dark** follow the system, in Bullpen's colours from `web/src/page/themes.css`.
 
@@ -101,14 +102,16 @@ and the keys):
 
 ## What it keeps
 
-The sidebar's width and the sections' order, in `settings.json` in the platform's place for
+The sidebar's width, the sections' order and the tour's ticks, in `settings.json` in the platform's place for
 an app's settings:
 `~/Library/Application Support/bullpen-desktop/` on a Mac, `%APPDATA%\bullpen-desktop\` on
 Windows, and `$XDG_CONFIG_HOME/bullpen-desktop/` (or `~/.config/bullpen-desktop/`) elsewhere
 (`desktop/src/settings.rs`). The width is written when a drag, a key or a double-click sets
 a new one, and the order (`order`: each section's key, its state folder and coordinator, with
 when it was last listed as one was moved) when a section is moved or Default order pressed;
-the server's order is kept as none. Both are read at the start. A file that's missing or
+the server's order is kept as none; the ticks (`tour_ticks`: each tour's key, its task and
+commit, with the steps ticked) when one is ticked or unticked, the latest 50 tours'. They're
+read at the start. A file that's missing or
 can't be read, or a width under 260, means the usual 356 and the server's order. One that
 can't be written leaves them as they are for the run.
 
@@ -158,10 +161,11 @@ As the page has them ([web/src/page/strip.js](../web/src/page/strip.js), `head.j
 - **The strip** above the message box, for a task with something to decide: where it stands
   on the left (a ready or finished one's risk, its size and its pull request or "Local
   branch"; the others' words, as its row says them) and on the right **Diff** (a ready,
-  finished, stopped or in-review task: see [The diff](#the-diff)), then the action that moves
-  it on: **Accept** for a ready task, **Close** for a finished one, **Start** for a queued
-  one, **Resume** for a stopped one; one in review has Diff alone. A ready or finished one's
-  strip is green, a stopped one's has a red edge. Tour isn't in it yet.
+  finished, stopped or in-review task: see [The diff](#the-diff)), **Tour** (a ready or
+  in-review task: see [The tour](#the-tour)), then the action that moves it on: **Accept** for
+  a ready task, **Close** for a finished one, **Start** for a queued one, **Resume** for a
+  stopped one; one in review has Diff and Tour. A ready or finished one's strip is green, a
+  stopped one's has a red edge.
 - **`⋯`** at the header's right, for a queued, stopped, ready or finished task: its menu has
   **Drop**. Esc or a press outside closes it. Open in Rex isn't in it yet.
 - **Accept and Drop ask first**, in the board's words from the snapshot's `confirm`, in a
@@ -182,7 +186,7 @@ As the page has them ([web/src/page/strip.js](../web/src/page/strip.js), `head.j
   taken at once.
 - **`a`** asks to accept (or close) the task that's open, as the page's key does, from
   anywhere but a text field: in the message box it's a letter typed. Esc leaves the box.
-  While a question shows, or the diff, it does nothing; Drop chosen from `⋯` meanwhile asks in its place,
+  While a question shows, or the diff or the tour, it does nothing; Drop chosen from `⋯` meanwhile asks in its place,
   keeping where the keyboard goes back to, and counts as a change of what it says.
 - **Running.** Each posts `accept`, `start`, `resume` or `drop` (`{"force": true}` to drop
   anyway), which answers `{ok, running: true, act}` at once. While it runs, the row's mark
@@ -235,6 +239,62 @@ from the page](web.md#acting-from-the-page)), in `desktop/src/diff.rs` (the draw
   fractions of the way from the page to the green or red, in OKLab), which can't be given
   `themes.css`'s fills (dark, an added line would be `#202c25`, not `#1c3326`).
 
+## The tour
+
+As the page has it ([web/src/page/tour.js](../web/src/page/tour.js); [The tour](web.md#the-tour)
+and [guided tours](tours.md)), in `desktop/src/tour.rs` (what it holds), `touring.rs` (what's
+pressed, read and posted), `tour_view.rs` and `tour_end.rs` (drawn):
+
+- **Tour** in the strip of a ready task or one in review, or **`g`** from anywhere but a text
+  field, opens it in the chat's place: the header, the chat and the message box give way to it,
+  the sidebar stays. While one of the task's actions runs it can't be opened, as Tour can't be
+  pressed. **Esc** or the back arrow goes back to the chat, the keyboard back where it was when it
+  opened (Tour, say), or in the message box when it was nowhere. Opening another chat closes it.
+- **At the top** the task's title, "OR-15 · Tour, step 2 of 3" ("Tour, the end" after the last
+  step), the back arrow, and a mark for each step: the accent where it is, darker for one seen,
+  light for one not yet. Pressing one goes there. A screen reader has each as "Step 2: The gate
+  opens wider (seen)", and the one it's on as the current step.
+- **A step** is its title, its note (the server's `html`, made Markdown as an agent's words in
+  the chat are), what to check in an amber box when it has a check, your drafts on it with
+  Remove, and its comment box; beside them, in a column of 400 pt, its code, from
+  `GET /api/tour/{repo}/{id}?step=N`, drawn as the diff's is (`code.rs`: numbered in the new
+  file, on green and red, lines that don't wrap); under them when the main part is 760 pt or
+  less. A step's code is read when it's reached, and the next one's ahead, once while the tour
+  is open; "Reading its code…" meanwhile, and "No code: its worktree is gone." for a step with
+  none.
+- **Moving.** Back and Next at the foot, Next naming the next step ("Next: the end" on the
+  last), and `→` `j`, `←` `k` (held, they move once). Each move posts `place` with the step (one
+  past the last is the end), so the tour opens there again, here, on the page or on the board;
+  opening it posts it too, which marks it toured. It opens at the place the server gives (`at`),
+  the steps before it counted as seen. The keyboard stays on what had it if that's still there,
+  else goes to the code (where ↑ ↓ scroll; ← → move between steps, as on the page) or, at the
+  end, to what scrolls.
+- **Comments.** Comment or `c` opens a box under the note, with the keyboard: ⏎ adds what's in
+  it as a draft (`comment`, its lines kept), ⇧⏎ is a new line, Esc or Cancel drops it. Each step
+  keeps its own box, and what's typed in it, while the tour is open. Remove posts `uncomment`.
+  Each reads the tour again; one that fails says why over the foot, and what was typed stays.
+- **The end**: "That's the whole change", every check as a tick list, each with its step (pressed,
+  it goes there) and **Ask the worker**, which adds a draft on that step ("Before this is
+  accepted, please check: …") and then says Asked. Then every draft, with its step, and
+  **Send comments** (`send`: it can't be pressed while it runs; sent, the tour closes, the task
+  working again, and one that failed reads the tour again) and **Accept**, or **Accept anyway**
+  with comments, which asks first as the strip's Accept does, the question under the tour's top.
+  A yes closes the tour and runs as the strip's would. A task in review has no Accept.
+- **Ticks** are the app's own, as the page's are the browser's, never bullpen's: kept per tour
+  (the task and the tour's commit) in `settings.json`, the latest 50 tours' (see [What it
+  keeps](#what-it-keeps)).
+- **A tour that isn't there yet** says so in the same place: "Reading its tour…"; with none, or
+  a failed one, opening it starts writing one (`tour`, "A tour is being written. It opens here
+  once it's written."), read again when its `done` comes or the snapshot says the task's tour
+  isn't being written any more; then it opens at its first step, or says it failed ("Its tour
+  failed: …", in red). A stale one says "This tour is of older code: …" over its steps, in
+  amber, and they still step. One that can't be read says why, in red.
+- Where it isn't the page's: when narrow, the note takes up to 45% of the height and scrolls by
+  itself, and the code has the rest, where the page scrolls them as one; there's no "2 files, 3
+  hunks in this step: scroll for the rest" at the code's foot; the code is one list with a header
+  for each file, as the diff drawer's, not a box for each file; and a ticked check isn't struck
+  through. While it's open, `a` and `v` do nothing, as the page's letters do.
+
 ## The suggested message
 
 As the page shows it ([web/src/page/suggest.js](../web/src/page/suggest.js); [The suggested
@@ -255,9 +315,10 @@ Tab takes it, Escape puts it away."), not said aloud as it comes, as the page's 
 
 It's a client of `bullpen web` as it runs, nothing changed there: `GET /api/chat/{repo}/{id}`
 for a chat's last page (and `?before=` for the one before), `GET /api/diff/{repo}/{id}` for
-a task's diff, `/events` for the rest
+a task's diff, `GET /api/tour/{repo}/{id}` (and `?step=N`) for its tour, `/events` for the rest
 ([What it serves](web.md#what-it-serves)), and `POST /api/act/{repo}/{id}/{action}` to send
-(`tell`, `reply`, `answer`) and act (`accept`, `start`, `resume`, `drop`). The server's address is `https://m7.tail745af4.ts.net:8445` unless `--server URL`
+(`tell`, `reply`, `answer`), act (`accept`, `start`, `resume`, `drop`) and tour (`tour`,
+`comment`, `uncomment`, `send`, `place`). The server's address is `https://m7.tail745af4.ts.net:8445` unless `--server URL`
 or `BULLPEN_DESKTOP_SERVER` says another; `tailscale serve` adds the login, so a GET needs
 nothing else.
 
@@ -312,14 +373,19 @@ certificates).
   answer, a refused drop asked again with `force`, one refused at once, one never done),
   when the suggestion shows and what Tab, → and Esc do with it, a change's rows and their
   numbers, the diff drawer's reading, what's late for it and where the keyboard goes back
-  to, and what a refused read says.
+  to, what a refused read says, and the tour: where it opens, what a move reads and posts, each
+  step's comment box, a comment and an Ask, what's late for it, a tour being written, written,
+  sent, another chat, where the keyboard goes, and the ticks kept and read back.
 - `python3 desktop/tests/check.py`, after a debug build: it starts a stand-in server
   (`desktop/tests/standin.py`, plain HTTP on 127.0.0.1, made-up content in the server's
   shapes, refusing a POST without the headers the server's check asks for, with the board's
   questions on each task, the slow actions answering `running` and then a `done` and a
   snapshot where the task moved on, a task's first drop without `force` refused, a
   suggestion for OR-15, and a diff with a file of each kind, a long line, a long hunk and
-  cut, one with no changes for LR-4 and one refused for MP-3; `--calm`, a snapshot where nothing needs you) and runs the app
+  cut, one with no changes for LR-4 and one refused for MP-3; a tour of three steps for OR-15,
+  with and without checks, a draft and a place, a stale one for MP-3, and `tour`, `comment`,
+  `uncomment`, `send` and `place`; `--calm`, a snapshot where nothing needs you, and OR-20 with no
+  tour, whose first one fails and whose next is written) and runs the app
   headless with Rune's tooling
   (`--realtime --script --tree`, and `--chrome` for what's under a Mac's window buttons): it
   presses rows, folds and opens sections, Done and Quiet, presses a count, scrolls the
@@ -337,7 +403,13 @@ certificates).
   (each state's Diff, `v` and where it's typed, the files and their marks, the hunks and
   their numbers, the colours light and dark, a long line scrolled sideways with the numbers
   held, what's built, a press on a file, Esc and ✕ and where the keyboard goes back, another
-  chat, no changes, a refusal, ↓, a narrow window), and checks the
+  chat, no changes, a refusal, ↓, a narrow window), takes the tour (`desktop/tests/check_tour.py`:
+  Tour in each state's strip, `g`, where it opens, the marks, `j` `k` → ←, the code beside the
+  note and under it when narrow, a comment with ⇧⏎ and ⏎, one dropped with Esc, Remove, the
+  end's checks, a tick and Ask the worker, a check's step, Esc and the back arrow and where the
+  keyboard goes, the place opened at again, every `place` posted, the ticks read back at the next
+  start, Send comments, a stale tour, a step with no code, Accept with its question, Cancel and
+  yes, a tour written that fails and then one written, dark), and checks the
   element trees, that reading only GETs, and every POST the stand-ins heard. The actions run
   against stand-ins of their own, as they change what the snapshot says. Each run has `HOME`,
   `XDG_CONFIG_HOME` and `APPDATA` in a scratch folder of its own, so it keeps its settings

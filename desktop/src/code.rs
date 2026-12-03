@@ -4,7 +4,8 @@
 //! don't wrap: the code scrolls sideways under the numbers, which stay. It reads the server's
 //! `{files, note, cut}` (web/src/diff.rs), which a task's diff and a tour step's code both are,
 //! and draws it as the rows of one of Rune's virtual lists, so a long change builds only what
-//! shows. diff.rs puts it in the Diff drawer; a tour step's code is the same shape.
+//! shows. diff.rs puts it in the Diff drawer, tour_view.rs a tour step's (where ← and → move
+//! between steps, as on the page, and don't scroll it).
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -226,6 +227,7 @@ pub fn view(
     p: Pal,
     above: Vec<El>,
     below: Vec<El>,
+    across: bool,
 ) -> El {
     let font = mono();
     let shown = rune::memo::layout(key).map_or(560.0, |r| r[2]);
@@ -260,19 +262,19 @@ pub fn view(
         .scroll_xy()
         .focusable(true)
         .on_scroll_offset(move |o| seen.set(o.offset))
-        .on_key(move |_: &mut App, ev: &KeyEvent, tx: &mut Tx| scroll_key(key, at.get(), ev, tx))
+        .on_key(move |_: &mut App, ev: &KeyEvent, tx: &mut Tx| scroll_key(key, at.get(), across, ev, tx))
         .child(content)
 }
 
-fn scroll_key(key: &str, at: [f32; 2], ev: &KeyEvent, tx: &mut Tx) -> bool {
+fn scroll_key(key: &str, at: [f32; 2], across: bool, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.shift {
         return false;
     }
     match ev.key {
         Key::Up => tx.scroll_to_y(key, (at[1] - STEP).max(0.0)),
         Key::Down => tx.scroll_to_y(key, at[1] + STEP),
-        Key::Left => tx.scroll_to_x(key, (at[0] - STEP).max(0.0)),
-        Key::Right => tx.scroll_to_x(key, at[0] + STEP),
+        Key::Left if across => tx.scroll_to_x(key, (at[0] - STEP).max(0.0)),
+        Key::Right if across => tx.scroll_to_x(key, at[0] + STEP),
         Key::Home => tx.scroll_to_y(key, 0.0),
         Key::End => tx.scroll_to_bottom(key),
         _ => return false,

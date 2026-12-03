@@ -1,7 +1,8 @@
 //! The app's state, and how what the server sends changes it: `poll` takes in what the
 //! network threads heard (net.rs) each time they wake the app, and opening a row reads its
 //! chat and then watches it. What the person sends (send.rs), presses on a prompt
-//! (prompt.rs) and the task's actions (acts.rs) are posted from here.
+//! (prompt.rs) and the task's actions (acts.rs) are posted from here; the tour's are
+//! touring.rs's.
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -23,6 +24,7 @@ use crate::sections::sections;
 use crate::send::{Kind, Post, Sends, Typed, wall_now};
 use crate::suggest::{Field, Suggest, Taken};
 use crate::theme::pal;
+use crate::tour::Tours;
 use crate::width::Width;
 
 const RETRY: f64 = 3.0;
@@ -77,6 +79,7 @@ pub struct App {
     pub suggest: Suggest,
     pub focus: Option<&'static str>,
     pub diff: Diff,
+    pub tour: Tours,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -124,6 +127,7 @@ impl App {
             suggest: Suggest::default(),
             focus: None,
             diff: Diff::default(),
+            tour: Tours::default(),
         }
     }
 
@@ -143,6 +147,7 @@ impl App {
 
     fn read(&mut self, target: Target) {
         self.diff.left(&target);
+        self.tour.left(&target);
         self.generation += 1;
         self.selected = Some(target.clone());
         self.chat = ChatState::Loading;
@@ -204,9 +209,16 @@ impl App {
                 true
             }
             Incoming::Diff { n, change } => self.diff.heard(n, change),
+            Incoming::Tour { n, tour } => {
+                let dos = self.tour.heard(n, tour);
+                self.tour_do(dos);
+                true
+            }
+            Incoming::TourStep { n, step, got } => self.tour.step_heard(n, step, got),
             Incoming::Event { name, data, .. } if name == "done" => {
                 let again = self.acts.done(&data, clock);
                 self.ask_again(again);
+                self.tour_ended();
                 true
             }
             Incoming::Event { generation, name, data } if generation == self.stream => self.event(&name, data, clock),
@@ -231,7 +243,9 @@ impl App {
                     Posted::Act(target) => {
                         let again = self.acts.answered(&target, answer, clock);
                         self.ask_again(again);
+                        self.tour_ended();
                     }
+                    Posted::Tour { n, saved } => self.tour_saved(n, saved, answer, clock),
                 }
                 true
             }
@@ -275,6 +289,7 @@ impl App {
                     self.fold.open_wanting(&sections(fleet));
                     let (row, entry) = (self.row(), self.entry().cloned());
                     self.acts.seen(row.as_ref(), entry.as_ref(), clock);
+                    self.tour_fleet();
                 }
                 self.heard_fleet();
                 true
@@ -511,17 +526,23 @@ impl App {
         if self.acts.confirm.is_some() {
             return;
         }
+        let ran = posted.is_some();
         if let Some(target) = target {
             self.post_act(&target, posted);
         }
+        let toured = from.as_deref().is_some_and(|k| k.starts_with("tour/"));
+        if ran && toured {
+            self.tour.close();
+        }
         match from {
             Some(key) if yes && key.starts_with("strip/") => tx.focus("say", false),
+            Some(_) if ran && toured => tx.focus("say", false),
             Some(key) => tx.focus(key, true),
             None => {}
         }
     }
 
-    fn post_act(&self, target: &Target, posted: Option<(String, Value)>) {
+    pub fn post_act(&self, target: &Target, posted: Option<(String, Value)>) {
         let (Some(net), Some((path, body))) = (&self.net, posted) else {
             return;
         };
@@ -590,12 +611,16 @@ pub fn key(s: &mut App, key: &KeyEvent, tx: &mut Tx) -> bool {
     if !bare || tx.text_focused() || s.acts.confirm.is_some() || s.diff.open.is_some() {
         return false;
     }
+    if s.tour.open.is_some() {
+        return crate::touring::key(s, key, tx);
+    }
     let Some(r) = s.row() else { return false };
     match &key.key {
         rune::Key::Text(t) if t == "a" && crate::acts::strip(&r.status).is_some_and(|a| a.action == "accept") => {
             s.choose("accept", tx)
         }
         rune::Key::Text(t) if t == "v" => return s.open_diff(tx),
+        rune::Key::Text(t) if t == "g" => return s.open_tour(tx),
         _ => return false,
     }
     true
@@ -643,6 +668,11 @@ fn acted(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
     let changed = s.acts.expire(clock);
     if let Some(due) = s.acts.wake() {
         tx.wake_at(due);
+    }
+    if let Some(key) = s.tour.focus.take()
+        && tx.focused().is_none_or(|k| k.starts_with("tour"))
+    {
+        tx.focus_when_shown(key, false);
     }
     if let Some(key) = s.focus.take() {
         if let Some(c) = s.acts.confirm.as_mut().filter(|c| c.from.is_none()) {

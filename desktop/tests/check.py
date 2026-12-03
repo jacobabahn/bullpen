@@ -10,112 +10,12 @@ folder of its own under the scratch one. No screenshots, never the real server. 
 """
 
 import json
-import os
-import socket
-import subprocess
-import sys
 import tempfile
-import time
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-APP = HERE.parent / "target" / "debug" / "bullpen-desktop"
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-def start_standin(port, log, *more):
-    proc = subprocess.Popen([sys.executable, "-I", str(HERE / "standin.py"), str(port), *more], stdout=log, stderr=subprocess.STDOUT)
-    for _ in range(50):
-        try:
-            socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
-            return proc
-        except OSError:
-            time.sleep(0.1)
-    proc.kill()
-    raise SystemExit("the stand-in didn't start")
-
-
-def run(port, tmp, name, events, theme, marks, more=(), settings=None, size="1180x760"):
-    script = tmp / f"{name}.json"
-    script.write_text(json.dumps({"events": events}))
-    tree = tmp / f"{name}.tree.json"
-    args = [str(APP), "--realtime", "--script", str(script), "--tree", str(tree), "--size", size, "--theme", theme, *more]
-    if marks:
-        args += ["--tree-at", ",".join(f"mark:{m}" for m in marks)]
-    home = str(tmp / "settings" / (settings or name))
-    env = dict(os.environ, BULLPEN_DESKTOP_SERVER=f"http://127.0.0.1:{port}", HOME=home, XDG_CONFIG_HOME=home, APPDATA=home)
-    out = subprocess.run(args, env=env, capture_output=True, text=True, timeout=120)
-    if out.returncode != 0:
-        raise SystemExit(f"{name}: the app exited {out.returncode}\n{out.stderr[-2000:]}")
-    trees = [json.loads((tmp / f"{name}.tree.{i}.json").read_text()) for i in range(len(marks))]
-    RUNS[name] = out.stderr
-    return trees + [json.loads(tree.read_text())]
-
-
-RUNS = {}
-
-
-def posted(log):
-    """The POSTs the stand-in heard: each one's path, with its body and headers."""
-    out = []
-    for line in log:
-        if line.startswith("POST "):
-            _, path, seen = line.split(" ", 2)
-            out.append(dict(json.loads(seen), path=path))
-    return out
-
-
-def label_of(tree, key):
-    return by_key(tree).get(key, {}).get("label")
-
-
-def text_of(tree, key):
-    return by_key(tree).get(key, {}).get("text")
-
-
-def by_key(tree):
-    """What's drawn, by its key: not what's on its way out."""
-    return {e["key"]: e for e in tree["elements"] if e.get("key") and not e.get("exiting")}
-
-
-def texts(tree):
-    return [e["text"] for e in tree["elements"] if e.get("text")]
-
-
-def under(tree, key):
-    path = by_key(tree)[key]["path"]
-    return [e for e in tree["elements"] if e["path"].startswith(path) and not e.get("exiting")]
-
-
-def state_of(tree, row):
-    """A row's state, as its mark says it ("working: Working")."""
-    marks = [e["label"] for e in under(tree, row) if e.get("key") == "row:mark"]
-    return marks[0].split(": ", 1)[1] if marks else None
-
-
-def mark_of(tree, row):
-    marks = [e["label"] for e in under(tree, row) if e.get("key") == "row:mark"]
-    return marks[0].split(": ", 1)[0] if marks else None
-
-
-def keyed(tree, row, key):
-    """The text of what's keyed `key` in a row."""
-    found = [e.get("text") for e in under(tree, row) if e.get("key") == f"row:{key}"]
-    return found[0] if found else None
-
-
-FAILED = []
-
-
-def check(what, ok):
-    print(("ok    " if ok else "FAIL  ") + what)
-    if not ok:
-        FAILED.append(what)
+from check_tour import tour_dark, touring, writing
+from headless import (APP, FAILED, RUNS, by_key, check, free_port, keyed, label_of, mark_of, own_standin, posted, run,
+                      start_standin, state_of, text_of, texts, under)
 
 
 def main():
@@ -166,6 +66,9 @@ def main():
         check("Diff reads the task's diff", any(line.startswith("GET /api/diff/orchard/OR-15") for line in heard))
         calm(tmp)
         acting(tmp)
+        touring(tmp)
+        tour_dark(tmp)
+        writing(tmp)
     if FAILED:
         raise SystemExit(f"{len(FAILED)} failed")
 
@@ -569,12 +472,6 @@ def calm(tmp):
     check("a finished one's mark is the board's", mark_of(end, "row/orchard/OR-21") == "finished")
 
 
-def own_standin(tmp, name, *more):
-    port = free_port()
-    log = open(tmp / f"{name}.log", "w")
-    return port, log, start_standin(port, log, *more)
-
-
 def acting(tmp):
     port, log, standin = own_standin(tmp, "acting")
     events = [
@@ -759,8 +656,8 @@ def diffing(port, tmp):
     keys = {m: by_key(tree) for m, tree in at.items()}
     check("a queued task has no Diff, and v there opens nothing", "strip/diff" not in keys["queued"] and "drawer" not in keys["queued"]
           and not text_of(at["queued"], "say"))
-    check("a task in review has a strip with Diff alone", label_of(at["review"], "strip/diff") == "Diff"
-          and not any(k.startswith("strip/") and k not in ("strip/diff", "strip/words") for k in keys["review"]))
+    check("a task in review has a strip with Diff and Tour, and nothing that moves it on", label_of(at["review"], "strip/diff") == "Diff"
+          and not any(k.startswith("strip/") and k not in ("strip/diff", "strip/tour", "strip/words") for k in keys["review"]))
     o = keys["open"]
     check("Diff opens the drawer over the chat's right side, 560 wide, its body with the keyboard",
           o["drawer"]["rect"][2] == 560 and o["drawer"]["rect"][0] + 560 == o["main"]["rect"][0] + o["main"]["rect"][2]

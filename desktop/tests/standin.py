@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
 """A stand-in for `bullpen web`, for checking bullpen desktop headless: plain HTTP on
 127.0.0.1, the routes the app reads (/api/fleet, /api/chat/{repo}/{id}, /api/diff/{repo}/{id},
-/events) in the shapes the server sends (web/src/fleet.rs, web/src/chat.rs, web/src/diff.rs,
-web/src/events.rs), with
+/api/tour/{repo}/{id}[?step=N], /events) in the shapes the server sends (web/src/fleet.rs,
+web/src/chat.rs, web/src/diff.rs, web/src/act_routes.rs, web/src/events.rs), with
 made-up content (`--calm`: a snapshot where nothing needs you; `--moved`: one where a coordinator
 has gone, one has a new number and one is new), and the POSTs it sends
-(/api/act/{repo}/{id}/{tell|reply|answer|accept|start|resume|drop}). On /events it sends the
+(/api/act/{repo}/{id}/{tell|reply|answer|accept|start|resume|drop|tour|send|comment|uncomment|place}). On /events it sends the
 snapshot, then, watching a chat, a working line, a new item, a changed tool line and a
 snapshot where a task became ready; watching OR-14, the prompt it's at; watching OR-15, the
 message Claude Code suggests. A task's diff has a file of each kind (committed, not committed,
 untracked, binary), a long line and a long hunk, and is cut; LR-4's has no changes, and MP-3's
-is refused as the server refuses one whose worktree is gone. Each task has the board's questions (`confirm`). Accept, start,
+is refused as the server refuses one whose worktree is gone. OR-15's tour has three steps (the
+first and last with a check), a draft on the second and its place there; MP-3's is stale, with
+two steps (the second with no code); with `--calm`, OR-20 has none: the first `tour` writes one
+that fails, the next one that's written. `comment`, `uncomment` and `place` change the drafts and
+the place; `send` takes the drafts and puts the task back to work. Each task has the board's
+questions (`confirm`). Accept, start,
 resume and drop answer `running` at once, and a second later every stream hears their `done`
 and a snapshot where the task has moved on; a task's first drop without `force` is refused
 for its worktree's uncommitted changes. A
@@ -33,8 +38,11 @@ STAMP = "2026-06-10T10:00:00Z"
 CALM = False
 MOVED = False
 SUGGESTION = "Run the tests again"
-SLOW = {"accept", "start", "resume", "drop"}
-MOVES = {"accept": ("done", "Accepted."), "start": ("working", ""), "resume": ("working", ""), "drop": ("dropped", "Dropped.")}
+SLOW = {"accept", "start", "resume", "drop", "tour", "send"}
+MOVES = {"accept": ("done", "Accepted."), "start": ("working", ""), "resume": ("working", ""), "drop": ("dropped", "Dropped."),
+         "send": ("working", "")}
+TOURS = {}
+WRITTEN = []
 STATUS = {}
 REFUSED = set()
 DONE = []
@@ -50,9 +58,13 @@ def task(tid, status, title, words, group, coordinator="c1", since=0):
     if tid in STATUS:
         status, words = STATUS[tid]
         group = "done" if status in ("done", "dropped") else "active"
-    return {"mark": "", "words": words, "group": group, "doing": None, "confirm": confirm(status),
-            "task": {"id": tid, "status": status, "title": title, "coordinator": coordinator,
-                     "updated": ago(since), "since": ago(since)}}
+    out = {"mark": "", "words": words, "group": group, "doing": None, "confirm": confirm(status),
+           "task": {"id": tid, "status": status, "title": title, "coordinator": coordinator,
+                    "updated": ago(since), "since": ago(since)}}
+    if tid in TOURS and TOURS[tid]["state"] != "none":
+        state = TOURS[tid]["state"]
+        out["task"]["tour"] = {"state": "written" if state in ("current", "stale") else state}
+    return out
 
 
 def confirm(status):
@@ -207,6 +219,108 @@ def change(rid):
     ], "note": "", "cut": True}
 
 
+def step(n, title, note, check, change):
+    return {"n": n, "title": title, "note": note, "check": check, "change": change}
+
+
+def wheel_change():
+    _, c = change("OR-15")
+    return {"files": [dict(c["files"][0], hunks=c["files"][0]["hunks"][:1])], "note": "", "cut": False}
+
+
+def file_change(i):
+    _, c = change("OR-15")
+    return {"files": [c["files"][i]], "note": "", "cut": False}
+
+
+def tours():
+    """The tours to begin with, as the task's file and its drafts would have them."""
+    return {
+        "OR-15": {"state": "current", "why": None, "commit": "abc123", "at": 2, "steps": [
+            step(1, "The wheel turns by its step", "It turns by `step` now, not by one.", "Run it at night: `make night`.",
+                 wheel_change()),
+            step(2, "The gate opens wider", "`OPEN` is **2** now.", "", file_change(1)),
+            step(3, "Notes for the night", "A file of notes, not tracked yet.", "Read the notes before accepting.",
+                 file_change(2)),
+        ], "drafts": [{"id": 1, "step": 2, "title": "The gate opens wider", "text": "Why two and not three?", "here": True}]},
+        "MP-3": {"state": "stale", "why": "the code changed since: 2 new commits", "commit": "def456", "at": 1, "steps": [
+            step(1, "The wheel at night", "It turns at night too.", "Check the gate's timing.", wheel_change()),
+            step(2, "Its worktree", "Where it was.", "", {"files": [], "note": "", "cut": False}),
+        ], "drafts": []},
+        "OR-20": {"state": "none", "why": None, "commit": None, "at": 1, "steps": [], "drafts": []},
+    }
+
+
+def html_of(md):
+    """As web/src/markdown.rs makes it, for the little Markdown here: `code` and **bold**."""
+    out, code, bold = "", False, False
+    for i, part in enumerate(md.replace("**", "\0").split("`")):
+        if i:
+            out += "</code>" if code else "<code>"
+            code = not code
+        for j, bit in enumerate(part.split("\0")):
+            if j:
+                out += "</strong>" if bold else "<strong>"
+                bold = not bold
+            out += bit.replace("&", "&amp;").replace("<", "&lt;")
+    return f"<p>{out}</p>" if md else ""
+
+
+def shown_step(st):
+    return {"n": st["n"], "title": st["title"], "html": html_of(st["note"]), "check": st["check"],
+            "check_html": html_of(st["check"]), "hunks": [], "files": ""}
+
+
+def tour_of(rid, n):
+    """`bullpen tour --show --json` as the server gives it, or step n with its code."""
+    t = TOURS.get(rid) or {"state": "none", "why": None, "commit": None, "at": 1, "steps": [], "drafts": []}
+    if n is None:
+        return 200, {"id": rid, "state": t["state"], "why": t["why"], "commit": t["commit"], "written": None,
+                     "comments": len(t["drafts"]), "at": t["at"], "drafts": t["drafts"],
+                     "steps": [dict(shown_step(st), comments=sum(c["step"] == st["n"] for c in t["drafts"])) for st in t["steps"]]}
+    if not t["steps"] or not 1 <= n <= len(t["steps"]):
+        return 409, {"ok": False, "error": f"{rid}'s tour has steps 1 to {len(t['steps'])}"}
+    st = t["steps"][n - 1]
+    return 200, dict(shown_step(st), of=len(t["steps"]), change=st["change"])
+
+
+def written(rid):
+    """A tour the writer has finished: the first one written fails, the next is a tour."""
+    time.sleep(1.0)
+    t = TOURS[rid]
+    if rid not in WRITTEN:
+        t.update(state="failed", why="the agent's answer wasn't a tour")
+    else:
+        t.update(state="current", why=None, commit="fff000", at=1, steps=[
+            step(1, "Baskets are counted", "Each basket is **one** row.", "Count a full basket by hand.", wheel_change()),
+            step(2, "The gate", "The gate opens at dawn.", "", file_change(1)),
+        ])
+    WRITTEN.append(rid)
+    with DONE_LOCK:
+        DONE.append(None)
+
+
+def tour_answer(action, rid, body):
+    """comment, uncomment and place: at once, as `tour-comment` and `tour --at` answer."""
+    t = TOURS.setdefault(rid, tours().get(rid) or {"state": "none", "steps": [], "drafts": [], "at": 1})
+    body = body or {}
+    if action == "place":
+        t["at"] = body.get("step")
+        return 200, {"ok": True, "said": "", "error": ""}
+    if action == "uncomment":
+        if not any(c["id"] == body.get("n") for c in t["drafts"]):
+            return 409, {"ok": False, "error": f"{rid} has no comment {body.get('n')}"}
+        t["drafts"] = [c for c in t["drafts"] if c["id"] != body.get("n")]
+        return 200, {"ok": True, "said": f"Removed comment {body.get('n')}.", "error": ""}
+    text = (body.get("text") or "").strip()
+    if not text:
+        return 400, {"ok": False, "error": "say what the comment is"}
+    n = max([c["id"] for c in t["drafts"]] + [0]) + 1
+    title = t["steps"][body["step"] - 1]["title"]
+    t["drafts"].append({"id": n, "step": body["step"], "title": title, "text": text, "here": True})
+    return 200, {"ok": True, "said": f"Added comment {n} on step {body['step']}.", "error": ""}
+
+
 def body_of(handler):
     n = int(handler.headers.get("Content-Length") or 0)
     raw = handler.rfile.read(n) if n else b""
@@ -233,6 +347,8 @@ def act(repo_name, rid, action, body):
     refused = action == "drop" and not force and rid not in REFUSED
     if refused:
         REFUSED.add(rid)
+    if action == "tour":
+        TOURS.setdefault(rid, {"steps": [], "drafts": [], "at": 1}).update(state="writing", why=None)
 
     def end():
         time.sleep(1.0)
@@ -241,9 +357,16 @@ def act(repo_name, rid, action, body):
         if refused:
             done["error"] = f"{rid}'s worktree has uncommitted changes: drop --force discards them"
         else:
+            n = len(TOURS.get(rid, {}).get("drafts", []))
             done["said"] = {"accept": f"Accepted {rid}.", "drop": f"Dropped {rid}.", "start": f"Started {rid}.",
-                            "resume": f"Resumed {rid}."}[action]
-            STATUS[rid] = MOVES[action]
+                            "resume": f"Resumed {rid}.", "tour": f"Writing {rid}'s tour.",
+                            "send": f"Sent {n} comment{'' if n == 1 else 's'} to {rid}'s worker."}[action]
+            if action in MOVES:
+                STATUS[rid] = MOVES[action]
+            if action == "send":
+                TOURS[rid]["drafts"] = []
+            if action == "tour":
+                threading.Thread(target=written, args=(rid,), daemon=True).start()
         with DONE_LOCK:
             DONE.append(done)
 
@@ -296,6 +419,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": False, "error": "no such action"}, 404)
         if parts[4] in SLOW:
             status, out = act(parts[2], parts[3], parts[4], body)
+        elif parts[4] in ("comment", "uncomment", "place"):
+            status, out = tour_answer(parts[4], parts[3], body)
         else:
             status, out = answer(parts[4], parts[3], body)
         if out["ok"] and parts[4] == "tell":
@@ -312,6 +437,10 @@ class Handler(BaseHTTPRequestHandler):
         parts = [unquote(p) for p in url.path.strip("/").split("/")]
         if parts == ["api", "fleet"]:
             return self.send_json(fleet())
+        if len(parts) == 4 and parts[:2] == ["api", "tour"]:
+            n = q.get("step", [None])[0]
+            status, out = tour_of(parts[3], int(n) if n else None)
+            return self.send_json(out, status)
         if len(parts) == 4 and parts[:2] == ["api", "diff"]:
             status, out = change(parts[3])
             return self.send_json(out, status)
@@ -378,7 +507,8 @@ class Handler(BaseHTTPRequestHandler):
                 with DONE_LOCK:
                     dones, ended = DONE[ended:], len(DONE)
                 for done in dones:
-                    send("done", done)
+                    if done:
+                        send("done", done)
                 if dones:
                     send("fleet", fleet())
                 if quiet >= 2:
@@ -392,6 +522,7 @@ if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
     CALM = "--calm" in sys.argv
     MOVED = "--moved" in sys.argv
+    TOURS.update(tours())
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.daemon_threads = True
     print(f"standin on {port}", flush=True)

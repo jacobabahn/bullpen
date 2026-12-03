@@ -3,7 +3,7 @@
 A native window on `bullpen web`, built with [Rune](https://github.com/anomalyco/rune): a
 prototype, to judge Rune. It reads every chat, sends messages, answers to a coordinator's
 questions and presses on a prompt, accepts, closes, starts, resumes and drops tasks, and
-shows a task's diff, as the page does. What it does and how it works:
+shows a task's diff and steps through its tour, as the page does. What it does and how it works:
 [docs/desktop.md](../docs/desktop.md).
 
 ## On a Mac
@@ -27,7 +27,8 @@ shows a task's diff, as the page does. What it does and how it works:
 
 Light or dark follows the system. What it sends goes to the server it reads, as the page's
 sends do: messages, replies, presses on a prompt, and a task's accept (or close), start,
-resume and drop, each asked first where the page asks.
+resume and drop, each asked first where the page asks, and a tour's comments, its place and
+its Send comments.
 
 ## On Linux
 
@@ -58,3 +59,8 @@ with VoiceOver saying the place, and the order there at the next launch.
 The diff has been drawn only headless: on a Mac, look at the drawer's shadow and edge over
 the chat, the code's font and line height, the green and red in light and dark, scrolling
 sideways with a trackpad (the numbers holding still), a press on a file in the list, and Esc.
+The tour has been taken only headless, against the stand-in: on a Mac, look at it against the
+real server (a tour's place, comments and Send comments go to it), the marks and the amber box
+in light and dark next to the page's, the note's Markdown, the code beside the note and, in a
+narrow window, under it, typing a comment with ⇧⏎ and ⏎, ← → and `j` `k` with the keyboard on the
+code, the ticks there at the next launch, and VoiceOver on the marks and the ticks.
