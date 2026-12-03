@@ -94,6 +94,7 @@ fn keep(session: &str, block: &str, chat: Option<String>) -> Res<Obj> {
     }
     rec.insert("started".into(), json!(iso_now_micro()));
     save(&rec)?;
+    crate::news::chief_backstop::forget()?;
     index_unowned(block, ROLE)?;
     crate::persons::note_agent_process(&Agent::on_rex(session, block))?;
     Ok(rec)

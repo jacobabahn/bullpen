@@ -196,7 +196,9 @@ class ChiefNewsTest(ChiefNewsCase):
         self.assertEqual(well.wait(timeout=15), 0)
         self.assertEqual(well.stderr.read(), "")
 
-    def test_a_digest_the_backstop_typed_whose_enter_failed_is_entered_not_typed_again(self):
+    def enter_failed(self):
+        """The backstop typed a digest into a new chief's pane, and its Enter failed: the
+        chief's block and what was typed."""
         tid = self.start_task()
         block = self.chief()
         self.ask(tid, "Which one?")
@@ -206,13 +208,40 @@ class ChiefNewsTest(ChiefNewsCase):
         typed = self.typed_to(block)
         self.assertEqual(len(typed), 1, typed)
         self.assertTrue((self.state() / "wake-due").exists())
+        self.assertIn("unentered", json.loads((self.state() / "chief" / "news.wait").read_text()))
         (self.fake / f"key_fails_{block}").unlink()
+        return block, typed
+
+    def enter_works_on(self, block, typed):
         rule = "─" * 10
         box = typed[0].splitlines()
         (self.fake / "screen").write_text("\n".join([rule, f"❯ {box[0]}", *(f"  {l}" for l in box[1:]), rule,
                                                      "  ? for shortcuts", ""]))
         (self.fake / f"on_enter_{block}").write_text("❯ \n")
+
+    def test_a_digest_the_backstop_typed_whose_enter_failed_is_entered_not_typed_again(self):
+        block, typed = self.enter_failed()
+        self.enter_works_on(block, typed)
         self.bp("_wake_check")
         self.assertFalse((self.fake / f"on_enter_{block}").exists())
         self.assertEqual(len(self.typed_to(block)), 1)
         self.assertEqual(self.bp_in(block, "chief", "news").stdout, "")
+
+    def test_entering_a_kept_digest_never_moves_a_cursor_back_past_what_was_read_since(self):
+        block, typed = self.enter_failed()
+        self.bp("add", "Later", "--brief", "x")
+        self.bp("drop", "BP-2")
+        self.assertIn("BP-2 dropped", self.bp_in(block, "chief", "news").stdout)
+        self.enter_works_on(block, typed)
+        self.bp("_wake_check")
+        self.assertFalse((self.fake / f"on_enter_{block}").exists())
+        self.assertEqual(self.bp_in(block, "chief", "news").stdout, "")
+
+    def test_a_kept_digest_goes_with_the_chiefs_pane_and_the_next_chief_hears_its_news(self):
+        block, _ = self.enter_failed()
+        (self.fake / "alive" / block).unlink()
+        self.bp("_gone", block)
+        self.assertNotIn("unentered", json.loads((self.state() / "chief" / "news.wait").read_text()))
+        new = self.chief()
+        self.assertNotEqual(new, block)
+        self.assertIn("is at a prompt (question): Which one?", self.bp_in(new, "chief", "news").stdout)

@@ -385,6 +385,7 @@ pub fn cmd_gone(argv: &[String]) -> Res<i32> {
 /// A pane bullpen knows closed (lua/watch.lua, or `check --fix` for one it missed).
 pub fn gone(block: &str) -> Res<()> {
     if s(&block_entry(block), "role") == crate::chief::ROLE {
+        crate::news::chief_backstop::forget()?;
         return unindex_block(block);
     }
     let Some((repo, role)) = lookup_block(Some(block))? else {

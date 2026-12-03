@@ -66,9 +66,13 @@ fn still_waits_on_enter(agent: &Agent) -> Res<bool> {
         return Ok(true);
     }
     let ends: Obj = json::obj(typed, "ends").clone();
-    digest::move_to(&ends)?;
+    digest::move_forward(&ends)?;
+    forget()?;
+    Ok(false)
+}
+
+pub fn forget() -> Res<()> {
     update_wait(|w| {
         w.remove(UNENTERED);
-    })?;
-    Ok(false)
+    })
 }

@@ -440,8 +440,11 @@ move. When its Enter fails, the cursors stay and the wait file keeps the digest
 (`unentered`): it is never typed again. The next look presses Enter when the input holds
 just that digest; otherwise (the person sent it, or cleared it) it moves the cursors past
 it, as a coordinator's line whose Enter failed is dropped. An error in the chief's
-backstop leaves `wake-due` in place, for the coordinators' news too. A chief made with `chief up --here`, in an agent started outside its folder, has
-no hook: its news always comes this way.
+backstop leaves `wake-due` in place, for the coordinators' news too. A digest still kept
+when the chief's pane closes, or when a chief starts, is dropped with its cursors left
+where they were, so the next chief hears that news. A chief made with `chief up
+--here`, in an agent started outside its folder, has no hook: its news always comes
+this way.
 
 `bullpen chief news` prints the digest since the chief's cursors (lines that only ride
 along too) and moves them; `--follow` keeps going. Each runs in the chief's own pane

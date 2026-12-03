@@ -87,6 +87,16 @@ pub fn move_to(ends: &Obj) -> Res<()> {
     })
 }
 
+pub fn move_forward(ends: &Obj) -> Res<()> {
+    update_cursors(|c| {
+        for (k, end) in ends {
+            let now = c.get(k).and_then(Value::as_u64);
+            let end = end.as_u64().unwrap_or(0);
+            c.insert(k.clone(), json!(now.map_or(end, |n| n.max(end))));
+        }
+    })
+}
+
 pub fn already_read(from: &Obj) -> Res<Vec<Unread>> {
     let mut out = Vec::new();
     for repo in bullpen_core::fleet::repos(&state())? {
