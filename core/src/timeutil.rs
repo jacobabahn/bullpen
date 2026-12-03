@@ -58,6 +58,19 @@ pub fn parse(stamp: &str) -> Option<Stamp> {
     None
 }
 
+pub fn day(t: &Stamp) -> String {
+    t.with_timezone(&Local).format("%Y-%m-%d").to_string()
+}
+
+pub fn days_ending(at: &Stamp, n: u64) -> Vec<String> {
+    let today = at.with_timezone(&Local).date_naive();
+    (0..n)
+        .rev()
+        .filter_map(|back| today.checked_sub_days(chrono::Days::new(back)))
+        .map(|d| d.format("%Y-%m-%d").to_string())
+        .collect()
+}
+
 /// The seconds since stamp, as a float. A stamp that doesn't parse counts as now (0).
 pub fn seconds_since(stamp: &str, at: Option<Stamp>) -> f64 {
     let at = at.unwrap_or_else(now);

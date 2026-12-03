@@ -11,6 +11,7 @@ pub mod fail;
 pub mod fleet;
 pub mod isolated;
 pub mod json;
+pub mod limit;
 pub mod lock;
 pub mod marks;
 pub mod paths;

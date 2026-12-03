@@ -17,12 +17,13 @@
 use crate::agents::pane;
 use crate::news::kind::Kind;
 use bullpen_core::json::{self, obj, s, truthy, Obj};
+pub use bullpen_core::limit::limit_in;
 use bullpen_core::paths::{is_word, rex, state};
 use bullpen_core::proc::run;
 use bullpen_core::repo::Repo;
 use bullpen_core::task::{clip, is_antigravity, is_limited, is_waiting, runs_agy, set_status};
 use bullpen_core::text::{is_space, splitlines, squash, strip};
-use bullpen_core::timeutil::{clock, iso_now, iso_seconds, now, parse, seconds_since, Stamp};
+use bullpen_core::timeutil::{clock, iso_now, iso_seconds, now, parse, Stamp};
 use bullpen_core::Res;
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, TimeZone};
 use serde_json::{json, Value};
@@ -32,8 +33,6 @@ use std::path::PathBuf;
 pub const LIMIT_STATES: [&str; 3] = ["error", "idle", "done"];
 /// Seconds after the reset before continuing: Claude Code may do it itself.
 pub const LIMIT_GRACE: f64 = 120.0;
-/// Seconds a limit with no known reset time holds `start` back.
-pub const LIMIT_FORGET: f64 = 5.0 * 3600.0;
 /// What a limited agent is told once the limit has reset.
 pub const LIMIT_CONTINUE: &str = "The usage limit has reset. Carry on where you stopped.";
 const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
@@ -57,24 +56,6 @@ pub fn limit_for_worker(repo: &Repo) -> Res<Option<Obj>> {
         true => Ok(None),
         false => limit_active(None),
     }
-}
-
-/// limit_active, for the limit noted in a file.
-pub fn limit_in(file: &std::path::Path, at: Option<Stamp>) -> Res<Option<Obj>> {
-    let lim = match json::read(file) {
-        Ok(Some(Value::Object(o))) => o,
-        Ok(_) => return Ok(None),
-        Err(e) => return bullpen_core::fail(e),
-    };
-    if lim.is_empty() {
-        return Ok(None);
-    }
-    let holds = if truthy(lim.get("resets")) {
-        seconds_since(s(&lim, "resets"), at) < 0.0
-    } else {
-        seconds_since(s(&lim, "at"), at) < LIMIT_FORGET
-    };
-    Ok(holds.then_some(lim))
 }
 
 /// "resets 3:00 PM" for a stored reset time, "reset time unknown" for none.

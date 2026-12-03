@@ -45,3 +45,12 @@ fn clock_says_the_day_when_it_isnt_today() {
     assert_eq!(clock(local(16, 0, 0), at), "Mon 12:00 AM");
     assert_eq!(clock(local(30, 9, 5), at), "Nov 30 9:05 AM");
 }
+
+#[test]
+fn days_are_local_dates_and_the_last_n_end_today() {
+    assert_eq!(day(&local(3, 23, 59)), "2026-11-03");
+    assert_eq!(
+        days_ending(&local(2, 12, 0), 4),
+        ["2026-10-30", "2026-10-31", "2026-11-01", "2026-11-02"]
+    );
+}
