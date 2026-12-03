@@ -6,6 +6,7 @@ use crate::auth::{check, Gate};
 use crate::chat::{self, Missing, Target};
 use crate::events;
 use crate::fleet::Latest;
+use crate::mission::{self, Mission};
 use crate::resume::At;
 use crate::screens::Screens;
 use crate::sends::Sends;
@@ -15,7 +16,7 @@ use crate::workings::Workings;
 use axum::extract::{FromRef, Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use bullpen_core::chat::Source;
 use serde_json::{json, Value};
@@ -33,6 +34,7 @@ pub struct App {
     pub screens: Screens,
     pub suggestions: Suggestions,
     pub workings: Workings,
+    pub mission: Arc<Mission>,
 }
 
 impl FromRef<App> for Latest {
@@ -46,6 +48,8 @@ pub fn app(gate: Arc<Gate>, app: App) -> Router {
         .route("/api/fleet", get(fleet))
         .route("/api/chat/{repo}/{id}", get(chat_page))
         .route("/api/screen/{repo}/{id}", get(screen))
+        .route("/api/mission", get(mission_panels))
+        .route("/api/mission/check", post(check_now))
         .route("/events", get(stream))
         .merge(crate::page::routes())
         .merge(crate::act_routes::routes())
@@ -113,6 +117,26 @@ async fn screen(
     }
 }
 
+async fn mission_panels(State(app): State<App>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let panels = match q.get("panels").map(|p| mission::panels(p)) {
+        None => mission::Panel::ALL.to_vec(),
+        Some(Ok(p)) => p,
+        Some(Err(e)) => return refused(StatusCode::BAD_REQUEST, e),
+    };
+    match app.mission.answer(&panels).await {
+        Some(json) => ([(header::CONTENT_TYPE, "application/json")], json).into_response(),
+        None => refused(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the panels took too long: try again".into(),
+        ),
+    }
+}
+
+async fn check_now(State(app): State<App>) -> Response {
+    app.mission.check_now();
+    Json(json!({ "ok": "doctor is running: the Health panel has what it finds" })).into_response()
+}
+
 /// `{error}`, for a request that can't be answered.
 fn refused(status: StatusCode, error: String) -> Response {
     (status, Json(json!({ "error": error }))).into_response()
@@ -139,6 +163,14 @@ async fn stream(State(app): State<App>, Query(q): Query<HashMap<String, String>>
         source: q.get("source").and_then(|w| Source::named(w)),
     });
     at.chat = again.and_then(|a| a.chat).or(given);
+    let panels = match (q.get("panels"), q.get("watch").map(String::as_str)) {
+        (Some(p), _) => match mission::panels(p) {
+            Ok(p) => Some(p),
+            Err(e) => return refused(StatusCode::BAD_REQUEST, e),
+        },
+        (None, Some("mission")) => Some(mission::Panel::ALL.to_vec()),
+        (None, _) => None,
+    };
     let watch = q
         .get("watch")
         .and_then(|w| Target::watched(w))
@@ -146,7 +178,7 @@ async fn stream(State(app): State<App>, Query(q): Query<HashMap<String, String>>
             target,
             screen: q.get("screen").is_some_and(|s| s == "1"),
         });
-    events::stream(app, watch, at).into_response()
+    events::stream(app, watch, panels, at).into_response()
 }
 
 /// Nothing here: a bare 404.

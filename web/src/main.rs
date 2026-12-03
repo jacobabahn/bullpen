@@ -13,6 +13,7 @@ mod diff;
 mod events;
 mod fleet;
 mod markdown;
+mod mission;
 mod page;
 mod polls;
 mod prompt;
@@ -91,6 +92,13 @@ fn run(argv: &[String]) -> Result<(), String> {
             screens: screens::Screens::new(args.bullpen.clone(), args.state.clone(), snapshot.clone()),
             suggestions: suggestions::Suggestions::new(runner.clone(), snapshot.clone()),
             workings: workings::Workings::new(runner.clone(), snapshot.clone()),
+            mission: mission::Mission::start(
+                mission::Inputs {
+                    state: args.state.clone(),
+                    bullpen: args.bullpen.clone(),
+                },
+                snapshot.clone(),
+            ),
             latest: snapshot,
             transcripts,
             runner,

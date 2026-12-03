@@ -13,6 +13,7 @@
 use crate::act::Done;
 use crate::chat::{self, Target, Where};
 use crate::fleet::{Latest, Snapshot};
+use crate::mission::{self, Panel};
 use crate::polls;
 use crate::resume::At;
 use crate::routes::App;
@@ -50,13 +51,22 @@ pub enum Out {
     Suggestion(Value),
     Working(Value),
     Done(Done),
+    Mission(String),
     Ping,
 }
 
 /// The stream of a page that is `at` there (a new one: nowhere).
-pub fn stream(app: App, watch: Option<Watch>, mut at: At) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+pub fn stream(
+    app: App,
+    watch: Option<Watch>,
+    panels: Option<Vec<Panel>>,
+    mut at: At,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let (tx, rx) = mpsc::channel(16);
     let latest = app.latest.clone();
+    if let Some(panels) = panels {
+        tokio::spawn(follow_mission(app.mission.watch(&panels), panels, tx.clone()));
+    }
     if let Some(w) = watch {
         if let Some(whose) = acted_on(&latest, &w.target) {
             tokio::spawn(crate::prompt::follow(
@@ -121,6 +131,7 @@ fn event(at: &mut At, out: Out) -> Event {
             at.done = n;
             ("done", line(&v))
         }
+        Out::Mission(json) => ("mission", json),
         Out::Ping => ("ping", "{}".into()),
     };
     Event::default().event(name).id(at.id()).data(data)
@@ -326,6 +337,30 @@ async fn follow_poll(mut watching: polls::Watching, out: fn(Value) -> Out, tx: m
                 let read = watching.rx.borrow_and_update().clone();
                 if let Some(v) = read {
                     let _ = tx.send(out((*v).clone())).await;
+                }
+            }
+        }
+    }
+}
+
+async fn follow_mission(mut watching: mission::Watching, panels: Vec<Panel>, tx: mpsc::Sender<Out>) {
+    watching.rx.mark_changed();
+    let mut sent = String::new();
+    loop {
+        tokio::select! {
+            _ = tx.closed() => return,
+            changed = watching.rx.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                let now = watching.rx.borrow_and_update().clone();
+                if !now.has(&panels) {
+                    continue;
+                }
+                let json = now.answer(&panels);
+                if json != sent {
+                    sent = json.clone();
+                    let _ = tx.send(Out::Mission(json)).await;
                 }
             }
         }
