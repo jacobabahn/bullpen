@@ -22,7 +22,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-mod chief;
+pub mod chief;
 pub use chief::Chief;
 
 /// Every known repo whose checkout is still there, by state folder, and the chief.

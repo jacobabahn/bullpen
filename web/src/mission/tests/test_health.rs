@@ -67,3 +67,15 @@ fn with_nothing_wrong_there_are_no_lines() {
     );
     assert_eq!(p["lines"], json!([]));
 }
+
+#[test]
+fn a_chief_whose_wait_for_news_wouldnt_start_has_a_line() {
+    let at = bullpen_core::timeutil::now();
+    let snapshot = |no_wait: bool| json!({"repos": [], "chief": {"no_wait": no_wait}});
+    assert_eq!(panel(&snapshot(false), &Run::default(), at)["lines"], json!([]));
+    let lines = panel(&snapshot(true), &Run::default(), at)["lines"].clone();
+    assert_eq!(
+        lines,
+        json!([{"level": "warn", "kind": "chief-news", "repo": null, "id": null, "text": NO_WAIT}])
+    );
+}

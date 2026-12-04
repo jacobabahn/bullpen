@@ -65,3 +65,14 @@ fn the_hooks_are_a_tool_check_before_every_tool_and_a_stop() {
     assert_eq!(String::from_utf8_lossy(&said.stdout), "{}\n");
     assert!(!settings()["permissions"]["allow"].to_string().contains("git diff"));
 }
+
+#[test]
+fn skipped_permissions_come_only_from_its_own_command() {
+    let cmd = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+    let agy = cmd(&["agy", SKIP, "--model", "m"]);
+    assert_eq!(inherited(agy.clone()), cmd(&["agy", "--model", "m"]));
+    assert!(unasked(&agy));
+    assert!(!unasked(&inherited(agy)));
+    let claude = cmd(&["claude", SKIP]);
+    assert_eq!(inherited(claude.clone()), claude);
+}

@@ -44,8 +44,11 @@ another model or the other agent. There's no `chief_model`: the model is the com
 
 ```json
 {"chief_cmd": ["claude", "--permission-mode", "auto", "--model", "opus"]}
-{"chief_cmd": ["agy", "--model", "gemini-4-neon"]}
+{"chief_cmd": ["agy", "--model", "gemini-4-neon-high"]}
 ```
+
+An Antigravity model is named as `agy models` lists it, by its ID (`gemini-4-neon-high`);
+`agy` also takes the name it shows (`"Gemini 4 Neon (High)"`).
 
 So `config --global --agent antigravity` makes the next chief started Antigravity too,
 unless `chief_cmd` says otherwise, and `--agent claude` makes it Claude Code again. A
@@ -68,18 +71,25 @@ coordinator is started, with what keeps it from writing files:
 - **Its guide** is in its first message (`--prompt-interactive`), after its opening words,
   as Antigravity takes no file for a system prompt: `prompts/chief.md`, then
   `prompts/chief-agy.md` (its news by wake, and its tools).
-- **Never `--dangerously-skip-permissions`**: bullpen takes it out of the chief's command.
-  Its own `--settings` trust its folder (so the hooks there run) and allow this bullpen,
-  `cd` and a few commands that read (`ls`, `cat`, `head`, `tail`, `grep`, `wc`, `git
-  status`) without asking; anything else it runs asks
-  you in its pane first. A `chief_cmd` with a `--settings` of its own is refused: without
-  bullpen's, its guard wouldn't run.
+- **Its permissions.** Its own `--settings` trust its folder (so the hooks there run) and
+  allow this bullpen, `cd` and a few commands that read (`ls`, `cat`, `head`, `tail`,
+  `grep`, `wc`, `git status`) without asking; anything else it runs asks you in its pane
+  first. A `chief_cmd` with a `--settings` of its own is refused: without bullpen's, its
+  guard wouldn't run.
+- **`--dangerously-skip-permissions` is your choice**: with it in `chief_cmd`, bullpen
+  keeps it, and then nothing the chief runs asks you first, as with Claude Code's auto
+  mode; only the hook below keeps it from writing files, and a shell command that writes
+  is held back by its guide alone. `chief up` (and `bullpen chief`) says so as it starts it,
+  and `chief.json` notes `unasked`. The flag in a `coordinator_cmd` the chief falls back to
+  is taken out: an Antigravity coordinator's skipped prompts aren't the chief's.
 - **Its file writes are refused.** Its folder's `.agents/hooks.json` has a PreToolUse hook
   of bullpen's, `bullpen-chief-tools`, run before each of its tools (`_chief_tool`):
   one whose name says it writes, edits, moves or deletes files (`write_to_file`,
   `replace_file_content`, `edit_file`, `delete_directory`, ...) is denied, with the reason
-  that the chief never writes files, and the refusal is in [its log](#its-log). If bullpen
-  can't run, the hook denies every tool. As with Claude Code's denied tools, this guards
+  that the chief never writes files, and the refusal is in [its log](#its-log). Any other
+  tool is answered `{"decision": "ask"}`, which leaves it to its permissions: an allowed
+  command runs, any other asks you (with `--dangerously-skip-permissions`, runs). If
+  bullpen can't run, the hook denies every tool. As with Claude Code's denied tools, this guards
   its file tools, not a shell command that writes, which its guide forbids and which isn't
   allowed without asking.
 - **Its news** comes by wake ([Its news](#its-news)).
@@ -93,9 +103,29 @@ coordinator is started, with what keeps it from writing files:
   and asks are bullpen's, from its pane, whatever runs there.
 
 Starting a Claude Code chief takes bullpen's two hooks out of `.agents/hooks.json` again
-(the file goes when that leaves it empty). Nothing of this has been run with a live
-`agy`: the hooks and settings are as Antigravity 1.5.23 documents them, and the tests run
-fakes.
+(the file goes when that leaves it empty).
+
+### What was tried live
+
+With `agy` 1.5.23 (`agy -p` in a scratch folder, its hooks and `--settings` as bullpen
+writes them, bullpen's state in a scratch folder too):
+
+- **A PreToolUse answer of `{}` is a deny**, with an empty reason (`tool call denied by
+  pre-tool hook: `): `decision` is required. That is what stopped the first live chief, every
+  tool of its refused. Empty output and `{"decision": "ask"}` both leave the tool to the
+  permissions; bullpen answers `ask`, which agy documents. `ls` (allowed) ran, `date` (not
+  allowed) was asked, which `-p` can't, so it was refused there.
+- **With `--dangerously-skip-permissions` agy still runs the PreToolUse hook, and its deny
+  holds**: `write_file` was refused, with bullpen's reason, and logged; `date` ran
+  without asking.
+- **`--model gemini-4-neon-high` is taken.** The first live chief's log said it wasn't
+  recognized, and "You are not logged into Antigravity": agy applies `--model` before its
+  sign-in has loaded the list of models. Once loaded, a moment later, it used Gemini 4 Neon
+  (High), as its status line said. A model `agy` doesn't know is refused by `agy -p`, with
+  the list of those it knows.
+
+Not tried live yet: a whole chief started by `chief up`, its news by `chief news --wait`,
+and its Stop hook.
 
 ## Its guide
 
@@ -185,10 +215,12 @@ the drawer. On a phone it's Mission's Chief tab, the whole screen
 ([Mission](web.md#mission)).
 
 - **The snapshot's `chief`** is null until one was started, then `{state, alive, block,
-  text, at, chat: {session, since}, folder, hold, asks, log}`: its pane's word (working,
+  text, at, chat: {session, since}, folder, hold, asks, log, no_wait}`: its pane's word (working,
   idle, blocked, gone), its own conversation as a coordinator's `chat` is, its folder,
-  `chief/hold.json` (or null), how many asks wait, and its log's length in bytes (the
-  stream sends `chief-log` again when that grows). `bullpen repos --json` has it too.
+  `chief/hold.json` (or null), how many asks wait, its log's length in bytes (the
+  stream sends `chief-log` again when that grows), and whether an Antigravity chief's Stop
+  hook gave up having it start its wait for news ([Its news](#its-news)), which puts a
+  line in Mission's Health panel. `bullpen repos --json` has it too.
 - **Its header**: its mark and state ("Working · on hold · asks you 1"), **Hold**
   (`bullpen chief hold`: every act of the chief's is refused until **Release**, which
   shows in its place while it's held, by you or the brake), `>_`, and **Start** when its
@@ -238,8 +270,11 @@ news](news.md#the-chiefs-news).
 An Antigravity chief's hooks can't wait, so it runs `bullpen
 chief news --wait` in the background, which ends with its next digest and so wakes it, and
 starts it again; a Stop hook of bullpen's in its folder (`bullpen-chief-news`) has a turn
-that ended by itself with no wait running go on, once, to start one. When none runs, the
-watcher types its news a minute late, as for Claude Code.
+that ended by itself with no wait running go on, once, to start one. After 3 of those with
+no wait started since (its tools refused, or the wait failing), the hook stops asking: the
+chief's log gets a line saying so (`news: failed`), once, and bullpen web's Health panel a
+line until a wait starts again, or the chief is started anew. When none runs, the watcher
+types its news a minute late, as for Claude Code.
 
 What comes back from the coordinators it delegates to:
 [What comes back](#what-comes-back).

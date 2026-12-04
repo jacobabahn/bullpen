@@ -91,6 +91,9 @@ pub fn cmd_chief(argv: &[String]) -> Res<i32> {
     rex_focus(s(&rec, "session"), s(&rec, "block"))?;
     let what = if made { "started" } else { "focused" };
     println!("the chief {what}: {}", s(&rec, "block"));
+    if made {
+        start::say_unasked(&rec);
+    }
     Ok(0)
 }
 

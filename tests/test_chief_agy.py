@@ -11,7 +11,8 @@ import time
 from support import setUpModule, tearDownModule, BullpenTest, BULLPEN  # noqa: F401
 from test_wake import give_input
 
-AGY = ["agy", "--dangerously-skip-permissions", "--model", "gemini-4-neon"]
+AGY = ["agy", "--model", "gemini-4-neon"]
+SKIP = "--dangerously-skip-permissions"
 CANT = "that isn't the chief's to do"
 
 
@@ -60,6 +61,8 @@ class ChiefAgyTest(BullpenTest):
         return [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
 
     def test_it_starts_with_its_guide_in_its_first_message_its_settings_and_no_skipped_permissions(self):
+        self.global_config(coordinator_cmd=["agy", SKIP, "--model", "gemini-4-neon"])
+        self.global_config(chief_cmd=[])
         block = self.chief()
         argv = self.started()
         cmd = argv[argv.index("--model") - 1:]
@@ -101,8 +104,26 @@ class ChiefAgyTest(BullpenTest):
         self.assertIn("/r/notes.md", entry["command"])
         for name in ("view_file", "run_command"):
             said = self.hook("bullpen-chief-tools", "PreToolUse", {"toolCall": {"name": name, "args": {}}}, block)
-            self.assertEqual(said, {}, name)
+            self.assertEqual(said, {"decision": "ask"}, name)
         self.assertEqual(len(self.log()), 1)
+
+    def test_skipped_permissions_are_kept_from_its_own_command_and_said(self):
+        self.global_config(chief_cmd=["agy", SKIP, "--model", "gemini-4-neon"])
+        out = self.bp("chief", "up").stdout
+        argv = self.started()
+        self.assertIn(SKIP, argv)
+        self.assertIn("--settings", argv)
+        self.assertEqual(self.record()["unasked"], True)
+        self.assertIn("Note: it runs with --dangerously-skip-permissions, as chief_cmd says: nothing it runs asks "
+                      "you first, and only bullpen's hook that refuses its tools that write keeps it from writing "
+                      "files.", out)
+        self.assertEqual(set(self.hooks()), {"bullpen-chief-tools", "bullpen-chief-news"})
+        (self.fake / "alive" / self.record()["block"]).unlink()
+        self.global_config(chief_cmd=AGY)
+        out = self.bp("chief", "up").stdout
+        self.assertNotIn(SKIP, self.started())
+        self.assertNotIn("unasked", self.record())
+        self.assertNotIn("Note:", out)
 
     def test_a_tool_check_that_fails_refuses(self):
         self.chief()
@@ -178,6 +199,24 @@ class ChiefAgyTest(BullpenTest):
         self.assertEqual((p.returncode, err), (0, ""))
         self.assertIn(f"│ proj: {tid} is at a prompt (question): Which one?", out)
         self.assertEqual(self.bp_in(block, "chief", "news").stdout, "")
+
+    def test_its_stop_hook_stops_asking_after_three_waits_that_never_started_and_says_so_once(self):
+        block = self.chief()
+        for _ in range(3):
+            self.assertEqual(self.stop(block)["decision"], "continue")
+        for _ in range(2):
+            self.assertEqual(self.stop(block), {})
+        gave_up = [e for e in self.log() if e["act"] == "news"]
+        self.assertEqual(len(gave_up), 1)
+        self.assertEqual(gave_up[0]["outcome"], "failed")
+        self.assertIn("didn't start after 3 reminders running, so its Stop hook stopped asking", gave_up[0]["said"])
+        self.assertIn("news: failed: its wait for news", self.bp("chief", "log").stdout)
+        p = self.wait(block)
+        p.kill()
+        p.wait()
+        (self.folder() / "news.wait").write_text(json.dumps({k: v for k, v in json.loads(
+            (self.folder() / "news.wait").read_text()).items() if k != "waiter"}))
+        self.assertEqual(self.stop(block)["decision"], "continue")
 
     def test_a_wait_outside_its_pane_ends_saying_not_to_start_it_again(self):
         self.chief()

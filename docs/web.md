@@ -416,7 +416,7 @@ until its first `mission` event comes.
   said is a toast, and the item goes from the panel at once.
 - **Health**: a line for each thing that's wrong, fails (a red square) before warnings (an
   amber dot), each with its repository's name, and one about a task or coordinator opens
-  its chat; else "All well". Its header says when doctor last ran ("doctor 6m ago", or
+  its chat (the chief's, when its wait for news won't start, has neither); else "All well". Its header says when doctor last ran ("doctor 6m ago", or
   "doctor runs now…"), and **Check now** runs it (`POST /api/mission/check`).
 
 ### The panels' data

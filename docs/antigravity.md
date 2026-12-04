@@ -11,8 +11,8 @@ bullpen config --global --agent antigravity  # every repository that doesn't set
 That sets `worker`, `reviewer` and `coordinator_cmd` to
 `["agy", "--dangerously-skip-permissions"]` and `tour` to `["agy"]`; `--agent claude` puts
 the defaults back. With `--global`, the next chief started is Antigravity too, unless the
-global `chief_cmd` names its own command; bullpen starts it without
-`--dangerously-skip-permissions`. To mix agents, set the commands one by one in `config.json`: a worker
+global `chief_cmd` names its own command; bullpen takes `--dangerously-skip-permissions`
+out of the `coordinator_cmd` it takes, and keeps it only from `chief_cmd`. To mix agents, set the commands one by one in `config.json`: a worker
 can be Antigravity and its reviewer Claude Code, or the other way round. A running agent
 stays what it is; the next one started is the new one. Nothing here is on in a repository
 whose commands don't run `agy`.
@@ -31,8 +31,9 @@ stall. Nothing else has been tried with a running `agy`:
 - `resume`, and a hand-back to a worker whose pane is gone;
 - its prompts, answered with `bullpen answer` or from the board or the page;
 - an Antigravity coordinator, and its news by `type` or `wake`;
-- an Antigravity chief: its guide in its first message, its settings, the hook that refuses
-  its file writes, and its news by `chief news --wait`;
+- an Antigravity chief started by `chief up`, and its news by `chief news --wait` (its
+  hook that refuses file writes and its settings have been, by `agy -p`: [The chief: What
+  was tried live](chief.md#what-was-tried-live));
 - its chats in `bullpen web`;
 - tours;
 - changing a repository from one agent to the other and back.
@@ -58,9 +59,9 @@ the conversations it keeps, whose records have been looked at.
 - A tour runs `agy --output-format json --mode plan --json-schema ...`, with a few git
   commands that read allowed, and without `--dangerously-skip-permissions`.
 - The chief runs in its own folder, which its `--settings` trust, with this bullpen and a
-  few commands that read allowed, without `--dangerously-skip-permissions`, and with a
-  PreToolUse hook that refuses its tools that write files ([The chief: On
-  Antigravity](chief.md#on-antigravity)).
+  few commands that read allowed, `--dangerously-skip-permissions` only if `chief_cmd` has
+  it, and a PreToolUse hook that refuses its tools that write files and answers `ask` for
+  the rest; a `{}` there is a deny ([The chief: On Antigravity](chief.md#on-antigravity)).
 - Bullpen notes `agent: "agy"` on a task, its review, a coordinator or the chief that runs
   it, and nothing on any other.
 

@@ -5,6 +5,10 @@
 //! system prompt. `chief up --here` makes the Claude Code agent in this pane the chief
 //! instead: an Antigravity one started elsewhere would be without its folder's guard.
 //!
+//! An Antigravity chief keeps `--dangerously-skip-permissions` only from `chief_cmd`, never
+//! from the `coordinator_cmd` it falls back to, and its record says so (`unasked`), which
+//! `chief up` and `bullpen chief` tell the person (agy::UNASKED).
+//!
 //! For Claude Code its folder's `.claude/settings.local.json` denies it the tools that write
 //! files (DENIED), whatever else the file holds. The record notes the agent (`agent: "agy"`)
 //! and the guide it was given (`guide`, its hash: chief/guide.rs tells it what changed). Its pane goes into the pane index as the
@@ -37,9 +41,19 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
     }
     match running()? {
         Some(rec) => println!("the chief is running already: {}", s(&rec, "block")),
-        None => println!("the chief started: {}", s(&start()?, "block")),
+        None => {
+            let rec = start()?;
+            println!("the chief started: {}", s(&rec, "block"));
+            say_unasked(&rec);
+        }
     }
     Ok(0)
+}
+
+pub fn say_unasked(rec: &Obj) {
+    if rec.get("unasked") == Some(&json!(true)) {
+        println!("Note: {}.", super::agy::UNASKED);
+    }
 }
 
 pub fn start() -> Res<Obj> {
@@ -75,7 +89,7 @@ fn command() -> Res<Vec<String>> {
     let cfg = inherited_config()?;
     let own = strs(&cfg, "chief_cmd");
     let cmd = if own.is_empty() {
-        strs(&cfg, "coordinator_cmd")
+        super::agy::inherited(strs(&cfg, "coordinator_cmd"))
     } else {
         own
     };
@@ -102,6 +116,9 @@ pub fn first_message(me: &str) -> String {
 fn keep(session: &str, block: &str, chat: Option<String>, cmd: &[String], guide: &str) -> Res<Obj> {
     let mut rec = Obj::new();
     note_agent(&mut rec, cmd);
+    if is_antigravity(cmd) && super::agy::unasked(cmd) {
+        rec.insert("unasked".into(), json!(true));
+    }
     crate::guide::give_guide(&mut rec, guide)?;
     rec.insert("session".into(), json!(session));
     rec.insert("block".into(), json!(block));
@@ -112,6 +129,7 @@ fn keep(session: &str, block: &str, chat: Option<String>, cmd: &[String], guide:
     rec.insert("started".into(), json!(iso_now_micro()));
     save(&rec)?;
     crate::news::chief_backstop::forget()?;
+    crate::news::chief_waiter::update_wait(|w| w.remove(bullpen_core::fleet::chief::NUDGED))?;
     index_unowned(block, ROLE)?;
     crate::persons::note_agent_process(&Agent::on_rex(session, block))?;
     Ok(rec)

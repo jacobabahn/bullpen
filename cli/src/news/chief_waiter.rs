@@ -14,6 +14,7 @@ use crate::news::read::news_size;
 use crate::news::waiter::{
     catch_signals, hook_input, live, nap, reader_gone, settle, Step, FAILED_GAP, SETTLE_AT_MOST, STOPPED, WAKE_GAP,
 };
+use bullpen_core::fleet::chief::NUDGED;
 use bullpen_core::json::{self, s, Obj};
 use bullpen_core::marks::NEWS;
 use bullpen_core::paths::state;
@@ -36,7 +37,7 @@ pub(super) fn wait_file() -> Obj {
     json::read_obj(&wait_path()).ok().flatten().unwrap_or_default()
 }
 
-pub(super) fn update_wait<T>(change: impl FnOnce(&mut Obj) -> T) -> Res<T> {
+pub(crate) fn update_wait<T>(change: impl FnOnce(&mut Obj) -> T) -> Res<T> {
     std::fs::create_dir_all(super::chief::folder())?;
     let _held = bullpen_core::lock::lock(&super::chief::folder().join("news.wait.lock"))?;
     let mut w = wait_file();
@@ -87,6 +88,7 @@ impl Waiter {
             let waiter = json!({"pid": me.pid, "started": me.started_as, "until": iso_seconds(&until),
                                 "event": event, "session": session});
             w.insert("waiter".into(), waiter);
+            w.remove(NUDGED);
             if !me.failed {
                 if let Some(woke) = w.get_mut("woke").and_then(Value::as_object_mut) {
                     woke.remove("from");

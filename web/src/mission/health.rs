@@ -6,7 +6,8 @@
 //! worker gone). Then doctor's FAIL and WARN lines, from its last run (doctor.rs), which
 //! say what's wrong with the setup: the watcher not running, a build older than its
 //! source (this server's among them), and the rest. Each line names its repository, and
-//! its task or coordinator (`id`) when it's one, whose chat the page opens.
+//! its task or coordinator (`id`) when it's one, whose chat the page opens. The chief's
+//! line, an Antigravity chief whose wait for news wouldn't start (`no_wait`), has neither.
 
 use super::doctor::Run;
 use bullpen_core::json::{obj, s, Obj};
@@ -20,6 +21,9 @@ pub fn panel(snapshot: &Value, doctor: &Run, at: Stamp) -> Value {
     for r in snapshot.get("repos").and_then(Value::as_array).into_iter().flatten() {
         repo(r, at, &mut lines);
     }
+    if snapshot["chief"]["no_wait"] == json!(true) {
+        lines.push(line("warn", "chief-news", &Value::Null, None, NO_WAIT.into()));
+    }
     lines.extend(doctor.lines.iter().cloned());
     lines.sort_by_key(|l| l["level"] != "fail");
     json!({
@@ -27,6 +31,8 @@ pub fn panel(snapshot: &Value, doctor: &Run, at: Stamp) -> Value {
         "doctor": {"at": doctor.at, "running": doctor.running, "error": doctor.error},
     })
 }
+
+const NO_WAIT: &str = "the chief's wait for news wouldn't start, so its news is typed into its pane: see its pane";
 
 fn line(level: &str, kind: &str, repo: &Value, id: Option<&str>, text: String) -> Value {
     json!({"level": level, "kind": kind, "repo": repo, "id": id, "text": text})

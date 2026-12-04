@@ -1,23 +1,28 @@
 //! The chief on Antigravity (`agy`), beside Claude Code (docs/chief.md, What it runs). Its
 //! command line has its guide in its first message (`--prompt-interactive`), and its own
 //! `--settings`: its folder trusted, so the hooks there run, and the commands it reads with
-//! allowed (READS and this bullpen); never `--dangerously-skip-permissions`, so anything
-//! else it runs is asked of the person in its pane.
+//! allowed (READS and this bullpen), so anything else it runs is asked of the person in its
+//! pane. `--dangerously-skip-permissions` stays only when `chief_cmd` itself has it
+//! (`unasked`): then nothing asks, and TOOLS alone keeps it from writing files.
 //!
 //! Its folder's `.agents/hooks.json` has two hooks of bullpen's, each under a name of its
 //! own: TOOLS runs before each of its tools (`_chief_tool`) and refuses one that writes or
-//! moves files (WRITES), and NEWS (`_chief_agy_stop`) has a turn that ended by itself, with
-//! no wait for its news running, go on once to start one (`chief news --wait`). A
-//! tool whose name has a word of WRITES is one that writes, edits, moves or deletes files;
-//! when bullpen can't run, TOOLS refuses every tool. `unguard` takes both out once it runs
-//! Claude Code again.
+//! moves files (WRITES), leaving the rest to its permissions (LEAVE_IT), and NEWS
+//! (`_chief_agy_stop`) has a turn that ended by itself, with no wait for its news running,
+//! go on once to start one (`chief news --wait`); after NUDGES of those with no wait
+//! started, it stops asking and says so once (`gave_up`). A tool whose name has a word of
+//! WRITES is one that writes, edits, moves or deletes files; when bullpen can't run, TOOLS
+//! refuses every tool. `unguard` takes both out once it runs Claude Code again.
 
 use super::{folder, record};
+use crate::news::chief_waiter::update_wait;
 use crate::news::hook::{read_named, write};
 use bullpen_core::chat::agy::{CHIEF_OPENS, GUIDE_FOLLOWS};
+use bullpen_core::fleet::chief::{NUDGED, NUDGES};
 use bullpen_core::json::{s, truthy, Obj};
 use bullpen_core::paths::self_bin;
 use bullpen_core::proc::resolve;
+use bullpen_core::task::is_antigravity;
 use bullpen_core::text::shell_join;
 use bullpen_core::{fail, Res};
 use serde_json::{json, Value};
@@ -45,6 +50,8 @@ const WRITES: &[&str] = &[
     "commit",
 ];
 
+pub const LEAVE_IT: &str = "ask";
+
 pub const REFUSED: &str = "the chief never writes files: its guide forbids it, and bullpen refuses its tools that \
                            write. Tell the person what to change, or ask the repository's coordinator with `bullpen \
                            say --repo REPO`";
@@ -61,11 +68,24 @@ pub fn check(cmd: &[String]) -> Res<()> {
     Ok(())
 }
 
+pub fn inherited(cmd: Vec<String>) -> Vec<String> {
+    match is_antigravity(&cmd) {
+        true => cmd.into_iter().filter(|a| a != SKIP).collect(),
+        false => cmd,
+    }
+}
+
+pub fn unasked(cmd: &[String]) -> bool {
+    cmd.iter().any(|a| a == SKIP)
+}
+
+pub const UNASKED: &str = "it runs with --dangerously-skip-permissions, as chief_cmd says: nothing it runs asks you \
+                           first, and only bullpen's hook that refuses its tools that write keeps it from writing files";
+
 pub fn argv(cmd: &[String], first: &str, guide: &str) -> Res<Vec<String>> {
     check(cmd)?;
     guard()?;
-    let own: Vec<String> = cmd.iter().filter(|a| *a != SKIP).cloned().collect();
-    let mut argv = resolve(&own);
+    let mut argv = resolve(cmd);
     argv.extend(["--settings".into(), settings().to_string()]);
     argv.extend([
         "--prompt-interactive".into(),
@@ -147,7 +167,7 @@ pub fn cmd_tool(_: &[String]) -> Res<i32> {
         .unwrap_or_default();
     let name = s(&call, "name");
     if !writes(name) {
-        println!("{{}}");
+        println!("{}", json!({"decision": LEAVE_IT}));
         return Ok(0);
     }
     let args = call.get("args").map(Value::to_string).unwrap_or_default();
@@ -176,7 +196,8 @@ pub fn cmd_stop(_: &[String]) -> Res<i32> {
     let go_on = its
         && s(&input, "terminationReason") == "NO_TOOL_CALL"
         && !truthy(input.get("continuationActive"))
-        && !crate::news::chief_waiter::has_waiter();
+        && !crate::news::chief_waiter::has_waiter()
+        && nudge()?;
     let answer = match go_on {
         true => json!({"decision": "continue", "reason": format!(
             "bullpen: nothing waits for your news. Run `{}` in the background (with a short WaitMsBeforeAsync, not as \
@@ -187,6 +208,29 @@ pub fn cmd_stop(_: &[String]) -> Res<i32> {
     };
     println!("{answer}");
     Ok(0)
+}
+
+fn nudge() -> Res<bool> {
+    let (nudged, gave_up) = update_wait(|w| {
+        let n = w.get(NUDGED).and_then(Value::as_u64).unwrap_or(0) + 1;
+        w.insert(NUDGED.into(), json!(n.min(NUDGES + 1)));
+        (n, n == NUDGES + 1)
+    })?;
+    if gave_up {
+        let mut e = Obj::new();
+        e.insert("act".into(), json!("news"));
+        e.insert("outcome".into(), json!("failed"));
+        e.insert("said".into(), json!(stuck_words()));
+        super::log::add(e)?;
+    }
+    Ok(nudged <= NUDGES)
+}
+
+pub fn stuck_words() -> String {
+    format!(
+        "its wait for news (`chief news --wait`) didn't start after {NUDGES} reminders running, so its Stop hook stopped \
+         asking: its news is typed into its pane meanwhile. See its pane for why (a tool refused, or failing)"
+    )
 }
 
 pub fn wait_command() -> String {

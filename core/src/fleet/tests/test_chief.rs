@@ -63,3 +63,16 @@ fn its_conversation_since_its_last_turn_once_its_hook_said() {
         (Value::Null, json!(0), json!(0))
     );
 }
+
+#[test]
+fn its_wait_for_news_is_said_not_to_start_once_its_stop_hook_gave_up() {
+    let env = Env::new();
+    write(env.state().join("chief.json"), json!({"block": "b9"}));
+    let no_wait = || read().unwrap().to_json()["chief"]["no_wait"].clone();
+    assert_eq!(no_wait(), false);
+    let wait = env.state().join("chief/news.wait");
+    write(wait.clone(), json!({"nudged": super::NUDGES}));
+    assert_eq!(no_wait(), false);
+    write(wait, json!({"nudged": super::NUDGES + 1}));
+    assert_eq!(no_wait(), true);
+}

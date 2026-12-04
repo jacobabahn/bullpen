@@ -16,5 +16,5 @@ says not to.
 
 bullpen refuses your tools that write, edit, move or delete files: don't try another way.
 `bullpen`, `cd` and a few commands that read (`ls`, `cat`, `head`, `tail`, `grep`, `wc`,
-`git status`) run without asking; anything else (`git log` and `git diff` too) asks the
+`git status`) run without asking; anything else (`git log` and `git diff` too) may ask the
 person in your pane first, so use it only when they asked for it.

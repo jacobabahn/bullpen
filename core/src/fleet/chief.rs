@@ -1,12 +1,21 @@
 //! The chief in the snapshot (docs/chief.md), once one was started with this state folder:
 //! its pane, read as a coordinator's is (its record, <state>/chief.json, names it; the
 //! watcher's doing/ note says what it does), its conversation, whether it's on hold, how
-//! many of its asks wait, and how long its log is. bullpen web's Mission view draws it.
+//! many of its asks wait, how long its log is, and whether its Stop hook gave up having an
+//! Antigravity chief start its wait for news (`nudged` in <state>/chief/news.wait, past
+//! NUDGES). bullpen web's Mission view draws it.
 
 use super::{Coordinator, Reader};
 use crate::json::{s, Obj};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+
+pub const NUDGES: u64 = 3;
+pub const NUDGED: &str = "nudged";
+
+pub fn gave_up(wait: &Obj) -> bool {
+    wait.get(NUDGED).and_then(Value::as_u64).is_some_and(|n| n > NUDGES)
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct Chief {
@@ -16,6 +25,7 @@ pub struct Chief {
     pub hold: Option<Obj>,
     pub asks: usize,
     pub log: u64,
+    pub no_wait: bool,
 }
 
 impl Reader {
@@ -27,6 +37,11 @@ impl Reader {
         let hold = self.obj(&folder.join("hold.json")).ok().flatten();
         let asks = self.waiting_asks(&folder.join("asks"));
         let log = std::fs::metadata(folder.join("log.jsonl")).map_or(0, |m| m.len());
+        let no_wait = self
+            .obj(&folder.join("news.wait"))
+            .ok()
+            .flatten()
+            .is_some_and(|w| gave_up(&w));
         Some(Chief {
             pane,
             folder,
@@ -34,6 +49,7 @@ impl Reader {
             hold,
             asks,
             log,
+            no_wait,
         })
     }
 
@@ -67,6 +83,7 @@ impl Chief {
             "hold": self.hold.clone().map_or(Value::Null, Value::Object),
             "asks": self.asks,
             "log": self.log,
+            "no_wait": self.no_wait,
         })
     }
 }
