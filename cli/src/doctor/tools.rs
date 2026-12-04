@@ -13,8 +13,8 @@ use std::path::Path;
 
 pub(super) const CHECKS: &[DoctorCheck] = &[REX, GH, AGENTS];
 
-/// preview.13: minimized floating panes. A release sorts after its previews (u64::MAX).
-pub const REX_MIN: (u64, u64, u64, u64) = (0, 1, 0, 13);
+/// preview.26: `--env` on run, split and new (docs/doctor.md). A release sorts after its previews.
+pub const REX_MIN: (u64, u64, u64, u64) = (0, 1, 0, 26);
 /// (major, minor, patch, preview) from "0.1.0-preview.13"; a release sorts after its
 /// previews. None if it isn't a version (`v?(\d+)\.(\d+)\.(\d+)(?:-preview\.(\d+))?$`).
 pub fn rex_version_key(text: &str) -> Option<(u64, u64, u64, u64)> {
@@ -77,8 +77,8 @@ pub fn check_rex() -> Check {
         return Ok((
             "fail",
             format!(
-                "the server is {version}; bullpen needs 0.1.0-preview.13 or later \
-                 (minimized floating panes): update Rex and restart its server"
+                "the server is {version}; bullpen needs 0.1.0-preview.26 or later \
+                 (minimized floating panes, and --env for its panes): update Rex and restart its server"
             ),
         ));
     }

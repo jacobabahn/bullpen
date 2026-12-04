@@ -161,7 +161,7 @@ safeguards the person sets, with every action in a log on the Mission view.
     checkout, so its Claude Code settings, hooks and transcript are its own. It is Claude
     Code, run as the global `coordinator_cmd` is unless `chief_cmd` is set, with
     `-n "bullpen: chief" --session-id <a new UUID>` and its guide as its system prompt
-    (`--append-system-prompt-file`), as a coordinator's. bullpen records the
+    (`--append-system-prompt`), as a coordinator's. bullpen records the
     session as it does a coordinator's `chat`, and its Stop hook corrects it after a
     `/clear`. A chief that isn't Claude Code isn't supported in this version.
 23. **Its guide is `prompts/chief.md`**: what it is for (the person's deputy across

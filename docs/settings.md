@@ -161,13 +161,13 @@ A pane in the background still runs as any other: `peek`, `tell`, `answer`, the
 watcher and the board work the same. A notification about it comes from the board
 instead (a pane in no tab has nothing to open), and Rex's tab dots don't show it.
 
-Background panes don't survive a Rex server restart: Rex keeps them only while its
-server runs, and rexurrect doesn't save them. After one, `bullpen up` (or `go`) finds
-the pane gone and marks its task stopped, as for any pane that's gone; `bullpen resume
-BP-3` starts the worker again and continues its conversation. A reviewer lost that
-way costs only a new review: when `up` (or `go`) finds its pane gone, the task stops
-on its reviewer and goes to its coordinator (or to you, with none running), whose
-`bullpen review BP-3` starts a new one.
+Background panes survive a Rex server restart (Rex 1.0 and later): Rex brings them back
+detached, with their IDs, and resumes the Claude Code in them as in any other pane (see
+[Rex restarts](rex-restarts.md)). One Rex brings back without its agent (a bare shell) is
+closed by `bullpen up` (or `go`), and its task is stopped, as for any pane that's gone;
+`bullpen resume BP-3` starts the worker again and continues its conversation. A reviewer
+lost that way costs only a new review: the task stops on its reviewer and goes to its
+coordinator (or to you, with none running), whose `bullpen review BP-3` starts a new one.
 
 `bullpen config --model opus` sets the model for workers and reviewers (follow-up
 and light reviews too); `--worker-model`, `--reviewer-model` and

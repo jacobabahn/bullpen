@@ -36,9 +36,11 @@ coordinator if that is another one.
 When a coordinator's pane closes, bullpen forgets that coordinator and closes its
 board a few seconds later, if Rex still runs its session (so a Rex restart or
 shutdown forgets nobody). `bullpen up` does the same for any it finds gone.
-After a Rex restart it finds the coordinators it started by their labels; one
-made with `--here` isn't found again: run `bullpen up --here` there again, then
-`bullpen adopt` its tasks. `max_running` and the queue are shared by all of
+After a Rex restart (1.0 and later) a coordinator's pane keeps its ID and Claude
+Code resumes in it; one that came back as a bare shell is closed and started again
+([Rex restarts](rex-restarts.md)). With an older Rex it finds the coordinators it
+started by their labels; one made with `--here` isn't found again: run `bullpen up
+--here` there again, then `bullpen adopt` its tasks. `max_running` and the queue are shared by all of
 them. Worker panes go in their own coordinator's tab. `bullpen go` from a
 board goes to its coordinator, from a worker to the task's coordinator, and
 from elsewhere to the first one.

@@ -122,8 +122,6 @@ pub fn running() -> Res<Option<Obj>> {
     Ok(alive(s(&rec, "session"), s(&rec, "block"))?.then_some(rec))
 }
 
-/// running, before starting the chief: a pane of the chief's that a Rex restart brought
-/// back as a bare shell (it didn't resume Claude Code) is closed, and it isn't running.
 pub fn running_or_closed() -> Res<Option<Obj>> {
     let rec = record();
     Ok(still_running(s(&rec, "session"), s(&rec, "block"), LABEL)?.then_some(rec))

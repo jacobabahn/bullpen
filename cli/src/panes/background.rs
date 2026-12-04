@@ -1,8 +1,8 @@
 //! The background (Background): a detached block, running but in no tab, so nothing
 //! shows it. `go` floats it over its coordinator's tab, with focus; the hide key
 //! detaches it again. Rex's view lists only placed blocks, so a detached one is found
-//! through session.list_blocks. Rex keeps detached blocks only while its server runs
-//! (rexurrect doesn't save them either).
+//! through session.list_blocks. A Rex restart brings a detached block back detached,
+//! with its ID (Rex 1.0; docs/rex-restarts.md).
 
 use super::float::{call, key};
 use super::{anchor_for, detached, float_bounds, View};

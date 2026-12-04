@@ -210,7 +210,7 @@ pub fn on_board(repo: &Repo, c: Option<&Obj>, t: &Obj) -> Res<bool> {
 }
 
 /// The Rex session to work in: given (--session), else the primary coordinator's while
-/// it exists (a Rex restart gives sessions new IDs), else the one we're running in.
+/// it exists (it may not, after a Rex restart), else the one we're running in.
 pub fn session_for(repo: &Repo, given: Option<&str>) -> Res<String> {
     if let Some(s) = given.filter(|s| !s.is_empty()) {
         return Ok(s.into());

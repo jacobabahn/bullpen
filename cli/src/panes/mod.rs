@@ -31,7 +31,7 @@ pub use tab::tab_label;
 pub type View = Option<Obj>;
 
 /// One way a pane can live. A pane bullpen placed is found again in the session's view,
-/// by its ID or its label (a Rex restart gives it a new ID).
+/// by its ID, else its label (an older Rex's restart gave it a new ID).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Placement {
     /// A minimized floating pane (a capsule) in the window of its task's coordinator:

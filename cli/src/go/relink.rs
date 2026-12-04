@@ -1,5 +1,7 @@
-//! A Rex restart brings panes back with new block IDs: `relink` finds bullpen's own
-//! again by their labels. `go` runs it when the pane it would show is gone.
+//! Finding bullpen's panes after a Rex restart. Rex 1.0 keeps block IDs and resumes
+//! Claude Code, so a pane is found by its ID; one Rex brought back as a bare shell is
+//! closed and counts as gone (`kept`). A pane whose ID changed (an older Rex, or a session
+//! made again) is found by its label. `go` runs it when the pane it would show is gone.
 
 use crate::coordinators::alive;
 use crate::host::Agent;
@@ -45,8 +47,6 @@ impl Ours<'_> {
     }
 }
 
-/// Is bullpen's program still in the pane found at block? One that a Rex restart brought
-/// back without it (still_running) is closed, and the view read again without it.
 fn kept(session: &str, view: &mut View, block: &str, label: &str, what: &str) -> Res<bool> {
     if still_running(session, block, label)? {
         return Ok(true);

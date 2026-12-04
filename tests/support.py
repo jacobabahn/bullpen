@@ -590,7 +590,7 @@ class BullpenTest(unittest.TestCase):
     def healthy(self):
         """A setup doctor finds nothing wrong with: a new enough Rex, keys, a built
         board, the agent program on PATH, and `up` run."""
-        (self.fake / "server_version").write_text("0.1.0-preview.13")
+        (self.fake / "server_version").write_text("0.1.0-preview.26")
         (self.fake / "actions.json").write_text(json.dumps({"actions": [
             {"name": n, "source": "/x/lua/keys.lua:62"}
             for n in ("bullpen_next", "bullpen_board", "bullpen_coordinator", "bullpen_jump",

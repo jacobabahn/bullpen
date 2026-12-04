@@ -5,8 +5,10 @@ the exact fix, `WARN` for something to see to that stops nothing, or `--` when a
 check doesn't apply or can't be told. It exits non-zero when anything fails (a warning
 isn't a failure). It checks:
 
-- `rex` is on PATH and its server is 0.1.0-preview.13 or later (`rex server status`); 1.0
-  and later are fine
+- `rex` is on PATH and its server is 0.1.0-preview.26 or later (`rex server status`); 1.0
+  and later are fine. preview.13 brought minimized floating panes; preview.26 brought
+  `--env` on `rex run`, `split` and `new`, which bullpen gives its panes its settings with
+  (see [Rex restarts](rex-restarts.md))
 - `gh` is installed and signed in (`gh auth status`), unless the repo is in
   [local mode](local-mode.md). With [`issues`](issues.md) on it is checked in local
   mode too, and for the `repo` scope, which reading a private repository's issues

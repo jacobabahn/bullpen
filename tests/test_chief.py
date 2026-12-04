@@ -45,7 +45,9 @@ class ChiefTest(BullpenTest):
         self.assertEqual(len(new), 1)
         self.assertEqual(new[0][:6], ["new", "chief", "--json", "--window", "Chief", "-c"])
         self.assertEqual(new[0][6], str(self.state() / "chief"))
-        self.assertIn(f"BULLPEN_STATE={self.state()}", new[0])
+        self.assertEqual(new[0][new[0].index(f"BULLPEN_STATE={self.state()}") - 1], "--env")
+        self.assertNotEqual(new[0][new[0].index("--") + 1], "env")
+        self.assertIn(["block", "rename", "-s", "session:chief", self.record()["block"], "bullpen: chief"], self.rex_calls())
         rec = self.record()
         self.assertEqual(rec["session"], "session:chief")
         self.assertEqual(out, f"the chief started: {rec['block']}\n")
@@ -64,6 +66,13 @@ class ChiefTest(BullpenTest):
         self.assertEqual(run[0][run[0].index("--label") + 1], "bullpen: chief")
         self.assertNotEqual(self.record()["block"], rec["block"])
 
+    def test_a_chief_rex_brought_back_as_a_bare_shell_is_closed_and_started_again(self):
+        block = self.chief()
+        (self.fake / f"shell_{block}").write_text("")
+        self.assertTrue(self.bp("chief", "up").stdout.startswith("the chief started: "))
+        self.assertIn(["block", "close", block], [a[:3] for a in self.rex_calls()])
+        self.assertNotEqual(self.record()["block"], block)
+
     def test_the_command_line_it_starts_is_claude_named_with_its_session_and_guide(self):
         self.chief()
         argv = self.started()
@@ -73,9 +82,7 @@ class ChiefTest(BullpenTest):
         self.assertRegex(session, r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
         self.assertEqual(self.record()["chat"], session)
         self.assertEqual(cmd[cmd.index("-n") + 1], "bullpen: chief")
-        guide = cmd[cmd.index("--append-system-prompt-file") + 1]
-        self.assertEqual(guide, str(self.state() / "chief" / "guide.md"))
-        self.assertEqual(open(guide).read(), self.bp("chief", "guide").stdout)
+        self.assertEqual(cmd[cmd.index("--append-system-prompt") + 1], self.bp("chief", "guide").stdout)
         self.assertEqual(cmd[-1], f"You are the bullpen chief. The bullpen CLI is {BULLPEN.resolve()}. Run "
                                   f"`{BULLPEN.resolve()} repos` and `{BULLPEN.resolve()} ls --all-repos`, then say "
                                   "in one short line that you are ready.")

@@ -265,7 +265,7 @@ impl Rex {
                 self.kill_tree()?;
             }
         } else if two("block", "rename") {
-            let (b, label) = (arg(a, 2)?.to_string(), json!(a[a.len() - 1]));
+            let (b, label) = (arg(a, a.len() - 2)?.to_string(), json!(a[a.len() - 1]));
             self.block_mut(&json!(b))?.insert("label".into(), label);
         } else if first == "capture" {
             let own = self.file(&format!("screen_{}", opt(a, "-b")?)); // one pane's screen, else every pane's

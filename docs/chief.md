@@ -19,7 +19,8 @@ news](#its-news), with the coordinators' answers to it ([What comes back](#what-
 `cmd+;` then `h` (or `bullpen chief` from any pane or shell) goes to it. It lives in a
 Rex session of its own, `chief`, with one pane, as [mission control](mission.md) does:
 the first time, it starts the chief in a new session; after that it focuses the one
-that's running. If its pane was closed (or Rex restarted), it starts a new one in a tab
+that's running. If its pane was closed, or a Rex restart brought it back as a bare shell
+(Claude Code wasn't resumed: [Rex restarts](rex-restarts.md)), it starts a new one in a tab
 of the `chief` session. `bullpen chief up` starts it without going there (and says so
 when it runs already).
 
@@ -54,8 +55,11 @@ So `config --global --agent antigravity` makes the next chief started Antigravit
 unless `chief_cmd` says otherwise, and `--agent claude` makes it Claude Code again. A
 running chief stays what it is: close its pane and `bullpen chief up` starts the new one.
 Any other agent's command is refused. bullpen starts Claude Code as `claude ... --session-id <a new UUID> -n
-"bullpen: chief" --append-system-prompt-file <state>/chief/guide.md`, with a first
-message saying who it is and where bullpen is.
+"bullpen: chief" --append-system-prompt <its guide>`, with a first message saying who it
+is and where bullpen is. The guide goes in as text, not as a file: Rex's resume rule for
+Claude Code keeps `--append-system-prompt` and doesn't know `--append-system-prompt-file`,
+so a chief started with the file isn't resumed after a Rex restart
+([Rex restarts](rex-restarts.md)).
 
 It runs in its own folder, `~/.local/state/bullpen/chief/` (in the state folder), not in
 any repository's checkout, so its Claude Code settings and transcript are its own. The

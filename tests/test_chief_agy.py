@@ -67,7 +67,7 @@ class ChiefAgyTest(BullpenTest):
         argv = self.started()
         cmd = argv[argv.index("--model") - 1:]
         self.assertEqual((cmd[0].rsplit("/", 1)[-1], cmd[1:3]), ("agy", ["--model", "gemini-4-neon"]))
-        for flag in ("--dangerously-skip-permissions", "--append-system-prompt-file", "-n", "--session-id"):
+        for flag in ("--dangerously-skip-permissions", "--append-system-prompt", "-n", "--session-id"):
             self.assertNotIn(flag, cmd)
         settings = json.loads(cmd[cmd.index("--settings") + 1])
         self.assertEqual(settings["trustedWorkspaces"], [str(self.folder())])
@@ -259,7 +259,7 @@ class ChiefAgyTest(BullpenTest):
         self.chief()
         argv = self.started()
         cmd = argv[argv.index("--permission-mode") - 1:]
-        self.assertIn("--append-system-prompt-file", cmd)
+        self.assertIn("--append-system-prompt", cmd)
         self.assertNotIn("--prompt-interactive", cmd)
         rec = self.record()
         self.assertNotIn("agent", rec)

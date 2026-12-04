@@ -6,8 +6,8 @@ use super::{problems_phrase, summary};
 #[test]
 fn test_rex_versions_compare_previews_before_releases() {
     let key = |t: &str| rex_version_key(t);
-    assert!(key("0.1.0-preview.12").unwrap() < REX_MIN);
-    assert_eq!(key("0.1.0-preview.13"), Some(REX_MIN));
+    assert!(key("0.1.0-preview.25").unwrap() < REX_MIN);
+    assert_eq!(key("0.1.0-preview.26"), Some(REX_MIN));
     assert!(key("0.1.0").unwrap() > key("0.1.0-preview.99").unwrap());
     assert!(key("v0.2.0-preview.1").unwrap() > REX_MIN);
     assert!(key("1.0.1").unwrap() > REX_MIN);

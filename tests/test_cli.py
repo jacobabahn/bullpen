@@ -96,13 +96,13 @@ class CliTest(BullpenTest):
         for name in ("rex", "gh", "agents", "board", "keys", "watcher", "state", "config", "coordinators"):
             self.assertEqual(lines[name][0], "ok", (name, lines[name]))
         self.assertEqual(lines["setup"][0], "--")
-        self.assertIn("0.1.0-preview.13", lines["rex"][1])
+        self.assertIn("0.1.0-preview.26", lines["rex"][1])
         self.assertIn("c1 (blk1)", lines["coordinators"][1])
         self.assertNotIn("problem", self.bp("up").stdout)
 
     def test_doctor_names_each_problem_and_its_fix(self):
         self.healthy()
-        (self.fake / "server_version").write_text("0.1.0-preview.12")
+        (self.fake / "server_version").write_text("0.1.0-preview.25")
         (self.fake / "actions.json").write_text(json.dumps({"actions": []}))
         (self.fake / "gh_signed_out").write_text("")
         self.env["BULLPEN_BOARD"] = str(self.tmp / "missing")
@@ -116,7 +116,7 @@ class CliTest(BullpenTest):
         self.assertEqual(p.returncode, 1)
         self.assertEqual(p.stdout.splitlines()[-1],
                          "7 problems: rex, gh, agents, board, keys, watcher, coordinators.")
-        fixes = {"rex": "preview.13 or later", "keys": "run `bullpen keys --install`", "gh": "gh auth login",
+        fixes = {"rex": "preview.26 or later", "keys": "run `bullpen keys --install`", "gh": "gh auth login",
                  "board": "BULLPEN_BOARD", "agents": "no-such-agent isn't on PATH (config.json's worker)",
                  "watcher": "run `bullpen up`", "coordinators": "c1's board (blk2) is gone"}
         for name, fix in fixes.items():

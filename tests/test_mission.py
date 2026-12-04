@@ -15,7 +15,7 @@ class MissionTest(BullpenTest):
         self.assertEqual(len(new), 1)
         self.assertEqual(new[0][:6], ["new", "mission", "--json", "--window", "Mission", "-c"])
         self.assertEqual(new[0][-2:], ["mission", "--here"])  # its pane runs the screen
-        self.assertIn(f"BULLPEN_STATE={self.tmp / 'state'}", new[0])  # Rex panes don't inherit it
+        self.assertEqual(new[0][new[0].index(f"BULLPEN_STATE={self.tmp / 'state'}") - 1], "--env")  # Rex panes don't inherit it
         rec = self.record()
         self.assertEqual(rec["session"], "session:mission")
         self.assertEqual(out, f"mission control started: {rec['block']}\n")

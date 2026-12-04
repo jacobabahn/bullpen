@@ -4,6 +4,16 @@
 //! which calls these; the Rex-only code (panes, boards, the watcher) calls them itself.
 //! A session or block that Python has as None is "" here: Rex is given `-s` only for a
 //! session there is.
+//!
+//! A pane Rex starts doesn't inherit bullpen's environment: its settings (`state_env`,
+//! BULLPEN_BOARD too, so a board runs the program doctor and `up` expect of it) go to Rex
+//! as `--env` (`env_flags`) or the terminal's `env` (`terminal`), which Rex keeps with the
+//! terminal through a restart, and the command is the program itself, which Rex's resume
+//! rules go by. Only a hook's command, run by a shell, starts with `env` (`with_state`).
+//! A pane whose program a Rex restart didn't resume comes back as a bare shell
+//! (`bare_shell`: its shell in front, and no resume record); `still_running` closes such a
+//! pane of bullpen's label, and leaves one made bullpen's with `--here` to the person
+//! (docs/rex-restarts.md).
 
 use bullpen_core::fail::Res;
 use bullpen_core::json::{py_str, s, truthy, Obj};
@@ -150,13 +160,10 @@ pub fn capture_vt(session: &str, block: &str) -> Res<String> {
     Ok(run(&rex_argv(session, &["capture"], &["-b", block, "--format=vt"]), false)?.stdout)
 }
 
-/// Panes Rex starts don't inherit our environment: bullpen's own settings (BULLPEN_BOARD
-/// too, so a board runs the program doctor and `up` expect of it), as NAME=VALUE.
 pub fn state_env() -> Vec<String> {
     env_of(|k| std::env::var(k).ok())
 }
 
-/// state_env, with the environment's values from var.
 fn env_of(var: impl Fn(&str) -> Option<String>) -> Vec<String> {
     ["BULLPEN_STATE", "BULLPEN_GH", "BULLPEN_REX", "BULLPEN_BOARD"]
         .iter()
@@ -164,14 +171,10 @@ fn env_of(var: impl Fn(&str) -> Option<String>) -> Vec<String> {
         .collect()
 }
 
-/// state_env as `--env` flags of `rex run`, `split` and `new`: Rex keeps them with the
-/// terminal, so a program it resumes after a restart has them too, and the command is
-/// the program itself, which Rex's resume rules go by.
 pub fn env_flags() -> Vec<String> {
     state_env().into_iter().flat_map(|e| ["--env".to_string(), e]).collect()
 }
 
-/// A terminal's options for Rex's API: argv in cwd, with state_env as its env.
 pub fn terminal(argv: &[String], cwd: &str) -> Value {
     terminal_with(argv, cwd, &state_env())
 }
@@ -189,7 +192,6 @@ fn terminal_with(argv: &[String], cwd: &str, env: &[String]) -> Value {
     options
 }
 
-/// A command for a shell to run (a hook's, not a pane's): argv after `env` and state_env.
 pub fn with_state(argv: &[String]) -> Vec<String> {
     with_env(argv, &state_env())
 }
@@ -505,14 +507,10 @@ pub fn pane_process(session: &str, block: &str) -> Res<Option<Value>> {
     Ok(serde_json::from_str(&p.stdout).ok())
 }
 
-/// The shells Rex starts a terminal in, and resumes a program through.
 const SHELLS: [&str; 12] = [
     "bash", "zsh", "fish", "nu", "sh", "ash", "dash", "ksh", "mksh", "oksh", "pdksh", "yash",
 ];
 
-/// Is pane block in its shell, with nothing running there and nothing for Rex to
-/// resume? So is a pane bullpen started after a Rex restart that didn't resume its
-/// program, and after a resumed program exits. False when Rex can't say.
 pub fn bare_shell(session: &str, block: &str) -> Res<bool> {
     if !pane_process(session, block)?.is_some_and(|p| in_shell(&p)) {
         return Ok(false);
@@ -529,7 +527,6 @@ pub fn bare_shell(session: &str, block: &str) -> Res<bool> {
         .is_some_and(Vec::is_empty))
 }
 
-/// Does `process` say the pane's foreground is its own shell?
 fn in_shell(p: &Value) -> bool {
     let (Some(child), Some(fg)) = (p.get("child"), p.get("foreground")) else {
         return false;
@@ -542,10 +539,6 @@ fn in_shell(p: &Value) -> bool {
     pid.is_some() && pid == fg.get("pid") && shell
 }
 
-/// Is the program bullpen started in pane block, which it labelled label, still there?
-/// A pane with that label that is a bare shell (bare_shell) is closed, as it holds
-/// nothing; one with another label (a pane made bullpen's with `--here`) is the
-/// person's, and left alone: a shell in front there may be its agent suspended.
 pub fn still_running(session: &str, block: &str, label: &str) -> Res<bool> {
     let Some(b) = inspect(session, block)? else {
         return Ok(false);
@@ -557,8 +550,6 @@ pub fn still_running(session: &str, block: &str, label: &str) -> Res<bool> {
     Ok(false)
 }
 
-/// The block as `rex block inspect --json` describes it ({} when it says what isn't
-/// JSON), or None when it's gone.
 fn inspect(session: &str, block: &str) -> Res<Option<Obj>> {
     if block.is_empty() {
         return Ok(None);

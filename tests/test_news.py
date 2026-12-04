@@ -13,7 +13,7 @@ from support import setUpModule, tearDownModule, BULLPEN, BullpenTest  # a temp 
 
 class NewsTest(BullpenTest):
     def restart_rex(self, new_session=False):
-        """Rex restarts: every placed pane comes back with a new ID, detached ones don't.
+        """A Rex older than 1.0 restarts: every placed pane comes back with a new ID, detached ones don't.
         With new_session, the session gets a new ID too (its label stays)."""
         reg = self.fake / "reg.json"
         R = json.loads(reg.read_text())
@@ -472,7 +472,7 @@ class NewsTest(BullpenTest):
         self.assertNotIn("{{", guide)
         self.bp("up")
         run = next(a for a in self.rex_calls() if a[0] == "run")
-        prompt = Path(run[run.index("--append-system-prompt-file") + 1]).read_text()
+        prompt = run[run.index("--append-system-prompt") + 1]
         self.assertEqual(prompt.strip(), guide.strip())
         self.assertIn("News comes by monitor", run[-1])
 

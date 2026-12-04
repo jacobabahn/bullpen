@@ -8,7 +8,7 @@ through the same `bullpen` commands the board runs.
 `cmd+;` then `m` (or `bullpen mission` from any pane or shell) goes there. It lives
 in a Rex session of its own, `mission`, with one pane. The first time, it makes that
 session; after that it focuses the one that's running. If its pane was closed (or
-Rex restarted), it opens a new tab in the `mission` session rather than a second
+a Rex restart brought it back as a bare shell), it opens a new tab in the `mission` session rather than a second
 session. `bullpen mission --here` runs the screen in the terminal you're in, which is
 what its pane runs. Where it runs is kept in `mission.json` in the state folder.
 

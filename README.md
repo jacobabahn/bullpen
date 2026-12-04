@@ -100,7 +100,7 @@ News reaches the coordinator in one of three modes (`bullpen config --news`, see
 
 ### Restarts and automatic rebuilds
 
-- **After a Rex restart**, run `bullpen up`: it reconnects panes by label, marks workers whose panes are gone as `stopped`, and restarts the watcher.
+- **After a Rex restart**, run `bullpen up`: Rex 1.0 keeps pane IDs and resumes Claude Code in place, so workers that came back keep working; a pane that came back as a bare shell is closed (its worker marked `stopped`), the coordinator, board and watcher are started again if theirs did, and a pane with a new ID is found by its label. See [Rex restarts](docs/rex-restarts.md).
 - **After source changes**, `up`, `accept`, and the watcher's periodic check rebuild `target/bullpen` and `target/bullpen-board` in the background, replace an outdated watcher, and reload running boards in place without losing your selection (see [Rebuilds](docs/rebuilds.md)). Run `bullpen build` to rebuild immediately.
 
 ## Install and requirements
@@ -112,7 +112,7 @@ BIN_DIR=/usr/local/bin ./install.sh  # override link destination
 
 Requirements:
 
-- **[Rex](https://www.superlogical.com/rex)** (`preview.13` or later, for minimized floating panes)
+- **[Rex](https://www.superlogical.com/rex)** (`preview.26` or later, for minimized floating panes and `--env`; 1.0 or later for Claude Code to resume after a Rex restart)
 - **git**
 - **Rust / `cargo`** (both `bullpen` and `bullpen-board` are Rust binaries; `install.sh` requires `cargo`)
 - **Claude Code** (default agent; customizable via `config.json`, or [Antigravity](docs/antigravity.md))
@@ -127,6 +127,7 @@ Requirements:
 - [Commands](docs/commands.md): driving bullpen directly from a shell
 - [Antigravity](docs/antigravity.md): `agy` as a worker, reviewer, coordinator or tour agent, and what of it has been tried
 - [Doctor](docs/doctor.md): what `bullpen doctor` checks and fixes
+- [Rex restarts](docs/rex-restarts.md): what comes back after a Rex restart, and what `bullpen up` does then
 - [Several coordinators](docs/several-coordinators.md): running more than one coordinator in a repo
 - [Several repositories](docs/several-repositories.md): working across multiple repos
 - [Mission control](docs/mission.md): every repository on one screen (`cmd+;` `m`)
