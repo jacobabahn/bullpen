@@ -29,6 +29,40 @@ See [GLOSSARY.md](GLOSSARY.md) for the terms bullpen uses.
 
 ## How it works
 
+### Architecture
+
+Bullpen separates the **Rex runtime**, the **`bullpen` CLI**, and the **presentation layer**. Rex stays the main driver hosting every agent pane, reporting live status, and taking input; the CLI handles git worktrees, review, news, and state; and the UIs — [the terminal board](docs/board.md), [`bullpen web`](docs/web.md) over Tailscale, and the [Rune desktop prototype](docs/desktop.md) — are thin views over the same commands and state, so you can move between Rex and a browser or phone seamlessly.
+
+```text
+┌────────────────────────────────────────────────────────────────────────┐
+│  Presentation (thin UIs over the same CLI, state & transcripts)        │
+│                                                                        │
+│   bullpen-board       bullpen web  ◀──HTTP/SSE──  bullpen-desktop      │
+│   (TUI / kitty gfx    (desktop + mobile           (native Rune window  │
+│    inside Rex)         over Tailscale)             prototype)          │
+└──────────────┬───────────────┬─────────────────────────────────────────┘
+               │ CLI & state   │ CLI, state & transcripts
+               ▼               ▼
+┌────────────────────────────────────────────────────────────────────────┐
+│  Orchestration (bullpen CLI + bullpen-core)                            │
+│                                                                        │
+│   • Worktrees, branches, rebasing, PRs, backlog & dependencies         │
+│   • Reviewer runs, risk labels & guided diff tours                     │
+│   • Coordinator news, prompt/suggestion parsing & safe typing          │
+│   • Task state (~/.local/state/bullpen) & transcript parsing           │
+└───────────────────┬────────────────────────────────────────────────────┘
+                    │ cli/src/host/ & rex.rs     ▲ events (lua/watch.lua)
+                    ▼                            │
+┌────────────────────────────────────────────────┴───────────────────────┐
+│  Runtime: Rex primitives (the main driver)                             │
+│                                                                        │
+│   • Panes & layout   rex run / split / block close; floating capsules  │
+│   • Live status      program_status, process, terminal events          │
+│   • Screen capture   rex capture [--format=vt] (>_ / prompts / drafts) │
+│   • Input & focus    rex send / send-key / focus / session.select      │
+└────────────────────────────────────────────────────────────────────────┘
+```
+
 ### One tab per repository
 
 Inside your repository in Rex:
