@@ -68,6 +68,11 @@ class WorkerHookTest(BullpenTest):
         self.assertFalse((wt / SETTINGS).exists())
         self.assertFalse(wt.exists())
 
+    def test_a_worker_is_denied_the_tools_that_schedule_a_wake_up(self):
+        tid = self.start_task()
+        settings = json.loads((Path(self.show(tid)["worktree"]) / SETTINGS).read_text())
+        self.assertEqual(settings["permissions"]["deny"], ["ScheduleWakeup", "CronCreate"])
+
     def test_a_worker_that_isnt_claude_gets_no_hook(self):
         self.bp("up")
         path = next((self.tmp / "state").rglob("config.json"))

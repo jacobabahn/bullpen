@@ -1,4 +1,5 @@
-"""`config --commits conventional`: the form a task's commits must have to be ready."""
+"""The form a task's commits must have to be ready: no AI agent's credit, and with
+`config --commits conventional` a conventional first line."""
 
 import json
 import re
@@ -100,6 +101,30 @@ class CommitsTest(BullpenTest):
             subprocess.run(c, shell=True, cwd=wt, check=True, env=self.env, capture_output=True)
         self.assertEqual(self.git(wt, "log", "-1", "--format=%s"), f"revert: Fix the thing ({tid})")
         self.ready(new)
+
+
+class AttributionTest(BullpenTest):
+    CREDIT = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+
+    def test_ready_refuses_a_commit_that_credits_an_agent_and_pushes_nothing(self):
+        tid = self.start_task()
+        wt = self.commit_file(tid, "a.txt", "x\n", f"Fix it\n\nAbout Claude's hook.\n\n{self.CREDIT}")
+        p = self.bp("ready", tid, "--summary", "Did it.", cwd=wt, ok=False)
+        hash_ = sh("git", "-C", wt, "log", "-1", "--format=%h").strip()
+        self.assertIn(f"credit an AI agent, and the person's commits never do:\n  {hash_} {self.CREDIT}\n", p.stderr)
+        self.assertEqual(self.show(tid)["status"], "working")
+        self.assertFalse((self.fake / "gh.log").exists())
+        sh("git", "-C", wt, "commit", "-q", "--amend", "-m", "Fix it\n\nAbout Claude's hook.")
+        self.ready(tid)
+        self.assertEqual(self.show(tid)["status"], "review")
+
+    def test_ready_refuses_a_summary_that_credits_an_agent(self):
+        tid = self.start_task()
+        wt = self.commit_file(tid, "a.txt", "x\n")
+        said = "Fixed it.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+        p = self.bp("ready", tid, "--summary", said, cwd=wt, ok=False)
+        self.assertIn("your summary credits an AI agent (`🤖 Generated with [Claude Code]", p.stderr)
+        self.assertEqual(self.show(tid)["status"], "working")
 
 
 if __name__ == "__main__":

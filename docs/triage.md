@@ -24,7 +24,9 @@ records, in the task's state (`turns/BP-3.json`), the background jobs the sessio
 still runs and the end of its last reply. The reviewer, started in the same
 worktree, runs the hook too, but its turns leave that record alone: the hook tells
 them apart by session ID, or by the conversation's name (`BP-3 review`). It takes a few milliseconds, starts
-nothing, and exits 0 whatever happens, so it never holds up or fails the turn.
+nothing, and exits 0 whatever happens, so it never holds up or fails the turn. The same
+file denies the worker (and its reviewer) Claude Code's `ScheduleWakeup` and `CronCreate`:
+a turn ends at `ready`, `finish` or a question, never to wait for a wake-up of its own.
 Bullpen reads that record when the worker's turn ends:
 
 - **Waiting on its own job** (a test run, a timed check it started in the

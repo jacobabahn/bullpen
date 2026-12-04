@@ -25,6 +25,14 @@ class FinishTest(BullpenTest):
         (Path(wt) / "dirty.txt").write_text("x\n")
         self.assertIn("uncommitted", self.finish(tid, ok=False).stderr)
 
+    def test_finish_keep_branch_refuses_a_worktree_off_the_tasks_branch(self):
+        tid = self.start_task()
+        wt = self.commit_file(tid, "port.txt", "ported\n")
+        sh("git", "-C", wt, "switch", "-q", "-c", "elsewhere")
+        p = self.bp("finish", tid, "--keep-branch", "--summary", "Tried it.", cwd=wt, ok=False)
+        self.assertIn("your worktree is on elsewhere, and the task's branch is", p.stderr)
+        self.assertEqual(self.show(tid)["status"], "working")
+
     def test_finish_with_commits_that_cancel_out(self):
         tid = self.start_task()
         wt = self.show(tid)["worktree"]

@@ -43,3 +43,17 @@ fn the_command_never_fails_the_turn() {
     assert!(ours(&json!({"command": CMD})));
     assert!(!ours(&json!({"command": "/b/bin/bullpen news --wake"})));
 }
+
+#[test]
+fn a_worker_is_denied_the_tools_that_schedule_a_wake_up_once() {
+    let mut settings = obj(json!({"permissions": {"deny": ["Bash(rm:*)", "CronCreate"]}}));
+    assert!(deny_wake_ups(&mut settings));
+    assert_eq!(
+        settings["permissions"]["deny"],
+        json!(["Bash(rm:*)", "CronCreate", "ScheduleWakeup"])
+    );
+    assert!(!deny_wake_ups(&mut settings));
+    let mut odd = obj(json!({"permissions": "none"}));
+    assert!(!deny_wake_ups(&mut odd));
+    assert_eq!(odd["permissions"], json!("none"));
+}

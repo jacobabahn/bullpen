@@ -91,8 +91,10 @@ fn ready(repo: &Repo, t: &mut Obj, a: &Args) -> Res<()> {
     if !strip(&git(&wt, &["status", "--porcelain"], true)?.stdout).is_empty() {
         return fail("uncommitted changes: commit (or discard) them, then run ready again");
     }
+    on_its_branch(t)?;
     crate::chat_ids::keep_own(t);
     let summary = summary_text(a, "summary", false)?;
+    crate::attribution::refuse_summary(&summary)?;
     if let Some(Value::Object(gh)) = t.get_mut("gh").filter(|v| truthy(Some(v))) {
         gh.shift_remove("sent"); // whatever GitHub sent it back for is answered now
     }
@@ -152,6 +154,7 @@ fn ready(repo: &Repo, t: &mut Obj, a: &Args) -> Res<()> {
         return Ok(());
     }
     crate::conventional::refuse(repo, t, &base_ref)?; // before anything is pushed or saved
+    crate::attribution::refuse_commits(t, &base_ref)?;
     t.insert("diffstat".into(), json!(shortstat(&wt, &base_ref)?)); // for the board, worked out once per ready
     let published = publish(repo, t, ahead, &base_ref, &summary)?; // pushed and a PR, or nothing
     t.insert("why".into(), Value::Null);
@@ -203,6 +206,7 @@ fn finish(repo: &Repo, t: &mut Obj, a: &Args) -> Res<()> {
     }
     let base_ref = task_base_ref(repo, t)?;
     if keep {
+        on_its_branch(t)?;
         let ahead = git(&wt, &["rev-list", "--count", &format!("{base_ref}..HEAD")], true)?.stdout;
         if strip(&ahead) == "0" {
             return fail(format!(
@@ -254,6 +258,28 @@ fn finish(repo: &Repo, t: &mut Obj, a: &Args) -> Res<()> {
     )?;
     println!("{id} finished, with nothing to merge. The person closes it: end your turn.");
     Ok(())
+}
+
+/// Fails when the task's worktree isn't on the task's branch: `ready` publishes the
+/// branch, and accept merges it, so commits made on another would be left behind.
+fn on_its_branch(t: &Obj) -> Res<()> {
+    let branch = s(t, "branch");
+    if branch.is_empty() {
+        return Ok(());
+    }
+    let head = git(s(t, "worktree"), &["symbolic-ref", "-q", "--short", "HEAD"], false)?;
+    let on = strip(&head.stdout);
+    if on == branch {
+        return Ok(());
+    }
+    let at = match on {
+        "" => "isn't on a branch".to_string(),
+        other => format!("is on {other}"),
+    };
+    fail(format!(
+        "your worktree {at}, and the task's branch is {branch}: bullpen publishes only that one. Put your commits \
+         on it (`git switch {branch}`, then cherry-pick or merge them), then run this again"
+    ))
 }
 
 /// A summary's first line, a Markdown title's marks dropped.

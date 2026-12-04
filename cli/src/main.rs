@@ -15,6 +15,7 @@ mod ancestors;
 mod answer;
 mod args;
 mod asked;
+mod attribution;
 mod auto_accept;
 mod backlog;
 mod become_ready;

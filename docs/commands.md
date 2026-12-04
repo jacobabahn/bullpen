@@ -194,7 +194,12 @@ uncommitted changes, pushes the branch and opens (or updates) the pull request, 
 when the task leaves nothing to merge, with `bullpen finish <ID> --summary-file <file>`
 (`--keep-branch` when its branch is to be kept unmerged: see finish.md). `ready` also
 refuses commits that aren't [conventional](#conventional-commits), when the repository
-wants that. A reviewer ends with `bullpen verdict <ID> approve --summary-file <file>`, or
+wants that. Every `ready` refuses a worktree that isn't on the task's branch (bullpen
+publishes only that branch, and accept merges it; `finish --keep-branch` too), and a
+commit or a summary that credits an AI agent: a `Co-Authored-By:` trailer or a "Generated
+with ..." line naming Claude, Antigravity, Gemini, Codex, Copilot or the like. The summary
+becomes the pull request's description, and the person's commits and pull requests are
+theirs. A reviewer ends with `bullpen verdict <ID> approve --summary-file <file>`, or
 `changes` to send the task back with its findings (see review.md).
 
 The pull request's title is the task's title alone, with no ID: a squash merge makes

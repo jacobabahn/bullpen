@@ -7,6 +7,20 @@ from support import setUpModule, tearDownModule, sh, BullpenTest  # a temp folde
 
 
 class FlowTest(BullpenTest):
+    def test_ready_refuses_a_worktree_off_the_tasks_branch(self):
+        tid = self.start_task()
+        wt = self.commit_file(tid, "a.txt", "x\n")
+        branch = self.show(tid)["branch"]
+        sh("git", "-C", wt, "switch", "-q", "-c", "elsewhere")
+        p = self.bp("ready", tid, "--summary", "Did it.", cwd=wt, ok=False)
+        self.assertIn(f"your worktree is on elsewhere, and the task's branch is {branch}", p.stderr)
+        sh("git", "-C", wt, "switch", "-q", "--detach")
+        self.assertIn("your worktree isn't on a branch", self.bp("ready", tid, "--summary", "x", cwd=wt, ok=False).stderr)
+        self.assertEqual(self.show(tid)["status"], "working")
+        sh("git", "-C", wt, "switch", "-q", branch)
+        self.ready(tid)
+        self.assertEqual(self.show(tid)["status"], "review")
+
     def test_up_spawns_coordinator_and_one_watcher(self):
         self.bp("up")
         self.bp("up")

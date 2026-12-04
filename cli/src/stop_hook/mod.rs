@@ -8,7 +8,9 @@
 //! session still runs and the last thing the worker said. The reviewer, started in the
 //! same worktree, runs it too: its turns leave the record alone (whose.rs). The worker's end of turn
 //! (events/) reads it: a worker waiting on its own job isn't triage, and one that ended
-//! with a question has it in the triage line.
+//! with a question has it in the triage line. The same file denies the worker the tools
+//! that schedule a wake-up of its own (`deny_wake_ups`): its turn ends at `ready`, `finish`
+//! or a question.
 //!
 //! An Antigravity worker's is in its worktree's `.agents/hooks.json` (agy_hooks.rs), and
 //! none where that isn't bullpen's to write.
@@ -175,10 +177,35 @@ pub fn rewrite(repo: &Repo, t: &Obj) -> Res<()> {
     let path = path(t);
     let mut settings = read(&path)?.unwrap_or_default();
     crate::news::hook::ignore(repo)?; // the exclude is the repository's: it covers each worktree
-    if put(&mut settings, &command(repo, s(t, "id"))) {
+    let hooked = put(&mut settings, &command(repo, s(t, "id")));
+    if deny_wake_ups(&mut settings) | hooked {
         write(&path, &settings)?;
     }
     Ok(())
+}
+
+/// The tools that schedule a wake-up: a worker's turn ends at `ready`, `finish` or a
+/// question, and a wake-up of its own would look like a worker that stopped.
+pub const WAKE_UPS: &[&str] = &["ScheduleWakeup", "CronCreate"];
+
+/// Deny the worker WAKE_UPS in its settings, leaving the rest as it is. True if that
+/// changed them; false too when its permissions have another shape (not bullpen's to change).
+pub fn deny_wake_ups(settings: &mut Obj) -> bool {
+    let permissions = settings.entry("permissions").or_insert_with(|| json!({}));
+    let Some(deny) = permissions
+        .as_object_mut()
+        .map(|p| p.entry("deny").or_insert_with(|| json!([])))
+        .and_then(Value::as_array_mut)
+    else {
+        return false;
+    };
+    let missing: Vec<Value> = WAKE_UPS
+        .iter()
+        .map(|t| json!(t))
+        .filter(|t| !deny.contains(t))
+        .collect();
+    deny.extend(missing.iter().cloned());
+    !missing.is_empty()
 }
 
 /// Why the task's running worker has no working Stop hook, or None. A task started
