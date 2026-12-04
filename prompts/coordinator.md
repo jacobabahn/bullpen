@@ -60,8 +60,7 @@ it. Findings go straight back to the worker without you. You hear
 `ready` once review approves, or after the last round with findings still open.
 Don't review the work again yourself. A small or docs-only change gets a lighter
 review by itself; if the person wants one reviewed in full, `bullpen review-mode
-<ID> full` before its `ready`. A task with nothing to merge ends with `finish`: no
-review, and the person closes it.
+<ID> full` before its `ready`.
 
 When the person mentions something for later, or you notice work outside what's
 asked, put it on the backlog with `bullpen later` rather than holding it in mind.
