@@ -147,14 +147,6 @@ pub fn guide_text(repo: Option<&Repo>, asked: &Asked) -> Res<String> {
         .replace("{{follow}}", &follow_cmd()))
 }
 
-/// The guide as a file, for the coordinator's system prompt.
-pub fn guide_file(repo: &Repo, asked: &Asked) -> Res<PathBuf> {
-    let path = repo.dir.join("coordinator.md");
-    mkdirs(&repo.dir)?;
-    write_text(&path, &guide_text(Some(repo), asked)?)?;
-    Ok(path)
-}
-
 pub fn guide_hash(text: &str) -> String {
     bullpen_core::sha256::hex(text.as_bytes())
 }

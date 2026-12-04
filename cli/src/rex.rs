@@ -150,23 +150,56 @@ pub fn capture_vt(session: &str, block: &str) -> Res<String> {
     Ok(run(&rex_argv(session, &["capture"], &["-b", block, "--format=vt"]), false)?.stdout)
 }
 
-/// Panes Rex starts don't inherit our environment: carry bullpen's own settings
-/// (BULLPEN_BOARD too, so a board runs the program doctor and `up` expect of it).
-pub fn with_state(argv: &[String]) -> Vec<String> {
-    with_env(argv, |k| std::env::var(k).ok())
+/// Panes Rex starts don't inherit our environment: bullpen's own settings (BULLPEN_BOARD
+/// too, so a board runs the program doctor and `up` expect of it), as NAME=VALUE.
+pub fn state_env() -> Vec<String> {
+    env_of(|k| std::env::var(k).ok())
 }
 
-/// with_state, with the environment's values from var.
-fn with_env(argv: &[String], var: impl Fn(&str) -> Option<String>) -> Vec<String> {
-    let env: Vec<String> = ["BULLPEN_STATE", "BULLPEN_GH", "BULLPEN_REX", "BULLPEN_BOARD"]
+/// state_env, with the environment's values from var.
+fn env_of(var: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    ["BULLPEN_STATE", "BULLPEN_GH", "BULLPEN_REX", "BULLPEN_BOARD"]
         .iter()
         .filter_map(|k| var(k).filter(|v| !v.is_empty()).map(|v| format!("{k}={v}")))
+        .collect()
+}
+
+/// state_env as `--env` flags of `rex run`, `split` and `new`: Rex keeps them with the
+/// terminal, so a program it resumes after a restart has them too, and the command is
+/// the program itself, which Rex's resume rules go by.
+pub fn env_flags() -> Vec<String> {
+    state_env().into_iter().flat_map(|e| ["--env".to_string(), e]).collect()
+}
+
+/// A terminal's options for Rex's API: argv in cwd, with state_env as its env.
+pub fn terminal(argv: &[String], cwd: &str) -> Value {
+    terminal_with(argv, cwd, &state_env())
+}
+
+fn terminal_with(argv: &[String], cwd: &str, env: &[String]) -> Value {
+    let mut options = json!({"command": argv, "cwd": cwd});
+    let vars: serde_json::Map<String, Value> = env
+        .iter()
+        .filter_map(|e| e.split_once('='))
+        .map(|(k, v)| (k.to_string(), json!(v)))
         .collect();
+    if !vars.is_empty() {
+        options["env"] = Value::Object(vars);
+    }
+    options
+}
+
+/// A command for a shell to run (a hook's, not a pane's): argv after `env` and state_env.
+pub fn with_state(argv: &[String]) -> Vec<String> {
+    with_env(argv, &state_env())
+}
+
+fn with_env(argv: &[String], env: &[String]) -> Vec<String> {
     if env.is_empty() {
         return argv.to_vec();
     }
     let mut out = vec!["env".to_string()];
-    out.extend(env);
+    out.extend(env.iter().cloned());
     out.extend(argv.iter().cloned());
     out
 }
@@ -187,8 +220,9 @@ pub fn rex_run(session: &str, cwd: &Path, label: &str, argv: &[String], focus: b
     if !session.is_empty() {
         cmd.extend(["-s".into(), session.into()]);
     }
+    cmd.extend(env_flags());
     cmd.push("--".into());
-    cmd.extend(with_state(argv));
+    cmd.extend(argv.iter().cloned());
     first_block(&run(&cmd, true)?.stdout)
 }
 
@@ -200,8 +234,9 @@ pub fn run_in_own_session(name: &str, window: &str, cwd: &Path, label: &str, arg
     let mut cmd = vec![rex(), "new".into(), name.into(), "--json".into()];
     cmd.extend(["--window".into(), window.into(), "-c".into()]);
     cmd.push(cwd.display().to_string());
+    cmd.extend(env_flags());
     cmd.push("--".into());
-    cmd.extend(with_state(argv));
+    cmd.extend(argv.iter().cloned());
     let out = run(&cmd, true)?.stdout;
     let v: Value = match serde_json::from_str(&out) {
         Ok(v) => v,
@@ -209,10 +244,11 @@ pub fn run_in_own_session(name: &str, window: &str, cwd: &Path, label: &str, arg
     };
     let session = v.get("session_id").and_then(Value::as_str);
     let block = v.pointer("/initial_windows/0/block_ids/0").and_then(Value::as_str);
-    match (session, block) {
-        (Some(s), Some(b)) => Ok((s.into(), b.into())),
-        _ => bullpen_core::fail("rex new said no session or block"),
-    }
+    let (Some(session), Some(block)) = (session, block) else {
+        return bullpen_core::fail("rex new said no session or block");
+    };
+    run(&rex_argv(session, &["block", "rename"], &[block, label]), false)?;
+    Ok((session.into(), block.into()))
 }
 
 fn session_named(name: &str) -> Res<Option<String>> {
@@ -467,6 +503,74 @@ pub fn pane_process(session: &str, block: &str) -> Res<Option<Value>> {
         return Ok(None);
     }
     Ok(serde_json::from_str(&p.stdout).ok())
+}
+
+/// The shells Rex starts a terminal in, and resumes a program through.
+const SHELLS: [&str; 12] = [
+    "bash", "zsh", "fish", "nu", "sh", "ash", "dash", "ksh", "mksh", "oksh", "pdksh", "yash",
+];
+
+/// Is pane block in its shell, with nothing running there and nothing for Rex to
+/// resume? So is a pane bullpen started after a Rex restart that didn't resume its
+/// program, and after a resumed program exits. False when Rex can't say.
+pub fn bare_shell(session: &str, block: &str) -> Res<bool> {
+    if !pane_process(session, block)?.is_some_and(|p| in_shell(&p)) {
+        return Ok(false);
+    }
+    let p = run(
+        &rex_argv(session, &["block", "call"], &["-b", block, "program_resume_records"]),
+        false,
+    )?;
+    let records: Option<Value> = p.ok().then(|| serde_json::from_str(&p.stdout).ok()).flatten();
+    Ok(records
+        .as_ref()
+        .and_then(|r| r.get("records"))
+        .and_then(Value::as_array)
+        .is_some_and(Vec::is_empty))
+}
+
+/// Does `process` say the pane's foreground is its own shell?
+fn in_shell(p: &Value) -> bool {
+    let (Some(child), Some(fg)) = (p.get("child"), p.get("foreground")) else {
+        return false;
+    };
+    let shell = ["name", "argv0"].iter().any(|k| {
+        let v = child.get(*k).and_then(Value::as_str).unwrap_or("");
+        SHELLS.contains(&v.rsplit('/').next().unwrap_or("").trim_start_matches('-'))
+    });
+    let pid = child.get("pid");
+    pid.is_some() && pid == fg.get("pid") && shell
+}
+
+/// Is the program bullpen started in pane block, which it labelled label, still there?
+/// A pane with that label that is a bare shell (bare_shell) is closed, as it holds
+/// nothing; one with another label (a pane made bullpen's with `--here`) is the
+/// person's, and left alone: a shell in front there may be its agent suspended.
+pub fn still_running(session: &str, block: &str, label: &str) -> Res<bool> {
+    let Some(b) = inspect(session, block)? else {
+        return Ok(false);
+    };
+    if !is_label(&b, label) || !bare_shell(session, block)? {
+        return Ok(true);
+    }
+    rex_close(session, block)?;
+    Ok(false)
+}
+
+/// The block as `rex block inspect --json` describes it ({} when it says what isn't
+/// JSON), or None when it's gone.
+fn inspect(session: &str, block: &str) -> Res<Option<Obj>> {
+    if block.is_empty() {
+        return Ok(None);
+    }
+    let p = run(&rex_argv(session, &["block", "inspect", block], &["--json"]), false)?;
+    if !p.ok() {
+        return Ok(None);
+    }
+    let v: Value = serde_json::from_str(&p.stdout).unwrap_or(Value::Null);
+    Ok(Some(
+        v.get("block").and_then(Value::as_object).cloned().unwrap_or_default(),
+    ))
 }
 
 /// The text on a pane's screen, or "" if Rex can't say.

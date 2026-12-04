@@ -28,7 +28,7 @@ pub mod word;
 
 use crate::args::{pos, value, Arg, Args, Nargs};
 use crate::commands::Run;
-use crate::rex::{alive, rex_focus};
+use crate::rex::{alive, rex_focus, still_running};
 use bullpen_core::json::{dumps, read_obj, s, Obj};
 use bullpen_core::paths::{default_state, state};
 use bullpen_core::{fail, Res};
@@ -84,7 +84,7 @@ pub fn cmd_chief(argv: &[String]) -> Res<i32> {
         return run(&argv[1..]);
     }
     Args::parse("chief", argv, CHIEF);
-    let (rec, made) = match running()? {
+    let (rec, made) = match running_or_closed()? {
         Some(rec) => (rec, false),
         None => (start::start()?, true),
     };
@@ -120,6 +120,13 @@ pub(crate) fn save(rec: &Obj) -> Res<()> {
 pub fn running() -> Res<Option<Obj>> {
     let rec = record();
     Ok(alive(s(&rec, "session"), s(&rec, "block"))?.then_some(rec))
+}
+
+/// running, before starting the chief: a pane of the chief's that a Rex restart brought
+/// back as a bare shell (it didn't resume Claude Code) is closed, and it isn't running.
+pub fn running_or_closed() -> Res<Option<Obj>> {
+    let rec = record();
+    Ok(still_running(s(&rec, "session"), s(&rec, "block"), LABEL)?.then_some(rec))
 }
 
 pub fn runs() -> Res<bool> {

@@ -26,7 +26,7 @@ use crate::news::read::py_int;
 use crate::news::tell_coordinator;
 use crate::persons;
 use crate::review::close_reviewer;
-use crate::rex::{find_pane, find_panes, rex_api, rex_close, rex_view, set_layer, with_state};
+use crate::rex::{find_pane, find_panes, rex_api, rex_close, rex_view, set_layer, terminal};
 use crate::start::launch::hand_back;
 use crate::stops::stop;
 use crate::tours::comments::read_comments;
@@ -269,7 +269,7 @@ pub fn open_stepper(repo: &Repo, t: &Obj, session: &str, from_block: &str) -> Re
     let argv = vec![me, "tour".into(), s(t, "id").into(), "--view".into(), "--back".into()];
     let mut spec = json!({"bounds": TOUR_BOUNDS, "layout": {"block": {
         "flavor": TERMINAL, "label": tour_label(t),
-        "options": {"command": with_state(&argv), "cwd": repo.root_str()}}}});
+        "options": terminal(&argv, &repo.root_str())}}});
     let home = home_of(repo, t)?;
     let anchor = [from_block, s(obj(&home, "board"), "block"), s(&home, "block")]
         .into_iter()

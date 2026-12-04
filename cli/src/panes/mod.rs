@@ -16,7 +16,7 @@ mod tab;
 
 use crate::agents::placed;
 use crate::coordinators::{home_of, primary};
-use crate::rex::{find_pane, rex_focus, rex_view, with_state, Where, HIDE_HINT};
+use crate::rex::{find_pane, rex_focus, rex_view, terminal, Where, HIDE_HINT};
 use bullpen_core::json::{obj, py_str, s, Obj};
 use bullpen_core::settings::{FLOAT_BOUNDS, TERMINAL};
 use bullpen_core::task::is_closed;
@@ -159,7 +159,7 @@ fn float_bounds() -> Value {
 fn spec(t: &Obj, label: &str, argv: &[String], hint: bool) -> Value {
     let label = format!("{label}{}", if hint { HIDE_HINT } else { "" });
     let cwd = t.get("worktree").map_or("None".into(), py_str);
-    json!({"flavor": TERMINAL, "label": label, "options": {"command": with_state(argv), "cwd": cwd}})
+    json!({"flavor": TERMINAL, "label": label, "options": terminal(argv, &cwd)})
 }
 
 /// A block in the tab a background pane comes up over: its task's coordinator's, else

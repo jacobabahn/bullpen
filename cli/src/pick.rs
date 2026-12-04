@@ -3,7 +3,7 @@
 
 use crate::args::{flag, value, Arg, Args};
 use crate::line_edit::{read_keys, term_size, Decoder, LineEdit, Raw, PASTE_OFF, PASTE_ON};
-use crate::rex::{find_pane, find_panes, rex_api, rex_close, rex_view, set_layer, with_state};
+use crate::rex::{find_pane, find_panes, rex_api, rex_close, rex_view, set_layer, terminal};
 use bullpen_core::json::{py_str, s, Obj};
 use bullpen_core::paths::{self_bin, user_home};
 use bullpen_core::repo::{find_repo, known_repos};
@@ -392,7 +392,7 @@ fn pick_pane(from_block: &str, session: &str) -> Res<()> {
     }
     let mut spec = json!({"bounds": PICK_BOUNDS, "layout": {"block": {
         "flavor": TERMINAL, "label": PICK_LABEL,
-        "options": {"command": with_state(&argv), "cwd": user_home()}}}});
+        "options": terminal(&argv, &user_home())}}});
     let at = if from_block.is_empty() {
         None
     } else {

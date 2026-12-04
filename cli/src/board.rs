@@ -3,7 +3,7 @@
 
 use crate::args::{value, Arg, Args};
 use crate::coordinators::coordinator_mut;
-use crate::rex::{board_label, first_block, pane_process, rex_close, with_state};
+use crate::rex::{board_label, env_flags, first_block, pane_process, rex_close};
 use bullpen_core::json::{py_str, s, Obj};
 use bullpen_core::paths::rex;
 use bullpen_core::paths::{home, self_bin};
@@ -39,7 +39,7 @@ pub fn ensure_board(
         .cloned();
     let mut old = None;
     if let Some(b) = &b {
-        if crate::rex::alive(s(b, "session"), s(b, "block"))? {
+        if crate::rex::still_running(s(b, "session"), s(b, "block"), &board_label(repo))? {
             if old_board(b)?.is_none() {
                 return Ok(());
             }
@@ -53,14 +53,16 @@ pub fn ensure_board(
     argv.insert(0, rex());
     argv.extend([py_str(c.get("block").unwrap_or(&Value::Null)), "--split=right".into()]);
     argv.extend(["--ratio".into(), "35".into(), "--label".into(), board_label(repo)]);
-    argv.extend(["-c".into(), repo.root_str(), "--".into()]);
+    argv.extend(["-c".into(), repo.root_str()]);
+    argv.extend(env_flags());
+    argv.push("--".into());
     let me = vec![
         self_bin().display().to_string(),
         "board".into(),
         "--coordinator".into(),
         cid.into(),
     ];
-    argv.extend(with_state(&me));
+    argv.extend(me);
     let block = first_block(&run(&argv, true)?.stdout)?;
     if let Some(b) = &b {
         unindex_block(s(b, "block"))?;

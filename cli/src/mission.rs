@@ -7,7 +7,7 @@
 
 use crate::args::{flag, value, Arg, Args};
 use crate::board::board_exe;
-use crate::rex::{alive, rex_focus, run_in_own_session};
+use crate::rex::{rex_focus, run_in_own_session, still_running};
 use bullpen_core::json::{dumps, read_obj, s, Obj};
 use bullpen_core::paths::{self_bin, state, user_home};
 use bullpen_core::{fail, Res};
@@ -60,7 +60,7 @@ fn record() -> PathBuf {
 fn running() -> Res<Option<(String, String)>> {
     let rec: Obj = read_obj(&record()).ok().flatten().unwrap_or_default();
     let (session, block) = (s(&rec, "session"), s(&rec, "block"));
-    Ok(alive(session, block)?.then(|| (session.to_string(), block.to_string())))
+    Ok(still_running(session, block, LABEL)?.then(|| (session.to_string(), block.to_string())))
 }
 
 fn save(session: &str, block: &str) -> Res<()> {

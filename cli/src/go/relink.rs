@@ -6,7 +6,9 @@ use crate::host::Agent;
 use crate::news::kind::Kind;
 use crate::panes::{find, View};
 use crate::persons::index_agent;
-use crate::rex::{board_label, coordinator_label, find_pane, find_panes, review_label, rex_close, rex_view};
+use crate::rex::{
+    board_label, coordinator_label, find_pane, find_panes, review_label, rex_close, rex_view, still_running,
+};
 use crate::saves::save;
 use crate::stops::stop;
 use bullpen_core::json::{obj, py_str, s, truthy, Obj};
@@ -43,6 +45,17 @@ impl Ours<'_> {
     }
 }
 
+/// Is bullpen's program still in the pane found at block? One that a Rex restart brought
+/// back without it (still_running) is closed, and the view read again without it.
+fn kept(session: &str, view: &mut View, block: &str, label: &str, what: &str) -> Res<bool> {
+    if still_running(session, block, label)? {
+        return Ok(true);
+    }
+    println!("{what}: Rex brought its pane back without its program, so it is closed");
+    *view = rex_view(session)?;
+    Ok(false)
+}
+
 /// Find the repo's coordinators, boards, workers and reviewers again in session, by
 /// their labels. Panes that are gone are forgotten (a working task is stopped).
 pub fn relink(repo: &mut Repo, session: &str) -> Res<()> {
@@ -74,7 +87,10 @@ pub fn relink(repo: &mut Repo, session: &str) -> Res<()> {
             i += 1;
             continue;
         };
-        if find_pane(view.as_ref(), &text(c.get("block")), "").is_some() {
+        let block = text(c.get("block"));
+        let label = coordinator_label(repo);
+        let what = format!("coordinator {}", text(c.get("id")));
+        if find_pane(view.as_ref(), &block, "").is_some() && kept(session, &mut view, &block, &label, &what)? {
             c.insert("session".into(), json!(session));
             i += 1;
             continue;
@@ -109,7 +125,11 @@ pub fn relink(repo: &mut Repo, session: &str) -> Res<()> {
         if !truthy(c.get("board")) {
             continue;
         }
-        if find_pane(view.as_ref(), &text(b.get("block")), "").is_some() {
+        let block = text(b.get("block"));
+        let what = format!("board of {}", text(c.get("id")));
+        if find_pane(view.as_ref(), &block, "").is_some()
+            && kept(session, &mut view, &block, &board_label(repo), &what)?
+        {
             if let Some(b) = c.get_mut("board").and_then(Value::as_object_mut) {
                 b.insert("session".into(), json!(session));
             }
@@ -145,7 +165,11 @@ pub fn relink(repo: &mut Repo, session: &str) -> Res<()> {
     repo.save()?;
     for mut t in repo.tasks()? {
         let block = text(t.get("block"));
-        if is_closed(s(&t, "status")) || block.is_empty() || find(session, &mut view, &block, "")?.is_some() {
+        if is_closed(s(&t, "status")) || block.is_empty() {
+            continue;
+        }
+        let label = format!("bullpen: {}", s(&t, "id"));
+        if find(session, &mut view, &block, "")?.is_some() && kept(session, &mut view, &block, &label, s(&t, "id"))? {
             continue;
         }
         if !ours.ours(&text(t.get("session")))? {
@@ -178,7 +202,11 @@ pub fn relink(repo: &mut Repo, session: &str) -> Res<()> {
 fn relink_reviewers(repo: &Repo, session: &str, view: &mut View) -> Res<()> {
     for mut t in repo.tasks()? {
         let block = text(obj(&t, "review").get("block"));
-        if is_closed(s(&t, "status")) || block.is_empty() || find(session, view, &block, "")?.is_some() {
+        if is_closed(s(&t, "status")) || block.is_empty() {
+            continue;
+        }
+        let what = format!("{}'s reviewer", s(&t, "id"));
+        if find(session, view, &block, "")?.is_some() && kept(session, view, &block, &review_label(&t), &what)? {
             continue;
         }
         unindex_block(&block)?;

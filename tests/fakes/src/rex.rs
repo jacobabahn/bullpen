@@ -14,6 +14,9 @@
 //!   screen_<block>, screen  what `capture` shows (one pane's, else every pane's)
 //!   on_<key>_<block>        what its screen is once `send-key` pressed that key (a file taken then)
 //!   pid_<block>, prog_<block>  the process, and program, a pane runs (`process`)
+//!   shell_<block>           the pane is in its login shell, as Rex brings back a pane
+//!                           whose program it didn't resume (`process`)
+//!   resume_<block>.json     the records `program_resume_records` gives (else none)
 //!   status_<block>.json     the record `program_status` gives (else an older Rex)
 //!   server_down, server_version, reload_fails, actions.json, focused
 //!   select_fails            `do session.select` fails (no app to show a session)
@@ -261,6 +264,9 @@ impl Rex {
             if self.file(&format!("kills_tree_{b}")).exists() {
                 self.kill_tree()?;
             }
+        } else if two("block", "rename") {
+            let (b, label) = (arg(a, 2)?.to_string(), json!(a[a.len() - 1]));
+            self.block_mut(&json!(b))?.insert("label".into(), label);
         } else if first == "capture" {
             let own = self.file(&format!("screen_{}", opt(a, "-b")?)); // one pane's screen, else every pane's
             let screen = if own.exists() { own } else { self.file("screen") };
@@ -277,6 +283,10 @@ impl Rex {
                 return Err(exit_msg("rex: no such method")); // an older Rex: bullpen goes by the screen
             }
             print(&dumps(&json!({"records": [read_json(&rec)?]})));
+        } else if two("block", "call") && a.last().map(String::as_str) == Some("program_resume_records") {
+            let recs = self.file(&format!("resume_{}.json", opt(a, "-b")?)); // the records the tests give a pane
+            let records = if recs.exists() { read_json(&recs)? } else { json!([]) };
+            print(&dumps(&json!({"records": records})));
         } else if two("server", "status") {
             if self.file("server_down").exists() {
                 return Err(exit_msg("rex: no server"));
@@ -309,7 +319,12 @@ impl Rex {
             });
         }
         let sid = self.r.get("session").cloned().unwrap_or(json!("session:1"));
-        print(&dumps(&json!({"session_id": sid, "block": {"block_id": b}})));
+        let label = self.blocks()?.get(b).and_then(|i| i.get("label")).cloned();
+        let mut block = json!({"block_id": b});
+        if let Some(label) = label.filter(|l| !l.is_null()) {
+            obj(&mut block)?.insert("label".into(), label);
+        }
+        print(&dumps(&json!({"session_id": sid, "block": block})));
         Ok(())
     }
 
@@ -317,6 +332,11 @@ impl Rex {
     fn process(&self, b: &str) -> Res<()> {
         let pid = self.file(&format!("pid_{b}")); // a process the tests run on a terminal of their own
         let prog = self.file(&format!("prog_{b}")); // the program the tests say a pane runs
+        if self.file(&format!("shell_{b}")).exists() {
+            let shell = json!({"pid": 1, "name": "bash", "argv0": "-bash"});
+            print(&dumps(&json!({"child": shell, "foreground": shell})));
+            return Ok(());
+        }
         if !pid.exists() && !prog.exists() {
             return Err(exit_msg("rex: no such block"));
         }
@@ -334,7 +354,7 @@ impl Rex {
                 child.insert(k.into(), json!(p));
             }
         }
-        print(&dumps(&json!({"child": child})));
+        print(&dumps(&json!({"child": child, "foreground": child})));
         Ok(())
     }
 

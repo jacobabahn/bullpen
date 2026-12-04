@@ -1,19 +1,18 @@
 //! The chief's guide, `prompts/chief.md`, with this bullpen's own path in its commands
 //! (`{{bullpen}}`) and its brake's number (`{{chief_burst}}`), and for an Antigravity chief
-//! `prompts/chief-agy.md` after it (its news by wake, `{{wait}}`): Claude Code's system prompt, from a copy in
-//! its folder (`file`), Antigravity's in its first message, and what `bullpen chief guide`
+//! `prompts/chief-agy.md` after it (its news by wake, `{{wait}}`): Claude Code's system prompt (in its
+//! command), Antigravity's in its first message, and what `bullpen chief guide`
 //! prints. The chief's record keeps the hash of the guide it was given; when the guide
 //! changes, what changed comes with its next news (`change`), as a coordinator's guide
 //! news does, and the record then has the new one (`given`).
 
-use super::{folder, record, save};
+use super::{record, save};
 use crate::args::Args;
 use bullpen_core::json::s;
 use bullpen_core::marks::NEWS;
 use bullpen_core::paths::{prompts, self_bin};
 use bullpen_core::task::runs_agy;
 use bullpen_core::{fail, Res};
-use std::path::PathBuf;
 
 fn read(name: &str) -> Res<String> {
     let path = prompts().join(name);
@@ -33,13 +32,6 @@ pub fn text_for(agy: bool) -> Res<String> {
 
 pub fn text() -> Res<String> {
     text_for(runs_agy(&record()))
-}
-
-pub fn file() -> Res<PathBuf> {
-    let path = folder().join("guide.md");
-    std::fs::create_dir_all(folder())?;
-    std::fs::write(&path, text_for(false)?)?;
-    Ok(path)
 }
 
 pub fn cmd_guide(argv: &[String]) -> Res<i32> {

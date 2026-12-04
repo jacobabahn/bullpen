@@ -6,7 +6,7 @@ use crate::board::ensure_board;
 use crate::build::rebuild_if_stale;
 use crate::coordinators::{add_coordinator, coordinator_at, coordinator_mut, coordinators, prune, session_for};
 use crate::go::relink::relink;
-use crate::guide::{give_guide, guide_file, guide_text, tell_guide_changes};
+use crate::guide::{give_guide, guide_text, tell_guide_changes};
 use crate::news::news_mode_line;
 use crate::news::wake::{after_up, end_pause_at_up};
 use crate::panes::gather;
@@ -93,8 +93,8 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
             let prompt = format!("{prompt}{GUIDE_FOLLOWS}\n\n{}", guide_text(Some(&repo), &asked)?);
             argv.extend(["--prompt-interactive".into(), prompt]);
         } else {
-            argv.extend(["-n".into(), label.clone(), "--append-system-prompt-file".into()]);
-            argv.extend([guide_file(&repo, &asked)?.display().to_string(), prompt]);
+            argv.extend(["-n".into(), label.clone(), "--append-system-prompt".into()]);
+            argv.extend([guide_text(Some(&repo), &asked)?, prompt]);
         }
         let block = rex_run(&session, &repo.root, &label, &argv, true)?;
         let cid = add_coordinator(&mut repo, &block, &session)?;

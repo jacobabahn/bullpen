@@ -16,7 +16,7 @@
 //! it runs, every coordinator's guide has its section (prompts/coordinator/chief.md):
 //! each running coordinator is told.
 
-use super::{folder, guide, record, running, save, LABEL, ROLE, SESSION};
+use super::{folder, guide, record, running, running_or_closed, save, LABEL, ROLE, SESSION};
 use crate::args::{flag, Arg, Args};
 use crate::host::Agent;
 use crate::rex::run_in_own_session;
@@ -39,7 +39,7 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
     if a.flag("--here") {
         return here();
     }
-    match running()? {
+    match running_or_closed()? {
         Some(rec) => println!("the chief is running already: {}", s(&rec, "block")),
         None => {
             let rec = start()?;
@@ -80,8 +80,8 @@ fn claude(cmd: &[String], me: &str) -> Res<(Vec<String>, Option<String>)> {
         argv.extend(flags);
         chat
     });
-    argv.extend(["-n".into(), LABEL.into(), "--append-system-prompt-file".into()]);
-    argv.extend([guide::file()?.display().to_string(), first_message(me)]);
+    argv.extend(["-n".into(), LABEL.into(), "--append-system-prompt".into()]);
+    argv.extend([guide::text_for(false)?, first_message(me)]);
     Ok((argv, chat))
 }
 

@@ -57,18 +57,37 @@ fn a_vt_screens_gaps_are_spaces_and_its_colours_can_go() {
 }
 
 #[test]
-fn with_state_carries_bullpens_settings_into_a_pane() {
-    let argv = vec!["bullpen".to_string(), "board".into()];
-    assert_eq!(with_env(&argv, |_| None), argv);
-    assert_eq!(with_env(&argv, |_| Some(String::new())), argv);
+fn state_env_is_bullpens_settings_that_are_set() {
+    assert!(env_of(|_| None).is_empty());
+    assert!(env_of(|_| Some(String::new())).is_empty());
     let env = |k: &str| {
         [("BULLPEN_REX", "/x/rex"), ("BULLPEN_STATE", "/s")]
             .into_iter()
             .find(|e| e.0 == k)
+            .map(|e| e.1.to_string())
     };
+    assert_eq!(env_of(env), ["BULLPEN_STATE=/s", "BULLPEN_REX=/x/rex"]);
+}
+
+#[test]
+fn a_panes_env_goes_to_rex_not_before_its_command() {
+    let argv = vec!["claude".to_string(), "-n".into(), "x".into()];
+    let env = ["BULLPEN_STATE=/s".to_string(), "BULLPEN_REX=/x/rex=y".into()];
     assert_eq!(
-        with_env(&argv, |k| env(k).map(|e| e.1.to_string())),
-        ["env", "BULLPEN_STATE=/s", "BULLPEN_REX=/x/rex", "bullpen", "board"]
+        terminal_with(&argv, "/w", &env),
+        json!({"command": ["claude", "-n", "x"], "cwd": "/w",
+               "env": {"BULLPEN_STATE": "/s", "BULLPEN_REX": "/x/rex=y"}})
+    );
+    assert_eq!(terminal_with(&argv, "/w", &[]), json!({"command": argv, "cwd": "/w"}));
+}
+
+#[test]
+fn a_hooks_command_carries_the_env_itself() {
+    let argv = vec!["bullpen".to_string(), "news".into()];
+    assert_eq!(with_env(&argv, &[]), argv);
+    assert_eq!(
+        with_env(&argv, &["BULLPEN_STATE=/s".to_string()]),
+        ["env", "BULLPEN_STATE=/s", "bullpen", "news"]
     );
 }
 
@@ -87,4 +106,22 @@ fn why_typing_failed_never_quotes_the_message() {
     assert!(!why.contains("first point"), "{why}");
     assert_eq!(why_not(&done("block blk9 not found"), msg), "block blk9 not found");
     assert_eq!(why_not(&done(""), msg), "typing into its pane failed");
+}
+
+#[test]
+fn a_pane_is_in_its_shell_only_when_the_shell_is_its_foreground() {
+    let p = |child: Value, fg: Value| json!({"child": child, "foreground": fg});
+    let bash = json!({"pid": 7, "name": "bash", "argv0": "-bash"});
+    let claude = json!({"pid": 9, "name": "2.1.336", "argv0": "/home/u/.local/bin/claude"});
+    assert!(in_shell(&p(bash.clone(), bash.clone())));
+    assert!(in_shell(&p(
+        json!({"pid": 3, "name": "fish", "argv0": "/usr/bin/fish"}),
+        json!({"pid": 3})
+    )));
+    assert!(
+        !in_shell(&p(bash.clone(), claude.clone())),
+        "a program resumed as the shell's job"
+    );
+    assert!(!in_shell(&p(claude.clone(), claude)), "a program started with rex run");
+    assert!(!in_shell(&json!({"child": bash})), "an older Rex says no foreground");
 }

@@ -2,7 +2,7 @@
 //! coordinator uses, and replacing it when that copy's watch.lua or build changes (its
 //! stamp: their hashes): after a merge (`refresh_watcher`) or a build.
 
-use crate::rex::{alive, rex_api, rex_close, with_state};
+use crate::rex::{rex_api, rex_close, still_running, terminal};
 use bullpen_core::json::{read_obj, s, write_obj, Obj};
 use bullpen_core::paths::{home, rex, state, user_home};
 use bullpen_core::proc::{file_hash, which};
@@ -10,6 +10,8 @@ use bullpen_core::settings::TERMINAL;
 use bullpen_core::{fail, Res};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+
+const LABEL: &str = "bullpen: watcher";
 
 fn watcher_json() -> PathBuf {
     state().join("watcher.json")
@@ -42,7 +44,7 @@ pub fn watcher_copy(w: &Obj) -> Option<PathBuf> {
 pub fn ensure_watcher(session: &str, copy: &Path, said: Option<&mut Vec<(String, String, String)>>) -> Res<()> {
     let w = watcher_record()?;
     let stamp = watcher_stamp_of(copy)?;
-    let running = alive(s(&w, "session"), s(&w, "block"))?;
+    let running = still_running(s(&w, "session"), s(&w, "block"), LABEL)?;
     let home = copy.display().to_string();
     if running && w.get("stamp") == Some(&stamp) {
         match watcher_copy(&w) {
@@ -65,8 +67,8 @@ pub fn ensure_watcher(session: &str, copy: &Path, said: Option<&mut Vec<(String,
         format!("state={}", state().display()),
     ];
     // Detached: it runs without a tab of its own.
-    let args = json!({"flavor": TERMINAL, "label": "bullpen: watcher",
-                      "options": {"command": with_state(&argv), "cwd": user_home()}});
+    let args = json!({"flavor": TERMINAL, "label": LABEL,
+                      "options": terminal(&argv, &user_home())});
     let r = rex_api(session, "session.new_block", &args, true)?;
     let block = match r.as_ref().and_then(|r| r.get("block_id")) {
         Some(Value::String(b)) if !b.is_empty() => b.clone(),
@@ -99,7 +101,7 @@ fn copy_for(repo: &bullpen_core::Repo) -> Res<Option<PathBuf>> {
     }
     let w = watcher_record()?;
     let others = watcher_copy(&w).is_some_and(|c| !crate::copies::same(&c, &home()));
-    if others && alive(s(&w, "session"), s(&w, "block"))? {
+    if others && still_running(s(&w, "session"), s(&w, "block"), LABEL)? {
         return Ok(None);
     }
     Ok(Some(home()))
@@ -129,7 +131,7 @@ pub fn restart_watcher() {
     let go = || -> Res<()> {
         let w = watcher_record()?;
         let ours = watcher_copy(&w).is_none_or(|c| crate::copies::same(&c, &home()));
-        if ours && alive(s(&w, "session"), s(&w, "block"))? {
+        if ours && still_running(s(&w, "session"), s(&w, "block"), LABEL)? {
             ensure_watcher(s(&w, "session"), &home(), None)?;
         }
         Ok(())
