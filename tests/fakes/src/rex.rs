@@ -1,7 +1,8 @@
 //! The tests' fake Rex. It logs each call to rex.log in $FAKE_DIR, keeps its blocks,
 //! layers and windows in reg.json there (blocks: {id: {label, layer, window}}; layers:
 //! {id: state}; windows: [id]; labels: {window: label}; session; sessions: the ones
-//! `new` made, [{session_id, label}], which `ls --json` lists), with a file in alive/
+//! `new` made, [{session_id, label}], which `ls --json` lists; made: {session_id: [window]},
+//! the windows of those, all `session.view -s` shows of one), with a file in alive/
 //! for each block that's open, and answers from the files the tests put there.
 //!
 //! The files:
@@ -187,6 +188,22 @@ impl Rex {
         Ok(w)
     }
 
+    fn made_windows(&self, sid: &Value) -> Option<Vec<Value>> {
+        let made = self.r.get("made")?.get(sid.as_str()?)?;
+        made.as_array().cloned()
+    }
+
+    fn made_mut(&mut self) -> Res<&mut Map<String, Value>> {
+        obj(obj(&mut self.r)?.entry("made").or_insert(json!({})))
+    }
+
+    fn add_to_made(&mut self, sid: &str, w: &str) -> Res<()> {
+        if let Some(Value::Array(ws)) = self.made_mut()?.get_mut(sid) {
+            ws.push(json!(w));
+        }
+        Ok(())
+    }
+
     fn new_layer(&mut self) -> Res<String> {
         let lid = format!("lyr{}", self.layers_mut()?.len() + 1);
         self.layers_mut()?.insert(lid.clone(), json!("normal"));
@@ -220,6 +237,10 @@ impl Rex {
         if first == "run" {
             let label = label(a)?;
             let w = self.new_window()?;
+            if a.iter().any(|x| x == "-s") {
+                let s = opt(a, "-s")?.to_string();
+                self.add_to_made(&s, &w)?;
+            }
             let b = self.new_block(label, Value::Null, json!(w))?;
             print(&dumps(
                 &json!({"window_id": idx(&self.blocks()?[&b], "window")?, "block_ids": [b]}),
@@ -235,6 +256,7 @@ impl Rex {
                 .as_array_mut()
                 .ok_or_else(|| broke("sessions isn't a list"))?
                 .push(json!({"session_id": sid, "label": label}));
+            self.made_mut()?.insert(sid.clone(), json!([w]));
             print(&dumps(
                 &json!({"session_id": sid, "initial_windows": [{"window_id": w, "block_ids": [b]}]}),
             ));
@@ -398,15 +420,26 @@ impl Rex {
     fn api(&mut self, rest: &[String]) -> Res<()> {
         let sid = self.r.get("session").cloned().unwrap_or(json!("session:1"));
         let mut rest = rest;
+        let mut made = None;
         if arg(rest, 0)? == "-s" {
             let s = json!(arg(rest, 1)?);
-            if s != sid && s != json!("main") {
+            made = self.made_windows(&s);
+            if s != sid && s != json!("main") && (made.is_none() || arg(rest, 2)? != "session.view") {
                 return Err(exit_code(1)); // a session that no longer exists
             }
             rest = &rest[2..];
         }
         let method = arg(rest, 0)?;
         let args = if rest.len() > 1 { loads(&rest[1])? } else { json!({}) };
+        if let Some(windows) = made {
+            let mut view = self.view(sid)?;
+            view["windows"]
+                .as_array_mut()
+                .expect("a list")
+                .retain(|w| windows.contains(&w["window_id"]));
+            print(&dumps(&view));
+            return Ok(());
+        }
         match method {
             "session.new_layer" => {
                 let lid = self.new_layer()?;

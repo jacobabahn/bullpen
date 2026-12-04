@@ -54,6 +54,7 @@ mod modes;
 mod news;
 mod notes;
 mod notifications;
+mod notify_chief;
 mod overlap;
 mod panes;
 mod persons;

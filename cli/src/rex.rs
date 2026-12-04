@@ -376,6 +376,10 @@ fn placed(view: Option<&Obj>) -> Vec<(String, &Obj, &Obj)> {
     out
 }
 
+pub fn pane_count(view: &Obj) -> usize {
+    placed(Some(view)).len()
+}
+
 fn where_of(wid: String, layer: &Obj, b: &Obj) -> Where {
     let block = b.get("block_id").map_or(String::new(), py_str);
     Where {
