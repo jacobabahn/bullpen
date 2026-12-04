@@ -19,6 +19,7 @@ pub mod gate;
 pub mod guide;
 mod hold;
 mod log;
+pub mod nudge;
 pub mod replies;
 pub mod rules;
 mod start;

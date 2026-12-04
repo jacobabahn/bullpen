@@ -173,7 +173,7 @@ const WAIT_FOR_A_DELIVERY_UNDER_WAY_UP_TO: Duration = Duration::from_secs(2);
 /// Type text into c's pane now, or, while something is half-typed there, once it's
 /// empty, and at a menu of Antigravity's, once that's answered (the watcher types it, as
 /// it does news; then nothing is sent now). With --queued it's typed already.
-fn say_to(repo: &Repo, c: &Obj, text: &str, st: &Steer) -> Res<i32> {
+pub fn say_to(repo: &Repo, c: &Obj, text: &str, st: &Steer) -> Res<i32> {
     let (cid, agent) = (s(c, "id"), Agent::of(c));
     let to = format!("{cid} in {}", repo.name());
     let Some(alone) = lock::take_within(&delivery_lock(repo), WAIT_FOR_A_DELIVERY_UNDER_WAY_UP_TO)? else {

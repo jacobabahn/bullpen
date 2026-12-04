@@ -34,10 +34,7 @@ pub fn wait_lock(dir: &Path, cid: &str) -> PathBuf {
 /// The conversation of the coordinator with this entry, of the repo with this state folder.
 pub fn own(dir: &Path, entry: &Obj) -> Own {
     let cid = s(entry, "id");
-    let wait = crate::json::read_obj(&wait_path(dir, cid))
-        .ok()
-        .flatten()
-        .unwrap_or_default();
+    let wait = read_wait(dir, cid);
     let turn = obj(&wait, "chat");
     let ended = parse(s(turn, "at"));
     let started = parse(s(entry, "started")).or_else(|| made(&wait_lock(dir, cid)));
@@ -47,6 +44,17 @@ pub fn own(dir: &Path, entry: &Obj) -> Own {
         session: last(s(entry, "chat"), parse(s(entry, "chat_at")), s(turn, "session"), ended).into(),
         since: [started, spoke, woke].into_iter().flatten().max(),
     }
+}
+
+pub fn last_turn(dir: &Path, cid: &str) -> Option<Stamp> {
+    parse(s(obj(&read_wait(dir, cid), "chat"), "at"))
+}
+
+fn read_wait(dir: &Path, cid: &str) -> Obj {
+    crate::json::read_obj(&wait_path(dir, cid))
+        .ok()
+        .flatten()
+        .unwrap_or_default()
 }
 
 /// The session recorded last: `up`'s, or its Stop hook's. With no stamp to tell them by

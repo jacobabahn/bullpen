@@ -121,6 +121,7 @@ pub enum Kind {
     CoordinatorBlocked,
     CoordinatorGone,
     ChiefAnswer,
+    ChiefNudge,
     AskAnswered,
     Brake,
 }
@@ -243,6 +244,7 @@ pub const ALL: &[Kind] = &[
     Kind::CoordinatorBlocked,
     Kind::CoordinatorGone,
     Kind::ChiefAnswer,
+    Kind::ChiefNudge,
     Kind::AskAnswered,
     Kind::Brake,
 ];
@@ -305,6 +307,7 @@ impl Kind {
             Kind::CoordinatorBlocked => "coordinator-blocked",
             Kind::CoordinatorGone => "coordinator-gone",
             Kind::ChiefAnswer => "chief-answer",
+            Kind::ChiefNudge => "chief-nudge",
             Kind::AskAnswered => "ask-answered",
             Kind::Brake => "brake",
         }
@@ -342,6 +345,7 @@ impl Kind {
             | Kind::CoordinatorBlocked
             | Kind::CoordinatorGone
             | Kind::ChiefAnswer
+            | Kind::ChiefNudge
             | Kind::AskAnswered
             | Kind::Brake => Row::Own { asks: false },
             Kind::Keys
@@ -390,6 +394,7 @@ impl Kind {
             | Kind::CoordinatorBlocked
             | Kind::CoordinatorGone
             | Kind::ChiefAnswer
+            | Kind::ChiefNudge
             | Kind::AskAnswered
             | Kind::Brake => Chief::Wakes,
             Kind::Quiet | Kind::Failed | Kind::Stopped | Kind::NotSent => Chief::UnlessTriage,

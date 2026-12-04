@@ -2,7 +2,8 @@
 //! background, but it wakes an agent when a command it left running ends. So the
 //! coordinator runs `news --wait`, which ends with the next batch of its news, and starts
 //! it again; its Stop hook (`_agy_stop`, in `.agents/hooks.json`: agy_hooks.rs) has it go
-//! on when a turn ends with none running.
+//! on when a turn ends with none running, and sends the chief its answer to a `Chief: `
+//! message (chief/waits.rs).
 
 use super::waiter::{self, catch_signals, keep_chat, look, nap, reader_gone, say_on_stdout, Waiter, STOPPED};
 use super::wake::{by_wait, has_waiter, paused};
@@ -113,6 +114,8 @@ pub fn cmd_stop(_: &[String]) -> Res<i32> {
             s(&input, "transcriptPath"),
             now(),
         );
+        let transcript = std::path::Path::new(s(&input, "transcriptPath"));
+        let _ = crate::chief::waits::turn_ended(&repo, &block, transcript, "");
         go_on = go_on || needs_a_wait(&repo, &block, &input);
     }
     let answer = match go_on {

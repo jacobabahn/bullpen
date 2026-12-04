@@ -97,6 +97,8 @@ coordinator is started, with what keeps it from writing files:
   its file tools, not a shell command that writes, which its guide forbids and which isn't
   allowed without asking.
 - **Its news** comes by wake ([Its news](#its-news)).
+- **An Antigravity coordinator's answer** to it comes back by itself, as a Claude Code
+  coordinator's does ([What comes back](#what-comes-back)).
 - **Its conversation** is Antigravity's own: bullpen can't pick its ID as it picks Claude
   Code's, so `chief.json`'s `chat` is the conversation its `chief news --wait` and its Stop
   hook run in (`ANTIGRAVITY_CONVERSATION_ID`, the hook's `conversationId`). Until one is
@@ -130,7 +132,7 @@ writes them, bullpen's state in a scratch folder too):
   the list of those it knows.
 
 Not tried live yet: a whole chief started by `chief up`, its news by `chief news --wait`,
-and its Stop hook.
+its Stop hook, and an Antigravity coordinator's answer to it.
 
 ## Its guide
 
@@ -185,16 +187,35 @@ The chief hears back from what it starts without looking at a coordinator's pane
   <its first line>`, with the next six lines after it ([News: the chief's
   news](news.md#the-chiefs-news)). A message typed while the coordinator works, still
   queued when that turn ends, waits for the turn that takes it in. The turn end is the
-  coordinator's Stop hook, `news --wake`, with `news` set to `wake`; with another setting
-  it is the watcher's word that the coordinator's pane went idle (30 seconds after its
-  turn ended), and the transcript is the coordinator's own (`chat` on its entry). Only a
-  Claude Code coordinator's answer comes back by itself.
+  coordinator's Stop hook, with `news` set to `wake` (Claude Code's `news --wake`,
+  Antigravity's `_agy_stop`), which gives the transcript; with another setting it is the
+  watcher's word that the coordinator's pane went idle (30 seconds after its turn ended),
+  and the transcript is the coordinator's own: the conversation recorded on its entry
+  (`chat`), else the newest whose title (Claude Code) or opening words (Antigravity) are
+  its, as bullpen web finds its chat. An Antigravity coordinator's answer comes back as
+  Claude Code's does.
 - **The first turn end answers it.** A piece of work that takes several turns, or a
   result that comes long after (a task, a subagent, a job), the coordinator sends when it
   has it: `bullpen say --chief "..."` from its own pane, which the chief hears the same
   way (`c4 sent the chief: ...`) and which answers the chief's messages it has taken in
   (a message still queued in its input waits on). It's refused from any other pane: a worker's, a reviewer's, the chief's own, a
   shell's. The coordinator's guide says both (`prompts/coordinator/chief.md`).
+- **A coordinator that goes quiet is reminded, once.** A message still unanswered 10
+  minutes after it was sent, its coordinator quiet for 10 minutes too, gets one reminder
+  typed into the coordinator's pane: "bullpen · The chief's message "look at BP-3" still
+  waits for your answer, and none reached it. Send it now with `bullpen say --chief "..."`
+  from this pane: your answer, or what you still wait on. This reminder comes once." The
+  chief hears that as news, which wakes it (`chief-nudge`): "c4 has been quiet for 10
+  minutes without answering your message "look at BP-3": bullpen reminded it, once, to
+  answer with `say --chief`". `chief-waits/c4.json` marks the message `nudged`, so it is
+  never reminded of again. This covers what the transcript misses, for either agent (its
+  conversation not found, a turn that ended without its answer), and a coordinator that
+  never answered. Quiet is from the later of its pane going idle (or an error, or a shell
+  of its own left running) and the last turn end its Stop hook saw. An Antigravity pane
+  says it works while its `news --wait` runs, so for one that says it works only the
+  turn's end counts; a Claude Code coordinator that works isn't quiet. The watcher's
+  `check --fix --all-repos` looks every 3 minutes, so the reminder comes 10 to 13 minutes
+  on. The 10 minutes are `QUIET_FOR` in `cli/src/chief/nudge.rs`, not a setting.
 - **The whole reply** is kept in `chief/replies.jsonl` in the state folder (its ID, time,
   repository, coordinator, the first line of each message it answers, the reply, and
   `how`: `turn` or `sent`). `bullpen chief replies` lists the last 20, a line each; `chief

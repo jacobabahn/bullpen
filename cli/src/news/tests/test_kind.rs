@@ -101,11 +101,12 @@ fn every_kind_is_listed() {
             | Kind::CoordinatorBlocked
             | Kind::CoordinatorGone
             | Kind::ChiefAnswer
+            | Kind::ChiefNudge
             | Kind::AskAnswered
             | Kind::Brake => k,
         }
     }
-    assert_eq!(ALL.len(), 54);
+    assert_eq!(ALL.len(), 55);
     assert!(ALL.iter().all(|&k| named(k) == k));
 }
 

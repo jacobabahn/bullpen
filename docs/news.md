@@ -386,7 +386,7 @@ old (a line logged once a chief has started is new to it, as for a coordinator).
 Each kind of line has a column for the chief (`Kind::for_chief` in
 `cli/src/news/kind.rs`; `bullpen _news_kinds` prints it as `chief`):
 
-- **Wakes**: `ready`, `finished`, `auto-accepted`, `auto-closed`, `accept_failed`, `needs-you`, `ask`, `limit`, `limit-continued`, `limit-reset`, `pr-merged`, `pr-closed`, `coordinator-blocked`, `coordinator-gone`, `chief-answer`, `ask-answered`, `brake`
+- **Wakes**: `ready`, `finished`, `auto-accepted`, `auto-closed`, `accept_failed`, `needs-you`, `ask`, `limit`, `limit-continued`, `limit-reset`, `pr-merged`, `pr-closed`, `coordinator-blocked`, `coordinator-gone`, `chief-answer`, `chief-nudge`, `ask-answered`, `brake`
 - **Wakes unless triage**: `quiet`, `failed`, `stopped`, `not-sent`
 - **Rides**: `accepted`, `accepted-elsewhere`, `closed`, `kept`, `dropped`, `started`, `working`, `tour-sent`, `rebased`, `rebase_sent`, `keys`, `queue`, `queue-failed`, `stuck`, `risk`, `overlap`, `pr-sent-back`, `issue-ask`, `dropped-dependency`
 - **Never**: `not-auto-accepted`, `not-rebased`, `pickup`, `pickup-ask`, `later`, `answer`, `pr-feedback`, `job`, `push`, `guide`, `issues`, `issue-write`, `build`, `board`
@@ -420,6 +420,9 @@ state folder. Each wakes it:
   ...`), or a result it sent with `say --chief` (`c4 sent the chief: ...`), with the
   reply's next six lines after it and, for a longer one, `bullpen chief replies R3` for the
   whole ([The chief: What comes back](chief.md#what-comes-back)).
+- `chief-nudge`: a coordinator quiet for 10 minutes on a `Chief: ` message it hasn't
+  answered, which bullpen reminded, once, to answer with `say --chief` (`c4 has been quiet
+  for 10 minutes without answering your message "look at BP-3": ...`).
 - `ask-answered`: the person's yes or no to an ask of the chief's, or an ask that was void
   (`The person said yes to A3: accept tally BP-41; it's done`), in the ask's repository.
 - `brake`: the brake on bursts put the chief on hold.

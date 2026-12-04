@@ -4,6 +4,7 @@ fn asked(at: &str, line: &str) -> Asked {
     Asked {
         at: at.into(),
         line: line.into(),
+        nudged: false,
     }
 }
 
@@ -97,4 +98,35 @@ fn nothing_said_after_it_is_no_answer_yet() {
     let mut waits = vec![asked(ASKED_AT, "look at BP-3")];
     assert_eq!(answer(&mut waits, &transcript, ""), None);
     assert_eq!(waits.len(), 1);
+}
+
+fn agy_typed(step: u64, at: &str, text: &str) -> String {
+    json!({"step_index": step, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": at,
+           "content": format!("<USER_REQUEST>\n{text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>")})
+    .to_string()
+}
+
+fn agy_said(step: u64, at: &str, text: &str) -> String {
+    json!({"step_index": step, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": at, "content": text,
+           "tool_calls": []})
+    .to_string()
+}
+
+#[test]
+fn an_antigravity_coordinators_reply_is_read_from_its_conversation() {
+    let transcript = [
+        agy_typed(0, "2026-12-03T19:00:00Z", "You are the bullpen coordinator for /repo."),
+        agy_typed(1, "2026-12-03T20:00:01Z", "Chief: review Rex's changelogs"),
+        agy_said(2, "2026-12-03T20:00:05Z", "Looking."),
+        json!({"step_index": 3, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+               "created_at": "2026-12-03T20:00:06Z", "content": "Command output: ok"})
+        .to_string(),
+        agy_said(4, "2026-12-03T20:01:00Z", "Two changes matter:\n- one\n- two"),
+    ]
+    .join("\n");
+    let mut waits = vec![asked(ASKED_AT, "review Rex's changelogs")];
+    let (answered, reply) = answer(&mut waits, &transcript, "").unwrap();
+    assert_eq!(answered.len(), 1);
+    assert_eq!(reply, "Two changes matter:\n- one\n- two");
+    assert!(waits.is_empty());
 }

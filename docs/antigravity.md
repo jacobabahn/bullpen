@@ -30,7 +30,8 @@ stall. Nothing else has been tried with a running `agy`:
 - a second round, or any message typed to its worker;
 - `resume`, and a hand-back to a worker whose pane is gone;
 - its prompts, answered with `bullpen answer` or from the board or the page;
-- an Antigravity coordinator, and its news by `type` or `wake`;
+- an Antigravity coordinator, and its news by `type` or `wake`, and its answers to the
+  chief;
 - an Antigravity chief started by `chief up`, and its news by `chief news --wait` (its
   hook that refuses file writes and its settings have been, by `agy -p`: [The chief: What
   was tried live](chief.md#what-was-tried-live));
@@ -85,6 +86,7 @@ does: the watcher, the board, `check`, a worker's end of turn and `stuck_after` 
 | Accepts by the person | Wake the coordinator as they do with Claude Code. |
 | The usage limit | Is Claude's: it doesn't hold Antigravity's workers, and a limit of Antigravity's own isn't read. |
 | `bullpen web`'s chat | Its conversations are read from `~/.gemini/antigravity-cli/brain` (or `$ANTIGRAVITY_APP_DATA_DIR/brain`): by the ID recorded, else by their opening words. The chief's too. |
+| Answering the chief | As with Claude Code: at a turn's end (its Stop hook, `_agy_stop`, with `news` at `wake`; else the watcher's word that its pane went idle) its answer to a `Chief: ` message is read from its conversation, the one recorded or the newest that opens with its words, and the chief hears it. One quiet for 10 minutes on the message is reminded once to answer with `say --chief` ([The chief: What comes back](chief.md#what-comes-back)). |
 | The chief | Works: its guide in its first message, a changed guide with its next news, its file-writing tools refused by a hook, its acts held to the same safeguards, its news by `chief news --wait` (else typed by the watcher), its chat on Mission. `chief up --here` is refused in an Antigravity pane. |
 
 ## News by wake
@@ -92,7 +94,8 @@ does: the watcher, the board, `check`, a worker's end of turn and `stuck_after` 
 Antigravity's hooks can't wait in the background, but it wakes an agent when a command it
 left running ends. So the coordinator runs `bullpen news --wait` in the background: it
 ends with the next batch of news, and the coordinator acts on it and starts it again. Its
-Stop hook has a turn that ended by itself go on, once, when none runs. A turn you
+Stop hook has a turn that ended by itself go on, once, when none runs; at each turn's end
+it also sends the chief the coordinator's answer to a `Chief: ` message it took in. A turn you
 interrupt, or one that ends in an error, isn't held: news then waits for the next turn, or
 a minute for the [backstop](news.md), which types it. A `news --wait` says when not to
 start it again (news comes another way now, it's paused, another runs).

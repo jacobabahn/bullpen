@@ -23,6 +23,7 @@ pub const OTHERS: Arg = value(
 );
 
 /// What --now and the flags with it ask for.
+#[derive(Default)]
 pub struct Steer {
     pub now: bool,
     pub queued: bool,

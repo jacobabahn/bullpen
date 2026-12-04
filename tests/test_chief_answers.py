@@ -173,3 +173,80 @@ class ChiefAnswersTest(ChiefNewsCase):
         self.assertIn(f"│ proj: {tid} started by c1, on the chief's word", p.stderr.read())
         self.assertIn(f" [chief] {tid} started: ", self.news_log())
         self.assertNotIn("by", self.show(other))
+
+
+def agy_typed(step, text, seconds=1):
+    return {"step_index": step, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": stamp(seconds),
+            "content": f"<USER_REQUEST>\n{text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>"}
+
+
+def agy_said(step, text, seconds=2):
+    return {"step_index": step, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": stamp(seconds),
+            "content": text, "tool_calls": []}
+
+
+class AgyChiefAnswersTest(ChiefNewsCase):
+    """An Antigravity coordinator's answer comes back as Claude Code's does, from its
+    conversation in Antigravity's brain folder."""
+
+    def setUp(self):
+        super().setUp()
+        self.set_commands(coordinator_cmd=["agy", "--dangerously-skip-permissions"])
+
+    def up(self, *args):
+        self.bp("up", *args)
+        run = [a for a in self.rex_calls() if a[0] == "run"][-1]
+        argv = run[run.index("--") + 1:]
+        return argv[argv.index("--prompt-interactive") + 1]
+
+    def conversation(self, cid, records):
+        logs = self.tmp / "antigravity" / "brain" / cid / ".system_generated" / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        path = logs / "transcript_full.jsonl"
+        path.write_text("".join(json.dumps(r) + "\n" for r in records))
+        return path
+
+    def stop(self, conversation, transcript):
+        given = {"conversationId": conversation, "transcriptPath": str(transcript), "hookEventName": "Stop",
+                 "terminationReason": "NO_TOOL_CALL", "fullyIdle": True, "continuationActive": False}
+        subprocess.run([str(BULLPEN), "_agy_stop"], cwd=self.repo, env={**self.env, "REX_BLOCK": "blk1"},
+                       input=json.dumps(given), text=True, capture_output=True, check=True)
+
+    def replies(self):
+        out = self.bp("chief", "replies", "--json").stdout
+        return [json.loads(l) for l in out.splitlines()]
+
+    def test_its_stop_hook_sends_the_chief_its_answer_once_and_say_chief_sends_only_a_later_result(self):
+        opening = self.up()
+        self.bp("config", "--news", "wake")
+        chief = self.chief()
+        self.bp_in(chief, "say", "review Rex's changelogs\nand say what matters")
+        transcript = self.conversation("c0ffee-1", [
+            agy_typed(0, opening, -60), agy_typed(1, "Chief: review Rex's changelogs\nand say what matters"),
+            agy_said(2, "Looking."), agy_said(3, REPLY, 3)])
+        self.stop("c0ffee-1", transcript)
+        news = self.bp_in(chief, "chief", "news").stdout
+        self.assertIn("│ proj: c1 answered the chief: Three changes matter:", news)
+        self.assertIn("│   - change 1", news)
+        (r,) = self.replies()
+        self.assertEqual((r["coordinator"], r["asked"], r["said"], r["how"]),
+                         ("c1", ["review Rex's changelogs"], REPLY, "turn"))
+        self.stop("c0ffee-1", transcript)
+        self.bp("_event", "blk1", "idle")
+        self.assertEqual(len(self.replies()), 1)
+        self.bp_in("blk1", "say", "--chief", "The job is done")
+        self.assertEqual([(r["how"], r["asked"]) for r in self.replies()], [("turn", ["review Rex's changelogs"]),
+                                                                             ("sent", [])])
+
+    def test_without_its_hook_the_watcher_seeing_it_idle_answers_from_the_conversation_its_words_open(self):
+        opening = self.up()
+        chief = self.chief()
+        self.bp_in(chief, "say", "look at BP-3")
+        self.bp("_event", "blk1", "idle")
+        self.assertEqual(self.replies(), [])
+        self.conversation("someone-elses", [agy_typed(0, "You are the bullpen coordinator for /elsewhere."),
+                                            agy_typed(1, "Chief: look at BP-3"), agy_said(2, "Not mine.")])
+        self.conversation("c0ffee-2", [agy_typed(0, opening, -60), agy_typed(1, "Chief: look at BP-3"),
+                                       agy_said(2, "BP-3 is fine.")])
+        self.bp("_event", "blk1", "idle")
+        self.assertIn("│ proj: c1 answered the chief: BP-3 is fine.", self.bp_in(chief, "chief", "news").stdout)

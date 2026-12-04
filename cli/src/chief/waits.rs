@@ -1,12 +1,14 @@
 //! What the chief waits on: each `say` from its pane (say.rs) notes, in the repo's state
-//! folder, `chief-waits/<cid>.json` (`{"asked": [{"at", "line"}, ...]}`), the first line
-//! of each `Chief: ` message to that coordinator not answered yet. At the coordinator's
-//! next turn end (`turn_ended`: its Stop hook, `news --wake`, or for a coordinator without
-//! one the watcher's word that its pane went idle) `settle` reads its transcript: the
+//! folder, `chief-waits/<cid>.json` (`{"asked": [{"at", "line", "nudged"}, ...]}`), the
+//! first line of each `Chief: ` message to that coordinator not answered yet. At the
+//! coordinator's next turn end (`turn_ended`: Claude Code's Stop hook, `news --wake`, or
+//! Antigravity's, `_agy_stop`; for a coordinator without one the watcher's word that its
+//! pane went idle) `settle` reads its transcript, Claude Code's or Antigravity's: the
 //! messages it has taken in by then are answered by the last thing it said after them
 //! (replies.rs), and no longer waited on. A message it hasn't taken in yet (typed while
 //! it worked, still queued) waits for a later turn's end. `say --chief` answers those it
-//! has taken in (all of them when its transcript can't be found).
+//! has taken in (all of them when its transcript can't be found). One still waited on
+//! once its coordinator has been quiet a while is nudged, once (nudge.rs).
 
 use super::replies;
 use crate::coordinators::{calling_coordinator, coordinator_at};
@@ -26,6 +28,7 @@ const LINE_MATCHED: usize = 80;
 pub struct Asked {
     pub at: String,
     pub line: String,
+    pub nudged: bool,
 }
 
 fn dir(repo: &Repo) -> PathBuf {
@@ -50,7 +53,7 @@ pub fn first_line(text: &str) -> String {
         .to_string()
 }
 
-fn read(repo: &Repo, cid: &str) -> Vec<Asked> {
+pub(super) fn read(repo: &Repo, cid: &str) -> Vec<Asked> {
     let w = read_obj(&path(repo, cid)).ok().flatten().unwrap_or_default();
     let list = w.get("asked").and_then(Value::as_array).cloned().unwrap_or_default();
     list.iter()
@@ -58,6 +61,7 @@ fn read(repo: &Repo, cid: &str) -> Vec<Asked> {
         .map(|a| Asked {
             at: s(a, "at").into(),
             line: s(a, "line").into(),
+            nudged: a.get("nudged") == Some(&Value::Bool(true)),
         })
         .collect()
 }
@@ -68,14 +72,21 @@ fn write(repo: &Repo, cid: &str, asked: &[Asked]) -> Res<()> {
         let _ = std::fs::remove_file(p);
         return Ok(());
     }
-    let list: Vec<Value> = asked.iter().map(|a| json!({"at": a.at, "line": a.line})).collect();
+    let list: Vec<Value> = asked.iter().map(stored).collect();
     let mut w = Obj::new();
     w.insert("asked".into(), Value::Array(list));
     write_obj(&p, &w)?;
     Ok(())
 }
 
-fn change<T>(repo: &Repo, cid: &str, f: impl FnOnce(&mut Vec<Asked>) -> Res<T>) -> Res<T> {
+fn stored(a: &Asked) -> Value {
+    match a.nudged {
+        true => json!({"at": a.at, "line": a.line, "nudged": true}),
+        false => json!({"at": a.at, "line": a.line}),
+    }
+}
+
+pub(super) fn change<T>(repo: &Repo, cid: &str, f: impl FnOnce(&mut Vec<Asked>) -> Res<T>) -> Res<T> {
     std::fs::create_dir_all(dir(repo))?;
     let _held = bullpen_core::lock::lock(&lock_path(repo, cid))?;
     let mut asked = read(repo, cid);
@@ -90,7 +101,11 @@ fn change<T>(repo: &Repo, cid: &str, f: impl FnOnce(&mut Vec<Asked>) -> Res<T>) 
 pub fn note(repo: &Repo, cid: &str, text: &str, at: String) -> Res<()> {
     let line = first_line(text);
     change(repo, cid, |asked| {
-        asked.push(Asked { at, line });
+        asked.push(Asked {
+            at,
+            line,
+            nudged: false,
+        });
         Ok(())
     })
 }
@@ -118,13 +133,18 @@ pub fn take_answered(repo: &Repo, c: &Obj) -> Res<Vec<Asked>> {
 }
 
 pub fn turn_ended(repo: &Repo, block: &str, transcript: &Path, said: &str) -> Res<()> {
-    let Some(cid) = coordinator_at(repo, block, false).map(|c| s(c, "id").to_string()) else {
+    let Some(c) = coordinator_at(repo, block, false).cloned() else {
         return Ok(());
     };
-    if !waiting(repo, &cid) {
+    let cid = s(&c, "id");
+    if !waiting(repo, cid) {
         return Ok(());
     }
-    settle(repo, &cid, &tail(transcript), said)
+    let text = match transcript.is_file() {
+        true => tail(transcript),
+        false => own_transcript(repo, &c).map(|f| tail(&f)).unwrap_or_default(),
+    };
+    settle(repo, cid, &text, said)
 }
 
 pub fn went_idle(repo: &Repo, block: &str) -> Res<()> {
@@ -142,14 +162,14 @@ pub fn went_idle(repo: &Repo, block: &str) -> Res<()> {
 }
 
 fn own_transcript(repo: &Repo, c: &Obj) -> Option<PathBuf> {
-    if bullpen_core::task::runs_agy(c) {
-        return None;
-    }
-    let own = bullpen_core::chat::coordinator::own(&repo.dir, c);
-    let agent = bullpen_core::chat::Agent::Coordinator(repo.name());
+    use bullpen_core::chat::{self, agy};
+    let own = chat::coordinator::own(&repo.dir, c);
+    let agent = chat::Agent::Coordinator(repo.name());
     let since = own.since.map(std::time::SystemTime::from);
-    let projects = bullpen_core::chat::projects();
-    let found = bullpen_core::chat::find(&projects, &own.session, &repo.root, &agent, since);
+    let found = match bullpen_core::task::runs_agy(c) {
+        true => agy::find(&agy::brain(), &own.session, &repo.root, &agent, &repo.dir, since),
+        false => chat::find(&chat::projects(), &own.session, &repo.root, &agent, since),
+    };
     found.ok().map(|(file, _)| file)
 }
 

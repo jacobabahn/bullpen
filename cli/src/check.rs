@@ -300,6 +300,7 @@ pub fn cmd_check(argv: &[String]) -> Res<i32> {
     }
     if fix && a.flag("--all-repos") {
         crate::build_watch::catch_up(&repos); // the watcher's check: its own copy's build too
+        crate::chief::nudge::look(&repos);
     }
     Ok(if drift > 0 && !fix { 1 } else { 0 })
 }
