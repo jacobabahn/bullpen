@@ -48,10 +48,20 @@ fn the_hooks_are_a_tool_check_before_every_tool_and_a_stop() {
     let tools = &h[TOOLS]["PreToolUse"][0];
     assert_eq!(tools["matcher"], "*");
     let cmd = tools["hooks"][0]["command"].as_str().unwrap_or("");
-    assert!(
-        cmd.contains("_chief_tool 2>/dev/null || echo '{\"decision\":\"deny\""),
-        "{cmd}"
-    );
+    let fallback = cmd.split("_chief_tool 2>/dev/null || ").nth(1).unwrap_or("");
+    let said = std::process::Command::new("sh")
+        .args(["-c", fallback])
+        .output()
+        .expect("sh runs");
+    let said: serde_json::Value = serde_json::from_slice(&said.stdout).expect("its answer is JSON");
+    assert_eq!(said["decision"], "deny");
+    assert_eq!(said["reason"], "bullpen's check of the chief's tools failed");
     let stop = h[NEWS]["Stop"][0]["command"].as_str().unwrap_or("");
-    assert!(stop.ends_with("_chief_agy_stop 2>/dev/null || echo '{}'"), "{stop}");
+    let fallback = stop.split("_chief_agy_stop 2>/dev/null || ").nth(1).unwrap_or("");
+    let said = std::process::Command::new("sh")
+        .args(["-c", fallback])
+        .output()
+        .expect("sh runs");
+    assert_eq!(String::from_utf8_lossy(&said.stdout), "{}\n");
+    assert!(!settings()["permissions"]["allow"].to_string().contains("git diff"));
 }

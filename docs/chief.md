@@ -71,7 +71,7 @@ coordinator is started, with what keeps it from writing files:
 - **Never `--dangerously-skip-permissions`**: bullpen takes it out of the chief's command.
   Its own `--settings` trust its folder (so the hooks there run) and allow this bullpen,
   `cd` and a few commands that read (`ls`, `cat`, `head`, `tail`, `grep`, `wc`, `git
-  status`, `git log`, `git show`, `git diff`) without asking; anything else it runs asks
+  status`) without asking; anything else it runs asks
   you in its pane first. A `chief_cmd` with a `--settings` of its own is refused: without
   bullpen's, its guard wouldn't run.
 - **Its file writes are refused.** Its folder's `.agents/hooks.json` has a PreToolUse hook

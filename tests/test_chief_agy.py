@@ -71,7 +71,8 @@ class ChiefAgyTest(BullpenTest):
         allow = settings["permissions"]["allow"]
         self.assertEqual(allow[0], f"command({BULLPEN.resolve()})")
         self.assertIn("command(cd)", allow)
-        self.assertIn("command(git log)", allow)
+        self.assertIn("command(git status)", allow)
+        self.assertNotIn("command(git diff)", allow)
         first = cmd[cmd.index("--prompt-interactive") + 1]
         self.assertEqual(cmd[-1], first)
         self.assertTrue(first.startswith(f"You are the bullpen chief. The bullpen CLI is {BULLPEN.resolve()}. Start "
@@ -108,7 +109,8 @@ class ChiefAgyTest(BullpenTest):
         command = self.hooks()["bullpen-chief-tools"]["PreToolUse"][0]["hooks"][0]["command"]
         broken = command.replace(str(BULLPEN.resolve()), "/nowhere/bullpen")
         p = subprocess.run(["sh", "-c", broken], input="{}", text=True, capture_output=True, check=True)
-        self.assertEqual(json.loads(p.stdout)["decision"], "deny")
+        self.assertEqual(json.loads(p.stdout), {"decision": "deny",
+                                                "reason": "bullpen's check of the chief's tools failed"})
 
     def test_a_command_with_settings_of_its_own_is_refused_and_starts_nothing(self):
         self.global_config(chief_cmd=["agy", "--settings", "{}"])

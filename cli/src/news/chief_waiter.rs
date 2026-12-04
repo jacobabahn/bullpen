@@ -233,7 +233,8 @@ fn say_on_stderr(lines: &str) -> bool {
 
 pub fn keep_chat(session: &str, transcript: &str) -> Res<()> {
     let mut rec = crate::chief::record();
-    if session.is_empty() || s(&rec, "chat") == session && s(&rec, "transcript") == transcript {
+    let same_transcript = transcript.is_empty() || s(&rec, "transcript") == transcript;
+    if session.is_empty() || s(&rec, "chat") == session && same_transcript {
         return Ok(());
     }
     rec.insert("chat".into(), json!(session));

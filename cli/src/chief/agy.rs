@@ -29,19 +29,7 @@ const HOOKS: &str = ".agents/hooks.json";
 const SKIP: &str = "--dangerously-skip-permissions";
 const TIMEOUT: u64 = 10;
 
-pub const READS: &[&str] = &[
-    "cd",
-    "ls",
-    "cat",
-    "head",
-    "tail",
-    "grep",
-    "wc",
-    "git status",
-    "git log",
-    "git show",
-    "git diff",
-];
+pub const READS: &[&str] = &["cd", "ls", "cat", "head", "tail", "grep", "wc", "git status"];
 
 const WRITES: &[&str] = &[
     "write",
@@ -102,8 +90,9 @@ pub fn hooks_path() -> PathBuf {
 fn run(cmd: &str, otherwise: &str) -> String {
     let me = vec![self_bin().display().to_string(), cmd.to_string()];
     format!(
-        "{} 2>/dev/null || echo '{otherwise}'",
-        shell_join(&crate::rex::with_state(&me))
+        "{} 2>/dev/null || {}",
+        shell_join(&crate::rex::with_state(&me)),
+        shell_join(&["echo".to_string(), otherwise.to_string()])
     )
 }
 
