@@ -54,6 +54,5 @@ Then run one of
     {bin} verdict {id} approve --summary-file <that file>
     {bin} verdict {id} changes --summary-file <that file>
 
-from the worktree (`cd {worktree}` first: it fails elsewhere), as your last step.
-`changes` sends your findings to the worker to fix. Your pane closes when the
-verdict is in.
+from the worktree (`cd {worktree}` first), as your last step. `changes` sends your
+findings to the worker to fix.

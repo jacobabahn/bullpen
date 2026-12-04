@@ -243,7 +243,7 @@ class FooterTest(BullpenTest):
         self.assertIn("Sub-agents are fine for reading and searching", foot)
         self.assertIn("two writers in one worktree collide", foot)
         self.assertIn("Run the full suite\n  once, right before `ready`", foot)
-        self.assertIn("Don't schedule wake-ups", foot)
+        self.assertIn("Wait for long commands in the\n  foreground.", foot)
         self.assertIn(' later "<a short title>"`', foot)  # the backlog line
 
 

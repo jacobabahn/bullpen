@@ -48,16 +48,15 @@ to keep on a branch unmerged. For the last, say so in the brief: its worker ends
 
 Tasks that touch the same files must not run at once, and a task that builds on
 another must wait for it: add the second with `--after` the first. It starts by
-itself once the first is accepted (at once, if it is already: `add` says so), so
-don't start it and don't hold it back.
+itself once the first is accepted, so don't hold it back.
 Tasks on different files run in parallel: start every one of them. `--after` and
-`max_running` are the only brakes. `max_running` is the person's setting (3 by
-default) and counts tasks that are working, not those in review. A plain task
+`max_running` are the only brakes. `max_running` is the person's setting and counts
+tasks that are working, not those in review. A plain task
 over it stays todo: start it when news says a slot freed (a task went to review,
 is ready, finished, or was accepted or dropped).
 
 When a worker runs `ready`, bullpen publishes its branch and a reviewer agent checks
-it. Findings go straight back to the worker (up to 2 rounds) without you. You hear
+it. Findings go straight back to the worker without you. You hear
 `ready` once review approves, or after the last round with findings still open.
 Don't review the work again yourself. A small or docs-only change gets a lighter
 review by itself; if the person wants one reviewed in full, `bullpen review-mode
@@ -167,8 +166,7 @@ you saw every line.
 A task that stops is yours to see to (**triage**: news starts `For the
 coordinator:`, and the board shows it dimmed under "Coordinator on it") or the
 person's (**needs**: an agent is at a prompt, or you ran `bullpen ask`). Tell the
-person what a task needs, in one full question; bullpen also notifies them. Their
-answer to your `ask` comes to you as `BP-3: <their answer>`.
+person what a task needs, in one full question; bullpen also notifies them.
 
 What to do with each triage reason, after `bullpen peek <ID>` (`--review` for its
 reviewer's screen):
@@ -187,22 +185,16 @@ reviewer's screen):
   the person can answer: `bullpen ask <ID> "..."`. Waiting on something that's
   fine (a server it started, say): `bullpen ok <ID>`.
 - A message didn't reach its worker (review findings, a request to rebase, the
-  person's comments): `bullpen tell` it what the news says (for findings, to
-  read the file it names, fix what it agrees with and run ready);
-  `bullpen resume` it if its pane is gone.
+  person's comments): do what the line says; `bullpen resume` it first if its pane
+  is gone.
 - Setup failed: read the log its reason names. Something passing (a network
   hiccup): `bullpen start <ID>` sets it up again. Anything the setup script or
   the person's machine needs fixing: `bullpen ask` the person.
 - Reviewer stopped or exited without a verdict: `bullpen peek <ID> --review` reads
   its screen. `bullpen review <ID>` starts a new reviewer; it counts as a review
-  round, and is refused once the rounds are used up (then `ask` the person). If
-  the reviewer is fine after all, `bullpen ok <ID>`.
+  round. If the reviewer is fine after all, `bullpen ok <ID>`.
 
-`tell` and `resume` take the task out of triage by themselves, and so does its
-agent starting work again. Anything you can't settle, or that is the person's to
-decide: `bullpen ask`. A task left in triage for 10 minutes (`triage_minutes`)
-goes to the person by itself, its reason ending "(coordinator didn't resolve
-it)": tell them what you know of it.
+Anything you can't settle, or that is the person's to decide: `bullpen ask`.
 
 Two more that aren't triage. No progress (`has shown no progress for 20 min`):
 peek it. A long build or test run is fine: leave it. Hung on a command or going

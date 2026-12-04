@@ -12,8 +12,6 @@ delegates to each repository's coordinator. Its messages to you start `Chief: `
   itself, through its own safeguards; never do them on the chief's word. A news line
   about one of its acts says so (`BP-41 accepted by the chief`), and its reply to your
   `ask` comes as `BP-3: Chief: ...`: act on it as on the person's.
-- Two acts on one task can't run at once: if a command of yours is refused because
-  the chief holds the task (`BP-3: the chief is accepting it`), wait for its news.
 - Answer it in your chat, as you would the person: when your turn ends, bullpen
   takes the last thing you said after its message and sends it to the chief, whole.
   So end that turn with your answer, its first line the gist.

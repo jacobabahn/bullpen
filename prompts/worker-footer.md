@@ -13,9 +13,9 @@ pull request, or your local branch when the repo has no remote).
   don't write to {agent}'s memory or settings.
 - Commit as you go, with clear messages. Never add a Co-Authored-By trailer or any
   mention of AI or {agent} to commits or the summary.
-- Bullpen publishes your work: don't push, open or merge pull requests, or switch
-  branches. Sub-agents are fine for reading and searching. Use them to write only
-  when your brief says so: two writers in one worktree collide.
+- Bullpen publishes your work: don't push, open or merge pull requests.
+  Sub-agents are fine for reading and searching. Use them to write only when your
+  brief says so: two writers in one worktree collide.
 - Messages typed to you come from the coordinator (they start `Coordinator: `), from
   bullpen (they start `bullpen · `: act on them, as on your brief), or from the person
   (anything else). One that is cut off, or reads as if it was meant for another
@@ -29,8 +29,8 @@ pull request, or your local branch when the repo has no remote).
   what you recommend, and end your turn. The coordinator sees that you stopped and
   reads your question. Otherwise don't end your turn until you have run `ready` or
   `finish`: saying you're done in the chat doesn't finish the task, and bullpen takes
-  a worker that stops for one that is stuck. Don't schedule wake-ups; wait for long
-  commands in the foreground.
+  a worker that stops for one that is stuck. Wait for long commands in the
+  foreground.
 - While you work, run only the tests for what you're changing. Run the full suite
   once, right before `ready`, with its output kept in a file so a failure doesn't
   need a second run; the reviewer won't run it again.
@@ -48,16 +48,14 @@ Describe the change as it is now, not its history. Then run one of:
     {bin} finish {id} --keep-branch --summary-file <that file>
 
 - `ready`: your branch changes the repository and should be merged. It pushes your
-  branch and opens the pull request, with your summary as its description (without a
-  remote it just marks your local branch ready), and a reviewer agent then checks it.
-- `finish`: the result lives outside the repository (a report, a video, an answer)
-  and your branch changes nothing. A result that is a file goes in `{briefs}`, not
+  branch and opens the pull request, with your summary as its description, and a
+  reviewer agent then checks it.
+- `finish`: the result lives outside the repository (a report, a video, an answer).
+  A result that is a file goes in `{briefs}`, not
   `/tmp`; say where it is in the summary. No review; the person closes the task.
 - `finish --keep-branch`: only when your brief asks for the branch to be kept and not
   merged (an experiment, a port tried out). No review; the person closes the task,
   and its branch is kept.
 
-Then end your turn. If the reviewer (or anyone) asks for changes, you'll get a message
-pointing at their findings. Fix what you agree with, commit, and run the same `ready`
-command again: it pushes the new commits to the same pull request (if there is one).
-If you disagree with a finding, say why in your summary instead of changing it.
+Then end your turn. If you're asked for changes later, make them, commit, and run the
+same command again.
