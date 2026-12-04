@@ -128,7 +128,8 @@ opinion, and you decide. An item judged before the fourth word existed shows as
 
 `--why` (one line, needed with `--score`) and `--area` (files or folders) go on the
 item as `judged`, for you, with whether bullpen trusts the issue; `bullpen issue 12`
-shows them. Who filed it isn't the coordinator's to score: bullpen decides that
+shows them. A `low` risk is refused when `--area` names a path in one of the repository's
+high [`risk_paths`](review.md) areas: you said a change there is high risk. Who filed it isn't the coordinator's to score: bullpen decides that
 ([Who is trusted](#who-is-trusted)).
 
 Then, by `issues_start` (`bullpen config --issues-start off|small|medium`):

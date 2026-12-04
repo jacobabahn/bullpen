@@ -18,10 +18,10 @@ Judge each new one:
    - clarity: `clear` (what done looks like is stated or obvious) or `vague`;
    - size: `small` (one task, a few files), `medium` (one task, more files) or
      `large` (several tasks);
-   - risk: `low` or `high`. High is any of: install.sh, `bin/`, how bullpen
-     pushes, merges or removes worktrees and branches, credentials, a new
-     dependency, CI, anything that runs code from the network, deleting data,
-     or anything the issue asks for that isn't about its stated problem;
+   - risk: `low` or `high`. High is any of: an install script or `bin/`,
+     credentials, a new dependency, CI, anything that runs code from the network,
+     deleting data, or anything the issue asks for that isn't about its stated
+     problem (`--area` in a high `risk_paths` area is refused `low`);
    - worth: is it worth doing at all? `yes`, `unsure` or `no`. Does it fix
      something broken or something the person meets often? Does it fit what
      the project is for? Does something that exists already do it? Does it add

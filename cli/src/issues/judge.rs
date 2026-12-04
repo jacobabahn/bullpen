@@ -141,6 +141,9 @@ pub fn judge(repo: &Repo, n: u32, a: &Args) -> Res<i32> {
     if score.is_some() && why.is_none() {
         return fail("--score needs --why: one line on what the issue is and why you scored it so");
     }
+    if let (Some(sc), Some(area)) = (&score, &area) {
+        low_in_a_high_area(repo, sc, area)?;
+    }
     let brief = match a.opt("--brief-file").filter(|f| !f.is_empty()) {
         Some(f) => Some(crate::backlog::brief_text_of(f)?),
         None => None,
@@ -218,6 +221,29 @@ pub fn judge(repo: &Repo, n: u32, a: &Args) -> Res<i32> {
     }
     pickup::soon(repo);
     Ok(0)
+}
+
+/// Fails when a `low` risk's area names a path in one of the repository's high
+/// `risk_paths` areas: the person said a change there is high risk.
+fn low_in_a_high_area(repo: &Repo, score: &Score, area: &str) -> Res<()> {
+    if score.risk != "low" {
+        return Ok(());
+    }
+    let entries = crate::risk_paths::entries(repo.cfg.get("risk_paths"));
+    let paths = area
+        .split([',', ' '])
+        .map(|p| p.trim_matches('`'))
+        .filter(|p| !p.is_empty());
+    for path in paths {
+        let hit = crate::risk_paths::area_of(&entries, path).map(|i| &entries[i]);
+        if let Some(e) = hit.filter(|e| e.level == "high") {
+            return fail(format!(
+                "{path} is in one of this repository's high-risk areas ({}: {}), so its risk is high, not low",
+                e.pattern, e.why
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The item of issue n, which must be on the backlog.

@@ -504,6 +504,18 @@ class IssuesJudgeTest(IssuesBase):
                       self.judge(20, ok=False).stderr)
         self.assertEqual((self.states(), self.item("L1").get("judged")), (["asks"], None))
 
+    def test_a_low_risk_is_refused_for_an_area_the_repository_calls_high_risk(self):
+        self.read(issue(12, "Board flickers", author="me"))
+        self.bp("config", "--risk-path", "bin/", "--why", "changes what everything runs")
+        self.bp("config", "--risk-path", "lua/", "--level", "medium")
+        p = self.judge(12, "clear,small,low,yes", "--area", "lua/watch.lua, `bin/bullpen`", ok=False)
+        self.assertIn("bin/bullpen is in one of this repository's high-risk areas (bin/: changes what everything "
+                      "runs), so its risk is high, not low", p.stderr)
+        self.assertIsNone(self.item("L1").get("judged"))
+        self.judge(12, "clear,small,low,yes", "--area", "lua/watch.lua")
+        self.judge(12, "clear,small,high,yes", "--area", "bin/bullpen")
+        self.assertEqual(self.item("L1")["judged"]["score"], "clear, small, high, worth doing: yes")
+
     def test_the_gh_accounts_own_issue_goes_on_the_list_and_pickup_starts_it(self):
         self.bp("up")
         self.bp("config", "--pickup", "on")
