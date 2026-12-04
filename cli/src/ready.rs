@@ -260,8 +260,6 @@ fn finish(repo: &Repo, t: &mut Obj, a: &Args) -> Res<()> {
     Ok(())
 }
 
-/// Fails when the task's worktree isn't on the task's branch: `ready` publishes the
-/// branch, and accept merges it, so commits made on another would be left behind.
 fn on_its_branch(t: &Obj) -> Res<()> {
     let branch = s(t, "branch");
     if branch.is_empty() {

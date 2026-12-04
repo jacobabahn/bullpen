@@ -223,8 +223,6 @@ pub fn judge(repo: &Repo, n: u32, a: &Args) -> Res<i32> {
     Ok(0)
 }
 
-/// Fails when a `low` risk's area names a path in one of the repository's high
-/// `risk_paths` areas: the person said a change there is high risk.
 fn low_in_a_high_area(repo: &Repo, score: &Score, area: &str) -> Res<()> {
     if score.risk != "low" {
         return Ok(());

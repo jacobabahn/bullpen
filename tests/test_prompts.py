@@ -5,7 +5,7 @@ import json
 import re
 import unittest
 
-from support import setUpModule, tearDownModule, ROOT, BullpenTest  # a temp folder for each module
+from support import setUpModule, tearDownModule, ROOT, BullpenTest
 
 PROMPTS = ROOT / "prompts"
 CALLER = r"(?:\bbullpen|\{bin\}|\{\{bullpen\}\})"

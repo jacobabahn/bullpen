@@ -8,7 +8,6 @@ use bullpen_core::json::{s, Obj};
 use bullpen_core::proc::git;
 use bullpen_core::{fail, Res};
 
-/// The words that name an AI agent, or the company behind one, in such a line.
 const AGENTS: &[&str] = &[
     "claude",
     "anthropic",
@@ -20,7 +19,6 @@ const AGENTS: &[&str] = &[
     "copilot",
 ];
 
-/// Does this line credit an AI agent?
 pub fn credits(line: &str) -> bool {
     let lower = line.trim().to_lowercase();
     let names = AGENTS.iter().any(|a| lower.contains(a));
@@ -29,13 +27,10 @@ pub fn credits(line: &str) -> bool {
     names && (trailer || generated)
 }
 
-/// The first line of text that credits an agent.
 pub fn credit_in(text: &str) -> Option<&str> {
     text.lines().find(|l| credits(l)).map(str::trim)
 }
 
-/// The commits that credit an agent, as "  hash line", in the output of git log's
-/// `-z --format=%h%n%B`.
 fn crediting(log: &str) -> Vec<String> {
     let commits = log.split('\0').filter(|c| !c.is_empty()).filter_map(|c| {
         let (hash, message) = c.split_once('\n').unwrap_or((c, ""));
@@ -44,7 +39,6 @@ fn crediting(log: &str) -> Vec<String> {
     commits.collect()
 }
 
-/// `ready`'s refusal of a branch with a commit of its own that credits an agent.
 pub fn refuse_commits(t: &Obj, base_ref: &str) -> Res<()> {
     let range = format!("{base_ref}..HEAD");
     let args = [
@@ -66,7 +60,6 @@ pub fn refuse_commits(t: &Obj, base_ref: &str) -> Res<()> {
     ))
 }
 
-/// `ready`'s refusal of a summary that credits an agent: it becomes the PR's description.
 pub fn refuse_summary(summary: &str) -> Res<()> {
     match credit_in(summary) {
         None => Ok(()),

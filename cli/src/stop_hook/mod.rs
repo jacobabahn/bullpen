@@ -184,12 +184,8 @@ pub fn rewrite(repo: &Repo, t: &Obj) -> Res<()> {
     Ok(())
 }
 
-/// The tools that schedule a wake-up: a worker's turn ends at `ready`, `finish` or a
-/// question, and a wake-up of its own would look like a worker that stopped.
 pub const WAKE_UPS: &[&str] = &["ScheduleWakeup", "CronCreate"];
 
-/// Deny the worker WAKE_UPS in its settings, leaving the rest as it is. True if that
-/// changed them; false too when its permissions have another shape (not bullpen's to change).
 pub fn deny_wake_ups(settings: &mut Obj) -> bool {
     let permissions = settings.entry("permissions").or_insert_with(|| json!({}));
     let Some(deny) = permissions
