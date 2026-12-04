@@ -4,6 +4,8 @@ coordinator's pane, and the chief hears of it. The watcher's `check --fix --all-
 
 import datetime as dt
 import json
+import os
+import time
 
 from support import setUpModule, tearDownModule  # noqa: F401
 from test_chief_news import ChiefNewsCase
@@ -68,16 +70,32 @@ class ChiefNudgeTest(ChiefNewsCase):
         self.look()
         self.assertEqual((self.reminders(), self.nudges()), ([], []))
 
-    def test_an_antigravity_coordinator_that_works_on_its_wait_is_quiet_from_its_last_turns_end(self):
+    def test_an_antigravity_coordinator_that_works_is_quiet_only_after_a_turn_end_and_a_still_conversation(self):
         self.set_commands(coordinator_cmd=["agy", "--dangerously-skip-permissions"])
         self.bp("up")
         self.asked()
-        self.sent_ago(11)
+        self.sent_ago(12)
         (self.fake / "status_blk1.json").write_text(json.dumps({"state": "working", "app": "agy"}))
         self.look()
-        self.assertEqual(self.reminders(), [])
         wait = self.repo_dir("proj") / "news-c1.wait"
         was = json.loads(wait.read_text()) if wait.exists() else {}
-        wait.write_text(json.dumps({**was, "chat": {"session": "c0ffee", "at": ago(11)}}))
+
+        def turn_ended(minutes):
+            wait.write_text(json.dumps({**was, "chat": {"session": "c0ffee", "at": ago(minutes)}}))
+
+        turn_ended(13)
+        self.look()
+        self.assertEqual(self.reminders(), [], "its last turn ended before the message: the turn it started runs")
+        logs = self.tmp / "antigravity" / "brain" / "c0ffee" / ".system_generated" / "logs"
+        logs.mkdir(parents=True)
+        conversation = logs / "transcript_full.jsonl"
+        conversation.write_text("{}\n")
+        turn_ended(11)
+        written_lately = time.time() - 120
+        os.utime(conversation, (written_lately, written_lately))
+        self.look()
+        self.assertEqual((self.reminders(), self.nudges()), ([], []))
+        still = time.time() - 660
+        os.utime(conversation, (still, still))
         self.look()
         self.assertEqual((len(self.reminders()), len(self.nudges())), (1, 1))

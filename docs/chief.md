@@ -210,10 +210,12 @@ The chief hears back from what it starts without looking at a coordinator's pane
   answer with `say --chief`". `chief-waits/c4.json` marks the message `nudged`, so it is
   never reminded of again. This covers what the transcript misses, for either agent (its
   conversation not found, a turn that ended without its answer), and a coordinator that
-  never answered. Quiet is from the later of its pane going idle (or an error, or a shell
-  of its own left running) and the last turn end its Stop hook saw. An Antigravity pane
-  says it works while its `news --wait` runs, so for one that says it works only the
-  turn's end counts; a Claude Code coordinator that works isn't quiet. The watcher's
+  never answered. Quiet is from the latest of its pane going idle (or an error, or a shell
+  of its own left running), the last turn end its Stop hook saw, and the last write to its
+  conversation. A Claude Code coordinator that works isn't quiet. An Antigravity pane says
+  it works while its `news --wait` runs too, so one that says it works is quiet only on a
+  message it has had a turn end after, its conversation unwritten since: while the turn the
+  message started runs, or it writes a step, it isn't reminded. The watcher's
   `check --fix --all-repos` looks every 3 minutes, so the reminder comes 10 to 13 minutes
   on. The 10 minutes are `QUIET_FOR` in `cli/src/chief/nudge.rs`, not a setting.
 - **The whole reply** is kept in `chief/replies.jsonl` in the state folder (its ID, time,

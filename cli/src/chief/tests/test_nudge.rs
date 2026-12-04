@@ -23,51 +23,74 @@ fn pane(state: &'static str, age: f64) -> State {
     }
 }
 
+fn quiet(since: &str, turn_ended: Option<&str>) -> Quiet {
+    Quiet {
+        since: at(since),
+        turn_ended: turn_ended.map(at),
+    }
+}
+
 #[test]
 fn a_message_is_due_once_it_and_the_quiet_are_ten_minutes_old_and_only_once() {
-    let quiet = Some(at("2026-12-03T20:19:00Z"));
     let list = [
         asked("2026-12-03T20:15:00Z", "old", false),
         asked("2026-12-03T20:15:00Z", "nudged already", true),
         asked("2026-12-03T20:25:00Z", "new", false),
     ];
-    assert_eq!(due(&list, quiet, at(NOW)), vec![0]);
-    assert_eq!(
-        due(&list, Some(at("2026-12-03T20:21:00Z")), at(NOW)),
-        Vec::<usize>::new()
-    );
+    assert_eq!(due(&list, Some(&quiet("2026-12-03T20:19:00Z", None)), at(NOW)), vec![0]);
+    let lately = quiet("2026-12-03T20:21:00Z", None);
+    assert_eq!(due(&list, Some(&lately), at(NOW)), Vec::<usize>::new());
     assert_eq!(due(&list, None, at(NOW)), Vec::<usize>::new());
 }
 
 #[test]
-fn quiet_is_the_later_of_its_panes_idle_and_its_last_turns_end() {
-    let now = at(NOW);
-    let turn = Some(at("2026-12-03T20:00:00Z"));
-    let idle = pane("idle", 900.0);
-    assert_eq!(
-        quiet_since(Some(&idle), false, turn, now),
-        Some(at("2026-12-03T20:15:00Z"))
-    );
-    assert_eq!(
-        quiet_since(Some(&idle), false, None, now),
-        Some(at("2026-12-03T20:15:00Z"))
-    );
-    assert_eq!(
-        quiet_since(Some(&pane("shell", 60.0)), false, turn, now),
-        Some(at("2026-12-03T20:29:00Z"))
-    );
-    assert_eq!(quiet_since(Some(&pane("working", 900.0)), false, turn, now), None);
-    assert_eq!(quiet_since(Some(&pane("blocked", 900.0)), false, turn, now), None);
-    assert_eq!(quiet_since(Some(&pane("gone", 900.0)), false, turn, now), None);
-    assert_eq!(quiet_since(None, false, turn, now), None);
+fn only_a_message_a_turn_ended_after_is_due_when_its_turn_end_is_all_there_is() {
+    let list = [
+        asked("2026-12-03T20:05:00Z", "before its turn ended", false),
+        asked("2026-12-03T20:12:00Z", "after it", false),
+    ];
+    let q = quiet("2026-12-03T20:10:00Z", Some("2026-12-03T20:10:00Z"));
+    assert_eq!(due(&list, Some(&q), at("2026-12-03T20:40:00Z")), vec![0]);
 }
 
 #[test]
-fn an_antigravity_pane_that_works_is_quiet_from_its_last_turns_end() {
+fn quiet_is_from_the_latest_of_its_panes_idle_its_last_turns_end_and_its_conversations_last_write() {
     let now = at(NOW);
     let turn = Some(at("2026-12-03T20:00:00Z"));
-    assert_eq!(quiet_since(Some(&pane("working", 5.0)), true, turn, now), turn);
-    assert_eq!(quiet_since(Some(&pane("working", 5.0)), true, None, now), None);
+    let idle = pane("idle", 900.0);
+    let q = |state: &State, ends| quiet_since(Some(state), false, ends, now);
+    assert_eq!(q(&idle, [turn, None]), Some(quiet("2026-12-03T20:15:00Z", None)));
+    assert_eq!(q(&idle, [None, None]), Some(quiet("2026-12-03T20:15:00Z", None)));
+    let written = Some(at("2026-12-03T20:20:00Z"));
+    assert_eq!(q(&idle, [turn, written]), Some(quiet("2026-12-03T20:20:00Z", None)));
+    assert_eq!(
+        q(&pane("shell", 60.0), [turn, None]),
+        Some(quiet("2026-12-03T20:29:00Z", None))
+    );
+    for state in ["working", "blocked", "gone"] {
+        assert_eq!(q(&pane(state, 900.0), [turn, None]), None, "{state}");
+    }
+    assert_eq!(quiet_since(None, false, [turn, None], now), None);
+}
+
+#[test]
+fn an_antigravity_pane_that_works_is_quiet_only_after_a_turn_end_and_its_conversation_still() {
+    let now = at(NOW);
+    let working = pane("working", 5.0);
+    let turn = Some(at("2026-12-03T20:00:00Z"));
+    let q = |ends| quiet_since(Some(&working), true, ends, now);
+    let after_turn = quiet("2026-12-03T20:00:00Z", Some("2026-12-03T20:00:00Z"));
+    assert_eq!(q([turn, None]), Some(after_turn));
+    assert_eq!(q([None, Some(at("2026-12-03T20:00:00Z"))]), None);
+    let busy = q([turn, Some(at("2026-12-03T20:28:00Z"))]).unwrap();
+    assert_eq!(busy.since, at("2026-12-03T20:28:00Z"));
+    let sent = [asked("2026-12-03T19:50:00Z", "look at BP-3", false)];
+    assert_eq!(due(&sent, Some(&busy), now), Vec::<usize>::new());
+    let message_after_turn = [asked("2026-12-03T20:05:00Z", "look at BP-3", false)];
+    assert_eq!(
+        due(&message_after_turn, q([turn, None]).as_ref(), now),
+        Vec::<usize>::new()
+    );
 }
 
 #[test]

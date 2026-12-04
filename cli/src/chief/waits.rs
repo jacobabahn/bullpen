@@ -161,6 +161,11 @@ pub fn went_idle(repo: &Repo, block: &str) -> Res<()> {
     }
 }
 
+pub(super) fn written(repo: &Repo, c: &Obj) -> Option<Stamp> {
+    let t = own_transcript(repo, c)?.metadata().and_then(|m| m.modified()).ok()?;
+    Some(chrono::DateTime::<chrono::Local>::from(t).fixed_offset())
+}
+
 fn own_transcript(repo: &Repo, c: &Obj) -> Option<PathBuf> {
     use bullpen_core::chat::{self, agy};
     let own = chat::coordinator::own(&repo.dir, c);

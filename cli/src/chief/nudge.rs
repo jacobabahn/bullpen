@@ -1,10 +1,12 @@
 //! A coordinator gone quiet on the chief: a `Chief: ` message still waited on (waits.rs)
 //! QUIET_FOR after it was sent, its coordinator quiet as long, is nudged once. bullpen
 //! types the coordinator a reminder to answer with `say --chief`, and the chief hears that
-//! it did (`chief-nudge`). Quiet is the latest of its pane's idle (or error, or a shell of
-//! its own running) and its last turn's end its Stop hook saw; an Antigravity pane says it
-//! works while its `news --wait` runs, so for one that works only the turn's end counts.
-//! The watcher's `check --fix --all-repos` looks, every 3 minutes.
+//! it did (`chief-nudge`). Quiet is from the latest of its pane's idle (or error, or a
+//! shell of its own running), the last turn's end its Stop hook saw, and its conversation's
+//! last write. An Antigravity pane says it works while its `news --wait` runs, so one that
+//! says it works is quiet only on a message it had a turn end after: one that is still in
+//! the turn the message started never is. The watcher's `check --fix --all-repos` looks,
+//! every 3 minutes.
 
 use super::waits::{self, Asked};
 use crate::coordinators::coordinators;
@@ -38,14 +40,19 @@ pub fn look(repos: &[Repo]) {
 fn nudge(repo: &Repo, c: &Obj) -> Res<()> {
     let cid = s(c, "id");
     let at = now();
-    if !waits::waiting(repo, cid) || due(&waits::read(repo, cid), Some(at - quiet()), at).is_empty() {
+    let long_ago = Quiet {
+        since: at - quiet(),
+        turn_ended: None,
+    };
+    if !waits::waiting(repo, cid) || due(&waits::read(repo, cid), Some(&long_ago), at).is_empty() {
         return Ok(());
     }
-    let agent = Agent::of(c);
-    let since = quiet_since(agent.state()?.as_ref(), runs_agy(c), last_turn(&repo.dir, cid), at);
+    let state = Agent::of(c).state()?;
+    let ends = [last_turn(&repo.dir, cid), waits::written(repo, c)];
+    let quiet = quiet_since(state.as_ref(), runs_agy(c), ends, at);
     let lines = waits::change(repo, cid, |asked| {
         let mut lines = vec![];
-        for i in due(asked, since, at) {
+        for i in due(asked, quiet.as_ref(), at) {
             asked[i].nudged = true;
             lines.push(asked[i].line.clone());
         }
@@ -63,23 +70,37 @@ fn quiet() -> Duration {
     Duration::seconds(QUIET_FOR)
 }
 
-pub fn quiet_since(state: Option<&State>, agy: bool, last_turn: Option<Stamp>, at: Stamp) -> Option<Stamp> {
-    let pane = match state?.state {
-        "idle" | "shell" | "error" => state?.age.map(|a| at - Duration::milliseconds((a * 1000.0) as i64)),
-        "working" if agy => None,
-        _ => return None,
-    };
-    [pane, last_turn].into_iter().flatten().max()
+#[derive(Clone, Debug, PartialEq)]
+pub struct Quiet {
+    pub since: Stamp,
+    pub turn_ended: Option<Stamp>,
 }
 
-pub fn due(asked: &[Asked], quiet_since: Option<Stamp>, at: Stamp) -> Vec<usize> {
+pub fn quiet_since(state: Option<&State>, agy: bool, ends: [Option<Stamp>; 2], at: Stamp) -> Option<Quiet> {
+    let [last_turn, written] = ends;
+    let (pane, turn_ended) = match state?.state {
+        "idle" | "shell" | "error" => (
+            state?.age.map(|a| at - Duration::milliseconds((a * 1000.0) as i64)),
+            None,
+        ),
+        "working" if agy => (None, Some(last_turn?)),
+        _ => return None,
+    };
+    let since = [pane, last_turn, written].into_iter().flatten().max()?;
+    Some(Quiet { since, turn_ended })
+}
+
+pub fn due(asked: &[Asked], quiet_since: Option<&Quiet>, at: Stamp) -> Vec<usize> {
     let long_ago = at - quiet();
-    if quiet_since.is_none_or(|q| q > long_ago) {
+    let Some(q) = quiet_since.filter(|q| q.since <= long_ago) else {
         return vec![];
-    }
-    let old = |a: &Asked| parse(&a.at).is_some_and(|t| t <= long_ago);
+    };
+    let ripe = |a: &Asked| {
+        let sent = parse(&a.at);
+        sent.is_some_and(|t| t <= long_ago) && q.turn_ended.is_none_or(|end| sent.is_some_and(|t| t < end))
+    };
     (0..asked.len())
-        .filter(|&i| !asked[i].nudged && old(&asked[i]))
+        .filter(|&i| !asked[i].nudged && ripe(&asked[i]))
         .collect()
 }
 
