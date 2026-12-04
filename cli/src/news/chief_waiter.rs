@@ -193,12 +193,15 @@ impl Waiter {
             }
             return Ok(Step::Wait);
         }
+        let guide = crate::chief::guide::change();
+        said.extend(guide.as_ref().map(|g| g.said.clone()));
         let said = said.join("\n");
         crate::news::waiter::hold_signals();
         if STOPPED.load(Ordering::SeqCst) || !(self.say)(&said) {
             return Ok(Step::Quit);
         }
         digest::moved(&read)?;
+        guide.iter().for_each(crate::chief::guide::given);
         let mut starts = if again { from } else { Obj::new() };
         for u in &read {
             let was = starts.get(&digest::key(&u.repo)).and_then(Value::as_u64);
@@ -228,7 +231,7 @@ fn say_on_stderr(lines: &str) -> bool {
     writeln!(err, "{lines}").and_then(|_| err.flush()).is_ok()
 }
 
-fn keep_chat(session: &str, transcript: &str) -> Res<()> {
+pub fn keep_chat(session: &str, transcript: &str) -> Res<()> {
     let mut rec = crate::chief::record();
     if session.is_empty() || s(&rec, "chat") == session && s(&rec, "transcript") == transcript {
         return Ok(());
@@ -239,6 +242,52 @@ fn keep_chat(session: &str, transcript: &str) -> Res<()> {
         rec.insert("transcript".into(), json!(transcript));
     }
     crate::chief::save(&rec)
+}
+
+pub fn cmd_wait(every: f64, timeout: f64) -> Res<i32> {
+    let block = std::env::var("REX_BLOCK").unwrap_or_default();
+    let again = "don't start `bullpen chief news --wait` again";
+    if block.is_empty() || s(&crate::chief::record(), "block") != block {
+        say_on_stdout(&format!(
+            "{NEWS}this isn't the chief's pane, so it doesn't read the chief's news: {again}"
+        ));
+        return Ok(0);
+    }
+    keep_chat(&std::env::var("ANTIGRAVITY_CONVERSATION_ID").unwrap_or_default(), "")?;
+    catch_signals();
+    let mut waiter = Waiter::take(&block, "wait", "", timeout, now())?;
+    waiter.say = say_on_stdout;
+    loop {
+        if STOPPED.load(Ordering::SeqCst) || reader_gone(1) {
+            waiter.leave()?;
+            return Ok(0);
+        }
+        match waiter.step(now()) {
+            Ok(Step::Wait) => nap(every),
+            Ok(Step::Wake(_)) => return Ok(0),
+            Ok(Step::Quit) => {
+                waiter.leave()?;
+                let why = match s(&crate::chief::record(), "block") == block {
+                    true if has_waiter() => {
+                        "another `bullpen chief news --wait` waits for your news now: leave that one running".into()
+                    }
+                    true => "the wait is over with no news: start `bullpen chief news --wait` again".into(),
+                    false => format!("this pane isn't the chief's any more: {again}"),
+                };
+                say_on_stdout(&format!("{NEWS}{why}"));
+                return Ok(0);
+            }
+            Err(e) => {
+                let _ = waiter.leave();
+                return Err(e);
+            }
+        }
+    }
+}
+
+fn say_on_stdout(lines: &str) -> bool {
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{lines}").and_then(|_| out.flush()).is_ok()
 }
 
 pub fn cmd_wake(every: f64, timeout: f64) -> Res<i32> {

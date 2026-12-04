@@ -37,7 +37,8 @@ bullpen chief         # the chief, one agent across every repository, in its own
 bullpen chief up      # start it without going there (--here: make the agent in this pane the chief)
 bullpen chief tell "What's waiting everywhere?"   # type to the chief, as say does to a coordinator (--now)
 bullpen chief guide   # the chief's guide
-bullpen chief news    # the chief's news since it last heard, as one digest (its own pane only; --follow)
+bullpen chief news    # the chief's news since it last heard, as one digest (its own pane only; --follow;
+                      #   --wait: an Antigravity chief's wait for it, run in the background)
 bullpen chief asks    # the chief's acts that wait for your yes (--json); chief yes A3 / chief no A3 [WHY] answers one
 bullpen chief log     # what the chief did and asked (--json, --since 2h)
 bullpen chief hold    # stop the chief's acts at once; --release lets them go again

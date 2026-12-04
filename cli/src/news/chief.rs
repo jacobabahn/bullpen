@@ -114,6 +114,10 @@ const NEWS: &[Arg] = &[
         "--wake",
         "for the chief's Stop hook: wait for its news, then print it to stderr and exit 2, which wakes it",
     ),
+    flag(
+        "--wait",
+        "for an Antigravity chief: wait for its news, print it and end, which wakes it (run it in the background)",
+    ),
     value("--every", "EVERY", SUPPRESS),
     value("--timeout", "SECONDS", SUPPRESS),
 ];
@@ -123,6 +127,9 @@ pub fn cmd_news(argv: &[String]) -> Res<i32> {
     let seconds = |name: &str, or: f64| a.opt(name).and_then(|e| e.trim().parse::<f64>().ok()).unwrap_or(or);
     if a.flag("--wake") {
         return waiter::cmd_wake(seconds("--every", 1.0), seconds("--timeout", super::waiter::TIMEOUT));
+    }
+    if a.flag("--wait") {
+        return waiter::cmd_wait(seconds("--every", 1.0), seconds("--timeout", super::waiter::TIMEOUT));
     }
     if !crate::persons::chief_here() {
         return fail(
@@ -137,10 +144,13 @@ pub fn cmd_news(argv: &[String]) -> Res<i32> {
     loop {
         let read = digest::unread()?;
         if let Some(said) = digest::digest(&read, now()) {
+            let guide = crate::chief::guide::change();
+            let said = guide.as_ref().map_or(said.clone(), |g| format!("{said}\n{}", g.said));
             let mut out = std::io::stdout().lock();
             if writeln!(out, "{said}").and_then(|_| out.flush()).is_err() {
                 return Ok(0);
             }
+            guide.iter().for_each(crate::chief::guide::given);
         }
         digest::moved(&read)?;
         if !follow {

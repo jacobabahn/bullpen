@@ -1,11 +1,13 @@
-//! Starting the chief: `chief up`, and `bullpen chief` when none runs. It is Claude Code,
-//! run as `chief_cmd` says, else the global `coordinator_cmd`, in its own folder
-//! (<state>/chief/), named LABEL, with a session ID bullpen picks and its guide as its
-//! system prompt; in a tab of the `chief` session (a new session when there is none).
-//! `chief up --here` makes the agent in this pane the chief instead.
+//! Starting the chief: `chief up`, and `bullpen chief` when none runs. It is Claude Code or
+//! Antigravity (agy.rs), run as `chief_cmd` says, else the global `coordinator_cmd`, in its
+//! own folder (<state>/chief/); in a tab of the `chief` session (a new session when there
+//! is none). Claude Code is named LABEL, with a session ID bullpen picks and its guide as its
+//! system prompt. `chief up --here` makes the Claude Code agent in this pane the chief
+//! instead: an Antigravity one started elsewhere would be without its folder's guard.
 //!
-//! Its folder's `.claude/settings.local.json` denies it the tools that write files
-//! (DENIED), whatever else the file holds. Its pane goes into the pane index as the
+//! For Claude Code its folder's `.claude/settings.local.json` denies it the tools that write
+//! files (DENIED), whatever else the file holds. The record notes the agent (`agent: "agy"`)
+//! and the guide it was given (`guide`, its hash: chief/guide.rs tells it what changed). Its pane goes into the pane index as the
 //! chief's, with the process it runs, so `persons::chief_here` knows its commands. Once
 //! it runs, every coordinator's guide has its section (prompts/coordinator/chief.md):
 //! each running coordinator is told.
@@ -19,7 +21,7 @@ use bullpen_core::json::{s, strs, Obj};
 use bullpen_core::paths::self_bin;
 use bullpen_core::proc::resolve;
 use bullpen_core::repo::{block_entry, index_unowned};
-use bullpen_core::task::is_claude;
+use bullpen_core::task::{is_antigravity, is_claude, note_agent};
 use bullpen_core::timeutil::iso_now_micro;
 use bullpen_core::{fail, Res};
 use serde_json::json;
@@ -43,20 +45,30 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
 pub fn start() -> Res<Obj> {
     let cmd = command()?;
     let dir = folder();
+    let me = self_bin().display().to_string();
+    let text = guide::text_for(is_antigravity(&cmd))?;
+    let (argv, chat) = match is_antigravity(&cmd) {
+        true => (super::agy::argv(&cmd, &super::agy::first_message(&me), &text)?, None),
+        false => claude(&cmd, &me)?,
+    };
+    let (session, block) = run_in_own_session(SESSION, "Chief", &dir, LABEL, &argv)?;
+    let rec = keep(&session, &block, chat, &cmd, &text)?;
+    told_coordinators();
+    Ok(rec)
+}
+
+fn claude(cmd: &[String], me: &str) -> Res<(Vec<String>, Option<String>)> {
     deny_writes()?;
     crate::news::chief::install_hook()?;
-    let me = self_bin().display().to_string();
-    let mut argv = resolve(&cmd);
-    let chat = crate::chat_ids::start(&cmd).map(|(chat, flags)| {
+    super::agy::unguard()?;
+    let mut argv = resolve(cmd);
+    let chat = crate::chat_ids::start(cmd).map(|(chat, flags)| {
         argv.extend(flags);
         chat
     });
     argv.extend(["-n".into(), LABEL.into(), "--append-system-prompt-file".into()]);
-    argv.extend([guide::file()?.display().to_string(), first_message(&me)]);
-    let (session, block) = run_in_own_session(SESSION, "Chief", &dir, LABEL, &argv)?;
-    let rec = keep(&session, &block, chat)?;
-    told_coordinators();
-    Ok(rec)
+    argv.extend([guide::file()?.display().to_string(), first_message(me)]);
+    Ok((argv, chat))
 }
 
 fn command() -> Res<Vec<String>> {
@@ -67,12 +79,15 @@ fn command() -> Res<Vec<String>> {
     } else {
         own
     };
-    if !is_claude(&cmd) {
+    if !is_claude(&cmd) && !is_antigravity(&cmd) {
         return fail(format!(
-            "the chief runs Claude Code only, and its command is `{}`: set `chief_cmd` in the global config.json to \
-             a claude command",
+            "the chief runs Claude Code or Antigravity, and its command is `{}`: set `chief_cmd` in the global \
+             config.json to a claude or agy command",
             cmd.join(" ")
         ));
+    }
+    if is_antigravity(&cmd) {
+        super::agy::check(&cmd)?;
     }
     Ok(cmd)
 }
@@ -84,8 +99,10 @@ pub fn first_message(me: &str) -> String {
     )
 }
 
-fn keep(session: &str, block: &str, chat: Option<String>) -> Res<Obj> {
+fn keep(session: &str, block: &str, chat: Option<String>, cmd: &[String], guide: &str) -> Res<Obj> {
     let mut rec = Obj::new();
+    note_agent(&mut rec, cmd);
+    crate::guide::give_guide(&mut rec, guide)?;
     rec.insert("session".into(), json!(session));
     rec.insert("block".into(), json!(block));
     if let Some(chat) = chat {
@@ -132,7 +149,10 @@ fn here() -> Res<i32> {
     }
     crate::persons::check_anywhere("making this pane the chief", crate::persons::SAY)?;
     if crate::chat_ids::in_agy() {
-        return fail("the chief runs Claude Code only: this pane runs Antigravity");
+        return fail(
+            "this pane runs Antigravity: an Antigravity chief is one bullpen starts (`bullpen chief up`), in its folder \
+             with the hook that refuses its file writes",
+        );
     }
     let role = s(&block_entry(&block), "role").to_string();
     if !role.is_empty() && role != ROLE {
@@ -152,7 +172,7 @@ fn here() -> Res<i32> {
         }
         deny_writes()?;
         crate::news::chief::install_hook()?;
-        keep(&session, &block, crate::chat_ids::own())?;
+        keep(&session, &block, crate::chat_ids::own(), &[], &guide::text_for(false)?)?;
         told_coordinators();
         println!("the chief: this pane ({block}).");
     }

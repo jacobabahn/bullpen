@@ -12,8 +12,10 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// What ends a coordinator's opening words, before its guide (`up`).
+/// What ends a coordinator's or the chief's opening words, before its guide.
 pub const GUIDE_FOLLOWS: &str = "\nYour guide follows. Follow it from now on.";
+
+pub const CHIEF_OPENS: &str = "You are the bullpen chief.";
 
 /// Antigravity's conversation folders: `$ANTIGRAVITY_APP_DATA_DIR/brain`, else
 /// `~/.gemini/antigravity-cli/brain`.
@@ -79,6 +81,7 @@ fn is_of(opening: &str, cwd: &Path, agent: &Agent, repo_dir: &Path) -> bool {
             first.starts_with(&format!("You are the reviewer for bullpen task {id}.")) && names_repo()
         }
         Agent::Coordinator(_) => first.starts_with(&format!("You are the bullpen coordinator for {}.", cwd.display())),
+        Agent::Chief => first.starts_with(CHIEF_OPENS),
     }
 }
 
@@ -129,7 +132,7 @@ fn user(r: &Map<String, Value>, uuid: String, at: String) -> Vec<Record> {
         return vec![];
     }
     let mut text = request(str_of(r, "content"));
-    if text.starts_with("You are the bullpen coordinator for ") {
+    if text.starts_with("You are the bullpen coordinator for ") || text.starts_with(CHIEF_OPENS) {
         text.truncate(text.find(GUIDE_FOLLOWS).unwrap_or(text.len()));
     }
     if text.trim().is_empty() {

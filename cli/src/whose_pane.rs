@@ -72,6 +72,5 @@ pub fn chief(cmd: &str, spec: &[Arg], a: &Args, running: bool) -> Res<Option<Age
         },
         false => crate::chief::record(),
     };
-    let field = |k: &str| rec.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
-    Ok(Some(Agent::on_rex(&field("session"), &field("block"))))
+    Ok(Some(Agent::of(&rec)))
 }

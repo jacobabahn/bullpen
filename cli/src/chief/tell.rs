@@ -9,7 +9,6 @@ use crate::args::{pos, Arg, Args, Nargs};
 use crate::host::{Agent, Hold};
 use crate::steer::{self, NOW, OTHERS, QUEUED};
 use crate::typing::typing;
-use bullpen_core::json::s;
 use bullpen_core::{fail, Res};
 
 const TELL: &[Arg] = &[pos("text", Nargs::Some, "what to say"), NOW, QUEUED, OTHERS];
@@ -30,7 +29,7 @@ pub fn cmd_tell(argv: &[String]) -> Res<i32> {
     let Some(rec) = running()? else {
         return fail("no chief is running: `bullpen chief up` starts one");
     };
-    let agent = Agent::on_rex(s(&rec, "session"), s(&rec, "block"));
+    let agent = Agent::of(&rec);
     if st.queued {
         println!("{}", steer::send_queued(&agent, &text, TO, &st)?);
         return Ok(0);

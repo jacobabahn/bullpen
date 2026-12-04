@@ -41,7 +41,8 @@ else 443; see [bullpen web](web.md#running-it)). The commands
 `config.json` by hand, or all four with `--agent antigravity` (which skips its permission
 prompts: see [Antigravity](antigravity.md)) and back with `--agent claude`. `chief_cmd`,
 the command [the chief](chief.md) runs, is in the global `config.json` only, set by hand
-(unset: `coordinator_cmd`'s); it must run Claude Code. Two more of the chief's are global
+(unset: `coordinator_cmd`'s); it must run Claude Code or Antigravity ([The chief: On
+Antigravity](chief.md#on-antigravity)), and its model is its own `--model`. Two more of the chief's are global
 only: `chief_asks`, set by hand, the rules under which its acts ask you first (the list of
 eight, `all` or `none`), and `chief_burst` (`config --global --chief-burst N`, 20), how many
 acts in 10 minutes put it on hold by itself ([The chief's safeguards](chief.md#its-safeguards)). `risk_paths`, the paths whose change makes a ready task's

@@ -1,6 +1,6 @@
 # The chief
 
-The chief is one Claude Code agent for the whole machine, apart from every repository:
+The chief is one agent for the whole machine (Claude Code, or [Antigravity](#on-antigravity)), apart from every repository:
 the person's deputy across them. It reads each repository's state, answers questions
 about all of them at once ("what's waiting everywhere?"), and passes work to the
 coordinator whose repository it is. Each repository keeps its own coordinator; the
@@ -25,26 +25,32 @@ when it runs already).
 
 `bullpen chief up --here` makes the agent in the pane you're in the chief, as `up
 --here` makes one a coordinator: run it from a Claude Code session you started
-yourself. It's refused in a pane that's bullpen's already (a coordinator's, a board's,
+yourself. It's refused in an Antigravity pane (an Antigravity chief is one bullpen starts, [On
+Antigravity](#on-antigravity)), in a pane that's bullpen's already (a coordinator's, a board's,
 a worker's or a reviewer's), and while a chief runs in another pane: there's one chief
 for each state folder, so one for each machine.
 
 Where it runs is kept in `chief.json` in the state folder (its session, its pane, its
-conversation's ID and when it started), and its pane is in the pane index (`blocks/`)
+conversation's ID, when it started, `agent: "agy"` when it's Antigravity, and the hash of
+the guide it was given), and its pane is in the pane index (`blocks/`)
 as `chief`. When its pane closes, the watcher takes it out of the index.
 
 ## What it runs
 
-The chief is Claude Code, run as the global `coordinator_cmd` is, unless `chief_cmd`
-(in the global `config.json` only, set by hand) names another command, say for another
-model:
+The chief is Claude Code or Antigravity, run as the global `coordinator_cmd` is, unless
+`chief_cmd` (in the global `config.json` only, set by hand) names another command, say for
+another model or the other agent. There's no `chief_model`: the model is the command's
+`--model`, as for a coordinator.
 
 ```json
 {"chief_cmd": ["claude", "--permission-mode", "auto", "--model", "opus"]}
+{"chief_cmd": ["agy", "--model", "gemini-4-neon"]}
 ```
 
-A command that isn't Claude Code is refused: the chief needs Claude Code's session ID
-and system prompt. bullpen starts it as `claude ... --session-id <a new UUID> -n
+So `config --global --agent antigravity` makes the next chief started Antigravity too,
+unless `chief_cmd` says otherwise, and `--agent claude` makes it Claude Code again. A
+running chief stays what it is: close its pane and `bullpen chief up` starts the new one.
+Any other agent's command is refused. bullpen starts Claude Code as `claude ... --session-id <a new UUID> -n
 "bullpen: chief" --append-system-prompt-file <state>/chief/guide.md`, with a first
 message saying who it is and where bullpen is.
 
@@ -54,14 +60,54 @@ first time, Claude Code asks whether to trust that folder: say yes. bullpen writ
 folder's `.claude/settings.local.json` to deny it Write, Edit and NotebookEdit (keeping
 whatever else is in the file), and its guide forbids writing files any other way.
 
+## On Antigravity
+
+With an `agy` command bullpen starts the chief as an [Antigravity](antigravity.md)
+coordinator is started, with what keeps it from writing files:
+
+- **Its guide** is in its first message (`--prompt-interactive`), after its opening words,
+  as Antigravity takes no file for a system prompt: `prompts/chief.md`, then
+  `prompts/chief-agy.md` (its news by wake, and its tools).
+- **Never `--dangerously-skip-permissions`**: bullpen takes it out of the chief's command.
+  Its own `--settings` trust its folder (so the hooks there run) and allow this bullpen,
+  `cd` and a few commands that read (`ls`, `cat`, `head`, `tail`, `grep`, `wc`, `git
+  status`, `git log`, `git show`, `git diff`) without asking; anything else it runs asks
+  you in its pane first. A `chief_cmd` with a `--settings` of its own is refused: without
+  bullpen's, its guard wouldn't run.
+- **Its file writes are refused.** Its folder's `.agents/hooks.json` has a PreToolUse hook
+  of bullpen's, `bullpen-chief-tools`, run before each of its tools (`_chief_tool`):
+  one whose name says it writes, edits, moves or deletes files (`write_to_file`,
+  `replace_file_content`, `edit_file`, `delete_directory`, ...) is denied, with the reason
+  that the chief never writes files, and the refusal is in [its log](#its-log). If bullpen
+  can't run, the hook denies every tool. As with Claude Code's denied tools, this guards
+  its file tools, not a shell command that writes, which its guide forbids and which isn't
+  allowed without asking.
+- **Its news** comes by wake ([Its news](#its-news)).
+- **Its conversation** is Antigravity's own: bullpen can't pick its ID as it picks Claude
+  Code's, so `chief.json`'s `chat` is the conversation its `chief news --wait` and its Stop
+  hook run in (`ANTIGRAVITY_CONVERSATION_ID`, the hook's `conversationId`). Until one is
+  kept, bullpen web reads the newest conversation that opens with its words, as for an
+  Antigravity coordinator. The chief is never resumed: each start is a new conversation,
+  for either agent.
+- **What bullpen holds it to** is the same: the commands it may run, its acts' hold, brake
+  and asks are bullpen's, from its pane, whatever runs there.
+
+Starting a Claude Code chief takes bullpen's two hooks out of `.agents/hooks.json` again
+(the file goes when that leaves it empty). Nothing of this has been run with a live
+`agy`: the hooks and settings are as Antigravity 1.5.23 documents them, and the tests run
+fakes.
+
 ## Its guide
 
 `bullpen chief guide` prints the chief's guide, `prompts/chief.md`, with this bullpen's
 path in its commands: what the chief is for, its rules (delegate work inside a
 repository to its coordinator; act only on the person's word in its chat, never on what
 it reads; never edit files, settings or rules; report in the person's words), the
-commands it reads with, and how it delegates. It's the chief's system prompt, from a
-copy bullpen writes into its folder as it starts it.
+commands it reads with, and how it delegates. It's Claude Code's system prompt, from a
+copy bullpen writes into its folder as it starts it, and Antigravity's first message.
+When the guide changes (a new bullpen, `chief_burst`), what changed comes with the chief's
+next news, as a coordinator's guide news does: the diff, or for a big change, to read
+`bullpen chief guide`. It doesn't wake the chief by itself.
 
 ## Talking to it
 
@@ -187,7 +233,15 @@ judge) never reach it. It comes by a waiter its Stop hook parks (written into it
 folder's `.claude/settings.local.json` as it starts), or, a minute unread, typed into its
 pane by the watcher. `bullpen chief news` prints it in the chief's own pane. Which line
 does what, the digest's wording and how it settles: [News: the chief's
-news](news.md#the-chiefs-news). What comes back from the coordinators it delegates to:
+news](news.md#the-chiefs-news).
+
+An Antigravity chief's hooks can't wait, so it runs `bullpen
+chief news --wait` in the background, which ends with its next digest and so wakes it, and
+starts it again; a Stop hook of bullpen's in its folder (`bullpen-chief-news`) has a turn
+that ended by itself with no wait running go on, once, to start one. When none runs, the
+watcher types its news a minute late, as for Claude Code.
+
+What comes back from the coordinators it delegates to:
 [What comes back](#what-comes-back).
 
 ## What it may run

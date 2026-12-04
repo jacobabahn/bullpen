@@ -458,7 +458,7 @@ pub(super) fn nap(seconds: f64) {
 }
 
 /// What Claude Code gives a hook on stdin, as an object ({} when run by hand).
-pub(super) fn hook_input() -> Obj {
+pub(crate) fn hook_input() -> Obj {
     // SAFETY: isatty only looks at the descriptor
     if unsafe { libc::isatty(0) } == 1 {
         return Obj::new();

@@ -19,23 +19,25 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// Whose transcript: a task's worker or reviewer (by the task's ID), or a repo's
-/// coordinator (by the repo's name). Each is started with its own `-n` name.
+/// Whose transcript: a task's worker or reviewer (by the task's ID), a repo's
+/// coordinator (by the repo's name), or the chief. Each is started with its own `-n` name.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Agent {
     Worker(String),
     Reviewer(String),
     Coordinator(String),
+    Chief,
 }
 
 impl Agent {
     /// Whether a transcript's title is this agent's `-n` name: "BP-3: <its title>"
-    /// (the task's title may have changed since), "BP-3 review", "bullpen: <repo>".
+    /// (the task's title may have changed since), "BP-3 review", "bullpen: <repo>", "bullpen: chief".
     pub fn named(&self, title: &str) -> bool {
         match self {
             Agent::Worker(id) => title.starts_with(&format!("{id}: ")),
             Agent::Reviewer(id) => title == format!("{id} review"),
             Agent::Coordinator(repo) => title == format!("bullpen: {repo}"),
+            Agent::Chief => title == "bullpen: chief",
         }
     }
 }

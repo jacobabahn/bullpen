@@ -22,7 +22,7 @@ pub fn check() -> Res<bool> {
     let Some(rec) = crate::chief::running()? else {
         return Ok(false);
     };
-    let agent = Agent::on_rex(s(&rec, "session"), s(&rec, "block"));
+    let agent = Agent::of(&rec);
     if still_waits_on_enter(&agent)? {
         return Ok(true);
     }
@@ -40,10 +40,16 @@ pub fn check() -> Res<bool> {
         return Ok(true);
     };
     let read = digest::unread()?;
-    let Some(said) = digest::digest(&read, now()) else {
+    let Some(mut said) = digest::digest(&read, now()) else {
         return Ok(false);
     };
-    if let Sent::NotEntered(_) = agent.type_message(&said)? {
+    let guide = crate::chief::guide::change();
+    if let Some(g) = &guide {
+        said = format!("{said}\n{}", g.said);
+    }
+    let sent = agent.type_message(&said)?;
+    guide.iter().for_each(crate::chief::guide::given);
+    if let Sent::NotEntered(_) = sent {
         let ends = digest::ends(&read);
         update_wait(|w| {
             w.insert(UNENTERED.into(), json!({"said": said, "ends": ends}));

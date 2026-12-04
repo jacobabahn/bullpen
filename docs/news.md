@@ -467,6 +467,21 @@ where they were, so the next chief hears that news. A chief made with `chief up
 --here`, in an agent started outside its folder, has no hook: its news always comes
 this way.
 
+An [Antigravity chief](chief.md#on-antigravity) has no hook that can wait, so its news
+comes by wake, as an Antigravity coordinator's does: it runs `bullpen chief news --wait`
+in the background, which parks the same waiter (the newest wins), prints the digest on
+stdout when it's due and ends, which wakes it; it starts it again. A `--wait` outside the
+chief's pane, or one another took over, ends saying so. Its Stop hook, `_chief_agy_stop`
+in its folder's `.agents/hooks.json`, keeps its conversation and has a turn that ended by
+itself, with no wait running, go on once to start one. A turn interrupted or ended in an
+error isn't held: the backstop types its news a minute late, as for Claude Code. While its
+wait runs, its working line says nothing (`_turn --chief`), since Antigravity says it works
+as long as a command of its runs.
+
+Each delivery (the waiter's, the backstop's, `bullpen chief news`) carries what changed in
+the chief's guide since it was given, if it did, after the digest, and the chief's record
+then has the new guide's hash.
+
 `bullpen chief news` prints the digest since the chief's cursors (lines that only ride
 along too) and moves them; `--follow` keeps going. Each runs in the chief's own pane
 only, and one at a time (`<state>/chief/news.lock`, which the waiter and the backstop

@@ -1,4 +1,4 @@
-//! `chief`: the chief, one Claude Code agent for the machine that reads every
+//! `chief`: the chief, one agent (Claude Code or Antigravity) for the machine that reads every
 //! repository's state and delegates to each one's coordinator (docs/chief.md), in a Rex
 //! session of its own (`chief`). `bullpen chief` goes to its pane, starting it when none
 //! runs; `cmd+;` `h` runs it (lua/keys.lua). Its subcommands: `up` (`--here`), `tell`, `news`
@@ -6,16 +6,17 @@
 //! and `hold`.
 //!
 //! Where it runs is kept in <state>/chief.json (`record`: {"session", "block", "chat",
-//! "chat_at", "started"}); its pane is in the pane index as ROLE, `chief`, and its label
+//! "chat_at", "started", "agent", "guide"}); its pane is in the pane index as ROLE, `chief`, and its label
 //! is LABEL, which is its Claude Code name too. It runs in a folder of its own,
 //! <state>/chief/. `ever` is a quick look, before `persons` reads the pane index, for
 //! whether a chief was ever started with this state folder or the default one: when
 //! neither has, no command is the chief's.
 
 pub mod acts;
+pub mod agy;
 mod asks;
 pub mod gate;
-mod guide;
+pub mod guide;
 mod hold;
 mod log;
 pub mod replies;

@@ -52,13 +52,17 @@ impl Chief {
         let since = Some(s(&self.record, "chat_at"))
             .filter(|t| !t.is_empty())
             .unwrap_or(s(&self.record, "started"));
+        let mut chat = json!({"session": s(&self.record, "chat"), "since": (!since.is_empty()).then_some(since)});
+        if crate::task::runs_agy(&self.record) {
+            chat["agy"] = json!(true);
+        }
         json!({
             "state": self.pane.word(),
             "alive": self.pane.alive,
             "block": self.pane.block,
             "text": self.pane.text,
             "at": self.pane.at,
-            "chat": {"session": s(&self.record, "chat"), "since": (!since.is_empty()).then_some(since)},
+            "chat": chat,
             "folder": self.folder.display().to_string(),
             "hold": self.hold.clone().map_or(Value::Null, Value::Object),
             "asks": self.asks,

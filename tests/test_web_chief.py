@@ -6,6 +6,7 @@ test's own state folder, with the fake rex."""
 
 import json
 import time
+import uuid
 
 from support import setUpModule, tearDownModule  # noqa: F401
 from test_web_act import ActCase
@@ -103,6 +104,46 @@ class ChiefWebTest(ActCase):
         self.assertEqual(json.loads(body)["prompt"]["question"], "Do you want to proceed?")
         out = self.bp_in(block, "answer", "--chief", "1", ok=False)
         self.assertIn("its prompts are the person's to answer", out.stderr)
+
+    def test_an_antigravity_chiefs_chat_is_its_own_conversation(self):
+        self.env.pop("ANTIGRAVITY_APP_DATA_DIR", None)
+        config = self.tmp / "xdg" / "bullpen" / "config.json"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        was = json.loads(config.read_text()) if config.exists() else {}
+        config.write_text(json.dumps({**was, "chief_cmd": ["agy"]}))
+        self.chief()
+        run = [a for a in self.rex_calls() if a[0] in ("new", "run")][-1]
+        first = run[run.index("--prompt-interactive") + 1]
+        conversation = str(uuid.uuid4())
+        logs = self.home / ".gemini" / "antigravity-cli" / "brain" / conversation / ".system_generated" / "logs"
+        logs.mkdir(parents=True)
+        (logs / "transcript_full.jsonl").write_text("".join(json.dumps(r) + "\n" for r in [
+            {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+             "content": f"<USER_REQUEST>\n{first}\n</USER_REQUEST>"},
+            {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "content": "Ready."},
+        ]))
+        self.serve()
+        self.assertTrue(self.fleet(lambda c: bool(c))["chat"]["agy"])
+        deadline = time.monotonic() + 3
+        while (chat := json.loads(self.request("/api/chat/chief")[2]))["source"] != "title":
+            self.assertLess(time.monotonic(), deadline, chat)
+            time.sleep(0.05)
+        self.assertTrue(chat["agent"]["agy"])
+        texts = [i.get("text") or i.get("html") for i in chat["items"]]
+        self.assertTrue(texts[0].startswith("You are the bullpen chief."), texts)
+        self.assertNotIn("# Bullpen chief", texts[0])
+        self.assertEqual(texts[-1], "<p>Ready.</p>")
+        self.set_chat(conversation)
+        deadline = time.monotonic() + 3
+        while (chat := json.loads(self.request("/api/chat/chief")[2]))["source"] != "recorded":
+            self.assertLess(time.monotonic(), deadline, chat)
+            time.sleep(0.05)
+        self.assertEqual(chat["items"][-1]["html"], "<p>Ready.</p>")
+
+    def set_chat(self, conversation):
+        rec = self.record()
+        rec["chat"] = conversation
+        (self.state / "chief.json").write_text(json.dumps(rec))
 
     def test_an_asks_yes_runs_its_command_as_the_person_and_its_no_tells_the_chief(self):
         tid = self.ready_with_a_commit()

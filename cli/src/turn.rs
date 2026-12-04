@@ -40,6 +40,9 @@ pub fn cmd_turn(argv: &[String]) -> Res<i32> {
     };
     let turn = match (a.opt("--coordinator"), &turn) {
         (Some(cid), Turn::Runs(_)) if waits_for_news(&a, cid)? => Turn::Unknown,
+        (None, Turn::Runs(_)) if a.flag("--chief") && agent.agy && crate::news::chief_waiter::has_waiter() => {
+            Turn::Unknown
+        }
         _ => turn,
     };
     println!("{}", dumps_line(&said(&turn)));

@@ -1,7 +1,7 @@
 # Antigravity
 
 Bullpen's agents are Claude Code unless you say otherwise. The Antigravity CLI (`agy`)
-can be a worker, a reviewer, a coordinator or the tour agent:
+can be a worker, a reviewer, a coordinator, the tour agent or [the chief](chief.md#on-antigravity):
 
 ```sh
 bullpen config --agent antigravity           # this repository
@@ -10,7 +10,9 @@ bullpen config --global --agent antigravity  # every repository that doesn't set
 
 That sets `worker`, `reviewer` and `coordinator_cmd` to
 `["agy", "--dangerously-skip-permissions"]` and `tour` to `["agy"]`; `--agent claude` puts
-the defaults back. To mix agents, set the commands one by one in `config.json`: a worker
+the defaults back. With `--global`, the next chief started is Antigravity too, unless the
+global `chief_cmd` names its own command; bullpen starts it without
+`--dangerously-skip-permissions`. To mix agents, set the commands one by one in `config.json`: a worker
 can be Antigravity and its reviewer Claude Code, or the other way round. A running agent
 stays what it is; the next one started is the new one. Nothing here is on in a repository
 whose commands don't run `agy`.
@@ -29,6 +31,8 @@ stall. Nothing else has been tried with a running `agy`:
 - `resume`, and a hand-back to a worker whose pane is gone;
 - its prompts, answered with `bullpen answer` or from the board or the page;
 - an Antigravity coordinator, and its news by `type` or `wake`;
+- an Antigravity chief: its guide in its first message, its settings, the hook that refuses
+  its file writes, and its news by `chief news --wait`;
 - its chats in `bullpen web`;
 - tours;
 - changing a repository from one agent to the other and back.
@@ -53,8 +57,12 @@ the conversations it keeps, whose records have been looked at.
   doesn't reach `agy`: it picks its own.
 - A tour runs `agy --output-format json --mode plan --json-schema ...`, with a few git
   commands that read allowed, and without `--dangerously-skip-permissions`.
-- Bullpen notes `agent: "agy"` on a task, its review or a coordinator that runs it, and
-  nothing on any other.
+- The chief runs in its own folder, which its `--settings` trust, with this bullpen and a
+  few commands that read allowed, without `--dangerously-skip-permissions`, and with a
+  PreToolUse hook that refuses its tools that write files ([The chief: On
+  Antigravity](chief.md#on-antigravity)).
+- Bullpen notes `agent: "agy"` on a task, its review, a coordinator or the chief that runs
+  it, and nothing on any other.
 
 ## What works, and what doesn't
 
@@ -75,7 +83,8 @@ does: the watcher, the board, `check`, a worker's end of turn and `stuck_after` 
 | News | `type` and `wake`. `monitor` needs Claude Code: `config` and `up` refuse it, and `--agent antigravity` changes `monitor` to `type`. |
 | Accepts by the person | Wake the coordinator as they do with Claude Code. |
 | The usage limit | Is Claude's: it doesn't hold Antigravity's workers, and a limit of Antigravity's own isn't read. |
-| `bullpen web`'s chat | Its conversations are read from `~/.gemini/antigravity-cli/brain` (or `$ANTIGRAVITY_APP_DATA_DIR/brain`): by the ID recorded, else by their opening words. |
+| `bullpen web`'s chat | Its conversations are read from `~/.gemini/antigravity-cli/brain` (or `$ANTIGRAVITY_APP_DATA_DIR/brain`): by the ID recorded, else by their opening words. The chief's too. |
+| The chief | Works: its guide in its first message, a changed guide with its next news, its file-writing tools refused by a hook, its acts held to the same safeguards, its news by `chief news --wait` (else typed by the watcher), its chat on Mission. `chief up --here` is refused in an Antigravity pane. |
 
 ## News by wake
 
@@ -89,13 +98,16 @@ start it again (news comes another way now, it's paused, another runs).
 
 ## The hooks it writes
 
-Both are in a `.agents/hooks.json`, under names of their own, and everything else in the
+Each is in a `.agents/hooks.json`, under names of their own, and everything else in the
 file is left as it is:
 
 - `bullpen-worker-stop`, in a worker's worktree: what the worker waits on when its turn
   ends. It goes with the worktree, or when the worker is another agent's.
 - `bullpen-news-wake`, in the repository's root, with `news` at `wake`. It goes when news
   is anything else, or the coordinator another agent's (Claude Code's hook is written then).
+- `bullpen-chief-tools` and `bullpen-chief-news`, in the chief's folder, not a checkout:
+  the one that refuses its file writes, and its Stop. They go when a Claude Code chief
+  starts.
 
 While one is there `.git/info/exclude` has a line for the file, which goes with the last,
 so a `hooks.json` you mean to commit later isn't ignored; a file or folder bullpen leaves

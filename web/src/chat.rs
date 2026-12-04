@@ -157,10 +157,10 @@ fn chief(snapshot: &Value) -> Result<Where, Missing> {
     }
     Ok(Where {
         agent: json!({"repo": "", "id": "chief", "who": "chief"}),
-        whose: Agent::Coordinator("chief".into()),
+        whose: Agent::Chief,
         chat: text(&c["chat"], "session").into(),
         cwd: text(c, "folder").into(),
-        agy: None,
+        agy: (c["chat"]["agy"] == true).then(|| text(c, "folder").into()),
         since: parse(text(&c["chat"], "since")).map(SystemTime::from),
     })
 }

@@ -82,14 +82,14 @@ class ChiefTest(BullpenTest):
         settings = json.loads((self.state() / "chief" / ".claude" / "settings.local.json").read_text())
         self.assertEqual(settings["permissions"]["deny"], ["Write", "Edit", "NotebookEdit"])
 
-    def test_chief_cmd_chooses_its_command_and_only_claude_runs_as_the_chief(self):
+    def test_chief_cmd_chooses_its_command_and_only_claude_or_antigravity_runs_as_the_chief(self):
         self.global_config(chief_cmd=["claude", "--model", "opus"], coordinator_cmd=["claude", "--model", "haiku"])
         self.chief()
         self.assertEqual(self.models(self.started()), ["opus"])
         (self.fake / "alive" / self.record()["block"]).unlink()
-        self.global_config(coordinator_cmd=["agy"])
+        self.global_config(coordinator_cmd=["aider"])
         said = self.bp("chief", "up", ok=False).stderr
-        self.assertIn("the chief runs Claude Code only, and its command is `agy`: set `chief_cmd`", said)
+        self.assertIn("the chief runs Claude Code or Antigravity, and its command is `aider`: set `chief_cmd`", said)
 
     def test_its_guide_names_this_bullpen_and_its_rules(self):
         guide = self.bp("chief", "guide", cwd=self.tmp).stdout
