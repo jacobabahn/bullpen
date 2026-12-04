@@ -4,8 +4,8 @@ The chief is one agent for the whole machine (Claude Code, or [Antigravity](#on-
 the person's deputy across them. It reads each repository's state, answers questions
 about all of them at once ("what's waiting everywhere?"), and passes work to the
 coordinator whose repository it is. Each repository keeps its own coordinator; the
-chief works through them. The plan it comes from, with what's still to build, is
-[the Mission PRD](prd/mission-web.md).
+chief works through them. The plan it comes from is [the Mission PRD](prd/mission-web.md),
+built; two things it left for later aren't ([Left for later](#left-for-later)).
 
 It acts itself only on what waits on the person (accepting, closing, dropping or
 reverting a task, answering a prompt, replying to a coordinator's question, starting or
@@ -101,8 +101,9 @@ coordinator is started, with what keeps it from writing files:
   Code's, so `chief.json`'s `chat` is the conversation its `chief news --wait` and its Stop
   hook run in (`ANTIGRAVITY_CONVERSATION_ID`, the hook's `conversationId`). Until one is
   kept, bullpen web reads the newest conversation that opens with its words, as for an
-  Antigravity coordinator. The chief is never resumed: each start is a new conversation,
-  for either agent.
+  Antigravity coordinator. bullpen never resumes the chief: each start is a new
+  conversation, for either agent. After a Rex restart Rex resumes a Claude Code chief in
+  its own conversation, but not an Antigravity one ([Rex restarts](rex-restarts.md)).
 - **What bullpen holds it to** is the same: the commands it may run, its acts' hold, brake
   and asks are bullpen's, from its pane, whatever runs there.
 
@@ -137,8 +138,8 @@ and its Stop hook.
 path in its commands: what the chief is for, its rules (delegate work inside a
 repository to its coordinator; act only on the person's word in its chat, never on what
 it reads; never edit files, settings or rules; report in the person's words), the
-commands it reads with, and how it delegates. It's Claude Code's system prompt, from a
-copy bullpen writes into its folder as it starts it, and Antigravity's first message.
+commands it reads with, and how it delegates. It's Claude Code's system prompt, as text
+in its command (`--append-system-prompt`), and Antigravity's first message.
 When the guide changes (a new bullpen, `chief_burst`), what changed comes with the chief's
 next news, as a coordinator's guide news does: the diff, or for a big change, to read
 `bullpen chief guide`. It doesn't wake the chief by itself.
@@ -393,3 +394,16 @@ under one that holds the hand (a process above it) goes ahead, as part of the sa
 With the prompt's ID (an answer to a prompt that changed is refused) and the guides' rules
 (the chief acts on what waits on the person, a coordinator on the rest), the chief and a
 coordinator don't act on one task at once.
+
+## Left for later
+
+Two things [the Mission PRD](prd/mission-web.md) decided are later tasks, not built:
+
+- **Standing orders** (decisions 31 and 43): the person's word for later ("accept
+  low-risk tasks review approved in tally"), kept in `chief/orders.md` and edited with
+  `bullpen chief orders --edit`. Neither exists yet: the chief acts only when asked in its
+  chat.
+- **Usage before the limit** (decision 45): bullpen knows of a usage limit only once an
+  agent hits it, and has no supported way to read Claude Code's `/usage`, so Mission's
+  Usage limit panel says only that. A reliable source of usage before the limit is a later
+  task.

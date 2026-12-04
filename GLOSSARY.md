@@ -11,6 +11,8 @@ Words bullpen's code and docs use. The code for a task's lifecycle is in
 
 **Worker**: the agent doing one task, in its own pane, worktree and branch. A **reviewer** is the agent that checks it after `ready`.
 
+**Chief**: one agent for the whole machine, not a coordinator. It reads every repository, delegates the work in each to that repository's coordinator (`bullpen say --repo`), and acts itself only on what waits on the person, on the person's word. `bullpen chief` goes to it. See `docs/chief.md`.
+
 **Pane**: where an agent or the board runs: a Rex pane, labelled `bullpen: <ID>` for a worker and `bullpen: <ID> review` for its reviewer.
 _Avoid_: window, block (Rex's API word for it).
 

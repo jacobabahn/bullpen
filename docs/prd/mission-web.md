@@ -158,12 +158,14 @@ safeguards the person sets, with every action in a log on the Mission view.
     `bullpen chief up --here` makes the pane you're in the chief, as `up --here` does a
     coordinator. Where it runs is kept in `chief.json` in the state folder.
 22. **It runs in its own folder**, `~/.local/state/bullpen/chief/`, not in any repository's
-    checkout, so its Claude Code settings, hooks and transcript are its own. It is Claude
-    Code, run as the global `coordinator_cmd` is unless `chief_cmd` is set, with
-    `-n "bullpen: chief" --session-id <a new UUID>` and its guide as its system prompt
-    (`--append-system-prompt`), as a coordinator's. bullpen records the
-    session as it does a coordinator's `chat`, and its Stop hook corrects it after a
-    `/clear`. A chief that isn't Claude Code isn't supported in this version.
+    checkout, so its settings, hooks and transcript are its own. It is Claude Code or
+    Antigravity, run as the global `coordinator_cmd` is unless `chief_cmd` is set. Claude
+    Code gets `-n "bullpen: chief" --session-id <a new UUID>` and its guide as its system
+    prompt (`--append-system-prompt`), as a coordinator's; bullpen records the session as
+    it does a coordinator's `chat`, and its Stop hook corrects it after a `/clear`.
+    Antigravity (`agy`) takes no system prompt, so its guide is in its first message, and
+    its conversation is the one its hooks report; what keeps it from writing files is its
+    own ([The chief: On Antigravity](../chief.md#on-antigravity)).
 23. **Its guide is `prompts/chief.md`**: what it is for (the person's deputy across
     repositories, not a coordinator), its rules, the commands, how to read its news, the
     safeguards as the person set them, and how to report. `bullpen chief guide` prints it.
