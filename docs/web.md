@@ -718,7 +718,15 @@ that started it knows it by its `act`.
   would send early). `tell` never types into a prompt (its keys would answer it) or
   into something half-typed in the input box (Enter would send it along), or a box in shell
   mode, empty or not (Enter would run it): it says so and sends nothing. `say`
-  types once the coordinator's input is empty, as it always has.
+  types once the coordinator's input is empty, as it always has. The chief's box types with
+  `bullpen chief tell`, and a reviewer's chat's to its worker, as the board's `t` does.
+- **Under the box** a desktop has its keys alone, on one line: `⏎ sends`, or `⏎ queues ·
+  ⌘⏎ sends now` while the agent works ([Send now](#send-now)); the chief's adds `c chief`
+  (`c` comes to it from anywhere on Mission), and a reviewer's chat's says `to its worker`.
+  A phone has no keys there. Both say, in their place, what came of a send (in `>_`), a
+  refusal or a warning, and why the box takes nothing: "It isn't running: there's nothing
+  to type to." (a closed task, or one not in the snapshot) or "Answer the card above first."
+  (its prompt, with the keys above in `>_`: nothing is typed into a prompt).
 - **What you send shows at once** (`web/src/page/sends.js`), as a bubble at the end of the
   chat, faint and "On its way…", before the server has answered. The box is empty and keeps
   the cursor (and a phone its keyboard), so you type on. The mark goes when the command

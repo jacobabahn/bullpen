@@ -1,7 +1,7 @@
 // A thread's chat and what's typed and pressed in it: its items, reading it and its stream,
 // the cards that ask, the composer, the Diff and Tour drawers, and the pane's screen (>_).
 "use strict";
-const { NOW, CHAT, fleet, iso } = require("./data.js");
+const { NOW, CHAT, fleet, iso, withChief } = require("./data.js");
 const { known } = require("./lib.js");
 
 const PROMPT = { who: "worker", id: "p1", question: "Do you want to proceed?", asked: ["Bash command", "rm -r build/cache", "Clear it"], review: false, draft: false,
@@ -16,6 +16,7 @@ const asks = () => {
 };
 const items = (...more) => [...CHAT, ...more];
 const hint = (v) => v.text("#hint");
+const WIDE = { width: 1600, height: 900 };
 
 /** The brief's pill is as it should be. */
 const LONG_BRIEF = "BP-256.a-rather-long-brief-file-name-that-goes-on-and-on-for-longer-than-any.full.md", YEAR = iso(60 * 24 * 300);
@@ -318,13 +319,42 @@ module.exports = {
   },
 
   "A coordinator's composer says to it, and a reviewer's chat's goes to the worker, and says so": async (t) => {
-    for (const [hash, post, says] of [["#bullpen/c4", "bullpen/c4/tell", "bullpen say"], ["#bullpen/BP-33/reviewer", "bullpen/BP-33/tell", "This goes to its worker"]]) {
+    for (const [hash, post, says] of [["#bullpen/c4", "bullpen/c4/tell", "⏎ queues · ⌘⏎ sends now"], ["#bullpen/BP-33/reviewer", "bullpen/BP-33/tell", "⏎ sends to its worker"]]) {
       const v = await t.open(hash);
-      t.is(`${hash}: under the box`, (await hint(v)).includes(says), true);
+      t.is(`${hash}: under the box`, await hint(v), says);
       await v.p.fill("#say", "hello");
       await v.key("Enter");
       await v.sees(`${hash}: posted`, () => stage.posts, [`${post} {"text":"hello"}`]);
     }
+  },
+
+  "Under the box on a desktop, the keys alone on one line, with the agent working and without": async (t) => {
+    const fleet = withChief("idle");
+    for (const [hash, says] of [["#bullpen/BP-34", "⏎ queues · ⌘⏎ sends now"], ["#bullpen/BP-26", "⏎ sends"], ["#mission", "⏎ sends · c chief"]]) {
+      const v = await t.open(hash, { size: hash === "#mission" ? WIDE : "small", fleet });
+      t.is(hash, [await hint(v), await v.run(() => document.getElementById("hint").getClientRects().length)], [says, 1]);
+    }
+    const v = await t.open("#mission", { size: WIDE, fleet: withChief("working") });
+    t.is("the chief working", [await hint(v), await v.run(() => document.getElementById("hint").offsetHeight < 32)], ["⏎ queues · ⌘⏎ sends now · c chief", true]);
+  },
+
+  "On a phone no keys are under a composer; what came of a send, a warning, and why the box won't take one are": async (t) => {
+    const seen = () => { const e = document.getElementById("hint"); return e.getClientRects().length ? e.textContent : ""; };
+    const said = (v, x) => v.run((y) => { act.hint = y; drawHint(); }, x);
+    for (const hash of ["#bullpen/BP-34", "#bullpen/BP-26", "#bullpen/c4", "#bullpen/BP-33/reviewer", "#mission"]) {
+      const v = await t.open(hash, { size: "phone", fleet: withChief("working") });
+      if (hash === "#mission") await v.click("#tab-chief");
+      t.is(`${hash}: no keys`, [await v.run(seen), await v.count("#say")], ["", 1]);
+      await said(v, { text: "Sent to it." });
+      t.is(`${hash}: what came of it`, await v.run(seen), "Sent to it.");
+      await said(v, { text: "Not sent: its input has words.", warn: true });
+      t.is(`${hash}: a warning`, await v.run(seen), "Not sent: its input has words.");
+    }
+    const v = await t.open("#bullpen/BP-30", { size: "phone" });
+    t.is("closed", await v.run(seen), "It isn't running: there's nothing to type to.");
+    await v.go("#bullpen/BP-31");
+    await v.send("prompt", PROMPT);
+    await v.sees("a prompt", seen, "Answer the card above first.");
   },
 
   "There's nothing to type to in a closed task, or one that isn't there": async (t) => {

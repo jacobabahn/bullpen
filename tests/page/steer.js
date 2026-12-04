@@ -204,9 +204,9 @@ module.exports = {
   "The box says what ⏎ and ⌘⏎ do while the agent works, and Send now is off for a closed task": async (t) => {
     const v = await open(t);
     const words = () => document.getElementById("hint").textContent;
-    t.is("working", (await v.run(words)).endsWith("It's working: ⏎ queues it, ⌘⏎ (or ctrl+⏎) sends it now, cutting short what it writes or reads."), true);
+    t.is("working", await v.run(words), "⏎ queues · ⌘⏎ sends now");
     await v.task("BP-34", { status: "review" });
-    t.is("not working", (await v.run(words)).includes("⌘⏎"), false);
+    t.is("not working", await v.run(words), "⏎ sends");
     await v.task("BP-34", { status: "done" });
     await v.send("chat", { items: [{ id: "m", kind: "said", html: "<p>x</p>" }] });
     t.is("closed", await v.run(bubbles), [["x  y", WAITS, "Send now", false]]);

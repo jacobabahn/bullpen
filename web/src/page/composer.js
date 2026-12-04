@@ -19,7 +19,7 @@ function dock(sel, isCoord) {
     h("form", { class: "composer", id: "composer" },
       boxEl(placeholder, off), takeEl(),
       h("button", { class: "send", type: "submit", id: "send", "aria-label": "Send", disabled: true }, svg(ICON.up))),
-    hintEl(sel, isCoord, off)));
+    hintEl(sel, off)));
 }
 
 /** Does what the box types to work now, by the snapshot? */
@@ -28,24 +28,25 @@ function worksNow(sel) {
   return !!r && r.status === "working" && sel.who !== "reviewer";
 }
 
-function hintEl(sel, isCoord, off) {
-  const now = worksNow(sel) ? " It's working: ⏎ queues it, ⌘⏎ (or ctrl+⏎) sends it now, cutting short what it writes or reads." : "";
-  const words = act.hint ? act.hint.text
+function hintEl(sel, off) {
+  const why = act.hint ? act.hint.text
     : off ? "It isn't running: there's nothing to type to."
-    : act.prompt && act.prompt.who === whoOf(sel)
-      ? `Answer ${sel.view === "term" ? "its prompt with the keys" : "the card"} above first: nothing is typed into a prompt.`
-    : isChief(sel) ? `Typed into its pane as bullpen chief tell types it, on one line; c comes here from anywhere on Mission.${now}`
-    : isCoord ? `Typed into its pane as bullpen say types it: once its input is empty, on one line.${now}`
-    : sel.who === "reviewer" ? "This goes to its worker, as the board's t does: on one line."
-    : `Typed into its pane as bullpen tell types it, on one line; never into something half-typed there.${now}`;
-  return h("div", { class: act.hint && act.hint.warn ? "hint warn" : "hint", id: "hint" }, words);
+    : act.prompt && act.prompt.who === whoOf(sel) ? `Answer ${sel.view === "term" ? "its prompt with the keys" : "the card"} above first.`
+    : "";
+  if (why) return h("div", { class: act.hint && act.hint.warn ? "hint warn" : "hint", id: "hint" }, why);
+  return h("div", { class: "hint keys-only", id: "hint" }, keysHint(sel));
+}
+
+function keysHint(sel) {
+  const send = worksNow(sel) ? "⏎ queues · ⌘⏎ sends now" : "⏎ sends";
+  return isChief(sel) ? `${send} · c chief` : sel.who === "reviewer" ? `${send} to its worker` : send;
 }
 
 function drawHint() {
   const sel = route(), old = $("hint");
   if (!sel || !old) return;
   const toEnd = keepEnd();
-  old.replaceWith(hintEl(sel, isCoordId(sel.id), offFor(sel)));
+  old.replaceWith(hintEl(sel, offFor(sel)));
   toEnd(); // it may be more lines now, or fewer
 }
 
