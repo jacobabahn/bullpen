@@ -56,7 +56,7 @@ footer; a reviewer 2,660 bytes of frame and one round's part, plus the rules.
 | Check | Where | Its test | Prose it let go |
 |-------|-------|----------|-----------------|
 | `ready` (and `finish --keep-branch`) refuses a worktree that isn't on the task's branch | `cli/src/ready.rs` (`on_its_branch`) | `test_flow`, `test_finish` | worker: "or switch branches" |
-| `ready` refuses a commit or a summary that credits an AI agent (`Co-Authored-By:` naming one, "Generated with ...") | `cli/src/attribution.rs` | `test_attribution.rs`, `test_commits` | none: see E* below |
+| `ready` refuses a commit or a summary that credits an AI agent (an agent's `Co-Authored-By:` trailer, a line that starts "Generated with" and names one) | `cli/src/attribution.rs` | `test_attribution.rs`, `test_commits` | none: see E* below |
 | A Claude Code worker's settings deny `ScheduleWakeup` and `CronCreate` | `cli/src/stop_hook/mod.rs` (`deny_wake_ups`), with its Stop hook | `test_stop_hook.rs`, `test_worker_hook` | worker: "Don't schedule wake-ups" |
 | `issue N --score ...,low,...` is refused when `--area` names a path in a high `risk_paths` area | `cli/src/issues/judge.rs` | `test_issues` | issues: "install.sh, `bin/`, how bullpen pushes, merges or removes worktrees and branches" (this repository's `risk_paths` name each) |
 | Every `bullpen` command and flag a guide shows is the program's | `tests/test_prompts.py` | itself (a planted `--paws` fails it) | none: it keeps the command lists true |
