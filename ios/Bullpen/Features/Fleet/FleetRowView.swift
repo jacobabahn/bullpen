@@ -1,6 +1,7 @@
 // A row of the fleet, as the sidebar's: its mark, repository and ID, title, age and words,
 // on the amber, red or green wash when it needs you, stopped, or is ready. A working row's
 // words change as it works, so they keep two lines' height and the rows under them stay put.
+// A long repository name gives way in its middle, so its ID and the age stay whole.
 import SwiftUI
 
 struct FleetRowView: View {
@@ -18,8 +19,10 @@ struct FleetRowView: View {
                         Text(heading)
                             .font(.caption.monospaced())
                             .foregroundStyle(Theme.ink2)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                         Spacer(minLength: 4)
-                        age(context.date)
+                        age(context.date).lineLimit(1).fixedSize()
                     }
                     Text(row.title)
                         .font(.body)

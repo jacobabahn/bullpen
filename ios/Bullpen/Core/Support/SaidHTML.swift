@@ -14,7 +14,7 @@ enum SaidBlock: Equatable, Sendable {
 }
 
 struct Run: Equatable, Sendable {
-    static let wholeUpTo = 32
+    static let wholeUpTo = 24
 
     var text: String
     var bold = false

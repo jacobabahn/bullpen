@@ -1,5 +1,5 @@
 // Times as the board and the page say them: an age ("6m"), a span ("4 min 38 s"), and the
-// server's stamps read as dates.
+// server's stamps read as dates; and a count with its noun ("1 line", "1,284 lines").
 import Foundation
 
 enum Words {
@@ -29,6 +29,10 @@ enum Words {
         }
         guard let whole = try? Date(text, strategy: .iso8601) else { return nil }
         return whole.addingTimeInterval(fraction)
+    }
+
+    static func count(_ n: Int, _ one: String, _ many: String? = nil) -> String {
+        "\(n.formatted()) \(n == 1 ? one : many ?? one + "s")"
     }
 
     static func capitalized(_ s: String) -> String {

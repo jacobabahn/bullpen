@@ -30,7 +30,7 @@ Mac, are in [`ios/DESIGN.md`](../ios/DESIGN.md).
 - **Light and dark** from `web/src/page/themes.css`'s Bullpen tokens, VoiceOver labels,
   Dynamic Type, empty and error states, and an app icon. Dark goes up in the page's steps:
   the chat on `page`, the fleet's column on `side`, rows on `raised`; a working mark's ring
-  is lifted to be seen on all three. A short inline code span (32 characters or fewer, as
+  is lifted to be seen on all three. A short inline code span (24 characters or fewer, as
   `--changed`) is drawn whole on one line: its spaces don't break, and a word joiner
   follows each `-` and `/`, which a copy of the span keeps.
 
@@ -47,9 +47,16 @@ notifications.
   a reply's Send), a selection tick on pressing a prompt's option, a firm one on Hold,
   Release and Start the chief, a heavy one on confirming Accept, Close or Drop, a light one
   on pinning or unpinning the chief, and an error when a toast says something failed.
-- **Motion** is springs with no bounce (0.3 to 0.4 s): a run of tool calls or the brief
-  opening, the To the latest button, the chief's column. With Reduce Motion they're short
-  fades or nothing, and the working marks stand still.
+- **Motion** is kept for what you do, and is short: springs with no bounce, 0.25 s for a
+  run of tool calls or the brief opening (its chevron turns) and the To the latest button
+  (from 90%, never from nothing), 0.4 s for pinning the chief, its column and the fleet's
+  moving in one spring. What the server does doesn't move: a chat at its end takes a new
+  message at once, without a scroll animation, and the fleet's rows change in place. Your
+  own Send and the To the latest button do scroll, smoothly. With Reduce Motion everything
+  is a short fade or nothing, and the working marks stand still.
+- **Press feedback**: the app's own buttons (a prompt's options, a run of tool calls, the
+  brief, a pasted text, the suggestion, To the latest) sink to 97% and dim the moment
+  they're touched, and come back in 120 ms.
 - **Toasts** follow a finger down and go when dragged or flicked down, the way they came;
   dragged up, they resist, and settle back with a little bounce. A tap dismisses one too,
   and VoiceOver has a Dismiss action.
@@ -57,6 +64,9 @@ notifications.
 - **Tap targets** are 44 points at least: Send, To the latest, a toast, the suggestion, the
   chief's Hold; a run of tool calls is tappable across the chat's width. The send button
   and the marks scale with Dynamic Type.
+- **Long and odd data**: a row's repository and ID give way in their middle and its age
+  never shrinks; the chief's buttons keep their size beside long words; counts say "1
+  line", not "1 lines".
 - **When nothing can be typed** (a task that's done, a coordinator that's gone, a card to
   answer first), the message box says why in its place, whole, instead of a field that
   can't be used with its reason cut short.
