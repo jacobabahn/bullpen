@@ -122,10 +122,11 @@ final class APIClient: Sendable {
         return request
     }
 
-    func eventsRequest(_ query: [URLQueryItem], lastEventID: String?) -> URLRequest {
-        var request = URLRequest(url: url(["events"], query: query), timeoutInterval: Self.streamTimeout)
+    func eventsRequest(_ query: [URLQueryItem], last: String?) -> URLRequest {
+        var items = query
+        if let last, !last.isEmpty { items.append(URLQueryItem(name: "last", value: last)) }
+        var request = URLRequest(url: url(["events"], query: items), timeoutInterval: Self.streamTimeout)
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        if let lastEventID, !lastEventID.isEmpty { request.setValue(lastEventID, forHTTPHeaderField: "Last-Event-ID") }
         return request
     }
 }
