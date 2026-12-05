@@ -66,11 +66,12 @@ notifications.
 - **Tap targets** are 44 points at least: Send, To the latest, a toast, the suggestion, the
   chief's Hold; a run of tool calls is tappable across the chat's width. The send button
   and the marks scale with Dynamic Type.
-- **Long and odd data**: a row's repository gives way at its end, never its ID or its age; the chief's buttons keep their size beside long words; counts say "1
+- **Long and odd data**: a row's repository gives way at its end, never its ID or its age,
+  and at the accessibility text sizes each has its own line; the chief's buttons keep their size beside long words; counts say "1
   line", not "1 lines". At the accessibility text sizes the chief's buttons go under its
   words, a "Worked for" line wraps, and the Worker / Reviewer switch stops growing at the
   first of them, so a chat never gets wider than the screen. The bars above and below a
-  chat stop growing at the second, so the chat keeps room between them.
+  chat stop growing there too, so the chat keeps room between them.
 - **When nothing can be typed** (a task that's done, a coordinator that's gone, a card to
   answer first), the message box says why in its place, whole, instead of a field that
   can't be used with its reason cut short.
