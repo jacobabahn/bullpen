@@ -193,6 +193,7 @@ struct ChatScroll: View {
                 atEnd = end
                 if end { store.anchor = nil }
             }
+            .onScrollPhaseChange { _, phase in scrolling = phase != .idle }
             .onChange(of: store.anchor) { _, anchor in
                 if atEnd && anchor != nil { store.anchor = nil }
             }
