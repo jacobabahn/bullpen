@@ -1,0 +1,68 @@
+// A row of the fleet, as the sidebar's: its mark, repository and ID, title, age and words,
+// on the amber, red or green wash when it needs you, stopped, or is ready.
+import SwiftUI
+
+struct FleetRowView: View {
+    var row: FleetRow
+    var showRepo = true
+    @Environment(AppModel.self) private var model
+    @ScaledMetric(relativeTo: .body) private var markSize: CGFloat = 16
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            HStack(alignment: .top, spacing: 10) {
+                mark.padding(.top, 1)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(heading)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(Theme.ink2)
+                        Spacer(minLength: 4)
+                        age(context.date)
+                    }
+                    Text(row.title)
+                        .font(.body)
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(2)
+                    if !row.line.isEmpty {
+                        Text(row.line)
+                            .font(.footnote)
+                            .foregroundStyle(row.wash == .red ? Theme.redInk : Theme.ink2)
+                            .lineLimit(3)
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label(context.date))
+        }
+    }
+
+    private var mark: some View {
+        MarkView(kind: model.isRunning(row.agent) != nil ? .working : row.mark, size: markSize)
+    }
+
+    private var heading: String { showRepo ? "\(row.repo) · \(row.id)" : row.id }
+
+    @ViewBuilder private func age(_ now: Date) -> some View {
+        let text = Words.ago(row.since, now: now)
+        if row.overdue(now: now) {
+            Text(text)
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(Capsule().fill(Theme.amber))
+                .foregroundStyle(Theme.onGo)
+        } else {
+            Text(text).font(.caption.monospacedDigit()).foregroundStyle(Theme.ink3)
+        }
+    }
+
+    private func label(_ now: Date) -> String {
+        var parts = [row.repo, row.id, row.title, row.mark.words]
+        if !row.line.isEmpty { parts.append(row.line) }
+        let age = Words.ago(row.since, now: now)
+        if !age.isEmpty { parts.append(age == "now" ? "just now" : "\(age) ago") }
+        return parts.joined(separator: ", ")
+    }
+}
