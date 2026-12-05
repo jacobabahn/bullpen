@@ -25,7 +25,6 @@ final class AppModel {
     private(set) var tally = Tally()
     private(set) var connection: Connection = .connecting
 
-    /// The chat that's open, in either layout.
     var selection: AgentRef? {
         didSet { if selection != oldValue { syncPaths() } }
     }
@@ -36,15 +35,12 @@ final class AppModel {
     var reposPath: [AgentRef] = [] {
         didSet { if tab == .repos { selection = reposPath.last } }
     }
-    /// The chief's chat in a column of its own beside the chat that's open (unfolded).
     var chiefPinned: Bool = UserDefaults.standard.bool(forKey: "chiefPinned") {
         didSet { UserDefaults.standard.set(chiefPinned, forKey: "chiefPinned") }
     }
 
     private(set) var toast: Toast?
-    /// The slow actions started here, by task, until their `done`.
     private(set) var running: [String: Running] = [:]
-    /// A drop the worktree refused: asks again, to drop anyway.
     var forceAsk: AgentRef?
 
     struct Toast: Equatable, Identifiable {
@@ -71,8 +67,6 @@ final class AppModel {
         api = APIClient(server: server, configuration: configuration)
     }
 
-    // MARK: The snapshot
-
     func start() {
         reconcile()
         Task { await readFleet() }
@@ -97,8 +91,6 @@ final class AppModel {
 
     func row(_ agent: AgentRef) -> FleetRow? { FleetRows.row(fleet, agent) }
 
-    // MARK: Chats
-
     func chat(_ agent: AgentRef) -> ChatStore {
         if let c = chats[agent] { return c }
         let c = ChatStore(agent: agent, api: api)
@@ -114,8 +106,6 @@ final class AppModel {
         return c
     }
 
-    /// A chat is on screen: its stream is opened (and closed once it isn't, a moment later,
-    /// so a fold or unfold that redraws it doesn't drop it).
     func show(_ agent: AgentRef) {
         shown.append(agent)
         scheduleReconcile()
@@ -134,10 +124,6 @@ final class AppModel {
         }
     }
 
-    // MARK: Streams
-
-    /// One stream for each chat on screen, or one for the snapshot alone with none; the
-    /// first feeds the snapshot (each carries it), the rest their chats.
     private func reconcile() {
         var wanted: [String] = []
         var agents: [String: AgentRef] = [:]
@@ -189,8 +175,6 @@ final class AppModel {
         }
     }
 
-    /// Back in the foreground after 5 seconds or more: the phone may have cut the streams
-    /// without saying, so each is opened again, from its last event.
     func phase(_ phase: ScenePhase) {
         switch phase {
         case .background:
@@ -206,7 +190,6 @@ final class AppModel {
         }
     }
 
-    /// Talk to another server: everything read from the last one goes.
     func setServer(_ url: URL) {
         UserDefaults.standard.set(url.absoluteString, forKey: ServerAddress.storageKey)
         api.server = url
@@ -224,13 +207,10 @@ final class AppModel {
         start()
     }
 
-    // MARK: Actions
-
     static let slow: Set<String> = ["accept", "drop", "start", "resume", "up"]
 
     func isRunning(_ agent: AgentRef) -> String? { running[agent.taskKey]?.action }
 
-    /// Run an action on a task, a coordinator or the chief. A slow one's end comes as `done`.
     func act(_ agent: AgentRef, _ action: String, _ body: ActBody = ActBody()) {
         let key = agent.taskKey
         let slow = Self.slow.contains(action)
@@ -274,10 +254,6 @@ final class AppModel {
 
     func dismissToast() { toast = nil }
 
-    // MARK: Fold and unfold
-
-    /// The folded layout's tabs and stacks follow the selection: the chief's tab for the
-    /// chief, else the chat pushed on the tab it was opened from (the inbox by default).
     private func syncPaths() {
         guard let s = selection else { return }
         if s.isChief {
@@ -294,7 +270,6 @@ final class AppModel {
         }
     }
 
-    /// The folded layout is shown: it opens on the chat that was open unfolded.
     func enterCompact() {
         guard let s = selection else { return }
         if s.isChief {
@@ -307,7 +282,6 @@ final class AppModel {
         }
     }
 
-    /// The unfolded layout is shown: it opens on the chat that was open folded.
     func enterRegular() {
         switch tab {
         case .chief: selection = .chief

@@ -3,16 +3,11 @@
 import Foundation
 
 enum APIError: Error, Equatable, Sendable {
-    /// No network at all.
     case offline
-    /// The server's name doesn't resolve: this phone isn't on the tailnet (or Tailscale is off).
     case offTailnet(host: String)
-    /// The name resolves but nothing answers there.
     case unreachable(host: String)
     case timedOut
-    /// Its certificate couldn't be trusted.
     case insecure
-    /// A bare 403: this login, address or origin isn't let in.
     case refused
     case server(status: Int, message: String?)
     case badAnswer
@@ -41,7 +36,6 @@ enum APIError: Error, Equatable, Sendable {
         }
     }
 
-    /// Off the tailnet or offline: the app says so instead of an error.
     var isUnreachable: Bool {
         switch self {
         case .offline, .offTailnet, .unreachable, .timedOut: true

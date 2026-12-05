@@ -4,7 +4,6 @@
 import Foundation
 import Synchronization
 
-/// An action's body: only the fields set are sent.
 struct ActBody: Encodable, Sendable, Equatable {
     var text: String?
     var send: String?
@@ -18,7 +17,6 @@ struct ActBody: Encodable, Sendable, Equatable {
 final class APIClient: Sendable {
     static let readTimeout: TimeInterval = 10
     static let actTimeout: TimeInterval = 60
-    /// The server pings every 15 seconds: a stream quiet for this long has dropped.
     static let streamTimeout: TimeInterval = 45
 
     private let address: Mutex<URL>
@@ -54,8 +52,6 @@ final class APIClient: Sendable {
         return parts.url ?? server
     }
 
-    // MARK: Reads
-
     func fleet() async throws -> Fleet { try await get(["api", "fleet"]) }
 
     func chat(_ agent: AgentRef, before: String? = nil) async throws -> ChatPage {
@@ -64,13 +60,11 @@ final class APIClient: Sendable {
         return try await get(path, query: query)
     }
 
-    /// The prompt its agent waits at, or nil.
     func prompt(_ agent: AgentRef) async throws -> Prompt? {
         let value: Lenient<Prompt>? = try await get(agent.promptPath)
         return value?.value
     }
 
-    /// Whether the server answers, and as bullpen web: the snapshot's repositories.
     func check() async throws -> Int { try await fleet().repos.count }
 
     func get<T: Decodable>(_ path: [String], query: [URLQueryItem] = []) async throws -> T {
@@ -98,9 +92,6 @@ final class APIClient: Sendable {
         }
     }
 
-    // MARK: Actions
-
-    /// POST an action as the page does: JSON, `X-Bullpen: 1`, and the server's own `Origin`.
     func act(_ agent: AgentRef, _ action: String, _ body: ActBody = ActBody()) async -> ActAnswer {
         await post(agent.actPath(action), body)
     }
@@ -130,8 +121,6 @@ final class APIClient: Sendable {
         request.setValue(ServerAddress.origin(of: server), forHTTPHeaderField: "Origin")
         return request
     }
-
-    // MARK: The stream
 
     func eventsRequest(_ query: [URLQueryItem], lastEventID: String?) -> URLRequest {
         var request = URLRequest(url: url(["events"], query: query), timeoutInterval: Self.streamTimeout)

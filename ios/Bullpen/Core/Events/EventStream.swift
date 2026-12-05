@@ -56,8 +56,6 @@ final class EventStream {
         watchdog = nil
     }
 
-    /// Open it again now, from where it got to: after the app was in the background,
-    /// or when what it watches from needs saying again (a chat read anew).
     func reopen() { open() }
 
     private func open() {
@@ -75,7 +73,6 @@ final class EventStream {
         }
     }
 
-    /// Follow one connection until it ends: why it did, nil when it ended by itself.
     private func follow() async -> APIError? {
         var items = query()
         if !lastID.isEmpty { items.append(URLQueryItem(name: "last", value: lastID)) }
