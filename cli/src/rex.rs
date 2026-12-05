@@ -10,6 +10,10 @@
 //! as `--env` (`env_flags`) or the terminal's `env` (`terminal`), which Rex keeps with the
 //! terminal through a restart, and the command is the program itself, which Rex's resume
 //! rules go by. Only a hook's command, run by a shell, starts with `env` (`with_state`).
+//! An Antigravity agent's pane also has AGY_QUIET (`pane_env`): Antigravity's own notice
+//! that its conversation has been idle 30 minutes with a command in the background, a
+//! turn each time for an agent whose `news --wait` runs there, comes once a year instead
+//! (docs/antigravity.md, How it's started).
 //! A pane whose program a Rex restart didn't resume comes back as a bare shell
 //! (`bare_shell`: its shell in front, and no resume record); `still_running` closes such a
 //! pane of bullpen's label, and leaves one made bullpen's with `--here` to the person
@@ -20,6 +24,7 @@ use bullpen_core::json::{py_str, s, truthy, Obj};
 use bullpen_core::paths::rex;
 use bullpen_core::proc::{run, Done};
 pub use bullpen_core::rex::session_here;
+use bullpen_core::task::is_antigravity;
 use bullpen_core::Repo;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -171,12 +176,26 @@ fn env_of(var: impl Fn(&str) -> Option<String>) -> Vec<String> {
         .collect()
 }
 
+pub const AGY_QUIET: &str = "AGY_CLI_BACKGROUND_TASK_IDLE_NUDGE_SECONDS=31536000";
+
+pub fn pane_env(argv: &[String]) -> Vec<String> {
+    let mut env = state_env();
+    if is_antigravity(argv) {
+        env.push(AGY_QUIET.into());
+    }
+    env
+}
+
 pub fn env_flags() -> Vec<String> {
-    state_env().into_iter().flat_map(|e| ["--env".to_string(), e]).collect()
+    as_flags(state_env())
+}
+
+fn as_flags(env: Vec<String>) -> Vec<String> {
+    env.into_iter().flat_map(|e| ["--env".to_string(), e]).collect()
 }
 
 pub fn terminal(argv: &[String], cwd: &str) -> Value {
-    terminal_with(argv, cwd, &state_env())
+    terminal_with(argv, cwd, &pane_env(argv))
 }
 
 fn terminal_with(argv: &[String], cwd: &str, env: &[String]) -> Value {
@@ -222,7 +241,7 @@ pub fn rex_run(session: &str, cwd: &Path, label: &str, argv: &[String], focus: b
     if !session.is_empty() {
         cmd.extend(["-s".into(), session.into()]);
     }
-    cmd.extend(env_flags());
+    cmd.extend(as_flags(pane_env(argv)));
     cmd.push("--".into());
     cmd.extend(argv.iter().cloned());
     first_block(&run(&cmd, true)?.stdout)
@@ -236,7 +255,7 @@ pub fn run_in_own_session(name: &str, window: &str, cwd: &Path, label: &str, arg
     let mut cmd = vec![rex(), "new".into(), name.into(), "--json".into()];
     cmd.extend(["--window".into(), window.into(), "-c".into()]);
     cmd.push(cwd.display().to_string());
-    cmd.extend(env_flags());
+    cmd.extend(as_flags(pane_env(argv)));
     cmd.push("--".into());
     cmd.extend(argv.iter().cloned());
     let out = run(&cmd, true)?.stdout;

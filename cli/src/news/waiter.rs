@@ -21,6 +21,8 @@
 //!   stderr, and moves the cursor only after the lines got out.
 //! - It ends a minute before the hook's timeout (a hook killed there loses its exit
 //!   2), delivering what waits, and on TERM, HUP and INT without moving the cursor.
+//!   An Antigravity agent's `news --wait` (agy.rs) has no hook to kill it, so it lasts
+//!   NO_HOOK_TIMEOUT: a quiet day doesn't end it with nothing to say.
 //! - It starts no child process: one would outlive the session.
 //! - It keeps its coordinators' conversation (session and transcript) in each one's wait file.
 //! - A turn's end answers what the chief asked of its coordinator (chief/waits.rs).
@@ -56,6 +58,7 @@ pub const FAILED_GAP: f64 = 300.0;
 pub const REPEAT_FOR: f64 = 900.0;
 /// The hook's timeout this is made for, in seconds (`--timeout` gives another).
 pub const TIMEOUT: f64 = 86400.0;
+pub const NO_HOOK_TIMEOUT: f64 = 30.0 * 86400.0;
 /// Seconds before its timeout that a waiter ends by itself.
 pub const EXPIRE_BEFORE: f64 = 60.0;
 /// Events whose line is said again and again about one task while nothing changes

@@ -114,7 +114,7 @@ pub fn cmd_news(argv: &[String]) -> Res<i32> {
         if follow {
             crate::args::usage_error("news", SPEC, "--wait and --follow don't go together");
         }
-        let timeout = seconds("--timeout").unwrap_or(super::waiter::TIMEOUT);
+        let timeout = seconds("--timeout").unwrap_or(super::waiter::NO_HOOK_TIMEOUT);
         return super::agy::cmd_wait(seconds("--every").unwrap_or(1.0), timeout);
     }
     if a.opt("--timeout").is_some() {

@@ -486,7 +486,10 @@ An [Antigravity chief](chief.md#on-antigravity) has no hook that can wait, so it
 comes by wake, as an Antigravity coordinator's does: it runs `bullpen chief news --wait`
 in the background, which parks the same waiter (the newest wins), prints the digest on
 stdout when it's due and ends, which wakes it; it starts it again. A `--wait` outside the
-chief's pane, or one another took over, ends saying so. Its Stop hook, `_chief_agy_stop`
+chief's pane, or one another took over, ends saying so; one with no news lasts 30 days,
+not a hook's day, since no hook's timeout kills it, and Antigravity's own notice that it
+has been idle with a command in the background is off ([Antigravity: How it's
+started](antigravity.md#how-its-started)), so a quiet chief takes no turn. Its Stop hook, `_chief_agy_stop`
 in its folder's `.agents/hooks.json`, keeps its conversation and has a turn that ended by
 itself, with no wait running, go on once to start one. A turn interrupted or ended in an
 error isn't held: the backstop types its news a minute late, as for Claude Code. While its

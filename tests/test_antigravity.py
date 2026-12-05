@@ -55,6 +55,14 @@ class AntigravityTest(BullpenTest):
         self.assertIn("Your guide follows", prompt)
         self.assertIn("## Rules", prompt)
 
+    def test_antigravitys_idle_notice_never_wakes_a_coordinator_or_a_worker(self):
+        quiet = ("AGY_CLI_BACKGROUND_TASK_IDLE_NUDGE_SECONDS", "31536000")
+        self.bp("up")
+        run = [a for a in self.rex_calls() if a[0] == "run"][-1]
+        self.assertIn("=".join(quiet), run[:run.index("--")])
+        self.start_task()
+        self.assertEqual(self.made()[-1]["options"]["env"][quiet[0]], quiet[1])
+
     def test_a_worker_gets_prompt_interactive_and_agy_stop_hook(self):
         tid = self.start_task()
         argv = self.last_argv()
@@ -459,7 +467,9 @@ class AntigravityTest(BullpenTest):
             end = time.time() + 5
             while "waiter" not in json.loads(wait_file.read_text()) and time.time() < end:
                 time.sleep(0.05)
-            self.assertIn("waiter", json.loads(wait_file.read_text()))
+            waiter = json.loads(wait_file.read_text())["waiter"]
+            lasts = dt.datetime.fromisoformat(waiter["until"]) - dt.datetime.fromisoformat(waiter["started"])
+            self.assertEqual(round(lasts.total_seconds() / 60), 30 * 24 * 60 - 1)
             p2 = subprocess.run(
                 [str(BULLPEN), "_agy_stop"],
                 cwd=self.repo, env=env, input=stop_in, text=True, capture_output=True, check=True,

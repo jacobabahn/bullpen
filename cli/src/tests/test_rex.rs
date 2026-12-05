@@ -82,6 +82,17 @@ fn a_panes_env_goes_to_rex_not_before_its_command() {
 }
 
 #[test]
+fn only_an_antigravity_pane_is_spared_its_idle_notice() {
+    let agy = vec!["/usr/local/bin/agy".to_string(), "--model".into(), "m".into()];
+    assert!(pane_env(&agy).contains(&AGY_QUIET.to_string()));
+    assert!(!pane_env(&["claude".to_string(), "agy".into()]).contains(&AGY_QUIET.to_string()));
+    assert_eq!(
+        terminal(&agy, "/w")["env"]["AGY_CLI_BACKGROUND_TASK_IDLE_NUDGE_SECONDS"],
+        "31536000"
+    );
+}
+
+#[test]
 fn a_hooks_command_carries_the_env_itself() {
     let argv = vec!["bullpen".to_string(), "news".into()];
     assert_eq!(with_env(&argv, &[]), argv);

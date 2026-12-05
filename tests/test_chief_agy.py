@@ -4,6 +4,7 @@ its acts held as Claude Code's are, its news by `chief news --wait`, what change
 guide, and switching it back to Claude Code. agy itself is never run: the fake Rex keeps
 what it was asked to start."""
 
+import datetime as dt
 import json
 import subprocess
 import time
@@ -14,6 +15,7 @@ from test_wake import give_input
 AGY = ["agy", "--model", "gemini-4-neon"]
 SKIP = "--dangerously-skip-permissions"
 CANT = "that isn't the chief's to do"
+QUIET = "AGY_CLI_BACKGROUND_TASK_IDLE_NUDGE_SECONDS=31536000"
 
 
 class ChiefAgyTest(BullpenTest):
@@ -41,10 +43,18 @@ class ChiefAgyTest(BullpenTest):
         return self.record()["block"]
 
     def started(self):
+        return self.start_call()[1]
+
+    def start_call(self):
+        """Rex's words before the chief's command, and its command."""
         for a in reversed(self.rex_calls()):
             if a[0] == "new" and a[1] == "chief" or a[0] == "run" and "bullpen: chief" in a:
-                return a[a.index("--") + 1:]
+                return a[:a.index("--")], a[a.index("--") + 1:]
         self.fail("the chief wasn't started")
+
+    def pane_env(self):
+        rex, _ = self.start_call()
+        return [rex[i + 1] for i, a in enumerate(rex) if a == "--env"]
 
     def hooks(self):
         return json.loads((self.folder() / ".agents" / "hooks.json").read_text())
@@ -89,6 +99,16 @@ class ChiefAgyTest(BullpenTest):
         rec = self.record()
         self.assertEqual((rec["agent"], rec["block"], "chat" in rec), ("agy", block, False))
         self.assertFalse((self.folder() / "guide.md").exists())
+
+    def test_antigravitys_idle_notice_never_wakes_it_while_its_wait_runs(self):
+        self.chief()
+        self.assertIn(QUIET, self.pane_env())
+        self.assertIn(f"BULLPEN_STATE={self.state()}", self.pane_env())
+        (self.fake / "alive" / self.record()["block"]).unlink()
+        self.global_config(chief_cmd=["claude"])
+        self.chief()
+        self.assertNotIn(QUIET, self.pane_env())
+        self.assertIn(f"BULLPEN_STATE={self.state()}", self.pane_env())
 
     def test_its_tools_that_write_files_are_refused_and_logged_and_the_rest_left_to_it(self):
         block = self.chief()
@@ -217,6 +237,12 @@ class ChiefAgyTest(BullpenTest):
         (self.folder() / "news.wait").write_text(json.dumps({k: v for k, v in json.loads(
             (self.folder() / "news.wait").read_text()).items() if k != "waiter"}))
         self.assertEqual(self.stop(block)["decision"], "continue")
+
+    def test_its_wait_lasts_thirty_days_as_no_hooks_timeout_ends_it(self):
+        self.wait(self.chief())
+        waiter = json.loads((self.folder() / "news.wait").read_text())["waiter"]
+        lasts = dt.datetime.fromisoformat(waiter["until"]) - dt.datetime.fromisoformat(waiter["started"])
+        self.assertEqual(round(lasts.total_seconds() / 60), 30 * 24 * 60 - 1)
 
     def test_a_wait_outside_its_pane_ends_saying_not_to_start_it_again(self):
         self.chief()

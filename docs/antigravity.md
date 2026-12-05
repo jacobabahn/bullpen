@@ -63,6 +63,12 @@ the conversations it keeps, whose records have been looked at.
   few commands that read allowed, `--dangerously-skip-permissions` only if `chief_cmd` has
   it, and a PreToolUse hook that refuses its tools that write files and answers `ask` for
   the rest; a `{}` there is a deny ([The chief: On Antigravity](chief.md#on-antigravity)).
+- Its pane has `AGY_CLI_BACKGROUND_TASK_IDLE_NUDGE_SECONDS` at a year. Antigravity's
+  default is 30 minutes: an agent idle that long with a command in the background is told
+  so (`[Notice] The conversation has been idle for 30m with background tasks or subagents
+  still running`) and takes a turn on it. A coordinator or the chief waits for its news
+  that way, so each quiet half hour was a turn, and the chief said "nothing new yet" in its
+  chat each time. A command that ends wakes it as before.
 - Bullpen notes `agent: "agy"` on a task, its review, a coordinator or the chief that runs
   it, and nothing on any other.
 
@@ -98,7 +104,8 @@ Stop hook has a turn that ended by itself go on, once, when none runs; at each t
 it also sends the chief the coordinator's answer to a `Chief: ` message it took in. A turn you
 interrupt, or one that ends in an error, isn't held: news then waits for the next turn, or
 a minute for the [backstop](news.md), which types it. A `news --wait` says when not to
-start it again (news comes another way now, it's paused, another runs).
+start it again (news comes another way now, it's paused, another runs). With no news it
+lasts 30 days, as no hook's timeout kills it.
 
 ## The hooks it writes
 

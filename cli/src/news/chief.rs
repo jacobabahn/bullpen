@@ -129,7 +129,10 @@ pub fn cmd_news(argv: &[String]) -> Res<i32> {
         return waiter::cmd_wake(seconds("--every", 1.0), seconds("--timeout", super::waiter::TIMEOUT));
     }
     if a.flag("--wait") {
-        return waiter::cmd_wait(seconds("--every", 1.0), seconds("--timeout", super::waiter::TIMEOUT));
+        return waiter::cmd_wait(
+            seconds("--every", 1.0),
+            seconds("--timeout", super::waiter::NO_HOOK_TIMEOUT),
+        );
     }
     if !crate::persons::chief_here() {
         return fail(
