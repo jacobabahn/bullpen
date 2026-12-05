@@ -40,11 +40,12 @@ struct ChatItemView: View {
 
 struct BriefPill: View {
     var item: ChatItem
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var open = false
 
     var body: some View {
         Button {
-            open.toggle()
+            withAnimation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0)) { open.toggle() }
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 Label(item.file.map { "Brief · \(($0 as NSString).lastPathComponent)" } ?? "Brief", systemImage: "doc.text")
@@ -153,6 +154,7 @@ struct Divided: View {
 
 struct ToolsLine: View {
     var item: ChatItem
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var open = false
 
     private var failed: Bool { item.calls?.contains { $0.state == "failed" } ?? false }
@@ -160,11 +162,12 @@ struct ToolsLine: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
-                withAnimation(.snappy) { open.toggle() }
+                withAnimation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0)) { open.toggle() }
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: open ? "chevron.down" : "chevron.right")
+                    Image(systemName: "chevron.right")
                         .font(.caption2.weight(.semibold))
+                        .rotationEffect(.degrees(open ? 90 : 0))
                     if let doing = item.doing, !doing.isEmpty {
                         MarkView(kind: .working, size: 12)
                         Text(doing).lineLimit(1)
@@ -176,6 +179,8 @@ struct ToolsLine: View {
                 }
                 .font(.footnote)
                 .foregroundStyle(Theme.ink2)
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(item.doing ?? item.summary ?? "Tools")

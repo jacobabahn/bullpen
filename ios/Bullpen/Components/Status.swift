@@ -1,5 +1,6 @@
 // What the app says about itself: an empty or failed screen, the connection when it isn't
-// live, and a toast for what an action said.
+// live, and a toast for what an action said. A toast follows a finger down and goes when
+// dragged or flicked down, the way it came; up, it resists. A tap dismisses it too.
 import SwiftUI
 
 struct EmptyState<Actions: View>: View {
@@ -63,26 +64,64 @@ struct ConnectionBanner: View {
 
 struct ToastHost: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if let toast = model.toast {
-            Text(toast.text)
-                .font(.callout)
-                .foregroundStyle(toast.bad ? Theme.redInk : Theme.ink)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(
-                    RoundedRectangle(cornerRadius: 12).fill(toast.bad ? Theme.redFill : Theme.raised)
-                        .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
-                )
-                .padding(.horizontal, 16)
-                .padding(.bottom, 90)
-                .onTapGesture { model.dismissToast() }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                .id(toast.id)
-                .accessibilityAddTraits(.isStaticText)
-                .onAppear { AccessibilityNotification.Announcement(toast.text).post() }
+        ZStack(alignment: .bottom) {
+            if let toast = model.toast {
+                ToastCard(toast: toast) { model.dismissToast() }
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    .id(toast.id)
+            }
         }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 90)
+        .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.35, bounce: 0), value: model.toast)
+        .sensoryFeedback(trigger: model.toast) { _, new in new?.bad == true ? .error : nil }
+    }
+}
+
+struct ToastCard: View {
+    var toast: AppModel.Toast
+    var dismiss: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var drag: CGFloat = 0
+
+    var body: some View {
+        Text(toast.text)
+            .font(.callout)
+            .foregroundStyle(toast.bad ? Theme.redInk : Theme.ink)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(minHeight: 44)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(toast.bad ? Theme.redFill : Theme.raised)
+                    .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
+            )
+            .offset(y: drag)
+            .onTapGesture(perform: dismiss)
+            .gesture(swipe)
+            .accessibilityAddTraits(.isStaticText)
+            .accessibilityAction(named: "Dismiss", dismiss)
+            .onAppear { AccessibilityNotification.Announcement(toast.text).post() }
+    }
+
+    private var swipe: some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { value in drag = Self.follow(value.translation.height) }
+            .onEnded { value in
+                if value.translation.height > 40 || value.predictedEndTranslation.height > 120 {
+                    dismiss()
+                } else {
+                    withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.3, bounce: 0.2)) { drag = 0 }
+                }
+            }
+    }
+
+    static func follow(_ y: CGFloat) -> CGFloat {
+        guard y < 0 else { return y }
+        let reach: CGFloat = 60
+        return (y * reach * 0.55) / (reach + 0.55 * -y)
     }
 }
 

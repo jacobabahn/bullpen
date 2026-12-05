@@ -10,6 +10,7 @@ struct ChatScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var asking: Ask?
+    @State private var confirmed = 0
 
     var body: some View {
         let store = model.chat(agent)
@@ -33,8 +34,10 @@ struct ChatScreen: View {
             await store.read()
         }
         .onDisappear { model.hide(agent) }
+        .sensoryFeedback(.impact(weight: .heavy), trigger: confirmed)
         .confirmationDialog(asking?.question ?? "", isPresented: isAsking, titleVisibility: .visible, presenting: asking) { a in
             Button(a.verb, role: a.risky ? .destructive : nil) {
+                confirmed += 1
                 model.act(agent.isTask ? .task(agent.repo, agent.id) : agent, a.action, a.force ? ActBody(force: true) : ActBody())
             }
             Button("Cancel", role: .cancel) {}
@@ -287,24 +290,32 @@ struct ChatScroll: View {
 
 struct ChiefBar: View {
     @Environment(AppModel.self) private var model
+    @ScaledMetric(relativeTo: .footnote) private var markSize: CGFloat = 16
+    @State private var pressed = 0
 
     var body: some View {
         let chief = model.fleet?.chief
         let busy = model.isRunning(.chief)
         HStack(spacing: 10) {
-            MarkView(kind: chief.map { .coordinator($0.state) } ?? .coordUnknown)
+            MarkView(kind: chief.map { .coordinator($0.state) } ?? .coordUnknown, size: markSize)
             Text(ChiefWords.says(chief))
                 .font(.footnote)
                 .foregroundStyle(chief?.hold != nil ? Theme.amberInk : Theme.ink2)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if chief == nil || chief?.state == "gone" {
-                Button(busy == "start" ? "Starting…" : "Start the chief") { model.act(.chief, "start") }
+                Button(busy == "start" ? "Starting…" : "Start the chief") {
+                    pressed += 1
+                    model.act(.chief, "start")
+                }
                     .buttonStyle(.borderedProminent)
                     .disabled(busy != nil || model.connection != .live)
             }
             if let chief {
                 let held = chief.hold != nil
-                Button(held ? "Release" : "Hold") { model.act(.chief, held ? "release" : "hold") }
+                Button(held ? "Release" : "Hold") {
+                    pressed += 1
+                    model.act(.chief, held ? "release" : "hold")
+                }
                     .buttonStyle(.bordered)
                     .tint(held ? Theme.amber : Theme.red)
                     .disabled(busy != nil)
@@ -313,6 +324,7 @@ struct ChiefBar: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
+        .sensoryFeedback(.impact(weight: .medium), trigger: pressed)
     }
 }
 

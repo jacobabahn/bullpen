@@ -82,6 +82,7 @@ struct PromptCard: View {
             }
             Text(pressedLine).font(.footnote).foregroundStyle(Theme.ink2)
         }
+        .sensoryFeedback(.selection, trigger: store.pressed?.key)
     }
 
     private var pressedLine: String {
@@ -141,6 +142,7 @@ struct AskCard: View {
     var store: ChatStore
     @Environment(AppModel.self) private var model
     @FocusState private var focused: Bool
+    @State private var sent = 0
 
     var body: some View {
         @Bindable var drafts = model.drafts
@@ -172,15 +174,19 @@ struct AskCard: View {
                     .onSubmit(send)
                 Button("Send", action: send)
                     .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
                     .disabled(drafts[key].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
+        .sensoryFeedback(.impact(weight: .light), trigger: sent)
     }
 
     private func send() {
         let key = DraftStore.reply(store.agent)
+        guard !model.drafts[key].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         store.sendReply(model.drafts[key])
         model.drafts[key] = ""
+        sent += 1
     }
 
     private func words(_ state: Send.State) -> String {
