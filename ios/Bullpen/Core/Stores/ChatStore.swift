@@ -13,6 +13,17 @@ final class ChatStore {
         case failed(APIError)
     }
 
+    struct Pressed: Equatable {
+        var id: String
+        var key: String
+        var sent: Bool
+    }
+
+    struct Reply: Equatable {
+        var text: String
+        var state: Send.State
+    }
+
     let agent: AgentRef
     private let api: APIClient
     var toast: (String, Bool) -> Void = { _, _ in }
@@ -28,7 +39,7 @@ final class ChatStore {
     private(set) var title: String?
 
     private(set) var prompt: Prompt?
-    private(set) var pressed: (id: String, key: String, sent: Bool)?
+    private(set) var pressed: Pressed?
     private(set) var refused: String?
 
     private(set) var working: Working = .unknown
@@ -37,7 +48,7 @@ final class ChatStore {
 
     private(set) var sends: [Send] = []
     private var claimed: Set<String> = []
-    private(set) var reply: (text: String, state: Send.State)?
+    private(set) var reply: Reply?
 
     var anchor: String?
     var onRead: () -> Void = {}
@@ -196,9 +207,9 @@ final class ChatStore {
         if answer.ok {
             sends[i].state = .sent(answer.said ?? "Sent")
             let done = id
-            Task {
+            Task { [weak self] in
                 try? await Task.sleep(for: .seconds(300))
-                sends.removeAll { $0.id == done }
+                self?.sends.removeAll { $0.id == done }
             }
             settle()
             return pump()
@@ -241,12 +252,12 @@ final class ChatStore {
     }
 
     func press(_ key: String, on p: Prompt) {
-        pressed = (p.id, key, false)
+        pressed = Pressed(id: p.id, key: key, sent: false)
         refused = nil
         Task {
             let answer = await api.act(agent, "answer", ActBody(key: key, prompt: p.id))
             if answer.ok {
-                if pressed?.id == p.id { pressed = (p.id, key, true) }
+                if pressed?.id == p.id { pressed?.sent = true }
             } else {
                 pressed = nil
                 refused = answer.error ?? "It wasn't pressed."
@@ -258,12 +269,12 @@ final class ChatStore {
     func sendReply(_ text: String) {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return }
-        reply = (words, .sending)
+        reply = Reply(text: words, state: .sending)
         let uid = UUID().uuidString.lowercased()
         Task {
             let answer = await api.act(agent, "reply", ActBody(text: Send.plain(words), send: uid))
             let why = answer.error ?? "It wasn't sent."
-            reply = (words, answer.ok ? .sent(answer.said ?? "Sent") : answer.unknown ? .unknown(why) : .failed(why))
+            reply = Reply(text: words, state: answer.ok ? .sent(answer.said ?? "Sent") : answer.unknown ? .unknown(why) : .failed(why))
         }
     }
 

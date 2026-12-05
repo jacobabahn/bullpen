@@ -28,14 +28,19 @@ struct Ask: Identifiable, Equatable {
 }
 
 enum Actions {
+    struct Main: Equatable, Sendable {
+        var action: String
+        var label: String
+    }
+
     static let doing = ["accept": "Accepting…", "drop": "Dropping…", "start": "Starting…", "resume": "Resuming…", "up": "Starting…"]
 
-    static func main(_ status: String) -> (action: String, label: String)? {
+    static func main(_ status: String) -> Main? {
         switch status {
-        case "ready": ("accept", "Accept")
-        case "finished": ("accept", "Close")
-        case "stopped": ("resume", "Resume")
-        case "todo": ("start", "Start")
+        case "ready": Main(action: "accept", label: "Accept")
+        case "finished": Main(action: "accept", label: "Close")
+        case "stopped": Main(action: "resume", label: "Resume")
+        case "todo": Main(action: "start", label: "Start")
         default: nil
         }
     }
@@ -108,7 +113,7 @@ struct Strip: View {
         }
     }
 
-    private func button(_ main: (action: String, label: String), busy: String?) -> some View {
+    private func button(_ main: Actions.Main, busy: String?) -> some View {
         Button {
             if main.action == "accept", let a = Ask.accept(row) {
                 ask(a)

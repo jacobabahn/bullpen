@@ -74,7 +74,8 @@ struct ChatScreen: View {
     private func title(_ row: FleetRow?) -> String {
         if agent.isChief { return "Chief" }
         if agent.isCoordinator { return "\(agent.repo) · \(agent.id)" }
-        return row?.title.isEmpty == false ? row!.title : agent.id
+        guard let title = row?.title, !title.isEmpty else { return agent.id }
+        return title
     }
 
     @ToolbarContentBuilder private func toolbar(_ row: FleetRow?) -> some ToolbarContent {
