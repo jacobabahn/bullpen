@@ -245,7 +245,7 @@ struct SendBubble: View {
 
 struct WorkingLine: View {
     var store: ChatStore
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var gap: CGFloat = 0
 
     var body: some View {
         if case .turn = store.working {
@@ -259,6 +259,7 @@ struct WorkingLine: View {
                     .foregroundStyle(Theme.ink2)
                 }
             }
+            .padding(.top, gap)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Working")
         }

@@ -28,7 +28,11 @@ Mac, are in [`ios/DESIGN.md`](../ios/DESIGN.md).
   each asking first with the board's words from the snapshot's `confirm`, red when risky.
 - **The chief**: its chat, Start when it isn't running, and Hold / Release.
 - **Light and dark** from `web/src/page/themes.css`'s Bullpen tokens, VoiceOver labels,
-  Dynamic Type, empty and error states, and an app icon.
+  Dynamic Type, empty and error states, and an app icon. Dark goes up in the page's steps:
+  the chat on `page`, the fleet's column on `side`, rows on `raised`; a working mark's ring
+  is lifted to be seen on all three. A short inline code span (32 characters or fewer, as
+  `--changed`) is drawn whole on one line: its spaces don't break, and a word joiner
+  follows each `-` and `/`, which a copy of the span keeps.
 
 Later: the diff and the tour, Mission's panels, `>_`, the backlog's Keep and Drop, push
 notifications.
@@ -54,7 +58,13 @@ notifications.
 - **Can't reach it**: every request has a timeout (10 s for a read, 60 s for an action), and
   what failed is said in words: off the tailnet (the name doesn't resolve, or the host
   can't be reached), refused (a bare 403: this login, host or origin isn't let in),
-  or the server's own error. The fleet stays as last read, marked as not live.
+  or the server's own error. The fleet stays as last read, marked as not live. A stream that
+  was live and drops is still called live for 6 seconds while it opens again, so a drop it
+  gets over at once (the phone waking, a network handover, a restart) is never shown;
+  one that lasts is, in the same words.
+- **One snapshot**: every stream the server sends carries the `fleet` event, so with the
+  pinned chief beside a chat two streams hear it. Only the first stream's is read, and it
+  is decoded off the main thread; a newer one that comes while an older is decoded wins.
 
 ## Layout: iPhone Duo and every other size
 
@@ -62,6 +72,9 @@ Everything goes by the size class, never by the screen's bounds:
 
 - **Compact** (the Duo folded, its 5.4" cover display, and any iPhone): a `TabView` of
   Inbox, Repositories, Chief and Settings, each a `NavigationStack`. A row pushes its chat.
+  A row is known by its repository's folder and its ID (two repositories each have a `c1`),
+  and a working row's words keep two lines' height as they change, so the rows under it
+  don't move under a finger.
 - **Regular** (the Duo unfolded, its 7.6" inner display, and an iPad): a two-column
   `NavigationSplitView`, the fleet (Inbox and Repositories in one list) beside the chat.
   **Pin the chief** puts the chief's chat in a column of its own beside any chat, as
@@ -73,5 +86,11 @@ Everything goes by the size class, never by the screen's bounds:
   composer's draft text is kept per agent in a `DraftStore` the app owns, not in a view's
   state; and each chat keeps its scroll place by the item at its top (`scrollPosition(id:)`
   kept per agent), put back once the chat is laid out again, so the layout changing under
-  it doesn't move it. A chat scrolled to its end keeps no item: it stays at its end and
-  follows what comes.
+  it doesn't move it. The space between items is each item's own, at its top, so the top
+  of the chat is always in an item, never between two. A chat scrolled to its end keeps no
+  item: it stays at its end and follows what comes. A chat opens at its newest message,
+  at once; only your own scrolling takes it from its end, and the round button at its
+  bottom right takes it back.
+- **Bars**: the chief's bar and the worker and reviewer picker are a bar above the chat;
+  the strip and the message box a bar below it. The chat scrolls under both, so neither
+  covers its first or last line when it's at its start or its end.

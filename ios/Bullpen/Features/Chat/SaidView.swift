@@ -52,7 +52,7 @@ struct SaidView: View {
     static func attributed(_ runs: [Run]) -> AttributedString {
         var out = AttributedString()
         for run in runs {
-            var piece = AttributedString(run.text)
+            var piece = AttributedString(run.shown)
             if run.code {
                 piece.font = .body.monospaced()
                 piece.backgroundColor = Theme.codeBg

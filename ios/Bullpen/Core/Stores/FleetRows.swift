@@ -1,9 +1,10 @@
 // The snapshot as rows: the inbox (what needs you, across repositories) and each
 // coordinator's section, in the orders `web/src/page/sections.js` and Mission keep.
-// Plain functions over the snapshot.
+// Plain functions over the snapshot. A row is known by its `key`, never its ID: two
+// repositories each have a c1, and may each have a BP-36.
 import Foundation
 
-struct FleetRow: Identifiable, Equatable, Sendable {
+struct FleetRow: Equatable, Sendable {
     enum Kind: Sendable { case task, coordinator }
 
     var kind: Kind

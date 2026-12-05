@@ -71,7 +71,6 @@ struct Composer: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Theme.page)
     }
 
     private var sendIcon: some View {

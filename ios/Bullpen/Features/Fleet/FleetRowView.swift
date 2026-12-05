@@ -1,5 +1,6 @@
 // A row of the fleet, as the sidebar's: its mark, repository and ID, title, age and words,
-// on the amber, red or green wash when it needs you, stopped, or is ready.
+// on the amber, red or green wash when it needs you, stopped, or is ready. A working row's
+// words change as it works, so they keep two lines' height and the rows under them stay put.
 import SwiftUI
 
 struct FleetRowView: View {
@@ -28,7 +29,7 @@ struct FleetRowView: View {
                         Text(row.line)
                             .font(.footnote)
                             .foregroundStyle(row.wash == .red ? Theme.redInk : Theme.ink2)
-                            .lineLimit(3)
+                            .lineLimit(row.mark.spins ? 2 : 3, reservesSpace: row.mark.spins)
                     }
                 }
             }

@@ -1,5 +1,7 @@
 // Bullpen's colours, light and dark, as `web/src/page/themes.css`'s Bullpen blocks have
-// them: amber needs you, red stopped or risky, green ready, blue in review.
+// them: amber needs you, red stopped or risky, green ready, blue in review. Dark goes up
+// in steps, as the page's does: the chat on `page`, the fleet's column on `side`, rows on
+// `raised`. `track`, a working mark's ring, is lifted in dark to be seen on all three.
 import SwiftUI
 import UIKit
 
@@ -12,6 +14,7 @@ enum Theme {
     static let ink3 = pair(0x8b958f, 0x6f7a74)
     static let line = pair(0xdfe3dd, 0x2d3430)
     static let line2 = pair(0xcfd5cd, 0x3a423d)
+    static let track = pair(0xcfd5cd, 0x48524c)
     static let me = pair(0xe3e9e4, 0x2b332e)
     static let coord = pair(0xe4ebf5, 0x232c38)
     static let codeBg = pair(0xf4f5f2, 0x121513)
