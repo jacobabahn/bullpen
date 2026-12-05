@@ -319,6 +319,13 @@ first row.
   part it's a drawer from its side, opened by the header's **Chief** button (its mark,
   and how many asks wait). Beside the fleet, a chat opened from Mission takes the fleet's place, and the
   chief's column stays ([A chat beside the chief](#a-chat-beside-the-chief)).
+- **The fleet is laid out by its own width** (`mission.css` and `panels.css`, container
+  queries on `#fleet`), so beside the chief, with the sidebar hidden and in either order it
+  fits what it has. Under 720 px the panels are one to a row. Under 600 px an inbox row's
+  age and buttons go under its text, its title takes two lines at most, ending in "…",
+  and a card's task line has its words under its title. A card's header wraps, and in a
+  panel a line's title keeps 10 em before what follows it wraps under it. The full-width
+  fleet is as it was, and a phone keeps its own layout.
 - **The chief's column's width** is set as the sidebar's is (`width.js` has both): by
   dragging its inner edge (its left one, or its right on the left), from 320 px to what leaves the fleet 560 (Esc during a drag
   puts it back, a double-click sets the usual 430), or with the keyboard on that edge:
@@ -415,7 +422,7 @@ does it, as does any link to a chat.
 ### The panels
 
 Mission's four panels (`web/src/page/panels.js`) are under the repositories' cards, two to
-a row (one when the fleet is under 600 px wide), with a row of switches over them, one a
+a row (one when the fleet is under 720 px wide), with a row of switches over them, one a
 panel (on a phone, the header's `⋯` menu: [Mission](#mission)), and a ✕ on each that switches it off too. Which are off is kept in the browser
 (`panels-off`), as the sidebar's order is; all four are on to begin with. The page asks
 only for those on: Mission's stream names them with `panels=` (none at all with every one

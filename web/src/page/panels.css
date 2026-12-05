@@ -27,7 +27,7 @@
 .panel a { color: inherit; text-underline-offset: 3px; }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 12.8px; margin: 8px 0 0; }
 .kv dt { color: var(--ink-2); }
-.kv dd { margin: 0; font-variant-numeric: tabular-nums; }
+.kv dd { margin: 0; font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; }
 
 .bars { display: block; margin: 8px 0 2px; }
 .bars rect.on { fill: var(--accent); opacity: .8; }
@@ -47,21 +47,21 @@
 .mini { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 8px; font-variant-numeric: tabular-nums; }
 .mini td { padding: 3px 0; border-top: 1px solid var(--line); vertical-align: top; }
 .mini td + td { text-align: right; color: var(--ink-2); padding-left: 10px; white-space: nowrap; }
-.mini td.l { text-align: left; color: var(--ink); white-space: normal; }
+.mini td.l { text-align: left; color: var(--ink); white-space: normal; overflow-wrap: anywhere; }
 .mini td.bad { color: var(--red-ink); }
 .mini .rn { font-weight: 600; }
 
 .bk { font-size: 12.8px; overflow-wrap: anywhere; }
 .bk + .bk { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
 .bk .rn { font-weight: 650; font-family: var(--round); }
-.bk .bline { display: flex; gap: 8px; align-items: baseline; margin-top: 2px; color: var(--ink-2); text-decoration: none; min-width: 0; }
-.bk .bline .tt { color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.bk .bline { display: flex; flex-wrap: wrap; row-gap: 0; column-gap: 8px; align-items: baseline; margin-top: 2px; color: var(--ink-2); text-decoration: none; min-width: 0; }
+.bk .bline .tt { color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 10em; }
 .bk .bline b, .bk .ask b { font-weight: 600; }
 .bk .ok { color: var(--green-ink); }
 .bk .bad { color: var(--red-ink); }
 .bk .note { color: var(--amber-ink); }
-.bk .ask { display: flex; gap: 6px; align-items: center; margin-top: 4px; padding: 4px 6px 4px 8px; border-radius: 8px; background: var(--amber-wash); }
-.bk .ask .tt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bk .ask { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; padding: 4px 6px 4px 8px; border-radius: 8px; background: var(--amber-wash); }
+.bk .ask .tt { flex: 1 1 10em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bk .ask .q { font-weight: 600; color: var(--amber-ink); }
 .bk .ask .said { color: var(--ink-2); }
 @media (hover: hover) { .bk a.bline:hover .tt { text-decoration: underline; } }
@@ -76,7 +76,7 @@
 .dot.quiet { background: var(--ink-3); }
 @media (hover: hover) { a.hline:hover { background: var(--press); } }
 
-@container (max-width: 600px) {
+@container fleet (max-width: 719px) {
   .panels { grid-template-columns: minmax(0, 1fr); }
 }
 
