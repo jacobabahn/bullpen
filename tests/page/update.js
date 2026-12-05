@@ -323,8 +323,25 @@ module.exports = {
     t.is("this one's", [(await v.run(bubbles)).map((b) => b[0]), await v.run(() => document.getElementById("say").value)], [["one"], "half"]);
   },
 
+  "What the version before kept is here after its Reload: the box's words, a reply's line, a message refused": async (t) => {
+    const v = await t.open("#bullpen/BP-31", { fleet: asks(), stage: { answer: NO } });
+    await v.focus("[data-reply] input");
+    await v.type("the old one");
+    await v.go("#bullpen/BP-34");
+    await say(v, "one");
+    await v.sees("refused", () => document.querySelectorAll(".unsent").length, 1);
+    await v.p.fill("#say", "half");
+    await v.run(() => window.addEventListener("pagehide", () => sessionStorage.setItem("over a load",
+      JSON.stringify({ v: 1, key: keyOf(route()), typed: $("say").value, drafts: draftsNow(), sends: sends.map(asLeft) }))));
+    await loaded(v, () => v.p.reload());
+    t.is("the box and the message", [await v.run(() => $("say").value), (await v.run(bubbles)).map((b) => b[0]), await v.posts()], ["half", ["one"], []]);
+    await v.go("#bullpen/BP-31");
+    await v.sees("the reply's line", () => document.querySelector("[data-reply] input").value, "the old one");
+  },
+
   "What another page's version kept, or isn't whole, is left out, and the page starts": async (t) => {
-    for (const kept of ["{", "null", '{"v":2}', '{"v":1,"key":null,"typed":"","drafts":[7],"sends":[null,{"n":1,"state":"going"},{"n":2,"state":"refused"}]}']) {
+    for (const kept of ["{", "null", '{"v":2}', '{"v":1,"typed":[]}', '{"v":3,"key":null,"typed":"","drafts":[7],"sends":[null,{"n":1,"state":"going"},{"n":2,"state":"refused"}]}',
+      '{"v":1,"key":null,"typed":"","drafts":[7],"sends":[null,{"n":1,"state":"going"},{"n":2,"state":"refused"}]}']) {
       const v = await t.open("#bullpen/BP-34");
       await v.run((k) => { window.addEventListener("pagehide", () => sessionStorage.setItem("over a load", k)); }, kept);
       await loaded(v, () => v.p.reload());

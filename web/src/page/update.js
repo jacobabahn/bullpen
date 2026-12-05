@@ -124,10 +124,11 @@ function forgetPage() {
   try { sessionStorage.removeItem(OVER); } catch (e) { /* nothing was kept */ }
 }
 
-/** What was kept, or null: none, not this shape (another page's version kept it), or storage refused. */
+/** What was kept (v 1, the version before's, kept one box's words), or null: none, not this shape, or storage refused. */
 function readOver() {
   let k = null;
   try { k = JSON.parse(sessionStorage.getItem(OVER)); } catch (e) { /* none */ }
+  if (k && k.v === 1 && typeof k.typed === "string") k = { ...k, v: 2, typed: [[k.key, k.typed]] };
   const whole = k && k.v === 2 && Array.isArray(k.typed) && Array.isArray(k.drafts) && Array.isArray(k.sends);
   return whole ? k : null;
 }
