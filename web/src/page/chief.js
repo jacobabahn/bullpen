@@ -1,9 +1,9 @@
-// The chief on Mission (docs/prd/mission-web.md, M7): its column beside the fleet (a drawer
-// from the right under 1,100 px of main part), its chat with what it did, from its log,
-// between what it said, a card for each of its asks, its asks in the inbox, and its log
-// under the repositories. On Mission the address is the chief's (base.js's route), so its
-// chat, composer, working line and >_ are every chat's. Hold, Start and each answer to an
-// ask are the person's own `bullpen chief` commands, run by the server (web/src/chief.rs).
+// The chief (docs/prd/mission-web.md, M7): its column beside the fleet, and beside a chat (a
+// drawer from the right under 1,100 px of main part, on Mission only), its chat with what it
+// did, from its log, between what it said, a card for each of its asks, its asks in the inbox,
+// and its log under the repositories. Its chat is a lane of its own (lanes.js), with the
+// composer, working line and >_ every chat has. Hold, Start and each answer to an ask are the
+// person's own `bullpen chief` commands, run by the server (web/src/chief.rs).
 "use strict";
 
 const chief = {
@@ -14,6 +14,7 @@ const chief = {
   drawer: false,
   folded: !!kept("chief-log-folded"),
   session: undefined,
+  view: "chat", // its chat or its screen: on Mission the address says which
 };
 const ASK_VERB = { accept: "Accept", close: "Close", drop: "Drop", start: "Start", resume: "Resume", answer: "Answer", reply: "Reply" };
 const LOG_VERB = { accept: "Accepted", close: "Closed", drop: "Dropped", start: "Started", resume: "Resumed", answer: "Answered", reply: "Replied to", say: "Said to" };
@@ -53,7 +54,7 @@ function holdBtn(c) {
 }
 
 function chiefHead() {
-  const c = chiefNow(), sel = route(), term = !!sel && sel.view === "term";
+  const c = chiefNow(), sel = lanes.chief.sel, term = !!sel && sel.view === "term";
   return h("div", { class: "chief-h" }, mark(c ? markFor(chiefRow()) : "c-unknown"),
     h("div", { class: "tt" }, h("div", { class: "n" }, "Chief"), h("div", { class: c && c.hold ? "s held" : "s" }, chiefSays(c))),
     c && c.state === "gone" ? startChief(false) : "",
@@ -65,10 +66,8 @@ function chiefHead() {
 }
 
 function chiefEl() {
-  const c = chiefNow(), sel = route();
-  const body = !c ? [h("div", { class: "chief-none" }, h("b", {}, "No chief is running"), FOR, h("div", {}, startChief(true)))]
-    : sel && sel.view === "term" ? termView(sel, false)
-    : [h("div", { class: "scroll", id: "scroll" }, h("div", { class: "col", id: "col" }), workingEl()), dock(sel, false)];
+  const c = chiefNow();
+  const body = c ? chatBody(lanes.chief) : [h("div", { class: "chief-none" }, h("b", {}, "No chief is running"), FOR, h("div", {}, startChief(true)))];
   return h("aside", { class: chief.drawer ? "chief on" : "chief", id: "chief", "aria-label": "The chief", "data-has": c ? "chief" : "none" }, chiefHead(), body);
 }
 
@@ -85,8 +84,7 @@ function drawChief() {
   if (has === "none" && el.dataset.has === has) return patch(el, chiefEl());
   if (el.dataset.has !== has) {
     el.replaceWith(chiefEl());
-    drawItems(true);
-    return drawScreen();
+    return drawLane(lanes.chief);
   }
   patch(el.querySelector(".chief-h"), chiefHead());
   el.classList.toggle("on", chief.drawer);
@@ -95,7 +93,7 @@ function drawChief() {
 function chiefDrawer(on) {
   chief.drawer = on;
   drawMission();
-  if (on) toBox() || ($("chief").querySelector("button:not(:disabled)") || $("chief")).focus();
+  if (on) toBox(lanes.chief) || ($("chief").querySelector("button:not(:disabled)") || $("chief")).focus();
   else if ($("chief").contains(document.activeElement)) document.querySelector(".chief-btn").focus();
 }
 function showChiefBtn() {
@@ -104,25 +102,38 @@ function showChiefBtn() {
 }
 const asDrawer = () => { const b = document.querySelector(".chief-btn"); return !!b && b.getClientRects().length > 0; };
 
+/** c: the chief's message box, where its column can be (on Mission, or beside a chat). */
 function toChief() {
-  if (!onMission()) return false;
+  if (!onMission() && !COLS.chief.can()) return false;
   if (tabbed()) showTab("chief");
   else if (asDrawer() && !chief.drawer) chiefDrawer(true);
   else if (colAway(COLS.chief)) hideCol(COLS.chief, false);
-  if (!toBox()) {
+  if (!toBox(lanes.chief) && $("chief")) {
     const b = $("chief").querySelector('[data-chief="start"]');
     if (b && !b.disabled) b.focus();
   }
   return true;
 }
 
+/** Is the chief's column beside the chat the address names: the chief runs, its column isn't
+ * hidden, and the main part is wide enough for it to be a column (Mission's is a drawer under that). */
+function chiefBeside() {
+  return chiefCould() && !COLS.chief.hidden;
+}
+/** Could it be: the chief runs, and the main part shows a chat as wide as a column needs. */
+function chiefCould() {
+  const c = chiefNow();
+  return !!route() && !onMission() && !!c && c.state !== "gone" && columnFits();
+}
+const CHIEF_COLUMN = 1100; // mission.css's: a main part narrower has the chief as a drawer
+const columnFits = () => !phoneWide() && $("main").clientWidth >= CHIEF_COLUMN;
+
 function chiefFleet() {
   const c = chiefNow(), s = (c && c.chat && c.chat.session) || null, was = chief.session;
   chief.session = s;
-  const sel = route();
-  if (was !== undefined && was !== s && isChief(sel)) {
-    chat = null;
-    openChat(sel);
+  if (was !== undefined && was !== s && lanes.chief.sel) {
+    lanes.chief.chat = null;
+    openChat(lanes.chief);
   }
 }
 
@@ -160,7 +171,7 @@ function heardAsks(e) {
   let a;
   try { a = JSON.parse(e.data); } catch (err) { return; }
   chief.asks = Array.isArray(a) ? a : [];
-  drawItems(false);
+  drawItems(lanes.chief, false);
   drawMission();
 }
 
@@ -233,7 +244,7 @@ function heardLog(e) {
   if (!chief.earlier.length) chief.more = !!(page && page.more);
   const last = chief.log.at(-1);
   chief.earlier = last ? chief.earlier.filter((x) => x.at < last.at) : [];
-  drawItems(false);
+  drawItems(lanes.chief, false);
   drawMission();
 }
 
@@ -278,8 +289,9 @@ function logEl() {
     !chief.folded && chief.more ? h("button", { class: "btn small earlier-log", type: "button", "data-chief": "earlier" }, "Earlier") : "");
 }
 
-function withLog(items) {
-  const from = chat.more && items.length ? stamp(items[0].at) : 0;
+/** The chief's chat's items, with what it did between them. */
+function withLog(chat) {
+  const items = chat.items, from = chat.more && items.length ? stamp(items[0].at) : 0;
   const done = [...chief.log, ...chief.earlier].filter((e) => stamp(e.time) >= from).reverse()
     .map((e) => ({ id: `log ${e.at}`, kind: "logged", at: e.time, entry: e }));
   const out = [...items];

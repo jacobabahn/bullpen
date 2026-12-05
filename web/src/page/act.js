@@ -8,16 +8,10 @@
 "use strict";
 
 const act = {
-  prompt: null, // the watched agent's prompt (the `prompt` event's card), or null
-  pressed: {}, // prompt ID -> {key, sending, sent}
-  refused: "", // why the last press was refused: said with the prompt there then, until it goes
   running: new Map(), // "repo/id" -> the slow action this page started, until its done: {action, id (once the server took it), early}
-  hint: null, // {text, warn}: what's said under the box in place of its usual words
-  instead: false, // "No, and tell Claude…" was pressed: the composer asks what instead
   confirm: null, // an accept's or a drop's question, asked first (askFirst)
   drawer: null, // {kind: diff|tour, key, state, data, error, steps, from}, and a tour's own (tour.js)
   drafts: {}, // "repo/id" -> what's typed in its reply line
-  went: 0, // how many times the prompt shown has gone: a press answered after that is about one gone
 };
 const enc = encodeURIComponent;
 const isCoordId = (id) => /^c\d+$/.test(id);
@@ -92,32 +86,29 @@ function markFor(r) {
   return act.running.has(`${r.repo}/${r.id}`) ? "working" : r.mark;
 }
 
+/** The main part shows something else: a question or a drawer over it goes. */
 function resetActs() {
-  promptGone();
-  noSuggestion();
-  noWorking();
-  working.said = false;
-  Object.assign(act, { prompt: null, hint: null, instead: false, confirm: null, drawer: null });
+  Object.assign(act, { confirm: null, drawer: null });
   overlay("confirm", null);
   overlay("drawer", null);
 }
 
-/** The prompt shown has gone, and what was said of a press on it goes too: it isn't the next one's. */
-function promptGone() {
-  act.refused = "";
-  act.went++;
+/** The lane's prompt has gone, and what was said of a press on it goes too: it isn't the next one's. */
+function promptGone(L) {
+  L.refused = "";
+  L.went++;
 }
 
-/** The watched agent's prompt, or null once it's gone. */
-function heardPrompt(e) {
+/** The lane's agent's prompt, or null once it's gone. */
+function heardPrompt(L, e) {
   let p;
   try { p = JSON.parse(e.data); } catch (err) { return; }
-  act.prompt = p && typeof p === "object" ? p : null;
-  if (!act.prompt) promptGone();
-  drawItems(false);
-  drawKeys();
-  drawHint();
-  drawSuggest();
+  L.prompt = p && typeof p === "object" ? p : null;
+  if (!L.prompt) promptGone(L);
+  drawItems(L, false);
+  drawKeys(L);
+  drawHint(L);
+  drawSuggest(L);
 }
 
 function heardDone(e) {
@@ -135,7 +126,7 @@ function finished(d) {
   if (r.id !== d.act) return; // another page's, or an earlier one's
   act.running.delete(k);
   toast(d.ok ? d.said || `${d.task}: done` : `${d.task}: ${d.error}`, !d.ok);
-  const sel = route();
+  const sel = lanes.main.sel;
   if (sel && keyOfTask(sel) === k) {
     if (d.action === "drop" && d.force) askFirst("drop", sel, { force: true, error: d.error });
     const tour = act.drawer && act.drawer.kind === "tour";
@@ -151,15 +142,18 @@ function finished(d) {
 /** The snapshot changed: whether there's anything to type to, and a tour being written
  * may be written now. */
 function actFleet() {
-  const d = act.drawer, sel = route(), ta = $("say");
-  let turned = false; // the box on or off, or a coordinator's card here or gone
-  if (sel && ta) {
-    turned = ta.disabled !== offFor(sel);
-    ta.disabled = offFor(sel);
-    sized();
-    drawHint();
+  const d = act.drawer, sel = lanes.main.sel;
+  let turned = false; // a box on or off, or a coordinator's card here or gone
+  for (const L of lanesOn()) {
+    const ta = my(L, "say"), col = my(L, "col");
+    if (ta) {
+      turned = turned || ta.disabled !== offFor(L.sel);
+      ta.disabled = offFor(L.sel);
+      sized(L);
+      drawHint(L);
+    }
+    if (col) turned = turned || asksFor(rowFor(L.sel)) !== !!col.querySelector("[data-reply]");
   }
-  if (sel && $("col")) turned = turned || asksFor(rowFor(sel)) !== !!$("col").querySelector("[data-reply]");
   if (turned) drawSends(false);
   if (d && d.kind === "tour" && d.data && d.data.state === "writing" && sel) {
     const r = rowFor(sel), run = r && r.task && r.task.tour;
@@ -168,18 +162,18 @@ function actFleet() {
   drawConfirm();
 }
 
-/** An element of the main view laid over the chat (the confirm, a drawer), or none. */
+/** An element of the main view laid over the chat or the fleet (the confirm, a drawer), or none. */
 function overlay(id, el) {
   const old = $(id);
   if (el && old) old.replaceWith(el);
-  else if (el) $("main").append(el);
+  else if (el) ($("main").querySelector(".mgrid") || $("main")).append(el);
   else if (old) old.remove();
 }
 
 // ----- the task's actions (their buttons are the strip's and the header's ⋯) -----
-/** Run an action on what's shown, or on `on` ({repo, id}: a row of Mission's). */
+/** Run an action on the chat the main part shows, or on `on` ({repo, id}: a row of Mission's, the chief). */
 async function run(action, body, on) {
-  const sel = on || route();
+  const sel = on || lanes.main.sel;
   if (!sel) return null;
   const k = keyOfTask(sel), slow = action in DOING;
   const mine = { action, id: null, early: [] };
@@ -208,7 +202,7 @@ function choose(action) {
 }
 
 function onAction(action) {
-  const sel = route();
+  const sel = lanes.main.sel;
   if (!sel) return;
   if (action === "diff" || action === "tour") return openDrawer(action);
   if (action === "accept" || action === "drop") {
@@ -325,7 +319,7 @@ document.addEventListener("click", (e) => {
   const btn = t.closest("[data-act]");
   if (btn) return void (btn.disabled || choose(btn.dataset.act));
   const opt = t.closest("[data-press]");
-  if (opt) return void (opt.disabled || press(opt.dataset.press, opt.dataset.prompt, opt.dataset.label));
+  if (opt) return void (opt.disabled || press(laneOf(opt), opt.dataset.press, opt.dataset.prompt, opt.dataset.label));
   const yes = t.closest("[data-confirm]");
   if (yes) {
     const ok = yes.dataset.confirm === "yes";
@@ -342,9 +336,9 @@ document.addEventListener("click", (e) => {
 
 document.addEventListener("submit", (e) => {
   const f = e.target;
-  if (f.id === "composer") {
+  if (f.classList.contains("composer")) {
     e.preventDefault();
-    sendTell();
+    sendTell(laneOf(f));
   } else if (f.dataset && f.dataset.reply) {
     e.preventDefault();
     sendReply(f);
@@ -352,12 +346,13 @@ document.addEventListener("submit", (e) => {
 });
 
 document.addEventListener("input", (e) => {
-  if (e.target.id === "say") {
-    if (act.hint) {
-      act.hint = null;
-      drawHint();
+  if (isBox(e.target)) {
+    const L = laneOf(e.target);
+    if (L.hint) {
+      L.hint = null;
+      drawHint(L);
     }
-    sized();
+    sized(L);
   }
   const form = e.target.closest && e.target.closest("[data-reply]");
   if (form) act.drafts[form.dataset.reply] = e.target.value;

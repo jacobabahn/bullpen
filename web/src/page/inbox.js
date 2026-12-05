@@ -109,7 +109,7 @@ function answerOf(r) {
 
 function replyEl(r) {
   const k = keyOfTask(r);
-  const sent = sends.filter((s) => s.agent === k && asked(s, r)).map(sendEl);
+  const sent = sends.filter((s) => s.agent === k && asked(s, r)).map((s) => sendEl(s));
   return h("div", { class: "answer" }, sent,
     h("form", { class: "reply", "data-reply": k },
       h("input", { type: "text", name: "answer", value: act.drafts[k] || "", placeholder: `Your answer, for ${r.coordinator || "the coordinator"}`,

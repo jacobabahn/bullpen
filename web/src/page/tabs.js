@@ -50,7 +50,7 @@ function showTab(key) {
   grid.dataset.shows = key;
   drawMission();
   if (key === "chief") {
-    const s = $("scroll") || $("term");
+    const s = my(lanes.chief, "scroll") || my(lanes.chief, "term");
     if (s) s.scrollTop = s.scrollHeight;
   } else if (fleetEl) fleetEl.scrollTop = mtab.scrolled[key] || 0;
 }

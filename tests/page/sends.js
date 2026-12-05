@@ -122,13 +122,13 @@ module.exports = {
     const v = await t.open("#bullpen/BP-34", { ...held(), stage: { holding: "act", more: true, earlier: [{ ...you("e", "yes"), at: iso(90) }] } });
     await says(v, "yes");
     await v.run(() => document.getElementById("earlier").click());
-    await v.sees("earlier came", () => chat.items[0].id, "e");
+    await v.sees("earlier came", () => lanes.main.chat.items[0].id, "e");
     t.is("still a bubble", await v.count("[data-send]"), 1);
     const w = await t.open("#bullpen/BP-34", { chat: [...CHAT, { ...you("old", "yes"), at: iso(9) }], stage: { holding: "chat" } });
     await says(w, "yes");
     t.is("sent while its chat is read", [await w.count("[data-send]"), await w.posts()], [1, ['bullpen/BP-34/tell {"text":"yes"}']]);
     await w.run(() => stage.release());
-    await w.sees("read", () => chat.state, "ok");
+    await w.sees("read", () => lanes.main.chat.state, "ok");
     t.is("both", await w.run(mine, "yes"), 2);
   },
 
@@ -139,7 +139,7 @@ module.exports = {
       await says(v, "yes");
       await v.run((c) => { stage.chat = c; }, [...CHAT, { ...you("old", "yes"), at: server(-60e3) }, { ...you("y", "yes"), at: server(0) }]);
       await v.run(() => stage.release());
-      await v.sees("read", () => [chat.state, sends.length], ["ok", 0]);
+      await v.sees("read", () => [lanes.main.chat.state, sends.length], ["ok", 0]);
       t.is(`${behind} ms behind: the old one, and the one sent`, [await v.run(mine, "yes"), await v.count("[data-send]")], [2, 0]);
     }
   },
@@ -153,7 +153,7 @@ module.exports = {
       await says(v, "yes");
       await v.run((c) => { stage.chat = c; }, [...CHAT, { ...you("old", "yes"), at: iso(1) }, { ...you("y", "yes"), at: iso(0) }]);
       await v.run(() => stage.release());
-      await v.sees(`${by} ms: read`, () => [chat.state, sends.length], ["ok", 0]);
+      await v.sees(`${by} ms: read`, () => [lanes.main.chat.state, sends.length], ["ok", 0]);
       t.is("the old one, and the one sent", [await v.run(mine, "yes"), await v.count("[data-send]")], [2, 0]);
     }
     const v = await t.open("#bullpen/BP-34");
@@ -287,7 +287,7 @@ module.exports = {
     await v.click("[data-again=retry]");
     await v.sees("sent", () => sends.map((s) => s.state), ["taken"]);
     await v.run(() => stage.release());
-    await v.sees("once", () => [chat.state, [...document.querySelectorAll("#col .me .bubble")].filter((e) => e.textContent === "x").length, sends.length], ["ok", 1, 0]);
+    await v.sees("once", () => [lanes.main.chat.state, [...document.querySelectorAll("#col .me .bubble")].filter((e) => e.textContent === "x").length, sends.length], ["ok", 1, 0]);
   },
 
   "One that may have been typed says so and why, and its Retry types it again, with another ID; its item settles it": async (t) => {
@@ -368,7 +368,7 @@ module.exports = {
     await v.go("#bullpen/BP-33/reviewer");
     await v.stage({ chat: [...CHAT, you("y", "hello")] });
     await v.go("#bullpen/BP-33");
-    await v.sees("read", () => [chat.state, document.querySelectorAll("[data-send]").length], ["ok", 0]);
+    await v.sees("read", () => [lanes.main.chat.state, document.querySelectorAll("[data-send]").length], ["ok", 0]);
     t.is("once", await v.run(mine, "hello"), 1);
   },
 

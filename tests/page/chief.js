@@ -17,29 +17,29 @@ module.exports = {
   "With no chief its column says so, and Start the chief runs bullpen chief up; once one runs, its chat is read": async (t) => {
     const v = await t.open("#mission", { size: WIDE });
     t.is("its note", await v.text(".chief-none b"), "No chief is running");
-    t.is("no chat drawn", await v.count(".chief #col"), 0);
+    t.is("no chat drawn", await v.count(".chief #chief-col"), 0);
     t.is("the stream watches it", await v.run(() => stage.opened.at(-1).includes("watch=chief")), true);
     t.is("no log", await v.count('[data-m="chief-log"]'), 0);
     await v.click('[data-chief="start"]');
     await v.sees("Start", () => stage.posts, ["chief/start {}"]);
     await v.snapshot(withChief("working"));
-    await v.sees("its chat", () => [!!document.querySelector(".chief #col .say"), stage.reads.at(-1)], [true, "/api/chat/chief?"]);
+    await v.sees("its chat", () => [!!document.querySelector(".chief #chief-col .say"), stage.reads.at(-1)], [true, "/api/chat/chief?"]);
     t.is("the inbox as it was", await v.count(".ib"), 5);
     await v.snapshot(withChief("gone"));
-    t.is("gone, it has Start, and its box is off", [await v.run(buttons, ".chief-h"), await v.run(() => document.getElementById("say").disabled)],
+    t.is("gone, it has Start, and its box is off", [await v.run(buttons, ".chief-h"), await v.run(() => document.getElementById("chief-say").disabled)],
       [["Start", "Hold", ">_", "✕", ""], true]);
   },
 
   "Its chat is any agent's: its box types to it, >_ is its screen, and what it did, from its log, is between what it said": async (t) => {
     const v = await t.open("#mission", { size: WIDE, fleet: withChief("idle"), stage: { log: LOG } });
     t.is("its header", [await v.text(".chief-h .n"), await v.text(".chief-h .s")], ["Chief", "Idle"]);
-    t.is("its box", await v.run(() => document.getElementById("say").placeholder), "Ask the chief");
-    await v.sees("what it did, each where it did it", () => [...document.querySelectorAll("#col .did")].map((e) => [e.dataset.m, e.previousElementSibling.textContent.slice(0, 8)]),
+    t.is("its box", await v.run(() => document.getElementById("chief-say").placeholder), "Ask the chief");
+    await v.sees("what it did, each where it did it", () => [...document.querySelectorAll("#chief-col .did")].map((e) => [e.dataset.m, e.previousElementSibling.textContent.slice(0, 8)]),
       [["logged 100", "What's l"], ["logged 200", "Part 11."], ["logged 300", "THE LAST"]]);
     t.is("with its words, its link and what came of it", await v.run(() => { const e = document.querySelector('[data-m="logged 300"]');
       return [e.querySelector(".v").textContent, e.querySelector("a").getAttribute("href"), e.querySelector(".res").textContent]; }),
       ["Accepted bullpen BP-23 Find out why the frost alarm fired twice", "#bullpen/BP-23", "done"]);
-    await v.focus("#say");
+    await v.focus("#chief-say");
     await v.type("What's waiting?");
     await v.key("Enter");
     await v.sees("sent to it", () => stage.posts, ['chief/tell {"text":"What\'s waiting?"}']);
@@ -48,7 +48,7 @@ module.exports = {
       ["#mission/term", "Live from Rex: the chief's pane", true]);
     t.is("Mission's still there", await v.count(".mission-h"), 1);
     await v.click('.chief-h [data-m="term"]');
-    await v.sees("and back", () => [location.hash, !!document.querySelector(".chief #col")], ["#mission", true]);
+    await v.sees("and back", () => [location.hash, !!document.querySelector(".chief #chief-col")], ["#mission", true]);
   },
 
   "An ask's card says what the chief wants to do and why; its Accept asks first and then runs chief yes as you, and Not now says no": async (t) => {
@@ -164,7 +164,7 @@ module.exports = {
     const seen = () => document.getElementById("chief").getClientRects().length > 0;
     t.is("shut, with the button", [await v.run(seen), await v.text(".chief-btn")], [false, "Chief1"]);
     await v.key("c");
-    await v.sees("c opens it", () => [document.getElementById("chief").getClientRects().length > 0, document.activeElement.id], [true, "say"]);
+    await v.sees("c opens it", () => [document.getElementById("chief").getClientRects().length > 0, document.activeElement.id], [true, "chief-say"]);
     await v.key("Escape", "Escape");
     await v.sees("esc, out of the box and then shut", seen, false);
     await v.click(".chief-btn");
@@ -174,7 +174,7 @@ module.exports = {
     const wide = await t.open("#mission", { size: WIDE, fleet: withChief("idle") });
     t.is("beside the fleet when there's room", [await wide.run(seen), await wide.run(() => document.querySelector(".chief-btn").getClientRects().length)], [true, 0]);
     await wide.key("c");
-    t.is("c to its box", await wide.at(), "say");
+    t.is("c to its box", await wide.at(), "chief-say");
   },
 
   "In a coordinator's chat, a message from the chief is the chief's": async (t) => {

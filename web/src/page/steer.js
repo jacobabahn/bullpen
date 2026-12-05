@@ -10,24 +10,26 @@ const NOW_DOES = "Send now cuts short what it's writing or reading; a command it
 // What was pressed, by the agent: {key (the item's), uid (its POST's ID), going, why, lost (it isn't
 // known: pressed again, it's the same POST)}. The last of each agent's.
 const steers = new Map();
-const steerKey = (item) => `${chat.key} ${item.id} ${item.text}`;
+const steerKey = (L, item) => `${L.chat.key} ${item.id} ${item.text}`;
 /** Is a Send now of this agent's on its way? A message waits for it, as for another message. */
 const steering = (agent) => !!(steers.get(agent) || {}).going;
 
-const queuedNow = () => (chat && chat.state === "ok" ? chat.items.filter((i) => i.kind === "queued") : []);
+const queuedNow = (L) => (L.chat && L.chat.state === "ok" ? L.chat.items.filter((i) => i.kind === "queued") : []);
 
 /** How many of what's queued were sent from here, to this agent: ⌘⏎ sends them along. One
  * queued by hand in the pane isn't counted, so it isn't sent by it. */
 function queuedHere(agent) {
-  const ids = new Set(queuedNow().map((i) => i.id));
-  return sends.filter((s) => s.agent === agent && s.to === (chat && chat.key) && s.item && ids.has(s.item.id)).length;
+  const L = laneReading(`${agent}/worker`);
+  if (!L) return 0;
+  const ids = new Set(queuedNow(L).map((i) => i.id));
+  return sends.filter((s) => s.agent === agent && s.to === L.chat.key && s.item && ids.has(s.item.id)).length;
 }
 
 /** A queued message's bubble: that it waits, or why it wasn't sent now, and Send now. */
-function queuedEl(item, sel) {
-  const all = queuedNow(), agent = keyOfTask(sel), last = all.at(-1) === item;
-  const st = steers.get(agent) || {}, mine = st.key === steerKey(item);
-  const sent = sends.find((s) => s.to === chat.key && s.item && s.item.id === item.id);
+function queuedEl(item, L) {
+  const sel = L.sel, all = queuedNow(L), agent = keyOfTask(sel), last = all.at(-1) === item;
+  const st = steers.get(agent) || {}, mine = st.key === steerKey(L, item);
+  const sent = sends.find((s) => s.to === L.chat.key && s.item && s.item.id === item.id);
   const why = mine && st.why ? st.why : sent && sent.now && waits(sent) ? `${upper(sent.said)}.` : "";
   const canNow = sel.who !== "reviewer"; // what's sent from a reviewer's chat goes to its worker
   return h("div", { class: "msg me queued", "data-queued": item.id, tabindex: "-1" }, h("div", {},
@@ -43,11 +45,11 @@ function queuedEl(item, sel) {
 const busy = (agent) => steering(agent) || sends.some((s) => s.agent === agent && ["waiting", "going"].includes(s.state));
 
 /** Send what's queued now: this one, and all that's shown as queued with it. Nothing is typed. */
-async function sendNow(id) {
-  const sel = route(), all = queuedNow(), item = all.find((i) => i.id === id);
+async function sendNow(L, id) {
+  const sel = L.sel, all = queuedNow(L), item = all.find((i) => i.id === id);
   if (!sel || !item || sel.who === "reviewer") return;
-  const agent = keyOfTask(sel), was = steers.get(agent) || {}, again = !!was.lost && was.key === steerKey(item);
-  const st = { key: steerKey(item), uid: again ? was.uid : newId(), going: true, why: "" };
+  const agent = keyOfTask(sel), was = steers.get(agent) || {}, again = !!was.lost && was.key === steerKey(L, item);
+  const st = { key: steerKey(L, item), uid: again ? was.uid : newId(), going: true, why: "" };
   steers.set(agent, st);
   drawSends(false);
   // none in as long as a message's answer may take is a lost one, so that messages go on
@@ -59,8 +61,8 @@ async function sendNow(id) {
   st.lost = !!out.lost || (again && !!out.bare);
   const took = out.ok && /^sent /.test(out.said || "");
   if (!took) st.why = st.lost ? "The server's answer didn't come, so it isn't known whether it was sent now." : out.unknown ? `It isn't known whether it was sent now: ${out.error}.` : `${upper(out.ok ? out.said : out.error || "it wasn't sent now")}.`.replace(/\.\.$/, ".");
-  const words = took ? `${upper(out.said)}.` : st.why, now = route();
-  if (now && keyOfTask(now) === agent) hear(words);
+  const words = took ? `${upper(out.said)}.` : st.why;
+  if (lanesOn().some((x) => keyOfTask(x.sel) === agent)) hear(words);
   else if (!took) toast(`${sel.id}: ${words}`, true);
   if (took) steers.delete(agent);
   drawSends(false);
@@ -69,5 +71,5 @@ async function sendNow(id) {
 
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-now]");
-  if (b && !b.disabled) sendNow(b.dataset.now);
+  if (b && !b.disabled) sendNow(laneOf(b), b.dataset.now);
 });

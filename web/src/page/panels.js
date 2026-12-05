@@ -30,7 +30,7 @@ function setPanel(key, on) {
   const off = panelsOff().filter((k) => k !== key);
   keep("panels-off", on ? off : [...off, key]);
   delete panels.data[key];
-  if (onMission()) watch(route());
+  if (onMission()) watch(lanes.chief);
   drawMission();
 }
 

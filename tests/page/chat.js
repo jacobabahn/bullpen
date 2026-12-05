@@ -15,7 +15,7 @@ const asks = () => {
   return f;
 };
 const items = (...more) => [...CHAT, ...more];
-const hint = (v) => v.text("#hint");
+const hint = (v) => v.run(() => my(laneNow(), "hint").textContent);
 const WIDE = { width: 1600, height: 900 };
 
 /** The brief's pill is as it should be. */
@@ -143,7 +143,7 @@ module.exports = {
 
   "A chat the server doesn't answer for is read again every 3 seconds, no sooner, its error shown meanwhile": async (t) => {
     const v = await t.open("#bullpen/BP-34", { clock: true, stage: { chatStatus: 502 } });
-    await v.sees("its error", () => chat.state, "error");
+    await v.sees("its error", () => lanes.main.chat.state, "error");
     await v.pass(2500);
     t.is("not yet", await v.run(() => stage.reads.length), 1);
     await v.stage({ holding: "chat" });
@@ -160,10 +160,10 @@ module.exports = {
 
   "A chat the stream brought while it couldn't be read stays, and isn't read again": async (t) => {
     const v = await t.open("#bullpen/BP-34", { clock: true, stage: { chatStatus: 502 } });
-    await v.sees("its error", () => chat.state, "error");
+    await v.sees("its error", () => lanes.main.chat.state, "error");
     await v.send("chat", { reset: true, items: CHAT, cursor: 5, transcript: "t", source: "recorded" });
     await v.pass(4000);
-    t.is("read once, shown", await v.run(() => [stage.reads.length, chat.state, document.getElementById("col").textContent.includes("THE LAST WORDS")]), [1, "ok", true]);
+    t.is("read once, shown", await v.run(() => [stage.reads.length, lanes.main.chat.state, document.getElementById("col").textContent.includes("THE LAST WORDS")]), [1, "ok", true]);
   },
 
   "A stream quiet for 40 seconds, or one the server refused, is opened again from the last event heard": async (t) => {
@@ -306,7 +306,7 @@ module.exports = {
   "The chat stays at its end as the hint under the message box grows and shrinks; scrolled up, it stays where it is": async (t) => {
     for (const size of ["wide", "small", "phone"]) {
       const v = await t.open("#bullpen/BP-26", { size }), high = () => document.getElementById("hint").offsetHeight;
-      const hint = (text) => v.run((x) => { act.hint = x && { text: x }; drawHint(); }, text);
+      const hint = (text) => v.run((x) => { lanes.main.hint = x && { text: x }; drawHint(lanes.main); }, text);
       const was = await v.run(high);
       await hint("A longer hint. ".repeat(30));
       t.is(`${size}: it grew, and the end is in sight`, [await v.run(high) > was, await v.atEnd()], [true, true]);
@@ -332,19 +332,19 @@ module.exports = {
     const fleet = withChief("idle");
     for (const [hash, says] of [["#bullpen/BP-34", "⏎ queues · ⌘⏎ sends now"], ["#bullpen/BP-26", "⏎ sends"], ["#mission", "⏎ sends · c chief"]]) {
       const v = await t.open(hash, { size: hash === "#mission" ? WIDE : "small", fleet });
-      t.is(hash, [await hint(v), await v.run(() => document.getElementById("hint").getClientRects().length)], [says, 1]);
+      t.is(hash, [await hint(v), await v.run(() => my(laneNow(), "hint").getClientRects().length)], [says, 1]);
     }
     const v = await t.open("#mission", { size: WIDE, fleet: withChief("working") });
-    t.is("the chief working", [await hint(v), await v.run(() => document.getElementById("hint").offsetHeight < 32)], ["⏎ queues · ⌘⏎ sends now · c chief", true]);
+    t.is("the chief working", [await hint(v), await v.run(() => my(laneNow(), "hint").offsetHeight < 32)], ["⏎ queues · ⌘⏎ sends now · c chief", true]);
   },
 
   "On a phone no keys are under a composer; what came of a send, a warning, and why the box won't take one are": async (t) => {
-    const seen = () => { const e = document.getElementById("hint"); return e.getClientRects().length ? e.textContent : ""; };
-    const said = (v, x) => v.run((y) => { act.hint = y; drawHint(); }, x);
+    const seen = () => { const e = my(laneNow(), "hint"); return e.getClientRects().length ? e.textContent : ""; };
+    const said = (v, x) => v.run((y) => { laneNow().hint = y; drawHint(laneNow()); }, x);
     for (const hash of ["#bullpen/BP-34", "#bullpen/BP-26", "#bullpen/c4", "#bullpen/BP-33/reviewer", "#mission"]) {
       const v = await t.open(hash, { size: "phone", fleet: withChief("working") });
       if (hash === "#mission") await v.click("#tab-chief");
-      t.is(`${hash}: no keys`, [await v.run(seen), await v.count("#say")], ["", 1]);
+      t.is(`${hash}: no keys`, [await v.run(seen), await v.count(".composer textarea")], ["", 1]);
       await said(v, { text: "Sent to it." });
       t.is(`${hash}: what came of it`, await v.run(seen), "Sent to it.");
       await said(v, { text: "Not sent: its input has words.", warn: true });

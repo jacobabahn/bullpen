@@ -39,6 +39,7 @@ function standIn({ fleet: first, chat, mission, storage, refuse, now }) {
   for (const [k, v] of Object.entries(storage || {})) if (localStorage.getItem(k) === null) localStorage.setItem(k, v);
   const stage = window.stage = {
     fleet: first, chat, mission, more: false, source: "recorded",
+    chiefChat: null, // the chief's chat, when it isn't `chat`
     posts: [], // each action posted, as "bullpen/BP-3/accept {}"; any other POST by its path after /api/, as "later/orchard/L7/keep {}"
     ids: [], // the ID each message was posted with, in order
     answer: { ok: true, said: "" }, // what an action answers; a number, that status with no body; null, nothing: the request is lost
@@ -60,7 +61,7 @@ function standIn({ fleet: first, chat, mission, storage, refuse, now }) {
     streams: new Set(), // the ones open now
     page: "v1", // the version of the page the server has: the one it's loaded with
     run: "1", // the server's run, the first part of an event's id
-    send(name, data) { for (const s of stage.streams) s.say(name, data); },
+    send(name, data, to = "") { for (const s of stage.streams) if (s.url.includes(to)) s.say(name, data); }, // `to`: only the streams whose address has it
     snapshot(f) { stage.fleet = f; stage.send("fleet", f); },
     reconnecting() { for (const s of stage.streams) s.onerror(); },
     release() { stage.holding = ""; for (const go of stage.held.splice(0)) go(); },
@@ -86,7 +87,8 @@ function standIn({ fleet: first, chat, mission, storage, refuse, now }) {
       await wait("chat");
       if (stage.chatStatus !== 200) return json(stage.chatStatus === 404 ? null : { error: "No." }, stage.chatStatus);
       if (u.includes("before=")) return json({ items: stage.earlier, more: false });
-      return json({ agent: { title: "", who: "worker" }, source: stage.source, items: stage.chat, cursor: 70, transcript: "t", more: stage.more });
+      const items = at === "/api/chat/chief" && stage.chiefChat ? stage.chiefChat : stage.chat;
+      return json({ agent: { title: "", who: "worker" }, source: stage.source, items, cursor: 70, transcript: "t", more: stage.more });
     }
     if (at.startsWith("/api/diff/")) return json(stage.diff);
     if (at.startsWith("/api/chief/log")) {
@@ -192,7 +194,8 @@ class View {
   // ---------- waiting ----------
   /** Until a page just loaded has drawn its snapshot and its chat. */
   async drawn() {
-    await this.p.waitForFunction(() => fleet && live && shown === keyOf(route()) && (!route() || (chat && (chat.state !== "loading" || stage.holding === "chat"))));
+    await this.p.waitForFunction(() => fleet && live && shown === keyOf(route())
+      && lanesOn().every((L) => L.chat && (L.chat.state !== "loading" || stage.holding === "chat")));
     await this.settle();
   }
   /** Until what's on its way (an address, an answer, a frame) has come: for a check that
@@ -236,7 +239,7 @@ class View {
   row(id, dir = "/state/bullpen/c4") { return this.click(rowOf(id, dir)); }
   go(hash) {
     return this.run((x) => { location.hash = x; }, hash).then(() => this.sees(`the address ${hash} is drawn`,
-      () => shown === keyOf(route()) && shownView === (route() || {}).view, true));
+      () => shown === keyOf(route()) && (!route() || (onMission() ? lanes.chief : lanes.main).sel.view === route().view), true));
   }
   async size(width, height) {
     await this.p.setViewportSize({ width, height });
@@ -247,7 +250,7 @@ class View {
     await this.run((x) => stage.snapshot(x), f);
     await this.settle();
   }
-  send(name, data) { return this.run(([n, d]) => stage.send(n, d), [name, data]); }
+  send(name, data, to) { return this.run(([n, d, w]) => stage.send(n, d, w), [name, data, to]); }
   /** A snapshot in which a task is another status, or has other fields. */
   async task(id, change, f) {
     const now = f || await this.run(() => stage.fleet);

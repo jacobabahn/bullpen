@@ -1,5 +1,5 @@
-// The composer: tell (a worker; in a reviewer's chat, still its worker) or say (a
-// coordinator).
+// The composer, a lane's (lanes.js): tell (a worker; in a reviewer's chat, still its worker)
+// or say (a coordinator, or the chief).
 "use strict";
 
 /** Nothing to type to: not in the snapshot (yet), or closed. */
@@ -8,18 +8,19 @@ function offFor(sel) {
   return !r || r.group === "done";
 }
 
-function dock(sel, isCoord) {
+function dock(L) {
+  const sel = L.sel, isCoord = isCoordId(sel.id), id = (x) => L.pre + x;
   const to = isCoord ? `${sel.id}, ${sel.repo}'s coordinator` : `${sel.id}'s worker`;
-  const placeholder = act.instead ? "Tell it what to do instead" : isChief(sel) ? "Ask the chief" : `Message ${to}`;
+  const placeholder = L.instead ? "Tell it what to do instead" : isChief(sel) ? "Ask the chief" : `Message ${to}`;
   const off = offFor(sel);
-  return h("div", { class: "dock", id: "dock" }, h("div", { class: "col" },
-    sel.view === "term" ? h("div", { class: "keys", id: "keys", role: "group", "aria-label": "The prompt's keys", hidden: true }) : "",
-    h("div", { id: "strip" }, stripEl(rowFor(sel))),
-    sel.view === "term" ? h("div", { class: "sends", id: "sends" }, overBox(sel)) : "",
-    h("form", { class: "composer", id: "composer" },
-      boxEl(placeholder, off), takeEl(),
-      h("button", { class: "send", type: "submit", id: "send", "aria-label": "Send", disabled: true }, svg(ICON.up))),
-    hintEl(sel, off)));
+  return h("div", { class: "dock", id: id("dock") }, h("div", { class: "col" },
+    sel.view === "term" ? h("div", { class: "keys", id: id("keys"), role: "group", "aria-label": "The prompt's keys", hidden: true }) : "",
+    h("div", { id: id("strip") }, stripEl(rowFor(sel))),
+    sel.view === "term" ? h("div", { class: "sends", id: id("sends") }, overBox(L)) : "",
+    h("form", { class: "composer", id: id("composer") },
+      boxEl(L, placeholder, off), takeEl(L),
+      h("button", { class: "send", type: "submit", id: id("send"), "aria-label": "Send", disabled: true }, svg(ICON.up))),
+    hintEl(L, off)));
 }
 
 /** Does what the box types to work now, by the snapshot? */
@@ -28,13 +29,14 @@ function worksNow(sel) {
   return !!r && r.status === "working" && sel.who !== "reviewer";
 }
 
-function hintEl(sel, off) {
-  const why = act.hint ? act.hint.text
+function hintEl(L, off) {
+  const sel = L.sel;
+  const why = L.hint ? L.hint.text
     : off ? "It isn't running: there's nothing to type to."
-    : act.prompt && act.prompt.who === whoOf(sel) ? `Answer ${sel.view === "term" ? "its prompt with the keys" : "the card"} above first.`
+    : L.prompt && L.prompt.who === whoOf(sel) ? `Answer ${sel.view === "term" ? "its prompt with the keys" : "the card"} above first.`
     : "";
-  if (why) return h("div", { class: act.hint && act.hint.warn ? "hint warn" : "hint", id: "hint" }, why);
-  return h("div", { class: "hint keys-only", id: "hint" }, keysHint(sel));
+  if (why) return h("div", { class: L.hint && L.hint.warn ? "hint warn" : "hint", id: L.pre + "hint" }, why);
+  return h("div", { class: "hint keys-only", id: L.pre + "hint" }, keysHint(sel));
 }
 
 function keysHint(sel) {
@@ -42,70 +44,70 @@ function keysHint(sel) {
   return isChief(sel) ? `${send} · c chief` : sel.who === "reviewer" ? `${send} to its worker` : send;
 }
 
-function drawHint() {
-  const sel = route(), old = $("hint");
-  if (!sel || !old) return;
-  const toEnd = keepEnd();
-  old.replaceWith(hintEl(sel, offFor(sel)));
+function drawHint(L) {
+  const old = my(L, "hint");
+  if (!L.sel || !old) return;
+  const toEnd = keepEnd(L);
+  old.replaceWith(hintEl(L, offFor(L.sel)));
   toEnd(); // it may be more lines now, or fewer
 }
 
 // ----- the cursor in the message box -----
-/** Put the cursor in the message box. Whether it's there to be typed in. */
-function toBox() {
-  const ta = $("say");
+/** Put the cursor in the lane's message box. Whether it's there to be typed in. */
+function toBox(L) {
+  const ta = my(L, "say");
   if (!ta || ta.disabled) return false;
   ta.focus();
   return true;
 }
 /** Put it back there, unless the person has gone elsewhere meanwhile. */
-function backToBox() {
+function backToBox(L) {
   const on = document.activeElement;
-  if (!covered() && (onPage() || on === $("say") || on === $("send"))) toBox();
+  if (!covered() && (onPage() || on === my(L, "say") || on === my(L, "send"))) toBox(L);
 }
 /** Is something over the page that keeps the cursor from it? Not a question. */
 const covered = () => !["", "question"].includes(onTop());
 
 /** The dock again (its placeholder changed), keeping what's typed. */
-function drawDockAgain() {
-  const sel = route(), old = $("dock");
-  if (!sel || !old) return;
-  const typed = $("say").value;
-  old.replaceWith(dock(sel, isCoordId(sel.id)));
-  $("say").value = typed;
-  backToBox();
-  sized();
-  drawKeys();
+function drawDockAgain(L) {
+  const old = my(L, "dock");
+  if (!L.sel || !old) return;
+  const typed = my(L, "say").value;
+  old.replaceWith(dock(L));
+  my(L, "say").value = typed;
+  backToBox(L);
+  sized(L);
+  drawKeys(L);
 }
 
 /** The textarea as tall as what's in it (app.css has its least and most), and Send only with words. */
-function sized() {
-  const ta = $("say");
+function sized(L) {
+  const ta = my(L, "say");
   if (!ta) return;
-  const toEnd = keepEnd();
+  const toEnd = keepEnd(L);
   ta.style.height = ""; // through the CSSOM: the page has no style attributes
   if (ta.value) ta.style.height = `${ta.scrollHeight}px`;
   toEnd(); // the taller it is, the less room there's above
-  $("send").disabled = ta.disabled || !ta.value.trim();
-  drawSuggest();
+  my(L, "send").disabled = ta.disabled || !ta.value.trim();
+  drawSuggest(L);
 }
 
-/** Send what's in the box (now: a working agent takes it in at once): it's empty at once, and
- * the cursor stays in it. */
-function sendTell(now = false) {
-  const sel = route(), ta = $("say");
+/** Send what's in the lane's box (now: a working agent takes it in at once): it's empty at
+ * once, and the cursor stays in it. */
+function sendTell(L, now = false) {
+  const sel = L.sel, ta = my(L, "say");
   if (!sel || !ta || ta.disabled || !ta.value.trim()) return;
   const raw = ta.value;
   ta.value = "";
-  suggest.away = true; // it answered what was said before this: not for the box just emptied
-  if (act.instead) {
-    act.instead = false;
-    drawDockAgain();
+  L.suggest.away = true; // it answered what was said before this: not for the box just emptied
+  if (L.instead) {
+    L.instead = false;
+    drawDockAgain(L);
   }
-  act.hint = null;
-  drawHint();
-  sized();
-  backToBox();
+  L.hint = null;
+  drawHint(L);
+  sized(L);
+  backToBox(L);
   sendFrom(sel, "tell", raw, undefined, now);
 }
 

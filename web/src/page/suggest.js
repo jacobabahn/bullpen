@@ -3,106 +3,106 @@
 // text, to edit or send: it's never sent from here. Esc puts it away.
 "use strict";
 
-const suggest = {
-  text: "", // the one heard last for what's shown, "" for none
-  away: false, // Esc put it away, or a message was sent: until it goes, or another comes
-  said: "", // the one a screen reader heard last
-  key: "", // the key that took it, while it's down
-};
+// Each lane's (lanes.js) `suggest`: {text: the one heard last for its chat, "" for none; away:
+// Esc put it away, or a message was sent, until it goes or another comes; said: the one a screen
+// reader heard last}.
+let takeKey = ""; // the key that took one, while it's down
 const COARSE = matchMedia("(pointer: coarse)"); // app.css's touch rules
 
 const saidEl = h("div", { class: "hear", id: "suggested", role: "status", "aria-live": "polite" });
 document.body.append(saidEl);
 
 /** The box's part of the dock: the textarea, and what's suggested over it. */
-function boxEl(placeholder, off) {
-  return h("div", { class: "box", id: "box" },
-    h("textarea", { rows: "1", id: "say", placeholder, "data-ph": placeholder, "aria-label": placeholder, disabled: off, enterkeyhint: "send" }),
-    h("div", { class: "suggest", id: "suggest", "aria-hidden": "true", hidden: true }));
+function boxEl(L, placeholder, off) {
+  return h("div", { class: "box", id: L.pre + "box" },
+    h("textarea", { rows: "1", id: L.pre + "say", placeholder, "data-ph": placeholder, "aria-label": placeholder, disabled: off, enterkeyhint: "send" }),
+    h("div", { class: "suggest", id: L.pre + "suggest", "aria-hidden": "true", hidden: true }));
 }
 /** Its "Tab", which is also the button a finger presses. Not one of Tab's own stops: Tab in the box is it. */
-function takeEl() {
-  return h("button", { class: "take", id: "take", type: "button", tabindex: "-1", "aria-label": "Use the suggested message", hidden: true },
+function takeEl(L) {
+  return h("button", { class: "take", id: L.pre + "take", type: "button", tabindex: "-1", "aria-label": "Use the suggested message", hidden: true },
     h("span", { class: "kbd" }, "Tab"), h("span", { class: "use" }, "Use"));
 }
 
 /** What the empty box shows, "" for nothing: not while something else is asked for there,
  * nor over a prompt that comes first. */
-function suggested() {
-  const ta = $("say");
-  if (!ta || ta.disabled || ta.value || suggest.away || act.instead) return "";
-  return act.prompt && act.prompt.who !== "reviewer" ? "" : suggest.text;
+function suggested(L) {
+  const ta = my(L, "say");
+  if (!ta || ta.disabled || ta.value || L.suggest.away || L.instead) return "";
+  return L.prompt && L.prompt.who !== "reviewer" ? "" : L.suggest.text;
 }
 
 /** Draw what's suggested, or that nothing is. The box keeps its label and what's in it. */
-function drawSuggest() {
-  const ta = $("say"), over = $("suggest");
+function drawSuggest(L) {
+  const ta = my(L, "say"), over = my(L, "suggest"), sug = L.suggest;
   if (!ta || !over) return;
-  const text = suggested(), was = over.hidden ? "" : over.textContent;
+  const text = suggested(L), was = over.hidden ? "" : over.textContent;
   if (text !== was) {
-    const toEnd = keepEnd();
+    const toEnd = keepEnd(L);
     over.textContent = text;
-    over.hidden = $("take").hidden = !text;
-    $("box").classList.toggle("suggests", !!text);
+    over.hidden = my(L, "take").hidden = !text;
+    my(L, "box").classList.toggle("suggests", !!text);
     ta.placeholder = text ? "" : ta.dataset.ph;
     toEnd(); // one of two lines is taller
   }
-  if (text && text !== suggest.said) {
-    suggest.said = text;
+  if (text && text !== sug.said) {
+    sug.said = text;
     saidEl.textContent = COARSE.matches ? `Suggested message: ${text}` : `Suggested message: ${text}. Tab takes it, Escape puts it away.`;
-  } else if (!suggest.text) suggest.said = saidEl.textContent = "";
+  } else if (!sug.text && sug.said) sug.said = saidEl.textContent = "";
 }
 
-/** The watched agent's suggestion, or null once it's gone. */
-function heardSuggestion(e) {
+/** The suggestion for the lane's agent, or null once it's gone. */
+function heardSuggestion(L, e) {
   let s;
   try { s = JSON.parse(e.data); } catch (err) { return; }
   const text = typeof s === "string" ? s : "";
-  if (text !== suggest.text) suggest.away = false;
-  suggest.text = text;
-  drawSuggest();
+  if (text !== L.suggest.text) L.suggest.away = false;
+  L.suggest.text = text;
+  drawSuggest(L);
 }
 
 /** Put it in the box, the cursor at its end. Whether there was one. */
-function takeSuggestion() {
-  const text = suggested(), ta = $("say");
+function takeSuggestion(L) {
+  const text = suggested(L), ta = my(L, "say");
   if (!text) return false;
   ta.value = text;
   ta.focus();
   ta.setSelectionRange(text.length, text.length);
-  if (act.hint) {
-    act.hint = null;
-    drawHint();
+  if (L.hint) {
+    L.hint = null;
+    drawHint(L);
   }
-  sized();
+  sized(L);
   return true;
 }
 /** Put it away until it goes, or another comes. Whether there was one. */
-function putAway() {
-  const was = suggested();
+function putAway(L) {
+  const was = suggested(L);
   if (!was) return false;
-  suggest.away = true;
-  drawSuggest();
+  L.suggest.away = true;
+  drawSuggest(L);
   return true;
 }
 /** What's shown is another chat, whose own isn't heard yet. */
-function noSuggestion() {
-  Object.assign(suggest, { text: "", away: false, key: "" });
-  drawSuggest();
+function noSuggestion(L) {
+  Object.assign(L.suggest, { text: "", away: false });
+  takeKey = "";
+  drawSuggest(L);
 }
 
-/** A key in the box that takes it: Tab or →, with nothing held. Whether it did; the same
+/** A key in a box that takes it: Tab or →, with nothing held. Whether it did; the same
  * key, held on, does nothing more. */
 function takesSuggestion(e) {
-  if (e.target.id !== "say" || !["Tab", "ArrowRight"].includes(e.key)) return false;
+  if (!isBox(e.target) || !["Tab", "ArrowRight"].includes(e.key)) return false;
   if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || e.keyCode === 229) return false;
-  if (e.repeat) return suggest.key === e.key;
-  suggest.key = takeSuggestion() ? e.key : "";
-  return !!suggest.key;
+  if (e.repeat) return takeKey === e.key;
+  takeKey = takeSuggestion(laneOf(e.target)) ? e.key : "";
+  return !!takeKey;
 }
 document.addEventListener("keyup", (e) => {
-  if (e.key === suggest.key) suggest.key = "";
+  if (e.key === takeKey) takeKey = "";
 });
 document.addEventListener("click", (e) => {
-  if (e.target.closest("#take")) takeSuggestion();
+  const take = e.target.closest(".take");
+  if (take) takeSuggestion(laneOf(take));
 });

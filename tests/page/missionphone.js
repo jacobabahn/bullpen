@@ -21,9 +21,9 @@ module.exports = {
     t.is("Chief", await v.run(seen, SHOWN), ["chief"]);
     t.is("the chat as wide as the phone, no ✕, at its end", await v.run(() => [document.getElementById("chief").offsetWidth,
       document.querySelector(".chief-shut").getClientRects().length]), [390, 0]);
-    await v.sees("at its end", () => { const b = document.getElementById("scroll"); return b.scrollHeight - b.scrollTop - b.clientHeight < 2; }, true);
+    await v.sees("at its end", () => { const b = document.getElementById("chief-scroll"); return b.scrollHeight - b.scrollTop - b.clientHeight < 2; }, true);
     t.is("its box at the bottom, above the home indicator's room", await v.run(() => {
-      const d = document.querySelector(".chief .dock"), say = document.getElementById("say").getBoundingClientRect();
+      const d = document.querySelector(".chief .dock"), say = document.getElementById("chief-say").getBoundingClientRect();
       return [Math.round(d.getBoundingClientRect().bottom), say.bottom < innerHeight - 10, parseFloat(getComputedStyle(d).paddingBottom) >= 14];
     }), [664, true, true]);
     await v.click("#tab-panels");
@@ -56,7 +56,7 @@ module.exports = {
     t.is("← to the last", await v.at(), "tab panels");
     await v.run(() => document.activeElement.blur());
     await v.key("c");
-    await v.sees("c: Chief, the cursor in its box", () => [document.querySelector(".mtab[aria-selected=true]").dataset.tab, document.activeElement.id], ["chief", "say"]);
+    await v.sees("c: Chief, the cursor in its box", () => [document.querySelector(".mtab[aria-selected=true]").dataset.tab, document.activeElement.id], ["chief", "chief-say"]);
     await v.click("#tab-inbox");
     await v.click('.askrow[data-m="ib ask A3"] .d');
     await v.sees("an ask about no task opens Chief, where its card is", () => [location.hash,

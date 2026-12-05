@@ -43,7 +43,9 @@ code { font: .86em/1.4 var(--mono); background: var(--hover); padding: .08em .35
 
 .btn.show-col { display: none; gap: 6px; padding: 0 8px; color: var(--ink-2); flex: none; }
 .btn.show-side { margin-left: -10px; order: -2; }
-.show-col .chip { height: 20px; padding: 0 7px; font-size: 12px; font-weight: 600; }
+.show-col .chip, .to-mission .chip { height: 20px; padding: 0 7px; font-size: 12px; font-weight: 600; }
+.btn.to-mission { gap: 6px; padding: 0 10px 0 4px; margin-left: -8px; color: var(--ink-2); flex: none; text-decoration: none; order: -1; }
+.to-mission > svg { width: 18px; height: 18px; }
 @media (min-width: 721px) {
   .side-away .app { grid-template-columns: 0 minmax(0, 1fr); }
   .side-away .side { visibility: hidden; }

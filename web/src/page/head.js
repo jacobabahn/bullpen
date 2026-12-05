@@ -20,7 +20,7 @@ function header(sel, r) {
     names(title, sel.repo) ? "" : h("span", {}, sel.repo),
     roleFor(sel, r) ? h("span", {}, roleFor(sel, r)) : ""].filter(Boolean);
   const kind = r ? markFor(r) : "done";
-  return h("header", { class: "head" }, showSideBtn(),
+  return h("header", { class: "head" }, showSideBtn(), lanes.chief.sel ? toMissionEl() : null,
     h("a", { class: "back", href: "#", "aria-label": "All coordinators and tasks" }, svg(ICON.back)),
     h("span", { class: "head-mark" }, mark(kind)),
     h("div", { class: "head-main" },
@@ -32,6 +32,15 @@ function header(sel, r) {
       h("button", { class: "btn icon-btn", type: "button", "data-m": "term", "aria-pressed": String(term), "aria-label": "The pane's screen",
         title: term ? "Back to the chat" : "The pane's screen" }, h("span", { class: "mono" }, ">_")),
       moreEl(r)));
+}
+
+/** Beside the chief: back to the fleet, with what needs you or stopped on it, as the sidebar's
+ * counts have them, for the sidebar may be hidden. */
+function toMissionEl() {
+  const n = tally(rows), waits = KINDS.slice(0, 2).filter((k) => n[k]), words = waits.map((k) => countWords(k, n[k])).join(", ");
+  return h("a", { class: "btn ghost to-mission", href: MISSION, "data-m": "to-mission", title: "Back to Mission (m, esc)",
+    "aria-label": words ? `Back to Mission: ${words}` : "Back to Mission", "aria-keyshortcuts": "m" },
+    svg(ICON.back), h("span", {}, "Mission"), waits.map((k) => h("span", { class: `chip ${k}`, "data-m": k }, h("i"), h("span", { class: "num" }, n[k]))));
 }
 
 function statusClass(st) {
@@ -76,11 +85,12 @@ function moreEl(r) {
 /** The header and the strip again (the snapshot changed, an action started or ended), in
  * place: what's pressed, the keyboard's place and the open menu aren't lost to it. */
 function drawHead() {
-  const sel = route(), old = document.querySelector(".head");
-  if (isChief(sel)) return drawMission();
+  if (onMission()) return drawMission();
+  drawChief();
+  const sel = lanes.main.sel, old = document.querySelector(".head");
   if (!sel || !old) return;
   const on = document.activeElement, inMenu = !!on && !!on.closest("#menu");
-  const toEnd = keepEnd(), r = rowFor(sel);
+  const toEnd = keepEnd(lanes.main), r = rowFor(sel);
   patch(old, header(sel, r));
   drawStrip(r);
   toEnd();
@@ -129,9 +139,26 @@ function menuKey(e) {
 
 document.addEventListener("click", (e) => {
   if (e.target.closest("#more")) return openMenu(!menuOn);
-  const term = e.target.closest('.head [data-m="term"], .chief-h [data-m="term"]'), sel = term && route();
-  if (sel) location.hash = hashOf(sel.repo, sel.id, isCoordId(sel.id) ? "worker" : sel.who, sel.view === "term" ? "chat" : "term");
+  const term = e.target.closest('.head [data-m="term"], .chief-h [data-m="term"]'), L = term && laneOf(term);
+  if (L && L.sel) toView(L, L.sel.view === "term" ? "chat" : "term");
+  const link = e.target.closest("a[data-view]");
+  if (link && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+    e.preventDefault();
+    toView(laneOf(link), link.dataset.view);
+  }
 });
+
+/** Show the lane's chat or its screen: the address says which, but for the chief's beside a
+ * chat, whose address is the chat's. */
+function toView(L, view) {
+  const sel = L.sel;
+  if (!sel || sel.view === view) return;
+  if (L === lanes.chief && !onMission()) {
+    chief.view = view;
+    return picked();
+  }
+  location.hash = hashOf(sel.repo, sel.id, isCoordId(sel.id) ? "worker" : sel.who, view);
+}
 document.addEventListener("pointerdown", (e) => {
   if (menuOn && !e.target.closest(".more")) openMenu(false);
 });

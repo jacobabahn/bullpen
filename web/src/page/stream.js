@@ -1,60 +1,69 @@
-// The event stream (/events): the snapshot and what's shown, kept up to date.
+// The event streams (/events), one for each chat shown (lanes.js): the snapshot, and each
+// chat, kept up to date.
 "use strict";
 
-let lastId = ""; // the last event's id, on whatever stream: one opened again goes on from there
-let heardAt = 0; // when the stream was last heard, or opened: the server pings it every 15 s
-let watched; // the key of what the stream watches, once there's one
-let reread; // the timer that reads a chat again that couldn't be
 let hiddenAt = 0; // when the page was hidden (the phone slept, another tab)
 const QUIET = 40 * 1000; // a stream quiet for this long is dead, whatever the browser says
 const ASLEEP = 5 * 1000; // hidden for this long, the phone may have cut it without saying
 
-/** Open the event stream for what's shown, from where the last one got to (`last`, and
- * the chat's `cursor`): the server sends what was missed, or a fresh snapshot and the
- * chat whole when that's too old. One that drops reconnects by itself, from its own last
- * event; one the server refused (a 502 while bullpen web restarts) is opened again here. */
-function watch(sel, dropped = false) {
-  if (stream) stream.close();
-  clearTimeout(retry);
-  if (dropped) noWorking();
-  heardAt = Date.now();
-  const key = keyOf(sel), q = [];
-  watched = key;
+/** What a lane's stream is opened for: its chat, its screen, and on Mission the panels. */
+function aimFor(L) {
+  const sel = L.sel, q = [];
   if (isChief(sel)) q.push("watch=chief");
   else if (sel) q.push(`watch=${enc(sel.repo)}/${enc(sel.id)}${isCoordId(sel.id) ? "" : "/" + sel.who}`);
   if (sel && sel.view === "term") q.push("screen=1");
-  if (onMission() && panelQuery()) q.push(`panels=${panelQuery()}`);
+  if (L === lanes.chief && onMission() && panelQuery()) q.push(`panels=${panelQuery()}`);
+  return q.join("&");
+}
+
+/** Open the lane's event stream, from where its last one got to (`last`, and the chat's
+ * `cursor`): the server sends what was missed, or a fresh snapshot and the chat whole when
+ * that's too old. One that drops reconnects by itself, from its own last event; one the
+ * server refused (a 502 while bullpen web restarts) is opened again here. Only the lead
+ * lane's hears what's for the whole page. */
+function watch(L, dropped = false) {
+  if (L.stream) L.stream.close();
+  clearTimeout(L.retry);
+  if (dropped) noWorking(L);
+  L.heardAt = Date.now();
+  const sel = L.sel, key = keyOf(sel), chat = L.chat, q = [];
+  L.aim = aimFor(L);
+  L.watched = key;
+  if (L.aim) q.push(L.aim);
   if (sel && chat && chat.key === key && chat.state === "ok" && chat.cursor != null) {
     q.push(`cursor=${chat.cursor}`);
     if (chat.transcript) q.push(`transcript=${enc(chat.transcript)}`);
     if (chat.source) q.push(`source=${enc(chat.source)}`);
   }
-  if (lastId) q.push(`last=${enc(lastId)}`);
+  if (L.lastId) q.push(`last=${enc(L.lastId)}`);
   const mine = new EventSource("/events" + (q.length ? "?" + q.join("&") : ""));
-  stream = mine;
-  mine.onopen = () => {
-    live = true;
-    heardAt = Date.now();
+  L.stream = mine;
+  const leads = () => lead() === L;
+  const heard = (on) => {
+    if (!leads()) return;
+    live = on;
     drawSide();
     drawUpdate();
-    const unread = dropped && chat && chat.key === key && chat.state === "error";
+  };
+  mine.onopen = () => {
+    L.heardAt = Date.now();
+    heard(true);
+    const unread = dropped && L.chat && L.chat.key === key && L.chat.state === "error";
     dropped = false;
-    if (unread) openChat(route(), true);
+    if (unread) openChat(L, true);
   };
   mine.onerror = () => {
-    live = false;
     dropped = true;
-    noWorking();
-    drawSide();
-    drawUpdate();
-    if (mine.readyState === EventSource.CLOSED && stream === mine) retry = setTimeout(() => watch(route(), true), 3000);
+    noWorking(L);
+    heard(false);
+    if (mine.readyState === EventSource.CLOSED && L.stream === mine) L.retry = setTimeout(() => watch(L, true), 3000);
   };
-  /** Hear an event: of what's shown only (the stream of the chat before stays open while
-   * a chat is read), unless it's for any page. */
+  /** Hear an event: of the chat the lane shows only (the stream of the chat before stays
+   * open while a chat is read), unless it's for the whole page. */
   const on = (name, any, hear) => mine.addEventListener(name, (e) => {
-    heardAt = Date.now();
-    heardId(e.lastEventId);
-    if (any || key === keyOf(route())) hear(e);
+    L.heardAt = Date.now();
+    heardId(L, e.lastEventId);
+    if (any ? leads() : !!L.sel && key === keyOf(L.sel)) hear(e);
   });
   on("ping", true, () => {});
   on("fleet", true, (e) => {
@@ -66,33 +75,35 @@ function watch(sel, dropped = false) {
   on("mission", false, heardMission);
   on("asks", false, heardAsks);
   on("chief-log", false, heardLog);
-  on("prompt", false, heardPrompt);
-  on("suggestion", false, heardSuggestion);
-  on("working", false, heardWorking);
-  on("screen", false, (e) => heardScreen(key, e.data));
+  on("prompt", false, (e) => heardPrompt(L, e));
+  on("suggestion", false, (e) => heardSuggestion(L, e));
+  on("working", false, (e) => heardWorking(L, e));
+  on("screen", false, (e) => heardScreen(L, key, e.data));
   on("chat", false, (e) => {
+    const chat = L.chat;
     if (!chat || chat.key !== key || chat.state === "loading") return; // the stream opened once it's read sends this again
     let data;
     try { data = JSON.parse(e.data); } catch (err) { return; }
     // the chat drawn again from the start (it moved to another transcript): as /api/chat has it
     if (data.reset) {
-      clearTimeout(reread);
+      clearTimeout(L.reread);
       Object.assign(chat, { state: "ok", lost: false, items: [], more: !!data.more, source: data.source, why: data.why, agent: data.agent });
     }
     if (chat.state !== "ok") return;
     if (data.cursor != null) Object.assign(chat, { cursor: data.cursor, transcript: data.transcript });
-    merge(data.items || []);
-    drawSends(false);
+    merge(chat, data.items || []);
+    drawMission();
+    drawSendsIn(L, false);
   });
 }
 
 /** An event's id: its first part is the server's run. Another than before has forgotten
  * the actions the earlier one took, so none of them will end here; one it took itself,
  * before this stream was open, will. */
-function heardId(id) {
+function heardId(L, id) {
   if (!id) return;
   const run = id.split(".")[0];
-  if (run !== lastId.split(".")[0]) {
+  if (run !== L.lastId.split(".")[0]) {
     const forgotten = [...act.running].filter(([, r]) => r.id && r.id.split(".")[0] !== run);
     for (const [k] of forgotten) act.running.delete(k);
     if (forgotten.length) {
@@ -100,25 +111,29 @@ function heardId(id) {
       drawHead();
     }
   }
-  lastId = id;
+  L.lastId = id;
 }
 
-/** Read the chat, then open its stream from where it was read to, so nothing falls
+/** Read the lane's chat, then open its stream from where it was read to, so nothing falls
  * between the two. One the server didn't answer for is read again in 3 seconds (what's
  * shown stays meanwhile), or when a stream that dropped is back. */
-async function openChat(sel, again = false) {
-  const key = keyOf(sel);
-  clearTimeout(reread);
-  if (!(await readChat(sel, again))) return;
-  const now = route(), c = chat;
-  if (!now || keyOf(now) !== key) return;
-  if (c.state === "ok" || watched !== key) watch(now);
-  if (c.lost) reread = setTimeout(() => chat === c && c.state === "error" && openChat(route(), true), 3000);
+async function openChat(L, again = false) {
+  const key = keyOf(L.sel);
+  clearTimeout(L.reread);
+  if (!(await readChat(L, again))) return;
+  const c = L.chat;
+  if (!L.sel || keyOf(L.sel) !== key) return;
+  if (c.state === "ok" || L.watched !== key) watch(L);
+  if (c.lost) L.reread = setTimeout(() => L.chat === c && c.state === "error" && openChat(L, true), 3000);
 }
 
-/** Open the stream again if it has been quiet too long to be open. */
+/** The lanes with a stream open. */
+const streaming = () => [lanes.main, lanes.chief].filter((L) => L.stream);
+
+/** Open a stream again if it has been quiet too long to be open. */
 function awake() {
-  if (!document.hidden && shown !== undefined && Date.now() - heardAt > QUIET) watch(route(), true);
+  if (document.hidden) return;
+  for (const L of streaming()) if (Date.now() - L.heardAt > QUIET) watch(L, true);
 }
 
 /** The page is seen again: a stream that dropped is opened at once, not when the browser
@@ -127,8 +142,11 @@ function seen() {
   if (document.hidden) return void (hiddenAt = Date.now());
   const slept = hiddenAt && Date.now() - hiddenAt > ASLEEP;
   hiddenAt = 0;
-  if (shown !== undefined && stream && (slept || stream.readyState !== EventSource.OPEN)) watch(route(), true);
+  for (const L of streaming()) if (slept || L.stream.readyState !== EventSource.OPEN) watch(L, true);
 }
+
+/** Every stream opened again: the browser's were closed (back from where it kept the page, or online again). */
+const watchAgain = () => streaming().forEach((L) => watch(L, true));
 
 function setFleet(f) {
   const first = !fleet || !!fleet.error;
@@ -142,6 +160,7 @@ function setFleet(f) {
   drawHead();
   chiefFleet();
   actFleet();
+  picked(); // the chief may be beside a chat now, or not
   if (first) drawSends(false); // a reply from before a load: whether its card went is known now
   drawUpdate();
   if (pal.on) drawPalette();

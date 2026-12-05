@@ -58,10 +58,9 @@ function missionHead() {
     h("div", { class: "head-acts" }, h("span", { class: "time num" }, when), chiefBtn(), panelsMenu(), tabsEl()), showChiefBtn());
 }
 
-function missionView() {
-  return [missionHead(), h("div", { class: "mgrid", "data-shows": mtab.on },
-    h("div", { class: "fleet", id: "fleet", role: "region", "aria-label": "The fleet" }, fleetEls()),
-    chiefGrip(), chiefEl())];
+/** Mission's part of the main part, beside the chief's column: its header and the fleet. */
+function missionLead() {
+  return [missionHead(), h("div", { class: "fleet", id: "fleet", role: "region", "aria-label": "The fleet" }, fleetEls())];
 }
 
 function fleetEls() {

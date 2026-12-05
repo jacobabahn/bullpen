@@ -148,7 +148,7 @@ module.exports = {
     await v.sees("at a prompt", () => document.getElementById("suggest").hidden, true);
     await v.send("prompt", null);
     await v.sees("the prompt gone", () => document.getElementById("suggest").hidden, false);
-    await v.run(() => { act.instead = true; drawDockAgain(false); });
+    await v.run(() => { lanes.main.instead = true; drawDockAgain(lanes.main); });
     t.is("instead", (await v.run(BOX)).slice(0, 3), ["", false, "Tell it what to do instead"]);
     const off = await t.open("#bullpen/BP-30");
     await off.send("suggestion", TEXT);

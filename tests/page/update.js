@@ -231,9 +231,9 @@ module.exports = {
       gone.repos[0].tasks[0].group = status === "done" ? "done" : "active";
       await w.p.addInitScript(() => { window.stage.fleet = { repos: [], error: "not read" }; });
       await loaded(w, () => w.p.reload());
-      t.is(`${status}: not known yet`, [await w.run(() => chat.state), await w.count("[data-send]")], ["ok", 1]);
+      t.is(`${status}: not known yet`, [await w.run(() => lanes.main.chat.state), await w.count("[data-send]")], ["ok", 1]);
       await w.snapshot(gone);
-      await w.sees(`${status}: gone`, () => [chat.state, document.querySelectorAll("[data-send]").length], ["ok", 0]);
+      await w.sees(`${status}: gone`, () => [lanes.main.chat.state, document.querySelectorAll("[data-send]").length], ["ok", 0]);
     }
   },
 

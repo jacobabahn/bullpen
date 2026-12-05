@@ -82,14 +82,26 @@ $("update-away").addEventListener("click", () => {
 $("update").addEventListener("mousedown", (e) => e.preventDefault());
 
 // ----- what's here, over a load -----
+let typedLeft = []; // what was typed in a box, kept over the load, until its chat is drawn (picked): the chief's beside a chat comes with the snapshot
+
+function typedBack() {
+  typedLeft = typedLeft.filter(([key, text]) => {
+    const L = laneShowing(key), box = L && my(L, "say");
+    if (!box) return !fleet;
+    box.value = text;
+    sized(L);
+    return false;
+  });
+}
 const OVER = "over a load"; // its name in the tab's storage, there only from when the page goes to when it's back
 
-const typedNow = () => ($("say") ? $("say").value : "");
+/** What's typed in each chat's box, by its key: [[key, text]]. */
+const typedNow = () => lanesOn().filter((L) => my(L, "say")).map((L) => [keyOf(L.sel), my(L, "say").value]);
 const draftsNow = () => Object.entries(act.drafts).filter(([, text]) => text);
 /** Is there a line for this draft: its question is still asked, as far as that's known? */
 const draftAsked = (k) => !fleet || !!fleet.error || rows.some((r) => asksFor(r) && keyOfTask(r) === k);
 /** Is there anything here that a load without keeping it would lose? */
-const losable = () => !!typedNow().trim() || draftsNow().some(([k, text]) => text.trim() && draftAsked(k)) || sends.some((s) => s.state !== "taken");
+const losable = () => typedNow().some(([, text]) => text.trim()) || draftsNow().some(([k, text]) => text.trim() && draftAsked(k)) || sends.some((s) => s.state !== "taken");
 
 /** What's sent as the next page has it: what's on its way isn't answered here any more. */
 function asLeft(s) {
@@ -102,7 +114,7 @@ function asLeft(s) {
 /** Keep it in the tab. Whether it's kept. */
 function keepPage() {
   try {
-    sessionStorage.setItem(OVER, JSON.stringify({ v: 1, key: keyOf(route()), typed: typedNow(), drafts: draftsNow(), sends: sends.map(asLeft) }));
+    sessionStorage.setItem(OVER, JSON.stringify({ v: 2, typed: typedNow(), drafts: draftsNow(), sends: sends.map(asLeft) }));
     return true;
   } catch (e) {
     return false;
@@ -116,7 +128,7 @@ function forgetPage() {
 function readOver() {
   let k = null;
   try { k = JSON.parse(sessionStorage.getItem(OVER)); } catch (e) { /* none */ }
-  const whole = k && k.v === 1 && typeof k.typed === "string" && Array.isArray(k.drafts) && Array.isArray(k.sends);
+  const whole = k && k.v === 2 && Array.isArray(k.typed) && Array.isArray(k.drafts) && Array.isArray(k.sends);
   return whole ? k : null;
 }
 
@@ -131,13 +143,11 @@ if (keptOver) {
   for (const s of sends) if (s.end) setTimeout(() => drawSends(false), Math.max(0, s.end - Date.now()) + 50);
 }
 
-/** The page is drawn: the message box has its words again, and what was kept is here now.
+/** The page is drawn: each message box has its words again, and what was kept is here now.
  * Not before that: a load cut short leaves it for the next. */
 function pageBack() {
-  if (keptOver && keptOver.typed && $("say") && keyOf(route()) === keptOver.key) {
-    $("say").value = keptOver.typed;
-    sized();
-  }
+  typedLeft = keptOver ? keptOver.typed.filter((x) => Array.isArray(x) && typeof x[1] === "string" && x[1]) : [];
+  typedBack();
   forgetPage();
   window.addEventListener("pagehide", keepPage);
   window.addEventListener("pageshow", (e) => e.persisted && forgetPage()); // the browser kept the page itself

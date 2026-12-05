@@ -69,11 +69,12 @@ function drawStrip(r) {
   if (at) patchKids(at, [stripEl(r)]);
 }
 
-/** Before what's around the chat (or the screen) changes its height: a function that puts
- * it back at its end, if it's there now. */
-function keepEnd() {
-  const box = $("scroll") || $("term"), atEnd = box && box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-  return () => {
-    if (atEnd) box.scrollTop = box.scrollHeight;
-  };
+/** Before what's around a chat (or the screen) changes its height: a function that puts it
+ * back at its end, if it's there now; the lane's, or with none every chat's shown. */
+function keepEnd(L) {
+  const backs = (L ? [L] : lanesOn()).map((x) => {
+    const box = my(x, "scroll") || my(x, "term"), atEnd = box && box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    return () => atEnd && box.isConnected && (box.scrollTop = box.scrollHeight);
+  });
+  return () => backs.forEach((back) => back());
 }

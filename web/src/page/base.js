@@ -15,12 +15,8 @@ const $ = (id) => document.getElementById(id);
 // ---------- state ----------
 let fleet = null; // the latest snapshot
 let rows = []; // the coordinators and tasks, in the server's groups' order (rowsOf)
-let live = false; // the event stream is open
-let stream = null;
-let retry; // the timer that opens a refused stream again
-let shown; // the key of what's shown (keyOf), once something is
-let shownView; // and its view: "chat" or "term"
-let chat = null; // the chat shown: {key, state, items, more, source, why, agent, cursor, transcript, error, lost, turn}
+let live = false; // the event stream is open (the lead lane's: lanes.js)
+let shown; // the key of what the address shows (keyOf), once something is; the chats shown are lanes.js's
 const opened = new Set(); // the tool lines opened, by item ID
 const pal = { on: false, q: "", i: 0 };
 

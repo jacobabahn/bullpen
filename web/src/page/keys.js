@@ -19,11 +19,11 @@ const KEYS = [
     ["h l", "close or open its section (← → too, once in it)"],
     ["alt+↑ alt+↓", "on a header: move its section"],
     ["m", "Mission: the whole fleet"],
-    ["c", "on Mission: the chief's message box"],
+    ["c", "the chief's message box, on Mission or beside a chat"],
     ["n", "open the next that needs you"],
     ["⌘K", "jump to any row (or ctrl-K)"],
     ["[", "hide it, or show it again"],
-    ["]", "on Mission: hide the chief's column, or show it again"],
+    ["]", "on Mission or beside a chat: hide the chief's column, or show it again"],
   ]],
   ["The task that's open", [
     ["a", "accept it, or close a finished one: asks first"],
@@ -45,7 +45,7 @@ const KEYS = [
   ["Everywhere", [
     ["y", "yes to the question (not to Drop anyway)"],
     ["t", "the theme, and light or dark"],
-    ["esc", "close what's open, cancel, put the suggested message away, or leave the message box"],
+    ["esc", "close what's open, cancel, put the suggested message away, leave the message box, or go back to Mission from beside the chief"],
     ["?", "this list"],
   ]],
 ];
@@ -111,17 +111,17 @@ document.addEventListener("keydown", (e) => {
     if (!e.repeat) openPalette(!pal.on);
     return;
   }
-  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && e.target.id !== "say") return void e.preventDefault(); // the box's alone
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !isBox(e.target)) return void e.preventDefault(); // the box's alone
   if (e.repeat && !HELD.has(e.key)) {
-    const newLine = e.shiftKey && e.target.id === "say";
+    const newLine = e.shiftKey && isBox(e.target);
     if (e.key === "Enter" && !newLine) e.preventDefault(); // or a held Enter presses what it's on again and again
     return;
   }
   if (pal.on) return jumpKey(e);
   if (e.key === "Escape") return void (escape(typing) && e.preventDefault());
-  if (e.target.id === "say" && e.key === "Enter" && !e.shiftKey) {
+  if (isBox(e.target) && e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
-    return void sendTell(e.metaKey || e.ctrlKey);
+    return void sendTell(laneOf(e.target), e.metaKey || e.ctrlKey);
   }
   if (!typing && moveKey(e)) return void e.preventDefault();
   if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey && tourKey(e)) return void e.preventDefault();
@@ -158,7 +158,7 @@ function letter(e) {
   else if (e.key === "m") return goMission();
   else if (e.key === "c") return toChief();
   else if (e.key === "t") return openThemes(true);
-  else if (e.key === "i") return toBox();
+  else if (e.key === "i") return toBox(laneNow());
   const col = Object.values(COLS).find((c) => c.key === e.key);
   if (col) return hideCol(col, !col.hidden);
   return e.key === "n";
@@ -168,7 +168,7 @@ function letter(e) {
  * the page knows may be old (Reconnecting, an address not drawn yet). */
 function pressAct(action) {
   const b = actionBtn(action);
-  if (!b || b.disabled || !live || shown !== keyOf(route())) return false;
+  if (!b || b.disabled || !live || shown !== keyOf(route()) || !lanes.main.sel) return false;
   choose(action);
   return true;
 }
@@ -176,7 +176,7 @@ function pressAct(action) {
 /** Esc: close the one thing on top, or leave the text field. Whether it did. */
 function escape(typing) {
   const top = onTop();
-  if (!top && document.activeElement === $("say") && putAway()) return true;
+  if (!top && isBox(document.activeElement) && putAway(laneOf(document.activeElement))) return true;
   left();
   if (top === "list") openList(false);
   else if (top === "themes") openThemes(false);
@@ -185,6 +185,7 @@ function escape(typing) {
   else if (top === "drawer") tourEscape() || closeDrawer();
   else if (typing) document.activeElement.blur();
   else if (chief.drawer && onMission()) chiefDrawer(false);
+  else if (lanes.main.sel && lanes.chief.sel) goMission();
   else return false;
   return true;
 }

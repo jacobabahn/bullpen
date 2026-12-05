@@ -15,8 +15,8 @@ const COLS = {
   side: { id: "side", name: "the sidebar", usual: 356, least: 260, main: 420, home: "left", key: "[", width: "width", grip: "grip",
     words: ["sidebar"], inside: "#side, #grip", box: () => $("app"), can: () => !phoneWide(), place: () => listPlace() },
   chief: { id: "chief", name: "the chief", usual: 430, least: 320, main: 560, home: "right", key: "]", width: "chief-width", grip: "chief-grip",
-    words: ["chief", "column"], inside: "#chief, #chief-grip", box: () => document.querySelector(".mgrid"), can: () => onMission() && !phoneWide() && !asDrawer(),
-    place: () => null },
+    words: ["chief", "column"], inside: "#chief, #chief-grip", box: () => document.querySelector(".mgrid"),
+    can: () => (onMission() ? !phoneWide() && !asDrawer() : chiefCould()), place: () => null, coming: () => picked() },
 };
 const STEP = 16, SLIDE = 200;
 let colDrag = null; // a drag under way: {col, el, id, x, from, width, was, frame, place}
@@ -72,17 +72,11 @@ function tellWidth(c) {
  * and the rest of the page told as it is of a window's resize: markBeyond, the composer
  * and the screen measure then. */
 function showWidth(c, w, place) {
-  const back = holdEnd();
+  const back = keepEnd();
   setWanted(c, w);
   putBack(place);
   window.dispatchEvent(new Event("resize")); // tellWidth too
   back();
-}
-
-function holdEnd() {
-  const box = $("scroll") || $("term");
-  const atEnd = box && box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-  return () => atEnd && box.isConnected && (box.scrollTop = box.scrollHeight);
 }
 
 /** Go to a width and keep it. One that shows as it does now keeps what was kept: at the
@@ -201,11 +195,15 @@ const colAway = (c) => c.hidden && c.can();
 
 function hideCol(c, on) {
   if (on === c.hidden || !c.can() || colDrag) return false;
-  const back = holdEnd();
+  const back = keepEnd();
   const from = document.activeElement, root = document.documentElement;
   root.style.setProperty(`--${c.id}-was`, `${colShown(c)}px`);
   root.classList.add(`${c.id}-sliding`);
   c.hidden = on;
+  if (!on && c.coming) { // beside a chat, the chief's column is put there first, hidden, to slide in
+    c.coming();
+    getComputedStyle(c.box()).gridTemplateColumns;
+  }
   root.classList.toggle(`${c.id}-away`, on);
   keep(`${c.id}-hidden`, on);
   const to = on ? document.querySelector(`#main .show-${c.id}`) : $(`hide-${c.id}`);
@@ -227,7 +225,7 @@ function placeCol(c) {
 
 function moveCol(c) {
   if (!c.can() || colDrag) return false;
-  const back = holdEnd();
+  const back = keepEnd();
   c.at = otherSide(c);
   keep(`${c.id}-at`, c.at);
   placeCol(c);

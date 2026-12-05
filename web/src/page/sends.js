@@ -57,12 +57,12 @@ function put(s, again = false) {
 }
 
 /** The IDs of the items with its words that are there before it's sent; null when its chat
- * isn't the one shown, or isn't read yet. */
+ * isn't one shown, or isn't read yet. */
 function hadAlready(s) {
-  if (!chat || chat.key !== s.to || chat.state !== "ok") return null;
-  return new Set(itemsLike(s).map((i) => i.id));
+  const L = laneReading(s.to);
+  return L ? new Set(itemsLike(L.chat, s).map((i) => i.id)) : null;
 }
-const itemsLike = (s) => chat.items.filter((i) => OWN.has(i.kind) && isOf(i, s.text));
+const itemsLike = (chat, s) => chat.items.filter((i) => OWN.has(i.kind) && isOf(i, s.text));
 /** Are these its words? Where a paste starts or ends their spaces aren't kept, and what was
  * typed around it may be in the item too. */
 function isOf(item, text) {
@@ -108,11 +108,12 @@ function taken(s, said) {
   Object.assign(s, { state: "taken", said, why: "" });
   if (s.kind === "tell") endIn(s, waits(s) ? WAITED : NO_ITEM);
   if (s.kind === "tell" && !waits(s)) workSoon(s);
-  const words = said ? `${upper(said)}.` : "Sent.", sel = route();
+  const words = said ? `${upper(said)}.` : "Sent.";
   hear(words);
-  if (sel && sel.view === "term" && shows(s, keyOf(sel))) { // the chat's bubble isn't seen there
-    act.hint = { text: words };
-    drawHint();
+  for (const L of lanesOn()) {
+    if (L.sel.view !== "term" || !shows(s, keyOf(L.sel))) continue; // the chat's bubble isn't seen there
+    L.hint = { text: words };
+    drawHint(L);
   }
   drawSends(false);
 }
@@ -133,8 +134,7 @@ function notSent(s, state, why) {
   const behind = sends.filter((x) => x.agent === s.agent && x.state === "waiting");
   for (const x of behind) Object.assign(x, unsent(x));
   const more = behind.length ? ` ${behind.length === 1 ? "The one" : `The ${behind.length}`} behind it ${behind.length === 1 ? "wasn't" : "weren't"} sent either.` : "";
-  const sel = route();
-  if (sel && shows(s, keyOf(sel))) hear(why + more);
+  if (lanesOn().some((L) => shows(s, keyOf(L.sel)))) hear(why + more);
   else toast(`${s.id}: ${why}${more}`, true); // it's in its own chat; here it's only said
   drawSends(false);
 }
@@ -149,9 +149,10 @@ function hear(text) {
 const shows = (s, key) => s.from === key || s.to === key;
 
 // ----- its chat's own item -----
-/** Give each send of the chat shown its own item, and forget those done with. An item is the
+/** Give each send of the lane's chat its own item, and forget those done with. An item is the
  * oldest's of those known to be sent, or being sent, before it's one's of which it isn't known. */
-function settle() {
+function settle(L) {
+  const chat = L.chat;
   if (!chat || chat.state !== "ok") return;
   const mine = sends.filter((s) => s.to === chat.key && s.kind === "tell");
   const has = new Set(chat.items.map((i) => i.id));
@@ -161,8 +162,8 @@ function settle() {
     s.said = ""; // what it said of its queue is over
     endIn(s, TAKEN_IN);
   }
-  for (const s of mine) if (["going", "taken"].includes(s.state)) claim(s, mine);
-  for (const s of mine) if (s.state === "unknown" && claim(s, mine)) Object.assign(s, { state: "taken", why: "" }); // known now
+  for (const s of mine) if (["going", "taken"].includes(s.state)) claim(chat, s, mine);
+  for (const s of mine) if (s.state === "unknown" && claim(chat, s, mine)) Object.assign(s, { state: "taken", why: "" }); // known now
   mine.forEach((s, i) => { // its item isn't coming, with a later one's there
     if (s.state === "taken" && !s.item && mine.slice(i + 1).some(landed)) waits(s) ? endIn(s, FLUSHED) : (s.end = 1);
   });
@@ -172,16 +173,16 @@ function settle() {
 }
 
 /** Its item, if it's there and no other send's. Whether it has one. */
-function claim(s, mine) {
+function claim(chat, s, mine) {
   if (s.item) return true;
   const others = new Set(mine.filter((x) => x.item).map((x) => x.item.id));
-  const own = itemsLike(s).find((i) => !others.has(i.id) && (s.before ? !s.before.has(i.id) : !(stamp(i.at) < s.at - (ahead ?? 0) - APART)));
+  const own = itemsLike(chat, s).find((i) => !others.has(i.id) && (s.before ? !s.before.has(i.id) : !(stamp(i.at) < s.at - (ahead ?? 0) - APART)));
   if (own) s.item = { id: own.id, kind: own.kind };
   return !!own;
 }
 
-/** More items from before came: none of them is what was sent since. */
-function earlierCame(items) {
+/** More items from before came, to this chat: none of them is what was sent since. */
+function earlierCame(chat, items) {
   for (const s of sends) if (s.before && s.to === chat.key) for (const i of items) s.before.add(i.id);
 }
 
@@ -189,8 +190,9 @@ function earlierCame(items) {
 /** Was it taken in to be typed later (a coordinator's input has something half-typed)? */
 const waits = (s) => s.state === "taken" && !!s.said && !/^(sent|typed) /.test(s.said);
 
-/** A send's bubble: a quiet word while it's on its way, why and what to do when it wasn't. */
-function sendEl(s) {
+/** A send's bubble, in a lane's chat (or Mission's inbox): a quiet word while it's on its
+ * way, why and what to do when it wasn't. */
+function sendEl(s, L) {
   const away = ["waiting", "going"].includes(s.state) || waits(s);
   const other = s.from !== s.to && s.kind === "tell" && s.state === "taken";
   const words = s.state === "waiting" ? "Waiting: it goes after the one before it" : s.state === "going" ? "On its way…"
@@ -200,72 +202,77 @@ function sendEl(s) {
     h("div", { class: "meta num" }, words),
     failed(s) ? h("div", { class: "unsent-b" },
       h("button", { class: "btn", type: "button", "data-again": "retry" }, "Retry"),
-      h("button", { class: "btn", type: "button", "data-again": "edit", disabled: s.kind === "reply" ? !replyLine(s) : offFor(route()) }, "Edit")) : ""));
+      h("button", { class: "btn", type: "button", "data-again": "edit", disabled: s.kind === "reply" ? !replyLine(s) : !L || offFor(L.sel) }, "Edit")) : ""));
 }
 
-/** Is it a reply to the question its task asks now; and is that question's card in the chat? */
+/** Is it a reply to the question its task asks now; and is that question's card in the lane's chat? */
 const asked = (s, r) => s.kind === "reply" && asksFor(r) && (r.task.why || "") === s.ask;
-const cardsOn = () => !!chat && chat.state === "ok" && (route() || {}).view === "chat";
-const onCard = (s, r) => asked(s, r) && cardsOn();
-/** Is there a line its words can go back to: its card's in the chat shown, or its row's on Mission? */
+const cardsOn = (L) => !!L.chat && L.chat.state === "ok" && !!L.sel && L.sel.view === "chat";
+const onCard = (L, s, r) => asked(s, r) && cardsOn(L);
+/** Is there a line its words can go back to: its card's in a chat shown, or its row's on Mission? */
 function replyLine(s) {
   const r = rows.find((x) => x.kind === "task" && keyOfTask(x) === s.agent);
-  return asksFor(r) && (onMission() || (cardsOn() && rowFor(route()) === r));
+  return asksFor(r) && (onMission() || lanesOn().some((L) => cardsOn(L) && rowFor(L.sel) === r));
 }
 
-/** The bubbles of a chat's sends, but for those its items show and a card's replies. */
-function sendEls(sel) {
-  const r = rowFor(sel), key = keyOf(sel);
-  settle();
+/** The bubbles of a lane's sends, but for those its items show and a card's replies. */
+function sendEls(L) {
+  const r = rowFor(L.sel), key = keyOf(L.sel);
+  settle(L);
   const known = !!fleet && !fleet.error; // else whether its card went isn't known
   sends = sends.filter((s) => !ended(s) && !(known && s.kind === "reply" && s.state === "taken" && shows(s, key) && !asked(s, r))); // its card went
-  return sends.filter((s) => shows(s, key) && !s.item && !onCard(s, r)).map(sendEl);
+  return sends.filter((s) => shows(s, key) && !s.item && !onCard(L, s, r)).map((s) => sendEl(s, L));
 }
 /** A card's replies. */
-const replyEls = (sel, r) => sends.filter((s) => s.agent === keyOfTask(sel) && onCard(s, r)).map(sendEl);
+const replyEls = (L, r) => sends.filter((s) => s.agent === keyOfTask(L.sel) && onCard(L, s, r)).map((s) => sendEl(s, L));
 
 /** In >_, over the box: what's queued (its Send now), and those not sent yet, or that weren't
  * (the pane shows the rest). */
-function overBox(sel) {
-  settle();
-  const queued = chat && chat.key === keyOf(sel) ? queuedNow().map((i) => queuedEl(i, sel)) : [];
-  return [...queued, ...sends.filter((s) => shows(s, keyOf(sel)) && !s.item && !ended(s) && (s.state !== "taken" || waits(s))).map(sendEl)];
+function overBox(L) {
+  const key = keyOf(L.sel);
+  settle(L);
+  const queued = L.chat && L.chat.key === key ? queuedNow(L).map((i) => queuedEl(i, L)) : [];
+  return [...queued, ...sends.filter((s) => shows(s, key) && !s.item && !ended(s) && (s.state !== "taken" || waits(s))).map((s) => sendEl(s, L))];
 }
 
-/** The bubbles again, where they are: the chat's column, or over the box in >_. */
+/** The bubbles again, where they are: in each chat shown (or only in those that show `s`), and
+ * on Mission. */
 function drawSends(toEnd, s) {
   drawUpdate(); // what Reload says of them
   drawMission();
-  const sel = route();
-  if (!sel || (s && !shows(s, keyOf(sel)))) return;
-  drawItems(toEnd);
-  const at = $("sends");
+  for (const L of lanesOn()) if (!s || shows(s, keyOf(L.sel))) drawSendsIn(L, toEnd);
+}
+/** A lane's bubbles again: its chat's column, or over the box in >_. */
+function drawSendsIn(L, toEnd) {
+  drawUpdate();
+  drawItems(L, toEnd);
+  const at = my(L, "sends");
   if (!at) return;
-  const toLast = keepEnd(), refocus = keepFocus(at);
-  at.replaceChildren(...overBox(sel));
+  const toLast = keepEnd(L), refocus = keepFocus(at);
+  at.replaceChildren(...overBox(L));
   refocus();
   at.scrollTop = at.scrollHeight;
   toLast();
 }
 
 // ----- Retry and Edit -----
-function sendAgain(n, what) {
+function sendAgain(n, what, L) {
   const s = sends.find((x) => x.n === n);
   if (!s || !failed(s)) return;
   if (what === "retry") {
     sends = sends.filter((x) => x !== s);
-    if (s.kind === "tell") suggest.away = true; // as any message does
-    drawSuggest();
+    if (s.kind === "tell") L.suggest.away = true; // as any message does
+    drawSuggest(L);
     return put(s, s.state === "unknown" && !s.maybe && !!s.uid); // the last sent now
   }
-  if (!wordsBack(s)) return;
+  if (!wordsBack(s, L)) return;
   sends = sends.filter((x) => x !== s);
   drawSends(false);
 }
 
-/** Its words into the field they were typed in, before what's typed there since. */
-function wordsBack(s) {
-  const el = s.kind === "reply" ? document.querySelector(`[data-reply="${CSS.escape(s.agent)}"] input`) : $("say");
+/** Its words into the field they were typed in (a reply's line, or the lane's box), before what's typed there since. */
+function wordsBack(s, L) {
+  const el = s.kind === "reply" ? document.querySelector(`[data-reply="${CSS.escape(s.agent)}"] input`) : my(L, "say");
   if (!el || el.disabled) return false;
   const raw = s.raw.trim(), sep = s.kind === "reply" ? " " : "\n";
   el.value = el.value.trim() ? raw + sep + el.value : raw;
@@ -277,5 +284,5 @@ function wordsBack(s) {
 
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-again]");
-  if (b && !b.disabled) sendAgain(Number(b.closest("[data-send]").dataset.send), b.dataset.again);
+  if (b && !b.disabled) sendAgain(Number(b.closest("[data-send]").dataset.send), b.dataset.again, laneOf(b));
 });

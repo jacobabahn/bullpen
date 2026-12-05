@@ -116,7 +116,7 @@ module.exports = {
     t.is("then its row shows it", await v.text("#pal-list .pal-row.hl"), "]Show the chief");
     await v.key("Escape", "c");
     await slid(v);
-    t.is("c shows it, and goes to its box", [await v.run(away), await v.at()], [[false, "visible"], "say"]);
+    t.is("c shows it, and goes to its box", [await v.run(away), await v.at()], [[false, "visible"], "chief-say"]);
     await v.key("Control+k");
     await v.type("hide the sidebar");
     t.is("the sidebar's row, past its first word too", await v.text("#pal-list .pal-row.hl"), "[Hide the sidebar");
