@@ -7,6 +7,12 @@ fn paragraphs_emphasis_and_code_come_back_as_markdown() {
 }
 
 #[test]
+fn emphasis_around_code_comes_back_as_markdown_that_reads_so() {
+    let md = to_markdown("<p><strong><code>bullpen</code></strong>: and <em><code>a</code> b</em></p>");
+    assert_eq!(md, "**`bullpen`**: and *`a` b*");
+}
+
+#[test]
 fn a_fence_keeps_its_text_as_it_is() {
     let md = to_markdown("<pre><code>let a = &lt;b&gt; * 2;\n```</code></pre>");
     assert_eq!(md, "````\nlet a = <b> * 2;\n```\n````");

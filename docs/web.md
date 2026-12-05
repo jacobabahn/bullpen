@@ -626,8 +626,9 @@ An unknown repository, task or coordinator is a 404, and a `who` that isn't `wor
 The items are what [the design](prd/web.md#transcripts-into-chat) lists (`brief`,
 `you`, `coordinator`, `news`, `said`, `tools`, `question`, the dividers, `error`,
 `queued`), each with its `id`, `at` and `kind`. What the agent said (`said`) comes as
-`html`: its Markdown made into HTML by the server, with paragraphs, emphasis, inline
-and fenced code, lists, tables and links to `http` and `https` addresses only.
+`html`: its Markdown made into HTML by the server, with paragraphs, emphasis (around
+inline code too: ``**`bullpen`**:``), inline and fenced code, lists, tables and links to
+`http` and `https` addresses only.
 Everything else in it is escaped text: raw HTML, a `<script>`, an image (its alt text
 alone, never fetched), a link to anything but a web page (its text alone). A heading is
 a paragraph in bold. The rest of an item's text is plain text, for the page to set as

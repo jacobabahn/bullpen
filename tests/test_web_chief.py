@@ -12,6 +12,8 @@ from support import setUpModule, tearDownModule  # noqa: F401
 from test_web_act import ActCase
 from test_web_chat import opening, said, typed
 
+READY = "<p><strong><code>bullpen</code></strong>: ready, <em><code>ls</code> too</em>.</p>"
+
 
 class ChiefWebTest(ActCase):
     def setUp(self):
@@ -120,7 +122,8 @@ class ChiefWebTest(ActCase):
         (logs / "transcript_full.jsonl").write_text("".join(json.dumps(r) + "\n" for r in [
             {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
              "content": f"<USER_REQUEST>\n{first}\n</USER_REQUEST>"},
-            {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "content": "Ready."},
+            {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE",
+             "content": "**`bullpen`**: ready, *`ls` too*."},
         ]))
         self.serve()
         self.assertTrue(self.fleet(lambda c: bool(c))["chat"]["agy"])
@@ -132,13 +135,13 @@ class ChiefWebTest(ActCase):
         texts = [i.get("text") or i.get("html") for i in chat["items"]]
         self.assertTrue(texts[0].startswith("You are the bullpen chief."), texts)
         self.assertNotIn("# Bullpen chief", texts[0])
-        self.assertEqual(texts[-1], "<p>Ready.</p>")
+        self.assertEqual(texts[-1], READY)
         self.set_chat(conversation)
         deadline = time.monotonic() + 3
         while (chat := json.loads(self.request("/api/chat/chief")[2]))["source"] != "recorded":
             self.assertLess(time.monotonic(), deadline, chat)
             time.sleep(0.05)
-        self.assertEqual(chat["items"][-1]["html"], "<p>Ready.</p>")
+        self.assertEqual(chat["items"][-1]["html"], READY)
 
     def set_chat(self, conversation):
         rec = self.record()

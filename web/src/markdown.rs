@@ -527,9 +527,9 @@ fn emphasis(c: &[char], i: usize, out: &mut String) -> Option<usize> {
 }
 
 /// Where a run of `width` d's closes the one opened before from: after something, not
-/// after a space, and (for `_`) not before a letter. A code span on the way is skipped.
+/// after a space, and (for `_`) not before a letter. A code span from `from` on is skipped.
 fn closing(c: &[char], from: usize, d: char, width: usize) -> Option<usize> {
-    let mut j = from + 1;
+    let mut j = from;
     while j < c.len() {
         if c[j] == '`' {
             let n = run(c, j, '`');
@@ -542,7 +542,8 @@ fn closing(c: &[char], from: usize, d: char, width: usize) -> Option<usize> {
         }
         let r = run(c, j, d);
         let after_word = c.get(j + r).is_some_and(|x| x.is_alphanumeric());
-        if (r == width || (width == 2 && r == 3)) && !c[j - 1].is_whitespace() && !(d == '_' && after_word) {
+        let closes = j > from && !c[j - 1].is_whitespace() && !(d == '_' && after_word);
+        if (r == width || (width == 2 && r == 3)) && closes {
             return Some(j + r - width); // `***x***`: the strong closes on the last two
         }
         j += r;

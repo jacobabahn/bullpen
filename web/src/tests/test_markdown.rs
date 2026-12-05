@@ -47,6 +47,27 @@ fn inline_code_keeps_its_text_as_it_is() {
 }
 
 #[test]
+fn emphasis_around_a_code_span_and_words() {
+    assert_eq!(
+        html("**`bullpen`**: runs `ls` and **`a` b**"),
+        "<p><strong><code>bullpen</code></strong>: runs <code>ls</code> and <strong><code>a</code> b</strong></p>"
+    );
+    assert_eq!(
+        html("*`x`* then `y`, *`a*b` too*"),
+        "<p><em><code>x</code></em> then <code>y</code>, <em><code>a*b</code> too</em></p>"
+    );
+    assert_eq!(
+        html("__`x`__ and `y`"),
+        "<p><strong><code>x</code></strong> and <code>y</code></p>"
+    );
+    assert_eq!(
+        html("***`x`*** and `y`"),
+        "<p><strong><em><code>x</code></em></strong> and <code>y</code></p>"
+    );
+    assert_eq!(html("**** and ** **"), "<p>**** and ** **</p>");
+}
+
+#[test]
 fn fenced_code_is_one_block_escaped() {
     let md = "Before:\n\n```rust\nfn main() {\n    println!(\"<hi>\");\n}\n```\n\nAfter.";
     assert_eq!(
