@@ -9,7 +9,6 @@ const CHIEF_CHAT = [{ id: "c1", kind: "said", at: iso(5), html: "<p>THE CHIEF'S 
 const PROMPT = { who: "worker", id: "p1", question: "Do you want to proceed?", asked: ["Bash command", "rm -r build/cache"], review: false, draft: false,
   options: [{ key: "1", label: "Yes" }, { key: "2", label: "No" }] };
 const open = (t, hash, more = {}) => t.open(hash, { size: WIDE, fleet: withChief("idle"), stage: { chiefChat: CHIEF_CHAT }, ...more });
-/** The chief's element as it was (marked), its column's box, and the main part's other side. */
 const mark = () => { document.getElementById("chief").dataset.was = "1"; };
 const same = () => document.getElementById("chief").dataset.was === "1";
 const sides = () => [document.getElementById("chief"), document.querySelector(".mgrid > .lead") || document.getElementById("fleet")]

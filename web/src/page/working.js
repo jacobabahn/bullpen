@@ -2,20 +2,20 @@
 // long its turn has run, and what it does when that's known and the chat doesn't say it
 // already. A message from here that was just typed has it at once, as "On its way…", until
 // the agent is heard to work. It says nothing that isn't known: not while the stream is down
-// or quiet, nor at a prompt, whose card says so.
+// or quiet, nor at a prompt, whose card says so. Each lane's (lanes.js) `working`: {on: what
+// was heard last for its chat, {doing, tool, from (when the turn began, by this clock; 0: not
+// known)}; soon: a message just typed, {s (its send, sends.js), until}; said: a screen reader
+// heard that it works, in this chat; ended: and a turn was heard to end since}. heardFor is the
+// lane whose working the screen reader heard last.
 "use strict";
 
 const SOON = 2000; // how long a message just typed may take to be heard worked on
 const SILENT = 20 * 1000; // the server pings every 15 s: quieter than this, what was heard may be over
 const TURN_DOES = { thinking: "Thinking", compacting: "Compacting the conversation" };
 
-// Each lane's (lanes.js) `working`: {on: what was heard last for its chat, {doing, tool, from
-// (when the turn began, by this clock; 0: not known)}; soon: a message just typed, {s (its send,
-// sends.js), until}; said: a screen reader heard that it works, in this chat; ended: and a turn
-// was heard to end since}.
 const heardWork = h("div", { class: "hear", id: "heard-working", role: "status", "aria-live": "polite" });
 document.body.append(heardWork);
-let heardFor = null; // the lane whose working the screen reader heard last
+let heardFor = null;
 
 /** The line, after the chat's column: its parts are only ever changed in place. */
 function workingEl(L) {

@@ -1,5 +1,5 @@
 // The page's two columns that keep a width and can be hidden: the sidebar, on the left, and
-// on Mission the chief's, on the right (chief.js); either can be moved to the other side of
+// the chief's, on the right, on Mission and beside a chat (chief.js); either can be moved to the other side of
 // the main part (the class side-right or chief-left on the page's root). Each has a handle on
 // its inner edge (dragged, or moved with the keys), its width kept in this browser, and
 // buttons and a key ([ and ]) that hide it and show it again, which is kept too, as its side

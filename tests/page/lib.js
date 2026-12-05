@@ -39,7 +39,7 @@ function standIn({ fleet: first, chat, mission, storage, refuse, now }) {
   for (const [k, v] of Object.entries(storage || {})) if (localStorage.getItem(k) === null) localStorage.setItem(k, v);
   const stage = window.stage = {
     fleet: first, chat, mission, more: false, source: "recorded",
-    chiefChat: null, // the chief's chat, when it isn't `chat`
+    chiefChat: null,
     posts: [], // each action posted, as "bullpen/BP-3/accept {}"; any other POST by its path after /api/, as "later/orchard/L7/keep {}"
     ids: [], // the ID each message was posted with, in order
     answer: { ok: true, said: "" }, // what an action answers; a number, that status with no body; null, nothing: the request is lost
@@ -61,7 +61,7 @@ function standIn({ fleet: first, chat, mission, storage, refuse, now }) {
     streams: new Set(), // the ones open now
     page: "v1", // the version of the page the server has: the one it's loaded with
     run: "1", // the server's run, the first part of an event's id
-    send(name, data, to = "") { for (const s of stage.streams) if (s.url.includes(to)) s.say(name, data); }, // `to`: only the streams whose address has it
+    send(name, data, to = "") { for (const s of stage.streams) if (s.url.includes(to)) s.say(name, data); },
     snapshot(f) { stage.fleet = f; stage.send("fleet", f); },
     reconnecting() { for (const s of stage.streams) s.onerror(); },
     release() { stage.holding = ""; for (const go of stage.held.splice(0)) go(); },

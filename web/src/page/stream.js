@@ -160,7 +160,7 @@ function setFleet(f) {
   drawHead();
   chiefFleet();
   actFleet();
-  picked(); // the chief may be beside a chat now, or not
+  picked();
   if (first) drawSends(false); // a reply from before a load: whether its card went is known now
   drawUpdate();
   if (pal.on) drawPalette();

@@ -3,7 +3,11 @@
 // did, from its log, between what it said, a card for each of its asks, its asks in the inbox,
 // and its log under the repositories. Its chat is a lane of its own (lanes.js), with the
 // composer, working line and >_ every chat has. Hold, Start and each answer to an ask are the
-// person's own `bullpen chief` commands, run by the server (web/src/chief.rs).
+// person's own `bullpen chief` commands, run by the server (web/src/chief.rs). Its column is
+// beside a chat (chiefBeside) when the chief runs, it isn't hidden, and the main part is
+// CHIEF_COLUMN wide (mission.css's; narrower, Mission's chief is a drawer); there, its view
+// (chat or >_) is its own, where on Mission the address says which. c (toChief) goes to its
+// message box wherever its column can be. withLog puts what it did between its chat's items.
 "use strict";
 
 const chief = {
@@ -14,7 +18,7 @@ const chief = {
   drawer: false,
   folded: !!kept("chief-log-folded"),
   session: undefined,
-  view: "chat", // its chat or its screen: on Mission the address says which
+  view: "chat",
 };
 const ASK_VERB = { accept: "Accept", close: "Close", drop: "Drop", start: "Start", resume: "Resume", answer: "Answer", reply: "Reply" };
 const LOG_VERB = { accept: "Accepted", close: "Closed", drop: "Dropped", start: "Started", resume: "Resumed", answer: "Answered", reply: "Replied to", say: "Said to" };
@@ -102,7 +106,6 @@ function showChiefBtn() {
 }
 const asDrawer = () => { const b = document.querySelector(".chief-btn"); return !!b && b.getClientRects().length > 0; };
 
-/** c: the chief's message box, where its column can be (on Mission, or beside a chat). */
 function toChief() {
   if (!onMission() && !COLS.chief.can()) return false;
   if (tabbed()) showTab("chief");
@@ -115,17 +118,14 @@ function toChief() {
   return true;
 }
 
-/** Is the chief's column beside the chat the address names: the chief runs, its column isn't
- * hidden, and the main part is wide enough for it to be a column (Mission's is a drawer under that). */
 function chiefBeside() {
   return chiefCould() && !COLS.chief.hidden;
 }
-/** Could it be: the chief runs, and the main part shows a chat as wide as a column needs. */
 function chiefCould() {
   const c = chiefNow();
   return !!route() && !onMission() && !!c && c.state !== "gone" && columnFits();
 }
-const CHIEF_COLUMN = 1100; // mission.css's: a main part narrower has the chief as a drawer
+const CHIEF_COLUMN = 1100;
 const columnFits = () => !phoneWide() && $("main").clientWidth >= CHIEF_COLUMN;
 
 function chiefFleet() {
@@ -289,7 +289,6 @@ function logEl() {
     !chief.folded && chief.more ? h("button", { class: "btn small earlier-log", type: "button", "data-chief": "earlier" }, "Earlier") : "");
 }
 
-/** The chief's chat's items, with what it did between them. */
 function withLog(chat) {
   const items = chat.items, from = chat.more && items.length ? stamp(items[0].at) : 0;
   const done = [...chief.log, ...chief.earlier].filter((e) => stamp(e.time) >= from).reverse()

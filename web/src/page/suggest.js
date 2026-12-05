@@ -1,12 +1,12 @@
 // The message Claude Code suggests sending the chat's agent next (the `suggestion` event),
 // faint in the empty message box. Tab (or →, or its button) puts it in the box as ordinary
-// text, to edit or send: it's never sent from here. Esc puts it away.
+// text, to edit or send: it's never sent from here. Esc puts it away. Each lane's (lanes.js)
+// `suggest`: {text: the one heard last for its chat, "" for none; away: Esc put it away, or a
+// message was sent, until it goes or another comes; said: the one a screen reader heard last}.
+// takeKey is the key that took one, while it's down.
 "use strict";
 
-// Each lane's (lanes.js) `suggest`: {text: the one heard last for its chat, "" for none; away:
-// Esc put it away, or a message was sent, until it goes or another comes; said: the one a screen
-// reader heard last}.
-let takeKey = ""; // the key that took one, while it's down
+let takeKey = "";
 const COARSE = matchMedia("(pointer: coarse)"); // app.css's touch rules
 
 const saidEl = h("div", { class: "hear", id: "suggested", role: "status", "aria-live": "polite" });

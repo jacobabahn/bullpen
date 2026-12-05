@@ -255,7 +255,9 @@ composer types to it with `bullpen chief tell` ("Ask the chief"); `c` puts the c
 there from anywhere on Mission, opening the drawer first when it's one (or showing the
 column when it's hidden: its width and `]`, [Mission](web.md#mission)), and `esc` closes
 the drawer. On a phone it's Mission's Chief tab, the whole screen
-([Mission](web.md#mission)).
+([Mission](web.md#mission)). Where its column is beside the fleet, it stays when a chat is
+opened, beside that chat, each with its own stream and box
+([A chat beside the chief](web.md#a-chat-beside-the-chief)).
 
 - **The snapshot's `chief`** is null until one was started, then `{state, alive, block,
   text, at, chat: {session, since}, folder, hold, asks, log, no_wait}`: its pane's word (working,

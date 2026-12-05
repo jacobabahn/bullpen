@@ -1,6 +1,9 @@
 // A thread's header: one bar saying what's shown (its mark, its title, and a small line:
 // its ID, where it stands, the model), whose chat it is (Worker/Reviewer), >_, and the ⋯
-// menu (Open in Rex, Drop). What there is to decide is the strip's (strip.js).
+// menu (Open in Rex, Drop). What there is to decide is the strip's (strip.js). Beside the
+// chief, its Mission (toMissionEl) goes back to the fleet, with what needs you or stopped on it
+// as the sidebar's counts have them, for the sidebar may be hidden; and the chief's >_ there
+// (toView) is its own, for the address is the chat's.
 "use strict";
 
 let menuOn = false; // the ⋯ menu is open
@@ -34,8 +37,6 @@ function header(sel, r) {
       moreEl(r)));
 }
 
-/** Beside the chief: back to the fleet, with what needs you or stopped on it, as the sidebar's
- * counts have them, for the sidebar may be hidden. */
 function toMissionEl() {
   const n = tally(rows), waits = KINDS.slice(0, 2).filter((k) => n[k]), words = waits.map((k) => countWords(k, n[k])).join(", ");
   return h("a", { class: "btn ghost to-mission", href: MISSION, "data-m": "to-mission", title: "Back to Mission (m, esc)",
@@ -148,8 +149,6 @@ document.addEventListener("click", (e) => {
   }
 });
 
-/** Show the lane's chat or its screen: the address says which, but for the chief's beside a
- * chat, whose address is the chat's. */
 function toView(L, view) {
   const sel = L.sel;
   if (!sel || sel.view === view) return;

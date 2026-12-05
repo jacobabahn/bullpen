@@ -317,7 +317,8 @@ first row.
 - **The chief's log**, last (once a chief was started): [The chief](chief.md#on-bullpen-web).
 - **The chief's column**, on the right, or the left once [moved](#the-columns-sides) ([The chief](chief.md#on-bullpen-web)). Under 1,100 px of main
   part it's a drawer from its side, opened by the header's **Chief** button (its mark,
-  and how many asks wait).
+  and how many asks wait). Beside the fleet, a chat opened from Mission takes the fleet's place, and the
+  chief's column stays ([A chat beside the chief](#a-chat-beside-the-chief)).
 - **The chief's column's width** is set as the sidebar's is (`width.js` has both): by
   dragging its inner edge (its left one, or its right on the left), from 320 px to what leaves the fleet 560 (Esc during a drag
   puts it back, a double-click sets the usual 430), or with the keyboard on that edge:
@@ -364,7 +365,7 @@ The sidebar and the chief's column each go on the left or the right of the main 
   words, but "the", starts "move", the column's words ("sidebar"; "chief", "column"),
   "to" or the side it goes to ("move", "move the chief", "sidebar right"). An unsearched
   ⌘K hasn't them: a side is picked once, not every day. The chief's is there only where
-  its hide row is, on Mission with the chief beside the fleet.
+  its hide row is, where the chief's column is beside the fleet or [a chat](#a-chat-beside-the-chief).
 - **Four arrangements**: the sidebar, the fleet, the chief (the default); the sidebar, the
   chief, the fleet; the fleet, the chief, the sidebar; the chief, the fleet, the sidebar.
   With both on one side the sidebar is the outer one: the chief's column is Mission's,
@@ -380,12 +381,36 @@ The sidebar and the chief's column each go on the left or the right of the main 
   paint, as the width is. A column keeps its width, and hidden or shown, when it moves.
 - **A phone is unchanged**, whatever side is kept: the list is a screen of its own,
   Mission's chief a tab, and ⌘K has no row to move either.
-- **The chief's column stays on Mission.** On any other view the main part is a chat, and
-  the page shows one chat at a time: its stream, composer, working line and `>_` are the
-  page's (`chat.js`), and on Mission they're the chief's, whose address it is. The chief
-  beside another chat would be two chats at once, each with its stream and box, and the
-  chat would give up 320 px or more at the widths where it's read. So the chief is where
-  Mission is, and `c` or `m` goes there from anywhere.
+- **The chief's column goes with a chat** where it's beside the fleet ([below](#a-chat-beside-the-chief)):
+  on its side, at its width, hidden or shown, and its rows in ⌘K are there too.
+
+### A chat beside the chief
+
+Where the chief's column is beside the fleet (1,100 px of main part or more, not a phone)
+and shown, and the chief runs, a task's or a coordinator's chat opens in the fleet's place,
+and the chief's column stays as it is: its chat, where it was scrolled to, what's typed in
+its box. A press on an inbox row, a repository card's line, a row of the sidebar or ⌘K's
+does it, as does any link to a chat.
+
+- **The opened chat is the whole chat**, as it is without the chief: its header and `⋯`,
+  the strip (Accept, Diff, Tour and the rest), its stream, cards, composer, working line,
+  suggested message and `>_`. The drawer, the tour and a question open over it, not over
+  the chief. Its address is its own (`#bullpen/BP-3`), so a reload has it back beside the
+  chief, with what was typed in each box, and the back button goes where it was.
+- **Back to the fleet**: **Mission** at the start of its header, with how many need you
+  and how many stopped (amber and red chips, as the sidebar's button has, said in its
+  label), `esc` once nothing else takes it (nothing open, the keyboard not in a box), and `m`.
+- **Two chats at once** (`lanes.js`): the chief's and the opened one each have their own
+  event stream (`watch=chief` and the chat's), chat, composer and the words under it, prompt
+  cards, working line, suggested message, Send now and `>_`. Each composer's `⏎` and `⌘⏎`
+  send to its own agent; a card answers its own; a letter goes to the opened chat's task
+  (`a`, `v`, `g` and the rest), `i` to its box, and `c` to the chief's. The chief's `>_`
+  beside a chat shows its screen in its column and leaves the address the chat's. The
+  stream that hears the snapshot and the actions' ends is the opened chat's.
+- **Without the chief's column** (hidden, a chief not started or gone, under 1,100 px of
+  main part, a phone) a chat is the whole main part, as ever, and the chat's header has no
+  Mission. `]`, ⌘K's "Show the chief" and `c` show the column beside it; `]` hides it again.
+  A window made narrower than that takes the column away, and wider brings it back.
 
 ### The panels
 
@@ -544,16 +569,16 @@ an agent's pane.
 | `h` `l` | close or open its section: `h` goes from a task to its header first, `l` from an open header to its first task |
 | `↓` `↑` `←` `→` | the same as `j` `k` `h` `l`, once the keyboard is in the sidebar; `Home` and `End` are its first and last row |
 | `alt+↑` `alt+↓` | on a section's header, move the section one place up or down; the header keeps the keyboard, and its new place is said to a screen reader. Not for one in Quiet |
-| `m` | go to [Mission](#mission) |
-| `c` | on Mission: the cursor in [the chief](chief.md#on-bullpen-web)'s message box, its drawer (on a phone, its tab) opened first, or its column shown when it's hidden |
+| `m` | go to [Mission](#mission) (from [a chat beside the chief](#a-chat-beside-the-chief), back to the fleet) |
+| `c` | on Mission and [beside a chat](#a-chat-beside-the-chief): the cursor in [the chief](chief.md#on-bullpen-web)'s message box, its drawer (on a phone, its tab) opened first, or its column shown when it's hidden |
 | `n` | open the next that needs you |
 | `⌘K` | jump to any row (or `ctrl-K`) |
 | `[` | hide the sidebar, or show it again ([at desktop width](#the-page)) |
-| `]` | on Mission: hide the chief's column, or show it again ([where it's beside the fleet](#mission)) |
+| `]` | hide the chief's column, or show it again: on Mission ([where it's beside the fleet](#mission)), and [beside a chat](#a-chat-beside-the-chief) |
 | `a` | ask to accept the task that's open, or to close a finished one |
 | `d` | ask to drop it |
 | `y` | yes to the question on screen |
-| `esc` | one thing a press, the one on top first: close ⌘K, the list of keys, the `⋯` menu, the question (as Cancel), a comment being written in the tour, or the drawer or the tour, put the [suggested message](#the-suggested-message) away, or leave the message box or a reply line |
+| `esc` | one thing a press, the one on top first: close ⌘K, the list of keys, the `⋯` menu, the question (as Cancel), a comment being written in the tour, or the drawer or the tour, put the [suggested message](#the-suggested-message) away, or leave the message box or a reply line; with none of those, from [a chat beside the chief](#a-chat-beside-the-chief) back to Mission |
 | `v` `g` | its diff, its [tour](#the-tour) |
 | `→` `j`, `←` `k` | in the tour: the next step (then the end), the step before |
 | `c` | in the tour: comment on the step (`⏎` adds it, `shift+⏎` starts a new line) |

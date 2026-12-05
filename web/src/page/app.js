@@ -1,5 +1,12 @@
 // Starts the page, and what the person does that isn't an action (act.js): picking what's
 // shown, opening a tool line (its keys are keys.js's, the theme themes.js's). Last: the scripts before it are what it uses.
+// picked shows what the address names, and the chief's column beside it when that's on
+// (lanes.js): each lane that shows something else reads its chat and opens its stream; the
+// chief's stays as it is from Mission to a chat and back. It runs again when anything it
+// depends on changes: the snapshot, the main part's width (resize), the chief's column hidden
+// or shown. A lane's turn (turnLane) is "new" (another chat, or none before), "view" (the same
+// agent's chat or >_: the chat is kept, the stream opened again for the screen or without it,
+// and what's typed stays), "same", "off" or "none".
 "use strict";
 
 // ---------- what the person does ----------
@@ -35,10 +42,6 @@ $("pal-in").addEventListener("input", (e) => {
 
 let shownMission = false;
 
-/** Show what the address names, and the chief's column beside it when that's on (lanes.js):
- * each lane that shows something else reads its chat and opens its stream; the chief's stays
- * as it is from Mission to a chat and back. Run again when anything it depends on changes
- * (the snapshot, the main part's width, the chief's column hidden or shown). */
 function picked() {
   const sel = route(), mission = onMission();
   if (mission) chief.view = sel.view;
@@ -51,7 +54,7 @@ function picked() {
     const revealed = revealShown();
     noteScroll();
     drawMain();
-    if (ch === "view") viewTurned(lanes.chief); // kept beside the chat, as it was
+    if (ch === "view") viewTurned(lanes.chief);
     drawSide(); // after drawMain: a phone's list is drawn once it's seen
     if (revealed) showRow();
   } else {
@@ -64,13 +67,11 @@ function picked() {
     else if (t === "new") {
       if (!L.stream) watch(L); // a new page hears at once; its chat's stream is opened once that's read
       openChat(L);
-    } else if (!L.stream || L.aim !== aimFor(L)) watch(L); // its screen, the panels, or the list's own
+    } else if (!L.stream || L.aim !== aimFor(L)) watch(L);
   }
   typedBack();
 }
 
-/** A lane shows this now: "new" (another chat, or none before), "view" (the same agent's chat
- * or >_), "same", "off" or "none". What it showed before is over, but for a view. */
 function turnLane(L, sel) {
   const was = L.sel;
   L.sel = sel;
@@ -79,8 +80,6 @@ function turnLane(L, sel) {
   return t;
 }
 
-/** The chat or >_ for the same agent: the chat is kept, the stream opened again (picked) for
- * the screen or without it, and what's typed stays. */
 function viewTurned(L) {
   L.screen = null;
   L.prompt = null; // the stream opened again sends it, if it's still there
@@ -98,7 +97,6 @@ function viewTurned(L) {
   back(); // to >_, pressed by keyboard
 }
 
-/** The chief's column comes beside the chat, or goes, while the chat stays as it is. */
 function placeChief() {
   const grid = $("main").querySelector(".mgrid"), on = !!lanes.chief.sel;
   if (!grid || on === !!$("chief")) return;
@@ -111,7 +109,7 @@ function placeChief() {
     $("chief-grip").remove();
   }
   grid.classList.toggle("two", on);
-  drawHead(); // its Mission
+  drawHead();
 }
 
 function openHome() {
@@ -124,9 +122,9 @@ $("groups").addEventListener("scroll", markBeyond, { passive: true });
 window.addEventListener("resize", markBeyond);
 window.addEventListener("hashchange", picked);
 document.addEventListener("visibilitychange", seen);
-window.addEventListener("pageshow", (e) => e.persisted && watchAgain()); // back from where the browser kept it: its streams are closed
+window.addEventListener("pageshow", (e) => e.persisted && watchAgain());
 window.addEventListener("online", watchAgain);
-window.addEventListener("resize", picked); // wide enough for the chief beside a chat, or not
+window.addEventListener("resize", picked);
 setInterval(awake, 10 * 1000);
 setInterval(drawSide, 30 * 1000); // ages and the clock move on
 openHome();
