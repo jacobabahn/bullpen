@@ -1,4 +1,4 @@
-// Mission's fleet laid out by its own width: beside a wide chief, beside one of the usual width, either side, the sidebar hidden or not; the full-width fleet and a phone as they were.
+// Mission's fleet laid out by its own width: beside a wide chief, beside one of the usual width, either side, the sidebar hidden or not; the fleet alone in a narrower window; the full-width fleet in a wide one and a phone as they were.
 "use strict";
 const { withChief, blocked, LONG } = require("./data.js");
 
@@ -61,7 +61,7 @@ module.exports = {
     }
   },
 
-  "Beside a chief of the usual width the fleet keeps its rows on a line and its panels two to a row, and a PR's checks go under its title before squeezing it": async (t) => {
+  "Beside a chief of the usual width the fleet keeps its rows on a line and its panels two to a row, and a PR's checks go under its title before squeezing it; the fleet alone in a narrower window goes by its width too": async (t) => {
     for (const [arranged, storage] of ARRANGEMENTS) {
       const v = await open(t, storage);
       await v.sees(`${arranged}: its prompts`, () => document.querySelectorAll(".ib .opt").length, 6);
@@ -74,9 +74,13 @@ module.exports = {
     t.is("a window too small for the chief's column: the fleet alone, as narrow", await narrow.run(SHAPE),
       { fleet: 420, acts: ["under"], titleLines: 2, status: ["under"], panelsToARow: 1 });
     t.is("nothing over an edge or covered", await narrow.run(OVER_OR_COVERED), []);
+    const drawer = await open(t, {}, { width: 1000, height: 900 });
+    t.is("a 1,000 px window, the chief a drawer: one panel to a row, the rows on a line", await drawer.run(SHAPE),
+      { fleet: 644, acts: ["beside"], titleLines: 1, status: ["beside"], panelsToARow: 1 });
+    t.is("nothing over its edge or covered", await drawer.run(OVER_OR_COVERED), []);
   },
 
-  "The full-width fleet and a phone's are as they were": async (t) => {
+  "The full-width fleet in a wide window and a phone's are as they were": async (t) => {
     const v = await open(t, { "chief-hidden": "true" });
     await v.sees("its prompts", () => document.querySelectorAll(".ib .opt").length, 6);
     t.is("the whole width", await v.run(SHAPE), { fleet: 1244, acts: ["beside"], titleLines: 1, status: ["beside"], panelsToARow: 2 });

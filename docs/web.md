@@ -324,8 +324,10 @@ first row.
   fits what it has. Under 720 px the panels are one to a row. Under 600 px an inbox row's
   age and buttons go under its text, its title takes two lines at most, ending in "…",
   and a card's task line has its words under its title. A card's header wraps, and in a
-  panel a line's title keeps 10 em before what follows it wraps under it. The full-width
-  fleet is as it was, and a phone keeps its own layout.
+  panel a line's title keeps 10 em before what follows it wraps under it. Without the
+  chief's column the same widths hold: in a wide window the fleet is as it was, and in a
+  narrower one (the chief a drawer, or hidden) it takes the same narrow layouts. A phone
+  keeps its own layout.
 - **The chief's column's width** is set as the sidebar's is (`width.js` has both): by
   dragging its inner edge (its left one, or its right on the left), from 320 px to what leaves the fleet 560 (Esc during a drag
   puts it back, a double-click sets the usual 430), or with the keyboard on that edge:
