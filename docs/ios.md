@@ -32,7 +32,9 @@ Mac, are in [`ios/DESIGN.md`](../ios/DESIGN.md).
   the chat on `page`, the fleet's column on `side`, rows on `raised`; a working mark's ring
   is lifted to be seen on all three. A short inline code span (24 characters or fewer, as
   `--changed`) is drawn whole on one line: its spaces don't break, and a word joiner
-  follows each `-` and `/`, which a copy of the span keeps.
+  follows each `-` and `/`, which a copy of the span keeps. In a longer span an option's
+  leading dashes stay joined to it, so `python3 tests/run.py --changed` never ends a line
+  at `--`.
 
 Later: the diff and the tour, Mission's panels, `>_`, the backlog's Keep and Drop, push
 notifications.
@@ -64,11 +66,11 @@ notifications.
 - **Tap targets** are 44 points at least: Send, To the latest, a toast, the suggestion, the
   chief's Hold; a run of tool calls is tappable across the chat's width. The send button
   and the marks scale with Dynamic Type.
-- **Long and odd data**: a row's repository and ID give way in their middle and its age
-  never shrinks; the chief's buttons keep their size beside long words; counts say "1
+- **Long and odd data**: a row's repository gives way at its end, never its ID or its age; the chief's buttons keep their size beside long words; counts say "1
   line", not "1 lines". At the accessibility text sizes the chief's buttons go under its
   words, a "Worked for" line wraps, and the Worker / Reviewer switch stops growing at the
-  first of them, so a chat never gets wider than the screen.
+  first of them, so a chat never gets wider than the screen. The bars above and below a
+  chat stop growing at the second, so the chat keeps room between them.
 - **When nothing can be typed** (a task that's done, a coordinator that's gone, a card to
   answer first), the message box says why in its place, whole, instead of a field that
   can't be used with its reason cut short.

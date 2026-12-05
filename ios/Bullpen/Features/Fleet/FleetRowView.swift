@@ -16,11 +16,13 @@ struct FleetRowView: View {
                 mark.padding(.top, 1)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(heading)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(Theme.ink2)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                        HStack(spacing: 0) {
+                            if showRepo { Text(row.repo).truncationMode(.tail); Text(" · ").layoutPriority(1) }
+                            Text(row.id).layoutPriority(1)
+                        }
+                        .font(.caption.monospaced())
+                        .foregroundStyle(Theme.ink2)
+                        .lineLimit(1)
                         Spacer(minLength: 4)
                         age(context.date).lineLimit(1).fixedSize()
                     }
@@ -45,8 +47,6 @@ struct FleetRowView: View {
     private var mark: some View {
         MarkView(kind: model.isRunning(row.agent) != nil ? .working : row.mark, size: markSize)
     }
-
-    private var heading: String { showRepo ? "\(row.repo) · \(row.id)" : row.id }
 
     @ViewBuilder private func age(_ now: Date) -> some View {
         let text = Words.ago(row.since, now: now)
