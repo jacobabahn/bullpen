@@ -151,12 +151,14 @@ struct ChatScroll: View {
     @Bindable var store: ChatStore
     var row: FleetRow?
     @Environment(AppModel.self) private var model
+    @State private var atEnd = true
+    @State private var scrolling = false
     private static let end = "end"
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 12) {
                     header
                     ForEach(store.items) { item in
                         ChatItemView(item: item, store: store).id(item.id)
@@ -177,12 +179,35 @@ struct ChatScroll: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
             }
-            .scrollPosition(id: $store.anchor, anchor: .bottom)
+            .scrollPosition(id: $store.anchor, anchor: .top)
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
+            .onAppear {
+                atEnd = store.anchor == nil
+                Task { restore(proxy) }
+            }
+            .onScrollGeometryChange(for: Bool.self) { g in
+                g.contentOffset.y + g.containerSize.height >= g.contentSize.height + g.contentInsets.bottom - 24
+            } action: { _, end in
+                guard scrolling else { return }
+                atEnd = end
+                if end { store.anchor = nil }
+            }
+            .onChange(of: store.anchor) { _, anchor in
+                if atEnd && anchor != nil { store.anchor = nil }
+            }
             .onChange(of: store.items.last?.id) { _, _ in follow(proxy) }
             .onChange(of: store.sends.count) { _, _ in follow(proxy) }
             .onChange(of: store.prompt?.id) { _, _ in follow(proxy) }
+        }
+    }
+
+    private func restore(_ proxy: ScrollViewProxy) {
+        guard !store.items.isEmpty else { return }
+        if let anchor = store.anchor {
+            proxy.scrollTo(anchor, anchor: .top)
+        } else {
+            proxy.scrollTo(Self.end, anchor: .bottom)
         }
     }
 
