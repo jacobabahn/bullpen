@@ -66,7 +66,9 @@ notifications.
   and the marks scale with Dynamic Type.
 - **Long and odd data**: a row's repository and ID give way in their middle and its age
   never shrinks; the chief's buttons keep their size beside long words; counts say "1
-  line", not "1 lines".
+  line", not "1 lines". At the accessibility text sizes the chief's buttons go under its
+  words, a "Worked for" line wraps, and the Worker / Reviewer switch stops growing at the
+  first of them, so a chat never gets wider than the screen.
 - **When nothing can be typed** (a task that's done, a coordinator that's gone, a card to
   answer first), the message box says why in its place, whole, instead of a field that
   can't be used with its reason cut short.
