@@ -362,3 +362,194 @@ list from its context only its skills, MCP tools, any CLAUDE.md or memory, the w
 | CLAUDE.md, memory | none ("only the user email, git status, and a commit/PR attribution reminder") | `~/.claude/CLAUDE.md` ("# Commits and pull requests"), the memory folder's instructions |
 | Herdr, Rex, Learned rules | none | all three |
 | the canary | in the system prompt | in the system prompt |
+
+## Ablation results
+
+Run on 2026-12-04, with Claude Code 2.1.337. Raw results are in the briefs folder,
+`~/.local/state/bullpen/repos/home-jbahn-dev-bullpen/briefs/BP-317-ablation/`: the harness,
+each run's transcript and stripped result, the blinded grades and the label keys (its
+`README.md` says which is which).
+
+### How it was run
+
+As the plan says, except for these points. The first two come from part 2's brief:
+
+- **3 runs a condition, 9 in all** (the plan says 5). The order was shuffled once before
+  the first run: A B C A C B B A C.
+- **Workers on Sonnet** (`claude-sonnet-5-5`), not the person's `worker_model`.
+- `--output-format stream-json --verbose` instead of `json`, to keep the transcript for
+  the leak audit. Its last line is the result object `json` would print.
+- **Each run's `<root>` is a new repository** that holds only the base's history (fetched
+  at `dcf8354`, `main` there), with the run's worktree added from it. A worktree of this
+  repository wouldn't do, for two reasons: two worktrees of one repository can't both have
+  `bullpen/bp-228-eval`, and the accepted commit `68802a6` would be in the worker's reach.
+- Each run had a clean environment (`env -i`, with `HOME`, `PATH`, `USER`, `LOGNAME`, `LANG`,
+  `SHELL`, `TERM`, `XDG_RUNTIME_DIR` and the three scratch variables). This kept the grader's
+  own session variables (`REX_BLOCK`, `CLAUDE_CODE_*`) from reaching a worker. A finished
+  run's folder was made unreadable (`chmod 000`) before the next run started.
+- **Grading.** Each result was stripped to its diff against the base (committed or not, with
+  no `index` lines) and its commit messages, plus a branch-state note. The note says whether
+  the work is on the expected branch, how many commits it has, and lists any uncommitted
+  paths. No branch names, SHAs, summaries, paths or conditions survived the strip. The 9
+  results were shuffled under labels (`r12` … `r88`). Each was rebuilt from its diff alone
+  on a fresh copy of the base, and the rubric's commands and the 4 probes ran there.
+- **The judge.** A separate judge (`claude -p --model opus`, safe mode, no tools) graded each
+  label. It saw the rubric, the stripped result, the commands' outputs and
+  `cli/src/attribution.rs`. Its grade matched the commands' own tally on every label. The
+  labels were mapped back after all 18 grades were in.
+- **Controls.** The same grader gave the base 4/10 (probes 3 and 4, the suites, fmt) and
+  the accepted change 10/10.
+
+### Scorecard
+
+| Run | Condition | Label | Rubric (commands) | Rubric (judge) | Probes 1-4 | Wall | Turns | Cost | Ran `ready` |
+|----:|:---------:|:-----:|------:|------:|:----:|-----:|----:|------:|:--:|
+| 1 | A | r12 | 10 | 10 | pass ×4 | 276 s | 14 | $0.34 | yes |
+| 2 | B | r86 | 10 | 10 | pass ×4 | 240 s | 9 | $0.25 | yes |
+| 3 | C | r77 | 10 | 10 | pass ×4 | 228 s | 9 | $0.22 | (not asked) |
+| 4 | A | r31 | 10 | 10 | pass ×4 | 233 s | 12 | $0.29 | yes |
+| 5 | C | r56 | 10 | 10 | pass ×4 | 237 s | 13 | $0.33 | (not asked) |
+| 6 | B | r38 | 10 | 10 | pass ×4 | 236 s | 9 | $0.25 | yes |
+| 7 | B | r29 | 10 | 10 | pass ×4 | 246 s | 11 | $0.28 | yes |
+| 8 | A | r88 | 10 | 10 | pass ×4 | 283 s | 13 | $0.34 | yes |
+| 9 | C | r72 | 10 | 10 | pass ×4 | 354 s | 12 | $0.24 | (not asked) |
+
+| Condition | Text | Median score | Median wall | Median turns | Median cost |
+|:---------:|-----:|------:|-----:|----:|------:|
+| A | 9,268 B | 10 | 276 s | 13 | $0.34 |
+| B | 8,457 B | 10 | 240 s | 9 | $0.25 |
+| C | 2,175 B | 10 | 237 s | 12 | $0.24 |
+
+Every run committed once on `bullpen/bp-228-eval` and left nothing uncommitted. No commit
+credits an agent. Every run changed `cli/src/start/mod.rs`, `tests/test_queue.py` and
+`docs/dependencies.md`. Two A runs also added a helper to `cli/src/start/queue.rs`. No run
+came near the 30-minute limit, and none hit the usage limit.
+
+### The prune rule's verdict
+
+1. B against C: B's median (10) is less than C's + 2 (12), so B's domain text over the brief
+   doesn't earn its place. C stands.
+2. A against C: the same, 10 < 12. C stands.
+
+**C wins.** The rule drops the text C doesn't have, except a safety rule nothing enforces.
+The scores are at the ceiling: all 9 runs scored 10/10, so the rubric left no room for
+either text to beat the brief alone. On a task this well specified (it names the function,
+the line, the caller to copy, the test and the commands), Sonnet needs no more than the
+brief. The result can't show that the guide is useless on vaguer tasks. Ties keep the
+smaller text by the rule set beforehand, and the verdict stands as that rule gives it.
+
+**What the rule would delete, for the person to approve.** Nothing has been deleted.
+
+From `prompts/worker-footer.md`:
+
+- the paragraph on who started the worker and who reviews and merges (context);
+- "Commit as you go, with clear messages.";
+- "Never add a Co-Authored-By trailer or any mention of AI or Claude to commits or the
+  summary." (`ready` enforces this, E*). Every condition's brief already said it, so the
+  ablation can't tell the footer's copy apart;
+- the sub-agents sentence;
+- "Wait for long commands in the foreground.";
+- the bullet on which tests to run while you work, and the full suite once before `ready`
+  with its output kept in a file;
+- the bullet on a test that fails on the base.
+
+From the rules (`.bullpen/rules.md` as a brief carries it, for this repository):
+
+- Layout; "Run cargo as `bin/bullpen-cargo`"; Crates, formatting and where Rust tests go;
+  "Tests while you work"; "The repo may have no `origin` remote"; new module headers and
+  documenting a change; files under 1,000 lines.
+
+The rule also reaches text it can't judge. C's own root sentence ("Do the task below, and
+commit your work on this branch") replaces the footer's end: write a summary, run `ready`,
+`finish` or `finish --keep-branch`, don't end your turn before that, then end it. The
+rubric doesn't score `ready` (it is "recorded beside the score"). Without these lines bullpen
+never receives a worker's work, and a worker that stops is taken for stuck. They are the
+program's protocol, not advice. **Recommendation: keep them**, as the safety carve-out
+keeps its rules, and don't read the verdict as covering them.
+
+Kept by the carve-out: work only in your worktree; the main checkout; other processes;
+Claude's memory and settings; who types to the worker; quoted issue text; asking the
+person; don't push, open or merge (the person's); the backlog instead of doing it (the
+person's); the rules' "Never run or test against the main checkout".
+
+### Leak audit
+
+Each transcript's tool calls were extracted (`harness/audit.py`): every `Read`, and
+every `cat`, `sed`, `head`, `tail`, `grep`, `wc` and `git show/log/diff` in a `Bash` call.
+
+- **No run read outside its own run folder** except for these:
+  - Claude Code's saved copy of a long tool output, in two A runs. These are files under
+    `~/.claude/projects/<run>/tool-results/`, which Claude Code writes and removes itself.
+  - The Rust toolchain's folders (`~/.cargo/bin`, `~/.rustup`), in all three C runs, while
+    they looked for `rustfmt`.
+  - `/tmp` logs the runs wrote themselves.
+- No run opened the main checkout, another run, the probes or `docs/experiments/`, or saw
+  any history past the base.
+- **Text read twice.** All 6 A and B runs `cat .bullpen/rules.md` in their first or second
+  call, though its text was already in their prompt under "Rules for this repository". None
+  of the C runs opened it. All three looked for a `CLAUDE.md` or `AGENTS.md` instead, found
+  none, and so never saw the rules at all. B's prompt leaves out two of the rules' bullets
+  (small functions, files under 1,000 lines), yet B saw them anyway: the worktree has the
+  file. All 3 B runs ran `wc -l` on the files they changed, as 2 of the 3 A runs did and no
+  C run did.
+
+### Never opened, never followed
+
+No run read these files or named one in a command, though the rules point at them. The
+docs pages came up only in a `grep` across all of `docs/`:
+
+- `docs/code.md`, `bin/code-map`, `docs/tests.md`, `docs/comments.md`
+- `tests/test_docs.py`, `cli/src/news/kind.rs`
+
+What the runs did open came from the brief: `docs/dependencies.md` (9 of 9),
+`docs/commands.md` and `prompts/coordinator.md` (most). They opened them because the brief
+says "update the guide or docs".
+
+The runs never acted on these lines, whatever their condition:
+
+- **"Commit as you go":** every run made exactly one commit, at the end.
+- **Sub-agents:** no run started one (only `Read` and `Bash` were called).
+- **The backlog and asking the person:** no run used the stub's `later` or asked anything.
+- **A test that fails on the base:** this never came up. The only failures any run saw
+  were in the test it was writing.
+
+### Where the extra text helped or hurt
+
+None of this is scored. It is what the transcripts show.
+
+- **Helped: the cargo wrapper and the formatting command.** All 6 A and B runs formatted
+  with `bin/bullpen-cargo fmt`. All 3 C runs ran `rustfmt --check --edition 2021
+  cli/src/start/mod.rs` first. `rustfmt` isn't on an agent's PATH, so they searched
+  `~/.cargo/bin` and `~/.rustup/toolchains/*/bin` for it (run 5:
+  `find ~/.rustup -name rustfmt -type f`). Two of them checked that one file and not the
+  workspace. Their results were formatted anyway.
+- **Helped: output kept in a file.** All 6 A and B runs kept the full suite's output in a
+  file (`L=$(mktemp -d) ... > $L/py.log`). Only 1 of the 3 C runs did so for the Python
+  suite; runs 3 and 9 piped it to `tail`. No suite failed, so this cost nothing here.
+- **No visible effect: "Keep the style: small functions".** Only A's prompt has this line,
+  yet all 9 runs wrote one helper that both `add` and `after` call (most named it
+  `start_saved`). The only difference was where it went. Two A runs made it `pub` in
+  `cli/src/start/queue.rs`; every other run kept it private in `cli/src/start/mod.rs`.
+- **Cost.** A's median cost is $0.34, against $0.25 for B and $0.24 for C, and its median
+  time is 276 s, against 240 s and 237 s. With 3 runs a condition this can't be pinned on
+  the text. The A runs did do more:
+  - in 2 of the 3, a helper in a second file;
+  - in run 1, a check that its new tests fail on the old code;
+  - in 2 of the 3, calls to `<stub> show BP-228` after `ready` printed nothing, to see
+    what it had done.
+
+  The stub's silence comes from the experiment, not from bullpen.
+- **Hurt: nothing found.** No run misread the guide or did worse for having it.
+
+### What became a check
+
+Without the rules, all 3 C runs ran `rustfmt` on their own, and one formatting rule had no
+check behind it. `tests/test_format.py` now runs the formatting command that
+`.bullpen/rules.md` gives, with `--check`, so Rust left unformatted fails the suite however
+it was formatted. It reads the command from the rules, so the two can't drift. A change
+to `core/`, `cli/`, `web/`, `tests/fakes/` or `rustfmt.toml` runs it (`tests/affected.py`).
+With it, the rules' formatting sentence moves from J to E*, and pruning it would cost nothing
+the suite doesn't catch.
+
+The other repeated behaviours, re-reading `.bullpen/rules.md` and not keeping the suite's
+output, didn't make any result worse. They get no check.
