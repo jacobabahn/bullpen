@@ -74,9 +74,7 @@ final class EventStream {
     }
 
     private func follow() async -> APIError? {
-        var items = query()
-        if !lastID.isEmpty { items.append(URLQueryItem(name: "last", value: lastID)) }
-        let request = api.eventsRequest(items, lastEventID: lastID)
+        let request = api.eventsRequest(query(), last: lastID)
         do {
             for try await event in Self.events(api.streamSession, request, host: api.host) {
                 heardAt = Date()

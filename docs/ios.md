@@ -44,10 +44,13 @@ notifications.
   as the server asks of anything but a GET. A slow action answers `{running, act}` and ends
   with the stream's `done`.
 - **The stream**: `GET /events?watch=…&cursor=&transcript=&source=&last=`, parsed as SSE.
-  The last event's `id` is kept and sent back (`Last-Event-ID` and `last=`) whenever the stream
-  is opened again: after a drop (in 3 seconds), when the app comes back to the foreground,
-  and when nothing, not even a `ping`, was heard for 40 seconds. So a phone that slept
-  misses nothing and gets nothing twice.
+  The app opens every stream itself, as the page does one it opens (docs/web.md: When the
+  stream drops): the last event's `id` goes back as `last=`, with the chat's own `cursor`,
+  `transcript` and `source`, never as `Last-Event-ID`, whose chat position the server would
+  take over the chat's own (from another chat's stream, the wrong one). It does so whenever
+  the stream is opened again: after a drop (in 3 seconds), when the app comes back to the
+  foreground, and when nothing, not even a `ping`, was heard for 40 seconds. So a phone that
+  slept misses nothing and gets nothing twice.
 - **Can't reach it**: every request has a timeout (10 s for a read, 60 s for an action), and
   what failed is said in words: off the tailnet (the name doesn't resolve, or the host
   can't be reached), refused (a bare 403: this login, host or origin isn't let in),
