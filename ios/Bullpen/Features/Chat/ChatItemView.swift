@@ -143,9 +143,9 @@ struct Divided: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Rectangle().fill(Theme.line).frame(height: 1)
-            Text(text).font(.caption).foregroundStyle(Theme.ink3).fixedSize()
-            Rectangle().fill(Theme.line).frame(height: 1)
+            Rectangle().fill(Theme.line).frame(minWidth: 12, maxHeight: 1)
+            Text(text).font(.caption).foregroundStyle(Theme.ink3).multilineTextAlignment(.center).layoutPriority(1)
+            Rectangle().fill(Theme.line).frame(minWidth: 12, maxHeight: 1)
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)

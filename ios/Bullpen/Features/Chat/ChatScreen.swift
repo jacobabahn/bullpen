@@ -142,6 +142,7 @@ struct WhoPicker: View {
             Text("Reviewer").tag(AgentRef.Who.reviewer)
         }
         .pickerStyle(.segmented)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
     }
@@ -296,42 +297,62 @@ struct ChatScroll: View {
 struct ChiefBar: View {
     @Environment(AppModel.self) private var model
     @ScaledMetric(relativeTo: .footnote) private var markSize: CGFloat = 16
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var pressed = 0
 
     var body: some View {
         let chief = model.fleet?.chief
-        let busy = model.isRunning(.chief)
-        HStack(spacing: 10) {
-            MarkView(kind: chief.map { .coordinator($0.state) } ?? .coordUnknown, size: markSize)
-            Text(ChiefWords.says(chief))
-                .font(.footnote)
-                .foregroundStyle(chief?.hold != nil ? Theme.amberInk : Theme.ink2)
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 6) {
+                    words(chief)
+                    HStack(spacing: 10) { buttons(chief) }
+                }
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if chief == nil || chief?.state == "gone" {
-                Button(busy == "start" ? "Starting…" : "Start the chief") {
-                    pressed += 1
-                    model.act(.chief, "start")
+            } else {
+                HStack(spacing: 10) {
+                    words(chief).frame(maxWidth: .infinity, alignment: .leading)
+                    buttons(chief)
                 }
-                    .buttonStyle(.borderedProminent)
-                    .fixedSize()
-                    .disabled(busy != nil || model.connection != .live)
-            }
-            if let chief {
-                let held = chief.hold != nil
-                Button(held ? "Release" : "Hold") {
-                    pressed += 1
-                    model.act(.chief, held ? "release" : "hold")
-                }
-                    .buttonStyle(.bordered)
-                    .fixedSize()
-                    .tint(held ? Theme.amber : Theme.red)
-                    .disabled(busy != nil)
-                    .accessibilityHint(held ? "Lets it act again" : "Stops every act of the chief's at once")
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
         .sensoryFeedback(.impact(weight: .medium), trigger: pressed)
+    }
+
+    private func words(_ chief: Chief?) -> some View {
+        HStack(spacing: 10) {
+            MarkView(kind: chief.map { .coordinator($0.state) } ?? .coordUnknown, size: markSize)
+            Text(ChiefWords.says(chief))
+                .font(.footnote)
+                .foregroundStyle(chief?.hold != nil ? Theme.amberInk : Theme.ink2)
+        }
+    }
+
+    @ViewBuilder private func buttons(_ chief: Chief?) -> some View {
+        let busy = model.isRunning(.chief)
+        if chief == nil || chief?.state == "gone" {
+            Button(busy == "start" ? "Starting…" : "Start the chief") {
+                pressed += 1
+                model.act(.chief, "start")
+            }
+            .buttonStyle(.borderedProminent)
+            .fixedSize()
+            .disabled(busy != nil || model.connection != .live)
+        }
+        if let chief {
+            let held = chief.hold != nil
+            Button(held ? "Release" : "Hold") {
+                pressed += 1
+                model.act(.chief, held ? "release" : "hold")
+            }
+            .buttonStyle(.bordered)
+            .fixedSize()
+            .tint(held ? Theme.amber : Theme.red)
+            .disabled(busy != nil)
+            .accessibilityHint(held ? "Lets it act again" : "Stops every act of the chief's at once")
+        }
     }
 }
 
