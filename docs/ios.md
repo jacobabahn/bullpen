@@ -37,6 +37,30 @@ Mac, are in [`ios/DESIGN.md`](../ios/DESIGN.md).
 Later: the diff and the tour, Mission's panels, `>_`, the backlog's Keep and Drop, push
 notifications.
 
+## How it feels
+
+- **Bars**: on iOS 26 and later, the bars above and below a chat are `safeAreaBar`s, so the
+  chat fades under them at their edge, the message field is glass, and so is the round
+  **To the latest** button that shows when you've scrolled up. Before iOS 26 they're on the
+  bar material.
+- **Haptics**, for what you did, never for what the server did: a light tap on Send (and on
+  a reply's Send), a selection tick on pressing a prompt's option, a firm one on Hold,
+  Release and Start the chief, a heavy one on confirming Accept, Close or Drop, a light one
+  on pinning or unpinning the chief, and an error when a toast says something failed.
+- **Motion** is springs with no bounce (0.3 to 0.4 s): a run of tool calls or the brief
+  opening, the To the latest button, the chief's column. With Reduce Motion they're short
+  fades or nothing, and the working marks stand still.
+- **Toasts** follow a finger down and go when dragged or flicked down, the way they came;
+  dragged up, they resist, and settle back with a little bounce. A tap dismisses one too,
+  and VoiceOver has a Dismiss action.
+- **The keyboard** goes down with the chat, dragged.
+- **Tap targets** are 44 points at least: Send, To the latest, a toast, the suggestion, the
+  chief's Hold; a run of tool calls is tappable across the chat's width. The send button
+  and the marks scale with Dynamic Type.
+- **When nothing can be typed** (a task that's done, a coordinator that's gone, a card to
+  answer first), the message box says why in its place, whole, instead of a field that
+  can't be used with its reason cut short.
+
 ## Talking to the server
 
 - **Address**: Settings, default `https://m7.tail745af4.ts.net:8445`. Tailscale's serve

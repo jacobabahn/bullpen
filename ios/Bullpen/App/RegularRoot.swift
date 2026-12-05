@@ -5,6 +5,7 @@ import SwiftUI
 
 struct RegularRoot: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var columns: NavigationSplitViewVisibility = .all
     @State private var settings = false
 
@@ -32,8 +33,9 @@ struct RegularRoot: View {
         }
         .onAppear { if model.chiefPinned { columns = .doubleColumn } }
         .onChange(of: model.chiefPinned) { _, pinned in
-            withAnimation { columns = pinned ? .doubleColumn : .all }
+            withAnimation(reduceMotion ? nil : .spring(duration: 0.4, bounce: 0)) { columns = pinned ? .doubleColumn : .all }
         }
+        .sensoryFeedback(.impact(weight: .light), trigger: model.chiefPinned)
     }
 
     private var side: Bool { model.chiefPinned && model.selection != .chief }
