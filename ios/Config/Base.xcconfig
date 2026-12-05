@@ -1,0 +1,4 @@
+// The server the app talks to until one is set in Settings. Empty here: the app's own
+// default is used. Set it in Local.xcconfig (gitignored, see the example).
+BULLPEN_SERVER_URL =
+#include? "Local.xcconfig"
