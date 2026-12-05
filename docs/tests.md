@@ -251,6 +251,10 @@ help, a setting `bullpen config` doesn't list.
 `core` and `cli` keep their tests the board's way, below: in a `tests/` folder beside
 each module, as `test_<module>.rs`.
 
+`tests/test_format.py` runs the formatting command `.bullpen/rules.md` gives with
+`--check`, so Rust left unformatted fails the suite. A worker that runs `rustfmt` by
+itself finds it isn't on an agent's PATH (docs/guide-audit.md, Ablation results).
+
 ## The board's tests
 
 The board's tests sit in a `tests/` folder next to the code they test, one file per module:

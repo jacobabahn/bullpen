@@ -83,7 +83,8 @@ class TableTest(unittest.TestCase):
     def test_the_page_affects_the_web_modules(self):
         web = {m for m in self.py if m.startswith("test_web")}
         self.assertEqual(self.units.of("web/src/page/new.js"), web | affected.ALWAYS | {"bullpen-web", affected.PAGE})
-        self.assertEqual(self.units.of("web/src/new.rs"), web | affected.ALWAYS | {"test_cli", "bullpen-web"})
+        self.assertEqual(self.units.of("web/src/new.rs"),
+                         web | affected.ALWAYS | {"test_cli", "test_format", "bullpen-web"})
 
     def test_the_pages_checks_run_for_the_page_and_for_themselves(self):
         self.assertLessEqual({affected.PAGE} | affected.ALWAYS, self.units.of("tests/page/new.js"))

@@ -43,7 +43,7 @@ ROWS = [
     ("cli/", PYTHON, ["bullpen-cli"]),
     # test_become_ready in cli reads the board's source, test_cli every module's header
     ("board/", ["test_cli"], ["bullpen-board", "bullpen-cli"]),
-    ("web/", ["test_web*", "test_cli"], ["bullpen-web"]),
+    ("web/", ["test_web*", "test_cli", "test_format"], ["bullpen-web"]),
     ("web/src/page/", ["test_web*"], ["bullpen-web", PAGE]),  # built into bullpen-web
     ("tests/page/", [], [PAGE]),
     # read by the command line as it runs; no Rust test reads them
@@ -65,7 +65,7 @@ ROWS = [
     (".bullpen/rules.md", [], []),
     ("GLOSSARY.md", [], []),
     ("README.md", [], []),
-    ("rustfmt.toml", [], []),
+    ("rustfmt.toml", ["test_format"], []),
     ("desktop/", [], []),
 ]
 OWN_WORKSPACES = ("desktop/",)
