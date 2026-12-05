@@ -55,7 +55,6 @@ struct ChatScreen: View {
         }
     }
 
-    /// Why the box takes nothing now: a closed task, or a prompt to answer first.
     private func off(_ row: FleetRow?) -> String? {
         let store = model.chat(agent)
         if store.ownPrompt != nil { return "Answer the card above first." }
@@ -117,7 +116,6 @@ struct ChatScreen: View {
     }
 }
 
-/// Worker or Reviewer, once the task has a review.
 struct WhoPicker: View {
     var agent: AgentRef
     @Environment(AppModel.self) private var model
@@ -145,8 +143,6 @@ struct WhoPicker: View {
     }
 }
 
-/// The items, the bubbles of what was sent, the cards that ask and the working line; at
-/// its end, it stays at its end as items come.
 struct ChatScroll: View {
     @Bindable var store: ChatStore
     var row: FleetRow?
@@ -212,7 +208,6 @@ struct ChatScroll: View {
         }
     }
 
-    /// At its end (nothing kept to come back to), it stays there.
     private func follow(_ proxy: ScrollViewProxy) {
         guard store.anchor == nil || store.anchor == Self.end || store.anchor == "working" else { return }
         withAnimation(.snappy) { proxy.scrollTo(Self.end, anchor: .bottom) }
@@ -260,7 +255,6 @@ struct ChatScroll: View {
     }
 }
 
-/// The chief's state, Start when it isn't running, and Hold or Release.
 struct ChiefBar: View {
     @Environment(AppModel.self) private var model
 

@@ -62,9 +62,13 @@ Everything goes by the size class, never by the screen's bounds:
 - **Regular** (the Duo unfolded, its 7.6" inner display, and an iPad): a two-column
   `NavigationSplitView`, the fleet (Inbox and Repositories in one list) beside the chat.
   **Pin the chief** puts the chief's chat in a column of its own beside any chat, as
-  BP-323 does on the page; unpinned, the chief is a row of the list.
+  BP-323 does on the page: the split view has three columns, each chat with its own bar,
+  and the fleet's column hides so the two chats share the width (the sidebar button
+  brings it back). Unpinned, the chief is a row of the list.
 - **Fold and unfold keep their place**: the selection (which chat is open) is the app's
   `AppModel.selection`, read by both layouts, so the chat that was open stays open; the
   composer's draft text is kept per agent in a `DraftStore` the app owns, not in a view's
-  state; and each chat keeps its scroll place by the item it was at (`scrollPosition(id:)`
-  kept per agent), so the layout changing under it doesn't move it.
+  state; and each chat keeps its scroll place by the item at its top (`scrollPosition(id:)`
+  kept per agent), put back once the chat is laid out again, so the layout changing under
+  it doesn't move it. A chat scrolled to its end keeps no item: it stays at its end and
+  follows what comes.

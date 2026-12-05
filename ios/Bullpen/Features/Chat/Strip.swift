@@ -3,7 +3,6 @@
 // Drop ask first, in the board's words.
 import SwiftUI
 
-/// A question asked before an action, from the snapshot's `confirm`.
 struct Ask: Identifiable, Equatable {
     var id: String { action + (force ? "!" : "") }
     var action: String
@@ -31,7 +30,6 @@ struct Ask: Identifiable, Equatable {
 enum Actions {
     static let doing = ["accept": "Accepting…", "drop": "Dropping…", "start": "Starting…", "resume": "Resuming…", "up": "Starting…"]
 
-    /// What moves the task on, as the board's keys: Accept, Close, Resume, Start.
     static func main(_ status: String) -> (action: String, label: String)? {
         switch status {
         case "ready": ("accept", "Accept")

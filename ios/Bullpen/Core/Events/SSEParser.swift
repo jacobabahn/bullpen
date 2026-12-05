@@ -5,7 +5,6 @@ import Foundation
 struct SSEEvent: Sendable, Equatable {
     var name: String
     var data: String
-    /// The stream's last event ID as this event left it.
     var id: String
 }
 
@@ -17,7 +16,6 @@ struct SSEParser: Sendable {
 
     init(lastID: String = "") { self.lastID = lastID }
 
-    /// Take one line (without its line break): the event it ends, if any.
     mutating func feed(_ line: String) -> SSEEvent? {
         if line.isEmpty { return dispatch() }
         if line.hasPrefix(":") { return nil }
@@ -53,7 +51,6 @@ struct SSEParser: Sendable {
     }
 }
 
-/// Splits bytes into lines at `\n`, `\r\n` or `\r`, as SSE does; a line is UTF-8.
 struct LineSplitter: Sendable {
     private var buffer: [UInt8] = []
     private var afterCR = false

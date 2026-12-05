@@ -4,7 +4,6 @@ import SwiftUI
 
 struct Composer: View {
     var store: ChatStore
-    /// Why nothing can be typed now, or nil.
     var off: String?
     var placeholder: String
     @Environment(AppModel.self) private var model

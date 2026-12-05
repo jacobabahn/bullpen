@@ -27,7 +27,6 @@ enum JSONValue: Decodable, Sendable, Equatable {
         }
     }
 
-    /// As JavaScript's `!!`: what the page counts as there.
     var isTruthy: Bool {
         switch self {
         case .null: false
@@ -45,7 +44,6 @@ enum JSONValue: Decodable, Sendable, Equatable {
 }
 
 extension KeyedDecodingContainer {
-    /// A field that may be missing, null or of another shape than expected: nil then.
     func lenient<T: Decodable>(_ type: T.Type, _ key: Key) -> T? {
         (try? decodeIfPresent(type, forKey: key)) ?? nil
     }

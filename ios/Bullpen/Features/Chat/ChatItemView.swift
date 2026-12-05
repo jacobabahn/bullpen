@@ -64,7 +64,6 @@ struct BriefPill: View {
     }
 }
 
-/// A message's words, a paste folded to its line count.
 struct MessageText: View {
     var item: ChatItem
     @State private var unfolded: Set<Int> = []
@@ -152,7 +151,6 @@ struct Divided: View {
     }
 }
 
-/// A run of tool calls as one line ("Read 3 files, ran 2 commands"), opened on a tap.
 struct ToolsLine: View {
     var item: ChatItem
     @State private var open = false

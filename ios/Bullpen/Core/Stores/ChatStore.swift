@@ -15,7 +15,6 @@ final class ChatStore {
 
     let agent: AgentRef
     private let api: APIClient
-    /// Says what came of an action, as a toast.
     var toast: (String, Bool) -> Void = { _, _ in }
 
     private(set) var load: Load = .loading
@@ -29,13 +28,10 @@ final class ChatStore {
     private(set) var title: String?
 
     private(set) var prompt: Prompt?
-    /// A press on the prompt: its key, and whether it went.
     private(set) var pressed: (id: String, key: String, sent: Bool)?
-    /// Why the last press was refused, said with the prompt there now.
     private(set) var refused: String?
 
     private(set) var working: Working = .unknown
-    /// When `working` was heard: its `ms` is as of then.
     private(set) var workingHeard = Date()
     private(set) var suggestion: String?
 
@@ -43,17 +39,13 @@ final class ChatStore {
     private var claimed: Set<String> = []
     private(set) var reply: (text: String, state: Send.State)?
 
-    /// The item the chat was scrolled to, so it comes back there; nil at its end.
     var anchor: String?
-    /// Told when the chat was read anew: the stream for it opens from its cursor.
     var onRead: () -> Void = {}
 
     init(agent: AgentRef, api: APIClient) {
         self.agent = agent
         self.api = api
     }
-
-    // MARK: Reading
 
     func read() async {
         if items.isEmpty { load = .loading }
@@ -95,8 +87,6 @@ final class ChatStore {
         settle()
     }
 
-    /// The stream's query for this chat: from where it was read to, so nothing written
-    /// between the two is missed.
     var streamQuery: [URLQueryItem] {
         var q = [URLQueryItem(name: "watch", value: agent.watch)]
         guard load == .ok, let cursor else { return q }
@@ -105,8 +95,6 @@ final class ChatStore {
         if let source { q.append(URLQueryItem(name: "source", value: source)) }
         return q
     }
-
-    // MARK: The stream
 
     func hear(_ event: SSEEvent) {
         let data = Data(event.data.utf8)
@@ -140,7 +128,6 @@ final class ChatStore {
         merge(page.items)
     }
 
-    /// Each item where the item with its ID is, or at the end.
     func merge(_ new: [ChatItem]) {
         guard !new.isEmpty else { return }
         var at: [String: Int] = [:]
@@ -164,23 +151,18 @@ final class ChatStore {
         prompt = p
     }
 
-    /// The working line's state, now.
     func workingNow(_ now: Date = Date()) -> Working {
         guard case .turn(let ms, let doing, let tool) = working else { return working }
         return .turn(ms: ms + now.timeIntervalSince(workingHeard) * 1000, doing: doing, tool: tool)
     }
 
-    /// The prompt is this chat's own agent's, not (in a reviewer's chat) its worker's.
     var ownPrompt: Prompt? {
         guard let prompt else { return nil }
         guard let who = prompt.who else { return prompt }
         return who == agent.promptWho || (agent.isChief && who == "chief") ? prompt : nil
     }
 
-    /// Messages queued in the pane, not yet taken in: Send now sends them all.
     var queued: [ChatItem] { items.filter { $0.kind == .queued && !$0.gone } }
-
-    // MARK: Sending
 
     func send(_ text: String, now: Bool) {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -191,7 +173,6 @@ final class ChatStore {
         pump()
     }
 
-    /// Post the next send when none is on its way: one at a time for an agent.
     private func pump() {
         guard !sends.contains(where: { $0.state == .sending }),
             let i = sends.firstIndex(where: { $0.state == .waiting })
@@ -229,7 +210,6 @@ final class ChatStore {
         }
     }
 
-    /// Send it again: the same ID when it isn't known whether it went, else a new one.
     func retry(_ id: UUID) {
         guard let i = sends.firstIndex(where: { $0.id == id }) else { return }
         var s = sends.remove(at: i)
@@ -240,13 +220,11 @@ final class ChatStore {
         pump()
     }
 
-    /// Its words back in the box: the bubble goes.
     func edit(_ id: UUID) -> String? {
         guard let i = sends.firstIndex(where: { $0.id == id }) else { return nil }
         return sends.remove(at: i).text
     }
 
-    /// Send what's queued in its pane now (`now`): its words, and how many others may go too.
     func sendNow(_ item: ChatItem) {
         let others = max(0, queued.count - 1)
         Task {
@@ -256,14 +234,11 @@ final class ChatStore {
         }
     }
 
-    /// The bubbles the chat's items took the place of go.
     private func settle() {
         let (gone, now) = Sends.answered(sends, by: items, claimed: claimed)
         claimed = now
         if !gone.isEmpty { sends.removeAll { gone.contains($0.id) } }
     }
-
-    // MARK: Prompts and questions
 
     func press(_ key: String, on p: Prompt) {
         pressed = (p.id, key, false)
@@ -280,7 +255,6 @@ final class ChatStore {
         }
     }
 
-    /// The answer to what the coordinator asked about this task (`reply`).
     func sendReply(_ text: String) {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return }

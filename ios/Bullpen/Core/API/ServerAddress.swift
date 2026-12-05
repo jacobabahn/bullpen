@@ -14,8 +14,6 @@ enum ServerAddress {
         return fallback
     }
 
-    /// An address as typed: `box.ts.net:8445` gets `https://`; a path or a query is
-    /// dropped, as everything is asked of the server's root. Nil when it isn't one.
     static func parse(_ typed: String) -> URL? {
         var text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
@@ -33,7 +31,6 @@ enum ServerAddress {
         return parts.url
     }
 
-    /// The origin the server checks a POST's `Origin` against: scheme, host, and its port.
     static func origin(of url: URL) -> String {
         let scheme = url.scheme ?? "https"
         let host = url.host() ?? ""

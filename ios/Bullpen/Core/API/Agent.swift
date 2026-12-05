@@ -22,10 +22,8 @@ struct AgentRef: Hashable, Codable, Sendable, Identifiable {
     var isChief: Bool { who == .chief }
     var isCoordinator: Bool { who == .coordinator }
     var isTask: Bool { who == .worker || who == .reviewer }
-    /// The task or coordinator, whoever's chat it is: a reviewer's acts go to its task.
     var taskKey: String { "\(repo)/\(id)" }
 
-    /// `/api/chat/…`'s path and query.
     var chatPath: (path: [String], query: [URLQueryItem]) {
         switch who {
         case .chief: (["api", "chat", "chief"], [])
@@ -40,7 +38,6 @@ struct AgentRef: Hashable, Codable, Sendable, Identifiable {
         isChief ? ["api", "act", "chief", action] : ["api", "act", repo, id, action]
     }
 
-    /// The stream's `watch=`.
     var watch: String {
         switch who {
         case .chief: "chief"
@@ -49,6 +46,5 @@ struct AgentRef: Hashable, Codable, Sendable, Identifiable {
         }
     }
 
-    /// Who the prompt event names for this chat's own agent.
     var promptWho: String { who.rawValue }
 }

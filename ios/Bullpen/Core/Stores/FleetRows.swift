@@ -28,7 +28,6 @@ struct FleetRow: Identifiable, Equatable, Sendable {
         return status == "stopped" ? .red : .green
     }
 
-    /// Needed you for over 5 minutes: its age is a filled pill.
     func overdue(now: Date = Date()) -> Bool {
         guard let since, wash == .amber else { return false }
         return now.timeIntervalSince(since) > 5 * 60
@@ -56,7 +55,6 @@ struct FleetSection: Identifiable, Equatable, Sendable {
     var coordinator: FleetRow?
     var tasks: [FleetRow]
     var done: [FleetRow]
-    /// Its coordinator is gone and nothing of it needs you, is ready or finished.
     var quiet: Bool
 }
 
@@ -67,7 +65,6 @@ struct Tally: Equatable, Sendable {
 
     var needsYou: Int { amber + red }
 
-    /// "2 need you · 1 stopped · 3 ready", what has any.
     var words: String {
         var out: [String] = []
         if amber > 0 { out.append("\(amber) \(amber == 1 ? "needs" : "need") you") }
@@ -83,8 +80,6 @@ enum FleetRows {
         "needs": 0, "stopped": 1, "ready": 2, "finished": 2, "review": 3, "working": 4, "triage": 5, "todo": 6,
     ]
 
-    /// What needs you, across repositories: tasks that need you or stopped, coordinators
-    /// blocked at a prompt, then what's ready or finished; each the longest waiting first.
     static func inbox(_ fleet: Fleet) -> [FleetRow] {
         var rows: [FleetRow] = []
         for repo in fleet.repos {
@@ -110,9 +105,6 @@ enum FleetRows {
         return t
     }
 
-    /// A section for each coordinator, its tasks under it (a task whose coordinator isn't
-    /// listed is under its repository's first), and one of a repository's own when it has
-    /// tasks and no coordinator. Quiet ones go last.
     static func sections(_ fleet: Fleet) -> [FleetSection] {
         var out: [FleetSection] = []
         for repo in fleet.repos {
@@ -144,7 +136,6 @@ enum FleetRows {
         return out.filter { !$0.quiet } + out.filter(\.quiet)
     }
 
-    /// The task's row in the snapshot, whoever's chat (worker or reviewer) is open.
     static func row(_ fleet: Fleet?, _ agent: AgentRef) -> FleetRow? {
         guard let fleet, !agent.isChief else { return nil }
         for repo in fleet.repos where repo.name == agent.repo {
