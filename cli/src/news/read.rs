@@ -55,7 +55,8 @@ const SPEC: &[crate::args::Arg] = &[
     value(
         "--timeout",
         "SECONDS",
-        "with --wake or --wait: the hook's timeout (86400 without); the wait ends a minute before it",
+        "with --wake: the hook's timeout (86400 without); with --wait: how long it lasts (30 days without); the \
+         wait ends a minute before it",
     ),
 ];
 
