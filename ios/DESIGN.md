@@ -74,14 +74,15 @@ Everything goes by the size class, never by the screen's bounds:
 | --- | --- |
 | `Bullpen.xcodeproj` | Hand-written; both source folders are synchronized groups, so files are added by adding them |
 | `Config/` | `Base.xcconfig`, `Local.xcconfig.example`, an Info.plist for Debug and for Release |
-| `Bullpen/App` | The app, `AppModel`, `Selection`, the compact and regular roots |
-| `Bullpen/Core/API` | `ServerAddress`, `APIClient`, `APIError`, `Models/` |
+| `Bullpen/App` | The app, `AppModel` (the snapshot, the selection, the streams, the slow actions), the compact and regular roots |
+| `Bullpen/Core/API` | `ServerAddress`, `APIClient`, `APIError`, `AgentRef` (an agent and its paths), `Models/` |
 | `Bullpen/Core/Events` | `SSEParser`, `EventStream` (resumable) |
-| `Bullpen/Core/Stores` | `FleetStore`, `ChatStore`, `DraftStore`, `Sends` |
+| `Bullpen/Core/Stores` | `FleetRows` (the inbox's and the sections' orders), `ChatStore`, `Sends`, `DraftStore` |
 | `Bullpen/Core/Theme` | `Theme` (the tokens), `Marks` |
-| `Bullpen/Core/Support` | `Words` (ages, spans), `SaidHTML` (the server's HTML into blocks) |
-| `Bullpen/Features/*` | Fleet, Chat, Chief, Settings |
-| `BullpenTests` | Swift Testing; no test reaches a network |
+| `Bullpen/Core/Support` | `Words` (ages, spans, stamps), `SaidHTML` (the server's HTML into blocks) |
+| `Bullpen/Components` | Empty and error states, the connection banner, toasts |
+| `Bullpen/Features/*` | Fleet, Chat (the chief's too), Settings |
+| `BullpenTests` | Swift Testing; no test reaches a network (`StubProtocol` answers) |
 
 ## Build and test
 
