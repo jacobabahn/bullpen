@@ -61,10 +61,8 @@ struct Repo: Decodable, Sendable, Equatable, Identifiable {
 struct Coordinator: Decodable, Sendable, Equatable {
     var id: String
     var alive: Bool
-    /// working, idle, blocked, gone or unknown: what its mark shows.
     var word: String
     var text: String
-    /// When it was last known to have changed, in seconds since 1970.
     var at: Double?
     var group: String
     var block: String?
@@ -119,8 +117,6 @@ struct TaskEntry: Decodable, Sendable, Equatable {
     }
 }
 
-/// What Accept and Drop ask first, in the board's words; `accept` only for a task that's
-/// ready or finished, `force` for a drop the worktree refused.
 struct Confirm: Decodable, Sendable, Equatable {
     struct Ask: Decodable, Sendable, Equatable {
         var ask: String
@@ -145,7 +141,6 @@ struct TaskInfo: Decodable, Sendable, Equatable {
     var risk: Risk?
     var why: String?
     var model: String?
-    /// Set while the coordinator asks the person about it (`bullpen ask`); its question is `why`.
     var ask: JSONValue?
     var hasReview: Bool
     var reviewRound: Int?
@@ -192,12 +187,10 @@ struct TaskInfo: Decodable, Sendable, Equatable {
         reviewRound = review?.round
     }
 
-    /// The coordinator asks the person about it, and waits for a `reply`.
     var asks: Bool { status == "needs" && (ask?.isTruthy ?? false) }
 }
 
 struct Chief: Decodable, Sendable, Equatable {
-    /// working, idle, blocked, gone or unknown.
     var state: String
     var alive: Bool
     var hold: Hold?

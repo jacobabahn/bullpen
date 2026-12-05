@@ -35,7 +35,6 @@ enum Theme {
     static let onPrimary = pair(0xfbfcfa, 0x161a18)
     static let onGo = pair(0xffffff, 0x0f1a13)
 
-    /// One token: its light side and its dark side, following the system's.
     static func pair(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(UIColor { $0.userInterfaceStyle == .dark ? uiColor(dark) : uiColor(light) })
     }
@@ -47,7 +46,6 @@ enum Theme {
     }
 }
 
-/// What a row of the fleet is on: the amber wash needs you, red stopped, green ready.
 enum Wash: Sendable, Equatable {
     case none, amber, red, green
 

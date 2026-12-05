@@ -26,7 +26,6 @@ struct Card<Content: View>: View {
     }
 }
 
-/// An option to press: its key, its label; at least 50 points tall.
 struct OptionButton: View {
     var key: String
     var label: String
@@ -94,8 +93,6 @@ struct PromptCard: View {
     }
 }
 
-/// An AskUserQuestion from the transcript: each question with its options, and the answers
-/// once it has them. While it waits, the prompt card under it has the keys that answer it.
 struct QuestionCard: View {
     var item: ChatItem
     var store: ChatStore
@@ -139,7 +136,6 @@ struct QuestionCard: View {
     }
 }
 
-/// A coordinator's question about the task, answered on a line of its own with `reply`.
 struct AskCard: View {
     var question: String
     var store: ChatStore
@@ -203,8 +199,6 @@ struct AskCard: View {
     }
 }
 
-/// A message sent from here, before its item comes: "On its way…", what the command said,
-/// or why it wasn't sent, with Retry and Edit.
 struct SendBubble: View {
     var send: Send
     var store: ChatStore
@@ -249,7 +243,6 @@ struct SendBubble: View {
     }
 }
 
-/// While its agent works: "Working", how long the turn has run, and what it does.
 struct WorkingLine: View {
     var store: ChatStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

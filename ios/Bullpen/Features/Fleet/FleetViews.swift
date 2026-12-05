@@ -2,7 +2,6 @@
 // both in one list for the unfolded layout's sidebar.
 import SwiftUI
 
-/// A row that opens its chat: pushed in the folded layout, selected in the unfolded one.
 struct RowLink<Label: View>: View {
     var agent: AgentRef
     var selects: Bool
@@ -134,7 +133,6 @@ struct ReposView: View {
     }
 }
 
-/// The unfolded layout's sidebar: the chief, the inbox, then each repository's sections.
 struct FleetList: View {
     @Binding var selection: AgentRef?
     @Environment(AppModel.self) private var model
@@ -176,7 +174,6 @@ struct ChiefRow: View {
     }
 }
 
-/// What the fleet's lists say with nothing to show: not read yet, can't be read, or empty.
 struct FleetEmpty: View {
     var inbox: Bool
     @Environment(AppModel.self) private var model

@@ -105,7 +105,6 @@ struct MarkView: View {
 }
 
 extension MarkKind {
-    /// What the mark means, for VoiceOver and the chat's header.
     var words: String {
         switch self {
         case .needs: "Needs you"

@@ -26,8 +26,6 @@ struct EmptyState<Actions: View>: View {
     }
 }
 
-/// Over the fleet when the stream isn't live: reconnecting, or why it can't (off the
-/// tailnet, refused), with what was read last still below it.
 struct ConnectionBanner: View {
     @Environment(AppModel.self) private var model
 

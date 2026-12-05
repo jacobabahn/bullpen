@@ -7,12 +7,10 @@ import Synchronization
 enum SaidBlock: Equatable, Sendable {
     case paragraph([Run])
     case code(String)
-    /// A list's item: its marker ("•", "3."), how deep its list is, and its words.
     case item(marker: String, depth: Int, runs: [Run])
     case table(head: [[Run]], rows: [[[Run]]])
 }
 
-/// A stretch of text in one style.
 struct Run: Equatable, Sendable {
     var text: String
     var bold = false
@@ -24,7 +22,6 @@ struct Run: Equatable, Sendable {
 enum SaidHTML {
     private static let cache = Mutex<[String: [SaidBlock]]>([:])
 
-    /// The blocks of HTML read before, as a chat redraws the same items often.
     static func cached(_ html: String) -> [SaidBlock] {
         if let known = cache.withLock({ $0[html] }) { return known }
         let made = blocks(html)

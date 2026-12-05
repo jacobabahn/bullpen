@@ -10,7 +10,6 @@ struct ChatPage: Decodable, Sendable {
     var cursor: Int?
     var transcript: String?
     var more: Bool
-    /// In a `chat` event: the chat is drawn again from the start.
     var reset: Bool
 
     enum CodingKeys: String, CodingKey { case agent, source, why, items, cursor, transcript, more, reset }
@@ -37,7 +36,6 @@ struct ChatPage: Decodable, Sendable {
     }
 }
 
-/// One element of an array that may not decode: nil then, and the rest still do.
 struct Lenient<T: Decodable & Sendable>: Decodable, Sendable {
     var value: T?
     init(from decoder: any Decoder) throws { value = try? T(from: decoder) }
@@ -146,15 +144,12 @@ struct ChatItem: Decodable, Sendable, Equatable, Identifiable {
         gone = c.lenient(Bool.self, .gone) ?? false
     }
 
-    /// Its words in one line, a paste's included, as the page compares a message it sent
-    /// with the item that comes for it.
     var plainText: String {
         let whole = parts.map { $0.map { $0.pasted ?? $0.text ?? "" }.joined(separator: " ") } ?? text ?? ""
         return whole.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 }
 
-/// The prompt the agent waits at (`GET /api/prompt/…`, the `prompt` event), or none.
 struct Prompt: Decodable, Sendable, Equatable {
     struct Option: Decodable, Sendable, Equatable {
         var key: String
@@ -190,8 +185,6 @@ struct Prompt: Decodable, Sendable, Equatable {
     }
 }
 
-/// Whether the agent works now (`working` event): how long its turn has run as it was
-/// sent, and what it does when that's known.
 enum Working: Sendable, Equatable {
     case unknown
     case idle
@@ -211,14 +204,12 @@ enum Working: Sendable, Equatable {
     }
 }
 
-/// What an action answered: `{ok, said, error}`, or `{ok, running, act}` for a slow one.
 struct ActAnswer: Decodable, Sendable, Equatable {
     var ok: Bool
     var said: String?
     var error: String?
     var running: Bool
     var act: String?
-    /// It isn't known whether it was typed (it failed once it was typing).
     var unknown: Bool
 
     enum CodingKeys: String, CodingKey { case ok, said, error, running, act, unknown }
@@ -243,7 +234,6 @@ struct ActAnswer: Decodable, Sendable, Equatable {
     }
 }
 
-/// A slow action ended (`done` event).
 struct Done: Decodable, Sendable, Equatable {
     var act: String?
     var repo: String?
