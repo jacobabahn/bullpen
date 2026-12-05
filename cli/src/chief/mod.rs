@@ -18,6 +18,7 @@ mod asks;
 pub mod gate;
 pub mod guide;
 mod hold;
+pub mod jobs;
 mod log;
 pub mod nudge;
 pub mod replies;

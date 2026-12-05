@@ -206,9 +206,7 @@ pub fn read_text(path: &str) -> Res<String> {
 /// as their accept would have started it, saying so (on stderr: stdout is the ID).
 pub fn cmd_add(argv: &[String]) -> Res<i32> {
     let mut extra = Obj::new();
-    if crate::chief::word::on_its_word(&Repo::new(repo_root()?)?) {
-        crate::chief::word::mark(&mut extra);
-    }
+    crate::chief::word::mark_if_on_its_word(&Repo::new(repo_root()?)?, &mut extra);
     let tid = add(argv, extra)?;
     println!("{tid}");
     if let Some(line) = start_saved(&tid, || Repo::new(repo_root()?)) {

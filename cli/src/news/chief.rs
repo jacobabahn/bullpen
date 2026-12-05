@@ -7,8 +7,8 @@
 //! Some lines are the chief's alone (`[chief]` in news.log, which no coordinator reads,
 //! `for_the_chief`): a coordinator blocked at a prompt for a minute (`_coordinator_blocked`,
 //! from the watcher), a coordinator gone (`gone`, when bullpen drops one whose pane
-//! closed), a coordinator's answer (chief/replies.rs), the person's answer to an ask and the
-//! brake (chief::hear).
+//! closed), a coordinator's answer (chief/replies.rs), a job's end (chief/jobs.rs), the person's
+//! answer to an ask and the brake (chief::hear).
 
 use super::chief_digest as digest;
 use super::chief_waiter as waiter;

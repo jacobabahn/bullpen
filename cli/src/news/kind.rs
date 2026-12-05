@@ -122,6 +122,7 @@ pub enum Kind {
     CoordinatorGone,
     ChiefAnswer,
     ChiefNudge,
+    JobDone,
     AskAnswered,
     Brake,
 }
@@ -245,6 +246,7 @@ pub const ALL: &[Kind] = &[
     Kind::CoordinatorGone,
     Kind::ChiefAnswer,
     Kind::ChiefNudge,
+    Kind::JobDone,
     Kind::AskAnswered,
     Kind::Brake,
 ];
@@ -308,6 +310,7 @@ impl Kind {
             Kind::CoordinatorGone => "coordinator-gone",
             Kind::ChiefAnswer => "chief-answer",
             Kind::ChiefNudge => "chief-nudge",
+            Kind::JobDone => "job-done",
             Kind::AskAnswered => "ask-answered",
             Kind::Brake => "brake",
         }
@@ -346,6 +349,7 @@ impl Kind {
             | Kind::CoordinatorGone
             | Kind::ChiefAnswer
             | Kind::ChiefNudge
+            | Kind::JobDone
             | Kind::AskAnswered
             | Kind::Brake => Row::Own { asks: false },
             Kind::Keys
@@ -395,6 +399,7 @@ impl Kind {
             | Kind::CoordinatorGone
             | Kind::ChiefAnswer
             | Kind::ChiefNudge
+            | Kind::JobDone
             | Kind::AskAnswered
             | Kind::Brake => Chief::Wakes,
             Kind::Quiet | Kind::Failed | Kind::Stopped | Kind::NotSent => Chief::UnlessTriage,
@@ -436,16 +441,7 @@ impl Kind {
 
     pub fn for_chiefs_task(self) -> Chief {
         match self {
-            Kind::Accepted
-            | Kind::AcceptedElsewhere
-            | Kind::Closed
-            | Kind::Kept
-            | Kind::Dropped
-            | Kind::Started
-            | Kind::Queue
-            | Kind::QueueFailed
-            | Kind::Stuck
-            | Kind::DroppedDependency => Chief::Wakes,
+            Kind::Ready | Kind::Finished | Kind::AutoAccepted | Kind::AutoClosed | Kind::LimitContinued => Chief::Rides,
             k => k.for_chief(),
         }
     }
@@ -493,6 +489,7 @@ pub fn cmd_news_kinds(argv: &[String]) -> bullpen_core::Res<i32> {
                 "asks": k.row().asks(),
                 "wakes": k.wakes(),
                 "chief": k.for_chief().word(),
+                "chiefs_task": k.for_chiefs_task().word(),
             })
         })
         .collect();

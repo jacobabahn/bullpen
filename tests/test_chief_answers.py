@@ -157,23 +157,21 @@ class ChiefAnswersTest(ChiefNewsCase):
         self.assertIn("this is the chief's own pane", own)
         self.assertEqual(len(self.replies()), 1)
 
-    def test_a_task_started_on_the_chiefs_word_wakes_it_on_started(self):
+    def test_a_task_started_on_the_chiefs_word_rides_along_with_its_news(self):
         self.bp("up")
         chief = self.chief()
         other = self.bp_in("blk1", "add", "Not the chief's", "--brief", "x").stdout.strip()
         self.bp_in("blk1", "start", other)
         self.assertNotIn(f"{other} started", self.bp_in(chief, "chief", "news").stdout)
         self.bp_in(chief, "say", "start a task for the parser")
-        p = self.wake(chief)
-        self.parked(p)
         tid = self.bp_in("blk1", "add", "Split the parser", "--brief", "x").stdout.strip()
         self.assertEqual(self.show(tid)["by"], "chief")
         self.bp_in("blk1", "start", tid)
-        self.assertEqual(p.wait(timeout=15), 2)
-        self.assertIn(f"│ proj: {tid} started by c1, on the chief's word", p.stderr.read())
+        p = self.wake(chief, "--timeout", "61.5")
+        self.assertEqual(p.wait(timeout=15), 0)
         self.assertIn(f" [chief] {tid} started: ", self.news_log())
+        self.assertIn(f"│ proj: {tid} started by c1, on the chief's word", self.bp_in(chief, "chief", "news").stdout)
         self.assertNotIn("by", self.show(other))
-
 
 def agy_typed(step, text, seconds=1):
     return {"step_index": step, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": stamp(seconds),

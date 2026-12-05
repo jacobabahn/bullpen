@@ -11,7 +11,7 @@
 //! once its coordinator has been quiet a while is nudged, once (nudge.rs).
 
 use super::replies;
-use crate::coordinators::{calling_coordinator, coordinator_at};
+use crate::coordinators::coordinator_at;
 use bullpen_core::chat::records::{parse as records_of, Record};
 use bullpen_core::json::{read_obj, s, write_obj, Obj};
 use bullpen_core::paths::safe;
@@ -112,10 +112,6 @@ pub fn note(repo: &Repo, cid: &str, text: &str, at: String) -> Res<()> {
 
 pub fn waiting(repo: &Repo, cid: &str) -> bool {
     path(repo, cid).exists() && !read(repo, cid).is_empty()
-}
-
-pub fn answering_the_chief(repo: &Repo) -> bool {
-    calling_coordinator(repo).is_some_and(|c| waiting(repo, s(c, "id")))
 }
 
 pub fn take_answered(repo: &Repo, c: &Obj) -> Res<Vec<Asked>> {

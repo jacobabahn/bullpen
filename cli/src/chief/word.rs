@@ -1,34 +1,35 @@
 //! Tasks on the chief's word: one the chief starts itself, or that a coordinator adds or
-//! starts while the chief waits on its answer (waits.rs), is marked `"by": "chief"`, by
-//! `add`, `later --start` and `start` before its worker starts; never one pickup made. What
-//! happens to such a task (kind.rs's `for_chiefs_task`: started, accepted, closed,
-//! dropped, queued) wakes the chief, where for any other task it rides along. A line about
-//! an act of the chief's own (`... by the chief`) doesn't: it did that itself. And a start
-//! that only the coordinator that ran it would hear of is a `[chief]` line, for the chief.
+//! starts while the chief waits on its answer (waits.rs), is marked `"by": "chief"`, with the
+//! job it belongs to (jobs.rs), by `add`, `later --start` and `start` before its worker
+//! starts; never one pickup made. What needs the person about such a task wakes the chief,
+//! and its routine news (started, ready, accepted, closed, dropped: kind.rs's
+//! `for_chiefs_task`) rides along until its job is done. A start that only the coordinator
+//! that ran it would hear of is a `[chief]` line, for the chief.
 
-use super::waits::answering_the_chief;
 use crate::news::kind::{Chief, Kind};
 use bullpen_core::json::{s, Obj};
 use bullpen_core::{Repo, Res};
-use serde_json::json;
+use serde_json::{json, Value};
 
 const BY: &str = "chief";
-const ITS_OWN: &str = " by the chief";
-
-pub fn on_its_word(repo: &Repo) -> bool {
-    super::gate::cleared() || crate::persons::chief_here() || answering_the_chief(repo)
-}
 
 pub fn is_chiefs(t: &Obj) -> bool {
     s(t, "by") == BY
 }
 
-pub fn mark(t: &mut Obj) {
+pub fn mark(t: &mut Obj, job: Value) {
     t.insert("by".into(), json!(BY));
+    t.insert(super::jobs::KEY.into(), job);
+}
+
+pub fn mark_if_on_its_word(repo: &Repo, t: &mut Obj) {
+    if let Some(job) = super::jobs::current(repo) {
+        mark(t, job);
+    }
 }
 
 pub fn column(kind: Kind, chiefs: bool, text: &str) -> Chief {
-    let column = match chiefs && !text.contains(ITS_OWN) {
+    let column = match chiefs {
         true => kind.for_chiefs_task(),
         false => kind.for_chief(),
     };
@@ -36,12 +37,12 @@ pub fn column(kind: Kind, chiefs: bool, text: &str) -> Chief {
 }
 
 pub fn mark_before_start(repo: &Repo, tid: &str) -> Res<()> {
-    if !on_its_word(repo) {
+    let Some(job) = super::jobs::current(repo) else {
         return Ok(());
-    }
+    };
     let mut t = repo.task(tid)?;
     if !is_chiefs(&t) {
-        mark(&mut t);
+        mark(&mut t, job);
         crate::saves::save(repo, &mut t)?;
     }
     Ok(())

@@ -74,6 +74,9 @@ pub fn close(
         crate::issues::write::unstarted(repo, t)?;
     }
     then(t)?;
+    if let Err(e) = crate::chief::jobs::closed(repo, t) {
+        eprintln!("bullpen: the chief wasn't told {}'s job is done: {e}", s(t, "id"));
+    }
     worker.close_last()
 }
 

@@ -104,9 +104,11 @@ coordinator plans the tasks and writes the briefs. Tell the person what you pass
 Its answer comes back to you by itself, as news, when its turn ends: `c4 answered the
 chief: ...`, with its first lines; `bullpen chief replies R3` prints the whole of it.
 A result that comes later (a task finished, a job done) it sends you the same way (`c4
-sent the chief: ...`). Tasks it starts on your word wake you as they start, are
-accepted, closed or dropped. So don't peek its pane to wait for it; peek only when
-the person asks what it's doing now.
+sent the chief: ...`). The tasks a request of yours starts are a job, quiet until
+done: their routine news (started, ready, accepted, closed) only rides along with your
+next news, and you're woken when the last of them is accepted, closed or dropped (`The
+job you gave c4 (...) is done: ...`), or sooner when one needs the person. So don't
+peek its pane to wait for it; peek only when the person asks what it's doing now.
 
 ## Reporting
 

@@ -102,11 +102,12 @@ fn every_kind_is_listed() {
             | Kind::CoordinatorGone
             | Kind::ChiefAnswer
             | Kind::ChiefNudge
+            | Kind::JobDone
             | Kind::AskAnswered
             | Kind::Brake => k,
         }
     }
-    assert_eq!(ALL.len(), 55);
+    assert_eq!(ALL.len(), 56);
     assert!(ALL.iter().all(|&k| named(k) == k));
 }
 
@@ -178,15 +179,47 @@ fn the_chief_wakes_for_what_waits_on_the_person_and_never_hears_a_coordinators_c
 }
 
 #[test]
-fn what_happens_to_a_task_on_the_chiefs_word_wakes_it_and_its_churn_still_rides() {
-    for k in [Kind::Started, Kind::Accepted, Kind::Closed, Kind::Dropped, Kind::Queue] {
-        assert_eq!(k.for_chiefs_task(), Chief::Wakes, "{k:?}");
-    }
-    for k in [Kind::Working, Kind::Rebased, Kind::RebaseSent, Kind::PrSentBack] {
+fn a_task_on_the_chiefs_word_rides_until_its_job_is_done_but_what_needs_the_person_wakes() {
+    for k in [
+        Kind::Started,
+        Kind::Ready,
+        Kind::Finished,
+        Kind::AutoAccepted,
+        Kind::AutoClosed,
+        Kind::Accepted,
+        Kind::Closed,
+        Kind::Dropped,
+        Kind::Queue,
+        Kind::QueueFailed,
+        Kind::Stuck,
+        Kind::LimitContinued,
+        Kind::Working,
+    ] {
         assert_eq!(k.for_chiefs_task(), Chief::Rides, "{k:?}");
     }
+    for k in [
+        Kind::NeedsYou,
+        Kind::Ask,
+        Kind::Limit,
+        Kind::LimitReset,
+        Kind::AcceptFailed,
+        Kind::CoordinatorBlocked,
+        Kind::CoordinatorGone,
+        Kind::ChiefAnswer,
+        Kind::JobDone,
+    ] {
+        assert_eq!(k.for_chiefs_task(), Chief::Wakes, "{k:?}");
+    }
+    assert_eq!(Kind::Stopped.for_chiefs_task(), Chief::UnlessTriage);
     assert_eq!(Kind::Later.for_chiefs_task(), Chief::Never);
-    assert_eq!(Kind::Ready.for_chiefs_task(), Chief::Wakes);
+}
+
+#[test]
+fn a_task_on_the_chiefs_word_is_never_louder_than_another() {
+    for k in ALL {
+        let (task, other) = (k.for_chiefs_task(), k.for_chief());
+        assert!(task == other || task == Chief::Rides && other == Chief::Wakes, "{k:?}");
+    }
 }
 
 #[test]

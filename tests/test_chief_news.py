@@ -15,13 +15,15 @@ from test_wake import give_input, STAMP
 COLUMNS = {"wakes", "rides", "never", "wakes unless triage"}
 
 
-def kinds_by_column():
-    table = json.loads(subprocess.run([str(BULLPEN), "_news_kinds"], env={**os.environ, "BULLPEN_NO_BUILD": "1"},
-                                      text=True, capture_output=True,
-                                      check=True).stdout)
+def kinds_table():
+    return json.loads(subprocess.run([str(BULLPEN), "_news_kinds"], env={**os.environ, "BULLPEN_NO_BUILD": "1"},
+                                     text=True, capture_output=True, check=True).stdout)["kinds"]
+
+
+def kinds_by_column(column="chief"):
     out = {}
-    for k in table["kinds"]:
-        out.setdefault(k["chief"], []).append(k["event"])
+    for k in kinds_table():
+        out.setdefault(k[column], []).append(k["event"])
     return out
 
 
@@ -39,6 +41,17 @@ class ChiefColumnTest(BullpenTest):
             line = re.search(rf"^- \*\*{re.escape(column.capitalize())}\*\*: (.*)$", doc, re.M)
             self.assertIsNotNone(line, f"docs/news.md has no line for {column}")
             self.assertEqual(sorted(re.findall(r"`([^`]+)`", line.group(1))), sorted(events), column)
+
+    def test_a_task_on_the_chiefs_word_only_rides_where_another_would_wake_and_docs_news_lists_those(self):
+        quieter = [k["event"] for k in kinds_table() if k["chiefs_task"] != k["chief"]]
+        self.assertTrue(all(k["chiefs_task"] == "rides" and k["chief"] == "wakes" for k in kinds_table()
+                            if k["event"] in quieter))
+        self.assertIn("ready", quieter)
+        self.assertNotIn("needs-you", quieter)
+        doc = (ROOT / "docs" / "news.md").read_text()
+        line = re.search(r"^- \*\*Rides on the chief's word\*\*: (.*)$", doc, re.M)
+        self.assertIsNotNone(line, "docs/news.md has no line for what rides on the chief's word")
+        self.assertEqual(sorted(re.findall(r"`([^`]+)`", line.group(1))), sorted(quieter))
 
 
 class ChiefNewsCase(BullpenTest):
@@ -245,3 +258,88 @@ class ChiefNewsTest(ChiefNewsCase):
         new = self.chief()
         self.assertNotEqual(new, block)
         self.assertIn("is at a prompt (question): Which one?", self.bp_in(new, "chief", "news").stdout)
+
+
+class ChiefJobTest(ChiefNewsCase):
+    """A job: the tasks one request of the chief's started (cli/src/chief/jobs.rs). Their
+    routine news rides along; what needs the person wakes the chief, and so does the job's
+    end, once."""
+
+    def chiefs_job(self, *titles):
+        self.bp("up")
+        self.bp("config", "--review", "off")
+        chief = self.chief()
+        self.bp_in(chief, "say", "split the parser")
+        tids = [self.bp_in("blk1", "add", t, "--brief", "x").stdout.strip() for t in titles]
+        for tid in tids:
+            self.bp_in("blk1", "start", tid)
+        return chief, tids
+
+    def woken(self, chief):
+        """A waiter parked now: the digest it wakes the chief with at once, or None."""
+        p = self.wake(chief, "--timeout", "61.5")
+        code = p.wait(timeout=15)
+        said = p.stderr.read()
+        self.assertEqual(code, 2 if said else 0, said)
+        return said or None
+
+    def test_a_chiefs_tasks_routine_news_rides_and_its_jobs_end_wakes_it_once(self):
+        chief, (a, b) = self.chiefs_job("Split the parser", "Test the parser")
+        self.assertEqual(self.show(a)["chief_job"], {**self.show(b)["chief_job"], "asked": "split the parser"})
+        self.commit_and_ready_no_review(a)
+        self.bp("accept", a)
+        self.assertIsNone(self.woken(chief))
+        self.age_news(61, self.repo_dir("proj") / "news.log")
+        self.bp("_wake_check")
+        self.assertEqual(self.typed_to(chief), [])
+        self.bp("drop", b)
+        said = self.woken(chief).splitlines()
+        self.assertIn(f"│ proj: {a} started by c1, on the chief's word", said)
+        self.assertTrue(said[-3].startswith(f"│ proj: {a} accepted ("), said)
+        self.assertEqual(said[-2], f"│ proj: {b} dropped")
+        self.assertEqual(said[-1], f'│ proj: The job you gave c1 ("split the parser") is done: {a} accepted, {b} '
+                                   "dropped. Report it to the person")
+        self.assertEqual(self.news_log().count(" job-done: "), 1)
+        self.assertIn(f" [chief] {b} job-done: ", self.news_log())
+
+    def test_one_task_closing_while_another_of_its_job_runs_says_nothing(self):
+        chief, (a, b) = self.chiefs_job("Split the parser", "Test the parser")
+        self.bp("drop", a)
+        self.assertIsNone(self.woken(chief))
+        self.assertNotIn("job-done", self.news_log())
+        self.assertIn(f"│ proj: {a} dropped", self.bp_in(chief, "chief", "news").stdout)
+
+    def test_what_needs_the_person_about_a_chiefs_task_still_wakes_it(self):
+        chief, (a,) = self.chiefs_job("Split the parser")
+        self.bp_in(chief, "chief", "news")
+        self.ask(a, "Which one?")
+        self.assertIn(f"│ proj: {a} is at a prompt (question): Which one?", self.woken(chief))
+        self.bp("ask", a, "Which database?")
+        self.assertIn(f"{a} needs the person: Which database?", self.woken(chief))
+        self.bp("_coordinator_blocked", "blk1", "Allow rm?")
+        self.assertIn("│ proj: c1 is blocked at a prompt: Allow rm?", self.woken(chief))
+
+    def test_the_backstop_types_a_chiefs_task_only_for_what_needs_the_person(self):
+        chief, (a,) = self.chiefs_job("Split the parser")
+        self.commit_and_ready_no_review(a)
+        self.age_news(61, self.repo_dir("proj") / "news.log")
+        self.bp("_wake_check")
+        self.assertEqual(self.typed_to(chief), [])
+        self.ask(a, "Which one?")
+        self.age_news(61, self.repo_dir("proj") / "news.log")
+        self.bp("_wake_check")
+        typed = self.typed_to(chief)
+        self.assertEqual(len(typed), 1, typed)
+        self.assertIn(f"│ proj: {a} is ready: ", typed[0])
+        self.assertTrue(typed[0].endswith(f"│ proj: {a} is at a prompt (question): Which one?"), typed)
+
+    def test_a_task_the_chief_didnt_start_still_wakes_it_when_ready(self):
+        self.bp("config", "--review", "off")
+        tid = self.start_task()
+        chief = self.chief()
+        self.assertNotIn("by", self.show(tid))
+        self.commit_and_ready_no_review(tid)
+        self.assertIn(f"│ proj: {tid} is ready: ", self.woken(chief))
+        self.bp("accept", tid)
+        self.assertIsNone(self.woken(chief))
+        self.assertNotIn("job-done", self.news_log())

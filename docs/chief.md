@@ -224,11 +224,26 @@ The chief hears back from what it starts without looking at a coordinator's pane
   replies R3` prints one whole; `--json` and `--since` as for `chief log`.
 - **Tasks on its word.** A task the chief starts itself, or that a coordinator adds or
   starts (`add`, `later --start`, `start`) while the chief waits on its answer, is marked
-  `"by": "chief"` before its worker starts; one pickup starts by itself never is. What happens to
-  it (started, accepted, closed, dropped, queued) wakes the chief, where for another task
-  it only rides along, so it hears promptly that its request was taken up. When the
+  `"by": "chief"` before its worker starts; one pickup starts by itself never is. When the
   coordinator starts it itself, which it would otherwise not be told of, the line is the
   chief's alone: `BP-5 started by c4, on the chief's word`.
+- **A job is quiet until done.** The tasks one request of the chief's started are a job:
+  each keeps it in `chief_job`, `{"of": "c4", "at", "asked"}` for the oldest `Chief: `
+  message its coordinator was answering when it added or started the task, or `{"of":
+  "chief", "at"}` for one the chief started itself (`cli/src/chief/jobs.rs`). That is the
+  default for all work on the chief's word: the chief doesn't opt in. While the job runs,
+  its tasks' routine news (started, ready, accepted, closed, dropped, queued) only rides
+  along, so the chief isn't woken for each step; what needs the person (a prompt, an ask, a
+  stop that isn't triage, the usage limit, a failed accept), a coordinator blocked or gone,
+  and the coordinator's answer or `say --chief` result still wake it at once, as the waiter
+  and the backstop both read it. When the last of a job's tasks is accepted, closed or
+  dropped, the chief hears it once, which wakes it: `The job you gave c4 ("split the
+  parser") is done: BP-5 accepted, BP-6 dropped. Report it to the person` (`job-done`,
+  [News: the chief's news](news.md#the-chiefs-news)). `chief-jobs.json` in the
+  repository's state folder keeps the jobs it was told of, so a job ends once: its tasks
+  are those it has when one closes, and the coordinator adds them in the turn that answers
+  the chief. Tasks the chief didn't start, other repositories, the board and Mission's
+  inbox are unchanged.
 
 ## On bullpen web
 
@@ -289,7 +304,8 @@ taken from it. A line for the person (a task that needs you or stopped, is ready
 finished or auto-accepted, the usage limit hit or reset, a coordinator blocked at a
 prompt for a minute or gone) wakes it, with what rode along since (closed, started,
 dropped, working again); a coordinator's own chores (triage, its backlog, issues to
-judge) never reach it. It comes by a waiter its Stop hook parks (written into its
+judge) never reach it. Work on its word is quiet until done: its routine news rides
+until every task of its job has closed ([What comes back](#what-comes-back)). It comes by a waiter its Stop hook parks (written into its
 folder's `.claude/settings.local.json` as it starts), or, a minute unread, typed into its
 pane by the watcher. `bullpen chief news` prints it in the chief's own pane. Which line
 does what, the digest's wording and how it settles: [News: the chief's

@@ -386,7 +386,7 @@ old (a line logged once a chief has started is new to it, as for a coordinator).
 Each kind of line has a column for the chief (`Kind::for_chief` in
 `cli/src/news/kind.rs`; `bullpen _news_kinds` prints it as `chief`):
 
-- **Wakes**: `ready`, `finished`, `auto-accepted`, `auto-closed`, `accept_failed`, `needs-you`, `ask`, `limit`, `limit-continued`, `limit-reset`, `pr-merged`, `pr-closed`, `coordinator-blocked`, `coordinator-gone`, `chief-answer`, `chief-nudge`, `ask-answered`, `brake`
+- **Wakes**: `ready`, `finished`, `auto-accepted`, `auto-closed`, `accept_failed`, `needs-you`, `ask`, `limit`, `limit-continued`, `limit-reset`, `pr-merged`, `pr-closed`, `coordinator-blocked`, `coordinator-gone`, `chief-answer`, `chief-nudge`, `job-done`, `ask-answered`, `brake`
 - **Wakes unless triage**: `quiet`, `failed`, `stopped`, `not-sent`
 - **Rides**: `accepted`, `accepted-elsewhere`, `closed`, `kept`, `dropped`, `started`, `working`, `tour-sent`, `rebased`, `rebase_sent`, `keys`, `queue`, `queue-failed`, `stuck`, `risk`, `overlap`, `pr-sent-back`, `issue-ask`, `dropped-dependency`
 - **Never**: `not-auto-accepted`, `not-rebased`, `pickup`, `pickup-ask`, `later`, `answer`, `pr-feedback`, `job`, `push`, `guide`, `issues`, `issue-write`, `build`, `board`
@@ -401,16 +401,23 @@ backlog aside, issues to judge, a guide's diff, a failed job). `tests/test_chief
 holds the lists above to the table.
 
 A task on the chief's word (`"by": "chief"` on the task: [The chief: What comes
-back](chief.md#what-comes-back)) has a column of its own for what happens to it
-(`Kind::for_chiefs_task`): `started`, `accepted`, `accepted-elsewhere`, `closed`, `kept`,
-`dropped`, `queue`, `queue-failed`, `stuck` and `dropped-dependency` wake the chief, where
-for any other task they ride along; `working`, `rebased` and the rest of a task's churn
-still ride. A line about the chief's own act (`BP-4 started by the chief`) doesn't wake it:
-it did that itself.
+back](chief.md#what-comes-back)) is part of a job, and its job is quiet until done
+(`Kind::for_chiefs_task`; `_news_kinds` prints it as `chiefs_task`). What needs the person
+still wakes the chief, as for any task: a prompt, an ask, a stop that isn't triage, the
+usage limit, a failed accept, a pull request merged or closed outside bullpen. The task's
+routine news only rides along, where for another task these wake:
+
+- **Rides on the chief's word**: `ready`, `finished`, `auto-accepted`, `auto-closed`, `limit-continued`
+
+and `started`, `accepted`, `closed`, `dropped`, `queue` and the rest ride as they do for
+any task. The chief hears them with the next line that wakes it: its coordinator's answer
+(`chief-answer`), which a result sent with `say --chief` is too, or the job's end
+(`job-done`). Tasks the chief didn't start, and other repositories, are unchanged, and so
+are the board and Mission's inbox: this only changes when the chief is woken.
 
 Some lines are the chief's alone, logged in the repository's `news.log` as `[chief]`,
 which no coordinator reads (`Record::is_for`), and only once a chief has started in this
-state folder. Each wakes it:
+state folder. Each wakes it, but the last:
 
 - `coordinator-blocked`: a coordinator blocked at a prompt for a minute (the watcher calls
   `_coordinator_blocked` when its pane is still blocked on the same prompt 60 seconds
@@ -423,12 +430,17 @@ state folder. Each wakes it:
 - `chief-nudge`: a coordinator quiet for 10 minutes on a `Chief: ` message it hasn't
   answered, which bullpen reminded, once, to answer with `say --chief` (`c4 has been quiet
   for 10 minutes without answering your message "look at BP-3": ...`).
+- `job-done`: the last task of a job on the chief's word was accepted, closed or dropped
+  (`The job you gave c4 ("split the parser") is done: BP-5 accepted, BP-6 dropped. Report
+  it to the person`), once for each job ([The chief: What comes
+  back](chief.md#what-comes-back)).
 - `ask-answered`: the person's yes or no to an ask of the chief's, or an ask that was void
   (`The person said yes to A3: accept tally BP-41; it's done`), in the ask's repository.
 - `brake`: the brake on bursts put the chief on hold.
 - `started`, about a task on the chief's word that the coordinator started itself: the
   coordinator that ran it isn't told its own act, so only the chief hears it (`BP-5 started
-  by c4, on the chief's word`).
+  by c4, on the chief's word`). It rides along, as a task on the chief's word's routine
+  news does.
 
 The digest is bullpen's, not the agent's: every line since the chief's cursors that
 reaches it, grouped by repository (the one with the oldest line first), each line as it
