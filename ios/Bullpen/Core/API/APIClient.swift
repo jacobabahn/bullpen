@@ -1,6 +1,6 @@
 // bullpen web's API (docs/web.md: What it serves), a method a route. Reads throw an
-// `APIError`; an action never throws, and answers as the server would, `unknown` when
-// it isn't known whether it ran.
+// `APIError`, and are decoded off the main actor; an action never throws, and answers as
+// the server would, `unknown` when it isn't known whether it ran.
 import Foundation
 import Synchronization
 
@@ -67,7 +67,7 @@ final class APIClient: Sendable {
 
     func check() async throws -> Int { try await fleet().repos.count }
 
-    func get<T: Decodable>(_ path: [String], query: [URLQueryItem] = []) async throws -> T {
+    @concurrent func get<T: Decodable & Sendable>(_ path: [String], query: [URLQueryItem] = []) async throws -> T {
         var request = URLRequest(url: url(path, query: query), timeoutInterval: Self.readTimeout)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, response) = try await load(request)

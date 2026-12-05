@@ -1,7 +1,9 @@
 // The event stream, `GET /events` (docs/web.md: When the stream drops): opened again from
 // its last event's ID after a drop (in 3 seconds), when the app is back in the foreground,
-// and when nothing, not even a ping, was heard for 40 seconds.
+// and when nothing, not even a ping, was heard for 40 seconds. Each drop is logged, under
+// the `stream` category.
 import Foundation
+import os
 
 @MainActor
 final class EventStream {
@@ -11,10 +13,11 @@ final class EventStream {
         case dropped(APIError?)
     }
 
-    static let retryAfter: Duration = .seconds(3)
     static let quiet: TimeInterval = 40
+    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "bullpen", category: "stream")
 
     private let api: APIClient
+    private let retry: Duration
     private let query: @MainActor () -> [URLQueryItem]
     private let onEvent: @MainActor (SSEEvent) -> Void
     private let onState: @MainActor (State) -> Void
@@ -27,10 +30,11 @@ final class EventStream {
     }
 
     init(
-        api: APIClient, lastID: String = "", query: @escaping @MainActor () -> [URLQueryItem],
+        api: APIClient, lastID: String = "", retry: Duration = .seconds(3), query: @escaping @MainActor () -> [URLQueryItem],
         onEvent: @escaping @MainActor (SSEEvent) -> Void, onState: @escaping @MainActor (State) -> Void = { _ in }
     ) {
         self.api = api
+        self.retry = retry
         self.lastID = lastID
         self.query = query
         self.onEvent = onEvent
@@ -67,8 +71,9 @@ final class EventStream {
                 guard let self else { return }
                 let error = await self.follow()
                 if Task.isCancelled { return }
+                Self.log.notice("dropped: \(error?.words ?? "it ended", privacy: .public); opening again from \(self.lastID, privacy: .public)")
                 self.state = .dropped(error)
-                try? await Task.sleep(for: Self.retryAfter)
+                try? await Task.sleep(for: self.retry)
             }
         }
     }
