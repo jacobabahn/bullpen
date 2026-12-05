@@ -28,6 +28,12 @@ xcodebuild -project Bullpen.xcodeproj -scheme Bullpen -derivedDataPath build \
   -destination "platform=iOS Simulator,name=iPhone 17" build test
 ```
 
+A debug build launched with `-worstCase` (Scheme → Run → Arguments) reads
+`App/WorstCase.swift`'s data instead of the server: long repository names and titles,
+unbreakable paths and URLs, one-letter and non-Latin titles, 130 rows, a held chief that
+asks 12, and a 107-item chat; every action is refused. Try layout changes with it, folded
+and unfolded, at the largest text size.
+
 `build/` and `Config/Local.xcconfig` are ignored by git. The suites that wait on a stubbed
 request have a one-minute time limit, so a broken one fails instead of hanging.
 

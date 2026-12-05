@@ -42,7 +42,7 @@ struct Composer: View {
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.press)
                     .accessibilityLabel("Suggested: \(suggestion)")
                     .accessibilityHint("Puts it in the message box")
                 }

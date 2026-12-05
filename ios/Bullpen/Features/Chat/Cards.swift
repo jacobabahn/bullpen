@@ -52,8 +52,9 @@ struct OptionButton: View {
             .frame(minHeight: 50)
             .background(RoundedRectangle(cornerRadius: 10).fill(chosen ? Theme.blueFill : Theme.raised))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(chosen ? Theme.accent : Theme.line))
+            .contentShape(RoundedRectangle(cornerRadius: 10))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.press)
         .accessibilityLabel("\(label), key \(key)")
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }

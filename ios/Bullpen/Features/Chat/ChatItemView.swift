@@ -45,7 +45,7 @@ struct BriefPill: View {
 
     var body: some View {
         Button {
-            withAnimation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0)) { open.toggle() }
+            withAnimation(reduceMotion ? nil : .spring(duration: 0.25, bounce: 0)) { open.toggle() }
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 Label(item.file.map { "Brief · \(($0 as NSString).lastPathComponent)" } ?? "Brief", systemImage: "doc.text")
@@ -60,7 +60,7 @@ struct BriefPill: View {
             .background(Capsule(style: .continuous).fill(Theme.side).opacity(open ? 0 : 1))
             .background(RoundedRectangle(cornerRadius: 12).fill(Theme.side).opacity(open ? 1 : 0))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.press)
         .accessibilityHint(open ? "Hides the brief" : "Shows the brief")
     }
 }
@@ -80,11 +80,11 @@ struct MessageText: View {
                             if unfolded.contains(i) {
                                 Text(pasted).font(.callout.monospaced()).multilineTextAlignment(.leading)
                             } else {
-                                Label("Pasted text · \(part.lines ?? 1) lines", systemImage: "doc.on.clipboard")
+                                Label("Pasted text · \(Words.count(part.lines ?? 1, "line"))", systemImage: "doc.on.clipboard")
                                     .font(.footnote)
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.press)
                     } else {
                         Text(part.text ?? "")
                     }
@@ -162,7 +162,7 @@ struct ToolsLine: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
-                withAnimation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0)) { open.toggle() }
+                withAnimation(reduceMotion ? nil : .spring(duration: 0.25, bounce: 0)) { open.toggle() }
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Image(systemName: "chevron.right")
@@ -182,7 +182,7 @@ struct ToolsLine: View {
                 .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.press)
             .accessibilityLabel(item.doing ?? item.summary ?? "Tools")
             .accessibilityHint(open ? "Hides its calls" : "Shows its calls")
             if open {

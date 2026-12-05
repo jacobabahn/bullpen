@@ -9,6 +9,7 @@ struct ChatScreen: View {
     var agent: AgentRef
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var asking: Ask?
     @State private var confirmed = 0
 
@@ -16,14 +17,14 @@ struct ChatScreen: View {
         let store = model.chat(agent)
         let row = model.row(agent)
         ChatScroll(store: store, row: row)
-            .bar(.top) {
-                if agent.isChief { ChiefBar() }
-                if let row, row.entry?.task.hasReview == true { WhoPicker(agent: agent) }
-            }
-            .bar(.bottom) {
-                if let row, row.kind == .task { Strip(row: row) { asking = $0 } }
-                Composer(store: store, off: off(row), placeholder: placeholder)
-            }
+        .bar(.top) {
+            if agent.isChief { ChiefBar() }
+            if let row, row.entry?.task.hasReview == true { WhoPicker(agent: agent) }
+        }
+        .bar(.bottom) {
+            if let row, row.kind == .task { Strip(row: row) { asking = $0 } }
+            Composer(store: store, off: off(row), placeholder: placeholder)
+        }
         .background(Theme.page)
         .navigationTitle(title(row))
         .navigationBarTitleDisplayMode(.inline)
@@ -47,6 +48,10 @@ struct ChatScreen: View {
             model.forceAsk = nil
             asking = Ask.force(row)
         }
+    }
+
+    private func pin(_ pinned: Bool) {
+        withAnimation(RegularRoot.columnMotion(reduceMotion)) { model.chiefPinned = pinned }
     }
 
     private var isAsking: Binding<Bool> {
@@ -93,7 +98,7 @@ struct ChatScreen: View {
             Menu {
                 if sizeClass == .regular && !agent.isChief {
                     Button(model.chiefPinned ? "Unpin the chief" : "Pin the chief beside this chat",
-                        systemImage: model.chiefPinned ? "pin.slash" : "pin") { model.chiefPinned.toggle() }
+                        systemImage: model.chiefPinned ? "pin.slash" : "pin") { pin(!model.chiefPinned) }
                 }
                 if let row, row.kind == .task, Actions.canDrop(row.status), let drop = Ask.drop(row) {
                     Button("Drop…", systemImage: "trash", role: .destructive) { asking = drop }
@@ -109,7 +114,7 @@ struct ChatScreen: View {
         }
         if sizeClass == .regular && agent.isChief && model.chiefPinned {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Unpin", systemImage: "pin.slash") { model.chiefPinned = false }
+                Button("Unpin", systemImage: "pin.slash") { pin(false) }
             }
         }
     }
@@ -205,19 +210,19 @@ struct ChatScroll: View {
             .onChange(of: store.anchor) { _, anchor in
                 if atEnd && anchor != nil { store.anchor = nil }
             }
-            .onChange(of: store.items.last?.id) { old, _ in follow(proxy, animated: old != nil) }
+            .onChange(of: store.items.last?.id) { _, _ in follow(proxy, animated: false) }
             .onChange(of: store.sends.count) { old, new in if new > old { toEnd(proxy) } }
-            .onChange(of: store.prompt?.id) { _, _ in follow(proxy) }
+            .onChange(of: store.prompt?.id) { _, _ in follow(proxy, animated: false) }
             .overlay(alignment: .bottomTrailing) {
                 let shows = !atEnd && !store.items.isEmpty
                 ZStack {
                     if shows {
                         LatestButton { toEnd(proxy) }
-                            .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+                            .transition(reduceMotion ? .opacity : .scale(scale: 0.9).combined(with: .opacity))
                     }
                 }
                 .padding(16)
-                .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.3, bounce: 0), value: shows)
+                .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.25, bounce: 0), value: shows)
             }
         }
     }
@@ -308,6 +313,7 @@ struct ChiefBar: View {
                     model.act(.chief, "start")
                 }
                     .buttonStyle(.borderedProminent)
+                    .fixedSize()
                     .disabled(busy != nil || model.connection != .live)
             }
             if let chief {
@@ -317,6 +323,7 @@ struct ChiefBar: View {
                     model.act(.chief, held ? "release" : "hold")
                 }
                     .buttonStyle(.bordered)
+                    .fixedSize()
                     .tint(held ? Theme.amber : Theme.red)
                     .disabled(busy != nil)
                     .accessibilityHint(held ? "Lets it act again" : "Stops every act of the chief's at once")
@@ -339,7 +346,7 @@ struct LatestButton: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.press)
         .floating(Circle())
         .accessibilityLabel("To the latest")
         .accessibilityHint("Scrolls to its newest message")

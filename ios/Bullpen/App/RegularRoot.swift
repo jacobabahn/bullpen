@@ -1,6 +1,7 @@
 // Unfolded, and on an iPad: the fleet beside the chat that's open, and the chief, when it's
 // pinned, in a column of its own beside that chat. Pinning it hides the fleet's column, so
-// the two chats share the width; the sidebar button brings the fleet back.
+// the two chats share the width; the sidebar button brings the fleet back. The pin and the
+// fleet's column move together, in one spring.
 import SwiftUI
 
 struct RegularRoot: View {
@@ -33,12 +34,16 @@ struct RegularRoot: View {
         }
         .onAppear { if model.chiefPinned { columns = .doubleColumn } }
         .onChange(of: model.chiefPinned) { _, pinned in
-            withAnimation(reduceMotion ? nil : .spring(duration: 0.4, bounce: 0)) { columns = pinned ? .doubleColumn : .all }
+            withAnimation(Self.columnMotion(reduceMotion)) { columns = pinned ? .doubleColumn : .all }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: model.chiefPinned)
     }
 
     private var side: Bool { model.chiefPinned && model.selection != .chief }
+
+    static func columnMotion(_ reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .spring(duration: 0.4, bounce: 0)
+    }
 
     @ViewBuilder private var fleet: some View {
         @Bindable var model = model
