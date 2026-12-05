@@ -23,6 +23,7 @@ struct ChatScreen: View {
         .navigationTitle(title(row))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar(row) }
+        .keepsNavigationBar()
         .task(id: agent) {
             model.show(agent)
             await store.read()
@@ -264,5 +265,15 @@ struct ChiefBar: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(Theme.side)
+    }
+}
+
+private extension View {
+    @ViewBuilder func keepsNavigationBar() -> some View {
+        if #available(iOS 27, *) {
+            toolbarMinimizationBehavior(.never, for: .navigationBar)
+        } else {
+            self
+        }
     }
 }
