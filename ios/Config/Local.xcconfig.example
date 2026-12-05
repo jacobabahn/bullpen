@@ -1,0 +1,4 @@
+// Copy to Local.xcconfig. `//` starts a comment in an xcconfig, so write the
+// address with an empty $() between the slashes. Plain http works in Debug
+// builds only.
+BULLPEN_SERVER_URL = https:/$()/box.tail1234.ts.net:8445
