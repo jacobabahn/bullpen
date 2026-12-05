@@ -47,7 +47,7 @@ BP-138).
 - `desktop/` (`bullpen-desktop`, a prototype native window on bullpen web, built with
   Rune: docs/desktop.md) is a cargo workspace of its own, outside the one above (the root
   `Cargo.toml` excludes it), with its own toolchain, `Cargo.lock` and `target/`.
-- `ios/` (Bullpen for iPhone, a native SwiftUI app on bullpen web's API: `ios/DESIGN.md`) is an
+- `ios/` (Bullpen for iPhone, a native SwiftUI app on bullpen web's API: docs/ios.md) is an
   Xcode project of its own, built and tested on a Mac with `xcodebuild`; no test here builds it.
 - The files bullpen writes (tasks, config, news, stamps) are as the Python wrote them:
   JSON as Python's `json` (indent 2, ASCII only, keys in order), stamps as `isoformat`,
