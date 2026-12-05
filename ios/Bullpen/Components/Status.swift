@@ -17,13 +17,12 @@ struct EmptyState<Actions: View>: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label(title, systemImage: symbol)
+            Label(title, systemImage: symbol).foregroundStyle(Theme.ink2)
         } description: {
-            Text(words)
+            Text(words).foregroundStyle(Theme.ink2)
         } actions: {
             actions()
         }
-        .foregroundStyle(Theme.ink2)
     }
 }
 
