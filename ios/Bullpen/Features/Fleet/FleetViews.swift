@@ -50,7 +50,7 @@ struct InboxRows: View {
                     .foregroundStyle(Theme.amberInk)
             }
         }
-        ForEach(model.inbox) { row in
+        ForEach(model.inbox, id: \.key) { row in
             RowLink(agent: row.agent, selects: selects, wash: row.wash) { FleetRowView(row: row) }
         }
     }
@@ -75,12 +75,12 @@ struct SectionRows: View {
                     .disabled(model.isRunning(c.agent) != nil)
                 }
             }
-            ForEach(section.tasks) { row in
+            ForEach(section.tasks, id: \.key) { row in
                 RowLink(agent: row.agent, selects: selects, wash: row.wash) { FleetRowView(row: row, showRepo: false) }
             }
             if !section.done.isEmpty {
                 DisclosureGroup("Done · \(section.done.count)", isExpanded: $showDone) {
-                    ForEach(section.done) { row in
+                    ForEach(section.done, id: \.key) { row in
                         RowLink(agent: row.agent, selects: selects, wash: row.wash) { FleetRowView(row: row, showRepo: false) }
                     }
                 }
@@ -153,6 +153,8 @@ struct FleetList: View {
             ForEach(model.sections) { SectionRows(section: $0, selects: true) }
         }
         .overlay { if model.fleet == nil { FleetEmpty(inbox: false) } }
+        .scrollContentBackground(.hidden)
+        .background(Theme.side)
         .refreshable { await model.readFleet() }
         .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
     }

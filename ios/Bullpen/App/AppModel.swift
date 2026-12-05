@@ -7,12 +7,6 @@ import SwiftUI
 
 enum AppTab: String, Hashable, Codable { case inbox, repos, chief, settings }
 
-enum Connection: Equatable {
-    case connecting
-    case live
-    case down(APIError?)
-}
-
 @MainActor
 @Observable
 final class AppModel {
@@ -23,7 +17,8 @@ final class AppModel {
     private(set) var inbox: [FleetRow] = []
     private(set) var sections: [FleetSection] = []
     private(set) var tally = Tally()
-    private(set) var connection: Connection = .connecting
+    private(set) var liveness = Liveness()
+    var connection: Connection { liveness.connection }
 
     var selection: AgentRef? {
         didSet { if selection != oldValue { syncPaths() } }
@@ -61,6 +56,8 @@ final class AppModel {
     @ObservationIgnored private var feeder: String?
     @ObservationIgnored private var lastID = ""
     @ObservationIgnored private var reconcileTask: Task<Void, Never>?
+    @ObservationIgnored private var settleTask: Task<Void, Never>?
+    @ObservationIgnored private var fleetsHeard = 0
     @ObservationIgnored private var backgroundAt: Date?
 
     init(server: URL = ServerAddress.current(), configuration: URLSessionConfiguration = .default) {
@@ -77,7 +74,7 @@ final class AppModel {
             setFleet(try await api.fleet())
         } catch {
             if error.isCancellation { return }
-            if fleet == nil || connection != .live { connection = .down(error as? APIError) }
+            if fleet == nil || connection != .live { liveness.fail(error as? APIError) }
         }
     }
 
@@ -151,28 +148,46 @@ final class AppModel {
 
     private func streamState(_ state: EventStream.State, from key: String) {
         guard key == feeder else { return }
-        switch state {
-        case .live: connection = .live
-        case .connecting: if connection != .live { connection = .connecting }
-        case .dropped(let error): connection = .down(error)
+        liveness.hear(state)
+        if liveness.waiting { settleLater() }
+    }
+
+    private func settleLater() {
+        guard settleTask == nil else { return }
+        settleTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self else { return }
+                self.liveness.settle()
+                if !self.liveness.waiting { return self.settleTask = nil }
+            }
         }
     }
 
     private func hear(_ event: SSEEvent, from key: String, agent: AgentRef?) {
         if !event.id.isEmpty { lastID = event.id }
-        let data = Data(event.data.utf8)
         switch event.name {
         case "fleet":
-            guard key == feeder, let f = try? JSONDecoder().decode(Fleet.self, from: data) else { return }
-            connection = .live
-            setFleet(f)
+            guard key == feeder else { return }
+            liveness.hear(.live)
+            fleetsHeard += 1
+            let heard = fleetsHeard
+            let text = event.data
+            Task {
+                guard let f = await Self.decodeFleet(text), heard == fleetsHeard else { return }
+                setFleet(f)
+            }
         case "done":
-            if let d = try? JSONDecoder().decode(Done.self, from: data) { finished(d) }
+            if let d = try? JSONDecoder().decode(Done.self, from: Data(event.data.utf8)) { finished(d) }
         case "chat", "prompt", "working", "suggestion":
             if let agent { chats[agent]?.hear(event) }
         default:
             break
         }
+    }
+
+    @concurrent nonisolated static func decodeFleet(_ text: String) async -> Fleet? {
+        try? JSONDecoder().decode(Fleet.self, from: Data(text.utf8))
     }
 
     func phase(_ phase: ScenePhase) {
@@ -198,12 +213,15 @@ final class AppModel {
         chats = [:]
         chatOrder = []
         lastID = ""
+        fleetsHeard += 1
         fleet = nil
         inbox = []
         sections = []
         tally = Tally()
         running = [:]
-        connection = .connecting
+        settleTask?.cancel()
+        settleTask = nil
+        liveness = Liveness()
         start()
     }
 

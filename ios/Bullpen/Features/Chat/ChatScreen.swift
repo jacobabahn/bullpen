@@ -1,6 +1,8 @@
 // An agent's chat: its header, its items and the cards that ask, the strip, and the
 // message box. The same view folded and unfolded; where it's scrolled to and what's typed
-// are the app's, so a fold or an unfold keeps them.
+// are the app's, so a fold or an unfold keeps them. The chief's bar and the worker and
+// reviewer picker sit above the chat, the strip and the message box below it, as bars the
+// chat scrolls under, so its first and last lines are never behind them.
 import SwiftUI
 
 struct ChatScreen: View {
@@ -12,13 +14,15 @@ struct ChatScreen: View {
     var body: some View {
         let store = model.chat(agent)
         let row = model.row(agent)
-        VStack(spacing: 0) {
-            if agent.isChief { ChiefBar() }
-            if let row, row.entry?.task.hasReview == true { WhoPicker(agent: agent) }
-            ChatScroll(store: store, row: row)
-            if let row, row.kind == .task { Strip(row: row) { asking = $0 } }
-            Composer(store: store, off: off(row), placeholder: placeholder)
-        }
+        ChatScroll(store: store, row: row)
+            .bar(.top) {
+                if agent.isChief { ChiefBar() }
+                if let row, row.entry?.task.hasReview == true { WhoPicker(agent: agent) }
+            }
+            .bar(.bottom) {
+                if let row, row.kind == .task { Strip(row: row) { asking = $0 } }
+                Composer(store: store, off: off(row), placeholder: placeholder)
+            }
         .background(Theme.page)
         .navigationTitle(title(row))
         .navigationBarTitleDisplayMode(.inline)
@@ -147,17 +151,19 @@ struct ChatScroll: View {
     @Bindable var store: ChatStore
     var row: FleetRow?
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var atEnd = true
-    @State private var scrolling = false
+    @State private var dragged = false
     private static let end = "end"
+    private static let gap: CGFloat = 12
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    header
+                VStack(alignment: .leading, spacing: 0) {
+                    Group { header }.padding(.top, Self.gap)
                     ForEach(store.items) { item in
-                        ChatItemView(item: item, store: store).id(item.id)
+                        ChatItemView(item: item, store: store).padding(.top, Self.gap).id(item.id)
                     }
                     ForEach(store.sends) { send in
                         SendBubble(send: send, store: store) { text in
@@ -165,15 +171,15 @@ struct ChatScroll: View {
                             let typed = model.drafts[key]
                             model.drafts[key] = typed.isEmpty ? text : text + "\n" + typed
                         }
+                        .padding(.top, Self.gap)
                         .id(send.id.uuidString)
                     }
-                    cards
-                    WorkingLine(store: store).id("working")
-                    Color.clear.frame(height: 1).id(Self.end)
+                    Group { cards }.padding(.top, Self.gap)
+                    WorkingLine(store: store, gap: Self.gap).id("working")
+                    Color.clear.frame(height: Self.gap).id(Self.end)
                 }
                 .scrollTargetLayout()
                 .padding(.horizontal, 14)
-                .padding(.vertical, 12)
             }
             .scrollPosition(id: $store.anchor, anchor: .top)
             .defaultScrollAnchor(.bottom)
@@ -185,17 +191,30 @@ struct ChatScroll: View {
             .onScrollGeometryChange(for: Bool.self) { g in
                 g.contentOffset.y + g.containerSize.height >= g.contentSize.height + g.contentInsets.bottom - 24
             } action: { _, end in
-                guard scrolling else { return }
+                guard dragged else { return }
                 atEnd = end
                 if end { store.anchor = nil }
             }
-            .onScrollPhaseChange { _, phase in scrolling = phase != .idle }
+            .onScrollPhaseChange { _, phase in
+                dragged = phase == .tracking || phase == .interacting || phase == .decelerating
+            }
             .onChange(of: store.anchor) { _, anchor in
                 if atEnd && anchor != nil { store.anchor = nil }
             }
-            .onChange(of: store.items.last?.id) { _, _ in follow(proxy) }
-            .onChange(of: store.sends.count) { _, _ in follow(proxy) }
+            .onChange(of: store.items.last?.id) { old, _ in follow(proxy, animated: old != nil) }
+            .onChange(of: store.sends.count) { old, new in if new > old { toEnd(proxy) } }
             .onChange(of: store.prompt?.id) { _, _ in follow(proxy) }
+            .overlay(alignment: .bottomTrailing) {
+                let shows = !atEnd && !store.items.isEmpty
+                ZStack {
+                    if shows {
+                        LatestButton { toEnd(proxy) }
+                            .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+                    }
+                }
+                .padding(16)
+                .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.3, bounce: 0), value: shows)
+            }
         }
     }
 
@@ -208,9 +227,19 @@ struct ChatScroll: View {
         }
     }
 
-    private func follow(_ proxy: ScrollViewProxy) {
-        guard store.anchor == nil || store.anchor == Self.end || store.anchor == "working" else { return }
-        withAnimation(.snappy) { proxy.scrollTo(Self.end, anchor: .bottom) }
+    private func follow(_ proxy: ScrollViewProxy, animated: Bool = true) {
+        guard atEnd || store.anchor == nil else { return }
+        store.anchor = nil
+        if animated && !reduceMotion {
+            withAnimation(.snappy) { proxy.scrollTo(Self.end, anchor: .bottom) }
+        } else {
+            proxy.scrollTo(Self.end, anchor: .bottom)
+        }
+    }
+
+    private func toEnd(_ proxy: ScrollViewProxy) {
+        atEnd = true
+        follow(proxy)
     }
 
     @ViewBuilder private var header: some View {
@@ -281,14 +310,48 @@ struct ChiefBar: View {
                     .accessibilityHint(held ? "Lets it act again" : "Stops every act of the chief's at once")
             }
         }
-        .controlSize(.small)
         .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(Theme.side)
+        .padding(.vertical, 6)
     }
 }
 
-private extension View {
+struct LatestButton: View {
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "arrow.down")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Theme.ink)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .floating(Circle())
+        .accessibilityLabel("To the latest")
+        .accessibilityHint("Scrolls to its newest message")
+    }
+}
+
+extension View {
+    @ViewBuilder func bar<Content: View>(_ edge: VerticalEdge, @ViewBuilder content: @escaping () -> Content) -> some View {
+        if #available(iOS 26, *) {
+            safeAreaBar(edge: edge, spacing: 0) { VStack(spacing: 0, content: content) }
+        } else {
+            safeAreaInset(edge: edge, spacing: 0) { VStack(spacing: 0, content: content).background(.bar) }
+        }
+    }
+
+    @ViewBuilder func floating(_ shape: some Shape) -> some View {
+        if #available(iOS 26, *) {
+            glassEffect(.regular.interactive(), in: shape)
+        } else {
+            background(.regularMaterial, in: shape)
+                .overlay(shape.stroke(Theme.line2, lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+        }
+    }
+
     @ViewBuilder func keepsNavigationBar() -> some View {
         if #available(iOS 27, *) {
             toolbarMinimizationBehavior(.never, for: .navigationBar)

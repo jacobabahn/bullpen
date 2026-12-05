@@ -1,6 +1,6 @@
 // The board's marks, drawn as `web/src/page/base.js` draws them: a task's by its status, a
-// coordinator's (and the chief's) by its word. Working and in review spin, unless motion
-// is reduced.
+// coordinator's (and the chief's) by its word. Working and in review spin, once in 1.6 s
+// as the page's do, unless motion is reduced.
 import SwiftUI
 
 enum MarkKind: String, Sendable {
@@ -71,7 +71,7 @@ struct MarkView: View {
         case .review:
             Circle().stroke(Theme.blueFill, lineWidth: 2 * unit).frame(width: 10 * unit, height: 10 * unit)
         case .working, .coordWorking:
-            Circle().stroke(Theme.line2, lineWidth: 2 * unit).frame(width: 10 * unit, height: 10 * unit)
+            Circle().stroke(Theme.track, lineWidth: 2 * unit).frame(width: 10 * unit, height: 10 * unit)
         case .todo, .coordUnknown:
             Circle().stroke(Theme.ink3, style: StrokeStyle(lineWidth: 1.6 * unit, dash: [1.6 * unit, 2.3 * unit]))
                 .frame(width: 10 * unit, height: 10 * unit)
@@ -95,11 +95,11 @@ struct MarkView: View {
 
     private var arc: some View {
         Circle()
-            .trim(from: 0, to: kind == .review ? 0.25 : 0.17)
+            .trim(from: 0, to: 0.25)
             .stroke(kind == .review ? Theme.blue : Theme.ink2, style: StrokeStyle(lineWidth: 2 * unit, lineCap: .round))
             .frame(width: 10 * unit, height: 10 * unit)
             .rotationEffect(.degrees(turned ? 270 : -90))
-            .animation(reduceMotion ? nil : .linear(duration: 1).repeatForever(autoreverses: false), value: turned)
+            .animation(reduceMotion ? nil : .linear(duration: 1.6).repeatForever(autoreverses: false), value: turned)
             .onAppear { if !reduceMotion { turned = true } }
     }
 }
