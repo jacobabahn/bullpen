@@ -1,8 +1,8 @@
 // What the agent said, as the server's HTML (`web/src/markdown.rs`: p, strong, em, code,
 // pre, ul, ol, li, table, a), made into blocks to draw natively. Anything else in it is
 // text: the server escaped it. A short inline code span is drawn whole on one line, as the
-// page's are: its spaces don't break and a word joiner follows each - and /, so `--changed`
-// never splits after its dashes.
+// page's are: its spaces don't break and a word joiner follows each - and /. In a longer
+// one, an option's leading dashes are joined to it, so `--changed` never splits after them.
 import Foundation
 import Synchronization
 
@@ -23,14 +23,18 @@ struct Run: Equatable, Sendable {
     var link: String?
 
     var shown: String {
-        guard code, text.count <= Self.wholeUpTo, !text.contains("\n") else { return text }
+        guard code, !text.contains("\n") else { return text }
+        let whole = text.count <= Self.wholeUpTo
         var out = ""
+        var previous: Character = " "
         for ch in text {
             switch ch {
-            case " ": out.append("\u{00A0}")
-            case "-", "/": out += "\(ch)\u{2060}"
+            case " " where whole: out.append("\u{00A0}")
+            case "-" where whole || previous == " " || previous == "-": out += "-\u{2060}"
+            case "/" where whole: out += "/\u{2060}"
             default: out.append(ch)
             }
+            previous = ch
         }
         return out
     }

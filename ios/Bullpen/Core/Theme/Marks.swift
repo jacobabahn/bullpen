@@ -26,7 +26,6 @@ struct MarkView: View {
     var kind: MarkKind
     var size: CGFloat = 16
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var turned = false
 
     var body: some View {
         ZStack {
@@ -94,13 +93,17 @@ struct MarkView: View {
     }
 
     private var arc: some View {
-        Circle()
-            .trim(from: 0, to: 0.25)
-            .stroke(kind == .review ? Theme.blue : Theme.ink2, style: StrokeStyle(lineWidth: 2 * unit, lineCap: .round))
-            .frame(width: 10 * unit, height: 10 * unit)
-            .rotationEffect(.degrees(turned ? 270 : -90))
-            .animation(reduceMotion ? nil : .linear(duration: 1.6).repeatForever(autoreverses: false), value: turned)
-            .onAppear { if !reduceMotion { turned = true } }
+        TimelineView(.animation(paused: reduceMotion)) { context in
+            Circle()
+                .trim(from: 0, to: 0.25)
+                .stroke(kind == .review ? Theme.blue : Theme.ink2, style: StrokeStyle(lineWidth: 2 * unit, lineCap: .round))
+                .frame(width: 10 * unit, height: 10 * unit)
+                .rotationEffect(.degrees(reduceMotion ? 0 : Self.turn(at: context.date)))
+        }
+    }
+
+    static func turn(at date: Date) -> Double {
+        date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6 * 360 - 90
     }
 }
 

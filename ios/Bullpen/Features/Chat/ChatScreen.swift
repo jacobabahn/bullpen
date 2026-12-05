@@ -18,12 +18,18 @@ struct ChatScreen: View {
         let row = model.row(agent)
         ChatScroll(store: store, row: row)
         .bar(.top) {
-            if agent.isChief { ChiefBar() }
-            if let row, row.entry?.task.hasReview == true { WhoPicker(agent: agent) }
+            Group {
+                if agent.isChief { ChiefBar() }
+                if let row, row.entry?.task.hasReview == true { WhoPicker(agent: agent) }
+            }
+            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         }
         .bar(.bottom) {
-            if let row, row.kind == .task { Strip(row: row) { asking = $0 } }
-            Composer(store: store, off: off(row), placeholder: placeholder)
+            Group {
+                if let row, row.kind == .task { Strip(row: row) { asking = $0 } }
+                Composer(store: store, off: off(row), placeholder: placeholder)
+            }
+            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         }
         .background(Theme.page)
         .navigationTitle(title(row))
@@ -163,6 +169,7 @@ struct ChatScroll: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var atEnd = true
+    @State private var nearEnd = true
     @State private var dragged = false
     private static let end = "end"
     private static let gap: CGFloat = 12
@@ -201,15 +208,15 @@ struct ChatScroll: View {
             .onScrollGeometryChange(for: Bool.self) { g in
                 g.contentOffset.y + g.containerSize.height >= g.contentSize.height + g.contentInsets.bottom - 24
             } action: { _, end in
-                guard dragged else { return }
-                atEnd = end
-                if end { store.anchor = nil }
+                nearEnd = end
+                if dragged { settle(end) }
             }
-            .onScrollPhaseChange { _, phase in
-                dragged = phase == .tracking || phase == .interacting || phase == .decelerating
+            .onScrollPhaseChange { old, phase in
+                dragged = Self.byHand(phase)
+                if Self.byHand(old) && !dragged { settle(nearEnd) }
             }
             .onChange(of: store.anchor) { _, anchor in
-                if atEnd && anchor != nil { store.anchor = nil }
+                if atEnd && !dragged && anchor != nil { store.anchor = nil }
             }
             .onChange(of: store.items.last?.id) { _, _ in follow(proxy, animated: false) }
             .onChange(of: store.sends.count) { old, new in if new > old { toEnd(proxy) } }
@@ -226,6 +233,15 @@ struct ChatScroll: View {
                 .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.25, bounce: 0), value: shows)
             }
         }
+    }
+
+    private static func byHand(_ phase: ScrollPhase) -> Bool {
+        phase == .tracking || phase == .interacting || phase == .decelerating
+    }
+
+    private func settle(_ end: Bool) {
+        atEnd = end
+        if end { store.anchor = nil }
     }
 
     private func restore(_ proxy: ScrollViewProxy) {
