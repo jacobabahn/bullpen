@@ -22,14 +22,14 @@ struct ChatScreen: View {
                 if agent.isChief { ChiefBar() }
                 if let row, row.entry?.task.hasReview == true { WhoPicker(agent: agent) }
             }
-            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
         .bar(.bottom) {
             Group {
                 if let row, row.kind == .task { Strip(row: row) { asking = $0 } }
                 Composer(store: store, off: off(row), placeholder: placeholder)
             }
-            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
         .background(Theme.page)
         .navigationTitle(title(row))
@@ -206,7 +206,7 @@ struct ChatScroll: View {
                 Task { restore(proxy) }
             }
             .onScrollGeometryChange(for: Bool.self) { g in
-                g.contentOffset.y + g.containerSize.height >= g.contentSize.height + g.contentInsets.bottom - 24
+                g.contentOffset.y + g.contentInsets.top + g.containerSize.height >= g.contentSize.height - 24
             } action: { _, end in
                 nearEnd = end
                 if dragged { settle(end) }
