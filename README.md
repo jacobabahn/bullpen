@@ -134,6 +134,7 @@ Requirements:
 - [The chief](docs/chief.md): one agent across every repository, that reads them and delegates to their coordinators (`cmd+;` `h`)
 - [bullpen web](docs/web.md): every coordinator and task as a page on your tailnet, through `tailscale serve`
 - [bullpen desktop](docs/desktop.md): a prototype native window on bullpen web, built with Rune
+- [bullpen for iPhone](docs/ios.md): a native SwiftUI app on bullpen web, folded and unfolded on the iPhone Duo
 
 ### Workflows and automation
 
