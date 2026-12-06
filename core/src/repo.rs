@@ -406,7 +406,7 @@ pub fn lookup_block(block: Option<&str>) -> Res<Option<(Repo, String)>> {
     Ok(Some((Repo::new(s(&entry, "repo"))?, s(&entry, "role").into())))
 }
 
-/// The repo a command is about: the pane from_block's (pane_repo), else the one we're in,
+/// The repo a command is about: the pane from_block's (docs/several-repositories.md), else the one we're in,
 /// else (for key bindings, which run in the Rex server's directory) the bullpen repo
 /// whose coordinator most recently started.
 pub fn find_repo(from_block: Option<&str>) -> Res<Repo> {
@@ -450,8 +450,6 @@ pub fn find_repo(from_block: Option<&str>) -> Res<Repo> {
     }
 }
 
-/// The repo that owns the pane block, or None. A pane that coordinates several (`up --here`
-/// in each) is about the one whose checkout holds this folder; with none, it fails.
 pub fn pane_repo(block: &str) -> Res<Option<Repo>> {
     let Some((owner, _)) = lookup_block(Some(block))? else {
         return Ok(None);

@@ -218,7 +218,7 @@ class ChiefAnswersTest(ChiefNewsCase):
         chat = self.coordinators()[0]["chat"]
         shop_cfg = self.repo_dir("shop") / "config.json"
         cfg = json.loads(shop_cfg.read_text())
-        cfg["coordinators"][0]["chat"] = chat  # one agent, one conversation, as its Stop hook records it
+        cfg["coordinators"][0]["chat"] = chat
         shop_cfg.write_text(json.dumps(cfg))
         self.transcript([typed("Chief: look at BP-3"), typed("Chief: look at the shop", 2), said("Both fine.", 3)],
                         name=chat)
