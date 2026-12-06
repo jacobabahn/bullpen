@@ -42,7 +42,8 @@ const GO: &[Arg] = &[
     value(
         "--repo",
         "REPO",
-        "the repository the task is in (default: the pane's, else this folder's)",
+        "the repository the task is in (default: the pane's, else this folder's; this folder's too when \
+         the pane coordinates several)",
     ),
     flag("--json", "print the target instead of focusing it"),
     flag(

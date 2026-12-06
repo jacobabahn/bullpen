@@ -17,7 +17,8 @@ pub const COORDINATOR: Arg = value(
 pub const REPO: Arg = value(
     "--repo",
     "REPO",
-    "the repository (default: the pane's, else this folder's)",
+    "the repository (default: the pane's, else this folder's; this folder's too when \
+         the pane coordinates several)",
 );
 
 pub const CHIEF: Arg = flag("--chief", "the chief's pane, in place of a task's");

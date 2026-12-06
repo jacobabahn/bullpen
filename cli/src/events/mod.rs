@@ -72,8 +72,10 @@ pub fn event(ev: &Event) -> Res<()> {
         return Ok(());
     };
     if role == "coordinator" && matches!(ev.state.as_str(), "idle" | "done") {
-        if let Err(e) = crate::chief::waits::went_idle(&repo, &ev.block) {
-            eprintln!("bullpen: the coordinator's answer to the chief wasn't read: {e}");
+        for repo in crate::coordinators::repos_of(&ev.block)? {
+            if let Err(e) = crate::chief::waits::went_idle(&repo, &ev.block) {
+                eprintln!("bullpen: the coordinator's answer to the chief wasn't read: {e}");
+            }
         }
         return Ok(());
     }

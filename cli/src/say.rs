@@ -40,7 +40,8 @@ const SAY: &[Arg] = &[
     value(
         "--repo",
         "REPO",
-        "the repository (default: the pane's, else this folder's)",
+        "the repository (default: the pane's, else this folder's; this folder's too when \
+         the pane coordinates several)",
     ),
 ];
 

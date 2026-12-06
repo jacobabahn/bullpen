@@ -40,7 +40,8 @@ checkout is gone is left out of what follows.
   task of another repository.
 - `bullpen say --repo PATH TEXT` types TEXT into that repository's coordinator's
   pane, as if you typed it there, from any pane or folder (without `--repo`: the
-  pane's repository, else the folder's). With several coordinators, name one with
+  pane's repository, else the folder's; see [One pane, several
+  repositories](#one-pane-several-repositories)). With several coordinators, name one with
   `--coordinator c2`; without it `say` lists them and types nothing. It waits for
   an empty input as typed news does: while something is half-typed there it says
   so, and the watcher types it once the input is empty. It never types into the
@@ -58,3 +59,19 @@ checkout is gone is left out of what follows.
   repositories every 10 seconds, through the same snapshot as `bullpen repos`, and
   reads a task file again only when it changed. `bullpen config --board-repos off` turns it off
   (`--global` for every board).
+
+## One pane, several repositories
+
+`bullpen up --here` in each of several repositories makes one agent their
+coordinator in each (c1 of one, c2 of another, say). A command that goes by the
+pane it runs in (`say`, `say --chief`, `go`, and `prompt`, `answer` and `peek` with
+`--coordinator`) then takes the repository whose checkout holds the folder it runs
+in (a task's worktree counts as its repository's). From a folder in none of them it
+does nothing and names the `--repo` to give for each. A pane that coordinates one
+repository is that one's, from any folder.
+
+Commands that go by the folder (`ready`, `ask`, `later` and the rest) are the
+folder's repository's, as anywhere. What comes back to the chief from such a pane
+goes to the repository the chief spoke to: `say --chief` by the rule above, and
+the answer at a turn's end (the Stop hook, or the watcher seeing the pane go idle)
+to each repository whose coordinator the chief is waiting on.

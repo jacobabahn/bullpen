@@ -18,4 +18,5 @@ delegates to each repository's coordinator. Its messages to you start `Chief: `
 - A result that comes later (a task you started for it is ready, a subagent or job
   finished, work that took several turns), send it with `bullpen say --chief
   "..."`, from your own pane: the chief hears it as news. Your turn's reply goes back
-  by itself, so don't send that one again.
+  by itself, so don't send that one again. If you coordinate several repositories,
+  run it in the folder of the one it's about, or give `--repo`.

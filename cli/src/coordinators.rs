@@ -15,6 +15,7 @@ use crate::args::{pos, value, Arg, Args, Nargs};
 use crate::jobs::{background, Job};
 use bullpen_core::json::{obj, s, Obj};
 use bullpen_core::paths::self_bin;
+pub use bullpen_core::repo::repos_of;
 use bullpen_core::repo::{index_block, repo_root, unindex_block};
 use bullpen_core::{Repo, Res};
 use serde_json::{json, Value};
@@ -39,28 +40,6 @@ pub fn coordinator_at<'a>(repo: &'a Repo, block: &str, boards: bool) -> Option<&
     coordinators(repo)
         .into_iter()
         .find(|c| s(c, "block") == block || (boards && s(obj(c, "board"), "block") == block))
-}
-
-/// The repos with a coordinator in pane block, by their settings. The pane index can't
-/// say: it names one repo, and an agent may coordinate several (`up --here` in each).
-pub fn repos_of(block: &str) -> Res<Vec<Repo>> {
-    if block.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut out = Vec::new();
-    for path in bullpen_core::repo::config_files()? {
-        // one that can't be read: that repo's own commands say so
-        let Ok(Some(cfg)) = bullpen_core::json::read_obj(&path) else {
-            continue;
-        };
-        let here = bullpen_core::coordinators::list(&cfg)
-            .iter()
-            .any(|c| s(c, "block") == block);
-        if here && !s(&cfg, "root").is_empty() {
-            out.extend(Repo::new(s(&cfg, "root")));
-        }
-    }
-    Ok(out)
 }
 
 /// The coordinator cid, to change (the caller saves the repo).

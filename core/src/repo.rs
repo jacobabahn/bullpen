@@ -406,11 +406,11 @@ pub fn lookup_block(block: Option<&str>) -> Res<Option<(Repo, String)>> {
     Ok(Some((Repo::new(s(&entry, "repo"))?, s(&entry, "role").into())))
 }
 
-/// The repo a command is about: the one owning from_block, else the one we're in,
+/// The repo a command is about: the pane from_block's (pane_repo), else the one we're in,
 /// else (for key bindings, which run in the Rex server's directory) the bullpen repo
 /// whose coordinator most recently started.
 pub fn find_repo(from_block: Option<&str>) -> Res<Repo> {
-    if let Some((repo, _)) = lookup_block(from_block)? {
+    if let Some(repo) = pane_repo(from_block.unwrap_or(""))? {
         return Ok(repo);
     }
     let here = repo_root().and_then(Repo::new);
@@ -448,6 +448,54 @@ pub fn find_repo(from_block: Option<&str>) -> Res<Repo> {
         Some((_, root)) => Repo::new(root),
         None => fail("no bullpen here: run `bullpen up` in a repository first"),
     }
+}
+
+/// The repo that owns the pane block, or None. A pane that coordinates several (`up --here`
+/// in each) is about the one whose checkout holds this folder; with none, it fails.
+pub fn pane_repo(block: &str) -> Res<Option<Repo>> {
+    let Some((owner, _)) = lookup_block(Some(block))? else {
+        return Ok(None);
+    };
+    let several = repos_of(block)?;
+    if several.len() < 2 {
+        return Ok(Some(owner));
+    }
+    let here = repo_root().ok();
+    match several.iter().filter(|r| Some(&r.root) == here.as_ref()).count() {
+        1 => Ok(several.into_iter().find(|r| Some(&r.root) == here.as_ref())),
+        _ => fail(which_of(&several)),
+    }
+}
+
+fn which_of(repos: &[Repo]) -> String {
+    let names: Vec<String> = repos.iter().map(|r| r.name()).collect();
+    let flags: Vec<String> = repos.iter().map(|r| format!("--repo {}", home_path(&r.root))).collect();
+    format!(
+        "this pane coordinates {} repositories ({}), and this folder is in none of them: give the one you mean, {}",
+        repos.len(),
+        names.join(", "),
+        flags.join(" or ")
+    )
+}
+
+/// The repos with a coordinator in pane block, by their settings. The pane index can't
+/// say: it names one repo, and an agent may coordinate several (`up --here` in each).
+pub fn repos_of(block: &str) -> Res<Vec<Repo>> {
+    if block.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for path in config_files()? {
+        // one that can't be read: that repo's own commands say so
+        let Ok(Some(cfg)) = json::read_obj(&path) else {
+            continue;
+        };
+        let here = crate::coordinators::list(&cfg).iter().any(|c| s(c, "block") == block);
+        if here && !s(&cfg, "root").is_empty() {
+            out.extend(Repo::new(s(&cfg, "root")));
+        }
+    }
+    Ok(out)
 }
 
 /// <state>/repos/*/config.json, sorted.

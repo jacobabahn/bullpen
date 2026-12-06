@@ -173,6 +173,60 @@ class ChiefAnswersTest(ChiefNewsCase):
         self.assertIn(f"│ proj: {tid} started by c1, on the chief's word", self.bp_in(chief, "chief", "news").stdout)
         self.assertNotIn("by", self.show(other))
 
+    def in_pane(self, block, cwd, *args, ok=True):
+        p = subprocess.run([str(BULLPEN), *args], cwd=cwd, env={**self.env, "REX_BLOCK": block},
+                           text=True, capture_output=True)
+        self.assertEqual(p.returncode == 0, ok, p.stderr)
+        return p
+
+    def coordinating_two(self):
+        """blk1 is c1 of proj (`up`) and, by `up --here` from shop's folder, c1 of shop too."""
+        self.bp("up")
+        shop = self.other_repo("shop")
+        self.in_pane("blk1", shop, "up", "--here")
+        return shop
+
+    def test_say_chief_from_a_pane_coordinating_two_repos_names_the_one_whose_folder_it_runs_in(self):
+        shop = self.coordinating_two()
+        chief = self.chief()
+        self.in_pane("blk1", self.repo, "say", "--chief", "About proj")
+        (shop / "sub").mkdir()
+        self.in_pane("blk1", shop / "sub", "say", "--chief", "About shop")
+        self.assertEqual([(r["repo"], r["said"]) for r in self.replies()],
+                         [("proj", "About proj"), ("shop", "About shop")])
+        news = self.bp_in(chief, "chief", "news").stdout
+        self.assertIn("│ proj: c1 sent the chief: About proj", news)
+        self.assertIn("│ shop: c1 sent the chief: About shop", news)
+        refused = self.in_pane("blk1", self.tmp, "say", "--chief", "About what?", ok=False).stderr
+        self.assertIn("this pane coordinates 2 repositories (proj, shop), and this folder is in none of them: give "
+                      f"the one you mean, --repo {self.repo} or --repo {shop}", refused)
+        self.in_pane("blk1", self.tmp, "say", "--chief", "--repo", str(shop), "Named")
+        self.assertEqual(self.replies()[-1]["repo"], "shop")
+        self.assertEqual(len(self.replies()), 3)
+
+    def test_a_pane_coordinating_one_repo_still_says_from_any_folder(self):
+        self.bp("up")
+        self.chief()
+        self.in_pane("blk1", self.tmp, "say", "--chief", "From outside")
+        self.assertEqual(self.replies()[0]["repo"], "proj")
+
+    def test_the_watcher_seeing_a_pane_coordinating_two_go_idle_answers_the_chief_in_each(self):
+        shop = self.coordinating_two()
+        chief = self.chief()
+        self.bp_in(chief, "say", "--repo", str(self.repo), "look at BP-3")
+        self.bp_in(chief, "say", "--repo", str(shop), "look at the shop")
+        chat = self.coordinators()[0]["chat"]
+        shop_cfg = self.repo_dir("shop") / "config.json"
+        cfg = json.loads(shop_cfg.read_text())
+        cfg["coordinators"][0]["chat"] = chat  # one agent, one conversation, as its Stop hook records it
+        shop_cfg.write_text(json.dumps(cfg))
+        self.transcript([typed("Chief: look at BP-3"), typed("Chief: look at the shop", 2), said("Both fine.", 3)],
+                        name=chat)
+        self.bp("_event", "blk1", "idle")
+        self.assertEqual(sorted((r["repo"], r["asked"]) for r in self.replies()),
+                         [("proj", ["look at BP-3"]), ("shop", ["look at the shop"])])
+
+
 def agy_typed(step, text, seconds=1):
     return {"step_index": step, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": stamp(seconds),
             "content": f"<USER_REQUEST>\n{text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>"}
