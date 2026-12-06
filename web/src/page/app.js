@@ -43,6 +43,7 @@ $("pal-in").addEventListener("input", (e) => {
 let shownHome = ""; // what the right column showed that isn't a chat: Mission or Status, and in which mode
 
 function picked() {
+  if (location.hash.startsWith(MISSION + "/")) history.replaceState(null, "", MISSION);
   const sel = route(), home = `${mode} ${onMission() ? "mission" : onStatus() ? "status" : ""}`;
   const main = turnLane(lanes.main, sel);
   const ch = turnLane(lanes.chief, chiefMode() ? { repo: "", id: "chief", who: "worker", view: chief.view } : null);

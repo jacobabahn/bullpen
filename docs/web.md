@@ -235,7 +235,8 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
 - **The address** names what's shown: `#mission`, `#status`, `#bullpen/BP-3` (a task's worker),
   `#bullpen/BP-3/reviewer` (its reviewer, once it has one: the header switches between
   them), `#bullpen/c1` (a coordinator), and with `/term` at the end its pane's screen
-  (`#bullpen/BP-3/term`). A link to it opens it.
+  (`#bullpen/BP-3/term`). A link to it opens it. `#mission/term`, the chief's screen's address
+  before [the two modes](#the-two-modes), and anything else under `#mission/`, is Mission.
 - **The chat** reads `/api/chat/{repo}/{id}?who=` and then the `chat` events for it: your
   messages and the coordinator's as bubbles (a paste folded to its line count), bullpen's
   news lines and its own messages to a worker (the task each names is a link), what the

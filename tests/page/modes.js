@@ -85,6 +85,16 @@ module.exports = {
     t.is("in Fleet mode there's no stack: Esc stays, and no Back", [await v.hash(), await v.count(".to-mission")], ["#bullpen/BP-26", 0]);
   },
 
+  "The chief's old screen address, #mission/term, is Mission, opened or followed": async (t) => {
+    const v = await open(t, "#mission/term");
+    const home = () => [location.hash, !!document.querySelector(".mission-h"), document.querySelectorAll(".to-mission").length,
+      [...stage.opened, ...stage.reads].some((u) => u.includes("mission/term"))];
+    t.is("opened", await v.run(home), ["#mission", true, 0, false]);
+    await v.go("#bullpen/BP-26");
+    await v.run(() => { location.hash = "#mission/term"; });
+    await v.sees("followed", home, ["#mission", true, 0, false]);
+  },
+
   "Status is the panels and the chief's log: a row atop the sidebar in Fleet mode, the first of Mission's stack in Chief mode": async (t) => {
     const v = await open(t, "#bullpen/c4", { storage: { mode: null } });
     t.is("the sidebar's first rows", await v.run(() => [...document.querySelectorAll("#groups > a")].map((e) => e.dataset.m)), ["mission", "status"]);
