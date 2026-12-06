@@ -4,9 +4,8 @@
 //! A task that comes to need the person (a prompt, `ask`, a triage escalated), and with
 //! notify "all" one that is ready, finished or auto-accepted, gets a native
 //! notification: OSC 777 written to the terminal of the task's pane (else its board's,
-//! else its coordinator's; the chief's while one runs, notify_chief), which Rex for Mac
-//! shows, and opens that pane's tab when clicked. It goes out when the change is saved
-//! (saves::save), so once per change.
+//! else its coordinator's), which Rex for Mac shows, and opens that pane's tab when
+//! clicked. It goes out when the change is saved (saves::save), so once per change.
 //!
 //! Several tasks that come to need the person at once (within NOTIFY_BURST seconds of a
 //! notification for another task) get one more between them, not one each: they wait
@@ -139,7 +138,7 @@ pub fn tell_person(repo: &Repo, t: &Obj, text: &str) {
 }
 
 /// A notification about a coordinator, not a task (its news held behind a draft), sent
-/// to the chief's pane, else from its board's, else its own. Never fails, as notify.
+/// from its board's pane, else its own. Never fails, as notify.
 pub fn tell_person_from_coordinator(repo: &Repo, c: &Obj, text: &str) {
     if repo.cfg_str("notify") == "off" {
         return;
@@ -147,9 +146,6 @@ pub fn tell_person_from_coordinator(repo: &Repo, c: &Obj, text: &str) {
     let cid = s(c, "id");
     let b = obj(c, "board");
     let sent = (|| -> Res<()> {
-        if crate::notify_chief::routed_to_the_chief(repo, cid, text)? {
-            return Ok(());
-        }
         let title = title(repo);
         for (session, block) in [(s(b, "session"), s(b, "block")), (s(c, "session"), s(c, "block"))] {
             if block.is_empty() {
@@ -169,9 +165,6 @@ pub fn tell_person_from_coordinator(repo: &Repo, c: &Obj, text: &str) {
 }
 
 fn send_notification(repo: &Repo, t: &Obj, text: &str) -> Res<()> {
-    if crate::notify_chief::routed_to_the_chief(repo, s(t, "id"), text)? {
-        return Ok(());
-    }
     let title = title(repo);
     for (session, block) in notify_panes(repo, t)? {
         if let Some(tty) = pane_tty(&session, &block)? {
@@ -338,7 +331,7 @@ fn looking(repo: &Repo, t: &Obj) -> Res<bool> {
     Ok(false)
 }
 
-pub(crate) fn focused(v: &Obj, blocks: &[&str]) -> bool {
+fn focused(v: &Obj, blocks: &[&str]) -> bool {
     let active = v.get("active_window_id").unwrap_or(&Value::Null);
     v.get("windows")
         .and_then(Value::as_array)
@@ -350,7 +343,7 @@ pub(crate) fn focused(v: &Obj, blocks: &[&str]) -> bool {
         })
 }
 
-pub(crate) fn title(repo: &Repo) -> String {
+fn title(repo: &Repo) -> String {
     format!("{NEWS_MARK}{}", repo.name())
 }
 
@@ -403,7 +396,7 @@ fn append(path: &Path, text: &str) -> Res<()> {
     Ok(())
 }
 
-pub(crate) fn log_notify(repo: &Repo, tid: &str, text: &str, how: &str) -> Res<()> {
+fn log_notify(repo: &Repo, tid: &str, text: &str, how: &str) -> Res<()> {
     append(
         &repo.dir.join("notify.log"),
         &format!("{} {tid} {how}: {text}\n", iso_now()),

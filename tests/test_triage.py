@@ -557,75 +557,25 @@ class TriageTest(BullpenTest):
         self.assertEqual(self.news()[-1], "bullpen · BP-1 is at a permission prompt")
         self.assertEqual(read(), "\x1b]777;notify;bullpen · proj;BP-1 needs you (permission)\x07")
 
-    def chief(self, *here):
-        """Start the chief (in pane here[0] with up --here), give its pane a terminal: its
-        block, and the reader of that terminal."""
-        if here:
-            self.bp_in(here[0], "chief", "up", "--here")
-        else:
-            self.bp("chief", "up")
-        block = json.loads((self.tmp / "state" / "chief.json").read_text())["block"]
-        return block, self.terminal(block)
-
-    def test_while_a_chief_runs_a_task_that_needs_you_pings_its_pane_once(self):
+    def test_while_a_chief_runs_the_ping_still_goes_to_the_persons_own_panes(self):
         tid = self.start_task()
-        chief, from_chief = self.chief()
+        self.bp("chief", "up")
+        chief = json.loads((self.tmp / "state" / "chief.json").read_text())["block"]
+        from_chief = self.terminal(chief)
         blk = self.block(tid)
         read = self.terminal(blk)
-        (self.fake / "focused").write_text(chief)
-        self.bp("_event", blk, "blocked", "permission", "Allow rm?")
-        self.bp("_event", blk, "blocked", "permission", "Allow rm?")
-        self.assertEqual((from_chief(), read()),
-                         ("\x1b]777;notify;bullpen · proj;BP-1 needs you (permission): Allow rm?\x07", ""))
-        self.assertEqual(self.notified(), [f"BP-1 sent to the chief's pane {chief}: BP-1 needs you (permission): Allow rm?"])
-        (self.fake / "focused").write_text("blk2")
-        self.bp("ask", tid, "Use SQLite?")
-        self.assertEqual((from_chief(), read()), ("", ""))
-        self.assertEqual(self.notified()[-1], "BP-1 not sent: the person is looking: BP-1 needs you: Use SQLite?")
-
-    def test_while_a_chief_runs_a_burst_goes_to_its_pane_as_one(self):
-        chief, from_chief = self.chief()
-        tids = [self.start_task(t) for t in ("One", "Two", "Three")]
-        reads = [self.terminal(self.block(tid)) for tid in tids]
-        for tid in tids:
-            self.bp("_event", self.block(tid), "blocked", "permission", f"Allow {tid}?")
-        self.assertEqual(from_chief(), "\x1b]777;notify;bullpen · proj;BP-1 needs you (permission): Allow BP-1?\x07")
-        self.notify_state(last=-5)
-        self.bp("_flush")
-        self.assertEqual(from_chief(), "\x1b]777;notify;bullpen · proj;3 tasks need you: BP-1, BP-2, BP-3\x07")
-        self.assertEqual([r() for r in reads], ["", "", ""])
-        self.assertEqual(self.notified()[-1], f"BP-3 sent to the chief's pane {chief}: 3 tasks need you: BP-1, BP-2, BP-3")
-
-    def test_no_ping_while_the_person_looks_at_a_chief_that_shares_its_session(self):
-        self.bp("up")
-        chief, from_chief = self.chief(self.new_pane())
-        tid = self.start_task()
-        blk = self.block(tid)
-        read = self.terminal(blk)
-        (self.fake / "focused").write_text(chief)
-        self.bp("_event", blk, "blocked", "permission", "Allow rm?")
-        self.assertEqual((from_chief(), read()), ("", ""))
-        self.assertEqual(self.notified(), ["BP-1 not sent: the person is looking at the chief: "
-                                           "BP-1 needs you (permission): Allow rm?"])
-        (self.fake / "focused").write_text("blk1")
-        self.bp("ask", tid, "Use SQLite?")
-        self.assertEqual(from_chief(), "\x1b]777;notify;bullpen · proj;BP-1 needs you: Use SQLite?\x07")
-
-    def test_with_the_chiefs_pane_gone_or_notify_off_its_as_without_a_chief(self):
-        chief, from_chief = self.chief()
-        tid = self.start_task()
-        blk = self.block(tid)
-        read = self.terminal(blk)
-        self.bp("config", "--notify", "off")
-        self.bp("_event", blk, "blocked", "permission", "Allow rm?")
-        self.assertEqual((from_chief(), read(), self.notified()), ("", "", []))
-        self.bp("config", "--notify", "needs")
-        self.bp("_event", blk, "working", "", "")
-        (self.fake / "alive" / chief).unlink()
         self.bp("_event", blk, "blocked", "permission", "Allow rm?")
         self.assertEqual((from_chief(), read()),
                          ("", "\x1b]777;notify;bullpen · proj;BP-1 needs you (permission): Allow rm?\x07"))
         self.assertEqual(self.notified(), [f"BP-1 sent to {blk}: BP-1 needs you (permission): Allow rm?"])
+        others = [self.start_task(t) for t in ("Two", "Three")]
+        reads = [self.terminal(self.block(o)) for o in others]
+        for o in others:
+            self.bp("_event", self.block(o), "blocked", "permission", f"Allow {o}?")
+        self.notify_state(last=-5)
+        self.bp("_flush")
+        self.assertEqual(from_chief(), "")
+        self.assertIn("3 tasks need you: BP-1, BP-2, BP-3", "".join(r() for r in reads))
 
     def test_a_task_without_a_terminal_sends_from_its_board(self):
         tid = self.start_task()

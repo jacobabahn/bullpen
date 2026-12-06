@@ -222,7 +222,7 @@ class PickupTest(BullpenTest):
         log = next((self.tmp / "state").rglob("notify.log")).read_text()
         self.assertEqual(log.count("Pickup paused"), 1)
 
-    def test_while_a_chief_runs_the_pause_pings_its_pane(self):
+    def test_while_a_chief_runs_the_pause_goes_as_without_one(self):
         self.on("--pickup-running", "3", "--max-running", "5")
         self.bp("chief", "up")
         chief = json.loads((self.tmp / "state" / "chief.json").read_text())["block"]
@@ -232,6 +232,6 @@ class PickupTest(BullpenTest):
         self.set_status("BP-1", "ready")
         self.set_status("BP-2", "ready")
         self.later("Three", "--brief-file", self.brief())
-        self.assertEqual(from_chief(), "\x1b]777;notify;bullpen · proj;Pickup paused: BP-1 and BP-2 wait for you\x07")
+        self.assertEqual(from_chief(), "")
         log = next((self.tmp / "state").rglob("notify.log")).read_text()
-        self.assertIn(f" BP-1 sent to the chief's pane {chief}: Pickup paused: BP-1 and BP-2 wait for you", log)
+        self.assertIn(" BP-1 not sent: no pane to send it from: Pickup paused: BP-1 and BP-2 wait for you", log)

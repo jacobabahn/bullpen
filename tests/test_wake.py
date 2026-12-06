@@ -165,19 +165,21 @@ class WakeTest(WakeCase):
         self.bp("_wake_check")
         self.assertEqual(len(self.unread_typed()), 2)
 
-    def test_while_a_chief_runs_held_news_pings_its_pane(self):
+    def test_while_a_chief_runs_held_news_still_pings_from_the_coordinators_pane(self):
         self.bp("chief", "up")
         chief = json.loads(self.state("chief.json").read_text())["block"]
         from_chief = self.terminal(chief)
+        from_coordinator = self.terminal("blk1")
         (self.fake / "screen").write_text("❯ half a message\n")
         self.ask(self.tid, "Which one?")
         self.age_news(61)
         self.bp("_wake_check")
         self.age_wait("held", 601)
         self.bp("_wake_check")
-        self.assertIn("has news it hasn't seen", from_chief())
+        self.assertEqual(from_chief(), "")
+        self.assertIn("has news it hasn't seen", from_coordinator())
         log = self.repo_file("notify.log").read_text()
-        self.assertIn(f" c1 sent to the chief's pane {chief}: Your coordinator (c1) has news it hasn't seen", log)
+        self.assertIn(" c1 sent to blk1: Your coordinator (c1) has news it hasn't seen", log)
 
     def test_a_pause_quiets_the_backstop_until_resume(self):
         p = self.bp_in("blk1", "news", "--pause")

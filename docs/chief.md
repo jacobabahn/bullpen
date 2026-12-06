@@ -311,9 +311,8 @@ until every task of its job has closed ([What comes back](#what-comes-back)). It
 folder's `.claude/settings.local.json` as it starts), or, a minute unread, typed into its
 pane by the watcher. `bullpen chief news` prints it in the chief's own pane. Which line
 does what, the digest's wording and how it settles: [News: the chief's
-news](news.md#the-chiefs-news). While it runs, the person's desktop notifications go to
-its pane, so a click opens it: [Notifications: while a chief
-runs](notifications.md#while-a-chief-runs).
+news](news.md#the-chiefs-news). The person's desktop notifications go to their own
+device as without a chief ([Notifications](notifications.md)).
 
 An Antigravity chief's hooks can't wait, so it runs `bullpen
 chief news --wait` in the background, which ends with its next digest and so wakes it, and
