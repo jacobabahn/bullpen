@@ -78,7 +78,6 @@ function keepEnd(L) {
   });
   return () => backs.forEach((back) => back());
 }
-/** Put the lane's chat (or screen) at its end now: one just shown, whose place was lost while it wasn't. */
 function toItsEnd(L) {
   const box = my(L, "scroll") || my(L, "term");
   if (box) box.scrollTop = box.scrollHeight;
