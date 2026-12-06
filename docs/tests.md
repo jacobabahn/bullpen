@@ -94,7 +94,7 @@ python3 tests/page/run.py --page DIR      # another copy of web/src/page (a base
 | Area | What it checks |
 | --- | --- |
 | `sidebar` | the sections and rows, what's open and closed, the counts, `n` |
-| `mission` | Mission: what a page with no address opens, its row and `m`, the arrows to it and to Status's row, the header's top line, the inbox's order and its rows' actions, the repositories' cards and Start, the fleet alone in Fleet mode, on a phone |
+| `mission` | Mission: what a page with no address opens, the sidebar's top row it shares with Status (its chips, the arrows, and its fit at the least width and on a phone) and `m`, the header's top line, the inbox's order and its rows' actions, the repositories' cards and Start, the fleet alone in Fleet mode, on a phone |
 | `chief` | the chief in Chief mode: its chat in the left column with none started and Start, its chat with its log's items, its box and `>_`, an ask's card and its Yes and Not now, a void ask, the inbox's ask lines and rows, Hold and Release, its log on Status newest first with Earlier and its fold, a `Chief: ` bubble in a coordinator's chat |
 | `panels` | the panels, on Status: their switches and ✕, kept, a panel that's off never asked for, each panel drawn from the server's data, Keep and Drop, Check now, two or one to a row in either mode |
 | `suggest` | the message Claude Code suggests: what shows it in the message box, takes it and puts it away |

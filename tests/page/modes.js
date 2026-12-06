@@ -97,12 +97,12 @@ module.exports = {
 
   "Status is the panels and the chief's log: a row atop the sidebar in Fleet mode, the first of Mission's stack in Chief mode": async (t) => {
     const v = await open(t, "#bullpen/c4", { storage: { mode: null } });
-    t.is("the sidebar's first rows", await v.run(() => [...document.querySelectorAll("#groups > a")].map((e) => e.dataset.m)), ["mission", "status"]);
+    t.is("the sidebar's first row", await v.run(() => [...document.querySelectorAll("#groups > .homerow > a")].map((e) => e.dataset.m)), ["mission", "status"]);
     await v.click('#groups [data-m="status"]');
     await v.sees("fleet: the panels, asked for, and the log", () => [location.hash, document.querySelectorAll(".panel").length, !!document.querySelector('[data-m="chief-log"]')],
       ["#status", 4, true]);
     t.is("on the stream", await v.run(asked), ["limit,stats,backlog,health"]);
-    t.is("its row marked, no Back", [await v.count('#groups [data-m="status"][aria-current="page"]'), await v.count(".to-mission")], [1, 0]);
+    t.is("its half marked, no Back", [await v.count('#groups [data-m="status"][aria-current="page"]'), await v.count(".to-mission")], [1, 0]);
     await v.go("#bullpen/c4");
     t.is("a chat's stream asks for none", await v.run(asked), []);
     const c = await open(t, "#mission");

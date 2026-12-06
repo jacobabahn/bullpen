@@ -29,7 +29,7 @@ module.exports = {
     for (const size of ["phone", "narrow"]) {
       const v = await t.open("", { size, fleet: blocked() });
       for (const s of ['[data-side="done"]', '[data-side="quiet"]']) await v.p.tap(`#side ${s}`);
-      t.is(`${size}: small`, await v.small("#side a.row, #side button:not(.beyond)"), []);
+      t.is(`${size}: small`, await v.small("#side a.row, #side a.home-half, #side button:not(.beyond)"), []);
       t.is(`${size}: sideways`, [await v.sideways(), await v.run(() => { const g = document.getElementById("groups"); return g.scrollWidth <= g.clientWidth; })],
         [[], true]);
       t.is(`${size}: the keys' button`, await v.run(() => document.getElementById("help").getClientRects().length), 0);

@@ -124,7 +124,7 @@ function drawSide() {
   const box = $("groups"), held = listHeld();
   if (listSeen) noteScroll();
   const refocus = keepSideFocus();
-  const kids = [missionRow(), statusRow()];
+  const kids = [homeRow()];
   if (!fleet) {
     kids.push(h("div", { class: "side-note" }, "Reading what bullpen runs…"));
   } else if (fleet.error) {
@@ -239,7 +239,7 @@ function patch(el, to) {
 /** What the arrows go through: the rows and the lines that open (a section's header with
  * no coordinator is its arrow), then Default order. */
 function stops() {
-  return [...$("groups").querySelectorAll("a.missionrow, a.row, .fold-line, .sect-h > div.row + .sect-end > .fold, .order-back")];
+  return [...$("groups").querySelectorAll("a.home-half, a.row, .fold-line, .sect-h > div.row + .sect-end > .fold, .order-back")];
 }
 function goStop(el) {
   el.focus({ preventScroll: true });
@@ -294,6 +294,7 @@ function openStop() {
 /** Open or close what a control opens, or its section; what's open already goes to its
  * first row, and from a task's row, close goes to its section's header. */
 function turn(at, open) {
+  if (at.matches(".home-half")) return goStop((open ? at.nextElementSibling : at.previousElementSibling) || at);
   const sect = at.closest(".sect");
   const b = at.matches("[aria-expanded]") ? at : at.closest(".sect-h") ? sect.querySelector(".fold") : null;
   const first = at.closest(".sect-h") && sect.querySelector(".nest a.row, .nest .fold-line");

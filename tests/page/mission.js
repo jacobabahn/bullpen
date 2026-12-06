@@ -11,32 +11,62 @@ const PROMPT = { who: "worker", question: "Do you want to proceed?", options: [{
 module.exports = {
   "A page with no address opens on Mission; a phone's on the list; #mission opens it, and from a chat, m and ⌘K go there": async (t) => {
     const v = await t.open("");
-    t.is("it opens", [await v.hash(), await v.count('#groups .missionrow[aria-current="page"]')], ["#mission", 1]);
+    t.is("it opens", [await v.hash(), await v.count('#groups .mission-half[aria-current="page"]')], ["#mission", 1]);
     t.is("its header", await v.text(".head-title"), "Mission");
     t.is("nothing kept as the last opened", await v.kept("last"), null);
     const phone = await t.open("", { size: "phone" });
     t.is("a phone's list", [await phone.hash(), await phone.run(() => document.getElementById("app").classList.contains("list"))], ["", true]);
-    t.is("with Mission's row first", await phone.run(() => document.querySelector("#groups > *").dataset.m), "mission");
+    t.is("with Mission's half first", await phone.run(() => document.querySelector("#groups > *").firstChild.dataset.m), "mission");
     const w = await t.open("#bullpen/BP-34");
     await w.key("m");
     await w.sees("m goes there", () => [location.hash, !!document.querySelector(".mission-h")], ["#mission", true]);
     await w.go("#bullpen/BP-34");
-    await w.click("#groups .missionrow");
-    await w.sees("so does its row", () => location.hash, "#mission");
+    await w.click("#groups .mission-half");
+    await w.sees("so does its half", () => location.hash, "#mission");
     await w.run(() => history.back());
     await w.sees("Back goes to the chat", () => shown, "bullpen/BP-34/worker");
   },
 
-  "Mission's row says what waits there, the amber first; the arrows go to Status's row and to it from the first section": async (t) => {
+  "Mission and Status share the sidebar's top row; Mission's half has chips for what needs you and stopped, and says the rest in its name": async (t) => {
     const v = await t.open("#bullpen/c4", { fleet: blocked() });
-    t.is("its words", [await v.text(".missionrow .d"), await v.text(".missionrow .d b")], ["2 need you · 1 stopped · 3 ready", "2 need you · 1 stopped"]);
+    const half = () => v.run(() => { const m = document.querySelector("#groups .mission-half");
+      return [m.parentElement.children.length, [...m.querySelectorAll(".chip")].map((c) => `${c.classList[1]} ${c.textContent}`), m.getAttribute("aria-label")]; });
+    t.is("its chips and name", await half(), [2, ["amber 2", "red 1"], "Mission: 2 need you, 1 stopped, 3 ready"]);
+    t.is("one row", await v.run(() => { const [a, b] = document.querySelectorAll("#groups .home-half"); return [a.getBoundingClientRect().top === b.getBoundingClientRect().top,
+      a.offsetWidth === b.offsetWidth]; }), [true, true]);
     await v.snapshot(counted(0, 0, 2));
-    t.is("with only what's ready", await v.text(".missionrow .d"), "Nothing needs you · 2 ready");
+    t.is("with only what's ready", await half(), [2, [], "Mission: Nothing needs you, 2 ready"]);
     await v.focus('#side [data-k="row /state/bullpen/c4"]');
     await v.key("ArrowUp");
     t.is("up from the first section", await v.at(), "status");
     await v.key("ArrowUp");
     t.is("and up again", await v.at(), "mission");
+    await v.key("ArrowRight");
+    t.is("right goes to Status's half", await v.at(), "status");
+    await v.key("ArrowLeft");
+    t.is("and left back", await v.at(), "mission");
+    await v.key("Enter");
+    await v.sees("Enter opens it, marked", () => [location.hash, document.querySelector('#groups [aria-current="page"]').dataset.k], ["#mission", "mission"]);
+    await v.focus('#groups [data-k="status"]');
+    await v.key("Enter");
+    await v.sees("and Status's", () => [location.hash, [...document.querySelectorAll('#groups .sel')].map((e) => e.dataset.k)], ["#status", ["status"]]);
+  },
+
+  "At the sidebar's least width and on a phone, Mission's chips are whole and the top row doesn't overflow": async (t) => {
+    const chips = { fleet: counted(15, 12, 3) };
+    for (const [size, storage] of [["wide", { width: "260" }], ["phone", null]]) {
+      const v = await t.open("", { size, storage, ...chips });
+      t.is(`${size}: inside`, await v.run(() => {
+        const row = document.querySelector(".homerow").getBoundingClientRect(), out = [];
+        for (const e of document.querySelectorAll(".homerow *")) {
+          const r = e.getBoundingClientRect();
+          if (e.getClientRects().length && !e.closest(".name") && (r.right > row.right + 0.5 || r.left < row.left - 0.5)) out.push(e.className.baseVal ?? e.className);
+        }
+        for (const h of document.querySelectorAll(".home-half")) if (h.scrollWidth > h.clientWidth) out.push(h.dataset.k);
+        for (const c of document.querySelectorAll(".mission-half .chip")) if (c.getBoundingClientRect().right > c.parentElement.getBoundingClientRect().right) out.push(c.textContent);
+        return [out, [...document.querySelectorAll(".mission-half .chip")].map((c) => c.textContent)];
+      }), [[], ["15", "12"]]);
+    }
   },
 
   "The header's top line is mission control's, what waits on you in amber, with the time on its right": async (t) => {
@@ -144,7 +174,7 @@ module.exports = {
     const lantern = '.repo-c[data-m="repo /state/lanternroom"]';
     t.is("gone", [await v.text(`${lantern} .co.gone .w`), await v.text(`${lantern} .co.gone button`)], ["Gone", "Start"]);
     t.is("in amber, as a blocked one", await v.run((s) => getComputedStyle(document.querySelector(s)).color, `${lantern} .co.gone .w`),
-      await v.run(() => getComputedStyle(document.querySelector(".about .warn") || document.querySelector(".missionrow .d b")).color));
+      await v.run(() => getComputedStyle(document.querySelector(".about .warn")).color));
     await v.click(`${lantern} [data-up]`);
     await v.sees("Start", () => stage.posts, ["lanternroom/c1/up {}"]);
     await v.sees("it's starting", () => document.querySelector('.repo-c[data-m="repo /state/lanternroom"] [data-up]').textContent, "Starting…");
@@ -175,7 +205,7 @@ module.exports = {
   "Mission's text is at least 4.5:1, light and dark": async (t) => {
     for (const theme of ["light", "dark"]) {
       const v = await t.open("#mission", { theme, fleet: blocked() });
-      t.is(`${theme}: too faint`, await v.faint(".mission-h, #fleet, .chief, .missionrow"), []);
+      t.is(`${theme}: too faint`, await v.faint(".mission-h, #fleet, .chief, .homerow"), []);
     }
   },
 };
