@@ -73,6 +73,22 @@ module.exports = {
     t.is("the chat", (await v.run(LOOK, "#scroll")).thumb, "clear");
   },
 
+  "Typing in the message box while the chat follows what comes, or a click on a row that opens a chat, shows the chat no thumb": async (t) => {
+    const v = await t.open("#bullpen/BP-34", CLASSIC);
+    await v.focus("#say");
+    await v.type("x");
+    const was = await v.run(() => document.getElementById("scroll").scrollTop);
+    await v.send("chat", { items: [{ id: "m1", kind: "said", html: "<p>More of it, on a line.</p>".repeat(8) }] });
+    await v.sees("the chat followed", (w) => document.getElementById("scroll").scrollTop > w, true, was);
+    await v.settle();
+    t.is("the chat, followed while typing", await v.run(LOOK, "#scroll").then((l) => [l.thumb, l.scrolling]), ["clear", false]);
+    await v.row("BP-28");
+    await v.go("#bullpen/BP-28");
+    await v.sees("the chat opened at its end", () => document.getElementById("scroll").scrollTop > 0, true);
+    await v.settle();
+    t.is("the chat, opened from a row", await v.run(LOOK, "#scroll").then((l) => [l.thumb, l.scrolling]), ["clear", false]);
+  },
+
   "The pointer on a box's bar shows its thumb, a drag on it scrolls, and off the bar it's clear again": async (t) => {
     const v = await t.open("#bullpen/c4", CLASSIC);
     const bar = await barOf(v, "#scroll");

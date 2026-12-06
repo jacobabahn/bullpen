@@ -291,14 +291,17 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   clear track. Its thumb shows while it's scrolled by hand (a wheel, a trackpad, a key, a
   drag on the bar) and fades out a second after it stops, at once with reduced motion; and
   while the pointer is on its bar, so it can be grabbed. A scroll the page makes itself (a
-  chat following what comes in) shows none: a scroll counts as the person's within a second
-  of a wheel, a key or a press, or while a button is held. The thumb is the theme's
+  chat following what comes in, or opened from a row) shows none: a box's scroll counts as
+  the person's within a second of a wheel or a press in that box, or a key while what has
+  the keyboard (else what was last pressed) is in it, or while a button pressed in it is
+  held. Typing in the message box doesn't show the chat's thumb as the chat follows. The thumb is the theme's
   `--ink-2` at 45%, in its light side and its dark. It's `scrollbar-color` (Chromium 121 on,
   Firefox), and `::-webkit-scrollbar` where that isn't supported (Safari), as wide as the
   bar measured. Its limits: in Safari the thumb goes at once, not fading, since the
   scroll bar's pseudo-elements don't transition; the bar's place is found as a left-to-right
-  page has it (on the right, and at the foot); and the page measures again when its window
-  gets focus, so a mouse plugged in meanwhile counts from then.
+  page has it (on the right, and at the foot); and the page measures again, with its own styling of
+  the bars taken off, when its window gets focus, so a mouse plugged in or taken out
+  meanwhile counts from then.
 - **Its colours** are a theme's, in its light or its dark side, picked from the sidebar's
   button at the top (a moon, or a sun in the dark) or with `t` ([Themes](#themes)).
 

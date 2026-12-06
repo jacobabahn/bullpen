@@ -8,7 +8,7 @@
 "use strict";
 
 const BAR_STAYS_MS = 1000, BAR_HAND_MS = 1000;
-const bars = { timers: new Map(), on: null, input: -Infinity, held: false };
+const bars = { timers: new Map(), on: null, input: -Infinity, at: null, pressed: null, held: false };
 
 function barWidth() {
   const probe = document.createElement("div");
@@ -19,18 +19,29 @@ function barWidth() {
   return w;
 }
 function seeBars() {
-  const root = document.documentElement, w = barWidth();
+  const root = document.documentElement;
+  root.classList.remove("classic-bars");
+  const w = barWidth();
   root.classList.toggle("classic-bars", w > 0);
   root.style.setProperty("--bar", `${w}px`);
 }
 function barsClassic() { return document.documentElement.classList.contains("classic-bars"); }
 
-function barInput() { bars.input = performance.now(); }
-function scrolledByHand() { return bars.held || performance.now() - bars.input < BAR_HAND_MS; }
+function barInput(at) {
+  bars.input = performance.now();
+  bars.at = at;
+}
+function barKey() {
+  const focused = document.activeElement;
+  barInput(focused && focused !== document.body ? focused : bars.pressed);
+}
+function scrolledByHand(box) {
+  return bars.at instanceof Node && box.contains(bars.at) && (bars.held || performance.now() - bars.input < BAR_HAND_MS);
+}
 
 function barScrolled(e) {
   const box = e.target;
-  if (!(box instanceof Element) || !barsClassic() || !scrolledByHand()) return;
+  if (!(box instanceof Element) || !barsClassic() || !scrolledByHand(box)) return;
   clearTimeout(bars.timers.get(box));
   box.setAttribute("data-scrolling", "");
   bars.timers.set(box, setTimeout(() => {
@@ -62,9 +73,9 @@ seeBars();
 addEventListener("focus", seeBars);
 const BAR_QUIET = { capture: true, passive: true };
 document.addEventListener("scroll", barScrolled, BAR_QUIET);
-document.addEventListener("wheel", barInput, BAR_QUIET);
-document.addEventListener("keydown", barInput, BAR_QUIET);
-document.addEventListener("pointerdown", () => { bars.held = true; barInput(); }, BAR_QUIET);
-for (const up of ["pointerup", "pointercancel"]) document.addEventListener(up, () => { bars.held = false; barInput(); }, BAR_QUIET);
+document.addEventListener("wheel", (e) => barInput(e.target), BAR_QUIET);
+document.addEventListener("keydown", barKey, BAR_QUIET);
+document.addEventListener("pointerdown", (e) => { bars.held = true; bars.pressed = e.target; barInput(e.target); }, BAR_QUIET);
+for (const up of ["pointerup", "pointercancel"]) document.addEventListener(up, () => { bars.held = false; barInput(bars.pressed); }, BAR_QUIET);
 document.addEventListener("pointermove", barPointerMoved, BAR_QUIET);
 document.addEventListener("pointerout", (e) => { if (!e.relatedTarget && !bars.held) pointBar(null); }, BAR_QUIET);
