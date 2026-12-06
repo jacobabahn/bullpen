@@ -63,11 +63,13 @@ module.exports = {
       for (const c of document.querySelectorAll(".mission-half .chip")) if (c.getBoundingClientRect().right > c.parentElement.getBoundingClientRect().right) out.push(c.textContent);
       return [out, [...document.querySelectorAll(".mission-half .chip")].map((c) => c.textContent)];
     };
-    for (const [size, storage, amber, red] of [["wide", { width: "260" }, 15, 12], ["wide", { width: "260" }, 150, 120], ["phone", null, 150, 120]]) {
-      const v = await t.open("", { size, storage, fleet: counted(amber, red, 3) });
-      t.is(`${size} ${amber}/${red}: inside`, await v.run(spills), [[], [`${amber}`, `${red}`]]);
-      await v.run(() => { const [a, r] = document.querySelectorAll(".mission-half .chip .num"); a.textContent = "1234"; r.textContent = "999"; });
-      t.is(`${size}, four digits drawn: inside`, await v.run(spills), [[], ["1234", "999"]]);
+    for (const [size, storage] of [["wide", { width: "260" }], ["phone", null]]) {
+      const v = await t.open("", { size, storage, fleet: counted(15, 12, 3) });
+      t.is(`${size}: inside`, await v.run(spills), [[], ["15", "12"]]);
+      for (const nums of [["150", "120"], ["1234", "999"]]) {
+        await v.run((n) => document.querySelectorAll(".mission-half .chip .num").forEach((e, i) => { e.textContent = n[i]; }), nums);
+        t.is(`${size}, ${nums.join("/")} drawn: inside`, await v.run(spills), [[], nums]);
+      }
     }
   },
 
