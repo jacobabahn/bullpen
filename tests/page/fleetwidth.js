@@ -102,7 +102,7 @@ module.exports = {
     t.is("nothing over its edge or covered", await drawer.run(OVER_OR_COVERED), []);
   },
 
-  "The repositories' cards are a grid of three columns, two or one by the fleet's width, in their order; one listing three tasks or more spans its row with its titles whole, and a smaller one takes a cell, its folder shortened beside its name with the whole path in its tooltip, how much it runs under its name": async (t) => {
+  "The repositories' cards are a grid of three columns, two or one by the fleet's width, in their order; one listing three tasks or more spans its row with its titles whole, and a smaller one takes a cell, its folder shortened beside its name with the whole path in its tooltip, how much it runs under its name, on a phone too": async (t) => {
     const cases = [
       ["the fleet alone, 1,244 px", { "chief-hidden": "true" }, 3, ["bullpen"]],
       ["beside the chief, 814 px", {}, 2, ["bullpen"]],
@@ -114,6 +114,15 @@ module.exports = {
         folder: [SALTMARSH, "~/dev/a-rather-long-repository-folder-for-the-saltmarsh", true, true], runs: "under the name" });
       t.is(`${where}: nothing over an edge, covered or sideways`, await v.run(OVER_OR_COVERED), []);
     }
+    const phone = await t.open("#mission", { size: "phone", fleet: gridded(), storage: { "mission-tab": '"inbox"' } });
+    const { clipped, ...grid } = await phone.run(GRID);
+    t.is("a phone: one column, the long folder shortened beside the name, how much it runs under it", grid, { columns: 1,
+      order: ["bullpen", "orchard", "saltmarsh", "lanternroom"], spans: ["bullpen", "orchard", "saltmarsh"],
+      folder: [SALTMARSH, "~/dev/a-rather-long-repository-folder-for-the-saltmarsh", true, true], runs: "under the name" });
+    t.is("a phone: every card inside the fleet", await phone.run(() => [...document.querySelectorAll(".repo-c")]
+      .filter((c) => c.getBoundingClientRect().right > document.getElementById("fleet").getBoundingClientRect().right).map((c) => c.getAttribute("aria-label"))), []);
+    t.is("a phone: nothing over an edge, covered or sideways", await phone.run(OVER_OR_COVERED), []);
+    t.is("a phone: the page not sideways", await phone.sideways(), []);
   },
 
   "The full-width fleet in a wide window and a phone's are as they were": async (t) => {

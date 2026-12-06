@@ -358,7 +358,8 @@ first row.
   each; a smaller one (its coordinator, and no task or one or two) takes a cell, and the
   cards of a row are as tall as its tallest. In a card under 560 px its folder shortens
   beside its name ("…", the whole path in its tooltip), how much it runs goes under its
-  name, and a task's words go under its title, which takes two lines at most.
+  name, and a task's words go under its title, which, wider than a phone, takes two lines
+  at most (on a phone it keeps one line, ending in "…").
 - **The panels**, under the cards ([below](#the-panels)): Usage limit and Health, then
   Throughput and Backlogs and PRs, two to a row.
 - **The chief's log**, last (once a chief was started): [The chief](chief.md#on-bullpen-web).
@@ -396,8 +397,10 @@ first row.
 - **On a phone** (720 px wide or less) the sidebar's list is still the first screen, with
   Mission's row at its top, and Mission is a screen of three tabs under its header, with
   the back button to the list:
-  - **Inbox**: the inbox, then the repositories' cards. The tab says how many rows the
-    inbox has.
+  - **Inbox**: the inbox, then the repositories' cards, one to a row. A card's folder
+    shortens beside its name ("…", the whole path in its tooltip), and how much it runs
+    goes under its name, so a long folder stays inside the card. The tab says how many rows
+    the inbox has.
   - **Chief**: the chief's column, the whole screen, with its message box at the bottom,
     clear of the home indicator. The tab has the chief's mark and how many of its asks wait;
     `c` goes to it, and so does a press on an inbox row of an ask about no task (a
