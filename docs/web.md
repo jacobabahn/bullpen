@@ -158,12 +158,7 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
 
 - **Two columns**: the left one, the sidebar or the chief's chat ([The two modes](#the-two-modes)),
   and the right one, what's picked.
-- **The sidebar** has [Mission](#mission) and [Status](#status) side by side at its top, in one
-  row of two equal halves, each its icon and name; Mission's has chips for what needs you and
-  what stopped, and says the rest (what's ready, the chief's asks and state) in its tooltip and
-  its name for a screen reader. The half that's open is marked as a row is; the arrows go up and
-  down to them as rows, and left and right between them. At the sidebar's least width Mission's
-  name gives way to its chips. Then a section for each
+- **The sidebar** has [Mission](#mission)'s row and [Status](#status)'s at its top, then a section for each
   coordinator, in the server's order until you move them (below); it doesn't change as
   things do. Its header is the coordinator's row: its
   repository, its ID, its mark, its state and a short count ("Working · 2 running, 1
@@ -332,7 +327,7 @@ The page is always two columns (`modes.js`, and `width.js` before the first pain
 left one, in one of two modes, and the right one, which shows what's picked.
 
 - **Fleet**, the first mode: the left column is [the sidebar](#the-page), as it was before
-  the chief, with Mission and Status side by side at its top; the right column is Mission,
+  the chief, with Mission's row and Status's at its top; the right column is Mission,
   Status or the chat picked.
 - **Chief**: the left column is [the chief](chief.md#on-bullpen-web)'s chat, in its own
   lane: its header (its mark, its state, Start, Hold and `>_`), its chat with its asks'
@@ -424,8 +419,8 @@ goes there from anywhere on the page, and so does ⌘K's first row.
 
 ### Status
 
-Status (`#status`) is the panels and [the chief's log](chief.md#on-bullpen-web): the right
-half of the sidebar's top row, beside Mission, in Fleet mode, and the first of Mission's stack in
+Status (`#status`) is the panels and [the chief's log](chief.md#on-bullpen-web): a row at
+the top of the sidebar, under Mission's, in Fleet mode, and the first of Mission's stack in
 Chief mode, which pushes it with Back. Its header is "Status", and its panels ([below](#the-panels)) are laid
 out by the right column's width.
 

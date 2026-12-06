@@ -66,7 +66,7 @@ module.exports = {
     await v.sees("a start runs at once", () => stage.posts.at(-1), "chief/asks/A4/yes {}");
     await v.click('.chief [data-ask="A3"][data-say="no"]');
     await v.sees("Not now", () => stage.posts.at(-1), "chief/asks/A3/no {}");
-    t.is("Mission's half and top line say it", [(await v.run(() => document.querySelector(".mission-half").getAttribute("aria-label"))).includes("the chief asks 2"), (await v.text(".mission-h .about")).includes("the chief asks 2")], [true, true]);
+    t.is("Mission's row and top line say it", [(await v.text(".missionrow .d b")).endsWith("the chief asks 2"), (await v.text(".mission-h .about")).includes("the chief asks 2")], [true, true]);
   },
 
   "Only an ask that runs the strip's own command asks with the strip's question; another's card is the question, its button named for what it runs": async (t) => {

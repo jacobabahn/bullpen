@@ -2,7 +2,7 @@
 // mode the fleet: a header with mission control's top line, the inbox (inbox.js) and a card
 // for each repository. In Chief mode the root of its stack: Status, the inbox, the chief's
 // jobs and a count of the rest (jobs.js). Status, #status, is the panels (panels.js) and the
-// chief's log. Mission and Status share the sidebar's top row, `m` goes to Mission, and ⌘K
+// chief's log. Mission's row and Status's head the sidebar, `m` goes to Mission, and ⌘K
 // lists it first. Drawn from the snapshot alone, and patched in place as it changes, as the
 // sidebar is.
 "use strict";
@@ -36,33 +36,23 @@ function topLine() {
 }
 
 function missionWords() {
-  const n = tally(rows), c = chiefNow();
-  const waits = [...KINDS.slice(0, 2).filter((k) => n[k]).map((k) => countWords(k, n[k])), ...(c && c.asks ? [`the chief asks ${c.asks}`] : [])];
-  return [...(waits.length ? waits : fleet && !fleet.error ? ["Nothing needs you"] : []), n.green ? countWords("green", n.green) : "",
-    c ? `chief ${(COORD[c.state] || c.state || "").toLowerCase()}` : ""].filter(Boolean).join(", ");
+  const n = tally(rows), c = chiefNow(), asks = c && c.asks ? [`the chief asks ${c.asks}`] : [];
+  const waits = [...KINDS.slice(0, 2).filter((k) => n[k]).map((k) => countWords(k, n[k])), ...asks].join(" · ");
+  return [waits ? h("b", {}, waits) : fleet && !fleet.error ? "Nothing needs you" : "", n.green ? ` · ${countWords("green", n.green)}` : "",
+    c ? ` · chief ${(COORD[c.state] || c.state || "").toLowerCase()}` : ""];
 }
 
-const waitChips = (n) => KINDS.slice(0, 2).filter((k) => n[k]).map((k) => h("span", { class: `chip ${k}`, "data-m": k }, h("i"), h("span", { class: "num" }, n[k])));
-
-function homeRow() {
-  return h("div", { class: "homerow", "data-m": "homerow" }, missionHalf(), statusHalf());
-}
-
-function missionHalf() {
-  const on = onMission(), words = missionWords();
-  return h("a", { class: on ? "home-half mission-half sel" : "home-half mission-half", href: MISSION, "aria-current": on ? "page" : false, "data-m": "mission",
-    "data-k": "mission", title: `Mission: the whole fleet (m)${words ? `\n${words}` : ""}`, "aria-label": words ? `Mission: ${words}` : "Mission", "aria-keyshortcuts": "m" },
-    svg(ICON.mission), h("span", { class: "name" }, "Mission"), waitChips(tally(rows)));
-}
-
-function statusHalf() {
-  const on = onStatus();
-  return h("a", { class: on ? "home-half status-half sel" : "home-half status-half", href: STATUS_HASH, "aria-current": on ? "page" : false, "data-m": "status",
-    "data-k": "status", title: "Status: the usage limit, throughput, backlogs and health" }, svg(ICON.status), h("span", { class: "name" }, "Status"));
+function missionRow() {
+  const on = onMission();
+  return h("a", { class: on ? "missionrow sel" : "missionrow", href: MISSION, "aria-current": on ? "page" : false, "data-m": "mission", "data-k": "mission",
+    title: "Mission: the whole fleet (m)", "aria-keyshortcuts": "m" },
+    h("span", { class: "mk" }, svg(ICON.mission)), h("span", { class: "tx" }, h("span", { class: "name" }, "Mission"), h("span", { class: "d" }, missionWords())));
 }
 
 function statusRow() {
-  return h("a", { class: "missionrow statusrow", href: STATUS_HASH, "data-m": "status", title: "Status: the usage limit, throughput, backlogs and health" },
+  const on = onStatus();
+  return h("a", { class: on ? "missionrow statusrow sel" : "missionrow statusrow", href: STATUS_HASH, "aria-current": on ? "page" : false, "data-m": "status",
+    "data-k": "status", title: "Status: the usage limit, throughput, backlogs and health" },
     h("span", { class: "mk" }, svg(ICON.status)), h("span", { class: "tx" }, h("span", { class: "name" }, "Status"),
       h("span", { class: "d" }, "Usage limit, throughput, backlogs and PRs, health")));
 }
@@ -72,7 +62,7 @@ function toMissionEl() {
   const n = tally(rows), waits = KINDS.slice(0, 2).filter((k) => n[k]), words = waits.map((k) => countWords(k, n[k])).join(", ");
   return h("a", { class: "btn ghost to-mission", href: MISSION, "data-m": "to-mission", title: "Back to Mission (esc)",
     "aria-label": words ? `Back to Mission: ${words}` : "Back to Mission" },
-    svg(ICON.back), h("span", {}, "Back"), waitChips(n));
+    svg(ICON.back), h("span", {}, "Back"), waits.map((k) => h("span", { class: `chip ${k}`, "data-m": k }, h("i"), h("span", { class: "num" }, n[k]))));
 }
 const upHash = () => (chiefMode() ? MISSION : "#");
 

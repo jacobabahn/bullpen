@@ -101,7 +101,7 @@ module.exports = {
 
   "The list keeps its place while the width changes, and a chat at its end stays there": async (t) => {
     const v = await t.open("#bullpen/c1", { fleet: many() });
-    await v.run(() => { document.getElementById("groups").scrollTop = 420; });
+    await v.run(() => { document.getElementById("groups").scrollTop = 420 + document.querySelector(".statusrow").offsetHeight + 6; });
     await v.settle();
     const place = () => v.run(() => { const p = listPlace(); return [p.el.dataset.k, p.off]; });
     const [row, off] = await place();
