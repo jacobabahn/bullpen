@@ -13,7 +13,7 @@
 <link rel="stylesheet" href="/themes.css">
 <link rel="stylesheet" href="/screen.css">
 <script src="/base.js" defer></script>
-<script src="/width.js"></script><!-- not deferred: the left column's width, mode, and whether it's hidden, are there before the first paint -->
+<script src="/width.js"></script><!-- not deferred: the sidebar's and the chief's widths, and whether they're hidden, are there before the first paint -->
 <script src="/bars.js"></script>
 <script src="/lanes.js" defer></script>
 <script src="/sections.js" defer></script>
@@ -36,9 +36,8 @@
 <script src="/term.js" defer></script>
 <script src="/inbox.js" defer></script>
 <script src="/chief.js" defer></script>
-<script src="/jobs.js" defer></script>
 <script src="/mission.js" defer></script>
-<script src="/modes.js" defer></script>
+<script src="/tabs.js" defer></script>
 <script src="/panels.js" defer></script>
 <script src="/jump.js" defer></script>
 <script src="/keys.js" defer></script>
@@ -47,7 +46,7 @@
 </head>
 <body>
 <div class="app list" id="app">
-  <div class="side" id="side">
+  <nav class="side" id="side" aria-label="Coordinators and tasks">
     <div class="side-top">
       <span class="word">bullpen</span>
       <span class="live" id="live"></span><span class="live-words" id="live-words">Connecting…</span>
@@ -56,27 +55,24 @@
         <svg class="moon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 9.9A5.6 5.6 0 0 1 6.1 2.8a5.6 5.6 0 1 0 7.1 7.1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
       </button>
       <button class="btn ghost icon-btn help" id="help" type="button" title="Keys (?)" aria-label="Keys">?</button>
-      <button class="btn ghost icon-btn hide-side" id="hide-side" type="button" title="Hide the sidebar ([)" aria-label="Hide the sidebar" aria-keyshortcuts="[">
+      <button class="btn ghost icon-btn hide-col hide-side" id="hide-side" type="button" data-col="side" title="Hide the sidebar ([)" aria-label="Hide the sidebar" aria-keyshortcuts="[">
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.7" y="2.7" width="12.6" height="10.6" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6.2 3v10" stroke="currentColor" stroke-width="1.4"/></svg>
       </button>
     </div>
-    <div class="mode-tabs"></div>
-    <nav class="fleetnav" id="fleetnav" aria-label="Coordinators and tasks">
-      <button class="jump" id="jump" type="button">
-        <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5l3.2 3.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-        <span>Jump to…</span><kbd>⌘K</kbd>
-      </button>
-      <div class="counts" id="counts"></div>
-      <div class="groups" id="groups"><div class="side-note">Reading what bullpen runs…</div></div>
-    </nav>
-  </div>
+    <button class="jump" id="jump" type="button">
+      <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5l3.2 3.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <span>Jump to…</span><kbd>⌘K</kbd>
+    </button>
+    <div class="counts" id="counts"></div>
+    <div class="groups" id="groups"><div class="side-note">Reading what bullpen runs…</div></div>
+  </nav>
   <div class="update" id="update" role="group" aria-label="The page was updated" hidden>
     <span id="update-words"></span>
     <button class="btn" id="reload" type="button" aria-describedby="update-words">Reload</button>
     <button class="btn ghost icon-btn" id="update-away" type="button" aria-label="Put away" title="Put away">✕</button>
   </div>
-  <div class="grip" id="grip" role="separator" tabindex="0" aria-orientation="vertical" aria-label="The left column's width" aria-controls="side"
-    title="Drag to set the left column's width; double-click to set it back"></div>
+  <div class="grip" id="grip" data-col="side" role="separator" tabindex="0" aria-orientation="vertical" aria-label="The sidebar's width" aria-controls="side"
+    title="Drag to set the sidebar's width; double-click to set it back"></div>
   <main class="main" id="main"></main>
 </div>
 <div class="veil" id="veil">

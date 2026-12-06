@@ -15,8 +15,9 @@ function palRows() {
   const next = !q && nextNeeding();
   if (!q || "mission".includes(q)) out.push({ head: "Go" }, { row: { mission: true }, key: "m", text: "Mission: the whole fleet" });
   if (next) out.push(...(out.length ? [] : [{ head: "Go" }]), { row: next, key: "n", text: `The next that needs you: ${next.id}${next.since ? `, waiting ${ago(next.since)}` : ""}` });
-  const cols = [!phoneWide() && sideFound(q) ? { row: { col: "side" }, key: SIDE.key, text: sideWords() } : null,
-    modeFound(q) ? { row: { mode: otherMode().key }, key: "]", text: `Switch to ${otherMode().name}` } : null].filter(Boolean);
+  const can = Object.values(COLS).filter((c) => c.can());
+  const cols = [...can.filter((c) => colFound(c, q)).map((c) => ({ row: { col: c.id }, key: c.key, text: colWords(c) })),
+    ...can.filter((c) => q && moveFound(c, q)).map((c) => ({ row: { col: c.id, move: true }, text: moveWords(c) }))];
   const page = cols.length ? [{ head: "The page" }, ...cols] : [];
   if (!q) out.push(...page);
   for (const [g, name] of GROUPS) {
@@ -27,11 +28,11 @@ function palRows() {
   return out;
 }
 
-/** Whether a search finds the left column's rows: each of its words, but "the", starts one of the row's. */
-function sideFound(q) {
-  return !q || wordsFound([SIDE.hidden ? "show" : "hide", chiefMode() ? "chief" : "sidebar", "left", "column", "collapse", "expand"], q);
+/** Whether a search finds a column's row: each of its words, but "the", starts one of the row's. */
+function colFound(c, q) {
+  return !q || wordsFound([c.hidden ? "show" : "hide", ...c.words, "collapse", "expand"], q);
 }
-const modeFound = (q) => !q || wordsFound(["switch", "to", "chief", "fleet", "mode", "left", "column", "toggle"], q);
+const moveFound = (c, q) => wordsFound(["move", ...c.words, "to", otherSide(c)], q);
 function wordsFound(words, q) {
   const asked = q.split(/\s+/).filter((w) => w && w !== "the");
   return asked.length > 0 && asked.every((a) => words.some((w) => w.startsWith(a)));
@@ -61,9 +62,8 @@ function drawPalette() {
   const kids = items.map((x) => {
     if (x.head) return h("div", { class: "pal-h" }, x.head);
     const r = x.row, hl = n++ === pal.i;
-    return h("a", { class: hl ? "pal-row hl" : "pal-row", href: r.col || r.mode ? false : r.mission ? MISSION : hashOf(r.repo, r.id, "worker"), "data-pick": n - 1,
-      "data-col": r.col, "data-to": r.mode },
-      r.mission ? svg(ICON.mission) : r.col || r.mode ? svg(ICON.side) : mark(r.mark), h("span", { class: "id" }, x.key || r.id),
+    return h("a", { class: hl ? "pal-row hl" : "pal-row", href: r.col ? false : r.mission ? MISSION : hashOf(r.repo, r.id, "worker"), "data-pick": n - 1, "data-col": r.col },
+      r.mission ? svg(ICON.mission) : r.col ? svg(ICON[r.col]) : mark(r.mark), h("span", { class: "id" }, x.key || r.id),
       h("span", { class: "tt" }, x.text ? x.text : marked(r.title, q)), h("span", { class: "rp" }, x.text ? "" : r.repo));
   });
   if (!picks.length) kids.push(h("div", { class: "pal-none" }, q ? `Nothing open or closed lately matches “${pal.q}”.` : "Nothing to jump to yet."));
@@ -111,8 +111,7 @@ function jumpKey(e) {
 function goTo(r) {
   if (!r) return;
   if (r.mission) return void goMission();
-  if (r.col) return void (openPalette(false), hideSide(!SIDE.hidden));
-  if (r.mode) return void (openPalette(false), pickTab(r.mode));
+  if (r.col) return void (openPalette(false), r.move ? moveCol(COLS[r.col]) : hideCol(COLS[r.col], !COLS[r.col].hidden));
   const here = isSel(r, route());
   openPalette(false, here);
   reveal(r);

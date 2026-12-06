@@ -1,12 +1,12 @@
 // Starts the page, and what the person does that isn't an action (act.js): picking what's
 // shown, opening a tool line (its keys are keys.js's, the theme themes.js's). Last: the scripts before it are what it uses.
-// picked shows what the address names in the right column, and in Chief mode the chief's
-// chat in the left (lanes.js): each lane that shows something else reads its chat and opens
-// its stream; the chief's stays as it is while the right column changes. It runs again when
-// anything it depends on changes: the snapshot, the window's width (resize), the mode. A
-// lane's turn (turnLane) is "new" (another chat, or none before), "view" (the same agent's
-// chat or >_: the chat is kept, the stream opened again for the screen or without it, and
-// what's typed stays), "same", "off" or "none".
+// picked shows what the address names, and the chief's column beside it when that's on
+// (lanes.js): each lane that shows something else reads its chat and opens its stream; the
+// chief's stays as it is from Mission to a chat and back. It runs again when anything it
+// depends on changes: the snapshot, the main part's width (resize), the chief's column hidden
+// or shown. A lane's turn (turnLane) is "new" (another chat, or none before), "view" (the same
+// agent's chat or >_: the chat is kept, the stream opened again for the screen or without it,
+// and what's typed stays), "same", "off" or "none".
 "use strict";
 
 // ---------- what the person does ----------
@@ -40,25 +40,28 @@ $("pal-in").addEventListener("input", (e) => {
   drawPalette();
 });
 
-let shownHome = ""; // what the right column showed that isn't a chat: Mission or Status, and in which mode
+let shownMission = false;
 
 function picked() {
-  if (location.hash.startsWith(MISSION + "/")) history.replaceState(null, "", MISSION);
-  const sel = route(), home = `${mode} ${onMission() ? "mission" : onStatus() ? "status" : ""}`;
-  const main = turnLane(lanes.main, sel);
-  const ch = turnLane(lanes.chief, chiefMode() ? { repo: "", id: "chief", who: "worker", view: chief.view } : null);
-  if (ch === "view") viewTurned(lanes.chief);
-  else if (ch !== "same") placeChief();
-  if (shown === undefined || shown !== keyOf(sel) || shownHome !== home) {
+  const sel = route(), mission = onMission();
+  if (mission) chief.view = sel.view;
+  const main = turnLane(lanes.main, mission ? null : sel);
+  const ch = turnLane(lanes.chief, mission || chiefBeside() ? { repo: "", id: "chief", who: "worker", view: chief.view } : null);
+  if (shown === undefined || shown !== keyOf(sel) || shownMission !== mission) {
     shown = keyOf(sel);
-    shownHome = home;
+    shownMission = mission;
     resetActs();
     const revealed = revealShown();
     noteScroll();
     drawMain();
+    if (ch === "view") viewTurned(lanes.chief);
     drawSide(); // after drawMain: a phone's list is drawn once it's seen
     if (revealed) showRow();
-  } else if (main === "view") viewTurned(lanes.main);
+  } else {
+    if (main === "view") viewTurned(lanes.main);
+    if (ch === "view") viewTurned(lanes.chief);
+    if (ch === "new" || ch === "off") placeChief();
+  }
   for (const [L, t] of [[lanes.main, main], [lanes.chief, ch]]) {
     if (!L.sel && L !== lead()) stopLane(L);
     else if (t === "new") {
@@ -95,15 +98,18 @@ function viewTurned(L) {
 }
 
 function placeChief() {
-  const on = !!lanes.chief.sel;
-  if (on === !!$("chief")) return;
+  const grid = $("main").querySelector(".mgrid"), on = !!lanes.chief.sel;
+  if (!grid || on === !!$("chief")) return;
   if (on) {
-    $("side").append(chiefEl());
+    grid.append(chiefGrip(), chiefEl());
     drawLane(lanes.chief);
   } else {
     letGo($("chief"));
     $("chief").remove();
+    $("chief-grip").remove();
   }
+  grid.classList.toggle("two", on);
+  drawHead();
 }
 
 function openHome() {

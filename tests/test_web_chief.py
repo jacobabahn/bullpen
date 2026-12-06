@@ -187,7 +187,7 @@ class ChiefWebTest(ActCase):
         self.assertIn(f"{aid} is void, so nothing was run", done["error"])
         self.assertEqual(self.show(tid)["status"], "working")
 
-    def test_its_log_newest_first_a_page_at_a_time_and_its_event_when_it_grows_on_its_stream_or_one_with_chief_1(self):
+    def test_its_log_newest_first_a_page_at_a_time_and_its_event_when_it_grows(self):
         self.bp("up")
         chief = self.chief()
         for n in range(3):
@@ -205,8 +205,6 @@ class ChiefWebTest(ActCase):
         self.bp_in(chief, "say", "--repo", str(self.repo), "And one more")
         grown = self.next(event, "chief-log", until=lambda d: len(d["entries"]) == 4)
         self.assertEqual(grown["entries"][0]["at"] > firsts[0], True)
-        for q in ("?chief=1", f"?watch={self.repo.name}/c1&chief=1"):
-            self.assertEqual(len(self.next(self.events(q), "chief-log")["entries"]), 4, q)
         self.assertEqual(self.request("/api/chief/log?before=x")[0], 400)
 
     def test_a_repository_named_chief_is_acted_on_and_read_all_the_same(self):

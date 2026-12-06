@@ -1,10 +1,9 @@
-// Mission (docs/prd/mission-web.md): the page's home, #mission, in the right column. In Fleet
-// mode the fleet: a header with mission control's top line, the inbox (inbox.js) and a card
-// for each repository. In Chief mode the root of its stack: Status, the inbox, the chief's
-// jobs and a count of the rest (jobs.js). Status, #status, is the panels (panels.js) and the
-// chief's log. Mission's row and Status's head the sidebar, `m` goes to Mission, and ⌘K
-// lists it first. Drawn from the snapshot alone, and patched in place as it changes, as the
-// sidebar is.
+// Mission (docs/prd/mission-web.md): the page's home, #mission. The whole fleet in the main
+// part: a header with mission control's top line, then the inbox (inbox.js), a card for
+// each repository, the panels (panels.js) and the chief's log, with the chief's column
+// beside them (chief.js). Its row
+// heads the sidebar, `m` goes to it, and ⌘K lists it first. Drawn from the snapshot alone,
+// and patched in place as it changes, as the sidebar is.
 "use strict";
 
 function goMission() {
@@ -49,64 +48,35 @@ function missionRow() {
     h("span", { class: "mk" }, svg(ICON.mission)), h("span", { class: "tx" }, h("span", { class: "name" }, "Mission"), h("span", { class: "d" }, missionWords())));
 }
 
-function statusRow() {
-  const on = onStatus();
-  return h("a", { class: on ? "missionrow statusrow sel" : "missionrow statusrow", href: STATUS_HASH, "aria-current": on ? "page" : false, "data-m": "status",
-    "data-k": "status", title: "Status: the usage limit, throughput, backlogs and health" },
-    h("span", { class: "mk" }, svg(ICON.status)), h("span", { class: "tx" }, h("span", { class: "name" }, "Status"),
-      h("span", { class: "d" }, "Usage limit, throughput, backlogs and PRs, health")));
-}
-
-/** Chief mode's way back up the stack, with what needs you, which no sidebar says there. */
-function toMissionEl() {
-  const n = tally(rows), waits = KINDS.slice(0, 2).filter((k) => n[k]), words = waits.map((k) => countWords(k, n[k])).join(", ");
-  return h("a", { class: "btn ghost to-mission", href: MISSION, "data-m": "to-mission", title: "Back to Mission (esc)",
-    "aria-label": words ? `Back to Mission: ${words}` : "Back to Mission" },
-    svg(ICON.back), h("span", {}, "Back"), waits.map((k) => h("span", { class: `chip ${k}`, "data-m": k }, h("i"), h("span", { class: "num" }, n[k]))));
-}
-const upHash = () => (chiefMode() ? MISSION : "#");
-
 function missionHead() {
   const now = new Date();
   const when = now.toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   return h("header", { class: "head mission-h" }, showSideBtn(),
+    h("a", { class: "back", href: "#", "aria-label": "All coordinators and tasks" }, svg(ICON.back)),
     h("div", { class: "head-main" }, h("h1", { class: "head-title" }, "Mission"),
       h("div", { class: "head-sub" }, h("div", { class: "about" }, fleet && !fleet.error ? topLine() : []))),
-    h("div", { class: "head-acts" }, h("span", { class: "time num" }, when)), modesEl());
+    h("div", { class: "head-acts" }, h("span", { class: "time num" }, when), chiefBtn(), panelsMenu(), tabsEl()), showChiefBtn());
 }
 
-function statusHead() {
-  return h("header", { class: "head status-h" }, showSideBtn(), chiefMode() ? toMissionEl() : null,
-    h("a", { class: "back", href: upHash(), "aria-label": chiefMode() ? "Mission" : "All coordinators and tasks" }, svg(ICON.back)),
-    h("div", { class: "head-main" }, h("h1", { class: "head-title" }, "Status"),
-      h("div", { class: "head-sub" }, h("div", { class: "about" }, "The usage limit, throughput, backlogs and PRs, and health"))));
+/** Mission's part of the main part, beside the chief's column: its header and the fleet. */
+function missionLead() {
+  return [missionHead(), h("div", { class: "fleet", id: "fleet", role: "region", "aria-label": "The fleet" }, fleetEls())];
 }
 
-/** The right column's home: Mission or Status, a header and what scrolls under it. */
-function homeLead() {
-  const status = onStatus();
-  return [status ? statusHead() : missionHead(),
-    h("div", { class: "fleet", id: "fleet", role: "region", "aria-label": status ? "Status" : chiefMode() ? "Mission" : "The fleet" }, homeEls())];
-}
-
-function homeEls() {
+function fleetEls() {
   if (!fleet) return [h("div", { class: "empty" }, "Reading what bullpen runs…")];
   if (fleet.error) return [h("div", { class: "empty" }, h("b", {}, "bullpen's state can't be read"), fleet.error)];
-  if (onStatus()) return [panelsEl(), logEl()];
   const list = inboxOf(rows);
   readPrompts(list);
-  return chiefMode() ? [h("div", { class: "block", "data-m": "to-status" }, statusRow()), inboxEl(list), jobsEl(), othersEl()] : [inboxEl(list), reposEl()];
+  return [inboxEl(list), reposEl(), panelsEl(), logEl()];
 }
 
-/** Mission or Status again, in place; and the chief's chat. */
 function drawMission() {
-  const main = $("main"), head = main.querySelector(onStatus() ? ".status-h" : ".mission-h");
-  if ((onMission() || onStatus()) && head) {
-    patch(head, onStatus() ? statusHead() : missionHead());
-    patchKids($("fleet"), homeEls());
-  }
+  const main = $("main");
+  if (!onMission() || !main.querySelector(".mission-h")) return;
+  patch(main.querySelector(".mission-h"), missionHead());
+  patchKids($("fleet"), fleetEls());
   drawChief();
-  drawModes();
 }
 
 function reposInOrder() {

@@ -94,27 +94,31 @@ python3 tests/page/run.py --page DIR      # another copy of web/src/page (a base
 | Area | What it checks |
 | --- | --- |
 | `sidebar` | the sections and rows, what's open and closed, the counts, `n` |
-| `mission` | Mission: what a page with no address opens, its row and `m`, the arrows to it and to Status's row, the header's top line, the inbox's order and its rows' actions, the repositories' cards and Start, the fleet alone in Fleet mode, on a phone |
-| `chief` | the chief in Chief mode: its chat in the left column with none started and Start, its chat with its log's items, its box and `>_`, an ask's card and its Yes and Not now, a void ask, the inbox's ask lines and rows, Hold and Release, its log on Status newest first with Earlier and its fold, a `Chief: ` bubble in a coordinator's chat |
-| `panels` | the panels, on Status: their switches and ✕, kept, a panel that's off never asked for, each panel drawn from the server's data, Keep and Drop, Check now, two or one to a row in either mode |
+| `mission` | Mission: what a page with no address opens, its row and `m`, the header's top line, the inbox's order and its rows' actions, the repositories' cards and Start, the chief's column, on a phone |
+| `chief` | the chief on Mission: its column with none started and Start, its chat with its log's items, its box and `>_`, an ask's card and its Yes and Not now, a void ask, the inbox's ask lines and rows, Hold and Release, its log newest first with Earlier and its fold, the drawer and `c`, a `Chief: ` bubble in a coordinator's chat |
+| `missionphone` | Mission on a phone: its three tabs, what each shows, kept, their counts and arrows, `c` and an ask's row to Chief, the chief's box at the bottom, the Panels menu in `⋯`, nothing sideways at 390 and 320 px, 44 px to press, contrast |
+| `fleetwidth` | Mission's fleet by its own width: beside a wide chief and one of the usual width, both sides and the sidebar hidden, a row's buttons and a task's words under the text, titles on two lines at most, one or two panels to a row, nothing over an edge or covered; the fleet alone in a 776 and a 1,000 px window; the full-width fleet in a wide window and a phone as they were |
+| `panels` | Mission's panels: their switches and ✕, kept, a panel that's off never asked for, each panel drawn from the server's data, Keep and Drop, Check now |
 | `suggest` | the message Claude Code suggests: what shows it in the message box, takes it and puts it away |
 | `keys` | what each key does, the question, when letters do nothing, where the keyboard goes afterwards |
 | `header` | the header, `⋯`, the strip and the actions, toasts |
-| `hide` | the left column hidden and shown again: its buttons, `[` and ⌘K's row, the keyboard's place, kept with its width, the header's counts, the slide and reduced motion, a phone |
+| `hide` | the sidebar hidden and shown again: its buttons, `[` and ⌘K's row, the keyboard's place, kept with its width, the header's counts, the slide and reduced motion, a phone |
 | `order` | the order of the sidebar's sections: dragged, moved with keys, kept |
 | `sends` | what's sent from the page: its bubble, its turn, its item in its place, what's left of one not sent |
 | `update` | the notice of a newer page, its Reload, and what's here over a load |
 | `working` | the working line at the chat's end: when it's there, what it says, what it leaves as it is |
 | `steer` | Send now: a queued message's button, ⌘⏎ in the message box, and what each says |
 | `themes` | the theme and its side, and their menu |
-| `width` | the left column's width |
-| `modes` | the two columns and the left one's two modes: Fleet first, Chief, switched by the toggle, `]` and ⌘K's row and kept over a reload; Chief mode's stack (an inbox row pushed, acted on, popped by `esc`, Back and the browser's back, a reload deep in it); Status in both modes; the chief's jobs and the rest that runs; two chats at once, each send to its own agent, `i` and `c`; no chief running; a phone's tabs; nothing sideways at 1,100, 1,400 and 1,800 px; contrast |
+| `width` | the sidebar's width |
+| `chiefcol` | the chief's column on Mission: its width (dragged, its keys, kept, clamped), hidden and shown again (its buttons, `]`, `c` and ⌘K's row, found past its first word), the asks on the header's button, kept over a reload, where it's a drawer, a phone, the slide |
+| `sides` | the sidebar and the chief's column on either side: each arrangement's order and its edges, ⌘K's rows that move them, kept from the first paint, their edges' drags and keys, their buttons and the header's, both on one side, the drawer, a phone |
+| `beside` | a chat beside the chief: opened from Mission's rows, the sidebar and ⌘K with the chief's column as it was, each chat's own stream, box, cards, strip and keys, back to the fleet by Mission, `esc` and `m`, a reload, both sides, the chief hidden or not running, under 1,100 px and a phone, the chief's own `>_` |
 | `chat` | the items, reading a chat and its stream, the cards, the composer, the drawers, `>_` |
-| `news` | bullpen's news in a chat: a digest from several repositories and from one, a coordinator's line, the marks, links, details and paths, a message to the chief clamped and opened, a line of no known shape, what a copy gets, the chief's chat in the left column and a phone |
+| `news` | bullpen's news in a chat: a digest from several repositories and from one, a coordinator's line, the marks, links, details and paths, a message to the chief clamped and opened, a line of no known shape, what a copy gets, the chief's column and a phone |
 | `tour` | the tour in the chat's place: moving, its keys and place, comments, checks and the end, the tours not there yet, on a phone |
 | `phone` | the list, sizes to press, what fits at 390 and 320 px |
 | `bars` | scroll bars where the system draws classic ones: a clear thumb at rest in each box, shown while it's scrolled by a wheel or keys and gone a second after, the bar's room kept, none for a scroll the page makes, the pointer on a bar and a drag on it, the fade and reduced motion, overlay bars and a phone left alone |
-| `overflow` | what scrolls: the message box only past its most (a chat's, the chief's, a phone's), and nothing but the page's scroll boxes, never the document or a column, on a chat, Mission, Status, in Chief mode, the left column shown and hidden, a phone |
+| `overflow` | what scrolls: the message box only past its most (a chat's, the chief's, a phone's), and nothing but the page's scroll boxes, never the document or a column, on a chat, Mission, beside the chief, the sidebar shown and hidden, a phone |
 
 They need node and `playwright-core` with its Chromium, which aren't bullpen's: nothing here
 installs or downloads them. `BULLPEN_PLAYWRIGHT` names the `node_modules` folder that has

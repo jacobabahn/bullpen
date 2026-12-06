@@ -1,5 +1,5 @@
 // A chat: its items, drawn into its lane (lanes.js), and reading them (/api/chat); and the main
-// part, the right column, which has the chat the hash names, Mission or Status.
+// part, which has the chat the hash names, or Mission.
 "use strict";
 
 // ---------- the chat: items ----------
@@ -84,18 +84,29 @@ function rowFor(sel) {
   return sel && rows.find((r) => isSel(r, sel));
 }
 
-/** The main part: the chat the address names, Mission or Status, or a note to pick one. */
+/** The main part: Mission, the chat the address names (beside the chief's column when that's
+ * on: lanes.js), or a note to pick one. The chief's column, there already, stays as it is. */
 function drawMain() {
-  const sel = lanes.main.sel, home = onMission() || onStatus();
+  const sel = lanes.main.sel, two = !!lanes.chief.sel;
   menuOn = false;
-  $("app").classList.toggle("list", !sel && !home);
+  $("app").classList.toggle("list", !sel && !onMission());
   const main = $("main");
-  if (!sel && !home) {
+  if (!sel && !onMission()) {
     main.replaceChildren(h("div", { class: "scroll" }, h("div", { class: "empty" }, showSideBtn(),
       h("b", {}, "Pick a coordinator or a task"), "⌘K jumps to one by its ID, title or repository; n goes to the next that needs you.")));
     return;
   }
-  main.replaceChildren(h("div", { class: "mgrid" }, sel ? [header(sel, rowFor(sel)), h("div", { class: "lead" }, chatBody(lanes.main))] : homeLead()));
+  const lead = sel ? [header(sel, rowFor(sel)), h("div", { class: "lead" }, chatBody(lanes.main))] : missionLead();
+  const grid = main.querySelector(".mgrid"), kept = two && grid && $("chief");
+  if (kept) {
+    for (const el of [...grid.children]) if (el !== kept && el.id !== "chief-grip") el.remove();
+    grid.prepend(...lead);
+  } else main.replaceChildren(h("div", { class: "mgrid" }, lead, two ? [chiefGrip(), chiefEl()] : []));
+  const now = main.querySelector(".mgrid");
+  now.classList.toggle("two", two);
+  if (onMission()) now.dataset.shows = mtab.on;
+  else delete now.dataset.shows;
+  if (two && !kept) drawLane(lanes.chief);
   if (sel) drawLane(lanes.main);
 }
 

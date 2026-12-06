@@ -331,18 +331,19 @@ module.exports = {
   "Under the box on a desktop, the keys alone on one line, with the agent working and without": async (t) => {
     const fleet = withChief("idle");
     for (const [hash, says] of [["#bullpen/BP-34", "⏎ queues · ⌘⏎ sends now"], ["#bullpen/BP-26", "⏎ sends"], ["#mission", "⏎ sends · c chief"]]) {
-      const v = await t.open(hash, { size: hash === "#mission" ? WIDE : "small", fleet, storage: { mode: JSON.stringify(hash === "#mission" ? "chief" : "fleet") } });
+      const v = await t.open(hash, { size: hash === "#mission" ? WIDE : "small", fleet });
       t.is(hash, [await hint(v), await v.run(() => my(laneNow(), "hint").getClientRects().length)], [says, 1]);
     }
-    const v = await t.open("#mission", { size: WIDE, fleet: withChief("working"), storage: { mode: JSON.stringify("chief") } });
+    const v = await t.open("#mission", { size: WIDE, fleet: withChief("working") });
     t.is("the chief working", [await hint(v), await v.run(() => my(laneNow(), "hint").offsetHeight < 32)], ["⏎ queues · ⌘⏎ sends now · c chief", true]);
   },
 
   "On a phone no keys are under a composer; what came of a send, a warning, and why the box won't take one are": async (t) => {
     const seen = () => { const e = my(laneNow(), "hint"); return e.getClientRects().length ? e.textContent : ""; };
     const said = (v, x) => v.run((y) => { laneNow().hint = y; drawHint(laneNow()); }, x);
-    for (const hash of ["#bullpen/BP-34", "#bullpen/BP-26", "#bullpen/c4", "#bullpen/BP-33/reviewer", ""]) {
-      const v = await t.open(hash, { size: "phone", fleet: withChief("working"), storage: { mode: JSON.stringify(hash ? "fleet" : "chief") } });
+    for (const hash of ["#bullpen/BP-34", "#bullpen/BP-26", "#bullpen/c4", "#bullpen/BP-33/reviewer", "#mission"]) {
+      const v = await t.open(hash, { size: "phone", fleet: withChief("working") });
+      if (hash === "#mission") await v.click("#tab-chief");
       t.is(`${hash}: no keys`, [await v.run(seen), await v.count(".composer textarea")], ["", 1]);
       await said(v, { text: "Sent to it." });
       t.is(`${hash}: what came of it`, await v.run(seen), "Sent to it.");

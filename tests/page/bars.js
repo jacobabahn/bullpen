@@ -27,13 +27,13 @@ const middleOf = (v, selector) => v.run((s) => {
 }, selector);
 
 module.exports = {
-  "With classic scroll bars a box's thumb is clear at rest, and its bar keeps its room: the sidebar, a chat, the message box past its most, Mission and the chief's chat": async (t) => {
+  "With classic scroll bars a box's thumb is clear at rest, and its bar keeps its room: the sidebar, a chat, the message box past its most, Mission and the chief": async (t) => {
     const v = await t.open("#bullpen/c4", CLASSIC);
     await v.p.fill("#say", "A line\n".repeat(20));
     t.is("the page knows its bars are classic", await v.run(() => [document.documentElement.classList.contains("classic-bars"), getComputedStyle(document.documentElement).getPropertyValue("--bar")]), [true, "15px"]);
     t.is("each box's thumb", await thumbs(v, BOXES), allClear(BOXES));
     t.is("the chat's bar has its room", (await v.run(LOOK, "#scroll")).bar, 15);
-    const m = await t.open("#mission", { ...CLASSIC, size: { width: 1600, height: 900 }, fleet: withChief("idle"), storage: { mode: JSON.stringify("chief") } });
+    const m = await t.open("#mission", { ...CLASSIC, size: { width: 1600, height: 900 }, fleet: withChief("idle") });
     t.is("Mission's", await thumbs(m, ["#fleet", "#chief-scroll"]), allClear(["#fleet", "#chief-scroll"]));
   },
 

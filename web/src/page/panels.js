@@ -1,5 +1,5 @@
 // Mission's panels (docs/prd/mission-web.md, decisions 10 to 14): Usage limit, Throughput,
-// Backlogs and PRs, and Health, on Status (#status). A row of switches heads them and
+// Backlogs and PRs, and Health, under the repositories. A row of switches heads them and
 // each has its ✕; which are off is kept in this browser. Only those on are asked for: the
 // stream names them (`panels=`) and the server sends them as `mission` events (docs/web.md,
 // The panels' data). Keep and Drop on a backlog item that asks run `bullpen later`.
@@ -30,7 +30,7 @@ function setPanel(key, on) {
   const off = panelsOff().filter((k) => k !== key);
   keep("panels-off", on ? off : [...off, key]);
   delete panels.data[key];
-  if (onStatus()) watch(lead());
+  if (onMission()) watch(lanes.chief);
   drawMission();
 }
 
@@ -53,7 +53,8 @@ function panelsEl() {
         return h("button", { class: "pswitch", type: "button", "aria-pressed": String(shown), "data-panel": p.key, "data-m": `sw ${p.key}`,
           title: shown ? `Hide ${p.name}` : `Show ${p.name}` }, h("span", { class: "pbox" }), p.name);
       }))),
-    on.length ? h("div", { class: "panels" }, on.map(panelEl)) : h("div", { class: "calm-line" }, "Every panel is off: a switch above shows it again."));
+    on.length ? h("div", { class: "panels" }, on.map(panelEl)) : h("div", { class: "calm-line" }, "Every panel is off: ",
+      h("span", { class: "wide-only" }, "a switch above shows it again."), h("span", { class: "phone-only" }, "⋯ shows it again.")));
 }
 
 function panelEl(p) {

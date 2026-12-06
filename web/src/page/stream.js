@@ -6,14 +6,13 @@ let hiddenAt = 0; // when the page was hidden (the phone slept, another tab)
 const QUIET = 40 * 1000; // a stream quiet for this long is dead, whatever the browser says
 const ASLEEP = 5 * 1000; // hidden for this long, the phone may have cut it without saying
 
-/** What a lane's stream is for: its chat, its screen, on Status the panels, with no chief's lane its asks and log. */
+/** What a lane's stream is opened for: its chat, its screen, and on Mission the panels. */
 function aimFor(L) {
   const sel = L.sel, q = [];
   if (isChief(sel)) q.push("watch=chief");
   else if (sel) q.push(`watch=${enc(sel.repo)}/${enc(sel.id)}${isCoordId(sel.id) ? "" : "/" + sel.who}`);
-  else if (L === lanes.main && !lanes.chief.sel && (onMission() || onStatus())) q.push("chief=1");
   if (sel && sel.view === "term") q.push("screen=1");
-  if (L === lead() && onStatus() && panelQuery()) q.push(`panels=${panelQuery()}`);
+  if (L === lanes.chief && onMission() && panelQuery()) q.push(`panels=${panelQuery()}`);
   return q.join("&");
 }
 
@@ -39,7 +38,7 @@ function watch(L, dropped = false) {
   if (L.lastId) q.push(`last=${enc(L.lastId)}`);
   const mine = new EventSource("/events" + (q.length ? "?" + q.join("&") : ""));
   L.stream = mine;
-  const leads = () => lead() === L, chiefs = isChief(sel) || L.aim.split("&").includes("chief=1");
+  const leads = () => lead() === L;
   const heard = (on) => {
     if (!leads()) return;
     live = on;
@@ -60,11 +59,11 @@ function watch(L, dropped = false) {
     if (mine.readyState === EventSource.CLOSED && L.stream === mine) L.retry = setTimeout(() => watch(L, true), 3000);
   };
   /** Hear an event: of the chat the lane shows only (the stream of the chat before stays
-   * open while a chat is read), unless it's for the whole page or the chief's. */
+   * open while a chat is read), unless it's for the whole page. */
   const on = (name, any, hear) => mine.addEventListener(name, (e) => {
     L.heardAt = Date.now();
     heardId(L, e.lastEventId);
-    if (any === "chief" ? chiefs : any ? leads() : !!L.sel && key === keyOf(L.sel)) hear(e);
+    if (any ? leads() : !!L.sel && key === keyOf(L.sel)) hear(e);
   });
   on("ping", true, () => {});
   on("fleet", true, (e) => {
@@ -73,9 +72,9 @@ function watch(L, dropped = false) {
   });
   on("page", true, heardPage);
   on("done", true, heardDone);
-  on("mission", true, heardMission);
-  on("asks", "chief", heardAsks);
-  on("chief-log", "chief", heardLog);
+  on("mission", false, heardMission);
+  on("asks", false, heardAsks);
+  on("chief-log", false, heardLog);
   on("prompt", false, (e) => heardPrompt(L, e));
   on("suggestion", false, (e) => heardSuggestion(L, e));
   on("working", false, (e) => heardWorking(L, e));

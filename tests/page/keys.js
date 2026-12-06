@@ -54,7 +54,7 @@ module.exports = {
     await v.key("ArrowDown");
     t.is("not in the list, they aren't its", await v.at(), "page");
     await v.focus(rowOf(""));
-    for (const [key, at] of [["ArrowDown", "row /state/bullpen/c4 BP-31"], ["ArrowUp", "row /state/bullpen/c4"], ["End", "quiet "], ["Home", "mission"], ["ArrowDown", "status"], ["ArrowDown", "row /state/bullpen/c4"],
+    for (const [key, at] of [["ArrowDown", "row /state/bullpen/c4 BP-31"], ["ArrowUp", "row /state/bullpen/c4"], ["End", "quiet "], ["Home", "mission"], ["ArrowDown", "row /state/bullpen/c4"],
       ["ArrowRight", "row /state/bullpen/c4 BP-31"], ["ArrowLeft", "row /state/bullpen/c4"]]) {
       await v.key(key);
       t.is(`after ${key}`, await v.at(), at);

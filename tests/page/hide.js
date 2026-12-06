@@ -110,7 +110,7 @@ module.exports = {
   "With reduced motion it doesn't slide": async (t) => {
     const v = await t.open("#bullpen/c4");
     await v.p.emulateMedia({ reducedMotion: "no-preference" });
-    const slides = (on) => v.run((x) => { hideSide(x); return document.getElementById("app").getAnimations().map((a) => a.transitionProperty); }, on);
+    const slides = (on) => v.run((x) => { hideCol(COLS.side, x); return document.getElementById("app").getAnimations().map((a) => a.transitionProperty); }, on);
     t.is("a slide, by default", await slides(true), ["grid-template-columns"]);
     await slid(v);
     t.is("and back", await slides(false), ["grid-template-columns"]);
