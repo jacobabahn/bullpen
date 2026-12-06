@@ -1,13 +1,11 @@
-// The chief (docs/prd/mission-web.md, M7): its column beside the fleet, and beside a chat (a
-// drawer from the right under 1,100 px of main part, on Mission only), its chat with what it
-// did, from its log, between what it said, a card for each of its asks, its asks in the inbox,
-// and its log under the repositories. Its chat is a lane of its own (lanes.js), with the
-// composer, working line and >_ every chat has. Hold, Start and each answer to an ask are the
-// person's own `bullpen chief` commands, run by the server (web/src/chief.rs). Its column is
-// beside a chat (chiefBeside) when the chief runs, it isn't hidden, and the main part is
-// CHIEF_COLUMN wide (mission.css's; narrower, Mission's chief is a drawer); there, its view
-// (chat or >_) is its own, where on Mission the address says which. c (toChief) goes to its
-// message box wherever its column can be. withLog puts what it did between its chat's items.
+// The chief (docs/chief.md, On bullpen web): its chat, the left column in Chief mode
+// (modes.js), with what it did, from its log, between what it said, a card for each of its
+// asks; its asks in the inbox, and its log on Status. Its chat is a lane of its own
+// (lanes.js), with the composer, working line and >_ every chat has; its view (chat or >_)
+// is its own, for the address is the right column's. Hold, Start and each answer to an ask
+// are the person's own `bullpen chief` commands, run by the server (web/src/chief.rs). c
+// (toChief) goes to its message box, in Chief mode. withLog puts what it did between its
+// chat's items.
 "use strict";
 
 const chief = {
@@ -15,7 +13,6 @@ const chief = {
   log: [],
   earlier: [],
   more: false,
-  drawer: false,
   folded: !!kept("chief-log-folded"),
   session: undefined,
   view: "chat",
@@ -64,21 +61,13 @@ function chiefHead() {
     c && c.state === "gone" ? startChief(false) : "",
     c ? holdBtn(c) : "",
     c ? h("button", { class: "btn ghost icon-btn", type: "button", "data-m": "term", "aria-pressed": String(term), "aria-label": "Its pane's screen",
-      title: term ? "Back to the chat" : "Its pane's screen" }, h("span", { class: "mono" }, ">_")) : "",
-    h("button", { class: "btn ghost icon-btn chief-shut", type: "button", "data-chief": "shut", "aria-label": "Close the chief's drawer", title: "Close (esc)" }, "✕"),
-    hideColBtn(COLS.chief));
+      title: term ? "Back to the chat" : "Its pane's screen" }, h("span", { class: "mono" }, ">_")) : "");
 }
 
 function chiefEl() {
   const c = chiefNow();
   const body = c ? chatBody(lanes.chief) : [h("div", { class: "chief-none" }, h("b", {}, "No chief is running"), FOR, h("div", {}, startChief(true)))];
-  return h("aside", { class: chief.drawer ? "chief on" : "chief", id: "chief", "aria-label": "The chief", "data-has": c ? "chief" : "none" }, chiefHead(), body);
-}
-
-function chiefBtn() {
-  const c = chiefNow();
-  return h("button", { class: "btn chief-btn", type: "button", "data-chief": "drawer", "aria-expanded": String(chief.drawer), "aria-controls": "chief", title: "The chief (c)" },
-    mark(c ? markFor(chiefRow()) : "c-unknown"), h("span", {}, "Chief"), c && c.asks ? h("span", { class: "n-asks" }, String(c.asks)) : "");
+  return h("aside", { class: "chief", id: "chief", "aria-label": "The chief", "data-has": c ? "chief" : "none" }, chiefHead(), body);
 }
 
 function drawChief() {
@@ -91,42 +80,19 @@ function drawChief() {
     return drawLane(lanes.chief);
   }
   patch(el.querySelector(".chief-h"), chiefHead());
-  el.classList.toggle("on", chief.drawer);
 }
 
-function chiefDrawer(on) {
-  chief.drawer = on;
-  drawMission();
-  if (on) toBox(lanes.chief) || ($("chief").querySelector("button:not(:disabled)") || $("chief")).focus();
-  else if ($("chief").contains(document.activeElement)) document.querySelector(".chief-btn").focus();
-}
-function showChiefBtn() {
-  const asks = (chiefNow() || {}).asks || 0;
-  return showColBtn(COLS.chief, asks ? [["amber", asks, `it asks you ${asks}`]] : []);
-}
-const asDrawer = () => { const b = document.querySelector(".chief-btn"); return !!b && b.getClientRects().length > 0; };
-
+/** The chief's message box, in Chief mode, the left column shown; its Start when none runs. */
 function toChief() {
-  if (!onMission() && !COLS.chief.can()) return false;
-  if (tabbed()) showTab("chief");
-  else if (asDrawer() && !chief.drawer) chiefDrawer(true);
-  else if (colAway(COLS.chief)) hideCol(COLS.chief, false);
+  setMode("chief");
+  if (phoneWide() && location.hash.length > 1) location.hash = "";
+  hideSide(false);
   if (!toBox(lanes.chief) && $("chief")) {
     const b = $("chief").querySelector('[data-chief="start"]');
     if (b && !b.disabled) b.focus();
   }
   return true;
 }
-
-function chiefBeside() {
-  return chiefCould() && !COLS.chief.hidden;
-}
-function chiefCould() {
-  const c = chiefNow();
-  return !!route() && !onMission() && !!c && c.state !== "gone" && columnFits();
-}
-const CHIEF_COLUMN = 1100;
-const columnFits = () => !phoneWide() && $("main").clientWidth >= CHIEF_COLUMN;
 
 function chiefFleet() {
   const c = chiefNow(), s = (c && c.chat && c.chat.session) || null, was = chief.session;
@@ -315,8 +281,6 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-chief]");
   if (b && !b.disabled) {
     const does = b.dataset.chief;
-    if (does === "drawer") return chiefDrawer(!chief.drawer);
-    if (does === "shut") return chiefDrawer(false);
     if (does === "earlier") return void readEarlierLog();
     if (does === "fold") {
       chief.folded = !chief.folded;

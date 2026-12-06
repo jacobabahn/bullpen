@@ -122,7 +122,7 @@ function standIn({ fleet: first, chat, mission, storage, refuse, now }) {
         this.say("fleet", stage.fleet);
         const named = /[?&]panels=([^&]*)/.exec(url);
         if (named) this.say("mission", Object.fromEntries(decodeURIComponent(named[1]).split(",").map((k) => [k, stage.mission[k]])));
-        if (url.includes("watch=chief")) {
+        if (/[?&](watch=chief|chief=1)(&|$)/.test(url)) {
           this.say("asks", stage.asks);
           this.say("chief-log", stage.log);
         }
@@ -240,7 +240,7 @@ class View {
   row(id, dir = "/state/bullpen/c4") { return this.click(rowOf(id, dir)); }
   go(hash) {
     return this.run((x) => { location.hash = x; }, hash).then(() => this.sees(`the address ${hash} is drawn`,
-      () => shown === keyOf(route()) && (!route() || (onMission() ? lanes.chief : lanes.main).sel.view === route().view), true));
+      () => shown === keyOf(route()) && (!route() || lanes.main.sel.view === route().view), true));
   }
   async size(width, height) {
     await this.p.setViewportSize({ width, height });
@@ -290,7 +290,7 @@ class View {
       if (!main.width) return out;
       for (const e of document.querySelectorAll(".head *, #strip *, .composer *, .card *")) {
         const r = e.getBoundingClientRect();
-        if (e.getClientRects().length && !e.closest(".about, .strip-words, svg, pre") && (r.right > main.right + 0.5 || r.left < main.left - 0.5)) out.push(e.className || e.tagName);
+        if (e.getClientRects().length && !e.closest(".about, .strip-words, svg, pre, #side") && (r.right > main.right + 0.5 || r.left < main.left - 0.5)) out.push(e.className || e.tagName);
       }
       for (const e of document.querySelectorAll(".strip-words > *")) if (e.getBoundingClientRect().right > e.parentElement.getBoundingClientRect().right + 1) out.push(`the strip's ${e.textContent}`);
       return out;

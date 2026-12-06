@@ -195,12 +195,12 @@ fn refused(status: StatusCode, error: String) -> Response {
     (status, Json(json!({ "error": error }))).into_response()
 }
 
-/// The event stream, with the chat `watch` names (`{repo}/{id}[/{who}]`, or `chief`), from the
-/// offset `cursor` a page of it (of the transcript `transcript`, found as `source` says)
-/// was read to, and with `screen=1` its pane's screen. A stream the browser opens again by itself sends the
-/// `Last-Event-ID` it got to, which has all of that as it is now; one the page opens
-/// has the last event's id, on whatever stream, as `last`: the chat's part of that may
-/// be another chat's, so `cursor` says it.
+/// The event stream, with the chat `watch` names (`{repo}/{id}[/{who}]`, or `chief`), from the offset
+/// `cursor` a page of it (of the transcript `transcript`, found as `source` says) was read to, with
+/// `screen=1` its pane's screen, with `chief=1` the chief's asks and log. A stream the browser opens
+/// again by itself sends the `Last-Event-ID` it got to, which has all of that as it is now; one the page
+/// opens has the last event's id, on whatever stream, as `last`: the chat's part of that may be another
+/// chat's, so `cursor` says it.
 async fn stream(State(app): State<App>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap) -> Response {
     let again = headers
         .get("last-event-id")
@@ -231,7 +231,8 @@ async fn stream(State(app): State<App>, Query(q): Query<HashMap<String, String>>
             target,
             screen: q.get("screen").is_some_and(|s| s == "1"),
         });
-    events::stream(app, watch, panels, at).into_response()
+    let chief = q.get("chief").is_some_and(|s| s == "1");
+    events::stream(app, watch, panels, chief, at).into_response()
 }
 
 /// Nothing here: a bare 404.

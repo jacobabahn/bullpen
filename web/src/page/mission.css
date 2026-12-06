@@ -12,12 +12,10 @@
 .mission-h .time { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; padding-right: 4px; }
 
 .main:has(.mgrid) { container-type: inline-size; }
-/* Mission, or a chat: its header over it, and with the chief (two) its column beside them, at the
-   width kept (width.js), as far as it fits: 320px at least, and 560px left for the rest */
+/* Mission, Status or a chat: its header over what scrolls */
 .mgrid { flex: 1; min-height: 0; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
-.mgrid.two { grid-template-columns: minmax(0, 1fr) clamp(320px, var(--chief-w, 430px), 100% - 560px); }
 .mgrid > .head { grid-area: 1 / 1 / 2 / -1; }
-.mgrid > .fleet, .mgrid > .lead, .chief { grid-area: 2 / 1 / 3 / -1; }
+.mgrid > .fleet, .mgrid > .lead { grid-area: 2 / 1 / 3 / -1; }
 .lead { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .fleet { overflow-y: auto; min-height: 0; padding: 0 22px 40px; container: fleet / inline-size; }
 .fleet > .empty { padding-top: 18px; }
@@ -87,50 +85,19 @@
 .fleet .tmore { display: inline-block; margin: 2px 0 2px 24px; font-size: 12.5px; color: var(--ink-2); text-underline-offset: 3px; }
 @media (hover: hover) { .fleet .tline:hover { background: var(--press); } }
 
-.chief { border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; background: var(--page); }
-.chief-h { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--line); flex: none; min-height: 53px; }
+.chief { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; border-top: 1px solid var(--line); background: var(--page); }
+.chief-h { display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 16px; border-bottom: 1px solid var(--line); flex: none; min-height: 48px; }
 .chief-h .tt { flex: 1; min-width: 0; }
 .chief-h .n { font: 650 15px/1.25 var(--round); }
 .chief-h .s { font-size: 12px; color: var(--ink-2); }
 .chief-none { display: flex; flex-direction: column; gap: 6px; padding: 28px 24px; font-size: 13.5px; line-height: 1.5; color: var(--ink-2); }
 .chief-none b { font: 600 15px/1.3 var(--round); color: var(--ink); }
 
-.chief-grip { position: absolute; grid-area: 1 / 2 / 3 / 3; top: 0; bottom: 0; left: 0; margin: 0; z-index: 4; }
-.chief-h .hide-chief { display: none; }
-.mission-h > .show-chief { margin-left: -4px; }
-
-@container (max-width: 1099px) {
-  .mgrid { grid-template-columns: minmax(0, 1fr); }
-  .chief, .chief-grip { display: none; }
-}
-@container (min-width: 1100px) {
-  .mgrid.two > :is(.head, .fleet, .lead) { grid-column: 1; }
-  .mgrid.two > .chief { grid-area: 1 / 2 / 3 / 3; }
-  .mgrid.two > :is(.drawer, .tour, .confirm) { grid-area: 1 / 1 / 3 / 2; } /* over the chat, or the fleet, not the chief */
-  .mgrid.two .chief-h { min-height: calc(56px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top); padding-bottom: 0; }
-  .chief-h .hide-chief { display: inline-flex; }
-  .chief-away .mgrid.two { grid-template-columns: minmax(0, 1fr) 0; }
-  .chief-away .chief { visibility: hidden; min-width: 0; overflow: hidden; }
-  .chief-away .chief-grip { display: none; }
-  .chief-away .btn.show-chief { display: inline-flex; }
-  .chief-sliding .mgrid { transition: grid-template-columns .2s ease; }
-  .chief-sliding .chief { min-width: 0; overflow: hidden; }
-  .chief-sliding.chief-away .chief { transition: visibility 0s .2s; }
-  .chief-sliding .chief > * { width: var(--chief-was); }
-
-  .chief-left .mgrid.two { grid-template-columns: clamp(320px, var(--chief-w, 430px), 100% - 560px) minmax(0, 1fr); }
-  .chief-left .mgrid.two > .chief { grid-area: 1 / 1 / 3 / 2; border-left: 0; border-right: 1px solid var(--line); }
-  .chief-left .mgrid.two > :is(.head, .fleet, .lead) { grid-column: 2; }
-  .chief-left .mgrid.two > :is(.drawer, .tour, .confirm) { grid-area: 1 / 2 / 3 / 3; }
-  .chief-left .chief-grip { margin-left: -1px; }
-  .chief-left .chief-h { padding: 10px 16px 10px 12px; }
-  .chief-left .chief-h .hide-chief { order: -1; }
-  .chief-left .btn.show-chief { order: -1; }
-  .chief-left:is(:not(.side-away), .side-right) .btn.show-chief { margin-left: -10px; }
-  .chief-left.chief-away .mgrid.two { grid-template-columns: 0 minmax(0, 1fr); }
-  .chief-left.chief-sliding .chief { align-items: flex-end; }
-}
-@media (prefers-reduced-motion: reduce) { .chief-sliding .mgrid, .chief-sliding.chief-away .chief { transition: none; } }
+.statusrow { margin: 0 0 6px; }
+.fleet .statusrow { margin: 0; border: 1px solid var(--line); background: var(--raised); }
+.fleet .job .by { font-size: 12.5px; color: var(--ink-2); }
+.fleet .job .asked { font-size: 13px; color: var(--ink-2); margin: 2px 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fleet .others { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-top: 18px; }
 
 @media (min-width: 721px) {
   @container fleet (max-width: 599px) {
@@ -164,9 +131,6 @@
 .chief-h .icon-btn .mono { font: 600 12.5px var(--mono); }
 .holdbtn .bar { display: inline-block; width: 9px; height: 10px; border: solid currentColor; border-width: 0 2.5px; }
 .holdbtn.held { border-color: var(--amber-edge); color: var(--amber-ink); }
-.chief-shut, .chief-btn { display: none; }
-.chief-btn { gap: 7px; }
-.chief-btn .n-asks { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--amber); color: var(--on-go); font: 650 11.5px/18px var(--round); text-align: center; }
 .chief .scroll, .chief .term { flex: 1; min-height: 0; }
 .chief .col { max-width: none; padding: 16px 18px 8px; }
 .chief .turn { max-width: none; margin: 0; padding: 0 18px 10px; }
@@ -212,34 +176,21 @@
 .clg.asked { background: var(--amber-wash); }
 .earlier-log { margin-top: 8px; }
 
-@container (max-width: 1099px) {
-  .chief-btn { display: inline-flex; }
-  .chief.on { display: flex; position: absolute; top: 0; right: 0; bottom: 0; width: min(430px, 100%); z-index: 5; box-shadow: var(--shadow); }
-  .chief-left .chief.on { right: auto; left: 0; }
-  .chief.on .chief-shut { display: inline-flex; }
-}
-
-.mtabs, .pmenu, .phone-only { display: none; }
-.mtab { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; border: 0; border-radius: 7px; background: none;
-  font: 500 14px/20px var(--round); color: var(--ink-2); }
+.mission-h .mode-tabs { display: none; }
+.mtab { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; border: 0; border-radius: 7px; background: none;
+  font: 500 14px/20px var(--round); color: var(--ink-2); cursor: pointer; }
 .mtab[aria-selected="true"] { background: var(--sel); color: var(--ink); box-shadow: 0 1px 2px var(--under-seg); font-weight: 600; }
 .mtab .n-asks, .mtab .n-in { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; font: 650 11.5px/18px var(--round); text-align: center; }
 .mtab .n-asks { background: var(--amber-wash); color: var(--amber-ink); box-shadow: inset 0 0 0 1px var(--amber-edge); }
 .mtab .n-in { background: var(--line); color: var(--ink); }
+@media (pointer: coarse) { .mtab { min-height: 44px; } }
 
 @media (max-width: 720px) {
-  .mission-h .chief-btn, .wide-only { display: none; }
-  .phone-only { display: inline; }
-  .mission-h .pmenu { display: block; }
-  .mtabs { display: flex; grid-area: 2 / 1 / 2 / -1; margin: 0 8px 8px; padding: 2px; gap: 2px; border-radius: 9px; background: var(--hover); }
-  .mgrid > .fleet > .block { display: none; }
-  .mgrid[data-shows="inbox"] > .fleet > :is(.inbox-b, [data-m="repos"]),
-  .mgrid[data-shows="panels"] > .fleet > :is(.panels-b, [data-m="chief-log"]) { display: block; }
-  .mgrid[data-shows="panels"] > .fleet > .panels-b > .fh { display: none; }
-  .mgrid[data-shows="chief"] > .fleet, .mgrid:not([data-shows="chief"]) > .chief { display: none; }
-  .mgrid[data-shows="chief"] > .chief { display: flex; position: static; width: auto; box-shadow: none; border-left: 0; }
-  .mgrid > .chief .chief-shut { display: none; }
+  .mission-h .mode-tabs { display: flex; grid-area: 2 / 1 / 2 / -1; margin: 0 8px 8px; }
+  .mission-h .head-main { grid-column: 1 / -1; padding-left: 12px; }
+  .mode-tabs { margin: 0 16px 10px; }
   .chief-h { padding: 4px 4px 4px 16px; }
   .chief-h .btn.small { height: 44px; padding: 0 14px; }
   .chief-h .icon-btn { width: 44px; height: 44px; }
+  .to-mission { display: none; }
 }

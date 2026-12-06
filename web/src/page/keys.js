@@ -19,11 +19,13 @@ const KEYS = [
     ["h l", "close or open its section (← → too, once in it)"],
     ["alt+↑ alt+↓", "on a header: move its section"],
     ["m", "Mission: the whole fleet"],
-    ["c", "the chief's message box, on Mission or beside a chat"],
     ["n", "open the next that needs you"],
     ["⌘K", "jump to any row (or ctrl-K)"],
+  ]],
+  ["The left column", [
+    ["]", "switch it between the chief and the fleet"],
+    ["c", "the chief's message box"],
     ["[", "hide it, or show it again"],
-    ["]", "on Mission or beside a chat: hide the chief's column, or show it again"],
   ]],
   ["The task that's open", [
     ["a", "accept it, or close a finished one: asks first"],
@@ -45,7 +47,7 @@ const KEYS = [
   ["Everywhere", [
     ["y", "yes to the question (not to Drop anyway)"],
     ["t", "the theme, and light or dark"],
-    ["esc", "close what's open, cancel, put the suggested message away, leave the message box, or go back to Mission from beside the chief"],
+    ["esc", "close what's open, cancel, put the suggested message away, leave the message box, or go back up to Mission in Chief mode"],
     ["?", "this list"],
   ]],
 ];
@@ -159,8 +161,8 @@ function letter(e) {
   else if (e.key === "c") return toChief();
   else if (e.key === "t") return openThemes(true);
   else if (e.key === "i") return toBox(laneNow());
-  const col = Object.values(COLS).find((c) => c.key === e.key);
-  if (col) return hideCol(col, !col.hidden);
+  else if (e.key === "]") return switchMode();
+  else if (e.key === SIDE.key) return hideSide(!SIDE.hidden);
   return e.key === "n";
 }
 
@@ -184,8 +186,7 @@ function escape(typing) {
   else if (top === "question") confirmed(false);
   else if (top === "drawer") tourEscape() || closeDrawer();
   else if (typing) document.activeElement.blur();
-  else if (chief.drawer && onMission()) chiefDrawer(false);
-  else if (lanes.main.sel && lanes.chief.sel) goMission();
+  else if (chiefMode() && (lanes.main.sel || onStatus())) goMission();
   else return false;
   return true;
 }

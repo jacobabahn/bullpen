@@ -29,12 +29,12 @@ code { font: .86em/1.4 var(--mono); background: var(--hover); padding: .08em .35
 [hidden] { display: none !important; }
 
 /* ---------- the frame ---------- */
-/* the sidebar's width is the one kept (width.js), as far as it fits: 260px at least, and 420px left for the main part */
+/* the left column's width is the one kept (width.js), as far as it fits: 260px at least, and 420px left for the main part */
 .app { display: grid; grid-template-columns: clamp(260px, var(--side-w, 356px), 100% - 420px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; height: 100vh; height: 100dvh;
   padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
 .side { grid-area: 1 / 1; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
 .main { grid-area: 1 / 2 / span 2; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
-/* the handle: the sidebar's line and the main part's first 7px, where nothing is (.term leaves them) */
+/* the handle: the left column's line and the main part's first 7px, where nothing is (.term leaves them) */
 .grip { grid-area: 1 / 2 / span 2; justify-self: start; width: 8px; margin-left: -1px; z-index: 11; cursor: col-resize; touch-action: none; }
 .grip::before { content: ""; display: block; width: 3px; height: 100%; }
 .grip:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px; }
@@ -42,9 +42,8 @@ code { font: .86em/1.4 var(--mono); background: var(--hover); padding: .08em .35
 .grip:focus-visible::before, .grip.dragged::before { background: var(--accent); }
 .resizing, .resizing * { cursor: col-resize !important; -webkit-user-select: none !important; user-select: none !important; }
 
-.btn.show-col { display: none; gap: 6px; padding: 0 8px; color: var(--ink-2); flex: none; }
-.btn.show-side { margin-left: -10px; order: -2; }
-.show-col .chip, .to-mission .chip { height: 20px; padding: 0 7px; font-size: 12px; font-weight: 600; }
+.btn.show-side { display: none; gap: 6px; padding: 0 8px; color: var(--ink-2); flex: none; margin-left: -10px; order: -2; }
+.show-side .chip, .to-mission .chip { height: 20px; padding: 0 7px; font-size: 12px; font-weight: 600; }
 .btn.to-mission { gap: 6px; padding: 0 10px 0 4px; margin-left: -8px; color: var(--ink-2); flex: none; text-decoration: none; order: -1; }
 .to-mission > svg { width: 18px; height: 18px; }
 @media (min-width: 721px) {
@@ -59,21 +58,6 @@ code { font: .86em/1.4 var(--mono); background: var(--hover); padding: .08em .35
   .side-sliding .side { min-width: 0; overflow: hidden; }
   .side-sliding.side-away .side { transition: visibility 0s .2s; }
   .side-sliding .side > * { width: var(--side-was); flex-shrink: 0; }
-
-  .side-right .app { grid-template-columns: minmax(0, 1fr) clamp(260px, var(--side-w, 356px), 100% - 420px); }
-  .side-right .side { grid-area: 1 / 2; border-right: 0; border-left: 1px solid var(--line); }
-  .side-right .main { grid-area: 1 / 1 / span 2; }
-  .side-right #grip { margin-left: 0; }
-  .side-right .update { grid-area: 2 / 2; border-width: 1px 0 0 1px; }
-  .side-right .side-top .hide-side { order: -1; margin-left: -6px; margin-right: 0; }
-  .side-right .btn.show-side { order: 3; margin-left: 0; }
-  .side-right [data-col="side"] svg, .chief-left [data-col="chief"] svg { transform: scaleX(-1); }
-  .side-right.side-away .app { grid-template-columns: minmax(0, 1fr) 0; }
-  .side-right.side-away .side { min-width: 0; overflow: hidden; }
-  .side-right.side-away:not(.side-sliding) .side { border-left-width: 0; }
-  .side-right.side-away .main { grid-area: 1 / 1; }
-  .side-right.side-away .update { grid-area: 2 / 1; border-width: 1px 0 0; }
-  .side-right.side-sliding .side { align-items: flex-end; }
 }
 @media (prefers-reduced-motion: reduce) { .side-sliding .app, .side-sliding.side-away .side { transition: none; } }
 
@@ -94,6 +78,9 @@ code { font: .86em/1.4 var(--mono); background: var(--hover); padding: .08em .35
 .side-top .theme { margin-left: auto; color: var(--ink-2); }
 .side-top .help { color: var(--ink-2); font: 600 15px/1 var(--round); }
 .side-top .hide-side { color: var(--ink-2); margin-left: -4px; }
+.fleetnav { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
+.chief-mode .fleetnav { display: none; }
+.mode-tabs { display: flex; gap: 2px; padding: 2px; margin: 0 12px 10px; border-radius: 9px; background: var(--hover); flex: none; }
 .theme .sun { display: none; }
 :root[data-theme="dark"] .theme .sun { display: block; }
 :root[data-theme="dark"] .theme .moon { display: none; }

@@ -27,14 +27,16 @@ module.exports = {
     await w.sees("Back goes to the chat", () => shown, "bullpen/BP-34/worker");
   },
 
-  "Mission's row says what waits there, the amber first; the arrows go to it from the first section": async (t) => {
+  "Mission's row says what waits there, the amber first; the arrows go to Status's row and to it from the first section": async (t) => {
     const v = await t.open("#bullpen/c4", { fleet: blocked() });
     t.is("its words", [await v.text(".missionrow .d"), await v.text(".missionrow .d b")], ["2 need you · 1 stopped · 3 ready", "2 need you · 1 stopped"]);
     await v.snapshot(counted(0, 0, 2));
     t.is("with only what's ready", await v.text(".missionrow .d"), "Nothing needs you · 2 ready");
     await v.focus('#side [data-k="row /state/bullpen/c4"]');
     await v.key("ArrowUp");
-    t.is("up from the first section", await v.at(), "mission");
+    t.is("up from the first section", await v.at(), "status");
+    await v.key("ArrowUp");
+    t.is("and up again", await v.at(), "mission");
   },
 
   "The header's top line is mission control's, what waits on you in amber, with the time on its right": async (t) => {
@@ -153,17 +155,15 @@ module.exports = {
     await v.sees("its first", () => stage.posts.at(-1), "saltmarsh/c1/up {}");
   },
 
-  "The chief's column says none runs; under 1,100 px of main part the fleet is alone; on a phone it's one column with a way back": async (t) => {
+  "In Fleet mode Mission is the fleet alone, with no chief; on a phone it's a screen of its own, whose tabs go back to the list": async (t) => {
     const v = await t.open("#mission", { size: { width: 1600, height: 900 } });
-    t.is("its note", await v.text(".chief-none b"), "No chief is running");
-    t.is("beside the fleet", await v.run(() => document.querySelector(".chief").getBoundingClientRect().left > document.getElementById("fleet").getBoundingClientRect().right - 1), true);
-    await v.size(1200, 800);
-    t.is("narrower: not there", await v.run(() => document.querySelector(".chief").getClientRects().length), 0);
+    t.is("no chief, the inbox and the repositories", [await v.count("#chief"), await v.run(() => [...document.getElementById("fleet").children].map((e) => e.dataset.m))],
+      [0, ["inbox", "repos"]]);
     const phone = await t.open("#mission", { size: "phone", fleet: blocked() });
     t.is("a phone's", [await phone.run(() => document.getElementById("side").getClientRects().length), await phone.count(".ib")], [0, 6]);
     t.is("nothing sideways", await phone.sideways(), []);
-    await phone.click(".mission-h .back");
-    await phone.sees("back to the list", () => document.getElementById("app").classList.contains("list"), true);
+    await phone.click('.mission-h [data-tab="fleet"]');
+    await phone.sees("Fleet goes back to the list", () => document.getElementById("app").classList.contains("list"), true);
   },
 
   "Mission's styles are its own: a tour's code header keeps its line with no gap under it": async (t) => {

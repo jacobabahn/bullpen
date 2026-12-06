@@ -1,7 +1,7 @@
 // bullpen web's page (docs/prd/web.md): what every script here uses: what the page knows
 // (its state), elements and icons, the board's marks and words, times, and the hash that
-// says what's shown (#mission, #repo/BP-3, #repo/BP-3/reviewer, #repo/c1, with /term its screen;
-// on Mission, what's shown is the chief's chat, #mission/term its screen).
+// says what's shown on the right (#mission, #status, #repo/BP-3, #repo/BP-3/reviewer, #repo/c1,
+// with /term its screen).
 // The scripts are plain ones sharing one scope, run in index.html's order, this one first
 // and app.js, which starts the page, last. The page draws what the server sends and
 // decides little itself: the groups, the board's words and the chat items are the
@@ -50,7 +50,7 @@ const ICON = {
   more: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="currentColor"><circle cx="3" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="13" cy="8" r="1.5"/></g></svg>',
   doc: '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.8h5.2L12.5 5v9.2H4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
   side: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.7" y="2.7" width="12.6" height="10.6" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6.2 3v10" stroke="currentColor" stroke-width="1.4"/></svg>',
-  chief: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.7" y="2.7" width="12.6" height="10.6" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M9.8 3v10" stroke="currentColor" stroke-width="1.4"/></svg>',
+  status: '<svg class="m" viewBox="0 0 16 16" aria-hidden="true"><g fill="currentColor"><rect x="2" y="8" width="3" height="6" rx="1"/><rect x="6.5" y="4" width="3" height="10" rx="1"/><rect x="11" y="2" width="3" height="12" rx="1" opacity=".45"/></g></svg>',
   mission: '<svg class="m" viewBox="0 0 16 16" aria-hidden="true"><g fill="currentColor"><rect x="2" y="2" width="5" height="5" rx="1.4"/><rect x="9" y="2" width="5" height="5" rx="1.4"/><rect x="2" y="9" width="5" height="5" rx="1.4"/><rect x="9" y="9" width="5" height="5" rx="1.4" opacity=".45"/></g></svg>',
 };
 
@@ -117,19 +117,18 @@ function noteClock(res, from) {
 const stamp = (s) => (s ? Date.parse(s) || 0 : 0);
 
 // ---------- where we are: the hash ----------
-const MISSION = "#mission";
-const onMission = () => location.hash === MISSION || location.hash === `${MISSION}/term`;
+const MISSION = "#mission", STATUS_HASH = "#status";
+const onMission = () => location.hash === MISSION;
+const onStatus = () => location.hash === STATUS_HASH;
 const isChief = (sel) => !!sel && sel.repo === "" && sel.id === "chief";
-/** {repo, id, who, view} from #repo/ID[/reviewer][/term], or null; on Mission, the chief's. */
+/** {repo, id, who, view} from #repo/ID[/reviewer][/term], or null (Mission, Status, the list). */
 function route() {
-  if (onMission()) return { repo: "", id: "chief", who: "worker", view: location.hash.endsWith("/term") ? "term" : "chat" };
   const parts = location.hash.slice(1).split("/").filter(Boolean).map(decodeURIComponent);
   if (parts.length < 2) return null;
   const view = parts.length > 2 && parts[parts.length - 1] === "term" ? "term" : "chat";
   return { repo: parts[0], id: parts[1], who: parts[2] === "reviewer" ? "reviewer" : "worker", view };
 }
 function hashOf(repo, id, who, view) {
-  if (isChief({ repo, id })) return MISSION + (view === "term" ? "/term" : "");
   return "#" + [repo, id].map(encodeURIComponent).join("/") + (who === "reviewer" ? "/reviewer" : "") + (view === "term" ? "/term" : "");
 }
 const keyOf = (r) => r && `${r.repo}/${r.id}/${r.who}`;

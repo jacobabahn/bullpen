@@ -21,7 +21,7 @@ const actUrl = (sel, action) => (sel.ask ? `/api/act/chief/asks/${enc(sel.id)}/$
 const whoOf = (sel) => (isCoordId(sel.id) ? "coordinator" : isChief(sel) ? "chief" : sel.who);
 const MAC = !/iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
 const DOING = { accept: "Accepting…", drop: "Dropping…", start: "Starting…", resume: "Resuming…", tour: "Writing a tour…", send: "Sending comments…", up: "Starting…" };
-const whereNow = () => (onMission() ? "mission" : keyOf(route()));
+const whereNow = () => (onMission() ? "mission" : onStatus() ? "status" : keyOf(route()));
 const aimOf = (r) => ({ repo: r.repo, id: r.id });
 
 const toastEl = h("div", { class: "toast", id: "toast", role: "status", "aria-live": "polite" });

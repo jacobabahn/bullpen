@@ -7,7 +7,7 @@
 //! (prompt.rs); the message Claude Code suggests sending it, or null (suggestions.rs);
 //! whether it's working, `working` (workings.rs), or with `screen=1` in its place the
 //! `screen` event: the pane's screen each time its poll reads it changed (screens.rs); with
-//! the chief's chat (`watch=chief`) its asks that wait (`asks`) and the newest of its log
+//! the chief's chat (`watch=chief`), or `chief=1`, its asks that wait (`asks`) and the newest of its log
 //! (`chief-log`), on connecting and when they change (chief.rs); and a `done` for each slow action that ends (act.rs),
 //! for any task. Each event's id says where the stream is (resume.rs): one opened again
 //! from it has what it missed, once.
@@ -59,17 +59,22 @@ pub enum Out {
     Ping,
 }
 
-/// The stream of a page that is `at` there (a new one: nowhere).
+/// The stream of a page that is `at` there (a new one: nowhere); `chief` adds the chief's asks and log.
 pub fn stream(
     app: App,
     watch: Option<Watch>,
     panels: Option<Vec<Panel>>,
+    chief: bool,
     mut at: At,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let (tx, rx) = mpsc::channel(16);
     let latest = app.latest.clone();
     if let Some(panels) = panels {
         tokio::spawn(follow_mission(app.mission.watch(&panels), panels, tx.clone()));
+    }
+    if chief || watch.as_ref().is_some_and(|w| w.target.is_chief()) {
+        tokio::spawn(follow_poll(app.asks.watch(), Out::Asks, tx.clone()));
+        tokio::spawn(follow_log(latest.clone(), tx.clone()));
     }
     if let Some(w) = watch {
         if let Some(whose) = acted_on(&latest, &w.target) {
@@ -85,10 +90,6 @@ pub fn stream(
         } else {
             let working = app.workings.watch(&w.target);
             tokio::spawn(follow_poll(working, Out::Working, tx.clone()));
-        }
-        if w.target.is_chief() {
-            tokio::spawn(follow_poll(app.asks.watch(), Out::Asks, tx.clone()));
-            tokio::spawn(follow_log(latest.clone(), tx.clone()));
         }
         let suggested = app.suggestions.watch(&w.target);
         tokio::spawn(follow_poll(suggested, Out::Suggestion, tx.clone()));

@@ -124,7 +124,7 @@ function drawSide() {
   const box = $("groups"), held = listHeld();
   if (listSeen) noteScroll();
   const refocus = keepSideFocus();
-  const kids = [missionRow()];
+  const kids = [missionRow(), statusRow()];
   if (!fleet) {
     kids.push(h("div", { class: "side-note" }, "Reading what bullpen runs…"));
   } else if (fleet.error) {
@@ -270,7 +270,7 @@ const SIDE_KEYS = { j: 1, k: -1, h: false, l: true };
  * there's a list for it. */
 function sideLetter(key) {
   const all = stops();
-  if (!all.length || !$("groups").clientHeight || colAway(COLS.side)) return false; // a phone's, behind a chat, or hidden
+  if (!all.length || !$("groups").clientHeight || sideAway()) return false; // a phone's, behind a chat, the chief's mode, or hidden
   const here = sideAt(), at = here || openStop(), does = SIDE_KEYS[key];
   if (typeof does === "number") {
     const i = at ? stopIndex(all, at) : -1;

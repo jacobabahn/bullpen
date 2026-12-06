@@ -1,9 +1,9 @@
 // The chats the page shows at once, a lane each: the one the address names, in the main part,
-// and the chief's, in its column, on Mission and beside a chat (docs/web.md, A chat beside the
-// chief). Each lane has its own chat, event stream, composer, working line, suggestion, prompt
-// and >_, and the scripts that draw or hear them are given the lane. Its elements' IDs start
-// with its prefix ("" for the main part's, "chief-" for the chief's: my(L, "say")), and an
-// element is the chief's when it's in #chief. Which lanes are on is app.js's (picked).
+// and the chief's, in the left column in Chief mode (docs/web.md, Two chats at once). Each
+// lane has its own chat, event stream, composer, working line, suggestion, prompt and >_, and
+// the scripts that draw or hear them are given the lane. Its elements' IDs start with its
+// prefix ("" for the main part's, "chief-" for the chief's: my(L, "say")), and an element is
+// the chief's when it's in #chief. Which lanes are on is app.js's (picked).
 // A lane: sel, what it shows ({repo, id, who, view}), null when it's off; chat, its chat
 // ({key, state, items, more, source, why, agent, cursor, transcript, error, lost, turn});
 // stream, its event stream, opened for aim (its query, but where it got to) on the chat
@@ -11,8 +11,8 @@
 // last heard (the server pings every 15 s), retry and reread the timers that open it and read
 // the chat again; screen, >_'s as the `screen` events last brought it; prompt, its agent's
 // prompt (the `prompt` event's card); working and suggest, working.js's and suggest.js's.
-// The lead lane's stream hears what's for the whole page (the snapshot, an action's end): the
-// main part's, but on Mission, where only the chief's chat is shown, the chief's. laneNow is
+// The lead lane's stream hears what's for the whole page (the snapshot, an action's end, the
+// panels): the main part's, but where it shows no chat in Chief mode, the chief's. laneNow is
 // the one the keyboard is in, or else the main part's.
 "use strict";
 

@@ -1,9 +1,8 @@
 // A thread's header: one bar saying what's shown (its mark, its title, and a small line:
 // its ID, where it stands, the model), whose chat it is (Worker/Reviewer), >_, and the ⋯
-// menu (Open in Rex, Drop). What there is to decide is the strip's (strip.js). Beside the
-// chief, its Mission (toMissionEl) goes back to the fleet, with what needs you or stopped on it
-// as the sidebar's counts have them, for the sidebar may be hidden; and the chief's >_ there
-// (toView) is its own, for the address is the chat's.
+// menu (Open in Rex, Drop). What there is to decide is the strip's (strip.js). In Chief mode
+// its Back (toMissionEl) goes up the stack to Mission; and the chief's >_ (toView) is its
+// own, for the address is the right column's.
 "use strict";
 
 let menuOn = false; // the ⋯ menu is open
@@ -23,8 +22,8 @@ function header(sel, r) {
     names(title, sel.repo) ? "" : h("span", {}, sel.repo),
     roleFor(sel, r) ? h("span", {}, roleFor(sel, r)) : ""].filter(Boolean);
   const kind = r ? markFor(r) : "done";
-  return h("header", { class: "head" }, showSideBtn(), lanes.chief.sel ? toMissionEl() : null,
-    h("a", { class: "back", href: "#", "aria-label": "All coordinators and tasks" }, svg(ICON.back)),
+  return h("header", { class: "head" }, showSideBtn(), chiefMode() ? toMissionEl() : null,
+    h("a", { class: "back", href: upHash(), "aria-label": chiefMode() ? "Mission" : "All coordinators and tasks" }, svg(ICON.back)),
     h("span", { class: "head-mark" }, mark(kind)),
     h("div", { class: "head-main" },
       h("h1", { class: "head-title", title }, title),
@@ -35,13 +34,6 @@ function header(sel, r) {
       h("button", { class: "btn icon-btn", type: "button", "data-m": "term", "aria-pressed": String(term), "aria-label": "The pane's screen",
         title: term ? "Back to the chat" : "The pane's screen" }, h("span", { class: "mono" }, ">_")),
       moreEl(r)));
-}
-
-function toMissionEl() {
-  const n = tally(rows), waits = KINDS.slice(0, 2).filter((k) => n[k]), words = waits.map((k) => countWords(k, n[k])).join(", ");
-  return h("a", { class: "btn ghost to-mission", href: MISSION, "data-m": "to-mission", title: "Back to Mission (m, esc)",
-    "aria-label": words ? `Back to Mission: ${words}` : "Back to Mission", "aria-keyshortcuts": "m" },
-    svg(ICON.back), h("span", {}, "Mission"), waits.map((k) => h("span", { class: `chip ${k}`, "data-m": k }, h("i"), h("span", { class: "num" }, n[k]))));
 }
 
 function statusClass(st) {
@@ -86,7 +78,7 @@ function moreEl(r) {
 /** The header and the strip again (the snapshot changed, an action started or ended), in
  * place: what's pressed, the keyboard's place and the open menu aren't lost to it. */
 function drawHead() {
-  if (onMission()) return drawMission();
+  if (onMission() || onStatus()) return drawMission();
   drawChief();
   const sel = lanes.main.sel, old = document.querySelector(".head");
   if (!sel || !old) return;
@@ -152,7 +144,7 @@ document.addEventListener("click", (e) => {
 function toView(L, view) {
   const sel = L.sel;
   if (!sel || sel.view === view) return;
-  if (L === lanes.chief && !onMission()) {
+  if (L === lanes.chief) {
     chief.view = view;
     return picked();
   }

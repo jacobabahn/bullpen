@@ -19,7 +19,7 @@ const DIGEST = [
 ].join("\n");
 const ONE = "news from 1 repository since 7:00 PM:\nbullpen: BP-34 started\nbullpen: BP-33 needs the person: which folder?";
 
-const chief = (text, more = {}) => ({ size: WIDE, fleet: withChief("idle"), stage: { chiefChat: [{ id: "n", kind: "news", at: iso(3), text }] }, ...more });
+const chief = (text, more = {}) => ({ size: WIDE, fleet: withChief("idle"), storage: { mode: JSON.stringify("chief") }, stage: { chiefChat: [{ id: "n", kind: "news", at: iso(3), text }] }, ...more });
 const rowsOf = () => [...document.querySelectorAll("#chief-col .news .nl, .news .nl")].filter((el, i, all) => all.indexOf(el) === i).map((el) => ({
   kind: el.className.replace(/^nl | long$/g, ""), repo: el.querySelector(".repo")?.textContent || "", words: el.querySelector(".words, .who")?.textContent || "",
   details: [...el.querySelectorAll(".dt > span")].map((d) => d.textContent), links: [...el.querySelectorAll("a.id")].map((a) => a.getAttribute("href")) }));

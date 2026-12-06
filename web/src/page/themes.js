@@ -60,7 +60,7 @@ function chooseLook(what, v) {
 // ---------- the menu ----------
 let themesFrom = null; // where the keyboard was when it opened
 const themesOn = () => !!$("themes") && !$("themes").hidden;
-const themesShown = () => $("theme").getClientRects().length > 0 && !colAway(COLS.side); // not a phone's chat, nor the sidebar hidden
+const themesShown = () => $("theme").getClientRects().length > 0 && !sideAway(); // not a phone's chat, nor the sidebar hidden
 
 function themesEl() {
   const item = (what, v, kids, cls) => h("button", { class: cls, type: "button", role: "menuitemradio", tabindex: "-1", "data-look": what, "data-v": v }, kids);
