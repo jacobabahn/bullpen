@@ -5,7 +5,11 @@
 .home-half .m { margin-right: 3px; }
 .home-half .name { flex: 0 1 auto; min-width: 0; margin-right: auto; font: 650 15px/1.3 var(--round); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-half .chip { height: 20px; padding: 0 5px; gap: 3px; font-size: 12px; font-weight: 600; flex: none; }
-@container home (width < 320px) { .mission-half:has(.chip + .chip) .name { display: none; } }
+@container home (width < 320px) {
+  .mission-half:has(.chip + .chip) .name { display: none; }
+  .mission-half:has(.chip + .chip) .m { flex: 0 1 16px; min-width: 0; margin-right: 0; }
+  .mission-half:has(.chip + .chip) .chip { padding: 0 4px; gap: 2px; }
+}
 @media (hover: hover) { .home-half:not(.sel):hover { background: var(--press); } }
 .missionrow { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 0 8px; padding: 8px 10px 8px 9px; border-radius: 10px;
   text-decoration: none; color: var(--ink); scroll-margin: 12px; }

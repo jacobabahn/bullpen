@@ -53,19 +53,21 @@ module.exports = {
   },
 
   "At the sidebar's least width and on a phone, Mission's chips are whole and the top row doesn't overflow": async (t) => {
-    const chips = { fleet: counted(15, 12, 3) };
-    for (const [size, storage] of [["wide", { width: "260" }], ["phone", null]]) {
-      const v = await t.open("", { size, storage, ...chips });
-      t.is(`${size}: inside`, await v.run(() => {
-        const row = document.querySelector(".homerow").getBoundingClientRect(), out = [];
-        for (const e of document.querySelectorAll(".homerow *")) {
-          const r = e.getBoundingClientRect();
-          if (e.getClientRects().length && !e.closest(".name") && (r.right > row.right + 0.5 || r.left < row.left - 0.5)) out.push(e.className.baseVal ?? e.className);
-        }
-        for (const h of document.querySelectorAll(".home-half")) if (h.scrollWidth > h.clientWidth) out.push(h.dataset.k);
-        for (const c of document.querySelectorAll(".mission-half .chip")) if (c.getBoundingClientRect().right > c.parentElement.getBoundingClientRect().right) out.push(c.textContent);
-        return [out, [...document.querySelectorAll(".mission-half .chip")].map((c) => c.textContent)];
-      }), [[], ["15", "12"]]);
+    const spills = () => {
+      const row = document.querySelector(".homerow").getBoundingClientRect(), out = [];
+      for (const e of document.querySelectorAll(".homerow *")) {
+        const r = e.getBoundingClientRect();
+        if (e.getClientRects().length && !e.closest(".name") && (r.right > row.right + 0.5 || r.left < row.left - 0.5)) out.push(e.className.baseVal ?? e.className);
+      }
+      for (const h of document.querySelectorAll(".home-half")) if (h.scrollWidth > h.clientWidth) out.push(h.dataset.k);
+      for (const c of document.querySelectorAll(".mission-half .chip")) if (c.getBoundingClientRect().right > c.parentElement.getBoundingClientRect().right) out.push(c.textContent);
+      return [out, [...document.querySelectorAll(".mission-half .chip")].map((c) => c.textContent)];
+    };
+    for (const [size, storage, amber, red] of [["wide", { width: "260" }, 15, 12], ["wide", { width: "260" }, 150, 120], ["phone", null, 150, 120]]) {
+      const v = await t.open("", { size, storage, fleet: counted(amber, red, 3) });
+      t.is(`${size} ${amber}/${red}: inside`, await v.run(spills), [[], [`${amber}`, `${red}`]]);
+      await v.run(() => { const [a, r] = document.querySelectorAll(".mission-half .chip .num"); a.textContent = "1234"; r.textContent = "999"; });
+      t.is(`${size}, four digits drawn: inside`, await v.run(spills), [[], ["1234", "999"]]);
     }
   },
 
