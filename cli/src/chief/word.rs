@@ -3,8 +3,9 @@
 //! job it belongs to (jobs.rs), by `add`, `later --start` and `start` before its worker
 //! starts; never one pickup made. What needs the person about such a task wakes the chief,
 //! and its routine news (started, ready, accepted, closed, dropped: kind.rs's
-//! `for_chiefs_work`) rides along until its job is done; another task's never wakes it. A start that only the coordinator
-//! that ran it would hear of is a `[chief]` line, for the chief.
+//! `for_chiefs_work`) rides along until its job is done; another task's never wakes it. A
+//! start that only the coordinator that ran it would hear of is a `[chief]` line, for the
+//! chief.
 
 use crate::news::kind::{Chief, Kind};
 use bullpen_core::json::{s, Obj};

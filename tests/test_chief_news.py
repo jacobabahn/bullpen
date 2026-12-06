@@ -383,3 +383,13 @@ class ChiefJobTest(ChiefNewsCase):
         self.bp_in(chief, "say", "look at the parser")
         self.bp("_coordinator_blocked", "blk1", "Allow mv?")
         self.assertIn("│ proj: c1 is blocked at a prompt: Allow mv?", self.woken(chief))
+
+    def test_a_coordinator_blocked_with_a_task_of_a_job_the_chief_started_itself_wakes_it(self):
+        self.bp("up")
+        chief = self.chief()
+        tid = self.bp_in("blk1", "add", "Split the parser", "--brief", "x").stdout.strip()
+        self.bp_in(chief, "start", tid, "--reason", "the person asked for it")
+        self.assertEqual(self.show(tid)["chief_job"]["of"], "chief")
+        self.bp_in(chief, "chief", "news")
+        self.bp("_coordinator_blocked", "blk1", "Allow rm?")
+        self.assertIn("│ proj: c1 is blocked at a prompt: Allow rm?", self.woken(chief))

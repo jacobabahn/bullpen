@@ -1,7 +1,8 @@
-//! The chief's own work, the only news that wakes it (docs/chief.md: Only its own work): a
-//! task of one of its jobs (jobs.rs), and a coordinator that holds an open job or that it
-//! waits on (waits.rs). A coordinator's `say --chief` goes through only about that work:
-//! while the chief waits on its answer, or naming a task of an open or just-finished job.
+//! The chief's own work, the only news that wakes it (docs/news.md: The chief's news): a
+//! task of one of its jobs (jobs.rs), and a coordinator that holds an open job (one it was
+//! given, or a task of any job that is its own) or that it waits on (waits.rs). A
+//! coordinator's `say --chief` goes through only about that work: while the chief waits on
+//! its answer, or naming a task of an open or just-finished job.
 
 use super::{jobs, waits};
 use bullpen_core::json::{s, Obj};
@@ -22,8 +23,12 @@ pub fn coordinator_holds(repo: &Repo, cid: &str) -> bool {
     if waits::waiting(repo, cid) {
         return true;
     }
-    let held = |t: &Obj| !is_closed(s(t, "status")) && jobs::of(t).is_some_and(|j| s(&j, "of") == cid);
+    let held = |t: &Obj| !is_closed(s(t, "status")) && jobs::of(t).is_some_and(|j| holds(t, &j, cid));
     repo.tasks().unwrap_or_default().iter().any(held)
+}
+
+fn holds(t: &Obj, job: &Obj, cid: &str) -> bool {
+    s(job, "of") == cid || s(t, "coordinator") == cid
 }
 
 pub fn named(repo: &Repo, text: &str) -> Vec<String> {

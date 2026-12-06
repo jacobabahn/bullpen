@@ -386,9 +386,11 @@ old (a line logged once a chief has started is new to it, as for a coordinator).
 The chief speaks only about its own work; bullpen web's Inbox shows the person the rest.
 Its own work is a task of one of its jobs (`chief_job` on the task, or `"by": "chief"` on
 one from before jobs were kept, a job of its own: [The chief: What comes
-back](chief.md#what-comes-back)), and a coordinator that holds an open job of its or that
-it waits on (a `Chief: ` message in `chief-waits`), as `cli/src/chief/work.rs` reads them
-when the digest is read. Each kind of line has two columns for the chief (`Kind::for_chief`
+back](chief.md#what-comes-back)), and a coordinator that holds an open job of its (one it
+gave that coordinator, or one with an open task that is the coordinator's own: a job the
+chief started itself, a task from before jobs, one taken over) or that it waits on (a
+`Chief: ` message in `chief-waits`), as `cli/src/chief/work.rs` reads them when the digest
+is read. Each kind of line has two columns for the chief (`Kind::for_chief`
 and `Kind::for_chiefs_work` in `cli/src/news/kind.rs`; `bullpen _news_kinds` prints them as
 `chief` and `chiefs_work`). About work that isn't its own (`chief`):
 
