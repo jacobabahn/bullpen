@@ -81,6 +81,19 @@ class ChiefAnswersTest(ChiefNewsCase):
         self.turn_ends("blk1", transcript)
         self.assertEqual(len(self.answers()), 1)
 
+    def test_a_long_message_claude_code_took_as_a_paste_is_answered_at_the_turns_end(self):
+        self.bp("up")
+        self.bp("config", "--news", "wake")
+        chief = self.chief()
+        words = "take on issues #2, #3, #4 and #5:\n- #2: route the ping\n- #3: the column\n- #4: the replies"
+        self.bp_in(chief, "say", words)
+        pasted = f'\n\n<pasted_content id="d536">\nChief: {words}\n</pasted_content id="d536">\n'
+        self.turn_ends("blk1", self.transcript([typed(pasted), said("Two questions first:\n1. one\n2. two")]))
+        self.assertEqual(len(self.answers()), 1, self.news_log())
+        (r,) = self.replies()
+        self.assertEqual((r["asked"], r["said"]), (["take on issues #2, #3, #4 and #5:"],
+                                                   "Two questions first:\n1. one\n2. two"))
+
     def test_a_turns_end_with_no_chief_message_waiting_logs_nothing(self):
         self.bp("up")
         self.bp("config", "--news", "wake")

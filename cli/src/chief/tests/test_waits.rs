@@ -130,3 +130,19 @@ fn an_antigravity_coordinators_reply_is_read_from_its_conversation() {
     assert_eq!(reply, "Two changes matter:\n- one\n- two");
     assert!(waits.is_empty());
 }
+
+#[test]
+fn a_long_message_claude_code_took_as_a_paste_is_taken_in_and_answered() {
+    let words = "Chief: The person wants you to take on issues #2, #3, #4 and #5:\n- #2: route the ping\n- #3: the column";
+    let pasted = format!("\n\n<pasted_content id=\"d536\">\n{words}\n</pasted_content id=\"d536\">\n");
+    let transcript = [
+        user("2026-12-03T20:00:01Z", &pasted),
+        said("2026-12-03T20:02:00Z", "Two questions before I start:\n1. one\n2. two"),
+    ]
+    .join("\n");
+    let mut waits = vec![asked(ASKED_AT, &first_line(words))];
+    let (answered, reply) = answer(&mut waits, &transcript, "").unwrap();
+    assert_eq!(answered.len(), 1);
+    assert_eq!(reply, "Two questions before I start:\n1. one\n2. two");
+    assert!(waits.is_empty());
+}

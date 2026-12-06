@@ -12,6 +12,7 @@
 
 use super::replies;
 use crate::coordinators::coordinator_at;
+use bullpen_core::chat::pastes::untagged;
 use bullpen_core::chat::records::{parse as records_of, Record};
 use bullpen_core::json::{read_obj, s, write_obj, Obj};
 use bullpen_core::paths::safe;
@@ -253,6 +254,7 @@ fn takes_in(r: &Record, a: &Asked) -> bool {
     let asked_at = parse(&a.at).map(|t| t - chrono::Duration::seconds(1));
     let typed_at: Option<Stamp> = parse(at);
     let line: String = a.line.chars().take(LINE_MATCHED).collect();
+    let text = untagged(text);
     text.trim_start().starts_with(super::FROM_CHIEF) && text.contains(&line) && typed_at >= asked_at
 }
 
