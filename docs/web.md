@@ -776,7 +776,9 @@ that started it knows it by its `act`.
   says it's typed; one a coordinator's input waits with (`say`) keeps it, with its words.
   When the chat has the message its own item takes the bubble's place, each item one
   bubble's, so the same words sent twice are two. One Claude Code took as a paste is known
-  too, whatever was typed around it. One the chat never has (a slash command)
+  too, whatever was typed around it. Antigravity takes in the messages typed while it works
+  as one, a line each (Claude Code keeps them apart), so each line of such an item takes one
+  bubble's place, as a whole item does. One the chat never has (a slash command)
   goes after 5 minutes, or when a later one's item comes; one a coordinator's input waits
   with, after an hour, or 5 seconds after a later one's item (the input was emptied, and the
   watcher types what waits within 3). One sent while its chat is still being read is told

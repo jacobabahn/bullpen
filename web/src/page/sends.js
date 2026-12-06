@@ -25,7 +25,7 @@ const APART = 5000; // how much earlier than it's sent, by the server's clock, a
 // sent), now (not to wait in its queue), uid (its ID), again (it's posted again with it), maybe (the
 // server says it may have been typed: Retry types it again), state, why, said, turn, end, before, item, over}. `state`: waiting (for its turn), going, taken,
 // refused or unknown. `before`: the items with its words its chat had already, or null when
-// that isn't known. `item`: its chat's own, {id, kind}. `end`: when one sent, with none, goes.
+// that isn't known. `item`: its chat's own, {id, kind, line} (-1: all of it). `end`: when one sent, with none, goes.
 // `over`: the turn that took it in was heard to end, or it isn't known any more whether its
 // agent works (working.js).
 let sends = [];
@@ -62,7 +62,13 @@ function hadAlready(s) {
   const L = laneReading(s.to);
   return L ? new Set(itemsLike(L.chat, s).map((i) => i.id)) : null;
 }
-const itemsLike = (chat, s) => chat.items.filter((i) => OWN.has(i.kind) && isOf(i, s.text));
+const itemsLike = (chat, s) => chat.items.filter((i) => placesIn(i, s.text).length);
+function placesIn(item, text) {
+  if (!OWN.has(item.kind)) return [];
+  if (isOf(item, text)) return [-1];
+  const lines = (item.text || "").split("\n").map(squash);
+  return lines.length < 2 ? [] : lines.flatMap((l, n) => (l === squash(text) ? [n] : []));
+}
 /** Are these its words? Where a paste starts or ends their spaces aren't kept, and what was
  * typed around it may be in the item too. */
 function isOf(item, text) {
@@ -172,13 +178,19 @@ function settle(L) {
   sends = sends.filter((s) => !over.has(s));
 }
 
-/** Its item, if it's there and no other send's. Whether it has one. */
+/** Its item (or its line of one), if it's there and no other send's. Whether it has one. */
 function claim(chat, s, mine) {
   if (s.item) return true;
-  const others = new Set(mine.filter((x) => x.item).map((x) => x.item.id));
-  const own = itemsLike(chat, s).find((i) => !others.has(i.id) && (s.before ? !s.before.has(i.id) : !(stamp(i.at) < s.at - (ahead ?? 0) - APART)));
-  if (own) s.item = { id: own.id, kind: own.kind };
-  return !!own;
+  const others = mine.filter((x) => x.item).map((x) => x.item);
+  const free = (i, line) => !others.some((o) => o.id === i.id && (o.line === line || o.line < 0 || line < 0));
+  const fresh = (i) => (s.before ? !s.before.has(i.id) : !(stamp(i.at) < s.at - (ahead ?? 0) - APART));
+  for (const i of chat.items.filter(fresh)) {
+    const line = placesIn(i, s.text).find((n) => free(i, n));
+    if (line === undefined) continue;
+    s.item = { id: i.id, kind: i.kind, line };
+    return true;
+  }
+  return false;
 }
 
 /** More items from before came, to this chat: none of them is what was sent since. */

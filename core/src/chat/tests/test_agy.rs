@@ -1,6 +1,7 @@
 use super::*;
 use crate::chat::items::Chat;
 use crate::chat::records::parse;
+use std::io::Write;
 
 fn line(v: Value) -> String {
     v.to_string()
@@ -290,4 +291,55 @@ fn a_conversation_is_found_by_its_id_else_by_its_opening_words_in_its_repository
     let later = SystemTime::now() + std::time::Duration::from_secs(60);
     assert_eq!(find(&brain, "", &repo, &worker, &state, Some(later)), Err(Unfound::Old));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn messages_antigravity_took_in_as_one_are_one_item_with_a_line_each_read_once() {
+    let dir = std::env::temp_dir().join(format!("bullpen-agy-merged-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("transcript_full.jsonl");
+    let input = |n: u64, typed: &str| {
+        let content = format!("<USER_REQUEST>\n{typed}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: now.\n</ADDITIONAL_METADATA>");
+        line(
+            json!({"step_index": n, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "T", "content": content}),
+        )
+    };
+    let said = |n: u64| {
+        line(
+            json!({"step_index": n, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "T", "content": "On it."}),
+        )
+    };
+    let mut transcript = crate::chat::Transcript::new(path.clone(), crate::chat::Source::Recorded);
+    let mut read = |lines: &[String]| {
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .unwrap();
+        for l in lines {
+            writeln!(f, "{l}").unwrap();
+        }
+        let items: Vec<Value> = transcript.read().unwrap().iter().map(|i| i.json()).collect();
+        items
+            .iter()
+            .filter(|i| i["kind"] == "you")
+            .map(|i| {
+                (
+                    i["id"].as_str().unwrap().to_string(),
+                    i["text"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let you = |id: &str, text: &str| vec![(id.to_string(), text.to_string())];
+    assert_eq!(
+        read(&[input(38, "start with those"), said(39)]),
+        you("step-38", "start with those")
+    );
+    assert_eq!(read(&[said(40)]), vec![]);
+    let merged = "also can we make scrollbars hidden unless a scroll happens?\nin the web app";
+    assert_eq!(read(&[input(52, merged)]), you("step-52", merged));
+    assert_eq!(read(&[said(53)]), vec![]);
+    let _ = std::fs::remove_dir_all(&dir);
 }

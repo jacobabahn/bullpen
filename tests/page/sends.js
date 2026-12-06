@@ -118,6 +118,28 @@ module.exports = {
     await n("both taken in", 3, 0);
   },
 
+  "Messages taken in as one item, a line each, are each its own, the same words too; a line of one from before isn't": async (t) => {
+    const v = await t.open("#bullpen/BP-34", { chat: [...CHAT, you("old", "in the web app\nlater")] });
+    const was = await v.count("#col .me .bubble");
+    const shown = async (what, items, bub) => t.is(what, [await v.count("#col .me .bubble") - was, await v.count("[data-send]")], [items, bub]);
+    await says(v, "hide the scrollbars", "in the web app");
+    await v.sees("both sent", () => sends.map((s) => s.state), ["taken", "taken"]);
+    await shown("sent", 2, 2);
+    await v.send("chat", { items: [you("m", "hide the scrollbars\nin the web app")] });
+    await shown("taken in as one", 1, 0);
+    await says(v, "in the web app");
+    await v.sees("one sent", () => sends.map((s) => s.state), ["taken"]);
+    await shown("its words are a line of two items from before", 2, 1);
+    await v.send("chat", { items: [you("p", "typed in the pane\nin the web app")] });
+    await shown("taken in with a line typed in the pane", 2, 0);
+    await says(v, "yes", "yes");
+    await v.sees("the same words sent twice", () => sends.map((s) => s.state), ["taken", "taken"]);
+    await v.send("chat", { items: [you("y", "yes\nfine")] });
+    await shown("a line is one message's", 4, 1);
+    await v.send("chat", { items: [you("y2", "yes\nyes")] });
+    await shown("the other, with the same words twice", 4, 0);
+  },
+
   "An item from before, that Earlier brings or that's there once a chat is read, isn't the message just sent": async (t) => {
     const v = await t.open("#bullpen/BP-34", { ...held(), stage: { holding: "act", more: true, earlier: [{ ...you("e", "yes"), at: iso(90) }] } });
     await says(v, "yes");

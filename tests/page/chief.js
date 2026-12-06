@@ -177,6 +177,31 @@ module.exports = {
     t.is("c to its box", await wide.at(), "chief-say");
   },
 
+  "A message to the chief shows once, and two its Antigravity took in as one, a line each, show once too, here and on a page opened since": async (t) => {
+    const v = await t.open("#mission", { size: WIDE, fleet: withChief("working") });
+    const shown = () => [document.querySelectorAll("#chief-col .me .bubble").length, document.querySelectorAll("#chief-col [data-send]").length];
+    const tell = async (...texts) => {
+      for (const text of texts) {
+        await v.focus("#chief-say");
+        await v.type(text);
+        await v.key("Enter");
+      }
+      await v.sees(`${texts.length} sent`, () => sends.filter((s) => s.state === "taken").length, texts.length);
+    };
+    const was = (await v.run(shown))[0];
+    const item = (id, text) => ({ id, kind: "you", text, at: iso(0) });
+    await tell("start with those");
+    await v.send("chat", { items: [item("s38", "start with those")] }, "watch=chief");
+    await v.sees("one", shown, [was + 1, 0]);
+    await tell("hide the scrollbars", "in the web app");
+    await v.sees("two bubbles", shown, [was + 3, 2]);
+    await v.send("chat", { items: [item("s52", "hide the scrollbars\nin the web app")] }, "watch=chief");
+    await v.sees("taken in as one", shown, [was + 2, 0]);
+    const chiefChat = [...CHAT, item("s38", "start with those"), item("s52", "hide the scrollbars\nin the web app")];
+    const w = await t.open("#mission", { size: WIDE, fleet: withChief("working"), stage: { chiefChat } });
+    t.is("a page opened since", await w.run(shown), [was + 2, 0]);
+  },
+
   "In a coordinator's chat, a message from the chief is the chief's": async (t) => {
     const v = await t.open("#bullpen/c4", { chat: [...CHAT, { id: "ch", kind: "chief", at: iso(20), text: "Start BP-38 next" }] });
     t.is("its bubble", await v.text("#col .chief-says .bubble"), "The chiefStart BP-38 next");
