@@ -95,6 +95,7 @@ function reposEl() {
 }
 
 const SHOWN = 5; // a card's tasks; past this, "and N more"
+const TASKS_FOR_A_ROW = 3;
 const home = (path) => path.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~");
 
 function repoCard(repo) {
@@ -104,7 +105,7 @@ function repoCard(repo) {
   const runs = run ? [`${run.now} of ${run.max} running`, run.queued ? `${run.queued} queued` : ""].filter(Boolean).join(" · ") : "";
   const broken = (repo.broken || []).length;
   const more = tasks.length - SHOWN, to = coords[0] || tasks[SHOWN];
-  return h("div", { class: "repo-c", role: "group", "aria-label": repo.name, "data-m": `repo ${repo.dir}` },
+  return h("div", { class: tasks.length >= TASKS_FOR_A_ROW ? "repo-c spans" : "repo-c", role: "group", "aria-label": repo.name, "data-m": `repo ${repo.dir}` },
     h("div", { class: "repo-h" }, h("span", { class: "name" }, repo.name), h("span", { class: "dir", title: repo.root }, home(repo.root || "")),
       runs ? h("span", { class: full ? "run full" : "run", title: full ? "Every slot works, and more wait for one" : false }, runs) : ""),
     h("div", { class: "coords" }, coords.length ? coords.map(coordLine) : missingLine(repo)),

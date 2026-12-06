@@ -13,13 +13,13 @@ module.exports = {
   "All four are on to begin with; one switched off, by its switch or its ✕, is kept in this browser and never asked for again": async (t) => {
     const v = await t.open("#mission");
     t.is("the switches", await v.run(() => [...document.querySelectorAll(".pswitch")].map((b) => [b.textContent, b.getAttribute("aria-pressed")])),
-      [["Usage limit", "true"], ["Throughput", "true"], ["Backlogs and PRs", "true"], ["Health", "true"]]);
-    t.is("the panels", await v.run(names), ["Usage limit", "Throughput", "Backlogs and PRs", "Health"]);
-    t.is("the stream asks for them", await v.run(asked), "limit,stats,backlog,health");
+      [["Usage limit", "true"], ["Health", "true"], ["Throughput", "true"], ["Backlogs and PRs", "true"]]);
+    t.is("the panels", await v.run(names), ["Usage limit", "Health", "Throughput", "Backlogs and PRs"]);
+    t.is("the stream asks for them", await v.run(asked), "limit,health,stats,backlog");
     await v.click(`${panel("stats")} [data-hide]`);
-    await v.sees("its ✕ hides it", names, ["Usage limit", "Backlogs and PRs", "Health"]);
+    await v.sees("its ✕ hides it", names, ["Usage limit", "Health", "Backlogs and PRs"]);
     t.is("its switch is off", await v.run(() => document.querySelector('.pswitch[data-panel="stats"]').getAttribute("aria-pressed")), "false");
-    t.is("the stream asks for the rest", await v.run(asked), "limit,backlog,health");
+    t.is("the stream asks for the rest", await v.run(asked), "limit,health,backlog");
     await v.click('.pswitch[data-panel="health"]');
     await v.sees("so does its switch", names, ["Usage limit", "Backlogs and PRs"]);
     t.is("kept", await v.kept("panels-off"), ["stats", "health"]);
@@ -151,15 +151,35 @@ module.exports = {
     await v.sees("doctor that couldn't run is said", () => document.querySelector('.panel[data-m="panel health"] .hline').textContent, "doctor couldn't run: bullpen doctor said no JSON");
   },
 
-  "The panels are two to a row beside the chief, one to a row when the fleet is narrow, and nothing goes sideways on a phone": async (t) => {
-    const v = await t.open("#mission", { size: { width: 1600, height: 900 } });
-    const tops = () => [...document.querySelectorAll(".panel")].map((e) => Math.round(e.getBoundingClientRect().top));
-    const [a, b, c] = await v.run(tops);
-    t.is("two to a row", [a === b, c > a], [true, true]);
+  "The panels are paired by height, Usage limit and Health, then Throughput and Backlogs and PRs, each row's bottoms level; a lone last one spans its row; one to a row on a phone": async (t) => {
+    const rows = () => {
+      const out = [], whole = document.querySelector(".panels").getBoundingClientRect().width;
+      for (const p of document.querySelectorAll(".panel")) {
+        const r = p.getBoundingClientRect(), top = Math.round(r.top);
+        let row = out.find((x) => x.top === top);
+        if (!row) out.push(row = { top, keys: [], bottoms: [], full: false });
+        row.keys.push(p.dataset.m.split(" ")[1]);
+        row.bottoms.push(Math.round(r.bottom));
+        row.full = Math.abs(r.width - whole) < 1;
+      }
+      return out.map((x) => [x.keys, new Set(x.bottoms).size === 1 ? "level" : "uneven", x.full ? "spans" : "paired"]);
+    };
+    const cases = [
+      [[], [[["limit", "health"], "level", "paired"], [["stats", "backlog"], "level", "paired"]]],
+      [["health"], [[["limit", "stats"], "level", "paired"], [["backlog"], "level", "spans"]]],
+      [["stats", "health"], [[["limit", "backlog"], "level", "paired"]]],
+      [["limit", "health", "backlog"], [[["stats"], "level", "spans"]]],
+    ];
+    for (const [off, expected] of cases) {
+      const v = await t.open("#mission", { size: { width: 1600, height: 900 }, storage: { "panels-off": JSON.stringify(off) } });
+      await v.sees(`${off.length} off: their rows`, rows, expected);
+      t.is(`${off.length} off: nothing runs over`, await v.run(() => [...document.querySelectorAll(".panels, .panel, #fleet")].filter((e) => e.scrollWidth > e.clientWidth + 1)
+        .map((e) => e.dataset.m || e.className)), []);
+    }
     const phone = await t.open("#mission", { size: "phone" });
     await phone.click("#tab-panels");
-    const [p, q] = await phone.run(tops);
-    t.is("a phone's, one to a row", q > p, true);
+    await phone.sees("a phone's, one to a row, in the same order", rows,
+      [[["limit"], "level", "spans"], [["health"], "level", "spans"], [["stats"], "level", "spans"], [["backlog"], "level", "spans"]]);
     t.is("nothing sideways", await phone.sideways(), []);
     t.is("✕ big enough to press", await phone.small(".panel-h .btn"), []);
   },

@@ -1,6 +1,6 @@
-// Mission's fleet laid out by its own width: beside a wide chief, beside one of the usual width, either side, the sidebar hidden or not; the fleet alone in a narrower window; the full-width fleet in a wide one and a phone as they were.
+// Mission's fleet laid out by its own width: the repositories' cards a grid of one to three columns; beside a wide chief, beside one of the usual width, either side, the sidebar hidden or not; the fleet alone in a narrower window; the full-width fleet in a wide one and a phone as they were.
 "use strict";
-const { withChief, blocked, LONG } = require("./data.js");
+const { withChief, blocked, fleet, repo, coord, LONG } = require("./data.js");
 
 const WIDE = { width: 1600, height: 900 };
 const PROMPT = { who: "worker", question: "Do you want to proceed?", id: "ab12", asked: ["Bash command"], review: false, draft: false,
@@ -41,8 +41,30 @@ const SHAPE = () => {
     fleet: document.getElementById("fleet").offsetWidth,
     acts: [...new Set(all(".ib").map((r) => (box(r.querySelector(".acts")).top >= box(r.querySelector(".ib-tx")).bottom - 1 ? "under" : "beside")))],
     titleLines: Math.max(...all(".ib .t").map(lines)),
-    status: [...new Set(all(".tline").map((l) => (box(l.querySelector(".w")).top >= box(l.querySelector(".t")).bottom - 1 ? "under" : "beside")))],
+    status: [...new Set(all(".repo-c.spans .tline").map((l) => (box(l.querySelector(".w")).top >= box(l.querySelector(".t")).bottom - 1 ? "under" : "beside")))],
     panelsToARow: panels.filter((p) => Math.round(box(p).top) === Math.round(box(panels[0]).top)).length,
+  };
+};
+
+const SALTMARSH = "/home/someone/dev/a-rather-long-repository-folder-for-the-saltmarsh";
+function gridded() {
+  const f = withChief("idle", {}, fleet());
+  f.repos[0].running = { now: 3, max: 3, queued: 1 };
+  f.repos.push(Object.assign(repo("saltmarsh", [coord("c1", "idle", 40, "b5")], []), { root: SALTMARSH, running: { now: 0, max: 2, queued: 0 } }));
+  return f;
+}
+const GRID = () => {
+  const box = (e) => e.getBoundingClientRect(), whole = box(document.querySelector(".repos")).width;
+  const card = (name) => document.querySelector(`.repo-c[aria-label="${name}"]`), wide = (name) => Math.abs(box(card(name)).width - whole) < 1;
+  const dir = card("saltmarsh").querySelector(".dir"), h = card("saltmarsh").querySelector(".repo-h");
+  const clipped = [...document.querySelectorAll(".repo-c .tline .t")].filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1);
+  return {
+    columns: getComputedStyle(document.querySelector(".repos")).gridTemplateColumns.split(" ").length,
+    order: [...document.querySelectorAll(".repo-c")].map((e) => e.getAttribute("aria-label")),
+    spans: ["bullpen", "orchard", "saltmarsh"].filter(wide),
+    clipped: clipped.map((e) => e.closest("[data-m]").dataset.m),
+    folder: [dir.title, dir.textContent, dir.scrollWidth > dir.clientWidth, box(dir).top < box(h.querySelector(".name")).bottom],
+    runs: box(h.querySelector(".run")).top >= box(h.querySelector(".name")).bottom - 1 ? "under the name" : "beside it",
   };
 };
 
@@ -78,6 +100,20 @@ module.exports = {
     t.is("a 1,000 px window, the chief a drawer: one panel to a row, the rows on a line", await drawer.run(SHAPE),
       { fleet: 644, acts: ["beside"], titleLines: 1, status: ["beside"], panelsToARow: 1 });
     t.is("nothing over its edge or covered", await drawer.run(OVER_OR_COVERED), []);
+  },
+
+  "The repositories' cards are a grid of three columns, two or one by the fleet's width, in their order; one listing three tasks or more spans its row with its titles whole, and a smaller one takes a cell, its folder shortened beside its name with the whole path in its tooltip, how much it runs under its name": async (t) => {
+    const cases = [
+      ["the fleet alone, 1,244 px", { "chief-hidden": "true" }, 3, ["bullpen"]],
+      ["beside the chief, 814 px", {}, 2, ["bullpen"]],
+      ["beside a wide chief, 560 px", { "chief-width": "1200" }, 1, ["bullpen", "orchard", "saltmarsh"]],
+    ];
+    for (const [where, storage, columns, spans] of cases) {
+      const v = await t.open("#mission", { size: WIDE, fleet: gridded(), storage });
+      t.is(`${where}: its grid`, await v.run(GRID), { columns, order: ["bullpen", "orchard", "saltmarsh", "lanternroom"], spans, clipped: [],
+        folder: [SALTMARSH, "~/dev/a-rather-long-repository-folder-for-the-saltmarsh", true, true], runs: "under the name" });
+      t.is(`${where}: nothing over an edge, covered or sideways`, await v.run(OVER_OR_COVERED), []);
+    }
   },
 
   "The full-width fleet in a wide window and a phone's are as they were": async (t) => {

@@ -352,9 +352,15 @@ first row.
   how many of its task files don't parse, and its open tasks not in the inbox, a line each
   in the board's order, with their words. Past five, "and 4 more" opens its coordinator's
   chat. A coordinator gone, or a repository with none, is said in amber with **Start**,
-  which runs `bullpen up` there (the `up` action).
-- **The panels**, under the cards ([below](#the-panels)): Usage limit, Throughput,
-  Backlogs and PRs, and Health, two to a row.
+  which runs `bullpen up` there (the `up` action). The cards are a grid, in that order:
+  three columns where the fleet is 1,080 px wide or more, two from 600 px, one under it. A
+  card that lists three tasks or more spans its row, so its titles and words keep a line
+  each; a smaller one (its coordinator, and no task or one or two) takes a cell, and the
+  cards of a row are as tall as its tallest. In a card under 560 px its folder shortens
+  beside its name ("…", the whole path in its tooltip), how much it runs goes under its
+  name, and a task's words go under its title, which takes two lines at most.
+- **The panels**, under the cards ([below](#the-panels)): Usage limit and Health, then
+  Throughput and Backlogs and PRs, two to a row.
 - **The chief's log**, last (once a chief was started): [The chief](chief.md#on-bullpen-web).
 - **The chief's column**, on the right, or the left once [moved](#the-columns-sides) ([The chief](chief.md#on-bullpen-web)). Under 1,100 px of main
   part it's a drawer from its side, opened by the header's **Chief** button (its mark,
@@ -362,7 +368,8 @@ first row.
   chief's column stays ([A chat beside the chief](#a-chat-beside-the-chief)).
 - **The fleet is laid out by its own width** (`mission.css` and `panels.css`, container
   queries on `#fleet`), so beside the chief, with the sidebar hidden and in either order it
-  fits what it has. Under 720 px the panels are one to a row. Under 600 px an inbox row's
+  fits what it has. Under 1,080 px the repositories' cards are two to a row, under 600 one
+  ([above](#mission)). Under 720 px the panels are one to a row. Under 600 px an inbox row's
   age and buttons go under its text, its title takes two lines at most, ending in "…",
   and a card's task line has its words under its title. A card's header wraps, and in a
   panel a line's title keeps 10 em before what follows it wraps under it. Without the
@@ -396,7 +403,7 @@ first row.
     `c` goes to it, and so does a press on an inbox row of an ask about no task (a
     coordinator's prompt, say), whose card is in its chat.
   - **Panels**: the panels that are on, one to a row, then the chief's log. Their switches
-    are the header's **⋯** menu (Usage limit, Throughput, Backlogs and PRs, Health, each
+    are the header's **⋯** menu (Usage limit, Health, Throughput, Backlogs and PRs, each
     checked while it's on), which stays open while you switch, until `esc` or a press
     elsewhere; each panel's ✕ switches it off too.
 
@@ -465,7 +472,10 @@ does it, as does any link to a chat.
 ### The panels
 
 Mission's four panels (`web/src/page/panels.js`) are under the repositories' cards, two to
-a row (one when the fleet is under 720 px wide), with a row of switches over them, one a
+a row and paired by height: Usage limit and Health, the short ones, then Throughput and
+Backlogs and PRs. A row's panels stretch to the taller one, so their bottoms line up; with a
+panel switched off, the rest close up in that order, and a lone last one spans its row, so
+no cell is left empty. Under 720 px of fleet they're one to a row. A row of switches is over them, one a
 panel (on a phone, the header's `⋯` menu: [Mission](#mission)), and a ✕ on each that switches it off too. Which are off is kept in the browser
 (`panels-off`), as the sidebar's order is; all four are on to begin with. The page asks
 only for those on: Mission's stream names them with `panels=` (none at all with every one
@@ -477,6 +487,10 @@ until its first `mission` event comes.
   limit" in amber, with when it resets and the tasks waiting for it (each opening its
   chat); then the agents running now, which spend it ("3 workers · 1 reviewer · 1
   coordinator"). bullpen knows nothing of the account's usage before a limit is hit.
+- **Health**: a line for each thing that's wrong, fails (a red square) before warnings (an
+  amber dot), each with its repository's name, and one about a task or coordinator opens
+  its chat (the chief's, when its wait for news won't start, has neither); else "All well". Its header says when doctor last ran ("doctor 6m ago", or
+  "doctor runs now…"), and **Check now** runs it (`POST /api/mission/check`).
 - **Throughput**, the last 7 days: how many tasks closed (accepted, closed, dropped) and
   the median from added to closed, a bar a day, where the time went as one bar of shares
   with its legend, review rounds and trips back per task, and each repository's closed
@@ -489,10 +503,6 @@ until its first `mission` event comes.
   has **Keep** and **Drop**: Keep runs `bullpen later ITEM --keep`, and Drop asks first in
   the item's own line ("Drop it?", as the board's `n` does), then runs `--drop`. What it
   said is a toast, and the item goes from the panel at once.
-- **Health**: a line for each thing that's wrong, fails (a red square) before warnings (an
-  amber dot), each with its repository's name, and one about a task or coordinator opens
-  its chat (the chief's, when its wait for news won't start, has neither); else "All well". Its header says when doctor last ran ("doctor 6m ago", or
-  "doctor runs now…"), and **Check now** runs it (`POST /api/mission/check`).
 
 ### The panels' data
 

@@ -1,5 +1,5 @@
-// Mission's panels (docs/prd/mission-web.md, decisions 10 to 14): Usage limit, Throughput,
-// Backlogs and PRs, and Health, under the repositories. A row of switches heads them and
+// Mission's panels (docs/prd/mission-web.md, decisions 10 to 14): Usage limit, Health,
+// Throughput, and Backlogs and PRs, under the repositories. A row of switches heads them and
 // each has its ✕; which are off is kept in this browser. Only those on are asked for: the
 // stream names them (`panels=`) and the server sends them as `mission` events (docs/web.md,
 // The panels' data). Keep and Drop on a backlog item that asks run `bullpen later`.
@@ -7,9 +7,9 @@
 
 const PANELS = [
   { key: "limit", name: "Usage limit" },
+  { key: "health", name: "Health" },
   { key: "stats", name: "Throughput" },
   { key: "backlog", name: "Backlogs and PRs" },
-  { key: "health", name: "Health" },
 ];
 
 const panels = {
@@ -233,7 +233,7 @@ async function checkNow() {
   if (out.error) toast(out.error, true);
 }
 
-const DRAW = { limit: limitPanel, stats: statsPanel, backlog: backlogPanel, health: healthPanel };
+const DRAW = { limit: limitPanel, health: healthPanel, stats: statsPanel, backlog: backlogPanel };
 
 document.addEventListener("click", (e) => {
   const sw = e.target.closest("[data-panel]");

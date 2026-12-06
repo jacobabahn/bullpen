@@ -68,14 +68,14 @@ module.exports = {
     t.is("⋯ is there", await v.run(seen, ".mission-h #more"), ["more-btn"]);
     await v.click("#more");
     const items = () => [...document.querySelectorAll('#menu [role="menuitemcheckbox"]')].map((b) => [b.textContent, b.getAttribute("aria-checked")]);
-    await v.sees("its items, all on", items, [["Usage limit", "true"], ["Throughput", "true"], ["Backlogs and PRs", "true"], ["Health", "true"]]);
+    await v.sees("its items, all on", items, [["Usage limit", "true"], ["Health", "true"], ["Throughput", "true"], ["Backlogs and PRs", "true"]]);
     t.is("the keyboard on the first", await v.at(), "pm limit");
     t.is("44 px to press", await v.small("#menu button, #more, .mtab"), []);
-    await v.key("ArrowDown", "Enter");
-    await v.sees("Throughput off", () => [...document.querySelectorAll(".panel")].map((e) => e.dataset.m), ["panel limit", "panel backlog", "panel health"]);
+    await v.key("ArrowDown", "ArrowDown", "Enter");
+    await v.sees("Throughput off", () => [...document.querySelectorAll(".panel")].map((e) => e.dataset.m), ["panel limit", "panel health", "panel backlog"]);
     t.is("its item says so, the menu stays", [await v.run(items), await v.top(), await v.at()],
-      [[["Usage limit", "true"], ["Throughput", "false"], ["Backlogs and PRs", "true"], ["Health", "true"]], "menu", "pm stats"]);
-    t.is("kept, and not asked for", [await v.kept("panels-off"), await v.run(asked)], [["stats"], "limit,backlog,health"]);
+      [[["Usage limit", "true"], ["Health", "true"], ["Throughput", "false"], ["Backlogs and PRs", "true"]], "menu", "pm stats"]);
+    t.is("kept, and not asked for", [await v.kept("panels-off"), await v.run(asked)], [["stats"], "limit,health,backlog"]);
     for (const k of ["limit", "backlog", "health"]) await v.click(`#menu [data-panel="${k}"]`);
     await v.sees("all off: a line says ⋯", () => document.querySelector(".panels-b .calm-line").innerText, "Every panel is off: ⋯ shows it again.");
     t.is("nothing asked for", await v.run(asked), null);
