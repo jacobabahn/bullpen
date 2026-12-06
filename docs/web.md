@@ -275,6 +275,14 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   touch screen the inputs are 16 px, so Safari doesn't zoom in, the header's and the
   strip's buttons are 44 px, and the page keeps clear of
   the notch and the home indicator (`env(safe-area-inset-…)`).
+- **What scrolls** is the page's own boxes (the sidebar's list, the chat, the chief's chat
+  and the fleet), never the page itself or a column beside them: where scroll bars always
+  show (macOS's "Always", or a mouse plugged in), a chat has one, and the page none. What's
+  read out to a screen reader is in the page's top corner, out of sight, not under its
+  last line, where it would make the page a pixel too tall. The message box is as tall as
+  what's typed in it, up to its most, and scrolls only past that: its line height and
+  padding are whole pixels (22 + 5 + 5 makes its 32, 24 + 7 + 7 a phone's 38), since its
+  height is set from a measure in whole pixels, and a fraction over would be a scroll bar.
 - **Its colours** are a theme's, in its light or its dark side, picked from the sidebar's
   button at the top (a moon, or a sun in the dark) or with `t` ([Themes](#themes)).
 

@@ -116,6 +116,7 @@ python3 tests/page/run.py --page DIR      # another copy of web/src/page (a base
 | `chat` | the items, reading a chat and its stream, the cards, the composer, the drawers, `>_` |
 | `tour` | the tour in the chat's place: moving, its keys and place, comments, checks and the end, the tours not there yet, on a phone |
 | `phone` | the list, sizes to press, what fits at 390 and 320 px |
+| `overflow` | what scrolls: the message box only past its most (a chat's, the chief's, a phone's), and nothing but the page's scroll boxes, never the document or a column, on a chat, Mission, beside the chief, the sidebar shown and hidden, a phone |
 
 They need node and `playwright-core` with its Chromium, which aren't bullpen's: nothing here
 installs or downloads them. `BULLPEN_PLAYWRIGHT` names the `node_modules` folder that has
