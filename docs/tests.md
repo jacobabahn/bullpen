@@ -114,6 +114,7 @@ python3 tests/page/run.py --page DIR      # another copy of web/src/page (a base
 | `sides` | the sidebar and the chief's column on either side: each arrangement's order and its edges, ⌘K's rows that move them, kept from the first paint, their edges' drags and keys, their buttons and the header's, both on one side, the drawer, a phone |
 | `beside` | a chat beside the chief: opened from Mission's rows, the sidebar and ⌘K with the chief's column as it was, each chat's own stream, box, cards, strip and keys, back to the fleet by Mission, `esc` and `m`, a reload, both sides, the chief hidden or not running, under 1,100 px and a phone, the chief's own `>_` |
 | `chat` | the items, reading a chat and its stream, the cards, the composer, the drawers, `>_` |
+| `news` | bullpen's news in a chat: a digest from several repositories and from one, a coordinator's line, the marks, links, details and paths, a message to the chief clamped and opened, a line of no known shape, what a copy gets, the chief's column and a phone |
 | `tour` | the tour in the chat's place: moving, its keys and place, comments, checks and the end, the tours not there yet, on a phone |
 | `phone` | the list, sizes to press, what fits at 390 and 320 px |
 | `bars` | scroll bars where the system draws classic ones: a clear thumb at rest in each box, shown while it's scrolled by a wheel or keys and gone a second after, the bar's room kept, none for a scroll the page makes, the pointer on a bar and a drag on it, the fade and reduced motion, overlay bars and a phone left alone |

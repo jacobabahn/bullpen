@@ -243,6 +243,20 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   compacted", "Interrupted"), errors in red, the cards that ask (below), and [the working line](#the-working-line). What the agent said is the item's `html` (escaped by the server), else its
   text as plain text; everything else goes in as text. A server that doesn't serve
   chats yet gets "Chat isn't served yet".
+- **News** is a card with a quiet rule down its left, "bullpen" on it, and a row for each
+  line (`news.js`, which keeps the shapes of the lines [news](news.md) writes in one place).
+  The chief's digest has its heading over the rows, naming the repository when there's one,
+  and in a digest from several each row starts with its repository as a tag. A row has a
+  mark for its kind (green check: ready; green diamond: accepted, finished or closed; amber:
+  needs the person, at a prompt, or review still asks for changes; the working ring:
+  started; else a dot), its words in the page's text face with each task's ID a link to
+  its chat, and under them, quieter, the details: what's in the brackets at its end, the
+  findings and the risk. A path shows its file name, in the monospace face, with the whole
+  path in its tooltip. A coordinator's message to the chief (`c1 sent the chief: ...`) is a
+  quote from it, "c1 to the chief", cut to 4 lines with "more" to open it (kept open over a
+  redraw), and its `bullpen chief replies` note under it. A line of no shape it knows is
+  its text, wrapped, with nothing taken out. Copying from a card gives its text as it came:
+  each line a row touches, whole, and a path or a piece of code whole.
 - **The header** is one bar saying what's shown: its mark, its title on one line (whole in
   its tooltip), and under it its ID, where it stands, the model (the worker's, or in a
   reviewer's chat the reviewer's) and its repository, when the title doesn't name it. On

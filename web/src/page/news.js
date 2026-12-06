@@ -27,7 +27,7 @@ const newsOpen = new Set();
 function newsShape(text) {
   const [first, ...rest] = text.split("\n");
   const head = NEWS.heading.exec(first);
-  if (!head) return { head: null, entries: [{ repo: null, line: first, more: rest, raw: [first, ...rest] }] };
+  if (!head) return { head: null, entries: [{ repo: null, line: first, more: rest.map((l) => l.replace(/^  /, "")), raw: [first, ...rest] }] };
   const entries = [];
   for (const l of rest) {
     const m = NEWS.repoLine.exec(l);
@@ -139,6 +139,8 @@ document.addEventListener("click", (e) => {
 });
 
 function copiedText(range) {
+  const at = range.commonAncestorContainer, inside = (at.nodeType === Node.ELEMENT_NODE ? at : at.parentElement).closest(".news .path, .news code");
+  if (inside) return inside.dataset.copy;
   const frag = range.cloneContents();
   for (const el of frag.querySelectorAll("[data-copy]")) {
     const lines = el.dataset.copy.split("\n");
