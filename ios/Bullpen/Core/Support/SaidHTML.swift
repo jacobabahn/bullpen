@@ -1,7 +1,7 @@
 // What the agent said, as the server's HTML (`web/src/markdown.rs`: p, strong, em, code,
-// pre, ul, ol, li, table, a), made into blocks to draw natively. Anything else in it is
-// text: the server escaped it. A run's text is the server's, character for character, so
-// what's selected and copied from it is too.
+// pre, ul, ol, li, table, a), made into blocks to draw natively, and a news line's `code`
+// spans. Anything else in it is text: the server escaped it. A run's text is the server's,
+// character for character, so what's selected and copied from it is too.
 import Foundation
 import Synchronization
 
@@ -38,6 +38,21 @@ enum SaidHTML {
         for token in tokens(html) { builder.take(token) }
         builder.flush()
         return builder.out
+    }
+
+    static func codeSpans(_ text: String) -> [Run] {
+        var out: [Run] = []
+        var rest = Substring(text)
+        while let open = rest.firstIndex(of: "`") {
+            let after = rest[rest.index(after: open)...]
+            guard let close = after.firstIndex(of: "`"), close > after.startIndex, !after[..<close].contains("\n")
+            else { break }
+            if open > rest.startIndex { out.append(Run(text: String(rest[..<open]))) }
+            out.append(Run(text: String(after[..<close]), code: true))
+            rest = after[after.index(after: close)...]
+        }
+        if !rest.isEmpty { out.append(Run(text: String(rest))) }
+        return out
     }
 
     enum Token: Equatable {

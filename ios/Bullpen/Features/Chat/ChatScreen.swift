@@ -17,7 +17,7 @@ struct ChatScreen: View {
         let store = model.chat(agent)
         let row = model.row(agent)
         ChatScroll(store: store, row: row)
-        .bar(.top) {
+        .bar(.top, when: Self.hasTopBar(agent, row)) {
             Group {
                 if agent.isChief { ChiefBar() }
                 if let row, row.entry?.task.hasReview == true { WhoPicker(agent: agent) }
@@ -54,6 +54,10 @@ struct ChatScreen: View {
             model.forceAsk = nil
             asking = Ask.force(row)
         }
+    }
+
+    static func hasTopBar(_ agent: AgentRef, _ row: FleetRow?) -> Bool {
+        agent.isChief || row?.entry?.task.hasReview == true
     }
 
     private func pin(_ pinned: Bool) {
@@ -95,8 +99,11 @@ struct ChatScreen: View {
     @ToolbarContentBuilder private func toolbar(_ row: FleetRow?) -> some ToolbarContent {
         ToolbarItem(placement: .principal) {
             VStack(spacing: 0) {
+                let under = Self.subtitle(agent, row, chief: model.fleet?.chief)
                 Text(title(row)).font(.headline).lineLimit(1)
-                Text(subtitle(row)).font(.caption).foregroundStyle(Theme.ink2).lineLimit(1)
+                if !under.isEmpty {
+                    Text(under).font(.caption).foregroundStyle(Theme.ink2).lineLimit(1)
+                }
             }
             .accessibilityElement(children: .combine)
         }
@@ -125,10 +132,11 @@ struct ChatScreen: View {
         }
     }
 
-    private func subtitle(_ row: FleetRow?) -> String {
-        if agent.isChief { return ChiefWords.says(model.fleet?.chief) }
-        guard let row else { return agent.id }
-        var parts = [row.id, row.mark.words]
+    static func subtitle(_ agent: AgentRef, _ row: FleetRow?, chief: Chief?) -> String {
+        if agent.isChief { return ChiefWords.says(chief) }
+        guard let row else { return agent.isCoordinator ? "" : agent.id }
+        var parts = agent.isCoordinator ? [] : [row.id]
+        parts.append(row.mark.words)
         if let model = row.entry?.task.model { parts.append(model) }
         if agent.isTask { parts.append(row.repo) }
         return parts.joined(separator: " · ")
@@ -201,6 +209,7 @@ struct ChatScroll: View {
             .scrollPosition(id: $store.anchor, anchor: .top)
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
+            .softTopEdge()
             .onAppear {
                 atEnd = store.anchor == nil
                 Task { restore(proxy) }
@@ -391,11 +400,23 @@ struct LatestButton: View {
 }
 
 extension View {
-    @ViewBuilder func bar<Content: View>(_ edge: VerticalEdge, @ViewBuilder content: @escaping () -> Content) -> some View {
-        if #available(iOS 26, *) {
+    @ViewBuilder func bar<Content: View>(
+        _ edge: VerticalEdge, when shown: Bool = true, @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
+        if !shown {
+            self
+        } else if #available(iOS 26, *) {
             safeAreaBar(edge: edge, spacing: 0) { VStack(spacing: 0, content: content) }
         } else {
             safeAreaInset(edge: edge, spacing: 0) { VStack(spacing: 0, content: content).background(.bar) }
+        }
+    }
+
+    @ViewBuilder func softTopEdge() -> some View {
+        if #available(iOS 26, *) {
+            scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            self
         }
     }
 

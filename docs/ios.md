@@ -10,20 +10,24 @@ Mac, are in [`ios/DESIGN.md`](../ios/DESIGN.md).
 
 - **Inbox**: what needs you across repositories, as Mission's inbox orders it (tasks that need
   you or stopped, coordinators blocked at a prompt, then ready or finished; the longest waiting
-  first), on the amber, red and green washes. "Nothing needs you" when it's empty. A row's
-  wash and its selection outline are rounded (radius 10) and inset a little from the list's
-  edges, as the page's rows are, in the inbox and the sidebar alike.
+  first), on the amber, red and green washes. "Nothing needs you" when it's empty. Each row,
+  the chief's and Done's too, is a card of its own on `raised`: rounded (radius 10), inset a
+  little from the list's edges, with a gap and no separator between them, as the page's rows
+  are, in the inbox and the sidebar alike; its wash and its selection outline are inside it.
 - **Repositories**: a section for each coordinator with its tasks under it, in the sidebar's
   order (needs you, stopped, ready or finished, in review, working, the coordinator's, queued),
-  and Done, closed.
+  and Done, closed, its chevron the weight of a row's.
 - **Chats** of a worker, a reviewer, a coordinator and the chief, with every item kind
   (`core/src/chat/items.rs`): the brief as a pill, your messages and the coordinator's and
-  the chief's as bubbles (a paste folded to its line count), news lines, what the agent said
+  the chief's as bubbles (a paste folded to its line count), news lines (a `` `span` `` in one
+  drawn as code, copied as the text between its backticks), what the agent said
   (the server's HTML, drawn natively), runs of tool calls (one line, opened on a tap),
   AskUserQuestion cards, dividers (worked, compacted, interrupted), errors, queued messages,
   and the working line.
 - **The composer**: Send, which queues while the agent works, and Send now (`now`), and a
   queued item's own Send now. Each send has its own ID (`send`), so a retry is sent once.
+  Send is dim while the box is empty. What Claude Code suggests is a chip above the box,
+  with Use on a tinted capsule.
 - **Cards**: a permission prompt's options (`answer` with the prompt's ID), and a
   coordinator's question (`reply`).
 - **Actions**: Accept, Close, Drop (and Drop anyway after a refused drop), Start and Resume,
@@ -44,7 +48,10 @@ notifications.
 - **Bars**: on iOS 26 and later, the bars above and below a chat are `safeAreaBar`s, so the
   chat fades under them at their edge, the message field is glass, and so is the round
   **To the latest** button that shows when you've scrolled up. Before iOS 26 they're on the
-  bar material.
+  bar material. A bar is there only with something in it: a coordinator's chat, or a task
+  with no reviewer, has none above it, so its top edge is the navigation bar's soft fade, and
+  the fleet's lists have the connection's banner above them only while it says something.
+  A coordinator's chat says its ID once, in its title.
 - **Haptics**, for what you did, never for what the server did: a light tap on Send (and on
   a reply's Send), a selection tick on pressing a prompt's option, a firm one on Hold,
   Release and Start the chief, a heavy one on confirming Accept, Close or Drop, a light one

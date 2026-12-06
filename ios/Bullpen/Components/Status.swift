@@ -30,6 +30,10 @@ struct EmptyState<Actions: View>: View {
 struct ConnectionBanner: View {
     @Environment(AppModel.self) private var model
 
+    static func shows(_ connection: Connection, read: Bool) -> Bool {
+        read && connection != .live
+    }
+
     var body: some View {
         switch model.connection {
         case .live:

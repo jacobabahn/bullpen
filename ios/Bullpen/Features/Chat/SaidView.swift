@@ -49,21 +49,21 @@ struct SaidView: View {
         }
     }
 
-    static func attributed(_ runs: [Run]) -> AttributedString {
+    static func attributed(_ runs: [Run], font: Font = .body) -> AttributedString {
         var out = AttributedString()
         for run in runs {
             var piece = AttributedString(run.text)
             if run.code {
-                piece.font = .body.monospaced()
+                piece.font = font.monospaced()
                 piece.backgroundColor = Theme.codeBg
             } else if run.bold && run.italic {
-                piece.font = .body.bold().italic()
+                piece.font = font.bold().italic()
             } else if run.bold {
-                piece.font = .body.bold()
+                piece.font = font.bold()
             } else if run.italic {
-                piece.font = .body.italic()
+                piece.font = font.italic()
             }
-            if run.bold && run.code { piece.font = .body.monospaced().bold() }
+            if run.bold && run.code { piece.font = font.monospaced().bold() }
             if let link = run.link, let url = URL(string: link) {
                 piece.link = url
                 piece.foregroundColor = Theme.accent

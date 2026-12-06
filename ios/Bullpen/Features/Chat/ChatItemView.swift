@@ -125,16 +125,17 @@ struct NewsLine: View {
     var item: ChatItem
 
     var body: some View {
+        let runs = SaidHTML.codeSpans(item.text ?? "")
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "newspaper").foregroundStyle(Theme.ink3)
-            Text(item.text ?? "")
+            Text(SaidView.attributed(runs, font: .callout))
                 .font(.callout)
                 .foregroundStyle(Theme.ink2)
                 .textSelection(.enabled)
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("bullpen: \(item.text ?? "")")
+        .accessibilityLabel("bullpen: \(runs.map(\.text).joined())")
     }
 }
 

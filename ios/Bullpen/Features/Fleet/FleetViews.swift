@@ -18,6 +18,7 @@ struct RowLink<Label: View>: View {
             }
         }
         .listRowBackground(WashBackground(wash: wash, selected: selects && model.selection == agent))
+        .listRowSeparator(.hidden)
     }
 }
 
@@ -27,19 +28,33 @@ struct WashBackground: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        Theme.raised.overlay {
-            shape.fill(wash.fill)
-                .overlay(alignment: .leading) {
-                    if wash != .none { Capsule().fill(wash.edge).frame(width: 3) }
+        shape.fill(Theme.raised)
+            .overlay { shape.fill(wash.fill) }
+            .overlay(alignment: .leading) {
+                if wash != .none { Capsule().fill(wash.edge).frame(width: 3) }
+            }
+            .overlay {
+                if selected {
+                    shape.strokeBorder(Theme.accent, lineWidth: 2)
+                        .background(shape.fill(Theme.accent.opacity(0.08)))
                 }
-                .overlay {
-                    if selected {
-                        shape.strokeBorder(Theme.accent, lineWidth: 2)
-                            .background(shape.fill(Theme.accent.opacity(0.08)))
-                    }
-                }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
+            }
+            .clipShape(shape)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+    }
+}
+
+extension View {
+    func cardRow() -> some View {
+        listRowBackground(WashBackground(wash: .none)).listRowSeparator(.hidden)
+    }
+
+    @ViewBuilder func connectionBanner(_ shows: Bool) -> some View {
+        if shows {
+            safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
+        } else {
+            self
         }
     }
 }
@@ -65,6 +80,7 @@ struct SectionRows: View {
     var section: FleetSection
     var selects = false
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showDone = false
 
     var body: some View {
@@ -78,18 +94,19 @@ struct SectionRows: View {
                         Label(model.isRunning(c.agent) == "up" ? "Starting…" : "Start its coordinator", systemImage: "play")
                     }
                     .disabled(model.isRunning(c.agent) != nil)
+                    .cardRow()
                 }
             }
             ForEach(section.tasks, id: \.key) { row in
                 RowLink(agent: row.agent, selects: selects, wash: row.wash) { FleetRowView(row: row, showRepo: false) }
             }
             if !section.done.isEmpty {
-                DisclosureGroup("Done · \(section.done.count)", isExpanded: $showDone) {
+                doneRow
+                if showDone {
                     ForEach(section.done, id: \.key) { row in
                         RowLink(agent: row.agent, selects: selects, wash: row.wash) { FleetRowView(row: row, showRepo: false) }
                     }
                 }
-                .foregroundStyle(Theme.ink2)
             }
         } header: {
             HStack {
@@ -97,6 +114,27 @@ struct SectionRows: View {
                 if section.quiet { Text("· quiet").foregroundStyle(Theme.ink3) }
             }
         }
+    }
+
+    private var doneRow: some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .spring(duration: 0.25, bounce: 0)) { showDone.toggle() }
+        } label: {
+            HStack {
+                Text("Done · \(section.done.count)").foregroundStyle(Theme.ink2)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.ink3)
+                    .rotationEffect(.degrees(showDone ? 90 : 0))
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(showDone ? "Shown" : "Hidden")
+        .accessibilityHint(showDone ? "Hides the finished tasks" : "Shows the finished tasks")
+        .cardRow()
     }
 }
 
@@ -117,7 +155,7 @@ struct InboxView: View {
         .scrollContentBackground(.hidden)
         .background(Theme.page)
         .refreshable { await model.readFleet() }
-        .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
+        .connectionBanner(ConnectionBanner.shows(model.connection, read: model.fleet != nil))
         .navigationTitle("Inbox")
     }
 }
@@ -133,7 +171,7 @@ struct ReposView: View {
         .scrollContentBackground(.hidden)
         .background(Theme.page)
         .refreshable { await model.readFleet() }
-        .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
+        .connectionBanner(ConnectionBanner.shows(model.connection, read: model.fleet != nil))
         .navigationTitle("Repositories")
     }
 }
@@ -145,12 +183,12 @@ struct FleetList: View {
     var body: some View {
         List(selection: $selection) {
             Section("Chief") {
-                ChiefRow().tag(AgentRef.chief)
+                RowLink(agent: .chief, selects: true) { ChiefRow() }
             }
             Section {
                 InboxRows(selects: true)
                 if model.fleet != nil && model.inbox.isEmpty {
-                    Text("Nothing needs you").foregroundStyle(Theme.ink3)
+                    Text("Nothing needs you").foregroundStyle(Theme.ink3).cardRow()
                 }
             } header: {
                 Text(model.tally.words.isEmpty ? "Inbox" : "Inbox · \(model.tally.words)")
@@ -161,7 +199,7 @@ struct FleetList: View {
         .scrollContentBackground(.hidden)
         .background(Theme.side)
         .refreshable { await model.readFleet() }
-        .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
+        .connectionBanner(ConnectionBanner.shows(model.connection, read: model.fleet != nil))
     }
 }
 

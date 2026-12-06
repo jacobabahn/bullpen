@@ -34,13 +34,22 @@ struct Composer: View {
                         drafts[key] = suggestion
                         focused = true
                     } label: {
-                        HStack(spacing: 6) {
-                            Text(suggestion).lineLimit(2).foregroundStyle(Theme.ink3)
+                        HStack(spacing: 8) {
+                            Text(suggestion).lineLimit(2).foregroundStyle(Theme.ink2)
                             Spacer(minLength: 4)
-                            Text("Use").font(.footnote.weight(.semibold))
+                            Text("Use")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(Theme.accent)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(Theme.accent.opacity(0.14)))
                         }
+                        .padding(.leading, 12)
+                        .padding(.trailing, 6)
+                        .padding(.vertical, 6)
                         .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.side))
+                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     .buttonStyle(.press)
                     .accessibilityLabel("Suggested: \(suggestion)")
@@ -59,7 +68,7 @@ struct Composer: View {
                             Button("Queue it", systemImage: "text.append") { send(now: false) }
                             Button("Send now", systemImage: "bolt") { send(now: true) }
                         } label: {
-                            sendIcon
+                            sendIcon(enabled: !empty)
                         } primaryAction: {
                             send(now: false)
                         }
@@ -67,7 +76,7 @@ struct Composer: View {
                         .accessibilityLabel("Queue it")
                         .accessibilityHint("Hold for Send now, which cuts short what it's writing or reading.")
                     } else {
-                        Button { send(now: false) } label: { sendIcon }
+                        Button { send(now: false) } label: { sendIcon(enabled: !empty) }
                             .disabled(empty)
                             .accessibilityLabel("Send")
                     }
@@ -85,11 +94,16 @@ struct Composer: View {
         .sensoryFeedback(.impact(weight: .light), trigger: sent)
     }
 
-    private var sendIcon: some View {
-        Image(systemName: "arrow.up.circle.fill")
+    static func sendColors(enabled: Bool) -> (arrow: Color, disc: Color) {
+        enabled ? (Theme.onPrimary, Theme.primary) : (Theme.ink3, Theme.line)
+    }
+
+    private func sendIcon(enabled: Bool) -> some View {
+        let colors = Self.sendColors(enabled: enabled)
+        return Image(systemName: "arrow.up.circle.fill")
             .font(.system(size: sendSize))
             .symbolRenderingMode(.palette)
-            .foregroundStyle(Theme.onPrimary, Theme.primary)
+            .foregroundStyle(colors.arrow, colors.disc)
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Circle())
     }
