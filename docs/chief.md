@@ -11,8 +11,9 @@ It acts itself only on what waits on the person (accepting, closing, dropping or
 reverting a task, answering a prompt, replying to a coordinator's question, starting or
 resuming a task), only on the person's word, and within the safeguards the person sets
 ([Its safeguards](#its-safeguards)); everything else is refused from its pane (see
-[What it may run](#what-it-may-run)). It hears what happens everywhere as [its
-news](#its-news), with the coordinators' answers to it ([What comes back](#what-comes-back)). Its chat is on bullpen web's Mission view ([On bullpen web](#on-bullpen-web)), with its asks as cards, Hold, and its log.
+[What it may run](#what-it-may-run)). It speaks only about its own jobs: bullpen web's
+Inbox shows the person the rest. It hears its jobs as [its news](#its-news), with the
+coordinators' answers to it ([What comes back](#what-comes-back)). Its chat is on bullpen web's Mission view ([On bullpen web](#on-bullpen-web)), with its asks as cards, Hold, and its log.
 
 ## Starting it
 
@@ -193,13 +194,21 @@ The chief hears back from what it starts without looking at a coordinator's pane
   and the transcript is the coordinator's own: the conversation recorded on its entry
   (`chat`), else the newest whose title (Claude Code) or opening words (Antigravity) are
   its, as bullpen web finds its chat. An Antigravity coordinator's answer comes back as
-  Claude Code's does.
+  Claude Code's does. A long message Claude Code takes in as a paste (the transcript keeps
+  it inside `<pasted_content id="...">` tags) is read without them, as bullpen web's chat
+  reader does, so its answer comes back too.
 - **The first turn end answers it.** A piece of work that takes several turns, or a
   result that comes long after (a task, a subagent, a job), the coordinator sends when it
   has it: `bullpen say --chief "..."` from its own pane, which the chief hears the same
   way (`c4 sent the chief: ...`) and which answers the chief's messages it has taken in
   (a message still queued in its input waits on). It's refused from any other pane: a worker's, a reviewer's, the chief's own, a
-  shell's. The coordinator's guide says both (`prompts/coordinator/chief.md`).
+  shell's. It goes through only about the chief's own work: while the chief waits on that
+  coordinator's answer (a `Chief: ` message in `chief-waits`), or when it names a task of
+  one of the chief's jobs, still open or finished in the last hour
+  (`cli/src/chief/work.rs`). Anything else is refused, in a line saying so: "not sent to
+  the chief: it waits on no answer of c4's, and this names no task of a job it gave; the
+  person sees the rest in bullpen web's Inbox". The coordinator's guide says all three
+  (`prompts/coordinator/chief.md`), and that it never echoes an accept.
 - **A coordinator that goes quiet is reminded, once.** A message still unanswered 10
   minutes after it was sent, its coordinator quiet for 10 minutes too, gets one reminder
   typed into the coordinator's pane: "bullpen · The chief's message "look at BP-3" still
@@ -242,8 +251,10 @@ The chief hears back from what it starts without looking at a coordinator's pane
   [News: the chief's news](news.md#the-chiefs-news)). `chief-jobs.json` in the
   repository's state folder keeps the jobs it was told of, so a job ends once: its tasks
   are those it has when one closes, and the coordinator adds them in the turn that answers
-  the chief. Tasks the chief didn't start, other repositories, the board and Mission's
-  inbox are unchanged.
+  the chief. A task marked `"by": "chief"` before jobs were kept (no `chief_job`) is a job
+  of its own: `The work on your word is done: BP-5 accepted. ...`. A task the chief didn't
+  start never wakes it ([Its news](#its-news)); the board and Mission's inbox are
+  unchanged.
 
 ## On bullpen web
 
@@ -302,12 +313,15 @@ opened, beside that chat, each with its own stream and box
 
 bullpen tells the chief what happened in every repository as one message, a digest,
 grouped by repository, read through cursors of its own: a coordinator's news is never
-taken from it. A line for the person (a task that needs you or stopped, is ready,
-finished or auto-accepted, the usage limit hit or reset, a coordinator blocked at a
-prompt for a minute or gone) wakes it, with what rode along since (closed, started,
-dropped, working again); a coordinator's own chores (triage, its backlog, issues to
-judge) never reach it. Work on its word is quiet until done: its routine news rides
-until every task of its job has closed ([What comes back](#what-comes-back)). It comes by a waiter its Stop hook parks (written into its
+taken from it. Only its own work wakes it: a task of one of its jobs that needs the
+person or stopped, a job done, a coordinator holding one of its jobs or owing it an
+answer that is blocked at a prompt for a minute or gone, a coordinator's answer, the
+person's answer to its ask, the brake. Everything else rides along with the next digest
+that wakes it: a task the person or a coordinator started (ready, at a prompt, an ask,
+accepted, closed), and the person's own acts, which wake it for nothing but its own job's
+end. A coordinator's own chores (triage, its backlog, issues to judge) never reach it.
+Work on its word is quiet until done: its routine news rides until every task of its job
+has closed ([What comes back](#what-comes-back)). It comes by a waiter its Stop hook parks (written into its
 folder's `.claude/settings.local.json` as it starts), or, a minute unread, typed into its
 pane by the watcher. `bullpen chief news` prints it in the chief's own pane. Which line
 does what, the digest's wording and how it settles: [News: the chief's

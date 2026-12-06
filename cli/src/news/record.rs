@@ -83,9 +83,9 @@ impl Record {
         self.kind().is_none_or(Kind::wakes)
     }
 
-    pub fn for_chief_on(&self, chiefs_task: bool) -> Chief {
+    pub fn for_chief_on(&self, chiefs_work: bool) -> Chief {
         self.kind().map_or(Chief::Rides, |k| {
-            crate::chief::word::column(k, chiefs_task, self.text())
+            crate::chief::word::column(k, chiefs_work, self.text())
         })
     }
 

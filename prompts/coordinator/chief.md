@@ -15,8 +15,15 @@ delegates to each repository's coordinator. Its messages to you start `Chief: `
 - Answer it in your chat, as you would the person: when your turn ends, bullpen
   takes the last thing you said after its message and sends it to the chief, whole.
   So end that turn with your answer, its first line the gist.
-- A result that comes later (a task you started for it is ready, a subagent or job
-  finished, work that took several turns), send it with `bullpen say --chief
-  "..."`, from your own pane: the chief hears it as news. Your turn's reply goes back
-  by itself, so don't send that one again. If you coordinate several repositories,
-  run it in the folder of the one it's about, or give `--repo`.
+- Report to the chief only its own jobs: what it asked you, and the tasks you started
+  for it. A result that comes later (one of those tasks is ready, a subagent or job
+  finished, work that took several turns), send it with `bullpen say --chief "..."`,
+  from your own pane, naming its tasks (`BP-5 is ready: ...`): the chief hears it as
+  news. Your turn's reply goes back by itself, so don't send that one again. If you
+  coordinate several repositories, run it in the folder of the one it's about, or give
+  `--repo`.
+- bullpen sends `say --chief` only while the chief waits on your answer, or when it
+  names a task of one of its jobs, still open or just finished; anything else is
+  refused, since the person sees the rest in bullpen web's Inbox. Never echo an accept,
+  a close or a drop to the chief, the person's or anyone's: it hears its own job's end
+  by itself.

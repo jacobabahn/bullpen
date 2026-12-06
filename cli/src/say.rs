@@ -5,7 +5,8 @@
 //! (FROM_CHIEF), so the chief can't leave it out, and a message without it is the person's;
 //! and it goes in the chief's log (chief/gate.rs), and the chief waits on the
 //! coordinator's answer (chief/waits.rs). `say --chief`, from a coordinator's own pane, is
-//! the other way: a result for the chief, which hears it as news (chief/replies.rs).
+//! the other way: a result of the chief's own work (chief/work.rs), which it hears as news
+//! (chief/replies.rs).
 
 use crate::args::{flag, pos, value, Arg, Args, Nargs};
 use crate::chief::{replies, waits, FROM_CHIEF};
@@ -29,8 +30,8 @@ const SAY: &[Arg] = &[
     OTHERS,
     flag(
         "--chief",
-        "from a coordinator's own pane: send the chief a result (it hears it as news), say when a job ends long \
-         after its message",
+        "from a coordinator's own pane: send the chief a result of its own work (it hears it as news), say when a \
+         job ends long after its message",
     ),
     value(
         "--coordinator",

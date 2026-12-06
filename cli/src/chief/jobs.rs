@@ -2,7 +2,7 @@
 //! chief's word keeps whose request it was in `chief_job`: `{"of": "c4", "at", "asked"}`, the
 //! oldest `Chief: ` message its coordinator was answering when it added or started the task
 //! (waits.rs), or `{"of": "chief", "at"}` for one the chief started itself. While its job
-//! runs, a task's routine news rides along (kind.rs's `for_chiefs_task`). Once the last of a
+//! runs, a task's routine news rides along (kind.rs's `for_chiefs_work`). Once the last of a
 //! job's tasks is accepted, closed or dropped (close.rs's `close`), the chief hears it, once:
 //! `job-done`, a line of its own that wakes it. `chief-jobs.json` in the repository's state
 //! folder keeps the jobs it was told of. A task marked before jobs were kept (`"by": "chief"`,

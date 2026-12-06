@@ -25,7 +25,7 @@ bullpen answer BP-1 2 # press option 2 of that prompt (or y, n), as you would in
 bullpen prompt --coordinator c1 --repo ~/shop   # the same for a coordinator's own pane (peek and answer too)
 bullpen reply BP-1 "Postgres"   # answer the coordinator's `ask`: it goes to the coordinator
 bullpen say "Start BP-4 next"   # type a message to the coordinator (--repo PATH, --coordinator c2)
-bullpen say --chief "The import is fixed"   # from a coordinator's pane: send the chief a result, as news
+bullpen say --chief "BP-5 is ready"        # from a coordinator's pane: a result of the chief's job, as news
 bullpen tell BP-1 --now "Stop, use Postgres"   # a working agent takes it in now (say --now too); see below
 bullpen diff BP-1     # its changes against its base, in a pager (--stat: just the files)
 bullpen check         # tasks whose status is out of step with their agent; --fix catches up
