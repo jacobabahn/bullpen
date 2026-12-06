@@ -6,7 +6,7 @@ use crate::line_edit::{read_keys, term_size, Decoder, LineEdit, Raw, PASTE_OFF, 
 use crate::rex::{find_pane, find_panes, rex_api, rex_close, rex_view, set_layer, terminal};
 use bullpen_core::json::{py_str, s, Obj};
 use bullpen_core::paths::{self_bin, user_home};
-use bullpen_core::repo::{find_repo, known_repos};
+use bullpen_core::repo::{find_repo, find_repo_from_afar, known_repos};
 use bullpen_core::settings::TERMINAL;
 use bullpen_core::task::is_closed;
 use bullpen_core::text::{fit, len, ljust, strip};
@@ -326,7 +326,10 @@ pub fn cmd_pick(argv: &[String]) -> Res<i32> {
         pick_pane(from_block.as_deref().unwrap_or(""), &session)?;
         return Ok(0);
     }
-    let home = find_repo(from_block.as_deref().filter(|b| !b.is_empty())).ok();
+    let home = match a.opt("--from") {
+        Some(from) => find_repo_from_afar(from).ok(),
+        None => find_repo(from_block.as_deref().filter(|b| !b.is_empty())).ok(),
+    };
     let items = pick_items(home)?;
     let lines = pick_lines(&items);
     if let Some(query) = a.opt("--filter") {

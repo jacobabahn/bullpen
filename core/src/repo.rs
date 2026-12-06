@@ -465,6 +465,13 @@ pub fn pane_repo(block: &str) -> Res<Option<Repo>> {
     }
 }
 
+pub fn find_repo_from_afar(from_block: &str) -> Res<Repo> {
+    match (find_repo(Some(from_block)), lookup_block(Some(from_block))?) {
+        (Err(_), Some((indexed, _))) => Ok(indexed),
+        (found, _) => found,
+    }
+}
+
 fn which_of(repos: &[Repo]) -> String {
     let names: Vec<String> = repos.iter().map(|r| r.name()).collect();
     let flags: Vec<String> = repos.iter().map(|r| format!("--repo {}", home_path(&r.root))).collect();

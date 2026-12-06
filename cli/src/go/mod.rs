@@ -15,7 +15,7 @@ use crate::rex::{find_pane, rex_focus, rex_select, rex_view};
 use crate::saves::save;
 use bullpen_core::json::{self, dumps_line, obj, py_str, s, truthy, Obj};
 use bullpen_core::paths::{safe, state};
-use bullpen_core::repo::{find_repo, known_repos, lookup_block, repo_root};
+use bullpen_core::repo::{find_repo, find_repo_from_afar, known_repos, lookup_block, repo_root};
 use bullpen_core::task::{awaits_accept, is_status, on_reviewer};
 use bullpen_core::{fail, Fail, Repo, Res};
 use relink::relink;
@@ -335,7 +335,10 @@ pub fn cmd_go(argv: &[String]) -> Res<i32> {
     if g.all_repos && !g.next {
         return fail("--all-repos goes with --next");
     }
-    let mut home = repo_or_here(&g.repo, &g.from_block)?;
+    let mut home = match a.opt("--from") {
+        Some(from) if g.repo.is_empty() => find_repo_from_afar(from)?,
+        _ => repo_or_here(&g.repo, &g.from_block)?,
+    };
     if g.board && g.id.is_empty() {
         home = board_for_go(home, &g)?;
     }

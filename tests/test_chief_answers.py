@@ -204,6 +204,15 @@ class ChiefAnswersTest(ChiefNewsCase):
         self.assertEqual(self.replies()[-1]["repo"], "shop")
         self.assertEqual(len(self.replies()), 3)
 
+    def test_a_key_binding_in_a_pane_coordinating_two_runs_outside_both_and_takes_the_last_up_here(self):
+        self.coordinating_two()
+        go = lambda *a: json.loads(self.bp("go", "--json", "--from", "blk1", *a, cwd=self.tmp).stdout)
+        self.assertEqual(go()["block"], "blk1")
+        self.assertEqual(go("--board")["name"], "board")
+        self.assertIn("block", go("--next"))
+        refused = self.in_pane("blk1", self.tmp, "go", "--json", ok=False).stderr
+        self.assertIn("this pane coordinates 2 repositories (proj, shop)", refused)
+
     def test_a_pane_coordinating_one_repo_still_says_from_any_folder(self):
         self.bp("up")
         self.chief()

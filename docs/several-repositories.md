@@ -68,7 +68,10 @@ pane it runs in (`say`, `say --chief`, `go`, and `prompt`, `answer` and `peek` w
 `--coordinator`) then takes the repository whose checkout holds the folder it runs
 in (a task's worktree counts as its repository's). From a folder in none of them it
 does nothing and names the `--repo` to give for each. A pane that coordinates one
-repository is that one's, from any folder.
+repository is that one's, from any folder. A command given the pane with `--from`
+(the key bindings' `go` and `pick`, and bullpen web's `go`) runs in another
+program's folder, so there it takes the repository of the last `up --here` in that
+pane, as before.
 
 Commands that go by the folder (`ready`, `ask`, `later` and the rest) are the
 folder's repository's, as anywhere. What comes back to the chief from such a pane
