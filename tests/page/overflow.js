@@ -5,8 +5,7 @@ const { withChief } = require("./data.js");
 const WIDE = { width: 1600, height: 900 };
 const SCROLLERS = ["groups", "scroll", "chief-scroll", "fleet"];
 
-/** The document, and each element shown that overflows where it isn't one of the page's scroll boxes. */
-const OVERFLOWS = (scrollers) => {
+const OVERFLOWING_OUTSIDE_SCROLL_BOXES = (scrollers) => {
   const d = document.documentElement, out = [];
   if (d.scrollWidth > d.clientWidth || d.scrollHeight > d.clientHeight) out.push(`the document, ${d.scrollWidth}x${d.scrollHeight} in ${d.clientWidth}x${d.clientHeight}`);
   for (const e of document.querySelectorAll("body, body *")) {
@@ -59,7 +58,7 @@ module.exports = {
   "Nothing scrolls but the page's scroll boxes: not the document nor a column, on a chat, Mission, beside the chief, the sidebar shown and hidden, and a phone": async (t) => {
     for (const [where, hash, o] of PLACES) {
       const v = await t.open(hash, o);
-      t.is(`${where}: what overflows`, await v.run(OVERFLOWS, SCROLLERS), []);
+      t.is(`${where}: what overflows`, await v.run(OVERFLOWING_OUTSIDE_SCROLL_BOXES, SCROLLERS), []);
     }
   },
 };
