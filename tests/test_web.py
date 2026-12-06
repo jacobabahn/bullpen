@@ -303,8 +303,8 @@ class WebTest(WebCase):
             self.assertNotEqual(tag, "style")
             if tag == "script":
                 self.assertRegex(dict(attrs).get("src", ""), r"^/[a-z]+\.js$")
-                # run in order, once the page is read; the theme and the sidebar's width before anything is painted
-                self.assertEqual("defer" in names, dict(attrs)["src"] not in ("/themes.js", "/width.js"), attrs)
+                # run in order, once the page is read; the theme, the sidebar's width and the scroll bars before anything is painted
+                self.assertEqual("defer" in names, dict(attrs)["src"] not in ("/themes.js", "/width.js", "/bars.js"), attrs)
                 self.assertEqual(text.strip(), "", "a script with a body")
         scripts = {f.name: self.request(f"/{f.name}")[2].decode() for f in PAGE.glob("*.js")}
         css = "".join(self.request(f"/{name}.css")[2].decode() for name in ("app", "mission", "panels", "themes", "screen"))

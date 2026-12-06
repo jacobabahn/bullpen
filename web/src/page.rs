@@ -25,6 +25,7 @@ const FILES: &[(&str, &str, &str)] = &[
     ("/themes.js", JS, include_str!("page/themes.js")),
     ("/base.js", JS, include_str!("page/base.js")),
     ("/width.js", JS, include_str!("page/width.js")),
+    ("/bars.js", JS, include_str!("page/bars.js")),
     ("/lanes.js", JS, include_str!("page/lanes.js")),
     ("/sections.js", JS, include_str!("page/sections.js")),
     ("/side.js", JS, include_str!("page/side.js")),

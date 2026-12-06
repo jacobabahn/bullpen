@@ -8,6 +8,7 @@
   --sans: system-ui, -apple-system, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   --round: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, "DejaVu Sans Mono", monospace;
+  --thumb: color-mix(in srgb, var(--ink-2) 45%, transparent);
   /* what's under an edge, black in every theme: the header stuck at the top, the switch, ⌘K, a drawer */
   --under-stuck: rgba(0, 0, 0, .16); --under-seg: rgba(0, 0, 0, .12); --under-palette: rgba(0, 0, 0, .22); --under-drawer: rgba(0, 0, 0, .10);
 }
@@ -304,6 +305,15 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
 
 /* ---------- the conversation ---------- */
 .scroll { flex: 1; overflow-y: auto; min-height: 0; scroll-padding-bottom: 24px; }
+:where(.classic-bars), :where(.classic-bars) * { scrollbar-color: transparent transparent; }
+:where(.classic-bars) :is([data-scrolling], [data-on-bar]) { scrollbar-color: var(--thumb) transparent; transition-duration: 0s; }
+@media (prefers-reduced-motion: no-preference) { :where(.classic-bars) * { transition: scrollbar-color .3s; } }
+@supports not (scrollbar-color: auto) {
+  :where(.classic-bars) ::-webkit-scrollbar { width: var(--bar); height: var(--bar); background: transparent; }
+  :where(.classic-bars) ::-webkit-scrollbar-corner { background: transparent; }
+  :where(.classic-bars) ::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 99px; background: transparent padding-box; }
+  :where(.classic-bars) :is([data-scrolling], [data-on-bar])::-webkit-scrollbar-thumb { background-color: var(--thumb); }
+}
 .col { max-width: 46rem; margin: 0 auto; padding: 22px 24px 28px; }
 .turn { display: flex; align-items: center; gap: 8px; max-width: 46rem; margin: -18px auto 0; padding: 0 24px 22px; font-size: 13px; line-height: 20px; color: var(--ink-2); white-space: nowrap; }
 .turn[hidden] { display: none; }

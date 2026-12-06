@@ -152,8 +152,8 @@ thing it does), built into the program as they are (`web/src/page.rs`): plain Ja
 with no build step, and the system's fonts, nothing fetched from anywhere else. Its
 scripts share one scope and run in the order `index.html` names them, once the page is
 read: `base.js` (what they all use) first, `app.js` (which starts the page) last. Only
-`themes.js` (the theme) and `width.js` (the sidebar's and the chief's widths, sides, and whether they're hidden) run before them, so that
-both are there at the first paint. The page draws what the server sends and decides little
+`themes.js` (the theme), `width.js` (the sidebar's and the chief's widths, sides, and whether they're hidden) and `bars.js` (scroll bars hidden at rest) run before them, so that
+all three are there at the first paint. The page draws what the server sends and decides little
 itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pages-checks)).
 
 - **The sidebar** has [Mission](#mission)'s row at its top, then a section for each
@@ -283,6 +283,22 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   what's typed in it, up to its most, and scrolls only past that: its line height and
   padding are whole pixels (22 + 5 + 5 makes its 32, 24 + 7 + 7 a phone's 38), since its
   height is set from a measure in whole pixels, and a fraction over would be a scroll bar.
+- **Scroll bars show only while their box scrolls** (`bars.js`), as macOS's overlay ones
+  do, where the system draws classic ones (macOS's "Show scroll bars: Always", or a mouse
+  plugged in; Windows; Linux): on load the page measures a scroll bar, and only if it takes
+  room does it change anything, so overlay bars and a phone's are left as they are. Every
+  box that scrolls then keeps its bar's room, so nothing shifts, with a clear thumb on a
+  clear track. Its thumb shows while it's scrolled by hand (a wheel, a trackpad, a key, a
+  drag on the bar) and fades out a second after it stops, at once with reduced motion; and
+  while the pointer is on its bar, so it can be grabbed. A scroll the page makes itself (a
+  chat following what comes in) shows none: a scroll counts as the person's within a second
+  of a wheel, a key or a press, or while a button is held. The thumb is the theme's
+  `--ink-2` at 45%, in its light side and its dark. It's `scrollbar-color` (Chromium 121 on,
+  Firefox), and `::-webkit-scrollbar` where that isn't supported (Safari), as wide as the
+  bar measured. Its limits: in Safari the thumb goes at once, not fading, since the
+  scroll bar's pseudo-elements don't transition; the bar's place is found as a left-to-right
+  page has it (on the right, and at the foot); and the page measures again when its window
+  gets focus, so a mouse plugged in meanwhile counts from then.
 - **Its colours** are a theme's, in its light or its dark side, picked from the sidebar's
   button at the top (a moon, or a sun in the dark) or with `t` ([Themes](#themes)).
 

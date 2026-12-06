@@ -116,6 +116,7 @@ python3 tests/page/run.py --page DIR      # another copy of web/src/page (a base
 | `chat` | the items, reading a chat and its stream, the cards, the composer, the drawers, `>_` |
 | `tour` | the tour in the chat's place: moving, its keys and place, comments, checks and the end, the tours not there yet, on a phone |
 | `phone` | the list, sizes to press, what fits at 390 and 320 px |
+| `bars` | scroll bars where the system draws classic ones: a clear thumb at rest in each box, shown while it's scrolled by a wheel or keys and gone a second after, the bar's room kept, none for a scroll the page makes, the pointer on a bar and a drag on it, the fade and reduced motion, overlay bars and a phone left alone |
 | `overflow` | what scrolls: the message box only past its most (a chat's, the chief's, a phone's), and nothing but the page's scroll boxes, never the document or a column, on a chat, Mission, beside the chief, the sidebar shown and hidden, a phone |
 
 They need node and `playwright-core` with its Chromium, which aren't bullpen's: nothing here
@@ -152,6 +153,10 @@ is a file whose exports are its rules, each with its check:
   `snapshot`, `send`, `sees`, `posts`, `at`, `covered`, `sideways`, `faint`, ...) and the
   stand-in for the server (`stage`: what it answers, what was posted);
   `tests/page/data.js` the staged data. Both are shared: a check changes its own copy.
+- A page has no scroll bars, as headless Chromium has it, unless opened with
+  `bars: "classic"`: then they take room, as macOS's "Always" has them (a second Chromium,
+  started the first time one is asked for). `motion: "no-preference"` opens it without
+  reduced motion.
 - Wait on a condition (`sees`), never for a time. For a rule about time open with
   `clock: true` and move it on (`pass(1000)`). `settle` is for a check that something does
   *not* happen.

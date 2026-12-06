@@ -153,8 +153,8 @@ const known = (where, check) => Object.assign(check, { known: where });
 
 /** One check: the pages it opens, and what it finds wrong. */
 class Check {
-  constructor(browser, url) {
-    Object.assign(this, { browser, url, errors: [], contexts: [] });
+  constructor(browsers, url) {
+    Object.assign(this, { browsers, url, errors: [], contexts: [] });
   }
   async close() {
     await Promise.all(this.contexts.map((c) => c.close().catch(() => {})));
@@ -167,9 +167,10 @@ class Check {
 
   /** The page, at an address ("#bullpen/BP-26"), once it's drawn. `clock`: its time is the
    * check's to move (View.pass), else Date stands still and timers run. */
-  async open(hash = "", { size = "wide", theme = "light", fleet: f = fleet(), chat = CHAT, mission = panels(), storage = null, refuse = false, clock = false, stage = null } = {}) {
-    const opt = SIZES[size] || { viewport: size };
-    const context = await this.browser.newContext({ ...opt, colorScheme: theme, timezoneId: "America/Los_Angeles", locale: "en-US", reducedMotion: "reduce" });
+  async open(hash = "", { size = "wide", theme = "light", fleet: f = fleet(), chat = CHAT, mission = panels(), storage = null, refuse = false, clock = false, stage = null,
+    bars = "none", motion = "reduce" } = {}) {
+    const opt = SIZES[size] || { viewport: size }, browser = await this.browsers[bars]();
+    const context = await browser.newContext({ ...opt, colorScheme: theme, timezoneId: "America/Los_Angeles", locale: "en-US", reducedMotion: motion });
     this.contexts.push(context);
     const p = await context.newPage();
     p.setDefaultTimeout(PATIENCE);

@@ -28,8 +28,8 @@ function fail(why) {
 }
 
 /** One check: null when it holds, else what's wrong. */
-async function run(one, browser, url) {
-  const t = new Check(browser, url);
+async function run(one, browsers, url) {
+  const t = new Check(browsers, url);
   let timer;
   const stuck = new Promise((_, no) => { timer = setTimeout(() => no(new Error(`it took over ${LONGEST / 1000} s`)), LONGEST); });
   try {
@@ -51,20 +51,22 @@ async function main() {
     .filter((one) => one.rule.toLowerCase().includes(word.toLowerCase()));
   if (!all.length) fail(`No rule has "${word}"`);
   const from = Date.now();
-  let browser;
+  const { chromium } = require(process.env.BULLPEN_PLAYWRIGHT_CORE);
+  let browser, classic;
   try {
-    browser = await require(process.env.BULLPEN_PLAYWRIGHT_CORE).chromium.launch();
+    browser = await chromium.launch();
   } catch (e) {
     console.log(e.message.split("\n").find((l) => l.trim()));
     process.exit(77);
   }
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "bullpen-page-"));
   const bad = [], known = [], queue = all.slice();
+  const browsers = { none: async () => browser, classic: () => (classic ||= chromium.launch({ ignoreDefaultArgs: ["--hide-scrollbars"] })) };
   try {
     const url = pageFolder(page, folder);
     await Promise.all(Array.from({ length: AT_ONCE }, async () => {
       for (let one; (one = queue.shift());) {
-        const began = Date.now(), why = await run(one, browser, url);
+        const began = Date.now(), why = await run(one, browsers, url);
         one.took = Date.now() - began;
         if (one.check.known) known.push(`${why ? "Known" : "Fixed, so take off its mark"} (${one.check.known}): ${one.area}: ${one.rule}`);
         else if (why) bad.push({ ...one, why });
@@ -73,6 +75,7 @@ async function main() {
     }));
   } finally {
     await browser.close();
+    if (classic) await (await classic).close();
     fs.rmSync(folder, { recursive: true, force: true });
   }
   console.log();
