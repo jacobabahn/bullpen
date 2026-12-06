@@ -297,6 +297,8 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   what's typed in it, up to its most, and scrolls only past that: its line height and
   padding are whole pixels (22 + 5 + 5 makes its 32, 24 + 7 + 7 a phone's 38), since its
   height is set from a measure in whole pixels, and a fraction over would be a scroll bar.
+  Its chat at its end stays there as it grows and shrinks, the chief's too; one scrolled
+  up stays where it was.
 - **Scroll bars show only while their box scrolls** (`bars.js`), as macOS's overlay ones
   do, where the system draws classic ones (macOS's "Show scroll bars: Always", or a mouse
   plugged in; Windows; Linux): on load the page measures a scroll bar, and only if it takes
@@ -365,7 +367,7 @@ first row.
 - **The chief's log**, last (once a chief was started): [The chief](chief.md#on-bullpen-web).
 - **The chief's column**, on the right, or the left once [moved](#the-columns-sides) ([The chief](chief.md#on-bullpen-web)). Under 1,100 px of main
   part it's a drawer from its side, opened by the header's **Chief** button (its mark,
-  and how many asks wait). Beside the fleet, a chat opened from Mission takes the fleet's place, and the
+  and how many asks wait), with its chat at its end. Beside the fleet, a chat opened from Mission takes the fleet's place, and the
   chief's column stays ([A chat beside the chief](#a-chat-beside-the-chief)).
 - **The fleet is laid out by its own width** (`mission.css` and `panels.css`, container
   queries on `#fleet`), so beside the chief, with the sidebar hidden and in either order it

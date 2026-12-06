@@ -97,8 +97,10 @@ function drawChief() {
 function chiefDrawer(on) {
   chief.drawer = on;
   drawMission();
-  if (on) toBox(lanes.chief) || ($("chief").querySelector("button:not(:disabled)") || $("chief")).focus();
-  else if ($("chief").contains(document.activeElement)) document.querySelector(".chief-btn").focus();
+  if (on) {
+    toItsEnd(lanes.chief);
+    toBox(lanes.chief) || ($("chief").querySelector("button:not(:disabled)") || $("chief")).focus();
+  } else if ($("chief").contains(document.activeElement)) document.querySelector(".chief-btn").focus();
 }
 function showChiefBtn() {
   const asks = (chiefNow() || {}).asks || 0;

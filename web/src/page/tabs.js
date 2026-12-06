@@ -49,10 +49,8 @@ function showTab(key) {
   if (!grid) return;
   grid.dataset.shows = key;
   drawMission();
-  if (key === "chief") {
-    const s = my(lanes.chief, "scroll") || my(lanes.chief, "term");
-    if (s) s.scrollTop = s.scrollHeight;
-  } else if (fleetEl) fleetEl.scrollTop = mtab.scrolled[key] || 0;
+  if (key === "chief") toItsEnd(lanes.chief);
+  else if (fleetEl) fleetEl.scrollTop = mtab.scrolled[key] || 0;
 }
 
 const tabbed = () => onMission() && onPhone();

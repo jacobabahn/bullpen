@@ -118,6 +118,7 @@ python3 tests/page/run.py --page DIR      # another copy of web/src/page (a base
 | `tour` | the tour in the chat's place: moving, its keys and place, comments, checks and the end, the tours not there yet, on a phone |
 | `phone` | the list, sizes to press, what fits at 390 and 320 px |
 | `bars` | scroll bars where the system draws classic ones: a clear thumb at rest in each box, shown while it's scrolled by a wheel or keys and gone a second after, the bar's room kept, none for a scroll the page makes, the pointer on a bar and a drag on it, the fade and reduced motion, overlay bars and a phone left alone |
+| `typing` | a chat at its end stays there while its message box is typed in, grows and shrinks, with classic and overlay bars: the chief's in its column and its drawer (which opens at its end), a task's beside it; one scrolled up stays where it was |
 | `overflow` | what scrolls: the message box only past its most (a chat's, the chief's, a phone's), and nothing but the page's scroll boxes, never the document or a column, on a chat, Mission, beside the chief, the sidebar shown and hidden, a phone |
 
 They need node and `playwright-core` with its Chromium, which aren't bullpen's: nothing here
