@@ -381,7 +381,6 @@ impl Kind {
         self.row().asks()
     }
 
-    /// For the chief, about work that isn't its own: only its own lines wake it.
     pub fn for_chief(self) -> Chief {
         match self {
             Kind::ChiefAnswer | Kind::ChiefNudge | Kind::JobDone | Kind::AskAnswered | Kind::Brake => Chief::Wakes,
@@ -393,8 +392,6 @@ impl Kind {
         }
     }
 
-    /// For the chief, about its own work: a task of one of its jobs, or a coordinator that
-    /// holds one or that it waits on (chief/work.rs).
     pub fn for_chiefs_work(self) -> Chief {
         match self {
             Kind::NeedsYou
