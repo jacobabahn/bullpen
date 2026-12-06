@@ -395,15 +395,27 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
 .brief .file { flex: 0 1 auto; min-width: 0; color: var(--ink); font-weight: 550; overflow: hidden; text-overflow: ellipsis; }
 .brief .num { color: var(--ink-3); }
 .source { font-size: 12px; color: var(--ink-3); margin: -10px 0 18px; }
-.news { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; color: var(--ink-2); margin: 10px 0 14px; padding: 8px 12px;
-  border-radius: 12px; background: var(--side); border: 1px solid var(--line); overflow-wrap: anywhere; }
-.news > span:last-child { min-width: 0; }
-.news .from { font: 600 11.5px/1.6 var(--round); color: var(--ink-3); margin-right: .6em; }
-.news a { color: var(--ink); text-decoration: none; }
-.news a:hover { text-decoration: underline; text-underline-offset: 3px; }
-.news .mk { padding-top: 3px; flex: none; }
-.news .m { width: 13px; height: 13px; }
-.news pre { margin: 6px 0 0; font: 12px/1.45 var(--mono); color: var(--ink-2); white-space: pre-wrap; word-break: break-word; }
+.news { margin: 10px 0 14px; padding: 2px 0 2px 12px; border-left: 2px solid var(--line-2); font-size: 14px; color: var(--ink); overflow-wrap: anywhere; }
+.news .nh { font-size: 12px; color: var(--ink-3); margin-bottom: 4px; }
+.news .from { font: 600 11.5px/1.6 var(--round); color: var(--ink-3); margin-right: .6em; user-select: none; }
+.news .nl { display: flex; gap: 8px; align-items: flex-start; padding: 2px 0; }
+.news .nl .mk { flex: none; padding-top: 4px; user-select: none; }
+.news .m { width: 12px; height: 12px; }
+.news .nb { min-width: 0; flex: 1; }
+.news .repo { font: 500 11.5px/1.5 var(--sans); color: var(--ink-3); background: var(--hover); border-radius: 5px; padding: 0 .45em; margin-right: .5em; }
+.news .id { font-weight: 600; font-variant-numeric: tabular-nums; text-decoration: none; color: var(--ink); }
+.news a.id:hover { text-decoration: underline; text-underline-offset: 3px; }
+.news .dt { font-size: 12.5px; color: var(--ink-3); }
+.news .dt > span + span::before { content: "·"; margin: 0 .45em; }
+.news .path { font: 12px var(--mono); color: var(--ink-2); }
+.news .nmore { font-size: 12.5px; color: var(--ink-2); white-space: pre-wrap; margin-top: 2px; }
+.news .nmore.diff { font: 12px/1.45 var(--mono); }
+.news .who { font-size: 12.5px; color: var(--ink-2); font-weight: 550; }
+.news .said { background: var(--coord); border-radius: 10px; padding: 6px 10px; margin: 3px 0 2px; white-space: pre-wrap; }
+.news .quote:not(.open) .said { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.news .more { display: none; border: 0; background: none; padding: 0; font-size: 12.5px; color: var(--accent); user-select: none; }
+.news .quote.long .more, .news .quote.open .more { display: inline; }
+.copying { position: fixed; left: -10000px; top: 0; }
 .earlier { display: block; margin: 0 auto 18px; }
 
 /* ---------- a card that asks ---------- */

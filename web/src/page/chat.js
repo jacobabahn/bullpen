@@ -11,16 +11,6 @@ function parts(item) {
     : h("span", {}, p.text));
 }
 
-function newsItem(item, sel) {
-  const [first, ...rest] = (item.text || "").split("\n");
-  const target = item.task && rows.find((r) => r.kind === "task" && r.repo === sel.repo && r.id === item.task);
-  return h("div", { class: "news" },
-    h("span", { class: "mk" }, mark(target ? target.mark : "done")),
-    h("span", {}, h("span", { class: "from" }, "bullpen"),
-      target ? h("a", { href: hashOf(sel.repo, item.task, "worker") }, first) : first,
-      rest.length ? h("pre", {}, rest.join("\n")) : ""));
-}
-
 function toolsItem(item) {
   const open = opened.has(item.id);
   const head = item.doing
@@ -163,6 +153,7 @@ function drawItems(L, toEnd) {
   if (chat && chat.state === "ok") kids.push(...actCards(L));
   const refocus = keepFocus(col);
   col.replaceChildren(...kids);
+  fitQuotes(col);
   refocus();
   drawWorking(L);
   if (atEnd) scroll.scrollTop = scroll.scrollHeight;
