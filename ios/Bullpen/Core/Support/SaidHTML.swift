@@ -1,8 +1,7 @@
 // What the agent said, as the server's HTML (`web/src/markdown.rs`: p, strong, em, code,
 // pre, ul, ol, li, table, a), made into blocks to draw natively. Anything else in it is
-// text: the server escaped it. A short inline code span is drawn whole on one line, as the
-// page's are: its spaces don't break and a word joiner follows each - and /. In a longer
-// one, an option's leading dashes are joined to it, so `--changed` never splits after them.
+// text: the server escaped it. A run's text is the server's, character for character, so
+// what's selected and copied from it is too.
 import Foundation
 import Synchronization
 
@@ -14,30 +13,11 @@ enum SaidBlock: Equatable, Sendable {
 }
 
 struct Run: Equatable, Sendable {
-    static let wholeUpTo = 24
-
     var text: String
     var bold = false
     var italic = false
     var code = false
     var link: String?
-
-    var shown: String {
-        guard code, !text.contains("\n") else { return text }
-        let whole = text.count <= Self.wholeUpTo
-        var out = ""
-        var previous: Character = " "
-        for ch in text {
-            switch ch {
-            case " " where whole: out.append("\u{00A0}")
-            case "-" where whole || previous == " " || previous == "-": out += "-\u{2060}"
-            case "/" where whole: out += "/\u{2060}"
-            default: out.append(ch)
-            }
-            previous = ch
-        }
-        return out
-    }
 }
 
 enum SaidHTML {

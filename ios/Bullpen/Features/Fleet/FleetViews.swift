@@ -26,15 +26,20 @@ struct WashBackground: View {
     var selected = false
 
     var body: some View {
-        HStack(spacing: 0) {
-            Rectangle().fill(wash.edge).frame(width: wash == .none ? 0 : 3)
-            Rectangle().fill(wash == .none ? Theme.raised : wash.fill)
-        }
-        .overlay {
-            if selected {
-                RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.accent, lineWidth: 2)
-                    .background(Theme.accent.opacity(0.08))
-            }
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        Theme.raised.overlay {
+            shape.fill(wash.fill)
+                .overlay(alignment: .leading) {
+                    if wash != .none { Capsule().fill(wash.edge).frame(width: 3) }
+                }
+                .overlay {
+                    if selected {
+                        shape.strokeBorder(Theme.accent, lineWidth: 2)
+                            .background(shape.fill(Theme.accent.opacity(0.08)))
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
         }
     }
 }

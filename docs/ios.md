@@ -10,7 +10,9 @@ Mac, are in [`ios/DESIGN.md`](../ios/DESIGN.md).
 
 - **Inbox**: what needs you across repositories, as Mission's inbox orders it (tasks that need
   you or stopped, coordinators blocked at a prompt, then ready or finished; the longest waiting
-  first), on the amber, red and green washes. "Nothing needs you" when it's empty.
+  first), on the amber, red and green washes. "Nothing needs you" when it's empty. A row's
+  wash and its selection outline are rounded (radius 10) and inset a little from the list's
+  edges, as the page's rows are, in the inbox and the sidebar alike.
 - **Repositories**: a section for each coordinator with its tasks under it, in the sidebar's
   order (needs you, stopped, ready or finished, in review, working, the coordinator's, queued),
   and Done, closed.
@@ -30,11 +32,9 @@ Mac, are in [`ios/DESIGN.md`](../ios/DESIGN.md).
 - **Light and dark** from `web/src/page/themes.css`'s Bullpen tokens, VoiceOver labels,
   Dynamic Type, empty and error states, and an app icon. Dark goes up in the page's steps:
   the chat on `page`, the fleet's column on `side`, rows on `raised`; a working mark's ring
-  is lifted to be seen on all three. A short inline code span (24 characters or fewer, as
-  `--changed`) is drawn whole on one line: its spaces don't break, and a word joiner
-  follows each `-` and `/`, which a copy of the span keeps. In a longer span an option's
-  leading dashes stay joined to it, so `python3 tests/run.py --changed` never ends a line
-  at `--`.
+  is lifted to be seen on all three. An inline code span is drawn with the server's text as
+  it is, and wraps as the words around it do, as the page's spans do: what's selected and
+  copied from it is that text, so `git status` or `--changed` pastes as it was sent.
 
 Later: the diff and the tour, Mission's panels, `>_`, the backlog's Keep and Drop, push
 notifications.
