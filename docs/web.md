@@ -136,7 +136,7 @@ it doesn't start and says which to set.
 | `GET /api/mission?panels=limit,stats,backlog,health` | Mission's panels, those named (all four with no `panels`): `{limit, stats, backlog, health}`, in the order asked ([below](#the-panels-data)) |
 | `POST /api/mission/check` | run `bullpen doctor --all-repos` now, for the Health panel ("Check now") |
 | `POST /api/later/{repo}/{item}/{action}` | Keep or Drop on a backlog item that asks, `keep` or `drop`: `bullpen later ITEM --keep` or `--drop` in its repository, answered as an action is ([below](#the-panels)) |
-| `GET /events?watch={repo}/{id}[/{who}]&cursor=N&transcript=T&source=S&screen=1&last=ID&panels=P` | the event stream: `page` (the version of the page the server has, first on connecting: [below](#a-newer-page)), `fleet` (the snapshot, on connecting and whenever it changes), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), `suggestion` (what Claude Code suggests sending it, [below](#the-suggested-message)), `working` (whether it works, [below](#the-working-line); not with `screen=1`), with `screen=1` `screen` (its pane's screen, when it changes), `done` (a slow action ended), with `panels=` (or `watch=mission`, all four) `mission` (the panels named, on connecting and whenever one changes: [below](#the-panels-data)), with `watch=chief` (the chief's chat, in `{repo}/{id}`'s place) `asks` (its asks that wait) and `chief-log` (the newest page of its log), each on connecting and whenever it changes, and `ping` every 15 seconds; each with an `id` to go on from ([below](#when-the-stream-drops)) |
+| `GET /events?watch={repo}/{id}[/{who}]&cursor=N&transcript=T&source=S&screen=1&last=ID&panels=P&chief=1` | the event stream: `page` (the version of the page the server has, first on connecting: [below](#a-newer-page)), `fleet` (the snapshot, on connecting and whenever it changes), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), `suggestion` (what Claude Code suggests sending it, [below](#the-suggested-message)), `working` (whether it works, [below](#the-working-line); not with `screen=1`), with `screen=1` `screen` (its pane's screen, when it changes), `done` (a slow action ended), with `panels=` (or `watch=mission`, all four) `mission` (the panels named, on connecting and whenever one changes: [below](#the-panels-data)), with `watch=chief` (the chief's chat, in `{repo}/{id}`'s place), or `chief=1` (on Mission and Status in Fleet mode, with no chief's chat open), `asks` (its asks that wait) and `chief-log` (the newest page of its log), each on connecting and whenever it changes, and `ping` every 15 seconds; each with an `id` to go on from ([below](#when-the-stream-drops)) |
 
 Each open task in the snapshot also has `confirm`: what Accept and Drop ask first, in
 the board's words (`{accept, drop, force}`, each `{ask, risky}`; `accept` is null
@@ -152,11 +152,13 @@ thing it does), built into the program as they are (`web/src/page.rs`): plain Ja
 with no build step, and the system's fonts, nothing fetched from anywhere else. Its
 scripts share one scope and run in the order `index.html` names them, once the page is
 read: `base.js` (what they all use) first, `app.js` (which starts the page) last. Only
-`themes.js` (the theme), `width.js` (the sidebar's and the chief's widths, sides, and whether they're hidden) and `bars.js` (scroll bars hidden at rest) run before them, so that
+`themes.js` (the theme), `width.js` (the left column's width, its mode, and whether it's hidden) and `bars.js` (scroll bars hidden at rest) run before them, so that
 all three are there at the first paint. The page draws what the server sends and decides little
 itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pages-checks)).
 
-- **The sidebar** has [Mission](#mission)'s row at its top, then a section for each
+- **Two columns**: the left one, the sidebar or the chief's chat ([The two modes](#the-two-modes)),
+  and the right one, what's picked.
+- **The sidebar** has [Mission](#mission)'s row and [Status](#status)'s at its top, then a section for each
   coordinator, in the server's order until you move them (below); it doesn't change as
   things do. Its header is the coordinator's row: its
   repository, its ID, its mark, its state and a short count ("Working · 2 running, 1
@@ -198,18 +200,16 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   the counts' own steps stay by how long something has waited.
 - **Its keys** are the board's letters, from anywhere on the page, for the sidebar and the
   task that's open ([Keys](#keys)); `?` lists them.
-- **The sidebar's width** is set by dragging its inner edge (its right one, or its left
-  once [it's on the right](#the-columns-sides)): from 260 px to what leaves
+- **The left column's width**, in either mode, is set by dragging its right edge: from 260 px to what leaves
   the main part 420 (Esc during a drag puts it back, and a double-click sets the usual
   356). The edge takes the keyboard too: left and right move it 16 px (toward the main part
   narrows it), Home and End go to
   its limits, Enter sets the usual. The list keeps its place meanwhile. A window too small
   for the width shows what fits, and a bigger one has it back.
-- **The sidebar can be hidden**, at desktop width: by the button at the right of its top
-  row (its left, on the right), by `[`, or by ⌘K's row "Hide the sidebar" (found by a search each of whose words,
-  but "the", starts "hide", "sidebar", "collapse" or "expand", so "hide the sidebar" finds
-  it too; after the rows it finds). The main part then has the whole width (Mission's two columns, or a
-  chat), and a button at the left of its header (its right, on the right) shows the sidebar again, as `[` and ⌘K's
+- **The left column can be hidden**, in either mode, at desktop width: by the button at the right of its top
+  row, by `[`, or by ⌘K's row "Hide the sidebar" ("Hide the chief" in Chief mode; found by a search each of whose words,
+  but "the", starts "hide", "sidebar" or "chief", "left", "column", "collapse" or "expand", so "hide the sidebar" finds
+  it too; after the rows it finds). The right column then has the whole width, and a button at the left of its header shows the left column again, as `[` and ⌘K's
   "Show the sidebar" do, at the width it had. That button has what needs you and what
   stopped as the counts at the sidebar's top have them, an amber chip and a red one with
   their numbers (the whole count in its label), updated with each `fleet` event, so
@@ -227,12 +227,12 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   goes straight there, and on to the next each time: what needs you or stopped
   first, then what's ready or finished, then a coordinator blocked at a prompt. Going to a
   row opens its section.
-- **What's open and closed**, the sections' order, the sidebar's width, its side and whether it's
+- **What's open and closed**, the sections' order, the left column's width, its mode and whether it's
   hidden are kept in the browser, as the theme is; with its storage refused they last for
   the visit. A page opened
   with no address opens on [Mission](#mission), in that address's place (Back doesn't come
   to it again); on a phone it opens on the list.
-- **The address** names what's shown: `#mission`, `#bullpen/BP-3` (a task's worker),
+- **The address** names what's shown: `#mission`, `#status`, `#bullpen/BP-3` (a task's worker),
   `#bullpen/BP-3/reviewer` (its reviewer, once it has one: the header switches between
   them), `#bullpen/c1` (a coordinator), and with `/term` at the end its pane's screen
   (`#bullpen/BP-3/term`). A link to it opens it.
@@ -280,8 +280,9 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   waits at one, pressed as a card's are (`answer`, with the prompt's ID, so a prompt that
   changed meanwhile is refused and nothing is pressed: [Prompts](#prompts)), and the
   chat's composer (`tell`, or a coordinator's `say`). No other keys.
-- **On a phone** (720 px wide or less) the sidebar is a screen of its own, as wide as the
-  phone, with the row you were on outlined, and a chat has a back button to it. Worker/Reviewer is a row under the
+- **On a phone** (720 px wide or less) the left column is a screen of its own, as wide as the
+  phone, with the row you were on outlined, a chat has a back button to it, and three tabs
+  switch between the chief, the inbox and the fleet ([Mission](#mission)). Worker/Reviewer is a row under the
   header, the strip's words are on one line and its buttons on the next, 44 points tall with
   Accept the widest, a card's options are at
   least 50 points tall, and a drawer takes the whole screen. The page never scrolls
@@ -290,7 +291,7 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   strip's buttons are 44 px, and the page keeps clear of
   the notch and the home indicator (`env(safe-area-inset-…)`).
 - **What scrolls** is the page's own boxes (the sidebar's list, the chat, the chief's chat
-  and the fleet), never the page itself or a column beside them: where scroll bars always
+  and Mission or Status), never the page itself or a column beside them: where scroll bars always
   show (macOS's "Always", or a mouse plugged in), a chat has one, and the page none. What's
   read out to a screen reader is in the page's top corner, out of sight, not under its
   last line, where it would make the page a pixel too tall. The message box is as tall as
@@ -319,24 +320,64 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
 - **Its colours** are a theme's, in its light or its dark side, picked from the sidebar's
   button at the top (a moon, or a sun in the dark) or with `t` ([Themes](#themes)).
 
+### The two modes
+
+The page is always two columns (`modes.js`, and `width.js` before the first paint): the
+left one, in one of two modes, and the right one, which shows what's picked.
+
+- **Fleet**, the first mode: the left column is [the sidebar](#the-page), as it was before
+  the chief, with Mission's row and Status's at its top; the right column is Mission,
+  Status or the chat picked.
+- **Chief**: the left column is [the chief](chief.md#on-bullpen-web)'s chat, in its own
+  lane: its header (its mark, its state, Start, Hold and `>_`), its chat with its asks'
+  cards, and its message box. `>_` shows its pane's screen there in place of its chat, and
+  leaves the address as it is. With no chief running it says so, with **Start**. The
+  right column is a stack, rooted at [Mission](#mission).
+- **The toggle** at the top of the left column, Chief and Fleet (the chief's mark, and how
+  many of its asks wait), switches them; so do `]` and ⌘K's row "Switch to Fleet" (or
+  "Switch to Chief"), found by a search each of whose words, but "the", starts "switch",
+  "to", "chief", "fleet", "mode", "left", "column" or "toggle". The arrows go between the
+  toggle's two. `c` goes to the chief's box, in Chief mode, the left column shown (to
+  Start when none runs). The right column stays as it is.
+- **Kept** in the browser (`mode`), from the first paint.
+- **The stack**, in Chief mode: a press on Mission (an inbox row, a job's task, Status, a
+  link) pushes what it opens in Mission's place, the whole width of the right column, with
+  no list beside it. Its header starts with **Back**, with how many need you and how many
+  stopped (amber and red chips, said in its label), since the sidebar isn't there to say
+  it; Back, `esc` once nothing else takes it (nothing open, the keyboard not in a box) and
+  `m` pop it to Mission. Each level has its own address (`#mission`, `#status`,
+  `#bullpen/BP-3`), so a reload has it and the browser's back button pops it. In Fleet mode
+  there's no stack: the sidebar is there, and `esc` stays.
+- **Two chats at once** (`lanes.js`), in Chief mode with a chat pushed: the chief's and the
+  pushed one each have their own event stream (`watch=chief` and the chat's), chat,
+  composer and the words under it, prompt cards, working line, suggested message, Send now
+  and `>_`. Each composer's `⏎` and `⌘⏎` send to its own agent; a card answers its own; a
+  letter goes to the pushed chat's task (`a`, `v`, `g` and the rest), `i` to its box, and
+  `c` to the chief's. The drawer, the tour and a question open over the right column. The
+  stream that hears the snapshot and the actions' ends is the pushed chat's.
+- **The left column's width**, and whether it's hidden, are one, whichever mode it's in
+  ([The page](#the-page)); hidden, the button at the start of the right column's header
+  shows it again.
+
 ### Mission
 
-Mission (`web/src/page/mission.js`, its inbox `inbox.js`, its panels `panels.js`, the chief `chief.js`, its tabs on a phone `tabs.js`) is the page's
-home, `#mission`: the whole fleet, as [mission control](mission.md) has it in Rex, from the
-snapshot, with the panels the server works out ([the design](prd/mission-web.md)). Its row heads the sidebar, above the first section, with
-what waits there in its words ("2 need you · 1 stopped · the chief asks 1 · 3 ready · chief working", the amber first), and the
-arrows go to it as to any row; `m` goes there from anywhere on the page, and so does ⌘K's
-first row.
+Mission (`web/src/page/mission.js`, its inbox `inbox.js`, the chief's jobs `jobs.js`) is
+the right column's home, `#mission`: the whole fleet, as [mission control](mission.md) has
+it in Rex, from the snapshot ([the design](prd/mission-web.md)). Its row heads the
+sidebar, with what waits there in its words ("2 need you · 1 stopped · the chief asks 1 ·
+3 ready · chief working", the amber first), and the arrows go to it as to any row; `m`
+goes there from anywhere on the page, and so does ⌘K's first row.
 
 - **The header** is "Mission" and mission control's top line ("1 coordinator blocked · 2
   need you · 3 ready · 4 of 11 running · 3 repos"), what waits on you in amber, with the
   time on its right.
 - **The inbox**, first, is what needs you across repositories in one list: tasks that need
   you or stopped, then coordinators blocked at a prompt, then what's ready or finished,
-  each the longest waiting first. Each row is a sidebar row (its mark, its repository's
-  name, its ID, title, age and words, on the amber, red or green wash); a coordinator's
-  says "c1 is blocked at a prompt", with its prompt. Its heading stays at the top while the
-  fleet scrolls. With nothing in it, one line says "Nothing needs you", and what's running.
+  each the longest waiting first; the chief's asks are lines in it too. Each row is a
+  sidebar row (its mark, its repository's name, its ID, title, age and words, on the
+  amber, red or green wash); a coordinator's says "c1 is blocked at a prompt", with its
+  prompt. Its heading stays at the top while the rest scrolls. With nothing in it, one line
+  says "Nothing needs you", and what's running.
 - **Its rows act in place**, with the strip's commands and questions ([Acting from the
   page](#acting-from-the-page)): a ready one has Diff (the drawer, over Mission) and
   Accept, a finished one Close, a stopped one Resume; Accept and Close ask first, as the
@@ -345,130 +386,50 @@ first row.
   again after each press, pressed with the prompt's ID, so one that changed is refused and
   said. One the coordinator asks about (`bullpen ask`) has a line to reply on, sent with
   `reply`, its answer shown on the row as a card's is. A press anywhere else on a row opens
-  its chat.
-- **A card for each repository**, in the sidebar's order: its name and folder, how much of
-  `max_running` it uses ("3 of 3 running · 1 queued", amber when every slot works and more
-  wait), its coordinators (each with its mark, state and what the watcher says it's doing),
-  how many of its task files don't parse, and its open tasks not in the inbox, a line each
-  in the board's order, with their words. Past five, "and 4 more" opens its coordinator's
-  chat. A coordinator gone, or a repository with none, is said in amber with **Start**,
-  which runs `bullpen up` there (the `up` action).
-- **The panels**, under the cards ([below](#the-panels)): Usage limit, Throughput,
-  Backlogs and PRs, and Health, two to a row.
-- **The chief's log**, last (once a chief was started): [The chief](chief.md#on-bullpen-web).
-- **The chief's column**, on the right, or the left once [moved](#the-columns-sides) ([The chief](chief.md#on-bullpen-web)). Under 1,100 px of main
-  part it's a drawer from its side, opened by the header's **Chief** button (its mark,
-  and how many asks wait). Beside the fleet, a chat opened from Mission takes the fleet's place, and the
-  chief's column stays ([A chat beside the chief](#a-chat-beside-the-chief)).
-- **The fleet is laid out by its own width** (`mission.css` and `panels.css`, container
-  queries on `#fleet`), so beside the chief, with the sidebar hidden and in either order it
-  fits what it has. Under 720 px the panels are one to a row. Under 600 px an inbox row's
-  age and buttons go under its text, its title takes two lines at most, ending in "…",
-  and a card's task line has its words under its title. A card's header wraps, and in a
-  panel a line's title keeps 10 em before what follows it wraps under it. Without the
-  chief's column the same widths hold: in a wide window the fleet is as it was, and in a
-  narrower one (the chief a drawer, or hidden) it takes the same narrow layouts. A phone
-  keeps its own layout.
-- **The chief's column's width** is set as the sidebar's is (`width.js` has both): by
-  dragging its inner edge (its left one, or its right on the left), from 320 px to what leaves the fleet 560 (Esc during a drag
-  puts it back, a double-click sets the usual 430), or with the keyboard on that edge:
-  each arrow moves it 16 px (toward the fleet widens it), Home and End go to its limits, Enter sets the
-  usual. It's kept in the browser (`chief-width`), from the first paint; a window too
-  small for it shows what fits, and a bigger one has it back.
-- **The chief's column can be hidden**, as the sidebar can: by the button at the right of
-  its header (its left, on the left), by `]`, or by ⌘K's row "Hide the chief" (found by a search each of whose
-  words, but "the", starts "hide", "chief", "column", "collapse" or "expand"; "hide the
-  chief" finds it). The fleet then has the whole width, and a button at the right of
-  Mission's header (its left, on the left) shows it again, as `]` and ⌘K's "Show the chief" do, at the width it
-  had; so does `c`, and a press on an inbox row of an ask about no task. That button has
-  how many of the chief's asks wait, an amber chip (the count in its label, "it asks you
-  2"), updated with each `fleet` event. The keyboard goes from one button to the other, it
-  slides out and in as the sidebar does, and hidden or shown is kept in the browser
-  (`chief-hidden`), from the first paint. Where it's a drawer, and on a phone, it's
-  unchanged: there's no button to hide it, `]` does nothing and ⌘K has no row for it.
-- **On a phone** (720 px wide or less) the sidebar's list is still the first screen, with
-  Mission's row at its top, and Mission is a screen of three tabs under its header, with
-  the back button to the list:
-  - **Inbox**: the inbox, then the repositories' cards. The tab says how many rows the
-    inbox has.
-  - **Chief**: the chief's column, the whole screen, with its message box at the bottom,
-    clear of the home indicator. The tab has the chief's mark and how many of its asks wait;
-    `c` goes to it, and so does a press on an inbox row of an ask about no task (a
-    coordinator's prompt, say), whose card is in its chat.
-  - **Panels**: the panels that are on, one to a row, then the chief's log. Their switches
-    are the header's **⋯** menu (Usage limit, Throughput, Backlogs and PRs, Health, each
-    checked while it's on), which stays open while you switch, until `esc` or a press
-    elsewhere; each panel's ✕ switches it off too.
+  its chat. A press on an ask about no task (a coordinator's prompt, say) goes to the
+  chief, in Chief mode, whose card for it is in its chat.
+- **In Fleet mode**, then a card for each repository, in the sidebar's order: its name and
+  folder, how much of `max_running` it uses ("3 of 3 running · 1 queued", amber when every
+  slot works and more wait), its coordinators (each with its mark, state and what the
+  watcher says it's doing), how many of its task files don't parse, and its open tasks
+  not in the inbox, a line each in the board's order, with their words. Past five, "and 4
+  more" opens its coordinator's chat. A coordinator gone, or a repository with none, is
+  said in amber with **Start**, which runs `bullpen up` there (the `up` action).
+- **In Chief mode**, Status's row first, then the inbox, then **the chief's jobs**: the
+  open tasks its word started (`chief_job` on the task: [The chief](chief.md#what-comes-back);
+  `"by": "chief"` from before jobs were kept), grouped by job, newest first, each a card
+  with its repository, who has it ("Given to c4", "Started by the chief", or "On the
+  chief's word" for one from before), what the chief asked, and a line for each task, which
+  pushes its chat; "None running" when there are none. Last, quietly, how many other tasks
+  run, in neither the inbox nor a job, with **See the fleet**, which switches to Fleet.
+- **Laid out by its own width** (`mission.css` and `panels.css`, container queries on
+  `#fleet`), so with the left column at any width, or hidden, it fits what it has. Under
+  720 px the panels are one to a row. Under 600 px an inbox row's age and buttons go under
+  its text, its title takes two lines at most, ending in "…", and a card's task line has
+  its words under its title. A card's header wraps, and in a panel a line's title keeps 10
+  em before what follows it wraps under it.
+- **On a phone** (720 px wide or less) there's one column, with three tabs, **Chief**,
+  **Inbox** and **Fleet**, at the top of the left column and under Mission's header:
+  Chief and Fleet are the left column in that mode, the whole screen (the chief's message
+  box at the bottom, clear of the home indicator), and Inbox is Mission. The Chief tab has
+  the chief's mark and how many of its asks wait, and Inbox how many rows the inbox has;
+  the arrows go between the tabs. A chat's back button goes to Mission in Chief mode, and
+  to the list in Fleet mode. The page opens on the left column.
 
-  The tab you're on is kept in the browser (`mission-tab`), and each of Inbox and Panels
-  keeps where it was scrolled to while the page is open. The arrows go between the tabs.
-  Wider than a phone there are no tabs and no ⋯: the fleet and the chief are side by side,
-  or the chief is a drawer.
+### Status
 
-### The columns' sides
-
-The sidebar and the chief's column each go on the left or the right of the main part
-(`width.js`): the sidebar on the left and the chief on the right to begin with.
-
-- **⌘K moves them**: its rows "Move the sidebar to the right" (or the left) and "Move the
-  chief to the left" (or the right), under The page, found by a search each of whose
-  words, but "the", starts "move", the column's words ("sidebar"; "chief", "column"),
-  "to" or the side it goes to ("move", "move the chief", "sidebar right"). An unsearched
-  ⌘K hasn't them: a side is picked once, not every day. The chief's is there only where
-  its hide row is, where the chief's column is beside the fleet or [a chat](#a-chat-beside-the-chief).
-- **Four arrangements**: the sidebar, the fleet, the chief (the default); the sidebar, the
-  chief, the fleet; the fleet, the chief, the sidebar; the chief, the fleet, the sidebar.
-  With both on one side the sidebar is the outer one: the chief's column is Mission's,
-  under its header, in the main part.
-- **What follows a column** to its side: its handle, on the edge that faces the main part
-  (the chief's, the fleet), whose arrows move that edge the way they point; its hide
-  button, at the end of its header that mirrors where it was; the button that shows it
-  again, at that side's end of the main part's header (with both on one side, the
-  sidebar's the outer one); its icon, turned round; its slide; and under 1,100 px the
-  chief's drawer, from its side. `[` and `]` stay its keys, and Tab goes through the page
-  in the same order wherever they are: the sidebar, then the main part.
-- **Kept** in the browser (`side-at` and `chief-at`, "left" or "right"), from the first
-  paint, as the width is. A column keeps its width, and hidden or shown, when it moves.
-- **A phone is unchanged**, whatever side is kept: the list is a screen of its own,
-  Mission's chief a tab, and ⌘K has no row to move either.
-- **The chief's column goes with a chat** where it's beside the fleet ([below](#a-chat-beside-the-chief)):
-  on its side, at its width, hidden or shown, and its rows in ⌘K are there too.
-
-### A chat beside the chief
-
-Where the chief's column is beside the fleet (1,100 px of main part or more, not a phone)
-and shown, and the chief runs, a task's or a coordinator's chat opens in the fleet's place,
-and the chief's column stays as it is: its chat, where it was scrolled to, what's typed in
-its box. A press on an inbox row, a repository card's line, a row of the sidebar or ⌘K's
-does it, as does any link to a chat.
-
-- **The opened chat is the whole chat**, as it is without the chief: its header and `⋯`,
-  the strip (Accept, Diff, Tour and the rest), its stream, cards, composer, working line,
-  suggested message and `>_`. The drawer, the tour and a question open over it, not over
-  the chief. Its address is its own (`#bullpen/BP-3`), so a reload has it back beside the
-  chief, with what was typed in each box, and the back button goes where it was.
-- **Back to the fleet**: **Mission** at the start of its header, with how many need you
-  and how many stopped (amber and red chips, as the sidebar's button has, said in its
-  label), `esc` once nothing else takes it (nothing open, the keyboard not in a box), and `m`.
-- **Two chats at once** (`lanes.js`): the chief's and the opened one each have their own
-  event stream (`watch=chief` and the chat's), chat, composer and the words under it, prompt
-  cards, working line, suggested message, Send now and `>_`. Each composer's `⏎` and `⌘⏎`
-  send to its own agent; a card answers its own; a letter goes to the opened chat's task
-  (`a`, `v`, `g` and the rest), `i` to its box, and `c` to the chief's. The chief's `>_`
-  beside a chat shows its screen in its column and leaves the address the chat's. The
-  stream that hears the snapshot and the actions' ends is the opened chat's.
-- **Without the chief's column** (hidden, a chief not started or gone, under 1,100 px of
-  main part, a phone) a chat is the whole main part, as ever, and the chat's header has no
-  Mission. `]`, ⌘K's "Show the chief" and `c` show the column beside it; `]` hides it again.
-  A window made narrower than that takes the column away, and wider brings it back.
+Status (`#status`) is the panels and [the chief's log](chief.md#on-bullpen-web): a row at
+the top of the sidebar, under Mission's, in Fleet mode, and the first of Mission's stack in
+Chief mode, which pushes it with Back. Its header is "Status", and its panels ([below](#the-panels)) are laid
+out by the right column's width.
 
 ### The panels
 
-Mission's four panels (`web/src/page/panels.js`) are under the repositories' cards, two to
-a row (one when the fleet is under 720 px wide), with a row of switches over them, one a
-panel (on a phone, the header's `⋯` menu: [Mission](#mission)), and a ✕ on each that switches it off too. Which are off is kept in the browser
+The four panels (`web/src/page/panels.js`) are on [Status](#status), in either mode, two to
+a row (one when the right column is under 720 px wide), with a row of switches over them, one a
+panel, and a ✕ on each that switches it off too. Which are off is kept in the browser
 (`panels-off`), as the sidebar's order is; all four are on to begin with. The page asks
-only for those on: Mission's stream names them with `panels=` (none at all with every one
+only for those on: Status's stream names them with `panels=` (none at all with every one
 off, and a chat's stream names none), and is opened again when a switch changes, so a panel
 that's off costs the server nothing ([below](#the-panels-data)). Each says "Reading…"
 until its first `mission` event comes.
@@ -619,16 +580,16 @@ an agent's pane.
 | `h` `l` | close or open its section: `h` goes from a task to its header first, `l` from an open header to its first task |
 | `↓` `↑` `←` `→` | the same as `j` `k` `h` `l`, once the keyboard is in the sidebar; `Home` and `End` are its first and last row |
 | `alt+↑` `alt+↓` | on a section's header, move the section one place up or down; the header keeps the keyboard, and its new place is said to a screen reader. Not for one in Quiet |
-| `m` | go to [Mission](#mission) (from [a chat beside the chief](#a-chat-beside-the-chief), back to the fleet) |
-| `c` | on Mission and [beside a chat](#a-chat-beside-the-chief): the cursor in [the chief](chief.md#on-bullpen-web)'s message box, its drawer (on a phone, its tab) opened first, or its column shown when it's hidden |
+| `m` | go to [Mission](#mission) (in Chief mode, [up the stack](#the-two-modes)) |
+| `c` | the cursor in [the chief](chief.md#on-bullpen-web)'s message box: Chief mode first, the left column shown (to Start when none runs) |
 | `n` | open the next that needs you |
 | `⌘K` | jump to any row (or `ctrl-K`) |
-| `[` | hide the sidebar, or show it again ([at desktop width](#the-page)) |
-| `]` | hide the chief's column, or show it again: on Mission ([where it's beside the fleet](#mission)), and [beside a chat](#a-chat-beside-the-chief) |
+| `[` | hide the left column, or show it again, in either mode ([at desktop width](#the-page)) |
+| `]` | switch the left column between [Chief and Fleet](#the-two-modes) |
 | `a` | ask to accept the task that's open, or to close a finished one |
 | `d` | ask to drop it |
 | `y` | yes to the question on screen |
-| `esc` | one thing a press, the one on top first: close ⌘K, the list of keys, the `⋯` menu, the question (as Cancel), a comment being written in the tour, or the drawer or the tour, put the [suggested message](#the-suggested-message) away, or leave the message box or a reply line; with none of those, from [a chat beside the chief](#a-chat-beside-the-chief) back to Mission |
+| `esc` | one thing a press, the one on top first: close ⌘K, the list of keys, the `⋯` menu, the question (as Cancel), a comment being written in the tour, or the drawer or the tour, put the [suggested message](#the-suggested-message) away, or leave the message box or a reply line; with none of those, in Chief mode, [up the stack](#the-two-modes) to Mission |
 | `v` `g` | its diff, its [tour](#the-tour) |
 | `→` `j`, `←` `k` | in the tour: the next step (then the end), the step before |
 | `c` | in the tour: comment on the step (`⏎` adds it, `shift+⏎` starts a new line) |

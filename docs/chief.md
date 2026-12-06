@@ -258,17 +258,16 @@ The chief hears back from what it starts without looking at a coordinator's pane
 
 ## On bullpen web
 
-On [bullpen web](web.md)'s [Mission](web.md#mission) the address is the chief's (`#mission`, its screen
-`#mission/term`), so its column is a chat as any other is, from its transcript
+On [bullpen web](web.md) the chief's chat is the left column in [Chief mode](web.md#the-two-modes)
+(`]`, or the toggle at the column's top), a chat as any other is, from its transcript
 (`/api/chat/chief`, and the stream with `watch=chief`): its bubbles, tool lines, the
-working line, Send now, the suggested message, `>_` and cards for its prompts. Its
-composer types to it with `bullpen chief tell` ("Ask the chief"); `c` puts the cursor
-there from anywhere on Mission, opening the drawer first when it's one (or showing the
-column when it's hidden: its width and `]`, [Mission](web.md#mission)), and `esc` closes
-the drawer. On a phone it's Mission's Chief tab, the whole screen
-([Mission](web.md#mission)). Where its column is beside the fleet, it stays when a chat is
-opened, beside that chat, each with its own stream and box
-([A chat beside the chief](web.md#a-chat-beside-the-chief)).
+working line, Send now, the suggested message, `>_` (its screen in its place, the
+address left as it is) and cards for its prompts. Its composer types to it with `bullpen
+chief tell` ("Ask the chief"); `c` puts the cursor there from anywhere, switching to Chief
+mode and showing the column first. The right column beside it is Mission, a stack: what's
+pushed (a chat, Status) has its own stream and box, and the chief's stays as it is. On a
+phone it's the Chief tab, the whole screen ([Mission](web.md#mission)). Mission in Chief
+mode lists its running jobs, by job, with each one's coordinator and what it asked.
 
 - **The snapshot's `chief`** is null until one was started, then `{state, alive, block,
   text, at, chat: {session, since}, folder, hold, asks, log, no_wait}`: its pane's word (working,
@@ -280,8 +279,8 @@ opened, beside that chat, each with its own stream and box
 - **Its header**: its mark and state ("Working · on hold · asks you 1"), **Hold**
   (`bullpen chief hold`: every act of the chief's is refused until **Release**, which
   shows in its place while it's held, by you or the brake), `>_`, and **Start** when its
-  pane is gone, which runs `bullpen chief up`. With no chief started, the column says
-  so, and what one is for, with **Start the chief**; everything else on Mission works
+  pane is gone, which runs `bullpen chief up`. With no chief started, Chief mode says
+  so, and what one is for, with **Start the chief**; everything else on the page works
   without one.
 - **What it did is in its chat where it did it**: each entry of its log (`chief-log`
   events, and Earlier's) is an item between what it said, by its time ("Accepted bullpen
@@ -304,7 +303,7 @@ opened, beside that chat, each with its own stream and box
   a ready task, say) has its own button on the line. An ask
   whose task isn't in the inbox (a start, a drop of a working task) is a row of its own,
   first, with its button and Not now.
-- **The chief's log**, under the panels: every act and ask, newest first (the time, what
+- **The chief's log**, on [Status](web.md#status), under the panels (in Fleet mode the stream asks for it, and the asks, with `chief=1`): every act and ask, newest first (the time, what
   it did, its repository and task or coordinator, what came of it), the command and its
   reason on hover. Earlier reads the 50 before; it folds, and stays folded in that browser.
 - In a coordinator's chat, a `Chief: ` message is a bubble of its own, "The chief".
@@ -385,7 +384,7 @@ answer), and before it does anything:
    that's the person's to do"). It still reads, answers and delegates with `say`.
    `bullpen chief hold` puts it on; `bullpen chief hold --release` takes it off, refused
    from the chief's own pane, a worker's and a reviewer's. The record is `chief/hold.json`
-   in the state folder. On bullpen web, Hold and Release are in the chief's column.
+   in the state folder. On bullpen web, Hold and Release are in the chief's header.
 2. **The brake on bursts.** When the chief has done or asked `chief_burst` acts (20 by
    default) in the last 10 minutes, the next one puts it on hold by itself, and is
    refused; the chief is told so, and hears it again as [its news](#its-news) (`brake`). Releasing the hold lets it act again: the count
