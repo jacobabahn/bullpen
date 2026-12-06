@@ -2,10 +2,11 @@
 //! (<state>/chief/cursors.json, `{"<repo's state folder>": <offset in its news.log>}`),
 //! the coordinators' cursors left alone. A line whose kind never reaches the chief
 //! (kind.rs's chief column) is passed over; the rest go in one message, grouped by
-//! repository, each line as it was logged. A line about a task on the chief's word has
-//! that task's column (chief/word.rs): its tasks are `chiefs`.
+//! repository, each line as it was logged. A line about the chief's own work (a task of
+//! its jobs, or a coordinator it waits on or that holds one: chief/work.rs) has that
+//! column: those tasks and coordinators are `chiefs`.
 
-use crate::chief::word::is_chiefs;
+use crate::chief::work::is_chiefs;
 use crate::news::kind::Chief;
 use crate::news::read::news_size;
 use crate::news::recent::when;
@@ -149,7 +150,7 @@ fn read_from(repo: Repo, start: u64, to: u64) -> Res<Unread> {
     for raws in record::raw(&data) {
         end += raws.iter().map(|r| r.len() as u64).sum::<u64>();
         let Some(r) = Record::read(&raws) else { continue };
-        if seen.insert(r.task.clone()) && repo.task(&r.task).is_ok_and(|t| is_chiefs(&t)) {
+        if seen.insert(r.task.clone()) && is_chiefs(&repo, &r.task) {
             chiefs.insert(r.task.clone());
         }
         if r.for_chief_on(chiefs.contains(&r.task)) != Chief::Never {

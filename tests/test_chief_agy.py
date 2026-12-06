@@ -198,13 +198,20 @@ class ChiefAgyTest(BullpenTest):
             time.sleep(0.02)
         self.fail("the wait never took its place")
 
+    def chiefs_task(self):
+        """A task the chief's news wakes it for: one marked `"by": "chief"`, a job of its own."""
+        tid = self.start_task()
+        f = next((self.state() / "repos").glob("*-proj")) / "tasks" / f"{tid}.json"
+        f.write_text(json.dumps({**json.loads(f.read_text()), "by": "chief"}))
+        return tid
+
     def stop(self, block):
         given = {"conversationId": "agy-chief-2", "transcriptPath": "/t/agy.jsonl", "hookEventName": "Stop",
                  "terminationReason": "NO_TOOL_CALL", "continuationActive": False}
         return self.hook("bullpen-chief-news", "Stop", given, block)
 
     def test_its_news_comes_by_its_wait_and_its_stop_hook_has_it_start_one(self):
-        tid = self.start_task()
+        tid = self.chiefs_task()
         block = self.chief()
         said = self.stop(block)
         self.assertEqual(said["decision"], "continue")
@@ -261,7 +268,7 @@ class ChiefAgyTest(BullpenTest):
         self.assertEqual(self.bp("_turn", "--chief").stdout, "null\n", before)
 
     def test_what_changed_in_its_guide_comes_with_its_next_news(self):
-        tid = self.start_task()
+        tid = self.chiefs_task()
         block = self.chief()
         given = self.record()["guide"]
         self.global_config(chief_burst=7)

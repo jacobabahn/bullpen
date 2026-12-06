@@ -7,13 +7,17 @@ fn repo(name: &str) -> Repo {
 }
 
 fn news(repo: Repo, lines: &[&str]) -> Unread {
+    chiefs_news(repo, lines, &[])
+}
+
+fn chiefs_news(repo: Repo, lines: &[&str], chiefs: &[&str]) -> Unread {
     let records = lines.iter().map(|l| Record::parse(l).unwrap()).collect();
     Unread {
         repo,
         start: 0,
         end: 1,
         records,
-        chiefs: Default::default(),
+        chiefs: chiefs.iter().map(|c| c.to_string()).collect(),
     }
 }
 
@@ -31,9 +35,10 @@ fn a_batch_across_repositories_is_one_message_grouped_by_repository_first_come_f
                 "2026-11-15T14:04:00-06:00 [c1] BP-44 started: bullpen · BP-44 started",
             ],
         ),
-        news(
+        chiefs_news(
             repo("orchard"),
             &["2026-11-15T14:02:00-06:00 [chief] c1 coordinator-blocked: bullpen · c1 is blocked at a prompt: Allow?"],
+            &["c1"],
         ),
         news(repo("quiet"), &[]),
     ];
@@ -52,6 +57,7 @@ fn a_batch_across_repositories_is_one_message_grouped_by_repository_first_come_f
         ]
     );
     assert_eq!(first_wake(&read), Some("2026-11-15T14:02:00-06:00"));
+    assert_eq!(first_wake(&read[..1]), None);
 }
 
 #[test]

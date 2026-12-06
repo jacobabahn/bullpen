@@ -150,18 +150,26 @@ fn each_row_of_the_guides_table_is_listed_once_and_every_kinds_row_is_one() {
 }
 
 #[test]
-fn the_chief_wakes_for_what_waits_on_the_person_and_never_hears_a_coordinators_chores() {
+fn the_chief_wakes_for_what_waits_on_the_person_in_its_work_and_never_hears_a_coordinators_chores() {
     for k in [
-        Kind::Ready,
-        Kind::Finished,
-        Kind::AutoAccepted,
         Kind::NeedsYou,
         Kind::Limit,
         Kind::LimitReset,
         Kind::CoordinatorBlocked,
         Kind::CoordinatorGone,
     ] {
-        assert_eq!(k.for_chief(), Chief::Wakes, "{k:?}");
+        assert_eq!(
+            (k.for_chiefs_work(), k.for_chief()),
+            (Chief::Wakes, Chief::Rides),
+            "{k:?}"
+        );
+    }
+    for k in [Kind::Ready, Kind::Finished, Kind::AutoAccepted] {
+        assert_eq!(
+            (k.for_chiefs_work(), k.for_chief()),
+            (Chief::Rides, Chief::Rides),
+            "{k:?}"
+        );
     }
     for k in [
         Kind::Closed,
@@ -195,7 +203,7 @@ fn a_task_on_the_chiefs_word_rides_until_its_job_is_done_but_what_needs_the_pers
         Kind::LimitContinued,
         Kind::Working,
     ] {
-        assert_eq!(k.for_chiefs_task(), Chief::Rides, "{k:?}");
+        assert_eq!(k.for_chiefs_work(), Chief::Rides, "{k:?}");
     }
     for k in [
         Kind::NeedsYou,
@@ -208,23 +216,43 @@ fn a_task_on_the_chiefs_word_rides_until_its_job_is_done_but_what_needs_the_pers
         Kind::ChiefAnswer,
         Kind::JobDone,
     ] {
-        assert_eq!(k.for_chiefs_task(), Chief::Wakes, "{k:?}");
+        assert_eq!(k.for_chiefs_work(), Chief::Wakes, "{k:?}");
     }
-    assert_eq!(Kind::Stopped.for_chiefs_task(), Chief::UnlessTriage);
-    assert_eq!(Kind::Later.for_chiefs_task(), Chief::Never);
+    assert_eq!(Kind::Stopped.for_chiefs_work(), Chief::UnlessTriage);
+    assert_eq!(Kind::Later.for_chiefs_work(), Chief::Never);
 }
 
 #[test]
-fn a_task_on_the_chiefs_word_is_never_louder_than_another() {
-    for k in ALL {
-        let (task, other) = (k.for_chiefs_task(), k.for_chief());
-        assert!(task == other || task == Chief::Rides && other == Chief::Wakes, "{k:?}");
+fn only_the_chiefs_own_lines_wake_it_about_work_that_isnt_its_own() {
+    for &k in ALL {
+        let (own, other) = (k.for_chiefs_work(), k.for_chief());
+        match k {
+            Kind::ChiefAnswer | Kind::ChiefNudge | Kind::JobDone | Kind::AskAnswered | Kind::Brake => {
+                assert_eq!((own, other), (Chief::Wakes, Chief::Wakes), "{k:?}")
+            }
+            _ => assert!(
+                own == other
+                    || own == Chief::Wakes && other == Chief::Rides
+                    || own == Chief::UnlessTriage && other == Chief::RidesUnlessTriage,
+                "{k:?}"
+            ),
+        }
+    }
+    for k in [
+        Kind::Ready,
+        Kind::NeedsYou,
+        Kind::Ask,
+        Kind::Limit,
+        Kind::CoordinatorBlocked,
+        Kind::CoordinatorGone,
+    ] {
+        assert_eq!(k.for_chief(), Chief::Rides, "{k:?}");
     }
 }
 
 #[test]
 fn a_stop_wakes_the_chief_unless_its_coordinator_sees_to_it_first() {
-    let stopped = Kind::Stopped.for_chief();
+    let stopped = Kind::Stopped.for_chiefs_work();
     assert_eq!(
         stopped.of_line("BP-7 stopped before saying ready: `bullpen resume BP-7` continues it"),
         Chief::Wakes
@@ -234,4 +262,7 @@ fn a_stop_wakes_the_chief_unless_its_coordinator_sees_to_it_first() {
         Chief::Never
     );
     assert_eq!(Chief::Rides.of_line("For the coordinator: x"), Chief::Rides);
+    let other = Kind::Stopped.for_chief();
+    assert_eq!(other.of_line("BP-7 stopped before saying ready"), Chief::Rides);
+    assert_eq!(other.of_line("For the coordinator: BP-5 ended its turn"), Chief::Never);
 }

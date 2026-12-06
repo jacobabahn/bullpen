@@ -5,7 +5,8 @@
 //! runs, a task's routine news rides along (kind.rs's `for_chiefs_task`). Once the last of a
 //! job's tasks is accepted, closed or dropped (close.rs's `close`), the chief hears it, once:
 //! `job-done`, a line of its own that wakes it. `chief-jobs.json` in the repository's state
-//! folder keeps the jobs it was told of.
+//! folder keeps the jobs it was told of. A task marked before jobs were kept (`"by": "chief"`,
+//! no `chief_job`) is a job of its own (`of`).
 
 use super::waits;
 use crate::coordinators::calling_coordinator;
@@ -27,8 +28,21 @@ pub fn current(repo: &Repo) -> Option<Value> {
     Some(json!({"of": cid, "at": first.at, "asked": first.line}))
 }
 
+pub fn of(t: &Obj) -> Option<Obj> {
+    match t.get(KEY).and_then(Value::as_object) {
+        Some(job) => Some(job.clone()),
+        None if super::word::is_chiefs(t) => json!({"at": s(t, "id")}).as_object().cloned(),
+        None => None,
+    }
+}
+
+pub fn tasks_of(tasks: &[Obj], job: &Obj) -> Vec<Obj> {
+    let of_job = |o: &&Obj| of(o).is_some_and(|j| same(job, &j));
+    tasks.iter().filter(of_job).cloned().collect()
+}
+
 pub fn closed(repo: &Repo, t: &Obj) -> Res<()> {
-    let Some(job) = t.get(KEY).and_then(Value::as_object) else {
+    let Some(job) = of(t) else {
         return Ok(());
     };
     if !crate::news::chief::started_here() {
@@ -38,16 +52,16 @@ pub fn closed(repo: &Repo, t: &Obj) -> Res<()> {
     let tasks: Vec<Obj> = repo
         .tasks()?
         .into_iter()
-        .filter(|o| same(job, json::obj(o, KEY)))
         .map(|o| if s(&o, "id") == s(t, "id") { t.clone() } else { o })
         .collect();
-    if tasks.iter().any(|o| !is_closed(s(o, "status"))) || !first_told(repo, &name(job))? {
+    let tasks = tasks_of(&tasks, &job);
+    if tasks.iter().any(|o| !is_closed(s(o, "status"))) || !first_told(repo, &name(&job))? {
         return Ok(());
     }
-    crate::news::chief::for_the_chief(repo, s(t, "id"), Kind::JobDone, &done(job, &tasks), &[])
+    crate::news::chief::for_the_chief(repo, s(t, "id"), Kind::JobDone, &done(&job, &tasks), &[])
 }
 
-fn same(a: &Obj, b: &Obj) -> bool {
+pub fn same(a: &Obj, b: &Obj) -> bool {
     s(a, "of") == s(b, "of") && s(a, "at") == s(b, "at")
 }
 
@@ -78,6 +92,7 @@ pub fn done(job: &Obj, tasks: &[Obj]) -> String {
     let each = each.join(", ");
     match (s(job, "of"), s(job, "asked")) {
         (super::ROLE, _) => format!("The job you started is done: {each}. Report it to the person"),
+        ("", _) => format!("The work on your word is done: {each}. Report it to the person"),
         (cid, "") => format!("The job you gave {cid} is done: {each}. Report it to the person"),
         (cid, asked) => format!("The job you gave {cid} (\"{asked}\") is done: {each}. Report it to the person"),
     }

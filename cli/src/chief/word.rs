@@ -3,7 +3,7 @@
 //! job it belongs to (jobs.rs), by `add`, `later --start` and `start` before its worker
 //! starts; never one pickup made. What needs the person about such a task wakes the chief,
 //! and its routine news (started, ready, accepted, closed, dropped: kind.rs's
-//! `for_chiefs_task`) rides along until its job is done. A start that only the coordinator
+//! `for_chiefs_work`) rides along until its job is done; another task's never wakes it. A start that only the coordinator
 //! that ran it would hear of is a `[chief]` line, for the chief.
 
 use crate::news::kind::{Chief, Kind};
@@ -30,7 +30,7 @@ pub fn mark_if_on_its_word(repo: &Repo, t: &mut Obj) {
 
 pub fn column(kind: Kind, chiefs: bool, text: &str) -> Chief {
     let column = match chiefs {
-        true => kind.for_chiefs_task(),
+        true => kind.for_chiefs_work(),
         false => kind.for_chief(),
     };
     column.of_line(text)

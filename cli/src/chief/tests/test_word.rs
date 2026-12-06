@@ -29,7 +29,7 @@ fn a_chiefs_tasks_routine_news_rides_and_what_needs_the_person_still_wakes() {
 }
 
 #[test]
-fn a_task_the_chief_didnt_start_is_unchanged() {
+fn a_task_the_chief_didnt_start_never_wakes_it() {
     for kind in [
         Kind::Ready,
         Kind::Finished,
@@ -37,10 +37,13 @@ fn a_task_the_chief_didnt_start_is_unchanged() {
         Kind::Started,
         Kind::Accepted,
         Kind::Later,
+        Kind::NeedsYou,
+        Kind::Ask,
+        Kind::Stopped,
     ] {
-        assert_eq!(column(kind, false, "BP-4 ..."), kind.for_chief(), "{kind:?}");
+        assert_ne!(column(kind, false, "BP-4 ..."), Chief::Wakes, "{kind:?}");
     }
-    assert_eq!(column(Kind::Ready, false, "BP-4 is ready: x"), Chief::Wakes);
+    assert_eq!(column(Kind::Ready, false, "BP-4 is ready: x"), Chief::Rides);
 }
 
 #[test]

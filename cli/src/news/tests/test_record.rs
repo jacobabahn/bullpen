@@ -100,7 +100,16 @@ fn whose_news() {
 #[test]
 fn what_a_line_is_to_the_chief() {
     let chief = |line: &str| rec(line).for_chief_on(false);
-    assert_eq!(chief("t [c1] BP-1 ready: bullpen · BP-1 is ready: x"), Chief::Wakes);
+    assert_eq!(chief("t [c1] BP-1 ready: bullpen · BP-1 is ready: x"), Chief::Rides);
+    let its_own = |line: &str| rec(line).for_chief_on(true);
+    assert_eq!(
+        its_own("t [c1] BP-1 needs-you: bullpen · BP-1 needs you: x"),
+        Chief::Wakes
+    );
+    assert_eq!(
+        chief("t [c1] BP-1 needs-you: bullpen · BP-1 needs you: x"),
+        Chief::Rides
+    );
     assert_eq!(chief("t [c1] BP-1 started: bullpen · BP-1 started"), Chief::Rides);
     assert_eq!(
         chief("t [c1] BP-1 guide: bullpen · Your coordinator guide changed"),
@@ -111,7 +120,7 @@ fn what_a_line_is_to_the_chief() {
         Chief::Never
     );
     assert_eq!(
-        chief("t BP-1 quiet: bullpen · BP-1 ended its turn. No coordinator"),
+        its_own("t BP-1 quiet: bullpen · BP-1 ended its turn. No coordinator"),
         Chief::Wakes
     );
     assert_eq!(chief("t [c1] BP-1 odd: bullpen · new"), Chief::Rides);

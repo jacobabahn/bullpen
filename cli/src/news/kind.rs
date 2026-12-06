@@ -381,17 +381,26 @@ impl Kind {
         self.row().asks()
     }
 
+    /// For the chief, about work that isn't its own: only its own lines wake it.
     pub fn for_chief(self) -> Chief {
         match self {
-            Kind::Ready
-            | Kind::Finished
-            | Kind::AutoAccepted
-            | Kind::AutoClosed
-            | Kind::NeedsYou
+            Kind::ChiefAnswer | Kind::ChiefNudge | Kind::JobDone | Kind::AskAnswered | Kind::Brake => Chief::Wakes,
+            Kind::Quiet | Kind::Failed | Kind::Stopped | Kind::NotSent => Chief::RidesUnlessTriage,
+            k => match k.for_chiefs_work() {
+                Chief::Never => Chief::Never,
+                _ => Chief::Rides,
+            },
+        }
+    }
+
+    /// For the chief, about its own work: a task of one of its jobs, or a coordinator that
+    /// holds one or that it waits on (chief/work.rs).
+    pub fn for_chiefs_work(self) -> Chief {
+        match self {
+            Kind::NeedsYou
             | Kind::Ask
             | Kind::Limit
             | Kind::LimitReset
-            | Kind::LimitContinued
             | Kind::AcceptFailed
             | Kind::PrMerged
             | Kind::PrClosed
@@ -403,7 +412,12 @@ impl Kind {
             | Kind::AskAnswered
             | Kind::Brake => Chief::Wakes,
             Kind::Quiet | Kind::Failed | Kind::Stopped | Kind::NotSent => Chief::UnlessTriage,
-            Kind::Accepted
+            Kind::Ready
+            | Kind::Finished
+            | Kind::AutoAccepted
+            | Kind::AutoClosed
+            | Kind::LimitContinued
+            | Kind::Accepted
             | Kind::AcceptedElsewhere
             | Kind::Closed
             | Kind::Kept
@@ -438,13 +452,6 @@ impl Kind {
             | Kind::Board => Chief::Never,
         }
     }
-
-    pub fn for_chiefs_task(self) -> Chief {
-        match self {
-            Kind::Ready | Kind::Finished | Kind::AutoAccepted | Kind::AutoClosed | Kind::LimitContinued => Chief::Rides,
-            k => k.for_chief(),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -453,6 +460,7 @@ pub enum Chief {
     Rides,
     Never,
     UnlessTriage,
+    RidesUnlessTriage,
 }
 
 pub const TRIAGE: &str = "For the coordinator:";
@@ -464,13 +472,15 @@ impl Chief {
             Chief::Rides => "rides",
             Chief::Never => "never",
             Chief::UnlessTriage => "wakes unless triage",
+            Chief::RidesUnlessTriage => "rides unless triage",
         }
     }
 
     pub fn of_line(self, text: &str) -> Chief {
         match self {
-            Chief::UnlessTriage if text.starts_with(TRIAGE) => Chief::Never,
+            Chief::UnlessTriage | Chief::RidesUnlessTriage if text.starts_with(TRIAGE) => Chief::Never,
             Chief::UnlessTriage => Chief::Wakes,
+            Chief::RidesUnlessTriage => Chief::Rides,
             c => c,
         }
     }
@@ -489,7 +499,7 @@ pub fn cmd_news_kinds(argv: &[String]) -> bullpen_core::Res<i32> {
                 "asks": k.row().asks(),
                 "wakes": k.wakes(),
                 "chief": k.for_chief().word(),
-                "chiefs_task": k.for_chiefs_task().word(),
+                "chiefs_work": k.for_chiefs_work().word(),
             })
         })
         .collect();

@@ -104,6 +104,9 @@ fn to_the_chief(repo: &Repo, text: &str) -> Res<i32> {
     if !crate::chief::started_here() {
         return fail("no chief has started on this machine: there's nobody to send it to");
     }
+    if let Some(why) = crate::chief::work::refused(repo, s(&c, "id"), text) {
+        return fail(why);
+    }
     let asked = waits::take_answered(repo, &c)?;
     let id = replies::sent(repo, s(&c, "id"), &asked, text)?;
     println!("sent to the chief as {id}: it hears it as news");

@@ -27,6 +27,7 @@ mod start;
 mod tell;
 pub mod waits;
 pub mod word;
+pub mod work;
 
 use crate::args::{pos, value, Arg, Args, Nargs};
 use crate::commands::Run;

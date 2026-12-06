@@ -170,6 +170,24 @@ class ChiefAnswersTest(ChiefNewsCase):
         self.assertIn("this is the chief's own pane", own)
         self.assertEqual(len(self.replies()), 1)
 
+    def test_say_chief_goes_through_only_about_the_chiefs_own_work(self):
+        self.bp("up")
+        chief = self.chief()
+        other = self.bp_in("blk1", "add", "Not the chief's", "--brief", "x").stdout.strip()
+        refused = self.bp_in("blk1", "say", "--chief", f"{other} accepted", ok=False).stderr
+        self.assertEqual(refused, "bullpen: not sent to the chief: it waits on no answer of c1's, and this names no "
+                                  "task of a job it gave; the person sees the rest in bullpen web's Inbox\n")
+        self.bp_in(chief, "say", "split the parser")
+        tid = self.bp_in("blk1", "add", "Split the parser", "--brief", "x").stdout.strip()
+        self.bp_in("blk1", "start", tid)
+        self.bp_in("blk1", "say", "--chief", f"Started {tid}")
+        self.bp_in("blk1", "say", "--chief", f"{tid} is halfway.")
+        self.assertIn("not sent to the chief", self.bp_in("blk1", "say", "--chief", f"{other} too", ok=False).stderr)
+        self.bp("drop", tid)
+        self.bp_in("blk1", "say", "--chief", f"{tid} was dropped: the person chose another way")
+        self.assertEqual([r["said"] for r in self.replies()], [f"Started {tid}", f"{tid} is halfway.",
+                                                                f"{tid} was dropped: the person chose another way"])
+
     def test_a_task_started_on_the_chiefs_word_rides_along_with_its_news(self):
         self.bp("up")
         chief = self.chief()
@@ -202,6 +220,8 @@ class ChiefAnswersTest(ChiefNewsCase):
     def test_say_chief_from_a_pane_coordinating_two_repos_names_the_one_whose_folder_it_runs_in(self):
         shop = self.coordinating_two()
         chief = self.chief()
+        self.bp_in(chief, "say", "--repo", str(self.repo), "how is proj?")
+        self.bp_in(chief, "say", "--repo", str(shop), "how is the shop?")
         self.in_pane("blk1", self.repo, "say", "--chief", "About proj")
         (shop / "sub").mkdir()
         self.in_pane("blk1", shop / "sub", "say", "--chief", "About shop")
@@ -213,6 +233,7 @@ class ChiefAnswersTest(ChiefNewsCase):
         refused = self.in_pane("blk1", self.tmp, "say", "--chief", "About what?", ok=False).stderr
         self.assertIn("this pane coordinates 2 repositories (proj, shop), and this folder is in none of them: give "
                       f"the one you mean, --repo {self.repo} or --repo {shop}", refused)
+        self.bp_in(chief, "say", "--repo", str(shop), "and now?")
         self.in_pane("blk1", self.tmp, "say", "--chief", "--repo", str(shop), "Named")
         self.assertEqual(self.replies()[-1]["repo"], "shop")
         self.assertEqual(len(self.replies()), 3)
@@ -228,7 +249,7 @@ class ChiefAnswersTest(ChiefNewsCase):
 
     def test_a_pane_coordinating_one_repo_still_says_from_any_folder(self):
         self.bp("up")
-        self.chief()
+        self.bp_in(self.chief(), "say", "how is it going?")
         self.in_pane("blk1", self.tmp, "say", "--chief", "From outside")
         self.assertEqual(self.replies()[0]["repo"], "proj")
 
@@ -308,6 +329,9 @@ class AgyChiefAnswersTest(ChiefNewsCase):
         self.stop("c0ffee-1", transcript)
         self.bp("_event", "blk1", "idle")
         self.assertEqual(len(self.replies()), 1)
+        self.assertIn("not sent to the chief: it waits on no answer of c1's",
+                      self.bp_in("blk1", "say", "--chief", "The job is done", ok=False).stderr)
+        self.bp_in(chief, "say", "then run the long job")
         self.bp_in("blk1", "say", "--chief", "The job is done")
         self.assertEqual([(r["how"], r["asked"]) for r in self.replies()], [("turn", ["review Rex's changelogs"]),
                                                                              ("sent", [])])
