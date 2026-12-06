@@ -4,7 +4,7 @@
 
 const NEWS = {
   heading: /^news from (\d+) repositor(?:y|ies) since (.+):$/,
-  repoLine: /^([\w.-]+): (.*)$/,
+  repoLine: /^(.+?): (.*)$/,
   task: /\b[A-Z]+-\d+\b/g,
   lead: /^(?:For the coordinator: |After [A-Z]+-\d+: )?[A-Z]+-\d+\b|^c\d+ /,
   quote: /^(c\d+) (sent|answered) the chief: (.*)$/,
@@ -15,7 +15,7 @@ const NEWS = {
   diff: /^(?:--- |\+\+\+ |@@ )/,
   inline: /(`[^`\n]+`)|(?<![\w.~:/-])((?:~|\/)[\w.@+~-]*(?:\/[\w.@+~-]+)+)/g,
   kinds: [
-    ["needs", /needs the person|asks for changes|is blocked at a prompt|is at a prompt|^For the coordinator:/],
+    ["needs", /needs the person|asks for changes|is blocked at a prompt|is at a [\w ]*prompt|^For the coordinator:/],
     ["ready", /^[A-Z]+-\d+ is ready\b/],
     ["done", /^[A-Z]+-\d+ (?:accepted|finished|closed|approved by review\b.*\bauto-accepted)\b/],
     ["started", /^[A-Z]+-\d+ (?:started|is working again)\b/],
@@ -108,10 +108,10 @@ function newsItem(item, sel) {
   const shape = newsShape(item.text || ""), repo = isChief(sel) ? "" : sel.repo;
   const repos = [...new Set(shape.entries.map((e) => e.repo).filter(Boolean))];
   const from = () => h("span", { class: "from", "data-copy": "" }, "bullpen");
-  const tag = (e) => (repos.length > 1 && e.repo ? h("span", { class: "repo", "data-copy": `${e.repo}: ` }, e.repo) : "");
+  const tag = (e) => (shape.head.n > 1 && e.repo ? h("span", { class: "repo", "data-copy": `${e.repo}: ` }, e.repo) : "");
   if (!shape.head) return h("div", { class: "news" }, newsRow(shape.entries[0], `${item.id}/0`, repo, from()));
   const rowsEl = shape.entries.map((e, i) => newsRow(e, `${item.id}/${i}`, repo, tag(e)));
-  const words = repos.length === 1 ? `news from ${repos[0]} since ${shape.head.since}` : shape.head.raw.replace(/:$/, "");
+  const words = shape.head.n === 1 && repos.length === 1 ? `news from ${repos[0]} since ${shape.head.since}` : shape.head.raw.replace(/:$/, "");
   return h("div", { class: "news digest" }, h("div", { class: "nh", "data-copy": shape.head.raw }, from(), h("span", {}, words)), rowsEl);
 }
 

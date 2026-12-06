@@ -14,6 +14,7 @@ const DIGEST = [
   "  and a line after it",
   "  (3 more lines; the whole reply: `bullpen chief replies R3`)",
   "orchard: OR-12 started (OR-11 was accepted)",
+  "orchard: OR-12 is at a permission prompt: Allow rm?",
   "orchard: a line of a shape nobody knows",
 ].join("\n");
 const ONE = "news from 1 repository since 7:00 PM:\nbullpen: BP-34 started\nbullpen: BP-33 needs the person: which folder?";
@@ -35,7 +36,7 @@ const copyOf = (sel) => {
 module.exports = {
   "A digest from several repositories: a row a line, each with its repository, its mark, its task's link and its details": async (t) => {
     const v = await t.open("#mission", chief(DIGEST));
-    await v.sees("drawn", () => document.querySelectorAll(".news .nl").length, 6);
+    await v.sees("drawn", () => document.querySelectorAll(".news .nl").length, 7);
     t.is("the heading", await v.text(".news .nh"), "bullpennews from 2 repositories since 6:54 PM");
     t.is("the rows", await v.run(rowsOf), [
       { kind: "k-done", repo: "bullpen", words: "BP-30 accepted", details: ["merged PR #144, rebase"], links: ["#bullpen/BP-30"] },
@@ -44,6 +45,7 @@ module.exports = {
         details: ["findings in BP-26.review-2.findings.md", "risk: medium · 593 lines in 9 files"], links: ["#bullpen/BP-26"] },
       { kind: "quote", repo: "orchard", words: "c1 to the chief", details: ["3 more lines; the whole reply: bullpen chief replies R3"], links: [] },
       { kind: "k-started", repo: "orchard", words: "OR-12 started", details: ["OR-11 was accepted"], links: ["#orchard/OR-12"] },
+      { kind: "k-needs", repo: "orchard", words: "OR-12 is at a permission prompt: Allow rm?", details: [], links: ["#orchard/OR-12"] },
       { kind: "k-plain", repo: "orchard", words: "a line of a shape nobody knows", details: [], links: [] },
     ]);
     t.is("the words in the page's text face, a path in the monospace one", await v.run(() => {
@@ -70,6 +72,18 @@ module.exports = {
       return [el.querySelectorAll(".nl").length, el.querySelector(".from").textContent, el.querySelector(".words").textContent,
         [...el.querySelectorAll(".dt > span")].map((d) => d.textContent), el.querySelector(".nmore").textContent, el.querySelector(".nl").className];
     }), [1, "bullpen", "BP-26 is ready: Board polish", ["1 commit, local branch", "risk: low"], "a line of its own", "nl k-ready"]);
+  },
+
+  "A digest from several repositories is headed as several, whatever their names": async (t) => {
+    const f = withChief("idle");
+    f.repos[1].name = "my app";
+    const v = await t.open("#mission", chief("news from 2 repositories since 6:54 PM:\nmy app: OR-12 started\nbullpen: BP-34 started", { fleet: f }));
+    await v.sees("drawn", () => document.querySelectorAll(".news .nl").length, 2);
+    t.is("the heading", await v.text(".news .nh"), "bullpennews from 2 repositories since 6:54 PM");
+    t.is("the rows", await v.run(rowsOf), [
+      { kind: "k-started", repo: "my app", words: "OR-12 started", details: [], links: ["#my%20app/OR-12"] },
+      { kind: "k-started", repo: "bullpen", words: "BP-34 started", details: [], links: ["#bullpen/BP-34"] },
+    ]);
   },
 
   "A coordinator's message to the chief is clamped, and more opens it, kept over a redraw": async (t) => {
@@ -100,7 +114,7 @@ module.exports = {
 
   "Copying a card gives its text as it came: whole lines and whole paths": async (t) => {
     const v = await t.open("#mission", chief(DIGEST));
-    await v.sees("drawn", () => document.querySelectorAll(".news .nl").length, 6);
+    await v.sees("drawn", () => document.querySelectorAll(".news .nl").length, 7);
     t.is("the whole card", await v.run(copyOf, ".news"), DIGEST);
     t.is("a path alone", await v.run(copyOf, ".news .path"), PATH);
     t.is("a row and part of the next", await v.run(() => {
