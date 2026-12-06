@@ -81,7 +81,8 @@ struct SectionRows: View {
     var selects = false
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var showDone = false
+
+    private var showDone: Bool { model.doneOpen.contains(section.id) }
 
     var body: some View {
         Section {
@@ -118,7 +119,9 @@ struct SectionRows: View {
 
     private var doneRow: some View {
         Button {
-            withAnimation(reduceMotion ? nil : .spring(duration: 0.25, bounce: 0)) { showDone.toggle() }
+            withAnimation(reduceMotion ? nil : .spring(duration: 0.25, bounce: 0)) {
+                if showDone { model.doneOpen.remove(section.id) } else { model.doneOpen.insert(section.id) }
+            }
         } label: {
             HStack {
                 Text("Done · \(section.done.count)").foregroundStyle(Theme.ink2)

@@ -16,7 +16,7 @@ Mac, are in [`ios/DESIGN.md`](../ios/DESIGN.md).
   are, in the inbox and the sidebar alike; its wash and its selection outline are inside it.
 - **Repositories**: a section for each coordinator with its tasks under it, in the sidebar's
   order (needs you, stopped, ready or finished, in review, working, the coordinator's, queued),
-  and Done, closed, its chevron the weight of a row's.
+  and Done, closed until you open it, its chevron the weight of a row's.
 - **Chats** of a worker, a reviewer, a coordinator and the chief, with every item kind
   (`core/src/chat/items.rs`): the brief as a pill, your messages and the coordinator's and
   the chief's as bubbles (a paste folded to its line count), news lines (a `` `span` `` in one

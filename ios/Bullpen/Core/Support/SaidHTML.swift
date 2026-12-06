@@ -42,16 +42,27 @@ enum SaidHTML {
 
     static func codeSpans(_ text: String) -> [Run] {
         var out: [Run] = []
+        var plain = ""
         var rest = Substring(text)
         while let open = rest.firstIndex(of: "`") {
+            plain += rest[..<open]
             let after = rest[rest.index(after: open)...]
-            guard let close = after.firstIndex(of: "`"), close > after.startIndex, !after[..<close].contains("\n")
-            else { break }
-            if open > rest.startIndex { out.append(Run(text: String(rest[..<open]))) }
-            out.append(Run(text: String(after[..<close]), code: true))
-            rest = after[after.index(after: close)...]
+            let line = after.prefix { $0 != "\n" }
+            if after.first == "`" {
+                plain += "``"
+                rest = after.dropFirst()
+            } else if let close = line.firstIndex(of: "`") {
+                if !plain.isEmpty { out.append(Run(text: plain)) }
+                plain = ""
+                out.append(Run(text: String(after[..<close]), code: true))
+                rest = after[after.index(after: close)...]
+            } else {
+                plain += "`"
+                rest = after
+            }
         }
-        if !rest.isEmpty { out.append(Run(text: String(rest))) }
+        plain += rest
+        if !plain.isEmpty { out.append(Run(text: plain)) }
         return out
     }
 

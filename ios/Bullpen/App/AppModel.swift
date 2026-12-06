@@ -1,6 +1,6 @@
 // What the app shares: the server, the snapshot, the chats it keeps, what's selected (one
-// selection for the folded and the unfolded layout), the drafts, the event streams, and
-// the slow actions it started.
+// selection for the folded and the unfolded layout), which Done sections are open, the
+// drafts, the event streams, and the slow actions it started.
 import Foundation
 import Observation
 import SwiftUI
@@ -37,6 +37,7 @@ final class AppModel {
     private(set) var toast: Toast?
     private(set) var running: [String: Running] = [:]
     var forceAsk: AgentRef?
+    var doneOpen: Set<String> = []
 
     struct Toast: Equatable, Identifiable {
         let id = UUID()
