@@ -12,7 +12,9 @@
 --
 -- What Rex can do is found once, when the adapter is made: `rex.block` callable (1.0.2's
 -- handles, with the terminal's `input` and `format`'s `area`) and `rex.exec.session`.
--- Handles are kept per block for the adapter's life (the watcher's), until `forget`.
+-- Handles are kept per block ID for the adapter's life (the watcher's), with what each
+-- target (an ID or a label) resolved to; `forget` drops a block's handle and every target
+-- that led to it, so a label taken by a new pane is resolved again.
 -- A name with `guess102` in it is a shape not yet checked against a real 1.0.2 server.
 
 local M = {}
@@ -44,7 +46,7 @@ function M.new(rx)
       session_exec = type(rx.exec) == "table" and rx.exec.session ~= nil,
     },
   }
-  local handles = {}
+  local handles, ids = {}, {}
 
   local function resolved_old(target)
     local r = rx.call("target.resolve", { kinds = { "block" }, queries = { target } })
@@ -56,14 +58,17 @@ function M.new(rx)
   end
 
   function A.resolve_block(target)
-    if handles[target] then return handles[target] end
+    local known = ids[target] and handles[ids[target]]
+    if known then return known end
     local b, why
     if A.has.handles then
       b, why = rx.block(target)
     else
       b, why = resolved_old(target)
     end
-    if b then handles[target] = b end
+    if b then
+      ids[target], handles[b.id] = b.id, b
+    end
     return b, why
   end
 
@@ -111,6 +116,9 @@ function M.new(rx)
 
   function A.forget(block)
     handles[block] = nil
+    for target, id in pairs(ids) do
+      if id == block then ids[target] = nil end
+    end
   end
 
   return A

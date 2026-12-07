@@ -52,7 +52,7 @@ fn main() {
 
 fn run(a: &[String]) -> Res<()> {
     let d = fake_dir()?;
-    if a.iter().any(|x| x == "--help") {
+    if a.iter().take_while(|x| *x != "--").any(|x| x == "--help") {
         return help(&d, a);
     }
     append(&d.join("rex.log"), &dumps(&json!(a)))?;
