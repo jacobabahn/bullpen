@@ -65,8 +65,9 @@ old news is never printed again.
 
 ## A line typed whose Enter failed
 
-Rex types a line and presses Enter in two steps (`rex send`, then `rex send-key enter`).
-When the first fails, nothing was typed: the line goes back in the outbox, with those
+On Rex 1.0.1, Rex types a line and presses Enter in two steps (`rex send`, then `rex send-key
+enter`); a Rex with `rex send --submit` does both as one, so only the first case below can
+happen there ([Rex](rex.md#typing-into-a-pane)). When the first fails, nothing was typed: the line goes back in the outbox, with those
 after it, and is typed again later. When only Enter fails, the line is in the
 coordinator's input box already, and it is never typed again: it waits at the head of
 the outbox, marked as typed (news that comes meanwhile goes after it, and a marked line

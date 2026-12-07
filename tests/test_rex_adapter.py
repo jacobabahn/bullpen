@@ -6,7 +6,7 @@ import json
 import shutil
 import unittest
 
-from support import setUpModule, tearDownModule, ROOT, BullpenTest  # a temp folder for each module
+from support import setUpModule, tearDownModule, ROOT, BullpenTest
 from test_watcher import run_lua
 
 
@@ -31,8 +31,8 @@ class RexAdapterTest(BullpenTest):
         self.assertEqual(json.loads(self.rex("features").stdout),
                          {"new_cli": True, "submit": True, "partial_reads": True, "session_exec": True})
         helps = (self.fake / "help.log").read_text().splitlines()
-        self.assertEqual([json.loads(h) for h in helps], [["send", "--help"]] * 2)  # one a run
-        self.assertEqual(self.rex_calls(), [])  # the server isn't asked
+        self.assertEqual([json.loads(h) for h in helps], [["send", "--help"]] * 2, "once a run")
+        self.assertEqual(self.rex_calls(), [], "the server isn't asked")
 
     def test_on_1_0_1_a_message_is_typed_then_entered(self):
         self.assertEqual(self.rex("submit", self.blk, "fix it\r\n").stdout, "entered\n")
@@ -69,7 +69,7 @@ class RexAdapterTest(BullpenTest):
         self.assertEqual(live, "".join(f"line {n}\n" for n in range(7, 31)))
         call = [a for a in self.rex_calls() if a[:2] == ["block", "call"]][-1]
         self.assertEqual(json.loads(call[-1]), {"format": "text", "area": {"from": {"tag": "active", "x": 0, "y": 0}}})
-        self.assertEqual(self.rex("all", self.blk).stdout, screen + "\n")  # all is still rex capture
+        self.assertEqual(self.rex("all", self.blk).stdout, screen + "\n", "all is still rex capture")
 
     def test_a_pane_is_resolved_by_its_id_or_its_label(self):
         found = json.loads(self.rex("resolve", self.blk).stdout)

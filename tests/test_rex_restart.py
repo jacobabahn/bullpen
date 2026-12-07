@@ -1,7 +1,7 @@
 """A Rex restart that keeps block IDs and resumes Claude Code (Rex 1.0): panes start as
 their program itself with bullpen's env given to Rex, `up` leaves a resumed pane alone
 and closes and restarts one Rex brought back as a bare shell (cli/src/go/relink.rs,
-cli/src/rex.rs `still_running`). Relink by label after a restart that changed the IDs
+cli/src/rex/mod.rs `still_running`). Relink by label after a restart that changed the IDs
 is test_news's."""
 
 import json

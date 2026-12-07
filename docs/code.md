@@ -371,7 +371,7 @@ review's, beside the reviewer's), written by `Agent::record`; a record without o
 on Rex, so older task files read as they did. `host::for_new` picks the host a new
 agent starts on (always Rex for now).
 
-The rest stays Rex's and calls `cli/src/rex.rs` itself: panes and their placements
+The rest stays Rex's and calls `cli/src/rex/` itself: panes and their placements
 (above), boards, diff panes, the watcher, mission control, `go` and the hide key (they
 move between Rex panes, boards included), finding panes again after a Rex restart
 (`go/relink.rs`), starting a coordinator (`up`), notifications sent through a pane's
@@ -386,6 +386,10 @@ passes `-s "$REX_BLOCK"`. Only when
 there's no `REX_BLOCK`, or Rex can't find it, is `REX_SESSION` used, as an older Rex
 set it. Every command that works in "the session you're in" (`up`, `chief up --here`,
 `go`'s relink, `pick --pane`, `tour --pane`, mission control's diff pane) goes through it.
+
+Every `rex` the command line runs goes through `cli/src/rex/`, and the Lua that Rex runs
+talks to panes through `lua/adapter.lua`: docs/rex.md lists each place and what Rex 1.0.2
+changes there.
 
 To add a host: implement `Host` in a file of its own in `cli/src/host/` (Rex's is
 `rex.rs`), add it to `host::named`, and have `for_new` start agents on it when it

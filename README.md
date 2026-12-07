@@ -128,6 +128,7 @@ Requirements:
 - [Antigravity](docs/antigravity.md): `agy` as a worker, reviewer, coordinator or tour agent, and what of it has been tried
 - [Doctor](docs/doctor.md): what `bullpen doctor` checks and fixes
 - [Rex restarts](docs/rex-restarts.md): what comes back after a Rex restart, and what `bullpen up` does then
+- [Rex](docs/rex.md): every place bullpen talks to Rex, and the Rex 1.0.2 features it uses where Rex has them
 - [Several coordinators](docs/several-coordinators.md): running more than one coordinator in a repo
 - [Several repositories](docs/several-repositories.md): working across multiple repos
 - [Mission control](docs/mission.md): every repository on one screen (`cmd+;` `m`)
