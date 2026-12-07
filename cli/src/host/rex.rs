@@ -6,10 +6,10 @@
 use super::steer::{Ask, Now};
 use super::{Agent, Hold, Host, Running, Sent, State, Turn, SETTLE};
 use crate::rex;
-use crate::screen::prompt::{read_prompt, Prompt};
-use crate::screen::queue::in_shell_mode;
+use crate::screen::prompt::{read_prompt, read_prompt_on_screen, Prompt};
+use crate::screen::queue::{in_shell_mode, whole_input_box};
 use crate::screen::spinner::{spinner_in, Doing, Spinner};
-use crate::screen::{agy, compacting_in, screen_state, shell_running};
+use crate::screen::{agy, compacting_in, screen_state, shell_running, FOOTER_LINES, STATE_LINES};
 use bullpen_core::json::{py_str, truthy, Obj};
 use bullpen_core::timeutil::seconds_since;
 use bullpen_core::{fail, Repo, Res};
@@ -69,6 +69,20 @@ fn turn_of(r: &Obj, screen: &str) -> Turn {
     })
 }
 
+fn box_screen(a: &Agent) -> Res<String> {
+    match a.agy {
+        true => rex::capture_vt(&a.within, &a.id),
+        false => rex::capture_vt_enough(&a.within, &a.id, whole_input_box),
+    }
+}
+
+fn tail(a: &Agent, enough: impl Fn(&str) -> bool) -> Res<String> {
+    match a.agy {
+        true => rex::screen(&a.within, &a.id),
+        false => rex::screen_enough(&a.within, &a.id, enough),
+    }
+}
+
 /// What its screen shows it doing.
 fn state_in(a: &Agent, text: &str) -> Option<&'static str> {
     match a.agy {
@@ -100,7 +114,7 @@ impl Host for Rex {
     }
 
     fn tell(&self, a: &Agent, msg: &str) -> Res<Option<String>> {
-        if in_shell_mode(&rex::capture_vt(&a.within, &a.id)?) {
+        if in_shell_mode(&box_screen(a)?) {
             return Ok(Some(SHELL_MODE.into()));
         }
         rex::type_into(&a.within, &a.id, msg)
@@ -111,10 +125,10 @@ impl Host for Rex {
     }
 
     fn type_message(&self, a: &Agent, msg: &str) -> Res<Sent> {
-        if in_shell_mode(&rex::capture_vt(&a.within, &a.id)?) {
+        if in_shell_mode(&box_screen(a)?) {
             return fail(SHELL_MODE);
         }
-        match rex::type_in(&a.within, &a.id, msg)? {
+        match rex::submit(&a.within, &a.id, msg)? {
             rex::Typing::Entered => Ok(Sent::Entered),
             rex::Typing::NotTyped(why) => fail(format!("couldn't type into its pane: {why}")),
             rex::Typing::NotEntered(why) => Ok(Sent::NotEntered(why)),
@@ -122,7 +136,7 @@ impl Host for Rex {
     }
 
     fn typed_in_box(&self, a: &Agent) -> Res<Option<String>> {
-        let screen = rex::capture_vt(&a.within, &a.id)?;
+        let screen = box_screen(a)?;
         Ok(match a.agy {
             true => agy::typed_in(&screen),
             false if in_shell_mode(&screen) => None,
@@ -182,7 +196,7 @@ impl Host for Rex {
                     age,
                 }
             }
-            None => match state_in(a, &self.read(a)?) {
+            None => match state_in(a, &tail(a, |t| rex::has_filled_lines(t, STATE_LINES))?) {
                 Some(state) => bare(state),
                 None => return Ok(None),
             },
@@ -200,11 +214,11 @@ impl Host for Rex {
         if compacting_in(msg, "") {
             return Ok(true);
         }
-        Ok(compacting_in("", &self.read(a)?))
+        Ok(compacting_in("", &tail(a, |t| rex::has_filled_lines(t, STATE_LINES))?))
     }
 
     fn shell_running(&self, a: &Agent) -> Res<bool> {
-        let text = self.read(a)?;
+        let text = tail(a, |t| t.lines().count() >= FOOTER_LINES)?;
         Ok(match a.agy {
             true => agy::task_running(&text),
             false => shell_running(&text),
@@ -212,11 +226,15 @@ impl Host for Rex {
     }
 
     fn question(&self, a: &Agent) -> Res<Option<Prompt>> {
-        let text = self.read(a)?;
-        Ok(match a.agy {
-            true => agy::read_menu(&text),
-            false => read_prompt(&text),
-        })
+        if a.agy {
+            return Ok(agy::read_menu(&self.read(a)?));
+        }
+        if let Some(screen) = rex::read_screen(&a.within, &a.id, rex::Format::Text)? {
+            if let Some(found) = read_prompt_on_screen(&screen) {
+                return Ok(found);
+            }
+        }
+        Ok(read_prompt(&self.read(a)?))
     }
 
     /// Press the option's key, as the person would in its pane.
@@ -250,7 +268,7 @@ impl Host for Rex {
     }
 
     fn holds(&self, a: &Agent) -> Res<Option<Hold>> {
-        let screen = rex::capture_vt(&a.within, &a.id)?;
+        let screen = box_screen(a)?;
         Ok(match a.agy {
             true if agy::shows_menu(&screen) => Some(Hold::Menu),
             true => agy::has_draft(&screen).then_some(Hold::Draft),

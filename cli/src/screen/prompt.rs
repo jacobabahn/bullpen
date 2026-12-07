@@ -133,6 +133,35 @@ pub fn prompt_top<S: AsRef<str>>(lines: &[S], i: usize) -> usize {
 /// menu's "Type something." is left out: it wants typing in the pane. Its id: prompt_id
 /// of the question, what's above it and its options.
 pub fn read_prompt(text: &str) -> Option<Prompt> {
+    match prompt_in(text) {
+        Found::Whole(p) | Found::FromTop(p) => Some(p),
+        Found::None | Found::MaybeAbove => None,
+    }
+}
+
+enum Found {
+    None,
+    Whole(Prompt),
+    FromTop(Prompt),
+    MaybeAbove,
+}
+
+pub fn read_prompt_on_screen(screen: &str) -> Option<Option<Prompt>> {
+    match prompt_in(screen) {
+        Found::None => Some(None),
+        Found::Whole(p) => Some(Some(p)),
+        Found::FromTop(_) | Found::MaybeAbove => None,
+    }
+}
+
+fn found(p: Prompt, top: usize) -> Found {
+    match top {
+        0 => Found::FromTop(p),
+        _ => Found::Whole(p),
+    }
+}
+
+fn prompt_in(text: &str) -> Found {
     let mut lines: Vec<String> = splitlines(text).into_iter().map(unboxed).collect();
     while lines.last().is_some_and(|l| strip(l).is_empty()) {
         lines.pop();
@@ -143,18 +172,20 @@ pub fn read_prompt(text: &str) -> Option<Prompt> {
     let end = &filled[filled.len().saturating_sub(HINT_LINES)..];
     let shell_mode = |&i: &usize| i > 0 && lines[i].starts_with('!') && strip(&lines[i - 1]).ends_with('─');
     if end.iter().any(shell_mode) {
-        return None; // the agent's own input box, as below
+        return Found::None; // the agent's own input box, as below
     }
     for &i in end.iter().rev() {
         if is_yes_no(&lines[i]) {
             let options = vec![("y".into(), "Yes".into()), ("n".into(), "No".into())];
-            let id = prompt_id(&lines[prompt_top(&lines, i)..=i]);
-            return Some(Prompt {
+            let top = prompt_top(&lines, i);
+            let id = prompt_id(&lines[top..=i]);
+            let p = Prompt {
                 question: strip(&lines[i]).into(),
                 options,
                 id,
                 chosen: None,
-            });
+            };
+            return found(p, top);
         }
     }
     // the last option, with at most a few hint lines under it, and no input box
@@ -165,13 +196,13 @@ pub fn read_prompt(text: &str) -> Option<Prompt> {
             break;
         }
         if lstrip(&lines[i]).starts_with(['❯', '›']) {
-            return None; // the agent's own input box: it isn't asking
+            return Found::None; // the agent's own input box: it isn't asking
         }
         if filled.len() - k > HINT_LINES {
-            return None;
+            return Found::None;
         }
     }
-    let last = last?;
+    let Some(last) = last else { return Found::None };
     let (mut options, mut marked, mut question, mut top) = (Vec::new(), false, None, 0);
     let mut indent = option(&lines[last]).map_or(0, |o| o.0);
     for i in (0..=last).rev() {
@@ -193,16 +224,20 @@ pub fn read_prompt(text: &str) -> Option<Prompt> {
     }
     options.reverse();
     if !marked || options.iter().enumerate().any(|(n, (k, _))| *k != (n + 1).to_string()) {
-        return None; // a numbered list in what the agent wrote, not a menu
+        return match question {
+            None => Found::MaybeAbove,
+            Some(_) => Found::None, // a numbered list in what the agent wrote, not a menu
+        };
     }
     options.retain(|(_, label)| !label.starts_with("Type something"));
     let id = prompt_id(&lines[top..=last]);
-    Some(Prompt {
+    let p = Prompt {
         question: question.unwrap_or_default(),
         options,
         id,
         chosen: None,
-    })
+    };
+    found(p, top)
 }
 
 #[cfg(test)]

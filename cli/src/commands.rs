@@ -105,6 +105,7 @@ pub const COMMANDS: &[Command] = &[
     c("_gone", INTERNAL, "", crate::events::cmd_gone),
     c("_suggestion", INTERNAL, "", crate::suggestion::cmd_suggestion),
     c("_turn", INTERNAL, "", crate::turn::cmd_turn),
+    c("_rex", INTERNAL, "", crate::rex::cmd::cmd_rex),
     c("_nop", INTERNAL, "", cmd_nop),
     c("_commands", INTERNAL, "", cmd_commands),
 ];

@@ -14,10 +14,10 @@
 
 use crate::agents::pane;
 use crate::news::kind::Kind;
+use crate::rex::{has_filled_lines, read_enough, Format, Read};
 use bullpen_core::json::{self, obj, s, Obj};
 use bullpen_core::limit::{self as scopes, scope_in, scope_of};
-use bullpen_core::paths::{is_word, rex, state};
-use bullpen_core::proc::run;
+use bullpen_core::paths::{is_word, state};
 use bullpen_core::repo::Repo;
 use bullpen_core::task::{clip, is_limited, is_waiting, runs_agy, set_status};
 use bullpen_core::text::{is_space, splitlines, squash, strip};
@@ -33,6 +33,7 @@ pub const LIMIT_STATES: [&str; 3] = ["error", "idle", "done"];
 pub const LIMIT_GRACE: f64 = 120.0;
 /// What a limited agent is told once the limit has reset.
 pub const LIMIT_CONTINUE: &str = "The usage limit has reset. Carry on where you stopped.";
+const LIMIT_LINES: usize = 15;
 const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const MONTHS: [&str; 12] = [
     "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
@@ -77,18 +78,17 @@ pub fn limit_text(session: &str, block: &str, state: &str, msg: &str, seen: Opti
     if state == "done" {
         return Ok(None);
     }
-    let mut argv = vec![rex(), "capture".into()];
-    if !session.is_empty() {
-        argv.extend(["-s".into(), session.into()]);
-    }
-    argv.extend(["-b".into(), block.into()]);
-    let p = run(&argv, false)?;
+    let how = Read {
+        format: Format::Text,
+        check: false,
+    };
+    let p = read_enough(session, block, how, |t| has_filled_lines(t, LIMIT_LINES))?;
     let lines: Vec<String> = splitlines(&p.stdout)
         .into_iter()
         .filter(|l| !strip(l).is_empty())
         .map(squash)
         .collect();
-    let lines = &lines[lines.len().saturating_sub(15)..];
+    let lines = &lines[lines.len().saturating_sub(LIMIT_LINES)..];
     for i in (0..lines.len()).rev() {
         if says_limit(&lines[i]) {
             // with the next line: it may have wrapped

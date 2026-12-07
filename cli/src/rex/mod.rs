@@ -1,9 +1,13 @@
-//! Rex: running its commands, and finding (`find_pane`, by ID or label), typing into,
-//! focusing and closing panes; a pane's terminal and program, and the end of its screen
-//! (`screen_end`). An agent on Rex is reached through the host interface (host/rex.rs),
+//! Rex: bullpen's one adapter to it. Every `rex` the command line runs goes through here:
+//! resolving a pane (`resolve_block`, `find_pane` by ID or label in the session's view),
+//! typing into it (`input.rs`: `submit`, `press`), reading it (`read.rs`: `read_screen`,
+//! the live screen; `read_all`, the whole scrollback), running a command on its session's
+//! host (`exec.rs`: `exec_on_session`), and focusing, placing and closing panes, its
+//! terminal and program. What the Rex here can do beyond 1.0.1 is found once a run
+//! (`features.rs`). An agent on Rex is reached through the host interface (host/rex.rs),
 //! which calls these; the Rex-only code (panes, boards, the watcher) calls them itself.
 //! A session or block that Python has as None is "" here: Rex is given `-s` only for a
-//! session there is.
+//! session there is. docs/rex.md lists each place bullpen talks to Rex.
 //!
 //! A pane Rex starts doesn't inherit bullpen's environment: its settings (`state_env`,
 //! BULLPEN_BOARD too, so a board runs the program doctor and `up` expect of it) go to Rex
@@ -23,11 +27,23 @@ use bullpen_core::fail::Res;
 use bullpen_core::json::{py_str, s, truthy, Obj};
 use bullpen_core::paths::rex;
 use bullpen_core::proc::{run, Done};
-pub use bullpen_core::rex::session_here;
+pub use bullpen_core::rex::{resolve_block, session_here};
 use bullpen_core::task::is_antigravity;
 use bullpen_core::Repo;
+pub use exec::exec_on_session;
+pub use input::{press, rex_send, submit, type_into, Typing};
+pub use read::{
+    capture_vt, capture_vt_enough, forward_as_spaces, has_filled_lines, read_all, read_enough, read_screen, screen,
+    screen_end, screen_enough, without_sgr, Format, Read,
+};
 use serde_json::{json, Value};
 use std::path::Path;
+
+pub mod cmd;
+pub mod exec;
+pub mod features;
+pub mod input;
+pub mod read;
 
 /// rex, the words before, `-s session` when there's one, then the words after.
 fn rex_argv(session: &str, before: &[&str], after: &[&str]) -> Vec<String> {
@@ -52,65 +68,54 @@ pub fn alive(session: &str, block: &str) -> Res<bool> {
 }
 
 pub fn answers() -> Res<bool> {
-    Ok(run(&[rex().as_str(), "server", "status", "--json"], false)?.ok())
+    Ok(server_status()?.ok())
 }
 
-/// Type text into a terminal (no Enter).
-pub fn rex_send(session: &str, block: &str, text: &str) -> Res<()> {
-    run(&rex_argv(session, &["send"], &["-b", block, "--", text]), true)?;
-    Ok(())
+pub fn server_status() -> Res<Done> {
+    run(&[rex().as_str(), "server", "status", "--json"], false)
 }
 
-/// Press keys in a pane, one after another. None if it went through, else why not.
-pub fn press(session: &str, block: &str, keys: &[String]) -> Res<Option<String>> {
-    let mut after = vec!["-b", block];
-    after.extend(keys.iter().map(String::as_str));
-    let p = run(&rex_argv(session, &["send-key"], &after), false)?;
-    Ok((!p.ok()).then(|| why_not(&p, "")))
+pub fn actions() -> Res<Done> {
+    run(&[rex().as_str(), "actions", "--json"], false)
 }
 
-/// Why typing into a pane failed, in a line, never with what was typed.
-fn why_not(p: &Done, msg: &str) -> String {
-    let said = bullpen_core::text::squash(if p.stderr.is_empty() { &p.stdout } else { &p.stderr });
-    let quotes = msg
-        .lines()
-        .map(bullpen_core::text::squash)
-        .any(|l| l.len() >= 4 && said.contains(&l));
-    let why = if said.is_empty() {
-        "typing into its pane failed".into()
-    } else if quotes {
-        "rex refused it (what it said quotes the message)".into()
-    } else {
-        said
-    };
-    bullpen_core::task::clip(&why, 160)
+pub fn reload_config() -> Res<Done> {
+    run(&[rex().as_str(), "config", "reload"], false)
 }
 
-/// Type msg into a pane and press Enter. None if it went through, else why not.
-pub fn type_into(session: &str, block: &str, msg: &str) -> Res<Option<String>> {
-    Ok(match type_in(session, block, msg)? {
-        Typing::Entered => None,
-        Typing::NotTyped(why) | Typing::NotEntered(why) => Some(why),
-    })
+pub struct Split<'a> {
+    pub session: &'a str,
+    pub beside: &'a str,
+    pub ratio: u32,
+    pub label: &'a str,
+    pub cwd: &'a str,
 }
 
-#[derive(Debug, PartialEq)]
-pub enum Typing {
-    Entered,
-    NotTyped(String),
-    NotEntered(String),
-}
-
-pub fn type_in(session: &str, block: &str, msg: &str) -> Res<Typing> {
-    let p = run(&rex_argv(session, &["send"], &["-b", block, "--", msg]), false)?;
-    if !p.ok() {
-        return Ok(Typing::NotTyped(why_not(&p, msg)));
-    }
-    Ok(match press(session, block, &["enter".into()]) {
-        Ok(None) => Typing::Entered,
-        Ok(Some(why)) => Typing::NotEntered(why),
-        Err(e) => Typing::NotEntered(e.to_string()),
-    })
+pub fn rex_split(at: &Split, argv: &[String]) -> Res<String> {
+    let mut cmd: Vec<String> = [
+        rex().as_str(),
+        "split",
+        "--json",
+        "--focus=false",
+        "-s",
+        at.session,
+        "-b",
+    ]
+    .iter()
+    .map(|a| a.to_string())
+    .collect();
+    cmd.extend([at.beside.to_string(), "--split=right".into()]);
+    cmd.extend([
+        "--ratio".into(),
+        at.ratio.to_string(),
+        "--label".into(),
+        at.label.into(),
+    ]);
+    cmd.extend(["-c".into(), at.cwd.into()]);
+    cmd.extend(env_flags());
+    cmd.push("--".into());
+    cmd.extend(argv.iter().cloned());
+    first_block(&run(&cmd, true)?.stdout)
 }
 
 /// Call a Rex server API method; -s fills in session_id. None when it fails or says
@@ -158,11 +163,6 @@ pub fn pane_tty(session: &str, block: &str) -> Res<Option<String>> {
     } else {
         Some(format!("/dev/{tty}"))
     })
-}
-
-/// A pane's screen, as `rex capture --format=vt` gives it (its colours as escape codes).
-pub fn capture_vt(session: &str, block: &str) -> Res<String> {
-    Ok(run(&rex_argv(session, &["capture"], &["-b", block, "--format=vt"]), false)?.stdout)
 }
 
 pub fn state_env() -> Vec<String> {
@@ -448,74 +448,6 @@ pub fn review_label(t: &Obj) -> String {
     format!("bullpen: {} review", s(t, "id"))
 }
 
-/// The last n lines of a pane's screen (Python's lines[-n:]), without the blank ones at
-/// the end. vt keeps its colours, as escape codes; a gap the screen skips over (cursor
-/// forward) is spaces, as a reader of the codes would otherwise run its words together.
-pub fn screen_end(session: &str, block: &str, n: i64, vt: bool) -> Res<Vec<String>> {
-    let before: &[&str] = if vt { &["capture", "--format=vt"] } else { &["capture"] };
-    let mut out = run(&rex_argv(session, before, &["-b", block]), true)?.stdout;
-    if vt {
-        out = forward_as_spaces(&out);
-    }
-    let mut lines: Vec<String> = out.split('\n').map(|l| l.trim_end_matches('\r').to_string()).collect();
-    while lines
-        .last()
-        .is_some_and(|l| bullpen_core::text::strip(&without_sgr(l)).is_empty())
-    {
-        lines.pop();
-    }
-    let len = lines.len() as i64;
-    let start = if n > 0 { len - n } else { -n }.clamp(0, len);
-    Ok(lines.split_off(start as usize))
-}
-
-/// The escape sequences ESC [ <digits> C (cursor forward) as that many spaces (one for none).
-pub fn forward_as_spaces(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(i) = rest.find("\x1b[") {
-        out.push_str(&rest[..i]);
-        let after = &rest[i + 2..];
-        let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-        if after[digits..].starts_with('C') {
-            let n = if digits == 0 {
-                1
-            } else {
-                after[..digits].parse().unwrap_or(usize::MAX)
-            };
-            out.push_str(&" ".repeat(n));
-            rest = &after[digits + 1..];
-        } else {
-            out.push_str("\x1b[");
-            rest = after;
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-/// The text without its colour codes (ESC [ <digits ; :> m).
-pub fn without_sgr(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(i) = rest.find("\x1b[") {
-        out.push_str(&rest[..i]);
-        let after = &rest[i + 2..];
-        let params = after.len()
-            - after
-                .trim_start_matches(|c: char| c.is_ascii_digit() || c == ';' || c == ':')
-                .len();
-        if after[params..].starts_with('m') {
-            rest = &after[params + 1..];
-        } else {
-            out.push_str("\x1b[");
-            rest = after;
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
 /// The JSON a pane's program is, as `rex block call … process` says (its "child"), or
 /// None when Rex can't say.
 pub fn pane_process(session: &str, block: &str) -> Res<Option<Value>> {
@@ -570,23 +502,7 @@ pub fn still_running(session: &str, block: &str, label: &str) -> Res<bool> {
 }
 
 fn inspect(session: &str, block: &str) -> Res<Option<Obj>> {
-    if block.is_empty() {
-        return Ok(None);
-    }
-    let p = run(&rex_argv(session, &["block", "inspect", block], &["--json"]), false)?;
-    if !p.ok() {
-        return Ok(None);
-    }
-    let v: Value = serde_json::from_str(&p.stdout).unwrap_or(Value::Null);
-    Ok(Some(
-        v.get("block").and_then(Value::as_object).cloned().unwrap_or_default(),
-    ))
-}
-
-/// The text on a pane's screen, or "" if Rex can't say.
-pub fn screen(session: &str, block: &str) -> Res<String> {
-    let p = run(&rex_argv(session, &["capture"], &["-b", block]), false)?;
-    Ok(if p.ok() { p.stdout } else { String::new() })
+    Ok(resolve_block(session, block)?.map(|found| found.block))
 }
 
 /// The program's own (root) status record in the pane, as Rex keeps it, or None.

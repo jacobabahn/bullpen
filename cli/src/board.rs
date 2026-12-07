@@ -3,11 +3,9 @@
 
 use crate::args::{value, Arg, Args};
 use crate::coordinators::coordinator_mut;
-use crate::rex::{board_label, env_flags, first_block, pane_process, rex_close};
+use crate::rex::{board_label, pane_process, rex_close, rex_split, Split};
 use bullpen_core::json::{py_str, s, Obj};
-use bullpen_core::paths::rex;
 use bullpen_core::paths::{home, self_bin};
-use bullpen_core::proc::run;
 use bullpen_core::repo::{index_block, repo_root, unindex_block};
 use bullpen_core::{fail, Repo, Res};
 use serde_json::{json, Value};
@@ -46,24 +44,22 @@ pub fn ensure_board(
             old = Some(b.clone());
         }
     }
-    let mut argv: Vec<String> = ["split", "--json", "--focus=false", "-s", session, "-b"]
-        .iter()
-        .map(|a| a.to_string())
-        .collect();
-    argv.insert(0, rex());
-    argv.extend([py_str(c.get("block").unwrap_or(&Value::Null)), "--split=right".into()]);
-    argv.extend(["--ratio".into(), "35".into(), "--label".into(), board_label(repo)]);
-    argv.extend(["-c".into(), repo.root_str()]);
-    argv.extend(env_flags());
-    argv.push("--".into());
+    let beside = py_str(c.get("block").unwrap_or(&Value::Null));
+    let (label, cwd) = (board_label(repo), repo.root_str());
+    let at = Split {
+        session,
+        beside: &beside,
+        ratio: 35,
+        label: &label,
+        cwd: &cwd,
+    };
     let me = vec![
         self_bin().display().to_string(),
         "board".into(),
         "--coordinator".into(),
         cid.into(),
     ];
-    argv.extend(me);
-    let block = first_block(&run(&argv, true)?.stdout)?;
+    let block = rex_split(&at, &me)?;
     if let Some(b) = &b {
         unindex_block(s(b, "block"))?;
     }

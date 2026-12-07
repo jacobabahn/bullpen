@@ -103,23 +103,6 @@ fn a_hooks_command_carries_the_env_itself() {
 }
 
 #[test]
-fn why_typing_failed_never_quotes_the_message() {
-    let done = |err: &str| bullpen_core::proc::Done {
-        code: 2,
-        stdout: String::new(),
-        stderr: err.into(),
-    };
-    let msg = "- first point\n- second point";
-    let why = why_not(
-        &done("Error: unknown shorthand flag: ' ' in - first point\nUsage: ..."),
-        msg,
-    );
-    assert!(!why.contains("first point"), "{why}");
-    assert_eq!(why_not(&done("block blk9 not found"), msg), "block blk9 not found");
-    assert_eq!(why_not(&done(""), msg), "typing into its pane failed");
-}
-
-#[test]
 fn a_pane_is_in_its_shell_only_when_the_shell_is_its_foreground() {
     let p = |child: Value, fg: Value| json!({"child": child, "foreground": fg});
     let bash = json!({"pid": 7, "name": "bash", "argv0": "-bash"});

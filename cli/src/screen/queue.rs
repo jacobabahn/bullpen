@@ -95,6 +95,10 @@ pub fn has_input_box(screen: &str) -> bool {
     input_box(&lines_of(screen)).is_some()
 }
 
+pub fn whole_input_box(screen: &str) -> bool {
+    input_box(&lines_of(screen)).is_some_and(|(top, _)| top > 0)
+}
+
 /// The queue on a captured screen (in colour), or None when it shows none.
 pub fn queue_in(screen: &str) -> Option<Queue> {
     let lines = lines_of(screen);

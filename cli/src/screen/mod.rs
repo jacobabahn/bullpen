@@ -77,10 +77,13 @@ pub fn shell_re_search(line: &str) -> bool {
     false
 }
 
+pub const FOOTER_LINES: usize = 6;
+pub const STATE_LINES: usize = 12;
+
 /// Does Claude Code's footer say a background shell of its own still runs?
 pub fn shell_running(text: &str) -> bool {
     let lines = splitlines(text);
-    lines[lines.len().saturating_sub(6)..]
+    lines[lines.len().saturating_sub(FOOTER_LINES)..]
         .iter()
         .any(|l| shell_re_search(l))
 }
@@ -113,13 +116,14 @@ pub fn stripped_lines(text: &str, n: usize) -> Vec<&str> {
 
 /// Does the status message, or else the screen, say it is compacting?
 pub fn compacting_in(msg: &str, text: &str) -> bool {
-    COMPACTING.iter().any(|w| msg.starts_with(w)) || stripped_lines(text, 12).iter().any(|l| compact_re_match(l))
+    COMPACTING.iter().any(|w| msg.starts_with(w))
+        || stripped_lines(text, STATE_LINES).iter().any(|l| compact_re_match(l))
 }
 
 /// What Claude Code's screen shows: working (a spinner), blocked (a question), idle (its
 /// prompt), or None if it's none of those.
 pub fn screen_state(text: &str) -> Option<&'static str> {
-    let lines = stripped_lines(text, 12);
+    let lines = stripped_lines(text, STATE_LINES);
     if lines.iter().any(|l| l.contains("esc to interrupt")) {
         Some("working")
     } else if lines.iter().any(|l| l.starts_with("Do you want to")) {

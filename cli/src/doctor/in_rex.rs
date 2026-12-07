@@ -4,7 +4,7 @@ use super::{Check, DoctorCheck};
 use crate::watcher::{watcher_copy, watcher_record, watcher_stamp_of};
 use bullpen_core::json::{get, py_str, truthy, Obj};
 use bullpen_core::paths::{home, rex};
-use bullpen_core::proc::{run, which};
+use bullpen_core::proc::which;
 use serde_json::Value;
 
 pub(super) const CHECKS: &[DoctorCheck] = &[KEYS, WATCHER];
@@ -31,7 +31,7 @@ pub fn check_keys() -> Check {
     if which(&r).is_none() {
         return Ok(("skip", "can't tell without rex".into()));
     }
-    let p = run(&[r.as_str(), "actions", "--json"], false)?;
+    let p = crate::rex::actions()?;
     let actions = match serde_json::from_str::<Value>(&p.stdout) {
         Ok(Value::Object(o)) if p.ok() => o.get("actions").and_then(Value::as_array).cloned(),
         _ => None,

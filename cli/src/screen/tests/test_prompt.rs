@@ -111,3 +111,22 @@ fn the_matchers_are_the_regexes() {
     assert_eq!(option("1.x"), None);
     assert_eq!(option("1.   "), None);
 }
+
+#[test]
+fn a_live_screen_says_whether_a_prompt_is_up_only_when_all_of_it_is_there() {
+    let whole = read_prompt_on_screen(CHOICE).expect("its top rule is on the screen");
+    assert_eq!(whole.map(|p| p.id), read_prompt(CHOICE).map(|p| p.id));
+    assert!(matches!(read_prompt_on_screen("all done\n\n❯ \n"), Some(None)));
+    let top_cut = CHOICE.split_once('\n').unwrap().1;
+    assert!(read_prompt(top_cut).is_some());
+    assert!(
+        read_prompt_on_screen(top_cut).is_none(),
+        "what's above may be off the screen"
+    );
+    let marker_cut = CHOICE.split_once("     You prefer tea.\n").unwrap().1;
+    assert!(read_prompt(marker_cut).is_none());
+    assert!(
+        read_prompt_on_screen(marker_cut).is_none(),
+        "its chosen option may be above"
+    );
+}

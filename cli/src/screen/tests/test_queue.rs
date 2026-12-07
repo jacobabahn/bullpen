@@ -291,3 +291,13 @@ fn the_tags_of_pasted_text_are_not_its_words() {
     );
     assert!(!queue_in(&screen("queued")).unwrap().has(" \n"));
 }
+
+#[test]
+fn an_input_box_is_whole_on_a_screen_only_with_its_upper_rule_below_the_top() {
+    let rule = "─".repeat(20);
+    let box_only = format!("{rule}\n❯ hello\n{rule}\n");
+    assert!(has_input_box(&box_only));
+    assert!(!whole_input_box(&box_only), "more of it may be above the screen");
+    assert!(whole_input_box(&format!("● Done\n\n{box_only}")));
+    assert!(!whole_input_box("● Done\n"));
+}

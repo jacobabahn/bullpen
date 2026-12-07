@@ -11,6 +11,9 @@
 -- the text of "working: ...") goes to <state>/doing/<block>.json for the board and
 -- mission control, at most every `doing` seconds a pane (default 3): a file write, no
 -- bullpen call and no news.
+--
+-- It talks to panes through lua/adapter.lua, whose handles it keeps per pane and drops
+-- when the pane closes; it reads and types into none today (docs/rex.md).
 
 local bin = rex.args.bin
 local state_dir = rex.args.state
@@ -21,6 +24,7 @@ local quiet_after = tonumber(rex.args.quiet or "") or 30 -- seconds
 local last = {}
 local here = debug.getinfo(1, "S").source:gsub("^@", ""):gsub("[^/]*$", "")
 local quiet = dofile(here .. "stuck.lua").new()
+local panes = dofile(here .. "adapter.lua").new()
 
 local function safe(s)
   return (s:gsub("[^%w%._%-]", "_"))
@@ -171,6 +175,7 @@ local function gone(ctx, ev)
   local block = ev.block_id or ctx.block_id
   last[block or ""] = nil
   quiet.forget(block or "")
+  panes.forget(block or "")
   forget_doing(block or "")
   if tracked(block) then call("_gone", block) end
 end

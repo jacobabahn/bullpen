@@ -56,7 +56,7 @@ pub fn check_rex() -> Check {
             format!("{r} isn't on PATH: install Rex (https://www.superlogical.com/rex)"),
         ));
     };
-    let p = run(&[r.as_str(), "server", "status", "--json"], false)?;
+    let p = crate::rex::server_status()?;
     if !p.ok() {
         return Ok((
             "fail",

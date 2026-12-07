@@ -23,8 +23,17 @@
 //!   select_fails            `do session.select` fails (no app to show a session)
 //!   lost_<block>            `block inspect --json` can't find it (else it finds a live
 //!                           block, and the pane the command runs in, REX_BLOCK)
+//!   rex_1_0_2               it is Rex 1.0.2: `send --help` lists `--submit`, which pastes
+//!                           and presses Enter as one (`on_enter_<block>` as `send-key`
+//!                           enter would); `block call format` with an `area` gives the
+//!                           live screen (`live_<block>`, else the screen's last LIVE_ROWS
+//!                           lines); and `do -e` with Lua's `rex.exec.session` runs its
+//!                           `argv` here, in `cwd`. Without it `--submit` is an unknown flag,
+//!                           and `format` ignores `area`, as 1.0.1 does
+//!   submit_refused          the server refuses `--submit`, as one older than the CLI would
 //!
 //! A `send` of text that starts with `-` fails without `--` before it, as Rex's own does.
+//! A `--help` goes to help.log, not rex.log: it asks the CLI, not the server.
 //!
 //! It stops early (exit 1, reg.json left as it was) where the Python it replaces raised.
 
@@ -43,6 +52,9 @@ fn main() {
 
 fn run(a: &[String]) -> Res<()> {
     let d = fake_dir()?;
+    if a.iter().any(|x| x == "--help") {
+        return help(&d, a);
+    }
     append(&d.join("rex.log"), &dumps(&json!(a)))?;
     if a.first().is_some_and(|c| c == "send") {
         wait_while_held(&d, opt(a, "-b")?)?;
@@ -62,6 +74,24 @@ fn run(a: &[String]) -> Res<()> {
     let mut rex = Rex { d, alive, reg, r };
     rex.answer(a)?;
     rex.save()
+}
+
+const LIVE_ROWS: usize = 24;
+
+fn help(d: &std::path::Path, a: &[String]) -> Res<()> {
+    append(&d.join("help.log"), &dumps(&json!(a)))?;
+    if a.first().is_some_and(|c| c == "send") {
+        let submit = d.join("rex_1_0_2").exists();
+        let flag = if submit {
+            "      --submit           paste TEXT, then press Enter\n"
+        } else {
+            ""
+        };
+        print(&format!(
+            "Usage:\n  rex send [TEXT] [flags]\n\nOptions:\n  -b, --block BLOCK      send to block BLOCK\n{flag}"
+        ));
+    }
+    Ok(())
 }
 
 fn wait_while_held(d: &std::path::Path, block: &str) -> Res<()> {
@@ -223,6 +253,9 @@ impl Rex {
                 msg: Some(msg),
             });
         }
+        if first == "send" && a.iter().any(|x| x == "--submit") {
+            return self.submit(opt(a, "-b")?);
+        }
         if first == "send-key" {
             let b = opt(a, "-b")?;
             if self.file(&format!("key_fails_{b}")).exists() {
@@ -290,13 +323,11 @@ impl Rex {
             let (b, label) = (arg(a, a.len() - 2)?.to_string(), json!(a[a.len() - 1]));
             self.block_mut(&json!(b))?.insert("label".into(), label);
         } else if first == "capture" {
-            let own = self.file(&format!("screen_{}", opt(a, "-b")?)); // one pane's screen, else every pane's
-            let screen = if own.exists() { own } else { self.file("screen") };
-            print(&if screen.exists() {
-                read_text(&screen)?
-            } else {
-                "line one\nline two\n\n".into()
-            });
+            print(&self.screen_of(opt(a, "-b")?)?);
+        } else if two("block", "call") && a.iter().any(|x| x == "format") {
+            self.format(a)?;
+        } else if two("do", "-e") || (first == "do" && a.iter().any(|x| x == "-e")) {
+            self.lua(a)?;
         } else if two("block", "call") && a.last().map(String::as_str) == Some("process") {
             self.process(opt(a, "-b")?)?;
         } else if two("block", "call") && a.last().map(String::as_str) == Some("program_status") {
@@ -329,6 +360,91 @@ impl Rex {
         } else if two("api", "call") {
             self.api(&a[2..])?;
         }
+        Ok(())
+    }
+
+    fn is_new(&self) -> bool {
+        self.file("rex_1_0_2").exists()
+    }
+
+    fn submit(&self, b: &str) -> Res<()> {
+        if !self.is_new() {
+            return Err(Fail {
+                code: 2,
+                msg: Some("Error: unknown flag: --submit".into()),
+            });
+        }
+        if self.file("submit_refused").exists() {
+            return Err(exit_msg("Error: bad_request: unknown field \"submit\""));
+        }
+        let on = self.file(&format!("on_enter_{b}"));
+        if on.exists() {
+            std::fs::rename(&on, self.file(&format!("screen_{b}"))).map_err(io)?;
+        }
+        Ok(())
+    }
+
+    fn screen_of(&self, b: &str) -> Res<String> {
+        let own = self.file(&format!("screen_{b}"));
+        let screen = if own.exists() { own } else { self.file("screen") };
+        Ok(if screen.exists() {
+            read_text(&screen)?
+        } else {
+            "line one\nline two\n\n".into()
+        })
+    }
+
+    fn format(&self, a: &[String]) -> Res<()> {
+        let b = opt(a, "-b")?;
+        let args = a.last().map(|x| loads(x)).transpose()?.unwrap_or(json!({}));
+        let whole = self.screen_of(b)?;
+        let content = match args.get("area").is_some() && self.is_new() {
+            false => whole,
+            true => {
+                let live = self.file(&format!("live_{b}"));
+                if live.exists() {
+                    read_text(&live)?
+                } else {
+                    let lines: Vec<&str> = whole.split_inclusive('\n').collect();
+                    lines[lines.len().saturating_sub(LIVE_ROWS)..].concat()
+                }
+            }
+        };
+        print(&dumps(&json!({"content": content})));
+        Ok(())
+    }
+
+    fn lua(&self, a: &[String]) -> Res<()> {
+        let code = opt(a, "-e")?;
+        if !code.contains("rex.exec.session") {
+            return Ok(());
+        }
+        if !self.is_new() {
+            return Err(exit_msg("Error: attempt to call a nil value (field 'session')"));
+        }
+        let args = loads(opt(a, "--args")?)?;
+        let argv: Vec<String> = idx(&args, "argv")?
+            .as_array()
+            .ok_or_else(|| broke("argv isn't a list"))?
+            .iter()
+            .map(|x| key(x).map(String::from))
+            .collect::<Res<_>>()?;
+        let (prog, rest) = argv.split_first().ok_or_else(|| broke("no argv"))?;
+        let mut cmd = Command::new(prog);
+        cmd.args(rest);
+        if let Some(cwd) = args.get("cwd").and_then(Value::as_str) {
+            cmd.current_dir(cwd);
+        }
+        let out = cmd.output().map_err(io)?;
+        let code = out.status.code().unwrap_or(-1);
+        let output = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        print(&dumps(
+            &json!({"ok": code == 0, "code": code, "output": output, "timed_out": false}),
+        ));
         Ok(())
     }
 

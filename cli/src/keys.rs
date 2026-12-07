@@ -4,7 +4,7 @@
 
 use crate::args::{flag, Arg, Args};
 use bullpen_core::paths::{home, resolve, rex, self_bin, state, user_home};
-use bullpen_core::proc::{file_hash, run, which};
+use bullpen_core::proc::{file_hash, which};
 use bullpen_core::text::strip;
 use bullpen_core::{fail, Fail, Res};
 use std::io::Write;
@@ -163,7 +163,7 @@ fn install_keys() -> Res<()> {
     if which(&rex()).is_none() {
         return fail("rex isn't on PATH: run `rex config reload` once it is");
     }
-    let p = run(&[rex().as_str(), "config", "reload"], false)?;
+    let p = crate::rex::reload_config()?;
     if !p.ok() {
         let said = strip(if p.stderr.is_empty() { &p.stdout } else { &p.stderr });
         let said = if said.is_empty() { "it said nothing" } else { said };
