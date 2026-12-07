@@ -64,6 +64,7 @@ pub struct Waiter {
     changed: Stamp,
     batch: Option<Stamp>,
     limit_file: PathBuf,
+    runs: bullpen_core::limit::Runs,
     say: fn(&str) -> bool,
 }
 
@@ -81,6 +82,7 @@ impl Waiter {
             changed: at,
             batch: None,
             limit_file: crate::limit::limit_file(),
+            runs: crate::limit_scope::chief_runs(),
             say: say_on_stderr,
         };
         let until = at + chrono::Duration::milliseconds((lasts * 1000.0) as i64);
@@ -148,7 +150,7 @@ impl Waiter {
 
     fn may_wake(&self, w: &Obj, at: Stamp) -> Res<bool> {
         let mut gap = if self.failed { FAILED_GAP } else { WAKE_GAP };
-        if let Some(limit) = crate::limit::limit_in(&self.limit_file, Some(at))? {
+        if let Some((_, limit)) = bullpen_core::limit::holding(&self.limit_file, &self.runs, Some(at))? {
             if json::truthy(limit.get("resets")) {
                 return Ok(false);
             }

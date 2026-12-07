@@ -247,8 +247,8 @@ class StatusTest(BullpenTest):
         """Move the noted reset time (and each task's) ten minutes into the past."""
         import datetime as dt
         past = (dt.datetime.now().astimezone() - dt.timedelta(minutes=10)).isoformat(timespec="seconds")
-        lim = json.loads(self.limit_file().read_text())
-        self.limit_file().write_text(json.dumps({**lim, "resets": past}))
+        lims = json.loads(self.limit_file().read_text())
+        self.limit_file().write_text(json.dumps({scope: {**lim, "resets": past} for scope, lim in lims.items()}))
         for tid in tids:
             path = next((self.tmp / "state").rglob(f"tasks/{tid}.json"))
             t = json.loads(path.read_text())

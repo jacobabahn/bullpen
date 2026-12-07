@@ -12,7 +12,7 @@ pub const NOTIFY: [&str; 3] = ["all", "needs", "off"];
 /// Where a worker's or reviewer's pane can live (panes.py).
 pub const PLACES: [&str; 4] = ["float", "tab", "tabs", "background"];
 
-pub const CHIEF_ASKS: [&str; 8] = [
+pub const CHIEF_ASKS: [&str; 9] = [
     "accept-high",
     "accept-open",
     "accept-unreviewed",
@@ -21,6 +21,7 @@ pub const CHIEF_ASKS: [&str; 8] = [
     "revert",
     "prompt-runs",
     "force",
+    "clear-limit",
 ];
 
 /// Rex's block type for a terminal pane.

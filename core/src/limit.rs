@@ -1,26 +1,81 @@
-//! The usage limit noted in <state>/limit.json (`{"at", "resets", "text"}`, written by the
-//! command line when an agent hits it): whether it is in force now. `start`, the queue
-//! and the waiter go by it, and so does bullpen web's Usage limit panel.
+//! The usage limits noted in <state>/limit.json, by scope (`{"global": {"at", "resets",
+//! "text"}, "fable": {...}}`, written by the command line when an agent hits one), and
+//! whom each holds now. A limit that names a model ("You've hit your Fable limit") holds
+//! only the agents that run on it; any other ("5-hour", "weekly") is "global" and holds
+//! every Claude agent. No Claude limit holds an Antigravity agent. A file of the old
+//! form, one limit with no scope, is read as global. `start`, the queue and the waiters
+//! go by it, and so does bullpen web's Usage limit panel.
 
 use crate::json::{self, s, truthy, Obj};
+use crate::text::upper_first;
 use crate::timeutil::{seconds_since, Stamp};
 use crate::Res;
 use serde_json::Value;
+use std::path::Path;
 
 /// Seconds a limit with no known reset time holds `start` back.
 pub const LIMIT_FORGET: f64 = 5.0 * 3600.0;
+pub const GLOBAL: &str = "global";
+pub const AGY: &str = "antigravity";
+const NOT_MODELS: [&str; 10] = [
+    "usage", "session", "weekly", "daily", "monthly", "hourly", "hour", "spend", "rate", "plan",
+];
 
-/// The limit noted in a file, if it holds at `at`: until its reset, or LIMIT_FORGET.
-pub fn limit_in(file: &std::path::Path, at: Option<Stamp>) -> Res<Option<Obj>> {
-    let lim = match json::read(file) {
-        Ok(Some(Value::Object(o))) => o,
-        Ok(_) => return Ok(None),
-        Err(e) => return crate::fail(e),
+#[derive(Clone, Debug, PartialEq)]
+pub enum Runs {
+    Claude(Option<String>),
+    Agy,
+}
+
+pub fn scope_of(text: &str) -> String {
+    let lower = text.to_lowercase();
+    let Some(from) = lower.find("hit your ").map(|i| i + "hit your ".len()) else {
+        return GLOBAL.into();
     };
-    if lim.is_empty() {
-        return Ok(None);
+    let Some(span) = lower[from..].find("limit").map(|end| &text[from..from + end]) else {
+        return GLOBAL.into();
+    };
+    let model = span.split_whitespace().find(|w| {
+        w.chars().all(|c| c.is_ascii_alphabetic())
+            && w.starts_with(|c: char| c.is_ascii_uppercase())
+            && !NOT_MODELS.contains(&w.to_lowercase().as_str())
+    });
+    model.map_or(GLOBAL.into(), str::to_lowercase)
+}
+
+pub fn applies(scope: &str, runs: &Runs) -> bool {
+    match runs {
+        Runs::Agy => scope == AGY,
+        Runs::Claude(model) => {
+            scope == GLOBAL
+                || model
+                    .as_ref()
+                    .is_some_and(|m| scope != AGY && m.to_lowercase().contains(scope))
+        }
     }
-    Ok(holds(&lim, at).then_some(lim))
+}
+
+pub fn name(scope: &str) -> String {
+    match scope {
+        GLOBAL | "" => "the usage limit".into(),
+        AGY => "Antigravity's limit".into(),
+        model => format!("{}'s limit", upper_first(model)),
+    }
+}
+
+pub fn mark(scope: &str) -> String {
+    match scope {
+        GLOBAL | "" => "Usage limit".into(),
+        AGY => "Antigravity limit".into(),
+        model => format!("{} limit", upper_first(model)),
+    }
+}
+
+pub fn scope_in(lim: &Obj) -> &str {
+    match s(lim, "scope") {
+        "" => GLOBAL,
+        scope => scope,
+    }
 }
 
 pub fn holds(lim: &Obj, at: Option<Stamp>) -> bool {
@@ -29,6 +84,59 @@ pub fn holds(lim: &Obj, at: Option<Stamp>) -> bool {
     } else {
         seconds_since(s(lim, "at"), at) < LIMIT_FORGET
     }
+}
+
+pub fn noted(file: &Path) -> Res<Vec<(String, Obj)>> {
+    let all = match json::read(file) {
+        Ok(Some(Value::Object(o))) => o,
+        Ok(_) => return Ok(Vec::new()),
+        Err(e) => {
+            return crate::fail(format!(
+                "{} doesn't parse ({e}): fix it, or move it away",
+                file.display()
+            ))
+        }
+    };
+    let mut out: Vec<(String, Obj)> = by_scope(all)
+        .into_iter()
+        .filter_map(|(k, v)| match v {
+            Value::Object(o) if !o.is_empty() => Some((k, o)),
+            _ => None,
+        })
+        .collect();
+    out.sort_by_key(|(k, _)| (k != GLOBAL, k.clone()));
+    Ok(out)
+}
+
+fn by_scope(all: Obj) -> Obj {
+    let old = all.values().any(|v| !v.is_object());
+    match old {
+        true => [(GLOBAL.to_string(), Value::Object(all))].into_iter().collect(),
+        false => all,
+    }
+}
+
+pub fn in_force(file: &Path, at: Option<Stamp>) -> Res<Vec<(String, Obj)>> {
+    Ok(noted(file)?.into_iter().filter(|(_, l)| holds(l, at)).collect())
+}
+
+pub fn holding(file: &Path, runs: &Runs, at: Option<Stamp>) -> Res<Option<(String, Obj)>> {
+    Ok(in_force(file, at)?.into_iter().find(|(scope, _)| applies(scope, runs)))
+}
+
+pub fn change<R>(file: &Path, f: impl FnOnce(&mut Obj) -> R) -> Res<R> {
+    let _held = crate::lock::lock(&file.with_extension("json.lock"))?;
+    let mut all: Obj = noted(file)?.into_iter().map(|(k, v)| (k, Value::Object(v))).collect();
+    let r = f(&mut all);
+    if all.is_empty() {
+        match std::fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+    } else {
+        json::write_obj(file, &all)?;
+    }
+    Ok(r)
 }
 
 #[cfg(test)]

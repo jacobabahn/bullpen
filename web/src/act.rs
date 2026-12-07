@@ -278,6 +278,32 @@ pub fn later(item: &str, action: &str) -> Result<Vec<String>, String> {
     }
 }
 
+pub fn limit(scope: &str, action: &str) -> Result<Vec<String>, String> {
+    let named = scope.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && scope.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if !named {
+        return Err(format!(
+            "{scope} isn't a usage limit's scope: they are global, or a model's, like fable"
+        ));
+    }
+    match action {
+        "clear" => Ok(vec!["limit".into(), "--clear".into(), scope.into()]),
+        a => Err(format!(
+            "{a} isn't something the page does to a usage limit: it clears one"
+        )),
+    }
+}
+
+pub fn whose_limit(snapshot: &Value, scope: &str) -> Option<Whose> {
+    let r = snapshot["repos"].as_array()?.first()?;
+    Some(Whose {
+        repo: String::new(),
+        id: format!("limit {scope}"),
+        root: PathBuf::from(r["root"].as_str()?),
+        coordinator: None,
+    })
+}
+
 pub fn up(session: Option<String>) -> Vec<String> {
     let mut v = vec!["up".to_string()];
     v.extend(session.into_iter().flat_map(|s| ["--session".to_string(), s]));

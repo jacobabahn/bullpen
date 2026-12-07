@@ -86,3 +86,7 @@
   .pswitch, .fleet .panel-h .btn { min-height: 44px; }
   .panel-h .icon-btn { width: 44px; }
 }
+.lim { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
+.lim .tt { flex: 1 1 12em; min-width: 0; }
+.lim .q { font-weight: 600; color: var(--amber-ink); }
+.lim .said { color: var(--ink-2); }

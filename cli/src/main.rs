@@ -48,6 +48,8 @@ mod jobs;
 mod keep;
 mod keys;
 mod limit;
+mod limit_cmd;
+mod limit_scope;
 mod line_edit;
 mod mission;
 mod modes;

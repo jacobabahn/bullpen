@@ -221,6 +221,29 @@ fn a_stream_hears_each_ended_action_once() {
 }
 
 #[test]
+fn clear_on_a_usage_limit_is_limit_clear_in_the_first_repository() {
+    let w = whose_limit(&snapshot(), "fable").unwrap();
+    assert_eq!(
+        (w.key(), w.root),
+        ("/limit fable".to_string(), PathBuf::from("/src/proj"))
+    );
+    assert_eq!(whose_limit(&json!({"repos": []}), "fable"), None);
+    assert_eq!(
+        limit("fable", "clear"),
+        Ok(vec!["limit".into(), "--clear".into(), "fable".into()])
+    );
+    assert!(limit("fable", "show").unwrap_err().contains("it clears one"));
+    for scope in ["", "--all", "fa ble", "../x"] {
+        assert!(
+            limit(scope, "clear")
+                .unwrap_err()
+                .contains("isn't a usage limit's scope"),
+            "{scope}"
+        );
+    }
+}
+
+#[test]
 fn keep_and_drop_on_a_backlog_item_are_laters() {
     let w = whose_item(&snapshot(), "proj", "L7").unwrap();
     assert_eq!((w.key(), w.root), ("proj/L7".to_string(), PathBuf::from("/src/proj")));

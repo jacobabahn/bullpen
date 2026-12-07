@@ -28,6 +28,8 @@ bullpen say "Start BP-4 next"   # type a message to the coordinator (--repo PATH
 bullpen say --chief "BP-5 is ready"        # from a coordinator's pane: a result of the chief's job, as news
 bullpen tell BP-1 --now "Stop, use Postgres"   # a working agent takes it in now (say --now too); see below
 bullpen diff BP-1     # its changes against its base, in a pager (--stat: just the files)
+bullpen limit         # the usage limits in force, a model's (fable: Fable's) or the global one, and who waits
+bullpen limit --clear fable   # forget Fable's limit, as if it had reset (no scope: every one; see usage-limit.md)
 bullpen check         # tasks whose status is out of step with their agent; --fix catches up
 bullpen go BP-1       # focus its pane (`go` alone: the coordinator; --next: next needing you;
                       #   --board: the board, started first if none runs)
@@ -134,6 +136,7 @@ is and what to do instead:
   anyone's.)
 - A `later` that changes an item (`--keep`, `--drop`, `--start`, `--skip`, a move, a
   brief).
+- `limit --clear`, which forgets a usage limit (`bullpen limit` alone only reads).
 
 Not refused: `ready`, `finish`, `verdict`, `note`, `tell`, a `later` that adds, anything
 that reads, and what the coordinator's commands do (`add`, `start`, ...). Nor what bullpen
@@ -143,8 +146,8 @@ ever. A person typing in a worker's pane (`! bullpen accept BP-3`) is refused to
 from your own pane, the board or the page.
 
 The chief's pane has rules of its own: it may read and `say`, and of these it may run
-`accept`, `close`, `drop`, `revert`, `answer` and `reply` (and `start` and `resume`), each
-held to its safeguards; the rest are refused there ([The chief](chief.md#what-it-may-run)).
+`accept`, `close`, `drop`, `revert`, `answer` and `reply` (and `start`, `resume` and
+`limit --clear`), each held to its safeguards; the rest are refused there ([The chief](chief.md#what-it-may-run)).
 A `say` from it types `Chief: ` first.
 
 Every command that changes a task (`accept`, `close`, `drop`, `start`, `resume`, `answer`,

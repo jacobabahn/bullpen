@@ -6,6 +6,14 @@ fn limit(v: serde_json::Value) -> Obj {
     v.as_object().unwrap().clone()
 }
 
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("bullpen-limit-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+const HOLDS: &str = r#"{"at": "2026-11-12T14:00:00-06:00", "resets": "2026-11-12T16:00:00-06:00", "text": "x"}"#;
+
 #[test]
 fn a_limit_holds_until_its_reset_or_for_a_while_with_none() {
     let at = parse("2026-11-12T15:00:00-06:00");
@@ -22,22 +30,86 @@ fn a_limit_holds_until_its_reset_or_for_a_while_with_none() {
 }
 
 #[test]
-fn a_file_with_a_limit_that_holds_has_it_and_any_other_has_none() {
-    let dir = std::env::temp_dir().join(format!("bullpen-limit-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+fn a_limit_that_names_a_model_is_that_models_and_any_other_is_global() {
+    let cases = [
+        ("You've hit your Fable limit · resets Dec 11, 11am", "fable"),
+        ("You've hit your Opus limit · resets 9am", "opus"),
+        ("You've hit your Sonnet weekly limit · resets Mon 12:00am", "sonnet"),
+        ("You've hit your 5-hour limit · resets 3pm", GLOBAL),
+        ("You've hit your weekly limit · resets Mon 12:00am", GLOBAL),
+        ("You've hit your session limit · resets 3:45pm", GLOBAL),
+        ("You've hit your limit · resets 3pm", GLOBAL),
+        ("Claude usage limit reached. Your limit will reset at 3pm", GLOBAL),
+        ("Usage limit reached", GLOBAL),
+    ];
+    for (text, scope) in cases {
+        assert_eq!(scope_of(text), scope, "{text}");
+    }
+}
+
+#[test]
+fn a_models_limit_holds_only_its_agents_and_the_global_one_every_claude_agent() {
+    let fable = Runs::Claude(Some("claude-fable-5-2".into()));
+    let opus = Runs::Claude(Some("opus".into()));
+    let picked = Runs::Claude(None);
+    assert!(applies("fable", &fable));
+    assert!(!applies("fable", &opus));
+    assert!(!applies("fable", &picked));
+    assert!(!applies("fable", &Runs::Agy));
+    for runs in [&fable, &opus, &picked] {
+        assert!(applies(GLOBAL, runs));
+        assert!(!applies(AGY, runs));
+    }
+    assert!(!applies(GLOBAL, &Runs::Agy));
+    assert!(applies(AGY, &Runs::Agy));
+    assert_eq!(
+        (name(GLOBAL), name("fable")),
+        ("the usage limit".into(), "Fable's limit".into())
+    );
+    assert_eq!(
+        (mark(GLOBAL), mark("fable")),
+        ("Usage limit".into(), "Fable limit".into())
+    );
+}
+
+#[test]
+fn an_old_limit_json_is_read_as_global() {
+    let dir = scratch("old");
     let file = dir.join("limit.json");
     let at = parse("2026-11-12T15:00:00-06:00");
-    assert_eq!(limit_in(&file, at).unwrap(), None);
+    assert_eq!(in_force(&file, at).unwrap(), vec![]);
     std::fs::write(&file, "{}").unwrap();
-    assert_eq!(limit_in(&file, at).unwrap(), None);
-    std::fs::write(
-        &file,
-        r#"{"at": "2026-11-12T14:00:00-06:00", "resets": "2026-11-12T16:00:00-06:00"}"#,
-    )
-    .unwrap();
+    assert_eq!(in_force(&file, at).unwrap(), vec![]);
+    std::fs::write(&file, HOLDS).unwrap();
+    let (scope, lim) = holding(&file, &Runs::Claude(None), at).unwrap().unwrap();
     assert_eq!(
-        s(&limit_in(&file, at).unwrap().unwrap(), "resets"),
-        "2026-11-12T16:00:00-06:00"
+        (scope.as_str(), s(&lim, "resets")),
+        (GLOBAL, "2026-11-12T16:00:00-06:00")
     );
+    assert_eq!(holding(&file, &Runs::Agy, at).unwrap(), None);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn each_scope_is_kept_and_holds_by_itself() {
+    let dir = scratch("scopes");
+    let file = dir.join("limit.json");
+    let at = parse("2026-11-12T15:00:00-06:00");
+    std::fs::write(&file, HOLDS).unwrap();
+    change(&file, |all| {
+        all.insert("fable".into(), serde_json::from_str(HOLDS).unwrap());
+        all.shift_remove(GLOBAL);
+    })
+    .unwrap();
+    let fable = Runs::Claude(Some("fable".into()));
+    assert_eq!(
+        holding(&file, &fable, at).unwrap().map(|(s, _)| s),
+        Some("fable".into())
+    );
+    assert_eq!(holding(&file, &Runs::Claude(Some("opus".into())), at).unwrap(), None);
+    change(&file, |all| all.clear()).unwrap();
+    assert!(!file.exists());
+    std::fs::write(&file, "{").unwrap();
+    assert!(noted(&file).is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }

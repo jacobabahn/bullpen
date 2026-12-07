@@ -85,7 +85,7 @@ fn claude(cmd: &[String], me: &str) -> Res<(Vec<String>, Option<String>)> {
     Ok((argv, chat))
 }
 
-fn command() -> Res<Vec<String>> {
+pub fn command() -> Res<Vec<String>> {
     let cfg = inherited_config()?;
     let own = strs(&cfg, "chief_cmd");
     let cmd = if own.is_empty() {

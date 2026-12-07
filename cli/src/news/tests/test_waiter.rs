@@ -217,6 +217,27 @@ fn no_wake_before_a_usage_limit_resets() {
 }
 
 #[test]
+fn a_models_limit_holds_the_wakes_of_a_coordinator_on_that_model_alone() {
+    let h = Home::new();
+    let limit = json!({"fable": {"at": iso_seconds(&t(0)), "resets": iso_seconds(&t(500)), "text": "limit"}});
+    std::fs::write(h.dir.join("limit.json"), limit.to_string()).unwrap();
+    let mut w = h.waiter("Stop", 0).unwrap();
+    h.log(1, "BP-2", "limit");
+    assert_eq!(woke(&mut w, 1, 1000).unwrap().0, 4);
+    let mut cfg = h.repo().cfg;
+    cfg.insert("coordinator_cmd".into(), json!(["claude", "--model", "fable"]));
+    std::fs::write(h.dir.join("config.json"), Value::Object(cfg).to_string()).unwrap();
+    let mut w = h.waiter("Stop", 600).unwrap();
+    h.log(601, "BP-3", "limit");
+    assert_eq!(woke(&mut w, 601, 1000).unwrap().0, 604);
+    let limit = json!({"fable": {"at": iso_seconds(&t(700)), "resets": iso_seconds(&t(1500)), "text": "limit"}});
+    std::fs::write(h.dir.join("limit.json"), limit.to_string()).unwrap();
+    let mut w = h.waiter("Stop", 1000).unwrap();
+    h.log(1001, "BP-4", "limit");
+    assert_eq!(woke(&mut w, 1001, 2000).unwrap().0, 1500);
+}
+
+#[test]
 fn a_usage_limit_with_no_known_reset_paces_wakes_as_an_error_does() {
     let h = Home::new();
     let limit = json!({"at": iso_seconds(&t(0)), "resets": null, "text": "limit"});

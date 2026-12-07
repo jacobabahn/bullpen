@@ -65,7 +65,7 @@ const READS: &[Read] = &[
 ];
 
 pub const ACTS: &[&str] = &[
-    "accept", "close", "drop", "revert", "answer", "reply", "start", "resume",
+    "accept", "close", "drop", "revert", "answer", "reply", "start", "resume", "limit",
 ];
 
 pub fn may(name: &str, argv: &[String]) -> bool {

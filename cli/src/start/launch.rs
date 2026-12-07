@@ -8,7 +8,7 @@ use crate::chief::gate::{gate, Act, Go};
 use crate::coordinators::{calling_coordinator, session_for};
 use crate::hooks::{hook_log, set_up};
 use crate::host::{Agent, Hold};
-use crate::limit::{limit_for_worker, limit_phrase};
+use crate::limit_scope::{holding_worker, reached};
 use crate::modes::task_base_ref;
 use crate::rules::{committed_rules_on, rule_sources, rules_text};
 use crate::saves::save;
@@ -23,7 +23,7 @@ use bullpen_core::task::{
     back_to_work, is_antigravity, is_status, launch_argv, model_in, note_agent, pr_short, set_auto_accept, set_status,
     slug, status_words, supports_model, usable_model, with_agy_trust, with_model,
 };
-use bullpen_core::text::strip;
+use bullpen_core::text::{strip, upper_first};
 use bullpen_core::timeline;
 use bullpen_core::words::open_deps;
 use bullpen_core::{fail, Repo, Res};
@@ -80,8 +80,9 @@ pub fn cmd_start(argv: &[String]) -> Res<i32> {
     let a = Args::parse("start", argv, START);
     let repo = Repo::new(repo_root()?)?;
     let t = crate::hands::task(&repo, a.arg("id").unwrap_or(""), "starting it")?;
-    may_start(&repo, &t, a.flag("--force"))?;
-    let past_limit = a.flag("--force") && limit_for_worker(&repo)?.is_some();
+    let to_start = with_own_model(&t, a.opt("--model"));
+    may_start(&repo, &to_start, a.flag("--force"))?;
+    let past_limit = a.flag("--force") && holding_worker(&repo, &to_start)?.is_some();
     let act = Act {
         rule: crate::chief::rules::start(past_limit, full(&repo)?),
         ..Act::on(argv, &repo, &t, "start")
@@ -136,15 +137,23 @@ fn may_start(repo: &Repo, t: &Obj, force: bool) -> Res<()> {
         }
     }
     if !force {
-        if let Some(lim) = limit_for_worker(repo)? {
+        if let Some((scope, lim)) = holding_worker(repo, t)? {
             return fail(format!(
-                "the usage limit is reached ({}): a worker started now would stop at once. `start` works again \
-                 after the reset, or once a limited worker is working again; `start {id} --force` starts it anyway",
-                limit_phrase(lim.get("resets"), None)
+                "{}: a worker started now would stop at once. `start` works again after the reset, or once a \
+                 limited worker is working again; `start {id} --force` starts it anyway",
+                upper_first(&reached(&scope, &lim))
             ));
         }
     }
     Ok(())
+}
+
+fn with_own_model(t: &Obj, model: Option<&str>) -> Obj {
+    let mut t = t.clone();
+    if let Some(m) = model.filter(|m| !m.is_empty()) {
+        t.insert("worker_model".into(), json!(m));
+    }
+    t
 }
 
 fn full(repo: &Repo) -> Res<bool> {
@@ -157,7 +166,7 @@ pub fn start(argv: &[String]) -> Res<bullpen_core::Obj> {
     let repo = Repo::new(repo_root()?)?;
     let mut t = repo.task(a.arg("id").unwrap_or(""))?;
     let id = s(&t, "id").to_string();
-    may_start(&repo, &t, a.flag("--force"))?;
+    may_start(&repo, &with_own_model(&t, a.opt("--model")), a.flag("--force"))?;
     let session = session_for(&repo, a.opt("--session"))?;
     if session.is_empty() {
         return fail("no Rex session: run `bullpen up` first or pass --session");
@@ -401,16 +410,20 @@ fn opening(id: &str, brief: &std::path::Path) -> String {
     )
 }
 
-/// Start the task's worker (in a new pane, on Rex), with first as its first message (resume:
-/// continuing its own conversation, chat_ids.rs), and save it as working.
-pub fn launch(repo: &Repo, t: &mut Obj, session: &str, first: &str, resume: bool) -> Res<()> {
+pub fn worker_command(repo: &Repo, t: &Obj) -> Vec<String> {
     let worker: Vec<String> = bullpen_core::json::strs(&repo.cfg, "worker");
     let model = [t.get("worker_model"), repo.cfg.get("worker_model")]
         .into_iter()
         .flatten()
         .find(|v| usable_model(&worker, v))
         .map(py_str);
-    let cmd = with_model(&worker, model.as_deref());
+    with_model(&worker, model.as_deref())
+}
+
+/// Start the task's worker (in a new pane, on Rex), with first as its first message (resume:
+/// continuing its own conversation, chat_ids.rs), and save it as working.
+pub fn launch(repo: &Repo, t: &mut Obj, session: &str, first: &str, resume: bool) -> Res<()> {
+    let cmd = worker_command(repo, t);
     let running = if supports_model(&cmd) { model_in(&cmd) } else { None };
     t.insert("model".into(), json!(running));
     let hooked = s(t, "stop_hook") == "agy";

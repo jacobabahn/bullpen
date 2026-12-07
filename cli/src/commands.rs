@@ -61,6 +61,7 @@ pub const COMMANDS: &[Command] = &[
     c("after", COORDINATOR, "set the tasks a task waits on (--none: nothing)", crate::start::cmd_after),
     c("model", COORDINATOR, "set the worker model a task starts and resumes with (--clear: the config's)", crate::start::cmd_model),
     c("review-mode", COORDINATOR, "set how a task's first review goes: full, light or auto", crate::start::cmd_review_mode),
+    c("limit", YOU, "the usage limits in force, a model's or every model's, and what waits for each; --clear [SCOPE] forgets one, continuing what it held", crate::limit_cmd::cmd_limit),
     c("start", COORDINATOR, "make a task's worktree and start its worker", crate::start::launch::cmd_start),
     c("resume", COORDINATOR, "restart a stopped worker, continuing its conversation", crate::start::launch::cmd_resume),
     c("tell", COORDINATOR, "type a message to a task's worker (after `Coordinator: ` from a coordinator's pane)", crate::start::launch::cmd_tell),

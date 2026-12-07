@@ -12,7 +12,7 @@
 //! and whether pickup is paused, so each is said once.
 
 use crate::coordinators::{sees_to, session_for};
-use crate::limit::limit_for_worker;
+use crate::limit_scope::{holding_worker, reached};
 use crate::news::kind::Kind;
 use crate::news::{news, touch, Opts};
 use bullpen_core::backlog::{self, Backlog};
@@ -221,7 +221,7 @@ fn run(repo: &Repo, st: &mut Obj, items: &[Obj]) -> Res<()> {
     if held == Some(Held::NoRoom) {
         forget_asks(st); // the room was taken: the next one asks again
     }
-    if held.is_some() || limit_for_worker(repo)?.is_some() {
+    if held.is_some() || holding_worker(repo, &Obj::new())?.is_some() {
         return Ok(());
     }
     let session = session_for(repo, None)?;
@@ -377,7 +377,9 @@ pub fn status_line(repo: &Repo) -> Res<Option<String>> {
         Some(Held::Needed) => "waits: a task needs you".into(),
         Some(Held::NoRoom) => "waits for room".into(),
         Some(Held::Spent) => format!("done for today ({made} of {per_day} started)"),
-        None if limit_for_worker(repo)?.is_some() => "waits: the usage limit is reached".into(),
+        None if let Some((scope, lim)) = holding_worker(repo, &Obj::new())? => {
+            format!("waits: {}", reached(&scope, &lim))
+        }
         None if let Some(w) = waits => w,
         None => format!("on ({made} of {per_day} started today)"),
     };

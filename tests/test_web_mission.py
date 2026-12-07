@@ -104,7 +104,8 @@ class MissionTest(WebCase):
         limit = m["limit"]
         self.assertTrue(limit["limited"])
         self.assertEqual(limit["last"]["text"], "You've hit your limit")
-        self.assertEqual(limit["waiting"], [{"repo": "proj", "id": "BP-1", "title": "Task 1"}])
+        self.assertEqual(limit["waiting"], [{"repo": "proj", "id": "BP-1", "title": "Task 1", "scope": "global"}])
+        self.assertEqual([(l["scope"], l["name"]) for l in limit["limits"]], [("global", "the usage limit")])
         self.assertEqual(limit["agents"], {"workers": 1, "reviewers": 1, "coordinators": 0, "chief": 0})
 
         stats = m["stats"]
@@ -242,6 +243,24 @@ class MissionTest(WebCase):
         self.assertEqual(self.post("/api/later/shop/L1/keep")[0], 404)
         status, _, _ = self.request("/api/later/proj/L1/keep", "POST", {**POST, "X-Bullpen": None}, b"{}")
         self.assertEqual(status, 403)
+
+    def test_clear_on_a_usage_limit_runs_limit_clear_and_asks_the_page_itself(self):
+        self.bp("up")
+        (self.tmp / "state" / "limit.json").write_text(json.dumps(
+            {"fable": {"at": stamp(60), "resets": stamp(-3600), "text": "You've hit your Fable limit"}}))
+        self.serve()
+        self.assertEqual([l["scope"] for l in self.mission("limit")["limit"]["limits"]], ["fable"])
+        status, _, _ = self.request("/api/limit/fable/clear", "POST", {**POST, "X-Bullpen": None}, b"{}")
+        self.assertEqual(status, 403)
+        self.assertTrue((self.tmp / "state" / "limit.json").exists())
+        status, said = self.post("/api/limit/fable/clear")
+        self.assertEqual((status, said), (200, {"ok": True, "said": "cleared Fable's limit: nothing waited for it", "error": ""}))
+        self.assertFalse((self.tmp / "state" / "limit.json").exists())
+        status, said = self.post("/api/limit/fable/clear")
+        self.assertEqual((status, said["ok"]), (200, False))
+        self.assertIn("Fable's limit isn't noted", said["error"])
+        self.assertEqual(self.post("/api/limit/fable/keep")[0], 400)
+        self.assertEqual(self.post("/api/limit/--all/clear")[0], 400)
 
     def post(self, path):
         status, _, out = self.request(path, "POST", POST, b"{}")

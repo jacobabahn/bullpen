@@ -300,10 +300,11 @@ pub fn first_sentence(summary: &str) -> String {
 
 pub fn limit_detail(lim: &Obj, at: Option<Stamp>) -> String {
     let reviewer = s(lim, "who") == "reviewer";
+    let scope = crate::limit::scope_in(lim);
     let who = if reviewer {
-        "Reviewer stopped at the usage limit"
+        format!("Reviewer stopped at {}", crate::limit::name(scope))
     } else {
-        "Usage limit"
+        crate::limit::mark(scope)
     };
     if let Some(resets) = get(lim, "resets").filter(|v| truthy(Some(v))) {
         let when = timeutil::parse(&py_str(resets)).unwrap_or_else(timeutil::now);

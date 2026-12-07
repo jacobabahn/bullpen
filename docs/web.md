@@ -136,6 +136,7 @@ it doesn't start and says which to set.
 | `GET /api/mission?panels=limit,stats,backlog,health` | Mission's panels, those named (all four with no `panels`): `{limit, stats, backlog, health}`, in the order asked ([below](#the-panels-data)) |
 | `POST /api/mission/check` | run `bullpen doctor --all-repos` now, for the Health panel ("Check now") |
 | `POST /api/later/{repo}/{item}/{action}` | Keep or Drop on a backlog item that asks, `keep` or `drop`: `bullpen later ITEM --keep` or `--drop` in its repository, answered as an action is ([below](#the-panels)) |
+| `POST /api/limit/{scope}/clear` | Clear on a usage limit in force (`global`, or a model's, like `fable`): `bullpen limit --clear SCOPE`, run in the first repository's folder, answered as an action is ([below](#the-panels)) |
 | `GET /events?watch={repo}/{id}[/{who}]&cursor=N&transcript=T&source=S&screen=1&last=ID&panels=P` | the event stream: `page` (the version of the page the server has, first on connecting: [below](#a-newer-page)), `fleet` (the snapshot, on connecting and whenever it changes), `chat` (the watched chat's new and changed items), `prompt` (the watched agent's prompt), `suggestion` (what Claude Code suggests sending it, [below](#the-suggested-message)), `working` (whether it works, [below](#the-working-line); not with `screen=1`), with `screen=1` `screen` (its pane's screen, when it changes), `done` (a slow action ended), with `panels=` (or `watch=mission`, all four) `mission` (the panels named, on connecting and whenever one changes: [below](#the-panels-data)), with `watch=chief` (the chief's chat, in `{repo}/{id}`'s place) `asks` (its asks that wait) and `chief-log` (the newest page of its log), each on connecting and whenever it changes, and `ping` every 15 seconds; each with an `id` to go on from ([below](#when-the-stream-drops)) |
 
 Each open task in the snapshot also has `confirm`: what Accept and Drop ask first, in
@@ -489,9 +490,14 @@ that's off costs the server nothing ([below](#the-panels-data)). Each says "Read
 until its first `mission` event comes.
 
 - **Usage limit**: "Clear", with when the last limit was hit and when it reset, or "At the
-  limit" in amber, with when it resets and the tasks waiting for it (each opening its
-  chat); then the agents running now, which spend it ("3 workers · 1 reviewer · 1
-  coordinator"). bullpen knows nothing of the account's usage before a limit is hit.
+  limit" in amber, with a line for each limit in force (the usage limit, or a model's own,
+  like Fable's: [Usage limit](usage-limit.md)) saying when it was hit and when it resets,
+  and the tasks waiting for a reset (each opening its chat); then the agents running now,
+  which spend it ("3 workers · 1 reviewer · 1 coordinator"). Each limit's **Clear** asks
+  first in its own line ("Clear it?", as Drop does), then runs `bullpen limit --clear
+  SCOPE` (`POST /api/limit/{scope}/clear`): the limit is forgotten as if it had reset, and
+  what waited for it is continued. What it said is a toast. bullpen knows nothing of the
+  account's usage before a limit is hit.
 - **Health**: a line for each thing that's wrong, fails (a red square) before warnings (an
   amber dot), each with its repository's name, and one about a task or coordinator opens
   its chat (the chief's, when its wait for news won't start, has neither); else "All well". Its header says when doctor last ran ("doctor 6m ago", or

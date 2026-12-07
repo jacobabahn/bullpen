@@ -23,7 +23,7 @@ mod log;
 pub mod nudge;
 pub mod replies;
 pub mod rules;
-mod start;
+pub mod start;
 mod tell;
 pub mod waits;
 pub mod word;

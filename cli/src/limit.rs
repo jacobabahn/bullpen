@@ -1,27 +1,25 @@
-//! The usage limit: is one in force and when it resets (for `start`
-//! and the run queue), and reading one off an agent's turn or screen, what the task
-//! and <state>/limit.json then hold until it resets (for the watcher's events).
-//! In force: `limit_active`, `limit_phrase`; read off a turn or screen: `limit_hit`,
-//! `limit_over`, `limit_reset`.
+//! The usage limit: reading one off an agent's turn or screen, and what the task and
+//! <state>/limit.json then hold until it resets (for the watcher's events): `limit_hit`,
+//! `limit_over`, `limit_reset`. Whom a limit in force holds is limit_scope.rs's.
 //!
-//! Every agent shares one subscription. An agent that reaches its usage limit stops
-//! with a line like "You've hit your 5-hour limit · resets 3pm": Claude Code reports
+//! An agent that reaches a usage limit stops with a line like "You've hit your 5-hour
+//! limit · resets 3pm" (or "your Fable limit", one model's alone): Claude Code reports
 //! that turn as `error` (or just goes idle), with the line as the record's msg or only
 //! on its screen. Nothing for the person to do: the task keeps its status, carries a
-//! `limit` and is continued after the reset. <state>/limit.json holds the limit for
-//! every repo while it lasts; `start` refuses meanwhile, and the queue starts nothing.
+//! `limit` with its scope and is continued after the reset. <state>/limit.json holds
+//! each scope's limit for every repo while it lasts (bullpen_core::limit).
 //!
 //! Python's patterns (LIMIT_RE, RESET_RE and the older Unix-time form) are matched by
 //! hand here, with re's own rules: (?i)'s case folds, Unicode `\s`, `\d` and `\w`.
 
 use crate::agents::pane;
 use crate::news::kind::Kind;
-use bullpen_core::json::{self, obj, s, truthy, Obj};
-pub use bullpen_core::limit::limit_in;
+use bullpen_core::json::{self, obj, s, Obj};
+use bullpen_core::limit::{self as scopes, scope_in, scope_of};
 use bullpen_core::paths::{is_word, rex, state};
 use bullpen_core::proc::run;
 use bullpen_core::repo::Repo;
-use bullpen_core::task::{clip, is_antigravity, is_limited, is_waiting, runs_agy, set_status};
+use bullpen_core::task::{clip, is_limited, is_waiting, runs_agy, set_status};
 use bullpen_core::text::{is_space, splitlines, squash, strip};
 use bullpen_core::timeutil::{clock, iso_now, iso_seconds, now, parse, Stamp};
 use bullpen_core::Res;
@@ -44,20 +42,6 @@ pub fn limit_file() -> PathBuf {
     state().join("limit.json")
 }
 
-/// The usage limit in force ({"at", "resets", "text"}), or None. It holds until its
-/// reset time; one with no known reset time, for LIMIT_FORGET seconds.
-pub fn limit_active(at: Option<Stamp>) -> Res<Option<Obj>> {
-    limit_in(&limit_file(), at)
-}
-
-/// The limit in force for the repo's workers: none for Antigravity's, as it's Claude's.
-pub fn limit_for_worker(repo: &Repo) -> Res<Option<Obj>> {
-    match is_antigravity(&json::strs(&repo.cfg, "worker")) {
-        true => Ok(None),
-        false => limit_active(None),
-    }
-}
-
 /// "resets 3:00 PM" for a stored reset time, "reset time unknown" for none.
 pub fn limit_phrase(resets: Option<&Value>, at: Option<Stamp>) -> String {
     match resets.and_then(Value::as_str).filter(|r| !r.is_empty()).and_then(parse) {
@@ -71,9 +55,12 @@ pub fn limited(t: &Obj, who: &str) -> bool {
     is_limited(t) && s(obj(t, "limit"), "who") == who
 }
 
-/// A limited task's why: "Usage limit, resets 3:00 PM".
 pub fn limit_why(lim: &Obj, at: Option<Stamp>) -> String {
-    format!("Usage limit, {}", limit_phrase(lim.get("resets"), at))
+    format!(
+        "{}, {}",
+        scopes::mark(scope_in(lim)),
+        limit_phrase(lim.get("resets"), at)
+    )
 }
 
 /// The limit message an agent's turn ended with, or None. It is the record's msg, or
@@ -112,8 +99,6 @@ pub fn limit_text(session: &str, block: &str, state: &str, msg: &str, seen: Opti
     Ok(None)
 }
 
-/// Did this event (its block, state and msg) say the agent stopped at the usage limit?
-/// Then note it on the task and for `start`, with one line of news, and return true.
 pub fn limit_hit(repo: &Repo, t: &mut Obj, who: &str, block: &str, state: &str, msg: &str) -> Res<bool> {
     if runs_agy(if who == "reviewer" { json::obj(t, "review") } else { t }) {
         return Ok(false);
@@ -125,7 +110,11 @@ pub fn limit_hit(repo: &Repo, t: &mut Obj, who: &str, block: &str, state: &str, 
         return Ok(false);
     };
     let text = clip(&text, 200);
-    let before = limit_active(None)?;
+    let scope = scope_of(&text);
+    let before = scopes::noted(&limit_file())?
+        .into_iter()
+        .find(|(s, l)| *s == scope && scopes::holds(l, None))
+        .map(|(_, l)| l);
     let resets = match limit_reset(&text, None) {
         Some(when) => json!(iso_seconds(&when)),
         None => before
@@ -135,13 +124,8 @@ pub fn limit_hit(repo: &Repo, t: &mut Obj, who: &str, block: &str, state: &str, 
             .unwrap_or(Value::Null),
     };
     let lim = json!({"at": iso_now(), "resets": resets, "text": text});
-    json::write(&limit_file(), &lim)?;
+    scopes::change(&limit_file(), |all| all.insert(scope.clone(), lim))?;
     let id = t.get("id").map_or(String::new(), json::py_str);
-    let name = if who == "reviewer" {
-        format!("{id}'s reviewer")
-    } else {
-        id.clone()
-    };
     let status = s(t, "status");
     let waits = if who == "reviewer" {
         status == "review" || is_waiting(status)
@@ -150,7 +134,7 @@ pub fn limit_hit(repo: &Repo, t: &mut Obj, who: &str, block: &str, state: &str, 
     };
     if waits {
         // else the task doesn't wait on this agent: nothing to continue later
-        let lim = json!({"who": who, "at": iso_now(), "resets": resets, "text": text});
+        let lim = json!({"who": who, "scope": scope, "at": iso_now(), "resets": resets, "text": text});
         let lim = lim.as_object().expect("an object").clone();
         let why = limit_why(&lim, None);
         set_status(
@@ -168,49 +152,24 @@ pub fn limit_hit(repo: &Repo, t: &mut Obj, who: &str, block: &str, state: &str, 
         t.insert("last".into(), last);
         crate::saves::save(repo, t)?;
     }
-    let mut line = if truthy(Some(&resets)) {
-        let then = if waits { ", it is continued then" } else { "" };
-        format!(
-            "{name} stopped at the usage limit, {}: nothing to do{then}",
-            limit_phrase(Some(&resets), None)
-        )
-    } else if who == "reviewer" {
-        format!(
-            "{name} stopped at the usage limit, and its reset time couldn't be read, so it won't \
-             be continued by itself: tell the person (`bullpen go {id} --review` shows it)"
-        )
-    } else {
-        format!(
-            "{name} stopped at the usage limit, and its reset time couldn't be read, so it won't \
-             be continued by itself: tell the person, and `bullpen tell {id} continue` when they say the limit has \
-             reset"
-        )
-    };
-    if before.is_none() {
-        line += ". `bullpen start` refuses meanwhile (`--force` overrides, only if the person asks)";
-    }
+    let line = crate::limit_scope::hit_line(&id, who, &scope, &resets, waits, before.is_none());
     crate::news::say(repo, t, Kind::Limit, &line)?;
     Ok(true)
 }
 
 /// The agent the task waits on is working again: forget its limit, and let `start`
-/// through. True if it was limited. limit.json stays, as a limit that has reset: other
-/// tasks may still wait to be continued (`_limit` removes it).
 pub fn limit_over(t: &mut Obj) -> Res<bool> {
     if !is_limited(t) {
         return Ok(false);
     }
     let lim = t.shift_remove("limit").unwrap_or(Value::Null);
     t.insert("limit_seen".into(), lim.get("text").cloned().unwrap_or(Value::Null));
-    let path = limit_file();
-    match json::read(&path) {
-        Ok(Some(Value::Object(mut lim))) if !lim.is_empty() => {
-            lim.insert("resets".into(), json!(iso_now()));
-            json::write_obj(&path, &lim)?;
+    let scope = lim.as_object().map_or(scopes::GLOBAL, scope_in).to_string();
+    scopes::change(&limit_file(), |all| {
+        if let Some(Value::Object(l)) = all.get_mut(&scope) {
+            l.insert("resets".into(), json!(iso_now()));
         }
-        Ok(_) => {}
-        Err(e) => return bullpen_core::fail(e),
-    }
+    })?;
     Ok(true)
 }
 

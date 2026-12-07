@@ -1,6 +1,6 @@
 // Mission's panels: their switches and ✕, kept in the browser, a panel that's off never
 // asked for, each panel drawn from the server's data (data.js), Keep and Drop on a backlog
-// item that asks, Check now.
+// item that asks, Clear on a usage limit, Check now.
 "use strict";
 const { iso, panels } = require("./data.js");
 
@@ -53,16 +53,37 @@ module.exports = {
     t.is("what runs now", await v.text(`${panel("limit")} dd`), "3 workers · 1 reviewer · 1 coordinator");
     const at = iso(10), resets = iso(-60);
     await v.send("mission", { limit: { limited: true, last: { at, resets, text: "You've hit your limit" },
+      limits: [{ scope: "global", name: "the usage limit", at, resets, text: "You've hit your limit" },
+        { scope: "fable", name: "Fable's limit", at, resets: null, text: "You've hit your Fable limit" }],
       waiting: [{ repo: "bullpen", id: "BP-28", title: "Sort the board's marks" }, { repo: "orchard", id: "OR-12", title: "Export" }],
       agents: { workers: 0, reviewers: 0, coordinators: 2, chief: 1 } } });
-    await v.sees("at the limit", () => [...document.querySelectorAll('.panel[data-m="panel limit"] .big, .panel[data-m="panel limit"] .pdim')].map((e) => e.textContent),
-      ["At the limit", "An agent hit it 10:20 AM. It resets at 11:30 AM."]);
+    await v.sees("at the limit, each in force a line", () => [...document.querySelectorAll('.panel[data-m="panel limit"] .big, .panel[data-m="panel limit"] .pdim')].map((e) => e.textContent),
+      ["At the limit", "The usage limit: an agent hit it 10:20 AM. It resets at 11:30 AM.",
+        "Fable's limit: an agent hit it 10:20 AM. No reset time is known, so starts wait 5 hours."]);
+    t.is("each with its Clear", await v.run(texts, '.panel[data-m="panel limit"] .lim button'), ["Clear", "Clear"]);
     t.is("in amber", await v.run(() => document.querySelector('.panel[data-m="panel limit"] .big').className), "big amber");
     t.is("the tasks waiting, each opening its chat", await v.run(() => [...document.querySelectorAll('.panel[data-m="panel limit"] dd')].map((e) => e.textContent)),
       ["2 coordinators · the chief", "bullpen BP-28, orchard OR-12"]);
     t.is("links", await v.run(() => [...document.querySelectorAll('.panel[data-m="panel limit"] dd a')].map((a) => a.getAttribute("href"))), ["#bullpen/BP-28", "#orchard/OR-12"]);
     await v.send("mission", { limit: { limited: false, last: null, waiting: [], agents: { workers: 0, reviewers: 0, coordinators: 0, chief: 0 } } });
     await v.sees("none ever hit, nothing running", texts, ["No agent has hit the limit.", "No agent"], '.panel[data-m="panel limit"] .pdim, .panel[data-m="panel limit"] dd');
+  },
+
+  "Clear on a limit in force asks first, then runs limit --clear; Cancel runs nothing": async (t) => {
+    const at = iso(10);
+    const limit = { ...panels().limit, limited: true, limits: [{ scope: "fable", name: "Fable's limit", at, resets: iso(-60), text: "" }] };
+    const v = await t.open("#mission", { mission: { limit }, stage: { answer: { ok: true, said: "cleared Fable's limit: continued 1 agent (the news names them)", error: "" } } });
+    const line = '.lim[data-m="limit fable"]';
+    await v.click(`${line} [data-limit="ask"]`);
+    t.is("Clear asks", await v.run(() => [...document.querySelector('.lim[data-m="limit fable"]').querySelectorAll(".q, button")].map((e) => e.textContent)),
+      ["Clear it?", "Clear", "Cancel"]);
+    t.is("and runs nothing yet", (await v.posts()).length, 0);
+    await v.click(`${line} [data-limit="cancel"]`);
+    t.is("Cancel", [await v.text(`${line} button`), (await v.posts()).length], ["Clear", 0]);
+    await v.click(`${line} [data-limit="ask"]`);
+    await v.click(`${line} [data-limit="clear"]`);
+    await v.sees("Clear", () => stage.posts, ["limit/fable/clear {}"]);
+    await v.sees("said", () => document.getElementById("toast").textContent, "cleared Fable's limit: continued 1 agent (the news names them)");
   },
 
   "Throughput: the tasks closed in 7 days, a bar a day, the median, where the time went, rounds and trips, and each repository's in the sidebar's order": async (t) => {

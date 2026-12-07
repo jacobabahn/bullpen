@@ -96,6 +96,7 @@ pub struct Waiter {
     batch: Option<Stamp>,
     /// where a usage limit is noted (<state>/limit.json)
     limit_file: PathBuf,
+    runs: bullpen_core::limit::Runs,
     /// it is a `news --wait`'s (agy.rs), not a hook's: each batch ends one, so only its
     /// settling paces it
     waited: bool,
@@ -153,6 +154,7 @@ impl Waiter {
         }
         let lasts = (timeout - EXPIRE_BEFORE).max(0.0);
         let failed = event == "StopFailure";
+        let runs = crate::limit_scope::coordinator_runs(&repo);
         let me = Waiter {
             repo,
             cid,
@@ -165,6 +167,7 @@ impl Waiter {
             seen: None,
             changed: at,
             batch: None,
+            runs,
             limit_file,
             waited: false,
             say: say_on_stderr,
@@ -285,7 +288,7 @@ impl Waiter {
             return Ok(true);
         }
         let mut gap = if self.failed { FAILED_GAP } else { WAKE_GAP };
-        if let Some(limit) = crate::limit::limit_in(&self.limit_file, Some(at))? {
+        if let Some((_, limit)) = bullpen_core::limit::holding(&self.limit_file, &self.runs, Some(at))? {
             if json::truthy(limit.get("resets")) {
                 return Ok(false); // the turn would only fail: after the reset
             }

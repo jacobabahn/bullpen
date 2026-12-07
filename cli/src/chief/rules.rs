@@ -1,6 +1,6 @@
 //! Which of the chief's acts ask the person first: the rules `chief_asks` names (a list of
 //! RULES, or "all", or "none"; global only), and for each act the rule it falls under, if
-//! any (`accept`, `close`, `start`, `prompt`). A name `chief_asks` has that isn't a rule
+//! any (`accept`, `close`, `start`, `clear_limit`, `prompt`). A name `chief_asks` has that isn't a rule
 //! makes every act ask, so a typo never lets one through.
 
 use bullpen_core::config::inherited_config;
@@ -73,6 +73,10 @@ pub fn close(t: &Obj, keep: bool) -> Option<&'static str> {
 
 pub fn start(past_limit: bool, full: bool) -> Option<&'static str> {
     (past_limit || full).then_some("force")
+}
+
+pub fn clear_limit() -> Option<&'static str> {
+    Some("clear-limit")
 }
 
 pub fn prompt(label: &str) -> Option<&'static str> {

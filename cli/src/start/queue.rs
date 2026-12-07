@@ -11,7 +11,7 @@
 use super::by_id;
 use super::launch::start_task;
 use crate::coordinators::session_for;
-use crate::limit::{limit_for_worker, limit_phrase};
+use crate::limit_scope::{holding_worker, reached};
 use crate::news::kind::Kind;
 use crate::news::{news, say, Opts};
 use bullpen_core::json::{s, strs, truthy, Obj};
@@ -50,7 +50,6 @@ fn is_queued(t: &Obj, tasks: &super::Tasks) -> bool {
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
     Started,
-    /// The usage limit is reached: when it resets (limit_phrase).
     Limit(String),
     /// max_running (this many) tasks work: it waits for a slot.
     NoRoom(i64),
@@ -99,11 +98,25 @@ pub fn start_queued(repo: &Repo, by: &Obj, how: &str) -> Res<Vec<(String, Outcom
         return Ok(Vec::new());
     }
     let by_name = s(by, "id");
-    if let Some(lim) = limit_for_worker(repo)? {
-        let ids: Vec<&str> = queued.iter().map(|t| s(t, "id")).collect();
-        let when = limit_phrase(lim.get("resets"), None);
+    let mut out = Vec::new();
+    let mut held: Vec<(String, Vec<String>)> = Vec::new();
+    let mut free = Vec::new();
+    for t in queued {
+        let Some((scope, lim)) = holding_worker(repo, &t)? else {
+            free.push(t);
+            continue;
+        };
+        let which = reached(&scope, &lim);
+        let id = s(&t, "id").to_string();
+        match held.iter_mut().find(|(w, _)| *w == which) {
+            Some((_, ids)) => ids.push(id.clone()),
+            None => held.push((which.clone(), vec![id.clone()])),
+        }
+        out.push((id, Outcome::Limit(which)));
+    }
+    for (which, ids) in &held {
         let line = format!(
-            "{} can start ({}), but the usage limit is reached ({when}): `bullpen start` them after the reset",
+            "{} can start ({}), but {which}: `bullpen start` them after the reset",
             ids.join(", "),
             why_for(by, &tasks, by_name, how)
         );
@@ -112,10 +125,9 @@ pub fn start_queued(repo: &Repo, by: &Obj, how: &str) -> Res<Vec<(String, Outcom
             ..Opts::default()
         };
         told(news(repo, by, Kind::Queue, &line, o));
-        return Ok(ids
-            .into_iter()
-            .map(|id| (id.to_string(), Outcome::Limit(when.clone())))
-            .collect());
+    }
+    if free.is_empty() {
+        return Ok(out);
     }
     let max = repo
         .cfg
@@ -124,8 +136,7 @@ pub fn start_queued(repo: &Repo, by: &Obj, how: &str) -> Res<Vec<(String, Outcom
         .unwrap_or(0);
     let room = (max - running_count(&repo.tasks()?)).max(0) as usize;
     let session = session_for(repo, None)?;
-    let mut out = Vec::new();
-    for (i, mut t) in queued.into_iter().enumerate() {
+    for (i, mut t) in free.into_iter().enumerate() {
         let id = s(&t, "id").to_string();
         if i >= room {
             out.push((id, Outcome::NoRoom(max)));
@@ -187,9 +198,9 @@ pub fn start_if_done(repo: &Repo, tid: &str) -> Res<Option<String>> {
 fn said(tid: &str, done: &str, outcome: Outcome) -> String {
     match outcome {
         Outcome::Started => format!("{tid} started: {done}"),
-        Outcome::Limit(when) => format!(
-            "{tid} can start ({done}), but the usage limit is reached ({when}): `bullpen start {tid}` after the reset"
-        ),
+        Outcome::Limit(which) => {
+            format!("{tid} can start ({done}), but {which}: `bullpen start {tid}` after the reset")
+        }
         Outcome::NoRoom(max) => format!(
             "{tid} is queued ({done}): max_running ({max}) tasks are working, so it starts when one frees a slot"
         ),

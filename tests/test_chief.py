@@ -150,7 +150,7 @@ class ChiefTest(BullpenTest):
         self.assertEqual(said, f"bullpen: not running `bullpen tell`: this is the chief's pane, and {CANT}. It "
                                "reads every repository, delegates work to their coordinators with `bullpen say "
                                "--repo REPO`, and acts only on what waits on the person (accept, close, drop, "
-                               "revert, answer, reply, start, resume), on the person's word\n")
+                               "revert, answer, reply, start, resume, limit), on the person's word\n")
         for args in (["config", "--merge", "squash"], ["doctor", "--fix"], ["news"], ["add", "More"],
                      ["up", "--here"], ["rules", "--edit"], ["brief", tid, "--add", "More"],
                      ["issue", "12", "--score", "clear,small,low,yes", "--why", "Worth it"], ["diff", tid, "--pane"]):

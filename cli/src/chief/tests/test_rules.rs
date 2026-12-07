@@ -68,3 +68,11 @@ fn start_asks_past_the_limit_or_when_full() {
     assert_eq!(close(&task(json!({})), true), Some("keep-branch"));
     assert_eq!(close(&task(json!({})), false), None);
 }
+
+#[test]
+fn clearing_a_usage_limit_asks_the_person_by_default() {
+    assert_eq!(clear_limit(), Some("clear-limit"));
+    assert_eq!(asking(&of(None), clear_limit()).as_deref(), Some("clear-limit"));
+    assert_eq!(asking(&of(Some(&json!("none"))), clear_limit()), None);
+    assert!(crate::chief::acts::ACTS.contains(&"limit"));
+}

@@ -135,9 +135,9 @@ person after a tour (`tour-sent`), by auto-accept to rebase (`rebase_sent`), or 
 its PR's feedback (`pr-sent-back`); an `After BP-3: ...` line
 where every task was brought up to date (event `rebased`); `not auto-accepted
 (nothing to do ...)`; pickup's "started its 4 for today, nothing to do" (`pickup`);
-the queue's "can start, but the usage limit is reached" and revert's "isn't started"
-(`queue`); "the usage limit has reset: continued ...: nothing to do"
-(`limit-continued`); a worker's backlog item (`later`); and, with `wake`, the
+the queue's "can start, but the usage limit is reached" (or "Fable's limit") and
+revert's "isn't started" (`queue`); "the usage limit has reset: continued ...: nothing
+to do", and the same for a model's limit or one cleared (`limit-continued`); a worker's backlog item (`later`); and, with `wake`, the
 `accepted` line of an accept the coordinator ran itself (when no other coordinator is
 told of it). Everything else wakes
 (bullpen writes no line without a kind; an event it doesn't know, in an old log,
@@ -217,7 +217,8 @@ lines come as a turn of their own once it is done.
   wakes no sooner than 5 minutes after the last wake, so an outage can't loop
   error, wake, error. If the turn that failed was itself a wake, its news is said
   again then, since nobody acted on it.
-- While a usage limit is in force (see [Usage limit](usage-limit.md)), it doesn't
+- While a usage limit that holds its coordinator is in force (the global one, or the
+  model's in its `coordinator_cmd`: see [Usage limit](usage-limit.md)), it doesn't
   wake before the reset time: the turn would only fail. With no known reset
   time, it paces wakes 5 minutes apart.
 - Triage's line about a task ("ended its turn without `ready` 22 / 25 / 28 min
@@ -469,7 +470,7 @@ Each time the chief's turn ends, the hook parks the waiter (`<state>/chief/news.
 the newest wins). When a line that wakes it is logged in any repository, it waits for
 the batch to settle, as a coordinator's waiter does (3 seconds with no new line, 20 at
 most, a minute between wakes, five after a turn that ended in an API error, none before a
-known usage-limit reset), prints the digest to stderr, moves the chief's cursors and exits
+known reset of a usage limit that holds the chief's model), prints the digest to stderr, moves the chief's cursors and exits
 2, which wakes the session. When that turn ends in an API error, the StopFailure waiter
 says the same digest again, after `your last turn ended in an error, so here is its
 news again, in case it wasn't acted on:` (and what came since), as a coordinator's does:

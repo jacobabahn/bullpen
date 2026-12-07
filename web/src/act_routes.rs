@@ -1,7 +1,8 @@
 //! The routes that act, and those the page reads before it acts (docs/prd/web.md,
 //! Routes): `POST /api/act/{repo}/{id}/{action}` (act.rs runs its command), the chief's,
 //! `POST /api/act/chief/{action}` and its asks' answers (chief.rs), Keep and Drop on a
-//! backlog item (`POST /api/later/{repo}/{item}/{keep|drop}`), the prompt a
+//! backlog item (`POST /api/later/{repo}/{item}/{keep|drop}`), Clear on a usage limit
+//! (`POST /api/limit/{scope}/clear`), the prompt a
 //! watched agent is at, a task's diff and its tour. Each is a few lines over act.rs,
 //! prompt.rs and diff.rs, behind the checks in auth.rs like every route.
 
@@ -29,6 +30,7 @@ pub fn routes() -> Router<App> {
         .route("/api/tour/{repo}/{id}", get(read_tour))
         .route("/api/act/{repo}/{id}/{action}", post(act)) // its own prefix: no read can take it
         .route("/api/later/{repo}/{item}/{action}", post(later))
+        .route("/api/limit/{scope}/{action}", post(limit))
         .route("/api/act/chief/{action}", post(act_chief))
         .route("/api/act/chief/asks/{ask}/{answer}", post(answer_ask))
 }
@@ -126,6 +128,24 @@ async fn later(State(app): State<App>, Path((repo, item, action)): Path<(String,
     let snapshot: Value = serde_json::from_str(&app.latest.borrow().json).unwrap_or_default();
     let Some(w) = act::whose_item(&snapshot, &repo, &item) else {
         return refused(StatusCode::NOT_FOUND, format!("no repository {repo}"));
+    };
+    let claim = match app.runner.claim(&w.key(), &action) {
+        Ok(c) => c,
+        Err(e) => return refused(StatusCode::CONFLICT, e),
+    };
+    let said = run(&app.runner, &w, args).await;
+    drop(claim);
+    Json(said.json()).into_response()
+}
+
+async fn limit(State(app): State<App>, Path((scope, action)): Path<(String, String)>) -> Response {
+    let args = match act::limit(&scope, &action) {
+        Ok(a) => a,
+        Err(e) => return refused(StatusCode::BAD_REQUEST, e),
+    };
+    let snapshot: Value = serde_json::from_str(&app.latest.borrow().json).unwrap_or_default();
+    let Some(w) = act::whose_limit(&snapshot, &scope) else {
+        return refused(StatusCode::NOT_FOUND, "no repository: bullpen knows none to run it in");
     };
     let claim = match app.runner.claim(&w.key(), &action) {
         Ok(c) => c,

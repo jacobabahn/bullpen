@@ -20,8 +20,8 @@ const chief = {
   session: undefined,
   view: "chat",
 };
-const ASK_VERB = { accept: "Accept", close: "Close", drop: "Drop", start: "Start", resume: "Resume", answer: "Answer", reply: "Reply" };
-const LOG_VERB = { accept: "Accepted", close: "Closed", drop: "Dropped", start: "Started", resume: "Resumed", answer: "Answered", reply: "Replied to", say: "Said to" };
+const ASK_VERB = { accept: "Accept", close: "Close", drop: "Drop", start: "Start", resume: "Resume", answer: "Answer", reply: "Reply", limit: "Clear the limit" };
+const LOG_VERB = { accept: "Accepted", close: "Closed", drop: "Dropped", start: "Started", resume: "Resumed", answer: "Answered", reply: "Replied to", say: "Said to", limit: "Cleared the limit" };
 DOING.yes = "Doing it…";
 const FOR = "The chief is an agent of its own for every repository: it answers questions across them, and passes the work to each one's coordinator.";
 
@@ -147,7 +147,9 @@ function askKey(a) {
   const words = (a.argv || []).filter((x, i, all) => !x.startsWith("--") && !/^--(prompt|coordinator|repo)$/.test(all[i - 1] || ""));
   return words.at(-1) || "";
 }
+const limitOf = (a) => ({ "": "every usage limit", global: "the usage limit" })[askKey(a)] || `${upper(askKey(a))}'s limit`;
 function verbOf(a) {
+  if (a.act === "limit") return "Clear it";
   if (a.act === "answer" && askKey(a)) return `Press ${askKey(a)}`;
   if (a.act === "close" && flags(a).includes("--keep-branch")) return "Close, keep its branch";
   if (a.act === "start" && flags(a).includes("--force")) return "Start anyway";
@@ -155,6 +157,7 @@ function verbOf(a) {
   return ASK_VERB[a.act] || upper(a.act || "");
 }
 function doing(a, it) {
+  if (a.act === "limit") return `clear ${limitOf(a)}`;
   if (a.act === "answer" && askKey(a)) return `press ${askKey(a)} at ${it === "it" ? "its" : `${it}'s`} prompt`;
   if (a.act === "close" && flags(a).includes("--keep-branch")) return `close ${it} and keep its branch`;
   if (a.act === "start" && flags(a).includes("--force")) return `start ${it} anyway`;

@@ -67,6 +67,17 @@ module.exports = {
     t.is("Mission's row and top line say it", [(await v.text(".missionrow .d b")).endsWith("the chief asks 2"), (await v.text(".mission-h .about")).includes("the chief asks 2")], [true, true]);
   },
 
+  "An ask to clear a usage limit names the limit, and its button clears it": async (t) => {
+    const clear = ask("A5", { act: "limit", argv: ["--clear", "fable"], command: "bullpen limit --clear fable", task: "", status: "", rule: "clear-limit" });
+    const all = ask("A6", { act: "limit", argv: ["--clear"], command: "bullpen limit --clear", task: "", status: "", rule: "clear-limit" });
+    const v = await t.open("#mission", { size: WIDE, fleet: withChief("idle", { asks: 2 }), stage: { asks: [clear, all] } });
+    await v.sees("its card", () => [...document.querySelectorAll('.chief [data-m^="ask A"] .q')].map((e) => e.textContent),
+      ["Clear Fable's limit?", "Clear every usage limit?"]);
+    t.is("its button", await v.text('.chief [data-ask="A5"][data-say="yes"]'), "Clear it");
+    await v.click('.chief [data-ask="A5"][data-say="yes"]');
+    await v.sees("it runs chief yes", () => stage.posts, ["chief/asks/A5/yes {}"]);
+  },
+
   "Only an ask that runs the strip's own command asks with the strip's question; another's card is the question, its button named for what it runs": async (t) => {
     const keep = (id, task, status) => ask(id, { act: "close", argv: [task, "--keep-branch"], command: `bullpen close ${task} --keep-branch`, task, status, rule: "keep-branch" });
     const press = ask("A10", { act: "answer", argv: ["BP-31", "1", "--prompt", "ab12"], command: "bullpen answer BP-31 1 --prompt ab12", task: "BP-31", status: "needs", rule: "prompt-runs" });

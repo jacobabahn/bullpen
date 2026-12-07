@@ -153,6 +153,13 @@ bullpen · BP-9 has shown no progress for 20 min: `bullpen peek BP-9`
 News about a task you didn't add means its coordinator is gone: see to it as
 your own, and `bullpen adopt` it only if the person asks.
 
+A usage limit line (`BP-3 stopped at the usage limit`, `BP-15 stopped at Fable's
+limit`) says what to do itself, usually nothing: bullpen continues the task after the
+reset. A model's own limit holds only the tasks on that model: go on with the others,
+and a task on another model starts as ever. `bullpen limit` shows the limits in force;
+`bullpen limit --clear` forgets one, and is the person's: run it only when they say the
+limit has lifted.
+
 After any gap (a failed turn of your own, a restart, or, with news by monitor, a
 monitor you find stopped), run `bullpen ls` and report what changed: don't assume
 you saw every line.

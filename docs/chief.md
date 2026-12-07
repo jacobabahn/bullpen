@@ -345,13 +345,13 @@ What comes back from the coordinators it delegates to:
 From the chief's pane, bullpen runs only what reads, `say`, `chief` itself, and its acts:
 `repos`, `ls`, `show`, `diff`, `prompt`, `peek`, `stats`, `later`, `issues`, `issue`,
 `rules`, `guide`, `doctor` and `news --recent` read; `accept`, `close`, `drop`, `revert`,
-`answer`, `reply`, `start` and `resume` act. Any other command is refused before it does
-anything:
+`answer`, `reply`, `start`, `resume` and `limit --clear` act (`limit` alone reads). Any
+other command is refused before it does anything:
 
 ```text
 bullpen: not running `bullpen tell`: this is the chief's pane, and that isn't the chief's to do. It reads
 every repository, delegates work to their coordinators with `bullpen say --repo REPO`, and acts only on what
-waits on the person (accept, close, drop, revert, answer, reply, start, resume), on the person's word
+waits on the person (accept, close, drop, revert, answer, reply, start, resume, limit), on the person's word
 ```
 
 A flag of a reading command that acts is refused too: `doctor --fix`, `issues --now`,
@@ -404,7 +404,8 @@ answer), and before it does anything:
    | `keep-branch` | `close --keep-branch`, and accepting a task finished to keep its branch |
    | `revert` | every revert |
    | `prompt-runs` | answering a prompt with an option that lets it go on (its label starts Yes, Allow, Always, OK, Proceed or Approve); a No doesn't ask |
-   | `force` | `start --force` while the usage limit is in force, and a start while `max_running` tasks work |
+   | `force` | `start --force` while a usage limit that holds the task is in force, and a start while `max_running` tasks work |
+   | `clear-limit` | `limit --clear`, which forgets a usage limit ([Usage limit](usage-limit.md#clearing-a-limit)); an act on no task, kept with the repository it was run in, or the first bullpen knows |
 
    Set `chief_asks` in the global `config.json`, by hand, to a list of these (`["drop",
    "revert"]`), to `"all"` (every act asks: a chief that reads and advises) or to

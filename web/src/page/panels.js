@@ -2,7 +2,8 @@
 // Throughput, and Backlogs and PRs, under the repositories. A row of switches heads them and
 // each has its ✕; which are off is kept in this browser. Only those on are asked for: the
 // stream names them (`panels=`) and the server sends them as `mission` events (docs/web.md,
-// The panels' data). Keep and Drop on a backlog item that asks run `bullpen later`.
+// The panels' data). Keep and Drop on a backlog item that asks run `bullpen later`, and
+// Clear on a usage limit in force, asked first, `bullpen limit --clear`.
 "use strict";
 
 const PANELS = [
@@ -15,6 +16,7 @@ const PANELS = [
 const panels = {
   data: {},
   droppingAsks: "",
+  clearing: "",
   running: new Map(),
   keptOrDropped: new Set(),
 };
@@ -78,18 +80,40 @@ function svgEl(tag, attrs, ...kids) {
 }
 
 function limitPanel(d) {
-  const last = d.last, waiting = d.waiting || [];
-  const words = d.limited
-    ? `An agent hit it ${clock(last.at)}. ${last.resets ? `It resets at ${clock(last.resets)}.` : "No reset time is known, so starts wait 5 hours."}`
-    : last ? `No agent is at the limit. The last one was hit ${clock(last.at)}${last.resets ? `, and reset at ${clock(last.resets)}` : ""}.`
-      : "No agent has hit the limit.";
+  const last = d.last, waiting = d.waiting || [], limits = d.limits || [];
+  const words = last ? `No agent is at the limit. The last one was hit ${clock(last.at)}${last.resets ? `, and reset at ${clock(last.resets)}` : ""}.`
+    : "No agent has hit the limit.";
   return ["", [
     d.limited ? h("div", { class: "big amber" }, "At the limit") : h("div", { class: "big green" }, "Clear"),
-    h("div", { class: "pdim", title: (last && last.text) || false }, words),
+    ...(d.limited ? limits.map(limitLine) : [h("div", { class: "pdim" }, words)]),
     h("dl", { class: "kv" },
       h("dt", { title: "What spends the usage limit" }, "Running now"), h("dd", {}, agentWords(d.agents || {})),
       waiting.length ? [h("dt", {}, "Waiting for it"), h("dd", {}, joined(waiting.map(taskLink)))] : ""),
   ]];
+}
+
+function limitLine(l) {
+  const busy = panels.running.get(`limit/${l.scope}`), asking = panels.clearing === l.scope;
+  const btn = (label, does, cls) => h("button", { class: `btn small ${cls || ""}`, type: "button", "data-limit": does, "data-scope": l.scope,
+    disabled: !!busy || !live }, label);
+  const resets = l.resets ? `It resets at ${clock(l.resets)}.` : "No reset time is known, so starts wait 5 hours.";
+  return h("div", { class: "lim", "data-m": `limit ${l.scope}` },
+    h("span", { class: "pdim tt", title: l.text || false }, `${upper(l.name)}: an agent hit it ${clock(l.at)}. ${resets}`),
+    busy ? h("span", { class: "said" }, "Clearing…")
+      : asking ? [h("span", { class: "q" }, "Clear it?"), btn("Clear", "clear", "red"), btn("Cancel", "cancel", "ghost")]
+        : btn("Clear", "ask", "ghost"));
+}
+
+async function clearLimit(scope) {
+  const k = `limit/${scope}`;
+  panels.clearing = "";
+  panels.running.set(k, "clear");
+  drawMission();
+  const out = await post(`/api/limit/${enc(scope)}/clear`);
+  panels.running.delete(k);
+  if (!out.ok) toast(out.error || "It didn't work.", true);
+  else if (out.said) toast(out.said);
+  drawMission();
 }
 
 function agentWords(a) {
@@ -242,6 +266,12 @@ document.addEventListener("click", (e) => {
   if (hide) return setPanel(hide.dataset.hide, false);
   const check = e.target.closest("[data-check]");
   if (check) return void (check.disabled || checkNow());
+  const l = e.target.closest("[data-limit]");
+  if (l && !l.disabled) {
+    if (l.dataset.limit === "clear") return clearLimit(l.dataset.scope);
+    panels.clearing = l.dataset.limit === "ask" ? l.dataset.scope : "";
+    return drawMission();
+  }
   const b = e.target.closest("[data-later]");
   if (!b || b.disabled) return;
   const does = b.dataset.later, k = b.dataset.key;

@@ -74,7 +74,9 @@ for tally's ready work to go in"). It goes in your log, which the person reads:
   `bullpen revert ID`;
 - `bullpen answer ID KEY --prompt PROMPT` (the option and the prompt's ID from
   `bullpen prompt ID --repo REPO`), `bullpen reply ID "..."`;
-- `bullpen start ID`, `bullpen resume ID`.
+- `bullpen start ID`, `bullpen resume ID`;
+- `bullpen limit --clear [SCOPE]`, forgetting a usage limit the person says has lifted
+  (`bullpen limit` shows those in force).
 
 Each is held to the person's safeguards:
 
@@ -82,7 +84,7 @@ Each is held to the person's safeguards:
   accepting a task whose risk is high, whose review findings are still open, or that
   no review approved; every drop, `close --keep-branch` and revert; a prompt's option
   that lets it run something; `start --force` past the usage limit, or a start in a
-  repository whose tasks are all running. Then nothing is done: bullpen prints "Asked
+  repository whose tasks are all running; clearing a usage limit. Then nothing is done: bullpen prints "Asked
   the person (A3)", you're told their answer, and a yes runs the act as the person.
   Never ask again by another way.
 - **Hold**: while the person has you on hold, every act is refused. You still read,

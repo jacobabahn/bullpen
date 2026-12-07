@@ -1,11 +1,11 @@
 //! The watcher's other two calls: an agent that shows no progress
-//! (`_stuck`), and the usage limit's reset (`_limit`), which continues the agents that
-//! stopped at it.
+//! (`_stuck`), and a usage limit's reset (`_limit`), which continues the agents that
+//! stopped at it (and so does `limit --clear`, through `continue_held`).
 
 use crate::agents::{agent, pane};
 use crate::args::{pos, usage_error, Arg, Args, Nargs};
 use crate::host::Agent;
-use crate::limit::{limit_active, limit_file, LIMIT_CONTINUE, LIMIT_GRACE};
+use crate::limit::{limit_file, LIMIT_CONTINUE, LIMIT_GRACE};
 use crate::modes::task_base_ref;
 use crate::news::kind::Kind;
 use crate::news::{news, say, Opts};
@@ -15,6 +15,7 @@ use crate::start::launch::hand_back;
 use crate::start::peek::py_int;
 use crate::stops::stop;
 use bullpen_core::json::{obj, s, Obj};
+use bullpen_core::limit::{self, scope_in};
 use bullpen_core::marks::from_bullpen;
 use bullpen_core::repo::{known_repos, lookup_block};
 use bullpen_core::task::{clip, is_limited};
@@ -68,56 +69,64 @@ pub fn cmd_stuck(argv: &[String]) -> Res<i32> {
     Ok(0)
 }
 
-/// `_limit` (the watcher): once the limit has reset, continue the agents that stopped at it.
 pub fn cmd_limit(argv: &[String]) -> Res<i32> {
     Args::parse("_limit", argv, &[]);
     let file = limit_file();
     if !file.exists() {
         return Ok(0);
     }
-    let mut waiting = false;
+    let (waiting, _) = continue_held(None)?;
+    limit::change(&file, |all| {
+        all.retain(|scope, lim| waiting.contains(scope) || lim.as_object().is_some_and(|l| limit::holds(l, None)))
+    })?;
+    Ok(0)
+}
+
+pub fn continue_held(cleared: Option<&[String]>) -> Res<(Vec<String>, usize)> {
+    let (mut waiting, mut continued) = (Vec::new(), 0);
     for repo in known_repos()? {
-        let mut done: Vec<(Obj, String)> = Vec::new();
+        let mut done: Vec<(String, Obj, String)> = Vec::new();
         for mut t in repo.tasks()? {
-            let resets = s(obj(&t, "limit"), "resets");
-            if !is_limited(&t) || resets.is_empty() {
-                continue; // no known reset time: the person (or coordinator) continues it
-            }
-            if seconds_since(resets, None) < LIMIT_GRACE {
-                waiting = true;
+            if !is_limited(&t) {
                 continue;
             }
+            let (scope, resets) = (scope_in(obj(&t, "limit")).to_string(), s(obj(&t, "limit"), "resets"));
+            match cleared {
+                Some(scopes) if !scopes.contains(&scope) => continue,
+                Some(_) => {}
+                None if resets.is_empty() => continue, // no known reset time: the person (or coordinator) continues it
+                None if seconds_since(resets, None) < LIMIT_GRACE => {
+                    waiting.push(scope);
+                    continue;
+                }
+                None => {}
+            }
             let said = continue_limited(&repo, &mut t)?;
-            done.push((t, said));
+            done.push((scope, t, said));
         }
-        if let Some((first, _)) = done.first() {
-            let said: Vec<&str> = done.iter().map(|(_, said)| said.as_str()).collect();
-            let mut line = format!("the usage limit has reset: continued {}", said.join(", "));
+        continued += done.len();
+        let mut scopes: Vec<&String> = done.iter().map(|(scope, _, _)| scope).collect();
+        scopes.sort();
+        scopes.dedup();
+        for scope in scopes {
+            let of: Vec<&(String, Obj, String)> = done.iter().filter(|(s, _, _)| s == scope).collect();
+            let said: Vec<&str> = of.iter().map(|(_, _, said)| said.as_str()).collect();
+            let how = if cleared.is_some() { "was cleared" } else { "has reset" };
+            let mut line = format!("{} {how}: continued {}", limit::name(scope), said.join(", "));
             let kind = if line.contains("(not continued") {
                 Kind::LimitReset
             } else {
                 line += ": nothing to do";
                 Kind::LimitContinued
             };
-            news(
-                &repo,
-                first,
-                kind,
-                &line,
-                Opts {
-                    everyone: true,
-                    ..Default::default()
-                },
-            )?;
+            let o = Opts {
+                everyone: true,
+                ..Default::default()
+            };
+            news(&repo, &of[0].1, kind, &line, o)?;
         }
     }
-    if !waiting && limit_active(None)?.is_none() {
-        match std::fs::remove_file(&file) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-            _ => {}
-        }
-    }
-    Ok(0)
+    Ok((waiting, continued))
 }
 
 /// Tell the task's limited agent to carry on, in a new pane if its old one is gone.
