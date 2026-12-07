@@ -85,7 +85,7 @@ function limitPanel(d) {
     : "No agent has hit the limit.";
   return ["", [
     d.limited ? h("div", { class: "big amber" }, "At the limit") : h("div", { class: "big green" }, "Clear"),
-    ...(d.limited ? limits.map(limitLine) : [h("div", { class: "pdim" }, words)]),
+    ...(d.limited ? limits.map(limitLine) : [h("div", { class: "pdim", title: (last && last.text) || false }, words)]),
     h("dl", { class: "kv" },
       h("dt", { title: "What spends the usage limit" }, "Running now"), h("dd", {}, agentWords(d.agents || {})),
       waiting.length ? [h("dt", {}, "Waiting for it"), h("dd", {}, joined(waiting.map(taskLink)))] : ""),

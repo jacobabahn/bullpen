@@ -60,6 +60,13 @@ class LimitScopeTest(BullpenTest):
             p = self.bp("start", other, "--model", model, ok=False)
             self.assertIn("The usage limit is reached", p.stderr)
 
+    def test_a_word_that_names_no_model_it_runs_is_the_global_limit(self):
+        self.bp("up")
+        tid = self.start_on("opus")
+        self.bp("_event", self.block(tid), "error", "", f"You've hit your Max plan limit · resets {resets_in()}")
+        self.assertEqual(self.show(tid)["limit"]["scope"], "global")
+        self.assertEqual(list(json.loads(self.limit_file().read_text())), ["global"])
+
     def test_an_old_limit_json_is_read_as_global(self):
         self.bp("up")
         self.limit_file().write_text(json.dumps({"at": later(-1), "resets": later(), "text": "You've hit your limit"}))

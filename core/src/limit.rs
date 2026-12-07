@@ -7,6 +7,7 @@
 //! go by it, and so does bullpen web's Usage limit panel.
 
 use crate::json::{self, s, truthy, Obj};
+use crate::task::is_claude_alias;
 use crate::text::upper_first;
 use crate::timeutil::{seconds_since, Stamp};
 use crate::Res;
@@ -17,8 +18,9 @@ use std::path::Path;
 pub const LIMIT_FORGET: f64 = 5.0 * 3600.0;
 pub const GLOBAL: &str = "global";
 pub const AGY: &str = "antigravity";
-const NOT_MODELS: [&str; 10] = [
-    "usage", "session", "weekly", "daily", "monthly", "hourly", "hour", "spend", "rate", "plan",
+const NOT_MODELS: [&str; 15] = [
+    "usage", "session", "weekly", "daily", "monthly", "hourly", "hour", "spend", "rate", "plan", "claude", "extra",
+    "max", "pro", "api",
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -27,20 +29,24 @@ pub enum Runs {
     Agy,
 }
 
-pub fn scope_of(text: &str) -> String {
-    let lower = text.to_lowercase();
+pub fn scope_of(text: &str, model: Option<&str>) -> String {
+    let lower = text.to_ascii_lowercase();
     let Some(from) = lower.find("hit your ").map(|i| i + "hit your ".len()) else {
         return GLOBAL.into();
     };
     let Some(span) = lower[from..].find("limit").map(|end| &text[from..from + end]) else {
         return GLOBAL.into();
     };
-    let model = span.split_whitespace().find(|w| {
+    let runs_on = |w: &str| is_claude_alias(w) || model.is_some_and(|m| m.to_ascii_lowercase().contains(w));
+    let named = span.split_whitespace().find(|w| {
         w.chars().all(|c| c.is_ascii_alphabetic())
             && w.starts_with(|c: char| c.is_ascii_uppercase())
-            && !NOT_MODELS.contains(&w.to_lowercase().as_str())
+            && !NOT_MODELS.contains(&w.to_ascii_lowercase().as_str())
     });
-    model.map_or(GLOBAL.into(), str::to_lowercase)
+    named
+        .map(str::to_ascii_lowercase)
+        .filter(|w| runs_on(w))
+        .unwrap_or_else(|| GLOBAL.into())
 }
 
 pub fn applies(scope: &str, runs: &Runs) -> bool {

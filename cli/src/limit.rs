@@ -110,7 +110,7 @@ pub fn limit_hit(repo: &Repo, t: &mut Obj, who: &str, block: &str, state: &str, 
         return Ok(false);
     };
     let text = clip(&text, 200);
-    let scope = scope_of(&text);
+    let scope = scope_of(&text, agent_model(repo, t, who).as_deref());
     let before = scopes::noted(&limit_file())?
         .into_iter()
         .find(|(s, l)| *s == scope && scopes::holds(l, None))
@@ -157,7 +157,20 @@ pub fn limit_hit(repo: &Repo, t: &mut Obj, who: &str, block: &str, state: &str, 
     Ok(true)
 }
 
-/// The agent the task waits on is working again: forget its limit, and let `start`
+fn agent_model(repo: &Repo, t: &Obj, who: &str) -> Option<String> {
+    let model = |o: &Obj| {
+        o.get("model")
+            .and_then(Value::as_str)
+            .filter(|m| !m.is_empty())
+            .map(String::from)
+    };
+    match who {
+        "reviewer" => model(json::obj(t, "review")),
+        _ => model(t).or_else(|| crate::limit_scope::worker_model(repo, t)),
+    }
+}
+
+/// The agent the task waits on is working again: forget its limit, and let `start` through.
 pub fn limit_over(t: &mut Obj) -> Res<bool> {
     if !is_limited(t) {
         return Ok(false);

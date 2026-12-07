@@ -41,10 +41,32 @@ fn a_limit_that_names_a_model_is_that_models_and_any_other_is_global() {
         ("You've hit your limit · resets 3pm", GLOBAL),
         ("Claude usage limit reached. Your limit will reset at 3pm", GLOBAL),
         ("Usage limit reached", GLOBAL),
+        ("İ You've hit your Fable limit · resets 9am", "fable"),
+        ("İ You've hit your éFable limit · resets 9am", GLOBAL),
     ];
     for (text, scope) in cases {
-        assert_eq!(scope_of(text), scope, "{text}");
+        assert_eq!(scope_of(text, None), scope, "{text}");
     }
+}
+
+#[test]
+fn a_word_that_names_no_model_the_agent_could_run_is_global() {
+    let opus = Some("claude-opus-5-5");
+    for text in [
+        "You've hit your Claude limit",
+        "You've hit your Max plan limit",
+        "You've hit your Extra usage limit",
+        "You've hit your Pro limit",
+        "You've hit your monthly API limit",
+        "You've hit your Mythos limit",
+    ] {
+        assert_eq!(scope_of(text, opus), GLOBAL, "{text}");
+    }
+    assert_eq!(scope_of("You've hit your Opus limit", opus), "opus");
+    assert_eq!(
+        scope_of("You've hit your Mythos limit", Some("claude-mythos-1")),
+        "mythos"
+    );
 }
 
 #[test]

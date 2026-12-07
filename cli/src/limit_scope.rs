@@ -22,6 +22,13 @@ pub fn worker_runs(repo: &Repo, t: &Obj) -> Runs {
     runs_of(&crate::start::launch::worker_command(repo, t))
 }
 
+pub fn worker_model(repo: &Repo, t: &Obj) -> Option<String> {
+    match worker_runs(repo, t) {
+        Runs::Claude(model) => model,
+        Runs::Agy => None,
+    }
+}
+
 pub fn coordinator_runs(repo: &Repo) -> Runs {
     runs_of(&strs(&repo.cfg, "coordinator_cmd"))
 }

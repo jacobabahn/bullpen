@@ -50,6 +50,8 @@ module.exports = {
     const v = await t.open("#mission");
     t.is("clear", [await v.text(`${panel("limit")} .big`), await v.text(`${panel("limit")} .pdim`)],
       ["Clear", "No agent is at the limit. The last one was hit Jun 9, 08:30 AM, and reset at Jun 9, 09:30 AM."]);
+    t.is("the last one's line on hover", await v.run(() => document.querySelector('.panel[data-m="panel limit"] .pdim').title),
+      "You've hit your limit · resets 3pm");
     t.is("what runs now", await v.text(`${panel("limit")} dd`), "3 workers · 1 reviewer · 1 coordinator");
     const at = iso(10), resets = iso(-60);
     await v.send("mission", { limit: { limited: true, last: { at, resets, text: "You've hit your limit" },
