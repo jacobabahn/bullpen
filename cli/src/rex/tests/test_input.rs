@@ -9,6 +9,13 @@ fn a_message_goes_without_the_line_breaks_it_ends_with() {
 }
 
 #[test]
+fn a_message_of_lines_or_a_long_one_is_a_paste_a_short_line_isnt() {
+    assert!(pastes("one\ntwo"));
+    assert!(pastes(&"x".repeat(LONG)));
+    assert!(!pastes("bullpen · BP-1 is ready"));
+}
+
+#[test]
 fn why_typing_failed_never_quotes_the_message() {
     let done = |err: &str| bullpen_core::proc::Done {
         code: 2,

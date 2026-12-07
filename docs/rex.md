@@ -42,11 +42,18 @@ same as before.
 
 `submit` sends a message. Where Rex has it, it runs `rex send --submit -b BLOCK -- TEXT`:
 Rex pastes the text and presses Enter as one piece of input. Otherwise it types with
-`rex send`, waits 100 ms (`ENTER_AFTER`), and presses Enter with `rex send-key enter`.
+`rex send` and presses Enter with `rex send-key enter`. When Claude Code would take the text
+for a paste, it waits 100 ms (`ENTER_AFTER`) between the two. Text counts as a paste when it
+has a line break, or is 1,024 bytes or longer (`LONG`), which a terminal may deliver in
+pieces.
 
 - **The wait.** Claude Code treats a quick burst of typed text as a paste. An Enter that
   arrives in the same burst can become part of the paste: it adds a new line to the input
   box and doesn't send the message.
+- **No wait for a short line.** A delivery of news holds `deliver.lock` until its Enter is
+  pressed. News logged while the lock is held goes to the watcher, which types it a few
+  seconds later ([News](news.md#one-delivery-at-a-time)). A short line of one line has always
+  gone through without a wait, so it doesn't hold the lock any longer than before.
 - **Line breaks at the end.** Neither path sends the line breaks a message ends with
   (`\r` or `\n`). A `\r` inside the typed text would press Enter in the middle of the
   paste, and `--submit` drops one trailing newline anyway.

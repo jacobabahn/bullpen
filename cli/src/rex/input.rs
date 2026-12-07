@@ -1,7 +1,8 @@
 //! Typing into a pane: text with no Enter (`rex_send`, an answer's key), keys
 //! (`press`), and a message that's sent (`submit`): pasted and entered as one input by
-//! `rex send --submit` where Rex has it, else typed and then entered, ENTER_AFTER apart,
-//! as Claude Code takes an Enter in the same burst as typed text for part of a paste.
+//! `rex send --submit` where Rex has it, else typed and then entered; ENTER_AFTER apart
+//! when Claude Code takes the text for a paste (`pastes`: a line break in it, or LONG
+//! bytes or more), as it takes an Enter in the same burst for part of the paste.
 //! Neither path sends the line breaks a message ends with. docs/rex.md (Typing into a
 //! pane) says why each is so.
 
@@ -11,6 +12,7 @@ use bullpen_core::proc::{run, Done};
 use std::time::Duration;
 
 pub const ENTER_AFTER: Duration = Duration::from_millis(100);
+pub const LONG: usize = 1024;
 
 /// Type text into a terminal (no Enter).
 pub fn rex_send(session: &str, block: &str, text: &str) -> Res<()> {
@@ -62,6 +64,10 @@ pub enum Typing {
     NotEntered(String),
 }
 
+pub fn pastes(text: &str) -> bool {
+    text.contains(['\n', '\r']) || text.len() >= LONG
+}
+
 pub fn without_end_breaks(msg: &str) -> &str {
     msg.trim_end_matches(['\r', '\n'])
 }
@@ -89,7 +95,9 @@ fn type_then_enter(session: &str, block: &str, text: &str) -> Res<Typing> {
     if !p.ok() {
         return Ok(Typing::NotTyped(why_not(&p, text)));
     }
-    std::thread::sleep(ENTER_AFTER);
+    if pastes(text) {
+        std::thread::sleep(ENTER_AFTER);
+    }
     Ok(match press(session, block, &["enter".into()]) {
         Ok(None) => Typing::Entered,
         Ok(Some(why)) => Typing::NotEntered(why),
