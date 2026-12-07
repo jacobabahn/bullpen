@@ -27,7 +27,7 @@ const REFUSALS_GUESS102: [&str; 7] = [
 pub fn new_cli() -> bool {
     *NEW_CLI.get_or_init(|| {
         let help = run(&[rex().as_str(), "send", "--help"], false);
-        help.is_ok_and(|p| lists_submit(&p.stdout))
+        help.is_ok_and(|p| lists_submit(&p.stdout) || lists_submit(&p.stderr))
     })
 }
 
