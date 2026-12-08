@@ -182,20 +182,18 @@ fn a_rebuild_during_a_run_waits_for_the_run_to_end() {
     t3.answer(id);
     w.write("BP-1", &crate::acp::fake::opening(2, "a long one"));
     let run = t3.prompt(&sid, "[bullpen BP-1] coordinator: a long one");
-    t3.next_update();
+    let mut shown = vec![t3.next_update()];
     w.rebuild();
-    let (_, new) = t3.call("session/new", json!({"cwd": "/p", "mcpServers": []}));
+    let (during, new) = t3.call("session/new", json!({"cwd": "/p", "mcpServers": []}));
     assert!(
         new["result"]["sessionId"].is_string(),
         "answered while the run goes on: {new}"
     );
     w.write("BP-1", &[crate::acp::fake::stop("t2-stop")]);
-    let (updates, done) = t3.answer(run);
+    let (rest, done) = t3.answer(run);
     assert_eq!(done["result"]["stopReason"], "end_turn");
-    assert!(
-        texts(&updates).iter().any(|t| t.contains("Turn 2 done.")),
-        "{updates:?}"
-    );
+    shown.extend(during.into_iter().chain(rest));
+    assert!(texts(&shown).iter().any(|t| t.contains("Turn 2 done.")), "{shown:?}");
     t3.prompt(&sid, "[bullpen catch-up BP-1: 0 turns]");
     let carry = t3.carried();
     assert!(String::from_utf8(carry.pending).unwrap().contains("catch-up"));

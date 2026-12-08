@@ -273,7 +273,6 @@ impl Client {
         }
     }
 
-    /// What `serve` carried over when it stopped for a rebuild: it must have stopped.
     pub fn carried(&mut self) -> Carry {
         let (input, carry) = self.stopped();
         let carry = carry.expect("serve stopped for a rebuild");
@@ -281,7 +280,6 @@ impl Client {
         carry
     }
 
-    /// `serve` started again, as the rebuilt program, on the same pipes, with what it carried.
     pub fn reloaded(&mut self, ctx: Ctx, carry: Carry) {
         let (input, _) = self.stopped();
         let rest = input.into_inner();

@@ -1,12 +1,13 @@
 //! A running `bullpen acp` moving onto a rebuilt bullpen (docs/acp.md, A rebuilt bullpen).
 //! T3 keeps its `bullpen acp` processes as long as their threads, and a build renames a
 //! whole new program over the one they run (build.rs). Once that file is a new one (its
-//! `ExeId` changed) and no build is running, the server stops at the next message that
-//! comes while no run is going (server.rs), and the process execs the new program in
-//! place: the same process, stdin and stdout, so T3 sees nothing and keeps its sessions.
+//! `ExeId` changed: executable, not empty) and no build is running, `Program::rebuilt`
+//! says so, once a change, the server stops at the next message that comes while no run
+//! is going (server.rs), and the process execs the new program in place: the same process, stdin and stdout, so T3 sees nothing and keeps its sessions.
 //! What it carries over (`Carry`) is the sessions it knew and what it had read but not
-//! handled, that message first, in a file named by `--carry`, which the new process reads
-//! and removes. If the exec fails, the old program carries on with it.
+//! handled, that message first, in a file named by `--carry` (the sessions as a JSON
+//! line, then those bytes), which the new process reads and removes. If the exec fails,
+//! the old program carries on with it, and tries again after the next build.
 
 use bullpen_core::paths::state;
 use std::collections::HashMap;
@@ -23,7 +24,6 @@ pub struct ExeId {
 }
 
 impl ExeId {
-    /// The file at path, if it's a whole program (executable, not empty).
     pub fn of(path: &Path) -> Option<ExeId> {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let m = std::fs::metadata(path).ok()?;
@@ -39,7 +39,6 @@ impl ExeId {
     }
 }
 
-/// The program a build replaces, and the file it was when last seen.
 pub struct Program {
     pub path: PathBuf,
     seen: Mutex<Option<ExeId>>,
@@ -51,8 +50,6 @@ impl Program {
         Program { path, seen }
     }
 
-    /// Is it a new whole program since it was last seen, with no build running? Says so
-    /// once a change: a failed exec isn't tried again until the next build.
     pub fn rebuilt(&self, building: impl Fn() -> bool) -> bool {
         let Some(now) = ExeId::of(&self.path) else { return false };
         let Ok(mut seen) = self.seen.lock() else { return false };
@@ -71,7 +68,6 @@ pub struct Carry {
 }
 
 impl Carry {
-    /// Its file: the sessions as a JSON line, then the bytes read but not handled.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let mut bytes = serde_json::to_vec(&self.sessions)?;
         bytes.push(b'\n');
@@ -79,7 +75,6 @@ impl Carry {
         std::fs::write(path, bytes)
     }
 
-    /// What the process before left at path, which goes; nothing when it can't be read.
     pub fn take(path: &Path) -> Carry {
         let bytes = std::fs::read(path).unwrap_or_default();
         let _ = std::fs::remove_file(path);
@@ -97,7 +92,6 @@ fn carry_file() -> PathBuf {
     state().join(format!("acp-carry-{}", std::process::id()))
 }
 
-/// Exec the program as `bullpen acp --carry FILE`. Returns only when that failed, with why.
 pub fn exec(program: &Path, carry: &Carry) -> std::io::Error {
     let file = carry_file();
     if let Err(e) = std::fs::create_dir_all(state()).and_then(|_| carry.save(&file)) {

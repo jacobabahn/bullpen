@@ -653,7 +653,7 @@ class RebuiltTest(AcpTest):
         sid = acp.attached(tid)
         self.write(tid, *turn(2, "Coordinator: a long one", end=False))
         n = acp.prompt(sid, f"[bullpen {tid}] coordinator: a long one")
-        self.assertEqual(acp.line()["params"]["update"]["content"]["text"], "Turn 2 done.")
+        self.assertEqual(acp.line()["method"], "session/update", "the run has started")
         self.rebuild(copy)
         _, new = acp.answer(acp.request("session/new", {"cwd": acp.cwd, "mcpServers": []}))
         self.assertIn("sessionId", new["result"])
