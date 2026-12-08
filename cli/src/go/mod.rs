@@ -15,7 +15,7 @@ use crate::rex::{find_pane, rex_focus, rex_select, rex_view};
 use crate::saves::save;
 use bullpen_core::json::{self, dumps_line, obj, py_str, s, truthy, Obj};
 use bullpen_core::paths::{safe, state};
-use bullpen_core::repo::{find_repo, find_repo_from_afar, known_repos, lookup_block, repo_root};
+use bullpen_core::repo::{find_repo, find_repo_from_afar, known_named, known_repos, lookup_block, repo_root};
 use bullpen_core::task::{awaits_accept, is_status, on_reviewer};
 use bullpen_core::{fail, Fail, Repo, Res};
 use relink::relink;
@@ -435,15 +435,22 @@ fn board_for_go(mut repo: Repo, g: &Go) -> Res<Repo> {
     Ok(repo)
 }
 
-/// The repository a `--repo` names (`go`'s, `say`'s): path, else the one pane block or
-/// this folder belongs to.
+/// The repository a `--repo` names: a path, else a known repository's folder name; with
+/// none, the one pane block or this folder belongs to.
 pub fn repo_or_here(path: &str, block: &str) -> Res<Repo> {
     if path.is_empty() {
         return find_repo(Some(block));
     }
+    if !Path::new(path).exists() {
+        if let Some(repo) = known_named(path)? {
+            return Ok(repo);
+        }
+    }
     let repo = Repo::new(realpath(Path::new(path)))?;
     if !repo.dir.join("config.json").exists() {
-        return fail(format!("bullpen has no tasks for {path}"));
+        return fail(format!(
+            "bullpen has no tasks for {path}: `bullpen repos` lists the repositories it knows"
+        ));
     }
     Ok(repo)
 }

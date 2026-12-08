@@ -36,9 +36,9 @@ checkout is gone is left out of what follows.
 - `cmd+;` then `m` (`bullpen mission`) is [mission control](mission.md): every
   repository's inbox and tasks on one screen, with the board's keys on each task.
 - `cmd+;` then `j` (`bullpen pick`) picks any open task of any repository by
-  typing part of it (see [Keys](keys.md)); `bullpen go BP-1 --repo PATH` goes to a
+  typing part of it (see [Keys](keys.md)); `bullpen go BP-1 --repo shop` goes to a
   task of another repository.
-- `bullpen say --repo PATH TEXT` types TEXT into that repository's coordinator's
+- `bullpen say --repo shop TEXT` types TEXT into that repository's coordinator's
   pane, as if you typed it there, from any pane or folder (without `--repo`: the
   pane's repository, else the folder's; see [One pane, several
   repositories](#one-pane-several-repositories)). With several coordinators, name one with
@@ -59,6 +59,13 @@ checkout is gone is left out of what follows.
   repositories every 10 seconds, through the same snapshot as `bullpen repos`, and
   reads a task file again only when it changed. `bullpen config --board-repos off` turns it off
   (`--global` for every board).
+
+Every `--repo` (`go`'s, `say`'s, and `prompt`'s, `answer`'s and `peek`'s) takes a
+repository's folder, full or relative, or the name of a repository bullpen knows: its
+folder's name, in any case (`--repo shop`, `--repo DynastyDesk`). A folder that is there
+wins over a name. When two known repositories have that name, the command does nothing
+and lists their folders: give one of those instead. `bullpen repos` lists the names it
+knows.
 
 ## One pane, several repositories
 

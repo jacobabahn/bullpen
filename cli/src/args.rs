@@ -7,6 +7,9 @@
 //! its every byte (the plan's hard spot 1).
 
 use crate::help::{term_width, wrap};
+use bullpen_core::fail::Res;
+use std::cell::Cell;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 
 /// argparse.SUPPRESS as an argument's help: it is read, but left out of the usage and the help.
 pub const SUPPRESS: &str = "==SUPPRESS==";
@@ -129,6 +132,11 @@ impl Args {
     /// Read argv (after the command's name). A usage error or `--help` prints and exits,
     /// as argparse does.
     pub fn parse(cmd: &str, argv: &[String], spec: &[Arg]) -> Args {
+        if PROBING.get() {
+            resume_unwind(Box::new(Probed(
+                spec.iter().filter(|a| a.shown()).map(Described::of).collect(),
+            )));
+        }
         match read(argv, spec) {
             Ok(a) => a,
             Err(Stop::Help) => {
@@ -185,6 +193,43 @@ impl Args {
             .filter(|(n, _)| *n == name)
             .map(|(_, v)| v.as_str())
             .collect()
+    }
+}
+
+thread_local! {
+    static PROBING: Cell<bool> = const { Cell::new(false) };
+}
+
+pub struct Described {
+    pub name: String,
+    pub kind: Kind,
+    pub help: String,
+    pub choices: Vec<String>,
+}
+
+impl Described {
+    fn of(a: &Arg) -> Described {
+        Described {
+            name: a.name.into(),
+            kind: a.kind,
+            help: a.help.into(),
+            choices: a.choices.iter().map(|c| c.to_string()).collect(),
+        }
+    }
+}
+
+struct Probed(Vec<Described>);
+
+pub fn probe(run: fn(&[String]) -> Res<i32>) -> Option<Vec<Described>> {
+    PROBING.set(true);
+    let got = catch_unwind(AssertUnwindSafe(|| run(&[])));
+    PROBING.set(false);
+    match got {
+        Ok(_) => None,
+        Err(payload) => match payload.downcast::<Probed>() {
+            Ok(p) => Some(p.0),
+            Err(other) => resume_unwind(other),
+        },
     }
 }
 

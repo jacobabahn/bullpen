@@ -205,6 +205,7 @@ pub fn read_text(path: &str) -> Res<String> {
 /// `add`: add a task; prints its ID. One whose dependencies are all done already starts
 /// as their accept would have started it, saying so (on stderr: stdout is the ID).
 pub fn cmd_add(argv: &[String]) -> Res<i32> {
+    Args::parse("add", argv, ADD);
     let mut extra = Obj::new();
     crate::chief::word::mark_if_on_its_word(&Repo::new(repo_root()?)?, &mut extra);
     let tid = add(argv, extra)?;

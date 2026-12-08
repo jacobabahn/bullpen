@@ -531,6 +531,25 @@ pub fn known_repos() -> Res<Vec<Repo>> {
     Ok(out)
 }
 
+pub fn known_named(name: &str) -> Res<Option<Repo>> {
+    let wanted = name.to_lowercase();
+    let mut found: Vec<Repo> = Vec::new();
+    for r in known_repos()? {
+        if r.name().to_lowercase() == wanted && !found.iter().any(|f| f.root == r.root) {
+            found.push(r);
+        }
+    }
+    if found.len() > 1 {
+        let paths: Vec<String> = found.iter().map(|r| home_path(&r.root)).collect();
+        return fail(format!(
+            "{} repositories are named {name}: {}. Give the path of the one you mean",
+            found.len(),
+            paths.join(", ")
+        ));
+    }
+    Ok(found.pop())
+}
+
 #[cfg(test)]
 #[path = "tests/test_repo.rs"]
 mod tests;

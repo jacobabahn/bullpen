@@ -29,6 +29,7 @@ mod chief;
 mod claude_tmp;
 mod close;
 mod commands;
+mod completions;
 mod config;
 mod conventional;
 mod coordinators;

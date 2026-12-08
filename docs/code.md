@@ -61,7 +61,11 @@ A command is a row in `cli/src/commands.rs` (its group is a title in `help::GROU
 internal commands, the watcher's and bullpen's own, named `_...`, have none) and a
 function `cmd_...(argv)` in its module, which reads its arguments (`args.rs`, by
 argparse's rules: prefixes, `--x=y`, `--`, the last of a repeated option) and calls
-plain functions. No other code calls a `cmd_...`. Auto-accept calls `accept::accept`
+plain functions. No other code calls a `cmd_...`, but for `completions`: it learns each
+listed command's options from its own `Args::parse`, with `args::probe`, which calls the
+`cmd_...` with no arguments and has `Args::parse` unwind with them before the command does
+anything. So a listed command reads its arguments before anything else (a Rust test checks
+each one does). Auto-accept calls `accept::accept`
 (cli/src/accept/mod.rs). Its docs are a line in `docs/commands.md` at least (see
 [Tests](tests.md#the-tables)); a setting is a row in `SETTINGS` (`core/src/settings.rs`)
 and its words in `docs/settings.md`.

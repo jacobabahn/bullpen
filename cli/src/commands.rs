@@ -84,6 +84,8 @@ pub const COMMANDS: &[Command] = &[
     c("_push", INTERNAL, "", crate::push_remote::cmd_push),
     c("build", SETUP, "build bullpen, the board and bullpen web now and put them in place (install.sh runs it)", crate::build::cmd_build),
     c("_build_board", INTERNAL, "", crate::build::cmd_build_bg),
+    c("completions", SETUP, "print a shell's completion script: zsh, bash or fish (see commands.md)", crate::completions::cmd_completions),
+    c("_complete", INTERNAL, "", crate::completions::cmd_complete),
     c("keys", SETUP, "print the Rex config line for bullpen's key bindings", crate::keys::cmd_keys),
     c("doctor", SETUP, "check bullpen's setup: one line per check, with the fix for what's wrong", crate::doctor::cmd_doctor),
     c("_coordinator_gone", INTERNAL, "", crate::coordinators::cmd_coordinator_gone),

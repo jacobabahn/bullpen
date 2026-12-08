@@ -85,6 +85,21 @@ class PickTest(BullpenTest):
         self.assertEqual(go("--repo", str(shop))["block"], theirs)
         p = self.bp("go", "BP-1", "--repo", str(self.tmp), ok=False)
         self.assertIn(f"bullpen has no tasks for {self.tmp}", p.stderr)
+        self.assertEqual(go("--repo", "SHOP")["block"], theirs)
+        (self.repo / "shop").mkdir()
+        p = self.bp("go", "BP-1", "--repo", "shop", ok=False)
+        self.assertIn("bullpen has no tasks for shop", p.stderr)
+
+    def test_repo_names_a_known_repository_by_its_folder_only_when_one_is(self):
+        self.bp("add", "Here", "--brief", "x")
+        for name in ("a/shop", "b/Shop"):
+            self.bp("add", "Sell it", "--brief", "x", cwd=self.other_repo(name))
+        p = self.bp("say", "--repo", "shop", "hi", ok=False)
+        self.assertIn(f"2 repositories are named shop: {self.tmp}/a/shop, {self.tmp}/b/Shop. Give the path", p.stderr)
+        p = self.bp("say", "--repo", "nowhere", "hi", ok=False)
+        self.assertIn("bullpen has no tasks for nowhere: `bullpen repos` lists the repositories it knows", p.stderr)
+        p = self.bp("say", "--repo", "PROJ", "hi", ok=False, cwd=self.tmp)
+        self.assertIn("proj has no coordinator", p.stderr)
 
     def test_pick_pane_opens_the_picker_over_the_pane_you_are_in(self):
         self.start_task()

@@ -24,7 +24,7 @@ bullpen prompt BP-1   # the prompt its worker (or reviewer) is at: its options a
 bullpen answer BP-1 2 # press option 2 of that prompt (or y, n), as you would in its pane
 bullpen prompt --coordinator c1 --repo ~/shop   # the same for a coordinator's own pane (peek and answer too)
 bullpen reply BP-1 "Postgres"   # answer the coordinator's `ask`: it goes to the coordinator
-bullpen say "Start BP-4 next"   # type a message to the coordinator (--repo PATH, --coordinator c2)
+bullpen say "Start BP-4 next"   # type a message to the coordinator (--repo shop, --coordinator c2)
 bullpen say --chief "BP-5 is ready"        # from a coordinator's pane: a result of the chief's job, as news
 bullpen tell BP-1 --now "Stop, use Postgres"   # a working agent takes it in now (say --now too); see below
 bullpen diff BP-1     # its changes against its base, in a pager (--stat: just the files)
@@ -47,7 +47,7 @@ bullpen chief hold    # stop the chief's acts at once; --release lets them go ag
 bullpen chief replies # what the coordinators answered the chief (--json, --since 2h); chief replies R3 prints one whole
 bullpen web           # every coordinator and task as a page for your tailnet, on a Unix socket: prints the
                       #   `tailscale serve` line that reaches it, never runs it (see web.md)
-bullpen go BP-1 --repo ~/shop   # a task of another repository
+bullpen go BP-1 --repo shop     # a task of another repository: its folder, or its name (see several-repositories.md)
 bullpen go BP-1 --board         # its board, with BP-1 selected
 bullpen go BP-1 --switch        # and have the Rex app show its session (mission control's ⏎)
 bullpen hide          # put the worker pane you're in away (into its capsule, or the background)
@@ -76,6 +76,7 @@ bullpen build         # build bullpen's command line, the board and bullpen web 
 bullpen up            # start (or register) this repository's coordinator and the watcher
 bullpen config        # this repository's settings, and where each comes from (see settings.md)
 bullpen rules         # the rules every worker and reviewer gets, and where they're from (--edit: yours)
+bullpen completions zsh   # a completion script for zsh, bash or fish (see Shell completions)
 bullpen keys          # the Rex config line for bullpen's key bindings (--install adds it)
 bullpen doctor        # check the setup: a line per check, with the fix for what's wrong (see doctor.md)
 bullpen later "Tidy the errors"  # an idea for later, on the backlog (see backlog.md)
@@ -242,7 +243,7 @@ Claude Code's countdown ("Claude Code will automatically block this request in 1
 avoid holding up an unattended session"), so it stays the same while that ticks. It
 refuses a task that isn't stopped at a prompt. `bullpen answer BP-1 2
 --prompt <id>` presses option 2, and sends nothing unless the screen still shows that
-prompt. `--coordinator c1` (with `--repo PATH` for another repository's) works on that
+prompt. `--coordinator c1` (with `--repo` for another repository's) works on that
 coordinator's own pane in place of a task's: `prompt` reads it as it is (`who` is
 `coordinator`), and `peek` and `answer` as for a worker. `--chief` works on [the
 chief](chief.md)'s pane the same way (`who` is `chief`); `answer --chief` is the person's
@@ -265,6 +266,33 @@ other queued messages go too, since one press sends them all. See [Send now](web
 It never types into a prompt the worker is at (its keys would answer it) or into
 something half-typed in its input box (which Enter would send along), or an input box in shell
 mode, empty or not (where Enter would run it as a command): it says so and sends nothing.
+
+## Shell completions
+
+`bullpen completions zsh`, `bash` or `fish` prints a completion script for that shell. It
+completes the commands, each command's options, the IDs of this repository's open tasks
+for a command that takes one (with `--repo` before them, that repository's), the names of
+the repositories bullpen knows for `--repo`, and an option's or argument's choices. The
+commands and options are in the script as this build has them: print it again after an
+update. The IDs and names come from `bullpen _complete ids` and `bullpen _complete
+repos` as you type.
+
+To install it:
+
+```sh
+# zsh: a file on your fpath, before compinit runs in ~/.zshrc
+mkdir -p ~/.zfunc && bullpen completions zsh > ~/.zfunc/_bullpen
+#   and in ~/.zshrc, before compinit: fpath=(~/.zfunc $fpath)
+# or, after compinit in ~/.zshrc: source <(bullpen completions zsh)
+
+# bash (with the bash-completion package)
+mkdir -p ~/.local/share/bash-completion/completions
+bullpen completions bash > ~/.local/share/bash-completion/completions/bullpen
+# or, in ~/.bashrc: source <(bullpen completions bash)
+
+# fish
+bullpen completions fish > ~/.config/fish/completions/bullpen.fish
+```
 
 ## Conventional commits
 
