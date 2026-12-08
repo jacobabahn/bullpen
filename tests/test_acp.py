@@ -183,6 +183,32 @@ class MirrorTest(AcpTest):
         self.assertRegex(self.sends()[0], rf"^\[bullpen catch-up {tid}: 1 turn since .+\]$")
         self.assertEqual(self.run_prompt(self.sends()[0])[0], "_Caught up: 1 turn ran in Rex while T3 was away._")
 
+    def test_a_pane_coordinating_two_repos_is_mirrored_in_the_one_with_t3_view_on(self):
+        """blk1 is proj's c1 and, after `up --here` there, shop's c1 too: its block record
+        names shop, whose t3_view is off. Its turn reaches proj's thread all the same."""
+        self.bp("up", "--no-board")
+        self.bp("config", "--t3-view", "on")
+        shop = self.other_repo("shop")
+        env, self.env = self.env, {**self.env, "REX_BLOCK": "blk1", "CLAUDE_CODE_SESSION_ID": "sess-0"}
+        try:
+            self.bp("up", "--here", "--no-board", cwd=shop)
+        finally:
+            self.env = env
+        self.assertEqual(json.loads((self.tmp / "state" / "blocks" / "blk1.json").read_text())["repo"], str(shop))
+        cfg = next((self.tmp / "state" / "repos").glob("*-proj")) / "config.json"
+        data = json.loads(cfg.read_text())
+        data["coordinators"][0]["chat"] = CHAT
+        cfg.write_text(json.dumps(data))
+        folder = self.tmp / "claude" / "projects" / "-shop"
+        folder.mkdir(parents=True)
+        (folder / f"{CHAT}.jsonl").write_text(
+            "".join(json.dumps(r) + "\n" for r in turn(1, "Look at the shop", end=False)))
+        self.bp("_event", "blk1", "working", "", "")
+        self.assertEqual(self.sends(), ["[bullpen c1] you, in Rex: Look at the shop"])
+        self.assertIn("c1", self.t3_json())
+        shop_state = next((self.tmp / "state" / "repos").glob("*-shop"))
+        self.assertFalse((shop_state / "t3.json").exists(), "shop's t3_view is off")
+
     def test_a_sweep_removes_the_locks_of_agents_gone_and_keeps_the_rest(self):
         tid, _ = self.worker()
         state = next((self.tmp / "state").rglob("t3.json")).parent

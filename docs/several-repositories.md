@@ -85,3 +85,7 @@ folder's repository's, as anywhere. What comes back to the chief from such a pan
 goes to the repository the chief spoke to: `say --chief` by the rule above, and
 the answer at a turn's end (the Stop hook, or the watcher seeing the pane go idle)
 to each repository whose coordinator the chief is waiting on.
+
+Its turns reach T3 ([acp.md](acp.md)) in each of those repositories with `t3_view` on,
+each in that repository's coordinator's thread, whichever repository the last
+`up --here` was in.

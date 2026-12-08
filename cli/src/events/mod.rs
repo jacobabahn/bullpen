@@ -80,8 +80,10 @@ pub fn event(ev: &Event) -> Res<()> {
         return Ok(());
     }
     if role == "coordinator" && ev.state == "working" {
-        if let Some(c) = coordinator_at(&repo, &ev.block, false) {
-            crate::acp::mirror::soon(&repo, s(c, "id"));
+        for repo in crate::coordinators::repos_of(&ev.block)? {
+            if let Some(c) = coordinator_at(&repo, &ev.block, false) {
+                crate::acp::mirror::soon(&repo, s(c, "id"));
+            }
         }
     }
     if role == "coordinator" || role == "board" {

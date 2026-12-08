@@ -42,7 +42,9 @@ To stop, turn it off, or remove the provider in T3.
   with the agent's turn, live from its Claude Code transcript, until the turn ends (its
   Stop hook ran, Claude Code wrote the turn's length, or you pressed esc). The message
   says who started the turn and its first line: `[bullpen BP-902] coordinator: rebase on
-  main and rerun the tests`, or `you, in Rex`, `bullpen` (a news line), `chief`.
+  main and rerun the tests`, or `you, in Rex`, `bullpen` (a news line), `chief`. A pane
+  that coordinates several repositories (docs/several-repositories.md) is a coordinator
+  in each, and each of them with `t3_view` on gets its turns, in that coordinator's thread.
 - **Its items**: what the agent says is a message; each tool call is a T3 tool call with
   its command, finished with the end of its output; a message typed to it during the turn
   (news, the coordinator, you, the chief) is quoted (`> **coordinator:** …`); a question
@@ -97,7 +99,9 @@ the agent's transcript from where the thread last saw it.
   nothing is retried: the cursor stays behind, and the next run catches up. When
   `bullpen acp` starts (T3's provider check starts it every 5 minutes), bullpen checks
   every repository with `t3_view` on, at most once a minute: threads for agents that have
-  none, the live turn for one T3 missed the start of, and catch-ups.
+  none, the live turn for one T3 missed the start of, and catch-ups. That check has no
+  timer of its own: a turn whose `working` event didn't reach T3 waits for it, or for the
+  agent's next turn, whose run shows what was missed.
 - **The locks.** A mirror job holds its agent's `t3-<ID>.lock` from reading its entry
   through `t3`, so two at once start one thread and send a turn once. The sweep removes
   the lock of an agent that's gone (a closed or unknown task, a coordinator no longer
