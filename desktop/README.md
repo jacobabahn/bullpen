@@ -34,8 +34,8 @@ its Send comments.
 ## On Linux
 
 The same, with `../bin/bullpen-cargo` in place of `cargo` on this repository's server. Rune
-links `libxkbcommon` (`apt-get install libxkbcommon-dev libwayland-dev`); without the -dev
-package `build.rs` links the runtime library.
+loads `libxkbcommon` as it starts (the runtime library, `libxkbcommon.so.0`), so no -dev
+package is needed to build it.
 
 ## Checking it
 
