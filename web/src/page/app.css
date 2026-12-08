@@ -8,6 +8,7 @@
   --sans: system-ui, -apple-system, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   --round: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, "DejaVu Sans Mono", monospace;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --thumb: color-mix(in srgb, var(--ink-2) 45%, transparent);
   /* what's under an edge, black in every theme: the header stuck at the top, the switch, ⌘K, a drawer */
   --under-stuck: rgba(0, 0, 0, .16); --under-seg: rgba(0, 0, 0, .12); --under-palette: rgba(0, 0, 0, .22); --under-drawer: rgba(0, 0, 0, .10);
@@ -331,9 +332,8 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
 /* ---------- the strip: what there is to decide, over the composer ---------- */
 .strip { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 5px 5px 5px 12px; margin-bottom: 8px; min-height: 44px;
   border: 1px solid var(--line-2); border-radius: 10px; background: var(--raised); font-size: 13px; }
-.strip.stopped { border-color: color-mix(in srgb, var(--red) 50%, var(--line-2)); }
-.strip.asking.safe { border-color: color-mix(in srgb, var(--green) 45%, var(--line-2)); }
-.strip.asking.risky { border-color: color-mix(in srgb, var(--red) 50%, var(--line-2)); background: var(--red-wash); }
+.strip.asking.safe { border-color: var(--green); }
+.strip.asking.risky { border-color: var(--red); background: var(--red-wash); }
 .strip.asking > * { animation: strip-in 180ms var(--ease-out); }
 @keyframes strip-in { from { opacity: 0; transform: translateY(3px); } }
 .strip-words { flex: 1 1 auto; min-width: 0; max-width: 100%; display: flex; align-items: center; color: var(--ink-2); }

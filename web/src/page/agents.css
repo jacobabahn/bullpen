@@ -1,5 +1,4 @@
 :root {
-  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --sub-in: 200ms;
   --sub-out: 160ms;
   --fade: 150ms;

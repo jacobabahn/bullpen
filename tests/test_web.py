@@ -278,7 +278,7 @@ class WebTest(WebCase):
         self.assertEqual(sorted(scripts), sorted(f"/{f.name}" for f in PAGE.glob("*.js")))
         later = [dict(attrs)["src"] for tag, attrs, _ in page.tags if tag == "script" and "defer" in dict(attrs)]
         self.assertEqual((later[0], later[-1]), ("/base.js", "/app.js"))
-        self.assertEqual(styles, ["/app.css", "/mission.css", "/panels.css", "/agents.css", "/themes.css", "/screen.css"])
+        self.assertEqual(styles, ["/app.css", "/rows.css", "/cards.css", "/mission.css", "/panels.css", "/agents.css", "/themes.css", "/screen.css"])
         # the theme is put on before the styles, so it waits for none of them
         self.assertLess([dict(a).get("src") for _, a, _ in page.tags].index("/themes.js"),
                         [dict(a).get("href") for _, a, _ in page.tags].index("/app.css"))
@@ -374,11 +374,11 @@ class WebTest(WebCase):
         """The actions a script of the page's makes a button for."""
         return set(re.findall(r'\bactBtn\(r, .*?, "([a-z]+)"[,)]', (PAGE / script).read_text()))
 
-    def test_a_tasks_actions_are_in_the_strip_and_drop_in_the_headers_menu(self):
+    def test_a_tasks_actions_are_in_the_strip_and_open_in_rex_in_the_headers_menu(self):
         """Each is in one place, so a letter has one button to press."""
         strip, menu = self.buttons("strip.js"), self.buttons("head.js")
-        self.assertEqual(strip, {"accept", "diff", "tour", "start", "resume"})
-        self.assertEqual(menu, {"drop", "go"})
+        self.assertEqual(strip, {"accept", "diff", "tour", "drop", "start", "resume"})
+        self.assertEqual(menu, {"go"})
         for f in PAGE.glob("*.js"):
             self.assertEqual("actBtn(r, " in f.read_text(), f.name in ("strip.js", "head.js"), f.name)
 

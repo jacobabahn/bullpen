@@ -116,6 +116,7 @@ class ThemesTest(WebCase):
         css = re.sub(r"/\*.*?\*/", "", self.request("/app.css")[2].decode(), flags=re.S)
         shared, rules = css.split("}", 1)
         self.assertIn(":root", shared)
+        rules += "".join(re.sub(r"/\*.*?\*/", "", self.request(f"/{f}.css")[2].decode(), flags=re.S) for f in ("rows", "cards"))
         literal = [line.strip() for line in rules.splitlines() if re.search(r"#[0-9a-f]{3,8}\b|rgba?\(|hsl|oklch|color-mix", line, re.I)]
         self.assertEqual([x.split(" {")[0] for x in literal], [".screen.note"])  # on the terminal panel, no theme's
         used = set(re.findall(r"var\(--([\w-]+)", rules))
