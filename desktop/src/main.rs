@@ -19,6 +19,8 @@ mod keys;
 mod marks;
 mod model;
 mod net;
+mod news;
+mod news_view;
 mod order;
 mod prompt;
 mod rows;

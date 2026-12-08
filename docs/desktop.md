@@ -31,16 +31,24 @@ Each kind the page draws (`web/src/page/chat.js`, `cards.js`, `app.css`) is draw
 way, in `desktop/src/items.rs`:
 
 - **bullpen's news** (a line bullpen typed, or woke the coordinator with: "OR-7 is ready…",
-  "Your coordinator guide changed…") is a card: a rounded box on the sidebar's colour with a
-  line around it, padded 8 × 12; at its top left the mark of the task it names, 13 pt (the
-  row's own, from the snapshot: a working one turns), or the done dot when it names none or
-  one the sidebar doesn't list; then "bullpen" (11.5 pt semibold, the quietest ink) and its
-  first line, in ink when it names a task and links to that task's chat (pressed, it opens
-  that row as a press on its sidebar row does; the pointer is a hand over it and it's
-  underlined while the pointer is on it), in the second ink when it doesn't. Its other lines
-  (a diff, a guide's change) are under it in the monospace face, 12 pt, wrapped. Only the
-  first line's words are the link (Rune's inline `Link`), as on the page: "bullpen" before
-  them and the card's space after them are plain text, which can be selected.
+  "Your coordinator guide changed…") is read as the page reads it (`news.js`), in
+  `desktop/src/news.rs` (the lines' shapes) and `news_view.rs` (drawn): no box, a quiet rule
+  down its left in `--line-2`, and a row a line. A row has a 12 pt mark for its kind (ready,
+  done, needs you, a permission prompt among them, started, else the done dot), "bullpen"
+  (11.5 pt semibold, the quietest ink) and its words, each task ID in them semibold and, when
+  the sidebar lists that task in that repository, a link to its chat (pressed, it opens that
+  row as its sidebar row does; the pointer is a hand over it and it's underlined while the
+  pointer is on it); under them, quieter, the details taken from its end (what's in its
+  brackets, its findings' path, its risk), a path as its file name in the monospace face and
+  `code` as code; and its lines after it under them (in the monospace face when they're a
+  diff). A digest ("news from 2 repositories since 14:02:") has its heading over a row for each
+  line, "news from orchard since 14:02" when it's of one, and from several each row starts with
+  its repository as a tag. A coordinator's message to the chief is a quote, "c1 to the chief",
+  cut to 4 lines with "more" (and "less"), kept open while the app runs, its `bullpen chief
+  replies` note under it. A copy that takes more than one of a card's texts gives the lines of
+  the rows it touches as they came, the heading's too; one inside a path or `code` gives it
+  whole (Rune's `selection_copy`). Where it isn't the page's: a path's whole isn't its tooltip,
+  and the quote is cut at its fourth line without "…".
 - **The brief** it started from is a pill on the sidebar's colour: a page icon, "Started
   from its brief" and the file's name (which gives way when it's narrow), or "Started by
   bullpen".
@@ -490,7 +498,8 @@ the app builds for X11 only; it stays, as Rune's README lists it.
   Default order, new, gone and back, renumbered, the latest 50), where a drag lands and how
   fast the list scrolls near its edges, a snapshot heard during a drag, what's kept and read
   back, merging a
-  chat's items, what a news item names and links to (its first line's words only), a pasted part, a call in words, a
+  chat's items, news lines' shapes (a digest, each kind, the details from a line's end, IDs, code and paths, a quote), which IDs
+  link and what a copy of a card gives, a quote's more and less, a pasted part, a call in words, a
   time said as the page says it, a question's answer, the stream's address, the generations, what's sent and when (one at a time,
   refused, unknown, Retry, Edit, its item), a prompt's presses, a POST's `Origin`, each
   state's action, the questions, an action's run to its `done` (another's, one before its
@@ -521,10 +530,11 @@ the app builds for X11 only; it stays, as Rune's README lists it.
   --moved`), then the first come back), opens a tool line, drags a
   selection, scrolls to the top, types and sends messages, has one refused and edits it, has
   one queued (its item streamed before the answer) and taken in, reads a chat of each item
-  kind (`desktop/tests/check_news.py`, lanternroom's c1: news naming a task, with several
-  lines and naming none, its card's parts and colours light and dark, the link's hand and
-  the task's chat it opens, and no hand and nothing opened over "bullpen" or the space after
-  the line; a pasted text's chip, a chat found by its title, an error, a
+  kind (`desktop/tests/check_news.py`, lanternroom's c1: news naming a task, with a diff
+  under it, of a shape it doesn't know, a digest of two repositories and one of one, each
+  row's mark, tag, words, details and links, light and dark, the ID's hand and the task's
+  chat it opens, and no hand and nothing opened over "bullpen" or the words after the ID; a
+  quote cut to 4 lines, more and less; a pasted text's chip, a chat found by its title, an error, a
   question answered, a tool line running) and the brief's pill,
   presses a prompt's option and answers a coordinator's question, checks each state's
   strip and `⋯`, opens and closes the menu, asks and cancels, accepts with `a`, closes,
@@ -571,23 +581,6 @@ columns of BP-335 and BP-336 came and were reverted (BP-337, BP-338), so they ar
 
 These can be taken now:
 
-- **News, a line to a row.** The app (`items.rs`): a news item is a card, a box on the
-  sidebar's colour with the named task's mark, "bullpen", its first line (a link to the task
-  when it names one) and its other lines in the monospace face. The page (`news.js`, `.news`
-  in `app.css`; News in [web.md](web.md#the-page), and [news.md](news.md)): no box, a quiet
-  rule down its left. A digest ("news from 2 repositories since 14:02:") has its heading over
-  a row for each line, naming the repository when there's one, and from several each row
-  starts with its repository as a tag. A row has a mark for its kind (ready, done, needs you,
-  a permission prompt among them, started, else a dot), its words with each task's ID a link
-  to its chat (one the sidebar lists in that repository), and under them, quieter, the
-  details taken from its end: what's in its brackets, its findings' path and its risk. A path
-  shows its file name in the monospace face (the whole path in its tooltip), and `code` is
-  code. A coordinator's message to the chief is a quote, "c1 to the chief", cut to 4 lines
-  with "more", kept open (and known to be cut) over a redraw, and its `bullpen chief replies`
-  note under it. Copying from a card gives its text as it came. About 700: the shapes of the
-  lines in a module of their own with their tests (350), the rows in `items.rs` (200),
-  `check_news.py` and the stand-in (150). Rune's selection copies what's drawn, so copying
-  the text as it came may stay the page's.
 - **A task's sub-agents: the badge and its lines.** The app: nothing; the snapshot's
   `agents` isn't read (`model.rs`). The page (`agents.js`, `agents.css` and the row in `side.js`;
   [subagents.md](subagents.md)): a working task with sub-agents running has a badge ("2

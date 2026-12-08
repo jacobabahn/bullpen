@@ -1,21 +1,18 @@
 //! A chat's items, drawn as bullpen web's page draws them (web/src/page/chat.js, cards.js and
 //! app.css): your messages and the coordinator's as bubbles with their pasted texts' chips,
-//! what the agent said as Markdown, bullpen's news as a card with its task's mark and a link to
-//! its chat, the brief it started from, each run of tool calls as one line that opens to its
-//! calls, a question and its answers, dividers and errors.
+//! what the agent said as Markdown, bullpen's news (news_view.rs), the brief it started from,
+//! each run of tool calls as one line that opens to its calls, a question and its answers,
+//! dividers and errors.
 
-use rune::Cursor;
 use rune::tok::type_;
-use rune::{Color, El, Link, LinkPaint, Span, TextStyle, col, el, rich, row, text};
+use rune::{Color, El, TextStyle, col, el, row, text};
 use rune_kit::{Kit, Markdown};
 use serde_json::Value;
 
 use crate::app::App;
 use crate::marks::mark_at;
-use crate::model::{Target, arr, row_for, s};
+use crate::model::{arr, s};
 use crate::theme::Pal;
-
-const FROM: &str = "bullpen";
 
 pub fn one(st: &App, item: &Value, p: &Pal, kit: &Kit) -> El {
     let id = s(&item["id"]);
@@ -25,7 +22,7 @@ pub fn one(st: &App, item: &Value, p: &Pal, kit: &Kit) -> El {
         "said" => said(item, kit),
         "tools" => tools(st, &id, item, p),
         "brief" => brief(item, p),
-        "news" => news(st, item, p),
+        "news" => crate::news_view::view(st, item, p),
         "question" => question(st, item, p),
         "error" => error(&s(&item["text"]), p),
         "worked" | "compacted" | "interrupted" => divider(&s(&item["text"]), p),
@@ -148,99 +145,6 @@ fn said(item: &Value, kit: &Kit) -> El {
     col()
         .w_full()
         .child(Markdown::new(source).selectable(true).build(kit).selection_group(false))
-}
-
-pub struct News {
-    pub mark: String,
-    pub first: String,
-    pub rest: Option<String>,
-    pub task: Option<Target>,
-}
-
-pub fn news_of(st: &App, item: &Value) -> News {
-    let words = s(&item["text"]);
-    let (first, rest) = match words.split_once('\n') {
-        Some((first, rest)) => (first.to_string(), Some(rest.to_string())),
-        None => (words, None),
-    };
-    let task = st.selected.as_ref().zip(item["task"].as_str()).map(|(sel, id)| Target {
-        repo: sel.repo.clone(),
-        id: id.to_string(),
-    });
-    let row = task
-        .as_ref()
-        .and_then(|t| row_for(&st.fleet, t))
-        .filter(|r| !r.target.is_coordinator());
-    News {
-        mark: row.as_ref().map_or_else(|| "done".into(), |r| st.acts.mark(r)),
-        task: row.map(|r| r.target),
-        first,
-        rest,
-    }
-}
-
-fn news(st: &App, item: &Value, p: &Pal) -> El {
-    let n = news_of(st, item);
-    let (whole, spans, link) = first_line(&n, p);
-    let color = if n.task.is_some() { p.ink } else { p.ink2 };
-    let mut first = rich(whole, spans)
-        .key("news/first")
-        .font(TextStyle::new(14.0, 400.0).lh(20.0))
-        .color(color)
-        .wrap_anywhere()
-        .selectable(true);
-    if let (Some(task), Some(link)) = (n.task.clone(), link) {
-        first = first
-            .link(link)
-            .link_cursor(Cursor::Pointer)
-            .on_link(move |s: &mut App, _, tx| {
-                s.open(task.clone());
-                if !tx.by_keys() {
-                    tx.focus("say", false);
-                }
-            });
-    }
-    let mut words = col().grow(1.0).min_w(0.0).child(first);
-    if let Some(rest) = n.rest {
-        words = words.child(
-            text(rest)
-                .key("news/more")
-                .font(TextStyle::new(12.0, 400.0).mono().lh(17.4))
-                .color(p.ink2)
-                .wrap_anywhere()
-                .selectable(true)
-                .mt(6.0),
-        );
-    }
-    let mark = col()
-        .key("news/mark")
-        .label(n.mark.clone())
-        .size(13.0, 13.0)
-        .mt(3.5)
-        .child(mark_at(&n.mark, p, 13.0));
-    row()
-        .w_full()
-        .gap(10.0)
-        .items_start()
-        .px(13.0)
-        .py(9.0)
-        .radius(12.0)
-        .fill(p.side)
-        .border(1.0, p.line)
-        .child(mark)
-        .child(words)
-}
-
-pub fn first_line(n: &News, p: &Pal) -> (String, Vec<Span>, Option<Link>) {
-    let lead = format!("{FROM}\u{2002}");
-    let whole = format!("{lead}{}", n.first);
-    let spans = vec![Span::new(0, FROM.len()).size(11.5).weight(600.0).color(p.ink3)];
-    let link = n.task.as_ref().map(|task| {
-        Link::new(lead.len()..whole.len(), task.key())
-            .label(format!("Open {}", task.id))
-            .hover(LinkPaint::new().underline(p.ink))
-    });
-    (whole, spans, link)
 }
 
 fn brief(item: &Value, p: &Pal) -> El {

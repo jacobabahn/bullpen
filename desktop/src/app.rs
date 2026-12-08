@@ -19,6 +19,7 @@ use crate::fold::Fold;
 use crate::jump::Jump;
 use crate::keylist::List;
 use crate::model::{Chat, Row, Target, Working, arr, entry_for, row_for};
+use crate::news_view::Quotes;
 use crate::net::{Incoming, Net, Posted, Request, Watch};
 use crate::order::Order;
 use crate::prompt::Prompt;
@@ -85,6 +86,7 @@ pub struct App {
     pub jump: Jump,
     pub list: List,
     pub side_was: Option<(String, Option<String>)>,
+    pub news: Quotes,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -136,6 +138,7 @@ impl App {
             jump: Jump::default(),
             list: List::default(),
             side_was: None,
+            news: Quotes::default(),
         }
     }
 

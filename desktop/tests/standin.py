@@ -199,14 +199,32 @@ def chat_items():
     return items
 
 
+FINDINGS = "/state/lanternroom/briefs/LR-5.review-1.findings.md"
+SAYS = " ".join(f"Line {i} of what c1 says, which goes on for long enough to wrap where the column is narrow." for i in range(1, 13))
+DIGEST = "\n".join([
+    "news from 2 repositories since 6:54 PM:",
+    f"lanternroom: LR-5 is ready: Lamp timers: findings in {FINDINGS}; risk: low · 40 lines in 2 files",
+    "lanternroom: LR-4 is at a permission prompt: Allow rm?",
+    "orchard: OR-12 started (it ran `make seed`)",
+    "orchard: OR-9 accepted (merged PR #144, rebase)",
+    f"orchard: c1 sent the chief: {SAYS}",
+    "  and a line after it",
+    "  (3 more lines; the whole reply: `bullpen chief replies R3`)",
+    "lanternroom: a line of a shape nobody knows",
+])
+
+
 def kinds_items():
-    """lanternroom/c1's chat: bullpen's news (naming LR-4, with several lines, naming no task),
-    a message with a pasted text, an error, a question answered and a tool line still running."""
+    """lanternroom/c1's chat: bullpen's news (naming LR-4, with several lines, naming no task, a
+    digest of two repositories and one of one), a message with a pasted text, an error, a question answered and a tool line still running."""
     return [
         {"id": "news1", "at": STAMP, "kind": "news", "text": "LR-4 stopped: its agent exited.", "task": "LR-4"},
-        {"id": "news2", "at": STAMP, "kind": "news", "text": "Your coordinator guide changed:\n-Ask first.\n+Ask before you merge.",
+        {"id": "news2", "at": STAMP, "kind": "news", "text": "Your coordinator guide changed:\n@@ -4 +4 @@\n-Ask first.\n+Ask before you merge.",
          "task": None},
         {"id": "news3", "at": STAMP, "kind": "news", "text": "Nothing waits on you.", "task": None},
+        {"id": "news4", "at": STAMP, "kind": "news", "text": DIGEST, "task": None},
+        {"id": "news5", "at": STAMP, "kind": "news", "task": None,
+         "text": "news from 1 repository since 7:00 PM:\nlanternroom: LR-5 started\nlanternroom: LR-4 needs the person: which lamp?"},
         {"id": "paste1", "at": STAMP, "kind": "you", "text": "Use these:\nrow,variety\n1,Gala",
          "parts": [{"text": "Use these:"}, {"pasted": "row,variety\n1,Gala", "lines": 2}]},
         {"id": "err1", "at": STAMP, "kind": "error", "text": "API Error: overloaded"},
