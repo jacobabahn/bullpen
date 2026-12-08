@@ -211,10 +211,26 @@ fn an_ask_for_an_older_readiness_isnt_asked() {
     t3.close();
 }
 
+fn sent(w: &World) -> Value {
+    map::entry(&w.repo, "BP-1")["ready_sent"].clone()
+}
+
+#[test]
+fn a_question_cut_off_by_t3_going_away_is_to_be_asked_again() {
+    let w = World::new("ready-t3-gone");
+    ready(&w, "approved", "ok\n");
+    map::change(&w.repo, "BP-1", |e| _ = e.insert("ready_sent".into(), json!(1)));
+    let (t3, _, _, _) = asking(&w);
+    t3.close();
+    assert_eq!(sent(&w), json!(0));
+    assert!(w.bullpen.ran().is_empty());
+}
+
 #[test]
 fn stopping_the_run_in_t3_leaves_it_ready() {
     let w = World::new("ready-stopped");
     ready(&w, "approved", "ok\n");
+    map::change(&w.repo, "BP-1", |e| _ = e.insert("ready_sent".into(), json!(1)));
     let (mut t3, id, _, _) = asking(&w);
     let sid = map::entry(&w.repo, "BP-1")["session"].as_str().unwrap().to_string();
     t3.cancel(&sid);
@@ -222,5 +238,6 @@ fn stopping_the_run_in_t3_leaves_it_ready() {
     assert_eq!(done["result"]["stopReason"], "cancelled");
     assert!(w.bullpen.ran().is_empty());
     assert!(w.panes.done().is_empty(), "no agent is interrupted");
+    assert_eq!(sent(&w), json!(1), "the person stopped it: not asked again");
     t3.close();
 }

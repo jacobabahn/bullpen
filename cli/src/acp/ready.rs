@@ -6,12 +6,15 @@
 //! question (`elicitation/create`), not `session/request_permission`, which T3 answers by
 //! itself in a thread on full access: Accept (`bullpen accept`), Fix first (the findings
 //! typed back to the worker with `bullpen tell`, or `resume` with them when its pane is
-//! gone, only when there are open findings: a review that still asks for changes), Drop (`bullpen drop`, after a second question)
-//! or Later. While it asks, the run reads the task again every `poll`: once it's no longer
-//! that readiness (accepted, dropped, back to work, ready again), the run ends, which
-//! takes the question away in T3, with a line saying what happened; an answer that comes
-//! after that is refused. The commands run as the board runs them (`Commands`, so the
-//! tests can stand in), and what they say is the run's last line.
+//! gone, only when there are open findings: a review that still asks for changes), Drop
+//! (`bullpen drop`, after a second question) or Later. While it asks, the run reads the
+//! task again every `poll`: once it's no longer that readiness (accepted, dropped, back
+//! to work, ready again), the run ends, which takes the question away in T3, with a line
+//! saying what happened; an answer that comes after that is refused. A question cut off
+//! because T3 went away (the run cancelled, not stopped by the person) could never be
+//! answered: `ready_sent` goes back, so the mirror asks again once T3 is back. The
+//! commands run as the board runs them (`Commands`, so the tests can stand in), and what
+//! they say is the run's last line.
 
 use super::map;
 use super::marker;
@@ -213,13 +216,13 @@ pub fn show(run: &mut Run, id: &str, n: u64) -> Stop {
     run.note("summary", &summary(&t));
     let chose = match ask(run, id, n, first_question(&t)) {
         Asked::Chose(chose) => chose,
-        Asked::Ended(stop) => return stop,
+        Asked::Ended(stop) => return cut_off(run, id, n, stop),
     };
     let chose = match chose.as_deref() {
         Some("drop") => match ask(run, id, n, drop_question(id)) {
             Asked::Chose(again) if again.as_deref() == Some("drop") => "drop",
             Asked::Chose(_) => "keep",
-            Asked::Ended(stop) => return stop,
+            Asked::Ended(stop) => return cut_off(run, id, n, stop),
         },
         Some(c @ ("accept" | "fix")) if c != "fix" || open_findings(&t).is_some() => c,
         _ => "later",
@@ -227,6 +230,17 @@ pub fn show(run: &mut Run, id: &str, n: u64) -> Stop {
     let said = answer(run, &t, n, chose);
     run.note("answer", &said);
     run.ended()
+}
+
+fn cut_off(run: &Run, id: &str, n: u64, stop: Stop) -> Stop {
+    if stop == Stop::Cancelled && !run.halt.stopped() {
+        map::change(run.repo, id, |e| {
+            if number(e, "ready") == n && number(e, "ready_sent") >= n {
+                e.insert("ready_sent".into(), json!(n - 1));
+            }
+        });
+    }
+    stop
 }
 
 fn answer(run: &Run, t: &Obj, n: u64, chose: &str) -> String {

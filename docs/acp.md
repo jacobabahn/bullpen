@@ -115,13 +115,16 @@ question goes to the worker's thread only, never the coordinator's.
   goes back to work and is ready again, or is rebased and stays ready, but never twice
   for the same readiness. An approval that auto-accepts (`config --auto-accept on`)
   asks nothing. A question T3 missed (T3 wasn't running) is sent when it's back, if the
-  task is still ready then.
+  task is still ready then, and so is one cut off because T3 quit or restarted while it
+  was open: that one could never be answered. One you stopped isn't asked again.
 - **Stale questions.** While the question is open, bullpen keeps reading the task. If
   it's accepted, dropped or changed elsewhere (the board, bullpen web, the command line),
   or its worker starts a turn, the run ends with a line saying what happened, and T3
   takes the question away. If T3's answer comes after that, nothing is done and the run
   says why.
 - **Stopping the run** in T3 leaves the task ready. It interrupts no agent.
+- **While the question is open** the thread is busy, so T3 holds what you type to the
+  worker until you answer (Later is enough) or stop the run.
 
 ## What isn't synced yet
 
