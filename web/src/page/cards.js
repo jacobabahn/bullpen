@@ -4,6 +4,10 @@
 
 const textOf = (i) => (i.parts ? i.parts.map((p) => (p.pasted != null ? p.pasted : p.text)).join("") : i.text || "").replace(/\s+/g, " ").trim();
 const same = (a, b) => String(a || "").replace(/^●\s*/, "").trim() === String(b || "").replace(/^●\s*/, "").trim();
+const CARD_IC = {
+  term: '<svg class="ic" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5l3 3-3 3M8 11.5h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  warn: '<svg class="ic" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.3l6.1 10.9H1.9z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 6.6v2.9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="8" cy="11.3" r=".9" fill="currentColor"/></svg>',
+};
 
 /** Is the lane's chat an Antigravity agent's? */
 const onAgy = (L) => !!(L.chat && L.chat.agent && L.chat.agent.agy);
@@ -38,14 +42,31 @@ function actCards(L) {
     if (p.who === who) out.push(promptCard(L, p));
     else out.push(h("div", { class: "warnline" }, `Its ${p.who} is at a prompt: `, h("a", { href: hashOf(sel.repo, sel.id, p.who) }, `answer it in the ${p.who}'s chat`)));
   }
-  return out;
+  return comes(L, out);
 }
 
+function comes(L, cards) {
+  const was = L.came || new Set(), keys = cards.map((el) => `${el.getAttribute("aria-label")} ${el.dataset.m || ""} ${el.dataset.card || ""}`);
+  cards.forEach((el, i) => { if (el.matches(".card") && !was.has(keys[i])) el.classList.add("in"); });
+  L.came = new Set(keys);
+  return cards;
+}
+
+function cardHead(state, who, words, step, ...end) {
+  return h("div", { class: "card-h" }, state === "ready" ? mark("ready") : h("span", { class: state ? `card-dot ${state}` : "card-dot" }),
+    h("span", { class: "card-t" }, h("span", { class: "card-who" }, who), words, typeof step === "string" && step ? h("span", { class: "card-step" }, step) : step || ""), ...end);
+}
+
+const termLink = (sel, title = "Show its terminal") => h("a", { class: "card-term", href: hashOf(sel.repo, sel.id, sel.who, "term"), "data-view": "term",
+  title, "aria-label": "Show its terminal" }, svg(CARD_IC.term));
+
+const optEl = (attrs, key, label, desc) => h("button", { class: /^No\b/.test(label) ? "opt no" : "opt", type: "button", ...attrs },
+  h("span", { class: "k" }, key), h("span", { class: "l" }, label, desc ? h("small", {}, desc) : ""));
+
 function optButton(L, p, key, label, desc, enabled) {
-  const pr = L.pressed[p.id];
-  return h("button", { class: "opt", type: "button", "data-press": key, "data-prompt": p.id, "data-label": label,
-    disabled: !enabled || !!(pr && (pr.sending || pr.sent)), "aria-pressed": String(!!pr && pr.key === key) },
-    h("span", { class: "kbd" }, key), h("span", {}, label, desc ? h("small", {}, desc) : ""));
+  const pr = L.pressed[p.id], on = !!pr && pr.key === key;
+  return optEl({ "data-press": key, "data-prompt": p.id, "data-label": label, disabled: !enabled || !!(pr && (pr.sending || pr.sent)), "aria-pressed": String(on) },
+    on && pr.sending ? mark("working") : on && pr.sent ? mark("ready") : key, label, desc);
 }
 
 function pressedLine(L, p) {
@@ -55,25 +76,32 @@ function pressedLine(L, p) {
   return "";
 }
 
-/** A permission prompt (or a coordinator's own), read from its pane's screen. */
-function promptCard(L, p) {
-  const sel = L.sel, [what, ...rest] = p.asked || [];
-  return h("section", { class: "card msg", "aria-label": `${sel.id} needs your answer` },
-    h("div", { class: "card-h" }, mark("needs"), h("span", {}, `${sel.id} needs your answer`), h("span", { class: "src" }, "Read from its pane")),
-    h("div", { class: "card-b" },
-      L.refused ? h("p", { class: "bad" }, `${L.refused}. This is the prompt there now.`) : "",
-      h("div", { class: "q" }, p.question || ""),
-      what ? h("div", { class: "asked-h" }, what) : "",
-      rest.length ? h("pre", { class: "asked" }, rest.join("\n")) : "",
-      h("div", { class: "opts" }, (p.options || []).map((o) => optButton(L, p, o.key, o.label, "", true)))),
-    h("div", { class: "card-f" }, pressedLine(L, p) ? h("span", {}, pressedLine(L, p)) : h("span", { class: "idle" }, "Its option is pressed in its pane, as the board's i presses it."),
-      h("span", { class: "sp" }), h("a", { href: hashOf(sel.repo, sel.id, sel.who, "term"), "data-view": "term" }, "Show terminal")));
+function askedBand(what, lines) {
+  const warns = lines.filter((l) => /^⚠/.test(l)).map((l) => l.replace(/^⚠\s*/, ""));
+  const rest = lines.filter((l) => !/^⚠/.test(l)), bash = /^Bash command$/i.test(what || "");
+  const desc = bash && rest.length > 1 ? rest.pop() : "";
+  if (!rest.length && !warns.length) return "";
+  return h("div", { class: "card-run" },
+    rest.length ? h("div", { class: bash ? "card-cmd bash" : "card-cmd" }, bash ? h("span", { class: "ps", "aria-hidden": "true" }, "$") : "",
+      h("code", {}, rest.join("\n")), desc ? h("span", { class: "card-desc" }, desc) : "") : "",
+    warns.map((w) => h("div", { class: "card-warn" }, svg(CARD_IC.warn), h("span", {}, w))));
 }
 
-/** An AskUserQuestion, from the transcript: each question with its options and their
- * descriptions. Answered on its pane's screen, a question at a time: the one the
- * screen shows has its options to press (single choice; multiple choice and typing an
- * answer stay in its pane), then the screen's own "Review your answers" step. */
+/** A permission prompt (or a coordinator's own), read from its pane's screen. */
+function promptCard(L, p) {
+  const sel = L.sel, [what, ...rest] = p.asked || [], said = pressedLine(L, p);
+  return h("section", { class: "card msg", "aria-label": `${sel.id} needs your answer`, "data-card": p.id },
+    cardHead("", sel.id, " needs your answer", what || "", termLink(sel)),
+    L.refused ? h("p", { class: "bad" }, `${L.refused}. This is the prompt there now.`) : "",
+    askedBand(what, rest),
+    h("div", { class: "q" }, p.question || ""),
+    h("div", { class: "opts" }, (p.options || []).map((o) => optButton(L, p, o.key, o.label, "", true))),
+    h("div", { class: "card-f" }, said ? h("span", {}, said) : h("span", { class: "idle" }, "Its option is pressed in its pane, as the board's i presses it.")));
+}
+
+/** An AskUserQuestion, from the transcript: the question its pane's screen shows, with its
+ * options to press (single choice; multiple choice and typing an answer stay in its pane),
+ * then the screen's own "Review your answers" step; answered, a line a question. */
 function questionItem(item, L) {
   const sel = L.sel;
   const qs = Array.isArray(item.questions) ? item.questions : [];
@@ -81,47 +109,47 @@ function questionItem(item, L) {
   const done = !!(answers || item.error);
   const live = !done && item === pendingQuestion(L) && forQuestion(L, L.prompt) ? L.prompt : null;
   const now = live && !live.review ? qs.findIndex((q) => same(q.question, live.question)) : -1;
+  const name = (q, j) => q.header || `Question ${j + 1}`;
   const body = [];
   if (item.error) body.push(h("p", { class: "bad" }, item.error));
   if (L.refused && live) body.push(h("p", { class: "bad" }, `${L.refused}. The card shows what's there now.`));
-  if (qs.length > 1) {
-    body.push(h("div", { class: "qtabs" }, qs.map((q, j) => h("span", {
-      class: `qtab ${j === now ? "now" : (now > j || (live && live.review)) ? "done" : ""}` }, q.header || `Question ${j + 1}`))));
-  }
-  qs.forEach((q, j) => {
-    const chosen = answers ? String(answers[q.question] ?? "") : "";
-    if (qs.length === 1 && q.header) body.push(h("div", { class: "qtabs" }, h("span", { class: "qtab" }, q.header)));
-    body.push(h("div", { class: j === now ? "q now" : "q" }, q.question || ""));
-    const here = j === now && !q.multiSelect;
-    const opts = (q.options || []).map((o, i) => {
-      const label = typeof o === "string" ? o : o.label || "";
-      const key = String(i + 1);
-      const onScreen = here && (live.options || []).some((x) => x.key === key && same(x.label, label));
-      if (here) return optButton(L, live, key, label, o.description, onScreen);
-      const picked = chosen && chosen.split(", ").includes(label);
-      return h("button", { class: "opt", type: "button", disabled: true, "aria-pressed": String(!!picked) },
-        h("span", { class: "kbd" }, key), h("span", {}, label, o.description ? h("small", {}, o.description) : ""));
+  if (done || (live && live.review)) {
+    body.push(h("div", { class: "card-done" }, qs.map((q, j) => {
+      const said = answers ? String(answers[q.question] ?? "") : "";
+      return h("div", {}, h("span", {}, name(q, j)), said ? h("b", {}, said) : h("span", {}, q.question || ""));
+    })));
+  } else {
+    if (now > 0) body.push(h("div", { class: "card-done" }, qs.slice(0, now).map((q, j) => h("div", {}, h("span", {}, name(q, j)), h("span", {}, "Answered in its pane")))));
+    qs.forEach((q, j) => {
+      if (now >= 0 && j !== now) return;
+      if (now < 0 && qs.length > 1) body.push(h("div", { class: "q-h" }, name(q, j)));
+      body.push(h("div", { class: "q" }, q.question || ""));
+      const here = j === now && !q.multiSelect;
+      body.push(h("div", { class: "opts" }, (q.options || []).map((o, i) => {
+        const label = typeof o === "string" ? o : o.label || "", key = String(i + 1);
+        if (!here) return optEl({ disabled: true, "aria-pressed": "false" }, key, label, o.description);
+        return optButton(L, live, key, label, o.description, (live.options || []).some((x) => x.key === key && same(x.label, label)));
+      })));
+      if (j === now && q.multiSelect) body.push(h("p", { class: "card-said" }, "Several can be chosen here: answer this one in its pane."));
     });
-    body.push(h("div", { class: "opts" }, opts));
-    if (j === now && q.multiSelect) body.push(h("p", { class: "plain dim" }, "Several can be chosen here: answer this one in its pane."));
-    if (chosen && !opts.some((o) => o.getAttribute("aria-pressed") === "true")) body.push(h("p", { class: "plain" }, `Answered: ${chosen}`));
-  });
+  }
   let foot = "";
   if (live && live.review) {
-    foot = h("div", { class: "card-f review" }, h("span", {}, "Review your answers, as its pane asks:"), h("span", { class: "sp" }),
-      (live.options || []).map((o) => h("button", { class: o.key === "1" ? "btn primary" : "btn", type: "button", "data-press": o.key,
-        "data-prompt": live.id, "data-label": o.label, disabled: !!(L.pressed[live.id] && (L.pressed[live.id].sending || L.pressed[live.id].sent)) }, o.label)));
+    const busy = !!(L.pressed[live.id] && (L.pressed[live.id].sending || L.pressed[live.id].sent));
+    foot = h("div", { class: "card-f review" }, (live.options || []).map((o) => h("button", { class: o.key === "1" ? "btn primary" : "btn ghost", type: "button",
+      "data-press": o.key, "data-prompt": live.id, "data-label": o.label, disabled: busy }, o.label)), h("span", {}, pressedLine(L, live) || "As its pane asks"));
   } else if (!done) {
     const words = live ? pressedLine(L, live) || "Each option is pressed in its pane. To type an answer of your own, use its pane."
       : onAgy(L) && qs.some((q) => q.multiSelect) ? "Several can be chosen here: answer this one in its pane."
       : item === pendingQuestion(L) && !L.prompt ? "Waiting for its pane to show the question…" : "Its pane doesn't show this question now: answer it there.";
     foot = h("div", { class: "card-f" }, h("span", {}, words));
   }
+  const step = live && live.review ? "Review your answers" : now >= 0 ? `${qs.length > 1 ? `${now + 1} of ${qs.length} · ` : ""}${name(qs[now], now)}`
+    : qs.length > 1 ? `${qs.length} questions` : qs.length ? name(qs[0], 0) : "";
+  const src = onAgy(L) ? "ask_question, from the transcript" : "AskUserQuestion, from the transcript";
   return h("section", { class: done ? "card msg answered" : "card msg", "aria-label": `${sel.id} asks` },
-    h("div", { class: "card-h" }, mark(done ? "ready" : "needs"),
-      h("span", {}, done ? `${sel.id} asked` : qs.length > 1 ? `${sel.id} asks ${qs.length} questions` : `${sel.id} asks`),
-      h("span", { class: "src" }, onAgy(L) ? "ask_question, from the transcript" : "AskUserQuestion, from the transcript")),
-    h("div", { class: "card-b" }, body), foot);
+    cardHead(done ? "ready" : "", sel.id, done ? " asked" : " asks", h("span", { class: "card-step", title: src }, step),
+      done ? "" : termLink(sel, "Answer in its pane instead")), body, foot);
 }
 
 /** Press a prompt's option in the lane's agent's pane: refused when the prompt changed meanwhile. */
@@ -147,17 +175,17 @@ async function press(L, key, pid, label) {
 
 /** The coordinator's question about a task (`bullpen ask`): answered with `reply`. */
 function askCard(L, r) {
-  const k = keyOfTask(L.sel);
+  const k = keyOfTask(L.sel), co = r.coordinator || "the coordinator";
   const from = r.coordinator ? `${r.coordinator}, the coordinator,` : "Its coordinator";
   return h("section", { class: "card msg", "aria-label": `${from} asks about ${r.id}` },
-    h("div", { class: "card-h" }, mark("needs"), h("span", {}, `${from} asks about ${r.id}`), h("span", { class: "src" }, "bullpen ask")),
-    h("div", { class: "card-b" }, h("div", { class: "q" }, r.task.why || ""),
-      replyEls(L, r),
-      h("form", { class: "reply", "data-reply": k },
-        h("input", { type: "text", name: "answer", value: act.drafts[k] || "", placeholder: "Your answer, for the coordinator",
-          "aria-label": "Your answer, for the coordinator", autocomplete: "off" }),
-        h("button", { class: "btn primary", type: "submit" }, "Send"))),
-    h("div", { class: "card-f" }, h("span", {}, "It goes to the coordinator, as the board's i sends it, not to the worker.")));
+    cardHead("", r.coordinator || "Its coordinator", ` asks about ${r.id}`, ""),
+    h("p", { class: "card-ask" }, r.task.why || ""),
+    replyEls(L, r),
+    h("form", { class: "reply", "data-reply": k },
+      h("input", { type: "text", name: "answer", value: act.drafts[k] || "", placeholder: `Answer ${co}`,
+        "aria-label": "Your answer, for the coordinator", autocomplete: "off" }),
+      h("button", { class: "btn primary icon-btn", type: "submit", title: "Send", "aria-label": "Send" }, svg(ICON.up))),
+    h("p", { class: "card-note" }, `Goes to ${co}, not to ${r.id}'s worker.`));
 }
 
 function sendReply(form) {

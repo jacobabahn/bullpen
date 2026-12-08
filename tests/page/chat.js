@@ -210,8 +210,8 @@ module.exports = {
   "A permission prompt is a card: a press posts its key with the prompt's ID, once, and the card goes with the prompt": async (t) => {
     const v = await t.open("#bullpen/BP-31", { stage: { holding: "act" } });
     await v.send("prompt", PROMPT);
-    t.is("its words", await v.run(() => [document.querySelector(".card .q").textContent, document.querySelector(".card .asked").textContent,
-      document.querySelector(".card .card-f a").getAttribute("href")]), [PROMPT.question, "rm -r build/cache\nClear it", "#bullpen/BP-31/term"]);
+    t.is("its words", await v.run(() => [document.querySelector(".card .q").textContent, document.querySelector(".card .card-cmd code").textContent,
+      document.querySelector(".card [data-view=term]").getAttribute("href")]), [PROMPT.question, "rm -r build/cache", "#bullpen/BP-31/term"]);
     t.is("nothing's typed into it", (await hint(v)).includes("Answer the card above first"), true);
     await v.click(".card .opt");
     t.is("the options while it's sent", await v.run(() => [...document.querySelectorAll(".card .opt")].every((e) => e.disabled)), true);
@@ -219,6 +219,23 @@ module.exports = {
     await v.sees("posted", () => stage.posts, ['bullpen/BP-31/answer {"key":"1","prompt":"p1"}']);
     await v.send("prompt", null);
     t.is("gone", await v.count(".card"), 0);
+  },
+
+  "A prompt's Bash command is a terminal's band, $ and the command with what it's for under it; a ⚠ line is a red band right under it; another kind's lines have no $": async (t) => {
+    const v = await t.open("#bullpen/BP-31");
+    const band = () => {
+      const run = document.querySelector(".card .card-run"), warn = [...document.querySelectorAll(".card .card-warn")];
+      return { what: document.querySelector(".card .card-step").textContent, $: [...run.querySelectorAll(".ps")].map((e) => e.textContent),
+        command: run.querySelector("code").textContent, desc: (run.querySelector(".card-desc") || {}).textContent, warn: warn.map((e) => e.textContent),
+        under: warn.map((e) => e.previousElementSibling.className), next: run.nextElementSibling.className };
+    };
+    await v.send("prompt", { ...PROMPT, asked: ["Bash command", "rm -rf ../BP-28/target", "~/.cache/screens", "Clear the old build", "⚠ rm -rf reaches outside the working directory"] });
+    t.is("a risky one", await v.run(band), { what: "Bash command", $: ["$"], command: "rm -rf ../BP-28/target\n~/.cache/screens", desc: "Clear the old build",
+      warn: ["rm -rf reaches outside the working directory"], under: ["card-cmd bash"], next: "q" });
+    await v.send("prompt", { ...PROMPT, id: "p2" });
+    t.is("no ⚠, no red band", [await v.count(".card .card-warn"), await v.text(".card .card-desc")], [0, "Clear it"]);
+    await v.send("prompt", { ...PROMPT, id: "p3", asked: ["Edit file", "web/src/page/cards.js", "Rename a card"] });
+    t.is("another kind", await v.run(band), { what: "Edit file", $: [], command: "web/src/page/cards.js\nRename a card", desc: undefined, warn: [], under: [], next: "q" });
   },
 
   "A refused press is said with the prompt there now; one answered after its prompt went is a toast, not the next prompt's": async (t) => {
@@ -259,19 +276,19 @@ module.exports = {
       options: [{ key: "1", label: "The old" }, { key: "2", label: "The new" }, { key: "3", label: "Type something" }] });
     t.is("the first", [await v.run(can), await v.count(".card")], [[["1", "s1"], ["2", "s1"]], 1]);
     await v.send("prompt", { ...PROMPT, id: "s2", question: "Which tests?", asked: [], options: [{ key: "1", label: "Unit" }, { key: "2", label: "Browser" }] });
-    t.is("several", [await v.run(can), (await v.text(".card-b")).includes("answer this one in its pane")], [[], true]);
+    t.is("several", [await v.run(can), (await v.text(".card")).includes("answer this one in its pane")], [[], true]);
     await v.send("prompt", { ...PROMPT, id: "s3", question: "Ready?", review: true, options: [{ key: "1", label: "Submit answers" }, { key: "2", label: "Cancel" }] });
     t.is("its review", await v.run(can), [["1", "s3"], ["2", "s3"]]);
     await v.send("prompt", null);
     await v.send("chat", { items: [{ ...QUESTIONS, answers: { "Which folder?": "The new", "Which tests?": "Unit, Browser" } }] });
-    t.is("answered", [await v.run(can), await v.run(() => [...document.querySelectorAll('.card [aria-pressed="true"]')].map((e) => e.textContent.slice(1)))],
-      [[], ["The new", "Unit", "Browser"]]);
+    t.is("answered, a line a question", [await v.run(can), await v.run(() => [...document.querySelectorAll(".card .card-done div")].map((e) => e.textContent))],
+      [[], ["FolderThe new", "TestsUnit, Browser"]]);
   },
 
   "An Antigravity agent's ask_question is called that, and one with several answers is its pane's from the start": async (t) => {
     const one = { ...QUESTIONS, questions: [QUESTIONS.questions[1]] };
     const v = await t.open("#bullpen/BP-31", { chat: items(one) });
-    const said = () => ["src", "card-f"].map((c) => document.querySelector(`.card .${c}`).textContent);
+    const said = () => [document.querySelector(".card .card-step").title, document.querySelector(".card .card-f").textContent];
     t.is("Claude Code's", await v.run(said), ["AskUserQuestion, from the transcript", "Waiting for its pane to show the question…"]);
     await v.send("chat", { reset: true, agent: { title: "", who: "worker", agy: true }, items: items(one), cursor: 5, transcript: "u", source: "recorded" });
     t.is("Antigravity's", await v.run(said), ["ask_question, from the transcript", "Several can be chosen here: answer this one in its pane."]);

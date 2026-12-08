@@ -70,7 +70,7 @@ module.exports = {
     await v.sees("pressed in its pane", () => stage.posts, ['bullpen/BP-31/answer {"key":"1","prompt":"p1"}']);
     await v.go("#bullpen/BP-26");
     await v.click('#strip [data-act="accept"]');
-    t.is("the strip asks of its own task", await v.text("#confirm h4"), "BP-26: Accept and merge into main?");
+    t.is("the strip asks of its own task", [await v.text("#confirm .ask"), await v.count("#strip > #confirm")], ["Accept and merge into main?", 1]);
     await v.key("y");
     await v.sees("and accepts it", () => stage.posts.at(-1), "bullpen/BP-26/accept {}");
     await v.focus("#chief-say");

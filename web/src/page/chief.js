@@ -195,14 +195,13 @@ const notNow = (a) => h("button", { class: "btn small ghost", type: "button", "d
 function chiefAskCard(a) {
   const r = askTask(a), on = [a.repo, a.task || a.coordinator].filter(Boolean).join(" ");
   return h("section", { class: a.void ? "card msg ask void" : "card msg ask", "aria-label": `The chief asks you (${a.id})`, "data-m": `ask ${a.id}` },
-    h("div", { class: "card-h" }, mark("needs"), h("span", {}, "The chief asks you"), h("span", { class: "src" }, `${a.id} · ${a.rule}`)),
-    h("div", { class: "card-b" },
-      h("div", { class: "q" }, `${upper(doing(a, on))}${r ? `: ${r.title}` : ""}?`),
-      a.why ? h("p", { class: "why" }, a.why) : "",
-      a.void ? h("p", { class: "bad" }, `It's void: ${a.void}.`) : "",
-      h("div", { class: "row-b" }, a.void ? "" : askBtn(a),
-        stripAsks(a, r) === "accept" ? h("button", { class: "btn small", type: "button", "data-ib": "diff", "data-key": keyOfTask(r), disabled: !live }, "Diff") : "",
-        notNow(a))),
+    cardHead(a.void ? "off" : "", "The chief", " asks you", h("span", { class: "card-step src" }, `${a.id} · ${a.rule}`)),
+    h("div", { class: "q" }, `${upper(doing(a, on))}${r ? `: ${r.title}` : ""}?`),
+    a.why ? h("p", { class: "why" }, a.why) : "",
+    a.void ? h("p", { class: "bad" }, `It's void: ${a.void}.`) : "",
+    h("div", { class: "row-b" }, a.void ? "" : askBtn(a),
+      stripAsks(a, r) === "accept" ? h("button", { class: "btn small", type: "button", "data-ib": "diff", "data-key": keyOfTask(r), disabled: !live }, "Diff") : "",
+      notNow(a)),
     h("div", { class: "card-f" }, a.void ? h("span", {}, "Not now tells the chief: there's nothing left to run.")
       : h("span", {}, `${verbOf(a)} runs `, h("code", {}, a.command), " as you; Not now tells the chief no.")));
 }
