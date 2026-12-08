@@ -36,7 +36,7 @@ module.exports = {
     t.is("OR-12, with none", await v.run(seen, TASK("OR-12", "/state/orchard/c1")), { badge: null, age: "1", open: null, lines: [] });
     t.is("its press is out of the keyboard's way", await v.run((s) => document.querySelector(s).tabIndex, badge("OR-12", "/state/orchard/c1")), -1);
     t.is("no other task's", await v.count("#side .task > .badge"), 2);
-    t.is("its tooltip names them", await v.run((s) => document.querySelector(s).title, badge()), "Provider\nTools");
+    t.is("no tooltip of its own: its card names them (subcard.js)", await v.run((s) => document.querySelector(s).title, badge()), "");
     await v.snapshot(withAgents([PROVIDER]));
     t.is("one", (await v.run(seen, TASK())).badge, "1 agent");
   },

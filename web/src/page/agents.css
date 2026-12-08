@@ -3,6 +3,8 @@
   --sub-in: 200ms;
   --sub-out: 160ms;
   --fade: 150ms;
+  --card-in: 150ms;
+  --card-out: 100ms;
 }
 .task { position: relative; }
 .task .slot { margin-left: auto; flex: none; width: 74px; display: flex; justify-content: flex-end; }
@@ -44,12 +46,26 @@
 .sub .doing { overflow: hidden; text-overflow: ellipsis; }
 .sub .el { font-size: 11.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 
+.subcard { position: fixed; z-index: 16; top: 0; left: 0; width: min(300px, calc(100vw - 16px)); padding: 8px 10px 9px; border-radius: 12px;
+  background: var(--raised); color: var(--ink); box-shadow: 0 0 0 1px var(--line-2), var(--shadow); font-size: 12.5px; pointer-events: none;
+  opacity: 0; transform: scale(0.97); visibility: hidden;
+  transition: opacity var(--card-out) var(--ease-out), transform var(--card-out) var(--ease-out), visibility 0s var(--card-out); }
+.subcard.on { opacity: 1; transform: none; visibility: visible;
+  transition: opacity var(--card-in) var(--ease-out), transform var(--card-in) var(--ease-out), visibility 0s; }
+.subcard.instant { transition: none; }
+.subcard .ch { margin-bottom: 4px; font: 600 11.5px/1.3 var(--round); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.subcard .cl { display: grid; grid-template-columns: 12px auto minmax(0, 1fr) auto; align-items: center; gap: 0 6px; line-height: 1.6; white-space: nowrap; }
+.subcard .m { width: 12px; height: 12px; }
+.subcard .role { font-weight: 600; max-width: 12em; overflow: hidden; text-overflow: ellipsis; }
+.subcard .doing { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; }
+.subcard .el { font-size: 11.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+
 .still .task :is(.subs, .subs-in, .sub, .chev) { transition: none !important; }
 
 @media (prefers-reduced-motion: reduce) {
   .subs, .badge .chev { transition: none; }
   .sub { transition-property: opacity; }
-  .subs-in, .subs.open > .subs-in { transform: none; }
+  .subs-in, .subs.open > .subs-in, .subcard { transform: none; }
 }
 @media (pointer: coarse) {
   .task { --hit: 44px; }

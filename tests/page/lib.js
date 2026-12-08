@@ -237,6 +237,8 @@ class View {
     await this.p.locator(selector).first().click({ noWaitAfter: true, ...opt });
   }
   focus(selector) { return this.p.focus(selector); }
+  hover(selector) { return this.p.hover(selector); }
+  away() { return this.p.mouse.move(this.p.viewportSize().width - 2, this.p.viewportSize().height - 2); }
   /** Press the row of a task (or, with none, its section's header). */
   row(id, dir = "/state/bullpen/c4") { return this.click(rowOf(id, dir)); }
   go(hash) {

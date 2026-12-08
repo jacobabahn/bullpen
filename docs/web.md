@@ -176,7 +176,8 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   own. **Quiet**, a closed line at the bottom, has the coordinators that are gone and have
   nothing that needs you, ready or finished, with whatever else is theirs.
 - **A working task's sub-agents** (its worker's Agent calls) are a badge with their count
-  in its age's place, which opens a line each under it ([Sub-agents](subagents.md)).
+  in its age's place, which opens a line each under it, and shows a card of them on hover
+  ([Sub-agents](subagents.md)).
 - **What needs you** is on the amber wash where it is: a task's row, or the header of a
   coordinator blocked at a prompt, which says the prompt. What stopped is on a red one. One
   that has needed you over 5 minutes has its age in a filled pill. A section opens by itself

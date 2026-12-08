@@ -9,8 +9,7 @@ shows them on its row, and they go when they end.
 - **The badge.** A working task's row keeps a fixed slot for its age at the end of the
   title's first line. While it has sub-agents running, a quiet badge with their count
   ("2 agents", and a chevron) takes the age's place in that slot, so the title wraps the
-  same with it or without it, and no row moves when one starts or ends. Its tooltip names
-  them. A task with none has its age, and no badge to press. On a touch screen, at any
+  same with it or without it, and no row moves when one starts or ends. A task with none has its age, and no badge to press. On a touch screen, at any
   width, its press is 44 px, from the top of its row down, all of it in its row.
 - **Its lines.** Pressing the badge opens one indented line a sub-agent under the task:
   its role (the description its worker gave it), what it does now ("editing model.rs",
@@ -18,6 +17,21 @@ shows them on its row, and they go when they end.
   closes them. Nothing opens by itself: a sub-agent starting changes the count, not the
   list. When the last one ends, its lines and the badge go, and the next ones start
   closed. What's open is kept for the visit only.
+- **Its card.** While its lines are closed, the badge shows a card of its sub-agents: the
+  count, the task and how long it has worked ("2 agents on BP-34 · working 18m"), then a
+  line a sub-agent with its working mark, role, what it does now and how long it has run
+  ("4 min 38 s", as the chat says a length of time), counting on each second while it
+  shows. A sub-agent that starts or ends meanwhile comes or goes on it. It shows when the
+  mouse has rested 400 ms on the badge, but only with a mouse or trackpad
+  (`(hover: hover) and (pointer: fine)`): a touch screen's tap is the badge's press, and a
+  card there would stay. It shows at once on keyboard focus, and on a neighbour's badge
+  while one shows or for 300 ms after one went. It goes at once on a press (the lines take
+  its place) and on Esc, and, with its motion, when the mouse leaves, the focus does, or
+  the last sub-agent ends. It's the badge's description (`aria-describedby`), so a screen
+  reader hears it on focus, and is the badge's only tooltip. It sits 6 px under the
+  badge's pill, centred on it and 8 px inside the window, or above it when there's no room
+  below; a scroll or a resize keeps it with the pill, and it goes when the pill is
+  scrolled out of the list.
 - **Its keys.** Tab reaches the badge, and Enter or Space opens and closes its lines.
 - **Motion.** The badge and the age cross-fade in 150 ms. Opening, the lines' room, their
   fade (with a 4 px drop) and the chevron's turn go together in 200 ms; closing in 160 ms,
@@ -29,6 +43,12 @@ shows them on its row, and they go when they end.
   (it leaves the page after); the rest stay still, with no stagger. Opened from the
   keyboard, they're there at once. With reduced motion nothing moves: the lines open and
   close at once, and only fade.
+- **The card's motion.** It grows from the pill (its `transform-origin` is the pill's
+  middle, at its top edge, or its bottom one above it) from `scale(0.97)` as it fades in,
+  in 150 ms, and goes the same way in 100 ms, on the same `--ease-out`. Both are
+  transitions, so a leave mid-way turns it back from where it is. Shown at once (keyboard
+  focus, a neighbour's) it neither waits nor moves; nor does going on a press. With reduced
+  motion it only fades.
 
 ## Where they come from
 

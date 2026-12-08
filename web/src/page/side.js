@@ -154,6 +154,7 @@ function drawSide() {
   $("live-words").textContent = live ? "" : "Reconnecting…";
   drawShowSide();
   drawMission();
+  drawCard();
 }
 
 /** The counts at the top: each a button to the next row it counts. */

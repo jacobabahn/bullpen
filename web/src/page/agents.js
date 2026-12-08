@@ -26,14 +26,16 @@ function agentsEls(r, key) {
   const shown = countShown.get(taskKey(r)) || 1;
   const badge = h("button", { class: n ? "badge" : "badge none", type: "button", "data-agents": taskKey(r), "data-k": `agents ${key} ${r.id}`,
     "aria-expanded": n ? String(open) : false, "aria-controls": n ? id : false, tabindex: n ? false : "-1", "aria-hidden": n ? false : "true",
-    "aria-label": `${subsWords(shown)} running: ${open ? "hide" : "show"} them`, title: n ? r.agents.map((a) => a.role).join("\n") : false },
+    "aria-label": `${subsWords(shown)} running: ${open ? "hide" : "show"} them`, "aria-describedby": n && cardFor === taskKey(r) ? "subcard" : false },
   h("span", { class: "pill" }, h("span", {}, subsWords(shown)), svg(ICON.chev)));
   return [badge, h("div", { class: open ? "subs open" : "subs", id, role: "group", "aria-label": `${r.id}'s sub-agents` },
     h("div", { class: "subs-in" }, r.agents.map(subEl)))];
 }
 
+const doingWords = (a) => (a.doing ? a.doing[0].toLowerCase() + a.doing.slice(1) : "");
+
 function subEl(a) {
-  const doing = a.doing ? a.doing[0].toLowerCase() + a.doing.slice(1) : "";
+  const doing = doingWords(a);
   return h("div", { class: "sub", "data-m": `sub ${a.id}`, title: [a.role, a.doing].filter(Boolean).join(" · ") },
     h("div", { class: "sub-in" }, mark("working"), h("span", { class: "role" }, a.role), h("span", { class: "doing" }, doing),
       h("span", { class: "el" }, ago(stamp(a.at)))));
@@ -42,6 +44,7 @@ function subEl(a) {
 function pressAgents(b, fromKeys) {
   const k = b.dataset.agents, box = $("groups");
   if (!subsOpened.delete(k)) subsOpened.add(k);
+  hideCard(true);
   if (fromKeys) box.classList.add("still");
   drawSide();
   if (fromKeys) requestAnimationFrame(() => requestAnimationFrame(() => box.classList.remove("still")));
