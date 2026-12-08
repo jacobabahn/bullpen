@@ -36,6 +36,14 @@ class AcpTest(BullpenTest):
         super().setUp()
         self.env["CLAUDE_CONFIG_DIR"] = str(self.tmp / "claude")
         self.env["BULLPEN_T3_WAIT"] = "1"
+        self.provider({"bullpenHere": {"driver": "acpRegistry", "enabled": True,
+                                       "config": {"commandPath": "/opt/bin/bullpen", "commandArgs": ["acp"]}}})
+
+    def provider(self, instances):
+        """T3's settings, with these provider instances."""
+        settings = self.tmp / "t3home" / "userdata" / "settings.json"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(json.dumps({"providerInstances": instances}))
 
     def t3_calls(self):
         log = self.fake / "t3.log"
@@ -62,6 +70,23 @@ class AcpTest(BullpenTest):
     def t3_json(self):
         return json.loads(next((self.tmp / "state").rglob("t3.json")).read_text())["agents"]
 
+    def rpc(self, *messages):
+        """Run `bullpen acp` in the repo, as T3 does, with these messages: every line it wrote."""
+        lines = "".join(json.dumps({"jsonrpc": "2.0", **m}) + "\n" for m in messages)
+        p = subprocess.run([str(BULLPEN), "acp"], cwd=self.repo, env=self.env, input=lines, text=True,
+                           capture_output=True, pass_fds=(self.held,), timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return [json.loads(l) for l in p.stdout.splitlines()]
+
+    def run_prompt(self, text):
+        """T3 running a prompt it sent, on a session of its own: what `bullpen acp` said."""
+        out = self.rpc({"id": 1, "method": "session/new", "params": {"cwd": str(self.repo), "mcpServers": []}})
+        sid = out[0]["result"]["sessionId"]
+        prompt = {"type": "text", "text": f"<user_request>\n{text}\n</user_request>"}
+        out = self.rpc({"id": 2, "method": "session/prompt", "params": {"sessionId": sid, "prompt": [prompt]}})
+        updates = [m["params"]["update"] for m in out if m.get("method") == "session/update"]
+        return [u["content"]["text"] for u in updates if u["sessionUpdate"] == "agent_message_chunk"]
+
 
 class MirrorTest(AcpTest):
     def test_with_t3_view_off_nothing_reaches_t3(self):
@@ -78,7 +103,7 @@ class MirrorTest(AcpTest):
         self.assertEqual([c[3] for c in starts], ["[bullpen attach c1]", f"[bullpen attach {tid}]"])
         start = starts[1]
         self.assertEqual(start[2], str(self.repo.resolve()))
-        self.assertEqual(start[start.index("--provider") + 1], "bullpen")
+        self.assertEqual(start[start.index("--provider") + 1], "bullpenHere")
         self.assertEqual(start[start.index("--title") + 1], f"{tid} · Fix the thing")
         self.assertIn("--json", start)
         self.assertEqual(self.t3_json()[tid]["thread"], "thread-2")
@@ -130,22 +155,36 @@ class MirrorTest(AcpTest):
         starts = [c[3] for c in self.t3_calls() if c[:2] == ["thread", "start"]]
         self.assertEqual(starts, ["[bullpen attach c1]", f"[bullpen attach {tid}]"])
         self.assertEqual(self.sends(), [], "a new thread's attach shows the turns so far")
-        self.write(tid, *turn(3, "Coordinator: three"))
+        self.run_prompt(f"[bullpen attach {tid}]")
+        self.write(tid, *turn(3, "Coordinator: three"), *turn(4, "Coordinator: four"))
         self.bp("_mirror", "--all")
         self.bp("_mirror", "--all")
         self.assertEqual(len(self.sends()), 1)
-        self.assertRegex(self.sends()[0], rf"^\[bullpen catch-up {tid}: 3 turns since .+\]$")
+        self.assertRegex(self.sends()[0], rf"^\[bullpen catch-up {tid}: 2 turns since .+\]$")
+
+    def test_no_catch_up_while_a_new_threads_attach_is_still_to_run_and_none_after_it(self):
+        """A long transcript; `_mirror --all` makes the thread, and its attach run is still
+        to come (T3 runs it after) when the next sweep looks: no catch-up for the turns it
+        will show. Once it ran, a catch-up counts only the turns past it."""
+        tid, _ = self.worker()
+        for n in range(1, 61):
+            self.write(tid, *turn(n, f"Coordinator: step {n}"))
+        next((self.tmp / "state").rglob("t3.json")).write_text(json.dumps({"agents": {}}))
+        self.bp("_mirror", "--all")
+        self.assertIn(f"[bullpen attach {tid}]", [c[3] for c in self.t3_calls() if c[:2] == ["thread", "start"]])
+        self.bp("_mirror", "--all")
+        self.assertEqual(self.sends(), [], "the attach's run will show these turns")
+        said_ = self.run_prompt(f"[bullpen attach {tid}]")
+        self.assertTrue(said_[0].startswith(f"Attached to **{tid}**"), said_)
+        self.bp("_mirror", "--all")
+        self.assertEqual(self.sends(), [], "nothing past the cursor")
+        self.write(tid, *turn(61, "Coordinator: one more"))
+        self.bp("_mirror", "--all")
+        self.assertRegex(self.sends()[0], rf"^\[bullpen catch-up {tid}: 1 turn since .+\]$")
+        self.assertEqual(self.run_prompt(self.sends()[0])[0], "_Caught up: 1 turn ran in Rex while T3 was away._")
 
 
 class ServeTest(AcpTest):
-    def rpc(self, *messages):
-        """Run `bullpen acp` in the repo, as T3 does, with these messages: every line it wrote."""
-        lines = "".join(json.dumps({"jsonrpc": "2.0", **m}) + "\n" for m in messages)
-        p = subprocess.run([str(BULLPEN), "acp"], cwd=self.repo, env=self.env, input=lines, text=True,
-                           capture_output=True, pass_fds=(self.held,), timeout=60)
-        self.assertEqual(p.returncode, 0, p.stderr)
-        return [json.loads(l) for l in p.stdout.splitlines()]
-
     def test_an_attach_over_stdio_replays_the_workers_turns(self):
         tid, _ = self.worker()
         self.write(tid, *turn(1, "Coordinator: look at the login"))

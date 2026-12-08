@@ -22,7 +22,7 @@ use super::stream::{opened_by, started_at};
 use super::turns::Reader;
 use crate::args::{flag, pos, Args, Nargs};
 use crate::jobs::{background, Job};
-use bullpen_core::json::{read_obj, s, truthy};
+use bullpen_core::json::{read_obj, s, truthy, Obj};
 use bullpen_core::paths::{home, self_bin, state};
 use bullpen_core::repo::{known_repos, repo_root};
 use bullpen_core::task::is_closed;
@@ -169,24 +169,29 @@ pub fn mirror(repo: &Repo, id: &str, projects: &Path, working: bool) {
     let Some(a) = agent::named(repo, id) else {
         return;
     };
+    if a.closed && s(&map::entry(repo, id), "thread").is_empty() {
+        return;
+    }
     let Some(_held) = map::hold(repo, id) else {
         return;
     };
-    let made = match s(&map::entry(repo, id), "thread") {
-        "" if a.closed => return,
-        "" => match start(repo, &a) {
-            Some(()) => true,
-            None => return,
-        },
-        _ => false,
-    };
-    let Some(path) = a.transcript(projects) else {
+    let path = a.transcript(projects);
+    let e = map::entry(repo, id);
+    let cursor = Cursor::of(&e);
+    let mut r = path.as_deref().map(|p| Reader::new(p, cursor.in_file(p)));
+    if let Some(r) = r.as_mut() {
+        let _ = r.read();
+    }
+    if s(&e, "thread").is_empty() {
+        let covers = r.as_ref().map(|r| (r.path.display().to_string(), r.ended_at()));
+        if start(repo, &a, covers).is_none() {
+            return;
+        }
+    }
+    let (Some(path), Some(mut r)) = (path, r) else {
         return;
     };
     let e = map::entry(repo, id);
-    let cursor = Cursor::of(&e);
-    let mut r = Reader::new(&path, cursor.in_file(&path));
-    let _ = r.read();
     let until = Instant::now() + if working { TURN_WAIT } else { Duration::ZERO };
     while r.split().1.is_none() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(300));
@@ -207,13 +212,8 @@ pub fn mirror(repo: &Repo, id: &str, projects: &Path, working: bool) {
                 e.insert("sent_in".into(), json!(here));
             });
         }
-    } else if !done.is_empty() && !made {
+    } else if !done.is_empty() && !still_to_show(&e, &here, &r) {
         let reached = r.ended_at();
-        let pending = s(&e, "sent_in") == here && e.get("sent").and_then(Value::as_u64) >= Some(r.from);
-        let asked = s(&e, "caught_up_in") == here && e.get("caught_up").and_then(Value::as_u64) == Some(reached);
-        if pending || asked {
-            return;
-        }
         let text = marker::catch_up(id, done.len(), &started_at(&done[0]));
         if t3(&["thread", "send", thread, &text]).is_some() {
             map::change(repo, id, |e| {
@@ -224,7 +224,18 @@ pub fn mirror(repo: &Repo, id: &str, projects: &Path, working: bool) {
     }
 }
 
-fn start(repo: &Repo, a: &Agent) -> Option<()> {
+fn still_to_show(e: &Obj, here: &str, r: &Reader) -> bool {
+    let at = |key: &str| {
+        let ours = s(e, &format!("{key}_in")) == here;
+        e.get(key).and_then(Value::as_u64).filter(|_| ours)
+    };
+    let sent = at("sent").is_some_and(|sent| sent >= r.from);
+    let attach = at("attach").is_some_and(|covers| covers > r.from);
+    let asked = at("caught_up") == Some(r.ended_at());
+    sent || attach || asked
+}
+
+fn start(repo: &Repo, a: &Agent, covers: Option<(String, u64)>) -> Option<()> {
     let root = repo.root_str();
     let provider = provider();
     let attach = marker::attach(&a.id);
@@ -247,6 +258,10 @@ fn start(repo: &Repo, a: &Agent) -> Option<()> {
     map::change(repo, &a.id, |e| {
         e.insert("thread".into(), json!(thread));
         e.insert("started".into(), json!(iso_now()));
+        if let Some((transcript, ended)) = &covers {
+            e.insert("attach".into(), json!(ended));
+            e.insert("attach_in".into(), json!(transcript));
+        }
     });
     Some(())
 }
