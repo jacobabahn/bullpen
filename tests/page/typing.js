@@ -1,6 +1,6 @@
-// A chat at its end stays there while its message box is typed in, grows and shrinks: the chief's, in its column and its drawer, and a task's beside it; one scrolled up stays where it was.
+// A chat at its end stays there while its message box is typed in, grows and shrinks, and as a message is sent and its reply comes: the chief's, in its column and its drawer, and a task's beside it; one scrolled up stays where it was.
 "use strict";
-const { withChief, CHAT } = require("./data.js");
+const { withChief, iso, CHAT } = require("./data.js");
 
 const COLUMN = { width: 1600, height: 900 }, DRAWER = { width: 1440, height: 850 };
 const BARS = ["classic", "none"];
@@ -9,7 +9,28 @@ const END = (pre) => {
   return s.scrollHeight > s.clientHeight && s.scrollHeight - s.scrollTop - s.clientHeight < 2;
 };
 const TOP = (pre) => Math.round(document.getElementById(`${pre}scroll`).scrollTop);
-const open = (t, hash, size, bars) => t.open(hash, { size, bars, fleet: withChief("working"), stage: { chiefChat: CHAT } });
+const open = (t, hash, size, bars, chiefChat = CHAT) => t.open(hash, { size, bars, fleet: withChief("working"), stage: { chiefChat } });
+const SAYS = Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of what c1 says, long enough to wrap.`).join(" ");
+const toChief = (i) => ({ id: `q${i}`, kind: "news", at: iso(30 - i), text: `news from 1 repository since 7:00 PM:\norchard: c1 sent the chief: ${SAYS}` });
+const QUOTED = [...CHAT.slice(0, -1), ...[1, 2, 3, 4].map(toChief), CHAT.at(-1)];
+const PLACES = [["#mission", COLUMN, "its column on Mission"], ["#bullpen/BP-26", COLUMN, "its column beside a task"], ["#mission", DRAWER, "its drawer"]];
+
+async function send(v) {
+  await v.focus("#chief-say");
+  await v.type("What's waiting?");
+  await v.key("Enter");
+  await v.sees("sent", () => stage.posts.length, 1);
+}
+async function hear(v, seen) {
+  await v.send("chat", { items: [{ id: "y1", kind: "you", at: iso(0), text: "What's waiting?" }] }, "watch=chief");
+  await seen("its item came");
+  await v.send("working", { doing: "thinking", ms: 1000 }, "watch=chief");
+  await seen("it works");
+  await v.send("chat", { items: [{ id: "r1", kind: "said", at: iso(0), html: "<p>A reply, on a line of its own.</p>".repeat(6) }] }, "watch=chief");
+  await seen("its reply came");
+  await v.send("working", false, "watch=chief");
+  await seen("its turn ended");
+}
 
 async function typeGrowAndEmpty(v, pre, seen) {
   await v.focus(`#${pre}say`);
@@ -58,6 +79,35 @@ module.exports = {
       const v = await open(t, "#bullpen/BP-26", COLUMN, bars);
       await typeGrowAndEmpty(v, "", atEnd(t, v, "", `${bars} bars`));
       t.is(`${bars} bars: the chief's, at its end too`, await v.run(END, "chief-"), true);
+    }
+  },
+
+  "The chief's chat, with coordinators' messages to it, opens at its end and stays there as a message is sent and its reply comes, in its column and its drawer": async (t) => {
+    for (const [hash, size, where] of PLACES) {
+      const v = await open(t, hash, size, "none", QUOTED);
+      if (size === DRAWER) await v.click(".chief-btn");
+      await v.sees(`${where}: its quotes cut to 4 lines, with more`, () => document.querySelectorAll("#chief-col .quote.long").length, 4);
+      const seen = async (step) => {
+        await v.settle();
+        t.is(`${where}: ${step}: at its end`, await v.run(END, "chief-"), true);
+      };
+      await seen("opened");
+      await send(v);
+      await seen("sent");
+      await hear(v, seen);
+    }
+  },
+
+  "The chief's chat scrolled up after a message is sent stays where it was as its reply comes": async (t) => {
+    for (const [hash, size, where] of PLACES) {
+      const v = await open(t, hash, size, "none", QUOTED);
+      if (size === DRAWER) await v.click(".chief-btn");
+      await send(v);
+      await v.run(() => { document.getElementById("chief-scroll").scrollTop = 40; });
+      await hear(v, async (step) => {
+        await v.settle();
+        t.is(`${where}: ${step}: where it was`, await v.run(TOP, "chief-"), 40);
+      });
     }
   },
 

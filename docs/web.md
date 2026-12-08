@@ -255,7 +255,10 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   findings and the risk. A path shows its file name, in the monospace face, with the whole
   path in its tooltip. A coordinator's message to the chief (`c1 sent the chief: ...`) is a
   quote from it, "c1 to the chief", cut to 4 lines with "more" to open it (kept open over a
-  redraw), and its `bullpen chief replies` note under it. A line of no shape it knows is
+  redraw), and its `bullpen chief replies` note under it. Whether one is cut is known only once
+  it's laid out, after each redraw of the chat, so its "more" comes a moment later: a chat at
+  its end stays there as it does, or the chief's, full of them, would fall further from its
+  end with each message sent and each reply, and stop following. A line of no shape it knows is
   its text, wrapped, with nothing taken out. Copying from a card gives its text as it came:
   each line a row touches, whole, and a path or a piece of code whole.
 - **The header** is one bar saying what's shown: its mark, its title on one line (whole in

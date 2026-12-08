@@ -119,10 +119,12 @@ function fitQuotes(col) {
   for (const q of col.querySelectorAll(".news .quote:not(.open) .said")) quoteSize.observe(q);
 }
 const quoteSize = new ResizeObserver((all) => {
+  const toEnd = keepEnd();
   for (const { target } of all) {
     if (!target.isConnected) quoteSize.unobserve(target);
     else target.closest(".quote").classList.toggle("long", target.scrollHeight > target.clientHeight + 1);
   }
+  toEnd();
 });
 
 document.addEventListener("click", (e) => {
