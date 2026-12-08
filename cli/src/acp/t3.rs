@@ -7,7 +7,7 @@
 //! none, one that is turned off, or the one to use.
 
 use bullpen_core::json::{read_obj, s, Obj};
-use bullpen_core::paths::home;
+use bullpen_core::paths::user_home;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -35,7 +35,7 @@ impl Provider {
 fn t3_home() -> PathBuf {
     match std::env::var_os("T3CODE_HOME") {
         Some(d) if !d.is_empty() => PathBuf::from(d),
-        _ => home().join(".t3"),
+        _ => PathBuf::from(user_home()).join(".t3"),
     }
 }
 

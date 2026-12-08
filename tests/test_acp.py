@@ -244,6 +244,22 @@ class SetupTest(AcpTest):
         start = self.t3_calls()[0]
         self.assertEqual(start[start.index("--provider") + 1], "bullpenHere")
 
+    def test_with_no_t3_settings_named_t3_is_found_in_the_persons_home(self):
+        home = self.tmp / "home"
+        runtime = home / ".t3" / "runtime"
+        (runtime / "versions" / "9.9").mkdir(parents=True)
+        (runtime / "versions" / "9.9" / "t3").symlink_to(self.fake / "t3")
+        (runtime / "service-state.json").write_text(json.dumps({"activeVersion": "9.9"}))
+        (home / ".t3" / "userdata").mkdir()
+        (home / ".t3" / "userdata" / "settings.json").write_text(json.dumps({"providerInstances": {
+            "atHome": {"enabled": True, "config": {"commandPath": "/b/bullpen", "commandArgs": ["acp"]}}}}))
+        self.env["HOME"] = str(home)
+        del self.env["T3CODE_HOME"], self.env["BULLPEN_T3"]
+        p = self.bp("acp", "setup", "--check")
+        self.assertIn(f"T3: {runtime / 'versions' / '9.9' / 't3'}", p.stdout)
+        start = self.t3_calls()[0]
+        self.assertEqual(start[start.index("--provider") + 1], "atHome")
+
     def test_the_mirror_makes_no_thread_with_no_provider_turned_on(self):
         self.provider({})
         tid, _ = self.worker()

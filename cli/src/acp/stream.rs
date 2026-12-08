@@ -163,10 +163,11 @@ pub fn attach(run: &mut Run, id: &str) -> Stop {
             a.id
         ),
         (_, 0) => format!("Attached to **{}**, which runs in Rex. Its turns so far:", a.id),
+        (n, _) if n - first == 1 => format!("Attached to **{}**, which runs in Rex. Its last turn:", a.id),
         (n, _) => format!(
-            "Attached to **{}**, which runs in Rex. Its last {}:",
+            "Attached to **{}**, which runs in Rex. Its last {} turns:",
             a.id,
-            turns(n - first)
+            n - first
         ),
     };
     run.note("attached", &heading);
