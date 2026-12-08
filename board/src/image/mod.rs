@@ -600,6 +600,12 @@ pub fn render_board(app: &mut App, cols: usize, theme: Theme, path: &Path) -> Re
 /// `cell` pixels, in `theme`'s colours on its background. For looking at the image look
 /// without a terminal.
 pub fn render_file(view: &View, size: TextSize, cell: (u32, u32), theme: Theme, font: Option<&Path>, path: &Path) -> Result<(), String> {
+    let pm = rendered(view, size, cell, theme, font)?;
+    std::fs::write(path, png::encode(&pm)).map_err(|e| format!("can't write {}: {e}", path.display()))
+}
+
+/// The picture `render_file` writes.
+fn rendered(view: &View, size: TextSize, cell: (u32, u32), theme: Theme, font: Option<&Path>) -> Result<tiny_skia::Pixmap, String> {
     let mut fonts = Fonts::load(font)?;
     let (canvas, full, side) = canvases(view, cell, size, theme);
     let laid = render::lay(&view.rows, &canvas, &fonts);
@@ -635,7 +641,7 @@ pub fn render_file(view: &View, size: TextSize, cell: (u32, u32), theme: Theme, 
         put(p, *col as u32 * cell.0, head.height());
     }
     put(&foot, 0, head.height() + body);
-    std::fs::write(path, png::encode(&pm)).map_err(|e| format!("can't write {}: {e}", path.display()))
+    Ok(pm)
 }
 
 #[cfg(test)]

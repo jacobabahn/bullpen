@@ -3,6 +3,8 @@ use crate::model::testing::{json, task};
 use crate::model::{Config, Task};
 use crate::model::TextSize;
 use crate::ui::testing::screen;
+use crate::image::theme::Flags;
+use crate::ui::rows::Flag;
 
 /// A terminal's answer: it draws images (or not), with a cell 10 by 20 pixels.
 fn answer(graphics: bool) -> term::Answers {
@@ -802,4 +804,30 @@ fn no_image_is_over_the_terminals_limit_and_one_cut_up_covers_its_cells_once() {
     let n = rows_covered(&under, h as usize);
     assert!(n.iter().all(|k| *k <= 1), "{n:?}");
     assert!(n.iter().filter(|k| **k == 1).count() >= h as usize - 4, "{n:?}");
+}
+
+#[test]
+fn render_draws_what_needs_you_in_its_colour_with_nothing_behind_it_in_both_themes() {
+    let at = json!({"since": crate::model::now().to_rfc3339()});
+    let mut a = App::for_test(vec![
+        task("BP-1", "needs").with(json!({"title": "Pick one", "why": "Asks: python3 or python?"})).with(at.clone()),
+        task("BP-2", "stopped").with(json!({"title": "Notes", "why": "Its agent exited."})).with(at.clone()),
+        task("BP-3", "ready").with(json!({"title": "Doctor", "diffstat": "1 file, +4 −1", "risk": {"level": "high", "why": "x"}})),
+        task("BP-4", "todo").with(json!({"title": "Later"})),
+    ]);
+    a.settle();
+    a.image = true;
+    for theme in [Theme::default(), Theme::light()] {
+        let mut view = crate::ui::whole(&a, 61, crate::model::now());
+        // (nothing selected: no card)
+        view.rows = view.base.clone();
+        let pm = rendered(&view, TextSize::Medium, (16, 34), theme, None).unwrap();
+        let px: Vec<[u8; 4]> = pm.pixels().iter().map(|p| p.demultiply()).map(|c| [c.red(), c.green(), c.blue(), c.alpha()]).collect();
+        // what it needs, and why it stopped, in their colours
+        assert!(px.contains(&theme.ink(Flag::Needs)) && px.contains(&theme.ink(Flag::Stopped)), "{theme:?}");
+        // and nothing behind them: left of where text starts, the pane's background, top to bottom
+        let (w, bg) = (pm.width() as usize, [theme.bg.0, theme.bg.1, theme.bg.2, 255]);
+        let left = (1.5f32 * 16.0).round() as usize - 2;
+        assert!(px.chunks(w).all(|row| row[..left].iter().all(|&p| p == bg)), "{theme:?}");
+    }
 }
