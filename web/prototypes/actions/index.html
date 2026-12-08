@@ -891,6 +891,16 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
 .phone :is(.dc-opt, .dq-opt) kbd { display: none; }
 .phone .v-quiet .head .btn.icon, .phone .v-quiet .qc-form .btn.icon { width: 40px; height: 40px; }
 .phone .qc-opt { padding: 12px 8px; font-size: 15.5px; }
+.qb-run { margin: 2px -16px 12px; border-top: 1px solid var(--line); }
+.qb-run .lc-cmd { padding: 10px 16px; }
+.qb-run .lc-warn { padding: 7px 16px; }
+.qb .qc-q { margin-top: 0; }
+.qs-box { padding: 5px 5px 5px 12px; margin-bottom: 8px; min-height: 44px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--raised);
+  transition: border-color 160ms var(--ease-out), background-color 160ms var(--ease-out); }
+.qs-box.asking.safe { border-color: color-mix(in srgb, var(--green) 45%, var(--line-2)); }
+.qs-box.asking.risky { border-color: color-mix(in srgb, var(--red) 50%, var(--line-2)); background: var(--red-wash); }
+.qs-box.asking.risky .btn.ghost { background: transparent; }
+.phone .qs.qs-box { padding: 8px; }
 .phone .qs { flex-wrap: wrap; padding-left: 4px; }
 .phone .qs-words { flex: 1 0 100%; }
 .phone .qs-acts { flex: 1 0 100%; }
@@ -1052,6 +1062,7 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
   <button class="proto-picker-item">Quiet</button>
   <button class="proto-picker-item">Ledger</button>
   <button class="proto-picker-item">Decisive</button>
+  <button class="proto-picker-item">Blend</button>
   <span class="proto-picker-divider" aria-hidden="true"></span>
   <button class="proto-picker-item proto-picker-replay" aria-label="Replay animation (R)">↻</button>
 </nav>
@@ -1141,11 +1152,12 @@ const FLOWS = [["BP-31", "Permission"], ["BP-34", "Question"], ["BP-36", "Coordi
 const CHIP = { needs: "Needs you", ready: "Ready", working: "Working", done: "Done", dropped: "Dropped", stopped: "Stopped" };
 const STATUS = { needs: "Needs you", ready: "Ready to accept", working: "Working", done: "Done", dropped: "Dropped", stopped: "Stopped" };
 
-const VARIANTS = ["current", "quiet", "ledger", "decisive"];
+const VARIANTS = ["current", "quiet", "ledger", "decisive", "blend"];
 const WHAT = {
   current: "<b>Current</b>, today's look copied from app.css: the amber-ringed card with its boxed command, boxed options and footer; the green strip with Drop in ⋯; the confirm card at the top right; washed rows with an edge bar.",
   quiet: "<b>Quiet</b> · axis: flat. Hierarchy from type and space, never a box in a box: the command is a ruled line, the warning a red line, the options a list. The confirm is inline and two-step: the strip itself asks, in place. Rows: one line, no fills, the selected one lifted.",
   ledger: "<b>Ledger</b> · axis: dense and keyboard-first. Fixed columns, a key on every action, the command and the warning as full-width bands, options as keyed buttons. The confirm is a popover at the button that lists the facts. Rows: ID column, edge marks, counters.",
+  blend: "<b>Blend</b> · Quiet, with two parts of Ledger. The permission card keeps Quiet's list of options, but the command is Ledger's full-width terminal band and the risk sits right under it as a red band, so what runs and why it's risky read as one block. The ready strip keeps Quiet's words, buttons and inline two-step confirm, inside Ledger's outlined box, which turns red while it asks to Drop. The questions, the inbox and the rows are Quiet's.",
   decisive: "<b>Decisive</b> · axis: emphasis and touch. Big targets and one loud action; a dangerous Yes turns red; one question at a time. The confirm is a centred modal (a sheet on a phone) that says what will happen. Rows: two lines with a status chip.",
 };
 
@@ -1161,7 +1173,8 @@ function fresh() {
     ready: { busy: null, done: null }, confirm: null, toast: null, enter: new Set(), leaving: new Set(),
   };
 }
-const V = () => VARIANTS[cur];
+const V = () => (VARIANTS[cur] === "blend" ? "quiet" : VARIANTS[cur]);
+const blend = () => VARIANTS[cur] === "blend";
 const isNew = () => cur > 0;
 const phone = () => prefs.device === "phone";
 const task = (id) => S.tasks.find((t) => t.id === id);
@@ -1298,7 +1311,7 @@ function chatEl(t) {
 }
 
 function cardFor(kind) {
-  const f = { perm: [permCurrent, permQuiet, permLedger, permDecisive], question: [qCurrent, qQuiet, qLedger, qDecisive], ask: [askCurrent, askQuiet, askLedger, askDecisive] }[kind][cur];
+  const f = { perm: [permCurrent, permQuiet, permLedger, permDecisive, permBlend], question: [qCurrent, qQuiet, qLedger, qDecisive, qQuiet], ask: [askCurrent, askQuiet, askLedger, askDecisive, askQuiet] }[kind][cur];
   return f();
 }
 const leaving = (k) => (S.leaving.has(k) ? "out" : "");
@@ -1371,6 +1384,16 @@ function permQuiet() {
     <header class="qc-h"><span class="qc-dot"></span><span class="qc-t"><b>BP-31</b> wants to run a command</span><span class="qc-age">12m</span><a class="qc-term" href="#term" data-nop title="Show its terminal" aria-label="Show its terminal">${ICON.term}</a></header>
     <div class="qc-cmd"><code>${esc(PERM.cmd)}</code><span>${esc(PERM.desc)}</span></div>
     <p class="qc-warn">${ICON.warn}<span>${esc(PERM.warn)}</span></p>
+    <div class="qc-q">${PERM.question}</div><div class="qc-opts">${opts}</div>${said ? `<p class="qc-said">${said}</p>` : ""}</section></div></div>`;
+}
+function permBlend() {
+  const p = S.perm;
+  const opts = PERM.options.map((o) => qcOpt(`data-perm="${o.key}" data-f="perm-${o.key}"`, o.key, optHtml(o), p.press === o.key, !!p.press, o.key === "3" ? "no" : "")).join("");
+  const said = permSaid({ sending: "Pressing {k} in its pane…", sent: "Pressed. It goes on when its pane does." });
+  return `<div class="collapse ${leaving("perm")}" data-leave="perm"><div><section class="qc qb" aria-label="BP-31 needs your answer">
+    <header class="qc-h"><span class="qc-dot"></span><span class="qc-t"><b>BP-31</b> wants to run a command</span><span class="qc-age">12m</span><a class="qc-term" href="#term" data-nop title="Show its terminal" aria-label="Show its terminal">${ICON.term}</a></header>
+    <div class="qb-run"><div class="lc-cmd"><span class="ps">$</span><code>${esc(PERM.cmd)}</code><span class="lc-desc">${esc(PERM.desc)}</span></div>
+    <div class="lc-warn">${ICON.warn}<span>${esc(PERM.warn)}</span></div></div>
     <div class="qc-q">${PERM.question}</div><div class="qc-opts">${opts}</div>${said ? `<p class="qc-said">${said}</p>` : ""}</section></div></div>`;
 }
 function qQuiet() {
@@ -1483,7 +1506,7 @@ function askDecisive() {
 
 function stripEl(t) {
   if (t.id !== "BP-29" || S.ready.done) return "";
-  return [stripCurrent, stripQuiet, stripLedger, stripDecisive][cur]();
+  return [stripCurrent, stripQuiet, stripLedger, stripDecisive, stripQuiet][cur]();
 }
 const busyBtn = (action, label) => (S.ready.busy === action ? (V() === "current" ? mark("working") : ICON.spin) + `<span>${action === "accept" ? "Accepting…" : "Dropping…"}</span>` : label);
 function stripCurrent() {
@@ -1496,10 +1519,10 @@ function stripQuiet() {
   const c = S.confirm && S.confirm.on === "strip" ? S.confirm : null, dis = S.ready.busy ? "disabled" : "";
   if (c) {
     const f = FACTS[c.action];
-    return `<section class="qs" aria-label="BP-29: ${f.ask}"><div class="qs-words ask ${f.risky ? "risky" : ""} ${enterCls("strip", "in-swap")}"><b>${f.ask}</b><span class="meta2">${c.action === "accept" ? "+120 −14 · into main" : "Its branch and worktree go too"}</span></div>
+    return `<section class="qs ${blend() ? `qs-box asking ${f.risky ? "risky" : "safe"}` : ""}" aria-label="BP-29: ${f.ask}"><div class="qs-words ask ${f.risky ? "risky" : ""} ${enterCls("strip", "in-swap")}"><b>${f.ask}</b><span class="meta2">${c.action === "accept" ? "+120 −14 · into main" : "Its branch and worktree go too"}</span></div>
       <div class="qs-acts ${enterCls("strip", "in-swap")}">${btn("Cancel", "ghost", 'data-confirm="no" data-f="confirm-no"')}${btn(f.verb, f.risky ? "red" : "go", 'data-confirm="yes" data-f="confirm-yes"')}</div></section>`;
   }
-  return `<section class="qs" aria-label="BP-29: Ready to accept"><div class="qs-words ${enterCls("strip", "in-swap")}">${mark("ready")}<b>Ready</b><span class="meta2"><span class="risk">Low risk</span> · <span class="num">+120 −14</span> · <a href="#pr" data-nop>PR #16</a></span></div>
+  return `<section class="qs ${blend() ? "qs-box" : ""}" aria-label="BP-29: Ready to accept"><div class="qs-words ${enterCls("strip", "in-swap")}">${mark("ready")}<b>Ready</b><span class="meta2"><span class="risk">Low risk</span> · <span class="num">+120 −14</span> · <a href="#pr" data-nop>PR #16</a></span></div>
     <div class="qs-acts ${enterCls("strip", "in-swap")}">${btn("Diff", "ghost", `data-act="diff" ${dis}`)}${btn("Tour", "ghost", `data-act="tour" ${dis}`)}${btn(busyBtn("drop", "Drop"), "ghost danger", `data-act="drop" data-f="strip-drop" ${dis}`)}${btn(busyBtn("accept", "Accept"), "go", `data-act="accept" data-f="strip-accept" ${dis}`)}</div></section>`;
 }
 function stripLedger() {
@@ -1654,7 +1677,7 @@ function render() {
   const top = scroll ? scroll.scrollTop : 0;
   const groupsTop = document.getElementById("groups") ? document.getElementById("groups").scrollTop : 0;
   const v = V();
-  stage.innerHTML = `<div class="frame v-${v} ${isNew() ? "v-new" : ""}"><div class="app ${S.list ? "list" : ""}">${sideEl()}${S.sel === "mission" ? missionEl() : mainEl()}</div>${confirmOverlay()}</div>`;
+  stage.innerHTML = `<div class="frame v-${v} ${isNew() ? "v-new" : ""} ${blend() ? "v-blend" : ""}"><div class="app ${S.list ? "list" : ""}">${sideEl()}${S.sel === "mission" ? missionEl() : mainEl()}</div>${confirmOverlay()}</div>`;
   const sc = document.getElementById("scroll") || document.getElementById("fleet");
   if (sc) sc.scrollTop = atEnd && sc.id === "scroll" ? sc.scrollHeight : top;
   const g = document.getElementById("groups");
@@ -1884,7 +1907,7 @@ function drawHarness() {
   document.documentElement.dataset.theme = prefs.theme;
   document.documentElement.dataset.motion = prefs.motion;
   stage.classList.toggle("phone", phone());
-  document.getElementById("what").innerHTML = WHAT[V()];
+  document.getElementById("what").innerHTML = WHAT[VARIANTS[cur]];
 }
 document.getElementById("proto").addEventListener("click", (e) => {
   const b = e.target.closest(".pseg button");
