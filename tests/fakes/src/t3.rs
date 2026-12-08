@@ -23,11 +23,19 @@ fn run(argv: &[String]) -> Res<()> {
         ["thread", "start"] => {
             let made = d.join("t3_threads");
             let n = match made.exists() {
-                true => read_text(&made)?.trim().parse::<u32>().map_err(|e| broke(&format!("t3_threads: {e}")))? + 1,
+                true => {
+                    read_text(&made)?
+                        .trim()
+                        .parse::<u32>()
+                        .map_err(|e| broke(&format!("t3_threads: {e}")))?
+                        + 1
+                }
                 false => 1,
             };
             std::fs::write(&made, n.to_string()).map_err(|e| broke(&format!("t3_threads: {e}")))?;
-            print(&dumps(&json!({"threadId": format!("thread-{n}"), "projectId": "p1", "runId": format!("run-{n}")})));
+            print(&dumps(
+                &json!({"threadId": format!("thread-{n}"), "projectId": "p1", "runId": format!("run-{n}")}),
+            ));
         }
         ["thread", "send"] => print("Sent."),
         _ => {}

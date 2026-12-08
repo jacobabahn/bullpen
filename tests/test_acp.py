@@ -71,7 +71,8 @@ class MirrorTest(AcpTest):
         self.assertEqual(list((self.tmp / "state").rglob("t3.json")), [])
 
     def test_a_coordinator_and_a_worker_get_a_thread_each_and_a_turn_a_run_once(self):
-        """Once, though the turn's events and the mirror's job come again."""
+        """Once, though the turn's events and the mirror's job come again, and no catch-up
+        for it while its run is still to come."""
         tid, blk = self.worker()
         starts = [c for c in self.t3_calls() if c[:2] == ["thread", "start"]]
         self.assertEqual([c[3] for c in starts], ["[bullpen attach c1]", f"[bullpen attach {tid}]"])
@@ -84,9 +85,12 @@ class MirrorTest(AcpTest):
         self.write(tid, *turn(1, "Coordinator: rebase on main\nthen run the tests", end=False))
         self.bp("_event", blk, "working", "", "")
         self.bp("_event", blk, "working", "", "Reading")
-        self.bp("_t3", tid)
+        self.bp("_mirror", tid)
         self.assertEqual(self.sends(), [f"[bullpen {tid}] coordinator: rebase on main"])
         self.assertEqual(self.t3_calls()[-1][2], "thread-2")
+        self.write(tid, stop("stop1"))
+        self.bp("_mirror", "--all")
+        self.assertEqual(len(self.sends()), 1, "no catch-up while the turn's own run is still to come")
 
     def test_while_t3_is_away_nothing_waits_and_its_return_catches_up(self):
         """T3 back, its provider check starts `bullpen acp`, which makes the threads missing;
@@ -104,8 +108,8 @@ class MirrorTest(AcpTest):
         self.assertEqual(starts, ["[bullpen attach c1]", f"[bullpen attach {tid}]"])
         self.assertEqual(self.sends(), [], "a new thread's attach shows the turns so far")
         self.write(tid, *turn(3, "Coordinator: three"))
-        self.bp("_t3", "--all")
-        self.bp("_t3", "--all")
+        self.bp("_mirror", "--all")
+        self.bp("_mirror", "--all")
         self.assertEqual(len(self.sends()), 1)
         self.assertRegex(self.sends()[0], rf"^\[bullpen catch-up {tid}: 3 turns since .+\]$")
 

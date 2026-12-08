@@ -1,9 +1,9 @@
 //! The mirror (docs/acp.md): with the repo's `t3_view` on, bullpen gives each worker and
 //! coordinator a T3 thread on the `bullpen acp` provider and starts a T3 run for each turn
-//! it takes, so T3 shows it live. A job (`_t3 ID`, so the watcher's call returns at once)
+//! it takes, so T3 shows it live. A job (`_mirror ID`, so the watcher's call returns at once)
 //! makes the thread when the agent has none (`t3 thread start … "[bullpen attach ID]"`),
 //! then sends `[bullpen ID] who: first line` once for the turn going on, or, with none
-//! going on and turns T3 hasn't seen, `[bullpen catch-up ID: …]`. `_t3 --all` does that
+//! going on and turns T3 hasn't seen, `[bullpen catch-up ID: …]`. `_mirror --all` does that
 //! for every agent of every repo with `t3_view` on, when `bullpen acp` starts (T3 is back:
 //! its provider check alone starts it every 5 minutes), at most once a minute. When T3
 //! isn't running, `t3` fails and nothing more is done: the cursor stays behind until the
@@ -12,7 +12,8 @@
 //! an old launcher. The provider a thread is made on is the instance in T3's settings
 //! whose local command is a `bullpen` with the argument `acp`, else one called `bullpen`.
 //! `t3.json` keeps the turn last sent (`sent`, where it starts) and the last catch-up
-//! (`caught_up`), so neither goes twice.
+//! (`caught_up`), so neither goes twice, and no catch-up goes while a turn sent is still
+//! ahead of the cursor: its run, queued or going, shows what was missed.
 
 use super::agent::{self, Agent};
 use super::map::{self, Cursor};
@@ -88,7 +89,7 @@ fn t3(args: &[&str]) -> Option<String> {
 
 pub fn soon(repo: &Repo, id: &str) {
     if on(repo) {
-        job(&repo.root, &repo.dir, vec!["_t3".into(), id.into()]);
+        job(&repo.root, &repo.dir, vec!["_mirror".into(), id.into()]);
     }
 }
 
@@ -106,7 +107,7 @@ pub fn sweep_soon() {
         return;
     }
     let _ = std::fs::write(&stamp, iso_now());
-    job(&home(), &state(), vec!["_t3".into(), "--all".into()]);
+    job(&home(), &state(), vec!["_mirror".into(), "--all".into()]);
 }
 
 fn job(cwd: &Path, logs: &Path, args: Vec<String>) {
@@ -124,13 +125,13 @@ fn job(cwd: &Path, logs: &Path, args: Vec<String>) {
     background(&job, std::env::var("BULLPEN_T3_WAIT").is_ok_and(|v| !v.is_empty()));
 }
 
-const T3_ARGS: &[crate::args::Arg] = &[
+const MIRROR_ARGS: &[crate::args::Arg] = &[
     flag("--all", "every agent of every repo with t3_view on"),
     pos("id", Nargs::Any, "the agents: a task's ID, or a coordinator's"),
 ];
 
-pub fn cmd_t3(argv: &[String]) -> Res<i32> {
-    let a = Args::parse("_t3", argv, T3_ARGS);
+pub fn cmd_mirror(argv: &[String]) -> Res<i32> {
+    let a = Args::parse("_mirror", argv, MIRROR_ARGS);
     let projects = bullpen_core::chat::projects();
     if a.flag("--all") {
         for repo in known_repos().unwrap_or_default().iter().filter(|r| on(r)) {
@@ -205,7 +206,9 @@ pub fn mirror(repo: &Repo, id: &str, projects: &Path, working: bool) {
         }
     } else if !done.is_empty() && !made {
         let reached = r.ended_at();
-        if s(&e, "caught_up_in") == here && e.get("caught_up").and_then(Value::as_u64) == Some(reached) {
+        let pending = s(&e, "sent_in") == here && e.get("sent").and_then(Value::as_u64) >= Some(r.from);
+        let asked = s(&e, "caught_up_in") == here && e.get("caught_up").and_then(Value::as_u64) == Some(reached);
+        if pending || asked {
             return;
         }
         let text = marker::catch_up(id, done.len(), &started_at(&done[0]));

@@ -104,6 +104,7 @@ fn handle(st: &mut State, out: &Out, ctx: &Arc<Ctx>, msg: &Value) {
             let folder = st.sessions.get(&session).cloned().unwrap_or_else(|| ctx.cwd.clone());
             let (out, ctx) = (out.clone(), ctx.clone());
             let text = prompt_text(&p);
+            st.runs.retain(|r| !r.is_finished());
             st.runs.push(std::thread::spawn(move || {
                 let stop = prompt(&ctx, &out, &folder, &session, &text, &cancel);
                 out.reply(&id, json!({"stopReason": stop.reason()}));

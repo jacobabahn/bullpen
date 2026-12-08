@@ -82,7 +82,7 @@ the agent's transcript from where the thread last saw it.
   turn it showed, so a late or repeated message shows nothing twice. `bullpen acp`
   processes come and go (T3 starts one when it needs it), and several run at once, so
   they keep nothing of their own and change `t3.json` under its lock.
-- **The sends** run as a background job (`bullpen _t3`, its output in the repository's
+- **The sends** run as a background job (`bullpen _mirror`, its output in the repository's
   `t3.log`), so the watcher never waits on T3. When T3 isn't running `t3` fails and
   nothing is retried: the cursor stays behind, and the next run catches up. When
   `bullpen acp` starts (T3's provider check starts it every 5 minutes), bullpen checks

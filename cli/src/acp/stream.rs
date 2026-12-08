@@ -246,11 +246,14 @@ pub fn mirror(run: &mut Run, id: &str) -> Stop {
 fn follow(run: &mut Run, a: &Agent, r: &mut Reader, live: usize) -> Option<u64> {
     let began = now();
     let mut quiet_since = Instant::now();
+    let mut grew = true;
     loop {
-        let items: Vec<Item> = r.turns.get(live).map(|t| t.items.clone()).unwrap_or_default();
-        for item in &items {
-            let u = run.out.item(item);
-            run.emit(u);
+        if grew {
+            let items: Vec<Item> = r.turns.get(live).map(|t| t.items.clone()).unwrap_or_default();
+            for item in &items {
+                let u = run.out.item(item);
+                run.emit(u);
+            }
         }
         if let Some(end) = r.turns.get(live).and_then(|t| t.end) {
             return Some(end);
@@ -259,7 +262,8 @@ fn follow(run: &mut Run, a: &Agent, r: &mut Reader, live: usize) -> Option<u64> 
             return None;
         }
         std::thread::sleep(run.pace.poll);
-        if r.read().unwrap_or(false) {
+        grew = r.read().unwrap_or(false);
+        if grew {
             quiet_since = Instant::now();
         } else if quiet_since.elapsed() >= run.pace.quiet && a.hook_ended_since(run.repo, began) {
             return Some(r.offset);

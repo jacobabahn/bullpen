@@ -9,7 +9,10 @@ fn each_setting_has_one_name_a_flag_and_help() {
     for (i, s) in SETTINGS.iter().enumerate() {
         assert!(!names[..i].contains(&s.name), "{} twice", s.name);
         assert!(
-            s.name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
+            s.name.starts_with(|c: char| c.is_ascii_lowercase())
+                && s.name
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
             "{}",
             s.name
         );
