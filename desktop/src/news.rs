@@ -241,7 +241,10 @@ fn risk(words: &str) -> Option<(usize, String)> {
 }
 
 fn findings(words: &str) -> Option<(usize, String)> {
-    let start = words.rfind(char::is_whitespace).map_or(0, |i| i + 1);
+    let start = words
+        .char_indices()
+        .rfind(|(_, c)| c.is_whitespace())
+        .map_or(0, |(i, c)| i + c.len_utf8());
     let path = &words[start..];
     let lead = &words[..start];
     (!path.is_empty() && lead.ends_with(": findings in ")).then(|| (start - ": findings in ".len(), path.to_string()))

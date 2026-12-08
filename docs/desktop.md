@@ -55,8 +55,11 @@ way, in `desktop/src/items.rs`:
   cut to 4 lines with "more" (and "less"), kept open while the app runs, its `bullpen chief
   replies` note under it. A copy that takes more than one of a card's texts gives the lines of
   the rows it touches as they came, the heading's too; one inside a path or `code` gives it
-  whole (Rune's `selection_copy`). Where it isn't the page's: a path's whole isn't its tooltip,
-  and the quote is cut at its fourth line without "…".
+  whole; one in a single text gives it as drawn, but with each path or `code` it touches whole,
+  "bullpen" left out and a repository's tag as "orchard: " (Rune's `selection_copy`). Where it
+  isn't the page's: a path's whole isn't its tooltip, the quote is cut at its fourth line
+  without "…", and a copy from a card into another item is the drawn text (the page gives the
+  card's part as it came).
 - **The brief** it started from is a pill on the sidebar's colour: a page icon, "Started
   from its brief" and the file's name (which gives way when it's narrow), or "Started by
   bullpen".
@@ -565,7 +568,8 @@ the app builds for X11 only; it stays, as Rune's README lists it.
   question answered, a tool line running) and the brief's pill, a task's sub-agents
   (`desktop/tests/check_agents.py`, `standin.py --agents`, OR-12's starting and ending: the
   badge in its slot, its lines by a press, Enter and Space, the card after 400 ms and at once
-  within 300, its place and colours light and dark, its time counting, Esc, a count going
+  within 300, its place and colours light and dark, its time counting, Esc (with the diff open
+  too), a count going
   down, the badge gone and back closed), the scroll bars (`desktop/tests/check_bars.py`: none
   at a chat's opening, the thumb on a wheel and its colour light and dark, gone a second
   after, the sidebar's) and a chat at its end staying there as ⇧⏎ grows the box,

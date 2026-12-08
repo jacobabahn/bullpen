@@ -93,12 +93,36 @@ fn a_copy_over_several_rows_gives_their_lines_as_they_came() {
 }
 
 #[test]
-fn a_copy_inside_code_or_a_path_gives_it_whole_and_one_inside_words_as_drawn() {
+fn a_copy_in_one_text_gives_code_and_paths_whole_and_the_rest_as_drawn() {
     let copy = copy_of_digest();
     assert_eq!(
         copied(&copy, &[(Some("news/details/0"), 5..7)]).as_deref(),
         Some("`make`")
     );
     assert_eq!(copied(&copy, &[(Some("news/details/0"), 0..3)]), None);
+    assert_eq!(
+        copied(&copy, &[(Some("news/details/0"), 0..8)]).as_deref(),
+        Some("ran `make`")
+    );
     assert_eq!(copied(&copy, &[(Some("elsewhere"), 0..3), (Some("nor"), 0..1)]), None);
+}
+
+#[test]
+fn a_copy_in_one_row_drops_bullpen_gives_a_repository_as_it_came_and_paths_whole() {
+    let mut st = App::new("http://127.0.0.1:1".into());
+    st.fleet = json!({"repos": []});
+    let text = "OR-7 is ready: notes at /a/b/c.md";
+    let copy = build(&st, &json!({"id": "n2", "kind": "news", "text": text}), &pal(false)).1;
+    let words = copy.copies.texts["news/words/0"].clone();
+    let all = 0..words.len();
+    let got = copied(&copy, &[(Some("news/words/0"), all)]).unwrap();
+    assert!(
+        got.ends_with("/a/b/c.md") && !got.contains("bullpen") && !got.contains(GAP),
+        "{got:?} from {words:?}"
+    );
+    assert_eq!(copied(&copy, &[(Some("news/words/0"), 0..3)]), None);
+    let digest = copy_of_digest();
+    let row = digest.copies.texts["news/words/0"].clone();
+    let got = copied(&digest, &[(Some("news/words/0"), 0..row.len())]).unwrap();
+    assert!(got.starts_with("orchard: OR-7"), "{got:?} from {row:?}");
 }

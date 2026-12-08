@@ -184,3 +184,14 @@ fn a_diff_line_is_known_by_its_start() {
     assert!(is_diff("@@ -1 +1 @@") && is_diff("--- a/x") && is_diff("+++ b/x"));
     assert!(!is_diff("-old") && !is_diff("+new"));
 }
+
+#[test]
+fn a_line_whose_last_space_is_more_than_a_byte_reads_without_a_panic() {
+    for text in [
+        "BP-1 is ready: Fix the\u{a0}thing",
+        "BP-2 is ready: tidy\u{3000}up",
+        "BP-3 is ready: a\u{a0}b: findings in\u{3000}x.md",
+    ] {
+        assert!(matches!(line(text), Line::Row { .. }), "{text}");
+    }
+}

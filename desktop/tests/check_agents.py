@@ -135,7 +135,19 @@ def agents(tmp):
 
 
 def dark(tmp):
-    t = trees(tmp, "agents_dark", "dark", [at(1.0, "move", key=PILL), at(1.6, "mark", name="card")])
+    t = trees(tmp, "agents_dark", "dark", [
+        at(1.0, "move", key=PILL),
+        at(1.6, "mark", name="card"),
+        at(1.7, "tap", key="row/orchard/OR-15", wait_s=5),
+        at(2.5, "tap", key="strip/diff"),
+        at(3.0, "move", key=PILL),
+        at(3.6, "mark", name="drawer"),
+        at(3.7, "key", name="Escape"),
+        at(3.9, "mark", name="closed"),
+    ])
     keys = by_key(t["card"])
+    check("with the diff open the card still shows, and Esc puts it away as it closes the diff",
+          "drawer" in by_key(t["drawer"]) and card_of(t["drawer"]) is not None
+          and "drawer" not in by_key(t["closed"]) and card_of(t["closed"]) is None)
     check("dark: the pill on the hover fill, the card on the raised colour",
           keys[PILL].get("fill") == THEMES["dark"]["hover"] and keys.get("agents/card", {}).get("fill") == THEMES["dark"]["raised"])

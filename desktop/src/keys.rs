@@ -211,6 +211,7 @@ impl App {
     }
 
     fn escape(&mut self, typing: bool, focused: Option<&str>, tx: &mut Tx) -> bool {
+        let hid = self.subs.hide(tx.clock(), true);
         match self.top() {
             Top::Jump => self.close_jump(true, tx),
             Top::List => {
@@ -223,12 +224,9 @@ impl App {
             Top::Question => self.confirmed(false, tx),
             Top::Drawer if self.tour.open.is_some() => self.tour_escape(tx),
             Top::Drawer => self.close_diff(tx),
-            Top::None if self.subs.card.is_some() => {
-                self.subs.hide(tx.clock(), true);
-                tx.instant();
-            }
             Top::None if focused == Some("say") && self.suggestion().is_some() => self.suggest.put_away(),
             Top::None if typing => tx.blur(),
+            Top::None if hid => tx.instant(),
             Top::None => return false,
         }
         true

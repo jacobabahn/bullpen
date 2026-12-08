@@ -5,7 +5,7 @@
 //! chief as a quote cut to 4 lines with "more". A copy over several of its rows gives their
 //! lines as they came. news.rs reads the lines.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -46,10 +46,11 @@ impl Rich {
         at..self.whole.len()
     }
 
-    fn lead(&mut self, words: &str, span: impl Fn(Span) -> Span) {
+    fn lead(&mut self, words: &str, copy: String, span: impl Fn(Span) -> Span) {
         let r = self.push(words);
         self.spans.push(span(Span::new(r.start, r.end)));
-        self.push(GAP);
+        let gap = self.push(GAP);
+        self.copies.push((r.start..gap.end, copy));
     }
 
     fn bits(&mut self, words: &str, ctx: &Ctx, p: &Pal) {
@@ -90,7 +91,10 @@ impl Rich {
     }
 
     fn el(self, key: String, font: TextStyle, color: Color, copies: &mut Copies) -> El {
-        copies.extend(self.copies.into_iter().map(|(r, c)| (key.clone(), r, c)));
+        copies.texts.insert(key.clone(), self.whole.clone());
+        copies
+            .spans
+            .extend(self.copies.into_iter().map(|(r, c)| (key.clone(), r, c)));
         let mut t = rich(self.whole, self.spans)
             .key(key)
             .font(font)
@@ -123,7 +127,11 @@ struct Ctx<'a> {
     size: f32,
 }
 
-type Copies = Vec<(String, Range<usize>, String)>;
+#[derive(Default)]
+struct Copies {
+    spans: Vec<(String, Range<usize>, String)>,
+    texts: HashMap<String, String>,
+}
 
 #[derive(Default)]
 struct Copy {
@@ -175,7 +183,7 @@ fn build(st: &App, item: &Value, p: &Pal) -> (El, Copy) {
         head.raw.trim_end_matches(':').to_string()
     };
     let mut r = Rich::new();
-    r.lead(FROM, |s| s.size(11.5).weight(600.0).color(p.ink3));
+    r.lead(FROM, String::new(), |s| s.size(11.5).weight(600.0).color(p.ink3));
     r.push(&words);
     copy.raws.push(head.raw.clone());
     copy.keys.push(("news/head".into(), None));
@@ -221,8 +229,10 @@ enum Tag {
 impl Tag {
     fn put(&self, r: &mut Rich, p: &Pal) {
         match self {
-            Tag::From => r.lead(FROM, |s| s.size(11.5).weight(600.0).color(p.ink3)),
-            Tag::Repo(name) => r.lead(name, |s| s.size(11.5).weight(500.0).color(p.ink3).bg(p.hover, 3.0)),
+            Tag::From => r.lead(FROM, String::new(), |s| s.size(11.5).weight(600.0).color(p.ink3)),
+            Tag::Repo(name) => r.lead(name, format!("{name}: "), |s| {
+                s.size(11.5).weight(500.0).color(p.ink3).bg(p.hover, 3.0)
+            }),
             Tag::None => {}
         }
     }
@@ -407,11 +417,7 @@ fn copy_of(copy: &Copy, sel: &TextSelection) -> Option<String> {
 
 fn copied(copy: &Copy, touched: &[(Option<&str>, Range<usize>)]) -> Option<String> {
     if let [(key, range)] = touched {
-        return copy
-            .copies
-            .iter()
-            .find(|(k, r, _)| Some(k.as_str()) == *key && r.start <= range.start && range.end <= r.end)
-            .map(|(_, _, c)| c.clone());
+        return within(&copy.copies, (*key)?, range.clone());
     }
     let mut rows: Vec<Option<usize>> = vec![];
     for (key, _) in touched {
@@ -427,6 +433,37 @@ fn copied(copy: &Copy, touched: &[(Option<&str>, Range<usize>)]) -> Option<Strin
     let head = rows.contains(&None).then(|| copy.raws[0].clone());
     let lines = rows.iter().flatten().map(|&r| copy.raws[r].clone());
     Some(head.into_iter().chain(lines).collect::<Vec<_>>().join("\n"))
+}
+
+fn within(copies: &Copies, key: &str, range: Range<usize>) -> Option<String> {
+    let mut over: Vec<&(String, Range<usize>, String)> = copies
+        .spans
+        .iter()
+        .filter(|(k, r, _)| k == key && r.start < range.end && range.start < r.end)
+        .collect();
+    let whole = copies.texts.get(key)?;
+    if let [(_, r, c)] = over[..]
+        && r.start <= range.start
+        && range.end <= r.end
+    {
+        let lead = whole.get(r.clone()).is_some_and(|w| w.ends_with(GAP));
+        return (!lead).then(|| c.clone());
+    }
+    if over.is_empty() {
+        return None;
+    }
+    over.sort_by_key(|(_, r, _)| r.start);
+    let mut out = String::new();
+    let mut at = range.start;
+    for (_, r, c) in over {
+        out.push_str(whole.get(at..r.start.max(at))?);
+        out.push_str(c);
+        at = r.end.max(at);
+    }
+    if at < range.end {
+        out.push_str(whole.get(at..range.end)?);
+    }
+    Some(out)
 }
 
 #[derive(Default)]
