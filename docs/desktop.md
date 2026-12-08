@@ -20,7 +20,8 @@ answers, runs a task's actions and shows its diff and its tour, as the page does
   message](#the-suggested-message).
 - **Not in it**: Open in Rex (left out for now), `>_`, a queued message's
   Send now, the reviewer's chat, the time under your messages (the app reads no time zone), and the page's theme button and its `t`: light and dark
-  follow the system.
+  follow the system. Nor Mission, the chief, or what the page gained since: see [Behind
+  bullpen web](#behind-bullpen-web).
 - **⌘K and the page's keys**: see [Keys](#keys).
 - **Light and dark** follow the system, in Bullpen's colours from `web/src/page/themes.css`.
 
@@ -231,7 +232,7 @@ As the page has them ([web/src/page/strip.js](../web/src/page/strip.js), `head.j
   review's verdict, from a new snapshot) takes no yes for a second, as the page's takes no
   key: it may be a yes to what was there before, a plain "Accept?" that has just become
   "Checks failing. Accept and merge anyway?". The page still takes a click then; here a click
-  isn't taken either, since Rune doesn't say whether a press came from a key. Cancel is
+  isn't taken either, though Rune's `Tx::press_point` (none for a key's press) could tell them apart. Cancel is
   taken at once.
 - **`a`** asks to accept (or close) the task that's open and **`d`** to drop it, `s` starts it
   and `r` resumes it, as the page's keys do (see [Keys](#keys)). Drop chosen from `⋯` while a
@@ -285,8 +286,10 @@ from the page](web.md#acting-from-the-page)), in `desktop/src/diff.rs` (the draw
 - It's drawn on Rune's virtual list (`virtual_rows`): only the rows near what shows are built,
   so a change of 6,000 lines (the most the server sends) costs what a short one does. rune-kit's
   `DiffView` wasn't used: its colours are tints it makes from its kit's palette (fixed
-  fractions of the way from the page to the green or red, in OKLab), which can't be given
-  `themes.css`'s fills (dark, an added line would be `#202c25`, not `#1c3326`).
+  fractions of the way from the page to the green or red, in OKLab), which couldn't be given
+  `themes.css`'s fills (dark, an added line would be `#202c25`, not `#1c3326`). Since
+  `14eed39` its `DiffLook` takes colours of its own; whether `DiffView` can draw the rest
+  (numbers in the new file only, held while the code scrolls sideways) wasn't tried.
 
 ## The tour
 
@@ -463,14 +466,19 @@ build, its toolchain (`desktop/rust-toolchain.toml`, Rune's own: 1.99.1) and its
 `[patch.crates-io]` block touch nothing else, and `tests/run.py` never builds it. It pins
 Rune's `dev` at one revision; every Rune line in `desktop/Cargo.toml` names the same one,
 as Rune's README asks, and the `[patch.crates-io]` block lists what Rune's own does at it.
-At `8cbec84` the release binary is 55.3 MB (43.0 MB stripped) on Linux, and a clean
-`build --release` took 3 min 25 s on 16 cores, with the machine busy (`e598e8f` before it:
-55.0 MB, 42.7 MB stripped, 4 min 2 s); the times move with the load. It reads the server's
+At `14eed39` (2026-12-08) the release binary is 59.3 MB (46.0 MB stripped) on Linux, and a
+clean `build --release` took 3 min 32 s on 16 cores, with the machine busy (`8cbec84` before
+it: 55.3 MB, 43.0 MB stripped, 3 min 25 s); the times move with the load. It was moved there
+for what the items [Behind bullpen web](#behind-bullpen-web) need: rune-kit's
+`ScrollBarStyle::scroll_only()`, faded bars that let a press through to what's under them,
+a press finishing what an input method composes, and `libxkbcommon` loaded, not linked. It reads the server's
 JSON with `serde_json` (it doesn't use `bullpen-core`'s types) and makes its requests with
 `ureq` (rustls, with the web's root certificates).
 
-`desktop/build.rs` is there for Linux hosts without libxkbcommon's -dev package: Rune links
-`libxkbcommon`, and without that package there's only `libxkbcommon.so.0`, so it links that.
+On Linux Rune loads `libxkbcommon.so.0` as it starts (since `14eed39`; before, it linked
+`libxkbcommon`, and `desktop/build.rs` linked the runtime library on a host without the
+-dev package). Cargo warns that the `sctk-adwaita` patch isn't used: it's Wayland's, and
+the app builds for X11 only; it stays, as Rune's README lists it.
 
 ## Its checks
 
@@ -546,3 +554,163 @@ JSON with `serde_json` (it doesn't use `bullpen-core`'s types) and makes its req
   against stand-ins of their own, as they change what the snapshot says. Each run has `HOME`,
   `XDG_CONFIG_HOME` and `APPDATA` in a scratch folder of its own, so it keeps its settings
   there. It never takes a picture and never reaches the real server.
+
+## Behind bullpen web
+
+What the page has that the app hasn't, judged by the page as it is now. Each item says what
+the app shows today, what the page does, the files on each side, and a guess at its size in
+the app's lines (Rust with its tests, the headless checks and the stand-in), from the ports
+so far: the app has taken 2.5 to 3.5 lines for each of the page's lines of JavaScript, and its
+CSS goes into those. When one lands, strike it here (`~~…~~`, with the commit) and write it up
+in the section for its topic above; once a part is all struck, take it out.
+
+### Since the app's last change
+
+The app last changed at `1c6d5af` (2026-12-04). These came to the page after it. The two
+columns of BP-335 and BP-336 came and were reverted (BP-337, BP-338), so they aren't here.
+
+These can be taken now:
+
+- **News, a line to a row.** The app (`items.rs`): a news item is a card, a box on the
+  sidebar's colour with the named task's mark, "bullpen", its first line (a link to the task
+  when it names one) and its other lines in the monospace face. The page (`news.js`, `.news`
+  in `app.css`; News in [web.md](web.md#the-page), and [news.md](news.md)): no box, a quiet
+  rule down its left. A digest ("news from 2 repositories since 14:02:") has its heading over
+  a row for each line, naming the repository when there's one, and from several each row
+  starts with its repository as a tag. A row has a mark for its kind (ready, done, needs you,
+  a permission prompt among them, started, else a dot), its words with each task's ID a link
+  to its chat (one the sidebar lists in that repository), and under them, quieter, the
+  details taken from its end: what's in its brackets, its findings' path and its risk. A path
+  shows its file name in the monospace face (the whole path in its tooltip), and `code` is
+  code. A coordinator's message to the chief is a quote, "c1 to the chief", cut to 4 lines
+  with "more", kept open (and known to be cut) over a redraw, and its `bullpen chief replies`
+  note under it. Copying from a card gives its text as it came. About 700: the shapes of the
+  lines in a module of their own with their tests (350), the rows in `items.rs` (200),
+  `check_news.py` and the stand-in (150). Rune's selection copies what's drawn, so copying
+  the text as it came may stay the page's.
+- **A task's sub-agents: the badge and its lines.** The app: nothing; the snapshot's
+  `agents` isn't read (`model.rs`). The page (`agents.js`, `agents.css` and the row in `side.js`;
+  [subagents.md](subagents.md)): a working task with sub-agents running has a badge ("2
+  agents" and a chevron) in its age's place, so the title wraps the same. Pressed, or Enter
+  or Space once Tab reaches it, it opens an indented line a sub-agent under the task (its
+  working mark, its role, what it does now, how long it has run), and again closes them;
+  what's open is kept while the app runs and forgotten once none run. The lines open in
+  200 ms and close in 160 (none from the keys, only a fade with reduced motion); one that
+  ends fades out. The server has them already (`web/src/subagents.rs`). About 600: the model
+  (60), the badge and lines in a module of their own (250), tests (120), the stand-in's
+  `agents` and a headless check (170).
+- **A task's sub-agents: the card on hover.** The page (`subcard.js`): while the lines are
+  closed, the pointer resting 400 ms on the badge (never a touch) shows a card under the
+  badge's pill, or over it when there's no room, kept 8 px inside the window: "2 agents on
+  BP-34 · working 18m", then a line a sub-agent with its time counting on each second. It
+  shows at once on keyboard focus, and on a neighbour's badge while one shows or for 300 ms
+  after; it goes on a press, Esc, the pointer leaving, the focus going, the last sub-agent
+  ending, or the pill scrolled out of the list. It's the badge's description to a screen
+  reader, and grows from the pill in 150 ms, going in 100. About 400, on rune-kit's
+  `HoverCard` or `El::anchored` (as the `⋯` menu is), with the page's 400 ms of its own.
+- **Antigravity's messages taken in as one.** The app (`send.rs`'s `claim` and `is_of`): a
+  sent message's bubble goes when an item has its words. Antigravity takes in the messages
+  typed while it works as one item, a line each, so their bubbles stay until their 5
+  minutes (or hour) are up. The page (`sends.js`'s `placesIn` and `claim`): each line of
+  such an item takes one bubble's place, the bubble's `item` keeping its line (-1 for all of
+  it), so two sends never take one line. About 120.
+- **Scroll bars that show only while their box scrolls.** The app: no scroll bars at all
+  (Rune's `El::scroll` draws none; rune-kit's `scroll_bar` does). The page (`bars.js`, the
+  bars in `app.css`; What scrolls in [web.md](web.md#the-page)): where the system would show
+  classic bars, a box's thumb shows only while it's scrolled by hand and for a second after,
+  and while the pointer is on its bar; a scroll the page makes itself (a chat following what
+  comes) shows none; the thumb is `--ink-2` at 45% on a clear track. Overlay bars (a Mac's
+  usual) are left as the system draws them. In the app that is rune-kit's `scroll_bar` round
+  each box that scrolls (the sidebar's list, the chat, the diff, the tour, ⌘K, the keys'
+  list), with `ScrollBarStyle::scroll_only()` and the thumb's colour; Rune reads the system's
+  "Show scroll bars" itself. About 150.
+- **A chat at its end stays there as the message box grows.** The app's chat sticks to its
+  end (`chat.rs`, Rune's `stick_bottom`), and one scrolled up stays; the page now checks this
+  while typing grows the box, with classic and overlay bars. A headless check of the same,
+  about 40.
+
+These need Mission and the chief's column, which the app has never had (below):
+
+- **Mission's repositories in a grid.** The page (`mission.css`, `mission.js`; Mission in
+  [web.md](web.md#mission)): three columns where the fleet is 1,080 px wide or more, two from
+  600, one under it; a card listing three tasks or more spans its row, the others take a cell,
+  and a row's cards are as tall as its tallest. In a card under 560 px its folder shortens
+  beside its name, how much it runs goes under its name, and a task's words under its title.
+  About 250 on top of the cards, on Rune's `grid_columns` (or `auto_fill_columns`),
+  `grid_place` for a card that spans, and `items_stretch` for a row's height.
+- **The fleet laid out by its own width.** The page (`mission.css`, `panels.css`: container
+  queries on `#fleet`): beside the chief, with the sidebar hidden, on either side, the widths
+  are the fleet's, not the window's: under 720 px the panels are one to a row, under 600 an
+  inbox row's age and buttons go under its text and its title takes two lines at most. About
+  100, once Mission reads its own width.
+- **The panels paired by height.** The page (`panels.js`, `panels.css`): Usage limit and
+  Health, then Throughput and Backlogs and PRs, a row's panels as tall as the taller; with
+  one switched off the rest close up in that order, and a lone last one spans its row. About
+  100 on top of the panels.
+- **A usage limit a model, and Clear.** The page (`panels.js`'s `limitPanel`, `limitLine`
+  and `clearLimit`; `chief.js`'s verbs; [usage-limit.md](usage-limit.md)): the `mission`
+  event's `limit` has `limits`, one for each in force (`scope`, `name`, `at`, `resets`,
+  `text`), and each waiting task its `scope`. The panel has a line each ("Fable: an agent
+  hit it 14:02. It resets at 19:00."), with Clear, which asks first in its line ("Clear it?",
+  Clear and Cancel), then posts `POST /api/limit/{scope}/clear` ("Clearing…"), what it said
+  shown as an action's is. A chief's ask to clear one says "Clear it" and "clear Fable's
+  limit", and its log "Cleared the limit". About 350.
+- **The chief's chat at its end.** The page (`chief.js`'s `chiefDrawer`, `strip.js`'s
+  `toItsEnd`): the drawer opens with its chat at its end, and typing keeps it there; a
+  quote's "more" coming doesn't pull it off its end. About 60 on top of the chief's column.
+- **A chat beside the chief's column.** The page (`lanes.js`, and `chat.js`, `stream.js`,
+  `sends.js`, `composer.js`, `working.js`, `suggest.js`, `term.js`, `head.js`, `keys.js`
+  given the lane; [A chat beside the chief](web.md#a-chat-beside-the-chief)): where the
+  chief's column is beside the fleet, a task's or a coordinator's chat opens in the fleet's
+  place and the chief's stays as it was. Each has its own event stream (`watch=chief` and
+  the chat's), chat, message box, prompt cards, working line and suggested message; the
+  chat's stream hears the snapshot and the actions' ends. The chat's header starts with
+  **Mission** and its counts (amber, red); Esc with nothing else to do and `m` go back, `c`
+  goes to the chief's box, `]` hides and shows its column. The app's one stream (`net.rs`,
+  "One event stream at a time") becomes two. About 1,200. Two message boxes want Rune's
+  `5f22d8a70` (a press finishes what an input method composes), which `14eed39` has.
+
+Not for the app: the message box's whole-pixel line heights and no scroll on the page
+(`58850d4`, a browser's layout), a Reload keeping what the page before it kept (`36bc070`,
+[A newer page](web.md#a-newer-page)), `#mission/term` (`80d1f7f`, an address), the badge's
+44 px press on a touch screen (`3fc7a58`), and the page's contrast check of the badge
+(`e6dde28`; the app takes the same colours from `themes.css`).
+
+### From before
+
+Left out when the app was made, and still not in it; the items above that need Mission
+build on the first three:
+
+- **Mission**: its row at the sidebar's top with what waits there, `m` and ⌘K's first row;
+  its header; the inbox, its rows acting in place (a prompt's options, a reply line, Diff,
+  Accept, Close, Resume); a card for each repository, with Start for a gone coordinator; the
+  chief's log under the panels (`mission.js`, `inbox.js`, `mission.css`). About 1,800.
+- **The panels**: Usage limit, Health (Check now), Throughput (its bars) and Backlogs and
+  PRs (Keep, and Drop asked first), their switches and ✕, which are off kept in
+  `settings.json`, and Mission's stream (`panels=`, the `mission` event) (`panels.js`,
+  `panels.css`). About 1,300.
+- **The chief's column**: its chat (`/api/chat/chief`, `watch=chief`, `asks` and `chief-log`
+  events), its box (`bullpen chief tell`), its header (Hold, Release, Start), a card for each
+  ask, its log between its items, its width and side, and its drawer under 1,100 px, `c` and
+  `]` (`chief.js`, `width.js`; [The chief](chief.md#on-bullpen-web)). About 1,500.
+- `>_`, the pane's screen (`term.js`): about 350. A queued message's Send now (`steer.js`):
+  about 250. The reviewer's chat: about 150. `[`, the sidebar hidden: about 100. The
+  columns' sides: about 300. A theme picked, and `t`: about 250. Open in Rex and the time
+  under your messages, as said above.
+
+### Its size, and a split
+
+Since the app's last change: about 2,000 that can be taken now,
+and 2,050 that need Mission. From before: about 4,600 for Mission, the panels and the chief,
+and 1,400 for the rest. Mission's part is far over one task (3,500), so:
+
+1. **The chat and the sidebar**: news, the sub-agents' badge, lines and card, Antigravity's
+   lines, the bars, the chat at its end. About 2,000.
+2. **Mission**: its row, header, inbox, the repositories' grid, the fleet by its own width,
+   the chief's log. About 2,150.
+3. **The panels**: the four, paired, with the limits a model and Clear. About 1,750.
+4. **The chief's column**, at its end. About 1,550.
+5. **A chat beside the chief.** About 1,200.
+
+The rest from before (`>_`, Send now, the reviewer's chat, `[`, the sides, themes) is a sixth,
+about 1,400, if it's wanted.
