@@ -438,6 +438,12 @@ class GuideTextTest(BullpenTest):
                  "its worker ends with `bullpen finish <ID> --keep-branch`, and you ask the person for "
                  "`bullpen close <ID> --keep-branch`")
 
+    def test_plan_splits_by_feature_into_slices_of_a_size_review_can_hold(self):
+        self.has("Split by feature, not by layer: a task is one vertical slice, its backend, UI and CLI built on "
+                 "one contract.",
+                 "a mega-feature (7k+ lines, a whole subsystem) is two stages, the second `--after` the first",
+                 "a refactor of tangled shared state stays a narrow task.")
+
     def test_the_commands_say_how_tell_model_and_peek_review_behave(self):
         self.has("bullpen peek BP-3 --review # the end of its reviewer's screen",
                  "bullpen types `Coordinator: ` # before your words itself, so don't start them with "

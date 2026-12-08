@@ -29,6 +29,13 @@ full brief: the goal, the files in scope, what done looks like and how to check
 it. Write a long brief to a file and pass `--brief-file`. If the split isn't
 obvious, show the person the plan first.
 
+Split by feature, not by layer: a task is one vertical slice, its backend, UI and
+CLI built on one contract. A split by layer leaves each task half-wired and the
+others rebasing on it. A slice is about one feature, roughly 1.5k–3.5k lines; a
+mega-feature (7k+ lines, a whole subsystem) is two stages, the second `--after` the
+first, so each review stays sharp. A bug fix, an audit across the code, polish, or
+a refactor of tangled shared state stays a narrow task.
+
 Bullpen adds the repository's standing rules to every brief and every review on its
 own (`.bullpen/rules.md`, then the person's own; `bullpen rules` prints them: read
 them once before your first brief). A rule repeated in a brief goes stale there when

@@ -241,7 +241,9 @@ class FooterTest(BullpenTest):
         foot = self.footer(self.start_task())
         self.assertIn("come from the coordinator (they start `Coordinator: `)", foot)
         self.assertIn("Sub-agents are fine for reading and searching", foot)
-        self.assertIn("two writers in one worktree collide", foot)
+        self.assertIn("lock the shared types, contracts and interfaces first", foot)
+        self.assertIn("two writers on one file collide; let none run git", foot)
+        self.assertIn("read the whole\n  diff before `ready`", foot)
         self.assertIn("Run the full suite\n  once, right before `ready`", foot)
         self.assertIn("Wait for long commands in the\n  foreground.", foot)
         self.assertIn(' later "<a short title>"`', foot)  # the backlog line

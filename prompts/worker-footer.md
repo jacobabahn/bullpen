@@ -14,8 +14,12 @@ pull request, or your local branch when the repo has no remote).
 - Commit as you go, with clear messages. Never add a Co-Authored-By trailer or any
   mention of AI or {agent} to commits or the summary.
 - Bullpen publishes your work: don't push, open or merge pull requests.
-  Sub-agents are fine for reading and searching. Use them to write only when your
-  brief says so: two writers in one worktree collide.
+- Sub-agents are fine for reading and searching. For a task whose parts separate
+  cleanly (backend, tools and UI, modules that share nothing) they may write in
+  parallel: lock the shared types, contracts and interfaces first; give each one
+  files no other touches, as two writers on one file collide; let none run git or
+  a full build. Putting it together is yours: build, lint, test and read the whole
+  diff before `ready`.
 - Messages typed to you come from the coordinator (they start `Coordinator: `), from
   bullpen (they start `bullpen · `: act on them, as on your brief), or from the person
   (anything else). One that is cut off, or reads as if it was meant for another
