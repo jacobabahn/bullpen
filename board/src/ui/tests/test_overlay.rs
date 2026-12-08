@@ -26,37 +26,6 @@ fn a_peek_says_which_keys_act_from_it_and_q_asks_on_the_key_row() {
 }
 
 #[test]
-fn a_prompt_shows_its_screen_then_its_options() {
-    let mut a = app(vec![ready("BP-1")], 1, Layout::Grouped);
-    let p = model::Prompt {
-        who: "worker".into(),
-        question: Some("Do you want to proceed?".into()),
-        options: vec![("1".into(), "Yes".into()), ("2".into(), "Yes, and always allow access to /tmp/x".into()), ("3".into(), "No".into())],
-        id: Some("ab12".into()),
-        screen: (1..=9).map(|n| format!("line {n}")).chain(["Do you want to proceed?".to_string()]).collect(),
-    };
-    a.mode = Mode::Answer { id: "BP-1".into(), title: "BP-1  Fix it".into(), prompt: Some(p.clone()) };
-    let s = screen(&mut a, 40, 12);
-    assert_eq!(s, [
-        " BP-1  Fix it",
-        "",
-        " line 7",
-        " line 8",
-        " line 9",
-        " Do you want to proceed?",
-        "",
-        " 1 Yes",
-        " 2 Yes, and always allow access to /t…",
-        " 3 No",
-        " live · ⏎ opens its pane · esc returns",
-        "",
-    ].map(String::from), "{s:#?}");
-    a.mode = Mode::Answer { id: "BP-1".into(), title: "BP-1  Fix it".into(), prompt: Some(model::Prompt { question: None, options: vec![], ..p }) };
-    let s = screen(&mut a, 40, 12);
-    assert_eq!(s[9..11], [" No prompt to answer on its screen now.", " live · ⏎ opens its pane · esc returns"].map(String::from), "{s:#?}");
-}
-
-#[test]
 fn i_on_a_question_shows_all_of_it_above_the_answer() {
     let mut a = app(vec![asking("BP-31")], 1, Layout::Grouped);
     a.mode = Mode::Tell { id: "BP-31".into(), text: "Postgres".into(), reply: true };

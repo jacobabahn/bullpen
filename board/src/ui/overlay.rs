@@ -1,10 +1,11 @@
-//! What takes the whole board for a while: a text or a peek at a worker's screen, the
-//! prompt a task's agent is at, and a coordinator's question with its answer line.
+//! What takes the whole board for a while: a text or a peek at a worker's screen, and a
+//! coordinator's question with its answer line. The prompt a task's agent is at is
+//! answer.rs's.
 
 use super::bottom::{input_line, key_line};
 use super::{bold, dim, put, span};
 use crate::edit::LineEdit;
-use crate::model::{self, fit, width};
+use crate::model::{self, fit};
 use ansi_to_tui::IntoText;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -26,7 +27,7 @@ pub(crate) fn draw_overlay(buf: &mut Buffer, area: Rect, h: usize, title: &str, 
 }
 
 /// A line of a worker's screen, with the colours its escape codes give it.
-fn screen_line(raw: &str) -> Line<'static> {
+pub(crate) fn screen_line(raw: &str) -> Line<'static> {
     match raw.into_text() {
         Ok(text) => text.lines.into_iter().next().unwrap_or_default(),
         Err(_) => Line::from(raw.to_string()),
@@ -66,37 +67,6 @@ pub(crate) fn draw_ask(buf: &mut Buffer, area: Rect, h: usize, title: &str, ques
     let x = input_line(buf, area, y, "Answer:", text);
     put(buf, area, h.saturating_sub(1), 1, span(fit("⏎ sends · esc returns", w.saturating_sub(2)), dim()));
     (x, y)
-}
-
-/// The prompt a task's agent is at: the end of its screen, then its options, one a
-/// line, each with the key that presses it.
-pub(crate) fn draw_answer(buf: &mut Buffer, area: Rect, h: usize, title: &str, prompt: Option<&model::Prompt>) {
-    let w = area.width as usize;
-    put(buf, area, 0, 1, span(fit(title, w.saturating_sub(2)), bold()));
-    let (screen, options): (&[String], Vec<Line<'static>>) = match prompt {
-        None => (&[], vec![Line::from(span("Reading its screen…", dim()))]),
-        Some(p) if p.question.is_none() || p.options.is_empty() => {
-            (&p.screen, vec![Line::from(span("No prompt to answer on its screen now.", bold()))])
-        }
-        Some(p) => {
-            let lines = p.options.iter().map(|(key, label)| {
-                Line::from(vec![span(format!("{key} "), bold()), span(fit(label, w.saturating_sub(4 + width(key))), Style::new())])
-            });
-            (&p.screen, lines.collect())
-        }
-    };
-    // the title, a gap, the screen, a gap, the options and the foot
-    let room = h.saturating_sub(4 + options.len());
-    let shown = &screen[screen.len().saturating_sub(room)..];
-    for (j, line) in shown.iter().enumerate() {
-        put(buf, area, 2 + j, 1, screen_line(line));
-    }
-    let y = h.saturating_sub(1 + options.len());
-    for (j, line) in options.into_iter().enumerate() {
-        put(buf, area, y + j, 1, line);
-    }
-    let foot = "live · ⏎ opens its pane · esc returns";
-    put(buf, area, h.saturating_sub(1), 1, span(fit(foot, w.saturating_sub(2)), dim()));
 }
 
 #[cfg(test)]

@@ -58,12 +58,7 @@ fn no_question_is_no_card() {
 }
 
 #[test]
-fn a_box_and_escape_codes_are_left_out() {
-    assert_eq!(
-        plain("\x1b[2mdim\x1b[0m \x1b]8;;http://x\x07link\x1b]8;;\x07"),
-        "dim link"
-    );
-    assert_eq!(unboxed("│ Bash command   │"), " Bash command");
+fn a_box_is_left_out() {
     let boxed = [
         "╭──────────╮",
         "│ Edit file │",

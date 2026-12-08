@@ -1,11 +1,12 @@
 //! Drawing the board. It sits in a narrow pane, so every line is cut to fit.
 //!
 //! `draw` picks what the mode shows, sizes the board once (`Sizes`), then draws the
-//! list (`list`, its Later group `later`, the rows of both `rows`), the bottom rows (`bottom`), a full-screen view (`overlay`) or the
+//! list (`list`, its Later group `later`, the rows of both `rows`), the bottom rows (`bottom`), a full-screen view (`overlay`, a prompt's `answer`) or the
 //! `?` list (`help`). With the image look the top line, the list's rows and the bottom
 //! rows (unless something's typed or asked there) are left blank and handed to image/
 //! as values, which draws them over that space.
 
+pub(crate) mod answer;
 pub(crate) mod bottom;
 mod help;
 mod later;
@@ -198,8 +199,8 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         *top = help::draw_help(buf, full, app.height as usize, *top);
         return;
     }
-    if let Mode::Answer { title, prompt, .. } = &app.mode {
-        overlay::draw_answer(buf, full, app.height as usize, title, prompt.as_ref());
+    if let Mode::Answer { id, title, prompt } = &app.mode {
+        answer::draw_answer(buf, full, app.height as usize, id, title, prompt.as_ref());
         return;
     }
     if let Mode::Tell { id, text, reply: true } = &app.mode {

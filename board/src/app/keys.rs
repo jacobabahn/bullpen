@@ -30,7 +30,7 @@ impl App {
     fn answer(&mut self, t: &Task) {
         match t.question() {
             Some(Question::Prompt) => {
-                self.mode = Mode::Answer { id: t.id.clone(), title: format!("{}  {}", t.id, t.title), prompt: None };
+                self.mode = Mode::Answer { id: t.id.clone(), title: t.title.clone(), prompt: None };
                 self.peek_due = Instant::now();
                 self.peek();
             }

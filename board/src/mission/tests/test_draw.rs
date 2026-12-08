@@ -117,7 +117,7 @@ fn t_types_on_the_last_row_and_i_on_a_prompt_takes_the_screen() {
     key(&mut m, ratatui::crossterm::event::KeyCode::Esc);
     press(&mut m, 'i');
     let s = screen(&mut m, 100, 24);
-    assert_eq!(s[0], " BP-12  Split the rebase planner");
+    assert_eq!(s[..2], [" ● BP-12 needs your answer", "   Split the rebase planner"].map(String::from));
     assert!(has(&s, "Reading its screen…"));
 }
 
