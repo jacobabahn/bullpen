@@ -241,3 +241,25 @@ fn stopping_the_run_in_t3_leaves_it_ready() {
     assert_eq!(sent(&w), json!(1), "the person stopped it: not asked again");
     t3.close();
 }
+
+#[test]
+fn ask_0_is_never_asked_so_t3_going_away_leaves_ready_sent_alone() {
+    let w = World::new("ready-ask-0");
+    ready(&w, "approved", "ok\n");
+    map::change(&w.repo, "BP-1", |e| {
+        e.insert("ready".into(), json!(0));
+        e.insert("ready_sent".into(), json!(0));
+    });
+    let mut t3 = Client::start(&w);
+    let sid = t3.session();
+    let id = t3.prompt(&sid, &marker::ready("BP-1", 0));
+    let (updates, done) = t3.answer(id);
+    assert_eq!(done["result"]["stopReason"], "end_turn");
+    assert_eq!(
+        last_text(&updates),
+        "_Not asked: readinesses count from 1, and bullpen never sends `ask 0`._"
+    );
+    t3.close();
+    assert_eq!(sent(&w), json!(0));
+    assert!(w.bullpen.ran().is_empty());
+}

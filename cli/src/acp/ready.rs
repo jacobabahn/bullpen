@@ -209,6 +209,13 @@ pub fn show(run: &mut Run, id: &str, n: u64) -> Stop {
     let Ok(t) = run.repo.task(&a.id) else {
         return Stop::EndTurn;
     };
+    if n == 0 {
+        run.note(
+            "outdated",
+            "_Not asked: readinesses count from 1, and bullpen never sends `ask 0`._",
+        );
+        return Stop::EndTurn;
+    }
     if let Some(why) = outdated(run.repo, id, n) {
         run.note("outdated", &format!("_Not asked: {why}._"));
         return Stop::EndTurn;
@@ -236,7 +243,7 @@ fn cut_off(run: &Run, id: &str, n: u64, stop: Stop) -> Stop {
     if stop == Stop::Cancelled && !run.halt.stopped() {
         map::change(run.repo, id, |e| {
             if number(e, "ready") == n && number(e, "ready_sent") >= n {
-                e.insert("ready_sent".into(), json!(n - 1));
+                e.insert("ready_sent".into(), json!(n.saturating_sub(1)));
             }
         });
     }

@@ -123,6 +123,8 @@ question goes to the worker's thread only, never the coordinator's.
   takes the question away. If T3's answer comes after that, nothing is done and the run
   says why.
 - **Stopping the run** in T3 leaves the task ready. It interrupts no agent.
+- **`ask 0`** isn't asked: readinesses count from 1, so bullpen never sends it, and one
+  typed into a thread ends with a line saying so.
 - **While the question is open** the thread is busy, so T3 holds what you type to the
   worker until you answer (Later is enough) or stop the run.
 
