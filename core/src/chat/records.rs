@@ -2,7 +2,8 @@
 //! nothing. A whitelist: bookkeeping records (attachments, API requests, data flow,
 //! file history, cost, the per-launch owner records), sidechains, meta notes, thinking
 //! and any record type this doesn't know say nothing, and a line that isn't JSON is
-//! skipped, never an error. docs/prd/web.md's "Transcripts into chat" has the table.
+//! skipped, never an error. The Stop hook's summary (`stop_hook_summary`) says only that
+//! the turn ended (`Stopped`): Claude Code doesn't always write the turn's length. docs/prd/web.md's "Transcripts into chat" has the table.
 
 use serde_json::{Map, Value};
 
@@ -16,9 +17,17 @@ pub enum Record {
     Mode(String),
     /// Text a user record carries: what was typed into the pane (by the person, a
     /// coordinator's `tell`, bullpen's news), or a message absorbed mid-turn.
-    Typed { uuid: String, at: String, text: String },
+    Typed {
+        uuid: String,
+        at: String,
+        text: String,
+    },
     /// A `<task-notification>`: what a background job, a monitor or a Stop hook said.
-    Notice { uuid: String, at: String, text: String },
+    Notice {
+        uuid: String,
+        at: String,
+        text: String,
+    },
     /// A tool's result: it completes its call.
     Result(Outcome),
     /// The agent's words (an `assistant` text block), with its API message's ID.
@@ -31,21 +40,42 @@ pub enum Record {
     /// A tool call (an `assistant` tool_use block).
     Call(Call),
     /// A turn ended (`turn_duration`).
-    Worked { uuid: String, at: String, ms: u64 },
+    Worked {
+        uuid: String,
+        at: String,
+        ms: u64,
+    },
+    Stopped,
     /// `compact_boundary`: what came before was summarised for the model.
-    Compacted { uuid: String, at: String },
+    Compacted {
+        uuid: String,
+        at: String,
+    },
     /// A system record at level `error`.
-    Error { uuid: String, at: String, text: String },
+    Error {
+        uuid: String,
+        at: String,
+        text: String,
+    },
     /// `queue-operation` enqueue: something typed while the agent works waits its turn.
-    Queued { at: String, text: String },
+    Queued {
+        at: String,
+        text: String,
+    },
     /// `queue-operation` remove: what waited is taken back, or taken in mid-turn (a
     /// dequeue says nothing: the user record it leads to has the text), and as which
     /// delivery ("" for none).
-    Unqueued { text: String, delivery: String },
+    Unqueued {
+        text: String,
+        delivery: String,
+    },
     /// `queue-operation` popAll: all that waited is back in the input box, to edit.
     AllUnqueued,
     /// What was taken in mid-turn (a `Typed` or a `Notice`), and as which delivery.
-    Absorbed { delivery: String, record: Box<Record> },
+    Absorbed {
+        delivery: String,
+        record: Box<Record>,
+    },
 }
 
 /// A tool call: its ID, the tool's name, its input, and the folder it ran in.
@@ -198,8 +228,8 @@ fn assistant(r: &Map<String, Value>) -> Vec<Record> {
     out
 }
 
-/// A system record: a turn's length, a compaction, or an error. The rest (the Stop
-/// hook's summary, the away summary, notices, local commands) are hidden.
+/// A system record: a turn's length, the Stop hook's summary, a compaction, or an error.
+/// The rest (the away summary, notices, local commands) are hidden.
 fn system(r: &Map<String, Value>) -> Vec<Record> {
     let (uuid, at) = (str_of(r, "uuid").to_string(), str_of(r, "timestamp").to_string());
     match str_of(r, "subtype") {
@@ -207,6 +237,7 @@ fn system(r: &Map<String, Value>) -> Vec<Record> {
             let ms = r.get("durationMs").and_then(Value::as_u64).unwrap_or(0);
             one(Record::Worked { uuid, at, ms })
         }
+        "stop_hook_summary" => one(Record::Stopped),
         "compact_boundary" => one(Record::Compacted { uuid, at }),
         _ if str_of(r, "level") == "error" => one(Record::Error {
             uuid,

@@ -1,0 +1,80 @@
+use super::*;
+use crate::acp::fake::{texts, turn, Client, World};
+
+#[test]
+fn initialize_answers_as_t3_expects() {
+    let w = World::new("server-init");
+    let mut t3 = Client::start(&w);
+    let (_, init) = t3.call("initialize", json!({"protocolVersion": 2, "clientCapabilities": {}}));
+    let r = &init["result"];
+    assert_eq!(r["protocolVersion"], 1);
+    assert_eq!(r["agentCapabilities"]["loadSession"], true);
+    assert_eq!(
+        r["agentCapabilities"]["sessionCapabilities"],
+        json!({"list": {}, "resume": {}})
+    );
+    assert_eq!(r["authMethods"], json!([]));
+    let (_, unknown) = t3.call("session/set_mode", json!({}));
+    assert_eq!(unknown["error"]["code"], -32601);
+    t3.close();
+}
+
+#[test]
+fn a_stray_session_new_records_nothing() {
+    let w = World::new("server-stray");
+    let mut t3 = Client::start(&w);
+    let a = t3.session();
+    let b = t3.session();
+    assert_ne!(a, b);
+    t3.close();
+    assert!(!map::path(&w.repo).exists(), "t3.json isn't written");
+}
+
+#[test]
+fn a_bound_session_loads_and_resumes_with_no_replay_and_an_unknown_one_doesnt() {
+    let w = World::new("server-load");
+    w.write("BP-1", &turn(1, "go"));
+    let mut t3 = Client::start(&w);
+    let sid = t3.session();
+    let id = t3.prompt(&sid, "[bullpen attach BP-1]");
+    t3.answer(id);
+    t3.close();
+    let mut t3 = Client::start(&w);
+    let _stray = t3.session();
+    for method in ["session/load", "session/resume"] {
+        let (updates, ok) = t3.call(method, json!({"sessionId": sid, "cwd": "/p", "mcpServers": []}));
+        assert_eq!((updates, ok["result"].clone()), (vec![], json!({})), "{method}");
+    }
+    let (_, missing) = t3.call("session/load", json!({"sessionId": "nobody", "cwd": "/p"}));
+    assert_eq!(missing["error"]["code"], -32002);
+    let (_, list) = t3.call("session/list", json!({"cwd": "/p"}));
+    let sessions = list["result"]["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0]["sessionId"], json!(sid));
+    assert_eq!(sessions[0]["title"], "BP-1 · Fix the login");
+    t3.close();
+}
+
+#[test]
+fn what_the_person_types_in_t3_isnt_delivered_yet_and_says_so() {
+    let w = World::new("server-typed");
+    w.write("BP-1", &turn(1, "go"));
+    let mut t3 = Client::start(&w);
+    let sid = t3.session();
+    let id = t3.prompt(&sid, "[bullpen attach BP-1]");
+    t3.answer(id);
+    let id = t3.request(
+        "session/prompt",
+        json!({"sessionId": sid, "prompt": [{"type": "text", "text": "<user_request>\nplease rebase\n</user_request>"}]}),
+    );
+    let (updates, done) = t3.answer(id);
+    assert_eq!(done["result"]["stopReason"], "end_turn");
+    let said = texts(&updates);
+    assert_eq!(said.len(), 1);
+    assert!(
+        said[0].starts_with("Typing in T3 doesn't reach the agent yet"),
+        "{said:?}"
+    );
+    assert!(said[0].contains("`bullpen go BP-1`"), "{said:?}");
+    t3.close();
+}

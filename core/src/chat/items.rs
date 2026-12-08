@@ -4,7 +4,11 @@
 //! what it made and which items are new or changed since it was last asked
 //! (`take_changed`), so a file read on from its offset sends only those. An item keeps
 //! its `id` as it changes (a tool line whose call finished, a question answered, a
-//! queued message taken in).
+//! queued message taken in). A tool call keeps its command's first line (Bash's,
+//! Antigravity's run_command) and the end of its output once it finished, failed or not,
+//! for bullpen acp. It counts the turns that ended (`turns_ended`: a Stop hook ran, the
+//! turn's length was written, or the person pressed esc, after something was said or
+//! typed), so a reader that feeds lines one by one knows the line that ended each.
 
 use super::agy;
 use super::pastes::{self, Part};
@@ -92,6 +96,8 @@ pub struct ToolCall {
     /// A failed call's first lines, and the end of its output.
     pub error: Option<String>,
     pub tail: Option<String>,
+    pub command: String,
+    pub out: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -120,6 +126,8 @@ pub struct Chat {
     started: bool,
     /// where the agent runs, as Antigravity's calls don't say
     cwd: String,
+    ended: usize,
+    open: bool,
     /// Antigravity's calls that wait for their results, which come in this order, and the
     /// step that made them
     unanswered: (String, VecDeque<String>),
@@ -158,6 +166,16 @@ impl Chat {
 
     pub fn with_cwd(cwd: String) -> Chat {
         Chat { cwd, ..Chat::default() }
+    }
+
+    pub fn turns_ended(&self) -> usize {
+        self.ended
+    }
+
+    fn end_turn(&mut self) {
+        if std::mem::take(&mut self.open) {
+            self.ended += 1;
+        }
     }
 
     /// Every item, oldest first; queued ones that are gone are left out.
@@ -220,7 +238,11 @@ impl Chat {
                 text,
             } => self.said(uuid, at, message, text),
             Record::Call(c) => self.call(c),
-            Record::Worked { uuid, at, ms } => _ = self.push(uuid, at, Kind::Worked { ms }),
+            Record::Worked { uuid, at, ms } => {
+                self.push(uuid, at, Kind::Worked { ms });
+                self.end_turn();
+            }
+            Record::Stopped => self.end_turn(),
             Record::Compacted { uuid, at } => _ = self.push(uuid, at, Kind::Compacted),
             Record::Error { uuid, at, text } => _ = self.push(uuid, at, Kind::Error { text }),
             Record::Queued { at, text } => self.queue(at, text),
@@ -242,7 +264,15 @@ impl Chat {
         }
         self.run = None;
         self.said = None;
+        let ends = matches!(kind, Kind::Interrupted);
+        self.open |= !matches!(
+            kind,
+            Kind::Worked { .. } | Kind::Compacted | Kind::Error { .. } | Kind::Queued { .. } | Kind::Interrupted
+        );
         self.items.push(Item { id, at, kind });
+        if ends {
+            self.end_turn();
+        }
         let i = self.items.len() - 1;
         self.changed.insert(i);
         Some(i)
@@ -320,6 +350,8 @@ impl Chat {
             state: State::Running,
             error: None,
             tail: None,
+            command: command(&c),
+            out: None,
         };
         let i = match self.run {
             Some(i) => i,
@@ -370,6 +402,7 @@ impl Chat {
                 let call = &mut calls[k];
                 call.state = if o.error { State::Failed } else { State::Done };
                 call.tail = if o.error { tail(&o) } else { None };
+                call.out = output_end(&o, 0);
                 call.error = error;
                 *until = o.at;
             }
@@ -683,6 +716,15 @@ fn what(c: &Call) -> String {
     cut(w.trim(), WHAT_CHARS)
 }
 
+fn command(c: &Call) -> String {
+    let key = match c.name.as_str() {
+        "Bash" => "command",
+        "run_command" => "CommandLine",
+        _ => return String::new(),
+    };
+    cut(str_at(&c.input, key).lines().next().unwrap_or("").trim(), WHAT_CHARS)
+}
+
 fn relative(path: &str, cwd: &str) -> String {
     let base = format!("{}/", cwd.trim_end_matches('/'));
     match path.strip_prefix(&base) {
@@ -710,8 +752,12 @@ fn first_lines(text: &str, n: usize) -> String {
 /// The end of a failed call's output: its stdout and stderr when the tool gave them,
 /// else what its result says after the error's first lines. None when there's nothing more.
 fn tail(o: &Outcome) -> Option<String> {
+    output_end(o, ERROR_LINES)
+}
+
+fn output_end(o: &Outcome, skip: usize) -> Option<String> {
     let out = match (o.detail.get("stdout"), o.detail.get("stderr")) {
-        (None, None) => o.text.trim().lines().skip(ERROR_LINES).collect::<Vec<_>>().join("\n"),
+        (None, None) => o.text.trim().lines().skip(skip).collect::<Vec<_>>().join("\n"),
         _ => [str_at(&o.detail, "stdout").trim(), str_at(&o.detail, "stderr").trim()]
             .iter()
             .filter(|s| !s.is_empty())

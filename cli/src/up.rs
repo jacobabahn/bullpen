@@ -109,6 +109,7 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
     crate::copies::clear_note(&repo);
     let mut unpaused = Vec::new();
     for cid in &mine {
+        crate::acp::mirror::soon(&repo, cid);
         unpaused.extend(end_pause_at_up(&repo, cid)?);
     }
     after_up(&repo)?;

@@ -1,0 +1,44 @@
+use super::*;
+
+fn wrapped(message: &str) -> String {
+    format!(
+        "<t3_code_instructions>\n## T3 Code interaction mode: Default\n</t3_code_instructions>\n\n<user_request>\n\
+         [T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\n{message}\n\
+         </user_request>"
+    )
+}
+
+#[test]
+fn each_marker_is_read_bare_or_in_t3s_wrapping() {
+    for text in [attach("BP-902"), wrapped(&attach("BP-902"))] {
+        assert_eq!(read(&text), Marker::Attach("BP-902".into()));
+    }
+    assert_eq!(read(&attach("c1")), Marker::Attach("c1".into()));
+    let m = mirror("BP-902", "coordinator", "rebase on main and rerun the tests");
+    assert_eq!(m, "[bullpen BP-902] coordinator: rebase on main and rerun the tests");
+    let through = format!("[T3 Code: this message came through T3 Code's tools.]\n\n{m}");
+    assert_eq!(read(&through), Marker::Mirror("BP-902".into()));
+    let c = catch_up("BP-902", 3, "14:02");
+    assert_eq!(c, "[bullpen catch-up BP-902: 3 turns since 14:02]");
+    assert_eq!(read(&wrapped(&c)), Marker::CatchUp("BP-902".into()));
+    assert_eq!(catch_up("c2", 1, ""), "[bullpen catch-up c2: 1 turn]");
+}
+
+#[test]
+fn what_the_person_types_has_no_marker() {
+    for text in [
+        "please rebase",
+        "[bullpen] hi",
+        "[bullpen something else]",
+        "[bullpen attach nobody]",
+    ] {
+        assert_eq!(read(text), Marker::Typed, "{text}");
+    }
+    let far = format!("{}[bullpen BP-1] coordinator", "x".repeat(500));
+    assert_eq!(
+        read(&far),
+        Marker::Typed,
+        "a marker deep in a message is quoted, not ours"
+    );
+    assert_eq!(read(&wrapped("rebase please")), Marker::Typed);
+}

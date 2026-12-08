@@ -204,6 +204,7 @@ pub static SETTINGS: &[Setting] = &[
     Setting { help: "the Tailscale logins `bullpen web` lets in, separated by commas (\"\" clears it)", global_only: true, metavar: Some("LOGINS"), none: Some("this machine's own Tailscale login"), clears: true, ..base("web_users", Null, Some("Web"), Text) },
     Setting { help: "the host name `bullpen web` answers to (\"\" clears it)", global_only: true, metavar: Some("NAME"), none: Some("this machine's tailnet name, from Tailscale"), clears: true, ..base("web_host", Null, Some("Web"), Text) },
     Setting { help: "the HTTPS port on the tailnet `tailscale serve` gives `bullpen web` (it suggests another when this one is taken or funneled)", global_only: true, least: Some(1), most: Some(65535), says: Some("a port, 1 to 65535"), metavar: Some("PORT"), none: Some("443, or the port in web_host"), ..base("web_port", Null, Some("Web"), Number) },
+    Setting { help: "show this repository's workers and coordinators in T3 Code, a thread each, through `bullpen acp` (docs/acp.md)", ..base("t3_view", Bool(false), Some("T3"), OnOff) },
     Setting { repo_only: true, ..base("coordinators", List(&[]), None, File) },
     Setting { repo_only: true, ..base("next_coordinator", Int(1), None, File) },
 ];

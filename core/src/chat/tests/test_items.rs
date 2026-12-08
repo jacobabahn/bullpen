@@ -564,6 +564,8 @@ fn a_tool_line_in_words() {
         state: State::Done,
         error: None,
         tail: None,
+        command: String::new(),
+        out: None,
     };
     let calls: Vec<ToolCall> = ["Bash", "Read", "Bash", "Edit", "Agent", "Monitor", "Read"]
         .map(c)
@@ -859,4 +861,53 @@ fn bullpens_own_message_to_a_worker_is_bullpens_and_an_old_unmarked_one_reads_as
     assert_eq!((&items[0]["text"], &items[0]["task"]), (&json!(words), &json!("BP-3")));
     assert_eq!(items[1]["text"], words);
     assert_eq!(items[3]["text"], brief); // not all its lines have a margin: they are its own
+}
+
+#[test]
+fn a_turn_ends_at_its_stop_hook_its_length_or_esc_and_counts_once() {
+    assert_eq!(fixture("bp230-worker").turns_ended(), 1);
+    assert_eq!(fixture("bp232-worker").turns_ended(), 2);
+    assert_eq!(fixture("coordinator").turns_ended(), 5);
+    let stop = json!({"type": "system", "subtype": "stop_hook_summary", "uuid": "s1"});
+    let worked = json!({"type": "system", "subtype": "turn_duration", "durationMs": 5, "uuid": "s2"});
+    let mut chat = Chat::new();
+    feed(&mut chat, &[stop.clone()]);
+    assert_eq!(chat.turns_ended(), 0, "nothing was said: no turn to end");
+    feed(&mut chat, &[user("u1", "go"), text("a1", "m1", "on it"), stop, worked]);
+    assert_eq!(
+        chat.turns_ended(),
+        1,
+        "the Stop hook and the turn's length end one turn"
+    );
+    feed(
+        &mut chat,
+        &[user("u2", "more"), user("u3", "[Request interrupted by user]")],
+    );
+    assert_eq!(chat.turns_ended(), 2, "esc ends the turn");
+    let compact = json!({"type": "system", "subtype": "compact_boundary", "uuid": "s3"});
+    let stop = json!({"type": "system", "subtype": "stop_hook_summary", "uuid": "s4"});
+    feed(&mut chat, &[compact, stop]);
+    assert_eq!(chat.turns_ended(), 2, "a compaction alone opens no turn");
+}
+
+#[test]
+fn a_finished_call_keeps_its_command_and_the_end_of_its_output() {
+    let mut chat = Chat::new();
+    let at = "2026-11-24T05:54:31.000Z";
+    let input = json!({"command": "cargo test\n  -p core", "description": "Run the tests"});
+    feed(
+        &mut chat,
+        &[
+            call("a1", "m1", "t1", "Bash", input, at),
+            result("r1", "t1", false, "line 1\nline 2\nok", at),
+        ],
+    );
+    let Kind::Tools { calls, .. } = &chat.items()[0].kind else {
+        panic!("a tool line")
+    };
+    assert_eq!(calls[0].command, "cargo test");
+    assert_eq!(calls[0].what, "Run the tests");
+    assert_eq!(calls[0].out.as_deref(), Some("line 1\nline 2\nok"));
+    assert_eq!(calls[0].tail, None, "only a failed call has a tail");
+    assert_eq!(calls[0].json().get("out"), None, "the page gets what it got before");
 }

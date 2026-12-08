@@ -1,0 +1,107 @@
+//! What bullpen keeps of T3's threads, in the repo's state folder (`t3.json`): for each
+//! agent with a thread (a task's ID, or a coordinator's), the T3 session `bullpen acp`
+//! bound to it (`session`), its thread (`thread`), and the cursor: the transcript T3 has
+//! seen and how far (`transcript`, `offset`), moved only forward, when a stream ends at a
+//! turn's end. The mirror notes the turn it last sent (`sent`, the offset that turn
+//! starts at) and the last catch-up (`caught_up`, the offset it reached), so it sends each
+//! once. Several `bullpen acp` processes and mirror jobs write it at once: each change
+//! reads it again under `t3.lock` and sets only its own fields (ADR 0001).
+
+use bullpen_core::json::{read_obj, s, write_obj, Obj};
+use bullpen_core::Repo;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+pub fn path(repo: &Repo) -> PathBuf {
+    repo.dir.join("t3.json")
+}
+
+fn lock_path(repo: &Repo) -> PathBuf {
+    repo.dir.join("t3.lock")
+}
+
+pub fn agents(repo: &Repo) -> Obj {
+    let all = read_obj(&path(repo)).ok().flatten().unwrap_or_default();
+    all.get("agents")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default()
+}
+
+pub fn entry(repo: &Repo, id: &str) -> Obj {
+    agents(repo)
+        .get(id)
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default()
+}
+
+pub fn by_session(repo: &Repo, session: &str) -> Option<String> {
+    let agents = agents(repo);
+    let mut bound = agents
+        .iter()
+        .filter(|(_, e)| e.get("session").and_then(Value::as_str) == Some(session));
+    bound.next().map(|(id, _)| id.clone())
+}
+
+pub fn change(repo: &Repo, id: &str, f: impl FnOnce(&mut Obj)) {
+    let Ok(_held) = bullpen_core::lock::lock(&lock_path(repo)) else {
+        return;
+    };
+    let file = path(repo);
+    let mut all = read_obj(&file).ok().flatten().unwrap_or_default();
+    let agents = all.entry("agents").or_insert_with(|| json!({}));
+    let Some(agents) = agents.as_object_mut() else {
+        return;
+    };
+    let entry = agents.entry(id).or_insert_with(|| json!({}));
+    if let Some(e) = entry.as_object_mut() {
+        f(e);
+    }
+    let _ = write_obj(&file, &all);
+}
+
+pub fn bind(repo: &Repo, id: &str, session: &str) {
+    if let Some(other) = by_session(repo, session).filter(|o| o != id) {
+        change(repo, &other, |e| _ = e.shift_remove("session"));
+    }
+    change(repo, id, |e| _ = e.insert("session".into(), json!(session)));
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Cursor {
+    pub transcript: PathBuf,
+    pub offset: u64,
+}
+
+impl Cursor {
+    pub fn of(entry: &Obj) -> Cursor {
+        Cursor {
+            transcript: PathBuf::from(s(entry, "transcript")),
+            offset: entry.get("offset").and_then(Value::as_u64).unwrap_or(0),
+        }
+    }
+
+    pub fn in_file(&self, transcript: &Path) -> u64 {
+        if self.transcript == transcript {
+            self.offset
+        } else {
+            0
+        }
+    }
+}
+
+pub fn advance(repo: &Repo, id: &str, to: &Cursor) {
+    change(repo, id, |e| {
+        let was = Cursor::of(e);
+        if was.transcript == to.transcript && was.offset >= to.offset {
+            return;
+        }
+        e.insert("transcript".into(), json!(to.transcript.display().to_string()));
+        e.insert("offset".into(), json!(to.offset));
+    });
+}
+
+#[cfg(test)]
+#[path = "tests/test_map.rs"]
+mod tests;

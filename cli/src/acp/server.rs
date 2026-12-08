@@ -1,0 +1,199 @@
+//! `bullpen acp` as an ACP v1 agent: newline-delimited JSON-RPC over stdin and stdout,
+//! answering what T3 0.1.16 sends (docs/prd/acp.md's Evidence has every message both
+//! ways). `session/new` gets a throwaway ID that records nothing: T3 makes one before
+//! every `session/load` and for its provider check every 5 minutes, and a session means
+//! something only once an attach binds it (`t3.json`, map.rs). `session/load` and
+//! `session/resume` of a bound session succeed with no replay (T3 ignores one into a
+//! thread it has). A prompt runs on a thread of its own, so a `session/cancel` is read
+//! while it streams; it ends with `{"stopReason": …}`. When stdin closes, the runs still
+//! going are cancelled and waited for.
+
+use super::map;
+use super::marker::{self, Marker};
+use super::stream::{self, Pace, Run, Stop};
+use super::updates::Emitter;
+use bullpen_core::Repo;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+
+#[derive(Clone)]
+pub struct Out(Arc<Mutex<Box<dyn Write + Send>>>);
+
+impl Out {
+    pub fn new(w: impl Write + Send + 'static) -> Out {
+        Out(Arc::new(Mutex::new(Box::new(w))))
+    }
+
+    pub fn send(&self, v: &Value) {
+        if let Ok(mut w) = self.0.lock() {
+            let _ = writeln!(w, "{v}");
+            let _ = w.flush();
+        }
+    }
+
+    fn reply(&self, id: &Value, result: Value) {
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "result": result}));
+    }
+
+    fn error(&self, id: &Value, code: i64, message: &str) {
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}));
+    }
+}
+
+pub struct Ctx {
+    pub projects: PathBuf,
+    pub pace: Pace,
+    pub repo_of: Box<dyn Fn(&Path) -> Option<Repo> + Send + Sync>,
+    pub cwd: PathBuf,
+}
+
+#[derive(Default)]
+struct State {
+    sessions: HashMap<String, PathBuf>,
+    cancels: HashMap<String, Arc<AtomicBool>>,
+    runs: Vec<JoinHandle<()>>,
+}
+
+pub fn serve(input: impl BufRead, out: Out, ctx: Arc<Ctx>) {
+    let mut st = State::default();
+    for line in input.lines() {
+        let Ok(line) = line else { break };
+        if let Ok(Value::Object(msg)) = serde_json::from_str::<Value>(&line) {
+            handle(&mut st, &out, &ctx, &Value::Object(msg));
+        }
+    }
+    for c in st.cancels.values() {
+        c.store(true, Ordering::SeqCst);
+    }
+    for r in st.runs.drain(..) {
+        let _ = r.join();
+    }
+}
+
+fn handle(st: &mut State, out: &Out, ctx: &Arc<Ctx>, msg: &Value) {
+    let id = msg.get("id").cloned().unwrap_or(Value::Null);
+    let p = msg.get("params").cloned().unwrap_or(Value::Null);
+    let session = p.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
+    let cwd = p.get("cwd").and_then(Value::as_str).map(PathBuf::from);
+    match msg.get("method").and_then(Value::as_str).unwrap_or("") {
+        "initialize" => out.reply(&id, initialized()),
+        "session/new" => {
+            let sid = new_session();
+            st.sessions.insert(sid.clone(), cwd.unwrap_or_else(|| ctx.cwd.clone()));
+            out.reply(&id, json!({"sessionId": sid}));
+        }
+        "session/load" | "session/resume" => {
+            let folder = cwd.unwrap_or_else(|| ctx.cwd.clone());
+            match (ctx.repo_of)(&folder).filter(|r| map::by_session(r, &session).is_some()) {
+                Some(_) => {
+                    st.sessions.insert(session, folder);
+                    out.reply(&id, json!({}));
+                }
+                None => out.error(&id, -32002, "Resource not found"),
+            }
+        }
+        "session/list" => out.reply(&id, listed(ctx, &cwd.unwrap_or_else(|| ctx.cwd.clone()))),
+        "session/prompt" => {
+            let cancel = Arc::new(AtomicBool::new(false));
+            st.cancels.insert(session.clone(), cancel.clone());
+            let folder = st.sessions.get(&session).cloned().unwrap_or_else(|| ctx.cwd.clone());
+            let (out, ctx) = (out.clone(), ctx.clone());
+            let text = prompt_text(&p);
+            st.runs.push(std::thread::spawn(move || {
+                let stop = prompt(&ctx, &out, &folder, &session, &text, &cancel);
+                out.reply(&id, json!({"stopReason": stop.reason()}));
+            }));
+        }
+        "session/cancel" => {
+            if let Some(c) = st.cancels.get(&session) {
+                c.store(true, Ordering::SeqCst);
+            }
+        }
+        _ if !id.is_null() => out.error(&id, -32601, "Method not found"),
+        _ => {}
+    }
+}
+
+fn initialized() -> Value {
+    json!({
+        "protocolVersion": 1,
+        "agentCapabilities": {
+            "loadSession": true,
+            "promptCapabilities": {"image": false, "audio": false, "embeddedContext": false},
+            "sessionCapabilities": {"list": {}, "resume": {}},
+        },
+        "authMethods": [],
+        "agentInfo": {"name": "bullpen", "version": env!("CARGO_PKG_VERSION")},
+    })
+}
+
+fn new_session() -> String {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let n = COUNT.fetch_add(1, Ordering::SeqCst);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64);
+    format!("bullpen-{:x}-{:x}-{n}", nanos, std::process::id())
+}
+
+fn listed(ctx: &Ctx, folder: &Path) -> Value {
+    let Some(repo) = (ctx.repo_of)(folder) else {
+        return json!({"sessions": []});
+    };
+    let sessions: Vec<Value> = map::agents(&repo)
+        .iter()
+        .filter_map(|(id, e)| {
+            let sid = e.get("session").and_then(Value::as_str)?;
+            let title = super::agent::named(&repo, id).map_or(id.clone(), |a| a.title);
+            Some(json!({"sessionId": sid, "cwd": repo.root_str(), "title": title}))
+        })
+        .collect();
+    json!({"sessions": sessions})
+}
+
+fn prompt_text(p: &Value) -> String {
+    let blocks = p.get("prompt").and_then(Value::as_array);
+    let texts = blocks
+        .into_iter()
+        .flatten()
+        .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"));
+    texts
+        .filter_map(|b| b.get("text").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn prompt(ctx: &Ctx, out: &Out, folder: &Path, session: &str, text: &str, cancel: &AtomicBool) -> Stop {
+    let send = |u: Value| {
+        out.send(&json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update": u}}))
+    };
+    let Some(repo) = (ctx.repo_of)(folder) else {
+        let note = super::updates::message("n-norepo", "This thread's folder isn't a repository bullpen knows.");
+        send(note);
+        return Stop::EndTurn;
+    };
+    let mut run = Run {
+        repo: &repo,
+        projects: &ctx.projects,
+        session,
+        send: &send,
+        cancelled: cancel,
+        pace: ctx.pace,
+        out: Emitter::default(),
+    };
+    match marker::read(text) {
+        Marker::Attach(id) => stream::attach(&mut run, &id),
+        Marker::Mirror(id) => stream::mirror(&mut run, &id),
+        Marker::CatchUp(id) => stream::catch_up(&mut run, &id),
+        Marker::Typed => stream::typed(&mut run),
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/test_server.rs"]
+mod tests;

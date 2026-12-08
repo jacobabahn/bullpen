@@ -52,6 +52,8 @@ pub const COMMANDS: &[Command] = &[
     c("chief", YOU, "the chief: one agent that reads every repository and delegates to their coordinators, in a Rex session of its own (cmd+; h); up, tell, guide", crate::chief::cmd_chief),
     c("mission", YOU, "mission control: every repository on one screen, in a Rex session of its own (cmd+; m)", crate::mission::cmd_mission),
     c("web", YOU, "every coordinator and task as a page, for a browser on your tailnet: serves it on a Unix socket for `tailscale serve` (see docs/web.md)", crate::web::cmd_web),
+    c("acp", YOU, "bullpen's agents in T3 Code: the ACP agent T3 runs as a provider (see docs/acp.md); setup prints the provider's setup", crate::acp::cmd_acp),
+    c("_t3", INTERNAL, "", crate::acp::mirror::cmd_t3),
     c("repos", YOU, "every repository bullpen knows, a line each: its coordinators, alive or gone, and what needs you, what's ready, what's running", crate::repos::cmd_repos),
     c("later", YOU, "the backlog: add an idea to it, list it, or move, keep, drop or start an item", crate::backlog::cmd_later),
     c("issues", YOU, "the GitHub issues bullpen has read, and what was decided on each; --now reads the open ones into the backlog", crate::issues::cmd_issues),

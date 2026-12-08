@@ -79,6 +79,11 @@ pub fn event(ev: &Event) -> Res<()> {
         }
         return Ok(());
     }
+    if role == "coordinator" && ev.state == "working" {
+        if let Some(c) = coordinator_at(&repo, &ev.block, false) {
+            crate::acp::mirror::soon(&repo, s(c, "id"));
+        }
+    }
     if role == "coordinator" || role == "board" {
         return Ok(());
     }
@@ -151,7 +156,11 @@ pub fn event(ev: &Event) -> Res<()> {
         }
         t.shift_remove("ok");
         t.insert("last".into(), json!(key));
-        return save(&repo, &mut t);
+        save(&repo, &mut t)?;
+        if !after_working {
+            crate::acp::mirror::soon(&repo, &id);
+        }
+        return Ok(());
     }
     if t.get("last") == Some(&json!(key)) {
         if woke {

@@ -131,7 +131,9 @@ fn system_records_say_a_turns_length_a_compaction_or_an_error() {
             text: "Overloaded".into()
         }]
     );
-    for sub in ["stop_hook_summary", "away_summary", "informational", "local_command"] {
+    let stop = json!({"type": "system", "subtype": "stop_hook_summary", "level": "info", "content": "x"});
+    assert_eq!(parse(&line(stop)), vec![Record::Stopped]);
+    for sub in ["away_summary", "informational", "local_command"] {
         let r = json!({"type": "system", "subtype": sub, "level": "info", "content": "x"});
         assert_eq!(parse(&line(r)), vec![], "{sub}");
     }
