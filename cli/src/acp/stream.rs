@@ -274,7 +274,7 @@ pub fn live(run: &mut Run, a: &Agent, typed: bool) -> Stop {
         ([], None) if typed => {
             run.note(
                 "nothing",
-                "_It hasn't started a turn on this yet: it shows here once it ends._",
+                "_It hasn't started a turn on this yet: that turn gets a run of its own._",
             );
             return run.ended();
         }
@@ -292,7 +292,8 @@ pub fn live(run: &mut Run, a: &Agent, typed: bool) -> Stop {
         run.note("divider", "---");
     }
     let seen = r.turns[..missed].iter().rev().find_map(|t| t.end).unwrap_or(r.from);
-    if let Some(opener) = r.turns[live].opener().filter(|o| typed || one_line(o)) {
+    let typed_here = |o: &&Item| typed && matches!(o.kind, Kind::You { .. });
+    if let Some(opener) = r.turns[live].opener().filter(|o| typed_here(o) || one_line(o)) {
         run.out.skip(&opener.clone());
     }
     let end = follow(run, a, &mut r, live);

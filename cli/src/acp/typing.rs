@@ -3,7 +3,8 @@
 //! run as a command, and not at all, with why, when the agent's pane is gone, at a question
 //! or a menu, or has something half-typed. The turn it starts is that prompt's run. The
 //! agent's lock (`t3-ID.lock`) is held while it's typed and `sent` is noted at where that
-//! turn starts, so the mirror, which takes the same lock, sends no run of its own for it.
+//! turn starts, so the mirror, which takes the same lock, sends no run of its own for it;
+//! once the run ends, a note no turn came of is taken back, so the next turn gets its own.
 //! `Panes` is how a run reaches the panes (typing, and Escape for a run stopped in T3), so
 //! the tests can stand in for Rex.
 
@@ -61,14 +62,37 @@ pub fn typed(run: &mut Run, prompt: &str) -> Stop {
         run.note("empty", "_Nothing to send._");
         return Stop::EndTurn;
     }
-    if let Err(why) = deliver(run, &a, &words) {
-        run.note("unsent", &format!("_Not sent to {id}: {why}._"));
-        return Stop::EndTurn;
+    let noted = match deliver(run, &a, &words) {
+        Ok(noted) => noted,
+        Err(why) => {
+            run.note("unsent", &format!("_Not sent to {id}: {why}._"));
+            return Stop::EndTurn;
+        }
+    };
+    let stop = stream::live(run, &a, true);
+    if let Some((path, at)) = noted {
+        forget_unstarted(run, &id, &path, at);
     }
-    stream::live(run, &a, true)
+    stop
 }
 
-fn deliver(run: &Run, a: &super::agent::Agent, words: &str) -> Result<(), String> {
+fn forget_unstarted(run: &Run, id: &str, path: &str, at: u64) {
+    let _held = map::hold(run.repo, id);
+    let file = std::path::Path::new(path);
+    let past = map::Cursor::of(&map::entry(run.repo, id)).in_file(file) > at;
+    if past || !run.from_cursor(id, file).turns.is_empty() {
+        return;
+    }
+    map::change(run.repo, id, |e| {
+        let ours = e.get("sent") == Some(&json!(at)) && e.get("sent_in") == Some(&json!(path));
+        if ours {
+            e.shift_remove("sent");
+            e.shift_remove("sent_in");
+        }
+    });
+}
+
+fn deliver(run: &Run, a: &super::agent::Agent, words: &str) -> Result<Option<(String, u64)>, String> {
     let pane = a.pane(run.repo).ok_or("it has no pane in Rex")?;
     let _held = map::hold(run.repo, &a.id);
     let starts = a.transcript(run.projects).map(|path| {
@@ -76,13 +100,13 @@ fn deliver(run: &Run, a: &super::agent::Agent, words: &str) -> Result<(), String
         (path.display().to_string(), at)
     });
     run.panes.tell(&pane, words)?;
-    if let Some((path, at)) = starts {
+    if let Some((path, at)) = &starts {
         map::change(run.repo, &a.id, |e| {
             e.insert("sent".into(), json!(at));
             e.insert("sent_in".into(), json!(path));
         });
     }
-    Ok(())
+    Ok(starts)
 }
 
 #[cfg(test)]

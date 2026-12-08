@@ -112,3 +112,19 @@ fn a_thread_bound_to_no_agent_sends_nothing() {
     assert_eq!(told(&w), []);
     t3.close();
 }
+
+#[test]
+fn a_message_that_starts_no_turn_leaves_the_next_turn_to_the_mirror() {
+    let w = World::new("typing-no-turn");
+    w.write("BP-1", &turn(1, "go"));
+    let (mut t3, sid) = attached(&w, "BP-1");
+    let id = typed_in_t3(&mut t3, &sid, "anyone there?");
+    let (updates, done) = t3.answer(id);
+    assert_eq!(done["result"]["stopReason"], "end_turn");
+    assert_eq!(
+        texts(&updates),
+        ["_It hasn't started a turn on this yet: that turn gets a run of its own._"]
+    );
+    assert_eq!(map::entry(&w.repo, "BP-1").get("sent"), None::<&Value>);
+    t3.close();
+}
