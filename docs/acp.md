@@ -12,8 +12,10 @@ before: T3 only shows them. The design, and what comes after, is
 Once, in T3 Code: **Settings → Providers → Add → Local ACP command**, with the absolute
 path of `bullpen` as the command and `acp` as its one argument. `bullpen acp setup`
 prints the path to give it, the `t3` bullpen will run, and the provider it will make
-threads on; `bullpen acp setup --check` then makes a thread on that provider ("bullpen
-acp: setup check") and waits for `bullpen acp` to answer it, to show the provider works.
+threads on. `bullpen acp setup --check` looks for that provider in T3's settings first:
+with none it says so, and with one turned off it names it, to turn on in Settings →
+Providers. Then it makes a thread on the provider ("bullpen acp: setup check") and
+waits for `bullpen acp` to answer it, to show the provider works.
 The test thread stays in T3 until you remove it. bullpen never changes T3's settings
 itself.
 
@@ -31,8 +33,10 @@ To stop, turn it off, or remove the provider in T3.
 - **A thread per agent**, in the repository's T3 project: `BP-902 · <the task's title>`
   for a worker and `c1 · <repo>'s coordinator` for a coordinator. It is made when the
   worker starts or the coordinator comes up, or, for an agent started while T3 wasn't
-  running, the next time bullpen sees T3 back. Its first run replays the agent's turns so
-  far.
+  running, the next time bullpen sees T3 back. Its first run replays the agent's latest
+  turns: the newest that fit in 200 items together, and always the last one, with a line
+  above them saying how many earlier turns there are, since when, and that they're in
+  Rex.
 - **A run per turn.** When an agent starts a turn in Rex (the watcher's `working` event),
   bullpen sends its thread a message that starts a T3 run, and `bullpen acp` answers it
   with the agent's turn, live from its Claude Code transcript, until the turn ends (its
@@ -74,12 +78,18 @@ the agent's transcript from where the thread last saw it.
 - **The `t3` bullpen runs** is `$BULLPEN_T3` if set, else the version T3's service runs,
   named in `~/.t3/runtime/service-state.json` (`$T3CODE_HOME` instead of `~/.t3`): the
   `t3` on your PATH may be an old launcher.
-- **The provider** a thread is made on is the one in T3's settings whose local command is
-  a `bullpen` with the argument `acp`, else one with the ID `bullpen`.
+- **The provider** a thread is made on is the one in T3's settings (`providerInstances`
+  in `userdata/settings.json`, under `$T3CODE_HOME` or `~/.t3`) whose local command is a
+  `bullpen` with the argument `acp` and is turned on. With none, the mirror makes no
+  thread and says why in the repository's `t3.log`.
 - **The map**, in the repository's state folder (`t3.json`), keeps for each agent its
   thread, the T3 session `bullpen acp` bound to it, and the cursor: the transcript and the
   byte offset T3 has seen. A run starts at the cursor and moves it to the end of the last
-  turn it showed, so a late or repeated message shows nothing twice. `bullpen acp`
+  turn it showed (an attach, past every turn so far), so a late or repeated message
+  shows nothing twice. No catch-up is sent while a run already sent will show the
+  turns: a turn's own run, or a new thread's attach (`attach`, the end of the turns it
+  covers). If T3 never runs that one, the catch-ups wait for the agent's next turn,
+  whose run shows what was missed. `bullpen acp`
   processes come and go (T3 starts one when it needs it), and several run at once, so
   they keep nothing of their own and change `t3.json` under its lock.
 - **The sends** run as a background job (`bullpen _mirror`, its output in the repository's
@@ -88,5 +98,10 @@ the agent's transcript from where the thread last saw it.
   `bullpen acp` starts (T3's provider check starts it every 5 minutes), bullpen checks
   every repository with `t3_view` on, at most once a minute: threads for agents that have
   none, the live turn for one T3 missed the start of, and catch-ups.
+- **The locks.** A mirror job holds its agent's `t3-<ID>.lock` from reading its entry
+  through `t3`, so two at once start one thread and send a turn once. The sweep removes
+  the lock of an agent that's gone (a closed or unknown task, a coordinator no longer
+  running) when no job holds it; a job that was waiting on a lock whose file went takes
+  the new one. Its entry in `t3.json` stays, with its thread.
 - **Sessions T3 makes on its own** (it makes one before reopening a thread, and one for
   each provider check) get a throwaway ID and record nothing.

@@ -85,9 +85,20 @@ news line, the person in Rex, or the chief. That is accurate: someone did type i
 ### Sessions and threads
 - **Making a thread.** When a task's worker starts (or when T3 next runs, for agents
   started while it didn't), bullpen runs
-  `t3 thread start <repo> "[bullpen attach BP-902]" --provider bullpen --model default --title "BP-902 · <title>"`.
+  `t3 thread start <repo> "[bullpen attach BP-902]" --provider <id> --model default --title "BP-902 · <title>"`,
+  where `<id>` is the T3 provider instance whose local command is a `bullpen` with
+  the argument `acp`. With none, or only one turned off, no thread is made, and
+  `bullpen acp setup --check` says which.
   T3 calls `session/new`, then sends that message; `bullpen acp` binds the new session
   to BP-902's worker and replays its turns so far as the reply. No import RPC needed.
+  The replay is capped: the newest turns whose items together fit the catch-up's size
+  limit (200 items), and always at least the last turn, however long (past 200 items
+  it shows short, as a missed turn does). One line above them counts the earlier turns
+  and says since when, and that they're in Rex; the cursor moves past them all. A
+  long-lived coordinator's attach (c5's, 1,233 turns since Nov 11) would otherwise push
+  weeks of history into T3. Until the attach's run has moved the cursor past the
+  turns it covers (`attach` in `t3.json`, noted when the thread is made), the mirror
+  sends no catch-up: the attach shows them.
 - **The map** of T3 session ID to agent (task and role, or coordinator) lives in bullpen's
   state, `<state>/repos/<repo>/t3.json`, with each thread's ID and cursor. `bullpen acp`
   processes come and go (T3 starts one per thread when it needs it), so they keep
@@ -188,8 +199,9 @@ and the next message carries on. Ending the task stays `bullpen stop`.
    T3 ask as decision 3 covers both.
 8. **Setting up the provider is the person's, once.** Settings → Providers → Add →
    Local ACP command → the absolute path of `bullpen` with argument `acp`. `bullpen acp
-   setup` prints these steps and checks the result by making a test thread on the
-   provider; it doesn't write T3's settings itself (only the undocumented
+   setup` prints these steps; `--check` reads T3's settings for that provider (saying
+   so plainly when there's none, or naming one turned off) and then makes a test
+   thread on it; it doesn't write T3's settings itself (only the undocumented
    `server.updateSettings` RPC can).
 
 ## Evidence
