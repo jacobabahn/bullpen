@@ -59,3 +59,31 @@ fn a_turn_goes_on_until_its_end_and_its_items_change_in_place() {
         Some(std::fs::metadata(w.transcript("BP-1")).unwrap().len())
     );
 }
+
+fn sized(items: &[usize]) -> Vec<Turn> {
+    let item = Item {
+        id: String::new(),
+        at: String::new(),
+        kind: Kind::Compacted,
+    };
+    items
+        .iter()
+        .map(|&n| Turn {
+            items: vec![item.clone(); n],
+            end: Some(0),
+        })
+        .collect()
+}
+
+#[test]
+fn the_newest_turns_within_a_budget_are_kept_and_always_the_last() {
+    assert_eq!(newest_within(&sized(&[]), 10), 0);
+    assert_eq!(newest_within(&sized(&[3, 3, 3]), 10), 0, "all fit");
+    assert_eq!(newest_within(&sized(&[3, 4, 3, 3]), 10), 1, "exactly the budget");
+    assert_eq!(newest_within(&sized(&[3, 5, 3, 3]), 10), 2);
+    assert_eq!(
+        newest_within(&sized(&[3, 50]), 10),
+        1,
+        "the last, though alone it's over"
+    );
+}

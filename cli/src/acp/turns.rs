@@ -3,6 +3,7 @@
 //! turn's items keep their first place as they change (a tool line gaining calls, a
 //! call finishing), and an item that changes after its turn ended changes it there. A
 //! divider or a queued message after a turn's end starts no turn, and belongs to none.
+//! `newest_within` picks the newest turns whose items fit a budget, at least the last.
 
 use bullpen_core::chat::{read_from, Chat, Item, Kind};
 use std::collections::HashMap;
@@ -107,6 +108,19 @@ impl Reader {
     pub fn ended_at(&self) -> u64 {
         self.turns.iter().rev().find_map(|t| t.end).unwrap_or(self.from)
     }
+}
+
+pub fn newest_within(turns: &[Turn], items: usize) -> usize {
+    let mut total = 0;
+    let mut first = turns.len();
+    while first > 0 {
+        total += turns[first - 1].items.len();
+        if total > items && first < turns.len() {
+            break;
+        }
+        first -= 1;
+    }
+    first
 }
 
 fn opens(k: &Kind) -> bool {

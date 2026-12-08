@@ -209,3 +209,20 @@ fn a_turn_whose_end_only_the_stop_hook_noted_ends_once_quiet() {
     assert_eq!(cursor(&w, "BP-1"), size(&w, "BP-1"));
     t3.close();
 }
+
+#[test]
+fn a_long_history_attaches_with_its_newest_turns_and_a_line_for_the_rest() {
+    let w = World::new("stream-attach-capped");
+    for n in 1..=100 {
+        w.write("BP-1", &turn(n, &format!("step {n}")));
+    }
+    let (t3, _, updates) = attached(&w, "BP-1");
+    let said = texts(&updates);
+    assert_eq!(said[0], "Attached to **BP-1**, which runs in Rex. Its last 66 turns:");
+    assert!(said[1].starts_with("_34 turns before these, since "), "{said:?}");
+    assert!(said[1].ends_with(", are in Rex._"), "{said:?}");
+    assert_eq!(said[2], "> **you, in Rex:** step 35");
+    assert_eq!(commands(&updates).len(), 66, "3 items a turn: 198 of the 200");
+    assert_eq!(cursor(&w, "BP-1"), size(&w, "BP-1"), "the cursor past them all");
+    t3.close();
+}

@@ -1,20 +1,21 @@
 //! What `bullpen acp` answers each prompt with (docs/prd/acp.md, How it works): an attach
-//! binds the session to its agent and replays the turns that have ended; a mirrored turn
-//! shows what T3 missed (folded in front, under a heading) and then streams the agent's
-//! turn live from its transcript until the turn ends; a catch-up shows only what T3
-//! missed. Each starts at the thread's cursor, so a late or repeated send shows nothing
-//! twice, and moves the cursor to the end of the last turn shown in full; a cancelled run
-//! leaves its live turn behind the cursor, for the next run to show. A missed turn of more
-//! than TURN_ITEMS items is shown short: its opener, its tool lines, its last words and
-//! "Full turn in Rex". A live turn's opener is left out when it is one line: T3 shows the
-//! run's message, which quotes it. A send that finds no turn waits `grace` for one to
-//! start. A turn the transcript never shows ending (a pane closed mid-turn) ends once the
-//! agent's Stop hook noted an end after the run began and the transcript stayed quiet
-//! for `quiet`.
+//! binds the session to its agent and replays the newest turns that have ended, as many
+//! as fit TURN_ITEMS items (at least the last), under a line counting those left in Rex,
+//! and moves the cursor past them all; a mirrored turn shows what T3 missed (folded in
+//! front, under a heading) and then streams the agent's turn live from its transcript
+//! until the turn ends; a catch-up shows only what T3 missed. Each starts at the thread's
+//! cursor, so a late or repeated send shows nothing twice, and moves the cursor to the
+//! end of the last turn shown in full; a cancelled run leaves its live turn behind the
+//! cursor, for the next run to show. A missed turn of more than TURN_ITEMS items is shown
+//! short: its opener, its tool lines, its last words and "Full turn in Rex". A live
+//! turn's opener is left out when it is one line: T3 shows the run's message, which
+//! quotes it. A send that finds no turn waits `grace` for one to start. A turn the
+//! transcript never shows ending (a pane closed mid-turn) ends once the agent's Stop hook
+//! noted an end after the run began and the transcript stayed quiet for `quiet`.
 
 use super::agent::{self, Agent};
 use super::map::{self, Cursor};
-use super::turns::{Reader, Turn};
+use super::turns::{newest_within, Reader, Turn};
 use super::updates::Emitter;
 use bullpen_core::chat::{Item, Kind};
 use bullpen_core::timeutil::{clock, now, parse};
@@ -155,15 +156,28 @@ pub fn attach(run: &mut Run, id: &str) -> Stop {
     let mut r = Reader::new(&path, 0);
     let _ = r.read();
     let (done, _) = r.split();
-    let heading = match done.len() {
-        0 => format!(
+    let first = newest_within(done, TURN_ITEMS);
+    let heading = match (done.len(), first) {
+        (0, _) => format!(
             "Attached to **{}**, which runs in Rex. No turn of its own has ended yet.",
             a.id
         ),
-        _ => format!("Attached to **{}**, which runs in Rex. Its turns so far:", a.id),
+        (_, 0) => format!("Attached to **{}**, which runs in Rex. Its turns so far:", a.id),
+        (n, _) => format!(
+            "Attached to **{}**, which runs in Rex. Its last {}:",
+            a.id,
+            turns(n - first)
+        ),
     };
     run.note("attached", &heading);
-    for t in done {
+    if first > 0 {
+        let since = started_at(&done[0]);
+        run.note(
+            "earlier",
+            &format!("_{} before these, since {since}, are in Rex._", turns(first)),
+        );
+    }
+    for t in &done[first..] {
         run.missed(t);
     }
     run.advance(id, &path, r.ended_at());
