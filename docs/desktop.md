@@ -713,4 +713,4 @@ and 1,400 for the rest. Mission's part is far over one task (3,500), so:
 5. **A chat beside the chief.** About 1,200.
 
 The rest from before (`>_`, Send now, the reviewer's chat, `[`, the sides, themes) is a sixth,
-about 1,400, if it's wanted.
+about 1,400, if it's wanted. In all: about 8,650 for the five, 10,050 with the sixth.
