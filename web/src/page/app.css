@@ -202,7 +202,7 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
 .btn:disabled { opacity: .45; }
 .btn:active:not(:disabled) { transform: scale(.97); }
 @media (hover: hover) and (pointer: fine) {
-  .btn:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 11%, var(--hover)); color: var(--ink); }
+  .btn:hover:not(:disabled) { background: linear-gradient(var(--press), var(--press)) var(--hover); color: var(--ink); }
   .btn.danger:hover:not(:disabled) { background: var(--red-wash); color: var(--red-ink); }
   .btn.primary:hover:not(:disabled) { background: var(--primary); color: var(--on-primary); filter: brightness(1.15); }
   .btn.go:hover:not(:disabled) { background: var(--green); color: var(--on-go); filter: brightness(1.08); }
