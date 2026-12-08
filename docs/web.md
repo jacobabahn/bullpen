@@ -175,14 +175,13 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   listed, is under its repository's first; a repository with none has a section of its
   own. **Quiet**, a closed line at the bottom, has the coordinators that are gone and have
   nothing that needs you, ready or finished, with whatever else is theirs.
-- **A working task's sub-agents** (its worker's Agent calls) are a badge with their count
+- **A working task's sub-agents** (its worker's Agent calls) are a plain "2 agents ›"
   in its age's place, which opens a line each under it, and shows a card of them on hover
   ([Sub-agents](subagents.md)).
-- **What needs you** is on the amber wash where it is: a task's row, or the header of a
-  coordinator blocked at a prompt, which says the prompt. What stopped is on a red one. One
-  that has needed you over 5 minutes has its age in a filled pill. A section opens by itself
-  when something in it starts to need you (or stops); a closed one has an amber bar, or red
-  when it only hides what stopped. The counts at the top are everything's, in words ("2 need
+- **What needs you** says so in amber, its words and its age, where it is: a task's row,
+  or the header of a coordinator blocked at a prompt, which says the prompt; what stopped,
+  in red ([The look](web-look.md#the-rows)). A section opens by itself when something in it
+  starts to need you (or stops); a closed one shows its counts. The counts at the top are everything's, in words ("2 need
   you", "1 stopped", "3 ready"), with an arrow when some are scrolled out of sight that way, always on one line:
   press one to go to the next of its kind, the one waiting longest first. The tab's title
   counts what needs you or stopped, or else what's ready. The sidebar updates with each
@@ -272,15 +271,14 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   (when there's one: [Acting from the page](#acting-from-the-page)). The role is
   said only where nothing else does (a reviewer's chat with no review to switch from). A
   `fleet` event redraws it in place: an open menu stays open, with the keyboard.
-- **The strip**, right above the message box, in the chat and in `>_`, has what there is to
-  decide, and is there only when there's something to do: where the task stands in a word
-  (Ready, Finished, In review, Stopped, Queued), then a ready task's risk (its reason in the
-  tooltip), the size of its change and its pull request, or "Local branch"; a finished
-  one's the same; in review, which round; a stopped one's why; what a queued one waits on;
-  and their buttons, Drop among them. Accept and Drop ask in it, in place of its buttons
-  ([The look](web-look.md#the-strip-and-its-question)). A task that needs you has its card
-  in the chat, and no strip. A chat (or a screen) at its end stays there when the strip
-  comes and goes.
+- **The strip**, right above the message box, in the chat and in `>_`, has what there is to decide,
+  and is there only when there's something to do: where the task stands in a word (Ready, Finished,
+  In review, Stopped, Queued), then a ready task's risk (its reason in the tooltip), the size of its
+  change and its pull request, or "Local branch"; a finished one's the same; in review, which round;
+  a stopped one's why; what a queued one waits on; and their buttons, Drop among them. Accept and
+  Drop ask in it, in place of its buttons ([The look](web-look.md#the-strip-and-its-question)). A
+  task that needs you has its card in the chat, and no strip. A chat (or a screen) at its end stays
+  there when the strip comes and goes.
 - **`>_`**, a button in the header, shows the agent's pane's screen in place of its
   chat, and is pressed while it does (it goes back to the chat): the end of it, in its colours, on a dark terminal panel, the same in every theme, in a
   monospace face sized so 80 columns (or its widest line) fit across, from 13 px down to
@@ -346,14 +344,14 @@ first row.
 - **The inbox**, first, is what needs you across repositories in one list: tasks that need
   you or stopped, then coordinators blocked at a prompt, then what's ready or finished,
   each the longest waiting first. Each row is a sidebar row (its mark, its repository's
-  name, its ID, title, age and words, on the amber, red or green wash); a coordinator's
+  name, its ID, title, age and words: [The look](web-look.md#the-rows)); a coordinator's
   says "c1 is blocked at a prompt", with its prompt. Its heading stays at the top while the
   fleet scrolls. With nothing in it, one line says "Nothing needs you", and what's running.
 - **Its rows act in place**, with the strip's commands and questions ([Acting from the
   page](#acting-from-the-page)): a ready one has Diff (the drawer, over Mission) and
-  Accept, a finished one Close, a stopped one Resume; Accept and Close ask first, as the
-  strip's do, and `y` answers. A row at a permission prompt (a task's, or a coordinator's
-  own) has the prompt's options, read from `/api/prompt` when it comes to need you and
+  Accept, a finished one Close, a stopped one Resume; Accept and Close ask first, in the
+  row, and `y` answers. A row at a permission prompt (a task's, or a coordinator's
+  own) has the card's command band and the prompt's options, read from `/api/prompt` when it comes to need you and
   again after each press, pressed with the prompt's ID, so one that changed is refused and
   said. One the coordinator asks about (`bullpen ask`) has a line to reply on, sent with
   `reply`, its answer shown on the row as a card's is. A press anywhere else on a row opens
@@ -888,16 +886,15 @@ that started it knows it by its `act`.
   why: look in its pane first, as Retry does send that one again. If its item comes (and isn't that of one known to be sent), it was sent, and the bubble
   goes; so does its mark if the answer comes after all.
 - **A screen reader** hears once that a message was sent, or why it wasn't.
-- **The task's actions** are its keys on the board, as buttons in the strip above the
-  message box: a ready or finished task has Diff, Tour (ready only), Drop and Accept (Close
-  when it's finished); a queued one Drop and Start; a stopped one Diff, Drop and Resume; one
-  in review Diff and Tour. The header's `⋯` has Open in Rex, for any agent running and a
-  coordinator (not on a phone: it moves the Rex app). Most have [a key](#keys). While one
-  runs, its button says so and spins, and none can be pressed.
-  Accept and Drop ask first in the board's words, red when it's risky, in the strip in place
-  of its buttons (in Mission's Inbox, in the row; over the page from the tour's end and the
-  chief's asks: [The look](web-look.md#the-strip-and-its-question)); a drop the worktree
-  refuses (uncommitted changes) asks again there, to drop anyway (`--force`).
+- **The task's actions** are its keys on the board, as buttons in the strip above the message box: a
+  ready or finished task has Diff, Tour (ready only), Drop and Accept (Close when it's finished); a
+  queued one Drop and Start; a stopped one Diff, Drop and Resume; one in review Diff and Tour. The
+  header's `⋯` has Open in Rex, for any agent running and a coordinator (not on a phone: it moves
+  the Rex app). Most have [a key](#keys). While one runs, its button says so and spins, and none can
+  be pressed. Accept and Drop ask first in the board's words, red when it's risky, in the strip in
+  place of its buttons (in Mission's Inbox, in the row; over the page from the tour's end and the
+  chief's asks: [The look](web-look.md#the-strip-and-its-question)); a drop the worktree refuses
+  (uncommitted changes) asks again there, to drop anyway (`--force`).
 - **Diff** opens in a drawer beside the chat: `bullpen diff`'s files, then their hunks.
   **Tour** opens the [tour](#the-tour) in the chat's place.
 
@@ -972,7 +969,8 @@ AskUserQuestion's "Review your answers". The screen itself isn't sent. Nothing i
 for an agent nobody watches.
 
 - **A permission prompt** (or a coordinator's own) is a card at the end of its chat:
-  the question, what it's about, its options, and a link to its screen (`>_`). A press posts `answer` with the
+  what it's about, the command, the question, its options, and a link to its screen (`>_`)
+  ([The look](web-look.md#the-cards-that-ask)). A press posts `answer` with the
   prompt's ID, so a prompt that changed meanwhile is refused and nothing is pressed;
   the card says so and shows the one there now. After "No, and tell Claude what to do
   differently" the composer asks "Tell it what to do instead".

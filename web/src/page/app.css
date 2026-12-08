@@ -329,7 +329,6 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
 
 
 /* ---------- the strip: what there is to decide, over the composer ---------- */
-/* its words on one line, and its buttons after them, or under them where that's too narrow */
 .strip { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 5px 5px 5px 12px; margin-bottom: 8px; min-height: 44px;
   border: 1px solid var(--line-2); border-radius: 10px; background: var(--raised); font-size: 13px; }
 .strip.stopped { border-color: color-mix(in srgb, var(--red) 50%, var(--line-2)); }

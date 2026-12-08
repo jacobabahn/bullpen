@@ -52,3 +52,49 @@ In Mission's Inbox an accept or a close asks in its row, in place of the row's b
 Where the strip isn't there to ask in (the tour's Accept, at its end, with the drawer over
 the strip; an Accept or a Drop anyway the chief asks for), the question is a card over the
 page, as it always was. The keys are the same wherever it asks ([Keys](web.md#keys)).
+
+## The cards that ask
+
+A card (`cards.js`, `cards.css`) is raised, with a line for its edge and 14 px corners, and
+no box in it: hierarchy comes from type and space. Its first line is who asks and about
+what ("BP-31 needs your answer · Bash command", "BP-34 asks · 1 of 2 · Folder", "c4 asks
+about BP-31", "The chief asks you · A3 · its rule"), after an amber dot (grey for a void
+ask of the chief's, a green check once answered), with `>_` to its pane's screen on the
+right. It fades and rises in the first time it's drawn (a fade alone with reduced motion).
+
+- **A permission prompt's command** is a terminal's band across the card: `$` and the
+  command in the code face, and under it what it's for. That's a Bash command's lines with
+  its description last; another kind's lines (Edit file, a tool) are there as they are,
+  with no `$`. A line the prompt starts with ⚠ is a red band right under the command, so
+  what runs and why it's risky read as one block; with none there's no red band.
+- **The options** are a plain list, each its key and its words. A press washes it amber and
+  its key turns to a spinner, then a check once it's pressed in its pane; the others fade.
+  "No, and tell Claude…" is in the second ink. On a phone each is 50 px tall or more.
+- **An AskUserQuestion** shows the question on its pane's screen, with its options;
+  the ones before it are a line each. Before its pane shows it, every question is there with
+  its options off. At "Review your answers" it has Submit answers and Cancel. Once
+  answered it's a line a question, its answer in bold.
+- **A coordinator's question** is a paragraph, then one field with a round send button in
+  it, and a note that the answer goes to the coordinator, not the worker.
+- **The footer**, where there's one, is a small note in the third ink, with no rule or fill
+  (what was pressed; how it's answered, which a phone leaves out).
+
+## The rows
+
+**The sidebar's** (`side.js`, `rows.css`): a task's row is one line, its mark, ID, title
+(cut short, whole in the tooltip) and age, and under it its words when it has some (what
+it needs, why it stopped, a ready one's risk). There are no washes or edge bars: what needs
+you says so in amber, its words and its age in bold; what stopped in red, its title bold.
+Done's titles are in the second ink, and Done's line is in line with the IDs. The row
+shown (a task, a coordinator's header, Mission) is lifted, raised with a soft shadow, and
+a hover tints a row only with a mouse or trackpad. A working task's sub-agents are a plain
+"2 agents ›" in its age's place ([Sub-agents](subagents.md)).
+
+**Mission's Inbox** (`inbox.js`, `mission.css`) is one list, a rule between its rows, to
+take little height: a row's mark, repository, ID, title and age are its first line; its
+words and its buttons the second; then what it asks. A permission row has the card's
+terminal band and red band, and its words stop at what it's about, so the command isn't
+said twice; its options are compact chips with their key. A reply is one field with a
+round send button. On a phone the repository and ID are a line of their own, the title
+wraps, and the buttons go under the words. A row that leaves closes its gap as it fades,
+in 220 ms; with reduced motion it goes at once.
