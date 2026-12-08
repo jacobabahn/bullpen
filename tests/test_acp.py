@@ -194,6 +194,35 @@ class MirrorTest(AcpTest):
         self.assertRegex(self.sends()[0], rf"^\[bullpen catch-up {tid}: 1 turn since .+\]$")
         self.assertEqual(self.run_prompt(self.sends()[0])[0], "_Caught up: 1 turn ran in Rex while T3 was away._")
 
+    def test_a_thread_whose_attach_never_bound_a_session_attaches_again_at_most_once_an_hour(self):
+        """An entry like one whose first attach ran before the attach named its root, in a
+        folder that isn't the repository: a thread, the turns it covered and a turn sent, no
+        session. The same thread gets the attach again, naming the root, and no catch-up."""
+        tid, _ = self.worker()
+        self.write(tid, *turn(1, "Coordinator: one"), *turn(2, "Coordinator: two"))
+        f = next((self.tmp / "state").rglob("t3.json"))
+        f.write_text(json.dumps({"agents": {tid: {"thread": "thread-9", "attach": 0, "sent": 0}}}))
+        before = len(self.t3_calls())
+        self.bp("_mirror", tid)
+        self.assertEqual([c[:4] for c in self.t3_calls()[before:]],
+                         [["thread", "send", "thread-9", self.attach(tid)]])
+        self.bp("_mirror", "--all")
+        self.assertEqual(self.sends(), [self.attach(tid)], "not again within the hour, and no catch-up")
+        agents = self.t3_json()
+        agents[tid]["reattached"] = "2026-01-01T00:00:00+00:00"
+        f.write_text(json.dumps({"agents": agents}))
+        self.bp("_mirror", tid)
+        self.assertEqual(self.sends(), [self.attach(tid)] * 2, "an hour on, still unbound: once more")
+        said_ = self.run_prompt(self.sends()[-1])
+        self.assertTrue(said_[0].startswith(f"Attached to **{tid}**"), said_)
+        self.assertIn("session", self.t3_json()[tid])
+        agents = self.t3_json()
+        agents[tid]["reattached"] = "2026-01-01T00:00:00+00:00"
+        f.write_text(json.dumps({"agents": agents}))
+        self.bp("_mirror", tid)
+        self.assertEqual(len(self.sends()), 2, "a bound thread isn't attached again")
+        self.assertEqual(self.t3_json()[tid]["thread"], "thread-9")
+
     def test_a_pane_coordinating_two_repos_is_mirrored_in_the_one_with_t3_view_on(self):
         """blk1 is proj's c1 and, after `up --here` there, shop's c1 too: its block record
         names shop, whose t3_view is off. Its turn reaches proj's thread all the same."""

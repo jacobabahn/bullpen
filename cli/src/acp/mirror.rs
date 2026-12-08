@@ -2,11 +2,12 @@
 //! coordinator a T3 thread on the `bullpen acp` provider and starts a T3 run for each
 //! turn it takes, so T3 shows it live. A job (`_mirror ID`, so the watcher's call returns
 //! at once) makes the thread when the agent has none (`t3 thread start … "[bullpen attach
-//! ID ROOT]"`), then sends `[bullpen ID] who: first line` once for the turn going on, or, with
-//! none going on and turns T3 hasn't seen, `[bullpen catch-up ID: …]`. `_mirror --all`
-//! does that for every agent of every repo with `t3_view` on, when `bullpen acp` starts
-//! (T3 is back: its provider check alone starts it every 5 minutes), at most once a
-//! minute. When T3 isn't running, `t3` fails and nothing more is done: the cursor stays
+//! ID ROOT]"`), or sends that attach again to a thread no session was bound to, at most
+//! once an hour (`reattached`), then sends `[bullpen ID] who: first line` once for the turn
+//! going on, or, with none going on and turns T3 hasn't seen, `[bullpen catch-up ID: …]`.
+//! `_mirror --all` does that for every agent of every repo with `t3_view` on, when
+//! `bullpen acp` starts (T3 is back: its provider check alone starts it every 5 minutes),
+//! at most once a minute. When T3 isn't running, `t3` fails and nothing more is done: the cursor stays
 //! behind until the next send. Which `t3` runs, and the provider a thread is made on, are
 //! t3.rs's; with no provider turned on that runs `bullpen acp`, no thread is made.
 //! `t3.json` keeps the turn last sent (`sent`, where it starts) and the last catch-up
@@ -31,7 +32,7 @@ use bullpen_core::json::{s, truthy, Obj};
 use bullpen_core::paths::{home, self_bin, state};
 use bullpen_core::repo::{known_repos, repo_root};
 use bullpen_core::task::is_closed;
-use bullpen_core::timeutil::iso_now;
+use bullpen_core::timeutil::{iso_now, now, parse};
 use bullpen_core::{Repo, Res};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -41,6 +42,7 @@ use std::time::{Duration, Instant};
 const T3_TIMEOUT: u64 = 30;
 const TURN_WAIT: Duration = Duration::from_secs(3);
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
+const REATTACH_EVERY: Duration = Duration::from_secs(3600);
 
 pub fn on(repo: &Repo) -> bool {
     truthy(repo.cfg.get("t3_view"))
@@ -157,11 +159,16 @@ pub fn mirror(repo: &Repo, id: &str, projects: &Path, working: bool) {
     if let Some(r) = r.as_mut() {
         let _ = r.read();
     }
-    if s(&e, "thread").is_empty() {
-        let covers = r.as_ref().map(|r| (r.path.display().to_string(), r.ended_at()));
-        if start(repo, &a, covers).is_none() {
-            return;
-        }
+    let covers = r.as_ref().map(|r| (r.path.display().to_string(), r.ended_at()));
+    let made = if s(&e, "thread").is_empty() {
+        start(repo, &a, covers)
+    } else if unbound(&e) && attach_due(&e) {
+        reattach(repo, &a, &e, covers)
+    } else {
+        Some(())
+    };
+    if made.is_none() {
+        return;
     }
     if let (Some(path), Some(r)) = (path, r) {
         turn(repo, id, &path, r, working);
@@ -270,10 +277,40 @@ fn start(repo: &Repo, a: &Agent, covers: Option<(String, u64)>) -> Option<()> {
     map::change(repo, &a.id, |e| {
         e.insert("thread".into(), json!(thread));
         e.insert("started".into(), json!(iso_now()));
-        if let Some((transcript, ended)) = &covers {
-            e.insert("attach".into(), json!(ended));
-            e.insert("attach_in".into(), json!(transcript));
-        }
+        note_attach(e, &covers);
+    });
+    Some(())
+}
+
+fn note_attach(e: &mut Obj, covers: &Option<(String, u64)>) {
+    if let Some((transcript, ended)) = covers {
+        e.insert("attach".into(), json!(ended));
+        e.insert("attach_in".into(), json!(transcript));
+    }
+}
+
+fn unbound(e: &Obj) -> bool {
+    !s(e, "thread").is_empty() && s(e, "session").is_empty()
+}
+
+fn attach_due(e: &Obj) -> bool {
+    let tried = [s(e, "reattached"), s(e, "started")]
+        .into_iter()
+        .find(|t| !t.is_empty());
+    let since = tried.and_then(parse).map(|at| now() - at);
+    since.is_none_or(|age| age.num_seconds() >= REATTACH_EVERY.as_secs() as i64)
+}
+
+fn reattach(repo: &Repo, a: &Agent, e: &Obj, covers: Option<(String, u64)>) -> Option<()> {
+    let thread = s(e, "thread");
+    println!(
+        "{}'s thread {thread} has no session bound: sending its attach again",
+        a.id
+    );
+    t3(&["thread", "send", thread, &marker::attach(&a.id, &repo.root_str())])?;
+    map::change(repo, &a.id, |e| {
+        e.insert("reattached".into(), json!(iso_now()));
+        note_attach(e, &covers);
     });
     Some(())
 }

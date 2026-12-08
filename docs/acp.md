@@ -143,8 +143,11 @@ marker is yours, and is typed to the agent.
   folder is in another repository. Only a session no repository has bound goes by the
   folder. A session no
   repository has bound, in a folder that isn't in one, gets "This thread's folder isn't
-  a repository bullpen knows." A thread made before its attach named the root, in such a
-  folder, stays that way: remove its agent's entry from `t3.json` and the mirror makes a
-  new one.
+  a repository bullpen knows." A thread whose attach bound no session (one made before
+  the attach named the root, in such a folder) re-attaches by itself: the mirror sends
+  the attach again, naming the root, to the same thread, and notes when
+  (`reattached`). If that one binds nothing either, it tries again at most once an hour,
+  counting from the thread's start or its last re-attach, so a new thread's attach that
+  T3 hasn't run yet isn't sent twice.
 - **Sessions T3 makes on its own** (it makes one before reopening a thread, and one for
   each provider check) get a throwaway ID and record nothing.
