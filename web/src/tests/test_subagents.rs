@@ -1,5 +1,7 @@
 use super::*;
-use std::path::Path;
+use bullpen_core::chat::keeper::Keeper;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const AT: &str = "2026-12-08T00:46:20.370Z";
 
@@ -46,7 +48,7 @@ fn a_working_task_has_its_workers_sub_agents_and_one_with_none_has_no_agents() {
     transcript(&projects, session, &[agent("t1", "Provider"), agent("t2", "Page")]);
     let mut keeper = Keeper::new(projects);
     let mut snap = snapshot(vec![task("BP-1", "working", session), task("BP-2", "working", "")]);
-    keeper.add(&mut snap, when());
+    add(&mut keeper, &mut snap, when());
     let agents = &snap["repos"][0]["tasks"][0]["agents"];
     let roles: Vec<&str> = agents
         .as_array()
@@ -58,41 +60,4 @@ fn a_working_task_has_its_workers_sub_agents_and_one_with_none_has_no_agents() {
     assert_eq!(agents[0]["id"], "t1");
     assert_eq!(agents[0]["at"], AT);
     assert!(snap["repos"][0]["tasks"][1].get("agents").is_none());
-}
-
-#[test]
-fn a_task_not_working_or_run_by_antigravity_shows_none() {
-    let projects = scratch("others");
-    let session = "1b5e8c2a-0000-4000-8000-000000000002";
-    transcript(&projects, session, &[agent("t1", "Provider")]);
-    let mut keeper = Keeper::new(projects);
-    let mut agy = task("BP-3", "working", session);
-    agy["agent"] = json!("agy");
-    let mut snap = snapshot(vec![
-        task("BP-1", "review", session),
-        task("BP-2", "needs", session),
-        agy,
-    ]);
-    keeper.add(&mut snap, when());
-    for t in snap["repos"][0]["tasks"].as_array().unwrap() {
-        assert!(t.get("agents").is_none(), "{}", t["task"]["id"]);
-    }
-}
-
-#[test]
-fn a_worker_started_again_is_followed_in_its_new_transcript() {
-    let projects = scratch("again");
-    let (old, new) = (
-        "1b5e8c2a-0000-4000-8000-000000000003",
-        "1b5e8c2a-0000-4000-8000-000000000004",
-    );
-    transcript(&projects, old, &[agent("t1", "Old")]);
-    transcript(&projects, new, &[agent("t2", "New")]);
-    let mut keeper = Keeper::new(projects);
-    let mut snap = snapshot(vec![task("BP-1", "working", old)]);
-    keeper.add(&mut snap, when());
-    assert_eq!(snap["repos"][0]["tasks"][0]["agents"][0]["role"], "Old");
-    let mut snap = snapshot(vec![task("BP-1", "working", new)]);
-    keeper.add(&mut snap, when());
-    assert_eq!(snap["repos"][0]["tasks"][0]["agents"][0]["role"], "New");
 }

@@ -9,8 +9,8 @@
 //! asks it, every 5 seconds, in a thread of its own. A working task's sub-agents are
 //! subagents.rs's.
 
-use crate::subagents::Keeper;
 use bullpen_core::chat::coordinator::own;
+use bullpen_core::chat::keeper::Keeper;
 use bullpen_core::confirm::{risky, texts, Action};
 use bullpen_core::fleet::{Coordinator, Fleet, Reader, RepoState};
 use bullpen_core::json::s;
@@ -121,7 +121,7 @@ fn read(reader: &mut Reader, keeper: &mut Keeper, state: &Path, alive: &HashMap<
                 c.pane.alive = alive.get(&(String::new(), "chief".into())).copied();
             }
             let mut v = snapshot(&fleet, now());
-            keeper.add(&mut v, SystemTime::now());
+            crate::subagents::add(keeper, &mut v, SystemTime::now());
             v
         }
         Err(e) => json!({"repos": [], "error": e.0}),

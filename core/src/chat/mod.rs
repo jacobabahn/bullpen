@@ -7,6 +7,7 @@
 pub mod agy;
 pub mod coordinator;
 pub mod items;
+pub mod keeper;
 pub mod pastes;
 pub mod records;
 pub mod subagents;
