@@ -49,7 +49,7 @@ does, and the board's message line says so in place of "Accepted": "Keys changed
 Rex's config was reloaded". It reloads only your own Rex: when `rex` is on PATH, its
 server answers, and its config (`init.lua`, or `REX_CONFIG`) loads this bullpen's
 `keys.lua`. Never under a test's fixture (`BULLPEN_NO_BUILD`), nor with `BULLPEN_REX`
-set, as a scratch run has it. Otherwise it says "Keys changed: run `rex config
+set at all, as a scratch run has it. Otherwise it says "Keys changed: run `rex config
 reload`" once, on the board's message line and in the news, which tells the
 coordinator to tell you (it doesn't run it itself). A reload that fails doesn't fail
 the accept: both lines say what Rex said, and to run it yourself.

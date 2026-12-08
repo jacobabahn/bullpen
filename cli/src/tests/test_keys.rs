@@ -29,7 +29,7 @@ fn only_the_persons_own_rex_whose_config_loads_these_keys_is_reloaded() {
     let keys = Path::new("/b/lua/keys.lua");
     let ours = "dofile(\"/b/lua/keys.lua\").setup{ bin = \"/b/bin/bullpen\" }\n";
     assert!(reaches_the_persons_rex(None, false, ours, keys));
-    assert!(reaches_the_persons_rex(Some(OsStr::new("")), false, ours, keys));
+    assert!(!reaches_the_persons_rex(Some(OsStr::new("")), false, ours, keys));
     assert!(!reaches_the_persons_rex(
         Some(OsStr::new("/scratch/rex")),
         false,

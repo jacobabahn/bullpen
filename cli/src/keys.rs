@@ -211,7 +211,7 @@ pub fn reload_changed_keys() -> Reload {
 }
 
 fn reaches_the_persons_rex(bullpen_rex: Option<&OsStr>, fixture: bool, config: &str, keys: &Path) -> bool {
-    bullpen_rex.is_none_or(OsStr::is_empty) && !fixture && loads(config, keys)
+    bullpen_rex.is_none() && !fixture && loads(config, keys)
 }
 
 pub fn keys_changed_news_and_board_line(r: &Reload) -> (Option<String>, String) {

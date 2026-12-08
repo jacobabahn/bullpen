@@ -45,7 +45,7 @@ pub enum Kind {
     NotRebased,
     /// auto-accept's `... Sent back to its worker to rebase (trip 1 of 3)`
     RebaseSent,
-    /// `Keys changed: tell the person to run `rex config reload` ...`
+    /// `Keys changed: tell the person to run ...`, `Keys changed, and `rex config reload` failed: ...`
     Keys,
     /// `... The accept still counts: tell the person`
     AcceptFailed,
