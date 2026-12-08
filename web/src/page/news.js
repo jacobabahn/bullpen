@@ -23,6 +23,7 @@ const NEWS = {
 };
 const NEWS_MARKS = { needs: "needs", ready: "ready", done: "finished", started: "working", plain: "done" };
 const newsOpen = new Set();
+const newsLong = new Set();
 
 function newsShape(text) {
   const [first, ...rest] = text.split("\n");
@@ -96,7 +97,7 @@ function newsRow(e, key, repo, tagEl) {
 function quoteRow(e, read, key, repo, tagEl) {
   const note = e.more.length && NEWS.quoteNote.test(e.more[e.more.length - 1]) ? e.more[e.more.length - 1] : "";
   const said = [read.said, ...(note ? e.more.slice(0, -1) : e.more)].join("\n"), open = newsOpen.has(key);
-  return h("div", { class: open ? "nl quote open" : "nl quote", "data-copy": e.raw.join("\n"), "data-quote": key },
+  return h("div", { class: `nl quote${open ? " open" : newsLong.has(key) ? " long" : ""}`, "data-copy": e.raw.join("\n"), "data-quote": key },
     h("span", { class: "mk" }, mark("c-idle")),
     h("div", { class: "nb" }, tagEl, h("span", { class: "who" }, `${read.who} to the chief`),
       h("div", { class: "said" }, newsInline(said, repo)),
@@ -119,13 +120,18 @@ function fitQuotes(col) {
   for (const q of col.querySelectorAll(".news .quote:not(.open) .said")) quoteSize.observe(q);
 }
 const quoteSize = new ResizeObserver((all) => {
-  const toEnd = keepEnd();
+  const toEnds = [...new Set(all.map((e) => laneOf(e.target)))].map(keepEnd);
   for (const { target } of all) {
     if (!target.isConnected) quoteSize.unobserve(target);
-    else target.closest(".quote").classList.toggle("long", target.scrollHeight > target.clientHeight + 1);
+    else if (target.getClientRects().length) markLong(target.closest(".quote"), target.scrollHeight > target.clientHeight + 1);
   }
-  toEnd();
+  toEnds.forEach((toEnd) => toEnd());
 });
+function markLong(row, long) {
+  row.classList.toggle("long", long);
+  if (long) newsLong.add(row.dataset.quote);
+  else newsLong.delete(row.dataset.quote);
+}
 
 document.addEventListener("click", (e) => {
   const more = e.target.closest(".news .quote .more");

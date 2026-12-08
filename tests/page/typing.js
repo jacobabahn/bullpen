@@ -98,15 +98,15 @@ module.exports = {
     }
   },
 
-  "The chief's chat scrolled up after a message is sent stays where it was as its reply comes": async (t) => {
+  "The chief's chat scrolled up a little after a message is sent stays where it was as its reply comes": async (t) => {
     for (const [hash, size, where] of PLACES) {
       const v = await open(t, hash, size, "none", QUOTED);
       if (size === DRAWER) await v.click(".chief-btn");
       await send(v);
-      await v.run(() => { document.getElementById("chief-scroll").scrollTop = 40; });
+      const was = await v.run(() => { const s = document.getElementById("chief-scroll"); s.scrollTop = s.scrollHeight - s.clientHeight - 100; return Math.round(s.scrollTop); });
       await hear(v, async (step) => {
         await v.settle();
-        t.is(`${where}: ${step}: where it was`, await v.run(TOP, "chief-"), 40);
+        t.is(`${where}: ${step}: where it was, 100 px from its end`, await v.run(TOP, "chief-"), was);
       });
     }
   },
