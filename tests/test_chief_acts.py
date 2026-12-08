@@ -197,9 +197,27 @@ class ChiefActsTest(BullpenTest):
         path.write_text(here)
         self.bp("chief", "no", aid)
         self.assertEqual(go(self.block(other))["block"], self.block(other))
-        out = self.bp("mission", "--ask", "a7").stdout
+        out = self.bp("mission", "--ask", "7").stdout
         self.assertEqual(out, f"mission control focused, on the chief's ask A7: {mission}\n")
         self.assertEqual(json.loads((self.state() / "mission-ask.json").read_text())["ask"], "A7")
+
+    def test_go_next_takes_the_asks_as_one_stop_so_a_task_between_them_is_reached(self):
+        tid = self.ready_with_a_commit()
+        other = self.start_task("Other")
+        self.set_task(other, status="needs", since="2020-06-01T00:00:00")
+        chief = self.chief()
+        old = self.asks_first(chief, "accept", tid)
+        new = self.asks_first(chief, "drop", tid)
+        path = self.state() / "chief" / "asks" / f"{old}.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "made": "2020-01-01T00:00:00"}))
+        go = lambda frm: json.loads(self.bp("go", "--next", "--json", "--from", frm).stdout)
+        self.assertEqual(go("elsewhere")["ask"], old)
+        self.bp("go", "--next", "--from", "elsewhere")
+        mission = json.loads((self.state() / "mission.json").read_text())["block"]
+        self.assertEqual(go(mission)["block"], self.block(other))
+        self.assertEqual(go(self.block(other))["ask"], old)
+        self.bp("chief", "no", old)
+        self.assertEqual(go(self.block(other))["ask"], new)
 
     def test_an_ask_whose_task_changed_is_void_and_yes_runs_nothing(self):
         tid = self.ready_with_a_commit()

@@ -46,7 +46,7 @@ pub fn cmd_mission(argv: &[String]) -> Res<i32> {
     if a.flag("--here") {
         return here();
     }
-    let ask = a.opt("--ask").map(str::to_uppercase);
+    let ask = a.opt("--ask").map(ask_id);
     let (block, made) = bring_up(ask.as_deref())?;
     let what = if made { "started" } else { "focused" };
     match ask {
@@ -76,12 +76,17 @@ fn ask_file() -> PathBuf {
     state().join("mission-ask.json")
 }
 
-fn hand_over(ask: &str) -> Res<()> {
-    let ask = if ask.starts_with('A') {
-        ask.to_string()
+fn ask_id(ask: &str) -> String {
+    let ask = ask.to_uppercase();
+    if ask.starts_with('A') {
+        ask
     } else {
         format!("A{ask}")
-    };
+    }
+}
+
+fn hand_over(ask: &str) -> Res<()> {
+    let ask = ask_id(ask);
     let _ = std::fs::create_dir_all(state());
     let text = dumps(&json!({"ask": ask, "at": bullpen_core::timeutil::iso_now()}));
     if let Err(e) = std::fs::write(ask_file(), text + "\n") {

@@ -10,7 +10,9 @@ six actions, also in the command palette under Bullpen, and binds:
 - `cmd+;` then `n`: the next task that needs you, or [ask of the chief's](chief.md#its-safeguards)
   about this repository, what has waited longest first. Again: the one after it. An ask
   brings up [mission control](mission.md#the-chiefs-asks) with that ask selected, asking
-  yes or no (`bullpen mission --ask A3`); from there `cmd+;` `n` goes on past the asks.
+  yes or no (`bullpen mission --ask A3`). The asks are one stop, the oldest one's, in
+  its place in time (mission control's `n` goes through the rest); from there `cmd+;` `n`
+  goes on to the task after it.
   Once nothing needs you, the board, with the task ready to accept (else finished) that
   has waited longest selected.
 - `cmd+;` then `b`: the board.

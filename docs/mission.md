@@ -179,8 +179,10 @@ whose task changed since is void, and nothing runs). It is the same `chief yes` 
 keys (`a`, `d`, ...) on an ask do nothing, and say that `i` answers it. `n` stops at
 asks as at tasks that need you.
 
-`cmd+;` `n` ([`go --next`](keys.md)) stops at an ask too: it runs `bullpen mission --ask
-A3`, which starts or focuses mission control with that ask selected and asking yes or no.
+`cmd+;` `n` ([`go --next`](keys.md)) stops at the asks too, as one stop where the oldest
+falls in time among the tasks that need you: it runs `bullpen mission --ask A3` for the
+oldest, which starts or focuses mission control with that ask selected and asking yes or
+no. From mission control's pane, `cmd+;` `n` goes on to the task after that stop.
 The ask is handed over in `mission-ask.json` in the state folder, which mission control
 takes (and removes) the next time it reads the state folder; one older than 30 seconds
 is dropped, nobody being there to answer it.

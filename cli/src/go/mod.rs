@@ -151,6 +151,8 @@ fn next_stop(repo: &Repo, g: &Go) -> Res<Stop> {
         .filter(|a| a.get("answer").is_none_or(Value::is_null));
     stops.extend(asks.filter(|a| g.all_repos || s(a, "folder") == here).map(Stop::Ask));
     stops.sort_by_key(Stop::since);
+    let mut asked = false;
+    stops.retain(|stop| !matches!(stop, Stop::Ask(_)) || !std::mem::replace(&mut asked, true));
     if stops.is_empty() {
         let any = if g.all_repos { " in any repository" } else { "" };
         return fail(format!("nothing needs you{any}"));
@@ -160,7 +162,7 @@ fn next_stop(repo: &Repo, g: &Go) -> Res<Stop> {
         Stop::Task(_, t) => needing(t).1 == g.from_block,
         Stop::Ask(_) => !mission.is_empty() && mission == g.from_block,
     };
-    let i = match stops.iter().rposition(at) {
+    let i = match stops.iter().position(at) {
         Some(i) => (i + 1) % stops.len(),
         None => 0,
     };
