@@ -236,6 +236,10 @@ module.exports = {
       return [s.backgroundColor === token("--red-wash") ? "red wash" : s.backgroundColor === token("--raised") ? "raised" : s.backgroundColor,
         s.borderTopColor === token("--line-2") ? "plain edge" : "tinted edge"];
     };
+    t.is("Drop is in red ink", await v.run(() => {
+      const e = document.body.appendChild(document.createElement("i")); e.style.color = "var(--red-ink)"; const red = getComputedStyle(e).color; e.remove();
+      return getComputedStyle(document.querySelector("#strip [data-act=drop]")).color === red;
+    }), true);
     for (const [key, words, red, verb] of [["a", "Accept and merge into main?", false, "Accept"], ["d", "Drop it?", true, "Drop"]]) {
       await v.key(key);
       t.is(key, [await v.text("#confirm .ask"), await v.run(() => document.getElementById("confirm").matches("#strip > .strip.asking")),
