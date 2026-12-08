@@ -15,7 +15,6 @@ pub(crate) enum Row {
     Task(TaskRow),
     /// a line under a task
     Detail(DetailRow),
-    /// a line under the selected task for one of its sub-agents
     Agent(AgentRow),
     Gap,
     /// what a board with no tasks to show says instead; the first line bold
@@ -104,8 +103,6 @@ pub(crate) struct TaskRow {
     /// on mission control, the state folder of the repository it's in (IDs repeat across
     /// repositories); empty on a board
     pub dir: String,
-    /// a working task's running sub-agents: while there are some, their count's badge
-    /// takes its age's place, in a slot kept for it either way (None: it isn't working)
     pub agents: Option<usize>,
 }
 
@@ -141,9 +138,6 @@ pub(crate) struct DetailRow {
     pub stat: bool,
 }
 
-/// A sub-agent's line under the selected task: its role, what it does now and how long
-/// it has run. The image's list drawn with nothing selected has the room alone (all
-/// three empty): the selected block's image covers it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub(crate) struct AgentRow {
     pub role: String,
@@ -159,9 +153,6 @@ impl AgentRow {
     }
 }
 
-/// Whether a task has its sub-agents' lines under it: the selected one has, and the
-/// others not; with nothing selected (the image's list under the selected block) the
-/// selected one has their room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Subs {
     Closed,
@@ -285,8 +276,7 @@ const ASKED_LINES: usize = 4;
 const YOURS_LINES: usize = 3;
 
 /// A task's detail lines (the grouped layout's): what its agent is doing now, or
-/// what there is to say about it; then a line for each of its sub-agents, when `subs`
-/// opens them; then its stat line.
+/// what there is to say about it; then its sub-agents' lines (`subs`); then its stat line.
 pub(crate) fn details(rows: &mut Vec<Row>, app: &App, t: &Task, (cur, subs): (bool, Subs), age_on_detail: bool, detail_w: usize, now: Now) {
     // a working or in-review task: what its agent is doing now, on one line
     let doing = model::doing_now(t, now);
@@ -340,7 +330,6 @@ pub(crate) fn details(rows: &mut Vec<Row>, app: &App, t: &Task, (cur, subs): (bo
     }
 }
 
-/// A working task's sub-agents' lines, as `subs` has them.
 fn agent_rows(t: &Task, subs: Subs, cur: bool, now: Now) -> Vec<Row> {
     if subs == Subs::Closed || t.status != "working" {
         return vec![];

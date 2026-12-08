@@ -144,7 +144,6 @@ pub struct Task {
     /// <state>/doing/<block>.json, as the watcher writes it
     #[serde(skip)]
     pub doing: Option<Obj>,
-    /// its worker's running sub-agents, while it's working (agents.rs)
     #[serde(skip)]
     pub agents: Vec<Subagent>,
 }

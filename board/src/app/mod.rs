@@ -108,9 +108,7 @@ pub struct App {
     /// reads the tasks (core's fleet reader, as mission control's): kept between reloads,
     /// it reads a task file again only when it changed
     reader: Reader,
-    /// follows each working task's worker's transcript for its sub-agents (core's
-    /// chat/keeper.rs, as bullpen web's): kept between reloads, it reads on from where it was
-    keeper: Keeper,
+    pub(crate) keeper: Keeper,
     /// the backlog's open items, in list order: the Later group
     pub later: Vec<Item>,
     /// `L`: the Later group shows a row per item, not its one line

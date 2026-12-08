@@ -97,6 +97,7 @@ fn help_lines(w: usize) -> Vec<Line<'static>> {
         (SPINNER[0].to_string(), "a command or its tour running", bold()),
         ("▌".to_string(), "needs you; red: stopped", Style::new().fg(AMBER)),
         (format!("{}↻", model::mark("todo")), "came from the backlog", dim()),
+        (model::agents_badge(2), "its worker's sub-agents running, in its age's place", dim()),
         ("?".to_string(), "an idea asking for a yes", bold().fg(AMBER)),
         ("◇".to_string(), "an idea on the list", dim()),
     ]);

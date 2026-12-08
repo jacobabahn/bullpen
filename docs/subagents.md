@@ -2,7 +2,8 @@
 
 A worker may hand parts of its task to sub-agents: Claude Code's Agent tool (Task, in
 older versions). While a working task has some running, [bullpen web](web.md)'s sidebar
-shows them on its row, and they go when they end.
+shows them on its row, and they go when they end. The board shows them too, in both its
+looks ([board.md](board.md#sub-agents)), read the same way.
 
 ## On the page
 
@@ -56,8 +57,9 @@ The snapshot (`/api/fleet`, the `fleet` event) has `agents` on each working task
 some running: `[{id, role, kind, at, doing}]`, its call's ID, its description, its
 `subagent_type`, when it was started and what it does now; it's left out when none run.
 `web/src/subagents.rs` adds them as the snapshot is read (once a second, and after a
-change in bullpen's state), from Claude Code's own files, read by
-`core/src/chat/subagents.rs`:
+change in bullpen's state). `core/src/chat/keeper.rs` keeps each working task's place in
+its worker's transcript between reads, for the snapshot and for the board, and
+`core/src/chat/subagents.rs` reads Claude Code's own files:
 
 - **The worker's transcript**, found as [its chat](web.md#chats) is (the session bullpen
   recorded, else the newest with its name), read on from where it was last read. An

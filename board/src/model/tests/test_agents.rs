@@ -5,7 +5,7 @@ use crate::model::testing::{json, task, transcript, working, AT};
 #[test]
 fn a_working_task_gets_its_workers_sub_agents_and_the_rest_get_none() {
     let scratch = Scratch::new("agents-fill");
-    transcript(&scratch.0, &["Read the code", "Write the docs"]);
+    transcript(&scratch.0, &["Read the code", "Write the docs"], AT);
     let mut keeper = Keeper::new(scratch.0.clone());
     let mut tasks = vec![working("BP-1"), working("BP-2").with(json!({"status": "review"})), task("BP-3", "working")];
     let now = SystemTime::from(bullpen_core::timeutil::parse(AT).unwrap());

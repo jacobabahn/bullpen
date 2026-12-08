@@ -9,7 +9,6 @@ use bullpen_core::timeutil::Stamp;
 use std::path::Path;
 use std::time::SystemTime;
 
-/// Give each of the repo's tasks (in state folder `dir`) its running sub-agents.
 pub fn fill_agents(keeper: &mut Keeper, dir: &Path, tasks: &mut [Task], now: SystemTime) {
     let dir = dir.display().to_string();
     let mut read = keeper.read(tasks.iter().map(|t| (dir.as_str(), t.obj())), now);
@@ -18,19 +17,15 @@ pub fn fill_agents(keeper: &mut Keeper, dir: &Path, tasks: &mut [Task], now: Sys
     }
 }
 
-/// The text board's badge for `n` sub-agents, in the age's place: "↳2".
 pub fn agents_badge(n: usize) -> String {
     format!("↳{n}")
 }
 
-/// What a sub-agent does now, as a line under its role says it: "editing model.rs".
 pub fn agent_doing(doing: &str) -> String {
     let mut chars = doing.chars();
     chars.next().map_or(String::new(), |c| c.to_lowercase().chain(chars).collect())
 }
 
-/// How long a sub-agent started at `at` has run, as a task's age says it: "now", "4m",
-/// "2h", "1d"; "" when its start isn't known.
 pub fn agent_age(at: &str, now: Stamp) -> String {
     match bullpen_core::timeutil::parse(at) {
         Some(_) => bullpen_core::words::ago_since(at, Some(now)),

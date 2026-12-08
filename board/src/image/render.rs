@@ -470,8 +470,7 @@ impl Geo {
     }
 
     /// The width a task's age takes at the right of its title's first line: its own
-    /// (an overdue one's chip's), so a short age leaves the title its room; a working
-    /// task's, the room its sub-agents' badge takes in its place, when that's wider.
+    /// (an overdue one's chip's, or a working task's `badge_room`), so a short age leaves the title its room.
     fn age_width(&self, t: &TaskRow, fonts: &Fonts) -> f32 {
         let age = if t.age.is_empty() {
             0.0

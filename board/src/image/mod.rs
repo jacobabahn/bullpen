@@ -587,6 +587,13 @@ impl Host for App {
     }
 }
 
+pub fn render_board(app: &mut App, cols: usize, theme: Theme, path: &Path) -> Result<(), String> {
+    app.settle();
+    app.image = true;
+    let view = crate::ui::whole(app, cols + 1, crate::model::now());
+    render_file(&view, app.cfg.text_size, (16, 34), theme, app.cfg.font.as_deref(), path)
+}
+
 /// Write the board (or mission control) as the image look draws it to a PNG file
 /// (`bullpen-board … --render FILE`): its top line, its whole list (with mission
 /// control's page beside it) and its key row, `view.full` columns wide, at a cell of

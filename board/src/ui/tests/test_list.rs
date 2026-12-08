@@ -608,7 +608,6 @@ fn a_working_tasks_sub_agents_are_a_badge_in_its_ages_place_and_the_selected_one
         " ⠋ BP-3  Task BP-3                     now",
         "   Running the tests",
     ].map(String::from), "{s:#?}");
-    // selected, BP-1 has its lines, and BP-2 none
     a.sel = Some("BP-1".into());
     let s = screen(&mut a, 44, 16);
     assert_eq!(s[4..8], [
@@ -617,7 +616,6 @@ fn a_working_tasks_sub_agents_are_a_badge_in_its_ages_place_and_the_selected_one
         "   ↳ Write the docs                     4m",
         " ⠋ BP-2  Task BP-2                      ↳1",
     ].map(String::from), "{s:#?}");
-    // asked y/n about, it has the question's "y / n"
     a.pending = Some((model::Action::Drop, "BP-1".into()));
     assert!(screen(&mut a, 44, 16)[3].ends_with("y / n"));
 }

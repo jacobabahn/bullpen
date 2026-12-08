@@ -32,6 +32,7 @@ Each task starts with its mark, the same one `?` shows under "Marks":
 | `⣾` turning, in place of the mark | a command (accept, drop, start, resume) or its tour being written |
 | `▌` at the left edge | needs you (amber), stopped (red), or no progress (amber) |
 | `↻` dim, after the mark | the task came from the backlog |
+| `↳2` dim, in the age's place | its worker has 2 sub-agents running (see [Sub-agents](#sub-agents)) |
 
 A turning mark stands still, in amber, when its agent has shown no progress for
 a while (see [No progress](check.md#no-progress)), and in its own colour at the usage
@@ -140,6 +141,35 @@ coordinator's own pane, `accept` and `drop` post nothing: it already knows.
 Tasks that waited on the accepted one start by themselves (see
 [Dependencies](dependencies.md)).
 
+## Sub-agents
+
+While a working task's worker has sub-agents running (Claude Code's Agent tool, see
+[Sub-agents](subagents.md)), the board shows them as bullpen web does, read the same way:
+from the worker's transcript, by core's `chat/keeper.rs`, each time the board reads the
+tasks (once a second and on each change), from where it last read it, and each sub-agent's
+own transcript only when that changed. One that ends goes at the next read.
+
+- **The badge.** Their count takes the task's age's place at the right of its row: `↳2`
+  dim on the text board, and on the image a quiet pill (a small hooked arrow and the
+  count, on a keycap's faint fill inside a faint line, as a risk's chip). A working task
+  keeps that slot whether any run, as wide as its age or the badge, whichever is wider,
+  so its title is cut (or wraps) the same when one starts or ends, and no row moves. While
+  the task is asked y/n about, the slot has `y / n`.
+- **Its lines.** The selected task has a line a sub-agent under its own lines: a `↳`, its
+  role (the description its worker gave it), what it does now ("editing keeper.rs", its
+  latest tool call, in the chat's words), cut to fit, and how long it has run ("4m", as an
+  age says it) at the right, under the task's age. They're kept current as the board
+  reads again, and go with the selection: another task's are its badge alone. In the
+  compact layout they're in the detail panel at the bottom, after what its agent is doing,
+  as many as fit, the last saying how many more ("↳ 2 more"). Mission control shows
+  neither.
+
+On the image, a task with sub-agents is the one exception to a task being laid out the
+same selected or not: selected, its lines open under it and the tasks under it move down
+by them. The list's image has their room, blank, and the selected block's image has the
+lines, so a line changing (what a sub-agent does, its time) sends only that block's small
+image, not the list.
+
 ## The image look
 
 `bullpen config --board-look image` (or `I` on the board, for this run) draws the
@@ -172,7 +202,8 @@ terminal's blue (toward the foreground) and an edge two pixels wide of that blue
 inside it and its ID in the foreground (its weight unchanged, so it keeps its width). A card has room inside it on every side: a
 column beside the type, and a little over a third of a title's size over the first
 line and under the last. A task is laid out the same whether it's selected or not
-(the same title lines, the same lines under it), so `j` and `k` move only the card:
+(the same title lines, the same lines under it; a working task's sub-agents' lines are the one
+exception, see [Sub-agents](#sub-agents)), so `j` and `k` move only the card:
 nothing else on screen moves, though the list still scrolls to keep the selection in
 view. The selected task's keys are the key line's at the bottom (mission control's
 card has `⏎` at its lower right). A task that needs you, or whose agent stopped,

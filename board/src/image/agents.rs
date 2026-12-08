@@ -9,27 +9,20 @@ use crate::image::font::{tabular, Fonts, Weight};
 use crate::ui::rows::{AgentRow, TaskRow};
 use tiny_skia::PathBuilder;
 
-/// The badge's room each side of what's in it, of its type's size.
 const SIDE: f32 = 0.45;
 
-/// The arrow's width, and the room after it, of the type's size.
 const HOOK: f32 = 0.55;
 const HOOK_GAP: f32 = 0.3;
 
-/// The badge's width for `n` sub-agents, in type `px`.
 pub(super) fn badge_width(fonts: &Fonts, n: usize, px: f32) -> f32 {
     (2.0 * SIDE + HOOK + HOOK_GAP) * px + fonts.width(&tabular(&n.to_string()), Weight::Bold, px)
 }
 
 impl Geo {
-    /// A working task's sub-agents' badge, when it shows one in place of its age: not
-    /// while it's asked about, and only while some run.
     pub(super) fn badge(&self, t: &TaskRow) -> Option<usize> {
         t.agents.filter(|&n| n > 0 && t.asked.is_none())
     }
 
-    /// The room kept at the right of a working task's title for its badge, with or
-    /// without one, so its title wraps the same either way.
     pub(super) fn badge_room(&self, t: &TaskRow, fonts: &Fonts) -> f32 {
         match t.agents.filter(|_| t.asked.is_none()) {
             Some(n) => badge_width(fonts, n.max(1), self.c.m.label),
@@ -39,7 +32,6 @@ impl Geo {
 }
 
 impl Draw<'_> {
-    /// A hooked arrow (↳) from x, its foot centred on `cy`, `size` across, in `color`.
     fn hook(&mut self, x: f32, cy: f32, size: f32, color: [u8; 4]) {
         let lw = (0.09 * size / HOOK).max(1.1);
         let (top, end) = (cy - 0.55 * size, x + size);
@@ -56,7 +48,6 @@ impl Draw<'_> {
         }
     }
 
-    /// The badge for `n` sub-agents, its right edge at `right`, centred on `cy`.
     pub(super) fn agents_badge(&mut self, n: usize, right: f32, cy: f32) {
         let px = self.m().label;
         let theme = self.theme();
@@ -72,8 +63,6 @@ impl Draw<'_> {
         self.on_baseline(px, &text, Weight::Bold, x + (SIDE + HOOK + HOOK_GAP) * px, base, theme.dim());
     }
 
-    /// A sub-agent's line, whose top is y: nothing for the room alone (the list under the
-    /// selected block).
     pub(super) fn agent(&mut self, a: &AgentRow, y: f32) {
         if a.is_room() {
             return;
@@ -96,3 +85,7 @@ impl Draw<'_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/test_agents.rs"]
+mod tests;

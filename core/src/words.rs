@@ -108,7 +108,6 @@ pub fn ago(t: &Obj, at: Option<Stamp>) -> String {
     stamp(t).map_or(String::new(), |st| ago_since(st, at))
 }
 
-/// How long ago `stamp` was, as a task's age says it: "3m", "2h", "1d", "now".
 pub fn ago_since(stamp: &str, at: Option<Stamp>) -> String {
     let secs = (seconds_since(stamp, at) as i64).max(0);
     for (unit, n) in [("d", 86400), ("h", 3600), ("m", 60)] {

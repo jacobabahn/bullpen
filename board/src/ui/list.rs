@@ -303,8 +303,6 @@ pub(super) fn draw_panel(buf: &mut Buffer, area: Rect, app: &App, s: &Sizes, cur
     }
 }
 
-/// The panel's lines for a working task's sub-agents, `room` at most, `w` columns wide:
-/// one each, or as many as leave a line for how many more there are.
 fn panel_agents(t: &Task, room: usize, w: usize, now: Now) -> Vec<Line<'static>> {
     if t.status != "working" || room == 0 {
         return vec![];
@@ -372,18 +370,12 @@ fn title_line(t: &TaskRow, w: usize, idw: usize, narrow: bool) -> Line<'static> 
     Line::from(spans)
 }
 
-/// What a task's row has at its right, and the columns kept for it: its age (or "y / n"
-/// while it's asked about), or a working task's sub-agents' badge in its place, in a slot
-/// as wide as the wider of the two, so the title is cut the same with it or without it.
 fn age_slot(t: &TaskRow) -> (String, usize) {
     let Some(n) = t.agents.filter(|_| t.asked.is_none()) else { return (t.age.clone(), width(&t.age)) };
     let slot = width(&t.age).max(width(&model::agents_badge(n.max(1))));
     (if n > 0 { model::agents_badge(n) } else { t.age.clone() }, slot)
 }
 
-/// A sub-agent's line under the selected task, `w` columns wide on its tint: an arrow,
-/// its role and what it does now, cut to fit, and how long it has run at the right, under
-/// the task's age.
 fn agent_line(a: &AgentRow, w: usize) -> Line<'static> {
     let tint = |s: Style| if a.selected { s.bg(TINT) } else { s };
     let room = w.saturating_sub(width(&a.age) + usize::from(!a.age.is_empty()));

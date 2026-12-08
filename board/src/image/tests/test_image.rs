@@ -529,6 +529,21 @@ fn a_reload_waits_until_the_answers_are_read_and_a_failed_one_leaves_the_image_a
 }
 
 #[test]
+fn a_selected_tasks_sub_agent_changing_sends_its_block_not_the_list() {
+    let (mut app, mut p) = (mixed(), picture());
+    let at = (crate::model::now() - chrono::Duration::minutes(4)).to_rfc3339();
+    app.tasks[2].agents = vec![crate::model::testing::sub("Read the code", "Reading render.rs", &at)];
+    app.sel = Some("BP-3".into());
+    asked(&mut app, &mut p);
+    p.cell = Some((16, 34));
+    frame_in(&mut app, &mut p, 60, 50);
+    app.tasks[2].agents[0].doing = "Editing keeper.rs".into();
+    let out = frame_in(&mut app, &mut p, 60, 50);
+    assert!(!out.contains(&format!("a=t,f=100,t=d,i={LIST},")), "{out:?}");
+    assert_eq!(out.matches("a=t,f=100,t=d,").count(), 1, "{:?}", commands(&out));
+}
+
+#[test]
 fn an_age_changing_off_screen_sends_nothing() {
     let (mut app, mut p) = (board(30), picture());
     asked(&mut app, &mut p);

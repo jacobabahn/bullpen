@@ -47,8 +47,6 @@ impl Keeper {
         }
     }
 
-    /// The running sub-agents of each of these tasks that has some, by its repo's state
-    /// folder and its ID. A task left out is forgotten, with where its transcript was read.
     pub fn read<'a>(
         &mut self,
         tasks: impl IntoIterator<Item = (&'a str, &'a Obj)>,

@@ -271,10 +271,7 @@ fn render(args: app::Args, path: &std::path::Path) {
     let theme = args.theme.unwrap_or_default();
     let mut app = App::new(args, None, tx);
     app.read();
-    app.settle();
-    app.image = true;
-    let view = ui::whole(&app, cols + 1, model::now());
-    if let Err(e) = image::render_file(&view, app.cfg.text_size, (16, 34), theme, app.cfg.font.as_deref(), path) {
+    if let Err(e) = image::render_board(&mut app, cols, theme, path) {
         eprintln!("bullpen-board: {e}");
         std::process::exit(1);
     }
