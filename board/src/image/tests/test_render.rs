@@ -22,6 +22,7 @@ fn task(id: &str, status: &str) -> TaskRow {
         key: None,
         repo: String::new(),
         dir: String::new(),
+        agents: None,
     }
 }
 

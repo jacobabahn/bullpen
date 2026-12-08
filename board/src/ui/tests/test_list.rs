@@ -1,3 +1,4 @@
+use crate::model::testing::sub;
 use crate::model::{self, Layout, Task};
 use crate::ui::testing::*;
 use crate::ui::{draw, AMBER, TINT};
@@ -578,4 +579,72 @@ fn on_the_image_board_a_task_has_the_same_lines_selected_or_not() {
         a.sel = Some(id.into());
         assert_eq!(lines(&a, id), other, "{id}");
     }
+}
+
+fn with_agents(id: &str, roles: &[(&str, &str)]) -> Task {
+    let mut t = busy(id, "working", "Porting the keeper");
+    let at = (model::now() - chrono::Duration::minutes(4)).to_rfc3339();
+    t.agents = roles.iter().map(|(role, doing)| sub(role, doing, &at)).collect();
+    t
+}
+
+#[test]
+fn a_working_tasks_sub_agents_are_a_badge_in_its_ages_place_and_the_selected_ones_lines() {
+    let tasks = vec![
+        with_agents("BP-1", &[("Read the board's code", "Reading render.rs"), ("Write the docs", "")]),
+        with_agents("BP-2", &[("Port the keeper", "Editing keeper.rs")]),
+        busy("BP-3", "working", "Running the tests"),
+    ];
+    let mut a = app(tasks, 0, Layout::Grouped);
+    a.sel = Some("BP-2".into());
+    let s = screen(&mut a, 44, 16);
+    assert_eq!(s[2..10], [
+        " Working  3",
+        " ⠋ BP-1  Task BP-1                      ↳2",
+        "   Porting the keeper",
+        " ⠋ BP-2  Task BP-2                      ↳1",
+        "   Porting the keeper",
+        "   ↳ Port the keeper · editing keeper.… 4m",
+        " ⠋ BP-3  Task BP-3                     now",
+        "   Running the tests",
+    ].map(String::from), "{s:#?}");
+    // selected, BP-1 has its lines, and BP-2 none
+    a.sel = Some("BP-1".into());
+    let s = screen(&mut a, 44, 16);
+    assert_eq!(s[4..8], [
+        "   Porting the keeper",
+        "   ↳ Read the board's code · reading r… 4m",
+        "   ↳ Write the docs                     4m",
+        " ⠋ BP-2  Task BP-2                      ↳1",
+    ].map(String::from), "{s:#?}");
+    // asked y/n about, it has the question's "y / n"
+    a.pending = Some((model::Action::Drop, "BP-1".into()));
+    assert!(screen(&mut a, 44, 16)[3].ends_with("y / n"));
+}
+
+#[test]
+fn a_working_tasks_title_is_cut_the_same_with_its_badge_or_without() {
+    let long = json!({"title": "A title long enough to be cut on a narrow board"});
+    let title = |agents: &[(&str, &str)]| {
+        let mut a = app(vec![with_agents("BP-1", agents).with(long.clone())], 0, Layout::Grouped);
+        let s = screen(&mut a, 30, 12);
+        s[3].trim_end_matches(['↳', '1']).trim_end().to_string()
+    };
+    assert_eq!(title(&[]), title(&[("Read", "")]));
+    assert!(title(&[]).ends_with('…'));
+}
+
+#[test]
+fn the_compact_panel_has_a_line_for_each_sub_agent_that_fits_then_how_many_more() {
+    let mut a = app(vec![with_agents("BP-1", &[("Read", "Reading a.rs"), ("Write", ""), ("Test", "Running cargo")])], 0, Layout::Compact);
+    let s = screen(&mut a, 44, 16);
+    assert_eq!(s[3], " ⠋ BP-1  Task BP-1                      ↳3");
+    assert_eq!(s[10..14], [
+        " BP-1  Task BP-1",
+        " Porting the keeper",
+        " ↳ Read · reading a.rs                   4m",
+        " ↳ 2 more",
+    ].map(String::from), "{s:#?}");
+    let mut a = app(vec![with_agents("BP-1", &[("Read", "Reading a.rs")])], 0, Layout::Compact);
+    assert_eq!(screen(&mut a, 44, 16)[12], " ↳ Read · reading a.rs                   4m");
 }

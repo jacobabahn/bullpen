@@ -106,11 +106,12 @@ fn task_rows(m: &Mission, i: items::Item, inbox: bool, selected: bool, now: Now)
         row.repo = r.repo.name();
     }
     row.dir = r.repo.dir.display().to_string();
+    row.agents = None;
     if selected && row.asked.is_none() && !model::task_keys(Some(t)).is_empty() {
         row.key = Some(("⏎".into(), model::enter_name(t).into()));
     }
     let mut out = vec![Row::Task(row)];
-    rows::details(&mut out, app, t, selected, false, usize::MAX, now);
+    rows::details(&mut out, app, t, (selected, rows::Subs::Closed), false, usize::MAX, now);
     out
 }
 

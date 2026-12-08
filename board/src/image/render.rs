@@ -23,7 +23,7 @@ use super::font::{tabular, Fonts, Weight};
 use super::shape::{diamond, left_slice, paint, rounded};
 use super::theme::{lit, solid, Flags, Rgb, Theme};
 use crate::model::TextSize;
-use crate::ui::rows::{DetailRow, Flag, ItemRow, Mark, Row, Rows, TaskRow};
+use crate::ui::rows::{AgentRow, DetailRow, Flag, ItemRow, Mark, Row, Rows, TaskRow};
 use std::ops::Range;
 use tiny_skia::{FillRule, LineCap, Path, Pixmap, Stroke, Transform};
 
@@ -146,6 +146,11 @@ pub fn lay(rows: &Rows, c: &Canvas, fonts: &Fonts) -> Laid {
                 all.push(lines);
                 continue;
             }
+            Row::Agent(_) => {
+                heights.push(g.height(row, 1) + under(i));
+                all.push(vec![]);
+                continue;
+            }
             Row::ItemDetail(text, most, _) => {
                 let lines = g.detail_lines(text, *most, 0.0, 0.0, fonts);
                 heights.push(g.height(row, lines.len()) + under(i));
@@ -184,7 +189,7 @@ pub fn lay(rows: &Rows, c: &Canvas, fonts: &Fonts) -> Laid {
 
 /// A row of a task that sits on a wash (it needs you, or stopped).
 fn washed(row: &Row) -> bool {
-    matches!(row, Row::Task(TaskRow { flag: Some(_), .. }) | Row::Detail(DetailRow { flag: Some(_), .. }))
+    matches!(row, Row::Task(TaskRow { flag: Some(_), .. }) | Row::Detail(DetailRow { flag: Some(_), .. }) | Row::Agent(AgentRow { flag: Some(_), .. }))
 }
 
 /// How much more space follows a group that ends in a wash, of the room a card has
@@ -329,12 +334,13 @@ fn blocks<'r>(rows: &'r Rows, places: &[Place], pad: f32) -> Vec<Block<'r>> {
         match row {
             Row::Task(t) => out.push(Block { key: t.key.as_ref(), ..block(y + pad, t.selected, t.flag) }),
             Row::Item(i) => out.push(block(y + pad, i.selected, None)),
-            Row::Detail(_) | Row::ItemDetail(..) if open => {
+            Row::Detail(_) | Row::ItemDetail(..) | Row::Agent(_) if open => {
                 let b = out.last_mut().expect("a block is open");
                 (b.bottom, b.ends, b.last) = (bottom, ends, p.row);
             }
             Row::Detail(dr) => out.push(Block { ends, ..block(y, dr.selected, dr.flag) }),
             Row::ItemDetail(_, _, sel) => out.push(Block { ends, ..block(y, *sel, None) }),
+            Row::Agent(a) => out.push(Block { ends, ..block(y, a.selected, a.flag) }),
             _ => {}
         }
         open = row.is_entry() || row.is_detail();
@@ -464,12 +470,17 @@ impl Geo {
     }
 
     /// The width a task's age takes at the right of its title's first line: its own
-    /// (an overdue one's chip's), so a short age leaves the title its room.
+    /// (an overdue one's chip's), so a short age leaves the title its room; a working
+    /// task's, the room its sub-agents' badge takes in its place, when that's wider.
     fn age_width(&self, t: &TaskRow, fonts: &Fonts) -> f32 {
-        if t.age.is_empty() {
-            return 0.0;
-        }
-        if self.overdue(t) { chip::width(fonts, &t.age, self.c.m.label) } else { fonts.width(&t.age, Weight::Bold, self.c.m.detail) }
+        let age = if t.age.is_empty() {
+            0.0
+        } else if self.overdue(t) {
+            chip::width(fonts, &t.age, self.c.m.label)
+        } else {
+            fonts.width(&t.age, Weight::Bold, self.c.m.detail)
+        };
+        age.max(self.badge_room(t, fonts))
     }
 
     /// A task whose age has waited too long, and isn't being asked about: its age is a chip.
@@ -502,6 +513,7 @@ impl Geo {
             Row::Task(_) | Row::Item(_) => m.pad + lines as f32 * m.line + m.title_gap,
             Row::Later { .. } => m.pad + m.line,
             Row::Detail(_) | Row::ItemDetail(..) => lines as f32 * m.body_line,
+            Row::Agent(_) => m.body_line,
             Row::Gap => m.gap,
             Row::Empty { .. } => m.line,
             // (a blocked coordinator's question under it, and a block's room under that)
@@ -706,7 +718,7 @@ impl<'a> Draw<'a> {
         let left = self.g.c.left();
         let full = self.right() - left;
         match row {
-            Row::Detail(_) | Row::ItemDetail(..) => self.set(m.body, m.body_line),
+            Row::Detail(_) | Row::ItemDetail(..) | Row::Agent(_) => self.set(m.body, m.body_line),
             _ => self.set(m.title, m.line),
         }
         match row {
@@ -752,6 +764,7 @@ impl<'a> Draw<'a> {
                     chip::risk(self, level, m.label, (at, base), color);
                 }
             }
+            Row::Agent(a) => self.agent(a, y),
             Row::Gap => {}
             Row::Empty { text, first } => {
                 let (weight, color) = if *first { (Weight::Bold, fg) } else { (Weight::Regular, dim) };
@@ -794,7 +807,9 @@ impl<'a> Draw<'a> {
         let small = self.m().detail;
         let right = self.right();
         let age_w = self.g.age_width(t, self.fonts);
-        if self.g.overdue(t) {
+        if let Some(n) = self.g.badge(t) {
+            self.agents_badge(n, right, cy);
+        } else if self.g.overdue(t) {
             let color = t.flag.map_or(self.theme.red, |f| self.theme.flag(f));
             chip::solid(self, &t.age, self.m().label, right, cy, color);
         } else {
@@ -877,6 +892,8 @@ pub use metrics::Metrics;
 mod marks;
 #[path = "said.rs"]
 mod said;
+#[path = "agents.rs"]
+mod agents;
 #[path = "lines.rs"]
 mod lines;
 #[path = "fleet.rs"]

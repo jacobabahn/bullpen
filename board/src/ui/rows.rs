@@ -15,6 +15,8 @@ pub(crate) enum Row {
     Task(TaskRow),
     /// a line under a task
     Detail(DetailRow),
+    /// a line under the selected task for one of its sub-agents
+    Agent(AgentRow),
     Gap,
     /// what a board with no tasks to show says instead; the first line bold
     Empty { text: String, first: bool },
@@ -102,6 +104,9 @@ pub(crate) struct TaskRow {
     /// on mission control, the state folder of the repository it's in (IDs repeat across
     /// repositories); empty on a board
     pub dir: String,
+    /// a working task's running sub-agents: while there are some, their count's badge
+    /// takes its age's place, in a slot kept for it either way (None: it isn't working)
+    pub agents: Option<usize>,
 }
 
 impl TaskRow {
@@ -136,6 +141,34 @@ pub(crate) struct DetailRow {
     pub stat: bool,
 }
 
+/// A sub-agent's line under the selected task: its role, what it does now and how long
+/// it has run. The image's list drawn with nothing selected has the room alone (all
+/// three empty): the selected block's image covers it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub(crate) struct AgentRow {
+    pub role: String,
+    pub doing: String,
+    pub age: String,
+    pub selected: bool,
+    pub flag: Option<Flag>,
+}
+
+impl AgentRow {
+    pub(crate) fn is_room(&self) -> bool {
+        self.role.is_empty() && self.doing.is_empty() && self.age.is_empty()
+    }
+}
+
+/// Whether a task has its sub-agents' lines under it: the selected one has, and the
+/// others not; with nothing selected (the image's list under the selected block) the
+/// selected one has their room.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Subs {
+    Closed,
+    Open,
+    Room,
+}
+
 /// An item of the Later group.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct ItemRow {
@@ -155,7 +188,7 @@ pub(crate) struct ItemRow {
 impl Row {
     /// A line under a task or an item: scrolling keeps them with it.
     pub(crate) fn is_detail(&self) -> bool {
-        matches!(self, Row::Detail(..) | Row::ItemDetail(..))
+        matches!(self, Row::Detail(..) | Row::ItemDetail(..) | Row::Agent(..))
     }
 
     pub(crate) fn is_selected(&self) -> bool {
@@ -202,8 +235,14 @@ pub(crate) fn unselected(app: &App, w: usize, narrow: bool, now: Now) -> Rows {
 fn build_as(app: &App, w: usize, narrow: bool, now: Now, selection: bool) -> Rows {
     let layout = app.cfg.layout;
     let groups = app.groups();
-    let cur_id = app.current().filter(|_| selection).map(|t| t.id.clone());
+    let open_id = app.current().map(|t| t.id.clone());
+    let cur_id = open_id.clone().filter(|_| selection);
     let is_cur = |t: &Task| Some(&t.id) == cur_id.as_ref();
+    let subs = |t: &Task| match (Some(&t.id) == open_id.as_ref(), selection) {
+        (false, _) => Subs::Closed,
+        (true, true) => Subs::Open,
+        (true, false) => Subs::Room,
+    };
     let items = app.later.iter().filter(|_| app.later_open).map(|i| width(&i.id));
     let idw = groups.iter().flat_map(|(_, ts)| ts).map(|t| width(&t.id)).chain(items).max().unwrap_or(0);
     let age_on_detail = narrow && layout == Layout::Grouped;
@@ -229,7 +268,7 @@ fn build_as(app: &App, w: usize, narrow: bool, now: Now, selection: bool) -> Row
         for t in ts {
             rows.push(Row::Task(task_row(app, t, is_cur(t), !age_on_detail, now)));
             if layout == Layout::Grouped {
-                details(&mut rows, app, t, is_cur(t), age_on_detail, detail_w, now);
+                details(&mut rows, app, t, (is_cur(t), subs(t)), age_on_detail, detail_w, now);
             }
         }
     }
@@ -246,8 +285,9 @@ const ASKED_LINES: usize = 4;
 const YOURS_LINES: usize = 3;
 
 /// A task's detail lines (the grouped layout's): what its agent is doing now, or
-/// what there is to say about it; then its stat line.
-pub(crate) fn details(rows: &mut Vec<Row>, app: &App, t: &Task, cur: bool, age_on_detail: bool, detail_w: usize, now: Now) {
+/// what there is to say about it; then a line for each of its sub-agents, when `subs`
+/// opens them; then its stat line.
+pub(crate) fn details(rows: &mut Vec<Row>, app: &App, t: &Task, (cur, subs): (bool, Subs), age_on_detail: bool, detail_w: usize, now: Now) {
     // a working or in-review task: what its agent is doing now, on one line
     let doing = model::doing_now(t, now);
     // what a task needs from you, GitHub said, or the usage limit gets two lines,
@@ -289,6 +329,7 @@ pub(crate) fn details(rows: &mut Vec<Row>, app: &App, t: &Task, cur: bool, age_o
             rows.push(detail(d, most, loud_detail(app, t), lead, false));
         }
     }
+    rows.extend(agent_rows(t, subs, cur, now));
     let stat = model::stat_line(t);
     if !stat.is_empty() {
         rows.push(detail(stat, 1, false, 0, true));
@@ -297,6 +338,18 @@ pub(crate) fn details(rows: &mut Vec<Row>, app: &App, t: &Task, cur: bool, age_o
     if let Some(Row::Detail(d)) = rows[first..].last_mut().filter(|_| !asked) {
         d.risk = bullpen_core::risk::shown(t.obj()).map(|(level, _)| level.to_string());
     }
+}
+
+/// A working task's sub-agents' lines, as `subs` has them.
+fn agent_rows(t: &Task, subs: Subs, cur: bool, now: Now) -> Vec<Row> {
+    if subs == Subs::Closed || t.status != "working" {
+        return vec![];
+    }
+    let line = |a: &bullpen_core::chat::subagents::Subagent| match subs {
+        Subs::Room => AgentRow { flag: flag(t), ..AgentRow::default() },
+        _ => AgentRow { role: a.role.clone(), doing: model::agent_doing(&a.doing), age: model::agent_age(&a.at, now), selected: cur, flag: flag(t) },
+    };
+    t.agents.iter().map(|a| Row::Agent(line(a))).collect()
 }
 
 /// A detail's text as the rows that show it, `lines` lines at most, each with the
@@ -336,6 +389,7 @@ pub(crate) fn task_row(app: &App, t: &Task, selected: bool, with_age: bool, now:
         key: None,
         repo: String::new(),
         dir: String::new(),
+        agents: (t.status == "working").then_some(t.agents.len()),
     }
 }
 

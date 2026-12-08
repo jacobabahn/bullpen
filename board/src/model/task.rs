@@ -4,6 +4,7 @@
 //! reads itself; `load_tasks` (core's fleet reader, as mission control's); what a queued task waits on and
 //! what its agent is doing.
 
+use bullpen_core::chat::subagents::Subagent;
 use bullpen_core::json::Obj;
 use bullpen_core::fleet::Reader;
 use bullpen_core::{task as core, words};
@@ -143,6 +144,9 @@ pub struct Task {
     /// <state>/doing/<block>.json, as the watcher writes it
     #[serde(skip)]
     pub doing: Option<Obj>,
+    /// its worker's running sub-agents, while it's working (agents.rs)
+    #[serde(skip)]
+    pub agents: Vec<Subagent>,
 }
 
 impl Task {
@@ -163,7 +167,7 @@ impl Task {
     pub fn with(self, more: serde_json::Value) -> Task {
         let mut obj = self.obj.clone();
         obj.extend(more.as_object().cloned().unwrap_or_default());
-        Task { waits: self.waits, doing: self.doing, ..Task::from_obj(obj).expect("a task") }
+        Task { waits: self.waits, doing: self.doing, agents: self.agents, ..Task::from_obj(obj).expect("a task") }
     }
 
     /// The number after the prefix: tasks sort by it.

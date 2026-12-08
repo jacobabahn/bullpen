@@ -2,6 +2,7 @@
 //! stores them, the groups, and the sentences and keys each task gets; the backlog's
 //! items, the same.
 
+mod agents;
 mod backlog;
 mod confirm;
 mod config;
@@ -14,6 +15,7 @@ mod top;
 #[path = "tests/testing.rs"]
 pub(crate) mod testing;
 
+pub use agents::*;
 pub use backlog::*;
 pub use confirm::*;
 pub use config::*;

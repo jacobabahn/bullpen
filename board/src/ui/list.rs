@@ -3,7 +3,7 @@
 //! Later group's rows are later.rs's. What each row says is rows.rs's.
 
 use super::later::{draw_item, draw_item_detail, draw_later_line};
-use super::rows::{self, DetailRow, Flag, Mark, Now, Row, Rows, TaskRow};
+use super::rows::{self, AgentRow, DetailRow, Flag, Mark, Now, Row, Rows, TaskRow};
 use super::{bold, dim, mark_style, put, rev, review_mark, risk_style, span, spinner, working_mark, Sizes, AMBER, TINT};
 use crate::model::{self, fit, pad, width, Layout, Task};
 use crate::image::{meter, View};
@@ -66,7 +66,7 @@ fn draw_row(buf: &mut Buffer, area: Rect, app: &App, s: &Sizes, y: usize, row: &
     let (w, layout) = (s.w, app.cfg.layout);
     // from under the ID to the right edge
     let detail_w = w.saturating_sub(5);
-    if let Row::Task(TaskRow { flag: Some(f), .. }) | Row::Detail(DetailRow { flag: Some(f), .. }) = row {
+    if let Row::Task(TaskRow { flag: Some(f), .. }) | Row::Detail(DetailRow { flag: Some(f), .. }) | Row::Agent(AgentRow { flag: Some(f), .. }) = row {
         let c = if *f == Flag::Stopped { Color::Red } else { AMBER };
         put(buf, area, y, 0, span("▌", Style::new().fg(c)));
     }
@@ -96,7 +96,8 @@ fn draw_row(buf: &mut Buffer, area: Rect, app: &App, s: &Sizes, y: usize, row: &
             let (age, rest) = model::split_at_width(&text, d.lead);
             put(buf, area, y, 3, Line::from(vec![span(age, age_style(d.stale, d.selected)), span(rest, style)]));
         }
-        Row::Gap => {}
+        Row::Agent(a) if !a.is_room() => put(buf, area, y, 3, agent_line(a, detail_w)),
+        Row::Agent(_) | Row::Gap => {}
         Row::Empty { text, first } => put(buf, area, y, 1, span(fit(text, w.saturating_sub(2)), if *first { bold() } else { dim() })),
         // (mission control's image look's alone)
         Row::Repo(_) => {}
@@ -283,19 +284,43 @@ pub(super) fn draw_panel(buf: &mut Buffer, area: Rect, app: &App, s: &Sizes, cur
     put(buf, area, yb, 1, span("─".repeat(w.saturating_sub(3)), dim()));
     put(buf, area, yb + 1, 1, span(fit(&format!("{}  {}", cur.id, cur.title), w.saturating_sub(2)), bold()));
     let stat = model::stat_line(cur);
-    // what its agent is doing now first, then the rest of what there is to say
+    // what its agent is doing now first, its sub-agents, then the rest of what there is to say
     let doing = model::doing_now(cur, now);
     let room = 3 - usize::from(!stat.is_empty()) - usize::from(!doing.is_empty());
-    let mut lines = model::wrap(&model::detail_with_auto(cur, &app.cfg, now), w.saturating_sub(2), room);
+    let agents = panel_agents(cur, room, w.saturating_sub(2), now);
+    let room = room - agents.len();
+    let rest = if room == 0 { vec![] } else { model::wrap(&model::detail_with_auto(cur, &app.cfg, now), w.saturating_sub(2), room) };
+    let mut lines: Vec<Line> = rest.into_iter().map(|l| Line::from(span(fit(&l, w.saturating_sub(2)), dim()))).collect();
+    lines.splice(0..0, agents);
     if !doing.is_empty() {
-        lines.insert(0, doing);
+        lines.insert(0, Line::from(span(fit(&doing, w.saturating_sub(2)), dim())));
     }
     if !stat.is_empty() {
-        lines.push(stat);
+        lines.push(Line::from(span(fit(&stat, w.saturating_sub(2)), dim())));
     }
     for (j, line) in lines.into_iter().enumerate() {
-        put(buf, area, yb + 2 + j, 1, span(fit(&line, w.saturating_sub(2)), dim()));
+        put(buf, area, yb + 2 + j, 1, line);
     }
+}
+
+/// The panel's lines for a working task's sub-agents, `room` at most, `w` columns wide:
+/// one each, or as many as leave a line for how many more there are.
+fn panel_agents(t: &Task, room: usize, w: usize, now: Now) -> Vec<Line<'static>> {
+    if t.status != "working" || room == 0 {
+        return vec![];
+    }
+    let shown = if t.agents.len() > room { room - 1 } else { t.agents.len() };
+    let line = |a: &bullpen_core::chat::subagents::Subagent| AgentRow {
+        role: a.role.clone(),
+        doing: model::agent_doing(&a.doing),
+        age: model::agent_age(&a.at, now),
+        ..AgentRow::default()
+    };
+    let mut out: Vec<Line> = t.agents[..shown].iter().map(|a| agent_line(&line(a), w)).collect();
+    if shown < t.agents.len() {
+        out.push(Line::from(span(fit(&format!("↳ {} more", t.agents.len() - shown), w), dim())));
+    }
+    out
 }
 
 /// A task's age's style: red once it has needed you STALE seconds, on the tint when selected.
@@ -315,10 +340,11 @@ fn title_line(t: &TaskRow, w: usize, idw: usize, narrow: bool) -> Line<'static> 
     let id = pad(&t.id, idw);
     let gap = if narrow { " " } else { "  " };
     let width_all = w.saturating_sub(5); // from column 3 to the header's right edge
-    let age = &t.age;
+    let (age, slot) = age_slot(t);
+    let age = &age;
     // a ready task's risk, a coloured word before its age
     let risk = t.risk.as_deref();
-    let right = width(age) + risk.map_or(0, |r| width(r) + if age.is_empty() { 0 } else { 2 });
+    let right = slot + risk.map_or(0, |r| width(r) + if slot == 0 { 0 } else { 2 });
     let room = width_all.saturating_sub(idw + width(gap) + if right == 0 { 0 } else { right + 2 });
     let title = fit(&t.title, room);
     let middle = pad(&format!("{gap}{title}"), width_all.saturating_sub(idw + right));
@@ -342,8 +368,30 @@ fn title_line(t: &TaskRow, w: usize, idw: usize, narrow: bool) -> Line<'static> 
             spans.push(span("  ".to_string(), if t.selected { Style::new().bg(TINT) } else { Style::new() }));
         }
     }
-    spans.push(span(age.clone(), age_style));
+    spans.push(span(format!("{age:>slot$}"), age_style));
     Line::from(spans)
+}
+
+/// What a task's row has at its right, and the columns kept for it: its age (or "y / n"
+/// while it's asked about), or a working task's sub-agents' badge in its place, in a slot
+/// as wide as the wider of the two, so the title is cut the same with it or without it.
+fn age_slot(t: &TaskRow) -> (String, usize) {
+    let Some(n) = t.agents.filter(|_| t.asked.is_none()) else { return (t.age.clone(), width(&t.age)) };
+    let slot = width(&t.age).max(width(&model::agents_badge(n.max(1))));
+    (if n > 0 { model::agents_badge(n) } else { t.age.clone() }, slot)
+}
+
+/// A sub-agent's line under the selected task, `w` columns wide on its tint: an arrow,
+/// its role and what it does now, cut to fit, and how long it has run at the right, under
+/// the task's age.
+fn agent_line(a: &AgentRow, w: usize) -> Line<'static> {
+    let tint = |s: Style| if a.selected { s.bg(TINT) } else { s };
+    let room = w.saturating_sub(width(&a.age) + usize::from(!a.age.is_empty()));
+    let words = if a.doing.is_empty() { a.role.clone() } else { format!("{} · {}", a.role, a.doing) };
+    let text = pad(&fit(&format!("↳ {words}"), room), room);
+    let pad_age = format!("{:>1$}", a.age, w - room);
+    let quiet = if a.selected { Style::new() } else { dim() };
+    Line::from(vec![span(text, tint(quiet)), span(pad_age, tint(quiet))])
 }
 
 

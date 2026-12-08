@@ -22,6 +22,7 @@ pub use restart::{parse_args, Args, ExeId};
 
 use crate::edit::LineEdit;
 use crate::model::{self, Action, Config, Item, Look, Prompt, Task};
+use bullpen_core::chat::keeper::Keeper;
 use bullpen_core::fleet::Reader;
 use ratatui::crossterm::event::KeyEvent;
 use std::path::PathBuf;
@@ -107,6 +108,9 @@ pub struct App {
     /// reads the tasks (core's fleet reader, as mission control's): kept between reloads,
     /// it reads a task file again only when it changed
     reader: Reader,
+    /// follows each working task's worker's transcript for its sub-agents (core's
+    /// chat/keeper.rs, as bullpen web's): kept between reloads, it reads on from where it was
+    keeper: Keeper,
     /// the backlog's open items, in list order: the Later group
     pub later: Vec<Item>,
     /// `L`: the Later group shows a row per item, not its one line
@@ -189,6 +193,7 @@ impl App {
             cfg,
             tasks: Vec::new(),
             reader: Reader::default(),
+            keeper: Keeper::new(bullpen_core::chat::projects()),
             later: Vec::new(),
             later_open: false,
             others: Default::default(),
@@ -250,11 +255,12 @@ impl App {
         self.take_select();
     }
 
-    /// Read the settings, the tasks and the backlog, and nothing else (`--render` does
-    /// only this).
+    /// Read the settings, the tasks (with their sub-agents) and the backlog, and nothing
+    /// else (`--render` does only this).
     pub fn read(&mut self) {
         self.cfg = Config::load(&self.dir);
         self.tasks = model::load_tasks(&mut self.reader, &self.dir);
+        model::fill_agents(&mut self.keeper, &self.dir, &mut self.tasks, std::time::SystemTime::now());
         self.later = model::load_later(&self.dir);
     }
 
