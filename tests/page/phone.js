@@ -113,20 +113,16 @@ module.exports = {
     }
   },
 
-  "The ⋯ menu opens whole, with 44 px items, and without Open in Rex; a press outside closes it": async (t) => {
+  "On a phone there's no ⋯ (Open in Rex is the Mac's): Drop is the strip's, and its question is in the strip, whole and uncovered": async (t) => {
     const v = await t.open("#bullpen/BP-26", { size: "narrow" });
-    await v.p.tap("#more");
-    t.is("open", [await v.small("#menu button"), await v.covered("#menu button"),
-      await v.run(() => { const r = document.getElementById("menu").getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })], [[], [], true]);
-    await v.p.touchscreen.tap(150, 350);
-    t.is("closed", await v.top(), "");
-    await v.p.tap("#more");
-    await v.p.tap("#menu [data-act=drop]");
-    t.is("Drop asks", [await v.top(), await v.covered("#confirm button"), await v.sideways()], ["question", [], []]);
-    for (const hash of ["#bullpen/BP-34", "#bullpen/c4"]) {
+    for (const hash of ["#bullpen/BP-34", "#bullpen/c4", "#bullpen/BP-26"]) {
       await v.go(hash);
       t.is(`no ⋯ in ${hash}`, await v.count("#more"), 0);
     }
+    t.is("the strip's buttons", [await v.small("#strip button"), await v.covered("#strip button")], [[], []]);
+    await v.p.tap("#strip [data-act=drop]");
+    t.is("Drop asks", [await v.top(), await v.count("#strip > #confirm"), await v.small("#confirm button"), await v.covered("#confirm button"), await v.sideways()],
+      ["question", 1, [], [], []]);
   },
 
   "A card's options are 50 px or more, and it, code, a table and the screen scroll in their own boxes": async (t) => {

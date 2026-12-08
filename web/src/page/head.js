@@ -1,6 +1,6 @@
 // A thread's header: one bar saying what's shown (its mark, its title, and a small line:
 // its ID, where it stands, the model), whose chat it is (Worker/Reviewer), >_, and the ⋯
-// menu (Open in Rex, Drop). What there is to decide is the strip's (strip.js). Beside the
+// menu (Open in Rex). What there is to decide is the strip's (strip.js). Beside the
 // chief, its Mission (toMissionEl) goes back to the fleet, with what needs you or stopped on it
 // as the sidebar's counts have them, for the sidebar may be hidden; and the chief's >_ there
 // (toView) is its own, for the address is the chat's.
@@ -32,7 +32,7 @@ function header(sel, r) {
     h("div", { class: "head-acts" },
       two ? h("span", { class: "seg", role: "group", "aria-label": "Whose chat", "data-m": "whose" },
         ["worker", "reviewer"].map((w) => h("a", { href: hashOf(sel.repo, sel.id, w, sel.view), "data-m": `whose ${w}`, "aria-current": w === who ? "page" : false }, upper(w)))) : null, // not "": patched in, it would move the rest, and what's moved loses the keyboard
-      h("button", { class: "btn icon-btn", type: "button", "data-m": "term", "aria-pressed": String(term), "aria-label": "The pane's screen",
+      h("button", { class: "btn ghost icon-btn", type: "button", "data-m": "term", "aria-pressed": String(term), "aria-label": "The pane's screen",
         title: term ? "Back to the chat" : "The pane's screen" }, h("span", { class: "mono" }, ">_")),
       moreEl(r)));
 }
@@ -62,24 +62,17 @@ function roleFor(sel, r) {
 }
 
 /** ⋯ and its menu: Open in Rex for an agent that's running (on the Mac: it moves the Rex
- * app), and Drop for a task that has it; null with neither. */
+ * app); null without it. */
 function moreEl(r) {
   const rex = r && MAC && (r.kind === "coordinator" || ["review", "needs", "triage", "working"].includes(r.status));
-  const drop = r && r.kind === "task" && ["todo", "stopped", "ready", "finished"].includes(r.status);
-  const items = [
-    rex ? actBtn(r, "Open in Rex", "go", "", "bullpen go --switch: the Rex app shows its pane") : "",
-    drop ? actBtn(r, "Drop", "drop", "danger") : ""].filter(Boolean);
-  if (!items.length) return null;
-  for (const b of items) {
-    b.setAttribute("role", "menuitem");
-    b.setAttribute("tabindex", "-1");
-  }
-  const dropping = runningOn(r) === "drop";
+  if (!rex) return null;
+  const item = actBtn(r, "Open in Rex", "go", "", "bullpen go --switch: the Rex app shows its pane");
+  item.setAttribute("role", "menuitem");
+  item.setAttribute("tabindex", "-1");
   return h("div", { class: "more", "data-m": "more" },
-    h("button", { class: "btn ghost icon-btn", type: "button", id: "more", "data-m": "more-btn", title: dropping ? DOING.drop : "More",
-      "aria-label": dropping ? `More (${DOING.drop})` : "More", "aria-haspopup": "menu", "aria-expanded": String(menuOn), "aria-controls": "menu" },
-      dropping ? mark("working") : svg(ICON.more)),
-    h("div", { class: "menu", id: "menu", role: "menu", "aria-label": "More", hidden: !menuOn }, items));
+    h("button", { class: "btn ghost icon-btn", type: "button", id: "more", "data-m": "more-btn", title: "More",
+      "aria-label": "More", "aria-haspopup": "menu", "aria-expanded": String(menuOn), "aria-controls": "menu" }, svg(ICON.more)),
+    h("div", { class: "menu", id: "menu", role: "menu", "aria-label": "More", hidden: !menuOn }, item));
 }
 
 // ---------- drawing it again ----------

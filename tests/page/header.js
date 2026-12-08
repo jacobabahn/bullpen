@@ -12,16 +12,16 @@ const THREADS = {
   "#bullpen/c4": [[], ["go"]],
   "#orchard/c1": [[], ["go"]], // blocked: any coordinator has it, whatever its state
   "#bullpen/BP-31": [[], ["go"]],
-  "#bullpen/BP-28": [["diff", "resume"], ["drop"], "Its agent exited"],
-  "#bullpen/BP-26": [["diff", "tour", "accept"], ["drop"], "Medium risk8 files, +475 −207Local branch"],
-  "#bullpen/BP-26/reviewer": [["diff", "tour", "accept"], ["drop"], "Medium risk8 files, +475 −207Local branch"],
-  "#bullpen/BP-25": [["diff", "tour", "accept"], ["drop"], "High risk8 files, +475 −207Pull request #16"],
-  "#bullpen/BP-23": [["diff", "accept"], ["drop"], "1 file, +3 −0"],
-  "#bullpen/BP-33": [["diff", "tour"], ["go"], "Full review on round 1 of 2"],
+  "#bullpen/BP-28": [["diff", "drop", "resume"], [], "StoppedIts agent exited"],
+  "#bullpen/BP-26": [["diff", "tour", "drop", "accept"], [], "ReadyMedium risk8 files, +475 −207Local branch"],
+  "#bullpen/BP-26/reviewer": [["diff", "tour", "drop", "accept"], [], "ReadyMedium risk8 files, +475 −207Local branch"],
+  "#bullpen/BP-25": [["diff", "tour", "drop", "accept"], [], "ReadyHigh risk8 files, +475 −207Pull request #16"],
+  "#bullpen/BP-23": [["diff", "drop", "accept"], [], "Finished1 file, +3 −0"],
+  "#bullpen/BP-33": [["diff", "tour"], ["go"], "In reviewFull review on round 1 of 2"],
   "#bullpen/BP-34": [[], ["go"]],
   "#bullpen/BP-37": [[], ["go"]],
-  "#bullpen/BP-35": [["start"], ["drop"], "Started by itself (L4). Waits on BP-33"],
-  "#bullpen/BP-38": [["start"], ["drop"], "Not started"],
+  "#bullpen/BP-35": [["drop", "start"], [], "QueuedStarted by itself (L4). Waits on BP-33"],
+  "#bullpen/BP-38": [["drop", "start"], [], "QueuedNot started"],
   "#bullpen/BP-30": [[], []],
 };
 
@@ -88,7 +88,7 @@ module.exports = {
       ["BP-23", press("#strip [data-act=accept]", yes), "bullpen/BP-23/accept {}"],
       ["BP-28", press("#strip [data-act=resume]"), "bullpen/BP-28/resume {}"], ["BP-28", key("r"), "bullpen/BP-28/resume {}"],
       ["BP-35", press("#strip [data-act=start]"), "bullpen/BP-35/start {}"], ["BP-35", key("s"), "bullpen/BP-35/start {}"],
-      ["BP-26", press("#more", "#menu [data-act=drop]", yes), "bullpen/BP-26/drop {}"], ["BP-26", key("d", "y"), "bullpen/BP-26/drop {}"],
+      ["BP-26", press("#strip [data-act=drop]", yes), "bullpen/BP-26/drop {}"], ["BP-26", key("d", "y"), "bullpen/BP-26/drop {}"],
       ["BP-33/reviewer", press("#more", "#menu [data-act=go]"), 'bullpen/BP-33/go {"who":"reviewer"}'],
       ["c4", press("#more", "#menu [data-act=go]"), 'bullpen/c4/go {"who":"worker"}'],
     ]) {
@@ -123,16 +123,15 @@ module.exports = {
     }
   },
 
-  "A drop the worktree refuses asks again, to drop anyway, with the reason; dropping says so on ⋯ too": async (t) => {
+  "A drop the worktree refuses asks again in the strip, to drop anyway, with the reason; dropping says so on its button": async (t) => {
     const v = await t.open("#bullpen/BP-28", { stage: SLOW });
-    await v.click("#more");
-    await v.click("#menu [data-act=drop]");
+    await v.click("#strip [data-act=drop]");
     await v.click("[data-confirm=yes]");
-    await v.sees("on ⋯", () => [document.getElementById("more").title, !!document.querySelector("#more .spin")], ["Dropping…", true]);
+    await v.sees("on Drop", () => [document.querySelector("#strip [data-act=drop]").textContent, !!document.querySelector("#strip [data-act=drop] .spin")], ["Dropping…", true]);
     await v.sees("it's running", () => (act.running.get("bullpen/BP-28") || {}).id, "1.7");
     await v.send("done", { act: "1.7", repo: "bullpen", task: "BP-28", action: "drop", ok: false, error: "uncommitted changes", force: true });
-    t.is("what it asks", [await v.text("#confirm h4"), await v.text("#confirm .bad"), await v.run(() => document.getElementById("confirm").matches(".risky"))],
-      ["BP-28: Discard uncommitted changes?", "uncommitted changes", true]);
+    t.is("what it asks", [await v.text("#confirm .ask"), await v.text("#confirm .bad"), await v.run(() => document.getElementById("confirm").matches(".strip.risky"))],
+      ["Discard uncommitted changes?", "uncommitted changes", true]);
     await v.click("[data-confirm=yes]");
     await v.sees("with force", () => stage.posts[1], 'bullpen/BP-28/drop {"force":true}');
   },
@@ -156,19 +155,19 @@ module.exports = {
 
   // ---------- the menu ----------
   "⋯ opens on its first item, by a press, Enter, Space or ↓, and closes on Esc, Tab, Shift+Tab, ⋯ again, a press outside, ⌘K, the list, >_ or another task": async (t) => {
-    const v = await t.open("#bullpen/BP-26");
+    const v = await t.open("#bullpen/BP-33");
     for (const open of ["click", "Enter", "Space", "ArrowDown"]) {
       await v.focus("#more");
       await (open === "click" ? v.click("#more") : v.key(open));
-      t.is(`by ${open}`, [await menu(v), await v.at()], [true, "drop"]);
+      t.is(`by ${open}`, [await menu(v), await v.at()], [true, "go"]);
       await v.key("Escape");
       t.is("Esc goes back to ⋯", [await menu(v), await v.at()], [false, "more-btn"]);
     }
     for (const [how, does, at] of [["Shift+Tab", (x) => x.key("Shift+Tab"), "more-btn"], ["Tab", (x) => x.key("Tab"), null], ["⋯", (x) => x.click("#more"), null],
       ["a press outside", (x) => x.p.mouse.click(700, 400), null],
       ["⌘K", (x) => x.key("Control+k"), "pal-in"], ["the list", (x) => x.key("?"), null], [">_", (x) => x.click('.head [data-m="term"]'), null],
-        ["another task", (x) => x.go("#bullpen/BP-25"), null]]) {
-      const w = await t.open("#bullpen/BP-26");
+        ["another task", (x) => x.go("#bullpen/BP-34"), null]]) {
+      const w = await t.open("#bullpen/BP-33");
       await w.click("#more");
       t.is(`open, before ${how}`, await menu(w), true);
       await does(w);
@@ -181,71 +180,74 @@ module.exports = {
   },
 
   "Shift+Tab from ⋯ goes on back, with its menu open or not": async (t) => {
-    const v = await t.open("#bullpen/BP-26");
+    const v = await t.open("#bullpen/BP-33");
     await v.focus("#more");
     await v.key("Shift+Tab");
     t.is("closed", await v.at(), "term");
-    await v.run(() => { act.running.set("bullpen/BP-26", { action: "accept", id: "1", early: [] }); drawHead(); });
+    await v.run(() => { act.running.set("bullpen/BP-33", { action: "tour", id: "1", early: [] }); drawHead(); });
     await v.click("#more");
     t.is("open with nothing to press: on ⋯", [await menu(v), await v.at()], [true, "more-btn"]);
     await v.key("Shift+Tab");
     t.is("open", [await menu(v), await v.at()], [false, "term"]);
   },
 
-  "In the menu only d works as a letter; Enter chooses, and Esc at Drop's question goes back to ⋯": async (t) => {
-    const v = await t.open("#bullpen/BP-26");
-    for (const k of "avgnjsriy") {
+  "In the menu no letter works": async (t) => {
+    const v = await t.open("#bullpen/BP-33");
+    for (const k of "advgnjsriy") {
       await v.click("#more");
       await v.key(k);
-      t.is(k, [await menu(v), await v.top(), await v.at(), await v.hash()], [true, "menu", "drop", "#bullpen/BP-26"]);
+      t.is(k, [await menu(v), await v.top(), await v.at(), await v.hash(), await v.posts()], [true, "menu", "go", "#bullpen/BP-33", []]);
       await v.key("Escape");
-    }
-    for (const k of ["d", "Enter"]) {
-      await v.click("#more");
-      await v.key(k);
-      t.is(`${k} asks`, [await menu(v), await v.top(), await v.posts()], [false, "question", []]);
-      await v.key("Escape");
-      t.is("and back", [await v.top(), await v.at()], ["", "more-btn"]);
     }
   },
 
-  "A snapshot leaves the menu open and the keyboard in it; when its item goes, the keyboard is on what's there, and with nothing left ⋯ goes": async (t) => {
-    const v = await t.open("#bullpen/BP-26");
+  "A snapshot leaves the menu open and the keyboard in it; with nothing left in it ⋯ goes": async (t) => {
+    const v = await t.open("#bullpen/BP-33");
     await v.click("#more");
     await v.run(() => { window.was = document.activeElement; });
     await v.snapshot(fleet());
     t.is("the same", [await menu(v), await v.run(() => document.activeElement === window.was)], [true, true]);
-    await v.task("BP-26", { status: "review" });
-    t.is("Drop went", [await menu(v), await v.at()], [true, "go"]);
-    await v.task("BP-26", { status: "done" });
+    await v.task("BP-33", { status: "done" });
     t.is("nothing left", [await v.count("#more"), await v.at()], [0, "page"]);
     await v.key("k");
     t.is("and the letters work", (await v.at()) !== "page", true);
   },
 
-  "Open in Rex closes the menu, goes back to ⋯ and posts once; while an action runs the menu opens on ⋯ with Drop off, and Esc closes it": async (t) => {
+  "Open in Rex closes the menu, goes back to ⋯ and posts once; while an action runs the menu opens on ⋯ with it off, and Esc closes it": async (t) => {
     const v = await t.open("#bullpen/c4");
     await v.click("#more");
     await v.key("Enter");
     await v.sees("Open in Rex", () => stage.posts, ['bullpen/c4/go {"who":"worker"}']);
     t.is("after it", [await menu(v), await v.at()], [false, "more-btn"]);
-    const w = await t.open("#bullpen/BP-26", { stage: SLOW });
-    await w.key("a", "y");
-    await w.sees("running", () => document.querySelector("#menu [data-act=drop]").disabled, true);
+    const w = await t.open("#bullpen/BP-33");
+    await w.run(() => { act.running.set("bullpen/BP-33", { action: "tour", id: "1", early: [] }); drawHead(); });
+    t.is("running", await w.run(() => document.querySelector("#menu [data-act=go]").disabled), true);
     await w.click("#more");
     t.is("the menu", [await menu(w), await w.at()], [true, "more-btn"]);
     await w.key("Escape");
     t.is("Esc", await menu(w), false);
   },
 
-  "A question is in the board's words, red only when it's risky": async (t) => {
+  "A question is in the board's words, in the strip in place of its buttons; its edge green, or red on a red wash when it's risky": async (t) => {
     const v = await t.open("#bullpen/BP-26");
-    for (const [key, words, red] of [["a", "BP-26: Accept and merge into main?", false], ["d", "BP-26: Drop it?", true]]) {
+    const look = () => {
+      const token = (name) => { const e = document.body.appendChild(document.createElement("i")); e.className = "probe"; e.style.color = `var(${name})`; const c = getComputedStyle(e).color; e.remove(); return c; };
+      const s = getComputedStyle(document.getElementById("confirm"));
+      return [s.backgroundColor === token("--red-wash") ? "red wash" : s.backgroundColor === token("--raised") ? "raised" : s.backgroundColor,
+        s.borderTopColor === token("--line-2") ? "plain edge" : "tinted edge"];
+    };
+    for (const [key, words, red, verb] of [["a", "Accept and merge into main?", false, "Accept"], ["d", "Drop it?", true, "Drop"]]) {
       await v.key(key);
-      t.is(key, [await v.text("#confirm h4"), await v.run(() => document.getElementById("confirm").matches(".risky")), await v.count("#confirm .btn.red")],
-        [words, red, red ? 1 : 0]);
+      t.is(key, [await v.text("#confirm .ask"), await v.run(() => document.getElementById("confirm").matches("#strip > .strip.asking")),
+        await v.run(() => document.getElementById("confirm").matches(".risky")), await v.count("#confirm .btn.red"), await v.count("#strip [data-act]"),
+        await v.text("#confirm [data-confirm=yes]"), await v.count(".confirm")], [words, true, red, red ? 1 : 0, 0, verb, 0]);
+      await v.sees(`${key}: its look`, look, [red ? "red wash" : "raised", "tinted edge"]);
       await v.key("Escape");
+      t.is(`${key}: Esc puts the buttons back, and the keyboard`, [await v.count("#confirm"), await v.count("#strip [data-act]"), await v.at()], [0, 4, "page"]);
     }
+    await v.click("#strip [data-act=drop]");
+    await v.key("Escape");
+    t.is("pressed, Esc puts the keyboard back on it", await v.at(), "drop");
   },
 
   // ---------- >_, Worker/Reviewer ----------

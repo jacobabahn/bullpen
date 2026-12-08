@@ -1,10 +1,9 @@
-// Acting from the page: the task's actions and the confirms they ask first, and what
-// the person presses and types. Each action posts to the server, which runs the board's
-// bullpen command for it (act.rs): a quick one answers with what it said; a slow one
-// (accept, drop, start, resume, tour, sending a tour's comments) answers at once, its mark
-// spins, and what it said comes as a `done` event. The prompt cards are in cards.js, the
-// composer in composer.js, what both send in sends.js, the Diff drawer in drawers.js, the
-// Tour in tour.js.
+// Acting from the page: the task's actions, and what the person presses and types. Each
+// action posts to the server, which runs the board's bullpen command for it (act.rs): a
+// quick one answers with what it said; a slow one (accept, drop, start, resume, tour,
+// sending a tour's comments) answers at once, its mark spins, and what it said comes as a
+// `done` event. The prompt cards are in cards.js, the composer in composer.js, what both
+// send in sends.js, the confirm in confirm.js, the Diff drawer in drawers.js, the Tour in tour.js.
 "use strict";
 
 const act = {
@@ -128,7 +127,7 @@ function finished(d) {
   toast(d.ok ? d.said || `${d.task}: done` : `${d.task}: ${d.error}`, !d.ok);
   const sel = lanes.main.sel;
   if (sel && keyOfTask(sel) === k) {
-    if (d.action === "drop" && d.force) askFirst("drop", sel, { force: true, error: d.error });
+    if (d.action === "drop" && d.force) askFirst("drop", sel, { force: true, error: d.error, at: "strip" });
     const tour = act.drawer && act.drawer.kind === "tour";
     if (d.action === "tour" && tour) readTour(false);
     if (d.action === "send" && tour) d.ok ? closeDrawer() : readTour(false); // sent: back to the chat, where it's working again
@@ -170,7 +169,7 @@ function overlay(id, el) {
   else if (old) old.remove();
 }
 
-// ----- the task's actions (their buttons are the strip's and the header's ⋯) -----
+// ----- the task's actions (their buttons are the strip's, and Open in Rex the header's ⋯) -----
 /** Run an action on the chat the main part shows, or on `on` ({repo, id}: a row of Mission's, the chief). */
 async function run(action, body, on) {
   const sel = on || lanes.main.sel;
@@ -206,111 +205,11 @@ function onAction(action) {
   if (!sel) return;
   if (action === "diff" || action === "tour") return openDrawer(action);
   if (action === "accept" || action === "drop") {
-    askFirst(action, sel);
+    askFirst(action, sel, { at: "strip" });
     return drawConfirm();
   }
   if (action === "go") return void run("go", { who: sel.who });
   run(action);
-}
-
-// ----- the confirm, in the board's words (bullpen_core::confirm, on each task) -----
-const READ = 1000; // how long a question that changed is there before a key says yes to it
-
-/** Ask before an accept or a drop of the task shown (or of a row of Mission's): the
- * question is that task's, as it is now ({action, key, t, where, status, force, error}),
- * asked where the page is, and the keyboard goes back (`from`) to where it was. `drawn` is what it says, `changed` when that last changed while it showed,
- * `downs` when the Space or Enter that's down on its yes went down, by key (keys.js). */
-function askFirst(action, sel, more) {
-  const r = rowFor(sel);
-  const from = act.confirm ? act.confirm.from : placeNow();
-  act.confirm = { action, key: keyOfTask(sel), t: aimOf(sel), where: whereNow(), status: r && r.status, from, drawn: "", changed: -Infinity, downs: new Map(), ...more };
-}
-
-/** The question, or null once it's not to be asked: the page has gone elsewhere, or its
- * task isn't as it was when it was asked (ready, say). */
-function confirmEl() {
-  const c = act.confirm, r = c.where === whereNow() && rowFor(c.t);
-  const all = r && (c.force || r.status === c.status) && r.confirm;
-  const q = all && (c.force ? all.force : c.action === "accept" ? all.accept : all.drop);
-  if (!q || !q.ask) return null;
-  const verb = c.force ? "Drop anyway" : c.action === "drop" ? "Drop" : r.status === "finished" ? "Close" : "Accept";
-  return h("div", { class: q.risky ? "confirm on risky" : "confirm on", id: "confirm", role: "dialog", "aria-label": `${verb} ${r.id}` },
-    h("h4", {}, `${r.id}: ${q.ask}`),
-    c.error ? h("p", { class: "bad" }, c.error) : "",
-    h("p", {}, r.title),
-    h("div", { class: "row-b" },
-      h("button", { class: "btn", type: "button", "data-confirm": "no" }, "Cancel"),
-      h("button", { class: q.risky ? "btn red" : "btn go", type: "button", "data-confirm": "yes" }, verb)));
-}
-
-/** All a question says: itself, and the task's risk and its review's verdict. */
-function saidBy(el) {
-  const { risk: level, review } = rowFor(act.confirm.t).task;
-  return el.outerHTML + JSON.stringify([level, review && review.verdict]);
-}
-
-function drawConfirm() {
-  const c = act.confirm, old = $("confirm");
-  if (!c) return overlay("confirm", null);
-  const el = confirmEl();
-  if (!el) return closeConfirm();
-  const said = saidBy(el), first = !c.drawn;
-  if (!first && said !== c.drawn) unread();
-  c.drawn = said;
-  if (old && el.outerHTML === old.outerHTML) return; // as it is: keep its focus
-  const on = document.activeElement, was = old && old.contains(on) ? on.dataset.confirm : "";
-  overlay("confirm", el);
-  // one that asks by itself (to drop anyway) isn't answered by the next Enter; nor does one take what's being typed
-  const typing = (c.force && typedInto(on)) || typingOn(performance.now());
-  if (first || !old) typing || el.querySelector(`[data-confirm=${c.force ? "no" : "yes"}]`).focus();
-  else if (was) el.querySelector(`[data-confirm=${was}]`).focus();
-}
-
-/** What the question says may not have been read: a key says yes to it in a moment. */
-function unread() {
-  act.confirm.changed = performance.now();
-}
-/** Is a press made then too soon after the question changed to be an answer to it? */
-const tooSoon = (at) => at - act.confirm.changed < READ;
-/** When a press of yes that isn't the mouse's was made: when its key went down, so one that
- * was waiting behind a redraw is too soon, and a Space held over it; a screen reader's has no
- * key. With both down the click is the Enter's, which clicks as it goes down; the earlier
- * says when, so nothing pressed meanwhile makes a held Space an answer. */
-function pressedAt(e) {
-  const { downs } = act.confirm, key = ["Enter", " "].find((k) => downs.has(k));
-  const at = key ? Math.min(...downs.values()) : e.timeStamp;
-  downs.delete(key);
-  return at;
-}
-
-function closeConfirm() {
-  const c = act.confirm;
-  act.confirm = null;
-  letGo($("confirm"));
-  drawConfirm();
-  c.from();
-}
-
-/** y: yes to the question on screen, for the task it names, as it was read. Never to drop
- * anyway, and not while the page may not know how things are. */
-function sayYes(e) {
-  const c = act.confirm;
-  if (c.force || !live || act.running.has(c.key) || tooSoon(e.timeStamp)) return false;
-  confirmed(true);
-  return true;
-}
-
-function confirmed(yes) {
-  const c = act.confirm, el = c && confirmEl();
-  if (!c) return;
-  const asked = el && saidBy(el) === c.drawn; // what's on screen is still what there is to answer
-  closeConfirm();
-  if (!yes || !asked) return;
-  if (c.action === "accept" && act.drawer && act.drawer.kind === "tour") closeDrawer(); // accepted from its end
-  const on = c.where === "mission" ? c.t : undefined;
-  if (c.ask) run("yes", undefined, { repo: "", id: c.ask, ask: true });
-  else if (c.force) run("drop", { force: true }, on);
-  else run(c.action, undefined, on);
 }
 
 // ----- what the person does -----

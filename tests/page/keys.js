@@ -6,7 +6,7 @@ const { fleet, blocked, task, repo } = require("./data.js");
 const { rowOf, foldOf } = require("./lib.js");
 
 const ACCEPT = "bullpen/BP-26/accept {}";
-const asked = (v) => v.run(() => { const h = document.querySelector("#confirm h4"); return h && h.textContent; });
+const asked = (v) => v.run(() => { const h = document.querySelector("#confirm .ask"); return h && h.textContent; });
 /** A needs task whose coordinator asks, in the chat: a card with a reply line. */
 const asks = () => {
   const f = fleet();
@@ -110,7 +110,7 @@ module.exports = {
     const v = await t.open("#bullpen/BP-26");
     await v.focus(rowOf("BP-25"));
     await v.key("a");
-    t.is("what it asks", await asked(v), "BP-26: Accept and merge into main?");
+    t.is("what it asks", await asked(v), "Accept and merge into main?");
   },
 
   "While the page is Reconnecting no letter acts, and y waits for it to pass": async (t) => {
@@ -152,7 +152,7 @@ module.exports = {
     const v = await t.open("#bullpen/BP-26");
     t.is("the tooltips", await v.run(() => Object.fromEntries([...document.querySelectorAll("#strip [data-act], #menu [data-act]")].map((e) => [e.dataset.act,
       [e.title, e.getAttribute("aria-keyshortcuts")]]))),
-      { drop: ["Key: d", "d"], diff: ["Key: v", "v"], tour: ["Key: g", "g"], accept: ["Key: a", "a"] });
+      { diff: ["Key: v", "v"], tour: ["Key: g", "g"], drop: ["Key: d", "d"], accept: ["Key: a", "a"] });
     t.is("not listed", await v.run(() => [...Object.keys(ACT_KEYS),
       ...Object.keys(SIDE_KEYS)].filter((k) => !KEYS.some(([, keys]) => keys.some(([ks]) => ks.split(" ").includes(k))))), []);
   },
@@ -161,9 +161,9 @@ module.exports = {
   "Accept takes two keys: a only asks, y says yes, once; under a question only y, Esc and ? work": async (t) => {
     const v = await t.open("#bullpen/BP-26");
     await v.key("a");
-    t.is("a", [await asked(v), await v.posts()], ["BP-26: Accept and merge into main?", []]);
+    t.is("a", [await asked(v), await v.posts()], ["Accept and merge into main?", []]);
     await v.key("a", "d", "v", "j", "n", "i");
-    t.is("other letters", [await asked(v), await v.at(), await v.hash()], ["BP-26: Accept and merge into main?", "question yes", "#bullpen/BP-26"]);
+    t.is("other letters", [await asked(v), await v.at(), await v.hash()], ["Accept and merge into main?", "question yes", "#bullpen/BP-26"]);
     await v.key("y", "y");
     await v.sees("y, twice", () => stage.posts, [ACCEPT]);
     const w = await t.open("#bullpen/BP-26");
@@ -232,7 +232,7 @@ module.exports = {
     const done = { act: "1.7", repo: "bullpen", task: "BP-28", action: "drop", ok: false, error: "uncommitted changes", force: true };
     const v = await refused();
     await v.send("done", done);
-    t.is("it asks, on Cancel", [await asked(v), await v.at()], ["BP-28: Discard uncommitted changes?", "question no"]);
+    t.is("it asks, on Cancel", [await asked(v), await v.at()], ["Discard uncommitted changes?", "question no"]);
     await v.key("y");
     t.is("y", [await v.top(), (await v.posts()).length], ["question", 1]);
     await v.key("Enter");
@@ -259,10 +259,6 @@ module.exports = {
     await hold(v, "Enter");
     t.is("a held Enter on Accept only asks", [await v.top(), await v.posts()], ["question", []]);
     await v.key("Escape");
-    await v.focus("#more");
-    await hold(v, "Enter");
-    t.is("on ⋯ it only opens the menu", await v.top(), "menu");
-    await v.key("Escape");
     await hold(v, "?");
     t.is("a held ? opens the list", await v.top(), "list");
     await v.key("Escape");
@@ -270,6 +266,10 @@ module.exports = {
     await hold(v, "n");
     await v.sees("a held n goes to one", (h) => location.hash !== h, true, was);
     t.is("the next only", await v.hash(), "#bullpen/BP-23");
+    await v.go("#bullpen/BP-33");
+    await v.focus("#more");
+    await hold(v, "Enter");
+    t.is("on ⋯ it only opens the menu", await v.top(), "menu");
   },
 
   "Letters do nothing with ctrl, alt or ⌘ held, while composing, in a text field, or while ⌘K is open": async (t) => {
@@ -335,7 +335,7 @@ module.exports = {
   },
 
   "An answer moves the cursor of no one who has gone elsewhere meanwhile": async (t) => {
-    for (const [how, goes] of [["a click", (v) => v.click("#more")], ["Esc", (v) => v.key("Escape")], ["j", (v) => v.key("Escape", "j")]]) {
+    for (const [how, goes] of [["a click", (v) => v.click(".head-title")], ["Esc", (v) => v.key("Escape")], ["j", (v) => v.key("Escape", "j")]]) {
       for (const answer of [{ ok: true, said: "" }, { ok: false, error: "No." }]) {
         const v = await t.open("#bullpen/BP-26", { stage: { holding: "act", answer } });
         await v.key("i");
@@ -451,9 +451,9 @@ module.exports = {
     await v.key("Escape");
     t.is("from the box, by a click: not the box", (await v.at()) === "say", false);
     await v.focus("#say");
-    await v.click("#more");
+    await v.click("#strip [data-act=drop]");
     await v.key("Escape");
-    t.is("from the box, by ⋯", await v.at(), "more-btn");
+    t.is("from the box, by Drop", await v.at(), "drop");
   },
 
   "A drawer has the keyboard when it opens, and again after ⌘K, the list, a redraw or going to >_, so the arrows scroll it": async (t) => {
