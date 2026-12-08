@@ -1,4 +1,4 @@
-"""What the tests share: fake `rex` and `gh` (tests/fakes, in Rust), and a project with a
+"""What the tests share: fake `rex`, `gh` and `t3` (tests/fakes, in Rust), and a project with a
 local bare repo as origin.
 
 Run the tests: python3 tests/run.py (or python3 -m unittest discover -s tests).
@@ -78,7 +78,7 @@ def odd_name(stem):
             return name
 
 
-FAKES = ("fake-rex", "fake-gh")  # in target/, where tests/run.py puts them
+FAKES = ("fake-rex", "fake-gh", "fake-t3")  # in target/, where tests/run.py puts them
 
 
 def stamped(name, source, programs):
@@ -101,7 +101,7 @@ def web_built():
 
 
 def fakes_built():
-    """Are the fake rex and gh (target/fake-rex, target/fake-gh) built from their source as it is?"""
+    """Are the fake rex, gh and t3 (target/fake-rex, target/fake-gh, target/fake-t3) built from their source as it is?"""
     return stamped("fakes", fakes_source_hash(), FAKES)
 
 
@@ -256,7 +256,7 @@ class BullpenTest(unittest.TestCase):
         self.addCleanup(wait_for_jobs, self, running, self.held)  # before either: they write in the folder
         fake = self.tmp / "fake"
         fake.mkdir()
-        for name in ("rex", "gh"):  # tests/fakes, built by tests/run.py
+        for name in ("rex", "gh", "t3"):  # tests/fakes, built by tests/run.py
             (fake / name).symlink_to(ROOT / "target" / f"fake-{name}")
         self.fake = fake
         copy_project(self.tmp)
@@ -270,6 +270,7 @@ class BullpenTest(unittest.TestCase):
         self.env = {**os.environ, "BULLPEN_STATE": str(self.tmp / "state"), "BULLPEN_BOARD": str(board),
                     "BULLPEN_NO_BUILD": "1",
                     "BULLPEN_REX": str(fake / "rex"), "BULLPEN_GH": str(fake / "gh"),
+                    "BULLPEN_T3": str(fake / "t3"), "T3CODE_HOME": str(self.tmp / "t3home"),
                     "FAKE_DIR": str(fake), "REX_BLOCK": "me",
                     "XDG_CONFIG_HOME": str(self.tmp / "xdg"),
                     # Claude Code's scratch folders (cli/src/claude_tmp.rs): the test's own, never the real /tmp

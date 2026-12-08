@@ -1,0 +1,141 @@
+"""bullpen's agents in T3 Code (docs/acp.md): the mirror that gives each worker and
+coordinator a T3 thread and a T3 run per turn, through a fake t3 (tests/fakes/src/t3.rs),
+and `bullpen acp` itself as T3 runs it, over stdio. The protocol's cases in detail are
+Rust's (cli/src/acp/tests/)."""
+
+import json
+import re
+import subprocess
+
+from support import BULLPEN, BullpenTest, setUpModule, tearDownModule  # noqa: F401
+
+CHAT = "0b7e4d8e-0d55-4b8a-9d55-3d0e6c0a1f00"
+AT = "2026-12-08T10:00:00.000Z"
+
+
+def typed(uuid, text):
+    return {"type": "user", "uuid": uuid, "timestamp": AT, "message": {"content": text}}
+
+
+def said(uuid, text):
+    return {"type": "assistant", "uuid": uuid, "timestamp": AT,
+            "message": {"id": f"m-{uuid}", "content": [{"type": "text", "text": text}]}}
+
+
+def stop(uuid):
+    return {"type": "system", "subtype": "stop_hook_summary", "uuid": uuid, "timestamp": AT}
+
+
+def turn(n, opener, end=True):
+    records = [typed(f"in{n}", opener), said(f"said{n}", f"Turn {n} done.")]
+    return records + ([stop(f"stop{n}")] if end else [])
+
+
+class AcpTest(BullpenTest):
+    def setUp(self):
+        super().setUp()
+        self.env["CLAUDE_CONFIG_DIR"] = str(self.tmp / "claude")
+        self.env["BULLPEN_T3_WAIT"] = "1"
+
+    def t3_calls(self):
+        log = self.fake / "t3.log"
+        return [json.loads(l) for l in log.read_text().splitlines()] if log.exists() else []
+
+    def sends(self):
+        return [c[3] for c in self.t3_calls() if c[:2] == ["thread", "send"]]
+
+    def worker(self):
+        """A started task with t3_view on, its conversation recorded: its ID and block."""
+        self.bp("config", "--t3-view", "on")
+        tid = self.start_task()
+        f = next((self.tmp / "state").rglob(f"tasks/{tid}.json"))
+        f.write_text(json.dumps({**json.loads(f.read_text()), "chat": CHAT}))
+        return tid, self.block(tid)
+
+    def write(self, tid, *records):
+        cwd = self.show(tid)["worktree"]
+        folder = self.tmp / "claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", cwd)
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / f"{CHAT}.jsonl").open("a") as f:
+            f.writelines(json.dumps(r) + "\n" for r in records)
+
+    def t3_json(self):
+        return json.loads(next((self.tmp / "state").rglob("t3.json")).read_text())["agents"]
+
+
+class MirrorTest(AcpTest):
+    def test_with_t3_view_off_nothing_reaches_t3(self):
+        tid = self.start_task()
+        self.bp("_event", self.block(tid), "working", "", "")
+        self.assertEqual(self.t3_calls(), [])
+        self.assertEqual(list((self.tmp / "state").rglob("t3.json")), [])
+
+    def test_a_coordinator_and_a_worker_get_a_thread_each_and_a_turn_a_run_once(self):
+        """Once, though the turn's events and the mirror's job come again."""
+        tid, blk = self.worker()
+        starts = [c for c in self.t3_calls() if c[:2] == ["thread", "start"]]
+        self.assertEqual([c[3] for c in starts], ["[bullpen attach c1]", f"[bullpen attach {tid}]"])
+        start = starts[1]
+        self.assertEqual(start[2], str(self.repo.resolve()))
+        self.assertEqual(start[start.index("--provider") + 1], "bullpen")
+        self.assertEqual(start[start.index("--title") + 1], f"{tid} · Fix the thing")
+        self.assertIn("--json", start)
+        self.assertEqual(self.t3_json()[tid]["thread"], "thread-2")
+        self.write(tid, *turn(1, "Coordinator: rebase on main\nthen run the tests", end=False))
+        self.bp("_event", blk, "working", "", "")
+        self.bp("_event", blk, "working", "", "Reading")
+        self.bp("_t3", tid)
+        self.assertEqual(self.sends(), [f"[bullpen {tid}] coordinator: rebase on main"])
+        self.assertEqual(self.t3_calls()[-1][2], "thread-2")
+
+    def test_while_t3_is_away_nothing_waits_and_its_return_catches_up(self):
+        """T3 back, its provider check starts `bullpen acp`, which makes the threads missing;
+        turns missed with none going on get one catch-up, sent once."""
+        (self.fake / "t3_away").write_text("")
+        tid, blk = self.worker()
+        self.write(tid, *turn(1, "Coordinator: one"), *turn(2, "Coordinator: two"))
+        self.bp("_event", blk, "working", "", "")
+        self.assertEqual(self.t3_calls(), [])
+        (self.fake / "t3_away").unlink()
+        p = subprocess.run([str(BULLPEN), "acp"], cwd=self.tmp, env=self.env, input="", text=True,
+                           capture_output=True, pass_fds=(self.held,))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        starts = [c[3] for c in self.t3_calls() if c[:2] == ["thread", "start"]]
+        self.assertEqual(starts, ["[bullpen attach c1]", f"[bullpen attach {tid}]"])
+        self.assertEqual(self.sends(), [], "a new thread's attach shows the turns so far")
+        self.write(tid, *turn(3, "Coordinator: three"))
+        self.bp("_t3", "--all")
+        self.bp("_t3", "--all")
+        self.assertEqual(len(self.sends()), 1)
+        self.assertRegex(self.sends()[0], rf"^\[bullpen catch-up {tid}: 3 turns since .+\]$")
+
+
+class ServeTest(AcpTest):
+    def rpc(self, *messages):
+        """Run `bullpen acp` in the repo, as T3 does, with these messages: every line it wrote."""
+        lines = "".join(json.dumps({"jsonrpc": "2.0", **m}) + "\n" for m in messages)
+        p = subprocess.run([str(BULLPEN), "acp"], cwd=self.repo, env=self.env, input=lines, text=True,
+                           capture_output=True, pass_fds=(self.held,), timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return [json.loads(l) for l in p.stdout.splitlines()]
+
+    def test_an_attach_over_stdio_replays_the_workers_turns(self):
+        tid, _ = self.worker()
+        self.write(tid, *turn(1, "Coordinator: look at the login"))
+        out = self.rpc(
+            {"id": 1, "method": "initialize", "params": {"protocolVersion": 2, "clientCapabilities": {}}},
+            {"id": 2, "method": "session/new", "params": {"cwd": str(self.repo), "mcpServers": []}},
+        )
+        sid = out[1]["result"]["sessionId"]
+        attach = {"type": "text", "text": f"<user_request>\n[bullpen attach {tid}]\n</user_request>"}
+        out = self.rpc(
+            {"id": 3, "method": "session/new", "params": {"cwd": str(self.repo), "mcpServers": []}},
+            {"id": 4, "method": "session/prompt", "params": {"sessionId": sid, "prompt": [attach]}},
+        )
+        updates = [m["params"]["update"] for m in out if m.get("method") == "session/update"]
+        said_ = [u["content"]["text"] for u in updates if u["sessionUpdate"] == "agent_message_chunk"]
+        self.assertTrue(said_[0].startswith(f"Attached to **{tid}**"), said_)
+        self.assertIn("> **coordinator:** look at the login", said_)
+        self.assertIn("Turn 1 done.", said_)
+        self.assertEqual(out[-1], {"jsonrpc": "2.0", "id": 4, "result": {"stopReason": "end_turn"}})
+        self.assertEqual(self.t3_json()[tid]["session"], sid)

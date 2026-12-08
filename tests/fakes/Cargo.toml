@@ -1,4 +1,4 @@
-# The tests' fake Rex and fake gh (tests/support.py puts them in each test's fake/ folder).
+# The tests' fake Rex, gh and t3 (tests/support.py puts them in each test's fake/ folder).
 # Only tests/run.py builds this (-p bullpen-fakes): install.sh and `bullpen build` don't.
 [package]
 name = "bullpen-fakes"
@@ -18,6 +18,10 @@ path = "src/rex.rs"
 [[bin]]
 name = "fake-gh"
 path = "src/gh.rs"
+
+[[bin]]
+name = "fake-t3"
+path = "src/t3.rs"
 
 [dependencies]
 # preserve_order: reg.json and the output keep their keys in the order the fakes add them
