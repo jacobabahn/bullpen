@@ -130,3 +130,43 @@ fn a_live_screen_says_whether_a_prompt_is_up_only_when_all_of_it_is_there() {
         "its chosen option may be above"
     );
 }
+
+const COUNTING: &str = "\
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ Dangerous rm operation on possibly-empty variable path:
+ │ $S/*.log in `rm -rf $S/target $S/state $S/tmp $S/*.log`
+ ⚠ Claude Code will automatically block this request in 1:45,
+ to avoid holding up an unattended session
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+ Esc to cancel · Tab to amend
+";
+
+#[test]
+fn test_a_prompt_id_holds_while_its_countdown_ticks() {
+    let now = read_prompt(COUNTING).unwrap();
+    let a_second_on = read_prompt(&COUNTING.replace("1:45", "1:44")).unwrap();
+    assert_eq!(now.id, a_second_on.id);
+    let wrapped = COUNTING.replace("in 1:45,\n to avoid holding", "in 0:09, to avoid holding\n");
+    assert_eq!(read_prompt(&wrapped).unwrap().id, now.id);
+    let other = read_prompt(&COUNTING.replace("$S/tmp", "$S/src")).unwrap();
+    assert_ne!(other.id, now.id);
+}
+
+#[test]
+fn test_only_the_countdown_is_left_out_of_an_id() {
+    let said =
+        "⚠ Claude Code will automatically block this request in 1:45,\nto avoid holding up an unattended session";
+    assert_eq!(without_countdown(said), "⚠ ");
+    assert_eq!(
+        without_countdown("Claude Code will automatically block this request in 1:45, later"),
+        " later"
+    );
+    let soon = "Claude Code will automatically block this request in a minute, to avoid it";
+    assert_eq!(without_countdown(soon), soon);
+    assert_eq!(
+        without_countdown("Claude Code will block it in 1:45,"),
+        "Claude Code will block it in 1:45,"
+    );
+}

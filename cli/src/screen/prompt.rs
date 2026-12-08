@@ -109,7 +109,7 @@ pub fn option(line: &str) -> Option<(usize, bool, String, String)> {
 }
 
 /// A short ID for a prompt from its lines: the same prompt on screen again, not just
-/// the same question ("Do you want to proceed?" asks about every command).
+/// the same question ("Do you want to proceed?" asks about every command), as it ticks.
 pub fn prompt_id<S: AsRef<str>>(lines: &[S]) -> String {
     let text: Vec<&str> = lines
         .iter()
@@ -117,7 +117,70 @@ pub fn prompt_id<S: AsRef<str>>(lines: &[S]) -> String {
         .filter(|l| !strip(l).is_empty() && !is_rule(l))
         .map(strip)
         .collect();
-    bullpen_core::sha1::hex(text.join("\n").as_bytes())[..12].to_string()
+    let text = without_countdown(&text.join("\n"));
+    bullpen_core::sha1::hex(text.as_bytes())[..12].to_string()
+}
+
+const COUNTDOWN_HEAD: [&str; 8] = [
+    "Claude",
+    "Code",
+    "will",
+    "automatically",
+    "block",
+    "this",
+    "request",
+    "in",
+];
+const COUNTDOWN_TAIL: [&str; 7] = ["to", "avoid", "holding", "up", "an", "unattended", "session"];
+
+fn without_countdown(text: &str) -> String {
+    let c: Vec<char> = text.chars().collect();
+    let mut kept = String::new();
+    let mut i = 0;
+    while i < c.len() {
+        match countdown_end(&c, i) {
+            Some(end) => i = end,
+            None => {
+                kept.push(c[i]);
+                i += 1;
+            }
+        }
+    }
+    kept
+}
+
+fn countdown_end(c: &[char], start: usize) -> Option<usize> {
+    let mut i = start;
+    for (n, word) in COUNTDOWN_HEAD.iter().enumerate() {
+        i = spaced_word(c, i, word, n > 0)?;
+    }
+    i = skip_space(c, i);
+    let digits = c[i..]
+        .iter()
+        .take_while(|ch| ch.is_ascii_digit() || **ch == ':')
+        .count();
+    if digits == 0 || c.get(i + digits) != Some(&',') {
+        return None;
+    }
+    i += digits + 1;
+    let tail = COUNTDOWN_TAIL
+        .iter()
+        .try_fold(i, |j, word| spaced_word(c, j, word, true));
+    Some(tail.unwrap_or(i))
+}
+
+fn spaced_word(c: &[char], at: usize, word: &str, spaced: bool) -> Option<usize> {
+    let i = if spaced { skip_space(c, at) } else { at };
+    if spaced && i == at {
+        return None;
+    }
+    let end = i + word.chars().count();
+    let same = c.get(i..end).is_some_and(|got| got.iter().copied().eq(word.chars()));
+    same.then_some(end)
+}
+
+fn skip_space(c: &[char], at: usize) -> usize {
+    at + c[at..].iter().take_while(|&&ch| is_space(ch)).count()
 }
 
 /// Where the prompt whose question is line i starts: below its top edge.
