@@ -396,3 +396,13 @@ fn words_for_people() {
     assert_eq!(slug("!!!", 40), "task");
     assert_eq!(slug("abcde fghij", 6), "abcde");
 }
+
+#[test]
+fn a_task_has_ended_once_closed_or_finished_keeping_its_branch() {
+    let t = |v: Value| v.as_object().unwrap().clone();
+    assert!(has_ended(&t(json!({"status": "done"}))));
+    assert!(has_ended(&t(json!({"status": "dropped"}))));
+    assert!(has_ended(&t(json!({"status": "finished", "keep_branch": true}))));
+    assert!(!has_ended(&t(json!({"status": "finished"}))));
+    assert!(!has_ended(&t(json!({"status": "working"}))));
+}

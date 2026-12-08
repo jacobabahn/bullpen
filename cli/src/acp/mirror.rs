@@ -18,13 +18,17 @@
 //! `[bullpen review ID: round N]` once (`review_sent`, the round's key, review.rs): the
 //! first time a thread's reviews are looked at (`reviews_looked`, noted whether or not T3
 //! answers), a round already ended is only noted, so turning `t3_view` on doesn't replay
-//! old verdicts, and a round that ran while T3 was away shows when it's back.
+//! old verdicts, and a round that ran while T3 was away shows when it's back. A worker's
+//! new thread joins its coordinator's group, and an ended task's thread is settled
+//! (tidy.rs, `_mirror --settle`, which alone catches a thread marked to settle up); a
+//! settled thread gets nothing more.
 
 use super::agent::{self, Agent};
 use super::map::{self, Cursor};
 use super::marker;
 use super::stream::{opened_by, started_at};
-use super::t3::{program, provider, Provider};
+use super::t3::{provider, run as t3, Provider};
+use super::tidy;
 use super::turns::Reader;
 use crate::args::{flag, pos, Args, Nargs};
 use crate::jobs::{background, Job};
@@ -36,23 +40,14 @@ use bullpen_core::timeutil::{iso_now, now, parse};
 use bullpen_core::{Repo, Res};
 use serde_json::{json, Value};
 use std::path::Path;
-use std::process::Command;
 use std::time::{Duration, Instant};
 
-const T3_TIMEOUT: u64 = 30;
 const TURN_WAIT: Duration = Duration::from_secs(3);
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 const REATTACH_EVERY: Duration = Duration::from_secs(3600);
 
 pub fn on(repo: &Repo) -> bool {
     truthy(repo.cfg.get("t3_view"))
-}
-
-fn t3(args: &[&str]) -> Option<String> {
-    let mut cmd = Command::new(program()?);
-    cmd.args(args);
-    let done = bullpen_core::proc::quiet(cmd, T3_TIMEOUT).ok()?;
-    done.ok().then_some(done.stdout)
 }
 
 pub fn soon(repo: &Repo, id: &str) {
@@ -78,7 +73,7 @@ pub fn sweep_soon() {
     job(&home(), &state(), vec!["_mirror".into(), "--all".into()]);
 }
 
-fn job(cwd: &Path, logs: &Path, args: Vec<String>) {
+pub fn job(cwd: &Path, logs: &Path, args: Vec<String>) {
     let mut argv = vec![self_bin().display().to_string()];
     argv.extend(args);
     let log = logs.join("t3.log");
@@ -95,6 +90,7 @@ fn job(cwd: &Path, logs: &Path, args: Vec<String>) {
 
 const MIRROR_ARGS: &[crate::args::Arg] = &[
     flag("--all", "every agent of every repo with t3_view on"),
+    flag("--settle", "settle the threads of these closed tasks"),
     pos("id", Nargs::Any, "the agents: a task's ID, or a coordinator's"),
 ];
 
@@ -112,7 +108,10 @@ pub fn cmd_mirror(argv: &[String]) -> Res<i32> {
     };
     if on(&repo) {
         for id in a.args("id") {
-            mirror(&repo, id, &projects, true);
+            match a.flag("--settle") {
+                true => tidy::settle(&repo, id, &projects, tidy::SETTLE_WAIT),
+                false => mirror(&repo, id, &projects, true),
+            }
         }
     }
     Ok(0)
@@ -137,6 +136,9 @@ fn sweep(repo: &Repo, projects: &Path) {
             live.push(id.to_string());
         }
     }
+    for id in tidy::to_settle(repo) {
+        tidy::settle(repo, &id, projects, Duration::ZERO);
+    }
     for id in map::locked(repo).iter().filter(|id| !live.contains(id)) {
         map::let_go(repo, id);
     }
@@ -152,8 +154,18 @@ pub fn mirror(repo: &Repo, id: &str, projects: &Path, working: bool) {
     let Some(_held) = map::hold(repo, id) else {
         return;
     };
+    if !tidy::done_with(&map::entry(repo, id)) {
+        held(repo, &a, projects, working);
+    }
+}
+
+pub fn held(repo: &Repo, a: &Agent, projects: &Path, working: bool) -> bool {
+    let id = a.id.as_str();
     let path = a.transcript(projects);
     let e = map::entry(repo, id);
+    if e.contains_key("settled") {
+        return false;
+    }
     let cursor = Cursor::of(&e);
     let mut r = path.as_deref().map(|p| Reader::new(p, cursor.in_file(p)));
     if let Some(r) = r.as_mut() {
@@ -161,22 +173,23 @@ pub fn mirror(repo: &Repo, id: &str, projects: &Path, working: bool) {
     }
     let covers = r.as_ref().map(|r| (r.path.display().to_string(), r.ended_at()));
     let made = if s(&e, "thread").is_empty() {
-        start(repo, &a, covers)
+        start(repo, a, covers)
     } else if unbound(&e) && attach_due(&e) {
-        reattach(repo, &a, &e, covers)
+        reattach(repo, a, &e, covers)
     } else {
         Some(())
     };
     if made.is_none() {
-        return;
+        return false;
     }
-    if let (Some(path), Some(r)) = (path, r) {
-        turn(repo, id, &path, r, working);
-    }
-    review(repo, id);
+    let sent = match (path, r) {
+        (Some(path), Some(r)) => turn(repo, id, &path, r, working),
+        _ => false,
+    };
+    review(repo, id) || sent
 }
 
-fn turn(repo: &Repo, id: &str, path: &Path, mut r: Reader, working: bool) {
+fn turn(repo: &Repo, id: &str, path: &Path, mut r: Reader, working: bool) -> bool {
     let e = map::entry(repo, id);
     let until = Instant::now() + if working { TURN_WAIT } else { Duration::ZERO };
     while r.split().1.is_none() && Instant::now() < until {
@@ -189,7 +202,7 @@ fn turn(repo: &Repo, id: &str, path: &Path, mut r: Reader, working: bool) {
     if let Some(turn) = open {
         let starts = r.ended_at();
         if s(&e, "sent_in") == here && e.get("sent").and_then(Value::as_u64) == Some(starts) {
-            return;
+            return false;
         }
         let (who, first) = opened_by(turn);
         if t3(&["thread", "send", thread, &marker::mirror(id, who, &first)]).is_some() {
@@ -197,6 +210,7 @@ fn turn(repo: &Repo, id: &str, path: &Path, mut r: Reader, working: bool) {
                 e.insert("sent".into(), json!(starts));
                 e.insert("sent_in".into(), json!(here));
             });
+            return true;
         }
     } else if !done.is_empty() && !still_to_show(&e, &here, &r) {
         let reached = r.ended_at();
@@ -206,8 +220,10 @@ fn turn(repo: &Repo, id: &str, path: &Path, mut r: Reader, working: bool) {
                 e.insert("caught_up".into(), json!(reached));
                 e.insert("caught_up_in".into(), json!(here));
             });
+            return true;
         }
     }
+    false
 }
 
 fn still_to_show(e: &Obj, here: &str, r: &Reader) -> bool {
@@ -221,9 +237,9 @@ fn still_to_show(e: &Obj, here: &str, r: &Reader) -> bool {
     sent || attach || asked
 }
 
-fn review(repo: &Repo, id: &str) {
+fn review(repo: &Repo, id: &str) -> bool {
     let Ok(t) = repo.task(id) else {
-        return;
+        return false;
     };
     let r = bullpen_core::json::obj(&t, "review");
     let key = super::review::key(r);
@@ -240,12 +256,14 @@ fn review(repo: &Repo, id: &str) {
         if new {
             note();
         }
-        return;
+        return false;
     }
     let text = marker::review(id, super::review::round(r));
-    if t3(&["thread", "send", s(&e, "thread"), &text]).is_some() {
+    let sent = t3(&["thread", "send", s(&e, "thread"), &text]).is_some();
+    if sent {
         note();
     }
+    sent
 }
 
 fn start(repo: &Repo, a: &Agent, covers: Option<(String, u64)>) -> Option<()> {
@@ -279,6 +297,7 @@ fn start(repo: &Repo, a: &Agent, covers: Option<(String, u64)>) -> Option<()> {
         e.insert("started".into(), json!(iso_now()));
         note_attach(e, &covers);
     });
+    tidy::join_group(repo, a, thread);
     Some(())
 }
 

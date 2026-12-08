@@ -68,8 +68,8 @@ class AcpTest(BullpenTest):
         f.write_text(json.dumps({**json.loads(f.read_text()), "chat": CHAT}))
         return tid, self.block(tid)
 
-    def write(self, tid, *records):
-        cwd = self.show(tid)["worktree"]
+    def write(self, tid, *records, cwd=None):
+        cwd = cwd or self.show(tid)["worktree"]
         folder = self.tmp / "claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", cwd)
         folder.mkdir(parents=True, exist_ok=True)
         with (folder / f"{CHAT}.jsonl").open("a") as f:
@@ -261,6 +261,150 @@ class MirrorTest(AcpTest):
         self.bp("_mirror", "--all")
         self.assertFalse((state / f"t3-{tid}.lock").exists(), "its task closed")
         self.assertIn(tid, self.t3_json(), "its thread is still kept")
+
+
+GROUP = {"id": "g-c1", "name": "proj · c1"}
+
+
+class TidyTest(AcpTest):
+    """A worker's new thread joins its coordinator's group, and a closed task's thread is
+    settled, over T3's RPC (the fake's `t3 serve`) with a token issued and revoked each time."""
+
+    def setUp(self):
+        super().setUp()
+        self.server = subprocess.Popen([str(self.fake / "t3"), "serve"], env=self.env,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (self.server.kill(), self.server.wait()))
+        runtime = self.tmp / "t3home" / "userdata" / "server-runtime.json"
+        deadline = time.time() + 10
+        while not runtime.exists() and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(runtime.exists(), "the fake T3 server started")
+
+    def state(self, threads=None):
+        f = self.fake / "t3_state.json"
+        if threads is not None:
+            f.write_text(json.dumps(threads))
+        return json.loads(f.read_text()) if f.exists() else {}
+
+    def commands(self):
+        return [c[1] for c in self.t3_calls() if c[0] == "rpc"]
+
+    def tokens(self):
+        f = self.fake / "t3_tokens.json"
+        return json.loads(f.read_text()) if f.exists() else {}
+
+    def issued(self):
+        return [c for c in self.t3_calls() if c[:3] == ["auth", "session", "issue"]]
+
+    def assert_each_token_scoped_and_revoked(self):
+        for c in self.issued():
+            scopes = [c[i + 1] for i, a in enumerate(c) if a == "--scope"]
+            self.assertEqual(sorted(scopes), ["orchestration:operate", "orchestration:read"])
+            self.assertEqual(c[c.index("--ttl") + 1], "5m")
+        self.assertEqual(self.tokens(), {}, "every token issued was revoked")
+
+    def up_in_group(self):
+        """The coordinator's thread (thread-1), put in a group in T3 by the person."""
+        self.bp("config", "--t3-view", "on")
+        self.bp("up", "--no-board")
+        self.assertEqual(self.t3_json()["c1"]["thread"], "thread-1")
+        self.state({"thread-1": {"group": GROUP}})
+
+    def test_a_workers_new_thread_joins_its_coordinators_group(self):
+        self.up_in_group()
+        tid, _ = self.worker()
+        [c] = self.commands()
+        self.assertEqual({k: c[k] for k in ("type", "threadId", "group", "expectedGroup")},
+                         {"type": "thread.group.set", "threadId": "thread-2", "group": GROUP, "expectedGroup": None})
+        self.assertEqual(self.state()["thread-2"]["group"], GROUP)
+        self.assertEqual(self.t3_json()[tid]["group"], "g-c1")
+        self.assert_each_token_scoped_and_revoked()
+
+    def test_with_the_coordinators_thread_in_no_group_nothing_is_sent_and_no_token_issued(self):
+        tid, _ = self.worker()
+        self.assertEqual(self.t3_json()[tid]["thread"], "thread-2")
+        self.assertEqual(self.commands(), [])
+        self.assertEqual(self.issued(), [])
+
+    def test_dropping_a_task_catches_its_thread_up_then_settles_it_and_sends_it_nothing_more(self):
+        """Turns T3 hasn't shown get their catch-up first, and the settle names that run as
+        the thread's latest; after it a run would bring the thread back to T3's active list."""
+        tid, _ = self.worker()
+        self.run_prompt(self.attach(tid))
+        self.write(tid, *turn(1, "Coordinator: one"), *turn(2, "Coordinator: two"))
+        wt = self.show(tid)["worktree"]
+        self.bp("drop", tid, "--force")
+        calls = self.t3_calls()
+        [catch_up] = [i for i, c in enumerate(calls) if c[:2] == ["thread", "send"]]
+        self.assertRegex(calls[catch_up][3], rf"^\[bullpen catch-up {tid}: 2 turns since .+\]$")
+        [settle] = [i for i, c in enumerate(calls) if c[0] == "rpc"]
+        self.assertLess(catch_up, settle)
+        self.assertEqual({k: calls[settle][1][k] for k in ("type", "threadId", "expectedLatestRunId")},
+                         {"type": "thread.settle", "threadId": "thread-2", "expectedLatestRunId": "run-thread-2-1"})
+        self.assertTrue(self.state()["thread-2"]["settled"])
+        self.assertIn("settled", self.t3_json()[tid])
+        self.assertNotIn("settle", self.t3_json()[tid])
+        self.assert_each_token_scoped_and_revoked()
+        self.write(tid, *turn(3, "Coordinator: three"), cwd=wt)
+        before = len(self.t3_calls())
+        self.bp("_mirror", "--all")
+        self.bp("_mirror", tid)
+        self.assertEqual(self.t3_calls()[before:], [])
+
+    def test_a_task_finished_keeping_its_branch_is_settled_and_one_that_starts_again_is_mirrored_again(self):
+        tid, _ = self.worker()
+        wt = self.commit_file(tid, "port.txt", "ported\n", "Port it")
+        summary = self.tmp / "f.md"
+        summary.write_text("Ported the parser, as an experiment")
+        self.bp("finish", tid, "--keep-branch", "--summary-file", str(summary), cwd=wt)
+        self.assertEqual([c["type"] for c in self.commands()], ["thread.settle"])
+        self.assertIn("settled", self.t3_json()[tid])
+        self.ready(tid)
+        self.assertNotIn("settled", self.t3_json()[tid], "it's to be merged now: no longer ended")
+        self.write(tid, *turn(1, "Coordinator: one more thing", end=False))
+        self.bp("_mirror", tid)
+        self.assertEqual(self.sends()[-1], f"[bullpen {tid}] coordinator: one more thing")
+
+    def test_accepting_a_task_settles_its_thread(self):
+        self.bp("config", "--t3-view", "on")
+        tid = self.ready_with_a_commit()
+        self.bp("accept", tid)
+        self.assertEqual([c["type"] for c in self.commands()], ["thread.settle"])
+        self.assert_each_token_scoped_and_revoked()
+
+    def test_a_settle_t3_couldnt_take_waits_for_the_sweep(self):
+        """T3 away, then refusing, then a run still going: the mark stays, and a sweep
+        settles it once T3 can."""
+        tid, _ = self.worker()
+        (self.fake / "t3_away").write_text("")
+        self.bp("drop", tid, "--force")
+        self.assertIn("settle", self.t3_json()[tid])
+        (self.fake / "t3_away").unlink()
+        (self.fake / "t3_refuse").write_text("")
+        self.bp("_mirror", "--all")
+        self.assertEqual(len(self.commands()), 1)
+        self.assertIn("settle", self.t3_json()[tid])
+        (self.fake / "t3_refuse").unlink()
+        self.state({"thread-2": {"activeRunId": "run-9"}})
+        self.bp("_mirror", "--all")
+        self.assertEqual(len(self.commands()), 1, "not while a run is going")
+        self.state({"thread-2": {"activeRunId": None}})
+        self.bp("_mirror", "--all")
+        self.assertEqual(len(self.commands()), 2)
+        self.assertIn("settled", self.t3_json()[tid])
+        self.bp("_mirror", "--all")
+        self.assertEqual(len(self.commands()), 2, "settled once")
+        self.assert_each_token_scoped_and_revoked()
+
+    def test_with_t3s_server_gone_nothing_fails_and_no_token_is_issued(self):
+        self.up_in_group()
+        self.server.kill()
+        self.server.wait()
+        tid, _ = self.worker()
+        self.bp("drop", tid, "--force")
+        self.assertEqual(self.commands(), [])
+        self.assertEqual(self.issued(), [])
 
 
 class ServeTest(AcpTest):

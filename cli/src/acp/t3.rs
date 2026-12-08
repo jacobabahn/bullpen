@@ -10,6 +10,9 @@ use bullpen_core::json::{read_obj, s, Obj};
 use bullpen_core::paths::user_home;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const T3_TIMEOUT: u64 = 30;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Provider {
@@ -32,7 +35,7 @@ impl Provider {
     }
 }
 
-fn t3_home() -> PathBuf {
+pub fn t3_home() -> PathBuf {
     match std::env::var_os("T3CODE_HOME") {
         Some(d) if !d.is_empty() => PathBuf::from(d),
         _ => PathBuf::from(user_home()).join(".t3"),
@@ -48,6 +51,13 @@ pub fn program() -> Option<PathBuf> {
     let version = s(&st, "activeVersion");
     let t3 = runtime.join("versions").join(version).join("t3");
     (!version.is_empty() && t3.is_file()).then_some(t3)
+}
+
+pub fn run(args: &[&str]) -> Option<String> {
+    let mut cmd = Command::new(program()?);
+    cmd.args(args);
+    let done = bullpen_core::proc::quiet(cmd, T3_TIMEOUT).ok()?;
+    done.ok().then_some(done.stdout)
 }
 
 pub fn provider() -> Provider {

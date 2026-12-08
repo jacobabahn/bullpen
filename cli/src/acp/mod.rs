@@ -12,12 +12,15 @@ pub mod map;
 pub mod marker;
 pub mod mirror;
 pub mod review;
+pub mod rpc;
 pub mod server;
 pub mod stream;
 pub mod t3;
+pub mod tidy;
 pub mod turns;
 pub mod typing;
 pub mod updates;
+pub mod ws;
 
 #[cfg(test)]
 #[path = "tests/fake.rs"]

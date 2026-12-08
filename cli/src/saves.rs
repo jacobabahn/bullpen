@@ -18,6 +18,7 @@ pub fn save(repo: &Repo, t: &mut Obj) -> Res<()> {
     crate::copies::note_command(repo);
     move_queue(repo, t, &old);
     crate::notifications::notify(repo, t, &old);
+    crate::acp::tidy::saved(repo, t, &old);
     follow_saved(t)?;
     crate::panes::marks::note_saved(repo, t)?;
     Ok(())

@@ -55,9 +55,16 @@ To stop, turn it off, or remove the provider in T3.
   run, under "_Missed while T3 was away (2 turns)_", each in full, then a divider and the
   live turn. If no turn is coming (the agent is idle, waiting or done), bullpen sends a
   catch-up run of its own (`[bullpen catch-up BP-902: 3 turns since 2:02 PM]`) when it
-  sees T3 is back. A closed task gets its catch-up too, so its thread ends with its last
-  turn. A missed turn of more than 200 items shows short: its opening message, its tool
+  sees T3 is back. A task that ends gets its catch-up too, before its thread is
+  settled, so the thread ends with its last turn. A missed turn of more than 200 items shows short: its opening message, its tool
   calls and its last message, with "Full turn in Rex".
+- **Groups.** A worker's new thread joins its coordinator's thread's group, if you put
+  that thread in one: group the coordinator's thread once, and each task's thread lands
+  beside it. bullpen makes no group of its own, and moves no thread already made.
+- **Settled when done.** When a task ends, however it ends (accepted, closed without
+  merging, dropped, or finished keeping its branch), its thread is caught up and then
+  settled, out of T3's active list, once no run is going in it. bullpen sends a settled
+  thread nothing more: a new run would make it active again.
 
 ## Typing and stopping in T3
 
@@ -149,5 +156,27 @@ marker is yours, and is typed to the agent.
   (`reattached`). If that one binds nothing either, it tries again at most once an hour,
   counting from the thread's start or its last re-attach, so a new thread's attach that
   T3 hasn't run yet isn't sent twice.
+- **Groups and settling** are T3 commands its command line can't send
+  (`thread.group.set`, `thread.settle`), so bullpen sends them as T3's own app does,
+  over its RPC websocket: it issues a token with only the `orchestration:read` and
+  `orchestration:operate` scopes and a 5-minute life (`t3 auth session issue`), trades it
+  for a websocket ticket (`POST /api/auth/websocket-ticket/rpc`), sends each command as
+  an `orchestration.dispatchCommand` request on `/ws`, and revokes the token (`t3 auth
+  session revoke`) as soon as the batch is done, whether it went through or not. No
+  token is kept anywhere. The server is the one T3 names in
+  `userdata/server-runtime.json` (its `origin`), and only on this machine
+  (`127.0.0.1`, `localhost`); when it isn't listening no token is issued. The group is
+  read with `t3 thread show --json` on the coordinator's thread, when the worker's
+  thread is made; if that fails the thread stays where T3 put it. A save that ends a
+  task (accepted, closed, dropped, or finished keeping its branch: core's `has_ended`)
+  marks its entry in `t3.json` (`settle`), and a job settles the thread. Holding the
+  agent's lock, it first sends the turns the thread hasn't shown, as a catch-up, then
+  waits up to a minute for that run and any other to end, and settles the thread naming
+  its latest run (`expectedLatestRunId`), so T3 refuses if another started since. Until
+  it's settled (`settled`) the sweep tries again each time, so a task ended while T3
+  was away is caught up and settled when it's back. Only tasks that end with `t3_view`
+  on are settled: threads of tasks closed before are left as they are. A task that
+  starts again (`ready` after `finish --keep-branch`) loses both marks, and the mirror
+  shows its turns again; their first run makes the thread active.
 - **Sessions T3 makes on its own** (it makes one before reopening a thread, and one for
   each provider check) get a throwaway ID and record nothing.

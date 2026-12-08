@@ -249,6 +249,10 @@ pub fn keeps_branch(t: &Obj) -> bool {
     s(t, "status") == "finished" && truthy(t.get("keep_branch"))
 }
 
+pub fn has_ended(t: &Obj) -> bool {
+    is_closed(s(t, "status")) || keeps_branch(t)
+}
+
 /// Is the command's program called name?
 fn runs(cmd: &[String], name: &str) -> bool {
     cmd.first()

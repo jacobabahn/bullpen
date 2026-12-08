@@ -43,15 +43,20 @@ pub fn named(repo: &Repo, id: &str) -> Option<Agent> {
         });
     }
     let t = repo.task(id).ok()?;
-    if runs_agy(&t) || s(&t, "worktree").is_empty() {
+    let worktree = s(&t, "worktree");
+    let chat = chat::recorded(&t, false);
+    if runs_agy(&t) || worktree.is_empty() && chat.is_empty() {
         return None;
     }
     Some(Agent {
         id: s(&t, "id").into(),
         title: format!("{} · {}", s(&t, "id"), s(&t, "title")),
         whose: chat::Agent::Worker(s(&t, "id").into()),
-        chat: chat::recorded(&t, false).into(),
-        cwd: PathBuf::from(s(&t, "worktree")),
+        chat: chat.into(),
+        cwd: match worktree.is_empty() {
+            true => repo.root.clone(),
+            false => PathBuf::from(worktree),
+        },
         since: None,
         closed: is_closed(s(&t, "status")),
     })
