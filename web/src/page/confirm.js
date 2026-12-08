@@ -14,7 +14,7 @@ function askFirst(action, sel, more) {
     downs: new Map(), ...more };
 }
 
-function placeOf(c) {
+function confirmPlace(c) {
   if (c.at === "strip" && c.where !== "mission" && !act.drawer) return "strip";
   if (c.at === "inbox" && c.where === "mission" && inboxOf(rows).some((r) => keyOfTask(r) === c.key)) return "inbox";
   return "over";
@@ -40,11 +40,11 @@ function confirmEl() {
   if (!q) return null;
   const name = `${q.verb} ${q.r.id}`, tone = q.risky ? "risky" : "safe";
   const more = c.error ? h("span", { class: "bad", title: c.error }, c.error) : q.r.task.diffstat ? h("span", { class: "num" }, q.r.task.diffstat) : "";
-  switch (placeOf(c)) {
+  switch (confirmPlace(c)) {
     case "strip": return h("section", { class: `strip asking ${tone}`, id: "confirm", role: "group", "aria-label": name },
       h("div", { class: "strip-words" }, h("b", { class: "ask st" }, q.ask), more), h("div", { class: "strip-acts" }, answerBtns(q, "")));
-    case "inbox": return h("div", { class: `ib-ask ${tone}`, id: "confirm", role: "group", "aria-label": name },
-      h("b", { class: "ask", title: c.error || false }, q.ask), answerBtns(q, "small"));
+    case "inbox": return h("div", { class: `acts asking ${tone}`, id: "confirm", role: "group", "aria-label": name },
+      h("span", { class: `ir-ask ask ${tone}` }, q.ask), answerBtns(q, "small"));
     default: return h("div", { class: `confirm on ${tone}`, id: "confirm", role: "dialog", "aria-label": name },
       h("h4", { class: "ask" }, `${q.r.id}: ${q.ask}`), c.error ? h("p", { class: "bad" }, c.error) : "", h("p", {}, q.r.title),
       h("div", { class: "row-b" }, answerBtns(q, "")));
@@ -54,7 +54,7 @@ function confirmEl() {
 /** The question in place of a row's buttons (`at`: "strip" or "inbox"), when it's asked there; else null. */
 function confirmAt(at, r) {
   const c = act.confirm;
-  return c && r && c.key === keyOfTask(r) && placeOf(c) === at ? confirmEl() : null;
+  return c && r && c.key === keyOfTask(r) && confirmPlace(c) === at ? confirmEl() : null;
 }
 
 /** All a question says: itself, and the task's risk and its review's verdict. */

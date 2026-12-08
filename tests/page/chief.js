@@ -88,7 +88,7 @@ module.exports = {
     await v.sees("runs at once, on a working task", () => [onTop(), stage.posts], ["", ["chief/asks/A8/yes {}"]]);
     t.is("on a ready task, its own button on the row's line", await v.run(buttons, '[data-m="askline A9"]'), ["Close, keep its branch", "Not now"]);
     await v.click('.ib[data-m="ib bullpen/BP-26"] [data-ib="accept"]');
-    t.is("and the row's Accept is the strip's", await v.text("#confirm h4"), "BP-26: Accept and merge into main?");
+    t.is("and the row's Accept is the strip's, asked in the row", await v.text('.ib[data-m="ib bullpen/BP-26"] #confirm .ask'), "Accept and merge into main?");
     await v.key("y");
     await v.sees("which accepts, not the ask", () => stage.posts.at(-1), "bullpen/BP-26/accept {}");
     t.is("an answer's button is its option", [await v.text('.chief [data-ask="A10"][data-say="yes"]'), await v.text('.chief [data-m="ask A10"] .q')],

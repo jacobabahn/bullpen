@@ -77,7 +77,7 @@ function inboxRow(r) {
       h("span", { class: "l1" }, h("span", { class: "repo" }, r.repo), coord ? "" : h("span", { class: "id" }, r.id),
         h("span", { class: "t" }, coord ? `${r.id} is blocked at a prompt` : r.title)),
       words ? h("span", { class: "d" }, coord ? words : wordsEl(r, words)) : ""),
-    ageEl(r), h("div", { class: "acts" }, inboxActs(r)),
+    ageEl(r), confirmAt("inbox", r) || h("div", { class: "acts" }, inboxActs(r)),
     answerOf(r), askLines(r));
 }
 
@@ -135,7 +135,7 @@ document.addEventListener("click", (e) => {
     if (b.dataset.ib === "diff") return openDrawer("diff", r);
     if (b.dataset.ib === "accept") {
       const ask = asksOn(r).find((a) => !a.void && ownAnswer(r, a));
-      askFirst("accept", r, ask ? { ask: ask.id } : undefined);
+      askFirst("accept", r, { at: "inbox", ...(ask ? { ask: ask.id } : {}) });
       return drawConfirm();
     }
     return void run(b.dataset.ib, undefined, aimOf(r));

@@ -67,7 +67,8 @@ module.exports = {
     await v.click(`${ib("bullpen/BP-28")} [data-ib="resume"]`);
     await v.sees("Resume", () => stage.posts, ["bullpen/BP-28/resume {}"]);
     await v.click(`${ib("bullpen/BP-26")} [data-ib="accept"]`);
-    t.is("Accept asks", [await v.top(), await v.text("#confirm h4")], ["question", "BP-26: Accept and merge into main?"]);
+    t.is("Accept asks, in its row in place of its buttons", [await v.top(), await v.text(`${ib("bullpen/BP-26")} #confirm .ask`), await v.count(`${ib("bullpen/BP-26")} [data-ib]`),
+      await v.count(".confirm")], ["question", "Accept and merge into main?", 0, 0]);
     await v.key("y");
     await v.sees("and accepts", () => stage.posts.at(-1), "bullpen/BP-26/accept {}");
     await v.click(`${ib("bullpen/BP-23")} [data-ib="accept"]`);
