@@ -9,12 +9,12 @@
 .task .slot .age { margin-left: 0; transition: opacity var(--fade) ease; }
 .task.agents .slot .age { opacity: 0; }
 
-.task { --mid: 13.25px; --hit: 18px; }
-.task > .badge { position: absolute; top: calc(var(--mid) - var(--hit) / 2); right: 10px; height: var(--hit); display: flex; align-items: center;
-  justify-content: flex-end; padding: 0; border: 0; border-radius: 99px; background: none; color: var(--ink-2);
+.task { --mid: 13.25px; --pill: 18px; --hit: 18px; }
+.task > .badge { position: absolute; top: 0; right: 10px; min-height: var(--hit); display: flex; align-items: flex-start;
+  justify-content: flex-end; padding: calc(var(--mid) - var(--pill) / 2) 0 0; border: 0; border-radius: 0; background: none; color: var(--ink-2);
   transition: opacity var(--fade) ease, visibility 0s; }
 .task > .badge.none { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--fade) ease, visibility 0s var(--fade); }
-.badge .pill { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px; border-radius: 99px; background: var(--hover);
+.badge .pill { display: inline-flex; align-items: center; gap: 4px; height: var(--pill); padding: 0 7px; border-radius: 99px; background: var(--hover);
   font: 600 11px/1 var(--round); font-variant-numeric: tabular-nums; white-space: nowrap;
   transition: transform 120ms var(--ease-out); }
 .badge:active .pill { transform: scale(0.97); }
@@ -56,9 +56,9 @@
   .task > .badge { min-width: 44px; }
 }
 @media (max-width: 720px) {
-  .task { --mid: 20px; }
+  .task { --mid: 20px; --pill: 22px; }
   .task .slot { width: 84px; }
-  .badge .pill { height: 22px; padding: 0 9px; font-size: 12px; }
+  .badge .pill { padding: 0 9px; font-size: 12px; }
   .sub-in { height: 30px; font-size: 13.5px; }
   .sub .el { font-size: 12.5px; }
 }

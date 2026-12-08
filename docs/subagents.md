@@ -10,7 +10,8 @@ shows them on its row, and they go when they end.
   title's first line. While it has sub-agents running, a quiet badge with their count
   ("2 agents", and a chevron) takes the age's place in that slot, so the title wraps the
   same with it or without it, and no row moves when one starts or ends. Its tooltip names
-  them. A task with none has its age, and no badge to press.
+  them. A task with none has its age, and no badge to press. On a touch screen, at any
+  width, its press is 44 px, from the top of its row down, all of it in its row.
 - **Its lines.** Pressing the badge opens one indented line a sub-agent under the task:
   its role (the description its worker gave it), what it does now ("editing model.rs",
   its latest tool call, in the chat's words) and how long it has run. Pressing it again
@@ -55,6 +56,8 @@ change in bullpen's state), from Claude Code's own files, read by
   nothing records that. So one whose transcript hasn't been written for 15 minutes (or,
   before it has one, that started 15 minutes ago) is taken as gone. Claude Code's
   `finished` in the meta file isn't used: a sub-agent that's killed never gets it.
+  A sub-agent that waits over 15 minutes on one tool call (a slow test run) writes
+  nothing meanwhile, so it drops off too, and comes back with its next call.
 
 Not shown: a reviewer's or a coordinator's sub-agents, a sub-agent's own sub-agents, and
 an Antigravity worker's (it has no Agent tool). A finished background sub-agent that its

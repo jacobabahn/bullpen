@@ -13,6 +13,7 @@ const SIZES = {
   small: { viewport: { width: 776, height: 700 } }, // the main part at its least, 420
   phone: { viewport: { width: 390, height: 664 }, ...PHONE },
   narrow: { viewport: { width: 320, height: 664 }, ...PHONE },
+  tablet: { ...PHONE, viewport: { width: 1024, height: 800 } },
 };
 
 /** The page's own files in a folder, index.html's absolute paths made relative for file://,
