@@ -431,6 +431,23 @@ class ReviewTest(AcpTest):
         self.commit_and_ready(tid, 2)
         self.assertEqual(self.reviews(), [f"[bullpen review {tid}: round 1]", f"[bullpen review {tid}: round 2]"])
 
+    def test_a_first_round_that_ran_while_t3_was_away_shows_when_it_is_back(self):
+        """On a thread whose reviews no mirror had looked at yet (as one made before reviews
+        were shown): the round's send fails, the round ends, and T3's return still shows it."""
+        tid, _ = self.worker()
+        f = next((self.tmp / "state").rglob("t3.json"))
+        agents = json.loads(f.read_text())["agents"]
+        agents[tid].pop("review_sent")
+        f.write_text(json.dumps({"agents": agents}))
+        (self.fake / "t3_away").write_text("")
+        self.commit_and_ready(tid)
+        self.verdict(tid, "approve")
+        self.assertEqual(self.reviews(), [])
+        (self.fake / "t3_away").unlink()
+        self.bp("_mirror", tid)
+        self.bp("_mirror", tid)
+        self.assertEqual(self.reviews(), [f"[bullpen review {tid}: round 1]"])
+
     def test_a_round_that_ended_before_the_thread_was_looked_at_isnt_sent(self):
         self.bp("config", "--review", "on")
         tid = self.start_task()

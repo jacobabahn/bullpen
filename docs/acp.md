@@ -79,9 +79,10 @@ round: in progress while the reviewer works, with the reviewer's latest message,
 completed when it approves, or failed when it asks for changes, each with its findings,
 or when the round ends without a verdict (its reviewer closed, the task closed, a new
 round began). bullpen starts its run when the round starts (`[bullpen review BP-902:
-round 2]`), once a round; a round T3 missed shows when T3 is back, and rounds that ended
-before the thread was first looked at aren't shown. Stopping a Review run presses Escape
-in the reviewer's pane.
+round 2]`), once a round; a round T3 missed shows when T3 is back. Rounds that ended
+before the thread was made (T3 replays only the worker's turns then), or before bullpen
+first looked at the thread's reviews (a thread made before reviews were shown), aren't
+shown. Stopping a Review run presses Escape in the reviewer's pane.
 
 ## What isn't synced yet
 

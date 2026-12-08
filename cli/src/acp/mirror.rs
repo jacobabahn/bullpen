@@ -15,8 +15,9 @@
 //! the end of the turns the attach will show (`attach`), and until the cursor passes it
 //! the attach's run, queued or going, is what shows them. A task's review round gets
 //! `[bullpen review ID: round N]` once (`review_sent`, the round's key, review.rs): the
-//! first time a thread is looked at, a round already ended is only noted, so turning
-//! `t3_view` on doesn't replay old verdicts.
+//! first time a thread's reviews are looked at (`reviews_looked`, noted whether or not T3
+//! answers), a round already ended is only noted, so turning `t3_view` on doesn't replay
+//! old verdicts, and a round that ran while T3 was away shows when it's back.
 
 use super::agent::{self, Agent};
 use super::map::{self, Cursor};
@@ -222,7 +223,11 @@ fn review(repo: &Repo, id: &str) {
     let e = map::entry(repo, id);
     let was = e.get("review_sent").and_then(Value::as_str);
     let new = was != Some(key.as_str());
-    let first_look = was.is_none() && !super::review::going(&t);
+    let looked = was.is_some() || truthy(e.get("reviews_looked"));
+    let first_look = !looked && !super::review::going(&t);
+    if !looked {
+        map::change(repo, id, |e| _ = e.insert("reviews_looked".into(), json!(true)));
+    }
     let note = || map::change(repo, id, |e| _ = e.insert("review_sent".into(), json!(key)));
     if !new || key.is_empty() || first_look {
         if new {
