@@ -130,3 +130,33 @@ fn an_unknown_session_in_a_folder_with_no_repo_says_so() {
     t3.close();
     assert!(!map::path(&w.repo).exists(), "nothing is bound");
 }
+
+#[test]
+fn a_bound_session_wins_over_a_folder_in_another_repo() {
+    let w = World::new("server-nested");
+    w.write("BP-1", &turn(1, "go"));
+    let outer = Repo {
+        root: PathBuf::from("/outer"),
+        dir: w.repo.dir.parent().unwrap().join("outer-state"),
+        cfg: Default::default(),
+        own: Default::default(),
+    };
+    let (inner, known) = (w.repo.clone(), vec![outer.clone(), w.repo.clone()]);
+    let in_either = move |f: &Path| match f.starts_with(&inner.root) {
+        true => Some(inner.clone()),
+        false => f.starts_with("/outer").then(|| outer.clone()),
+    };
+    let ctx = Ctx {
+        repo_of: Box::new(in_either),
+        repos: Box::new(move || known.clone()),
+        ..w.ctx()
+    };
+    let mut t3 = Client::serving(ctx);
+    let sid = t3.session_in("/outer");
+    let id = t3.prompt(&sid, &crate::acp::marker::attach("BP-1", &w.repo.root_str()));
+    t3.answer(id);
+    let id = t3.prompt(&sid, "[bullpen catch-up BP-1: 1 turn]");
+    let (updates, _) = t3.answer(id);
+    assert_eq!(texts(&updates), ["_Nothing missed._"], "BP-1 is found in its own repo");
+    t3.close();
+}

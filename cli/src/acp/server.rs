@@ -6,9 +6,10 @@
 //! `session/resume` of a bound session succeed with no replay (T3 ignores one into a
 //! thread it has), whether the folder T3 gives is the repo's or not: T3 runs a thread in
 //! its project's folder, which may only hold the repo. So a prompt's repo is the one its
-//! attach names, else the folder's, else the one its session is bound in. A prompt runs on a thread of its own, so a `session/cancel` is read
-//! while it streams; it ends with `{"stopReason": …}`. When stdin closes, the runs still
-//! going are cancelled and waited for.
+//! attach names, else the one its session is bound in, else the folder's. A prompt runs
+//! on a thread of its own, so a `session/cancel` is read while it streams; it ends with
+//! `{"stopReason": …}`. When stdin closes, the runs still going are cancelled and waited
+//! for.
 
 use super::map;
 use super::marker::{self, Marker};
@@ -164,8 +165,8 @@ fn listed(ctx: &Ctx, folder: &Path) -> Value {
 fn repo_for(ctx: &Ctx, folder: &Path, session: &str, text: &str) -> Option<Repo> {
     let named = marker::attach_root(text).and_then(|root| (ctx.repo_of)(&root));
     named
-        .or_else(|| (ctx.repo_of)(folder))
         .or_else(|| bound_in(ctx, session))
+        .or_else(|| (ctx.repo_of)(folder))
 }
 
 fn bound_in(ctx: &Ctx, session: &str) -> Option<Repo> {

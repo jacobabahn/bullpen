@@ -112,7 +112,9 @@ the agent's transcript from where the thread last saw it.
   of a T3 project's folders (DynastyDesk in a project for `~/dev`) gets the project's
   folder, not its own. So the attach names the repository's root (`[bullpen attach
   BP-902 /path/to/repo]`), and the thread's later runs find the repository by the
-  session the attach bound in `t3.json`, as T3 reopening a thread does. A session no
+  session the attach bound in `t3.json`, as T3 reopening a thread does, even when the
+  folder is in another repository. Only a session no repository has bound goes by the
+  folder. A session no
   repository has bound, in a folder that isn't in one, gets "This thread's folder isn't
   a repository bullpen knows." A thread made before its attach named the root, in such a
   folder, stays that way: remove its agent's entry from `t3.json` and the mirror makes a

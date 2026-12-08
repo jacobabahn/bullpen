@@ -140,9 +140,13 @@ pub struct Client {
 
 impl Client {
     pub fn start(world: &World) -> Client {
+        Client::serving(world.ctx())
+    }
+
+    pub fn serving(ctx: Ctx) -> Client {
         let (reader, writer) = std::io::pipe().unwrap();
         let (out_r, out_w) = std::io::pipe().unwrap();
-        let ctx = Arc::new(world.ctx());
+        let ctx = Arc::new(ctx);
         let server = std::thread::spawn(move || serve(BufReader::new(reader), Out::new(out_w), ctx));
         let (tx, lines) = channel();
         std::thread::spawn(move || {
