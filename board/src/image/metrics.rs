@@ -31,7 +31,7 @@ pub struct Metrics {
     pub gap: f32,
     /// the space between a title's last line and the task's first detail line
     pub title_gap: f32,
-    /// the room a card (the selected task's, or a wash) has inside it over its block's
+    /// the room the selected task's card has inside it over its block's
     /// first line and under its last (a little more: a line's type sits low in it,
     /// with its descenders). The room under is part of the block's last row, so a card
     /// ends where its block does

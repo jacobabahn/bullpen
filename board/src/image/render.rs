@@ -4,10 +4,9 @@
 //! itself is the list's block of cells. The type is real (font.rs), the marks are drawn
 //! shapes (marks.rs) in the status colours (rings, a check, a diamond), the selected
 //! task sits on a card (a faint fill and a quiet edge, its mark inside; mission
-//! control's has ⏎ in a cap at its lower right when its last line leaves room), a task
-//! that needs you on a wash of its colour with a round bar at its left (selected, its
-//! card's edge in that colour), and a risk is a chip (chip.rs) after the task's stat
-//! line. A task is one block: its mark and ID in a gutter, its title's lines (up to
+//! control's has ⏎ in a cap at its lower right when its last line leaves room) and
+//! nothing else is boxed: what a task that needs you says is in its colour, and a risk
+//! is a tick and its word (chip.rs) after the task's stat line. A task is one block: its mark and ID in a gutter, its title's lines (up to
 //! three) and its details from the title's left edge (on a board under 44 columns the
 //! ID is on the title's first line, and the rest start under it), and under its last
 //! line the room its card has there. A block is laid out the same selected or not, so moving the
@@ -66,7 +65,7 @@ impl Canvas {
         (1.5 * self.c()).round()
     }
 
-    /// How far a card or a wash reaches past where text starts and ends: its room
+    /// How far the card reaches past where text starts and ends: its room
     /// beside its type.
     pub fn out(&self) -> f32 {
         self.c().round()
@@ -269,7 +268,7 @@ pub fn render(rows: &Rows, laid: &Laid, cut: Cut, c: &Canvas, fonts: &mut Fonts)
     let at = |p: &Place| p.y as f32;
     for p in &places {
         let (y, h) = (at(p), p.h as f32);
-        // a row outside the window draws nothing (its card, wash and bar may reach in, above)
+        // a row outside the window draws nothing (its card may reach in, above)
         let top = (cut.at + cut.y) as f32;
         if y + h + c.m.pad + EDGE as f32 >= top && y <= top + (height + EDGE) as f32 {
             let gap = d.g.stat_gap(rows, p.row);

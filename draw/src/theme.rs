@@ -177,8 +177,8 @@ impl Theme {
     }
 
     /// Amber a quarter of the way to red, at its brightest: what's yours as a fill (a
-    /// faint yellow on a dark pane is olive; this stays warm). The board washes a task
-    /// that needs you with it, the tour your comments.
+    /// faint yellow on a dark pane is olive; this stays warm). The tour washes your
+    /// comments with it.
     pub fn amber(&self) -> Rgb {
         let warm = |y: u8, r: u8| ((y as u16 * 3 + r as u16) / 4) as u8;
         bright(Rgb(warm(self.yellow.0, self.red.0), warm(self.yellow.1, self.red.1), warm(self.yellow.2, self.red.2)))

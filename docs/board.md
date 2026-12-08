@@ -150,8 +150,8 @@ tasks (once a second and on each change), from where it last read it, and each s
 own transcript only when that changed. One that ends goes at the next read.
 
 - **The badge.** Their count takes the task's age's place at the right of its row: `↳2`
-  dim on the text board, and on the image a quiet pill (a small hooked arrow and the
-  count, on a keycap's faint fill inside a faint line, as a risk's chip). A working task
+  dim on the text board, and on the image plain, as an age is (a small hooked arrow and
+  the count, dim, with nothing round them, as a risk's tick and word). A working task
   keeps that slot whether any run, as wide as its age or the badge, whichever is wider,
   so its title is cut (or wraps) the same when one starts or ends, and no row moves. While
   the task is asked y/n about, the slot has `y / n`.
@@ -183,7 +183,7 @@ images](tours.md#drawn-as-images)).
 
 One grid holds it: text starts a column and a half in from the pane's left edge
 and ends that far from its right, the rules and the status bar run between the two,
-and a card or a wash reaches a column past each, so type has clear room inside its
+and the selected card reaches a column past each, so type has clear room inside its
 edges and they're as far from one side of the pane as the other. A task's age is at
 the right of its title's first line, which stops short of it by a gap; the title's
 other lines run to where text ends, as the lines under it do. A task is one block with a
@@ -197,9 +197,10 @@ regular, two sizes smaller, after a gap. The ID is a detail's size at every widt
 in tabular figures (each as wide as the others, a 1 with its foot), so IDs make a
 column; every figure in a task's lines is tabular too.
 
-The selected task sits on a card, and nothing else is boxed: a faint fill of the
-terminal's blue (toward the foreground) and an edge two pixels wide of that blue, its mark
-inside it and its ID in the foreground (its weight unchanged, so it keeps its width). A card has room inside it on every side: a
+The look is bullpen web's Blend ([its look](web-look.md)): flat, its hierarchy from type
+and space, never a box in a box. The selected task sits on a card, the same card whatever
+the task, and nothing else is boxed: a faint fill of the terminal's blue (toward the
+foreground) and an edge two pixels wide of that blue, its mark inside it and its ID in the foreground (its weight unchanged, so it keeps its width). A card has room inside it on every side: a
 column beside the type, and a little over a third of a title's size over the first
 line and under the last. A task is laid out the same whether it's selected or not
 (the same title lines, the same lines under it; a working task's sub-agents' lines are the one
@@ -207,19 +208,20 @@ exception, see [Sub-agents](#sub-agents)), so `j` and `k` move only the card:
 nothing else on screen moves, though the list still scrolls to keep the selection in
 view. The selected task's keys are the key line's at the bottom (mission control's
 card has `⏎` at its lower right). A task that needs you, or whose agent stopped,
-stands out: it sits on a faint wash of amber (or red), the card's size, with a bar of
-that colour down its left edge, following its corners; selected, its fill is that
-colour over twice as strong and its edge is that colour too, two and a half pixels
-wide, with the bar inside it, so edge and bar are one frame, heavier at the left. An age that has
-waited too long is a pill of its task's colour, whole: amber at its brightest with
-dark type, red a step darker with light type, so each reads at 4:1 or more.
+says so in its colour, with no wash or bar behind it: what it needs (or why it stopped)
+is in amber (or red), and its age is semibold in that colour. That colour is the
+terminal's, taken toward the foreground only as far as it must be to read at 4.5:1 on
+the selected card. An age that has waited too long is a quiet chip: the same word on a
+faint pill of its colour, as the header's counts are.
 
 A title is the loudest thing on a row: a task's ID (dim, on the title's baseline)
 and age, and the groups' names (a little dim), are a size under it. A title
 gets up to three lines at every width and size, selected or not, so a wider board never
 shows less of it (`p` and `⏎` show the task in full); one that isn't yours (it
 doesn't need you, stopped, or wait to be accepted) is the foreground a step back
-(the coordinator's, and a closed one's, a step further), so yours lead the list. A cut is
+(the coordinator's, and a closed one's, a step further), so yours lead the list; a
+queued task's, the coordinator's and a closed one's are regular, not semibold, so
+what's on the move leads too. A cut is
 after the last whole word that fits, never after a comma, a full stop or a bracket
 just opened (in a word only when that would leave under half the room, as with a
 path). A detail line wraps where the type runs out of room, measured in pixels: its
@@ -227,9 +229,9 @@ last line isn't left a word alone (the word before it comes down), a key isn't
 split from what it does ("`p` shows its screen" goes down whole), and a line of
 parts ("5 files, +96 −31 · Not toured yet") breaks between them, dropping the dot;
 a key whose phrase a break would split ("`p` shows / its screen") goes down with it;
-it's dim, but the selected task's and what a task that needs you says,
-which are a step under the title's foreground (each reads at 4.5:1 or more on what
-it's drawn on, a light theme's washes and cards too). What a task needs from you
+it's dim, but what a task that needs you (or stopped) says, in its colour, and the
+selected task's, a step under the title's foreground (each reads at 4.5:1 or more on
+what it's drawn on, a light theme's card too). What a task needs from you
 gets up to four lines, so a question isn't cut, and what a ready or finished task of
 yours says (its review, its risk's reason) up to three; what a working task's agent is
 doing two; any other task one. Its stat line comes last, set apart as facts: a little
@@ -237,15 +239,16 @@ space over it, dim, the lines added in green and those taken out in red. A task 
 no lines under its title has no gap for them. A Later item that asks for a yes, or that the coordinator skipped, has its
 line whether it's selected or not.
 A key a line names ("Its agent exited. `r` resumes it.") is in a small cap, as the
-keys at the bottom, centred on its letter. A ready task's risk is a quiet chip: a dot
-of its colour, then the word dim on the line's baseline, on a keycap's faint fill
-inside a faint line (its block has room under it for the chip), at the right of its
+keys at the bottom, centred on its letter. A ready task's risk is quiet: a small
+upright tick of its colour, as tall as a capital, then the word dim on the line's
+baseline, with nothing round them, at the right of its
 stat line at every width, so risks make a column down the list; when it
 doesn't fit there, the stat line breaks at its dot to make room ("Not toured yet …
-● high"), and then so do the other stat lines in its group, so they take one shape;
-or it starts a line of its own. It never takes a title's room. A group's
-name sits with its own tasks: there's more room over it than under, and room under
-it for a selected card's edge.
+▎high"), and then so do the other stat lines in its group, so they take one shape;
+or it starts a line of its own. It never takes a title's room. The rows are tight:
+a few pixels between one task's block and the next, and a group's name sits with its
+own tasks, with more room over it than under, and room under it for a selected card's
+edge.
 
 The marks move as the text board's do, at the same pace: a working task's is a faint
 ring with a quarter of it going round, a task in review's a blue ring with a filled
@@ -308,7 +311,7 @@ tries again.
 The image follows the terminal's theme: its colours are the terminal's own
 foreground, background, red, green, yellow and blue, and its background is clear, so
 the pane's shows through. Text is in those colours as they are; a shape (a mark, a
-bar, a dot) is in the colour lifted when it's dark, and a fill (a wash, a chip's) in
+bar, a dot) is in the colour lifted when it's dark, and a fill (a chip's) in
 the colour at its brightest, faint, since a light theme's amber is dark to read as
 text and would be brown as a shape and beige as a fill. The board asks for them (with the cell size) when it starts
 drawing images, and again only on a resize or when you switch to the image look: after
@@ -421,8 +424,17 @@ move between them, and a paste keeps its line breaks. In the picker, `ctrl+k` an
 A task that needs you for a question gets `i answer` on its key line:
 
 - **At a prompt** (its worker or reviewer asks permission, or to choose): `i` shows
-  the end of its screen, as `p` does, with the prompt's options under it, each with
-  its key. Press one (`1`, `2`, ..., or `y`, `n` for a "(y/n)" question), and bullpen
+  the prompt as bullpen web's card does ([its look](web-look.md#the-cards-that-ask)),
+  in text: who asks and about what after an amber dot ("● BP-3 needs your answer ·
+  Bash command", "BP-3's reviewer" for its reviewer's), the task's title dim under it,
+  then the end of its screen above the prompt, as `p` shows it. Then the command as a
+  terminal's band across the board, on the selected row's tint: `$` and a Bash
+  command's lines, what it's for under them; another kind's lines (Edit file, a tool)
+  as they are, with no `$`. A line the prompt starts with ⚠ is a red band right under
+  it (red, reversed, so it reads in any theme); with none there's no red band. Then
+  the question, bold, and its options, each its key and its words ("No…" dim). What
+  it asks about is read as bullpen web's card reads it (core's `asked.rs`). On a short
+  pane the screen goes first, so the card stays whole. Press one (`1`, `2`, ..., or `y`, `n` for a "(y/n)" question), and bullpen
   presses it in the agent's pane. It reads the screen again first, and sends nothing
   if the prompt there isn't the one you saw (answered in the pane meanwhile, or
   another command asking). A menu's "Type something." isn't offered: `⏎` opens the

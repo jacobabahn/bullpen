@@ -138,7 +138,7 @@ pub fn plan(view: &View, c: &Canvas, fonts: &Fonts, prev: Option<(u32, u32)>) ->
 
 /// With rows scrolled off above the list, its first cell is an image of its own (the
 /// cap), drawn from the rows shown: the base image has the rows above too, and what of
-/// theirs reaches down (a wash, a bar) mustn't show.
+/// theirs reaches down (the card) mustn't show.
 fn cap(p: &mut Plan, ch: u32) {
     if p.top == 0 {
         return;

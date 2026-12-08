@@ -964,7 +964,8 @@ worker's or its reviewer's, or a coordinator blocked), the server reads `bullpen
 prompt` every second and sends its card as a `prompt` event when it changes, and
 `null` once it's gone: `{who, question, options: [{key, label}], id, asked, review,
 draft}`, where `asked` is the lines above the question (the command it asks about:
-"Bash command", the command, its description) and `review` says the screen is an
+"Bash command", the command, its description; read by core's `asked.rs`, as the board's
+`i` reads it) and `review` says the screen is an
 AskUserQuestion's "Review your answers". The screen itself isn't sent. Nothing is read
 for an agent nobody watches.
 

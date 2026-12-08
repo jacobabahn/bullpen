@@ -78,7 +78,7 @@ coordinators are marks, and the selected task's detail is under it in the list.
 With `bullpen config --global --board-look image` (the board's [image
 look](board.md#the-image-look); mission control reads the global setting, with
 `board_text_size`, `board_font` and `board_motion`), mission control is drawn as the
-board is: the same type, marks, cards, washes, chips and keycaps, in the terminal's
+board is: the same type, marks, card, chips and keycaps, in the terminal's
 own colours. It says everything the text says, through the same keys.
 
 - **The header**: "Mission control" in the pane's largest type, what's under way after
@@ -96,8 +96,8 @@ own colours. It says everything the text says, through the same keys.
   the pane). Then each repository's heading: its name, its folder and how many are
   open, its coordinators at the right, each a mark and its state: working the working
   task's turning ring, blocked the amber disc of one that needs you (in bold amber),
-  idle a dim ring, gone an amber cross. A blocked coordinator's heading sits on the
-  amber wash with its bar, its question under it, as a task that needs you does.
+  idle a dim ring, gone an amber cross. A blocked coordinator's heading has its
+  question under it in amber, as what a task that needs you says.
   Without room, the folder goes first, then the coordinators' words (their marks stay).
   Under each heading, its other open tasks. The selected task sits on the board's card,
   with `⏎ open` in its corner (`⏎ reviewer` when ⏎ opens its reviewer's pane, as the
