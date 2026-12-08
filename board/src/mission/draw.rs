@@ -149,7 +149,6 @@ fn top_line(buf: &mut Buffer, area: Rect, m: &Mission, size: Size, now: Now) {
     put(buf, area, 0, w.saturating_sub(2 + width(&clock)), span(clock, dim()));
 }
 
-/// A line of the list, as drawn: what it is, and which task or ask it belongs to.
 enum Drawn {
     Head(&'static str),
     Repo(usize),
@@ -169,7 +168,6 @@ impl Drawn {
         }
     }
 
-    /// A task's or an ask's own line (what a page counts).
     fn is_entry(&self) -> bool {
         matches!(self, Drawn::Title(..) | Drawn::Ask(_))
     }
@@ -220,8 +218,6 @@ fn drawn_lines(m: &Mission, rows: &[Row], size: Size, w: usize, cur: Option<Pick
     out
 }
 
-/// The first line to show: keeps the selected task's (or ask's) lines in view, with the
-/// heading above it when it's the first under one.
 fn scroll(lines: &[Drawn], top: usize, avail: usize, cur: Option<Pick>) -> usize {
     let mut top = top.min(lines.len().saturating_sub(avail));
     let Some(cur) = cur else { return top };
@@ -382,8 +378,6 @@ fn title_line(m: &Mission, i: Item, t: &TaskState, repo: &str, repow: usize, idw
     Line::from(spans)
 }
 
-/// An ask's line: the repository it's in, its ID, what it asks to do, and its age at the
-/// right ("y / n" while it's asked about, in amber).
 fn ask_line(m: &Mission, a: &Obj, repow: usize, idw: usize, selected: bool, w: usize, now: Now) -> Line<'static> {
     let id = s(a, "id").to_string();
     let asked = m.answering.as_deref() == Some(id.as_str());
@@ -472,8 +466,6 @@ fn draw_detail(buf: &mut Buffer, area: Rect, m: &Mission, now: Now) {
     }
 }
 
-/// The selected ask's detail: what it asks to do, where, its age, the chief's reason, the
-/// rule that kept it for you, the command a yes runs, and what i does.
 fn draw_ask_detail(buf: &mut Buffer, area: Rect, a: &Obj, now: Now) {
     let room = (area.width as usize).saturating_sub(2);
     let mut lines: Vec<Line<'static>> = Vec::new();
@@ -493,7 +485,6 @@ fn draw_ask_detail(buf: &mut Buffer, area: Rect, a: &Obj, now: Now) {
     }
 }
 
-/// What an ask's detail says under its status, each with its style.
 pub(super) fn ask_texts(a: &Obj) -> Vec<(String, Style)> {
     let mut out = Vec::new();
     if !s(a, "why").is_empty() {
@@ -525,7 +516,6 @@ fn detail_texts(app: &App, t: &Task, ts: &TaskState, now: Now) -> Vec<(String, S
     out
 }
 
-/// The selected task's keys, or an ask's.
 pub(super) fn selected_keys(m: &Mission) -> Vec<(&'static str, &'static str)> {
     if m.current_ask().is_some() {
         return ASK_KEYS.to_vec();
@@ -533,7 +523,6 @@ pub(super) fn selected_keys(m: &Mission) -> Vec<(&'static str, &'static str)> {
     m.current_task().map_or(Vec::new(), |(_, t, _)| model::task_keys(Some(t)))
 }
 
-/// An ask's keys.
 pub(super) const ASK_KEYS: [(&str, &str); 1] = [("i", "answer")];
 
 pub(super) fn status_word(st: &str) -> &str {
@@ -614,8 +603,6 @@ fn bottom(buf: &mut Buffer, area: Rect, m: &Mission, msg: Vec<Span<'static>>) ->
     None
 }
 
-/// The selected task's keys (the board's; an ask's: i), then n and / and q. Keys drop
-/// from the task's end until the row fits.
 fn key_row(m: &Mission, w: usize) -> Line<'static> {
     let mut keys: Vec<(&str, &str)> = selected_keys(m);
     loop {

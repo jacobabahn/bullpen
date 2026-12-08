@@ -16,7 +16,6 @@ pub struct Item {
     pub task: usize,
 }
 
-/// What the selection is on: a task, or an ask of the chief's (its place in `asks`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pick {
     Task(Item),
@@ -25,9 +24,7 @@ pub enum Pick {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
-    /// "THE CHIEF ASKS", "NEEDS YOU", "READY"
     Head(&'static str),
-    /// an ask of the chief's that waits on you: its place in `asks`
     Ask(usize),
     /// a task; in the inbox it names its repo
     Task(Item, bool),
@@ -40,10 +37,8 @@ pub enum Row {
 /// accept or close (ready, finished): core's rules, by status.
 pub const INBOX: &[(&str, fn(&str) -> bool)] = &[("NEEDS YOU", needs_you), ("READY", awaits_accept)];
 
-/// The heading over the chief's asks, first in the inbox.
 pub const ASKS: &str = "THE CHIEF ASKS";
 
-/// The chief's asks that wait on you, oldest first.
 pub fn asks(fleet: &Fleet) -> &[Obj] {
     fleet.chief.as_ref().map_or(&[], |c| c.asks.as_slice())
 }
@@ -81,8 +76,6 @@ fn inbox_part(fleet: &Fleet, part: fn(&str) -> bool) -> Vec<Item> {
     items.into_iter().map(|(_, i)| i).collect()
 }
 
-/// The list's rows: the chief's asks, the inbox's parts that have tasks, then each
-/// repo's line and its open tasks that aren't in the inbox, a gap between each.
 pub fn rows(fleet: &Fleet) -> Vec<Row> {
     let mut rows = Vec::new();
     if !asks(fleet).is_empty() {
@@ -110,7 +103,6 @@ pub fn rows(fleet: &Fleet) -> Vec<Row> {
     rows
 }
 
-/// What the selection moves through, in the list's order: the asks and the tasks.
 pub fn picks(rows: &[Row]) -> Vec<Pick> {
     rows.iter()
         .filter_map(|r| match r {
@@ -121,7 +113,6 @@ pub fn picks(rows: &[Row]) -> Vec<Pick> {
         .collect()
 }
 
-/// Does it wait on you: an ask, or a task that needs you (`n` goes to these first).
 pub fn needs_you_at(fleet: &Fleet, p: Pick) -> bool {
     match p {
         Pick::Ask(_) => true,
@@ -129,13 +120,11 @@ pub fn needs_you_at(fleet: &Fleet, p: Pick) -> bool {
     }
 }
 
-/// What an ask asks to do, its repository left out (its row names it): "accept BP-41".
 pub fn ask_act(a: &Obj) -> String {
     let on = [s(a, "task"), s(a, "coordinator")].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
     format!("{} {on}", s(a, "act")).trim_end().to_string()
 }
 
-/// An ask's line under it: why the chief asks, and the rule that kept it for you.
 pub fn ask_detail(a: &Obj) -> String {
     let rule = format!("asks first: {}", s(a, "rule"));
     match s(a, "why") {
@@ -159,7 +148,6 @@ pub struct Totals {
     pub repos: usize,
     /// coordinators blocked on a question in their panes
     pub blocked: usize,
-    /// the chief's asks that wait
     pub asks: usize,
 }
 
@@ -180,7 +168,6 @@ pub fn coordinator_blocked(r: &RepoState) -> bool {
     r.coordinators.iter().any(|c| c.word() == "blocked")
 }
 
-/// The chief's asks in words: "1 ask from the chief", "2 asks from the chief".
 pub fn asks_words(n: usize) -> String {
     match n {
         1 => "1 ask from the chief".into(),
@@ -188,9 +175,6 @@ pub fn asks_words(n: usize) -> String {
     }
 }
 
-/// The top line's totals in words: "1 ask from the chief · 1 coordinator blocked · 3
-/// need you · 2 ready · 4 of 9 running · 2 repos"; what's 0 is left out, but the repos
-/// always show.
 pub fn totals_words(t: Totals) -> String {
     let mut parts: Vec<String> = Vec::new();
     if t.asks > 0 {
@@ -215,7 +199,6 @@ pub fn totals_words(t: Totals) -> String {
     parts.join(" · ")
 }
 
-/// The same in marks, for a narrow screen: "?1 c●1 ●3 ✔2 4/9".
 pub fn totals_marks(t: Totals) -> String {
     let mut parts = Vec::new();
     if t.asks > 0 {

@@ -56,8 +56,6 @@ pub fn cmd_mission(argv: &[String]) -> Res<i32> {
     Ok(0)
 }
 
-/// Focus mission control, starting it when it isn't running; with `ask`, on that ask of
-/// the chief's, asking yes or no. Its pane, and whether it was started.
 pub fn bring_up(ask: Option<&str>) -> Res<(String, bool)> {
     if let Some(ask) = ask {
         hand_over(ask)?;
@@ -74,7 +72,6 @@ pub fn bring_up(ask: Option<&str>) -> Res<(String, bool)> {
     Ok((block, made))
 }
 
-/// The file an ask is handed to mission control in (the board's mission/mod.rs reads it).
 pub fn ask_file() -> PathBuf {
     state().join("mission-ask.json")
 }
@@ -93,7 +90,6 @@ fn hand_over(ask: &str) -> Res<()> {
     Ok(())
 }
 
-/// Mission control's pane, while it's open (`go --next` steps past it from there).
 pub fn pane() -> Option<String> {
     running().ok().flatten().map(|(_, block)| block)
 }

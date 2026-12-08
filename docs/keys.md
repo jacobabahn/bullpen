@@ -7,8 +7,11 @@ reloads). If the config already loads another bullpen's `keys.lua`, it says so
 and changes nothing: edit that line. `bullpen keys` only prints the line. It defines
 six actions, also in the command palette under Bullpen, and binds:
 
-- `cmd+;` then `n`: the next task that needs you. Again: the one after it. Once
-  nothing needs you, the board, with the task ready to accept (else finished) that
+- `cmd+;` then `n`: the next task that needs you, or [ask of the chief's](chief.md#its-safeguards)
+  about this repository, what has waited longest first. Again: the one after it. An ask
+  brings up [mission control](mission.md#the-chiefs-asks) with that ask selected, asking
+  yes or no (`bullpen mission --ask A3`); from there `cmd+;` `n` goes on past the asks.
+  Once nothing needs you, the board, with the task ready to accept (else finished) that
   has waited longest selected.
 - `cmd+;` then `b`: the board.
 - `cmd+;` then `c`: the coordinator.

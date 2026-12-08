@@ -296,11 +296,9 @@ fn the_chiefs_asks_are_items_that_ask_first_with_a_chip_a_page_and_i_to_answer()
     let Some(Foot { lines }) = foot(&m, 1, &[]) else { panic!("no keys") };
     let FootLine::Mission(keys, _) = &lines[0].1 else { panic!("{lines:?}") };
     assert_eq!(keys, &vec![("i".to_string(), "answer".to_string())]);
-    // asking yes or no, the bottom rows are text, as a board's y / n is
     press(&mut m, 'i');
     assert!(foot(&m, 1, &[]).is_none());
     assert!(!m.at_rest());
-    // its answer running: the spinner on its mark
     press(&mut m, 'y');
     let rows = list(&m, true, now).rows;
     assert!(matches!(&rows[1], Row::Item(i) if i.job));

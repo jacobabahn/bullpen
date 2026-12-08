@@ -30,8 +30,6 @@ impl State {
         dir
     }
 
-    /// An ask of the chief's that waits, about a task in repo `repo`, made `ago` minutes
-    /// back (the chief's record too, which the snapshot reads asks under).
     pub(crate) fn ask(&self, id: &str, act: &str, repo: &str, task: &str, ago: i64) {
         std::fs::write(self.0.join("chief.json"), json!({"session": "chief", "block": "b9"}).to_string()).unwrap();
         let made = bullpen_core::timeutil::iso_seconds(&(bullpen_core::timeutil::now() - chrono::Duration::minutes(ago)));
@@ -67,7 +65,6 @@ pub(crate) fn t(id: &str, status: &str, title: &str, ago: i64) -> Value {
     json!({"id": id, "status": status, "title": title, "since": since})
 }
 
-/// What's selected: "repo BP-1" for a task, "A1" for an ask of the chief's.
 pub(crate) fn picked(m: &Mission) -> String {
     match m.current_ask() {
         Some(a) => bullpen_core::json::s(a, "id").to_string(),

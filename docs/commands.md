@@ -31,10 +31,11 @@ bullpen diff BP-1     # its changes against its base, in a pager (--stat: just t
 bullpen limit         # the usage limits in force, a model's (fable: Fable's) or the global one, and who waits
 bullpen limit --clear fable   # forget Fable's limit, as if it had reset (no scope: every one; see usage-limit.md)
 bullpen check         # tasks whose status is out of step with their agent; --fix catches up
-bullpen go BP-1       # focus its pane (`go` alone: the coordinator; --next: next needing you;
-                      #   --board: the board, started first if none runs)
+bullpen go BP-1       # focus its pane (`go` alone: the coordinator; --next: next needing you, an ask of
+                      #   the chief's too; --board: the board, started first if none runs)
 bullpen go --next --all-repos   # the next task needing you in any repository
 bullpen mission       # mission control: every repository on one screen, in its own Rex session (cmd+; m)
+bullpen mission --ask A3   # mission control on the chief's ask A3, asking yes or no
 bullpen chief         # the chief, one agent across every repository, in its own Rex session (cmd+; h; see chief.md)
 bullpen chief up      # start it without going there (--here: make the agent in this pane the chief)
 bullpen chief tell "What's waiting everywhere?"   # type to the chief, as say does to a coordinator (--now)

@@ -419,7 +419,11 @@ that can't be answered yes any more). `bullpen chief yes A3` runs the asked comm
 person, in its repository's folder, with `REX_BLOCK` unset, as the page's actions are;
 `bullpen chief no A3 [WHY]` says no. On bullpen web each ask is a card in the chief's chat
 and a line in Mission's inbox, whose button runs `yes` and whose Not now runs `no`
-([On bullpen web](#on-bullpen-web)). Neither is the chief's: from its pane they're
+([On bullpen web](#on-bullpen-web)). Inside Rex, [mission control](mission.md#the-chiefs-asks)
+(`cmd+;` `m`) lists the asks that wait first in its inbox, and `i` on one asks yes or no,
+which runs `chief yes` or `chief no`; `cmd+;` `n` (`go --next`) counts an ask of the
+repository you're in as something that needs you, oldest first with its tasks, and brings
+mission control up on it, asking ([Keys](keys.md)). Neither is the chief's: from its pane they're
 refused. An ask whose task changed since (its status, or the prompt an answer was for,
 a coordinator's included) is void: `yes` runs nothing and says why. The chief hears each answer as [its news](#its-news)
 (`ask-answered`, in the ask's repository): `The person said yes to A3: accept tally BP-41;

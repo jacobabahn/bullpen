@@ -173,6 +173,34 @@ class ChiefActsTest(BullpenTest):
                       self.bp_in(chief, "chief", "news").stdout)
         self.assertEqual(self.bp("chief", "asks").stdout, "no ask of the chief's waits\n")
 
+    def test_go_next_counts_an_ask_and_brings_mission_control_up_on_it(self):
+        tid = self.ready_with_a_commit()
+        other = self.start_task("Other")
+        self.set_task(other, status="needs", since="2020-01-01T00:00:00")
+        chief = self.chief()
+        aid = self.asks_first(chief, "accept", tid)
+        go = lambda frm: json.loads(self.bp("go", "--next", "--json", "--from", frm).stdout)
+        self.assertEqual(go("elsewhere")["block"], self.block(other))
+        self.assertEqual(go(self.block(other)), {"ask": aid, "block": None, "name": f"the chief's ask {aid}"})
+        out = self.bp("go", "--next", "--from", self.block(other)).stdout
+        self.assertEqual(json.loads((self.state() / "mission-ask.json").read_text())["ask"], aid)
+        mission = json.loads((self.state() / "mission.json").read_text())["block"]
+        self.assertEqual(self.rex_calls()[-1], ["focus", "-s", "session:mission", mission])
+        self.assertEqual(out, "")
+        self.assertEqual(go(mission)["block"], self.block(other))
+        path = self.state() / "chief" / "asks" / f"{aid}.json"
+        here = path.read_text()
+        path.write_text(json.dumps({**json.loads(here), "folder": str(self.tmp / "another")}))
+        self.assertEqual(go(self.block(other))["block"], self.block(other))
+        all_repos = self.bp("go", "--next", "--all-repos", "--json", "--from", self.block(other)).stdout
+        self.assertEqual(json.loads(all_repos)["ask"], aid)
+        path.write_text(here)
+        self.bp("chief", "no", aid)
+        self.assertEqual(go(self.block(other))["block"], self.block(other))
+        out = self.bp("mission", "--ask", "a7").stdout
+        self.assertEqual(out, f"mission control focused, on the chief's ask A7: {mission}\n")
+        self.assertEqual(json.loads((self.state() / "mission-ask.json").read_text())["ask"], "A7")
+
     def test_an_ask_whose_task_changed_is_void_and_yes_runs_nothing(self):
         tid = self.ready_with_a_commit()
         chief = self.chief()

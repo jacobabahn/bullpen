@@ -58,16 +58,11 @@ pub enum MMsg {
     /// the image look's: the key reader stopped for the terminal's answers, or read
     /// them; an image drawn ahead is ready (the board's `Msg::Parked`, `Answered`, `Ready`)
     Look(Msg),
-    /// `chief yes` or `no` on an ask finished: the ask, the answer, whether it went
-    /// through, and its last line
     Said { ask: String, yes: bool, ok: bool, out: String },
 }
 
-/// How long an ask handed over in mission-ask.json is taken: older, nobody is waiting.
 const HANDED_FOR: f64 = 30.0;
 
-/// The selected task: its repo's state folder and its ID (IDs repeat across repos); an
-/// ask of the chief's: the chief's folder and the ask's ID.
 pub type Sel = (PathBuf, String);
 
 pub struct Mission {
@@ -86,9 +81,7 @@ pub struct Mission {
     pub msg: Note,
     /// q asks to be sure
     pub quitting: bool,
-    /// the ask of the chief's being asked yes or no
     pub answering: Option<String>,
-    /// the asks whose answer is running (`chief yes` or `no`)
     pub saying: HashSet<String>,
     /// the first row shown, and how many tasks the list showed (a page)
     pub top: usize,
@@ -153,7 +146,6 @@ impl Mission {
         self.take_handed();
     }
 
-    /// An ask handed over by `bullpen mission --ask` (go --next): select it and ask.
     fn take_handed(&mut self) {
         let path = self.state.join("mission-ask.json");
         let Ok(Some(o)) = bullpen_core::json::read_obj(&path) else { return };
@@ -218,7 +210,6 @@ impl Mission {
         items::rows(&self.fleet)
     }
 
-    /// The asks and tasks in the list's order: what the selection moves through.
     pub fn picks(&self) -> Vec<Pick> {
         items::picks(&self.rows())
     }
@@ -234,14 +225,12 @@ impl Mission {
         self.fleet.chief.as_ref().map_or(self.state.join("chief"), |c| c.folder.clone())
     }
 
-    /// The selected task or ask, or the first when none is.
     pub fn picked(&self) -> Option<Pick> {
         let picks = self.picks();
         let found = picks.iter().copied().find(|p| self.sel.as_ref() == Some(&self.sel_of(*p)));
         found.or(picks.first().copied())
     }
 
-    /// The selected task: None while an ask is.
     pub fn current(&self) -> Option<Item> {
         match self.picked()? {
             Pick::Task(i) => Some(i),
@@ -249,7 +238,6 @@ impl Mission {
         }
     }
 
-    /// The selected ask of the chief's: None while a task is.
     pub fn current_ask(&self) -> Option<&bullpen_core::json::Obj> {
         match self.picked()? {
             Pick::Ask(n) => items::asks(&self.fleet).get(n),
@@ -257,8 +245,6 @@ impl Mission {
         }
     }
 
-    /// Keep the selection on a task or ask that's listed: one that left hands it to the
-    /// one now where it was.
     pub fn settle(&mut self) {
         let order = self.picks();
         match order.iter().position(|i| self.sel.as_ref() == Some(&self.sel_of(*i))) {
@@ -302,7 +288,6 @@ impl Mission {
         }
     }
 
-    /// Would a reload lose something: a board busy, q asked, or an ask being answered.
     pub fn busy(&self) -> bool {
         self.quitting || self.answering.is_some() || !self.saying.is_empty() || self.boards.values().any(App::busy)
     }
@@ -417,8 +402,6 @@ impl Mission {
         self.settle();
     }
 
-    /// The key on the selected task, in its repo's board: as the board does it there. On
-    /// an ask of the chief's, `i` and ⏎ ask yes or no.
     fn to_board(&mut self, k: KeyEvent) {
         if let Some(ask) = self.current_ask() {
             let id = s(ask, "id").to_string();
@@ -448,8 +431,6 @@ impl Mission {
         self.msg = app.msg.clone();
     }
 
-    /// n: the next ask of the chief's or task that needs you after position i, in any
-    /// repo (wrapping round); once nothing does, the next that's ready or finished.
     fn next(&mut self, i: usize) {
         let order = self.picks();
         let fleet = &self.fleet;
@@ -471,8 +452,6 @@ impl Mission {
         }
     }
 
-    /// Answer an ask of the chief's: `bullpen chief yes` (or `no`) in the background, as
-    /// the person; what came of it comes back as MMsg::Said.
     fn say(&mut self, ask: &str, yes: bool) {
         self.saying.insert(ask.to_string());
         self.msg = Note::info(if yes { format!("Saying yes to {ask}…") } else { format!("Saying no to {ask}…") });
@@ -500,7 +479,6 @@ impl Mission {
     }
 }
 
-/// What came of an answer, for the message line.
 fn said(ask: &str, yes: bool, ok: bool, out: &str) -> Note {
     match (yes, ok, out.trim()) {
         (_, false, "") => Note::failed(format!("Answering {ask} failed.")),

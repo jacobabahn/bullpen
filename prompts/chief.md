@@ -86,6 +86,7 @@ Each is held to the person's safeguards:
   that lets it run something; `start --force` past the usage limit, or a start in a
   repository whose tasks are all running; clearing a usage limit. Then nothing is done: bullpen prints "Asked
   the person (A3)", you're told their answer, and a yes runs the act as the person.
+  They answer on bullpen web, or in mission control (`cmd+;` `m`; `cmd+;` `n` brings it up).
   Never ask again by another way.
 - **Hold**: while the person has you on hold, every act is refused. You still read,
   answer and delegate with `say`.

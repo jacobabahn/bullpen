@@ -43,10 +43,12 @@ it doesn't come to you), and its agent isn't touched.
  i answer  ⏎ open  t tell  p peek  n next  / find  q quit
 ```
 
-- **The top line**: how many coordinators are blocked (`c●` and the count, on a narrow
-  screen), what needs you (needs you or stopped), what's ready (ready to accept, or
+- **The top line**: how many asks of the chief's wait (`?` and the count, on a narrow
+  screen), how many coordinators are blocked (`c●` and the count), what needs you (needs you or stopped), what's ready (ready to accept, or
   finished), how many of the open tasks have an agent on them (working or in review),
   and how many repositories; amber while a task needs you or a coordinator is blocked.
+- **The chief's asks**, first, under THE CHIEF ASKS: each ask that waits on your yes
+  ([The chief's asks](#the-chiefs-asks)), the oldest first.
 - **The inbox**: every repository's tasks that need you, then those that are ready,
   each with its repository, the one that has waited longest first: the order
   `bullpen go --next --all-repos` takes. Each has the board's marks, its age (red
@@ -82,15 +84,17 @@ board is: the same type, marks, card, chips and keycaps, in the terminal's
 own colours. It says everything the text says, through the same keys.
 
 - **The header**: "Mission control" in the pane's largest type, what's under way after
-  it, dim ("3 of 13 running · 4 repos"), then at the right the chips: coordinators
-  blocked and what needs you in amber, what's ready in green (their numbers alone when
+  it, dim ("3 of 13 running · 4 repos"), then at the right the chips: the chief's asks,
+  coordinators blocked and what needs you in amber, what's ready in green (their numbers alone when
   the words don't fit), and the time. Under it the fleet's bar: a run of segments for
   each repository, a segment a task in its group's colour (as the board's bar), and
   under each run its coordinator's mark, its name, and what needs you or is ready there
   when that fits. A blocked coordinator's repository is named in bold amber, a gone one's
   in amber. When the names don't fit on one line the runs wrap onto another, so a name
   is never cut (the words after it go first).
-- **The list**: the board's rows. What needs you, then what's ready, under the
+- **The list**: the board's rows. The chief's asks, under "The chief asks", each as the
+  board draws a [Later](board.md#the-later-group) item that asks: `?` in amber, its ID, what it asks to
+  do and its reason under it. Then what needs you, then what's ready, under the
   board's group names, each task as its repository's board draws it, its
   repository's name before its title, dim, in a column of its own (cut past a fifth of
   the pane). Then each repository's heading: its name, its folder and how many are
@@ -136,10 +140,10 @@ default; `--theme light` or `dark`), without a terminal.
 | Key | What it does |
 | --- | --- |
 | `j` `k` (`↑` `↓`) | select a task; `PgUp` `PgDn`, `ctrl+u` `ctrl+d`, `Home` `End` (`G`) as on the board |
-| `n` | the next task that needs you, in any repository (again: the one after); once nothing does, the next that's ready |
+| `n` | the next ask of the chief's or task that needs you, in any repository (again: the one after); once nothing does, the next that's ready |
 | `p` | peek at its worker's screen (its reviewer's, in review), over mission control and updating, as the board's `p` does; `esc` or `q` returns, and `t` `⏎` `i` `a` `d` `v` act on that task from it |
 | `⏎` | go to its pane (its reviewer's, in review): the Rex app shows that repository's session, focused on the pane (`bullpen go --switch`); a task with no pane says so and does nothing |
-| `i` | answer it: its agent's prompt, or its coordinator's question |
+| `i` | answer it: its agent's prompt, or its coordinator's question; on an ask of the chief's, yes or no (`⏎` too) |
 | `a` then `y` | accept it, or close a finished one |
 | `d` then `y` | drop it |
 | `t` | type a line to its worker (`bullpen tell`) |
@@ -155,6 +159,31 @@ Each key on a task runs the `bullpen` command in that task's repository, as that
 repository's board does, with the same questions (`y / n` on its row, red when risky),
 the same answer screen and the same line to type on. Accept, drop, start and resume run
 in the background; their spinner turns on the task's mark meanwhile.
+
+## The chief's asks
+
+When [the chief](chief.md) runs an act that a rule of `chief_asks` keeps for your yes, the
+act waits as an ask ([Its safeguards](chief.md#its-safeguards)). Mission control lists
+every ask that waits first, above what needs you: its repository, its ID, what it asks
+to do ("accept BP-41"), its age (in the text look), and under it the chief's reason and
+the rule that asked. Selected, its detail (or its page, in the image look) says all
+that, its age, and the command a yes runs, as you.
+
+`i` (or `⏎`) on an ask asks at the bottom: "Yes to A3? It runs bullpen accept BP-41 in
+tally, as you." `y` runs `bullpen chief yes A3`, `n` runs `bullpen chief no A3` (it tells
+the chief no, without a reason; `chief no A3 WHY` gives one), any other key leaves it
+waiting. The answer runs in the background, the ask's mark a spinner meanwhile, and the
+message line says what came of it: what the command said, or why it failed (an ask
+whose task changed since is void, and nothing runs). It is the same `chief yes` and
+`chief no` as bullpen web's buttons and the command line, so all three agree. A task's
+keys (`a`, `d`, ...) on an ask do nothing, and say that `i` answers it. `n` stops at
+asks as at tasks that need you.
+
+`cmd+;` `n` ([`go --next`](keys.md)) stops at an ask too: it runs `bullpen mission --ask
+A3`, which starts or focuses mission control with that ask selected and asking yes or no.
+The ask is handed over in `mission-ask.json` in the state folder, which mission control
+takes (and removes) the next time it reads the state folder; one older than 30 seconds
+is dropped, nobody being there to answer it.
 
 ## How it stays current
 

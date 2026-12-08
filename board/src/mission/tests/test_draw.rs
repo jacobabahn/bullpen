@@ -204,13 +204,11 @@ fn the_chiefs_asks_are_first_with_their_reason_and_the_selected_ones_detail() {
     let row = line_with(&s, "▌? bullpen    A1      accept BP-127");
     assert!(row.contains("6m │"), "{row}");
     assert_eq!(at("it's what you asked for · asks first: accept-high"), at("? bullpen") + 1);
-    // the detail, beside: what a yes runs, and what i does
     assert!(line_with(&s, "THE CHIEF ASKS").contains("A1  The chief asks: accept BP-127"));
     assert!(has(&s, "? asks you · 6m"));
     assert!(has(&s, "Why: it's what you asked for"));
     assert!(has(&s, "A yes runs, as you: bullpen accept BP-127"));
     assert!(s[s.len() - 1].starts_with(" i answer  n next  / find  q quit"), "{}", s[s.len() - 1]);
-    // in one column, its reason under it, and the marks' count
     let s = screen(&mut m, 70, 24);
     assert!(s[0].starts_with(" MISSION   ?1 ●2"), "{}", s[0]);
     assert!(has(&s, "A1      accept BP-127"), "{}", s.join("\n"));

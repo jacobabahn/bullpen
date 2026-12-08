@@ -110,7 +110,6 @@ fn go_target(repo: &Repo, g: &Go) -> Res<Target> {
     }
 }
 
-/// What `go --next` stops at: a task that needs you, or an ask of the chief's.
 enum Stop {
     Task(Repo, Obj),
     Ask(Obj),
@@ -125,11 +124,6 @@ impl Stop {
     }
 }
 
-/// The next stop after the pane `go --next` runs from, the one that has waited longest
-/// first (round again after the last): the tasks that need you on the board of the
-/// pane's coordinator (with --all-repos, every repository's too), and the chief's asks
-/// on this repository (with --all-repos, all of them). Every ask is mission control's,
-/// so from its pane the next is the one after the last ask.
 fn next_stop(repo: &Repo, g: &Go) -> Res<Stop> {
     let c = pane_coordinator(repo, &g.from_block)?;
     let mut stops: Vec<Stop> = Vec::new();
@@ -173,8 +167,6 @@ fn next_stop(repo: &Repo, g: &Go) -> Res<Stop> {
     Ok(stops.swap_remove(i))
 }
 
-/// `go --next` on an ask of the chief's: mission control, on that ask, asking yes or no
-/// (with --json, the ask and mission control's pane, if it runs, without going there).
 fn to_ask(a: &Obj, g: &Go) -> Res<i32> {
     let id = s(a, "id");
     if g.json {

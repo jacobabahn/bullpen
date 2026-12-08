@@ -86,7 +86,6 @@ fn the_chiefs_asks_come_first_oldest_first_then_the_inbox() {
     let a = &asks(&m.fleet)[0];
     assert_eq!(ask_act(a), "accept BP-1");
     assert_eq!(ask_detail(a), "it's what you asked for · asks first: accept-high");
-    // an answered one is gone from the list
     let path = st.0.join("chief/asks/A1.json");
     let mut rec: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     rec["answer"] = json!("yes");

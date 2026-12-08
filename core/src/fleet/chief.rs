@@ -91,12 +91,10 @@ impl Chief {
     }
 }
 
-/// An ask's number: A3's is 3.
 pub fn ask_number(id: &str) -> i64 {
     id.trim_start_matches('A').parse().unwrap_or(0)
 }
 
-/// What an ask is for, in words: its act and what it's on ("accept tally BP-41").
 pub fn ask_what(a: &Obj) -> String {
     let on = [s(a, "repo"), s(a, "task"), s(a, "coordinator")]
         .into_iter()

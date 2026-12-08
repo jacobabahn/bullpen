@@ -296,16 +296,15 @@ fn the_selection_and_n_take_in_the_chiefs_asks_with_what_needs_you() {
     let st = State::new("asks-next");
     with_asks(&st);
     let mut m = st.mission();
-    assert_eq!(picked(&m), "A1"); // the asks come first
+    assert_eq!(picked(&m), "A1");
     press(&mut m, 'j');
     assert_eq!(picked(&m), "A2");
     press(&mut m, 'j');
     assert_eq!(picked(&m), "shop BP-2");
     press(&mut m, 'n');
-    assert_eq!(picked(&m), "A1"); // round again: an ask waits on you
+    assert_eq!(picked(&m), "A1");
     press(&mut m, 'n');
     assert_eq!(picked(&m), "A2");
-    // a task's key on an ask says what answers it, and does nothing else
     press(&mut m, 'a');
     assert_eq!(m.msg, "A2 is the chief's ask: i answers it, yes or no.");
     assert!(m.boards.values().all(|b| b.pending.is_none()));
@@ -322,10 +321,8 @@ fn i_on_an_ask_asks_yes_or_no_and_the_answer_runs_as_chief_yes_or_no() {
     assert!(s.iter().any(|l| l.contains("Yes to A1? It runs bullpen accept BP-1 in shop, as you.")), "{}", s.join("\n"));
     assert!(s.last().unwrap().contains("y yes, run it   n no, tell the chief"), "{}", s.join("\n"));
     assert!(s.iter().any(|l| l.contains("A1") && l.contains("y / n")), "its row says y / n");
-    // any other key: not now
     press(&mut m, 'x');
     assert_eq!((m.answering.clone(), m.msg.text.as_str()), (None, "Not answered: A1 still waits."));
-    // y: chief yes, in the background; the spinner meanwhile, then what came of it
     key(&mut m, KeyCode::Enter);
     press(&mut m, 'y');
     assert!(m.answering.is_none() && m.saying.contains("A1"));
@@ -336,7 +333,6 @@ fn i_on_an_ask_asks_yes_or_no_and_the_answer_runs_as_chief_yes_or_no() {
     m.handle(MMsg::Said { ask: "A1".into(), yes: true, ok: true, out: "Accepted BP-1.".into() });
     assert!(m.saying.is_empty());
     assert_eq!(m.msg, "Said yes to A1: Accepted BP-1.");
-    // n: chief no
     press(&mut m, 'j');
     press(&mut m, 'i');
     press(&mut m, 'n');

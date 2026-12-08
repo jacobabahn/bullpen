@@ -66,10 +66,6 @@ pub(super) fn view(m: &Mission, area: Rect, msg: &[Span<'static>], now: Now) -> 
     })
 }
 
-/// The list as the board's rows: the chief's asks, the inbox's parts (needs you, then
-/// ready), each task naming its repository; then each repository's heading and its
-/// other open tasks. `selection`: with the selected task selected (else none is: the
-/// list's base image).
 pub(super) fn list(m: &Mission, selection: bool, now: Now) -> Rows {
     let all = m.rows();
     let picked = m.picked().filter(|_| selection);
@@ -107,11 +103,8 @@ pub(super) fn list(m: &Mission, selection: bool, now: Now) -> Rows {
     Rows { rows: out, idw: 0 }
 }
 
-/// How many lines an ask's reason takes, at most.
 const ASK_LINES: usize = 2;
 
-/// An ask of the chief's, as the board draws a Later item that asks: `?` in amber (the
-/// spinner while its answer runs), its ID, and what it asks to do.
 fn ask_row(m: &Mission, a: &Obj, selected: bool) -> ItemRow {
     ItemRow {
         id: s(a, "id").into(),
@@ -269,8 +262,6 @@ fn page(m: &Mission, now: Now) -> Option<Page> {
     })
 }
 
-/// The selected ask's page: where it is, what it asks to do, its age, the chief's reason,
-/// the rule, the command a yes runs, and `i` to answer it.
 fn ask_page(a: &Obj, now: Now) -> Page {
     let ink = |st: ratatui::style::Style| if st.add_modifier.contains(Modifier::DIM) { Ink::Dim } else { Ink::Text };
     Page {
