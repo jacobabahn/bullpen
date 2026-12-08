@@ -274,3 +274,34 @@ fn a_peek_over_mission_control_is_text_and_takes_the_images_off_the_screen() {
     assert!(out.contains("a=d,d=i,"), "{out:?}");
     assert!(screen(&mut m, 160, 50).iter().any(|l| l.contains("its screen")));
 }
+
+#[test]
+fn the_chiefs_asks_are_items_that_ask_first_with_a_chip_a_page_and_i_to_answer() {
+    let s = State::new("look-asks");
+    s.ask("A1", "accept", "alpha", "BP-2", 4);
+    let mut m = fleet(&s);
+    let now = crate::model::now();
+    let rows = list(&m, true, now).rows;
+    assert_eq!(rows[0], Row::Head { name: "The chief asks".into(), count: 1 });
+    let Row::Item(ask) = &rows[1] else { panic!("{:?}", rows[1]) };
+    assert_eq!((ask.id.as_str(), ask.title.as_str(), ask.mark, ask.asks, ask.selected), ("A1", "accept alpha BP-2", "?", true, true));
+    assert_eq!(rows[2], Row::ItemDetail("it's what you asked for · asks first: accept-high".into(), 2, true));
+    assert!(list(&m, false, now).rows.iter().all(|r| !r.is_selected()));
+    let chips = header(&m, 160, Size::Wide, now).chips;
+    assert_eq!(chips[0], ("1 ask from the chief".into(), "?1".into(), "needs"));
+    let page = page(&m, now).unwrap();
+    assert_eq!((page.id.as_str(), page.title.as_str(), page.words.as_str()), ("A1", "The chief asks: accept BP-2", "asks you"));
+    assert_eq!(page.keys, vec![("i".to_string(), "answer".to_string())]);
+    assert!(page.lines.iter().any(|(l, _)| l == "A yes runs, as you: bullpen accept BP-2"));
+    let Some(Foot { lines }) = foot(&m, 1, &[]) else { panic!("no keys") };
+    let FootLine::Mission(keys, _) = &lines[0].1 else { panic!("{lines:?}") };
+    assert_eq!(keys, &vec![("i".to_string(), "answer".to_string())]);
+    // asking yes or no, the bottom rows are text, as a board's y / n is
+    press(&mut m, 'i');
+    assert!(foot(&m, 1, &[]).is_none());
+    assert!(!m.at_rest());
+    // its answer running: the spinner on its mark
+    press(&mut m, 'y');
+    let rows = list(&m, true, now).rows;
+    assert!(matches!(&rows[1], Row::Item(i) if i.job));
+}

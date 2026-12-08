@@ -284,3 +284,86 @@ fn enter_on_a_task_with_no_pane_says_so_and_runs_nothing() {
     assert_eq!(m.msg, "Not started yet: s starts it.");
     assert!(!log.exists(), "{:?}", std::fs::read_to_string(&log));
 }
+
+fn with_asks(st: &State) {
+    st.repo("shop", json!([]), &[t("BP-1", "ready", "Done", 30), t("BP-2", "needs", "Asks", 10)]);
+    st.ask("A1", "accept", "shop", "BP-1", 20);
+    st.ask("A2", "drop", "shop", "BP-2", 1);
+}
+
+#[test]
+fn the_selection_and_n_take_in_the_chiefs_asks_with_what_needs_you() {
+    let st = State::new("asks-next");
+    with_asks(&st);
+    let mut m = st.mission();
+    assert_eq!(picked(&m), "A1"); // the asks come first
+    press(&mut m, 'j');
+    assert_eq!(picked(&m), "A2");
+    press(&mut m, 'j');
+    assert_eq!(picked(&m), "shop BP-2");
+    press(&mut m, 'n');
+    assert_eq!(picked(&m), "A1"); // round again: an ask waits on you
+    press(&mut m, 'n');
+    assert_eq!(picked(&m), "A2");
+    // a task's key on an ask says what answers it, and does nothing else
+    press(&mut m, 'a');
+    assert_eq!(m.msg, "A2 is the chief's ask: i answers it, yes or no.");
+    assert!(m.boards.values().all(|b| b.pending.is_none()));
+}
+
+#[test]
+fn i_on_an_ask_asks_yes_or_no_and_the_answer_runs_as_chief_yes_or_no() {
+    let st = State::new("asks-answer");
+    with_asks(&st);
+    let mut m = st.mission();
+    press(&mut m, 'i');
+    assert_eq!(m.answering.as_deref(), Some("A1"));
+    let s = screen(&mut m, 100, 20);
+    assert!(s.iter().any(|l| l.contains("Yes to A1? It runs bullpen accept BP-1 in shop, as you.")), "{}", s.join("\n"));
+    assert!(s.last().unwrap().contains("y yes, run it   n no, tell the chief"), "{}", s.join("\n"));
+    assert!(s.iter().any(|l| l.contains("A1") && l.contains("y / n")), "its row says y / n");
+    // any other key: not now
+    press(&mut m, 'x');
+    assert_eq!((m.answering.clone(), m.msg.text.as_str()), (None, "Not answered: A1 still waits."));
+    // y: chief yes, in the background; the spinner meanwhile, then what came of it
+    key(&mut m, KeyCode::Enter);
+    press(&mut m, 'y');
+    assert!(m.answering.is_none() && m.saying.contains("A1"));
+    assert_eq!(m.msg, "Saying yes to A1…");
+    press(&mut m, 'i');
+    assert_eq!(m.msg, "A1 is being answered.");
+    assert!(m.answering.is_none());
+    m.handle(MMsg::Said { ask: "A1".into(), yes: true, ok: true, out: "Accepted BP-1.".into() });
+    assert!(m.saying.is_empty());
+    assert_eq!(m.msg, "Said yes to A1: Accepted BP-1.");
+    // n: chief no
+    press(&mut m, 'j');
+    press(&mut m, 'i');
+    press(&mut m, 'n');
+    assert_eq!(m.msg, "Saying no to A2…");
+    m.handle(MMsg::Said { ask: "A2".into(), yes: false, ok: true, out: String::new() });
+    assert_eq!(m.msg, "Told the chief no to A2.");
+    m.handle(MMsg::Said { ask: "A2".into(), yes: true, ok: false, out: "A2 is void, so nothing was run: BP-2 is gone".into() });
+    assert_eq!((m.msg.kind, m.msg.text.as_str()), (crate::app::Kind::Failed, "A2 is void, so nothing was run: BP-2 is gone"));
+}
+
+#[test]
+fn an_ask_handed_over_is_selected_and_asked_once_and_a_stale_one_is_not() {
+    let st = State::new("asks-handed");
+    with_asks(&st);
+    let hand = |at: String| std::fs::write(st.0.join("mission-ask.json"), json!({"ask": "A2", "at": at}).to_string()).unwrap();
+    hand(bullpen_core::timeutil::iso_now());
+    let mut m = st.mission();
+    assert_eq!((picked(&m), m.answering.as_deref()), ("A2".to_string(), Some("A2")));
+    assert!(!st.0.join("mission-ask.json").exists(), "taken once");
+    press(&mut m, 'x');
+    m.reload();
+    assert_eq!(m.answering, None);
+    let old = bullpen_core::timeutil::now() - chrono::Duration::minutes(5);
+    hand(bullpen_core::timeutil::iso_seconds(&old));
+    m.reload();
+    assert_eq!(m.answering, None);
+    std::fs::write(st.0.join("mission-ask.json"), json!({"ask": "A9", "at": bullpen_core::timeutil::iso_now()}).to_string()).unwrap();
+    m.reload();
+    assert_eq!((m.answering.clone(), m.msg.text.as_str()), (None, "The chief's ask A9 doesn't wait on you any more."));
+}

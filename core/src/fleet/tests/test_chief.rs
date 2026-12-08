@@ -35,14 +35,24 @@ fn its_pane_conversation_hold_waiting_asks_and_log() {
     write(state.join("chief/asks/A2.json"), json!({"id": "A2", "answer": null}));
     write(state.join("chief/asks/A3.json"), json!({"id": "A3", "answer": null}));
     std::fs::write(state.join("chief/log.jsonl"), "{\"act\": \"say\"}\n").unwrap();
+    write(state.join("chief/asks/A10.json"), json!({"id": "A10", "answer": null}));
     let mut fleet = read().unwrap();
+    let waiting: Vec<&str> = fleet
+        .chief
+        .as_ref()
+        .unwrap()
+        .asks
+        .iter()
+        .map(|a| crate::json::s(a, "id"))
+        .collect();
+    assert_eq!(waiting, ["A2", "A3", "A10"]);
     fleet.ask_alive(|session, block| Ok(session == "chief" && block == "b9"));
     let c = fleet.to_json()["chief"].clone();
     assert_eq!(c["state"], "working");
     assert_eq!(c["text"], "reading tally's news");
     assert_eq!(c["chat"], json!({"session": "c0ffee", "since": "2026-12-03T14:00:00"}));
     assert_eq!(c["hold"]["by"], "person");
-    assert_eq!(c["asks"], 2);
+    assert_eq!(c["asks"], 3);
     assert_eq!(c["log"], 15);
     assert_eq!(c["folder"], state.join("chief").display().to_string());
     fleet.ask_alive(|_, _| Ok(false));
@@ -75,4 +85,13 @@ fn its_wait_for_news_is_said_not_to_start_once_its_stop_hook_gave_up() {
     assert_eq!(no_wait(), false);
     write(wait, json!({"nudged": super::NUDGES + 1}));
     assert_eq!(no_wait(), true);
+}
+
+#[test]
+fn an_ask_in_words_is_its_act_and_what_it_is_on() {
+    let a = json!({"act": "accept", "repo": "tally", "task": "BP-41", "coordinator": ""});
+    assert_eq!(super::ask_what(a.as_object().unwrap()), "accept tally BP-41");
+    let a = json!({"act": "answer", "repo": "tally", "coordinator": "c2"});
+    assert_eq!(super::ask_what(a.as_object().unwrap()), "answer tally c2");
+    assert_eq!(super::ask_number("A12"), 12);
 }

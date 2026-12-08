@@ -1,7 +1,7 @@
 //! The chief in the snapshot (docs/chief.md), once one was started with this state folder:
 //! its pane, read as a coordinator's is (its record, <state>/chief.json, names it; the
-//! watcher's doing/ note says what it does), its conversation, whether it's on hold, how
-//! many of its asks wait, how long its log is, and whether its Stop hook gave up having an
+//! watcher's doing/ note says what it does), its conversation, whether it's on hold, the
+//! asks of its that wait (oldest first: mission control lists them), how long its log is, and whether its Stop hook gave up having an
 //! Antigravity chief start its wait for news (`nudged` in <state>/chief/news.wait, past
 //! NUDGES). bullpen web's Mission view draws it.
 
@@ -23,7 +23,7 @@ pub struct Chief {
     pub folder: PathBuf,
     pub record: Obj,
     pub hold: Option<Obj>,
-    pub asks: usize,
+    pub asks: Vec<Obj>,
     pub log: u64,
     pub no_wait: bool,
 }
@@ -53,13 +53,16 @@ impl Reader {
         })
     }
 
-    fn waiting_asks(&mut self, dir: &Path) -> usize {
+    fn waiting_asks(&mut self, dir: &Path) -> Vec<Obj> {
         let files = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path());
         let asks: Vec<PathBuf> = files.filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
-        asks.iter()
+        let mut waiting: Vec<Obj> = asks
+            .iter()
             .filter_map(|p| self.obj(p).ok().flatten())
             .filter(|a| a.get("answer").is_none_or(Value::is_null))
-            .count()
+            .collect();
+        waiting.sort_by_key(|a| ask_number(s(a, "id")));
+        waiting
     }
 }
 
@@ -81,11 +84,26 @@ impl Chief {
             "chat": chat,
             "folder": self.folder.display().to_string(),
             "hold": self.hold.clone().map_or(Value::Null, Value::Object),
-            "asks": self.asks,
+            "asks": self.asks.len(),
             "log": self.log,
             "no_wait": self.no_wait,
         })
     }
+}
+
+/// An ask's number: A3's is 3.
+pub fn ask_number(id: &str) -> i64 {
+    id.trim_start_matches('A').parse().unwrap_or(0)
+}
+
+/// What an ask is for, in words: its act and what it's on ("accept tally BP-41").
+pub fn ask_what(a: &Obj) -> String {
+    let on = [s(a, "repo"), s(a, "task"), s(a, "coordinator")]
+        .into_iter()
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!("{} {on}", s(a, "act"))
 }
 
 #[cfg(test)]

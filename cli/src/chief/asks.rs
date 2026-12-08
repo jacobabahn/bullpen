@@ -10,6 +10,7 @@
 use super::{folder, gate::Act, hear, log};
 use crate::args::{flag, pos, Arg, Args, Nargs};
 use crate::news::kind::Kind;
+use bullpen_core::fleet::chief::{ask_number as number, ask_what as what};
 use bullpen_core::json::{read_obj, s, write_obj, Obj};
 use bullpen_core::paths::self_bin;
 use bullpen_core::text::squash;
@@ -46,10 +47,6 @@ pub fn all() -> Vec<Obj> {
         .collect();
     out.sort_by_key(|(n, _)| *n);
     out.into_iter().map(|(_, a)| a).collect()
-}
-
-fn number(id: &str) -> i64 {
-    id.trim_start_matches('A').parse().unwrap_or(0)
 }
 
 pub fn make(act: &Act, rule: &str, why: &str) -> Res<String> {
@@ -150,15 +147,6 @@ fn the_persons(doing: &str) -> Res<()> {
         ));
     }
     crate::persons::check_anywhere(doing, crate::persons::SAY)
-}
-
-fn what(a: &Obj) -> String {
-    let on = [s(a, "repo"), s(a, "task"), s(a, "coordinator")]
-        .into_iter()
-        .filter(|w| !w.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    format!("{} {on}", s(a, "act"))
 }
 
 fn entry(a: &Obj, outcome: &str, said: &str) -> Obj {

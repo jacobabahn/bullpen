@@ -26,7 +26,8 @@ const GO: &[Arg] = &[
     pos("id", Nargs::Maybe, "the task (default: the coordinator)"),
     flag(
         "--next",
-        "the next task that needs you; once none does, the board on one ready to accept",
+        "the next task that needs you, or ask of the chief's (mission control answers it); once none \
+         does, the board on one ready to accept",
     ),
     flag(
         "--all-repos",
@@ -92,12 +93,49 @@ fn go_target(repo: &Repo, g: &Go) -> Res<Target> {
         let (session, block, name) = pane_target(repo, g)?;
         return Ok((repo.clone(), session, block, name));
     }
-    // only over the tasks the board of the pane's coordinator shows
+    match next_stop(repo, g)? {
+        Stop::Task(r, t) => {
+            let (session, block) = needing(&t);
+            let name = if r.dir == repo.dir {
+                s(&t, "id").to_string()
+            } else {
+                format!("{} {}", r.name(), s(&t, "id"))
+            };
+            Ok((r, session, block, name))
+        }
+        Stop::Ask(a) => fail(format!(
+            "the chief's ask {} is next: mission control answers it",
+            s(&a, "id")
+        )),
+    }
+}
+
+/// What `go --next` stops at: a task that needs you, or an ask of the chief's.
+enum Stop {
+    Task(Repo, Obj),
+    Ask(Obj),
+}
+
+impl Stop {
+    fn since(&self) -> String {
+        match self {
+            Stop::Task(_, t) => since(t),
+            Stop::Ask(a) => s(a, "made").to_string(),
+        }
+    }
+}
+
+/// The next stop after the pane `go --next` runs from, the one that has waited longest
+/// first (round again after the last): the tasks that need you on the board of the
+/// pane's coordinator (with --all-repos, every repository's too), and the chief's asks
+/// on this repository (with --all-repos, all of them). Every ask is mission control's,
+/// so from its pane the next is the one after the last ask.
+fn next_stop(repo: &Repo, g: &Go) -> Res<Stop> {
     let c = pane_coordinator(repo, &g.from_block)?;
-    let mut needs: Vec<(Repo, Obj)> = Vec::new();
+    let mut stops: Vec<Stop> = Vec::new();
     for t in repo.tasks()? {
         if s(&t, "status") == "needs" && !needing(&t).1.is_empty() && on_board(repo, c.as_ref(), &t)? {
-            needs.push((repo.clone(), t));
+            stops.push(Stop::Task(repo.clone(), t));
         }
     }
     if g.all_repos {
@@ -108,29 +146,47 @@ fn go_target(repo: &Repo, g: &Go) -> Res<Target> {
             }
             for t in r.tasks()? {
                 if s(&t, "status") == "needs" && !needing(&t).1.is_empty() {
-                    needs.push((r.clone(), t));
+                    stops.push(Stop::Task(r.clone(), t));
                 }
             }
         }
     }
-    needs.sort_by_key(|(_, t)| since(t));
-    if needs.is_empty() {
+    let here = repo.root.display().to_string();
+    let asks = crate::chief::asks::all()
+        .into_iter()
+        .filter(|a| a.get("answer").is_none_or(Value::is_null));
+    stops.extend(asks.filter(|a| g.all_repos || s(a, "folder") == here).map(Stop::Ask));
+    stops.sort_by_key(Stop::since);
+    if stops.is_empty() {
         let any = if g.all_repos { " in any repository" } else { "" };
         return fail(format!("nothing needs you{any}"));
     }
-    let blocks: Vec<String> = needs.iter().map(|(_, t)| needing(t).1).collect();
-    let i = match blocks.iter().position(|b| *b == g.from_block) {
-        Some(i) => (i + 1) % needs.len(),
+    let mission = crate::mission::pane().unwrap_or_default();
+    let at = |stop: &Stop| match stop {
+        Stop::Task(_, t) => needing(t).1 == g.from_block,
+        Stop::Ask(_) => !mission.is_empty() && mission == g.from_block,
+    };
+    let i = match stops.iter().rposition(at) {
+        Some(i) => (i + 1) % stops.len(),
         None => 0,
     };
-    let (r, t) = &needs[i];
-    let (session, block) = needing(t);
-    let name = if r.dir == repo.dir {
-        s(t, "id").to_string()
-    } else {
-        format!("{} {}", r.name(), s(t, "id"))
-    };
-    Ok((r.clone(), session, block, name))
+    Ok(stops.swap_remove(i))
+}
+
+/// `go --next` on an ask of the chief's: mission control, on that ask, asking yes or no
+/// (with --json, the ask and mission control's pane, if it runs, without going there).
+fn to_ask(a: &Obj, g: &Go) -> Res<i32> {
+    let id = s(a, "id");
+    if g.json {
+        let block = crate::mission::pane();
+        println!(
+            "{}",
+            dumps_line(&json!({"ask": id, "block": block, "name": format!("the chief's ask {id}")}))
+        );
+        return Ok(0);
+    }
+    crate::mission::bring_up(Some(id))?;
+    Ok(0)
 }
 
 /// When the task entered its status (else was last saved), to order by.
@@ -341,6 +397,11 @@ pub fn cmd_go(argv: &[String]) -> Res<i32> {
     };
     if g.board && g.id.is_empty() {
         home = board_for_go(home, &g)?;
+    }
+    if g.next {
+        if let Ok(Stop::Ask(a)) = next_stop(&home, &g) {
+            return to_ask(&a, &g);
+        }
     }
     let (mut repo, mut session, mut block, mut name) = match go_target(&home, &g) {
         Ok(target) => target,

@@ -190,3 +190,29 @@ fn a_coordinator_says_whether_it_is_working_idle_or_blocked_and_blocked_stands_o
     assert!(s[0].starts_with(" MISSION   c●1 0/3"), "{}", s[0]);
     assert!(line_with(&s, "waits").starts_with("▌waits") && line_with(&s, "waits").contains("c1 ●"));
 }
+
+#[test]
+fn the_chiefs_asks_are_first_with_their_reason_and_the_selected_ones_detail() {
+    let st = State::new("draw-asks");
+    sample(&st);
+    st.ask("A1", "accept", "bullpen", "BP-127", 6);
+    let mut m = st.mission();
+    let s = screen(&mut m, 150, 30);
+    assert!(s[0].starts_with(" MISSION CONTROL   1 ask from the chief · 2 need you"), "{}", s[0]);
+    let at = |t: &str| s.iter().position(|l| l.contains(t)).unwrap_or_else(|| panic!("no {t:?} in\n{}", s.join("\n")));
+    assert!(at("THE CHIEF ASKS") < at("? bullpen") && at("? bullpen") < at("NEEDS YOU"));
+    let row = line_with(&s, "▌? bullpen    A1      accept BP-127");
+    assert!(row.contains("6m │"), "{row}");
+    assert_eq!(at("it's what you asked for · asks first: accept-high"), at("? bullpen") + 1);
+    // the detail, beside: what a yes runs, and what i does
+    assert!(line_with(&s, "THE CHIEF ASKS").contains("A1  The chief asks: accept BP-127"));
+    assert!(has(&s, "? asks you · 6m"));
+    assert!(has(&s, "Why: it's what you asked for"));
+    assert!(has(&s, "A yes runs, as you: bullpen accept BP-127"));
+    assert!(s[s.len() - 1].starts_with(" i answer  n next  / find  q quit"), "{}", s[s.len() - 1]);
+    // in one column, its reason under it, and the marks' count
+    let s = screen(&mut m, 70, 24);
+    assert!(s[0].starts_with(" MISSION   ?1 ●2"), "{}", s[0]);
+    assert!(has(&s, "A1      accept BP-127"), "{}", s.join("\n"));
+    assert!(has(&s, "it's what you asked for · asks first: accept-high"), "{}", s.join("\n"));
+}

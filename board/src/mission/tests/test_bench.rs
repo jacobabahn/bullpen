@@ -169,7 +169,7 @@ fn bench_mission() {
         let mut b = Bench::new(&s, case);
         let first = (t.elapsed().as_secs_f64() * 1000.0, b.out.0.get() as f64 / 1024.0);
         b.ahead();
-        let n = b.m.order().len() - 1;
+        let n = b.m.picks().len() - 1;
         let (mut ms, mut kb, mut lists) = (Vec::new(), Vec::new(), 0);
         for pass in 0..3 {
             for c in std::iter::repeat_n('j', n).chain(std::iter::repeat_n('k', n)) {
