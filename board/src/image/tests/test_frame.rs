@@ -90,10 +90,10 @@ fn a_key_row_too_long_for_its_width_keeps_the_question_mark() {
     assert!(inked(&block(&pm, (200, 224), (0, 20))));
 }
 
-/// A chip's fill: its colour at its brightest, at 18%.
+/// A chip's fill: its colour at its brightest, at 14%.
 fn fill(c: theme::Rgb) -> [u8; 4] {
     let b = theme::bright(c);
-    [b.0, b.1, b.2, 46]
+    [b.0, b.1, b.2, 36]
 }
 
 /// The rows of an image with a pixel of this colour (at its alpha, its colour within what storing it premultiplied rounds off).

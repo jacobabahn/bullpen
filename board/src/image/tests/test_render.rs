@@ -514,7 +514,7 @@ fn an_age_that_has_waited_too_long_is_a_faint_chip_in_its_tasks_flags_colour() {
         let s = draw_in(&rows(vec![Row::Task(t)]), TextSize::Medium).1;
         (0..s.pixmap.height()).flat_map(|y| (0..s.pixmap.width()).map(move |x| (x, y))).map(|(x, y)| px_at(&s, x, y)).collect()
     };
-    let pill = |c: [u8; 4]| faint(bright(Rgb(c[0], c[1], c[2])), 0.18);
+    let pill = |c: [u8; 4]| faint(bright(Rgb(c[0], c[1], c[2])), 0.14);
     // its word in the flag's ink on that colour, faintly: amber on a task that needs
     // you, red on one that stopped, the foreground with no flag
     let (amber_ink, red_ink) = (theme.ink(Flag::Needs), theme.ink(Flag::Stopped));

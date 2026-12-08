@@ -16,14 +16,14 @@ pub fn width(fonts: &Fonts, text: &str, px: f32) -> f32 {
 }
 
 /// A chip whose right edge is at `right`, centred on `cy`: the word semibold in its
-/// colour (`Theme::word`) on that colour at 18% (46% on a light theme), a word and a half high. Returns its
-/// left edge.
+/// colour (`Theme::word`) on that colour at 14% (24% on a light theme), quiet, a word and a
+/// half high. Returns its left edge.
 pub fn chip(d: &mut Draw, text: &str, px: f32, right: f32, cy: f32, color: [u8; 4]) -> f32 {
     let w = width(d.fonts(), text, px);
     let h = (1.5 * px).round();
     let (x, top) = (right - w, (cy - h / 2.0).round());
     let lit = bright(Rgb(color[0], color[1], color[2]));
-    let alpha = if luminance(d.theme().bg) > luminance(d.theme().fg) { 0.46 } else { 0.18 };
+    let alpha = if luminance(d.theme().bg) > luminance(d.theme().fg) { 0.24 } else { 0.14 };
     let fill = [lit.0, lit.1, lit.2, (alpha * 255.0f32).round() as u8];
     d.rounded_fill(x, top, w, h, h / 2.0, fill);
     let ink = d.theme().word(color);
