@@ -12,18 +12,22 @@
 //! A run can ask T3 something in turn (`Out::ask`, a request of bullpen's own, as a
 //! ready task's ask does: ready.rs): T3's answer, a message with that request's ID and
 //! no method, goes to the run waiting on it. When stdin closes, the runs still going
-//! are cancelled, which interrupts no agent, and waited for.
+//! are cancelled, which interrupts no agent, and waited for. Once bullpen was rebuilt
+//! (`Ctx::rebuilt`), a message that comes while no run is going isn't handled: `serve`
+//! returns it, with what else it read and the sessions it knows, for the new program to
+//! carry on with (reload.rs).
 
 use super::map;
 use super::marker::{self, Marker};
 use super::ready::{self, Commands};
+use super::reload::Carry;
 use super::stream::{self, Halt, Pace, Run, Stop};
 use super::typing::{self, Panes};
 use super::updates::Emitter;
 use bullpen_core::Repo;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -114,29 +118,53 @@ pub struct Ctx {
     pub cwd: PathBuf,
     pub panes: Box<dyn Panes>,
     pub commands: Box<dyn Commands>,
+    pub rebuilt: Box<dyn Fn() -> bool + Send + Sync>,
 }
+
+pub type Sessions = HashMap<String, PathBuf>;
 
 #[derive(Default)]
 struct State {
-    sessions: HashMap<String, PathBuf>,
+    sessions: Sessions,
     halts: HashMap<String, Arc<Halt>>,
     runs: Vec<JoinHandle<()>>,
 }
 
-pub fn serve(input: impl BufRead, out: Out, ctx: Arc<Ctx>) {
-    let mut st = State::default();
-    for line in input.lines() {
-        let Ok(line) = line else { break };
+pub fn serve<R: Read>(input: &mut BufReader<R>, out: Out, ctx: Arc<Ctx>, sessions: Sessions) -> Option<Carry> {
+    let mut st = State {
+        sessions,
+        ..State::default()
+    };
+    let mut line = String::new();
+    let carry = loop {
+        line.clear();
+        if !matches!(input.read_line(&mut line), Ok(n) if n > 0) {
+            break None;
+        }
+        if idle(&mut st) && (ctx.rebuilt)() {
+            let mut pending = std::mem::take(&mut line).into_bytes();
+            pending.extend_from_slice(input.buffer());
+            break Some(Carry {
+                sessions: std::mem::take(&mut st.sessions),
+                pending,
+            });
+        }
         if let Ok(Value::Object(msg)) = serde_json::from_str::<Value>(&line) {
             handle(&mut st, &out, &ctx, &Value::Object(msg));
         }
-    }
+    };
     for h in st.halts.values() {
         h.cancel();
     }
     for r in st.runs.drain(..) {
         let _ = r.join();
     }
+    carry
+}
+
+fn idle(st: &mut State) -> bool {
+    st.runs.retain(|r| !r.is_finished());
+    st.runs.is_empty()
 }
 
 fn handle(st: &mut State, out: &Out, ctx: &Arc<Ctx>, msg: &Value) {

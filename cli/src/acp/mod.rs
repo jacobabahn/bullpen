@@ -4,7 +4,8 @@
 //! server (server.rs) answers T3 over stdio; the mirror (mirror.rs) starts a T3 run for
 //! each turn an agent takes, each review round and each time a task becomes ready, which
 //! asks the person what to do with it (ready.rs). What the person types in a thread goes
-//! to the agent in Rex (typing.rs), and stopping a run there interrupts it. `bullpen acp
+//! to the agent in Rex (typing.rs), and stopping a run there interrupts it. A rebuilt
+//! bullpen takes over a running `bullpen acp` between runs (reload.rs). `bullpen acp
 //! setup` prints the person's one-time provider setup, and with `--check` makes a thread
 //! on the provider to see that it answers.
 
@@ -13,6 +14,7 @@ pub mod map;
 pub mod marker;
 pub mod mirror;
 pub mod ready;
+pub mod reload;
 pub mod review;
 pub mod rpc;
 pub mod server;
@@ -28,12 +30,14 @@ pub mod ws;
 #[path = "tests/fake.rs"]
 pub mod fake;
 
-use crate::args::{flag, pos, Args, Nargs};
+use crate::args::{flag, pos, value, Args, Nargs, SUPPRESS};
 use bullpen_core::fail::fail;
 use bullpen_core::paths::self_bin;
 use bullpen_core::repo::{known_repos, repo_root, repo_root_of};
 use bullpen_core::{Repo, Res};
-use std::path::PathBuf;
+use std::io::{BufReader, Cursor, Read};
+use std::os::fd::AsFd;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const ACP: &[crate::args::Arg] = &[
@@ -47,6 +51,7 @@ const ACP: &[crate::args::Arg] = &[
         "--check",
         "with setup: make a thread on the provider in T3, to see that it answers",
     ),
+    value("--carry", "FILE", SUPPRESS),
 ];
 
 pub fn cmd_acp(argv: &[String]) -> Res<i32> {
@@ -54,9 +59,17 @@ pub fn cmd_acp(argv: &[String]) -> Res<i32> {
     if a.arg("what") == Some("setup") {
         return setup(a.flag("--check"));
     }
-    mirror::sweep_soon();
+    let mut carry = match a.opt("--carry") {
+        Some(file) => reload::Carry::take(Path::new(file)),
+        None => {
+            mirror::sweep_soon();
+            reload::Carry::default()
+        }
+    };
+    let program = Arc::new(reload::Program::at(crate::build::CLI.installed()));
+    let watched = program.clone();
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let ctx = server::Ctx {
+    let ctx = Arc::new(server::Ctx {
         projects: bullpen_core::chat::projects(),
         pace: stream::PACE,
         repo_of: Box::new(|folder| repo_root_of(folder).ok().and_then(|root| Repo::new(root).ok())),
@@ -64,13 +77,21 @@ pub fn cmd_acp(argv: &[String]) -> Res<i32> {
         cwd,
         panes: Box::new(typing::InRex),
         commands: Box::new(ready::InBullpen),
-    };
-    server::serve(
-        std::io::stdin().lock(),
-        server::Out::new(std::io::stdout()),
-        Arc::new(ctx),
-    );
-    Ok(0)
+        rebuilt: Box::new(move || watched.rebuilt(|| crate::build::building().unwrap_or(true))),
+    });
+    let out = server::Out::new(std::io::stdout());
+    loop {
+        let stdin = std::fs::File::from(std::io::stdin().as_fd().try_clone_to_owned()?);
+        let pending = Cursor::new(std::mem::take(&mut carry.pending));
+        let mut input = BufReader::new(pending.chain(stdin));
+        let sessions = std::mem::take(&mut carry.sessions);
+        let Some(next) = server::serve(&mut input, out.clone(), ctx.clone(), sessions) else {
+            return Ok(0);
+        };
+        carry = next;
+        let err = reload::exec(&program.path, &carry);
+        eprintln!("bullpen acp: couldn't start the rebuilt bullpen, so this one carries on: {err}");
+    }
 }
 
 fn setup(check: bool) -> Res<i32> {

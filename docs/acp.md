@@ -128,6 +128,29 @@ question goes to the worker's thread only, never the coordinator's.
 - **While the question is open** the thread is busy, so T3 holds what you type to the
   worker until you answer (Later is enough) or stop the run.
 
+## A rebuilt bullpen
+
+T3 keeps a `bullpen acp` running for as long as it has use for it, often hours. When a
+build puts a new bullpen in place (an accept that changes bullpen, `bullpen build`, the
+watcher's check: see [Rebuilds](rebuilds.md)), each running `bullpen acp` moves onto it
+by itself, with nothing to restart by hand:
+
+- **Between runs only.** It moves at the next message T3 sends while no run is going,
+  and that message is the new program's to answer. A run going on (a turn streaming, a
+  review, a ready task's open question) keeps the old program to its end, and so does
+  anything T3 sends during it: a stop, the question's answer, a new session.
+- **In place.** It execs the new program as the same process, with the same stdin and
+  stdout, so T3 sees nothing change: its sessions, and the `initialize` it sent once,
+  still hold. The new one carries on with the sessions the old one knew (each with the
+  folder T3 gave it) and the messages it had read but not answered, handed over in a
+  file in the state folder (`acp-carry-<pid>`) that the new one reads and removes.
+- **Only a whole build.** A build renames a finished program into place, and nothing
+  moves while a build is running. If the new program can't be started, the old one
+  carries on, says why on stderr (T3's log), and tries again after the next build.
+
+Exiting instead would work too (T3 starts the provider again and reloads the session),
+but T3 reports a provider whose process exits as an error ("ACP process exited").
+
 ## What isn't synced yet
 
 - **Agents' questions and permission prompts** are answered in Rex (or `bullpen answer`,

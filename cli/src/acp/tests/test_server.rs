@@ -136,3 +136,67 @@ fn a_bound_session_wins_over_a_folder_in_another_repo() {
     assert_eq!(texts(&updates), ["_Nothing missed._"], "BP-1 is found in its own repo");
     t3.close();
 }
+
+#[test]
+fn after_a_rebuild_the_next_message_goes_to_the_new_program_with_the_sessions_it_knew() {
+    let w = World::new("server-rebuilt");
+    w.write("BP-1", &turn(1, "go"));
+    let mut t3 = Client::start(&w);
+    let sid = t3.session();
+    let id = t3.prompt(&sid, "[bullpen attach BP-1]");
+    t3.answer(id);
+    let (_, stray) = t3.call("session/new", json!({"cwd": "/home/dev", "mcpServers": []}));
+    let stray = stray["result"]["sessionId"].as_str().unwrap().to_string();
+    w.rebuild();
+    w.write("BP-1", &turn(2, "more"));
+    let id = t3.prompt(&sid, "[bullpen catch-up BP-1: 1 turn]");
+    let carry = t3.carried();
+    assert_eq!(carry.sessions.get(&sid), Some(&PathBuf::from("/p")));
+    assert_eq!(carry.sessions.get(&stray), Some(&PathBuf::from("/home/dev")));
+    let pending = String::from_utf8(carry.pending.clone()).unwrap();
+    assert!(pending.contains("[bullpen catch-up BP-1: 1 turn]"), "{pending}");
+    t3.reloaded(w.ctx(), carry);
+    let (updates, done) = t3.answer(id);
+    assert_eq!(done["result"]["stopReason"], "end_turn");
+    assert!(
+        texts(&updates).iter().any(|t| t.contains("Turn 2 done.")),
+        "{updates:?}"
+    );
+    let id = t3.prompt(&stray, "[bullpen catch-up BP-1: 1 turn]");
+    let (updates, _) = t3.answer(id);
+    assert_eq!(
+        texts(&updates),
+        ["This thread's folder isn't a repository bullpen knows."],
+        "the stray session's folder came along"
+    );
+    t3.close();
+}
+
+#[test]
+fn a_rebuild_during_a_run_waits_for_the_run_to_end() {
+    let w = World::new("server-rebuilt-mid-run");
+    w.write("BP-1", &turn(1, "go"));
+    let mut t3 = Client::start(&w);
+    let sid = t3.session();
+    let id = t3.prompt(&sid, "[bullpen attach BP-1]");
+    t3.answer(id);
+    w.write("BP-1", &crate::acp::fake::opening(2, "a long one"));
+    let run = t3.prompt(&sid, "[bullpen BP-1] coordinator: a long one");
+    t3.next_update();
+    w.rebuild();
+    let (_, new) = t3.call("session/new", json!({"cwd": "/p", "mcpServers": []}));
+    assert!(
+        new["result"]["sessionId"].is_string(),
+        "answered while the run goes on: {new}"
+    );
+    w.write("BP-1", &[crate::acp::fake::stop("t2-stop")]);
+    let (updates, done) = t3.answer(run);
+    assert_eq!(done["result"]["stopReason"], "end_turn");
+    assert!(
+        texts(&updates).iter().any(|t| t.contains("Turn 2 done.")),
+        "{updates:?}"
+    );
+    t3.prompt(&sid, "[bullpen catch-up BP-1: 0 turns]");
+    let carry = t3.carried();
+    assert!(String::from_utf8(carry.pending).unwrap().contains("catch-up"));
+}

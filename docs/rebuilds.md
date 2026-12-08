@@ -34,7 +34,8 @@ builds that program again in the background:
   answering, or the image look is asking the terminal something (its answers would
   reach the new board as keys). No pane is reopened. A running `bullpen web` does the
   same: it starts the new server in its place, and the page reconnects (see [bullpen
-  web](web.md)).
+  web](web.md)). So does each `bullpen acp` T3 keeps running, between its runs (see
+  [bullpen acp](acp.md#a-rebuilt-bullpen)).
 - If a program's source has uncommitted changes, it isn't built, so half-finished
   work never goes out. One news line says so.
 - If the build fails (no cargo, a compile error), the old programs keep running. One

@@ -7,11 +7,12 @@ stop pressing Escape there, and Accept pressed on a ready task's ask accepting i
 import json
 import queue
 import re
+import shutil
 import subprocess
 import threading
 import time
 
-from support import BULLPEN, BullpenTest, setUpModule, tearDownModule  # noqa: F401
+from support import BULLPEN, ROOT, BullpenTest, setUpModule, tearDownModule  # noqa: F401
 
 CHAT = "0b7e4d8e-0d55-4b8a-9d55-3d0e6c0a1f00"
 AT = "2026-12-08T10:00:00.000Z"
@@ -515,8 +516,8 @@ class SetupTest(AcpTest):
 class Acp:
     """`bullpen acp` kept running, as T3 keeps it while a thread's run goes on."""
 
-    def __init__(self, test):
-        self.p = subprocess.Popen([str(BULLPEN), "acp"], cwd=test.repo, env=test.env, text=True,
+    def __init__(self, test, program=BULLPEN):
+        self.p = subprocess.Popen([str(program), "acp"], cwd=test.repo, env=test.env, text=True,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                   pass_fds=(test.held,))
         test.addCleanup(self.close)
@@ -619,6 +620,54 @@ class FromT3Test(AcpTest):
         self.assertEqual(done["result"]["stopReason"], "cancelled")
         self.assertIn("_Interrupted._", [u["content"]["text"] for u in updates if "content" in u])
         self.assertEqual(len(escape()), 1)
+
+
+class RebuiltTest(AcpTest):
+    def copy(self):
+        """A copy of bullpen of its own, to rebuild: its bin/bullpen."""
+        copy = self.tmp / "copy"
+        (copy / "bin").mkdir(parents=True)
+        (copy / "target").mkdir()
+        shutil.copy2(BULLPEN, copy / "bin" / "bullpen")
+        shutil.copy2(ROOT / "target" / "bullpen", copy / "target" / "bullpen")
+        return copy
+
+    def rebuild(self, copy):
+        """A new program renamed into place, as a build does: it notes its start, then runs bullpen."""
+        shutil.copy2(copy / "target" / "bullpen", copy / "target" / "bullpen.real")
+        new = copy / "target" / ".bullpen.new"
+        new.write_text(f'#!/bin/sh\necho "$$ $1 $2" >> {self.tmp / "started"}\n'
+                       f'exec {copy / "target" / "bullpen.real"} "$@"\n')
+        new.chmod(0o755)
+        new.rename(copy / "target" / "bullpen")
+
+    def started(self):
+        f = self.tmp / "started"
+        return f.read_text().split() if f.exists() else []
+
+    def test_a_rebuild_takes_over_after_the_run_going_on_in_the_same_process(self):
+        tid, _ = self.worker()
+        self.write(tid, *turn(1, "Coordinator: go"))
+        copy = self.copy()
+        acp = Acp(self, copy / "bin" / "bullpen")
+        sid = acp.attached(tid)
+        self.write(tid, *turn(2, "Coordinator: a long one", end=False))
+        n = acp.prompt(sid, f"[bullpen {tid}] coordinator: a long one")
+        self.assertEqual(acp.line()["params"]["update"]["content"]["text"], "Turn 2 done.")
+        self.rebuild(copy)
+        _, new = acp.answer(acp.request("session/new", {"cwd": acp.cwd, "mcpServers": []}))
+        self.assertIn("sessionId", new["result"])
+        self.assertEqual(self.started(), [], "a message during the run is the old program's")
+        self.write(tid, stop("stop2"))
+        _, done = acp.answer(n)
+        self.assertEqual(done["result"]["stopReason"], "end_turn")
+        self.assertEqual(self.started(), [], "nor its end")
+        self.write(tid, *turn(3, "Coordinator: next"))
+        updates, done = acp.answer(acp.prompt(sid, f"[bullpen catch-up {tid}: 1 turn]"))
+        self.assertEqual(done["result"]["stopReason"], "end_turn")
+        self.assertIn("Turn 3 done.", [u["content"]["text"] for u in updates if "content" in u])
+        self.assertEqual(self.started(), [str(acp.p.pid), "acp", "--carry"], "the same process, carrying on")
+        self.assertEqual([f for f in (self.tmp / "state").iterdir() if f.name.startswith("acp-carry")], [])
 
 
 class ReviewTest(AcpTest):

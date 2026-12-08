@@ -1,17 +1,20 @@
 //! What the acp tests share: a repo of their own with a worker (BP-1, in pane blk-w) and a
 //! coordinator (c1, in blk-c), their transcripts written a record at a time as Claude Code
 //! writes them, panes that note what a run types and interrupts (and refuse it when told
-//! to), bullpen commands that note what a run ran, and a fake T3 client that talks to
-//! `serve` over a pipe, as T3 0.1.16 does, answering the requests a run sends it too.
+//! to), bullpen commands that note what a run ran, a rebuild to set off, and a fake T3
+//! client that talks to `serve` over a pipe, as T3 0.1.16 does, answering the requests a
+//! run sends it too, and starts `serve` again on the same pipe with what one carried over.
 
+use super::reload::Carry;
 use super::server::{serve, Ctx, Out};
 use super::stream::Pace;
 use bullpen_core::json::{write_obj, Obj};
 use bullpen_core::Repo;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Cursor, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -87,6 +90,7 @@ pub struct World {
     pub projects: PathBuf,
     pub panes: Panes,
     pub bullpen: Bullpen,
+    pub rebuilt: Arc<AtomicBool>,
 }
 
 impl World {
@@ -120,7 +124,12 @@ impl World {
             projects,
             panes: Panes::default(),
             bullpen: Bullpen::default(),
+            rebuilt: Arc::default(),
         }
+    }
+
+    pub fn rebuild(&self) {
+        self.rebuilt.store(true, Ordering::SeqCst);
     }
 
     pub fn transcript(&self, who: &str) -> PathBuf {
@@ -168,6 +177,7 @@ impl World {
 
     pub fn ctx(&self) -> Ctx {
         let (repo, known) = (self.repo.clone(), self.repo.clone());
+        let rebuilt = self.rebuilt.clone();
         Ctx {
             projects: self.projects.clone(),
             pace: FAST,
@@ -176,6 +186,7 @@ impl World {
             cwd: self.repo.root.clone(),
             panes: Box::new(self.panes.clone()),
             commands: Box::new(self.bullpen.clone()),
+            rebuilt: Box::new(move || rebuilt.swap(false, Ordering::SeqCst)),
         }
     }
 }
@@ -225,10 +236,14 @@ pub fn opening(n: usize, opener: &str) -> Vec<Value> {
     ]
 }
 
+type Input = BufReader<Box<dyn Read + Send>>;
+type Served = (Input, Option<Carry>);
+
 pub struct Client {
     input: Option<std::io::PipeWriter>,
     lines: Receiver<Value>,
-    server: Option<JoinHandle<()>>,
+    out: Out,
+    server: Option<JoinHandle<Served>>,
     next: u64,
 }
 
@@ -240,8 +255,9 @@ impl Client {
     pub fn serving(ctx: Ctx) -> Client {
         let (reader, writer) = std::io::pipe().unwrap();
         let (out_r, out_w) = std::io::pipe().unwrap();
-        let ctx = Arc::new(ctx);
-        let server = std::thread::spawn(move || serve(BufReader::new(reader), Out::new(out_w), ctx));
+        let out = Out::new(out_w);
+        let input: Box<dyn Read + Send> = Box::new(reader);
+        let server = Some(run(BufReader::new(input), out.clone(), ctx, Carry::default()));
         let (tx, lines) = channel();
         std::thread::spawn(move || {
             for line in BufReader::new(out_r).lines().map_while(Result::ok) {
@@ -251,9 +267,38 @@ impl Client {
         Client {
             input: Some(writer),
             lines,
-            server: Some(server),
+            out,
+            server,
             next: 1_073_741_824,
         }
+    }
+
+    /// What `serve` carried over when it stopped for a rebuild: it must have stopped.
+    pub fn carried(&mut self) -> Carry {
+        let (input, carry) = self.stopped();
+        let carry = carry.expect("serve stopped for a rebuild");
+        self.server = Some(std::thread::spawn(move || (input, None)));
+        carry
+    }
+
+    /// `serve` started again, as the rebuilt program, on the same pipes, with what it carried.
+    pub fn reloaded(&mut self, ctx: Ctx, carry: Carry) {
+        let (input, _) = self.stopped();
+        let rest = input.into_inner();
+        let input: Box<dyn Read + Send> = Box::new(Cursor::new(carry.pending.clone()).chain(rest));
+        self.server = Some(run(BufReader::new(input), self.out.clone(), ctx, carry));
+    }
+
+    fn stopped(&mut self) -> Served {
+        let server = self.server.take().unwrap();
+        for _ in 0..1000 {
+            if server.is_finished() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(server.is_finished(), "serve stopped");
+        server.join().unwrap()
     }
 
     pub fn send(&mut self, v: Value) {
@@ -351,6 +396,13 @@ impl Client {
             s.join().unwrap();
         }
     }
+}
+
+fn run(mut input: Input, out: Out, ctx: Ctx, carry: Carry) -> JoinHandle<Served> {
+    std::thread::spawn(move || {
+        let carried = serve(&mut input, out, Arc::new(ctx), carry.sessions);
+        (input, carried)
+    })
 }
 
 pub fn texts(updates: &[Value]) -> Vec<String> {

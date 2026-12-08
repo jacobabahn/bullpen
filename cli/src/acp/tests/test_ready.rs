@@ -263,3 +263,22 @@ fn ask_0_is_never_asked_so_t3_going_away_leaves_ready_sent_alone() {
     assert_eq!(sent(&w), json!(0));
     assert!(w.bullpen.ran().is_empty());
 }
+
+#[test]
+fn a_rebuild_while_the_question_is_open_waits_for_its_answer() {
+    let w = World::new("ready-rebuilt");
+    ready(&w, "approved", "Looks right.\n");
+    let (mut t3, id, _, question) = asking(&w);
+    w.rebuild();
+    t3.reply(&question, chose("accept"));
+    let (updates, done) = t3.answer(id);
+    assert_eq!(done["result"]["stopReason"], "end_turn");
+    assert_eq!(w.bullpen.ran(), [["accept", "BP-1"]]);
+    assert!(last_text(&updates).starts_with("**Accepted.**"), "{updates:?}");
+    t3.request("session/list", json!({"cwd": "/p"}));
+    let carry = t3.carried();
+    assert!(
+        String::from_utf8(carry.pending).unwrap().contains("session/list"),
+        "the next message waited"
+    );
+}
