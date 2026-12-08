@@ -15,6 +15,7 @@ import tempfile
 from pathlib import Path
 
 from check_agents import agents
+from check_bars import bars
 from check_keys import gone_row, jumping, question_keys, sidebar_keys, tour_side
 from check_news import news
 from check_tour import tour_dark, touring, writing
@@ -37,6 +38,7 @@ def main():
             width(port, tmp)
             order(port, tmp)
             edge(port, tmp)
+            bars(port, tmp)
             reading = len((tmp / "standin.log").read_text().splitlines())
             sending(port, tmp)
             queueing(port, tmp)

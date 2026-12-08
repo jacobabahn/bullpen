@@ -11,7 +11,15 @@ answers, runs a task's actions and shows its diff and its tour, as the page does
 - **Right**, the chat of the row pressed, under a header with its title (a coordinator's is
   "orchard's coordinator"), its ID and state, and a task's `⋯`: its items as the page draws
   them (see [The chat's items](#the-chats-items)), and the working line. Text can be selected
-  across items and copied. Scrolled to the top, it reads the 200 items before.
+  across items and copied. Scrolled to the top, it reads the 200 items before. At its end it
+  stays there as what comes in, or the message box growing, makes it longer; scrolled up, it
+  stays where it is (Rune's `stick_bottom`, `chat.rs`).
+- **Scroll bars**, on each box that scrolls (the sidebar's list, the chat, the diff, the tour,
+  ⌘K, the keys' list), are rune-kit's `scroll_bar` with `ScrollBarStyle::scroll_only()`, as
+  the page's `bars.js` draws classic bars: the thumb shows only while its box is scrolled by
+  hand and a second after, or while the pointer is on it, in `--ink-2` at 45% on a clear
+  track (`Pal::bars`). A scroll the app makes itself (a chat opening at its end, or following
+  what comes) shows none.
 - **The message box** under the chat, and the cards that ask at its end: see
   [Sending](#sending). Over it, the task's strip: see [The task's actions](#the-tasks-actions).
   Over the chat's right side, a task's diff: see [The diff](#the-diff). In the place of all of
@@ -558,7 +566,9 @@ the app builds for X11 only; it stays, as Rune's README lists it.
   (`desktop/tests/check_agents.py`, `standin.py --agents`, OR-12's starting and ending: the
   badge in its slot, its lines by a press, Enter and Space, the card after 400 ms and at once
   within 300, its place and colours light and dark, its time counting, Esc, a count going
-  down, the badge gone and back closed),
+  down, the badge gone and back closed), the scroll bars (`desktop/tests/check_bars.py`: none
+  at a chat's opening, the thumb on a wheel and its colour light and dark, gone a second
+  after, the sidebar's) and a chat at its end staying there as ⇧⏎ grows the box,
   presses a prompt's option and answers a coordinator's question, checks each state's
   strip and `⋯`, opens and closes the menu, asks and cancels, accepts with `a`, closes,
   starts, resumes, drops, is refused and drops anyway, watches the running state, takes the
@@ -602,50 +612,7 @@ in the section for its topic above; once a part is all struck, take it out.
 The app last changed at `1c6d5af` (2026-12-04). These came to the page after it. The two
 columns of BP-335 and BP-336 came and were reverted (BP-337, BP-338), so they aren't here.
 
-These can be taken now:
-
-- ~~**A task's sub-agents: the badge and its lines.** The app: nothing; the snapshot's
-  `agents` isn't read (`model.rs`). The page (`agents.js`, `agents.css` and the row in `side.js`;
-  [subagents.md](subagents.md)): a working task with sub-agents running has a badge ("2
-  agents" and a chevron) in its age's place, so the title wraps the same. Pressed, or Enter
-  or Space once Tab reaches it, it opens an indented line a sub-agent under the task (its
-  working mark, its role, what it does now, how long it has run), and again closes them;
-  what's open is kept while the app runs and forgotten once none run. The lines open in
-  200 ms and close in 160 (none from the keys, only a fade with reduced motion); one that
-  ends fades out. The server has them already (`web/src/subagents.rs`). About 600: the model
-  (60), the badge and lines in a module of their own (250), tests (120), the stand-in's
-  `agents` and a headless check (170).~~ (SUBS)
-- ~~**A task's sub-agents: the card on hover.** The page (`subcard.js`): while the lines are
-  closed, the pointer resting 400 ms on the badge (never a touch) shows a card under the
-  badge's pill, or over it when there's no room, kept 8 px inside the window: "2 agents on
-  BP-34 · working 18m", then a line a sub-agent with its time counting on each second. It
-  shows at once on keyboard focus, and on a neighbour's badge while one shows or for 300 ms
-  after; it goes on a press, Esc, the pointer leaving, the focus going, the last sub-agent
-  ending, or the pill scrolled out of the list. It's the badge's description to a screen
-  reader, and grows from the pill in 150 ms, going in 100. About 400, on rune-kit's
-  `HoverCard` or `El::anchored` (as the `⋯` menu is), with the page's 400 ms of its own.~~ (SUBS)
-- ~~**Antigravity's messages taken in as one.** The app (`send.rs`'s `claim` and `is_of`): a
-  sent message's bubble goes when an item has its words. Antigravity takes in the messages
-  typed while it works as one item, a line each, so their bubbles stay until their 5
-  minutes (or hour) are up. The page (`sends.js`'s `placesIn` and `claim`): each line of
-  such an item takes one bubble's place, the bubble's `item` keeping its line (-1 for all of
-  it), so two sends never take one line. About 120.~~ (e953fcf)
-- **Scroll bars that show only while their box scrolls.** The app: no scroll bars at all
-  (Rune's `El::scroll` draws none; rune-kit's `scroll_bar` does). The page (`bars.js`, the
-  bars in `app.css`; What scrolls in [web.md](web.md#the-page)): where the system would show
-  classic bars, a box's thumb shows only while it's scrolled by hand and for a second after,
-  and while the pointer is on its bar; a scroll the page makes itself (a chat following what
-  comes) shows none; the thumb is `--ink-2` at 45% on a clear track. Overlay bars (a Mac's
-  usual) are left as the system draws them. In the app that is rune-kit's `scroll_bar` round
-  each box that scrolls (the sidebar's list, the chat, the diff, the tour, ⌘K, the keys'
-  list), with `ScrollBarStyle::scroll_only()` and the thumb's colour; Rune reads the system's
-  "Show scroll bars" itself. About 150.
-- **A chat at its end stays there as the message box grows.** The app's chat sticks to its
-  end (`chat.rs`, Rune's `stick_bottom`), and one scrolled up stays; the page now checks this
-  while typing grows the box, with classic and overlay bars. A headless check of the same,
-  about 40.
-
-These need Mission and the chief's column, which the app has never had (below):
+They need Mission and the chief's column, which the app has never had (below):
 
 - **Mission's repositories in a grid.** The page (`mission.css`, `mission.js`; Mission in
   [web.md](web.md#mission)): three columns where the fleet is 1,080 px wide or more, two from
@@ -716,12 +683,12 @@ build on the first three:
 
 ### Its size, and a split
 
-Since the app's last change: about 2,000 that can be taken now,
-and 2,050 that need Mission. From before: about 4,600 for Mission, the panels and the chief,
+Since the app's last change: 2,050 that need Mission (what could be taken at once, about
+2,000, came in part 1). From before: about 4,600 for Mission, the panels and the chief,
 and 1,400 for the rest. Mission's part is far over one task (3,500), so:
 
-1. **The chat and the sidebar**: news, the sub-agents' badge, lines and card, Antigravity's
-   lines, the bars, the chat at its end. About 2,000.
+1. ~~**The chat and the sidebar**: news, the sub-agents' badge, lines and card, Antigravity's
+   lines, the bars, the chat at its end. About 2,000.~~ (BP-350)
 2. **Mission**: its row, header, inbox, the repositories' grid, the fleet by its own width,
    the chief's log. About 2,150.
 3. **The panels**: the four, paired, with the limits a model and Clear. About 1,750.

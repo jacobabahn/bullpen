@@ -1,9 +1,10 @@
 //! Colours: bullpen web's own theme, Bullpen, both sides of it, as `web/src/page/themes.css`
 //! has them; which side follows the system. Markdown is drawn with a rune-kit `Kit` made
-//! from the same page, ink and accent.
+//! from the same page, ink and accent; scroll bars show their thumb in `--ink-2` at 45%, only
+//! while their box is scrolled by hand, as the page's `bars.js`.
 
 use rune::Color;
-use rune_kit::{Kit, PaletteSeed};
+use rune_kit::{Kit, PaletteSeed, ScrollBarStyle};
 
 use crate::model::Tone;
 
@@ -127,6 +128,11 @@ impl Pal {
             Tone::Blue => self.blue,
             Tone::Quiet => self.ink3,
         }
+    }
+
+    pub fn bars(&self) -> ScrollBarStyle {
+        let thumb = self.ink2.alpha(0.45);
+        ScrollBarStyle::neutral(false).scroll_only().thumb(thumb).thumb_hover(thumb)
     }
 
     pub fn kit(&self) -> Kit {

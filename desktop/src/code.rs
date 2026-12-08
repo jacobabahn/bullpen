@@ -13,6 +13,7 @@ use std::rc::Rc;
 
 use rune::{Color, El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, row, text};
 use serde_json::Value;
+use rune_kit::ScrollBar;
 
 use crate::app::App;
 use crate::model::{arr, s};
@@ -264,6 +265,7 @@ pub fn view(
         .on_scroll_offset(move |o| seen.set(o.offset))
         .on_key(move |_: &mut App, ev: &KeyEvent, tx: &mut Tx| scroll_key(key, at.get(), across, ev, tx))
         .child(content)
+        .scroll_bars_xy_styled(p.bars(), p.bars().horizontal())
 }
 
 fn scroll_key(key: &str, at: [f32; 2], across: bool, ev: &KeyEvent, tx: &mut Tx) -> bool {

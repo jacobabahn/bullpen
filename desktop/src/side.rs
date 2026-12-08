@@ -11,6 +11,8 @@ use rune::shape::{LineCap, Shape};
 use rune::tok::type_;
 use rune::{Chrome, El, LiveRegion, ScrollSpec, TextStyle, canvas, col, el, row, text};
 
+use rune_kit::ScrollBar;
+
 use crate::app::{App, Link};
 use crate::carry;
 use crate::rows::{chevron, section};
@@ -45,7 +47,8 @@ pub fn view(s: &App, p: &Pal, window_buttons: f32, window: f32) -> El {
                 .scroll(ScrollSpec { stick_bottom: false })
                 .scroll_anchor()
                 .on_scroll_offset(move |pos| at.set([pos.offset[1], pos.max[1]]))
-                .child(list(s, &all, p)),
+                .child(list(s, &all, p))
+                .scroll_bar_styled(p.bars()),
         )
         .child(width::grip(s, p, window))
         .children(carry::ghost(s, p))

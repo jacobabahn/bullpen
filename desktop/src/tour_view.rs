@@ -7,7 +7,7 @@
 
 use rune::tok::type_;
 use rune::{Color, Current, El, ScrollSpec, TextStyle, Tx, auto_grow, col, el, row, text, text_input};
-use rune_kit::{Kit, Markdown};
+use rune_kit::{Kit, Markdown, ScrollBar};
 
 use crate::app::App;
 use crate::code;
@@ -37,17 +37,17 @@ pub fn view(st: &App, p: &Pal, kit: &Kit) -> Option<El> {
     let main = rune::memo::layout("main").unwrap_or([0.0, 0.0, 1180.0, 760.0]);
     let narrow = main[2] <= NARROW;
     let body = match (&t.read, t.data()) {
-        (Read::Loading, _) => words(vec![said("Reading its tour…", p.ink2)]),
-        (Read::Failed(why), _) => words(vec![said(why, p.red).key("tour/error")]),
-        (_, Some(d)) if d.state == "writing" => words(vec![writing(p)]),
-        (_, Some(d)) if d.state == "none" => words(vec![said("No tour yet.", p.ink2)]),
+        (Read::Loading, _) => words(vec![said("Reading its tour…", p.ink2)], p),
+        (Read::Failed(why), _) => words(vec![said(why, p.red).key("tour/error")], p),
+        (_, Some(d)) if d.state == "writing" => words(vec![writing(p)], p),
+        (_, Some(d)) if d.state == "none" => words(vec![said("No tour yet.", p.ink2)], p),
         (_, Some(d)) if !t.stepping() => {
             let none = said("This tour has no steps.", p.ink2);
-            words(vec![failed(d, p).unwrap_or(none)])
+            words(vec![failed(d, p).unwrap_or(none)], p)
         }
         (_, Some(d)) if t.on_end() => tour_end::view(st, t, d, p, kit),
         (_, Some(d)) => step(st, t, d, p, kit, narrow, main[3]),
-        _ => words(vec![]),
+        _ => words(vec![], p),
     };
     Some(
         col()
@@ -152,7 +152,7 @@ fn marks(t: &Tour, p: &Pal, narrow: bool) -> El {
     out
 }
 
-pub fn words(said: Vec<El>) -> El {
+pub fn words(said: Vec<El>, p: &Pal) -> El {
     col()
         .key("tour/body")
         .focusable(true)
@@ -164,6 +164,7 @@ pub fn words(said: Vec<El>) -> El {
         .py(24.0)
         .gap(12.0)
         .children(said)
+        .scroll_bar_styled(p.bars())
 }
 
 pub fn said(words: &str, ink: Color) -> El {
@@ -212,7 +213,7 @@ pub fn markdown(source: &str, kit: &Kit) -> El {
 }
 
 fn step(st: &App, t: &Tour, d: &Data, p: &Pal, kit: &Kit, narrow: bool, tall: f32) -> El {
-    let Some(s) = t.step() else { return words(vec![]) };
+    let Some(s) = t.step() else { return words(vec![], p) };
     let mut note = col()
         .key("tour/note")
         .gap(14.0)
@@ -244,7 +245,7 @@ fn step(st: &App, t: &Tour, d: &Data, p: &Pal, kit: &Kit, narrow: bool, tall: f3
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .child(note)
+            .child(note.scroll_bar_styled(p.bars()))
             .child(code)
     } else {
         let note = note.w(NOTE_W).h_full().pl(20.0).pr(24.0).pt(18.0).pb(24.0);
@@ -253,7 +254,7 @@ fn step(st: &App, t: &Tour, d: &Data, p: &Pal, kit: &Kit, narrow: bool, tall: f3
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .child(note)
+            .child(note.scroll_bar_styled(p.bars()))
             .child(code)
     }
 }

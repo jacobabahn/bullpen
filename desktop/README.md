@@ -77,3 +77,8 @@ list scrolling to it, held `j` and a held letter, `y` under a question that just
 thing at a time, and VoiceOver on Jump to's rows and the list of keys. The top: "bullpen" and its
 dot level with the window's buttons, a drag on that row moving the window and a double-click on
 it zooming, and the `?` button and Jump to… box there still taking their presses.
+News, a task's sub-agents and the scroll bars have been seen only headless: on a Mac, look at
+news rows next to the page's (the marks, tags, a quote's more and less, a copy over several
+rows), the sub-agents' badge, its lines opening and closing and its card under the pointer
+against the real server's `agents`, and the bars with "Show scroll bars" set to Always and to
+When scrolling (a wheel, a trackpad, the pointer on the thumb).

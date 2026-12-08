@@ -4,7 +4,7 @@
 //! comments), which asks first as the strip's does. A task in review has no Accept.
 
 use rune::{El, ScrollSpec, TextStyle, col, el, row, text};
-use rune_kit::Kit;
+use rune_kit::{Kit, ScrollBar};
 
 use crate::app::App;
 use crate::theme::Pal;
@@ -76,6 +76,7 @@ pub fn view(st: &App, t: &Tour, d: &Data, p: &Pal, kit: &Kit) -> El {
         .px(20.0)
         .py(24.0)
         .child(inner)
+        .scroll_bar_styled(p.bars())
 }
 
 fn heading(words: &str, p: &Pal) -> El {

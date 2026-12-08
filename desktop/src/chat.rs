@@ -5,7 +5,7 @@
 
 use rune::tok::type_;
 use rune::{El, ScrollSpec, col, el, row, text};
-use rune_kit::Kit;
+use rune_kit::{Kit, ScrollBar};
 
 use crate::app::{App, ChatState};
 use crate::diff;
@@ -163,4 +163,5 @@ fn items(st: &App, chat: &Chat, p: &Pal, kit: &Kit) -> El {
             }
         })
         .child(list)
+        .scroll_bar_styled(p.bars())
 }

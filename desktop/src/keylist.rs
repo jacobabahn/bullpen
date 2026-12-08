@@ -5,6 +5,7 @@
 
 use rune::tok::type_;
 use rune::{El, ScrollSpec, TextStyle, Tx, col, row, text};
+use rune_kit::ScrollBar;
 
 use crate::app::App;
 use crate::jump_view::kbd;
@@ -158,7 +159,8 @@ pub fn view(s: &App, p: &Pal, window: (f32, f32)) -> Option<El> {
                 .w_full()
                 .max_h(window.1 * 0.7)
                 .scroll(ScrollSpec { stick_bottom: false })
-                .child(body),
+                .child(body)
+                .scroll_bar_styled(p.bars()),
         );
     Some(
         col()
