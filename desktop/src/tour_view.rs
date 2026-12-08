@@ -380,10 +380,10 @@ fn code_column(t: &Tour, p: &Pal, narrow: bool) -> El {
             } else {
                 &c.note
             };
-            (plain(said(note, p.ink2).key("tour/code/note")), false)
+            (plain(said(note, p.ink2).key("tour/code/note"), p), false)
         }
-        Some(Got::Failed(why)) => (plain(said(why, p.red).key("tour/code/error")), false),
-        _ => (plain(said("Reading its code…", p.ink2)), false),
+        Some(Got::Failed(why)) => (plain(said(why, p.red).key("tour/code/error"), p), false),
+        _ => (plain(said("Reading its code…", p.ink2), p), false),
     };
     let frame = col().key("tour/frame").w_full().grow(1.0).min_h(0.0);
     let frame = if framed { frame.border(1.0, p.line) } else { frame };
@@ -396,14 +396,16 @@ fn code_column(t: &Tour, p: &Pal, narrow: bool) -> El {
     out.child(frame.child(inner))
 }
 
-fn plain(said: El) -> El {
+fn plain(said: El, p: &Pal) -> El {
     col()
         .key(SCROLLER)
         .focusable(true)
         .w_full()
         .grow(1.0)
         .min_h(0.0)
+        .scroll(ScrollSpec { stick_bottom: false })
         .child(said)
+        .scroll_bar_styled(p.bars())
 }
 
 fn foot(t: &Tour, p: &Pal, narrow: bool) -> El {

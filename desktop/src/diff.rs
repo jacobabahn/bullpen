@@ -6,7 +6,8 @@
 //! dropped.
 
 use rune::tok::type_;
-use rune::{El, TextStyle, Tx, col, el, row, text};
+use rune::{El, ScrollSpec, TextStyle, Tx, col, el, row, text};
+use rune_kit::ScrollBar;
 use serde_json::Value;
 
 use crate::app::App;
@@ -175,7 +176,9 @@ fn plain(said: Vec<El>, p: &Pal) -> El {
         .min_h(0.0)
         .focusable(true)
         .fill(p.raised)
+        .scroll(ScrollSpec { stick_bottom: false })
         .children(said)
+        .scroll_bar_styled(p.bars())
 }
 
 fn words(said: &str, ink: rune::Color) -> El {
