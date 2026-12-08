@@ -75,12 +75,14 @@ impl Rich {
                 }
                 Bit::Code(c) => {
                     let r = self.push(&c);
-                    self.spans.push(Span::new(r.start, r.end).mono().size(ctx.size * 0.86).bg(p.hover, 3.0));
+                    self.spans
+                        .push(Span::new(r.start, r.end).mono().size(ctx.size * 0.86).bg(p.hover, 3.0));
                     self.copies.push((r, format!("`{c}`")));
                 }
                 Bit::Path(path) => {
                     let r = self.push(news::file_name(&path));
-                    self.spans.push(Span::new(r.start, r.end).mono().size(12.0).color(p.ink2));
+                    self.spans
+                        .push(Span::new(r.start, r.end).mono().size(12.0).color(p.ink2));
                     self.copies.push((r, path));
                 }
             }
@@ -162,7 +164,7 @@ fn build(st: &App, item: &Value, p: &Pal) -> (El, Copy) {
             size: 14.0,
         };
         let e = &shape.entries[0];
-        card = card.child(entry(st, &id, 0, e, &ctx, Tag::From, &mut copy, p));
+        card = card.child(entry(st, (&id, 0), e, &ctx, Tag::From, &mut copy, p));
         return (card, copy);
     };
     let repos: Vec<&str> = shape.entries.iter().filter_map(|e| e.repo.as_deref()).collect();
@@ -178,8 +180,13 @@ fn build(st: &App, item: &Value, p: &Pal) -> (El, Copy) {
     copy.raws.push(head.raw.clone());
     copy.keys.push(("news/head".into(), None));
     card = card.child(
-        r.el("news/head".into(), TextStyle::new(12.0, 400.0).lh(18.0), p.ink3, &mut copy.copies)
-            .mb(4.0),
+        r.el(
+            "news/head".into(),
+            TextStyle::new(12.0, 400.0).lh(18.0),
+            p.ink3,
+            &mut copy.copies,
+        )
+        .mb(4.0),
     );
     for (i, e) in shape.entries.iter().enumerate() {
         let ctx = Ctx {
@@ -191,7 +198,7 @@ fn build(st: &App, item: &Value, p: &Pal) -> (El, Copy) {
             Some(name) if head.n > 1 => Tag::Repo(name.clone()),
             _ => Tag::None,
         };
-        card = card.child(entry(st, &id, i, e, &ctx, tag, &mut copy, p));
+        card = card.child(entry(st, (&id, i), e, &ctx, tag, &mut copy, p));
     }
     (card, copy)
 }
@@ -221,11 +228,16 @@ impl Tag {
     }
 }
 
-fn entry(st: &App, id: &str, i: usize, e: &Entry, ctx: &Ctx, tag: Tag, copy: &mut Copy, p: &Pal) -> El {
+fn entry(st: &App, (id, i): (&str, usize), e: &Entry, ctx: &Ctx, tag: Tag, copy: &mut Copy, p: &Pal) -> El {
     copy.raws.push(e.raw.join("\n"));
     let (mark, body) = match news::line(&e.line) {
         Line::Quote { who, said } => {
-            let q = Quote { key: format!("{id}/{i}"), i, who, said };
+            let q = Quote {
+                key: format!("{id}/{i}"),
+                i,
+                who,
+                said,
+            };
             ("c-idle", quote(st, &q, e, ctx, &tag, copy, p))
         }
         Line::Row { kind, words, details } => {
@@ -306,7 +318,11 @@ struct Quote {
 fn quote(st: &App, q: &Quote, e: &Entry, ctx: &Ctx, tag: &Tag, copy: &mut Copy, p: &Pal) -> El {
     let i = q.i;
     let note = e.more.last().filter(|l| news::is_quote_note(l));
-    let lines = if note.is_some() { &e.more[..e.more.len() - 1] } else { &e.more[..] };
+    let lines = if note.is_some() {
+        &e.more[..e.more.len() - 1]
+    } else {
+        &e.more[..]
+    };
     let whole = std::iter::once(q.said.as_str())
         .chain(lines.iter().map(String::as_str))
         .collect::<Vec<_>>()

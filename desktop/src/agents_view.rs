@@ -67,7 +67,11 @@ fn badge(s: &App, r: &Row, p: &Pal) -> El {
                 .color(p.ink2)
                 .nowrap(),
         )
-        .child(chevron(open, p).size(8.0, 8.0).frame_motion(tween(if open { 0.2 } else { 0.16 })));
+        .child(
+            chevron(open, p)
+                .size(8.0, 8.0)
+                .frame_motion(tween(if open { 0.2 } else { 0.16 })),
+        );
     let (k1, k2, k3, k4) = (key.clone(), key.clone(), key.clone(), key.clone());
     let pill = pill.on_visible(move |s: &mut App, shown, tx| {
         if !shown && s.subs.card.as_deref() == Some(k4.as_str()) {
@@ -77,7 +81,11 @@ fn badge(s: &App, r: &Row, p: &Pal) -> El {
     let mut b = el()
         .key(format!("agents/{key}"))
         .role("button")
-        .label(format!("{} running: {} them", words(n), if open { "hide" } else { "show" }))
+        .label(format!(
+            "{} running: {} them",
+            words(n),
+            if open { "hide" } else { "show" }
+        ))
         .expanded(open)
         .focusable(true)
         .press_on_return()
@@ -148,7 +156,14 @@ fn line(a: &Agent, now: f64, p: &Pal) -> El {
         .h(22.0)
         .gap(6.0)
         .center_y()
-        .help([a.role.as_str(), a.doing.as_str()].iter().filter(|w| !w.is_empty()).copied().collect::<Vec<_>>().join(" · "))
+        .help(
+            [a.role.as_str(), a.doing.as_str()]
+                .iter()
+                .filter(|w| !w.is_empty())
+                .copied()
+                .collect::<Vec<_>>()
+                .join(" · "),
+        )
         .transition(Transition::opacity())
         .transition_motion(tween(0.2), tween(0.16))
         .child(col().size(12.0, 12.0).child(mark_at("working", p, 12.0)))
@@ -190,7 +205,11 @@ pub fn card_words(r: &Row, now: f64) -> Vec<String> {
     std::iter::once(head)
         .chain(r.agents.iter().map(|a| {
             let ran = span(((now - a.at).max(0.0) * 1000.0) as u64);
-            [a.role.clone(), doing(a), ran].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" · ")
+            [a.role.clone(), doing(a), ran]
+                .into_iter()
+                .filter(|w| !w.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ")
         }))
         .collect()
 }
@@ -198,7 +217,9 @@ pub fn card_words(r: &Row, now: f64) -> Vec<String> {
 pub fn card(s: &App, p: &Pal, window: f32) -> Option<El> {
     let key = s.subs.card.as_ref()?;
     let rows = fleet_rows(&s.fleet);
-    let r = rows.iter().find(|r| &r.target.key() == key && r.works() && !r.agents.is_empty())?;
+    let r = rows
+        .iter()
+        .find(|r| &r.target.key() == key && r.works() && !r.agents.is_empty())?;
     let now = wall_now();
     let head = card_words(r, now).remove(0);
     let mut c = col()
@@ -259,7 +280,7 @@ pub fn card(s: &App, p: &Pal, window: f32) -> Option<El> {
     Some(
         c.transition(Transition::scale(0.97).combined(Transition::opacity()))
             .transition_motion(tween(0.15), tween(0.1))
-            .anchored(&format!("agents/pill/{key}"), Side::Bottom, Align::Center, 6.0),
+            .anchored(format!("agents/pill/{key}"), Side::Bottom, Align::Center, 6.0),
     )
 }
 

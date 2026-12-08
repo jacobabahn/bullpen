@@ -48,8 +48,15 @@ impl Kind {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Line {
-    Quote { who: String, said: String },
-    Row { kind: Kind, words: String, details: Vec<String> },
+    Quote {
+        who: String,
+        said: String,
+    },
+    Row {
+        kind: Kind,
+        words: String,
+        details: Vec<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -65,8 +72,14 @@ pub fn shape(text: &str) -> Shape {
     let first = lines.next().unwrap_or_default();
     let rest: Vec<&str> = lines.collect();
     let Some(head) = heading(first) else {
-        let more = rest.iter().map(|l| l.strip_prefix("  ").unwrap_or(l).to_string()).collect();
-        let raw = std::iter::once(first).chain(rest.iter().copied()).map(String::from).collect();
+        let more = rest
+            .iter()
+            .map(|l| l.strip_prefix("  ").unwrap_or(l).to_string())
+            .collect();
+        let raw = std::iter::once(first)
+            .chain(rest.iter().copied())
+            .map(String::from)
+            .collect();
         return Shape {
             head: None,
             entries: vec![Entry {
@@ -231,8 +244,7 @@ fn findings(words: &str) -> Option<(usize, String)> {
     let start = words.rfind(char::is_whitespace).map_or(0, |i| i + 1);
     let path = &words[start..];
     let lead = &words[..start];
-    (!path.is_empty() && lead.ends_with(": findings in "))
-        .then(|| (start - ": findings in ".len(), path.to_string()))
+    (!path.is_empty() && lead.ends_with(": findings in ")).then(|| (start - ": findings in ".len(), path.to_string()))
 }
 
 fn facts(words: &str) -> Option<(std::ops::Range<usize>, String)> {
@@ -288,10 +300,7 @@ fn needs(line: &str) -> bool {
     }
     line.match_indices("is at a ").any(|(i, m)| {
         let rest = &line[i + m.len()..];
-        let run = rest
-            .bytes()
-            .take_while(|&c| word(c) || c == b' ')
-            .count();
+        let run = rest.bytes().take_while(|&c| word(c) || c == b' ').count();
         rest[..run].contains("prompt")
     })
 }

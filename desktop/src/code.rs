@@ -12,8 +12,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use rune::{Color, El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, row, text};
-use serde_json::Value;
 use rune_kit::ScrollBar;
+use serde_json::Value;
 
 use crate::app::App;
 use crate::model::{arr, s};

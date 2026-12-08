@@ -132,7 +132,10 @@ impl Pal {
 
     pub fn bars(&self) -> ScrollBarStyle {
         let thumb = self.ink2.alpha(0.45);
-        ScrollBarStyle::neutral(false).scroll_only().thumb(thumb).thumb_hover(thumb)
+        ScrollBarStyle::neutral(false)
+            .scroll_only()
+            .thumb(thumb)
+            .thumb_hover(thumb)
     }
 
     pub fn kit(&self) -> Kit {

@@ -9,7 +9,12 @@ fn row() -> Row {
         let t = (now - ago) as i64;
         let (d, s) = (t.div_euclid(86400), t.rem_euclid(86400));
         let (y, m, day) = civil(d);
-        format!("{y:04}-{m:02}-{day:02}T{:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60)
+        format!(
+            "{y:04}-{m:02}-{day:02}T{:02}:{:02}:{:02}Z",
+            s / 3600,
+            s / 60 % 60,
+            s % 60
+        )
     };
     task_row(
         "orchard",
@@ -35,7 +40,14 @@ fn civil(days: i64) -> (i64, i64, i64) {
 fn a_row_reads_its_sub_agents_from_the_snapshot() {
     let r = row();
     assert_eq!(r.agents.len(), 2);
-    assert_eq!((r.agents[0].id.as_str(), r.agents[0].role.as_str(), r.agents[0].doing.as_str()), ("t1", "Provider", "Editing model.rs"));
+    assert_eq!(
+        (
+            r.agents[0].id.as_str(),
+            r.agents[0].role.as_str(),
+            r.agents[0].doing.as_str()
+        ),
+        ("t1", "Provider", "Editing model.rs")
+    );
     assert!((wall_now() - r.agents[0].at - 150.0).abs() < 2.0);
     let none = task_row("orchard", &json!({"task": {"id": "OR-1", "status": "working"}}));
     assert!(none.agents.is_empty());
@@ -53,7 +65,10 @@ fn the_card_says_the_count_the_task_and_each_ones_time_leaving_out_what_is_empty
 #[test]
 fn only_working_tasks_with_sub_agents_count_as_running() {
     let mut r = row();
-    assert_eq!(running(std::slice::from_ref(&r)), ["orchard/OR-12".to_string()].into_iter().collect());
+    assert_eq!(
+        running(std::slice::from_ref(&r)),
+        ["orchard/OR-12".to_string()].into_iter().collect()
+    );
     r.status = "ready".into();
     assert!(running(&[r]).is_empty());
 }

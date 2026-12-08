@@ -24,7 +24,10 @@ fn a_tasks_id_is_a_link_only_when_the_sidebar_lists_it_in_that_repository() {
     let r = rich_of("OR-7 is ready, after OR-6", &k);
     assert_eq!(r.whole, "OR-7 is ready, after OR-6");
     assert_eq!(r.links.len(), 1);
-    assert_eq!((r.links[0].start, r.links[0].end, r.links[0].id.as_str()), (0, 4, "orchard/OR-7"));
+    assert_eq!(
+        (r.links[0].start, r.links[0].end, r.links[0].id.as_str()),
+        (0, 4, "orchard/OR-7")
+    );
     assert_eq!(r.spans.len(), 2, "both IDs are set apart");
     assert!(r.spans.iter().all(|s| s.weight == Some(600.0)));
 }
@@ -92,7 +95,10 @@ fn a_copy_over_several_rows_gives_their_lines_as_they_came() {
 #[test]
 fn a_copy_inside_code_or_a_path_gives_it_whole_and_one_inside_words_as_drawn() {
     let copy = copy_of_digest();
-    assert_eq!(copied(&copy, &[(Some("news/details/0"), 5..7)]).as_deref(), Some("`make`"));
+    assert_eq!(
+        copied(&copy, &[(Some("news/details/0"), 5..7)]).as_deref(),
+        Some("`make`")
+    );
     assert_eq!(copied(&copy, &[(Some("news/details/0"), 0..3)]), None);
     assert_eq!(copied(&copy, &[(Some("elsewhere"), 0..3), (Some("nor"), 0..1)]), None);
 }
