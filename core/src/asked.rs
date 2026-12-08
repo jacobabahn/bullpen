@@ -1,7 +1,7 @@
 //! What a prompt on an agent's screen asks about: the lines above its question, up to
 //! the prompt's top edge ("Bash command", the command, what it's for, a ⚠ warning), read
 //! from `bullpen prompt`'s screen. bullpen web's permission card (web/src/prompt.rs) and
-//! the board's `i` (board/src/ui/overlay.rs) both show them, the command as a terminal's
+//! the board's `i` (board/src/ui/answer.rs) both show them, the command as a terminal's
 //! band and a warning as a red band under it (`Band`).
 
 /// At most this many lines above a question are what it asks about (cli/src/screen/prompt.rs's).

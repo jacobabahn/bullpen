@@ -28,7 +28,12 @@ pub(crate) fn draw_answer(buf: &mut Buffer, area: Rect, h: usize, id: &str, titl
     put(buf, area, 1, 3, span(fit(title, w.saturating_sub(4)), dim()));
     // the head, its title and a gap; then the screen, a gap and the card at the foot
     let room = h.saturating_sub(4);
-    let lower: Vec<Line<'static>> = parts.lower.into_iter().take(room).collect();
+    let ask = &parts.ask[parts.ask.len().saturating_sub(room)..];
+    let mut lower = parts.bands.fit(room.saturating_sub(ask.len() + 1));
+    if !lower.is_empty() {
+        lower.push(Line::default());
+    }
+    lower.extend(ask.iter().cloned());
     let above = room.saturating_sub(lower.len() + 1);
     let shown = &parts.screen[parts.screen.len().saturating_sub(above)..];
     for (j, line) in shown.iter().enumerate() {
@@ -53,35 +58,55 @@ fn head(id: &str, who: Option<&str>, what: &str, w: usize) -> Line<'static> {
     Line::from(vec![span("● ", bold().fg(AMBER)), span(id.to_string(), bold()), span(asks, Style::new()), span(about, dim())])
 }
 
-/// A prompt's card in parts: the screen above it, what it asks about, and the rows under
-/// the screen (its bands, a gap, its question and options; or what's said instead).
+/// A prompt's card in parts: the screen above it, what it asks about, its bands, and
+/// under them its question and options (or what's said instead). A short pane loses the
+/// screen first, then rows of the bands (`Bands::fit`), and keeps the options.
 struct Parts {
     screen: Vec<String>,
     band: Band,
-    lower: Vec<Line<'static>>,
+    bands: Bands,
+    ask: Vec<Line<'static>>,
+}
+
+/// The band's rows: the command's, what it's for, and the warnings'.
+#[derive(Default)]
+struct Bands {
+    command: Vec<Line<'static>>,
+    desc: Vec<Line<'static>>,
+    warns: Vec<Line<'static>>,
+}
+
+impl Bands {
+    /// At most `n` rows of the bands, in their order: the warnings kept first, then the
+    /// command's first rows, then what it's for.
+    fn fit(self, n: usize) -> Vec<Line<'static>> {
+        let warns = self.warns.len().min(n);
+        let command = self.command.len().min(n - warns);
+        let desc = self.desc.len().min(n - warns - command);
+        let take = |rows: Vec<Line<'static>>, k: usize| rows.into_iter().take(k);
+        take(self.command, command).chain(take(self.desc, desc)).chain(take(self.warns, warns)).collect()
+    }
 }
 
 impl Parts {
     fn of(prompt: Option<&model::Prompt>, w: usize) -> Parts {
         let said = |text: &str, style: Style| vec![Line::from(span(format!(" {}", fit(text, w.saturating_sub(2))), style))];
         let Some(p) = prompt else {
-            return Parts { screen: vec![], band: Band::default(), lower: said("Reading its screen…", dim()) };
+            return Parts { screen: vec![], band: Band::default(), bands: Bands::default(), ask: said("Reading its screen…", dim()) };
         };
         let (Some(question), false) = (&p.question, p.options.is_empty()) else {
-            return Parts { screen: p.screen.clone(), band: Band::default(), lower: said("No prompt to answer on its screen now.", bold()) };
+            let ask = said("No prompt to answer on its screen now.", bold());
+            return Parts { screen: p.screen.clone(), band: Band::default(), bands: Bands::default(), ask };
         };
         let plain: Vec<String> = p.screen.iter().map(|l| unboxed(&plain(l))).collect();
         let (screen, band) = match asked(&plain, question) {
             Some(a) => (until_blank(&p.screen[..a.start]), a.band()),
             None => (p.screen.clone(), Band::default()),
         };
-        let mut lower = bands(&band, w);
-        if !lower.is_empty() {
-            lower.push(Line::default());
-        }
-        lower.extend(wrapped(question, w.saturating_sub(2), 2).into_iter().map(|l| Line::from(span(format!(" {l}"), bold()))));
-        lower.extend(p.options.iter().map(|(key, label)| option(key, label, w)));
-        Parts { screen, band, lower }
+        let bands = bands(&band, w);
+        let mut ask: Vec<Line<'static>> = wrapped(question, w.saturating_sub(2), 2).into_iter().map(|l| Line::from(span(format!(" {l}"), bold()))).collect();
+        ask.extend(p.options.iter().map(|(key, label)| option(key, label, w)));
+        Parts { screen, band, bands, ask }
     }
 }
 
@@ -93,23 +118,23 @@ fn until_blank(screen: &[String]) -> Vec<String> {
 
 /// The terminal's band (the command's lines and what it's for) and the red band under
 /// it (each warning), each across the board.
-fn bands(band: &Band, w: usize) -> Vec<Line<'static>> {
+fn bands(band: &Band, w: usize) -> Bands {
     let text = w.saturating_sub(4);
     let term = Style::new().bg(TINT);
-    let mut out = Vec::new();
+    let mut out = Bands::default();
     let command: Vec<String> = band.command.iter().flat_map(|l| wrapped(l, text, COMMAND_ROWS)).take(COMMAND_ROWS).collect();
     for (k, line) in command.iter().enumerate() {
         let lead = if band.bash && k == 0 { span(" $ ", dim().bg(TINT)) } else { span("   ", term) };
-        out.push(Line::from(vec![lead, span(pad(line, text + 1), term)]));
+        out.command.push(Line::from(vec![lead, span(pad(line, text + 1), term)]));
     }
     for line in band.desc.iter().flat_map(|d| wrapped(d, text, DESC_ROWS)) {
-        out.push(Line::from(vec![span("   ", term), span(pad(&line, text + 1), term)]));
+        out.desc.push(Line::from(vec![span("   ", term), span(pad(&line, text + 1), term)]));
     }
     let red = Style::new().fg(Color::Red).add_modifier(Modifier::REVERSED | Modifier::BOLD);
     for warn in &band.warns {
         for (k, line) in wrapped(warn, text, WARN_ROWS).into_iter().enumerate() {
             let lead = if k == 0 { " ⚠ " } else { "   " };
-            out.push(Line::from(vec![span(lead, red), span(pad(&line, text + 1), red)]));
+            out.warns.push(Line::from(vec![span(lead, red), span(pad(&line, text + 1), red)]));
         }
     }
     out

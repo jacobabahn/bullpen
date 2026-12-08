@@ -295,7 +295,7 @@ so a new field on `App` is set in `App::new` alone.
 
 `board/src/ui/` is the same too: `mod.rs` sizes the board once (`Sizes`) and picks
 what to draw (tests in `test_ui.rs`); the list in `list.rs`, the message and key rows
-in `bottom.rs`, the full-screen views (a peek, a prompt, a question) in `overlay.rs`
-and the `?` list, with `BOARD_KEYS`, in `help.rs`. Their tests draw the board into a
+in `bottom.rs`, the full-screen views (a peek, a question) in `overlay.rs`, a
+prompt's (`i`) in `answer.rs` (tests in `test_answer.rs`), and the `?` list, with `BOARD_KEYS`, in `help.rs`. Their tests draw the board into a
 test terminal and read it back with `screen()`, `row()` and `tone_of()` (in
 `board/src/ui/tests/testing.rs`).

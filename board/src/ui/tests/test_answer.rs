@@ -113,6 +113,31 @@ fn a_short_pane_drops_the_screen_first_and_keeps_the_card() {
     assert_eq!(s[3], " $ cargo test -p bullpen-board", "{s:#?}");
     assert_eq!(s[10], " 3  No, and tell Claude what to do differe…");
     assert_eq!(s[11], " live · ⏎ opens its pane · esc returns");
+    // too short for the whole card: the bands lose rows (what it's for, then the
+    // command's), the warning stays, and so do the question and every option
+    let (s, _) = drawn(&mut a, 44, 12);
+    assert_eq!(s[2..11], [
+        "",
+        " $ cargo test -p bullpen-board",
+        " ⚠ Runs a build script",
+        "",
+        " Do you want to proceed?",
+        " 1  Yes",
+        " 2  Yes, and don't ask again for cargo tes…",
+        " 3  No, and tell Claude what to do differe…",
+        " live · ⏎ opens its pane · esc returns",
+    ].map(String::from), "{s:#?}");
+    let (s, _) = drawn(&mut a, 44, 10);
+    assert_eq!(s[4..10], [
+        " Do you want to proceed?",
+        " 1  Yes",
+        " 2  Yes, and don't ask again for cargo tes…",
+        " 3  No, and tell Claude what to do differe…",
+        " live · ⏎ opens its pane · esc returns",
+        "",
+    ].map(String::from), "{s:#?}");
+    let (s, _) = drawn(&mut a, 44, 8);
+    assert_eq!(s[3..7], [" 1  Yes", " 2  Yes, and don't ask again for cargo tes…", " 3  No, and tell Claude what to do differe…", " live · ⏎ opens its pane · esc returns"].map(String::from), "{s:#?}");
 }
 
 #[test]
