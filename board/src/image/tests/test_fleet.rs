@@ -85,7 +85,7 @@ fn the_header_draws_each_repository_s_run_its_name_and_its_coordinator_in_amber_
 }
 
 #[test]
-fn a_blocked_repository_s_heading_is_washed_amber_with_its_question_under_it() {
+fn a_blocked_repository_s_heading_has_its_question_under_it_in_amber_with_no_wash() {
     let c = canvas(60, TextSize::Medium, Theme::default());
     let heading = |question: Option<&str>| Row::Repo(RepoRow {
         name: "bullpen".into(),
@@ -104,11 +104,12 @@ fn a_blocked_repository_s_heading_is_washed_amber_with_its_question_under_it() {
     let (blocked_h, blocked) = draw(heading(Some("c4 asks: Allow `git push`?")), &mut fonts);
     // its question takes a line more
     assert!(blocked_h > quiet_h + c.m.body_line as u32 - 2);
-    // the bar at its left edge is amber; a quiet one has none
-    let edge = |pm: &Pixmap| block(pm, (6, 9), (blocked_h / 2, blocked_h / 2 + 1));
-    let amber = solid(lit(Theme::default().yellow));
-    assert!(has(&edge(&blocked), amber));
-    assert!(!has(&edge(&quiet), amber));
+    // the question in amber, under the heading's line; nothing at its left edge
+    let amber = solid(Theme::default().yellow);
+    let under = blocked_h - c.m.body_line as u32;
+    assert!(has(&block(&blocked, (0, blocked.width()), (under, blocked_h)), amber));
+    assert!(!has(&block(&quiet, (0, quiet.width()), (0, quiet_h)), amber));
+    assert!(!block(&blocked, (0, 9), (0, blocked_h)).iter().any(|p| p[3] > 0));
 }
 
 #[test]
@@ -125,7 +126,7 @@ fn a_narrow_heading_keeps_its_name_and_the_coordinators_marks_and_drops_the_plac
     let mut d = Draw::new(&mut pm, &mut fonts, &c, 0.0);
     let (full, short) = (d.coordinators_width(&r, c.m.detail, true), d.coordinators_width(&r, c.m.detail, false));
     assert!(short < full);
-    d.repo(&r, 0.0, 40.0);
+    d.repo(&r, 0.0);
     assert_eq!(super::short("c2 working"), "c2");
     assert_eq!(super::short("no coordinator"), "none");
 }

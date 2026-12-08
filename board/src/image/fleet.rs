@@ -5,15 +5,15 @@
 //! board's bar), its coordinator's mark and its name under it, and what needs you or is
 //! ready there when it fits; the runs wrap onto more lines rather than cut a name. A
 //! repository's heading is its name, its folder and how many are open, its coordinators
-//! at the right (each a mark and its state); a blocked coordinator's heading sits on
-//! the amber wash with its bar, its question under it, as a task that needs you does. A
+//! at the right (each a mark and its state); a blocked coordinator's heading has
+//! its question under it in amber, as what a task that needs you says. A
 //! child of render.rs, so it draws with `Draw`'s own parts.
 
 use super::{Canvas, Draw, Flag, Weight};
 use crate::image::bar;
 use crate::image::chip;
 use crate::image::font::Fonts;
-use crate::image::theme::{lit, solid, Theme};
+use crate::image::theme::{lit, solid, Flags, Theme};
 use crate::ui::rows::{Mark, RepoRow};
 use tiny_skia::{PathBuilder, Pixmap};
 
@@ -226,15 +226,11 @@ impl Draw<'_> {
     }
 
     /// A repository's heading, its first line's top at y, its row's bottom at `bottom`:
-    /// its name, where it is, its coordinators at the right; blocked, on the amber wash
-    /// with its bar, the question under it. Without room the place goes first, then the
-    /// coordinators' words (their marks stay).
-    pub(super) fn repo(&mut self, r: &RepoRow, y: f32, bottom: f32) {
+    /// its name, where it is, its coordinators at the right; blocked, the question under
+    /// it in amber, as what a task that needs you says. Without room the place goes
+    /// first, then the coordinators' words (their marks stay).
+    pub(super) fn repo(&mut self, r: &RepoRow, y: f32) {
         let m = self.m();
-        if r.question.is_some() {
-            self.wash(y, bottom - m.below, Flag::Needs);
-            self.bar(y, bottom - m.below, Flag::Needs, false);
-        }
         self.set(m.title, m.line);
         let theme = self.theme;
         let (left, right) = (self.g.c.left(), self.right());
@@ -254,7 +250,7 @@ impl Draw<'_> {
         if let Some(q) = &r.question {
             self.set(m.body, m.body_line);
             let x = self.text_x();
-            self.text(q, Weight::Regular, x, y + m.line, right - x, theme.soft());
+            self.text(q, Weight::Regular, x, y + m.line, right - x, theme.ink(Flag::Needs));
         }
     }
 

@@ -62,16 +62,14 @@ fn a_tasks_lines_read_on_everything_theyre_drawn_on() {
     for t in [Theme::light(), Theme::default()] {
         // dim lines: on the pane, and on a coordinator's or a ready task's selected card they're soft
         assert!(contrast(t.dim(), t.bg) >= 4.5, "{t:?}");
-        // the selected task's lines, and what a task that needs you says: a step under the foreground
+        // the selected task's lines: a step under the foreground
         assert!(contrast(t.soft(), over(t.tint(), t.bg)) >= 4.5, "{t:?}");
+        // what a task that needs you (or stopped) says, in its colour, on the pane and on the card
         for flag in [Flag::Needs, Flag::Stopped] {
-            for fill in [t.wash(flag), t.flag_tint(flag)] {
-                let c = contrast(t.soft(), over(fill, t.bg));
+            for bg in [t.bg, over(t.tint(), t.bg)] {
+                let c = contrast(t.ink(flag), bg);
                 assert!(c >= 4.5, "{flag:?} on {t:?}: {c}");
             }
-            // and the dim parts of a washed row (its age)
-            let c = contrast(t.dim(), over(t.wash(flag), t.bg));
-            assert!(c >= 4.5, "{flag:?} on {t:?}: {c}");
         }
     }
 }
@@ -81,32 +79,6 @@ fn a_theme_is_named_light_or_dark() {
     assert_eq!(Theme::named("light"), Some(Theme::light()));
     assert_eq!(Theme::named("dark"), Some(Theme::default()));
     assert_eq!(Theme::named("blue"), None);
-}
-
-#[test]
-fn dim_text_reads_on_the_wash_behind_a_task_that_needs_you() {
-    use crate::ui::rows::Flag;
-    for t in [Theme::light(), Theme::default()] {
-        for flag in [Flag::Needs, Flag::Stopped] {
-            let w = t.wash(flag);
-            let over = |f: u8, b: u8| ((f as f32 * w[3] as f32 + b as f32 * (255 - w[3]) as f32) / 255.0).round() as u8;
-            let bg = Rgb(over(w[0], t.bg.0), over(w[1], t.bg.1), over(w[2], t.bg.2));
-            assert!(contrast(t.dim(), bg) >= 4.5, "{flag:?} on {t:?}: {}", contrast(t.dim(), bg));
-        }
-    }
-}
-
-#[test]
-fn a_pills_word_reads_on_it_amber_dark_on_its_brightest_red_light_on_it_darkened() {
-    for t in [Theme::light(), Theme::default()] {
-        let (light, dark) = if luminance(t.fg) > luminance(t.bg) { (t.fg, t.bg) } else { (t.bg, t.fg) };
-        let (fill, ink) = t.pill(t.yellow);
-        assert_eq!((fill, ink), (solid(bright(t.yellow)), solid(dark)), "{t:?}");
-        let (fill, ink) = t.pill(t.red);
-        assert_eq!(ink, solid(light), "{t:?}");
-        let c = contrast(ink, Rgb(fill[0], fill[1], fill[2]));
-        assert!(c >= 4.0, "{t:?}: {c}");
-    }
 }
 
 #[test]

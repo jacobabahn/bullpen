@@ -145,10 +145,6 @@ impl Theme {
         faint(self.fg, 0.28)
     }
 
-    pub fn chip_edge(&self) -> [u8; 4] {
-        faint(self.fg, 0.38)
-    }
-
     /// A status's colour for a shape (a mark, a segment of the status bar, a dot): its
     /// colour, lifted (`lit`); None for the dim ones.
     pub fn shape(&self, status: &str) -> Option<[u8; 4]> {
@@ -200,28 +196,6 @@ impl Theme {
     pub fn between(&self) -> Rgb {
         let mix = |a: u8, b: u8, c: u8| ((a as u16 * 3 + b as u16 * 4 + c as u16) / 8) as u8;
         Rgb(mix(self.red.0, self.blue.0, self.fg.0), mix(self.red.1, self.blue.1, self.fg.1), mix(self.red.2, self.blue.2, self.fg.2))
-    }
-
-    /// A solid pill of a colour (an overdue age's chip) and what's written on it: a
-    /// light colour (amber) at its brightest, with the darker of the pane's foreground
-    /// and background on it; a dark one (red) with the lighter on it, the colour taken
-    /// toward black until that reads at 4:1 (its word is semibold and short).
-    pub fn pill(&self, c: Rgb) -> ([u8; 4], [u8; 4]) {
-        let (light, dark) = if luminance(self.fg) > luminance(self.bg) { (self.fg, self.bg) } else { (self.bg, self.fg) };
-        let lit = bright(c);
-        if luminance(lit) > 0.4 {
-            return (solid(lit), solid(dark));
-        }
-        let apart = |a: Rgb, b: Rgb| (luminance(a).max(luminance(b)) + 0.05) / (luminance(a).min(luminance(b)) + 0.05);
-        let mut fill = c;
-        for _ in 0..20 {
-            if apart(fill, light) >= 4.0 {
-                break;
-            }
-            let down = |v: u8| (v as u16 * 19 / 20) as u8;
-            fill = Rgb(down(fill.0), down(fill.1), down(fill.2));
-        }
-        (solid(fill), solid(light))
     }
 
     /// A chip's word in a colour, on that colour faintly: on a light theme the colour

@@ -1,5 +1,5 @@
 use super::*;
-use crate::image::theme;
+use crate::image::theme::{self, bright, faint};
 use crate::model::TextSize;
 use crate::ui::rows::{DetailRow, TaskRow};
 
@@ -113,7 +113,7 @@ fn a_risk_is_drawn_in_its_colour_and_a_status_in_its_own() {
     assert!(has(&row_px(&high, 1), theme.red) && !has(&row_px(&high, 0), theme.red));
     let low = risky("low");
     assert!(has(&row_px(&low, 1), theme.green) && !has(&row_px(&low, 1), theme.red));
-    // a task that needs you: an amber mark and an amber bar
+    // a task that needs you: an amber mark
     let needs = draw(&rows(vec![Row::Task(TaskRow { flag: Some(Flag::Needs), ..task("BP-1", "needs") })]));
     assert!(has(&row_px(&needs, 0), theme.yellow));
     let review = draw(&rows(vec![Row::Task(TaskRow { mark: Mark::Review, ..task("BP-1", "review") })]));
@@ -506,7 +506,7 @@ fn a_key_a_line_names_is_semibold_in_the_foreground() {
 }
 
 #[test]
-fn an_age_that_has_waited_too_long_is_a_chip_of_its_tasks_flags_colour() {
+fn an_age_that_has_waited_too_long_is_a_faint_chip_in_its_tasks_flags_colour() {
     let theme = Theme::default();
     let (c, fonts) = (canvas(TextSize::Medium), Fonts::builtin());
     let aged = |stale, flag| TaskRow { stale, flag, age: "12m".into(), ..task("BP-1", "todo") };
@@ -514,16 +514,18 @@ fn an_age_that_has_waited_too_long_is_a_chip_of_its_tasks_flags_colour() {
         let s = draw_in(&rows(vec![Row::Task(t)]), TextSize::Medium).1;
         (0..s.pixmap.height()).flat_map(|y| (0..s.pixmap.width()).map(move |x| (x, y))).map(|(x, y)| px_at(&s, x, y)).collect()
     };
-    // the colour whole, as Theme::pill makes it: amber at its brightest with the pane's
-    // background on it on a task that needs you, red (a step darker) with the foreground
-    // with no flag
-    let (amber_fill, amber_ink) = theme.pill(theme.yellow);
+    let pill = |c: [u8; 4]| faint(bright(Rgb(c[0], c[1], c[2])), 0.18);
+    // its word in the flag's ink on that colour, faintly: amber on a task that needs
+    // you, red on one that stopped, the foreground with no flag
+    let (amber_ink, red_ink) = (theme.ink(Flag::Needs), theme.ink(Flag::Stopped));
     let amber = all(aged(true, Some(Flag::Needs)));
-    assert!(amber.contains(&amber_fill) && amber.contains(&amber_ink) && amber_ink == solid(theme.bg));
-    let (red_fill, red_ink) = theme.pill(theme.red);
-    let red = all(aged(true, None));
-    assert!(red.contains(&red_fill) && red.contains(&red_ink) && red_ink == solid(theme.fg));
-    assert!(!all(aged(false, None)).contains(&red_fill));
+    assert!(amber.iter().any(|&p| faintly(p, pill(amber_ink))) && amber.contains(&amber_ink));
+    let red = all(aged(true, Some(Flag::Stopped)));
+    assert!(red.iter().any(|&p| faintly(p, pill(red_ink))) && red.contains(&red_ink));
+    assert!(all(aged(true, None)).iter().any(|&p| faintly(p, pill(theme.text()))));
+    // before it's overdue it's its word alone, in its flag's ink
+    let fresh = all(aged(false, Some(Flag::Needs)));
+    assert!(fresh.contains(&amber_ink) && !fresh.iter().any(|&p| faintly(p, pill(amber_ink))));
     // and the title makes room for the chip
     let g = Geo { c, idw: 0.0, repow: 0.0 };
     assert_eq!(g.age_width(&aged(true, None), &fonts), chip::width(&fonts, "12m", c.m.label));
@@ -562,60 +564,45 @@ fn flagged(flag: Flag, selected: bool) -> Rows {
 }
 
 #[test]
-fn a_task_that_needs_you_is_washed_in_its_colour_over_the_cards_rectangle_with_a_round_bar() {
+fn a_task_that_needs_you_has_no_wash_or_bar_and_says_so_in_its_colour() {
     let theme = Theme::default();
     for size in [TextSize::Small, TextSize::Medium, TextSize::Large] {
-        let (_, washed) = draw_in(&flagged(Flag::Needs, false), size);
+        let (_, plain) = draw_in(&flagged(Flag::Needs, false), size);
         let (_, card) = draw_in(&flagged(Flag::Needs, true), size);
-        // the wash covers what the card would
-        assert_eq!(drawn_box(&washed), drawn_box(&card), "{size:?}");
-        // in the flag's colour, faintly, where there's no type
-        let (_, x1, _, y1) = drawn_box(&washed);
-        let wash = px_at(&washed, x1 - 4, y1 / 2);
-        assert!(faintly(wash, theme.wash(Flag::Needs)), "{size:?}: {wash:?}");
-        let (_, _, top, _) = drawn_box(&washed);
-        // the bar: 3 pixels of amber across at the wash's left, its ends round
-        let mid = y1 / 2;
-        assert!((5..8).all(|x| px_at(&washed, x, mid) == solid(theme.yellow)) && px_at(&washed, 4, mid)[3] == 0, "{size:?}");
-        assert!(px_at(&washed, 5, top)[3] < 255, "{size:?}: the bar's end is round");
-        // and no edge: along its top it's the wash, as inside
-        let (x0, x1, top, _) = drawn_box(&washed);
-        assert!(faintly(px_at(&washed, (x0 + x1) / 2, top + 1), theme.wash(Flag::Needs)), "{size:?}");
+        // nothing behind it: what's drawn starts at its mark, inside where the card's edge is
+        let (x0, ..) = drawn_box(&plain);
+        assert!(x0 > drawn_box(&card).0, "{size:?}");
+        // what it says, in its flag's ink
+        assert!(row_px(&plain, 1).contains(&theme.ink(Flag::Needs)), "{size:?}");
     }
     let (_, stopped) = draw_in(&flagged(Flag::Stopped, false), TextSize::Medium);
-    let (_, x1, _, y1) = drawn_box(&stopped);
-    assert!(faintly(px_at(&stopped, x1 - 4, y1 / 2), theme.wash(Flag::Stopped)));
+    assert!(row_px(&stopped, 1).contains(&theme.ink(Flag::Stopped)));
+    // a line that isn't what it needs (a stat line) stays dim
+    let d = DetailRow { stat: true, loud: false, flag: Some(Flag::Needs), ..detail_row("3 files, +4 −1") };
+    let (_, stat) = draw_in(&rows(vec![Row::Detail(d)]), TextSize::Medium);
+    assert!(!row_px(&stat, 0).contains(&theme.ink(Flag::Needs)));
 }
 
 #[test]
-fn the_selected_card_has_a_blue_edge_but_a_task_that_needs_you_is_edged_in_its_own_colour() {
+fn the_selected_card_is_the_same_blue_card_whatever_its_task() {
     let theme = Theme::default();
-    let (_, s) = draw_in(&flagged(Flag::Needs, true), TextSize::Medium);
-    let (x0, x1, y0, y1) = drawn_box(&s);
-    let (_, washed) = draw_in(&flagged(Flag::Needs, false), TextSize::Medium);
-    // its fill: amber, stronger than the wash
-    let (inside, wash) = (px_at(&s, x1 - 4, y1 / 2), px_at(&washed, x1 - 4, y1 / 2));
-    assert!(faintly(inside, theme.flag_tint(Flag::Needs)) && inside[3] > wash[3] + 20, "{inside:?} {wash:?}");
-    // its edge: two pixels of its bar's amber, whole, and the bar at its left
-    let mid = (x0 + x1) / 2;
-    let amber = solid(theme.yellow);
-    assert!((0..2).all(|k| px_at(&s, mid, y0 + k) == amber), "{:?}", px_at(&s, mid, y0));
-    assert!(px_at(&s, mid, y0 + 3) != amber);
-    assert!((0..3).all(|k| px_at(&s, x0 + k, y1 / 2) == amber));
-    let (_, red) = draw_in(&flagged(Flag::Stopped, true), TextSize::Medium);
-    assert_eq!(px_at(&red, mid, y0), solid(theme.red));
-    assert!(theme.edge()[3] < 255 && theme.edge()[3] > 128);
-    let blue = |p: [u8; 4]| p[2] > p[0] && p[3] < 255;
-    // the same on a selected task that doesn't need you, round the foreground's faint fill
+    let (_, flagged_card) = draw_in(&flagged(Flag::Needs, true), TextSize::Medium);
     let plain = rows(vec![Row::Task(TaskRow { selected: true, ..task("BP-1", "todo") }), detail("what it does", true)]);
     let (_, p) = draw_in(&plain, TextSize::Medium);
-    let (px0, px1, py0, py1) = drawn_box(&p);
-    assert!(faintly(px_at(&p, px1 - 4, py1 / 2), theme.tint()));
-    assert!(blue(px_at(&p, (px0 + px1) / 2, py0)));
+    assert!(theme.edge()[3] < 255 && theme.edge()[3] > 128);
+    let blue = |p: [u8; 4]| p[2] > p[0] && p[3] < 255;
+    for s in [&flagged_card, &p] {
+        let (x0, x1, y0, y1) = drawn_box(s);
+        assert!(faintly(px_at(s, x1 - 4, y1 / 2), theme.tint()));
+        assert!(blue(px_at(s, (x0 + x1) / 2, y0)));
+        // its edge two pixels wide, and no bar at its left
+        assert!(px_at(s, (x0 + x1) / 2, y0 + 3)[3] < 128);
+        assert!(!has(&[px_at(s, x0 + 3, y1 / 2)], theme.yellow));
+    }
 }
 
 #[test]
-fn a_risk_is_a_chip_after_its_tasks_stat_line_at_every_width_a_dot_of_its_colour_and_its_word_dim() {
+fn a_risk_is_a_tick_of_its_colour_and_its_word_dim_after_its_tasks_stat_line_at_every_width() {
     let theme = Theme::default();
     let t = TaskRow { risk: Some("high".into()), title: "Accept: merge a stack of ready tasks".into(), ..task("BP-1", "ready") };
     let words = Row::Detail(detail_row("PR #212, approved by full review."));
@@ -628,20 +615,22 @@ fn a_risk_is_a_chip_after_its_tasks_stat_line_at_every_width_a_dot_of_its_colour
         let s = render(&r, &laid, Cut::rows(0..3, laid.heights.iter().sum()), &c, &mut fonts).unwrap();
         let (w, h) = (s.pixmap.width(), s.pixmap.height());
         let all = |want: &dyn Fn([u8; 4]) -> bool| -> Vec<(u32, u32)> { (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).filter(|&(x, y)| want(px_at(&s, x, y))).collect() };
-        // the dot alone is red, a few pixels across, on the stat line: never the title's row
+        // the tick alone is red, a few pixels across and as tall as a capital, on the
+        // stat line: never the title's row
         let red = all(&|p| p == solid(theme.red));
         let across = red.iter().map(|p| p.0).max().unwrap() - red.iter().map(|p| p.0).min().unwrap() + 1;
-        assert!(across >= 3 && (across as f32) <= 0.5 * c.m.label + 1.0, "{cols}: {across}");
+        assert!(across >= 2 && (across as f32) <= 0.25 * c.m.label + 1.0, "{cols}: {across}");
+        let tall = red.iter().map(|p| p.1).max().unwrap() - red.iter().map(|p| p.1).min().unwrap() + 1;
+        assert!((tall as f32 - fonts.cap_height(c.m.label)).abs() <= 2.0, "{cols}: {tall}");
         let stat_top = laid.heights[0] + laid.heights[1];
         assert!(red.iter().all(|p| p.1 >= stat_top), "{cols}");
-        // its line: the foreground, faint, inside a line of text, after the line's words
-        let lined = all(&|p| faintly(p, theme.chip_edge()));
-        let ys = lined.iter().map(|p| p.1);
-        let tall = ys.clone().max().unwrap() - ys.min().unwrap() + 1;
-        assert!((tall as f32) < c.m.body_line && (tall as f32) >= 1.2 * c.m.label, "{cols}: {tall}");
+        // after the line's words, with nothing round it: clear before it, where a pill's
+        // end would be
         let g = Geo { c, idw: laid.idw, repow: 0.0 };
         let last = laid.lines[2].last().unwrap();
-        let left = lined.iter().map(|p| p.0).min().unwrap() as f32;
+        let left = red.iter().map(|p| p.0).min().unwrap() as f32;
+        let before = (left - 0.45 * c.m.label) as u32..left as u32;
+        assert!((stat_top..h).all(|y| before.clone().all(|x| px_at(&s, x, y)[3] == 0)), "{cols}");
         assert!(left >= g.body_x() + fonts.width(last, Weight::Regular, c.m.body), "{cols}: {:?}", laid.lines[2]);
         // the title's first line has its whole room, but the age's
         assert_eq!(g.task_right(&t, &fonts), c.right() - g.age_width(&t, &fonts) - TITLE_GAP * c.m.title);
@@ -662,10 +651,7 @@ fn a_stat_line_that_hasnt_room_for_its_risk_breaks_at_its_dot_and_sets_its_figur
     assert!(fonts.width(&lines[1], Weight::Regular, c.m.body) + g.risk_room("medium", &fonts) <= g.detail_room());
     // set apart from the words over it by a gap, but not when it's a task's first line
     let laid = lay(&r, &c, &fonts);
-    // (and room under it for the chip, which reaches under its line)
-    let chip = g.risk_under(&stat, &fonts);
-    assert!(chip > 0);
-    assert_eq!(laid.heights[2] as f32, 2.0 * c.m.body_line + (STAT_GAP * c.m.body_line).round() + c.m.below + chip as f32);
+    assert_eq!(laid.heights[2] as f32, 2.0 * c.m.body_line + (STAT_GAP * c.m.body_line).round() + c.m.below);
     let alone = rows(vec![Row::Task(task("BP-1", "ready")), Row::Detail(stat.clone())]);
     assert_eq!(g.stat_gap(&alone, 1), 0.0);
     // a short one in the same group breaks at its dot too, so the group's facts take one shape
@@ -729,9 +715,11 @@ fn the_selected_tasks_key_is_left_of_its_risks_chip_on_its_last_line() {
     let low = || Some("low".to_string());
     let (laid, s) = draw(&block(Some(("⏎".into(), "open".into())), low()));
     let ((_, bare), (_, plain)) = (draw(&block(None, low())), draw(&block(None, None)));
-    // on the stat line (without a risk the block is shorter: it has no room under it
-    // for the chip, so the card's foot moves)
+    // on the stat line
+    // (the key's cap reaches a few pixels past the line, into the gap over it and the
+    // card's room under it)
     let line = laid.heights[0] + laid.heights[1]..laid.heights[0] + laid.heights[1] + laid.heights[2] - c.m.below as u32;
+    let line = line.start - 4..line.end + 4;
     let differ = |a: &Sheet, b: &Sheet| -> Vec<(u32, u32)> {
         let w = a.pixmap.width();
         line.clone().flat_map(|y| (0..w).map(move |x| (x, y))).filter(|&(x, y)| px_at(a, x, y) != px_at(b, x, y)).collect()
@@ -743,7 +731,8 @@ fn the_selected_tasks_key_is_left_of_its_risks_chip_on_its_last_line() {
     assert!(!key.is_empty());
     assert!(key.iter().all(|p| p.0 < chip_left), "{} {chip_left}", key.iter().map(|p| p.0).max().unwrap());
     let everywhere = (0..s.pixmap.height()).flat_map(|y| (0..s.pixmap.width()).map(move |x| (x, y)));
-    assert_eq!(everywhere.filter(|&(x, y)| px_at(&s, x, y) != px_at(&bare, x, y)).count(), key.len());
+    let all: Vec<(u32, u32)> = everywhere.filter(|&(x, y)| px_at(&s, x, y) != px_at(&bare, x, y)).collect();
+    assert_eq!(all.len(), key.len());
 }
 
 #[test]
@@ -782,18 +771,6 @@ fn the_key_is_on_the_last_line_only_where_it_fits_as_it_is() {
     // and the lines are the ones the task has unselected
     let plain = rows(vec![Row::Task(task("BP-1", "ready")), line(format!("{full} short"), false)]);
     assert_eq!(lay(&plain, &c, &fonts), a);
-}
-
-#[test]
-fn the_bar_at_a_washs_left_follows_its_corners() {
-    // (with the space between groups under it, so the wash's foot is in the image)
-    let mut r = flagged(Flag::Needs, false);
-    r.rows.push(Row::Gap);
-    let (_, s) = draw_in(&r, TextSize::Medium);
-    let (x0, _, top, bottom) = drawn_box(&s);
-    // at the wash's corners its first column is clear, as the wash's is; at its middle it's the bar
-    assert_eq!((px_at(&s, x0, top)[3], px_at(&s, x0, bottom)[3]), (0, 0));
-    assert_eq!(px_at(&s, x0, (top + bottom) / 2), solid(Theme::default().yellow));
 }
 
 #[test]

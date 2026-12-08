@@ -1,6 +1,6 @@
 //! A working task's sub-agents in the image look (docs/board.md): their count's badge in
-//! its age's place, a quiet pill (a small hooked arrow, then the count dim, on a keycap's
-//! faint fill inside a faint line, as a risk's chip), and the selected task's line for
+//! its age's place, plain as an age (a small hooked arrow, then the count dim, with
+//! nothing round them, as a risk's tick and word), and the selected task's line for
 //! each: the arrow, its role, what it does now dim, and how long it has run at the right,
 //! under the task's age. A child of render.rs, so it draws with `Draw`'s own parts.
 
@@ -9,13 +9,11 @@ use crate::image::font::{tabular, Fonts, Weight};
 use crate::ui::rows::{AgentRow, TaskRow};
 use tiny_skia::PathBuilder;
 
-const SIDE: f32 = 0.45;
-
 const HOOK: f32 = 0.55;
 const HOOK_GAP: f32 = 0.3;
 
 pub(super) fn badge_width(fonts: &Fonts, n: usize, px: f32) -> f32 {
-    (2.0 * SIDE + HOOK + HOOK_GAP) * px + fonts.width(&tabular(&n.to_string()), Weight::Bold, px)
+    (HOOK + HOOK_GAP) * px + fonts.width(&tabular(&n.to_string()), Weight::Bold, px)
 }
 
 impl Geo {
@@ -48,19 +46,16 @@ impl Draw<'_> {
         }
     }
 
-    pub(super) fn agents_badge(&mut self, n: usize, right: f32, cy: f32) {
+    /// The badge, its right edge at `right`, on the title's first line, whose top is y.
+    pub(super) fn agents_badge(&mut self, n: usize, right: f32, y: f32) {
         let px = self.m().label;
-        let theme = self.theme();
-        let w = badge_width(self.fonts(), n, px);
-        let h = (1.5 * px).round();
-        let (x, top) = ((right - w).round(), (cy - h / 2.0).round());
-        self.rounded_fill(x, top, w, h, h / 2.0, theme.cap());
-        self.rounded_edge(x, top, w, h, h / 2.0, 1.25, theme.chip_edge());
+        let dim = self.theme().dim();
+        let x = (right - badge_width(self.fonts(), n, px)).round();
+        let base = self.baseline(y);
         let x_up = self.fonts().ink("x", Weight::Bold, px).0;
-        let base = (top + (h + self.fonts().cap_height(px)) / 2.0).round();
-        self.hook(x + SIDE * px, base - x_up / 2.0, HOOK * px, theme.dim());
+        self.hook(x, base - x_up / 2.0, HOOK * px, dim);
         let text = tabular(&n.to_string());
-        self.on_baseline(px, &text, Weight::Bold, x + (SIDE + HOOK + HOOK_GAP) * px, base, theme.dim());
+        self.on_baseline(px, &text, Weight::Bold, x + (HOOK + HOOK_GAP) * px, base, dim);
     }
 
     pub(super) fn agent(&mut self, a: &AgentRow, y: f32) {

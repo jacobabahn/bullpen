@@ -20,10 +20,10 @@
 
 use super::chip;
 use super::font::{tabular, Fonts, Weight};
-use super::shape::{diamond, left_slice, paint, rounded};
+use super::shape::{diamond, paint, rounded};
 use super::theme::{lit, solid, Flags, Rgb, Theme};
 use crate::model::TextSize;
-use crate::ui::rows::{AgentRow, DetailRow, Flag, ItemRow, Mark, Row, Rows, TaskRow};
+use crate::ui::rows::{DetailRow, Flag, ItemRow, Mark, Row, Rows, TaskRow};
 use std::ops::Range;
 use tiny_skia::{FillRule, LineCap, Path, Pixmap, Stroke, Transform};
 
@@ -134,15 +134,14 @@ pub fn lay(rows: &Rows, c: &Canvas, fonts: &Fonts) -> Laid {
             Row::Task(t) => {
                 let most = TITLE_LINES;
                 // (its repository's name before it, on mission control, takes its first line's room)
-                (&t.title, most, title_weight(), g.task_right(t, fonts) - g.repo_width(t), c.right())
+                (&t.title, most, title_weight(t), g.task_right(t, fonts) - g.repo_width(t), c.right())
             }
-            Row::Item(i) => (&i.title, 1, title_weight(), c.right(), c.right()),
+            Row::Item(i) => (&i.title, 1, Weight::Bold, c.right(), c.right()),
             Row::Detail(d) => {
                 let (age, _) = crate::model::split_at_width(&d.text, d.lead);
-                let bolder = if d.stale { fonts.width(&age, Weight::Bold, c.m.body) - fonts.width(&age, Weight::Regular, c.m.body) } else { 0.0 };
+                let bolder = if age_bold(d) { fonts.width(&age, Weight::Bold, c.m.body) - fonts.width(&age, Weight::Regular, c.m.body) } else { 0.0 };
                 let lines = g.with_risk(d, bolder, stacked[i], fonts);
-                let chip = if under(i) > 0 { g.risk_under(d, fonts) } else { 0 };
-                heights.push(g.height(row, lines.len()) + g.stat_gap(rows, i) as u32 + under(i) + chip);
+                heights.push(g.height(row, lines.len()) + g.stat_gap(rows, i) as u32 + under(i));
                 all.push(lines);
                 continue;
             }
@@ -160,7 +159,6 @@ pub fn lay(rows: &Rows, c: &Canvas, fonts: &Fonts) -> Laid {
             _ => {
                 let under = match row {
                     Row::Head { .. } if i == 0 => (c.m.gap / 2.0).round() as u32,
-                    Row::Gap if i > 0 && washed(&rows.rows[i - 1]) => (WASHED_GAP * c.m.below).round() as u32,
                     _ => 0,
                 };
                 all.push(vec![]);
@@ -187,14 +185,10 @@ pub fn lay(rows: &Rows, c: &Canvas, fonts: &Fonts) -> Laid {
     Laid { heights, lines: all, idw, repow }
 }
 
-/// A row of a task that sits on a wash (it needs you, or stopped).
-fn washed(row: &Row) -> bool {
-    matches!(row, Row::Task(TaskRow { flag: Some(_), .. }) | Row::Detail(DetailRow { flag: Some(_), .. }) | Row::Agent(AgentRow { flag: Some(_), .. }))
+/// A detail line's age (a narrow board's) is semibold: its task needs you or stopped.
+fn age_bold(d: &DetailRow) -> bool {
+    d.stale || d.flag.is_some()
 }
-
-/// How much more space follows a group that ends in a wash, of the room a card has
-/// under its type.
-const WASHED_GAP: f32 = 0.7;
 
 /// The rows from `top` that fit in `room` pixels whole: [top, end). One at least, cut if
 /// it must be.
@@ -221,9 +215,6 @@ const REPO_MOST: f32 = 0.2;
 
 /// The selected card's edge, in pixels.
 const RING: f32 = 2.0;
-
-/// A selected card's edge when its task needs you or stopped, in pixels.
-const FLAG_RING: f32 = 2.5;
 
 /// The pixels drawn past a window's edges, and cut off (render).
 const EDGE: u32 = 4;
@@ -270,18 +261,10 @@ pub fn render(rows: &Rows, laid: &Laid, cut: Cut, c: &Canvas, fonts: &mut Fonts)
         y += laid.heights[i];
     }
     d.shift = (cut.at + cut.y) as f32 - EDGE as f32;
-    // behind each task's block (its row and its lines): the selected one's card, or the
-    // wash of one that needs you, and that one's bar
+    // behind the selected task's block (its row and its lines): its card
     let blocks = blocks(rows, &places, c.m.pad);
-    for b in &blocks {
-        match (b.selected, b.flag) {
-            (true, f) => d.card(b.top, b.bottom, f),
-            (false, Some(f)) => d.wash(b.top, b.bottom, f),
-            _ => {}
-        }
-        if let Some(f) = b.flag {
-            d.bar(b.top, b.bottom, f, b.selected);
-        }
+    for b in blocks.iter().filter(|b| b.selected) {
+        d.card(b.top, b.bottom);
     }
     let at = |p: &Place| p.y as f32;
     for p in &places {
@@ -306,12 +289,11 @@ pub fn render(rows: &Rows, laid: &Laid, cut: Cut, c: &Canvas, fonts: &mut Fonts)
 }
 
 /// A task's (or an item's) block: from its first line's top to its last row's bottom
-/// (its card's), whether it's selected, and its flag.
+/// (its card's), and whether it's selected.
 struct Block<'r> {
     top: f32,
     bottom: f32,
     selected: bool,
-    flag: Option<Flag>,
     /// the selected task's key, and whether its block ends here with a line under it,
     /// where the key goes
     key: Option<&'r (String, String)>,
@@ -328,19 +310,19 @@ fn blocks<'r>(rows: &'r Rows, places: &[Place], pad: f32) -> Vec<Block<'r>> {
     for p in places {
         let row = &rows.rows[p.row];
         let (y, bottom) = (p.y as f32, (p.y + p.h) as f32);
-        let block = |top: f32, selected: bool, flag: Option<Flag>| Block { top, bottom, selected, flag, key: None, ends: false, last: p.row };
+        let block = |top: f32, selected: bool| Block { top, bottom, selected, key: None, ends: false, last: p.row };
         // a line under a task (or an item) that's its block's last
         let ends = row.is_detail() && !rows.rows.get(p.row + 1).is_some_and(Row::is_detail);
         match row {
-            Row::Task(t) => out.push(Block { key: t.key.as_ref(), ..block(y + pad, t.selected, t.flag) }),
-            Row::Item(i) => out.push(block(y + pad, i.selected, None)),
+            Row::Task(t) => out.push(Block { key: t.key.as_ref(), ..block(y + pad, t.selected) }),
+            Row::Item(i) => out.push(block(y + pad, i.selected)),
             Row::Detail(_) | Row::ItemDetail(..) | Row::Agent(_) if open => {
                 let b = out.last_mut().expect("a block is open");
                 (b.bottom, b.ends, b.last) = (bottom, ends, p.row);
             }
-            Row::Detail(dr) => out.push(Block { ends, ..block(y, dr.selected, dr.flag) }),
-            Row::ItemDetail(_, _, sel) => out.push(Block { ends, ..block(y, *sel, None) }),
-            Row::Agent(a) => out.push(Block { ends, ..block(y, a.selected, a.flag) }),
+            Row::Detail(dr) => out.push(Block { ends, ..block(y, dr.selected) }),
+            Row::ItemDetail(_, _, sel) => out.push(Block { ends, ..block(y, *sel) }),
+            Row::Agent(a) => out.push(Block { ends, ..block(y, a.selected) }),
             _ => {}
         }
         open = row.is_entry() || row.is_detail();
@@ -382,9 +364,12 @@ pub(super) fn mark_reach(c: &Canvas, scale: f32) -> f32 {
     Geo { c: *c, idw: 0.0, repow: 0.0 }.mark_reach(scale)
 }
 
-/// A title is semibold, whatever the task: its lines under it are regular.
-fn title_weight() -> Weight {
-    Weight::Bold
+/// A title is semibold, but a queued task's or a quiet one's (closed, the
+/// coordinator's), which is regular, so what's on the move leads: its lines under it are
+/// regular.
+fn title_weight(t: &TaskRow) -> Weight {
+    let queued = matches!(&t.mark, Mark::Still(s) if s == "todo");
+    if t.quiet || queued { Weight::Regular } else { Weight::Bold }
 }
 
 /// Where things go across a row, and how tall a row is.
@@ -508,7 +493,7 @@ impl Geo {
     fn height(&self, row: &Row, lines: usize) -> u32 {
         let m = &self.c.m;
         let h = match row {
-            Row::Head { .. } => m.head_pad + m.detail_line + (0.7 * m.title).round(),
+            Row::Head { .. } => m.head_pad + m.detail_line + (0.5 * m.title).round(),
             Row::Task(_) | Row::Item(_) => m.pad + lines as f32 * m.line + m.title_gap,
             Row::Later { .. } => m.pad + m.line,
             Row::Detail(_) | Row::ItemDetail(..) => lines as f32 * m.body_line,
@@ -619,43 +604,19 @@ impl<'a> Draw<'a> {
         (x, top - m.inset, self.right() + out - x, bottom - top + m.inset)
     }
 
-    /// The selected task's (or item's) card, the same wherever it is: a fill a step
-    /// stronger than what's around it (the foreground, faint, or its flag's colour
-    /// well over its wash's strength when it needs you or stopped) and a quiet edge two
-    /// pixels wide, the terminal's blue mixed into the pane's colour (a task's bar
-    /// inside it, when it needs you, following its corners).
-    fn card(&mut self, top: f32, bottom: f32, flag: Option<Flag>) {
+    /// The selected task's (or item's) card, the same wherever it is and whatever its
+    /// task: a faint fill of the terminal's blue and a quiet edge two pixels wide, that
+    /// blue mixed into the pane's colour. Nothing else on the list is boxed.
+    fn card(&mut self, top: f32, bottom: f32) {
         let (x, y, w, h) = self.panel(top, bottom);
         let r = self.radius();
-        let fill = flag.map_or(self.theme.tint(), |f| self.theme.flag_tint(f));
-        // (a task that needs you or stopped is edged in its flag's colour, its bar's)
-        let edge = flag.map_or(self.theme.edge(), |f| solid(lit(self.theme.flag(f))));
+        let (fill, edge) = (self.theme.tint(), self.theme.edge());
         self.rounded_fill(x, y, w, h, r, fill);
-        self.rounded_edge(x, y, w, h, r, if flag.is_some() { FLAG_RING } else { RING }, edge);
+        self.rounded_edge(x, y, w, h, r, RING, edge);
     }
 
     fn radius(&self) -> f32 {
         0.35 * self.m().title
-    }
-
-    /// Behind a task that needs you (amber) or whose agent stopped (red): its colour,
-    /// faintly, over the card's rectangle, with no edge: only the selection is boxed.
-    fn wash(&mut self, top: f32, bottom: f32, flag: Flag) {
-        let (x, y, w, h) = self.panel(top, bottom);
-        let (color, r) = (self.theme.wash(flag), self.radius());
-        self.rounded_fill(x, y, w, h, r, color);
-    }
-
-    /// The bar at the left of a task that needs you or stopped, in its colour: its
-    /// wash's left edge, following its corners (selected, its card's edge is that
-    /// colour too, so the two are one frame, heavier at the left by the bar's width).
-    fn bar(&mut self, top: f32, bottom: f32, flag: Flag, selected: bool) {
-        let (x, y, _, h) = self.panel(top, bottom);
-        let w = (0.25 * self.c()).max(3.0) + if selected { FLAG_RING } else { 0.0 };
-        let color = solid(lit(self.theme.flag(flag)));
-        if let Some(p) = left_slice(x, y, w, h, self.radius()) {
-            self.fill(&p, color);
-        }
     }
 
     /// A task's key in a cap and what it does, at the right of its block's last line
@@ -663,15 +624,12 @@ impl<'a> Draw<'a> {
     /// which is there too, with the chip's gap between them.
     fn action(&mut self, key: &str, what: &str, row: &Row, bottom: f32) {
         let px = self.g.key_px();
-        let (chip, under) = match row {
-            Row::Detail(d) if d.risk.is_some() => {
-                let level = d.risk.as_deref().unwrap_or_default();
-                (self.g.risk_room(level, self.fonts), self.g.risk_under(d, self.fonts) as f32)
-            }
-            _ => (0.0, 0.0),
+        let chip = match row {
+            Row::Detail(d) => d.risk.as_deref().map_or(0.0, |level| self.g.risk_room(level, self.fonts)),
+            _ => 0.0,
         };
         let x = self.right() - chip - chip::keycap_width(self.fonts, key, what, px);
-        chip::keycap(self, key, what, px, x, bottom - under - self.m().body_line / 2.0);
+        chip::keycap(self, key, what, px, x, bottom - self.m().body_line / 2.0);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -731,9 +689,15 @@ impl<'a> Draw<'a> {
             }
             Row::Task(t) => self.task(t, lines, y, bare),
             Row::Detail(d) => {
-                // dim, but the selected task's and what you must act on, which are a
-                // step under the title's foreground (a stat line is dim)
-                let color = if !d.stat && (d.selected || (d.loud && d.flag.is_some())) { self.theme.soft() } else { dim };
+                // dim, but what a task that needs you (or stopped) says, in its flag's
+                // colour, and the selected task's, a step under the title's foreground
+                // (a stat line is dim)
+                let color = match d.flag {
+                    _ if d.stat => dim,
+                    Some(f) if d.loud => self.theme.ink(f),
+                    _ if d.selected => self.theme.soft(),
+                    _ => dim,
+                };
                 let x = self.body_x();
                 // (found in the lines as drawn, which may have dropped a dot)
                 let keys = key_letters(&lines.join(" "), d.lead);
@@ -742,9 +706,10 @@ impl<'a> Draw<'a> {
                     let y = y + k as f32 * m.body_line;
                     // a narrow board's age starts the first line
                     let (age, rest) = crate::model::split_at_width(line, if k == 0 { d.lead } else { 0 });
-                    // (an age that has waited too long is semibold, in the foreground)
-                    let age_color = if d.stale { fg } else { dim };
-                    let weight = if d.stale { Weight::Bold } else { Weight::Regular };
+                    // (a task's that needs you or stopped is semibold, in its flag's colour;
+                    // one that has waited too long, and isn't flagged, in the foreground)
+                    let age_color = d.flag.map_or(if d.stale { fg } else { dim }, |f| self.theme.ink(f));
+                    let weight = if age_bold(d) { Weight::Bold } else { Weight::Regular };
                     let after = self.text(&age, weight, x, y, self.right() - x, age_color);
                     seen += age.chars().filter(|c| !c.is_whitespace()).count();
                     if d.stat {
@@ -779,7 +744,7 @@ impl<'a> Draw<'a> {
                 self.text(rest, Weight::Regular, end, y, self.right() - end, rc);
             }
             Row::Item(i) => self.item(i, lines, y + m.pad, bare),
-            Row::Repo(r) => self.repo(r, y + m.head_pad, y + h),
+            Row::Repo(r) => self.repo(r, y + m.head_pad),
             Row::ItemDetail(_, _, selected) => {
                 let x = self.body_x();
                 for (k, line) in lines.iter().enumerate() {
@@ -797,7 +762,7 @@ impl<'a> Draw<'a> {
             self.mark(&t.mark, cx, cy, 0.0);
         }
         let tone = t.asked.map(|risky| solid(if risky { self.theme.red } else { self.theme.green }));
-        let id_end = self.id(&t.id, t.selected, t.flag.is_some(), tone, y);
+        let id_end = self.id(&t.id, t.selected, tone, y);
         if t.from_backlog {
             let r = 0.2 * self.px();
             self.backlog_mark(id_end + 0.25 * self.px() + r, cy, r);
@@ -807,12 +772,16 @@ impl<'a> Draw<'a> {
         let right = self.right();
         let age_w = self.g.age_width(t, self.fonts);
         if let Some(n) = self.g.badge(t) {
-            self.agents_badge(n, right, cy);
+            self.agents_badge(n, right, y);
         } else if self.g.overdue(t) {
-            let color = t.flag.map_or(self.theme.red, |f| self.theme.flag(f));
-            chip::solid(self, &t.age, self.m().label, right, cy, color);
+            let color = t.flag.map_or(self.theme.text(), |f| self.theme.ink(f));
+            chip::chip(self, &t.age, self.m().label, right, cy, color);
         } else {
-            let (weight, color) = if let Some(c) = tone { (Weight::Bold, c) } else { (Weight::Regular, self.theme.dim()) };
+            let (weight, color) = match (tone, t.flag) {
+                (Some(c), _) => (Weight::Bold, c),
+                (None, Some(f)) => (Weight::Bold, self.theme.ink(f)),
+                (None, None) => (Weight::Regular, self.theme.dim()),
+            };
             let x = right - self.fonts.width(&t.age, weight, small);
             self.text_in(small, &t.age, weight, x, y, age_w + 1.0, color);
         }
@@ -830,7 +799,7 @@ impl<'a> Draw<'a> {
             let (x, dim) = (self.title_x(), self.theme.dim());
             self.text(&t.repo, Weight::Regular, x, y, lead, dim);
         }
-        self.title(lines, title_weight(), (first, rest), lead, y, color);
+        self.title(lines, title_weight(t), (first, rest), lead, y, color);
     }
 
     /// A title's lines: the first from the title column (`lead` further in), ending at
@@ -844,16 +813,15 @@ impl<'a> Draw<'a> {
     }
 
     /// An ID, at a detail's size on the title's baseline, its figures tabular (so IDs
-    /// are a column): dim (a step up on a wash, `washed`, where dim is fainter), or in
-    /// the foreground when selected (its weight the same, so it keeps its width), or
-    /// semibold in `tone` when it's asked about. Returns where it ends.
-    fn id(&mut self, id: &str, selected: bool, washed: bool, tone: Option<[u8; 4]>, y: f32) -> f32 {
+    /// are a column): dim, or in the foreground when selected (its weight the same, so
+    /// it keeps its width), or semibold in `tone` when it's asked about. Returns where
+    /// it ends.
+    fn id(&mut self, id: &str, selected: bool, tone: Option<[u8; 4]>, y: f32) -> f32 {
         let (x, px, id) = (self.text_x(), self.g.id_px(), tabular(id));
         let id = id.as_str();
         let (weight, color) = match tone {
             Some(c) => (Weight::Bold, c),
             None if selected => (Weight::Regular, self.theme.text()),
-            None if washed => (Weight::Regular, self.theme.soft()),
             None => (Weight::Regular, self.theme.dim()),
         };
         let w = self.fonts.width(id, weight, px);
@@ -877,10 +845,10 @@ impl<'a> Draw<'a> {
             self.stroke(&p, self.line(), dim);
         }
         let red = solid(self.theme.red);
-        self.id(&i.id, i.selected, false, i.asked.then_some(red), y);
+        self.id(&i.id, i.selected, i.asked.then_some(red), y);
         let color = if i.asked { red } else { self.theme.text() };
         let right = self.right();
-        self.title(lines, title_weight(), (right, right), 0.0, y, color);
+        self.title(lines, Weight::Bold, (right, right), 0.0, y, color);
     }
 }
 
@@ -902,8 +870,6 @@ pub mod page;
 use said::key_letters;
 #[cfg(test)]
 use lines::{at_dots, STAT_GAP};
-#[cfg(test)]
-use said::KEY_SIDE;
 pub use marks::Marks;
 
 #[cfg(test)]

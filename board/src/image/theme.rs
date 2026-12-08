@@ -3,8 +3,8 @@
 //! follows the Rex theme; the colours the terminal doesn't say are xterm's. What each
 //! colour means is the text board's (ui/mod.rs): amber needs you, red stopped or high
 //! risk, green ready or low risk, blue in review. The image's background is clear, so
-//! the pane's own shows through; dim text and the selected card are the foreground,
-//! faint, and a task that needs you is washed with its colour. The colours and their
+//! the pane's own shows through; dim text is the foreground, faint, and what a task
+//! that needs you says is in its colour. The colours and their
 //! tones are bullpen-draw's (draw/src/theme.rs), which the tour draws with too; a flag's
 //! colours are the board's own (`Flags`).
 
@@ -13,19 +13,11 @@ pub use bullpen_draw::theme::*;
 use crate::ui::rows::Flag;
 
 pub trait Flags {
-    fn flag_tint(&self, flag: Flag) -> [u8; 4];
     fn flag(&self, flag: Flag) -> Rgb;
-    fn wash(&self, flag: Flag) -> [u8; 4];
+    fn ink(&self, flag: Flag) -> [u8; 4];
 }
 
 impl Flags for Theme {
-    /// The selected card's fill when its task needs you or stopped: its flag's colour,
-    /// over twice as strong as its wash (on a dark pane less, where amber goes brown),
-    /// under an edge of that colour (render.rs's `card`).
-    fn flag_tint(&self, flag: Flag) -> [u8; 4] {
-        faint(fill(self, flag), if luminance(self.bg) > luminance(self.fg) { 0.22 } else { 0.17 })
-    }
-
     fn flag(&self, flag: Flag) -> Rgb {
         match flag {
             Flag::Needs => self.yellow,
@@ -33,26 +25,30 @@ impl Flags for Theme {
         }
     }
 
-    /// Behind a task that needs you or stopped: its flag's colour at its brightest (a
-    /// light theme's amber is dark, to read as text, and a wash of it is beige),
-    /// faintly, so dim text on it still reads at 4.5:1 on a light theme's white.
-    fn wash(&self, flag: Flag) -> [u8; 4] {
-        let dark = luminance(self.bg) < luminance(self.fg);
-        faint(fill(self, flag), if dark && flag == Flag::Stopped { 1.3 * WASH } else { WASH })
+    /// What a task that needs you (or stopped) says, and its age: its flag's colour as
+    /// the terminal has it for text, taken toward the foreground (a light theme's) or
+    /// lifted toward it (a dark one's) in eighths until it reads at 4.5:1 on the
+    /// selected card, the faintest thing it's drawn on.
+    fn ink(&self, flag: Flag) -> [u8; 4] {
+        let (c, card) = (self.flag(flag), over(self.tint(), self.bg));
+        let toward = |k: u16| {
+            let mix = |a: u8, f: u8| ((a as u16 * (8 - k) + f as u16 * k) / 8) as u8;
+            Rgb(mix(c.0, self.fg.0), mix(c.1, self.fg.1), mix(c.2, self.fg.2))
+        };
+        let ink = (0..8).map(toward).find(|&t| contrast(t, card) >= 4.5).unwrap_or(self.fg);
+        solid(ink)
     }
 }
 
-/// How strong a wash is: faint, so the selected card (three times as strong) is told
-/// from the washes round it.
-const WASH: f32 = 0.07;
+/// `c` laid over `bg`, as a fill is.
+fn over(c: [u8; 4], bg: Rgb) -> Rgb {
+    let mix = |f: u8, b: u8| ((f as u16 * c[3] as u16 + b as u16 * (255 - c[3] as u16)) / 255) as u8;
+    Rgb(mix(c[0], bg.0), mix(c[1], bg.1), mix(c[2], bg.2))
+}
 
-/// A flag's colour as a fill: amber a quarter of the way to red (a faint yellow on
-/// a dark pane is olive; this stays warm), at its brightest.
-fn fill(t: &Theme, flag: Flag) -> Rgb {
-    match flag {
-        Flag::Needs => t.amber(),
-        Flag::Stopped => bright(t.red),
-    }
+fn contrast(a: Rgb, b: Rgb) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 #[cfg(test)]

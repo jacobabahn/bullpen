@@ -64,11 +64,11 @@ impl Metrics {
             body,
             body_line: (1.42 * body).round(),
             pad: (BETWEEN * title).round() + (ROOM * title).round(),
-            head_pad: (0.5 * title).round(),
-            gap: (0.5 * ch).round(),
+            head_pad: (0.3 * title).round(),
+            gap: (0.3 * ch).round(),
             title_gap: (0.22 * title).round(),
             inset: (ROOM * title).round(),
-            below: (ROOM * title).round() + (0.26 * title).round(),
+            below: (ROOM * title).round() + (0.2 * title).round(),
         }
     }
 }
@@ -76,7 +76,7 @@ impl Metrics {
 /// A card's room over its type, of a title's size (its line has as much again over its
 /// capitals), and the space between two cards.
 const ROOM: f32 = 0.38;
-const BETWEEN: f32 = 0.42;
+const BETWEEN: f32 = 0.24;
 
 /// The type of the lines under a task, of a detail's size (medium's is 0.62 of a cell).
 const BODY: f32 = 0.886;
