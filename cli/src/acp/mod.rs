@@ -22,7 +22,7 @@ pub mod fake;
 use crate::args::{flag, pos, Args, Nargs};
 use bullpen_core::fail::fail;
 use bullpen_core::paths::self_bin;
-use bullpen_core::repo::{repo_root, repo_root_of};
+use bullpen_core::repo::{known_repos, repo_root, repo_root_of};
 use bullpen_core::{Repo, Res};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -51,6 +51,7 @@ pub fn cmd_acp(argv: &[String]) -> Res<i32> {
         projects: bullpen_core::chat::projects(),
         pace: stream::PACE,
         repo_of: Box::new(|folder| repo_root_of(folder).ok().and_then(|root| Repo::new(root).ok())),
+        repos: Box::new(|| known_repos().unwrap_or_default()),
         cwd,
     };
     server::serve(

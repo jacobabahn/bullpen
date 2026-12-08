@@ -107,5 +107,15 @@ the agent's transcript from where the thread last saw it.
   the lock of an agent that's gone (a closed or unknown task, a coordinator no longer
   running) when no job holds it; a job that was waiting on a lock whose file went takes
   the new one. Its entry in `t3.json` stays, with its thread.
+- **Which repository.** T3 runs a thread in its project's folder, and `t3 thread start`
+  puts a thread in the project that holds the path it's given: a repository that's one
+  of a T3 project's folders (DynastyDesk in a project for `~/dev`) gets the project's
+  folder, not its own. So the attach names the repository's root (`[bullpen attach
+  BP-902 /path/to/repo]`), and the thread's later runs find the repository by the
+  session the attach bound in `t3.json`, as T3 reopening a thread does. A session no
+  repository has bound, in a folder that isn't in one, gets "This thread's folder isn't
+  a repository bullpen knows." A thread made before its attach named the root, in such a
+  folder, stays that way: remove its agent's entry from `t3.json` and the mirror makes a
+  new one.
 - **Sessions T3 makes on its own** (it makes one before reopening a thread, and one for
   each provider check) get a throwaway ID and record nothing.

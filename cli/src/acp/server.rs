@@ -4,7 +4,9 @@
 //! every `session/load` and for its provider check every 5 minutes, and a session means
 //! something only once an attach binds it (`t3.json`, map.rs). `session/load` and
 //! `session/resume` of a bound session succeed with no replay (T3 ignores one into a
-//! thread it has). A prompt runs on a thread of its own, so a `session/cancel` is read
+//! thread it has), whether the folder T3 gives is the repo's or not: T3 runs a thread in
+//! its project's folder, which may only hold the repo. So a prompt's repo is the one its
+//! attach names, else the folder's, else the one its session is bound in. A prompt runs on a thread of its own, so a `session/cancel` is read
 //! while it streams; it ends with `{"stopReason": …}`. When stdin closes, the runs still
 //! going are cancelled and waited for.
 
@@ -49,6 +51,7 @@ pub struct Ctx {
     pub projects: PathBuf,
     pub pace: Pace,
     pub repo_of: Box<dyn Fn(&Path) -> Option<Repo> + Send + Sync>,
+    pub repos: Box<dyn Fn() -> Vec<Repo> + Send + Sync>,
     pub cwd: PathBuf,
 }
 
@@ -89,7 +92,8 @@ fn handle(st: &mut State, out: &Out, ctx: &Arc<Ctx>, msg: &Value) {
         }
         "session/load" | "session/resume" => {
             let folder = cwd.unwrap_or_else(|| ctx.cwd.clone());
-            match (ctx.repo_of)(&folder).filter(|r| map::by_session(r, &session).is_some()) {
+            let here = (ctx.repo_of)(&folder).filter(|r| map::by_session(r, &session).is_some());
+            match here.or_else(|| bound_in(ctx, &session)) {
                 Some(_) => {
                     st.sessions.insert(session, folder);
                     out.reply(&id, json!({}));
@@ -157,6 +161,19 @@ fn listed(ctx: &Ctx, folder: &Path) -> Value {
     json!({"sessions": sessions})
 }
 
+fn repo_for(ctx: &Ctx, folder: &Path, session: &str, text: &str) -> Option<Repo> {
+    let named = marker::attach_root(text).and_then(|root| (ctx.repo_of)(&root));
+    named
+        .or_else(|| (ctx.repo_of)(folder))
+        .or_else(|| bound_in(ctx, session))
+}
+
+fn bound_in(ctx: &Ctx, session: &str) -> Option<Repo> {
+    (ctx.repos)()
+        .into_iter()
+        .find(|r| map::by_session(r, session).is_some())
+}
+
 fn prompt_text(p: &Value) -> String {
     let blocks = p.get("prompt").and_then(Value::as_array);
     let texts = blocks
@@ -173,7 +190,7 @@ fn prompt(ctx: &Ctx, out: &Out, folder: &Path, session: &str, text: &str, cancel
     let send = |u: Value| {
         out.send(&json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update": u}}))
     };
-    let Some(repo) = (ctx.repo_of)(folder) else {
+    let Some(repo) = repo_for(ctx, folder, session, text) else {
         let note = super::updates::message("n-norepo", "This thread's folder isn't a repository bullpen knows.");
         send(note);
         return Stop::EndTurn;

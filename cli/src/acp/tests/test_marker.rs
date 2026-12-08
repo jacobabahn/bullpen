@@ -10,10 +10,10 @@ fn wrapped(message: &str) -> String {
 
 #[test]
 fn each_marker_is_read_bare_or_in_t3s_wrapping() {
-    for text in [attach("BP-902"), wrapped(&attach("BP-902"))] {
+    for text in [attach("BP-902", "/r"), wrapped(&attach("BP-902", "/r"))] {
         assert_eq!(read(&text), Marker::Attach("BP-902".into()));
     }
-    assert_eq!(read(&attach("c1")), Marker::Attach("c1".into()));
+    assert_eq!(read(&attach("c1", "/r")), Marker::Attach("c1".into()));
     let m = mirror("BP-902", "coordinator", "rebase on main and rerun the tests");
     assert_eq!(m, "[bullpen BP-902] coordinator: rebase on main and rerun the tests");
     let through = format!("[T3 Code: this message came through T3 Code's tools.]\n\n{m}");
@@ -22,6 +22,18 @@ fn each_marker_is_read_bare_or_in_t3s_wrapping() {
     assert_eq!(c, "[bullpen catch-up BP-902: 3 turns since 14:02]");
     assert_eq!(read(&wrapped(&c)), Marker::CatchUp("BP-902".into()));
     assert_eq!(catch_up("c2", 1, ""), "[bullpen catch-up c2: 1 turn]");
+}
+
+#[test]
+fn an_attach_names_its_repos_root_spaces_and_all() {
+    let a = attach("c2", "/home/me/My Repos/DynastyDesk");
+    assert_eq!(a, "[bullpen attach c2 /home/me/My Repos/DynastyDesk]");
+    assert_eq!(
+        attach_root(&wrapped(&a)),
+        Some(PathBuf::from("/home/me/My Repos/DynastyDesk"))
+    );
+    assert_eq!(attach_root("[bullpen attach c2]"), None);
+    assert_eq!(attach_root("[bullpen c2] coordinator: /home/me"), None);
 }
 
 #[test]

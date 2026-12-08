@@ -70,13 +70,16 @@ class AcpTest(BullpenTest):
     def t3_json(self):
         return json.loads(next((self.tmp / "state").rglob("t3.json")).read_text())["agents"]
 
-    def rpc(self, *messages):
-        """Run `bullpen acp` in the repo, as T3 does, with these messages: every line it wrote."""
+    def rpc(self, *messages, cwd=None):
+        """Run `bullpen acp` in the repo (or cwd), as T3 does, with these messages: every line it wrote."""
         lines = "".join(json.dumps({"jsonrpc": "2.0", **m}) + "\n" for m in messages)
-        p = subprocess.run([str(BULLPEN), "acp"], cwd=self.repo, env=self.env, input=lines, text=True,
+        p = subprocess.run([str(BULLPEN), "acp"], cwd=cwd or self.repo, env=self.env, input=lines, text=True,
                            capture_output=True, pass_fds=(self.held,), timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr)
         return [json.loads(l) for l in p.stdout.splitlines()]
+
+    def attach(self, tid):
+        return f"[bullpen attach {tid} {self.repo.resolve()}]"
 
     def run_prompt(self, text):
         """T3 running a prompt it sent, on a session of its own: what `bullpen acp` said."""
@@ -100,7 +103,7 @@ class MirrorTest(AcpTest):
         for it while its run is still to come."""
         tid, blk = self.worker()
         starts = [c for c in self.t3_calls() if c[:2] == ["thread", "start"]]
-        self.assertEqual([c[3] for c in starts], ["[bullpen attach c1]", f"[bullpen attach {tid}]"])
+        self.assertEqual([c[3] for c in starts], [self.attach("c1"), self.attach(tid)])
         start = starts[1]
         self.assertEqual(start[2], str(self.repo.resolve()))
         self.assertEqual(start[start.index("--provider") + 1], "bullpenHere")
@@ -134,7 +137,7 @@ class MirrorTest(AcpTest):
         before = len(self.t3_calls())
         self.together(tid)
         calls = [c[:2] + [c[3]] for c in self.t3_calls()[before:]]
-        self.assertEqual(calls, [["thread", "start", f"[bullpen attach {tid}]"],
+        self.assertEqual(calls, [["thread", "start", self.attach(tid)],
                                  ["thread", "send", f"[bullpen {tid}] coordinator: go"]])
         self.write(tid, stop("stop1"), *turn(2, "Coordinator: again", end=False))
         self.together(tid)
@@ -153,9 +156,9 @@ class MirrorTest(AcpTest):
                            capture_output=True, pass_fds=(self.held,))
         self.assertEqual(p.returncode, 0, p.stderr)
         starts = [c[3] for c in self.t3_calls() if c[:2] == ["thread", "start"]]
-        self.assertEqual(starts, ["[bullpen attach c1]", f"[bullpen attach {tid}]"])
+        self.assertEqual(starts, [self.attach("c1"), self.attach(tid)])
         self.assertEqual(self.sends(), [], "a new thread's attach shows the turns so far")
-        self.run_prompt(f"[bullpen attach {tid}]")
+        self.run_prompt(self.attach(tid))
         self.write(tid, *turn(3, "Coordinator: three"), *turn(4, "Coordinator: four"))
         self.bp("_mirror", "--all")
         self.bp("_mirror", "--all")
@@ -171,10 +174,10 @@ class MirrorTest(AcpTest):
             self.write(tid, *turn(n, f"Coordinator: step {n}"))
         next((self.tmp / "state").rglob("t3.json")).write_text(json.dumps({"agents": {}}))
         self.bp("_mirror", "--all")
-        self.assertIn(f"[bullpen attach {tid}]", [c[3] for c in self.t3_calls() if c[:2] == ["thread", "start"]])
+        self.assertIn(self.attach(tid), [c[3] for c in self.t3_calls() if c[:2] == ["thread", "start"]])
         self.bp("_mirror", "--all")
         self.assertEqual(self.sends(), [], "the attach's run will show these turns")
-        said_ = self.run_prompt(f"[bullpen attach {tid}]")
+        said_ = self.run_prompt(self.attach(tid))
         self.assertTrue(said_[0].startswith(f"Attached to **{tid}**"), said_)
         self.bp("_mirror", "--all")
         self.assertEqual(self.sends(), [], "nothing past the cursor")
@@ -224,18 +227,22 @@ class MirrorTest(AcpTest):
 
 
 class ServeTest(AcpTest):
-    def test_an_attach_over_stdio_replays_the_workers_turns(self):
+    def test_an_attach_over_stdio_replays_the_workers_turns_from_a_folder_that_only_holds_the_repo(self):
+        """T3 runs a thread in its project's folder, here one above the repo: the attach
+        names the repo, and the session bound finds it after."""
         tid, _ = self.worker()
+        above = str(self.tmp)
         self.write(tid, *turn(1, "Coordinator: look at the login"))
         out = self.rpc(
             {"id": 1, "method": "initialize", "params": {"protocolVersion": 2, "clientCapabilities": {}}},
-            {"id": 2, "method": "session/new", "params": {"cwd": str(self.repo), "mcpServers": []}},
+            {"id": 2, "method": "session/new", "params": {"cwd": above, "mcpServers": []}},
         )
         sid = out[1]["result"]["sessionId"]
-        attach = {"type": "text", "text": f"<user_request>\n[bullpen attach {tid}]\n</user_request>"}
+        attach = {"type": "text", "text": f"<user_request>\n{self.attach(tid)}\n</user_request>"}
         out = self.rpc(
-            {"id": 3, "method": "session/new", "params": {"cwd": str(self.repo), "mcpServers": []}},
+            {"id": 3, "method": "session/new", "params": {"cwd": above, "mcpServers": []}},
             {"id": 4, "method": "session/prompt", "params": {"sessionId": sid, "prompt": [attach]}},
+            cwd=above,
         )
         updates = [m["params"]["update"] for m in out if m.get("method") == "session/update"]
         said_ = [u["content"]["text"] for u in updates if u["sessionUpdate"] == "agent_message_chunk"]
@@ -244,6 +251,8 @@ class ServeTest(AcpTest):
         self.assertIn("Turn 1 done.", said_)
         self.assertEqual(out[-1], {"jsonrpc": "2.0", "id": 4, "result": {"stopReason": "end_turn"}})
         self.assertEqual(self.t3_json()[tid]["session"], sid)
+        out = self.rpc({"id": 5, "method": "session/load", "params": {"sessionId": sid, "cwd": above}}, cwd=above)
+        self.assertEqual(out, [{"jsonrpc": "2.0", "id": 5, "result": {}}])
 
 
 class SetupTest(AcpTest):

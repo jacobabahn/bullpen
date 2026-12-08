@@ -85,12 +85,12 @@ news line, the person in Rex, or the chief. That is accurate: someone did type i
 ### Sessions and threads
 - **Making a thread.** When a task's worker starts (or when T3 next runs, for agents
   started while it didn't), bullpen runs
-  `t3 thread start <repo> "[bullpen attach BP-902]" --provider <id> --model default --title "BP-902 · <title>"`,
+  `t3 thread start <repo> "[bullpen attach BP-902 <repo>]" --provider <id> --model default --title "BP-902 · <title>"`,
   where `<id>` is the T3 provider instance whose local command is a `bullpen` with
   the argument `acp`. With none, or only one turned off, no thread is made, and
   `bullpen acp setup --check` says which.
   T3 calls `session/new`, then sends that message; `bullpen acp` binds the new session
-  to BP-902's worker and replays its turns so far as the reply. No import RPC needed.
+  to BP-902's worker in the repository the message names and replays its turns so far as the reply. No import RPC needed.
   The replay is capped: the newest turns whose items together fit the catch-up's size
   limit (200 items), and always at least the last turn, however long (past 200 items
   it shows short, as a missed turn does). One line above them counts the earlier turns

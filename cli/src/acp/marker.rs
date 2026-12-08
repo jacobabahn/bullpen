@@ -1,9 +1,12 @@
 //! The markers bullpen puts at the start of the messages it sends a T3 thread, and reading
-//! them back out of a prompt (docs/prd/acp.md): `[bullpen attach BP-902]` binds a new
-//! thread to an agent, `[bullpen BP-902] coordinator: <first line>` mirrors the agent's
-//! turn, and `[bullpen catch-up BP-902: 3 turns since 14:02]` shows the turns T3 missed.
+//! them back out of a prompt (docs/prd/acp.md): `[bullpen attach BP-902 /path/to/repo]`
+//! binds a new thread to an agent of that repo (T3 runs a thread in its project's folder,
+//! which may hold the repo rather than be it), `[bullpen BP-902] coordinator: <first
+//! line>` mirrors the agent's turn, and `[bullpen catch-up BP-902: 3 turns since 14:02]` shows the turns T3 missed.
 //! T3 wraps what it hands an agent in its own instructions, with the message itself in
 //! `<user_request>`, after a line saying it came through T3's tools.
+
+use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Marker {
@@ -17,15 +20,9 @@ const OPEN: &str = "[bullpen ";
 const NEAR_START: usize = 400;
 
 pub fn read(prompt: &str) -> Marker {
-    let text = request(prompt);
-    let Some(at) = text.find(OPEN).filter(|&at| at < NEAR_START) else {
+    let Some(inside) = inside(prompt) else {
         return Marker::Typed;
     };
-    let rest = &text[at + OPEN.len()..];
-    let Some(end) = rest.find(']') else {
-        return Marker::Typed;
-    };
-    let inside = &rest[..end];
     let words: Vec<&str> = inside.split_whitespace().collect();
     let named = |w: Option<&&str>| w.map(|w| w.trim_end_matches(':').to_string()).filter(|w| is_agent(w));
     match words.first().copied() {
@@ -34,6 +31,22 @@ pub fn read(prompt: &str) -> Marker {
         _ if words.len() == 1 => named(words.first()).map_or(Marker::Typed, Marker::Mirror),
         _ => Marker::Typed,
     }
+}
+
+pub fn attach_root(prompt: &str) -> Option<PathBuf> {
+    let Marker::Attach(id) = read(prompt) else {
+        return None;
+    };
+    let rest = inside(prompt)?.trim_start().strip_prefix("attach")?.trim_start();
+    let root = rest.strip_prefix(id.as_str())?.trim();
+    (!root.is_empty()).then(|| PathBuf::from(root))
+}
+
+fn inside(prompt: &str) -> Option<&str> {
+    let text = request(prompt);
+    let at = text.find(OPEN).filter(|&at| at < NEAR_START)?;
+    let rest = &text[at + OPEN.len()..];
+    rest.find(']').map(|end| &rest[..end])
 }
 
 fn request(prompt: &str) -> &str {
@@ -55,8 +68,8 @@ fn is_agent(w: &str) -> bool {
     task || coordinator
 }
 
-pub fn attach(id: &str) -> String {
-    format!("[bullpen attach {id}]")
+pub fn attach(id: &str, root: &str) -> String {
+    format!("[bullpen attach {id} {root}]")
 }
 
 pub fn mirror(id: &str, who: &str, first: &str) -> String {

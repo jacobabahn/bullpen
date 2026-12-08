@@ -2,7 +2,7 @@
 //! coordinator a T3 thread on the `bullpen acp` provider and starts a T3 run for each
 //! turn it takes, so T3 shows it live. A job (`_mirror ID`, so the watcher's call returns
 //! at once) makes the thread when the agent has none (`t3 thread start … "[bullpen attach
-//! ID]"`), then sends `[bullpen ID] who: first line` once for the turn going on, or, with
+//! ID ROOT]"`), then sends `[bullpen ID] who: first line` once for the turn going on, or, with
 //! none going on and turns T3 hasn't seen, `[bullpen catch-up ID: …]`. `_mirror --all`
 //! does that for every agent of every repo with `t3_view` on, when `bullpen acp` starts
 //! (T3 is back: its provider check alone starts it every 5 minutes), at most once a
@@ -215,7 +215,7 @@ fn start(repo: &Repo, a: &Agent, covers: Option<(String, u64)>) -> Option<()> {
             return None;
         }
     };
-    let attach = marker::attach(&a.id);
+    let attach = marker::attach(&a.id, &root);
     let args = [
         "thread",
         "start",

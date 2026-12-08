@@ -8,7 +8,7 @@ use bullpen_core::json::{write_obj, Obj};
 use bullpen_core::Repo;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -79,11 +79,12 @@ impl World {
     }
 
     pub fn ctx(&self) -> Ctx {
-        let repo = self.repo.clone();
+        let (repo, known) = (self.repo.clone(), self.repo.clone());
         Ctx {
             projects: self.projects.clone(),
             pace: FAST,
-            repo_of: Box::new(move |_| Some(repo.clone())),
+            repo_of: Box::new(move |f| (f == Path::new("/p") || f.starts_with(&repo.root)).then(|| repo.clone())),
+            repos: Box::new(move || vec![known.clone()]),
             cwd: self.repo.root.clone(),
         }
     }
@@ -191,9 +192,13 @@ impl Client {
     }
 
     pub fn session(&mut self) -> String {
+        self.session_in("/p")
+    }
+
+    pub fn session_in(&mut self, cwd: &str) -> String {
         let (_, init) = self.call("initialize", json!({"protocolVersion": 2, "clientCapabilities": {}}));
         assert_eq!(init["result"]["protocolVersion"], 1);
-        let (_, new) = self.call("session/new", json!({"cwd": "/p", "mcpServers": []}));
+        let (_, new) = self.call("session/new", json!({"cwd": cwd, "mcpServers": []}));
         new["result"]["sessionId"].as_str().unwrap().to_string()
     }
 

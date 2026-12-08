@@ -78,3 +78,55 @@ fn what_the_person_types_in_t3_isnt_delivered_yet_and_says_so() {
     assert!(said[0].contains("`bullpen go BP-1`"), "{said:?}");
     t3.close();
 }
+
+#[test]
+fn a_thread_in_a_folder_that_only_holds_the_repo_attaches_by_the_root_named_and_then_goes_by_its_session() {
+    let w = World::new("server-outside");
+    w.write("BP-1", &turn(1, "go"));
+    let root = w.repo.root_str();
+    let mut t3 = Client::start(&w);
+    let sid = t3.session_in("/home/dev");
+    let id = t3.prompt(&sid, &crate::acp::marker::attach("BP-1", &root));
+    let (updates, _) = t3.answer(id);
+    assert!(
+        texts(&updates).iter().any(|t| t.contains("Turn 1 done.")),
+        "{updates:?}"
+    );
+    assert_eq!(map::by_session(&w.repo, &sid).as_deref(), Some("BP-1"));
+    let id = t3.prompt(&sid, "[bullpen catch-up BP-1: 1 turn]");
+    let (updates, _) = t3.answer(id);
+    assert!(
+        !texts(&updates).iter().any(|t| t.contains("isn't a repository")),
+        "{updates:?}"
+    );
+    t3.close();
+    let mut t3 = Client::start(&w);
+    let (_, ok) = t3.call(
+        "session/load",
+        json!({"sessionId": sid, "cwd": "/home/dev", "mcpServers": []}),
+    );
+    assert_eq!(ok["result"], json!({}));
+    t3.close();
+}
+
+#[test]
+fn an_unknown_session_in_a_folder_with_no_repo_says_so() {
+    let w = World::new("server-nowhere");
+    w.write("BP-1", &turn(1, "go"));
+    let mut t3 = Client::start(&w);
+    let sid = t3.session_in("/home/dev");
+    for text in ["[bullpen attach BP-1]", "[bullpen BP-1] coordinator: go"] {
+        let id = t3.prompt(&sid, text);
+        let (updates, done) = t3.answer(id);
+        assert_eq!(done["result"]["stopReason"], "end_turn");
+        assert_eq!(
+            texts(&updates),
+            ["This thread's folder isn't a repository bullpen knows."],
+            "{text}"
+        );
+    }
+    let (_, missing) = t3.call("session/load", json!({"sessionId": sid, "cwd": "/home/dev"}));
+    assert_eq!(missing["error"]["code"], -32002);
+    t3.close();
+    assert!(!map::path(&w.repo).exists(), "nothing is bound");
+}
