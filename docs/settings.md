@@ -38,7 +38,8 @@ machine's tailnet name), and `--web-port PORT`, the HTTPS port `tailscale serve`
 it on the tailnet (unset: the port in `web_host`, as in `box.tail1234.ts.net:8444`,
 else 443; see [bullpen web](web.md#running-it)). `bullpen config --t3-view on` (`t3_view`,
 off by default) shows this repository's workers and coordinators in T3 Code, a thread
-each, through `bullpen acp` ([bullpen acp](acp.md)). The commands
+each, through `bullpen acp`, where you can type to them and stop them, and each review in
+its worker's thread ([bullpen acp](acp.md)). The commands
 (`worker`, `reviewer`, `coordinator_cmd`, `tour`) have no flags: set them in either
 `config.json` by hand, or all four with `--agent antigravity` (which skips its permission
 prompts: see [Antigravity](antigravity.md)) and back with `--agent claude`. `chief_cmd`,

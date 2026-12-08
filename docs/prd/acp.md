@@ -1,8 +1,10 @@
 # PRD: bullpen's agents in T3 Code, over ACP
 
 Status: proposed 2026-12-08, after two throwaway prototypes the same day (see
-[Evidence](#evidence)). Steps 1 and 2 of [Rollout](#rollout) are built (`bullpen acp`
-and the mirror behind `t3_view`: [acp.md](../acp.md)); steps 3 to 5 aren't. The person chose sync with Rex running the agents (decision 1),
+[Evidence](#evidence)). Steps 1 to 3 of [Rollout](#rollout) are built (`bullpen acp`,
+the mirror behind `t3_view`, typing and stopping from T3, and the review as a tool call:
+[acp.md](../acp.md)), tested against a fake T3 and a fake Rex but not yet a real T3;
+steps 4 and 5 aren't. The person chose sync with Rex running the agents (decision 1),
 stopping in T3 interrupting the agent, and the reviewer as a subagent (decision 7); the
 rest is the design's, open to argument.
 
@@ -153,7 +155,8 @@ person's message itself ("A busy thread gets it as its next turn").
 
 `session/cancel` (the person stops the run in T3) interrupts the agent: a new
 `Host::interrupt` (on Rex, Escape in the agent's pane, as if the person pressed it
-there), then the stream ends and the run ends `cancelled`. From there bullpen treats it
+there), then the stream shows the turn on to the esc Claude Code writes, and the run
+ends `cancelled`. From there bullpen treats it
 as it treats Escape pressed in the pane today: the agent is idle, its task unchanged,
 and the next message carries on. Ending the task stays `bullpen stop`.
 
@@ -231,13 +234,13 @@ Prototype 2 (this design, plain v1):
   into the start of the next live run.
 
 ## Rollout
-1. **`bullpen acp`, read-only**: initialize, sessions, attach, streaming a turn from
+1. **Done. `bullpen acp`, read-only**: initialize, sessions, attach, streaming a turn from
    `core::chat`, the cursor and catch-up. Tested against recorded transcripts and a
    fake T3 client over stdio, the way `test_host.rs` fakes Rex.
-2. **The mirror**: `t3 thread start` when a worker starts, `t3 thread send` on each
+2. **Done. The mirror**: `t3 thread start` when a worker starts, `t3 thread send` on each
    `working` event, the explicit catch-up, all failing quietly when T3 isn't there.
    Behind a repo setting (`t3_view`, off by default).
-3. **Typing in T3** reaches the agent (`Agent::tell`), with the no-double-run rule;
+3. **Done. Typing in T3** reaches the agent (`Agent::tell`), with the no-double-run rule;
    stopping a run in T3 interrupts it (`Host::interrupt`, Escape on Rex). The review as
    a tool call in the worker's thread.
 4. **The coordinator's thread**, pinned, and the group, by the coordinator's T3 tools
@@ -259,7 +262,12 @@ Prototype 2 (this design, plain v1):
   flight is fine; one per thread forever, with tens of tasks, may not be.
 - The marker shows in the thread as part of the user message. Is
   `[bullpen BP-902]` acceptable there, or should it go at the end?
-- After Escape interrupts a Claude Code turn, does the Stop hook run (so the turn
-  record ends the stream), or must `bullpen acp` end it on the watcher's idle event?
+- After Escape interrupts a Claude Code turn, does the Stop hook run? `bullpen acp`
+  doesn't wait on it: the esc Claude Code writes ends the turn in the transcript, and a
+  stopped run that sees none within 10 seconds ends anyway, its turn left for the next.
+- Does the person's first message typed in a thread T3 has just started `bullpen acp`
+  for come wrapped in T3's instructions? `bullpen acp` takes what's in `<user_request>`
+  either way, without T3's "came through T3 Code's tools" line.
+- How does T3 show the Review tool call (kind `think`, title "Review", text content)?
 - Can `bullpen acp` know T3 is back without a send (for the explicit catch-up) more
   directly than T3's 5-minute provider check or `~/.t3/userdata/server-runtime.json`?

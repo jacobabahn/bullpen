@@ -134,7 +134,7 @@ Requirements:
 - [Mission control](docs/mission.md): every repository on one screen (`cmd+;` `m`)
 - [The chief](docs/chief.md): one agent across every repository, that reads them and delegates to their coordinators (`cmd+;` `h`)
 - [bullpen web](docs/web.md): every coordinator and task as a page on your tailnet, through `tailscale serve`
-- [bullpen acp](docs/acp.md): your agents in T3 Code, a thread each, their turns shown live while they run in Rex
+- [bullpen acp](docs/acp.md): your agents in T3 Code, a thread each, their turns and reviews shown live while they run in Rex; type to them and stop them there
 - [bullpen web's look](docs/web-look.md): its buttons, the cards that ask, the strip's question and the rows
 - [bullpen desktop](docs/desktop.md): a prototype native window on bullpen web, built with Rune
 - [bullpen for iPhone](docs/ios.md): a native SwiftUI app on bullpen web, folded and unfolded on the iPhone Duo

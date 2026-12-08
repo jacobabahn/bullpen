@@ -3,8 +3,9 @@
 `bullpen acp` shows bullpen's agents in T3 Code, on a Mac or a phone,
 as T3 threads. Each coordinator and each task's worker gets a thread, and every turn it
 takes in Rex shows there as it happens, as a T3 run: what it says, its tool calls, T3's
-own spinner while it works. The agents keep running in Rex, under the Rex host, as
-before: T3 only shows them. The design, and what comes after, is
+own spinner while it works. What you type in a thread goes to the agent, stopping a run
+there stops the agent, and a task's review shows in its worker's thread. The agents keep
+running in Rex, under the Rex host, as before. The design, and what comes after, is
 [the PRD](prd/acp.md).
 
 ## Setting it up
@@ -58,16 +59,37 @@ To stop, turn it off, or remove the provider in T3.
   turn. A missed turn of more than 200 items shows short: its opening message, its tool
   calls and its last message, with "Full turn in Rex".
 
+## Typing and stopping in T3
+
+- **What you type** in an agent's thread is typed to the agent in Rex, as `bullpen say`
+  types to a coordinator and `bullpen tell` to a worker: never where it would run as a
+  command. The turn it starts is that message's run in T3, so it doesn't show twice. If
+  it can't be typed (the agent's pane is gone, it's waiting on an answer or at a menu,
+  something is half-typed in its pane), the run says so and nothing is sent. While a
+  run is going, T3 holds what you type and sends it when that run ends.
+- **Stopping a run** presses Escape in the agent's pane, as if you pressed it there: the
+  agent stops its turn and goes idle, its task unchanged, and the next message carries
+  on. The run shows the turn up to the stop. Ending the task is still `bullpen stop`.
+  Closing T3 (or T3 stopping `bullpen acp`) ends its runs without stopping any agent.
+
+## Reviews
+
+A task's review shows in its worker's thread, a tool call called **Review** for each
+round: in progress while the reviewer works, with the reviewer's latest message, then
+completed when it approves, or failed when it asks for changes, each with its findings,
+or when the round ends without a verdict (its reviewer closed, the task closed, a new
+round began). bullpen starts its run when the round starts (`[bullpen review BP-902:
+round 2]`), once a round; a round T3 missed shows when T3 is back, and rounds that ended
+before the thread was first looked at aren't shown. Stopping a Review run presses Escape
+in the reviewer's pane.
+
 ## What isn't synced yet
 
-- **Typing in a T3 thread** doesn't reach the agent: its run answers that typing in T3
-  isn't wired up yet, and to type to the agent in Rex.
-- **Stopping a run in T3** ends that run only; the agent carries on in Rex, and the
-  thread's next run shows that turn again, in full, with what T3 missed.
 - **Questions and permission prompts** are answered in Rex (or `bullpen answer`, the
   board, bullpen web).
-- **Reviews**, reviewers' own threads, titles that follow the task's state, the
-  coordinator's pin and the repository's group aren't there yet.
+- **Reviewers' own threads** (as subagent threads under the worker's), titles that
+  follow the task's state, the coordinator's pin and the repository's group aren't there
+  yet.
 - **Antigravity agents** have no Claude Code transcript, so they get no thread.
 
 ## How it works
@@ -75,7 +97,8 @@ To stop, turn it off, or remove the provider in T3.
 T3 shows an agent's activity only while a prompt from T3 is in flight, so bullpen makes
 every turn a T3 prompt: it runs `t3 thread send <thread> "[bullpen BP-902] …"`, T3 starts
 a run and hands that prompt to `bullpen acp`, which types nothing into Rex and streams
-the agent's transcript from where the thread last saw it.
+the agent's transcript from where the thread last saw it. A prompt without a `[bullpen …]`
+marker is yours, and is typed to the agent.
 
 - **The `t3` bullpen runs** is `$BULLPEN_T3` if set, else the version T3's service runs,
   named in `~/.t3/runtime/service-state.json` (`$T3CODE_HOME` instead of `~/.t3`): the
@@ -93,7 +116,10 @@ the agent's transcript from where the thread last saw it.
   covers). If T3 never runs that one, the catch-ups wait for the agent's next turn,
   whose run shows what was missed. `bullpen acp`
   processes come and go (T3 starts one when it needs it), and several run at once, so
-  they keep nothing of their own and change `t3.json` under its lock.
+  they keep nothing of their own and change `t3.json` under its lock. A message you type
+  is typed under the agent's own lock, which the mirror's sends take too, and notes where
+  its turn starts (`sent`), so the mirror sends no run of its own for that turn.
+  `review_sent` keeps the review round last sent.
 - **The sends** run as a background job (`bullpen _mirror`, its output in the repository's
   `t3.log`), so the watcher never waits on T3. When T3 isn't running `t3` fails and
   nothing is retried: the cursor stays behind, and the next run catches up. When
