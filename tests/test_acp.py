@@ -205,3 +205,35 @@ class ServeTest(AcpTest):
         self.assertIn("Turn 1 done.", said_)
         self.assertEqual(out[-1], {"jsonrpc": "2.0", "id": 4, "result": {"stopReason": "end_turn"}})
         self.assertEqual(self.t3_json()[tid]["session"], sid)
+
+
+class SetupTest(AcpTest):
+    def test_check_with_no_provider_for_bullpen_acp_says_so_and_tries_no_thread(self):
+        self.provider({"bullpen": {"driver": "acpRegistry", "enabled": True,
+                                   "config": {"commandPath": "/x/bridge.py", "commandArgs": []}}})
+        p = self.bp("acp", "setup", "--check", ok=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("T3 has no provider that runs `bullpen acp`", p.stderr + p.stdout)
+        self.assertIn("Local ACP command", p.stdout)
+        self.assertEqual(self.t3_calls(), [])
+
+    def test_check_names_a_provider_turned_off(self):
+        self.provider({"mine": {"driver": "acpRegistry", "enabled": False,
+                                "config": {"commandPath": "/opt/bin/bullpen", "commandArgs": ["acp"]}}})
+        p = self.bp("acp", "setup", "--check", ok=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn('T3\'s provider "mine" runs `bullpen acp` but is turned off', p.stderr + p.stdout)
+        self.assertEqual(self.t3_calls(), [])
+
+    def test_check_makes_its_thread_on_the_provider_found(self):
+        p = self.bp("acp", "setup", "--check")
+        self.assertIn("the provider works", p.stdout)
+        start = self.t3_calls()[0]
+        self.assertEqual(start[start.index("--provider") + 1], "bullpenHere")
+
+    def test_the_mirror_makes_no_thread_with_no_provider_turned_on(self):
+        self.provider({})
+        tid, _ = self.worker()
+        self.assertEqual(self.t3_calls(), [])
+        log = next((self.tmp / "state").rglob("t3.log")).read_text()
+        self.assertIn(f"No thread for {tid}: T3 has no provider", log)

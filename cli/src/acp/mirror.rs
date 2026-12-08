@@ -1,83 +1,45 @@
 //! The mirror (docs/acp.md): with the repo's `t3_view` on, bullpen gives each worker and
-//! coordinator a T3 thread on the `bullpen acp` provider and starts a T3 run for each turn
-//! it takes, so T3 shows it live. A job (`_mirror ID`, so the watcher's call returns at once)
-//! makes the thread when the agent has none (`t3 thread start … "[bullpen attach ID]"`),
-//! then sends `[bullpen ID] who: first line` once for the turn going on, or, with none
-//! going on and turns T3 hasn't seen, `[bullpen catch-up ID: …]`. `_mirror --all` does that
-//! for every agent of every repo with `t3_view` on, when `bullpen acp` starts (T3 is back:
-//! its provider check alone starts it every 5 minutes), at most once a minute. When T3
-//! isn't running, `t3` fails and nothing more is done: the cursor stays behind until the
-//! next send. The real `t3` is `$BULLPEN_T3`, else the version T3's service runs
-//! (`~/.t3/runtime/service-state.json`, or under `$T3CODE_HOME`): the one on PATH may be
-//! an old launcher. The provider a thread is made on is the instance in T3's settings
-//! whose local command is a `bullpen` with the argument `acp`, else one called `bullpen`.
+//! coordinator a T3 thread on the `bullpen acp` provider and starts a T3 run for each
+//! turn it takes, so T3 shows it live. A job (`_mirror ID`, so the watcher's call returns
+//! at once) makes the thread when the agent has none (`t3 thread start … "[bullpen attach
+//! ID]"`), then sends `[bullpen ID] who: first line` once for the turn going on, or, with
+//! none going on and turns T3 hasn't seen, `[bullpen catch-up ID: …]`. `_mirror --all`
+//! does that for every agent of every repo with `t3_view` on, when `bullpen acp` starts
+//! (T3 is back: its provider check alone starts it every 5 minutes), at most once a
+//! minute. When T3 isn't running, `t3` fails and nothing more is done: the cursor stays
+//! behind until the next send. Which `t3` runs, and the provider a thread is made on, are
+//! t3.rs's; with no provider turned on that runs `bullpen acp`, no thread is made.
 //! `t3.json` keeps the turn last sent (`sent`, where it starts) and the last catch-up
 //! (`caught_up`), so neither goes twice, and no catch-up goes while a turn sent is still
-//! ahead of the cursor: its run, queued or going, shows what was missed.
+//! ahead of the cursor, or while a new thread's attach is still to run: the mirror notes
+//! the end of the turns the attach will show (`attach`), and until the cursor passes it
+//! the attach's run, queued or going, is what shows them.
 
 use super::agent::{self, Agent};
 use super::map::{self, Cursor};
 use super::marker;
 use super::stream::{opened_by, started_at};
+use super::t3::{program, provider, Provider};
 use super::turns::Reader;
 use crate::args::{flag, pos, Args, Nargs};
 use crate::jobs::{background, Job};
-use bullpen_core::json::{read_obj, s, truthy, Obj};
+use bullpen_core::json::{s, truthy, Obj};
 use bullpen_core::paths::{home, self_bin, state};
 use bullpen_core::repo::{known_repos, repo_root};
 use bullpen_core::task::is_closed;
 use bullpen_core::timeutil::iso_now;
 use bullpen_core::{Repo, Res};
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 const T3_TIMEOUT: u64 = 30;
 const TURN_WAIT: Duration = Duration::from_secs(3);
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
-const PROVIDER: &str = "bullpen";
 
 pub fn on(repo: &Repo) -> bool {
     truthy(repo.cfg.get("t3_view"))
-}
-
-fn t3_home() -> PathBuf {
-    match std::env::var_os("T3CODE_HOME") {
-        Some(d) if !d.is_empty() => PathBuf::from(d),
-        _ => home().join(".t3"),
-    }
-}
-
-pub fn program() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("BULLPEN_T3").filter(|p| !p.is_empty()) {
-        return Some(PathBuf::from(p));
-    }
-    let runtime = t3_home().join("runtime");
-    let st = read_obj(&runtime.join("service-state.json")).ok().flatten()?;
-    let version = s(&st, "activeVersion");
-    let t3 = runtime.join("versions").join(version).join("t3");
-    (!version.is_empty() && t3.is_file()).then_some(t3)
-}
-
-pub fn provider() -> String {
-    let settings = read_obj(&t3_home().join("userdata/settings.json")).ok().flatten();
-    let instances = settings
-        .as_ref()
-        .and_then(|o| o.get("providerInstances"))
-        .and_then(Value::as_object);
-    let ours = instances.into_iter().flatten().find(|(_, p)| {
-        let config = &p["config"];
-        let command = config["commandPath"].as_str().unwrap_or("");
-        let args: Vec<&str> = config["commandArgs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
-        Path::new(command).file_name().is_some_and(|n| n == "bullpen") && args == ["acp"]
-    });
-    ours.map_or(PROVIDER.into(), |(id, _)| id.clone())
 }
 
 fn t3(args: &[&str]) -> Option<String> {
@@ -237,7 +199,13 @@ fn still_to_show(e: &Obj, here: &str, r: &Reader) -> bool {
 
 fn start(repo: &Repo, a: &Agent, covers: Option<(String, u64)>) -> Option<()> {
     let root = repo.root_str();
-    let provider = provider();
+    let provider = match provider() {
+        Provider::Ready(id) => id,
+        other => {
+            println!("No thread for {}: {}", a.id, other.why());
+            return None;
+        }
+    };
     let attach = marker::attach(&a.id);
     let args = [
         "thread",

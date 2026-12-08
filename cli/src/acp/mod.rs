@@ -11,6 +11,7 @@ pub mod marker;
 pub mod mirror;
 pub mod server;
 pub mod stream;
+pub mod t3;
 pub mod turns;
 pub mod updates;
 
@@ -66,11 +67,19 @@ fn setup(check: bool) -> Res<i32> {
     println!("  Command: {me}");
     println!("  Arguments: acp");
     println!("Then, in each repository to show: bullpen config --t3-view on");
-    let Some(t3) = mirror::program() else {
+    let Some(t3) = t3::program() else {
         return fail("T3 isn't installed here: no ~/.t3/runtime/service-state.json names a t3 to run");
     };
-    let provider = mirror::provider();
-    println!("T3: {}; the provider bullpen sends to: {provider}", t3.display());
+    println!("T3: {}", t3.display());
+    let found = t3::provider();
+    let t3::Provider::Ready(provider) = &found else {
+        if check {
+            return fail(found.why());
+        }
+        println!("{}", found.why());
+        return Ok(0);
+    };
+    println!("The provider bullpen sends to: {provider}");
     if !check {
         return Ok(0);
     }
@@ -81,7 +90,7 @@ fn setup(check: bool) -> Res<i32> {
         &root,
         "bullpen acp setup check",
         "--provider",
-        &provider,
+        provider,
         "--model",
         "default",
         "--title",
