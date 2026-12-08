@@ -48,20 +48,22 @@ or its kind a row. Run the tests for what you're changing while you work, and
 agent's PATH: `bin/bullpen-cargo` (docs/rebuilds.md). Reviewers run only the tests that
 check a claim, never a whole suite.
 
-The tests use fake `rex` and `gh` programs and a local bare repository as origin, and
+The tests use fake `rex`, `gh` and `t3` programs and a local bare repository as origin, and
 run `bin/bullpen` as you do. The fakes are Rust, in `tests/fakes/` (the crate
-`bullpen-fakes`, programs `fake-rex` and `fake-gh`), because bullpen runs them about
+`bullpen-fakes`, programs `fake-rex`, `fake-gh` and `fake-t3`), because bullpen runs them about
 10,000 times a suite and a Python one costs about 23 ms a call
 (docs/experiments/suite-time.md). Only `tests/run.py` builds them: `install.sh` and
 `bullpen build` don't. Each test's `fake/` folder links to them (`target/fake-rex`,
-`target/fake-gh`). They answer from files a test drops in that folder (`FAKE_DIR`): the
+`target/fake-gh`, `target/fake-t3`). They answer from files a test drops in that folder (`FAKE_DIR`): the
 fake Rex keeps its blocks, layers and windows in `reg.json` and logs each call to
 `rex.log`, and a file such as `send_fails_<block>`, `server_down` or `screen` changes
 what it does; the fake gh logs to `gh.log` and reads `pr.json`, `gh_signed_out`, `gh_scopes` (the
 token scopes `auth status` names),
 `merge_refused` (a refused merge, saying the file's text), `meanwhile` (a command
 `pr view` runs before it answers: a slow gh) and `issues.json` (the repository's issues,
-for `issue list` and `issue view`). The top of `tests/fakes/src/rex.rs` and
+for `issue list` and `issue view`); the fake t3 (T3 Code's command line, for
+[bullpen acp](acp.md)) logs to `t3.log`, and with `t3_away` fails as when T3 isn't running
+(each test's `T3CODE_HOME` is a folder of its own, so the person's T3 settings are never read). The top of `tests/fakes/src/rex.rs` and
 `gh.rs` lists them all. They write JSON as Python's `json.dumps` does, since the tests
 read their files as text too. A test of a function on its own is a Rust test, beside
 its module (below). Each test removes its temp folder when it ends,

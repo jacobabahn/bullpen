@@ -1,0 +1,92 @@
+# bullpen acp: your agents in T3 Code
+
+`bullpen acp` shows bullpen's agents in T3 Code, on a Mac or a phone,
+as T3 threads. Each coordinator and each task's worker gets a thread, and every turn it
+takes in Rex shows there as it happens, as a T3 run: what it says, its tool calls, T3's
+own spinner while it works. The agents keep running in Rex, under the Rex host, as
+before: T3 only shows them. The design, and what comes after, is
+[the PRD](prd/acp.md).
+
+## Setting it up
+
+Once, in T3 Code: **Settings → Providers → Add → Local ACP command**, with the absolute
+path of `bullpen` as the command and `acp` as its one argument. `bullpen acp setup`
+prints the path to give it, the `t3` bullpen will run, and the provider it will make
+threads on; `bullpen acp setup --check` then makes a thread on that provider ("bullpen
+acp: setup check") and waits for `bullpen acp` to answer it, to show the provider works.
+The test thread stays in T3 until you remove it. bullpen never changes T3's settings
+itself.
+
+Then, in each repository whose agents T3 should show:
+
+```sh
+bullpen config --t3-view on
+```
+
+`t3_view` is off by default. With it off, nothing reaches T3 and nothing else changes.
+To stop, turn it off, or remove the provider in T3.
+
+## What you see
+
+- **A thread per agent**, in the repository's T3 project: `BP-902 · <the task's title>`
+  for a worker and `c1 · <repo>'s coordinator` for a coordinator. It is made when the
+  worker starts or the coordinator comes up, or, for an agent started while T3 wasn't
+  running, the next time bullpen sees T3 back. Its first run replays the agent's turns so
+  far.
+- **A run per turn.** When an agent starts a turn in Rex (the watcher's `working` event),
+  bullpen sends its thread a message that starts a T3 run, and `bullpen acp` answers it
+  with the agent's turn, live from its Claude Code transcript, until the turn ends (its
+  Stop hook ran, Claude Code wrote the turn's length, or you pressed esc). The message
+  says who started the turn and its first line: `[bullpen BP-902] coordinator: rebase on
+  main and rerun the tests`, or `you, in Rex`, `bullpen` (a news line), `chief`.
+- **Its items**: what the agent says is a message; each tool call is a T3 tool call with
+  its command, finished with the end of its output; a message typed to it during the turn
+  (news, the coordinator, you, the chief) is quoted (`> **coordinator:** …`); a question
+  (AskUserQuestion) shows with its options and "Answer it in Rex"; a compaction, an esc
+  and an error are a line each.
+- **What T3 missed.** When T3 wasn't running, the turns it missed come first in the next
+  run, under "_Missed while T3 was away (2 turns)_", each in full, then a divider and the
+  live turn. If no turn is coming (the agent is idle, waiting or done), bullpen sends a
+  catch-up run of its own (`[bullpen catch-up BP-902: 3 turns since 2:02 PM]`) when it
+  sees T3 is back. A closed task gets its catch-up too, so its thread ends with its last
+  turn. A missed turn of more than 200 items shows short: its opening message, its tool
+  calls and its last message, with "Full turn in Rex".
+
+## What isn't synced yet
+
+- **Typing in a T3 thread** doesn't reach the agent: its run answers that typing in T3
+  isn't wired up yet, and to type to the agent in Rex.
+- **Stopping a run in T3** ends that run only; the agent carries on in Rex, and the
+  thread's next run shows that turn again, in full, with what T3 missed.
+- **Questions and permission prompts** are answered in Rex (or `bullpen answer`, the
+  board, bullpen web).
+- **Reviews**, reviewers' own threads, titles that follow the task's state, the
+  coordinator's pin and the repository's group aren't there yet.
+- **Antigravity agents** have no Claude Code transcript, so they get no thread.
+
+## How it works
+
+T3 shows an agent's activity only while a prompt from T3 is in flight, so bullpen makes
+every turn a T3 prompt: it runs `t3 thread send <thread> "[bullpen BP-902] …"`, T3 starts
+a run and hands that prompt to `bullpen acp`, which types nothing into Rex and streams
+the agent's transcript from where the thread last saw it.
+
+- **The `t3` bullpen runs** is `$BULLPEN_T3` if set, else the version T3's service runs,
+  named in `~/.t3/runtime/service-state.json` (`$T3CODE_HOME` instead of `~/.t3`): the
+  `t3` on your PATH may be an old launcher.
+- **The provider** a thread is made on is the one in T3's settings whose local command is
+  a `bullpen` with the argument `acp`, else one with the ID `bullpen`.
+- **The map**, in the repository's state folder (`t3.json`), keeps for each agent its
+  thread, the T3 session `bullpen acp` bound to it, and the cursor: the transcript and the
+  byte offset T3 has seen. A run starts at the cursor and moves it to the end of the last
+  turn it showed, so a late or repeated message shows nothing twice. `bullpen acp`
+  processes come and go (T3 starts one when it needs it), and several run at once, so
+  they keep nothing of their own and change `t3.json` under its lock.
+- **The sends** run as a background job (`bullpen _t3`, its output in the repository's
+  `t3.log`), so the watcher never waits on T3. When T3 isn't running `t3` fails and
+  nothing is retried: the cursor stays behind, and the next run catches up. When
+  `bullpen acp` starts (T3's provider check starts it every 5 minutes), bullpen checks
+  every repository with `t3_view` on, at most once a minute: threads for agents that have
+  none, the live turn for one T3 missed the start of, and catch-ups.
+- **Sessions T3 makes on its own** (it makes one before reopening a thread, and one for
+  each provider check) get a throwaway ID and record nothing.

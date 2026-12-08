@@ -47,6 +47,8 @@ bullpen chief hold    # stop the chief's acts at once; --release lets them go ag
 bullpen chief replies # what the coordinators answered the chief (--json, --since 2h); chief replies R3 prints one whole
 bullpen web           # every coordinator and task as a page for your tailnet, on a Unix socket: prints the
                       #   `tailscale serve` line that reaches it, never runs it (see web.md)
+bullpen acp setup     # how to add bullpen as a provider in T3 Code (--check: make a test thread on it);
+                      #   `bullpen acp` is what T3 runs, and config --t3-view on shows a repo's agents there (see acp.md)
 bullpen go BP-1 --repo shop     # a task of another repository: its folder, or its name (see several-repositories.md)
 bullpen go BP-1 --board         # its board, with BP-1 selected
 bullpen go BP-1 --switch        # and have the Rex app show its session (mission control's ⏎)

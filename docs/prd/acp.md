@@ -1,15 +1,17 @@
 # PRD: bullpen's agents in T3 Code, over ACP
 
 Status: proposed 2026-12-08, after two throwaway prototypes the same day (see
-[Evidence](#evidence)). The person chose sync with Rex running the agents (decision 1),
+[Evidence](#evidence)). Steps 1 and 2 of [Rollout](#rollout) are built (`bullpen acp`
+and the mirror behind `t3_view`: [acp.md](../acp.md)); steps 3 to 5 aren't. The person chose sync with Rex running the agents (decision 1),
 stopping in T3 interrupting the agent, and the reviewer as a subagent (decision 7); the
 rest is the design's, open to argument.
 
 ## Problem
 Bullpen's agents run in Rex panes. The person also works in T3 Code, on a Mac and on a
 phone, where an agent is a thread: a chat with T3's own status, spinner, questions and
-approvals. [t3.md](t3.md) proposes making T3 a second host, so T3 runs the agents. That
-moves bullpen's agents out of Rex and leans on T3 commands that don't exist yet.
+approvals. The T3-host PRD (`t3.md`, not in this repository) proposes making T3 a
+second host, so T3 runs the agents. That moves bullpen's agents out of Rex and leans on
+T3 commands that don't exist yet.
 
 There is a smaller way in. T3 can add a **Local ACP command** as a provider: any program
 that speaks the Agent Client Protocol (newline-delimited JSON-RPC over stdio) becomes an
@@ -50,7 +52,7 @@ Nothing about where or how the agents run changes.
 - answering a Rex agent's permission prompt or question from T3 (v2, see
   [Rollout](#rollout));
 - titles that follow the task's state, grouping and pinning by bullpen itself: these
-  need the same T3 commands [t3.md](t3.md) asks for (its "What T3 needs to add"); until
+  need the same T3 commands `t3.md` asks for (its "What T3 needs to add"); until
   then the coordinator does them with its T3 tools, or the person does;
 - a reviewer's own T3 thread, as a subagent thread under the worker's (needs T3,
   decision 7);
@@ -148,7 +150,7 @@ and the next message carries on. Ending the task stays `bullpen stop`.
 
 1. **Synced, with Rex running the agents** (the person's choice, 2026-12-08). T3 and
    Rex are two windows onto one agent: both show it, both can type to it, either can
-   stop it. Next to [t3.md](t3.md), where T3 would run the agents and Rex wouldn't see
+   stop it. Next to `t3.md`, where T3 would run the agents and Rex wouldn't see
    them, this needs nothing new from T3 to be useful, changes nothing in bullpen's run
    loop, and can be turned off by removing a provider. What isn't synced in v1:
    answering an agent's question or permission prompt from T3 (step 5 of

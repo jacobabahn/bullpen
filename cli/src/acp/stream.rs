@@ -301,7 +301,7 @@ pub fn opened_by(t: &Turn) -> (&'static str, String) {
         Kind::Coordinator { text } => ("coordinator", text.as_str()),
         Kind::Chief { text } => ("chief", text.as_str()),
         Kind::News { text, .. } => ("bullpen", text.as_str()),
-        _ => ("bullpen", "its brief"),
+        _ => ("bullpen", "start from the brief"),
     };
     let first = text.trim().lines().next().unwrap_or("");
     (who, bullpen_core::task::clip(first, 120))
