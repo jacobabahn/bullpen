@@ -10,15 +10,17 @@
 //! the answer goes to the coordinator, never to the worker.
 
 use crate::agents::{agent, running};
-use crate::args::{pos, usage_error, value, Arg, Args, Nargs};
+use crate::args::{flag, pos, usage_error, value, Arg, Args, Nargs};
 use crate::chief::gate::{gate, Act, Go};
 use crate::coordinators::sees_to;
 use crate::host::{Agent, Hold};
 use crate::news::kind::Kind;
 use crate::news::{news, Opts};
 use crate::persons;
+use crate::prompt_view::Target;
 use crate::saves::save;
 use crate::start::peek::py_int;
+use crate::task_line::term_width;
 use crate::typing::typing;
 use crate::whose_pane::{chief, named, Pane, CHIEF, COORDINATOR, REPO};
 use bullpen_core::json::{dumps_line, obj, s, truthy, Obj};
@@ -27,6 +29,7 @@ use bullpen_core::task::{clip, ok, set_status, waits_on};
 use bullpen_core::text::squash;
 use bullpen_core::{fail, Repo, Res};
 use serde_json::{json, Value};
+use std::io::IsTerminal;
 
 const ID: Arg = pos("id", Nargs::One, "the task, like BP-3");
 const TASK: Arg = pos("id", Nargs::Maybe, "the task, like BP-3 (none with --coordinator)");
@@ -47,6 +50,7 @@ const REPLY: &[Arg] = &[ID, pos("answer", Nargs::Some, "the answer")];
 const PROMPT: &[Arg] = &[
     TASK,
     value("--lines", "LINES", "how many lines of screen (default 40)"),
+    flag("--json", "print it as JSON, as it does when piped"),
     COORDINATOR,
     CHIEF,
     REPO,
@@ -80,12 +84,24 @@ pub fn prompt_pane(t: &Obj) -> Res<(&'static str, Agent)> {
 /// The pane cmd's arguments name, at a prompt: who is there (worker, reviewer or
 /// coordinator), whose it is in the messages (BP-3's worker, c1 in proj) and its agent.
 /// A task fails unless it is stopped at a prompt; a coordinator's pane is read as it is.
-fn at_prompt(cmd: &str, spec: &[Arg], a: &Args) -> Res<(&'static str, String, Agent)> {
+fn at_prompt(cmd: &str, spec: &[Arg], a: &Args) -> Res<(&'static str, Target, Agent)> {
     if let Some(agent) = chief(cmd, spec, a, true)? {
-        return Ok(("chief", "the chief".into(), agent));
+        let target = Target {
+            whose: "the chief".into(),
+            named: vec!["--chief".into()],
+        };
+        return Ok(("chief", target, agent));
     }
     let (repo, pane) = named(cmd, spec, a)?;
-    at_prompt_of(&repo, pane)
+    let mut named = match &pane {
+        Pane::Task(t) => vec![s(t, "id").to_string()],
+        Pane::Coordinator(cid, _) => vec!["--coordinator".into(), cid.clone()],
+    };
+    if let Some(path) = a.opt("--repo") {
+        named.extend(["--repo".into(), path.to_string()]);
+    }
+    let (who, whose, agent) = at_prompt_of(&repo, pane)?;
+    Ok((who, Target { whose, named }, agent))
 }
 
 fn at_prompt_of(repo: &Repo, pane: Pane) -> Res<(&'static str, String, Agent)> {
@@ -98,10 +114,10 @@ fn at_prompt_of(repo: &Repo, pane: Pane) -> Res<(&'static str, String, Agent)> {
     })
 }
 
-/// `prompt`: the prompt a task's agent (or a coordinator) is at, with the end of its
-/// screen (in colour), as JSON for the board. "question" is null when the screen shows
-/// none now. "draft": something is half-typed in its input box (never while a question
-/// shows: there is no input box then).
+/// `prompt`: the prompt a task's agent (or a coordinator) is at, with the end of its screen
+/// (in colour), as JSON when piped (prompt_view.rs on a terminal). "question" is null when
+/// the screen shows none now. "draft": something is half-typed in its input box (never
+/// while a question shows: there is no input box then).
 pub fn cmd_prompt(argv: &[String]) -> Res<i32> {
     let a = Args::parse("prompt", argv, PROMPT);
     let n = match a.opt("--lines") {
@@ -109,7 +125,7 @@ pub fn cmd_prompt(argv: &[String]) -> Res<i32> {
         Some(v) => py_int(v)
             .unwrap_or_else(|| usage_error("prompt", PROMPT, &format!("argument --lines: invalid int value: '{v}'"))),
     };
-    let (who, _, agent) = at_prompt("prompt", PROMPT, &a)?;
+    let (who, target, agent) = at_prompt("prompt", PROMPT, &a)?;
     let mut out = json!({"who": who});
     let o = out.as_object_mut().expect("an object");
     let question = agent.question()?;
@@ -129,7 +145,10 @@ pub fn cmd_prompt(argv: &[String]) -> Res<i32> {
     }
     o.insert("screen".into(), json!(agent.read_end(n, true)?));
     o.insert("draft".into(), json!(draft));
-    println!("{}", dumps_line(&out));
+    match a.flag("--json") || !std::io::stdout().is_terminal() {
+        true => println!("{}", dumps_line(&out)),
+        false => crate::show::print_all(&crate::prompt_view::lines(&out, &target, term_width()))?,
+    }
     Ok(0)
 }
 

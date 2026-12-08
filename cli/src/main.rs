@@ -60,6 +60,7 @@ mod overlap;
 mod panes;
 mod persons;
 mod pick;
+mod prompt_view;
 mod prs;
 mod push_remote;
 mod ready;

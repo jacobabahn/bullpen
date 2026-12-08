@@ -80,7 +80,7 @@ impl Reader {
 
     fn read_pane(&self, p: &Pane) -> Value {
         if p.at_prompt {
-            let asked = self.bullpen(&p.root, &p.args("prompt", &["--lines", LINES]));
+            let asked = self.bullpen(&p.root, &p.args("prompt", &["--json", "--lines", LINES]));
             if let Some(v) = asked.ok().and_then(|out| serde_json::from_str::<Value>(&out).ok()) {
                 if v["who"] == p.who {
                     let lines: Vec<String> = v["screen"]

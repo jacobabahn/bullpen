@@ -22,11 +22,11 @@ const CONTEXT: usize = 8;
 /// The arguments of `bullpen prompt` for it.
 pub fn args(w: &Whose) -> Vec<String> {
     if w.is_chief() {
-        return vec!["prompt".into(), "--chief".into()];
+        return vec!["prompt".into(), "--json".into(), "--chief".into()];
     }
     match &w.coordinator {
-        Some(_) => vec!["prompt".into(), "--coordinator".into(), w.id.clone()],
-        None => vec!["prompt".into(), w.id.clone()],
+        Some(_) => vec!["prompt".into(), "--json".into(), "--coordinator".into(), w.id.clone()],
+        None => vec!["prompt".into(), "--json".into(), w.id.clone()],
     }
 }
 

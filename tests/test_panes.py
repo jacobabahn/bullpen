@@ -2,11 +2,13 @@
 gather panes (Rust's cli/src/panes/, with its own tests of placement choice)."""
 
 import json
+import os
+import select
 import subprocess
 import sys
 import textwrap
 
-from support import ROOT, BullpenTest, setUpModule, tearDownModule  # noqa: F401
+from support import BULLPEN, ROOT, BullpenTest, setUpModule, tearDownModule  # noqa: F401
 
 
 class PanesBase(BullpenTest):
@@ -185,6 +187,35 @@ class BackgroundTest(PanesBase):
         self.bp("tell", tid, "One more thing.")
         self.assertEqual(self.typed()[-1], (blk, "One more thing."))
         self.assertEqual(self.where(blk), "detached")  # none of it showed the pane
+
+    def on_a_terminal(self, *args):
+        import pty
+        main, side = pty.openpty()
+        p = subprocess.run([str(BULLPEN), *args], cwd=self.repo, env=self.env,
+                           stdout=side, stderr=subprocess.PIPE, text=True)
+        os.close(side)
+        out = b""
+        while select.select([main], [], [], 0.2)[0]:
+            try:
+                out += os.read(main, 4096)
+            except OSError:
+                break
+        os.close(main)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return out.decode().replace("\r\n", "\n")
+
+    def test_prompt_reads_as_show_on_a_terminal_and_as_json_elsewhere(self):
+        tid, blk = self.background_task()
+        (self.fake / f"screen_{blk}").write_text(
+            " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n")
+        self.bp("_event", blk, "blocked", "permission", "Bash command")
+        piped = json.loads(self.bp("prompt", tid).stdout)
+        seen = self.on_a_terminal("prompt", tid)
+        self.assertTrue(seen.startswith(
+            "      who: BP-1's worker\n question: Do you want to proceed?\n"
+            "           1. Yes\n           2. No\n     next: bullpen answer BP-1 KEY --prompt "), seen)
+        self.assertIn(piped["id"], seen)
+        self.assertEqual(json.loads(self.on_a_terminal("prompt", tid, "--json")), piped)
 
     def test_a_notification_comes_from_the_board_not_a_background_pane(self):
         tid, blk = self.background_task()

@@ -20,7 +20,7 @@ bullpen ls --all-repos  # the same for every repository bullpen knows, by reposi
 bullpen repos         # every repository, a line each: its coordinators (working, idle, blocked or gone),
                       #   what needs you, what's ready, what's running (--json: the whole snapshot)
 bullpen peek BP-1     # the end of the worker's screen (`--review`: its reviewer's)
-bullpen prompt BP-1   # the prompt its worker (or reviewer) is at, and its screen, as JSON
+bullpen prompt BP-1   # the prompt its worker (or reviewer) is at: its options and how to answer (piped or --json: JSON)
 bullpen answer BP-1 2 # press option 2 of that prompt (or y, n), as you would in its pane
 bullpen prompt --coordinator c1 --repo ~/shop   # the same for a coordinator's own pane (peek and answer too)
 bullpen reply BP-1 "Postgres"   # answer the coordinator's `ask`: it goes to the coordinator
@@ -217,13 +217,30 @@ the worker's summary, and its last line, `Bullpen task BP-3.`, names the task. B
 finds a task's PR from the URL on the task's record, never from its title. A PR opened
 before this keeps the title it has (`<title> (BP-3)`): nothing renames an open one.
 
-`bullpen prompt BP-1` prints `{who, question, options, id, screen, draft}` as JSON:
+`bullpen prompt BP-1` on a terminal reads as `show` does: whose prompt it is, the
+question, its options a line each, and a `next:` line with the `answer` command that
+presses one (its `--prompt` ID filled in) and the `peek` that shows what it asks about:
+
+```text
+      who: BP-1's worker
+ question: Do you want to proceed?
+           1. Yes
+           2. No
+     next: bullpen answer BP-1 KEY --prompt b9a2aaa4da41, with KEY 1 or 2; bullpen peek
+           BP-1 shows what it asks about
+```
+
+Piped, or with `--json`, it prints `{who, question, options, id, screen, draft}` as JSON
+(the board and bullpen web pass `--json`; the chief's commands are piped):
 who is at the prompt (`worker` or `reviewer`), the question and its options as
 `[key, label]` pairs (null and `[]` when the screen shows none now), the prompt's
 `id`, the end of the screen in colour (`--lines`, 40 by default), and `draft`: true
 when something is typed after `❯` in the agent's input box, false when it's empty,
 shows only Claude Code's dim suggestion, or a question is up (there is no input box
-then). It refuses a task that isn't stopped at a prompt. `bullpen answer BP-1 2
+then). The `id` comes from the prompt's lines and the few above its question, without
+Claude Code's countdown ("Claude Code will automatically block this request in 1:45, to
+avoid holding up an unattended session"), so it stays the same while that ticks. It
+refuses a task that isn't stopped at a prompt. `bullpen answer BP-1 2
 --prompt <id>` presses option 2, and sends nothing unless the screen still shows that
 prompt. `--coordinator c1` (with `--repo PATH` for another repository's) works on that
 coordinator's own pane in place of a task's: `prompt` reads it as it is (`who` is

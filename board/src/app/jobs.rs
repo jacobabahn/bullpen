@@ -164,7 +164,7 @@ impl App {
         let (bullpen, root, tx) = (self.bullpen.clone(), self.root.clone(), self.tx.clone());
         if answer {
             let lines = self.height.saturating_sub(6).max(1).to_string();
-            let args = vec!["prompt".into(), id.clone(), "--lines".into(), lines];
+            let args = vec!["prompt".into(), id.clone(), "--lines".into(), lines, "--json".into()];
             std::thread::spawn(move || {
                 let (ok, out) = run(&bullpen, &root, &args);
                 let prompt = if ok { Prompt::parse(&out) } else { None };
