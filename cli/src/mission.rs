@@ -72,7 +72,7 @@ pub fn bring_up(ask: Option<&str>) -> Res<(String, bool)> {
     Ok((block, made))
 }
 
-pub fn ask_file() -> PathBuf {
+fn ask_file() -> PathBuf {
     state().join("mission-ask.json")
 }
 

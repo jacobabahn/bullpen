@@ -1,9 +1,9 @@
 //! The chief in the snapshot (docs/chief.md), once one was started with this state folder:
 //! its pane, read as a coordinator's is (its record, <state>/chief.json, names it; the
 //! watcher's doing/ note says what it does), its conversation, whether it's on hold, the
-//! asks of its that wait (oldest first: mission control lists them), how long its log is, and whether its Stop hook gave up having an
-//! Antigravity chief start its wait for news (`nudged` in <state>/chief/news.wait, past
-//! NUDGES). bullpen web's Mission view draws it.
+//! asks of its that wait (oldest first: mission control lists them), how long its log is,
+//! and whether its Stop hook gave up having an Antigravity chief start its wait for news
+//! (`nudged` in <state>/chief/news.wait, past NUDGES). bullpen web's Mission view draws it.
 
 use super::{Coordinator, Reader};
 use crate::json::{s, Obj};

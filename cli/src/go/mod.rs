@@ -116,10 +116,10 @@ enum Stop {
 }
 
 impl Stop {
-    fn since(&self) -> String {
+    fn since(&self) -> Option<bullpen_core::timeutil::Stamp> {
         match self {
-            Stop::Task(_, t) => since(t),
-            Stop::Ask(a) => s(a, "made").to_string(),
+            Stop::Task(_, t) => bullpen_core::timeutil::parse(&since(t)),
+            Stop::Ask(a) => bullpen_core::timeutil::parse(s(a, "made")),
         }
     }
 }
