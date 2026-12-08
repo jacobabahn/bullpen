@@ -34,6 +34,10 @@
 .card-f a { color: var(--ink-2); text-decoration-color: var(--line-2); text-underline-offset: 3px; flex: none; }
 .card-f.review { flex-wrap: wrap; color: var(--ink-2); }
 .card .dim { color: var(--ink-3); }
+.card.ask .why { font-size: 13px; color: var(--ink-2); margin: 0 0 10px; }
+.card.ask .row-b { display: flex; gap: 8px; flex-wrap: wrap; }
+.card.ask.void { box-shadow: 0 0 0 1px var(--line-2); }
+.card-f code { overflow-wrap: anywhere; }
 
 @media (max-width: 720px) {
   /* a card: options for a thumb */
