@@ -12,6 +12,7 @@ import os
 import re
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -272,7 +273,7 @@ class WebTest(WebCase):
         page = Tags()
         page.feed(self.request("/")[2].decode())
         scripts = [dict(attrs)["src"] for tag, attrs, _ in page.tags if tag == "script"]
-        styles = [dict(attrs)["href"] for tag, attrs, _ in page.tags if tag == "link"]
+        styles = [dict(attrs)["href"] for tag, attrs, _ in page.tags if tag == "link" and dict(attrs)["rel"] == "stylesheet"]
         # every script there is, once; of those deferred, what they all use first and what starts the page last
         self.assertEqual(sorted(scripts), sorted(f"/{f.name}" for f in PAGE.glob("*.js")))
         later = [dict(attrs)["src"] for tag, attrs, _ in page.tags if tag == "script" and "defer" in dict(attrs)]
@@ -289,6 +290,44 @@ class WebTest(WebCase):
             self.assertEqual(headers["Content-Security-Policy"], "default-src 'self'; frame-ancestors 'none'", path)
             self.assertEqual(headers["X-Content-Type-Options"], "nosniff", path)
             self.assertTrue(body.strip(), path)
+
+    def test_the_pages_icons_are_linked_and_served_with_their_types(self):
+        self.serve()
+        page = Tags()
+        page.feed(self.request("/")[2].decode())
+        icons = {(dict(a)["rel"], dict(a)["href"]): dict(a) for tag, a, _ in page.tags if tag == "link" and "icon" in dict(a)["rel"]}
+        self.assertEqual(sorted(icons), [("apple-touch-icon", "/apple-touch-icon.png"), ("icon", "/favicon-32.png"),
+                                         ("icon", "/favicon.svg")])
+        self.assertEqual(icons["icon", "/favicon.svg"]["type"], "image/svg+xml")
+        self.assertEqual((icons["icon", "/favicon-32.png"]["type"], icons["icon", "/favicon-32.png"]["sizes"]), ("image/png", "32x32"))
+        for path, kind in (("/favicon.svg", "image/svg+xml"), ("/favicon-32.png", "image/png"),
+                           ("/apple-touch-icon.png", "image/png"), ("/favicon.ico", "image/x-icon")):
+            status, headers, body = self.request(path)
+            self.assertEqual(status, 200, path)
+            self.assertEqual(headers["Content-Type"], kind, path)
+            self.assertEqual(headers["Cache-Control"], "no-store", path)
+            self.assertEqual(headers["X-Content-Type-Options"], "nosniff", path)
+            self.assertEqual(body, (PAGE / path[1:]).read_bytes(), path)
+        self.assertEqual(self.request("/favicon.svg")[1]["Content-Security-Policy"],
+                         "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+                         "its own <style> is all an SVG loads: opened by itself, it still follows the scheme")
+        self.assertEqual(self.request("/favicon.ico")[1]["Content-Security-Policy"], "default-src 'self'; frame-ancestors 'none'")
+
+    def test_the_icons_have_their_sizes_and_the_home_screens_is_opaque(self):
+        def png(data):
+            self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+            width, height, depth, colour = struct.unpack(">IIBB", data[16:26])
+            return width, height, colour
+        self.assertEqual(png((PAGE / "favicon-32.png").read_bytes())[:2], (32, 32))
+        self.assertEqual(png((PAGE / "apple-touch-icon.png").read_bytes()), (180, 180, 2), "RGB, with no alpha")
+        ico = (PAGE / "favicon.ico").read_bytes()
+        self.assertEqual(struct.unpack("<HHH", ico[:6]), (0, 1, 2))
+        for i, size in enumerate((16, 32)):
+            w, h, _, _, _, _, length, at = struct.unpack("<BBBBHHII", ico[6 + 16 * i:22 + 16 * i])
+            self.assertEqual((w, h), (size, size))
+            self.assertEqual(png(ico[at:at + length])[:2], (size, size))
+        svg = (PAGE / "favicon.svg").read_text()
+        self.assertIn("@media (prefers-color-scheme:dark)", svg)
 
     def test_the_page_runs_nothing_inline_and_names_no_other_origin(self):
         """What the CSP would block (an inline script, an on…= handler, a style

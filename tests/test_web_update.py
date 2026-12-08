@@ -12,14 +12,14 @@ from test_web_chat import ChatCase
 
 
 def page_files():
-    """The page's files: {where each is served: its text}."""
-    return {"/" if f.name == "index.html" else f"/{f.name}": f.read_text() for f in PAGE.iterdir() if f.is_file()}
+    """The page's files, its icons too: {where each is served: its bytes}."""
+    return {"/" if f.name == "index.html" else f"/{f.name}": f.read_bytes() for f in PAGE.iterdir() if f.is_file()}
 
 
 def version_of(files):
-    """The 64-bit FNV-1a hash of the files' names and texts, as web/src/page.rs makes it."""
+    """The 64-bit FNV-1a hash of the files' names and bytes, as web/src/page.rs makes it."""
     h = 0xcbf29ce484222325
-    for b in "".join(f"{name}\0{text}\0" for name, text in sorted(files.items())).encode():
+    for b in b"".join(name.encode() + b"\0" + data + b"\0" for name, data in sorted(files.items())):
         h = (h ^ b) * 0x100000001b3 % 2**64
     return f"{h:016x}"
 
@@ -35,7 +35,7 @@ class UpdateTest(ChatCase):
         self.stop(first)
         self.serve()
         self.assertEqual(self.served(), version_of(files))  # another run's is the same
-        others = {version_of({**files, name: text + " "}) for name, text in files.items()}
+        others = {version_of({**files, name: data + b" "}) for name, data in files.items()}
         self.assertEqual(len(others - {version_of(files)}), len(files))  # each file's change is another version
 
     def test_every_stream_says_the_version_first(self):

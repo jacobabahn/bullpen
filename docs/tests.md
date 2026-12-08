@@ -111,6 +111,7 @@ python3 tests/page/run.py --page DIR      # another copy of web/src/page (a base
 | `working` | the working line at the chat's end: when it's there, what it says, what it leaves as it is |
 | `steer` | Send now: a queued message's button, ⌘⏎ in the message box, and what each says |
 | `themes` | the theme and its side, and their menu |
+| `icons` | the page's icons: their links, each one loading at its size, `/favicon.ico`, and the SVG's tiles on a light and a dark tab |
 | `width` | the sidebar's width |
 | `chiefcol` | the chief's column on Mission: its width (dragged, its keys, kept, clamped), hidden and shown again (its buttons, `]`, `c` and ⌘K's row, found past its first word), the asks on the header's button, kept over a reload, where it's a drawer, a phone, the slide |
 | `sides` | the sidebar and the chief's column on either side: each arrangement's order and its edges, ⌘K's rows that move them, kept from the first paint, their edges' drags and keys, their buttons and the header's, both on one side, the drawer, a phone |

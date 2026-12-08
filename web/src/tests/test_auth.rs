@@ -227,3 +227,19 @@ fn web_users_is_a_list_of_logins() {
     assert_eq!(list(" ann@x.com, bob@y.com ,,"), ["ann@x.com", "bob@y.com"]);
     assert!(list("").is_empty());
 }
+
+#[test]
+fn an_svg_may_use_its_own_style_and_nothing_else_does() {
+    let csp = |kind: &'static str| csp_for(Some(&HeaderValue::from_static(kind)));
+    assert_eq!(csp("image/svg+xml"), SVG_CSP);
+    assert!(!SVG_CSP.contains("script") && SVG_CSP.contains("default-src 'none'"));
+    for kind in [
+        "text/html; charset=utf-8",
+        "text/javascript; charset=utf-8",
+        "image/png",
+        "image/x-icon",
+    ] {
+        assert_eq!(csp(kind), CSP, "{kind}");
+    }
+    assert_eq!(csp_for(None), CSP);
+}

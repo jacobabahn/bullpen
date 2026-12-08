@@ -35,6 +35,8 @@ const FUNNELED: &str = "tailscale-funnel-request";
 /// The page's own: script, style and data from it alone, and never in a frame.
 const CSP: &str = "default-src 'self'; frame-ancestors 'none'";
 
+const SVG_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'";
+
 /// Who may connect, to which host, and where refusals are logged.
 pub struct Gate {
     users: Vec<String>,
@@ -292,12 +294,20 @@ pub async fn check(State(gate): State<Arc<Gate>>, req: Request, next: Next) -> R
         }
         None => next.run(req).await,
     };
+    let csp = csp_for(res.headers().get(header::CONTENT_TYPE));
     let h = res.headers_mut();
-    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
+    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(csp));
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     res
+}
+
+fn csp_for(kind: Option<&HeaderValue>) -> &'static str {
+    match kind {
+        Some(k) if k == crate::page::SVG => SVG_CSP,
+        _ => CSP,
+    }
 }
 
 #[cfg(test)]

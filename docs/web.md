@@ -121,7 +121,7 @@ it doesn't start and says which to set.
 
 | Route | Returns |
 | --- | --- |
-| `GET /` | the page (and its scripts, each at its name, as `/app.js`; `/app.css`, `/themes.css`; and `/screen.css`, the screen's colours) |
+| `GET /` | the page (and its scripts, each at its name, as `/app.js`; `/app.css`, `/themes.css`; `/screen.css`, the screen's colours; and its icons, `/favicon.svg`, `/favicon-32.png`, `/favicon.ico` and `/apple-touch-icon.png`, [below](#icons)) |
 | `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, with each task's and coordinator's `group`, each coordinator's `chat` (`{session, since}`: its conversation recorded last, and the latest it is known to have started or had a turn), each repository's `running` (`{now, max, queued}`: its tasks working, each a slot as the run queue counts them, its `max_running`, and its queued tasks with nothing to wait on but a slot or their coordinator), the tasks closed in the last two days after the open ones, a working task's `agents` ([Sub-agents](subagents.md#where-they-come-from)), and `chief` ([The chief](chief.md#on-bullpen-web)) |
 | `GET /api/chat/{repo}/{id}?who=&before=` | an agent's chat: `{agent, source, why, items, cursor, transcript, more}` (below); `/api/chat/chief?before=` is the chief's |
 | `GET /api/screen/{repo}/{id}?who=` | the end of an agent's pane's screen: `{lines, at, prompt, error}` (below); `/api/screen/chief` is the chief's |
@@ -574,7 +574,7 @@ one of them changed (as JSON, compared as the snapshot is). Each is a few KB:
 
 After a rebuild `bullpen web` starts again and an open page's stream reconnects, but the page
 goes on running the scripts it was loaded with. The page has a version, the hash of its own
-files (`web/src/page/`, each one's name and text; `web/src/page.rs`), so a rebuild that
+files (`web/src/page/`, each one's name and bytes, its icons too; `web/src/page.rs`), so a rebuild that
 didn't change them is the same one. `index.html` is served with it, and every event stream
 says the server's first, as a `page` event, `{version}`. When the two differ
 (`web/src/page/update.js`) a quiet notice says "This page was updated.", with **Reload** and
@@ -634,6 +634,29 @@ and System, and what's picked then lasts for the visit.
 - **A theme is two blocks of `web/src/page/themes.css`**, the same tokens in each, and a line
   in `themes.js`; every other rule uses the tokens. `tests/test_web_themes.py` checks both and
   measures the main pairs. `>_` is the same dark panel in all of them.
+
+### Icons
+
+The page's mark is the iPhone app's (`ios/`, its app icon): four rounded tiles, the last one
+amber, as a task that needs you is. Each is in `web/src/page/`, served at its name.
+
+| File | What it is | Where it's used |
+| --- | --- | --- |
+| `favicon.svg` | the tiles alone, at 16 px: the page's ink on a light tab bar, its dark side's on a dark one (a `prefers-color-scheme` query inside it), amber in both | a tab, in the browsers that take an SVG |
+| `favicon-32.png` | the tiles on a dark rounded square, which reads on either bar | a tab, in those that don't |
+| `favicon.ico` | the same, at 16 and 32 | asked for by browsers and other programs unbidden, so it isn't linked |
+| `apple-touch-icon.png` | the app icon's light side at 180 px, opaque (iOS fills what's clear with black) | the iPhone's Home Screen and Safari |
+
+- **The SVGs are the sources.** `favicon.svg` is served as it is; the PNGs and the ICO are
+  drawn from `web/icons/badge.svg` and `web/icons/apple-touch-icon.svg` in headless Chromium by
+  `python3 web/icons/make.py`, which needs what the page's checks need
+  ([Tests](tests.md#the-pages-checks)). Run it after changing either, and commit what it
+  writes. The colours are Bullpen's own (`themes.css`): `--ink` and `--amber-edge` in the
+  light, `--ink` and `--amber` in the dark, on `--page`.
+- **The SVG has its own CSP**, `default-src 'none'; style-src 'unsafe-inline'`: the page's
+  would refuse its `<style>`, and opened by itself it would be black on any background.
+  Nothing in it can run. Every other answer has the page's.
+- **They're served `no-store`**, as every file of the page is, and they're in its version.
 
 ### Keys
 
