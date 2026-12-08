@@ -183,6 +183,19 @@ class MirrorTest(AcpTest):
         self.assertRegex(self.sends()[0], rf"^\[bullpen catch-up {tid}: 1 turn since .+\]$")
         self.assertEqual(self.run_prompt(self.sends()[0])[0], "_Caught up: 1 turn ran in Rex while T3 was away._")
 
+    def test_a_sweep_removes_the_locks_of_agents_gone_and_keeps_the_rest(self):
+        tid, _ = self.worker()
+        state = next((self.tmp / "state").rglob("t3.json")).parent
+        (state / "t3-BP-99.lock").write_text("")
+        self.bp("_mirror", "--all")
+        self.assertTrue((state / f"t3-{tid}.lock").exists(), "its task is open")
+        self.assertFalse((state / "t3-BP-99.lock").exists(), "no such task")
+        task = state / "tasks" / f"{tid}.json"
+        task.write_text(json.dumps({**json.loads(task.read_text()), "status": "done"}))
+        self.bp("_mirror", "--all")
+        self.assertFalse((state / f"t3-{tid}.lock").exists(), "its task closed")
+        self.assertIn(tid, self.t3_json(), "its thread is still kept")
+
 
 class ServeTest(AcpTest):
     def test_an_attach_over_stdio_replays_the_workers_turns(self):

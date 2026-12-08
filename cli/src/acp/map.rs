@@ -9,10 +9,14 @@
 //! holds its agent's own lock (`t3-ID.lock`) from reading its entry, through `t3`, to
 //! noting what it made or sent, so two jobs for one agent never both start a thread or
 //! send a turn; `t3.lock` is never held across `t3`, as the run `t3` starts takes it.
+//! An agent's lock file goes (`let_go`) once nothing can need it, and only while
+//! unheld: a job that took a lock whose file then went takes the new one instead.
 
 use bullpen_core::json::{read_obj, s, write_obj, Obj};
 use bullpen_core::Repo;
 use serde_json::{json, Value};
+use std::fs::File;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 pub fn path(repo: &Repo) -> PathBuf {
@@ -23,8 +27,44 @@ fn lock_path(repo: &Repo) -> PathBuf {
     repo.dir.join("t3.lock")
 }
 
-pub fn hold(repo: &Repo, id: &str) -> Option<std::fs::File> {
-    bullpen_core::lock::lock(&repo.dir.join(format!("t3-{id}.lock"))).ok()
+fn agent_lock(repo: &Repo, id: &str) -> PathBuf {
+    repo.dir.join(format!("t3-{id}.lock"))
+}
+
+pub fn hold(repo: &Repo, id: &str) -> Option<File> {
+    let path = agent_lock(repo, id);
+    loop {
+        let held = bullpen_core::lock::lock(&path).ok()?;
+        if still_there(&held, &path) {
+            return Some(held);
+        }
+    }
+}
+
+pub fn let_go(repo: &Repo, id: &str) {
+    let path = agent_lock(repo, id);
+    if !path.exists() {
+        return;
+    }
+    if let Ok(Some(held)) = bullpen_core::lock::try_lock(&path) {
+        if still_there(&held, &path) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+pub fn locked(repo: &Repo) -> Vec<String> {
+    let names = std::fs::read_dir(&repo.dir).into_iter().flatten().flatten();
+    let names = names.map(|e| e.file_name().to_string_lossy().into_owned());
+    let ids = names.filter_map(|n| Some(n.strip_prefix("t3-")?.strip_suffix(".lock")?.to_string()));
+    ids.collect()
+}
+
+fn still_there(held: &File, path: &Path) -> bool {
+    match (held.metadata(), std::fs::metadata(path)) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        _ => false,
+    }
 }
 
 pub fn agents(repo: &Repo) -> Obj {

@@ -49,3 +49,36 @@ fn a_change_keeps_what_others_wrote_and_the_cursor_only_moves_on() {
     assert_eq!(other.in_file(Path::new("/x/b.jsonl")), 5);
     assert_eq!(other.in_file(Path::new("/x/a.jsonl")), 0);
 }
+
+#[test]
+fn an_agents_lock_file_goes_only_unheld_and_a_job_waiting_on_it_takes_the_new_one() {
+    let r = repo("lock-go");
+    let path = r.dir.join("t3-BP-1.lock");
+    let first = hold(&r, "BP-1").unwrap();
+    let_go(&r, "BP-1");
+    assert!(path.exists(), "held: it stays");
+    assert_eq!(locked(&r), ["BP-1"]);
+    let (took, waiting) = std::sync::mpsc::channel();
+    let (done, finish) = std::sync::mpsc::channel::<()>();
+    let r2 = r.clone();
+    let job = std::thread::spawn(move || {
+        let held = hold(&r2, "BP-1").unwrap();
+        took.send(()).unwrap();
+        finish.recv().unwrap();
+        drop(held);
+    });
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    std::fs::remove_file(&path).unwrap();
+    drop(first);
+    waiting.recv().unwrap();
+    assert!(path.exists(), "the waiting job made the lock again");
+    assert!(
+        bullpen_core::lock::try_lock(&path).unwrap().is_none(),
+        "and holds the file that's there"
+    );
+    done.send(()).unwrap();
+    job.join().unwrap();
+    let_go(&r, "BP-1");
+    assert!(!path.exists());
+    assert!(locked(&r).is_empty());
+}

@@ -114,16 +114,25 @@ pub fn cmd_mirror(argv: &[String]) -> Res<i32> {
 
 fn sweep(repo: &Repo, projects: &Path) {
     let threads = map::agents(repo);
+    let mut live = vec![];
     for c in crate::coordinators::coordinators(repo) {
         if crate::coordinators::alive(Some(c)).unwrap_or(false) {
             mirror(repo, s(c, "id"), projects, false);
+            live.push(s(c, "id").to_string());
         }
     }
     for t in repo.tasks().unwrap_or_default() {
         let id = s(&t, "id");
-        if !is_closed(s(&t, "status")) || threads.contains_key(id) {
+        let open = !is_closed(s(&t, "status"));
+        if open || threads.contains_key(id) {
             mirror(repo, id, projects, false);
         }
+        if open {
+            live.push(id.to_string());
+        }
+    }
+    for id in map::locked(repo).iter().filter(|id| !live.contains(id)) {
+        map::let_go(repo, id);
     }
 }
 
