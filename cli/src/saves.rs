@@ -1,7 +1,8 @@
 //! Saving a task, and what a save sets off: core writes it (`Repo::save_task`, which
 //! returns the task as it was), then the hooks run in order (`save`): the run queue and
 //! then pickup (both at later-time), the
-//! person's notification (notifications.rs), the PR to follow (for prs.rs's `_prs`).
+//! person's notification (notifications.rs), the PR to follow (for prs.rs's `_prs`), the
+//! capsule's mark to keep (for panes/marks.rs's `_marks`).
 //! Work that waits for the command's own work to be done (the run queue starting the
 //! next task) goes in `later`, and main runs it when the command returns (`run_later`).
 
@@ -18,6 +19,7 @@ pub fn save(repo: &Repo, t: &mut Obj) -> Res<()> {
     move_queue(repo, t, &old);
     crate::notifications::notify(repo, t, &old);
     follow_saved(t)?;
+    crate::panes::marks::note_saved(repo, t)?;
     Ok(())
 }
 

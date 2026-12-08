@@ -350,7 +350,9 @@ says to detach it rather than minimize it. Otherwise showing and hiding go by wh
 pane is now (`placement_at`), so a pane started before the settings changed keeps
 working. Rex's `session.view` lists only placed blocks: `BACKGROUND.find` asks
 `session.list_blocks` for the detached ones, once per view. A new placement is a new
-`Placement` there.
+`Placement` there. A label's parts are `rex/labels.rs`'s: what a pane is found by, a
+capsule's live mark (kept by `panes/marks.rs`'s `_marks`) and the hide key's hint; finding
+by label reads only the first, so code that finds panes never sees the others.
 
 ## The host an agent runs on
 
@@ -426,8 +428,8 @@ times start-up). A command reads only the files it needs.
 Saving a task goes through `saves::save`: core writes it (`Repo::save_task`, which
 returns the task as it was), then, in one order, the run queue hears of the status
 change (`move_queue`: a task that leaves `working` or closes frees a slot), the
-person's notification (`notifications::notify`), and a PR the watcher should follow
-(`follow_saved`). No caller has to remember any of them.
+person's notification (`notifications::notify`), a PR the watcher should follow
+(`follow_saved`), and a capsule's mark the watcher should keep (`marks::note_saved`). No caller has to remember any of them.
 
 What a save sets off that should wait for the command's own work (the run queue,
 whose news follows the command's) goes to `saves::later(key, fn)`. `main` runs it when

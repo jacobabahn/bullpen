@@ -18,7 +18,7 @@ _Avoid_: window, block (Rex's API word for it).
 
 **Waits on**: the agent a task waits on: its reviewer while the task is in review or stopped on its reviewer (a usage-limit stop is seen to as its worker's), else its worker while it's working or waiting on its coordinator or the person, and no agent while it waits on the usage limit or isn't running (queued, stopped, ready, finished, closed). Its prompt is the one `answer` presses, its pane comes first in a notification, and `ok` and `reply` check it's running. The board's ⏎ and peek open the agent whose turn it is (the same, with the usage limit making no difference). `waits_on` and `whose_turn` in `core/src/task.rs` are the rule, for the command line and the board alike, and `pane` in `cli/src/agents.rs` says where a worker's or reviewer's pane is.
 
-**Capsule**: a worker's or reviewer's pane minimized, shown at the bottom right of the coordinator's tab (or of its workers tab, with `--workers tab`). `bullpen go` brings it up; `bullpen hide` (ctrl+escape) puts it back.
+**Capsule**: a worker's or reviewer's pane minimized, shown at the bottom right of the coordinator's tab (or of its workers tab, with `--workers tab`). `bullpen go` brings it up; `bullpen hide` (ctrl+escape) puts it back. A worker's has a live mark in its label: ● needs you, ✓ ready, or how many sub-agents run.
 
 **Board**: the live task list beside the coordinator (`bullpen board`). It groups tasks by what you do next (one table, `BOARD_GROUPS` in `core/src/words.rs`, whose order `ls` and mission control list tasks in too); `ls` uses its words for each status.
 

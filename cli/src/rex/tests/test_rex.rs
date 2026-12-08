@@ -5,10 +5,10 @@ fn view() -> Obj {
         {"window_id": "w1", "layers": [
             {"layer_id": "tiled-w1", "kind": "tiled", "blocks": [{"block_id": "blk1", "label": "bullpen: proj"}]},
             {"layer_id": "lyr2", "kind": "floating", "state": "minimized",
-             "blocks": [{"block_id": "blk3", "label": "bullpen: BP-1 · ctrl+esc hides"}]},
+             "blocks": [{"block_id": "blk3", "label": "bullpen: BP-1 · 2 agents · ctrl+esc hides"}]},
         ]},
         {"window_id": "w2", "layers": [
-            {"layer_id": "tiled-w2", "kind": "tiled", "blocks": [{"block_id": "blk4", "label": "bullpen: BP-2"},
+            {"layer_id": "tiled-w2", "kind": "tiled", "blocks": [{"block_id": "blk4", "label": "bullpen: BP-2 ●"},
                                                                  {"block_id": "blk5", "label": "bullpen: proj"}]},
         ]},
     ]});
@@ -16,14 +16,14 @@ fn view() -> Obj {
 }
 
 #[test]
-fn test_find_by_id_or_by_label_with_or_without_the_hint() {
+fn test_find_by_id_or_by_label_whatever_its_mark_and_hint() {
     let v = view();
     let hit = find_pane(Some(&v), "blk3", "").unwrap();
     assert_eq!(
         (hit.window.as_deref(), hit.kind(), hit.layer_id(), hit.block.as_str()),
         (Some("w1"), "floating", "lyr2".into(), "blk3")
     );
-    assert_eq!(find_pane(Some(&v), "", "bullpen: BP-1").unwrap().block, "blk3"); // the hint, or not
+    assert_eq!(find_pane(Some(&v), "", "bullpen: BP-1").unwrap().block, "blk3"); // a mark and the hint
     assert_eq!(find_pane(Some(&v), "", "bullpen: BP-2").unwrap().block, "blk4");
     assert_eq!(find_pane(Some(&v), "", "bullpen: nobody"), None);
     assert_eq!(find_pane(Some(&v), "nosuch", "bullpen: BP-2"), None); // an ID is looked for alone
@@ -37,13 +37,11 @@ fn test_find_by_id_or_by_label_with_or_without_the_hint() {
 }
 
 #[test]
-fn a_label_is_found_with_or_without_the_hint_only() {
-    let b = |label: &str| json!({"label": label}).as_object().unwrap().clone();
-    assert!(is_label(&b("bullpen: BP-3"), "bullpen: BP-3"));
-    assert!(is_label(&b("bullpen: BP-3 · ctrl+esc hides"), "bullpen: BP-3"));
-    assert!(!is_label(&b("bullpen: BP-3 review"), "bullpen: BP-3"));
-    assert!(!is_label(&b(""), ""));
-    assert!(!is_label(&Obj::new(), "bullpen: BP-3"));
+fn a_blocks_label_is_the_views_whole_label() {
+    let v = view();
+    assert_eq!(label_in(Some(&v), "blk4").as_deref(), Some("bullpen: BP-2 ●"));
+    assert_eq!(label_in(Some(&v), "nosuch"), None);
+    assert_eq!(label_in(None, "blk4"), None);
 }
 
 #[test]

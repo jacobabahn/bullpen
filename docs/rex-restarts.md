@@ -57,7 +57,9 @@ What Rex can't do:
 - A coordinator made with `up --here` is in the person's own pane: it is never closed,
   and a shell in front there may be its agent, suspended.
 - A pane whose ID changed (an older Rex, or a session made again) is found by its label,
-  as before ([ADR 0002](adr/0002-a-rex-restart-changes-ids.md)).
+  as before ([ADR 0002](adr/0002-a-rex-restart-changes-ids.md)), without a capsule's mark
+  and the hide key's hint (`cli/src/rex/labels.rs`): Rex keeps a label through a restart,
+  marks and all, and the next `_marks` sets the mark again.
 
 A resumed program runs as a job of the pane's shell, so when it exits its pane stays, at
 its shell, where a pane bullpen started with `rex run` would close. bullpen sees that at the

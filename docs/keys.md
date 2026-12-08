@@ -37,8 +37,8 @@ returns you to the board (`bullpen hide`): a capsule is minimized again (in the 
 tab too, with `--workers tab`, and you're back in the board's tab), and a
 background pane goes back to the background, out of every tab. In a pane with a tab of
 its own (`--workers tabs`), and anywhere else, the key goes through. Those panes say
-so in their label ("bullpen: BP-3 · ctrl+esc hides"). See [Where panes
-live](settings.md#where-panes-live).
+so in their label ("bullpen: BP-3 · ctrl+esc hides"), after a capsule's live mark, if
+it has one. See [Where panes live](settings.md#where-panes-live).
 
 `setup{ prefix = "ctrl+b" }` moves them behind another key, and
 `keys = { next = "cmd+shift+j", jump = "cmd+k" }` sets single ones. Run `rex config reload` after.

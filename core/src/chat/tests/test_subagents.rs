@@ -226,3 +226,23 @@ fn a_transcript_written_anew_is_read_from_its_start() {
     let roles: Vec<String> = f.read(at(AT)).into_iter().map(|s| s.role).collect();
     assert_eq!(roles, ["Third"]);
 }
+
+#[test]
+fn a_follower_kept_and_resumed_reads_on_from_where_it_stopped() {
+    let env = Env::new();
+    let path = session(
+        &env,
+        &[agent("t1", "First"), launched("t1", "a1"), agent("t2", "Second")],
+    );
+    let mut f = Followed::new(path.clone());
+    assert_eq!(f.count(at(AT)), 2);
+    let kept = f.kept();
+    append(&path, &notice("t1", "a1", "completed"));
+    let mut again = Followed::resumed(&kept).unwrap();
+    assert_eq!(again.offset, f.offset);
+    let roles: Vec<String> = again.read(at(AT)).into_iter().map(|s| s.role).collect();
+    assert_eq!(roles, ["Second"]);
+    append(&path, &result("t2", json!({"status": "completed"})));
+    assert_eq!(Followed::resumed(&again.kept()).unwrap().count(at(AT)), 0);
+    assert!(Followed::resumed(&json!({"offset": 3})).is_none());
+}

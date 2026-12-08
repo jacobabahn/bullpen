@@ -79,6 +79,10 @@ change in bullpen's state), from Claude Code's own files, read by
   A sub-agent that waits over 15 minutes on one tool call (a slow test run) writes
   nothing meanwhile, so it drops off too, and comes back with its next call.
 
+A worker's [capsule](settings.md#where-panes-live) counts them too, in its label
+("bullpen: BP-3 · 2 agents"): `_marks` reads the same way, on from where its last run
+stopped, which `marks.json` in bullpen's state folder keeps between runs.
+
 Not shown: a reviewer's or a coordinator's sub-agents, a sub-agent's own sub-agents, and
 an Antigravity worker's (it has no Agent tool). A finished background sub-agent that its
 worker sends another message to (SendMessage) runs again without a new call, and isn't

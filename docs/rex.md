@@ -143,7 +143,7 @@ Where commands run today:
 | `alive` | `rex block inspect` | stays |
 | panes, pick, the tour's stepper, the watcher, `go` | `rex api call session.view`, `new_layer`, `new_window`, `new_block`, `move_block`, `float_block`, `detach_block`, `set_layer_state`, `close_window`, `list_blocks` | stays: these place panes |
 | a pane's program, status and resume record | `rex block call process`, `program_status`, `program_resume_records` | stays |
-| starting, placing and closing panes | `rex run`, `rex new`, `rex split` (`rex_split`, the board), `rex block rename`, `rex block close`, `rex focus`, `rex ls --json`, `rex do session.select` | stays |
+| starting, placing and closing panes, and a capsule's mark | `rex run`, `rex new`, `rex split` (`rex_split`, the board), `rex block rename` (`rename_block`), `rex block close`, `rex focus`, `rex ls --json`, `rex do session.select` | stays |
 | doctor, `answers`, `bullpen keys` | `rex server status --json`, `rex actions --json`, `rex config reload` | stays |
 | the watcher's pane | `rex do --all lua/watch.lua`, as the command of a detached terminal | stays |
 | `lua/watch.lua` | `rex.on`, `rex.after`, `rex.every`, `rex.exec` (bullpen) | stays; it keeps pane handles (above) |

@@ -12,6 +12,7 @@
 
 mod background;
 mod float;
+pub mod marks;
 mod tab;
 
 use crate::agents::placed;

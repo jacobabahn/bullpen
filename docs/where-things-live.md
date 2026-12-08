@@ -42,6 +42,10 @@
 - Overlaps told so far (two open tasks that change the same file): `overlaps.json`
   beside the tasks. See [Accept](accept.md#overlap-warning).
 - Notifications: `notify.log` beside the tasks. See [Notifications](notifications.md).
+- Capsules' marks ([Where panes live](settings.md#where-panes-live)):
+  `~/.local/state/bullpen/marks` while some worker is in a capsule, so the watcher runs
+  `_marks`, and `marks.json` beside it, how far each working worker's transcript has been
+  read for its sub-agents and which still run.
 - What each worker, reviewer and coordinator is doing, for the board and mission control:
   `~/.local/state/bullpen/doing/<pane>.json`, written by the watcher (at most every 3
   seconds a pane, no news) and removed with the pane.

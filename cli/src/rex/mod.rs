@@ -32,6 +32,7 @@ use bullpen_core::task::is_antigravity;
 use bullpen_core::Repo;
 pub use exec::exec_on_session;
 pub use input::{press, rex_send, submit, type_into, Typing};
+pub use labels::{is_label, HIDE_HINT};
 pub use read::{
     capture_vt, capture_vt_enough, forward_as_spaces, has_filled_lines, read_all, read_enough, read_screen, screen,
     screen_end, screen_enough, without_sgr, Format, Read,
@@ -43,6 +44,7 @@ pub mod cmd;
 pub mod exec;
 pub mod features;
 pub mod input;
+pub mod labels;
 pub mod read;
 
 /// rex, the words before, `-s session` when there's one, then the words after.
@@ -268,7 +270,7 @@ pub fn run_in_own_session(name: &str, window: &str, cwd: &Path, label: &str, arg
     let (Some(session), Some(block)) = (session, block) else {
         return bullpen_core::fail("rex new said no session or block");
     };
-    run(&rex_argv(session, &["block", "rename"], &[block, label]), false)?;
+    rename_block(session, block, label)?;
     Ok((session.into(), block.into()))
 }
 
@@ -345,19 +347,6 @@ pub fn rex_close(session: &str, block: &str) -> Res<()> {
     Ok(())
 }
 
-/// A worker's or reviewer's floating pane says how to put it away (lua/keys.lua's
-/// default key). Its label is then "bullpen: BP-3 · ctrl+esc hides"; it's found by
-/// "bullpen: BP-3" all the same, as are panes started before the hint.
-pub const HIDE_HINT: &str = " · ctrl+esc hides";
-
-/// Does block b (as the view lists it) have this label, with or without the hint?
-pub fn is_label(b: &Obj, label: &str) -> bool {
-    let Some(Value::String(l)) = b.get("label") else {
-        return false;
-    };
-    !label.is_empty() && (l == label || l.strip_suffix(HIDE_HINT) == Some(label))
-}
-
 /// Where a pane is, as find_pane gives it: its window (none for a detached one), its
 /// layer (as the view has it; {"kind": "detached"} for a detached one) and its block.
 #[derive(Debug, Clone, PartialEq)]
@@ -416,6 +405,18 @@ pub fn find_pane(view: Option<&Obj>, block: &str, label: &str) -> Option<Where> 
             }
         })
         .map(|(w, l, b)| where_of(w, l, b))
+}
+
+pub fn label_in(view: Option<&Obj>, block: &str) -> Option<String> {
+    placed(view)
+        .into_iter()
+        .find(|(_, _, b)| b.get("block_id").and_then(Value::as_str) == Some(block))
+        .and_then(|(_, _, b)| b.get("label").and_then(Value::as_str).map(String::from))
+}
+
+pub fn rename_block(session: &str, block: &str, label: &str) -> Res<()> {
+    run(&rex_argv(session, &["block", "rename"], &[block, label]), false)?;
+    Ok(())
 }
 
 /// Where every placed block with this label is.

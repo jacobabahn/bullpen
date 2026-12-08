@@ -4,7 +4,9 @@
 //! run in the background with its `<task-notification>` (completed, failed, killed or
 //! stopped). What each does now is the latest call in its own transcript,
 //! `<session>/subagents/agent-<agentId>.jsonl`; one whose file hasn't been written for
-//! STALE went with the process that ran it, which no record says.
+//! STALE went with the process that ran it, which no record says. A follower can be
+//! kept between runs of a short-lived process (`kept`, `resumed`): bullpen's capsule marks
+//! (cli/src/panes/marks.rs) count them that way, reading on from where the last run stopped.
 
 use super::items::doing_words;
 use super::records::{self, parse, parse_sidechain, str_at, Record};
@@ -28,6 +30,23 @@ pub struct Launch {
     pub at: String,
     pub agent: String,
     pub ended: bool,
+}
+
+impl Launch {
+    fn to_json(&self) -> Value {
+        json!({"call": self.call, "role": self.role, "kind": self.kind, "at": self.at, "agent": self.agent})
+    }
+
+    fn from_json(v: &Value) -> Launch {
+        Launch {
+            call: str_at(v, "call").into(),
+            role: str_at(v, "role").into(),
+            kind: str_at(v, "kind").into(),
+            at: str_at(v, "at").into(),
+            agent: str_at(v, "agent").into(),
+            ended: false,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -142,7 +161,42 @@ impl Followed {
         }
     }
 
+    pub fn kept(&self) -> Value {
+        let running: Vec<Value> = self.calls.running().map(Launch::to_json).collect();
+        json!({"path": self.path.to_string_lossy(), "offset": self.offset, "running": running})
+    }
+
+    pub fn resumed(v: &Value) -> Option<Followed> {
+        let path = PathBuf::from(v.get("path")?.as_str()?);
+        let mut f = Followed::new(path);
+        f.offset = v.get("offset")?.as_u64()?;
+        let running = v.get("running").and_then(Value::as_array);
+        f.calls.launches = running.into_iter().flatten().map(Launch::from_json).collect();
+        Some(f)
+    }
+
     pub fn read(&mut self, now: SystemTime) -> Vec<Subagent> {
+        let (mut out, mut files) = (vec![], HashSet::new());
+        for (l, file, written) in self.live(now) {
+            let doing = written.map(|_| self.doing_of(&file)).unwrap_or_default();
+            files.insert(file);
+            out.push(Subagent {
+                id: l.call,
+                role: l.role,
+                kind: l.kind,
+                at: l.at,
+                doing,
+            });
+        }
+        self.doing.retain(|p, _| files.contains(p));
+        out
+    }
+
+    pub fn count(&mut self, now: SystemTime) -> usize {
+        self.live(now).len()
+    }
+
+    fn live(&mut self, now: SystemTime) -> Vec<(Launch, PathBuf, Option<SystemTime>)> {
         if let Ok((lines, offset)) = super::read_from(&self.path, self.offset) {
             if offset < self.offset {
                 self.calls = Calls::default();
@@ -156,7 +210,7 @@ impl Followed {
         if launches.iter().any(|l| l.agent.is_empty()) {
             self.read_metas();
         }
-        let (mut out, mut files) = (vec![], HashSet::new());
+        let mut out = vec![];
         for l in launches {
             let agent = match l.agent.is_empty() {
                 true => self.metas.get(&l.call).cloned().unwrap_or_default(),
@@ -171,17 +225,8 @@ impl Followed {
             if since.is_some_and(|t| now.duration_since(t).unwrap_or_default() > STALE) {
                 continue;
             }
-            let doing = written.map(|_| self.doing_of(&file)).unwrap_or_default();
-            files.insert(file);
-            out.push(Subagent {
-                id: l.call,
-                role: l.role,
-                kind: l.kind,
-                at: l.at,
-                doing,
-            });
+            out.push((l, file, written));
         }
-        self.doing.retain(|p, _| files.contains(p));
         out
     }
 

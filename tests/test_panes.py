@@ -1,6 +1,7 @@
 """Where a pane lives: the placements, through the commands that make, show, hide and
 gather panes (Rust's cli/src/panes/, with its own tests of placement choice)."""
 
+import datetime as dt
 import json
 import os
 import select
@@ -95,6 +96,101 @@ class PanesTest(PanesBase):
         self.assertEqual(R["blocks"][blk]["window"], "w1")
         self.assertEqual(R["layers"][R["blocks"][blk]["layer"]], "minimized")
         self.assertNotIn("w9", R["windows"])  # the tab it left was empty, so it closed
+
+
+class MarksTest(PanesBase):
+    """A capsule's live mark in its label (cli/src/panes/marks.rs, rex/labels.rs): kept by
+    `_marks`, which the watcher runs while <state>/marks exists, and set only on a change;
+    a marked pane is found by its label all the same."""
+
+    def set_task(self, tid, **fields):
+        f = next((self.tmp / "state").rglob(f"tasks/{tid}.json"))
+        f.write_text(json.dumps({**json.loads(f.read_text()), **fields}))
+
+    def renames(self):
+        return [a for a in self.rex_calls() if a[:2] == ["block", "rename"]]
+
+    def marks(self):
+        return self.tmp / "state" / "marks"
+
+    def test_a_capsule_says_its_task_needs_you_or_is_ready_and_is_renamed_only_on_a_change(self):
+        tid = self.start_task()
+        blk = self.block(tid)
+        self.assertTrue(self.marks().exists())
+        self.bp("_marks")
+        self.assertEqual((self.labels()[blk], self.renames()), (f"bullpen: {tid} · ctrl+esc hides", []))
+        self.set_task(tid, status="needs")
+        self.bp("_marks")
+        self.bp("_marks")
+        self.assertEqual(self.labels()[blk], f"bullpen: {tid} ● · ctrl+esc hides")
+        self.assertEqual(len(self.renames()), 1)
+        self.set_task(tid, status="ready")
+        self.bp("_marks")
+        self.assertEqual(self.labels()[blk], f"bullpen: {tid} ✓ · ctrl+esc hides")
+        self.set_task(tid, status="working")
+        self.bp("_marks")
+        self.assertEqual(self.labels()[blk], f"bullpen: {tid} · ctrl+esc hides")
+        self.assertEqual(len(self.renames()), 3)
+
+    def test_a_capsule_counts_its_workers_sub_agents_while_they_run(self):
+        self.env["CLAUDE_CONFIG_DIR"] = str(self.tmp / "claude")
+        tid = self.start_task()
+        blk = self.block(tid)
+        chat = "0b7e4d8e-0d55-4b8a-9d55-3d0e6c0a1f00"
+        self.set_task(tid, chat=chat)
+        path = self.tmp / "claude" / "projects" / "-w" / f"{chat}.jsonl"
+        path.parent.mkdir(parents=True)
+        now = dt.datetime.now(dt.timezone.utc).isoformat()
+
+        def call(i):
+            return {"type": "assistant", "uuid": f"u{i}", "timestamp": now, "message": {"id": f"m{i}", "content": [
+                {"type": "tool_use", "id": f"t{i}", "name": "Agent", "input": {"description": f"Part {i}"}}]}}
+
+        def result(i):
+            return {"type": "user", "uuid": f"r{i}", "timestamp": now, "toolUseResult": {"status": "completed"},
+                    "message": {"content": [{"type": "tool_result", "tool_use_id": f"t{i}", "content": "done"}]}}
+
+        def write(*records):
+            with path.open("a") as f:
+                f.writelines(json.dumps(r) + "\n" for r in records)
+            self.bp("_marks")
+            return self.labels()[blk]
+
+        self.assertEqual(write(call(1), call(2)), f"bullpen: {tid} · 2 agents · ctrl+esc hides")
+        self.assertEqual(write(result(1)), f"bullpen: {tid} · 1 agent · ctrl+esc hides")
+        self.assertEqual(write(result(2)), f"bullpen: {tid} · ctrl+esc hides")
+        self.assertTrue((self.tmp / "state" / "marks.json").exists())
+
+    def test_a_pane_in_a_tab_of_its_own_has_no_mark_and_the_watcher_stops_looking(self):
+        self.bp("config", "--workers", "tabs")
+        tid = self.start_task()
+        self.set_task(tid, status="needs")
+        self.marks().touch()
+        self.bp("_marks")
+        self.assertEqual((self.renames(), self.marks().exists()), ([], False))
+
+    def test_a_marked_capsule_is_found_again_by_its_label_after_a_rex_restart(self):
+        tid = self.start_task()
+        self.set_task(tid, status="needs")
+        self.bp("_marks")
+        reg = self.fake / "reg.json"
+        R = json.loads(reg.read_text())
+        old = self.block(tid)
+        R["blocks"]["blk99"] = R["blocks"].pop(old)
+        reg.write_text(json.dumps(R))
+        (self.fake / "alive" / old).rename(self.fake / "alive" / "blk99")
+        self.set_task(tid, status="working")
+        self.bp("go", tid)
+        self.assertEqual((self.block(tid), self.show(tid)["status"]), ("blk99", "working"))
+
+    def test_a_marked_pane_rex_brought_back_as_a_bare_shell_is_closed(self):
+        tid = self.start_task()
+        blk = self.block(tid)
+        self.set_task(tid, status="ready")
+        self.bp("_marks")
+        (self.fake / f"shell_{blk}").write_text("")
+        self.bp("up")
+        self.assertIn(blk, [a[2] for a in self.rex_calls() if a[:2] == ["block", "close"]])
 
 
 class BackgroundTest(PanesBase):

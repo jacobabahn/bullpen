@@ -93,6 +93,7 @@ pub const COMMANDS: &[Command] = &[
     c("_news_kinds", INTERNAL, "", crate::news::kind::cmd_news_kinds),
     c("_news_log", INTERNAL, "", crate::news::record::cmd_news_log),
     c("_prs", INTERNAL, "", crate::prs::cmd_prs),
+    c("_marks", INTERNAL, "", crate::panes::marks::cmd_marks),
     c("_pickup", INTERNAL, "", crate::backlog::pickup::cmd_pickup),
     c("_issues", INTERNAL, "", crate::issues::timer::cmd_timer),
     c("_event", INTERNAL, "", crate::events::cmd_event),

@@ -1,6 +1,6 @@
 -- bullpen watcher: forwards status changes of bullpen panes to the bullpen CLI.
 --
---   rex do --all watch.lua bin=/path/to/bullpen state=/path/to/state [quiet=30] [prs=120] [check=180] [pickup=300] [issues=60]
+--   rex do --all watch.lua bin=/path/to/bullpen state=/path/to/state [quiet=30] [prs=120] [check=180] [pickup=300] [issues=60] [marks=5]
 --
 -- Only panes bullpen started (listed in <state>/blocks/) are forwarded, and
 -- only when their state changes, so a worker's stream of "working: ..."
@@ -199,6 +199,11 @@ local pr_every = tonumber(rex.args.prs or "") or 120 -- seconds
 rex.every(pr_every, function()
   local f = io.open(state_dir .. "/prs", "r")
   if f then f:close() call("_prs") end
+end)
+
+local marks_every = tonumber(rex.args.marks or "") or 5
+rex.every(marks_every, function()
+  if exists(state_dir .. "/marks") then call("_marks") end
 end)
 
 -- Idle pickup (docs/backlog.md): <state>/pickup exists while some repo has pickup on

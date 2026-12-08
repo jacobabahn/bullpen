@@ -143,6 +143,21 @@ accepted issue's task closes its issue (see [GitHub issues](issues.md#whats-writ
   the board's Enter) floats it over the coordinator's tab, with focus, and `ctrl+esc`
   puts it back in the background.
 
+A worker's capsule (`float` or `tab`) has a live mark in its label, after its task's ID:
+
+| Mark | When |
+| --- | --- |
+| `bullpen: BP-3 ●` | the task needs you (`needs`, or `stopped`) |
+| `bullpen: BP-3 ✓` | it's ready to accept (`ready`, or `finished`) |
+| `bullpen: BP-3 · 2 agents` | it's working, and its worker has sub-agents running (see [Sub-agents](subagents.md)) |
+
+None of these, and it has no mark. The hide key's hint comes after it
+("bullpen: BP-3 ● · ctrl+esc hides"). The watcher keeps the marks: every 5 seconds, while
+some worker is in a capsule, it runs `bullpen _marks`, which sets a capsule's label only
+when its mark changed. A reviewer's pane, and a pane with a tab of its own or in the
+background, has none. bullpen finds a pane by its label without its mark or hint (`go`,
+`up` after a [Rex restart](rex-restarts.md)), so a mark never hides one.
+
 `bullpen config --reviewers` does the same for reviewers (full, light, follow-up and
 rebase-check reviews): `background` by default, or `float`, `tab`, `tabs`, or `same`
 (where workers go, the task's own choice included). A reviewer is read through its findings rather than its screen; when one

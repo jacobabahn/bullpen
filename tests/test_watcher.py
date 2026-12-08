@@ -104,6 +104,9 @@ f = io.open(args.state .. "/wake-due", "w") f:close()
 timers[3]()                               -- the backstop, while news may sit unread
 f = io.open(args.state .. "/outbox", "w") f:close()
 timers[3]()
+timers[5]()                               -- no capsule to mark: nothing to call
+f = io.open(args.state .. "/marks", "w") f:close()
+timers[5]()
 return table.concat(calls, "|")
 """
 
@@ -186,6 +189,7 @@ return table.concat(calls, "|")
             "_wake_check",                 # only while <state>/wake-due exists
             "_flush",                      # and <state>/outbox, in the same tick
             "_wake_check",
+            "_marks",                      # only while <state>/marks exists
         ])
 
     def test_the_watcher_keeps_what_an_agent_is_doing_for_the_board(self):
