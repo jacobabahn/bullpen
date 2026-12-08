@@ -1,11 +1,12 @@
 //! The step into `ready` (`make_ready`): what every path into it does, the way the
 //! task became ready (`How`) deciding the parts that differ. The risk label, the
-//! status, the save, then auto-accept or the news that it is ready. Every path into
-//! `ready` comes through here (`test_become_ready.rs` holds it). A branch with no
-//! commits is recorded here as nothing to merge ("nothing_to_merge", which core's
-//! `nothing_to_merge` reads). Its callers keep only what is theirs: publishing the
-//! branch, the review record, the findings file. An approval by a verdict is checked
-//! against its base first when accepts left it in review (`left_in_review`).
+//! status, the save, then auto-accept, or the news that it is ready and its ask in T3
+//! (acp/ready.rs). Every path into `ready` comes through here (`test_become_ready.rs`
+//! holds it). A branch with no commits is recorded here as nothing to merge
+//! ("nothing_to_merge", which core's `nothing_to_merge` reads). Its callers keep only
+//! what is theirs: publishing the branch, the review record, the findings file. An
+//! approval by a verdict is checked against its base first when accepts left it in
+//! review (`left_in_review`).
 
 use crate::accept::left_in_review;
 use crate::auto_accept::start_auto_accept;
@@ -81,6 +82,7 @@ pub fn make_ready(repo: &Repo, t: &mut Obj, base_ref: &str, how: How) -> Res<()>
             return Ok(());
         }
     }
+    crate::acp::ready::readied(repo, t);
     let n = t.get("commits").and_then(Value::as_i64).unwrap_or(0);
     let again = matches!(how, How::Again(_));
     let (facts, then) = match how {

@@ -1,13 +1,15 @@
 //! What the acp tests share: a repo of their own with a worker (BP-1, in pane blk-w) and a
 //! coordinator (c1, in blk-c), their transcripts written a record at a time as Claude Code
 //! writes them, panes that note what a run types and interrupts (and refuse it when told
-//! to), and a fake T3 client that talks to `serve` over a pipe, as T3 0.1.16 does.
+//! to), bullpen commands that note what a run ran, and a fake T3 client that talks to
+//! `serve` over a pipe, as T3 0.1.16 does, answering the requests a run sends it too.
 
 use super::server::{serve, Ctx, Out};
 use super::stream::Pace;
 use bullpen_core::json::{write_obj, Obj};
 use bullpen_core::Repo;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
@@ -56,10 +58,35 @@ impl super::typing::Panes for Panes {
     }
 }
 
+#[derive(Clone, Default)]
+pub struct Bullpen {
+    pub ran: Arc<Mutex<Vec<Vec<String>>>>,
+    pub said: Arc<Mutex<HashMap<String, (bool, String)>>>,
+}
+
+impl Bullpen {
+    pub fn ran(&self) -> Vec<Vec<String>> {
+        self.ran.lock().unwrap().clone()
+    }
+
+    pub fn says(&self, command: &str, ok: bool, text: &str) {
+        self.said.lock().unwrap().insert(command.into(), (ok, text.into()));
+    }
+}
+
+impl super::ready::Commands for Bullpen {
+    fn run(&self, _root: &Path, args: &[String]) -> (bool, String) {
+        self.ran.lock().unwrap().push(args.to_vec());
+        let said = self.said.lock().unwrap().get(&args[0]).cloned();
+        said.unwrap_or((true, "Done.\n".into()))
+    }
+}
+
 pub struct World {
     pub repo: Repo,
     pub projects: PathBuf,
     pub panes: Panes,
+    pub bullpen: Bullpen,
 }
 
 impl World {
@@ -92,6 +119,7 @@ impl World {
             repo,
             projects,
             panes: Panes::default(),
+            bullpen: Bullpen::default(),
         }
     }
 
@@ -147,6 +175,7 @@ impl World {
             repos: Box::new(move || vec![known.clone()]),
             cwd: self.repo.root.clone(),
             panes: Box::new(self.panes.clone()),
+            commands: Box::new(self.bullpen.clone()),
         }
     }
 }
@@ -253,6 +282,25 @@ impl Client {
                 updates.push(v["params"]["update"].clone());
             }
         }
+    }
+
+    pub fn asked(&mut self) -> (Vec<Value>, Value) {
+        let mut updates = vec![];
+        loop {
+            let v = self
+                .lines
+                .recv_timeout(Duration::from_secs(10))
+                .expect("a request in time");
+            match v["method"].as_str() {
+                Some("session/update") => updates.push(v["params"]["update"].clone()),
+                Some(_) if !v["id"].is_null() => return (updates, v),
+                _ => {}
+            }
+        }
+    }
+
+    pub fn reply(&mut self, request: &Value, result: Value) {
+        self.send(json!({"jsonrpc": "2.0", "id": request["id"], "result": result}));
     }
 
     pub fn cancel(&mut self, session: &str) {

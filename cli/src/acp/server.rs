@@ -9,11 +9,14 @@
 //! attach names, else the one its session is bound in, else the folder's. A prompt runs
 //! on a thread of its own, so a `session/cancel` (the person stopped the run in T3) is
 //! read while it streams, and stops it (stream.rs); it ends with `{"stopReason": …}`.
-//! When stdin closes, the runs still going are cancelled, which interrupts no agent, and
-//! waited for.
+//! A run can ask T3 something in turn (`Out::ask`, a request of bullpen's own, as a
+//! ready task's ask does: ready.rs): T3's answer, a message with that request's ID and
+//! no method, goes to the run waiting on it. When stdin closes, the runs still going
+//! are cancelled, which interrupts no agent, and waited for.
 
 use super::map;
 use super::marker::{self, Marker};
+use super::ready::{self, Commands};
 use super::stream::{self, Halt, Pace, Run, Stop};
 use super::typing::{self, Panes};
 use super::updates::Emitter;
@@ -23,21 +26,54 @@ use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::Duration;
+
+type Waiting = Arc<Mutex<HashMap<String, Sender<Value>>>>;
 
 #[derive(Clone)]
-pub struct Out(Arc<Mutex<Box<dyn Write + Send>>>);
+pub struct Out {
+    w: Arc<Mutex<Box<dyn Write + Send>>>,
+    waiting: Waiting,
+}
 
 impl Out {
     pub fn new(w: impl Write + Send + 'static) -> Out {
-        Out(Arc::new(Mutex::new(Box::new(w))))
+        Out {
+            w: Arc::new(Mutex::new(Box::new(w))),
+            waiting: Waiting::default(),
+        }
     }
 
     pub fn send(&self, v: &Value) {
-        if let Ok(mut w) = self.0.lock() {
+        if let Ok(mut w) = self.w.lock() {
             let _ = writeln!(w, "{v}");
             let _ = w.flush();
+        }
+    }
+
+    pub fn ask(&self, method: &str, params: Value) -> Asked {
+        static COUNT: AtomicU64 = AtomicU64::new(0);
+        let id = format!("bullpen-ask-{}", COUNT.fetch_add(1, Ordering::SeqCst));
+        let (tx, rx) = channel();
+        if let Ok(mut w) = self.waiting.lock() {
+            w.insert(id.clone(), tx);
+        }
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        Asked {
+            id,
+            rx,
+            waiting: self.waiting.clone(),
+        }
+    }
+
+    fn answered(&self, id: &Value, msg: &Value) {
+        let Some(id) = id.as_str() else { return };
+        let tx = self.waiting.lock().ok().and_then(|mut w| w.remove(id));
+        if let Some(tx) = tx {
+            let _ = tx.send(msg.get("result").cloned().unwrap_or(Value::Null));
         }
     }
 
@@ -50,6 +86,26 @@ impl Out {
     }
 }
 
+pub struct Asked {
+    id: String,
+    rx: Receiver<Value>,
+    waiting: Waiting,
+}
+
+impl Asked {
+    pub fn answer(&self, within: Duration) -> Option<Value> {
+        self.rx.recv_timeout(within).ok()
+    }
+}
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        if let Ok(mut w) = self.waiting.lock() {
+            w.remove(&self.id);
+        }
+    }
+}
+
 pub struct Ctx {
     pub projects: PathBuf,
     pub pace: Pace,
@@ -57,6 +113,7 @@ pub struct Ctx {
     pub repos: Box<dyn Fn() -> Vec<Repo> + Send + Sync>,
     pub cwd: PathBuf,
     pub panes: Box<dyn Panes>,
+    pub commands: Box<dyn Commands>,
 }
 
 #[derive(Default)]
@@ -87,6 +144,10 @@ fn handle(st: &mut State, out: &Out, ctx: &Arc<Ctx>, msg: &Value) {
     let p = msg.get("params").cloned().unwrap_or(Value::Null);
     let session = p.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
     let cwd = p.get("cwd").and_then(Value::as_str).map(PathBuf::from);
+    if msg.get("method").is_none() {
+        out.answered(&id, msg);
+        return;
+    }
     match msg.get("method").and_then(Value::as_str).unwrap_or("") {
         "initialize" => out.reply(&id, initialized()),
         "session/new" => {
@@ -208,12 +269,15 @@ fn prompt(ctx: &Ctx, out: &Out, folder: &Path, session: &str, text: &str, halt: 
         panes: ctx.panes.as_ref(),
         pace: ctx.pace,
         out: Emitter::default(),
+        rpc: out,
+        commands: ctx.commands.as_ref(),
     };
     match marker::read(text) {
         Marker::Attach(id) => stream::attach(&mut run, &id),
         Marker::Mirror(id) => stream::mirror(&mut run, &id),
         Marker::CatchUp(id) => stream::catch_up(&mut run, &id),
         Marker::Review(id) => super::review::show(&mut run, &id),
+        Marker::Ready(id, n) => ready::show(&mut run, &id, n),
         Marker::Typed => typing::typed(&mut run, text),
     }
 }

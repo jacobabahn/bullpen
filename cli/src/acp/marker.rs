@@ -3,11 +3,12 @@
 //! binds a new thread to an agent of that repo (T3 runs a thread in its project's folder,
 //! which may hold the repo rather than be it), `[bullpen BP-902] coordinator: <first
 //! line>` mirrors the agent's turn, `[bullpen catch-up BP-902: 3 turns since 14:02]` shows
-//! the turns T3 missed, and `[bullpen review BP-902: round 2]` shows a task's review. A
-//! prompt with none is what the person typed in T3 (`words`). T3 wraps a thread's first
-//! prompt in its own instructions, with the message itself in `<user_request>`, and one
-//! sent with its tools after a line saying so (`[T3 Code: …]`); a later one typed in the
-//! thread comes as it is.
+//! the turns T3 missed, `[bullpen review BP-902: round 2]` shows a task's review, and
+//! `[bullpen ready BP-902: ask 2]` asks what to do with a ready task, its second
+//! readiness (ready.rs). A prompt with none is what the person typed in T3 (`words`). T3
+//! wraps a thread's first prompt in its own instructions, with the message itself in
+//! `<user_request>`, and one sent with its tools after a line saying so (`[T3 Code: …]`);
+//! a later one typed in the thread comes as it is.
 
 use std::path::PathBuf;
 
@@ -17,6 +18,7 @@ pub enum Marker {
     Mirror(String),
     CatchUp(String),
     Review(String),
+    Ready(String, u64),
     Typed,
 }
 
@@ -33,6 +35,14 @@ pub fn read(prompt: &str) -> Marker {
         Some("attach") => named(words.get(1)).map_or(Marker::Typed, Marker::Attach),
         Some("catch-up") => named(words.get(1)).map_or(Marker::Typed, Marker::CatchUp),
         Some("review") => named(words.get(1)).map_or(Marker::Typed, Marker::Review),
+        Some("ready") => match (
+            named(words.get(1)),
+            words.get(2),
+            words.get(3).and_then(|n| n.parse().ok()),
+        ) {
+            (Some(id), Some(&"ask"), Some(n)) => Marker::Ready(id, n),
+            _ => Marker::Typed,
+        },
         _ if words.len() == 1 => named(words.first()).map_or(Marker::Typed, Marker::Mirror),
         _ => Marker::Typed,
     }
@@ -103,6 +113,10 @@ pub fn catch_up(id: &str, turns: usize, since: &str) -> String {
 
 pub fn review(id: &str, round: i64) -> String {
     format!("[bullpen review {id}: round {round}]")
+}
+
+pub fn ready(id: &str, n: u64) -> String {
+    format!("[bullpen ready {id}: ask {n}]")
 }
 
 #[cfg(test)]

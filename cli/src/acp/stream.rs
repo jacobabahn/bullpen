@@ -18,6 +18,8 @@
 
 use super::agent::{self, Agent};
 use super::map::{self, Cursor};
+use super::ready::Commands;
+use super::server::{Asked, Out};
 use super::turns::{newest_within, Reader, Turn};
 use super::typing::Panes;
 use super::updates::Emitter;
@@ -93,9 +95,16 @@ pub struct Run<'a> {
     pub panes: &'a dyn Panes,
     pub pace: Pace,
     pub out: Emitter,
+    pub rpc: &'a Out,
+    pub commands: &'a dyn Commands,
 }
 
 impl Run<'_> {
+    pub fn ask(&self, method: &str, mut params: Value) -> Asked {
+        params["sessionId"] = Value::from(self.session);
+        self.rpc.ask(method, params)
+    }
+
     pub fn emit(&self, updates: Vec<Value>) {
         for u in updates {
             (self.send)(u);

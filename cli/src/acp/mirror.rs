@@ -18,7 +18,8 @@
 //! `[bullpen review ID: round N]` once (`review_sent`, the round's key, review.rs): the
 //! first time a thread's reviews are looked at (`reviews_looked`, noted whether or not T3
 //! answers), a round already ended is only noted, so turning `t3_view` on doesn't replay
-//! old verdicts, and a round that ran while T3 was away shows when it's back. A worker's
+//! old verdicts, and a round that ran while T3 was away shows when it's back. A task that
+//! became ready gets `[bullpen ready ID: ask N]` once a readiness (ready.rs). A worker's
 //! new thread joins its coordinator's group, and an ended task's thread is settled
 //! (tidy.rs, `_mirror --settle`, which alone catches a thread marked to settle up); the
 //! mirror sends an ended task's thread nothing.
@@ -182,7 +183,9 @@ pub fn held(repo: &Repo, a: &Agent, projects: &Path, working: bool) -> bool {
         (Some(path), Some(r)) => turn(repo, id, &path, r, working),
         _ => false,
     };
-    review(repo, id) || sent
+    let reviewed = review(repo, id);
+    let asked = super::ready::send(repo, id);
+    reviewed || asked || sent
 }
 
 fn turn(repo: &Repo, id: &str, path: &Path, mut r: Reader, working: bool) -> bool {

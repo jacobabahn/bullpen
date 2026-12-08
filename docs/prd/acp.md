@@ -2,9 +2,10 @@
 
 Status: proposed 2026-12-08, after two throwaway prototypes the same day (see
 [Evidence](#evidence)). Steps 1 to 3 of [Rollout](#rollout) are built (`bullpen acp`,
-the mirror behind `t3_view`, typing and stopping from T3, and the review as a tool call:
-[acp.md](../acp.md)), tested against a fake T3 and a fake Rex but not yet a real T3;
-steps 4 and 5 aren't. The person chose sync with Rex running the agents (decision 1),
+the mirror behind `t3_view`, typing and stopping from T3, the review as a tool call, and
+a ready task's question: [acp.md](../acp.md)), tested against a fake T3 and a fake Rex;
+of them, only the question's protocol was tried against a real T3. Steps 4 and 5
+aren't built. The person chose sync with Rex running the agents (decision 1),
 stopping in T3 interrupting the agent, and the reviewer as a subagent (decision 7); the
 rest is the design's, open to argument.
 
@@ -46,7 +47,9 @@ Nothing about where or how the agents run changes.
   run, or in a catch-up run if no next turn is coming;
 - what the person types in a thread sent to the agent in Rex, as `bullpen say` would;
 - stopping a run in T3 interrupting the agent in Rex;
-- a task's review shown in its worker's thread, as one live tool call (decision 7).
+- a task's review shown in its worker's thread, as one live tool call (decision 7);
+- a ready task asking the person in its worker's thread: Accept, Fix first, Drop or
+  Later, as buttons (decision 9).
 
 **v1 isn't:**
 - a host: agents stay in Rex panes, under the Rex host, and the board, `go`, the
@@ -207,6 +210,15 @@ and the next message carries on. Ending the task stays `bullpen stop`.
    thread on it; it doesn't write T3's settings itself (only the undocumented
    `server.updateSettings` RPC can).
 
+9. **A ready task asks with a form question, not a permission request.** ACP's
+   `session/request_permission` was the plan, but T3 answers it itself in a thread on
+   full access (its default), choosing the first "allow" option: Accept would merge with
+   nobody pressing anything. And where it does ask, it shows its own four buttons,
+   matched to the options by kind, not ours. A form `elicitation/create` with a `oneOf`
+   field is shown as a question with our own choices, whatever the thread's mode, and
+   needs neither v2 nor a name T3 checks. The commands it runs are the person's own
+   (`accept`, `tell`, `drop`), as the board runs them.
+
 ## Evidence
 Two prototypes, kept outside the repo in `~/.local/share/bullpen-acp-proto/`, against
 T3 0.1.16-nightly.20261208.5927. Every JSON-RPC message both ways was logged.
@@ -222,6 +234,25 @@ Prototype 1 (a fake worker that starts turns by itself):
   1, the run held open), and the person's Allow came back as
   `{"outcome":{"outcome":"selected","optionId":"allow"}}`.
 - `session/status` is ACP's unstable "open or saved" and says nothing about work.
+
+A live check on 2026-12-08 (T3 0.1.16-nightly.20261208.5927), with a plain ACP v1 test
+agent under a local provider (not named `claude-agent-acp`), in a scratch project
+removed afterwards:
+- T3's `initialize` offers `elicitation: {form: {}, url: {}}` to a v1 agent.
+- A form `elicitation/create` (`mode: "form"`, a `requestedSchema` with one string field
+  whose `oneOf` lists `{const, title}` choices) sent inside a prompted run showed as a
+  pending question (`pendingRequestCount` 1, a `user_input` runtime request), in a
+  thread on `full-access`. Answered as T3's app answers (`runtime-request.respond` with
+  `answers: {"decision": "fix"}`), it came back as
+  `{"action":"accept","content":{"decision":"fix"}}`.
+- Ending the run with the question open took it away: T3 marked the request
+  `cancelled`, `pendingRequestCount` went to 0, and the agent got no answer.
+- A `session/request_permission` in the same kind of thread (`full-access`, T3's
+  default) was answered by T3 at once, `{"outcome":{"outcome":"selected","optionId":
+  "accept"}}`, the `allow_once` option, with nothing shown. Reading T3's code: it asks
+  only under `approval-required` or `auto-accept-edits`, never for kinds `read`,
+  `search` or `think`, and shows its own buttons (Approve, Always allow this session,
+  Decline, Cancel), mapped to `allow_once`, `allow_always` and `reject_once`.
 
 Prototype 2 (this design, plain v1):
 - `t3 thread start --provider` made the thread; the attach message replayed the
@@ -242,14 +273,18 @@ Prototype 2 (this design, plain v1):
    Behind a repo setting (`t3_view`, off by default).
 3. **Done. Typing in T3** reaches the agent (`Agent::tell`), with the no-double-run rule;
    stopping a run in T3 interrupts it (`Host::interrupt`, Escape on Rex). The review as
-   a tool call in the worker's thread.
+   a tool call in the worker's thread. A ready task's question in its worker's thread
+   (Accept, Fix first, Drop, Later; decision 9), once a readiness, ended when the task
+   changes elsewhere.
 4. **The coordinator's thread**, pinned, and the group, by the coordinator's T3 tools
    until T3 has the commands.
 5. **v2, if T3 opens `state_update` and subagents to any agent** (one ask to T3: a
    capability an agent can advertise, not a name T3 checks): drop the marker for turns
-   the agent starts itself, carry Rex questions and permission prompts to T3 as
-   `session/request_permission` (`Host::question`, `choose`) with the answers coming
-   back, and make the reviewer a subagent thread.
+   the agent starts itself, carry Rex questions and permission prompts to T3 as form
+   questions (`elicitation/create`, as a ready task's question is; not
+   `session/request_permission`, which T3 answers itself on full access) through
+   `Host::question` and `choose`, with the answers coming back, and make the reviewer a
+   subagent thread.
 
 ## Open questions
 - Does a real T3 service restart behave like the killed process did (prototype 2 killed
@@ -269,5 +304,13 @@ Prototype 2 (this design, plain v1):
   for come wrapped in T3's instructions? `bullpen acp` takes what's in `<user_request>`
   either way, without T3's "came through T3 Code's tools" line.
 - How does T3 show the Review tool call (kind `think`, title "Review", text content)?
+- How does T3 show a ready task's form question on the phone, and its choices'
+  descriptions? The live check answered it over T3's RPC, as its app does, without
+  looking at the screen.
+- ACP marks `elicitation/create` unstable. If T3 drops or changes it, a ready task's
+  question fails (T3 answers it with an error, which reads as no answer: the task stays
+  ready). Is there a stable way to ask with our own choices?
+- Does T3 keep a run open for hours while a question waits (a task left ready
+  overnight), or end it, which takes the question away?
 - Can `bullpen acp` know T3 is back without a send (for the explicit catch-up) more
   directly than T3's 5-minute provider check or `~/.t3/userdata/server-runtime.json`?

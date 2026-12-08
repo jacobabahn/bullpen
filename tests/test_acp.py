@@ -1,8 +1,8 @@
 """bullpen's agents in T3 Code (docs/acp.md): the mirror that gives each worker and
-coordinator a T3 thread and a T3 run per turn and per review round, through a fake t3
-(tests/fakes/src/t3.rs), and `bullpen acp` itself as T3 runs it, over stdio: what the
-person types there reaching the agent's pane in the fake Rex, and a stop pressing Escape
-there. The protocol's cases in detail are Rust's (cli/src/acp/tests/)."""
+coordinator a T3 thread and a T3 run per turn, per review round and per readiness of a
+task, through a fake t3 (tests/fakes/src/t3.rs), and `bullpen acp` itself as T3 runs it,
+over stdio: what the person types there reaching the agent's pane in the fake Rex, a
+stop pressing Escape there, and Accept pressed on a ready task's ask accepting it. The protocol's cases in detail are Rust's (cli/src/acp/tests/)."""
 
 import json
 import queue
@@ -547,6 +547,20 @@ class Acp:
             if m.get("method") == "session/update":
                 updates.append(m["params"]["update"])
 
+    def asked(self):
+        """The next request `bullpen acp` sends T3 (a ready task's question): its updates before it, and it."""
+        updates = []
+        while True:
+            m = self.line()
+            if m.get("method") == "session/update":
+                updates.append(m["params"]["update"])
+            elif "method" in m and "id" in m:
+                return updates, m
+
+    def reply(self, request, result):
+        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}) + "\n")
+        self.p.stdin.flush()
+
     def prompt(self, sid, text):
         return self.request("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": text}]})
 
@@ -658,3 +672,65 @@ class ReviewTest(AcpTest):
         self.bp("_mirror", tid)
         self.assertEqual(self.reviews(), [])
         self.assertIn("review_sent", self.t3_json()[tid])
+
+
+class ReadyTest(AcpTest):
+    def asks(self):
+        return [t for t in self.sends() if t.startswith("[bullpen ready ")]
+
+    def test_a_task_that_becomes_ready_asks_in_its_workers_thread_once_a_readiness(self):
+        tid, _ = self.worker()
+        self.commit_and_ready(tid)
+        self.verdict(tid, "approve")
+        self.assertEqual(self.asks(), [f"[bullpen ready {tid}: ask 1]"])
+        ask = next(c for c in self.t3_calls() if c[:2] == ["thread", "send"] and c[3].startswith("[bullpen ready "))
+        self.assertEqual(ask[2], self.t3_json()[tid]["thread"])
+        self.bp("_mirror", tid)
+        self.bp("_mirror", "--all")
+        self.assertEqual(len(self.asks()), 1)
+        self.bp("tell", tid, "One more thing.")
+        self.commit_and_ready(tid, 2)
+        self.verdict(tid, "approve")
+        self.assertEqual(self.asks(), [f"[bullpen ready {tid}: ask 1]", f"[bullpen ready {tid}: ask 2]"])
+
+    def test_an_approval_that_auto_accepts_asks_nothing(self):
+        self.bp("config", "--auto-accept", "on")
+        tid, _ = self.worker()
+        self.commit_and_ready(tid)
+        self.verdict(tid, "approve")
+        self.assertEqual(self.show(tid)["status"], "done")
+        self.assertEqual(self.asks(), [])
+
+    def test_an_ask_t3_missed_goes_when_its_back_unless_the_task_moved_on(self):
+        tid, _ = self.worker()
+        (self.fake / "t3_away").write_text("")
+        self.commit_and_ready(tid)
+        self.verdict(tid, "approve")
+        (self.fake / "t3_away").unlink()
+        self.bp("_mirror", tid)
+        self.assertEqual(self.asks(), [f"[bullpen ready {tid}: ask 1]"])
+        self.bp("tell", tid, "One more thing.")
+        (self.fake / "t3_away").write_text("")
+        self.commit_and_ready(tid, 2)
+        self.verdict(tid, "approve")
+        self.bp("tell", tid, "And another.")
+        (self.fake / "t3_away").unlink()
+        self.bp("_mirror", tid)
+        self.assertEqual(len(self.asks()), 1)
+        self.assertEqual(self.t3_json()[tid]["ready_sent"], 2)
+
+    def test_accept_pressed_in_t3_accepts_the_task(self):
+        self.bp("config", "--t3-view", "on")
+        tid = self.ready_with_a_commit()
+        acp = Acp(self)
+        sid = acp.attached(tid)
+        n = acp.prompt(sid, f"[bullpen ready {tid}: ask 1]")
+        updates, question = acp.asked()
+        self.assertEqual(question["method"], "elicitation/create")
+        said = "".join(u["content"]["text"] for u in updates if u["sessionUpdate"] == "agent_message_chunk")
+        self.assertIn(f"**{tid} is ready**", said)
+        acp.reply(question, {"action": "accept", "content": {"decision": "accept"}})
+        updates, done = acp.answer(n)
+        self.assertEqual(done["result"]["stopReason"], "end_turn")
+        self.assertTrue(updates[-1]["content"]["text"].startswith("**Accepted.**"), updates[-1])
+        self.assertEqual(self.show(tid)["status"], "done")

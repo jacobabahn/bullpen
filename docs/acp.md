@@ -4,9 +4,9 @@
 as T3 threads. Each coordinator and each task's worker gets a thread, and every turn it
 takes in Rex shows there as it happens, as a T3 run: what it says, its tool calls, T3's
 own spinner while it works. What you type in a thread goes to the agent, stopping a run
-there stops the agent, and a task's review shows in its worker's thread. The agents keep
-running in Rex, under the Rex host, as before. The design, and what comes after, is
-[the PRD](prd/acp.md).
+there stops the agent, a task's review shows in its worker's thread, and a task that's
+ready asks you there what to do with it. The agents keep running in Rex, under the Rex
+host, as before. The design, and what comes after, is [the PRD](prd/acp.md).
 
 ## Setting it up
 
@@ -92,10 +92,41 @@ before the thread was made (T3 replays only the worker's turns then), or before 
 first looked at the thread's reviews (a thread made before reviews were shown), aren't
 shown. Stopping a Review run presses Escape in the reviewer's pane.
 
+## Ready tasks
+
+When a task becomes ready, its worker's thread gets a run that asks you what to do with
+it (`[bullpen ready BP-902: ask 1]`). The run shows the task's risk label, the review's
+verdict and, if the review still asks for changes after its last round, the open
+findings (the first 12 lines, then where the rest is). Then it asks, as a question with
+buttons:
+
+- **Accept** runs `bullpen accept BP-902`.
+- **Fix first** types the findings file back to the worker (`bullpen tell`), or, with its
+  pane gone, resumes it with them (`bullpen resume`), as a review that asks for changes
+  does, and the task goes back to work. It's there only when the findings are open.
+- **Drop** asks once more (Drop or Cancel), then runs `bullpen drop BP-902`.
+- **Later** leaves the task ready. Dismissing the question does too.
+
+The run ends with what came of it: the command's last line, or why it failed. Only you
+can press these buttons, so a press is your decision, as `a` on the board is. The
+question goes to the worker's thread only, never the coordinator's.
+
+- **Once a readiness.** A task is asked once each time it becomes ready: again after it
+  goes back to work and is ready again, or is rebased and stays ready, but never twice
+  for the same readiness. An approval that auto-accepts (`config --auto-accept on`)
+  asks nothing. A question T3 missed (T3 wasn't running) is sent when it's back, if the
+  task is still ready then.
+- **Stale questions.** While the question is open, bullpen keeps reading the task. If
+  it's accepted, dropped or changed elsewhere (the board, bullpen web, the command line),
+  or its worker starts a turn, the run ends with a line saying what happened, and T3
+  takes the question away. If T3's answer comes after that, nothing is done and the run
+  says why.
+- **Stopping the run** in T3 leaves the task ready. It interrupts no agent.
+
 ## What isn't synced yet
 
-- **Questions and permission prompts** are answered in Rex (or `bullpen answer`, the
-  board, bullpen web).
+- **Agents' questions and permission prompts** are answered in Rex (or `bullpen answer`,
+  the board, bullpen web).
 - **Reviewers' own threads** (as subagent threads under the worker's), titles that
   follow the task's state, the coordinator's pin and the repository's group aren't there
   yet.
@@ -128,7 +159,9 @@ marker is yours, and is typed to the agent.
   they keep nothing of their own and change `t3.json` under its lock. A message you type
   is typed under the agent's own lock, which the mirror's sends take too, and notes where
   its turn starts (`sent`), so the mirror sends no run of its own for that turn.
-  `review_sent` keeps the review round last sent.
+  `review_sent` keeps the review round last sent; `ready` counts a task's readinesses
+  (each time it became ready with `t3_view` on, from `make_ready`), and `ready_sent`
+  the last one asked about.
 - **The sends** run as a background job (`bullpen _mirror`, its output in the repository's
   `t3.log`), so the watcher never waits on T3. When T3 isn't running `t3` fails and
   nothing is retried: the cursor stays behind, and the next run catches up. When
@@ -181,5 +214,16 @@ marker is yours, and is typed to the agent.
   are, unbound ones too. A task that
   starts again (`ready` after `finish --keep-branch`) loses both marks, and the mirror
   shows its turns again; their first run makes the thread active.
+- **A ready task's question** is an ACP form question (`elicitation/create`, a
+  `oneOf` of choices), which T3 shows as a question with our buttons and answers with
+  `{"action": "accept", "content": {"decision": "accept"}}`. It isn't ACP's
+  `session/request_permission`: for an agent T3 doesn't know by name, T3 shows that as
+  its own four buttons (Approve, Always allow this session, Decline, Cancel), matched
+  to the options by their kind, and in a thread on full access (T3's default, and what
+  `t3 thread start` makes) T3 answers it itself, choosing the first "allow" option, with
+  nothing shown. When the run ends with the question open, T3 marks it cancelled and
+  sends no answer, so bullpen stops waiting on its own. The commands a press runs are
+  `bullpen accept`, `tell` and `drop`, run as the board runs them, in the repository's
+  folder, without the pane's `REX_BLOCK`.
 - **Sessions T3 makes on its own** (it makes one before reopening a thread, and one for
   each provider check) get a throwaway ID and record nothing.

@@ -22,6 +22,10 @@ fn each_marker_is_read_bare_or_in_t3s_wrapping() {
     assert_eq!(c, "[bullpen catch-up BP-902: 3 turns since 14:02]");
     assert_eq!(read(&wrapped(&c)), Marker::CatchUp("BP-902".into()));
     assert_eq!(catch_up("c2", 1, ""), "[bullpen catch-up c2: 1 turn]");
+    let r = ready("BP-902", 2);
+    assert_eq!(r, "[bullpen ready BP-902: ask 2]");
+    assert_eq!(read(&wrapped(&r)), Marker::Ready("BP-902".into(), 2));
+    assert_eq!(read("[bullpen ready BP-902: ask]"), Marker::Typed);
 }
 
 #[test]
