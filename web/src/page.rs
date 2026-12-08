@@ -24,6 +24,8 @@ const ICO: &str = "image/x-icon";
 const FILES: &[(&str, &str, &str)] = &[
     ("/", HTML, include_str!("page/index.html")),
     ("/app.css", CSS, include_str!("page/app.css")),
+    ("/rows.css", CSS, include_str!("page/rows.css")),
+    ("/cards.css", CSS, include_str!("page/cards.css")),
     ("/mission.css", CSS, include_str!("page/mission.css")),
     ("/panels.css", CSS, include_str!("page/panels.css")),
     ("/agents.css", CSS, include_str!("page/agents.css")),
