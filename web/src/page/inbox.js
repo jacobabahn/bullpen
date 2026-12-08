@@ -70,15 +70,22 @@ function inboxEl(list) {
 function inboxRow(r) {
   const coord = r.kind === "coordinator";
   const cls = ["ib", coord ? "coordrow wash" : r.status === "needs" ? "wash" : r.status].join(" ");
-  const words = coord ? r.coord.text || COORD.blocked : rowWords(r);
+  const words = wordsAboveBands(r, coord ? r.coord.text || COORD.blocked : rowWords(r));
   return h("div", { class: cls, "data-m": `ib ${keyOfTask(r)}`, "data-open": hashOf(r.repo, r.id, "worker") },
     h("span", { class: "mk" }, mark(markFor(r))),
     h("a", { class: "ib-tx", href: hashOf(r.repo, r.id, "worker"), title: [r.title, r.line].filter(Boolean).join("\n") },
       h("span", { class: "l1" }, h("span", { class: "repo" }, r.repo), coord ? "" : h("span", { class: "id" }, r.id),
         h("span", { class: "t" }, coord ? `${r.id} is blocked at a prompt` : r.title)),
       words ? h("span", { class: "d" }, coord ? words : wordsEl(r, words)) : ""),
-    h("div", { class: "acts" }, ageEl(r), inboxActs(r)),
+    ageEl(r), h("div", { class: "acts" }, inboxActs(r)),
     answerOf(r), askLines(r));
+}
+
+const cardOf = (r) => (readsPrompt(r) && (inbox.prompts.get(keyOfTask(r)) || {}).card) || null;
+
+function wordsAboveBands(r, words) {
+  const card = cardOf(r), what = card && (card.asked || [])[0], at = what && card.asked.length > 1 ? words.indexOf(`${what}: `) : -1;
+  return at < 0 ? words : words.slice(0, at + what.length);
 }
 
 function inboxActs(r) {
@@ -100,11 +107,12 @@ function answerOf(r) {
   const p = readsPrompt(r) && inbox.prompts.get(keyOfTask(r));
   if (!p || !p.card) return "";
   const pr = p.pressed;
-  const opts = (p.card.options || []).map((o) => h("button", { class: "opt", type: "button", "data-inpress": o.key, "data-key": keyOfTask(r), "data-label": o.label,
-    disabled: !!pr || !live, "aria-pressed": String(!!pr && pr.key === o.key) }, h("span", { class: "kbd" }, o.key), h("span", {}, o.label)));
   const said = pr && pr.sending ? `Pressing ${pr.key} in its pane…` : pr && pr.sent ? `Pressed ${pr.key} in its pane.` : "";
-  return h("div", { class: "opts" }, opts,
-    said ? h("span", { class: "said" }, said, pr.instead ? [" ", h("a", { href: hashOf(r.repo, r.id, "worker") }, "Tell it what to do instead")] : "") : "");
+  const opts = (p.card.options || []).map((o) => optEl({ "data-inpress": o.key, "data-key": keyOfTask(r), "data-label": o.label,
+    disabled: !!pr || !live, "aria-pressed": String(!!pr && pr.key === o.key) }, o.key, o.label));
+  const [what, ...rest] = p.card.asked || [];
+  return [askedBand(what, rest), h("div", { class: "opts" }, opts,
+    said ? h("span", { class: "said" }, said, pr.instead ? [" ", h("a", { href: hashOf(r.repo, r.id, "worker") }, "Tell it what to do instead")] : "") : "")];
 }
 
 function replyEl(r) {
@@ -114,7 +122,7 @@ function replyEl(r) {
     h("form", { class: "reply", "data-reply": k },
       h("input", { type: "text", name: "answer", value: act.drafts[k] || "", placeholder: `Your answer, for ${r.coordinator || "the coordinator"}`,
         "aria-label": `Your answer to ${r.id}'s question, for its coordinator`, autocomplete: "off" }),
-      h("button", { class: "btn primary", type: "submit" }, "Send")));
+      h("button", { class: "btn primary send", type: "submit", "aria-label": "Send", title: "Send" }, svg(ICON.up))));
 }
 
 const rowByKey = (k) => rows.find((r) => keyOfTask(r) === k);

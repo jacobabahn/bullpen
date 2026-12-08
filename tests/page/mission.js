@@ -52,9 +52,9 @@ module.exports = {
     t.is("each with its repository before its ID", await v.text(`${ib("bullpen/BP-28")} .l1`), "bullpenBP-28Sort the board's marks by age within a group");
     t.is("a coordinator's says its prompt", [await v.text(`${ib("orchard/c1")} .t`), await v.text(`${ib("orchard/c1")} .d`)],
       ["c1 is blocked at a prompt", "Bash command: git push --force-with-lease"]);
-    t.is("their washes", await v.run(() => [...document.querySelectorAll(".ib")].map((e) => e.className.replace("ib ", ""))),
+    t.is("their states", await v.run(() => [...document.querySelectorAll(".ib")].map((e) => e.className.replace("ib ", ""))),
       ["stopped", "wash", "coordrow wash", "ready", "ready", "finished"]);
-    t.is("one waiting over 5 minutes has its pill", await v.count(`${ib("bullpen/BP-31")} .age.over`), 1);
+    t.is("one waiting over 5 minutes says so", await v.count(`${ib("bullpen/BP-31")} .age.over`), 1);
     const quiet = await t.open("#mission", { fleet: counted(0, 0, 0) });
     t.is("nothing waits", await quiet.text(".calm-line"), "Nothing needs you");
   },
@@ -101,6 +101,55 @@ module.exports = {
     await v.sees("the new prompt's", () => document.querySelector('.ib[data-m="ib bullpen/BP-31"] .opt').disabled, false);
     await v.click(`${ib("bullpen/BP-31")} [data-inpress="1"]`);
     await v.sees("one refused is said", () => document.getElementById("toast").textContent, "BP-31: the prompt changed: nothing was sent");
+  },
+
+  "A permission's row has the card's bands: what it runs on a terminal band, a Bash command's with $ and, with two lines or more, its last line what it does, and each warning on a red band under it; its words don't say the command again": async (t) => {
+    const asked = ["Bash command", "rm -r build/cache", "touch build/.keep", "Clear the stale screen cache", "⚠ This command deletes files outside the worktree"];
+    const v = await t.open("#mission", { fleet: blocked(), stage: { prompts: { "bullpen/BP-31": { ...PROMPT, asked }, "orchard/c1": { ...PROMPT, id: "cd34", asked: ["Bash command", "git push --force-with-lease"] } } } });
+    const bands = (k) => { const run = document.querySelector(`.ib[data-m="ib ${k}"] .card-run`);
+      return run && [...run.querySelectorAll(".ps, code, .card-desc, .card-warn")].map((e) => `${e.className || e.localName}: ${e.textContent}`); };
+    await v.sees("Bash's", bands, ["ps: $", "code: rm -r build/cache\ntouch build/.keep", "card-desc: Clear the stale screen cache",
+      "card-warn: This command deletes files outside the worktree"], "bullpen/BP-31");
+    t.is("one line", await v.run(bands, "orchard/c1"), ["ps: $", "code: git push --force-with-lease"]);
+    t.is("the words", [await v.text(`${ib("bullpen/BP-31")} .d`), await v.text(`${ib("orchard/c1")} .d`)], ["Permission: Bash command", "Bash command"]);
+    t.is("the terminal's colours, the red band right under them, inside the row", await v.run((s) => {
+      const [row, cmd, warn] = [s, `${s} .card-cmd`, `${s} .card-warn`].map((x) => document.querySelector(x)), probe = (n) => {
+        const e = document.body.appendChild(document.createElement("i"));
+        e.style.color = `var(${n})`;
+        const c = getComputedStyle(e).color;
+        e.remove();
+        return c;
+      };
+      return [getComputedStyle(cmd).backgroundColor === probe("--code-bg"), getComputedStyle(warn).backgroundColor === probe("--red-wash"),
+        getComputedStyle(warn).color === probe("--red-ink"), Math.abs(warn.getBoundingClientRect().top - cmd.getBoundingClientRect().bottom) < 1.5,
+        cmd.getBoundingClientRect().left >= row.querySelector(".ib-tx").getBoundingClientRect().left - 0.5 && cmd.getBoundingClientRect().right <= row.getBoundingClientRect().right];
+    }, ib("bullpen/BP-31")), [true, true, true, true, true]);
+    await v.stage({ prompts: { "bullpen/BP-31": { ...PROMPT, id: "ef56", asked: ["Bash command"] } } });
+    await v.task("BP-31", { since: new Date(Date.now() - 60e3).toISOString() });
+    await v.sees("with nothing to run, none", (s) => [!!document.querySelector(`${s} .opt`), document.querySelectorAll(`${s} .card-run`).length], [true, 0], ib("bullpen/BP-31"));
+  },
+
+  "The inbox's rows are one list, a rule between them and no washes; each says its repository, ID, title and age on its first line": async (t) => {
+    const v = await t.open("#mission", { fleet: blocked() });
+    t.is("its rows", await v.run(() => {
+      const all = [...document.querySelectorAll(".ib")], st = (e, at) => getComputedStyle(e, at);
+      return { washes: all.filter((e) => st(e).backgroundColor !== "rgba(0, 0, 0, 0)" || st(e, "::after").content !== "none").length,
+        rules: all.map((e) => st(e).borderTopWidth), touching: all.slice(1).every((e, i) => Math.abs(e.getBoundingClientRect().top - all[i].getBoundingClientRect().bottom) < 1),
+        firstLine: all.map((e) => { const age = e.querySelector(".age").getBoundingClientRect(), t = e.querySelector(".t").getBoundingClientRect(), id = e.querySelector(".repo").getBoundingClientRect();
+          return age.top < t.bottom && age.bottom > t.top && id.top < t.bottom && id.bottom > t.top; }).every(Boolean) };
+    }), { washes: 0, rules: ["0px", "1px", "1px", "1px", "1px", "1px"], touching: true, firstLine: true });
+  },
+
+  "A row that goes closes its gap as it fades, and is gone after; with reduced motion it goes at once": async (t) => {
+    const without = () => { const f = blocked(); f.repos[0].tasks = f.repos[0].tasks.filter((x) => x.task.id !== "BP-26"); return f; };
+    const row = ib("bullpen/BP-26");
+    const v = await t.open("#mission", { fleet: blocked(), motion: "no-preference" });
+    await v.snapshot(without());
+    t.is("it goes slowly", await v.run((s) => { const e = document.querySelector(s); return [e.classList.contains("leaving"), e.getAnimations().length]; }, row), [true, 1]);
+    await v.sees("and is gone after", (s) => document.querySelectorAll(s).length, 0, row);
+    const r = await t.open("#mission", { fleet: blocked() });
+    await r.snapshot(without());
+    t.is("reduced: at once", await r.count(row), 0);
   },
 
   "A task its coordinator asks about has a line to reply on, sent to the coordinator": async (t) => {

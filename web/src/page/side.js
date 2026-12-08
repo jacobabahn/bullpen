@@ -334,8 +334,7 @@ function sectionEl(s, sel) {
   const kids = s.tasks.length + s.done.length > 0;
   const n = tally(s.tasks), has = KINDS.filter((k) => n[k]);
   const blocked = s.coord && s.coord.status === "blocked";
-  const holds = !open && (n.amber ? "holds" : n.red ? "holds red" : "");
-  const cls = ["sect-h", blocked ? "wash" : "", holds, open ? "" : "shut", s.coord ? placed(s.coord, sel) : "", kids ? "" : "lone"].filter(Boolean).join(" ");
+  const cls = ["sect-h", blocked ? "wash" : "", open ? "" : "shut", s.coord ? placed(s.coord, sel) : "", kids ? "" : "lone"].filter(Boolean).join(" ");
   const kinds = [blocked ? "amber" : "", ...(open ? [] : has)].filter(Boolean).join(" ");
   return h("div", { class: "sect", role: "group", "aria-label": name, "data-m": `sect ${s.key}` },
     h("div", { class: cls, "data-kinds": kinds || false }, coordEl(s, sel, !open && has.length > 0),
@@ -365,19 +364,19 @@ function ageEl(r) {
   return age ? h("span", { class: r.overdue ? "age over" : "age", title: r.overdue ? "Waiting over 5 minutes" : false }, age) : "";
 }
 
-/** A task's row: its ID, title and age, and under them its words when it needs you,
- * stopped, or is ready or finished; the rest say theirs in the tooltip and the chat, but
- * for what a queued one waits on. A working one has its sub-agents beside it (agents.js). */
+/** A task's row: its ID, title and age on one line, and under them its words when it needs
+ * you, stopped, or is ready or finished; the rest say theirs in the tooltip and the chat,
+ * but for what a queued one waits on. A working one has its sub-agents beside it (agents.js). */
 function rowEl(r, sel, key) {
   const on = isSel(r, sel), full = r.group === "needs", kind = kindOf(r);
   const words = full || WAITS_ON.test(r.line) ? rowWords(r) : "";
-  const cls = ["row", r.status === "needs" ? "wash" : "", r.status, placed(r, sel)].filter(Boolean).join(" ");
+  const cls = ["row", r.status, placed(r, sel)].filter(Boolean).join(" ");
   const works = r.status === "working";
   const row = h("a", { class: cls, href: hashOf(r.repo, r.id, on ? sel.who : "worker"), "aria-current": on ? "page" : false,
     title: [r.title, r.line].filter(Boolean).join("\n"), "data-s": key, "data-k": `row ${key} ${r.id}`, "data-kinds": kind || false },
     h("span", { class: "mk" }, mark(markFor(r))),
     h("span", { class: "tx" },
-      h("span", { class: "l1" }, h("span", { class: "t" }, h("span", { class: "id" }, r.id), " ", r.title), works ? slotEl(r) : ageEl(r)),
+      h("span", { class: "l1" }, h("span", { class: "id" }, r.id), " ", h("span", { class: "t" }, r.title), works ? slotEl(r) : ageEl(r)),
       words || r.risk ? h("span", { class: "d" }, wordsEl(r, words)) : ""));
   return h("div", { class: works && r.agents.length ? "task agents" : "task", "data-m": `task ${key} ${r.id}` }, row, works ? agentsEls(r, key) : "");
 }

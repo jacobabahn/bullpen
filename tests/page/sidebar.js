@@ -6,6 +6,13 @@ const { rowOf, foldOf } = require("./lib.js");
 
 const isOpen = (dir = "/state/bullpen/c4") => [(s) => document.querySelector(s).getAttribute("aria-expanded") === "true", foldOf(dir)];
 const ids = () => [...document.querySelectorAll("#groups .nest a.row .id")].map((e) => e.textContent);
+const ink = (name) => {
+  const e = document.body.appendChild(document.createElement("i"));
+  e.style.color = `var(${name})`;
+  const c = getComputedStyle(e).color;
+  e.remove();
+  return c;
+};
 const opened = async (t, what, v, expected, dir) => {
   const [fn, sel] = isOpen(dir);
   await v.sees(what, fn, expected, sel);
@@ -76,24 +83,62 @@ module.exports = {
     t.is("BP-26's are whole", await v.run((s) => { const d = document.querySelector(s); return d.scrollHeight <= d.clientHeight; }, `${rowOf("BP-26")} .d`), true);
   },
 
-  "What needs you is on the amber wash, also a blocked coordinator's header, which says its prompt; what stopped on a red one, also while it's open": async (t) => {
+  "What needs you says so in amber, its words and age, also a blocked coordinator's header, which says its prompt; what stopped in red, also while it's open; no row has a wash or an edge bar": async (t) => {
     const v = await t.open("#bullpen/BP-28", { fleet: blocked() });
-    const back = (s) => v.run((x) => getComputedStyle(document.querySelector(x)).backgroundColor, s);
-    const none = await back(rowOf("BP-34")), amber = await back(rowOf("BP-31"));
-    t.is("a row that needs you has a wash", amber !== none, true);
-    t.is("a stopped one, open, its own", [none, amber].includes(await back(rowOf("BP-28"))), false);
-    t.is("a blocked coordinator's header is amber too", await v.run((s) => document.querySelector(s).closest(".sect-h").matches(".wash"), rowOf("", "/state/orchard/c1")),
-      true);
-    t.is("and says its prompt", (await v.text(`${rowOf("", "/state/orchard/c1")} .asks`)), "Bash command: git push --force-with-lease");
+    const [amber, red] = [await v.run(ink, "--amber-ink"), await v.run(ink, "--red-ink")];
+    const colors = (s) => v.run((x) => [".d", ".age"].map((p) => getComputedStyle(document.querySelector(`${x} ${p}`)).color), s);
+    t.is("a row that needs you", await colors(rowOf("BP-31")), [amber, amber]);
+    t.is("a stopped one, open", await colors(rowOf("BP-28")), [red, red]);
+    const head = `${rowOf("", "/state/orchard/c1")}`;
+    t.is("a blocked coordinator's header is amber too", await v.run((s) => [document.querySelector(s).closest(".sect-h").matches(".wash"),
+      getComputedStyle(document.querySelector(`${s} .asks`)).color, getComputedStyle(document.querySelector(s).closest(".sect-h").querySelector(".age")).color], head),
+    [true, amber, amber]);
+    t.is("and says its prompt", (await v.text(`${head} .asks`)), "Bash command: git push --force-with-lease");
+    t.is("no washes or bars", await v.run(() => [...document.querySelectorAll("#groups a.row:not(.sel)")].filter((a) => getComputedStyle(a).backgroundColor !== "rgba(0, 0, 0, 0)"
+      || getComputedStyle(a, "::after").content !== "none" || getComputedStyle(a.closest(".sect").querySelector(".sect-h"), "::after").content !== "none").map((a) => a.dataset.k)), []);
   },
 
-  "One that has needed you over 5 minutes has its age in a filled pill": async (t) => {
+  "One that has needed you over 5 minutes says so in its age's tooltip": async (t) => {
     const f = fleet();
     f.repos[0].tasks.push(task("BP-40", "needs", "Ask about the folder", "Needs you (question): which?", 4));
     const v = await t.open("", { fleet: f });
-    t.is("12 minutes", await v.count(`${rowOf("BP-31")} .age.over`), 1);
+    t.is("12 minutes", await v.count(`${rowOf("BP-31")} .age.over[title="Waiting over 5 minutes"]`), 1);
     t.is("4 minutes", await v.count(`${rowOf("BP-40")} .age.over`), 0);
     t.is("41 minutes stopped", await v.count(`${rowOf("BP-28")} .age.over`), 0);
+  },
+
+  "A task's mark, ID, title and age are one line, the title cut with an ellipsis, its words under them, in from the mark as the ID": async (t) => {
+    for (const size of ["wide", "phone"]) {
+      const v = await t.open("", { size });
+      t.is(`${size}: BP-25's`, await v.run((s) => {
+        const row = document.querySelector(s), box = (p) => row.querySelector(p).getBoundingClientRect(), [id, title, age, d] = [".id", ".t", ".age", ".d"].map(box);
+        const st = getComputedStyle(row.querySelector(".t")), line = parseFloat(st.lineHeight);
+        return { oneLine: [id, age].every((b) => b.top < title.bottom && b.bottom > title.top) && id.right <= title.left && title.right <= age.left && Math.round(title.height) === Math.round(line),
+          cut: [st.whiteSpace, st.textOverflow, row.querySelector(".t").scrollWidth > row.querySelector(".t").clientWidth], under: d.top >= title.bottom - 1 && Math.abs(d.left - id.left) < 1 };
+      }, rowOf("BP-25")), { oneLine: true, cut: ["nowrap", "ellipsis", true], under: true });
+    }
+  },
+
+  "The row shown is lifted, as Mission's and a coordinator's: the raised colour with a soft shadow, whatever it says; a hover on a fine pointer has the press's tint": async (t) => {
+    for (const [hash, s] of [["#bullpen/BP-31", rowOf("BP-31")], ["#bullpen/BP-28", rowOf("BP-28")], ["#bullpen/BP-26", rowOf("BP-26")], ["#mission", "#groups .missionrow"]]) {
+      const v = await t.open(hash, { fleet: blocked() });
+      t.is(hash, await v.run((x) => { const st = getComputedStyle(document.querySelector(x)); return [st.backgroundColor, st.boxShadow.includes("0px 1px 2px")]; }, s),
+        [await v.run(ink, "--raised"), true]);
+    }
+    const v = await t.open("#bullpen/c4");
+    t.is("a coordinator's header", await v.run((s) => { const st = getComputedStyle(document.querySelector(s).closest(".sect-h"), "::before"); return [st.backgroundColor, st.boxShadow.includes("0px 1px 2px")]; },
+      rowOf("")), [await v.run(ink, "--raised"), true]);
+    await v.p.hover(rowOf("BP-33"));
+    t.is("a hover", await v.run((s) => getComputedStyle(document.querySelector(s)).backgroundColor, rowOf("BP-33")), await v.run(ink, "--press"));
+  },
+
+  "Done's rows are quiet, their titles in the second ink and not bold; its line's arrow is in line with the IDs": async (t) => {
+    const v = await t.open("");
+    await v.click('#side [data-k="done /state/bullpen/c4"]');
+    t.is("BP-30's title", await v.run((s) => { const st = getComputedStyle(document.querySelector(`${s} .t`)); return [st.color, st.fontWeight]; }, rowOf("BP-30")),
+      [await v.run(ink, "--ink-2"), "400"]);
+    t.is("the arrow under the IDs", await v.run((s) => Math.round(document.querySelector('#side [data-k="done /state/bullpen/c4"] .chev').getBoundingClientRect().left)
+      === Math.round(document.querySelector(`${s} .id`).getBoundingClientRect().left), rowOf("BP-30")), true);
   },
 
   "The marks of a section's rows are one column": async (t) => {
@@ -176,15 +221,20 @@ module.exports = {
     }
   },
 
-  "A closed section has an amber bar when it hides what needs you, a red one when only what stopped, else none": async (t) => {
+  "A closed section has no bar: its counts are filled chips, amber, red and green, so what it hides shows; open, they're plain": async (t) => {
     const v = await t.open("#orchard/c1", { fleet: counted(1, 1, 1) });
-    const bar = (f) => v.snapshot(f).then(() => v.run((s) => { const h = document.querySelector(s).closest(".sect-h"); return [h.matches(".holds"),
-      h.matches(".holds.red")]; }, foldOf()));
-    t.is("open", await bar(counted(1, 1, 1)), [false, false]);
+    const look = () => v.run((s) => { const h = document.querySelector(s).closest(".sect-h");
+      return [getComputedStyle(h, "::after").content, ...[...h.querySelectorAll(".chip")].map((c) => getComputedStyle(c).backgroundColor)]; }, foldOf());
+    const plain = "rgba(0, 0, 0, 0)";
+    t.is("open", await look(), ["none", plain, plain, plain]);
     await v.click(foldOf());
-    t.is("needs you and stopped", await bar(counted(1, 1, 1)), [true, false]);
-    t.is("stopped only", await bar(counted(0, 1, 1)), [true, true]);
-    t.is("ready only", await bar(counted(0, 0, 1)), [false, false]);
+    t.is("closed", await look(), ["none", ...await Promise.all(["--amber-fill", "--red-fill", "--green-fill"].map((n) => v.run((x) => {
+      const e = document.body.appendChild(document.createElement("i"));
+      e.style.backgroundColor = `var(${x})`;
+      const c = getComputedStyle(e).backgroundColor;
+      e.remove();
+      return c;
+    }, n)))]);
   },
 
   "A section's arrow is in Tab's order, and keeps the keyboard when it's pressed": async (t) => {

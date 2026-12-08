@@ -6,6 +6,7 @@
 const subsOpened = new Set();
 const countShown = new Map();
 const SUB_OUT_MS = 160;
+const ROW_OUT_MS = 220;
 
 const taskKey = (r) => `${r.repo}/${r.id}`;
 const subsWords = (n) => `${n} agent${n === 1 ? "" : "s"}`;
@@ -51,10 +52,21 @@ function pressAgents(b, fromKeys) {
 }
 
 function leavesSlowly(node) {
-  if (node.nodeType !== 1 || !node.classList.contains("sub")) return false;
+  const is = (c) => node.nodeType === 1 && node.classList.contains(c), row = is("ib");
+  if (!is("sub") && !row) return false;
   if (node.classList.contains("leaving")) return true;
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches || getComputedStyle(node).visibility !== "visible") return false;
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches || getComputedStyle(node).visibility !== "visible" || !node.getClientRects().length) return false;
   node.classList.add("leaving");
-  setTimeout(() => { if (node.classList.contains("leaving")) node.remove(); }, SUB_OUT_MS + 40);
+  if (row) collapseRow(node);
+  setTimeout(() => {
+    if (node.classList.contains("leaving")) node.remove();
+    else for (const a of node.getAnimations()) a.cancel();
+  }, (row ? ROW_OUT_MS : SUB_OUT_MS) + 40);
   return true;
+}
+
+function collapseRow(node) {
+  const shut = { height: "0px", paddingTop: "0px", paddingBottom: "0px", borderTopWidth: "0px", opacity: 0 };
+  node.animate([{ height: `${node.offsetHeight}px`, opacity: 1 }, { opacity: 0, offset: 0.7 }, shut],
+    { duration: ROW_OUT_MS, easing: "cubic-bezier(0.23, 1, 0.32, 1)", fill: "forwards" });
 }

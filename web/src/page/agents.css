@@ -11,25 +11,25 @@
 .task .slot .age { margin-left: 0; transition: opacity var(--fade) ease; }
 .task.agents .slot .age { opacity: 0; }
 
-.task { --mid: 13.25px; --pill: 18px; --hit: 18px; }
+.task { --mid: 15.45px; --pill: 18px; --hit: 18px; }
 .task > .badge { position: absolute; top: 0; right: 10px; min-height: var(--hit); display: flex; align-items: flex-start;
   justify-content: flex-end; padding: calc(var(--mid) - var(--pill) / 2) 0 0; border: 0; border-radius: 0; background: none; color: var(--ink-2);
   transition: opacity var(--fade) ease, visibility 0s; }
 .task > .badge.none { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--fade) ease, visibility 0s var(--fade); }
-.badge .pill { display: inline-flex; align-items: center; gap: 4px; height: var(--pill); padding: 0 7px; border-radius: 99px; background: var(--hover);
-  font: 600 11px/1 var(--round); font-variant-numeric: tabular-nums; white-space: nowrap;
+.badge .pill { display: inline-flex; align-items: center; gap: 4px; height: var(--pill); padding: 0 2px 0 4px; border-radius: 6px;
+  font: 500 12px/1 var(--round); font-variant-numeric: tabular-nums; white-space: nowrap;
   transition: transform 120ms var(--ease-out); }
 .badge:active .pill { transform: scale(0.97); }
-.badge .chev { width: 8px; height: 8px; margin-right: -2px; flex: none; transition: transform var(--sub-out) var(--ease-out); }
+.badge .chev { width: 8px; height: 8px; flex: none; transition: transform var(--sub-out) var(--ease-out); }
 .badge[aria-expanded="true"] .chev { transform: rotate(90deg); transition-duration: var(--sub-in); }
-.task:has(> .row.sel) > .badge .pill { background: var(--side); }
+.badge[aria-expanded="true"] .pill { color: var(--ink); }
 @media (hover: hover) and (pointer: fine) {
-  .badge:hover .pill { color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-2); }
+  .badge:hover .pill { color: var(--ink); background: var(--press); }
 }
 
 .subs { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--sub-out) var(--ease-out); }
 .subs.open { grid-template-rows: 1fr; transition-duration: var(--sub-in); }
-.subs-in { min-height: 0; overflow: hidden; margin-left: 16px; padding-left: 13px; border-left: 1px solid var(--line-2);
+.subs-in { min-height: 0; overflow: hidden; margin-left: 15px; padding-left: 13px; border-left: 1px solid var(--line-2);
   opacity: 0; transform: translateY(-4px); visibility: hidden;
   transition: opacity var(--sub-out) var(--ease-out), transform var(--sub-out) var(--ease-out), visibility 0s var(--sub-out); }
 .subs-in::after { content: ""; display: block; height: 3px; }
@@ -65,16 +65,16 @@
 @media (prefers-reduced-motion: reduce) {
   .subs, .badge .chev { transition: none; }
   .sub { transition-property: opacity; }
-  .subs-in, .subs.open > .subs-in, .subcard { transform: none; }
+  .subs-in, .subs.open > .subs-in, .subcard, .badge:active .pill { transform: none; }
 }
 @media (pointer: coarse) {
   .task { --hit: 44px; }
   .task > .badge { min-width: 44px; }
 }
 @media (max-width: 720px) {
-  .task { --mid: 20px; --pill: 22px; }
+  .task { --mid: 20.13px; --pill: 22px; }
   .task .slot { width: 84px; }
-  .badge .pill { padding: 0 9px; font-size: 12px; }
+  .badge .pill { padding: 0 3px 0 6px; font-size: 13px; }
   .sub-in { height: 30px; font-size: 13.5px; }
   .sub .el { font-size: 12.5px; }
 }

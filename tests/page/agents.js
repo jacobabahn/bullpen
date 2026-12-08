@@ -120,7 +120,7 @@ module.exports = {
     t.is("a line that ends goes at once", await v.count(`${TASK()} .sub`), 1);
   },
 
-  "The badge is in sight on its row, clear of the title, light and dark, wide and on a phone; on a touch screen its whole 44 px press is in its row": async (t) => {
+  "The badge is in sight on its row, clear of the title, in the age's ink with no fill, light and dark, wide and on a phone; on a touch screen its whole 44 px press is in its row": async (t) => {
     for (const [size, theme, touch] of [["wide", "light", false], ["wide", "dark", false], ["tablet", "light", true], ["phone", "light", true], ["narrow", "dark", true]]) {
       const v = await t.open("", { size, theme, fleet: withAgents([PROVIDER, TOOLS]) });
       const got = await v.run(([s, row, touch]) => {
@@ -129,11 +129,11 @@ module.exports = {
         const box = b.getBoundingClientRect(), pill = b.querySelector(".pill").getBoundingClientRect();
         const r = document.querySelector(row).getBoundingClientRect(), t = document.querySelector(row).querySelector(".t").getBoundingClientRect();
         const line = parseFloat(getComputedStyle(document.querySelector(row).querySelector(".t")).lineHeight);
-        const side = getComputedStyle(document.getElementById("side")).backgroundColor;
+        const pst = getComputedStyle(b.querySelector(".pill")), age = getComputedStyle(document.querySelector(row).querySelector(".age"));
         const corners = [[box.left + 2, box.top + 2], [box.right - 2, box.top + 2], [box.left + 2, box.bottom - 2], [box.right - 2, box.bottom - 2]];
         return { inRow: box.top >= r.top && box.bottom <= r.bottom && box.right <= r.right, clear: pill.left >= t.right,
           onFirstLine: Math.abs((pill.top + pill.bottom) / 2 - (t.top + line / 2)) <= 1.5,
-          seen: getComputedStyle(b.querySelector(".pill")).backgroundColor !== side,
+          seen: pst.color === age.color && pst.backgroundColor === "rgba(0, 0, 0, 0)",
           press: touch ? Math.min(box.width, box.height) >= 44 && corners.every(([x, y]) => b.contains(document.elementFromPoint(x, y))) : true };
       }, [badge(), rowOf("BP-34"), touch]);
       t.is(`${size}, ${theme}`, got, { inRow: true, clear: true, onFirstLine: true, seen: true, press: true });
