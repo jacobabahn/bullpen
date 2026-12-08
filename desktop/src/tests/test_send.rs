@@ -145,6 +145,52 @@ fn its_item_takes_its_place_but_not_one_there_before() {
     assert!(sends.of(1).is_none(), "done with, it's forgotten");
 }
 
+fn sent(sends: &mut Sends, t: &Target, words: &[&str], items: &[Value]) {
+    for w in words {
+        sends.put(tell(t, w), Some(items), 0.0, 0.0);
+    }
+    for n in 1..=words.len() as u64 {
+        let turn = sends.list.iter().find(|s| s.n == n).unwrap().turn;
+        sends.answered(n, turn, ok("sent to OR-1"), 1.0);
+    }
+}
+
+fn left(sends: &Sends, t: &Target) -> Vec<String> {
+    sends.bubbles(t, 2.0).iter().map(|s| s.text.clone()).collect()
+}
+
+#[test]
+fn an_item_taken_in_as_one_takes_a_bubble_a_line() {
+    let mut sends = Sends::default();
+    let t = target("OR-1");
+    sent(&mut sends, &t, &["first", "second", "third"], &[]);
+    sends.settle(&t, &[you("merged", "first\nsecond")], 2.0);
+    assert_eq!(left(&sends, &t), ["third"]);
+}
+
+#[test]
+fn two_sends_of_the_same_words_take_a_line_each() {
+    let mut sends = Sends::default();
+    let t = target("OR-1");
+    sent(&mut sends, &t, &["same", "same", "other"], &[]);
+    sends.settle(&t, &[you("merged", "same\nlast")], 2.0);
+    assert_eq!(left(&sends, &t), ["same", "other"], "one line, one bubble");
+    sends.settle(&t, &[you("merged", "same\n same ")], 2.0);
+    assert_eq!(left(&sends, &t), ["other"]);
+}
+
+#[test]
+fn an_item_that_is_one_sends_whole_has_no_line_for_another() {
+    let mut sends = Sends::default();
+    let t = target("OR-1");
+    sent(&mut sends, &t, &["same", "same"], &[]);
+    sends.settle(&t, &[you("one", "same")], 2.0);
+    assert_eq!(left(&sends, &t), ["same"]);
+    assert_eq!(places_in(&you("x", "a\nb\na"), "a"), [Some(0), Some(2)]);
+    assert_eq!(places_in(&you("x", "a b"), "a  b"), [None]);
+    assert!(places_in(&json!({"kind": "said", "text": "a\nb"}), "a").is_empty());
+}
+
 #[test]
 fn one_sent_whose_item_never_comes_goes_in_a_while() {
     let mut sends = Sends::default();

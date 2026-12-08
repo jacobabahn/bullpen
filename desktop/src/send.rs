@@ -48,6 +48,7 @@ pub enum State {
 struct Item {
     id: String,
     queued: bool,
+    line: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -375,23 +376,30 @@ impl Sends {
         if self.list[i].item.is_some() {
             return true;
         }
-        let others: HashSet<String> = mine
-            .iter()
-            .filter_map(|&j| self.list[j].item.as_ref().map(|it| it.id.clone()))
-            .collect();
+        let others: Vec<Item> = mine.iter().filter_map(|&j| self.list[j].item.clone()).collect();
         let s = &self.list[i];
-        let own = own_items(items, &s.text).find(|item| {
+        let fresh = |item: &Value| {
             let id = s_id(item);
-            !others.contains(&id)
-                && match &s.before {
-                    Some(before) => !before.contains(&id),
-                    None => stamp(&s_id_at(item)).is_none_or(|at| at >= s.wall - APART),
-                }
+            match &s.before {
+                Some(before) => !before.contains(&id),
+                None => stamp(&s_id_at(item)).is_none_or(|at| at >= s.wall - APART),
+            }
+        };
+        let free = |id: &str, line: Option<usize>| {
+            !others
+                .iter()
+                .any(|o| o.id == id && (o.line == line || o.line.is_none() || line.is_none()))
+        };
+        let own = items.iter().filter(|item| fresh(item)).find_map(|item| {
+            let id = s_id(item);
+            let line = places_in(item, &s.text).into_iter().find(|&line| free(&id, line))?;
+            Some((item, line))
         });
-        let Some(own) = own else { return false };
+        let Some((own, line)) = own else { return false };
         let item = Item {
             id: s_id(own),
             queued: own["kind"] == "queued",
+            line,
         };
         self.list[i].item = Some(item);
         true
@@ -471,10 +479,22 @@ fn queued_here(list: &[Send], target: &Target, items: Option<&[Value]>) -> usize
 }
 
 fn own_items<'a>(items: &'a [Value], text: &'a str) -> impl Iterator<Item = &'a Value> + 'a {
-    items
-        .iter()
-        .filter(|i| OWN.contains(&i["kind"].as_str().unwrap_or("")))
-        .filter(move |i| is_of(i, text))
+    items.iter().filter(move |i| !places_in(i, text).is_empty())
+}
+
+pub fn places_in(item: &Value, text: &str) -> Vec<Option<usize>> {
+    if !OWN.contains(&item["kind"].as_str().unwrap_or("")) {
+        return vec![];
+    }
+    if is_of(item, text) {
+        return vec![None];
+    }
+    let lines: Vec<String> = s(&item["text"]).split('\n').map(squash).collect();
+    let want = squash(text);
+    if lines.len() < 2 {
+        return vec![];
+    }
+    (0..lines.len()).filter(|&n| lines[n] == want).map(Some).collect()
 }
 
 fn is_of(item: &Value, text: &str) -> bool {
