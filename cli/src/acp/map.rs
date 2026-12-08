@@ -5,7 +5,10 @@
 //! turn's end. The mirror notes the turn it last sent (`sent`, the offset that turn
 //! starts at) and the last catch-up (`caught_up`, the offset it reached), so it sends each
 //! once. Several `bullpen acp` processes and mirror jobs write it at once: each change
-//! reads it again under `t3.lock` and sets only its own fields (ADR 0001).
+//! reads it again under `t3.lock` and sets only its own fields (ADR 0001). A mirror job
+//! holds its agent's own lock (`t3-ID.lock`) from reading its entry, through `t3`, to
+//! noting what it made or sent, so two jobs for one agent never both start a thread or
+//! send a turn; `t3.lock` is never held across `t3`, as the run `t3` starts takes it.
 
 use bullpen_core::json::{read_obj, s, write_obj, Obj};
 use bullpen_core::Repo;
@@ -18,6 +21,10 @@ pub fn path(repo: &Repo) -> PathBuf {
 
 fn lock_path(repo: &Repo) -> PathBuf {
     repo.dir.join("t3.lock")
+}
+
+pub fn hold(repo: &Repo, id: &str) -> Option<std::fs::File> {
+    bullpen_core::lock::lock(&repo.dir.join(format!("t3-{id}.lock"))).ok()
 }
 
 pub fn agents(repo: &Repo) -> Obj {

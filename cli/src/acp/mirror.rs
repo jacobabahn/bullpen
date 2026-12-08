@@ -169,6 +169,9 @@ pub fn mirror(repo: &Repo, id: &str, projects: &Path, working: bool) {
     let Some(a) = agent::named(repo, id) else {
         return;
     };
+    let Some(_held) = map::hold(repo, id) else {
+        return;
+    };
     let made = match s(&map::entry(repo, id), "thread") {
         "" if a.closed => return,
         "" => match start(repo, &a) {

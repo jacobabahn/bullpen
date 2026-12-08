@@ -92,6 +92,29 @@ class MirrorTest(AcpTest):
         self.bp("_mirror", "--all")
         self.assertEqual(len(self.sends()), 1, "no catch-up while the turn's own run is still to come")
 
+    def together(self, tid):
+        """Two mirror jobs for tid at once, against a T3 that takes a second a call."""
+        (self.fake / "t3_slow").write_text("1")
+        jobs = [subprocess.Popen([str(BULLPEN), "_mirror", tid], cwd=self.repo, env=self.env,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                                 pass_fds=(self.held,)) for _ in range(2)]
+        for j in jobs:
+            _, err = j.communicate(timeout=60)
+            self.assertEqual(j.returncode, 0, err)
+
+    def test_two_jobs_for_one_agent_at_once_start_one_thread_and_send_a_turn_once(self):
+        tid, _ = self.worker()
+        self.write(tid, *turn(1, "Coordinator: go", end=False))
+        next((self.tmp / "state").rglob("t3.json")).write_text(json.dumps({"agents": {}}))
+        before = len(self.t3_calls())
+        self.together(tid)
+        calls = [c[:2] + [c[3]] for c in self.t3_calls()[before:]]
+        self.assertEqual(calls, [["thread", "start", f"[bullpen attach {tid}]"],
+                                 ["thread", "send", f"[bullpen {tid}] coordinator: go"]])
+        self.write(tid, stop("stop1"), *turn(2, "Coordinator: again", end=False))
+        self.together(tid)
+        self.assertEqual(self.sends()[1:], [f"[bullpen {tid}] coordinator: again"])
+
     def test_while_t3_is_away_nothing_waits_and_its_return_catches_up(self):
         """T3 back, its provider check starts `bullpen acp`, which makes the threads missing;
         turns missed with none going on get one catch-up, sent once."""

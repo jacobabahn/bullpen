@@ -3,7 +3,8 @@
 //! file history, cost, the per-launch owner records), sidechains, meta notes, thinking
 //! and any record type this doesn't know say nothing, and a line that isn't JSON is
 //! skipped, never an error. The Stop hook's summary (`stop_hook_summary`) says only that
-//! the turn ended (`Stopped`): Claude Code doesn't always write the turn's length. docs/prd/web.md's "Transcripts into chat" has the table.
+//! the turn ended (`Stopped`): Claude Code doesn't always write the turn's length.
+//! docs/prd/web.md's "Transcripts into chat" has the table.
 
 use serde_json::{Map, Value};
 
