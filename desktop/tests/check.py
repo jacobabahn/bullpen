@@ -14,6 +14,7 @@ import re
 import tempfile
 from pathlib import Path
 
+from check_agents import agents
 from check_keys import gone_row, jumping, question_keys, sidebar_keys, tour_side
 from check_news import news
 from check_tour import tour_dark, touring, writing
@@ -80,6 +81,7 @@ def main():
         gone_row(tmp)
         tour_side(tmp)
         news(tmp)
+        agents(tmp)
     if FAILED:
         raise SystemExit(f"{len(FAILED)} failed")
 

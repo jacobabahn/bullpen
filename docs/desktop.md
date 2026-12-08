@@ -107,6 +107,21 @@ What the page's sidebar has, drawn the same way:
   when it waits on you (a ready one's risk first) or on another task ("Waits on BP-16"),
   without the board's keys; a working one says nothing there. What needs you is on the amber
   wash, what stopped on the red, each with an edge over the line.
+- **A working task's sub-agents** (the snapshot's `agents`; [subagents.md](subagents.md)) are
+  a badge in its age's place ("2 agents" and a chevron, on the hover fill, the sidebar's
+  colour when the row is open), in a slot 74 pt wide that every working row keeps, so its
+  title wraps the same with them or without. Pressed, or Enter or Space once Tab reaches it,
+  the badge opens an indented line a sub-agent under the task (its working mark, its role,
+  what it does now, how long it has run), and again closes them, without opening the chat;
+  what's open is kept while the app runs and forgotten once none run. The lines open in
+  200 ms and close in 160 (none from the keys). While they're closed, the pointer resting
+  400 ms on the badge shows its card under the pill (over it when there's no room): "2 agents
+  on BP-34 · working 18m", then a line a sub-agent with its time counting on each second. It
+  shows at once on keyboard focus, and on a neighbour's badge while one shows or for 300 ms
+  after; it goes on a press, Esc, the pointer leaving, the focus going, the last sub-agent
+  ending, or the pill scrolled out of the list. It's the badge's description to a screen
+  reader, and grows from the pill in 150 ms, going in 100. `agents.rs` holds what's open and
+  when the card shows, `agents_view.rs` draws them.
 - **Done**, at the end of a section's tasks, is a line that folds, with its count; opened,
   the tasks closed lately, newest first.
 - **Quiet**, at the end: the sections whose coordinator is gone with nothing waiting on
@@ -187,7 +202,10 @@ can be used side by side:
 - **Its bubble** shows at once ("On its way…"), and goes when the chat has the message as an
   item: one with its words that wasn't there when it was sent (nor in the older items read
   after), or, sent before the chat was read, one no more than 5 seconds older than the send
-  by its time. One taken but never seen
+  by its time. Antigravity takes in the messages typed while it works as one item, a line
+  each: each line of such an item takes one bubble's place, the bubble keeping its line, so
+  two sends of the same words never take one line (`sends.js`'s `placesIn`). One taken but
+  never seen
   goes after 5 minutes (a slash command), or an hour when the answer said it waits to be
   typed (a coordinator with something half-typed). An agent's messages go one at a time,
   in the order sent. One sent while the agent works is its `queued` item (which can come
@@ -499,7 +517,8 @@ the app builds for X11 only; it stays, as Rune's README lists it.
   fast the list scrolls near its edges, a snapshot heard during a drag, what's kept and read
   back, merging a
   chat's items, news lines' shapes (a digest, each kind, the details from a line's end, IDs, code and paths, a quote), which IDs
-  link and what a copy of a card gives, a quote's more and less, a pasted part, a call in words, a
+  link and what a copy of a card gives, a quote's more and less, a task's sub-agents (read from
+  the snapshot, the card's words, when its card shows and goes, what's forgotten), a pasted part, a call in words, a
   time said as the page says it, a question's answer, the stream's address, the generations, what's sent and when (one at a time,
   refused, unknown, Retry, Edit, its item), a prompt's presses, a POST's `Origin`, each
   state's action, the questions, an action's run to its `done` (another's, one before its
@@ -535,7 +554,11 @@ the app builds for X11 only; it stays, as Rune's README lists it.
   row's mark, tag, words, details and links, light and dark, the ID's hand and the task's
   chat it opens, and no hand and nothing opened over "bullpen" or the words after the ID; a
   quote cut to 4 lines, more and less; a pasted text's chip, a chat found by its title, an error, a
-  question answered, a tool line running) and the brief's pill,
+  question answered, a tool line running) and the brief's pill, a task's sub-agents
+  (`desktop/tests/check_agents.py`, `standin.py --agents`, OR-12's starting and ending: the
+  badge in its slot, its lines by a press, Enter and Space, the card after 400 ms and at once
+  within 300, its place and colours light and dark, its time counting, Esc, a count going
+  down, the badge gone and back closed),
   presses a prompt's option and answers a coordinator's question, checks each state's
   strip and `⋯`, opens and closes the menu, asks and cancels, accepts with `a`, closes,
   starts, resumes, drops, is refused and drops anyway, watches the running state, takes the
@@ -581,7 +604,7 @@ columns of BP-335 and BP-336 came and were reverted (BP-337, BP-338), so they ar
 
 These can be taken now:
 
-- **A task's sub-agents: the badge and its lines.** The app: nothing; the snapshot's
+- ~~**A task's sub-agents: the badge and its lines.** The app: nothing; the snapshot's
   `agents` isn't read (`model.rs`). The page (`agents.js`, `agents.css` and the row in `side.js`;
   [subagents.md](subagents.md)): a working task with sub-agents running has a badge ("2
   agents" and a chevron) in its age's place, so the title wraps the same. Pressed, or Enter
@@ -591,8 +614,8 @@ These can be taken now:
   200 ms and close in 160 (none from the keys, only a fade with reduced motion); one that
   ends fades out. The server has them already (`web/src/subagents.rs`). About 600: the model
   (60), the badge and lines in a module of their own (250), tests (120), the stand-in's
-  `agents` and a headless check (170).
-- **A task's sub-agents: the card on hover.** The page (`subcard.js`): while the lines are
+  `agents` and a headless check (170).~~ (SUBS)
+- ~~**A task's sub-agents: the card on hover.** The page (`subcard.js`): while the lines are
   closed, the pointer resting 400 ms on the badge (never a touch) shows a card under the
   badge's pill, or over it when there's no room, kept 8 px inside the window: "2 agents on
   BP-34 · working 18m", then a line a sub-agent with its time counting on each second. It
@@ -600,13 +623,13 @@ These can be taken now:
   after; it goes on a press, Esc, the pointer leaving, the focus going, the last sub-agent
   ending, or the pill scrolled out of the list. It's the badge's description to a screen
   reader, and grows from the pill in 150 ms, going in 100. About 400, on rune-kit's
-  `HoverCard` or `El::anchored` (as the `⋯` menu is), with the page's 400 ms of its own.
-- **Antigravity's messages taken in as one.** The app (`send.rs`'s `claim` and `is_of`): a
+  `HoverCard` or `El::anchored` (as the `⋯` menu is), with the page's 400 ms of its own.~~ (SUBS)
+- ~~**Antigravity's messages taken in as one.** The app (`send.rs`'s `claim` and `is_of`): a
   sent message's bubble goes when an item has its words. Antigravity takes in the messages
   typed while it works as one item, a line each, so their bubbles stay until their 5
   minutes (or hour) are up. The page (`sends.js`'s `placesIn` and `claim`): each line of
   such an item takes one bubble's place, the bubble's `item` keeping its line (-1 for all of
-  it), so two sends never take one line. About 120.
+  it), so two sends never take one line. About 120.~~ (e953fcf)
 - **Scroll bars that show only while their box scrolls.** The app: no scroll bars at all
   (Rune's `El::scroll` draws none; rune-kit's `scroll_bar` does). The page (`bars.js`, the
   bars in `app.css`; What scrolls in [web.md](web.md#the-page)): where the system would show

@@ -4,7 +4,8 @@
 /api/tour/{repo}/{id}[?step=N], /events) in the shapes the server sends (web/src/fleet.rs,
 web/src/chat.rs, web/src/diff.rs, web/src/act_routes.rs, web/src/events.rs), with
 made-up content (`--calm`: a snapshot where nothing needs you; `--moved`: one where a coordinator
-has gone, one has a new number and one is new), and the POSTs it sends
+has gone, one has a new number and one is new; `--agents`: OR-12 stays working, its sub-agents
+starting and ending as the seconds go), and the POSTs it sends
 (/api/act/{repo}/{id}/{tell|reply|answer|accept|start|resume|drop|tour|send|comment|uncomment|place}). On /events it sends the
 snapshot, then, watching a chat, a working line, a new item, a changed tool line and a
 snapshot where a task became ready (and LR-5's drop asks in other words); watching OR-14, the prompt it's at; watching OR-15, the
@@ -25,7 +26,7 @@ taken comes back to every stream watching its chat as a `you` item, and one with
 is queued first, as an agent that works queues it. Every request's method
 and path goes to stdout, a POST's with its body and those headers as JSON after it.
 
-    python3 desktop/tests/standin.py PORT [--calm | --moved]
+    python3 desktop/tests/standin.py PORT [--calm | --moved | --agents]
 """
 
 import json
@@ -38,6 +39,8 @@ from urllib.parse import parse_qs, unquote, urlsplit
 STAMP = "2026-06-10T10:00:00Z"
 CALM = False
 MOVED = False
+AGENTS = False
+BEGUN = time.time()
 SUGGESTION = "Run the tests again"
 SLOW = {"accept", "start", "resume", "drop", "tour", "send"}
 MOVES = {"accept": ("done", "Accepted."), "start": ("working", ""), "resume": ("working", ""), "drop": ("dropped", "Dropped."),
@@ -91,6 +94,12 @@ def reworded(t, later):
     return t
 
 
+def with_agents(t):
+    if AGENTS and agents_now():
+        t["agents"] = agents_now()
+    return t
+
+
 def coordinator(cid, word, group="active", text="", block=None, since=0):
     return {"id": cid, "block": block or f"b-{cid}-{word}", "session": "s", "alive": word != "gone", "word": word,
             "state": word, "text": text, "at": time.time() - since, "group": group, "chat": None}
@@ -118,18 +127,31 @@ PROMPT = {"who": "worker", "question": "Do you want to proceed?", "id": "a1b2c3"
           "asked": ["Bash command", "ls rows/", "List the rows"], "review": False, "draft": False}
 
 
+def agents_now():
+    """`--agents`: OR-12's sub-agents, as they start and end: two for 8 seconds, then one, then
+    none from 11 seconds, then one started again from 13."""
+    provider = {"id": "t1", "role": "Provider", "kind": "general-purpose", "at": ago(150), "doing": "Editing model.rs"}
+    tools = {"id": "t2", "role": "Tools", "kind": "general-purpose", "at": ago(75), "doing": "Running clippy"}
+    again = {"id": "t3", "role": "Docs", "kind": "general-purpose", "at": ago(5), "doing": "Reading docs/web.md"}
+    ran = time.time() - BEGUN
+    return [provider, tools] if ran < 8 else [tools] if ran < 11 else [] if ran < 13 else [again]
+
+
 def fleet(later=False):
     if CALM:
         return calm()
     if MOVED:
         return moved()
+    if AGENTS:
+        later = False
     harvest = ("ready", "Local branch b. Low risk.", "needs") if later else ("working", "Running cd /src/orchard && make", "active")
     return {"repos": [
         repo("orchard", [coordinator("c1", "working", block="b-orchard")], [
             task("OR-14", "needs", "Pick the apple varieties to list", "Needs you (permission): Bash command: ls", "needs", since=420),
             asking(task("OR-16", "needs", "Weigh the crates", "Your coordinator asks: kilograms or pounds?", "needs", since=30),
                    "Kilograms or pounds for the crates?"),
-            task("OR-12", harvest[0], "Export the season's harvest as a spreadsheet, one sheet for each row of trees", harvest[1], harvest[2]),
+            with_agents(task("OR-12", harvest[0], "Export the season's harvest as a spreadsheet, one sheet for each row of trees",
+                             harvest[1], harvest[2], since=1080 if AGENTS else 0)),
             task("OR-15", "review", "Name the orchard's rows", "Full review on round 1 of 2.", "active", since=7200),
             task("OR-9", "done", "Count the crates", "Accepted. Merged into main.", "done", since=86400),
         ]),
@@ -569,9 +591,13 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(0.5)
                 send("fleet", fleet(later=True))
             quiet = 0.0
+            phase = [a["id"] for a in agents_now()] if AGENTS else None
             while True:
                 time.sleep(0.1)
                 quiet += 0.1
+                if AGENTS and [a["id"] for a in agents_now()] != phase:
+                    phase = [a["id"] for a in agents_now()]
+                    send("fleet", fleet())
                 with SENT_LOCK:
                     new, told = SENT[told:], len(SENT)
                 items = [item for to, item in new if to == chat]
@@ -597,6 +623,7 @@ if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
     CALM = "--calm" in sys.argv
     MOVED = "--moved" in sys.argv
+    AGENTS = "--agents" in sys.argv
     TOURS.update(tours())
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.daemon_threads = True

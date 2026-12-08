@@ -3,6 +3,8 @@
 //! both kept up to date by the server's event stream (docs/desktop.md).
 
 mod acts;
+mod agents;
+mod agents_view;
 mod app;
 mod carry;
 mod chat;
@@ -74,6 +76,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(under(side::view(s, &p, cx.titlebar_inset(), window)))
         .child(under(chat::view(s, &p, kit)))
         .children(strip::overlays(s, &p).into_iter().map(under))
+        .children(agents_view::card(s, &p, window).map(under))
         .children(jump_view::view(s, &p, (window, height)))
         .children(keylist::view(s, &p, (window, height)))
 }

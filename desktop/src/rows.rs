@@ -3,7 +3,8 @@
 //! tasks (with the counts of what's hidden), which stays at the top while its tasks go
 //! under it; its tasks on a line they hang from, each with its mark, its ID and title (two
 //! lines at most; the ID never gives way), its age, and its words when it waits on the
-//! person; and the tasks closed lately behind a Done line.
+//! person, or a working one's sub-agents (agents_view.rs); and the tasks closed lately behind a
+//! Done line.
 
 use std::f32::consts::FRAC_PI_2;
 
@@ -38,7 +39,7 @@ pub fn section(s: &App, i: usize, sec: &Section, p: &Pal) -> El {
             .border_sides([0.0, 0.0, 0.0, 1.5], p.line2)
             .border_layout();
         for r in &sec.tasks {
-            nest = nest.child(task(s, r, p));
+            nest = nest.child(task(s, r, p)).children(crate::agents_view::lines(s, r, p));
         }
         if !sec.done.is_empty() {
             let done_open = s.fold.done_open(sec);
@@ -289,7 +290,11 @@ fn task(s: &App, r: &Row, p: &Pal) -> El {
             .gap(8.0)
             .items_start()
             .child(title(r, p).grow(1.0).shrink().min_w(0.0))
-            .child(age(r, p).mt(1.5)),
+            .child(if r.works() {
+                crate::agents_view::slot(s, r, p)
+            } else {
+                age(r, p).mt(1.5)
+            }),
     );
     if let Some(words) = words(r, if wash { p.ink } else { p.ink2 }, p) {
         tx = tx.child(words.mt(2.0));
@@ -321,7 +326,7 @@ fn title(r: &Row, p: &Pal) -> El {
         .max_lines(2)
 }
 
-fn age(r: &Row, p: &Pal) -> El {
+pub fn age(r: &Row, p: &Pal) -> El {
     let now = wall_now();
     let waits = if r.target.is_coordinator() { "blocked" } else { "needs" };
     let over = r.status == waits && r.since > 0.0 && now - r.since > OVERDUE;

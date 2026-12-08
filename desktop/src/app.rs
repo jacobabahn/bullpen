@@ -13,6 +13,7 @@ use rune_kit::Kit;
 use serde_json::Value;
 
 use crate::acts::Acts;
+use crate::agents::Subs;
 use crate::carry::{Hand, tick};
 use crate::diff::Diff;
 use crate::fold::Fold;
@@ -87,6 +88,7 @@ pub struct App {
     pub list: List,
     pub side_was: Option<(String, Option<String>)>,
     pub news: Quotes,
+    pub subs: Subs,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -139,6 +141,7 @@ impl App {
             list: List::default(),
             side_was: None,
             news: Quotes::default(),
+            subs: Subs::default(),
         }
     }
 
@@ -302,6 +305,7 @@ impl App {
                     self.acts.seen(row.as_ref(), entry.as_ref(), clock);
                     self.tour_fleet();
                 }
+                crate::agents_view::heard_fleet(&mut self.subs, &self.fleet, clock);
                 self.heard_fleet();
                 true
             }
@@ -650,6 +654,7 @@ pub fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
         | aged(s, clock, tx)
         | tick(s, clock, tx)
         | acted(s, clock, tx)
+        | crate::agents_view::poll(s, clock, tx)
 }
 
 fn acted(s: &mut App, clock: f64, tx: &mut Tx) -> bool {

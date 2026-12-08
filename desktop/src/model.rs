@@ -1,5 +1,5 @@
-//! The app's data, from the server's JSON: the snapshot's rows (a coordinator, a task; the
-//! sidebar's sections of them are sections.rs's), and a chat's items merged by their `id` as
+//! The app's data, from the server's JSON: the snapshot's rows (a coordinator, a task with its
+//! running sub-agents; the sidebar's sections of them are sections.rs's), and a chat's items merged by their `id` as
 //! `chat` events bring new and changed ones.
 
 use serde_json::Value;
@@ -56,6 +56,15 @@ pub struct Row {
     pub risk: Option<Risk>,
     pub coordinator: String,
     pub block: String,
+    pub agents: Vec<Agent>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Agent {
+    pub id: String,
+    pub role: String,
+    pub doing: String,
+    pub at: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -108,6 +117,7 @@ pub fn coordinator_row(repo: &str, c: &Value) -> Row {
         risk: None,
         coordinator: String::new(),
         block: s(&c["block"]),
+        agents: vec![],
     }
 }
 
@@ -151,6 +161,16 @@ pub fn task_row(repo: &str, t: &Value) -> Row {
         }),
         coordinator: s(&task["coordinator"]),
         block: String::new(),
+        agents: arr(&t["agents"]).iter().map(agent).collect(),
+    }
+}
+
+fn agent(a: &Value) -> Agent {
+    Agent {
+        id: s(&a["id"]),
+        role: s(&a["role"]),
+        doing: s(&a["doing"]),
+        at: a["at"].as_str().and_then(crate::words::seconds_of).unwrap_or(0.0),
     }
 }
 

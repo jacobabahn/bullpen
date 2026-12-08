@@ -18,6 +18,7 @@ fn row(status: &str, group: &str, words: &str) -> Row {
         risk: None,
         coordinator: String::new(),
         block: String::new(),
+        agents: vec![],
     }
 }
 
