@@ -18,7 +18,7 @@ use crate::build::rebuild_merged_into;
 use crate::chief::gate::{gate, Act, Go};
 use crate::close::{close, close_task};
 use crate::guide::tell_guide_changes;
-use crate::keys::{keys_hash, KEYS_CHANGED};
+use crate::keys::{keys_changed_news_and_board_line, keys_hash, reload_changed_keys};
 use crate::modes::{after_merge, merge, task_base_ref};
 use crate::news::kind::Kind;
 use crate::news::{accepted_news, news, wake, Opts};
@@ -190,16 +190,15 @@ fn accepted(
             Box::new(|| {
                 if keys_hash() != keys {
                     // last: the line the board shows
-                    let everyone = Opts {
-                        everyone: true,
-                        ..Opts::default()
-                    };
-                    // the board's line, and for a coordinator, whose it is to do
-                    let line =
-                        "Keys changed: tell the person to run `rex config reload` (the cmd+; keys run the old ones \
-                                until then)";
-                    news(repo, t, Kind::Keys, line, everyone)?;
-                    println!("{KEYS_CHANGED}");
+                    let (tell, board) = keys_changed_news_and_board_line(&reload_changed_keys());
+                    if let Some(line) = tell {
+                        let everyone = Opts {
+                            everyone: true,
+                            ..Opts::default()
+                        };
+                        news(repo, t, Kind::Keys, &line, everyone)?;
+                    }
+                    println!("{board}");
                 }
                 Ok(())
             }),

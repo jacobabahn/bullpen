@@ -247,6 +247,8 @@ class BoardBuildTest(unittest.TestCase):
     def test_an_accept_that_changes_the_keys_says_to_reload_once(self):
         self.bp("build")
         self.bp("config", "--review", "off")
+        self.bp("keys", "--install")  # the config loads these keys, but a test's Rex is never reloaded
+        reloads = self.rex_calls().count(["config", "reload"])
         tid = self.start_task()
         wt = Path(self.show(tid)["worktree"])
         with (wt / "lua" / "keys.lua").open("a") as f:
@@ -257,6 +259,7 @@ class BoardBuildTest(unittest.TestCase):
         self.assertEqual(out.splitlines()[-1], "Keys changed: run `rex config reload`")  # the board's line
         self.assertEqual(self.news_log().count("Keys changed: tell the person to run `rex config reload` "
                                                "(the cmd+; keys run the old ones until then)"), 1)
+        self.assertEqual(self.rex_calls().count(["config", "reload"]), reloads)
         # an accept that leaves keys.lua be says nothing of it
         self.bp("add", "Other", "--brief", "x")
         self.bp("start", "BP-2")

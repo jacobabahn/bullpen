@@ -1,12 +1,14 @@
 //! bullpen's key bindings in the Rex config: the line that loads
-//! lua/keys.lua, `keys --install` adding it, and the hash accept checks to say that
-//! keys.lua changed.
+//! lua/keys.lua, `keys --install` adding it, and the hash accept checks to reload Rex's
+//! config (or say to) when keys.lua changed.
 
 use crate::args::{flag, Arg, Args};
+use crate::build::no_build;
 use bullpen_core::paths::{home, resolve, rex, self_bin, state, user_home};
 use bullpen_core::proc::{file_hash, which};
 use bullpen_core::text::strip;
 use bullpen_core::{fail, Fail, Res};
+use std::ffi::OsStr;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -132,8 +134,7 @@ fn install_keys() -> Res<()> {
         Err(e) => return Err(e.into()),
     };
     let found = keys_in_config(&text);
-    let ours = resolve(&keys_lua());
-    if found.iter().any(|f| resolve(&expanduser(f)) == ours) {
+    if loads(&text, &keys_lua()) {
         println!("already in {}", path.display());
     } else if let Some(other) = found.first() {
         return fail(format!(
@@ -163,14 +164,76 @@ fn install_keys() -> Res<()> {
     if which(&rex()).is_none() {
         return fail("rex isn't on PATH: run `rex config reload` once it is");
     }
-    let p = crate::rex::reload_config()?;
-    if !p.ok() {
-        let said = strip(if p.stderr.is_empty() { &p.stdout } else { &p.stderr });
-        let said = if said.is_empty() { "it said nothing" } else { said };
-        return Err(Fail(format!("`rex config reload` failed: {said}")));
-    }
+    reload().map_err(|said| Fail(format!("`rex config reload` failed: {said}")))?;
     println!("Rex config reloaded: the cmd+; keys work now");
     Ok(())
+}
+
+fn loads(text: &str, keys: &Path) -> bool {
+    let ours = resolve(keys);
+    keys_in_config(text).iter().any(|f| resolve(&expanduser(f)) == ours)
+}
+
+fn reload() -> Result<(), String> {
+    let p = crate::rex::reload_config().map_err(|e| e.0)?;
+    if p.ok() {
+        return Ok(());
+    }
+    let said = strip(if p.stderr.is_empty() { &p.stdout } else { &p.stderr });
+    Err(if said.is_empty() { "it said nothing" } else { said }.to_string())
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Reload {
+    Done,
+    LeftToYou,
+    Failed(String),
+}
+
+pub fn reload_changed_keys() -> Reload {
+    let config = std::fs::read(rex_config_path()).unwrap_or_default();
+    let mine = std::env::var_os("BULLPEN_REX");
+    if !reaches_the_persons_rex(
+        mine.as_deref(),
+        no_build(),
+        &String::from_utf8_lossy(&config),
+        &keys_lua(),
+    ) {
+        return Reload::LeftToYou;
+    }
+    if which(&rex()).is_none() || !crate::rex::server_status().is_ok_and(|p| p.ok()) {
+        return Reload::LeftToYou;
+    }
+    match reload() {
+        Ok(()) => Reload::Done,
+        Err(said) => Reload::Failed(said),
+    }
+}
+
+fn reaches_the_persons_rex(bullpen_rex: Option<&OsStr>, fixture: bool, config: &str, keys: &Path) -> bool {
+    bullpen_rex.is_none_or(OsStr::is_empty) && !fixture && loads(config, keys)
+}
+
+pub fn keys_changed_news_and_board_line(r: &Reload) -> (Option<String>, String) {
+    const OLD: &str = "(the cmd+; keys run the old ones until then)";
+    match r {
+        Reload::Done => (
+            None,
+            "Keys changed: Rex's config was reloaded, so the cmd+; keys run the new ones".into(),
+        ),
+        Reload::LeftToYou => (
+            Some(format!(
+                "Keys changed: tell the person to run `rex config reload` {OLD}"
+            )),
+            KEYS_CHANGED.into(),
+        ),
+        Reload::Failed(said) => (
+            Some(format!(
+                "Keys changed, and `rex config reload` failed: {said}. Tell the person to run it {OLD}"
+            )),
+            format!("Keys changed: `rex config reload` failed ({said}): run it once Rex is fixed"),
+        ),
+    }
 }
 
 #[cfg(test)]

@@ -244,6 +244,8 @@ class NewsTableTest(BullpenTest):
                   "the person: once it is fixed, `bullpen build` builds it."),
         ("keys", "Keys changed: tell the person to run `rex config reload` (the cmd+; keys run the old ones until "
                  "then)"),
+        ("keys", "Keys changed, and `rex config reload` failed: rex: no server. Tell the person to run it (the cmd+; "
+                 "keys run the old ones until then)"),
         ("accept_failed", "BP-3 was accepted, but rebasing the other tasks failed: boom. The accept still counts: "
                           "tell the person"),
         ("job", "Starting BP-3's review failed: it was killed (signal 15). Log: /x/jobs.log. Tell the person if it "
