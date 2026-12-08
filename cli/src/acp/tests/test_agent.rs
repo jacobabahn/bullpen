@@ -8,7 +8,7 @@ fn a_worker_and_a_coordinator_are_found_by_their_ids() {
     let w = World::new("agent-named");
     let bp1 = named(&w.repo, "BP-1").unwrap();
     assert_eq!(bp1.title, "BP-1 · Fix the login");
-    assert_eq!((bp1.chat.as_str(), bp1.closed), (WORKER_CHAT, false));
+    assert_eq!((bp1.chat.as_str(), bp1.ended), (WORKER_CHAT, false));
     let c1 = named(&w.repo, "c1").unwrap();
     assert_eq!(c1.chat, COORDINATOR_CHAT);
     assert_eq!(c1.cwd, w.repo.root);

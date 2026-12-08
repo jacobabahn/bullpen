@@ -262,6 +262,34 @@ class MirrorTest(AcpTest):
         self.assertFalse((state / f"t3-{tid}.lock").exists(), "its task closed")
         self.assertIn(tid, self.t3_json(), "its thread is still kept")
 
+    def test_tasks_that_ended_with_t3_view_off_get_nothing_from_the_mirror(self):
+        """One dropped while its thread was still unbound, an hour since its attach; one
+        finished keeping its branch with turns its bound thread hasn't shown. With no
+        settle mark, neither is re-attached, caught up or settled, sweep after sweep."""
+        dropped, _ = self.worker()
+        kept, _ = self.worker()
+        self.run_prompt(self.attach(kept))
+        self.write(kept, *turn(1, "Coordinator: one"), *turn(2, "Coordinator: two"))
+        wt = self.commit_file(kept, "port.txt", "ported\n", "Port it")
+        self.bp("config", "--t3-view", "off")
+        self.bp("drop", dropped, "--force")
+        self.bp("finish", kept, "--keep-branch", "--summary", "Ported it, as an experiment", cwd=wt)
+        self.bp("config", "--t3-view", "on")
+        f = next((self.tmp / "state").rglob("t3.json"))
+        threads = {self.t3_json()[tid]["thread"] for tid in (dropped, kept)}
+        before = len(self.t3_calls())
+        for _ in range(2):
+            agents = self.t3_json()
+            agents[dropped]["started"] = "2026-01-01T00:00:00+00:00"
+            agents[dropped].pop("reattached", None)
+            f.write_text(json.dumps({"agents": agents}))
+            self.bp("_mirror", "--all")
+        self.bp("_mirror", dropped, kept)
+        calls = self.t3_calls()[before:]
+        self.assertEqual([c for c in calls if threads & set(c) or c[0] == "rpc"], [])
+        for tid in (dropped, kept):
+            self.assertFalse({"settle", "settled"} & set(self.t3_json()[tid]))
+
 
 GROUP = {"id": "g-c1", "name": "proj · c1"}
 

@@ -20,8 +20,8 @@
 //! answers), a round already ended is only noted, so turning `t3_view` on doesn't replay
 //! old verdicts, and a round that ran while T3 was away shows when it's back. A worker's
 //! new thread joins its coordinator's group, and an ended task's thread is settled
-//! (tidy.rs, `_mirror --settle`, which alone catches a thread marked to settle up); a
-//! settled thread gets nothing more.
+//! (tidy.rs, `_mirror --settle`, which alone catches a thread marked to settle up); the
+//! mirror sends an ended task's thread nothing.
 
 use super::agent::{self, Agent};
 use super::map::{self, Cursor};
@@ -118,7 +118,6 @@ pub fn cmd_mirror(argv: &[String]) -> Res<i32> {
 }
 
 fn sweep(repo: &Repo, projects: &Path) {
-    let threads = map::agents(repo);
     let mut live = vec![];
     for c in crate::coordinators::coordinators(repo) {
         if crate::coordinators::alive(Some(c)).unwrap_or(false) {
@@ -128,11 +127,8 @@ fn sweep(repo: &Repo, projects: &Path) {
     }
     for t in repo.tasks().unwrap_or_default() {
         let id = s(&t, "id");
-        let open = !is_closed(s(&t, "status"));
-        if open || threads.contains_key(id) {
+        if !is_closed(s(&t, "status")) {
             mirror(repo, id, projects, false);
-        }
-        if open {
             live.push(id.to_string());
         }
     }
@@ -148,7 +144,7 @@ pub fn mirror(repo: &Repo, id: &str, projects: &Path, working: bool) {
     let Some(a) = agent::named(repo, id) else {
         return;
     };
-    if a.closed && s(&map::entry(repo, id), "thread").is_empty() {
+    if a.ended {
         return;
     }
     let Some(_held) = map::hold(repo, id) else {

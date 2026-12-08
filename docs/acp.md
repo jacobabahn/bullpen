@@ -56,8 +56,9 @@ To stop, turn it off, or remove the provider in T3.
   live turn. If no turn is coming (the agent is idle, waiting or done), bullpen sends a
   catch-up run of its own (`[bullpen catch-up BP-902: 3 turns since 2:02 PM]`) when it
   sees T3 is back. A task that ends gets its catch-up too, before its thread is
-  settled, so the thread ends with its last turn. A missed turn of more than 200 items shows short: its opening message, its tool
-  calls and its last message, with "Full turn in Rex".
+  settled, so the thread ends with its last turn. A missed turn of more than 200 items
+  shows short: its opening message, its tool calls and its last message, with "Full
+  turn in Rex".
 - **Groups.** A worker's new thread joins its coordinator's thread's group, if you put
   that thread in one: group the coordinator's thread once, and each task's thread lands
   beside it. bullpen makes no group of its own, and moves no thread already made.
@@ -175,7 +176,9 @@ marker is yours, and is typed to the agent.
   its latest run (`expectedLatestRunId`), so T3 refuses if another started since. Until
   it's settled (`settled`) the sweep tries again each time, so a task ended while T3
   was away is caught up and settled when it's back. Only tasks that end with `t3_view`
-  on are settled: threads of tasks closed before are left as they are. A task that
+  on are settled: the mirror sends an ended task's thread nothing of its own, so
+  threads of tasks that ended before, or while `t3_view` was off, are left as they
+  are, unbound ones too. A task that
   starts again (`ready` after `finish --keep-branch`) loses both marks, and the mirror
   shows its turns again; their first run makes the thread active.
 - **Sessions T3 makes on its own** (it makes one before reopening a thread, and one for

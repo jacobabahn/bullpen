@@ -9,7 +9,7 @@
 use crate::coordinators::coordinators;
 use bullpen_core::chat::{self, coordinator as conversation};
 use bullpen_core::json::{read_obj, s};
-use bullpen_core::task::{is_closed, runs_agy};
+use bullpen_core::task::{has_ended, runs_agy};
 use bullpen_core::timeutil::{parse, Stamp};
 use bullpen_core::Repo;
 use std::path::{Path, PathBuf};
@@ -23,7 +23,7 @@ pub struct Agent {
     pub chat: String,
     pub cwd: PathBuf,
     pub since: Option<SystemTime>,
-    pub closed: bool,
+    pub ended: bool,
 }
 
 pub fn named(repo: &Repo, id: &str) -> Option<Agent> {
@@ -39,7 +39,7 @@ pub fn named(repo: &Repo, id: &str) -> Option<Agent> {
             chat: own.session,
             cwd: repo.root.clone(),
             since: own.since.map(SystemTime::from),
-            closed: false,
+            ended: false,
         });
     }
     let t = repo.task(id).ok()?;
@@ -58,7 +58,7 @@ pub fn named(repo: &Repo, id: &str) -> Option<Agent> {
             false => PathBuf::from(worktree),
         },
         since: None,
-        closed: is_closed(s(&t, "status")),
+        ended: has_ended(&t),
     })
 }
 
