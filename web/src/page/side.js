@@ -221,7 +221,7 @@ function moveTo(box, el, at) {
 }
 function dropped(node) {
   const next = node.nextSibling;
-  node.remove();
+  if (!leavesSlowly(node)) node.remove();
   return next;
 }
 function patch(el, to) {
@@ -366,17 +366,19 @@ function ageEl(r) {
 
 /** A task's row: its ID, title and age, and under them its words when it needs you,
  * stopped, or is ready or finished; the rest say theirs in the tooltip and the chat, but
- * for what a queued one waits on. */
+ * for what a queued one waits on. A working one has its sub-agents beside it (agents.js). */
 function rowEl(r, sel, key) {
   const on = isSel(r, sel), full = r.group === "needs", kind = kindOf(r);
   const words = full || WAITS_ON.test(r.line) ? rowWords(r) : "";
   const cls = ["row", r.status === "needs" ? "wash" : "", r.status, placed(r, sel)].filter(Boolean).join(" ");
-  return h("a", { class: cls, href: hashOf(r.repo, r.id, on ? sel.who : "worker"), "aria-current": on ? "page" : false,
+  const works = r.status === "working";
+  const row = h("a", { class: cls, href: hashOf(r.repo, r.id, on ? sel.who : "worker"), "aria-current": on ? "page" : false,
     title: [r.title, r.line].filter(Boolean).join("\n"), "data-s": key, "data-k": `row ${key} ${r.id}`, "data-kinds": kind || false },
     h("span", { class: "mk" }, mark(markFor(r))),
     h("span", { class: "tx" },
-      h("span", { class: "l1" }, h("span", { class: "t" }, h("span", { class: "id" }, r.id), " ", r.title), ageEl(r)),
+      h("span", { class: "l1" }, h("span", { class: "t" }, h("span", { class: "id" }, r.id), " ", r.title), works ? slotEl(r) : ageEl(r)),
       words || r.risk ? h("span", { class: "d" }, wordsEl(r, words)) : ""));
+  return h("div", { class: works && r.agents.length ? "task agents" : "task", "data-m": `task ${key} ${r.id}` }, row, works ? agentsEls(r, key) : "");
 }
 /** A row's words; a ready one's risk first, with its level's mark. */
 function wordsEl(r, words) {

@@ -23,6 +23,8 @@ document.addEventListener("click", (e) => {
   const earlier = e.target.closest(".btn.earlier");
   if (earlier) return void readEarlier(laneOf(earlier));
   if (e.target.closest("#jump")) return openPalette(true);
+  const agents = e.target.closest("#side [data-agents]");
+  if (agents) return pressAgents(agents, e.detail === 0);
   const side = e.target.closest("#side [data-side]");
   if (side) return pressSide(side, e.altKey);
   const pick = e.target.closest(".pal-row");

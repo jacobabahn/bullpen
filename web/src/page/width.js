@@ -94,7 +94,7 @@ function resetWidth(c) {
 // ---------- the list's place ----------
 /** The first row that's whole in the list, and how far below what's over it: {el, off, top}. */
 function listPlace() {
-  for (const el of $("groups").querySelectorAll(".sect, .nest > .row, .fold-line")) {
+  for (const el of $("groups").querySelectorAll(".sect, .nest > .task > .row, .fold-line")) {
     const off = placeOf(el);
     if (off >= 0) return { el, off, top: $("groups").scrollTop };
   }

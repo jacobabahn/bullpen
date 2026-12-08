@@ -782,6 +782,10 @@ fn doing(c: &Call, what: &str) -> String {
     }
 }
 
+pub fn doing_words(c: &Call) -> String {
+    doing(c, &what(c))
+}
+
 /// What a tool line says while a call in it runs (the latest one, when calls run side
 /// by side), or None once they're all done.
 pub fn running(calls: &[ToolCall]) -> Option<&str> {

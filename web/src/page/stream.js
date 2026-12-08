@@ -153,6 +153,7 @@ function setFleet(f) {
   fleet = f;
   rows = rowsOf(f);
   sections = sectionsOf(f, rows);
+  forgetSubs(rows);
   if (!f.error) openWanting();
   const revealed = revealShown();
   drawSide();

@@ -9,6 +9,7 @@ pub mod coordinator;
 pub mod items;
 pub mod pastes;
 pub mod records;
+pub mod subagents;
 
 pub use items::{Chat, Item, Kind};
 

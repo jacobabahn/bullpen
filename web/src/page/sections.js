@@ -17,7 +17,7 @@ function taskRow(repo, t) {
     title: task.title || "", line: t.words || "", since,
     overdue: st === "needs" && since && Date.now() - since > OVERDUE,
     risk: awaits && task.risk && task.risk.level,
-    coordinator: task.coordinator, confirm: t.confirm,
+    coordinator: task.coordinator, confirm: t.confirm, agents: Array.isArray(t.agents) ? t.agents : [],
   };
 }
 function coordRow(repo, c) {

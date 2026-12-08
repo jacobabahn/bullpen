@@ -1,0 +1,248 @@
+//! The sub-agents a Claude Code agent has running, for bullpen web's sidebar (docs/subagents.md):
+//! its Agent (or Task) calls, read from its transcript as it grows (`Calls`), each with its
+//! description as its role and when it started. One ends with its call's result, or for one
+//! run in the background with its `<task-notification>` (completed, failed, killed or
+//! stopped). What each does now is the latest call in its own transcript,
+//! `<session>/subagents/agent-<agentId>.jsonl`; one whose file hasn't been written for
+//! STALE went with the process that ran it, which no record says.
+
+use super::items::doing_words;
+use super::records::{self, parse, parse_sidechain, str_at, Record};
+use crate::timeutil;
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+pub const STALE: Duration = Duration::from_secs(15 * 60);
+const TAIL_BYTES: u64 = 64 * 1024;
+const TOOLS: [&str; 2] = ["Agent", "Task"];
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Launch {
+    pub call: String,
+    pub role: String,
+    pub kind: String,
+    pub at: String,
+    pub agent: String,
+    pub ended: bool,
+}
+
+#[derive(Default)]
+pub struct Calls {
+    launches: Vec<Launch>,
+}
+
+impl Calls {
+    pub fn line(&mut self, line: &str) {
+        if !self.may_say(line) {
+            return;
+        }
+        for r in parse(line) {
+            self.record(r);
+        }
+    }
+
+    fn may_say(&self, line: &str) -> bool {
+        line.contains("\"tool_use\"")
+            || line.contains("<task-notification>")
+            || self.running().any(|l| line.contains(&l.call))
+    }
+
+    fn record(&mut self, r: Record) {
+        match r {
+            Record::Call(c) if TOOLS.contains(&c.name.as_str()) => {
+                let role = [str_at(&c.input, "description"), str_at(&c.input, "subagent_type")]
+                    .into_iter()
+                    .find(|w| !w.trim().is_empty())
+                    .unwrap_or("Agent");
+                self.launches.push(Launch {
+                    call: c.id,
+                    role: role.trim().to_string(),
+                    kind: str_at(&c.input, "subagent_type").to_string(),
+                    at: c.at,
+                    ..Launch::default()
+                });
+            }
+            Record::Result(o) => {
+                if let Some(l) = self.launches.iter_mut().find(|l| l.call == o.id) {
+                    match o.detail.get("isAsync").and_then(Value::as_bool) == Some(true) {
+                        true => l.agent = str_at(&o.detail, "agentId").to_string(),
+                        false => l.ended = true,
+                    }
+                }
+            }
+            Record::Notice { text, .. } | Record::Queued { text, .. } => self.notified(&text),
+            Record::Absorbed { record, .. } => self.record(*record),
+            _ => {}
+        }
+    }
+
+    fn notified(&mut self, text: &str) {
+        for n in text.split("<task-notification>").skip(1) {
+            let (call, agent) = (tag(n, "tool-use-id"), tag(n, "task-id"));
+            if tag(n, "status").is_empty() {
+                continue;
+            }
+            let named = |l: &Launch| (!call.is_empty() && l.call == call) || (!agent.is_empty() && l.agent == agent);
+            for l in self.launches.iter_mut().filter(|l| named(l)) {
+                l.ended = true;
+            }
+        }
+    }
+
+    pub fn running(&self) -> impl Iterator<Item = &Launch> {
+        self.launches.iter().filter(|l| !l.ended)
+    }
+}
+
+fn tag<'a>(text: &'a str, name: &str) -> &'a str {
+    let (open, close) = (format!("<{name}>"), format!("</{name}>"));
+    let Some(from) = text.find(&open).map(|i| i + open.len()) else {
+        return "";
+    };
+    text[from..].find(&close).map_or("", |to| text[from..from + to].trim())
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Subagent {
+    pub id: String,
+    pub role: String,
+    pub kind: String,
+    pub at: String,
+    pub doing: String,
+}
+
+impl Subagent {
+    pub fn to_json(&self) -> Value {
+        json!({"id": self.id, "role": self.role, "kind": self.kind, "at": self.at, "doing": self.doing})
+    }
+}
+
+pub struct Followed {
+    pub path: PathBuf,
+    offset: u64,
+    calls: Calls,
+    metas: HashMap<String, String>,
+    read_metas: HashSet<PathBuf>,
+    doing: HashMap<PathBuf, (SystemTime, u64, String)>,
+}
+
+impl Followed {
+    pub fn new(path: PathBuf) -> Followed {
+        Followed {
+            path,
+            offset: 0,
+            calls: Calls::default(),
+            metas: HashMap::new(),
+            read_metas: HashSet::new(),
+            doing: HashMap::new(),
+        }
+    }
+
+    pub fn read(&mut self, now: SystemTime) -> Vec<Subagent> {
+        if let Ok((lines, offset)) = super::read_from(&self.path, self.offset) {
+            if offset < self.offset {
+                self.calls = Calls::default();
+            }
+            self.offset = offset;
+            for line in &lines {
+                self.calls.line(line);
+            }
+        }
+        let launches: Vec<Launch> = self.calls.running().cloned().collect();
+        if launches.iter().any(|l| l.agent.is_empty()) {
+            self.read_metas();
+        }
+        let (mut out, mut files) = (vec![], HashSet::new());
+        for l in launches {
+            let agent = match l.agent.is_empty() {
+                true => self.metas.get(&l.call).cloned().unwrap_or_default(),
+                false => l.agent.clone(),
+            };
+            let file = self.folder().join(format!("agent-{agent}.jsonl"));
+            let written = match agent.is_empty() {
+                true => None,
+                false => file.metadata().and_then(|m| m.modified()).ok(),
+            };
+            let since = written.or_else(|| timeutil::parse(&l.at).map(SystemTime::from));
+            if since.is_some_and(|t| now.duration_since(t).unwrap_or_default() > STALE) {
+                continue;
+            }
+            let doing = written.map(|_| self.doing_of(&file)).unwrap_or_default();
+            files.insert(file);
+            out.push(Subagent {
+                id: l.call,
+                role: l.role,
+                kind: l.kind,
+                at: l.at,
+                doing,
+            });
+        }
+        self.doing.retain(|p, _| files.contains(p));
+        out
+    }
+
+    fn folder(&self) -> PathBuf {
+        self.path.with_extension("").join("subagents")
+    }
+
+    fn read_metas(&mut self) {
+        let Ok(entries) = std::fs::read_dir(self.folder()) else {
+            return;
+        };
+        for p in entries.flatten().map(|e| e.path()) {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let Some(agent) = name.strip_prefix("agent-").and_then(|n| n.strip_suffix(".meta.json")) else {
+                continue;
+            };
+            if self.read_metas.contains(&p) {
+                continue;
+            }
+            let meta: Option<Value> = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok());
+            if let Some(call) = meta.as_ref().map(|m| str_at(m, "toolUseId")).filter(|c| !c.is_empty()) {
+                self.metas.insert(call.to_string(), agent.to_string());
+            }
+            self.read_metas.insert(p);
+        }
+    }
+
+    fn doing_of(&mut self, file: &Path) -> String {
+        let Ok(m) = file.metadata() else {
+            return String::new();
+        };
+        let (at, len) = (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len());
+        if let Some((a, l, words)) = self.doing.get(file) {
+            if (*a, *l) == (at, len) {
+                return words.clone();
+            }
+        }
+        let words = latest_call(file, len).unwrap_or_default();
+        self.doing.insert(file.to_path_buf(), (at, len, words.clone()));
+        words
+    }
+}
+
+fn latest_call(file: &Path, len: u64) -> Option<String> {
+    let mut f = File::open(file).ok()?;
+    let from = len.saturating_sub(TAIL_BYTES);
+    f.seek(SeekFrom::Start(from)).ok()?;
+    let mut bytes = vec![];
+    f.take(len - from).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let whole = text.lines().skip(usize::from(from > 0));
+    let calls = whole.filter(|l| l.contains("\"tool_use\"")).flat_map(parse_sidechain);
+    let last = calls
+        .filter_map(|r| match r {
+            records::Record::Call(c) => Some(c),
+            _ => None,
+        })
+        .last()?;
+    Some(doing_words(&last))
+}
+
+#[cfg(test)]
+#[path = "tests/test_subagents.rs"]
+mod tests;

@@ -24,6 +24,7 @@ mod screen;
 mod screens;
 mod sends;
 mod serve;
+mod subagents;
 mod suggestions;
 mod transcripts;
 mod watch;

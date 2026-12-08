@@ -74,15 +74,19 @@ pub struct Outcome {
 /// One line into its records: none for a line that says nothing to the chat.
 pub fn parse(line: &str) -> Vec<Record> {
     match serde_json::from_str::<Value>(line) {
+        Ok(Value::Object(r)) if !flag(&r, "isSidechain") => records(&r),
+        _ => vec![],
+    }
+}
+
+pub fn parse_sidechain(line: &str) -> Vec<Record> {
+    match serde_json::from_str::<Value>(line) {
         Ok(Value::Object(r)) => records(&r),
         _ => vec![],
     }
 }
 
 fn records(r: &Map<String, Value>) -> Vec<Record> {
-    if flag(r, "isSidechain") {
-        return vec![]; // a subagent's: they write files of their own
-    }
     match str_of(r, "type") {
         "custom-title" => one(Record::Title(str_of(r, "customTitle").into())),
         "permission-mode" => one(Record::Mode(str_of(r, "permissionMode").into())),

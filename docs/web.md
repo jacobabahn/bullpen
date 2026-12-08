@@ -122,7 +122,7 @@ it doesn't start and says which to set.
 | Route | Returns |
 | --- | --- |
 | `GET /` | the page (and its scripts, each at its name, as `/app.js`; `/app.css`, `/themes.css`; and `/screen.css`, the screen's colours) |
-| `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, with each task's and coordinator's `group`, each coordinator's `chat` (`{session, since}`: its conversation recorded last, and the latest it is known to have started or had a turn), each repository's `running` (`{now, max, queued}`: its tasks working, each a slot as the run queue counts them, its `max_running`, and its queued tasks with nothing to wait on but a slot or their coordinator), the tasks closed in the last two days after the open ones, and `chief` ([The chief](chief.md#on-bullpen-web)) |
+| `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, with each task's and coordinator's `group`, each coordinator's `chat` (`{session, since}`: its conversation recorded last, and the latest it is known to have started or had a turn), each repository's `running` (`{now, max, queued}`: its tasks working, each a slot as the run queue counts them, its `max_running`, and its queued tasks with nothing to wait on but a slot or their coordinator), the tasks closed in the last two days after the open ones, a working task's `agents` ([Sub-agents](subagents.md#where-they-come-from)), and `chief` ([The chief](chief.md#on-bullpen-web)) |
 | `GET /api/chat/{repo}/{id}?who=&before=` | an agent's chat: `{agent, source, why, items, cursor, transcript, more}` (below); `/api/chat/chief?before=` is the chief's |
 | `GET /api/screen/{repo}/{id}?who=` | the end of an agent's pane's screen: `{lines, at, prompt, error}` (below); `/api/screen/chief` is the chief's |
 | `GET /api/prompt/{repo}/{id}` | the prompt the agent is at: `{who, question, options, id, asked, review, draft}`, or `null` ([below](#prompts)); `/api/prompt/chief` is the chief's (`who` is `chief`) |
@@ -175,6 +175,8 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   listed, is under its repository's first; a repository with none has a section of its
   own. **Quiet**, a closed line at the bottom, has the coordinators that are gone and have
   nothing that needs you, ready or finished, with whatever else is theirs.
+- **A working task's sub-agents** (its worker's Agent calls) are a badge with their count
+  in its age's place, which opens a line each under it ([Sub-agents](subagents.md)).
 - **What needs you** is on the amber wash where it is: a task's row, or the header of a
   coordinator blocked at a prompt, which says the prompt. What stopped is on a red one. One
   that has needed you over 5 minutes has its age in a filled pill. A section opens by itself
