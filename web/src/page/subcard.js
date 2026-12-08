@@ -10,8 +10,8 @@ const CARD_EDGE = 8;
 const BADGE = "#side .task > .badge[data-agents]";
 
 const fineHover = matchMedia("(hover: hover) and (pointer: fine)");
-const card = h("div", { class: "subcard", id: "subcard", role: "tooltip" });
-document.body.append(card);
+const subCard = h("div", { class: "subcard", id: "subcard", role: "tooltip" });
+document.body.append(subCard);
 let cardFor = null;
 let cardHid = -Infinity;
 let cardWait = 0;
@@ -34,11 +34,11 @@ function showCard(key, atOnce) {
   const instant = atOnce || cardFor !== null || performance.now() - cardHid < CARD_NEAR;
   if (cardFor !== key) describes(cardFor, false);
   cardFor = key;
-  patchKids(card, cardEls(r));
-  card.classList.toggle("instant", instant);
+  patchKids(subCard, cardEls(r));
+  subCard.classList.toggle("instant", instant);
   placeCard();
   if (cardFor !== key) return;
-  card.classList.add("on");
+  subCard.classList.add("on");
   describes(key, true);
   clearInterval(cardTick);
   cardTick = setInterval(drawCard, 1000);
@@ -51,8 +51,8 @@ function hideCard(atOnce) {
   cardFor = null;
   cardHid = performance.now();
   clearInterval(cardTick);
-  card.classList.toggle("instant", atOnce);
-  card.classList.remove("on");
+  subCard.classList.toggle("instant", atOnce);
+  subCard.classList.remove("on");
 }
 
 function describes(key, on) {
@@ -65,7 +65,7 @@ function drawCard() {
   if (cardFor === null) return;
   const r = rowWithSubs(cardFor);
   if (!r) return hideCard(false);
-  patchKids(card, cardEls(r));
+  patchKids(subCard, cardEls(r));
   placeCard();
 }
 
@@ -73,13 +73,13 @@ function placeCard() {
   const b = badgeOf(cardFor), pill = b && b.querySelector(".pill");
   const at = pill && pill.getClientRects().length ? pill.getBoundingClientRect() : null, list = $("groups").getBoundingClientRect();
   if (!at || at.bottom <= list.top || at.top >= list.bottom) return hideCard(true);
-  const w = card.offsetWidth, ht = card.offsetHeight, mid = (at.left + at.right) / 2;
+  const w = subCard.offsetWidth, ht = subCard.offsetHeight, mid = (at.left + at.right) / 2;
   const left = Math.max(CARD_EDGE, Math.min(innerWidth - w - CARD_EDGE, mid - w / 2));
   const above = at.bottom + CARD_GAP + ht > innerHeight - CARD_EDGE && at.top - CARD_GAP - ht >= CARD_EDGE;
-  card.style.left = `${Math.round(left)}px`;
-  card.style.top = `${Math.round(above ? at.top - CARD_GAP - ht : at.bottom + CARD_GAP)}px`;
-  card.style.transformOrigin = `${Math.round(mid - left)}px ${above ? "100%" : "0"}`;
-  card.dataset.side = above ? "above" : "below";
+  subCard.style.left = `${Math.round(left)}px`;
+  subCard.style.top = `${Math.round(above ? at.top - CARD_GAP - ht : at.bottom + CARD_GAP)}px`;
+  subCard.style.transformOrigin = `${Math.round(mid - left)}px ${above ? "100%" : "0"}`;
+  subCard.dataset.side = above ? "above" : "below";
 }
 
 document.addEventListener("mouseover", (e) => {
