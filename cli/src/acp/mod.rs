@@ -2,17 +2,20 @@
 //! (docs/acp.md; the design is docs/prd/acp.md). T3 runs it as a Local ACP provider, and
 //! its sessions are bullpen's agents, which keep running in Rex: T3 only shows them. The
 //! server (server.rs) answers T3 over stdio; the mirror (mirror.rs) starts a T3 run for
-//! each turn an agent takes. `bullpen acp setup` prints the person's one-time provider
+//! each turn an agent takes and each review round. What the person types in a thread goes
+//! to the agent in Rex (typing.rs), and stopping a run there interrupts it. `bullpen acp setup` prints the person's one-time provider
 //! setup, and with `--check` makes a thread on the provider to see that it answers.
 
 pub mod agent;
 pub mod map;
 pub mod marker;
 pub mod mirror;
+pub mod review;
 pub mod server;
 pub mod stream;
 pub mod t3;
 pub mod turns;
+pub mod typing;
 pub mod updates;
 
 #[cfg(test)]
@@ -53,6 +56,7 @@ pub fn cmd_acp(argv: &[String]) -> Res<i32> {
         repo_of: Box::new(|folder| repo_root_of(folder).ok().and_then(|root| Repo::new(root).ok())),
         repos: Box::new(|| known_repos().unwrap_or_default()),
         cwd,
+        panes: Box::new(typing::InRex),
     };
     server::serve(
         std::io::stdin().lock(),

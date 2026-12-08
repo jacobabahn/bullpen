@@ -7,20 +7,22 @@
 //! thread it has), whether the folder T3 gives is the repo's or not: T3 runs a thread in
 //! its project's folder, which may only hold the repo. So a prompt's repo is the one its
 //! attach names, else the one its session is bound in, else the folder's. A prompt runs
-//! on a thread of its own, so a `session/cancel` is read while it streams; it ends with
-//! `{"stopReason": …}`. When stdin closes, the runs still going are cancelled and waited
-//! for.
+//! on a thread of its own, so a `session/cancel` (the person stopped the run in T3) is
+//! read while it streams, and stops it (stream.rs); it ends with `{"stopReason": …}`.
+//! When stdin closes, the runs still going are cancelled, which interrupts no agent, and
+//! waited for.
 
 use super::map;
 use super::marker::{self, Marker};
-use super::stream::{self, Pace, Run, Stop};
+use super::stream::{self, Halt, Pace, Run, Stop};
+use super::typing::{self, Panes};
 use super::updates::Emitter;
 use bullpen_core::Repo;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
@@ -54,12 +56,13 @@ pub struct Ctx {
     pub repo_of: Box<dyn Fn(&Path) -> Option<Repo> + Send + Sync>,
     pub repos: Box<dyn Fn() -> Vec<Repo> + Send + Sync>,
     pub cwd: PathBuf,
+    pub panes: Box<dyn Panes>,
 }
 
 #[derive(Default)]
 struct State {
     sessions: HashMap<String, PathBuf>,
-    cancels: HashMap<String, Arc<AtomicBool>>,
+    halts: HashMap<String, Arc<Halt>>,
     runs: Vec<JoinHandle<()>>,
 }
 
@@ -71,8 +74,8 @@ pub fn serve(input: impl BufRead, out: Out, ctx: Arc<Ctx>) {
             handle(&mut st, &out, &ctx, &Value::Object(msg));
         }
     }
-    for c in st.cancels.values() {
-        c.store(true, Ordering::SeqCst);
+    for h in st.halts.values() {
+        h.cancel();
     }
     for r in st.runs.drain(..) {
         let _ = r.join();
@@ -104,20 +107,20 @@ fn handle(st: &mut State, out: &Out, ctx: &Arc<Ctx>, msg: &Value) {
         }
         "session/list" => out.reply(&id, listed(ctx, &cwd.unwrap_or_else(|| ctx.cwd.clone()))),
         "session/prompt" => {
-            let cancel = Arc::new(AtomicBool::new(false));
-            st.cancels.insert(session.clone(), cancel.clone());
+            let halt = Arc::new(Halt::default());
+            st.halts.insert(session.clone(), halt.clone());
             let folder = st.sessions.get(&session).cloned().unwrap_or_else(|| ctx.cwd.clone());
             let (out, ctx) = (out.clone(), ctx.clone());
             let text = prompt_text(&p);
             st.runs.retain(|r| !r.is_finished());
             st.runs.push(std::thread::spawn(move || {
-                let stop = prompt(&ctx, &out, &folder, &session, &text, &cancel);
+                let stop = prompt(&ctx, &out, &folder, &session, &text, &halt);
                 out.reply(&id, json!({"stopReason": stop.reason()}));
             }));
         }
         "session/cancel" => {
-            if let Some(c) = st.cancels.get(&session) {
-                c.store(true, Ordering::SeqCst);
+            if let Some(h) = st.halts.get(&session) {
+                h.stop();
             }
         }
         _ if !id.is_null() => out.error(&id, -32601, "Method not found"),
@@ -187,7 +190,7 @@ fn prompt_text(p: &Value) -> String {
         .join("\n")
 }
 
-fn prompt(ctx: &Ctx, out: &Out, folder: &Path, session: &str, text: &str, cancel: &AtomicBool) -> Stop {
+fn prompt(ctx: &Ctx, out: &Out, folder: &Path, session: &str, text: &str, halt: &Halt) -> Stop {
     let send = |u: Value| {
         out.send(&json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update": u}}))
     };
@@ -201,7 +204,8 @@ fn prompt(ctx: &Ctx, out: &Out, folder: &Path, session: &str, text: &str, cancel
         projects: &ctx.projects,
         session,
         send: &send,
-        cancelled: cancel,
+        halt,
+        panes: ctx.panes.as_ref(),
         pace: ctx.pace,
         out: Emitter::default(),
     };
@@ -209,7 +213,8 @@ fn prompt(ctx: &Ctx, out: &Out, folder: &Path, session: &str, text: &str, cancel
         Marker::Attach(id) => stream::attach(&mut run, &id),
         Marker::Mirror(id) => stream::mirror(&mut run, &id),
         Marker::CatchUp(id) => stream::catch_up(&mut run, &id),
-        Marker::Typed => stream::typed(&mut run),
+        Marker::Review(id) => super::review::show(&mut run, &id),
+        Marker::Typed => typing::typed(&mut run, text),
     }
 }
 

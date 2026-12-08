@@ -1,6 +1,7 @@
-//! What the acp tests share: a repo of their own with a worker (BP-1) and a coordinator
-//! (c1), their transcripts written a record at a time as Claude Code writes them, and a
-//! fake T3 client that talks to `serve` over a pipe, as T3 0.1.16 does.
+//! What the acp tests share: a repo of their own with a worker (BP-1, in pane blk-w) and a
+//! coordinator (c1, in blk-c), their transcripts written a record at a time as Claude Code
+//! writes them, panes that note what a run types and interrupts (and refuse it when told
+//! to), and a fake T3 client that talks to `serve` over a pipe, as T3 0.1.16 does.
 
 use super::server::{serve, Ctx, Out};
 use super::stream::Pace;
@@ -10,12 +11,13 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 pub const WORKER_CHAT: &str = "11111111-1111-4111-8111-111111111111";
 pub const COORDINATOR_CHAT: &str = "22222222-2222-4222-8222-222222222222";
+pub const REVIEWER_CHAT: &str = "33333333-3333-4333-8333-333333333333";
 
 pub const FAST: Pace = Pace {
     poll: Duration::from_millis(10),
@@ -23,9 +25,41 @@ pub const FAST: Pace = Pace {
     quiet: Duration::from_millis(200),
 };
 
+#[derive(Clone, Default)]
+pub struct Panes {
+    pub did: Arc<Mutex<Vec<(String, String, String)>>>,
+    pub refuse: Arc<Mutex<Option<String>>>,
+}
+
+impl Panes {
+    fn note(&self, what: &str, pane: &crate::host::Agent, words: &str) -> Result<(), String> {
+        if let Some(why) = self.refuse.lock().unwrap().clone() {
+            return Err(why);
+        }
+        let did = (what.to_string(), pane.id.clone(), words.to_string());
+        self.did.lock().unwrap().push(did);
+        Ok(())
+    }
+
+    pub fn done(&self) -> Vec<(String, String, String)> {
+        self.did.lock().unwrap().clone()
+    }
+}
+
+impl super::typing::Panes for Panes {
+    fn tell(&self, pane: &crate::host::Agent, words: &str) -> Result<(), String> {
+        self.note("tell", pane, words)
+    }
+
+    fn interrupt(&self, pane: &crate::host::Agent) -> Result<(), String> {
+        self.note("interrupt", pane, "")
+    }
+}
+
 pub struct World {
     pub repo: Repo,
     pub projects: PathBuf,
+    pub panes: Panes,
 }
 
 impl World {
@@ -51,15 +85,20 @@ impl World {
             cfg,
             own: Default::default(),
         };
-        let task = json!({"id": "BP-1", "title": "Fix the login", "status": "working",
-            "worktree": worktree.display().to_string(), "chat": WORKER_CHAT});
+        let task = json!({"id": "BP-1", "title": "Fix the login", "status": "working", "block": "blk-w",
+            "session": "s1", "worktree": worktree.display().to_string(), "chat": WORKER_CHAT});
         write_obj(&repo.task_path("BP-1"), task.as_object().unwrap()).unwrap();
-        World { repo, projects }
+        World {
+            repo,
+            projects,
+            panes: Panes::default(),
+        }
     }
 
     pub fn transcript(&self, who: &str) -> PathBuf {
         let (cwd, chat) = match who {
             "c1" => (self.repo.root.clone(), COORDINATOR_CHAT),
+            "reviewer" => (self.repo.dir.parent().unwrap().join("wt"), REVIEWER_CHAT),
             _ => (self.repo.dir.parent().unwrap().join("wt"), WORKER_CHAT),
         };
         let folder = bullpen_core::chat::folder(&self.projects, &cwd);
@@ -78,6 +117,27 @@ impl World {
         }
     }
 
+    pub fn task(&self, change: impl FnOnce(&mut Obj)) {
+        let mut t = self.repo.task("BP-1").unwrap();
+        change(&mut t);
+        write_obj(&self.repo.task_path("BP-1"), &t).unwrap();
+    }
+
+    pub fn append(&self, who: &str, records: Vec<Value>, every: Duration) -> JoinHandle<()> {
+        let path = self.transcript(who);
+        std::thread::spawn(move || {
+            for r in records {
+                std::thread::sleep(every);
+                let mut f = std::fs::OpenOptions::new()
+                    .append(true)
+                    .create(true)
+                    .open(&path)
+                    .unwrap();
+                writeln!(f, "{r}").unwrap();
+            }
+        })
+    }
+
     pub fn ctx(&self) -> Ctx {
         let (repo, known) = (self.repo.clone(), self.repo.clone());
         Ctx {
@@ -86,6 +146,7 @@ impl World {
             repo_of: Box::new(move |f| (f == Path::new("/p") || f.starts_with(&repo.root)).then(|| repo.clone())),
             repos: Box::new(move || vec![known.clone()]),
             cwd: self.repo.root.clone(),
+            panes: Box::new(self.panes.clone()),
         }
     }
 }
@@ -110,6 +171,10 @@ pub fn bash(uuid: &str, id: &str, command: &str) -> Value {
 pub fn result(uuid: &str, id: &str, out: &str) -> Value {
     json!({"type": "user", "uuid": uuid, "timestamp": AT,
         "message": {"content": [{"type": "tool_result", "tool_use_id": id, "is_error": false, "content": out}]}})
+}
+
+pub fn interrupted(uuid: &str) -> Value {
+    typed(uuid, "[Request interrupted by user]")
 }
 
 pub fn stop(uuid: &str) -> Value {
@@ -186,6 +251,22 @@ impl Client {
             }
             if v["method"] == "session/update" {
                 updates.push(v["params"]["update"].clone());
+            }
+        }
+    }
+
+    pub fn cancel(&mut self, session: &str) {
+        self.send(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}}));
+    }
+
+    pub fn next_update(&mut self) -> Value {
+        loop {
+            let v = self
+                .lines
+                .recv_timeout(Duration::from_secs(10))
+                .expect("an update in time");
+            if v["method"] == "session/update" {
+                return v["params"]["update"].clone();
             }
         }
     }

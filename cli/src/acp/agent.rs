@@ -1,6 +1,7 @@
 //! Which agent a T3 thread is: a task's worker (by the task's ID) or a coordinator (by
 //! its ID, `c1`), found in the repo's state; its thread's title; where its Claude Code
-//! transcript is (core's chat::find, as `bullpen web` finds it); and whether its Stop hook
+//! transcript is (core's chat::find, as `bullpen web` finds it); its pane, read again from
+//! the repo's state each time (a Rex restart moves it); and whether its Stop hook
 //! has noted a turn's end since a moment (the worker's turn record, the coordinator's
 //! wait file), for a turn whose end the transcript never shows. An Antigravity agent has
 //! no transcript of Claude Code's: T3 doesn't show it yet.
@@ -57,6 +58,14 @@ pub fn named(repo: &Repo, id: &str) -> Option<Agent> {
 }
 
 impl Agent {
+    pub fn pane(&self, repo: &Repo) -> Option<crate::host::Agent> {
+        let pane = match self.whose {
+            chat::Agent::Coordinator(_) => crate::host::Agent::of(crate::coordinators::coordinator(repo, &self.id)?),
+            _ => crate::host::Agent::of(&repo.task(&self.id).ok()?),
+        };
+        (!pane.id.is_empty()).then_some(pane)
+    }
+
     pub fn transcript(&self, projects: &Path) -> Option<PathBuf> {
         chat::find(projects, &self.chat, &self.cwd, &self.whose, self.since)
             .ok()

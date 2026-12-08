@@ -56,30 +56,6 @@ fn a_bound_session_loads_and_resumes_with_no_replay_and_an_unknown_one_doesnt() 
 }
 
 #[test]
-fn what_the_person_types_in_t3_isnt_delivered_yet_and_says_so() {
-    let w = World::new("server-typed");
-    w.write("BP-1", &turn(1, "go"));
-    let mut t3 = Client::start(&w);
-    let sid = t3.session();
-    let id = t3.prompt(&sid, "[bullpen attach BP-1]");
-    t3.answer(id);
-    let id = t3.request(
-        "session/prompt",
-        json!({"sessionId": sid, "prompt": [{"type": "text", "text": "<user_request>\nplease rebase\n</user_request>"}]}),
-    );
-    let (updates, done) = t3.answer(id);
-    assert_eq!(done["result"]["stopReason"], "end_turn");
-    let said = texts(&updates);
-    assert_eq!(said.len(), 1);
-    assert!(
-        said[0].starts_with("Typing in T3 doesn't reach the agent yet"),
-        "{said:?}"
-    );
-    assert!(said[0].contains("`bullpen go BP-1`"), "{said:?}");
-    t3.close();
-}
-
-#[test]
 fn a_thread_in_a_folder_that_only_holds_the_repo_attaches_by_the_root_named_and_then_goes_by_its_session() {
     let w = World::new("server-outside");
     w.write("BP-1", &turn(1, "go"));

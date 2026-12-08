@@ -13,7 +13,10 @@
 //! (`caught_up`), so neither goes twice, and no catch-up goes while a turn sent is still
 //! ahead of the cursor, or while a new thread's attach is still to run: the mirror notes
 //! the end of the turns the attach will show (`attach`), and until the cursor passes it
-//! the attach's run, queued or going, is what shows them.
+//! the attach's run, queued or going, is what shows them. A task's review round gets
+//! `[bullpen review ID: round N]` once (`review_sent`, the round's key, review.rs): the
+//! first time a thread is looked at, a round already ended is only noted, so turning
+//! `t3_view` on doesn't replay old verdicts.
 
 use super::agent::{self, Agent};
 use super::map::{self, Cursor};
@@ -159,9 +162,13 @@ pub fn mirror(repo: &Repo, id: &str, projects: &Path, working: bool) {
             return;
         }
     }
-    let (Some(path), Some(mut r)) = (path, r) else {
-        return;
-    };
+    if let (Some(path), Some(r)) = (path, r) {
+        turn(repo, id, &path, r, working);
+    }
+    review(repo, id);
+}
+
+fn turn(repo: &Repo, id: &str, path: &Path, mut r: Reader, working: bool) {
     let e = map::entry(repo, id);
     let until = Instant::now() + if working { TURN_WAIT } else { Duration::ZERO };
     while r.split().1.is_none() && Instant::now() < until {
@@ -204,6 +211,29 @@ fn still_to_show(e: &Obj, here: &str, r: &Reader) -> bool {
     let attach = at("attach").is_some_and(|covers| covers > r.from);
     let asked = at("caught_up") == Some(r.ended_at());
     sent || attach || asked
+}
+
+fn review(repo: &Repo, id: &str) {
+    let Ok(t) = repo.task(id) else {
+        return;
+    };
+    let r = bullpen_core::json::obj(&t, "review");
+    let key = super::review::key(r);
+    let e = map::entry(repo, id);
+    let was = e.get("review_sent").and_then(Value::as_str);
+    let new = was != Some(key.as_str());
+    let first_look = was.is_none() && !super::review::going(&t);
+    let note = || map::change(repo, id, |e| _ = e.insert("review_sent".into(), json!(key)));
+    if !new || key.is_empty() || first_look {
+        if new {
+            note();
+        }
+        return;
+    }
+    let text = marker::review(id, super::review::round(r));
+    if t3(&["thread", "send", s(&e, "thread"), &text]).is_some() {
+        note();
+    }
 }
 
 fn start(repo: &Repo, a: &Agent, covers: Option<(String, u64)>) -> Option<()> {

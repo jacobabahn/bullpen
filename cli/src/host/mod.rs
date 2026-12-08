@@ -1,8 +1,9 @@
 //! The host a task's agents run on: what bullpen asks of it, in bullpen's own terms.
-//! `Host` is the interface (start an agent, tell it something, is it alive, read it,
-//! what state it's in and what it's asking, answer that, show, hide or close it, set
-//! its title); `Agent` is one agent, as a record keeps it (its host, where on the host
-//! it lives and its ID there), and calls its host. Rex is the one host now (rex.rs).
+//! `Host` is the interface (start an agent, tell it something, stop its turn as Escape
+//! in its pane does, is it alive, read it, what state it's in and what it's asking,
+//! answer that, show, hide or close it, set its title); `Agent` is one agent, as a record
+//! keeps it (its host, where on the host it lives and its ID there), and calls its host.
+//! Rex is the one host now (rex.rs).
 //!
 //! Host-neutral: everything here, and the code that reaches an agent through an
 //! `Agent` (a task's worker and reviewer, a coordinator). Rex-only, and left on
@@ -115,6 +116,8 @@ pub trait Host: Sync {
     fn typed_in_box(&self, a: &Agent) -> Res<Option<String>>;
 
     fn enter(&self, a: &Agent) -> Res<()>;
+
+    fn interrupt(&self, a: &Agent) -> Res<()>;
 
     /// The latest of what it shows (a screen, or messages), as text; "" if the host can't say.
     fn read(&self, a: &Agent) -> Res<String>;
@@ -272,6 +275,10 @@ impl Agent {
 
     pub fn enter(&self) -> Res<()> {
         self.host.enter(self)
+    }
+
+    pub fn interrupt(&self) -> Res<()> {
+        self.host.interrupt(self)
     }
 
     pub fn read_end(&self, n: i64, colour: bool) -> Res<Vec<String>> {

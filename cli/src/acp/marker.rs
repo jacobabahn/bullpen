@@ -2,9 +2,12 @@
 //! them back out of a prompt (docs/prd/acp.md): `[bullpen attach BP-902 /path/to/repo]`
 //! binds a new thread to an agent of that repo (T3 runs a thread in its project's folder,
 //! which may hold the repo rather than be it), `[bullpen BP-902] coordinator: <first
-//! line>` mirrors the agent's turn, and `[bullpen catch-up BP-902: 3 turns since 14:02]` shows the turns T3 missed.
-//! T3 wraps what it hands an agent in its own instructions, with the message itself in
-//! `<user_request>`, after a line saying it came through T3's tools.
+//! line>` mirrors the agent's turn, `[bullpen catch-up BP-902: 3 turns since 14:02]` shows
+//! the turns T3 missed, and `[bullpen review BP-902: round 2]` shows a task's review. A
+//! prompt with none is what the person typed in T3 (`words`). T3 wraps a thread's first
+//! prompt in its own instructions, with the message itself in `<user_request>`, and one
+//! sent with its tools after a line saying so (`[T3 Code: …]`); a later one typed in the
+//! thread comes as it is.
 
 use std::path::PathBuf;
 
@@ -13,6 +16,7 @@ pub enum Marker {
     Attach(String),
     Mirror(String),
     CatchUp(String),
+    Review(String),
     Typed,
 }
 
@@ -28,6 +32,7 @@ pub fn read(prompt: &str) -> Marker {
     match words.first().copied() {
         Some("attach") => named(words.get(1)).map_or(Marker::Typed, Marker::Attach),
         Some("catch-up") => named(words.get(1)).map_or(Marker::Typed, Marker::CatchUp),
+        Some("review") => named(words.get(1)).map_or(Marker::Typed, Marker::Review),
         _ if words.len() == 1 => named(words.first()).map_or(Marker::Typed, Marker::Mirror),
         _ => Marker::Typed,
     }
@@ -55,6 +60,15 @@ fn request(prompt: &str) -> &str {
     };
     let rest = &prompt[start + "<user_request>".len()..];
     &rest[..rest.find("</user_request>").unwrap_or(rest.len())]
+}
+
+pub fn words(prompt: &str) -> String {
+    let text = request(prompt).trim();
+    let said = match text.strip_prefix("[T3 Code:") {
+        Some(rest) => rest.split_once(']').map_or("", |(_, after)| after),
+        None => text,
+    };
+    said.trim().to_string()
 }
 
 fn is_agent(w: &str) -> bool {
@@ -85,6 +99,10 @@ pub fn catch_up(id: &str, turns: usize, since: &str) -> String {
         "" => format!("[bullpen catch-up {id}: {turns} turn{s}]"),
         at => format!("[bullpen catch-up {id}: {turns} turn{s} since {at}]"),
     }
+}
+
+pub fn review(id: &str, round: i64) -> String {
+    format!("[bullpen review {id}: round {round}]")
 }
 
 #[cfg(test)]

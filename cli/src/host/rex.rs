@@ -151,6 +151,13 @@ impl Host for Rex {
         }
     }
 
+    fn interrupt(&self, a: &Agent) -> Res<()> {
+        match rex::press(&a.within, &a.id, &["escape".into()])? {
+            Some(why) => fail(format!("Escape wasn't pressed: {why}")),
+            None => Ok(()),
+        }
+    }
+
     fn read(&self, a: &Agent) -> Res<String> {
         rex::screen(&a.within, &a.id)
     }

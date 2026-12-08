@@ -717,7 +717,9 @@ pub fn start_review(repo: &Repo, t: &mut Obj, base_ref: &str, rebase: Option<Vec
     r.insert("patch".into(), json!(patch_id(&wt, base_ref)?));
     r.insert("own".into(), Value::Object(own_lines(&wt, base_ref)?));
     t.insert("review".into(), Value::Object(r));
-    save(repo, t)
+    save(repo, t)?;
+    crate::acp::mirror::soon(repo, &id);
+    Ok(())
 }
 
 /// The kind of a round after one with a verdict: "rebased" when that round approved,

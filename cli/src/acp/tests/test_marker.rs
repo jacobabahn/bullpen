@@ -54,3 +54,20 @@ fn what_the_person_types_has_no_marker() {
     );
     assert_eq!(read(&wrapped("rebase please")), Marker::Typed);
 }
+
+#[test]
+fn a_review_marker_names_its_task_and_round() {
+    let r = review("BP-902", 2);
+    assert_eq!(r, "[bullpen review BP-902: round 2]");
+    assert_eq!(read(&r), Marker::Review("BP-902".into()));
+    assert_eq!(read(&wrapped(&r)), Marker::Review("BP-902".into()));
+    assert_eq!(read("[bullpen review nobody: round 1]"), Marker::Typed);
+}
+
+#[test]
+fn the_persons_words_come_out_of_t3s_wrapping() {
+    assert_eq!(words("  please rebase\n"), "please rebase");
+    assert_eq!(words(&wrapped("rebase please\nthen test")), "rebase please\nthen test");
+    let bare = "<t3_code_instructions>\nx\n</t3_code_instructions>\n\n<user_request>\nhello\n</user_request>";
+    assert_eq!(words(bare), "hello");
+}

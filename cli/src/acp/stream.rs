@@ -5,17 +5,21 @@
 //! front, under a heading) and then streams the agent's turn live from its transcript
 //! until the turn ends; a catch-up shows only what T3 missed. Each starts at the thread's
 //! cursor, so a late or repeated send shows nothing twice, and moves the cursor to the
-//! end of the last turn shown in full; a cancelled run leaves its live turn behind the
-//! cursor, for the next run to show. A missed turn of more than TURN_ITEMS items is shown
-//! short: its opener, its tool lines, its last words and "Full turn in Rex". A live
-//! turn's opener is left out when it is one line: T3 shows the run's message, which
-//! quotes it. A send that finds no turn waits `grace` for one to start. A turn the
-//! transcript never shows ending (a pane closed mid-turn) ends once the agent's Stop hook
-//! noted an end after the run began and the transcript stayed quiet for `quiet`.
+//! end of the last turn shown in full. A run the person stops in T3 (`session/cancel`)
+//! interrupts the agent (`Panes::interrupt`: Escape, on Rex) and shows its turn on to the
+//! esc that ends it, for `grace`; a run cancelled otherwise (T3 went away), or one whose
+//! turn didn't end, leaves its live turn behind the cursor, for the next run to show. A
+//! missed turn of more than TURN_ITEMS items is shown short: its opener, its tool lines,
+//! its last words and "Full turn in Rex". A live turn's opener is left out when it is one
+//! line: T3 shows the run's message, which quotes it. A send that finds no turn waits
+//! `grace` for one to start. A turn the transcript never shows ending (a pane closed
+//! mid-turn) ends once the agent's Stop hook noted an end after the run began and the
+//! transcript stayed quiet for `quiet`.
 
 use super::agent::{self, Agent};
 use super::map::{self, Cursor};
 use super::turns::{newest_within, Reader, Turn};
+use super::typing::Panes;
 use super::updates::Emitter;
 use bullpen_core::chat::{Item, Kind};
 use bullpen_core::timeutil::{clock, now, parse};
@@ -40,6 +44,31 @@ pub const PACE: Pace = Pace {
     quiet: Duration::from_secs(5),
 };
 
+#[derive(Default)]
+pub struct Halt {
+    cancelled: AtomicBool,
+    stopped: AtomicBool,
+}
+
+impl Halt {
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+    }
+
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        self.cancel();
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Stop {
     EndTurn,
@@ -60,28 +89,36 @@ pub struct Run<'a> {
     pub projects: &'a Path,
     pub session: &'a str,
     pub send: &'a dyn Fn(Value),
-    pub cancelled: &'a AtomicBool,
+    pub halt: &'a Halt,
+    pub panes: &'a dyn Panes,
     pub pace: Pace,
     pub out: Emitter,
 }
 
 impl Run<'_> {
-    fn emit(&self, updates: Vec<Value>) {
+    pub fn emit(&self, updates: Vec<Value>) {
         for u in updates {
             (self.send)(u);
         }
     }
 
-    fn note(&mut self, key: &str, text: &str) {
+    pub fn note(&mut self, key: &str, text: &str) {
         let u = self.out.note(key, text);
         self.emit(u);
     }
 
-    fn cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::SeqCst)
+    pub fn cancelled(&self) -> bool {
+        self.halt.cancelled()
     }
 
-    fn agent(&mut self, id: &str) -> Option<Agent> {
+    pub fn ended(&self) -> Stop {
+        match self.cancelled() {
+            true => Stop::Cancelled,
+            false => Stop::EndTurn,
+        }
+    }
+
+    pub fn agent(&mut self, id: &str) -> Option<Agent> {
         let found = agent::named(self.repo, id);
         if found.is_none() {
             let name = self.repo.name();
@@ -106,7 +143,7 @@ impl Run<'_> {
         }
     }
 
-    fn from_cursor(&self, id: &str, path: &Path) -> Reader {
+    pub fn from_cursor(&self, id: &str, path: &Path) -> Reader {
         let cursor = Cursor::of(&map::entry(self.repo, id));
         let mut r = Reader::new(path, cursor.in_file(path));
         let _ = r.read();
@@ -216,7 +253,12 @@ pub fn mirror(run: &mut Run, id: &str) -> Stop {
     if map::by_session(run.repo, run.session).is_none() {
         map::bind(run.repo, id, run.session);
     }
-    let Some(path) = run.transcript(&a, true) else {
+    live(run, &a, false)
+}
+
+pub fn live(run: &mut Run, a: &Agent, typed: bool) -> Stop {
+    let id = a.id.as_str();
+    let Some(path) = run.transcript(a, true) else {
         run.note("nothing", "_Nothing to show yet: it has no conversation._");
         return Stop::EndTurn;
     };
@@ -229,9 +271,16 @@ pub fn mirror(run: &mut Run, id: &str) -> Stop {
     let (done, open) = r.split();
     let (missed, live) = match (done, open) {
         (_, Some(_)) => (done.len(), done.len()),
+        ([], None) if typed => {
+            run.note(
+                "nothing",
+                "_It hasn't started a turn on this yet: it shows here once it ends._",
+            );
+            return run.ended();
+        }
         ([], None) => {
             run.note("nothing", "_Nothing new: this turn is in the thread already._");
-            return Stop::EndTurn;
+            return run.ended();
         }
         (_, None) => (done.len() - 1, done.len() - 1),
     };
@@ -243,25 +292,19 @@ pub fn mirror(run: &mut Run, id: &str) -> Stop {
         run.note("divider", "---");
     }
     let seen = r.turns[..missed].iter().rev().find_map(|t| t.end).unwrap_or(r.from);
-    if let Some(opener) = r.turns[live].opener().filter(|o| one_line(o)) {
+    if let Some(opener) = r.turns[live].opener().filter(|o| typed || one_line(o)) {
         run.out.skip(&opener.clone());
     }
-    match follow(run, &a, &mut r, live) {
-        Some(end) => {
-            run.advance(id, &path, end);
-            Stop::EndTurn
-        }
-        None => {
-            run.advance(id, &path, seen);
-            Stop::Cancelled
-        }
-    }
+    let end = follow(run, a, &mut r, live);
+    run.advance(id, &path, end.unwrap_or(seen));
+    run.ended()
 }
 
 fn follow(run: &mut Run, a: &Agent, r: &mut Reader, live: usize) -> Option<u64> {
     let began = now();
     let mut quiet_since = Instant::now();
     let mut grew = true;
+    let mut stopping: Option<Instant> = None;
     loop {
         if grew {
             let items: Vec<Item> = r.turns.get(live).map(|t| t.items.clone()).unwrap_or_default();
@@ -274,7 +317,17 @@ fn follow(run: &mut Run, a: &Agent, r: &mut Reader, live: usize) -> Option<u64> 
             return Some(end);
         }
         if run.cancelled() {
-            return None;
+            match stopping {
+                _ if !run.halt.stopped() => return None,
+                None => {
+                    if !interrupt(run, a.pane(run.repo).as_ref()) {
+                        return None;
+                    }
+                    stopping = Some(Instant::now() + run.pace.grace);
+                }
+                Some(until) if Instant::now() >= until => return None,
+                Some(_) => {}
+            }
         }
         std::thread::sleep(run.pace.poll);
         grew = r.read().unwrap_or(false);
@@ -286,14 +339,16 @@ fn follow(run: &mut Run, a: &Agent, r: &mut Reader, live: usize) -> Option<u64> 
     }
 }
 
-pub fn typed(run: &mut Run) -> Stop {
-    let who = map::by_session(run.repo, run.session);
-    let go = who.map_or(String::new(), |id| format!(" (`bullpen go {id}`)"));
-    run.note(
-        "typed",
-        &format!("Typing in T3 doesn't reach the agent yet: type to it in Rex{go}. This thread only shows it."),
-    );
-    Stop::EndTurn
+pub fn interrupt(run: &mut Run, pane: Option<&crate::host::Agent>) -> bool {
+    let why = match pane {
+        Some(p) => match run.panes.interrupt(p) {
+            Ok(()) => return true,
+            Err(why) => why,
+        },
+        None => "it has no pane in Rex".into(),
+    };
+    run.note("unstopped", &format!("_Not stopped in Rex: {why}._"));
+    false
 }
 
 fn one_line(item: &Item) -> bool {

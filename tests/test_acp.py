@@ -1,11 +1,15 @@
 """bullpen's agents in T3 Code (docs/acp.md): the mirror that gives each worker and
-coordinator a T3 thread and a T3 run per turn, through a fake t3 (tests/fakes/src/t3.rs),
-and `bullpen acp` itself as T3 runs it, over stdio. The protocol's cases in detail are
-Rust's (cli/src/acp/tests/)."""
+coordinator a T3 thread and a T3 run per turn and per review round, through a fake t3
+(tests/fakes/src/t3.rs), and `bullpen acp` itself as T3 runs it, over stdio: what the
+person types there reaching the agent's pane in the fake Rex, and a stop pressing Escape
+there. The protocol's cases in detail are Rust's (cli/src/acp/tests/)."""
 
 import json
+import queue
 import re
 import subprocess
+import threading
+import time
 
 from support import BULLPEN, BullpenTest, setUpModule, tearDownModule  # noqa: F401
 
@@ -24,6 +28,10 @@ def said(uuid, text):
 
 def stop(uuid):
     return {"type": "system", "subtype": "stop_hook_summary", "uuid": uuid, "timestamp": AT}
+
+
+def interrupted(uuid):
+    return typed(uuid, "[Request interrupted by user]")
 
 
 def turn(n, opener, end=True):
@@ -301,3 +309,134 @@ class SetupTest(AcpTest):
         self.assertEqual(self.t3_calls(), [])
         log = next((self.tmp / "state").rglob("t3.log")).read_text()
         self.assertIn(f"No thread for {tid}: T3 has no provider", log)
+
+
+class Acp:
+    """`bullpen acp` kept running, as T3 keeps it while a thread's run goes on."""
+
+    def __init__(self, test):
+        self.p = subprocess.Popen([str(BULLPEN), "acp"], cwd=test.repo, env=test.env, text=True,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  pass_fds=(test.held,))
+        test.addCleanup(self.close)
+        self.cwd = str(test.repo)
+        self.next = 1
+        self.lines = queue.Queue()
+        threading.Thread(target=lambda: [self.lines.put(l) for l in self.p.stdout], daemon=True).start()
+
+    def request(self, method, params):
+        n, self.next = self.next, self.next + 1
+        self.notify(method, params, n)
+        return n
+
+    def notify(self, method, params, n=None):
+        msg = {"jsonrpc": "2.0", "method": method, "params": params, **({"id": n} if n else {})}
+        self.p.stdin.write(json.dumps(msg) + "\n")
+        self.p.stdin.flush()
+
+    def line(self, wait=15):
+        return json.loads(self.lines.get(timeout=wait))
+
+    def answer(self, n):
+        updates = []
+        while True:
+            m = self.line()
+            if m.get("id") == n:
+                return updates, m
+            if m.get("method") == "session/update":
+                updates.append(m["params"]["update"])
+
+    def prompt(self, sid, text):
+        return self.request("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": text}]})
+
+    def attached(self, tid):
+        self.answer(self.request("initialize", {"protocolVersion": 2, "clientCapabilities": {}}))
+        _, new = self.answer(self.request("session/new", {"cwd": self.cwd, "mcpServers": []}))
+        sid = new["result"]["sessionId"]
+        self.answer(self.prompt(sid, f"[bullpen attach {tid}]"))
+        return sid
+
+    def close(self):
+        if self.p.poll() is None:
+            self.p.stdin.close()
+            self.p.wait(timeout=30)
+
+
+class FromT3Test(AcpTest):
+    def until(self, done, what):
+        end = time.time() + 15
+        while not done():
+            self.assertLess(time.time(), end, what)
+            time.sleep(0.05)
+
+    def test_what_the_person_types_reaches_the_workers_pane_once_and_its_turn_gets_no_second_run(self):
+        tid, blk = self.worker()
+        self.write(tid, *turn(1, "Coordinator: go"))
+        acp = Acp(self)
+        sid = acp.attached(tid)
+        n = acp.prompt(sid, "please rebase")
+        self.until(lambda: (blk, "please rebase") in self.typed(), "typed into the worker's pane")
+        self.write(tid, *turn(2, "please rebase", end=False))
+        self.bp("_event", blk, "working", "", "")
+        self.write(tid, stop("stop2"))
+        updates, done = acp.answer(n)
+        self.assertEqual(done["result"]["stopReason"], "end_turn")
+        said_ = [u["content"]["text"] for u in updates if u["sessionUpdate"] == "agent_message_chunk"]
+        self.assertEqual(said_, ["Turn 2 done."])
+        self.assertEqual([t for t in self.typed() if t[1] == "please rebase"], [(blk, "please rebase")])
+        mirrored = [t for t in self.sends() if t.startswith(f"[bullpen {tid}]")]
+        self.assertEqual(mirrored, [], "the typed turn is this run's: the mirror sends none")
+
+    def test_stopping_a_run_in_t3_presses_escape_in_the_workers_pane(self):
+        tid, blk = self.worker()
+        self.write(tid, *turn(1, "Coordinator: go"))
+        acp = Acp(self)
+        sid = acp.attached(tid)
+        self.write(tid, *turn(2, "Coordinator: a long one", end=False))
+        n = acp.prompt(sid, f"[bullpen {tid}] coordinator: a long one")
+        self.assertEqual(acp.line()["params"]["update"]["sessionUpdate"], "agent_message_chunk")
+        acp.notify("session/cancel", {"sessionId": sid})
+        escape = lambda: [c for c in self.rex_calls() if c[0] == "send-key" and "escape" in c]  # noqa: E731
+        self.until(escape, "Escape pressed")
+        self.assertEqual(escape()[0][escape()[0].index("-b") + 1], blk)
+        self.write(tid, interrupted("esc2"))
+        updates, done = acp.answer(n)
+        self.assertEqual(done["result"]["stopReason"], "cancelled")
+        self.assertIn("_Interrupted._", [u["content"]["text"] for u in updates if "content" in u])
+        self.assertEqual(len(escape()), 1)
+
+
+class ReviewTest(AcpTest):
+    def reviews(self):
+        return [t for t in self.sends() if t.startswith("[bullpen review ")]
+
+    def test_each_review_round_is_sent_to_the_workers_thread_once_and_shows_its_verdict(self):
+        tid, _ = self.worker()
+        self.commit_and_ready(tid)
+        self.bp("_mirror", tid)
+        self.assertEqual(self.reviews(), [f"[bullpen review {tid}: round 1]"])
+        self.assertEqual(self.t3_calls()[-1][2], self.t3_json()[tid]["thread"])
+        self.verdict(tid, "changes", "Add a test.")
+        self.bp("_mirror", tid)
+        self.assertEqual(len(self.reviews()), 1)
+        review = {"type": "text", "text": f"[bullpen review {tid}: round 1]"}
+        out = self.rpc(
+            {"id": 1, "method": "session/new", "params": {"cwd": str(self.repo), "mcpServers": []}},
+            {"id": 2, "method": "session/prompt", "params": {"sessionId": "s", "prompt": [review]}},
+        )
+        updates = [m["params"]["update"] for m in out if m.get("method") == "session/update"]
+        self.assertEqual((updates[0]["title"], updates[0]["status"]), ("Review", "in_progress"))
+        self.assertEqual(updates[-1]["status"], "failed")
+        self.assertEqual(updates[-1]["content"][0]["content"]["text"], "**Changes asked for.**\n\nAdd a test.")
+        self.commit_and_ready(tid, 2)
+        self.assertEqual(self.reviews(), [f"[bullpen review {tid}: round 1]", f"[bullpen review {tid}: round 2]"])
+
+    def test_a_round_that_ended_before_the_thread_was_looked_at_isnt_sent(self):
+        self.bp("config", "--review", "on")
+        tid = self.start_task()
+        self.commit_and_ready(tid)
+        self.verdict(tid, "approve")
+        self.bp("config", "--t3-view", "on")
+        self.bp("_mirror", tid)
+        self.assertEqual(self.reviews(), [])
+        self.assertIn("review_sent", self.t3_json()[tid])

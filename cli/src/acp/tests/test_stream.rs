@@ -1,5 +1,5 @@
 use super::*;
-use crate::acp::fake::{commands, opening, said, stop, texts, turn, typed, Client, World};
+use crate::acp::fake::{commands, interrupted, opening, said, stop, texts, turn, typed, Client, World};
 use serde_json::json;
 
 fn attached(w: &World, who: &str) -> (Client, String, Vec<Value>) {
@@ -174,7 +174,33 @@ fn an_explicit_catch_up_shows_what_was_missed_once() {
 }
 
 #[test]
-fn a_cancel_ends_the_run_and_leaves_the_turn_for_the_next() {
+fn a_stop_in_t3_interrupts_the_agent_and_shows_its_turn_to_the_esc() {
+    let w = World::new("stream-stop");
+    w.write("BP-1", &turn(1, "go"));
+    let (mut t3, sid, _) = attached(&w, "BP-1");
+    w.write("BP-1", &opening(2, "two"));
+    let id = t3.prompt(&sid, "[bullpen BP-1] you, in Rex: two");
+    assert_eq!(t3.next_update()["sessionUpdate"], "tool_call");
+    t3.cancel(&sid);
+    let pressed = || w.panes.done().iter().any(|(what, _, _)| what == "interrupt");
+    while !pressed() {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    w.write("BP-1", &[interrupted("t2-esc")]);
+    let (updates, done) = t3.answer(id);
+    assert_eq!(done["result"]["stopReason"], "cancelled");
+    assert!(texts(&updates).contains(&"_Interrupted._".to_string()), "{updates:?}");
+    assert_eq!(w.panes.done(), [("interrupt".into(), "blk-w".into(), String::new())]);
+    assert_eq!(
+        cursor(&w, "BP-1"),
+        size(&w, "BP-1"),
+        "the turn ended: no run shows it again"
+    );
+    t3.close();
+}
+
+#[test]
+fn a_stopped_turn_that_doesnt_end_is_left_for_the_next_run() {
     let w = World::new("stream-cancel");
     w.write("BP-1", &turn(1, "go"));
     let (mut t3, sid, _) = attached(&w, "BP-1");
@@ -182,11 +208,40 @@ fn a_cancel_ends_the_run_and_leaves_the_turn_for_the_next() {
     w.write("BP-1", &opening(2, "two"));
     let id = t3.prompt(&sid, "[bullpen BP-1] you, in Rex: two");
     std::thread::sleep(std::time::Duration::from_millis(100));
-    t3.send(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}}));
+    t3.cancel(&sid);
     let (_, done) = t3.answer(id);
     assert_eq!(done["result"]["stopReason"], "cancelled");
+    assert_eq!(w.panes.done().len(), 1, "interrupted once");
     assert_eq!(cursor(&w, "BP-1"), before);
     t3.close();
+}
+
+#[test]
+fn a_stop_that_cant_reach_the_pane_says_so() {
+    let w = World::new("stream-unstopped");
+    w.write("BP-1", &turn(1, "go"));
+    let (mut t3, sid, _) = attached(&w, "BP-1");
+    *w.panes.refuse.lock().unwrap() = Some("rex isn't running".into());
+    w.write("BP-1", &opening(2, "two"));
+    let id = t3.prompt(&sid, "[bullpen BP-1] you, in Rex: two");
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    t3.cancel(&sid);
+    let (updates, done) = t3.answer(id);
+    assert_eq!(done["result"]["stopReason"], "cancelled");
+    assert!(texts(&updates).contains(&"_Not stopped in Rex: rex isn't running._".to_string()));
+    t3.close();
+}
+
+#[test]
+fn t3_going_away_ends_a_run_but_interrupts_nothing() {
+    let w = World::new("stream-closed");
+    w.write("BP-1", &turn(1, "go"));
+    let (mut t3, sid, _) = attached(&w, "BP-1");
+    w.write("BP-1", &opening(2, "two"));
+    t3.prompt(&sid, "[bullpen BP-1] you, in Rex: two");
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    t3.close();
+    assert_eq!(w.panes.done(), []);
 }
 
 #[test]
