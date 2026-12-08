@@ -337,7 +337,7 @@ const FAINT = (selector) => {
   for (const root of document.querySelectorAll(selector)) {
     for (const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); walk.nextNode();) {
       const el = walk.currentNode.parentElement;
-      if (!walk.currentNode.data.trim() || !el.getClientRects().length || el.closest(":disabled")) continue;
+      if (!walk.currentNode.data.trim() || !el.getClientRects().length || getComputedStyle(el).visibility !== "visible" || el.closest(":disabled")) continue;
       const a = light(nums(getComputedStyle(el).color).slice(0, 3)), b = light(behind(el));
       const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
       if (ratio < 4.5) out.push(`${walk.currentNode.data.trim().slice(0, 24)} ${ratio.toFixed(2)}`);

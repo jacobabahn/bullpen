@@ -132,4 +132,15 @@ module.exports = {
       t.is(`${size}, ${theme}`, got, { inRow: true, clear: true, seen: true, press: true });
     }
   },
+
+  "The badge and the lines are 4.5:1 in every theme and side": async (t) => {
+    const v = await t.open("", { fleet: withAgents([PROVIDER, TOOLS]) });
+    await v.click(badge());
+    for (const theme of await v.run(() => THEMES.map(([k]) => k))) {
+      for (const side of ["light", "dark"]) {
+        await v.run(([a, b]) => { chooseLook("theme", a); chooseLook("side", b); }, [theme, side]);
+        t.is(`${theme} ${side}`, await v.faint(`${TASK()} .pill, ${TASK()} .subs`), []);
+      }
+    }
+  },
 };

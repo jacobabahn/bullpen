@@ -94,7 +94,7 @@ python3 tests/page/run.py --page DIR      # another copy of web/src/page (a base
 | Area | What it checks |
 | --- | --- |
 | `sidebar` | the sections and rows, what's open and closed, the counts, `n` |
-| `agents` | a working task's sub-agents: the badge in its age's place, the lines it opens and closes, nothing moving when one starts or ends, the motion and reduced motion, light and dark, on a phone |
+| `agents` | a working task's sub-agents: the badge in its age's place, the lines it opens and closes, nothing moving when one starts or ends, the motion and reduced motion, light and dark, 4.5:1 in every theme, on a phone |
 | `mission` | Mission: what a page with no address opens, its row and `m`, the header's top line, the inbox's order and its rows' actions, the repositories' cards and Start, the chief's column, on a phone |
 | `chief` | the chief on Mission: its column with none started and Start, its chat with its log's items, its box and `>_`, an ask's card and its Yes and Not now, a void ask, the inbox's ask lines and rows, Hold and Release, its log newest first with Earlier and its fold, the drawer and `c`, a `Chief: ` bubble in a coordinator's chat |
 | `missionphone` | Mission on a phone: its three tabs, what each shows, kept, their counts and arrows, `c` and an ask's row to Chief, the chief's box at the bottom, the Panels menu in `⋯`, nothing sideways at 390 and 320 px, 44 px to press, contrast |

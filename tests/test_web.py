@@ -277,7 +277,7 @@ class WebTest(WebCase):
         self.assertEqual(sorted(scripts), sorted(f"/{f.name}" for f in PAGE.glob("*.js")))
         later = [dict(attrs)["src"] for tag, attrs, _ in page.tags if tag == "script" and "defer" in dict(attrs)]
         self.assertEqual((later[0], later[-1]), ("/base.js", "/app.js"))
-        self.assertEqual(styles, ["/app.css", "/mission.css", "/panels.css", "/themes.css", "/screen.css"])
+        self.assertEqual(styles, ["/app.css", "/mission.css", "/panels.css", "/agents.css", "/themes.css", "/screen.css"])
         # the theme is put on before the styles, so it waits for none of them
         self.assertLess([dict(a).get("src") for _, a, _ in page.tags].index("/themes.js"),
                         [dict(a).get("href") for _, a, _ in page.tags].index("/app.css"))

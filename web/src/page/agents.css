@@ -16,7 +16,7 @@
 .task > .badge.none { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--fade) ease, visibility 0s var(--fade); }
 .badge .pill { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px; border-radius: 99px; background: var(--hover);
   font: 600 11px/1 var(--round); font-variant-numeric: tabular-nums; white-space: nowrap;
-  transition: transform 120ms var(--ease-out), color var(--fade) ease, box-shadow var(--fade) ease; }
+  transition: transform 120ms var(--ease-out); }
 .badge:active .pill { transform: scale(0.97); }
 .badge .chev { width: 8px; height: 8px; margin-right: -2px; flex: none; transition: transform var(--sub-out) var(--ease-out); }
 .badge[aria-expanded="true"] .chev { transform: rotate(90deg); transition-duration: var(--sub-in); }
@@ -42,7 +42,7 @@
 .sub .m { width: 12px; height: 12px; }
 .sub .role { color: var(--ink); font-weight: 550; max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
 .sub .doing { overflow: hidden; text-overflow: ellipsis; }
-.sub .el { font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.sub .el { font-size: 11.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 
 .still .task :is(.subs, .subs-in, .sub, .chev) { transition: none !important; }
 
