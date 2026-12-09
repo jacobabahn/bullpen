@@ -1,13 +1,14 @@
 //! Antigravity's (`agy`) usage limits, for limit.rs's `limit_hit`: what its turn ended with
-//! (the error its conversation ends with, else, for a turn that failed or went idle, a line
-//! of the last of its screen that is one of its errors: "Error:" or "Error (",
-//! as "Error (429): ...", or one of its own sentences whole, `ERRORS`, as its answer may quote them; never Rex's message for its pane,
-//! which is the name it gave its task) said in its own words (agy 1.5.27: "You have exhausted your quota on this
-//! model.", "5-hour usage limit reached", a 429's "Resource has been exhausted"), the model
-//! it holds (the agent's own `--model`, else the ID `agy models` lists for the name its footer
-//! shows, else none: every Antigravity agent), and when it resets
-//! ("reset after 2h31m14s", "try again in a minute", "until <time>", else a rolling 5-hour
-//! limit's 5 hours). docs/usage-limit.md (Antigravity's limits) has what was seen and what wasn't.
+//! (the error its conversation ends with, else, for a turn that failed or went idle, a line of
+//! the last of its screen that is one of its errors: "Error:" or "Error (", as "Error (429):
+//! ...", or one of its own sentences whole, `ERRORS`, as its answer may quote them; never Rex's
+//! message for its pane, which is the name it gave its task) said in its own words (agy 1.5.27:
+//! "You have exhausted your quota on this model.", "5-hour usage limit reached", a 429's
+//! "Resource has been exhausted"), the model it holds (the agent's own `--model`, else the ID
+//! `agy models` lists for the name its footer shows, else none: every Antigravity agent), and
+//! when it resets ("reset after 2h31m14s", "try again in a minute", "until <time>", else a
+//! rolling 5-hour limit's 5 hours). docs/usage-limit.md (Antigravity's limits) has what was
+//! seen and what wasn't.
 
 use crate::limit::{limit_reset, Hit, LIMIT_STATES};
 use crate::rex::{has_filled_lines, read_enough, Format, Read};

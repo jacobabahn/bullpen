@@ -1,10 +1,11 @@
-//! What Antigravity's (`agy`) screen says of a turn (1.5.27): whether one runs, by the
-//! footer under its input box ("esc to cancel" while it does; once it ended, "? for
-//! shortcuts", or only its model with a draft in the box, a command of its own still
-//! running in the background or not), and its working line right over the box, a spinner
-//! and what it does ("⣯  Running command... 5s", "⣷  Editing files...", or the last line of
-//! its thought; "Loading...", "Working..." and "Generating..." are its model's, `Waiting`). It has no time for the turn: that is read from its
-//! conversation (bullpen_core::chat::agy::turn_began). Neither is there when the box isn't.
+//! What Antigravity's (`agy`) screen says of a turn (1.5.27): whether one runs, by the footer
+//! under its input box ("esc to cancel" while it does; once it ended, "? for shortcuts", or
+//! only its model with a draft in the box, a command of its own still running in the background
+//! or not), and its working line right over the box, a spinner and what it does ("⣯  Running
+//! command... 5s", "⣷  Editing files...", or the last line of its thought; "Loading...",
+//! "Working..." and "Generating..." are its model's, `Waiting`). It has no time for the turn:
+//! that is read from its conversation (bullpen_core::chat::agy::turn_began). Neither is there
+//! when the box isn't.
 
 use super::agy::input_box;
 use bullpen_core::text::{splitlines, strip};
