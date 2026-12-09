@@ -19,6 +19,7 @@ use crate::news::{news, Opts};
 use crate::persons;
 use crate::prompt_view::Target;
 use crate::saves::save;
+use crate::screen::prompt::Prompt;
 use crate::start::peek::py_int;
 use crate::task_line::term_width;
 use crate::typing::typing;
@@ -36,7 +37,11 @@ const TASK: Arg = pos("id", Nargs::Maybe, "the task, like BP-3 (none with --coor
 
 const ANSWER: &[Arg] = &[
     TASK,
-    pos("key", Nargs::One, "the option: its number, or y or n"),
+    pos(
+        "key",
+        Nargs::One,
+        "the option: its number, or y or n; where several may be chosen, each one's number, as 1,3",
+    ),
     value(
         "--prompt",
         "ID",
@@ -136,11 +141,15 @@ pub fn cmd_prompt(argv: &[String]) -> Res<i32> {
             o.insert("question".into(), json!(p.question));
             o.insert("options".into(), json!(options));
             o.insert("id".into(), json!(p.id));
+            o.insert("several".into(), json!(p.checked.is_some()));
+            o.insert("checked".into(), json!(p.checked.unwrap_or_default()));
         }
         None => {
             o.insert("question".into(), Value::Null);
             o.insert("options".into(), json!([]));
             o.insert("id".into(), Value::Null);
+            o.insert("several".into(), json!(false));
+            o.insert("checked".into(), json!([]));
         }
     }
     o.insert("screen".into(), json!(agent.read_end(n, true)?));
@@ -178,33 +187,53 @@ pub fn cmd_answer(argv: &[String]) -> Res<i32> {
     let Some(p) = p.filter(|p| a.opt("--prompt").is_none_or(|want| p.id == want)) else {
         return fail(format!("{whose} isn't at that prompt any more: nothing was sent"));
     };
-    let given = a.arg("key").unwrap_or("");
-    let key = given.to_lowercase();
-    let Some((idx, (_, label))) = p.options.iter().enumerate().find(|(_, (k, _))| *k == key) else {
-        let keys: Vec<&str> = p.options.iter().map(|(k, _)| k.as_str()).collect();
-        return fail(format!(
-            "{given} isn't one of the prompt's options ({}): nothing was sent",
-            keys.join(", ")
-        ));
-    };
+    let (keys, label) = keys_for(&p, a.arg("key").unwrap_or(""))?;
     let act = Act {
         verb: "answer",
         argv,
         repo: &repo,
         task: task.as_ref(),
         coordinator: coordinator.as_deref(),
-        rule: crate::chief::rules::prompt(label),
+        rule: crate::chief::rules::prompt(&label),
         prompt: Some(&p.id),
     };
     if let Go::Asked = gate(act)? {
         return Ok(0);
     }
-    match p.chosen {
-        Some(_) => agent.choose(&p, idx)?,
-        None => agent.answer(&key)?,
-    }
-    println!("answered {whose}: {key} ({label})");
+    give(&agent, &p, &keys)?;
+    println!("answered {whose}: {} ({label})", keys.join(","));
     Ok(0)
+}
+
+/// The options given (a key, or where several may be chosen keys as "1,3"), and their
+/// labels; fails, so nothing is sent, unless each is one of the prompt's, once.
+fn keys_for(p: &Prompt, given: &str) -> Res<(Vec<String>, String)> {
+    let keys: Vec<String> = given.to_lowercase().split(',').map(|k| k.trim().to_string()).collect();
+    let label_of = |key: &String| p.options.iter().find(|(k, _)| k == key).map(|(_, l)| l.as_str());
+    let labels: Vec<&str> = keys.iter().filter_map(label_of).collect();
+    if labels.len() < keys.len() || keys.iter().enumerate().any(|(i, k)| keys[..i].contains(k)) {
+        let keys: Vec<&str> = p.options.iter().map(|(k, _)| k.as_str()).collect();
+        return fail(format!(
+            "{given} isn't one of the prompt's options ({}): nothing was sent",
+            keys.join(", ")
+        ));
+    }
+    if keys.len() > 1 && p.checked.is_none() {
+        return fail(format!(
+            "only one option is chosen there, not {given}: nothing was sent"
+        ));
+    }
+    Ok((keys, labels.join(", ")))
+}
+
+/// Press them in its pane, as the person would.
+fn give(agent: &Agent, p: &Prompt, keys: &[String]) -> Res<()> {
+    let at = p.options.iter().position(|(k, _)| *k == keys[0]).unwrap_or(0);
+    match (&p.checked, p.chosen) {
+        (Some(_), _) => agent.check(p, keys),
+        (None, Some(_)) => agent.choose(p, at),
+        (None, None) => agent.answer(&keys[0]),
+    }
 }
 
 fn answer_chief(a: &Args) -> Res<i32> {
@@ -220,19 +249,9 @@ fn answer_chief(a: &Args) -> Res<i32> {
     let Some(p) = p.filter(|p| a.opt("--prompt").is_none_or(|want| p.id == want)) else {
         return fail("the chief isn't at that prompt any more: nothing was sent");
     };
-    let key = key_given.to_lowercase();
-    let Some((idx, (_, label))) = p.options.iter().enumerate().find(|(_, (k, _))| *k == key) else {
-        let keys: Vec<&str> = p.options.iter().map(|(k, _)| k.as_str()).collect();
-        return fail(format!(
-            "{key_given} isn't one of the prompt's options ({}): nothing was sent",
-            keys.join(", ")
-        ));
-    };
-    match p.chosen {
-        Some(_) => agent.choose(&p, idx)?,
-        None => agent.answer(&key)?,
-    }
-    println!("answered the chief: {key} ({label})");
+    let (keys, label) = keys_for(&p, key_given)?;
+    give(&agent, &p, &keys)?;
+    println!("answered the chief: {} ({label})", keys.join(","));
     Ok(0)
 }
 

@@ -202,3 +202,26 @@ fn the_live_screen_is_enough_when_it_holds_its_whole_box_or_menu() {
     assert!(!on_screen(from_menu), "its question is above the screen");
     assert!(!on_screen("Working...\n"));
 }
+
+fn captured(name: &str) -> String {
+    let path = format!("{}/src/screen/tests/input/{name}", env!("CARGO_MANIFEST_DIR"));
+    let screen = std::fs::read_to_string(path).unwrap();
+    crate::rex::without_sgr(&crate::rex::forward_as_spaces(&screen))
+}
+
+#[test]
+fn a_question_of_several_answers_says_which_are_checked_and_stays_the_same_prompt() {
+    let p = read_menu(&captured("agy_ask_several.vt")).unwrap();
+    assert_eq!(p.question, "Which fruits?");
+    assert_eq!(opts(&p), [("1", "Apple"), ("2", "Banana"), ("3", "Cherry")]);
+    assert_eq!(p.checked, Some(vec![]));
+    let toggled = read_menu(&captured("agy_ask_toggled.vt")).unwrap();
+    assert_eq!(toggled.checked, Some(vec!["1".to_string(), "3".to_string()]));
+    assert_eq!(toggled.id, p.id);
+    assert_eq!(opts(&toggled), opts(&p));
+    let last = read_menu(&captured("agy_ask_last.vt")).unwrap();
+    assert_eq!((last.question.as_str(), last.checked.clone()), ("Which color?", None));
+    assert_eq!(opts(&last), [("1", "Red"), ("2", "Blue")]);
+    assert_ne!(last.id, p.id);
+    assert_eq!(state(&captured("agy_ask_several.vt")), Some("blocked"));
+}

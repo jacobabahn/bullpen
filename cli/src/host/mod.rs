@@ -152,6 +152,10 @@ pub trait Host: Sync {
     /// (`Prompt::chosen`).
     fn choose(&self, a: &Agent, prompt: &Prompt, option: usize) -> Res<()>;
 
+    /// Answer a question where several may be chosen (`Prompt::checked`) with exactly these
+    /// options' keys chosen.
+    fn check(&self, a: &Agent, prompt: &Prompt, keys: &[String]) -> Res<()>;
+
     /// What would take a message typed now along with it, if anything does (`Hold`).
     fn holds(&self, a: &Agent) -> Res<Option<Hold>>;
 
@@ -315,6 +319,10 @@ impl Agent {
 
     pub fn choose(&self, prompt: &Prompt, option: usize) -> Res<()> {
         self.host.choose(self, prompt, option)
+    }
+
+    pub fn check(&self, prompt: &Prompt, keys: &[String]) -> Res<()> {
+        self.host.check(self, prompt, keys)
     }
 
     pub fn holds(&self) -> Res<Option<Hold>> {

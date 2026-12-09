@@ -128,8 +128,8 @@ fn at_menu(text: &str) -> bool {
     last.iter().any(|l| l.starts_with(MENU))
 }
 
-/// The menu the screen ends with. Where several can be chosen (checkboxes) none is read:
-/// they need Space, in the pane.
+/// The menu the screen ends with. Where several can be chosen (checkboxes, "space Toggle"),
+/// its `checked` says which are now; a digit toggles one there.
 pub fn read_menu(text: &str) -> Option<Prompt> {
     menu_from(text).map(|(p, _)| p)
 }
@@ -148,17 +148,28 @@ fn menu_from(text: &str) -> Option<(Prompt, usize)> {
     }
     let lines: Vec<String> = splitlines(text).into_iter().map(String::from).collect();
     let hint = lines.iter().rposition(|l| strip(l).starts_with(MENU))?;
-    if lines[hint].contains("space Toggle") {
-        return None;
-    }
+    let several = lines[hint].contains("space Toggle");
     let last = (0..hint).rev().find(|&i| !strip(&lines[i]).is_empty())?;
-    numbered(&lines, last).or_else(|| arrows(&lines, last))
+    match several {
+        true => numbered(&lines, last, true),
+        false => numbered(&lines, last, false).or_else(|| arrows(&lines, last)),
+    }
+}
+
+/// A checkbox's label: whether it's checked, and the label without it.
+fn checkbox(label: &str) -> Option<(bool, &str)> {
+    let checked = |mark: &str| label.strip_prefix(mark);
+    checked("[ ] ")
+        .map(|l| (false, l))
+        .or_else(|| checked("[x] ").map(|l| (true, l)))
 }
 
 /// "> 1. Yes", "  2. No", answered by its number; a long label goes on at the margin. The
-/// option to write something in isn't one to press.
-fn numbered(lines: &[String], last: usize) -> Option<(Prompt, usize)> {
+/// option to write something in isn't one to press. Where several may be chosen each is
+/// "[ ] Apple" or "[x] Apple", and neither the marks nor where the `>` is make another prompt.
+fn numbered(lines: &[String], last: usize, several: bool) -> Option<(Prompt, usize)> {
     let mut options: Vec<(String, String)> = Vec::new();
+    let mut checked: Vec<String> = Vec::new();
     let (mut marked, mut top, mut wrapped) = (0, None, 0);
     for i in (0..=last).rev() {
         let Some((_, mark, number, label)) = option(&lines[i]) else {
@@ -170,9 +181,17 @@ fn numbered(lines: &[String], last: usize) -> Option<(Prompt, usize)> {
         };
         wrapped = 0;
         marked += usize::from(mark);
-        if label.starts_with("[ ] ") || label.starts_with("[x] ") {
-            return None;
-        }
+        let label = match (several, checkbox(&label)) {
+            (false, Some(_)) => return None,
+            (true, None) if !label.starts_with("Write-in") => return None,
+            (true, Some((on, rest))) => {
+                if on {
+                    checked.push(number.clone());
+                }
+                rest.to_string()
+            }
+            _ => label,
+        };
         options.push((number.clone(), label));
         if number == "1" {
             top = Some(i);
@@ -184,13 +203,25 @@ fn numbered(lines: &[String], last: usize) -> Option<(Prompt, usize)> {
     let top = top.filter(|_| in_order && marked == 1 && options.len() > 1)?;
     let (question, context) = question(lines, top);
     options.retain(|(_, label)| !label.starts_with("Write-in"));
+    let id = match several {
+        true => prompt_id(&lines[context..=last].iter().map(|l| unmarked(l)).collect::<Vec<_>>()),
+        false => prompt_id(&lines[context..=last]),
+    };
+    checked.reverse();
     let prompt = Prompt {
         question,
         options,
-        id: prompt_id(&lines[context..=last]),
+        id,
         chosen: None,
+        checked: several.then_some(checked),
     };
     Some((prompt, context))
+}
+
+/// A line of a menu of checkboxes without its marks: where the `>` is and what's checked.
+fn unmarked(line: &str) -> String {
+    let line = line.strip_prefix("> ").map_or(line.to_string(), |l| format!("  {l}"));
+    line.replacen("[x] ", "[ ] ", 1)
 }
 
 /// "> Yes, I trust this folder", "  No, exit": answered by moving to it, then Enter.
@@ -219,6 +250,7 @@ fn arrows(lines: &[String], last: usize) -> Option<(Prompt, usize)> {
         options,
         id: prompt_id(&unmarked),
         chosen: Some(chosen),
+        checked: None,
     };
     Some((prompt, context))
 }

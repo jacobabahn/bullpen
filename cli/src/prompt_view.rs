@@ -18,14 +18,32 @@ pub fn lines(printed: &Value, target: &Target, cols: Option<i64>) -> Vec<String>
         Some(question) => {
             out.push(field("question", question));
             let options = options(printed);
-            out.extend(options.iter().map(|(k, l)| format!("{}{k}. {l}", " ".repeat(11))));
+            let several = printed["several"].as_bool() == Some(true);
+            let checked: Vec<&str> = printed["checked"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            let mark = |k: &str| match (several, checked.contains(&k)) {
+                (false, _) => "",
+                (true, true) => "[x] ",
+                (true, false) => "[ ] ",
+            };
+            out.extend(
+                options
+                    .iter()
+                    .map(|(k, l)| format!("{}{k}. {}{l}", " ".repeat(11), mark(k))),
+            );
             let keys: Vec<&str> = options.iter().map(|(k, _)| k.as_str()).collect();
             let answer = command("answer", &target.named);
             let id = printed["id"].as_str().unwrap_or("");
-            format!(
-                "bullpen {answer} KEY --prompt {id}, with KEY {}; bullpen {peek} shows what it asks about",
-                either(&keys)
-            )
+            let which = match several {
+                true => format!("KEYS {}, as many as are chosen, joined by commas (1,3)", either(&keys)),
+                false => format!("KEY {}", either(&keys)),
+            };
+            let key = if several { "KEYS" } else { "KEY" };
+            format!("bullpen {answer} {key} --prompt {id}, with {which}; bullpen {peek} shows what it asks about")
         }
         None => {
             let typed = match printed["draft"].as_bool() {

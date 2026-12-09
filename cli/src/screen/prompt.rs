@@ -21,6 +21,8 @@ pub struct Prompt {
     pub options: Vec<(String, String)>,
     pub id: String,
     pub chosen: Option<usize>,
+    /// where several may be chosen (Antigravity's checkboxes), the keys of those that are now
+    pub checked: Option<Vec<String>>,
 }
 
 /// The line without a box's │ at either edge (`re.sub(r"^\s*│|│\s*$", "", line).rstrip()`).
@@ -247,6 +249,7 @@ fn prompt_in(text: &str) -> Found {
                 options,
                 id,
                 chosen: None,
+                checked: None,
             };
             return found(p, top);
         }
@@ -299,6 +302,7 @@ fn prompt_in(text: &str) -> Found {
         options,
         id,
         chosen: None,
+        checked: None,
     };
     found(p, top)
 }

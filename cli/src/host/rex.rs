@@ -112,6 +112,12 @@ fn state_in(a: &Agent, text: &str) -> Option<&'static str> {
     }
 }
 
+fn sorted(keys: &[String]) -> Vec<String> {
+    let mut keys = keys.to_vec();
+    keys.sort();
+    keys
+}
+
 impl Host for Rex {
     fn name(&self) -> &'static str {
         "rex"
@@ -288,6 +294,35 @@ impl Host for Rex {
                 Some(p) if p.id == prompt.id && p.chosen == Some(option) => break,
                 _ if from.elapsed() >= MOVES => {
                     return fail("not answered: its pane doesn't show that option as the one chosen")
+                }
+                _ => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+        match rex::press(&a.within, &a.id, &["enter".into()])? {
+            Some(why) => fail(format!("not answered: {why}")),
+            None => Ok(()),
+        }
+    }
+
+    /// Toggle each option whose key is pressed (its number), and press Enter once its screen
+    /// shows those, and no others, checked.
+    fn check(&self, a: &Agent, prompt: &Prompt, keys: &[String]) -> Res<()> {
+        let now = prompt.checked.clone().unwrap_or_default();
+        for (key, _) in &prompt.options {
+            if keys.contains(key) == now.contains(key) {
+                continue;
+            }
+            if let Some(why) = rex::press(&a.within, &a.id, std::slice::from_ref(key))? {
+                return fail(format!("not answered: {why}"));
+            }
+        }
+        let want = sorted(keys);
+        let from = Instant::now();
+        loop {
+            match self.question(a)? {
+                Some(p) if p.id == prompt.id && p.checked.as_ref().is_some_and(|c| sorted(c) == want) => break,
+                _ if from.elapsed() >= MOVES => {
+                    return fail("not answered: its pane doesn't show those options, and no others, as chosen")
                 }
                 _ => std::thread::sleep(Duration::from_millis(50)),
             }
