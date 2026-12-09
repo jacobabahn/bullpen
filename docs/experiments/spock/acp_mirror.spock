@@ -1,0 +1,662 @@
+// The T3 mirror of one bullpen agent (a task's worker), as `bullpen acp` and the mirror
+// jobs run it: cli/src/acp/{mirror,stream,tidy,ready,group,map}.rs at 5543b0a.
+//
+// One agent, one T3 thread. Its transcript is turns 0..T. A position in the transcript
+// is counted in half turns: 2k is where turn k starts (the end of turn k - 1), 2k + 1 is
+// inside turn k, after its opener and before its last message. The cursor (`offset` in
+// t3.json), `sent`, `caught_up` and `attach` are positions; a reader from the cursor
+// (turns.rs Reader::new + read) sees whole turns from ceil(cur / 2): a reader that starts
+// inside a turn drops the rest of it, because an item that doesn't open a turn starts
+// none (Reader::place).
+//
+// T3 is modelled as the evidence in docs/acp.md and docs/prd/acp.md has it: one run at a
+// time per thread, later sends queued behind it; `thread send` makes the run, and moves
+// latestRunId, at once, while activeRunId is only set once the run starts; going away
+// cancels the run going (not "stopped": T3 went away), and keeps what is queued;
+// `thread.settle` refuses unless expectedLatestRunId is the latest run, and cancels the
+// runs still queued (L119's reading of T3's source).
+
+const T: Int;
+const R: Int;
+const OUTAGES: Int;
+const HOURS: Int;
+const RUNS: Int;
+const POS: Int = 2 * T;
+// The fixes the bugs found call for, each off in the model of the code as it is.
+const SETTLE_WAITS_FOR_QUEUE: Bool;
+const QUIET_END_KEEPS_TURN: Bool;
+const RUN_FORGETS_SENT: Bool;
+const SETTLE_CHECKS_CURSOR: Bool;
+const ASK_YIELDS_TO_TURN: Bool;
+
+type Turn = 0..T;
+type Pos = 0..=POS;
+
+type Show =
+    | Unseen
+    | Part
+    | Full
+
+// A message bullpen sent the thread (marker.rs), as T3 queues it.
+type Kind =
+    | Attach
+    | Mirror
+    | CatchUp
+    | Ask(Int)
+
+// The run T3 has going in the thread, past its first read.
+type Going =
+    | Idle
+    | Following { turn: Int, seen: Int, hooked: Bool }
+    | Asking(Int)
+
+struct State {
+    // The agent's transcript, and its Stop hook (agent.rs hook_ended_since).
+    ended: 0..=T,
+    open: Bool,
+    hook: Bool,
+    // The task.
+    task_ready: Bool,
+    task_ended: Bool,
+    ready: 0..=R,
+    // Its entry in t3.json (map.rs, mirror.rs, tidy.rs, ready.rs, group.rs).
+    thread: Bool,
+    bound: Bool,
+    cur: Pos,
+    sent: Option<Pos>,
+    caught_up: Option<Pos>,
+    attach: Option<Pos>,
+    attach_due: Bool,
+    ready_sent: 0..=R,
+    grouped: Bool,
+    settle: Bool,
+    settled: Bool,
+    settling: Option<(Int, Bool)>,
+    // T3.
+    folder_is_repo: Bool,
+    up: Bool,
+    outages: 0..=OUTAGES,
+    hours: 0..=HOURS,
+    queue: Seq<Kind>,
+    going: Going,
+    latest: 0..=RUNS,
+    thread_settled: Bool,
+    // What the thread shows, for the properties.
+    shown: Map<Turn, Show>,
+    dup: Bool,
+    answered: 0..=R,
+    settle_cancelled: Bool,
+}
+
+impl State {
+    action init() -> State {
+        let up = one_of({true, false});
+        let folder_is_repo = one_of({true, false});
+        State {
+            ended: 0,
+            open: false,
+            hook: false,
+            task_ready: false,
+            task_ended: false,
+            ready: 0,
+            thread: false,
+            bound: false,
+            cur: 0,
+            sent: None,
+            caught_up: None,
+            attach: None,
+            attach_due: false,
+            ready_sent: 0,
+            grouped: false,
+            settle: false,
+            settled: false,
+            settling: None,
+            folder_is_repo,
+            up,
+            outages: OUTAGES,
+            hours: HOURS,
+            queue: [],
+            going: Idle,
+            latest: 0,
+            thread_settled: false,
+            shown: { t -> Unseen for t: Turn },
+            dup: false,
+            answered: 0,
+            settle_cancelled: false,
+        }
+    }
+
+    // ---- What a reader from the cursor sees (turns.rs) ----
+
+    fn first(self) -> Int {
+        (self.cur + 1) / 2
+    }
+
+    fn done_count(self) -> Int {
+        if self.ended > self.first() { self.ended - self.first() } else { 0 }
+    }
+
+    fn open_seen(self) -> Bool {
+        self.open && self.ended >= self.first()
+    }
+
+    // Reader::ended_at: the end of the last whole turn read, else where it started.
+    fn ended_at(self) -> Int {
+        if self.done_count() > 0 { 2 * self.ended } else { self.cur }
+    }
+
+    fn advance(self, to: Int) -> State {
+        if to > self.cur { Self { ..self, cur: to } } else { self }
+    }
+
+    fn show_full(self, lo: Int, hi: Int) -> State {
+        let again = exists t: Turn { t >= lo && t < hi && self.shown[t] == Full };
+        Self {
+            ..self,
+            shown: { t -> if t >= lo && t < hi { Full } else { self.shown[t] } for t: Turn },
+            dup: self.dup || again,
+        }
+    }
+
+    // A mirror run that ends with its turn still behind the cursor.
+    fn left_behind(self, seen: Int) -> State {
+        let s = Self { ..self, going: Idle }.advance(seen);
+        if RUN_FORGETS_SENT { Self { ..s, sent: None } } else { s }
+    }
+
+    fn send(self, k: Kind) -> State {
+        Self { ..self, queue: self.queue.push(k), latest: self.latest + 1, thread_settled: false }
+    }
+
+    // ---- The agent, in Rex ----
+
+    action start_turn(self) -> State {
+        require !self.open && self.ended < T && !self.task_ended;
+        Self { ..self, open: true, hook: false }
+    }
+
+    // The Stop hook notes the turn's end before its last message lands in the transcript
+    // (L120: the run ended 14:35:48, the last message is from 14:35:50).
+    action hook_early(self) -> State {
+        require self.open && !self.hook;
+        let going = match self.going {
+            Following { turn, seen, hooked } => Following { turn, seen, hooked: hooked || turn == self.ended },
+            other => other,
+        };
+        Self { ..self, hook: true, going }
+    }
+
+    // Its last message and the end of the turn land in the transcript.
+    action end_turn(self) -> State {
+        require self.open;
+        Self { ..self, open: false, hook: false, ended: self.ended + 1 }
+    }
+
+    // ---- The task ----
+
+    // become_ready.rs -> ready::readied
+    action become_ready(self) -> State {
+        require !self.task_ended && !self.task_ready && self.ready < R;
+        Self { ..self, task_ready: true, ready: self.ready + 1 }
+    }
+
+    action back_to_work(self) -> State {
+        require self.task_ready && !self.task_ended;
+        Self { ..self, task_ready: false }
+    }
+
+    // accept / drop / finish: tidy::saved -> settle_soon marks the entry when it has a thread.
+    fn ended_task(self) -> State {
+        Self { ..self, task_ended: true, task_ready: false, settle: self.settle || self.thread }
+    }
+
+    action end_task(self) -> State {
+        require !self.task_ended;
+        self.ended_task()
+    }
+
+    // ---- The mirror job: mirror::mirror -> held, under the agent's lock ----
+
+    // mirror::turn
+    fn turn(self) -> State {
+        if self.open_seen() {
+            if self.sent == Some(2 * self.ended) {
+                self
+            } else {
+                Self { ..self.send(Mirror), sent: Some(2 * self.ended) }
+            }
+        } else {
+            if self.done_count() > 0 && !self.still_to_show() {
+                Self { ..self.send(CatchUp), caught_up: Some(self.ended_at()) }
+            } else {
+                self
+            }
+        }
+    }
+
+    // mirror::still_to_show
+    fn still_to_show(self) -> Bool {
+        let sent = match self.sent {
+            Some(p) => p >= self.cur,
+            None => false,
+        };
+        let attach = match self.attach {
+            Some(p) => p > self.cur,
+            None => false,
+        };
+        sent || attach || self.caught_up == Some(self.ended_at())
+    }
+
+    // ready::send
+    fn ask(self) -> State {
+        if self.ready == 0 || self.ready_sent >= self.ready {
+            self
+        } else {
+            if !self.task_ready {
+                Self { ..self, ready_sent: self.ready }
+            } else {
+                Self { ..self.send(Ask(self.ready)), ready_sent: self.ready }
+            }
+        }
+    }
+
+    // held, past making or re-attaching the thread (review rounds are left out).
+    fn sends(self) -> State {
+        self.turn().ask()
+    }
+
+    fn mirror_free(self) -> Bool {
+        self.up && !self.task_ended && !self.settle && !self.settled && self.settling == None
+    }
+
+    // mirror::start (thread start "[bullpen attach ID ROOT]"), then group::join.
+    action mirror_start(self) -> State {
+        require self.mirror_free() && !self.thread;
+        let s = Self { ..self.send(Attach), thread: true, attach: Some(self.ended_at()) };
+        any {
+            Self { ..s.sends(), grouped: true },
+            Self { ..s.sends(), grouped: false },
+        }
+    }
+
+    // mirror::reattach: an unbound thread, at most once an hour.
+    action mirror_reattach(self) -> State {
+        require self.mirror_free() && self.thread && !self.bound && self.attach_due;
+        let s = Self { ..self.send(Attach), attach: Some(self.ended_at()), attach_due: false };
+        s.sends()
+    }
+
+    action mirror_job(self) -> State {
+        require self.mirror_free() && self.thread && (self.bound || !self.attach_due);
+        self.sends()
+    }
+
+    // group::again, once a sweep, for an open task's thread with no group noted.
+    action group_again_ok(self) -> State {
+        require self.up && self.thread && !self.grouped && !self.task_ended;
+        Self { ..self, grouped: true }
+    }
+
+    action group_again_fails(self) -> State {
+        require self.up && self.thread && !self.grouped && !self.task_ended;
+        self
+    }
+
+    // An hour passes with nothing queued: mirror::attach_due.
+    action hour(self) -> State {
+        require self.thread && !self.bound && !self.attach_due && self.hours > 0;
+        require self.queue.len() == 0 && self.going == Idle;
+        Self { ..self, attach_due: true, hours: self.hours - 1 }
+    }
+
+    // ---- T3 ----
+
+    action t3_away(self) -> State {
+        require self.up && self.outages > 0;
+        let s = Self { ..self, up: false, outages: self.outages - 1, going: Idle };
+        match self.going {
+            // stream::follow returns None for a run cancelled, not stopped: advance(seen).
+            Following { turn, seen, hooked } => s.left_behind(seen),
+            // ready::cut_off
+            Asking(n) => {
+                if self.ready == n && self.ready_sent >= n {
+                    Self { ..s, ready_sent: n - 1 }
+                } else {
+                    s
+                }
+            },
+            Idle => s,
+        }
+    }
+
+    action t3_back(self) -> State {
+        require !self.up;
+        Self { ..self, up: true }
+    }
+
+    fn repo_found(self) -> Bool {
+        self.bound || self.folder_is_repo
+    }
+
+    // T3 starts the next queued run; `bullpen acp` answers it (server::prompt).
+    action t3_run(self) -> State {
+        require self.up && self.going == Idle && self.queue.len() > 0;
+        let k = self.queue.head();
+        let s = Self { ..self, queue: self.queue.tail() };
+        match k {
+            Attach => s.run_attach(),
+            Mirror => if s.repo_found() { Self { ..s, bound: true }.run_mirror() } else { s },
+            CatchUp => if s.repo_found() { s.run_catch_up() } else { s },
+            Ask(n) => if s.repo_found() { s.run_ask(n) } else { s },
+        }
+    }
+
+    // stream::attach: binds, replays the turns that have ended, cursor to their end.
+    fn run_attach(self) -> State {
+        let s = Self { ..self, bound: true }.show_full(0, self.ended);
+        if self.ended > 0 { s.advance(2 * self.ended) } else { s }
+    }
+
+    // stream::catch_up
+    fn run_catch_up(self) -> State {
+        if self.done_count() > 0 {
+            self.show_full(self.first(), self.ended).advance(2 * self.ended)
+        } else {
+            self
+        }
+    }
+
+    // stream::mirror -> live: the missed turns, then follow the open one.
+    fn run_mirror(self) -> State {
+        if self.open_seen() {
+            let seen = if self.done_count() > 0 { 2 * self.ended } else { self.cur };
+            let s = self.show_full(self.first(), self.ended);
+            Self {
+                ..s,
+                shown: s.shown.update(self.ended, Part),
+                going: Following { turn: self.ended, seen, hooked: false },
+            }
+        } else {
+            if self.done_count() > 0 {
+                self.show_full(self.first(), self.ended).advance(2 * self.ended)
+            } else {
+                self
+            }
+        }
+    }
+
+    // ready::show: asks, unless the task is no longer that readiness.
+    fn run_ask(self, n: Int) -> State {
+        if self.task_ready && self.ready == n && !self.task_ended {
+            Self { ..self, going: Asking(n) }
+        } else {
+            self
+        }
+    }
+
+    // stream::follow: the turn's end shows up in the transcript.
+    action follow_end(self) -> State {
+        require let Following { turn, seen, hooked } = self.going;
+        require self.ended > turn;
+        Self { ..self.show_full(turn, turn + 1), going: Idle }.advance(2 * turn + 2)
+    }
+
+    // stream::follow: quiet for `quiet` and the Stop hook noted an end since the run
+    // began: the run ends at the transcript's end, r.offset, inside the turn.
+    action follow_quiet(self) -> State {
+        require let Following { turn, seen, hooked } = self.going;
+        require hooked && self.ended == turn;
+        if QUIET_END_KEEPS_TURN {
+            self.left_behind(seen)
+        } else {
+            Self { ..self, going: Idle }.advance(2 * turn + 1)
+        }
+    }
+
+    // ready::show: the task is read again every poll; another readiness ends the ask.
+    action ask_outdated(self) -> State {
+        require let Asking(n) = self.going;
+        require !(self.task_ready && self.ready == n) || self.task_ended;
+        Self { ..self, going: Idle }
+    }
+
+    // The fix ASK_YIELDS_TO_TURN: a turn past the cursor ends the ask, as T3 going away
+    // does (ready::cut_off), so its run isn't queued behind a question no one answers.
+    action ask_yields(self) -> State {
+        require ASK_YIELDS_TO_TURN && (self.open_seen() || self.done_count() > 0);
+        require let Asking(n) = self.going;
+        let s = Self { ..self, going: Idle };
+        if self.ready == n && self.ready_sent >= n { Self { ..s, ready_sent: n - 1 } } else { s }
+    }
+
+    // ready::answer: Accept or Drop end the task, Later and Fix first end the run.
+    action ask_answered(self) -> State {
+        require let Asking(n) = self.going;
+        require self.task_ready && self.ready == n && !self.task_ended;
+        let s = Self { ..self, going: Idle, answered: n };
+        any {
+            s.ended_task(),
+            s,
+        }
+    }
+
+    // ---- Settling: tidy::settle, under the agent's lock ----
+
+    // Reads the thread (before), sends the catch-up (held), notes whether it sent.
+    action settle_begin(self) -> State {
+        require self.up && self.thread && self.settle && !self.settled && self.settling == None;
+        let s = if self.bound || !self.attach_due { self.sends() } else { self };
+        Self { ..s, settling: Some((self.latest, s.latest != self.latest)) }
+    }
+
+    // A run since `before` (if one was sent) and none active: settle with the latest run.
+    action settle_ok(self) -> State {
+        require self.up;
+        require let Some((before, caught)) = self.settling;
+        require (!caught || self.latest != before) && self.going == Idle;
+        require !SETTLE_WAITS_FOR_QUEUE || self.queue.len() == 0;
+        require !SETTLE_CHECKS_CURSOR || self.done_count() == 0 && !self.open;
+        Self {
+            ..self,
+            queue: [],
+            thread_settled: true,
+            settle: false,
+            settled: true,
+            settling: None,
+            settle_cancelled: self.settle_cancelled || self.queue.len() > 0,
+        }
+    }
+
+    // The wait ran out (SETTLE_WAIT, or none for the sweep's), or T3's RPC refused or
+    // failed (logged): the mark stays for the next sweep.
+    action settle_gives_up(self) -> State {
+        require let Some(p) = self.settling;
+        Self { ..self, settling: None }
+    }
+
+    action next(self) -> State {
+        any {
+            self.start_turn(),
+            self.hook_early(),
+            self.end_turn(),
+            self.become_ready(),
+            self.back_to_work(),
+            self.end_task(),
+            self.mirror_start(),
+            self.mirror_reattach(),
+            self.mirror_job(),
+            self.group_again_ok(),
+            self.group_again_fails(),
+            self.hour(),
+            self.t3_away(),
+            self.t3_back(),
+            self.t3_run(),
+            self.follow_end(),
+            self.follow_quiet(),
+            self.ask_outdated(),
+            self.ask_answered(),
+            self.ask_yields(),
+            self.settle_begin(),
+            self.settle_ok(),
+            self.settle_gives_up(),
+        }
+    }
+
+    // ---- Properties ----
+
+    // No turn is shown whole twice in the thread.
+    fn no_turn_twice(self) -> Bool {
+        !self.dup
+    }
+
+    // The cursor never passes what the transcript holds.
+    fn cursor_in_transcript(self) -> Bool {
+        self.cur <= 2 * self.ended + if self.open { 1 } else { 0 }
+    }
+
+    // A settle never cancels a run bullpen sent (L119).
+    fn settle_cancels_nothing(self) -> Bool {
+        !self.settle_cancelled
+    }
+
+    // A settled thread has shown every turn that ended.
+    fn settled_shows_all(self) -> Bool {
+        self.settled ==> self.all_shown()
+    }
+
+    fn all_shown(self) -> Bool {
+        all t: Turn { t >= self.ended || self.shown[t] == Full }
+    }
+
+    fn no_thread_ended(self) -> Bool {
+        self.task_ended && !self.thread
+    }
+
+    // Once the agent and T3 settle down, every turn that ended is in the thread whole.
+    fn every_turn_shown() -> Temporal {
+        eventually(always(|s: State| s.all_shown() || s.no_thread_ended()))
+    }
+
+    fn asking_now(self) -> Bool {
+        self.going == Asking(self.ready)
+    }
+
+    // While a task is ready and its readiness unanswered, its question comes back to the
+    // thread (after T3 went away, or a turn took the thread).
+    fn ready_is_asked() -> Temporal {
+        leads_to(
+            |s: State| s.thread && s.task_ready && s.answered < s.ready && !s.asking_now(),
+            |s: State| s.asking_now() || !s.task_ready,
+        )
+    }
+
+    // A task that ended with a thread gets its thread settled.
+    fn ended_is_settled() -> Temporal {
+        leads_to(|s: State| s.task_ended && s.thread, |s: State| s.settled)
+    }
+
+    // A worker's thread joins its coordinator's group while its task is open.
+    fn joins_group() -> Temporal {
+        leads_to(
+            |s: State| s.thread && !s.grouped && !s.task_ended,
+            |s: State| s.grouped || s.task_ended,
+        )
+    }
+}
+
+// Every fix on: the design the properties ask for. It holds.
+model fixed {
+    const T = 2;
+    const R = 1;
+    const OUTAGES = 1;
+    const HOURS = 1;
+    const RUNS = 14;
+    const SETTLE_WAITS_FOR_QUEUE = true;
+    const QUIET_END_KEEPS_TURN = true;
+    const RUN_FORGETS_SENT = true;
+    const SETTLE_CHECKS_CURSOR = true;
+    const ASK_YIELDS_TO_TURN = true;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::no_turn_twice,
+        State::cursor_in_transcript,
+        State::settle_cancels_nothing,
+        State::settled_shows_all,
+    ];
+    properties = [
+        State::every_turn_shown,
+        State::ready_is_asked,
+        State::ended_is_settled,
+        State::joins_group,
+    ];
+    fairness = [
+        weakly_fair(State::end_turn),
+        weakly_fair(State::t3_back),
+        weakly_fair(State::mirror_start),
+        weakly_fair(State::mirror_reattach),
+        weakly_fair(State::mirror_job),
+        strongly_fair(State::group_again_ok),
+        weakly_fair(State::t3_run),
+        weakly_fair(State::follow_end),
+        weakly_fair(State::ask_outdated),
+        weakly_fair(State::ask_yields),
+        weakly_fair(State::settle_begin),
+        strongly_fair(State::settle_ok),
+        weakly_fair(State::settle_gives_up),
+    ];
+    deadlock = false;
+}
+
+// The code as it is (5543b0a): L119, a settle cancels a run still queued.
+model code {
+    ..fixed;
+    const SETTLE_WAITS_FOR_QUEUE = false;
+    const QUIET_END_KEEPS_TURN = false;
+    const RUN_FORGETS_SENT = false;
+    const SETTLE_CHECKS_CURSOR = false;
+    const ASK_YIELDS_TO_TURN = false;
+    properties = [];
+    expect = invariant(State::settle_cancels_nothing);
+}
+
+// L119 fixed: L120, a run that ends inside its turn loses the rest of it.
+model l119_fixed {
+    ..code;
+    const SETTLE_WAITS_FOR_QUEUE = true;
+    expect = invariant(State::settled_shows_all);
+}
+
+// L120 fixed too: a turn whose run ended without it stays `sent`, so no catch-up shows it.
+model l120_fixed {
+    ..l119_fixed;
+    const QUIET_END_KEEPS_TURN = true;
+    expect = invariant(State::settled_shows_all);
+}
+
+// That fixed too: the settle's one catch-up goes before the last turn has ended.
+model sent_fixed {
+    ..l120_fixed;
+    const RUN_FORGETS_SENT = true;
+    expect = invariant(State::settled_shows_all);
+}
+
+// Every fix but the ask's: a ready task's question holds the thread's runs back.
+model ask_waits {
+    ..fixed;
+    const ASK_YIELDS_TO_TURN = false;
+    expect = property(State::every_turn_shown);
+}
+
+// The code as it is, its liveness alone.
+model code_liveness {
+    ..code;
+    invariants = [];
+    properties = [
+        State::every_turn_shown,
+        State::ready_is_asked,
+        State::ended_is_settled,
+        State::joins_group,
+    ];
+    expect = property(State::every_turn_shown);
+}
