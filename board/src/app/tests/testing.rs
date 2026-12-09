@@ -36,6 +36,7 @@ pub(crate) fn prompt(options: &[(&str, &str)]) -> Prompt {
         options: options.iter().map(|(k, l)| (k.to_string(), l.to_string())).collect(),
         id: Some("ab12".into()),
         screen: vec!["touch hello.txt".into()],
+        ..Default::default()
     }
 }
 

@@ -76,8 +76,8 @@ pub fn draw(f: &mut Frame, m: &mut Mission) {
             draw_overlay(f.buffer_mut(), area, h, title, lines, peek.is_some(), app.peek_failed);
             return;
         }
-        if let Mode::Answer { id, title, prompt } = &app.mode {
-            draw_answer(f.buffer_mut(), area, h, id, title, prompt.as_ref());
+        if let Mode::Answer { id, title, prompt, picked } = &app.mode {
+            draw_answer(f.buffer_mut(), area, h, id, title, prompt.as_ref(), picked);
             return;
         }
         if let Mode::Tell { id, text, reply: true } = &app.mode {

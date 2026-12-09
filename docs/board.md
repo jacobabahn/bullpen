@@ -441,6 +441,14 @@ A task that needs you for a question gets `i answer` on its key line:
   another command asking). A menu's "Type something." isn't offered: `⏎` opens the
   pane for that. `esc` goes back. The task works again once its agent does, as when
   you answer in the pane.
+
+  A question that takes several answers (Antigravity's) shows each option with its
+  mark, `[x]` checked or `[ ]`, starting as its screen has them. An option's key
+  checks or unchecks it and sends nothing; `s` sends the ones checked, in the
+  prompt's order, as `bullpen answer BP-3 1,3`, and says what was answered. With
+  none checked `s` says so and sends nothing. The foot says so too: "a key checks or
+  unchecks · s sends". Its screen is read again every second and what you checked
+  stays, unless another prompt comes up: that one starts as its screen has it.
 - **The coordinator asked** (`bullpen ask`): `i` shows the task and the whole
   question, wrapped to the pane, with a line under it, "Answer:" (`⏎` sends, `esc`
   goes back). What you type goes to the task's coordinator, not its worker: typed into its pane as

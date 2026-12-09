@@ -87,6 +87,12 @@ pub struct Prompt {
     /// the end of its screen, in colour
     #[serde(default)]
     pub screen: Vec<String>,
+    /// several options may be checked (Antigravity's): `bullpen answer` takes "1,3"
+    #[serde(default)]
+    pub several: bool,
+    /// the keys of the options checked on its screen now
+    #[serde(default)]
+    pub checked: Vec<String>,
 }
 
 impl Prompt {

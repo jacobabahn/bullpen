@@ -199,8 +199,8 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         *top = help::draw_help(buf, full, app.height as usize, *top);
         return;
     }
-    if let Mode::Answer { id, title, prompt } = &app.mode {
-        answer::draw_answer(buf, full, app.height as usize, id, title, prompt.as_ref());
+    if let Mode::Answer { id, title, prompt, picked } = &app.mode {
+        answer::draw_answer(buf, full, app.height as usize, id, title, prompt.as_ref(), picked);
         return;
     }
     if let Mode::Tell { id, text, reply: true } = &app.mode {

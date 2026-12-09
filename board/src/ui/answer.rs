@@ -20,10 +20,11 @@ const DESC_ROWS: usize = 2;
 const WARN_ROWS: usize = 2;
 
 /// `i` on a task at a prompt (`id`, its title `title`): its card, from the top, and the
-/// foot. `prompt` is None until its screen is read.
-pub(crate) fn draw_answer(buf: &mut Buffer, area: Rect, h: usize, id: &str, title: &str, prompt: Option<&model::Prompt>) {
+/// foot. `prompt` is None until its screen is read; on a prompt of several answers the
+/// options in `picked` are checked.
+pub(crate) fn draw_answer(buf: &mut Buffer, area: Rect, h: usize, id: &str, title: &str, prompt: Option<&model::Prompt>, picked: &[String]) {
     let w = area.width as usize;
-    let parts = Parts::of(prompt, w);
+    let parts = Parts::of(prompt, picked, w);
     put(buf, area, 0, 1, head(id, prompt.map(|p| p.who.as_str()), &parts.band.what, w));
     put(buf, area, 1, 3, span(fit(title, w.saturating_sub(4)), dim()));
     // the head, its title and a gap; then the screen, a gap and the card at the foot
@@ -43,7 +44,10 @@ pub(crate) fn draw_answer(buf: &mut Buffer, area: Rect, h: usize, id: &str, titl
     for (j, line) in lower.into_iter().enumerate() {
         put(buf, area, y + j, 0, line);
     }
-    let foot = "live · ⏎ opens its pane · esc returns";
+    let foot = match prompt {
+        Some(p) if p.several => "live · a key checks or unchecks · s sends · ⏎ opens its pane · esc returns",
+        _ => "live · ⏎ opens its pane · esc returns",
+    };
     put(buf, area, h.saturating_sub(1), 1, span(fit(foot, w.saturating_sub(2)), dim()));
 }
 
@@ -89,7 +93,7 @@ impl Bands {
 }
 
 impl Parts {
-    fn of(prompt: Option<&model::Prompt>, w: usize) -> Parts {
+    fn of(prompt: Option<&model::Prompt>, picked: &[String], w: usize) -> Parts {
         let said = |text: &str, style: Style| vec![Line::from(span(format!(" {}", fit(text, w.saturating_sub(2))), style))];
         let Some(p) = prompt else {
             return Parts { screen: vec![], band: Band::default(), bands: Bands::default(), ask: said("Reading its screen…", dim()) };
@@ -105,7 +109,8 @@ impl Parts {
         };
         let bands = bands(&band, w);
         let mut ask: Vec<Line<'static>> = wrapped(question, w.saturating_sub(2), 2).into_iter().map(|l| Line::from(span(format!(" {l}"), bold()))).collect();
-        ask.extend(p.options.iter().map(|(key, label)| option(key, label, w)));
+        let mark = |key: &String| p.several.then(|| picked.contains(key));
+        ask.extend(p.options.iter().map(|(key, label)| option(key, mark(key), label, w)));
         Parts { screen, band, bands, ask }
     }
 }
@@ -140,11 +145,17 @@ fn bands(band: &Band, w: usize) -> Bands {
     out
 }
 
-/// An option: its key bold, then its label ("No…" dim, as the card's second ink).
-fn option(key: &str, label: &str, w: usize) -> Line<'static> {
+/// An option: its key bold, then on a prompt of several answers its mark (`[x]` when
+/// `checked`, `[ ]`), then its label ("No…" dim, as the card's second ink).
+fn option(key: &str, checked: Option<bool>, label: &str, w: usize) -> Line<'static> {
     let style = if label.starts_with("No") { dim() } else { Style::new() };
-    let label = fit(label, w.saturating_sub(4 + width(key)));
-    Line::from(vec![Span::raw(" "), span(key.to_string(), bold()), Span::raw("  "), span(label, style)])
+    let mark = match checked {
+        Some(true) => "[x] ",
+        Some(false) => "[ ] ",
+        None => "",
+    };
+    let label = fit(label, w.saturating_sub(4 + width(key) + width(mark)));
+    Line::from(vec![Span::raw(" "), span(key.to_string(), bold()), Span::raw("  "), Span::raw(mark), span(label, style)])
 }
 
 /// Text wrapped to `w` columns in at most `rows` rows (the last cut short).

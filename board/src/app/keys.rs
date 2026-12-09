@@ -4,7 +4,7 @@
 use super::jobs::{last_line, run};
 use super::{App, Job, Kind, Mode, Note};
 use crate::edit::LineEdit;
-use crate::model::{Action, Layout, Question, Task, TourShow};
+use crate::model::{Action, Layout, Prompt, Question, Task, TourShow};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::time::Instant;
 
@@ -30,7 +30,7 @@ impl App {
     fn answer(&mut self, t: &Task) {
         match t.question() {
             Some(Question::Prompt) => {
-                self.mode = Mode::Answer { id: t.id.clone(), title: t.title.clone(), prompt: None };
+                self.mode = Mode::Answer { id: t.id.clone(), title: t.title.clone(), prompt: None, picked: vec![] };
                 self.peek_due = Instant::now();
                 self.peek();
             }
@@ -41,10 +41,11 @@ impl App {
     }
 
     /// A key while a prompt is shown: an option's key presses it (if the prompt is
-    /// still on its screen), ⏎ opens the pane, esc or q goes back.
+    /// still on its screen), ⏎ opens the pane, esc or q goes back. On a prompt of
+    /// several answers an option's key checks or unchecks it, and s sends those checked.
     fn answer_key(&mut self, code: KeyCode) {
-        let Mode::Answer { id, prompt, .. } = &self.mode else { return };
-        let (id, prompt) = (id.clone(), prompt.clone());
+        let Mode::Answer { id, prompt, picked, .. } = &self.mode else { return };
+        let (id, prompt, picked) = (id.clone(), prompt.clone(), picked.clone());
         let reviewer = prompt.as_ref().is_some_and(|p| p.who == "reviewer");
         match code {
             KeyCode::Esc | KeyCode::Char('q') => self.mode = Mode::Normal,
@@ -55,12 +56,45 @@ impl App {
             }
             KeyCode::Char(c) => {
                 let Some(p) = prompt else { return };
-                let (Some((key, label)), Some(pid)) = (p.option(c), p.id.as_deref()) else { return };
+                let Some(pid) = p.id.as_deref() else { return };
+                if p.several {
+                    self.several_key(&id, &p, pid, c, picked);
+                    return;
+                }
+                let Some((key, label)) = p.option(c) else { return };
                 self.mode = Mode::Normal;
                 let (ok, out) = self.bp(&["answer", &id, key, "--prompt", pid]);
                 self.msg = Note::of(ok, format!("Answered {id}: {label}."), out);
             }
             _ => {}
+        }
+    }
+
+    /// A key on a prompt of several answers: s sends the options `picked` (in the
+    /// prompt's order, "1,3"), an option's key checks or unchecks it.
+    fn several_key(&mut self, id: &str, p: &Prompt, pid: &str, c: char, mut picked: Vec<String>) {
+        if c == 's' {
+            let chosen: Vec<&(String, String)> = p.options.iter().filter(|(k, _)| picked.contains(k)).collect();
+            if chosen.is_empty() {
+                self.msg = Note::info("Nothing checked: an option's key checks it.");
+                return;
+            }
+            let keys = chosen.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(",");
+            let labels = chosen.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>().join(", ");
+            self.mode = Mode::Normal;
+            let (ok, out) = self.bp(&["answer", id, &keys, "--prompt", pid]);
+            self.msg = Note::of(ok, format!("Answered {id}: {labels}."), out);
+            return;
+        }
+        let Some((key, _)) = p.option(c) else { return };
+        match picked.iter().position(|k| k == key) {
+            Some(at) => {
+                picked.remove(at);
+            }
+            None => picked.push(key.to_string()),
+        }
+        if let Mode::Answer { picked: now, .. } = &mut self.mode {
+            *now = picked;
         }
     }
 

@@ -46,3 +46,12 @@ fn stuck_and_limit_of_the_wrong_shape_read_as_missing() {
     let t = read(r#"{"id":"BP-1","status":"working","stuck":1,"limit":"x"}"#).unwrap();
     assert!(!t.is_stuck() && !t.is_limited());
 }
+
+#[test]
+fn a_prompt_of_several_answers_is_read_with_the_options_checked() {
+    let out = r#"{"who": "worker", "question": "Which may it do?", "options": [["1", "Read"], ["2", "Run"], ["3", "Browse"]], "id": "ab12", "screen": [], "draft": "", "several": true, "checked": ["1", "3"]}"#;
+    let p = Prompt::parse(out).unwrap();
+    assert_eq!((p.several, p.checked), (true, vec!["1".to_string(), "3".to_string()]));
+    let one = Prompt::parse(r#"{"who": "worker", "question": "Go on?", "options": [["1", "Yes"]], "id": "ab12", "screen": []}"#).unwrap();
+    assert_eq!((one.several, one.checked.len()), (false, 0));
+}

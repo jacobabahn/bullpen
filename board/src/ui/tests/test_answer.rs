@@ -35,12 +35,13 @@ fn prompt(who: &str, screen: &[&str], question: &str) -> model::Prompt {
         ],
         id: Some("ab12".into()),
         screen: screen.iter().map(|l| l.to_string()).collect(),
+        ..Default::default()
     }
 }
 
 fn answering(p: Option<model::Prompt>) -> crate::App {
     let mut a = app(vec![ready("BP-1")], 1, Layout::Grouped);
-    a.mode = Mode::Answer { id: "BP-1".into(), title: "Fix it".into(), prompt: p };
+    a.mode = Mode::Answer { id: "BP-1".into(), title: "Fix it".into(), prompt: p, picked: vec![] };
     a
 }
 
@@ -159,4 +160,27 @@ fn while_its_read_and_with_no_prompt_it_says_so() {
     let mut a = answering(Some(p));
     let (s, _) = drawn(&mut a, 44, 10);
     assert_eq!((s[3].as_str(), s[7].as_str()), (" line 9", " No prompt to answer on its screen now."));
+}
+
+#[test]
+fn a_prompt_of_several_answers_marks_each_option_and_says_how_to_check_and_send() {
+    let options = [("1", "Read files"), ("2", "Run commands"), ("3", "Browse the web")];
+    let p = model::Prompt {
+        options: options.iter().map(|(k, l)| (k.to_string(), l.to_string())).collect(),
+        several: true,
+        checked: vec!["1".into()],
+        ..prompt("worker", &["line 1"], "Which may it do?")
+    };
+    let mut a = answering(Some(p));
+    if let Mode::Answer { picked, .. } = &mut a.mode {
+        *picked = vec!["3".into()];
+    }
+    let (s, _) = drawn(&mut a, 80, 10);
+    assert_eq!(s[4..9], [
+        " Which may it do?",
+        " 1  [ ] Read files",
+        " 2  [ ] Run commands",
+        " 3  [x] Browse the web",
+        " live · a key checks or unchecks · s sends · ⏎ opens its pane · esc returns",
+    ].map(String::from), "{s:#?}");
 }

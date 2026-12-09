@@ -197,16 +197,22 @@ impl App {
     }
 
     /// A prompt read for the answer that's open. One that can't be read (its agent
-    /// went on, its pane is gone) closes it, saying why.
+    /// went on, its pane is gone) closes it, saying why; another prompt than the one
+    /// shown starts its options checked as its screen has them.
     pub(super) fn prompted(&mut self, id: String, prompt: Option<Prompt>, out: String) {
         self.peeking = false;
         self.peek_due = Instant::now() + PEEK_EVERY;
-        let Mode::Answer { id: open, prompt: shown, .. } = &mut self.mode else { return };
+        let Mode::Answer { id: open, prompt: shown, picked, .. } = &mut self.mode else { return };
         if *open != id {
             return;
         }
         match prompt {
-            Some(p) => *shown = Some(p),
+            Some(p) => {
+                if shown.as_ref().is_none_or(|s| s.id != p.id) {
+                    *picked = p.checked.clone();
+                }
+                *shown = Some(p);
+            }
             None => {
                 self.mode = Mode::Normal;
                 self.msg = Note::failed(out);

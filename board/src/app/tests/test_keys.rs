@@ -106,6 +106,65 @@ fn i_on_a_prompt_shows_it_and_a_number_answers_it() {
     assert!(matches!(a.mode, Mode::Normal));
 }
 
+/// A board answering BP-1's prompt of several answers (its screen with `checked`
+/// checked), with a bullpen that logs what it's asked to run.
+fn answering_several(d: &Scratch, id: &str, checked: &[&str]) -> App {
+    let mut a = App::for_test(vec![needs("BP-1", false, "prompt")]);
+    a.settle();
+    press(&mut a, 'i');
+    a.peeking = false;
+    (a.bullpen, a.root) = (fake_bullpen(d, "none"), d.0.clone());
+    a.prompted("BP-1".into(), Some(several(id, checked)), String::new());
+    a
+}
+
+fn several(id: &str, checked: &[&str]) -> Prompt {
+    let p = prompt(&[("1", "Read files"), ("2", "Run commands"), ("3", "Browse the web")]);
+    Prompt { several: true, checked: checked.iter().map(|k| k.to_string()).collect(), id: Some(id.into()), ..p }
+}
+
+#[test]
+fn on_a_prompt_of_several_answers_a_key_checks_and_s_sends_them_in_its_order() {
+    let d = Scratch::new("answer-several");
+    let mut a = answering_several(&d, "ab12", &["2"]);
+    for c in ['3', '2', '1', '7'] {
+        press(&mut a, c);
+    }
+    assert!(matches!(a.mode, Mode::Answer { .. }));
+    assert_eq!(calls(&d), Vec::<String>::new());
+    press(&mut a, 's');
+    assert!(matches!(a.mode, Mode::Normal));
+    assert_eq!(calls(&d), ["answer BP-1 1,3 --prompt ab12"]);
+    assert_eq!(a.msg, "Answered BP-1: Read files, Browse the web.");
+}
+
+#[test]
+fn s_with_nothing_checked_says_so_and_sends_nothing() {
+    let d = Scratch::new("answer-none");
+    let mut a = answering_several(&d, "ab12", &["1"]);
+    press(&mut a, '1');
+    press(&mut a, 's');
+    assert!(matches!(a.mode, Mode::Answer { .. }));
+    assert_eq!(calls(&d), Vec::<String>::new());
+    assert_eq!(a.msg, "Nothing checked: an option's key checks it.");
+}
+
+#[test]
+fn what_is_checked_stays_while_its_screen_is_read_again_and_another_prompt_starts_over() {
+    let d = Scratch::new("answer-again");
+    let mut a = answering_several(&d, "ab12", &[]);
+    press(&mut a, '2');
+    a.prompted("BP-1".into(), Some(several("ab12", &[])), String::new());
+    press(&mut a, 's');
+    assert_eq!(calls(&d), ["answer BP-1 2 --prompt ab12"]);
+    let d = Scratch::new("answer-another");
+    let mut a = answering_several(&d, "ab12", &[]);
+    press(&mut a, '2');
+    a.prompted("BP-1".into(), Some(several("cd34", &["3"])), String::new());
+    press(&mut a, 's');
+    assert_eq!(calls(&d), ["answer BP-1 3 --prompt cd34"]);
+}
+
 #[test]
 fn i_on_an_ask_types_an_answer_for_the_coordinator() {
     let mut a = App::for_test(vec![needs("BP-1", true, "ended")]);

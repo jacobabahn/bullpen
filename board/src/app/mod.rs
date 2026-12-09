@@ -40,8 +40,9 @@ pub enum Mode {
     /// typing a line to tell a task's worker, or with reply, to answer its coordinator's question
     Tell { id: String, text: LineEdit, reply: bool },
     /// the prompt a task's agent is at, read again every second (None until first read),
-    /// until an option is pressed or esc
-    Answer { id: String, title: String, prompt: Option<Prompt> },
+    /// until an option is pressed or esc; with a prompt of several answers, `picked` is
+    /// the keys checked to send (its `checked` when read, then each key toggles one)
+    Answer { id: String, title: String, prompt: Option<Prompt>, picked: Vec<String> },
     /// g on a task whose tour is stale: n writes a new one, o opens the old one
     Stale { id: String },
     /// q: y quits the board, any other key stays
