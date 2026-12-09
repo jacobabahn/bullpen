@@ -362,32 +362,16 @@ class AntigravityTest(BullpenTest):
         tid = self.start_task()
         blk = self.block(tid)
         self.bp("_event", blk, "blocked", "permission", "Approve Bash: touch foo")
-        (self.fake / "screen").write_text(
-            "Command\n"
-            "────────────────────────────────────────\n"
-            "Requesting permission for:\n   touch foo\n\n"
-            "Run this command?\n"
-            "> 1. Yes, run command\n"
-            "  2. Yes, and always allow in this conversation for commands that start with\n"
-            "'touch'\n"
-            "  3. No, cancel\n\n"
-            "  ↑/↓ Navigate · tab Amend\n"
-            "esc to cancel    accept-edits · Gemini 3.8 Flash · low\n"
-        )
+        captured = ROOT / "cli" / "src" / "screen" / "tests" / "input"
+        (self.fake / "screen").write_text((captured / "agy_permission.txt").read_text())
         p = json.loads(self.bp("prompt", tid).stdout)
         self.assertEqual(p["question"], "Run this command?")
-        self.assertEqual([k for k, _ in p["options"]], ["1", "2", "3"])
+        self.assertEqual([k for k, _ in p["options"]], ["1", "2", "3", "4"])
+        self.assertEqual(p["options"][3], ["4", "No, cancel"])
         self.bp("answer", tid, "1", "--prompt", p["id"])
         self.assertIn(["send", "-s", "session:1", "-b", blk, "--", "1"], self.rex_calls())
         # unnumbered workspace trust prompt -> answered with arrow keys + enter
-        (self.fake / "screen").write_text(
-            "Accessing workspace:\n\n/tmp/wt\n\n"
-            "Do you trust the contents of this project?\n\n"
-            "Antigravity CLI requires permission to read, edit, and execute files here.\n\n"
-            "> Yes, I trust this folder\n"
-            "  No, exit\n\n"
-            "  ↑/↓ Navigate · enter Confirm\n"
-        )
+        (self.fake / "screen").write_text((captured / "agy_trust.txt").read_text())
         p2 = json.loads(self.bp("prompt", tid).stdout)
         self.assertEqual(p2["question"], "Do you trust the contents of this project?")
         self.assertEqual(p2["options"], [["1", "Yes, I trust this folder"], ["2", "No, exit"]])

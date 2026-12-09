@@ -1,4 +1,5 @@
-//! Screens as Antigravity draws them (1.5.13), from the branch's own probes of it.
+//! Screens as Antigravity draws them: its menus and the files in input/ captured from a real
+//! `agy` 1.5.27 in a scratch folder, the rest drawn as it draws them.
 
 use super::*;
 
@@ -8,40 +9,9 @@ fn idle(inside: &str, foot: &str) -> String {
     format!("I looked at it.\n\n{RULE}\n{inside}\n{RULE}\n{foot}\n")
 }
 
-const PERMISSION: &str = "\
-Command
-────────────────────────────────────────
+const PERMISSION: &str = include_str!("input/agy_permission.txt");
 
-Requesting permission for:
-   touch /tmp/agy-probe-1/permtest
-
-Run this command?
-> 1. Yes, run command
-  2. Yes, and always allow in this conversation for commands that start with
-'touch'
-  3. Yes, and always allow for commands that start with 'touch' (Persist to
-settings.json)
-  4. No, cancel
-
-  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command
-esc to cancel                              accept-edits · Gemini 3.8 Flash · low
-";
-
-const TRUST: &str = "\
-Accessing workspace:
-
-/tmp/wt/BP-1
-
-Do you trust the contents of this project?
-
-Antigravity CLI requires permission to read, edit, and execute files here.
-
-> Yes, I trust this folder
-  No, exit
-
-  ↑/↓ Navigate · enter Confirm
-                                                    Gemini 3.8 Flash · low
-";
+const TRUST: &str = include_str!("input/agy_trust.txt");
 
 fn opts(p: &Prompt) -> Vec<(&str, &str)> {
     p.options.iter().map(|(k, l)| (k.as_str(), l.as_str())).collect()

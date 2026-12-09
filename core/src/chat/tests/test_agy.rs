@@ -434,3 +434,29 @@ fn a_cancelled_call_ends_the_turn_with_one_interruption_and_an_error_ends_it_too
     }
     assert_eq!(chat.turns_ended(), 2);
 }
+
+#[test]
+fn a_live_workers_questions_and_its_review_hand_back_read_as_they_happened() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/chat/tests/fixtures/agy-1.5.27");
+    let logs = fixtures.join("af0f7d54-a2ef-45c3-a497-32225c5c54e5/.system_generated/logs");
+    for file in ["transcript.jsonl", "transcript_full.jsonl"] {
+        let mut chat = Chat::new();
+        for l in std::fs::read_to_string(logs.join(file)).unwrap().lines() {
+            chat.line(l);
+        }
+        let items: Vec<Value> = chat.items().iter().map(|i| i.json()).collect();
+        let questions: Vec<&Value> = items.iter().filter(|i| i["kind"] == "question").collect();
+        assert_eq!(questions.len(), 2, "{file}");
+        let several = &questions[0]["questions"][0];
+        assert_eq!(several["multiSelect"], true, "{file}");
+        assert_eq!(several["options"].as_array().unwrap().len(), 4, "{file}");
+        let asked = several["question"].as_str().unwrap();
+        assert_eq!(questions[0]["answers"][asked], "Red, Blue", "{file}");
+        assert_eq!(questions[1]["answers"]["Sort order?"], "Alphabetical", "{file}");
+        assert_eq!(
+            chat.turns_ended(),
+            2,
+            "{file}: its work from the brief, then the review's findings"
+        );
+    }
+}
