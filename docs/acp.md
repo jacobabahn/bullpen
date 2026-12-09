@@ -40,10 +40,12 @@ To stop, turn it off, or remove the provider in T3.
   Rex.
 - **A run per turn.** When an agent starts a turn in Rex (the watcher's `working` event),
   bullpen sends its thread a message that starts a T3 run, and `bullpen acp` answers it
-  with the agent's turn, live from its Claude Code transcript, until the turn ends (its
+  with the agent's turn, live from its Claude Code transcript (or its Antigravity
+  conversation: [Antigravity agents](#antigravity-agents)), until the turn ends (its
   Stop hook ran, Claude Code wrote the turn's length, or you pressed esc). The message
   says who started the turn and its first line: `[bullpen BP-902] coordinator: rebase on
-  main and rerun the tests`, or `you, in Rex`, `bullpen` (a news line), `chief`. A pane
+  main and rerun the tests`, or `you, in Rex`, `bullpen` (a news line), `chief`, or
+  `itself` for a turn nothing typed started (a command it left running ended). A pane
   that coordinates several repositories (docs/several-repositories.md) is a coordinator
   in each, and each of them with `t3_view` on gets its turns, in that coordinator's thread.
 - **Its items**: what the agent says is a message; each tool call is a T3 tool call with
@@ -128,6 +130,84 @@ question goes to the worker's thread only, never the coordinator's.
 - **While the question is open** the thread is busy, so T3 holds what you type to the
   worker until you answer (Later is enough) or stop the run.
 
+## Antigravity agents
+
+An Antigravity (`agy`) worker or coordinator gets its thread as a Claude Code one does,
+and all of the above holds for it: a run per turn, what T3 missed, typing and stopping,
+its reviews (an Antigravity reviewer's latest words too), the ready question, groups and
+settling. bullpen reads its conversation where `bullpen web` does
+([Antigravity](antigravity.md)): in `~/.gemini/antigravity-cli/brain` (or
+`$ANTIGRAVITY_APP_DATA_DIR/brain`), the one recorded, else the newest that opens with its
+words.
+
+- **Its turns.** A turn begins with what was typed to it, or with the message that woke
+  it (its news, the end of a command it left running, a sub-agent's report), and ends at
+  a reply that calls no tool, at an error, or at a call you cancelled with esc.
+- **When a turn begins.** Rex says an Antigravity agent works for as long as a command it
+  left running does ([The working line](antigravity.md#the-working-line)): a coordinator
+  waiting on its news, a worker on its tests in the background. So a turn that wakes it
+  brings no `working` event. bullpen's hooks for Antigravity ([The hooks it
+  writes](antigravity.md#the-hooks-it-writes)) have a PreInvocation hook too, which
+  Antigravity runs before each call to its model: at a turn's first (`invocationNum` 0),
+  `bullpen _agy_turn` starts the agent's mirror job, as a `working` event does. The
+  coordinator's Stop hook, when it has a turn go on to start a wait for news, starts it
+  too: Antigravity counts that turn as part of the one before, with no first call of its
+  own. A reviewer's turns show in its round, not in a thread.
+- **Its first step.** Antigravity writes a step to its conversation once the step is
+  done, and the message that woke a turn only with that turn's first step: when the hook
+  runs, the turn isn't there yet (5 seconds later, live). So an Antigravity agent's mirror
+  job waits up to 2 minutes for it to be written, before it takes the agent's lock, and
+  what you type in T3 meanwhile isn't held up.
+
+How its steps show:
+
+| In its conversation | In T3 |
+|---|---|
+| A reply (`PLANNER_RESPONSE`) | A message |
+| A tool call: `run_command`, `read_file`, `edit_file`, `write_file`, `search_web`, `invoke_subagent` and the rest | A tool call of the kind its tool is (`execute`, `read`, `edit`, `search`, `think`, else `other`), with its command, or the file or what it looks for, finished with the end of its result, failed when its command exited with another code than 0 |
+| A command left running in the background | A tool call finished at once, its result "Tool is running as a background task". Its end is a message that wakes the agent: the turn after it is a run of its own, `[bullpen BP-902] itself` |
+| `ask_question` | Its questions and options, "Answer it in Rex" |
+| What was typed to it, its news | Quoted, as Claude Code's |
+| A call you cancelled (esc) | The call failed, then _Interrupted._ |
+| An error (`ERROR_MESSAGE`) | **Error:** and its words |
+
+What has no equivalent:
+
+- **No words as they come.** A step shows whole once Antigravity has written it; Claude
+  Code writes each part of a message as it comes.
+- **No turn length**, and none of its thinking (nor Claude Code's).
+- **What woke it isn't shown**: the end of a command, a sub-agent's report, its idle
+  notice. Claude Code's task notifications aren't either. News is.
+- **A sub-agent's own steps** aren't in the worker's thread, only its `invoke_subagent`
+  call and the turn its report wakes (Claude Code's sub-agents' aren't either).
+- **A stop while its model answers.** Escape while a call runs cancels the call, which
+  ends the turn: the run shows it to there and ends. Escape while its model is still
+  answering, before the turn's first step or between two, has Antigravity write nothing
+  and run no Stop hook (agy 1.5.27, pressed in a terminal of its own): nothing says the
+  turn ended, so the run ends 10 seconds after the Escape, the turn behind the cursor,
+  and that turn shows with the next one, in its run.
+
+**What was tried live** (2026-12-09, `agy` 1.5.27, T3 0.1.16-nightly.20261208.5941): a T3
+server of its own (`t3 serve --base-dir` on a scratch folder and port, its only provider
+this branch's `bullpen acp`), a scratch bullpen with the tests' fake Rex, and `agy -p` run
+in the task's worktree and the repository's root with the hooks bullpen wrote there:
+
+- a worker's first turn ran a command in the background and said WAITING; its hook sent
+  `[bullpen BP-1] bullpen: start from the brief`, and the run showed the brief, the
+  command (`Ran command`, its result) and WAITING as they were written. The command's end
+  woke it with Rex unchanged: the hook sent `[bullpen BP-1] itself` 5 seconds later, and
+  that run showed its `ls -a` with its output, and DONE. The cursor ended at the
+  conversation's end;
+- a coordinator with news by wake: its first turn, its turn that its news woke
+  (`[bullpen c1] bullpen: For the coordinator: BP-1 ended its turn…`), and the turn its
+  Stop hook had it take to start its wait for news, which T3 then showed only folded into
+  the next run: since, the Stop hook starts that turn's run.
+
+Not tried live: what you type in T3 reaching an Antigravity pane and stopping its run
+from T3 (no Rex pane was used), a review round and the ready question. The tests
+(`tests/test_acp_agy.py`, `cli/src/acp/tests/test_acp.rs`) cover the first three with the
+fake T3 and conversations in 1.5.27's format; the ready question reads no conversation.
+
 ## A rebuilt bullpen
 
 T3 keeps a `bullpen acp` running for as long as it has use for it, often hours. When a
@@ -158,7 +238,6 @@ but T3 reports a provider whose process exits as an error ("ACP process exited")
 - **Reviewers' own threads** (as subagent threads under the worker's), titles that
   follow the task's state, the coordinator's pin and the repository's group aren't there
   yet.
-- **Antigravity agents** have no Claude Code transcript, so they get no thread.
 
 ## How it works
 
@@ -320,6 +399,9 @@ one line and checks nothing.
   `tests/test_acp.py`: the two that empty `t3.json` mid-test (the thread starts twice),
   the two that send a mirror run no mirror job sent (stopping a run, a rebuild), and the
   review rounds', which the model leaves out.
+- **Antigravity agents** go through the same steps. Their hook is one more way a mirror
+  job starts, and their wait for a turn's first step comes before the job holds its
+  lock, writing nothing, so the model is the same. Their tests aren't traced.
 - **When the mirror changes,** change the model with it: the step its function is, the
   state it reads and writes, and a new property if it promises something new. A trace
   that diverges names the line, the step and the field the model got wrong. A fix is a

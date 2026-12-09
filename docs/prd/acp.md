@@ -61,7 +61,8 @@ Nothing about where or how the agents run changes.
   then the coordinator does them with its T3 tools, or the person does;
 - a reviewer's own T3 thread, as a subagent thread under the worker's (needs T3,
   decision 7);
-- Antigravity workers (no Claude transcript to read; later, from `chat/agy.rs`).
+- Antigravity workers: since done, from `chat/agy.rs` ([bullpen acp: Antigravity
+  agents](../acp.md#antigravity-agents)).
 
 ## How it works
 

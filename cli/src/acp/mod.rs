@@ -34,8 +34,8 @@ pub mod ws;
 pub mod fake;
 
 #[cfg(test)]
-#[path = "tests/test_agy.rs"]
-mod agy_tests;
+#[path = "tests/test_acp.rs"]
+mod tests;
 
 use crate::acp::agent::Homes;
 use crate::args::{flag, pos, value, Args, Nargs, SUPPRESS};

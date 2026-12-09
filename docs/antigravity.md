@@ -36,6 +36,9 @@ own (not Rex's, and not by bullpen's commands, which need a Rex pane):
 - the report that has Rex resume it, from bullpen's own hooks, and `agy --conversation`
   with what it reported ([A Rex restart](#a-rex-restart)).
 
+And a worker's and a coordinator's turns were shown live in a T3 of their own, run with
+`agy -p` ([In T3](#in-t3)).
+
 Nothing else has been tried with a running `agy`:
 
 - a second round, or any message typed to its worker;
@@ -114,6 +117,7 @@ does: the watcher, the board, `check`, a worker's end of turn and `stuck_after` 
 | `bullpen web`'s chat | Its conversations are read from `~/.gemini/antigravity-cli/brain` (or `$ANTIGRAVITY_APP_DATA_DIR/brain`): by the ID recorded, else by their opening words. The chief's too. |
 | Answering the chief | As with Claude Code: at a turn's end (its Stop hook, `_agy_stop`, with `news` at `wake`; else the watcher's word that its pane went idle) its answer to a `Chief: ` message is read from its conversation, the one recorded or the newest that opens with its words, and the chief hears it. One quiet for 10 minutes on the message is reminded once to answer with `say --chief` ([The chief: What comes back](chief.md#what-comes-back)). |
 | A worker's sub-agents | Shown on the page, the desktop app, the board and its capsule, as Claude Code's are, from its `invoke_subagent` calls ([Sub-agents](#sub-agents)). |
+| T3 (`bullpen acp`) | A worker and a coordinator each get a thread, a run per turn, typing and stopping, reviews, the ready question, groups and settling, as Claude Code's do, from its conversation. A turn that starts while Rex still says it works is told by its hooks ([In T3](#in-t3)). |
 | The chief | Works: its guide in its first message, a changed guide with its next news, its file-writing tools refused by a hook, its acts held to the same safeguards, its news by `chief news --wait` (else typed by the watcher), its chat on Mission. `chief up --here` makes an Antigravity pane the chief when it runs in the chief's folder ([The chief: On Antigravity](chief.md#on-antigravity)). |
 | A Rex restart | Rex resumes it in its conversation where a rule in your Rex config trusts it; without one, `up` and `chief up` start a coordinator or the chief again in its own conversation ([A Rex restart](#a-rex-restart)). |
 
@@ -242,6 +246,31 @@ the conversation it writes is the same.
 - **Messages from you.** One you send a sub-agent yourself (`@<sub-agent> ...` in its
   screen) isn't in the worker's conversation: the sub-agent works again without showing.
 
+## In T3
+
+`bullpen acp` shows an Antigravity worker or coordinator in T3 from its conversation, as
+[bullpen acp: Antigravity agents](acp.md#antigravity-agents) says. What Antigravity
+doesn't give, tried with `agy` 1.5.27 in a scratch folder, `-p` and in a terminal of its
+own, with hooks that logged what they were given:
+
+- **No turn's start that Rex sees.** Rex says it works for as long as a command it left
+  running does, so a turn that the command's end or its news wakes brings no `working`
+  event. Its PreInvocation hook runs before each call to its model, `invocationNum` 0 at
+  a turn's first, the woken turn's too: bullpen's hooks use that.
+- **Its turns' messages come late.** When the hook runs at a woken turn, the message that
+  woke it isn't in the conversation: it's written with the turn's first step, 5 seconds
+  later in that run. A typed message is there already.
+- **The turn a Stop hook asks for has no start.** When its Stop hook has a turn go on
+  (`decision: continue`), Antigravity counts what follows as the same turn: no
+  PreInvocation with `invocationNum` 0. Its conversation shows a reply that calls no tool,
+  then the hook's reason as a system message. So the coordinator's Stop hook says so
+  itself.
+- **Esc while its model answers leaves no trace.** Pressed while a command ran, the
+  command's step was written `CANCELED` ("Step was canceled"), and the turn ended there.
+  Pressed 3 seconds after a prompt, while its model was still answering, the conversation
+  kept only the prompt, and no Stop hook ran: nothing says that turn ended.
+- **No words as they come.** A step is written once it's done, so T3 shows a reply whole.
+
 ## The working line
 
 Rex says an Antigravity agent works for as long as a command it started runs in the
@@ -300,6 +329,9 @@ file is left as it is:
   ends. It goes with the worktree, or when the worker is another agent's.
 - `bullpen-news-wake`, in the repository's root, with `news` at `wake`. It goes when news
   is anything else, or the coordinator another agent's (Claude Code's hook is written then).
+- With each of these two, a PreInvocation hook (`_agy_turn`), which tells T3's mirror
+  that a turn began ([In T3](#in-t3)). It does nothing but at a turn's first call to the
+  model, in a repository with `t3_view` on.
 - `bullpen-chief-tools` and `bullpen-chief-news`, in the chief's folder, not a checkout:
   the one that refuses its file writes, and its Stop. They go when a Claude Code chief
   starts.

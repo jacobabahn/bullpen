@@ -187,3 +187,43 @@ fn an_antigravity_reviewers_latest_words_show_in_its_round() {
     assert_eq!(done["result"]["stopReason"], "end_turn");
     t3.close();
 }
+
+#[test]
+fn what_the_person_types_reaches_an_antigravity_workers_pane_and_its_turn_is_the_run() {
+    let mut w = World::new("agy-typing");
+    w.agy("BP-1");
+    w.write_agy("BP-1", &agy_turn(1, "go"));
+    let (mut t3, sid, _) = attached(&w, "BP-1");
+    let starts = size(&w, "BP-1");
+    let id = t3.request(
+        "session/prompt",
+        json!({"sessionId": sid, "prompt": [{"type": "text", "text": "please rebase"}]}),
+    );
+    let writer = later(
+        &w,
+        "BP-1",
+        vec![
+            agy_typed(20, "please rebase"),
+            agy_run(21, "git rebase main"),
+            agy_ran(22, "ok"),
+            agy_said(23, "Rebased."),
+        ],
+    );
+    let (updates, done) = t3.answer(id);
+    writer.join().unwrap();
+    assert_eq!(done["result"]["stopReason"], "end_turn");
+    assert_eq!(
+        w.panes.done(),
+        [("tell".into(), "blk-w".into(), "please rebase".into())]
+    );
+    assert_eq!(commands(&updates), ["git rebase main"]);
+    assert_eq!(texts(&updates), ["Rebased."], "T3 shows the person's message itself");
+    let e = map::entry(&w.repo, "BP-1");
+    assert_eq!(
+        e.get("sent"),
+        Some(&json!(starts)),
+        "the mirror sends no run of its own"
+    );
+    assert_eq!(cursor(&w, "BP-1"), size(&w, "BP-1"));
+    t3.close();
+}
