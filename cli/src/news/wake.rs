@@ -66,6 +66,13 @@ pub fn end_waiter(repo: &Repo, cid: &str) -> Res<()> {
     })
 }
 
+pub fn forget_agent(repo: &Repo, cid: &str) -> Res<()> {
+    update_wait(repo, cid, |w| {
+        w.remove("chat");
+        w.remove("waiter");
+    })
+}
+
 pub fn wake_due_path() -> PathBuf {
     state().join("wake-due")
 }

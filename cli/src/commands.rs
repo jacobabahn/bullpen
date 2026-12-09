@@ -81,6 +81,8 @@ pub const COMMANDS: &[Command] = &[
     c("finish", WORKER, "(worker) the task is done with nothing to merge: no PR, no review; --keep-branch: its branch has commits to keep unmerged, and the person's close keeps it", crate::ready::cmd_finish),
     c("verdict", WORKER, "(reviewer) approve a task or send it back with findings", crate::auto_accept::cmd_verdict),
     c("_auto_accept", INTERNAL, "", crate::auto_accept::cmd_auto_accept),
+    c("handoff", SETUP, "swap a coordinator to another agent in place (--agent claude|agy, --back), keeping its ID, pane, tasks and news; handoff.md carries what it knew", crate::handoff::cmd_handoff),
+    c("_handoff", INTERNAL, "", crate::handoff::cmd_handoff_bg),
     c("up", SETUP, "start (or register) this repo's coordinator and the watcher", crate::up::cmd_up),
     c("config", SETUP, "show or change this repo's settings (--global: every repo's)", crate::config::cmd_config),
     c("rules", SETUP, "print the rules every worker and reviewer gets, and where they're from", crate::rules::cmd_rules),

@@ -11,7 +11,7 @@
 //!
 //! A pane Rex starts doesn't inherit bullpen's environment: its settings (`state_env`,
 //! BULLPEN_BOARD too, so a board runs the program doctor and `up` expect of it) go to Rex
-//! as `--env` (`env_flags`) or the terminal's `env` (`terminal`), which Rex keeps with the
+//! as `--env` (`pane_env`) or the terminal's `env` (`terminal`), which Rex keeps with the
 //! terminal through a restart, and the command is the program itself, which Rex's resume
 //! rules go by. Only a hook's command, run by a shell, starts with `env` (`with_state`).
 //! An Antigravity agent's pane also has AGY_QUIET (`pane_env`): Antigravity's own notice
@@ -114,7 +114,7 @@ pub fn rex_split(at: &Split, argv: &[String]) -> Res<String> {
         at.label.into(),
     ]);
     cmd.extend(["-c".into(), at.cwd.into()]);
-    cmd.extend(env_flags());
+    cmd.extend(as_flags(pane_env(argv)));
     cmd.push("--".into());
     cmd.extend(argv.iter().cloned());
     first_block(&run(&cmd, true)?.stdout)
@@ -186,10 +186,6 @@ pub fn pane_env(argv: &[String]) -> Vec<String> {
         env.push(AGY_QUIET.into());
     }
     env
-}
-
-pub fn env_flags() -> Vec<String> {
-    as_flags(state_env())
 }
 
 fn as_flags(env: Vec<String>) -> Vec<String> {

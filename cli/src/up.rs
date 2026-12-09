@@ -60,11 +60,7 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
         .collect();
     let monitor = repo.cfg_str("news") == "monitor";
     let agy = crate::news::hook::antigravity(&repo);
-    let follow = match repo.cfg_str("news") {
-        "monitor" => "News comes by monitor: start it first",
-        "wake" if agy => "News comes by wake: start your wait for it first",
-        _ => "",
-    };
+    let follow = follow(&repo);
     let me = self_bin().display().to_string();
     let mut said: Said = Vec::new();
     let mine: Vec<String> = if a.flag("--here") {
@@ -83,24 +79,15 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
         if agy && monitor {
             return fail(crate::news::agy::NO_MONITOR);
         }
-        let mut argv = resolve(&with_agy_trust(&cmd, &repo.root_str()));
-        let chat = crate::chat_ids::start(&cmd).map(|(chat, flags)| {
-            argv.extend(flags);
-            chat
-        });
         let prompt = first_message(&repo.root.display().to_string(), &me, follow);
-        let again = restart.as_ref().filter(|_| agy).and_then(|r| r["chat"].as_str());
-        let chat = chat.or_else(|| again.map(String::from));
-        if let Some(r) = restart.as_ref().filter(|_| agy) {
-            argv.extend(crate::agy_resume::again(r, follow, &guide_text(Some(&repo), &asked)?));
-        } else if agy {
-            // it has no file for a system prompt
-            let prompt = format!("{prompt}{GUIDE_FOLLOWS}\n\n{}", guide_text(Some(&repo), &asked)?);
-            argv.extend(["--prompt-interactive".into(), prompt]);
-        } else {
-            argv.extend(["-n".into(), label.clone(), "--append-system-prompt".into()]);
-            argv.extend([guide_text(Some(&repo), &asked)?, prompt]);
-        }
+        let (argv, chat) = match restart.as_ref().filter(|_| agy) {
+            Some(r) => {
+                let mut argv = resolve(&with_agy_trust(&cmd, &repo.root_str()));
+                argv.extend(crate::agy_resume::again(r, follow, &guide_text(Some(&repo), &asked)?));
+                (argv, r["chat"].as_str().map(String::from))
+            }
+            None => launch(&repo, &asked, &cmd, &prompt, &label)?,
+        };
         let block = rex_run(&session, &repo.root, &label, &argv, true)?;
         let cid = add_coordinator(&mut repo, &block, &session)?;
         keep_chat(&mut repo, &cid, chat);
@@ -175,6 +162,14 @@ fn news_hook(repo: &Repo) -> Option<String> {
     }
 }
 
+pub fn follow(repo: &Repo) -> &'static str {
+    match repo.cfg_str("news") {
+        "monitor" => "News comes by monitor: start it first",
+        "wake" if crate::news::hook::antigravity(repo) => "News comes by wake: start your wait for it first",
+        _ => "",
+    }
+}
+
 /// What a new coordinator is told first: who it is, where bullpen is, and to read the
 /// standing rules (so its briefs don't repeat them) and the tasks before it says it's ready.
 pub fn first_message(root: &str, me: &str, follow: &str) -> String {
@@ -186,6 +181,37 @@ pub fn first_message(root: &str, me: &str, follow: &str) -> String {
         "You are the bullpen coordinator for {root}. The bullpen CLI is {me}. {follow}Run `{me} rules` and \
          `{me} ls`, then say in one short line that you are ready."
     )
+}
+
+pub fn launch(
+    repo: &Repo,
+    asked: &Asked,
+    cmd: &[String],
+    prompt: &str,
+    label: &str,
+) -> Res<(Vec<String>, Option<String>)> {
+    let mut argv = resolve(&with_agy_trust(cmd, &repo.root_str()));
+    let chat = crate::chat_ids::start(cmd).map(|(chat, flags)| {
+        argv.extend(flags);
+        chat
+    });
+    let guide = guide_text(Some(repo), asked)?;
+    if bullpen_core::task::is_antigravity(cmd) {
+        // it has no file for a system prompt
+        argv.extend([
+            "--prompt-interactive".into(),
+            format!("{prompt}{GUIDE_FOLLOWS}\n\n{guide}"),
+        ]);
+    } else {
+        argv.extend([
+            "-n".into(),
+            label.into(),
+            "--append-system-prompt".into(),
+            guide,
+            prompt.into(),
+        ]);
+    }
+    Ok((argv, chat))
 }
 
 /// `up --here`: the agent in this pane is a coordinator (it may be one already). Says
@@ -244,7 +270,7 @@ fn here(
 }
 
 /// Coordinator cid has the guide as it is now.
-fn given_guide(repo: &mut Repo, asked: &Asked, cid: &str) -> Res<()> {
+pub fn given_guide(repo: &mut Repo, asked: &Asked, cid: &str) -> Res<()> {
     let text = guide_text(Some(repo), asked)?;
     if let Some(c) = coordinator_mut(repo, cid) {
         give_guide(c, &text)?;
@@ -294,7 +320,7 @@ pub fn up_line(said: &[(String, String, String)], fresh: bool) -> String {
 
 /// Keep the coordinator's conversation (chat_ids.rs) on its entry, when it is known, and
 /// when: its Stop hook's is the newer one after that (bullpen_core::chat::coordinator).
-fn keep_chat(repo: &mut Repo, cid: &str, chat: Option<String>) {
+pub fn keep_chat(repo: &mut Repo, cid: &str, chat: Option<String>) {
     if let (Some(c), Some(chat)) = (coordinator_mut(repo, cid), chat) {
         c.insert("chat".into(), Value::String(chat));
         c.insert("chat_at".into(), Value::String(iso_now_micro()));
@@ -302,7 +328,7 @@ fn keep_chat(repo: &mut Repo, cid: &str, chat: Option<String>) {
 }
 
 /// Which agent the coordinator is (core's note_agent).
-fn note_coordinator(repo: &mut Repo, cid: &str, cmd: &[String]) {
+pub fn note_coordinator(repo: &mut Repo, cid: &str, cmd: &[String]) {
     if let Some(c) = coordinator_mut(repo, cid) {
         note_agent(c, cmd);
     }

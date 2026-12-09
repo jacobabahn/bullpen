@@ -43,6 +43,7 @@ mod events;
 mod git_names;
 mod go;
 mod guide;
+mod handoff;
 mod hands;
 mod help;
 mod hooks;
