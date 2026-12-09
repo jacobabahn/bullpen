@@ -33,8 +33,9 @@ To stop, turn it off, or remove the provider in T3.
 
 - **A thread per agent**, in the repository's T3 project: `BP-902 · <the task's title>`
   for a worker and `c1 · <repo>'s coordinator` for a coordinator. It is made when the
-  worker starts or the coordinator comes up, or, for an agent started while T3 wasn't
-  running, the next time bullpen sees T3 back. Its first run replays the agent's latest
+  worker starts (not while its setup runs: then the worker's first turn shows within a
+  second or so of beginning) or the coordinator comes up, or, for an agent started while
+  T3 wasn't running, the next time bullpen sees T3 back. Its first run replays the agent's latest
   turns: the newest that fit in 200 items together, and always the last one, with a line
   above them saying how many earlier turns there are, since when, and that they're in
   Rex.
@@ -286,6 +287,11 @@ marker is yours, and is typed to the agent.
   none, the live turn for one T3 missed the start of, and catch-ups. That check has no
   timer of its own: a turn whose `working` event didn't reach T3 waits for it, or for the
   agent's next turn, whose run shows what was missed.
+- **A worker's start.** The check makes no thread for a task still in its setup, with
+  no worker pane yet. The job a worker's start sets off (`_mirror --started`) waits up to
+  20 s for its transcript and its first turn, which Claude Code writes some seconds after
+  its pane starts, and sends that turn's run as it begins; any other job waits 3 s for a
+  turn, and an Antigravity agent's up to 120 s, at its turn's start.
 - **The locks.** A mirror job holds its agent's `t3-<ID>.lock` from reading its entry
   through `t3`, so two at once start one thread and send a turn once. The sweep removes
   the lock of an agent that's gone (a closed or unknown task, a coordinator no longer

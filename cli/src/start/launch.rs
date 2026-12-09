@@ -469,7 +469,7 @@ pub fn launch(repo: &Repo, t: &mut Obj, session: &str, first: &str, resume: bool
     t.insert("last".into(), Value::Null);
     t.insert("pane".into(), json!(at));
     save(repo, t)?;
-    crate::acp::mirror::soon(repo, s(t, "id"));
+    crate::acp::mirror::started(repo, s(t, "id"));
     if hooked && s(t, "stop_hook") != "agy" {
         crate::agy_hooks::unignore(repo)?;
     }

@@ -55,6 +55,7 @@ class AcpTest(BullpenTest):
         super().setUp()
         self.env["CLAUDE_CONFIG_DIR"] = str(self.tmp / "claude")
         self.env["BULLPEN_T3_WAIT"] = "1"
+        self.env["BULLPEN_T3_START_WAIT"] = "0"
         traces = os.environ.get("BULLPEN_SPOCK_TRACES")
         if traces and not hasattr(getattr(self, self._testMethodName), "untraced"):
             folder = Path(traces) / self.id()

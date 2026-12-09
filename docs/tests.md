@@ -77,7 +77,8 @@ once a run, so a test's set-up runs no git. `self.show(tid)` reads the task's fi
 first, a test at a time, so none is left waiting alone at the end: give a new one a place
 there. A test that waits for a stream to stay silent listens to several streams at once
 (`heard_at_once`), and a program's own wait is shortened by a variable only the tests set
-(`BULLPEN_SETTLE_WAIT`, the seconds a waiter's batch settles).
+(`BULLPEN_SETTLE_WAIT`, the seconds a waiter's batch settles; `BULLPEN_T3_START_WAIT`, the
+seconds the T3 mirror waits for a started worker's first turn).
 
 ## The page's checks
 

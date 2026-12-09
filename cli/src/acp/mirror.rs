@@ -6,9 +6,13 @@
 //! once an hour (`reattached`), then sends `[bullpen ID] who: first line` once for the turn
 //! going on, or, with none going on and turns T3 hasn't seen, `[bullpen catch-up ID: …]`.
 //! An Antigravity agent's job, at its turn's start, first waits for the turn to be written
-//! (`await_turn`), and sends its run even if it has ended by then.
-//! `_mirror --all` does that for every agent of every repo with `t3_view` on, when
-//! `bullpen acp` starts (T3 is back: its provider check alone starts it every 5 minutes),
+//! (`await_turn`), and sends its run even if it has ended by then. The job a worker's start
+//! sets off (`_mirror --started`, `Call::Start`) first waits for its transcript, and then
+//! for its first turn, longer than a turn's job does (`START_WAIT`, not `TURN_WAIT`): the
+//! agent writes it some seconds after its pane starts (docs/prd/acp.md, A worker's start).
+//! `_mirror --all` does that for every agent of every repo with `t3_view` on (not a task
+//! still in its setup, with no worker pane yet), when `bullpen acp` starts (T3 is back:
+//! its provider check alone starts it every 5 minutes),
 //! at most once a minute. When T3 isn't running, `t3` fails and nothing more is done: the cursor stays
 //! behind until the next send. Which `t3` runs, and the provider a thread is made on, are
 //! t3.rs's; with no provider turned on that runs `bullpen acp`, no thread is made.
@@ -50,6 +54,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 const TURN_WAIT: Duration = Duration::from_secs(3);
+const START_WAIT: Duration = Duration::from_secs(20);
+const POLL: Duration = Duration::from_millis(250);
 const AGY_TURN_WAIT: Duration = Duration::from_secs(120);
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 const REATTACH_EVERY: Duration = Duration::from_secs(3600);
@@ -61,6 +67,16 @@ pub fn on(repo: &Repo) -> bool {
 pub fn soon(repo: &Repo, id: &str) {
     if on(repo) {
         job(&repo.root, &repo.dir, vec!["_mirror".into(), id.into()]);
+    }
+}
+
+pub fn started(repo: &Repo, id: &str) {
+    if on(repo) {
+        job(
+            &repo.root,
+            &repo.dir,
+            vec!["_mirror".into(), "--started".into(), id.into()],
+        );
     }
 }
 
@@ -109,6 +125,10 @@ pub fn job(cwd: &Path, logs: &Path, args: Vec<String>) {
 const MIRROR_ARGS: &[crate::args::Arg] = &[
     flag("--all", "every agent of every repo with t3_view on"),
     flag("--settle", "settle the threads of these closed tasks"),
+    flag(
+        "--started",
+        "these workers' panes just started: wait for their first turn",
+    ),
     pos("id", Nargs::Any, "the agents: a task's ID, or a coordinator's"),
 ];
 
@@ -125,10 +145,14 @@ pub fn cmd_mirror(argv: &[String]) -> Res<i32> {
         return Ok(0);
     };
     if on(&repo) {
+        let call = match a.flag("--started") {
+            true => Call::Start(Instant::now() + start_wait()),
+            false => Call::Turn,
+        };
         for id in a.args("id") {
             match a.flag("--settle") {
                 true => tidy::settle(&repo, id, &homes, tidy::SETTLE_WAIT),
-                false => mirror(&repo, id, &homes, true),
+                false => mirror(&repo, id, &homes, call),
             }
         }
     }
@@ -139,15 +163,15 @@ fn sweep(repo: &Repo, homes: &Homes) {
     let mut live = vec![];
     for c in crate::coordinators::coordinators(repo) {
         if crate::coordinators::alive(Some(c)).unwrap_or(false) {
-            mirror(repo, s(c, "id"), homes, false);
+            mirror(repo, s(c, "id"), homes, Call::Look);
             live.push(s(c, "id").to_string());
         }
     }
     let mut groups = Groups::default();
     for t in repo.tasks().unwrap_or_default() {
         let id = s(&t, "id");
-        if !is_closed(s(&t, "status")) {
-            mirror(repo, id, homes, false);
+        if !is_closed(s(&t, "status")) && !setting_up(&t) {
+            mirror(repo, id, homes, Call::Look);
             group::again(repo, id, &mut groups);
             live.push(id.to_string());
         }
@@ -160,14 +184,45 @@ fn sweep(repo: &Repo, homes: &Homes) {
     }
 }
 
-pub fn mirror(repo: &Repo, id: &str, homes: &Homes, working: bool) {
+fn setting_up(t: &Obj) -> bool {
+    truthy(t.get("needs_setup")) && s(t, "block").is_empty()
+}
+
+fn start_wait() -> Duration {
+    std::env::var("BULLPEN_T3_START_WAIT")
+        .ok()
+        .and_then(|w| w.parse().ok())
+        .map_or(START_WAIT, Duration::from_secs_f64)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Call {
+    Look,
+    Turn,
+    Start(Instant),
+}
+
+impl Call {
+    fn turn_until(self) -> Instant {
+        match self {
+            Call::Look => Instant::now(),
+            Call::Turn => Instant::now() + TURN_WAIT,
+            Call::Start(until) => until,
+        }
+    }
+}
+
+pub fn mirror(repo: &Repo, id: &str, homes: &Homes, call: Call) {
     let Some(a) = agent::named(repo, id) else {
         return;
     };
     if a.ended {
         return;
     }
-    let awaited = match working && a.agy.is_some() {
+    if let Call::Start(until) = call {
+        await_transcript(&a, homes, until);
+    }
+    let awaited = match call != Call::Look && a.agy.is_some() {
         true => await_turn(repo, &a, homes),
         false => None,
     };
@@ -176,8 +231,14 @@ pub fn mirror(repo: &Repo, id: &str, homes: &Homes, working: bool) {
     };
     let before = map::entry(repo, id);
     if !tidy::done_with(&before) {
-        held(repo, &a, homes, working, awaited);
+        held(repo, &a, homes, call, awaited);
         super::spock::mirrored(repo, id, &before, homes, awaited);
+    }
+}
+
+fn await_transcript(a: &Agent, homes: &Homes, until: Instant) {
+    while a.transcript(homes).is_none() && Instant::now() < until {
+        std::thread::sleep(POLL);
     }
 }
 
@@ -191,7 +252,7 @@ fn await_turn(repo: &Repo, a: &Agent, homes: &Homes) -> Option<u64> {
     }
     let (had, until) = (r.turns.len(), Instant::now() + AGY_TURN_WAIT);
     while r.split().1.is_none() && r.turns.len() == had && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(300));
+        std::thread::sleep(POLL);
         let _ = r.read();
     }
     match r.split().1 {
@@ -211,7 +272,7 @@ fn unsent(e: &Obj, r: &Reader) -> Option<u64> {
     (!r.split().0.is_empty() && !sent).then_some(starts)
 }
 
-pub fn held(repo: &Repo, a: &Agent, homes: &Homes, working: bool, awaited: Option<u64>) -> bool {
+pub fn held(repo: &Repo, a: &Agent, homes: &Homes, call: Call, awaited: Option<u64>) -> bool {
     let id = a.id.as_str();
     let path = a.transcript(homes);
     let e = map::entry(repo, id);
@@ -235,7 +296,7 @@ pub fn held(repo: &Repo, a: &Agent, homes: &Homes, working: bool, awaited: Optio
         return false;
     }
     let sent = match (path, r) {
-        (Some(path), Some(r)) => turn(repo, id, &path, r, working, awaited),
+        (Some(path), Some(r)) => turn(repo, id, &path, r, call, awaited),
         _ => false,
     };
     let reviewed = review(repo, id);
@@ -243,16 +304,14 @@ pub fn held(repo: &Repo, a: &Agent, homes: &Homes, working: bool, awaited: Optio
     reviewed || asked || sent
 }
 
-fn turn(repo: &Repo, id: &str, path: &Path, mut r: Reader, working: bool, awaited: Option<u64>) -> bool {
+fn turn(repo: &Repo, id: &str, path: &Path, mut r: Reader, call: Call, awaited: Option<u64>) -> bool {
     let e = map::entry(repo, id);
-    let until = Instant::now()
-        + if working && awaited.is_none() {
-            TURN_WAIT
-        } else {
-            Duration::ZERO
-        };
+    let until = match awaited {
+        None => call.turn_until(),
+        Some(_) => Instant::now(),
+    };
     while r.split().1.is_none() && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(300));
+        std::thread::sleep(POLL);
         let _ = r.read();
     }
     let thread = s(&e, "thread");

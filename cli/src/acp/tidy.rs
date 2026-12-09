@@ -18,7 +18,7 @@
 use super::agent::{self, Agent, Homes};
 use super::group::shown as read;
 use super::map::{self, Cursor};
-use super::mirror::{held, job, log, on};
+use super::mirror::{held, job, log, on, Call};
 use super::rpc::{dispatch, settle as settle_command};
 use super::spock;
 use super::turns::Reader;
@@ -102,7 +102,7 @@ pub fn settle(repo: &Repo, id: &str, homes: &Homes, wait: Duration) {
         return;
     };
     let a = agent::named(repo, id);
-    let caught_up = a.as_ref().is_some_and(|a| held(repo, a, homes, false, None));
+    let caught_up = a.as_ref().is_some_and(|a| held(repo, a, homes, Call::Look, None));
     spock::step(repo, id, "settle_begin", homes);
     let until = Instant::now() + wait;
     let last = loop {

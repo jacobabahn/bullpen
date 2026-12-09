@@ -105,6 +105,18 @@ news line, the person in Rex, or the chief. That is accurate: someone did type i
   weeks of history into T3. Until the attach's run has moved the cursor past the
   turns it covers (`attach` in `t3.json`, noted when the thread is made), the mirror
   sends no catch-up: the attach shows them.
+- **A worker's start.** The sweep makes no thread for a task still in its setup (its
+  `needs_setup`, with no worker pane yet): a setup can take minutes, and its thread
+  would sit there saying the worker has taken no turns. Once the worker's pane starts,
+  its mirror job (`_mirror --started`) waits up to 20 s (`START_WAIT`) for the worker's
+  transcript to be there and its first turn to begin, reading every 250 ms, and makes
+  the thread and sends that turn's run as soon as it begins: Claude Code writes its first
+  line some seconds after its pane starts (DynastyDesk's BP-58: more than 3 s), and an
+  ordinary job, for a `working` event, waits only 3 s (`TURN_WAIT`) for a turn, and not
+  at all for a transcript that isn't there yet. An Antigravity worker's job waits the
+  same for its conversation, then up to 120 s for its turn, as at every turn's start.
+  With no turn by then, the thread stays as the attach left it, and the next `working`
+  event or sweep sends the turn.
 - **The map** of T3 session ID to agent (task and role, or coordinator) lives in bullpen's
   state, `<state>/repos/<repo>/t3.json`, with each thread's ID and cursor. `bullpen acp`
   processes come and go (T3 starts one per thread when it needs it), so they keep
