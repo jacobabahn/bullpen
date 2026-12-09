@@ -150,7 +150,7 @@ fn a_coordinators_handoff_names_the_others_of_its_repository_that_run_for_handof
 
 #[test]
 fn a_coordinator_is_at_a_limit_its_pane_says_or_one_in_force_for_what_it_runs_on() {
-    let dir = std::env::temp_dir().join(format!("bullpen-web-limits-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("bullpen-web-fleet-limits-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("limit.json");
     let at = now();
