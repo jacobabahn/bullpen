@@ -200,11 +200,15 @@ in the task's worktree and the repository's root with the hooks bullpen wrote th
   conversation's end;
 - a coordinator with news by wake: its first turn, its turn that its news woke
   (`[bullpen c1] bullpen: For the coordinator: BP-1 ended its turn…`), and the turn its
-  Stop hook had it take to start its wait for news, which T3 then showed only folded into
-  the next run: since, the Stop hook starts that turn's run.
+  Stop hook had it take to start its wait for news (`[bullpen c1] itself`), each a run
+  of its own;
+- dropping the task caught its thread up, with nothing to show, and settled it.
+
+The worker's conversation from that run, its paths changed, is a fixture the tests attach
+to (`core/src/chat/tests/fixtures/agy-1.5.27/da0f3626-…`).
 
 Not tried live: what you type in T3 reaching an Antigravity pane and stopping its run
-from T3 (no Rex pane was used), a review round and the ready question. The tests
+from T3 (no Rex pane was used), a review round, the ready question and groups. The tests
 (`tests/test_acp_agy.py`, `cli/src/acp/tests/test_acp.rs`) cover the first three with the
 fake T3 and conversations in 1.5.27's format; the ready question reads no conversation.
 

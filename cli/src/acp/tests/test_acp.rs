@@ -227,3 +227,26 @@ fn what_the_person_types_reaches_an_antigravity_workers_pane_and_its_turn_is_the
     assert_eq!(cursor(&w, "BP-1"), size(&w, "BP-1"));
     t3.close();
 }
+
+#[test]
+fn a_live_antigravity_workers_conversation_replays_its_turn_and_the_one_its_command_woke() {
+    let mut w = World::new("agy-fixture");
+    w.agy("BP-1");
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../core/src/chat/tests/fixtures/agy-1.5.27/da0f3626-887c-40c8-b2b7-21192591241b/.system_generated/logs/transcript_full.jsonl",
+    );
+    std::fs::copy(fixture, w.agy_transcript("BP-1")).unwrap();
+    let (t3, _, updates) = attached(&w, "BP-1");
+    assert_eq!(
+        texts(&updates)[0],
+        "Attached to **BP-1**, which runs in Rex. Its turns so far:"
+    );
+    assert_eq!(commands(&updates), ["sleep 25; echo slept", "ls -a"]);
+    let said = texts(&updates);
+    assert!(
+        said.contains(&"WAITING".to_string()) && said.contains(&"DONE".to_string()),
+        "{said:?}"
+    );
+    assert_eq!(cursor(&w, "BP-1"), size(&w, "BP-1"));
+    t3.close();
+}
