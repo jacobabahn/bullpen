@@ -6,7 +6,7 @@ import re
 import subprocess
 import unittest
 
-from support import setUpModule, tearDownModule, ROOT, BullpenTest  # a temp folder for each module
+from support import setUpModule, tearDownModule, ROOT, BullpenTest, sh  # a temp folder for each module
 
 
 def slug(heading):
@@ -39,6 +39,41 @@ def rules_paths(text):
                 yield word
 
 
+ELSEWHERE = {
+    ".claude/settings.local.json": "bullpen writes it in a worktree",
+    ".bullpen/setup.sh": "a repo's own",
+    ".bullpen/teardown.sh": "a repo's own",
+    "board/target/bullpen-board": "an old install's",
+    "bin/bullpen-py": "an old install's",
+}
+RECORDS = ("docs/experiments/", "docs/audits/")
+
+
+def repo_paths(text, tops):
+    """(line, path) of each path in backticks outside code blocks that starts with one of
+    the repository's folders (`cli/src/main.rs:12`, `docs/`), not a pattern or a placeholder."""
+    text = re.sub(r"^```.*?^```", lambda m: "\n" * m.group().count("\n"), text, flags=re.M | re.S)
+    for m in re.finditer(r"`([^`]+)`", text):
+        for word in m.group(1).split():
+            word = re.sub(r":\d+(-\d+)?$", "", word).rstrip(".,;:)\"'")
+            if "/" in word and word.split("/")[0] in tops and not re.search(r"[<>{}*$…]", word):
+                yield text.count("\n", 0, m.start()) + 1, word
+
+
+HEADERS = {".rs": "//!", ".lua": "--", ".js": "//"}
+
+
+def header(path):
+    """A module's header: the lines it starts with that start with its language's mark."""
+    mark, lines = HEADERS[path.suffix], []
+    with path.open() as f:
+        for line in f:
+            if not line.startswith(mark):
+                break
+            lines.append(line)
+    return "".join(lines)
+
+
 def code(text):
     """The text of a page's code: its blocks and its spans (``a `b` c`` too), a span's line
     breaks as spaces."""
@@ -66,6 +101,21 @@ class DocsTest(unittest.TestCase):
         missing = [p for p in named if p != "target/"
                    and not any(t == p.rstrip("/") or t.startswith(p.rstrip("/") + "/") for t in tracked)]
         self.assertEqual(missing, [])
+
+    def test_every_path_in_the_docs_and_the_headers_exists(self):
+        tracked = sh("git", "ls-files", "--cached", "--others", "--exclude-standard", cwd=ROOT).split()
+        there = {*tracked, *(t.rsplit("/", n)[0] for t in tracked for n in range(1, t.count("/") + 1))}
+        tops = {t.split("/")[0] for t in tracked if "/" in t}
+        texts = [(p, (ROOT / p).read_text()) for p in tracked if p.endswith(".md") and not p.startswith(RECORDS)]
+        texts += [(p, header(ROOT / p)) for p in tracked if p.endswith(tuple(HEADERS))]
+        missing = [f"{path}:{line}: {p}" for path, text in texts for line, p in repo_paths(text, tops)
+                   if p.rstrip("/") not in there and p not in ELSEWHERE]
+        self.assertGreater(len(texts), 300)
+        self.assertEqual(missing, [])
+
+    def test_a_stale_path_in_the_docs_is_caught(self):
+        text = "a `cli/src/a.rs:12` and `docs/` b\n```\n`cli/x.rs`\n```\n`tests/test_<module>.rs`, `cli/*.rs`, `x/y`, `~/a/b`\n"
+        self.assertEqual(list(repo_paths(text, {"cli", "docs", "tests"})), [(1, "cli/src/a.rs"), (1, "docs/")])
 
     def test_a_stale_path_in_the_rules_is_caught(self):
         text = "- run by `bin/bullpen-py`, `bin/bullpen-cargo test <name>`, `test_<module>.rs`, `~/dev/x`, `rex`/`gh`"

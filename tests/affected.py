@@ -21,7 +21,8 @@ EVERYTHING = None
 PAGE = "page"
 # with every change, as any file can break them: a page of the docs links to files all over
 # and the rules name them; a new file needs a row here, and a test module may read another; any has comments
-ALWAYS = {"test_docs", "test_affected", "test_comments"}
+ALWAYS = {"test_docs", "test_affected", "test_comments", "test_repo"}
+SINCE_BASE = {"test_comments", "test_repo"}
 
 # (a path, or a folder with its slash; the Python modules; the crates, and PAGE). The longest one
 # that matches a path counts. What follows by itself is added by Units.of: the crates that
@@ -154,12 +155,12 @@ def contents(units, root=ROOT, also=""):
     """Each unit's content: a hash of every file that can affect it, as it is now, and of
     `also` (what it's run with). ALWAYS ask git which files are tracked, so for them that
     counts too: an unknown new file, or one deleted, is otherwise the same once committed.
-    test_comments counts from the merge-base with main, so that does too."""
+    SINCE_BASE count from the merge-base with main, so that does too."""
     sums = {u: hashlib.sha256(also.encode()) for u in units.every}
     for u in ALWAYS & units.every:
         sums[u].update((git(root, "ls-files", "-z") or "").encode(errors="surrogateescape"))
-    if "test_comments" in units.every:
-        sums["test_comments"].update(f"\0{base(root)}".encode())
+    for u in SINCE_BASE & units.every:
+        sums[u].update(f"\0{base(root)}".encode())
     for path in sorted({*names(git(root, "ls-files", "-z")), *untracked(root)}):
         f = root / path
         try:

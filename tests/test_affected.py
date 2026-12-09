@@ -243,17 +243,17 @@ class ContentsTest(Repo):
         self.commit("gone")
         self.assertNotEqual(self.contents()["test_docs"], before["test_docs"])
 
-    def test_the_merge_base_counts_for_the_comments_test(self):
+    def test_the_merge_base_counts_for_the_comments_and_repo_tests(self):
         self.git("checkout", "-q", "main")
-        self.write({"tests/test_comments.py": "", "core/src/lib.rs": "// the same"})
+        self.write({"tests/test_comments.py": "", "tests/test_repo.py": "", "core/src/lib.rs": "// the same"})
         self.commit("on main")
         self.git("checkout", "-q", "work")
-        self.write({"tests/test_comments.py": "", "core/src/lib.rs": "// the same"})
+        self.write({"tests/test_comments.py": "", "tests/test_repo.py": "", "core/src/lib.rs": "// the same"})
         self.commit("on work")
         before = self.contents()
         self.git("rebase", "-q", "main")
         after = self.contents()
-        self.assertEqual({u for u in after if after[u] != before[u]}, {"test_comments"})
+        self.assertEqual({u for u in after if after[u] != before[u]}, {"test_comments", "test_repo"})
 
     def test_a_deleted_file_a_mode_and_the_tools_count(self):
         before = self.contents()
@@ -442,6 +442,14 @@ class CargoTest(unittest.TestCase):
         # no summary (it didn't build), or one of crates it doesn't know: none passed
         self.assertEqual(changed.failed_crates(101, "error: could not compile `bullpen-web`\n", every), set(every))
         self.assertEqual(changed.failed_crates(101, "error: 1 target failed:\n    `-p other --lib`\n", every), set(every))
+
+    def test_the_crates_cargo_warned_about(self):
+        every = ["bullpen-cli", "bullpen-web"]
+        web = ('warning: unused import: `self`\n --> web/src/a.rs:1:20\n\nwarning: `bullpen-web` (bin "bullpen-web" test) '
+               'generated 1 warning (run `cargo fix --bin "bullpen-web" -p bullpen-web --tests` to apply 1 suggestion)\n')
+        self.assertEqual(changed.warned(web, every), {"bullpen-web"})
+        self.assertEqual(changed.warned(web.replace("bullpen-web", "bullpen-core"), every), set(every))
+        self.assertEqual(changed.warned("test result: ok. 3 passed; 0 failed\nwarning: unused manifest key\n", every), set())
 
 
 class PageTest(unittest.TestCase):

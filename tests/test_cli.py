@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 from support import setUpModule, tearDownModule, ROOT, BULLPEN, PROJECT, sh, BullpenTest  # a temp folder for each module
 
@@ -369,10 +370,14 @@ class CodeTest(unittest.TestCase):
         # sh forks nothing on the usual path
         self.assertLess(len(BULLPEN.read_text().splitlines()), 10)
 
-    def test_each_module_stays_under_a_thousand_lines(self):
-        files = [*(ROOT / "core").rglob("*.rs"), *(ROOT / "cli").rglob("*.rs")]
-        long = {str(f.relative_to(ROOT)): n for f in sorted(files) if (n := len(f.read_text().splitlines())) >= 1000}
-        self.assertEqual(long, {})
+    def test_a_modules_tests_are_beside_it_named_for_it(self):
+        misplaced = []
+        for m in sorted(self.modules()):
+            name = Path(m).parent.name if m.endswith("/mod.rs") else Path(m).stem
+            for path in re.findall(r'#\[path = "([^"]*test_\w+\.rs)"\]', (ROOT / m).read_text()):
+                if path != f"tests/test_{name}.rs" and path != "tests/test_bench.rs":
+                    misplaced.append(f"{m}: {path}")
+        self.assertEqual(misplaced, [])
 
     def modules(self):
         """Every module the code map lists: the crates' Rust but their tests, and the Lua."""

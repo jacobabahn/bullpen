@@ -101,6 +101,13 @@ def failed_crates(code, out, crates):
     return named & set(crates) or set(crates)
 
 
+def warned(out, crates):
+    """The crates cargo warned about: those it names, or, when the warnings are another
+    crate's of the workspace, all of them. A warning left in is a fault like a failing test."""
+    named = set(re.findall(r"(?m)^warning: `([\w-]+)` \(.*\) generated \d+ warnings?", out))
+    return named & set(crates) or (set(crates) if named else set())
+
+
 def page_result(code, out):
     """"passed", "failed", or "skipped": it exits 0 too when it finds no Chromium and checks
     nothing, so only its count of the checks that hold is a pass."""
@@ -147,11 +154,13 @@ class Cargo(Beside):
         if not self.p:
             return set()
         code, out = self.wait()
-        if code:
+        warnings = warned(out, self.crates)
+        if code or warnings:
             print("".join(line for line in out.splitlines(True) if not re.match(r"test .* ok$", line)))
         ran = sum(map(int, re.findall(r"(?m)^test result: .*?(\d+) passed", out)))
-        bad = failed_crates(code, out, self.crates)
+        bad = failed_crates(code, out, self.crates) | warnings
         print(f"cargo: {ran} tests passed in {self.took}" +
+              (f"; WARNED: {', '.join(sorted(warnings))}, which fails them too" if warnings else "") +
               (f"; FAILED: {', '.join(sorted(bad))} (all of it: {self.log})" if bad else ""))
         return bad
 

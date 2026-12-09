@@ -287,7 +287,7 @@ fits in the budget with what's on screen, likeliest first, and holds it (`Shown:
 so sending one never deletes another it wants; `shown.rs` deletes the least recently
 wanted of the rest for room. Its tests (`look/tests/`) check the bytes each key writes
 and that no image is over the limit at a 300×100 pane, and play `n`, `p` and a long step
-paged down and up into a fake terminal with Rex's quota (`tests/terminal.rs`), checking
+paged down and up into a fake terminal with Rex's quota (`look/tests/terminal.rs`), checking
 every image placed is there; `bytes_at_large_panes` and `bytes_going_back` (ignored)
 print the bytes at 160×46 and 217×65, and of those keys at 211×65; `render_tour`
 (ignored) writes pictures of a tour fixture (`TOUR_FIXTURE`, `TOUR_RENDER`).

@@ -513,7 +513,7 @@ JSON with `serde_json` (it doesn't use `bullpen-core`'s types) and makes its req
 `ureq` (rustls, with the web's root certificates).
 
 On Linux Rune loads `libxkbcommon.so.0` as it starts (since `14eed39`; before, it linked
-`libxkbcommon`, and `desktop/build.rs` linked the runtime library on a host without the
+`libxkbcommon`, and its build script linked the runtime library on a host without the
 -dev package). Cargo warns that the `sctk-adwaita` patch isn't used: it's Wayland's, and
 the app builds for X11 only; it stays, as Rune's README lists it.
 

@@ -1,4 +1,4 @@
-use crate::model::{self, Layout};
+use crate::model::Layout;
 use crate::ui::draw;
 use crate::ui::testing::*;
 use crate::Mode;

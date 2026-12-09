@@ -189,18 +189,18 @@ by side, and says in one line what it runs and why:
 changed since 95c691b: web/src/page/ (2 files). Running 8 of 49 Python modules (...), 1 of 6 crates (bullpen-web) and the page's checks
 ```
 
-- **What affects what** is one table, `ROWS` in `tests/affected.py`: a path or a folder, and
-  what reads it. Some of it follows by itself: the crates that depend on a crate, the
+- **What affects what** is one table, `ROWS` in `tests/affected.py`: a path or a folder,
+  and what reads it. Some of it follows by itself: the crates that depend on a crate, the
   modules that import a test module or have the file's name in quotes, and `test_docs`,
-  `test_affected` and `test_comments` with every change. **A path the table doesn't know
-  runs everything**, and so does one that everything is built or run with (`Cargo.toml`,
-  `tests/support.py`, the fakes). `tests/test_affected.py` fails while a tracked file has no
-  row: give it one when a new folder or top-level file needs it, and look for who reads it,
-  in the Rust too. A new test that reads a file of another area needs that area's row to
-  name it.
+  `test_affected`, `test_comments` and `test_repo` with every change. **A path the table
+  doesn't know runs everything**, and so does one that everything is built or run with
+  (`Cargo.toml`, `tests/support.py`, the fakes). `tests/test_affected.py` fails while a
+  tracked file has no row: give it one when a new folder or top-level file needs it, and
+  look for who reads it, in the Rust too. A new test that reads a file of another area
+  needs that area's row to name it.
 - **A pass is remembered** by the content it covered (every file that can affect that module,
   crate or check, as it is in the checkout, with the Python and cargo it ran with, and for
-  `test_comments` the merge-base with main it counted from) in
+  `test_comments` and `test_repo` the merge-base with main they count from) in
   `target/tests-passed.json`: a run again with nothing relevant changed runs nothing, and
   says so. After a fix, only what the fix affects and what failed runs. A failure is never
   remembered, nor a pass whose files changed while it ran, nor a Python module that skipped a
@@ -209,6 +209,8 @@ changed since 95c691b: web/src/page/ (2 files). Running 8 of 49 Python modules (
   again. Playwright's own version isn't part of what's remembered.
 - `--all` runs everything, whatever passed. cargo's output is in `target/tests-cargo.log` and
   the page's in `target/tests-page.log`; a failure's is printed too.
+- **A crate cargo warns about fails** as a failing test does: cargo says its warnings again
+  from its cache, so a warning in a crate the change affects is seen however it was built.
 
 The tests run on the files as they are, so keep the output in a file
 (`python3 tests/run.py --changed > <file> 2>&1`): a failure doesn't need a second run.
@@ -261,10 +263,32 @@ check in `docs/doctor.md` (its name as a span of its own), so a new one needs it
 there. Internal ones are exempt by a rule, not a list: a command in no group of the
 help, a setting `bullpen config` doesn't list.
 
+## The repository's own checks
+
+What `.bullpen/rules.md` asks of every change that a program can check is checked, so the
+rules don't need to say it:
+
+- **No file of 1,000 lines or more** (`tests/test_repo.py`), of every tracked or new text
+  file. `LONG_FILES` names the few that may be, each with why: the lock files cargo writes,
+  and `docs/web.md`, until it is split by topic.
+- **No unwrapped prose.** A line a change adds to a page (any `.md`) is at most 100
+  characters, and a line with a comment on it at most `max_width` of `rustfmt.toml`, as
+  the code is. Tables, code blocks and lines with a web address are left out, and so are
+  lines that were there at the merge-base with main, in any file the change touches: only
+  what a change adds counts, as for comments (`docs/comments.md`).
+- **The crates each crate uses** are `CRATES` in `tests/test_repo.py`. A crate more is the
+  person's to allow; then it gets its place there.
+- **Every path a page or a module's header names exists** (`tests/test_docs.py`): each
+  backticked path that starts with one of the repository's folders. `ELSEWHERE` names
+  the few that are another program's or another repo's; `docs/experiments/` and
+  `docs/audits/` are records of their day and aren't checked.
+- **A crate cargo warns about fails** in `--changed` (above).
+
 ## The Rust tests
 
 `core` and `cli` keep their tests the board's way, below: in a `tests/` folder beside
-each module, as `test_<module>.rs`.
+each module, as `test_<module>.rs`, which `tests/test_cli.py` checks of every `#[path]`
+to a `test_` file.
 
 `tests/test_format.py` runs the formatting command `.bullpen/rules.md` gives with
 `--check`, so Rust left unformatted fails the suite. A worker that runs `rustfmt` by
@@ -283,7 +307,7 @@ mod tests;
 
 and its tests are in `board/src/model/tests/test_detail.rs`. The test file is a child of its
 module, so it can use the module's private items. Helpers several test files share are
-in the folder's `tests/testing.rs` (`board/src/model/tests/testing.rs`: `task()`,
+in `testing.rs` in the folder's `tests/` (`board/src/model/tests/testing.rs`: `task()`,
 `Config::default_for_test()`, ...). A test task is built from JSON, as bullpen writes
 it: `task("BP-1", "ready").with(json!({"pr": "..."}))`. Add a test to the end of its module's
 `test_<module>.rs`. The `test_` name means bullpen treats the file as a test file when

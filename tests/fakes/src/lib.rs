@@ -170,5 +170,5 @@ pub fn truthy(v: &Value) -> bool {
 }
 
 #[cfg(test)]
-#[path = "test_lib.rs"]
+#[path = "tests/test_lib.rs"]
 mod tests;
