@@ -46,7 +46,7 @@ fn a_working_task_has_its_workers_sub_agents_and_one_with_none_has_no_agents() {
     let projects = scratch("working");
     let session = "1b5e8c2a-0000-4000-8000-000000000001";
     transcript(&projects, session, &[agent("t1", "Provider"), agent("t2", "Page")]);
-    let mut keeper = Keeper::new(projects);
+    let mut keeper = Keeper::new(projects.clone(), projects.join("brain"));
     let mut snap = snapshot(vec![task("BP-1", "working", session), task("BP-2", "working", "")]);
     add(&mut keeper, &mut snap, when());
     let agents = &snap["repos"][0]["tasks"][0]["agents"];
@@ -60,4 +60,25 @@ fn a_working_task_has_its_workers_sub_agents_and_one_with_none_has_no_agents() {
     assert_eq!(agents[0]["id"], "t1");
     assert_eq!(agents[0]["at"], AT);
     assert!(snap["repos"][0]["tasks"][1].get("agents").is_none());
+}
+
+#[test]
+fn an_antigravity_workers_sub_agents_are_its_invoke_subagent_calls_with_their_role_and_kind() {
+    let brain = scratch("agy").join("brain");
+    let conversation = "1b5e8c2a-0000-4000-8000-000000000002";
+    let logs = brain.join(conversation).join(".system_generated/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let call = json!({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": AT,
+        "tool_calls": [{"name": "invoke_subagent", "args": {"Prompt": "go", "Role": "Auditor", "TypeName": "research"}}]});
+    std::fs::write(logs.join("transcript.jsonl"), format!("{call}\n")).unwrap();
+    let mut keeper = Keeper::new(scratch("agy-projects"), brain);
+    let mut t = task("BP-1", "working", conversation);
+    t["agent"] = json!("agy");
+    let mut snap = snapshot(vec![t]);
+    add(&mut keeper, &mut snap, when());
+    let agents = &snap["repos"][0]["tasks"][0]["agents"];
+    assert_eq!(
+        agents,
+        &json!([{"id": "step-1-0", "role": "Auditor", "kind": "research", "at": AT, "doing": ""}])
+    );
 }

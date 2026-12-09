@@ -5,6 +5,7 @@
 //! into chat items (items.rs) as docs/prd/web.md's "Transcripts into chat" says.
 
 pub mod agy;
+pub mod agy_subagents;
 pub mod coordinator;
 pub mod items;
 pub mod keeper;

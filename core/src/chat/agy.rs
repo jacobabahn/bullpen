@@ -54,7 +54,13 @@ pub fn find(
     }
 }
 
-fn transcript(conversation: &Path) -> Option<PathBuf> {
+/// Is this file a conversation's transcript, in its `.system_generated/logs`?
+pub fn is_transcript(path: &Path) -> bool {
+    path.parent()
+        .is_some_and(|logs| logs.ends_with(".system_generated/logs"))
+}
+
+pub(super) fn transcript(conversation: &Path) -> Option<PathBuf> {
     let logs = conversation.join(".system_generated/logs");
     let names = ["transcript_full.jsonl", "transcript.jsonl"];
     names.iter().map(|n| logs.join(n)).find(|p| p.is_file())

@@ -161,6 +161,37 @@ class MarksTest(PanesBase):
         self.assertEqual(write(result(2)), f"bullpen: {tid} · ctrl+esc hides")
         self.assertTrue((self.tmp / "state" / "marks.json").exists())
 
+    def test_an_antigravity_workers_capsule_counts_its_sub_agents_until_each_reports(self):
+        tid = self.start_task()
+        blk = self.block(tid)
+        conv = "6a1f3c2e-0b7e-4d8e-9d55-3d0e6c0a1f00"
+        self.set_task(tid, chat=conv, agent="agy")
+        path = self.tmp / "antigravity" / "brain" / conv / ".system_generated" / "logs" / "transcript_full.jsonl"
+        path.parent.mkdir(parents=True)
+        now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        subs = ["9fb2dd22-4598-4101-a058-7bbc28c26fb4", "c43277cb-410d-4047-a7a9-3c86e2c2016a"]
+        calls = {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": now,
+                 "tool_calls": [{"name": "invoke_subagent", "args": {"Prompt": "go", "Role": f"Part {i}", "TypeName": "self"}}
+                                for i in (1, 2)]}
+
+        def made(step, sub):
+            text = f'Created the following subagent:\n{{\n  "conversationId":  "{sub}"\n}}\nThe subagent will send you a message.'
+            return {"step_index": step, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": now, "content": text}
+
+        def report(step, sub):
+            text = f"<SYSTEM_MESSAGE>\n[Message] timestamp={now} sender={sub} priority=MESSAGE_PRIORITY_HIGH content=Done.\n</SYSTEM_MESSAGE>"
+            return {"step_index": step, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "status": "DONE", "created_at": now, "content": text}
+
+        def write(*records):
+            with path.open("a") as f:
+                f.writelines(json.dumps(r) + "\n" for r in records)
+            self.bp("_marks")
+            return self.labels()[blk]
+
+        self.assertEqual(write(calls, made(2, subs[0]), made(3, subs[1])), f"bullpen: {tid} · 2 agents · ctrl+esc hides")
+        self.assertEqual(write(report(4, subs[0])), f"bullpen: {tid} · 1 agent · ctrl+esc hides")
+        self.assertEqual(write(report(5, subs[1])), f"bullpen: {tid} · ctrl+esc hides")
+
     def test_a_pane_in_a_tab_of_its_own_has_no_mark_and_the_watcher_stops_looking(self):
         self.bp("config", "--workers", "tabs")
         tid = self.start_task()

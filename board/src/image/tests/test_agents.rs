@@ -136,7 +136,7 @@ fn read(scratch: &Scratch, roles: &[&str]) -> App {
     transcript(&projects, roles, &(crate::model::now() - chrono::Duration::minutes(1)).to_rfc3339());
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut a = App::for_repo(dir.clone(), dir, "/nonexistent".into(), tx);
-    a.keeper = Keeper::new(projects);
+    a.keeper = Keeper::new(projects.clone(), projects.join("brain"));
     a.read();
     a
 }

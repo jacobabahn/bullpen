@@ -1,15 +1,16 @@
 //! Each working task's running sub-agents, kept between reads, for bullpen web's snapshot
 //! and the board (docs/subagents.md). Its worker's transcript is found as its chat is
 //! (`find`) and followed from where it was read (subagents.rs's `Followed`); one matched by
-//! title is looked for again every FIND_AGAIN, in case a newer one is its own. A task
-//! that isn't working, or whose worker is Antigravity's, has none.
+//! title is looked for again every FIND_AGAIN, in case a newer one is its own. An
+//! Antigravity worker's conversation is found as its chat is too (agy.rs's `find`), in
+//! `brain`. A task that isn't working has none.
 
 use super::subagents::{Followed, Subagent};
-use super::{find, recorded, Agent, Source};
+use super::{agy, find, recorded, Agent, Source};
 use crate::json::{s, Obj};
 use crate::task::runs_agy;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 const FIND_AGAIN: Duration = Duration::from_secs(10);
@@ -19,15 +20,17 @@ pub type Key = (String, String);
 struct Kept {
     chat: String,
     cwd: PathBuf,
+    agy: bool,
     looked: Option<Instant>,
     found: Option<(Followed, Source)>,
 }
 
 impl Kept {
-    fn new(chat: String, cwd: PathBuf) -> Kept {
+    fn new(chat: String, cwd: PathBuf, agy: bool) -> Kept {
         Kept {
             chat,
             cwd,
+            agy,
             looked: None,
             found: None,
         }
@@ -36,13 +39,15 @@ impl Kept {
 
 pub struct Keeper {
     projects: PathBuf,
+    brain: PathBuf,
     tasks: HashMap<Key, Kept>,
 }
 
 impl Keeper {
-    pub fn new(projects: PathBuf) -> Keeper {
+    pub fn new(projects: PathBuf, brain: PathBuf) -> Keeper {
         Keeper {
             projects,
+            brain,
             tasks: HashMap::new(),
         }
     }
@@ -55,7 +60,7 @@ impl Keeper {
         let mut out = HashMap::new();
         let mut seen = HashMap::new();
         for (dir, task) in tasks {
-            if s(task, "status") != "working" || runs_agy(task) {
+            if s(task, "status") != "working" {
                 continue;
             }
             let key = (dir.to_string(), s(task, "id").to_string());
@@ -72,18 +77,23 @@ impl Keeper {
     fn agents(&mut self, key: &Key, task: &Obj, now: SystemTime) -> Vec<Subagent> {
         let chat = recorded(task, false).to_string();
         let cwd = PathBuf::from(s(task, "worktree"));
+        let agy = runs_agy(task);
         let kept = self
             .tasks
             .entry(key.clone())
-            .or_insert_with(|| Kept::new(chat.clone(), cwd.clone()));
-        if kept.chat != chat || kept.cwd != cwd {
-            *kept = Kept::new(chat, cwd);
+            .or_insert_with(|| Kept::new(chat.clone(), cwd.clone(), agy));
+        if kept.chat != chat || kept.cwd != cwd || kept.agy != agy {
+            *kept = Kept::new(chat, cwd, agy);
         }
         let settled = matches!(kept.found, Some((_, Source::Recorded)));
         if !settled && kept.looked.is_none_or(|t| t.elapsed() >= FIND_AGAIN) {
             kept.looked = Some(Instant::now());
             let whose = Agent::Worker(key.1.clone());
-            if let Ok((path, source)) = find(&self.projects, &kept.chat, &kept.cwd, &whose, None) {
+            let found = match kept.agy {
+                true => agy::find(&self.brain, &kept.chat, &kept.cwd, &whose, Path::new(&key.0), None),
+                false => find(&self.projects, &kept.chat, &kept.cwd, &whose, None),
+            };
+            if let Ok((path, source)) = found {
                 match kept.found.as_mut() {
                     Some((f, src)) if f.path == path => *src = source,
                     _ => kept.found = Some((Followed::new(path), source)),

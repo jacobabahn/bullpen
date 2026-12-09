@@ -7,7 +7,10 @@
 //! STALE went with the process that ran it, which no record says. A follower can be
 //! kept between runs of a short-lived process (`kept`, `resumed`): bullpen's capsule marks
 //! (cli/src/panes/marks.rs) count them that way, reading on from where the last run stopped.
+//! An Antigravity agent's transcript is followed the same way, its calls read by
+//! agy_subagents.rs.
 
+use super::agy_subagents::{self as agy, Launches};
 use super::items::doing_words;
 use super::records::{self, parse, parse_sidechain, str_at, Record};
 use crate::timeutil;
@@ -117,6 +120,41 @@ impl Calls {
     }
 }
 
+enum Reader {
+    Claude(Calls),
+    Agy(Launches),
+}
+
+impl Reader {
+    fn of(path: &Path) -> Reader {
+        match super::agy::is_transcript(path) {
+            true => Reader::Agy(Launches::default()),
+            false => Reader::Claude(Calls::default()),
+        }
+    }
+
+    fn line(&mut self, line: &str) {
+        match self {
+            Reader::Claude(c) => c.line(line),
+            Reader::Agy(a) => a.line(line),
+        }
+    }
+
+    fn running(&self) -> Vec<Launch> {
+        match self {
+            Reader::Claude(c) => c.running().cloned().collect(),
+            Reader::Agy(a) => a.running().cloned().collect(),
+        }
+    }
+
+    fn resume(&mut self, launches: Vec<Launch>) {
+        match self {
+            Reader::Claude(c) => c.launches = launches,
+            Reader::Agy(a) => a.resume(launches),
+        }
+    }
+}
+
 fn tag<'a>(text: &'a str, name: &str) -> &'a str {
     let (open, close) = (format!("<{name}>"), format!("</{name}>"));
     let Some(from) = text.find(&open).map(|i| i + open.len()) else {
@@ -143,7 +181,7 @@ impl Subagent {
 pub struct Followed {
     pub path: PathBuf,
     offset: u64,
-    calls: Calls,
+    calls: Reader,
     metas: HashMap<String, String>,
     read_metas: HashSet<PathBuf>,
     doing: HashMap<PathBuf, (SystemTime, u64, String)>,
@@ -152,9 +190,9 @@ pub struct Followed {
 impl Followed {
     pub fn new(path: PathBuf) -> Followed {
         Followed {
+            calls: Reader::of(&path),
             path,
             offset: 0,
-            calls: Calls::default(),
             metas: HashMap::new(),
             read_metas: HashSet::new(),
             doing: HashMap::new(),
@@ -162,7 +200,7 @@ impl Followed {
     }
 
     pub fn kept(&self) -> Value {
-        let running: Vec<Value> = self.calls.running().map(Launch::to_json).collect();
+        let running: Vec<Value> = self.calls.running().iter().map(Launch::to_json).collect();
         json!({"path": self.path.to_string_lossy(), "offset": self.offset, "running": running})
     }
 
@@ -171,15 +209,19 @@ impl Followed {
         let mut f = Followed::new(path);
         f.offset = v.get("offset")?.as_u64()?;
         let running = v.get("running").and_then(Value::as_array);
-        f.calls.launches = running.into_iter().flatten().map(Launch::from_json).collect();
+        f.calls
+            .resume(running.into_iter().flatten().map(Launch::from_json).collect());
         Some(f)
     }
 
     pub fn read(&mut self, now: SystemTime) -> Vec<Subagent> {
         let (mut out, mut files) = (vec![], HashSet::new());
         for (l, file, written) in self.live(now) {
-            let doing = written.map(|_| self.doing_of(&file)).unwrap_or_default();
-            files.insert(file);
+            let doing = match (&file, written) {
+                (Some(file), Some(_)) => self.doing_of(file),
+                _ => String::new(),
+            };
+            files.extend(file);
             out.push(Subagent {
                 id: l.call,
                 role: l.role,
@@ -196,31 +238,28 @@ impl Followed {
         self.live(now).len()
     }
 
-    fn live(&mut self, now: SystemTime) -> Vec<(Launch, PathBuf, Option<SystemTime>)> {
+    fn live(&mut self, now: SystemTime) -> Vec<(Launch, Option<PathBuf>, Option<SystemTime>)> {
         if let Ok((lines, offset)) = super::read_from(&self.path, self.offset) {
             if offset < self.offset {
-                self.calls = Calls::default();
+                self.calls = Reader::of(&self.path);
             }
             self.offset = offset;
             for line in &lines {
                 self.calls.line(line);
             }
         }
-        let launches: Vec<Launch> = self.calls.running().cloned().collect();
-        if launches.iter().any(|l| l.agent.is_empty()) {
+        let launches = self.calls.running();
+        let agy = matches!(self.calls, Reader::Agy(_));
+        if !agy && launches.iter().any(|l| l.agent.is_empty()) {
             self.read_metas();
         }
         let mut out = vec![];
         for l in launches {
-            let agent = match l.agent.is_empty() {
-                true => self.metas.get(&l.call).cloned().unwrap_or_default(),
-                false => l.agent.clone(),
-            };
-            let file = self.folder().join(format!("agent-{agent}.jsonl"));
-            let written = match agent.is_empty() {
-                true => None,
-                false => file.metadata().and_then(|m| m.modified()).ok(),
-            };
+            if agy && !l.agent.is_empty() && agy::killed(&self.path, &l.agent) {
+                continue;
+            }
+            let file = self.file_of(&l);
+            let written = file.as_ref().and_then(|f| f.metadata().and_then(|m| m.modified()).ok());
             let since = written.or_else(|| timeutil::parse(&l.at).map(SystemTime::from));
             if since.is_some_and(|t| now.duration_since(t).unwrap_or_default() > STALE) {
                 continue;
@@ -228,6 +267,20 @@ impl Followed {
             out.push((l, file, written));
         }
         out
+    }
+
+    fn file_of(&self, l: &Launch) -> Option<PathBuf> {
+        match &self.calls {
+            Reader::Agy(_) if l.agent.is_empty() => None,
+            Reader::Agy(_) => agy::transcript_of(&self.path, &l.agent),
+            Reader::Claude(_) => {
+                let agent = match l.agent.is_empty() {
+                    true => self.metas.get(&l.call)?,
+                    false => &l.agent,
+                };
+                Some(self.folder().join(format!("agent-{agent}.jsonl")))
+            }
+        }
     }
 
     fn folder(&self) -> PathBuf {
@@ -264,21 +317,31 @@ impl Followed {
                 return words.clone();
             }
         }
-        let words = latest_call(file, len).unwrap_or_default();
+        let tail = tail(file, len).unwrap_or_default();
+        let lines = tail.lines();
+        let words = match self.calls {
+            Reader::Agy(_) => agy::latest_call(lines),
+            Reader::Claude(_) => latest_call(lines),
+        };
+        let words = words.unwrap_or_default();
         self.doing.insert(file.to_path_buf(), (at, len, words.clone()));
         words
     }
 }
 
-fn latest_call(file: &Path, len: u64) -> Option<String> {
+/// A file's last TAIL_BYTES, from its first whole line.
+fn tail(file: &Path, len: u64) -> Option<String> {
     let mut f = File::open(file).ok()?;
     let from = len.saturating_sub(TAIL_BYTES);
     f.seek(SeekFrom::Start(from)).ok()?;
     let mut bytes = vec![];
     f.take(len - from).read_to_end(&mut bytes).ok()?;
     let text = String::from_utf8_lossy(&bytes);
-    let whole = text.lines().skip(usize::from(from > 0));
-    let calls = whole.filter(|l| l.contains("\"tool_use\"")).flat_map(parse_sidechain);
+    Some(text.lines().skip(usize::from(from > 0)).collect::<Vec<_>>().join("\n"))
+}
+
+fn latest_call<'a>(lines: impl Iterator<Item = &'a str>) -> Option<String> {
+    let calls = lines.filter(|l| l.contains("\"tool_use\"")).flat_map(parse_sidechain);
     let last = calls
         .filter_map(|r| match r {
             records::Record::Call(c) => Some(c),

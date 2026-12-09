@@ -39,7 +39,7 @@ fn a_working_task_has_its_workers_sub_agents_and_one_with_none_has_no_entry() {
     let projects = env.dir.join("projects");
     let session = "1b5e8c2a-0000-4000-8000-000000000001";
     transcript(&projects, session, &[agent("t1", "Provider"), agent("t2", "Page")]);
-    let mut keeper = Keeper::new(projects);
+    let mut keeper = Keeper::new(projects, env.dir.join("brain"));
     let (one, two) = (task("BP-1", "working", session), task("BP-2", "working", ""));
     let read = keeper.read([("/state/r", &one), ("/state/r", &two)], when());
     assert_eq!(roles(&read, "BP-1"), ["Provider", "Page"]);
@@ -49,20 +49,36 @@ fn a_working_task_has_its_workers_sub_agents_and_one_with_none_has_no_entry() {
 }
 
 #[test]
-fn a_task_not_working_or_run_by_antigravity_has_none() {
+fn a_task_not_working_has_none() {
     let env = Env::new();
     let projects = env.dir.join("projects");
     let session = "1b5e8c2a-0000-4000-8000-000000000002";
     transcript(&projects, session, &[agent("t1", "Provider")]);
-    let mut keeper = Keeper::new(projects);
-    let mut agy = task("BP-3", "working", session);
-    agy.insert("agent".into(), Value::from("agy"));
+    let mut keeper = Keeper::new(projects, env.dir.join("brain"));
     let (review, needs) = (task("BP-1", "review", session), task("BP-2", "needs", session));
-    let read = keeper.read(
-        [("/state/r", &review), ("/state/r", &needs), ("/state/r", &agy)],
-        when(),
-    );
+    let read = keeper.read([("/state/r", &review), ("/state/r", &needs)], when());
     assert!(read.is_empty(), "{read:?}");
+}
+
+#[test]
+fn an_antigravity_worker_has_the_sub_agents_of_its_conversation_and_not_a_claude_transcript_of_its_id() {
+    let env = Env::new();
+    let (projects, brain) = (env.dir.join("projects"), env.dir.join("brain"));
+    let conversation = "1b5e8c2a-0000-4000-8000-000000000006";
+    transcript(&projects, conversation, &[agent("t1", "Claude's")]);
+    let logs = brain.join(conversation).join(".system_generated/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let call = json!({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": AT,
+        "tool_calls": [{"name": "invoke_subagent", "args": {"Prompt": "go", "Role": "Auditor", "TypeName": "research"}}]});
+    std::fs::write(logs.join("transcript_full.jsonl"), format!("{call}\n")).unwrap();
+    let mut keeper = Keeper::new(projects, brain);
+    let mut agy = task("BP-3", "working", conversation);
+    agy.insert("agent".into(), Value::from("agy"));
+    let read = keeper.read([("/state/r", &agy)], when());
+    assert_eq!(roles(&read, "BP-3"), ["Auditor"]);
+    agy.shift_remove("agent");
+    let read = keeper.read([("/state/r", &agy)], when());
+    assert_eq!(roles(&read, "BP-3"), ["Claude's"]);
 }
 
 #[test]
@@ -75,7 +91,7 @@ fn a_worker_started_again_is_followed_in_its_new_transcript() {
     );
     transcript(&projects, old, &[agent("t1", "Old")]);
     transcript(&projects, new, &[agent("t2", "New")]);
-    let mut keeper = Keeper::new(projects);
+    let mut keeper = Keeper::new(projects, env.dir.join("brain"));
     let read = keeper.read([("/state/r", &task("BP-1", "working", old))], when());
     assert_eq!(roles(&read, "BP-1"), ["Old"]);
     let read = keeper.read([("/state/r", &task("BP-1", "working", new))], when());
@@ -88,7 +104,7 @@ fn a_task_read_again_is_read_on_from_where_it_was_and_one_left_out_is_forgotten(
     let projects = env.dir.join("projects");
     let session = "1b5e8c2a-0000-4000-8000-000000000005";
     transcript(&projects, session, &[agent("t1", "First")]);
-    let mut keeper = Keeper::new(projects.clone());
+    let mut keeper = Keeper::new(projects.clone(), env.dir.join("brain"));
     let t = task("BP-1", "working", session);
     keeper.read([("/state/r", &t)], when());
     let path = projects.join("-w").join(format!("{session}.jsonl"));

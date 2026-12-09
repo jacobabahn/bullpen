@@ -191,7 +191,7 @@ impl App {
             cfg,
             tasks: Vec::new(),
             reader: Reader::default(),
-            keeper: Keeper::new(bullpen_core::chat::projects()),
+            keeper: Keeper::new(bullpen_core::chat::projects(), bullpen_core::chat::agy::brain()),
             later: Vec::new(),
             later_open: false,
             others: Default::default(),

@@ -56,7 +56,7 @@ pub enum Heard {
 pub fn start(state: &Path, bullpen: &Path) -> Latest {
     let (tx, rx) = channel();
     let mut reader = Reader::default();
-    let mut keeper = Keeper::new(bullpen_core::chat::projects());
+    let mut keeper = Keeper::new(bullpen_core::chat::projects(), bullpen_core::chat::agy::brain());
     let alive = HashMap::new();
     let first = Snapshot {
         n: 1,
