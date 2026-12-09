@@ -1,12 +1,12 @@
 //! What the person types in a T3 thread, given to its agent in Rex (docs/acp.md, Typing in
 //! a T3 thread): `Agent::tell`, as `bullpen say` and `tell` type it, never where it would
-//! run as a command (the chief through `bullpen chief tell`), and not at all, with why, when the agent's pane is gone, at a question
-//! or a menu, or has something half-typed. The turn it starts is that prompt's run. The
-//! agent's lock (`t3-ID.lock`) is held while it's typed and `sent` is noted at where that
-//! turn starts, so the mirror, which takes the same lock, sends no run of its own for it;
-//! once the run ends, a note no turn came of is taken back, so the next turn gets its own.
-//! `Panes` is how a run reaches the panes (typing, and Escape for a run stopped in T3), so
-//! the tests can stand in for Rex.
+//! run as a command (the chief through `bullpen chief tell`), and not at all, with why,
+//! when the agent's pane is gone, at a question or a menu, or has something half-typed. The
+//! turn it starts is that prompt's run. The agent's lock (`t3-ID.lock`) is held while it's
+//! typed and `sent` is noted at where that turn starts, so the mirror, which takes the same
+//! lock, sends no run of its own for it; once the run ends, a note no turn came of is taken
+//! back, so the next turn gets its own. `Panes` is how a run reaches the panes (typing, and
+//! Escape for a run stopped in T3), so the tests can stand in for Rex.
 
 use super::map;
 use super::marker;

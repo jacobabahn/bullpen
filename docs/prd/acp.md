@@ -1,13 +1,13 @@
 # PRD: bullpen's agents in T3 Code, over ACP
 
 Status: proposed 2026-12-08, after two throwaway prototypes the same day (see
-[Evidence](#evidence)). Steps 1 to 4 of [Rollout](#rollout) are built (`bullpen acp`,
-the mirror behind `t3_view`, typing and stopping from T3, the review as a tool call, a
-ready task's question, and the chief's thread with its asks: [acp.md](../acp.md)),
-tested against a fake T3 and a fake Rex; of them, only the question's protocol was tried against a real T3. Steps 5 and 6
-aren't built. The person chose sync with Rex running the agents (decision 1),
-stopping in T3 interrupting the agent, and the reviewer as a subagent (decision 7); the
-rest is the design's, open to argument.
+[Evidence](#evidence)). Steps 1 to 4 of [Rollout](#rollout) are built (`bullpen acp`, the
+mirror behind `t3_view`, typing and stopping from T3, the review as a tool call, a ready
+task's question, and the chief's thread with its asks: [acp.md](../acp.md)), tested
+against a fake T3 and a fake Rex; of them, only the question's protocol was tried against
+a real T3. Steps 5 and 6 aren't built. The person chose sync with Rex running the agents
+(decision 1), stopping in T3 interrupting the agent, and the reviewer as a subagent
+(decision 7); the rest is the design's, open to argument.
 
 ## Problem
 Bullpen's agents run in Rex panes. The person also works in T3 Code, on a Mac and on a

@@ -13,7 +13,9 @@ resuming a task), only on the person's word, and within the safeguards the perso
 ([Its safeguards](#its-safeguards)); everything else is refused from its pane (see
 [What it may run](#what-it-may-run)). It speaks only about its own jobs: bullpen web's
 Inbox shows the person the rest. It hears its jobs as [its news](#its-news), with the
-coordinators' answers to it ([What comes back](#what-comes-back)). Its chat is on bullpen web's Mission view ([On bullpen web](#on-bullpen-web)), with its asks as cards, Hold, and its log, and, with the global `t3_view` on, a thread in T3 Code ([In T3](#in-t3)).
+coordinators' answers to it ([What comes back](#what-comes-back)). Its chat is on bullpen web's
+Mission view ([On bullpen web](#on-bullpen-web)), with its asks as cards, Hold, and its log, and,
+with the global `t3_view` on, a thread in T3 Code ([In T3](#in-t3)).
 
 ## Starting it
 

@@ -1,9 +1,10 @@
 //! What the acp tests share: a repo of their own with a worker (BP-1, in pane blk-w) and a
-//! coordinator (c1, in blk-c), the chief's target (its folder, its record naming pane blk-h), their transcripts written a record at a time as Claude Code
-//! writes them, panes that note what a run types and interrupts (and refuse it when told
-//! to), bullpen commands that note what a run ran, a rebuild to set off, and a fake T3
-//! client that talks to `serve` over a pipe, as T3 0.1.16 does, answering the requests a
-//! run sends it too, and starts `serve` again on the same pipe with what one carried over.
+//! coordinator (c1, in blk-c), the chief's target (its folder, its record naming pane
+//! blk-h), their transcripts written a record at a time as Claude Code writes them, panes
+//! that note what a run types and interrupts (and refuse it when told to), bullpen commands
+//! that note what a run ran, a rebuild to set off, and a fake T3 client that talks to
+//! `serve` over a pipe, as T3 0.1.16 does, answering the requests a run sends it too, and
+//! starts `serve` again on the same pipe with what one carried over.
 
 use super::reload::Carry;
 use super::server::{serve, Ctx, Out};

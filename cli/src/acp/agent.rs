@@ -1,10 +1,10 @@
-//! Which agent a T3 thread is: a task's worker (by the task's ID) or a coordinator (by
-//! its ID, `c1`), found in the repo's state, or the chief, in its own target (chief.rs); its thread's title; where its transcript is,
-//! as `bullpen web` finds it (core's chat::find in Claude Code's projects, or for an
-//! Antigravity agent chat::agy::find in its brain: `Homes`); its pane, read again from
-//! the repo's state each time (a Rex restart moves it); and whether its Stop hook
-//! has noted a turn's end since a moment (the worker's turn record, the coordinator's
-//! wait file), for a turn whose end the transcript never shows.
+//! Which agent a T3 thread is: a task's worker (by the task's ID) or a coordinator (by its
+//! ID, `c1`), found in the repo's state, or the chief, in its own target (chief.rs); its
+//! thread's title; where its transcript is, as `bullpen web` finds it (core's chat::find in
+//! Claude Code's projects, or for an Antigravity agent chat::agy::find in its brain:
+//! `Homes`); its pane, read again from the repo's state each time (a Rex restart moves it);
+//! and whether its Stop hook has noted a turn's end since a moment (the worker's turn
+//! record, the coordinator's wait file), for a turn whose end the transcript never shows.
 
 use crate::coordinators::coordinators;
 use bullpen_core::chat::{self, coordinator as conversation};
