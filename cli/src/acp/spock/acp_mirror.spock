@@ -1,5 +1,5 @@
 // The T3 mirror of one bullpen agent (a task's worker), as `bullpen acp` and the mirror
-// jobs run it: cli/src/acp/{mirror,stream,tidy,ready,group,map}.rs at 5543b0a.
+// jobs run it: cli/src/acp/{mirror,stream,tidy,ready,group,map}.rs (docs/acp.md, Model check).
 //
 // One agent, one T3 thread. Its transcript is turns 0..T. A position in the transcript
 // is counted in half turns: 2k is where turn k starts (the end of turn k - 1), 2k + 1 is
@@ -22,13 +22,17 @@ const HOURS: Int;
 const RUNS: Int;
 const REOPENS: Int;
 const POS: Int = 2 * T;
-// The fixes the bugs found call for, each off in the model of the code as it is.
+// The fixes the Spock pilot's findings call for (docs/experiments/spock/notes.md): the
+// code has the first four; L120's and L125's are open.
 const SETTLE_WAITS_FOR_QUEUE: Bool;
 const QUIET_END_KEEPS_TURN: Bool;
 const RUN_FORGETS_SENT: Bool;
 const SETTLE_CHECKS_CURSOR: Bool;
 const ASK_YIELDS_TO_TURN: Bool;
 const SETTLE_RECHECKS_MARK: Bool;
+// T3 ends a queued run without asking bullpen, as the tests' fake T3 ends every run (the
+// trace model's alone).
+const T3_SKIPS: Bool;
 
 type Turn = 0..T;
 type Pos = 0..=POS;
@@ -354,6 +358,11 @@ impl State {
         Self { ..self, up: true }
     }
 
+    action t3_skip(self) -> State {
+        require T3_SKIPS && self.up && self.going == Idle && self.queue.len() > 0;
+        Self { ..self, queue: self.queue.tail() }
+    }
+
     fn repo_found(self) -> Bool {
         self.bound || self.folder_is_repo
     }
@@ -510,6 +519,7 @@ impl State {
             self.t3_away(),
             self.t3_back(),
             self.t3_run(),
+            self.t3_skip(),
             self.follow_end(),
             self.follow_quiet(),
             self.ask_outdated(),
@@ -588,7 +598,7 @@ impl State {
     }
 }
 
-// Every fix on: the design the properties ask for. It holds.
+// The code as it is: L119, L122, L123 and L124 fixed. It holds, but for L125's liveness.
 model fixed {
     const T = 2;
     const R = 1;
@@ -597,11 +607,12 @@ model fixed {
     const RUNS = 14;
     const REOPENS = 1;
     const SETTLE_WAITS_FOR_QUEUE = true;
-    const QUIET_END_KEEPS_TURN = true;
+    const SETTLE_RECHECKS_MARK = true;
     const RUN_FORGETS_SENT = true;
     const SETTLE_CHECKS_CURSOR = true;
-    const ASK_YIELDS_TO_TURN = true;
-    const SETTLE_RECHECKS_MARK = true;
+    const QUIET_END_KEEPS_TURN = false;
+    const ASK_YIELDS_TO_TURN = false;
+    const T3_SKIPS = false;
     init = State::init;
     next = State::next;
     invariants = [
@@ -612,7 +623,6 @@ model fixed {
         State::settled_shows_all,
     ];
     properties = [
-        State::every_turn_shown,
         State::ready_is_asked,
         State::ended_is_settled,
         State::joins_group,
@@ -635,65 +645,52 @@ model fixed {
     deadlock = false;
 }
 
-// The code as it is (5543b0a): L119, a settle cancels a run still queued.
-model code {
+// L125, open: a ready task's question holds the thread's runs back.
+model l125 {
     ..fixed;
-    const SETTLE_WAITS_FOR_QUEUE = false;
-    const QUIET_END_KEEPS_TURN = false;
-    const RUN_FORGETS_SENT = false;
-    const SETTLE_CHECKS_CURSOR = false;
-    const ASK_YIELDS_TO_TURN = false;
-    const SETTLE_RECHECKS_MARK = false;
-    properties = [];
-    expect = invariant(State::settle_cancels_nothing);
-}
-
-// L119 fixed: a task reopened while its settle job waits is settled all the same.
-model l119_fixed {
-    ..code;
-    const SETTLE_WAITS_FOR_QUEUE = true;
-    expect = invariant(State::settled_only_ended);
-}
-
-// That fixed too (the job settles only the mark it began with): L120, a run ends before its
-// turn, and the settle doesn't wait for the rest.
-model reopen_fixed {
-    ..l119_fixed;
-    const SETTLE_RECHECKS_MARK = true;
-    expect = invariant(State::settled_shows_all);
-}
-
-// L120's run kept its turn behind the cursor: the turn stays `sent`, so no catch-up shows it.
-model l120_fixed {
-    ..reopen_fixed;
-    const QUIET_END_KEEPS_TURN = true;
-    expect = invariant(State::settled_shows_all);
-}
-
-// That fixed too: the settle's one catch-up goes before the last turn has ended.
-model sent_fixed {
-    ..l120_fixed;
-    const RUN_FORGETS_SENT = true;
-    expect = invariant(State::settled_shows_all);
-}
-
-// Every fix but the ask's: a ready task's question holds the thread's runs back.
-model ask_waits {
-    ..fixed;
-    const ASK_YIELDS_TO_TURN = false;
+    invariants = [];
+    properties = [State::every_turn_shown];
     expect = property(State::every_turn_shown);
 }
 
-// The code as it is, its liveness alone.
-model code_liveness {
-    ..code;
-    invariants = [];
+// L125's fix, should it be wanted: the question steps aside for a turn. Every property holds.
+model ask_yields {
+    ..fixed;
+    const ASK_YIELDS_TO_TURN = true;
     properties = [
         State::every_turn_shown,
         State::ready_is_asked,
         State::ended_is_settled,
         State::joins_group,
     ];
-    expect = property(State::every_turn_shown);
 }
 
+// Each fix the code has, taken out, breaks what it fixed.
+model without_l119 {
+    ..fixed;
+    const SETTLE_WAITS_FOR_QUEUE = false;
+    properties = [];
+    expect = invariant(State::settle_cancels_nothing);
+}
+
+model without_l122 {
+    ..fixed;
+    const SETTLE_RECHECKS_MARK = false;
+    properties = [];
+    expect = invariant(State::settled_only_ended);
+}
+
+model without_l123 {
+    ..fixed;
+    const RUN_FORGETS_SENT = false;
+    invariants = [];
+    properties = [State::ended_is_settled];
+    expect = property(State::ended_is_settled);
+}
+
+model without_l124 {
+    ..fixed;
+    const SETTLE_CHECKS_CURSOR = false;
+    properties = [];
+    expect = invariant(State::settled_shows_all);
+}

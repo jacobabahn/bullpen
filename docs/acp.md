@@ -186,7 +186,9 @@ marker is yours, and is typed to the agent.
   processes come and go (T3 starts one when it needs it), and several run at once, so
   they keep nothing of their own and change `t3.json` under its lock. A message you type
   is typed under the agent's own lock, which the mirror's sends take too, and notes where
-  its turn starts (`sent`), so the mirror sends no run of its own for that turn.
+  its turn starts (`sent`), so the mirror sends no run of its own for that turn. A run
+  that ends before its turn does (T3 went away) takes `sent` back, so the turn gets a
+  catch-up once it ends, or a run of its own while it goes on.
   `review_sent` keeps the review round last sent; `ready` counts a task's readinesses
   (each time it became ready with `t3_view` on, from `make_ready`), and `ready_sent`
   the last one asked about.
@@ -246,7 +248,14 @@ marker is yours, and is typed to the agent.
   marks its entry in `t3.json` (`settle`), and a job settles the thread. Holding the
   agent's lock, it first sends the turns the thread hasn't shown, as a catch-up, then
   waits up to a minute for that run and any other to end, and settles the thread naming
-  its latest run (`expectedLatestRunId`), so T3 refuses if another started since. A
+  its latest run (`expectedLatestRunId`), so T3 refuses if another started since. A run
+  T3 still holds queued counts as going: T3 marks a thread busy by its status too
+  (`queued`, `preparing`, `starting`, `waiting`) before it has an `activeRunId`, and its
+  settle cancels the runs still queued. Nor does it settle while the agent's last turn
+  goes on (the worker finished in the middle of a turn, and says its last words after),
+  or while the thread hasn't shown every turn that ended; a turn whose pane is gone
+  never ends, so it doesn't count. And it settles only the mark it began with: a task
+  started again while the job waited is left alone. A
   settle T3 didn't take says why in the repository's `t3.log`, as a group miss does
   (no T3 server, no token, T3's RPC failed or refused). Until
   it's settled (`settled`) the sweep tries again each time, so a task ended while T3
@@ -269,3 +278,49 @@ marker is yours, and is typed to the agent.
   folder, without the pane's `REX_BLOCK`.
 - **Sessions T3 makes on its own** (it makes one before reopening a thread, and one for
   each provider check) get a throwaway ID and record nothing.
+
+## Model check
+
+The mirror's lifecycle (threads, runs, catch-ups, the ready ask, groups, settling) is
+modelled in [Spock](https://github.com/leostera/spock), a model checker, in
+`cli/src/acp/spock/`: `acp_mirror.spock` is one worker, its thread, its transcript, its
+entry in `t3.json` and T3, each step named after the function it comes from, and
+`spock.toml` caps a check at 2,000,000 states, so a model grown by mistake fails instead
+of running the machine out of memory. The pilot that wrote it, and what it found, is
+[docs/experiments/spock/notes.md](experiments/spock/notes.md).
+
+```sh
+python3 tests/model.py                                     # the models, then the acp tests' traces
+cd cli/src/acp/spock && spock check acp_mirror.spock       # the models alone: about 20 s, then cached
+```
+
+`tests/run.py --changed` runs `tests/model.py` when `cli/src/acp/` changed. It finds
+`spock` on your PATH or as `~/.local/opt/spock-*/bin/spock` (`cargo install --locked
+spock-cli --version 0.14.0 --root ~/.local/opt/spock-0.14.0`), and without it says so in
+one line and checks nothing.
+
+- **The models.** `fixed` is the code as it is, and holds. Each fix the code has is a
+  constant; `without_l119`, `without_l122`, `without_l123` and `without_l124` each take one
+  out and expect the property it broke to fail, so a fix taken out of the model is seen.
+  `l125` expects the open L125 (a ready task's question holds the thread's runs back);
+  `ask_yields` is its fix, should it be wanted, and holds.
+- **The properties.** Invariants: no turn is shown whole twice; the cursor never passes
+  what the transcript holds; a settle never cancels a run bullpen sent; only an ended
+  task's entry is settled; a settled thread has shown every turn that ended. Liveness:
+  every turn that ended is eventually in the thread whole (L125 breaks it); a ready
+  task's unanswered question comes back to the thread; a task that ended with a thread
+  gets it settled; a worker's thread joins its coordinator's group.
+- **The traces.** With `BULLPEN_SPOCK_TRACE` set to a folder, `cli/src/acp/spock.rs`
+  logs each modelled step of a task's mirror to `<ID>.jsonl` there; without it, it does
+  nothing. `tests/model.py` runs the acp tests with traces on and checks each against
+  `trace.spock`, the code's model, bigger, with the steps bullpen can't see hidden, and
+  a T3 that ends a run without asking bullpen, as the tests' fake T3 does. A test that
+  drives the mirror in a way the model doesn't is marked `@untraced(why)` in
+  `tests/test_acp.py`: the two that empty `t3.json` mid-test (the thread starts twice),
+  the two that send a mirror run no mirror job sent (stopping a run, a rebuild), and the
+  review rounds', which the model leaves out.
+- **When the mirror changes,** change the model with it: the step its function is, the
+  state it reads and writes, and a new property if it promises something new. A trace
+  that diverges names the line, the step and the field the model got wrong. A fix is a
+  constant, on in `fixed` and in `trace.spock`, with a `without_` model that expects what
+  it fixes; a bug is a model that expects it, until it's fixed.

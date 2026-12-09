@@ -182,6 +182,31 @@ class Page(Beside):
         return result
 
 
+class Model(Beside):
+    """The model check of bullpen acp's T3 mirror (tests/model.py)."""
+
+    def __init__(self, wanted):
+        super().__init__("tests-model.log", wanted and [sys.executable, str(ROOT / "tests" / "model.py")])
+
+    def failed(self):
+        """Wait for it, print how it went, and return whether it failed."""
+        if not self.p:
+            return False
+        code, out = self.wait()
+        print(out.strip() if code else out.strip().splitlines()[-1])
+        return code != 0
+
+
+def model_wanted(everything=False, ref=None):
+    """Whether the model check runs: with --all, or when cli/src/acp/ changed."""
+    if not (ROOT / "tests" / "model.py").exists():
+        return False
+    commit = None if everything else affected.base(ROOT, ref)
+    if commit is None:
+        return True
+    return any(p.startswith("cli/src/acp/") for p in affected.changed(ROOT, commit))
+
+
 def main(args):
     units = affected.Units()
     wanted, why = plan(units, args.all, args.base)
@@ -196,17 +221,24 @@ def main(args):
     modules = [m for m in units.modules if m in todo]
     cargo = Cargo([c for c in units.crates if c in todo], units.crates)
     page = Page(affected.PAGE in todo)
+    model = None
     try:
         bad, skipped = set(), set()
         if modules:
             run.build()
+        model = Model(model_wanted(args.all, args.base))
+        if modules:
             bad, skipped = run.run_tests([n for n in run.discover() if n.split(".")[0] in todo], args.jobs, args.slowest)
         bad |= cargo.failed()
         result = page.result()
         {"failed": bad, "skipped": skipped}.get(result, set()).add(affected.PAGE)
+        if model.failed():
+            bad |= {"the model check", "test_acp"}
     finally:
         cargo.stop()
         page.stop()
+        if model:
+            model.stop()
     remember(todo - bad - skipped, before, affected.contents(affected.Units(), also=with_))
     if skipped:
         print(f"SKIPPED, in whole or in part, so not kept as passed: {', '.join(sorted(skipped))}")

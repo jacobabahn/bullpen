@@ -42,13 +42,21 @@ def turn(n, opener, end=True):
     return records + ([stop(f"stop{n}")] if end else [])
 
 
+def untraced(why):
+    """A test the model check's traces leave out (docs/acp.md, Model check), and why."""
+    def mark(test):
+        test.untraced = why
+        return test
+    return mark
+
+
 class AcpTest(BullpenTest):
     def setUp(self):
         super().setUp()
         self.env["CLAUDE_CONFIG_DIR"] = str(self.tmp / "claude")
         self.env["BULLPEN_T3_WAIT"] = "1"
         traces = os.environ.get("BULLPEN_SPOCK_TRACES")
-        if traces:
+        if traces and not hasattr(getattr(self, self._testMethodName), "untraced"):
             folder = Path(traces) / self.id()
             folder.mkdir(parents=True, exist_ok=True)
             self.env["BULLPEN_SPOCK_TRACE"] = str(folder)
@@ -152,6 +160,7 @@ class MirrorTest(AcpTest):
             _, err = j.communicate(timeout=60)
             self.assertEqual(j.returncode, 0, err)
 
+    @untraced("it empties t3.json mid-test, so the thread starts twice")
     def test_two_jobs_for_one_agent_at_once_start_one_thread_and_send_a_turn_once(self):
         tid, _ = self.worker()
         self.write(tid, *turn(1, "Coordinator: go", end=False))
@@ -200,6 +209,7 @@ class MirrorTest(AcpTest):
         self.bp("_mirror", "--all")
         self.assertRegex(self.sends()[-1], rf"^\[bullpen catch-up {tid}: 1 turn since .+\]$")
 
+    @untraced("it empties t3.json mid-test, so the thread starts twice")
     def test_no_catch_up_while_a_new_threads_attach_is_still_to_run_and_none_after_it(self):
         """A long transcript; `_mirror --all` makes the thread, and its attach run is still
         to come (T3 runs it after) when the next sweep looks: no catch-up for the turns it
@@ -761,6 +771,7 @@ class FromT3Test(AcpTest):
         mirrored = [t for t in self.sends() if t.startswith(f"[bullpen {tid}]")]
         self.assertEqual(mirrored, [], "the typed turn is this run's: the mirror sends none")
 
+    @untraced("it sends a mirror run no mirror job sent, and stops it as the person")
     def test_stopping_a_run_in_t3_presses_escape_in_the_workers_pane(self):
         tid, blk = self.worker()
         self.write(tid, *turn(1, "Coordinator: go"))
@@ -803,6 +814,7 @@ class RebuiltTest(AcpTest):
         f = self.tmp / "started"
         return f.read_text().split() if f.exists() else []
 
+    @untraced("it sends a mirror run no mirror job sent")
     def test_a_rebuild_takes_over_after_the_run_going_on_in_the_same_process(self):
         tid, _ = self.worker()
         self.write(tid, *turn(1, "Coordinator: go"))
@@ -832,6 +844,7 @@ class ReviewTest(AcpTest):
     def reviews(self):
         return [t for t in self.sends() if t.startswith("[bullpen review ")]
 
+    @untraced("the model has no review rounds")
     def test_each_review_round_is_sent_to_the_workers_thread_once_and_shows_its_verdict(self):
         tid, _ = self.worker()
         self.commit_and_ready(tid)

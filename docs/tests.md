@@ -207,6 +207,8 @@ changed since 95c691b: web/src/page/ (2 files). Running 8 of 49 Python modules (
   test (`test_watcher` without `rex`), nor the page's checks when they skipped because there's
   no Playwright: a run with a skip says `SKIPPED` at its end, and the next one tries those
   again. Playwright's own version isn't part of what's remembered.
+- When `cli/src/acp/` changed, it also runs the model check of bullpen acp's mirror
+  (`tests/model.py`, docs/acp.md: Model check), and fails with it.
 - `--all` runs everything, whatever passed. cargo's output is in `target/tests-cargo.log` and
   the page's in `target/tests-page.log`; a failure's is printed too.
 - **A crate cargo warns about fails** as a failing test does: cargo says its warnings again

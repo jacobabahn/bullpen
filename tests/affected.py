@@ -37,6 +37,7 @@ ROWS = [
     ("tests/support.py", EVERYTHING),
     ("tests/affected.py", EVERYTHING),
     ("tests/changed.py", EVERYTHING),
+    ("tests/model.py", [], []),
     ("tests/fakes/", EVERYTHING),
     # the Python tests run the command line, which is built from these three
     ("core/", PYTHON, ["bullpen-core"]),

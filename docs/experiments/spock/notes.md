@@ -4,6 +4,12 @@
 > not merged. Spock is [leostera/spock](https://github.com/leostera/spock), a model checker
 > with a trace checker. Written 2026-12-09, against main at 5543b0a.
 
+**Since then.** BP-383 fixed findings 1 to 3 and 5 (L119, L122, L123, L124), brought the
+model into `cli/src/acp/spock/` with the code it checks, and runs it from
+`tests/run.py --changed` (docs/acp.md, Model check). Its models are now the code as it is
+and each fix taken out; finding 6 (L125) is still open. What follows is the pilot as it
+was.
+
 **In short.** A 700-line model of the T3 mirror found four real bugs in the code, three of
 them new and one of them L119, each in under a second. Three of them are shown by tests on
 the fake T3 that fail on the code as it is. It also found a design question, a minor one,
@@ -39,7 +45,7 @@ model without the book.
 
 ## The model
 
-[`acp_mirror.spock`](acp_mirror.spock) (700 lines) is one worker, one T3 thread, its transcript of `T`
+[`acp_mirror.spock`](../../../cli/src/acp/spock/acp_mirror.spock) (700 lines) is one worker, one T3 thread, its transcript of `T`
 turns, the task, its entry in `t3.json`, and T3. Each step is named after the function it
 comes from:
 
@@ -180,11 +186,10 @@ mirror to `<ID>.jsonl` there. The logger is `cli/src/acp/spock.rs`, with a line 
 place in `mirror.rs`, `stream.rs`, `ready.rs` and `tidy.rs`. Each line holds the action and
 what the code can see of the state after it. Byte offsets become half-turn positions by
 reading the transcript's turns again. The acp tests set it per test when
-`BULLPEN_SPOCK_TRACES` is set. [`trace.spock`](trace.spock) is the code's model, bigger, with
+`BULLPEN_SPOCK_TRACES` is set. [`trace.spock`](../../../cli/src/acp/spock/trace.spock) is the code's model, bigger, with
 the steps bullpen can't see hidden (the agent's, T3's coming and going, the task's status).
-[`run.sh`](run.sh) runs the checks, and with `--traces` it runs the acp tests and checks each
-trace. The 33 traces of the last run are in [`traces/`](traces/), and
-[`traces/results.txt`](traces/results.txt) says which match.
+`run.sh` (on the pilot's branch) ran the checks, and with `--traces` it runs the acp tests and checks each
+trace. The 33 traces of its last run, and which matched, are on that branch too.
 
 27 match. The 6 that don't, and why:
 
