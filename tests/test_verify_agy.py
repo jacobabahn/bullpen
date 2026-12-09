@@ -4,6 +4,7 @@ the person's Antigravity conversations a run's cleanup counts as its own, in a s
 import json
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -24,12 +25,12 @@ class ConversationsTest(unittest.TestCase):
         (self.run / "evidence").mkdir(parents=True)
         (self.run / "evidence" / "agy-brain-launch.json").write_text("[]\n")
         (self.run / "sandbox" / "fake").mkdir(parents=True)
-        self.log = self.run / "sandbox" / "fake" / "agy.log"
-        self.log.write_text("")
+        self.prompts = self.run / "sandbox" / "fake" / "agy-prompts.jsonl"
+        self.prompts.write_text("")
 
     def started(self, *args, stdin=""):
-        with self.log.open("a") as f:
-            f.write(" ".join(args) + "\n" + (stdin + "\n" if stdin else ""))
+        with self.prompts.open("a") as f:
+            f.writelines(json.dumps(p) + "\n" for p in real_agy.prompts_in(list(args)) or [stdin])
 
     def conv(self, cid, first, workspace=None):
         logs = self.data / "brain" / cid / ".system_generated" / "logs"
@@ -81,6 +82,37 @@ class ConversationsTest(unittest.TestCase):
         m = {"env": {"REX_TMUX": str(self.run / "sandbox" / "tmux.sock")}, "agy": "/bin/true"}
         self.assertEqual(real_agy.cleanup(self.run, m, {"HOME": str(self.home)}), ([ran], []))
         self.assertEqual(sorted(p.name for p in (self.data / "brain").iterdir()), [theirs])
+
+    def test_a_request_that_is_only_part_of_a_prompt_the_run_gave_is_not_the_runs(self):
+        worker, theirs = "9" * 36, "a" * 36
+        brief = f"You are the worker for bullpen task BP-1. Read your brief at {self.run}/BP-1.md and follow it."
+        self.started("--dangerously-skip-permissions", "--prompt-interactive", brief)
+        self.conv(worker, self.asked(brief))
+        self.conv(theirs, self.asked("follow it"))
+        m = {"env": {"REX_TMUX": str(self.run / "sandbox" / "tmux.sock")}, "agy": "/bin/true"}
+        self.assertEqual(real_agy.cleanup(self.run, m, {"HOME": str(self.home)}), ([worker], []))
+        self.assertEqual(sorted(p.name for p in (self.data / "brain").iterdir()), [theirs])
+
+    def test_the_prompts_an_agy_command_line_gives_are_each_whole(self):
+        self.assertEqual(real_agy.prompts_in(["--settings", "{}", "--prompt-interactive", "a b\nc"]), ["a b\nc"])
+        self.assertEqual(real_agy.prompts_in(["-p", "x", "--print=y z", "-i", "w"]), ["x", "y z", "w"])
+        self.assertEqual(real_agy.prompts_in(["--output-format", "json", "--mode", "plan"]), [])
+
+    def test_the_runs_agy_records_each_prompt_and_still_gets_its_stdin(self):
+        fake = self.run / "sandbox" / "fake"
+        echo = fake / "real-agy"
+        echo.write_text("#!/bin/sh\necho \"$@\"\ncat\n")
+        echo.chmod(0o755)
+        (fake / "agy.json").write_text(json.dumps({"agy": str(echo), "home": str(self.home), "data": str(self.data)}))
+        script = ROOT / ".claude" / "skills" / "verify-bullpen" / "scripts" / "real_agy.py"
+
+        def agy(*args, stdin):
+            return subprocess.run([sys.executable, script, "_agy", fake, *args], input=stdin, text=True,
+                                  capture_output=True, check=True).stdout
+        self.assertEqual(agy("--output-format", "json", stdin="# A tour\nof it\n"), "--output-format json\n# A tour\nof it\n")
+        self.assertEqual(agy("--prompt-interactive", "Do it.", stdin=""), "--prompt-interactive Do it.\n")
+        records = [json.loads(line) for line in self.prompts.read_text().splitlines()]
+        self.assertEqual(records, ["# A tour\nof it\n", "Do it."])
 
     def test_one_there_at_launch_is_never_the_runs(self):
         old = "6" * 36
