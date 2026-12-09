@@ -11,6 +11,7 @@ new thread joins its coordinator's thread group over T3's RPC. Here T3 is the te
 - `t3-thread` makes a thread per agent, titled `BP-1 · <title>`, once `t3_view` is on.
 - `t3-attach` binds a T3 session to a task's thread and says what it shows.
 - `t3-group` puts a worker's new thread in its coordinator's group, over T3's RPC, with a token issued and revoked.
+- `t3-chief` gives the chief a thread with the global `t3_view` on, asks its asks there (Yes / No), types what the person types with `chief tell`, and presses Escape for a stop.
 
 ## How to get to it (user POV)
 
@@ -31,6 +32,8 @@ Preconditions:
 - **A worker's thread.** Run `$S bp $R -- add "Mirror me" --brief x` (BP-1), `$S bp $R -- start BP-1`, `$S settle $R`.
 - **Attach.** Run `$S acp $R -- "[bullpen attach BP-1 <run>/sandbox/proj]"`. Prints `session: bullpen-…`, `Attached to **BP-1**, which runs in Rex. It has taken no turns yet.` and `stop: end_turn`.
 - **Proof.** Run `$S save $R t3.log fake/t3.log` and `$S save $R t3_state.json fake/t3_state.json`. `t3.log` has `["thread", "start", …, "[bullpen attach BP-1 …]", "--provider", "bullpenHere", …, "--title", "BP-1 · Mirror me", "--json"]`, then `["auth", "session", "issue", …, "--scope", "orchestration:read", "--scope", "orchestration:operate"]`, `["rpc", {"type": "thread.group.set", "threadId": "thread-2", "group": {"id": "g-c1", …}, "expectedGroup": null}]` and `["auth", "session", "revoke", "session-1"]`. `t3_state.json` has `thread-2` in group `g-c1`. `evidence/acp.jsonl` has the attach and its answer.
+
+- **The chief (`t3-chief`).** Run `$S bp $R -- config --global --t3-view on`, `$S bp $R -- up`, `$S bp $R -- add "Mirror me" --brief x`, `$S bp $R -- start BP-1`, `$S settle $R` (a drop while the start still holds the task's hand is refused), then `$S bp $R -- chief up`. Its thread is made: `t3.log` has `["thread", "start", "<run>/sandbox/state/chief", "[bullpen attach chief <run>/sandbox/state/chief]", …, "--title", "chief · bullpen's chief", …]`. Attach a session: `$S acp $R -- "[bullpen attach chief <run>/sandbox/state/chief]"` (note its `session:`). The chief asks: `$S run $R -- env REX_BLOCK=<chief block> <worktree>/bin/bullpen drop BP-1 --reason x` prints `Asked the person (A1)`, and after `$S settle $R` `t3.log` has `["thread", "send", "<its thread>", "[bullpen ask chief: A1]"]`. Answer it: `$S acp $R --session S --answer yes -- "[bullpen ask chief: A1]"` shows the ask, `asks: Yes to A1, drop proj BP-1?` and `**Done.** BP-1 dropped`; `show BP-1 --json` says `dropped`, `state/chief/asks/A1.json` `"answer": "yes"`. `--answer no` runs `chief no`. An ask answered elsewhere: start `acp` on it without `--answer` in the background, run `$S bp $R -- chief no A2`, and the run ends `_A2 was answered elsewhere (no): this question is gone._`. Typing: `$S acp $R --session S -- "hi"` puts `["send", "-s", "session:chief", "-b", "<chief block>", "--", "hi"]` in `fake/rex.log`. A turn and a stop need its transcript, which only Claude Code writes: write one by hand in `sandbox/claude/projects/<its folder, mangled>/<chief.json's chat>.jsonl` (say so: it stands in for Claude Code), then `$S bp $R -- _event <chief block> working "" ""` sends `[bullpen chief] bullpen: …`, and `$S acp $R --session S --cancel-after 2 -- "<that marker>"` puts `["send-key", …, "<chief block>", "escape"]` in `fake/rex.log`.
 
 ## Gotchas
 

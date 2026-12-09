@@ -101,7 +101,7 @@ Exit 1 on any `FAIL`: don't drive a run that fails it.
 | `$S browser $R -- STEPS` | the page in headless Chromium: `goto:`, `click:`, `fill:`, `press:`, `wait:`, `gone:`, `waittext:`, `text:NAME=SEL`, `fetch:NAME=PATH` (run it with no steps for the list); each run is a fresh page |
 | `$S board $R [--size 60x30] -- KEYS` | `bullpen board` in a terminal of its own: presses each key (`s`, `d`, `y`, `<enter>`, `<down>`, `<esc>`, `<wait:2>`), then prints the screen |
 | `$S t3 $R start` | the fake T3's server (`t3 serve`), with bullpen's ACP provider in its settings, as the person sets it up once |
-| `$S acp $R [--session S] [--cancel-after N] -- TEXT` | `bullpen acp` as T3 runs it: a session, then TEXT typed in its thread, held open until its run ends (or stopped after N seconds, as T3's stop); logged to `evidence/acp.jsonl` |
+| `$S acp $R [--session S] [--cancel-after N] [--answer C] -- TEXT` | `bullpen acp` as T3 runs it: a session, then TEXT typed in its thread, held open until its run ends (or stopped after N seconds, as T3's stop; with `--answer`, a question it asks answered with choice C, as the person's press); logged to `evidence/acp.jsonl` |
 | `$S save $R NAME PATH` | copy a file of the sandbox (relative to `sandbox/`) into `evidence/NAME` |
 | `$S procs $R [--save NAME]` | the run's processes and the TCP ports they listen on |
 | `$S pane $R [BLOCK [KEYS]]` | `--agy` runs: the panes, or one's screen (after pressing tmux KEYS), as the person sees it |

@@ -10,7 +10,7 @@ never touches the person's bullpen.
     sandbox.py browser RUN -- STEPS       drive the page in headless Chromium (browser.js)
     sandbox.py board RUN [--size CxR] -- KEYS   `bullpen board` in a terminal of its own
     sandbox.py t3 RUN start|stop          the fake T3's server (`t3 serve`), with bullpen as its ACP provider
-    sandbox.py acp RUN [--session S] [--cancel-after N] -- TEXT  `bullpen acp` as T3 runs it: TEXT typed in a thread
+    sandbox.py acp RUN [--session S] [--cancel-after N] [--answer C] -- TEXT  `bullpen acp` as T3 runs it: TEXT typed in a thread
     sandbox.py settle RUN [--secs N]      wait until bullpen's background jobs (a mirror, an accept) are done
     sandbox.py save RUN NAME PATH         copy a file of the sandbox into the evidence
     sandbox.py procs RUN [--save NAME]    the run's processes and the ports they listen on
@@ -505,9 +505,11 @@ def cmd_t3(a):
     print(runtime.read_text().strip())
 
 
-def acp(d, m, *messages, cancel_after=None):
+def acp(d, m, *messages, cancel_after=None, answer=None):
     """Each message to `bullpen acp`, as T3 sends them: the next once the one before is answered,
-    and its input kept open until the last is, as T3 keeps it while a run goes on."""
+    and its input kept open until the last is, as T3 keeps it while a run goes on. With answer,
+    a question the run asks (`elicitation/create`) is answered with that choice, as the person
+    presses its button in T3; without it, the question stays open."""
     p = subprocess.Popen([str(BULLPEN), "acp"], cwd=m["project"], env=m["env"], stdin=subprocess.PIPE,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     out = []
@@ -528,6 +530,11 @@ def acp(d, m, *messages, cancel_after=None):
             for line in p.stdout:
                 if line.startswith("{"):
                     out.append(json.loads(line))
+                    if out[-1].get("method") == "elicitation/create" and answer:
+                        reply = {"jsonrpc": "2.0", "id": out[-1]["id"],
+                                 "result": {"action": "accept", "content": {"decision": answer}}}
+                        p.stdin.write(json.dumps(reply) + "\n")
+                        p.stdin.flush()
                     if out[-1].get("id") == msg.get("id") and ("result" in out[-1] or "error" in out[-1]):
                         break
         p.stdin.close()
@@ -556,10 +563,12 @@ def cmd_acp(a):
         return
     prompt = [{"type": "text", "text": f"<user_request>\n{' '.join(a.text)}\n</user_request>"}]
     sent = {"id": 2, "method": "session/prompt", "params": {"sessionId": sid, "prompt": prompt}}
-    for msg in acp(d, m, sent, cancel_after=a.cancel_after):
+    for msg in acp(d, m, sent, cancel_after=a.cancel_after, answer=a.answer):
         update = msg.get("params", {}).get("update", {})
         if update.get("sessionUpdate") == "agent_message_chunk":
             print(update["content"]["text"])
+        elif msg.get("method") == "elicitation/create":
+            print(f"asks: {msg['params'].get('message')}")
         elif "result" in msg:
             print(f"stop: {msg['result'].get('stopReason')}")
 
@@ -813,6 +822,7 @@ def parser():
     ac.add_argument("run")
     ac.add_argument("--session")
     ac.add_argument("--cancel-after", type=float, help="seconds after TEXT to stop the run, as T3's stop does")
+    ac.add_argument("--answer", help="the choice to press on a question the run asks (accept, yes, no, ...)")
     ac.add_argument("text", nargs="*")
     br = sub.add_parser("browser")
     br.add_argument("run")

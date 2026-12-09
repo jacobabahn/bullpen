@@ -1,7 +1,8 @@
 # bullpen acp: your agents in T3 Code
 
 `bullpen acp` shows bullpen's agents in T3 Code, on a Mac or a phone,
-as T3 threads. Each coordinator and each task's worker gets a thread, and every turn it
+as T3 threads. Each coordinator and each task's worker gets a thread, and so can the
+[chief](#the-chief), and every turn it
 takes in Rex shows there as it happens, as a T3 run: what it says, its tool calls, T3's
 own spinner while it works. What you type in a thread goes to the agent, stopping a run
 there stops the agent, a task's review shows in its worker's thread, and a task that's
@@ -27,7 +28,8 @@ bullpen config --t3-view on
 ```
 
 `t3_view` is off by default. With it off, nothing reaches T3 and nothing else changes.
-To stop, turn it off, or remove the provider in T3.
+To stop, turn it off, or remove the provider in T3. The chief has a switch of its own,
+the global one ([The chief](#the-chief)).
 
 ## What you see
 
@@ -223,6 +225,53 @@ tried](antigravity.md#what-has-been-tried)).
 Not tried live: groups (no task had a coordinator whose thread was in one). The tests
 (`tests/test_acp_agy.py`, `cli/src/acp/tests/test_acp.rs`) cover them with the fake T3.
 
+## The chief
+
+The [chief](chief.md) gets a thread too, with the global `t3_view` on:
+
+```sh
+bullpen config --global --t3-view on
+```
+
+That is the global config's `t3_view`, which is also the default for every repository
+that doesn't set its own: one with `config --t3-view off` keeps its agents out of T3.
+A repository's own setting never shows the chief, as the chief isn't any repository's.
+
+- **Its thread**, `chief · bullpen's chief`, is made when the chief starts (`chief up`,
+  `bullpen chief`, `up --here`), or, started while T3 wasn't running or before the
+  switch was on, the next time bullpen sees T3 back. It is in T3's project for the
+  chief's folder (`~/.local/state/bullpen/chief`): T3 makes one for it.
+- **Its turns** show as a worker's do, a run each, for a Claude Code chief and an
+  Antigravity one: its news (`[bullpen chief] bullpen: BP-3 is ready`), what you typed to
+  it in Rex or with `chief tell`, a coordinator's answer, a turn nothing typed started
+  (`itself`), with what T3 missed first and a catch-up when no turn is coming. A turn
+  begins with Rex's `working` event on its pane, or, with no event (its pane says it
+  works already): a Claude Code chief's Stop hook waking it with its news, an
+  Antigravity chief's PreInvocation hook (`_agy_turn`, which bullpen now writes into
+  its folder's `.agents/hooks.json` with its other hooks), and its Stop hook having it go
+  on to start its wait for news. Each starts `_mirror --chief`, and the sweep
+  (`_mirror --all`) looks at the chief as at every agent.
+- **Typing** in its thread runs `bullpen chief tell` with your words, as if you ran it,
+  so what it refuses (something half-typed in its input, a menu, no chief running) the
+  run says, and nothing is sent. **Stopping** a run presses Escape in its pane.
+- **Its asks** ([Its safeguards](chief.md#its-safeguards)) are asked in its thread, each
+  once, as a ready task's question is ([Ready tasks](#ready-tasks)): `[bullpen ask chief:
+  A3]` starts a run that shows what it would do (`drop tally BP-41`), the command, its
+  reason and the rule that asked, and that it's void if its task changed since, then
+  asks **Yes** (`bullpen chief yes A3`, as you) or **No** (`bullpen chief no A3`). The
+  run ends with the command's last line. Dismissing the question leaves the ask
+  waiting, for bullpen web, mission control or `chief yes`; it isn't asked in T3 again.
+  An ask answered elsewhere while it's open ends the run (`_A3 was answered elsewhere
+  (yes): this question is gone._`), which takes the question away in T3, and an answer
+  that comes after that runs nothing. One cut off because T3 went away is asked again
+  when it's back; one whose run you stopped isn't. Each ask's run is sent when the chief
+  makes it, so T3 queues it behind the turn going on, and, as with a ready task, while
+  it's open the chief's next turns wait behind it in T3, until you answer or dismiss it.
+
+Its entry is `chief` in the chief's own `t3.json`, in its folder, with `t3.log` beside
+it, and `asks_sent` the asks sent to its thread. The chief never ends, so its thread is
+never settled, and it joins no group of bullpen's.
+
 ## A rebuilt bullpen
 
 T3 keeps a `bullpen acp` running for as long as it has use for it, often hours. When a
@@ -269,6 +318,10 @@ marker is yours, and is typed to the agent.
   in `userdata/settings.json`, under `$T3CODE_HOME` or `~/.t3`) whose local command is a
   `bullpen` with the argument `acp` and is turned on. With none, the mirror makes no
   thread and says why in the repository's `t3.log`.
+- **The chief's target.** The chief isn't a repository: bullpen treats its folder as one
+  with a single agent, `chief`, whose root and state folder are both that folder. `bullpen
+  acp` knows a thread of its by the session its attach bound there, or by the folder
+  (`[bullpen attach chief ~/.local/state/bullpen/chief]`).
 - **The map**, in the repository's state folder (`t3.json`), keeps for each agent its
   thread, the T3 session `bullpen acp` bound to it, and the cursor: the transcript and the
   byte offset T3 has seen. A run starts at the cursor and moves it to the end of the last
@@ -385,13 +438,14 @@ The mirror's lifecycle (threads, runs, catch-ups, the ready ask, groups, settlin
 modelled in [Spock](https://github.com/leostera/spock), a model checker, in
 `cli/src/acp/spock/`: `acp_mirror.spock` is one worker, its thread, its transcript, its
 entry in `t3.json` and T3, each step named after the function it comes from, and
+`chief_asks.spock` is the chief's asks in its thread ([The chief](#the-chief)), and
 `spock.toml` caps a check at 2,000,000 states, so a model grown by mistake fails instead
 of running the machine out of memory. The pilot that wrote it, and what it found, is
 [docs/experiments/spock/notes.md](experiments/spock/notes.md).
 
 ```sh
 python3 tests/model.py                                     # the models, then the acp tests' traces
-cd cli/src/acp/spock && spock check acp_mirror.spock       # the models alone: about 20 s, then cached
+cd cli/src/acp/spock && spock check acp_mirror.spock chief_asks.spock   # the models alone: about 20 s, then cached
 ```
 
 `tests/run.py --changed` runs `tests/model.py` when `cli/src/acp/` changed. It finds
@@ -419,6 +473,15 @@ one line and checks nothing.
   `tests/test_acp.py`: the two that empty `t3.json` mid-test (the thread starts twice),
   the two that send a mirror run no mirror job sent (stopping a run, a rebuild), and the
   review rounds', which the model leaves out.
+- **The chief** goes through a worker's steps for its turns; its target isn't a task, so
+  it isn't traced, as a coordinator isn't. Its asks are `chief_asks.spock`: two asks, T3
+  going away twice, the person answering in T3 or elsewhere or dismissing. `fixed` holds:
+  an ask's command runs once at most; a waiting ask the person didn't dismiss is asked in
+  the thread, but while the question before it waits on the person (T3 runs one at a
+  time); a question whose ask was answered elsewhere goes. `without_send_again`,
+  `without_withdraw` and `without_yes_check` each take one of the code's steps out (a
+  cut-off ask sent again, the question withdrawn, `chief yes` refusing an answered ask)
+  and expect the property it keeps to fail.
 - **Antigravity agents** go through the same steps. Their hook is one more way a mirror
   job starts, and their wait for a turn's first step comes before the job holds its
   lock, writing nothing. A job that waited for a turn that ended by the time it was

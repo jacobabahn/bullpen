@@ -13,7 +13,7 @@ resuming a task), only on the person's word, and within the safeguards the perso
 ([Its safeguards](#its-safeguards)); everything else is refused from its pane (see
 [What it may run](#what-it-may-run)). It speaks only about its own jobs: bullpen web's
 Inbox shows the person the rest. It hears its jobs as [its news](#its-news), with the
-coordinators' answers to it ([What comes back](#what-comes-back)). Its chat is on bullpen web's Mission view ([On bullpen web](#on-bullpen-web)), with its asks as cards, Hold, and its log.
+coordinators' answers to it ([What comes back](#what-comes-back)). Its chat is on bullpen web's Mission view ([On bullpen web](#on-bullpen-web)), with its asks as cards, Hold, and its log, and, with the global `t3_view` on, a thread in T3 Code ([In T3](#in-t3)).
 
 ## Starting it
 
@@ -320,6 +320,15 @@ opened, beside that chat, each with its own stream and box
   it did, its repository and task or coordinator, what came of it), the command and its
   reason on hover. Earlier reads the 50 before; it folds, and stays folded in that browser.
 - In a coordinator's chat, a `Chief: ` message is a bubble of its own, "The chief".
+
+## In T3
+
+With the global `t3_view` on (`bullpen config --global --t3-view on`, off by default),
+the chief has a thread in T3 Code, as each coordinator and worker of a repository with
+`t3_view` on has ([bullpen acp: The chief](acp.md#the-chief)): its turns live, its news
+and catch-ups, what you type there sent with `chief tell`, a stop pressing Escape in its
+pane, and each of its asks a Yes / No question, answered with `chief yes` or `chief no`
+and taken away once answered anywhere else.
 
 ## Its news
 

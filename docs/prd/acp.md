@@ -1,10 +1,10 @@
 # PRD: bullpen's agents in T3 Code, over ACP
 
 Status: proposed 2026-12-08, after two throwaway prototypes the same day (see
-[Evidence](#evidence)). Steps 1 to 3 of [Rollout](#rollout) are built (`bullpen acp`,
-the mirror behind `t3_view`, typing and stopping from T3, the review as a tool call, and
-a ready task's question: [acp.md](../acp.md)), tested against a fake T3 and a fake Rex;
-of them, only the question's protocol was tried against a real T3. Steps 4 and 5
+[Evidence](#evidence)). Steps 1 to 4 of [Rollout](#rollout) are built (`bullpen acp`,
+the mirror behind `t3_view`, typing and stopping from T3, the review as a tool call, a
+ready task's question, and the chief's thread with its asks: [acp.md](../acp.md)),
+tested against a fake T3 and a fake Rex; of them, only the question's protocol was tried against a real T3. Steps 5 and 6
 aren't built. The person chose sync with Rex running the agents (decision 1),
 stopping in T3 interrupting the agent, and the reviewer as a subagent (decision 7); the
 rest is the design's, open to argument.
@@ -49,7 +49,9 @@ Nothing about where or how the agents run changes.
 - stopping a run in T3 interrupting the agent in Rex;
 - a task's review shown in its worker's thread, as one live tool call (decision 7);
 - a ready task asking the person in its worker's thread: Accept, Fix first, Drop or
-  Later, as buttons (decision 9).
+  Later, as buttons (decision 9);
+- the chief's thread, behind the global `t3_view`, its asks Yes / No questions there
+  (decision 10).
 
 **v1 isn't:**
 - a host: agents stay in Rex panes, under the Rex host, and the board, `go`, the
@@ -183,7 +185,7 @@ and the next message carries on. Ending the task stays `bullpen stop`.
    stop it. Next to `t3.md`, where T3 would run the agents and Rex wouldn't see
    them, this needs nothing new from T3 to be useful, changes nothing in bullpen's run
    loop, and can be turned off by removing a provider. What isn't synced in v1:
-   answering an agent's question or permission prompt from T3 (step 5 of
+   answering an agent's question or permission prompt from T3 (step 6 of
    [Rollout](#rollout)), and T3-only features (models, modes, worktree binding), which
    don't apply to an agent T3 doesn't run.
 2. **Every turn is mirrored, whoever started it.** The trigger is the watcher's
@@ -231,6 +233,14 @@ and the next message carries on. Ending the task stays `bullpen stop`.
    field is shown as a question with our own choices, whatever the thread's mode, and
    needs neither v2 nor a name T3 checks. The commands it runs are the person's own
    (`accept`, `tell`, `drop`), as the board runs them.
+
+10. **The chief is a target of its own, behind the global switch.** It is no repository's
+   agent, so a repository's `t3_view` doesn't show it: the global config's does. Its
+   folder stands in for a repository (its own `t3.json`, `t3.log`, one agent `chief`), so
+   the mirror, the cursor, catch-ups, typing and stopping are the same code. What it adds:
+   `chief tell` for typing (its checks, not a pane's), the hooks that start its turns
+   without a Rex event, and its asks as form questions as decision 9 has them, Yes and
+   No only, since the asks' own web cards have one act each.
 
 ## Evidence
 Two prototypes, kept outside the repo in `~/.local/share/bullpen-acp-proto/`, against
@@ -289,9 +299,10 @@ Prototype 2 (this design, plain v1):
    a tool call in the worker's thread. A ready task's question in its worker's thread
    (Accept, Fix first, Drop, Later; decision 9), once a readiness, ended when the task
    changes elsewhere.
-4. **The coordinator's thread**, pinned, and the group, by the coordinator's T3 tools
+4. **Done. The chief's thread** (decision 10), its turns and its asks.
+5. **The coordinator's thread**, pinned, and the group, by the coordinator's T3 tools
    until T3 has the commands.
-5. **v2, if T3 opens `state_update` and subagents to any agent** (one ask to T3: a
+6. **v2, if T3 opens `state_update` and subagents to any agent** (one ask to T3: a
    capability an agent can advertise, not a name T3 checks): drop the marker for turns
    the agent starts itself, carry Rex questions and permission prompts to T3 as form
    questions (`elicitation/create`, as a ready task's question is; not
