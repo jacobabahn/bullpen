@@ -407,3 +407,64 @@ where the outcome can move:
 
 Not worth an ablation: the sub-agents bullet (6% use, too few to measure) and the
 safety rules (one task can't exercise them, as the guide audit's carve-out says).
+
+## Stage 2: what was done
+
+BP-375 put in checks first, then deleted the prose they make unnecessary, as of 2026-12-09.
+
+### Sizes, before and after
+
+| File | Before | After |
+|------|-------:|------:|
+| `.bullpen/rules.md` | 5,944 | 3,990 |
+| `prompts/worker-footer.md` | 4,006 | 4,497 |
+| `prompts/review-full.md` | 1,059 | 1,386 |
+| `prompts/coordinator.md` | 17,177 | 16,993 |
+| `prompts/coordinator/chief.md` | 2,004 | 1,921 |
+| **`prompts/`, 23 files** | **52,673** | **53,224** |
+| **rules and `prompts/`** | **58,617** | **57,214** |
+
+The other prompts and the skill are unchanged. `prompts/` grew by 551 B: the person's two
+new rules (live checks, outside-in tests) cost 818 B across the footer and `review-full.md`,
+and the coordinator's cuts save 267 B. A worker now carries about 8.8 KB of fixed text
+over its brief, down from about 10.2 KB.
+
+### Rules that moved into a check
+
+| Rule | Check |
+|------|-------|
+| A file stays under 1,000 lines (rules 11) | `tests/test_repo.py`, every tracked or new text file; `LONG_FILES` names `docs/web.md` and the two `Cargo.lock`s, each with why |
+| Unwrapped prose (no rule; the top finding a program could catch) | `tests/test_repo.py`: a line a change adds is at most 100 characters in a page, `max_width` in a comment |
+| The allowed crates (rules 3) | `tests/test_repo.py`, `CRATES`; the prose list was stale already (no `unicode-width`) |
+| A module's Rust tests at `tests/test_<module>.rs` (rules 3) | `tests/test_cli.py`, every `#[path]` to a `test_` file |
+| Paths the docs and headers name exist (ranked check 4) | `tests/test_docs.py`, every backticked path under a folder of the repository; `ELSEWHERE` names the few that are another program's |
+| No compiler warnings (ranked check 6) | `tests/run.py --changed` fails a crate cargo warns about |
+
+What they found on main, and fixed: three stale paths (`docs/code.md`, `docs/tests.md`,
+`docs/desktop.md`), the fakes' `test_lib.rs` outside `tests/`, and an unused import in the
+board's tests.
+
+### Deleted as restated
+
+From `.bullpen/rules.md`: "core never depends on cli"; `bin/bullpen` runs the build in
+`target/`; most of the tests' layout; `max_width`; the `affected.py` row (`test_affected`);
+`test_docs`'s tables; "reviewers run no whole suite"; "`--changed` all of them"; how headers
+and comments are counted; the news kind's row (`test_guide`); the skill's sentence; and
+bullet 12, the commit form, which `ready` refuses and `conventional.rs`'s line states (its
+"no bullpen number" stays as a clause). From the coordinator: what a usage limit line says
+itself, and `coordinator/chief.md`'s "anything else is refused".
+
+### Kept, though this audit suggested otherwise
+
+- **The scratch-state rule** (ranked 8): a guard in the program would break the tests that
+  run at the default places (`at_the_default_places` in `tests/support.py`). Safety prose
+  stays until the guard is designed around them.
+- **`--help` against `docs/commands.md`, flag by flag** (ranked 5): 115 flags are unnamed on
+  main. Naming them is a task of its own.
+- **The foreground rule** (ranked 9): the person's call; no finding traces a fault to it.
+- **"Full suite" in the footer**: the footer goes to every repo, where the term is right;
+  these rules say what it means here.
+- **"Leave the board's and `draw`'s formatting alone"**: the `-p` list leaves them out, but
+  a worker that runs `fmt` without it reformats them.
+- **The footer's sub-agents bullet and the reviewer's finding paragraph**: judgment, and
+  shortening them changes meaning; the ablations above would settle it.
