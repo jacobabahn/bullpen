@@ -9,8 +9,10 @@ What a run of this kind changes from the rule that a sandbox runs no agent, and 
   which bullpen in the run reads too. Every other path variable stays the run's.
 - Each `agy` started is logged (`fake/agy.log`); `claude` is still refused.
 - Cleanup stops the tmux server and every process of the run, then deletes the run's
-  conversations, those whose steps name the run's folder, with `agy conversations clean`,
-  and no other.
+  conversations, those whose steps name the run's folder or one of them (a sub-agent's
+  names its worker's), each by `agy conversations clean` (which refuses a list with one it
+  never indexed in it, a `-p` run's or one stopped early, and leaves the folder of one it
+  did) and then its folder. No other is touched.
 """
 
 import json
@@ -82,19 +84,23 @@ def screen(env, block, keys=()):
 
 
 def conversations(d, base_env):
-    """The run's own conversations: new since launch, and their steps name the run's folder."""
+    """The run's own conversations: new since launch, and their steps name the run's folder or
+    one of the run's conversations (a sub-agent's names its worker's)."""
     brain = data_dir(base_env) / "brain"
     launch = d / "evidence" / "agy-brain-launch.json"
     known = set(json.loads(launch.read_text())) if launch.exists() else set()
-    mine = []
+    texts = {}
     for conv in sorted(brain.iterdir()) if brain.is_dir() else []:
-        if conv.name in known:
-            continue
         logs = conv / ".system_generated" / "logs"
-        texts = [p for p in (logs / "transcript.jsonl", logs / "transcript_full.jsonl") if p.exists()]
-        if any(str(d) in p.read_text(errors="replace") for p in texts):
-            mine.append(conv.name)
-    return mine
+        files = [p for p in (logs / "transcript.jsonl", logs / "transcript_full.jsonl") if p.exists()]
+        if conv.name not in known and files:
+            texts[conv.name] = "".join(p.read_text(errors="replace") for p in files)
+    mine = {c for c, t in texts.items() if str(d) in t}
+    while True:
+        more = {c for c, t in texts.items() if c not in mine and any(m in t for m in mine)}
+        if not more:
+            return sorted(mine)
+        mine |= more
 
 
 def cleanup(d, m, base_env):
@@ -108,10 +114,10 @@ def cleanup(d, m, base_env):
         logs = data_dir(base_env) / "brain" / conv / ".system_generated" / "logs" / "transcript_full.jsonl"
         if logs.exists():
             shutil.copy(logs, d / "evidence" / "agy" / f"{conv}.jsonl")
-    if mine:
-        agy = m["agy"]
-        subprocess.run([agy, "conversations", "clean", "--yes", *mine], env={**base_env}, text=True,
+    for conv in mine:
+        subprocess.run([m["agy"], "conversations", "clean", "--yes", conv], env={**base_env}, text=True,
                        capture_output=True, stdin=subprocess.DEVNULL)
+        shutil.rmtree(data_dir(base_env) / "brain" / conv, ignore_errors=True)
     left = set(conversations(d, base_env)) & set(mine)
     (d / "evidence" / "agy-conversations.json").write_text(json.dumps({"deleted": mine, "left": sorted(left)}) + "\n")
     return mine, sorted(left)
