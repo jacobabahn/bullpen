@@ -122,7 +122,7 @@ it doesn't start and says which to set.
 | Route | Returns |
 | --- | --- |
 | `GET /` | the page (and its scripts, each at its name, as `/app.js`; `/app.css`, `/themes.css`; `/screen.css`, the screen's colours; and its icons, `/favicon.svg`, `/favicon-32.png`, `/favicon.ico` and `/apple-touch-icon.png`, [below](#icons)) |
-| `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, with each task's and coordinator's `group`, each coordinator's `chat` (`{session, since}`: its conversation recorded last, and the latest it is known to have started or had a turn) and `handoff` (`{agent, other, back, last, limit}`: the agent it runs, the other one, the one `--back` goes to, its last handoff, and the usage limit that holds it, `{scope, name, resets, text}`, with `screen: true` when it's its pane that says so: [Handing a coordinator off](#handing-a-coordinator-off)), each repository's `running` (`{now, max, queued}`: its tasks working, each a slot as the run queue counts them, its `max_running`, and its queued tasks with nothing to wait on but a slot or their coordinator), the tasks closed in the last two days after the open ones, a working task's `agents` ([Sub-agents](subagents.md#where-they-come-from)), and `chief` ([The chief](chief.md#on-bullpen-web)) |
+| `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, with each task's and coordinator's `group`, each coordinator's `chat` (`{session, since}`: its conversation recorded last, and the latest it is known to have started or had a turn) and `handoff` (`{agent, other, back, last, limit, others}`: the agent it runs, the other one, the one `--back` goes to, its last handoff, the usage limit that holds it, `{scope, name, resets, text}`, with `screen: true` when it's its pane that says so, and the repository's other coordinators that run: [Handing a coordinator off](#handing-a-coordinator-off)), each repository's `running` (`{now, max, queued}`: its tasks working, each a slot as the run queue counts them, its `max_running`, and its queued tasks with nothing to wait on but a slot or their coordinator), the tasks closed in the last two days after the open ones, a working task's `agents` ([Sub-agents](subagents.md#where-they-come-from)), and `chief` ([The chief](chief.md#on-bullpen-web)) |
 | `GET /api/chat/{repo}/{id}?who=&before=` | an agent's chat: `{agent, source, why, items, cursor, transcript, more}` (below); `/api/chat/chief?before=` is the chief's |
 | `GET /api/screen/{repo}/{id}?who=` | the end of an agent's pane's screen: `{lines, at, prompt, error}` (below); `/api/screen/chief` is the chief's |
 | `GET /api/prompt/{repo}/{id}` | the prompt the agent is at: `{who, question, options, id, asked, review, draft}`, or `null` ([below](#prompts)); `/api/prompt/chief` is the chief's (`who` is `chief`) |
@@ -1023,11 +1023,17 @@ its `done` says what it said.
 The snapshot's coordinator `handoff.limit` is the usage limit that holds it: Claude Code's
 limit message on its pane's screen while it's idle, errored or done (`says_limit`, as the
 watcher reads a task's), or a limit in force (`limit.json`) for the models its
-`coordinator_cmd` runs on. The watcher notes limits for tasks only, so a coordinator's own
-is read from its screen. With one, its chat's strip has the choice by itself, Cold on (an
-agent at its limit can't write `handoff.md`), with "At Fable's limit, resets 3:00 PM";
-Mission's card and the Usage limit panel have the one press, a cold handoff to the other
-agent, asked first in its line.
+`coordinator_cmd` runs on, while it isn't working. The watcher notes limits for tasks only,
+so a coordinator's own is read from its screen. With one, its chat's strip has the choice by
+itself, Cold on (an agent at its limit can't write `handoff.md`), with "At Fable's limit,
+resets 3:00 PM"; Mission's card and the Usage limit panel have the one press, a cold
+handoff to the other agent, asked first in its line.
+
+A repository's coordinators share one agent (`coordinator_cmd`), so `bullpen handoff` swaps
+only the one running there. With another running (`handoff.others`), the strip says so in
+place of its buttons ("c2 runs too: a handoff swaps bullpen's only running coordinator"),
+and Mission's card and the Usage limit panel say "c2 runs too: no handoff".
+
 ## Send now
 
 A message sent to an agent that works is queued by its Claude Code. Its bubble says so and

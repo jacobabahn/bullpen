@@ -95,6 +95,25 @@ module.exports = {
       ["co working", 0]);
   },
 
+  "With another coordinator of its repository running, bullpen handoff refuses: the strip, the card and the panel say why, with nothing to press": async (t) => {
+    const v = await t.open("#bullpen/c4", { fleet: handing({ others: ["c5"] }), stage: SLOW });
+    await v.click("#more");
+    await v.click("#menu [data-act=handoff]");
+    await v.sees("the strip says why", () => document.querySelector('#strip [data-m="ho others"]').textContent,
+      "c5 runs too: a handoff swaps bullpen's only running coordinator");
+    t.is("with only Cancel, which has the keyboard", [await v.count("#strip [data-ho], #strip [data-ho-flag]"), await v.run(() => "hoCancel" in document.activeElement.dataset)],
+      [0, true]);
+
+    const f = handing({ others: ["c5", "c6"], limit: FABLE });
+    const m = await t.open("#mission", { fleet: f, stage: SLOW });
+    await m.send("mission", { limit: { ...panels().limit, limited: true, limits: [{ scope: "fable", name: "Fable's limit", at: iso(10), resets: null, text: "" }] } });
+    await m.sees("its card", () => [document.querySelector('.co[data-m="co c4"] .ho-quick').textContent,
+      document.querySelector('.co[data-m="co c4"] .ho-quick .said').title], ["c5, c6 run too: no handoff", "c5, c6 run too: a handoff swaps bullpen's only running coordinator"]);
+    await m.sees("and the panel", () => document.querySelector('[data-m="held bullpen/c4"] .ho-quick').textContent, "c5, c6 run too: no handoff");
+    t.is("nothing to press", await m.count("[data-ho-quick]"), 0);
+    t.is("nothing sent", await m.run(() => stage.posts), []);
+  },
+
   "The Usage limit panel: a coordinator a limit holds has a line under it, or by itself when it's only its pane that says so, with a cold handoff": async (t) => {
     const f = handing({ limit: FABLE });
     const v = await t.open("#mission", { fleet: f, stage: SLOW });

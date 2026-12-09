@@ -165,6 +165,15 @@ fn repo(r: &RepoState, at: Stamp) -> Value {
             c["chat"] = chat(r, &coordinator.id);
             c["handoff"] = handoff(r, &coordinator.id);
         }
+        let alive: Vec<String> = cs
+            .iter()
+            .filter(|c| c.get("alive").and_then(Value::as_bool).unwrap_or(false))
+            .filter_map(|c| c.get("id").and_then(Value::as_str).map(String::from))
+            .collect();
+        for c in cs.iter_mut() {
+            let id = c.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+            c["handoff"]["others"] = json!(alive.iter().filter(|o| **o != id).collect::<Vec<_>>());
+        }
     }
     v["running"] = running(r);
     v
@@ -237,7 +246,9 @@ pub fn limits(v: &mut Value, file: &Path, at: Stamp) {
             .into_iter()
             .flatten();
         for c in cs {
-            let limit = on_screen(c, &runs).or_else(|| held.as_ref().map(|(scope, l)| in_force(scope, l)));
+            let working = c.get("state").and_then(Value::as_str) == Some("working");
+            let in_force = held.as_ref().filter(|_| !working).map(|(scope, l)| in_force(scope, l));
+            let limit = on_screen(c, &runs).or(in_force);
             if let (Some(h), Some(limit)) = (c.get_mut("handoff"), limit) {
                 h["limit"] = limit;
             }

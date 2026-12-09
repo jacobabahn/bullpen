@@ -99,7 +99,7 @@ fn a_coordinators_handoff_names_its_agent_the_other_and_the_one_to_go_back_to() 
     let h = &v["coordinators"][0]["handoff"];
     assert_eq!(
         *h,
-        json!({"agent": "claude", "other": "agy", "back": null, "last": null, "limit": null})
+        json!({"agent": "claude", "other": "agy", "back": null, "last": null, "limit": null, "others": []})
     );
     let last = json!({"from": "claude", "to": "agy", "at": "2026-12-09T10:00:00-08:00", "how": "cold", "why": "its pane is gone"});
     let r = coordinating(
@@ -113,6 +113,27 @@ fn a_coordinators_handoff_names_its_agent_the_other_and_the_one_to_go_back_to() 
         (Some("agy"), Some("claude"), Some("claude"))
     );
     assert_eq!(h["last"], last);
+}
+
+#[test]
+fn a_coordinators_handoff_names_the_others_of_its_repository_that_run_for_handoff_refuses_then() {
+    let c = |id: &str, alive: bool| Coordinator {
+        id: id.into(),
+        block: format!("blk-{id}"),
+        alive: Some(alive),
+        ..Default::default()
+    };
+    let r = coordinating(
+        json!({"coordinators": [{"id": "c1"}, {"id": "c2"}, {"id": "c3"}]}),
+        vec![c("c1", true), c("c2", true), c("c3", false)],
+    );
+    let v = repo(&r, now());
+    let others = |i: usize| v["coordinators"][i]["handoff"]["others"].clone();
+    assert_eq!(
+        (others(0), others(1), others(2)),
+        (json!(["c2"]), json!(["c1"]), json!(["c1", "c2"])),
+        "a gone one is no reason"
+    );
 }
 
 #[test]
@@ -146,6 +167,11 @@ fn a_coordinator_is_at_a_limit_its_pane_says_or_one_in_force_for_what_it_runs_on
         json!({"fable": {"at": "2026-12-09T09:00:00-08:00", "resets": resets, "text": said}}).to_string(),
     )
     .unwrap();
+    assert_eq!(
+        snap(claude.clone(), c1("working", "")),
+        Value::Null,
+        "working: the limit in force isn't holding it"
+    );
     let l = snap(claude, c1("idle", ""));
     assert_eq!(
         (l["scope"].as_str(), l["name"].as_str()),

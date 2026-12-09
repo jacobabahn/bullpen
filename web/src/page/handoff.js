@@ -14,6 +14,12 @@ const toOther = (ho) => (ho.back === ho.other ? "back" : ho.other);
 const otherLabel = (ho) => `${ho.back === ho.other ? "Back to" : "To"} ${agentName(ho.other)}`;
 const handWords = (ho) => `${ho.back === ho.other ? "back" : "off"} to ${agentName(ho.other)}`;
 
+function runsToo(ho) {
+  const o = ho.others || [];
+  return o.length ? `${o.join(", ")} ${o.length === 1 ? "runs" : "run"} too` : "";
+}
+const notAlone = (r, ho) => runsToo(ho) && `${runsToo(ho)}: a handoff swaps ${r.repo}'s only running coordinator`;
+
 function limitSays(l) {
   const when = l.resets ? `, resets ${clock(l.resets)}` : l.screen ? ": its pane says so" : "";
   return `At ${l.name}${when}`;
@@ -27,7 +33,7 @@ function flagsOf(r) {
 function openHandoff(sel) {
   handoff.open = keyOfTask(sel);
   drawHead();
-  const to = [...document.querySelectorAll("#strip [data-ho]")].pop();
+  const to = [...document.querySelectorAll("#strip [data-ho], #strip [data-ho-cancel]")].pop();
   if (to) to.focus();
 }
 
@@ -42,12 +48,15 @@ function handoffStrip(r) {
     "data-m": `ho ${key}`, title, disabled: busy || !live }, h("span", { class: "pbox" }), label);
   const go = (agent, label, cls, fresh) => h("button", { class: `btn ${cls}`, type: "button", "data-ho": agent, "data-ho-fresh": fresh ? "1" : false,
     "data-m": `ho to ${agent}${fresh ? " anew" : ""}`, disabled: busy || !live }, h("span", {}, label));
-  const acts = busy ? [h("span", { class: "said" }, mark("working"), DOING.handoff)] : [
-    flag("fresh", "New conversation", "--fresh: a new conversation, seeded with handoff.md, even where it has one to resume"),
-    flag("cold", "Cold", `--cold: bullpen writes handoff.md, without asking ${r.id} to`),
-    handoff.open === k ? h("button", { class: "btn ghost", type: "button", "data-ho-cancel": "", "data-m": "ho cancel" }, "Cancel") : "",
-    go(ho.agent, `${agentName(ho.agent)}, anew`, "ghost", true),
-    go(toOther(ho), otherLabel(ho), "primary")];
+  const alone = notAlone(r, ho);
+  const cancel = handoff.open === k ? h("button", { class: "btn ghost", type: "button", "data-ho-cancel": "", "data-m": "ho cancel" }, "Cancel") : "";
+  const acts = busy ? [h("span", { class: "said" }, mark("working"), DOING.handoff)]
+    : alone ? [h("span", { class: "said", "data-m": "ho others" }, alone), cancel] : [
+      flag("fresh", "New conversation", "--fresh: a new conversation, seeded with handoff.md, even where it has one to resume"),
+      flag("cold", "Cold", `--cold: bullpen writes handoff.md, without asking ${r.id} to`),
+      cancel,
+      go(ho.agent, `${agentName(ho.agent)}, anew`, "ghost", true),
+      go(toOther(ho), otherLabel(ho), "primary")];
   return h("section", { class: `strip handoff${ho.limit ? " limited" : ""}`, role: "group", "aria-label": `Hand ${r.id} off`, "data-m": "handoff" },
     h("div", { class: "strip-words" }, words), h("div", { class: "strip-acts" }, acts));
 }
@@ -60,6 +69,7 @@ function handoffBtn(r, where) {
     "data-where": where, disabled: !!runningOn(r) || !live }, label);
   const box = (...kids) => h("span", { class: "ho-quick", "data-m": `ho ${where}` }, ...kids);
   if (busy) return box(h("span", { class: "said" }, DOING.handoff));
+  if (notAlone(r, ho)) return box(h("span", { class: "said", title: notAlone(r, ho) }, `${runsToo(ho)}: no handoff`));
   if (asking) return box(h("span", { class: "q" }, `Hand ${r.id} ${handWords(ho)}, cold?`), btn("Hand off", "yes", "primary"), btn("Cancel", "cancel", "ghost"));
   return box(btn(`Hand ${handWords(ho)}`, "ask", "ghost"));
 }
