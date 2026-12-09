@@ -40,4 +40,5 @@ Preconditions:
 - The question's `Drop` ignores a keypress made too soon after it shows; a click is fine.
 - Wait on the open task's header, `.head .about` (`BP-2Workingproj`), not on `main`: `main` has the sidebar's other tasks, whose words (`Working`) match too early.
 - Drop and Start are slow actions: the page answers at once and the result comes later as an event. Wait on the page (`waittext:`), then `settle` before reading the task's JSON.
+- Tour writes its tour with an agent program, which the sandbox refuses: the Tour button isn't verifiable here.
 - No screenshots: the proof is `text:` and `fetch:` output and the task's JSON.

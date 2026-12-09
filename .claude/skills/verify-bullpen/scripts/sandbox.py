@@ -54,6 +54,12 @@ if [ "$*" = "serve status --json" ]; then echo '{}'; exit 0; fi
 echo "verify-bullpen's tailscale: nothing to do for $*" >&2
 exit 1
 """
+NO_AGENT = """#!/bin/sh
+echo "$(basename "$0") $*" >> "$FAKE_DIR/refused.log"
+echo "verify-bullpen: no real $(basename "$0") in a sandbox: $*" >&2
+exit 1
+"""
+AGENTS = ("claude", "agy")
 
 
 def die(msg):
@@ -118,6 +124,9 @@ def make_fakes(fake, board):
         (fake / name).symlink_to(ROOT / "target" / f"fake-{name}")
     (fake / "tailscale").write_text(FAKE_TAILSCALE)
     (fake / "tailscale").chmod(0o755)
+    for name in AGENTS:
+        (fake / name).write_text(NO_AGENT)
+        (fake / name).chmod(0o755)
     if not board.exists():
         board.write_text("#!/bin/sh\n")
         board.chmod(0o755)
@@ -641,6 +650,10 @@ def cmd_doctor(a):
           if not stale else f"{', '.join(stale)} not built from the source as it is: run `sandbox.py new` again",
           failed)
     check(Path(m["project"], ".git").is_dir(), "project", m["project"], failed)
+    refused = Path(env["FAKE_DIR"]) / "refused.log"
+    tried = refused.read_text().splitlines() if refused.exists() else []
+    check(not tried, "agents", "no agent program was asked for" if not tried
+          else f"bullpen ran an agent, which a sandbox refuses: {tried[-1]} (sandbox/fake/refused.log)", failed)
     web_doctor(d, m, failed)
     procs = described(marked_pids(d))
     print(f"info processes of the run: {len(procs)}")

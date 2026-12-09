@@ -29,6 +29,9 @@ and `bullpen web`. A verification run touches none of it:
   gives it), their T3 Code or its `~/.t3`. No `tailscale serve`, ever: the run's page is reached
   through its own proxy on a free 127.0.0.1 port.
 - **Never the real Rex.** Only the fake `rex` in the run. No scratch Rex server, no `rex` command.
+- **Never a real agent.** The run's `PATH` starts with its fakes, where `claude` and `agy` refuse
+  and say so (logged to `sandbox/fake/refused.log`, and `doctor` fails on it). A journey that
+  needs an agent to answer (writing a tour, the chief) isn't verifiable here: say so.
 - **Never the main checkout** (`~/dev/bullpen`): it is the bullpen that runs you. `sandbox.py new`
   refuses anything but a git worktree. To try the code before your change, make a detached
   worktree at the merge-base and run its own `sandbox.py` there.
@@ -71,7 +74,7 @@ $S doctor $R
 Read-only. `ok` or `FAIL` a line: the run isn't cleaned up; every path variable is inside the
 sandbox; `BULLPEN_STATE` isn't the person's; `BULLPEN_REX` is the worktree's fake; bullpen, bullpen
 web and the fakes are built from the source as it is (a source edit since `new`: make a new run);
-the project is there; and, once web is started, both its processes live, the socket is 0600, the
+the project is there; no agent program was run; and, once web is started, both its processes live, the socket is 0600, the
 port is listened on by the run's proxy and the page answers 200. Then it lists the run's
 processes. Run it before the first drive, after anything surprising, and after a failed drive.
 Exit 1 on any `FAIL`: don't drive a run that fails it.
