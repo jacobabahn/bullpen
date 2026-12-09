@@ -117,12 +117,9 @@ fn queue(a: &Agent) -> Res<Option<Option<Queue>>> {
     Ok(Some(seen.queue))
 }
 
-/// What one capture of its pane shows.
 struct Seen {
     queue: Option<Queue>,
-    /// its input box is on it
     boxed: bool,
-    /// a prompt, a question or a menu of its
     prompt: bool,
     plain: String,
 }

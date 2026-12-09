@@ -304,8 +304,6 @@ impl Host for Rex {
         }
     }
 
-    /// Toggle each option whose key is pressed (its number), and press Enter once its screen
-    /// shows those, and no others, checked.
     fn check(&self, a: &Agent, prompt: &Prompt, keys: &[String]) -> Res<()> {
         let now = prompt.checked.clone().unwrap_or_default();
         for (key, _) in &prompt.options {

@@ -5,7 +5,7 @@ its pane's screens as they were captured (cli/src/screen/tests/input)."""
 import json
 import re
 
-from support import ROOT, BullpenTest, setUpModule, tearDownModule  # a temp folder for each module
+from support import ROOT, BullpenTest, setUpModule, tearDownModule
 
 SCREENS = ROOT / "cli" / "src" / "screen" / "tests" / "input"
 
@@ -48,7 +48,7 @@ class AgySeveralAnswersTest(BullpenTest):
         p = self.prompt()
         out = self.bp("answer", self.tid, "1,3", "--prompt", p["id"], ok=False)
         self.assertIn("doesn't show those options, and no others, as chosen", out.stderr)
-        self.assertEqual(self.keys(), [["1"], ["3"]])  # Apple's and Cherry's, and no Enter
+        self.assertEqual(self.keys(), [["1"], ["3"]])
         self.put(SEVERAL.replace("1. [ ] Apple", "1. [x] Apple"), "on_1")
         self.put(TOGGLED, "on_3")
         out = self.bp("answer", self.tid, "1,3", "--prompt", p["id"]).stdout

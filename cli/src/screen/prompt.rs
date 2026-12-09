@@ -21,7 +21,6 @@ pub struct Prompt {
     pub options: Vec<(String, String)>,
     pub id: String,
     pub chosen: Option<usize>,
-    /// where several may be chosen (Antigravity's checkboxes), the keys of those that are now
     pub checked: Option<Vec<String>>,
 }
 

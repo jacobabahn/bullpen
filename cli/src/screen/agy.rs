@@ -156,7 +156,6 @@ fn menu_from(text: &str) -> Option<(Prompt, usize)> {
     }
 }
 
-/// A checkbox's label: whether it's checked, and the label without it.
 fn checkbox(label: &str) -> Option<(bool, &str)> {
     let checked = |mark: &str| label.strip_prefix(mark);
     checked("[ ] ")
@@ -165,8 +164,7 @@ fn checkbox(label: &str) -> Option<(bool, &str)> {
 }
 
 /// "> 1. Yes", "  2. No", answered by its number; a long label goes on at the margin. The
-/// option to write something in isn't one to press. Where several may be chosen each is
-/// "[ ] Apple" or "[x] Apple", and neither the marks nor where the `>` is make another prompt.
+/// option to write something in isn't one to press.
 fn numbered(lines: &[String], last: usize, several: bool) -> Option<(Prompt, usize)> {
     let mut options: Vec<(String, String)> = Vec::new();
     let mut checked: Vec<String> = Vec::new();
@@ -218,7 +216,6 @@ fn numbered(lines: &[String], last: usize, several: bool) -> Option<(Prompt, usi
     Some((prompt, context))
 }
 
-/// A line of a menu of checkboxes without its marks: where the `>` is and what's checked.
 fn unmarked(line: &str) -> String {
     let line = line.strip_prefix("> ").map_or(line.to_string(), |l| format!("  {l}"));
     line.replacen("[x] ", "[ ] ", 1)

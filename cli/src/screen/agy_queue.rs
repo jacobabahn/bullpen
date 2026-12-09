@@ -11,7 +11,6 @@ use super::queue::{keys_of, squeezed, Message, Queue};
 use crate::news::{styled_line, Style};
 use bullpen_core::text::{splitlines, strip};
 
-/// Its footer, while anything is queued.
 pub const FOOTER: &str = "Press up to edit queued messages";
 const MARK: &str = "▸ ";
 const SENDING: &str = "⎿  Sending to agent...";
@@ -27,7 +26,6 @@ fn colour(l: &Line) -> Option<Option<crate::news::Colour>> {
     l.iter().find(|(t, _)| !strip(t).is_empty()).map(|(_, s)| s.colour)
 }
 
-/// The queue on a captured screen (in colour), or None when it shows none.
 pub fn queue_in(screen: &str) -> Option<Queue> {
     let mut style = Style::default();
     let lines: Vec<Line> = splitlines(screen)
@@ -65,7 +63,6 @@ pub fn queue_in(screen: &str) -> Option<Queue> {
     })
 }
 
-/// The last message's line without its hint, and the key the hint names.
 fn hinted(line: &str) -> (&str, Option<Vec<String>>) {
     let line = line.trim_end();
     let Some((shown, hint)) = line.rsplit_once(" (") else {

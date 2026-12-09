@@ -41,8 +41,7 @@ impl App {
     }
 
     /// A key while a prompt is shown: an option's key presses it (if the prompt is
-    /// still on its screen), ⏎ opens the pane, esc or q goes back. On a prompt of
-    /// several answers an option's key checks or unchecks it, and s sends those checked.
+    /// still on its screen), ⏎ opens the pane, esc or q goes back.
     fn answer_key(&mut self, code: KeyCode) {
         let Mode::Answer { id, prompt, picked, .. } = &self.mode else { return };
         let (id, prompt, picked) = (id.clone(), prompt.clone(), picked.clone());
@@ -70,8 +69,6 @@ impl App {
         }
     }
 
-    /// A key on a prompt of several answers: s sends the options `picked` (in the
-    /// prompt's order, "1,3"), an option's key checks or unchecks it.
     fn several_key(&mut self, id: &str, p: &Prompt, pid: &str, c: char, mut picked: Vec<String>) {
         if c == 's' {
             let chosen: Vec<&(String, String)> = p.options.iter().filter(|(k, _)| picked.contains(k)).collect();

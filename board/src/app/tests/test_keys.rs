@@ -106,8 +106,6 @@ fn i_on_a_prompt_shows_it_and_a_number_answers_it() {
     assert!(matches!(a.mode, Mode::Normal));
 }
 
-/// A board answering BP-1's prompt of several answers (its screen with `checked`
-/// checked), with a bullpen that logs what it's asked to run.
 fn answering_several(d: &Scratch, id: &str, checked: &[&str]) -> App {
     let mut a = App::for_test(vec![needs("BP-1", false, "prompt")]);
     a.settle();

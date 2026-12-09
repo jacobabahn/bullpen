@@ -20,7 +20,6 @@ pub enum Doing {
 
 const WAITING: [&str; 3] = ["Loading", "Generating", "Working"];
 const STEP_WORDS: usize = 3;
-/// What's queued, between the working line and the box.
 const QUEUE_LINES: [&str; 2] = ["▸ ", "⎿  Sending to agent"];
 
 pub fn runs(text: &str) -> Option<bool> {

@@ -50,7 +50,6 @@ pub struct Queue {
     pub unsure: bool,
     /// something is typed in its input box, or the box can't be read
     pub draft: bool,
-    /// the key was pressed, and they're on their way (Antigravity's)
     pub sending: bool,
 }
 

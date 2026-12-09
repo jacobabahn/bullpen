@@ -205,8 +205,6 @@ pub fn cmd_answer(argv: &[String]) -> Res<i32> {
     Ok(0)
 }
 
-/// The options given (a key, or where several may be chosen keys as "1,3"), and their
-/// labels; fails, so nothing is sent, unless each is one of the prompt's, once.
 fn keys_for(p: &Prompt, given: &str) -> Res<(Vec<String>, String)> {
     let keys: Vec<String> = given.to_lowercase().split(',').map(|k| k.trim().to_string()).collect();
     let label_of = |key: &String| p.options.iter().find(|(k, _)| k == key).map(|(_, l)| l.as_str());
@@ -226,7 +224,6 @@ fn keys_for(p: &Prompt, given: &str) -> Res<(Vec<String>, String)> {
     Ok((keys, labels.join(", ")))
 }
 
-/// Press them in its pane, as the person would.
 fn give(agent: &Agent, p: &Prompt, keys: &[String]) -> Res<()> {
     let at = p.options.iter().position(|(k, _)| *k == keys[0]).unwrap_or(0);
     match (&p.checked, p.chosen) {

@@ -20,8 +20,7 @@ const DESC_ROWS: usize = 2;
 const WARN_ROWS: usize = 2;
 
 /// `i` on a task at a prompt (`id`, its title `title`): its card, from the top, and the
-/// foot. `prompt` is None until its screen is read; on a prompt of several answers the
-/// options in `picked` are checked.
+/// foot. `prompt` is None until its screen is read.
 pub(crate) fn draw_answer(buf: &mut Buffer, area: Rect, h: usize, id: &str, title: &str, prompt: Option<&model::Prompt>, picked: &[String]) {
     let w = area.width as usize;
     let parts = Parts::of(prompt, picked, w);
@@ -145,8 +144,7 @@ fn bands(band: &Band, w: usize) -> Bands {
     out
 }
 
-/// An option: its key bold, then on a prompt of several answers its mark (`[x]` when
-/// `checked`, `[ ]`), then its label ("No…" dim, as the card's second ink).
+/// An option: its key bold, then its label ("No…" dim, as the card's second ink).
 fn option(key: &str, checked: Option<bool>, label: &str, w: usize) -> Line<'static> {
     let style = if label.starts_with("No") { dim() } else { Style::new() };
     let mark = match checked {
