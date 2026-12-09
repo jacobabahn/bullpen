@@ -10,7 +10,8 @@
 //! go by it, and so does bullpen web's Usage limit panel.
 
 use crate::json::{self, s, truthy, Obj};
-use crate::task::is_claude_alias;
+use crate::paths::is_word;
+use crate::task::{is_antigravity, is_claude_alias, model_in, supports_model};
 use crate::text::upper_first;
 use crate::timeutil::{seconds_since, Stamp};
 use crate::Res;
@@ -191,6 +192,61 @@ pub fn change<R>(file: &Path, f: impl FnOnce(&mut Obj) -> R) -> Res<R> {
         json::write_obj(file, &all)?;
     }
     Ok(r)
+}
+
+/// LIMIT_RE: does the text say an agent is at its limit? `(?i)you['’]ve hit your
+/// [\w' -]*limit|usage limit reached|limit will reset|out of usage credits`.
+pub fn says_limit(text: &str) -> bool {
+    let t: Vec<char> = text.chars().collect();
+    (0..t.len()).any(|i| {
+        let hit = || {
+            let j = lit(&t, i, "you")?;
+            let j = (j < t.len() && matches!(t[j], '\'' | '’')).then_some(j + 1)?;
+            let mut k = lit(&t, j, "ve hit your ")?;
+            loop {
+                if lit(&t, k, "limit").is_some() {
+                    return Some(());
+                }
+                if k < t.len() && (is_word(t[k]) || matches!(t[k], '\'' | ' ' | '-')) {
+                    k += 1;
+                } else {
+                    return None;
+                }
+            }
+        };
+        hit().is_some()
+            || ["usage limit reached", "limit will reset", "out of usage credits"]
+                .iter()
+                .any(|w| lit(&t, i, w).is_some())
+    })
+}
+
+/// One character of the text against one of a (?i) pattern: re folds case simply,
+/// and also takes İ and ı for i, ſ for s and the Kelvin sign for k.
+pub fn ci(c: char, p: char) -> bool {
+    c.eq_ignore_ascii_case(&p)
+        || match p.to_ascii_lowercase() {
+            'i' => matches!(c, '\u{130}' | '\u{131}'),
+            's' => c == '\u{17f}',
+            'k' => c == '\u{212a}',
+            _ => false,
+        }
+}
+
+/// The (?i) word at i: where it ends.
+pub fn lit(t: &[char], i: usize, word: &str) -> Option<usize> {
+    let n = word.chars().count();
+    let here = t.get(i..i + n)?;
+    here.iter().zip(word.chars()).all(|(&c, p)| ci(c, p)).then_some(i + n)
+}
+
+/// What an agent's command runs on, for whom a limit holds: Antigravity and its model, or
+/// Claude Code and its model where its command takes one.
+pub fn runs_of(cmd: &[String]) -> Runs {
+    match is_antigravity(cmd) {
+        true => Runs::Agy(model_in(cmd)),
+        false => Runs::Claude(supports_model(cmd).then(|| model_in(cmd)).flatten()),
+    }
 }
 
 #[cfg(test)]

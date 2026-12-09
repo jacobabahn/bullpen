@@ -17,7 +17,7 @@ use crate::agents::pane;
 use crate::news::kind::Kind;
 use crate::rex::{has_filled_lines, read_enough, Format, Read};
 use bullpen_core::json::{self, obj, s, Obj};
-use bullpen_core::limit::{self as scopes, scope_in, scope_of};
+use bullpen_core::limit::{self as scopes, ci, lit, says_limit, scope_in, scope_of};
 use bullpen_core::paths::{is_word, state};
 use bullpen_core::repo::Repo;
 use bullpen_core::task::{clip, is_limited, is_waiting, runs_agy, set_status};
@@ -276,33 +276,6 @@ struct Reset {
     tz: Option<String>,
 }
 
-/// LIMIT_RE: does the text say an agent is at its limit? `(?i)you['’]ve hit your
-/// [\w' -]*limit|usage limit reached|limit will reset|out of usage credits`.
-fn says_limit(text: &str) -> bool {
-    let t: Vec<char> = text.chars().collect();
-    (0..t.len()).any(|i| {
-        let hit = || {
-            let j = lit(&t, i, "you")?;
-            let j = (j < t.len() && matches!(t[j], '\'' | '’')).then_some(j + 1)?;
-            let mut k = lit(&t, j, "ve hit your ")?;
-            loop {
-                if lit(&t, k, "limit").is_some() {
-                    return Some(());
-                }
-                if k < t.len() && (is_word(t[k]) || matches!(t[k], '\'' | ' ' | '-')) {
-                    k += 1;
-                } else {
-                    return None;
-                }
-            }
-        };
-        hit().is_some()
-            || ["usage limit reached", "limit will reset", "out of usage credits"]
-                .iter()
-                .any(|w| lit(&t, i, w).is_some())
-    })
-}
-
 /// `limit reached\|(\d{10})\b`, as a number.
 fn unix_time(t: &[char]) -> Option<i64> {
     let at = |i: usize| {
@@ -461,28 +434,9 @@ fn zone_at(t: &[char], i: usize) -> Option<String> {
 
 // ---------- matching as re does ----------
 
-/// One character of the text against one of a (?i) pattern: re folds case simply,
-/// and also takes İ and ı for i, ſ for s and the Kelvin sign for k.
-fn ci(c: char, p: char) -> bool {
-    c.eq_ignore_ascii_case(&p)
-        || match p.to_ascii_lowercase() {
-            'i' => matches!(c, '\u{130}' | '\u{131}'),
-            's' => c == '\u{17f}',
-            'k' => c == '\u{212a}',
-            _ => false,
-        }
-}
-
 /// `(?i)[a-z]`.
 fn is_az(c: char) -> bool {
     c.is_ascii_alphabetic() || matches!(c, '\u{130}' | '\u{131}' | '\u{17f}' | '\u{212a}')
-}
-
-/// The (?i) word at i: where it ends.
-fn lit(t: &[char], i: usize, word: &str) -> Option<usize> {
-    let n = word.chars().count();
-    let here = t.get(i..i + n)?;
-    here.iter().zip(word.chars()).all(|(&c, p)| ci(c, p)).then_some(i + n)
 }
 
 /// `\s*`: where the run of whitespace at i ends.

@@ -334,6 +334,11 @@ kbd, .kbd { font: 600 11px/1 var(--round); color: var(--ink-2); background: var(
   border: 1px solid var(--line-2); border-radius: 10px; background: var(--raised); font-size: 13px; }
 .strip.asking.safe { border-color: var(--green); }
 .strip.asking.risky { border-color: var(--red); background: var(--red-wash); }
+.strip.handoff.limited { border-color: var(--amber-edge); background: var(--amber-wash); }
+.strip-words > .lim-st { color: var(--amber-ink); }
+.strip.handoff .strip-acts { flex-wrap: wrap; align-items: center; }
+.strip.handoff .said { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); padding: 0 8px; }
+.strip.handoff .said .m { width: 14px; height: 14px; }
 .strip.asking > * { animation: strip-in 180ms var(--ease-out); }
 @keyframes strip-in { from { opacity: 0; transform: translateY(3px); } }
 .strip-words { flex: 1 1 auto; min-width: 0; max-width: 100%; display: flex; align-items: center; color: var(--ink-2); }

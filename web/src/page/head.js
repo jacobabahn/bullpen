@@ -1,6 +1,6 @@
 // A thread's header: one bar saying what's shown (its mark, its title, and a small line:
 // its ID, where it stands, the model), whose chat it is (Worker/Reviewer), >_, and the ⋯
-// menu (Open in Rex). What there is to decide is the strip's (strip.js). Beside the
+// menu (Open in Rex, and a coordinator's Hand off…). What there is to decide is the strip's (strip.js). Beside the
 // chief, its Mission (toMissionEl) goes back to the fleet, with what needs you or stopped on it
 // as the sidebar's counts have them, for the sidebar may be hidden; and the chief's >_ there
 // (toView) is its own, for the address is the chat's.
@@ -62,17 +62,21 @@ function roleFor(sel, r) {
 }
 
 /** ⋯ and its menu: Open in Rex for an agent that's running (on the Mac: it moves the Rex
- * app); null without it. */
+ * app), and Hand off… for a coordinator that runs (handoff.js); null with neither. */
 function moreEl(r) {
   const rex = r && MAC && (r.kind === "coordinator" || ["review", "needs", "triage", "working"].includes(r.status));
-  if (!rex) return null;
-  const item = actBtn(r, "Open in Rex", "go", "", "bullpen go --switch: the Rex app shows its pane");
-  item.setAttribute("role", "menuitem");
-  item.setAttribute("tabindex", "-1");
+  const hand = handoffOf(r) && r.status !== "gone";
+  const items = [rex ? actBtn(r, "Open in Rex", "go", "", "bullpen go --switch: the Rex app shows its pane") : null,
+    hand ? actBtn(r, "Hand off…", "handoff", "", "bullpen handoff: another agent takes this coordinator's place") : null].filter(Boolean);
+  if (!items.length) return null;
+  for (const item of items) {
+    item.setAttribute("role", "menuitem");
+    item.setAttribute("tabindex", "-1");
+  }
   return h("div", { class: "more", "data-m": "more" },
     h("button", { class: "btn ghost icon-btn", type: "button", id: "more", "data-m": "more-btn", title: "More",
       "aria-label": "More", "aria-haspopup": "menu", "aria-expanded": String(menuOn), "aria-controls": "menu" }, svg(ICON.more)),
-    h("div", { class: "menu", id: "menu", role: "menu", "aria-label": "More", hidden: !menuOn }, item));
+    h("div", { class: "menu", id: "menu", role: "menu", "aria-label": "More", hidden: !menuOn }, items));
 }
 
 // ---------- drawing it again ----------

@@ -19,7 +19,7 @@ const actUrl = (sel, action) => (sel.ask ? `/api/act/chief/asks/${enc(sel.id)}/$
   : `/api/act/${enc(sel.repo)}/${enc(sel.id)}/${action}`);
 const whoOf = (sel) => (isCoordId(sel.id) ? "coordinator" : isChief(sel) ? "chief" : sel.who);
 const MAC = !/iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-const DOING = { accept: "Accepting…", drop: "Dropping…", start: "Starting…", resume: "Resuming…", tour: "Writing a tour…", send: "Sending comments…", up: "Starting…" };
+const DOING = { accept: "Accepting…", drop: "Dropping…", start: "Starting…", resume: "Resuming…", tour: "Writing a tour…", send: "Sending comments…", up: "Starting…", handoff: "Handing off…" };
 const whereNow = () => (onMission() ? "mission" : keyOf(route()));
 const aimOf = (r) => ({ repo: r.repo, id: r.id });
 
@@ -209,6 +209,7 @@ function onAction(action) {
     return drawConfirm();
   }
   if (action === "go") return void run("go", { who: sel.who });
+  if (action === "handoff") return openHandoff(sel);
   run(action);
 }
 

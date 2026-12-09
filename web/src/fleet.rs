@@ -7,13 +7,17 @@
 //! a change was missed, through a kept Reader that reads a file again only when it
 //! changed. Whether a coordinator's pane is alive is Rex's to say: `bullpen repos --json`
 //! asks it, every 5 seconds, in a thread of its own. A working task's sub-agents are
-//! subagents.rs's.
+//! subagents.rs's. Each coordinator has `handoff`, what the page's Handoff offers
+//! (docs/handoff.md): the agent it runs, the other one, the one `--back` goes to, its last
+//! handoff, and the usage limit that holds it now, a limit in force for what its command
+//! runs on, or one its own pane says (`limit`, where a cold handoff is the way on).
 
 use bullpen_core::chat::coordinator::own;
 use bullpen_core::chat::keeper::Keeper;
 use bullpen_core::confirm::{risky, texts, Action};
 use bullpen_core::fleet::{asked_from, Asked, Coordinator, Fleet, Reader, RepoState};
-use bullpen_core::json::s;
+use bullpen_core::json::{obj, s, strs, Obj};
+use bullpen_core::limit::{holding, name as limit_name, runs_of, says_limit, scope_of, Runs};
 use bullpen_core::task::{awaits_accept, is_closed, needs_you};
 use bullpen_core::timeutil::{iso_micro, now, parse, Stamp};
 use bullpen_core::words::{board_sentence, mark, open_deps};
@@ -121,6 +125,7 @@ fn read(reader: &mut Reader, keeper: &mut Keeper, state: &Path, alive: &HashMap<
                 c.pane.take(alive.get(&(String::new(), "chief".into())).copied());
             }
             let mut v = snapshot(&fleet, now());
+            limits(&mut v, &state.join("limit.json"), now());
             crate::subagents::add(keeper, &mut v, SystemTime::now());
             v
         }
@@ -158,6 +163,7 @@ fn repo(r: &RepoState, at: Stamp) -> Value {
         for (c, coordinator) in cs.iter_mut().zip(&r.coordinators) {
             c["group"] = json!(coordinator_group(coordinator));
             c["chat"] = chat(r, &coordinator.id);
+            c["handoff"] = handoff(r, &coordinator.id);
         }
     }
     v["running"] = running(r);
@@ -189,6 +195,64 @@ fn chat(r: &RepoState, cid: &str) -> Value {
         chat["agy"] = json!(true);
     }
     chat
+}
+
+/// What a Handoff of coordinator cid offers: `{agent, other, back, last, limit}`, its
+/// limit null until `limits` reads it.
+fn handoff(r: &RepoState, cid: &str) -> Value {
+    let list = bullpen_core::coordinators::list(&r.repo.cfg);
+    let entry = list.into_iter().find(|c| s(c, "id") == cid).cloned().unwrap_or_default();
+    let agent = match s(&entry, "agent") {
+        "agy" => "agy",
+        _ => "claude",
+    };
+    let last = obj(&entry, "handoff");
+    let back = Some(s(last, "from")).filter(|b| !b.is_empty());
+    json!({
+        "agent": agent,
+        "other": if agent == "agy" { "claude" } else { "agy" },
+        "back": back,
+        "last": if last.is_empty() { Value::Null } else { Value::Object(last.clone()) },
+        "limit": Value::Null,
+    })
+}
+
+/// The usage limit that holds each coordinator now, in its `handoff.limit`: one its pane's
+/// state says it stopped at (`{scope, name, text, screen: true}`), else one in force in
+/// `file` for what the repository's coordinator command runs on (`{scope, name, resets, text}`).
+pub fn limits(v: &mut Value, file: &Path, at: Stamp) {
+    let Some(repos) = v.get_mut("repos").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for r in repos {
+        let settings = r.get("settings").and_then(Value::as_object).cloned().unwrap_or_default();
+        let runs = runs_of(&strs(&settings, "coordinator_cmd"));
+        let held = holding(file, &runs, Some(at)).ok().flatten();
+        let cs = r.get_mut("coordinators").and_then(Value::as_array_mut).into_iter().flatten();
+        for c in cs {
+            let limit = on_screen(c, &runs).or_else(|| held.as_ref().map(|(scope, l)| in_force(scope, l)));
+            if let (Some(h), Some(limit)) = (c.get_mut("handoff"), limit) {
+                h["limit"] = limit;
+            }
+        }
+    }
+}
+
+fn on_screen(c: &Value, runs: &Runs) -> Option<Value> {
+    let state = c.get("state").and_then(Value::as_str).unwrap_or("");
+    let text = c.get("text").and_then(Value::as_str).unwrap_or("");
+    if !matches!(state, "error" | "idle" | "done") || !says_limit(text) {
+        return None;
+    }
+    let model = match runs {
+        Runs::Claude(m) | Runs::Agy(m) => m.as_deref(),
+    };
+    let scope = scope_of(text, model);
+    Some(json!({"scope": scope, "name": limit_name(&scope), "text": text, "screen": true}))
+}
+
+fn in_force(scope: &str, l: &Obj) -> Value {
+    json!({"scope": scope, "name": limit_name(scope), "resets": l.get("resets"), "text": s(l, "text")})
 }
 
 /// What the page's Accept and Drop ask first, in the board's words (bullpen_core::confirm):

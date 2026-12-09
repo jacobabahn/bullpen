@@ -60,3 +60,75 @@ fn running_counts_the_working_tasks_against_max_running_and_what_waits_for_a_slo
     };
     assert_eq!(running(&r), json!({"now": 1, "max": 2, "queued": 1}));
 }
+
+fn coordinating(cfg: Value, coordinators: Vec<Coordinator>) -> RepoState {
+    RepoState {
+        repo: bullpen_core::Repo {
+            root: PathBuf::from("/dev/proj"),
+            dir: PathBuf::from("/nowhere"),
+            cfg: serde_json::from_value(cfg).unwrap(),
+            own: Default::default(),
+        },
+        coordinators,
+        every: Default::default(),
+        open: vec![],
+        all: vec![],
+        counts: Default::default(),
+        broken: vec![],
+    }
+}
+
+fn c1(state: &str, text: &str) -> Coordinator {
+    Coordinator {
+        id: "c1".into(),
+        block: "blk1".into(),
+        state: state.into(),
+        text: text.into(),
+        alive: Some(true),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_coordinators_handoff_names_its_agent_the_other_and_the_one_to_go_back_to() {
+    let r = coordinating(json!({"coordinators": [{"id": "c1", "block": "blk1"}]}), vec![c1("idle", "")]);
+    let v = repo(&r, now());
+    let h = &v["coordinators"][0]["handoff"];
+    assert_eq!(*h, json!({"agent": "claude", "other": "agy", "back": null, "last": null, "limit": null}));
+    let last = json!({"from": "claude", "to": "agy", "at": "2026-12-09T10:00:00-08:00", "how": "cold", "why": "its pane is gone"});
+    let r = coordinating(
+        json!({"coordinators": [{"id": "c1", "block": "blk1", "agent": "agy", "handoff": last}]}),
+        vec![c1("idle", "")],
+    );
+    let v = repo(&r, now());
+    let h = &v["coordinators"][0]["handoff"];
+    assert_eq!((h["agent"].as_str(), h["other"].as_str(), h["back"].as_str()), (Some("agy"), Some("claude"), Some("claude")));
+    assert_eq!(h["last"], last);
+}
+
+#[test]
+fn a_coordinator_is_at_a_limit_its_pane_says_or_one_in_force_for_what_it_runs_on() {
+    let dir = std::env::temp_dir().join(format!("bullpen-web-limits-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("limit.json");
+    let at = now();
+    let snap = |cmd: Value, c: Coordinator| {
+        let r = coordinating(json!({"coordinator_cmd": cmd, "coordinators": [{"id": "c1"}]}), vec![c]);
+        let mut v = json!({"repos": [repo(&r, at)]});
+        limits(&mut v, &file, at);
+        v["repos"][0]["coordinators"][0]["handoff"]["limit"].clone()
+    };
+    let claude = json!(["claude", "--model", "fable"]);
+    assert_eq!(snap(claude.clone(), c1("idle", "")), Value::Null);
+    let said = "You've hit your Fable limit · resets 3pm";
+    let l = snap(claude.clone(), c1("idle", said));
+    assert_eq!((l["scope"].as_str(), l["screen"].as_bool()), (Some("fable"), Some(true)));
+    assert_eq!(snap(claude.clone(), c1("working", said)), Value::Null, "working: it's past it");
+    let resets = "2099-01-01T00:00:00+00:00".to_string();
+    std::fs::write(&file, json!({"fable": {"at": "2026-12-09T09:00:00-08:00", "resets": resets, "text": said}}).to_string()).unwrap();
+    let l = snap(claude, c1("idle", ""));
+    assert_eq!((l["scope"].as_str(), l["name"].as_str()), (Some("fable"), Some("Fable's limit")));
+    assert_eq!(l["resets"].as_str(), Some(resets.as_str()));
+    assert_eq!(snap(json!(["claude", "--model", "opus"]), c1("idle", "")), Value::Null, "Fable's limit holds no Opus coordinator");
+    assert_eq!(snap(json!(["agy"]), c1("idle", "")), Value::Null, "nor an Antigravity one");
+}

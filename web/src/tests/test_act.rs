@@ -162,6 +162,31 @@ fn a_wrong_request_runs_nothing() {
 }
 
 #[test]
+fn a_handoff_hands_a_coordinator_to_the_agent_named_or_back_fresh_and_cold_as_asked() {
+    let run = |body: Value| command("handoff", &coordinator(), &body);
+    let args = |v: &[&str]| Ok(v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert_eq!(
+        run(json!({"agent": "agy", "cold": true})),
+        args(&["handoff", "--coordinator", "c1", "--agent", "agy", "--cold"])
+    );
+    assert_eq!(
+        run(json!({"agent": "claude", "fresh": true, "cold": false})),
+        args(&["handoff", "--coordinator", "c1", "--agent", "claude", "--fresh"])
+    );
+    assert_eq!(run(json!({"agent": "back"})), args(&["handoff", "--coordinator", "c1", "--back"]));
+    assert_eq!(run(json!({})), Err("a handoff needs an agent: claude, agy, or back".into()));
+    assert_eq!(
+        run(json!({"agent": "--fresh"})),
+        Err("--fresh isn't an agent a coordinator can be handed to: claude or agy".into())
+    );
+    assert_eq!(
+        command("handoff", &task(), &json!({"agent": "agy"})),
+        Err("BP-1 is a task: a handoff hands a coordinator to another agent".into())
+    );
+    assert!(slow("handoff"));
+}
+
+#[test]
 fn up_starts_a_listed_coordinator_or_the_first_of_a_repository_with_none() {
     let mut snap = snapshot();
     snap["repos"][0]["coordinators"][0]["session"] = json!("s1");

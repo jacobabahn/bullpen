@@ -97,7 +97,10 @@
 .fleet .co { display: grid; grid-template-columns: 16px auto minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 13px; min-height: 22px; }
 .fleet .co .who { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); text-decoration: none; }
 .fleet .co .w { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fleet .co.blocked .w, .fleet .co.gone .w { color: var(--amber-ink); font-weight: 600; }
+.fleet .co.blocked .w, .fleet .co.gone .w, .fleet .co.limited .w { color: var(--amber-ink); font-weight: 600; }
+.ho-quick { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; justify-content: flex-end; min-width: 0; }
+.ho-quick .q { font-weight: 600; color: var(--amber-ink); }
+.ho-quick .said { color: var(--ink-2); }
 .fleet .broken { font-size: 12.5px; color: var(--amber-ink); margin: 0 0 6px; }
 .fleet .tl { border-top: 1px solid var(--line); padding-top: 4px; }
 .fleet .tline { display: grid; grid-template-columns: 16px 52px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 3px 0; font-size: 13.5px;

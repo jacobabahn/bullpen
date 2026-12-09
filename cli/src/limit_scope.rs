@@ -6,17 +6,11 @@
 use crate::limit::{limit_file, limit_phrase};
 use bullpen_core::json::{strs, truthy, Obj};
 use bullpen_core::limit::{self, Runs};
-use bullpen_core::task::{is_antigravity, model_in, supports_model};
 use bullpen_core::text::upper_first;
 use bullpen_core::{Repo, Res};
 use serde_json::Value;
 
-pub fn runs_of(cmd: &[String]) -> Runs {
-    match is_antigravity(cmd) {
-        true => Runs::Agy(model_in(cmd)),
-        false => Runs::Claude(supports_model(cmd).then(|| model_in(cmd)).flatten()),
-    }
-}
+pub use bullpen_core::limit::runs_of;
 
 pub fn worker_runs(repo: &Repo, t: &Obj) -> Runs {
     runs_of(&crate::start::launch::worker_command(repo, t))

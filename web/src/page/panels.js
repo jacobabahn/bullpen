@@ -3,7 +3,8 @@
 // each has its ✕; which are off is kept in this browser. Only those on are asked for: the
 // stream names them (`panels=`) and the server sends them as `mission` events (docs/web.md,
 // The panels' data). Keep and Drop on a backlog item that asks run `bullpen later`, and
-// Clear on a usage limit in force, asked first, `bullpen limit --clear`.
+// Clear on a usage limit in force, asked first, `bullpen limit --clear`; a coordinator a limit
+// holds has a line under it, with a cold handoff to the other agent (handoff.js).
 "use strict";
 
 const PANELS = [
@@ -80,16 +81,26 @@ function svgEl(tag, attrs, ...kids) {
 }
 
 function limitPanel(d) {
-  const last = d.last, waiting = d.waiting || [], limits = d.limits || [];
+  const last = d.last, waiting = d.waiting || [], limits = d.limits || [], held = atLimit();
   const words = last ? `No agent is at the limit. The last one was hit ${clock(last.at)}${last.resets ? `, and reset at ${clock(last.resets)}` : ""}.`
     : "No agent has hit the limit.";
+  const coordsOf = (scope) => held.filter((r) => scope === null ? !limits.some((l) => l.scope === handoffOf(r).limit.scope) : handoffOf(r).limit.scope === scope);
   return ["", [
-    d.limited ? h("div", { class: "big amber" }, "At the limit") : h("div", { class: "big green" }, "Clear"),
-    ...(d.limited ? limits.map(limitLine) : [h("div", { class: "pdim", title: (last && last.text) || false }, words)]),
+    d.limited || held.length ? h("div", { class: "big amber" }, "At the limit") : h("div", { class: "big green" }, "Clear"),
+    ...(d.limited ? limits.flatMap((l) => [limitLine(l), ...coordsOf(l.scope).map(heldLine)])
+      : held.length ? [] : [h("div", { class: "pdim", title: (last && last.text) || false }, words)]),
+    ...coordsOf(null).map(heldLine),
     h("dl", { class: "kv" },
       h("dt", { title: "What spends the usage limit" }, "Running now"), h("dd", {}, agentWords(d.agents || {})),
       waiting.length ? [h("dt", {}, "Waiting for it"), h("dd", {}, joined(waiting.map(taskLink)))] : ""),
   ]];
+}
+
+/** A coordinator a limit holds: its words, and a cold handoff to the other agent (handoff.js). */
+function heldLine(r) {
+  const ho = handoffOf(r), said = (d) => `${r.id} in ${r.repo} (${agentName(ho.agent)}) ${d}`;
+  const at = ho.limit.screen ? said(`stopped at ${ho.limit.name}: its pane says so.`) : said(`is held by ${ho.limit.name}.`);
+  return h("div", { class: "lim held", "data-m": `held ${r.repo}/${r.id}` }, h("span", { class: "pdim tt", title: ho.limit.text || false }, at), handoffBtn(r, "panel"));
 }
 
 function limitLine(l) {

@@ -1,7 +1,8 @@
 // Mission (docs/prd/mission-web.md): the page's home, #mission. The whole fleet in the main
 // part: a header with mission control's top line, then the inbox (inbox.js), a card for
 // each repository, the panels (panels.js) and the chief's log, with the chief's column
-// beside them (chief.js). Its row
+// beside them (chief.js). A coordinator a usage limit holds says so on its card, with a
+// cold handoff to the other agent (handoff.js). Its row
 // heads the sidebar, `m` goes to it, and ⌘K lists it first. Drawn from the snapshot alone,
 // and patched in place as it changes, as the sidebar is.
 "use strict";
@@ -115,11 +116,12 @@ function repoCard(repo) {
 }
 
 function coordLine(c) {
-  const word = c.status, gone = word === "gone";
-  const says = word === "blocked" ? `${COORD.blocked} (in the inbox)` : COORD[word] + (c.coord.text && word !== "gone" ? `: ${c.coord.text}` : "");
-  return h("div", { class: `co ${word}`, "data-m": `co ${c.id}` }, mark(markFor(c)),
+  const word = c.status, gone = word === "gone", ho = handoffOf(c), limit = !gone && ho && ho.limit;
+  const says = limit ? `${limitSays(limit)} (${agentName(ho.agent)})` : word === "blocked" ? `${COORD.blocked} (in the inbox)`
+    : COORD[word] + (c.coord.text && word !== "gone" ? `: ${c.coord.text}` : "");
+  return h("div", { class: `co ${word}${limit ? " limited" : ""}`, "data-m": `co ${c.id}` }, mark(markFor(c)),
     h("a", { class: "who", href: hashOf(c.repo, c.id, "worker") }, c.id),
-    h("span", { class: "w", title: says }, says), gone ? startBtn(c.repo, c.id) : "");
+    h("span", { class: "w", title: says }, says), gone ? startBtn(c.repo, c.id) : handoffBtn(c, "card"));
 }
 
 function missingLine(repo) {
