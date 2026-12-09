@@ -229,7 +229,19 @@ marker is yours, and is typed to the agent.
   `userdata/server-runtime.json` (its `origin`), and only on this machine
   (`127.0.0.1`, `localhost`); when it isn't listening no token is issued. The group is
   read with `t3 thread show --json` on the coordinator's thread, when the worker's
-  thread is made; if that fails the thread stays where T3 put it. A save that ends a
+  thread is made, and the worker's entry in `t3.json` notes the group it joined
+  (`group`). A thread that joins no group says why in the repository's `t3.log`: the
+  task has no coordinator, the coordinator has no thread, its thread couldn't be read
+  (with what `t3` said) or is in no group, no T3 server, no token, or T3's RPC failed or
+  refused. The sweep (`_mirror --all`, whose own output goes to the state folder's
+  `t3.log`) tries again, once each sweep, for an open task's thread with no `group`
+  noted, when its coordinator's thread is in a group. It reads the worker's thread first:
+  one T3 shows in a group already, any group, is noted and never moved. A thread the
+  person takes out of its group after it joined keeps its `group`, so it isn't put back.
+  On 2026-12-08 a thread the sweep made missed its group with nothing said: T3's trace
+  shows no call from bullpen after the thread was made, though the sweep's environment
+  (T3's own, from `bullpen acp`) reads threads as well as any. The log says which step
+  it is next time, and the next sweep puts the thread in its group. A save that ends a
   task (accepted, closed, dropped, or finished keeping its branch: core's `has_ended`)
   marks its entry in `t3.json` (`settle`), and a job settles the thread. Holding the
   agent's lock, it first sends the turns the thread hasn't shown, as a catch-up, then

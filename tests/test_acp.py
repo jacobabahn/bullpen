@@ -355,6 +355,82 @@ class TidyTest(AcpTest):
         self.assertEqual(self.t3_json()[tid]["thread"], "thread-2")
         self.assertEqual(self.commands(), [])
         self.assertEqual(self.issued(), [])
+        self.assertIn(f"{tid}'s thread thread-2 joined no group: c1's thread is in no group", self.misses())
+        self.bp("_mirror", "--all")
+        self.assertEqual(self.commands(), [], "the sweep tries no group while c1's thread is in none")
+        self.assertEqual(len(self.misses()), 1)
+
+    def misses(self):
+        """The lines of the repo's t3.log that say why a thread joined no group, without their time."""
+        log = next((self.tmp / "state").rglob("t3.json")).parent / "t3.log"
+        lines = log.read_text().splitlines() if log.exists() else []
+        return [l.split(" ", 1)[1] for l in lines if "group" in l and not l.split(" ", 1)[1].startswith("/")]
+
+    def group_sets(self):
+        return [c for c in self.commands() if c["type"] == "thread.group.set"]
+
+    def test_a_thread_the_sweep_starts_joins_its_coordinators_group(self):
+        self.up_in_group()
+        self.bp("config", "--t3-view", "off")
+        tid = self.start_task()
+        self.assertNotIn(tid, self.t3_json())
+        self.bp("config", "--t3-view", "on")
+        self.bp("_mirror", "--all")
+        self.assertEqual(self.t3_json()[tid]["thread"], "thread-2")
+        self.assertEqual(self.state()["thread-2"]["group"], GROUP)
+        self.assertEqual(self.t3_json()[tid]["group"], "g-c1")
+        self.assertEqual(self.misses(), [])
+
+    def test_a_thread_that_missed_its_group_says_why_and_joins_it_on_the_next_sweep_once(self):
+        self.up_in_group()
+        (self.fake / "t3_refuse").write_text("")
+        tid, _ = self.worker()
+        self.assertNotIn("group", self.t3_json()[tid])
+        [miss] = self.misses()
+        self.assertRegex(miss, rf"^{tid}'s thread thread-2 joined no group: T3 refused \"thread.group.set\": ")
+        (self.fake / "t3_refuse").unlink()
+        self.bp("_mirror", "--all")
+        self.assertEqual(self.state()["thread-2"]["group"], GROUP)
+        self.assertEqual(self.t3_json()[tid]["group"], "g-c1")
+        self.assertEqual(len(self.group_sets()), 2)
+        self.bp("_mirror", "--all")
+        self.assertEqual(len(self.group_sets()), 2, "joined once")
+        self.assert_each_token_scoped_and_revoked()
+
+    def test_each_miss_names_its_reason(self):
+        self.up_in_group()
+        self.server.kill()
+        self.server.wait()
+        tid, _ = self.worker()
+        self.assertRegex(self.misses()[-1], rf"^{tid}'s thread thread-2 joined no group: no T3 server: nothing answers at ")
+        (self.fake / "t3_away").write_text("")
+        self.bp("_mirror", "--all")
+        self.assertRegex(self.misses()[-1], r"joined no group: c1's thread thread-1 couldn't be read: `t3` failed \(\d+\): "
+                                            r"Could not connect to the T3 Code server")
+        self.assertEqual(self.issued(), [])
+
+    def test_a_thread_t3_shows_in_a_group_already_is_never_moved(self):
+        self.up_in_group()
+        (self.fake / "t3_refuse").write_text("")
+        tid, _ = self.worker()
+        (self.fake / "t3_refuse").unlink()
+        mine = {"id": "g-mine", "name": "Mine"}
+        self.state({**self.state(), "thread-2": {"group": mine}})
+        self.bp("_mirror", "--all")
+        self.bp("_mirror", "--all")
+        self.assertEqual(len(self.group_sets()), 1, "only the first try, refused")
+        self.assertEqual(self.state()["thread-2"]["group"], mine)
+        self.assertEqual(self.t3_json()[tid]["group"], "g-mine")
+        self.assertIn(f"{tid}'s thread thread-2 is in a group already: left there", self.misses())
+
+    def test_an_ended_tasks_thread_that_missed_its_group_is_left_alone(self):
+        self.up_in_group()
+        (self.fake / "t3_refuse").write_text("")
+        tid, _ = self.worker()
+        self.bp("drop", tid, "--force")
+        (self.fake / "t3_refuse").unlink()
+        self.bp("_mirror", "--all")
+        self.assertEqual(len(self.group_sets()), 1)
 
     def test_dropping_a_task_catches_its_thread_up_then_settles_it_and_sends_it_nothing_more(self):
         """Turns T3 hasn't shown get their catch-up first, and the settle names that run as

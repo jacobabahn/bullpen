@@ -54,10 +54,23 @@ pub fn program() -> Option<PathBuf> {
 }
 
 pub fn run(args: &[&str]) -> Option<String> {
-    let mut cmd = Command::new(program()?);
+    ran(args).ok()
+}
+
+pub fn ran(args: &[&str]) -> Result<String, String> {
+    let mut cmd = Command::new(program().ok_or("no `t3` found")?);
     cmd.args(args);
-    let done = bullpen_core::proc::quiet(cmd, T3_TIMEOUT).ok()?;
-    done.ok().then_some(done.stdout)
+    let done = bullpen_core::proc::quiet(cmd, T3_TIMEOUT).map_err(|e| e.to_string())?;
+    match done.ok() {
+        true => Ok(done.stdout),
+        false => Err(failure(&done)),
+    }
+}
+
+fn failure(done: &bullpen_core::proc::Done) -> String {
+    let said = [&done.stderr, &done.stdout].into_iter().flat_map(|t| t.lines().rev());
+    let last = said.map(str::trim).find(|l| !l.is_empty());
+    format!("`t3` failed ({}): {}", done.code, last.unwrap_or("it said nothing"))
 }
 
 pub fn provider() -> Provider {

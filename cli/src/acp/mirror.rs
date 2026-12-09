@@ -20,11 +20,14 @@
 //! answers), a round already ended is only noted, so turning `t3_view` on doesn't replay
 //! old verdicts, and a round that ran while T3 was away shows when it's back. A task that
 //! became ready gets `[bullpen ready ID: ask N]` once a readiness (ready.rs). A worker's
-//! new thread joins its coordinator's group, and an ended task's thread is settled
-//! (tidy.rs, `_mirror --settle`, which alone catches a thread marked to settle up); the
-//! mirror sends an ended task's thread nothing.
+//! new thread joins its coordinator's group (group.rs; the sweep tries again for one
+//! that missed), and an ended task's thread is settled (tidy.rs, `_mirror --settle`,
+//! which alone catches a thread marked to settle up); the mirror sends an ended task's
+//! thread nothing. What went wrong is logged in the repo's `t3.log` (`log`), the one its
+//! jobs write to: the sweep's own output goes to the state folder's.
 
 use super::agent::{self, Agent};
+use super::group::{self, Groups};
 use super::map::{self, Cursor};
 use super::marker;
 use super::stream::{opened_by, started_at};
@@ -40,6 +43,7 @@ use bullpen_core::task::is_closed;
 use bullpen_core::timeutil::{iso_now, now, parse};
 use bullpen_core::{Repo, Res};
 use serde_json::{json, Value};
+use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -72,6 +76,16 @@ pub fn sweep_soon() {
     }
     let _ = std::fs::write(&stamp, iso_now());
     job(&home(), &state(), vec!["_mirror".into(), "--all".into()]);
+}
+
+pub fn log(repo: &Repo, line: &str) {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(repo.dir.join("t3.log"));
+    if let Ok(mut f) = file {
+        let _ = writeln!(f, "{} {line}", iso_now());
+    }
 }
 
 pub fn job(cwd: &Path, logs: &Path, args: Vec<String>) {
@@ -126,10 +140,12 @@ fn sweep(repo: &Repo, projects: &Path) {
             live.push(s(c, "id").to_string());
         }
     }
+    let mut groups = Groups::default();
     for t in repo.tasks().unwrap_or_default() {
         let id = s(&t, "id");
         if !is_closed(s(&t, "status")) {
             mirror(repo, id, projects, false);
+            group::again(repo, id, &mut groups);
             live.push(id.to_string());
         }
     }
@@ -296,7 +312,7 @@ fn start(repo: &Repo, a: &Agent, covers: Option<(String, u64)>) -> Option<()> {
         e.insert("started".into(), json!(iso_now()));
         note_attach(e, &covers);
     });
-    tidy::join_group(repo, a, thread);
+    group::join(repo, a, thread);
     Some(())
 }
 

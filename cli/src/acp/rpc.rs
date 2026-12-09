@@ -6,9 +6,10 @@
 //! /api/auth/websocket-ticket/rpc`); then T3's RPC socket (`/ws`), with one
 //! `orchestration.dispatchCommand` request per command. T3's server is the one its
 //! `userdata/server-runtime.json` names, on this machine only. When T3 isn't there, or
-//! answers anything else, the commands fail quietly: `dispatch` says which went through.
+//! answers anything else, the commands fail: `dispatch` says which went through, and why
+//! each other didn't, for its caller to log.
 
-use super::t3::{run, t3_home};
+use super::t3::{ran, run, t3_home};
 use super::ws::{post, reachable, Frame, Socket};
 use bullpen_core::json::{read_obj, s};
 use serde_json::{json, Value};
@@ -32,25 +33,36 @@ pub fn settle(thread: &str, latest_run: Option<&str>) -> Value {
     c
 }
 
-pub fn dispatch(commands: &[Value]) -> Vec<bool> {
-    let mut done = vec![false; commands.len()];
-    let Some(addr) = server().filter(|a| reachable(*a)) else {
-        return done;
+pub type Done = Result<(), String>;
+
+pub fn dispatch(commands: &[Value]) -> Vec<Done> {
+    let mut done = vec![Err("no answer from T3's RPC".to_string()); commands.len()];
+    let all = |why: String| vec![Err(why); commands.len()];
+    let addr = match server() {
+        Ok(addr) => addr,
+        Err(why) => return all(why),
     };
-    let Some(token) = Token::issue() else {
-        return done;
+    let token = match Token::issue() {
+        Ok(token) => token,
+        Err(why) => return all(format!("T3 issued no token: {why}")),
     };
     if let Err(e) = send(addr, &token.token, commands, &mut done) {
-        println!("T3's RPC: {e}");
+        for d in done.iter_mut().filter(|d| d.is_err()) {
+            *d = Err(format!("T3's RPC: {e}"));
+        }
     }
     done
 }
 
-fn server() -> Option<SocketAddr> {
-    let runtime = read_obj(&t3_home().join("userdata/server-runtime.json"))
-        .ok()
-        .flatten()?;
-    local(s(&runtime, "origin"))
+fn server() -> Result<SocketAddr, String> {
+    let file = t3_home().join("userdata/server-runtime.json");
+    let runtime = read_obj(&file).ok().flatten().ok_or("no T3 server: T3 names none")?;
+    let origin = s(&runtime, "origin");
+    let addr = local(origin).ok_or_else(|| format!("no T3 server on this machine (T3 names {origin:?})"))?;
+    match reachable(addr) {
+        true => Ok(addr),
+        false => Err(format!("no T3 server: nothing answers at {addr}")),
+    }
 }
 
 pub fn local(origin: &str) -> Option<SocketAddr> {
@@ -68,19 +80,20 @@ struct Token {
 }
 
 impl Token {
-    fn issue() -> Option<Token> {
+    fn issue() -> Result<Token, String> {
         let mut args = vec!["auth", "session", "issue", "--json", "--ttl", TTL, "--label", "bullpen"];
         for scope in SCOPES {
             args.extend(["--scope", scope]);
         }
-        let said: Value = serde_json::from_str(run(&args)?.trim()).ok()?;
+        let said: Value = serde_json::from_str(ran(&args)?.trim()).unwrap_or_default();
         let field = |k: &str| {
             said.get(k)
                 .and_then(Value::as_str)
                 .filter(|v| !v.is_empty())
                 .map(str::to_string)
+                .ok_or_else(|| format!("its answer has no {k}"))
         };
-        Some(Token {
+        Ok(Token {
             session: field("sessionId")?,
             token: field("token")?,
         })
@@ -95,7 +108,7 @@ impl Drop for Token {
     }
 }
 
-fn send(addr: SocketAddr, token: &str, commands: &[Value], done: &mut [bool]) -> std::io::Result<()> {
+fn send(addr: SocketAddr, token: &str, commands: &[Value], done: &mut [Done]) -> std::io::Result<()> {
     let bearer = format!("Bearer {token}");
     let got = post(addr, "/api/auth/websocket-ticket/rpc", &[("Authorization", &bearer)])?;
     let ticket = serde_json::from_str::<Value>(&got.body)
@@ -117,20 +130,23 @@ fn send(addr: SocketAddr, token: &str, commands: &[Value], done: &mut [bool]) ->
             match s(&m, "_tag") {
                 "Ping" => ws.send(&json!({"_tag": "Pong"}).to_string())?,
                 "Defect" | "ClientProtocolError" => {
-                    println!("T3's RPC failed: {}", Value::Object(m.clone()));
+                    let why = format!("T3's RPC failed: {}", Value::Object(m.clone()));
+                    for d in done.iter_mut().filter(|d| d.is_err()) {
+                        *d = Err(why.clone());
+                    }
                     left = 0;
                 }
                 _ => {}
             }
             if let Some((i, ok)) = exit(&m).filter(|(i, _)| *i < done.len()) {
-                if !ok {
-                    println!(
+                let refused = || {
+                    format!(
                         "T3 refused {}: {}",
                         commands[i]["type"],
                         m.get("exit").unwrap_or(&Value::Null)
-                    );
-                }
-                done[i] = ok;
+                    )
+                };
+                done[i] = if ok { Ok(()) } else { Err(refused()) };
                 left -= 1;
             }
         }
