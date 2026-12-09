@@ -1,0 +1,6 @@
+{"state":{}}
+{"action":"mirror_start","args":[],"state":{"ended":0,"open":false,"task_ready":false,"task_ended":false,"ready":0,"thread":true,"bound":false,"cur":0,"sent":null,"caught_up":null,"attach":null,"ready_sent":0,"grouped":false,"settle":false,"settled":false}}
+{"action":"mirror_start","args":[],"state":{"ended":60,"open":false,"task_ready":false,"task_ended":false,"ready":0,"thread":true,"bound":false,"cur":0,"sent":null,"caught_up":null,"attach":{"Some":120},"ready_sent":0,"grouped":false,"settle":false,"settled":false}}
+{"action":"t3_run","args":[],"state":{"ended":60,"open":false,"task_ready":false,"task_ended":false,"ready":0,"thread":true,"bound":true,"cur":120,"sent":null,"caught_up":null,"attach":{"Some":120},"ready_sent":0,"grouped":false,"settle":false,"settled":false}}
+{"action":"mirror_job","args":[],"state":{"ended":61,"open":false,"task_ready":false,"task_ended":false,"ready":0,"thread":true,"bound":true,"cur":120,"sent":null,"caught_up":{"Some":122},"attach":{"Some":120},"ready_sent":0,"grouped":false,"settle":false,"settled":false}}
+{"action":"t3_run","args":[],"state":{"ended":61,"open":false,"task_ready":false,"task_ended":false,"ready":0,"thread":true,"bound":true,"cur":122,"sent":null,"caught_up":{"Some":122},"attach":{"Some":120},"ready_sent":0,"grouped":false,"settle":false,"settled":false}}

@@ -1,0 +1,4 @@
+{"state":{}}
+{"action":"mirror_start","args":[],"state":{"ended":0,"open":false,"task_ready":false,"task_ended":false,"ready":0,"thread":true,"bound":false,"cur":0,"sent":null,"caught_up":null,"attach":null,"ready_sent":0,"grouped":false,"settle":false,"settled":false}}
+{"action":"mirror_start","args":[],"state":{"ended":0,"open":true,"task_ready":false,"task_ended":false,"ready":0,"thread":true,"bound":false,"cur":0,"sent":{"Some":0},"caught_up":null,"attach":{"Some":0},"ready_sent":0,"grouped":false,"settle":false,"settled":false}}
+{"action":"mirror_job","args":[],"state":{"ended":1,"open":true,"task_ready":false,"task_ended":false,"ready":0,"thread":true,"bound":false,"cur":0,"sent":{"Some":2},"caught_up":null,"attach":{"Some":0},"ready_sent":0,"grouped":false,"settle":false,"settled":false}}
