@@ -89,7 +89,7 @@ class CoordinatorsTest(BullpenTest):
         shop = self.other_repo("shop")
         on = ("--coordinator", "c1", "--repo", str(self.repo))
         p = json.loads(self.bp("prompt", *on, cwd=shop).stdout)
-        self.assertEqual(list(p), ["who", "question", "options", "id", "screen", "draft"])
+        self.assertEqual(list(p), ["who", "question", "options", "id", "several", "checked", "screen", "draft"])
         self.assertEqual((p["who"], p["question"], p["options"]),
                          ("coordinator", "Do you want to proceed?", [["1", "Yes"], ["2", "No"]]))
         self.assertIn("● Bash(git push)", p["screen"])
