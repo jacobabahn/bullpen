@@ -34,8 +34,9 @@ and `bullpen web`. A verification run touches none of it:
   and say so (logged to `sandbox/fake/refused.log`, and `doctor` fails on it). A journey that
   needs an agent to answer (writing a tour, the chief) isn't verifiable here: say so.
 - **Never the main checkout** (`~/dev/bullpen`): it is the bullpen that runs you. `sandbox.py new`
-  refuses anything but a git worktree. To try the code before your change, make a detached
-  worktree at the merge-base and run its own `sandbox.py` there.
+  refuses anything but a git worktree. It always verifies the checkout it lives in, so to try
+  the code before your change, make a detached worktree at the merge-base, copy this skill's
+  folder into it if the merge-base hasn't got it, run that copy, and remove the worktree after.
 - **Stop only what the run started.** Every process a run starts carries `BULLPEN_VERIFY_RUN=<run
   folder>` in its environment; `sandbox.py cleanup` stops those, and only those. No `pkill`, no
   `killall`, no killing by name or by port.
