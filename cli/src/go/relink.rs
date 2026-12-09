@@ -1,6 +1,7 @@
 //! Finding bullpen's panes after a Rex restart. Rex 1.0 keeps block IDs and resumes
 //! Claude Code, so a pane is found by its ID; one Rex brought back as a bare shell is
-//! closed and counts as gone (`kept`). A pane whose ID changed (an older Rex, or a session
+//! closed and counts as gone (`kept`). An Antigravity coordinator's so closed is noted
+//! (agy_resume::RESTART), so `up` starts it again in its own conversation. A pane whose ID changed (an older Rex, or a session
 //! made again) is found by its label. `go` runs it when the pane it would show is gone.
 
 use crate::coordinators::alive;
@@ -81,6 +82,7 @@ pub fn relink(repo: &mut Repo, session: &str) -> Res<()> {
         taken.insert(text(c.get("block")));
         taken.insert(text(obj(c, "board").get("block")));
     }
+    let mut restart = None;
     let mut i = 0;
     while i < cs.len() {
         let Some(c) = cs[i].as_object_mut() else {
@@ -90,10 +92,15 @@ pub fn relink(repo: &mut Repo, session: &str) -> Res<()> {
         let block = text(c.get("block"));
         let label = coordinator_label(repo);
         let what = format!("coordinator {}", text(c.get("id")));
-        if find_pane(view.as_ref(), &block, "").is_some() && kept(session, &mut view, &block, &label, &what)? {
+        let shown = find_pane(view.as_ref(), &block, "").is_some();
+        if shown && kept(session, &mut view, &block, &label, &what)? {
             c.insert("session".into(), json!(session));
             i += 1;
             continue;
+        }
+        if shown {
+            let kept = || crate::news::wake::kept_chat(repo, s(c, "id"));
+            restart = crate::agy_resume::restart_of(c, kept).or(restart);
         }
         if !ours.ours(&text(c.get("session")))? || alive(Some(&*c))? {
             i += 1;
@@ -162,6 +169,9 @@ pub fn relink(repo: &mut Repo, session: &str) -> Res<()> {
         }
     }
     repo.cfg.insert("coordinators".into(), Value::Array(cs));
+    if let Some(r) = restart {
+        repo.cfg.insert(crate::agy_resume::RESTART.into(), r);
+    }
     repo.save()?;
     for mut t in repo.tasks()? {
         let block = text(t.get("block"));

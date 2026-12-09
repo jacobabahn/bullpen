@@ -10,7 +10,8 @@
 //! moves files (WRITES), leaving the rest to its permissions (LEAVE_IT), and NEWS
 //! (`_chief_agy_stop`) has a turn that ended by itself, with no wait for its news running,
 //! go on once to start one (`chief news --wait`); after NUDGES of those with no wait
-//! started, it stops asking and says so once (`gave_up`). A tool whose name has a word of
+//! started, it stops asking and says so once (`gave_up`). Its SessionStart tells Rex how to
+//! resume it (agy_resume.rs). A tool whose name has a word of
 //! WRITES is one that writes, edits, moves or deletes files; when bullpen can't run, TOOLS
 //! refuses every tool. `unguard` takes both out once it runs Claude Code again.
 
@@ -83,14 +84,21 @@ pub const UNASKED: &str = "it runs with --dangerously-skip-permissions, as chief
                            first, and only bullpen's hook that refuses its tools that write keeps it from writing files";
 
 pub fn argv(cmd: &[String], first: &str, guide: &str) -> Res<Vec<String>> {
+    argv_with(
+        cmd,
+        vec![
+            "--prompt-interactive".into(),
+            format!("{first}{GUIDE_FOLLOWS}\n\n{guide}"),
+        ],
+    )
+}
+
+pub fn argv_with(cmd: &[String], more: Vec<String>) -> Res<Vec<String>> {
     check(cmd)?;
     guard()?;
     let mut argv = resolve(cmd);
     argv.extend(["--settings".into(), settings().to_string()]);
-    argv.extend([
-        "--prompt-interactive".into(),
-        format!("{first}{GUIDE_FOLLOWS}\n\n{guide}"),
-    ]);
+    argv.extend(more);
     Ok(argv)
 }
 
@@ -120,7 +128,8 @@ pub fn hooks() -> Obj {
     let deny = json!({"decision": "deny", "reason": "bullpen's check of the chief's tools failed"}).to_string();
     let tools = json!({"PreToolUse": [{"matcher": "*", "hooks": [
         {"type": "command", "command": run("_chief_tool", &deny), "timeout": TIMEOUT}]}]});
-    let news = json!({"Stop": [{"type": "command", "command": run("_chief_agy_stop", "{}"), "timeout": TIMEOUT}]});
+    let news = json!({"Stop": [{"type": "command", "command": run("_chief_agy_stop", "{}"), "timeout": TIMEOUT}],
+        "SessionStart": [{"type": "command", "command": crate::agy_hooks::started(), "timeout": TIMEOUT}]});
     [(TOOLS.to_string(), tools), (NEWS.to_string(), news)]
         .into_iter()
         .collect()
@@ -242,10 +251,12 @@ pub fn wait_command() -> String {
     ])
 }
 
+pub const FOLLOW: &str = "Start your wait for news first";
+
 pub fn first_message(me: &str) -> String {
     format!(
-        "{CHIEF_OPENS} The bullpen CLI is {me}. Start your wait for news first, as your guide says. Then run `{me} \
-         repos` and `{me} ls --all-repos`, and say in one short line that you are ready."
+        "{CHIEF_OPENS} The bullpen CLI is {me}. {FOLLOW}, as your guide says. Then run `{me} repos` and `{me} ls \
+         --all-repos`, and say in one short line that you are ready."
     )
 }
 

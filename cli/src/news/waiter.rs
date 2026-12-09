@@ -480,7 +480,7 @@ pub(crate) fn hook_input() -> Obj {
 /// Keep the conversation of repo's coordinator in pane block, whose turn just ended, as
 /// the wait file's `chat`: its session and transcript (the newest, after a `/clear`),
 /// and when.
-pub(super) fn keep_chat(repo: &Repo, block: &str, session: &str, transcript: &str, at: Stamp) -> Res<()> {
+pub(crate) fn keep_chat(repo: &Repo, block: &str, session: &str, transcript: &str, at: Stamp) -> Res<()> {
     let Some(cid) = coordinator_at(repo, block, false).map(|c| s(c, "id").to_string()) else {
         return Ok(());
     };

@@ -151,6 +151,10 @@ pub(super) fn wait_file(repo: &Repo, cid: &str) -> Obj {
     json::read_obj(&wait_path(repo, cid)).ok().flatten().unwrap_or_default()
 }
 
+pub(crate) fn kept_chat(repo: &Repo, cid: &str) -> String {
+    s(json::obj(&wait_file(repo, cid), "chat"), "session").to_string()
+}
+
 /// Change `news-<cid>.wait`: read, change, written by rename, one writer at a time (the
 /// waiter, the backstop and `--pause` all write it, so none loses another's keys).
 pub(super) fn update_wait<T>(repo: &Repo, cid: &str, change: impl FnOnce(&mut Obj) -> T) -> Res<T> {

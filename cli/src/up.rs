@@ -52,6 +52,7 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
     }
     relink(&mut repo, &session)?;
     prune(&mut repo)?;
+    let restart = repo.cfg.shift_remove(crate::agy_resume::RESTART);
     // pruned: only live ones are left
     let live: Vec<(String, String)> = coordinators(&repo)
         .iter()
@@ -88,7 +89,11 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
             chat
         });
         let prompt = first_message(&repo.root.display().to_string(), &me, follow);
-        if agy {
+        let again = restart.as_ref().filter(|_| agy).and_then(|r| r["chat"].as_str());
+        let chat = chat.or_else(|| again.map(String::from));
+        if let Some(r) = restart.as_ref().filter(|_| agy) {
+            argv.extend(crate::agy_resume::again(r, follow, &guide_text(Some(&repo), &asked)?));
+        } else if agy {
             // it has no file for a system prompt
             let prompt = format!("{prompt}{GUIDE_FOLLOWS}\n\n{}", guide_text(Some(&repo), &asked)?);
             argv.extend(["--prompt-interactive".into(), prompt]);

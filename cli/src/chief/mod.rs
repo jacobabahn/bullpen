@@ -87,10 +87,7 @@ pub fn cmd_chief(argv: &[String]) -> Res<i32> {
         return run(&argv[1..]);
     }
     Args::parse("chief", argv, CHIEF);
-    let (rec, made) = match running_or_closed()? {
-        Some(rec) => (rec, false),
-        None => (start::start()?, true),
-    };
+    let (rec, made) = start::up()?;
     rex_focus(s(&rec, "session"), s(&rec, "block"))?;
     let what = if made { "started" } else { "focused" };
     println!("the chief {what}: {}", s(&rec, "block"));

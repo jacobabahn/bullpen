@@ -1,6 +1,7 @@
 //! The hooks bullpen has Antigravity run when a turn ends, in a checkout's
 //! `.agents/hooks.json`: each under a name of its own (`NEWS` in a repo's root, `WORKER` in
-//! a task's worktree), so nothing else in the file is touched. A file git tracks, or one
+//! a task's worktree), so nothing else in the file is touched. Each has a SessionStart too,
+//! which tells Rex how to resume it after a restart (agy_resume.rs). A file git tracks, or one
 //! behind a link, is never written. The file is the checkout's own, so `.git/info/exclude`
 //! has it while one of bullpen's is there: a repo may want to commit its own later, so the
 //! line goes with the last of them.
@@ -30,7 +31,19 @@ pub fn path(top: &Path) -> PathBuf {
 }
 
 fn entry(command: &str) -> Value {
-    json!({"Stop": [{"type": "command", "command": command, "timeout": TIMEOUT}]})
+    json!({
+        "Stop": [{"type": "command", "command": command, "timeout": TIMEOUT}],
+        "SessionStart": [{"type": "command", "command": started(), "timeout": TIMEOUT}],
+    })
+}
+
+pub fn started() -> String {
+    let me = vec![
+        bullpen_core::paths::self_bin().display().to_string(),
+        "_agy_started".into(),
+    ];
+    let run = bullpen_core::text::shell_join(&crate::rex::with_state(&me));
+    format!("{run} 2>/dev/null || echo '{{}}'")
 }
 
 /// Why bullpen doesn't change the file in this checkout, if it doesn't.

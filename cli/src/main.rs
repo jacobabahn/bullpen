@@ -13,6 +13,7 @@ mod acp;
 mod agents;
 mod agy_hooks;
 mod agy_proc;
+mod agy_resume;
 mod ancestors;
 mod answer;
 mod args;

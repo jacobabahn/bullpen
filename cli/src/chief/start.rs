@@ -40,10 +40,9 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
     if a.flag("--here") {
         return here();
     }
-    match running_or_closed()? {
-        Some(rec) => println!("the chief is running already: {}", s(&rec, "block")),
-        None => {
-            let rec = start()?;
+    match up()? {
+        (rec, false) => println!("the chief is running already: {}", s(&rec, "block")),
+        (rec, true) => {
             println!("the chief started: {}", s(&rec, "block"));
             say_unasked(&rec);
         }
@@ -57,14 +56,32 @@ pub fn say_unasked(rec: &Obj) {
     }
 }
 
-pub fn start() -> Res<Obj> {
+pub fn up() -> Res<(Obj, bool)> {
+    let rec = super::record();
+    let gone = || crate::rex::bare_shell(s(&rec, "session"), s(&rec, "block")).unwrap_or(false);
+    let restart = crate::agy_resume::restart_of(&rec, String::new).filter(|_| gone());
+    Ok(match running_or_closed()? {
+        Some(rec) => (rec, false),
+        None => (start(restart)?, true),
+    })
+}
+
+pub fn start(restart: Option<serde_json::Value>) -> Res<Obj> {
     let cmd = command()?;
     let dir = folder();
     let me = self_bin().display().to_string();
     let text = guide::text_for(is_antigravity(&cmd))?;
-    let (argv, chat) = match is_antigravity(&cmd) {
-        true => (super::agy::argv(&cmd, &super::agy::first_message(&me), &text)?, None),
-        false => claude(&cmd, &me)?,
+    let again = restart.filter(|_| is_antigravity(&cmd));
+    let (argv, chat) = match (is_antigravity(&cmd), &again) {
+        (true, Some(r)) => {
+            let flags = crate::agy_resume::again(r, super::agy::FOLLOW, &text);
+            (
+                super::agy::argv_with(&cmd, flags)?,
+                r["chat"].as_str().map(String::from),
+            )
+        }
+        (true, None) => (super::agy::argv(&cmd, &super::agy::first_message(&me), &text)?, None),
+        (false, _) => claude(&cmd, &me)?,
     };
     let (session, block) = run_in_own_session(SESSION, "Chief", &dir, LABEL, &argv)?;
     let rec = keep(&session, &block, chat, &cmd, &text)?;
@@ -216,8 +233,6 @@ fn here() -> Res<i32> {
     Ok(0)
 }
 
-/// The command line of the Antigravity this pane runs, once it's known to run in the chief's
-/// folder: its workspace's hooks are the ones that refuse its file writes and bring its news.
 fn agy_here() -> Res<Vec<String>> {
     let dir = folder();
     let Some(p) = crate::agy_proc::above() else {
