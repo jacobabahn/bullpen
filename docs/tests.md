@@ -301,3 +301,23 @@ in `bottom.rs`, the full-screen views (a peek, a question) in `overlay.rs`, a
 prompt's (`i`) in `answer.rs` (tests in `test_answer.rs`), and the `?` list, with `BOARD_KEYS`, in `help.rs`. Their tests draw the board into a
 test terminal and read it back with `screen()`, `row()` and `tone_of()` (in
 `board/src/ui/tests/testing.rs`).
+
+## Trying a change live
+
+The tests stand in for a person with fakes, a function at a time. To see a change work the
+way a person meets it (a command, a key on the board, a click on bullpen web's page in a real
+browser, a thread in T3), the `verify-bullpen` skill (`.claude/skills/verify-bullpen/`) drives
+a bullpen of its own, built from the worktree, with the tests' fake `rex`, `gh` and `t3`:
+
+```sh
+S=.claude/skills/verify-bullpen/scripts/sandbox.py
+R=$($S new) && $S doctor $R          # a run: its own state, settings, home and project
+$S bp $R -- add "Try it" --brief x   # bullpen in the run, logged as evidence
+$S web $R start && $S browser $R -- goto:proj/BP-1 'text:strip=.strip'
+$S cleanup $R                        # stops what the run started; its evidence/ stays
+```
+
+It never touches your own bullpen: no state, settings, panes, Rex, T3 or `bullpen web` of
+yours, and only the processes a run started are stopped, by a mark in their environment.
+Its proof is state read back (a task's JSON, `git log`, the page's text, `/api/fleet`, the
+fakes' logs), never a screenshot. What it can drive, and how, is its `features/` map.
