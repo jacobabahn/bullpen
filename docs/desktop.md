@@ -234,8 +234,9 @@ can be used side by side:
   refusal is said on the card; one for a prompt that's gone is said under the box. "No, and
   tell Claude…" pressed, that chat's box asks what to do instead. An AskUserQuestion is
   answered the same way, from this card: its options are the prompt's; one where several
-  can be chosen is answered in its pane, as the page says, but Antigravity's, whose options
-  are checked and then Submitted. A prompt of another agent's (a
+  can be chosen (its transcript's `multiSelect`, or the prompt's `several`, Antigravity's
+  checkboxes) is answered in its pane, as the card says: bullpen web's card checks
+  Antigravity's options and Submits them. A prompt of another agent's (a
   task's reviewer) is only said.
 - **A coordinator's question** about a task (`bullpen ask`) is a card with an answer line;
   its answer goes as `reply`, and shows under the question until the question goes.

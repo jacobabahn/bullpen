@@ -98,4 +98,12 @@ fn a_question_where_several_can_be_chosen_is_answered_in_its_pane() {
         !p.several_chosen(&[question(true, Value::Null)]),
         "its review step is pressed here"
     );
+    p.heard(
+        json!({"who": "worker", "question": "Which fruits?", "id": "m", "several": true, "checked": ["3"],
+                   "options": [{"key": "1", "label": "Apple"}, {"key": "3", "label": "Cherry"}]}),
+    );
+    assert!(
+        p.several_chosen(&[]),
+        "Antigravity's checkboxes, before its chat is read or when its words differ"
+    );
 }

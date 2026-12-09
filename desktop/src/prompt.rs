@@ -71,6 +71,9 @@ impl Prompt {
         let Some(card) = self.card.as_ref().filter(|c| c["review"] != true) else {
             return false;
         };
+        if card["several"] == true {
+            return true;
+        }
         let Some(asked) = pending_question(items) else {
             return false;
         };
