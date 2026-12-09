@@ -1,8 +1,7 @@
 // Mission (docs/prd/mission-web.md): the page's home, #mission. The whole fleet in the main
 // part: a header with mission control's top line, then the inbox (inbox.js), a card for
 // each repository, the panels (panels.js) and the chief's log, with the chief's column
-// beside them (chief.js). A coordinator a usage limit holds says so on its card, with a
-// cold handoff to the other agent (handoff.js). Its row
+// beside them (chief.js). Its row
 // heads the sidebar, `m` goes to it, and ⌘K lists it first. Drawn from the snapshot alone,
 // and patched in place as it changes, as the sidebar is.
 "use strict";

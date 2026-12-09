@@ -268,8 +268,9 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   its tooltip), and under it its ID, where it stands, the model (the worker's, or in a
   reviewer's chat the reviewer's) and its repository, when the title doesn't name it. On
   its right are Worker/Reviewer (once there's a review), `>_`, and `⋯` with Open in Rex
-  and a coordinator's Hand off… (when there's one: [Acting from the page](#acting-from-the-page)). The role is
-  said only where nothing else does (a reviewer's chat with no review to switch from). A
+  and a coordinator's Hand off… (when there's one: [Acting from the
+  page](#acting-from-the-page)). The role is said only where nothing else does (a
+  reviewer's chat with no review to switch from). A
   `fleet` event redraws it in place: an open menu stays open, with the keyboard.
 - **The strip**, right above the message box, in the chat and in `>_`, has what there is to decide,
   and is there only when there's something to do: where the task stands in a word (Ready, Finished,
@@ -364,7 +365,8 @@ first row.
   chat. A coordinator gone, or a repository with none, is said in amber with **Start**,
   which runs `bullpen up` there (the `up` action). One a usage limit holds says so in amber
   ("At Fable's limit, resets 3:00 PM (Claude Code)") with **Hand off to** the other agent,
-  cold, asked first in its line ([Handing a coordinator off](#handing-a-coordinator-off)). The cards are a grid, in that order:
+  cold, asked first in its line ([Handing a coordinator off](#handing-a-coordinator-off)).
+  The cards are a grid, in that order:
   three columns where the fleet is 1,080 px wide or more, two from 600 px, one under it. A
   card that lists three tasks or more spans its row, so its titles and words keep a line
   each; a smaller one (its coordinator, and no task or one or two) takes a cell, and the
@@ -508,7 +510,8 @@ until its first `mission` event comes.
   what waited for it is continued. What it said is a toast. A coordinator a limit holds
   has a line under it ("c1 in bullpen (Claude Code) is held by Fable's limit."), or, when
   only its pane says so, a line of its own and "At the limit" with no limit in force, each
-  with a cold **Hand off to** the other agent ([Handing a coordinator off](#handing-a-coordinator-off)). bullpen knows nothing of the
+  with a cold **Hand off to** the other agent ([Handing a coordinator
+  off](#handing-a-coordinator-off)). bullpen knows nothing of the
   account's usage before a limit is hit.
 - **Health**: a line for each thing that's wrong, fails (a red square) before warnings (an
   amber dot), each with its repository's name, and one about a task or coordinator opens
@@ -823,7 +826,8 @@ key, run by the server in the task's repository, with `REX_BLOCK` unset so it's 
 (a `tell` is typed bare, never after `Coordinator: `). One action runs at a time per
 task or coordinator: a second, from this page or another, is refused (409) while the
 first runs. An action answers `{ok, said, error}`: the command's first line, or its
-error. Accept, drop, start, resume, a handoff, writing a tour and sending its comments take seconds, so they answer
+error. Accept, drop, start, resume, a handoff, writing a tour and sending its comments take
+seconds, so they answer
 `{ok, running: true, act}` at once, the task's mark spins, and what it said comes as a
 `done` event, `{act, repo, task, action, ok, said, error, force}`, to every page; the one
 that started it knows it by its `act`.
@@ -896,7 +900,8 @@ that started it knows it by its `act`.
   ready or finished task has Diff, Tour (ready only), Drop and Accept (Close when it's finished); a
   queued one Drop and Start; a stopped one Diff, Drop and Resume; one in review Diff and Tour. The
   header's `⋯` has Open in Rex, for any agent running and a coordinator (not on a phone: it moves
-  the Rex app), and a coordinator's Hand off… ([below](#handing-a-coordinator-off)). Most have [a key](#keys). While one runs, its button says so and spins, and none can
+  the Rex app), and a coordinator's Hand off… ([below](#handing-a-coordinator-off)). Most
+  have [a key](#keys). While one runs, its button says so and spins, and none can
   be pressed. Accept and Drop ask first in the board's words, red when it's risky, in the strip in
   place of its buttons (in Mission's Inbox, in the row; over the page from the tour's end and the
   chief's asks: [The look](web-look.md#the-strip-and-its-question)); a drop the worktree refuses

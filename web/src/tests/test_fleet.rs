@@ -91,10 +91,16 @@ fn c1(state: &str, text: &str) -> Coordinator {
 
 #[test]
 fn a_coordinators_handoff_names_its_agent_the_other_and_the_one_to_go_back_to() {
-    let r = coordinating(json!({"coordinators": [{"id": "c1", "block": "blk1"}]}), vec![c1("idle", "")]);
+    let r = coordinating(
+        json!({"coordinators": [{"id": "c1", "block": "blk1"}]}),
+        vec![c1("idle", "")],
+    );
     let v = repo(&r, now());
     let h = &v["coordinators"][0]["handoff"];
-    assert_eq!(*h, json!({"agent": "claude", "other": "agy", "back": null, "last": null, "limit": null}));
+    assert_eq!(
+        *h,
+        json!({"agent": "claude", "other": "agy", "back": null, "last": null, "limit": null})
+    );
     let last = json!({"from": "claude", "to": "agy", "at": "2026-12-09T10:00:00-08:00", "how": "cold", "why": "its pane is gone"});
     let r = coordinating(
         json!({"coordinators": [{"id": "c1", "block": "blk1", "agent": "agy", "handoff": last}]}),
@@ -102,7 +108,10 @@ fn a_coordinators_handoff_names_its_agent_the_other_and_the_one_to_go_back_to() 
     );
     let v = repo(&r, now());
     let h = &v["coordinators"][0]["handoff"];
-    assert_eq!((h["agent"].as_str(), h["other"].as_str(), h["back"].as_str()), (Some("agy"), Some("claude"), Some("claude")));
+    assert_eq!(
+        (h["agent"].as_str(), h["other"].as_str(), h["back"].as_str()),
+        (Some("agy"), Some("claude"), Some("claude"))
+    );
     assert_eq!(h["last"], last);
 }
 
@@ -122,13 +131,35 @@ fn a_coordinator_is_at_a_limit_its_pane_says_or_one_in_force_for_what_it_runs_on
     assert_eq!(snap(claude.clone(), c1("idle", "")), Value::Null);
     let said = "You've hit your Fable limit · resets 3pm";
     let l = snap(claude.clone(), c1("idle", said));
-    assert_eq!((l["scope"].as_str(), l["screen"].as_bool()), (Some("fable"), Some(true)));
-    assert_eq!(snap(claude.clone(), c1("working", said)), Value::Null, "working: it's past it");
+    assert_eq!(
+        (l["scope"].as_str(), l["screen"].as_bool()),
+        (Some("fable"), Some(true))
+    );
+    assert_eq!(
+        snap(claude.clone(), c1("working", said)),
+        Value::Null,
+        "working: it's past it"
+    );
     let resets = "2099-01-01T00:00:00+00:00".to_string();
-    std::fs::write(&file, json!({"fable": {"at": "2026-12-09T09:00:00-08:00", "resets": resets, "text": said}}).to_string()).unwrap();
+    std::fs::write(
+        &file,
+        json!({"fable": {"at": "2026-12-09T09:00:00-08:00", "resets": resets, "text": said}}).to_string(),
+    )
+    .unwrap();
     let l = snap(claude, c1("idle", ""));
-    assert_eq!((l["scope"].as_str(), l["name"].as_str()), (Some("fable"), Some("Fable's limit")));
+    assert_eq!(
+        (l["scope"].as_str(), l["name"].as_str()),
+        (Some("fable"), Some("Fable's limit"))
+    );
     assert_eq!(l["resets"].as_str(), Some(resets.as_str()));
-    assert_eq!(snap(json!(["claude", "--model", "opus"]), c1("idle", "")), Value::Null, "Fable's limit holds no Opus coordinator");
-    assert_eq!(snap(json!(["agy"]), c1("idle", "")), Value::Null, "nor an Antigravity one");
+    assert_eq!(
+        snap(json!(["claude", "--model", "opus"]), c1("idle", "")),
+        Value::Null,
+        "Fable's limit holds no Opus coordinator"
+    );
+    assert_eq!(
+        snap(json!(["agy"]), c1("idle", "")),
+        Value::Null,
+        "nor an Antigravity one"
+    );
 }

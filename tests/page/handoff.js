@@ -1,16 +1,14 @@
-// A coordinator's Handoff: Hand off… in its chat's ⋯ and the choice in the strip; and a coordinator a usage limit
-// holds, said in its strip, on Mission's card and in the Usage limit panel, each with a cold handoff to the other agent.
+// A coordinator's Handoff, from its chat and where a usage limit holds it (docs/web.md).
 "use strict";
 const { fleet, iso, panels } = require("./data.js");
 
 const SLOW = { answer: { ok: true, running: true, act: "2.1" } };
 const HO = { agent: "claude", other: "agy", back: null, last: null, limit: null };
 const FABLE = { scope: "fable", name: "Fable's limit", resets: iso(-60), text: "You've hit your Fable limit" };
-/** The snapshot, with bullpen's c4 offering a handoff (`more` over HO). */
 const handing = (more = {}) => {
   const f = fleet();
   f.repos[0].coordinators[0].handoff = { ...HO, ...more };
-  f.repos[2].coordinators[0].handoff = { ...HO }; // lanternroom's c1 is gone: nothing to hand off
+  f.repos[2].coordinators[0].handoff = { ...HO };
   return f;
 };
 const texts = (s) => [...document.querySelectorAll(s)].map((e) => e.textContent);

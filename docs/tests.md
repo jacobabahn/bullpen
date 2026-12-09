@@ -106,6 +106,7 @@ python3 tests/page/run.py --page DIR      # another copy of web/src/page (a base
 | `panels` | Mission's panels: their switches and ✕, kept, a panel that's off never asked for, each panel drawn from the server's data, Keep and Drop, Check now |
 | `suggest` | the message Claude Code suggests: what shows it in the message box, takes it and puts it away |
 | `keys` | what each key does, the question, when letters do nothing, where the keyboard goes afterwards |
+| `handoff` | a coordinator's Hand off… in `⋯` and its choice in the strip; one a usage limit holds, in its strip, Mission's card and the Usage limit panel |
 | `header` | the header, `⋯`, the strip and the actions, toasts |
 | `hide` | the sidebar hidden and shown again: its buttons, `[` and ⌘K's row, the keyboard's place, kept with its width, the header's counts, the slide and reduced motion, a phone |
 | `order` | the order of the sidebar's sections: dragged, moved with keys, kept |

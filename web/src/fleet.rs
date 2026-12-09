@@ -197,11 +197,13 @@ fn chat(r: &RepoState, cid: &str) -> Value {
     chat
 }
 
-/// What a Handoff of coordinator cid offers: `{agent, other, back, last, limit}`, its
-/// limit null until `limits` reads it.
 fn handoff(r: &RepoState, cid: &str) -> Value {
     let list = bullpen_core::coordinators::list(&r.repo.cfg);
-    let entry = list.into_iter().find(|c| s(c, "id") == cid).cloned().unwrap_or_default();
+    let entry = list
+        .into_iter()
+        .find(|c| s(c, "id") == cid)
+        .cloned()
+        .unwrap_or_default();
     let agent = match s(&entry, "agent") {
         "agy" => "agy",
         _ => "claude",
@@ -217,18 +219,23 @@ fn handoff(r: &RepoState, cid: &str) -> Value {
     })
 }
 
-/// The usage limit that holds each coordinator now, in its `handoff.limit`: one its pane's
-/// state says it stopped at (`{scope, name, text, screen: true}`), else one in force in
-/// `file` for what the repository's coordinator command runs on (`{scope, name, resets, text}`).
 pub fn limits(v: &mut Value, file: &Path, at: Stamp) {
     let Some(repos) = v.get_mut("repos").and_then(Value::as_array_mut) else {
         return;
     };
     for r in repos {
-        let settings = r.get("settings").and_then(Value::as_object).cloned().unwrap_or_default();
+        let settings = r
+            .get("settings")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
         let runs = runs_of(&strs(&settings, "coordinator_cmd"));
         let held = holding(file, &runs, Some(at)).ok().flatten();
-        let cs = r.get_mut("coordinators").and_then(Value::as_array_mut).into_iter().flatten();
+        let cs = r
+            .get_mut("coordinators")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten();
         for c in cs {
             let limit = on_screen(c, &runs).or_else(|| held.as_ref().map(|(scope, l)| in_force(scope, l)));
             if let (Some(h), Some(limit)) = (c.get_mut("handoff"), limit) {

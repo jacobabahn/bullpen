@@ -203,7 +203,10 @@ pub fn refused_dirty(error: &str) -> bool {
 
 /// The actions that take seconds: they answer at once and end as a `done` event.
 pub fn slow(action: &str) -> bool {
-    matches!(action, "accept" | "drop" | "start" | "resume" | "tour" | "send" | "up" | "handoff")
+    matches!(
+        action,
+        "accept" | "drop" | "start" | "resume" | "tour" | "send" | "up" | "handoff"
+    )
 }
 
 /// Whom an action is for, from the snapshot: its repository's checkout, and a
@@ -418,22 +421,28 @@ pub fn command(action: &str, w: &Whose, body: &Value) -> Result<Vec<String>, Str
         ("up", Some(_)) => up(None),
         ("up", None) => return Err(format!("{id} is a task: up starts a coordinator")),
         ("handoff", Some(_)) => handoff(id, body)?,
-        ("handoff", None) => return Err(format!("{id} is a task: a handoff hands a coordinator to another agent")),
+        ("handoff", None) => {
+            return Err(format!(
+                "{id} is a task: a handoff hands a coordinator to another agent"
+            ))
+        }
         (a, Some(_)) if ACTIONS.contains(&a) => return Err(format!("{id} is a coordinator: it can't be {}", done(a))),
         (a, _) => return Err(format!("{a} isn't something the page does")),
     };
     Ok(args)
 }
 
-/// `bullpen handoff --coordinator ID`, to the agent the body names (`claude`, `agy`, or
-/// `back`), with `--fresh` and `--cold` when it says so.
 fn handoff(id: String, body: &Value) -> Result<Vec<String>, String> {
     let mut v = vec!["handoff".to_string(), "--coordinator".into(), id];
     match body["agent"].as_str().unwrap_or("") {
         "back" => v.push("--back".into()),
         a @ ("claude" | "agy") => v.extend(["--agent".into(), a.into()]),
         "" => return Err("a handoff needs an agent: claude, agy, or back".into()),
-        a => return Err(format!("{a} isn't an agent a coordinator can be handed to: claude or agy")),
+        a => {
+            return Err(format!(
+                "{a} isn't an agent a coordinator can be handed to: claude or agy"
+            ))
+        }
     }
     for flag in ["fresh", "cold"] {
         if body[flag].as_bool() == Some(true) {

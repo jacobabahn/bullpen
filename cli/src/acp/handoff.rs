@@ -1,6 +1,6 @@
 //! A coordinator handed to another agent (docs/handoff.md) keeps its one T3 thread: the
 //! same ID, the same thread, the same group, so the workers' threads still land beside it.
-//! What changes is the conversation the mirror reads, so the thread shows the handoff:
+//! What changes is the conversation the mirror reads, so the thread shows the handoff.
 //!
 //! - `begin`, before the new agent starts, holds the coordinator's lock (`t3-c1.lock`, as a
 //!   mirror job does), so no job sends the new agent's turns before the handoff is noted,
@@ -154,10 +154,19 @@ pub fn flush(run: &mut Run, id: &str) -> bool {
             let from = reached.iter().rev().find(|(p, _)| *p == path).map(|(_, o)| *o);
             let mut r = Reader::new(&path, from.unwrap_or_else(|| cursor.in_file(&path)));
             let _ = r.read();
-            let done: Vec<_> = r.split().0.iter().filter(|t| t.end.is_some_and(|end| end <= upto)).cloned().collect();
+            let done: Vec<_> = r
+                .split()
+                .0
+                .iter()
+                .filter(|t| t.end.is_some_and(|end| end <= upto))
+                .cloned()
+                .collect();
             if let Some(end) = done.last().and_then(|t| t.end) {
                 let who = agent_name(s(h, "from"));
-                run.note(&format!("before-{n}"), &format!("_Before the handoff, {who} ({}):_", turns(done.len())));
+                run.note(
+                    &format!("before-{n}"),
+                    &format!("_Before the handoff, {who} ({}):_", turns(done.len())),
+                );
                 for t in &done {
                     run.missed(t);
                 }

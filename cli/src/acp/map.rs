@@ -2,9 +2,8 @@
 //! agent with a thread (a task's ID, or a coordinator's), the T3 session `bullpen acp`
 //! bound to it (`session`), its thread (`thread`), and the cursor: the transcript T3 has
 //! seen and how far (`transcript`, `offset`), moved only forward, when a stream ends at a
-//! turn's end. A coordinator handed to another agent (docs/handoff.md) changes
-//! conversation, and may come back to one it had: the cursor of each conversation it left
-//! is kept (`cursors`, by transcript, the last KEPT), so each goes on from where T3 saw it. The mirror notes the turn it last sent (`sent`, the offset that turn
+//! turn's end; a coordinator's handoff keeps the last KEPT it left (`cursors`, docs/acp.md).
+//! The mirror notes the turn it last sent (`sent`, the offset that turn
 //! starts at) and the last catch-up (`caught_up`, the offset it reached), so it sends each
 //! once. Several `bullpen acp` processes and mirror jobs write it at once: each change
 //! reads it again under `t3.lock` and sets only its own fields (ADR 0001). A mirror job
@@ -132,7 +131,9 @@ impl Cursor {
         Cursor {
             transcript: PathBuf::from(s(entry, "transcript")),
             offset: entry.get("offset").and_then(Value::as_u64).unwrap_or(0),
-            kept: kept.filter_map(|(p, o)| Some((PathBuf::from(p), o.as_u64()?))).collect(),
+            kept: kept
+                .filter_map(|(p, o)| Some((PathBuf::from(p), o.as_u64()?)))
+                .collect(),
         }
     }
 

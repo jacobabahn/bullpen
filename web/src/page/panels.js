@@ -3,8 +3,7 @@
 // each has its ✕; which are off is kept in this browser. Only those on are asked for: the
 // stream names them (`panels=`) and the server sends them as `mission` events (docs/web.md,
 // The panels' data). Keep and Drop on a backlog item that asks run `bullpen later`, and
-// Clear on a usage limit in force, asked first, `bullpen limit --clear`; a coordinator a limit
-// holds has a line under it, with a cold handoff to the other agent (handoff.js).
+// Clear on a usage limit in force, asked first, `bullpen limit --clear`.
 "use strict";
 
 const PANELS = [
@@ -96,7 +95,6 @@ function limitPanel(d) {
   ]];
 }
 
-/** A coordinator a limit holds: its words, and a cold handoff to the other agent (handoff.js). */
 function heldLine(r) {
   const ho = handoffOf(r), said = (d) => `${r.id} in ${r.repo} (${agentName(ho.agent)}) ${d}`;
   const at = ho.limit.screen ? said(`stopped at ${ho.limit.name}: its pane says so.`) : said(`is held by ${ho.limit.name}.`);

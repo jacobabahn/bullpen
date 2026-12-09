@@ -240,8 +240,6 @@ pub fn lit(t: &[char], i: usize, word: &str) -> Option<usize> {
     here.iter().zip(word.chars()).all(|(&c, p)| ci(c, p)).then_some(i + n)
 }
 
-/// What an agent's command runs on, for whom a limit holds: Antigravity and its model, or
-/// Claude Code and its model where its command takes one.
 pub fn runs_of(cmd: &[String]) -> Runs {
     match is_antigravity(cmd) {
         true => Runs::Agy(model_in(cmd)),

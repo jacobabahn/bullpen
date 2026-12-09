@@ -1,7 +1,7 @@
 //! `handoff`: swap a coordinator between agents in place (docs/handoff.md). It keeps its
 //! ID, its place in the layout (the new agent's pane is split off the outgoing one, which
 //! then closes), its tasks, news cursor, board, chief routing and T3 thread, all of which go
-//! by the ID (its T3 thread shows the handoff: acp/handoff.rs). The outgoing agent writes `handoff.md` (graceful), or bullpen does from its
+//! by the ID (acp/handoff.rs). The outgoing agent writes `handoff.md` (graceful), or bullpen does from its
 //! state (cold: note.rs). The new agent resumes its own conversation of this coordinator
 //! when it had one, told what changed while it was away (away.rs), else starts anew with
 //! the guide and handoff.md.

@@ -1,29 +1,19 @@
-// A coordinator's Handoff (docs/handoff.md; docs/web.md, Handing a coordinator off): `bullpen
-// handoff`, which swaps the agent a coordinator runs in place. Its chat's ⋯ has Hand off…,
-// which opens the choice in the strip: to the other agent (Back to it, when that's where the
-// last handoff came from), or anew with the agent it has, each with New conversation and
-// Cold as switches. A coordinator that a usage limit holds (the snapshot's `handoff.limit`)
-// has that strip by itself, Cold on, as the way on; and Mission's card and its Usage limit
-// panel have one press for it, a cold handoff to the other agent, asked first in its line.
+// A coordinator's Handoff: docs/web.md, Handing a coordinator off.
 "use strict";
 
 const AGENT = { claude: "Claude Code", agy: "Antigravity" };
 const handoff = {
-  open: "", // "repo/id" whose chat strip has the choice, from ⋯
-  asking: "", // "repo/id where" asked in Mission's card or the Usage limit panel
-  flags: {}, // "repo/id" -> {fresh, cold}, as switched in its strip
+  open: "",
+  asking: "",
+  flags: {},
 };
 
-/** What a coordinator's Handoff offers ({agent, other, back, last, limit}), from its row; null for anything else. */
 const handoffOf = (r) => (r && r.kind === "coordinator" && r.coord && r.coord.handoff) || null;
 const agentName = (a) => AGENT[a] || a;
-/** To the other agent: `back` when the last handoff came from it. */
 const toOther = (ho) => (ho.back === ho.other ? "back" : ho.other);
 const otherLabel = (ho) => `${ho.back === ho.other ? "Back to" : "To"} ${agentName(ho.other)}`;
-/** "off to Antigravity", or "back to Claude Code". */
 const handWords = (ho) => `${ho.back === ho.other ? "back" : "off"} to ${agentName(ho.other)}`;
 
-/** Its limit, in words: "At Fable's limit, resets 3:00 PM", or what its pane says. */
 function limitSays(l) {
   const when = l.resets ? `, resets ${clock(l.resets)}` : l.screen ? ": its pane says so" : "";
   return `At ${l.name}${when}`;
@@ -34,15 +24,13 @@ function flagsOf(r) {
   return handoff.flags[k] || { fresh: false, cold: !!(ho && ho.limit) };
 }
 
-/** ⋯'s Hand off…: the choice in the strip. */
 function openHandoff(sel) {
   handoff.open = keyOfTask(sel);
   drawHead();
-  const to = [...document.querySelectorAll("#strip [data-ho]")].pop(); // to the other agent
+  const to = [...document.querySelectorAll("#strip [data-ho]")].pop();
   if (to) to.focus();
 }
 
-/** The strip of a coordinator's chat: the choice, when ⋯ opened it or a limit holds it; else "". */
 function handoffStrip(r) {
   const ho = handoffOf(r), k = keyOfTask(r), busy = runningOn(r) === "handoff";
   if (!ho || r.status === "gone" || (handoff.open !== k && !ho.limit && !busy)) return "";
@@ -64,8 +52,6 @@ function handoffStrip(r) {
     h("div", { class: "strip-words" }, words), h("div", { class: "strip-acts" }, acts));
 }
 
-/** One press, where a limit holds it (Mission's card, the Usage limit panel): a cold
- * handoff to the other agent, asked first in its line. `where` tells the two apart. */
 function handoffBtn(r, where) {
   const ho = handoffOf(r);
   if (!ho || !ho.limit || r.status === "gone") return "";
@@ -78,7 +64,6 @@ function handoffBtn(r, where) {
   return box(btn(`Hand ${handWords(ho)}`, "ask", "ghost"));
 }
 
-/** The coordinators a limit holds now, from the snapshot. */
 const atLimit = () => rows.filter((r) => { const ho = handoffOf(r); return ho && ho.limit && r.status !== "gone"; });
 
 function handOff(sel, body) {

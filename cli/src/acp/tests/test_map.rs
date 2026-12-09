@@ -36,9 +36,17 @@ fn a_change_keeps_what_others_wrote_and_the_cursor_only_moves_on() {
     let other = Cursor::at(Path::new("/x/b.jsonl"), 5);
     advance(&r, "BP-1", &other);
     let now = Cursor::of(&entry(&r, "BP-1"));
-    assert_eq!((now.transcript.as_path(), now.offset), (Path::new("/x/b.jsonl"), 5), "a new conversation starts its own cursor");
+    assert_eq!(
+        (now.transcript.as_path(), now.offset),
+        (Path::new("/x/b.jsonl"), 5),
+        "a new conversation starts its own cursor"
+    );
     assert_eq!(now.in_file(Path::new("/x/b.jsonl")), 5);
-    assert_eq!(now.in_file(Path::new("/x/a.jsonl")), 40, "and the one it left keeps its own");
+    assert_eq!(
+        now.in_file(Path::new("/x/a.jsonl")),
+        40,
+        "and the one it left keeps its own"
+    );
     assert_eq!(now.in_file(Path::new("/x/c.jsonl")), 0);
 }
 
@@ -50,7 +58,11 @@ fn a_conversation_come_back_to_goes_on_from_its_own_cursor_and_a_late_run_moves_
     advance(&r, "c1", &Cursor::at(b, 7));
     advance(&r, "c1", &Cursor::at(a, 30));
     let c = Cursor::of(&entry(&r, "c1"));
-    assert_eq!((c.in_file(a), c.in_file(b)), (40, 7), "behind its own cursor: nothing moves");
+    assert_eq!(
+        (c.in_file(a), c.in_file(b)),
+        (40, 7),
+        "behind its own cursor: nothing moves"
+    );
     advance(&r, "c1", &Cursor::at(a, 90));
     let c = Cursor::of(&entry(&r, "c1"));
     assert_eq!((c.transcript.as_path(), c.in_file(a), c.in_file(b)), (a, 90, 7));

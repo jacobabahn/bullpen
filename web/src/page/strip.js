@@ -1,6 +1,6 @@
 // The strip above the message box: what there is to decide about the task that's open, and where it stands, when
 // there's something to do (it's ready, finished, in review, stopped or queued); its Accept and Drop ask in place
-// (confirm.js). A coordinator's is its Handoff's, when there's one to choose (handoff.js). The prompt cards are the chat's (cards.js), so a task that needs you has none; Open in Rex is in
+// (confirm.js). The prompt cards are the chat's (cards.js), so a task that needs you has none; Open in Rex is in
 // the header's ⋯ (head.js).
 "use strict";
 

@@ -173,8 +173,14 @@ fn a_handoff_hands_a_coordinator_to_the_agent_named_or_back_fresh_and_cold_as_as
         run(json!({"agent": "claude", "fresh": true, "cold": false})),
         args(&["handoff", "--coordinator", "c1", "--agent", "claude", "--fresh"])
     );
-    assert_eq!(run(json!({"agent": "back"})), args(&["handoff", "--coordinator", "c1", "--back"]));
-    assert_eq!(run(json!({})), Err("a handoff needs an agent: claude, agy, or back".into()));
+    assert_eq!(
+        run(json!({"agent": "back"})),
+        args(&["handoff", "--coordinator", "c1", "--back"])
+    );
+    assert_eq!(
+        run(json!({})),
+        Err("a handoff needs an agent: claude, agy, or back".into())
+    );
     assert_eq!(
         run(json!({"agent": "--fresh"})),
         Err("--fresh isn't an agent a coordinator can be handed to: claude or agy".into())

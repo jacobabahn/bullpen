@@ -511,7 +511,7 @@ one line and checks nothing.
   conversation for a swap back (`without_cursor_per_conversation`), and every coordinator
   run showing a pending handoff first (`without_runs_flush`: a turn's run queued before the
   swap and run after it showed the new agent's turn above the line). Coordinators aren't
-  traced: `spock.rs` traces tasks; `tests/test_acp.py`'s `HandoffTest` and
+  traced: `spock.rs` traces tasks; `tests/test_acp_handoff.py` and
   `cli/src/acp/tests/test_handoff.rs` cover the code.
 - **Antigravity agents** go through the same steps. Their hook is one more way a mirror
   job starts, and their wait for a turn's first step comes before the job holds its
