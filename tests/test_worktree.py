@@ -1,5 +1,6 @@
 """Worktree setup and teardown."""
 
+import difflib
 import json
 import os
 import re
@@ -247,6 +248,20 @@ class FooterTest(BullpenTest):
         self.assertIn("Run the full suite\n  once, right before `ready`", foot)
         self.assertIn("Wait for long commands in the\n  foreground.", foot)
         self.assertIn(' later "<a short title>"`', foot)  # the backlog line
+
+    def test_a_repos_verify_skill_adds_one_line_and_a_repo_without_one_nothing(self):
+        def foot(tid):
+            t = self.show(tid)
+            return self.footer(tid).replace(t["worktree"], "WT").replace(t["branch"], "BR").replace(tid, "ID")
+        without = foot(self.start_task())
+        self.commit_on_main(".claude/skills/verify-app/SKILL.md", "---\nname: check-app\n---\n\n# Check the app\n")
+        tid = self.bp("add", "Fix the thing", "--brief", "Make it work.").stdout.strip()
+        self.bp("start", tid)
+        changed = [l for l in difflib.ndiff(without.splitlines(), foot(tid).splitlines()) if l[:2] in ("+ ", "- ")]
+        self.assertEqual(len(changed), 1, changed)
+        self.assertTrue(changed[0].startswith("+ - "), changed)
+        self.assertIn("`check-app` (`.claude/skills/verify-app/SKILL.md`)", changed[0])
+        self.assertNotIn("verify-", without)
 
 
 class TellTest(BullpenTest):

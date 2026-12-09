@@ -207,6 +207,13 @@ def model_wanted(everything=False, ref=None):
     return any(p.startswith("cli/src/acp/") for p in affected.changed(ROOT, commit))
 
 
+def nudge(ref=None):
+    """`try it live: <map>` for each feature map of the verify skill the change touches."""
+    commit = affected.base(ROOT, ref)
+    found = affected.maps(affected.changed(ROOT, commit)) if commit else []
+    return [f"try it live: {m}" for m in found if (ROOT / m).is_file()]
+
+
 def main(args):
     units = affected.Units()
     wanted, why = plan(units, args.all, args.base)
@@ -216,6 +223,8 @@ def main(args):
     known = {} if args.all else passed()
     todo = {u for u in wanted if known.get(u) != before[u]}
     print(said(units, wanted, todo, why), flush=True)
+    for line in nudge(args.base):
+        print(line, flush=True)
     if not todo:
         return 0
     modules = [m for m in units.modules if m in todo]

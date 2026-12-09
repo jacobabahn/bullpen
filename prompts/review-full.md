@@ -7,7 +7,7 @@ Start with `git -C {worktree} log --oneline {base_ref}..HEAD` and
 2. Is it correct? Look for bugs, missed cases and broken behaviour. Read the code,
    and where it's feasible and safe drive the real program, command or page as a
    user would and read back the state that results (never the person's live Rex
-   sessions, panes or T3 threads, nor a scratch Rex server).
+   sessions, panes or T3 threads, nor a scratch Rex server).{verify}
 3. Does it follow the repository's conventions (the rules above if any, AGENTS.md,
    CLAUDE.md, the code around it), with tests where the repo has them? Tests should
    check what the brief asks from outside (return values, error kinds, state read

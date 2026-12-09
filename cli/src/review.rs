@@ -591,6 +591,7 @@ pub fn start_review(repo: &Repo, t: &mut Obj, base_ref: &str, rebase: Option<Vec
         ("rules", review_rules(repo, t)?),
         ("why", why.clone().unwrap_or_default()),
         ("brief_changed", crate::brief::changed_since(t, prev.as_ref())),
+        ("verify", crate::verify_skill::brief_line(Path::new(&wt), "   ")),
     ];
     if let Some(sent) = &sent {
         let (since, diff) = since_last(&wt, base_ref, sent)?;

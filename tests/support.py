@@ -631,11 +631,15 @@ class BullpenTest(unittest.TestCase):
 
     def commit_hook(self, name, text):
         """Commit .bullpen/<name>.sh on main and push it: the task's base."""
-        d = self.repo / ".bullpen"
-        d.mkdir(exist_ok=True)
-        (d / f"{name}.sh").write_text(text)
+        self.commit_on_main(f".bullpen/{name}.sh", text)
+
+    def commit_on_main(self, path, text):
+        """Commit a file on main and push it: the base of the tasks started after."""
+        f = self.repo / path
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
         sh("git", "-C", str(self.repo), "add", ".")
-        sh("git", "-C", str(self.repo), "commit", "-qm", f"Add {name}")
+        sh("git", "-C", str(self.repo), "commit", "-qm", f"Add {path}")
         sh("git", "-C", str(self.repo), "push", "-q", "origin", "main")
 
     def news_log(self):

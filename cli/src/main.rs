@@ -93,6 +93,7 @@ mod triage;
 mod turn;
 mod typing;
 mod up;
+mod verify_skill;
 mod watcher;
 mod web;
 mod whose_pane;

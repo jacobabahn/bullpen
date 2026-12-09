@@ -1,5 +1,6 @@
 """Cheaper review: kept approvals, follow-up rounds, light reviews."""
 
+import difflib
 import json
 import subprocess
 import time
@@ -162,6 +163,23 @@ class ReviewTest(BullpenTest):
         self.ready("BP-3")
         r = self.show("BP-3")["review"]
         self.assertEqual((r["kind"], r["why"]), ("light", "set for BP-3"))
+
+    def test_a_full_review_names_the_repos_verify_skill_in_one_line_and_none_adds_nothing(self):
+        def full_review(tid):
+            self.commit_file(tid, "prompts/worker.md", "Be careful.\n")
+            self.ready(tid)
+            self.assertEqual(self.show(tid)["review"]["kind"], "full")
+            t = self.show(tid)
+            return self.review_prompt(tid, 1).replace(t["worktree"], "WT").replace(t["branch"], "BR").replace(tid, "ID")
+        without = full_review(self.start_task())
+        self.commit_on_main(".agents/skills/verify-site/SKILL.md", "# Verify the site\n")
+        self.bp("add", "Fix the thing", "--brief", "Make it work.")
+        self.bp("start", "BP-2")
+        changed = [l for l in difflib.ndiff(without.splitlines(), full_review("BP-2").splitlines())
+                   if l[:2] in ("+ ", "- ")]
+        self.assertEqual(len(changed), 1, changed)
+        self.assertIn("`verify-site` (`.agents/skills/verify-site/SKILL.md`)", changed[0])
+        self.assertNotIn("verify-", without)
 
     def test_a_bigger_change_gets_a_full_review(self):
         self.bp("config", "--light-review-lines", "40")

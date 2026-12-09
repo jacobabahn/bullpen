@@ -372,8 +372,16 @@ fn footer(repo: &Repo, t: &Obj) -> Res<String> {
         ("root", repo.root_str().to_string()),
         ("agent", agent_name(repo).to_string()),
         ("briefs", repo.dir.join("briefs").display().to_string()),
+        ("verify", crate::verify_skill::brief_line(&checkout(repo, t), "- ")),
     ];
     Ok(py_format(&text, &fields))
+}
+
+fn checkout(repo: &Repo, t: &Obj) -> std::path::PathBuf {
+    match s(t, "worktree") {
+        "" => repo.root.clone(),
+        wt => wt.into(),
+    }
 }
 
 /// str.format with named fields: {name} filled in, {{ and }} as { and }.

@@ -31,6 +31,8 @@
   `BULLPEN_STATE`, `XDG_CONFIG_HOME` and `BULLPEN_REX` in a scratch folder, all three: with
   one missing it writes the person's own state, settings or panes. Stop only what you
   started, by its process ID: no `pkill` by name.
+- To try a change live, use `.claude/skills/verify-bullpen/` and cite its evidence folder in
+  the summary. A reviewer re-drives the matching map when the summary gives no read-back proof.
 - Never run or test against the main checkout (`~/dev/bullpen`): it is the bullpen that is
   running you. To compare with the code before your change, make a detached worktree at your
   merge-base and remove it afterwards.

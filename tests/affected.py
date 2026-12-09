@@ -73,6 +73,20 @@ ROWS = [
 ]
 OWN_WORKSPACES = ("desktop/",)
 
+FEATURES = ".claude/skills/verify-bullpen/features/"
+MAPS = [("cli/", "task-lifecycle.md"), ("cli/src/acp/", "t3-acp.md"), ("board/", "board.md"), ("web/", "web.md")]
+
+
+def maps(paths):
+    """The verify skill's feature maps a change to these paths can be tried live with: for
+    each path the longest folder of MAPS it is in, in the table's order."""
+    found = set()
+    for path in paths:
+        fits = [m for m in MAPS if path.startswith(m[0])]
+        if fits:
+            found.add(max(fits, key=lambda m: len(m[0]))[1])
+    return [FEATURES + name for _, name in MAPS if name in found]
+
 
 def row(path):
     """The table's row for a path, or None. A crate's own Cargo.toml is the workspace's."""

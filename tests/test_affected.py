@@ -50,6 +50,18 @@ class TableTest(unittest.TestCase):
                     for pattern in modules:
                         self.assertTrue(any(affected.fnmatch(m, pattern) for m in self.py), pattern)
 
+    def test_a_change_names_the_feature_maps_of_the_areas_it_touches(self):
+        def maps(*paths):
+            return [p.removeprefix(affected.FEATURES) for p in affected.maps(paths)]
+        self.assertEqual(maps("cli/src/acp/tidy.rs"), ["t3-acp.md"])
+        self.assertEqual(maps("web/src/page/app.js", "board/src/ui.rs", "cli/src/main.rs", "cli/src/run.rs"),
+                         ["task-lifecycle.md", "board.md", "web.md"])
+        self.assertEqual(maps("docs/acp.md", "core/src/lib.rs", "tests/test_acp.py", "draw/src/lib.rs"), [])
+
+    def test_each_feature_map_is_there(self):
+        for path in affected.maps([area for area, _ in affected.MAPS]):
+            self.assertTrue((ROOT / path).is_file(), path)
+
     def test_a_path_it_does_not_know_affects_everything(self):
         for path in ("new-thing", "docs", "bin/new-script", "tests/test_data/x.json", "tests/fixtures/other/a.txt",
                      "rust-toolchain.toml", ".cargo/config.toml", "newcrate/src/main.rs"):
@@ -332,6 +344,17 @@ class RunTest(Repo):
         ran, said = self.go()
         self.assertEqual(ran, set())
         self.assertRegex(said, r"^nothing changed since \w{7}\. Nothing to run\n$")
+
+    def test_a_change_to_an_area_with_a_feature_map_says_to_try_it_live(self):
+        self.write({"web/src/main.rs": "x"})
+        self.assertNotIn("try it live", self.go()[1])
+        self.write({affected.FEATURES + "web.md": "# bullpen web\n"})
+        said = self.go()[1]
+        self.assertIn("\ntry it live: .claude/skills/verify-bullpen/features/web.md\n", said)
+        self.assertEqual(said.count("try it live"), 1)
+        self.git("checkout", "-q", "--", "web/src/main.rs")
+        self.write({"docs/news.md": "y"})
+        self.assertNotIn("try it live", self.go()[1])
 
     def test_a_pass_is_not_run_twice(self):
         self.write({"web/src/page/app.js": "x"})

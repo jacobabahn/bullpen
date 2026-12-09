@@ -38,7 +38,7 @@ pull request, or your local branch when the repo has no remote).
 - Check your change live where it's feasible and safe: drive the real program, command
   or page as a user would and read back the state that results, not only fakes or a
   static screenshot. Never in the person's live Rex sessions, panes or T3 threads, and
-  never on a scratch Rex server of your own.
+  never on a scratch Rex server of your own.{verify}
 - Derive tests from the brief and test what can be seen from outside: return values,
   error kinds, state read back, effects. Don't mirror the code or assert on wording
   that may change.
