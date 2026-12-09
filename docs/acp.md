@@ -246,7 +246,9 @@ marker is yours, and is typed to the agent.
   marks its entry in `t3.json` (`settle`), and a job settles the thread. Holding the
   agent's lock, it first sends the turns the thread hasn't shown, as a catch-up, then
   waits up to a minute for that run and any other to end, and settles the thread naming
-  its latest run (`expectedLatestRunId`), so T3 refuses if another started since. Until
+  its latest run (`expectedLatestRunId`), so T3 refuses if another started since. A
+  settle T3 didn't take says why in the repository's `t3.log`, as a group miss does
+  (no T3 server, no token, T3's RPC failed or refused). Until
   it's settled (`settled`) the sweep tries again each time, so a task ended while T3
   was away is caught up and settled when it's back. Only tasks that end with `t3_view`
   on are settled: the mirror sends an ended task's thread nothing of its own, so
