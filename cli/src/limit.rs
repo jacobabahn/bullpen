@@ -112,7 +112,7 @@ pub fn limit_hit(repo: &Repo, t: &mut Obj, who: &str, block: &str, state: &str, 
     let msg = strip(msg);
     let seen = t.get("limit_seen").and_then(Value::as_str).map(String::from);
     let found = match agy {
-        true => crate::limit_agy::found(repo, t, who, (&session, block), state, msg, seen.as_deref())?,
+        true => crate::limit_agy::found(repo, t, who, (&session, block), state, seen.as_deref())?,
         false => limit_text(&session, block, state, msg, seen.as_deref())?.map(|text| {
             let text = clip(&text, 200);
             let scope = scope_of(&text, agent_model(repo, t, who).as_deref());

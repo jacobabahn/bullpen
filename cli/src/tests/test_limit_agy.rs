@@ -53,3 +53,27 @@ fn its_footer_names_its_model() {
     assert_eq!(footer_model(flash).as_deref(), Some("Gemini 3.8 Flash"));
     assert_eq!(footer_model("? for shortcuts\n"), None);
 }
+
+#[test]
+fn only_a_line_that_is_one_of_its_errors_says_a_limit_on_its_screen() {
+    let screen = |l: &str| format!("  {l}\n\n────────\n>\n────────\n? for shortcuts      Gemini 4 Neon · high\n");
+    for error in [
+        "Error: You have exhausted your quota on this model.",
+        "You have exhausted your quota on this model.",
+        "5-hour usage limit reached",
+    ] {
+        assert_eq!(
+            on_screen(&screen(error)).as_deref().map(|t| t.starts_with(error)),
+            Some(true),
+            "{error}"
+        );
+    }
+    for quoted in [
+        "I made it read errors like You have exhausted your quota on this model.",
+        "Detecting usage limit reached",
+        "out of quota, and Resource has been exhausted.",
+        "Errors are fine here.",
+    ] {
+        assert_eq!(on_screen(&screen(quoted)), None, "{quoted}");
+    }
+}

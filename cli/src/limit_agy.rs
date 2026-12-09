@@ -1,10 +1,12 @@
 //! Antigravity's (`agy`) usage limits, for limit.rs's `limit_hit`: what its turn ended with
-//! (the error its conversation ends with, else the record's message, else the last lines of
-//! its screen) said in its own words (agy 1.5.27: "You have exhausted your quota on this
+//! (the error its conversation ends with, else, for a turn that failed or went idle, a line
+//! of the last of its screen that is one of its errors: "Error: ..." or one of its own
+//! sentences whole, `ERRORS`, as its answer may quote them; never Rex's message for its pane,
+//! which is the name it gave its task) said in its own words (agy 1.5.27: "You have exhausted your quota on this
 //! model.", "5-hour usage limit reached", a 429's "Resource has been exhausted"), the model
 //! it holds (the agent's own `--model`, else the one its footer names), and when it resets
 //! ("reset after 2h31m14s", "try again in a minute", "until <time>", else a rolling 5-hour
-//! limit's 5 hours). docs/limits.md (Antigravity's limits) has what was seen and what wasn't.
+//! limit's 5 hours). docs/usage-limit.md (Antigravity's limits) has what was seen and what wasn't.
 
 use crate::limit::{limit_reset, Hit, LIMIT_STATES};
 use crate::rex::{has_filled_lines, read_enough, Format, Read};
@@ -27,6 +29,15 @@ const SAYS: [&str; 7] = [
     "resource_exhausted",
     "experiencing high traffic",
 ];
+const ERRORS: [&str; 6] = [
+    "error",
+    "you have exhausted your",
+    "5-hour usage limit reached",
+    "5-hour third-party usage limit reached",
+    "our servers are experiencing high traffic",
+    "resource has been exhausted",
+];
+const SCREEN_STATES: [&str; 2] = ["error", "idle"];
 const LINES: usize = 15;
 const ROLLING: &str = "5-hour";
 const AFTER: [&str; 6] = [
@@ -43,15 +54,7 @@ pub fn says_limit(text: &str) -> bool {
     SAYS.iter().any(|w| lower.contains(w))
 }
 
-pub fn found(
-    repo: &Repo,
-    t: &Obj,
-    who: &str,
-    pane: (&str, &str),
-    state: &str,
-    msg: &str,
-    seen: Option<&str>,
-) -> Res<Option<Hit>> {
+pub fn found(repo: &Repo, t: &Obj, who: &str, pane: (&str, &str), state: &str, seen: Option<&str>) -> Res<Option<Hit>> {
     if !LIMIT_STATES.contains(&state) {
         return Ok(None);
     }
@@ -64,9 +67,8 @@ pub fn found(
         check: false,
     };
     let screen = read_enough(session, block, how, |s| has_filled_lines(s, LINES))?.stdout;
-    let text = ended
-        .or_else(|| says_limit(msg).then(|| msg.to_string()))
-        .or_else(|| on_screen(&screen));
+    let read = SCREEN_STATES.contains(&state);
+    let text = ended.or_else(|| on_screen(&screen).filter(|_| read));
     let Some(text) = text
         .map(|t| clip(&squash(&t), 200))
         .filter(|t| Some(t.as_str()) != seen)
@@ -118,7 +120,11 @@ fn on_screen(screen: &str) -> Option<String> {
         .filter(|l| !l.is_empty())
         .collect();
     let lines = &lines[lines.len().saturating_sub(LINES)..];
-    let at = lines.iter().rposition(|l| says_limit(l))?;
+    let is_error = |l: &&str| {
+        let lower = l.to_lowercase();
+        ERRORS.iter().any(|e| lower.starts_with(e)) && says_limit(l)
+    };
+    let at = lines.iter().rposition(is_error)?;
     Some(lines[at..(at + 2).min(lines.len())].join(" "))
 }
 

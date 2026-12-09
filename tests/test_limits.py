@@ -140,10 +140,10 @@ class AntigravityLimitTest(BullpenTest):
         self.bp("start", tid, *args)
         return tid
 
-    def stops(self, tid, said, model="Gemini 4 Neon"):
+    def stops(self, tid, said, model="Gemini 4 Neon", state="error", msg=""):
         screen = f"  {said}\n\n{self.RULE}\n>\n{self.RULE}\n? for shortcuts      {model} · high\n"
         (self.fake / f"screen_{self.block(tid)}").write_text(screen)
-        self.bp("_event", self.block(tid), "error", "", "")
+        self.bp("_event", self.block(tid), state, "", msg)
 
     def conversation(self, tid, steps):
         argv = self.made()[-1]["options"]["command"]
@@ -198,3 +198,15 @@ class AntigravityLimitTest(BullpenTest):
         self.stops(tid, "Something else went wrong.")
         self.assertNotIn("limit", self.show(tid))
         self.assertFalse(self.limit_file().exists())
+
+    def test_a_turn_that_only_names_or_quotes_its_limit_words_isnt_at_a_limit(self):
+        tid = self.start(title="Detect usage limit reached")
+        answer = ("  I made bullpen read agy's errors, like You have exhausted your quota on this model.\n"
+                  "  and 5-hour usage limit reached, out of quota, and Resource has been exhausted.")
+        for state in ("done", "idle", "error"):
+            self.stops(tid, answer, state=state, msg="Detecting usage limit reached")
+            self.assertNotIn("limit", self.show(tid), state)
+        self.assertFalse(self.limit_file().exists())
+        self.stops(tid, "Error: You have exhausted your quota on this model.", state="done")
+        self.assertFalse(self.limit_file().exists(), "a turn that finished isn't read off its screen")
+

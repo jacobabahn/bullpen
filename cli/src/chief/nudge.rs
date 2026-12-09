@@ -3,9 +3,10 @@
 //! types the coordinator a reminder to answer with `say --chief`, and the chief hears that
 //! it did (`chief-nudge`). Quiet is from the latest of its pane's idle (or error, or a
 //! shell of its own running), the last turn's end its Stop hook saw, and its conversation's
-//! last write. An Antigravity pane says it works while its `news --wait` runs, so one that
-//! says it works is quiet only on a message it had a turn end after: one that is still in
-//! the turn the message started never is. The watcher's `check --fix --all-repos` looks,
+//! last write. Rex says an Antigravity pane works while its `news --wait` runs, and its state
+//! is idle or a shell of its own then only where its screen says its turn ended
+//! (host/rex.rs); so one still said to work is quiet only on a message it had a turn end
+//! after: one that is still in the turn the message started never is. The watcher's `check --fix --all-repos` looks,
 //! every 3 minutes.
 
 use super::waits::{self, Asked};

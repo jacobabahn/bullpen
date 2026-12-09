@@ -5,7 +5,7 @@
 //! every Claude agent. No Claude limit holds an Antigravity agent, nor an Antigravity one a
 //! Claude agent: Antigravity's are "antigravity", or "antigravity:<model>" for one model of its
 //! ("antigravity:gemini-4-neon", whatever its effort), held by the agents on it and those that
-//! name no model, whose model isn't known (docs/limits.md). A file of the old
+//! name no model, whose model isn't known (docs/usage-limit.md). A file of the old
 //! form, one limit with no scope, is read as global. `start`, the queue and the waiters
 //! go by it, and so does bullpen web's Usage limit panel.
 
@@ -42,7 +42,8 @@ pub fn agy_scope(model: Option<&str>) -> String {
 }
 
 pub fn agy_family(model: &str) -> String {
-    let slug = model
+    let named = model.split('(').next().unwrap_or("").replace('.', " ");
+    let slug = named
         .trim()
         .to_ascii_lowercase()
         .split_whitespace()

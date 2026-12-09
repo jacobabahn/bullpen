@@ -99,6 +99,11 @@ fn an_antigravity_models_limit_holds_its_agents_whatever_their_effort_and_those_
     let neon = agy_scope(Some("Gemini 4 Neon"));
     assert_eq!(neon, "antigravity:gemini-4-neon");
     assert_eq!(agy_scope(Some("gemini-4-neon-xhigh")), neon);
+    let opus = agy_scope(Some("Claude Opus 5.5"));
+    assert_eq!(opus, "antigravity:claude-opus-5-5");
+    assert_eq!(agy_scope(Some("claude-opus-5-5-high")), opus);
+    assert_eq!(agy_scope(Some("Claude Opus 5.5 (High)")), opus);
+    assert!(applies(&opus, &Runs::Agy(Some("claude-opus-5-5-low".into()))));
     assert_eq!(
         (agy_scope(None), agy_scope(Some(" "))),
         (AGY.to_string(), AGY.to_string())
