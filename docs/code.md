@@ -441,4 +441,4 @@ the command returns (`run_later`), and a command that closes the pane it runs in
 it first: `rex::close_last` closes a pane after it.
 
 A file stays under 1,000 lines unless there's a good reason; a test
-(`tests/test_cli.py`) holds every `.rs` file in `core/` and `cli/` to it.
+(`tests/test_repo.py`) holds every text file to it but those it names, with why.

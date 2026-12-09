@@ -1,12 +1,50 @@
-- Layout: one cargo workspace. `core/` (tasks, config, wording; never depends on `cli`), `cli/` (the program `bullpen`; its command table is `cli/src/commands.rs`), `board/`, `web/` (`bullpen web`'s server) and `draw/` (what the board's image look and the drawn tour draw with); `desktop/` (the Rune prototype, docs/desktop.md) is a workspace of its own, outside it. `ios/` (the SwiftUI iPhone app, docs/ios.md) is an Xcode project of its own, built and tested on a Mac. `bin/bullpen` runs the build in `target/`. Then `lua/watch.lua` (the Rex watcher), `prompts/` and `tests/` (Python, a module per area; fake `rex`/`gh` in `tests/fakes/` (Rust, built by `tests/run.py`) and a local bare repo as origin in `tests/support.py`; `tests/page/` is the checks of bullpen web's page, JavaScript, a file per area, run in Chromium by `tests/page/run.py`). `bin/code-map` prints where things are (each module's header, by crate and folder; give it paths to see part); `docs/code.md` says how the parts fit. Keep the style: small functions, plain wording in messages.
-- Run cargo as `bin/bullpen-cargo` (`bin/bullpen-cargo test -p bullpen-cli <name>`): plain `cargo` isn't on an agent's PATH.
-- Crates: `serde_json` (with `preserve_order`), `chrono` and `libc` for `core`, `cli` and `tests/fakes` (and `bullpen-draw` and `tiny-skia` for `cli`'s drawn tour; `axum`, `tokio`, `tokio-stream` and `notify` for `web`); ask the person before adding one. Format `core`, `cli` and `web` (and `tests/fakes`) with `bin/bullpen-cargo fmt -p bullpen-core -p bullpen-cli -p bullpen-web -p bullpen-fakes` (`max_width = 120` from `rustfmt.toml`); leave the board's and `draw`'s formatting alone. A module's Rust tests are in a `tests/` folder beside it, as `test_<module>.rs` (`cli/src/news/kind.rs` is tested by `cli/src/news/tests/test_kind.rs`).
-- Tests while you work: only those for what you're changing (`python3 tests/run.py <area or test name>`, which builds the command line first; `bin/bullpen-cargo test <name>`). Right before `ready` run `python3 tests/run.py --changed`, with its output kept in a file so a failure doesn't need a second run: it runs the Python modules, the crates and the page's checks that your change can affect, and nothing that passed already with the same content (docs/tests.md: What a change can affect). It takes the place of the full suite wherever your instructions ask for one; `--all` runs everything. It must pass; put the line that says what it ran in your summary, where a reviewer looks for the full suite. A new top-level file or folder needs a row in `tests/affected.py`. New behaviour gets new tests, in the module for its area. A test reads the command and settings tables and doctor's checks from the program (`bullpen _commands`, `config --json`, `doctor --json`) and never keeps a copy of them; `tests/test_docs.py` checks each command, setting and doctor check is named in `docs/commands.md`, `docs/settings.md` or `docs/doctor.md`. Reviewers run no whole suite: only the tests that check a claim.
-- A change to bullpen web's page (`web/src/page/`) runs the areas it touches, `python3 tests/page/run.py <area>` (docs/tests.md: The page's checks; it says so and checks nothing without Playwright), and `tests/run.py --changed` all of them right before `ready`; it adds a check for each rule it makes and each fault it fixes. A worker or reviewer writes a scratch browser script only for what isn't a lasting rule (a screenshot, one reading of a claim); don't commit that. Say in the summary whether they ran.
-- A bullpen you run outside the test suite (to try something, to time it) has `BULLPEN_STATE`, `XDG_CONFIG_HOME` and `BULLPEN_REX` in a scratch folder, all three: with one missing it writes the person's own state, settings or panes. Stop only what you started, by its process ID: no `pkill` by name.
-- Never run or test against the main checkout (`~/dev/bullpen`): it is the bullpen that is running you. To compare with the code before your change, make a detached worktree at your merge-base and remove it afterwards.
-- The repo may have no `origin` remote (local mode: no push, no PR; `accept` merges locally). Your change must work, or cleanly do nothing, in both modes.
-- A new module starts with a header comment saying what it's for. In Rust (//!) and Lua (--) that is its line in the map, and there's no list to add it to. These headers, and a JavaScript file's // header on its first line, aren't counted as comments (`docs/comments.md`). Document a change in the page for its topic under `docs/` (and `prompts/coordinator.md`, or the section for its setting in `prompts/coordinator/`, if the coordinator should know; a news line's kind has a row of the guide's table (`cli/src/news/kind.rs`) or the line says what to do itself, which the tests check), in the same plain style. Touch `README.md` only for install, the Quick start or its list of docs pages. If your change makes a line of `.bullpen/rules.md` untrue, fix that line in the same task.
-- No new comments (`docs/comments.md`): a change may not leave more comment lines in the repository than its merge-base with main had (a Rust, Lua or JavaScript module's header, SAFETY ones and `# noqa: CODE` aren't counted), and `tests/test_comments.py` names those it adds. A name, a type or a test says it, or the page of `docs/` for its topic (why it's so: another program's quirk, a race, a measured limit), or an ADR in `docs/adr/` when no page fits; a hack is fixed or goes to the backlog. The skill `delete-comments` sorts the ones there are.
-- A file stays under 1,000 lines unless there's a really good reason, stated in your summary. Put a new feature in a new module, not in a file already over.
-- Commit messages are conventional commits: `type(scope): summary` (`feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `chore`; the scope is optional, like `web` or `news`). No bullpen number is needed, and never any Claude or AI attribution.
+- Layout: one cargo workspace: `core/` (tasks, config, wording), `cli/` (the program
+  `bullpen`; its command table is `cli/src/commands.rs`), `board/`, `web/` (`bullpen web`'s
+  server) and `draw/` (what the board's image look and the drawn tour draw with).
+  `desktop/` (docs/desktop.md) and `ios/` (docs/ios.md, built and tested on a Mac) are
+  projects of their own. `lua/watch.lua` is the Rex watcher. `tests/` is Python, a module
+  per area, with fake `rex`/`gh` in `tests/fakes/`, a local bare repo as origin in
+  `tests/support.py` and the checks of bullpen web's page in `tests/page/`. `bin/code-map`
+  prints each module's header (give it paths to see part); `docs/code.md` says how the
+  parts fit. Keep the style: small functions, plain wording in messages.
+- Run cargo as `bin/bullpen-cargo` (`bin/bullpen-cargo test -p bullpen-cli <name>`): plain
+  `cargo` isn't on an agent's PATH.
+- Ask the person before adding a crate. Format with
+  `bin/bullpen-cargo fmt -p bullpen-core -p bullpen-cli -p bullpen-web -p bullpen-fakes`,
+  and leave the board's and `draw`'s formatting alone.
+- Tests while you work: only those for what you're changing (`python3 tests/run.py <area or
+  test name>`, which builds the command line first; `bin/bullpen-cargo test <name>`). Right
+  before `ready` run `python3 tests/run.py --changed`, its output kept in a file: it runs
+  what your change can affect and hasn't passed with the same content (docs/tests.md: What
+  a change can affect). It is the full suite wherever your instructions ask for one
+  (`--all` runs everything); it must pass, and the line that says what it ran goes in your
+  summary. New behaviour gets new tests, in the module for its area. A test reads the
+  command and settings tables and doctor's checks from the program (`bullpen _commands`,
+  `config --json`, `doctor --json`), never a copy of them.
+- A change to bullpen web's page (`web/src/page/`) runs the areas it touches,
+  `python3 tests/page/run.py <area>` (docs/tests.md: The page's checks; without Playwright
+  it checks nothing, and says so), and adds a check for each rule it makes and each fault it
+  fixes. No screenshots or captures for a UI task (the page, the board, the tour): a scratch
+  browser script is only for one reading of a claim, and isn't committed. Say in the
+  summary whether the page's checks ran.
+- A bullpen you run outside the test suite (to try something, to time it) has
+  `BULLPEN_STATE`, `XDG_CONFIG_HOME` and `BULLPEN_REX` in a scratch folder, all three: with
+  one missing it writes the person's own state, settings or panes. Stop only what you
+  started, by its process ID: no `pkill` by name.
+- Never run or test against the main checkout (`~/dev/bullpen`): it is the bullpen that is
+  running you. To compare with the code before your change, make a detached worktree at your
+  merge-base and remove it afterwards.
+- The repo may have no `origin` remote (local mode: no push, no PR; `accept` merges
+  locally). Your change must work, or cleanly do nothing, in both modes.
+- A new module starts with a header comment saying what it's for (`docs/comments.md`).
+  Document a change in the page for its topic under `docs/` (and `prompts/coordinator.md`,
+  or the section for its setting in `prompts/coordinator/`, if the coordinator should know),
+  in the same plain style. Touch `README.md` only for install, the Quick start or its list
+  of docs pages. If your change makes a line of `.bullpen/rules.md` untrue, fix that line in
+  the same task.
+- No new comments (`docs/comments.md`; `tests/test_comments.py` names those a change adds):
+  a name, a type or a test says it, or the page of `docs/` for its topic (why it's so:
+  another program's quirk, a race, a measured limit), or an ADR in `docs/adr/` when no page
+  fits; a hack is fixed or goes to the backlog.
+- Put a new feature in a new module, not in a file that's long already (`tests/test_repo.py`
+  holds every file under 1,000 lines). Commits need no bullpen number.

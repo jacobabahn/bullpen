@@ -110,7 +110,7 @@ def dependencies(root=ROOT):
 
 class LengthsTest(unittest.TestCase):
     def test_no_file_has_a_thousand_lines(self):
-        self.assertEqual(too_long(), {})
+        self.assertEqual(too_long(), {}, "split it, or name it in LONG_FILES with why it may be longer")
 
     def test_the_long_files_are_still_long(self):
         lines = {path: len(text.splitlines()) for path, text in files(ROOT) if path in LONG_FILES}
