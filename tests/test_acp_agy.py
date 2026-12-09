@@ -112,3 +112,24 @@ class AgyMirrorTest(AcpTest):
         before = len(self.sends())
         self.turn_began(self.repo, "bullpen-news-wake", blk)
         self.assertEqual(self.sends()[before:], [f"[bullpen c1] bullpen: {tid} is ready"])
+
+    def test_the_turn_a_coordinators_stop_hook_has_it_take_gets_a_run(self):
+        """Its turn ended with no wait for news running, so its Stop hook has it go on to start
+        one: Antigravity takes that as the same turn (no PreInvocation with `invocationNum` 0),
+        so the hook starts its run."""
+        self.agy_worker()
+        repo = self.repo.resolve()
+        coordinator = "7b2e4d8e-0d55-4b8a-9d55-3d0e6c0a1f00"
+        self.conversation(coordinator, typed(0, f"You are the bullpen coordinator for {repo}.\nYour guide follows."),
+                          said(1, "Ready."), woke(2, "Stop hook blocked termination: bullpen: nothing waits for your news."),
+                          run(3, "bullpen news --wait"))
+        blk = json.loads(self.bp("config", "--json").stdout)["coordinators"][0]["block"]
+        hooks = json.loads((self.repo / ".agents" / "hooks.json").read_text())
+        stop = hooks["bullpen-news-wake"]["Stop"][0]["command"]
+        ended = {"conversationId": coordinator, "terminationReason": "NO_TOOL_CALL", "hookEventName": "Stop",
+                 "transcriptPath": str(self.tmp / "antigravity" / "brain" / coordinator / ".system_generated" / "logs" / "transcript_full.jsonl")}
+        before = len(self.sends())
+        p = subprocess.run(["sh", "-c", stop], input=json.dumps(ended), env={**self.env, "REX_BLOCK": blk},
+                           text=True, capture_output=True, cwd=self.repo, pass_fds=(self.held,), timeout=60)
+        self.assertEqual(json.loads(p.stdout)["decision"], "continue", p.stderr)
+        self.assertEqual(self.sends()[before:], ["[bullpen c1] itself"])

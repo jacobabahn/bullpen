@@ -101,7 +101,7 @@ fn why_ended(block: &str) -> Res<String> {
 }
 
 /// `_agy_stop`: the coordinator's Stop hook. A turn that ended by itself with no wait for
-/// its news running goes on, once, to start one; any other ends.
+/// its news running goes on, once, to start one, a turn of its own in T3; any other ends.
 pub fn cmd_stop(_: &[String]) -> Res<i32> {
     let input = waiter::hook_input();
     crate::agy_resume::tell_rex(&input);
@@ -117,7 +117,12 @@ pub fn cmd_stop(_: &[String]) -> Res<i32> {
         );
         let transcript = std::path::Path::new(s(&input, "transcriptPath"));
         let _ = crate::chief::waits::turn_ended(&repo, &block, transcript, "");
-        go_on = go_on || needs_a_wait(&repo, &block, &input);
+        if needs_a_wait(&repo, &block, &input) {
+            go_on = true;
+            if let Some(c) = coordinator_at(&repo, &block, false) {
+                crate::acp::mirror::soon(&repo, s(c, "id"));
+            }
+        }
     }
     let answer = match go_on {
         true => json!({"decision": "continue", "reason": format!(
