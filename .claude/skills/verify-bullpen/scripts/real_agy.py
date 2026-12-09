@@ -7,7 +7,8 @@ What a run of this kind changes from the rule that a sandbox runs no agent, and 
 - `agy` runs with the person's HOME: its login is there, and a scratch HOME asks to log in
   again. Its conversations go in its own folder (`ANTIGRAVITY_APP_DATA_DIR`, the person's),
   which bullpen in the run reads too. Every other path variable stays the run's.
-- Each `agy` started is logged (`fake/agy.log`); `claude` is still refused.
+- Each `agy` started is logged (`fake/agy.log`), with a headless one's prompt from its stdin
+  (a tour's); `claude` is still refused.
 - Cleanup stops the tmux server and every process of the run, then deletes the conversations
   the run started (`conversations`), each by `agy conversations clean` (which refuses a list
   with one it never indexed in it, a `-p` run's or one stopped early, and leaves the folder
@@ -26,6 +27,16 @@ from urllib.parse import quote
 SKILL = Path(__file__).resolve().parent
 WRAPPER = """#!/bin/sh
 printf '%s\\n' "$*" >> "{log}"
+case " $* " in *" --output-format "*)
+    if [ -p /dev/stdin ]; then
+        input=$(mktemp)
+        cat > "$input"
+        cat "$input" >> "{log}"
+        printf '\\n' >> "{log}"
+        exec < "$input"
+        rm -f "$input"
+    fi;;
+esac
 HOME="{home}" ANTIGRAVITY_APP_DATA_DIR="{data}" exec "{agy}" "$@"
 """
 
@@ -88,8 +99,9 @@ def screen(env, block, keys=()):
 
 def conversations(d, base_env):
     """The run's own conversations, new since launch: those it started, whose workspace is in its
-    sandbox (one with no database, whose first request names it), and their sub-agents, whose
-    first step is a message from one of them. One that only talks about the run isn't one."""
+    sandbox (one with no database, whose first request is in the log of the `agy` it started),
+    and their sub-agents, whose first step is a message from one of them. One that only talks
+    about the run isn't one."""
     data = data_dir(base_env)
     launch = d / "evidence" / "agy-brain-launch.json"
     known = set(json.loads(launch.read_text())) if launch.exists() else set()
@@ -103,7 +115,10 @@ def conversations(d, base_env):
                 line = f.readline()
             with contextlib.suppress(ValueError):
                 firsts[conv.name] = json.loads(line)
-    mine = {c for c, step in firsts.items() if started_in(data / "conversations" / f"{c}.db", step, roots)}
+    agy_log = sandbox / "fake" / "agy.log"
+    started = agy_log.read_text(errors="replace") if agy_log.exists() else ""
+    mine = {c for c, step in firsts.items()
+            if started_in(data / "conversations" / f"{c}.db", step, roots, started)}
     while True:
         more = {c for c, step in firsts.items() if c not in mine and sender(step) in mine}
         if not more:
@@ -111,12 +126,15 @@ def conversations(d, base_env):
         mine |= more
 
 
-def started_in(db, step, roots):
+def started_in(db, step, roots, started):
     """Whether a conversation's workspace, from its database, is under one of roots; with no
-    database, whether its first step is a request that names one."""
+    database, whether its first step is a request the run's agy log (started) has, a tour's
+    with the `/plan ` its `--mode plan` shows it with."""
     if not db.exists():
-        text = step.get("content", "") if step.get("type") == "USER_INPUT" else ""
-        return any(f"{r}/" in text for r in roots)
+        found = re.search(r"<USER_REQUEST>\n(.*?)\n</USER_REQUEST>", step.get("content", ""), re.S)
+        if step.get("type") != "USER_INPUT" or not found or not found[1].strip():
+            return False
+        return any(asked.strip() in started for asked in (found[1], found[1].removeprefix("/plan ")))
     try:
         con = sqlite3.connect(f"file:{quote(str(db))}?mode=ro&immutable=1", uri=True)
         try:

@@ -23,6 +23,13 @@ class ConversationsTest(unittest.TestCase):
         self.run = self.home / "verify" / "1209-000000-abcd"
         (self.run / "evidence").mkdir(parents=True)
         (self.run / "evidence" / "agy-brain-launch.json").write_text("[]\n")
+        (self.run / "sandbox" / "fake").mkdir(parents=True)
+        self.log = self.run / "sandbox" / "fake" / "agy.log"
+        self.log.write_text("")
+
+    def started(self, *args, stdin=""):
+        with self.log.open("a") as f:
+            f.write(" ".join(args) + "\n" + (stdin + "\n" if stdin else ""))
 
     def conv(self, cid, first, workspace=None):
         logs = self.data / "brain" / cid / ".system_generated" / "logs"
@@ -53,7 +60,9 @@ class ConversationsTest(unittest.TestCase):
         sandbox = self.run / "sandbox"
         self.conv(worker, self.asked("You are the worker for bullpen task BP-1."), f"{sandbox}/proj-bullpen/BP-1")
         self.conv(sub, self.told_by(worker))
-        self.conv(tour, self.asked(f"/plan # A guided tour of BP-1, in {sandbox}/proj-bullpen/BP-1"))
+        prompt = f"# A guided tour of BP-1\n\nIt is in {sandbox}/proj-bullpen/BP-1."
+        self.started("--output-format", "json", "--mode", "plan", stdin=prompt + "\n")
+        self.conv(tour, self.asked(f"/plan {prompt}"))
         self.assertEqual(self.mine(), sorted([worker, sub, tour]))
 
     def test_a_conversation_that_only_talks_about_the_run_is_the_persons(self):
@@ -62,6 +71,16 @@ class ConversationsTest(unittest.TestCase):
                   "/home/person/dev/bullpen")
         self.conv(its_sub, self.told_by(talker))
         self.assertEqual(self.mine(), [])
+
+    def test_one_with_no_database_that_names_the_sandbox_is_the_runs_only_if_it_started_it(self):
+        theirs, ran = "7" * 36, "8" * 36
+        self.started("-p", f"Run the tests in {self.run}/sandbox/proj")
+        self.conv(theirs, self.asked(f"Look at {self.run}/sandbox/proj-bullpen/BP-1 and say why it failed"))
+        self.conv(ran, self.asked(f"Run the tests in {self.run}/sandbox/proj"))
+        self.assertEqual(self.mine(), [ran])
+        m = {"env": {"REX_TMUX": str(self.run / "sandbox" / "tmux.sock")}, "agy": "/bin/true"}
+        self.assertEqual(real_agy.cleanup(self.run, m, {"HOME": str(self.home)}), ([ran], []))
+        self.assertEqual(sorted(p.name for p in (self.data / "brain").iterdir()), [theirs])
 
     def test_one_there_at_launch_is_never_the_runs(self):
         old = "6" * 36

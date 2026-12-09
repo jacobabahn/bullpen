@@ -87,8 +87,9 @@ Preconditions:
 
 - This is the one map that runs an agent: each step costs the person's Antigravity quota
   and takes minutes, not seconds. Keep briefs tiny.
-- `cleanup` deletes the conversations the run started (their workspace is in its sandbox) and
-  their sub-agents', and keeps a copy in `evidence/agy/`. One that only talks about the run,
+- `cleanup` deletes the conversations the run started (their workspace is in its sandbox; one
+  with no database, its first request is in `sandbox/fake/agy.log`) and their sub-agents', and
+  keeps a copy in `evidence/agy/`. One that only talks about the run,
   as yours may when you ask an agent to look at it, is never deleted.
 - No Rex runs here, so no watcher event comes: a prompt is marked by `check --fix`, a task
   bullpen changed in the last minute is left alone by `check`, and the board's and Mission's
