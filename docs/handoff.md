@@ -129,6 +129,16 @@ started for it, which the sandbox's `claude` logs and refuses.
 - **Its slot.** Each new pane was split off the outgoing one, which then closed; c1 kept its
   ID and its task throughout.
 
+**From bullpen web, with T3, on 2026-12-09**, in the same sandbox with the fake Rex and T3
+(no agent runs). A task stopped at the usage limit (the watcher's `_event`), so `limit.json`
+held Claude Code. Mission's card said "At the usage limit, resets 11:50 PM (Claude Code)" and
+the Usage limit panel "c1 in proj (Claude Code) is held by the usage limit.", each with Hand
+off to Antigravity; the panel's, asked first, ran the cold handoff to agy. The coordinator's
+T3 thread (`thread-1`) got `[bullpen handoff c1: claude to agy]`, which `bullpen acp` answered
+with the line. Then c1's chat, ⋯, Hand off…, Cold, Back to Claude Code: `[bullpen handoff c1:
+agy to claude]` in the same thread, shown once (a second run of it says it's there already).
+c1 had one thread throughout.
+
 ## In T3
 
 With [T3](acp.md) on, a coordinator keeps its one thread across a handoff: the same thread,
