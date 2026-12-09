@@ -1,8 +1,9 @@
 //! Finding bullpen's panes after a Rex restart. Rex 1.0 keeps block IDs and resumes
 //! Claude Code, so a pane is found by its ID; one Rex brought back as a bare shell is
 //! closed and counts as gone (`kept`). An Antigravity coordinator's so closed is noted
-//! (agy_resume::RESTART), so `up` starts it again in its own conversation. A pane whose ID changed (an older Rex, or a session
-//! made again) is found by its label. `go` runs it when the pane it would show is gone.
+//! (agy_resume::RESTART), so `up` starts it again in its own conversation. A pane whose ID
+//! changed (an older Rex, or a session made again) is found by its label. `go` runs it when
+//! the pane it would show is gone.
 
 use crate::coordinators::alive;
 use crate::host::Agent;

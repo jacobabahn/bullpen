@@ -26,11 +26,11 @@ of the `chief` session. `bullpen chief up` starts it without going there (and sa
 when it runs already).
 
 `bullpen chief up --here` makes the agent in the pane you're in the chief, as `up
---here` makes one a coordinator: run it from a Claude Code session you started
-yourself. It's refused in an Antigravity pane (an Antigravity chief is one bullpen starts, [On
-Antigravity](#on-antigravity)), in a pane that's bullpen's already (a coordinator's, a board's,
-a worker's or a reviewer's), and while a chief runs in another pane: there's one chief
-for each state folder, so one for each machine.
+--here` makes one a coordinator: run it from a Claude Code session, or an Antigravity one
+running in the chief's folder, that you started yourself ([On
+Antigravity](#on-antigravity)). It's refused in a pane that's bullpen's already (a
+coordinator's, a board's, a worker's or a reviewer's), and while a chief runs in another
+pane: there's one chief for each state folder, so one for each machine.
 
 Where it runs is kept in `chief.json` in the state folder (its session, its pane, its
 conversation's ID, when it started, `agent: "agy"` when it's Antigravity, and the hash of
@@ -104,9 +104,16 @@ coordinator is started, with what keeps it from writing files:
   Code's, so `chief.json`'s `chat` is the conversation its `chief news --wait` and its Stop
   hook run in (`ANTIGRAVITY_CONVERSATION_ID`, the hook's `conversationId`). Until one is
   kept, bullpen web reads the newest conversation that opens with its words, as for an
-  Antigravity coordinator. bullpen never resumes the chief: each start is a new
-  conversation, for either agent. After a Rex restart Rex resumes a Claude Code chief in
-  its own conversation, but not an Antigravity one ([Rex restarts](rex-restarts.md)).
+  Antigravity coordinator. A start is a new conversation, for either agent, but after a
+  Rex restart: Rex resumes a Claude Code chief in its own conversation, and an Antigravity
+  one with a rule of yours; without that rule, `chief up` starts it again in its kept
+  conversation ([Antigravity: A Rex restart](antigravity.md#a-rex-restart)).
+- **`chief up --here`** in an Antigravity pane makes it the chief when `agy` runs in the
+  chief's folder (its workspace, where the hooks that refuse its file writes are): bullpen
+  writes those hooks, which `agy` reads as it runs, and keeps the command it was started
+  with. Started elsewhere, it's refused, saying where to start it: its workspace's hooks
+  wouldn't be the chief's. With `--dangerously-skip-permissions` in that command it says
+  so, as `chief up` does.
 - **What bullpen holds it to** is the same: the commands it may run, its acts' hold, brake
   and asks are bullpen's, from its pane, whatever runs there.
 
