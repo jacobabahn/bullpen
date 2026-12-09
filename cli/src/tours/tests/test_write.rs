@@ -161,7 +161,7 @@ fn antigravitys_tour_is_headless_and_read_only() {
             "--mode",
             "plan",
             "--settings",
-            AGY_TOUR_SETTINGS,
+            agy_tour_settings().as_str(),
             "--json-schema",
             TOUR_SCHEMA
         ]
@@ -180,7 +180,7 @@ fn review_number_reads_a_findings_files_round() {
 
 #[test]
 fn an_antigravity_tour_may_look_around_with_commands_that_only_read() {
-    let settings: Value = serde_json::from_str(AGY_TOUR_SETTINGS).unwrap();
+    let settings: Value = serde_json::from_str(&agy_tour_settings()).unwrap();
     let allow: Vec<&str> = settings["permissions"]["allow"]
         .as_array()
         .unwrap()

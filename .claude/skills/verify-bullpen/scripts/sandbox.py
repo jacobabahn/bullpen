@@ -22,6 +22,7 @@ settings, home, fakes and project; cleanup removes it), evidence/ (kept), run.js
 """
 
 import argparse
+import contextlib
 import fcntl
 import importlib.util
 import json
@@ -515,7 +516,11 @@ def acp(d, m, *messages, cancel_after=None):
     if cancel_after is not None:
         sid = messages[-1]["params"]["sessionId"]
         cancel = {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}}
-        threading.Timer(cancel_after, lambda: (p.stdin.write(json.dumps(cancel) + "\n"), p.stdin.flush())).start()
+        def stop():
+            with contextlib.suppress(OSError, ValueError):
+                p.stdin.write(json.dumps(cancel) + "\n")
+                p.stdin.flush()
+        threading.Timer(cancel_after, stop).start()
     try:
         for msg in messages:
             p.stdin.write(json.dumps({"jsonrpc": "2.0", **msg}) + "\n")

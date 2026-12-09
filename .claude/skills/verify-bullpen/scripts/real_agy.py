@@ -8,17 +8,20 @@ What a run of this kind changes from the rule that a sandbox runs no agent, and 
   again. Its conversations go in its own folder (`ANTIGRAVITY_APP_DATA_DIR`, the person's),
   which bullpen in the run reads too. Every other path variable stays the run's.
 - Each `agy` started is logged (`fake/agy.log`); `claude` is still refused.
-- Cleanup stops the tmux server and every process of the run, then deletes the run's
-  conversations, those whose steps name the run's folder or one of them (a sub-agent's
-  names its worker's), each by `agy conversations clean` (which refuses a list with one it
-  never indexed in it, a `-p` run's or one stopped early, and leaves the folder of one it
-  did) and then its folder. No other is touched.
+- Cleanup stops the tmux server and every process of the run, then deletes the conversations
+  the run started (`conversations`), each by `agy conversations clean` (which refuses a list
+  with one it never indexed in it, a `-p` run's or one stopped early, and leaves the folder
+  of one it did) and then its folder. No other is touched.
 """
 
+import contextlib
 import json
+import re
 import shutil
+import sqlite3
 import subprocess
 from pathlib import Path
+from urllib.parse import quote
 
 SKILL = Path(__file__).resolve().parent
 WRAPPER = """#!/bin/sh
@@ -84,23 +87,53 @@ def screen(env, block, keys=()):
 
 
 def conversations(d, base_env):
-    """The run's own conversations: new since launch, and their steps name the run's folder or
-    one of the run's conversations (a sub-agent's names its worker's)."""
-    brain = data_dir(base_env) / "brain"
+    """The run's own conversations, new since launch: those it started, whose workspace is in its
+    sandbox (one with no database, whose first request names it), and their sub-agents, whose
+    first step is a message from one of them. One that only talks about the run isn't one."""
+    data = data_dir(base_env)
     launch = d / "evidence" / "agy-brain-launch.json"
     known = set(json.loads(launch.read_text())) if launch.exists() else set()
-    texts = {}
-    for conv in sorted(brain.iterdir()) if brain.is_dir() else []:
-        logs = conv / ".system_generated" / "logs"
-        files = [p for p in (logs / "transcript.jsonl", logs / "transcript_full.jsonl") if p.exists()]
-        if conv.name not in known and files:
-            texts[conv.name] = "".join(p.read_text(errors="replace") for p in files)
-    mine = {c for c, t in texts.items() if str(d) in t}
+    sandbox = d / "sandbox"
+    roots = {str(sandbox), str(sandbox.resolve())}
+    firsts = {}
+    for conv in sorted((data / "brain").iterdir()) if (data / "brain").is_dir() else []:
+        log = conv / ".system_generated" / "logs" / "transcript.jsonl"
+        if conv.name not in known and log.exists():
+            with log.open(errors="replace") as f:
+                line = f.readline()
+            with contextlib.suppress(ValueError):
+                firsts[conv.name] = json.loads(line)
+    mine = {c for c, step in firsts.items() if started_in(data / "conversations" / f"{c}.db", step, roots)}
     while True:
-        more = {c for c, t in texts.items() if c not in mine and any(m in t for m in mine)}
+        more = {c for c, step in firsts.items() if c not in mine and sender(step) in mine}
         if not more:
             return sorted(mine)
         mine |= more
+
+
+def started_in(db, step, roots):
+    """Whether a conversation's workspace, from its database, is under one of roots; with no
+    database, whether its first step is a request that names one."""
+    if not db.exists():
+        text = step.get("content", "") if step.get("type") == "USER_INPUT" else ""
+        return any(f"{r}/" in text for r in roots)
+    try:
+        con = sqlite3.connect(f"file:{quote(str(db))}?mode=ro&immutable=1", uri=True)
+        try:
+            blobs = [row[0] for row in con.execute("SELECT data FROM trajectory_metadata_blob")]
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return False
+    return any(f"file://{quote(r)}/".encode() in b for r in roots for b in blobs if isinstance(b, bytes))
+
+
+def sender(step):
+    """The conversation a sub-agent's first step is a message from, or None."""
+    if step.get("type") != "SYSTEM_MESSAGE":
+        return None
+    found = re.search(r"\[Message\][^\n]*? sender=([0-9a-f-]{36}) ", step.get("content", ""))
+    return found and found[1]
 
 
 def cleanup(d, m, base_env):

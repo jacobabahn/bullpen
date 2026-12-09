@@ -34,11 +34,24 @@ const TOUR_TOOLS: &[&str] = &[
     "Bash(git ls-files:*)",
 ];
 /// Read-only commands allowed for an Antigravity headless tour (docs/antigravity.md).
-const AGY_TOUR_SETTINGS: &str = concat!(
-    r#"{"permissions":{"allow":["command(git diff)","command(git log)","command(git show)","command(git status)","#,
-    r#""command(git blame)","command(git ls-files)","command(cd)","command(ls)","command(cat)","command(head)","#,
-    r#""command(tail)","command(grep)","command(wc)"]}}"#
-);
+fn agy_tour_settings() -> String {
+    let git = [
+        "git diff",
+        "git log",
+        "git show",
+        "git status",
+        "git blame",
+        "git ls-files",
+    ];
+    let mut allow: Vec<String> = Vec::new();
+    for c in git.iter().chain(crate::chief::agy::READS) {
+        let c = format!("command({c})");
+        if !allow.contains(&c) {
+            allow.push(c);
+        }
+    }
+    json!({"permissions": {"allow": allow}}).to_string()
+}
 /// seconds before a tour agent counts as failed
 const TOUR_TIMEOUT: u64 = 20 * 60;
 /// longer, and the agent reads the diff with git itself
@@ -447,7 +460,7 @@ pub fn tour_command(repo: &Repo) -> Vec<String> {
             "--mode".into(),
             "plan".into(),
             "--settings".into(),
-            AGY_TOUR_SETTINGS.into(),
+            agy_tour_settings(),
             "--json-schema".into(),
             TOUR_SCHEMA.into(),
         ]);

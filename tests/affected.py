@@ -61,6 +61,7 @@ ROWS = [
     ("tests/comments.py", [], []),
     ("tests/lexers.py", [], []),
     (".claude/skills/", [], []),
+    (".claude/skills/verify-bullpen/scripts/real_agy.py", ["test_verify_agy"], []),
     ("tests/test_*.py", [], []),  # itself, and what imports it
     # read by test_docs, and by the modules that name one in quotes
     ("docs/", [], []),
