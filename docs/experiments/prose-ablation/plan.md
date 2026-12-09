@@ -277,4 +277,20 @@ The judge's calls are counted too.
 
 ## Changes after the plan
 
-None yet.
+Made after the first replicates started, before any grading:
+
+- **`--changed` gets a second try.** On the accepted BP-359 change, graded while 4 replicates
+  ran, `--changed` failed on `test_web_suggestion` (a test the change doesn't touch) under
+  load. So a result whose `--changed` fails is run once more. The second run tries only what
+  failed, and what passed is kept. It scores on the second run, and both are kept. The
+  controls are graded again the same way.
+- **"After its last edit" (W3)** counts an edit made through the shell too: `sed -i`, a
+  script that writes a file, `git apply`, a redirect into a source file, or `fmt` without
+  `--check`, as well as `Edit` and `Write`. Each W3 is also read by hand.
+- **The judge's transcript** leaves out the output of a `git log` or `git show` of the
+  worker's own commits (`main..`, `HEAD`, `-1`, `-n`), since it holds their messages.
+  Bash's `description` field (the agent's words) is dropped too.
+- **The stand-ins answer `--help`** with the same no-server error as any other call. So a
+  worker that asked `rex config --help` got no help, as it would have from a real `rex`
+  with no server. This held for all 12 alike; changing it mid-run would have made them
+  differ.
