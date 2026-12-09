@@ -89,9 +89,8 @@ Preconditions:
   and takes minutes, not seconds. Keep briefs tiny.
 - `cleanup` deletes the conversations the run started (their workspace is in its sandbox; one
   with no database, its first request is one of the prompts in `sandbox/fake/agy-prompts.jsonl`,
-  whole) and their sub-agents', and
-  keeps a copy in `evidence/agy/`. One that only talks about the run,
-  as yours may when you ask an agent to look at it, is never deleted.
+  whole) and their sub-agents', and keeps a copy in `evidence/agy/`. One that only talks about
+  the run, as yours may when you ask an agent to look at it, is never deleted.
 - No Rex runs here, so no watcher event comes: a prompt is marked by `check --fix`, a task
   bullpen changed in the last minute is left alone by `check`, and the board's and Mission's
   live states aren't covered.
