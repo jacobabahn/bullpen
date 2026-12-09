@@ -139,8 +139,13 @@ writes them, bullpen's state in a scratch folder too):
   (High), as its status line said. A model `agy` doesn't know is refused by `agy -p`, with
   the list of those it knows.
 
-Not tried live yet: a whole chief started by `chief up`, its news by `chief news --wait`,
-its Stop hook, and an Antigravity coordinator's answer to it.
+With `agy` 1.5.27 on 2026-12-09 (verify-bullpen's sandbox with a real Antigravity, its
+state its own): a chief started by `chief up` took its guide, ran `chief news --wait` in
+the background, and, asked by the person, put a question to an Antigravity coordinator with
+`say --repo`. The coordinator answered; its Stop hook sent `c2 answered the chief: ...`,
+which ended the chief's wait, and the chief told the person the answer.
+
+Not tried live yet: `chief up --here` in an Antigravity pane.
 
 ## Its guide
 

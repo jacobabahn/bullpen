@@ -84,3 +84,9 @@ fn no_turn_runs_while_its_feedback_survey_shows() {
     assert_eq!(runs(survey), Some(false));
     assert_eq!(doing(survey), None);
 }
+
+#[test]
+fn a_turn_over_while_its_sub_agents_run_has_ended() {
+    let screen = include_str!("input/agy_subagents_idle.txt");
+    assert_eq!(runs(screen), Some(false));
+}

@@ -54,6 +54,7 @@ class TableTest(unittest.TestCase):
         def maps(*paths):
             return [p.removeprefix(affected.FEATURES) for p in affected.maps(paths)]
         self.assertEqual(maps("cli/src/acp/tidy.rs"), ["t3-acp.md"])
+        self.assertEqual(maps("cli/src/screen/agy.rs", "core/src/chat/agy.rs", "cli/src/agy_hooks.rs"), ["agy.md"])
         self.assertEqual(maps("web/src/page/app.js", "board/src/ui.rs", "cli/src/main.rs", "cli/src/run.rs"),
                          ["task-lifecycle.md", "board.md", "web.md"])
         self.assertEqual(maps("docs/acp.md", "core/src/lib.rs", "tests/test_acp.py", "draw/src/lib.rs"), [])

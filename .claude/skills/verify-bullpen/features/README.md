@@ -49,4 +49,5 @@ details: only paths a person takes, stable handles, the state needed, commands a
 - [A task's life on the command line](./task-lifecycle.md): add, start, a worker's commit, ready, review, accept, drop.
 - [The board](./board.md): start and drop a task with the board's keys.
 - [bullpen web](./web.md): the page in a real browser, through the stand-in for `tailscale serve`; drop and start from a task's strip, read back over the API.
+- [Antigravity agents, live](./agy.md): a real `agy` worker, reviewer, coordinator, chief and tour, in a run made with `--agy`.
 - [T3 through `bullpen acp`](./t3-acp.md): a thread per agent, attaching from T3, and a worker's thread joining its coordinator's group over T3's RPC, against the fake t3.

@@ -206,3 +206,12 @@ fn its_feedback_survey_in_place_of_its_box_is_a_turn_that_ended() {
     let quoted = survey.replace("? for shortcuts", "esc to cancel");
     assert_eq!(state(&quoted), Some("working"));
 }
+
+#[test]
+fn its_sub_agents_listed_under_its_box_leave_it_its_box() {
+    let screen = include_str!("input/agy_subagents_idle.txt");
+    assert_eq!(state(screen), Some("idle"));
+    assert_eq!(typed_in(screen).as_deref(), Some(""));
+    assert!(!task_running(screen), "a sub-agent isn't a command of its own");
+    assert!(on_screen(screen));
+}

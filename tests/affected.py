@@ -74,18 +74,21 @@ ROWS = [
 OWN_WORKSPACES = ("desktop/",)
 
 FEATURES = ".claude/skills/verify-bullpen/features/"
-MAPS = [("cli/", "task-lifecycle.md"), ("cli/src/acp/", "t3-acp.md"), ("board/", "board.md"), ("web/", "web.md")]
+MAPS = [("cli/", "task-lifecycle.md"), ("cli/src/acp/", "t3-acp.md"), ("board/", "board.md"), ("web/", "web.md"),
+        ("cli/src/agy_", "agy.md"), ("cli/src/screen/agy", "agy.md"), ("cli/src/chief/agy", "agy.md"),
+        ("core/src/chat/agy", "agy.md")]
 
 
 def maps(paths):
     """The verify skill's feature maps a change to these paths can be tried live with: for
-    each path the longest folder of MAPS it is in, in the table's order."""
+    each path the longest start of MAPS it has (a folder, or the start of Antigravity's file
+    names), in the table's order."""
     found = set()
     for path in paths:
         fits = [m for m in MAPS if path.startswith(m[0])]
         if fits:
             found.add(max(fits, key=lambda m: len(m[0]))[1])
-    return [FEATURES + name for _, name in MAPS if name in found]
+    return [FEATURES + name for name in dict.fromkeys(name for _, name in MAPS) if name in found]
 
 
 def row(path):

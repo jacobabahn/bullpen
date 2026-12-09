@@ -211,10 +211,17 @@ in the task's worktree and the repository's root with the hooks bullpen wrote th
 The worker's conversation from that run, its paths changed, is a fixture the tests attach
 to (`core/src/chat/tests/fixtures/agy-1.5.27/da0f3626-…`).
 
-Not tried live: what you type in T3 reaching an Antigravity pane and stopping its run
-from T3 (no Rex pane was used), a review round, the ready question and groups. The tests
-(`tests/test_acp_agy.py`, `cli/src/acp/tests/test_acp.rs`) cover the first three with the
-fake T3 and conversations in 1.5.27's format; the ready question reads no conversation.
+Also live, on the same day, with bullpen's own panes for its agents (`agy` started by
+bullpen, in verify-bullpen's sandbox with a real Antigravity, against the tests' fake T3):
+an Antigravity worker's runs from its brief, each review round, the findings handed back and
+a message typed in Rex, and its ready question; attaching replayed its questions with their
+answers; a coordinator's runs for its news and the chief's message; what you typed in its
+thread reached its pane and its reply came back in that run; and a stop from T3 pressed esc,
+the run ending with its command failed and _Interrupted._ ([Antigravity: What has been
+tried](antigravity.md#what-has-been-tried)).
+
+Not tried live: groups (no task had a coordinator whose thread was in one). The tests
+(`tests/test_acp_agy.py`, `cli/src/acp/tests/test_acp.rs`) cover them with the fake T3.
 
 ## A rebuilt bullpen
 

@@ -30,9 +30,14 @@ and `bullpen web`. A verification run touches none of it:
   gives it), their T3 Code or its `~/.t3`. No `tailscale serve`, ever: the run's page is reached
   through its own proxy on a free 127.0.0.1 port.
 - **Never the real Rex.** Only the fake `rex` in the run. No scratch Rex server, no `rex` command.
-- **Never a real agent.** The run's `PATH` starts with its fakes, where `claude` and `agy` refuse
-  and say so (logged to `sandbox/fake/refused.log`, and `doctor` fails on it). A journey that
-  needs an agent to answer (writing a tour, the chief) isn't verifiable here: say so.
+- **Never a real agent**, but in a run made with `new --agy`. The run's `PATH` starts with its
+  fakes, where `claude` and `agy` refuse and say so (logged to `sandbox/fake/refused.log`, and
+  `doctor` fails on it). A journey that needs a Claude Code agent to answer isn't verifiable
+  here: say so. One that needs Antigravity's runs with `--agy` ([features/agy.md](features/agy.md)):
+  its `agy` is the real one, with the person's HOME for its login and its conversations in
+  their `~/.gemini/antigravity-cli` (every other path stays the run's), and its panes are
+  windows of a tmux of the run's own (`scripts/tmux_rex.py`, over the fake `rex`), not a Rex.
+  It costs the person's quota: use it only to verify Antigravity, and keep briefs tiny.
 - **Never the main checkout** (`~/dev/bullpen`): it is the bullpen that runs you. `sandbox.py new`
   refuses anything but a git worktree. It always verifies the checkout it lives in, so to try
   the code before your change, make a detached worktree at the merge-base, copy this skill's
@@ -53,7 +58,7 @@ From the worktree's root:
 ```sh
 S=.claude/skills/verify-bullpen/scripts/sandbox.py
 export BULLPEN_VERIFY_DIR=/tmp/bv-$USER   # optional: default /tmp/bullpen-verify; a short path
-R=$($S new)            # add --board to drive the board too (it builds bullpen-board)
+R=$($S new)            # add --board to drive the board too (it builds bullpen-board); --agy: a real agy
 ```
 
 `new` builds bullpen, bullpen web and the fakes as `tests/run.py` does (nothing is built if they
@@ -96,9 +101,10 @@ Exit 1 on any `FAIL`: don't drive a run that fails it.
 | `$S browser $R -- STEPS` | the page in headless Chromium: `goto:`, `click:`, `fill:`, `press:`, `wait:`, `gone:`, `waittext:`, `text:NAME=SEL`, `fetch:NAME=PATH` (run it with no steps for the list); each run is a fresh page |
 | `$S board $R [--size 60x30] -- KEYS` | `bullpen board` in a terminal of its own: presses each key (`s`, `d`, `y`, `<enter>`, `<down>`, `<esc>`, `<wait:2>`), then prints the screen |
 | `$S t3 $R start` | the fake T3's server (`t3 serve`), with bullpen's ACP provider in its settings, as the person sets it up once |
-| `$S acp $R [--session S] -- TEXT` | `bullpen acp` as T3 runs it: a session, then TEXT typed in its thread; logged to `evidence/acp.jsonl` |
+| `$S acp $R [--session S] [--cancel-after N] -- TEXT` | `bullpen acp` as T3 runs it: a session, then TEXT typed in its thread, held open until its run ends (or stopped after N seconds, as T3's stop); logged to `evidence/acp.jsonl` |
 | `$S save $R NAME PATH` | copy a file of the sandbox (relative to `sandbox/`) into `evidence/NAME` |
 | `$S procs $R [--save NAME]` | the run's processes and the TCP ports they listen on |
+| `$S pane $R [BLOCK [KEYS]]` | `--agy` runs: the panes, or one's screen (after pressing tmux KEYS), as the person sees it |
 
 Handles, not positions: the page's actions are `[data-act=drop]`, `[data-act=start]`,
 `[data-act=accept]`, the question's `[data-confirm=yes]`, a task's view `#proj/BP-1`; the board's
@@ -135,7 +141,8 @@ $S cleanup $R
 
 Saves `procs-before-cleanup.json`, stops every process group the run started and then every
 process left carrying its `BULLPEN_VERIFY_RUN` mark, removes `sandbox/`, and saves
-`procs-after-cleanup.json`. It prints how many of the run's processes and ports are left (exit 1
+`procs-after-cleanup.json`; a `--agy` run first stops its tmux and deletes its own `agy`
+conversations (`evidence/agy-conversations.json` says which; copies in `evidence/agy/`). It prints how many of the run's processes and ports are left (exit 1
 unless both are 0), the ports anyone on the machine listens on now that weren't at launch (with
 their owners, so another session's are told apart), and the evidence files kept. Run it after
 every run, a failed one too. The evidence and `run.json` stay; delete the run folder yourself
@@ -145,8 +152,10 @@ once nobody needs the proof.
 
 - `scripts/sandbox.py`: every command above; `$S --help` lists them.
 - `scripts/browser.js`: the browser steps, run by `sandbox.py browser` (not by hand).
+- `scripts/real_agy.py` and `scripts/tmux_rex.py`: a `--agy` run's real `agy` and its panes in
+  tmux, used by `sandbox.py` (not by hand).
 
-Both have no dependency beyond the repo's own: Python 3, node and playwright-core for the page, and
+They have no dependency beyond the repo's own: Python 3, node and playwright-core for the page, tmux for `--agy`, and
 `lsof` for the ports. `procs` reads `/proc` on Linux and `ps -E` on a Mac (the Mac side is
 unproven).
 

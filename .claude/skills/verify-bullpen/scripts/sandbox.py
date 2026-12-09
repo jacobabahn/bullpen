@@ -2,7 +2,7 @@
 """verify-bullpen's harness: a bullpen of its own, driven the way a person drives it, that
 never touches the person's bullpen.
 
-    sandbox.py new [--board]              build, then make a run: prints its ID
+    sandbox.py new [--board] [--agy]      build, then make a run: prints its ID (--agy: real_agy.py)
     sandbox.py doctor RUN                 is this run worth driving? (read-only)
     sandbox.py bp RUN [--stdin F] [--cwd D] -- ARGS   bullpen ARGS in the run (logged as evidence)
     sandbox.py run RUN [--cwd D] -- CMD   any command in the run's environment (a worker's commit)
@@ -10,10 +10,11 @@ never touches the person's bullpen.
     sandbox.py browser RUN -- STEPS       drive the page in headless Chromium (browser.js)
     sandbox.py board RUN [--size CxR] -- KEYS   `bullpen board` in a terminal of its own
     sandbox.py t3 RUN start|stop          the fake T3's server (`t3 serve`), with bullpen as its ACP provider
-    sandbox.py acp RUN [--session S] -- TEXT  `bullpen acp` as T3 runs it: TEXT typed in a thread
+    sandbox.py acp RUN [--session S] [--cancel-after N] -- TEXT  `bullpen acp` as T3 runs it: TEXT typed in a thread
     sandbox.py settle RUN [--secs N]      wait until bullpen's background jobs (a mirror, an accept) are done
     sandbox.py save RUN NAME PATH         copy a file of the sandbox into the evidence
     sandbox.py procs RUN [--save NAME]    the run's processes and the ports they listen on
+    sandbox.py pane RUN [BLOCK [KEYS]]    --agy: the panes, or one's screen after pressing KEYS
     sandbox.py cleanup RUN                stop what the run started, remove the sandbox, keep evidence/
 
 A run is $BULLPEN_VERIFY_DIR/<id> (default /tmp/bullpen-verify/<id>): sandbox/ (the state,
@@ -38,6 +39,8 @@ import termios
 import threading
 import time
 from pathlib import Path
+
+import real_agy
 
 BASE_ENV = dict(os.environ)
 SKILL = Path(__file__).resolve().parent.parent
@@ -166,8 +169,9 @@ def cmd_new(a):
     make_fakes(s / "fake", board)
     env = sandbox_env(d, board)
     make_project(s / "proj", env)
+    extra = real_agy.setup(d, env, BASE_ENV, ROOT) if a.agy else {}
     save_meta(d, {"id": rid, "root": str(ROOT), "commit": git_head(), "made": now(), "env": env,
-                  "project": str(s / "proj"), "procs": [], "cleaned": None})
+                  "project": str(s / "proj"), "procs": [], "cleaned": None, **extra})
     snapshot(d, "launch")
     print(rid)
     print(f"run: {d}\nproject: {s / 'proj'}\nevidence: {d / 'evidence'}", file=sys.stderr)
@@ -500,16 +504,38 @@ def cmd_t3(a):
     print(runtime.read_text().strip())
 
 
-def acp(d, m, *messages):
-    lines = "".join(json.dumps({"jsonrpc": "2.0", **msg}) + "\n" for msg in messages)
-    p = subprocess.run([str(BULLPEN), "acp"], cwd=m["project"], env=m["env"], input=lines, text=True,
-                       capture_output=True, timeout=60)
-    out = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
+def acp(d, m, *messages, cancel_after=None):
+    """Each message to `bullpen acp`, as T3 sends them: the next once the one before is answered,
+    and its input kept open until the last is, as T3 keeps it while a run goes on."""
+    p = subprocess.Popen([str(BULLPEN), "acp"], cwd=m["project"], env=m["env"], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    out = []
+    timer = threading.Timer(300, p.kill)
+    timer.start()
+    if cancel_after is not None:
+        sid = messages[-1]["params"]["sessionId"]
+        cancel = {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}}
+        threading.Timer(cancel_after, lambda: (p.stdin.write(json.dumps(cancel) + "\n"), p.stdin.flush())).start()
+    try:
+        for msg in messages:
+            p.stdin.write(json.dumps({"jsonrpc": "2.0", **msg}) + "\n")
+            p.stdin.flush()
+            for line in p.stdout:
+                if line.startswith("{"):
+                    out.append(json.loads(line))
+                    if out[-1].get("id") == msg.get("id") and ("result" in out[-1] or "error" in out[-1]):
+                        break
+        p.stdin.close()
+        p.stdout.read()
+        err = p.stderr.read()
+        p.wait()
+    finally:
+        timer.cancel()
     with (d / "evidence" / "acp.jsonl").open("a") as f:
         f.write(json.dumps({"at": now(), "sent": list(messages), "said": out, "exit": p.returncode,
-                            "stderr": p.stderr}) + "\n")
+                            "stderr": err}) + "\n")
     if p.returncode != 0:
-        die(f"bullpen acp failed: {p.stderr}")
+        die(f"bullpen acp failed: {err}")
     return out
 
 
@@ -524,7 +550,8 @@ def cmd_acp(a):
     if not a.text:
         return
     prompt = [{"type": "text", "text": f"<user_request>\n{' '.join(a.text)}\n</user_request>"}]
-    for msg in acp(d, m, {"id": 2, "method": "session/prompt", "params": {"sessionId": sid, "prompt": prompt}}):
+    sent = {"id": 2, "method": "session/prompt", "params": {"sessionId": sid, "prompt": prompt}}
+    for msg in acp(d, m, sent, cancel_after=a.cancel_after):
         update = msg.get("params", {}).get("update", {})
         if update.get("sessionUpdate") == "agent_message_chunk":
             print(update["content"]["text"])
@@ -661,13 +688,13 @@ def cmd_doctor(a):
     env, failed = m["env"], []
     check(m["cleaned"] is None, "run", f"{d}" + (f", cleaned up {m['cleaned']}" if m["cleaned"] else ""), failed)
     real = (Path(BASE_ENV.get("HOME", "/")) / ".local" / "state" / "bullpen").resolve()
-    outside = [k for k in PATHS if d / "sandbox" not in Path(env[k]).resolve().parents]
+    outside = [k for k in real_agy.isolated_paths(m, PATHS) if d / "sandbox" not in Path(env[k]).resolve().parents]
     check(not outside, "isolation", f"state, settings, home and fakes all under {d / 'sandbox'}"
           if not outside else f"outside the sandbox: {', '.join(outside)}", failed)
     check(Path(env["BULLPEN_STATE"]).resolve() != real and "REX_SESSION" not in env, "not yours",
           f"BULLPEN_STATE isn't {real}, no REX_SESSION", failed)
     fake_rex = Path(env["BULLPEN_REX"]).resolve()
-    check(fake_rex == (ROOT / "target" / "fake-rex").resolve(), "fake rex", str(fake_rex), failed)
+    check(real_agy.rex_ok(m, ROOT, fake_rex), "fake rex", str(fake_rex), failed)
     stale = stale_builds()
     check(not stale, "build", "bullpen, bullpen web and the fakes are built from the worktree's source as it is"
           if not stale else f"{', '.join(stale)} not built from the source as it is: run `sandbox.py new` again",
@@ -713,6 +740,9 @@ def cmd_cleanup(a):
     d = run_dir(a.run)
     m = meta(d)
     snapshot(d, "before-cleanup")
+    if m.get("agy"):
+        deleted, left = real_agy.cleanup(d, m, BASE_ENV)
+        print(f"agy conversations of the run deleted: {len(deleted)}, left: {len(left)}")
     for proc in m["procs"]:
         kill_group(proc["pid"])
     for pid in marked_pids(d):
@@ -745,12 +775,20 @@ def cmd_cleanup(a):
     sys.exit(1 if after["processes"] or after["ports"] else 0)
 
 
+def cmd_pane(a):
+    m = meta(run_dir(a.run))
+    if not m.get("agy"):
+        die("pane is for a run made with --agy")
+    print("\n".join(real_agy.panes(m["env"])) if not a.block else real_agy.screen(m["env"], a.block, a.keys), end="\n")
+
+
 def parser():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     new = sub.add_parser("new")
     new.add_argument("--id")
     new.add_argument("--board", action="store_true")
+    new.add_argument("--agy", action="store_true")
     sub.add_parser("doctor").add_argument("run")
     b = sub.add_parser("bp")
     b.add_argument("run")
@@ -769,6 +807,7 @@ def parser():
     ac = sub.add_parser("acp")
     ac.add_argument("run")
     ac.add_argument("--session")
+    ac.add_argument("--cancel-after", type=float, help="seconds after TEXT to stop the run, as T3's stop does")
     ac.add_argument("text", nargs="*")
     br = sub.add_parser("browser")
     br.add_argument("run")
@@ -787,6 +826,10 @@ def parser():
     pr.add_argument("run")
     pr.add_argument("--save")
     sub.add_parser("cleanup").add_argument("run")
+    pa = sub.add_parser("pane")
+    pa.add_argument("run")
+    pa.add_argument("block", nargs="?")
+    pa.add_argument("keys", nargs="*")
     px = sub.add_parser("_proxy")
     px.add_argument("socket")
     px.add_argument("port")
@@ -796,7 +839,7 @@ def parser():
 def main():
     a = parser().parse_args()
     {"new": cmd_new, "doctor": cmd_doctor, "bp": cmd_bp, "run": cmd_run, "acp": cmd_acp, "web": cmd_web, "browser": cmd_browser,
-     "board": cmd_board, "t3": cmd_t3, "save": cmd_save, "procs": cmd_procs, "settle": cmd_settle, "cleanup": cmd_cleanup,
+     "board": cmd_board, "t3": cmd_t3, "save": cmd_save, "procs": cmd_procs, "settle": cmd_settle, "cleanup": cmd_cleanup, "pane": cmd_pane,
      "_proxy": cmd_proxy}[a.cmd](a)
 
 

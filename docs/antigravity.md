@@ -24,53 +24,71 @@ it to a command that doesn't have it. To have it ask, put your own command in
 
 ## What has been tried
 
-One task has been run live, its worker and first-round review, in 25 minutes, with no
-stall. A worker's sub-agents have been read from running `agy` 1.5.27 conversations
-([Sub-agents](#sub-agents)). With `agy` 1.5.27 in a scratch folder, in a terminal of its
-own (not Rex's, and not by bullpen's commands, which need a Rex pane):
+**Live on 2026-12-09, with `agy` 1.5.27**, every path below was driven as a person drives it
+and read back, in [verify-bullpen](../.claude/skills/verify-bullpen/features/agy.md)'s
+sandbox with a real Antigravity (`sandbox.py new --agy`): bullpen's own state and settings,
+its panes in a tmux of its own standing in for Rex, and `agy` logged in as you. Each agent
+was a scratch one, started and removed there.
 
-- its queue, and alt+m sending it, by hand ([Sending now](#sending-now)): the screens
-  bullpen reads were captured there;
-- a question of several answers, toggled by digits and submitted, by hand; its screens
-  were captured there ([Prompts](#prompts));
-- the report that has Rex resume it, from bullpen's own hooks, and `agy --conversation`
-  with what it reported ([A Rex restart](#a-rex-restart)).
+- **A worker in two rounds, with a review hand-back.** An Antigravity worker asked its two
+  questions, committed and ran `ready`; its Antigravity reviewer sent it back (`changes`, round
+  1), bullpen typed the findings into its pane, it fixed them and ran `ready` again, and the
+  follow-up review approved it. A worker and a light review with no findings took 4 minutes.
+- **Its prompts.** Its `ask_question` with several answers was read by `prompt --json`
+  (`several`, `checked`) and answered by `bullpen answer BP-2 3,1`; its next question, of one
+  answer, by a click on bullpen web's card. Each was taken as chosen. Here the task was marked
+  as at a prompt by `check --fix`, the watcher's catch-up, as there was no Rex to send the
+  `blocked` event ([below](#not-tried-yet)).
+- **`tell --now`.** Typed into a running turn, then Enter and alt+m: it was taken in at once
+  (`sent to BP-7, and taken in now`), and its foreground command went to the background.
+- **`resume`.** With its pane closed, `resume` started it as `agy --conversation <its ID>`,
+  and it carried on from where it was, its earlier turns on its screen.
+- **A hand-back to a worker whose pane is gone.** Its pane closed, an accept of another task
+  that changed the same line sent it back: bullpen started it in its own conversation with
+  the rebase message, and it rebased and ran `ready` again.
+- **A coordinator with news by wake.** `up` started it with its guide; it ran `news --wait`
+  in the background and `repos` said it was idle. An accept's news woke it, it acted on the
+  news, and started its wait again.
+- **Its answer to the chief.** An Antigravity chief started by `chief up` (its guide, its
+  `chief news --wait`) asked it a question with `say --repo`; the coordinator answered, its
+  Stop hook sent `c2 answered the chief: ...`, which woke the chief, and the chief told the
+  person.
+- **`bullpen web`.** A worker's chat with its questions and their answers, and its three
+  sub-agents in its own pane: the page and `/api/fleet` said 3, then 2, 1 and none, each
+  with its role and what it did, as their reports came.
+- **T3** (the tests' fake T3, `bullpen acp` as T3 runs it): a thread for each worker and the
+  coordinator, a run for each turn (from the brief, a review round, the findings handed
+  back, a message typed in Rex, the chief's message, news) and the ready question.
+  Attaching replayed the conversation, its questions and their answers too. A message typed
+  in T3 reached the coordinator's pane and its reply came back in the run; a stop from T3
+  pressed esc there, and the run ended with its command failed and _Interrupted._
+- **Tours**, written by `agy` (see [How it's started](#how-its-started)).
 
-And a worker's and a coordinator's turns were shown live in a T3 of their own, run with
-`agy -p` ([In T3](#in-t3)).
+What that found, now fixed: Antigravity's feedback survey in place of its input box
+([Its feedback survey](#its-feedback-survey)), and a tour refused a command it looks around
+with.
 
-Nothing else has been tried with a running `agy`:
+### Not tried yet
 
-- a second round, or any message typed to its worker;
-- `tell --now` and `say --now`, and its prompts answered with `bullpen answer`, the board
-  or the page, by bullpen in a Rex pane (tested with the fake Rex, against the screens
-  captured);
-- `resume`, and a hand-back to a worker whose pane is gone;
-- a Rex restart, and Rex taking its report: there was no Rex to restart that isn't the
-  person's;
-- an Antigravity coordinator, and its news by `type` or `wake`, and its answers to the
-  chief;
-- an Antigravity chief started by `chief up`, or made by `chief up --here`, and its news
-  by `chief news --wait` (its
-  hook that refuses file writes and its settings have been, by `agy -p`: [The chief: What
-  was tried live](chief.md#what-was-tried-live));
-- its chats in `bullpen web`;
-- tours;
-- changing a repository from one agent to the other and back.
+- **Rex itself.** Here no Rex ran (only the person's, which a test never touches), so: Rex's
+  program status for `agy` and the watcher's events from it (a worker at a prompt was marked
+  by `check --fix` instead), Rex's partial screen reads, and a Rex restart with Rex taking
+  its report ([A Rex restart](#a-rex-restart)).
+- **`chief up --here`** in an Antigravity pane, and the board's `i` on its questions
+  (tested with the fake Rex, against the screens captured).
+- **Changing a repository from one agent to the other and back** with agents running.
 
-Those are tested with fakes, with screens drawn as `agy` 1.5.13 draws them, and against
-the conversations it keeps, whose records have been looked at. Its working line, its turn's
-end with a command still running in the background, and its draft under that were captured
-from `agy` 1.5.27, run in a scratch folder in a terminal of its own, not Rex's
-(`cli/src/screen/tests/input/agy_*`).
+Those are tested with fakes, against screens and conversations captured from `agy` 1.5.27
+(`cli/src/screen/tests/input/agy_*`, `core/src/chat/tests/fixtures/agy-1.5.27`).
 
 ## How it's started
 
 - Its first message is `--prompt-interactive`. A coordinator's carries its guide, as
   Antigravity takes no file for one.
 - Its worktree (for a coordinator, the repository) is trusted for that session
-  (`--settings '{"trustedWorkspaces": [...]}'`), so it doesn't wait at the question
-  whether to trust it, and the hooks a repository commits for Antigravity run. With a
+  (`--settings '{"trustedWorkspaces": [...], "showFeedbackSurvey": false}'`), so it doesn't
+  wait at the question whether to trust it, and the hooks a repository commits for
+  Antigravity run; and it shows no feedback survey ([below](#its-feedback-survey)). With a
   `--settings` of your own in the command, bullpen adds none. Bullpen writes nothing
   under `~/.gemini`.
 - `resume` takes the worker's own conversation (`--conversation <ID>`): the one recorded,
@@ -79,8 +97,10 @@ from `agy` 1.5.27, run in a scratch folder in a terminal of its own, not Rex's
 - A model is passed as `--model`. Claude Code's own names (`opus`, `sonnet`, `haiku`,
   `fable`, `best`, `opusplan`, the defaults among them) aren't, so one set for Claude Code
   doesn't reach `agy`: it picks its own.
-- A tour runs `agy --output-format json --mode plan --json-schema ...`, with a few git
-  commands that read allowed, and without `--dangerously-skip-permissions`.
+- A tour runs `agy --output-format json --mode plan --json-schema ...`, without
+  `--dangerously-skip-permissions`, with git's commands that read allowed and `cd`, `ls`,
+  `cat`, `head`, `tail`, `grep` and `wc`. Headless, it refuses any other command, which ends
+  the tour: a live tour ran `ls -la && git log` before `ls` was allowed, and failed there.
 - The chief runs in its own folder, which its `--settings` trust, with this bullpen and a
   few commands that read allowed, `--dangerously-skip-permissions` only if `chief_cmd` has
   it, and a PreToolUse hook that refuses its tools that write files and answers `ask` for
@@ -120,6 +140,20 @@ does: the watcher, the board, `check`, a worker's end of turn and `stuck_after` 
 | T3 (`bullpen acp`) | A worker and a coordinator each get a thread, a run per turn, typing and stopping, reviews, the ready question, groups and settling, as Claude Code's do, from its conversation. A turn that starts while Rex still says it works is told by its hooks ([In T3](#in-t3)). |
 | The chief | Works: its guide in its first message, a changed guide with its next news, its file-writing tools refused by a hook, its acts held to the same safeguards, its news by `chief news --wait` (else typed by the watcher), its chat on Mission. `chief up --here` makes an Antigravity pane the chief when it runs in the chief's folder ([The chief: On Antigravity](chief.md#on-antigravity)). |
 | A Rex restart | Rex resumes it in its conversation where a rule in your Rex config trusts it; without one, `up` and `chief up` start a coordinator or the chief again in its own conversation ([A Rex restart](#a-rex-restart)). |
+
+## Its feedback survey
+
+Now and then, once a turn ended, `agy` 1.5.27 asks how it's going (`How's the CLI experience
+so far? Help us improve:` and `[1] Good  [2] Fine  [3] Bad  [0] Skip`) in place of its input
+box and the commands listed under it, its footer under that. Live, a coordinator waiting on
+its news showed it after its second turn: with no box, bullpen couldn't say its turn was over,
+and it read as working again. So bullpen starts its agents with `showFeedbackSurvey` off,
+one of agy's own settings, which its `/settings` then shows as off. One you start with
+settings of your own may still show it: bullpen reads it as a turn that ended, idle, with
+nothing typed, and what its footer says of the commands it runs. A letter typed then closes
+it and goes into the box, so a message typed to it arrives as typed. What a digit does there
+wasn't seen: the survey couldn't be made to come back (eight more turns in a scratch `agy`
+didn't).
 
 ## Sending now
 
@@ -229,8 +263,13 @@ board and capsule (`_marks`, with the tests' fake `rex`):
 - 1.5.13's conversation of two sub-agents (a `research` and a `self`), from November,
   read the same way: the records are the same but for the result's times written twice.
 
-A worker started by bullpen in a pane, in its interactive screen, hasn't run sub-agents:
-the conversation it writes is the same.
+And on 2026-12-09, a worker started by bullpen in its pane ([What has been
+tried](#what-has-been-tried)) started three in one step, which ran 30, 60 and 90 seconds:
+bullpen web's page and `/api/fleet` said 3, 2, 1 and none as their reports came. Its
+interactive screen lists them under its box between rules of their own (`● Agent(self:
+Gamma Runner) · Gemini 4 Neon  Generating · 26s`), as it lists its commands, and its footer
+counts them (`3 subagent(s)`): bullpen reads its box there as ever, and a sub-agent isn't a
+command of its own.
 
 **What Antigravity doesn't give.**
 
@@ -270,6 +309,11 @@ own, with hooks that logged what they were given:
   Pressed 3 seconds after a prompt, while its model was still answering, the conversation
   kept only the prompt, and no Stop hook ran: nothing says that turn ended.
 - **No words as they come.** A step is written once it's done, so T3 shows a reply whole.
+
+Live on 2026-12-09 in its pane ([What has been tried](#what-has-been-tried)): what you type
+in T3 reached a coordinator's pane, and its reply came back in that run; a stop from T3
+pressed esc there while its command ran, and the run showed the command failed, then
+_Interrupted._
 
 ## The working line
 
