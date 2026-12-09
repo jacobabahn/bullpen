@@ -242,6 +242,21 @@ and the next message carries on. Ending the task stays `bullpen stop`.
    without a Rex event, and its asks as form questions as decision 9 has them, Yes and
    No only, since the asks' own web cards have one act each.
 
+11. **A handoff keeps the coordinator's one thread** (BP-389). A coordinator's handoff
+    ([docs/handoff.md](../handoff.md)) swaps the agent behind the same ID; its thread
+    goes on, with a `[bullpen handoff c1: claude to agy]` run that shows the outgoing
+    agent's last unseen turns, then a line saying who handed off to whom and how. The
+    other way, a new thread linked into the same group, was turned down: the thread is
+    the coordinator's, not the agent's, as its ID, tasks, news and board are; its
+    workers' new threads join the group of the coordinator's thread, which one thread
+    keeps by being it; a pin, a title or a group the person gave it stays; and T3 has no
+    link between threads to make, only a group, which bullpen doesn't make. What it
+    takes: a cursor per conversation (`cursors` in `t3.json`), so a swap back goes on
+    where the thread left that conversation, and every coordinator run showing a pending
+    handoff first, so the line is always between the two agents' turns (found by
+    `acp_handoff.spock`: a run queued for the outgoing agent's turn and run after the
+    swap read the new agent's conversation).
+
 ## Evidence
 Two prototypes, kept outside the repo in `~/.local/share/bullpen-acp-proto/`, against
 T3 0.1.16-nightly.20261208.5927. Every JSON-RPC message both ways was logged.

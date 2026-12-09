@@ -297,6 +297,23 @@ by itself, with nothing to restart by hand:
 Exiting instead would work too (T3 starts the provider again and reloads the session),
 but T3 reports a provider whose process exits as an error ("ACP process exited").
 
+## A coordinator's handoff
+
+A [handoff](handoff.md) keeps the coordinator's thread: the same ID, so the same thread,
+its group and whatever you made of it. `bullpen handoff` notes the swap in the
+coordinator's entry in `t3.json` (`handoffs`: from, to, how, which conversation it left and
+how far it had written, under the entry's lock so no mirror job moves the cursor meanwhile)
+and sends the thread `[bullpen handoff c1: claude to agy]` the next time the mirror runs.
+That run shows the outgoing agent's turns the thread hadn't seen, up to where the swap was
+made, under "_Before the handoff, Claude Code (2 turns):_", then **c1 handed off** from
+Claude Code to Antigravity, and drops the note. A run of the coordinator's of any other
+kind (a turn's, a catch-up, the first) shows a handoff not yet shown first, so the line
+always comes between the two agents' turns, whichever run gets there first.
+
+The cursor is kept per conversation: `cursors` holds where the thread was in the last 8
+transcripts it left, so a swap back resumes from there. A resumed conversation the thread
+never saw (one started before T3 was on) starts at its end, as a new agent's would.
+
 ## What isn't synced yet
 
 - **Agents' questions and permission prompts** are answered in Rex (or `bullpen answer`,
@@ -439,8 +456,10 @@ marker is yours, and is typed to the agent.
 The mirror's lifecycle (threads, runs, catch-ups, the ready ask, groups, settling) is
 modelled in [Spock](https://github.com/leostera/spock), a model checker, in
 `cli/src/acp/spock/`: `acp_mirror.spock` is one worker, its thread, its transcript, its
-entry in `t3.json` and T3, each step named after the function it comes from, and
-`chief_asks.spock` is the chief's asks in its thread ([The chief](#the-chief)), and
+entry in `t3.json` and T3, each step named after the function it comes from;
+`chief_asks.spock` is the chief's asks in its thread ([The chief](#the-chief));
+`acp_handoff.spock` is a coordinator's thread across handoffs (two agents, two of their
+conversations, T3 going away); and
 `spock.toml` caps a check at 2,000,000 states, so a model grown by mistake fails instead
 of running the machine out of memory. The pilot that wrote it, and what it found, is
 [docs/experiments/spock/notes.md](experiments/spock/notes.md).
@@ -484,6 +503,16 @@ one line and checks nothing.
   `without_withdraw` and `without_yes_check` each take one of the code's steps out (a
   cut-off ask sent again, the question withdrawn, `chief yes` refusing an answered ask)
   and expect the property it keeps to fail.
+- **A coordinator's handoff** (`acp_handoff.spock`): `fixed` holds no turn shown twice,
+  the handoff's line between the two agents' turns (`in_order`), and every turn shown in
+  the end. Its fixes are constants with a `without_` model each: the note made under the
+  entry's lock (`without_lock`), the outgoing agent's unseen turns shown before the line
+  (`without_shows_before`), only those up to the swap (`without_upto`), a cursor per
+  conversation for a swap back (`without_cursor_per_conversation`), and every coordinator
+  run showing a pending handoff first (`without_runs_flush`: a turn's run queued before the
+  swap and run after it showed the new agent's turn above the line). Coordinators aren't
+  traced: `spock.rs` traces tasks; `tests/test_acp.py`'s `HandoffTest` and
+  `cli/src/acp/tests/test_handoff.rs` cover the code.
 - **Antigravity agents** go through the same steps. Their hook is one more way a mirror
   job starts, and their wait for a turn's first step comes before the job holds its
   lock, writing nothing. A job that waited for a turn that ended by the time it was

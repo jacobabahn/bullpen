@@ -129,7 +129,30 @@ started for it, which the sandbox's `claude` logs and refuses.
 - **Its slot.** Each new pane was split off the outgoing one, which then closed; c1 kept its
   ID and its task throughout.
 
-## Not yet
+## In T3
 
-bullpen web, Mission and the usage-limit banner don't offer a handoff yet. T3 keeps the
-coordinator's thread, which its mirror follows into the new agent's conversation.
+With [T3](acp.md) on, a coordinator keeps its one thread across a handoff: the same thread,
+in the same group (so its workers' new threads still join it), with the handoff in it. When
+the swap is made, the thread gets a run of its own, `[bullpen handoff c1: claude to agy]`
+(`claude to agy to claude` for two made while T3 was away), which shows the outgoing
+agent's turns the thread hadn't seen yet, up to the swap, then one line: **c1 handed off**
+from Claude Code to Antigravity, cold or not and why, and whether the new agent goes on in
+its own conversation or starts anew from `handoff.md`. The new agent's turns come after it,
+from its own conversation. A swap back to a conversation the thread saw before goes on
+from where the thread left it there, so no turn shows twice; one it never saw starts at its
+end. [acp.md](acp.md#a-coordinators-handoff) has how.
+
+## From bullpen web
+
+A coordinator's chat has **Hand off…** in its ⋯ menu. It opens the choice above the message
+box: to the other agent (**Back to** it, when that's where the last handoff came from), or
+anew with the agent it has; **New conversation** (`--fresh`) and **Cold** (`--cold`) are
+switches. It runs `bullpen handoff --coordinator c1` with what was chosen, and says when it's
+done.
+
+A coordinator at its usage limit has that choice by itself, with Cold on: an agent at its
+limit can't write `handoff.md`, so bullpen writes it. bullpen web sees the limit when its
+pane says so (Claude Code's "You've hit your limit" on its screen), or when a limit is in
+force ([usage-limit.md](usage-limit.md)) for the model the coordinator runs on. Mission's
+card says so in amber, and the Usage limit panel lists it under its limit; each has **Hand
+off to** the other agent, cold, asked first in its line.

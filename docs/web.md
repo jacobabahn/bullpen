@@ -122,7 +122,7 @@ it doesn't start and says which to set.
 | Route | Returns |
 | --- | --- |
 | `GET /` | the page (and its scripts, each at its name, as `/app.js`; `/app.css`, `/themes.css`; `/screen.css`, the screen's colours; and its icons, `/favicon.svg`, `/favicon-32.png`, `/favicon.ico` and `/apple-touch-icon.png`, [below](#icons)) |
-| `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, with each task's and coordinator's `group`, each coordinator's `chat` (`{session, since}`: its conversation recorded last, and the latest it is known to have started or had a turn), each repository's `running` (`{now, max, queued}`: its tasks working, each a slot as the run queue counts them, its `max_running`, and its queued tasks with nothing to wait on but a slot or their coordinator), the tasks closed in the last two days after the open ones, a working task's `agents` ([Sub-agents](subagents.md#where-they-come-from)), and `chief` ([The chief](chief.md#on-bullpen-web)) |
+| `GET /api/fleet` | the snapshot: `bullpen repos --json`'s shape, with each task's and coordinator's `group`, each coordinator's `chat` (`{session, since}`: its conversation recorded last, and the latest it is known to have started or had a turn) and `handoff` (`{agent, other, back, last, limit}`: the agent it runs, the other one, the one `--back` goes to, its last handoff, and the usage limit that holds it, `{scope, name, resets, text}`, with `screen: true` when it's its pane that says so: [Handing a coordinator off](#handing-a-coordinator-off)), each repository's `running` (`{now, max, queued}`: its tasks working, each a slot as the run queue counts them, its `max_running`, and its queued tasks with nothing to wait on but a slot or their coordinator), the tasks closed in the last two days after the open ones, a working task's `agents` ([Sub-agents](subagents.md#where-they-come-from)), and `chief` ([The chief](chief.md#on-bullpen-web)) |
 | `GET /api/chat/{repo}/{id}?who=&before=` | an agent's chat: `{agent, source, why, items, cursor, transcript, more}` (below); `/api/chat/chief?before=` is the chief's |
 | `GET /api/screen/{repo}/{id}?who=` | the end of an agent's pane's screen: `{lines, at, prompt, error}` (below); `/api/screen/chief` is the chief's |
 | `GET /api/prompt/{repo}/{id}` | the prompt the agent is at: `{who, question, options, id, asked, review, draft}`, or `null` ([below](#prompts)); `/api/prompt/chief` is the chief's (`who` is `chief`) |
@@ -130,7 +130,7 @@ it doesn't start and says which to set.
 | `GET /api/chief/asks` | the chief's asks that wait, as `bullpen chief asks --json` has them (with `void`) |
 | `GET /api/diff/{repo}/{id}` | `bullpen diff`'s change: `{files: [{path, added, removed, uncommitted, untracked, binary, hunks: [{at, lines}]}], note, cut}` |
 | `GET /api/tour/{repo}/{id}[?step=N]` | `bullpen tour --show --json` (each step's note as `html`, its check as `check_html` beside its text; the place to open at, `at`; and the draft comments, `drafts`), or step N with its hunks as `change` |
-| `POST /api/act/{repo}/{id}/{action}` | an action: `tell`, `reply`, `answer`, `accept`, `drop`, `start`, `resume`, `tour`, `go`, `up` (a coordinator's), or the tour's `comment`, `uncomment`, `send` and `place` ([below](#acting-from-the-page)) |
+| `POST /api/act/{repo}/{id}/{action}` | an action: `tell`, `reply`, `answer`, `accept`, `drop`, `start`, `resume`, `tour`, `go`, `up` and `handoff` (a coordinator's), or the tour's `comment`, `uncomment`, `send` and `place` ([below](#acting-from-the-page)) |
 | `POST /api/act/chief/{action}` | an action on the chief: `tell` and `now` (`bullpen chief tell`), `answer` (`bullpen answer --chief`), `start` (`bullpen chief up`), `hold` and `release` (`bullpen chief hold [--release]`) |
 | `POST /api/act/chief/asks/{A3}/{answer}` | the person's answer to one of the chief's asks: `yes` (`bullpen chief yes A3`, a slow action, its `done` with the ask as its `task`) or `no` (`bullpen chief no A3`) |
 | `GET /api/mission?panels=limit,stats,backlog,health` | Mission's panels, those named (all four with no `panels`): `{limit, stats, backlog, health}`, in the order asked ([below](#the-panels-data)) |
@@ -268,7 +268,7 @@ itself. Its rules are checked in a browser ([The page's checks](tests.md#the-pag
   its tooltip), and under it its ID, where it stands, the model (the worker's, or in a
   reviewer's chat the reviewer's) and its repository, when the title doesn't name it. On
   its right are Worker/Reviewer (once there's a review), `>_`, and `⋯` with Open in Rex
-  (when there's one: [Acting from the page](#acting-from-the-page)). The role is
+  and a coordinator's Hand off… (when there's one: [Acting from the page](#acting-from-the-page)). The role is
   said only where nothing else does (a reviewer's chat with no review to switch from). A
   `fleet` event redraws it in place: an open menu stays open, with the keyboard.
 - **The strip**, right above the message box, in the chat and in `>_`, has what there is to decide,
@@ -362,7 +362,9 @@ first row.
   how many of its task files don't parse, and its open tasks not in the inbox, a line each
   in the board's order, with their words. Past five, "and 4 more" opens its coordinator's
   chat. A coordinator gone, or a repository with none, is said in amber with **Start**,
-  which runs `bullpen up` there (the `up` action). The cards are a grid, in that order:
+  which runs `bullpen up` there (the `up` action). One a usage limit holds says so in amber
+  ("At Fable's limit, resets 3:00 PM (Claude Code)") with **Hand off to** the other agent,
+  cold, asked first in its line ([Handing a coordinator off](#handing-a-coordinator-off)). The cards are a grid, in that order:
   three columns where the fleet is 1,080 px wide or more, two from 600 px, one under it. A
   card that lists three tasks or more spans its row, so its titles and words keep a line
   each; a smaller one (its coordinator, and no task or one or two) takes a cell, and the
@@ -503,7 +505,10 @@ until its first `mission` event comes.
   which spend it ("3 workers · 1 reviewer · 1 coordinator"). Each limit's **Clear** asks
   first in its own line ("Clear it?", as Drop does), then runs `bullpen limit --clear
   SCOPE` (`POST /api/limit/{scope}/clear`): the limit is forgotten as if it had reset, and
-  what waited for it is continued. What it said is a toast. bullpen knows nothing of the
+  what waited for it is continued. What it said is a toast. A coordinator a limit holds
+  has a line under it ("c1 in bullpen (Claude Code) is held by Fable's limit."), or, when
+  only its pane says so, a line of its own and "At the limit" with no limit in force, each
+  with a cold **Hand off to** the other agent ([Handing a coordinator off](#handing-a-coordinator-off)). bullpen knows nothing of the
   account's usage before a limit is hit.
 - **Health**: a line for each thing that's wrong, fails (a red square) before warnings (an
   amber dot), each with its repository's name, and one about a task or coordinator opens
@@ -818,7 +823,7 @@ key, run by the server in the task's repository, with `REX_BLOCK` unset so it's 
 (a `tell` is typed bare, never after `Coordinator: `). One action runs at a time per
 task or coordinator: a second, from this page or another, is refused (409) while the
 first runs. An action answers `{ok, said, error}`: the command's first line, or its
-error. Accept, drop, start, resume, writing a tour and sending its comments take seconds, so they answer
+error. Accept, drop, start, resume, a handoff, writing a tour and sending its comments take seconds, so they answer
 `{ok, running: true, act}` at once, the task's mark spins, and what it said comes as a
 `done` event, `{act, repo, task, action, ok, said, error, force}`, to every page; the one
 that started it knows it by its `act`.
@@ -832,6 +837,7 @@ that started it knows it by its `act`.
 | `answer` | `{key, prompt}` | `bullpen answer ID KEY --prompt PID` (`--coordinator cN` for a coordinator's own prompt). KEY is `y`, `n` or an option's number (one or two digits), or where several may be chosen their numbers as `1,3`, each once; anything else is refused |
 | `accept`, `drop`, `start`, `resume` | `drop` takes `{force}` | that command; `drop --force` with `force` |
 | `up` | | `bullpen up`, for a coordinator that's gone, or `c1` of a repository with none (in another repository's coordinator's Rex session, `--session`, as it has none of its own): Mission's Start. What it says is what it started, not the gone ones it dropped first |
+| `handoff` | `{agent, fresh, cold}` | `bullpen handoff --coordinator cN`: `--agent claude` or `agy`, or `--back` for `back`; `--fresh` and `--cold` with those. A coordinator's only ([Handing a coordinator off](#handing-a-coordinator-off)) |
 | `tour` | | `bullpen tour ID`: starts writing a tour when it has none |
 | `comment` | `{step, text}` | `bullpen tour-comment ID STEP -- TEXT`: a draft comment on a step of its tour (its lines kept) |
 | `uncomment` | `{n}` | `bullpen tour-comment ID --remove N` |
@@ -890,7 +896,7 @@ that started it knows it by its `act`.
   ready or finished task has Diff, Tour (ready only), Drop and Accept (Close when it's finished); a
   queued one Drop and Start; a stopped one Diff, Drop and Resume; one in review Diff and Tour. The
   header's `⋯` has Open in Rex, for any agent running and a coordinator (not on a phone: it moves
-  the Rex app). Most have [a key](#keys). While one runs, its button says so and spins, and none can
+  the Rex app), and a coordinator's Hand off… ([below](#handing-a-coordinator-off)). Most have [a key](#keys). While one runs, its button says so and spins, and none can
   be pressed. Accept and Drop ask first in the board's words, red when it's risky, in the strip in
   place of its buttons (in Mission's Inbox, in the row; over the page from the tour's end and the
   chief's asks: [The look](web-look.md#the-strip-and-its-question)); a drop the worktree refuses
@@ -999,6 +1005,24 @@ for an agent nobody watches.
   the card goes when the task no longer asks. One not sent has Retry and Edit; its question
   gone, it's in the chat.
 
+### Handing a coordinator off
+
+[`bullpen handoff`](handoff.md) from the page (`web/src/page/handoff.js`). A coordinator's
+chat has **Hand off…** in its `⋯` menu, which opens the choice in the strip above the message
+box: its words ("Hand c1 off · Claude Code now"), the switches **New conversation**
+(`--fresh`) and **Cold** (`--cold`), Cancel, the agent it has **anew** (always fresh: the
+agent's own conversation is the one it's in), and **To** the other agent, or **Back to** it
+when the last handoff came from it (`--back`). While it runs the strip says "Handing off…";
+its `done` says what it said.
+
+The snapshot's coordinator `handoff.limit` is the usage limit that holds it: Claude Code's
+limit message on its pane's screen while it's idle, errored or done (`says_limit`, as the
+watcher reads a task's), or a limit in force (`limit.json`) for the models its
+`coordinator_cmd` runs on. The watcher notes limits for tasks only, so a coordinator's own
+is read from its screen. With one, its chat's strip has the choice by itself, Cold on (an
+agent at its limit can't write `handoff.md`), with "At Fable's limit, resets 3:00 PM";
+Mission's card and the Usage limit panel have the one press, a cold handoff to the other
+agent, asked first in its line.
 ## Send now
 
 A message sent to an agent that works is queued by its Claude Code. Its bubble says so and

@@ -36,6 +36,10 @@ one, is in force, and say which ("BP-4 can start (...), but Fable's limit is rea
 coordinator's (or the chief's) wake for news waits for the reset only of a limit that
 holds it.
 
+A coordinator at its limit can go on in the other agent at once: `bullpen handoff --agent agy
+--cold` ([handoff.md](handoff.md)), or bullpen web's Hand off, on Mission's card and the Usage
+limit panel, which offer just that ([web.md](web.md#handing-a-coordinator-off)).
+
 The limits are kept in `limit.json` in the state folder, for every repository, by scope
 (`{"global": {...}, "fable": {...}}`, each with when it was hit, its reset time and its
 line). A `limit.json` from before scopes, one limit alone, is read as the global one.
