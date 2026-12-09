@@ -147,6 +147,13 @@ impl Reader {
         }
     }
 
+    fn wakeable(&self) -> Vec<Launch> {
+        match self {
+            Reader::Claude(_) => vec![],
+            Reader::Agy(a) => a.wakeable().cloned().collect(),
+        }
+    }
+
     fn resume(&mut self, launches: Vec<Launch>) {
         match self {
             Reader::Claude(c) => c.launches = launches,
@@ -201,16 +208,24 @@ impl Followed {
 
     pub fn kept(&self) -> Value {
         let running: Vec<Value> = self.calls.running().iter().map(Launch::to_json).collect();
-        json!({"path": self.path.to_string_lossy(), "offset": self.offset, "running": running})
+        let mut kept = json!({"path": self.path.to_string_lossy(), "offset": self.offset, "running": running});
+        let ended: Vec<Value> = self.calls.wakeable().iter().map(Launch::to_json).collect();
+        if !ended.is_empty() {
+            kept["ended"] = json!(ended);
+        }
+        kept
     }
 
     pub fn resumed(v: &Value) -> Option<Followed> {
         let path = PathBuf::from(v.get("path")?.as_str()?);
         let mut f = Followed::new(path);
         f.offset = v.get("offset")?.as_u64()?;
-        let running = v.get("running").and_then(Value::as_array);
+        let listed = |key: &str| v.get(key).and_then(Value::as_array).into_iter().flatten();
+        let ended = listed("ended")
+            .map(Launch::from_json)
+            .map(|l| Launch { ended: true, ..l });
         f.calls
-            .resume(running.into_iter().flatten().map(Launch::from_json).collect());
+            .resume(listed("running").map(Launch::from_json).chain(ended).collect());
         Some(f)
     }
 

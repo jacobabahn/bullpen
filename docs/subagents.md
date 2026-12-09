@@ -1,9 +1,10 @@
 # Sub-agents in bullpen web
 
 A worker may hand parts of its task to sub-agents: Claude Code's Agent tool (Task, in
-older versions), or Antigravity's `invoke_subagent` ([below](#an-antigravity-worker)). While a working task has some running, [bullpen web](web.md)'s sidebar
-shows them on its row, and they go when they end. The board shows them too, in both its
-looks ([board.md](board.md#sub-agents)), read the same way.
+older versions), or Antigravity's `invoke_subagent` ([below](#an-antigravity-worker)).
+While a working task has some running, [bullpen web](web.md)'s sidebar shows them on its
+row, and they go when they end. The board shows them too, in both its looks
+([board.md](board.md#sub-agents)), read the same way.
 
 ## On the page
 
@@ -94,10 +95,10 @@ runs again without a new call, and isn't shown again.
 
 An [Antigravity](antigravity.md) worker's sub-agents show the same on the page, the
 desktop app, the board and its capsule, in the same `agents` (its call's ID is
-`step-<n>-<k>`, the step that made it and its place there). `core/src/chat/agy_subagents.rs`
-reads its conversation (found as [its chat](web.md#chats) is, in
-`~/.gemini/antigravity-cli/brain`) with the chat's own reader of Antigravity's records,
-as checked against `agy` 1.5.27 and 1.5.13:
+`step-<n>-<k>`, the step that made it and its place there).
+`core/src/chat/agy_subagents.rs` reads its conversation (found as [its
+chat](web.md#chats) is, in `~/.gemini/antigravity-cli/brain`) with the chat's own reader
+of Antigravity's records, as checked against `agy` 1.5.27 and 1.5.13:
 
 - **An `invoke_subagent` call** starts one, with its `Role` as its role (else its
   `TypeName`) and its `TypeName` (`self`, `research`, ...) as its kind, from the call's
@@ -111,9 +112,10 @@ as checked against `agy` 1.5.27 and 1.5.13:
 - **Its end.** A sub-agent reports with `send_message`, which reaches its worker as a
   system message from it (`[Message] ... sender=<its conversation ID> ...`): that ends it.
   So does a question it sends its worker, as it waits for the answer; the worker's
-  `send_message` to it starts it again, with its first start's time. `manage_subagents`
-  ends the ones it kills (`kill` with their IDs, or `kill_all`), and so does
-  `SUBAGENT_STATE_KILLED` in its `<conversation ID>.json` in the worker's
+  `send_message` to it starts it again, with its first start's time (the capsule's
+  `marks.json` keeps the ones that ended, with their conversations, for that).
+  `manage_subagents` ends the ones it kills (`kill` with their IDs, or `kill_all`), and
+  so does `SUBAGENT_STATE_KILLED` in its `<conversation ID>.json` in the worker's
   `.system_generated/subagents/`, however it was killed. Antigravity's notice that "All
   your subagents and background tasks have been stopped due to server restart" ends them
   all.

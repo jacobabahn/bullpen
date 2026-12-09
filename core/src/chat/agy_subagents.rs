@@ -142,6 +142,10 @@ impl Launches {
         self.launches.iter().filter(|l| !l.ended)
     }
 
+    pub fn wakeable(&self) -> impl Iterator<Item = &Launch> {
+        self.launches.iter().filter(|l| l.ended && !l.agent.is_empty())
+    }
+
     pub fn resume(&mut self, launches: Vec<Launch>) {
         self.launches = launches;
     }

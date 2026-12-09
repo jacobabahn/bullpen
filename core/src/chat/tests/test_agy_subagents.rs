@@ -213,6 +213,21 @@ fn a_follower_kept_between_calls_and_results_still_finds_their_conversations() {
 }
 
 #[test]
+fn a_follower_kept_while_one_waits_on_its_agent_counts_it_again_once_answered() {
+    let parent = "b81163e9-f395-4556-848f-515043ac8e9f";
+    let brain = Brain::new("1.5.27");
+    brain.whole("cc42c0fa-b21c-4be4-ac2c-d368660882a4");
+    let mut f = Followed::new(brain.upto(parent, 17));
+    assert_eq!(f.read(soon()), vec![]);
+    let mut again = Followed::resumed(&f.kept()).unwrap();
+    brain.upto(parent, 18);
+    assert_eq!(roles(&again.read(soon())), ["Asker"]);
+    let mut once_more = Followed::resumed(&again.kept()).unwrap();
+    brain.upto(parent, 22);
+    assert_eq!(once_more.read(soon()), vec![]);
+}
+
+#[test]
 fn one_whose_conversation_went_quiet_is_taken_as_gone() {
     let parent = "d6288549-7b66-4bed-84f7-00eeb5d21461";
     let brain = Brain::new("1.5.27");

@@ -113,9 +113,10 @@ board and capsule (`_marks`, with the tests' fake `rex`):
   1 and none, each as its report came;
 - one killed by `manage_subagents`, and one that asked its worker a question, was
   answered with `send_message`, and reported: read from the conversation they left, and
-  checked by the tests with it ([the fixtures](../core/src/chat/tests/fixtures/agy-1.5.27/));
-- 1.5.13's conversations of three research sub-agents, from November, read the same way;
-  the records are the same but for the result's times written twice.
+  checked by the tests with it
+  ([the fixtures](../core/src/chat/tests/fixtures/agy-1.5.27/));
+- 1.5.13's conversation of two sub-agents (a `research` and a `self`), from November,
+  read the same way: the records are the same but for the result's times written twice.
 
 A worker started by bullpen in a pane, in its interactive screen, hasn't run sub-agents:
 the conversation it writes is the same.
@@ -126,8 +127,9 @@ the conversation it writes is the same.
   sub-agent states are only `SUBAGENT_STATE_ALIVE` and `SUBAGENT_STATE_KILLED` (looked for
   in the program and its changelog): one that finished stays `ALIVE`. A `run_command`'s
   `NotificationTimeoutSeconds`, and `default_subagent_interaction_timeout_seconds` (60, how
-  long a sub-agent's permission request or question waits), end no sub-agent. Bullpen takes one as gone
-  only when its conversation hasn't been written for 15 minutes, as for Claude Code.
+  long a sub-agent's permission request or question waits), end no sub-agent. Bullpen
+  takes one as gone only when its conversation hasn't been written for 15 minutes, as for
+  Claude Code.
 - **No time of its own.** `agy` counts a sub-agent's time on its own screen, and no file
   has it: bullpen counts from its `invoke_subagent` call.
 - **Messages from you.** One you send a sub-agent yourself (`@<sub-agent> ...` in its
