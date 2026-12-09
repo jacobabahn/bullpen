@@ -128,6 +128,52 @@ class LiveReadsTest(BullpenTest):
         self.assertEqual(live["id"], self.prompt(False)[0]["id"])
 
 
+class AgyLiveReadsTest(BullpenTest):
+    """An Antigravity agent's readers on 1.0.2: the live screen when its whole input box, or its
+    whole menu, is on it (screen/agy.rs's on_screen), else all of it; on 1.0.1, all of it."""
+
+    RULE = "─" * 40
+    BOX = f"  I fixed it.\n\n{RULE}\n> half\n{RULE}\n  ● [00:25:39] make test running\n{RULE}\n" \
+          "? for shortcuts      Gemini 4 Neon · high · 1 task(s) · /tasks\n"
+    MENU = ("Command\n" + RULE + "\n\nRequesting permission for:\n   make test\n\nRun this command?\n"
+            "> 1. Yes, run command\n  2. No, cancel\n\n  ↑/↓ Navigate · tab Amend\nesc to cancel      Gemini 4 Neon\n")
+
+    def setUp(self):
+        super().setUp()
+        self.set_commands(worker=["agy", "--dangerously-skip-permissions"])
+        self.tid = self.start_task()
+        self.blk = self.block(self.tid)
+        self.bp("_event", self.blk, "blocked", "permission", "Command")
+
+    def reads(self, live, rex_1_0_2=True, *args):
+        flag = self.fake / "rex_1_0_2"
+        flag.write_text("") if rex_1_0_2 else flag.unlink(missing_ok=True)
+        (self.fake / f"live_{self.blk}").write_text(live)
+        (self.fake / f"screen_{self.blk}").write_text("earlier\n" * 50 + live)
+        calls = len(self.rex_calls())
+        p = json.loads(self.bp("prompt", self.tid, "--lines", "5").stdout)
+        captures = [a for a in self.rex_calls()[calls:] if a[0] == "capture"]
+        return p, len(captures)
+
+    def test_a_box_or_a_menu_on_the_live_screen_is_read_from_it_alone(self):
+        p, captures = self.reads(self.BOX)
+        self.assertEqual((p["draft"], p["question"], captures), (True, None, 0))
+        p, captures = self.reads(self.MENU)
+        self.assertEqual((p["question"], p["options"][0][1], captures), ("Run this command?", "Yes, run command", 0))
+        same, captures = self.reads(self.MENU, False)
+        self.assertEqual((same["id"], same["question"]), (p["id"], p["question"]))
+        self.assertGreater(captures, 0)
+
+    def test_a_box_or_a_menu_cut_by_the_screens_top_is_read_from_all_of_it(self):
+        box = self.BOX[self.BOX.index(self.RULE):]
+        p, captures = self.reads(box)
+        self.assertTrue(p["draft"])
+        self.assertGreater(captures, 0)
+        menu = self.MENU[self.MENU.index("> 1."):]
+        p, captures = self.reads(menu)
+        self.assertGreater(captures, 0)
+
+
 LUA_CHECK = """
 local got = {}
 local function check(name, value, want)

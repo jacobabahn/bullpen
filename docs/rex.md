@@ -88,7 +88,7 @@ everything (`read_enough`). On Rex 1.0.1 every reader uses `rex capture`, as bef
 | Send now (`host/steer.rs`) | all, in colour | It counts the messages queued above the input box. A message off the screen would be sent unasked |
 | the end of the screen: `turn` (60 lines), `suggestion` (40), `peek`, `prompt`'s screen | for n up to 100 lines (`LIVE_FIRST_UP_TO`), the live screen if it has n lines, else all | It's the same text either way. bullpen web reads 200 lines, and no pane is that tall, so a 200-line read goes straight to `read_all` |
 | the usage limit's message (`limit.rs`) | the live screen if it has 15 lines that aren't blank, else all | it looks at the last 15 |
-| Antigravity's readers (its menu, its input box, its tasks) | all | Its parsers haven't been checked against a cut-off screen |
+| Antigravity's readers (its menu, its input box and what's typed there, its tasks, its turn) | the live screen, in colour where they read colour, if its whole input box is on it (its top rule below the first line), or its whole menu (`agy::on_screen`), else all | they read only the box and what's under it, or the menu and the question and context over it |
 
 bullpen web's `>_` is `bullpen peek --vt --lines 200`, and its prompt is `bullpen prompt`, so
 they read as the table says.

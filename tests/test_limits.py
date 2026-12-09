@@ -119,3 +119,82 @@ class LimitScopeTest(BullpenTest):
         self.bp("chief", "yes", "A1")
         self.assertFalse(self.limit_file().exists())
         self.assertNotIn("limit", self.show(tid))
+
+
+class AntigravityLimitTest(BullpenTest):
+    """Antigravity's own limits, in agy 1.5.27's words: held apart from Claude's, by the model
+    they name, and continued once they reset (cli/src/limit_agy.rs)."""
+
+    RULE = "─" * 40
+
+    def setUp(self):
+        super().setUp()
+        self.set_commands(worker=["agy", "--dangerously-skip-permissions"])
+        self.bp("up")
+
+    def limit_file(self):
+        return self.tmp / "state" / "limit.json"
+
+    def start(self, *args, title="Fix the thing"):
+        tid = self.bp("add", title, "--brief", "Make it work.").stdout.strip()
+        self.bp("start", tid, *args)
+        return tid
+
+    def stops(self, tid, said, model="Gemini 4 Neon"):
+        screen = f"  {said}\n\n{self.RULE}\n>\n{self.RULE}\n? for shortcuts      {model} · high\n"
+        (self.fake / f"screen_{self.block(tid)}").write_text(screen)
+        self.bp("_event", self.block(tid), "error", "", "")
+
+    def conversation(self, tid, steps):
+        argv = self.made()[-1]["options"]["command"]
+        opening = argv[argv.index("--prompt-interactive") + 1]
+        typed = {"type": "USER_INPUT", "source": "USER_EXPLICIT", "created_at": "2026-12-09T08:00:00Z",
+                 "content": f"<USER_REQUEST>\n{opening}\n</USER_REQUEST>"}
+        logs = self.tmp / "antigravity" / "brain" / "conv-1" / ".system_generated" / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        (logs / "transcript_full.jsonl").write_text("".join(json.dumps(s) + "\n" for s in [typed, *steps]))
+
+    def test_its_quota_holds_its_models_agents_and_no_claude_agent(self):
+        tid = self.start("--model", "gemini-4-neon-high")
+        self.stops(tid, "Error: You have exhausted your quota on this model. Your quota will reset after 2h30m.")
+        t = self.show(tid)
+        self.assertEqual((t["status"], t["limit"]["scope"]), ("working", "antigravity:gemini-4-neon"))
+        self.assertRegex(t["why"], r"^Antigravity gemini-4-neon limit, resets ")
+        self.assertRegex(self.news()[-1], r"^bullpen · BP-1 stopped at Antigravity's gemini-4-neon limit, resets .*: "
+                                          r"nothing to do, it is continued then\. `bullpen start` refuses Antigravity's "
+                                          r"tasks on gemini-4-neon meanwhile")
+        held = self.bp("add", "On Neon", "--brief", "x").stdout.strip()
+        p = self.bp("start", held, "--model", "gemini-4-neon-low", ok=False)
+        self.assertIn("Antigravity's gemini-4-neon limit is reached", p.stderr)
+        self.assertEqual(self.show(self.start("--model", "gemini-4-carbon-high", title="On Carbon"))["status"],
+                         "working")
+        self.set_commands(worker=["claude"])
+        self.assertEqual(self.show(self.start(title="On Claude"))["status"], "working")
+        self.assertIn("cleared Antigravity's gemini-4-neon limit: continued 1 agent",
+                      self.bp("limit", "--clear", "antigravity:gemini-4-neon").stdout)
+        self.assertIn((self.block(tid), "bullpen · The usage limit has reset. Carry on where you stopped."),
+                      self.typed())
+
+    def test_a_rolling_limit_with_no_time_resets_within_five_hours_and_its_footer_names_the_model(self):
+        tid = self.start()
+        self.stops(tid, "5-hour usage limit reached", model="Gemini 4 Carbon")
+        lim = json.loads(self.limit_file().read_text())["antigravity:gemini-4-carbon"]
+        hours = (dt.datetime.fromisoformat(lim["resets"]) - dt.datetime.now().astimezone()).total_seconds() / 3600
+        self.assertTrue(4.9 < hours <= 5, hours)
+
+    def test_the_error_its_conversation_ends_with_is_read_before_its_screen(self):
+        tid = self.start()
+        self.conversation(tid, [{"type": "ERROR_MESSAGE", "source": "SYSTEM", "created_at": "2026-12-09T08:01:00Z",
+                                 "error": "Resource has been exhausted (e.g. check quota). Retry in 45s."}])
+        self.stops(tid, "Nothing about a limit here.")
+        t = self.show(tid)
+        self.assertEqual((t["limit"]["scope"], t["limit"]["text"]),
+                         ("antigravity:gemini-4-neon", "Resource has been exhausted (e.g. check quota). Retry in 45s."))
+
+    def test_an_error_that_isnt_a_limit_is_none(self):
+        tid = self.start()
+        self.conversation(tid, [{"type": "ERROR_MESSAGE", "created_at": "2026-12-09T08:01:00Z",
+                                 "error": "The stream was interrupted. Please continue the task you were working on."}])
+        self.stops(tid, "Something else went wrong.")
+        self.assertNotIn("limit", self.show(tid))
+        self.assertFalse(self.limit_file().exists())

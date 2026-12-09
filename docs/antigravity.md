@@ -41,7 +41,10 @@ stall. A worker's sub-agents have been read from running `agy` 1.5.27 conversati
 - changing a repository from one agent to the other and back.
 
 Those are tested with fakes, with screens drawn as `agy` 1.5.13 draws them, and against
-the conversations it keeps, whose records have been looked at.
+the conversations it keeps, whose records have been looked at. Its working line, its turn's
+end with a command still running in the background, and its draft under that were captured
+from `agy` 1.5.27, run in a scratch folder in a terminal of its own, not Rex's
+(`cli/src/screen/tests/input/agy_*`).
 
 ## How it's started
 
@@ -86,12 +89,13 @@ does: the watcher, the board, `check`, a worker's end of turn and `stuck_after` 
 | `tell --now`, `say --now`, Send now | Don't work, and say so: only Claude Code's queue can be read. The message is typed, and nothing is pressed. Antigravity takes it as its own Queued Messages setting says. |
 | A message sent from the page | The same. One typed while it works shows as sent until it's taken in: a queue of its isn't in its conversation. |
 | Suggestions | None. |
-| The working line | Says that it works, with no time and no words. None for a coordinator whose `news --wait` runs: Antigravity says it works as long as a command of its does. |
+| The working line | Says how long its turn has run and what it does, [below](#the-working-line). |
+| A coordinator waiting on its news | Isn't working: on the board, Mission and `bullpen repos` it's idle, and its chat has no working line, though Rex says it works ([below](#the-working-line)). |
 | Prompts (`prompt`, `answer`, the board's `i`, the page) | A numbered menu is answered by its number. A menu of arrows (its question whether to trust a folder) is answered by moving to the option, and Enter only once the screen says it's there. A question with several answers is for its pane. |
 | A worker waiting on its own command | The same ([Triage](triage.md#a-worker-that-ended-its-turn)), by a hook of its own. |
 | News | `type` and `wake`. `monitor` needs Claude Code: `config` and `up` refuse it, and `--agent antigravity` changes `monitor` to `type`. |
 | Accepts by the person | Wake the coordinator as they do with Claude Code. |
-| The usage limit | Is Claude's: it doesn't hold Antigravity's workers, and a limit of Antigravity's own isn't read. |
+| The usage limit | Its own, by the model it names, are read, held and continued as Claude's are, apart from them ([Usage limit: Antigravity's limits](usage-limit.md#antigravitys-limits)). A Claude limit doesn't hold it. |
 | `bullpen web`'s chat | Its conversations are read from `~/.gemini/antigravity-cli/brain` (or `$ANTIGRAVITY_APP_DATA_DIR/brain`): by the ID recorded, else by their opening words. The chief's too. |
 | Answering the chief | As with Claude Code: at a turn's end (its Stop hook, `_agy_stop`, with `news` at `wake`; else the watcher's word that its pane went idle) its answer to a `Chief: ` message is read from its conversation, the one recorded or the newest that opens with its words, and the chief hears it. One quiet for 10 minutes on the message is reminded once to answer with `say --chief` ([The chief: What comes back](chief.md#what-comes-back)). |
 | A worker's sub-agents | Shown on the page, the desktop app, the board and its capsule, as Claude Code's are, from its `invoke_subagent` calls ([Sub-agents](#sub-agents)). |
@@ -134,6 +138,41 @@ the conversation it writes is the same.
   has it: bullpen counts from its `invoke_subagent` call.
 - **Messages from you.** One you send a sub-agent yourself (`@<sub-agent> ...` in its
   screen) isn't in the worker's conversation: the sub-agent works again without showing.
+
+## The working line
+
+Rex says an Antigravity agent works for as long as a command it started runs in the
+background, its turn over or not: the chief's pane here said `working` for a day, its message
+the name agy gave its first task, while its `chief news --wait` ran. So while Rex says it
+works, its screen says whether a turn runs, by the footer under its input box: `esc to cancel`
+while one does; once it ended, `? for shortcuts` (or only its model, with a draft in the box),
+with the commands still running listed between the box and the footer
+(`● [00:25:39] bullpen news --wait running`). One whose turn ended is idle, or `shell` with a
+command of its own running: its chat has no working line, and a coordinator's state on the
+board, Mission and `bullpen repos` is idle (`repos --json` gives it `waits`, which the board
+and bullpen web read every 5 seconds with whether it's alive).
+
+The line over its box is what it does: a spinner and a step (`⣯  Running command... 5s`,
+`⣷  Editing files...`), the last line of its thought, or `Loading...`, `Working...` or
+`Generating...` while its model answers. A step is the working line's tool, and a thought its
+"Thinking". The `5s` is the command's, not the turn's: agy shows no time for a turn. That is
+read from its conversation, which bullpen web passes to `_turn` (`--transcript`): the turn
+began with the last step typed in, or the system's message that woke it (news, a command
+that ended), unless the conversation's last step ended the turn (an answer that calls
+nothing, or an error). With no conversation found the page times it from when it was first
+seen to work, as it does for Claude Code with its line hidden.
+
+The board's words for what an Antigravity agent does are still Rex's message for its pane,
+which is the name agy gives its task, not the step it's on: Rex sends nothing more often.
+
+## Reading its screen
+
+Its menus, its input box, what's typed there, its tasks and its turn are read from the live
+screen alone where Rex can read part of a terminal (Rex 1.0.2), when its whole box (its top
+rule under the screen's first line) or its whole menu (its question and what's over it) is on
+it, and from all of it otherwise ([Rex: Reading a pane](rex.md#reading-a-pane)). The Rex here
+is 1.0.1-preview.1, which can't, so all of it is read: the live reads are tested with the fake
+Rex as 1.0.2, and come on when bullpen finds a Rex that has them (`bullpen _rex features`).
 
 ## News by wake
 

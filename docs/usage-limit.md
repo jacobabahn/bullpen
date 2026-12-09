@@ -27,8 +27,8 @@ A limit's scope is what its line names:
   model after all, it stops at the limit itself, and waits for the reset like the rest.
 - **The global limit**: "5-hour limit", "weekly limit", and any limit that names no
   model. It holds every Claude agent.
-- **Antigravity's agents** are never held by a Claude limit. A limit of Antigravity's own
-  would hold its agents alone (the `antigravity` scope), but bullpen reads none yet.
+- **Antigravity's agents** are never held by a Claude limit, nor Claude's by one of
+  Antigravity's ([below](#antigravitys-limits)).
 
 So `start` and the run queue hold a task only while its model's limit, or the global
 one, is in force, and say which ("BP-4 can start (...), but Fable's limit is reached
@@ -68,3 +68,36 @@ Clearing is yours: a worker or reviewer is refused, and the chief's `limit --cle
 you first (the `clear-limit` rule of `chief_asks`, on by default: [The chief](chief.md)).
 On bullpen web, Mission's Usage limit panel has a **Clear** beside each limit in force
 ([bullpen web](web.md#the-panels)).
+
+## Antigravity's limits
+
+An Antigravity (`agy`) worker or reviewer whose turn ends at a limit of its own is held and
+continued the same way. What its turn ended with is read in this order: the error its
+conversation ends with (an `ERROR_MESSAGE` step), the message Rex has for its pane, then the
+last 15 lines of its screen. These say a limit, in agy 1.5.27's words:
+
+| Words | What it is |
+| --- | --- |
+| `You have exhausted your quota on this model.` | the model's quota |
+| `5-hour usage limit reached`, `5-hour third-party usage limit reached` | the rolling 5-hour limit |
+| `exhausted your capacity`, `out of quota` | the same, as agy's swarm and Gemini's API say it |
+| `Resource has been exhausted`, `RESOURCE_EXHAUSTED` | a rate limit (`429`) agy didn't get past by retrying |
+| `Our servers are experiencing high traffic right now, please try again in a minute.` | its servers are busy |
+
+Its limits are per model, so its scope names the model: `antigravity:gemini-4-neon` for any
+effort of Gemini 4 Neon (`gemini-4-neon-high`, `-low`). The model is the agent's own (its
+task's `--model`, else the `--model` in `worker`), else the one its footer names ("Gemini 4
+Neon · high"); with neither it's `antigravity`, which holds every Antigravity agent. A
+model's limit holds the agents on that model and those that name none, whose model agy picks
+and bullpen can't know.
+
+Its reset time is read from "reset after 2h31m14s", "resets in 3 hours", "try again in a
+minute", "retry in 45s", "until <time>" or a time as Claude Code says it. A 5-hour limit that
+names no time resets 5 hours after it was hit, the longest it can last, so its agents are
+continued then and stop again if it hasn't lifted. `bullpen limit --clear
+antigravity:gemini-4-neon` clears one.
+
+What wasn't seen: no limit has been hit by a running `agy`, so the words come from the
+strings in agy 1.5.27's program and its changelog, and how its screen shows them (a line of
+its own, an `Error:` before them) isn't known; the screen is read for them anywhere in its
+last lines. A conversation's `ERROR_MESSAGE` step was seen, with another error.

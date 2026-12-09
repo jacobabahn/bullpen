@@ -1101,6 +1101,9 @@ first second, says one began now; and with the line hidden, an item in the trans
 begins a turn drops a start known for more than 2.5 seconds. So does one while the line still
 has no time: that turn began now.
 
+An Antigravity agent's is read otherwise, its time from its conversation ([Antigravity: The
+working line](antigravity.md#the-working-line)).
+
 `working` events carry it: `{ms, doing, tool}`, how long the turn has run as it's sent,
 `thinking`, `compacting` or `null`, and the tool started last with when (`{text, at}`, or
 `null`); or `false` when the agent works in no turn (its pane gone too), `null` when that
