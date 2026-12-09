@@ -97,7 +97,7 @@ class DocsTest(unittest.TestCase):
         tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True,
                                  check=True).stdout.split()
         named = list(rules_paths((ROOT / ".bullpen" / "rules.md").read_text()))
-        self.assertGreater(len(named), 10)
+        self.assertIn("tests/run.py", named)
         missing = [p for p in named if p != "target/"
                    and not any(t == p.rstrip("/") or t.startswith(p.rstrip("/") + "/") for t in tracked)]
         self.assertEqual(missing, [])

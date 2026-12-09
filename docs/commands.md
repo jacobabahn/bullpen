@@ -255,7 +255,7 @@ alone, refused from the chief's own pane.
 `bullpen tell` says who is typing. Run from a coordinator's own pane it types
 `Coordinator: ` before the words; from anywhere else (your shell, the board, the
 stepper) it types them bare, as yours. The worker's instructions say what the prefix
-means, and that a line cut off or meant for another pane isn't an instruction.
+means.
 What bullpen itself types to a worker starts `bullpen · `: a reviewer's findings, a tour's
 comments or a pull request's feedback to act on, a rebase to do, a brief that changed, the
 usage limit's reset, and `resume` with no message (`bullpen web` shows these as

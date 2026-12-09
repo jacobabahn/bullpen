@@ -225,9 +225,7 @@ class FooterTest(BullpenTest):
         self.assertIn(f'You are the worker for task {tid} ("Fix the thing").', foot)
         self.assertIn(f"`{t['worktree']}`, on branch `{t['branch']}` (based on `main`)", foot)
         self.assertIn(f"`{self.repo}` is the main checkout", foot)
-        briefs = next((self.tmp / "state").rglob(f"{tid}.full.md")).parent
-        self.assertIn(f"goes in `{briefs}`, not\n  `/tmp`", foot)
-        self.assertIn("fails on `main` too", foot)
+        self.assertIn("don't write to Claude's memory or settings", foot)
         self.assertNotRegex(foot, r"\{[a-z]+\}")
 
     def test_the_footer_says_how_to_end_each_kind_of_task(self):
@@ -236,17 +234,14 @@ class FooterTest(BullpenTest):
         for end in ("ready", "finish", "finish", "finish --keep-branch"):
             self.assertRegex(foot, rf"/bullpen {end.split()[0]} {tid} " + ("--keep-branch " if "keep" in end else "")
                              + "--summary-file <that file>")
-        self.assertIn("only when your brief asks for the branch to be kept", foot)
+        self.assertIn("only when your brief asks for the branch to be kept", " ".join(foot.split()))
 
     def test_the_footer_says_who_types_and_what_not_to_do(self):
         foot = self.footer(self.start_task())
         self.assertIn("come from the coordinator (they start `Coordinator: `)", foot)
-        self.assertIn("Sub-agents are fine for reading and searching", foot)
-        self.assertIn("lock the shared types, contracts and interfaces first", foot)
-        self.assertIn("two writers on one file collide; let none run git", foot)
-        self.assertIn("read the whole\n  diff before `ready`", foot)
-        self.assertIn("Run the full suite\n  once, right before `ready`", foot)
-        self.assertIn("Wait for long commands in the\n  foreground.", foot)
+        self.assertIn("Never add a Co-Authored-By trailer or any mention of AI or Claude", foot)
+        self.assertIn("Check your change live", foot)
+        self.assertIn("say whether the full suite passed", foot)  # the reviewer looks for it
         self.assertIn(' later "<a short title>"`', foot)  # the backlog line
 
     def test_a_repos_verify_skill_adds_one_line_and_a_repo_without_one_nothing(self):

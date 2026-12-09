@@ -1,4 +1,4 @@
-"""What .bullpen/rules.md asks of every change that a program can check: no file of 1,000 lines
+"""What this repository asks of every change that a program can check: no file of 1,000 lines
 or more, no line of prose a change adds wider than the text around it, and only the crates the
 person allowed (docs/tests.md: The repository's own checks)."""
 

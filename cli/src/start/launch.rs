@@ -371,7 +371,6 @@ fn footer(repo: &Repo, t: &Obj) -> Res<String> {
         ("bin", bin),
         ("root", repo.root_str().to_string()),
         ("agent", agent_name(repo).to_string()),
-        ("briefs", repo.dir.join("briefs").display().to_string()),
         ("verify", crate::verify_skill::brief_line(&checkout(repo, t), "- ")),
     ];
     Ok(py_format(&text, &fields))

@@ -271,8 +271,8 @@ help, a setting `bullpen config` doesn't list.
 
 ## The repository's own checks
 
-What `.bullpen/rules.md` asks of every change that a program can check is checked, so the
-rules don't need to say it:
+What this repository asks of every change that a program can check is checked, so
+`.bullpen/rules.md` doesn't say it:
 
 - **No file of 1,000 lines or more** (`tests/test_repo.py`), of every tracked or new text
   file. `LONG_FILES` names the few that may be, each with why: the lock files cargo writes,
@@ -296,8 +296,9 @@ rules don't need to say it:
 each module, as `test_<module>.rs`, which `tests/test_cli.py` checks of every `#[path]`
 to a `test_` file.
 
-`tests/test_format.py` runs the formatting command `.bullpen/rules.md` gives with
-`--check`, so Rust left unformatted fails the suite. A worker that runs `rustfmt` by
+`tests/test_format.py` runs `bin/bullpen-cargo fmt -p bullpen-core -p bullpen-cli -p
+bullpen-web -p bullpen-fakes` with `--check`, so Rust left unformatted fails the suite, and
+its failure names that command. The board's and `draw`'s formatting are left alone. A worker that runs `rustfmt` by
 itself finds it isn't on an agent's PATH (docs/guide-audit.md, Ablation results).
 
 ## The board's tests
