@@ -97,14 +97,15 @@ def unwrapped(root=ROOT):
 
 
 def dependencies(root=ROOT):
-    """Each crate's folder and the crates it depends on, of every kind."""
+    """Each crate's folder and the crates it depends on, of every kind, on every target."""
     found = {}
     for toml in sorted([root / "Cargo.toml", *root.glob("*/Cargo.toml"), *root.glob("tests/*/Cargo.toml")]):
         data = tomllib.loads(toml.read_text())
         if "package" not in data:
             continue
         kinds = ("dependencies", "dev-dependencies", "build-dependencies")
-        found[str(toml.parent.relative_to(root))] = {d for k in kinds for d in data.get(k, {})}
+        tables = [data, *data.get("target", {}).values()]
+        found[str(toml.parent.relative_to(root))] = {d for table in tables for k in kinds for d in table.get(k, {})}
     return found
 
 
@@ -189,8 +190,9 @@ class RepoTest(unittest.TestCase):
     def test_a_crate_more(self):
         self.write("Cargo.toml", '[workspace]\nmembers = ["core"]\n')
         self.write("core/Cargo.toml", '[package]\nname = "c"\n\n[dependencies]\nlibc = "0.2"\n\n'
-                   '[dev-dependencies]\nrand = "1"\n')
-        self.assertEqual(dependencies(self.root), {"core": {"libc", "rand"}})
+                   '[dev-dependencies]\nrand = "1"\n\n[target.\'cfg(unix)\'.dependencies]\nnix = "0.29"\n\n'
+                   '[target.\'cfg(windows)\'.build-dependencies]\nwinres = "0.1"\n')
+        self.assertEqual(dependencies(self.root), {"core": {"libc", "rand", "nix", "winres"}})
 
 
 if __name__ == "__main__":
