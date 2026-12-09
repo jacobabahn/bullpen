@@ -188,8 +188,8 @@ what the code can see of the state after it. Byte offsets become half-turn posit
 reading the transcript's turns again. The acp tests set it per test when
 `BULLPEN_SPOCK_TRACES` is set. [`trace.spock`](../../../cli/src/acp/spock/trace.spock) is the code's model, bigger, with
 the steps bullpen can't see hidden (the agent's, T3's coming and going, the task's status).
-`run.sh` (on the pilot's branch) ran the checks, and with `--traces` it runs the acp tests and checks each
-trace. The 33 traces of its last run, and which matched, are on that branch too.
+`run.sh` (on the pilot's branch) ran the checks, and with `--traces` the acp tests and a check of
+each trace: [`tests/model.py`](../../../tests/model.py) does that now. The 33 traces of its last run, and which matched, are on that branch too.
 
 27 match. The 6 that don't, and why:
 
@@ -256,7 +256,7 @@ real bugs above, three of them new (2, 3 and 5), and confirmed L119. Three of th
 have failing tests on the fake T3, where the 37 Python and 80 Rust acp tests had none. The bugs it
 found are the kind this module keeps having: two processes and T3's queue interleaving.
 Tests that drive one order at a time find those late. Bring the model up to date when the
-mirror changes, run `run.sh --traces` before `ready`, and add Spock to CI only if the mirror
+mirror changes, run `python3 tests/model.py` before `ready` (`tests/run.py --changed` does), and add Spock to CI only if the mirror
 keeps changing and the model is kept up with it. For the task lifecycle and the rest of
 bullpen, the pilot gives no reason to spread it: that code is a status moved under a lock.
 

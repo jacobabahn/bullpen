@@ -249,9 +249,10 @@ marker is yours, and is typed to the agent.
   agent's lock, it first sends the turns the thread hasn't shown, as a catch-up, then
   waits up to a minute for that run and any other to end, and settles the thread naming
   its latest run (`expectedLatestRunId`), so T3 refuses if another started since. A run
-  T3 still holds queued counts as going: T3 marks a thread busy by its status too
-  (`queued`, `preparing`, `starting`, `waiting`) before it has an `activeRunId`, and its
-  settle cancels the runs still queued. Nor does it settle while the agent's last turn
+  T3 still holds queued counts as going: a thread is busy by its status too, before it
+  has an `activeRunId`, in each of the groups T3's own client (0.1.16, ThreadRouteView)
+  shows as going (`preparing`/`starting`, `running`/`in_progress`, `pending`/`queued`,
+  `waiting`/`blocked`), and T3's settle cancels the runs still queued. Nor does it settle while the agent's last turn
   goes on (the worker finished in the middle of a turn, and says its last words after),
   or while the thread hasn't shown every turn that ended; a turn whose pane is gone
   never ends, so it doesn't count. And it settles only the mark it began with: a task

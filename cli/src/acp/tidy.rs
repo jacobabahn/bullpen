@@ -31,7 +31,16 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 pub const SETTLE_WAIT: Duration = Duration::from_secs(60);
-const BUSY: [&str; 4] = ["queued", "preparing", "starting", "waiting"];
+const BUSY: [&str; 8] = [
+    "preparing",
+    "starting",
+    "running",
+    "in_progress",
+    "pending",
+    "queued",
+    "waiting",
+    "blocked",
+];
 
 fn shown(thread: &str) -> Option<Obj> {
     read(thread).ok()
