@@ -2,7 +2,8 @@
 //! `ask_question`. Each has a folder of its own, `<brain>/<conversation ID>/`, with its
 //! steps as JSON lines in `.system_generated/logs/` (transcript_full.jsonl, or the shorter
 //! transcript.jsonl, whose arguments are JSON in strings). A step has no ID but its number,
-//! and a tool's result names no call: results come in their calls' order. `turn_began` is
+//! and a tool's result names no call: results come in their calls' order. A turn ends at a
+//! reply that calls no tool, at an error, or at a call cancelled (esc). `turn_began` is
 //! when the turn a transcript ends with began (docs/antigravity.md, The working line), and
 //! `ended_in_error` the error its last step is, as a turn that hit a limit ends.
 
@@ -128,13 +129,17 @@ fn steps_back(transcript: &Path) -> Option<Vec<Value>> {
 }
 
 fn ends_a_turn(step: &Value) -> bool {
+    step.as_object().is_some_and(ends_turn)
+}
+
+fn ends_turn(step: &Map<String, Value>) -> bool {
     let calls = step
         .get("tool_calls")
         .and_then(Value::as_array)
         .is_some_and(|c| !c.is_empty());
-    match str_at(step, "type") {
-        "PLANNER_RESPONSE" => !calls && str_at(step, "status") == "DONE",
-        "ERROR_MESSAGE" => true,
+    match (str_of(step, "type"), str_of(step, "status")) {
+        ("PLANNER_RESPONSE", "DONE") => !calls,
+        ("GENERIC", "CANCELED") | ("ERROR_MESSAGE", _) => true,
         _ => false,
     }
 }
@@ -147,9 +152,10 @@ pub fn is_call(id: &str) -> bool {
 /// What an Antigravity record says (another says nothing).
 pub fn records(r: &Map<String, Value>) -> Vec<Record> {
     let (uuid, at) = (step(r), str_of(r, "created_at").to_string());
-    match str_of(r, "type") {
+    let mut said = match str_of(r, "type") {
         "USER_INPUT" => user(r, uuid, at),
         "PLANNER_RESPONSE" => planner(r, uuid, at),
+        "GENERIC" if str_of(r, "status") == "CANCELED" => vec![result(r, at.clone()), Record::Interrupted { uuid, at }],
         "GENERIC" => vec![result(r, at)],
         "SYSTEM_MESSAGE" => news(str_of(r, "content"), uuid, at).into_iter().collect(),
         "CHECKPOINT" => vec![Record::Compacted { uuid, at }],
@@ -164,7 +170,11 @@ pub fn records(r: &Map<String, Value>) -> Vec<Record> {
             error.into_iter().collect()
         }
         _ => vec![],
+    };
+    if ends_turn(r) {
+        said.push(Record::Stopped);
     }
+    said
 }
 
 fn step(r: &Map<String, Value>) -> String {
@@ -243,7 +253,8 @@ fn result(r: &Map<String, Value>, at: String) -> Record {
     let mut text = lines.collect::<Vec<_>>().join("\n");
     let failed = str_of(r, "error");
     let status = str_of(r, "status");
-    let error = status != "RUNNING" && (status == "ERROR" || !failed.is_empty() || exited_badly(&text));
+    let error =
+        status != "RUNNING" && (matches!(status, "ERROR" | "CANCELED") || !failed.is_empty() || exited_badly(&text));
     if text.is_empty() {
         text = failed.into();
     }

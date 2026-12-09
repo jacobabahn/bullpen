@@ -47,6 +47,10 @@ pub enum Record {
         ms: u64,
     },
     Stopped,
+    Interrupted {
+        uuid: String,
+        at: String,
+    },
     /// `compact_boundary`: what came before was summarised for the model.
     Compacted {
         uuid: String,

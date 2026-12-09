@@ -26,7 +26,7 @@
 //! thread nothing. What went wrong is logged in the repo's `t3.log` (`log`), the one its
 //! jobs write to: the sweep's own output goes to the state folder's.
 
-use super::agent::{self, Agent};
+use super::agent::{self, Agent, Homes};
 use super::group::{self, Groups};
 use super::map::{self, Cursor};
 use super::marker;
@@ -111,10 +111,10 @@ const MIRROR_ARGS: &[crate::args::Arg] = &[
 
 pub fn cmd_mirror(argv: &[String]) -> Res<i32> {
     let a = Args::parse("_mirror", argv, MIRROR_ARGS);
-    let projects = bullpen_core::chat::projects();
+    let homes = Homes::here();
     if a.flag("--all") {
         for repo in known_repos().unwrap_or_default().iter().filter(|r| on(r)) {
-            sweep(repo, &projects);
+            sweep(repo, &homes);
         }
         return Ok(0);
     }
@@ -124,19 +124,19 @@ pub fn cmd_mirror(argv: &[String]) -> Res<i32> {
     if on(&repo) {
         for id in a.args("id") {
             match a.flag("--settle") {
-                true => tidy::settle(&repo, id, &projects, tidy::SETTLE_WAIT),
-                false => mirror(&repo, id, &projects, true),
+                true => tidy::settle(&repo, id, &homes, tidy::SETTLE_WAIT),
+                false => mirror(&repo, id, &homes, true),
             }
         }
     }
     Ok(0)
 }
 
-fn sweep(repo: &Repo, projects: &Path) {
+fn sweep(repo: &Repo, homes: &Homes) {
     let mut live = vec![];
     for c in crate::coordinators::coordinators(repo) {
         if crate::coordinators::alive(Some(c)).unwrap_or(false) {
-            mirror(repo, s(c, "id"), projects, false);
+            mirror(repo, s(c, "id"), homes, false);
             live.push(s(c, "id").to_string());
         }
     }
@@ -144,20 +144,20 @@ fn sweep(repo: &Repo, projects: &Path) {
     for t in repo.tasks().unwrap_or_default() {
         let id = s(&t, "id");
         if !is_closed(s(&t, "status")) {
-            mirror(repo, id, projects, false);
+            mirror(repo, id, homes, false);
             group::again(repo, id, &mut groups);
             live.push(id.to_string());
         }
     }
     for id in tidy::to_settle(repo) {
-        tidy::settle(repo, &id, projects, Duration::ZERO);
+        tidy::settle(repo, &id, homes, Duration::ZERO);
     }
     for id in map::locked(repo).iter().filter(|id| !live.contains(id)) {
         map::let_go(repo, id);
     }
 }
 
-pub fn mirror(repo: &Repo, id: &str, projects: &Path, working: bool) {
+pub fn mirror(repo: &Repo, id: &str, homes: &Homes, working: bool) {
     let Some(a) = agent::named(repo, id) else {
         return;
     };
@@ -169,14 +169,14 @@ pub fn mirror(repo: &Repo, id: &str, projects: &Path, working: bool) {
     };
     let before = map::entry(repo, id);
     if !tidy::done_with(&before) {
-        held(repo, &a, projects, working);
-        super::spock::mirrored(repo, id, &before, projects);
+        held(repo, &a, homes, working);
+        super::spock::mirrored(repo, id, &before, homes);
     }
 }
 
-pub fn held(repo: &Repo, a: &Agent, projects: &Path, working: bool) -> bool {
+pub fn held(repo: &Repo, a: &Agent, homes: &Homes, working: bool) -> bool {
     let id = a.id.as_str();
-    let path = a.transcript(projects);
+    let path = a.transcript(homes);
     let e = map::entry(repo, id);
     if e.contains_key("settled") {
         return false;

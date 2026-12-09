@@ -17,7 +17,7 @@
 //! mid-turn) ends once the agent's Stop hook noted an end after the run began and the
 //! transcript stayed quiet for `quiet`.
 
-use super::agent::{self, Agent};
+use super::agent::{self, Agent, Homes};
 use super::map::{self, Cursor};
 use super::ready::Commands;
 use super::server::{Asked, Out};
@@ -89,7 +89,7 @@ impl Stop {
 
 pub struct Run<'a> {
     pub repo: &'a Repo,
-    pub projects: &'a Path,
+    pub homes: &'a Homes,
     pub session: &'a str,
     pub send: &'a dyn Fn(Value),
     pub halt: &'a Halt,
@@ -122,7 +122,7 @@ impl Run<'_> {
     }
 
     pub fn traced(&self, id: &str, action: &str) {
-        super::spock::step(self.repo, id, action, self.projects);
+        super::spock::step(self.repo, id, action, self.homes);
     }
 
     pub fn ended(&self) -> Stop {
@@ -147,7 +147,7 @@ impl Run<'_> {
     fn transcript(&self, a: &Agent, wait: bool) -> Option<PathBuf> {
         let until = Instant::now() + if wait { self.pace.grace } else { Duration::ZERO };
         loop {
-            if let Some(path) = a.transcript(self.projects) {
+            if let Some(path) = a.transcript(self.homes) {
                 return Some(path);
             }
             if Instant::now() >= until || self.cancelled() {

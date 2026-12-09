@@ -15,7 +15,7 @@
 //! tries again. A settled entry (`settled`) gets nothing more from the mirror; a task
 //! that starts again loses both marks, and its next run brings its thread back.
 
-use super::agent::{self, Agent};
+use super::agent::{self, Agent, Homes};
 use super::group::shown as read;
 use super::map::{self, Cursor};
 use super::mirror::{held, job, log, on};
@@ -27,7 +27,6 @@ use bullpen_core::task::has_ended;
 use bullpen_core::timeutil::iso_now;
 use bullpen_core::Repo;
 use serde_json::{json, Value};
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 pub const SETTLE_WAIT: Duration = Duration::from_secs(60);
@@ -87,7 +86,7 @@ pub fn to_settle(repo: &Repo) -> Vec<String> {
     marked.map(|(id, _)| id.clone()).collect()
 }
 
-pub fn settle(repo: &Repo, id: &str, projects: &Path, wait: Duration) {
+pub fn settle(repo: &Repo, id: &str, homes: &Homes, wait: Duration) {
     let e = map::entry(repo, id);
     let thread = s(&e, "thread").to_string();
     let Some(mark) = e.get("settle").cloned() else {
@@ -103,47 +102,47 @@ pub fn settle(repo: &Repo, id: &str, projects: &Path, wait: Duration) {
         return;
     };
     let a = agent::named(repo, id);
-    let caught_up = a.as_ref().is_some_and(|a| held(repo, a, projects, false));
-    spock::step(repo, id, "settle_begin", projects);
+    let caught_up = a.as_ref().is_some_and(|a| held(repo, a, homes, false));
+    spock::step(repo, id, "settle_begin", homes);
     let until = Instant::now() + wait;
     let last = loop {
         let Some(now) = shown(&thread) else {
-            return gave_up(repo, id, projects);
+            return gave_up(repo, id, homes);
         };
         if !marked(repo, id, &mark) {
-            return gave_up(repo, id, projects);
+            return gave_up(repo, id, homes);
         }
         let ran = !caught_up || latest_run(&now) != latest_run(&before);
         if ran && !busy(&now) {
-            if a.as_ref().is_none_or(|a| all_shown(repo, a, projects)) {
+            if a.as_ref().is_none_or(|a| all_shown(repo, a, homes)) {
                 break now;
             }
             println!("{id}'s thread hasn't shown its last turn yet: it's settled once it has.");
-            return gave_up(repo, id, projects);
+            return gave_up(repo, id, homes);
         }
         if Instant::now() >= until {
             println!("{id}'s thread still has a run to end: it's settled once that's done.");
-            return gave_up(repo, id, projects);
+            return gave_up(repo, id, homes);
         }
         std::thread::sleep(Duration::from_secs(1));
     };
     let settled = last.get("settled").and_then(Value::as_bool) == Some(true);
     let done = || dispatch(&[settle_command(&thread, latest_run(&last))]).remove(0);
     if !marked(repo, id, &mark) {
-        return gave_up(repo, id, projects);
+        return gave_up(repo, id, homes);
     }
     match if settled { Ok(()) } else { done() } {
-        Ok(()) if note_settled(repo, id, &mark) => spock::step(repo, id, "settle_ok", projects),
-        Ok(()) => gave_up(repo, id, projects),
+        Ok(()) if note_settled(repo, id, &mark) => spock::step(repo, id, "settle_ok", homes),
+        Ok(()) => gave_up(repo, id, homes),
         Err(why) => {
             log(repo, &format!("{id}'s thread {thread} isn't settled yet: {why}"));
-            gave_up(repo, id, projects);
+            gave_up(repo, id, homes);
         }
     }
 }
 
-fn gave_up(repo: &Repo, id: &str, projects: &Path) {
-    spock::step(repo, id, "settle_gives_up", projects);
+fn gave_up(repo: &Repo, id: &str, homes: &Homes) {
+    spock::step(repo, id, "settle_gives_up", homes);
 }
 
 fn marked(repo: &Repo, id: &str, mark: &Value) -> bool {
@@ -162,8 +161,8 @@ fn note_settled(repo: &Repo, id: &str, mark: &Value) -> bool {
     ours
 }
 
-fn all_shown(repo: &Repo, a: &Agent, projects: &Path) -> bool {
-    let Some(path) = a.transcript(projects) else {
+fn all_shown(repo: &Repo, a: &Agent, homes: &Homes) -> bool {
+    let Some(path) = a.transcript(homes) else {
         return true;
     };
     let mut whole = Reader::new(&path, 0);

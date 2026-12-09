@@ -89,11 +89,14 @@ fn antigravity_records_parse_into_chat_records() {
         json!({"step_index": 8, "source": "SYSTEM", "type": "ERROR_MESSAGE", "created_at": "T", "error": "rate limit"});
     assert_eq!(
         parse(&line(err)),
-        vec![Record::Error {
-            uuid: "step-8".into(),
-            at: "T".into(),
-            text: "rate limit".into()
-        }]
+        vec![
+            Record::Error {
+                uuid: "step-8".into(),
+                at: "T".into(),
+                text: "rate limit".into()
+            },
+            Record::Stopped
+        ]
     );
 }
 
@@ -377,4 +380,57 @@ fn a_turn_began_with_what_was_typed_or_what_woke_it_and_has_no_start_once_it_end
     assert_eq!(at(&[]), None);
     assert_eq!(turn_began(&dir.join("none.jsonl")), None);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn chat_of(steps: &[Value]) -> Chat {
+    let mut chat = Chat::new();
+    for s in steps {
+        chat.line(&line(s.clone()));
+    }
+    chat
+}
+
+#[test]
+fn a_turn_ends_at_a_reply_that_calls_no_tool_as_each_report_woke_the_worker() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/chat/tests/fixtures/agy-1.5.27");
+    let logs = fixtures.join("d6288549-7b66-4bed-84f7-00eeb5d21461/.system_generated/logs");
+    let mut chat = Chat::new();
+    for l in std::fs::read_to_string(logs.join("transcript_full.jsonl"))
+        .unwrap()
+        .lines()
+    {
+        chat.line(l);
+    }
+    assert_eq!(
+        chat.turns_ended(),
+        4,
+        "its own turn, then one for each of three reports"
+    );
+}
+
+#[test]
+fn a_cancelled_call_ends_the_turn_with_one_interruption_and_an_error_ends_it_too() {
+    let typed = |n: u64, text: &str| json!({"step_index": n, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "T", "content": format!("<USER_REQUEST>\n{text}\n</USER_REQUEST>")});
+    let calls = json!({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "T",
+        "tool_calls": [{"name": "run_command", "args": {"CommandLine": "sleep 60"}}, {"name": "run_command", "args": {"CommandLine": "sleep 70"}}]});
+    let cancelled = |n: u64| json!({"step_index": n, "source": "MODEL", "type": "GENERIC", "status": "CANCELED", "created_at": "T", "content": "Created At: x\nCompleted At: y\nStep was canceled"});
+    let mut chat = chat_of(&[typed(0, "go"), calls.clone()]);
+    assert_eq!(chat.turns_ended(), 0, "a reply that calls tools goes on");
+    for step in [cancelled(2), cancelled(3)] {
+        chat.line(&line(step));
+    }
+    assert_eq!(kinds(&chat), ["you", "tools", "interrupted"]);
+    let tools = chat.items()[1].json();
+    let failed = tools["calls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|c| c["state"] == "failed");
+    assert!(failed, "{tools}");
+    assert_eq!(chat.turns_ended(), 1);
+    let error = json!({"step_index": 5, "source": "SYSTEM", "type": "ERROR_MESSAGE", "status": "DONE", "created_at": "T", "error": "quota"});
+    for step in [typed(4, "continue"), error] {
+        chat.line(&line(step));
+    }
+    assert_eq!(chat.turns_ended(), 2);
 }

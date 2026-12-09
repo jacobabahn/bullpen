@@ -7,8 +7,9 @@
 //! queued message taken in). A tool call keeps its command's first line (Bash's,
 //! Antigravity's run_command) and the end of its output once it finished, failed or not,
 //! for bullpen acp. It counts the turns that ended (`turns_ended`: a Stop hook ran, the
-//! turn's length was written, or the person pressed esc, after something was said or
-//! typed), so a reader that feeds lines one by one knows the line that ended each.
+//! turn's length was written, Antigravity's turn ended (agy.rs), or the person pressed
+//! esc, after something was said or typed), so a reader that feeds lines one by one knows
+//! the line that ended each.
 
 use super::agy;
 use super::pastes::{self, Part};
@@ -72,7 +73,7 @@ pub enum Kind {
         ms: u64,
     },
     Compacted,
-    /// The person pressed esc: Claude Code's "[Request interrupted by user]".
+    /// The person pressed esc: Claude Code's "[Request interrupted by user]", agy's cancelled call.
     Interrupted,
     Error {
         text: String,
@@ -243,6 +244,11 @@ impl Chat {
                 self.end_turn();
             }
             Record::Stopped => self.end_turn(),
+            Record::Interrupted { uuid, at } => {
+                if !self.items.last().is_some_and(|i| i.kind == Kind::Interrupted) {
+                    self.push(uuid, at, Kind::Interrupted);
+                }
+            }
             Record::Compacted { uuid, at } => _ = self.push(uuid, at, Kind::Compacted),
             Record::Error { uuid, at, text } => _ = self.push(uuid, at, Kind::Error { text }),
             Record::Queued { at, text } => self.queue(at, text),

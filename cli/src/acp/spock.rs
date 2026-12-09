@@ -6,7 +6,7 @@
 //! transcript count half turns, as the model's do: 2k where turn k starts, 2k + 1 inside
 //! it. A coordinator isn't traced: the model is a worker's.
 
-use super::agent;
+use super::agent::{self, Homes};
 use super::map::{self, Cursor};
 use super::turns::Reader;
 use bullpen_core::json::{s, Obj};
@@ -22,19 +22,19 @@ fn folder() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-pub fn step(repo: &Repo, id: &str, action: &str, projects: &Path) {
+pub fn step(repo: &Repo, id: &str, action: &str, homes: &Homes) {
     let Some(dir) = folder() else {
         return;
     };
     let Ok(task) = repo.task(id) else {
         return;
     };
-    let path = agent::named(repo, id).and_then(|a| a.transcript(projects));
+    let path = agent::named(repo, id).and_then(|a| a.transcript(homes));
     let line = json!({"action": action, "args": [], "state": state(repo, id, &task, path.as_deref())});
     write(&dir.join(format!("{id}.jsonl")), &line);
 }
 
-pub fn mirrored(repo: &Repo, id: &str, before: &Obj, projects: &Path) {
+pub fn mirrored(repo: &Repo, id: &str, before: &Obj, homes: &Homes) {
     if folder().is_none() {
         return;
     }
@@ -49,7 +49,7 @@ pub fn mirrored(repo: &Repo, id: &str, before: &Obj, projects: &Path) {
     } else {
         "mirror_job"
     };
-    step(repo, id, action, projects);
+    step(repo, id, action, homes);
 }
 
 fn write(file: &Path, line: &Value) {

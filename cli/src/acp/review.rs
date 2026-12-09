@@ -8,13 +8,15 @@
 //! task's record and the reviewer's transcript until it ends. Stopping the run in T3
 //! interrupts the reviewer in Rex, as Escape in its pane would.
 
+use super::agent::Homes;
 use super::map;
 use super::stream::{self, Run, Stop};
 use super::turns::Reader;
 use crate::agents;
 use bullpen_core::chat::{self, Kind};
 use bullpen_core::json::{obj, s, truthy, Obj};
-use bullpen_core::task::is_closed;
+use bullpen_core::task::{is_closed, runs_agy};
+use bullpen_core::Repo;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -60,13 +62,15 @@ fn findings(r: &Obj) -> String {
     std::fs::read_to_string(file).map_or(String::new(), |t| t.trim().to_string())
 }
 
-fn transcript(projects: &Path, t: &Obj) -> Option<PathBuf> {
+fn transcript(homes: &Homes, repo: &Repo, t: &Obj) -> Option<PathBuf> {
     let id = s(t, "id");
     let whose = chat::Agent::Reviewer(id.into());
-    let cwd = Path::new(s(t, "worktree"));
-    chat::find(projects, chat::recorded(t, true), cwd, &whose, None)
-        .ok()
-        .map(|(path, _)| path)
+    let (cwd, chat) = (Path::new(s(t, "worktree")), chat::recorded(t, true));
+    let found = match runs_agy(obj(t, "review")) {
+        true => chat::agy::find(&homes.brain, chat, cwd, &whose, &repo.dir, None),
+        false => chat::find(&homes.projects, chat, cwd, &whose, None),
+    };
+    found.ok().map(|(path, _)| path)
 }
 
 fn latest(r: &Reader) -> Option<&str> {
@@ -114,7 +118,7 @@ fn follow(run: &mut Run, call: &str, was: &str, mut t: Obj) -> Stop {
     let mut shown = String::new();
     loop {
         if reader.is_none() {
-            reader = transcript(run.projects, &t).map(|p| Reader::new(&p, 0));
+            reader = transcript(run.homes, run.repo, &t).map(|p| Reader::new(&p, 0));
         }
         if let Some(r) = reader.as_mut() {
             let _ = r.read();

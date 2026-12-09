@@ -95,7 +95,7 @@ fn forget_unstarted(run: &Run, id: &str, path: &str, at: u64) {
 fn deliver(run: &Run, a: &super::agent::Agent, words: &str) -> Result<Option<(String, u64)>, String> {
     let pane = a.pane(run.repo).ok_or("it has no pane in Rex")?;
     let _held = map::hold(run.repo, &a.id);
-    let starts = a.transcript(run.projects).map(|path| {
+    let starts = a.transcript(run.homes).map(|path| {
         let at = run.from_cursor(&a.id, &path).ended_at();
         (path.display().to_string(), at)
     });

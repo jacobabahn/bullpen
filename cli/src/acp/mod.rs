@@ -32,6 +32,11 @@ pub mod ws;
 #[path = "tests/fake.rs"]
 pub mod fake;
 
+#[cfg(test)]
+#[path = "tests/test_agy.rs"]
+mod agy_tests;
+
+use crate::acp::agent::Homes;
 use crate::args::{flag, pos, value, Args, Nargs, SUPPRESS};
 use bullpen_core::fail::fail;
 use bullpen_core::paths::self_bin;
@@ -72,7 +77,7 @@ pub fn cmd_acp(argv: &[String]) -> Res<i32> {
     let watched = program.clone();
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let ctx = Arc::new(server::Ctx {
-        projects: bullpen_core::chat::projects(),
+        homes: Homes::here(),
         pace: stream::PACE,
         repo_of: Box::new(|folder| repo_root_of(folder).ok().and_then(|root| Repo::new(root).ok())),
         repos: Box::new(|| known_repos().unwrap_or_default()),

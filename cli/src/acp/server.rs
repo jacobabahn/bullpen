@@ -17,6 +17,7 @@
 //! returns it, with what else it read and the sessions it knows, for the new program to
 //! carry on with (reload.rs).
 
+use super::agent::Homes;
 use super::map;
 use super::marker::{self, Marker};
 use super::ready::{self, Commands};
@@ -111,7 +112,7 @@ impl Drop for Asked {
 }
 
 pub struct Ctx {
-    pub projects: PathBuf,
+    pub homes: Homes,
     pub pace: Pace,
     pub repo_of: Box<dyn Fn(&Path) -> Option<Repo> + Send + Sync>,
     pub repos: Box<dyn Fn() -> Vec<Repo> + Send + Sync>,
@@ -290,7 +291,7 @@ fn prompt(ctx: &Ctx, out: &Out, folder: &Path, session: &str, text: &str, halt: 
     };
     let mut run = Run {
         repo: &repo,
-        projects: &ctx.projects,
+        homes: &ctx.homes,
         session,
         send: &send,
         halt,

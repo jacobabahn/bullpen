@@ -88,6 +88,7 @@ impl super::ready::Commands for Bullpen {
 pub struct World {
     pub repo: Repo,
     pub projects: PathBuf,
+    pub brain: PathBuf,
     pub panes: Panes,
     pub bullpen: Bullpen,
     pub rebuilt: Arc<AtomicBool>,
@@ -122,9 +123,17 @@ impl World {
         World {
             repo,
             projects,
+            brain: dir.join("brain"),
             panes: Panes::default(),
             bullpen: Bullpen::default(),
             rebuilt: Arc::default(),
+        }
+    }
+
+    pub fn homes(&self) -> super::agent::Homes {
+        super::agent::Homes {
+            projects: self.projects.clone(),
+            brain: self.brain.clone(),
         }
     }
 
@@ -154,6 +163,44 @@ impl World {
         }
     }
 
+    pub fn agy(&mut self, who: &str) {
+        match who {
+            "c1" => {
+                let all = self
+                    .repo
+                    .cfg
+                    .get_mut("coordinators")
+                    .and_then(Value::as_array_mut)
+                    .unwrap();
+                all[0]["agent"] = json!("agy");
+            }
+            _ => self.task(|t| _ = t.insert("agent".into(), json!("agy"))),
+        }
+    }
+
+    pub fn agy_transcript(&self, who: &str) -> PathBuf {
+        let chat = match who {
+            "c1" => COORDINATOR_CHAT,
+            "reviewer" => REVIEWER_CHAT,
+            _ => WORKER_CHAT,
+        };
+        let logs = self.brain.join(chat).join(".system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        logs.join("transcript_full.jsonl")
+    }
+
+    pub fn write_agy(&self, who: &str, steps: &[Value]) {
+        let path = self.agy_transcript(who);
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .unwrap();
+        for s in steps {
+            writeln!(f, "{s}").unwrap();
+        }
+    }
+
     pub fn task(&self, change: impl FnOnce(&mut Obj)) {
         let mut t = self.repo.task("BP-1").unwrap();
         change(&mut t);
@@ -179,7 +226,7 @@ impl World {
         let (repo, known) = (self.repo.clone(), self.repo.clone());
         let rebuilt = self.rebuilt.clone();
         Ctx {
-            projects: self.projects.clone(),
+            homes: self.homes(),
             pace: FAST,
             repo_of: Box::new(move |f| (f == Path::new("/p") || f.starts_with(&repo.root)).then(|| repo.clone())),
             repos: Box::new(move || vec![known.clone()]),
@@ -233,6 +280,58 @@ pub fn opening(n: usize, opener: &str) -> Vec<Value> {
         bash(&format!("t{n}-call"), &format!("toolu-{n}"), &format!("make test-{n}")),
         result(&format!("t{n}-out"), &format!("toolu-{n}"), &format!("{n} passed")),
         said(&format!("t{n}-said"), &format!("Turn {n} done.")),
+    ]
+}
+
+pub fn agy_step(n: u64, kind: &str, more: Value) -> Value {
+    let mut step = json!({"step_index": n, "type": kind, "status": "DONE", "created_at": AT});
+    for (k, v) in more.as_object().unwrap() {
+        step[k] = v.clone();
+    }
+    step
+}
+
+pub fn agy_typed(n: u64, text: &str) -> Value {
+    let content =
+        format!("<USER_REQUEST>\n{text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnow\n</ADDITIONAL_METADATA>");
+    agy_step(n, "USER_INPUT", json!({"source": "USER_EXPLICIT", "content": content}))
+}
+
+pub fn agy_said(n: u64, text: &str) -> Value {
+    agy_step(n, "PLANNER_RESPONSE", json!({"source": "MODEL", "content": text}))
+}
+
+pub fn agy_run(n: u64, command: &str) -> Value {
+    let call = json!({"name": "run_command", "args": {"CommandLine": command, "toolSummary": ""}});
+    agy_step(n, "PLANNER_RESPONSE", json!({"source": "MODEL", "tool_calls": [call]}))
+}
+
+pub fn agy_ran(n: u64, out: &str) -> Value {
+    let content =
+        format!("Created At: {AT}\nCompleted At: {AT}\nCommand exited with code 0.\n\nCommand output:\n{out}");
+    agy_step(n, "GENERIC", json!({"source": "MODEL", "content": content}))
+}
+
+pub fn agy_cancelled(n: u64) -> Value {
+    let content = format!("Created At: {AT}\nCompleted At: {AT}\nStep was canceled");
+    agy_step(
+        n,
+        "GENERIC",
+        json!({"source": "MODEL", "status": "CANCELED", "content": content}),
+    )
+}
+
+pub fn agy_turn(n: u64, opener: &str) -> Vec<Value> {
+    let mut t = agy_opening(n, opener);
+    t.push(agy_said(10 * n + 3, &format!("Turn {n} done.")));
+    t
+}
+
+pub fn agy_opening(n: u64, opener: &str) -> Vec<Value> {
+    vec![
+        agy_typed(10 * n, opener),
+        agy_run(10 * n + 1, &format!("make test-{n}")),
+        agy_ran(10 * n + 2, &format!("{n} passed")),
     ]
 }
 
