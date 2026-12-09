@@ -46,7 +46,7 @@ BULLPEN = ROOT / "bin" / "bullpen"
 BASE = Path(os.environ.get("BULLPEN_VERIFY_DIR") or "/tmp/bullpen-verify")
 MARK = "BULLPEN_VERIFY_RUN"
 LOGIN = "verify@example.com"
-DROPPED = ("BULLPEN", "REX_", "CLAUDE", "T3", "ANTIGRAVITY", "HC_", "TMUX", "XDG_CONFIG_HOME")
+KEPT = ("PATH", "LANG", "TERM", "COLORTERM", "USER", "LOGNAME", "SHELL", "TZ", "TMPDIR", "BULLPEN_VERIFY_DIR")
 PATHS = ("BULLPEN_STATE", "XDG_CONFIG_HOME", "HOME", "FAKE_DIR", "T3CODE_HOME", "CLAUDE_CONFIG_DIR",
          "BULLPEN_CLAUDE_TMP", "ANTIGRAVITY_APP_DATA_DIR")
 FAKE_TAILSCALE = """#!/bin/sh
@@ -104,7 +104,7 @@ def build(board):
 
 def sandbox_env(d, board):
     s, fake = d / "sandbox", d / "sandbox" / "fake"
-    env = {k: v for k, v in BASE_ENV.items() if not k.startswith(DROPPED) or k == "BULLPEN_VERIFY_DIR"}
+    env = {k: v for k, v in BASE_ENV.items() if k in KEPT or k.startswith("LC_")}
     env.update({
         MARK: str(d), "BULLPEN_STATE": str(s / "state"), "XDG_CONFIG_HOME": str(s / "xdg"), "HOME": str(s / "home"),
         "BULLPEN_REX": str(fake / "rex"), "BULLPEN_GH": str(fake / "gh"), "BULLPEN_T3": str(fake / "t3"),

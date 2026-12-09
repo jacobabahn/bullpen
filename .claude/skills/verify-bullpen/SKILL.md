@@ -20,8 +20,9 @@ and `bullpen web`. A verification run touches none of it:
 
 - **Only a run's own state.** Every bullpen you run goes through `sandbox.py bp` or `sandbox.py run`,
   which set `BULLPEN_STATE`, `XDG_CONFIG_HOME`, `HOME`, `BULLPEN_REX`, `BULLPEN_GH`, `BULLPEN_T3`,
-  `T3CODE_HOME`, `CLAUDE_CONFIG_DIR` and the rest inside the run's `sandbox/`, and drop
-  `REX_SESSION`, `REX_BLOCK` and Claude Code's own variables. Never run `bin/bullpen` or
+  `T3CODE_HOME`, `CLAUDE_CONFIG_DIR` and the rest inside the run's `sandbox/`, and pass on
+  nothing else of yours but `PATH`, the locale, `TERM`, `USER`, `SHELL` and `TMPDIR`: no
+  `REX_SESSION`, Claude Code's variables, SSH or GPG agent, D-Bus, or terminal tokens. Never run `bin/bullpen` or
   `~/dev/bullpen/bin/bullpen` by hand for a verification, and never `export` the run's variables
   into your own shell.
 - **Never** `~/.local/state/bullpen`, `~/.config/bullpen`, the person's coordinators or Rex panes,
