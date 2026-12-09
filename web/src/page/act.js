@@ -217,6 +217,8 @@ document.addEventListener("click", (e) => {
   const t = e.target;
   const btn = t.closest("[data-act]");
   if (btn) return void (btn.disabled || choose(btn.dataset.act));
+  const chose = t.closest("[data-choose]");
+  if (chose) return void (chose.disabled || chooseOpt(laneOf(chose), chose.dataset.choose, chose.dataset.prompt));
   const opt = t.closest("[data-press]");
   if (opt) return void (opt.disabled || press(laneOf(opt), opt.dataset.press, opt.dataset.prompt, opt.dataset.label));
   const yes = t.closest("[data-confirm]");

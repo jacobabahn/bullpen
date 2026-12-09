@@ -19,11 +19,17 @@ fn each_action_is_the_persons_own_chief_command() {
         c("answer", json!({"key": "1", "prompt": "ab12"})),
         Ok("answer --chief --prompt ab12 1".into())
     );
+    assert_eq!(
+        c("answer", json!({"key": "1,3", "prompt": "ab12"})),
+        Ok("answer --chief --prompt ab12 1,3".into())
+    );
     assert_eq!(c("start", json!({})), Ok("chief up".into()));
     assert_eq!(c("hold", json!({})), Ok("chief hold".into()));
     assert_eq!(c("release", json!({})), Ok("chief hold --release".into()));
     assert!(c("tell", json!({"text": "  "})).is_err());
     assert!(c("answer", json!({"key": "1"})).is_err());
+    assert!(c("answer", json!({"key": "1,1", "prompt": "ab12"})).is_err());
+    assert!(c("answer", json!({"key": "1,;rm", "prompt": "ab12"})).is_err());
     assert!(c("accept", json!({}))
         .unwrap_err()
         .contains("isn't something the page does to the chief"));

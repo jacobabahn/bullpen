@@ -466,9 +466,12 @@ fn done(action: &str) -> String {
     }
 }
 
-/// A prompt's option: its number, or y or n.
+/// A prompt's option: its number, or y or n; where several may be chosen, numbers as 1,3, each once.
 pub fn is_key(k: &str) -> bool {
-    matches!(k, "y" | "n") || (1..=2).contains(&k.len()) && k.chars().all(|c| c.is_ascii_digit())
+    let number = |n: &str| (1..=2).contains(&n.len()) && n.chars().all(|c| c.is_ascii_digit());
+    let keys: Vec<&str> = k.split(',').collect();
+    matches!(k, "y" | "n")
+        || keys.iter().all(|n| number(n)) && keys.iter().enumerate().all(|(i, n)| !keys[..i].contains(n))
 }
 
 #[cfg(test)]

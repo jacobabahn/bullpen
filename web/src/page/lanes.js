@@ -31,6 +31,7 @@ function newLane(pre) {
     screen: null,
     prompt: null,
     pressed: {}, // prompt ID -> {key, sending, sent}
+    chosen: {},
     refused: "", // why the last press was refused: said with the prompt there then, until it goes
     went: 0, // how many times the prompt shown has gone: a press answered after that is about one gone
     hint: null, // {text, warn}: what's said under the box in place of its usual words

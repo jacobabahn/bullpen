@@ -29,8 +29,8 @@ pub fn args(w: &Whose) -> Vec<String> {
     }
 }
 
-/// The card from what `bullpen prompt` printed: `{who, question, options: [{key, label}],
-/// id, asked, review, draft}`, or null when the screen shows no question.
+/// The card from what `bullpen prompt` printed: `{who, question, options: [{key, label}], id, asked,
+/// review, draft, several, checked}` (docs/web.md, Prompts), or null when the screen shows no question.
 pub fn card(printed: &Value) -> Value {
     let Some(question) = printed["question"].as_str() else {
         return Value::Null;
@@ -56,6 +56,8 @@ pub fn card(printed: &Value) -> Value {
         "asked": asked(&screen, question).map_or(Vec::new(), |a| a.lines),
         "review": screen.iter().any(|l| l.trim() == "Review your answers"),
         "draft": printed["draft"].as_bool().unwrap_or(false),
+        "several": printed["several"].as_bool().unwrap_or(false),
+        "checked": printed["checked"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>(),
     })
 }
 

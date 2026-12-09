@@ -69,6 +69,25 @@ function optButton(L, p, key, label, desc, enabled) {
     on && pr.sending ? mark("working") : on && pr.sent ? mark("ready") : key, label, desc);
 }
 
+function chooseButton(L, p, key, label, desc, enabled) {
+  const pr = L.pressed[p.id];
+  return optEl({ "data-choose": key, "data-prompt": p.id, disabled: !enabled || !!(pr && (pr.sending || pr.sent)), "aria-pressed": String(chosenKeys(L, p).includes(key)) },
+    key, label, desc);
+}
+
+function chosenKeys(L, p) {
+  const on = L.chosen[p.id] || p.checked || [];
+  return (p.options || []).map((o) => o.key).filter((k) => on.includes(k));
+}
+
+function chooseOpt(L, key, pid) {
+  const p = L.prompt;
+  if (!p || p.id !== pid) return;
+  const was = chosenKeys(L, p);
+  L.chosen[pid] = was.includes(key) ? was.filter((k) => k !== key) : [...was, key];
+  drawItems(L, false);
+}
+
 function pressedLine(L, p) {
   const pr = L.pressed[p.id];
   if (pr && pr.sending) return `Pressing ${pr.key} in its pane…`;
@@ -99,9 +118,9 @@ function promptCard(L, p) {
     h("div", { class: "card-f" }, said ? h("span", {}, said) : h("span", { class: "idle" }, "Its option is pressed in its pane, as the board's i presses it.")));
 }
 
-/** An AskUserQuestion, from the transcript: the question its pane's screen shows, with its
- * options to press (single choice; multiple choice and typing an answer stay in its pane),
- * then the screen's own "Review your answers" step; answered, a line a question. */
+/** An AskUserQuestion (or ask_question), from the transcript: the question its pane's screen shows, with its
+ * options to press (single choice; Antigravity's several to check, then Submit; Claude Code's several and
+ * typing an answer stay in its pane), then the screen's own "Review your answers"; answered, a line a question. */
 function questionItem(item, L) {
   const sel = L.sel;
   const qs = Array.isArray(item.questions) ? item.questions : [];
@@ -109,6 +128,7 @@ function questionItem(item, L) {
   const done = !!(answers || item.error);
   const live = !done && item === pendingQuestion(L) && forQuestion(L, L.prompt) ? L.prompt : null;
   const now = live && !live.review ? qs.findIndex((q) => same(q.question, live.question)) : -1;
+  const several = now >= 0 && onAgy(L) && !!live.several;
   const name = (q, j) => q.header || `Question ${j + 1}`;
   const body = [];
   if (item.error) body.push(h("p", { class: "bad" }, item.error));
@@ -124,13 +144,15 @@ function questionItem(item, L) {
       if (now >= 0 && j !== now) return;
       if (now < 0 && qs.length > 1) body.push(h("div", { class: "q-h" }, name(q, j)));
       body.push(h("div", { class: "q" }, q.question || ""));
-      const here = j === now && !q.multiSelect;
+      const here = j === now && !q.multiSelect && !several, checks = j === now && several;
       body.push(h("div", { class: "opts" }, (q.options || []).map((o, i) => {
         const label = typeof o === "string" ? o : o.label || "", key = String(i + 1);
+        const shown = !!live && (live.options || []).some((x) => x.key === key && same(x.label, label));
+        if (checks) return chooseButton(L, live, key, label, o.description, shown);
         if (!here) return optEl({ disabled: true, "aria-pressed": "false" }, key, label, o.description);
-        return optButton(L, live, key, label, o.description, (live.options || []).some((x) => x.key === key && same(x.label, label)));
+        return optButton(L, live, key, label, o.description, shown);
       })));
-      if (j === now && q.multiSelect) body.push(h("p", { class: "card-said" }, "Several can be chosen here: answer this one in its pane."));
+      if (j === now && q.multiSelect && !several) body.push(h("p", { class: "card-said" }, "Several can be chosen here: answer this one in its pane."));
     });
   }
   let foot = "";
@@ -138,9 +160,14 @@ function questionItem(item, L) {
     const busy = !!(L.pressed[live.id] && (L.pressed[live.id].sending || L.pressed[live.id].sent));
     foot = h("div", { class: "card-f review" }, (live.options || []).map((o) => h("button", { class: o.key === "1" ? "btn primary" : "btn ghost", type: "button",
       "data-press": o.key, "data-prompt": live.id, "data-label": o.label, disabled: busy }, o.label)), h("span", {}, pressedLine(L, live) || "As its pane asks"));
+  } else if (several) {
+    const pr = L.pressed[live.id], keys = chosenKeys(L, live);
+    const labels = keys.map((k) => (live.options.find((o) => o.key === k) || {}).label).join(", ");
+    foot = h("div", { class: "card-f review" }, h("button", { class: "btn primary", type: "button", "data-press": keys.join(","), "data-prompt": live.id,
+      "data-label": labels, disabled: !keys.length || !!(pr && (pr.sending || pr.sent)) }, "Submit"),
+    h("span", {}, pressedLine(L, live) || (keys.length ? "Those checked here are checked in its pane, then submitted." : "Check one or more, then Submit.")));
   } else if (!done) {
     const words = live ? pressedLine(L, live) || "Each option is pressed in its pane. To type an answer of your own, use its pane."
-      : onAgy(L) && qs.some((q) => q.multiSelect) ? "Several can be chosen here: answer this one in its pane."
       : item === pendingQuestion(L) && !L.prompt ? "Waiting for its pane to show the question…" : "Its pane doesn't show this question now: answer it there.";
     foot = h("div", { class: "card-f" }, h("span", {}, words));
   }
@@ -198,10 +225,17 @@ function sendReply(form) {
   sendFrom(sel, "reply", raw, r.task.why || "");
 }
 
-/** Keep what has focus in the bubbles and the cards (a reply line, a bubble's button, Send now) across a
- * redraw; a button that went leaves it on its bubble. */
+/** Keep what has focus in the bubbles and the cards (a reply line, a bubble's button, Send now, an option
+ * checked or unchecked) across a redraw; a button that went leaves it on its bubble. */
 function keepFocus(box) {
   const el = document.activeElement;
+  const checked = el && box.contains(el) && el.closest("[data-choose]");
+  if (checked) {
+    return () => {
+      const again = box.querySelector(`[data-choose="${CSS.escape(checked.dataset.choose)}"][data-prompt="${CSS.escape(checked.dataset.prompt)}"]`);
+      if (again) again.focus({ preventScroll: true });
+    };
+  }
   const sent = el && box.contains(el) && el.closest("[data-send]");
   if (sent) {
     return () => {

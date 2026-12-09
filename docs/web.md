@@ -829,7 +829,7 @@ that started it knows it by its `act`.
 | `tell` with `now` | `{text, send, now, others}` | the same with `--now --others N`: a working agent takes it in at once ([Send now](#send-now)) |
 | `now` | `{text, send, others}` | `bullpen tell ID --now --queued --others N` (or `say`): a message queued in its pane already is sent now; nothing is typed |
 | `reply` | `{text, send}` | `bullpen reply ID`: the answer to what the coordinator asked (`bullpen ask`) |
-| `answer` | `{key, prompt}` | `bullpen answer ID KEY --prompt PID` (`--coordinator cN` for a coordinator's own prompt) |
+| `answer` | `{key, prompt}` | `bullpen answer ID KEY --prompt PID` (`--coordinator cN` for a coordinator's own prompt). KEY is `y`, `n` or an option's number (one or two digits), or where several may be chosen their numbers as `1,3`, each once; anything else is refused |
 | `accept`, `drop`, `start`, `resume` | `drop` takes `{force}` | that command; `drop --force` with `force` |
 | `up` | | `bullpen up`, for a coordinator that's gone, or `c1` of a repository with none (in another repository's coordinator's Rex session, `--session`, as it has none of its own): Mission's Start. What it says is what it started, not the gone ones it dropped first |
 | `tour` | | `bullpen tour ID`: starts writing a tour when it has none |
@@ -963,10 +963,12 @@ While the agent the page watches is blocked at a prompt (a task stopped at one, 
 worker's or its reviewer's, or a coordinator blocked), the server reads `bullpen
 prompt` every second and sends its card as a `prompt` event when it changes, and
 `null` once it's gone: `{who, question, options: [{key, label}], id, asked, review,
-draft}`, where `asked` is the lines above the question (the command it asks about:
+draft, several, checked}`, where `asked` is the lines above the question (the command it asks about:
 "Bash command", the command, its description; read by core's `asked.rs`, as the board's
-`i` reads it) and `review` says the screen is an
-AskUserQuestion's "Review your answers". The screen itself isn't sent. Nothing is read
+`i` reads it), `review` says the screen is an
+AskUserQuestion's "Review your answers", `several` that any of its options may be chosen
+(an Antigravity agent's ask_question), and `checked` the keys of those checked on its screen
+now. The screen itself isn't sent. Nothing is read
 for an agent nobody watches.
 
 - **A permission prompt** (or a coordinator's own) is a card at the end of its chat:
@@ -979,9 +981,18 @@ for an agent nobody watches.
   pane's screen a question at a time, with the keys it takes in a real pane
   ([the design](prd/web.md#prompt-cards)): the question the screen shows has its
   options to press (its number answers it), and after the last comes the screen's
-  "Review your answers", whose Submit answers is pressed too. A question where several
-  can be chosen, and an answer of your own ("Type something"), are answered in the
-  pane.
+  "Review your answers", whose Submit answers is pressed too. An answer of your own
+  ("Type something"), and a Claude Code question where several can be chosen, are
+  answered in the pane: its card says "Several can be chosen here: answer this one in its
+  pane."
+- **ask_question**, an Antigravity agent's, is answered the same way, and so is one where
+  several can be chosen: once its pane shows it, its options are checked and unchecked on
+  the card (by a click, or Space or Enter), starting from those its pane has checked, and
+  nothing is sent until **Submit**. That posts `answer` with the keys checked, in the
+  options' order, as `1,3`, so its pane has exactly those checked, and submits; Antigravity
+  then shows its next question, if it has one. Submit can't be pressed with none checked.
+  What's checked is kept for that prompt (by its ID) while the card is drawn again; it's
+  sent, said and refused as one option is.
 - **A coordinator's question** about a task (`bullpen ask`) is a card with a line to
   answer on, sent with `reply`, to the coordinator, never the worker. Your answer shows on
   the card at once, as a message does in the chat, the line empty with the cursor in it, and

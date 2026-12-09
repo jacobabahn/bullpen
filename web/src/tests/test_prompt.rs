@@ -50,6 +50,17 @@ fn an_askuserquestions_review_step_is_known_by_its_words() {
 }
 
 #[test]
+fn a_question_where_several_may_be_chosen_says_so_with_those_checked_now() {
+    let mut p = printed(&[" Which tests?"], "Which tests?");
+    p["several"] = json!(true);
+    p["checked"] = json!(["1", "3"]);
+    let c = card(&p);
+    assert_eq!((&c["several"], &c["checked"]), (&json!(true), &json!(["1", "3"])));
+    let c = card(&printed(&[" Do you want to proceed?"], "Do you want to proceed?"));
+    assert_eq!((&c["several"], &c["checked"]), (&json!(false), &json!([])));
+}
+
+#[test]
 fn no_question_is_no_card() {
     assert_eq!(
         card(&json!({"who": "worker", "question": null, "options": [], "id": null})),

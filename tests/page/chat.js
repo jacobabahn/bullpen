@@ -15,6 +15,26 @@ const asks = () => {
   return f;
 };
 const items = (...more) => [...CHAT, ...more];
+const TESTS = { id: "q2", kind: "question", at: iso(5), questions: [
+  { header: "Tests", question: "Which tests?", multiSelect: true, options: [{ label: "Unit" }, { label: "Browser" }, { label: "Lint" }] }] };
+const SEVERAL = { ...PROMPT, id: "m1", question: "Which tests?", asked: [], several: true, checked: [],
+  options: [{ key: "1", label: "Unit" }, { key: "2", label: "Browser" }, { key: "3", label: "Lint" }] };
+const AGY = { reset: true, agent: { title: "", who: "worker", agy: true }, cursor: 5, transcript: "u", source: "recorded" };
+
+async function agyAsks(t, prompt, opt = {}) {
+  const v = await t.open("#bullpen/BP-31", { chat: items(TESTS), ...opt });
+  await v.send("chat", { ...AGY, items: items(TESTS) });
+  await v.send("prompt", prompt);
+  return v;
+}
+const checks = () => [...document.querySelectorAll(".card .opts .opt")].map((e) => (e.disabled ? "disabled " : "") + e.getAttribute("aria-pressed"));
+const submit = () => {
+  const b = [...document.querySelectorAll(".card .card-f button")].find((e) => e.textContent === "Submit");
+  return b ? (b.disabled ? "disabled" : "enabled") : "none";
+};
+const severalCard = () => [[...document.querySelectorAll(".card .opts .opt")].map((e) => (e.disabled ? "disabled " : "") + e.getAttribute("aria-pressed")),
+  document.querySelector(".card .card-f .btn").disabled ? "disabled" : "enabled", document.querySelector(".card .card-f span").textContent,
+  (document.querySelector(".card .bad") || {}).textContent];
 const hint = (v) => v.run(() => my(laneNow(), "hint").textContent);
 const WIDE = { width: 1600, height: 900 };
 
@@ -285,13 +305,84 @@ module.exports = {
       [[], ["FolderThe new", "TestsUnit, Browser"]]);
   },
 
-  "An Antigravity agent's ask_question is called that, and one with several answers is its pane's from the start": async (t) => {
+  "An Antigravity agent's ask_question is called that, and one with several answers waits for its pane to show it, as Claude Code's does": async (t) => {
     const one = { ...QUESTIONS, questions: [QUESTIONS.questions[1]] };
     const v = await t.open("#bullpen/BP-31", { chat: items(one) });
     const said = () => [document.querySelector(".card .card-step").title, document.querySelector(".card .card-f").textContent];
     t.is("Claude Code's", await v.run(said), ["AskUserQuestion, from the transcript", "Waiting for its pane to show the question…"]);
-    await v.send("chat", { reset: true, agent: { title: "", who: "worker", agy: true }, items: items(one), cursor: 5, transcript: "u", source: "recorded" });
-    t.is("Antigravity's", await v.run(said), ["ask_question, from the transcript", "Several can be chosen here: answer this one in its pane."]);
+    await v.send("chat", { ...AGY, items: items(one) });
+    t.is("Antigravity's", await v.run(said), ["ask_question, from the transcript", "Waiting for its pane to show the question…"]);
+  },
+
+  "An Antigravity question where several may be chosen has its options to check, as its pane has them checked, and nothing is sent by checking": async (t) => {
+    const v = await agyAsks(t, { ...SEVERAL, checked: ["2"] });
+    t.is("as its pane has them", [await v.run(checks), await v.count(".card [data-press]:not(.btn)")], [["false", "true", "false"], 0]);
+    t.is("nothing says to answer it in its pane", (await v.text(".card")).includes("answer this one in its pane"), false);
+    await v.click(".card .opt:nth-child(3)");
+    await v.click(".card .opt:nth-child(2)");
+    t.is("checked and unchecked", [await v.run(checks), await v.posts()], [["false", "false", "true"], []]);
+  },
+
+  "Submit sends the options checked, by their keys in the options' order, with the prompt's ID": async (t) => {
+    const v = await agyAsks(t, SEVERAL);
+    await v.click(".card .opt:nth-child(3)");
+    await v.click(".card .opt:nth-child(1)");
+    await v.click(".card .card-f .btn");
+    await v.sees("posted", () => stage.posts, ['bullpen/BP-31/answer {"key":"1,3","prompt":"m1"}']);
+  },
+
+  "Submit with nothing checked can't be pressed": async (t) => {
+    const v = await agyAsks(t, SEVERAL);
+    t.is("none checked", await v.run(submit), "disabled");
+    await v.click(".card .opt:nth-child(2)");
+    t.is("one", await v.run(submit), "enabled");
+    await v.click(".card .opt:nth-child(2)");
+    t.is("none again", await v.run(submit), "disabled");
+    await v.click(".card .card-f .btn", { force: true });
+    t.is("nothing sent", await v.posts(), []);
+  },
+
+  "What's checked on the card is kept for its prompt as its pane's screen is read again, and another prompt starts from its own": async (t) => {
+    const v = await agyAsks(t, SEVERAL);
+    await v.click(".card .opt:nth-child(1)");
+    await v.send("prompt", { ...SEVERAL, checked: ["3"], draft: true });
+    t.is("the same prompt", await v.run(checks), ["true", "false", "false"]);
+    await v.send("prompt", { ...SEVERAL, id: "m2", checked: ["3"] });
+    t.is("another", await v.run(checks), ["false", "false", "true"]);
+  },
+
+  "Submitted, the options and Submit wait while it's sent and say so; refused, the card says why and they can be pressed again": async (t) => {
+    let v = await agyAsks(t, { ...SEVERAL, checked: ["1", "2"] }, { stage: { holding: "act" } });
+    await v.click(".card .card-f .btn");
+    await v.sees("while it's sent", severalCard,
+      [["disabled true", "disabled true", "disabled false"], "disabled", "Pressing 1,2 in its pane…", undefined]);
+    await v.run(() => stage.release());
+    await v.sees("sent", severalCard,
+      [["disabled true", "disabled true", "disabled false"], "disabled", "Pressed 1,2 in its pane: the chat goes on when it does.", undefined]);
+    v = await agyAsks(t, { ...SEVERAL, checked: ["1"] }, { stage: { answer: { ok: false, error: "The prompt changed: nothing was sent" } } });
+    await v.click(".card .card-f .btn");
+    await v.sees("refused", severalCard,
+      [["true", "false", "false"], "enabled", "Those checked here are checked in its pane, then submitted.", "The prompt changed. The card shows what's there now."]);
+  },
+
+  "An option where several may be chosen is checked from the keyboard, which stays on it, and Submit is reached by Tab": async (t) => {
+    const v = await agyAsks(t, SEVERAL);
+    await v.focus(".card .opt:nth-child(2)");
+    await v.key("Space");
+    t.is("checked, the keyboard still there", [await v.run(checks), await v.run(() => document.activeElement.dataset.choose)], [["false", "true", "false"], "2"]);
+    await v.key("Enter");
+    t.is("unchecked by Enter", await v.run(checks), ["false", "false", "false"]);
+    await v.key("Space", "Tab", "Tab");
+    t.is("on Submit", await v.run(() => document.activeElement.textContent), "Submit");
+    await v.key("Enter");
+    await v.sees("posted", () => stage.posts, ['bullpen/BP-31/answer {"key":"2","prompt":"m1"}']);
+  },
+
+  "Claude Code's question where several may be chosen stays its pane's, whatever its prompt says": async (t) => {
+    const v = await t.open("#bullpen/BP-31", { chat: items(TESTS) });
+    await v.send("prompt", { ...SEVERAL, checked: ["1"] });
+    t.is("nothing to press", [await v.count(".card .opt:not(:disabled)"), await v.run(submit), (await v.text(".card")).includes("answer this one in its pane")],
+      [0, "none", true]);
   },
 
   "A coordinator's question has a line whose reply goes to it, once; what's typed there outlives a redraw, and goes with its card": async (t) => {

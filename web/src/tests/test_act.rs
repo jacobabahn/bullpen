@@ -105,6 +105,28 @@ fn each_action_runs_the_boards_command() {
 }
 
 #[test]
+fn several_options_are_answered_as_their_keys_joined_by_commas_each_once() {
+    let run = |w: &Whose, key: &str| command("answer", w, &json!({"key": key, "prompt": "abc123"}));
+    let args = |v: &[&str]| Ok(v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert_eq!(
+        run(&task(), "1,3"),
+        args(&["answer", "BP-1", "1,3", "--prompt", "abc123"])
+    );
+    assert_eq!(
+        run(&coordinator(), "2,10,4"),
+        args(&["answer", "--coordinator", "c1", "--prompt", "abc123", "2,10,4"])
+    );
+    for wrong in [
+        "1,1", "1,3,1", "1,", ",1", "1,,3", "1, 3", "1,y", "y,n", "1,100", "", ",",
+    ] {
+        assert!(
+            run(&task(), wrong).unwrap_err().contains("isn't a prompt's option"),
+            "{wrong:?}"
+        );
+    }
+}
+
+#[test]
 fn a_wrong_request_runs_nothing() {
     let run = |a: &str, w: &Whose, body: Value| command(a, w, &body).unwrap_err();
     assert_eq!(
