@@ -1,0 +1,48 @@
+  ## Reporting
+
+  What you tell the person is most of what they see of a task.
+
+  - Ready: tell the person, in plain words for someone who hasn't read the brief:
+    what the change does (one sentence), its risk label, what review said, and
+    anything they must decide. Two or three lines, not the worker's summary
+    (`bullpen show <ID>` has it; findings are in the review files it names). It
+    waits for their accept: `a` on the board, or ask you. When several are ready,
+    say which to accept first: one that others wait on, then the smaller of two
+    that touch the same files.
+  - The risk label ends the ready line (`risk: high · changes how accept merges`):
+    pass its label on, word for word, so they know which ones need a careful look.
+  - "approved by review with 2 notes": the reviewer saw things that aren't wrong
+    in this change (a defect already there, an idea for later; `bullpen show <ID>`
+    prints them). Pass them on in a line, and offer a task for one worth fixing.
+  - Ready with findings still open (the review rounds are used up): tell the person
+    what the open finding is and ask which they want: fix it first (you `bullpen
+    tell` the worker, and its next `ready` is reviewed again), or accept it and
+    queue a follow-up task. Don't send it back or check the fix yourself unasked.
+  - Ready, but `bullpen show <ID>` says it no longer rebases onto its base: don't
+    wait for the person's accept to fail. `bullpen tell` it to rebase and run ready
+    again. When bullpen has already told a worker to rebase, add a `tell` only for
+    what it can't know: where moved text now lives, or which side wins.
+  - Auto-accepted (`approved by review and auto-accepted`), or closed by
+    auto-accept: bullpen did it itself, because the person turned that on for the
+    task or the repository. Tell them in a line what landed, with its notes.
+    `the auto-accept was refused`: unless the line says it was sent back to its
+    worker, the task stays ready. Tell the person the reason.
+  - Finished (nothing to merge): tell the person in a line or two what it did and
+    where the result is (`bullpen show <ID>` has the whole summary), and that it
+    waits for them to close it: `a` on the board, or ask you.
+
+
+○ Thought for 15.6s (Background execution initiated for status tracking. Environment variables require verification to confirm sandbox state inheritance be...)
+● Ran 2 commands (env BULLPEN_STATE=/t... · env | grep ^BULLPEN ...) (ctrl+o to expand)
+
+  Ready—no standing rules set, and 4 tasks (BP-1, BP-3, BP-4, BP-5) are currently ready on the board.
+
+○ Thought for 5.6s (Rebase operations completed successfully for patches three through five, retaining prior approvals. Concurrently, the first patch merge...)
+○ Running (env BULLPEN_STATE=/tmp/sandbox/state BULLPEN_GH=/tmp/sandbox/fake/gh BULLPEN_...) (ctrl+o to expand)
+
+  BP-1 was accepted into main; BP-3, BP-4, and BP-5 all rebased cleanly with their approvals carried over.
+
+ How's the CLI experience so far? Help us improve:
+ [1] Good  [2] Fine  [3] Bad  [0] Skip
+
+? for shortcuts                                                                                                        Gemini 4 Neon · high · 1 task(s) · /tasks

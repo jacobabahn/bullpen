@@ -225,3 +225,14 @@ fn a_question_of_several_answers_says_which_are_checked_and_stays_the_same_promp
     assert_ne!(last.id, p.id);
     assert_eq!(state(&captured("agy_ask_several.vt")), Some("blocked"));
 }
+
+#[test]
+fn its_feedback_survey_in_place_of_its_box_is_a_turn_that_ended() {
+    let survey = include_str!("input/agy_survey.txt");
+    assert_eq!(state(survey), Some("idle"));
+    assert!(task_running(survey), "its footer still counts the wait for news");
+    assert!(!shows_menu(survey) && read_menu(survey).is_none());
+    assert_eq!(typed_in(survey), None);
+    let quoted = survey.replace("? for shortcuts", "esc to cancel");
+    assert_eq!(state(&quoted), Some("working"));
+}

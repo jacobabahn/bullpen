@@ -7,7 +7,7 @@
 //! `Waiting`). It has no time for the turn: that is read from its conversation
 //! (bullpen_core::chat::agy::turn_began). Neither is there when the box isn't.
 
-use super::agy::input_box;
+use super::agy::{input_box, over_footer};
 use super::agy_queue::FOOTER as QUEUED;
 use bullpen_core::text::{splitlines, strip};
 
@@ -24,7 +24,7 @@ const QUEUE_LINES: [&str; 2] = ["▸ ", "⎿  Sending to agent"];
 
 pub fn runs(text: &str) -> Option<bool> {
     let lines = splitlines(text);
-    let (_, bottom) = input_box(&lines)?;
+    let bottom = over_footer(&lines)?;
     let under = lines[bottom + 1..].iter().map(|l| strip(l));
     let mut footer = under
         .filter(|l| !l.is_empty() && !l.starts_with('●') && !l.starts_with('─'))

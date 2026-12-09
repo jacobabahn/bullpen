@@ -77,3 +77,10 @@ fn a_turn_with_messages_queued_runs_and_its_working_line_is_over_them() {
         Some(Doing::Step("Running command".into()))
     );
 }
+
+#[test]
+fn no_turn_runs_while_its_feedback_survey_shows() {
+    let survey = include_str!("input/agy_survey.txt");
+    assert_eq!(runs(survey), Some(false));
+    assert_eq!(doing(survey), None);
+}

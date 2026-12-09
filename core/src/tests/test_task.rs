@@ -371,7 +371,7 @@ fn antigravity_commands_and_models() {
             "/usr/local/bin/agy",
             "--dangerously-skip-permissions",
             "--settings",
-            r#"{"trustedWorkspaces":["/tmp/wt"]}"#
+            r#"{"trustedWorkspaces":["/tmp/wt"],"showFeedbackSurvey":false}"#
         ])
     );
     let agy_with_settings = cmd(&["agy", "--settings", r#"{"mode":"auto"}"#]);

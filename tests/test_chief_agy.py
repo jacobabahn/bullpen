@@ -81,6 +81,7 @@ class ChiefAgyTest(BullpenTest):
             self.assertNotIn(flag, cmd)
         settings = json.loads(cmd[cmd.index("--settings") + 1])
         self.assertEqual(settings["trustedWorkspaces"], [str(self.folder())])
+        self.assertIs(settings["showFeedbackSurvey"], False)
         allow = settings["permissions"]["allow"]
         self.assertEqual(allow[0], f"command({BULLPEN.resolve()})")
         self.assertIn("command(cd)", allow)

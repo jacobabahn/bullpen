@@ -71,7 +71,7 @@ class AntigravityTest(BullpenTest):
         self.assertNotIn("-n", argv)
         self.assertIn("--settings", argv)
         wt = Path(self.show(tid)["worktree"])
-        self.assertEqual(json.loads(argv[argv.index("--settings") + 1]), {"trustedWorkspaces": [str(wt)]})
+        self.assertEqual(json.loads(argv[argv.index("--settings") + 1]), {"trustedWorkspaces": [str(wt)], "showFeedbackSurvey": False})
         first = argv[argv.index("--prompt-interactive") + 1]
         self.assertIn(f"You are the worker for bullpen task {tid}", first)
         self.assertFalse((wt / ".claude" / "settings.local.json").exists())

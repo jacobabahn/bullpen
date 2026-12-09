@@ -108,7 +108,9 @@ pub fn settings() -> Value {
         .chain(READS.iter().copied())
         .map(|c| format!("command({c})"))
         .collect();
-    json!({"trustedWorkspaces": [folder().display().to_string()], "permissions": {"allow": allow}})
+    let mut settings = bullpen_core::task::agy_settings(&folder().display().to_string());
+    settings["permissions"] = json!({"allow": allow});
+    settings
 }
 
 pub fn hooks_path() -> PathBuf {

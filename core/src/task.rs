@@ -294,17 +294,24 @@ pub fn runs_agy(record: &Obj) -> bool {
     s(record, "agent") == "agy"
 }
 
-/// For Antigravity (`agy`), trust `dir` for this session only via `--settings` so a new
-/// worktree doesn't stall on the workspace trust prompt without touching the user's
-/// `~/.gemini/antigravity-cli/settings.json`. Left alone if `cmd` isn't `agy` or already
-/// passes `--settings`.
+/// For Antigravity (`agy`), this session's own settings via `--settings`, without touching
+/// the user's `~/.gemini/antigravity-cli/settings.json`: `dir` trusted, so a new worktree
+/// doesn't stall on the workspace trust prompt, and no feedback survey, which takes its
+/// input box's place (`agy_settings`). Left alone if `cmd` isn't `agy` or already passes
+/// `--settings`.
 pub fn with_agy_trust(cmd: &[String], dir: &str) -> Vec<String> {
     if !is_antigravity(cmd) || dir.is_empty() || cmd.iter().any(|a| a == "--settings" || a.starts_with("--settings=")) {
         return cmd.to_vec();
     }
     let mut out = cmd.to_vec();
-    out.extend(["--settings".into(), json!({"trustedWorkspaces": [dir]}).to_string()]);
+    out.extend(["--settings".into(), agy_settings(dir).to_string()]);
     out
+}
+
+/// The settings bullpen starts an Antigravity agent with in `dir` (docs/antigravity.md, How
+/// it's started).
+pub fn agy_settings(dir: &str) -> Value {
+    json!({"trustedWorkspaces": [dir], "showFeedbackSurvey": false})
 }
 
 /// The command with an interactive agent's name and first message, as Claude Code takes

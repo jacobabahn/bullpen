@@ -39,6 +39,26 @@ pub(super) fn input_box<S: AsRef<str>>(lines: &[S]) -> Option<(usize, usize)> {
     (begins && drafts && ends).then_some((top + 1, bottom))
 }
 
+/// Its feedback survey's last line, which it shows in place of its input box (and the commands
+/// listed under it) once a turn ended, until a key is typed (docs/antigravity.md, Its
+/// feedback survey).
+const SURVEY: &str = "[1] Good  [2] Fine  [3] Bad  [0] Skip";
+
+/// The line its footer is under: the input box's last rule, else its survey's last line.
+pub(super) fn over_footer<S: AsRef<str>>(lines: &[S]) -> Option<usize> {
+    if let Some((_, bottom)) = input_box(lines) {
+        return Some(bottom);
+    }
+    let filled = (0..lines.len()).filter(|&i| !strip(lines[i].as_ref()).is_empty());
+    filled.rev().take(3).find(|&i| strip(lines[i].as_ref()) == SURVEY)
+}
+
+/// Is it showing its feedback survey, its turn over?
+fn shows_survey(text: &str) -> bool {
+    let lines = splitlines(text);
+    input_box(&lines).is_none() && over_footer(&lines).is_some()
+}
+
 fn is_whole_rule(line: &str) -> bool {
     let l = line.trim_end();
     l.chars().count() >= 10 && l.chars().all(|c| c == '─')
@@ -101,13 +121,13 @@ pub fn state(text: &str) -> Option<&'static str> {
     {
         return Some("working");
     }
-    has_input_box(text).then_some("idle")
+    (has_input_box(text) || shows_survey(text)).then_some("idle")
 }
 
 /// Does its footer count a background task ("1 task(s) · /tasks")?
 pub fn task_running(text: &str) -> bool {
     let lines = splitlines(text);
-    let Some((_, bottom)) = input_box(&lines) else {
+    let Some(bottom) = over_footer(&lines) else {
         return false;
     };
     lines[bottom..].iter().any(|l| {
@@ -121,7 +141,7 @@ pub fn task_running(text: &str) -> bool {
 /// Its menus show no input box: what's typed in the box (a `↑/↓ Navigate` line too) is a
 /// draft.
 fn at_menu(text: &str) -> bool {
-    if has_input_box(text) {
+    if has_input_box(text) || shows_survey(text) {
         return false;
     }
     let last = super::stripped_lines(text, HINT_LINES);
