@@ -61,6 +61,7 @@ fn only_a_line_that_is_one_of_its_errors_says_a_limit_on_its_screen() {
         "Error: You have exhausted your quota on this model.",
         "You have exhausted your quota on this model.",
         "5-hour usage limit reached",
+        "Error (429): Resource has been exhausted (e.g. check quota).",
     ] {
         assert_eq!(
             on_screen(&screen(error)).as_deref().map(|t| t.starts_with(error)),
@@ -73,6 +74,9 @@ fn only_a_line_that_is_one_of_its_errors_says_a_limit_on_its_screen() {
         "Detecting usage limit reached",
         "out of quota, and Resource has been exhausted.",
         "Errors are fine here.",
+        "Errors such as usage limit reached now pause the agent.",
+        "Error handling: out of quota is read too.",
+        "Erroring on Resource has been exhausted is right.",
     ] {
         assert_eq!(on_screen(&screen(quoted)), None, "{quoted}");
     }

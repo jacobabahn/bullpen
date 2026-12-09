@@ -1,10 +1,11 @@
 //! Antigravity's (`agy`) usage limits, for limit.rs's `limit_hit`: what its turn ended with
 //! (the error its conversation ends with, else, for a turn that failed or went idle, a line
-//! of the last of its screen that is one of its errors: "Error: ..." or one of its own
-//! sentences whole, `ERRORS`, as its answer may quote them; never Rex's message for its pane,
+//! of the last of its screen that is one of its errors: "Error:" or "Error (",
+//! as "Error (429): ...", or one of its own sentences whole, `ERRORS`, as its answer may quote them; never Rex's message for its pane,
 //! which is the name it gave its task) said in its own words (agy 1.5.27: "You have exhausted your quota on this
 //! model.", "5-hour usage limit reached", a 429's "Resource has been exhausted"), the model
-//! it holds (the agent's own `--model`, else the one its footer names), and when it resets
+//! it holds (the agent's own `--model`, else the ID `agy models` lists for the name its footer
+//! shows, else none: every Antigravity agent), and when it resets
 //! ("reset after 2h31m14s", "try again in a minute", "until <time>", else a rolling 5-hour
 //! limit's 5 hours). docs/usage-limit.md (Antigravity's limits) has what was seen and what wasn't.
 
@@ -12,13 +13,15 @@ use crate::limit::{limit_reset, Hit, LIMIT_STATES};
 use crate::rex::{has_filled_lines, read_enough, Format, Read};
 use bullpen_core::chat::{self, agy, Agent};
 use bullpen_core::json::{obj, s, Obj};
-use bullpen_core::limit::agy_scope;
-use bullpen_core::task::{clip, model_in};
+use bullpen_core::limit::{agy_id, agy_scope};
+use bullpen_core::proc::quiet;
+use bullpen_core::task::{clip, is_antigravity, model_in};
 use bullpen_core::text::{splitlines, squash, strip};
 use bullpen_core::timeutil::{now, parse, Stamp};
 use bullpen_core::{Repo, Res};
 use chrono::Duration;
 use std::path::Path;
+use std::process::Command;
 
 const SAYS: [&str; 7] = [
     "exhausted your quota",
@@ -29,8 +32,7 @@ const SAYS: [&str; 7] = [
     "resource_exhausted",
     "experiencing high traffic",
 ];
-const ERRORS: [&str; 6] = [
-    "error",
+const ERRORS: [&str; 5] = [
     "you have exhausted your",
     "5-hour usage limit reached",
     "5-hour third-party usage limit reached",
@@ -39,6 +41,7 @@ const ERRORS: [&str; 6] = [
 ];
 const SCREEN_STATES: [&str; 2] = ["error", "idle"];
 const LINES: usize = 15;
+const MODELS_FOR: u64 = 20;
 const ROLLING: &str = "5-hour";
 const AFTER: [&str; 6] = [
     "reset after ",
@@ -79,7 +82,7 @@ pub fn found(repo: &Repo, t: &Obj, who: &str, pane: (&str, &str), state: &str, s
     let own = Some(s(record, "model")).filter(|m| !m.is_empty()).map(String::from);
     let model = own
         .or_else(|| command_model(repo, t, who))
-        .or_else(|| footer_model(&screen));
+        .or_else(|| footer_model(&screen).and_then(|name| id_of(repo, t, &name)));
     let resets = reset(&text, now());
     Ok(Some(Hit {
         scope: agy_scope(model.as_deref()),
@@ -106,6 +109,18 @@ fn transcript(repo: &Repo, t: &Obj, who: &str) -> Option<std::path::PathBuf> {
     found.ok().map(|(file, _)| file)
 }
 
+fn id_of(repo: &Repo, t: &Obj, display: &str) -> Option<String> {
+    let cmd = crate::start::launch::worker_command(repo, t);
+    let program = cmd
+        .first()
+        .filter(|_| is_antigravity(&cmd))
+        .map_or("agy", String::as_str);
+    let mut models = Command::new(program);
+    models.arg("models");
+    let listed = quiet(models, MODELS_FOR).ok().filter(|d| d.ok())?;
+    agy_id(&listed.stdout, display)
+}
+
 fn command_model(repo: &Repo, t: &Obj, who: &str) -> Option<String> {
     match who {
         "reviewer" => None,
@@ -122,7 +137,9 @@ fn on_screen(screen: &str) -> Option<String> {
     let lines = &lines[lines.len().saturating_sub(LINES)..];
     let is_error = |l: &&str| {
         let lower = l.to_lowercase();
-        ERRORS.iter().any(|e| lower.starts_with(e)) && says_limit(l)
+        let error = lower.strip_prefix("error");
+        let marked = error.is_some_and(|rest| rest.starts_with(':') || rest.trim_start().starts_with('('));
+        (marked || ERRORS.iter().any(|e| lower.starts_with(e))) && says_limit(l)
     };
     let at = lines.iter().rposition(is_error)?;
     Some(lines[at..(at + 2).min(lines.len())].join(" "))

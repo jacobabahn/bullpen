@@ -127,9 +127,15 @@ class AntigravityLimitTest(BullpenTest):
 
     RULE = "─" * 40
 
+    MODELS = ("gemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-carbon-high\tGemini 4 Carbon (High)\n"
+              "gemini-pro-orchestrator\tOrchestrator (Carbon)\n")
+
     def setUp(self):
         super().setUp()
-        self.set_commands(worker=["agy", "--dangerously-skip-permissions"])
+        agy = self.fake / "agy"
+        agy.write_text(f"#!/bin/sh\n[ \"$1\" = models ] && printf '{self.MODELS}'\n")
+        agy.chmod(0o755)
+        self.set_commands(worker=[str(agy), "--dangerously-skip-permissions"])
         self.bp("up")
 
     def limit_file(self):
@@ -179,6 +185,12 @@ class AntigravityLimitTest(BullpenTest):
         tid = self.start()
         self.stops(tid, "5-hour usage limit reached", model="Gemini 4 Carbon")
         lim = json.loads(self.limit_file().read_text())["antigravity:gemini-4-carbon"]
+        self.bp("limit", "--clear")
+        self.stops(tid, "Error: You have exhausted your quota on this model.", model="Orchestrator (Carbon)")
+        self.assertEqual(list(json.loads(self.limit_file().read_text())), ["antigravity:gemini-pro-orchestrator"])
+        self.bp("limit", "--clear")
+        self.stops(tid, "Error (429): Resource has been exhausted (e.g. check quota).", model="Orchestrator (Argon)")
+        self.assertEqual(list(json.loads(self.limit_file().read_text())), ["antigravity"])
         hours = (dt.datetime.fromisoformat(lim["resets"]) - dt.datetime.now().astimezone()).total_seconds() / 3600
         self.assertTrue(4.9 < hours <= 5, hours)
 

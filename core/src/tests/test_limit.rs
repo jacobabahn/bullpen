@@ -96,13 +96,11 @@ fn a_models_limit_holds_only_its_agents_and_the_global_one_every_claude_agent() 
 
 #[test]
 fn an_antigravity_models_limit_holds_its_agents_whatever_their_effort_and_those_that_name_none() {
-    let neon = agy_scope(Some("Gemini 4 Neon"));
+    let neon = agy_scope(Some("gemini-4-neon-high"));
     assert_eq!(neon, "antigravity:gemini-4-neon");
     assert_eq!(agy_scope(Some("gemini-4-neon-xhigh")), neon);
-    let opus = agy_scope(Some("Claude Opus 5.5"));
+    let opus = agy_scope(Some("claude-opus-5-5-high"));
     assert_eq!(opus, "antigravity:claude-opus-5-5");
-    assert_eq!(agy_scope(Some("claude-opus-5-5-high")), opus);
-    assert_eq!(agy_scope(Some("Claude Opus 5.5 (High)")), opus);
     assert!(applies(&opus, &Runs::Agy(Some("claude-opus-5-5-low".into()))));
     assert_eq!(
         (agy_scope(None), agy_scope(Some(" "))),
@@ -118,6 +116,48 @@ fn an_antigravity_models_limit_holds_its_agents_whatever_their_effort_and_those_
     }
     assert_eq!(name(&neon), "Antigravity's gemini-4-neon limit");
     assert_eq!(mark(&neon), "Antigravity gemini-4-neon limit");
+}
+
+const MODELS: &str = "gemini-4-neon-high\tGemini 4 Neon (High)
+gemini-4-neon-low\tGemini 4 Neon (Low)
+gemini-pro-orchestrator-neon\tOrchestrator (Neon)
+gemini-pro-orchestrator\tOrchestrator (Carbon)
+gemini-pro-orchestrator-argon\tOrchestrator (Argon)
+claude-opus-5-5-low\tClaude Opus 5.5 (Low)
+claude-opus-5-5-high\tClaude Opus 5.5 (High)
+";
+
+#[test]
+fn a_models_name_in_its_footer_is_its_ids_scope_by_agy_models_or_none() {
+    let by_name = |name: &str| agy_id(MODELS, name);
+    for (name, id) in [
+        ("Gemini 4 Neon", "gemini-4-neon-high"),
+        ("Gemini 4 Neon (Low)", "gemini-4-neon-low"),
+        ("Claude Opus 5.5", "claude-opus-5-5-high"),
+        ("Orchestrator (Neon)", "gemini-pro-orchestrator-neon"),
+        ("Orchestrator (Carbon)", "gemini-pro-orchestrator"),
+        ("Orchestrator (Argon)", "gemini-pro-orchestrator-argon"),
+    ] {
+        let scope = agy_scope(by_name(name).as_deref());
+        assert_eq!(scope, agy_scope(Some(id)), "{name}");
+        assert!(applies(&scope, &Runs::Agy(Some(id.into()))), "{name}");
+    }
+    let orchestrators: Vec<String> = ["Neon", "Carbon", "Argon"]
+        .iter()
+        .map(|o| agy_scope(by_name(&format!("Orchestrator ({o})")).as_deref()))
+        .collect();
+    assert_eq!(
+        orchestrators,
+        [
+            "antigravity:gemini-pro-orchestrator-neon",
+            "antigravity:gemini-pro-orchestrator",
+            "antigravity:gemini-pro-orchestrator-argon"
+        ]
+    );
+    for unknown in ["Orchestrator", "Gemini 9 Ultra", ""] {
+        assert_eq!(agy_scope(by_name(unknown).as_deref()), AGY, "{unknown}");
+    }
+    assert_eq!(agy_id("", "Gemini 4 Neon"), None);
 }
 
 #[test]

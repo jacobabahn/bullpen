@@ -42,8 +42,7 @@ pub fn agy_scope(model: Option<&str>) -> String {
 }
 
 pub fn agy_family(model: &str) -> String {
-    let named = model.split('(').next().unwrap_or("").replace('.', " ");
-    let slug = named
+    let slug = model
         .trim()
         .to_ascii_lowercase()
         .split_whitespace()
@@ -52,6 +51,24 @@ pub fn agy_family(model: &str) -> String {
     match slug.rsplit_once('-') {
         Some((family, effort)) if EFFORTS.contains(&effort) => family.into(),
         _ => slug,
+    }
+}
+
+pub fn agy_id(models: &str, display: &str) -> Option<String> {
+    let display = display.trim();
+    let without_effort = |name: &str| match name.rsplit_once(" (") {
+        Some((name, effort)) if EFFORTS.contains(&effort.trim_end_matches(')').to_ascii_lowercase().as_str()) => {
+            name.to_string()
+        }
+        _ => name.to_string(),
+    };
+    let rows = models.lines().filter_map(|l| l.split_once('\t'));
+    let named = rows.filter(|(_, name)| name.trim() == display || without_effort(name.trim()) == display);
+    let mut families: Vec<String> = named.map(|(id, _)| agy_family(id.trim())).collect();
+    families.dedup();
+    match families.as_slice() {
+        [family] => Some(family.clone()),
+        _ => None,
     }
 }
 

@@ -72,9 +72,13 @@ On bullpen web, Mission's Usage limit panel has a **Clear** beside each limit in
 ## Antigravity's limits
 
 An Antigravity (`agy`) worker or reviewer whose turn ends at a limit of its own is held and
-continued the same way. What its turn ended with is read in this order: the error its
-conversation ends with (an `ERROR_MESSAGE` step), the message Rex has for its pane, then the
-last 15 lines of its screen. These say a limit, in agy 1.5.27's words:
+continued the same way. What its turn ended with is read from the error its conversation
+ends with (an `ERROR_MESSAGE` step). For a turn that failed or went idle, but not one that
+finished (`done`), a line in the last 15 of its screen counts too, but only a line that is one of
+its errors: one that starts with `Error:` or `Error (`, or with one of the sentences below whole.
+A line of its answer that names or quotes the words isn't one. Rex's message for its pane isn't
+read: for Antigravity it's the name agy gave its task, which may well have these words in it.
+These say a limit, in agy 1.5.27's words:
 
 | Words | What it is |
 | --- | --- |
@@ -87,7 +91,10 @@ last 15 lines of its screen. These say a limit, in agy 1.5.27's words:
 Its limits are per model, so its scope names the model: `antigravity:gemini-4-neon` for any
 effort of Gemini 4 Neon (`gemini-4-neon-high`, `-low`). The model is the agent's own (its
 task's `--model`, else the `--model` in `worker`), else the one its footer names ("Gemini 4
-Neon · high"); with neither it's `antigravity`, which holds every Antigravity agent. A
+Neon · high"), turned into its ID by what `agy models` lists (`gemini-4-neon-high  Gemini 4
+Neon (High)`). A name that isn't one model's there (agy's three Orchestrators are "Orchestrator
+(Neon)", "(Carbon)" and "(Argon)", each its own ID), or no name at all, is `antigravity`, which
+holds every Antigravity agent. A
 model's limit holds the agents on that model and those that name none, whose model agy picks
 and bullpen can't know.
 
@@ -99,5 +106,5 @@ antigravity:gemini-4-neon` clears one.
 
 What wasn't seen: no limit has been hit by a running `agy`, so the words come from the
 strings in agy 1.5.27's program and its changelog, and how its screen shows them (a line of
-its own, an `Error:` before them) isn't known; the screen is read for them anywhere in its
-last lines. A conversation's `ERROR_MESSAGE` step was seen, with another error.
+its own, an `Error:` before them) isn't known; a screen line is read only in the shapes above.
+A conversation's `ERROR_MESSAGE` step was seen, with another error.
