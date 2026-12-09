@@ -173,12 +173,40 @@ class ChiefAgyTest(BullpenTest):
         self.bp_in(block, "say", "start BP-9")
         self.assertEqual(self.typed()[-1], ("blk1", "Chief: start BP-9"))
 
-    def test_up_here_is_refused_in_an_antigravity_pane(self):
+    def here_under_agy(self, folder, *flags):
+        """`chief up --here` run by a fake `agy` in folder (its workspace), as Antigravity runs a command."""
+        agy = self.tmp / "fakeagy" / "agy"
+        agy.parent.mkdir(parents=True, exist_ok=True)
+        agy.write_text('#!/bin/sh\n"$BULLPEN" chief up --here\n')
+        agy.chmod(0o755)
+        folder.mkdir(parents=True, exist_ok=True)
         pane = self.new_pane()
-        p = subprocess.run([str(BULLPEN), "chief", "up", "--here"], text=True, capture_output=True,
-                           env={**self.env, "REX_BLOCK": pane, "ANTIGRAVITY_CONVERSATION_ID": "c-1"})
+        env = {**self.env, "REX_BLOCK": pane, "ANTIGRAVITY_CONVERSATION_ID": "c-1", "BULLPEN": str(BULLPEN)}
+        return pane, subprocess.run([str(agy), *flags], cwd=folder, text=True, capture_output=True, env=env)
+
+    def test_up_here_in_an_antigravity_pane_is_refused_outside_the_chiefs_folder(self):
+        _, p = self.here_under_agy(self.tmp / "elsewhere")
         self.assertNotEqual(p.returncode, 0)
-        self.assertIn("an Antigravity chief is one bullpen starts (`bullpen chief up`)", p.stderr)
+        self.assertIn(f"an Antigravity chief runs in the chief's folder, {self.folder()}", p.stderr)
+        self.assertFalse((self.state() / "chief.json").exists())
+        self.assertFalse((self.folder() / ".agents" / "hooks.json").exists())
+        p = subprocess.run([str(BULLPEN), "chief", "up", "--here"], text=True, capture_output=True,
+                           env={**self.env, "REX_BLOCK": self.new_pane(), "ANTIGRAVITY_CONVERSATION_ID": "c-1"})
+        self.assertIn("the folder it runs in can't be read", p.stderr)
+
+    def test_up_here_in_an_antigravity_pane_in_its_folder_makes_it_the_chief_with_its_guard(self):
+        pane, p = self.here_under_agy(self.folder(), SKIP)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(f"the chief: this pane ({pane}).", p.stdout)
+        self.assertIn("nothing it runs asks you first", p.stdout)
+        rec = self.record()
+        self.assertEqual((rec["block"], rec["agent"], rec["chat"], rec.get("unasked")), (pane, "agy", "c-1", True))
+        hooks = json.loads((self.folder() / ".agents" / "hooks.json").read_text())
+        self.assertIn("bullpen-chief-tools", hooks)
+        self.assertIn("bullpen-chief-news", hooks)
+        guide = subprocess.run([str(BULLPEN), "chief", "guide"], text=True, capture_output=True, env=self.env).stdout
+        self.assertIn("chief news --wait", guide)
+        self.assertIn(CANT, self.bp_in(pane, "add", "A task", ok=False).stderr)
 
     def wait(self, block, conversation="agy-chief-1"):
         p = subprocess.Popen([str(BULLPEN), "chief", "news", "--wait", "--every", "0.05"], cwd=self.tmp,

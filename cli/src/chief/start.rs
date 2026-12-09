@@ -2,8 +2,9 @@
 //! Antigravity (agy.rs), run as `chief_cmd` says, else the global `coordinator_cmd`, in its
 //! own folder (<state>/chief/); in a tab of the `chief` session (a new session when there
 //! is none). Claude Code is named LABEL, with a session ID bullpen picks and its guide as its
-//! system prompt. `chief up --here` makes the Claude Code agent in this pane the chief
-//! instead: an Antigravity one started elsewhere would be without its folder's guard.
+//! system prompt. `chief up --here` makes the agent in this pane the chief instead: an
+//! Antigravity one only when it runs in the chief's folder, where the hooks that guard it are
+//! (agy_proc.rs reads its folder and command line).
 //!
 //! An Antigravity chief keeps `--dangerously-skip-permissions` only from `chief_cmd`, never
 //! from the `coordinator_cmd` it falls back to, and its record says so (`unasked`), which
@@ -166,12 +167,10 @@ fn here() -> Res<i32> {
         ));
     }
     crate::persons::check_anywhere("making this pane the chief", crate::persons::SAY)?;
-    if crate::chat_ids::in_agy() {
-        return fail(
-            "this pane runs Antigravity: an Antigravity chief is one bullpen starts (`bullpen chief up`), in its folder \
-             with the hook that refuses its file writes",
-        );
-    }
+    let agy = match crate::chat_ids::in_agy() {
+        true => Some(agy_here()?),
+        false => None,
+    };
     let role = s(&block_entry(&block), "role").to_string();
     if !role.is_empty() && role != ROLE {
         return fail(format!(
@@ -188,15 +187,61 @@ fn here() -> Res<i32> {
                 s(&other, "block")
             ));
         }
-        deny_writes()?;
-        crate::news::chief::install_hook()?;
-        keep(&session, &block, crate::chat_ids::own(), &[], &guide::text_for(false)?)?;
+        let cmd = agy.clone().unwrap_or_default();
+        match agy.is_some() {
+            true => super::agy::guard()?,
+            false => {
+                deny_writes()?;
+                crate::news::chief::install_hook()?;
+            }
+        }
+        keep(
+            &session,
+            &block,
+            crate::chat_ids::own(),
+            &cmd,
+            &guide::text_for(agy.is_some())?,
+        )?;
         told_coordinators();
         println!("the chief: this pane ({block}).");
+        if agy.is_some() && super::agy::unasked(&cmd) {
+            println!(
+                "{}",
+                super::agy::UNASKED.replace("as chief_cmd says", "as it was started")
+            );
+        }
     }
     let me = self_bin().display().to_string();
     println!("Run `{me} chief guide` to read the chief's guide, and follow it.");
     Ok(0)
+}
+
+/// The command line of the Antigravity this pane runs, once it's known to run in the chief's
+/// folder: its workspace's hooks are the ones that refuse its file writes and bring its news.
+fn agy_here() -> Res<Vec<String>> {
+    let dir = folder();
+    let Some(p) = crate::agy_proc::above() else {
+        return fail(format!(
+            "this pane runs Antigravity, and the folder it runs in can't be read, so it can't be told to be the \
+             chief's ({}): `bullpen chief up` starts an Antigravity chief there",
+            dir.display()
+        ));
+    };
+    let same = |a: &std::path::Path, b: &std::path::Path| match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    if !same(&p.cwd, &dir) {
+        return fail(format!(
+            "this Antigravity runs in {}: an Antigravity chief runs in the chief's folder, {}, where bullpen's hook \
+             refuses its file writes. Start agy there (`cd {} && agy`) and run this again, or `bullpen chief up` starts \
+             one",
+            p.cwd.display(),
+            dir.display(),
+            dir.display()
+        ));
+    }
+    Ok(p.argv)
 }
 
 fn told_coordinators() {

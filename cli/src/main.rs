@@ -12,6 +12,7 @@ mod accept;
 mod acp;
 mod agents;
 mod agy_hooks;
+mod agy_proc;
 mod ancestors;
 mod answer;
 mod args;
