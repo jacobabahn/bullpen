@@ -177,3 +177,26 @@ fn review_number_reads_a_findings_files_round() {
     assert_eq!(review_number("BP-3.review-12.findings.md"), Some(12));
     assert_eq!(review_number("BP-3.review-x.findings.md"), None);
 }
+
+#[test]
+fn an_antigravity_tour_may_look_around_with_commands_that_only_read() {
+    let settings: Value = serde_json::from_str(AGY_TOUR_SETTINGS).unwrap();
+    let allow: Vec<&str> = settings["permissions"]["allow"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a.as_str().unwrap())
+        .collect();
+    for read in [
+        "command(ls)",
+        "command(cat)",
+        "command(grep)",
+        "command(git diff)",
+        "command(cd)",
+    ] {
+        assert!(allow.contains(&read), "{read}");
+    }
+    for write in ["command(rm)", "command(git commit)", "command(sed)", "command(find)"] {
+        assert!(!allow.contains(&write), "{write}");
+    }
+}
