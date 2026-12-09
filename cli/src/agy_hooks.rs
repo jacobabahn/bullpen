@@ -1,15 +1,18 @@
 //! The hooks bullpen has Antigravity run when a turn ends, in a checkout's
 //! `.agents/hooks.json`: each under a name of its own (`NEWS` in a repo's root, `WORKER` in
 //! a task's worktree), so nothing else in the file is touched. Each has a SessionStart too,
-//! which tells Rex how to resume it after a restart (agy_resume.rs). A file git tracks, or one
+//! which tells Rex how to resume it after a restart (agy_resume.rs), and a PreInvocation,
+//! which tells the T3 mirror a turn began (acp/agy_turn.rs). A file git tracks, or one
 //! behind a link, is never written. The file is the checkout's own, so `.git/info/exclude`
 //! has it while one of bullpen's is there: a repo may want to commit its own later, so the
 //! line goes with the last of them.
 
 use crate::news::hook::{read_named, write};
 use bullpen_core::json::{s, Obj};
+use bullpen_core::paths::self_bin;
 use bullpen_core::proc::git;
 use bullpen_core::task::is_closed;
+use bullpen_core::text::shell_join;
 use bullpen_core::{fail, Repo, Res};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -31,9 +34,12 @@ pub fn path(top: &Path) -> PathBuf {
 }
 
 fn entry(command: &str) -> Value {
+    let turn = crate::rex::with_state(&[self_bin().display().to_string(), crate::acp::agy_turn::COMMAND.into()]);
+    let turn = format!("{} 2>/dev/null || echo '{{}}'", shell_join(&turn));
     json!({
         "Stop": [{"type": "command", "command": command, "timeout": TIMEOUT}],
         "SessionStart": [{"type": "command", "command": started(), "timeout": TIMEOUT}],
+        "PreInvocation": [{"type": "command", "command": turn, "timeout": TIMEOUT}],
     })
 }
 

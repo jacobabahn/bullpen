@@ -54,6 +54,7 @@ pub const COMMANDS: &[Command] = &[
     c("web", YOU, "every coordinator and task as a page, for a browser on your tailnet: serves it on a Unix socket for `tailscale serve` (see docs/web.md)", crate::web::cmd_web),
     c("acp", YOU, "bullpen's agents in T3 Code: the ACP agent T3 runs as a provider (see docs/acp.md); setup prints the provider's setup", crate::acp::cmd_acp),
     c("_mirror", INTERNAL, "", crate::acp::mirror::cmd_mirror),
+    c("_agy_turn", INTERNAL, "", crate::acp::agy_turn::cmd),
     c("repos", YOU, "every repository bullpen knows, a line each: its coordinators, alive or gone, and what needs you, what's ready, what's running", crate::repos::cmd_repos),
     c("later", YOU, "the backlog: add an idea to it, list it, or move, keep, drop or start an item", crate::backlog::cmd_later),
     c("issues", YOU, "the GitHub issues bullpen has read, and what was decided on each; --now reads the open ones into the backlog", crate::issues::cmd_issues),

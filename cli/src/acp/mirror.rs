@@ -48,6 +48,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 const TURN_WAIT: Duration = Duration::from_secs(3);
+const AGY_TURN_WAIT: Duration = Duration::from_secs(120);
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 const REATTACH_EVERY: Duration = Duration::from_secs(3600);
 
@@ -164,6 +165,9 @@ pub fn mirror(repo: &Repo, id: &str, homes: &Homes, working: bool) {
     if a.ended {
         return;
     }
+    if working && a.agy.is_some() {
+        await_turn(repo, &a, homes);
+    }
     let Some(_held) = map::hold(repo, id) else {
         return;
     };
@@ -171,6 +175,19 @@ pub fn mirror(repo: &Repo, id: &str, homes: &Homes, working: bool) {
     if !tidy::done_with(&before) {
         held(repo, &a, homes, working);
         super::spock::mirrored(repo, id, &before, homes);
+    }
+}
+
+fn await_turn(repo: &Repo, a: &Agent, homes: &Homes) {
+    let Some(path) = a.transcript(homes) else {
+        return;
+    };
+    let mut r = Reader::new(&path, Cursor::of(&map::entry(repo, &a.id)).in_file(&path));
+    let _ = r.read();
+    let (had, until) = (r.turns.len(), Instant::now() + AGY_TURN_WAIT);
+    while r.split().1.is_none() && r.turns.len() == had && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(300));
+        let _ = r.read();
     }
 }
 
