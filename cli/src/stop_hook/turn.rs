@@ -37,6 +37,9 @@ pub fn cmd_worker_stop(argv: &[String]) -> Res<i32> {
             let mut input = String::new();
             let _ = std::io::stdin().take(INPUT_MAX).read_to_string(&mut input);
             if let Ok(Value::Object(said)) = serde_json::from_str::<Value>(&input) {
+                if agy::is_input(&said) {
+                    crate::agy_resume::tell_rex(&said);
+                }
                 // the reviewer runs this hook too: its turn moves only its review's `chat`
                 if super::whose::settle(Path::new(path), &said).is_some_and(|who| who.writes_record()) {
                     let _ = write_obj(Path::new(path), &record(&said)); // by rename

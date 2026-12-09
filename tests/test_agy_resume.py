@@ -80,6 +80,16 @@ class ReportTest(BullpenTest):
         self.assertEqual(Path(base64.b64decode(keys["cwd"]).decode()).resolve(), wt.resolve())
         self.assertTrue(int(keys["pid"]) > 1)
 
+    def test_a_resumed_worker_reports_again_at_its_turns_end(self):
+        self.set_commands(worker=["agy", "--dangerously-skip-permissions"])
+        tid = self.start_task()
+        wt = Path(self.show(tid)["worktree"])
+        hook = self.hook(wt / ".agents" / "hooks.json")["bullpen-worker-stop"]["Stop"][0]["command"]
+        _, seen = self.started(wt, hook, "--conversation", ID, "--dangerously-skip-permissions")
+        body = REPORT.search(seen)["body"]
+        argv = [base64.b64decode(a).decode() for a in dict(kv.split("=", 1) for kv in body.split(":"))["argv"].split(",")]
+        self.assertEqual(argv[1:], ["--conversation", ID, "--dangerously-skip-permissions"])
+
     def test_nothing_is_reported_without_a_token_or_for_a_single_prompt(self):
         self.set_commands(worker=["agy"])
         tid = self.start_task()

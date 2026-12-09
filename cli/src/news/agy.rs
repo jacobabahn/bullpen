@@ -104,6 +104,7 @@ fn why_ended(block: &str) -> Res<String> {
 /// its news running goes on, once, to start one; any other ends.
 pub fn cmd_stop(_: &[String]) -> Res<i32> {
     let input = waiter::hook_input();
+    crate::agy_resume::tell_rex(&input);
     let block = std::env::var("REX_BLOCK").unwrap_or_default();
     let mut go_on = false;
     for repo in repos_of(&block)? {

@@ -197,6 +197,7 @@ pub fn cmd_tool(_: &[String]) -> Res<i32> {
 
 pub fn cmd_stop(_: &[String]) -> Res<i32> {
     let input = crate::news::waiter::hook_input();
+    crate::agy_resume::tell_rex(&input);
     let block = std::env::var("REX_BLOCK").unwrap_or_default();
     let its = !block.is_empty() && s(&record(), "block") == block;
     if its {

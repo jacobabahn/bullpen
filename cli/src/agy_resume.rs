@@ -1,12 +1,15 @@
 //! Antigravity (`agy`) resumed by Rex after a restart, as Claude Code is: agy reports nothing
-//! itself, so its SessionStart hook, in the hooks bullpen writes for it (agy_hooks.rs, the
-//! chief's in chief/agy.rs), runs `_agy_started`, which tells Rex how to start it again in the
-//! same conversation by the Program Resume Protocol: an OSC 7577 report to its terminal, signed
-//! with the pane's OSC7577_TOKEN, of `agy --conversation <ID>` and the flags it was started
-//! with but those that pick a conversation or give it its first message. Rex runs it after a
-//! restart only where a rule in the person's Rex config trusts it (docs/rex-restarts.md:
-//! Antigravity). Without one its pane comes back a bare shell, and bullpen starts a coordinator
-//! or the chief again in its own conversation (`restart_of`, `again`); a worker's is `resume`'s.
+//! itself, so its hooks that bullpen writes (agy_hooks.rs, the chief's in chief/agy.rs) tell
+//! Rex how to start it again in the same conversation by the Program Resume Protocol: an OSC
+//! 7577 report to its terminal, signed with the pane's OSC7577_TOKEN, of `agy --conversation
+//! <ID>` and the flags it was started with but those that pick a conversation or give it its
+//! first message (`tell_rex`). Its SessionStart runs `_agy_started`, which reports and keeps
+//! the conversation as its coordinator's or the chief's; agy runs that hook only at a new
+//! conversation's first message, never for one it resumed, so each Stop hook of bullpen's
+//! reports too. Rex runs it after a restart only where a rule in the person's Rex config
+//! trusts it (docs/rex-restarts.md: Antigravity). Without one its pane comes back a bare
+//! shell, and bullpen starts a coordinator or the chief again in its own conversation
+//! (`restart_of`, `again`); a worker's is `resume`'s.
 
 use crate::agy_proc::AgyProc;
 use bullpen_core::json::{s, Obj};
@@ -21,19 +24,22 @@ const ONCE: [&str; 3] = ["-p", "--print", "--prompt"];
 
 pub fn cmd_started(_: &[String]) -> Res<i32> {
     let input = crate::news::waiter::hook_input();
-    let id = s(&input, "conversationId");
-    let token = std::env::var("OSC7577_TOKEN").unwrap_or_default();
-    if let Some(agy) = crate::agy_proc::above() {
-        let time = chrono::Utc::now().timestamp().max(0) as u64;
-        if let Some(report) = command(&agy.argv, id).and_then(|argv| report(&agy, &argv, time, &token)) {
-            if let Ok(mut tty) = std::fs::OpenOptions::new().write(true).open("/dev/tty") {
-                let _ = tty.write_all(report.as_bytes());
-            }
-        }
-    }
-    let _ = keep(id, s(&input, "transcriptPath"));
+    tell_rex(&input);
+    let _ = keep(s(&input, "conversationId"), s(&input, "transcriptPath"));
     println!("{{}}");
     Ok(0)
+}
+
+pub fn tell_rex(input: &Obj) {
+    let token = std::env::var("OSC7577_TOKEN").unwrap_or_default();
+    let Some(agy) = crate::agy_proc::above().filter(|_| !token.is_empty()) else {
+        return;
+    };
+    let time = chrono::Utc::now().timestamp().max(0) as u64;
+    let said = command(&agy.argv, s(input, "conversationId")).and_then(|argv| report(&agy, &argv, time, &token));
+    if let (Some(said), Ok(mut tty)) = (said, std::fs::OpenOptions::new().write(true).open("/dev/tty")) {
+        let _ = tty.write_all(said.as_bytes());
+    }
 }
 
 fn keep(id: &str, transcript: &str) -> Res<()> {
