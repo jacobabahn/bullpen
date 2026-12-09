@@ -1,0 +1,39 @@
+   made-by-oc.txt shell command    Greeting                        Single-word reply test        +
+
+  ┃
+  ┃  Reply with the single word started
+  ┃
+
+     started
+
+     Build · DeepSeek V4.1 Flash Free · 1.2s · 571.4 tok/s
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃  a half-typed draft
+  ┃
+  ┃  Build auto · DeepSeek V4.1 Flash Free OpenCode
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /home/user/proj:main                                                                     10.4K (5%)  ctrl+p commands

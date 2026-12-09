@@ -1,0 +1,39 @@
+ ⠇ made-by-oc.txt shell command  +
+  ┃  fruits I like, options Apple, Banana, Cherry. Then list what I picked.
+  ┃
+
+     + 1 thought
+
+  ┃
+  ┃  # Questions
+  ┃
+  ┃  Which fruits do you like?
+  ┃  Apple, Cherry
+  ┃
+
+     You picked Apple and Cherry.
+
+     Build · DeepSeek V4.1 Flash Free · 16.4s · 153.6 tok/s
+
+  ┃
+  ┃  In one step, start TWO sub-agents (general) with your subagent tool: one runs the shell command 'sleep 15' and
+  ┃  reports, the other runs 'sleep 30' and reports. Then wait for both results and summarize.
+  ┃
+
+     + 1 thought, 2 tools
+
+     I launched both subagents in parallel:
+
+     - @Run sleep 15 — running sleep 15
+     - @Run sleep 30 — running sleep 30
+
+     I'll summarize once both report back.
+
+     Build · DeepSeek V4.1 Flash Free · 5.7s · 133.5 tok/s
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · DeepSeek V4.1 Flash Free OpenCode
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /home/user/proj:main                                                     ↓ 2 subagents · 12.4K (6%)  ctrl+p commands

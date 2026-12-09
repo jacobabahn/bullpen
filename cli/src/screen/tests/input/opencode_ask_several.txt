@@ -1,0 +1,39 @@
+ ? made-by-oc.txt shell command  +
+     BANANA
+
+     Build · DeepSeek V4.1 Flash Free · 29.6s · 139.3 tok/s
+
+  ┃
+  ┃  Use the shell tool to run: sleep 30 && echo slept
+  ┃
+
+     + 1 command
+
+     Build · DeepSeek V4.1 Flash Free · 19.1s · 250.0 tok/s · interrupted
+
+  ┃
+  ┃  Use your question tool to ask me ONE question that allows multiple selections (set multiple to true): which
+  ┃  fruits I like, options Apple, Banana, Cherry. Then list what I picked.
+  ┃
+
+     + 1 thought
+
+     → Asked 1 question
+
+  ┃
+  ┃  Questions
+  ┃
+  ┃  Favorite fruits  Submit
+  ┃
+  ┃  Which fruits do you like?
+  ┃
+  ┃  1. [ ] Apple
+  ┃         Crisp and sweet
+  ┃  2. [ ] Banana
+  ┃         Soft and mellow
+  ┃  3. [ ] Cherry
+  ┃         Small and tart-sweet
+  ┃  4. [ ] Type your own answer
+  ┃
+  ┃  ⇆ tab  ↑↓ select  enter toggle  esc dismiss
+  ┃

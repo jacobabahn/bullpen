@@ -1,0 +1,39 @@
+   made-by-oc.txt shell command  +
+     + 1 command, 1 thought
+
+     50 lines.
+
+     Build · DeepSeek V4.1 Flash Free · 2.8s · 193.6 tok/s
+
+  ┃
+  ┃  Use the read tool to read the file .env in this folder and tell me what it says.
+  ┃
+
+     + 1 read
+
+     Build · DeepSeek V4.1 Flash Free · 15.0s · 223.5 tok/s · interrupted
+
+  ┃
+  ┃  Use the shell tool to run: sleep 25 && echo slept. Then reply with the word finished.
+  ┃
+
+     + 1 command, 1 thought
+
+  ┃
+  ┃  Also, at the end, say the word BANANA.
+  ┃
+
+     + 1 thought
+
+     finished
+
+     BANANA
+
+     Build · DeepSeek V4.1 Flash Free · 29.6s · 139.3 tok/s
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · DeepSeek V4.1 Flash Free OpenCode
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /home/user/proj:main                                                                     11.3K (6%)  ctrl+p commands
