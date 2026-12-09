@@ -25,7 +25,8 @@ module.exports = {
     await v.click("#menu [data-act=handoff]");
     await v.sees("the choice", () => [...document.querySelectorAll("#strip .strip-words > *, #strip button")].map((e) => e.textContent),
       ["Hand c4 off", "Claude Code now", "New conversation", "Cold", "Cancel", "Claude Code, anew", "To Antigravity"]);
-    t.is("the menu closed", await v.run(() => document.getElementById("menu").hidden), true);
+    t.is("the menu closed, the keyboard on To", [await v.run(() => document.getElementById("menu").hidden), await v.run(() => document.activeElement.dataset.ho)],
+      [true, "agy"]);
     t.is("both switches off", await v.run(pressed), ["fresh false", "cold false"]);
     await v.click("#strip [data-ho-cancel]");
     await v.sees("Cancel: gone, nothing sent", () => [document.querySelectorAll("#strip .strip").length, stage.posts], [0, []]);

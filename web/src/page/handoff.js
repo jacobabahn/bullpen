@@ -38,8 +38,8 @@ function flagsOf(r) {
 function openHandoff(sel) {
   handoff.open = keyOfTask(sel);
   drawHead();
-  const first = document.querySelector("#strip [data-ho]");
-  if (first) first.focus();
+  const to = [...document.querySelectorAll("#strip [data-ho]")].pop(); // to the other agent
+  if (to) to.focus();
 }
 
 /** The strip of a coordinator's chat: the choice, when ⋯ opened it or a limit holds it; else "". */
