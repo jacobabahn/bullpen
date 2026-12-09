@@ -32,7 +32,8 @@ counts as a comment and what to write instead.
    decision and not one a comment, with a row in `docs/adr/README.md`. A rule that can be a
    test is better as one.
 5. **Delete**, an area a commit (`refactor(<area>): ...`). Change nothing but comments, and the
-   blank lines they leave. Then format as `tests/test_format.py`'s `FMT` does (not `board/` or `draw/`).
+   blank lines they leave. Then format as `tests/test_format.py`'s `FMT` does (not `board/` or
+   `draw/`).
 6. **Show that only comments changed**: `python3 tests/comments.py same main..HEAD`. A commit
    it names has code in it: fix the commit, or say why. Read the diff of the files it leaves to
    be `read by eye` (CSS, HTML, shell) and say you did.

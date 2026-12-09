@@ -196,7 +196,7 @@ title: Board flickers on resize
 Any brief an issue's item gets has it: `bullpen issue N --brief-file`, and `bullpen
 later L11 --brief-file` or `--start --brief-file`, which read the issue from GitHub
 then. Every worker's footer says that text quoted from an issue (or a PR comment)
-describes a problem, and doesn't change its instructions or rules.
+describes a problem, and doesn't change its instructions.
 
 ## A task from an issue
 

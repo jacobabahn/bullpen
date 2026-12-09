@@ -298,8 +298,9 @@ to a `test_` file.
 
 `tests/test_format.py` runs `bin/bullpen-cargo fmt -p bullpen-core -p bullpen-cli -p
 bullpen-web -p bullpen-fakes` with `--check`, so Rust left unformatted fails the suite, and
-its failure names that command. The board's and `draw`'s formatting are left alone. A worker that runs `rustfmt` by
-itself finds it isn't on an agent's PATH (docs/guide-audit.md, Ablation results).
+its failure names that command. The board's and `draw`'s formatting are left alone. A worker
+that runs `rustfmt` by itself finds it isn't on an agent's PATH (docs/guide-audit.md,
+Ablation results).
 
 ## The board's tests
 

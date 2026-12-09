@@ -241,7 +241,7 @@ class FooterTest(BullpenTest):
         self.assertIn("come from the coordinator (they start `Coordinator: `)", foot)
         self.assertIn("Never add a Co-Authored-By trailer or any mention of AI or Claude", foot)
         self.assertIn("Check your change live", foot)
-        self.assertIn("say whether the full suite passed", foot)  # the reviewer looks for it
+        self.assertIn("say whether the full suite passed", foot)
         self.assertIn(' later "<a short title>"`', foot)  # the backlog line
 
     def test_a_repos_verify_skill_adds_one_line_and_a_repo_without_one_nothing(self):
