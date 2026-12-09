@@ -14,3 +14,13 @@ fn an_entry_marked_to_settle_or_settled_is_done_with() {
         json!({"thread": "t1", "settled": "2026-12-08T10:00:00Z"})
     )));
 }
+
+#[test]
+fn a_thread_with_a_run_going_or_one_t3_still_holds_is_busy() {
+    for status in ["queued", "preparing", "starting", "waiting"] {
+        assert!(busy(&thread(json!({"status": status}))), "{status}");
+    }
+    assert!(busy(&thread(json!({"status": "running", "activeRunId": "run-1"}))));
+    assert!(!busy(&thread(json!({"status": "completed", "activeRunId": null}))));
+    assert!(!busy(&thread(json!({"status": "completed", "activeRunId": ""}))));
+}

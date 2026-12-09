@@ -487,23 +487,21 @@ class TidyTest(AcpTest):
         self.bp("_mirror", tid)
         self.assertEqual(self.t3_calls()[before:], [])
 
-    def test_a_settle_never_cancels_the_catch_up_t3_still_has_queued(self):
-        """L119: T3 holds the catch-up queued, with no activeRunId yet; the settle waits
-        for it to run, and T3's settle then has nothing queued to cancel."""
+    def test_a_settle_never_cancels_a_run_t3_still_has_queued(self):
+        """L119: T3 holds a run bullpen sent queued (a review round's, say), with no
+        activeRunId yet; the settle waits for it to run, and T3's settle then has nothing
+        queued to cancel."""
         tid, _ = self.worker()
-        self.run_prompt(self.attach(tid))
-        self.write(tid, *turn(1, "Coordinator: one"))
-        (self.fake / "t3_queued").write_text("")
+        self.state({"thread-2": {"runs": 1, "latestRunId": "run-thread-2-1", "queued": ["run-thread-2-1"]}})
         del self.env["BULLPEN_T3_WAIT"]
         self.bp("drop", tid, "--force")
-        self.until(lambda: self.state().get("thread-2", {}).get("queued"), "the catch-up queued")
-        [catch_up] = self.sends()
+        self.until(lambda: "settle" in self.t3_json()[tid], "marked to settle")
         time.sleep(1.5)
         self.assertEqual(self.commands(), [], "no settle while a run is queued")
-        self.run_prompt(catch_up)
         self.state({"thread-2": {**self.state()["thread-2"], "queued": []}})
         self.until(lambda: "settled" in self.t3_json()[tid], "settled once it ran")
         self.assertEqual(self.state()["thread-2"].get("cancelled", []), [])
+        self.assertEqual(self.commands()[0]["expectedLatestRunId"], "run-thread-2-1")
 
     def test_a_task_finished_keeping_its_branch_is_settled_and_one_that_starts_again_is_mirrored_again(self):
         tid, _ = self.worker()
