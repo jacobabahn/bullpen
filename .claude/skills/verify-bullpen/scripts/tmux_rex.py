@@ -4,7 +4,9 @@ the sessions, windows and blocks as always, and every block made with a command 
 window of a tmux server of the run's own (its socket in the sandbox), running that command
 for real. What a pane does is tmux's: typing (`send`, `send-key`), reading (`capture`, `format`),
 whether it's open (`block inspect`), closing it, and its process (`block call ... process`).
-`program_status` isn't there (as on a Rex older than 1.0.1): bullpen reads the screen.
+`program_status` isn't there (as on a Rex older than 1.0.1): bullpen reads the screen. A
+window runs its command through a file (`_exec`): tmux takes a command of at most about 16 KB,
+and a coordinator's first message is its guide.
 
 Never a Rex: not the person's, not a scratch server. Its environment says where things are:
 FAKE_REX (the fake), REX_TMUX (the socket).
@@ -65,7 +67,6 @@ def open_window(block, argv, cwd, env):
         flags += ["-c", cwd]
     for e in [*env, f"REX_BLOCK={block}"]:
         flags += ["-e", e]
-    # tmux takes a command of at most about 16 KB, and a coordinator's first message is its guide
     spec = Path(os.environ["FAKE_DIR"]) / "argv" / f"{block}.json"
     spec.parent.mkdir(exist_ok=True)
     spec.write_text(json.dumps(argv))

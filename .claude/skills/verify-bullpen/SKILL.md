@@ -142,11 +142,12 @@ $S cleanup $R
 Saves `procs-before-cleanup.json`, stops every process group the run started and then every
 process left carrying its `BULLPEN_VERIFY_RUN` mark, removes `sandbox/`, and saves
 `procs-after-cleanup.json`; a `--agy` run first stops its tmux and deletes its own `agy`
-conversations (`evidence/agy-conversations.json` says which; copies in `evidence/agy/`). It prints how many of the run's processes and ports are left (exit 1
-unless both are 0), the ports anyone on the machine listens on now that weren't at launch (with
-their owners, so another session's are told apart), and the evidence files kept. Run it after
-every run, a failed one too. The evidence and `run.json` stay; delete the run folder yourself
-once nobody needs the proof.
+conversations (`evidence/agy-conversations.json` says which; copies in `evidence/agy/`). It
+prints how many of the run's processes and ports are left (exit 1 unless both are 0), the ports
+anyone on the machine listens on now that weren't at launch (with their owners, so another
+session's are told apart), and the evidence files kept. Run it after every run, a failed one
+too. The evidence and `run.json` stay; delete the run folder yourself once nobody needs the
+proof.
 
 ## Helpers
 
@@ -155,9 +156,9 @@ once nobody needs the proof.
 - `scripts/real_agy.py` and `scripts/tmux_rex.py`: a `--agy` run's real `agy` and its panes in
   tmux, used by `sandbox.py` (not by hand).
 
-They have no dependency beyond the repo's own: Python 3, node and playwright-core for the page, tmux for `--agy`, and
-`lsof` for the ports. `procs` reads `/proc` on Linux and `ps -E` on a Mac (the Mac side is
-unproven).
+They have no dependency beyond the repo's own: Python 3, node and playwright-core for the page,
+tmux for `--agy`, and `lsof` for the ports. `procs` reads `/proc` on Linux and `ps -E` on a Mac
+(the Mac side is unproven).
 
 ## Keeping it honest
 

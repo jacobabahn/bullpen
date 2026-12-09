@@ -39,4 +39,7 @@ Preconditions:
 - The thread's mirror and its group join are background jobs: `settle` before reading the logs.
 - Why a thread joined no group is a line in the run's own `sandbox/state/**/t3.log` (`BP-1's thread thread-2 joined no group: c1's thread is in no group`).
 - Writing `t3_state.json` is the one hand edit here: it is what the person does in T3's sidebar, which the fake has no command for. Never edit bullpen's own state to make a result.
-- The prompt a person types into a thread (`$S acp $R --session S -- "please rebase"`) waits for the agent's turn to end, which needs an agent that answers: here, only in a run made with `--agy` ([agy.md](./agy.md), `agy-t3`); tests/test_acp.py drives it with a Claude Code transcript.
+- The prompt a person types into a thread (`$S acp $R --session S -- "please rebase"`) waits
+  for the agent's turn to end, which needs an agent that answers: here, only in a run made with
+  `--agy` ([agy.md](./agy.md), `agy-t3`); tests/test_acp.py drives it with a Claude Code
+  transcript.

@@ -7,11 +7,11 @@ Rex, so its agents think, answer and commit, and every path below can be read ba
 
 ## Sub-features
 
-- `agy-worker` a worker from its brief to `ready`, its Antigravity reviewer, and a second round after a hand-back.
-- `agy-prompt` its `ask_question` read by `prompt`, answered by `answer` (several answers) and by bullpen web's card.
+- `agy-worker` a worker to `ready`, its Antigravity reviewer, a second round after a hand-back.
+- `agy-prompt` its `ask_question`, read by `prompt`, answered by `answer` and bullpen web's card.
 - `agy-steer` `tell --now`: a message taken into a running turn with alt+m.
 - `agy-resume` `resume` after its pane closed, in its own conversation.
-- `agy-gone-handback` a hand-back (a rebase after another task's accept) to a worker whose pane is gone.
+- `agy-gone-handback` a rebase after another task's accept, to a worker whose pane is gone.
 - `agy-coordinator` a coordinator with news by `wake`: its wait in the background, woken by news.
 - `agy-chief` a chief started by `chief up`, and a coordinator's answer to its `Chief:` message.
 - `agy-web` a worker's chat and its sub-agents on bullpen web's page.
@@ -20,8 +20,10 @@ Rex, so its agents think, answer and commit, and every path below can be read ba
 
 ## How to get to it (user POV)
 
-- `bullpen config --agent antigravity` (and `--global` for the chief), `bullpen config --news wake`, `bullpen config --t3-view on`.
-- `bullpen add`, `start`, `prompt`, `answer`, `tell --now`, `resume`, `accept`, `up`, `chief up`, `tour --wait`, as for Claude Code.
+- `bullpen config --agent antigravity` (and `--global` for the chief), `config --news wake`,
+  `config --t3-view on`.
+- `bullpen add`, `start`, `prompt`, `answer`, `tell --now`, `resume`, `accept`, `up`, `chief up`,
+  `tour --wait`, as for Claude Code.
 - bullpen web's task view (`#proj/BP-2`) and its question card; T3's threads.
 - The agent's own pane: what the person reads and types there (`sandbox.py pane`).
 

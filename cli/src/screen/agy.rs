@@ -39,12 +39,8 @@ pub(super) fn input_box<S: AsRef<str>>(lines: &[S]) -> Option<(usize, usize)> {
     (begins && drafts && ends).then_some((top + 1, bottom))
 }
 
-/// Its feedback survey's last line, which it shows in place of its input box (and the commands
-/// listed under it) once a turn ended, until a key is typed (docs/antigravity.md, Its
-/// feedback survey).
 const SURVEY: &str = "[1] Good  [2] Fine  [3] Bad  [0] Skip";
 
-/// The line its footer is under: the input box's last rule, else its survey's last line.
 pub(super) fn over_footer<S: AsRef<str>>(lines: &[S]) -> Option<usize> {
     if let Some((_, bottom)) = input_box(lines) {
         return Some(bottom);
@@ -53,7 +49,6 @@ pub(super) fn over_footer<S: AsRef<str>>(lines: &[S]) -> Option<usize> {
     filled.rev().take(3).find(|&i| strip(lines[i].as_ref()) == SURVEY)
 }
 
-/// Is it showing its feedback survey, its turn over?
 fn shows_survey(text: &str) -> bool {
     let lines = splitlines(text);
     input_box(&lines).is_none() && over_footer(&lines).is_some()

@@ -33,9 +33,7 @@ const TOUR_TOOLS: &[&str] = &[
     "Bash(git blame:*)",
     "Bash(git ls-files:*)",
 ];
-/// Read-only commands allowed for an Antigravity headless tour (`--settings`): git's, and
-/// those it looks around with, which in headless mode it is otherwise refused, ending the
-/// tour (docs/antigravity.md, How it's started).
+/// Read-only commands allowed for an Antigravity headless tour (docs/antigravity.md).
 const AGY_TOUR_SETTINGS: &str = concat!(
     r#"{"permissions":{"allow":["command(git diff)","command(git log)","command(git show)","command(git status)","#,
     r#""command(git blame)","command(git ls-files)","command(cd)","command(ls)","command(cat)","command(head)","#,
