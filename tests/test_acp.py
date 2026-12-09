@@ -5,12 +5,14 @@ over stdio: what the person types there reaching the agent's pane in the fake Re
 stop pressing Escape there, and Accept pressed on a ready task's ask accepting it. The protocol's cases in detail are Rust's (cli/src/acp/tests/)."""
 
 import json
+import os
 import queue
 import re
 import shutil
 import subprocess
 import threading
 import time
+from pathlib import Path
 import unittest
 
 from support import BULLPEN, ROOT, BullpenTest, setUpModule, tearDownModule  # noqa: F401
@@ -46,6 +48,11 @@ class AcpTest(BullpenTest):
         super().setUp()
         self.env["CLAUDE_CONFIG_DIR"] = str(self.tmp / "claude")
         self.env["BULLPEN_T3_WAIT"] = "1"
+        traces = os.environ.get("BULLPEN_SPOCK_TRACES")
+        if traces:
+            folder = Path(traces) / self.id()
+            folder.mkdir(parents=True, exist_ok=True)
+            self.env["BULLPEN_SPOCK_TRACE"] = str(folder)
         self.provider({"bullpenHere": {"driver": "acpRegistry", "enabled": True,
                                        "config": {"commandPath": "/opt/bin/bullpen", "commandArgs": ["acp"]}}})
 
@@ -498,6 +505,28 @@ class TidyTest(AcpTest):
         self.write(tid, *turn(1, "Coordinator: one more thing", end=False))
         self.bp("_mirror", tid)
         self.assertEqual(self.sends()[-1], f"[bullpen {tid}] coordinator: one more thing")
+
+    @unittest.expectedFailure
+    def test_a_task_started_again_while_its_settle_waits_on_a_run_is_left_unsettled(self):
+        """Open: found by the Spock pilot (docs/experiments/spock/notes.md). The settle
+        job, waiting for a run to end, settles once it has, though `ready` took the task's
+        mark away meanwhile, and the mirror sends a settled entry nothing more."""
+        tid, _ = self.worker()
+        wt = self.commit_file(tid, "port.txt", "ported\n", "Port it")
+        summary = self.tmp / "f.md"
+        summary.write_text("Ported the parser, as an experiment")
+        self.state({"thread-2": {"activeRunId": "run-9"}})
+        del self.env["BULLPEN_T3_WAIT"]
+        self.bp("finish", tid, "--keep-branch", "--summary-file", str(summary), cwd=wt)
+        self.env["BULLPEN_T3_WAIT"] = "1"
+        ready = subprocess.Popen([str(BULLPEN), "ready", tid, "--summary", "Did it."], cwd=wt, env=self.env,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(self.held,))
+        deadline = time.time() + 30
+        while "settle" in self.t3_json()[tid] and time.time() < deadline:
+            time.sleep(0.05)
+        self.state({"thread-2": {**self.state()["thread-2"], "activeRunId": None}})
+        self.assertEqual(ready.wait(timeout=90), 0)
+        self.assertNotIn("settled", self.t3_json()[tid])
 
     def test_accepting_a_task_settles_its_thread(self):
         self.bp("config", "--t3-view", "on")

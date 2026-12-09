@@ -120,6 +120,10 @@ impl Run<'_> {
         self.halt.cancelled()
     }
 
+    pub fn traced(&self, id: &str, action: &str) {
+        super::spock::step(self.repo, id, action, self.projects);
+    }
+
     pub fn ended(&self) -> Stop {
         match self.cancelled() {
             true => Stop::Cancelled,
@@ -197,6 +201,7 @@ pub fn attach(run: &mut Run, id: &str) -> Stop {
                 a.id
             ),
         );
+        run.traced(id, "t3_run");
         return Stop::EndTurn;
     };
     let mut r = Reader::new(&path, 0);
@@ -228,6 +233,7 @@ pub fn attach(run: &mut Run, id: &str) -> Stop {
         run.missed(t);
     }
     run.advance(id, &path, r.ended_at());
+    run.traced(id, "t3_run");
     Stop::EndTurn
 }
 
@@ -240,6 +246,7 @@ pub fn catch_up(run: &mut Run, id: &str) -> Stop {
     let done = r.as_ref().map_or(&[][..], |r| r.split().0);
     if done.is_empty() {
         run.note("caught-up", "_Nothing missed._");
+        run.traced(id, "t3_run");
         return Stop::EndTurn;
     }
     run.note(
@@ -252,6 +259,7 @@ pub fn catch_up(run: &mut Run, id: &str) -> Stop {
     if let (Some(p), Some(r)) = (path, r.as_ref()) {
         run.advance(id, &p, r.ended_at());
     }
+    run.traced(id, "t3_run");
     Stop::EndTurn
 }
 
@@ -267,8 +275,14 @@ pub fn mirror(run: &mut Run, id: &str) -> Stop {
 
 pub fn live(run: &mut Run, a: &Agent, typed: bool) -> Stop {
     let id = a.id.as_str();
+    let traced = |run: &mut Run, action: &str| {
+        if !typed {
+            run.traced(id, action);
+        }
+    };
     let Some(path) = run.transcript(a, true) else {
         run.note("nothing", "_Nothing to show yet: it has no conversation._");
+        traced(run, "t3_run");
         return Stop::EndTurn;
     };
     let mut r = run.from_cursor(id, &path);
@@ -289,6 +303,7 @@ pub fn live(run: &mut Run, a: &Agent, typed: bool) -> Stop {
         }
         ([], None) => {
             run.note("nothing", "_Nothing new: this turn is in the thread already._");
+            traced(run, "t3_run");
             return run.ended();
         }
         (_, None) => (done.len() - 1, done.len() - 1),
@@ -305,8 +320,18 @@ pub fn live(run: &mut Run, a: &Agent, typed: bool) -> Stop {
     if let Some(opener) = r.turns[live].opener().filter(|o| typed_here(o) || one_line(o)) {
         run.out.skip(&opener.clone());
     }
+    let following = open.is_some();
+    if following {
+        traced(run, "t3_run");
+    }
     let end = follow(run, a, &mut r, live);
     run.advance(id, &path, end.unwrap_or(seen));
+    match end {
+        _ if !following => traced(run, "t3_run"),
+        Some(at) if r.turns.get(live).and_then(|t| t.end) == Some(at) => traced(run, "follow_end"),
+        Some(_) => traced(run, "follow_quiet"),
+        None => {}
+    }
     run.ended()
 }
 

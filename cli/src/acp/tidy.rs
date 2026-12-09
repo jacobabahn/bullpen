@@ -85,6 +85,7 @@ pub fn settle(repo: &Repo, id: &str, projects: &Path, wait: Duration) {
         return;
     };
     let caught_up = agent::named(repo, id).is_some_and(|a| held(repo, &a, projects, false));
+    super::spock::step(repo, id, "settle_begin", projects);
     let until = Instant::now() + wait;
     let last = loop {
         let Some(now) = shown(&thread) else {
@@ -96,6 +97,7 @@ pub fn settle(repo: &Repo, id: &str, projects: &Path, wait: Duration) {
         }
         if Instant::now() >= until {
             println!("{id}'s thread still has a run to end: it's settled once that's done.");
+            super::spock::step(repo, id, "settle_gives_up", projects);
             return;
         }
         std::thread::sleep(Duration::from_secs(1));
@@ -103,11 +105,17 @@ pub fn settle(repo: &Repo, id: &str, projects: &Path, wait: Duration) {
     let settled = last.get("settled").and_then(Value::as_bool) == Some(true);
     let done = || dispatch(&[settle_command(&thread, latest_run(&last))]).remove(0);
     match if settled { Ok(()) } else { done() } {
-        Ok(()) => map::change(repo, id, |e| {
-            e.shift_remove("settle");
-            e.insert("settled".into(), json!(iso_now()));
-        }),
-        Err(why) => log(repo, &format!("{id}'s thread {thread} isn't settled yet: {why}")),
+        Ok(()) => {
+            map::change(repo, id, |e| {
+                e.shift_remove("settle");
+                e.insert("settled".into(), json!(iso_now()));
+            });
+            super::spock::step(repo, id, "settle_ok", projects);
+        }
+        Err(why) => {
+            log(repo, &format!("{id}'s thread {thread} isn't settled yet: {why}"));
+            super::spock::step(repo, id, "settle_gives_up", projects);
+        }
     }
 }
 

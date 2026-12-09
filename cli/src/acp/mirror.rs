@@ -167,8 +167,10 @@ pub fn mirror(repo: &Repo, id: &str, projects: &Path, working: bool) {
     let Some(_held) = map::hold(repo, id) else {
         return;
     };
-    if !tidy::done_with(&map::entry(repo, id)) {
+    let before = map::entry(repo, id);
+    if !tidy::done_with(&before) {
         held(repo, &a, projects, working);
+        super::spock::mirrored(repo, id, &before, projects);
     }
 }
 
