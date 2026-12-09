@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import threading
 import time
+import unittest
 
 from support import BULLPEN, ROOT, BullpenTest, setUpModule, tearDownModule  # noqa: F401
 
@@ -173,6 +174,21 @@ class MirrorTest(AcpTest):
         self.bp("_mirror", "--all")
         self.assertEqual(len(self.sends()), 1)
         self.assertRegex(self.sends()[0], rf"^\[bullpen catch-up {tid}: 2 turns since .+\]$")
+
+    @unittest.expectedFailure
+    def test_a_turn_whose_run_t3_cut_off_gets_a_catch_up_once_it_ends(self):
+        """Open: found by the Spock pilot (docs/experiments/spock/notes.md). The run is
+        cancelled (T3 went away) with the turn behind the cursor, but `sent` still says
+        its run is to come, so no catch-up goes for it."""
+        tid, _ = self.worker()
+        self.run_prompt(self.attach(tid))
+        self.write(tid, *turn(1, "Coordinator: one", end=False))
+        self.bp("_mirror", tid)
+        [mirror] = self.sends()
+        self.run_prompt(mirror)
+        self.write(tid, stop("stop1"))
+        self.bp("_mirror", "--all")
+        self.assertRegex(self.sends()[-1], rf"^\[bullpen catch-up {tid}: 1 turn since .+\]$")
 
     def test_no_catch_up_while_a_new_threads_attach_is_still_to_run_and_none_after_it(self):
         """A long transcript; `_mirror --all` makes the thread, and its attach run is still
@@ -456,6 +472,18 @@ class TidyTest(AcpTest):
         self.bp("_mirror", "--all")
         self.bp("_mirror", tid)
         self.assertEqual(self.t3_calls()[before:], [])
+
+    @unittest.expectedFailure
+    def test_a_settle_never_cancels_the_catch_up_t3_still_has_queued(self):
+        """Open: L119, found again by the Spock pilot (docs/experiments/spock/notes.md).
+        The settle reads the thread as idle by its activeRunId alone, while T3 holds the
+        catch-up queued, and T3's settle cancels it."""
+        tid, _ = self.worker()
+        self.run_prompt(self.attach(tid))
+        self.write(tid, *turn(1, "Coordinator: one"))
+        (self.fake / "t3_queued").write_text("")
+        self.bp("drop", tid, "--force")
+        self.assertEqual(self.state()["thread-2"].get("cancelled", []), [])
 
     def test_a_task_finished_keeping_its_branch_is_settled_and_one_that_starts_again_is_mirrored_again(self):
         tid, _ = self.worker()

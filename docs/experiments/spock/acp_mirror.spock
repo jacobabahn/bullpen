@@ -4,10 +4,9 @@
 // One agent, one T3 thread. Its transcript is turns 0..T. A position in the transcript
 // is counted in half turns: 2k is where turn k starts (the end of turn k - 1), 2k + 1 is
 // inside turn k, after its opener and before its last message. The cursor (`offset` in
-// t3.json), `sent`, `caught_up` and `attach` are positions; a reader from the cursor
-// (turns.rs Reader::new + read) sees whole turns from ceil(cur / 2): a reader that starts
-// inside a turn drops the rest of it, because an item that doesn't open a turn starts
-// none (Reader::place).
+// t3.json), `sent`, `caught_up` and `attach` are positions. A reader from the cursor
+// (turns.rs Reader::new + read) that starts inside turn k sees the rest of it as a turn
+// of its own once it has ended: its last message opens one (Reader::place, opens).
 //
 // T3 is modelled as the evidence in docs/acp.md and docs/prd/acp.md has it: one run at a
 // time per thread, later sends queued behind it; `thread send` makes the run, and moves
@@ -129,15 +128,17 @@ impl State {
     // ---- What a reader from the cursor sees (turns.rs) ----
 
     fn first(self) -> Int {
-        (self.cur + 1) / 2
+        self.cur / 2
     }
 
     fn done_count(self) -> Int {
         if self.ended > self.first() { self.ended - self.first() } else { 0 }
     }
 
+    // An open turn the reader sees from its start: one the cursor stopped inside shows
+    // nothing past the cursor until its last message lands, with its end.
     fn open_seen(self) -> Bool {
-        self.open && self.ended >= self.first()
+        self.open && 2 * self.ended >= self.cur
     }
 
     // Reader::ended_at: the end of the last whole turn read, else where it started.
