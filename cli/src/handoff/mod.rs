@@ -202,11 +202,6 @@ fn run(repo: Repo, p: Plan) -> Res<i32> {
     let cmd = command(p.to, &saved, &was_cmd, p.model.as_deref());
     repo.set("coordinator_cmd", json!(cmd));
     let mut said = news_fits(&mut repo, p.to);
-    match crate::news::hook::sync(&repo) {
-        Ok(Some(done)) => said.push(format!("News hook: {done}.")),
-        Ok(None) => {}
-        Err(e) => said.push(format!("The news hook isn't in place: {e}. See `bullpen doctor`.")),
-    }
     let label = coordinator_label(&repo);
     let follow = crate::up::follow(&repo);
     let resume = Some(s(&saved, "chat")).filter(|id| !id.is_empty() && !p.fresh);
@@ -227,22 +222,18 @@ fn run(repo: Repo, p: Plan) -> Res<i32> {
     };
     let old = Agent::of(&c);
     let in_place = old.alive()?;
-    let (session, block) = match in_place {
-        true => {
-            let root = repo.root_str();
-            let at = Split {
-                session: &old.within,
-                beside: &old.id,
-                ratio: 50,
-                label: &label,
-                cwd: &root,
-            };
-            (old.within.clone(), rex_split(&at, &argv)?)
-        }
-        false => {
-            let session = session_for(&repo, Some(&old.within).filter(|w| !w.is_empty()).map(String::as_str))?;
-            let block = rex_run(&session, &repo.root, &label, &argv, true)?;
-            (session, block)
+    match crate::news::hook::sync(&repo) {
+        Ok(Some(done)) => said.push(format!("News hook: {done}.")),
+        Ok(None) => {}
+        Err(e) => said.push(format!("The news hook isn't in place: {e}. See `bullpen doctor`.")),
+    }
+    let (session, block) = match place(&repo, &old, in_place, &label, &argv) {
+        Ok(placed) => placed,
+        Err(e) => {
+            if let Err(again) = Repo::new(&repo.root).and_then(|was| crate::news::hook::sync(&was)) {
+                eprintln!("bullpen: the news hook wasn't put back for {}: {again}", p.from.name);
+            }
+            return Err(e);
         }
     };
     let outgoing = json!({
@@ -312,6 +303,23 @@ fn run(repo: Repo, p: Plan) -> Res<i32> {
         println!("{line}");
     }
     Ok(0)
+}
+
+fn place(repo: &Repo, old: &Agent, in_place: bool, label: &str, argv: &[String]) -> Res<(String, String)> {
+    if in_place {
+        let root = repo.root_str();
+        let at = Split {
+            session: &old.within,
+            beside: &old.id,
+            ratio: 50,
+            label,
+            cwd: &root,
+        };
+        return Ok((old.within.clone(), rex_split(&at, argv)?));
+    }
+    let session = session_for(repo, Some(&old.within).filter(|w| !w.is_empty()).map(String::as_str))?;
+    let block = rex_run(&session, &repo.root, label, argv, true)?;
+    Ok((session, block))
 }
 
 fn command(to: &AgentKind, saved: &Obj, was: &[String], model: Option<&str>) -> Vec<String> {

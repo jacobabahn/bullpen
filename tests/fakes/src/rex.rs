@@ -21,6 +21,7 @@
 //!   status_<block>.json     the record `program_status` gives (else an older Rex)
 //!   server_down, server_version, reload_fails, actions.json, focused
 //!   select_fails            `do session.select` fails (no app to show a session)
+//!   split_fails             `split` fails
 //!   lost_<block>            `block inspect --json` can't find it (else it finds a live
 //!                           block, and the pane the command runs in, REX_BLOCK)
 //!   rex_1_0_2               it is Rex 1.0.2: `send --help` lists `--submit`, which pastes
@@ -296,6 +297,8 @@ impl Rex {
         } else if first == "ls" {
             let sessions = self.r.get("sessions").cloned().unwrap_or(json!([]));
             print(&dumps(&json!({"sessions": sessions})));
+        } else if first == "split" && self.file("split_fails").exists() {
+            return Err(exit_msg("rex: couldn't split the block"));
         } else if first == "split" {
             let anchor = if a.iter().any(|x| x == "-b") {
                 self.blocks()?.get(opt(a, "-b")?).cloned()

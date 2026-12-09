@@ -320,7 +320,7 @@ pub fn up_line(said: &[(String, String, String)], fresh: bool) -> String {
 
 /// Keep the coordinator's conversation (chat_ids.rs) on its entry, when it is known, and
 /// when: its Stop hook's is the newer one after that (bullpen_core::chat::coordinator).
-pub fn keep_chat(repo: &mut Repo, cid: &str, chat: Option<String>) {
+fn keep_chat(repo: &mut Repo, cid: &str, chat: Option<String>) {
     if let (Some(c), Some(chat)) = (coordinator_mut(repo, cid), chat) {
         c.insert("chat".into(), Value::String(chat));
         c.insert("chat_at".into(), Value::String(iso_now_micro()));
@@ -328,7 +328,7 @@ pub fn keep_chat(repo: &mut Repo, cid: &str, chat: Option<String>) {
 }
 
 /// Which agent the coordinator is (core's note_agent).
-pub fn note_coordinator(repo: &mut Repo, cid: &str, cmd: &[String]) {
+fn note_coordinator(repo: &mut Repo, cid: &str, cmd: &[String]) {
     if let Some(c) = coordinator_mut(repo, cid) {
         note_agent(c, cmd);
     }

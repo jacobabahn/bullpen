@@ -10,7 +10,7 @@ from support import setUpModule, tearDownModule, BullpenTest, BULLPEN
 class HandoffTest(BullpenTest):
     def setUp(self):
         super().setUp()
-        self.env["CLAUDE_CONFIG_DIR"] = str(self.tmp / "claude") 
+        self.env["CLAUDE_CONFIG_DIR"] = str(self.tmp / "claude")
         self.env["BULLPEN_HANDOFF_WAIT"] = "20"
 
     def c1(self):
@@ -59,7 +59,7 @@ class HandoffTest(BullpenTest):
         self.assertTrue(c["sessions"]["claude"]["stepped_down_at"])
         self.assertIsInstance(c["sessions"]["claude"]["news_cursor"], int)
         self.assertEqual((c["handoff"]["how"], c["handoff"]["why"]), ("cold", "asked for with --cold"))
-        self.assertNotIn("chat", c) 
+        self.assertNotIn("chat", c)
         self.assertEqual(self.cfg()["coordinator_cmd"][0], "agy")
         self.assertEqual(self.cfg()["worker"][0], "claude")
         self.assertEqual(self.show(tid)["coordinator"], "c1")
@@ -86,7 +86,7 @@ class HandoffTest(BullpenTest):
         asked = [t for b, t in self.typed() if b == "blk1"][-1]
         self.assertIn("agy takes over in your pane", asked)
         self.assertIn(str(self.state_dir() / "handoff.md"), asked)
-        self.assertEqual(self.calls("split")[1:], []) 
+        self.assertEqual(self.calls("split")[1:], [])
         (self.state_dir() / "handoff.md").write_text("# Handoff\n\nThe person wants BP-3 before BP-2.\n")
         out, err = p.communicate(timeout=30)
         self.assertEqual(p.returncode, 0, err)
@@ -139,7 +139,7 @@ class HandoffTest(BullpenTest):
         argv, beside = self.launched()
         self.assertEqual(beside, "blk4")
         self.assertEqual(argv[argv.index("--resume") + 1], chat)
-        self.assertIn("--append-system-prompt", argv) 
+        self.assertIn("--append-system-prompt", argv)
         msg = argv[-1]
         self.assertTrue(msg.startswith("bullpen · While you were away: you are c1, proj's coordinator, again. agy had"))
         self.assertIn(f"{tid} ", msg.split("News since")[1])
@@ -217,6 +217,20 @@ class HandoffTest(BullpenTest):
         self.assertFalse(agy.exists())
         self.assertIn("news --wake", claude.read_text())
         self.assertEqual(self.cfg()["news"], "wake")
+
+    def test_a_launch_that_fails_puts_the_old_agents_hook_back(self):
+        self.bp("up")
+        self.bp("config", "--news", "wake")
+        claude = self.repo / ".claude" / "settings.local.json"
+        (self.fake / "split_fails").write_text("")
+        p = self.bp("handoff", "--agent", "agy", "--cold", ok=False)
+        self.assertIn("couldn't split the block", p.stderr)
+        self.assertIn("news --wake", claude.read_text())
+        self.assertFalse((self.repo / ".agents" / "hooks.json").exists())
+        c = self.c1()
+        self.assertEqual((c["block"], c.get("agent"), c.get("sessions")), ("blk1", None, None))
+        self.assertEqual(self.cfg()["coordinator_cmd"][0], "claude")
+        self.assertEqual(self.closed(), [])
 
     def test_news_by_monitor_goes_typed_for_agy(self):
         self.bp("up")
