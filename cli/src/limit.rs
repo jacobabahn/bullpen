@@ -100,6 +100,12 @@ pub fn limit_text(session: &str, block: &str, state: &str, msg: &str, seen: Opti
     Ok(None)
 }
 
+pub struct Hit {
+    pub text: String,
+    pub scope: String,
+    pub resets: Option<Stamp>,
+}
+
 pub fn limit_hit(repo: &Repo, t: &mut Obj, who: &str, block: &str, state: &str, msg: &str) -> Res<bool> {
     let agy = runs_agy(if who == "reviewer" { json::obj(t, "review") } else { t });
     let (session, _) = pane(t, who);
@@ -111,10 +117,10 @@ pub fn limit_hit(repo: &Repo, t: &mut Obj, who: &str, block: &str, state: &str, 
             let text = clip(&text, 200);
             let scope = scope_of(&text, agent_model(repo, t, who).as_deref());
             let resets = limit_reset(&text, None);
-            crate::limit_agy::Found { text, scope, resets }
+            Hit { text, scope, resets }
         }),
     };
-    let Some(crate::limit_agy::Found { text, scope, resets }) = found else {
+    let Some(Hit { text, scope, resets }) = found else {
         return Ok(false);
     };
     let before = scopes::noted(&limit_file())?

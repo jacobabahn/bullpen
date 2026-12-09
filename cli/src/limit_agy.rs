@@ -6,7 +6,7 @@
 //! ("reset after 2h31m14s", "try again in a minute", "until <time>", else a rolling 5-hour
 //! limit's 5 hours). docs/limits.md (Antigravity's limits) has what was seen and what wasn't.
 
-use crate::limit::{limit_reset, LIMIT_STATES};
+use crate::limit::{limit_reset, Hit, LIMIT_STATES};
 use crate::rex::{has_filled_lines, read_enough, Format, Read};
 use bullpen_core::chat::{self, agy, Agent};
 use bullpen_core::json::{obj, s, Obj};
@@ -38,12 +38,6 @@ const AFTER: [&str; 6] = [
     "retry in ",
 ];
 
-pub struct Found {
-    pub text: String,
-    pub scope: String,
-    pub resets: Option<Stamp>,
-}
-
 pub fn says_limit(text: &str) -> bool {
     let lower = text.to_lowercase();
     SAYS.iter().any(|w| lower.contains(w))
@@ -57,7 +51,7 @@ pub fn found(
     state: &str,
     msg: &str,
     seen: Option<&str>,
-) -> Res<Option<Found>> {
+) -> Res<Option<Hit>> {
     if !LIMIT_STATES.contains(&state) {
         return Ok(None);
     }
@@ -85,7 +79,7 @@ pub fn found(
         .or_else(|| command_model(repo, t, who))
         .or_else(|| footer_model(&screen));
     let resets = reset(&text, now());
-    Ok(Some(Found {
+    Ok(Some(Hit {
         scope: agy_scope(model.as_deref()),
         resets,
         text,
