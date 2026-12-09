@@ -115,7 +115,10 @@ fn setup(check: bool) -> Res<i32> {
     println!("  Command: {me}");
     println!("  Arguments: acp");
     println!("Then, in each repository to show: bullpen config --t3-view on");
-    println!("And for the chief: bullpen config --global --t3-view on (every repository without its own too)");
+    println!(
+        "And for the chief: bullpen config --global --t3-view on (every repository without its own too); \
+         bullpen adds its folder to T3 as the project `bullpen's chief`"
+    );
     let Some(t3) = t3::program() else {
         return fail("T3 isn't installed here: no ~/.t3/runtime/service-state.json names a t3 to run");
     };

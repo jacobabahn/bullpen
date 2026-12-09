@@ -239,8 +239,10 @@ A repository's own setting never shows the chief, as the chief isn't any reposit
 
 - **Its thread**, `chief · bullpen's chief`, is made when the chief starts (`chief up`,
   `bullpen chief`, `up --here`), or, started while T3 wasn't running or before the
-  switch was on, the next time bullpen sees T3 back. It is in T3's project for the
-  chief's folder (`~/.local/state/bullpen/chief`): T3 makes one for it.
+  switch was on, the next time bullpen sees T3 back. T3 starts a thread only in one of its
+  projects or a git repository's, and the chief's folder (`~/.local/state/bullpen/chief`)
+  is in neither, so bullpen first makes that folder a T3 project, `bullpen's chief` (`t3
+  project add`; one there already is fine). If that fails, the chief's `t3.log` says why.
 - **Its turns** show as a worker's do, a run each, for a Claude Code chief and an
   Antigravity one: its news (`[bullpen chief] bullpen: BP-3 is ready`), what you typed to
   it in Rex or with `chief tell`, a coordinator's answer, a turn nothing typed started

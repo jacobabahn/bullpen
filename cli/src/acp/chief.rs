@@ -10,7 +10,9 @@
 //! A mirror job for it (`_mirror --chief`, `soon`) starts at its turns: Rex's `working`
 //! event on its pane, its Stop hook waking a Claude Code chief with news, an Antigravity
 //! chief's PreInvocation hook and its Stop hook having it go on; and at each ask it makes.
-//! What the person types in its thread goes to it through `bullpen chief tell`.
+//! What the person types in its thread goes to it through `bullpen chief tell`. T3 starts a
+//! thread only in one of its projects (or a git repository's), and the chief's folder is in
+//! neither, so `project` adds it as one before its thread is started.
 //!
 //! Its asks (`chief_asks`, docs/chief.md) are asked in its thread, each once
 //! (`asks_sent`): `[bullpen ask chief: A3]` starts a run that shows what it would do and
@@ -73,6 +75,18 @@ pub fn soon() {
     }
     let dir = crate::chief::folder();
     super::mirror::job(&dir, &dir, vec!["_mirror".into(), "--chief".into()]);
+}
+
+pub const PROJECT: &str = "bullpen's chief";
+
+/// The chief's folder made a T3 project, before its thread is started: one there already
+/// is fine.
+pub fn project(repo: &Repo) -> Result<(), String> {
+    let root = repo.root_str();
+    match super::t3::ran(&["project", "add", &root, "--title", PROJECT]) {
+        Err(e) if !e.contains("already exists") => Err(e),
+        _ => Ok(()),
+    }
 }
 
 pub fn its_pane(block: &str) -> bool {

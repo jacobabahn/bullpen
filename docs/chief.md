@@ -325,12 +325,13 @@ opened, beside that chat, each with its own stream and box
 
 ## In T3
 
-With the global `t3_view` on (`bullpen config --global --t3-view on`, off by default),
-the chief has a thread in T3 Code, as each coordinator and worker of a repository with
-`t3_view` on has ([bullpen acp: The chief](acp.md#the-chief)): its turns live, its news
-and catch-ups, what you type there sent with `chief tell`, a stop pressing Escape in its
-pane, and each of its asks a Yes / No question, answered with `chief yes` or `chief no`
-and taken away once answered anywhere else.
+With the global `t3_view` on (`bullpen config --global --t3-view on`, off by default), the
+chief has a thread in T3 Code, as each coordinator and worker of a repository with
+`t3_view` on has ([bullpen acp: The chief](acp.md#the-chief)), in a T3 project bullpen
+adds for its folder, `bullpen's chief`: its turns live, its news and catch-ups, what you
+type there sent with `chief tell`, a stop pressing Escape in its pane, and each of its
+asks a Yes / No question, answered with `chief yes` or `chief no` and taken away once
+answered anywhere else.
 
 ## Its news
 

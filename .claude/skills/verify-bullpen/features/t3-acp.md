@@ -38,7 +38,10 @@ Preconditions:
   `$S bp $R -- add "Mirror me" --brief x`, `$S bp $R -- start BP-1`, `$S settle $R` (a drop
   while the start still holds the task's hand is refused), then `$S bp $R -- chief up`. Its
   thread is made: `t3.log` has `["thread", "start", "<run>/sandbox/state/chief", "[bullpen
-  attach chief <run>/sandbox/state/chief]", …, "--title", "chief · bullpen's chief", …]`.
+  attach chief <run>/sandbox/state/chief]", …, "--title", "chief · bullpen's chief", …]`,
+  after `["project", "add", "<run>/sandbox/state/chief", "--title", "bullpen's chief"]`: the
+  fake, like T3, starts a thread only in a project or a git repository
+  (`fake/t3_projects.json` lists the projects).
   Attach a session: `$S acp $R -- "[bullpen attach chief <run>/sandbox/state/chief]"` (note
   its `session:`). The chief asks: `$S run $R -- env REX_BLOCK=<chief block>
   <worktree>/bin/bullpen drop BP-1 --reason x` prints `Asked the person (A1)`, and after `$S

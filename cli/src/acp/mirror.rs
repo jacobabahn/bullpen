@@ -415,6 +415,12 @@ fn start(repo: &Repo, a: &Agent, covers: Option<(String, u64)>) -> Option<()> {
             return None;
         }
     };
+    if super::chief::is(repo) {
+        if let Err(e) = super::chief::project(repo) {
+            println!("No thread for {}: its project wasn't made: {e}", a.id);
+            return None;
+        }
+    }
     let attach = marker::attach(&a.id, &root);
     let args = [
         "thread",

@@ -11,6 +11,9 @@
 //! tests may write first. With `t3_queued`, a send's run stays queued instead (`queued`,
 //! its status `queued`, no `activeRunId`), as a busy T3 holds it, and a settle cancels
 //! the runs still queued (`cancelled`);
+//! `project add PATH` makes PATH a project (kept in t3_projects.json; one there already
+//! fails, as T3's does), and `thread start` fails, as T3's does, for a folder in no
+//! project and no git repository;
 //! `serve` is T3's server, for the commands bullpen sends over its RPC (t3_serve.rs).
 
 use bullpen_fakes::{append, broke, dumps, exit_msg, fake_dir, finish, print, read_json, read_text, Res};
@@ -36,7 +39,14 @@ fn run(argv: &[String]) -> Res<()> {
     append(&d.join("t3.log"), &dumps(&json!(argv)))?;
     let words: Vec<&str> = argv.iter().take(2).map(String::as_str).collect();
     match words.as_slice() {
+        ["project", "add"] => project_add(&d, &argv[2..])?,
         ["thread", "start"] => {
+            let at = argv.get(2).map_or("", String::as_str);
+            if !in_a_project(&d, at) {
+                return Err(exit_msg(&format!(
+                    "No T3 Code project matches '{at}'. Pass a project id or a path inside a project."
+                )));
+            }
             let made = d.join("t3_threads");
             let n = match made.exists() {
                 true => {
@@ -63,6 +73,30 @@ fn run(argv: &[String]) -> Res<()> {
         _ => {}
     }
     Ok(())
+}
+
+fn project_add(d: &Path, args: &[String]) -> Res<()> {
+    let flag = |i: usize| args[i].starts_with("--") || (i > 0 && args[i - 1].starts_with("--"));
+    let path = (0..args.len()).find(|&i| !flag(i)).map_or("", |i| args[i].as_str());
+    let file = d.join("t3_projects.json");
+    let mut projects = read_json(&file).unwrap_or(json!([]));
+    let all = projects
+        .as_array_mut()
+        .ok_or_else(|| broke("t3_projects.json isn't a list"))?;
+    if all.iter().any(|p| p == path) {
+        return Err(exit_msg(&format!("An active project already exists for '{path}'.")));
+    }
+    all.push(json!(path));
+    std::fs::write(&file, dumps(&projects)).map_err(|e| broke(&e.to_string()))?;
+    print(&format!("Added project {path}."));
+    Ok(())
+}
+
+fn in_a_project(d: &Path, path: &str) -> bool {
+    let projects = read_json(&d.join("t3_projects.json")).unwrap_or(json!([]));
+    let added = projects.as_array().into_iter().flatten().filter_map(|p| p.as_str());
+    let path = Path::new(path);
+    added.map(Path::new).any(|p| path.starts_with(p)) || path.ancestors().any(|a| a.join(".git").exists())
 }
 
 fn sent(d: &Path, thread: &str) -> Res<()> {

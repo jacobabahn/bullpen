@@ -78,6 +78,18 @@ class ClaudeChiefTest(ChiefTest):
         self.assertEqual(self.chief_starts(), [])
         self.assertFalse((self.folder() / "t3.json").exists())
 
+    def test_its_folder_is_made_a_t3_project_first_as_t3_starts_threads_only_in_one(self):
+        self.chief()
+        calls = [c[:2] for c in self.t3_calls() if c[:1] in (["project"], ["thread"])]
+        self.assertEqual(calls[:2], [["project", "add"], ["thread", "start"]])
+        add = next(c for c in self.t3_calls() if c[:2] == ["project", "add"])
+        self.assertEqual(add[2:], [str(self.folder()), "--title", "bullpen's chief"])
+        self.assertEqual(json.loads((self.fake / "t3_projects.json").read_text()), [str(self.folder())])
+        (self.folder() / "t3.json").unlink()
+        self.bp("_mirror", "--all")
+        self.assertEqual(len(self.chief_starts()), 2, "a project there already is no matter")
+        self.assertEqual(self.entry()["thread"], "thread-2")
+
     def test_it_gets_a_thread_as_it_starts_and_its_news_its_turns_and_a_catch_up_reach_it(self):
         blk = self.chief()
         [start] = self.chief_starts()
