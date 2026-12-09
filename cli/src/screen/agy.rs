@@ -2,6 +2,9 @@
 //! two footer lines under them), what's typed there, what it is doing, the background tasks
 //! its footer counts, and the menu it's at. It's read only of an agent whose record says it
 //! runs Antigravity (`Agent::agy`), and only where the screen ends as Antigravity's does.
+//! 1.5.27 lists the commands it runs in the background under its box, between rules of their
+//! own. `on_screen` says whether a live screen (Rex 1.0.2) holds all its readers look at: its
+//! box under the top line, else a menu whose question and context are under it.
 
 use super::prompt::{is_rule, option, prompt_id, prompt_top, Prompt, HINT_LINES};
 use super::{ends_word, word_at};
@@ -14,17 +17,18 @@ const MENU: &str = "↑/↓ Navigate";
 const OPTION_LINES: usize = 4;
 
 /// The input box's lines: the first, with its `>`, and the one after the last.
-fn input_box<S: AsRef<str>>(lines: &[S]) -> Option<(usize, usize)> {
-    let rule = |l: &S| {
-        let l = l.as_ref().trim_end();
-        l.chars().count() >= 10 && l.chars().all(|c| c == '─')
-    };
+pub(super) fn input_box<S: AsRef<str>>(lines: &[S]) -> Option<(usize, usize)> {
+    let rule = |l: &S| is_whole_rule(l.as_ref());
     let filled: Vec<usize> = (0..lines.len())
         .filter(|&i| !strip(lines[i].as_ref()).is_empty())
         .collect();
     let under = filled.iter().rev().take(3).position(|&i| rule(&lines[i]))?;
-    let bottom = filled[filled.len() - 1 - under];
-    let top = (0..bottom).rev().find(|&i| rule(&lines[i]))?;
+    let mut bottom = filled[filled.len() - 1 - under];
+    let mut top = (0..bottom).rev().find(|&i| rule(&lines[i]))?;
+    if top + 1 < bottom && lines[top + 1..bottom].iter().all(|l| lists_a_task(l.as_ref())) {
+        bottom = top;
+        top = (0..bottom).rev().find(|&i| rule(&lines[i]))?;
+    }
     let first = lines.get(top + 1).filter(|_| top + 1 < bottom)?.as_ref();
     let rest = first.strip_prefix('>')?;
     let begins = rest.is_empty() || rest.starts_with([' ', '\u{a0}']);
@@ -33,6 +37,15 @@ fn input_box<S: AsRef<str>>(lines: &[S]) -> Option<(usize, usize)> {
     let drafts = lines[top + 2..bottom].iter().all(goes_on);
     let ends = !lines[bottom + 1..].iter().any(|l| l.as_ref().starts_with('>'));
     (begins && drafts && ends).then_some((top + 1, bottom))
+}
+
+fn is_whole_rule(line: &str) -> bool {
+    let l = line.trim_end();
+    l.chars().count() >= 10 && l.chars().all(|c| c == '─')
+}
+
+fn lists_a_task(line: &str) -> bool {
+    line.starts_with(' ') && line.trim_start().starts_with("● ")
 }
 
 /// Is its input box on the screen?
@@ -115,6 +128,18 @@ fn at_menu(text: &str) -> bool {
 /// The menu the screen ends with. Where several can be chosen (checkboxes) none is read:
 /// they need Space, in the pane.
 pub fn read_menu(text: &str) -> Option<Prompt> {
+    menu_from(text).map(|(p, _)| p)
+}
+
+pub fn on_screen(screen: &str) -> bool {
+    let text = crate::rex::without_sgr(&crate::rex::forward_as_spaces(screen));
+    match input_box(&splitlines(&text)) {
+        Some((first, _)) => first >= 2,
+        None => menu_from(&text).is_some_and(|(_, context)| context > 0),
+    }
+}
+
+fn menu_from(text: &str) -> Option<(Prompt, usize)> {
     if !at_menu(text) {
         return None;
     }
@@ -129,7 +154,7 @@ pub fn read_menu(text: &str) -> Option<Prompt> {
 
 /// "> 1. Yes", "  2. No", answered by its number; a long label goes on at the margin. The
 /// option to write something in isn't one to press.
-fn numbered(lines: &[String], last: usize) -> Option<Prompt> {
+fn numbered(lines: &[String], last: usize) -> Option<(Prompt, usize)> {
     let mut options: Vec<(String, String)> = Vec::new();
     let (mut marked, mut top, mut wrapped) = (0, None, 0);
     for i in (0..=last).rev() {
@@ -156,16 +181,17 @@ fn numbered(lines: &[String], last: usize) -> Option<Prompt> {
     let top = top.filter(|_| in_order && marked == 1 && options.len() > 1)?;
     let (question, context) = question(lines, top);
     options.retain(|(_, label)| !label.starts_with("Write-in"));
-    Some(Prompt {
+    let prompt = Prompt {
         question,
         options,
         id: prompt_id(&lines[context..=last]),
         chosen: None,
-    })
+    };
+    Some((prompt, context))
 }
 
 /// "> Yes, I trust this folder", "  No, exit": answered by moving to it, then Enter.
-fn arrows(lines: &[String], last: usize) -> Option<Prompt> {
+fn arrows(lines: &[String], last: usize) -> Option<(Prompt, usize)> {
     let is_row = |l: &String| !strip(l).is_empty() && !is_rule(l) && (l.starts_with("> ") || l.starts_with("  "));
     let first = (0..=last).rev().take_while(|&i| is_row(&lines[i])).last()?;
     let rows = &lines[first..=last];
@@ -185,12 +211,13 @@ fn arrows(lines: &[String], last: usize) -> Option<Prompt> {
         .iter()
         .map(|l| l.strip_prefix("> ").unwrap_or(l))
         .collect();
-    Some(Prompt {
+    let prompt = Prompt {
         question,
         options,
         id: prompt_id(&unmarked),
         chosen: Some(chosen),
-    })
+    };
+    Some((prompt, context))
 }
 
 /// The question over a menu that starts at line `first` (the last line that ends as one,

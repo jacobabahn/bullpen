@@ -16,7 +16,10 @@ fn an_agent_runs_on_its_commands_model_and_antigravity_on_none_of_claudes() {
         Runs::Claude(Some("opus".into()))
     );
     assert_eq!(runs_of(&argv(&["claude"])), Runs::Claude(None));
-    assert_eq!(runs_of(&argv(&["agy", "--model", "gemini-3"])), Runs::Agy);
+    assert_eq!(
+        runs_of(&argv(&["agy", "--model", "gemini-3"])),
+        Runs::Agy(Some("gemini-3".into()))
+    );
 }
 
 #[test]

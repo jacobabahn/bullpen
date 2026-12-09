@@ -8,7 +8,10 @@
 //! and doing/ for the panes they name. A `Reader` kept between snapshots (a long-running
 //! program's) reads a file again only when its time or size changed. Its `read_repo` reads
 //! one repo's tasks the same way, for that repo's board. Whether a coordinator's pane is
-//! alive is Rex's to say, so it's asked apart (`Fleet::ask_alive`).
+//! alive is Rex's to say, so it's asked apart (`Fleet::ask_alive`), and so is whether an
+//! Antigravity one that Rex says works waits (`ask_waits`: its turn ended, and a command of
+//! its own runs on, its wait for news). `bullpen repos --json` says both of each pane, the
+//! chief's too, and `asked_from` reads them back for the board and bullpen web (`Asked`).
 
 use crate::config::{load_config, read_own, task_files};
 use crate::coordinators;
@@ -73,6 +76,36 @@ pub struct Coordinator {
     pub alive: Option<bool>,
     /// its doing/ note is there but doesn't parse: its state isn't known (not idle)
     pub unread: bool,
+    pub agy: bool,
+    pub waits: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Asked {
+    pub alive: bool,
+    pub waits: bool,
+}
+
+pub fn asked_from(json: &str) -> Option<Vec<(String, String, Asked)>> {
+    let v: Value = serde_json::from_str(json.trim()).ok()?;
+    let asked = |c: &Value| {
+        let alive = c.get("alive").and_then(Value::as_bool)?;
+        let waits = c.get("waits").and_then(Value::as_bool).unwrap_or(false);
+        Some(Asked { alive, waits })
+    };
+    let mut out = Vec::new();
+    for r in v.get("repos")?.as_array()? {
+        let dir = r.get("dir").and_then(Value::as_str).unwrap_or("");
+        for c in r.get("coordinators").and_then(Value::as_array).into_iter().flatten() {
+            if let (Some(id), Some(a)) = (c.get("id").and_then(Value::as_str), asked(c)) {
+                out.push((dir.to_string(), id.to_string(), a));
+            }
+        }
+    }
+    if let Some(a) = v.get("chief").and_then(asked) {
+        out.push((String::new(), "chief".into(), a));
+    }
+    Some(out)
 }
 
 impl Coordinator {
@@ -82,6 +115,7 @@ impl Coordinator {
         match (self.alive, self.state.as_str()) {
             (Some(false), _) => "gone",
             _ if self.unread => "unknown",
+            (_, "working") if self.waits => "idle",
             (_, "working") => "working",
             (_, "blocked") => "blocked",
             _ => "idle",
@@ -227,6 +261,7 @@ impl Reader {
             id: s(c, "id").into(),
             block: s(c, "block").into(),
             session: s(c, "session").into(),
+            agy: crate::task::runs_agy(c),
             ..Default::default()
         };
         match self.doing_note(state, &out.block) {
@@ -392,6 +427,18 @@ impl Fleet {
         });
     }
 
+    pub fn ask_waits(&mut self, waits: impl Fn(&str, &str) -> bool + Sync) {
+        let waits = &waits;
+        let mut cs: Vec<&mut Coordinator> = self.repos.iter_mut().flat_map(|r| r.coordinators.iter_mut()).collect();
+        cs.extend(self.chief.as_mut().map(|c| &mut c.pane));
+        cs.retain(|c| c.agy && c.word() == "working");
+        std::thread::scope(|scope| {
+            for c in cs {
+                scope.spawn(move || c.waits = waits(&c.session, &c.block));
+            }
+        });
+    }
+
     /// The whole snapshot as JSON: {"repos": [...], "chief"}, for `bullpen repos --json`.
     pub fn to_json(&self) -> Value {
         json!({
@@ -422,12 +469,18 @@ impl RepoState {
 }
 
 impl Coordinator {
+    pub fn take(&mut self, asked: Option<Asked>) {
+        self.alive = asked.map(|a| a.alive);
+        self.waits = asked.is_some_and(|a| a.waits);
+    }
+
     pub fn to_json(&self) -> Value {
         json!({
             "id": self.id,
             "block": self.block,
             "session": self.session,
             "alive": self.alive,
+            "waits": self.waits,
             "word": self.word(),
             "state": self.state,
             "text": self.text,

@@ -13,7 +13,7 @@ use serde_json::Value;
 
 pub fn runs_of(cmd: &[String]) -> Runs {
     match is_antigravity(cmd) {
-        true => Runs::Agy,
+        true => Runs::Agy(model_in(cmd)),
         false => Runs::Claude(supports_model(cmd).then(|| model_in(cmd)).flatten()),
     }
 }
@@ -25,7 +25,7 @@ pub fn worker_runs(repo: &Repo, t: &Obj) -> Runs {
 pub fn worker_model(repo: &Repo, t: &Obj) -> Option<String> {
     match worker_runs(repo, t) {
         Runs::Claude(model) => model,
-        Runs::Agy => None,
+        Runs::Agy(_) => None,
     }
 }
 
@@ -80,6 +80,8 @@ pub fn hit_line(id: &str, who: &str, scope: &str, resets: &Value, waits: bool, f
     if first {
         let tasks = match scope {
             limit::GLOBAL => String::new(),
+            limit::AGY => " Antigravity's tasks".into(),
+            agy if agy.starts_with(limit::AGY) => format!(" Antigravity's tasks on {}", &agy[limit::AGY.len() + 1..]),
             model => format!(" tasks on {}", upper_first(model)),
         };
         line += &format!(". `bullpen start` refuses{tasks} meanwhile (`--force` overrides, only if the person asks)");

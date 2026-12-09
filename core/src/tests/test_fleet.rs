@@ -115,6 +115,47 @@ fn a_task_says_what_its_agent_is_doing_and_a_coordinator_its_state() {
 }
 
 #[test]
+fn an_antigravity_coordinator_rex_says_works_waits_once_its_pane_says_its_turn_ended() {
+    let env = Env::new();
+    let cs = json!([
+        {"id": "c1", "block": "block:a", "session": "s", "agent": "agy"},
+        {"id": "c2", "block": "block:b", "session": "s", "agent": "agy"},
+        {"id": "c3", "block": "block:c", "session": "s"}
+    ]);
+    repo(&env, "shop", false, cs, &[]);
+    for block in ["block:a", "block:b", "block:c"] {
+        doing(
+            &env,
+            block,
+            json!({"state": "working", "text": "Initialize", "at": now()}),
+        );
+    }
+    let mut fleet = read().unwrap();
+    let asked = std::sync::Mutex::new(vec![]);
+    fleet.ask_waits(|_, block| {
+        asked.lock().unwrap().push(block.to_string());
+        block == "block:a"
+    });
+    let mut asked = asked.into_inner().unwrap();
+    asked.sort();
+    assert_eq!(asked, ["block:a", "block:b"]);
+    let words: Vec<&str> = fleet.repos[0].coordinators.iter().map(|c| c.word()).collect();
+    assert_eq!(words, ["idle", "working", "working"]);
+    let json = fleet.to_json();
+    assert_eq!(json["repos"][0]["coordinators"][0]["waits"], true);
+    let said = crate::fleet::asked_from(&json.to_string()).unwrap();
+    assert!(said.is_empty(), "nothing asked of Rex whether they're alive: {said:?}");
+    let mut c = fleet.repos[0].coordinators[1].clone();
+    c.take(Some(crate::fleet::Asked {
+        alive: true,
+        waits: true,
+    }));
+    assert_eq!((c.alive, c.word()), (Some(true), "idle"));
+    c.take(None);
+    assert_eq!((c.alive, c.word()), (None, "working"));
+}
+
+#[test]
 fn a_task_file_that_doesnt_parse_is_named_and_left_out() {
     let env = Env::new();
     let dir = repo(&env, "shop", false, json!([]), &["needs"]);

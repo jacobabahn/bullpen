@@ -2,10 +2,11 @@
 //! shell of its own still running, compacting, what it is doing (a spinner, a question,
 //! its prompt: `screen_state`), the prompt it is at (prompt.rs), the messages it has
 //! queued (queue.rs), and the line a running turn has (spinner.rs). An Antigravity agent's
-//! screen is agy.rs's. The Python's regexes
+//! screen is agy.rs's, and what it says of a turn agy_turn.rs's. The Python's regexes
 //! are matched by hand.
 
 pub mod agy;
+pub mod agy_turn;
 pub mod prompt;
 pub mod queue;
 pub mod spinner;

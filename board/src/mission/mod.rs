@@ -30,7 +30,7 @@ pub use items::{Item, Pick, Row};
 
 use crate::app::{App, Mode, Msg, Note};
 use crate::model::{self, Config, Look, Task};
-use bullpen_core::fleet::{Fleet, Reader};
+use bullpen_core::fleet::{Asked, Fleet, Reader};
 use bullpen_core::json::s;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::{HashMap, HashSet};
@@ -54,7 +54,7 @@ pub enum MMsg {
     /// a repo's board said something (a command finished, a prompt was read)
     Board(PathBuf, Msg),
     /// which coordinators' panes are alive: (repo's state folder, coordinator, alive)
-    Alive(Vec<(PathBuf, String, bool)>),
+    Alive(Vec<(PathBuf, String, Asked)>),
     /// the image look's: the key reader stopped for the terminal's answers, or read
     /// them; an image drawn ahead is ready (the board's `Msg::Parked`, `Answered`, `Ready`)
     Look(Msg),
@@ -71,7 +71,7 @@ pub struct Mission {
     pub fleet: Fleet,
     reader: Reader,
     /// the last answer about each coordinator's pane, by (repo's state folder, ID)
-    pub alive: HashMap<(PathBuf, String), bool>,
+    pub alive: HashMap<(PathBuf, String), Asked>,
     /// each repo's board, by state folder: the keys on its tasks go there
     pub boards: HashMap<PathBuf, App>,
     pub sel: Option<Sel>,
@@ -169,7 +169,7 @@ impl Mission {
     pub fn take(&mut self, mut fleet: Fleet) {
         for r in &mut fleet.repos {
             for c in &mut r.coordinators {
-                c.alive = self.alive.get(&(r.repo.dir.clone(), c.id.clone())).copied();
+                c.take(self.alive.get(&(r.repo.dir.clone(), c.id.clone())).copied());
             }
         }
         for r in &fleet.repos {

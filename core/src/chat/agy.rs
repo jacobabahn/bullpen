@@ -2,13 +2,15 @@
 //! `ask_question`. Each has a folder of its own, `<brain>/<conversation ID>/`, with its
 //! steps as JSON lines in `.system_generated/logs/` (transcript_full.jsonl, or the shorter
 //! transcript.jsonl, whose arguments are JSON in strings). A step has no ID but its number,
-//! and a tool's result names no call: results come in their calls' order.
+//! and a tool's result names no call: results come in their calls' order. `turn_began` is
+//! when the turn a transcript ends with began (docs/antigravity.md, The working line), and
+//! `ended_in_error` the error its last step is, as a turn that hit a limit ends.
 
 use super::records::{str_at, str_of, Call, Outcome, Record};
 use super::{modified, Agent, Source, Unfound, TITLE_BYTES};
 use serde_json::{json, Map, Value};
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -16,6 +18,8 @@ use std::time::SystemTime;
 pub const GUIDE_FOLLOWS: &str = "\nYour guide follows. Follow it from now on.";
 
 pub const CHIEF_OPENS: &str = "You are the bullpen chief.";
+
+const TURN_TAIL: u64 = 256 * 1024;
 
 /// Antigravity's conversation folders: `$ANTIGRAVITY_APP_DATA_DIR/brain`, else
 /// `~/.gemini/antigravity-cli/brain`.
@@ -87,6 +91,51 @@ fn is_of(opening: &str, cwd: &Path, agent: &Agent, repo_dir: &Path) -> bool {
         }
         Agent::Coordinator(_) => first.starts_with(&format!("You are the bullpen coordinator for {}.", cwd.display())),
         Agent::Chief => first.starts_with(CHIEF_OPENS),
+    }
+}
+
+pub fn turn_began(transcript: &Path) -> Option<String> {
+    let mut steps = steps_back(transcript)?.into_iter();
+    let last = steps.next()?;
+    if ends_a_turn(&last) {
+        return None;
+    }
+    let begins = |v: &Value| matches!(str_at(v, "type"), "USER_INPUT" | "SYSTEM_MESSAGE");
+    let first = std::iter::once(last).chain(steps).find(begins)?;
+    Some(str_at(&first, "created_at").to_string()).filter(|at| !at.is_empty())
+}
+
+pub fn ended_in_error(transcript: &Path) -> Option<String> {
+    let last = steps_back(transcript)?.into_iter().next()?;
+    let said = [str_at(&last, "error"), str_at(&last, "content")];
+    let text = said.into_iter().find(|t| !t.trim().is_empty())?;
+    (str_at(&last, "type") == "ERROR_MESSAGE").then(|| text.trim().to_string())
+}
+
+fn steps_back(transcript: &Path) -> Option<Vec<Value>> {
+    let mut file = File::open(transcript).ok()?;
+    let size = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(size.saturating_sub(TURN_TAIL))).ok()?;
+    let mut tail = Vec::new();
+    file.read_to_end(&mut tail).ok()?;
+    let tail = String::from_utf8_lossy(&tail);
+    Some(
+        tail.lines()
+            .rev()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect(),
+    )
+}
+
+fn ends_a_turn(step: &Value) -> bool {
+    let calls = step
+        .get("tool_calls")
+        .and_then(Value::as_array)
+        .is_some_and(|c| !c.is_empty());
+    match str_at(step, "type") {
+        "PLANNER_RESPONSE" => !calls && str_at(step, "status") == "DONE",
+        "ERROR_MESSAGE" => true,
+        _ => false,
     }
 }
 

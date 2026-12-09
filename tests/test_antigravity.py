@@ -566,7 +566,18 @@ class AntigravityTest(BullpenTest):
         (self.fake / f"screen_{blk}").write_text(self.IDLE)
         self.assertIn("Antigravity runs in its pane", self.bp("tell", tid, "--now", "Hi").stdout)
 
-    def test_it_suggests_nothing_and_its_turn_has_no_clock(self):
+    RULE = "─" * 40
+    WORKING = f"> Fix it.\n⣯  Running command... 5s\n{RULE}\n>\n{RULE}\nesc to cancel      Gemini 4 Neon · high\n"
+    WAITS = (f"  Waiting for news.\n\n{RULE}\n>\n{RULE}\n  ● [00:25:39] bullpen news --wait running\n{RULE}\n"
+             "? for shortcuts      Gemini 4 Neon · high · 1 task(s) · /tasks\n")
+
+    def conversation(self, steps):
+        logs = self.tmp / "antigravity" / "brain" / "conv-1" / ".system_generated" / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        (logs / "transcript_full.jsonl").write_text("".join(json.dumps(s) + "\n" for s in steps))
+        return logs / "transcript_full.jsonl"
+
+    def test_it_suggests_nothing_and_its_turn_says_what_it_does_and_how_long_by_its_conversation(self):
         tid = self.start_task()
         blk = self.block(tid)
         (self.fake / f"screen_{blk}").write_text(self.IDLE)
@@ -574,22 +585,45 @@ class AntigravityTest(BullpenTest):
         self.assertEqual(self.bp("_suggestion", tid).stdout, "null\n")
         self.assertEqual(self.bp("_turn", tid).stdout, "false\n")
         self.record(blk, "working")
-        runs = {"secs": None, "line": False, "doing": None, "tool": None}
-        self.assertEqual(json.loads(self.bp("_turn", tid).stdout), runs)
+        (self.fake / f"screen_{blk}").write_text(self.WORKING)
+        turn = json.loads(self.bp("_turn", tid).stdout)
+        self.assertEqual((turn["secs"], turn["line"], turn["doing"], turn["tool"]["text"]),
+                         (None, False, None, "Running command"))
+        began = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        file = self.conversation([
+            {"step_index": 0, "type": "USER_INPUT", "source": "USER_EXPLICIT", "created_at": began,
+             "content": "<USER_REQUEST>\nFix it.\n</USER_REQUEST>"},
+            {"step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": began,
+             "tool_calls": [{"name": "run_command", "args": {"CommandLine": "make test"}}]},
+        ])
+        secs = json.loads(self.bp("_turn", tid, "--transcript", str(file)).stdout)["secs"]
+        self.assertTrue(88 <= secs <= 120, secs)
+        (self.fake / f"screen_{blk}").write_text(self.WAITS)
+        self.assertEqual(self.bp("_turn", tid, "--transcript", str(file)).stdout, "false\n")
+        (self.fake / f"screen_{blk}").write_text("Starting up...\n")
+        self.assertEqual(self.bp("_turn", tid).stdout, "null\n")
 
     def test_a_coordinator_that_waits_for_its_news_isnt_said_to_work(self):
         self.bp("config", "--news", "wake")
         self.bp("up")
         self.record("blk1", "working")
-        runs = {"secs": None, "line": False, "doing": None, "tool": None}
-        self.assertEqual(json.loads(self.bp("_turn", "--coordinator", "c1").stdout), runs)
+        (self.fake / "screen_blk1").write_text(self.WORKING)
+        self.assertIsInstance(json.loads(self.bp("_turn", "--coordinator", "c1").stdout), dict)
         proc = subprocess.Popen([str(BULLPEN), "news", "--wait", "--every", "0.05"], cwd=self.repo, text=True,
                                 env={**self.env, "REX_BLOCK": "blk1"}, stdout=subprocess.PIPE)
         self.addCleanup(lambda: (proc.kill(), proc.communicate()))
-        deadline = time.monotonic() + 5
-        while self.bp("_turn", "--coordinator", "c1").stdout != "null\n":
-            self.assertLess(time.monotonic(), deadline)
-            time.sleep(0.05)
+        (self.fake / "screen_blk1").write_text(self.WAITS)
+        self.assertEqual(self.bp("_turn", "--coordinator", "c1").stdout, "false\n")
+        doing = self.tmp / "state" / "doing"
+        doing.mkdir(exist_ok=True)
+        (doing / "blk1.json").write_text(json.dumps({"state": "working", "text": "Initialize", "at": time.time()}))
+        repos = json.loads(self.bp("repos", "--json").stdout)
+        c1 = repos["repos"][0]["coordinators"][0]
+        self.assertEqual((c1["waits"], c1["word"]), (True, "idle"))
+        self.assertIn("c1 idle", self.bp("repos").stdout)
+        (self.fake / "screen_blk1").write_text(self.WORKING)
+        c1 = json.loads(self.bp("repos", "--json").stdout)["repos"][0]["coordinators"][0]
+        self.assertEqual((c1["waits"], c1["word"]), (False, "working"))
         # an accept by the person wakes it, as it does a Claude Code one
         tid = self.start_task()
         self.commit_and_ready(tid)

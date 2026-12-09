@@ -1,17 +1,20 @@
 //! Rex as a host: an agent is a pane (a block, in a session), started where its placement
 //! puts it (`panes/`). What it's doing and asking is read off its screen and Rex's
 //! status record of its program (`screen/`); messages are typed into it. Rex's own
-//! commands are `crate::rex`'s.
+//! commands are `crate::rex`'s. Rex says an Antigravity agent works as long as a command of
+//! its own runs in the background, its wait for news too, so its turn and its state are its
+//! screen's while Rex says that (`agy_turn`).
 
 use super::steer::{Ask, Now};
 use super::{Agent, Hold, Host, Running, Sent, State, Turn, SETTLE};
 use crate::rex;
+use crate::screen::agy_turn::{self, Doing as AgyDoing};
 use crate::screen::prompt::{read_prompt, read_prompt_on_screen, Prompt};
 use crate::screen::queue::{in_shell_mode, whole_input_box};
 use crate::screen::spinner::{spinner_in, Doing, Spinner};
 use crate::screen::{agy, compacting_in, screen_state, shell_running, FOOTER_LINES, STATE_LINES};
 use bullpen_core::json::{py_str, truthy, Obj};
-use bullpen_core::timeutil::seconds_since;
+use bullpen_core::timeutil::{iso_now, seconds_since};
 use bullpen_core::{fail, Repo, Res};
 use std::time::{Duration, Instant};
 
@@ -71,15 +74,33 @@ fn turn_of(r: &Obj, screen: &str) -> Turn {
 
 fn box_screen(a: &Agent) -> Res<String> {
     match a.agy {
-        true => rex::capture_vt(&a.within, &a.id),
+        true => rex::capture_vt_enough(&a.within, &a.id, agy::on_screen),
         false => rex::capture_vt_enough(&a.within, &a.id, whole_input_box),
     }
 }
 
 fn tail(a: &Agent, enough: impl Fn(&str) -> bool) -> Res<String> {
     match a.agy {
-        true => rex::screen(&a.within, &a.id),
+        true => rex::screen_enough(&a.within, &a.id, agy::on_screen),
         false => rex::screen_enough(&a.within, &a.id, enough),
+    }
+}
+
+fn agy_turn(screen: &str) -> Turn {
+    let doing = agy_turn::doing(screen);
+    let tool = match &doing {
+        Some(AgyDoing::Step(step)) => Some((step.clone(), iso_now())),
+        _ => None,
+    };
+    match agy_turn::runs(screen) {
+        Some(false) => Turn::Idle,
+        None => Turn::Unknown,
+        Some(true) => Turn::Runs(Running {
+            secs: None,
+            line: false,
+            doing: (doing == Some(AgyDoing::Thinking)).then_some(Doing::Thinking),
+            tool,
+        }),
     }
 }
 
@@ -208,6 +229,9 @@ impl Host for Rex {
                 None => return Ok(None),
             },
         };
+        if a.agy && st.state == "working" && agy_turn::runs(&tail(a, |_| true)?) == Some(false) {
+            st.state = "idle";
+        }
         if st.state == "idle" && self.shell_running(a)? {
             st.state = "shell";
         }
@@ -234,7 +258,7 @@ impl Host for Rex {
 
     fn question(&self, a: &Agent) -> Res<Option<Prompt>> {
         if a.agy {
-            return Ok(agy::read_menu(&self.read(a)?));
+            return Ok(agy::read_menu(&tail(a, |_| true)?));
         }
         if let Some(screen) = rex::read_screen(&a.within, &a.id, rex::Format::Text)? {
             if let Some(found) = read_prompt_on_screen(&screen) {
@@ -310,6 +334,7 @@ impl Host for Rex {
             return Ok(if gone { Turn::Idle } else { Turn::Unknown });
         };
         match text_of(&r, "state").as_str() {
+            "working" if a.agy => Ok(agy_turn(&tail(a, |_| true)?)),
             "working" if !is_claude(&r) => Ok(Turn::Runs(Running::default())),
             "working" => Ok(turn_of(&r, &self.read_end(a, 60, false)?.join("\n"))),
             "idle" | "done" | "error" => Ok(Turn::Idle), // error: its turn failed

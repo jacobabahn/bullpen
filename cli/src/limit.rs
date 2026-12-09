@@ -1,6 +1,7 @@
 //! The usage limit: reading one off an agent's turn or screen, and what the task and
 //! <state>/limit.json then hold until it resets (for the watcher's events): `limit_hit`,
-//! `limit_over`, `limit_reset`. Whom a limit in force holds is limit_scope.rs's.
+//! `limit_over`, `limit_reset`. Whom a limit in force holds is limit_scope.rs's, and what an
+//! Antigravity agent's says limit_agy.rs's.
 //!
 //! An agent that reaches a usage limit stops with a line like "You've hit your 5-hour
 //! limit · resets 3pm" (or "your Fable limit", one model's alone): Claude Code reports
@@ -100,22 +101,27 @@ pub fn limit_text(session: &str, block: &str, state: &str, msg: &str, seen: Opti
 }
 
 pub fn limit_hit(repo: &Repo, t: &mut Obj, who: &str, block: &str, state: &str, msg: &str) -> Res<bool> {
-    if runs_agy(if who == "reviewer" { json::obj(t, "review") } else { t }) {
-        return Ok(false);
-    }
+    let agy = runs_agy(if who == "reviewer" { json::obj(t, "review") } else { t });
     let (session, _) = pane(t, who);
     let msg = strip(msg);
     let seen = t.get("limit_seen").and_then(Value::as_str).map(String::from);
-    let Some(text) = limit_text(&session, block, state, msg, seen.as_deref())? else {
+    let found = match agy {
+        true => crate::limit_agy::found(repo, t, who, (&session, block), state, msg, seen.as_deref())?,
+        false => limit_text(&session, block, state, msg, seen.as_deref())?.map(|text| {
+            let text = clip(&text, 200);
+            let scope = scope_of(&text, agent_model(repo, t, who).as_deref());
+            let resets = limit_reset(&text, None);
+            crate::limit_agy::Found { text, scope, resets }
+        }),
+    };
+    let Some(crate::limit_agy::Found { text, scope, resets }) = found else {
         return Ok(false);
     };
-    let text = clip(&text, 200);
-    let scope = scope_of(&text, agent_model(repo, t, who).as_deref());
     let before = scopes::noted(&limit_file())?
         .into_iter()
         .find(|(s, l)| *s == scope && scopes::holds(l, None))
         .map(|(_, l)| l);
-    let resets = match limit_reset(&text, None) {
+    let resets = match resets {
         Some(when) => json!(iso_seconds(&when)),
         None => before
             .as_ref()

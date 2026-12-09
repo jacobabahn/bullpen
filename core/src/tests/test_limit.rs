@@ -77,13 +77,13 @@ fn a_models_limit_holds_only_its_agents_and_the_global_one_every_claude_agent() 
     assert!(applies("fable", &fable));
     assert!(!applies("fable", &opus));
     assert!(!applies("fable", &picked));
-    assert!(!applies("fable", &Runs::Agy));
+    assert!(!applies("fable", &Runs::Agy(None)));
     for runs in [&fable, &opus, &picked] {
         assert!(applies(GLOBAL, runs));
         assert!(!applies(AGY, runs));
     }
-    assert!(!applies(GLOBAL, &Runs::Agy));
-    assert!(applies(AGY, &Runs::Agy));
+    assert!(!applies(GLOBAL, &Runs::Agy(None)));
+    assert!(applies(AGY, &Runs::Agy(None)));
     assert_eq!(
         (name(GLOBAL), name("fable")),
         ("the usage limit".into(), "Fable's limit".into())
@@ -92,6 +92,27 @@ fn a_models_limit_holds_only_its_agents_and_the_global_one_every_claude_agent() 
         (mark(GLOBAL), mark("fable")),
         ("Usage limit".into(), "Fable limit".into())
     );
+}
+
+#[test]
+fn an_antigravity_models_limit_holds_its_agents_whatever_their_effort_and_those_that_name_none() {
+    let neon = agy_scope(Some("Gemini 4 Neon"));
+    assert_eq!(neon, "antigravity:gemini-4-neon");
+    assert_eq!(agy_scope(Some("gemini-4-neon-xhigh")), neon);
+    assert_eq!(
+        (agy_scope(None), agy_scope(Some(" "))),
+        (AGY.to_string(), AGY.to_string())
+    );
+    let on = |m: &str| Runs::Agy(Some(m.into()));
+    assert!(applies(&neon, &on("gemini-4-neon-high")));
+    assert!(applies(&neon, &Runs::Agy(None)));
+    assert!(!applies(&neon, &on("gemini-4-carbon-high")));
+    assert!(applies(AGY, &on("gemini-4-carbon-high")));
+    for claude in [Runs::Claude(None), Runs::Claude(Some("antigravity".into()))] {
+        assert!(!applies(&neon, &claude) && !applies(AGY, &claude));
+    }
+    assert_eq!(name(&neon), "Antigravity's gemini-4-neon limit");
+    assert_eq!(mark(&neon), "Antigravity gemini-4-neon limit");
 }
 
 #[test]
@@ -108,7 +129,7 @@ fn an_old_limit_json_is_read_as_global() {
         (scope.as_str(), s(&lim, "resets")),
         (GLOBAL, "2026-11-12T16:00:00-06:00")
     );
-    assert_eq!(holding(&file, &Runs::Agy, at).unwrap(), None);
+    assert_eq!(holding(&file, &Runs::Agy(None), at).unwrap(), None);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

@@ -2,7 +2,10 @@
 //! "text"}, "fable": {...}}`, written by the command line when an agent hits one), and
 //! whom each holds now. A limit that names a model ("You've hit your Fable limit") holds
 //! only the agents that run on it; any other ("5-hour", "weekly") is "global" and holds
-//! every Claude agent. No Claude limit holds an Antigravity agent. A file of the old
+//! every Claude agent. No Claude limit holds an Antigravity agent, nor an Antigravity one a
+//! Claude agent: Antigravity's are "antigravity", or "antigravity:<model>" for one model of its
+//! ("antigravity:gemini-4-neon", whatever its effort), held by the agents on it and those that
+//! name no model, whose model isn't known (docs/limits.md). A file of the old
 //! form, one limit with no scope, is read as global. `start`, the queue and the waiters
 //! go by it, and so does bullpen web's Usage limit panel.
 
@@ -18,6 +21,8 @@ use std::path::Path;
 pub const LIMIT_FORGET: f64 = 5.0 * 3600.0;
 pub const GLOBAL: &str = "global";
 pub const AGY: &str = "antigravity";
+const AGY_MODEL: &str = "antigravity:";
+const EFFORTS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 const NOT_MODELS: [&str; 15] = [
     "usage", "session", "weekly", "daily", "monthly", "hourly", "hour", "spend", "rate", "plan", "claude", "extra",
     "max", "pro", "api",
@@ -26,7 +31,27 @@ const NOT_MODELS: [&str; 15] = [
 #[derive(Clone, Debug, PartialEq)]
 pub enum Runs {
     Claude(Option<String>),
-    Agy,
+    Agy(Option<String>),
+}
+
+pub fn agy_scope(model: Option<&str>) -> String {
+    match model.map(agy_family).filter(|m| !m.is_empty()) {
+        Some(family) => format!("{AGY_MODEL}{family}"),
+        None => AGY.into(),
+    }
+}
+
+pub fn agy_family(model: &str) -> String {
+    let slug = model
+        .trim()
+        .to_ascii_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join("-");
+    match slug.rsplit_once('-') {
+        Some((family, effort)) if EFFORTS.contains(&effort) => family.into(),
+        _ => slug,
+    }
 }
 
 pub fn scope_of(text: &str, model: Option<&str>) -> String {
@@ -51,12 +76,15 @@ pub fn scope_of(text: &str, model: Option<&str>) -> String {
 
 pub fn applies(scope: &str, runs: &Runs) -> bool {
     match runs {
-        Runs::Agy => scope == AGY,
+        Runs::Agy(model) => match scope.strip_prefix(AGY_MODEL) {
+            Some(family) => model.as_deref().is_none_or(|m| agy_family(m) == family),
+            None => scope == AGY,
+        },
         Runs::Claude(model) => {
             scope == GLOBAL
                 || model
                     .as_ref()
-                    .is_some_and(|m| scope != AGY && m.to_lowercase().contains(scope))
+                    .is_some_and(|m| !scope.starts_with(AGY) && m.to_lowercase().contains(scope))
         }
     }
 }
@@ -65,6 +93,7 @@ pub fn name(scope: &str) -> String {
     match scope {
         GLOBAL | "" => "the usage limit".into(),
         AGY => "Antigravity's limit".into(),
+        agy if agy.starts_with(AGY_MODEL) => format!("Antigravity's {} limit", &agy[AGY_MODEL.len()..]),
         model => format!("{}'s limit", upper_first(model)),
     }
 }
@@ -73,6 +102,7 @@ pub fn mark(scope: &str) -> String {
     match scope {
         GLOBAL | "" => "Usage limit".into(),
         AGY => "Antigravity limit".into(),
+        agy if agy.starts_with(AGY_MODEL) => format!("Antigravity {} limit", &agy[AGY_MODEL.len()..]),
         model => format!("{} limit", upper_first(model)),
     }
 }

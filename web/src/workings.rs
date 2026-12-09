@@ -103,7 +103,11 @@ fn read(runner: &Runner, snapshot: &Value, t: &Target, was: &Read, began: bool) 
     let Some(w) = act::whose(snapshot, &t.repo, &t.id).filter(|_| may_run(snapshot, t)) else {
         return Value::Null;
     };
-    let said = runner.run(&w.root, &args(&w, t));
+    let mut args = args(&w, t);
+    if let Some(file) = crate::chat::locate(snapshot, t).ok().and_then(|at| at.agy_transcript()) {
+        args.extend(["--transcript".into(), file.display().to_string()]);
+    }
+    let said = runner.run(&w.root, &args);
     let turn = said.ok.then(|| serde_json::from_str(&said.out).ok()).flatten();
     of(turn.unwrap_or(Value::Null), was.as_deref(), began, now_ms())
 }

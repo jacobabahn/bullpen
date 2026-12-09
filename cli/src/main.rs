@@ -50,6 +50,7 @@ mod jobs;
 mod keep;
 mod keys;
 mod limit;
+mod limit_agy;
 mod limit_cmd;
 mod limit_scope;
 mod line_edit;

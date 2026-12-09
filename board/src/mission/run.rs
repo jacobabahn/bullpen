@@ -16,8 +16,8 @@
 use super::{MMsg, Mission, Sel};
 use crate::app::{ExeId, Msg, Note};
 use crate::image::{Picture, Theme};
+use bullpen_core::fleet::Asked;
 use notify::{RecursiveMode, Watcher};
-use serde_json::Value;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -82,21 +82,9 @@ pub fn restart_args(m: &Mission) -> Vec<String> {
     a
 }
 
-/// Each coordinator's pane, alive or not, as `bullpen repos --json` says: (repo's state
-/// folder, coordinator, alive). None when it can't say.
-pub fn alive_from(json: &str) -> Option<Vec<(PathBuf, String, bool)>> {
-    let v: Value = serde_json::from_str(json.trim()).ok()?;
-    let mut out = Vec::new();
-    for r in v.get("repos")?.as_array()? {
-        let dir = PathBuf::from(r.get("dir")?.as_str()?);
-        for c in r.get("coordinators").and_then(Value::as_array).into_iter().flatten() {
-            let (Some(id), Some(alive)) = (c.get("id").and_then(Value::as_str), c.get("alive").and_then(Value::as_bool)) else {
-                continue;
-            };
-            out.push((dir.clone(), id.to_string(), alive));
-        }
-    }
-    Some(out)
+pub fn alive_from(json: &str) -> Option<Vec<(PathBuf, String, Asked)>> {
+    let asked = bullpen_core::fleet::asked_from(json)?;
+    Some(asked.into_iter().filter(|(_, id, _)| id != "chief").map(|(dir, id, a)| (PathBuf::from(dir), id, a)).collect())
 }
 
 fn ask_alive(bullpen: PathBuf, state: PathBuf, tx: Sender<MMsg>) {

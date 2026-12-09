@@ -172,7 +172,7 @@ fn rex_says_which_coordinators_are_alive() {
     let dir = st.repo("shop", json!([{"id": "c1", "block": "block:a", "session": "s"}]), &[]);
     let mut m = st.mission();
     assert_eq!(m.fleet.repos[0].coordinators[0].alive, None);
-    m.handle(MMsg::Alive(vec![(dir, "c1".into(), false)]));
+    m.handle(MMsg::Alive(vec![(dir, "c1".into(), Asked::default())]));
     assert_eq!(m.fleet.repos[0].coordinators[0].word(), "gone");
     m.reload(); // kept on the next read
     assert_eq!(m.fleet.repos[0].coordinators[0].word(), "gone");

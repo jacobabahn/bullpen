@@ -12,7 +12,7 @@
 use bullpen_core::chat::coordinator::own;
 use bullpen_core::chat::keeper::Keeper;
 use bullpen_core::confirm::{risky, texts, Action};
-use bullpen_core::fleet::{Coordinator, Fleet, Reader, RepoState};
+use bullpen_core::fleet::{asked_from, Asked, Coordinator, Fleet, Reader, RepoState};
 use bullpen_core::json::s;
 use bullpen_core::task::{awaits_accept, is_closed, needs_you};
 use bullpen_core::timeutil::{iso_micro, now, parse, Stamp};
@@ -49,7 +49,7 @@ pub enum Heard {
     /// something under the state folder changed
     Changed,
     /// coordinators' liveness: (repo's state folder, coordinator's ID) -> alive; the chief's ("", "chief")
-    Alive(HashMap<(String, String), bool>),
+    Alive(HashMap<(String, String), Asked>),
 }
 
 /// Start reading the state folder: the first snapshot is read before this returns.
@@ -76,7 +76,7 @@ fn keep_reading(
     state: &Path,
     mut reader: Reader,
     mut keeper: Keeper,
-    mut alive: HashMap<(String, String), bool>,
+    mut alive: HashMap<(String, String), Asked>,
     rx: Receiver<Heard>,
     send: watch::Sender<Arc<Snapshot>>,
 ) {
@@ -99,7 +99,7 @@ fn keep_reading(
 }
 
 /// Wait until nothing has changed for SETTLE, keeping any liveness heard meanwhile.
-fn settle(rx: &Receiver<Heard>, alive: &mut HashMap<(String, String), bool>) {
+fn settle(rx: &Receiver<Heard>, alive: &mut HashMap<(String, String), Asked>) {
     while let Ok(h) = rx.recv_timeout(SETTLE) {
         if let Heard::Alive(a) = h {
             *alive = a;
@@ -108,17 +108,17 @@ fn settle(rx: &Receiver<Heard>, alive: &mut HashMap<(String, String), bool>) {
 }
 
 /// The snapshot now, as JSON; with what went wrong when the state can't be read.
-fn read(reader: &mut Reader, keeper: &mut Keeper, state: &Path, alive: &HashMap<(String, String), bool>) -> String {
+fn read(reader: &mut Reader, keeper: &mut Keeper, state: &Path, alive: &HashMap<(String, String), Asked>) -> String {
     let value = match reader.read(state) {
         Ok(mut fleet) => {
             for r in fleet.repos.iter_mut() {
                 let dir = r.repo.dir.display().to_string();
                 for c in r.coordinators.iter_mut() {
-                    c.alive = alive.get(&(dir.clone(), c.id.clone())).copied();
+                    c.take(alive.get(&(dir.clone(), c.id.clone())).copied());
                 }
             }
             if let Some(c) = fleet.chief.as_mut() {
-                c.pane.alive = alive.get(&(String::new(), "chief".into())).copied();
+                c.pane.take(alive.get(&(String::new(), "chief".into())).copied());
             }
             let mut v = snapshot(&fleet, now());
             crate::subagents::add(keeper, &mut v, SystemTime::now());
@@ -262,8 +262,7 @@ fn ask_alive(state: PathBuf, bullpen: PathBuf, tx: Sender<Heard>) {
     });
 }
 
-/// Each coordinator's liveness from `bullpen repos --json`; None when it couldn't say.
-fn alive(state: &Path, bullpen: &Path) -> Option<HashMap<(String, String), bool>> {
+fn alive(state: &Path, bullpen: &Path) -> Option<HashMap<(String, String), Asked>> {
     let out = std::process::Command::new(bullpen)
         .args(["repos", "--json"])
         .env("BULLPEN_STATE", state)
@@ -271,23 +270,8 @@ fn alive(state: &Path, bullpen: &Path) -> Option<HashMap<(String, String), bool>
         .stderr(std::process::Stdio::null())
         .output()
         .ok()?;
-    let v: Value = serde_json::from_slice(&out.stdout).ok()?;
-    let mut map = HashMap::new();
-    for r in v.get("repos")?.as_array()? {
-        let dir = r.get("dir").and_then(Value::as_str).unwrap_or("");
-        for c in r.get("coordinators").and_then(Value::as_array).into_iter().flatten() {
-            if let (Some(id), Some(a)) = (
-                c.get("id").and_then(Value::as_str),
-                c.get("alive").and_then(Value::as_bool),
-            ) {
-                map.insert((dir.to_string(), id.to_string()), a);
-            }
-        }
-    }
-    if let Some(a) = v["chief"]["alive"].as_bool() {
-        map.insert((String::new(), "chief".into()), a);
-    }
-    Some(map)
+    let asked = asked_from(&String::from_utf8_lossy(&out.stdout))?;
+    Some(asked.into_iter().map(|(dir, id, a)| ((dir, id), a)).collect())
 }
 
 #[cfg(test)]

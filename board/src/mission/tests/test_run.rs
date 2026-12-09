@@ -15,14 +15,15 @@ fn the_command_line_and_what_a_reload_starts_with() {
 }
 
 #[test]
-fn which_coordinators_are_alive_from_bullpen_repos_json() {
+fn which_coordinators_are_alive_and_which_wait_from_bullpen_repos_json() {
     let json = r#"{"repos": [
-        {"dir": "/s/repos/shop", "coordinators": [{"id": "c1", "alive": true}, {"id": "c2", "alive": false}]},
+        {"dir": "/s/repos/shop", "coordinators": [{"id": "c1", "alive": true, "waits": true}, {"id": "c2", "alive": false}]},
         {"dir": "/s/repos/web", "coordinators": [{"id": "c1", "alive": null}]}
-    ]}"#;
+    ], "chief": {"alive": true}}"#;
+    let (alive, waits) = (Asked { alive: true, waits: true }, Asked { alive: false, waits: false });
     assert_eq!(
         alive_from(json),
-        Some(vec![("/s/repos/shop".into(), "c1".into(), true), ("/s/repos/shop".into(), "c2".into(), false)])
+        Some(vec![("/s/repos/shop".into(), "c1".into(), alive), ("/s/repos/shop".into(), "c2".into(), waits)])
     );
     assert_eq!(alive_from("bullpen: no"), None);
 }

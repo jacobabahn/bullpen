@@ -78,6 +78,7 @@ impl Chief {
         json!({
             "state": self.pane.word(),
             "alive": self.pane.alive,
+            "waits": self.pane.waits,
             "block": self.pane.block,
             "text": self.pane.text,
             "at": self.pane.at,

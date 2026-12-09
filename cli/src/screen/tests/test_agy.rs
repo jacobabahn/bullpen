@@ -169,3 +169,36 @@ fn its_footer_counts_its_tasks() {
     assert!(!task_running(&idle(">", "? for shortcuts   Gemini 3.8 Flash")));
     assert!(!task_running("3 task(s) done · /tasks\n❯ \n"));
 }
+
+#[test]
+fn the_commands_it_runs_in_the_background_under_its_box_leave_it_its_box() {
+    let idle = include_str!("input/agy_tasks_idle.txt");
+    assert_eq!(state(idle), Some("idle"));
+    assert!(task_running(idle));
+    assert_eq!(typed_in(idle).as_deref(), Some(""));
+    let draft = include_str!("input/agy_idle_draft_tasks.vt");
+    assert_eq!(typed_in(draft).as_deref(), Some("half typed"));
+    assert!(has_draft(draft) && !shows_menu(draft));
+    let working = include_str!("input/agy_working_draft.txt");
+    assert_eq!(typed_in(working).as_deref(), Some("draft"));
+    assert_eq!(state(working), Some("working"));
+    let none = idle.replace("> \n", "  \n").replace(">\n", " \n");
+    assert_eq!(typed_in(&none), None);
+}
+
+#[test]
+fn the_live_screen_is_enough_when_it_holds_its_whole_box_or_menu() {
+    let idle = include_str!("input/agy_tasks_idle.txt");
+    assert!(on_screen(idle));
+    assert!(on_screen(include_str!("input/agy_idle_draft_tasks.vt")));
+    let cut = &idle[idle.find("─").unwrap()..];
+    assert!(
+        !on_screen(cut),
+        "its top rule is the first line: more of it may be above"
+    );
+    assert!(on_screen(PERMISSION) && on_screen(&format!("Earlier.\n{TRUST}")));
+    assert!(!on_screen(TRUST), "what's over its question reaches the first line");
+    let from_menu = &TRUST[TRUST.find("> Yes").unwrap()..];
+    assert!(!on_screen(from_menu), "its question is above the screen");
+    assert!(!on_screen("Working...\n"));
+}

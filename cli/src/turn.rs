@@ -1,19 +1,21 @@
 //! `_turn`: whether a task's worker or reviewer, a coordinator, or the chief, is working in a turn now,
 //! as JSON, for bullpen web's working line: `{secs, line, doing, tool}` (each null when it
 //! isn't known; `line`, whether its line is on the screen), `false` when no turn runs, `null`
-//! when that isn't known. It only reads the pane.
+//! when that isn't known. It reads the pane, and for an Antigravity agent the transcript
+//! `--transcript` names, as its screen has no time for the turn (docs/antigravity.md).
 
 use crate::agents::agent;
-use crate::args::{flag, pos, Arg, Args, Nargs};
+use crate::args::{flag, pos, value, Arg, Args, Nargs};
 use crate::coordinators::coordinator;
 use crate::go::repo_or_here;
 use crate::host::{Agent, Running, Turn};
-use crate::news::wake::{by_wait, has_waiter};
 use crate::say::which;
 use crate::whose_pane::{chief, named, Pane, CHIEF, COORDINATOR, REPO};
 use bullpen_core::json::dumps_line;
+use bullpen_core::timeutil::{parse, seconds_since};
 use bullpen_core::Res;
 use serde_json::{json, Value};
+use std::path::Path;
 
 const TURN: &[Arg] = &[
     pos("id", Nargs::Maybe, "the task, like BP-3 (none with --coordinator)"),
@@ -21,6 +23,11 @@ const TURN: &[Arg] = &[
     COORDINATOR,
     CHIEF,
     REPO,
+    value(
+        "--transcript",
+        "FILE",
+        "an Antigravity agent's conversation, for how long its turn has run",
+    ),
 ];
 
 pub fn cmd_turn(argv: &[String]) -> Res<i32> {
@@ -34,17 +41,16 @@ pub fn cmd_turn(argv: &[String]) -> Res<i32> {
             (_, Pane::Coordinator(_, agent)) => agent,
         },
     };
-    let turn = match agent.id.is_empty() {
+    let mut turn = match agent.id.is_empty() {
         true => Turn::Unknown,
         false => agent.turn()?,
     };
-    let turn = match (a.opt("--coordinator"), &turn) {
-        (Some(cid), Turn::Runs(_)) if waits_for_news(&a, cid)? => Turn::Unknown,
-        (None, Turn::Runs(_)) if a.flag("--chief") && agent.agy && crate::news::chief_waiter::has_waiter() => {
-            Turn::Unknown
-        }
-        _ => turn,
-    };
+    if let (Turn::Runs(r), Some(file), true) = (&mut turn, a.opt("--transcript"), agent.agy) {
+        let began = bullpen_core::chat::agy::turn_began(Path::new(file));
+        r.secs = began
+            .filter(|at| parse(at).is_some())
+            .map(|at| seconds_since(&at, None).max(0.0) as u64);
+    }
     println!("{}", dumps_line(&said(&turn)));
     Ok(0)
 }
@@ -55,14 +61,6 @@ fn its_coordinator(a: &Args, cid: &str) -> Res<Agent> {
     let repo = repo_or_here(a.opt("--repo").unwrap_or(""), "")?;
     let cid = which(&repo, cid)?;
     Ok(coordinator(&repo, &cid).map_or_else(|| Agent::on_rex("", ""), Agent::of))
-}
-
-/// Does an Antigravity coordinator's wait for its news run? Antigravity says it works as
-/// long as a command of its runs in the background, so that says nothing of a turn.
-fn waits_for_news(a: &Args, cid: &str) -> Res<bool> {
-    let repo = repo_or_here(a.opt("--repo").unwrap_or(""), "")?;
-    let cid = which(&repo, cid)?;
-    Ok(by_wait(&repo) && has_waiter(&repo, &cid))
 }
 
 fn said(turn: &Turn) -> Value {

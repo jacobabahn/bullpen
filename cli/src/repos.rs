@@ -3,6 +3,7 @@
 //! the whole snapshot (core/src/fleet.rs). It answers "is everything up?" from any shell.
 
 use crate::args::{flag, Arg, Args};
+use crate::host::{Agent, Turn};
 use crate::show::print_all;
 use bullpen_core::fleet::{self, Fleet, RepoState};
 use bullpen_core::json::dumps;
@@ -19,6 +20,13 @@ pub fn cmd_repos(argv: &[String]) -> Res<i32> {
     let a = Args::parse("repos", argv, REPOS);
     let mut fleet = fleet::read()?;
     fleet.ask_alive(crate::rex::alive);
+    fleet.ask_waits(|session, block| {
+        let agent = Agent {
+            agy: true,
+            ..Agent::on_rex(session, block)
+        };
+        matches!(agent.turn(), Ok(Turn::Idle))
+    });
     if a.flag("--json") {
         print_all(&[dumps(&fleet.to_json())])?;
     } else {

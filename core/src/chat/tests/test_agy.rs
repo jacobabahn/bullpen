@@ -343,3 +343,38 @@ fn messages_antigravity_took_in_as_one_are_one_item_with_a_line_each_read_once()
     assert_eq!(read(&[said(53)]), vec![]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_turn_began_with_what_was_typed_or_what_woke_it_and_has_no_start_once_it_ended() {
+    let dir = std::env::temp_dir().join(format!("bullpen-agy-began-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("transcript_full.jsonl");
+    let typed = json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-12-09T08:27:27Z", "content": "<USER_REQUEST>\nrun it\n</USER_REQUEST>"});
+    let calls = json!({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-09T08:27:30Z", "tool_calls": [{"name": "run_command", "args": {"CommandLine": "sleep 40"}}]});
+    let running = json!({"step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "RUNNING", "created_at": "2026-12-09T08:27:37Z", "content": "Tool is running as a background task"});
+    let answer = json!({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-09T08:27:38Z", "content": "Waiting for `sleep 40` to complete."});
+    let woke = json!({"step_index": 4, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "status": "DONE", "created_at": "2026-12-09T08:28:17Z", "content": "<SYSTEM_MESSAGE>done</SYSTEM_MESSAGE>"});
+    let failed = json!({"step_index": 5, "source": "SYSTEM", "type": "ERROR_MESSAGE", "status": "DONE", "created_at": "2026-12-09T08:28:20Z", "error": "You have exhausted your quota on this model."});
+    let at = |steps: &[&Value]| {
+        let text: String = steps.iter().map(|s| line((*s).clone()) + "\n").collect();
+        std::fs::write(&file, text).unwrap();
+        turn_began(&file)
+    };
+    assert_eq!(at(&[&typed]).as_deref(), Some("2026-12-09T08:27:27Z"));
+    assert_eq!(at(&[&typed, &calls, &running]).as_deref(), Some("2026-12-09T08:27:27Z"));
+    assert_eq!(at(&[&typed, &calls, &running, &answer]), None);
+    assert_eq!(
+        at(&[&typed, &calls, &running, &answer, &woke]).as_deref(),
+        Some("2026-12-09T08:28:17Z")
+    );
+    assert_eq!(at(&[&typed, &failed]), None);
+    assert_eq!(
+        ended_in_error(&file).as_deref(),
+        Some("You have exhausted your quota on this model.")
+    );
+    at(&[&typed, &failed, &woke]);
+    assert_eq!(ended_in_error(&file), None);
+    assert_eq!(at(&[]), None);
+    assert_eq!(turn_began(&dir.join("none.jsonl")), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}

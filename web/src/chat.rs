@@ -174,6 +174,10 @@ impl Where {
         }
     }
 
+    pub fn agy_transcript(&self) -> Option<PathBuf> {
+        self.agy.as_ref().and_then(|_| self.find().ok()).map(|(file, _)| file)
+    }
+
     /// Whether a transcript found like this may be about to give way to the one recorded,
     /// which isn't there yet.
     pub fn awaited(&self, found: Source) -> bool {
