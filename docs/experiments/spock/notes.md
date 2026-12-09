@@ -255,6 +255,7 @@ mirror changes, run `run.sh --traces` before `ready`, and add Spock to CI only i
 keeps changing and the model is kept up with it. For the task lifecycle and the rest of
 bullpen, the pilot gives no reason to spread it: that code is a status moved under a lock.
 
-Before merging any of this: fix findings 1 to 3 (each has its failing test). Decide on 6
+The findings are on the backlog: L119 and L120 already, and L122 to L125 for findings 2, 3,
+4 with 5, and 6. Before merging any of this: fix findings 1 to 3 (each has its failing test). Decide on 6
 with T3's queueing confirmed. Merge the logger only if the traces are to be kept, as
 `cli/src/acp/spock.rs` and its calls, with the model's file in the repository.
