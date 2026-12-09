@@ -23,7 +23,6 @@ delegates to each repository's coordinator. Its messages to you start `Chief: `
   coordinate several repositories, run it in the folder of the one it's about, or give
   `--repo`.
 - bullpen sends `say --chief` only while the chief waits on your answer, or when it
-  names a task of one of its jobs, still open or just finished; anything else is
-  refused, since the person sees the rest in bullpen web's Inbox. Never echo an accept,
+  names a task of one of its jobs, still open or just finished. Never echo an accept,
   a close or a drop to the chief, the person's or anyone's: it hears its own job's end
   by itself.
