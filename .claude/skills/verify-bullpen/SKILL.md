@@ -52,7 +52,7 @@ From the worktree's root:
 
 ```sh
 S=.claude/skills/verify-bullpen/scripts/sandbox.py
-export BULLPEN_VERIFY_DIR=/path/to/your/scratchpad/bv   # optional: default /tmp/bullpen-verify
+export BULLPEN_VERIFY_DIR=/tmp/bv-$USER   # optional: default /tmp/bullpen-verify; a short path
 R=$($S new)            # add --board to drive the board too (it builds bullpen-board)
 ```
 
@@ -65,7 +65,10 @@ keep up: each `bp` call is one bullpen command. bullpen web and the fake T3 serv
 when a feature needs them (`web $R start`, `t3 $R start`) and stopped by `cleanup`.
 
 Keep the run folder's path short: `bullpen web`'s Unix socket is `sandbox/state/web.sock` in it,
-and a socket's path has a limit near 100 characters.
+and a socket's path may have at most 103 bytes on a Mac. `new` refuses a `BULLPEN_VERIFY_DIR` that
+would go over (an agent's scratch folder usually does) and says so; the default fits. A relative
+`BULLPEN_VERIFY_DIR` is made absolute. If `web start` fails, it says the last line `bullpen web`
+printed (all of it is in `sandbox/web.out`), and a later `web start` tries again.
 
 ## Doctor
 

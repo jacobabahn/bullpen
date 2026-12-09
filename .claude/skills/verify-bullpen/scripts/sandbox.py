@@ -43,9 +43,11 @@ BASE_ENV = dict(os.environ)
 SKILL = Path(__file__).resolve().parent.parent
 ROOT = SKILL.parent.parent.parent
 BULLPEN = ROOT / "bin" / "bullpen"
-BASE = Path(os.environ.get("BULLPEN_VERIFY_DIR") or "/tmp/bullpen-verify")
+BASE = Path(os.environ.get("BULLPEN_VERIFY_DIR") or "/tmp/bullpen-verify").expanduser().resolve()
+SOCKET_LIMIT = 103
 MARK = "BULLPEN_VERIFY_RUN"
 LOGIN = "verify@example.com"
+BROWSER_KEPT = ("PATH", "HOME", "LANG", "TERM", "USER", "LOGNAME", "TZ", "TMPDIR", "XDG_CACHE_HOME")
 KEPT = ("PATH", "LANG", "TERM", "COLORTERM", "USER", "LOGNAME", "SHELL", "TZ", "TMPDIR", "BULLPEN_VERIFY_DIR")
 PATHS = ("BULLPEN_STATE", "XDG_CONFIG_HOME", "HOME", "FAKE_DIR", "T3CODE_HOME", "CLAUDE_CONFIG_DIR",
          "BULLPEN_CLAUDE_TMP", "ANTIGRAVITY_APP_DATA_DIR")
@@ -144,9 +146,14 @@ def make_project(repo, env):
 def cmd_new(a):
     if not is_worktree():
         die(f"{ROOT} is a checkout of its own, maybe the bullpen that runs you: verify from a git worktree")
-    build(a.board)
     rid = a.id or f"{time.strftime('%m%d-%H%M%S')}-{secrets.token_hex(2)}"
     d = BASE / rid
+    sock = d / "sandbox" / "state" / "web.sock"
+    if len(str(sock).encode()) > SOCKET_LIMIT:
+        die(f"the run's socket would be {sock} ({len(str(sock).encode())} bytes), over the {SOCKET_LIMIT} a "
+            f"Unix socket's path may have on a Mac: set BULLPEN_VERIFY_DIR to a shorter folder (the default is "
+            f"/tmp/bullpen-verify)")
+    build(a.board)
     if d.exists():
         die(f"{d} is there already")
     s = d / "sandbox"
@@ -239,11 +246,15 @@ def free_port():
         return s.getsockname()[1]
 
 
-def wait_for(test, secs, what):
+def wait_for(test, secs, what, proc=None, out=None):
+    """Wait until test() holds; give up at once if proc (started with its output in out) exits."""
     end = time.monotonic() + secs
     while time.monotonic() < end:
         if test():
             return
+        if proc is not None and proc.poll() is not None:
+            said = out.read_text(errors="replace").strip().splitlines() if out and out.exists() else []
+            die(f"{what} didn't happen: it exited ({proc.returncode})" + (f", saying: {said[-1]}" if said else ""))
         time.sleep(0.1)
     die(f"{what} didn't happen in {secs}s")
 
@@ -253,13 +264,15 @@ def cmd_web(a):
     if a.action == "stop":
         return stop(d, ("web", "proxy"))
     m = meta(d)
-    if any(p["name"] == "web" for p in m["procs"]):
+    if any(p["name"] == "web" and alive_pid(p["pid"]) for p in m["procs"]):
         die("bullpen web is running in this run already")
+    m["procs"] = [p for p in m["procs"] if p["name"] not in ("web", "proxy") or alive_pid(p["pid"])]
+    save_meta(d, m)
     port = free_port()
     bp(m, "config", "--global", "--web-users", LOGIN, "--web-host", "127.0.0.1", "--web-port", str(port))
     sock = Path(m["env"]["BULLPEN_STATE"]) / "web.sock"
-    spawn(d, "web", [str(BULLPEN), "web"])
-    wait_for(sock.exists, 20, f"bullpen web's socket ({sock})")
+    web = spawn(d, "web", [str(BULLPEN), "web"])
+    wait_for(sock.exists, 20, f"bullpen web's socket ({sock})", web, d / "sandbox" / "web.out")
     spawn(d, "proxy", [sys.executable, str(Path(__file__).resolve()), "_proxy", str(sock), str(port)])
     m = meta(d)
     m["web"] = {"port": port, "url": f"http://127.0.0.1:{port}/", "socket": str(sock)}
@@ -359,7 +372,8 @@ def cmd_browser(a):
     if not core or not node:
         die("the browser needs node and playwright-core (tests/page/run.py's: BULLPEN_PLAYWRIGHT, or node_modules)")
     steps = a.steps[1:] if a.steps[:1] == ["--"] else a.steps
-    env = {**BASE_ENV, MARK: str(d), "BULLPEN_PLAYWRIGHT_CORE": str(core)}
+    env = {k: v for k, v in BASE_ENV.items() if k in BROWSER_KEPT or k.startswith(("LC_", "PLAYWRIGHT_"))}
+    env.update({MARK: str(d), "BULLPEN_PLAYWRIGHT_CORE": str(core)})
     p = subprocess.run([node, str(SKILL / "scripts" / "browser.js"), m["web"]["url"], str(d / "evidence"), *steps],
                        env=env)
     sys.exit(p.returncode)
