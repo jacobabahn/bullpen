@@ -102,7 +102,7 @@ pub fn settle(repo: &Repo, id: &str, homes: &Homes, wait: Duration) {
         return;
     };
     let a = agent::named(repo, id);
-    let caught_up = a.as_ref().is_some_and(|a| held(repo, a, homes, false));
+    let caught_up = a.as_ref().is_some_and(|a| held(repo, a, homes, false, None));
     spock::step(repo, id, "settle_begin", homes);
     let until = Instant::now() + wait;
     let last = loop {

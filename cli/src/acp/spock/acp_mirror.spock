@@ -315,6 +315,16 @@ impl State {
         self.sends()
     }
 
+    // mirror::mirror for an Antigravity agent: the turn its job waited for (await_turn)
+    // had ended by the time it was read, so its run is sent for that turn.
+    action mirror_awaited(self) -> State {
+        require self.mirror_free() && self.thread && (self.bound || !self.attach_due);
+        require !self.open_seen() && self.done_count() > 0;
+        let starts = if self.done_count() > 1 { 2 * (self.ended - 1) } else { self.cur };
+        require self.sent != Some(starts);
+        Self { ..self.send(Mirror), sent: Some(starts) }.ask()
+    }
+
     // group::again, once a sweep, for an open task's thread with no group noted.
     action group_again_ok(self) -> State {
         require self.up && self.thread && !self.grouped && !self.task_ended;
@@ -513,6 +523,7 @@ impl State {
             self.mirror_start(),
             self.mirror_reattach(),
             self.mirror_job(),
+            self.mirror_awaited(),
             self.group_again_ok(),
             self.group_again_fails(),
             self.hour(),

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The model check of bullpen acp's T3 mirror (docs/acp.md, Model check): `spock check` of
-cli/src/acp/spock/, then the acp tests run with their step traces on and `spock trace` of
+cli/src/acp/spock/, then the acp tests (Antigravity's too) run with their step traces on and `spock trace` of
 each trace against the code's model. `tests/run.py --changed` runs it when cli/src/acp/
 changed; by hand:
 
@@ -45,7 +45,7 @@ def traces(program):
     traces that diverge, how many there were, the tests' output when they failed)."""
     with tempfile.TemporaryDirectory() as folder:
         env = {**os.environ, "BULLPEN_SPOCK_TRACES": folder}
-        p = subprocess.run([sys.executable, str(ROOT / "tests" / "run.py"), "test_acp"], cwd=ROOT, env=env,
+        p = subprocess.run([sys.executable, str(ROOT / "tests" / "run.py"), "test_acp", "test_acp_agy"], cwd=ROOT, env=env,
                            text=True, capture_output=True)
         if p.returncode:
             return None, 0, p.stdout + p.stderr

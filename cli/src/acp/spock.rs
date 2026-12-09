@@ -34,7 +34,7 @@ pub fn step(repo: &Repo, id: &str, action: &str, homes: &Homes) {
     write(&dir.join(format!("{id}.jsonl")), &line);
 }
 
-pub fn mirrored(repo: &Repo, id: &str, before: &Obj, homes: &Homes) {
+pub fn mirrored(repo: &Repo, id: &str, before: &Obj, homes: &Homes, awaited: Option<u64>) {
     if folder().is_none() {
         return;
     }
@@ -46,6 +46,11 @@ pub fn mirrored(repo: &Repo, id: &str, before: &Obj, homes: &Homes) {
         "mirror_start"
     } else if s(before, "reattached") != s(&after, "reattached") {
         "mirror_reattach"
+    } else if awaited.is_some()
+        && after.get("sent") != before.get("sent")
+        && after.get("sent").and_then(Value::as_u64) == awaited
+    {
+        "mirror_awaited"
     } else {
         "mirror_job"
     };

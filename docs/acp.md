@@ -157,7 +157,10 @@ words.
   done, and the message that woke a turn only with that turn's first step: when the hook
   runs, the turn isn't there yet (5 seconds later, live). So an Antigravity agent's mirror
   job waits up to 2 minutes for it to be written, before it takes the agent's lock, and
-  what you type in T3 meanwhile isn't held up.
+  what you type in T3 meanwhile isn't held up. A turn that is only a reply (a sub-agent
+  reported, its tests passed) has ended by then: the job sends that turn's run all the
+  same, and the run shows it whole. A job that starts after such a turn was written
+  doesn't wait for another: it finds no turn going on, and sends a catch-up.
 
 How its steps show:
 
@@ -405,7 +408,8 @@ one line and checks nothing.
   review rounds', which the model leaves out.
 - **Antigravity agents** go through the same steps. Their hook is one more way a mirror
   job starts, and their wait for a turn's first step comes before the job holds its
-  lock, writing nothing, so the model is the same. Their tests aren't traced.
+  lock, writing nothing. A job that waited for a turn that ended by the time it was
+  read sends that turn's run: `mirror_awaited`. `tests/test_acp_agy.py` is traced too.
 - **When the mirror changes,** change the model with it: the step its function is, the
   state it reads and writes, and a new property if it promises something new. A trace
   that diverges names the line, the step and the field the model got wrong. A fix is a

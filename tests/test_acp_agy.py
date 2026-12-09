@@ -5,6 +5,8 @@ says the agent works (a command it left running, its wait for news)."""
 
 import json
 import subprocess
+import threading
+import time
 from pathlib import Path
 
 from support import setUpModule, tearDownModule  # noqa: F401
@@ -86,19 +88,46 @@ class AgyMirrorTest(AcpTest):
         """Its command in the background keeps Rex at working, so only the hook says the
         next turn began, once the command's end woke it; a later model call of that turn
         sends nothing."""
-        tid, blk = self.agy_worker()
-        self.conversation(CONV, typed(10, "Coordinator: run the tests"), run(11, "cargo test"))
-        self.bp("_event", blk, "working", "", "")
+        tid, blk, worktree = self.waiting_on_its_tests()
         self.assertEqual(len(self.sends()), 1)
-        self.conversation(CONV, ran(12, "Tool is running as a background task with task id: c/task-12", status="RUNNING"),
-                          said(13, "Waiting for the tests."))
-        self.run_prompt(f"[bullpen {tid}] coordinator: run the tests")
         self.conversation(CONV, woke(20, "[Message] sender=c/task-12 content=Task finished"), run(21, "git status"))
-        worktree = self.show(tid)["worktree"]
         self.turn_began(worktree, "bullpen-worker-stop", blk)
         self.assertEqual(self.sends()[1:], [f"[bullpen {tid}] itself"])
         self.turn_began(worktree, "bullpen-worker-stop", blk, number=1)
         self.assertEqual(len(self.sends()), 2)
+
+    def waiting_on_its_tests(self):
+        tid, blk = self.agy_worker()
+        self.conversation(CONV, typed(10, "Coordinator: run the tests"), run(11, "cargo test"))
+        self.bp("_event", blk, "working", "", "")
+        self.conversation(CONV, ran(12, "Tool is running as a background task with task id: c/task-12", status="RUNNING"),
+                          said(13, "Waiting for the tests."))
+        self.run_prompt(f"[bullpen {tid}] coordinator: run the tests")
+        return tid, blk, self.show(tid)["worktree"]
+
+    def test_a_woken_turn_that_only_replies_is_a_run_of_its_own(self):
+        """Antigravity writes the message that woke it with its first step, after the hook
+        ran: here its only one, so the turn has ended by the time the job reads it."""
+        tid, blk, worktree = self.waiting_on_its_tests()
+        later = threading.Timer(2, self.conversation, (CONV, woke(20, "[Message] sender=c/task-12 content=Task finished"),
+                                                       said(21, "Tests passed.")))
+        later.start()
+        self.turn_began(worktree, "bullpen-worker-stop", blk)
+        later.join()
+        self.assertEqual(self.sends()[1:], [f"[bullpen {tid}] itself"])
+        self.assertEqual(self.run_prompt(f"[bullpen {tid}] itself"), ["Tests passed."])
+        self.bp("_mirror", "--all")
+        self.assertEqual(len(self.sends()), 2, "nothing more to catch up")
+
+    def test_a_job_that_starts_after_the_woken_turn_ended_doesnt_wait_for_another(self):
+        tid, blk, worktree = self.waiting_on_its_tests()
+        self.conversation(CONV, woke(20, "[Message] sender=c/task-12 content=Task finished"), said(21, "Tests passed."))
+        began = time.monotonic()
+        self.turn_began(worktree, "bullpen-worker-stop", blk)
+        self.assertLess(time.monotonic() - began, 30)
+        self.assertEqual(len(self.sends()), 2)
+        self.assertEqual(self.run_prompt(self.sends()[1]), ["_Caught up: 1 turn ran in Rex while T3 was away._",
+                                                            "Tests passed."])
 
     def test_an_antigravity_coordinators_turn_its_news_woke_gets_a_run_from_the_turn_hook(self):
         tid, _ = self.agy_worker()

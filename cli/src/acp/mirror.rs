@@ -5,6 +5,8 @@
 //! ID ROOT]"`), or sends that attach again to a thread no session was bound to, at most
 //! once an hour (`reattached`), then sends `[bullpen ID] who: first line` once for the turn
 //! going on, or, with none going on and turns T3 hasn't seen, `[bullpen catch-up ID: …]`.
+//! An Antigravity agent's job, at its turn's start, first waits for the turn to be written
+//! (`await_turn`), and sends its run even if it has ended by then.
 //! `_mirror --all` does that for every agent of every repo with `t3_view` on, when
 //! `bullpen acp` starts (T3 is back: its provider check alone starts it every 5 minutes),
 //! at most once a minute. When T3 isn't running, `t3` fails and nothing more is done: the cursor stays
@@ -165,33 +167,51 @@ pub fn mirror(repo: &Repo, id: &str, homes: &Homes, working: bool) {
     if a.ended {
         return;
     }
-    if working && a.agy.is_some() {
-        await_turn(repo, &a, homes);
-    }
+    let awaited = match working && a.agy.is_some() {
+        true => await_turn(repo, &a, homes),
+        false => None,
+    };
     let Some(_held) = map::hold(repo, id) else {
         return;
     };
     let before = map::entry(repo, id);
     if !tidy::done_with(&before) {
-        held(repo, &a, homes, working);
-        super::spock::mirrored(repo, id, &before, homes);
+        held(repo, &a, homes, working, awaited);
+        super::spock::mirrored(repo, id, &before, homes, awaited);
     }
 }
 
-fn await_turn(repo: &Repo, a: &Agent, homes: &Homes) {
-    let Some(path) = a.transcript(homes) else {
-        return;
-    };
-    let mut r = Reader::new(&path, Cursor::of(&map::entry(repo, &a.id)).in_file(&path));
+fn await_turn(repo: &Repo, a: &Agent, homes: &Homes) -> Option<u64> {
+    let path = a.transcript(homes)?;
+    let e = map::entry(repo, &a.id);
+    let mut r = Reader::new(&path, Cursor::of(&e).in_file(&path));
     let _ = r.read();
+    if r.split().1.is_none() && unsent(&e, &r).is_some() {
+        return None;
+    }
     let (had, until) = (r.turns.len(), Instant::now() + AGY_TURN_WAIT);
     while r.split().1.is_none() && r.turns.len() == had && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(300));
         let _ = r.read();
     }
+    match r.split().1 {
+        None if r.turns.len() > had => unsent(&e, &r),
+        _ => None,
+    }
 }
 
-pub fn held(repo: &Repo, a: &Agent, homes: &Homes, working: bool) -> bool {
+fn last_starts(r: &Reader) -> u64 {
+    let (done, _) = r.split();
+    done.len().checked_sub(2).and_then(|n| done[n].end).unwrap_or(r.from)
+}
+
+fn unsent(e: &Obj, r: &Reader) -> Option<u64> {
+    let starts = last_starts(r);
+    let sent = s(e, "sent_in") == r.path.display().to_string() && e.get("sent").and_then(Value::as_u64) == Some(starts);
+    (!r.split().0.is_empty() && !sent).then_some(starts)
+}
+
+pub fn held(repo: &Repo, a: &Agent, homes: &Homes, working: bool, awaited: Option<u64>) -> bool {
     let id = a.id.as_str();
     let path = a.transcript(homes);
     let e = map::entry(repo, id);
@@ -204,18 +224,18 @@ pub fn held(repo: &Repo, a: &Agent, homes: &Homes, working: bool) -> bool {
         let _ = r.read();
     }
     let covers = r.as_ref().map(|r| (r.path.display().to_string(), r.ended_at()));
-    let made = if s(&e, "thread").is_empty() {
-        start(repo, a, covers)
+    let (made, awaited) = if s(&e, "thread").is_empty() {
+        (start(repo, a, covers), None)
     } else if unbound(&e) && attach_due(&e) {
-        reattach(repo, a, &e, covers)
+        (reattach(repo, a, &e, covers), None)
     } else {
-        Some(())
+        (Some(()), awaited)
     };
     if made.is_none() {
         return false;
     }
     let sent = match (path, r) {
-        (Some(path), Some(r)) => turn(repo, id, &path, r, working),
+        (Some(path), Some(r)) => turn(repo, id, &path, r, working, awaited),
         _ => false,
     };
     let reviewed = review(repo, id);
@@ -223,9 +243,14 @@ pub fn held(repo: &Repo, a: &Agent, homes: &Homes, working: bool) -> bool {
     reviewed || asked || sent
 }
 
-fn turn(repo: &Repo, id: &str, path: &Path, mut r: Reader, working: bool) -> bool {
+fn turn(repo: &Repo, id: &str, path: &Path, mut r: Reader, working: bool, awaited: Option<u64>) -> bool {
     let e = map::entry(repo, id);
-    let until = Instant::now() + if working { TURN_WAIT } else { Duration::ZERO };
+    let until = Instant::now()
+        + if working && awaited.is_none() {
+            TURN_WAIT
+        } else {
+            Duration::ZERO
+        };
     while r.split().1.is_none() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(300));
         let _ = r.read();
@@ -233,8 +258,14 @@ fn turn(repo: &Repo, id: &str, path: &Path, mut r: Reader, working: bool) -> boo
     let thread = s(&e, "thread");
     let (done, open) = r.split();
     let here = path.display().to_string();
-    if let Some(turn) = open {
-        let starts = r.ended_at();
+    let ended = done
+        .last()
+        .filter(|_| open.is_none() && awaited == Some(last_starts(&r)));
+    let run = match open {
+        Some(turn) => Some((r.ended_at(), turn)),
+        None => ended.map(|turn| (last_starts(&r), turn)),
+    };
+    if let Some((starts, turn)) = run {
         if s(&e, "sent_in") == here && e.get("sent").and_then(Value::as_u64) == Some(starts) {
             return false;
         }
