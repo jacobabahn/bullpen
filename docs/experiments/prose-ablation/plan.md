@@ -294,3 +294,16 @@ Made after the first replicates started, before any grading:
   worker that asked `rex config --help` got no help, as it would have from a real `rex`
   with no server. This held for all 12 alike; changing it mid-run would have made them
   differ.
+
+Made during grading (the label key still closed):
+
+- **The judge's transcript leaves out the brief.** The first stripped transcripts still held
+  the output of the worker's `cat` of its brief, which shows the condition's text. Every call
+  that names the brief now shows only "[left out: reads the brief…]". The commit-message
+  filter was fixed too: it had missed `-qm` and `-m "$(cat <<EOF …)"`. All 12 were stripped
+  again before the judge saw any.
+- **One judge call failed on its input.** On r08 the judge gave no grade nine times. Its file
+  viewer took `transcript.md` for binary: it held 1,285 terminal control characters from a
+  test's output. Those characters were taken out of that one file, and r08 was judged again
+  with the same prompt. One try in between added a hint to use the file viewer; its grade
+  was replaced by the clean run's.
