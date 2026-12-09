@@ -143,11 +143,12 @@ Tasks that waited on the accepted one start by themselves (see
 
 ## Sub-agents
 
-While a working task's worker has sub-agents running (Claude Code's Agent tool, see
-[Sub-agents](subagents.md)), the board shows them as bullpen web does, read the same way:
-from the worker's transcript, by core's `chat/keeper.rs`, each time the board reads the
-tasks (once a second and on each change), from where it last read it, and each sub-agent's
-own transcript only when that changed. One that ends goes at the next read.
+While a working task's worker has sub-agents running (Claude Code's Agent tool, or
+Antigravity's `invoke_subagent`; see [Sub-agents](subagents.md)), the board shows them as
+bullpen web does, read the same way: from the worker's transcript, by core's
+`chat/keeper.rs`, each time the board reads the tasks (once a second and on each change),
+from where it last read it, and each sub-agent's own transcript only when that changed.
+One that ends goes at the next read.
 
 - **The badge.** Their count takes the task's age's place at the right of its row: `↳2`
   dim on the text board, and on the image plain, as an age is (a small hooked arrow and

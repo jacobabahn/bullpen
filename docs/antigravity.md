@@ -25,7 +25,8 @@ it to a command that doesn't have it. To have it ask, put your own command in
 ## What has been tried
 
 One task has been run live, its worker and first-round review, in 25 minutes, with no
-stall. Nothing else has been tried with a running `agy`:
+stall. A worker's sub-agents have been read from running `agy` 1.5.27 conversations
+([Sub-agents](#sub-agents)). Nothing else has been tried with a running `agy`:
 
 - a second round, or any message typed to its worker;
 - `resume`, and a hand-back to a worker whose pane is gone;
@@ -93,7 +94,44 @@ does: the watcher, the board, `check`, a worker's end of turn and `stuck_after` 
 | The usage limit | Is Claude's: it doesn't hold Antigravity's workers, and a limit of Antigravity's own isn't read. |
 | `bullpen web`'s chat | Its conversations are read from `~/.gemini/antigravity-cli/brain` (or `$ANTIGRAVITY_APP_DATA_DIR/brain`): by the ID recorded, else by their opening words. The chief's too. |
 | Answering the chief | As with Claude Code: at a turn's end (its Stop hook, `_agy_stop`, with `news` at `wake`; else the watcher's word that its pane went idle) its answer to a `Chief: ` message is read from its conversation, the one recorded or the newest that opens with its words, and the chief hears it. One quiet for 10 minutes on the message is reminded once to answer with `say --chief` ([The chief: What comes back](chief.md#what-comes-back)). |
+| A worker's sub-agents | Shown on the page, the desktop app, the board and its capsule, as Claude Code's are, from its `invoke_subagent` calls ([Sub-agents](#sub-agents)). |
 | The chief | Works: its guide in its first message, a changed guide with its next news, its file-writing tools refused by a hook, its acts held to the same safeguards, its news by `chief news --wait` (else typed by the watcher), its chat on Mission. `chief up --here` is refused in an Antigravity pane. |
+
+## Sub-agents
+
+A worker's `invoke_subagent` calls are its sub-agents, each running until its report (or a
+question for its worker) reaches the worker, it's killed, or Antigravity restarts:
+[Sub-agents: An Antigravity worker](subagents.md#an-antigravity-worker) says how each is
+read.
+
+**What was tried.** `agy` 1.5.27 run with `-p` in a scratch folder, its conversation read
+while it ran as a working task's worker's, with the scratch bullpen's own `bullpen web`,
+board and capsule (`_marks`, with the tests' fake `rex`):
+
+- three sub-agents started in one step, which slept 20, 50 and 80 seconds: each surface
+  showed "3 agents" with their roles, then what each did ("Sleep for 50 seconds"), then 2,
+  1 and none, each as its report came;
+- one killed by `manage_subagents`, and one that asked its worker a question, was
+  answered with `send_message`, and reported: read from the conversation they left, and
+  checked by the tests with it ([the fixtures](../core/src/chat/tests/fixtures/agy-1.5.27/));
+- 1.5.13's conversations of three research sub-agents, from November, read the same way;
+  the records are the same but for the result's times written twice.
+
+A worker started by bullpen in a pane, in its interactive screen, hasn't run sub-agents:
+the conversation it writes is the same.
+
+**What Antigravity doesn't give.**
+
+- **No timeout.** Nothing in a conversation says a sub-agent timed out, and `agy`'s
+  sub-agent states are only `SUBAGENT_STATE_ALIVE` and `SUBAGENT_STATE_KILLED` (looked for
+  in the program and its changelog): one that finished stays `ALIVE`. A `run_command`'s
+  `NotificationTimeoutSeconds`, and `default_subagent_interaction_timeout_seconds` (60, how
+  long a sub-agent's permission request or question waits), end no sub-agent. Bullpen takes one as gone
+  only when its conversation hasn't been written for 15 minutes, as for Claude Code.
+- **No time of its own.** `agy` counts a sub-agent's time on its own screen, and no file
+  has it: bullpen counts from its `invoke_subagent` call.
+- **Messages from you.** One you send a sub-agent yourself (`@<sub-agent> ...` in its
+  screen) isn't in the worker's conversation: the sub-agent works again without showing.
 
 ## News by wake
 

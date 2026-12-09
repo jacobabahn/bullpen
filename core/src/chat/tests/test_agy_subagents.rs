@@ -25,8 +25,6 @@ fn step(line: &str) -> u64 {
         .unwrap()
 }
 
-/// A brain folder whose conversations are a recording's, each written up to a step as
-/// the test goes.
 struct Brain {
     env: Env,
     from: PathBuf,

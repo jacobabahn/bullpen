@@ -329,7 +329,6 @@ impl Followed {
     }
 }
 
-/// A file's last TAIL_BYTES, from its first whole line.
 fn tail(file: &Path, len: u64) -> Option<String> {
     let mut f = File::open(file).ok()?;
     let from = len.saturating_sub(TAIL_BYTES);

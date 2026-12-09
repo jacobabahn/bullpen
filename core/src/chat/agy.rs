@@ -54,7 +54,6 @@ pub fn find(
     }
 }
 
-/// Is this file a conversation's transcript, in its `.system_generated/logs`?
 pub fn is_transcript(path: &Path) -> bool {
     path.parent()
         .is_some_and(|logs| logs.ends_with(".system_generated/logs"))

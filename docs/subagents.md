@@ -1,7 +1,7 @@
 # Sub-agents in bullpen web
 
 A worker may hand parts of its task to sub-agents: Claude Code's Agent tool (Task, in
-older versions). While a working task has some running, [bullpen web](web.md)'s sidebar
+older versions), or Antigravity's `invoke_subagent` ([below](#an-antigravity-worker)). While a working task has some running, [bullpen web](web.md)'s sidebar
 shows them on its row, and they go when they end. The board shows them too, in both its
 looks ([board.md](board.md#sub-agents)), read the same way.
 
@@ -59,7 +59,8 @@ some running: `[{id, role, kind, at, doing}]`, its call's ID, its description, i
 `web/src/subagents.rs` adds them as the snapshot is read (once a second, and after a
 change in bullpen's state). `core/src/chat/keeper.rs` keeps each working task's place in
 its worker's transcript between reads, for the snapshot and for the board, and
-`core/src/chat/subagents.rs` reads Claude Code's own files:
+`core/src/chat/subagents.rs` reads Claude Code's own files (an Antigravity worker's are
+[below](#an-antigravity-worker)):
 
 - **The worker's transcript**, found as [its chat](web.md#chats) is (the session bullpen
   recorded, else the newest with its name), read on from where it was last read. An
@@ -85,7 +86,40 @@ A worker's [capsule](settings.md#where-panes-live) counts them too, in its label
 ("bullpen: BP-3 · 2 agents"): `_marks` reads the same way, on from where its last run
 stopped, which `marks.json` in bullpen's state folder keeps between runs.
 
-Not shown: a reviewer's or a coordinator's sub-agents, a sub-agent's own sub-agents, and
-an Antigravity worker's (it has no Agent tool). A finished background sub-agent that its
-worker sends another message to (SendMessage) runs again without a new call, and isn't
-shown again.
+Not shown: a reviewer's or a coordinator's sub-agents, and a sub-agent's own sub-agents.
+A finished background sub-agent that its worker sends another message to (SendMessage)
+runs again without a new call, and isn't shown again.
+
+## An Antigravity worker
+
+An [Antigravity](antigravity.md) worker's sub-agents show the same on the page, the
+desktop app, the board and its capsule, in the same `agents` (its call's ID is
+`step-<n>-<k>`, the step that made it and its place there). `core/src/chat/agy_subagents.rs`
+reads its conversation (found as [its chat](web.md#chats) is, in
+`~/.gemini/antigravity-cli/brain`) with the chat's own reader of Antigravity's records,
+as checked against `agy` 1.5.27 and 1.5.13:
+
+- **An `invoke_subagent` call** starts one, with its `Role` as its role (else its
+  `TypeName`) and its `TypeName` (`self`, `research`, ...) as its kind, from the call's
+  time. Several in one step start together.
+- **The call's result** names the sub-agent's own conversation: `Created the following
+  subagent:` and a JSON object with its `conversationId`. Results come in their calls'
+  order, as everywhere in an Antigravity conversation. A failed one ends it.
+- **What it does now** is the latest tool call in that conversation's transcript, in the
+  same brain folder, from its last 64 KB, in the chat's words (a `run_command`'s
+  `toolSummary`, "Sleep for 80 seconds").
+- **Its end.** A sub-agent reports with `send_message`, which reaches its worker as a
+  system message from it (`[Message] ... sender=<its conversation ID> ...`): that ends it.
+  So does a question it sends its worker, as it waits for the answer; the worker's
+  `send_message` to it starts it again, with its first start's time. `manage_subagents`
+  ends the ones it kills (`kill` with their IDs, or `kill_all`), and so does
+  `SUBAGENT_STATE_KILLED` in its `<conversation ID>.json` in the worker's
+  `.system_generated/subagents/`, however it was killed. Antigravity's notice that "All
+  your subagents and background tasks have been stopped due to server restart" ends them
+  all.
+- **One that went without a word**, as with Claude Code: its transcript not written for 15
+  minutes. A sub-agent's turn ends while it waits on a command of its own in the
+  background (`sleep 600` writes nothing for ten minutes): one waiting over 15 minutes
+  drops off, and comes back with its next step.
+
+What isn't read, and why, is in [Antigravity](antigravity.md#sub-agents).

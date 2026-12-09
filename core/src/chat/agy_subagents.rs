@@ -147,7 +147,6 @@ impl Launches {
     }
 }
 
-/// The conversation an `invoke_subagent` result names.
 fn created(text: &str) -> Option<String> {
     let rest = text.trim_start().strip_prefix(CREATED)?;
     let mut values = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
@@ -155,20 +154,17 @@ fn created(text: &str) -> Option<String> {
     (!id.is_empty()).then_some(id)
 }
 
-/// Who a system message is from: `[Message] timestamp=... sender=<conversation ID> ...`.
 fn sender(content: &str) -> Option<&str> {
     let (_, header) = content.split_once("[Message] ")?;
     let header = header.split(" content=").next()?.lines().next()?;
     header.split(' ').find_map(|w| w.strip_prefix("sender="))
 }
 
-/// A sub-agent's own transcript, in the same brain folder as its agent's.
 pub fn transcript_of(agents: &Path, agent: &str) -> Option<PathBuf> {
     let brain = agents.ancestors().nth(4)?;
     agy::transcript(&brain.join(agent))
 }
 
-/// Whether Antigravity says the sub-agent was killed, in its agent's `subagents/` folder.
 pub fn killed(agents: &Path, agent: &str) -> bool {
     let Some(generated) = agents.parent().and_then(Path::parent) else {
         return false;
@@ -180,7 +176,6 @@ pub fn killed(agents: &Path, agent: &str) -> bool {
         .is_some_and(|v| str_at(&v, "state") == KILLED)
 }
 
-/// What the latest call in these lines of a sub-agent's transcript does, in the chat's words.
 pub fn latest_call<'a>(lines: impl Iterator<Item = &'a str>) -> Option<String> {
     let calls = lines.filter(|l| l.contains("\"tool_calls\"")).flat_map(parse);
     let last = calls
