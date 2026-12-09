@@ -26,6 +26,11 @@ fn each_marker_is_read_bare_or_in_t3s_wrapping() {
     assert_eq!(r, "[bullpen ready BP-902: ask 2]");
     assert_eq!(read(&wrapped(&r)), Marker::Ready("BP-902".into(), 2));
     assert_eq!(read("[bullpen ready BP-902: ask]"), Marker::Typed);
+    assert_eq!(handoff("c1", &["claude", "agy", "claude"]), "[bullpen handoff c1: claude to agy to claude]");
+    let h = handoff("c1", &["claude", "agy"]);
+    assert_eq!(h, "[bullpen handoff c1: claude to agy]");
+    assert_eq!(read(&wrapped(&h)), Marker::Handoff("c1".into()));
+    assert_eq!(read("[bullpen handoff: claude to agy]"), Marker::Typed);
 }
 
 #[test]

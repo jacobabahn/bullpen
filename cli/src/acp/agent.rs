@@ -81,6 +81,15 @@ pub fn named(repo: &Repo, id: &str) -> Option<Agent> {
 }
 
 impl Agent {
+    pub fn in_conversation(&self, repo: &Repo, chat: &str, agy: bool) -> Agent {
+        Agent {
+            chat: chat.into(),
+            since: None,
+            agy: agy.then(|| repo.dir.clone()),
+            ..self.clone()
+        }
+    }
+
     pub fn pane(&self, repo: &Repo) -> Option<crate::host::Agent> {
         let pane = match self.whose {
             chat::Agent::Chief => return super::chief::pane(repo),

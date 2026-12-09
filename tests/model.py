@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The model check of bullpen acp's T3 mirror (docs/acp.md, Model check): `spock check` of
-cli/src/acp/spock/'s models (a worker's mirror, and the chief's asks), then the acp tests (Antigravity's and a worker's start too) run with their step traces on and `spock trace` of
+cli/src/acp/spock/'s models (a worker's mirror, the chief's asks, and a coordinator's thread across handoffs), then the acp tests (Antigravity's and a worker's start too) run with their step traces on and `spock trace` of
 each trace against the code's model. `tests/run.py --changed` runs it when cli/src/acp/
 changed; by hand:
 
@@ -19,6 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MODEL = ROOT / "cli" / "src" / "acp" / "spock"
+MODELS = ["acp_mirror.spock", "chief_asks.spock", "acp_handoff.spock"]
 
 
 def version(path):
@@ -35,7 +36,7 @@ def spock():
 
 def check(program):
     """`spock check` of the model: each model against what it expects."""
-    p = subprocess.run([program, "check", "acp_mirror.spock", "chief_asks.spock", "--quiet"], cwd=MODEL, text=True,
+    p = subprocess.run([program, "check", *MODELS, "--quiet"], cwd=MODEL, text=True,
                        capture_output=True)
     return p.returncode == 0, (p.stdout + p.stderr).strip()
 

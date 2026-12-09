@@ -15,7 +15,8 @@
 //! line: T3 shows the run's message, which quotes it. A send that finds no turn waits
 //! `grace` for one to start. A turn the transcript never shows ending (a pane closed
 //! mid-turn) ends once the agent's Stop hook noted an end after the run began and the
-//! transcript stayed quiet for `quiet`.
+//! transcript stayed quiet for `quiet`. A coordinator's handoff the thread hasn't shown
+//! comes first in any of them (handoff.rs).
 
 use super::agent::{self, Agent, Homes};
 use super::map::{self, Cursor};
@@ -164,15 +165,11 @@ impl Run<'_> {
         r
     }
 
-    fn advance(&self, id: &str, path: &Path, offset: u64) {
-        let to = Cursor {
-            transcript: path.to_path_buf(),
-            offset,
-        };
-        map::advance(self.repo, id, &to);
+    pub fn advance(&self, id: &str, path: &Path, offset: u64) {
+        map::advance(self.repo, id, &Cursor::at(path, offset));
     }
 
-    fn missed(&mut self, t: &Turn) {
+    pub fn missed(&mut self, t: &Turn) {
         let short = t.items.len() > TURN_ITEMS;
         let last_said = t.items.iter().rposition(|i| matches!(i.kind, Kind::Said { .. }));
         for (n, item) in t.items.iter().enumerate() {
@@ -194,6 +191,7 @@ pub fn attach(run: &mut Run, id: &str) -> Stop {
         return Stop::EndTurn;
     };
     map::bind(run.repo, id, run.session);
+    super::handoff::flush(run, id);
     let Some(path) = run.transcript(&a, false) else {
         run.note(
             "attached",
@@ -242,9 +240,14 @@ pub fn catch_up(run: &mut Run, id: &str) -> Stop {
     let Some(a) = run.agent(id) else {
         return Stop::EndTurn;
     };
+    let handed = super::handoff::flush(run, id);
     let path = run.transcript(&a, false);
     let r = path.as_deref().map(|p| run.from_cursor(id, p));
     let done = r.as_ref().map_or(&[][..], |r| r.split().0);
+    if done.is_empty() && handed {
+        run.traced(id, "t3_run");
+        return Stop::EndTurn;
+    }
     if done.is_empty() {
         run.note("caught-up", "_Nothing missed._");
         run.traced(id, "t3_run");
@@ -281,6 +284,7 @@ pub fn live(run: &mut Run, a: &Agent, typed: bool) -> Stop {
             run.traced(id, action);
         }
     };
+    super::handoff::flush(run, id);
     let Some(path) = run.transcript(a, true) else {
         run.note("nothing", "_Nothing to show yet: it has no conversation._");
         traced(run, "t3_run");
@@ -408,7 +412,7 @@ fn one_line(item: &Item) -> bool {
     text.trim().lines().count() <= 1
 }
 
-fn turns(n: usize) -> String {
+pub fn turns(n: usize) -> String {
     match n {
         1 => "1 turn".into(),
         n => format!("{n} turns"),

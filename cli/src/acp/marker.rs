@@ -5,9 +5,11 @@
 //! line>` mirrors the agent's turn, `[bullpen catch-up BP-902: 3 turns since 14:02]` shows
 //! the turns T3 missed, `[bullpen review BP-902: round 2]` shows a task's review, and
 //! `[bullpen ready BP-902: ask 2]` asks what to do with a ready task, its second
-//! readiness (ready.rs), and `[bullpen ask chief: A3]` asks the person the chief's ask A3
-//! (chief.rs): the chief is an agent too, `chief`. A prompt with none is what the person typed in T3 (`words`). T3
-//! wraps a thread's first prompt in its own instructions, with the message itself in
+//! readiness (ready.rs), `[bullpen ask chief: A3]` asks the person the chief's ask A3
+//! (chief.rs): the chief is an agent too, `chief`; and `[bullpen handoff c1: claude to agy]`
+//! shows a coordinator handed to another agent (handoff.rs). A prompt with none is what the
+//! person typed in T3 (`words`). T3 wraps a thread's first prompt in its own instructions,
+//! with the message itself in
 //! `<user_request>`, and one sent with its tools after a line saying so (`[T3 Code: …]`);
 //! a later one typed in the thread comes as it is.
 
@@ -21,6 +23,7 @@ pub enum Marker {
     Review(String),
     Ready(String, u64),
     Ask(String),
+    Handoff(String),
     Typed,
 }
 
@@ -37,6 +40,7 @@ pub fn read(prompt: &str) -> Marker {
         Some("attach") => named(words.get(1)).map_or(Marker::Typed, Marker::Attach),
         Some("catch-up") => named(words.get(1)).map_or(Marker::Typed, Marker::CatchUp),
         Some("review") => named(words.get(1)).map_or(Marker::Typed, Marker::Review),
+        Some("handoff") => named(words.get(1)).map_or(Marker::Typed, Marker::Handoff),
         Some("ready") => match (
             named(words.get(1)),
             words.get(2),
@@ -121,6 +125,10 @@ pub fn catch_up(id: &str, turns: usize, since: &str) -> String {
 
 pub fn review(id: &str, round: i64) -> String {
     format!("[bullpen review {id}: round {round}]")
+}
+
+pub fn handoff(id: &str, agents: &[&str]) -> String {
+    format!("[bullpen handoff {id}: {}]", agents.join(" to "))
 }
 
 pub fn ready(id: &str, n: u64) -> String {

@@ -13,6 +13,7 @@ pub mod agent;
 pub mod agy_turn;
 pub mod chief;
 pub mod group;
+pub mod handoff;
 pub mod map;
 pub mod marker;
 pub mod mirror;

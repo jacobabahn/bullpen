@@ -2,7 +2,9 @@
 //! agent with a thread (a task's ID, or a coordinator's), the T3 session `bullpen acp`
 //! bound to it (`session`), its thread (`thread`), and the cursor: the transcript T3 has
 //! seen and how far (`transcript`, `offset`), moved only forward, when a stream ends at a
-//! turn's end. The mirror notes the turn it last sent (`sent`, the offset that turn
+//! turn's end. A coordinator handed to another agent (docs/handoff.md) changes
+//! conversation, and may come back to one it had: the cursor of each conversation it left
+//! is kept (`cursors`, by transcript, the last KEPT), so each goes on from where T3 saw it. The mirror notes the turn it last sent (`sent`, the offset that turn
 //! starts at) and the last catch-up (`caught_up`, the offset it reached), so it sends each
 //! once. Several `bullpen acp` processes and mirror jobs write it at once: each change
 //! reads it again under `t3.lock` and sets only its own fields (ADR 0001). A mirror job
@@ -115,37 +117,80 @@ pub fn bind(repo: &Repo, id: &str, session: &str) {
     change(repo, id, |e| _ = e.insert("session".into(), json!(session)));
 }
 
+const KEPT: usize = 8;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cursor {
     pub transcript: PathBuf,
     pub offset: u64,
+    pub kept: Vec<(PathBuf, u64)>,
 }
 
 impl Cursor {
     pub fn of(entry: &Obj) -> Cursor {
+        let kept = entry.get("cursors").and_then(Value::as_object).into_iter().flatten();
         Cursor {
             transcript: PathBuf::from(s(entry, "transcript")),
             offset: entry.get("offset").and_then(Value::as_u64).unwrap_or(0),
+            kept: kept.filter_map(|(p, o)| Some((PathBuf::from(p), o.as_u64()?))).collect(),
         }
     }
 
-    pub fn in_file(&self, transcript: &Path) -> u64 {
-        if self.transcript == transcript {
-            self.offset
-        } else {
-            0
+    pub fn at(transcript: &Path, offset: u64) -> Cursor {
+        Cursor {
+            transcript: transcript.to_path_buf(),
+            offset,
+            kept: vec![],
         }
+    }
+
+    pub fn known(&self, transcript: &Path) -> Option<u64> {
+        if self.transcript == transcript {
+            return Some(self.offset);
+        }
+        self.kept.iter().find(|(p, _)| p == transcript).map(|(_, o)| *o)
+    }
+
+    pub fn in_file(&self, transcript: &Path) -> u64 {
+        self.known(transcript).unwrap_or(0)
     }
 }
 
 pub fn advance(repo: &Repo, id: &str, to: &Cursor) {
+    change(repo, id, |e| moved(e, to));
+}
+
+fn moved(e: &mut Obj, to: &Cursor) {
+    let was = Cursor::of(e);
+    if was.known(&to.transcript).is_some_and(|at| at >= to.offset) {
+        return;
+    }
+    let mut kept = e.get("cursors").and_then(Value::as_object).cloned().unwrap_or_default();
+    if !was.transcript.as_os_str().is_empty() && was.transcript != to.transcript {
+        let key = was.transcript.display().to_string();
+        kept.shift_remove(&key);
+        kept.insert(key, json!(was.offset));
+    }
+    kept.shift_remove(&to.transcript.display().to_string());
+    while kept.len() > KEPT {
+        let Some(oldest) = kept.keys().next().cloned() else {
+            break;
+        };
+        kept.shift_remove(&oldest);
+    }
+    match kept.is_empty() {
+        true => _ = e.shift_remove("cursors"),
+        false => _ = e.insert("cursors".into(), Value::Object(kept)),
+    }
+    e.insert("transcript".into(), json!(to.transcript.display().to_string()));
+    e.insert("offset".into(), json!(to.offset));
+}
+
+pub fn start_at(repo: &Repo, id: &str, to: &Cursor) {
     change(repo, id, |e| {
-        let was = Cursor::of(e);
-        if was.transcript == to.transcript && was.offset >= to.offset {
-            return;
+        if Cursor::of(e).known(&to.transcript).is_none() {
+            moved(e, to);
         }
-        e.insert("transcript".into(), json!(to.transcript.display().to_string()));
-        e.insert("offset".into(), json!(to.offset));
     });
 }
 

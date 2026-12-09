@@ -1,7 +1,7 @@
 //! `handoff`: swap a coordinator between agents in place (docs/handoff.md). It keeps its
 //! ID, its place in the layout (the new agent's pane is split off the outgoing one, which
 //! then closes), its tasks, news cursor, board, chief routing and T3 thread, all of which go
-//! by the ID. The outgoing agent writes `handoff.md` (graceful), or bullpen does from its
+//! by the ID (its T3 thread shows the handoff: acp/handoff.rs). The outgoing agent writes `handoff.md` (graceful), or bullpen does from its
 //! state (cold: note.rs). The new agent resumes its own conversation of this coordinator
 //! when it had one, told what changed while it was away (away.rs), else starts anew with
 //! the guide and handoff.md.
@@ -227,6 +227,8 @@ fn run(repo: Repo, p: Plan) -> Res<i32> {
         Ok(None) => {}
         Err(e) => said.push(format!("The news hook isn't in place: {e}. See `bullpen doctor`.")),
     }
+    let to_agy = bullpen_core::task::is_antigravity(&cmd);
+    let t3 = crate::acp::handoff::begin(&repo, &p.cid, resume.map(|id| (id, to_agy)));
     let (session, block) = match place(&repo, &old, in_place, &label, &argv) {
         Ok(placed) => placed,
         Err(e) => {
@@ -257,7 +259,7 @@ fn run(repo: Repo, p: Plan) -> Res<i32> {
             json!({"chat": chat.clone().unwrap_or_default(), "cmd": cmd}),
         );
         e.insert("sessions".into(), Value::Object(sessions));
-        e.insert("handoff".into(), how);
+        e.insert("handoff".into(), how.clone());
         match &chat {
             Some(chat) => _ = e.insert("chat".into(), json!(chat)),
             None => _ = e.shift_remove("chat"),
@@ -271,6 +273,9 @@ fn run(repo: Repo, p: Plan) -> Res<i32> {
     unindex_block(&old.id)?;
     index_block(&block, &repo, "coordinator")?;
     repo.save()?;
+    if let Some(begun) = t3 {
+        crate::acp::handoff::noted(begun, &repo, &p.cid, &how, resume.is_some());
+    }
     if in_place {
         rex_close(&old.within, &old.id)?;
     }

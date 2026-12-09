@@ -29,7 +29,9 @@
 //! old verdicts, and a round that ran while T3 was away shows when it's back. A task that
 //! became ready gets `[bullpen ready ID: ask N]` once a readiness (ready.rs). A worker's
 //! new thread joins its coordinator's group (group.rs; the sweep tries again for one
-//! that missed), and an ended task's thread is settled (tidy.rs, `_mirror --settle`,
+//! that missed), a coordinator handed to another agent gets `[bullpen handoff c1: …]`
+//! once, before its new agent's first turn (handoff.rs), and an ended task's thread is
+//! settled (tidy.rs, `_mirror --settle`,
 //! which alone catches a thread marked to settle up); the mirror sends an ended task's
 //! thread nothing. What went wrong is logged in the repo's `t3.log` (`log`), the one its
 //! jobs write to: the sweep's own output goes to the state folder's.
@@ -310,6 +312,7 @@ pub fn held(repo: &Repo, a: &Agent, homes: &Homes, call: Call, awaited: Option<u
     if made.is_none() {
         return false;
     }
+    let handed = super::handoff::send(repo, id, &map::entry(repo, id));
     let sent = match (path, r) {
         (Some(path), Some(r)) => turn(repo, id, &path, r, call, awaited),
         _ => false,
@@ -317,7 +320,7 @@ pub fn held(repo: &Repo, a: &Agent, homes: &Homes, call: Call, awaited: Option<u
     let reviewed = review(repo, id);
     let asked = super::ready::send(repo, id);
     let chief_asked = super::chief::send(repo);
-    reviewed || asked || chief_asked || sent
+    handed || reviewed || asked || chief_asked || sent
 }
 
 fn turn(repo: &Repo, id: &str, path: &Path, mut r: Reader, call: Call, awaited: Option<u64>) -> bool {

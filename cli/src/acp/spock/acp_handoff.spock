@@ -1,0 +1,407 @@
+// A coordinator's T3 thread across handoffs (docs/handoff.md; docs/acp.md, A coordinator's
+// handoff), as cli/src/handoff/mod.rs and cli/src/acp/{handoff,mirror,stream,map}.rs run it.
+//
+// One coordinator, one thread. The coordinator has conversations 0..C (Claude Code's,
+// Antigravity's, a new one for each --fresh), and is on one at a time. A handoff moves it to
+// a new conversation or back to one it had (resumed), between two of its turns: a graceful
+// one waits for its turn to end, and a pane that's gone writes nothing more. Each
+// conversation is turns 0..T, and the thread's cursor in it is a turn count: the turns
+// before it are behind it (acp_mirror.spock has the cursor inside a turn; this one leaves
+// that out). A turn's `era` is how many handoffs came before it began: the thread must show
+// it only after the line of the last of them (`in_order`).
+//
+// T3 is acp_mirror.spock's: one run at a time, later sends queued behind it, and going away
+// ends the run going (its turn left behind the cursor) and keeps what is queued.
+
+const C: Int;
+const T: Int;
+const H: Int;
+const OUTAGES: Int;
+// The fixes the code has: each `without_` model takes one out.
+// handoff::begin holds the coordinator's lock until handoff::noted, so no job sends the new
+// agent's turn before the handoff is noted.
+const NOTED_UNDER_LOCK: Bool;
+// handoff::show shows the outgoing agent's turns the thread hadn't.
+const SHOWS_BEFORE: Bool;
+// ... only up to `upto`, its transcript's length at the handoff.
+const UPTO: Bool;
+// map::Cursor keeps a cursor per conversation (`cursors`).
+const CURSOR_PER_CONVERSATION: Bool;
+// handoff::flush: any run of the coordinator's shows the handoffs pending first, as one sent
+// for the outgoing agent's last turn may run after the handoff and read the new agent's.
+const RUNS_FLUSH: Bool;
+
+type Conv = 0..C;
+type Turn = 0..T;
+
+type Show =
+    | Unseen
+    | Part
+    | Full
+
+type Kind =
+    | Mirror
+    | CatchUp
+    | Handoff
+
+type Going =
+    | Idle
+    | Following { conv: Int, turn: Int }
+
+struct State {
+    // The coordinator: the conversation it's on, how many it has begun, their turns.
+    on: Conv,
+    used: 1..=C,
+    ended: Map<Conv, 0..=T>,
+    open: Map<Conv, Bool>,
+    era: Map<(Conv, Turn), 0..=H>,
+    handoffs: 0..=H,
+    // A handoff made but not yet noted in t3.json (only without NOTED_UNDER_LOCK).
+    noting: Option<(Int, Int)>,
+    // Its entry in t3.json.
+    pending: Seq<(Int, Int)>,
+    handoff_sent: Bool,
+    cur: Map<Conv, 0..=T>,
+    cur_in: Conv,
+    one: 0..=T,
+    sent: Option<(Int, Int)>,
+    caught_up: Option<(Int, Int)>,
+    // A mirror job between its handoff's send and its turn's: whether the first went.
+    job: Option<Bool>,
+    // T3.
+    up: Bool,
+    outages: 0..=OUTAGES,
+    queue: Seq<Kind>,
+    going: Going,
+    // What the thread shows.
+    shown: Map<(Conv, Turn), Show>,
+    lines: 0..=H,
+    dup: Bool,
+    late: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            on: 0,
+            used: 1,
+            ended: { c -> 0 for c: Conv },
+            open: { c -> false for c: Conv },
+            era: { (c, t) -> 0 for c: Conv, t: Turn },
+            handoffs: 0,
+            noting: None,
+            pending: [],
+            handoff_sent: false,
+            cur: { c -> 0 for c: Conv },
+            cur_in: 0,
+            one: 0,
+            sent: None,
+            caught_up: None,
+            job: None,
+            up: true,
+            outages: OUTAGES,
+            queue: [],
+            going: Idle,
+            shown: { (c, t) -> Unseen for c: Conv, t: Turn },
+            lines: 0,
+            dup: false,
+            late: false,
+        }
+    }
+
+    // ---- The cursor (map.rs) ----
+
+    // Cursor::in_file
+    fn at(self, c: Int) -> Int {
+        if CURSOR_PER_CONVERSATION { self.cur[c] } else { if self.cur_in == c { self.one } else { 0 } }
+    }
+
+    // map::advance
+    fn advance(self, c: Int, to: Int) -> State {
+        if CURSOR_PER_CONVERSATION {
+            if to > self.cur[c] { Self { ..self, cur: self.cur.update(c, to) } } else { self }
+        } else {
+            if self.cur_in == c {
+                if to > self.one { Self { ..self, one: to } } else { self }
+            } else {
+                Self { ..self, cur_in: c, one: to }
+            }
+        }
+    }
+
+    fn show_full(self, c: Int, lo: Int, hi: Int) -> State {
+        let again = exists t: Turn { t >= lo && t < hi && self.shown[(c, t)] == Full };
+        let early = exists t: Turn { t >= lo && t < hi && self.era[(c, t)] > self.lines };
+        Self {
+            ..self,
+            shown: { (d, t) -> if d == c && t >= lo && t < hi { Full } else { self.shown[(d, t)] } for d: Conv, t: Turn },
+            dup: self.dup || again,
+            late: self.late || early,
+        }
+    }
+
+    fn done_count(self) -> Int {
+        let lo = self.at(self.on);
+        if self.ended[self.on] > lo { self.ended[self.on] - lo } else { 0 }
+    }
+
+    fn send(self, k: Kind) -> State {
+        Self { ..self, queue: self.queue.push(k) }
+    }
+
+    // ---- The coordinator, in Rex ----
+
+    action start_turn(self) -> State {
+        require !self.open[self.on] && self.ended[self.on] < T;
+        Self {
+            ..self,
+            open: self.open.update(self.on, true),
+            era: self.era.update((self.on, self.ended[self.on]), self.handoffs),
+        }
+    }
+
+    action end_turn(self) -> State {
+        require self.open[self.on];
+        Self {
+            ..self,
+            open: self.open.update(self.on, false),
+            ended: self.ended.update(self.on, self.ended[self.on] + 1),
+        }
+    }
+
+    // ---- `bullpen handoff`: handoff::begin, place, handoff::noted ----
+
+    fn handed(self, to: Int, used: Int) -> State {
+        let h = (self.on, self.ended[self.on]);
+        let s = Self { ..self, on: to, used, handoffs: self.handoffs + 1 };
+        if NOTED_UNDER_LOCK {
+            Self { ..s, pending: s.pending.push(h), handoff_sent: false }
+        } else {
+            Self { ..s, noting: Some(h) }
+        }
+    }
+
+    action handoff(self) -> State {
+        require self.handoffs < H && !self.open[self.on] && self.noting == None;
+        // begin waits for a mirror job holding the coordinator's lock.
+        require !NOTED_UNDER_LOCK || self.job == None;
+        any {
+            if self.used < C { self.handed(self.used, self.used + 1) } else { self },
+            {
+                let to = one_of({ c for c in 0..C if c < self.used && c != self.on });
+                self.handed(to, self.used)
+            },
+        }
+    }
+
+    // handoff::noted, after the new agent is in place, without the lock.
+    action note(self) -> State {
+        require let Some(h) = self.noting;
+        Self { ..self, noting: None, pending: self.pending.push(h), handoff_sent: false }
+    }
+
+    // ---- The mirror job: mirror::held, under the coordinator's lock ----
+
+    // handoff::send
+    action mirror_job(self) -> State {
+        require self.job == None;
+        if self.pending.len() > 0 && !self.handoff_sent {
+            if self.up {
+                Self { ..self.send(Handoff), handoff_sent: true, job: Some(true) }
+            } else {
+                Self { ..self, job: Some(false) }
+            }
+        } else {
+            Self { ..self, job: Some(true) }
+        }
+    }
+
+    // mirror::turn, for the conversation the coordinator is on: also when the handoff's send
+    // failed, and T3 is back meanwhile (the run flushes it: RUNS_FLUSH).
+    action mirror_turn(self) -> State {
+        require let Some(ok) = self.job;
+        let s = Self { ..self, job: None };
+        if !s.up {
+            s
+        } else {
+            let c = s.on;
+            if s.open[c] && s.ended[c] >= s.at(c) {
+                if s.sent == Some((c, s.ended[c])) { s } else { Self { ..s.send(Mirror), sent: Some((c, s.ended[c])) } }
+            } else {
+                if s.done_count() > 0 && s.caught_up != Some((c, s.ended[c])) && s.sent != Some((c, s.ended[c] - 1)) {
+                    Self { ..s.send(CatchUp), caught_up: Some((c, s.ended[c])) }
+                } else {
+                    s
+                }
+            }
+        }
+    }
+
+    // ---- T3 ----
+
+    action t3_away(self) -> State {
+        require self.up && self.outages > 0;
+        Self { ..self, up: false, outages: self.outages - 1, going: Idle, sent: None }
+    }
+
+    action t3_back(self) -> State {
+        require !self.up;
+        Self { ..self, up: true }
+    }
+
+    action t3_run(self) -> State {
+        require self.up && self.going == Idle && self.queue.len() > 0;
+        let k = self.queue.head();
+        let s = Self { ..self, queue: self.queue.tail() };
+        let f = if RUNS_FLUSH { s.run_handoff(s.pending) } else { s };
+        match k {
+            Handoff => s.run_handoff(s.pending),
+            Mirror => f.run_mirror(),
+            CatchUp => f.run_catch_up(),
+        }
+    }
+
+    // handoff::show: each handoff noted, in order: the outgoing agent's turns the thread
+    // hadn't shown, up to `upto`, then its line.
+    fn run_handoff(self, left: Seq<(Int, Int)>) -> State {
+        if left.len() == 0 {
+            Self { ..self, pending: [], handoff_sent: false }
+        } else {
+            let h = left.head();
+            let lo = self.at(h.0);
+            let hi = if UPTO { h.1 } else { self.ended[h.0] };
+            let s = if SHOWS_BEFORE && hi > lo { self.show_full(h.0, lo, hi).advance(h.0, hi) } else { self };
+            Self { ..s, lines: s.lines + 1 }.run_handoff(left.tail())
+        }
+    }
+
+    // stream::live: the missed turns, then follow the open one.
+    fn run_mirror(self) -> State {
+        let c = self.on;
+        let lo = self.at(c);
+        let s = self.show_full(c, lo, self.ended[c]).advance(c, self.ended[c]);
+        if self.open[c] && self.ended[c] >= lo {
+            let t = self.ended[c];
+            Self {
+                ..s,
+                shown: s.shown.update((c, t), if s.shown[(c, t)] == Full { Full } else { Part }),
+                going: Following { conv: c, turn: t },
+                late: s.late || s.era[(c, t)] > s.lines,
+            }
+        } else {
+            s
+        }
+    }
+
+    // stream::catch_up
+    fn run_catch_up(self) -> State {
+        let c = self.on;
+        self.show_full(c, self.at(c), self.ended[c]).advance(c, self.ended[c])
+    }
+
+    action follow_end(self) -> State {
+        require let Following { conv, turn } = self.going;
+        require self.ended[conv] > turn;
+        Self { ..self.show_full(conv, turn, turn + 1), going: Idle }.advance(conv, turn + 1)
+    }
+
+    action next(self) -> State {
+        any {
+            self.start_turn(),
+            self.end_turn(),
+            self.handoff(),
+            self.note(),
+            self.mirror_job(),
+            self.mirror_turn(),
+            self.t3_away(),
+            self.t3_back(),
+            self.t3_run(),
+            self.follow_end(),
+        }
+    }
+
+    // ---- Properties ----
+
+    // No turn is shown whole twice.
+    fn no_turn_twice(self) -> Bool {
+        !self.dup
+    }
+
+    // No turn shows before the line of the handoff before it (`late`, noted as each is
+    // shown, in a run's own order): the thread reads in order.
+    fn in_order(self) -> Bool {
+        !self.late
+    }
+
+    fn all_shown(self) -> Bool {
+        all c: Conv { all t: Turn { t >= self.ended[c] || self.shown[(c, t)] == Full } }
+    }
+
+    // Once it all settles, every turn that ended, in every conversation, is in the thread
+    // whole, and so is every handoff's line.
+    fn everything_shown() -> Temporal {
+        eventually(always(|s: State| s.all_shown() && s.lines == s.handoffs))
+    }
+}
+
+// The code as it is.
+model fixed {
+    const C = 3;
+    const T = 2;
+    const H = 2;
+    const OUTAGES = 1;
+    const NOTED_UNDER_LOCK = true;
+    const SHOWS_BEFORE = true;
+    const UPTO = true;
+    const CURSOR_PER_CONVERSATION = true;
+    const RUNS_FLUSH = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::no_turn_twice, State::in_order];
+    properties = [State::everything_shown];
+    fairness = [
+        weakly_fair(State::note),
+        weakly_fair(State::mirror_job),
+        weakly_fair(State::mirror_turn),
+        weakly_fair(State::t3_back),
+        weakly_fair(State::t3_run),
+        weakly_fair(State::follow_end),
+    ];
+    deadlock = false;
+}
+
+// Each fix taken out breaks what it fixed.
+model without_lock {
+    ..fixed;
+    const NOTED_UNDER_LOCK = false;
+    properties = [];
+    expect = invariant(State::in_order);
+}
+
+model without_shows_before {
+    ..fixed;
+    const SHOWS_BEFORE = false;
+    invariants = [];
+    expect = property(State::everything_shown);
+}
+
+model without_upto {
+    ..fixed;
+    const UPTO = false;
+    properties = [];
+    expect = invariant(State::in_order);
+}
+
+model without_cursor_per_conversation {
+    ..fixed;
+    const CURSOR_PER_CONVERSATION = false;
+    properties = [];
+    expect = invariant(State::no_turn_twice);
+}
+
+model without_runs_flush {
+    ..fixed;
+    const RUNS_FLUSH = false;
+    properties = [];
+    expect = invariant(State::in_order);
+}
