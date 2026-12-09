@@ -108,6 +108,7 @@ def sandbox_env(d, board):
     s, fake = d / "sandbox", d / "sandbox" / "fake"
     env = {k: v for k, v in BASE_ENV.items() if k in KEPT or k.startswith("LC_")}
     env.update({
+        "BULLPEN_VERIFY_DIR": str(BASE),
         MARK: str(d), "BULLPEN_STATE": str(s / "state"), "XDG_CONFIG_HOME": str(s / "xdg"), "HOME": str(s / "home"),
         "BULLPEN_REX": str(fake / "rex"), "BULLPEN_GH": str(fake / "gh"), "BULLPEN_T3": str(fake / "t3"),
         "BULLPEN_BOARD": str(board), "BULLPEN_NO_BUILD": "1", "FAKE_DIR": str(fake), "REX_BLOCK": "me",
@@ -268,16 +269,24 @@ def cmd_web(a):
         die("bullpen web is running in this run already")
     m["procs"] = [p for p in m["procs"] if p["name"] not in ("web", "proxy") or alive_pid(p["pid"])]
     save_meta(d, m)
+    stop(d, ("proxy",))
+    m = meta(d)
     port = free_port()
     bp(m, "config", "--global", "--web-users", LOGIN, "--web-host", "127.0.0.1", "--web-port", str(port))
     sock = Path(m["env"]["BULLPEN_STATE"]) / "web.sock"
+    sock.unlink(missing_ok=True)
+    out = d / "sandbox" / "web.out"
     web = spawn(d, "web", [str(BULLPEN), "web"])
-    wait_for(sock.exists, 20, f"bullpen web's socket ({sock})", web, d / "sandbox" / "web.out")
+    wait_for(sock.exists, 20, f"bullpen web's socket ({sock})", web, out)
     spawn(d, "proxy", [sys.executable, str(Path(__file__).resolve()), "_proxy", str(sock), str(port)])
     m = meta(d)
     m["web"] = {"port": port, "url": f"http://127.0.0.1:{port}/", "socket": str(sock)}
     save_meta(d, m)
-    wait_for(lambda: page_answers(port), 20, f"the page on port {port}")
+    try:
+        wait_for(lambda: page_answers(port), 20, f"the page on port {port}", web, out)
+    except SystemExit:
+        stop(d, ("proxy",))
+        raise
     print(m["web"]["url"])
 
 

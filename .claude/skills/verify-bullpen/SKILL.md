@@ -68,7 +68,8 @@ Keep the run folder's path short: `bullpen web`'s Unix socket is `sandbox/state/
 and a socket's path may have at most 103 bytes on a Mac. `new` refuses a `BULLPEN_VERIFY_DIR` that
 would go over (an agent's scratch folder usually does) and says so; the default fits. A relative
 `BULLPEN_VERIFY_DIR` is made absolute. If `web start` fails, it says the last line `bullpen web`
-printed (all of it is in `sandbox/web.out`), and a later `web start` tries again.
+printed (all of it is in `sandbox/web.out`) and leaves no proxy running; a later `web start`
+replaces a leftover socket or proxy and tries again.
 
 ## Doctor
 
