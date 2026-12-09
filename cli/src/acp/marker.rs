@@ -5,7 +5,8 @@
 //! line>` mirrors the agent's turn, `[bullpen catch-up BP-902: 3 turns since 14:02]` shows
 //! the turns T3 missed, `[bullpen review BP-902: round 2]` shows a task's review, and
 //! `[bullpen ready BP-902: ask 2]` asks what to do with a ready task, its second
-//! readiness (ready.rs). A prompt with none is what the person typed in T3 (`words`). T3
+//! readiness (ready.rs), and `[bullpen ask chief: A3]` asks the person the chief's ask A3
+//! (chief.rs): the chief is an agent too, `chief`. A prompt with none is what the person typed in T3 (`words`). T3
 //! wraps a thread's first prompt in its own instructions, with the message itself in
 //! `<user_request>`, and one sent with its tools after a line saying so (`[T3 Code: …]`);
 //! a later one typed in the thread comes as it is.
@@ -19,6 +20,7 @@ pub enum Marker {
     CatchUp(String),
     Review(String),
     Ready(String, u64),
+    Ask(String),
     Typed,
 }
 
@@ -41,6 +43,12 @@ pub fn read(prompt: &str) -> Marker {
             words.get(3).and_then(|n| n.parse().ok()),
         ) {
             (Some(id), Some(&"ask"), Some(n)) => Marker::Ready(id, n),
+            _ => Marker::Typed,
+        },
+        Some("ask") => match (named(words.get(1)), words.get(2)) {
+            (Some(id), Some(ask)) if id == super::chief::ID && super::chief::is_ask(ask) => {
+                Marker::Ask(ask.to_string())
+            }
             _ => Marker::Typed,
         },
         _ if words.len() == 1 => named(words.first()).map_or(Marker::Typed, Marker::Mirror),
@@ -89,7 +97,7 @@ fn is_agent(w: &str) -> bool {
             && n.chars().all(|c| c.is_ascii_digit())
     });
     let coordinator = w.len() > 1 && w.starts_with('c') && w[1..].chars().all(|c| c.is_ascii_digit());
-    task || coordinator
+    task || coordinator || w == super::chief::ID
 }
 
 pub fn attach(id: &str, root: &str) -> String {
@@ -117,6 +125,10 @@ pub fn review(id: &str, round: i64) -> String {
 
 pub fn ready(id: &str, n: u64) -> String {
     format!("[bullpen ready {id}: ask {n}]")
+}
+
+pub fn ask(id: &str, ask: &str) -> String {
+    format!("[bullpen ask {id}: {ask}]")
 }
 
 #[cfg(test)]

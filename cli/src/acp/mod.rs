@@ -11,6 +11,7 @@
 
 pub mod agent;
 pub mod agy_turn;
+pub mod chief;
 pub mod group;
 pub mod map;
 pub mod marker;
@@ -80,8 +81,14 @@ pub fn cmd_acp(argv: &[String]) -> Res<i32> {
     let ctx = Arc::new(server::Ctx {
         homes: Homes::here(),
         pace: stream::PACE,
-        repo_of: Box::new(|folder| repo_root_of(folder).ok().and_then(|root| Repo::new(root).ok())),
-        repos: Box::new(|| known_repos().unwrap_or_default()),
+        repo_of: Box::new(|folder| {
+            chief::at(folder).or_else(|| repo_root_of(folder).ok().and_then(|root| Repo::new(root).ok()))
+        }),
+        repos: Box::new(|| {
+            let mut all = known_repos().unwrap_or_default();
+            all.push(chief::target());
+            all
+        }),
         cwd,
         panes: Box::new(typing::InRex),
         commands: Box::new(ready::InBullpen),
@@ -108,6 +115,7 @@ fn setup(check: bool) -> Res<i32> {
     println!("  Command: {me}");
     println!("  Arguments: acp");
     println!("Then, in each repository to show: bullpen config --t3-view on");
+    println!("And for the chief: bullpen config --global --t3-view on (every repository without its own too)");
     let Some(t3) = t3::program() else {
         return fail("T3 isn't installed here: no ~/.t3/runtime/service-state.json names a t3 to run");
     };

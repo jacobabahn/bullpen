@@ -97,6 +97,7 @@ pub fn gate(act: Act) -> Res<Go> {
         e.insert("ask".into(), json!(id));
         e.insert("said".into(), json!(format!("asks first: {rule}")));
         log::add(e)?;
+        crate::acp::chief::soon();
         println!("Asked the person ({id}): you'll hear their answer as news. Nothing was done yet");
         return Ok(Go::Asked);
     }

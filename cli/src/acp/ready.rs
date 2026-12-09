@@ -144,7 +144,7 @@ fn quoted(text: &str, path: &str) -> String {
     shown.join("\n")
 }
 
-fn form(title: &str, question: &str, choices: &[(&str, &str, String)]) -> Value {
+pub(super) fn form(title: &str, question: &str, choices: &[(&str, &str, String)]) -> Value {
     let one_of: Vec<Value> = choices
         .iter()
         .map(|(value, name, what)| json!({"const": value, "title": name, "description": what}))

@@ -150,6 +150,7 @@ fn keep(session: &str, block: &str, chat: Option<String>, cmd: &[String], guide:
     crate::news::chief_waiter::update_wait(|w| w.remove(bullpen_core::fleet::chief::NUDGED))?;
     index_unowned(block, ROLE)?;
     crate::persons::note_agent_process(&Agent::on_rex(session, block))?;
+    crate::acp::chief::soon();
     Ok(rec)
 }
 

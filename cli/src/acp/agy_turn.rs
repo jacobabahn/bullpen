@@ -3,8 +3,8 @@
 //! running does, so a turn that the end of that command, or its news, woke brings no
 //! `working` event. Antigravity runs its PreInvocation hook (agy_hooks.rs) before each
 //! model call, the first of a turn with `invocationNum` 0: then the mirror job of the
-//! pane's worker or coordinators starts, as a `working` event starts it (a reviewer's turns
-//! show in its round). Its answer, `{}`, asks nothing of Antigravity.
+//! pane's worker, coordinators or chief starts, as a `working` event starts it (a
+//! reviewer's turns show in its round). Its answer, `{}`, asks nothing of Antigravity.
 
 use super::mirror;
 use crate::coordinators::{coordinator_at, repos_of};
@@ -25,6 +25,10 @@ pub fn cmd(_: &[String]) -> Res<i32> {
 }
 
 fn began(block: &str) {
+    if super::chief::its_pane(block) {
+        super::chief::soon();
+        return;
+    }
     let Ok(Some((repo, role))) = lookup_block(Some(block)) else {
         return;
     };

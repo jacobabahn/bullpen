@@ -1,6 +1,6 @@
 //! What the person types in a T3 thread, given to its agent in Rex (docs/acp.md, Typing in
 //! a T3 thread): `Agent::tell`, as `bullpen say` and `tell` type it, never where it would
-//! run as a command, and not at all, with why, when the agent's pane is gone, at a question
+//! run as a command (the chief through `bullpen chief tell`), and not at all, with why, when the agent's pane is gone, at a question
 //! or a menu, or has something half-typed. The turn it starts is that prompt's run. The
 //! agent's lock (`t3-ID.lock`) is held while it's typed and `sent` is noted at where that
 //! turn starts, so the mirror, which takes the same lock, sends no run of its own for it;
@@ -99,7 +99,10 @@ fn deliver(run: &Run, a: &super::agent::Agent, words: &str) -> Result<Option<(St
         let at = run.from_cursor(&a.id, &path).ended_at();
         (path.display().to_string(), at)
     });
-    run.panes.tell(&pane, words)?;
+    match a.whose {
+        bullpen_core::chat::Agent::Chief => super::chief::tell(run, words)?,
+        _ => run.panes.tell(&pane, words)?,
+    }
     if let Some((path, at)) = &starts {
         map::change(run.repo, &a.id, |e| {
             e.insert("sent".into(), json!(at));

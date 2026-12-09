@@ -315,7 +315,10 @@ pub fn cmd_wake(every: f64, timeout: f64) -> Res<i32> {
         }
         match waiter.step(now()) {
             Ok(Step::Wait) => nap(every),
-            Ok(Step::Wake(_)) => return Ok(2),
+            Ok(Step::Wake(_)) => {
+                crate::acp::chief::soon();
+                return Ok(2);
+            }
             Ok(Step::Quit) => {
                 waiter.leave()?;
                 return Ok(0);

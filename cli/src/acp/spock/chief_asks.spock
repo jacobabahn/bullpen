@@ -1,0 +1,255 @@
+// The chief's asks in its T3 thread, as the mirror jobs and `bullpen acp` run them:
+// cli/src/acp/chief.rs (docs/acp.md, The chief). The chief's turns go through the same steps
+// as a worker's (acp_mirror.spock); what it adds is its asks, modelled here: each ask the
+// chief makes is sent to its thread once (`asks_sent`, chief::send), T3 runs it as a
+// question (chief::show), the person answers Yes or No there (`chief yes` / `no`), or
+// dismisses or stops it, or answers it elsewhere (bullpen web, mission control, the
+// command line), which takes the question away (chief::asking). T3 going away cuts a
+// question off, and the ask goes back to be sent again (chief::cut_off). The chief's own
+// turns, queued in T3 behind an open question, are acp_mirror.spock's L125.
+//
+// T3 as in acp_mirror.spock: one run at a time, later sends queued behind it; going away
+// cancels the run going and keeps what is queued.
+
+const N: Int;
+const OUTAGES: Int;
+// The code's: a cut-off question goes back to be sent again (chief::cut_off).
+const CUT_OFF_SENDS_AGAIN: Bool;
+// The code's: an open question reads its ask again every poll, and ends once it's
+// answered elsewhere (chief::asking).
+const WITHDRAWS: Bool;
+// The code's: `chief yes` runs nothing for an ask answered already (asks.rs cmd_yes).
+const YES_CHECKS: Bool;
+
+type Ask = 0..N;
+
+type Answer =
+    | Waiting
+    | Yes
+    | No
+
+type Going =
+    | Idle
+    | Asking(Int)
+
+struct State {
+    made: 0..=N,
+    answer: Map<Ask, Answer>,
+    ran: Map<Ask, 0..=2>,
+    sent: Map<Ask, Bool>,
+    dismissed: Map<Ask, Bool>,
+    up: Bool,
+    outages: 0..=OUTAGES,
+    queue: Seq<Int>,
+    going: Going,
+}
+
+impl State {
+    action init() -> State {
+        let up = one_of({true, false});
+        State {
+            made: 0,
+            answer: { a -> Waiting for a: Ask },
+            ran: { a -> 0 for a: Ask },
+            sent: { a -> false for a: Ask },
+            dismissed: { a -> false for a: Ask },
+            up,
+            outages: OUTAGES,
+            queue: [],
+            going: Idle,
+        }
+    }
+
+    fn waiting(self, a: Int) -> Bool {
+        a < self.made && self.answer[a] == Waiting
+    }
+
+    // `chief yes` (YES_CHECKS: nothing for an ask answered already).
+    fn yes(self, a: Int) -> State {
+        if YES_CHECKS && self.answer[a] != Waiting {
+            self
+        } else {
+            let more = if self.ran[a] < 2 { self.ran[a] + 1 } else { 2 };
+            Self { ..self, answer: self.answer.update(a, Yes), ran: self.ran.update(a, more) }
+        }
+    }
+
+    // ---- The chief and the person, outside T3 ----
+
+    // gate.rs: an act a rule keeps for the person is an ask (asks::make).
+    action make_ask(self) -> State {
+        require self.made < N;
+        Self { ..self, made: self.made + 1 }
+    }
+
+    // The person answers it elsewhere: bullpen web, mission control, `chief yes` / `no`.
+    action answer_elsewhere(self) -> State {
+        let a = one_of(0..N);
+        require self.waiting(a);
+        any {
+            self.yes(a),
+            Self { ..self, answer: self.answer.update(a, No) },
+        }
+    }
+
+    // ---- The mirror: chief::send, in a job (`_mirror --chief`, the sweep) ----
+
+    action mirror_job(self) -> State {
+        require self.up;
+        let a = one_of(0..N);
+        require self.waiting(a) && !self.sent[a];
+        Self { ..self, sent: self.sent.update(a, true), queue: self.queue.push(a) }
+    }
+
+    // ---- T3 ----
+
+    action t3_away(self) -> State {
+        require self.up && self.outages > 0;
+        let s = Self { ..self, up: false, outages: self.outages - 1, going: Idle };
+        match self.going {
+            Asking(a) => if CUT_OFF_SENDS_AGAIN { Self { ..s, sent: s.sent.update(a, false) } } else { s },
+            Idle => s,
+        }
+    }
+
+    action t3_back(self) -> State {
+        require !self.up;
+        Self { ..self, up: true }
+    }
+
+    // chief::show: an ask answered already isn't asked.
+    action t3_run(self) -> State {
+        require self.up && self.going == Idle && self.queue.len() > 0;
+        let a = self.queue.head();
+        let s = Self { ..self, queue: self.queue.tail() };
+        if s.waiting(a) { Self { ..s, going: Asking(a) } } else { s }
+    }
+
+    // chief::asking: the ask, read again, was answered elsewhere.
+    action withdrawn(self) -> State {
+        require WITHDRAWS;
+        require let Asking(a) = self.going;
+        require self.answer[a] != Waiting;
+        Self { ..self, going: Idle }
+    }
+
+    // chief::answer: Yes runs `chief yes` unless it was answered elsewhere meanwhile, No
+    // runs `chief no`; dismissing it or stopping the run leaves it waiting, not asked in T3
+    // again.
+    action person_answers(self) -> State {
+        require let Asking(a) = self.going;
+        let s = Self { ..self, going: Idle };
+        any {
+            if YES_CHECKS && self.answer[a] != Waiting { s } else { s.yes(a) },
+            if self.answer[a] != Waiting { s } else { Self { ..s, answer: s.answer.update(a, No) } },
+            Self { ..s, dismissed: s.dismissed.update(a, true) },
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            self.make_ask(),
+            self.answer_elsewhere(),
+            self.mirror_job(),
+            self.t3_away(),
+            self.t3_back(),
+            self.t3_run(),
+            self.withdrawn(),
+            self.person_answers(),
+        }
+    }
+
+    // ---- Properties ----
+
+    // An ask's command runs once at most, however many places answer it.
+    fn runs_once(self) -> Bool {
+        all a: Ask { self.ran[a] <= 1 }
+    }
+
+    fn asking(self, a: Int) -> Bool {
+        self.going == Asking(a)
+    }
+
+    fn pending(self, a: Int) -> Bool {
+        self.waiting(a) && !self.dismissed[a] && !self.asking(a)
+    }
+
+    // The thread asks the person something that still waits: T3 runs one thing at a time,
+    // so the asks behind it wait for the person's answer.
+    fn holds_the_person(self) -> Bool {
+        match self.going {
+            Asking(b) => self.waiting(b),
+            Idle => false,
+        }
+    }
+
+    fn asked(self, a: Int) -> Bool {
+        self.asking(a) || !self.waiting(a) || self.dismissed[a] || self.holds_the_person()
+    }
+
+    // An ask that waits, and that the person hasn't dismissed in T3, is asked there, but
+    // for the question before it, which waits on the person.
+    fn first_is_asked() -> Temporal {
+        leads_to(|s: State| s.pending(0), |s: State| s.asked(0))
+    }
+
+    fn last_is_asked() -> Temporal {
+        leads_to(|s: State| s.pending(N - 1), |s: State| s.asked(N - 1))
+    }
+
+    fn asks_answered(self) -> Bool {
+        match self.going {
+            Asking(a) => self.answer[a] != Waiting,
+            Idle => false,
+        }
+    }
+
+    // A question whose ask was answered elsewhere goes, and doesn't hold the thread.
+    fn answered_goes() -> Temporal {
+        leads_to(|s: State| s.asks_answered(), |s: State| !s.asks_answered())
+    }
+}
+
+// The code as it is.
+model fixed {
+    const N = 2;
+    const OUTAGES = 2;
+    const CUT_OFF_SENDS_AGAIN = true;
+    const WITHDRAWS = true;
+    const YES_CHECKS = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::runs_once];
+    properties = [State::first_is_asked, State::last_is_asked, State::answered_goes];
+    fairness = [
+        weakly_fair(State::mirror_job),
+        weakly_fair(State::t3_back),
+        weakly_fair(State::t3_run),
+        weakly_fair(State::withdrawn),
+    ];
+    deadlock = false;
+}
+
+// Each of the code's steps, taken out, breaks what it is for.
+model without_send_again {
+    ..fixed;
+    const CUT_OFF_SENDS_AGAIN = false;
+    invariants = [];
+    properties = [State::first_is_asked];
+    expect = property(State::first_is_asked);
+}
+
+model without_withdraw {
+    ..fixed;
+    const WITHDRAWS = false;
+    invariants = [];
+    properties = [State::answered_goes];
+    expect = property(State::answered_goes);
+}
+
+model without_yes_check {
+    ..fixed;
+    const YES_CHECKS = false;
+    properties = [];
+    expect = invariant(State::runs_once);
+}

@@ -307,6 +307,7 @@ fn prompt(ctx: &Ctx, out: &Out, folder: &Path, session: &str, text: &str, halt: 
         Marker::CatchUp(id) => stream::catch_up(&mut run, &id),
         Marker::Review(id) => super::review::show(&mut run, &id),
         Marker::Ready(id, n) => ready::show(&mut run, &id, n),
+        Marker::Ask(ask) => super::chief::show(&mut run, &ask),
         Marker::Typed => typing::typed(&mut run, text),
     }
 }

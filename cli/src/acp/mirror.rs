@@ -10,8 +10,10 @@
 //! sets off (`_mirror --started`, `Call::Start`) first waits for its transcript, and then
 //! for its first turn, longer than a turn's job does (`START_WAIT`, not `TURN_WAIT`): the
 //! agent writes it some seconds after its pane starts (docs/prd/acp.md, A worker's start).
+//! `_mirror --chief` does it for the chief, whose target is its own folder (chief.rs),
+//! with the global `t3_view` on, and asks it the chief's asks.
 //! `_mirror --all` does that for every agent of every repo with `t3_view` on (not a task
-//! still in its setup, with no worker pane yet), when `bullpen acp` starts (T3 is back:
+//! still in its setup, with no worker pane yet), and the chief, when `bullpen acp` starts (T3 is back:
 //! its provider check alone starts it every 5 minutes),
 //! at most once a minute. When T3 isn't running, `t3` fails and nothing more is done: the cursor stays
 //! behind until the next send. Which `t3` runs, and the provider a thread is made on, are
@@ -90,7 +92,7 @@ pub fn sweep_soon() {
     if recent.is_some_and(|age| age < SWEEP_EVERY) {
         return;
     }
-    if !known_repos().unwrap_or_default().iter().any(on) {
+    if !known_repos().unwrap_or_default().iter().any(on) && !super::chief::on() {
         return;
     }
     let _ = std::fs::write(&stamp, iso_now());
@@ -123,7 +125,11 @@ pub fn job(cwd: &Path, logs: &Path, args: Vec<String>) {
 }
 
 const MIRROR_ARGS: &[crate::args::Arg] = &[
-    flag("--all", "every agent of every repo with t3_view on"),
+    flag(
+        "--all",
+        "every agent of every repo with t3_view on, and the chief with the global t3_view on",
+    ),
+    flag("--chief", "the chief, with the global t3_view on"),
     flag("--settle", "settle the threads of these closed tasks"),
     flag(
         "--started",
@@ -138,6 +144,15 @@ pub fn cmd_mirror(argv: &[String]) -> Res<i32> {
     if a.flag("--all") {
         for repo in known_repos().unwrap_or_default().iter().filter(|r| on(r)) {
             sweep(repo, &homes);
+        }
+        if super::chief::on() {
+            mirror(&super::chief::target(), super::chief::ID, &homes, Call::Look);
+        }
+        return Ok(0);
+    }
+    if a.flag("--chief") {
+        if super::chief::on() {
+            mirror(&super::chief::target(), super::chief::ID, &homes, Call::Turn);
         }
         return Ok(0);
     }
@@ -301,7 +316,8 @@ pub fn held(repo: &Repo, a: &Agent, homes: &Homes, call: Call, awaited: Option<u
     };
     let reviewed = review(repo, id);
     let asked = super::ready::send(repo, id);
-    reviewed || asked || sent
+    let chief_asked = super::chief::send(repo);
+    reviewed || asked || chief_asked || sent
 }
 
 fn turn(repo: &Repo, id: &str, path: &Path, mut r: Reader, call: Call, awaited: Option<u64>) -> bool {

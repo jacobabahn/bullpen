@@ -11,7 +11,8 @@
 //! (`_chief_agy_stop`) has a turn that ended by itself, with no wait for its news running,
 //! go on once to start one (`chief news --wait`); after NUDGES of those with no wait
 //! started, it stops asking and says so once (`gave_up`). Its SessionStart tells Rex how to
-//! resume it (agy_resume.rs). A tool whose name has a word of
+//! resume it (agy_resume.rs), and its PreInvocation (`_agy_turn`) that a turn began, for T3
+//! (acp/chief.rs). A tool whose name has a word of
 //! WRITES is one that writes, edits, moves or deletes files; when bullpen can't run, TOOLS
 //! refuses every tool. `unguard` takes both out once it runs Claude Code again.
 
@@ -131,7 +132,8 @@ pub fn hooks() -> Obj {
     let tools = json!({"PreToolUse": [{"matcher": "*", "hooks": [
         {"type": "command", "command": run("_chief_tool", &deny), "timeout": TIMEOUT}]}]});
     let news = json!({"Stop": [{"type": "command", "command": run("_chief_agy_stop", "{}"), "timeout": TIMEOUT}],
-        "SessionStart": [{"type": "command", "command": crate::agy_hooks::started(), "timeout": TIMEOUT}]});
+        "SessionStart": [{"type": "command", "command": crate::agy_hooks::started(), "timeout": TIMEOUT}],
+        "PreInvocation": [{"type": "command", "command": run(crate::acp::agy_turn::COMMAND, "{}"), "timeout": TIMEOUT}]});
     [(TOOLS.to_string(), tools), (NEWS.to_string(), news)]
         .into_iter()
         .collect()
@@ -210,6 +212,9 @@ pub fn cmd_stop(_: &[String]) -> Res<i32> {
         && !truthy(input.get("continuationActive"))
         && !crate::news::chief_waiter::has_waiter()
         && nudge()?;
+    if go_on {
+        crate::acp::chief::soon();
+    }
     let answer = match go_on {
         true => json!({"decision": "continue", "reason": format!(
             "bullpen: nothing waits for your news. Run `{}` in the background (with a short WaitMsBeforeAsync, not as \

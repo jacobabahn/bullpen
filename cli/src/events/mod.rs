@@ -68,6 +68,9 @@ fn role_task(role: &str) -> &str {
 
 /// A pane's agent changed state (lua/watch.lua, or `check --fix` for one it missed).
 pub fn event(ev: &Event) -> Res<()> {
+    if ev.state == "working" && crate::acp::chief::its_pane(&ev.block) {
+        crate::acp::chief::soon();
+    }
     let Some((repo, role)) = lookup_block(Some(&ev.block))? else {
         return Ok(());
     };

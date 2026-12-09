@@ -1,5 +1,5 @@
 //! What the acp tests share: a repo of their own with a worker (BP-1, in pane blk-w) and a
-//! coordinator (c1, in blk-c), their transcripts written a record at a time as Claude Code
+//! coordinator (c1, in blk-c), the chief's target (its folder, its record naming pane blk-h), their transcripts written a record at a time as Claude Code
 //! writes them, panes that note what a run types and interrupts (and refuse it when told
 //! to), bullpen commands that note what a run ran, a rebuild to set off, and a fake T3
 //! client that talks to `serve` over a pipe, as T3 0.1.16 does, answering the requests a
@@ -23,6 +23,7 @@ use std::time::Duration;
 pub const WORKER_CHAT: &str = "11111111-1111-4111-8111-111111111111";
 pub const COORDINATOR_CHAT: &str = "22222222-2222-4222-8222-222222222222";
 pub const REVIEWER_CHAT: &str = "33333333-3333-4333-8333-333333333333";
+pub const CHIEF_CHAT: &str = "44444444-4444-4444-8444-444444444444";
 
 pub const FAST: Pace = Pace {
     poll: Duration::from_millis(10),
@@ -87,6 +88,7 @@ impl super::ready::Commands for Bullpen {
 
 pub struct World {
     pub repo: Repo,
+    pub chief: Repo,
     pub projects: PathBuf,
     pub brain: PathBuf,
     pub panes: Panes,
@@ -120,8 +122,20 @@ impl World {
         let task = json!({"id": "BP-1", "title": "Fix the login", "status": "working", "block": "blk-w",
             "session": "s1", "worktree": worktree.display().to_string(), "chat": WORKER_CHAT});
         write_obj(&repo.task_path("BP-1"), task.as_object().unwrap()).unwrap();
+        let chief_dir = dir.join("cstate").join("chief");
+        std::fs::create_dir_all(&chief_dir).unwrap();
+        let rec = json!({"session": "session:chief", "block": "blk-h", "chat": CHIEF_CHAT,
+            "started": "2026-12-08T09:00:00+00:00"});
+        write_obj(&dir.join("cstate/chief.json"), rec.as_object().unwrap()).unwrap();
+        let chief = Repo {
+            root: chief_dir.clone(),
+            dir: chief_dir,
+            cfg: Obj::new(),
+            own: Default::default(),
+        };
         World {
             repo,
+            chief,
             projects,
             brain: dir.join("brain"),
             panes: Panes::default(),
@@ -144,6 +158,7 @@ impl World {
     pub fn transcript(&self, who: &str) -> PathBuf {
         let (cwd, chat) = match who {
             "c1" => (self.repo.root.clone(), COORDINATOR_CHAT),
+            "chief" => (self.chief.dir.clone(), CHIEF_CHAT),
             "reviewer" => (self.repo.dir.parent().unwrap().join("wt"), REVIEWER_CHAT),
             _ => (self.repo.dir.parent().unwrap().join("wt"), WORKER_CHAT),
         };
@@ -165,6 +180,12 @@ impl World {
 
     pub fn agy(&mut self, who: &str) {
         match who {
+            "chief" => {
+                let path = self.chief.dir.parent().unwrap().join("chief.json");
+                let mut rec = bullpen_core::json::read_obj(&path).unwrap().unwrap();
+                rec.insert("agent".into(), json!("agy"));
+                write_obj(&path, &rec).unwrap();
+            }
             "c1" => {
                 let all = self
                     .repo
@@ -181,6 +202,7 @@ impl World {
     pub fn agy_transcript(&self, who: &str) -> PathBuf {
         let chat = match who {
             "c1" => COORDINATOR_CHAT,
+            "chief" => CHIEF_CHAT,
             "reviewer" => REVIEWER_CHAT,
             _ => WORKER_CHAT,
         };
@@ -223,13 +245,17 @@ impl World {
     }
 
     pub fn ctx(&self) -> Ctx {
-        let (repo, known) = (self.repo.clone(), self.repo.clone());
+        let (repo, known) = (self.repo.clone(), vec![self.repo.clone(), self.chief.clone()]);
+        let chief = self.chief.clone();
         let rebuilt = self.rebuilt.clone();
         Ctx {
             homes: self.homes(),
             pace: FAST,
-            repo_of: Box::new(move |f| (f == Path::new("/p") || f.starts_with(&repo.root)).then(|| repo.clone())),
-            repos: Box::new(move || vec![known.clone()]),
+            repo_of: Box::new(move |f| match f == chief.root {
+                true => Some(chief.clone()),
+                false => (f == Path::new("/p") || f.starts_with(&repo.root)).then(|| repo.clone()),
+            }),
+            repos: Box::new(move || known.clone()),
             cwd: self.repo.root.clone(),
             panes: Box::new(self.panes.clone()),
             commands: Box::new(self.bullpen.clone()),

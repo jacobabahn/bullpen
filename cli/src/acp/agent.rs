@@ -1,5 +1,5 @@
 //! Which agent a T3 thread is: a task's worker (by the task's ID) or a coordinator (by
-//! its ID, `c1`), found in the repo's state; its thread's title; where its transcript is,
+//! its ID, `c1`), found in the repo's state, or the chief, in its own target (chief.rs); its thread's title; where its transcript is,
 //! as `bullpen web` finds it (core's chat::find in Claude Code's projects, or for an
 //! Antigravity agent chat::agy::find in its brain: `Homes`); its pane, read again from
 //! the repo's state each time (a Rex restart moves it); and whether its Stop hook
@@ -43,6 +43,9 @@ impl Homes {
 }
 
 pub fn named(repo: &Repo, id: &str) -> Option<Agent> {
+    if super::chief::is(repo) {
+        return super::chief::agent(repo, id);
+    }
     if let Some(c) = coordinators(repo).into_iter().find(|c| s(c, "id") == id) {
         let own = conversation::own(&repo.dir, c);
         return Some(Agent {
@@ -80,6 +83,7 @@ pub fn named(repo: &Repo, id: &str) -> Option<Agent> {
 impl Agent {
     pub fn pane(&self, repo: &Repo) -> Option<crate::host::Agent> {
         let pane = match self.whose {
+            chat::Agent::Chief => return super::chief::pane(repo),
             chat::Agent::Coordinator(_) => crate::host::Agent::of(crate::coordinators::coordinator(repo, &self.id)?),
             _ => crate::host::Agent::of(&repo.task(&self.id).ok()?),
         };
@@ -96,6 +100,7 @@ impl Agent {
 
     pub fn hook_ended_since(&self, repo: &Repo, since: Stamp) -> bool {
         let at = match self.whose {
+            chat::Agent::Chief => super::chief::hook_ended(repo),
             chat::Agent::Coordinator(_) => conversation::last_turn(&repo.dir, &self.id),
             _ => read_obj(&crate::stop_hook::record_path(repo, &self.id))
                 .ok()

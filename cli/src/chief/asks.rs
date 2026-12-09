@@ -38,7 +38,11 @@ fn path(id: &str) -> PathBuf {
 }
 
 pub fn all() -> Vec<Obj> {
-    let mut out: Vec<(i64, Obj)> = std::fs::read_dir(dir())
+    all_in(&dir())
+}
+
+pub fn all_in(dir: &Path) -> Vec<Obj> {
+    let mut out: Vec<(i64, Obj)> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
