@@ -24,9 +24,8 @@ pub struct Agent {
     pub cwd: PathBuf,
     pub since: Option<SystemTime>,
     pub ended: bool,
-    /// the agent it runs, whose transcript is read as that (OpenCode's as Claude Code's, for now)
     pub agent: AgentKind,
-    /// the repository's bullpen folder, which tells its Antigravity conversations from others'
+    /// its repo's state folder, for an Antigravity agent
     pub dir: PathBuf,
 }
 

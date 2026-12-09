@@ -76,7 +76,6 @@ pub struct Coordinator {
     pub alive: Option<bool>,
     /// its doing/ note is there but doesn't parse: its state isn't known (not idle)
     pub unread: bool,
-    /// the agent it runs (its record's `agent`)
     pub agent: crate::task::AgentKind,
     pub waits: bool,
 }

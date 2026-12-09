@@ -253,10 +253,8 @@ pub fn has_ended(t: &Obj) -> bool {
     is_closed(s(t, "status")) || keeps_branch(t)
 }
 
-/// Which agent a command or an agent's record (a task, its review, a coordinator, the chief)
-/// runs as: Claude Code (`claude`), Antigravity CLI (`agy`) or OpenCode (`opencode`). A
-/// record keeps it as `agent` (AgentKind::note), with none for Claude Code; a command is
-/// known by its program's name. OpenCode is known but not yet started (docs/prd/opencode.md).
+/// Which agent a command or a record runs (docs/antigravity.md); a record's `agent` names
+/// it, with none for Claude Code. OpenCode isn't started yet (docs/prd/opencode.md).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum AgentKind {
     #[default]
@@ -268,7 +266,6 @@ pub enum AgentKind {
 impl AgentKind {
     pub const ALL: [AgentKind; 3] = [AgentKind::Claude, AgentKind::Agy, AgentKind::OpenCode];
 
-    /// Its program's name, which a record's `agent` and a handoff's `--agent` say too.
     pub fn name(self) -> &'static str {
         match self {
             AgentKind::Claude => "claude",
@@ -277,7 +274,6 @@ impl AgentKind {
         }
     }
 
-    /// What it's called in words for people.
     pub fn title(self) -> &'static str {
         match self {
             AgentKind::Claude => "Claude Code",
@@ -286,7 +282,6 @@ impl AgentKind {
         }
     }
 
-    /// The kind a name says: its program's name, or "antigravity" for `agy`.
     pub fn named(name: &str) -> Option<AgentKind> {
         match name {
             "antigravity" => Some(AgentKind::Agy),
@@ -294,14 +289,11 @@ impl AgentKind {
         }
     }
 
-    /// The agent a command runs, by its program's name (a path's or not); None for another
-    /// program.
     pub fn of_cmd(cmd: &[String]) -> Option<AgentKind> {
         let program = Path::new(cmd.first()?).file_name()?.to_str()?;
         AgentKind::ALL.into_iter().find(|k| k.name() == program)
     }
 
-    /// The agent of a record, as note keeps it: Claude Code when it says none.
     pub fn of(record: &Obj) -> AgentKind {
         match s(record, "agent") {
             "" => AgentKind::Claude,
@@ -312,13 +304,10 @@ impl AgentKind {
         }
     }
 
-    /// Does the command run this agent?
     pub fn runs(self, cmd: &[String]) -> bool {
         AgentKind::of_cmd(cmd) == Some(self)
     }
 
-    /// Keep with an agent's record that it runs the agent of cmd: `agent` is its name, and
-    /// there's none for Claude Code or a program bullpen doesn't know.
     pub fn note(record: &mut Obj, cmd: &[String]) {
         match AgentKind::of_cmd(cmd).unwrap_or_default() {
             AgentKind::Claude => _ = record.shift_remove("agent"),

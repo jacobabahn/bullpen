@@ -198,8 +198,6 @@ pub struct Agent {
     pub host: &'static dyn Host,
     pub within: String,
     pub id: String,
-    /// the agent its record says it runs, whose screen it's read as (OpenCode's as Claude
-    /// Code's, for now)
     pub kind: bullpen_core::task::AgentKind,
 }
 

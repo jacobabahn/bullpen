@@ -21,7 +21,6 @@ impl Kind {
         self.agent.name()
     }
 
-    /// Does the command run this agent?
     pub fn runs(&self, cmd: &[String]) -> bool {
         self.agent.runs(cmd)
     }
@@ -52,18 +51,14 @@ pub const KINDS: &[Kind] = &[
 
 pub const NAMES: &[&str] = &["claude", "agy", "antigravity"];
 
-/// The entry of a kind; None for one that can't be handed to yet.
 pub fn of_kind(agent: AgentKind) -> Option<&'static Kind> {
     KINDS.iter().find(|k| k.agent == agent)
 }
 
-/// The entry a name says (its kind's name, or "antigravity").
 pub fn named(name: &str) -> Option<&'static Kind> {
     AgentKind::named(name).and_then(of_kind)
 }
 
-/// The entry of the agent a coordinator's record says it runs: Claude Code's for one with
-/// no entry.
 pub fn of_record(c: &Obj) -> &'static Kind {
     of_kind(AgentKind::of(c)).unwrap_or(&KINDS[0])
 }

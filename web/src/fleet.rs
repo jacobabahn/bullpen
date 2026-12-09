@@ -213,7 +213,6 @@ fn handoff(r: &RepoState, cid: &str) -> Value {
         .find(|c| s(c, "id") == cid)
         .cloned()
         .unwrap_or_default();
-    // the agents a handoff takes: OpenCode isn't one yet, and is handed off as Claude Code
     let (agent, other) = match AgentKind::of(&entry) {
         AgentKind::Agy => (AgentKind::Agy, AgentKind::Claude),
         AgentKind::Claude | AgentKind::OpenCode => (AgentKind::Claude, AgentKind::Agy),

@@ -85,9 +85,8 @@ pub struct Where {
     whose: Agent,
     chat: String,
     pub cwd: PathBuf,
-    /// the agent it runs, whose transcript is read as that (OpenCode's as Claude Code's, for now)
     kind: AgentKind,
-    /// its repo's state folder, which tells its Antigravity conversations from others'
+    /// its repo's state folder, when the agent is Antigravity
     dir: PathBuf,
     /// a transcript matched by title is its own only if written since then
     since: Option<SystemTime>,
@@ -153,8 +152,6 @@ pub fn locate(snapshot: &Value, t: &Target) -> Result<Where, Missing> {
     })
 }
 
-/// The agent a coordinator's or the chief's `chat` in the snapshot says it runs: it says
-/// only Antigravity's (`agy`).
 fn kind_in(chat: &Value) -> AgentKind {
     match chat["agy"] == true {
         true => AgentKind::Agy,
