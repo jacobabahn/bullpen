@@ -11,7 +11,7 @@ use crate::args::Args;
 use bullpen_core::json::s;
 use bullpen_core::marks::NEWS;
 use bullpen_core::paths::{prompts, self_bin};
-use bullpen_core::task::runs_agy;
+use bullpen_core::task::AgentKind;
 use bullpen_core::{fail, Res};
 
 fn read(name: &str) -> Res<String> {
@@ -31,7 +31,7 @@ pub fn text_for(agy: bool) -> Res<String> {
 }
 
 pub fn text() -> Res<String> {
-    text_for(runs_agy(&record()))
+    text_for(AgentKind::of(&record()) == AgentKind::Agy)
 }
 
 pub fn cmd_guide(argv: &[String]) -> Res<i32> {

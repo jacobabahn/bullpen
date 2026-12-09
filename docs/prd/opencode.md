@@ -1,9 +1,10 @@
 # PRD: OpenCode as a bullpen agent
 
-Status: proposed 2026-12-09. Stage 1 of OpenCode support: what the real `opencode` can do,
+Status: accepted 2026-12-09. Stage 1 of OpenCode support: what the real `opencode` can do,
 the design for coordinators and task workers at the parity Antigravity has now
-([antigravity.md](../antigravity.md)), and the slices to build it in. Nothing here is built.
-[Open questions](#open-questions) lists the decisions that are the person's.
+([antigravity.md](../antigravity.md)), and the slices to build it in. Of these only the
+agent kind is built (slice 1's first step). [Decisions](#decisions) has the person's answers
+to the open questions.
 
 ## Goal
 
@@ -355,8 +356,8 @@ running until their own `idle`, and done at their `synthetic` result in the pare
 feed the page, the desktop app, the board and its capsule as `agy`'s do
 ([subagents.md](../subagents.md)). Their time is the child session's own.
 
-How the database is read is [an open question](#open-questions): a SQLite crate, or
-`opencode session export`, or the plugin writing what it sees to a file of bullpen's.
+The database is read with `rusqlite`, read-only, and it is bullpen's own (`OPENCODE_DB` in
+its state): [Decisions](#decisions) 2 and 3.
 
 ### T3
 
@@ -427,32 +428,24 @@ status 429, or a type that says a limit (`provider.free-limit`), held until now 
   sub-agents; whether a resumed session restarts them wasn't tried (`session_v2` has
   `time_suspended` and `resume_attempts`).
 
-## Open questions
+## Decisions
 
-1. **Standalone or the service.** The design runs each agent `--standalone`. The other
-   way shares the person's background service: one server for all, sessions that outlive
-   their panes, but a plugin with no pane's environment and the person's own sessions
-   beside bullpen's. Standalone?
-2. **Reading SQLite.** Bullpen has no SQLite. Options: (a) add `rusqlite` (with its
-   bundled SQLite: a C build), read-only; (b) `opencode session export` per read, 0.3s and
-   the whole session each time; (c) bullpen's plugin writes each event to a JSONL file of
-   bullpen's, read as Claude Code's are, nothing else. (a) reads what's there, a resumed
-   session's history too. Which?
-3. **Which database.** The person's default (bullpen's sessions in their `opencode
-   session list` and desktop app), or one for bullpen (`OPENCODE_DB` in its state, kept by
-   Rex's rule)?
-4. **The plugin as a file in the worktree** (`.opencode/plugins/bullpen.js`, excluded),
-   which survives a Rex restart, or in bullpen's state, named by `OPENCODE_CONFIG_CONTENT`,
-   which doesn't?
-5. **News by the plugin**, a new path, or `news --wait` run by the agent in the
-   background as `agy` does?
-6. **`--auto` by default.** opencode already asks only for `.env` files. Keep `--auto`
-   for parity with `agy`'s flag?
-7. **Claude Code's instructions.** opencode reads `~/.claude/CLAUDE.md` and Claude skills
-   by default. Keep that for bullpen's agents, or turn it off?
-8. **A default model** for `--agent opencode`: none (its own), or
-   `opencode-go/deepseek-v4.1-flash`?
-9. **The chief and tours** on OpenCode: later, or never?
+The person answered the open questions on 2026-12-09:
+
+1. **Standalone.** Each agent runs `--standalone`, in a server of its own.
+2. **Reading SQLite**: (a), `rusqlite` read-only with its bundled SQLite. The person approved
+   adding the crate.
+3. **A database of bullpen's own**: `OPENCODE_DB` in bullpen's state, not the person's
+   default.
+4. **The plugin is a file in the worktree** or the repository's root
+   (`.opencode/plugins/bullpen.js`, excluded).
+5. **News by `news --wait`** run by the agent in the background, as `agy` does. News by the
+   plugin can come later.
+6. **`--auto` by default.**
+7. **Claude Code's instructions stay**: bullpen's agents keep reading `~/.claude/CLAUDE.md`
+   and Claude skills.
+8. **No default model**: opencode picks its own.
+9. **The chief and tours on OpenCode: later.**
 
 ## Slices
 
@@ -466,10 +459,12 @@ sub-agents 1.7k; T3 1.0k; steering, resume and limits 1.4k) and the differences 
 An OpenCode worker, reviewer and coordinator start, run, ask, are answered, end their
 turns and get their news.
 
-- `core/src/task.rs`: which agent a command runs as one kind (Claude Code, `agy`,
-  `opencode`) in place of `runs_agy` and its 30 uses (`cli/src/host/mod.rs`,
-  `panes/marks.rs`, `acp/agent.rs`, `limit.rs`, `chat_ids.rs`, `web/src/fleet.rs`, ...).
-  This could go first as a narrow refactor of its own (~600 lines).
+- Built: `core/src/task.rs`'s `AgentKind` (Claude Code, `agy`, `opencode`) in place of
+  `runs_agy` and its uses, and the handoff's agents table (`cli/src/handoff/agents.rs`)
+  by it. A record says `agent: "opencode"`, and a command runs OpenCode by its program's
+  name; each place that reads an agent's screen, transcript or limits has an
+  `AgentKind::OpenCode` arm, reading it as Claude Code's until the slices below give it its
+  own. Nothing launches it yet.
 - `cli/src/config.rs`: `--agent opencode`; `--standalone` added; `provider/model` names
   only; `monitor` refused as for `agy`.
 - `cli/src/start/launch.rs`, `cli/src/up.rs`: the minted `ses_` ID recorded as `chat`,
@@ -484,7 +479,7 @@ turns and get their news.
 - Tests: screen tests on `cli/src/screen/tests/input/opencode_*`; Python tests for config,
   launch, the plugin file, prompts and answers with the fake Rex; a test of the plugin's
   text.
-- Waits on: open questions 1, 4, 5, 6 and 7.
+- Decided: 1, 4, 5, 6 and 7.
 
 ### 2. The transcript reader: web, desktop, board and sub-agents (~2.2k)
 
@@ -498,7 +493,7 @@ turns and get their news.
   question of one answer and one of several, a steer, two interrupts, a plugin's message
   and two sub-agents, and their child sessions), loaded into a database in the test if
   it's SQLite; web tests of the page and `/api/fleet`.
-- Waits on: slice 1 (the agent kind, the recorded `chat`), open questions 2 and 3.
+- Waits on: slice 1 (the recorded `chat`). Decided: 2 and 3.
 
 ### 3. T3 mirroring (~1.3k)
 

@@ -9,7 +9,7 @@
 use crate::coordinators::coordinators;
 use bullpen_core::chat::{self, coordinator as conversation};
 use bullpen_core::json::{read_obj, s};
-use bullpen_core::task::{has_ended, runs_agy};
+use bullpen_core::task::{has_ended, AgentKind};
 use bullpen_core::timeutil::{parse, Stamp};
 use bullpen_core::Repo;
 use std::path::PathBuf;
@@ -24,7 +24,10 @@ pub struct Agent {
     pub cwd: PathBuf,
     pub since: Option<SystemTime>,
     pub ended: bool,
-    pub agy: Option<PathBuf>,
+    /// the agent it runs, whose transcript is read as that (OpenCode's as Claude Code's, for now)
+    pub agent: AgentKind,
+    /// the repository's bullpen folder, which tells its Antigravity conversations from others'
+    pub dir: PathBuf,
 }
 
 #[derive(Clone, Debug)]
@@ -56,7 +59,8 @@ pub fn named(repo: &Repo, id: &str) -> Option<Agent> {
             cwd: repo.root.clone(),
             since: own.since.map(SystemTime::from),
             ended: false,
-            agy: runs_agy(c).then(|| repo.dir.clone()),
+            agent: AgentKind::of(c),
+            dir: repo.dir.clone(),
         });
     }
     let t = repo.task(id).ok()?;
@@ -76,16 +80,17 @@ pub fn named(repo: &Repo, id: &str) -> Option<Agent> {
         },
         since: None,
         ended: has_ended(&t),
-        agy: runs_agy(&t).then(|| repo.dir.clone()),
+        agent: AgentKind::of(&t),
+        dir: repo.dir.clone(),
     })
 }
 
 impl Agent {
-    pub fn in_conversation(&self, repo: &Repo, chat: &str, agy: bool) -> Agent {
+    pub fn in_conversation(&self, chat: &str, agent: AgentKind) -> Agent {
         Agent {
             chat: chat.into(),
             since: None,
-            agy: agy.then(|| repo.dir.clone()),
+            agent,
             ..self.clone()
         }
     }
@@ -100,9 +105,11 @@ impl Agent {
     }
 
     pub fn transcript(&self, homes: &Homes) -> Option<PathBuf> {
-        let found = match &self.agy {
-            Some(dir) => chat::agy::find(&homes.brain, &self.chat, &self.cwd, &self.whose, dir, self.since),
-            None => chat::find(&homes.projects, &self.chat, &self.cwd, &self.whose, self.since),
+        let found = match self.agent {
+            AgentKind::Agy => chat::agy::find(&homes.brain, &self.chat, &self.cwd, &self.whose, &self.dir, self.since),
+            AgentKind::Claude | AgentKind::OpenCode => {
+                chat::find(&homes.projects, &self.chat, &self.cwd, &self.whose, self.since)
+            }
         };
         found.ok().map(|(path, _)| path)
     }

@@ -72,7 +72,7 @@ impl Chief {
             .filter(|t| !t.is_empty())
             .unwrap_or(s(&self.record, "started"));
         let mut chat = json!({"session": s(&self.record, "chat"), "since": (!since.is_empty()).then_some(since)});
-        if crate::task::runs_agy(&self.record) {
+        if crate::task::AgentKind::of(&self.record) == crate::task::AgentKind::Agy {
             chat["agy"] = json!(true);
         }
         json!({

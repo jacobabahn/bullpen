@@ -20,8 +20,8 @@ use bullpen_core::proc::{git, resolve};
 use bullpen_core::repo::{repo_root, unindex_block};
 use bullpen_core::settings::{PLACES, WAITING};
 use bullpen_core::task::{
-    back_to_work, is_antigravity, is_status, launch_argv, model_in, note_agent, pr_short, set_auto_accept, set_status,
-    slug, status_words, supports_model, usable_model, with_agy_trust, with_model,
+    back_to_work, is_antigravity, is_status, launch_argv, model_in, pr_short, set_auto_accept, set_status, slug,
+    status_words, supports_model, usable_model, with_agy_trust, with_model, AgentKind,
 };
 use bullpen_core::text::{strip, upper_first};
 use bullpen_core::timeline;
@@ -456,7 +456,7 @@ pub fn launch(repo: &Repo, t: &mut Obj, session: &str, first: &str, resume: bool
         resumed.unwrap_or_else(|| crate::chat_ids::start(&cmd).map_or((None, vec![]), |(id, f)| (Some(id), f)));
     argv.extend(flags);
     t.insert("chat".into(), json!(chat)); // its conversation (chat_ids.rs)
-    note_agent(t, &cmd);
+    AgentKind::note(t, &cmd);
     let argv = launch_argv(&argv, &format!("{}: {}", s(t, "id"), s(t, "title")), &first);
     unindex_block(s(t, "block"))?;
     let label = format!("bullpen: {}", s(t, "id"));

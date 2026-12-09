@@ -26,7 +26,7 @@ use bullpen_core::json::{s, strs, Obj};
 use bullpen_core::paths::self_bin;
 use bullpen_core::proc::resolve;
 use bullpen_core::repo::{block_entry, index_unowned};
-use bullpen_core::task::{is_antigravity, is_claude, note_agent};
+use bullpen_core::task::{is_antigravity, is_claude, AgentKind};
 use bullpen_core::timeutil::iso_now_micro;
 use bullpen_core::{fail, Res};
 use serde_json::json;
@@ -133,7 +133,7 @@ pub fn first_message(me: &str) -> String {
 
 fn keep(session: &str, block: &str, chat: Option<String>, cmd: &[String], guide: &str) -> Res<Obj> {
     let mut rec = Obj::new();
-    note_agent(&mut rec, cmd);
+    AgentKind::note(&mut rec, cmd);
     if is_antigravity(cmd) && super::agy::unasked(cmd) {
         rec.insert("unasked".into(), json!(true));
     }

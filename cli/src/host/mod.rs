@@ -198,8 +198,9 @@ pub struct Agent {
     pub host: &'static dyn Host,
     pub within: String,
     pub id: String,
-    /// its record says it runs Antigravity, so its screen is read as that
-    pub agy: bool,
+    /// the agent its record says it runs, whose screen it's read as (OpenCode's as Claude
+    /// Code's, for now)
+    pub kind: bullpen_core::task::AgentKind,
 }
 
 impl std::fmt::Debug for Agent {
@@ -226,7 +227,7 @@ impl Agent {
             host: &rex::REX,
             within: session.into(),
             id: block.into(),
-            agy: false,
+            kind: Default::default(),
         }
     }
 
@@ -237,7 +238,7 @@ impl Agent {
             host: named(&text(rec.get("host"))).unwrap_or(&rex::REX),
             within: text(rec.get("session")),
             id: text(rec.get("block")),
-            agy: bullpen_core::task::runs_agy(rec),
+            kind: bullpen_core::task::AgentKind::of(rec),
         }
     }
 

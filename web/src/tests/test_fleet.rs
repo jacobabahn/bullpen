@@ -113,6 +113,18 @@ fn a_coordinators_handoff_names_its_agent_the_other_and_the_one_to_go_back_to() 
         (Some("agy"), Some("claude"), Some("claude"))
     );
     assert_eq!(h["last"], last);
+    let r = coordinating(
+        json!({"coordinators": [{"id": "c1", "block": "blk1", "agent": "opencode"}]}),
+        vec![c1("idle", "")],
+    );
+    let v = repo(&r, now());
+    let h = &v["coordinators"][0]["handoff"];
+    assert_eq!(
+        (h["agent"].as_str(), h["other"].as_str()),
+        (Some("claude"), Some("agy")),
+        "OpenCode isn't handed off to or from yet: it's handed off as Claude Code is"
+    );
+    assert_eq!(v["coordinators"][0]["chat"].get("agy"), None);
 }
 
 #[test]

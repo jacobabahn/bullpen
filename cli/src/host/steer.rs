@@ -14,6 +14,7 @@ use crate::screen::prompt::read_prompt;
 use crate::screen::queue::{has_input_box, queue_in, Queue};
 use crate::screen::{agy, agy_queue};
 use bullpen_core::json::{s, Obj};
+use bullpen_core::task::AgentKind;
 use bullpen_core::Res;
 use std::time::{Duration, Instant};
 
@@ -127,14 +128,14 @@ struct Seen {
 fn seen(a: &Agent) -> Res<Seen> {
     let screen = rex::capture_vt(&a.within, &a.id)?;
     let plain = rex::without_sgr(&rex::forward_as_spaces(&screen));
-    Ok(match a.agy {
-        true => Seen {
+    Ok(match a.kind {
+        AgentKind::Agy => Seen {
             queue: agy_queue::queue_in(&screen),
             boxed: agy::typed_in(&screen).is_some(),
             prompt: agy::shows_menu(&screen),
             plain,
         },
-        false => Seen {
+        AgentKind::Claude | AgentKind::OpenCode => Seen {
             queue: queue_in(&screen),
             boxed: has_input_box(&screen),
             prompt: read_prompt(&plain).is_some(),
@@ -176,11 +177,11 @@ fn look(a: &Agent, ask: &Ask) -> Res<Look> {
 
 /// What's in the way in the pane, whatever is queued there.
 fn in_the_way(a: &Agent, status: &Obj, seen: &Seen) -> Option<String> {
-    let why = if !a.agy && !is_claude(status) {
+    let why = if a.kind != AgentKind::Agy && !is_claude(status) {
         "Rex doesn't say that Claude Code runs in its pane"
     } else if s(status, "state") == "blocked" || seen.prompt {
         "it's at a prompt, which comes first"
-    } else if !a.agy && compacting_in(s(status, "msg"), &seen.plain) {
+    } else if a.kind != AgentKind::Agy && compacting_in(s(status, "msg"), &seen.plain) {
         "it's compacting its conversation: it's taken in once that's done"
     } else {
         return None;

@@ -15,7 +15,7 @@ use super::turns::Reader;
 use crate::agents;
 use bullpen_core::chat::{self, Kind};
 use bullpen_core::json::{obj, s, truthy, Obj};
-use bullpen_core::task::{is_closed, runs_agy};
+use bullpen_core::task::{is_closed, AgentKind};
 use bullpen_core::Repo;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -66,9 +66,9 @@ fn transcript(homes: &Homes, repo: &Repo, t: &Obj) -> Option<PathBuf> {
     let id = s(t, "id");
     let whose = chat::Agent::Reviewer(id.into());
     let (cwd, chat) = (Path::new(s(t, "worktree")), chat::recorded(t, true));
-    let found = match runs_agy(obj(t, "review")) {
-        true => chat::agy::find(&homes.brain, chat, cwd, &whose, &repo.dir, None),
-        false => chat::find(&homes.projects, chat, cwd, &whose, None),
+    let found = match AgentKind::of(obj(t, "review")) {
+        AgentKind::Agy => chat::agy::find(&homes.brain, chat, cwd, &whose, &repo.dir, None),
+        AgentKind::Claude | AgentKind::OpenCode => chat::find(&homes.projects, chat, cwd, &whose, None),
     };
     found.ok().map(|(path, _)| path)
 }

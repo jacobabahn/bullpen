@@ -28,13 +28,14 @@ use crate::guide::{guide_hash, guide_text};
 use crate::host::Agent;
 use crate::jobs::{background, Job};
 use crate::rex::{coordinator_label, rex_close, rex_run, rex_split, Split};
-use agents::Kind as AgentKind;
+use agents::Kind as Handed;
 use bullpen_core::chat::agy::{brain, GUIDE_FOLLOWS};
 use bullpen_core::chat::coordinator as conversation;
 use bullpen_core::json::{obj, s, strs, Obj};
 use bullpen_core::paths::self_bin;
 use bullpen_core::proc::resolve;
 use bullpen_core::repo::{index_block, repo_root, unindex_block};
+use bullpen_core::task::AgentKind;
 use bullpen_core::task::{with_agy_trust, with_model};
 use bullpen_core::timeutil::{iso_now, iso_now_micro};
 use bullpen_core::{fail, Repo, Res};
@@ -61,8 +62,8 @@ const HANDOFF: &[Arg] = &[
 
 struct Plan {
     cid: String,
-    from: &'static AgentKind,
-    to: &'static AgentKind,
+    from: &'static Handed,
+    to: &'static Handed,
     model: Option<String>,
     fresh: bool,
     cold: bool,
@@ -82,7 +83,7 @@ pub fn cmd_handoff(argv: &[String]) -> Res<i32> {
             argv: job_argv,
             cwd: &repo.root,
             log: &log,
-            what: format!("Handing {} to {}", plan.cid, plan.to.name),
+            what: format!("Handing {} to {}", plan.cid, plan.to.name()),
             task: None,
             pass_fds: vec![],
         };
@@ -93,7 +94,9 @@ pub fn cmd_handoff(argv: &[String]) -> Res<i32> {
         };
         println!(
             "Handing {} to {} in the background: end your turn now{ask}. This pane closes when {} starts in its place.",
-            plan.cid, plan.to.name, plan.to.name
+            plan.cid,
+            plan.to.name(),
+            plan.to.name()
         );
         return Ok(0);
     }
@@ -138,10 +141,10 @@ fn plan(repo: &Repo, a: &Args, cmd: &str) -> Res<Plan> {
         },
     };
     let fresh = a.flag("--fresh");
-    if to.name == from.name && !fresh {
+    if to.name() == from.name() && !fresh {
         return fail(format!(
             "{cid} runs {} already: `--fresh` starts it a new conversation, seeded with handoff.md",
-            to.name
+            to.name()
         ));
     }
     Ok(Plan {
@@ -198,7 +201,7 @@ fn run(repo: Repo, p: Plan) -> Res<i32> {
     let was_cmd = strs(&repo.cfg, "coordinator_cmd");
     let sessions = obj(&c, "sessions").clone();
     let outgoing_chat = outgoing_chat(&repo, &c);
-    let saved = obj(&sessions, p.to.name).clone();
+    let saved = obj(&sessions, p.to.name()).clone();
     let cmd = command(p.to, &saved, &was_cmd, p.model.as_deref());
     repo.set("coordinator_cmd", json!(cmd));
     let mut said = news_fits(&mut repo, p.to);
@@ -207,7 +210,7 @@ fn run(repo: Repo, p: Plan) -> Res<i32> {
     let resume = Some(s(&saved, "chat")).filter(|id| !id.is_empty() && !p.fresh);
     let (argv, chat) = match resume {
         Some(id) => {
-            let msg = away::message(&repo, &p.cid, p.from.name, &saved, &note, follow)?;
+            let msg = away::message(&repo, &p.cid, p.from.name(), &saved, &note, follow)?;
             (
                 resume_argv(&repo, &asked, p.to, &cmd, id, &msg, &label, s(&saved, "guide"))?,
                 Some(id.to_string()),
@@ -216,7 +219,7 @@ fn run(repo: Repo, p: Plan) -> Res<i32> {
         None => {
             let me = self_bin().display().to_string();
             let first = crate::up::first_message(&repo.root_str(), &me, follow);
-            let prompt = format!("{first} {}", away::took_over(&p.cid, p.from.name, &note));
+            let prompt = format!("{first} {}", away::took_over(&p.cid, p.from.name(), &note));
             crate::up::launch(&repo, &asked, &cmd, &prompt, &label)?
         }
     };
@@ -227,13 +230,13 @@ fn run(repo: Repo, p: Plan) -> Res<i32> {
         Ok(None) => {}
         Err(e) => said.push(format!("The news hook isn't in place: {e}. See `bullpen doctor`.")),
     }
-    let to_agy = bullpen_core::task::is_antigravity(&cmd);
-    let t3 = crate::acp::handoff::begin(&repo, &p.cid, resume.map(|id| (id, to_agy)));
+    let runs = AgentKind::of_cmd(&cmd).unwrap_or_default();
+    let t3 = crate::acp::handoff::begin(&repo, &p.cid, resume.map(|id| (id, runs)));
     let (session, block) = match place(&repo, &old, in_place, &label, &argv) {
         Ok(placed) => placed,
         Err(e) => {
             if let Err(again) = Repo::new(&repo.root).and_then(|was| crate::news::hook::sync(&was)) {
-                eprintln!("bullpen: the news hook wasn't put back for {}: {again}", p.from.name);
+                eprintln!("bullpen: the news hook wasn't put back for {}: {again}", p.from.name());
             }
             return Err(e);
         }
@@ -246,16 +249,16 @@ fn run(repo: Repo, p: Plan) -> Res<i32> {
         "guide": s(&c, "guide"),
     });
     let how = match &cold {
-        None => json!({"from": p.from.name, "to": p.to.name, "at": iso_now(), "how": "graceful"}),
-        Some(why) => json!({"from": p.from.name, "to": p.to.name, "at": iso_now(), "how": "cold", "why": why}),
+        None => json!({"from": p.from.name(), "to": p.to.name(), "at": iso_now(), "how": "graceful"}),
+        Some(why) => json!({"from": p.from.name(), "to": p.to.name(), "at": iso_now(), "how": "cold", "why": why}),
     };
     if let Some(e) = coordinator_mut(&mut repo, &p.cid) {
         Agent::on_rex(&session, &block).record(e);
-        bullpen_core::task::note_agent(e, &cmd);
+        AgentKind::note(e, &cmd);
         let mut sessions = sessions.clone();
-        sessions.insert(p.from.name.into(), outgoing);
+        sessions.insert(p.from.name().into(), outgoing);
         sessions.insert(
-            p.to.name.into(),
+            p.to.name().into(),
             json!({"chat": chat.clone().unwrap_or_default(), "cmd": cmd}),
         );
         e.insert("sessions".into(), Value::Object(sessions));
@@ -285,7 +288,7 @@ fn run(repo: Repo, p: Plan) -> Res<i32> {
         None => "in a new conversation, seeded with the guide and handoff.md".into(),
     };
     let written = match &cold {
-        None => format!("written by {}", p.from.name),
+        None => format!("written by {}", p.from.name()),
         Some(why) => format!("written by bullpen, cold: {why}"),
     };
     let place = match in_place {
@@ -294,7 +297,9 @@ fn run(repo: Repo, p: Plan) -> Res<i32> {
     };
     println!(
         "{} handed from {} to {}: {started}, {place}.",
-        p.cid, p.from.name, p.to.name
+        p.cid,
+        p.from.name(),
+        p.to.name()
     );
     println!("handoff.md ({written}): {}", note.display());
     if let Some(m) = p
@@ -302,7 +307,7 @@ fn run(repo: Repo, p: Plan) -> Res<i32> {
         .as_deref()
         .filter(|m| *m != "default" && !cmd.iter().any(|w| w == m))
     {
-        println!("{} takes no model called {m}: it picks its own.", p.to.name);
+        println!("{} takes no model called {m}: it picks its own.", p.to.name());
     }
     for line in said {
         println!("{line}");
@@ -327,11 +332,11 @@ fn place(repo: &Repo, old: &Agent, in_place: bool, label: &str, argv: &[String])
     Ok((session, block))
 }
 
-fn command(to: &AgentKind, saved: &Obj, was: &[String], model: Option<&str>) -> Vec<String> {
+fn command(to: &Handed, saved: &Obj, was: &[String], model: Option<&str>) -> Vec<String> {
     let had = strs(saved, "cmd");
-    let base = if (to.runs)(&had) {
+    let base = if to.runs(&had) {
         had
-    } else if (to.runs)(was) {
+    } else if to.runs(was) {
         was.to_vec()
     } else {
         agents::default_cmd(to)
@@ -339,12 +344,12 @@ fn command(to: &AgentKind, saved: &Obj, was: &[String], model: Option<&str>) -> 
     with_model(&base, model)
 }
 
-fn news_fits(repo: &mut Repo, to: &AgentKind) -> Vec<String> {
+fn news_fits(repo: &mut Repo, to: &Handed) -> Vec<String> {
     let mode = repo.cfg_str("news").to_string();
     let why = match mode.as_str() {
-        "monitor" if to.name != "claude" => Some(format!(
+        "monitor" if to.agent != AgentKind::Claude => Some(format!(
             "news by monitor needs Claude Code's Monitor tool (`bullpen config --news wake` has {} wait for it)",
-            to.name
+            to.name()
         )),
         "wake" => crate::news::hook::refusal(repo),
         _ => None,
@@ -353,14 +358,14 @@ fn news_fits(repo: &mut Repo, to: &AgentKind) -> Vec<String> {
         return Vec::new();
     };
     repo.set("news", Value::from("type"));
-    vec![format!("News for {} now comes typed, not by {mode}: {why}", to.name)]
+    vec![format!("News for {} now comes typed, not by {mode}: {why}", to.name())]
 }
 
 #[allow(clippy::too_many_arguments)]
 fn resume_argv(
     repo: &Repo,
     asked: &Asked,
-    to: &AgentKind,
+    to: &Handed,
     cmd: &[String],
     id: &str,
     msg: &str,

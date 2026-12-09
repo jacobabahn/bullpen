@@ -7,7 +7,7 @@
 
 use bullpen_core::chat::{agy, Agent};
 use bullpen_core::json::{s, Obj};
-use bullpen_core::task::{is_antigravity, is_claude, runs_agy};
+use bullpen_core::task::{is_claude, AgentKind};
 use bullpen_core::Repo;
 use std::io::Read;
 use std::path::Path;
@@ -61,10 +61,11 @@ pub fn resume(cmd: &[String], t: &Obj) -> (Option<String>, Vec<String>) {
 /// worker has its own (the one recorded, else the one that opens with its task), never the
 /// newest in its worktree, which may be its reviewer's.
 pub fn resume_in(repo: &Repo, cmd: &[String], t: &Obj) -> Option<(Option<String>, Vec<String>)> {
-    if is_antigravity(cmd) != runs_agy(t) {
+    let agent = AgentKind::of_cmd(cmd).unwrap_or_default();
+    if agent != AgentKind::of(t) {
         return None;
     }
-    if !is_antigravity(cmd) {
+    if agent != AgentKind::Agy {
         return Some(resume(cmd, t));
     }
     let found = || {
@@ -104,7 +105,7 @@ pub fn in_agy() -> bool {
 /// Stop hook may come too late (a reviewer's pane closes with its verdict).
 pub fn keep_own(record: &mut Obj) {
     let here = std::env::var("REX_BLOCK").unwrap_or_default();
-    if !runs_agy(record) || here.is_empty() || here != s(record, "block") {
+    if AgentKind::of(record) != AgentKind::Agy || here.is_empty() || here != s(record, "block") {
         return;
     }
     if let Some(id) = own_agy() {

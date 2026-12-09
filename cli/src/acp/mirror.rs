@@ -239,7 +239,7 @@ pub fn mirror(repo: &Repo, id: &str, homes: &Homes, call: Call) {
     if let Call::Start(until) = call {
         await_transcript(&a, homes, until);
     }
-    let awaited = match call != Call::Look && a.agy.is_some() {
+    let awaited = match call != Call::Look && a.agent == bullpen_core::task::AgentKind::Agy {
         true => await_turn(repo, &a, homes),
         false => None,
     };

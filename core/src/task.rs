@@ -253,19 +253,87 @@ pub fn has_ended(t: &Obj) -> bool {
     is_closed(s(t, "status")) || keeps_branch(t)
 }
 
-/// Is the command's program called name?
-fn runs(cmd: &[String], name: &str) -> bool {
-    cmd.first()
-        .is_some_and(|c| Path::new(c).file_name().is_some_and(|n| n == name))
+/// Which agent a command or an agent's record (a task, its review, a coordinator, the chief)
+/// runs as: Claude Code (`claude`), Antigravity CLI (`agy`) or OpenCode (`opencode`). A
+/// record keeps it as `agent` (AgentKind::note), with none for Claude Code; a command is
+/// known by its program's name. OpenCode is known but not yet started (docs/prd/opencode.md).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AgentKind {
+    #[default]
+    Claude,
+    Agy,
+    OpenCode,
+}
+
+impl AgentKind {
+    pub const ALL: [AgentKind; 3] = [AgentKind::Claude, AgentKind::Agy, AgentKind::OpenCode];
+
+    /// Its program's name, which a record's `agent` and a handoff's `--agent` say too.
+    pub fn name(self) -> &'static str {
+        match self {
+            AgentKind::Claude => "claude",
+            AgentKind::Agy => "agy",
+            AgentKind::OpenCode => "opencode",
+        }
+    }
+
+    /// What it's called in words for people.
+    pub fn title(self) -> &'static str {
+        match self {
+            AgentKind::Claude => "Claude Code",
+            AgentKind::Agy => "Antigravity",
+            AgentKind::OpenCode => "OpenCode",
+        }
+    }
+
+    /// The kind a name says: its program's name, or "antigravity" for `agy`.
+    pub fn named(name: &str) -> Option<AgentKind> {
+        match name {
+            "antigravity" => Some(AgentKind::Agy),
+            _ => AgentKind::ALL.into_iter().find(|k| k.name() == name),
+        }
+    }
+
+    /// The agent a command runs, by its program's name (a path's or not); None for another
+    /// program.
+    pub fn of_cmd(cmd: &[String]) -> Option<AgentKind> {
+        let program = Path::new(cmd.first()?).file_name()?.to_str()?;
+        AgentKind::ALL.into_iter().find(|k| k.name() == program)
+    }
+
+    /// The agent of a record, as note keeps it: Claude Code when it says none.
+    pub fn of(record: &Obj) -> AgentKind {
+        match s(record, "agent") {
+            "" => AgentKind::Claude,
+            name => AgentKind::ALL
+                .into_iter()
+                .find(|k| k.name() == name)
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Does the command run this agent?
+    pub fn runs(self, cmd: &[String]) -> bool {
+        AgentKind::of_cmd(cmd) == Some(self)
+    }
+
+    /// Keep with an agent's record that it runs the agent of cmd: `agent` is its name, and
+    /// there's none for Claude Code or a program bullpen doesn't know.
+    pub fn note(record: &mut Obj, cmd: &[String]) {
+        match AgentKind::of_cmd(cmd).unwrap_or_default() {
+            AgentKind::Claude => _ = record.shift_remove("agent"),
+            k => _ = record.insert("agent".into(), json!(k.name())),
+        }
+    }
 }
 
 pub fn is_claude(cmd: &[String]) -> bool {
-    runs(cmd, "claude")
+    AgentKind::Claude.runs(cmd)
 }
 
 /// Does the command run Antigravity CLI (`agy`)?
 pub fn is_antigravity(cmd: &[String]) -> bool {
-    runs(cmd, "agy")
+    AgentKind::Agy.runs(cmd)
 }
 
 /// Does bullpen pass `--model` to this agent?
@@ -278,20 +346,6 @@ pub fn supports_model(cmd: &[String]) -> bool {
 pub fn is_claude_alias(model: &str) -> bool {
     let name = model.split('[').next().unwrap_or("");
     matches!(name, "opus" | "sonnet" | "haiku" | "fable" | "best" | "opusplan")
-}
-
-/// Keep with an agent's record (a task, its review, a coordinator) that it runs Antigravity,
-/// or that it doesn't any more: `agent` is "agy", and there's none for any other agent.
-pub fn note_agent(record: &mut Obj, cmd: &[String]) {
-    match is_antigravity(cmd) {
-        true => _ = record.insert("agent".into(), json!("agy")),
-        false => _ = record.shift_remove("agent"),
-    }
-}
-
-/// Does the agent of this record run Antigravity?
-pub fn runs_agy(record: &Obj) -> bool {
-    s(record, "agent") == "agy"
 }
 
 /// For Antigravity (`agy`), this session's own settings via `--settings`, not the user's

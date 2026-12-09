@@ -29,8 +29,8 @@ use bullpen_core::paths::{home, prompts, self_bin};
 use bullpen_core::proc::{git, head, merge_base, resolve, run_input};
 use bullpen_core::repo::{repo_root, unindex_block};
 use bullpen_core::task::{
-    is_antigravity, is_closed, is_status, launch_argv, note_agent, set_status, usable_model, whose_turn,
-    with_agy_trust, with_model,
+    is_antigravity, is_closed, is_status, launch_argv, set_status, usable_model, whose_turn, with_agy_trust,
+    with_model, AgentKind,
 };
 use bullpen_core::{fail, Repo, Res};
 use serde_json::{json, Value};
@@ -702,7 +702,7 @@ pub fn start_review(repo: &Repo, t: &mut Obj, base_ref: &str, rebase: Option<Vec
     r.insert("kind".into(), json!(kind));
     r.insert("why".into(), json!(why));
     r.insert("model".into(), json!(model));
-    note_agent(&mut r, &cmd);
+    AgentKind::note(&mut r, &cmd);
     r.insert("chat".into(), json!(chat)); // the reviewer's conversation, never the worker's
     r.insert("prev".into(), prev.map_or(Value::Null, Value::Object));
     r.insert("scratch".into(), json!(scratch.display().to_string()));

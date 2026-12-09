@@ -9,27 +9,32 @@ fn words(w: &[&str]) -> Vec<String> {
 fn every_agent_runs_its_own_default_command_and_no_other() {
     for k in KINDS {
         let cmd = default_cmd(k);
-        assert!((k.runs)(&cmd), "{}", k.name);
-        let others: Vec<&str> = KINDS.iter().filter(|o| (o.runs)(&cmd)).map(|o| o.name).collect();
-        assert_eq!(others, [k.name]);
-        assert!(NAMES.contains(&k.name));
+        assert!(k.runs(&cmd), "{}", k.name());
+        let others: Vec<&str> = KINDS.iter().filter(|o| o.runs(&cmd)).map(|o| o.name()).collect();
+        assert_eq!(others, [k.name()]);
+        assert!(NAMES.contains(&k.name()));
     }
 }
 
 #[test]
 fn named_takes_the_other_names_too() {
-    assert_eq!(named("agy").map(|k| k.name), Some("agy"));
-    assert_eq!(named("antigravity").map(|k| k.name), Some("agy"));
-    assert_eq!(named("claude").map(|k| k.name), Some("claude"));
+    assert_eq!(named("agy").map(|k| k.name()), Some("agy"));
+    assert_eq!(named("antigravity").map(|k| k.name()), Some("agy"));
+    assert_eq!(named("claude").map(|k| k.name()), Some("claude"));
     assert!(named("codex").is_none());
+    assert!(named("opencode").is_none(), "OpenCode is known but not handed to yet");
     assert!(named("").is_none());
 }
 
 #[test]
 fn a_record_without_an_agent_is_claude_codes() {
     let rec = |v: serde_json::Value| v.as_object().cloned().unwrap();
-    assert_eq!(of_record(&rec(json!({"id": "c1"}))).name, "claude");
-    assert_eq!(of_record(&rec(json!({"id": "c1", "agent": "agy"}))).name, "agy");
+    assert_eq!(of_record(&rec(json!({"id": "c1"}))).name(), "claude");
+    assert_eq!(of_record(&rec(json!({"id": "c1", "agent": "agy"}))).name(), "agy");
+    assert_eq!(
+        of_record(&rec(json!({"id": "c1", "agent": "opencode"}))).name(),
+        "claude"
+    );
 }
 
 #[test]
@@ -38,4 +43,12 @@ fn each_resumes_its_conversation_by_its_own_flag() {
     assert_eq!((named("agy").unwrap().resume)("abc"), words(&["--conversation", "abc"]));
     assert!(!named("claude").unwrap().guide_in_message);
     assert!(named("agy").unwrap().guide_in_message);
+}
+
+#[test]
+fn every_name_handoff_takes_is_one_of_its_kinds() {
+    for name in NAMES {
+        let kind = named(name).expect(name);
+        assert_eq!(Some(kind.agent), AgentKind::named(name));
+    }
 }

@@ -13,7 +13,7 @@
 
 use crate::agy_proc::AgyProc;
 use bullpen_core::json::{s, Obj};
-use bullpen_core::task::runs_agy;
+use bullpen_core::task::AgentKind;
 use bullpen_core::Res;
 use serde_json::{json, Value};
 use std::io::Write;
@@ -94,7 +94,7 @@ pub fn report(agy: &AgyProc, argv: &[String], time: u64, token: &str) -> Option<
 pub const RESTART: &str = "agy_restart";
 
 pub fn restart_of(rec: &Obj, kept: impl FnOnce() -> String) -> Option<Value> {
-    if !runs_agy(rec) {
+    if AgentKind::of(rec) != AgentKind::Agy {
         return None;
     }
     let chat = Some(s(rec, "chat").to_string())

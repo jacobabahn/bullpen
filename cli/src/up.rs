@@ -18,7 +18,7 @@ use bullpen_core::json::{s, strs};
 use bullpen_core::paths::self_bin;
 use bullpen_core::proc::resolve;
 use bullpen_core::repo::repo_root;
-use bullpen_core::task::{note_agent, with_agy_trust};
+use bullpen_core::task::{with_agy_trust, AgentKind};
 use bullpen_core::text::upper_first;
 use bullpen_core::timeutil::iso_now_micro;
 use bullpen_core::{fail, Repo, Res};
@@ -327,10 +327,10 @@ fn keep_chat(repo: &mut Repo, cid: &str, chat: Option<String>) {
     }
 }
 
-/// Which agent the coordinator is (core's note_agent).
+/// Which agent the coordinator is (core's AgentKind::note).
 fn note_coordinator(repo: &mut Repo, cid: &str, cmd: &[String]) {
     if let Some(c) = coordinator_mut(repo, cid) {
-        note_agent(c, cmd);
+        AgentKind::note(c, cmd);
     }
 }
 

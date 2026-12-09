@@ -32,7 +32,7 @@ use bullpen_core::chat;
 use bullpen_core::config::inherited_config;
 use bullpen_core::fleet::chief::{ask_number, ask_what};
 use bullpen_core::json::{read_obj, s, strs, truthy, Obj};
-use bullpen_core::task::runs_agy;
+use bullpen_core::task::AgentKind;
 use bullpen_core::timeutil::{parse, Stamp};
 use bullpen_core::Repo;
 use serde_json::{json, Value};
@@ -113,7 +113,8 @@ pub fn agent(repo: &Repo, id: &str) -> Option<Agent> {
         cwd: repo.dir.clone(),
         since: since.map(SystemTime::from),
         ended: false,
-        agy: runs_agy(&rec).then(|| repo.dir.clone()),
+        agent: AgentKind::of(&rec),
+        dir: repo.dir.clone(),
     })
 }
 

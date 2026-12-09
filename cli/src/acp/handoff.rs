@@ -29,6 +29,7 @@ use super::stream::{turns, Run, Stop};
 use super::t3::run as t3;
 use super::turns::Reader;
 use bullpen_core::json::{s, Obj};
+use bullpen_core::task::AgentKind;
 use bullpen_core::timeutil::iso_now_micro;
 use bullpen_core::Repo;
 use serde_json::{json, Value};
@@ -40,7 +41,7 @@ pub struct Begun {
     from_in: Option<PathBuf>,
 }
 
-pub fn begin(repo: &Repo, cid: &str, resume: Option<(&str, bool)>) -> Option<Begun> {
+pub fn begin(repo: &Repo, cid: &str, resume: Option<(&str, AgentKind)>) -> Option<Begun> {
     if !super::mirror::on(repo) || s(&map::entry(repo, cid), "thread").is_empty() {
         return None;
     }
@@ -48,8 +49,8 @@ pub fn begin(repo: &Repo, cid: &str, resume: Option<(&str, bool)>) -> Option<Beg
     let homes = Homes::here();
     let a = agent::named(repo, cid)?;
     let from_in = a.transcript(&homes);
-    if let Some((chat, agy)) = resume {
-        if let Some(to_in) = a.in_conversation(repo, chat, agy).transcript(&homes) {
+    if let Some((chat, agent)) = resume {
+        if let Some(to_in) = a.in_conversation(chat, agent).transcript(&homes) {
             if Some(&to_in) != from_in.as_ref() {
                 map::start_at(repo, cid, &Cursor::at(&to_in, length(&to_in)));
             }
@@ -104,12 +105,8 @@ pub fn send(repo: &Repo, id: &str, e: &Obj) -> bool {
     true
 }
 
-pub fn agent_name(name: &str) -> &str {
-    match name {
-        "claude" => "Claude Code",
-        "agy" => "Antigravity",
-        other => other,
-    }
+pub fn agent_name<'a>(name: &'a str) -> &'a str {
+    AgentKind::named(name).map_or(name, |k| k.title())
 }
 
 pub fn line(id: &str, h: &Obj) -> String {

@@ -113,7 +113,9 @@ Those are tested with fakes, against screens and conversations captured from `ag
   that way, so each quiet half hour was a turn, and the chief said "nothing new yet" in its
   chat each time. A command that ends wakes it as before.
 - Bullpen notes `agent: "agy"` on a task, its review, a coordinator or the chief that runs
-  it, and nothing on any other.
+  it (`agent: "opencode"` for OpenCode, which isn't started yet), and nothing for Claude
+  Code or a program it doesn't know: core's `AgentKind`, which everything that reads an
+  agent's screen, transcript or limits goes by.
 
 ## What works, and what doesn't
 

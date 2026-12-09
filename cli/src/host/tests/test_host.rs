@@ -15,6 +15,16 @@ fn a_record_without_a_host_is_on_rex() {
 }
 
 #[test]
+fn its_screen_is_read_as_the_agent_its_record_says() {
+    use bullpen_core::task::AgentKind;
+    let kind = |v: Value| Agent::of(&rec(v)).kind;
+    assert_eq!(kind(json!({"block": "blk1"})), AgentKind::Claude);
+    assert_eq!(kind(json!({"block": "blk1", "agent": "agy"})), AgentKind::Agy);
+    assert_eq!(kind(json!({"block": "blk1", "agent": "opencode"})), AgentKind::OpenCode);
+    assert_eq!(Agent::on_rex("s1", "blk1").kind, AgentKind::Claude);
+}
+
+#[test]
 fn a_host_this_build_doesnt_know_is_taken_for_rex() {
     let a = Agent::of(&rec(json!({"host": "elsewhere", "block": "blk1"})));
     assert_eq!(a.host.name(), "rex");

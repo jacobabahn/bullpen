@@ -22,7 +22,7 @@ pub fn cmd_repos(argv: &[String]) -> Res<i32> {
     fleet.ask_alive(crate::rex::alive);
     fleet.ask_waits(|session, block| {
         let agent = Agent {
-            agy: true,
+            kind: bullpen_core::task::AgentKind::Agy,
             ..Agent::on_rex(session, block)
         };
         matches!(agent.turn(), Ok(Turn::Idle))

@@ -76,7 +76,8 @@ pub struct Coordinator {
     pub alive: Option<bool>,
     /// its doing/ note is there but doesn't parse: its state isn't known (not idle)
     pub unread: bool,
-    pub agy: bool,
+    /// the agent it runs (its record's `agent`)
+    pub agent: crate::task::AgentKind,
     pub waits: bool,
 }
 
@@ -261,7 +262,7 @@ impl Reader {
             id: s(c, "id").into(),
             block: s(c, "block").into(),
             session: s(c, "session").into(),
-            agy: crate::task::runs_agy(c),
+            agent: crate::task::AgentKind::of(c),
             ..Default::default()
         };
         match self.doing_note(state, &out.block) {
@@ -431,7 +432,7 @@ impl Fleet {
         let waits = &waits;
         let mut cs: Vec<&mut Coordinator> = self.repos.iter_mut().flat_map(|r| r.coordinators.iter_mut()).collect();
         cs.extend(self.chief.as_mut().map(|c| &mut c.pane));
-        cs.retain(|c| c.agy && c.word() == "working");
+        cs.retain(|c| c.agent == crate::task::AgentKind::Agy && c.word() == "working");
         std::thread::scope(|scope| {
             for c in cs {
                 scope.spawn(move || c.waits = waits(&c.session, &c.block));

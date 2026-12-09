@@ -61,7 +61,7 @@ fn ours(h: &Value) -> bool {
 
 /// Is the coordinator's agent Claude Code? Only it has the hook.
 pub fn claude(repo: &Repo) -> bool {
-    program(repo).is_some_and(|p| Path::new(&p).file_name().is_some_and(|n| n == "claude"))
+    program(repo).is_some_and(|p| bullpen_core::task::is_claude(&[p]))
 }
 
 /// Is the coordinator's agent Antigravity?

@@ -5,11 +5,10 @@ use super::{Check, DoctorCheck};
 use bullpen_core::json::{py_str, strs, truthy, Obj};
 use bullpen_core::paths::rex;
 use bullpen_core::proc::{run, which};
-use bullpen_core::task::is_antigravity;
+use bullpen_core::task::{is_antigravity, AgentKind};
 use bullpen_core::text::{splitlines, strip};
 use bullpen_core::Repo;
 use serde_json::Value;
-use std::path::Path;
 
 pub(super) const CHECKS: &[DoctorCheck] = &[REX, GH, AGENTS];
 
@@ -182,12 +181,14 @@ pub fn check_agents(cfg: &Obj) -> Check {
         .iter()
         .filter(|(p, _)| which(p).is_none())
         .map(|(p, keys)| {
-            let what = if Path::new(p).file_name().is_some_and(|n| n == "claude") {
-                format!("{p} isn't on PATH: install Claude Code (https://claude.com/claude-code)")
-            } else if Path::new(p).file_name().is_some_and(|n| n == "agy") {
-                format!("{p} isn't on PATH: install Antigravity CLI (https://antigravity.google)")
-            } else {
-                format!("{p} isn't on PATH")
+            let what = match AgentKind::of_cmd(std::slice::from_ref(p)) {
+                Some(AgentKind::Claude) => {
+                    format!("{p} isn't on PATH: install Claude Code (https://claude.com/claude-code)")
+                }
+                Some(AgentKind::Agy) => {
+                    format!("{p} isn't on PATH: install Antigravity CLI (https://antigravity.google)")
+                }
+                Some(AgentKind::OpenCode) | None => format!("{p} isn't on PATH"),
             };
             format!("{what} (config.json's {})", keys.join(", "))
         })

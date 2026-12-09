@@ -18,7 +18,7 @@ use bullpen_core::confirm::{risky, texts, Action};
 use bullpen_core::fleet::{asked_from, Asked, Coordinator, Fleet, Reader, RepoState};
 use bullpen_core::json::{obj, s, strs, Obj};
 use bullpen_core::limit::{holding, name as limit_name, runs_of, says_limit, scope_of, Runs};
-use bullpen_core::task::{awaits_accept, is_closed, needs_you};
+use bullpen_core::task::{awaits_accept, is_closed, needs_you, AgentKind};
 use bullpen_core::timeutil::{iso_micro, now, parse, Stamp};
 use bullpen_core::words::{board_sentence, mark, open_deps};
 use serde_json::{json, Value};
@@ -197,7 +197,7 @@ fn chat(r: &RepoState, cid: &str) -> Value {
     let entry = bullpen_core::coordinators::list(&r.repo.cfg)
         .into_iter()
         .find(|c| s(c, "id") == cid);
-    let agy = entry.is_some_and(bullpen_core::task::runs_agy);
+    let agy = entry.is_some_and(|c| AgentKind::of(c) == AgentKind::Agy);
     let own = entry.map(|c| own(&r.repo.dir, c)).unwrap_or_default();
     let mut chat = json!({"session": own.session, "since": own.since.map(|t| iso_micro(&t))});
     if agy {
@@ -213,15 +213,16 @@ fn handoff(r: &RepoState, cid: &str) -> Value {
         .find(|c| s(c, "id") == cid)
         .cloned()
         .unwrap_or_default();
-    let agent = match s(&entry, "agent") {
-        "agy" => "agy",
-        _ => "claude",
+    // the agents a handoff takes: OpenCode isn't one yet, and is handed off as Claude Code
+    let (agent, other) = match AgentKind::of(&entry) {
+        AgentKind::Agy => (AgentKind::Agy, AgentKind::Claude),
+        AgentKind::Claude | AgentKind::OpenCode => (AgentKind::Claude, AgentKind::Agy),
     };
     let last = obj(&entry, "handoff");
     let back = Some(s(last, "from")).filter(|b| !b.is_empty());
     json!({
-        "agent": agent,
-        "other": if agent == "agy" { "claude" } else { "agy" },
+        "agent": agent.name(),
+        "other": other.name(),
         "back": back,
         "last": if last.is_empty() { Value::Null } else { Value::Object(last.clone()) },
         "limit": Value::Null,

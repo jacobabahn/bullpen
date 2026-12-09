@@ -8,6 +8,7 @@
 
 use crate::markdown;
 use bullpen_core::chat::{self, Agent, Item, Kind, Source, Unfound};
+use bullpen_core::task::AgentKind;
 use bullpen_core::timeutil::parse;
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
@@ -84,8 +85,10 @@ pub struct Where {
     whose: Agent,
     chat: String,
     pub cwd: PathBuf,
-    /// its repo's state folder, when the agent is Antigravity
-    agy: Option<PathBuf>,
+    /// the agent it runs, whose transcript is read as that (OpenCode's as Claude Code's, for now)
+    kind: AgentKind,
+    /// its repo's state folder, which tells its Antigravity conversations from others'
+    dir: PathBuf,
     /// a transcript matched by title is its own only if written since then
     since: Option<SystemTime>,
 }
@@ -120,7 +123,8 @@ pub fn locate(snapshot: &Value, t: &Target) -> Result<Where, Missing> {
             whose: Agent::Coordinator(t.repo.clone()),
             chat: text(&c["chat"], "session").into(),
             cwd: text(repo, "root").into(),
-            agy: (c["chat"]["agy"] == true).then_some(dir),
+            kind: kind_in(&c["chat"]),
+            dir,
             since: parse(text(&c["chat"], "since")).map(SystemTime::from),
         });
     }
@@ -143,9 +147,19 @@ pub fn locate(snapshot: &Value, t: &Target) -> Result<Where, Missing> {
         },
         chat: chat::recorded(task, t.reviewer).into(),
         cwd: task.get("worktree").and_then(Value::as_str).unwrap_or("").into(),
-        agy: bullpen_core::task::runs_agy(runs).then_some(dir),
+        kind: AgentKind::of(runs),
+        dir,
         since: None,
     })
+}
+
+/// The agent a coordinator's or the chief's `chat` in the snapshot says it runs: it says
+/// only Antigravity's (`agy`).
+fn kind_in(chat: &Value) -> AgentKind {
+    match chat["agy"] == true {
+        true => AgentKind::Agy,
+        false => AgentKind::Claude,
+    }
 }
 
 fn chief(snapshot: &Value) -> Result<Where, Missing> {
@@ -160,7 +174,8 @@ fn chief(snapshot: &Value) -> Result<Where, Missing> {
         whose: Agent::Chief,
         chat: text(&c["chat"], "session").into(),
         cwd: text(c, "folder").into(),
-        agy: (c["chat"]["agy"] == true).then(|| text(c, "folder").into()),
+        kind: kind_in(&c["chat"]),
+        dir: text(c, "folder").into(),
         since: parse(text(&c["chat"], "since")).map(SystemTime::from),
     })
 }
@@ -168,14 +183,26 @@ fn chief(snapshot: &Value) -> Result<Where, Missing> {
 impl Where {
     /// Its transcript, and how it was found; why not, when there's none (yet).
     pub fn find(&self) -> Result<(PathBuf, Source), Unfound> {
-        match &self.agy {
-            Some(dir) => chat::agy::find(&chat::agy::brain(), &self.chat, &self.cwd, &self.whose, dir, self.since),
-            None => chat::find(&chat::projects(), &self.chat, &self.cwd, &self.whose, self.since),
+        match self.kind {
+            AgentKind::Agy => chat::agy::find(
+                &chat::agy::brain(),
+                &self.chat,
+                &self.cwd,
+                &self.whose,
+                &self.dir,
+                self.since,
+            ),
+            AgentKind::Claude | AgentKind::OpenCode => {
+                chat::find(&chat::projects(), &self.chat, &self.cwd, &self.whose, self.since)
+            }
         }
     }
 
     pub fn agy_transcript(&self) -> Option<PathBuf> {
-        self.agy.as_ref().and_then(|_| self.find().ok()).map(|(file, _)| file)
+        (self.kind == AgentKind::Agy)
+            .then(|| self.find().ok())
+            .flatten()
+            .map(|(file, _)| file)
     }
 
     /// Whether a transcript found like this may be about to give way to the one recorded,
@@ -204,7 +231,7 @@ pub fn answer(w: &Where, found: Result<Source, Unfound>, page: Option<Value>) ->
     let mut agent = w.agent.clone();
     agent["title"] = page["title"].clone();
     agent["mode"] = page["mode"].clone();
-    if w.agy.is_some() {
+    if w.kind == AgentKind::Agy {
         agent["agy"] = json!(true);
     }
     json!({

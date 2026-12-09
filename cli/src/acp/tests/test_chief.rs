@@ -69,7 +69,7 @@ fn its_target_is_its_folder_and_its_agent_is_read_from_its_record() {
     assert_eq!(a.title, TITLE);
     assert_eq!(a.whose, bullpen_core::chat::Agent::Chief);
     assert_eq!(a.cwd, w.chief.dir);
-    assert_eq!(a.agy, None);
+    assert_eq!(a.agent, bullpen_core::task::AgentKind::Claude);
     assert_eq!(a.pane(&w.chief).unwrap().id, "blk-h");
     assert!(crate::acp::agent::named(&w.chief, "BP-1").is_none());
     assert!(crate::acp::agent::named(&w.repo, ID).is_none());

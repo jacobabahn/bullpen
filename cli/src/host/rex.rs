@@ -14,6 +14,7 @@ use crate::screen::queue::{in_shell_mode, whole_input_box};
 use crate::screen::spinner::{spinner_in, Doing, Spinner};
 use crate::screen::{agy, compacting_in, screen_state, shell_running, FOOTER_LINES, STATE_LINES};
 use bullpen_core::json::{py_str, truthy, Obj};
+use bullpen_core::task::AgentKind;
 use bullpen_core::timeutil::{iso_now, seconds_since};
 use bullpen_core::{fail, Repo, Res};
 use std::time::{Duration, Instant};
@@ -73,16 +74,16 @@ fn turn_of(r: &Obj, screen: &str) -> Turn {
 }
 
 fn box_screen(a: &Agent) -> Res<String> {
-    match a.agy {
-        true => rex::capture_vt_enough(&a.within, &a.id, agy::on_screen),
-        false => rex::capture_vt_enough(&a.within, &a.id, whole_input_box),
+    match a.kind {
+        AgentKind::Agy => rex::capture_vt_enough(&a.within, &a.id, agy::on_screen),
+        AgentKind::Claude | AgentKind::OpenCode => rex::capture_vt_enough(&a.within, &a.id, whole_input_box),
     }
 }
 
 fn tail(a: &Agent, enough: impl Fn(&str) -> bool) -> Res<String> {
-    match a.agy {
-        true => rex::screen_enough(&a.within, &a.id, agy::on_screen),
-        false => rex::screen_enough(&a.within, &a.id, enough),
+    match a.kind {
+        AgentKind::Agy => rex::screen_enough(&a.within, &a.id, agy::on_screen),
+        AgentKind::Claude | AgentKind::OpenCode => rex::screen_enough(&a.within, &a.id, enough),
     }
 }
 
@@ -106,9 +107,9 @@ fn agy_turn(screen: &str) -> Turn {
 
 /// What its screen shows it doing.
 fn state_in(a: &Agent, text: &str) -> Option<&'static str> {
-    match a.agy {
-        true => agy::state(text),
-        false => screen_state(text),
+    match a.kind {
+        AgentKind::Agy => agy::state(text),
+        AgentKind::Claude | AgentKind::OpenCode => screen_state(text),
     }
 }
 
@@ -164,10 +165,10 @@ impl Host for Rex {
 
     fn typed_in_box(&self, a: &Agent) -> Res<Option<String>> {
         let screen = box_screen(a)?;
-        Ok(match a.agy {
-            true => agy::typed_in(&screen),
-            false if in_shell_mode(&screen) => None,
-            false => crate::news::typed_in(&screen),
+        Ok(match a.kind {
+            AgentKind::Agy => agy::typed_in(&screen),
+            AgentKind::Claude | AgentKind::OpenCode if in_shell_mode(&screen) => None,
+            AgentKind::Claude | AgentKind::OpenCode => crate::news::typed_in(&screen),
         })
     }
 
@@ -235,7 +236,7 @@ impl Host for Rex {
                 None => return Ok(None),
             },
         };
-        if a.agy && st.state == "working" && agy_turn::runs(&tail(a, |_| true)?) == Some(false) {
+        if a.kind == AgentKind::Agy && st.state == "working" && agy_turn::runs(&tail(a, |_| true)?) == Some(false) {
             st.state = "idle";
         }
         if st.state == "idle" && self.shell_running(a)? {
@@ -256,14 +257,14 @@ impl Host for Rex {
 
     fn shell_running(&self, a: &Agent) -> Res<bool> {
         let text = tail(a, |t| t.lines().count() >= FOOTER_LINES)?;
-        Ok(match a.agy {
-            true => agy::task_running(&text),
-            false => shell_running(&text),
+        Ok(match a.kind {
+            AgentKind::Agy => agy::task_running(&text),
+            AgentKind::Claude | AgentKind::OpenCode => shell_running(&text),
         })
     }
 
     fn question(&self, a: &Agent) -> Res<Option<Prompt>> {
-        if a.agy {
+        if a.kind == AgentKind::Agy {
             return Ok(agy::read_menu(&tail(a, |_| true)?));
         }
         if let Some(screen) = rex::read_screen(&a.within, &a.id, rex::Format::Text)? {
@@ -333,10 +334,10 @@ impl Host for Rex {
 
     fn holds(&self, a: &Agent) -> Res<Option<Hold>> {
         let screen = box_screen(a)?;
-        Ok(match a.agy {
-            true if agy::shows_menu(&screen) => Some(Hold::Menu),
-            true => agy::has_draft(&screen).then_some(Hold::Draft),
-            false => crate::news::draft_in(&screen).then_some(Hold::Draft),
+        Ok(match a.kind {
+            AgentKind::Agy if agy::shows_menu(&screen) => Some(Hold::Menu),
+            AgentKind::Agy => agy::has_draft(&screen).then_some(Hold::Draft),
+            AgentKind::Claude | AgentKind::OpenCode => crate::news::draft_in(&screen).then_some(Hold::Draft),
         })
     }
 
@@ -353,7 +354,7 @@ impl Host for Rex {
             Some(r) => !matches!(text_of(&r, "state").as_str(), "working" | "blocked" | "error"),
             None => state_in(a, &self.read_end(a, 40, false)?.join("\n")) == Some("idle"),
         };
-        if !idle || a.agy {
+        if !idle || a.kind == AgentKind::Agy {
             return Ok(None);
         }
         Ok(crate::news::suggestion_in(&self.read_end(a, 40, true)?.join("\n")))
@@ -367,7 +368,7 @@ impl Host for Rex {
             return Ok(if gone { Turn::Idle } else { Turn::Unknown });
         };
         match text_of(&r, "state").as_str() {
-            "working" if a.agy => Ok(agy_turn(&tail(a, |_| true)?)),
+            "working" if a.kind == AgentKind::Agy => Ok(agy_turn(&tail(a, |_| true)?)),
             "working" if !is_claude(&r) => Ok(Turn::Runs(Running::default())),
             "working" => Ok(turn_of(&r, &self.read_end(a, 60, false)?.join("\n"))),
             "idle" | "done" | "error" => Ok(Turn::Idle), // error: its turn failed

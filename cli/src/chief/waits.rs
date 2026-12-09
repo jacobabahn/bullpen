@@ -168,9 +168,12 @@ fn own_transcript(repo: &Repo, c: &Obj) -> Option<PathBuf> {
     let own = chat::coordinator::own(&repo.dir, c);
     let agent = chat::Agent::Coordinator(repo.name());
     let since = own.since.map(std::time::SystemTime::from);
-    let found = match bullpen_core::task::runs_agy(c) {
-        true => agy::find(&agy::brain(), &own.session, &repo.root, &agent, &repo.dir, since),
-        false => chat::find(&chat::projects(), &own.session, &repo.root, &agent, since),
+    use bullpen_core::task::AgentKind;
+    let found = match AgentKind::of(c) {
+        AgentKind::Agy => agy::find(&agy::brain(), &own.session, &repo.root, &agent, &repo.dir, since),
+        AgentKind::Claude | AgentKind::OpenCode => {
+            chat::find(&chat::projects(), &own.session, &repo.root, &agent, since)
+        }
     };
     found.ok().map(|(file, _)| file)
 }

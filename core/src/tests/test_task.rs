@@ -378,10 +378,48 @@ fn antigravity_commands_and_models() {
     assert_eq!(with_agy_trust(&agy_with_settings, "/tmp/wt"), agy_with_settings);
     assert_eq!(with_agy_trust(&claude, "/tmp/wt"), claude);
     let mut record = Obj::new();
-    note_agent(&mut record, &agy);
-    assert!(runs_agy(&record));
-    note_agent(&mut record, &claude);
+    AgentKind::note(&mut record, &agy);
+    assert_eq!(AgentKind::of(&record), AgentKind::Agy);
+    AgentKind::note(&mut record, &claude);
     assert!(record.is_empty());
+    assert_eq!(AgentKind::of(&record), AgentKind::Claude);
+}
+
+#[test]
+fn an_agent_is_one_kind_by_its_program_its_name_or_its_record() {
+    assert_eq!(
+        AgentKind::of_cmd(&cmd(&["claude", "--permission-mode", "auto"])),
+        Some(AgentKind::Claude)
+    );
+    assert_eq!(AgentKind::of_cmd(&cmd(&["/usr/local/bin/agy"])), Some(AgentKind::Agy));
+    assert_eq!(
+        AgentKind::of_cmd(&cmd(&["opencode", "--standalone", "--auto"])),
+        Some(AgentKind::OpenCode)
+    );
+    assert_eq!(AgentKind::of_cmd(&cmd(&["python3", "fake_agent.py"])), None);
+    assert_eq!(AgentKind::of_cmd(&[]), None);
+    assert!(is_claude(&cmd(&["/opt/claude"])) && !is_claude(&cmd(&["agy"])));
+    assert!(is_antigravity(&cmd(&["agy"])) && !is_antigravity(&cmd(&["opencode"])));
+    assert_eq!(AgentKind::named("antigravity"), Some(AgentKind::Agy));
+    assert_eq!(AgentKind::named("opencode"), Some(AgentKind::OpenCode));
+    assert_eq!(AgentKind::named("gemini"), None);
+    for k in AgentKind::ALL {
+        assert_eq!(AgentKind::named(k.name()), Some(k));
+    }
+    assert_eq!(AgentKind::OpenCode.title(), "OpenCode");
+
+    let mut record = Obj::new();
+    AgentKind::note(&mut record, &cmd(&["opencode", "--standalone"]));
+    assert_eq!(record.get("agent"), Some(&json!("opencode")));
+    assert_eq!(AgentKind::of(&record), AgentKind::OpenCode);
+    AgentKind::note(&mut record, &cmd(&["python3", "fake_agent.py"]));
+    assert!(record.is_empty());
+    record.insert("agent".into(), json!("antigravity"));
+    assert_eq!(
+        AgentKind::of(&record),
+        AgentKind::Claude,
+        "a record says its program's name"
+    );
 }
 
 #[test]

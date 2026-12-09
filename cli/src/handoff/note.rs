@@ -5,7 +5,7 @@
 //! tasks, the backlog, the recent news, the chief's last replies from this coordinator and
 //! the end of the outgoing conversation.
 
-use super::agents::Kind as AgentKind;
+use super::agents::Kind as Handed;
 use crate::acp::agent::Homes;
 use crate::host::{Agent, Turn};
 use crate::news::record::Record;
@@ -68,7 +68,7 @@ fn modified(path: &Path) -> Option<SystemTime> {
     path.metadata().and_then(|m| m.modified()).ok()
 }
 
-pub fn ask(repo: &Repo, c: &Obj, to: &AgentKind) -> Res<Result<(), String>> {
+pub fn ask(repo: &Repo, c: &Obj, to: &Handed) -> Res<Result<(), String>> {
     let path = path(repo);
     let before = modified(&path);
     let secs = wait();
@@ -80,7 +80,7 @@ pub fn ask(repo: &Repo, c: &Obj, to: &AgentKind) -> Res<Result<(), String>> {
          short, and start nothing new: bullpen closes your pane once it's written (in {secs} seconds at most).",
         cid = s(c, "id"),
         name = repo.name(),
-        to = to.name,
+        to = to.name(),
         path = path.display(),
     );
     if let Some(why) = a.tell(&request)? {
@@ -106,21 +106,21 @@ pub fn ask(repo: &Repo, c: &Obj, to: &AgentKind) -> Res<Result<(), String>> {
     }
 }
 
-pub fn write_cold(repo: &Repo, c: &Obj, from: &AgentKind, to: &AgentKind, why: &str) -> Res<()> {
+pub fn write_cold(repo: &Repo, c: &Obj, from: &Handed, to: &Handed, why: &str) -> Res<()> {
     let cid = s(c, "id");
     let mut out = vec![
         format!(
             "# Handoff: {cid}, {}'s coordinator, from {} to {}",
             repo.name(),
-            from.name,
-            to.name
+            from.name(),
+            to.name()
         ),
         String::new(),
         format!(
             "Written by bullpen at {}, cold: {why}. {} didn't write it, so this is what bullpen's state says, with \
              none of its judgment: check what matters with the person.",
             iso_seconds(&now()),
-            from.name
+            from.name()
         ),
     ];
     section(&mut out, "Open tasks", tasks(repo, cid)?);
@@ -129,7 +129,7 @@ pub fn write_cold(repo: &Repo, c: &Obj, from: &AgentKind, to: &AgentKind, why: &
     section(&mut out, "The chief's last words with it", replies(repo, cid));
     section(
         &mut out,
-        &format!("The end of {}'s conversation", from.name),
+        &format!("The end of {}'s conversation", from.name()),
         said(repo, cid),
     );
     let path = path(repo);

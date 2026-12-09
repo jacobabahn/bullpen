@@ -105,7 +105,8 @@ agent it has run, by the agent's name, and its last handoff:
 
 `news_cursor` is the news log's size when that agent stepped down: what came after it is
 what it is told of when it comes back. `--back` goes to the `from` of the last handoff.
-Another agent (OpenCode) is one more entry in `cli/src/handoff/agents.rs`.
+Each agent is an entry in `cli/src/handoff/agents.rs`, by its kind (core's `AgentKind`);
+OpenCode, a kind bullpen knows but doesn't start yet, will be one more entry.
 
 ## What has been tried
 

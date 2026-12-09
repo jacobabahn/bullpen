@@ -45,7 +45,8 @@ pub fn cmd_turn(argv: &[String]) -> Res<i32> {
         true => Turn::Unknown,
         false => agent.turn()?,
     };
-    if let (Turn::Runs(r), Some(file), true) = (&mut turn, a.opt("--transcript"), agent.agy) {
+    let agy = agent.kind == bullpen_core::task::AgentKind::Agy;
+    if let (Turn::Runs(r), Some(file), true) = (&mut turn, a.opt("--transcript"), agy) {
         let began = bullpen_core::chat::agy::turn_began(Path::new(file));
         r.secs = began
             .filter(|at| parse(at).is_some())

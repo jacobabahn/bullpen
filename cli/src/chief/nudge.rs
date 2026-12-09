@@ -17,7 +17,7 @@ use crate::steer::Steer;
 use bullpen_core::chat::coordinator::last_turn;
 use bullpen_core::json::{s, Obj};
 use bullpen_core::marks::NEWS;
-use bullpen_core::task::{clip, runs_agy};
+use bullpen_core::task::{clip, AgentKind};
 use bullpen_core::timeutil::{now, parse, Stamp};
 use bullpen_core::{Repo, Res};
 use chrono::Duration;
@@ -50,7 +50,7 @@ fn nudge(repo: &Repo, c: &Obj) -> Res<()> {
     }
     let state = Agent::of(c).state()?;
     let ends = [last_turn(&repo.dir, cid), waits::written(repo, c)];
-    let quiet = quiet_since(state.as_ref(), runs_agy(c), ends, at);
+    let quiet = quiet_since(state.as_ref(), AgentKind::of(c) == AgentKind::Agy, ends, at);
     let lines = waits::change(repo, cid, |asked| {
         let mut lines = vec![];
         for i in due(asked, quiet.as_ref(), at) {

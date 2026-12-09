@@ -17,7 +17,7 @@ use bullpen_core::chat::{self, agy, Agent};
 use bullpen_core::json::{read_obj, s, write_obj, Obj};
 use bullpen_core::paths::state;
 use bullpen_core::repo::known_repos;
-use bullpen_core::task::{awaits_accept, is_closed, needs_you, runs_agy};
+use bullpen_core::task::{awaits_accept, is_closed, needs_you, AgentKind};
 use bullpen_core::{Repo, Res};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -122,9 +122,9 @@ impl Marks {
         let whose = Agent::Worker(s(t, "id").into());
         let cwd = Path::new(s(t, "worktree"));
         let recorded = chat::recorded(t, false);
-        let found = match runs_agy(t) {
-            true => agy::find(&agy::brain(), recorded, cwd, &whose, &repo.dir, None),
-            false => chat::find(&chat::projects(), recorded, cwd, &whose, None),
+        let found = match AgentKind::of(t) {
+            AgentKind::Agy => agy::find(&agy::brain(), recorded, cwd, &whose, &repo.dir, None),
+            AgentKind::Claude | AgentKind::OpenCode => chat::find(&chat::projects(), recorded, cwd, &whose, None),
         };
         let Ok((path, _)) = found else {
             return 0;

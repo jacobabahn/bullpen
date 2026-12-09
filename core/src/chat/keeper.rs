@@ -8,7 +8,7 @@
 use super::subagents::{Followed, Subagent};
 use super::{agy, find, recorded, Agent, Source};
 use crate::json::{s, Obj};
-use crate::task::runs_agy;
+use crate::task::AgentKind;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -20,17 +20,17 @@ pub type Key = (String, String);
 struct Kept {
     chat: String,
     cwd: PathBuf,
-    agy: bool,
+    agent: AgentKind,
     looked: Option<Instant>,
     found: Option<(Followed, Source)>,
 }
 
 impl Kept {
-    fn new(chat: String, cwd: PathBuf, agy: bool) -> Kept {
+    fn new(chat: String, cwd: PathBuf, agent: AgentKind) -> Kept {
         Kept {
             chat,
             cwd,
-            agy,
+            agent,
             looked: None,
             found: None,
         }
@@ -77,21 +77,21 @@ impl Keeper {
     fn agents(&mut self, key: &Key, task: &Obj, now: SystemTime) -> Vec<Subagent> {
         let chat = recorded(task, false).to_string();
         let cwd = PathBuf::from(s(task, "worktree"));
-        let agy = runs_agy(task);
+        let agent = AgentKind::of(task);
         let kept = self
             .tasks
             .entry(key.clone())
-            .or_insert_with(|| Kept::new(chat.clone(), cwd.clone(), agy));
-        if kept.chat != chat || kept.cwd != cwd || kept.agy != agy {
-            *kept = Kept::new(chat, cwd, agy);
+            .or_insert_with(|| Kept::new(chat.clone(), cwd.clone(), agent));
+        if kept.chat != chat || kept.cwd != cwd || kept.agent != agent {
+            *kept = Kept::new(chat, cwd, agent);
         }
         let settled = matches!(kept.found, Some((_, Source::Recorded)));
         if !settled && kept.looked.is_none_or(|t| t.elapsed() >= FIND_AGAIN) {
             kept.looked = Some(Instant::now());
             let whose = Agent::Worker(key.1.clone());
-            let found = match kept.agy {
-                true => agy::find(&self.brain, &kept.chat, &kept.cwd, &whose, Path::new(&key.0), None),
-                false => find(&self.projects, &kept.chat, &kept.cwd, &whose, None),
+            let found = match kept.agent {
+                AgentKind::Agy => agy::find(&self.brain, &kept.chat, &kept.cwd, &whose, Path::new(&key.0), None),
+                AgentKind::Claude | AgentKind::OpenCode => find(&self.projects, &kept.chat, &kept.cwd, &whose, None),
             };
             if let Ok((path, source)) = found {
                 match kept.found.as_mut() {
