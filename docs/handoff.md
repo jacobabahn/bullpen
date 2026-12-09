@@ -1,0 +1,135 @@
+# Handoff
+
+`bullpen handoff` swaps a repository's coordinator from one agent to another (Claude Code
+and [Antigravity](antigravity.md) now) without losing its place: when one is at its usage
+limit, or you'd rather the other drive for a while.
+
+```sh
+bullpen handoff --agent agy        # c1 becomes Antigravity, in its own pane
+bullpen handoff --back             # and back to the agent it had before
+bullpen handoff --agent claude --model opus   # with a model of its own
+bullpen handoff --agent agy --fresh           # a new conversation, even with one to resume
+bullpen handoff --agent agy --cold            # don't ask the outgoing one to write handoff.md
+```
+
+`--agent` takes `claude` or `agy` (`antigravity` too). With several coordinators, name one
+with `--coordinator c2`, or run it in that coordinator's pane.
+
+## What stays
+
+The coordinator is the same one after the swap, and after a swap back:
+
+- **Its ID** (`c3` stays `c3`), so its tasks are still its own, its news cursor is where it
+  was, its board stays beside it, the chief's messages (`say --repo`) and their answers go to
+  it, and its T3 thread and group are the same thread and group.
+- **Its place.** The new agent's pane is split off the outgoing one's, which then closes, so
+  the new one takes the same spot in the layout and no pane is left over. A coordinator
+  whose pane is gone gets a new tab, as `up` gives one.
+- **The workers.** Only the coordinator changes: `bullpen config --agent` still decides the
+  workers', reviewers' and tours' agent, and running workers aren't touched.
+
+The repository's `coordinator_cmd` becomes the new agent's command: the one it had last
+time (its model too), else the repository's when that runs it, else `agy
+--dangerously-skip-permissions` (as `config --agent antigravity` sets it) or Claude Code's
+default. `--model` sets its `--model`; a Claude Code name (`opus`) isn't passed to `agy`,
+which picks its own, and `handoff` says so.
+
+## handoff.md
+
+`handoff.md`, in the repository's state folder (`handoff` prints its path), is what the
+outgoing coordinator leaves the next one, which is told to read it first.
+
+- **Graceful**: bullpen types into the outgoing coordinator's pane that it is handing off,
+  and asks it to write or update `handoff.md`: the person's recent decisions and
+  preferences not in the rules yet, why the tasks are in the order they are, any live
+  preview or ops state, and calls still pending. Bullpen waits for the file to change and
+  its turn to end, for 3 minutes at most.
+- **Cold**: bullpen writes it from its own state: the open tasks, the backlog, the last 30
+  lines of news for the coordinator, the chief's last 5 exchanges with it, and the last
+  things said in its conversation. It says at its top that it is cold, and why. A handoff
+  is cold with `--cold`, and by itself when the outgoing coordinator can't write it: its
+  pane is gone, or came back from a Rex restart a bare shell, or it is at its usage limit
+  (a limit in force for its agent, or one on its screen), or it didn't write the file in
+  time, or couldn't be typed to.
+
+## Resume or start anew
+
+Each agent's conversation of the coordinator is kept when it steps down. Handed back to an
+agent that has one (and no `--fresh`), the agent resumes it in the same place (`claude
+--resume <ID>`, with the guide again as its system prompt; `agy --conversation <ID>`, the
+guide added only if it changed) and is told, first, one compact message: that it is back,
+since when the other agent had its place, the news for it since then (the last 8 lines,
+and how many there were), the open tasks now, and where `handoff.md` is.
+
+With `--fresh`, or no conversation of its own to go back to, it starts anew, as `up`
+starts a coordinator: its guide (a system prompt for Claude Code, its first message for
+Antigravity), told to read `handoff.md` before it says it's ready. `--fresh` to the agent
+it has already is how to give a coordinator a clean conversation in place.
+
+## Its hooks
+
+With news by `wake`, the coordinator's hook is its agent's: Claude Code's Stop hook in
+`.claude/settings.local.json`, or Antigravity's in `.agents/hooks.json`
+([News](news.md), [Antigravity](antigravity.md)). A handoff writes the new agent's before
+the new agent starts and takes the old one's out, so none of the old agent's is left. News
+the new agent can't have goes by `type`, and `handoff` says so: Antigravity has no monitor,
+and `wake` needs a hooks file bullpen may write. The parked waiter of the outgoing agent,
+and the conversation its wait file named, are forgotten.
+
+## Run from the coordinator's own pane
+
+The coordinator itself can run it (you tell it "hand off to agy"). Its pane closes with the
+handoff, and a graceful one needs its turn to have ended to write `handoff.md`, so the
+handoff goes on in the background (its output in the repository's `jobs.log`), and the
+coordinator is told to end its turn.
+
+## Several coordinators
+
+A repository's coordinators share one `coordinator_cmd`, so `handoff` refuses while another
+of them is running: it swaps a repository's only running coordinator. Stop the others
+first, or leave them be.
+
+## What the coordinator's entry keeps
+
+In the repository's `config.json`, each coordinator keeps, beside its `agent`, a session per
+agent it has run, by the agent's name, and its last handoff:
+
+```json
+"sessions": {
+  "claude": {"chat": "<session ID>", "stepped_down_at": "...", "news_cursor": 18234,
+             "cmd": ["claude", "--permission-mode", "auto"], "guide": "<its guide's hash>"},
+  "agy": {"chat": "<conversation ID>", "cmd": ["agy", "--dangerously-skip-permissions"]}
+},
+"handoff": {"from": "claude", "to": "agy", "at": "...", "how": "cold", "why": "its pane is gone"}
+```
+
+`news_cursor` is the news log's size when that agent stepped down: what came after it is
+what it is told of when it comes back. `--back` goes to the `from` of the last handoff.
+Another agent (OpenCode) is one more entry in `cli/src/handoff/agents.rs`.
+
+## What has been tried
+
+**Live on 2026-12-09, with `agy` 1.5.27**, in the sandbox of
+[verify-bullpen](../.claude/skills/verify-bullpen/SKILL.md) with a real Antigravity
+(`sandbox.py new --agy`). Claude Code never runs there: its side is the command bullpen
+started for it, which the sandbox's `claude` logs and refuses.
+
+- **Claude Code to agy, cold.** `up` started c1 as Claude Code (refused, so its pane was
+  gone); `handoff --agent agy` wrote `handoff.md` from the state, gave agy a new pane, and agy
+  read it and said it had taken over as c1.
+- **Back to Claude Code, graceful.** `handoff --back`: agy was asked, wrote its own
+  `handoff.md` (open tasks, why, pending calls), and its pane closed; Claude Code was started
+  in its place with `--resume` and the session it had, and the while-you-were-away message.
+- **agy again, resumed.** `handoff --agent agy` with Claude Code's pane gone: cold, and agy
+  started as `agy --conversation` with its own conversation, its earlier turns on its screen
+  and the while-you-were-away message after them, which it acted on.
+- **Its hooks.** With news by `wake`, a swap to Claude Code left Claude Code's Stop hook in
+  `.claude/settings.local.json` and no `.agents/hooks.json`, and `--back` the other way round;
+  the resumed agy started its `news --wait` as told, and `repos` said it was idle.
+- **Its slot.** Each new pane was split off the outgoing one, which then closed; c1 kept its
+  ID and its task throughout.
+
+## Not yet
+
+bullpen web, Mission and the usage-limit banner don't offer a handoff yet. T3 keeps the
+coordinator's thread, which its mirror follows into the new agent's conversation.

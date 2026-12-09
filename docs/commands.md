@@ -77,6 +77,7 @@ bullpen revert BP-1 --why "It broke login"   # take an accepted task back: a new
                       #   reviewed and accepted like any other (see accept.md)
 bullpen build         # build bullpen's command line, the board and bullpen web now (see Rebuilds)
 bullpen up            # start (or register) this repository's coordinator and the watcher
+bullpen handoff --agent agy   # swap the coordinator to agy in place, its ID, pane and tasks kept (see handoff.md); --back: back again
 bullpen config        # this repository's settings, and where each comes from (see settings.md)
 bullpen rules         # the rules every worker and reviewer gets, and where they're from (--edit: yours)
 bullpen completions zsh   # a completion script for zsh, bash or fish (see Shell completions)

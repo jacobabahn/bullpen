@@ -76,7 +76,8 @@ with.
   its report ([A Rex restart](#a-rex-restart)).
 - **`chief up --here`** in an Antigravity pane, and the board's `i` on its questions
   (tested with the fake Rex, against the screens captured).
-- **Changing a repository from one agent to the other and back** with agents running.
+- **Changing a repository from one agent to the other and back** with agents running. A
+  coordinator alone is swapped in place by [`bullpen handoff`](handoff.md).
 
 Those are tested with fakes, against screens and conversations captured from `agy` 1.5.27
 (`cli/src/screen/tests/input/agy_*`, `core/src/chat/tests/fixtures/agy-1.5.27`).

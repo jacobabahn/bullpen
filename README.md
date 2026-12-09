@@ -130,6 +130,7 @@ Requirements:
 - [Rex restarts](docs/rex-restarts.md): what comes back after a Rex restart, and what `bullpen up` does then
 - [Rex](docs/rex.md): every place bullpen talks to Rex, and the Rex 1.0.2 features it uses where Rex has them
 - [Several coordinators](docs/several-coordinators.md): running more than one coordinator in a repo
+- [Handoff](docs/handoff.md): a coordinator swapped between Claude Code and Antigravity in place
 - [Several repositories](docs/several-repositories.md): working across multiple repos
 - [Mission control](docs/mission.md): every repository on one screen (`cmd+;` `m`)
 - [The chief](docs/chief.md): one agent across every repository, that reads them and delegates to their coordinators (`cmd+;` `h`)
