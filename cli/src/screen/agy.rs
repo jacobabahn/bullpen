@@ -95,7 +95,10 @@ pub fn state(text: &str) -> Option<&'static str> {
         return Some("blocked");
     }
     let last = super::stripped_lines(text, HINT_LINES);
-    if last.iter().any(|l| l.starts_with("esc to cancel")) {
+    if last
+        .iter()
+        .any(|l| l.starts_with("esc to cancel") || l.starts_with(super::agy_queue::FOOTER))
+    {
         return Some("working");
     }
     has_input_box(text).then_some("idle")

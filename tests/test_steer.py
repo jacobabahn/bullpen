@@ -225,3 +225,82 @@ class SteerTest(BullpenTest):
             p = self.bp("tell", self.tid, *flags, "x", ok=False)
             self.assertIn("--queued and --others go with --now", p.stderr)
         self.assertIn("--others is a number", self.now("--others", "all", "x", ok=False))
+
+
+AGY_QUEUED = (SCREENS / "agy_queued.vt").read_bytes().decode().replace("Also say the word BANANA in your reply.", QUINCE)
+AGY_LINE = "\x1b[90m▸ " + QUINCE
+
+
+class AgySteerTest(BullpenTest):
+    """Antigravity's queue, as 1.5.27 draws it: alt+m, which its line names, sends it into the
+    turn that runs, once its current step ends ("Sending to agent...")."""
+
+    def setUp(self):
+        super().setUp()
+        self.set_commands(worker=["agy", "--dangerously-skip-permissions"])
+        self.tid = self.start_task()
+        self.blk = self.block(self.tid)
+        self.put("agy_working.txt")
+        self.status()
+
+    def put(self, screen, name="screen"):
+        """A pane's screen, by its words or its file's name, now or once a key is pressed."""
+        text = screen if "\n" in screen else (SCREENS / screen).read_bytes().decode()
+        (self.fake / f"{name}_{self.blk}").write_text(text, newline="")
+
+    pressed = SteerTest.pressed
+    told = SteerTest.told
+    now = SteerTest.now
+
+    def status(self, **more):
+        rec = {"state": "working", "app": "agy", "effective_app": "agy", **more}
+        (self.fake / f"status_{self.blk}.json").write_text(json.dumps(rec))
+
+    def screen(self, name):
+        return (SCREENS / name).read_bytes().decode()
+
+    def test_a_working_agent_takes_it_in_now_by_the_key_its_line_names(self):
+        self.put(AGY_QUEUED, name="on_enter")
+        self.put("agy_sending.vt", name="on_alt+m")
+        self.assertEqual(self.now(QUINCE), f"sent to {self.tid}, and taken in now")
+        self.assertEqual((self.told()[-1:], self.pressed()), ([QUINCE], [["alt+m"]]))
+        self.put(AGY_QUEUED)
+        self.put("agy_taken.vt", name="on_alt+m")
+        self.assertEqual(self.now("--queued", QUINCE), f"sent to {self.tid} now")
+        self.assertEqual(self.pressed(), [["alt+m"]] * 2)
+
+    def test_one_of_several_lines_is_known_by_its_first(self):
+        self.put("agy_queued_lines.vt")
+        self.put("agy_taken.vt", name="on_alt+m")
+        words = "Line one of a pasted message.\nLine two of it.\nLine three."
+        self.assertEqual(self.now("--queued", words), f"sent to {self.tid} now")
+
+    def test_never_with_something_in_the_way_or_others_unasked(self):
+        two = AGY_QUEUED.replace(AGY_LINE, "\x1b[90m▸ say FIG\x1b[39m\n" + AGY_LINE)
+        for screen, why in (
+            ("agy_queued_draft.vt", "something is half-typed in its pane"),
+            (two, "another message is queued in its pane"),
+            ("agy_ask_several.vt", "it's at a prompt"),
+            ("agy_working.txt", "doesn't show that as queued"),
+            ("agy_taken.vt", "doesn't show that as queued"),
+        ):
+            self.put(screen)
+            words = "First queued: say KIWI." if screen == "agy_queued_draft.vt" else QUINCE
+            self.assertIn(why, self.now("--queued", words, ok=False))
+        self.put(AGY_QUEUED.replace("alt+m to send", "enter to send"))
+        self.assertIn("names no key for it", self.now("--queued", QUINCE, ok=False))
+        self.assertEqual(self.pressed(), [])
+        self.put(two)
+        self.put("agy_taken.vt", name="on_alt+m")
+        self.assertEqual(self.now("--queued", "--others", "1", QUINCE), f"sent to {self.tid} now")
+
+    def test_one_still_queued_after_the_press_is_said(self):
+        self.put(AGY_QUEUED)
+        self.assertIn("its key was pressed, and it's still there", self.now("--queued", QUINCE))
+        self.assertEqual(self.pressed(), [["alt+m"]])
+
+    def test_an_idle_agent_takes_it_as_it_takes_any(self):
+        self.status(state="idle")
+        self.put(self.screen("agy_taken.vt").replace("esc to cancel", "? for shortcuts"))
+        self.assertEqual(self.now("Do this"), f"sent to {self.tid}")
+        self.assertEqual(self.pressed(), [])

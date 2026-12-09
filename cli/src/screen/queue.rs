@@ -50,6 +50,8 @@ pub struct Queue {
     pub unsure: bool,
     /// something is typed in its input box, or the box can't be read
     pub draft: bool,
+    /// the key was pressed, and they're on their way (Antigravity's)
+    pub sending: bool,
 }
 
 impl Queue {
@@ -114,6 +116,7 @@ pub fn queue_in(screen: &str) -> Option<Queue> {
         keys,
         unsure,
         draft: !is_empty(&lines[top + 1..bottom]),
+        sending: false,
     })
 }
 
@@ -291,7 +294,7 @@ fn key_in(line: &str) -> Option<String> {
 /// The key as Rex takes it ("ctrl+enter", or "ctrl+x ctrl+s", pressed one after another),
 /// or None when that isn't one that's safe to press: each has ctrl or alt, so that none is
 /// a letter typed, an Enter, or an Esc.
-fn keys_of(named: &str) -> Option<Vec<String>> {
+pub(super) fn keys_of(named: &str) -> Option<Vec<String>> {
     let keys: Option<Vec<String>> = named.split(' ').map(key_of).collect();
     keys.filter(|k| !k.is_empty())
 }

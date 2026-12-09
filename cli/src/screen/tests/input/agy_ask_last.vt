@@ -1,0 +1,40 @@
+[1m[34m  way, then say OK.[0m
+
+[37m○[39m [37mThought for 4.1s[39m [37m(Command execution parameters require configuring the wait duration to force synchronous complet...)[39m
+[32m●[39m [1m[33mRan[0m [37m(sleep 20)[39m [37m(ctrl+o to expand)[39m
+
+[90m────────────────────────────────────────────────────────────[39m
+[1m[34m> First queued: say KIWI.[0m
+[1m[34m  Second queued, a long one that goes on and on and on so that it wraps past the width of the pane, which is one[0m
+[1m[34m  hundred and twenty columns wide, so it needs to be quite long indeed to wrap at all.[0m
+[1m[34m  half typed draft[0m
+
+[37m▸ Thought for 4s, 301 tokens[39m
+
+  KIWI (waiting for the first [94msleep 20[39m to finish).
+
+[32m●[39m [1m[33mRan[0m [37m(sleep 20)[39m [37m(ctrl+o to expand)[39m
+
+  Waiting for the second [94msleep 20[39m to finish.
+
+[90m────────────────────────────────────────────────────────────[39m
+[1m[34m> Use your ask_question tool once, with two questions: first 'Which fruits?' allowing several answers, options Apple,[0m
+[1m[34m  Banana, Cherry; second 'Which color?' single answer, options Red, Blue. Then tell me what I answered.[0m
+
+[37m▸ Thought for 4s, 232 tokens[39m
+[37m  The request requires invoking an interactive prompt mechanism once with two specific queries: a multi-select fruit...[39m
+
+[1m[33m?[0m Which fruits?
+[1m[33m?[0m Which color?
+
+[1m[33mQuestion[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+[1m[39mQuestion 2/2: Which color?[0m
+
+[94m> 1. Red[39m
+  2. Blue
+  3. Write-in...
+
+  [1m[94m↑/↓[0m[90m Navigate · [1m[94m←[0m[90m Back · [1m[94menter[0m[90m Submit All · [1m[94mesc[0m[90m Skip[39m
+[90mesc to cancel[39m                                                                                       [2mGemini 4 Neon · high

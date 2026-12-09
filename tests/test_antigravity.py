@@ -548,23 +548,19 @@ class AntigravityTest(BullpenTest):
     def pressed(self, blk):
         return [a[a.index("-b") + 2:] for a in self.rex_calls() if a[0] == "send-key" and blk in a and a[-1] != "enter"]
 
-    def test_now_presses_nothing_in_its_pane_and_says_so(self):
+    def test_now_reads_its_pane_as_antigravitys_and_presses_nothing_it_doesnt_show(self):
         tid = self.start_task()
         blk = self.block(tid)
-        queued = (ROOT / "cli" / "src" / "screen" / "tests" / "input" / "queued.vt").read_text()
-        cases = [("agy", self.IDLE), ("agy", queued), ("claude-code", self.IDLE), ("", "no such screen\n")]
-        for app, screen in cases:
-            self.record(blk, "working", app)
+        claudes = (ROOT / "cli" / "src" / "screen" / "tests" / "input" / "queued.vt").read_text()
+        for screen in (self.IDLE, claudes, "no such screen\n"):
+            self.record(blk, "working")
             (self.fake / f"screen_{blk}").write_text(screen)
             said = self.bp("tell", tid, "--now", "also say QUINCE").stdout
             self.assertNotIn("taken in now", said)
-            self.assertIn(f" to {tid}" if screen != queued else f" for {tid}", said)
+            self.assertIn(f" to {tid}", said)
             p = self.bp("tell", tid, "--now", "--queued", "also say QUINCE", ok=False)
-            self.assertIn("nothing was pressed" if screen != queued else "not sent now", p.stderr)
+            self.assertIn("nothing was pressed", p.stderr)
         self.assertEqual(self.pressed(blk), [])
-        self.record(blk, "working")
-        (self.fake / f"screen_{blk}").write_text(self.IDLE)
-        self.assertIn("Antigravity runs in its pane", self.bp("tell", tid, "--now", "Hi").stdout)
 
     RULE = "─" * 40
     WORKING = f"> Fix it.\n⣯  Running command... 5s\n{RULE}\n>\n{RULE}\nesc to cancel      Gemini 4 Neon · high\n"

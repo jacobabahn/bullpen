@@ -6,6 +6,7 @@
 //! are matched by hand.
 
 pub mod agy;
+pub mod agy_queue;
 pub mod agy_turn;
 pub mod prompt;
 pub mod queue;

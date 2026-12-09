@@ -50,3 +50,30 @@ fn its_working_line_says_the_step_it_names_its_thought_or_that_it_waits() {
     assert_eq!(doing(TASKS_IDLE), None);
     assert_eq!(doing("⣯  Running command... 5s\n"), None);
 }
+
+fn plain(name: &str) -> String {
+    let path = format!("{}/src/screen/tests/input/{name}", env!("CARGO_MANIFEST_DIR"));
+    let screen = std::fs::read_to_string(path).unwrap();
+    crate::rex::without_sgr(&crate::rex::forward_as_spaces(&screen))
+}
+
+#[test]
+fn a_turn_with_messages_queued_runs_and_its_working_line_is_over_them() {
+    for name in [
+        "agy_queued.vt",
+        "agy_queued_draft.vt",
+        "agy_queued_lines.vt",
+        "agy_sending.vt",
+    ] {
+        assert_eq!(runs(&plain(name)), Some(true), "{name}");
+        assert_eq!(super::super::agy::state(&plain(name)), Some("working"), "{name}");
+    }
+    assert_eq!(
+        doing(&plain("agy_queued.vt")),
+        Some(Doing::Step("Running command".into()))
+    );
+    assert_eq!(
+        doing(&plain("agy_queued_lines.vt")),
+        Some(Doing::Step("Running command".into()))
+    );
+}

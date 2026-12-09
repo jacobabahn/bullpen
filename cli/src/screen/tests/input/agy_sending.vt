@@ -1,0 +1,40 @@
+
+[90m────────────────────────────────────────────────────────────
+[1m[34m> Use your ask_question tool once, with two questions: first 'Which fruits?' allowing several answers, options Apple,[0m
+[1m[34m  Banana, Cherry; second 'Which color?' single answer, options Red, Blue. Then tell me what I answered.[0m
+
+[37m▸ Thought for 4s, 232 tokens[39m
+[37m  The request requires invoking an interactive prompt mechanism once with two specific queries: a multi-select fruit...[39m
+
+[1m[33m?[0m Which fruits?
+[1m[34m> Apple, Cherry[0m
+[1m[33m?[0m Which color?
+[1m[34m> Blue[0m
+
+  You answered:
+
+  • [1mWhich fruits?[0m: Apple, Cherry
+  • [1mWhich color?[0m: Blue
+
+  OK (both [94msleep 20[39m commands and [94msleep 90[39m have also finished).
+
+[90m────────────────────────────────────────────────────────────
+[1m[34m> Run the shell command 'ls' and tell me what happened.[0m
+
+[31m●[39m [1m[33mRan[0m [37m(ls)[39m [37mfailed[39m [37m(ctrl+o to expand)[39m
+
+  The [94mls[39m command was blocked before execution with the error:
+
+  [94mtool call denied by pre-tool hook: PROBE-DENY[39m
+
+[90m────────────────────────────────────────────────────────────
+[1m[34m> Run 'sleep 25' with a wait time long enough that it finishes in the foreground, then say OK.[0m
+
+[33m○[39m [1m[33mRunning[0m [37m(sleep 25)[39m [37m(ctrl+o to expand)[39m
+⣽  [90mRunni[94mng co[90mmmand... 9s[39m
+[90m▸ Line one of a pasted message....[39m
+[90m  ⎿  [33mSending to agent...[39m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[94m>[39m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Press up to edit queued messages[39m                                                                  [2mGemini 4 Neon · high

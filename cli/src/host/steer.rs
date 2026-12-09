@@ -1,8 +1,10 @@
-//! Sending now what Claude Code has queued in a Rex pane (`tell --now`, `say --now`): the
-//! key its own screen names is pressed, once, and only when one screen shows all of it: the
-//! message is queued there, nothing is half-typed (the key sends that too), no prompt and
-//! no compaction is in the way, and no other message would go with it unasked. It types
-//! nothing. What the key does is in docs/web.md (Send now).
+//! Sending now what an agent has queued in a Rex pane (`tell --now`, `say --now`): the key its
+//! own screen names is pressed, once, and only when one screen shows all of it: the message is
+//! queued there, nothing is half-typed (the key sends that too), no prompt and no compaction is
+//! in the way, and no other message would go with it unasked. It types nothing. Claude Code's
+//! queue is queue.rs's, Antigravity's agy_queue.rs's (its key sends them once its current step
+//! ends: "Sending to agent..." is as good as taken in). What the key does is in docs/web.md
+//! (Send now) and docs/antigravity.md (Sending now).
 
 use super::rex::is_claude;
 use super::Agent;
@@ -10,6 +12,7 @@ use crate::rex;
 use crate::screen::compacting_in;
 use crate::screen::prompt::read_prompt;
 use crate::screen::queue::{has_input_box, queue_in, Queue};
+use crate::screen::{agy, agy_queue};
 use bullpen_core::json::{s, Obj};
 use bullpen_core::Res;
 use std::time::{Duration, Instant};
@@ -84,7 +87,7 @@ fn taken(a: &Agent, words: &str) -> Now {
     let mut seen = true;
     while from.elapsed() < TAKES {
         match queue(a) {
-            Ok(Some(q)) if !q.as_ref().is_some_and(|q| q.has(words)) => {
+            Ok(Some(q)) if !q.as_ref().is_some_and(|q| q.has(words) && !q.sending) => {
                 gone += 1;
                 if gone == 2 {
                     return Now::Taken;
@@ -107,25 +110,52 @@ fn taken(a: &Agent, words: &str) -> Now {
 /// The queue its screen shows (Some(None): none), None when the screen can't be read for it
 /// (a prompt or a dialog covers it).
 fn queue(a: &Agent) -> Res<Option<Option<Queue>>> {
-    let screen = rex::capture_vt(&a.within, &a.id)?;
-    let plain = rex::without_sgr(&rex::forward_as_spaces(&screen));
-    if !has_input_box(&screen) || read_prompt(&plain).is_some() {
+    let seen = seen(a)?;
+    if !seen.boxed || seen.prompt {
         return Ok(None);
     }
-    Ok(Some(queue_in(&screen)))
+    Ok(Some(seen.queue))
+}
+
+/// What one capture of its pane shows.
+struct Seen {
+    queue: Option<Queue>,
+    /// its input box is on it
+    boxed: bool,
+    /// a prompt, a question or a menu of its
+    prompt: bool,
+    plain: String,
+}
+
+fn seen(a: &Agent) -> Res<Seen> {
+    let screen = rex::capture_vt(&a.within, &a.id)?;
+    let plain = rex::without_sgr(&rex::forward_as_spaces(&screen));
+    Ok(match a.agy {
+        true => Seen {
+            queue: agy_queue::queue_in(&screen),
+            boxed: agy::typed_in(&screen).is_some(),
+            prompt: agy::shows_menu(&screen),
+            plain,
+        },
+        false => Seen {
+            queue: queue_in(&screen),
+            boxed: has_input_box(&screen),
+            prompt: read_prompt(&plain).is_some(),
+            plain,
+        },
+    })
 }
 
 /// One look: all of it is read off one screen, the last thing before the press.
 fn look(a: &Agent, ask: &Ask) -> Res<Look> {
     let status = rex::program_status(&a.within, &a.id)?.unwrap_or_default();
-    let screen = rex::capture_vt(&a.within, &a.id)?;
-    let plain = rex::without_sgr(&rex::forward_as_spaces(&screen));
-    let why = in_the_way(a, &status, &plain);
-    let q = match queue_in(&screen) {
-        Some(q) if q.has(ask.words) => q,
+    let seen = seen(a)?;
+    let why = in_the_way(a, &status, &seen);
+    let q = match seen.queue {
+        Some(q) if q.has(ask.words) && !q.sending => q,
         q => {
             // what's queued there may be it, all the same
-            let part = if !has_input_box(&screen) {
+            let part = if !seen.boxed {
                 Some("its pane doesn't show its input box, or what's queued over it")
             } else if q.is_some_and(|q| q.unsure) {
                 Some("its pane doesn't show all that's queued")
@@ -148,14 +178,12 @@ fn look(a: &Agent, ask: &Ask) -> Res<Look> {
 }
 
 /// What's in the way in the pane, whatever is queued there.
-fn in_the_way(a: &Agent, status: &Obj, plain: &str) -> Option<String> {
-    let why = if a.agy {
-        "Antigravity runs in its pane, and only Claude Code's queue can be sent now"
-    } else if !is_claude(status) {
+fn in_the_way(a: &Agent, status: &Obj, seen: &Seen) -> Option<String> {
+    let why = if !a.agy && !is_claude(status) {
         "Rex doesn't say that Claude Code runs in its pane"
-    } else if s(status, "state") == "blocked" || read_prompt(plain).is_some() {
+    } else if s(status, "state") == "blocked" || seen.prompt {
         "it's at a prompt, which comes first"
-    } else if compacting_in(s(status, "msg"), plain) {
+    } else if !a.agy && compacting_in(s(status, "msg"), &seen.plain) {
         "it's compacting its conversation: it's taken in once that's done"
     } else {
         return None;
