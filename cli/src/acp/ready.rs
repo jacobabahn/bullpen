@@ -209,6 +209,7 @@ pub fn show(run: &mut Run, id: &str, n: u64) -> Stop {
     let Ok(t) = run.repo.task(&a.id) else {
         return Stop::EndTurn;
     };
+    run.traced(id, "t3_run");
     if n == 0 {
         run.note(
             "outdated",
@@ -236,10 +237,14 @@ pub fn show(run: &mut Run, id: &str, n: u64) -> Stop {
     };
     let said = answer(run, &t, n, chose);
     run.note("answer", &said);
+    run.traced(id, "ask_answered");
     run.ended()
 }
 
 fn cut_off(run: &Run, id: &str, n: u64, stop: Stop) -> Stop {
+    if stop == Stop::EndTurn {
+        run.traced(id, "ask_outdated");
+    }
     if stop == Stop::Cancelled && !run.halt.stopped() {
         map::change(run.repo, id, |e| {
             if number(e, "ready") == n && number(e, "ready_sent") >= n {

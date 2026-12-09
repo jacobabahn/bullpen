@@ -7,7 +7,7 @@
 //! `orchestration.dispatchCommand` request is logged to t3.log (`["rpc", payload]`) and
 //! applied to the threads in t3_state.json: `thread.group.set` sets the group, refused
 //! when `expectedGroup` isn't the thread's; `thread.settle` settles it, refused when
-//! `expectedLatestRunId` isn't its latest run. A Ping goes
+//! `expectedLatestRunId` isn't its latest run, and cancels the runs still queued. A Ping goes
 //! before each answer, as T3's server sends them. With `t3_refuse` in $FAKE_DIR every
 //! command is refused.
 
@@ -122,6 +122,9 @@ fn apply(d: &Path, c: &Value) -> Res<bool> {
         Some("thread.settle") if c.get("expectedLatestRunId").is_none_or(|r| *r == t["latestRunId"]) => {
             t["settled"] = json!(true);
             t["settledAt"] = json!("2026-12-08T10:00:00.000Z");
+            if let Some(queued) = t.get_mut("queued").map(std::mem::take) {
+                t["cancelled"] = queued;
+            }
         }
         _ => return Ok(false),
     }

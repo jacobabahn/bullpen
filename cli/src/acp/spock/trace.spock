@@ -1,0 +1,39 @@
+// The code as it is, for `spock trace` of the runs bullpen logs with BULLPEN_SPOCK_TRACE
+// (cli/src/acp/spock.rs): acp_mirror.spock, bigger, with the steps bullpen doesn't see
+// hidden. Too big to check whole: `spock trace` only follows a run.
+
+use acp_mirror as m {
+    const T = 6;
+    const R = 3;
+    const OUTAGES = 3;
+    const HOURS = 2;
+    const RUNS = 30;
+    const REOPENS = 2;
+    const SETTLE_WAITS_FOR_QUEUE = false;
+    const QUIET_END_KEEPS_TURN = false;
+    const RUN_FORGETS_SENT = false;
+    const SETTLE_CHECKS_CURSOR = false;
+    const ASK_YIELDS_TO_TURN = false;
+    const SETTLE_RECHECKS_MARK = false;
+}
+
+model trace {
+    init = m::State::init;
+    next = m::State::next;
+    invariants = [m::State::no_turn_twice, m::State::cursor_in_transcript, m::State::settled_only_ended];
+    hidden = [
+        m::State::start_turn,
+        m::State::hook_early,
+        m::State::end_turn,
+        m::State::become_ready,
+        m::State::back_to_work,
+        m::State::end_task,
+        m::State::reopen_task,
+        m::State::group_again_ok,
+        m::State::group_again_fails,
+        m::State::hour,
+        m::State::t3_away,
+        m::State::t3_back,
+    ];
+    deadlock = false;
+}

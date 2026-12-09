@@ -5,12 +5,14 @@ over stdio: what the person types there reaching the agent's pane in the fake Re
 stop pressing Escape there, and Accept pressed on a ready task's ask accepting it. The protocol's cases in detail are Rust's (cli/src/acp/tests/)."""
 
 import json
+import os
 import queue
 import re
 import shutil
 import subprocess
 import threading
 import time
+from pathlib import Path
 
 from support import BULLPEN, ROOT, BullpenTest, setUpModule, tearDownModule  # noqa: F401
 
@@ -45,6 +47,11 @@ class AcpTest(BullpenTest):
         super().setUp()
         self.env["CLAUDE_CONFIG_DIR"] = str(self.tmp / "claude")
         self.env["BULLPEN_T3_WAIT"] = "1"
+        traces = os.environ.get("BULLPEN_SPOCK_TRACES")
+        if traces:
+            folder = Path(traces) / self.id()
+            folder.mkdir(parents=True, exist_ok=True)
+            self.env["BULLPEN_SPOCK_TRACE"] = str(folder)
         self.provider({"bullpenHere": {"driver": "acpRegistry", "enabled": True,
                                        "config": {"commandPath": "/opt/bin/bullpen", "commandArgs": ["acp"]}}})
 
@@ -89,6 +96,12 @@ class AcpTest(BullpenTest):
 
     def attach(self, tid):
         return f"[bullpen attach {tid} {self.repo.resolve()}]"
+
+    def until(self, done, what, wait=15):
+        end = time.time() + wait
+        while not done():
+            self.assertLess(time.time(), end, what)
+            time.sleep(0.05)
 
     def run_prompt(self, text):
         """T3 running a prompt it sent, on a session of its own: what `bullpen acp` said."""
@@ -173,6 +186,19 @@ class MirrorTest(AcpTest):
         self.bp("_mirror", "--all")
         self.assertEqual(len(self.sends()), 1)
         self.assertRegex(self.sends()[0], rf"^\[bullpen catch-up {tid}: 2 turns since .+\]$")
+
+    def test_a_turn_whose_run_t3_cut_off_gets_a_catch_up_once_it_ends(self):
+        """L123: the run is cancelled (T3 went away) with the turn behind the cursor, and
+        takes back `sent`, so the turn's catch-up isn't held back for a run to come."""
+        tid, _ = self.worker()
+        self.run_prompt(self.attach(tid))
+        self.write(tid, *turn(1, "Coordinator: one", end=False))
+        self.bp("_mirror", tid)
+        [mirror] = self.sends()
+        self.run_prompt(mirror)
+        self.write(tid, stop("stop1"))
+        self.bp("_mirror", "--all")
+        self.assertRegex(self.sends()[-1], rf"^\[bullpen catch-up {tid}: 1 turn since .+\]$")
 
     def test_no_catch_up_while_a_new_threads_attach_is_still_to_run_and_none_after_it(self):
         """A long transcript; `_mirror --all` makes the thread, and its attach run is still
@@ -433,13 +459,17 @@ class TidyTest(AcpTest):
         self.assertEqual(len(self.group_sets()), 1)
 
     def test_dropping_a_task_catches_its_thread_up_then_settles_it_and_sends_it_nothing_more(self):
-        """Turns T3 hasn't shown get their catch-up first, and the settle names that run as
-        the thread's latest; after it a run would bring the thread back to T3's active list."""
+        """Turns T3 hasn't shown get their catch-up first, the settle waits for the thread
+        to show them, and it names that run as the thread's latest; after it a run would
+        bring the thread back to T3's active list."""
         tid, _ = self.worker()
         self.run_prompt(self.attach(tid))
         self.write(tid, *turn(1, "Coordinator: one"), *turn(2, "Coordinator: two"))
         wt = self.show(tid)["worktree"]
         self.bp("drop", tid, "--force")
+        self.assertEqual(self.commands(), [], "not before T3 has run the catch-up")
+        self.run_prompt(self.sends()[-1])
+        self.bp("_mirror", "--all")
         calls = self.t3_calls()
         [catch_up] = [i for i, c in enumerate(calls) if c[:2] == ["thread", "send"]]
         self.assertRegex(calls[catch_up][3], rf"^\[bullpen catch-up {tid}: 2 turns since .+\]$")
@@ -457,6 +487,24 @@ class TidyTest(AcpTest):
         self.bp("_mirror", tid)
         self.assertEqual(self.t3_calls()[before:], [])
 
+    def test_a_settle_never_cancels_the_catch_up_t3_still_has_queued(self):
+        """L119: T3 holds the catch-up queued, with no activeRunId yet; the settle waits
+        for it to run, and T3's settle then has nothing queued to cancel."""
+        tid, _ = self.worker()
+        self.run_prompt(self.attach(tid))
+        self.write(tid, *turn(1, "Coordinator: one"))
+        (self.fake / "t3_queued").write_text("")
+        del self.env["BULLPEN_T3_WAIT"]
+        self.bp("drop", tid, "--force")
+        self.until(lambda: self.state().get("thread-2", {}).get("queued"), "the catch-up queued")
+        [catch_up] = self.sends()
+        time.sleep(1.5)
+        self.assertEqual(self.commands(), [], "no settle while a run is queued")
+        self.run_prompt(catch_up)
+        self.state({"thread-2": {**self.state()["thread-2"], "queued": []}})
+        self.until(lambda: "settled" in self.t3_json()[tid], "settled once it ran")
+        self.assertEqual(self.state()["thread-2"].get("cancelled", []), [])
+
     def test_a_task_finished_keeping_its_branch_is_settled_and_one_that_starts_again_is_mirrored_again(self):
         tid, _ = self.worker()
         wt = self.commit_file(tid, "port.txt", "ported\n", "Port it")
@@ -470,6 +518,48 @@ class TidyTest(AcpTest):
         self.write(tid, *turn(1, "Coordinator: one more thing", end=False))
         self.bp("_mirror", tid)
         self.assertEqual(self.sends()[-1], f"[bullpen {tid}] coordinator: one more thing")
+
+    def test_a_task_started_again_while_its_settle_waits_on_a_run_is_left_unsettled(self):
+        """L122: `ready` takes the task's mark away while the settle job waits for a run
+        to end; the job settles only the mark it began with, so it leaves the thread be."""
+        tid, _ = self.worker()
+        wt = self.commit_file(tid, "port.txt", "ported\n", "Port it")
+        summary = self.tmp / "f.md"
+        summary.write_text("Ported the parser, as an experiment")
+        self.state({"thread-2": {"activeRunId": "run-9"}})
+        del self.env["BULLPEN_T3_WAIT"]
+        self.bp("finish", tid, "--keep-branch", "--summary-file", str(summary), cwd=wt)
+        self.env["BULLPEN_T3_WAIT"] = "1"
+        ready = subprocess.Popen([str(BULLPEN), "ready", tid, "--summary", "Did it."], cwd=wt, env=self.env,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(self.held,))
+        deadline = time.time() + 30
+        while "settle" in self.t3_json()[tid] and time.time() < deadline:
+            time.sleep(0.05)
+        self.state({"thread-2": {**self.state()["thread-2"], "activeRunId": None}})
+        self.assertEqual(ready.wait(timeout=90), 0)
+        self.assertNotIn("settled", self.t3_json()[tid])
+        self.assertEqual(self.commands(), [])
+
+    def test_a_task_that_ends_mid_turn_is_settled_once_its_last_words_are_in_the_thread(self):
+        """L124: the worker finishes in the middle of a turn. The settle waits for that
+        turn to end and for the thread to show it, not only for T3's runs to end."""
+        tid, _ = self.worker()
+        wt = self.commit_file(tid, "port.txt", "ported\n", "Port it")
+        self.write(tid, *turn(1, "Coordinator: port it", end=False))
+        summary = self.tmp / "f.md"
+        summary.write_text("Ported the parser, as an experiment")
+        self.bp("finish", tid, "--keep-branch", "--summary-file", str(summary), cwd=wt)
+        self.assertEqual(self.commands(), [], "not while its turn goes on")
+        self.assertIn("settle", self.t3_json()[tid])
+        [mirror] = self.sends()
+        self.write(tid, stop("stop1"), cwd=wt)
+        self.bp("_mirror", "--all")
+        self.assertEqual(self.commands(), [], "not before the thread shows the turn's end")
+        self.assertEqual(self.run_prompt(mirror), ["Turn 1 done."])
+        self.bp("_mirror", "--all")
+        [settle] = self.commands()
+        self.assertEqual(settle["expectedLatestRunId"], "run-thread-2-1")
+        self.assertIn("settled", self.t3_json()[tid])
 
     def test_accepting_a_task_settles_its_thread(self):
         self.bp("config", "--t3-view", "on")
@@ -655,12 +745,6 @@ class Acp:
 
 
 class FromT3Test(AcpTest):
-    def until(self, done, what):
-        end = time.time() + 15
-        while not done():
-            self.assertLess(time.time(), end, what)
-            time.sleep(0.05)
-
     def test_what_the_person_types_reaches_the_workers_pane_once_and_its_turn_gets_no_second_run(self):
         tid, blk = self.worker()
         self.write(tid, *turn(1, "Coordinator: go"))

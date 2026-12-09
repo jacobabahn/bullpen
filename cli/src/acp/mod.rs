@@ -19,6 +19,7 @@ pub mod reload;
 pub mod review;
 pub mod rpc;
 pub mod server;
+pub mod spock;
 pub mod stream;
 pub mod t3;
 pub mod tidy;

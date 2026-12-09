@@ -8,7 +8,9 @@
 //! t3_tokens.json; `thread show --json` shows a thread's group, whether it's settled and
 //! its run going (`activeRunId`) and its latest (`latestRunId`, which `thread send` moves
 //! on: its run ends at once, and unsettles the thread) from t3_state.json, which the
-//! tests may write first;
+//! tests may write first. With `t3_queued`, a send's run stays queued instead (`queued`,
+//! its status `queued`, no `activeRunId`), as a busy T3 holds it, and a settle cancels
+//! the runs still queued (`cancelled`);
 //! `serve` is T3's server, for the commands bullpen sends over its RPC (t3_serve.rs).
 
 use bullpen_fakes::{append, broke, dumps, exit_msg, fake_dir, finish, print, read_json, read_text, Res};
@@ -70,6 +72,11 @@ fn sent(d: &Path, thread: &str) -> Res<()> {
     let runs = t["runs"].as_u64().unwrap_or(0) + 1;
     t["runs"] = json!(runs);
     t["latestRunId"] = json!(format!("run-{thread}-{runs}"));
+    if d.join("t3_queued").exists() {
+        let mut queued = t["queued"].as_array().cloned().unwrap_or_default();
+        queued.push(t["latestRunId"].clone());
+        t["queued"] = json!(queued);
+    }
     t["settled"] = json!(false);
     t["settledAt"] = serde_json::Value::Null;
     std::fs::write(&file, dumps(&state)).map_err(|e| broke(&e.to_string()))
@@ -78,7 +85,9 @@ fn sent(d: &Path, thread: &str) -> Res<()> {
 fn show(d: &Path, thread: &str) -> Res<()> {
     let state = read_json(&d.join("t3_state.json")).unwrap_or(json!({}));
     let t = state.get(thread).cloned().unwrap_or(json!({}));
-    let mut shown = json!({"threadId": thread, "status": "completed", "activeRunId": t["activeRunId"],
+    let queued = t["queued"].as_array().is_some_and(|q| !q.is_empty());
+    let status = if queued { "queued" } else { "completed" };
+    let mut shown = json!({"threadId": thread, "status": status, "activeRunId": t["activeRunId"],
         "latestRunId": t["latestRunId"],
         "settled": t["settled"].as_bool().unwrap_or(false), "settledAt": t["settledAt"]});
     if !t["group"].is_null() {
