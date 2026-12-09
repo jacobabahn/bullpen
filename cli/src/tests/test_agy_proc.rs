@@ -18,6 +18,7 @@ fn a_command_line_runs_agy_by_its_name_or_its_path_or_as_a_script() {
     assert_eq!(agy(b"sh\0-c\0agy\0"), None);
     assert_eq!(agy(b"claude\0--resume\0agy\0"), None);
     assert_eq!(agy(b"agyx\0"), None);
+    assert_eq!(agy(b"/x/bullpen-cli-test\0agy\0"), None);
 }
 
 #[cfg(target_os = "linux")]

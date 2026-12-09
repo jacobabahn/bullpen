@@ -4,22 +4,21 @@
 
 use std::path::{Path, PathBuf};
 
+const INTERPRETERS: [&str; 7] = ["sh", "bash", "dash", "zsh", "node", "python3", "python"];
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgyProc {
     pub pid: u32,
-    /// its command line, from `agy` on (an interpreter running it as a script is left out)
     pub argv: Vec<String>,
     pub cwd: PathBuf,
 }
 
-/// The `agy` this process runs under, if any.
 pub fn above() -> Option<AgyProc> {
     let pids = crate::ancestors::above().into_iter().map(|(pid, _)| pid);
     pids.filter_map(|pid| u32::try_from(pid).ok())
         .find_map(|pid| of(Path::new("/proc"), pid))
 }
 
-/// Process pid, when it runs `agy`.
 pub fn of(proc: &Path, pid: u32) -> Option<AgyProc> {
     let dir = proc.join(pid.to_string());
     let argv = argv_of(&std::fs::read(dir.join("cmdline")).ok()?)?;
@@ -27,7 +26,6 @@ pub fn of(proc: &Path, pid: u32) -> Option<AgyProc> {
     Some(AgyProc { pid, argv, cwd })
 }
 
-/// A command line (its arguments ended by NULs), from `agy` on, when it runs `agy`.
 pub fn argv_of(cmdline: &[u8]) -> Option<Vec<String>> {
     let text = String::from_utf8_lossy(cmdline);
     let argv: Vec<String> = text
@@ -36,8 +34,15 @@ pub fn argv_of(cmdline: &[u8]) -> Option<Vec<String>> {
         .split('\0')
         .map(String::from)
         .collect();
-    let is_agy = |a: &String| Path::new(a).file_name().is_some_and(|n| n == "agy");
-    let at = argv.iter().take(2).position(is_agy)?;
+    let name = |a: &String| Path::new(a).file_name().map(|n| n.to_string_lossy().into_owned());
+    let script = argv
+        .first()
+        .and_then(name)
+        .is_some_and(|n| INTERPRETERS.contains(&n.as_str()));
+    let at = argv
+        .iter()
+        .take(1 + usize::from(script))
+        .position(|a| name(a).as_deref() == Some("agy"))?;
     Some(argv[at..].to_vec())
 }
 
