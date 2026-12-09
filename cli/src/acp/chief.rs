@@ -79,8 +79,6 @@ pub fn soon() {
 
 pub const PROJECT: &str = "bullpen's chief";
 
-/// The chief's folder made a T3 project, before its thread is started: one there already
-/// is fine.
 pub fn project(repo: &Repo) -> Result<(), String> {
     let root = repo.root_str();
     match super::t3::ran(&["project", "add", &root, "--title", PROJECT]) {
