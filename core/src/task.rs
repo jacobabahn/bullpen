@@ -349,9 +349,7 @@ pub fn is_claude_alias(model: &str) -> bool {
     matches!(name, "opus" | "sonnet" | "haiku" | "fable" | "best" | "opusplan")
 }
 
-/// As an agent runs it in dir (docs/antigravity.md and docs/opencode.md, How it's started):
-/// Antigravity with its own `--settings`, trusting dir; OpenCode `--standalone`, in a
-/// server of its own. Neither where the command names its own.
+/// As an agent runs it in dir (docs/antigravity.md and docs/opencode.md, How it's started).
 pub fn for_folder(cmd: &[String], dir: &str) -> Vec<String> {
     let has = |flag: &str| cmd.iter().any(|a| a == flag || a.starts_with(&format!("{flag}=")));
     let mut out = cmd.to_vec();

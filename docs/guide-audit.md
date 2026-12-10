@@ -20,9 +20,10 @@ A claim is in one of three classes:
 
 | Text | Bytes before | After | Who reads it, and how |
 |------|-------------:|------:|-----------------------|
-| `prompts/coordinator.md` | 16,947 | 16,262 | Every coordinator. `guide.rs` puts the sections that apply to the repository in at its `{{sections}}` line; Claude Code gets it as `--append-system-prompt-file` (`up.rs`), Antigravity in its first message, `up --here` by reading `bullpen guide`. A change later reaches a running coordinator as one news line |
+| `prompts/coordinator.md` | 16,947 | 16,262 | Every coordinator. `guide.rs` puts the sections that apply to the repository in at its `{{sections}}` line; Claude Code gets it as `--append-system-prompt-file` (`up.rs`), Antigravity and OpenCode in its first message, `up --here` by reading `bullpen guide`. A change later reaches a running coordinator as one news line |
 | `prompts/coordinator/news-wake.md` | 718 | 718 | the coordinator, with `news` `wake` (Claude Code) |
 | `prompts/coordinator/news-wake-agy.md` | 696 | 696 | the coordinator, with `news` `wake` (Antigravity) |
+| `prompts/coordinator/news-wake-opencode.md` | 701 | 701 | the coordinator, with `news` `wake` (OpenCode) |
 | `prompts/coordinator/news-monitor.md` | 746 | 746 | the coordinator, with `news` `monitor` |
 | `prompts/coordinator/prs.md` | 595 | 595 | the coordinator, when the repository has an `origin` |
 | `prompts/coordinator/auto-accept.md` | 863 | 807 | the coordinator, with auto-accept on (or pickup's) |

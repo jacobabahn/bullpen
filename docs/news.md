@@ -26,7 +26,8 @@ sets how it reaches the coordinator, and `bullpen up --verbose` says which is in
   it to. News logged while no monitor runs is not lost: the next one prints it.
 
 An [Antigravity](antigravity.md#news-by-wake) coordinator has `type` and `wake`, and its
-`wake` works another way: it runs `bullpen news --wait` in the background itself.
+`wake` works another way: it runs `bullpen news --wait` in the background itself. So does an
+[OpenCode](opencode.md#news-by-wake) coordinator.
 
 News is for the coordinator. You hear of a task that needs you by a notification
 (see [Notifications](notifications.md)).
@@ -282,7 +283,7 @@ repository's guide has one only when it applies:
 
 | Section | File | In the guide when |
 |---------|------|-------------------|
-| News by wake | `news-wake.md` (`news-wake-agy.md` with an Antigravity coordinator) | `news` is `wake` |
+| News by wake | `news-wake.md` (`news-wake-agy.md` with an Antigravity coordinator, `news-wake-opencode.md` with an OpenCode one) | `news` is `wake` |
 | News by monitor | `news-monitor.md` | `news` is `monitor` |
 | Pull requests | `prs.md` | the repository has an `origin` remote |
 | Auto-accept | `auto-accept.md` | `auto_accept` is on, or `pickup` with `pickup_auto_accept` |

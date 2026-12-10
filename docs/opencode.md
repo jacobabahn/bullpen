@@ -1,0 +1,144 @@
+# OpenCode
+
+Bullpen's agents are Claude Code unless you say otherwise. [OpenCode](https://opencode.ai)
+(`opencode`) can be a worker, a reviewer or a coordinator:
+
+```sh
+bullpen config --agent opencode           # this repository
+bullpen config --global --agent opencode  # every repository that doesn't set its own
+```
+
+That sets `worker`, `reviewer` and `coordinator_cmd` to `["opencode", "--standalone", "--auto"]`
+and leaves `tour` Claude Code's (`["claude"]`): tours and the chief on OpenCode come later.
+`--agent claude` puts the defaults back. To mix agents, set the commands one by one in
+`config.json`, as for [Antigravity](antigravity.md). A running agent stays what it is; the
+next one started is the new one. Nothing here is on in a repository whose commands don't
+run `opencode`.
+
+**`--auto` means OpenCode asks before nearly nothing**: it edits files and runs commands by
+itself, asking only for what its own defaults keep back (`.env` files). Only `--agent
+opencode` writes it. To have it ask, put your own command in `config.json`, like
+`["opencode", "--standalone"]`.
+
+This is the first of the slices in [the PRD](prd/opencode.md#slices): starting it, its
+screen, its prompts, its turn's end and its news. Its chat on the page and the desktop app,
+its sub-agents, T3, sending now, a Rex restart and its usage limits are the slices after.
+
+## What has been tried
+
+**On 2026-12-09, with `opencode` 2.5.1:**
+
+- With the tests' fake Rex (`tests/test_opencode.py`): `config --agent opencode`; the
+  command and environment a coordinator, a worker, a reviewer and a resumed worker are
+  started with; the plugin written, excluded, checked and fixed by `doctor`, and gone with
+  `news`; a worker's turn end said waiting on its shell, then a question to triage; the
+  coordinator's turn end told to start `news --wait`; `prompt` and `answer` on screens a
+  real OpenCode drew (a question, one of several answers, a permission).
+- A real OpenCode in a terminal of its own (a scratch tmux, its config, data, state and
+  cache folders scratch ones, on the free `opencode/mimo-v2.6-flash-free`), with the plugin
+  as `opencode_plugin.rs` writes it and hooks that log what they're given: it loaded the
+  plugin from `.opencode/plugins/`; each turn's end ran the idle hook with what it said,
+  its finish and the shell it had left running in the background (`sleep 12 && echo …`);
+  a `{"decision": "continue"}` answer had it take one more turn on the reason, which then
+  said `continued: true`; and the turn hook ran at each turn's start, the one its finished
+  shell woke too.
+- In [verify-bullpen](../.claude/skills/verify-bullpen/SKILL.md)'s sandbox, with its fake
+  Rex: `config --agent opencode`, `--news wake`, `up`, `add` and `start` gave the panes the
+  commands above; the plugins were written and excluded; `doctor` passed the worker's and
+  news' hooks and failed only on `opencode` missing from the sandbox's PATH; `prompt` and
+  `answer` read and answered a question OpenCode drew; the worker's idle hook, run as the
+  plugin runs it, held it as waiting on its shell; the coordinator's told it to start
+  `news --wait`; `--news type` took the repository's plugin away.
+- Not yet: bullpen itself starting a real OpenCode in a pane. verify-bullpen's sandbox has
+  no real OpenCode yet (slice 5), and only the person's Rex runs here.
+
+## How it's started
+
+- Bullpen picks its session's ID (`ses_` then its time and random letters, as OpenCode's
+  own are), records it as the task's (its review's, the coordinator's) `chat`, and starts
+  it with `--session <ID>`, which makes that session. `resume` starts it again with the
+  same `--session`. Bullpen never takes the newest session in a folder: a worker and its
+  reviewer share one.
+- Its first message is `--prompt`. A coordinator's carries its guide, as OpenCode takes no
+  file for one.
+- `--standalone` is added where the command has neither it nor `--server`: each agent runs
+  its own OpenCode server, not the background service it would share otherwise, and none
+  of yours is touched.
+- Its sessions go in bullpen's own database, `opencode/opencode.db` in bullpen's state
+  folder (`OPENCODE_DB`), so they aren't among yours. Its login, config and providers are
+  yours.
+- A model is given in `OPENCODE_CONFIG_CONTENT` (`{"model": "provider/model"}`), as its
+  terminal UI takes no `--model`; bullpen takes `--model` out of its command. Only
+  `provider/model` names are given: Claude Code's (`opus`, `sonnet`…) don't reach it, and
+  with none OpenCode picks its own.
+- Bullpen notes `agent: "opencode"` on a task, its review and a coordinator that runs it.
+
+## What works, and what doesn't
+
+| | With OpenCode |
+|---|---|
+| What is the person's (the guards) | The same. |
+| A draft in its input | Held for: its box is read (below). |
+| A menu of its | Held for, and said to be a menu: `say` types its message once it's answered, `tell` refuses. |
+| Prompts (`prompt`, `answer`, the board's `i`, the page) | A question is answered by its digit; several answers as `1,3`; a permission by its button ([Prompts](#prompts)). |
+| A worker waiting on its own command | The same ([Triage](triage.md#a-worker-that-ended-its-turn)), by its plugin: what it left running in the background when its turn ended. |
+| News | `type` and `wake`. `monitor` needs Claude Code: `config` and `up` refuse it ([News by wake](#news-by-wake)). |
+| Suggestions | None. |
+| `tell --now`, `say --now`, Send now | Not yet (slice 4). |
+| `bullpen web`'s chat, sub-agents, the working line | Not yet: its sessions are in SQLite, read in slice 2. |
+| Answering the chief | Not yet: its answer is read from its session (slice 2). |
+| T3 (`bullpen acp`) | Not yet (slice 3). Its plugin already tells a turn's start as Antigravity's hook does. |
+| A Rex restart, its usage limits | Not yet (slice 4). |
+
+## Reading its screen
+
+Only for an agent recorded as OpenCode (`cli/src/screen/opencode.rs`):
+
+- **Its box**: the column of `┃` lines over a `╹▀▀▀` rule, the last of them saying its
+  agent and model (`Build auto · …`). What's typed is the lines above that; its
+  placeholder (`Ask anything…`) is nothing typed.
+- **A turn running**: the footer under the rule says `esc interrupt` (or `esc again to
+  interrupt`); idle otherwise.
+- **A shell of its running**: the footer counts it (`↓ 1 shell`). Its sub-agents don't count.
+- **Menus**, which take the box's place: a question (`Questions` and its numbered options,
+  `enter submit`), one of several answers (`[ ]` and `[✓]`, `enter toggle`) and a
+  permission (`△ Permission required`, a row of buttons, `enter confirm`).
+
+## Prompts
+
+- One answer: the option's digit, which answers at once.
+- Several: each digit whose box isn't as wanted, then Tab to its `Submit` page and Enter,
+  once the screen shows those checked and no others.
+- A permission: its buttons have no number, and the one chosen is told by its background
+  colour alone, so `prompt` reads it from the screen in colour; `answer` presses Right (or
+  Left) until the one wanted is chosen, then Enter.
+- "Type your own answer" isn't one bullpen answers.
+
+## Bullpen's plugin
+
+`.opencode/plugins/bullpen.js`, in a worker's worktree and, with `news` at `wake`, in the
+repository's root, which OpenCode loads from the folder it starts in. Bullpen writes it
+from `cli/src/opencode_plugin.js` with the commands to run in it, under names of their
+own (`bullpen-worker-stop`, `bullpen-news-wake`), and it runs nothing else:
+
+- At a turn's end of a session (not a sub-agent's), it runs each `idle` command with what
+  the turn said, how it finished, whether it was a turn the plugin asked for, and what
+  it left running in the background, as JSON on its stdin. An answer of
+  `{"decision": "continue", "reason": …}` sends the reason as one more message, once.
+  A worker's is `_worker_stop`, which reads it as Claude Code's Stop hook input. OpenCode
+  doesn't call it after a turn that failed (a provider's error).
+- At a turn's start, it runs each `turn` command (`_agy_turn`, for T3's mirror).
+
+While one is there `.git/info/exclude` has a line for it, which goes with the file, as for
+Antigravity's `hooks.json`; a folder bullpen leaves empty goes too. A plugin file that git
+tracks, or that is behind a link, or that isn't bullpen's, is never changed: a worker there
+does without it, and `wake` is refused. `bullpen doctor` checks it, and `--fix` writes it.
+
+## News by wake
+
+As for [Antigravity](antigravity.md#news-by-wake): the coordinator runs `bullpen news
+--wait` with its shell tool's `background` set (`prompts/coordinator/news-wake-opencode.md`),
+OpenCode wakes it when that ends with the next batch, and it acts on it and starts it
+again. Its plugin's `_opencode_stop` has a turn that ended by itself go on, once, told to
+start it, when none runs. A turn that ends in an error isn't held: news then waits for the
+next turn, or the [backstop](news.md), which types it.

@@ -2,8 +2,8 @@
 
 Status: accepted 2026-12-09. Stage 1 of OpenCode support: what the real `opencode` can do,
 the design for coordinators and task workers at the parity Antigravity has now
-([antigravity.md](../antigravity.md)), and the slices to build it in. Of these only the
-agent kind is built (slice 1's first step). [Decisions](#decisions) has the person's answers
+([antigravity.md](../antigravity.md)), and the slices to build it in. Slice 1 is built
+([opencode.md](../opencode.md)). [Decisions](#decisions) has the person's answers
 to the open questions.
 
 ## Goal
@@ -480,6 +480,9 @@ turns and get their news.
   launch, the plugin file, prompts and answers with the fake Rex; a test of the plugin's
   text.
 - Decided: 1, 4, 5, 6 and 7.
+- Built 2026-12-09 ([opencode.md](../opencode.md)). News is by `news --wait` in the
+  background, as decided (5), not by the plugin waiting as [Bullpen's plugin](#bullpens-plugin)
+  had it; the plugin's turn start runs `_agy_turn` until slice 3.
 
 ### 2. The transcript reader: web, desktop, board and sub-agents (~2.2k)
 

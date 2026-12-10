@@ -6,7 +6,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from support import ROOT, setUpModule, tearDownModule, BULLPEN, BullpenTest, sh  # a temp folder for each module
+from support import ROOT, setUpModule, tearDownModule, BULLPEN, BullpenTest, sh
 
 SCREENS = ROOT / "cli" / "src" / "screen" / "tests" / "input"
 OPENCODE = ["opencode", "--standalone", "--auto"]

@@ -57,8 +57,7 @@ pub fn new_ses_id(ms: i64) -> String {
     format!("ses_{falling:012x}{tail}")
 }
 
-/// For an agent started with cmd: a new session ID and its flags, when it is Claude Code
-/// or OpenCode.
+/// A new session ID for a Claude Code or OpenCode cmd, and the flags that give it.
 pub fn start(cmd: &[String]) -> Option<(String, Vec<String>)> {
     if is_opencode(cmd) {
         let id = new_ses_id(chrono::Utc::now().timestamp_millis());

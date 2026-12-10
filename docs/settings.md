@@ -43,7 +43,8 @@ its worker's thread, and a question there when a task is ready: accept it, send 
 findings back, drop it, or leave it for later ([bullpen acp](acp.md)). The commands
 (`worker`, `reviewer`, `coordinator_cmd`, `tour`) have no flags: set them in either
 `config.json` by hand, or all four with `--agent antigravity` (which skips its permission
-prompts: see [Antigravity](antigravity.md)) and back with `--agent claude`. `chief_cmd`,
+prompts: see [Antigravity](antigravity.md)), the three but `tour` with `--agent opencode`
+([OpenCode](opencode.md)), and back with `--agent claude`. `chief_cmd`,
 the command [the chief](chief.md) runs, is in the global `config.json` only, set by hand
 (unset: `coordinator_cmd`'s); it must run Claude Code or Antigravity ([The chief: On
 Antigravity](chief.md#on-antigravity)), and its model is its own `--model`. Two more of the chief's are global

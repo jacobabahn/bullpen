@@ -25,7 +25,6 @@ fn plain(screen: &str) -> String {
     crate::rex::without_sgr(&crate::rex::forward_as_spaces(screen))
 }
 
-/// The text after a box line's `┃`, or None for a line that isn't one.
 fn in_bar(line: &str) -> Option<&str> {
     line.trim_start().strip_prefix(BAR)
 }
@@ -35,7 +34,6 @@ fn is_rule(line: &str) -> bool {
     l.starts_with(RULE) && l.chars().skip(1).all(|c| c == '▀') && l.chars().count() > 10
 }
 
-/// The input box: its first line, its last (agent and model), and the rule under it.
 fn input_box<S: AsRef<str>>(lines: &[S]) -> Option<(usize, usize, usize)> {
     let filled: Vec<usize> = (0..lines.len())
         .filter(|&i| !strip(lines[i].as_ref()).is_empty())
@@ -60,7 +58,6 @@ fn footer<S: AsRef<str>>(lines: &[S]) -> Option<String> {
     )
 }
 
-/// What's typed in its box, a line each; None with no box.
 pub fn typed_in(screen: &str) -> Option<String> {
     let text = plain(screen);
     let lines = splitlines(&text);
@@ -81,7 +78,6 @@ pub fn shows_menu(screen: &str) -> bool {
     menu_lines(&plain(screen)).is_some()
 }
 
-/// What it is doing, as far as its screen says.
 pub fn state(text: &str) -> Option<&'static str> {
     let text = plain(text);
     if menu_lines(&text).is_some() {
@@ -94,7 +90,6 @@ pub fn state(text: &str) -> Option<&'static str> {
     }
 }
 
-/// Does its footer count a shell of its running (`↓ 1 shell`)?
 pub fn shell_running(text: &str) -> bool {
     let text = plain(text);
     let Some(foot) = footer(&splitlines(&text)) else {
@@ -106,8 +101,6 @@ pub fn shell_running(text: &str) -> bool {
         .any(|w| w[0] == "↓" && w[1].chars().all(|c| c.is_ascii_digit()) && matches!(w[2], "shell" | "shells"))
 }
 
-/// Does a live screen hold all its readers look at: its box under the top line, else a
-/// menu whose heading is on it?
 pub fn on_screen(screen: &str) -> bool {
     let text = plain(screen);
     let lines = splitlines(&text);
@@ -117,7 +110,6 @@ pub fn on_screen(screen: &str) -> bool {
     }
 }
 
-/// The menu the screen ends with: the `┃` lines it ends with, from its heading on.
 fn menu_lines(text: &str) -> Option<Vec<String>> {
     let lines = splitlines(text);
     let end = lines.iter().rposition(|l| !strip(l).is_empty())?;
@@ -134,8 +126,6 @@ fn menu_lines(text: &str) -> Option<Vec<String>> {
     hint.then(|| rows[heading..].to_vec())
 }
 
-/// The menu it's at, if it's one bullpen answers: a question's options, or a permission's
-/// buttons (from a screen captured in colour, which tells the one chosen).
 pub fn read_menu(screen: &str) -> Option<Prompt> {
     let rows = menu_lines(&plain(screen))?;
     match strip(&rows[0]) == PERMISSION {
@@ -190,8 +180,6 @@ fn checkbox(label: &str) -> Option<(bool, &str)> {
         .or_else(|| marked("[✓] ").map(|l| (true, l)))
 }
 
-/// Its buttons, as `Allow once   Always allow   Reject`, and the one whose background
-/// isn't the others'.
 fn permission(rows: &[String], screen: &str) -> Option<Prompt> {
     let row = rows.iter().find(|r| r.contains(CONFIRM))?;
     let labels: Vec<String> = row
@@ -232,7 +220,6 @@ fn permission(rows: &[String], screen: &str) -> Option<Prompt> {
     })
 }
 
-/// The background (its SGR parameters) where text starts in a line captured in colour.
 fn background_at(raw: &str, text: &str) -> Option<String> {
     let (mut back, mut chars, mut backs) = (String::new(), String::new(), Vec::new());
     let mut rest = raw;

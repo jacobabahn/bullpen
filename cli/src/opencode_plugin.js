@@ -1,4 +1,4 @@
-// bullpen's plugin for OpenCode, written by bullpen (docs/opencode.md): it runs bullpen's hooks as a turn starts and ends.
+// bullpen's plugin for OpenCode (docs/opencode.md): it runs bullpen's hooks as a turn starts and ends.
 import { spawn } from "node:child_process";
 
 const HOOKS = __HOOKS__;
