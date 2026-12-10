@@ -84,6 +84,10 @@ pub fn actions() -> Res<Done> {
     run(&[rex().as_str(), "actions", "--json"], false)
 }
 
+pub fn config_check() -> Res<Done> {
+    run(&[rex().as_str(), "config", "check", "--json"], false)
+}
+
 pub fn reload_config() -> Res<Done> {
     run(&[rex().as_str(), "config", "reload"], false)
 }

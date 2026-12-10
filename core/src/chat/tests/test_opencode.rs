@@ -369,3 +369,47 @@ fn the_plugins_go_on_for_a_coordinator_with_no_wait_isnt_in_its_chat() {
     typed(3, "Coordinator: and BP-2?");
     assert_eq!(kinds(&read_all(&db, "ses_c")), ["news", "coordinator"]);
 }
+
+#[test]
+fn a_message_steered_in_is_typed_once_its_step_takes_it() {
+    let env = Env::new();
+    let db = env.dir.join("opencode.db");
+    let e = opencode_db::load_upto(&db, MAIN, 17);
+    let path = db.join(MAIN);
+    let steer = "Also, at the end,  say the word BANANA.\n";
+    assert!(!typed_since(&path, steer, None));
+    assert!(typed_since(
+        &path,
+        "Use the shell tool to run: sleep 25 && echo slept. Then reply with the word finished.",
+        None
+    ));
+    let c = opencode_db::connect(&db);
+    opencode_db::message(&c, MAIN, 180, &e["messages"][17]);
+    assert!(typed_since(&path, steer, None));
+    assert!(typed_since(&path, steer, Some(1796850947307)));
+    assert!(!typed_since(&path, steer, Some(1796850947308)));
+    assert!(!typed_since(&path, "say the word BANANA", None));
+    opencode_db::message(&c, MAIN, 190, &e["messages"][18]);
+    opencode_db::message(&c, MAIN, 200, &e["messages"][19]);
+    assert!(!typed_since(&path, steer, None), "its turn has ended since");
+    assert!(!typed_since(&db.join("ses_da3587b82ffeUnknownSession"), steer, Some(0)));
+}
+
+#[test]
+fn a_turn_that_failed_last_is_read_with_its_error_time_and_model() {
+    let env = Env::new();
+    let db = env.dir.join("opencode.db");
+    opencode_db::load(&db, "limit-free-tier");
+    let path = db.join("ses_bp387pickedid000000000001");
+    let f = failed(&path).unwrap();
+    assert_eq!(f.at, 1796851112002);
+    assert_eq!(f.model.as_deref(), Some("opencode/deepseek-v4.1-flash-free"));
+    assert_eq!(f.error["type"], "provider.free-limit");
+    assert_eq!(f.error["retryAfterMs"], 9689000);
+    let c = opencode_db::connect(&db);
+    let again = json!({"id": "m9", "type": "user", "time": {"created": 1796851200000_i64}, "text": "go on"});
+    opencode_db::message(&c, "ses_bp387pickedid000000000001", 100, &again);
+    assert!(failed(&path).is_none(), "a message after it: it was continued");
+    opencode_db::load(&db, MAIN);
+    assert!(failed(&db.join(MAIN)).is_none());
+}

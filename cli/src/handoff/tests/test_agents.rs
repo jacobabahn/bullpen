@@ -22,7 +22,7 @@ fn named_takes_the_other_names_too() {
     assert_eq!(named("antigravity").map(|k| k.name()), Some("agy"));
     assert_eq!(named("claude").map(|k| k.name()), Some("claude"));
     assert!(named("codex").is_none());
-    assert!(named("opencode").is_none(), "OpenCode is known but not handed to yet");
+    assert_eq!(named("opencode").map(|k| k.name()), Some("opencode"));
     assert!(named("").is_none());
 }
 
@@ -33,7 +33,7 @@ fn a_record_without_an_agent_is_claude_codes() {
     assert_eq!(of_record(&rec(json!({"id": "c1", "agent": "agy"}))).name(), "agy");
     assert_eq!(
         of_record(&rec(json!({"id": "c1", "agent": "opencode"}))).name(),
-        "claude"
+        "opencode"
     );
 }
 
@@ -41,8 +41,13 @@ fn a_record_without_an_agent_is_claude_codes() {
 fn each_resumes_its_conversation_by_its_own_flag() {
     assert_eq!((named("claude").unwrap().resume)("abc"), words(&["--resume", "abc"]));
     assert_eq!((named("agy").unwrap().resume)("abc"), words(&["--conversation", "abc"]));
-    assert!(!named("claude").unwrap().guide_in_message);
-    assert!(named("agy").unwrap().guide_in_message);
+    assert_eq!(
+        (named("opencode").unwrap().resume)("ses_a"),
+        words(&["--session", "ses_a"])
+    );
+    assert_eq!(named("claude").unwrap().first, None);
+    assert_eq!(named("agy").unwrap().first, Some("--prompt-interactive"));
+    assert_eq!(named("opencode").unwrap().first, Some("--prompt"));
 }
 
 #[test]

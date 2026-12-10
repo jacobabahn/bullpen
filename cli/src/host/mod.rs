@@ -199,6 +199,7 @@ pub struct Agent {
     pub within: String,
     pub id: String,
     pub kind: bullpen_core::task::AgentKind,
+    pub chat: String,
 }
 
 impl std::fmt::Debug for Agent {
@@ -226,6 +227,7 @@ impl Agent {
             within: session.into(),
             id: block.into(),
             kind: Default::default(),
+            chat: String::new(),
         }
     }
 
@@ -237,6 +239,7 @@ impl Agent {
             within: text(rec.get("session")),
             id: text(rec.get("block")),
             kind: bullpen_core::task::AgentKind::of(rec),
+            chat: text(rec.get("chat")),
         }
     }
 

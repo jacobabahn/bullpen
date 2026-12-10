@@ -30,6 +30,10 @@ isn't a failure). It checks:
   `bullpen_coordinator`, `bullpen_jump`, `bullpen_mission` and `bullpen_chief` actions (`rex actions`). With some of them
   listed and one missing, the line is there but Rex loaded an older `keys.lua`: the
   fix is `rex config reload`. With none listed, it's `bullpen keys --install`
+- Rex brings OpenCode agents back after a restart (`restarts`), in a repository whose
+  commands run `opencode`: a detect rule in your Rex config matches each command bullpen
+  starts it with, and drops its first message (`rex config check --json`). Without one
+  it's a warning, with the rule to add in [OpenCode: A Rex restart](opencode.md#a-rex-restart)
 - the watcher is running, from the current `watch.lua` and bullpen build (the build's
   stamp, `target/bullpen.json`; the hashes in `watcher.json`) of the copy of bullpen it
   runs: this one, or the one `watcher.json` names, which the line then says

@@ -59,7 +59,6 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
         .map(|c| (s(c, "id").to_string(), s(c, "block").to_string()))
         .collect();
     let monitor = repo.cfg_str("news") == "monitor";
-    let agy = crate::news::hook::antigravity(&repo);
     let waits = crate::news::hook::waits(&repo);
     let follow = follow(&repo);
     let me = self_bin().display().to_string();
@@ -81,7 +80,10 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
             return fail(crate::news::hook::no_monitor(&repo));
         }
         let prompt = first_message(&repo.root.display().to_string(), &me, follow);
-        let (argv, chat) = match restart.as_ref().filter(|_| agy) {
+        let again = restart
+            .as_ref()
+            .filter(|r| AgentKind::of_cmd(&cmd) == Some(crate::agy_resume::restart_agent(r)));
+        let (argv, chat) = match again {
             Some(r) => {
                 let mut argv = resolve(&for_folder(&cmd, &repo.root_str()));
                 argv.extend(crate::agy_resume::again(r, follow, &guide_text(Some(&repo), &asked)?));

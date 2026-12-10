@@ -11,9 +11,9 @@ use crate::host::{Agent, Turn};
 use crate::news::record::Record;
 use crate::news::NEWS_MARK;
 use bullpen_core::chat::items::Kind;
-use bullpen_core::chat::{Source, Transcript};
+use bullpen_core::chat::{opencode, Source, Transcript};
 use bullpen_core::json::{s, Obj};
-use bullpen_core::task::{clip, is_closed, status_words};
+use bullpen_core::task::{clip, is_closed, status_words, AgentKind};
 use bullpen_core::text::squash;
 use bullpen_core::timeutil::{iso_seconds, now};
 use bullpen_core::{Repo, Res};
@@ -55,6 +55,9 @@ pub fn cold_why(repo: &Repo, c: &Obj, cold: bool) -> Res<Option<String>> {
             "it is at its usage limit: {}",
             crate::limit_scope::reached(&scope, &lim)
         )));
+    }
+    if let Some(text) = opencode_limit(c) {
+        return Ok(Some(format!("it is at its usage limit: {text}")));
     }
     let status = a.status()?.unwrap_or_default();
     let state = Some(s(&status, "state")).filter(|st| !st.is_empty()).unwrap_or("idle");
@@ -106,6 +109,21 @@ pub fn ask(repo: &Repo, c: &Obj, to: &Handed) -> Res<Result<(), String>> {
     }
 }
 
+fn transcript(repo: &Repo, c: &Obj) -> Option<PathBuf> {
+    if AgentKind::of(c) == AgentKind::OpenCode {
+        return opencode::find(&opencode::db(), s(c, "chat")).ok().map(|(path, _)| path);
+    }
+    crate::acp::agent::named(repo, s(c, "id")).and_then(|a| a.transcript(&Homes::here()))
+}
+
+fn opencode_limit(c: &Obj) -> Option<String> {
+    if AgentKind::of(c) != AgentKind::OpenCode || !opencode::is_id(s(c, "chat")) {
+        return None;
+    }
+    let failed = opencode::failed(&opencode::session_path(&opencode::db(), s(c, "chat")))?;
+    crate::limit_opencode::hit(&failed).map(|h| h.text)
+}
+
 pub fn write_cold(repo: &Repo, c: &Obj, from: &Handed, to: &Handed, why: &str) -> Res<()> {
     let cid = s(c, "id");
     let mut out = vec![
@@ -130,7 +148,7 @@ pub fn write_cold(repo: &Repo, c: &Obj, from: &Handed, to: &Handed, why: &str) -
     section(
         &mut out,
         &format!("The end of {}'s conversation", from.name()),
-        said(repo, cid),
+        said(repo, c),
     );
     let path = path(repo);
     let tmp = path.with_file_name(format!(".handoff.md.{}.tmp", std::process::id()));
@@ -227,8 +245,9 @@ fn replies(repo: &Repo, cid: &str) -> Vec<String> {
         .collect()
 }
 
-fn said(repo: &Repo, cid: &str) -> Vec<String> {
-    let Some(path) = crate::acp::agent::named(repo, cid).and_then(|a| a.transcript(&Homes::here())) else {
+fn said(repo: &Repo, c: &Obj) -> Vec<String> {
+    let cid = s(c, "id");
+    let Some(path) = transcript(repo, c) else {
         return Vec::new();
     };
     let mut t = Transcript::new(path, Source::Recorded);

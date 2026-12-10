@@ -19,7 +19,7 @@ pub fn worker_runs(repo: &Repo, t: &Obj) -> Runs {
 pub fn worker_model(repo: &Repo, t: &Obj) -> Option<String> {
     match worker_runs(repo, t) {
         Runs::Claude(model) => model,
-        Runs::Agy(_) => None,
+        Runs::Agy(_) | Runs::OpenCode(_) => None,
     }
 }
 
@@ -76,6 +76,10 @@ pub fn hit_line(id: &str, who: &str, scope: &str, resets: &Value, waits: bool, f
             limit::GLOBAL => String::new(),
             limit::AGY => " Antigravity's tasks".into(),
             agy if agy.starts_with(limit::AGY) => format!(" Antigravity's tasks on {}", &agy[limit::AGY.len() + 1..]),
+            limit::OPENCODE => " OpenCode's tasks".into(),
+            oc if oc.starts_with(limit::OPENCODE) => {
+                format!(" OpenCode's tasks on {}", &oc[limit::OPENCODE.len() + 1..])
+            }
             model => format!(" tasks on {}", upper_first(model)),
         };
         line += &format!(". `bullpen start` refuses{tasks} meanwhile (`--force` overrides, only if the person asks)");

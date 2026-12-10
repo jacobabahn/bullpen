@@ -1,10 +1,10 @@
 //! doctor: is everything bullpen needs in place?
 //!
 //! A check is a `DoctorCheck` value in the module for its kind (tools.rs, builds.rs,
-//! in_rex.rs, files.rs, hooks.rs, repo.rs, news.rs, workers.rs, remote.rs), which
-//! `MODULES` lists in doctor's order. Each returns (state, what it found): "ok", "fail"
-//! (with the fix in the text), "warn" (something to see to, that stops nothing) or
-//! "skip" (it doesn't apply, or can't be told). `doctor` runs them all; `up` runs those
+//! in_rex.rs, resume_rule.rs, files.rs, hooks.rs, repo.rs, news.rs, workers.rs,
+//! remote.rs), which `MODULES` lists in doctor's order. Each returns (state, what it
+//! found): "ok", "fail" (with the fix in the text), "warn" (something to see to, that
+//! stops nothing) or "skip" (it doesn't apply, or can't be told). `doctor` runs them all; `up` runs those
 //! that aren't `slow` and only counts problems. `doctor --all-repos` (all_repos.rs) runs
 //! the `shared` ones once, then each repo's. `--json` prints the checks alone; `up`'s
 //! hint is `up_hint`; `doctor --fix` (`fix`) runs each check's own fix, if it has one.
@@ -17,6 +17,7 @@ mod in_rex;
 mod news;
 mod remote;
 mod repo;
+mod resume_rule;
 mod tools;
 mod workers;
 
@@ -38,6 +39,7 @@ const MODULES: &[&[DoctorCheck]] = &[
     tools::CHECKS,
     builds::CHECKS,
     in_rex::CHECKS,
+    resume_rule::CHECKS,
     files::CHECKS,
     hooks::CHECKS,
     repo::CHECKS,

@@ -98,7 +98,7 @@ fn only_antigravitys_with_a_conversation_kept_is_started_again() {
     let agy = rec(serde_json::json!({"agent": "agy", "chat": ID, "guide": "g"}));
     assert_eq!(
         restart_of(&agy, String::new),
-        Some(serde_json::json!({"chat": ID, "guide": "g"}))
+        Some(serde_json::json!({"chat": ID, "guide": "g", "agent": "agy"}))
     );
     let waited = rec(serde_json::json!({"agent": "agy"}));
     assert_eq!(restart_of(&waited, || ID.into()).unwrap()["chat"], ID);
@@ -106,5 +106,20 @@ fn only_antigravitys_with_a_conversation_kept_is_started_again() {
     assert_eq!(
         restart_of(&rec(serde_json::json!({"agent": "claude", "chat": ID})), String::new),
         None
+    );
+}
+
+#[test]
+fn an_opencode_coordinator_is_started_again_in_its_session() {
+    let rec = serde_json::json!({"agent": "opencode", "chat": "ses_da3587b82ffeUeWx5J7rmVEQOS", "guide": "g"});
+    let r = restart_of(rec.as_object().unwrap(), String::new).unwrap();
+    assert_eq!(restart_agent(&r), AgentKind::OpenCode);
+    let flags = again(&r, "", "The guide.");
+    assert_eq!(flags[..3], ["--session", "ses_da3587b82ffeUeWx5J7rmVEQOS", "--prompt"]);
+    assert!(flags[3].starts_with("Rex was restarted and came back without you"));
+    assert_eq!(
+        restart_agent(&serde_json::json!({"chat": ID})),
+        AgentKind::Agy,
+        "from before it said"
     );
 }

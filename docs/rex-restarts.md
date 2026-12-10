@@ -41,6 +41,9 @@ What Rex can't do:
 - Antigravity (`agy`) is resumed only with a rule of yours: Rex has none for it. bullpen's
   hooks for it report how to resume it, `agy --conversation <its ID>`, and the rule to add
   is in [Antigravity: A Rex restart](antigravity.md#a-rex-restart).
+- OpenCode (`opencode`) reports nothing, and hides the token from what it runs, so only a
+  detect rule of yours brings it back: [OpenCode: A Rex restart](opencode.md#a-rex-restart)
+  has it, and `bullpen doctor` says when it's missing.
 - The watcher, the boards, mission control, a tour or `pick` pane aren't programs Rex
   resumes: they come back as bare shells.
 
@@ -57,7 +60,8 @@ What Rex can't do:
   to its coordinator, a coordinator is started again, and so are its board and the
   watcher. `bullpen chief up` and `bullpen mission` do the same for theirs. An Antigravity
   coordinator or chief with its conversation kept is started again in it
-  (`--conversation`), told that Rex came back without it.
+  (`--conversation`), told that Rex came back without it, and an OpenCode coordinator in
+  its session (`--session`).
 - A coordinator made with `up --here` is in the person's own pane: it is never closed,
   and a shell in front there may be its agent, suspended.
 - A pane whose ID changed (an older Rex, or a session made again) is found by its label,

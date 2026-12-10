@@ -353,6 +353,11 @@ impl Rex {
             }
         } else if two("config", "reload") && self.file("reload_fails").exists() {
             return Err(exit_msg("rex: no server"));
+        } else if two("config", "check") {
+            let checked = self.file("config_check.json");
+            if checked.exists() {
+                print(&read_text(&checked)?);
+            }
         } else if first == "actions" {
             let acts = self.file("actions.json"); // the actions the tests say the Rex config defines
             if acts.exists() {

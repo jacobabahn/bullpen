@@ -1,7 +1,7 @@
 //! The usage limit: reading one off an agent's turn or screen, and what the task and
 //! <state>/limit.json then hold until it resets (for the watcher's events): `limit_hit`,
 //! `limit_over`, `limit_reset`. Whom a limit in force holds is limit_scope.rs's, and what an
-//! Antigravity agent's says limit_agy.rs's.
+//! Antigravity agent's says limit_agy.rs's, an OpenCode agent's limit_opencode.rs's.
 //!
 //! An agent that reaches a usage limit stops with a line like "You've hit your 5-hour
 //! limit · resets 3pm" (or "your Fable limit", one model's alone): Claude Code reports
@@ -113,14 +113,13 @@ pub fn limit_hit(repo: &Repo, t: &mut Obj, who: &str, block: &str, state: &str, 
     let seen = t.get("limit_seen").and_then(Value::as_str).map(String::from);
     let found = match agent {
         AgentKind::Agy => crate::limit_agy::found(repo, t, who, (&session, block), state, seen.as_deref())?,
-        AgentKind::Claude | AgentKind::OpenCode => {
-            limit_text(&session, block, state, msg, seen.as_deref())?.map(|text| {
-                let text = clip(&text, 200);
-                let scope = scope_of(&text, agent_model(repo, t, who).as_deref());
-                let resets = limit_reset(&text, None);
-                Hit { text, scope, resets }
-            })
-        }
+        AgentKind::OpenCode => crate::limit_opencode::found(t, who, state),
+        AgentKind::Claude => limit_text(&session, block, state, msg, seen.as_deref())?.map(|text| {
+            let text = clip(&text, 200);
+            let scope = scope_of(&text, agent_model(repo, t, who).as_deref());
+            let resets = limit_reset(&text, None);
+            Hit { text, scope, resets }
+        }),
     };
     let Some(Hit { text, scope, resets }) = found else {
         return Ok(false);

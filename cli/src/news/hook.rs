@@ -67,11 +67,6 @@ pub fn claude(repo: &Repo) -> bool {
     program(repo).is_some_and(|p| bullpen_core::task::is_claude(&[p]))
 }
 
-/// Is the coordinator's agent Antigravity?
-pub fn antigravity(repo: &Repo) -> bool {
-    bullpen_core::task::is_antigravity(&strs(&repo.cfg, "coordinator_cmd"))
-}
-
 pub fn kind(repo: &Repo) -> Option<AgentKind> {
     AgentKind::of_cmd(&strs(&repo.cfg, "coordinator_cmd"))
 }

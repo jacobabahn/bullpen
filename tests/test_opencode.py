@@ -314,3 +314,234 @@ class OpenCodePromptsTest(BullpenTest):
         out = self.bp("tell", self.tid, "hello", ok=False)
         self.assertNotEqual(out.returncode, 0)
         self.assertEqual(self.sent(), [])
+
+
+def ms_now():
+    return int(dt.datetime.now(dt.timezone.utc).timestamp() * 1000)
+
+
+def write_session(tmp, session, messages, directory="/r"):
+    """Bullpen's OpenCode database with the session's messages, as (type, ms, data)."""
+    db = tmp / "state" / "opencode" / "opencode.db"
+    db.parent.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE IF NOT EXISTS session_v2 (id TEXT PRIMARY KEY, directory TEXT, time_updated INTEGER)")
+    c.execute("CREATE TABLE IF NOT EXISTS session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER,"
+              " time_created INTEGER, time_updated INTEGER, data TEXT)")
+    c.execute("INSERT OR REPLACE INTO session_v2 VALUES (?, ?, ?)", (session, directory, 0))
+    c.execute("DELETE FROM session_message WHERE session_id = ?", (session,))
+    for seq, (kind, ms, data) in enumerate(messages):
+        c.execute("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)",
+                  (f"msg_{session}_{seq}", session, kind, seq, ms, ms, json.dumps({"time": {"created": ms}, **data})))
+    c.commit()
+    c.close()
+
+
+class OpenCodeSteerTest(BullpenTest):
+    """`tell --now` to an OpenCode worker: the Enter that typed it steered it in, nothing more
+    is pressed, and it's taken once its session has it (cli/src/host/steer.rs)."""
+
+    WORDS = "Also, at the end, say the word BANANA."
+
+    def setUp(self):
+        super().setUp()
+        self.bp("config", "--agent", "opencode")
+        self.tid = self.start_task()
+        t = self.show(self.tid)
+        self.blk, self.chat = t["block"], t["chat"]
+        (self.fake / f"status_{self.blk}.json").write_text(json.dumps({"state": "working", "app": "opencode"}))
+        self.put(screen("opencode_working_shell.txt"))
+
+    def put(self, text):
+        (self.fake / f"screen_{self.blk}").write_text(text, newline="")
+
+    def session(self, *typed):
+        now = ms_now()
+        rows = [("user", now - 60_000, {"text": "Run the tests."}), *(("user", now, {"text": w}) for w in typed)]
+        write_session(self.tmp, self.chat, rows)
+
+    def keys(self):
+        return [c for c in self.rex_calls() if c[0] == "send-key" and self.blk in c]
+
+    def test_a_message_its_session_has_is_taken_in_now(self):
+        self.session(self.WORDS)
+        out = self.bp("tell", self.tid, "--now", self.WORDS).stdout
+        self.assertEqual(out, f"sent to {self.tid}, and taken in now\n")
+        self.assertEqual(self.keys(), [["send-key", "-s", "session:1", "-b", self.blk, "enter"]], "typing it alone")
+
+    def test_one_its_session_hasnt_yet_waits_for_its_next_step(self):
+        self.session()
+        out = self.bp("tell", self.tid, "--now", self.WORDS).stdout
+        self.assertEqual(out, f"queued for {self.tid}: OpenCode takes it in at its next step, once what it runs now ends\n")
+        self.assertEqual(len(self.keys()), 1, "typing it alone")
+
+    def test_queued_is_one_its_pane_shows_and_its_session_hasnt_yet(self):
+        self.put(screen("opencode_steered.txt"))
+        self.session()
+        out = self.bp("tell", self.tid, "--now", "--queued", self.WORDS).stdout
+        self.assertIn(f"queued for {self.tid}: OpenCode takes it in at its next step", out)
+        self.session(self.WORDS)
+        p = self.bp("tell", self.tid, "--now", "--queued", self.WORDS, ok=False)
+        self.assertIn("doesn't show that as queued (it may have been taken in", p.stderr)
+        self.session()
+        p = self.bp("tell", self.tid, "--now", "--queued", "Words it never showed", ok=False)
+        self.assertIn("doesn't show that as queued", p.stderr)
+        self.assertEqual(self.keys(), [])
+
+    def test_nothing_is_sent_while_a_menu_is_up(self):
+        self.put(screen("opencode_ask.txt"))
+        self.session()
+        p = self.bp("tell", self.tid, "--now", "--queued", self.WORDS, ok=False)
+        self.assertIn("not sent now, so it's still queued", p.stderr)
+        self.assertIn("it's at a prompt, which comes first", p.stderr)
+        p = self.bp("tell", self.tid, "--now", self.WORDS, ok=False)
+        self.assertIn("nothing was sent", p.stderr)
+        self.assertEqual(self.keys(), [])
+
+
+class OpenCodeLimitTest(BullpenTest):
+    """OpenCode's limits, read from its session as opencode 2.5.1 wrote its free gateway's
+    refusal (core/src/chat/tests/fixtures/opencode-2.5.1/limit-free-tier.json)."""
+
+    MODEL = {"id": "deepseek-v4.1-flash-free", "providerID": "opencode"}
+    ERROR = {"type": "provider.free-limit", "status": 429, "retryAfterMs": 9689000,
+             "message": "Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, "
+                        "or switch models."}
+
+    def setUp(self):
+        super().setUp()
+        self.bp("config", "--agent", "opencode")
+
+    def limit_file(self):
+        return self.tmp / "state" / "limit.json"
+
+    def refused(self, tid, at):
+        rows = [("user", at - 300, {"text": "Fix it."}),
+                ("assistant", at - 200, {"model": self.MODEL, "finish": "error", "error": self.ERROR}),
+                ("idle", at, {"outcome": "failed", "error": self.ERROR})]
+        write_session(self.tmp, self.show(tid)["chat"], rows)
+
+    def test_a_refused_turn_holds_its_model_until_its_retry_after_and_then_goes_on(self):
+        self.bp("config", "--worker-model", "opencode/deepseek-v4.1-flash-free")
+        tid = self.start_task()
+        at = ms_now()
+        self.refused(tid, at)
+        self.bp("_event", self.block(tid), "idle", "", "")
+        t = self.show(tid)
+        scope = "opencode:opencode/deepseek-v4.1-flash-free"
+        self.assertEqual((t["status"], t["limit"]["scope"]), ("working", scope))
+        self.assertTrue(t["limit"]["text"].startswith("Free usage limit reached."))
+        resets = dt.datetime.fromisoformat(t["limit"]["resets"]).timestamp()
+        self.assertAlmostEqual(resets, (at + 9689000) / 1000, delta=1)
+        self.assertRegex(t["why"], r"^OpenCode opencode/deepseek-v4\.1-flash-free limit, resets ")
+        self.assertRegex(self.news()[-1], r"stopped at OpenCode's opencode/deepseek-v4\.1-flash-free limit, resets .*: "
+                                          r"nothing to do, it is continued then\. `bullpen start` refuses OpenCode's "
+                                          r"tasks on opencode/deepseek-v4\.1-flash-free meanwhile")
+        held = self.bp("add", "Another", "--brief", "x").stdout.strip()
+        p = self.bp("start", held, ok=False)
+        self.assertIn("OpenCode's opencode/deepseek-v4.1-flash-free limit is reached", p.stderr)
+        self.bp("config", "--worker-model", "opencode/big-pickle")
+        self.assertEqual(self.show(self.start_task())["status"], "working")
+        self.assertIn("continued 1 agent", self.bp("limit", "--clear", scope).stdout)
+        self.assertIn((self.block(tid), "bullpen · The usage limit has reset. Carry on where you stopped."),
+                      self.typed())
+
+    def test_a_turn_that_failed_otherwise_or_was_continued_is_no_limit(self):
+        tid = self.start_task()
+        at = ms_now()
+        error = {"type": "provider.error", "status": 500, "message": "Internal error"}
+        write_session(self.tmp, self.show(tid)["chat"], [("user", at - 300, {"text": "Fix it."}),
+                                                       ("idle", at, {"outcome": "failed", "error": error})])
+        self.bp("_event", self.block(tid), "idle", "", "")
+        self.assertNotIn("limit", self.show(tid))
+        self.refused(tid, at)
+        write_session(self.tmp, self.show(tid)["chat"], [
+            ("user", at - 300, {"text": "Fix it."}), ("idle", at - 100, {"outcome": "failed", "error": self.ERROR}),
+            ("user", at, {"text": "bullpen · The usage limit has reset. Carry on where you stopped."})])
+        self.bp("_event", self.block(tid), "idle", "", "")
+        self.assertNotIn("limit", self.show(tid))
+        self.assertFalse(self.limit_file().exists())
+
+
+class OpenCodeRestartTest(BullpenTest):
+    """A Rex restart, `handoff` and `doctor` with OpenCode coordinators (docs/opencode.md,
+    A Rex restart)."""
+
+    RULES = ROOT / "cli" / "src" / "doctor" / "tests" / "rex_config_check.json"
+
+    def runs(self):
+        return [a[a.index("--") + 1:] for a in self.rex_calls() if a[0] == "run"]
+
+    def test_a_coordinator_rex_brought_back_bare_starts_again_in_its_session(self):
+        self.bp("config", "--agent", "opencode")
+        self.bp("up")
+        first = self.runs()[-1]
+        session = first[first.index("--session") + 1]
+        (self.fake / "shell_blk1").write_text("")
+        self.bp("up")
+        again = self.runs()[-1]
+        self.assertEqual(again[again.index("--session") + 1], session)
+        said = again[again.index("--prompt") + 1]
+        self.assertTrue(said.startswith("Rex was restarted and came back without you"), said)
+        self.assertNotIn("Your guide follows", said)
+        self.assertIn("--standalone", again)
+        cfg = json.loads(self.bp("config", "--json").stdout)
+        self.assertEqual((cfg["coordinators"][0]["chat"], cfg["coordinators"][0]["agent"]), (session, "opencode"))
+
+    def test_handoff_to_opencode_and_back_resumes_its_own_session(self):
+        self.env["CLAUDE_CONFIG_DIR"] = str(self.tmp / "claude")
+        self.bp("up")
+        out = self.bp("handoff", "--agent", "opencode", "--cold").stdout
+        self.assertIn("c1 handed from claude to opencode: in a new conversation", out)
+        split = [a for a in self.rex_calls() if a[0] == "split"][-1]
+        argv = split[split.index("--") + 1:]
+        self.assertEqual(Path(argv[0]).name, "opencode")
+        session = argv[argv.index("--session") + 1]
+        self.assertRegex(session, SESSION)
+        self.assertIn("You take c1's place from claude", argv[argv.index("--prompt") + 1])
+        self.assertIn(f"OPENCODE_DB={self.tmp / 'state' / 'opencode' / 'opencode.db'}", split)
+        c = self.coordinators()[0]
+        self.assertEqual((c["agent"], c["chat"]), ("opencode", session))
+        cfg = json.loads(self.bp("config", "--json").stdout)
+        self.assertEqual(cfg["coordinator_cmd"], OPENCODE)
+        self.bp("handoff", "--back", "--cold")
+        self.bp("handoff", "--agent", "opencode", "--cold")
+        split = [a for a in self.rex_calls() if a[0] == "split"][-1]
+        argv = split[split.index("--") + 1:]
+        self.assertEqual(argv[argv.index("--session") + 1], session)
+        self.assertIn("While you were away", argv[argv.index("--prompt") + 1])
+        self.assertEqual(argv.count("--prompt"), 1)
+
+    def test_handoff_goes_cold_when_its_session_ended_at_a_limit(self):
+        self.bp("config", "--agent", "opencode")
+        self.bp("up")
+        self.env["BULLPEN_HANDOFF_WAIT"] = "20"
+        c = self.coordinators()[0]
+        at = ms_now()
+        error = OpenCodeLimitTest.ERROR
+        write_session(self.tmp, c["chat"], [("user", at - 300, {"text": "Go."}),
+                                            ("idle", at, {"outcome": "failed", "error": error})])
+        self.bp("handoff", "--agent", "claude")
+        c = self.coordinators()[0]
+        self.assertEqual(c["handoff"]["how"], "cold")
+        self.assertTrue(c["handoff"]["why"].startswith("it is at its usage limit: Free usage limit reached."))
+
+    def coordinators(self):
+        return json.loads(self.bp("config", "--json").stdout)["coordinators"]
+
+    def test_doctor_says_when_rex_wont_bring_them_back(self):
+        _, lines = self.doctor()
+        self.assertEqual(lines["restarts"], ("--", "no agent here runs opencode"))
+        self.bp("config", "--agent", "opencode")
+        _, lines = self.doctor()
+        self.assertEqual(lines["restarts"][0], "--")
+        rules = json.loads(self.RULES.read_text())
+        (self.fake / "config_check.json").write_text(json.dumps({"resume_rules": rules["resume_rules"][:1]}))
+        _, lines = self.doctor()
+        mark, text = lines["restarts"]
+        self.assertEqual(mark, "WARN")
+        self.assertIn("Add the detect rule in docs/opencode.md (A Rex restart) to your Rex config", text)
+        (self.fake / "config_check.json").write_text(json.dumps(rules))
+        _, lines = self.doctor()
+        self.assertEqual(lines["restarts"],
+                         ("ok", "Rex brings them back after a restart, by your rule opencode-bullpen"))

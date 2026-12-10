@@ -5,13 +5,14 @@
 //! every Claude agent. No Claude limit holds an Antigravity agent, nor an Antigravity one a
 //! Claude agent: Antigravity's are "antigravity", or "antigravity:<model>" for one model of its
 //! ("antigravity:gemini-4-neon", whatever its effort), held by the agents on it and those that
-//! name no model, whose model isn't known (docs/usage-limit.md). A file of the old
+//! name no model, whose model isn't known (docs/usage-limit.md). OpenCode's are the same,
+//! "opencode" or "opencode:<provider/model>", and hold OpenCode agents alone. A file of the old
 //! form, one limit with no scope, is read as global. `start`, the queue and the waiters
 //! go by it, and so does bullpen web's Usage limit panel.
 
 use crate::json::{self, s, truthy, Obj};
 use crate::paths::is_word;
-use crate::task::{is_antigravity, is_claude_alias, model_in, supports_model};
+use crate::task::{is_claude_alias, model_in, supports_model, AgentKind};
 use crate::text::upper_first;
 use crate::timeutil::{seconds_since, Stamp};
 use crate::Res;
@@ -23,6 +24,8 @@ pub const LIMIT_FORGET: f64 = 5.0 * 3600.0;
 pub const GLOBAL: &str = "global";
 pub const AGY: &str = "antigravity";
 const AGY_MODEL: &str = "antigravity:";
+pub const OPENCODE: &str = "opencode";
+const OPENCODE_MODEL: &str = "opencode:";
 const EFFORTS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 const NOT_MODELS: [&str; 15] = [
     "usage", "session", "weekly", "daily", "monthly", "hourly", "hour", "spend", "rate", "plan", "claude", "extra",
@@ -33,6 +36,22 @@ const NOT_MODELS: [&str; 15] = [
 pub enum Runs {
     Claude(Option<String>),
     Agy(Option<String>),
+    OpenCode(Option<String>),
+}
+
+impl Runs {
+    pub fn model(&self) -> Option<&str> {
+        match self {
+            Runs::Claude(m) | Runs::Agy(m) | Runs::OpenCode(m) => m.as_deref(),
+        }
+    }
+}
+
+pub fn opencode_scope(model: Option<&str>) -> String {
+    match model.map(str::trim).filter(|m| !m.is_empty()) {
+        Some(model) => format!("{OPENCODE_MODEL}{model}"),
+        None => OPENCODE.into(),
+    }
 }
 
 pub fn agy_scope(model: Option<&str>) -> String {
@@ -99,11 +118,16 @@ pub fn applies(scope: &str, runs: &Runs) -> bool {
             Some(family) => model.as_deref().is_none_or(|m| agy_family(m) == family),
             None => scope == AGY,
         },
+        Runs::OpenCode(model) => match scope.strip_prefix(OPENCODE_MODEL) {
+            Some(named) => model.as_deref().is_none_or(|m| m == named),
+            None => scope == OPENCODE,
+        },
         Runs::Claude(model) => {
+            let theirs = scope.starts_with(AGY) || scope.starts_with(OPENCODE);
             scope == GLOBAL
                 || model
                     .as_ref()
-                    .is_some_and(|m| !scope.starts_with(AGY) && m.to_lowercase().contains(scope))
+                    .is_some_and(|m| !theirs && m.to_lowercase().contains(scope))
         }
     }
 }
@@ -113,6 +137,8 @@ pub fn name(scope: &str) -> String {
         GLOBAL | "" => "the usage limit".into(),
         AGY => "Antigravity's limit".into(),
         agy if agy.starts_with(AGY_MODEL) => format!("Antigravity's {} limit", &agy[AGY_MODEL.len()..]),
+        OPENCODE => "OpenCode's limit".into(),
+        oc if oc.starts_with(OPENCODE_MODEL) => format!("OpenCode's {} limit", &oc[OPENCODE_MODEL.len()..]),
         model => format!("{}'s limit", upper_first(model)),
     }
 }
@@ -122,6 +148,8 @@ pub fn mark(scope: &str) -> String {
         GLOBAL | "" => "Usage limit".into(),
         AGY => "Antigravity limit".into(),
         agy if agy.starts_with(AGY_MODEL) => format!("Antigravity {} limit", &agy[AGY_MODEL.len()..]),
+        OPENCODE => "OpenCode limit".into(),
+        oc if oc.starts_with(OPENCODE_MODEL) => format!("OpenCode {} limit", &oc[OPENCODE_MODEL.len()..]),
         model => format!("{} limit", upper_first(model)),
     }
 }
@@ -241,9 +269,10 @@ pub fn lit(t: &[char], i: usize, word: &str) -> Option<usize> {
 }
 
 pub fn runs_of(cmd: &[String]) -> Runs {
-    match is_antigravity(cmd) {
-        true => Runs::Agy(model_in(cmd)),
-        false => Runs::Claude(supports_model(cmd).then(|| model_in(cmd)).flatten()),
+    match AgentKind::of_cmd(cmd) {
+        Some(AgentKind::Agy) => Runs::Agy(model_in(cmd)),
+        Some(AgentKind::OpenCode) => Runs::OpenCode(model_in(cmd).filter(|m| m.contains('/'))),
+        _ => Runs::Claude(supports_model(cmd).then(|| model_in(cmd)).flatten()),
     }
 }
 

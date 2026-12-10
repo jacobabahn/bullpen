@@ -9,7 +9,10 @@
 //! reports too. Rex runs it after a restart only where a rule in the person's Rex config
 //! trusts it (docs/rex-restarts.md: Antigravity). Without one its pane comes back a bare
 //! shell, and bullpen starts a coordinator or the chief again in its own conversation
-//! (`restart_of`, `again`); a worker's is `resume`'s.
+//! (`restart_of`, `again`); a worker's is `resume`'s. An OpenCode coordinator's pane is
+//! the same: OpenCode reports nothing and hides the token, so only a detect rule of the
+//! person's brings it back (docs/opencode.md, A Rex restart), and else `again` starts it in
+//! its session (`--session`).
 
 use crate::agy_proc::AgyProc;
 use bullpen_core::json::{s, Obj};
@@ -94,13 +97,21 @@ pub fn report(agy: &AgyProc, argv: &[String], time: u64, token: &str) -> Option<
 pub const RESTART: &str = "agy_restart";
 
 pub fn restart_of(rec: &Obj, kept: impl FnOnce() -> String) -> Option<Value> {
-    if AgentKind::of(rec) != AgentKind::Agy {
+    let agent = AgentKind::of(rec);
+    if agent == AgentKind::Claude {
         return None;
     }
     let chat = Some(s(rec, "chat").to_string())
         .filter(|c| !c.is_empty())
         .unwrap_or_else(kept);
-    (!chat.is_empty()).then(|| json!({"chat": chat, "guide": s(rec, "guide")}))
+    (!chat.is_empty()).then(|| json!({"chat": chat, "guide": s(rec, "guide"), "agent": agent.name()}))
+}
+
+pub fn restart_agent(restart: &Value) -> AgentKind {
+    restart["agent"]
+        .as_str()
+        .and_then(AgentKind::named)
+        .unwrap_or(AgentKind::Agy)
 }
 
 pub fn again(restart: &Value, follow: &str, guide: &str) -> Vec<String> {
@@ -112,12 +123,11 @@ pub fn again(restart: &Value, follow: &str, guide: &str) -> Vec<String> {
     if restart["guide"].as_str() != Some(crate::guide::guide_hash(guide).as_str()) {
         said.push_str(&format!("{}\n\n{guide}", bullpen_core::chat::agy::GUIDE_FOLLOWS));
     }
-    vec![
-        "--conversation".into(),
-        chat.into(),
-        "--prompt-interactive".into(),
-        said,
-    ]
+    let (pick, first) = match restart_agent(restart) {
+        AgentKind::OpenCode => ("--session", "--prompt"),
+        _ => ("--conversation", "--prompt-interactive"),
+    };
+    vec![pick.into(), chat.into(), first.into(), said]
 }
 
 #[cfg(test)]

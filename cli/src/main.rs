@@ -55,6 +55,7 @@ mod keys;
 mod limit;
 mod limit_agy;
 mod limit_cmd;
+mod limit_opencode;
 mod limit_scope;
 mod line_edit;
 mod mission;

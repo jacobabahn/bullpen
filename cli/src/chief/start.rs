@@ -71,7 +71,7 @@ pub fn start(restart: Option<serde_json::Value>) -> Res<Obj> {
     let dir = folder();
     let me = self_bin().display().to_string();
     let text = guide::text_for(is_antigravity(&cmd))?;
-    let again = restart.filter(|_| is_antigravity(&cmd));
+    let again = restart.filter(|r| is_antigravity(&cmd) && crate::agy_resume::restart_agent(r) == AgentKind::Agy);
     let (argv, chat) = match (is_antigravity(&cmd), &again) {
         (true, Some(r)) => {
             let flags = crate::agy_resume::again(r, super::agy::FOLLOW, &text);

@@ -1,0 +1,46 @@
+{
+ "resume_rules": [
+  {
+   "name": "opencode",
+   "built_in": true,
+   "source": "default",
+   "rule": {
+    "command": [
+     "opencode",
+     "--session",
+     {
+      "match": "id"
+     }
+    ],
+    "env": {
+     "OPENCODE_DB": "keep"
+    }
+   },
+   "kept_env": [
+    "OPENCODE_DB"
+   ]
+  },
+  {
+   "name": "opencode-bullpen",
+   "source": "init.lua:1",
+   "rule": {
+    "command": [
+     "opencode",
+     "--session",
+     {
+      "match": "any"
+     }
+    ],
+    "detect": true,
+    "flags": {
+     "--auto": "keep",
+     "--prompt": {
+      "1": "drop",
+      "values": 1
+     },
+     "--standalone": "keep"
+    }
+   }
+  }
+ ]
+}

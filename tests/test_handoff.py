@@ -181,7 +181,7 @@ class HandoffTest(BullpenTest):
         p = self.bp("handoff", "--agent", "claude", ok=False)
         self.assertIn("c1 runs claude already: `--fresh` starts it a new conversation", p.stderr)
         p = self.bp("handoff", ok=False)
-        self.assertIn("say which agent: --agent claude|agy, or --back", p.stderr)
+        self.assertIn("say which agent: --agent claude|agy|opencode, or --back", p.stderr)
         p = self.bp("handoff", "--back", ok=False)
         self.assertIn("c1 has no agent to go back to: it was never handed off", p.stderr)
         p = self.bp("handoff", "--agent", "codex", ok=False)

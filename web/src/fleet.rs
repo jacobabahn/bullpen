@@ -17,7 +17,7 @@ use bullpen_core::chat::keeper::Keeper;
 use bullpen_core::confirm::{risky, texts, Action};
 use bullpen_core::fleet::{asked_from, Asked, Coordinator, Fleet, Reader, RepoState};
 use bullpen_core::json::{obj, s, strs, Obj};
-use bullpen_core::limit::{holding, name as limit_name, runs_of, says_limit, scope_of, Runs};
+use bullpen_core::limit::{holding, name as limit_name, opencode_scope, runs_of, says_limit, scope_of, Runs};
 use bullpen_core::task::{awaits_accept, is_closed, needs_you, AgentKind};
 use bullpen_core::timeutil::{iso_micro, now, parse, Stamp};
 use bullpen_core::words::{board_sentence, mark, open_deps};
@@ -263,10 +263,10 @@ fn on_screen(c: &Value, runs: &Runs) -> Option<Value> {
     if !matches!(state, "error" | "idle" | "done") || !says_limit(text) {
         return None;
     }
-    let model = match runs {
-        Runs::Claude(m) | Runs::Agy(m) => m.as_deref(),
+    let scope = match runs {
+        Runs::OpenCode(m) => opencode_scope(m.as_deref()),
+        _ => scope_of(text, runs.model()),
     };
-    let scope = scope_of(text, model);
     Some(json!({"scope": scope, "name": limit_name(&scope), "text": text, "screen": true}))
 }
 

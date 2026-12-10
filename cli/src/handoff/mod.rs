@@ -42,7 +42,7 @@ use bullpen_core::{fail, Repo, Res};
 use serde_json::{json, Value};
 
 const HANDOFF: &[Arg] = &[
-    value("--agent", "AGENT", "the agent to hand the coordinator to: claude or agy").choices(agents::NAMES),
+    value("--agent", "AGENT", "the agent to hand the coordinator to: claude, agy or opencode").choices(agents::NAMES),
     flag("--back", "hand it back to the agent it had before its last handoff"),
     value("--model", "MODEL", "the new agent's --model (default: what it had, else its command's own)"),
     flag(
@@ -113,7 +113,7 @@ pub fn cmd_handoff_bg(argv: &[String]) -> Res<i32> {
 fn plan(repo: &Repo, a: &Args, cmd: &str) -> Res<Plan> {
     let back = a.flag("--back");
     match (a.opt("--agent"), back) {
-        (None, false) => usage_error(cmd, HANDOFF, "say which agent: --agent claude|agy, or --back"),
+        (None, false) => usage_error(cmd, HANDOFF, "say which agent: --agent claude|agy|opencode, or --back"),
         (Some(_), true) => usage_error(cmd, HANDOFF, "--agent or --back, not both"),
         _ => {}
     }
@@ -375,12 +375,12 @@ fn resume_argv(
     let mut argv = resolve(&for_folder(cmd, &repo.root_str()));
     argv.extend((to.resume)(id));
     let guide = guide_text(Some(repo), asked)?;
-    if to.guide_in_message {
+    if let Some(first) = to.first {
         let msg = match guide_hash(&guide) == had_guide {
             true => msg.to_string(),
             false => format!("{msg}{GUIDE_FOLLOWS}\n\n{guide}"),
         };
-        argv.extend(["--prompt-interactive".into(), msg]);
+        argv.extend([first.into(), msg]);
     } else {
         argv.extend([
             "-n".into(),

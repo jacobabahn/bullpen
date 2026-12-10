@@ -28,7 +28,8 @@ A limit's scope is what its line names:
 - **The global limit**: "5-hour limit", "weekly limit", and any limit that names no
   model. It holds every Claude agent.
 - **Antigravity's agents** are never held by a Claude limit, nor Claude's by one of
-  Antigravity's ([below](#antigravitys-limits)).
+  Antigravity's ([below](#antigravitys-limits)). **OpenCode's** are apart from both
+  ([below](#opencodes-limits)).
 
 So `start` and the run queue hold a task only while its model's limit, or the global
 one, is in force, and say which ("BP-4 can start (...), but Fable's limit is reached
@@ -112,3 +113,26 @@ What wasn't seen: no limit has been hit by a running `agy`, so the words come fr
 strings in agy 1.5.27's program and its changelog, and how its screen shows them (a line of
 its own, an `Error:` before them) isn't known; a screen line is read only in the shapes above.
 A conversation's `ERROR_MESSAGE` step was seen, with another error.
+
+## OpenCode's limits
+
+An OpenCode (`opencode`) worker or reviewer is held and continued the same way, by what its
+session says, never its screen (`cli/src/limit_opencode.rs`). A turn its provider refused ends
+in an `idle` that failed with the error: opencode 2.5.1's free gateway wrote
+`{"type": "provider.free-limit", "status": 429, "message": "Free usage limit reached. ...",
+"retryAfterMs": 9689000}`. It's a limit when its status is 429, its type says a limit (not a
+context's), or its message does, and only while that `idle` is the last thing in the session:
+a message after it (the one that continues it) means it's over.
+
+- **Its scope** is the model the refused turn ran on, as its session names it:
+  `opencode:opencode/deepseek-v4.1-flash-free`. It holds the OpenCode agents on that model
+  (a worker's `provider/model`, its task's or the config's) and those that name none, whose
+  model OpenCode picks. One with no model is `opencode`, which holds every OpenCode agent.
+- **Its reset** is `retryAfterMs` after the `idle` was written, else a time its message
+  says.
+- OpenCode's own retries (a session status of `retry`) end no turn, and aren't one.
+- `bullpen limit --clear opencode:opencode/deepseek-v4.1-flash-free` clears one.
+
+What wasn't seen: only the free gateway's refusal, in the session it was captured from
+(`core/src/chat/tests/fixtures/opencode-2.5.1/limit-free-tier.json`); a paid provider's
+limits, and how OpenCode's screen shows one, weren't.

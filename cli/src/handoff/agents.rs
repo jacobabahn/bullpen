@@ -2,8 +2,7 @@
 //! AgentKind, whose name `--agent` takes and a coordinator's `sessions` keys it, and which
 //! tells a command runs it), the coordinator command it runs with none of its own saved, how
 //! it resumes a conversation, and whether it takes the guide as a system prompt or in its
-//! first message. OpenCode, a kind bullpen knows but doesn't start yet, will be one more
-//! entry.
+//! first message, by which flag.
 
 use bullpen_core::json::Obj;
 use bullpen_core::settings::AGENT;
@@ -13,7 +12,7 @@ pub struct Kind {
     pub agent: AgentKind,
     pub cmd: &'static [&'static str],
     pub resume: fn(&str) -> Vec<String>,
-    pub guide_in_message: bool,
+    pub first: Option<&'static str>,
 }
 
 impl Kind {
@@ -34,22 +33,32 @@ fn agy_resume(id: &str) -> Vec<String> {
     vec!["--conversation".into(), id.into()]
 }
 
+fn opencode_resume(id: &str) -> Vec<String> {
+    vec!["--session".into(), id.into()]
+}
+
 pub const KINDS: &[Kind] = &[
     Kind {
         agent: AgentKind::Claude,
         cmd: &AGENT,
         resume: claude_resume,
-        guide_in_message: false,
+        first: None,
     },
     Kind {
         agent: AgentKind::Agy,
         cmd: &["agy", "--dangerously-skip-permissions"],
         resume: agy_resume,
-        guide_in_message: true,
+        first: Some("--prompt-interactive"),
+    },
+    Kind {
+        agent: AgentKind::OpenCode,
+        cmd: &["opencode", "--standalone", "--auto"],
+        resume: opencode_resume,
+        first: Some("--prompt"),
     },
 ];
 
-pub const NAMES: &[&str] = &["claude", "agy", "antigravity"];
+pub const NAMES: &[&str] = &["claude", "agy", "antigravity", "opencode"];
 
 pub fn of_kind(agent: AgentKind) -> Option<&'static Kind> {
     KINDS.iter().find(|k| k.agent == agent)

@@ -4,7 +4,9 @@
 //! in the way, and no other message would go with it unasked. It types nothing. Claude Code's
 //! queue is queue.rs's, Antigravity's agy_queue.rs's (its key sends them once its current step
 //! ends: "Sending to agent..." is as good as taken in). What the key does is in docs/web.md
-//! (Send now) and docs/antigravity.md (Sending now).
+//! (Send now) and docs/antigravity.md (Sending now). OpenCode keeps no queue: the Enter that
+//! typed it sends it into the running turn, so nothing is pressed (`opencode_now`); it's
+//! taken once its session has it, at its next step (docs/opencode.md, Sending now).
 
 use super::rex::is_claude;
 use super::Agent;
@@ -12,7 +14,8 @@ use crate::rex;
 use crate::screen::compacting_in;
 use crate::screen::prompt::read_prompt;
 use crate::screen::queue::{has_input_box, queue_in, Queue};
-use crate::screen::{agy, agy_queue};
+use crate::screen::{agy, agy_queue, opencode};
+use bullpen_core::chat::opencode::{db, session_path, typed_since};
 use bullpen_core::json::{s, Obj};
 use bullpen_core::task::AgentKind;
 use bullpen_core::Res;
@@ -48,6 +51,8 @@ const SHOWS: Duration = Duration::from_millis(1500);
 const SHOWS_IDLE: Duration = Duration::from_millis(400);
 /// How long after the press a message is looked for to be gone.
 const TAKES: Duration = Duration::from_secs(3);
+const TYPED: i64 = 10_000;
+const OPENCODE_STEP: &str = "OpenCode takes it in at its next step, once what it runs now ends";
 
 /// What one look at the pane says.
 enum Look {
@@ -60,6 +65,9 @@ enum Look {
 
 /// Send the message now, if its pane shows that it's queued.
 pub fn send_now(a: &Agent, ask: &Ask) -> Res<Now> {
+    if a.kind == AgentKind::OpenCode {
+        return opencode_now(a, ask);
+    }
     let from = Instant::now();
     let keys = loop {
         match look(a, ask)? {
@@ -78,6 +86,49 @@ pub fn send_now(a: &Agent, ask: &Ask) -> Res<Now> {
         return Ok(Now::Left { why, pressed: false });
     }
     Ok(taken(a, ask.words))
+}
+
+fn opencode_now(a: &Agent, ask: &Ask) -> Res<Now> {
+    let at = chrono::Utc::now().timestamp_millis();
+    let screen = rex::capture_vt(&a.within, &a.id)?;
+    if opencode::shows_menu(&screen) {
+        return Ok(Now::Left {
+            why: "it's at a prompt, which comes first".into(),
+            pressed: false,
+        });
+    }
+    if a.chat.is_empty() {
+        return Ok(Now::NotQueued(Some(
+            "its session isn't recorded, so whether it took it in can't be read".into(),
+        )));
+    }
+    let session = session_path(&db(), &a.chat);
+    let since = ask.fresh.then_some(at - TYPED);
+    if !ask.fresh {
+        let status = rex::program_status(&a.within, &a.id)?.unwrap_or_default();
+        let plain = rex::without_sgr(&rex::forward_as_spaces(&screen));
+        if s(&status, "state") != "working" || typed_since(&session, ask.words, None) || !shows(&plain, ask.words) {
+            return Ok(Now::NotQueued(None));
+        }
+    }
+    let from = Instant::now();
+    loop {
+        if typed_since(&session, ask.words, since) {
+            return Ok(Now::Taken);
+        }
+        if from.elapsed() >= TAKES {
+            return Ok(Now::Left {
+                why: OPENCODE_STEP.into(),
+                pressed: true,
+            });
+        }
+        std::thread::sleep(LOOK);
+    }
+}
+
+fn shows(plain: &str, words: &str) -> bool {
+    let first: String = words.trim().lines().next().unwrap_or("").chars().take(40).collect();
+    !first.trim().is_empty() && plain.contains(first.trim())
 }
 
 /// Was it taken in, once the key is pressed? Gone in two looks, as one may come while the

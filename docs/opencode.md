@@ -20,11 +20,11 @@ itself, asking only for what its own defaults keep back (`.env` files). Only `--
 opencode` writes it. To have it ask, put your own command in `config.json`, like
 `["opencode", "--standalone"]`.
 
-These are the first three of the slices in [the PRD](prd/opencode.md#slices): starting it,
-its screen, its prompts, its turn's end and its news; then its chat on the page and the
-desktop app, its sub-agents and its working line ([Its chat](#its-chat)); then its T3 thread
-([T3](acp.md#opencode-agents)). Sending now, a Rex restart and its usage limits are the slices
-after.
+These are slices 1 to 4 of [the PRD](prd/opencode.md#slices): starting it, its screen,
+its prompts, its turn's end and its news; its chat on the page and the desktop app, its
+sub-agents and its working line ([Its chat](#its-chat)); its T3 thread
+([T3](acp.md#opencode-agents)); and sending now, a Rex restart, a handoff and its usage
+limits.
 
 ## What has been tried
 
@@ -80,7 +80,16 @@ after.
   (found here, and hidden as Antigravity's is). The fake panes run no OpenCode, so what
   was typed reached the real one by `opencode run` with the same words, and a stop
   interrupted nothing: the tests cover `interrupted` with the fake T3.
-- Not yet: bullpen itself starting a real OpenCode in a pane. verify-bullpen's sandbox has
+- Sending now, a restart, a handoff and its limits (slice 4), with the tests' fake Rex and a
+  database written as OpenCode writes it: `tell --now` taken once its session has the
+  message, left for its next step while it hasn't, and nothing sent at a menu; `--queued`
+  with what its pane shows; a limit from the free gateway's refusal, held by its model,
+  continued after `retryAfterMs`, and not read once a message came after it; a coordinator
+  Rex brought back bare started again in its session; `handoff` to OpenCode and back in its
+  own session, cold when its session ended at a limit; `doctor` on the rule below as
+  `rex config check --json` lists it (Rex 1.0.1-preview.1 took the rule, `env` included).
+- Not yet: bullpen itself starting a real OpenCode in a pane, and a Rex restart with the
+  rule. verify-bullpen's sandbox has
   no real OpenCode yet (slice 5), and only the person's Rex runs here.
 
 ## How it's started
@@ -118,13 +127,15 @@ after.
 | A worker waiting on its own command | The same ([Triage](triage.md#a-worker-that-ended-its-turn)), by its plugin: what it left running in the background when its turn ended. |
 | News | `type` and `wake`. `monitor` needs Claude Code: `config` and `up` refuse it ([News by wake](#news-by-wake)). |
 | Suggestions | None. |
-| `tell --now`, `say --now`, Send now | Not yet (slice 4). |
+| `tell --now`, `say --now`, Send now | The Enter that types it steers it into the running turn: it's taken at its next step ([Sending now](#sending-now)). |
 | `bullpen web`'s chat, the desktop app | Read from its session ([Its chat](#its-chat)). |
 | Sub-agents (the page, the board, its capsule) | Its `subagent` calls and their child sessions ([Sub-agents](subagents.md#an-opencode-worker)). |
 | The working line | What its screen says it does, for as long as its session says its turn has run. |
 | Answering the chief | A coordinator's answer is read from its session. |
 | T3 (`bullpen acp`) | A thread for each worker and coordinator, a run per turn from its plugin's turn start, typing with Enter, a stop by esc twice ([T3](acp.md#opencode-agents)). |
-| A Rex restart, its usage limits | Not yet (slice 4). |
+| A Rex restart | With a detect rule in your Rex config ([A Rex restart](#a-rex-restart)); without one, `up` starts a coordinator again in its session, and `resume` a worker. `doctor` says when it's missing. |
+| `handoff` | To and from OpenCode, in its own session when it had one ([Handoff](handoff.md)). |
+| Its usage limits | Read from its session, held by its model and continued after `retryAfterMs` ([Usage limit: OpenCode's limits](usage-limit.md#opencodes-limits)). |
 
 ## Its chat
 
@@ -157,6 +168,55 @@ session is the one recorded as its `chat`: there's no finding one by its title.
   changes (its `-wal` file), and every second.
 - **The working line**: its screen says what it does; how long its turn has run is from
   its session, since its first message after its last `idle`.
+
+## Sending now
+
+OpenCode keeps no queue. A message typed while its turn runs is sent by its Enter at once,
+as a steer: it shows over its box, and it's taken in at its next model call, in the same
+turn. A command it's running isn't cut short: the message waits for it to end. Its session
+writes the message only when it's taken.
+
+So `tell --now`, `say --now` and bullpen web's `⌘⏎` type the message as `tell` does, press
+nothing more, and look at its session for up to 3 seconds: "taken in now" once it has the
+message (an idle agent takes it at once), else "queued", as it's taken at its next step.
+At a menu nothing is typed, as Enter would choose (`tell` refuses, `say` waits for it to be
+answered); with `--queued`, nothing is sent at a menu, and a message its pane doesn't show,
+or its session has already, isn't queued. The page's Send now button is for a queue in
+Claude Code's conversation, which OpenCode's session has none of.
+
+## A Rex restart
+
+OpenCode reports its status to Rex but not how to resume it, and takes `OSC7577_TOKEN` out of
+its environment, so neither it nor its plugin can tell Rex. Rex's built-in `opencode` rule
+waits for a report that never comes. Bullpen starts every OpenCode agent as `opencode
+--standalone --auto --session <its ID> --prompt <its first message>`, so a **detect rule** in
+your Rex config brings it back in its session after a restart:
+
+```lua
+rex.set("resume.trust.opencode-bullpen", {
+  command = { "opencode", "--session", rex.match.any },
+  env = { OPENCODE_DB = "keep" },
+  flags = {
+    ["--standalone"] = "keep",
+    ["--auto"] = "keep",
+    ["--prompt"] = { "drop", values = 1 },
+  },
+  detect = true,
+})
+```
+
+Bullpen never writes it. It drops `--prompt`, so the first message isn't sent again. Its
+plugin is a file in its folder, so it's there again; `OPENCODE_DB` and its model are the
+pane's own environment, which Rex keeps with the pane (`env` keeps it too, as Rex's
+built-in rule does). The rule resumes any `opencode --session` you run by hand with only
+those flags too.
+
+`bullpen doctor` (`restarts`) checks it, in a repository whose commands run
+`opencode`: a rule of `rex config check --json`'s, with `detect`, whose command and flags
+match each command bullpen starts it with, and which drops `--prompt`. Without one it warns:
+a pane Rex brought back a bare shell is closed, `up` starts the coordinator again in its
+session (`--session`, told that Rex came back without it, its guide again only if it
+changed), and `bullpen resume` a worker.
 
 ## Reading its screen
 

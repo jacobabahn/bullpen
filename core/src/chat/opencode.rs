@@ -410,6 +410,85 @@ pub fn turn_began(path: &Path) -> Option<String> {
     Some(stamp(at))
 }
 
+pub struct Failed {
+    pub error: Value,
+    pub at: i64,
+    pub model: Option<String>,
+}
+
+pub fn failed(path: &Path) -> Option<Failed> {
+    let (db, session) = session_of(path)?;
+    let c = open(db).ok()?;
+    let last = |kind: Option<&str>| -> Option<(String, i64, Value)> {
+        let (sql, args): (&str, Vec<&str>) = match kind {
+            None => (
+                "SELECT type, time_created, data FROM session_message WHERE session_id = ?1 ORDER BY seq DESC LIMIT 1",
+                vec![session],
+            ),
+            Some(kind) => (
+                "SELECT type, time_created, data FROM session_message WHERE session_id = ?1 AND type = ?2 \
+                 ORDER BY seq DESC LIMIT 1",
+                vec![session, kind],
+            ),
+        };
+        c.query_row(sql, rusqlite::params_from_iter(args), |r| {
+            let data: String = r.get(2)?;
+            Ok((r.get(0)?, r.get(1)?, serde_json::from_str(&data).unwrap_or(Value::Null)))
+        })
+        .optional()
+        .ok()?
+    };
+    let (kind, at, data) = last(None)?;
+    if kind != "idle" || str_at(&data, "outcome") != "failed" {
+        return None;
+    }
+    let model = last(Some("assistant")).and_then(|(_, _, a)| {
+        let (provider, id) = (str_at(&a["model"], "providerID"), str_at(&a["model"], "id"));
+        (!provider.is_empty() && !id.is_empty()).then(|| format!("{provider}/{id}"))
+    });
+    Some(Failed {
+        error: data["error"].clone(),
+        at,
+        model,
+    })
+}
+
+pub fn typed_since(path: &Path, words: &str, since: Option<i64>) -> bool {
+    let Some((db, session)) = session_of(path) else {
+        return false;
+    };
+    let Ok(c) = open(db) else {
+        return false;
+    };
+    let from = match since {
+        Some(ms) => ms,
+        None => c
+            .query_row(
+                "SELECT COALESCE(MAX(time_created), 0) FROM session_message WHERE session_id = ?1 AND type = 'idle'",
+                [session],
+                |r| r.get(0),
+            )
+            .unwrap_or(0),
+    };
+    let Ok(mut q) = c.prepare(
+        "SELECT data FROM session_message WHERE session_id = ?1 AND type = 'user' AND time_created >= ?2 \
+         ORDER BY seq DESC",
+    ) else {
+        return false;
+    };
+    let want = same_words(words);
+    let rows = q.query_map(rusqlite::params![session, from], |r| r.get::<_, String>(0));
+    let typed = rows.into_iter().flatten().flatten().any(|data| {
+        let data: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
+        same_words(str_at(&data, "text")) == want
+    });
+    typed
+}
+
+fn same_words(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 #[cfg(test)]
 #[path = "tests/test_opencode.rs"]
 mod tests;

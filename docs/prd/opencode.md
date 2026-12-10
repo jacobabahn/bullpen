@@ -2,9 +2,9 @@
 
 Status: accepted 2026-12-09. Stage 1 of OpenCode support: what the real `opencode` can do,
 the design for coordinators and task workers at the parity Antigravity has now
-([antigravity.md](../antigravity.md)), and the slices to build it in. Slice 1 is built
-([opencode.md](../opencode.md)), and slices 2 and 3. [Decisions](#decisions) has the
-person's answers to the open questions.
+([antigravity.md](../antigravity.md)), and the slices to build it in. Slices 1 to 4 are
+built ([opencode.md](../opencode.md)). [Decisions](#decisions) has the person's answers to the
+open questions.
 
 ## Goal
 
@@ -527,6 +527,10 @@ turns and get their news.
 - Tests: steer tests on the `opencode_steered` screens; resume and limit tests with the
   fake Rex and the fixtures (a limit's error copied from this discovery).
 - Waits on: slices 1 and 2.
+- Built 2026-12-09 ([opencode.md](../opencode.md#sending-now)): sending now presses nothing
+  past the Enter that typed it, and reads its session for it; the limit is
+  `cli/src/limit_opencode.rs`; `handoff` takes `--agent opencode`; the chief stays out
+  (decision 9). The detect rule also keeps `OPENCODE_DB`, which `rex config check` takes.
 
 ### 5. A live verify-bullpen pass (~0.8k)
 
