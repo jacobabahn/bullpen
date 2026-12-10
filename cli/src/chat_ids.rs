@@ -49,7 +49,7 @@ pub fn new_id() -> String {
 
 pub fn new_ses_id(ms: i64) -> String {
     const LETTERS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-    let falling = !(ms as u64).wrapping_mul(0x1000) & 0xffff_ffff_ffff;
+    let falling = !((ms as u64).wrapping_mul(0x1000) | 1) & 0xffff_ffff_ffff;
     let tail: String = random::<14>()
         .iter()
         .map(|b| LETTERS[usize::from(*b) % LETTERS.len()] as char)

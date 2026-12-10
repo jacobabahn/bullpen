@@ -65,7 +65,7 @@ fn an_antigravity_worker_goes_on_with_its_own_conversation_or_begins_anew() {
 fn an_opencode_session_is_picked_in_its_own_shape_and_resumed_by_it() {
     let id = new_ses_id(1_796_861_780_450);
     assert_eq!(id.len(), 30);
-    assert!(id.starts_with("ses_da2b11e1dfff"), "{id}");
+    assert!(id.starts_with("ses_da2b11e1dffe"), "{id}");
     assert!(id[16..].chars().all(|c| c.is_ascii_alphanumeric()), "{id}");
     assert!(new_ses_id(1_796_861_780_451)[..16] < id[..16]);
     let opencode = strs(&["opencode", "--standalone", "--auto"]);
