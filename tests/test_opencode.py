@@ -1,0 +1,248 @@
+"""OpenCode (`opencode` 2.5.1) as a coordinator, worker or reviewer, by fakes and by what it
+has been seen to draw (cli/src/screen/tests/input/opencode_*): opencode itself is never run."""
+
+import json
+import re
+import subprocess
+from pathlib import Path
+
+from support import ROOT, setUpModule, tearDownModule, BULLPEN, BullpenTest, sh  # a temp folder for each module
+
+SCREENS = ROOT / "cli" / "src" / "screen" / "tests" / "input"
+OPENCODE = ["opencode", "--standalone", "--auto"]
+SESSION = re.compile(r"^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$")
+
+
+def screen(name):
+    return (SCREENS / name).read_bytes().decode()
+
+
+class OpenCodeTest(BullpenTest):
+    def setUp(self):
+        super().setUp()
+        self.bp("config", "--agent", "opencode")
+
+    def coordinator_run(self):
+        return [a for a in self.rex_calls() if a[0] == "run"][-1]
+
+    def last_argv(self):
+        return self.made()[-1]["options"]["command"]
+
+    def excluded(self):
+        return (self.repo / ".git" / "info" / "exclude").read_text()
+
+    def plugin_hooks(self, top):
+        text = (Path(top) / ".opencode" / "plugins" / "bullpen.js").read_text()
+        line = next(l for l in text.splitlines() if l.startswith("const HOOKS = "))
+        return json.loads(line[len("const HOOKS = "):].rstrip(";"))
+
+    def test_config_agent_opencode_sets_the_commands_and_claude_puts_them_back(self):
+        cfg = json.loads(self.bp("config", "--json").stdout)
+        for key in ("worker", "reviewer", "coordinator_cmd"):
+            self.assertEqual(cfg[key], OPENCODE, key)
+        self.assertEqual(cfg["tour"][0], "claude")
+        self.bp("config", "--agent", "claude")
+        cfg = json.loads(self.bp("config", "--json").stdout)
+        self.assertEqual(cfg["worker"][0], "claude")
+        p = self.bp("config", "--agent", "opencode", "--news", "monitor", ok=False)
+        self.assertIn("needs Claude Code's Monitor tool", p.stderr)
+
+    def test_the_coordinator_starts_in_a_session_bullpen_picked_with_its_guide_in_its_prompt(self):
+        self.bp("up")
+        run = self.coordinator_run()
+        argv = run[run.index("--") + 1:]
+        self.assertEqual(Path(argv[0]).name, "opencode")
+        self.assertEqual(argv[1:3], ["--standalone", "--auto"])
+        session = argv[argv.index("--session") + 1]
+        self.assertRegex(session, SESSION)
+        prompt = argv[argv.index("--prompt") + 1]
+        self.assertIn("You are the bullpen coordinator", prompt)
+        self.assertIn("Your guide follows", prompt)
+        for flag in ("-n", "--append-system-prompt", "--session-id", "--model"):
+            self.assertNotIn(flag, argv)
+        env = run[:run.index("--")]
+        db = str(self.tmp / "state" / "opencode" / "opencode.db")
+        self.assertIn(f"OPENCODE_DB={db}", env)
+        self.assertFalse(any(e.startswith("OPENCODE_CONFIG_CONTENT") for e in env))
+        c = self.coordinators()[0]
+        self.assertEqual((c.get("agent"), c.get("chat")), ("opencode", session))
+
+    def coordinators(self):
+        return json.loads(next((self.tmp / "state").rglob("config.json")).read_text())["coordinators"]
+
+    def test_a_worker_starts_in_its_session_with_the_plugin_in_its_worktree(self):
+        tid = self.start_task()
+        argv = self.last_argv()
+        session = argv[argv.index("--session") + 1]
+        self.assertRegex(session, SESSION)
+        self.assertIn("--standalone", argv)
+        first = argv[argv.index("--prompt") + 1]
+        self.assertIn(f"You are the worker for bullpen task {tid}", first)
+        self.assertNotIn("-n", argv)
+        t = self.show(tid)
+        self.assertEqual((t["agent"], t["chat"], t["stop_hook"]), ("opencode", session, "opencode"))
+        wt = Path(t["worktree"])
+        self.assertEqual(self.made()[-1]["options"]["env"]["OPENCODE_DB"], str(self.tmp / "state" / "opencode" / "opencode.db"))
+        hooks = self.plugin_hooks(wt)
+        self.assertEqual(list(hooks), ["bullpen-worker-stop"])
+        self.assertIn("_worker_stop", hooks["bullpen-worker-stop"]["idle"])
+        self.assertIn("_agy_turn", hooks["bullpen-worker-stop"]["turn"])
+        self.assertIn("/.opencode/plugins/bullpen.js", self.excluded())
+        self.assertEqual(sh("git", "status", "--porcelain", cwd=wt), "")
+        self.assertFalse((wt / ".claude" / "settings.local.json").exists())
+        self.assertIn("don't write to OpenCode's memory or settings", self.full_brief(tid))
+        _, lines = self.doctor()
+        self.assertEqual(lines["workers"][0], "ok")
+        (wt / ".opencode" / "plugins" / "bullpen.js").unlink()
+        _, lines = self.doctor()
+        self.assertEqual(lines["workers"][0], "FAIL")
+        self.bp("doctor", "--fix", ok=False)
+        self.assertIn("bullpen-worker-stop", self.plugin_hooks(wt))
+
+    def idle(self, cmd, wt, **turn):
+        p = subprocess.run(
+            ["sh", "-c", cmd], input=json.dumps({"agent": "opencode", **turn}),
+            env=self.env, text=True, capture_output=True, cwd=str(wt),
+        )
+        self.assertEqual((p.returncode, p.stdout), (0, "{}\n"))
+
+    def test_its_turn_end_says_what_it_waits_on_and_what_it_asked(self):
+        tid = self.start_task()
+        t = self.show(tid)
+        wt, blk = Path(t["worktree"]), t["block"]
+        cmd = self.plugin_hooks(wt)["bullpen-worker-stop"]["idle"]
+        self.bp("_event", blk, "working", "", "Testing")
+        shell = {"kind": "shell", "command": "cargo test", "sessionID": t["chat"]}
+        sub = {"kind": "subagent", "childSessionID": "ses_c", "agent": "general", "description": "Look"}
+        self.idle(cmd, wt, sessionID=t["chat"], background=[shell, sub], said="Waiting on tests.", finish="stop")
+        self.bp("_event", blk, "idle", "", "")
+        self.assertEqual(self.show(tid)["status"], "working")
+        self.assertEqual(self.show(tid)["job"]["what"], "cargo test")
+        self.bp("_event", blk, "working", "", "Thinking")
+        self.idle(cmd, wt, sessionID=t["chat"], background=[], said="Which port should it listen on?", finish="stop")
+        self.bp("_event", blk, "idle", "", "")
+        self.assertEqual(self.show(tid)["status"], "triage")
+        self.assertIn("Which port should it listen on?", self.news()[-1])
+
+    def test_resume_goes_on_in_its_own_session(self):
+        tid = self.start_task()
+        session = self.show(tid)["chat"]
+        block = self.block(tid)
+        (self.fake / "alive" / block).unlink()
+        self.bp("_gone", block)
+        self.bp("resume", tid)
+        argv = self.last_argv()
+        self.assertEqual(argv[argv.index("--session") + 1], session)
+        self.assertNotIn("--resume", argv)
+        self.assertNotIn("--continue", argv)
+
+    def test_a_model_goes_to_its_config_and_claudes_names_never_reach_it(self):
+        self.bp("config", "--worker-model", "opus")
+        tid = self.start_task()
+        options = self.made()[-1]["options"]
+        self.assertNotIn("OPENCODE_CONFIG_CONTENT", options["env"])
+        self.assertNotIn("--model", options["command"])
+        self.assertIsNone(self.show(tid).get("model"))
+        self.bp("config", "--worker-model", "opencode/big-pickle")
+        tid2 = self.bp("add", "Another", "--brief", "x").stdout.strip()
+        self.bp("start", tid2)
+        options = self.made()[-1]["options"]
+        self.assertEqual(json.loads(options["env"]["OPENCODE_CONFIG_CONTENT"]), {"model": "opencode/big-pickle"})
+        self.assertNotIn("--model", options["command"])
+        self.assertEqual(self.show(tid2)["model"], "opencode/big-pickle")
+
+    def test_its_reviewer_starts_in_a_session_of_its_own(self):
+        tid = self.start_task()
+        worker = self.show(tid)["chat"]
+        self.commit_and_ready(tid)
+        argv = self.last_argv()
+        session = argv[argv.index("--session") + 1]
+        self.assertRegex(session, SESSION)
+        self.assertNotEqual(session, worker)
+        self.assertIn(f"You are the reviewer for bullpen task {tid}", argv[argv.index("--prompt") + 1])
+        r = self.show(tid)["review"]
+        self.assertEqual((r["agent"], r["chat"]), ("opencode", session))
+
+    def test_news_by_wake_is_its_plugins_in_the_repository_and_goes_with_it(self):
+        self.bp("config", "--news", "wake")
+        hooks = self.plugin_hooks(self.repo)
+        self.assertIn("_opencode_stop", hooks["bullpen-news-wake"]["idle"])
+        self.assertFalse((self.repo / ".claude" / "settings.local.json").exists())
+        self.assertIn("/.opencode/plugins/bullpen.js", self.excluded())
+        _, lines = self.doctor()
+        self.assertEqual(lines["news"], ("ok", "by wake: the hook is in .opencode/plugins/bullpen.js (Stop)"))
+        self.assertIn("with your shell tool's\n`background` set", self.bp("guide").stdout)
+        env = {**self.env, "REX_BLOCK": "blk1"}
+        self.bp("up")
+        turn = {"agent": "opencode", "sessionID": "ses_c1", "background": [], "said": "Ready.", "finish": "stop"}
+        p = subprocess.run([str(BULLPEN), "_opencode_stop"], cwd=self.repo, env=env, input=json.dumps(turn),
+                           text=True, capture_output=True, check=True)
+        reply = json.loads(p.stdout)
+        self.assertEqual(reply["decision"], "continue")
+        self.assertIn("news --wait` with your shell tool's `background` set", reply["reason"])
+        for again in ({"continued": True}, {"finish": "error"}):
+            p = subprocess.run([str(BULLPEN), "_opencode_stop"], cwd=self.repo, env=env,
+                               input=json.dumps({**turn, **again}), text=True, capture_output=True, check=True)
+            self.assertEqual(json.loads(p.stdout), {}, again)
+        self.bp("config", "--news", "type")
+        self.assertFalse((self.repo / ".opencode").exists())
+        self.assertNotIn(".opencode", self.excluded())
+
+
+class OpenCodePromptsTest(BullpenTest):
+    def setUp(self):
+        super().setUp()
+        self.bp("config", "--agent", "opencode")
+        self.tid = self.start_task()
+        self.blk = self.block(self.tid)
+        self.bp("_event", self.blk, "blocked", "question", "Input needs response")
+
+    def put(self, text, name="screen"):
+        (self.fake / f"{name}_{self.blk}").write_text(text, newline="")
+
+    def keys(self):
+        return [c[c.index("-b") + 2:] for c in self.rex_calls() if c[0] == "send-key" and self.blk in c]
+
+    def sent(self):
+        return [c[-1] for c in self.rex_calls() if c[0] == "send" and self.blk in c and "--submit" not in c]
+
+    def prompt(self):
+        return json.loads(self.bp("prompt", self.tid, "--json").stdout)
+
+    def test_a_question_is_answered_by_its_digit_alone(self):
+        self.put(screen("opencode_ask.vt"))
+        p = self.prompt()
+        self.assertEqual((p["question"], p["several"]), ("Which color do you prefer?", False))
+        self.assertEqual(p["options"], [["1", "Red"], ["2", "Blue"], ["3", "Green"]])
+        out = self.bp("answer", self.tid, "2", "--prompt", p["id"]).stdout
+        self.assertEqual(out, f"answered {self.tid}'s worker: 2 (Blue)\n")
+        self.assertEqual(self.sent(), ["2"])
+        self.assertEqual(self.keys(), [])
+
+    def test_several_are_checked_then_submitted_from_its_submit_page(self):
+        self.put(screen("opencode_ask_several.txt"))
+        p = self.prompt()
+        self.assertEqual((p["several"], p["checked"]), (True, []))
+        self.put(screen("opencode_ask_several.txt").replace("1. [ ] Apple", "1. [✓] Apple"), "on_1")
+        self.put(screen("opencode_ask_toggled.txt"), "on_3")
+        self.put(screen("opencode_ask_submit.txt"), "on_tab")
+        out = self.bp("answer", self.tid, "1,3", "--prompt", p["id"]).stdout
+        self.assertEqual(out, f"answered {self.tid}'s worker: 1,3 (Apple, Cherry)\n")
+        self.assertEqual(self.keys(), [["1"], ["3"], ["tab"], ["enter"]])
+
+    def test_a_permission_moves_right_to_its_button_and_confirms_once_it_shows_there(self):
+        allow = screen("opencode_permission.vt")
+        self.put(allow)
+        p = self.prompt()
+        self.assertEqual(p["options"], [["1", "Allow once"], ["2", "Always allow"], ["3", "Reject"]])
+        reject = allow.replace("\x1b[48;2;35;52;75m Allow once \x1b[48;2;32;32;32m  Always allow   Reject",
+                               " Allow once   Always allow   \x1b[48;2;35;52;75mReject\x1b[48;2;32;32;32m")
+        self.put(reject, "on_right")
+        self.bp("answer", self.tid, "3", "--prompt", p["id"])
+        self.assertEqual(self.keys(), [["right"], ["right"], ["enter"]])
+
+    def test_a_message_waits_while_a_menu_is_up_and_a_draft_holds_it(self):
+        self.put(screen("opencode_ask.txt"))
+        out = self.bp("tell", self.tid, "hello", ok=False)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertEqual(self.sent(), [])

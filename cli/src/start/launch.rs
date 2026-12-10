@@ -20,8 +20,8 @@ use bullpen_core::proc::{git, resolve};
 use bullpen_core::repo::{repo_root, unindex_block};
 use bullpen_core::settings::{PLACES, WAITING};
 use bullpen_core::task::{
-    back_to_work, is_antigravity, is_status, launch_argv, model_in, pr_short, set_auto_accept, set_status, slug,
-    status_words, supports_model, usable_model, with_agy_trust, with_model, AgentKind,
+    back_to_work, for_folder, is_status, launch_argv, model_in, pr_short, set_auto_accept, set_status, slug,
+    status_words, supports_model, usable_model, with_model, AgentKind,
 };
 use bullpen_core::text::{strip, upper_first};
 use bullpen_core::timeline;
@@ -352,9 +352,9 @@ fn findings_of(repo: &Repo, d: &str) -> Vec<String> {
 
 /// The repo's workers' agent, by name: the one whose memory and settings a worker leaves alone.
 fn agent_name(repo: &Repo) -> &'static str {
-    match is_antigravity(&bullpen_core::json::strs(&repo.cfg, "worker")) {
-        true => "Antigravity",
-        false => "Claude",
+    match AgentKind::of_cmd(&bullpen_core::json::strs(&repo.cfg, "worker")) {
+        Some(k @ (AgentKind::Agy | AgentKind::OpenCode)) => k.title(),
+        _ => "Claude",
     }
 }
 
@@ -433,9 +433,9 @@ pub fn launch(repo: &Repo, t: &mut Obj, session: &str, first: &str, resume: bool
     let cmd = worker_command(repo, t);
     let running = if supports_model(&cmd) { model_in(&cmd) } else { None };
     t.insert("model".into(), json!(running));
-    let hooked = s(t, "stop_hook") == "agy";
+    let hooked = crate::stop_hook::file_of(t);
     crate::stop_hook::install(repo, t, &cmd); // what it waits on when its turn ends
-    let mut argv = resolve(&with_agy_trust(&cmd, s(t, "worktree")));
+    let mut argv = resolve(&for_folder(&cmd, s(t, "worktree")));
     let resumed = if resume {
         crate::chat_ids::resume_in(repo, &cmd, t)
     } else {
@@ -469,8 +469,8 @@ pub fn launch(repo: &Repo, t: &mut Obj, session: &str, first: &str, resume: bool
     t.insert("pane".into(), json!(at));
     save(repo, t)?;
     crate::acp::mirror::started(repo, s(t, "id"));
-    if hooked && s(t, "stop_hook") != "agy" {
-        crate::agy_hooks::unignore(repo)?;
+    if let Some(was) = hooked.filter(|was| s(t, "stop_hook") != was.stop_hook) {
+        was.unignore(repo)?;
     }
     Ok(())
 }

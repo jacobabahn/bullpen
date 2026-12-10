@@ -49,9 +49,9 @@ pub fn by_waiter(repo: &Repo) -> bool {
     repo.cfg_str("news") == "wake"
 }
 
-/// Does an Antigravity coordinator wait for its news with `news --wait` (agy.rs)?
+/// Does an Antigravity or OpenCode coordinator wait for its news with `news --wait` (agy.rs)?
 pub fn by_wait(repo: &Repo) -> bool {
-    by_waiter(repo) && super::hook::antigravity(repo)
+    by_waiter(repo) && super::hook::waits(repo)
 }
 
 /// Does a live waiter own coordinator cid's wait?

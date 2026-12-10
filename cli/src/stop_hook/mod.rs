@@ -12,22 +12,25 @@
 //! that schedule a wake-up of its own (`deny_wake_ups`): its turn ends at `ready`, `finish`
 //! or a question.
 //!
-//! An Antigravity worker's is in its worktree's `.agents/hooks.json` (agy_hooks.rs), and
+//! An Antigravity worker's is in its worktree's `.agents/hooks.json` (agy_hooks.rs), an
+//! OpenCode worker's in its `.opencode/plugins/bullpen.js` (opencode_plugin.rs), and
 //! none where that isn't bullpen's to write.
 //!
-//! The task keeps `stop_hook` (true, or "agy", once its hook was written: doctor checks those),
+//! The task keeps `stop_hook` (true, "agy" or "opencode", once its hook was written: doctor checks those),
 //! `turn_at` (when its turn began: an older record is a past turn's) and `job` (what it
 //! waits on, while it does).
 
 pub mod agy;
+pub mod opencode;
 pub mod turn;
 pub mod whose;
 
-use crate::agy_hooks;
+use crate::agy_hooks::{self, Hooks};
 use crate::news::hook::{read, write};
+use crate::opencode_plugin::OPENCODE;
 use bullpen_core::json::{s, truthy, Obj};
 use bullpen_core::paths::self_bin;
-use bullpen_core::task::{is_antigravity, is_claude};
+use bullpen_core::task::AgentKind;
 use bullpen_core::text::shell_join;
 use bullpen_core::{Repo, Res};
 use serde_json::{json, Value};
@@ -132,8 +135,8 @@ pub fn has(settings: &Obj, command: &str) -> bool {
         .any(|h| *h == want)
 }
 
-/// What Antigravity's runs: its answer is JSON, whatever happens to bullpen.
-fn agys_command(repo: &Repo, id: &str) -> String {
+/// What Antigravity and OpenCode run: its answer is JSON, whatever happens to bullpen.
+fn answering_command(repo: &Repo, id: &str) -> String {
     format!("{}; echo '{{}}'", command(repo, id))
 }
 
@@ -141,21 +144,22 @@ fn agys_command(repo: &Repo, id: &str) -> String {
 /// command it starts with), and mark the task. A worker of another kind gets none. Never
 /// fails the start: what went wrong is said on stderr, and doctor says it again.
 pub fn install(repo: &Repo, t: &mut Obj, cmd: &[String]) {
-    if s(t, "stop_hook") == "agy" && !is_antigravity(cmd) {
-        t.shift_remove("stop_hook"); // it was Antigravity's
-        if let Err(e) = agy_hooks::take(repo, Path::new(s(t, "worktree")), agy_hooks::WORKER) {
+    let file = file_for(AgentKind::of_cmd(cmd));
+    if let Some(was) = file_of(t).filter(|was| file.is_none_or(|now| now.stop_hook != was.stop_hook)) {
+        t.shift_remove("stop_hook"); // it was another agent's
+        if let Err(e) = was.take(repo, Path::new(s(t, "worktree")), agy_hooks::WORKER) {
             eprintln!("{}: the worker's Stop hook wasn't removed: {e}", s(t, "id"));
         }
     }
-    if !(is_claude(cmd) || is_antigravity(cmd)) || !truthy(t.get("worktree")) {
+    if AgentKind::of_cmd(cmd).is_none() || !truthy(t.get("worktree")) {
         return;
     }
-    if is_antigravity(cmd) {
+    if let Some(file) = file {
         t.shift_remove("stop_hook");
-        if agy_hooks::refusal(Path::new(s(t, "worktree"))).is_some() {
+        if file.refusal(Path::new(s(t, "worktree"))).is_some() {
             return;
         }
-        t.insert("stop_hook".into(), json!("agy"));
+        t.insert("stop_hook".into(), json!(file.stop_hook));
         if let Err(e) = rewrite(repo, t) {
             eprintln!("{}: the worker's Stop hook wasn't written: {e}", s(t, "id"));
             t.shift_remove("stop_hook");
@@ -170,9 +174,9 @@ pub fn install(repo: &Repo, t: &mut Obj, cmd: &[String]) {
 }
 
 pub fn rewrite(repo: &Repo, t: &Obj) -> Res<()> {
-    if s(t, "stop_hook") == "agy" {
-        let (top, command) = (Path::new(s(t, "worktree")), agys_command(repo, s(t, "id")));
-        return agy_hooks::put(repo, top, agy_hooks::WORKER, &command).map(|_| ());
+    if let Some(file) = file_of(t) {
+        let (top, command) = (Path::new(s(t, "worktree")), answering_command(repo, s(t, "id")));
+        return file.put(repo, top, agy_hooks::WORKER, &command).map(|_| ());
     }
     let path = path(t);
     let mut settings = read(&path)?.unwrap_or_default();
@@ -182,6 +186,20 @@ pub fn rewrite(repo: &Repo, t: &Obj) -> Res<()> {
         write(&path, &settings)?;
     }
     Ok(())
+}
+
+fn file_for(kind: Option<AgentKind>) -> Option<&'static Hooks> {
+    match kind? {
+        AgentKind::Agy => Some(&agy_hooks::AGY),
+        AgentKind::OpenCode => Some(&OPENCODE),
+        AgentKind::Claude => None,
+    }
+}
+
+pub fn file_of(t: &Obj) -> Option<&'static Hooks> {
+    [&agy_hooks::AGY, &OPENCODE]
+        .into_iter()
+        .find(|h| s(t, "stop_hook") == h.stop_hook)
 }
 
 pub const WAKE_UPS: &[&str] = &["ScheduleWakeup", "CronCreate"];
@@ -210,18 +228,15 @@ pub fn missing(repo: &Repo, t: &Obj) -> Option<String> {
     if !truthy(t.get("stop_hook")) {
         return None;
     }
-    if s(t, "stop_hook") == "agy" {
+    if let Some(file) = file_of(t) {
         let top = Path::new(s(t, "worktree"));
-        if agy_hooks::refusal(top).is_some() {
+        if file.refusal(top).is_some() {
             return None; // its branch has the file now
         }
-        return match agy_hooks::current(top, agy_hooks::WORKER, &agys_command(repo, s(t, "id"))) {
+        return match file.current(top, agy_hooks::WORKER, &answering_command(repo, s(t, "id"))) {
             Err(e) => Some(e.to_string()),
             Ok(true) => None,
-            Ok(false) => Some(format!(
-                "{} doesn't have bullpen's Stop hook",
-                agy_hooks::path(top).display()
-            )),
+            Ok(false) => Some(format!("{} doesn't have bullpen's Stop hook", file.path(top).display())),
         };
     }
     let shown = path(t);

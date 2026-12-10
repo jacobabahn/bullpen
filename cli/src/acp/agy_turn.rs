@@ -5,6 +5,7 @@
 //! model call, the first of a turn with `invocationNum` 0: then the mirror job of the
 //! pane's worker, coordinators or chief starts, as a `working` event starts it (a
 //! reviewer's turns show in its round). Its answer, `{}`, asks nothing of Antigravity.
+//! OpenCode's plugin runs it at each turn's start (`"agent": "opencode"`, opencode_plugin.rs).
 
 use super::mirror;
 use crate::coordinators::{coordinator_at, repos_of};
@@ -18,7 +19,7 @@ pub const COMMAND: &str = "_agy_turn";
 pub fn cmd(_: &[String]) -> Res<i32> {
     let input = crate::news::waiter::hook_input();
     println!("{{}}");
-    if input.get("invocationNum").and_then(Value::as_u64) == Some(0) {
+    if input.get("invocationNum").and_then(Value::as_u64) == Some(0) || s(&input, "agent") == "opencode" {
         began(&std::env::var("REX_BLOCK").unwrap_or_default());
     }
     Ok(0)

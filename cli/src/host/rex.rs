@@ -12,7 +12,7 @@ use crate::screen::agy_turn::{self, Doing as AgyDoing};
 use crate::screen::prompt::{read_prompt, read_prompt_on_screen, Prompt};
 use crate::screen::queue::{in_shell_mode, whole_input_box};
 use crate::screen::spinner::{spinner_in, Doing, Spinner};
-use crate::screen::{agy, compacting_in, screen_state, shell_running, FOOTER_LINES, STATE_LINES};
+use crate::screen::{agy, compacting_in, opencode, screen_state, shell_running, FOOTER_LINES, STATE_LINES};
 use bullpen_core::json::{py_str, truthy, Obj};
 use bullpen_core::task::AgentKind;
 use bullpen_core::timeutil::{iso_now, seconds_since};
@@ -76,14 +76,16 @@ fn turn_of(r: &Obj, screen: &str) -> Turn {
 fn box_screen(a: &Agent) -> Res<String> {
     match a.kind {
         AgentKind::Agy => rex::capture_vt_enough(&a.within, &a.id, agy::on_screen),
-        AgentKind::Claude | AgentKind::OpenCode => rex::capture_vt_enough(&a.within, &a.id, whole_input_box),
+        AgentKind::OpenCode => rex::capture_vt_enough(&a.within, &a.id, opencode::on_screen),
+        AgentKind::Claude => rex::capture_vt_enough(&a.within, &a.id, whole_input_box),
     }
 }
 
 fn tail(a: &Agent, enough: impl Fn(&str) -> bool) -> Res<String> {
     match a.kind {
         AgentKind::Agy => rex::screen_enough(&a.within, &a.id, agy::on_screen),
-        AgentKind::Claude | AgentKind::OpenCode => rex::screen_enough(&a.within, &a.id, enough),
+        AgentKind::OpenCode => rex::screen_enough(&a.within, &a.id, opencode::on_screen),
+        AgentKind::Claude => rex::screen_enough(&a.within, &a.id, enough),
     }
 }
 
@@ -109,7 +111,28 @@ fn agy_turn(screen: &str) -> Turn {
 fn state_in(a: &Agent, text: &str) -> Option<&'static str> {
     match a.kind {
         AgentKind::Agy => agy::state(text),
-        AgentKind::Claude | AgentKind::OpenCode => screen_state(text),
+        AgentKind::OpenCode => opencode::state(text),
+        AgentKind::Claude => screen_state(text),
+    }
+}
+
+impl Rex {
+    /// Tab to an OpenCode question's Submit, once its screen shows it there.
+    fn to_submit(&self, a: &Agent) -> Res<()> {
+        if let Some(why) = rex::press(&a.within, &a.id, &["tab".into()])? {
+            return fail(format!("not answered: {why}"));
+        }
+        let from = Instant::now();
+        loop {
+            let screen = box_screen(a)?;
+            if opencode::shows_menu(&screen) && opencode::read_menu(&screen).is_none() {
+                return Ok(());
+            }
+            if from.elapsed() >= MOVES {
+                return fail("not answered: its pane doesn't show the question's Submit");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 }
 
@@ -167,8 +190,9 @@ impl Host for Rex {
         let screen = box_screen(a)?;
         Ok(match a.kind {
             AgentKind::Agy => agy::typed_in(&screen),
-            AgentKind::Claude | AgentKind::OpenCode if in_shell_mode(&screen) => None,
-            AgentKind::Claude | AgentKind::OpenCode => crate::news::typed_in(&screen),
+            AgentKind::OpenCode => opencode::typed_in(&screen),
+            AgentKind::Claude if in_shell_mode(&screen) => None,
+            AgentKind::Claude => crate::news::typed_in(&screen),
         })
     }
 
@@ -180,7 +204,11 @@ impl Host for Rex {
     }
 
     fn interrupt(&self, a: &Agent) -> Res<()> {
-        match rex::press(&a.within, &a.id, &["escape".into()])? {
+        let presses = match a.kind {
+            AgentKind::OpenCode => 2,
+            AgentKind::Claude | AgentKind::Agy => 1,
+        };
+        match rex::press(&a.within, &a.id, &vec!["escape".into(); presses])? {
             Some(why) => fail(format!("Escape wasn't pressed: {why}")),
             None => Ok(()),
         }
@@ -259,13 +287,16 @@ impl Host for Rex {
         let text = tail(a, |t| t.lines().count() >= FOOTER_LINES)?;
         Ok(match a.kind {
             AgentKind::Agy => agy::task_running(&text),
-            AgentKind::Claude | AgentKind::OpenCode => shell_running(&text),
+            AgentKind::OpenCode => opencode::shell_running(&text),
+            AgentKind::Claude => shell_running(&text),
         })
     }
 
     fn question(&self, a: &Agent) -> Res<Option<Prompt>> {
-        if a.kind == AgentKind::Agy {
-            return Ok(agy::read_menu(&tail(a, |_| true)?));
+        match a.kind {
+            AgentKind::Agy => return Ok(agy::read_menu(&tail(a, |_| true)?)),
+            AgentKind::OpenCode => return Ok(opencode::read_menu(&box_screen(a)?)),
+            AgentKind::Claude => {}
         }
         if let Some(screen) = rex::read_screen(&a.within, &a.id, rex::Format::Text)? {
             if let Some(found) = read_prompt_on_screen(&screen) {
@@ -283,7 +314,12 @@ impl Host for Rex {
     /// Move to it with the arrows, and press Enter once its screen says it's there.
     fn choose(&self, a: &Agent, prompt: &Prompt, option: usize) -> Res<()> {
         let at = prompt.chosen.unwrap_or(0);
-        let key = if option > at { "down" } else { "up" };
+        let key = match (a.kind, option > at) {
+            (AgentKind::OpenCode, true) => "right",
+            (AgentKind::OpenCode, false) => "left",
+            (_, true) => "down",
+            (_, false) => "up",
+        };
         for _ in 0..option.abs_diff(at) {
             if let Some(why) = rex::press(&a.within, &a.id, &[key.into()])? {
                 return fail(format!("not answered: {why}"));
@@ -326,6 +362,9 @@ impl Host for Rex {
                 _ => std::thread::sleep(Duration::from_millis(50)),
             }
         }
+        if a.kind == AgentKind::OpenCode {
+            self.to_submit(a)?;
+        }
         match rex::press(&a.within, &a.id, &["enter".into()])? {
             Some(why) => fail(format!("not answered: {why}")),
             None => Ok(()),
@@ -337,7 +376,9 @@ impl Host for Rex {
         Ok(match a.kind {
             AgentKind::Agy if agy::shows_menu(&screen) => Some(Hold::Menu),
             AgentKind::Agy => agy::has_draft(&screen).then_some(Hold::Draft),
-            AgentKind::Claude | AgentKind::OpenCode => crate::news::draft_in(&screen).then_some(Hold::Draft),
+            AgentKind::OpenCode if opencode::shows_menu(&screen) => Some(Hold::Menu),
+            AgentKind::OpenCode => opencode::has_draft(&screen).then_some(Hold::Draft),
+            AgentKind::Claude => crate::news::draft_in(&screen).then_some(Hold::Draft),
         })
     }
 
@@ -354,7 +395,7 @@ impl Host for Rex {
             Some(r) => !matches!(text_of(&r, "state").as_str(), "working" | "blocked" | "error"),
             None => state_in(a, &self.read_end(a, 40, false)?.join("\n")) == Some("idle"),
         };
-        if !idle || a.kind == AgentKind::Agy {
+        if !idle || a.kind != AgentKind::Claude {
             return Ok(None);
         }
         Ok(crate::news::suggestion_in(&self.read_end(a, 40, true)?.join("\n")))

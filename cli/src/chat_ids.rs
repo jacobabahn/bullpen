@@ -4,26 +4,36 @@
 //! `~/.claude/projects/*/<chat>.jsonl` and resuming takes that conversation
 //! (`--resume <chat>`), never the newest in the folder. An agent that isn't Claude Code
 //! gets neither flag. The Stop hooks move a `chat` that changed (stop_hook/whose.rs).
+//! OpenCode's is picked too, in its own shape (`ses_`, 12 hex digits that fall with
+//! time, 14 letters and digits: `new_ses_id`), as `--session <chat>`, which creates it
+//! and resumes it (docs/opencode.md).
 
 use bullpen_core::chat::{agy, Agent};
 use bullpen_core::json::{s, Obj};
-use bullpen_core::task::{is_claude, AgentKind};
+use bullpen_core::task::{is_claude, is_opencode, AgentKind};
 use bullpen_core::Repo;
 use std::io::Read;
 use std::path::Path;
 
-/// A new random UUID (version 4), as Claude Code's `--session-id` takes it.
-pub fn new_id() -> String {
-    let mut b = [0u8; 16];
+fn random<const N: usize>() -> [u8; N] {
+    let mut b = [0u8; N];
     if std::fs::File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(&mut b))
         .is_err()
     {
         // no /dev/urandom: the time and the process are unique enough here
         let nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0) as u64;
-        b[..8].copy_from_slice(&nanos.to_le_bytes());
-        b[8..12].copy_from_slice(&std::process::id().to_le_bytes());
+        let seed = [nanos.to_le_bytes(), u64::from(std::process::id()).to_le_bytes()].concat();
+        for (i, x) in b.iter_mut().enumerate() {
+            *x = seed[i % seed.len()].wrapping_add(i as u8);
+        }
     }
+    b
+}
+
+/// A new random UUID (version 4), as Claude Code's `--session-id` takes it.
+pub fn new_id() -> String {
+    let mut b: [u8; 16] = random();
     b[6] = (b[6] & 0x0f) | 0x40; // version 4
     b[8] = (b[8] & 0x3f) | 0x80; // the RFC 4122 variant
     let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
@@ -37,8 +47,23 @@ pub fn new_id() -> String {
     )
 }
 
-/// For an agent started with cmd: a new session ID and its flags, when it is Claude Code.
+pub fn new_ses_id(ms: i64) -> String {
+    const LETTERS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    let falling = !(ms as u64).wrapping_mul(0x1000) & 0xffff_ffff_ffff;
+    let tail: String = random::<14>()
+        .iter()
+        .map(|b| LETTERS[usize::from(*b) % LETTERS.len()] as char)
+        .collect();
+    format!("ses_{falling:012x}{tail}")
+}
+
+/// For an agent started with cmd: a new session ID and its flags, when it is Claude Code
+/// or OpenCode.
 pub fn start(cmd: &[String]) -> Option<(String, Vec<String>)> {
+    if is_opencode(cmd) {
+        let id = new_ses_id(chrono::Utc::now().timestamp_millis());
+        return Some((id.clone(), vec!["--session".into(), id]));
+    }
     is_claude(cmd).then(|| {
         let id = new_id();
         (id.clone(), vec!["--session-id".into(), id])
@@ -51,6 +76,7 @@ pub fn start(cmd: &[String]) -> Option<(String, Vec<String>)> {
 /// newest conversation in its worktree, as does a worker that isn't Claude Code.
 pub fn resume(cmd: &[String], t: &Obj) -> (Option<String>, Vec<String>) {
     match s(t, "chat") {
+        id if is_opencode(cmd) && !id.is_empty() => (Some(id.into()), vec!["--session".into(), id.into()]),
         id if is_claude(cmd) && !id.is_empty() => (Some(id.into()), vec!["--resume".into(), id.into()]),
         _ => (None, vec!["--continue".into()]),
     }
@@ -65,8 +91,10 @@ pub fn resume_in(repo: &Repo, cmd: &[String], t: &Obj) -> Option<(Option<String>
     if agent != AgentKind::of(t) {
         return None;
     }
-    if agent != AgentKind::Agy {
-        return Some(resume(cmd, t));
+    match agent {
+        AgentKind::OpenCode if s(t, "chat").is_empty() => return None,
+        AgentKind::Claude | AgentKind::OpenCode => return Some(resume(cmd, t)),
+        AgentKind::Agy => {}
     }
     let found = || {
         let (brain, who) = (agy::brain(), Agent::Worker(s(t, "id").into()));
@@ -82,9 +110,11 @@ pub fn resume_in(repo: &Repo, cmd: &[String], t: &Obj) -> Option<(Option<String>
 }
 
 /// The conversation of the agent whose command this is: Claude Code's
-/// CLAUDE_CODE_SESSION_ID, or Antigravity's ANTIGRAVITY_CONVERSATION_ID.
+/// CLAUDE_CODE_SESSION_ID, Antigravity's ANTIGRAVITY_CONVERSATION_ID or OpenCode's OPENCODE_SESSION_ID.
 pub fn own() -> Option<String> {
-    var("CLAUDE_CODE_SESSION_ID").or_else(own_agy)
+    var("CLAUDE_CODE_SESSION_ID")
+        .or_else(own_agy)
+        .or_else(|| var("OPENCODE_SESSION_ID"))
 }
 
 fn own_agy() -> Option<String> {

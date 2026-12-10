@@ -91,6 +91,34 @@ fn only_an_antigravity_pane_is_spared_its_idle_notice() {
 }
 
 #[test]
+fn an_opencode_pane_has_bullpens_database_and_its_model_from_the_command() {
+    let argv = vec![
+        "/bin/opencode".to_string(),
+        "--standalone".into(),
+        "--model".into(),
+        "opencode/big-pickle".into(),
+    ];
+    let env = pane_env(&argv);
+    let db = format!("OPENCODE_DB={}", opencode_db().display());
+    assert!(env.contains(&db), "{env:?}");
+    assert!(opencode_db().ends_with("opencode/opencode.db"));
+    assert!(
+        env.contains(&r#"OPENCODE_CONFIG_CONTENT={"model":"opencode/big-pickle"}"#.to_string()),
+        "{env:?}"
+    );
+    assert_eq!(pane_argv(&argv), ["/bin/opencode", "--standalone"]);
+    assert_eq!(
+        terminal(&argv, "/w")["command"],
+        json!(["/bin/opencode", "--standalone"])
+    );
+    let bare = vec!["opencode".to_string()];
+    assert!(!pane_env(&bare).iter().any(|e| e.starts_with("OPENCODE_CONFIG_CONTENT")));
+    let claude = vec!["claude".to_string(), "--model".into(), "opus".into()];
+    assert_eq!(pane_argv(&claude), claude);
+    assert!(!pane_env(&claude).iter().any(|e| e.starts_with("OPENCODE")));
+}
+
+#[test]
 fn a_hooks_command_carries_the_env_itself() {
     let argv = vec!["bullpen".to_string(), "news".into()];
     assert_eq!(with_env(&argv, &[]), argv);

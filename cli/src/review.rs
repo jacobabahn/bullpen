@@ -29,8 +29,7 @@ use bullpen_core::paths::{home, prompts, self_bin};
 use bullpen_core::proc::{git, head, merge_base, resolve, run_input};
 use bullpen_core::repo::{repo_root, unindex_block};
 use bullpen_core::task::{
-    is_antigravity, is_closed, is_status, launch_argv, set_status, usable_model, whose_turn, with_agy_trust,
-    with_model, AgentKind,
+    for_folder, is_closed, is_status, launch_argv, set_status, usable_model, whose_turn, with_model, AgentKind,
 };
 use bullpen_core::{fail, Repo, Res};
 use serde_json::{json, Value};
@@ -412,7 +411,7 @@ pub fn review_kind(r: &Obj) -> String {
 }
 
 fn review_model(repo: &Repo, kind: &str, reviewer: &[String]) -> Option<String> {
-    let usable = |v: &&Value| !is_antigravity(reviewer) || usable_model(reviewer, v);
+    let usable = |v: &&Value| usable_model(reviewer, v);
     let full = get(&repo.cfg, "reviewer_model").filter(usable);
     let m = if kind == "full" {
         full
@@ -679,7 +678,7 @@ pub fn start_review(repo: &Repo, t: &mut Obj, base_ref: &str, rebase: Option<Vec
     let reviewer = bullpen_core::json::strs(&repo.cfg, "reviewer");
     let model = review_model(repo, &kind, &reviewer);
     let cmd = with_model(&reviewer, model.as_deref());
-    let mut argv = resolve(&with_agy_trust(&cmd, &wt));
+    let mut argv = resolve(&for_folder(&cmd, &wt));
     let chat = crate::chat_ids::start(&cmd).map(|(chat, flags)| {
         argv.extend(flags);
         chat

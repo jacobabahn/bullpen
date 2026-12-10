@@ -121,7 +121,10 @@ fn on(repo: &Repo, key: &str) -> bool {
 /// A section's text: for an Antigravity coordinator, news by wake has one of its own.
 fn section_text(repo: Option<&Repo>, name: &str) -> Res<String> {
     let file = match name {
-        "news-wake" if repo.is_some_and(hook::antigravity) => "news-wake-agy",
+        "news-wake" if repo.is_some_and(|r| hook::kind(r) == Some(bullpen_core::task::AgentKind::OpenCode)) => {
+            "news-wake-opencode"
+        }
+        "news-wake" if repo.is_some_and(hook::waits) => "news-wake-agy",
         name => name,
     };
     let text = read_text(&prompts().join("coordinator").join(format!("{file}.md")))?;

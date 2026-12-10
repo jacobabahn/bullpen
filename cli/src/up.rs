@@ -18,7 +18,7 @@ use bullpen_core::json::{s, strs};
 use bullpen_core::paths::self_bin;
 use bullpen_core::proc::resolve;
 use bullpen_core::repo::repo_root;
-use bullpen_core::task::{with_agy_trust, AgentKind};
+use bullpen_core::task::{for_folder, AgentKind};
 use bullpen_core::text::upper_first;
 use bullpen_core::timeutil::iso_now_micro;
 use bullpen_core::{fail, Repo, Res};
@@ -60,6 +60,7 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
         .collect();
     let monitor = repo.cfg_str("news") == "monitor";
     let agy = crate::news::hook::antigravity(&repo);
+    let waits = crate::news::hook::waits(&repo);
     let follow = follow(&repo);
     let me = self_bin().display().to_string();
     let mut said: Said = Vec::new();
@@ -76,13 +77,13 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
     } else {
         let label = coordinator_label(&repo);
         let cmd = strs(&repo.cfg, "coordinator_cmd");
-        if agy && monitor {
+        if waits && monitor {
             return fail(crate::news::agy::NO_MONITOR);
         }
         let prompt = first_message(&repo.root.display().to_string(), &me, follow);
         let (argv, chat) = match restart.as_ref().filter(|_| agy) {
             Some(r) => {
-                let mut argv = resolve(&with_agy_trust(&cmd, &repo.root_str()));
+                let mut argv = resolve(&for_folder(&cmd, &repo.root_str()));
                 argv.extend(crate::agy_resume::again(r, follow, &guide_text(Some(&repo), &asked)?));
                 (argv, r["chat"].as_str().map(String::from))
             }
@@ -165,7 +166,7 @@ fn news_hook(repo: &Repo) -> Option<String> {
 pub fn follow(repo: &Repo) -> &'static str {
     match repo.cfg_str("news") {
         "monitor" => "News comes by monitor: start it first",
-        "wake" if crate::news::hook::antigravity(repo) => "News comes by wake: start your wait for it first",
+        "wake" if crate::news::hook::waits(repo) => "News comes by wake: start your wait for it first",
         _ => "",
     }
 }
@@ -190,18 +191,19 @@ pub fn launch(
     prompt: &str,
     label: &str,
 ) -> Res<(Vec<String>, Option<String>)> {
-    let mut argv = resolve(&with_agy_trust(cmd, &repo.root_str()));
+    let mut argv = resolve(&for_folder(cmd, &repo.root_str()));
     let chat = crate::chat_ids::start(cmd).map(|(chat, flags)| {
         argv.extend(flags);
         chat
     });
     let guide = guide_text(Some(repo), asked)?;
-    if bullpen_core::task::is_antigravity(cmd) {
+    if let Some(flag) = match AgentKind::of_cmd(cmd) {
+        Some(AgentKind::Agy) => Some("--prompt-interactive"),
+        Some(AgentKind::OpenCode) => Some("--prompt"),
+        _ => None,
+    } {
         // it has no file for a system prompt
-        argv.extend([
-            "--prompt-interactive".into(),
-            format!("{prompt}{GUIDE_FOLLOWS}\n\n{guide}"),
-        ]);
+        argv.extend([flag.into(), format!("{prompt}{GUIDE_FOLLOWS}\n\n{guide}")]);
     } else {
         argv.extend([
             "-n".into(),

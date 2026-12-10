@@ -253,8 +253,8 @@ pub fn has_ended(t: &Obj) -> bool {
     is_closed(s(t, "status")) || keeps_branch(t)
 }
 
-/// Which agent a command or a record runs (docs/antigravity.md); a record's `agent` names
-/// it, with none for Claude Code. OpenCode isn't started yet (docs/prd/opencode.md).
+/// Which agent a command or a record runs (docs/antigravity.md, docs/opencode.md); a
+/// record's `agent` names it, with none for Claude Code.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum AgentKind {
     #[default]
@@ -325,9 +325,21 @@ pub fn is_antigravity(cmd: &[String]) -> bool {
     AgentKind::Agy.runs(cmd)
 }
 
+pub fn is_opencode(cmd: &[String]) -> bool {
+    AgentKind::OpenCode.runs(cmd)
+}
+
 /// Does bullpen pass `--model` to this agent?
 pub fn supports_model(cmd: &[String]) -> bool {
-    is_claude(cmd) || is_antigravity(cmd)
+    is_claude(cmd) || is_antigravity(cmd) || is_opencode(cmd)
+}
+
+fn runs_model(cmd: &[String], model: &str) -> bool {
+    match AgentKind::of_cmd(cmd) {
+        Some(AgentKind::Agy) => !is_claude_alias(model),
+        Some(AgentKind::OpenCode) => model == "default" || model.contains('/'),
+        _ => true,
+    }
 }
 
 /// Is model one of Claude Code's own aliases ("opus", "sonnet[1m]"), which isn't an
@@ -337,15 +349,18 @@ pub fn is_claude_alias(model: &str) -> bool {
     matches!(name, "opus" | "sonnet" | "haiku" | "fable" | "best" | "opusplan")
 }
 
-/// For Antigravity (`agy`), this session's own settings via `--settings`, not the user's
-/// `~/.gemini/antigravity-cli/settings.json`: `dir` trusted, so a new worktree doesn't stall
-/// on the trust prompt, and no feedback survey (docs/antigravity.md, How it's started).
-/// Left alone if `cmd` isn't `agy` or already passes `--settings`.
-pub fn with_agy_trust(cmd: &[String], dir: &str) -> Vec<String> {
-    if !is_antigravity(cmd) || dir.is_empty() || cmd.iter().any(|a| a == "--settings" || a.starts_with("--settings=")) {
-        return cmd.to_vec();
-    }
+/// As an agent runs it in dir (docs/antigravity.md and docs/opencode.md, How it's started):
+/// Antigravity with its own `--settings`, trusting dir; OpenCode `--standalone`, in a
+/// server of its own. Neither where the command names its own.
+pub fn for_folder(cmd: &[String], dir: &str) -> Vec<String> {
+    let has = |flag: &str| cmd.iter().any(|a| a == flag || a.starts_with(&format!("{flag}=")));
     let mut out = cmd.to_vec();
+    if is_opencode(cmd) && !has("--standalone") && !has("--server") {
+        out.push("--standalone".into());
+    }
+    if !is_antigravity(cmd) || dir.is_empty() || has("--settings") {
+        return out;
+    }
     out.extend(["--settings".into(), agy_settings(dir).to_string()]);
     out
 }
@@ -355,18 +370,19 @@ pub fn agy_settings(dir: &str) -> Value {
 }
 
 /// The command with an interactive agent's name and first message, as Claude Code takes
-/// them; Antigravity takes no name, and its message as `--prompt-interactive`.
+/// them; Antigravity and OpenCode take no name, and their message by a flag.
 pub fn launch_argv(cmd: &[String], name: &str, first: &str) -> Vec<String> {
-    let last = match is_antigravity(cmd) {
-        true => ["--prompt-interactive", first].to_vec(),
-        false => ["-n", name, first].to_vec(),
+    let last = match AgentKind::of_cmd(cmd) {
+        Some(AgentKind::Agy) => ["--prompt-interactive", first].to_vec(),
+        Some(AgentKind::OpenCode) => ["--prompt", first].to_vec(),
+        _ => ["-n", name, first].to_vec(),
     };
     cmd.iter().cloned().chain(last.into_iter().map(String::from)).collect()
 }
 
-/// The model a setting gives an agent with this command: not a Claude alias, for Antigravity.
+/// The model a setting gives an agent with this command: one it runs.
 pub fn usable_model(cmd: &[String], model: &Value) -> bool {
-    truthy(Some(model)) && !(is_antigravity(cmd) && is_claude_alias(&py_str(model)))
+    truthy(Some(model)) && runs_model(cmd, &py_str(model))
 }
 
 pub fn model_in(cmd: &[String]) -> Option<String> {
@@ -384,11 +400,9 @@ pub fn model_in(cmd: &[String]) -> Option<String> {
 /// cmd with `--model` set to model, replacing any it has (for Claude Code and Antigravity).
 /// No model: cmd as it is; "default": no `--model`, so the agent picks. Bare Claude aliases
 /// (`opus`, `sonnet`, `haiku`) are ignored for Antigravity, so Claude defaults or global
-/// settings don't break `agy`. Other agents are left alone.
+/// settings don't break `agy`; OpenCode's are `provider/model`. Other agents are left alone.
 pub fn with_model(cmd: &[String], model: Option<&str>) -> Vec<String> {
-    let Some(model) =
-        model.filter(|m| !m.is_empty() && supports_model(cmd) && !(is_antigravity(cmd) && is_claude_alias(m)))
-    else {
+    let Some(model) = model.filter(|m| !m.is_empty() && supports_model(cmd) && runs_model(cmd, m)) else {
         return cmd.to_vec();
     };
     let mut out = Vec::new();
@@ -413,8 +427,8 @@ pub fn model_phrase(cmd: &[String], model: Option<&str>) -> String {
     if is_claude(cmd) {
         return model_in(&with_model(cmd, model)).unwrap_or_else(|| "default (Claude Code picks)".into());
     }
-    if is_antigravity(cmd) {
-        return model_in(&with_model(cmd, model)).unwrap_or_else(|| "default (Antigravity picks)".into());
+    if let Some(k @ (AgentKind::Agy | AgentKind::OpenCode)) = AgentKind::of_cmd(cmd) {
+        return model_in(&with_model(cmd, model)).unwrap_or_else(|| format!("default ({} picks)", k.title()));
     }
     let what = cmd.first().map_or("empty", String::as_str);
     format!("not set by bullpen: the command is {what}, not claude")

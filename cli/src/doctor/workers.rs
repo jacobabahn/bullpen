@@ -59,13 +59,16 @@ pub fn check_workers(repo: Option<&Repo>, why_not: Option<&str>) -> Check {
     }
     let hooked = tasks.iter().filter(|t| truthy(t.get("stop_hook"))).count();
     let before = tasks.len() - hooked;
-    let agy = tasks.iter().filter(|t| s(t, "stop_hook") == "agy").count();
+    let of = |mark: &str| tasks.iter().filter(|t| s(t, "stop_hook") == mark).count();
+    let agent = match (of("agy"), of("opencode")) {
+        (0, 0) => "Claude ",
+        (n, 0) if n == hooked => "Antigravity ",
+        (0, n) if n == hooked => "OpenCode ",
+        _ => "",
+    };
     let mut text = match hooked {
-        1 if agy == 1 => "1 running Antigravity worker has its Stop hook".to_string(),
-        n if agy == n && n > 0 => format!("{n} running Antigravity workers have their Stop hook"),
-        n if agy > 0 => format!("{n} running workers have their Stop hook"),
-        1 => "1 running Claude worker has its Stop hook".to_string(),
-        n => format!("{n} running Claude workers have their Stop hook"),
+        1 => format!("1 running {agent}worker has its Stop hook"),
+        n => format!("{n} running {agent}workers have their Stop hook"),
     };
     if before > 0 {
         text += &format!(" ({before} other running, started before workers had one, or not Claude Code)");

@@ -10,13 +10,16 @@
 //! checkout's `.git/info/exclude`: it holds one person's path to bullpen.
 //!
 //! With an Antigravity coordinator the hook is one in `.agents/hooks.json` instead
-//! (agy_hooks.rs, agy.rs); `install`, `remove` and `sync` keep both files.
+//! (agy_hooks.rs, agy.rs), and with an OpenCode one in its plugin (opencode_plugin.rs,
+//! opencode.rs); `install`, `remove` and `sync` keep all three files.
 //!
 //! `put` and `take` change the settings as read; `install`, `remove` and `sync` the file.
 
-use crate::agy_hooks;
+use crate::agy_hooks::{self, Hooks};
+use crate::opencode_plugin::OPENCODE;
 use bullpen_core::json::{s, strs, Obj};
 use bullpen_core::proc::git;
+use bullpen_core::task::AgentKind;
 use bullpen_core::text::shell_join;
 use bullpen_core::{fail, Repo, Res};
 use serde_json::{json, Value};
@@ -69,12 +72,34 @@ pub fn antigravity(repo: &Repo) -> bool {
     bullpen_core::task::is_antigravity(&strs(&repo.cfg, "coordinator_cmd"))
 }
 
+pub fn kind(repo: &Repo) -> Option<AgentKind> {
+    AgentKind::of_cmd(&strs(&repo.cfg, "coordinator_cmd"))
+}
+
+/// Does the coordinator wait for its news with `news --wait`, by a hook in its own file?
+pub fn waits(repo: &Repo) -> bool {
+    hooks(repo).is_some()
+}
+
+pub fn hooks(repo: &Repo) -> Option<&'static Hooks> {
+    match kind(repo)? {
+        AgentKind::Agy => Some(&agy_hooks::AGY),
+        AgentKind::OpenCode => Some(&OPENCODE),
+        AgentKind::Claude => None,
+    }
+}
+
+/// The command a waiting coordinator's hook runs at its turn's end.
+pub fn stop_command(repo: &Repo) -> String {
+    match kind(repo) {
+        Some(AgentKind::OpenCode) => super::opencode::command(repo),
+        _ => super::agy::command(repo),
+    }
+}
+
 /// The file the coordinator's hook is in.
 pub fn file(repo: &Repo) -> &'static str {
-    match antigravity(repo) {
-        true => agy_hooks::FILE,
-        false => FILE,
-    }
+    hooks(repo).map_or(FILE, |h| h.file)
 }
 
 pub fn program(repo: &Repo) -> Option<String> {
@@ -274,13 +299,19 @@ pub fn ignored(repo: &Repo) -> Res<bool> {
 /// Write the hook, or bring it up to date, and remove the other agent's. True if its file
 /// changed.
 pub fn install(repo: &Repo) -> Res<bool> {
-    if antigravity(repo) {
-        let changed = agy_hooks::put(repo, &repo.root, agy_hooks::NEWS, &super::agy::command(repo))?;
+    let own = hooks(repo);
+    let changed = match own {
+        Some(h) => h.put(repo, &repo.root, agy_hooks::NEWS, &stop_command(repo))?,
+        None => install_claudes(repo)?,
+    };
+    if own.is_some() {
         warn(FILE, remove_claudes(repo));
-        return Ok(changed);
     }
-    let changed = install_claudes(repo)?;
-    warn(agy_hooks::FILE, remove_antigravitys(repo));
+    for other in [&agy_hooks::AGY, &OPENCODE] {
+        if own.is_none_or(|h| h.file != other.file) {
+            warn(other.file, remove_from(repo, other));
+        }
+    }
     Ok(changed)
 }
 
@@ -305,17 +336,23 @@ fn install_claudes(repo: &Repo) -> Res<bool> {
 /// Remove the hook, whichever file it's in: the files it was in.
 pub fn remove(repo: &Repo) -> Res<Vec<&'static str>> {
     let mut out = Vec::new();
-    let (claudes, antigravitys) = (remove_claudes(repo), remove_antigravitys(repo));
-    out.extend(claudes?.then_some(FILE));
-    out.extend(antigravitys?.then_some(agy_hooks::FILE));
+    let removed = [
+        (remove_claudes(repo), FILE),
+        (remove_from(repo, &agy_hooks::AGY), agy_hooks::FILE),
+        (remove_from(repo, &OPENCODE), OPENCODE.file),
+    ];
+    for (done, file) in removed {
+        out.extend(done?.then_some(file));
+    }
     Ok(out)
 }
 
-fn remove_antigravitys(repo: &Repo) -> Res<bool> {
-    if agy_hooks::found(&repo.root, agy_hooks::NEWS).is_err() && !antigravity(repo) {
+fn remove_from(repo: &Repo, h: &Hooks) -> Res<bool> {
+    let its = hooks(repo).is_some_and(|own| own.file == h.file);
+    if h.found(&repo.root, agy_hooks::NEWS).is_err() && !its {
         return Ok(false); // a file that can't be read has none of bullpen's
     }
-    agy_hooks::take(repo, &repo.root, agy_hooks::NEWS)
+    h.take(repo, &repo.root, agy_hooks::NEWS)
 }
 
 /// Remove Claude Code's. True if it was there. A file left with nothing in it goes too.
@@ -341,8 +378,10 @@ pub fn refusal(repo: &Repo) -> Option<String> {
     if claude(repo) {
         return None;
     }
-    if antigravity(repo) {
-        return agy_hooks::refusal(&repo.root).map(|why| format!("{why}: use `bullpen config --news type`"));
+    if let Some(h) = hooks(repo) {
+        return h
+            .refusal(&repo.root)
+            .map(|why| format!("{why}: use `bullpen config --news type`"));
     }
     let runs = program(repo).map_or("nothing".to_string(), |p| format!("`{p}`"));
     Some(format!(

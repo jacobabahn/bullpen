@@ -36,7 +36,7 @@ use bullpen_core::paths::self_bin;
 use bullpen_core::proc::resolve;
 use bullpen_core::repo::{index_block, repo_root, unindex_block};
 use bullpen_core::task::AgentKind;
-use bullpen_core::task::{with_agy_trust, with_model};
+use bullpen_core::task::{for_folder, with_model};
 use bullpen_core::timeutil::{iso_now, iso_now_micro};
 use bullpen_core::{fail, Repo, Res};
 use serde_json::{json, Value};
@@ -372,7 +372,7 @@ fn resume_argv(
     label: &str,
     had_guide: &str,
 ) -> Res<Vec<String>> {
-    let mut argv = resolve(&with_agy_trust(cmd, &repo.root_str()));
+    let mut argv = resolve(&for_folder(cmd, &repo.root_str()));
     argv.extend((to.resume)(id));
     let guide = guide_text(Some(repo), asked)?;
     if to.guide_in_message {

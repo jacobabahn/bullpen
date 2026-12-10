@@ -188,7 +188,10 @@ pub fn check_agents(cfg: &Obj) -> Check {
                 Some(AgentKind::Agy) => {
                     format!("{p} isn't on PATH: install Antigravity CLI (https://antigravity.google)")
                 }
-                Some(AgentKind::OpenCode) | None => format!("{p} isn't on PATH"),
+                Some(AgentKind::OpenCode) => {
+                    format!("{p} isn't on PATH: install OpenCode (https://opencode.ai)")
+                }
+                None => format!("{p} isn't on PATH"),
             };
             format!("{what} (config.json's {})", keys.join(", "))
         })

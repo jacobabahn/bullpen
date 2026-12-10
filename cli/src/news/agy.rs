@@ -40,7 +40,7 @@ pub fn wait_command() -> String {
 pub fn cmd_wait(every: f64, timeout: f64) -> Res<i32> {
     let block = std::env::var("REX_BLOCK").unwrap_or_default();
     let repos = repos_of(&block)?;
-    let session = std::env::var("ANTIGRAVITY_CONVERSATION_ID").unwrap_or_default();
+    let session = crate::chat_ids::own().unwrap_or_default();
     catch_signals();
     let mut waiters = Vec::new();
     for repo in repos {

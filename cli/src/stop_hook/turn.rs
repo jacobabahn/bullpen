@@ -37,6 +37,10 @@ pub fn cmd_worker_stop(argv: &[String]) -> Res<i32> {
             let mut input = String::new();
             let _ = std::io::stdin().take(INPUT_MAX).read_to_string(&mut input);
             if let Ok(Value::Object(said)) = serde_json::from_str::<Value>(&input) {
+                let said = match super::opencode::is_input(&said) {
+                    true => super::opencode::as_claudes(&said),
+                    false => said,
+                };
                 if agy::is_input(&said) {
                     crate::agy_resume::tell_rex(&said);
                 }

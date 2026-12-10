@@ -62,9 +62,10 @@ fn spec() -> Vec<Arg> {
             "--agent",
             "AGENT",
             "run the coordinator, workers, reviewers and tours with claude, or with antigravity (agy, with \
-             --dangerously-skip-permissions: it asks before nothing). Sets worker, coordinator_cmd, reviewer and tour",
+             --dangerously-skip-permissions: it asks before nothing), or the coordinator, workers and reviewers with \
+             opencode (with --auto: it asks before nothing). Sets worker, coordinator_cmd, reviewer and tour",
         )
-        .choices(&["claude", "antigravity"]),
+        .choices(&["claude", "antigravity", "opencode"]),
     ];
     for s in flagged() {
         let (name, help) = (leak(s.flag()), leak(s.full_help()));
@@ -167,10 +168,10 @@ fn config_changes(a: &Args) -> Res<Obj> {
         }
     }
     if let Some(agent) = a.opt("--agent") {
-        let (cmd, tour): (&[&str], &[&str]) = if agent == "antigravity" {
-            (&["agy", "--dangerously-skip-permissions"], &["agy"])
-        } else {
-            (&AGENT, &["claude"])
+        let (cmd, tour): (&[&str], &[&str]) = match agent {
+            "antigravity" => (&["agy", "--dangerously-skip-permissions"], &["agy"]),
+            "opencode" => (&["opencode", "--standalone", "--auto"], &["claude"]),
+            _ => (&AGENT, &["claude"]),
         };
         for key in ["worker", "coordinator_cmd", "reviewer"] {
             ch.insert(key.into(), Value::Array(cmd.iter().map(|s| Value::from(*s)).collect()));
@@ -251,7 +252,7 @@ pub fn cmd_config(argv: &[String]) -> Res<i32> {
     check_unset(&unset, Some(&repo))?;
     let risk = risk_paths::changed(&repo, &a)?;
     let news_was = repo.cfg_str("news").to_string();
-    let was_agy = crate::news::hook::antigravity(&repo);
+    let was = crate::news::hook::kind(&repo);
     let issues_was = bullpen_core::json::truthy(repo.cfg.get("issues"));
     let changed = !ch.is_empty() || !unset.is_empty() || risk.is_some();
     if changed || a.opt("--board-others").is_some() {
@@ -285,11 +286,11 @@ pub fn cmd_config(argv: &[String]) -> Res<i32> {
     if let Some(paths) = risk {
         repo.set("risk_paths", paths);
     }
-    // an Antigravity coordinator has no monitor, and its hook for `wake` is in another file
-    let swapped = was_agy != crate::news::hook::antigravity(&repo);
+    // an Antigravity or OpenCode coordinator has no monitor, and its hook for `wake` is in another file
+    let swapped = was != crate::news::hook::kind(&repo);
     let given = ch.contains_key("news");
     let cant = match news_was.as_str() {
-        "monitor" => crate::news::hook::antigravity(&repo),
+        "monitor" => crate::news::hook::waits(&repo),
         "wake" => crate::news::hook::refusal(&repo).is_some(),
         _ => false,
     };

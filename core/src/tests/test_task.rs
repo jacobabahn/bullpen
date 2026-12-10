@@ -320,6 +320,41 @@ fn models_in_agent_commands() {
 }
 
 #[test]
+fn opencode_commands_and_models() {
+    let oc = cmd(&["/home/u/.opencode/bin/opencode", "--standalone", "--auto"]);
+    assert!(is_opencode(&oc) && supports_model(&oc) && !is_opencode(&cmd(&["claude"])));
+    assert_eq!(
+        launch_argv(&oc, "ignored", "Read your brief"),
+        cmd(&[
+            "/home/u/.opencode/bin/opencode",
+            "--standalone",
+            "--auto",
+            "--prompt",
+            "Read your brief"
+        ])
+    );
+    assert_eq!(
+        for_folder(&cmd(&["opencode", "--auto"]), "/tmp/wt"),
+        cmd(&["opencode", "--auto", "--standalone"])
+    );
+    assert_eq!(for_folder(&oc, "/tmp/wt"), oc);
+    let served = cmd(&["opencode", "--server", "http://127.0.0.1:4096"]);
+    assert_eq!(for_folder(&served, "/tmp/wt"), served);
+    for claudes in ["opus", "sonnet[1m]", "claude-opus-5-5", "fable"] {
+        assert_eq!(with_model(&oc, Some(claudes)), oc, "{claudes}");
+        assert!(!usable_model(&oc, &json!(claudes)));
+        assert_eq!(model_phrase(&oc, Some(claudes)), "default (OpenCode picks)");
+    }
+    let picked = with_model(&oc, Some("opencode/big-pickle"));
+    assert_eq!(model_in(&picked).as_deref(), Some("opencode/big-pickle"));
+    assert!(usable_model(&oc, &json!("opencode-go/deepseek-v4.1-flash")));
+    assert_eq!(with_model(&picked, Some("default")), oc);
+    let mut record = Obj::new();
+    AgentKind::note(&mut record, &oc);
+    assert_eq!(AgentKind::of(&record), AgentKind::OpenCode);
+}
+
+#[test]
 fn antigravity_commands_and_models() {
     let claude = cmd(&["claude", "--permission-mode", "auto"]);
     assert_eq!(
@@ -366,7 +401,7 @@ fn antigravity_commands_and_models() {
     );
     assert_eq!(model_phrase(&agy, None), "default (Antigravity picks)");
     assert_eq!(
-        with_agy_trust(&agy, "/tmp/wt"),
+        for_folder(&agy, "/tmp/wt"),
         cmd(&[
             "/usr/local/bin/agy",
             "--dangerously-skip-permissions",
@@ -375,8 +410,8 @@ fn antigravity_commands_and_models() {
         ])
     );
     let agy_with_settings = cmd(&["agy", "--settings", r#"{"mode":"auto"}"#]);
-    assert_eq!(with_agy_trust(&agy_with_settings, "/tmp/wt"), agy_with_settings);
-    assert_eq!(with_agy_trust(&claude, "/tmp/wt"), claude);
+    assert_eq!(for_folder(&agy_with_settings, "/tmp/wt"), agy_with_settings);
+    assert_eq!(for_folder(&claude, "/tmp/wt"), claude);
     let mut record = Obj::new();
     AgentKind::note(&mut record, &agy);
     assert_eq!(AgentKind::of(&record), AgentKind::Agy);

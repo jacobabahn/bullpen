@@ -108,6 +108,7 @@ pub const COMMANDS: &[Command] = &[
     c("_limit", INTERNAL, "", crate::events::stuck::cmd_limit),
     c("_agy_stop", INTERNAL, "", crate::news::agy::cmd_stop),
     c("_agy_started", INTERNAL, "", crate::agy_resume::cmd_started),
+    c("_opencode_stop", INTERNAL, "", crate::news::opencode::cmd_stop),
     c("_chief_agy_stop", INTERNAL, "", crate::chief::agy::cmd_stop),
     c("_chief_tool", INTERNAL, "", crate::chief::agy::cmd_tool),
     c("_worker_stop", INTERNAL, "", crate::stop_hook::turn::cmd_worker_stop),

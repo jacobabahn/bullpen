@@ -17,7 +17,10 @@
 //! An Antigravity agent's pane also has AGY_QUIET (`pane_env`): Antigravity's own notice
 //! that its conversation has been idle 30 minutes with a command in the background, a
 //! turn each time for an agent whose `news --wait` runs there, comes once a year instead
-//! (docs/antigravity.md, How it's started).
+//! (docs/antigravity.md, How it's started). An OpenCode agent's has OPENCODE_DB, a
+//! database of bullpen's own in its state, and its model, which its TUI takes from config
+//! alone: a `--model` bullpen gives it goes into OPENCODE_CONFIG_CONTENT (`pane_argv`
+//! takes it out of the command; docs/opencode.md, How it's started).
 //! A pane whose program a Rex restart didn't resume comes back as a bare shell
 //! (`bare_shell`: its shell in front, and no resume record); `still_running` closes such a
 //! pane of bullpen's label, and leaves one made bullpen's with `--here` to the person
@@ -28,7 +31,7 @@ use bullpen_core::json::{py_str, s, truthy, Obj};
 use bullpen_core::paths::rex;
 use bullpen_core::proc::{run, Done};
 pub use bullpen_core::rex::{resolve_block, session_here};
-use bullpen_core::task::is_antigravity;
+use bullpen_core::task::{is_antigravity, is_opencode, model_in, with_model};
 use bullpen_core::Repo;
 pub use exec::exec_on_session;
 pub use input::{press, rex_send, submit, type_into, Typing};
@@ -116,7 +119,7 @@ pub fn rex_split(at: &Split, argv: &[String]) -> Res<String> {
     cmd.extend(["-c".into(), at.cwd.into()]);
     cmd.extend(as_flags(pane_env(argv)));
     cmd.push("--".into());
-    cmd.extend(argv.iter().cloned());
+    cmd.extend(pane_argv(argv));
     first_block(&run(&cmd, true)?.stdout)
 }
 
@@ -185,7 +188,28 @@ pub fn pane_env(argv: &[String]) -> Vec<String> {
     if is_antigravity(argv) {
         env.push(AGY_QUIET.into());
     }
+    if is_opencode(argv) {
+        let db = opencode_db();
+        if let Some(dir) = db.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        env.push(format!("OPENCODE_DB={}", db.display()));
+        if let Some(model) = model_in(argv) {
+            env.push(format!("OPENCODE_CONFIG_CONTENT={}", json!({ "model": model })));
+        }
+    }
     env
+}
+
+pub fn opencode_db() -> std::path::PathBuf {
+    bullpen_core::paths::state().join("opencode").join("opencode.db")
+}
+
+pub fn pane_argv(argv: &[String]) -> Vec<String> {
+    match is_opencode(argv) {
+        true => with_model(argv, Some("default")),
+        false => argv.to_vec(),
+    }
 }
 
 fn as_flags(env: Vec<String>) -> Vec<String> {
@@ -193,7 +217,7 @@ fn as_flags(env: Vec<String>) -> Vec<String> {
 }
 
 pub fn terminal(argv: &[String], cwd: &str) -> Value {
-    terminal_with(argv, cwd, &pane_env(argv))
+    terminal_with(&pane_argv(argv), cwd, &pane_env(argv))
 }
 
 fn terminal_with(argv: &[String], cwd: &str, env: &[String]) -> Value {
@@ -241,7 +265,7 @@ pub fn rex_run(session: &str, cwd: &Path, label: &str, argv: &[String], focus: b
     }
     cmd.extend(as_flags(pane_env(argv)));
     cmd.push("--".into());
-    cmd.extend(argv.iter().cloned());
+    cmd.extend(pane_argv(argv));
     first_block(&run(&cmd, true)?.stdout)
 }
 
@@ -255,7 +279,7 @@ pub fn run_in_own_session(name: &str, window: &str, cwd: &Path, label: &str, arg
     cmd.push(cwd.display().to_string());
     cmd.extend(as_flags(pane_env(argv)));
     cmd.push("--".into());
-    cmd.extend(argv.iter().cloned());
+    cmd.extend(pane_argv(argv));
     let out = run(&cmd, true)?.stdout;
     let v: Value = match serde_json::from_str(&out) {
         Ok(v) => v,

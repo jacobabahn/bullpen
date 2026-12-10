@@ -2,10 +2,11 @@
 //! (news/hook.rs) and has what it needs; with any other news, none of it is left over.
 
 use super::{Check, DoctorCheck, Fix, Fixer};
-use crate::agy_hooks;
+use crate::agy_hooks::{self, Hooks};
 use crate::coordinators::{alive, coordinators};
 use crate::news::hook::{self, FILE};
 use crate::news::wake::{has_waiter, paused};
+use crate::opencode_plugin::OPENCODE;
 use bullpen_core::json::{s, Obj};
 use bullpen_core::proc::run;
 use bullpen_core::{Repo, Res};
@@ -114,27 +115,27 @@ fn claudes_wrong(repo: &Repo, settings: Res<Option<Obj>>) -> Res<Vec<String>> {
     Ok(wrong)
 }
 
-/// How a hook that's left goes: not by bullpen from an Antigravity file it doesn't change.
-fn removes(repo: &Repo, antigravitys: bool) -> String {
-    match agy_hooks::refusal(&repo.root).filter(|_| antigravitys) {
+/// How a hook that's left goes: not by bullpen from a file of Antigravity's or OpenCode's it doesn't change.
+fn removes(repo: &Repo, from: Option<&Hooks>) -> String {
+    match from.and_then(|h| h.refusal(&repo.root)) {
         Some(why) => format!("{why}: take {} out of it yourself", agy_hooks::NEWS),
         None => "`bullpen doctor --fix` removes it".into(),
     }
 }
 
-/// What's wrong with the hook in Antigravity's file.
-fn antigravitys_wrong(repo: &Repo) -> Res<Vec<String>> {
-    let file = agy_hooks::FILE;
-    let command = crate::news::agy::command(repo);
-    Ok(match agy_hooks::found(&repo.root, agy_hooks::NEWS) {
+/// What's wrong with the hook in Antigravity's or OpenCode's file.
+fn waits_wrong(repo: &Repo, h: &Hooks) -> Res<Vec<String>> {
+    let file = h.file;
+    let command = hook::stop_command(repo);
+    Ok(match h.found(&repo.root, agy_hooks::NEWS) {
         Err(e) => vec![format!("{e}: fix the file, then `bullpen up` writes the hook")],
         Ok(None) => vec![format!("the news hook isn't in {file}: `bullpen up` writes it")],
-        Ok(_) if !agy_hooks::current(&repo.root, agy_hooks::NEWS, &command)? => {
+        Ok(_) if !h.current(&repo.root, agy_hooks::NEWS, &command)? => {
             vec![format!(
                 "the news hook in {file} isn't as bullpen writes it: `bullpen up` fixes it"
             )]
         }
-        Ok(_) if !agy_hooks::ignored(&repo.root)? => {
+        Ok(_) if !h.ignored(&repo.root)? => {
             vec![format!(
                 "git doesn't ignore {file}: `bullpen up` adds it to .git/info/exclude"
             )]
@@ -153,11 +154,13 @@ pub fn check_news(repo: Option<&Repo>, why_not: Option<&str>) -> Check {
     let mode = repo.cfg_str("news");
     let settings = hook::read(&hook::path(repo));
     let claudes = matches!(&settings, Ok(Some(st)) if !hook::found(st).is_empty());
-    let antigravitys = matches!(agy_hooks::found(&repo.root, agy_hooks::NEWS), Ok(Some(_)));
+    let has = |h: &Hooks| matches!(h.found(&repo.root, agy_hooks::NEWS), Ok(Some(_)));
+    let theirs: Vec<&Hooks> = [&agy_hooks::AGY, &OPENCODE].into_iter().filter(|h| has(h)).collect();
     if mode != "wake" {
-        let left: Vec<&str> = [(claudes, FILE), (antigravitys, agy_hooks::FILE)]
+        let left: Vec<&str> = claudes
+            .then_some(FILE)
             .into_iter()
-            .filter_map(|(there, file)| there.then_some(file))
+            .chain(theirs.iter().map(|h| h.file))
             .collect();
         if !left.is_empty() {
             return Ok((
@@ -165,11 +168,11 @@ pub fn check_news(repo: Option<&Repo>, why_not: Option<&str>) -> Check {
                 format!(
                     "news is `{mode}`, but {} still has bullpen's news hook: {}",
                     left.join(" and "),
-                    removes(repo, antigravitys)
+                    removes(repo, theirs.first().copied())
                 ),
             ));
         }
-        if mode == "monitor" && hook::antigravity(repo) {
+        if mode == "monitor" && hook::waits(repo) {
             return Ok(("fail", crate::news::agy::NO_MONITOR.into()));
         }
         return Ok(("skip", format!("news is `{mode}`: no hook to check")));
@@ -178,19 +181,20 @@ pub fn check_news(repo: Option<&Repo>, why_not: Option<&str>) -> Check {
     if let Some(why) = hook::refusal(repo) {
         wrong.push(why);
     }
-    if hook::antigravity(repo) {
-        wrong.extend(antigravitys_wrong(repo)?);
-    } else {
-        wrong.extend(claudes_wrong(repo, settings)?);
+    let own = hook::hooks(repo);
+    match own {
+        Some(h) => wrong.extend(waits_wrong(repo, h)?),
+        None => wrong.extend(claudes_wrong(repo, settings)?),
     }
-    let other = match hook::antigravity(repo) {
-        true => claudes.then_some(FILE),
-        false => antigravitys.then_some(agy_hooks::FILE),
-    };
-    if let Some(file) = other {
+    let others = theirs.iter().filter(|h| own.is_none_or(|o| o.file != h.file));
+    let others: Vec<(&str, Option<&Hooks>)> = others
+        .map(|h| (h.file, Some(*h)))
+        .chain((claudes && own.is_some()).then_some((FILE, None)))
+        .collect();
+    for (file, from) in others {
         wrong.push(format!(
             "{file} still has bullpen's news hook for another agent: {}",
-            removes(repo, file == agy_hooks::FILE)
+            removes(repo, from)
         ));
     }
     wrong.extend(too_old(repo));
@@ -215,9 +219,9 @@ pub fn check_news(repo: Option<&Repo>, why_not: Option<&str>) -> Check {
     }
     Ok((
         "ok",
-        match hook::antigravity(repo) {
-            true => format!("by wake: the hook is in {} (Stop)", agy_hooks::FILE),
-            false => format!("by wake: the hook is in {FILE} ({})", hook::EVENTS.join(", ")),
+        match own {
+            Some(h) => format!("by wake: the hook is in {} (Stop)", h.file),
+            None => format!("by wake: the hook is in {FILE} ({})", hook::EVENTS.join(", ")),
         },
     ))
 }

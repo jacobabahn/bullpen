@@ -12,6 +12,7 @@ pub mod chief_waiter;
 pub mod enter;
 pub mod hook;
 pub mod kind;
+pub mod opencode;
 pub mod read;
 pub mod recent;
 pub mod record;
@@ -228,11 +229,11 @@ pub fn news_mode_line(repo: &Repo) -> String {
         );
     }
     if wake::by_waiter(repo) {
-        if hook::antigravity(repo) {
+        if hook::waits(repo) {
             return format!(
                 "news: by wake. Nothing is typed: a hook in {} keeps `{}` armed in the background so news wakes the \
                  coordinator.",
-                crate::agy_hooks::FILE,
+                hook::file(repo),
                 agy::wait_command()
             );
         }
@@ -242,10 +243,12 @@ pub fn news_mode_line(repo: &Repo) -> String {
             hook::FILE
         );
     }
-    if hook::antigravity(repo) {
-        return "news: typed into the coordinator's pane (`bullpen config --news wake`: a hook in Antigravity keeps a \
-                background wait for it instead, with nothing typed)."
-            .into();
+    if let Some(k) = hook::kind(repo).filter(|_| hook::waits(repo)) {
+        return format!(
+            "news: typed into the coordinator's pane (`bullpen config --news wake`: a hook in {} keeps a background \
+             wait for it instead, with nothing typed).",
+            k.title()
+        );
     }
     "news: typed into the coordinator's pane (`bullpen config --news wake`: a hook in Claude Code wakes the \
      coordinator instead, with nothing typed)."

@@ -32,7 +32,7 @@ pub fn switched(repo: &Repo, was: &str) -> Res<Vec<String>> {
         }
         hook::install(repo)?;
     }
-    if now == "monitor" && hook::antigravity(repo) {
+    if now == "monitor" && hook::waits(repo) {
         return fail(super::agy::NO_MONITOR);
     }
     if now == was {
@@ -51,7 +51,7 @@ pub fn switched(repo: &Repo, was: &str) -> Res<Vec<String>> {
                 fixes(repo, &e.to_string())
             );
         }
-        if !hook::antigravity(repo) {
+        if !hook::waits(repo) {
             for cid in &ids {
                 super::wake::end_waiter(repo, cid)?;
             }
@@ -62,7 +62,7 @@ pub fn switched(repo: &Repo, was: &str) -> Res<Vec<String>> {
             "{NEWS_MARK}news now comes by monitor and is no longer typed: start the Monitor tool now, as this \
              section of your guide says:"
         ),
-        "wake" if hook::antigravity(repo) => format!(
+        "wake" if hook::waits(repo) => format!(
             "{NEWS_MARK}news is no longer typed: you wait for it with `bullpen news --wait`, which wakes you when it \
              ends. Start it now, as this section of your guide says:"
         ),
