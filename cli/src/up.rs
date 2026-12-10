@@ -93,7 +93,7 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
         };
         let held = crate::opencode_prompt::held(&argv);
         let block = rex_run(&session, &repo.root, &label, &argv, true)?;
-        crate::opencode_prompt::send(held, &session, &block)?;
+        crate::opencode_prompt::send(held, &session, &block);
         let cid = add_coordinator(&mut repo, &block, &session)?;
         keep_chat(&mut repo, &cid, chat);
         note_coordinator(&mut repo, &cid, &cmd);

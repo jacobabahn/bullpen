@@ -542,13 +542,20 @@ class OpenCodeRestartTest(BullpenTest):
         self.assertEqual((c["agent"], c["chat"]), ("opencode", session))
         cfg = json.loads(self.bp("config", "--json").stdout)
         self.assertEqual(cfg["coordinator_cmd"], OPENCODE)
+        enters = lambda: [c for c in self.rex_calls() if c[0] == "send-key" and c[-1] == "enter"]  # noqa: E731
+        self.assertEqual(enters(), [], "a new session sends its --prompt itself")
         self.bp("handoff", "--back", "--cold")
+        write_session(self.tmp, session, [("user", ms_now() - 60_000, {"text": "Go."})])
+        block = next_block(self.fake)
+        (self.fake / f"screen_{block}").write_text(screen("opencode_idle_draft.txt"), newline="")
+        (self.fake / f"on_enter_{block}").write_text(screen("opencode_idle.txt"), newline="")
         self.bp("handoff", "--agent", "opencode", "--cold")
         split = [a for a in self.rex_calls() if a[0] == "split"][-1]
         argv = split[split.index("--") + 1:]
         self.assertEqual(argv[argv.index("--session") + 1], session)
         self.assertIn("While you were away", argv[argv.index("--prompt") + 1])
         self.assertEqual(argv.count("--prompt"), 1)
+        self.assertEqual(enters(), [["send-key", "-s", "session:1", "-b", block, "enter"]])
 
     def test_handoff_goes_cold_when_its_session_ended_at_a_limit(self):
         self.bp("config", "--agent", "opencode")

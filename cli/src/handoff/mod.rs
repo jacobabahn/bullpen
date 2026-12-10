@@ -318,7 +318,7 @@ fn run(repo: Repo, p: Plan) -> Res<i32> {
 fn place(repo: &Repo, old: &Agent, in_place: bool, label: &str, argv: &[String]) -> Res<(String, String)> {
     let held = crate::opencode_prompt::held(argv);
     let (session, block) = open(repo, old, in_place, label, argv)?;
-    crate::opencode_prompt::send(held, &session, &block)?;
+    crate::opencode_prompt::send(held, &session, &block);
     Ok((session, block))
 }
 

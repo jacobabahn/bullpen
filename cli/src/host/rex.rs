@@ -161,7 +161,7 @@ impl Host for Rex {
     ) -> Res<(Agent, &'static str)> {
         let held = crate::opencode_prompt::held(argv);
         let (block, at) = crate::panes::place(repo, t, within, label, argv, role, true, false)?;
-        crate::opencode_prompt::send(held, within, &block)?;
+        crate::opencode_prompt::send(held, within, &block);
         Ok((Agent::on_rex(within, &block), at))
     }
 

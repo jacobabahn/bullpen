@@ -130,7 +130,8 @@ limits; and each of them driven live with a real OpenCode in bullpen's panes
   file for one. OpenCode sends it by itself only in a session `--session` makes; in one it
   goes on (`resume`, a handoff back, `up` after a Rex restart), its terminal UI opens with the
   message in its box, unsent. So there bullpen presses Enter once its box shows it (again
-  after 3 seconds if it's still there), for up to 30 seconds (`cli/src/opencode_prompt.rs`).
+  after 3 seconds if it's still there), for up to 30 seconds (`cli/src/opencode_prompt.rs`):
+  the start waits that long for a box that never shows it (a menu, say), then leaves it.
 - `--standalone` is added where the command has neither it nor `--server`: each agent runs
   its own OpenCode server, not the background service it would share otherwise, and none
   of yours is touched.

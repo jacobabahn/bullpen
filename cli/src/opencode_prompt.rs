@@ -4,12 +4,12 @@
 //! the message in its box, unsent (opencode 2.5.1, seen 2026-12-09). So `held`, before the
 //! pane starts, says whether its message will wait there, and `send`, once it has, presses
 //! Enter when its box shows a draft (again if it's still there `AGAIN` after), unless its
-//! session has the message by then. A pane whose box shows none in `WAIT` is left as it is.
+//! session has the message by then. A pane whose box shows none in `WAIT`, or that can't be
+//! read or pressed, is left as it is: it's running, and the start goes on.
 
 use crate::rex;
 use crate::screen::opencode::has_draft;
 use bullpen_core::chat::opencode;
-use bullpen_core::fail::Res;
 use bullpen_core::task::is_opencode;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -41,25 +41,24 @@ pub fn held(argv: &[String]) -> Option<Held> {
     Some(Held { session, prompt, since })
 }
 
-pub fn send(held: Option<Held>, within: &str, block: &str) -> Res<()> {
+pub fn send(held: Option<Held>, within: &str, block: &str) {
     let Some(h) = held else {
-        return Ok(());
+        return;
     };
     let path = opencode::session_path(&opencode::db(), &h.session);
     let (from, mut pressed) = (Instant::now(), None::<Instant>);
     while from.elapsed() < WAIT {
         if opencode::typed_since(&path, &h.prompt, Some(h.since)) {
-            return Ok(());
+            return;
         }
-        let draft = has_draft(&rex::screen(within, block)?);
+        let draft = rex::screen(within, block).is_ok_and(|s| has_draft(&s));
         if !draft && pressed.is_some() {
-            return Ok(());
+            return;
         }
         if draft && pressed.is_none_or(|at| at.elapsed() >= AGAIN) {
-            rex::press(within, block, &["enter".into()])?;
+            let _ = rex::press(within, block, &["enter".into()]);
             pressed = Some(Instant::now());
         }
         std::thread::sleep(EVERY);
     }
-    Ok(())
 }
