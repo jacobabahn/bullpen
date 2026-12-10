@@ -1,10 +1,11 @@
 //! Which agent a T3 thread is: a task's worker (by the task's ID) or a coordinator (by its
 //! ID, `c1`), found in the repo's state, or the chief, in its own target (chief.rs); its
 //! thread's title; where its transcript is, as `bullpen web` finds it (core's chat::find in
-//! Claude Code's projects, or for an Antigravity agent chat::agy::find in its brain:
-//! `Homes`); its pane, read again from the repo's state each time (a Rex restart moves it);
-//! and whether its Stop hook has noted a turn's end since a moment (the worker's turn
-//! record, the coordinator's wait file), for a turn whose end the transcript never shows.
+//! Claude Code's projects, for an Antigravity agent chat::agy::find in its brain, for an
+//! OpenCode agent chat::opencode::find in bullpen's database: `Homes`); its pane, read again
+//! from the repo's state each time (a Rex restart moves it); and whether its Stop hook has
+//! noted a turn's end since a moment (the worker's turn record, the coordinator's wait file),
+//! for a turn whose end the transcript never shows.
 
 use crate::coordinators::coordinators;
 use bullpen_core::chat::{self, coordinator as conversation};
@@ -12,7 +13,7 @@ use bullpen_core::json::{read_obj, s};
 use bullpen_core::task::{has_ended, AgentKind};
 use bullpen_core::timeutil::{parse, Stamp};
 use bullpen_core::Repo;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -33,6 +34,7 @@ pub struct Agent {
 pub struct Homes {
     pub projects: PathBuf,
     pub brain: PathBuf,
+    pub opencode: PathBuf,
 }
 
 impl Homes {
@@ -40,7 +42,25 @@ impl Homes {
         Homes {
             projects: chat::projects(),
             brain: chat::agy::brain(),
+            opencode: chat::opencode::db(),
         }
+    }
+
+    pub fn find(
+        &self,
+        kind: AgentKind,
+        chat: &str,
+        cwd: &Path,
+        whose: &chat::Agent,
+        dir: &Path,
+        since: Option<SystemTime>,
+    ) -> Option<PathBuf> {
+        let found = match kind {
+            AgentKind::Agy => chat::agy::find(&self.brain, chat, cwd, whose, dir, since),
+            AgentKind::OpenCode => chat::opencode::find(&self.opencode, chat),
+            AgentKind::Claude => chat::find(&self.projects, chat, cwd, whose, since),
+        };
+        found.ok().map(|(path, _)| path)
     }
 }
 
@@ -104,13 +124,7 @@ impl Agent {
     }
 
     pub fn transcript(&self, homes: &Homes) -> Option<PathBuf> {
-        let found = match self.agent {
-            AgentKind::Agy => chat::agy::find(&homes.brain, &self.chat, &self.cwd, &self.whose, &self.dir, self.since),
-            AgentKind::Claude | AgentKind::OpenCode => {
-                chat::find(&homes.projects, &self.chat, &self.cwd, &self.whose, self.since)
-            }
-        };
-        found.ok().map(|(path, _)| path)
+        homes.find(self.agent, &self.chat, &self.cwd, &self.whose, &self.dir, self.since)
     }
 
     pub fn hook_ended_since(&self, repo: &Repo, since: Stamp) -> bool {

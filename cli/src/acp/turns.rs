@@ -1,11 +1,12 @@
-//! An agent's transcript as turns, read on from a byte offset: its lines fed one by one
-//! to core's chat (`Chat`), so the offset each turn ends at is known to the byte. A
+//! An agent's transcript as turns, read on from an offset: its lines fed one by one to
+//! core's chat (`Chat`), so the offset each turn ends at is known (a file's to the byte, an
+//! OpenCode session's at the message after its `idle`: core's `read_lines`). A
 //! turn's items keep their first place as they change (a tool line gaining calls, a
 //! call finishing), and an item that changes after its turn ended changes it there. A
 //! divider or a queued message after a turn's end starts no turn, and belongs to none.
 //! `newest_within` picks the newest turns whose items fit a budget, at least the last.
 
-use bullpen_core::chat::{read_from, Chat, Item, Kind};
+use bullpen_core::chat::{read_lines, Chat, Item, Kind};
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -51,14 +52,13 @@ impl Reader {
     }
 
     pub fn read(&mut self) -> io::Result<bool> {
-        let (lines, end) = read_from(&self.path, self.offset)?;
+        let (lines, end) = read_lines(&self.path, self.offset)?;
         if end < self.offset {
             *self = Reader::new(&self.path, 0);
             return self.read();
         }
-        let mut at = end - lines.iter().map(|l| l.len() as u64 + 1).sum::<u64>();
-        for line in &lines {
-            at += line.len() as u64 + 1;
+        for (line, at) in &lines {
+            let at = *at;
             let ended = self.chat.turns_ended();
             self.chat.line(line);
             for item in self.chat.take_changed() {

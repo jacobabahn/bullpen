@@ -8,13 +8,15 @@
 //! final and the ordinal past the parts read: a part is read once it is final (a text with a
 //! part after it, or its message completed; a tool call done or failed), and a running call
 //! is read again until it is, the parts after it read on (a step's calls run together), its
-//! texts once and its calls again. `turn_began` is when the turn running now began: its first
-//! message after the last `idle`.
+//! texts once and its calls again. `read_lines` gives each line the offset past it: a row's
+//! is the next message's, so a turn read to its `idle` ends where the next read starts. A
+//! coordinator's go-on with no wait for its news (`NO_WAIT`, its plugin's) isn't typed.
+//! `turn_began` is when the turn running now began: its first message after the last `idle`.
 
 use super::agy::{CHIEF_OPENS, GUIDE_FOLLOWS};
 use super::records::{str_at, str_of, Call, Outcome, Record};
 use super::{Source, Unfound};
-use crate::marks::NEWS;
+use crate::marks::{NEWS, NO_WAIT};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{json, Map, Value};
 use std::io;
@@ -126,6 +128,11 @@ fn offset(seq: u64, from: u64, past: u64) -> u64 {
 }
 
 pub fn read_from(path: &Path, from: u64) -> io::Result<(Vec<String>, u64)> {
+    let (lines, end) = read_lines(path, from)?;
+    Ok((lines.into_iter().map(|(line, _)| line).collect(), end))
+}
+
+pub fn read_lines(path: &Path, from: u64) -> io::Result<(Vec<(String, u64)>, u64)> {
     let (db, session) = session_of(path).ok_or_else(|| io::Error::other("not an OpenCode session"))?;
     let c = open(db)?;
     let (seq0, part0, past0) = (
@@ -139,10 +146,10 @@ pub fn read_from(path: &Path, from: u64) -> io::Result<(Vec<String>, u64)> {
     for (k, m) in all.iter().enumerate() {
         let (start, past) = if m.seq == seq0 { (part0, past0) } else { (0, 0) };
         if m.kind != "assistant" {
-            if start == 0 {
-                lines.push(row(m).to_string());
-            }
             next = offset(m.seq + 1, 0, 0);
+            if start == 0 {
+                lines.push((row(m).to_string(), next));
+            }
             continue;
         }
         let done = m.data["time"]["completed"].is_number() || k + 1 < all.len();
@@ -157,13 +164,14 @@ pub fn read_from(path: &Path, from: u64) -> io::Result<(Vec<String>, u64)> {
             if !tool && !settled {
                 return Ok((lines, offset(m.seq, running.unwrap_or(*ordinal), *ordinal)));
             }
-            if tool || *ordinal >= past {
-                lines.push(part(m, *ordinal, *at, p, settled, &cwd).to_string());
-            }
             if !settled {
                 running.get_or_insert(*ordinal);
             }
             upto = upto.max(ordinal + 1);
+            if tool || *ordinal >= past {
+                let end = offset(m.seq, running.unwrap_or(upto), upto).max(from);
+                lines.push((part(m, *ordinal, *at, p, settled, &cwd).to_string(), end));
+            }
         }
         if !done {
             return Ok((lines, offset(m.seq, running.unwrap_or(upto), upto)));
@@ -207,7 +215,7 @@ fn user(text: &str, uuid: String, at: String) -> Vec<Record> {
     if text.starts_with("You are the bullpen coordinator for ") || text.starts_with(CHIEF_OPENS) {
         text.truncate(text.find(GUIDE_FOLLOWS).unwrap_or(text.len()));
     }
-    if text.trim().is_empty() {
+    if text.trim().is_empty() || text.starts_with(NO_WAIT) {
         return vec![];
     }
     vec![Record::Typed { uuid, at, text }]

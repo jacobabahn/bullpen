@@ -2,9 +2,12 @@
 //! coordinator (c1, in blk-c), the chief's target (its folder, its record naming pane
 //! blk-h), their transcripts written a record at a time as Claude Code writes them, panes
 //! that note what a run types and interrupts (and refuse it when told to), bullpen commands
-//! that note what a run ran, a rebuild to set off, and a fake T3 client that talks to
-//! `serve` over a pipe, as T3 0.1.16 does, answering the requests a run sends it too, and
-//! starts `serve` again on the same pipe with what one carried over.
+//! that note what a run ran, a rebuild to set off, OpenCode sessions written into a database
+//! as OpenCode 2.5.1 writes them (`oc_*`: a message at a `seq`, written again to change it,
+//! its parts with it; `oc_turn` is seq 10n to 10n + 3, its message, a command, its words and
+//! its idle), and a fake T3 client that talks to `serve` over a pipe, as T3 0.1.16 does,
+//! answering the requests a run sends it too, and starts `serve` again on the same pipe with
+//! what one carried over.
 
 use super::reload::Carry;
 use super::server::{serve, Ctx, Out};
@@ -25,6 +28,13 @@ pub const WORKER_CHAT: &str = "11111111-1111-4111-8111-111111111111";
 pub const COORDINATOR_CHAT: &str = "22222222-2222-4222-8222-222222222222";
 pub const REVIEWER_CHAT: &str = "33333333-3333-4333-8333-333333333333";
 pub const CHIEF_CHAT: &str = "44444444-4444-4444-8444-444444444444";
+pub const OC_WORKER: &str = "ses_da3540000001WorkerSession01";
+pub const OC_COORDINATOR: &str = "ses_da3540000002Coordinator001";
+pub const OC_REVIEWER: &str = "ses_da3540000003ReviewSession01";
+
+#[allow(dead_code)]
+#[path = "../../../../core/src/chat/tests/opencode_db.rs"]
+pub mod opencode_db;
 
 pub const FAST: Pace = Pace {
     poll: Duration::from_millis(10),
@@ -92,6 +102,7 @@ pub struct World {
     pub chief: Repo,
     pub projects: PathBuf,
     pub brain: PathBuf,
+    pub opencode: PathBuf,
     pub panes: Panes,
     pub bullpen: Bullpen,
     pub rebuilt: Arc<AtomicBool>,
@@ -139,6 +150,7 @@ impl World {
             chief,
             projects,
             brain: dir.join("brain"),
+            opencode: dir.join("opencode").join("opencode.db"),
             panes: Panes::default(),
             bullpen: Bullpen::default(),
             rebuilt: Arc::default(),
@@ -149,6 +161,7 @@ impl World {
         super::agent::Homes {
             projects: self.projects.clone(),
             brain: self.brain.clone(),
+            opencode: self.opencode.clone(),
         }
     }
 
@@ -222,6 +235,51 @@ impl World {
         for s in steps {
             writeln!(f, "{s}").unwrap();
         }
+    }
+
+    pub fn opencode(&mut self, who: &str) {
+        match who {
+            "c1" => {
+                let all = self
+                    .repo
+                    .cfg
+                    .get_mut("coordinators")
+                    .and_then(Value::as_array_mut)
+                    .unwrap();
+                all[0]["agent"] = json!("opencode");
+                all[0]["chat"] = json!(OC_COORDINATOR);
+            }
+            _ => self.task(|t| {
+                t.insert("agent".into(), json!("opencode"));
+                t.insert("chat".into(), json!(OC_WORKER));
+            }),
+        }
+    }
+
+    pub fn oc_id(who: &str) -> &'static str {
+        match who {
+            "c1" => OC_COORDINATOR,
+            "reviewer" => OC_REVIEWER,
+            _ => OC_WORKER,
+        }
+    }
+
+    pub fn oc_session(&self, who: &str) -> PathBuf {
+        self.opencode.join(World::oc_id(who))
+    }
+
+    pub fn oc(&self, who: &str, messages: &[(i64, Value)]) {
+        oc_write(&self.opencode, World::oc_id(who), messages);
+    }
+
+    pub fn oc_later(&self, who: &str, messages: Vec<(i64, Value)>, every: Duration) -> JoinHandle<()> {
+        let (db, id) = (self.opencode.clone(), World::oc_id(who));
+        std::thread::spawn(move || {
+            for m in messages {
+                std::thread::sleep(every);
+                oc_write(&db, id, &[m]);
+            }
+        })
     }
 
     pub fn task(&self, change: impl FnOnce(&mut Obj)) {
@@ -359,6 +417,81 @@ pub fn agy_opening(n: u64, opener: &str) -> Vec<Value> {
         agy_typed(10 * n, opener),
         agy_run(10 * n + 1, &format!("make test-{n}")),
         agy_ran(10 * n + 2, &format!("{n} passed")),
+    ]
+}
+
+pub fn oc_write(db: &Path, session: &str, messages: &[(i64, Value)]) {
+    let c = opencode_db::connect(db);
+    let info = json!({"id": session, "location": {"directory": "/w"}, "time": {"created": 1, "updated": 1}});
+    opencode_db::session(&c, &info);
+    for (seq, m) in messages {
+        opencode_db::message(&c, session, *seq, m);
+    }
+}
+
+const OC_AT: i64 = 1_796_850_812_000;
+
+pub fn oc_typed(seq: i64, text: &str) -> (i64, Value) {
+    let m = json!({"id": format!("msg_{seq}"), "type": "user", "time": {"created": OC_AT + seq}, "text": text});
+    (seq, m)
+}
+
+pub fn oc_step(seq: i64, parts: Vec<Value>, done: bool) -> (i64, Value) {
+    let mut time = json!({"created": OC_AT + seq});
+    if done {
+        time["completed"] = json!(OC_AT + seq + 1);
+    }
+    let m = json!({"id": format!("msg_{seq}"), "type": "assistant", "time": time, "content": parts});
+    (seq, m)
+}
+
+pub fn oc_idle(seq: i64, outcome: &str) -> (i64, Value) {
+    let m = json!({"id": format!("msg_{seq}"), "type": "idle", "time": {"created": OC_AT + seq}, "outcome": outcome});
+    (seq, m)
+}
+
+pub fn oc_text(text: &str) -> Value {
+    json!({"type": "text", "text": text})
+}
+
+pub fn oc_shell(call: &str, command: &str, status: &str, out: &str) -> Value {
+    let mut state = json!({"status": status, "input": {"command": command}});
+    match status {
+        "completed" => {
+            state["content"] = json!([{"type": "text", "text": format!("{out}\n")}]);
+            state["metadata"] = json!({"status": "completed", "exit": 0});
+        }
+        "error" => {
+            state["error"] =
+                json!({"type": "tool.execution", "message": "Command interrupted by the user (shell ID: sh_1)."});
+            state["metadata"] = json!({"interrupted": true});
+        }
+        _ => {}
+    }
+    json!({"type": "tool", "id": call, "name": "shell", "state": state})
+}
+
+pub fn oc_turn(n: i64, opener: &str) -> Vec<(i64, Value)> {
+    let mut t = oc_opening(n, opener);
+    t.push(oc_step(10 * n + 2, vec![oc_text(&format!("Turn {n} done."))], true));
+    t.push(oc_idle(10 * n + 3, "succeeded"));
+    t
+}
+
+pub fn oc_opening(n: i64, opener: &str) -> Vec<(i64, Value)> {
+    let call = format!("call_{n}");
+    vec![
+        oc_typed(10 * n, opener),
+        oc_step(
+            10 * n + 1,
+            vec![oc_shell(
+                &call,
+                &format!("make test-{n}"),
+                "completed",
+                &format!("{n} passed"),
+            )],
+            true,
+        ),
     ]
 }
 

@@ -217,8 +217,9 @@ pub fn cmd_stop(_: &[String]) -> Res<i32> {
     }
     let answer = match go_on {
         true => json!({"decision": "continue", "reason": format!(
-            "bullpen: nothing waits for your news. Run `{}` in the background (with a short WaitMsBeforeAsync, not as \
+            "{} Run `{}` in the background (with a short WaitMsBeforeAsync, not as \
              a daemon), then end your turn: it ends, and wakes you, when news comes.",
+            bullpen_core::marks::NO_WAIT,
             wait_command()
         )}),
         false => json!({}),

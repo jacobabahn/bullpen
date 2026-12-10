@@ -39,8 +39,9 @@ pub fn cmd_stop(_: &[String]) -> Res<i32> {
     }
     let answer = match go_on {
         true => json!({"decision": "continue", "reason": format!(
-            "bullpen: nothing waits for your news. Run `{}` with your shell tool's `background` set, then end \
+            "{} Run `{}` with your shell tool's `background` set, then end \
              your turn: it ends, and wakes you, when news comes.",
+            bullpen_core::marks::NO_WAIT,
             super::agy::wait_command()
         )}),
         false => json!({}),

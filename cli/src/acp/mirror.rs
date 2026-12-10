@@ -5,8 +5,9 @@
 //! ID ROOT]"`), or sends that attach again to a thread no session was bound to, at most
 //! once an hour (`reattached`), then sends `[bullpen ID] who: first line` once for the turn
 //! going on, or, with none going on and turns T3 hasn't seen, `[bullpen catch-up ID: …]`.
-//! An Antigravity agent's job, at its turn's start, first waits for the turn to be written
-//! (`await_turn`), and sends its run even if it has ended by then. The job a worker's start
+//! An Antigravity or OpenCode agent's job, at its turn's start (its hook or plugin), first
+//! waits for the turn to be written (`await_turn`), and sends its run even if it has ended
+//! by then. The job a worker's start
 //! sets off (`_mirror --started`, `Call::Start`) first waits for its transcript, and then
 //! for its first turn, longer than a turn's job does (`START_WAIT`, not `TURN_WAIT`): the
 //! agent writes it some seconds after its pane starts (docs/prd/acp.md, A worker's start).
@@ -60,7 +61,7 @@ use std::time::{Duration, Instant};
 const TURN_WAIT: Duration = Duration::from_secs(3);
 const START_WAIT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(250);
-const AGY_TURN_WAIT: Duration = Duration::from_secs(120);
+const WRITTEN_WAIT: Duration = Duration::from_secs(120);
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 const REATTACH_EVERY: Duration = Duration::from_secs(3600);
 
@@ -239,7 +240,7 @@ pub fn mirror(repo: &Repo, id: &str, homes: &Homes, call: Call) {
     if let Call::Start(until) = call {
         await_transcript(&a, homes, until);
     }
-    let awaited = match call != Call::Look && a.agent == bullpen_core::task::AgentKind::Agy {
+    let awaited = match call != Call::Look && a.agent != bullpen_core::task::AgentKind::Claude {
         true => await_turn(repo, &a, homes),
         false => None,
     };
@@ -267,7 +268,7 @@ fn await_turn(repo: &Repo, a: &Agent, homes: &Homes) -> Option<u64> {
     if r.split().1.is_none() && unsent(&e, &r).is_some() {
         return None;
     }
-    let (had, until) = (r.turns.len(), Instant::now() + AGY_TURN_WAIT);
+    let (had, until) = (r.turns.len(), Instant::now() + WRITTEN_WAIT);
     while r.split().1.is_none() && r.turns.len() == had && Instant::now() < until {
         std::thread::sleep(POLL);
         let _ = r.read();

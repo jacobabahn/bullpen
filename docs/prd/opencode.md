@@ -3,8 +3,8 @@
 Status: accepted 2026-12-09. Stage 1 of OpenCode support: what the real `opencode` can do,
 the design for coordinators and task workers at the parity Antigravity has now
 ([antigravity.md](../antigravity.md)), and the slices to build it in. Slice 1 is built
-([opencode.md](../opencode.md)), and slice 2. [Decisions](#decisions) has the person's answers
-to the open questions.
+([opencode.md](../opencode.md)), and slices 2 and 3. [Decisions](#decisions) has the
+person's answers to the open questions.
 
 ## Goal
 
@@ -511,6 +511,10 @@ turns and get their news.
 - Tests: `cli/src/acp/tests/` against the fake T3 with the fixtures; one attaching to a
   session mid-turn.
 - Waits on: slices 1 and 2.
+- Built 2026-12-09 ([acp.md](../acp.md#opencode-agents)). The plugin's turn start stays
+  `_agy_turn`, which already started the mirror job for an OpenCode agent's pane: no
+  `opencode_turn.rs`. The mirror reads a session as turns by core's `read_lines`, whose
+  offsets say where each `idle` ends.
 
 ### 4. Steering, resume and limits (~1.5k)
 

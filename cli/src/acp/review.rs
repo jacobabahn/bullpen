@@ -66,11 +66,7 @@ fn transcript(homes: &Homes, repo: &Repo, t: &Obj) -> Option<PathBuf> {
     let id = s(t, "id");
     let whose = chat::Agent::Reviewer(id.into());
     let (cwd, chat) = (Path::new(s(t, "worktree")), chat::recorded(t, true));
-    let found = match AgentKind::of(obj(t, "review")) {
-        AgentKind::Agy => chat::agy::find(&homes.brain, chat, cwd, &whose, &repo.dir, None),
-        AgentKind::Claude | AgentKind::OpenCode => chat::find(&homes.projects, chat, cwd, &whose, None),
-    };
-    found.ok().map(|(path, _)| path)
+    homes.find(AgentKind::of(obj(t, "review")), chat, cwd, &whose, &repo.dir, None)
 }
 
 fn latest(r: &Reader) -> Option<&str> {

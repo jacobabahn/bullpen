@@ -5,6 +5,8 @@
 //! into chat items (items.rs) as docs/prd/web.md's "Transcripts into chat" says. An
 //! Antigravity agent's is agy.rs's, and an OpenCode agent's session opencode.rs's, named by a
 //! path of its own that `read_from` reads as it reads a file; `find_of` finds each kind's.
+//! `read_lines` gives each line the offset past it, for a reader that needs to know where a
+//! turn ended (bullpen acp's): a file's is the byte after its line break.
 
 pub mod agy;
 pub mod agy_subagents;
@@ -202,6 +204,22 @@ pub fn read_from(path: &Path, offset: u64) -> io::Result<(Vec<String>, u64)> {
     let text = String::from_utf8_lossy(&bytes[..end]);
     let lines = text.split('\n').map(String::from).collect();
     Ok((lines, from + end as u64 + 1))
+}
+
+pub fn read_lines(path: &Path, offset: u64) -> io::Result<(Vec<(String, u64)>, u64)> {
+    if opencode::session_of(path).is_some() {
+        return opencode::read_lines(path, offset);
+    }
+    let (lines, end) = read_from(path, offset)?;
+    let mut at = end - lines.iter().map(|l| l.len() as u64 + 1).sum::<u64>();
+    let lines = lines
+        .into_iter()
+        .map(|line| {
+            at += line.len() as u64 + 1;
+            (line, at)
+        })
+        .collect();
+    Ok((lines, end))
 }
 
 /// A transcript being read: its file, how it was found, how far it is read, and its chat.

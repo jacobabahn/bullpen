@@ -20,10 +20,11 @@ itself, asking only for what its own defaults keep back (`.env` files). Only `--
 opencode` writes it. To have it ask, put your own command in `config.json`, like
 `["opencode", "--standalone"]`.
 
-These are the first two of the slices in [the PRD](prd/opencode.md#slices): starting it, its
-screen, its prompts, its turn's end and its news; then its chat on the page and the desktop
-app, its sub-agents and its working line ([Its chat](#its-chat)). T3, sending now, a Rex
-restart and its usage limits are the slices after.
+These are the first three of the slices in [the PRD](prd/opencode.md#slices): starting it,
+its screen, its prompts, its turn's end and its news; then its chat on the page and the
+desktop app, its sub-agents and its working line ([Its chat](#its-chat)); then its T3 thread
+([T3](acp.md#opencode-agents)). Sending now, a Rex restart and its usage limits are the slices
+after.
 
 ## What has been tried
 
@@ -64,6 +65,21 @@ restart and its usage limits are the slices after.
   database as OpenCode writes it, read whole and as written (a call running, then done; a
   text whole only once it is); the working line's time from `_turn`; a coordinator's
   answer to the chief read from its session.
+- T3 (slice 3): in verify-bullpen's sandbox with its fake T3, a worker and a coordinator
+  with `--agent opencode` and `t3_view` on, and a real OpenCode (`opencode run
+  --standalone`, the free `opencode/deepseek-v4.1-flash-free`, its folders the run's) in each
+  one's recorded session and folder, with the pane's `REX_BLOCK`. The plugin's turn start
+  sent the worker's thread `[bullpen BP-1] you, in Rex: …` a second after the turn began,
+  once; that run showed its command running, then done with its output, then its reply, and
+  ended at its `idle`, the thread's cursor past it, and the sweep after sent no catch-up.
+  What was typed in the thread went to its pane (`send … blk4` in the fake Rex's log), and
+  that turn's reply came back in the same run, with no run of the mirror's own. A stop
+  pressed esc twice on its pane (`send-key … escape escape`). A coordinator's turn its news
+  opened was `[bullpen c1] bullpen: news: …`, its run its reply, its `news --wait` started in
+  the background and its last words, without the plugin's go-on to start that wait
+  (found here, and hidden as Antigravity's is). The fake panes run no OpenCode, so what
+  was typed reached the real one by `opencode run` with the same words, and a stop
+  interrupted nothing: the tests cover `interrupted` with the fake T3.
 - Not yet: bullpen itself starting a real OpenCode in a pane. verify-bullpen's sandbox has
   no real OpenCode yet (slice 5), and only the person's Rex runs here.
 
@@ -107,7 +123,7 @@ restart and its usage limits are the slices after.
 | Sub-agents (the page, the board, its capsule) | Its `subagent` calls and their child sessions ([Sub-agents](subagents.md#an-opencode-worker)). |
 | The working line | What its screen says it does, for as long as its session says its turn has run. |
 | Answering the chief | A coordinator's answer is read from its session. |
-| T3 (`bullpen acp`) | Not yet (slice 3). Its plugin already tells a turn's start as Antigravity's hook does. |
+| T3 (`bullpen acp`) | A thread for each worker and coordinator, a run per turn from its plugin's turn start, typing with Enter, a stop by esc twice ([T3](acp.md#opencode-agents)). |
 | A Rex restart, its usage limits | Not yet (slice 4). |
 
 ## Its chat
@@ -179,7 +195,8 @@ own (`bullpen-worker-stop`, `bullpen-news-wake`), and it runs nothing else:
   `{"decision": "continue", "reason": …}` sends the reason as one more message, once.
   A worker's is `_worker_stop`, which reads it as Claude Code's Stop hook input. OpenCode
   doesn't call it after a turn that failed (a provider's error).
-- At a turn's start, it runs each `turn` command (`_agy_turn`, for T3's mirror).
+- At a turn's start, it runs each `turn` command: `_agy_turn`, which starts T3's mirror job
+  for the agent of the pane it runs in, as for Antigravity ([T3](acp.md#opencode-agents)).
 
 While one is there `.git/info/exclude` has a line for it, which goes with the file, as for
 Antigravity's `hooks.json`; a folder bullpen leaves empty goes too. A plugin file that git

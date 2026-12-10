@@ -225,6 +225,52 @@ tried](antigravity.md#what-has-been-tried)).
 Not tried live: groups (no task had a coordinator whose thread was in one). The tests
 (`tests/test_acp_agy.py`, `cli/src/acp/tests/test_acp.rs`) cover them with the fake T3.
 
+## OpenCode agents
+
+An OpenCode (`opencode`) worker or coordinator gets its thread as an Antigravity one does,
+and all of the above holds for it: a run per turn, what T3 missed, typing and stopping, its
+reviews (an OpenCode reviewer's latest words too), the ready question, groups and settling.
+bullpen reads its session where `bullpen web` does ([OpenCode: Its chat](opencode.md#its-chat)):
+the one recorded, in bullpen's own database.
+
+- **Its turns.** A turn begins with what was typed to it, or with the message that woke it
+  (its news, a sub-agent's report), and ends at its `idle`: a turn ended, interrupted
+  (_Interrupted._) or failed (**Error:** and its words). A message typed while it works is
+  taken in the same turn, as OpenCode does. The thread's cursor is a place in the session (its
+  message's `seq`, and its parts'), not a byte, and a turn ends past its `idle`.
+- **When a turn begins.** bullpen's plugin ([Bullpen's plugin](opencode.md#bullpens-plugin))
+  runs `bullpen _agy_turn` at each turn's start, the woken ones too, as Antigravity's
+  PreInvocation hook does, and the job waits up to 2 minutes for the turn to be written
+  before it takes the agent's lock. OpenCode writes the message that opened it first, so that
+  is at once, but a turn a sub-agent's report woke has nothing of its own until it replies.
+  One that has ended by then gets its run all the same, as Antigravity's. A coordinator's go-on
+  to start its wait for news (its plugin's, when none runs) is in the same turn: OpenCode
+  writes no `idle` before it. A reviewer's turns show in its round.
+- **Typing and a stop.** What you type is typed into its pane with Enter, which OpenCode takes
+  as a steer while a turn runs. A stop presses esc twice, its interrupt.
+
+How its session shows:
+
+| In its session | In T3 |
+|---|---|
+| A reply (`text`) | A message, whole once it is |
+| A tool call: `shell`, `read`, `edit`, `subagent` and the rest | A tool call of the kind its tool is, shown running, and finished with the end of its result or failed |
+| What was typed to it, its news (the `news --wait` it ran printing it) | Quoted, as Claude Code's |
+| `question` | Its questions and options, "Answer it in Rex" |
+| An `idle` interrupted | The call it stopped failed, then _Interrupted._ |
+| An `idle` failed (a limit, an error) | **Error:** and its words |
+
+What has no equivalent: its thinking (`reasoning`), what a sub-agent's report said (only the
+turn it woke shows, as for Claude Code and Antigravity), and the plugin's go-on. The words of a
+reply could come as they're written (OpenCode's `session.text.delta`); here a reply shows whole,
+as Antigravity's does.
+
+**What was tried live** (2026-12-09, `opencode` 2.5.1): in verify-bullpen's sandbox with the
+fake T3 ([OpenCode: What has been tried](opencode.md#what-has-been-tried)). The tests
+(`tests/test_acp_opencode.py`, `cli/src/acp/tests/test_acp.rs`) cover the rest
+with the fake T3: attaching mid-turn, a stop's `interrupted`, a reviewer, the news that woke
+a coordinator and the turn a sub-agent's report woke.
+
 ## The chief
 
 The [chief](chief.md) gets a thread too, with the global `t3_view` on:
@@ -370,7 +416,7 @@ marker is yours, and is typed to the agent.
   no worker pane yet. The job a worker's start sets off (`_mirror --started`) waits up to
   20 s for its transcript and its first turn, which Claude Code writes some seconds after
   its pane starts, and sends that turn's run as it begins; any other job waits 3 s for a
-  turn, and an Antigravity agent's up to 120 s, at its turn's start.
+  turn, and an Antigravity or OpenCode agent's up to 120 s, at its turn's start.
 - **The locks.** A mirror job holds its agent's `t3-<ID>.lock` from reading its entry
   through `t3`, so two at once start one thread and send a turn once. The sweep removes
   the lock of an agent that's gone (a closed or unknown task, a coordinator no longer
@@ -513,10 +559,11 @@ one line and checks nothing.
   swap and run after it showed the new agent's turn above the line). Coordinators aren't
   traced: `spock.rs` traces tasks; `tests/test_acp_handoff.py` and
   `cli/src/acp/tests/test_handoff.rs` cover the code.
-- **Antigravity agents** go through the same steps. Their hook is one more way a mirror
-  job starts, and their wait for a turn's first step comes before the job holds its
-  lock, writing nothing. A job that waited for a turn that ended by the time it was
-  read sends that turn's run: `mirror_awaited`. `tests/test_acp_agy.py` is traced too.
+- **Antigravity and OpenCode agents** go through the same steps. Their hook (OpenCode's
+  plugin) is one more way a mirror job starts, and their wait for a turn's first step comes
+  before the job holds its lock, writing nothing. A job that waited for a turn that ended by
+  the time it was read sends that turn's run: `mirror_awaited`. `tests/test_acp_agy.py` and
+  `tests/test_acp_opencode.py` are traced too.
 - **When the mirror changes,** change the model with it: the step its function is, the
   state it reads and writes, and a new property if it promises something new. A trace
   that diverges names the line, the step and the field the model got wrong. A fix is a

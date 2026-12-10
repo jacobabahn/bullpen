@@ -322,3 +322,50 @@ fn a_steps_calls_after_a_running_one_are_read_and_its_words_once() {
     assert_eq!(states(&t), [State::Done, State::Done]);
     assert_eq!(kinds(&t).iter().filter(|k| *k == "said").count(), said);
 }
+
+#[test]
+fn each_line_read_says_where_the_next_read_would_start_and_an_idles_is_the_next_message() {
+    let env = Env::new();
+    let db = env.dir.join("opencode.db");
+    opencode_db::load_upto(&db, MAIN, 4);
+    let path = session_path(&db, MAIN);
+    let (lines, end) = read_lines(&path, 0).unwrap();
+    let rows: Vec<String> = lines.iter().map(|(l, _)| l.clone()).collect();
+    assert_eq!((rows, end), read_from(&path, 0).unwrap());
+    let ends: Vec<u64> = lines.iter().map(|(_, at)| *at).collect();
+    assert!(ends.windows(2).all(|w| w[0] <= w[1]), "{ends:?}");
+    let (idle, at) = lines.last().unwrap();
+    assert!(idle.contains("\"row\":\"idle\""), "{idle}");
+    assert_eq!((*at, end), (41 << 32, 41 << 32), "past seq 40, the idle");
+    let e = opencode_db::load_upto(&db, MAIN, 6);
+    let c = opencode_db::connect(&db);
+    let mut step = e["messages"][5].clone();
+    step["time"].as_object_mut().unwrap().remove("completed");
+    opencode_db::message(&c, MAIN, 60, &step);
+    let (lines, end) = read_lines(&path, 41 << 32).unwrap();
+    assert!(
+        lines.iter().all(|(_, at)| (41 << 32..=end).contains(at)),
+        "{lines:?} {end}"
+    );
+    assert_eq!(end >> 32, 60, "within the step still going");
+}
+
+#[test]
+fn the_plugins_go_on_for_a_coordinator_with_no_wait_isnt_in_its_chat() {
+    let env = Env::new();
+    let db = env.dir.join("opencode.db");
+    let c = opencode_db::connect(&db);
+    let info = json!({"id": "ses_c", "location": {"directory": "/r"}, "time": {"created": 1, "updated": 1}});
+    opencode_db::session(&c, &info);
+    let typed = |seq: i64, text: &str| {
+        let m = json!({"id": format!("m{seq}"), "type": "user", "time": {"created": seq}, "text": text});
+        opencode_db::message(&c, "ses_c", seq, &m);
+    };
+    typed(1, "bullpen · news: BP-1 is ready for review.");
+    typed(
+        2,
+        &format!("{NO_WAIT} Run `bullpen news --wait` with your shell tool's `background` set."),
+    );
+    typed(3, "Coordinator: and BP-2?");
+    assert_eq!(kinds(&read_all(&db, "ses_c")), ["news", "coordinator"]);
+}
