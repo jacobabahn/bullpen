@@ -3,13 +3,33 @@ has been seen to draw (cli/src/screen/tests/input/opencode_*): opencode itself i
 
 import json
 import re
+import shutil
 import subprocess
+import unittest
 from pathlib import Path
 
 from support import ROOT, setUpModule, tearDownModule, BULLPEN, BullpenTest, sh
 
 SCREENS = ROOT / "cli" / "src" / "screen" / "tests" / "input"
 OPENCODE = ["opencode", "--standalone", "--auto"]
+DRIVE = """
+import plugin from "./bullpen.mjs";
+const hooks = {}, prompts = [];
+const ctx = {
+  session: {
+    hook: async (name, fn) => { hooks[name] = fn; },
+    get: async ({ sessionID }) => (sessionID === "ses_child" ? { parentID: "ses_a" } : {}),
+    context: async () => [{ type: "assistant", finish: "stop", content: [{ type: "text", text: "Done." }] }],
+    prompt: async (p) => { prompts.push(p); },
+  },
+  event: { subscribe: () => ({ [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }) }) },
+};
+await plugin.setup(ctx);
+for (const sessionID of ["ses_a", "ses_a", "ses_child", "ses_a", "ses_a"]) {
+  await hooks["experimental.idle"]({ sessionID, background: [] });
+}
+console.log(JSON.stringify(prompts));
+"""
 SESSION = re.compile(r"^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$")
 
 
@@ -45,7 +65,7 @@ class OpenCodeTest(BullpenTest):
         cfg = json.loads(self.bp("config", "--json").stdout)
         self.assertEqual(cfg["worker"][0], "claude")
         p = self.bp("config", "--agent", "opencode", "--news", "monitor", ok=False)
-        self.assertIn("needs Claude Code's Monitor tool", p.stderr)
+        self.assertIn("needs Claude Code's Monitor tool, and this repo's coordinator is OpenCode:", p.stderr)
 
     def test_the_coordinator_starts_in_a_session_bullpen_picked_with_its_guide_in_its_prompt(self):
         self.bp("up")
@@ -123,6 +143,25 @@ class OpenCodeTest(BullpenTest):
         self.bp("_event", blk, "idle", "", "")
         self.assertEqual(self.show(tid)["status"], "triage")
         self.assertIn("Which port should it listen on?", self.news()[-1])
+
+    @unittest.skipUnless(shutil.which("node"), "needs node to run the plugin")
+    def test_the_plugin_has_a_turn_go_on_once_and_only_the_turn_it_asked_for_says_so(self):
+        tid = self.start_task()
+        text = (Path(self.show(tid)["worktree"]) / ".opencode" / "plugins" / "bullpen.js").read_text()
+        given = self.tmp / "idle.jsonl"
+        hook = f"cat >> {given}; echo >> {given}; echo '{json.dumps({'decision': 'continue', 'reason': 'Go on.'})}'"
+        here = self.tmp / "plugin"
+        here.mkdir()
+        hooks = json.dumps({"test": {"idle": hook}})
+        (here / "bullpen.mjs").write_text(re.sub(r"(?m)^const HOOKS = .*;$", lambda _: f"const HOOKS = {hooks};", text))
+        (here / "drive.mjs").write_text(DRIVE)
+        p = subprocess.run(["node", "drive.mjs"], cwd=here, text=True, capture_output=True, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(p.stdout), [{"sessionID": "ses_a", "text": "Go on."}] * 2)
+        turns = [json.loads(l) for l in given.read_text().splitlines() if l.strip()]
+        self.assertEqual([(t["sessionID"], t["continued"], t["said"]) for t in turns],
+                         [("ses_a", False, "Done."), ("ses_a", True, "Done."), ("ses_a", False, "Done."),
+                          ("ses_a", True, "Done.")])
 
     def test_resume_goes_on_in_its_own_session(self):
         tid = self.start_task()

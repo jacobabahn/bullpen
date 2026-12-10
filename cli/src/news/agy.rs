@@ -19,9 +19,6 @@ use std::sync::atomic::Ordering;
 /// The internal command its Stop hook runs.
 const STOP: &str = "_agy_stop";
 
-pub const NO_MONITOR: &str = "news by monitor needs Claude Code's Monitor tool, and this repo's coordinator is \
-                              Antigravity: use `bullpen config --news wake` or `--news type`";
-
 /// What the Stop hook runs. Its answer is JSON whatever happens to bullpen.
 pub fn command(repo: &Repo) -> String {
     format!(

@@ -76,6 +76,14 @@ pub fn kind(repo: &Repo) -> Option<AgentKind> {
     AgentKind::of_cmd(&strs(&repo.cfg, "coordinator_cmd"))
 }
 
+pub fn no_monitor(repo: &Repo) -> String {
+    let agent = kind(repo).unwrap_or(AgentKind::Claude).title();
+    format!(
+        "news by monitor needs Claude Code's Monitor tool, and this repo's coordinator is {agent}: use `bullpen \
+         config --news wake` or `--news type`"
+    )
+}
+
 /// Does the coordinator wait for its news with `news --wait`, by a hook in its own file?
 pub fn waits(repo: &Repo) -> bool {
     hooks(repo).is_some()

@@ -33,7 +33,7 @@ pub fn switched(repo: &Repo, was: &str) -> Res<Vec<String>> {
         hook::install(repo)?;
     }
     if now == "monitor" && hook::waits(repo) {
-        return fail(super::agy::NO_MONITOR);
+        return fail(super::hook::no_monitor(repo));
     }
     if now == was {
         return Ok(Vec::new());

@@ -78,7 +78,7 @@ pub fn cmd_up(argv: &[String]) -> Res<i32> {
         let label = coordinator_label(&repo);
         let cmd = strs(&repo.cfg, "coordinator_cmd");
         if waits && monitor {
-            return fail(crate::news::agy::NO_MONITOR);
+            return fail(crate::news::hook::no_monitor(&repo));
         }
         let prompt = first_message(&repo.root.display().to_string(), &me, follow);
         let (argv, chat) = match restart.as_ref().filter(|_| agy) {

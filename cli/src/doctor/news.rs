@@ -173,7 +173,7 @@ pub fn check_news(repo: Option<&Repo>, why_not: Option<&str>) -> Check {
             ));
         }
         if mode == "monitor" && hook::waits(repo) {
-            return Ok(("fail", crate::news::agy::NO_MONITOR.into()));
+            return Ok(("fail", hook::no_monitor(repo)));
         }
         return Ok(("skip", format!("news is `{mode}`: no hook to check")));
     }

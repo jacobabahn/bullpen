@@ -24,7 +24,7 @@ export default {
   id: "bullpen",
   setup: async (ctx) => {
     const roots = new Map();
-    const sent = new Map();
+    const asked = new Set();
     const isRoot = async (sessionID) => {
       if (!roots.has(sessionID)) {
         const info = await ctx.session.get({ sessionID }).catch(() => undefined);
@@ -32,17 +32,15 @@ export default {
       }
       return roots.get(sessionID);
     };
-    await ctx.session.hook("prompt", async (d) => {
-      if (sent.get(d.sessionID) !== d.prompt?.text) sent.delete(d.sessionID);
-    });
     await ctx.session.hook("experimental.idle", async (d) => {
       if (!(await isRoot(d.sessionID))) return;
+      const continued = asked.delete(d.sessionID);
       const messages = await ctx.session.context({ sessionID: d.sessionID }).catch(() => []);
       const input = {
         agent: "opencode",
         sessionID: d.sessionID,
         background: d.background || [],
-        continued: sent.has(d.sessionID),
+        continued,
         ...lastReply(messages),
       };
       for (const hook of Object.values(HOOKS)) {
@@ -51,8 +49,8 @@ export default {
         try {
           answer = JSON.parse(await run(hook.idle, input));
         } catch {}
-        if (answer?.decision === "continue" && answer.reason && !sent.has(d.sessionID)) {
-          sent.set(d.sessionID, answer.reason);
+        if (answer?.decision === "continue" && answer.reason && !continued && !asked.has(d.sessionID)) {
+          asked.add(d.sessionID);
           await ctx.session.prompt({ sessionID: d.sessionID, text: answer.reason }).catch(() => {});
         }
       }
