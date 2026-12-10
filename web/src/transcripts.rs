@@ -5,6 +5,8 @@
 //! one update. Only the transcripts someone watches are watched (watch.rs's folders,
 //! and a read every second in case a change was missed); an OpenCode session by the
 //! folder of its database, whose writes (its `-wal` file's too) read each session in it.
+//! Its read can stay at an offset and still change a call (one running, its input come),
+//! so a change is kept as past the offset the read began at, for a page that had it.
 
 use crate::chat;
 use bullpen_core::chat::{opencode, Source, Transcript};
@@ -53,7 +55,7 @@ pub struct Open {
 
 struct Read {
     t: Transcript,
-    /// each item's ID, and the offset read to when it last changed
+    /// each item's ID, and the offset read to when it last changed (one past it if the read stayed)
     changed: HashMap<String, u64>,
     /// whether it has been read: the first read is the whole file, which nobody can
     /// have had, so it isn't sent as an update
@@ -272,7 +274,7 @@ impl Open {
             return;
         }
         for i in &changed {
-            r.changed.insert(i.id.clone(), offset);
+            r.changed.insert(i.id.clone(), offset.max(was + 1));
         }
         if changed.is_empty() || first {
             return;

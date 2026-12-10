@@ -132,9 +132,13 @@ session is the one recorded as its `chat`: there's no finding one by its title.
   result says nothing there.
 - **Read as it's written**: a part is read once it's whole (a text once a part comes after
   it or its message is done), and a call that's running is read again until it ends, so it
-  shows running, then done. How far it's read is the message's `seq` and the part's place
-  in it, in one number. The page reads it again when its database's folder changes (its
-  `-wal` file), and every second.
+  shows running, then done. A step's calls run together, so the parts after a running call
+  are read on: a sub-agent started beside a long command shows while the command runs.
+  How far it's read is the message's `seq`, its first part not yet done and the place past
+  the parts read, in one number. That number can stay put while a running call changes (its
+  input comes after it first shows), so the page keeps such a change as after it, and a
+  page that joins then still gets it. The page reads it again when its database's folder
+  changes (its `-wal` file), and every second.
 - **The working line**: its screen says what it does; how long its turn has run is from
   its session, since its first message after its last `idle`.
 

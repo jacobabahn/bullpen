@@ -287,3 +287,38 @@ fn a_turn_began_at_its_first_message_after_the_last_idle() {
     assert_eq!(turn_began(&path), Some(stamp(1796850840126)));
     assert_eq!(stamp(1796850840126), "2026-12-09T21:14:00.126Z");
 }
+
+#[test]
+fn a_steps_calls_after_a_running_one_are_read_and_its_words_once() {
+    let env = Env::new();
+    let db = env.dir.join("opencode.db");
+    let e = opencode_db::load_upto(&db, MAIN, 28);
+    let c = opencode_db::connect(&db);
+    let mut step = e["messages"][28].clone();
+    step["time"].as_object_mut().unwrap().remove("completed");
+    let parts = step["content"].as_array().unwrap().clone();
+    step["content"] = json!([]);
+    opencode_db::message(&c, MAIN, 290, &step);
+    let id = step["id"].as_str().unwrap();
+    let mut running = parts[1].clone();
+    running["state"]["status"] = json!("running");
+    opencode_db::part(&c, MAIN, id, 0, &parts[0], 0);
+    opencode_db::part(&c, MAIN, id, 1, &running, 0);
+    opencode_db::part(&c, MAIN, id, 2, &parts[2], 0);
+    let words = json!({"type": "text", "text": "Both started."});
+    opencode_db::part(&c, MAIN, id, 3, &words, 0);
+    opencode_db::part(&c, MAIN, id, 4, &parts[0], 0);
+    let mut t = read_all(&db, MAIN);
+    let states = |t: &Transcript| match &t.chat.items()[t.chat.items().len() - 2].kind {
+        Kind::Tools { calls, .. } => calls.iter().map(|c| c.state).collect::<Vec<_>>(),
+        k => panic!("{k:?}"),
+    };
+    assert_eq!(states(&t), [State::Running, State::Done]);
+    let said = kinds(&t).iter().filter(|k| *k == "said").count();
+    assert_eq!(kinds(&t).last().unwrap(), "said");
+    assert_eq!(t.read().unwrap(), vec![], "read again, nothing changed");
+    opencode_db::part(&c, MAIN, id, 1, &parts[1], 0);
+    assert_eq!(t.read().unwrap().len(), 1);
+    assert_eq!(states(&t), [State::Done, State::Done]);
+    assert_eq!(kinds(&t).iter().filter(|k| *k == "said").count(), said);
+}

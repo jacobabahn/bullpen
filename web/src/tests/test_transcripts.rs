@@ -288,3 +288,36 @@ fn an_opencode_session_is_a_chat_its_page_has_and_a_write_to_its_database_reads_
     assert_eq!(folder_of(&path), Some(dir.join("opencode").as_path()));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_page_at_an_opencode_calls_offset_gets_the_call_when_its_input_comes() {
+    let dir = folder();
+    let db = dir.join("opencode").join("opencode.db");
+    let session = "ses_da3587b82ffeUeWx5J7rmVEQOS";
+    let e = opencode_db::load_upto(&db, session, 1);
+    let c = opencode_db::connect(&db);
+    let mut step = e["messages"][1].clone();
+    step["time"].as_object_mut().unwrap().remove("completed");
+    let parts = step["content"].as_array().unwrap().clone();
+    step["content"] = json!([]);
+    opencode_db::message(&c, session, 20, &step);
+    let id = step["id"].as_str().unwrap();
+    let mut call = parts[1].clone();
+    call["state"] = json!({"status": "running", "input": {}});
+    opencode_db::part(&c, session, id, 0, &parts[0], 0);
+    opencode_db::part(&c, session, id, 1, &call, 0);
+    let open = Transcripts::start().read(&db.join(session), Source::Recorded);
+    let page = open.page(None).unwrap();
+    call["state"]["input"] = parts[1]["state"]["input"].clone();
+    opencode_db::part(&c, session, id, 1, &call, 0);
+    open.read_on();
+    let Missed::Items(v) = open.since(&read_to(&page)) else {
+        panic!("not items")
+    };
+    assert_eq!(v["cursor"], page["cursor"], "the read stayed where it was");
+    assert_eq!(
+        v["items"][0]["calls"][0]["what"],
+        "touch made-by-oc.txt && sleep 8 && echo finished"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

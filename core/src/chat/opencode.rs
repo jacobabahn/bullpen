@@ -4,10 +4,12 @@
 //! assistant message's parts, by `ordinal`). A session is named by a path that is the
 //! database's with its ID after it (`<db>/<session ID>`), so it is found, kept and read on
 //! as a transcript file is. `read_from` turns its rows into lines of JSON that `records`
-//! reads, from an offset that is a message's `seq` and a part's `ordinal` in it: a part is
-//! read once it is final (a text with a part after it, or its message completed; a tool
-//! call done or failed), and a running call is read again until it is. `turn_began` is when
-//! the turn running now began: its first message after the last `idle`.
+//! reads, from an offset that is a message's `seq`, the `ordinal` of its first part not yet
+//! final and the ordinal past the parts read: a part is read once it is final (a text with a
+//! part after it, or its message completed; a tool call done or failed), and a running call
+//! is read again until it is, the parts after it read on (a step's calls run together), its
+//! texts once and its calls again. `turn_began` is when the turn running now began: its first
+//! message after the last `idle`.
 
 use super::agy::{CHIEF_OPENS, GUIDE_FOLLOWS};
 use super::records::{str_at, str_of, Call, Outcome, Record};
@@ -19,7 +21,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const PART_BITS: u32 = 20;
+const PART_BITS: u32 = 16;
 const PART_MASK: u64 = (1 << PART_BITS) - 1;
 const BUSY: Duration = Duration::from_millis(500);
 
@@ -119,47 +121,54 @@ pub(super) fn directory(c: &Connection, session: &str) -> String {
     .unwrap_or_default()
 }
 
-fn offset(seq: u64, ordinal: u64) -> u64 {
-    (seq << PART_BITS) | (ordinal & PART_MASK)
+fn offset(seq: u64, from: u64, past: u64) -> u64 {
+    (seq << (2 * PART_BITS)) | ((from & PART_MASK) << PART_BITS) | (past & PART_MASK)
 }
 
 pub fn read_from(path: &Path, from: u64) -> io::Result<(Vec<String>, u64)> {
     let (db, session) = session_of(path).ok_or_else(|| io::Error::other("not an OpenCode session"))?;
     let c = open(db)?;
-    let (seq0, part0) = (from >> PART_BITS, from & PART_MASK);
+    let (seq0, part0, past0) = (
+        from >> (2 * PART_BITS),
+        (from >> PART_BITS) & PART_MASK,
+        from & PART_MASK,
+    );
     let all = messages(&c, session, seq0).map_err(io::Error::other)?;
     let cwd = directory(&c, session);
     let (mut lines, mut next) = (vec![], from);
     for (k, m) in all.iter().enumerate() {
-        let start = if m.seq == seq0 { part0 } else { 0 };
+        let (start, past) = if m.seq == seq0 { (part0, past0) } else { (0, 0) };
         if m.kind != "assistant" {
             if start == 0 {
                 lines.push(row(m).to_string());
             }
-            next = offset(m.seq + 1, 0);
+            next = offset(m.seq + 1, 0, 0);
             continue;
         }
         let done = m.data["time"]["completed"].is_number() || k + 1 < all.len();
         let ps = parts(&c, &m.id, start).map_err(io::Error::other)?;
-        let mut upto = start;
+        let (mut running, mut upto) = (None, past.max(start));
         for (j, (ordinal, at, p)) in ps.iter().enumerate() {
-            let later = j + 1 < ps.len();
-            let settled = match str_at(p, "type") {
-                "tool" => done || matches!(str_at(&p["state"], "status"), "completed" | "error"),
-                _ => done || later,
+            let tool = str_at(p, "type") == "tool";
+            let settled = match tool {
+                true => done || matches!(str_at(&p["state"], "status"), "completed" | "error"),
+                false => done || j + 1 < ps.len(),
             };
-            if settled || str_at(p, "type") == "tool" {
+            if !tool && !settled {
+                return Ok((lines, offset(m.seq, running.unwrap_or(*ordinal), *ordinal)));
+            }
+            if tool || *ordinal >= past {
                 lines.push(part(m, *ordinal, *at, p, settled, &cwd).to_string());
             }
             if !settled {
-                return Ok((lines, offset(m.seq, *ordinal)));
+                running.get_or_insert(*ordinal);
             }
-            upto = ordinal + 1;
+            upto = upto.max(ordinal + 1);
         }
         if !done {
-            return Ok((lines, offset(m.seq, upto)));
+            return Ok((lines, offset(m.seq, running.unwrap_or(upto), upto)));
         }
-        next = offset(m.seq + 1, 0);
+        next = offset(m.seq + 1, 0, 0);
     }
     Ok((lines, next))
 }

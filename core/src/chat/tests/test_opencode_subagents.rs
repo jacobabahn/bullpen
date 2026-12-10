@@ -68,6 +68,25 @@ fn one_read_while_its_input_still_comes_has_its_role_once_it_has_come() {
 }
 
 #[test]
+fn one_started_after_a_call_still_running_is_read_while_that_runs() {
+    let env = Env::new();
+    let db = env.dir.join("opencode.db");
+    let e = opencode_db::load_upto(&db, PARENT, 28);
+    let c = opencode_db::connect(&db);
+    let mut step = e["messages"][28].clone();
+    step["time"].as_object_mut().unwrap().remove("completed");
+    let parts = step["content"].as_array().unwrap().clone();
+    step["content"] = json!([]);
+    opencode_db::message(&c, PARENT, 290, &step);
+    let shell = json!({"type": "tool", "id": "call_shell", "name": "shell",
+        "state": {"status": "running", "input": {"command": "cargo test"}}});
+    opencode_db::part(&c, PARENT, step["id"].as_str().unwrap(), 0, &shell, 0);
+    opencode_db::part(&c, PARENT, step["id"].as_str().unwrap(), 1, &parts[1], 0);
+    let mut f = Followed::new(db.join(PARENT));
+    assert_eq!(roles(&f.read(soon())), ["Run sleep 15"]);
+}
+
+#[test]
 fn one_kept_between_runs_goes_on_and_a_call_to_an_ended_one_wakes_it() {
     let env = Env::new();
     let db = env.dir.join("opencode.db");

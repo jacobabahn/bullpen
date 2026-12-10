@@ -423,18 +423,23 @@ impl Chat {
                 },
                 None,
             ) => {
-                *answers = match agy::is_call(&o.id) {
+                let now = match agy::is_call(&o.id) {
                     true if !o.error => agy::answers(questions, &o.text),
                     _ => o.detail.get("answers").cloned(),
                 };
-                *e = error;
+                if (&*answers, &*e) == (&now, &error) {
+                    return;
+                }
+                (*answers, *e) = (now, error);
             }
             (Kind::Tools { calls, until }, Some(k)) => {
                 let call = &mut calls[k];
-                call.state = if o.error { State::Failed } else { State::Done };
-                call.tail = if o.error { tail(&o) } else { None };
-                call.out = output_end(&o, 0);
-                call.error = error;
+                let state = if o.error { State::Failed } else { State::Done };
+                let ended = (state, if o.error { tail(&o) } else { None }, output_end(&o, 0), error);
+                if (call.state, &call.tail, &call.out, &call.error) == (ended.0, &ended.1, &ended.2, &ended.3) {
+                    return;
+                }
+                (call.state, call.tail, call.out, call.error) = ended;
                 *until = o.at;
             }
             _ => return,
