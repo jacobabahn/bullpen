@@ -20,9 +20,10 @@ itself, asking only for what its own defaults keep back (`.env` files). Only `--
 opencode` writes it. To have it ask, put your own command in `config.json`, like
 `["opencode", "--standalone"]`.
 
-This is the first of the slices in [the PRD](prd/opencode.md#slices): starting it, its
-screen, its prompts, its turn's end and its news. Its chat on the page and the desktop app,
-its sub-agents, T3, sending now, a Rex restart and its usage limits are the slices after.
+These are the first two of the slices in [the PRD](prd/opencode.md#slices): starting it, its
+screen, its prompts, its turn's end and its news; then its chat on the page and the desktop
+app, its sub-agents and its working line ([Its chat](#its-chat)). T3, sending now, a Rex
+restart and its usage limits are the slices after.
 
 ## What has been tried
 
@@ -49,6 +50,20 @@ its sub-agents, T3, sending now, a Rex restart and its usage limits are the slic
   `answer` read and answered a question OpenCode drew; the worker's idle hook, run as the
   plugin runs it, held it as waiting on its shell; the coordinator's told it to start
   `news --wait`; `--news type` took the repository's plugin away.
+- Its chat (slice 2): in verify-bullpen's sandbox, a worker started with `--agent opencode`,
+  and a real OpenCode (`opencode run --standalone`, on the free
+  `opencode/deepseek-v4.1-flash-free`, its config, data, state and cache folders the run's)
+  given the worker's recorded session and the sandbox's database, in its worktree. The
+  page's chat and `/api/chat` had its message, its tool line (a command, a sub-agent, a
+  background command), what it said, and the news its background command printed;
+  `/api/fleet` and the sidebar had its sub-agent with its role and kind while it ran, what
+  its child session ran, and none once it ended. Its session ID as bullpen first minted it
+  (`…fff`) was refused by the free models (below). A call read while its input still came
+  showed its input once it had: both fixed in this slice.
+- With the tests: the fixtures of [the PRD](prd/opencode.md#fixtures) loaded into a
+  database as OpenCode writes it, read whole and as written (a call running, then done; a
+  text whole only once it is); the working line's time from `_turn`; a coordinator's
+  answer to the chief read from its session.
 - Not yet: bullpen itself starting a real OpenCode in a pane. verify-bullpen's sandbox has
   no real OpenCode yet (slice 5), and only the person's Rex runs here.
 
@@ -59,6 +74,9 @@ its sub-agents, T3, sending now, a Rex restart and its usage limits are the slic
   it with `--session <ID>`, which makes that session. `resume` starts it again with the
   same `--session`. Bullpen never takes the newest session in a folder: a worker and its
   reviewer share one.
+- Its time's hex digits end as OpenCode's own first do (`…ffe`, the time and a count of 1):
+  OpenCode's free models refuse a session whose ID ends them with `fff` (`Free usage limit
+  reached`, every time), and take the same ID ending `ffe`. Seen 2026-12-09.
 - Its first message is `--prompt`. A coordinator's carries its guide, as OpenCode takes no
   file for one.
 - `--standalone` is added where the command has neither it nor `--server`: each agent runs
@@ -85,10 +103,40 @@ its sub-agents, T3, sending now, a Rex restart and its usage limits are the slic
 | News | `type` and `wake`. `monitor` needs Claude Code: `config` and `up` refuse it ([News by wake](#news-by-wake)). |
 | Suggestions | None. |
 | `tell --now`, `say --now`, Send now | Not yet (slice 4). |
-| `bullpen web`'s chat, sub-agents, the working line | Not yet: its sessions are in SQLite, read in slice 2. |
-| Answering the chief | Not yet: its answer is read from its session (slice 2). |
+| `bullpen web`'s chat, the desktop app | Read from its session ([Its chat](#its-chat)). |
+| Sub-agents (the page, the board, its capsule) | Its `subagent` calls and their child sessions ([Sub-agents](subagents.md#an-opencode-worker)). |
+| The working line | What its screen says it does, for as long as its session says its turn has run. |
+| Answering the chief | A coordinator's answer is read from its session. |
 | T3 (`bullpen acp`) | Not yet (slice 3). Its plugin already tells a turn's start as Antigravity's hook does. |
 | A Rex restart, its usage limits | Not yet (slice 4). |
+
+## Its chat
+
+Its sessions are rows in its SQLite database, bullpen's own
+(`opencode/opencode.db` in bullpen's state folder, [How it's started](#how-its-started)),
+which bullpen reads read-only (`core/src/chat/opencode.rs`, with SQLite built in). An agent's
+session is the one recorded as its `chat`: there's no finding one by its title.
+
+- **What's read**: a session's messages in order (`seq`), and an assistant message's parts
+  (`text`, `reasoning`, `tool`). A `user` message is what was typed, a coordinator's
+  guide left out as for Antigravity; a `text` part what it said; `reasoning` nothing; a
+  `tool` part a call, its tool named as Claude Code's (`shell` is `Bash`, `read` `Read`,
+  `subagent` `Agent`...), done or failed once its state says so (`error`, or a command's
+  `exit` other than 0). An `idle` message ends the turn: `interrupted` is _Interrupted_,
+  `failed` its error (a limit's too).
+- **Questions**: its `question` tool is a card with its options, several when it says
+  `multiple`, answered from the page as from `answer` ([Prompts](#prompts)); once answered,
+  its `metadata.answers`.
+- **News**: a background command that ended wakes it with a `synthetic` message of what
+  it printed, and what `bullpen news --wait` printed is news on the page. A sub-agent's
+  result says nothing there.
+- **Read as it's written**: a part is read once it's whole (a text once a part comes after
+  it or its message is done), and a call that's running is read again until it ends, so it
+  shows running, then done. How far it's read is the message's `seq` and the part's place
+  in it, in one number. The page reads it again when its database's folder changes (its
+  `-wal` file), and every second.
+- **The working line**: its screen says what it does; how long its turn has run is from
+  its session, since its first message after its last `idle`.
 
 ## Reading its screen
 

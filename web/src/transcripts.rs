@@ -3,10 +3,11 @@
 //! Transcript), whoever asks (the chat route, or the watch when the file changes).
 //! What a read makes or changes goes out to every stream watching that transcript, as
 //! one update. Only the transcripts someone watches are watched (watch.rs's folders,
-//! and a read every second in case a change was missed).
+//! and a read every second in case a change was missed); an OpenCode session by the
+//! folder of its database, whose writes (its `-wal` file's too) read each session in it.
 
 use crate::chat;
-use bullpen_core::chat::{Source, Transcript};
+use bullpen_core::chat::{opencode, Source, Transcript};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -169,7 +170,7 @@ impl Transcripts {
         let n = watched.entry(path.to_path_buf()).or_insert(0);
         *n += 1;
         if *n == 1 {
-            if let Some(dir) = path.parent() {
+            if let Some(dir) = folder_of(path) {
                 self.folders.add(dir);
             }
         }
@@ -187,7 +188,7 @@ impl Transcripts {
         *n -= 1;
         if *n == 0 {
             watched.remove(path);
-            if let Some(dir) = path.parent() {
+            if let Some(dir) = folder_of(path) {
                 self.folders.remove(dir);
             }
         }
@@ -214,7 +215,7 @@ impl Transcripts {
             *swept = Instant::now();
         }
         let watched: Vec<PathBuf> = self.watched.lock().unwrap().keys().cloned().collect();
-        let due = watched.iter().filter(|w| sweep || heard.contains(w));
+        let due = watched.iter().filter(|w| sweep || heard.iter().any(|h| written(w, h)));
         let open: Vec<Arc<Open>> = {
             let all = self.open.lock().unwrap();
             due.filter_map(|w| all.get(w).cloned()).collect()
@@ -223,6 +224,24 @@ impl Transcripts {
             o.read_on();
         }
         true
+    }
+}
+
+fn folder_of(path: &Path) -> Option<&Path> {
+    match opencode::session_of(path) {
+        Some((db, _)) => db.parent(),
+        None => path.parent(),
+    }
+}
+
+fn written(transcript: &Path, heard: &Path) -> bool {
+    match opencode::session_of(transcript) {
+        Some((db, _)) => {
+            let name = db.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let changed = heard.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            heard.parent() == db.parent() && changed.starts_with(name)
+        }
+        None => heard == transcript,
     }
 }
 

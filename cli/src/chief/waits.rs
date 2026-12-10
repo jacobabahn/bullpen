@@ -159,26 +159,36 @@ pub fn went_idle(repo: &Repo, block: &str) -> Res<()> {
 }
 
 pub(super) fn written(repo: &Repo, c: &Obj) -> Option<Stamp> {
-    let t = own_transcript(repo, c)?.metadata().and_then(|m| m.modified()).ok()?;
+    let file = own_transcript(repo, c)?;
+    let t = match bullpen_core::chat::opencode::session_of(&file) {
+        Some(_) => bullpen_core::chat::opencode::written(&file)?,
+        None => file.metadata().and_then(|m| m.modified()).ok()?,
+    };
     Some(chrono::DateTime::<chrono::Local>::from(t).fixed_offset())
 }
 
 fn own_transcript(repo: &Repo, c: &Obj) -> Option<PathBuf> {
-    use bullpen_core::chat::{self, agy};
+    use bullpen_core::chat;
     let own = chat::coordinator::own(&repo.dir, c);
     let agent = chat::Agent::Coordinator(repo.name());
     let since = own.since.map(std::time::SystemTime::from);
-    use bullpen_core::task::AgentKind;
-    let found = match AgentKind::of(c) {
-        AgentKind::Agy => agy::find(&agy::brain(), &own.session, &repo.root, &agent, &repo.dir, since),
-        AgentKind::Claude | AgentKind::OpenCode => {
-            chat::find(&chat::projects(), &own.session, &repo.root, &agent, since)
-        }
-    };
+    let kind = bullpen_core::task::AgentKind::of(c);
+    let found = chat::find_of(kind, &own.session, &repo.root, &agent, &repo.dir, since);
     found.ok().map(|(file, _)| file)
 }
 
 fn tail(transcript: &Path) -> String {
+    if bullpen_core::chat::opencode::session_of(transcript).is_some() {
+        let lines = bullpen_core::chat::read_from(transcript, 0).map_or(vec![], |(l, _)| l);
+        let mut size = 0;
+        let kept = lines.iter().rev().take_while(|l| {
+            size += l.len() + 1;
+            size as u64 <= TRANSCRIPT_TAIL
+        });
+        let mut kept: Vec<&str> = kept.map(String::as_str).collect();
+        kept.reverse();
+        return kept.join("\n");
+    }
     let Ok(mut f) = std::fs::File::open(transcript) else {
         return String::new();
     };

@@ -104,7 +104,10 @@ fn read(runner: &Runner, snapshot: &Value, t: &Target, was: &Read, began: bool) 
         return Value::Null;
     };
     let mut args = args(&w, t);
-    if let Some(file) = crate::chat::locate(snapshot, t).ok().and_then(|at| at.agy_transcript()) {
+    if let Some(file) = crate::chat::locate(snapshot, t)
+        .ok()
+        .and_then(|at| at.turn_transcript())
+    {
         args.extend(["--transcript".into(), file.display().to_string()]);
     }
     let said = runner.run(&w.root, &args);

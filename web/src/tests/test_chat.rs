@@ -129,3 +129,18 @@ fn a_question_keeps_its_own_fields_alone() {
     );
     assert_eq!(v["answers"], json!({"Which?": "A"}));
 }
+
+#[test]
+fn an_opencode_agents_chat_is_its_session_and_says_so() {
+    let snap = json!({"repos": [{
+        "name": "proj", "root": "/src/proj",
+        "coordinators": [{"id": "c1", "chat": {"session": "ses_c", "since": null, "opencode": true}}],
+        "tasks": [{"task": {"id": "BP-1", "worktree": "/wt/BP-1", "chat": "ses_w", "agent": "opencode"}}],
+    }]});
+    for id in ["c1", "BP-1"] {
+        let w = locate(&snap, &Target::new("proj", id, None).unwrap()).unwrap();
+        assert_eq!(w.kind, AgentKind::OpenCode, "{id}");
+        assert_eq!(answer(&w, Err(Unfound::Nothing), None)["agent"]["opencode"], true);
+        assert_eq!(answer(&w, Err(Unfound::Nothing), None)["agent"].get("agy"), None);
+    }
+}

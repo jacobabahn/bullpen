@@ -1,7 +1,8 @@
 # Sub-agents in bullpen web
 
 A worker may hand parts of its task to sub-agents: Claude Code's Agent tool (Task, in
-older versions), or Antigravity's `invoke_subagent` ([below](#an-antigravity-worker)).
+older versions), Antigravity's `invoke_subagent` ([below](#an-antigravity-worker)), or
+OpenCode's `subagent` ([below](#an-opencode-worker)).
 While a working task has some running, [bullpen web](web.md)'s sidebar shows them on its
 row, and they go when they end. The board shows them too, in both its looks
 ([board.md](board.md#sub-agents)), read the same way.
@@ -125,3 +126,28 @@ of Antigravity's records, as checked against `agy` 1.5.27 and 1.5.13:
   drops off, and comes back with its next step.
 
 What isn't read, and why, is in [Antigravity](antigravity.md#sub-agents).
+
+## An OpenCode worker
+
+An [OpenCode](opencode.md) worker's sub-agents show the same on the page, the desktop app,
+the board and its capsule, in the same `agents` (its call's ID is OpenCode's own,
+`call_...`). `core/src/chat/opencode_subagents.rs` reads its session (its recorded ID, in
+bullpen's database: [Its chat](opencode.md#its-chat)) with the chat's own reader, as checked
+against `opencode` 2.5.1:
+
+- **A `subagent` call** starts one, with its `description` as its role (else its
+  `agent`) and its `agent` (`general`, ...) as its kind, from the call's time. Several in
+  one step start together.
+- **The call's result** names its child session (`metadata.sessionID`): the call returns
+  at once, as the sub-agent runs in the background. A failed call ends it.
+- **What it does now** is the latest tool call in its child session, in the chat's words
+  ("Running sleep 30").
+- **Its end**: its child session's last message is its `idle` (its turn ended), or its
+  result reaches its worker (a `synthetic` message with `source: "subagent"` and its
+  `childID`), whichever is first. A `subagent` call naming the child's session again
+  (`sessionID`) sends it more and starts it again.
+- **One that went without a word**: its child session not written for 15 minutes, as for
+  the others.
+
+Not tried: what a failed or stopped sub-agent writes, and Code Mode's `agent()`, which
+makes child sessions too.

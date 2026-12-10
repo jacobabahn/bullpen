@@ -82,3 +82,29 @@ fn an_antigravity_workers_sub_agents_are_its_invoke_subagent_calls_with_their_ro
         &json!([{"id": "step-1-0", "role": "Auditor", "kind": "research", "at": AT, "doing": ""}])
     );
 }
+
+#[allow(dead_code)]
+#[path = "../../../core/src/chat/tests/opencode_db.rs"]
+mod opencode_db;
+
+#[test]
+fn an_opencode_workers_sub_agents_are_its_subagent_calls_in_its_session() {
+    let db = scratch("opencode").join("opencode.db");
+    let session = "ses_da3587b82ffeUeWx5J7rmVEQOS";
+    opencode_db::load_upto(&db, session, 29);
+    opencode_db::load_upto(&db, "ses_da35551f1ffeC0DR2AmV54FZzn", 2);
+    let mut keeper = Keeper::new(scratch("opencode-projects"), scratch("opencode-brain")).opencode_in(db);
+    let mut t = task("BP-1", "working", session);
+    t["agent"] = json!("opencode");
+    let mut snap = snapshot(vec![t]);
+    let at = std::time::UNIX_EPOCH + Duration::from_millis(1796851051729);
+    add(&mut keeper, &mut snap, at);
+    let agents = &snap["repos"][0]["tasks"][0]["agents"];
+    assert_eq!(
+        agents,
+        &json!([
+            {"id": "call_ea8cbad0a18f4e55b1035bba", "role": "Run sleep 15", "kind": "general", "at": "2026-12-09T21:16:58.024Z", "doing": ""},
+            {"id": "call_09e53380ee0b4e9bbdc2f6fa", "role": "Run sleep 30", "kind": "general", "at": "2026-12-09T21:16:58.784Z", "doing": "Running sleep 30"},
+        ])
+    );
+}

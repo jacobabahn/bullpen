@@ -314,6 +314,17 @@ module.exports = {
     t.is("Antigravity's", await v.run(said), ["ask_question, from the transcript", "Waiting for its pane to show the question…"]);
   },
 
+  "An OpenCode agent's question says it's from its session, and one with several answers has its options to check, as Antigravity's has": async (t) => {
+    const one = { ...QUESTIONS, questions: [QUESTIONS.questions[1]] };
+    const v = await t.open("#bullpen/BP-31", { chat: items(one) });
+    const OPENCODE = { ...AGY, agent: { title: "", who: "worker", opencode: true } };
+    await v.send("chat", { ...OPENCODE, items: items(one) });
+    t.is("its session's", await v.run(() => document.querySelector(".card .card-step").title), "question, from its session");
+    await v.send("chat", { ...OPENCODE, items: items(TESTS) });
+    await v.send("prompt", { ...SEVERAL, checked: ["2"] });
+    t.is("to check", [await v.run(checks), await v.run(submit)], [["false", "true", "false"], "enabled"]);
+  },
+
   "An Antigravity question where several may be chosen has its options to check, as its pane has them checked, and nothing is sent by checking": async (t) => {
     const v = await agyAsks(t, { ...SEVERAL, checked: ["2"] });
     t.is("as its pane has them", [await v.run(checks), await v.count(".card [data-press]:not(.btn)")], [["false", "true", "false"], 0]);

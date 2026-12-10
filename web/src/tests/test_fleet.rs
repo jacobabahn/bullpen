@@ -125,6 +125,10 @@ fn a_coordinators_handoff_names_its_agent_the_other_and_the_one_to_go_back_to() 
         "OpenCode isn't handed off to or from yet: it's handed off as Claude Code is"
     );
     assert_eq!(v["coordinators"][0]["chat"].get("agy"), None);
+    assert_eq!(
+        v["coordinators"][0]["chat"]["opencode"], true,
+        "its chat is read from its session"
+    );
 }
 
 #[test]

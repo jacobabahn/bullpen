@@ -240,3 +240,51 @@ fn an_offset_in_another_transcript_or_in_the_file_as_it_was_has_the_chat_whole()
     assert_eq!(a.since(&was), Missed::Whole);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[allow(dead_code)]
+#[path = "../../../core/src/chat/tests/opencode_db.rs"]
+mod opencode_db;
+
+#[test]
+fn an_opencode_session_is_a_chat_its_page_has_and_a_write_to_its_database_reads_it_on() {
+    let dir = folder();
+    let db = dir.join("opencode").join("opencode.db");
+    let session = "ses_da3587b82ffeUeWx5J7rmVEQOS";
+    let e = opencode_db::load_upto(&db, session, 8);
+    let path = db.join(session);
+    let all = Transcripts::start();
+    let open = all.read(&path, Source::Recorded);
+    let page = open.page(None).unwrap();
+    let kinds: Vec<&str> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["you", "tools", "said", "you", "question", "said"]);
+    let question = &page["items"][4];
+    assert_eq!(
+        question["questions"][0]["options"][1],
+        json!({"label": "Blue", "description": "Cool, calm color"})
+    );
+    assert_eq!(question["answers"], json!({"Which color do you prefer?": "Blue"}));
+    let mut rx = open.subscribe();
+    let c = opencode_db::connect(&db);
+    opencode_db::message(&c, session, 90, &e["messages"][8]);
+    open.read_on();
+    let Update::Items(v) = &*rx.try_recv().unwrap() else {
+        panic!("not items")
+    };
+    assert_eq!(
+        texts(v),
+        ["Use the shell tool to run exactly: cat /home/user/notes.log | wc -l"]
+    );
+    assert_eq!(
+        open.since(&read_to(&page)),
+        Missed::Items(json!({"items": v["items"], "cursor": v["cursor"], "transcript": v["transcript"]}))
+    );
+    assert!(written(&path, &dir.join("opencode").join("opencode.db-wal")));
+    assert!(!written(&path, &dir.join("opencode").join("other.db-wal")));
+    assert_eq!(folder_of(&path), Some(dir.join("opencode").as_path()));
+    std::fs::remove_dir_all(dir).unwrap();
+}

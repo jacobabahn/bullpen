@@ -4,7 +4,9 @@
 //! and any record type this doesn't know say nothing, and a line that isn't JSON is
 //! skipped, never an error. The Stop hook's summary (`stop_hook_summary`) says only that
 //! the turn ended (`Stopped`): Claude Code doesn't always write the turn's length.
-//! docs/prd/web.md's "Transcripts into chat" has the table.
+//! docs/prd/web.md's "Transcripts into chat" has the table. Antigravity's records are
+//! agy.rs's, and the lines opencode.rs makes of an OpenCode session's rows (`"type":
+//! "opencode"`) its own.
 
 use serde_json::{Map, Value};
 
@@ -130,6 +132,7 @@ fn records(r: &Map<String, Value>) -> Vec<Record> {
         "system" => system(r),
         "queue-operation" => queue(r),
         "attachment" => absorbed(r),
+        "opencode" => super::opencode::records(r),
         _ => super::agy::records(r),
     }
 }

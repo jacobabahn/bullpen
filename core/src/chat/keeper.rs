@@ -3,10 +3,11 @@
 //! (`find`) and followed from where it was read (subagents.rs's `Followed`); one matched by
 //! title is looked for again every FIND_AGAIN, in case a newer one is its own. An
 //! Antigravity worker's conversation is found as its chat is too (agy.rs's `find`), in
-//! `brain`. A task that isn't working has none.
+//! `brain`, and an OpenCode worker's session in its database (opencode.rs's `find`), bullpen's
+//! own unless `opencode_in` names another. A task that isn't working has none.
 
 use super::subagents::{Followed, Subagent};
-use super::{agy, find, recorded, Agent, Source};
+use super::{agy, find, opencode, recorded, Agent, Source};
 use crate::json::{s, Obj};
 use crate::task::AgentKind;
 use std::collections::HashMap;
@@ -40,6 +41,7 @@ impl Kept {
 pub struct Keeper {
     projects: PathBuf,
     brain: PathBuf,
+    opencode: PathBuf,
     tasks: HashMap<Key, Kept>,
 }
 
@@ -48,8 +50,13 @@ impl Keeper {
         Keeper {
             projects,
             brain,
+            opencode: opencode::db(),
             tasks: HashMap::new(),
         }
+    }
+
+    pub fn opencode_in(self, db: PathBuf) -> Keeper {
+        Keeper { opencode: db, ..self }
     }
 
     pub fn read<'a>(
@@ -91,7 +98,8 @@ impl Keeper {
             let whose = Agent::Worker(key.1.clone());
             let found = match kept.agent {
                 AgentKind::Agy => agy::find(&self.brain, &kept.chat, &kept.cwd, &whose, Path::new(&key.0), None),
-                AgentKind::Claude | AgentKind::OpenCode => find(&self.projects, &kept.chat, &kept.cwd, &whose, None),
+                AgentKind::OpenCode => opencode::find(&self.opencode, &kept.chat),
+                AgentKind::Claude => find(&self.projects, &kept.chat, &kept.cwd, &whose, None),
             };
             if let Ok((path, source)) = found {
                 match kept.found.as_mut() {

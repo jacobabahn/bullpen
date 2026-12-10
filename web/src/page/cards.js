@@ -11,6 +11,7 @@ const CARD_IC = {
 
 /** Is the lane's chat an Antigravity agent's? */
 const onAgy = (L) => !!(L.chat && L.chat.agent && L.chat.agent.agy);
+const onOpenCode = (L) => !!(L.chat && L.chat.agent && L.chat.agent.opencode);
 
 /** The AskUserQuestion still waiting on an answer, if the lane's chat ends with one. */
 function pendingQuestion(L) {
@@ -128,7 +129,7 @@ function questionItem(item, L) {
   const done = !!(answers || item.error);
   const live = !done && item === pendingQuestion(L) && forQuestion(L, L.prompt) ? L.prompt : null;
   const now = live && !live.review ? qs.findIndex((q) => same(q.question, live.question)) : -1;
-  const several = now >= 0 && onAgy(L) && !!live.several;
+  const several = now >= 0 && (onAgy(L) || onOpenCode(L)) && !!live.several;
   const name = (q, j) => q.header || `Question ${j + 1}`;
   const body = [];
   if (item.error) body.push(h("p", { class: "bad" }, item.error));
@@ -173,7 +174,7 @@ function questionItem(item, L) {
   }
   const step = live && live.review ? "Review your answers" : now >= 0 ? `${qs.length > 1 ? `${now + 1} of ${qs.length} · ` : ""}${name(qs[now], now)}`
     : qs.length > 1 ? `${qs.length} questions` : qs.length ? name(qs[0], 0) : "";
-  const src = onAgy(L) ? "ask_question, from the transcript" : "AskUserQuestion, from the transcript";
+  const src = onAgy(L) ? "ask_question, from the transcript" : onOpenCode(L) ? "question, from its session" : "AskUserQuestion, from the transcript";
   return h("section", { class: done ? "card msg answered" : "card msg", "aria-label": `${sel.id} asks` },
     cardHead(done ? "ready" : "", sel.id, done ? " asked" : " asks", h("span", { class: "card-step", title: src }, step),
       done ? "" : termLink(sel, "Answer in its pane instead")), body, foot);

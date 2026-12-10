@@ -197,11 +197,12 @@ fn chat(r: &RepoState, cid: &str) -> Value {
     let entry = bullpen_core::coordinators::list(&r.repo.cfg)
         .into_iter()
         .find(|c| s(c, "id") == cid);
-    let agy = entry.is_some_and(|c| AgentKind::of(c) == AgentKind::Agy);
     let own = entry.map(|c| own(&r.repo.dir, c)).unwrap_or_default();
     let mut chat = json!({"session": own.session, "since": own.since.map(|t| iso_micro(&t))});
-    if agy {
-        chat["agy"] = json!(true);
+    match entry.map(AgentKind::of) {
+        Some(AgentKind::Agy) => chat["agy"] = json!(true),
+        Some(AgentKind::OpenCode) => chat["opencode"] = json!(true),
+        _ => {}
     }
     chat
 }

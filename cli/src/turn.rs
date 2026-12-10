@@ -1,8 +1,9 @@
 //! `_turn`: whether a task's worker or reviewer, a coordinator, or the chief, is working in a turn now,
 //! as JSON, for bullpen web's working line: `{secs, line, doing, tool}` (each null when it
 //! isn't known; `line`, whether its line is on the screen), `false` when no turn runs, `null`
-//! when that isn't known. It reads the pane, and for an Antigravity agent the transcript
-//! `--transcript` names, as its screen has no time for the turn (docs/antigravity.md).
+//! when that isn't known. It reads the pane, and for an Antigravity or OpenCode agent the
+//! transcript `--transcript` names (OpenCode's session, as opencode.rs names it), as its
+//! screen has no time for the turn (docs/antigravity.md, docs/opencode.md).
 
 use crate::agents::agent;
 use crate::args::{flag, pos, value, Arg, Args, Nargs};
@@ -11,7 +12,9 @@ use crate::go::repo_or_here;
 use crate::host::{Agent, Running, Turn};
 use crate::say::which;
 use crate::whose_pane::{chief, named, Pane, CHIEF, COORDINATOR, REPO};
+use bullpen_core::chat::{agy, opencode};
 use bullpen_core::json::dumps_line;
+use bullpen_core::task::AgentKind;
 use bullpen_core::timeutil::{parse, seconds_since};
 use bullpen_core::Res;
 use serde_json::{json, Value};
@@ -26,7 +29,7 @@ const TURN: &[Arg] = &[
     value(
         "--transcript",
         "FILE",
-        "an Antigravity agent's conversation, for how long its turn has run",
+        "an Antigravity agent's conversation or an OpenCode agent's session, for how long its turn has run",
     ),
 ];
 
@@ -45,12 +48,18 @@ pub fn cmd_turn(argv: &[String]) -> Res<i32> {
         true => Turn::Unknown,
         false => agent.turn()?,
     };
-    let agy = agent.kind == bullpen_core::task::AgentKind::Agy;
-    if let (Turn::Runs(r), Some(file), true) = (&mut turn, a.opt("--transcript"), agy) {
-        let began = bullpen_core::chat::agy::turn_began(Path::new(file));
-        r.secs = began
-            .filter(|at| parse(at).is_some())
-            .map(|at| seconds_since(&at, None).max(0.0) as u64);
+    if let (Turn::Runs(r), Some(file)) = (&mut turn, a.opt("--transcript")) {
+        let file = Path::new(file);
+        let began = match agent.kind {
+            AgentKind::Agy => Some(agy::turn_began(file)),
+            AgentKind::OpenCode => Some(opencode::turn_began(file)),
+            AgentKind::Claude => None,
+        };
+        if let Some(began) = began {
+            r.secs = began
+                .filter(|at| parse(at).is_some())
+                .map(|at| seconds_since(&at, None).max(0.0) as u64);
+        }
     }
     println!("{}", dumps_line(&said(&turn)));
     Ok(0)

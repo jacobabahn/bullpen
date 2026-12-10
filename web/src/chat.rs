@@ -153,9 +153,10 @@ pub fn locate(snapshot: &Value, t: &Target) -> Result<Where, Missing> {
 }
 
 fn kind_in(chat: &Value) -> AgentKind {
-    match chat["agy"] == true {
-        true => AgentKind::Agy,
-        false => AgentKind::Claude,
+    match (chat["agy"] == true, chat["opencode"] == true) {
+        (true, _) => AgentKind::Agy,
+        (_, true) => AgentKind::OpenCode,
+        _ => AgentKind::Claude,
     }
 }
 
@@ -180,23 +181,11 @@ fn chief(snapshot: &Value) -> Result<Where, Missing> {
 impl Where {
     /// Its transcript, and how it was found; why not, when there's none (yet).
     pub fn find(&self) -> Result<(PathBuf, Source), Unfound> {
-        match self.kind {
-            AgentKind::Agy => chat::agy::find(
-                &chat::agy::brain(),
-                &self.chat,
-                &self.cwd,
-                &self.whose,
-                &self.dir,
-                self.since,
-            ),
-            AgentKind::Claude | AgentKind::OpenCode => {
-                chat::find(&chat::projects(), &self.chat, &self.cwd, &self.whose, self.since)
-            }
-        }
+        chat::find_of(self.kind, &self.chat, &self.cwd, &self.whose, &self.dir, self.since)
     }
 
-    pub fn agy_transcript(&self) -> Option<PathBuf> {
-        (self.kind == AgentKind::Agy)
+    pub fn turn_transcript(&self) -> Option<PathBuf> {
+        matches!(self.kind, AgentKind::Agy | AgentKind::OpenCode)
             .then(|| self.find().ok())
             .flatten()
             .map(|(file, _)| file)
@@ -228,8 +217,10 @@ pub fn answer(w: &Where, found: Result<Source, Unfound>, page: Option<Value>) ->
     let mut agent = w.agent.clone();
     agent["title"] = page["title"].clone();
     agent["mode"] = page["mode"].clone();
-    if w.kind == AgentKind::Agy {
-        agent["agy"] = json!(true);
+    match w.kind {
+        AgentKind::Agy => agent["agy"] = json!(true),
+        AgentKind::OpenCode => agent["opencode"] = json!(true),
+        AgentKind::Claude => {}
     }
     json!({
         "agent": agent,

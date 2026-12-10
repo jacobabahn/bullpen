@@ -147,3 +147,50 @@ fn a_long_message_claude_code_took_as_a_paste_is_taken_in_and_answered() {
     assert_eq!(reply, "Two questions before I start:\n1. one\n2. two");
     assert!(waits.is_empty());
 }
+
+#[allow(dead_code)]
+#[path = "../../../../core/src/chat/tests/opencode_db.rs"]
+mod opencode_db;
+
+#[test]
+fn an_opencode_coordinators_reply_is_read_from_its_session() {
+    let dir = std::env::temp_dir().join(format!("bullpen-waits-opencode-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let db = dir.join("opencode.db");
+    let c = opencode_db::connect(&db);
+    let info = json!({"id": "ses_c", "location": {"directory": "/repo"}, "time": {"created": 1, "updated": 2}});
+    opencode_db::session(&c, &info);
+    let at = |s: &str| bullpen_core::timeutil::parse(s).unwrap().timestamp_millis();
+    let typed = |id: &str, when: &str, text: &str| json!({"id": id, "type": "user", "time": {"created": at(when)}, "text": text});
+    opencode_db::message(
+        &c,
+        "ses_c",
+        1,
+        &typed(
+            "m1",
+            "2026-12-03T19:00:00Z",
+            "You are the bullpen coordinator for /repo.",
+        ),
+    );
+    opencode_db::message(
+        &c,
+        "ses_c",
+        2,
+        &typed("m2", "2026-12-03T20:00:01Z", "Chief: review Rex's changelogs"),
+    );
+    let step = json!({"id": "m3", "type": "assistant", "time": {"created": at("2026-12-03T20:00:05Z"), "completed": at("2026-12-03T20:01:00Z")},
+        "content": [{"type": "text", "text": "Two changes matter:\n- one\n- two"}]});
+    opencode_db::message(&c, "ses_c", 3, &step);
+    opencode_db::message(
+        &c,
+        "ses_c",
+        4,
+        &json!({"id": "m4", "type": "idle", "time": {"created": at("2026-12-03T20:01:01Z")}, "outcome": "succeeded"}),
+    );
+    let text = tail(&db.join("ses_c"));
+    let mut waits = vec![asked(ASKED_AT, "review Rex's changelogs")];
+    let (answered, reply) = answer(&mut waits, &text, "").unwrap();
+    assert_eq!(answered.len(), 1);
+    assert_eq!(reply, "Two changes matter:\n- one\n- two");
+    std::fs::remove_dir_all(dir).unwrap();
+}

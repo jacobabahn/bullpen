@@ -2,13 +2,17 @@
 //! (`find`: the session ID bullpen recorded, else the newest transcript in the agent's
 //! folder whose title is the agent's `-n` name, unless it's too old to be it) and reading
 //! it on from a byte offset to its last whole line (`Transcript::read`), its records made
-//! into chat items (items.rs) as docs/prd/web.md's "Transcripts into chat" says.
+//! into chat items (items.rs) as docs/prd/web.md's "Transcripts into chat" says. An
+//! Antigravity agent's is agy.rs's, and an OpenCode agent's session opencode.rs's, named by a
+//! path of its own that `read_from` reads as it reads a file; `find_of` finds each kind's.
 
 pub mod agy;
 pub mod agy_subagents;
 pub mod coordinator;
 pub mod items;
 pub mod keeper;
+pub mod opencode;
+pub mod opencode_subagents;
 pub mod pastes;
 pub mod records;
 pub mod subagents;
@@ -16,6 +20,7 @@ pub mod subagents;
 pub use items::{Chat, Item, Kind};
 
 use crate::json::{obj, s};
+use crate::task::AgentKind;
 use crate::Obj;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -125,6 +130,21 @@ pub fn find(
     }
 }
 
+pub fn find_of(
+    kind: AgentKind,
+    chat: &str,
+    cwd: &Path,
+    agent: &Agent,
+    repo_dir: &Path,
+    since: Option<SystemTime>,
+) -> Result<(PathBuf, Source), Unfound> {
+    match kind {
+        AgentKind::Agy => agy::find(&agy::brain(), chat, cwd, agent, repo_dir, since),
+        AgentKind::OpenCode => opencode::find(&opencode::db(), chat),
+        AgentKind::Claude => find(&projects(), chat, cwd, agent, since),
+    }
+}
+
 fn by_session(projects: &Path, id: &str) -> Option<PathBuf> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
         return None; // a session ID is a UUID: nothing else is looked for
@@ -167,6 +187,9 @@ pub fn title(path: &Path) -> Option<String> {
 /// line still being written waits for the next read. A file shorter than `offset`
 /// (written anew) is read from its start.
 pub fn read_from(path: &Path, offset: u64) -> io::Result<(Vec<String>, u64)> {
+    if opencode::session_of(path).is_some() {
+        return opencode::read_from(path, offset);
+    }
     let mut f = File::open(path)?;
     let len = f.metadata()?.len();
     let from = if len < offset { 0 } else { offset };

@@ -3,7 +3,7 @@
 Status: accepted 2026-12-09. Stage 1 of OpenCode support: what the real `opencode` can do,
 the design for coordinators and task workers at the parity Antigravity has now
 ([antigravity.md](../antigravity.md)), and the slices to build it in. Slice 1 is built
-([opencode.md](../opencode.md)). [Decisions](#decisions) has the person's answers
+([opencode.md](../opencode.md)), and slice 2. [Decisions](#decisions) has the person's answers
 to the open questions.
 
 ## Goal
@@ -497,6 +497,10 @@ turns and get their news.
   and two sub-agents, and their child sessions), loaded into a database in the test if
   it's SQLite; web tests of the page and `/api/fleet`.
 - Waits on: slice 1 (the recorded `chat`). Decided: 2 and 3.
+- Built 2026-12-09 ([opencode.md](../opencode.md#its-chat)): a session is named by a path of
+  its own (`<database>/<session ID>`), read as a transcript file is; a part is read once
+  it's whole, and a running call again until it ends. A sub-agent ends at its child
+  session's `idle` too, not only at its result.
 
 ### 3. T3 mirroring (~1.3k)
 

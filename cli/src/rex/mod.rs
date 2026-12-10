@@ -202,7 +202,7 @@ pub fn pane_env(argv: &[String]) -> Vec<String> {
 }
 
 pub fn opencode_db() -> std::path::PathBuf {
-    bullpen_core::paths::state().join("opencode").join("opencode.db")
+    bullpen_core::chat::opencode::db()
 }
 
 pub fn pane_argv(argv: &[String]) -> Vec<String> {

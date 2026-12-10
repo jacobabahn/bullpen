@@ -8,10 +8,12 @@
 //! kept between runs of a short-lived process (`kept`, `resumed`): bullpen's capsule marks
 //! (cli/src/panes/marks.rs) count them that way, reading on from where the last run stopped.
 //! An Antigravity agent's transcript is followed the same way, its calls read by
-//! agy_subagents.rs.
+//! agy_subagents.rs, and an OpenCode agent's session by opencode_subagents.rs, its
+//! sub-agents' child sessions in its database.
 
 use super::agy_subagents::{self as agy, Launches};
 use super::items::doing_words;
+use super::opencode_subagents as oc;
 use super::records::{self, parse, parse_sidechain, str_at, Record};
 use crate::timeutil;
 use serde_json::{json, Value};
@@ -123,10 +125,14 @@ impl Calls {
 enum Reader {
     Claude(Calls),
     Agy(Launches),
+    OpenCode(oc::Launches),
 }
 
 impl Reader {
     fn of(path: &Path) -> Reader {
+        if super::opencode::session_of(path).is_some() {
+            return Reader::OpenCode(oc::Launches::default());
+        }
         match super::agy::is_transcript(path) {
             true => Reader::Agy(Launches::default()),
             false => Reader::Claude(Calls::default()),
@@ -137,6 +143,7 @@ impl Reader {
         match self {
             Reader::Claude(c) => c.line(line),
             Reader::Agy(a) => a.line(line),
+            Reader::OpenCode(o) => o.line(line),
         }
     }
 
@@ -144,6 +151,7 @@ impl Reader {
         match self {
             Reader::Claude(c) => c.running().cloned().collect(),
             Reader::Agy(a) => a.running().cloned().collect(),
+            Reader::OpenCode(o) => o.running().cloned().collect(),
         }
     }
 
@@ -151,6 +159,7 @@ impl Reader {
         match self {
             Reader::Claude(_) => vec![],
             Reader::Agy(a) => a.wakeable().cloned().collect(),
+            Reader::OpenCode(o) => o.wakeable().cloned().collect(),
         }
     }
 
@@ -158,6 +167,7 @@ impl Reader {
         match self {
             Reader::Claude(c) => c.launches = launches,
             Reader::Agy(a) => a.resume(launches),
+            Reader::OpenCode(o) => o.resume(launches),
         }
     }
 }
@@ -265,7 +275,8 @@ impl Followed {
         }
         let launches = self.calls.running();
         let agy = matches!(self.calls, Reader::Agy(_));
-        if !agy && launches.iter().any(|l| l.agent.is_empty()) {
+        let opencode = matches!(self.calls, Reader::OpenCode(_));
+        if matches!(self.calls, Reader::Claude(_)) && launches.iter().any(|l| l.agent.is_empty()) {
             self.read_metas();
         }
         let mut out = vec![];
@@ -274,7 +285,14 @@ impl Followed {
                 continue;
             }
             let file = self.file_of(&l);
-            let written = file.as_ref().and_then(|f| f.metadata().and_then(|m| m.modified()).ok());
+            let child = file.as_deref().filter(|_| opencode).and_then(oc::child);
+            if child.as_ref().is_some_and(|c| c.idle) {
+                continue;
+            }
+            let written = match &child {
+                Some(c) => Some(c.written),
+                None => file.as_ref().and_then(|f| f.metadata().and_then(|m| m.modified()).ok()),
+            };
             let since = written.or_else(|| timeutil::parse(&l.at).map(SystemTime::from));
             if since.is_some_and(|t| now.duration_since(t).unwrap_or_default() > STALE) {
                 continue;
@@ -286,8 +304,9 @@ impl Followed {
 
     fn file_of(&self, l: &Launch) -> Option<PathBuf> {
         match &self.calls {
-            Reader::Agy(_) if l.agent.is_empty() => None,
+            Reader::Agy(_) | Reader::OpenCode(_) if l.agent.is_empty() => None,
             Reader::Agy(_) => agy::transcript_of(&self.path, &l.agent),
+            Reader::OpenCode(_) => oc::session_of_child(&self.path, &l.agent),
             Reader::Claude(_) => {
                 let agent = match l.agent.is_empty() {
                     true => self.metas.get(&l.call)?,
@@ -323,6 +342,9 @@ impl Followed {
     }
 
     fn doing_of(&mut self, file: &Path) -> String {
+        if let Reader::OpenCode(_) = self.calls {
+            return oc::latest_call(file).unwrap_or_default();
+        }
         let Ok(m) = file.metadata() else {
             return String::new();
         };
@@ -336,7 +358,7 @@ impl Followed {
         let lines = tail.lines();
         let words = match self.calls {
             Reader::Agy(_) => agy::latest_call(lines),
-            Reader::Claude(_) => latest_call(lines),
+            Reader::Claude(_) | Reader::OpenCode(_) => latest_call(lines),
         };
         let words = words.unwrap_or_default();
         self.doing.insert(file.to_path_buf(), (at, len, words.clone()));

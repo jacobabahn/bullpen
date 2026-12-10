@@ -5,7 +5,7 @@
 //! (`note_saved`) and `_marks` takes away once none is. A label is set only when its mark
 //! changed. The label's parts, and finding a pane whatever its mark, are rex/labels.rs's.
 //! Sub-agents are counted from the worker's transcript (core's chat::subagents), Claude
-//! Code's or Antigravity's, read on from where the last run stopped: <state>/marks.json
+//! Code's, Antigravity's or OpenCode's session, read on from where the last run stopped: <state>/marks.json
 //! keeps each follower between runs.
 
 use super::{block_of, made_with};
@@ -13,7 +13,7 @@ use crate::args::Args;
 use crate::rex::labels::{remarked, Mark};
 use crate::rex::{label_in, rename_block, rex_view};
 use bullpen_core::chat::subagents::Followed;
-use bullpen_core::chat::{self, agy, Agent};
+use bullpen_core::chat::{self, Agent};
 use bullpen_core::json::{read_obj, s, write_obj, Obj};
 use bullpen_core::paths::state;
 use bullpen_core::repo::known_repos;
@@ -122,10 +122,7 @@ impl Marks {
         let whose = Agent::Worker(s(t, "id").into());
         let cwd = Path::new(s(t, "worktree"));
         let recorded = chat::recorded(t, false);
-        let found = match AgentKind::of(t) {
-            AgentKind::Agy => agy::find(&agy::brain(), recorded, cwd, &whose, &repo.dir, None),
-            AgentKind::Claude | AgentKind::OpenCode => chat::find(&chat::projects(), recorded, cwd, &whose, None),
-        };
+        let found = chat::find_of(AgentKind::of(t), recorded, cwd, &whose, &repo.dir, None);
         let Ok((path, _)) = found else {
             return 0;
         };

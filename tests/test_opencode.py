@@ -1,8 +1,10 @@
 """OpenCode (`opencode` 2.5.1) as a coordinator, worker or reviewer, by fakes and by what it
 has been seen to draw (cli/src/screen/tests/input/opencode_*): opencode itself is never run."""
 
+import datetime as dt
 import json
 import re
+import sqlite3
 import shutil
 import subprocess
 import unittest
@@ -143,6 +145,33 @@ class OpenCodeTest(BullpenTest):
         self.bp("_event", blk, "idle", "", "")
         self.assertEqual(self.show(tid)["status"], "triage")
         self.assertIn("Which port should it listen on?", self.news()[-1])
+
+    def session_db(self, session, messages):
+        db = self.tmp / "state" / "opencode" / "opencode.db"
+        db.parent.mkdir(parents=True, exist_ok=True)
+        c = sqlite3.connect(db)
+        c.execute("CREATE TABLE IF NOT EXISTS session_v2 (id TEXT PRIMARY KEY, directory TEXT, time_updated INTEGER)")
+        c.execute("CREATE TABLE IF NOT EXISTS session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER,"
+                  " time_created INTEGER, time_updated INTEGER, data TEXT)")
+        c.execute("INSERT OR REPLACE INTO session_v2 VALUES (?, ?, ?)", (session, str(self.repo), 0))
+        for seq, (kind, ms) in enumerate(messages):
+            c.execute("INSERT OR REPLACE INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)",
+                      (f"msg_{seq}", session, kind, seq, ms, ms, json.dumps({"time": {"created": ms}})))
+        c.commit()
+        c.close()
+        return db / session
+
+    def test_its_turn_has_run_since_its_sessions_first_message_after_its_last_idle(self):
+        tid = self.start_task()
+        t = self.show(tid)
+        (self.fake / f"status_{t['block']}.json").write_text(json.dumps({"state": "working", "app": "opencode"}))
+        (self.fake / f"screen_{t['block']}").write_text(screen("opencode_working_shell.txt"))
+        now = int(dt.datetime.now(dt.timezone.utc).timestamp() * 1000)
+        session = self.session_db(t["chat"], [("user", now - 600_000), ("idle", now - 500_000), ("user", now - 90_000)])
+        secs = json.loads(self.bp("_turn", tid, "--transcript", str(session)).stdout)["secs"]
+        self.assertTrue(88 <= secs <= 120, secs)
+        self.session_db(t["chat"], [("user", now - 600_000), ("idle", now - 500_000), ("user", now - 90_000), ("idle", now)])
+        self.assertIsNone(json.loads(self.bp("_turn", tid, "--transcript", str(session)).stdout)["secs"])
 
     @unittest.skipUnless(shutil.which("node"), "needs node to run the plugin")
     def test_the_plugin_has_a_turn_go_on_once_and_only_the_turn_it_asked_for_says_so(self):

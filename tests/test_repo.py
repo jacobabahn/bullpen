@@ -24,9 +24,9 @@ LONG_FILES = {
 }
 PROSE_WIDTH = 100
 CRATES = {
-    "core": {"serde_json", "chrono", "libc", "unicode-width"},
-    "cli": {"bullpen-core", "bullpen-draw", "tiny-skia", "serde_json", "chrono", "libc"},
-    "web": {"bullpen-core", "serde_json", "axum", "tokio", "tokio-stream", "notify"},
+    "core": {"serde_json", "chrono", "libc", "unicode-width", "rusqlite"},
+    "cli": {"bullpen-core", "bullpen-draw", "tiny-skia", "serde_json", "chrono", "libc", "rusqlite"},
+    "web": {"bullpen-core", "serde_json", "axum", "tokio", "tokio-stream", "notify", "rusqlite"},
     "board": {"bullpen-core", "bullpen-draw", "ratatui", "ansi-to-tui", "chrono", "notify", "serde", "serde_json",
               "tiny-skia", "libc"},
     "draw": {"tiny-skia", "ttf-parser", "miniz_oxide"},

@@ -4,7 +4,8 @@
 //! what it made and which items are new or changed since it was last asked
 //! (`take_changed`), so a file read on from its offset sends only those. An item keeps
 //! its `id` as it changes (a tool line whose call finished, a question answered, a
-//! queued message taken in). A tool call keeps its command's first line (Bash's,
+//! queued message taken in, a call read again with its input whole: OpenCode's, first
+//! read while its input still comes). A tool call keeps its command's first line (Bash's,
 //! Antigravity's run_command) and the end of its output once it finished, failed or not,
 //! for bullpen acp. It counts the turns that ended (`turns_ended`: a Stop hook ran, the
 //! turn's length was written, Antigravity's turn ended (agy.rs), or the person pressed
@@ -321,8 +322,11 @@ impl Chat {
     /// A tool call joins the open tool line, or starts one; an AskUserQuestion is an
     /// item of its own.
     fn call(&mut self, mut c: Call) {
-        if c.id.is_empty() || self.calls.contains_key(&c.id) {
+        if c.id.is_empty() {
             return;
+        }
+        if let Some(&(i, place)) = self.calls.get(&c.id) {
+            return self.called_again(i, place, c);
         }
         if agy::is_call(&c.id) {
             c.cwd = self.cwd.clone();
@@ -376,6 +380,27 @@ impl Chat {
         if let Kind::Tools { calls, .. } = &mut self.items[i].kind {
             calls.push(call);
             self.calls.insert(c.id, (i, Some(calls.len() - 1)));
+        }
+        self.changed.insert(i);
+    }
+
+    fn called_again(&mut self, i: usize, place: Option<usize>, c: Call) {
+        let what = what(&c);
+        match (&mut self.items[i].kind, place) {
+            (Kind::Tools { calls, .. }, Some(k)) if calls[k].what != what || calls[k].command != command(&c) => {
+                let call = &mut calls[k];
+                call.doing = doing(&c, &what);
+                call.command = command(&c);
+                call.what = what;
+            }
+            (Kind::Question { questions, .. }, None) if c.name == "AskUserQuestion" => {
+                let asked = c.input.get("questions").cloned().unwrap_or(Value::Null);
+                if *questions == asked {
+                    return;
+                }
+                *questions = asked;
+            }
+            _ => return,
         }
         self.changed.insert(i);
     }
