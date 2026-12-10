@@ -1,6 +1,7 @@
 //! OpenCode's (`opencode` 2.5.1) screen: its input box (a column of `┃` lines over a `╹▀▀▀`
 //! rule, the last of them saying its agent and model, its footer under the rule), what's
-//! typed there, whether a turn runs (the footer's `esc interrupt`), the shells its footer
+//! typed there, whether a turn runs (the footer's `esc interrupt`) and an Escape has armed its
+//! interrupt (`esc again to interrupt`, which a second Escape then does), the shells its footer
 //! counts (`↓ 1 shell`; its sub-agents don't count), and the menus that take the box's
 //! place: a question (`Questions`, its options numbered, a digit answering at once), one
 //! of several answers (`[ ]` and `[✓]`, `enter toggle`: digits check, then Tab to its
@@ -20,6 +21,7 @@ const TOGGLE: &str = "enter toggle";
 const CONFIRM: &str = "enter confirm";
 const PLACEHOLDER: &str = "Ask anything…";
 const OWN_ANSWER: &str = "Type your own answer";
+const ARMED: &str = "esc again to interrupt";
 
 fn plain(screen: &str) -> String {
     crate::rex::without_sgr(&crate::rex::forward_as_spaces(screen))
@@ -84,10 +86,14 @@ pub fn state(text: &str) -> Option<&'static str> {
         return Some("blocked");
     }
     let foot = footer(&splitlines(&text))?;
-    match foot.contains("esc interrupt") || foot.contains("esc again to interrupt") {
+    match foot.contains("esc interrupt") || foot.contains(ARMED) {
         true => Some("working"),
         false => Some("idle"),
     }
+}
+
+pub fn interrupt_armed(text: &str) -> bool {
+    footer(&splitlines(&plain(text))).is_some_and(|f| f.contains(ARMED))
 }
 
 pub fn shell_running(text: &str) -> bool {

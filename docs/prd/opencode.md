@@ -544,6 +544,12 @@ turns and get their news.
   its slice.
 - Waits on: slices 1–4. Rex itself (its `blocked` events from opencode's own status, the
   detect rule) stays untried, as only the person's Rex runs here.
+- Built 2026-12-09 ([opencode.md](../opencode.md#what-has-been-tried)): `sandbox.py new
+  --opencode` (`real_opencode.py`, its temporary and socket folders the run's too) and
+  `features/opencode.md`, every path above driven, a handoff and a restart's `up` too. Found
+  and fixed: OpenCode leaves `--prompt` unsent in a session it goes on, so bullpen presses
+  Enter on it (`cli/src/opencode_prompt.rs`); and two Escapes at once stop nothing, so a
+  stop presses the second once the first has armed it.
 
 ## Fixtures
 

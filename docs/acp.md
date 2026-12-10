@@ -247,7 +247,9 @@ the one recorded, in bullpen's own database.
   to start its wait for news (its plugin's, when none runs) is in the same turn: OpenCode
   writes no `idle` before it. A reviewer's turns show in its round.
 - **Typing and a stop.** What you type is typed into its pane with Enter, which OpenCode takes
-  as a steer while a turn runs. A stop presses esc twice, its interrupt.
+  as a steer while a turn runs. A stop presses Escape, which arms its interrupt (its footer
+  then says `esc again to interrupt`), and once it says so, Escape again: two pressed at once
+  stop nothing (found live, below).
 
 How its session shows:
 
@@ -266,7 +268,9 @@ reply could come as they're written (OpenCode's `session.text.delta`); here a re
 as Antigravity's does.
 
 **What was tried live** (2026-12-09, `opencode` 2.5.1): in verify-bullpen's sandbox with the
-fake T3 ([OpenCode: What has been tried](opencode.md#what-has-been-tried)). The tests
+fake T3, and with a real OpenCode in each pane (`sandbox.py new --opencode`): threads, a run
+per turn, attaching, typing and a stop that interrupts it
+([OpenCode: What has been tried](opencode.md#what-has-been-tried)). The tests
 (`tests/test_acp_opencode.py`, `cli/src/acp/tests/test_acp.rs`) cover the rest
 with the fake T3: attaching mid-turn, a stop's `interrupted`, a reviewer, the news that woke
 a coordinator and the turn a sub-agent's report woke.

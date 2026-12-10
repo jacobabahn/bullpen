@@ -2,7 +2,7 @@
 """verify-bullpen's harness: a bullpen of its own, driven the way a person drives it, that
 never touches the person's bullpen.
 
-    sandbox.py new [--board] [--agy]      build, then make a run: prints its ID (--agy: real_agy.py)
+    sandbox.py new [--board] [--agy|--opencode]   build, then make a run: prints its ID (real_agy.py, real_opencode.py)
     sandbox.py doctor RUN                 is this run worth driving? (read-only)
     sandbox.py bp RUN [--stdin F] [--cwd D] -- ARGS   bullpen ARGS in the run (logged as evidence)
     sandbox.py run RUN [--cwd D] -- CMD   any command in the run's environment (a worker's commit)
@@ -14,7 +14,7 @@ never touches the person's bullpen.
     sandbox.py settle RUN [--secs N]      wait until bullpen's background jobs (a mirror, an accept) are done
     sandbox.py save RUN NAME PATH         copy a file of the sandbox into the evidence
     sandbox.py procs RUN [--save NAME]    the run's processes and the ports they listen on
-    sandbox.py pane RUN [BLOCK [KEYS]]    --agy: the panes, or one's screen after pressing KEYS
+    sandbox.py pane RUN [BLOCK [KEYS]]    --agy, --opencode: the panes, or one's screen after pressing KEYS
     sandbox.py cleanup RUN                stop what the run started, remove the sandbox, keep evidence/
 
 A run is $BULLPEN_VERIFY_DIR/<id> (default /tmp/bullpen-verify/<id>): sandbox/ (the state,
@@ -42,6 +42,7 @@ import time
 from pathlib import Path
 
 import real_agy
+import real_opencode
 
 BASE_ENV = dict(os.environ)
 SKILL = Path(__file__).resolve().parent.parent
@@ -170,7 +171,11 @@ def cmd_new(a):
     make_fakes(s / "fake", board)
     env = sandbox_env(d, board)
     make_project(s / "proj", env)
+    if a.agy and a.opencode:
+        die("a run has one real agent: --agy or --opencode")
     extra = real_agy.setup(d, env, BASE_ENV, ROOT) if a.agy else {}
+    if a.opencode:
+        extra = real_opencode.setup(d, env, BASE_ENV, ROOT, a.model or real_opencode.MODEL)
     save_meta(d, {"id": rid, "root": str(ROOT), "commit": git_head(), "made": now(), "env": env,
                   "project": str(s / "proj"), "procs": [], "cleaned": None, **extra})
     snapshot(d, "launch")
@@ -664,10 +669,33 @@ def pgid(pid):
 
 
 def jobs(d):
-    """The run's processes that aren't the ones it started itself (web, proxy, t3) or theirs:
-    the jobs bullpen left running in the background (a mirror, an auto-accept)."""
-    own = {p["pid"] for p in meta(d)["procs"]}
-    return [pid for pid in marked_pids(d) if pgid(pid) not in own and pid != os.getpid()]
+    """The run's processes that aren't the ones it started itself (web, proxy, t3) or theirs,
+    nor its panes' tmux and what runs in them (a real agent): the jobs bullpen left running in
+    the background (a mirror, an auto-accept)."""
+    m = meta(d)
+    own = {p["pid"] for p in m["procs"]}
+    panes = tmux_server(m)
+    return [pid for pid in marked_pids(d)
+            if pgid(pid) not in own and pid != os.getpid() and not (panes and panes in ancestors(pid))]
+
+
+def tmux_server(m):
+    """The pid of a --agy or --opencode run's tmux server, or None."""
+    sock = m["env"].get("REX_TMUX")
+    if not sock or not Path(sock).exists():
+        return None
+    out = real_agy.tmux(m["env"], "display-message", "-p", "#{pid}").stdout.strip()
+    return int(out) if out.isdigit() else None
+
+
+def ancestors(pid):
+    """pid and the processes it descends from."""
+    found = []
+    while pid and pid not in found:
+        found.append(pid)
+        p = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], text=True, capture_output=True).stdout.strip()
+        pid = int(p) if p.isdigit() else None
+    return found
 
 
 def cmd_settle(a):
@@ -702,13 +730,17 @@ def cmd_doctor(a):
     env, failed = m["env"], []
     check(m["cleaned"] is None, "run", f"{d}" + (f", cleaned up {m['cleaned']}" if m["cleaned"] else ""), failed)
     real = (Path(BASE_ENV.get("HOME", "/")) / ".local" / "state" / "bullpen").resolve()
-    outside = [k for k in real_agy.isolated_paths(m, PATHS) if d / "sandbox" not in Path(env[k]).resolve().parents]
+    outside = [k for k in real_opencode.paths(m, real_agy.isolated_paths(m, PATHS))
+               if d / "sandbox" not in Path(env[k]).resolve().parents]
     check(not outside, "isolation", f"state, settings, home and fakes all under {d / 'sandbox'}"
           if not outside else f"outside the sandbox: {', '.join(outside)}", failed)
     check(Path(env["BULLPEN_STATE"]).resolve() != real and "REX_SESSION" not in env, "not yours",
           f"BULLPEN_STATE isn't {real}, no REX_SESSION", failed)
     fake_rex = Path(env["BULLPEN_REX"]).resolve()
     check(real_agy.rex_ok(m, ROOT, fake_rex), "fake rex", str(fake_rex), failed)
+    if m.get("opencode"):
+        check(bool(m.get("model", "").endswith("-free")), "opencode", f"{m['opencode']} on the free {m.get('model')}",
+              failed)
     stale = stale_builds()
     check(not stale, "build", "bullpen, bullpen web and the fakes are built from the worktree's source as it is"
           if not stale else f"{', '.join(stale)} not built from the source as it is: run `sandbox.py new` again",
@@ -757,6 +789,9 @@ def cmd_cleanup(a):
     if m.get("agy"):
         deleted, left = real_agy.cleanup(d, m, BASE_ENV)
         print(f"agy conversations of the run deleted: {len(deleted)}, left: {len(left)}")
+    if m.get("opencode"):
+        found = real_opencode.cleanup(d, m)
+        print(f"opencode sessions of the run kept in evidence/opencode.db: {len(found)}")
     for proc in m["procs"]:
         kill_group(proc["pid"])
     for pid in marked_pids(d):
@@ -791,8 +826,8 @@ def cmd_cleanup(a):
 
 def cmd_pane(a):
     m = meta(run_dir(a.run))
-    if not m.get("agy"):
-        die("pane is for a run made with --agy")
+    if not (m.get("agy") or m.get("opencode")):
+        die("pane is for a run made with --agy or --opencode")
     print("\n".join(real_agy.panes(m["env"])) if not a.block else real_agy.screen(m["env"], a.block, a.keys), end="\n")
 
 
@@ -803,6 +838,8 @@ def parser():
     new.add_argument("--id")
     new.add_argument("--board", action="store_true")
     new.add_argument("--agy", action="store_true")
+    new.add_argument("--opencode", action="store_true")
+    new.add_argument("--model", help="--opencode: its model, a free one (default " + real_opencode.MODEL + ")")
     sub.add_parser("doctor").add_argument("run")
     b = sub.add_parser("bp")
     b.add_argument("run")

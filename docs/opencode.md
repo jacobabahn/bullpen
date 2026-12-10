@@ -20,11 +20,12 @@ itself, asking only for what its own defaults keep back (`.env` files). Only `--
 opencode` writes it. To have it ask, put your own command in `config.json`, like
 `["opencode", "--standalone"]`.
 
-These are slices 1 to 4 of [the PRD](prd/opencode.md#slices): starting it, its screen,
+These are the five slices of [the PRD](prd/opencode.md#slices): starting it, its screen,
 its prompts, its turn's end and its news; its chat on the page and the desktop app, its
 sub-agents and its working line ([Its chat](#its-chat)); its T3 thread
-([T3](acp.md#opencode-agents)); and sending now, a Rex restart, a handoff and its usage
-limits.
+([T3](acp.md#opencode-agents)); sending now, a Rex restart, a handoff and its usage
+limits; and each of them driven live with a real OpenCode in bullpen's panes
+([What has been tried](#what-has-been-tried)).
 
 ## What has been tried
 
@@ -74,7 +75,8 @@ limits.
   ended at its `idle`, the thread's cursor past it, and the sweep after sent no catch-up.
   What was typed in the thread went to its pane (`send … blk4` in the fake Rex's log), and
   that turn's reply came back in the same run, with no run of the mirror's own. A stop
-  pressed esc twice on its pane (`send-key … escape escape`). A coordinator's turn its news
+  pressed esc twice on its pane (`send-key … escape escape`), which a real OpenCode doesn't
+  take as one (found in slice 5, below). A coordinator's turn its news
   opened was `[bullpen c1] bullpen: news: …`, its run its reply, its `news --wait` started in
   the background and its last words, without the plugin's go-on to start that wait
   (found here, and hidden as Antigravity's is). The fake panes run no OpenCode, so what
@@ -88,9 +90,31 @@ limits.
   Rex brought back bare started again in its session; `handoff` to OpenCode and back in its
   own session, cold when its session ended at a limit; `doctor` on the rule below as
   `rex config check --json` lists it (Rex 1.0.1-preview.1 took the rule, `env` included).
-- Not yet: bullpen itself starting a real OpenCode in a pane, and a Rex restart with the
-  rule. verify-bullpen's sandbox has
-  no real OpenCode yet (slice 5), and only the person's Rex runs here.
+- Live, every path (slice 5): verify-bullpen's runs with a real OpenCode
+  (`sandbox.py new --opencode`, [its map](../.claude/skills/verify-bullpen/features/opencode.md)):
+  bullpen started each agent in a pane of the run's own tmux, the free
+  `opencode/deepseek-v4.1-flash-free`, every folder of OpenCode's the run's. A worker asked a
+  question of several answers, answered by `answer` (`3,1`), and one of one answer,
+  answered from bullpen web's card; committed them; ran `ready`; its OpenCode reviewer asked
+  for the line the brief left out of round 1 (`changes`), which bullpen typed in, and
+  approved round 2. The coordinator (`--news wake`) was woken by its `news --wait` with a
+  task at a prompt, then ready, and started its wait again. `tell --now` said "taken in
+  now" to an idle worker, and "queued" while it ran `sleep 40`, which it took once the
+  command ended, in the same turn. A worker's three sub-agents showed in bullpen web's
+  sidebar and `/api/fleet` with their roles and commands, 3, then 2, then none. T3 had a
+  thread for each agent and a send for each turn (its start, each review round, the
+  hand-back, the coordinator's news); attaching replayed a worker's turns; typing in its
+  thread reached its pane and came back as its reply.
+- Found live and fixed (slice 5): `resume`, `handoff` back to OpenCode and `up` after a Rex
+  restart started it in its own session, which OpenCode opened with the message left in its
+  box, unsent ([How it's started](#how-its-started)): bullpen now presses Enter on it, and
+  each of the three took its message and went on. A stop from T3 pressed Escape twice at
+  once, which interrupted nothing; it now presses one, waits for the footer to say `esc again
+  to interrupt`, and presses another: the command failed, the turn's `idle` said
+  `interrupted`, and T3 had _Interrupted._ and `cancelled`.
+- Not yet: Rex itself (its `blocked` events from OpenCode's own status, and the detect
+  rule after a real restart), as only the person's Rex runs here; and the chief and tours
+  on OpenCode, which come later.
 
 ## How it's started
 
@@ -103,7 +127,10 @@ limits.
   OpenCode's free models refuse a session whose ID ends them with `fff` (`Free usage limit
   reached`, every time), and take the same ID ending `ffe`. Seen 2026-12-09.
 - Its first message is `--prompt`. A coordinator's carries its guide, as OpenCode takes no
-  file for one.
+  file for one. OpenCode sends it by itself only in a session `--session` makes; in one it
+  goes on (`resume`, a handoff back, `up` after a Rex restart), its terminal UI opens with the
+  message in its box, unsent. So there bullpen presses Enter once its box shows it (again
+  after 3 seconds if it's still there), for up to 30 seconds (`cli/src/opencode_prompt.rs`).
 - `--standalone` is added where the command has neither it nor `--server`: each agent runs
   its own OpenCode server, not the background service it would share otherwise, and none
   of yours is touched.
@@ -132,7 +159,7 @@ limits.
 | Sub-agents (the page, the board, its capsule) | Its `subagent` calls and their child sessions ([Sub-agents](subagents.md#an-opencode-worker)). |
 | The working line | What its screen says it does, for as long as its session says its turn has run. |
 | Answering the chief | A coordinator's answer is read from its session. |
-| T3 (`bullpen acp`) | A thread for each worker and coordinator, a run per turn from its plugin's turn start, typing with Enter, a stop by esc twice ([T3](acp.md#opencode-agents)). |
+| T3 (`bullpen acp`) | A thread for each worker and coordinator, a run per turn from its plugin's turn start, typing with Enter, a stop by Escape and, once that armed it, Escape again ([T3](acp.md#opencode-agents)). |
 | A Rex restart | With a detect rule in your Rex config ([A Rex restart](#a-rex-restart)); without one, `up` starts a coordinator again in its session, and `resume` a worker. `doctor` says when it's missing. |
 | `handoff` | To and from OpenCode, in its own session when it had one ([Handoff](handoff.md)). |
 | Its usage limits | Read from its session, held by its model and continued after `retryAfterMs` ([Usage limit: OpenCode's limits](usage-limit.md#opencodes-limits)). |
@@ -226,7 +253,8 @@ Only for an agent recorded as OpenCode (`cli/src/screen/opencode.rs`):
   agent and model (`Build auto · …`). What's typed is the lines above that; its
   placeholder (`Ask anything…`) is nothing typed.
 - **A turn running**: the footer under the rule says `esc interrupt` (or `esc again to
-  interrupt`); idle otherwise.
+  interrupt`, once an Escape armed its interrupt: only a second Escape after that stops it,
+  and two pressed at once stop nothing); idle otherwise.
 - **A shell of its running**: the footer counts it (`↓ 1 shell`). Its sub-agents don't count.
 - **Menus**, which take the box's place: a question (`Questions` and its numbered options,
   `enter submit`), one of several answers (`[ ]` and `[✓]`, `enter toggle`) and a

@@ -62,6 +62,7 @@ ROWS = [
     ("tests/lexers.py", [], []),
     (".claude/skills/", [], []),
     (".claude/skills/verify-bullpen/scripts/real_agy.py", ["test_verify_agy"], []),
+    (".claude/skills/verify-bullpen/scripts/real_opencode.py", ["test_verify_opencode"], []),
     ("tests/test_*.py", [], []),  # itself, and what imports it
     # read by test_docs, and by the modules that name one in quotes
     ("docs/", [], []),
@@ -77,7 +78,8 @@ OWN_WORKSPACES = ("desktop/",)
 FEATURES = ".claude/skills/verify-bullpen/features/"
 MAPS = [("cli/", "task-lifecycle.md"), ("cli/src/acp/", "t3-acp.md"), ("board/", "board.md"), ("web/", "web.md"),
         ("cli/src/agy_", "agy.md"), ("cli/src/screen/agy", "agy.md"), ("cli/src/chief/agy", "agy.md"),
-        ("core/src/chat/agy", "agy.md")]
+        ("core/src/chat/agy", "agy.md"), ("cli/src/opencode", "opencode.md"), ("cli/src/screen/opencode", "opencode.md"),
+        ("cli/src/limit_opencode", "opencode.md"), ("core/src/chat/opencode", "opencode.md")]
 
 
 def maps(paths):

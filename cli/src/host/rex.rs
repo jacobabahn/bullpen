@@ -3,7 +3,9 @@
 //! status record of its program (`screen/`); messages are typed into it. Rex's own
 //! commands are `crate::rex`'s. Rex says an Antigravity agent works as long as a command of
 //! its own runs in the background, its wait for news too, so its turn and its state are its
-//! screen's while Rex says that (`agy_turn`).
+//! screen's while Rex says that (`agy_turn`). An OpenCode agent is stopped by an Escape and,
+//! once its screen says that armed its interrupt (or `ARMING` on), another: two pressed at once
+//! interrupt nothing (docs/opencode.md, Reading its screen).
 
 use super::steer::{Ask, Now};
 use super::{Agent, Hold, Host, Running, Sent, State, Turn, SETTLE};
@@ -21,6 +23,7 @@ use std::time::{Duration, Instant};
 
 /// How long a menu may take to show an arrow that was pressed.
 const MOVES: Duration = Duration::from_millis(1500);
+const ARMING: Duration = Duration::from_secs(2);
 
 pub struct Rex;
 
@@ -156,7 +159,9 @@ impl Host for Rex {
         argv: &[String],
         role: &str,
     ) -> Res<(Agent, &'static str)> {
+        let held = crate::opencode_prompt::held(argv);
         let (block, at) = crate::panes::place(repo, t, within, label, argv, role, true, false)?;
+        crate::opencode_prompt::send(held, within, &block)?;
         Ok((Agent::on_rex(within, &block), at))
     }
 
@@ -204,14 +209,19 @@ impl Host for Rex {
     }
 
     fn interrupt(&self, a: &Agent) -> Res<()> {
-        let presses = match a.kind {
-            AgentKind::OpenCode => 2,
-            AgentKind::Claude | AgentKind::Agy => 1,
-        };
-        match rex::press(&a.within, &a.id, &vec!["escape".into(); presses])? {
+        let escape = || match rex::press(&a.within, &a.id, &["escape".into()])? {
             Some(why) => fail(format!("Escape wasn't pressed: {why}")),
             None => Ok(()),
+        };
+        escape()?;
+        if a.kind != AgentKind::OpenCode {
+            return Ok(());
         }
+        let from = Instant::now();
+        while from.elapsed() < ARMING && !opencode::interrupt_armed(&box_screen(a)?) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        escape()
     }
 
     fn read(&self, a: &Agent) -> Res<String> {

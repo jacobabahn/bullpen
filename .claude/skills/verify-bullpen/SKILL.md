@@ -30,14 +30,20 @@ and `bullpen web`. A verification run touches none of it:
   gives it), their T3 Code or its `~/.t3`. No `tailscale serve`, ever: the run's page is reached
   through its own proxy on a free 127.0.0.1 port.
 - **Never the real Rex.** Only the fake `rex` in the run. No scratch Rex server, no `rex` command.
-- **Never a real agent**, but in a run made with `new --agy`. The run's `PATH` starts with its
-  fakes, where `claude` and `agy` refuse and say so (logged to `sandbox/fake/refused.log`, and
-  `doctor` fails on it). A journey that needs a Claude Code agent to answer isn't verifiable
-  here: say so. One that needs Antigravity's runs with `--agy` ([features/agy.md](features/agy.md)):
+- **Never a real agent**, but in a run made with `new --agy` or `new --opencode`. The run's
+  `PATH` starts with its fakes, where `claude` and `agy` refuse and say so (logged to
+  `sandbox/fake/refused.log`, and `doctor` fails on it). A journey that needs a Claude Code
+  agent to answer isn't verifiable here: say so. One that needs Antigravity's runs with `--agy`
+  ([features/agy.md](features/agy.md)):
   its `agy` is the real one, with the person's HOME for its login and its conversations in
   their `~/.gemini/antigravity-cli` (every other path stays the run's), and its panes are
   windows of a tmux of the run's own (`scripts/tmux_rex.py`, over the fake `rex`), not a Rex.
   It costs the person's quota: use it only to verify Antigravity, and keep briefs tiny.
+  One that needs OpenCode's runs with `--opencode` ([features/opencode.md](features/opencode.md)):
+  the person's `opencode` binary on a free model that needs no login, with its config, data,
+  state, cache, temporary and socket folders and its sessions' database all the run's
+  (`scripts/real_opencode.py`), in panes of the run's tmux as for `--agy`. Nothing of the
+  person's OpenCode is used: not their config, login, sessions or background service.
 - **Never the main checkout** (`~/dev/bullpen`): it is the bullpen that runs you. `sandbox.py new`
   refuses anything but a git worktree. It always verifies the checkout it lives in, so to try
   the code before your change, make a detached worktree at the merge-base, copy this skill's
@@ -58,7 +64,8 @@ From the worktree's root:
 ```sh
 S=.claude/skills/verify-bullpen/scripts/sandbox.py
 export BULLPEN_VERIFY_DIR=/tmp/bv-$USER   # optional: default /tmp/bullpen-verify; a short path
-R=$($S new)            # add --board to drive the board too (it builds bullpen-board); --agy: a real agy
+R=$($S new)            # add --board to drive the board too (it builds bullpen-board); --agy: a real agy;
+                       # --opencode [--model opencode/...-free]: a real opencode
 ```
 
 `new` builds bullpen, bullpen web and the fakes as `tests/run.py` does (nothing is built if they
@@ -96,7 +103,7 @@ Exit 1 on any `FAIL`: don't drive a run that fails it.
 | --- | --- |
 | `$S bp $R [--cwd DIR] [--stdin FILE] -- ARGS` | `bullpen ARGS` in the project (or DIR, such as a task's worktree), as the person types it; logged to `evidence/commands.jsonl` with its exit, stdout and stderr |
 | `$S run $R [--cwd DIR] -- CMD` | any other command in the run's environment: a worker's `git commit` in its worktree |
-| `$S settle $R` | wait until bullpen's background jobs (a mirror, an accept, a start) are done, rather than sleeping |
+| `$S settle $R` | wait until bullpen's background jobs (a mirror, an accept, a start) are done, rather than sleeping; a real agent in the run's tmux isn't one |
 | `$S web $R start` | `bullpen web` on the run's socket, and the stand-in for `tailscale serve` on a free port: prints the page's address |
 | `$S browser $R -- STEPS` | the page in headless Chromium: `goto:`, `click:`, `fill:`, `press:`, `wait:`, `gone:`, `waittext:`, `text:NAME=SEL`, `fetch:NAME=PATH` (run it with no steps for the list); each run is a fresh page |
 | `$S board $R [--size 60x30] -- KEYS` | `bullpen board` in a terminal of its own: presses each key (`s`, `d`, `y`, `<enter>`, `<down>`, `<esc>`, `<wait:2>`), then prints the screen |
@@ -104,7 +111,7 @@ Exit 1 on any `FAIL`: don't drive a run that fails it.
 | `$S acp $R [--session S] [--cancel-after N] [--answer C] -- TEXT` | `bullpen acp` as T3 runs it: a session, then TEXT typed in its thread, held open until its run ends (or stopped after N seconds, as T3's stop; with `--answer`, a question it asks answered with choice C, as the person's press); logged to `evidence/acp.jsonl` |
 | `$S save $R NAME PATH` | copy a file of the sandbox (relative to `sandbox/`) into `evidence/NAME` |
 | `$S procs $R [--save NAME]` | the run's processes and the TCP ports they listen on |
-| `$S pane $R [BLOCK [KEYS]]` | `--agy` runs: the panes, or one's screen (after pressing tmux KEYS), as the person sees it |
+| `$S pane $R [BLOCK [KEYS]]` | `--agy` and `--opencode` runs: the panes, or one's screen (after pressing tmux KEYS), as the person sees it |
 
 Handles, not positions: the page's actions are `[data-act=drop]`, `[data-act=start]`,
 `[data-act=accept]`, the question's `[data-confirm=yes]`, a task's view `#proj/BP-1`; the board's
@@ -142,7 +149,9 @@ $S cleanup $R
 Saves `procs-before-cleanup.json`, stops every process group the run started and then every
 process left carrying its `BULLPEN_VERIFY_RUN` mark, removes `sandbox/`, and saves
 `procs-after-cleanup.json`; a `--agy` run first stops its tmux and deletes its own `agy`
-conversations (`evidence/agy-conversations.json` says which; copies in `evidence/agy/`). It
+conversations (`evidence/agy-conversations.json` says which; copies in `evidence/agy/`), and a
+`--opencode` run first stops its tmux and keeps its database (`evidence/opencode.db`, its
+sessions in `opencode-sessions.json`) and OpenCode's log. It
 prints how many of the run's processes and ports are left (exit 1 unless both are 0), the ports
 anyone on the machine listens on now that weren't at launch (with their owners, so another
 session's are told apart), and the evidence files kept. Run it after every run, a failed one
@@ -153,12 +162,12 @@ proof.
 
 - `scripts/sandbox.py`: every command above; `$S --help` lists them.
 - `scripts/browser.js`: the browser steps, run by `sandbox.py browser` (not by hand).
-- `scripts/real_agy.py` and `scripts/tmux_rex.py`: a `--agy` run's real `agy` and its panes in
-  tmux, used by `sandbox.py` (not by hand).
+- `scripts/real_agy.py`, `scripts/real_opencode.py` and `scripts/tmux_rex.py`: a `--agy` or
+  `--opencode` run's real agent and its panes in tmux, used by `sandbox.py` (not by hand).
 
 They have no dependency beyond the repo's own: Python 3, node and playwright-core for the page,
-tmux for `--agy`, and `lsof` for the ports. `procs` reads `/proc` on Linux and `ps -E` on a Mac
-(the Mac side is unproven).
+tmux for `--agy` and `--opencode`, and `lsof` for the ports. `procs` reads `/proc` on Linux
+and `ps -E` on a Mac (the Mac side is unproven).
 
 ## Keeping it honest
 

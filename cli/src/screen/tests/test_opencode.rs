@@ -53,6 +53,14 @@ fn a_turn_runs_while_its_footer_says_esc_interrupts() {
 }
 
 #[test]
+fn one_escape_arms_its_interrupt_and_its_footer_says_so() {
+    assert!(interrupt_armed(&input("opencode_esc_again.txt")));
+    for name in ["opencode_working_shell", "opencode_steered", "opencode_idle"] {
+        assert!(!interrupt_armed(&input(&format!("{name}.txt"))), "{name}");
+    }
+}
+
+#[test]
 fn its_shells_are_counted_and_its_sub_agents_are_not() {
     assert!(shell_running(&input("opencode_working_shell.txt")));
     assert!(shell_running(&input("opencode_esc_again.txt")));

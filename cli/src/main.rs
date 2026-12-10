@@ -64,6 +64,7 @@ mod news;
 mod notes;
 mod notifications;
 mod opencode_plugin;
+mod opencode_prompt;
 mod overlap;
 mod panes;
 mod persons;

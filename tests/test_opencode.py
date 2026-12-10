@@ -204,6 +204,25 @@ class OpenCodeTest(BullpenTest):
         self.assertNotIn("--resume", argv)
         self.assertNotIn("--continue", argv)
 
+    def enters(self, block):
+        return [c for c in self.rex_calls() if c[0] == "send-key" and block in c and c[-1] == "enter"]
+
+    def test_resume_presses_enter_on_its_message_which_opencode_leaves_in_its_box(self):
+        first = next_block(self.fake)
+        tid = self.start_task()
+        self.assertEqual(self.enters(first), [], "a new session sends its --prompt itself")
+        t = self.show(tid)
+        write_session(self.tmp, t["chat"], [("user", ms_now() - 60_000, {"text": "Go."}),
+                                            ("idle", ms_now() - 50_000, {"outcome": "succeeded"})])
+        (self.fake / "alive" / t["block"]).unlink()
+        self.bp("_gone", t["block"])
+        block = next_block(self.fake)
+        (self.fake / f"screen_{block}").write_text(screen("opencode_idle_draft.txt"), newline="")
+        (self.fake / f"on_enter_{block}").write_text(screen("opencode_idle.txt"), newline="")
+        self.bp("resume", tid)
+        self.assertEqual(self.show(tid)["block"], block)
+        self.assertEqual(self.enters(block), [["send-key", "-s", "session:1", "-b", block, "enter"]])
+
     def test_a_model_goes_to_its_config_and_claudes_names_never_reach_it(self):
         self.bp("config", "--worker-model", "opus")
         tid = self.start_task()
@@ -314,6 +333,12 @@ class OpenCodePromptsTest(BullpenTest):
         out = self.bp("tell", self.tid, "hello", ok=False)
         self.assertNotEqual(out.returncode, 0)
         self.assertEqual(self.sent(), [])
+
+
+def next_block(fake):
+    """The block the fake Rex makes next."""
+    reg = fake / "reg.json"
+    return f"blk{len(json.loads(reg.read_text())['blocks']) + 1 if reg.exists() else 1}"
 
 
 def ms_now():
@@ -487,6 +512,19 @@ class OpenCodeRestartTest(BullpenTest):
         self.assertIn("--standalone", again)
         cfg = json.loads(self.bp("config", "--json").stdout)
         self.assertEqual((cfg["coordinators"][0]["chat"], cfg["coordinators"][0]["agent"]), (session, "opencode"))
+
+    def test_a_coordinator_started_again_in_its_session_has_its_message_sent(self):
+        self.bp("config", "--agent", "opencode")
+        self.bp("up")
+        first = self.runs()[-1]
+        write_session(self.tmp, first[first.index("--session") + 1], [("user", ms_now() - 60_000, {"text": "Go."})])
+        (self.fake / "shell_blk1").write_text("")
+        block = next_block(self.fake)
+        (self.fake / f"screen_{block}").write_text(screen("opencode_idle_draft.txt"), newline="")
+        (self.fake / f"on_enter_{block}").write_text(screen("opencode_idle.txt"), newline="")
+        self.bp("up")
+        enters = [c for c in self.rex_calls() if c[0] == "send-key" and c[-1] == "enter"]
+        self.assertEqual(enters, [["send-key", "-s", "session:1", "-b", block, "enter"]])
 
     def test_handoff_to_opencode_and_back_resumes_its_own_session(self):
         self.env["CLAUDE_CONFIG_DIR"] = str(self.tmp / "claude")

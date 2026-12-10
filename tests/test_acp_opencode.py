@@ -9,10 +9,11 @@ import subprocess
 import threading
 from pathlib import Path
 
-from support import setUpModule, tearDownModule  # noqa: F401
-from test_acp import AcpTest
+from support import ROOT, setUpModule, tearDownModule  # noqa: F401
+from test_acp import Acp, AcpTest, untraced
 
 AT = 1796850812000
+SCREENS = ROOT / "cli" / "src" / "screen" / "tests" / "input"
 TABLES = """
 CREATE TABLE IF NOT EXISTS session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT NOT NULL,
   title TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
@@ -131,3 +132,25 @@ class OpenCodeMirrorTest(AcpTest):
         self.session(c["chat"], woke(10, "shell", "bullpen · BP-1 is ready"), step(11, shell("bullpen show BP-1")))
         self.turn_began(self.repo, "bullpen-news-wake", c["block"], c["chat"])
         self.assertEqual(self.sends()[before:], ["[bullpen c1] bullpen: BP-1 is ready"])
+
+    @untraced("it stops a run as the person, with no mirror job")
+    def test_a_stop_presses_escape_then_again_once_its_screen_says_that_armed_it(self):
+        """Two Escapes at once interrupt nothing: the first arms its interrupt (`esc again to
+        interrupt`), and only a second after that interrupts."""
+        tid, blk, _, chat = self.opencode_worker()
+        self.session(chat, typed(10, "Coordinator: go"), step(11, text("Going.")), idle(12))
+        acp = Acp(self)
+        sid = acp.attached(tid)
+        (self.fake / f"screen_{blk}").write_text((SCREENS / "opencode_working_shell.txt").read_text(), newline="")
+        (self.fake / f"on_escape_{blk}").write_text((SCREENS / "opencode_esc_again.txt").read_text(), newline="")
+        self.session(chat, typed(20, "a long one"), step(21, shell("sleep 60")))
+        n = acp.prompt(sid, f"[bullpen {tid}] you, in Rex: a long one")
+        acp.notify("session/cancel", {"sessionId": sid})
+        escape = lambda: [c for c in self.rex_calls() if c[0] == "send-key" and "escape" in c]  # noqa: E731
+        self.until(lambda: len(escape()) == 2, "Escape pressed twice")
+        self.assertEqual(escape(), [["send-key", "-s", "session:1", "-b", blk, "escape"]] * 2)
+        self.assertFalse((self.fake / f"on_escape_{blk}").exists(), "the second came once the first armed it")
+        self.session(chat, (22, "idle", {"outcome": "interrupted"}, []))
+        _, done = acp.answer(n)
+        self.assertEqual(done["result"]["stopReason"], "cancelled")
+        acp.close()

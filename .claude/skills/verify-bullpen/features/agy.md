@@ -73,7 +73,8 @@ Preconditions:
   `chief-waits/c2.json` gets the question, the run's news log has `c2 answered the chief:
   ...`, and the chief's pane says `proj (c2) answered:`.
 - **Web (`agy-web`).** A worker told to start three sub-agents with `invoke_subagent`.
-  `$S browser $R -- 'goto:proj/BP-5' 'waittext:body=Gamma Runner' 'fetch:fleet=/api/fleet'`;
+  `$S browser $R -- 'goto:proj/BP-5' 'click:[data-agents="proj/BP-5"]' 'waittext:body=Gamma Runner'
+  'fetch:fleet=/api/fleet'` (the sidebar's badge opens them);
   the task's `agents` list in `fleet.json` goes 3, 2, 1, 0 as they report.
 - **T3 (`agy-t3`).** `fake/t3.log` has a `thread start` per agent and a `thread send` per
   turn (`[bullpen review BP-2: round 1]`, `[bullpen c2] chief: ...`). `$S acp $R --

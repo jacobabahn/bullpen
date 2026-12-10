@@ -71,7 +71,7 @@ def isolated_paths(m, paths):
 
 
 def rex_ok(m, root, rex):
-    if m.get("agy"):
+    if m.get("agy") or m.get("opencode"):
         return rex == (SKILL / "tmux_rex.py").resolve()
     return rex == (root / "target" / "fake-rex").resolve()
 
