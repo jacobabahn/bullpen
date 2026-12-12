@@ -79,12 +79,11 @@ pub fn soon() {
 
 pub const PROJECT: &str = "bullpen's chief";
 
+const PROJECT_THERE: [&str; 2] = ["ProjectAlreadyExistsError", "An active project already exists"];
+
 pub fn project(repo: &Repo) -> Result<(), String> {
     let root = repo.root_str();
-    match super::t3::ran(&["project", "add", &root, "--title", PROJECT]) {
-        Err(e) if !e.contains("already exists") => Err(e),
-        _ => Ok(()),
-    }
+    super::t3::ran_unless(&["project", "add", &root, "--title", PROJECT], &PROJECT_THERE)
 }
 
 pub fn its_pane(block: &str) -> bool {

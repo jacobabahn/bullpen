@@ -90,6 +90,27 @@ class ClaudeChiefTest(ChiefTest):
         self.assertEqual(len(self.chief_starts()), 2, "a project there already is no matter")
         self.assertEqual(self.entry()["thread"], "thread-2")
 
+    def test_a_thread_start_that_failed_once_its_project_was_made_is_retried(self):
+        """T3 prints a project there already as an error and then its stack, all on stdout."""
+        (self.fake / "t3_start_fails").write_text("")
+        self.chief()
+        self.assertEqual(json.loads((self.fake / "t3_projects.json").read_text()), [str(self.folder())])
+        self.assertEqual(len(self.chief_starts()), 1)
+        self.assertNotIn("thread", self.entry() if (self.folder() / "t3.json").exists() else {})
+        (self.fake / "t3_start_fails").unlink()
+        self.bp("_mirror", "--all")
+        self.assertEqual(len(self.chief_starts()), 2)
+        self.assertEqual(self.entry()["thread"], "thread-1")
+        self.assertNotIn("its project wasn't made", (self.folder() / "t3.log").read_text())
+
+    def test_another_project_error_leaves_it_without_a_thread_and_says_so(self):
+        (self.fake / "t3_project_broke").write_text("PersistenceSqlError: database is locked")
+        self.chief()
+        self.bp("_mirror", "--all")
+        self.assertEqual(self.chief_starts(), [])
+        self.assertIn("No thread for chief: its project wasn't made: `t3` failed (1)",
+                      (self.folder() / "t3.log").read_text())
+
     def test_it_gets_a_thread_as_it_starts_and_its_news_its_turns_and_a_catch_up_reach_it(self):
         blk = self.chief()
         [start] = self.chief_starts()

@@ -58,13 +58,26 @@ pub fn run(args: &[&str]) -> Option<String> {
 }
 
 pub fn ran(args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new(program().ok_or("no `t3` found")?);
-    cmd.args(args);
-    let done = bullpen_core::proc::quiet(cmd, T3_TIMEOUT).map_err(|e| e.to_string())?;
+    let done = call(args)?;
     match done.ok() {
         true => Ok(done.stdout),
         false => Err(failure(&done)),
     }
+}
+
+pub fn ran_unless(args: &[&str], fine: &[&str]) -> Result<(), String> {
+    let done = call(args)?;
+    let said = |f: &&str| done.stdout.contains(f) || done.stderr.contains(f);
+    match done.ok() || fine.iter().any(said) {
+        true => Ok(()),
+        false => Err(failure(&done)),
+    }
+}
+
+fn call(args: &[&str]) -> Result<bullpen_core::proc::Done, String> {
+    let mut cmd = Command::new(program().ok_or("no `t3` found")?);
+    cmd.args(args);
+    bullpen_core::proc::quiet(cmd, T3_TIMEOUT).map_err(|e| e.to_string())
 }
 
 fn failure(done: &bullpen_core::proc::Done) -> String {

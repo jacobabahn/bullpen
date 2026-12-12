@@ -292,7 +292,9 @@ A repository's own setting never shows the chief, as the chief isn't any reposit
   switch was on, the next time bullpen sees T3 back. T3 starts a thread only in one of its
   projects or a git repository's, and the chief's folder (`~/.local/state/bullpen/chief`)
   is in neither, so bullpen first makes that folder a T3 project, `bullpen's chief` (`t3
-  project add`; one there already is fine). If that fails, the chief's `t3.log` says why.
+  project add`; one there already is fine: T3 says so in `ProjectAlreadyExistsError`, above
+  its stack, so bullpen looks for that in all T3 printed, not its last line). If that
+  fails, the chief's `t3.log` says why.
 - **Its turns** show as a worker's do, a run each, for a Claude Code chief and an
   Antigravity one: its news (`[bullpen chief] bullpen: BP-3 is ready`), what you typed to
   it in Rex or with `chief tell`, a coordinator's answer, a turn nothing typed started

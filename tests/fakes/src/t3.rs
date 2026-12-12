@@ -12,11 +12,14 @@
 //! its status `queued`, no `activeRunId`), as a busy T3 holds it, and a settle cancels
 //! the runs still queued (`cancelled`);
 //! `project add PATH` makes PATH a project (kept in t3_projects.json; one there already
-//! fails, as T3's does), and `thread start` fails, as T3's does, for a folder in no
-//! project and no git repository;
+//! fails, as T3's does: its error and then its stack, all on stdout), and with
+//! `t3_project_broke` it fails so with that file's error instead; `thread start` fails, as
+//! T3's does, for a folder in no project and no git repository, and with `t3_start_fails`;
 //! `serve` is T3's server, for the commands bullpen sends over its RPC (t3_serve.rs).
 
-use bullpen_fakes::{append, broke, dumps, exit_msg, fake_dir, finish, print, read_json, read_text, Res};
+use bullpen_fakes::{
+    append, broke, dumps, exit_code, exit_msg, fake_dir, finish, print, read_json, read_text, Fail, Res,
+};
 use serde_json::json;
 use std::path::Path;
 
@@ -42,6 +45,9 @@ fn run(argv: &[String]) -> Res<()> {
         ["project", "add"] => project_add(&d, &argv[2..])?,
         ["thread", "start"] => {
             let at = argv.get(2).map_or("", String::as_str);
+            if d.join("t3_start_fails").exists() {
+                return Err(exit_msg("Provider session failed to start."));
+            }
             if !in_a_project(&d, at) {
                 return Err(exit_msg(&format!(
                     "No T3 Code project matches '{at}'. Pass a project id or a path inside a project."
@@ -78,18 +84,31 @@ fn run(argv: &[String]) -> Res<()> {
 fn project_add(d: &Path, args: &[String]) -> Res<()> {
     let flag = |i: usize| args[i].starts_with("--") || (i > 0 && args[i - 1].starts_with("--"));
     let path = (0..args.len()).find(|&i| !flag(i)).map_or("", |i| args[i].as_str());
+    if let Ok(error) = read_text(&d.join("t3_project_broke")) {
+        return Err(t3_error(error.trim()));
+    }
     let file = d.join("t3_projects.json");
     let mut projects = read_json(&file).unwrap_or(json!([]));
     let all = projects
         .as_array_mut()
         .ok_or_else(|| broke("t3_projects.json isn't a list"))?;
     if all.iter().any(|p| p == path) {
-        return Err(exit_msg(&format!("An active project already exists for '{path}'.")));
+        return Err(t3_error(&format!(
+            "ProjectAlreadyExistsError: An active project already exists for '{path}'."
+        )));
     }
     all.push(json!(path));
     std::fs::write(&file, dumps(&projects)).map_err(|e| broke(&e.to_string()))?;
     print(&format!("Added project {path}."));
     Ok(())
+}
+
+fn t3_error(error: &str) -> Fail {
+    print(&format!("ERROR (#2): {error}"));
+    for frame in ["projectAddMutation", "runProjectMutation (definition)"] {
+        print(&format!("    at {frame} (file:///t3/dist/binCli.mjs:1:1)"));
+    }
+    exit_code(1)
 }
 
 fn in_a_project(d: &Path, path: &str) -> bool {
