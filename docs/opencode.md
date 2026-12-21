@@ -274,7 +274,8 @@ Only for an agent recorded as OpenCode (`cli/src/screen/opencode.rs`):
 ## Bullpen's plugin
 
 `.opencode/plugins/bullpen.js`, in a worker's worktree and, with `news` at `wake`, in the
-repository's root, which OpenCode loads from the folder it starts in. Bullpen writes it
+repository's root, which OpenCode loads from the folder it starts in. The separate
+[OpenCode Desktop](opencode-desktop.md) window plugin is not this server plugin. Bullpen writes it
 from `cli/src/opencode_plugin.js` with the commands to run in it, under names of their
 own (`bullpen-worker-stop`, `bullpen-news-wake`), and it runs nothing else:
 

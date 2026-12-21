@@ -1,0 +1,7 @@
+id = "bullpen-desktop"
+name = "Bullpen"
+version = "0.0.1"
+contract = "1.22"
+description = "Bullpen's fleet, chats, review and drafts in a native OpenCode Desktop window."
+entry = "init.ts"
+capabilities = ["network", "embeds"]

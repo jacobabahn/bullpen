@@ -1,0 +1,14 @@
+{
+  "name": "bullpen-desktop",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Bullpen's opt-in OpenCode Desktop GUI plugin (contract 1.22).",
+  "scripts": {
+    "test": "node --test tests/",
+    "typecheck": "tsc -p gui/tsconfig.json"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.6.6",
+    "typescript": "5.9.3"
+  }
+}

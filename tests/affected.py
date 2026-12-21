@@ -73,6 +73,7 @@ ROWS = [
     ("desktop/", [], []),
     ("opencode-desktop/", [], []),
     ("ios/", [], []),
+    ("opencode-desktop/", [], []),
 ]
 OWN_WORKSPACES = ("desktop/",)
 

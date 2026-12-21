@@ -20,6 +20,7 @@ LONGEST = 1000
 LONG_FILES = {
     "Cargo.lock": "cargo writes it",
     "desktop/Cargo.lock": "cargo writes it",
+    "opencode-desktop/package-lock.json": "npm writes it",
     "docs/web.md": "the one page on bullpen web, as people read it; split it by topic when it grows",
 }
 PROSE_WIDTH = 100
