@@ -80,6 +80,36 @@ there. A test that waits for a stream to stay silent listens to several streams 
 (`BULLPEN_SETTLE_WAIT`, the seconds a waiter's batch settles; `BULLPEN_T3_START_WAIT`, the
 seconds the T3 mirror waits for a started worker's first turn).
 
+## Handoffs with Tear
+
+[Tear](https://github.com/anomalyco/tear) chooses sequences of actions against the built
+command line. Each trial in `tests/test_tear.py` starts with a worker, a coordinator on
+Claude Code and news by `wake`, in the same temporary project with fake Rex as above.
+The Python suite always runs one sequence: the worker finishes while a graceful handoff
+waits for its note, the split fails, a retry succeeds, and a late worker event arrives
+after acceptance. The coordinator reads the completion once, even across a handoff back.
+
+For more sequences, run from the worktree root with Node 18+ and npm:
+
+```sh
+python3 tests/run.py test_tear.TearTest  # build and run the fixed sequence
+npx --yes @anomaly/tear@0.4.0 test --host 'python3 tests/test_tear.py' --seed 1 --runs 50
+```
+
+`begin-graceful` leaves a real `handoff` process waiting for `handoff.md`. Tear can
+finish the task, accept it or read news before `handoff` or `fail-split` releases it.
+Without a pending request those actions do a cold handoff. The model checks the live
+pane, agent and wake hook, task ownership and status, news cursor and unread completion
+after each step. Tear chooses the order at these boundaries; the OS schedules the processes.
+
+On failure Tear shrinks the sequence and prints a `tpbt1_…` token. Replace the seed and
+run count with `--replay TOKEN --twice` to compare two replays. For example, this one
+step exposed the lost wake hook before `d6aa2f8` and passes with the fix:
+
+```sh
+npx --yes @anomaly/tear@0.4.0 test --host 'python3 tests/test_tear.py' --replay tpbt1_VFBCVAEBsxiADk5zZUMBAAEFAAAAAGjb4gk --twice
+```
+
 ## The page's checks
 
 bullpen web's page (docs/web.md) is checked in headless Chromium, by `tests/page/`: its own
