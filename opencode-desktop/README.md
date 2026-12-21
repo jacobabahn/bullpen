@@ -87,7 +87,7 @@ temporary package and run the same checks there from the repository root:
 ```sh
 S=$(mktemp -d /tmp/bp-desktop-combined-XXXXXX)
 mkdir -p "$S/gui" "$S/tests"
-cp opencode-desktop/package.json opencode-desktop/package-lock.json "$S/"
+cp opencode-desktop/package.json opencode-desktop/package-lock.json opencode-desktop/.gitignore "$S/"
 cp opencode-desktop/gui/init.ts opencode-desktop/gui/plugin.toml opencode-desktop/gui/tsconfig.json "$S/gui/"
 cp opencode-desktop/tests/m4-* "$S/tests/"
 for n in 399 400 401; do
