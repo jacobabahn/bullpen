@@ -71,6 +71,7 @@ ROWS = [
     ("README.md", [], []),
     ("rustfmt.toml", ["test_format"], []),
     ("desktop/", [], []),
+    ("opencode-desktop/", [], []),
     ("ios/", [], []),
 ]
 OWN_WORKSPACES = ("desktop/",)
