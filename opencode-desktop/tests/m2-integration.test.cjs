@@ -33,9 +33,12 @@ function compile(name, sourcePath) {
   fs.writeFileSync(path.join(scratch, name + ".js"), out.outputText)
 }
 compile("shared", shared)
-compile("chat-wire", path.join(gui, "chat-wire.ts"))
-compile("chat-render", path.join(gui, "chat-render.ts"))
-compile("chat", path.join(gui, "chat.ts"))
+for (const name of fs
+  .readdirSync(gui)
+  .filter((file) => /^chat(?:-.*)?\.ts$/.test(file))
+  .sort()) {
+  compile(name.replace(/\.ts$/, ""), path.join(gui, name))
+}
 
 function makeUi() {
   const normalize = (children) => {

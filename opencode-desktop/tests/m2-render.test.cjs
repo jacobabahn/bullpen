@@ -47,30 +47,48 @@ function makeUi() {
 }
 
 const ts = findTypescript()
-const sourcePath = path.join(__dirname, "..", "gui", "chat-render.ts")
-const source = fs.readFileSync(sourcePath, "utf8")
-const js = ts.transpileModule(source, {
-  compilerOptions: {
-    target: ts.ScriptTarget.ES2021,
-    module: ts.ModuleKind.CommonJS,
-    esModuleInterop: true,
-  },
-}).outputText
+const os = require("node:os")
+const guiDir = path.join(__dirname, "..", "gui")
+const renderFiles = fs
+  .readdirSync(guiDir)
+  .filter((name) => /^chat-render(?:-.*)?\.ts$/.test(name))
+  .sort()
+const source = renderFiles.map((name) => fs.readFileSync(path.join(guiDir, name), "utf8")).join("\n")
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "bullpen-m2-render-"))
+for (const name of renderFiles) {
+  const out = ts.transpileModule(fs.readFileSync(path.join(guiDir, name), "utf8"), {
+    fileName: name,
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2021,
+      module: ts.ModuleKind.CommonJS,
+      esModuleInterop: true,
+    },
+  }).outputText
+  fs.writeFileSync(path.join(scratch, name.replace(/\.ts$/, ".js")), out)
+}
+process.on("exit", () => fs.rmSync(scratch, { recursive: true, force: true }))
 
 const mockUi = makeUi()
 const runtimeImports = []
-const mod = { exports: {} }
-const loadModule = new Function("require", "exports", "module", js)
-loadModule(
-  (name) => {
-    runtimeImports.push(name)
-    if (name === "@opencode/ui") return mockUi
-    throw new Error("unexpected runtime import: " + name)
-  },
-  mod.exports,
-  mod,
-)
-const renderer = mod.exports
+const moduleCache = new Map()
+function loadCompiled(name) {
+  if (moduleCache.has(name)) return moduleCache.get(name).exports
+  const mod = { exports: {} }
+  moduleCache.set(name, mod)
+  const code = fs.readFileSync(path.join(scratch, name + ".js"), "utf8")
+  new Function("require", "exports", "module", code)(
+    (request) => {
+      runtimeImports.push(request)
+      if (request === "@opencode/ui") return mockUi
+      if (request.startsWith("./")) return loadCompiled(request.slice(2).replace(/\.(ts|js)$/, ""))
+      throw new Error("unexpected runtime import: " + request)
+    },
+    mod.exports,
+    mod,
+  )
+  return mod.exports
+}
+const renderer = loadCompiled("chat-render")
 
 const view = {
   dark: true,
@@ -934,15 +952,22 @@ test("header actions, Worker/Reviewer toggle and loading/stale indicators", asyn
   assert.equal(byKey(tree, "chat-refresh").props.disabled, true)
 })
 
-test("module only imports @opencode/ui at runtime and exports pure functions", () => {
-  assert.deepEqual(runtimeImports, ["@opencode/ui"])
+test("module only imports @opencode/ui and local render helpers at runtime and exports pure functions", () => {
+  assert.ok(runtimeImports.includes("@opencode/ui"))
+  assert.ok(runtimeImports.length >= 2)
+  for (const name of runtimeImports) {
+    assert.ok(
+      name === "@opencode/ui" || /^\.\/chat-render-[a-z]+$/.test(name),
+      "unexpected runtime import: " + name,
+    )
+    assert.ok(!/^\.\/(chat-wire|shared)$/.test(name))
+  }
   assert.equal(typeof renderer.renderChat, "function")
   assert.equal(typeof renderer.renderChatItem, "function")
   assert.equal(typeof renderer.chatTitle, "function")
   assert.equal(typeof renderer.expectedPromptWho, "function")
   assert.equal(typeof renderer.visibleSends, "function")
   assert.equal(renderer.MAX_RENDERED_ITEMS, 200)
-  assert.ok(!/require\(["']\.\/(chat-wire|shared)["']\)/.test(js))
   for (const banned of ["fetch(", "setTimeout", "setInterval", "document.", "window."]) {
     assert.ok(!source.includes(banned), "source must not contain " + banned)
   }
