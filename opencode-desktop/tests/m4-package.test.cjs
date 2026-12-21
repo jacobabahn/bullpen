@@ -8,18 +8,22 @@ const path = require('node:path');
 const support = require('./m4-support.cjs');
 
 const guiDir = support.GUI_DIR;
+function sourceGuiDir() {
+  return process.env.M4_REAL_GUI_DIR || guiDir;
+}
 const privileged = [
   'server-write', 'server-rpc', 'process', 'workspace-write', 'terminal', 'secrets', 'windows'
 ];
 
 function guiSources() {
-  assert.ok(fs.existsSync(guiDir), 'missing opencode-desktop/gui directory');
-  const names = fs.readdirSync(guiDir).filter(name => name.endsWith('.ts')).sort();
-  assert.ok(names.includes('init.ts'), 'missing opencode-desktop/gui/init.ts');
+  const dir = sourceGuiDir();
+  assert.ok(fs.existsSync(dir), 'missing gui source directory');
+  const names = fs.readdirSync(dir).filter(name => name.endsWith('.ts')).sort();
+  assert.ok(names.includes('init.ts'), 'missing gui init.ts');
   return names.map(name => ({
     name,
-    full: path.join(guiDir, name),
-    text: fs.readFileSync(path.join(guiDir, name), 'utf8')
+    full: path.join(dir, name),
+    text: fs.readFileSync(path.join(dir, name), 'utf8')
   }));
 }
 
@@ -28,6 +32,8 @@ test('plugin.toml declares bullpen-desktop for contract 1.22 with init.ts and on
   assert.ok(fs.existsSync(tomlPath), 'missing opencode-desktop/gui/plugin.toml');
   const manifest = support.parseTomlSubset(fs.readFileSync(tomlPath, 'utf8'));
   assert.equal(manifest.id, 'bullpen-desktop', 'plugin.toml id');
+  assert.equal(manifest.name, 'Bullpen', 'plugin.toml name');
+  assert.equal(manifest.version, '0.0.1', 'plugin.toml version');
   assert.equal(manifest.contract, '1.22', 'plugin.toml contract');
   assert.equal(manifest.entry, 'init.ts', 'plugin.toml entry');
   assert.ok(Array.isArray(manifest.capabilities), 'plugin.toml capabilities must be an array');
@@ -39,6 +45,22 @@ test('plugin.toml declares bullpen-desktop for contract 1.22 with init.ts and on
   assert.equal(manifest.app, undefined, 'plugin.toml must not declare an app half');
   const entryPath = path.join(guiDir, manifest.entry);
   assert.ok(fs.existsSync(entryPath), 'plugin entry does not exist: ' + manifest.entry);
+});
+
+test('parseTomlSubset accepts trailing commas in arrays without adding empty items', () => {
+  const parsed = support.parseTomlSubset('id = "x"\ncapabilities = [\n  "network",\n  "embeds",\n]\n');
+  assert.equal(parsed.id, 'x');
+  assert.deepEqual(parsed.capabilities, ['network', 'embeds']);
+  const single = support.parseTomlSubset('capabilities = ["network", "embeds",]\n');
+  assert.deepEqual(single.capabilities, ['network', 'embeds']);
+});
+
+test('scanJs inspects template literal expressions for banned calls', () => {
+  const scanned = support.scanJs('const value = `before ${require("fs").readFileSync("x")} after`');
+  assert.match(scanned.masked, /\brequire\s*\(/);
+  assert.match(scanned.nocomments, /require\("fs"\)/);
+  const nested = support.scanJs('const value = `a ${`b ${document.title}`} c`');
+  assert.match(nested.masked, /\bdocument\s*\./);
 });
 
 test('gui TypeScript uses no #private fields and no static blocks', () => {
@@ -123,7 +145,11 @@ test('gui imports respect milestone boundaries, type-only shared imports and kno
           continue;
         }
         const targetMilestone = milestoneOf(base + '.ts');
-        assert.equal(targetMilestone, sourceMilestone, file.name + ' must not import across milestones: ' + spec);
+        if (item.typeOnly) {
+          assert.ok(existingStems.has(base), file.name + ' type-only cross-milestone import target must exist: ' + spec);
+        } else {
+          assert.equal(targetMilestone, sourceMilestone, file.name + ' must not import across milestones: ' + spec);
+        }
       } else if (spec.startsWith('/')) {
         assert.fail(file.name + ' imports absolute path ' + spec);
       } else {
@@ -144,12 +170,13 @@ test('gui imports respect milestone boundaries, type-only shared imports and kno
 });
 
 test('every gui file stays under 2 MiB', () => {
-  assert.ok(fs.existsSync(guiDir), 'missing opencode-desktop/gui directory');
-  const files = support.listFilesRecursive(guiDir);
+  const dir = sourceGuiDir();
+  assert.ok(fs.existsSync(dir), 'missing gui source directory');
+  const files = support.listFilesRecursive(dir);
   assert.ok(files.length > 0, 'gui directory has no files');
   for (const file of files) {
     const size = fs.statSync(file).size;
-    assert.ok(size < 2 * 1024 * 1024, path.relative(guiDir, file) + ' is ' + size + ' bytes, over 2 MiB');
+    assert.ok(size < 2 * 1024 * 1024, path.relative(dir, file) + ' is ' + size + ' bytes, over 2 MiB');
   }
 });
 
@@ -161,6 +188,9 @@ test('opencode-desktop package.json is private, testable, pinned to @opencode/pl
   assert.equal(typeof pkg.scripts, 'object', 'package.json needs scripts');
   assert.equal(typeof pkg.scripts.test, 'string', 'package.json needs scripts.test');
   assert.match(pkg.scripts.test, /\bnode\s+--test\b/, 'scripts.test should run node --test');
+  assert.equal(typeof pkg.scripts.typecheck, 'string', 'package.json needs scripts.typecheck');
+  assert.match(pkg.scripts.typecheck, /\btsc\b/, 'scripts.typecheck should run tsc');
+  assert.match(pkg.scripts.typecheck, /gui\/tsconfig\.json/, 'scripts.typecheck should target gui/tsconfig.json');
   for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies', 'bundledDependencies', 'bundleDependencies']) {
     const value = pkg[field];
     const empty = value === undefined || (value && typeof value === 'object' && Object.keys(value).length === 0);

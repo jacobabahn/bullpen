@@ -99,7 +99,10 @@ cd "$S" && npm ci --ignore-scripts && npm run typecheck && npm test
 ```
 
 `m4-integration.test.cjs` also honors `M4_REAL_GUI_DIR=<gui folder>` to point its
-real-module smoke test at a staged copy.
+real-module smoke test at a staged copy. Before `shared.ts` is integrated, set
+`M4_SHARED_TS` to a copy of it (and `M4_NODE_MODULES` to an installed `node_modules`)
+to run the shared-contract typecheck instead of skipping it; once `shared.ts` is in
+`gui/`, the tests find it and the package's `node_modules` automatically.
 
 ## Security and status
 

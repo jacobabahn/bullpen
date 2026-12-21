@@ -13,7 +13,13 @@ function tempBase() {
 }
 
 function stage(t, options) {
-  const staged = support.stageGui(options || {});
+  const opts = Object.assign({}, options || {});
+  if (!opts.nodeModules) opts.nodeModules = support.findNodeModules();
+  if (!opts.nodeModules) {
+    t.skip('typescript and @opencode/plugin node_modules not found; set M4_NODE_MODULES and run: cd opencode-desktop && node --test tests/m4-integration.test.cjs');
+    return null;
+  }
+  const staged = support.stageGui(opts);
   t.after(() => staged.cleanup());
   return staged;
 }
@@ -71,8 +77,33 @@ function typecheckPrerequisites(t) {
   return nodeModules;
 }
 
+test('fake window context editor matches the Text, SetText, Version and signal contract', () => {
+  const ctx = support.createFakeWindowContext();
+  const editor = ctx.CreateEditor('seed');
+  assert.equal(editor.Text(), 'seed');
+  assert.equal(editor.Version(), 0);
+  const changes = [];
+  const connection = editor.Changed.Connect(value => changes.push(value));
+  editor.SetText('draft');
+  assert.equal(editor.Text(), 'draft');
+  assert.equal(editor.Version(), 1);
+  assert.deepEqual(changes, ['draft']);
+  connection.Disconnect();
+  editor.SetText('silent');
+  assert.equal(editor.Text(), 'silent');
+  assert.deepEqual(changes, ['draft']);
+  assert.equal(editor.Version(), 2);
+  editor.Focus();
+  assert.equal(editor.Focused(), true);
+  editor.Blur();
+  assert.equal(editor.Focused(), false);
+  assert.equal(typeof editor.Submitted.Connect, 'function');
+  assert.equal(typeof editor.FocusChanged.Connect, 'function');
+});
+
 test('compiled init calls plugin.defineWindow once and exports the window half', (t) => {
   const staged = stage(t);
+  if (!staged) return;
   const loaded = support.loadStagedInit(staged);
   assert.equal(loaded.mockPlugin.contract, '1.22');
   assert.equal(loaded.mockPlugin.__state.windows.length, 1, 'defineWindow must be called exactly once on import');
@@ -85,6 +116,7 @@ test('compiled init calls plugin.defineWindow once and exports the window half',
 
 test('setup installs shell first and passes the exact shell bridge to chat, review and tools', (t) => {
   const staged = stage(t);
+  if (!staged) return;
   const loaded = support.loadStagedInit(staged);
   const half = loaded.initModule.default;
   const ctx = support.createFakeWindowContext({ options: { origin: 'https://box.tail1234.ts.net' } });
@@ -101,6 +133,7 @@ test('setup installs shell first and passes the exact shell bridge to chat, revi
 
 test('setup runs shell again with fresh bridge state for each window', (t) => {
   const staged = stage(t);
+  if (!staged) return;
   const loaded = support.loadStagedInit(staged);
   const half = loaded.initModule.default;
   const recorder = support.makeRecorder();
@@ -126,6 +159,7 @@ test('setup runs shell again with fresh bridge state for each window', (t) => {
 
 test('errors thrown by shell, chat, review or tools propagate out of setup', (t) => {
   const staged = stage(t);
+  if (!staged) return;
   const loaded = support.loadStagedInit(staged);
   const half = loaded.initModule.default;
   const expectedPrefixes = {
@@ -156,6 +190,7 @@ test('errors thrown by shell, chat, review or tools propagate out of setup', (t)
 
 test('an undefined shell bridge surfaces as an error from the first feature double instead of passing silently', (t) => {
   const staged = stage(t);
+  if (!staged) return;
   const loaded = support.loadStagedInit(staged);
   const half = loaded.initModule.default;
   const recorder = support.makeRecorder({ forceUndefinedBridge: true });
@@ -242,7 +277,8 @@ test('real sibling modules smoke harness runs when substantive modules are prese
   if (!ready) {
     const detail = statuses.map(item =>
       'missing: ' + (item.status.missing.join(', ') || 'none') +
-      '; placeholder stubs: ' + (item.status.placeholders.join(', ') || 'none')
+      '; placeholder stubs: ' + (item.status.placeholders.join(', ') || 'none') +
+      '; unresolved local imports: ' + ((item.status.unresolved || []).join(', ') || 'none')
     ).join(' | ');
     t.skip('no candidate directory has substantive modules (' + detail + '); stage the four milestones into a temp dir and rerun with M4_REAL_GUI_DIR=<gui dir>');
     return;
