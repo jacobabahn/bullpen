@@ -619,8 +619,12 @@ test("POST sends one JSON request with Origin, X-Bullpen, and Content-Type", asy
     "X-Bullpen": "1",
     Origin: ORIGIN,
   })
-  assert.equal(req.timeout, 8)
+  assert.equal(req.timeout, 60)
   assert.equal(req.json, body)
+  for (const action of ["now", "reply", "answer", "accept"]) {
+    await transport.post(`/api/act/bullpen/BP-1/${action}`, {})
+    assert.equal(calls.at(-1).timeout, ["now", "reply"].includes(action) ? 60 : 8)
+  }
 })
 
 test("POST rejects non-object bodies and query strings before sending", async () => {

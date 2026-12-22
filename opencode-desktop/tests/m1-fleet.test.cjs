@@ -316,6 +316,7 @@ test("parseFleet parses the real-shape fleet fixture without mutating the input"
     title: "Waiting on test results",
     group: "needs",
     status: "blocked",
+    atPrompt: true,
   })
 
   const bp1 = model.items.find((item) => item.kind === "task" && item.repo === "bullpen" && item.id === "BP-1")

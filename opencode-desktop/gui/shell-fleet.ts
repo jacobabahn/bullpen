@@ -165,6 +165,7 @@ function coordinatorItem(repo: string, root: string, coord: Record<string, unkno
     group,
     status,
   }
+  if (word === "blocked") item.atPrompt = true
   setWait(item, parseWaitMs(coord.at))
   return item
 }
@@ -192,6 +193,14 @@ function taskItem(
   if (worktree !== undefined) item.worktree = worktree
   const coordinator = nonEmptyString(task.coordinator)
   if (coordinator !== undefined) item.coordinator = coordinator
+  if (status === "needs") {
+    // `ask` outlives the stop it was asked at, so a task can have both.
+    if (task.ask) {
+      item.ask = true
+      item.why = typeof task.why === "string" ? task.why : ""
+    }
+    if (isRecord(task.stop) && task.stop.kind === "prompt") item.atPrompt = true
+  }
   const confirmRaw = isRecord(entry.confirm)
     ? entry.confirm
     : isRecord(task.confirm)

@@ -12,6 +12,11 @@ export type Item = Target & {
   group: "needs" | "active" | "done"
   status: string
   coordinator?: string
+  // A coordinator's question to the person (`bullpen ask`), while the task needs them.
+  ask?: boolean
+  why?: string
+  // Stopped at a prompt now, so there is one to read.
+  atPrompt?: boolean
   confirm?: {accept?: Confirmation | null; drop?: Confirmation | null; force?: Confirmation | null}
 }
 export type Confirmation = {ask: string; risky: boolean}

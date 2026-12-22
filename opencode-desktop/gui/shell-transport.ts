@@ -388,7 +388,9 @@ export function createTransport(deps: TransportDeps): Transport {
               "X-Bullpen": "1",
               Origin: origin,
             },
-      timeout: 8,
+      // Match Chat's 60-second send deadline. A slow send can still be delivered after
+      // the client times out, so don't report an unknown outcome after only eight seconds.
+      timeout: method === "POST" && /\/(?:tell|now|reply)$/.test(path) ? 60 : 8,
     }
     if (method === "POST") request.json = body
 
