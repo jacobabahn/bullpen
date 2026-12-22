@@ -112,6 +112,10 @@ export type ChatState = {
     items: ChatItem[]
     more: boolean
     source?: string
+    transcript?: string | null
+    /** Earlier items were loaded, and are kept as newer ones come. */
+    paged?: boolean
+    historyFull?: boolean
     why?: string | null
     error?: string
     loadingEarlier?: boolean
@@ -140,9 +144,10 @@ export type ChatActions = {
   send(raw: string, opts?: { now?: boolean }): Promise<void>
   sendReply(): Promise<void>
   sendNowAll(): Promise<void>
-  answer(key: string): Promise<void>
-  choose(key: string): void
-  submitSeveral(): Promise<void>
+  /** `prompt` is the ID of the card pressed: refused when another has taken its place. */
+  answer(key: string, prompt?: string): Promise<void>
+  choose(key: string, prompt?: string): void
+  submitSeveral(prompt?: string): Promise<void>
   retry(id: number): Promise<void>
   edit(id: number): string | null
   sendQueuedNow(item: ChatItem): Promise<void>
@@ -155,12 +160,16 @@ export type ChatController = {
   getState(): ChatState
   subscribe(fn: () => void): () => void
   actions: ChatActions
+  /** Read what may have changed, without a word unless it did; nothing while hidden. */
+  sync(): void
   dispose(): void
 }
 
 export type ChatHooks = {
   notify?: (message: string, bad?: boolean) => void
   timeoutMs?: number
+  /** Is the chat on screen? One that is not is not read again until it is. */
+  visible?: () => boolean
   schedule?: (fn: () => void, ms: number) => () => void
 }
 

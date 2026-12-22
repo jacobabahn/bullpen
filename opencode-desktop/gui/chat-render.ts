@@ -105,7 +105,15 @@ export function renderChat(view: View, state: ChatState, actions: ChatActions, e
       ),
     )
   } else {
-    if (chat.more) {
+    if (chat.historyFull) {
+      body.push(ui.button({
+        key: "chat-history-web",
+        text: "View earlier messages in Bullpen web",
+        size: "small",
+        variant: "outline",
+        onPress: bind(view, () => actions.openWeb()),
+      }))
+    } else if (chat.more) {
       const earlierDisabled = !!chat.loadingEarlier
       body.push(
         ui.row({ key: "chat-earlier-row", gap: 6, align: "center", wrap: true }, [
@@ -174,7 +182,7 @@ export function renderChat(view: View, state: ChatState, actions: ChatActions, e
         ]),
       )
     }
-    const shown = items.slice(Math.max(0, items.length - MAX_RENDERED_ITEMS))
+    const shown = chat.paged ? items : items.slice(-MAX_RENDERED_ITEMS)
     if (items.length > shown.length) {
       body.push(
         ui.text("Showing the latest " + shown.length + " of " + items.length + " items.", {
@@ -184,12 +192,14 @@ export function renderChat(view: View, state: ChatState, actions: ChatActions, e
         }),
       )
     }
-    const startIndex = items.length - shown.length
+    // Keys go by the item, not its place, so older items coming or going moves no other.
+    const times = new Map<string, number>()
     for (let i = 0; i < shown.length; i++) {
       const it = shown[i]
       if (!it || typeof it !== "object") continue
-      const index = startIndex + i
-      const key = itemKey(it, "-" + index)
+      const nth = times.get(it.id) || 0
+      times.set(it.id, nth + 1)
+      const key = itemKey(it, "-" + nth)
       if (it.kind === "queued") body.push(queuedItemNode(it, key, state, actions, view))
       else body.push(buildChatItem(it, key))
     }

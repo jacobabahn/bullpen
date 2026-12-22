@@ -249,7 +249,7 @@ function promptCardNode(
           pressed: !!sentKey && sentKey === o.key,
           onPress: bind(view, () => {
             if (busy) return
-            return actions.answer(o.key)
+            return actions.answer(o.key, prompt.id)
           }),
         }),
       )
@@ -270,7 +270,7 @@ function promptCardNode(
           disabled: busy,
           onChange: bind(view, () => {
             if (busy) return
-            return actions.choose(o.key)
+            return actions.choose(o.key, prompt.id)
           }),
         }),
       )
@@ -294,7 +294,7 @@ function promptCardNode(
           disabled: chosenCount === 0 || busy,
           onPress: bind(view, () => {
             if (busy || chosenCount === 0) return
-            return actions.submitSeveral()
+            return actions.submitSeveral(prompt.id)
           }),
         }),
         ui.text(severalNote, {
@@ -316,7 +316,7 @@ function promptCardNode(
           pressed: !!sentKey && sentKey === o.key,
           onPress: bind(view, () => {
             if (busy) return
-            return actions.answer(o.key)
+            return actions.answer(o.key, prompt.id)
           }),
         }),
       )

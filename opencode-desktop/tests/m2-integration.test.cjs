@@ -6,19 +6,9 @@ const fs = require("node:fs")
 const os = require("node:os")
 const path = require("node:path")
 
-function loadTypescript() {
-  try {
-    return require("typescript")
-  } catch {}
-  return require("/tmp/opencode/bullpen-gui-BckXDw/node_modules/typescript")
-}
-
-const ts = loadTypescript()
+const ts = require("typescript")
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "bullpen-m2-int-"))
 const gui = path.join(__dirname, "..", "gui")
-const sharedCandidates = [path.join(gui, "shared.ts"), "/tmp/opencode/bullpen-gui-BckXDw/shared.ts"]
-const shared = sharedCandidates.find((p) => fs.existsSync(p))
-if (!shared) throw new Error("shared.ts not found in gui/ or scratch contract")
 
 function compile(name, sourcePath) {
   const out = ts.transpileModule(fs.readFileSync(sourcePath, "utf8"), {
@@ -32,7 +22,6 @@ function compile(name, sourcePath) {
   })
   fs.writeFileSync(path.join(scratch, name + ".js"), out.outputText)
 }
-compile("shared", shared)
 for (const name of fs
   .readdirSync(gui)
   .filter((file) => /^chat(?:-.*)?\.ts$/.test(file))

@@ -25,7 +25,14 @@ export const installChat: Feature = (ctx, bridge) => {
   }
 
   let editing = false
-  const controller: ChatController = createChatController(bridge, { notify })
+  const visible = () => {
+    const layout = ctx.services.Layout
+    // A narrow window has no side region to ask about: its view is drawn in the switcher.
+    if (typeof layout?.PanelState !== "function" || layout.Narrow?.() === true) return true
+    const state = layout.PanelState("chat")
+    return state === undefined || state === "visible"
+  }
+  const controller: ChatController = createChatController(bridge, { notify, visible })
   const editor = ctx.CreateEditor("")
   const editorConnection = editor.Changed.Connect((text: string) => {
     editing = true
@@ -71,6 +78,7 @@ export const installChat: Feature = (ctx, bridge) => {
     title: "Chat",
     description: "Bullpen conversation and prompts",
     mobile: { title: "Chat", order: 20, kind: "tab" },
+    onFocus: () => controller.sync(),
     render: view => {
       // Reading these versions ties the memo to selection, state and typing changes.
       const version = `${changed.Version()}:${editor.Version()}`

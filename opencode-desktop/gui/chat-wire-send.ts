@@ -440,6 +440,10 @@ function placesIn(item: ChatItem, text: string): number[] {
           error: local,
           again: false,
         })
+      } else if (rec.again && info && !info.detail) {
+        // A bare refusal (a 403 before any route) says nothing of the send this one repeats:
+        // its ID stays, or the next Retry could type it twice (web/src/page/sends.js answered).
+        finishFailure(rec, { state: "unknown", why: LOST, error: msg, again: false })
       } else if (info && info.status >= 400 && info.status < 500) {
         const detail = info.detail || msg
         finishFailure(rec, {

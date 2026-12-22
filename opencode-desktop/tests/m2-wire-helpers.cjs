@@ -4,23 +4,9 @@ const fs = require("node:fs")
 const os = require("node:os")
 const path = require("node:path")
 
-function loadTypescript() {
-  try {
-    return require("typescript")
-  } catch (err) {
-    return require("/tmp/opencode/bullpen-gui-BckXDw/node_modules/typescript")
-  }
-}
-
 function loadWire() {
-  const ts = loadTypescript()
+  const ts = require("typescript")
   const guiDir = path.join(__dirname, "..", "gui")
-  const sharedCandidates = [
-    path.join(guiDir, "shared.ts"),
-    "/tmp/opencode/bullpen-gui-BckXDw/shared.ts",
-  ]
-  const sharedSource = sharedCandidates.find((p) => fs.existsSync(p))
-  if (!sharedSource) throw new Error("shared.ts not found in opencode-desktop/gui or the scratch contract")
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "bullpen-m2-"))
   function compile(fileName, source) {
     const out = ts.transpileModule(source, {
@@ -33,7 +19,6 @@ function loadWire() {
     })
     fs.writeFileSync(path.join(scratch, fileName.replace(/\.ts$/, ".js")), out.outputText)
   }
-  compile("shared.ts", fs.readFileSync(sharedSource, "utf8"))
   const wireFiles = fs
     .readdirSync(guiDir)
     .filter((name) => /^chat-wire(?:-.*)?\.ts$/.test(name))

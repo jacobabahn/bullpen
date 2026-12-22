@@ -5,16 +5,6 @@ const assert = require("node:assert/strict")
 const fs = require("node:fs")
 const path = require("node:path")
 
-function findTypescript() {
-  try {
-    return require("typescript")
-  } catch {}
-  try {
-    return require("/tmp/opencode/bullpen-gui-BckXDw/node_modules/typescript")
-  } catch {}
-  throw new Error("typescript is not available (install devDependency or keep the scratch copy)")
-}
-
 function makeUi() {
   const normalize = (children) => {
     const out = []
@@ -46,7 +36,7 @@ function makeUi() {
   }
 }
 
-const ts = findTypescript()
+const ts = require("typescript")
 const os = require("node:os")
 const guiDir = path.join(__dirname, "..", "gui")
 const renderFiles = fs
@@ -572,7 +562,7 @@ test("single-option prompt answers by key and guards sending, refusal and draft"
   assert.equal(opt2.props.text, "2  No")
   assert.equal(opt1.props.disabled, false)
   await opt1.props.onPress()
-  assert.deepEqual(callsTo("answer"), [["answer", "1"]])
+  assert.deepEqual(callsTo("answer"), [["answer", "1", "p1"]])
   assert.equal(byKey(tree, "chat-composer-field").props.disabled, true)
   assert.match(nodeText(tree), /Answer the card above first\./)
 
@@ -625,7 +615,7 @@ test("multi-answer prompt checks keys, gates Submit and commits with Submit", as
   assert.equal(byKey(tree, "prompt-card-submit").props.disabled, true)
   assert.match(nodeText(tree), /Check one or more, then Submit\./)
   await checks[1].props.onChange({ kind: "change", checked: true })
-  assert.deepEqual(callsTo("choose"), [["choose", "2"]])
+  assert.deepEqual(callsTo("choose"), [["choose", "2", "p2"]])
   await byKey(tree, "prompt-card-submit").props.onPress()
   assert.equal(callsTo("submitSeveral").length, 0)
 
@@ -668,7 +658,7 @@ test("review prompt buttons answer and mismatched prompt points at the other cha
   const cancel = byKey(tree, "prompt-card-review-2-1")
   assert.equal(cancel.props.text, "Cancel")
   await cancel.props.onPress()
-  assert.deepEqual(callsTo("answer"), [["answer", "2"]])
+  assert.deepEqual(callsTo("answer"), [["answer", "2", "p3"]])
   assert.match(nodeText(tree), /As its pane asks/)
 
   const a2 = makeActions()

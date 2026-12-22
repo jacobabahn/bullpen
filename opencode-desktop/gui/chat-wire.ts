@@ -27,6 +27,7 @@ import {
   sameTarget,
   validAnswerKey,
 } from "./chat-wire-parse"
+import { IDLE_TICKS, isLive, joinPage, limitHistory } from "./chat-wire-refresh"
 import { createSendEngine } from "./chat-wire-send"
 
 /** Create the wire/state controller for the chat panel. */
@@ -69,6 +70,14 @@ export function createChatController(bridge: Bridge, hooks?: ChatHooks): ChatCon
   let promptToken = 0
   let answerSeq = 0
   let chatLoadSeq = 0
+  // Quiet reads: the token each went with (still the newest: it's on its way), the last page
+  // as it came, and whether a closed chat has been read since it closed.
+  let quietChat = 0
+  let quietPrompt = 0
+  let lastPage = ""
+  let settled = false
+  let idleTicks = 0
+  let wasHidden = false
 
   function say(message: string, bad?: boolean): void {
     if (!notify) return
@@ -217,13 +226,55 @@ export function createChatController(bridge: Bridge, hooks?: ChatHooks): ChatCon
     if (disposed) return
     const t = state.target
     if (!t) return
+    const facts = () => JSON.stringify([state.item, state.coordinator, state.writable, state.ask])
+    const before = facts()
+    const sends = state.sends.length
     const item = findItem(t)
     state.item = item
     state.coordinator = isCoordinator(t, item)
     state.writable = isWritable(item)
     state.ask = readAsk(item)
     sendEngine.pruneReplies(t, state.ask)
-    emit()
+    const changed = facts() !== before
+    if (changed || state.sends.length !== sends) emit()
+    sync(changed)
+  }
+
+  function isVisible(): boolean {
+    if (!hooks || typeof hooks.visible !== "function") return true
+    try {
+      return hooks.visible() !== false
+    } catch {
+      return true
+    }
+  }
+
+  /**
+   * Read the shown chat and its prompt again, quietly. Each fleet snapshot calls this, so it
+   * has the shell's polling, its backoff and its end; one read of each is on its way at most.
+   */
+  function sync(now: boolean): void {
+    const { target, item, chat } = state
+    if (disposed || !target || !item || !chat) return
+    if (!isVisible()) {
+      wasHidden = true
+      return
+    }
+    const soon = now || wasHidden || isLive(item, state.sends, Date.now())
+    wasHidden = false
+    idleTicks = soon ? 0 : (idleTicks + 1) % IDLE_TICKS
+
+    const failed = chat.status === "error" || !!chat.stale
+    const reading =
+      chat.status === "loading" || !!chat.refreshing || !!chat.loadingEarlier || quietChat === chatToken
+    if (!reading && (failed || ((state.writable || !settled) && idleTicks === 0))) {
+      void loadChat(target, selectionGen, false, true)
+    }
+    // Reading a prompt runs a command on the server: only while there's one, or one is shown.
+    const asking = !!item.atPrompt || !!state.prompt || !!state.promptError
+    if (asking && !state.promptLoading && !state.promptSending && quietPrompt !== promptToken) {
+      void loadPrompt(target, selectionGen, true)
+    }
   }
 
   function applySelection(rawTarget: Target | undefined): void {
@@ -236,6 +287,9 @@ export function createChatController(bridge: Bridge, hooks?: ChatHooks): ChatCon
     promptToken++
     answerSeq++
     chatLoadSeq++
+    lastPage = ""
+    settled = false
+    idleTicks = 0
 
     state.target = t
     state.item = findItem(t)
@@ -300,14 +354,16 @@ export function createChatController(bridge: Bridge, hooks?: ChatHooks): ChatCon
 
   // ----- chat loading -----
 
-  async function loadChat(target: Target, gen: number, manual: boolean): Promise<void> {
+  async function loadChat(target: Target, gen: number, manual: boolean, quiet = false): Promise<void> {
     if (disposed || gen !== selectionGen) return
     const t = copyTarget(target)
     const key = targetKey(t)
     const token = ++chatToken
-    const seq = ++chatLoadSeq
+    const seq = quiet ? chatLoadSeq : ++chatLoadSeq
     const chat = state.chat
     if (!chat || chat.key !== key) return
+    if (quiet) quietChat = token
+    const closed = !!state.item && !state.writable
 
     if (manual) {
       chat.error = undefined
@@ -338,11 +394,21 @@ export function createChatController(bridge: Bridge, hooks?: ChatHooks): ChatCon
       ) {
         return
       }
+      settled = closed
+      if (quiet) quietChat = 0
+      const came = JSON.stringify(raw)
+      if (quiet && came === lastPage && chat.status === "ok" && !chat.stale) return
+      lastPage = came
       const page = parseChat(raw)
+      const joined = quiet ? joinPage(chat, page) : { items: page.items, more: page.more, paged: false }
+      const saidOfChat = !quiet || state.error === chat.error
       chat.status = "ok"
-      chat.items = page.items
-      chat.more = page.more
+      chat.items = joined.items
+      chat.more = joined.more
+      chat.paged = joined.paged
+      limitHistory(chat)
       chat.source = page.source
+      chat.transcript = page.transcript
       chat.why = page.why
       chat.error = undefined
       chat.refreshing = false
@@ -352,7 +418,7 @@ export function createChatController(bridge: Bridge, hooks?: ChatHooks): ChatCon
       const seen = seenFor(key)
       for (const it of page.items) seen.add(it.id)
       sendEngine.reconcileSends(key)
-      state.error = state.promptError || ""
+      if (saidOfChat) state.error = state.promptError || ""
       refreshFlags()
       emit()
     } catch (err) {
@@ -367,6 +433,14 @@ export function createChatController(bridge: Bridge, hooks?: ChatHooks): ChatCon
         return
       }
       const msg = readableError(err, "chat")
+      if (quiet) {
+        quietChat = 0
+        if (chat.error === msg && (chat.stale || chat.status === "error")) return
+        chat.error = msg
+        if (chat.status === "ok") chat.stale = true
+        emit()
+        return
+      }
       chat.refreshing = false
       chat.error = msg
       if (chat.items.length > 0) {
@@ -389,7 +463,9 @@ export function createChatController(bridge: Bridge, hooks?: ChatHooks): ChatCon
     const target = state.target
     const chat = state.chat
     if (!target || !chat || chat.status !== "ok" || chat.items.length === 0) return
-    if (chat.loadingEarlier) return
+    if (chat.loadingEarlier || chat.historyFull) return
+    // A quiet read on its way would replace the items these go before: the next one will do.
+    if (quietChat === chatToken) chatToken++
     const gen = selectionGen
     const seq = chatLoadSeq
     const key = chat.key
@@ -427,6 +503,8 @@ export function createChatController(bridge: Bridge, hooks?: ChatHooks): ChatCon
       sendEngine.noteEarlierItems(key, page.items)
       chat.items = fresh.concat(chat.items)
       chat.more = page.more
+      chat.paged = true
+      limitHistory(chat)
       chat.loadingEarlier = false
       chat.earlierError = undefined
       sendEngine.reconcileSends(key)
@@ -457,19 +535,31 @@ export function createChatController(bridge: Bridge, hooks?: ChatHooks): ChatCon
 
   // ----- prompt loading -----
 
-  async function loadPrompt(target: Target, gen: number): Promise<void> {
+  async function loadPrompt(target: Target, gen: number, quiet = false): Promise<void> {
     if (disposed || gen !== selectionGen) return
     const t = copyTarget(target)
     const token = ++promptToken
-    state.promptLoading = true
-    refreshFlags()
-    emit()
+    if (quiet) {
+      quietPrompt = token
+    } else {
+      state.promptLoading = true
+      refreshFlags()
+      emit()
+    }
+    const facts = () =>
+      JSON.stringify([
+        state.prompt, state.promptLoading, state.promptError, state.promptSending,
+        state.promptSentKey, state.promptRefused, state.chosen, state.error,
+      ])
 
     try {
       const raw = await bridge.get(promptUrl(t))
       if (disposed || gen !== selectionGen || token !== promptToken || !sameTarget(state.target, t)) {
         return
       }
+      if (quiet) quietPrompt = 0
+      const before = facts()
+      const saidOfPrompt = !quiet || (!!state.promptError && state.error === state.promptError)
       const next = parsePrompt(raw)
       const prevId = state.prompt ? state.prompt.id : null
       state.promptLoading = false
@@ -494,11 +584,15 @@ export function createChatController(bridge: Bridge, hooks?: ChatHooks): ChatCon
         state.prompt = next
         state.chosen = filterChosen(next, state.chosen)
       }
-      state.error = (state.chat && state.chat.error) || ""
+      if (saidOfPrompt) state.error = (state.chat && state.chat.error) || ""
       refreshFlags()
-      emit()
+      if (!quiet || facts() !== before) emit()
     } catch (err) {
       if (disposed || gen !== selectionGen || token !== promptToken || !sameTarget(state.target, t)) {
+        return
+      }
+      if (quiet) {
+        quietPrompt = 0 // what's shown stays: an answer names its prompt, and the next read is soon
         return
       }
       state.promptLoading = false
@@ -553,10 +647,18 @@ export function createChatController(bridge: Bridge, hooks?: ChatHooks): ChatCon
 
   // ----- prompt answers -----
 
-  function answer(key: string): Promise<void> {
+  /** Is the card pressed the one there now? One that came in its place isn't answered by it. */
+  function isShown(p: PromptCard, pressed: string | undefined): boolean {
+    if (pressed === undefined || pressed === p.id) return true
+    state.promptRefused = "The prompt changed: nothing was pressed."
+    emit()
+    return false
+  }
+
+  function answer(key: string, pressed?: string): Promise<void> {
     if (disposed) return Promise.resolve()
     const p = state.prompt
-    if (!p) return Promise.resolve()
+    if (!p || !isShown(p, pressed)) return Promise.resolve()
     if (state.promptSending || state.promptSentKey) return Promise.resolve()
     const norm = validAnswerKey(p, key)
     if (!norm) {
@@ -606,10 +708,10 @@ export function createChatController(bridge: Bridge, hooks?: ChatHooks): ChatCon
     })()
   }
 
-  function choose(key: string): void {
+  function choose(key: string, pressed?: string): void {
     if (disposed) return
     const p = state.prompt
-    if (!p || !p.several) return
+    if (!p || !isShown(p, pressed) || !p.several) return
     if (state.promptSending || state.promptSentKey) return
     const k = typeof key === "string" ? key : ""
     if (!p.options.some((o) => o.key === k)) return
@@ -620,10 +722,10 @@ export function createChatController(bridge: Bridge, hooks?: ChatHooks): ChatCon
     emit()
   }
 
-  function submitSeveral(): Promise<void> {
+  function submitSeveral(pressed?: string): Promise<void> {
     if (disposed) return Promise.resolve()
     const p = state.prompt
-    if (!p || !p.several) return Promise.resolve()
+    if (!p || !isShown(p, pressed) || !p.several) return Promise.resolve()
     if (state.promptSending || state.promptSentKey) return Promise.resolve()
     const keys = p.options.map((o) => o.key).filter((k) => state.chosen.indexOf(k) >= 0)
     if (!keys.length) {
@@ -737,6 +839,7 @@ export function createChatController(bridge: Bridge, hooks?: ChatHooks): ChatCon
       }
     },
     actions,
+    sync: () => sync(true),
     dispose(): void {
       if (disposed) return
       disposed = true
