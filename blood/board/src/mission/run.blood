@@ -1,0 +1,40 @@
+/// Running mission control: its command line, the loop, and what keeps it current.
+///
+/// One `notify` watch on the whole state folder (every repo's tasks, doing/, a new
+/// repo appearing) reads the snapshot again; so does a check once a second, for an
+/// event missed. Rex is asked about the coordinators' panes on a slower clock, off the
+/// drawing thread: `bullpen repos --json` every ALIVE_EVERY. When its program is
+/// replaced (a rebuild), it execs the new one in place, keeping its selection.
+///
+/// With the image look (`board_look image`) it reads keys as the board does, stopping
+/// while it asks the terminal what the images need (image/term.rs), and draws what a j
+/// or k would show next while it waits for a key.
+///
+/// Usage: bullpen-board --mission --state <state folder> --bullpen <bullpen program>
+/// [--render FILE --cols N --theme dark|light]
+namespace board.mission.run
+
+/// How often Rex is asked whether each coordinator's pane is alive (ms).
+pub const ALIVE_EVERY: u64 = 5_000
+
+@derive(Eq, Show)
+pub struct Args {
+    pub state: str = ""
+    pub bullpen: str = ""
+    pub select: Option<board.mission.Sel> = .None
+    pub reloaded: bool = false
+    /// `--render FILE`: write mission control as the image look draws it, and exit.
+    pub render: Option<str> = .None
+    pub cols: Option<u16> = .None
+    pub theme: Option<draw.theme.Theme> = .None
+}
+
+/// The arguments after `--mission`.
+pub fn parse_args(argv: [str]) -> Args fails { bp.Fail } { bp.todo("board.mission.run.parse_args") }
+
+/// What a reload starts the new program with: these, and the selection.
+pub fn restart_args(m: board.mission.Mission) -> Vec<str> { bp.todo("board.mission.run.restart_args") }
+
+pub fn alive_from(json: str) -> Option<Vec<(str, str, bp.fleet.Asked)>> { bp.todo("board.mission.run.alive_from") }
+
+pub fn main(argv: Vec<str>) -> u8 needs { bp.Threads } { bp.todo("board.mission.run.main") }

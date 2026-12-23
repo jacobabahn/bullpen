@@ -67,6 +67,9 @@ priv fn alone(move own: Figured) -> Fonts needs { bp.Sys } {
     Fonts { faces, fake_bold: true, cache: Map.new() }
 }
 
+/// No fonts: what stands in for some while a drawer holds them.
+pub fn Fonts.none() -> Fonts { Fonts { faces: [], fake_bold: false, cache: Map.new() } }
+
 /// Inter, built in.
 pub fn Fonts.builtin() -> Fonts needs { bp.Sys } {
     Fonts { faces: [built_in(.Regular), built_in(.Semibold)], fake_bold: false, cache: Map.new() }

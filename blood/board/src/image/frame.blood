@@ -1,0 +1,19 @@
+/// The board's top line and bottom rows drawn as images, in the list's type and colours
+/// (render.rs), so the board reads as one drawn surface: the repository and its counts
+/// (as chips, chip.rs) above the list, on a tall board over the status bar (bar.rs);
+/// the message and the keys (in caps) under it; a faint rule between each and the list
+/// (the bar in its place). What's typed or asked there (a tell, a y/n question) stays
+/// text (ui/bottom.rs).
+namespace board.image.frame
+
+pub fn head(h: board.ui.list.Head, rows: u16, c: board.image.render.Canvas, mut fonts: draw.font.Fonts) -> draw.skia.Pixmap
+    fails { bp.Fail }
+{
+    bp.todo("board.image.frame.head")
+}
+
+pub fn foot(f: board.ui.bottom.Foot, rows: u16, c: board.image.render.Canvas, mut fonts: draw.font.Fonts) -> draw.skia.Pixmap
+    fails { bp.Fail }
+{
+    bp.todo("board.image.frame.foot")
+}

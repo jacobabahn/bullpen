@@ -1,0 +1,86 @@
+/// The settings the board reads, as bullpen-core layers them: the repo's config.json
+/// over the global one, over the defaults (core's `load_config`), with the board's typed
+/// view (`Config`). A setting of the wrong shape counts as its default.
+namespace board.model
+
+/// The repo's settings, and the board's typed view of the ones it reads itself.
+pub struct Config {
+    /// Every setting, for bullpen-core's sentences.
+    pub obj: Vec<bp.json.Field>
+    pub layout: Layout
+    /// How the board is drawn: text, or images (`bullpen config --board-look`).
+    pub look: Look
+    /// The font file the image look draws with, over the built-in one (`--board-font`).
+    pub font: Option<str>
+    /// The image look's type size (`--board-text-size`).
+    pub text_size: TextSize
+    /// The image look's marks turn and settle (`--board-motion`); off, they're still.
+    pub motion: bool
+    pub merge: str
+    /// Approved tasks accept themselves (`bullpen config --auto-accept on`).
+    pub auto_accept: bool
+    /// The IDs of the repo's coordinators.
+    pub coordinators: Vec<str>
+    /// The coordinators whose boards show the other coordinators' tasks too
+    /// (their entry's `board_others`, set by the board's `o`).
+    pub board_others: Vec<str>
+    /// Rows the board leaves empty at its bottom, for Rex's minimized-pane capsules
+    /// (`bullpen config --board-bottom-gap`; 0: none; unset: default_gap).
+    pub bottom_gap: u64
+    /// The top line counts what needs you or is ready in other repositories
+    /// (`bullpen config --board-repos`).
+    pub other_repos: bool
+    /// A reviewer checks each task before it's ready (`bullpen config --review`).
+    pub review: bool
+    /// Minutes a task waits on its coordinator before it needs you
+    /// (`bullpen config --triage-minutes`).
+    pub triage_minutes: u64
+}
+
+/// Is the task another coordinator's: its owner, not me, sees to it (core's
+/// `sees_to`)? Only when there are several: a task with no owner, or one whose owner
+/// is gone, is everyone's. bullpen drops a coordinator once its pane closes, so a
+/// listed one is taken as running, without asking Rex about panes.
+pub fn Config.theirs(c: Config, t: Task, me: Option<str>) -> bool { bp.todo("board.model.Config.theirs") }
+
+/// Does the board beside coordinator me show the other coordinators' tasks?
+pub fn Config.shows_others(c: Config, me: Option<str>) -> bool { bp.todo("board.model.Config.shows_others") }
+
+/// Is the task left off this board? Another coordinator's, while the board shows
+/// only its own.
+pub fn Config.hides(c: Config, t: Task, me: Option<str>) -> bool { bp.todo("board.model.Config.hides") }
+
+@derive(Copy, Eq, Show)
+pub enum Layout { Grouped, Compact }
+
+pub fn Layout.name(l: Layout) -> str { bp.todo("board.model.Layout.name") }
+
+pub fn Layout.other(l: Layout) -> Layout { bp.todo("board.model.Layout.other") }
+
+/// How the board is drawn: as text, or as images (image/): the list, the top line and
+/// the bottom rows, and small ones for the marks and the selected block.
+@derive(Copy, Eq, Show)
+pub enum Look { Text, Image }
+
+pub fn Look.name(l: Look) -> str { bp.todo("board.model.Look.name") }
+
+pub fn Look.other(l: Look) -> Look { bp.todo("board.model.Look.other") }
+
+/// The image look's type size (the board_text_size setting): small is a terminal row a
+/// line, as the text list; medium and large are larger, their rows taller than a cell.
+@derive(Copy, Eq, Hash, Show)
+pub enum TextSize { Small, Medium, Large }
+
+/// The size a setting names; one it doesn't know is medium, the default.
+pub fn TextSize.named(name: str) -> TextSize { bp.todo("board.model.TextSize.named") }
+
+/// The repo's settings. A config.json that doesn't parse counts as empty: the board
+/// shows what it can (bullpen's commands say what's wrong).
+pub fn Config.load(dir: str) -> Config needs { bp.Sys } { bp.todo("board.model.Config.load") }
+
+/// The board's view of these settings. A value of the wrong shape counts as the
+/// default (bullpen-core's settings table has them).
+pub fn Config.from_obj(move obj: Vec<bp.json.Field>) -> Config { bp.todo("board.model.Config.from_obj") }
+
+/// The settings with these over them (the tests').
+pub fn Config.with(c: Config, more: bp.json.Value) -> Config { bp.todo("board.model.Config.with") }

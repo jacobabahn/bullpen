@@ -1,0 +1,116 @@
+/// Drawing the board. It sits in a narrow pane, so every line is cut to fit.
+///
+/// `draw` picks what the mode shows, sizes the board once (`Sizes`), then draws the
+/// list (`list`, its Later group `later`, the rows of both `rows`), the bottom rows (`bottom`), a full-screen view (`overlay`, a prompt's `answer`) or the
+/// `?` list (`help`). With the image look the top line, the list's rows and the bottom
+/// rows (unless something's typed or asked there) are left blank and handed to image/
+/// as values, which draws them over that space.
+namespace board.ui
+
+pub fn dim() -> board.screen.Style { board.screen.Style.new().plus(board.screen.DIM) }
+
+pub fn bold() -> board.screen.Style { board.screen.Style.new().plus(board.screen.BOLD) }
+
+pub fn rev() -> board.screen.Style { board.screen.Style.new().plus(board.screen.REVERSED) }
+
+pub const AMBER: board.screen.Color = .Yellow
+
+pub fn risk_style(level: str) -> board.screen.Style {
+    match level {
+        "high" => bold().ink(.Red),
+        "medium" => board.screen.Style.new().ink(AMBER),
+        _ => board.screen.Style.new().ink(.Green),
+    }
+}
+
+/// Under the selected task's rows: a tint from the terminal's own palette, so status
+/// colours still show on it. Some themes make it the background colour, so the ID
+/// in reverse video is what says which task is selected in every theme.
+pub const TINT: board.screen.Color = .DarkGray
+
+pub fn mark_style(status: str) -> board.screen.Style {
+    match status {
+        "needs" => bold().ink(AMBER),
+        "stopped" => bold().ink(.Red),
+        "ready" | "finished" => bold().ink(.Green),
+        "review" => bold().ink(.Blue),
+        _ => dim(),
+    }
+}
+
+/// The frame of an animation that began at `started` (board.clock), each frame held `ms`.
+pub fn frame_at(started: u64, frames: [str], ms: u64) -> str {
+    frames[frame_index(board.clock.ms() - started, frames.len(), ms)].clone()
+}
+
+/// Which of `n` frames, each held `ms`, an animation shows `elapsed` ms after it began
+/// (the image look's marks turn with the text's).
+pub fn frame_index(elapsed: u64, n: u64, ms: u64) -> u64 { elapsed / ms % n }
+
+/// How long the command spinner holds each frame (ms).
+pub const SPINNER_MS: u64 = 100
+
+/// How long the working and review marks hold each frame (ms).
+pub const MARK_MS: u64 = 200
+
+/// A task with a command running (accept, drop, start, resume): a ring with a gap going round.
+pub const SPINNER: [str; 8] = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"]
+
+/// A working task: the six-dot snake, at five frames a second. It says "nothing for you
+/// here", so it moves slower than the command spinner, which is feedback.
+pub const WORKING: [str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+
+/// A task in review: a quarter arc turning, as slowly as the working mark.
+pub const REVIEW: [str; 4] = ["◜", "◝", "◞", "◟"]
+
+/// Write a line at (x, y), never into the last column.
+pub fn put(mut buf: board.screen.Buffer, area: board.screen.Rect, y: u64, x: u64, l: board.screen.Line) {
+    let w = area.width.to_u64()
+    if y < area.height.to_u64() && x + 1 < w {
+        let _ = buf.set_line(area.x + x.to_u16(), area.y + y.to_u16(), l, (w - 1 - x).to_u16())
+    }
+}
+
+/// `put` of one span.
+pub fn put_span(mut buf: board.screen.Buffer, area: board.screen.Rect, y: u64, x: u64, s: board.screen.Span) {
+    let w = area.width.to_u64()
+    if y < area.height.to_u64() && x + 1 < w {
+        let _ = buf.set_string(area.x + x.to_u16(), area.y + y.to_u16(), s.text, w - 1 - x, s.style)
+    }
+}
+
+/// A board with fewer columns than this is narrow: the titles get the room.
+pub const NARROW: u64 = 36
+
+/// The board's sizes, worked out once per frame: the list, the bottom rows and the
+/// compact panel all draw from them.
+@derive(Copy, Eq, Show)
+pub struct Sizes {
+    pub w: u64
+    /// Its height above the bottom gap: everything at the bottom (the detail panel,
+    /// message line, keys, scroll mark) sits on top of it.
+    pub h: u64
+    /// A short board gives the list the rows a tall one spends on space: no row of its
+    /// own for the scroll mark, no blank line above the keys, and a message on the key row.
+    pub short: bool
+    /// A narrow one puts one space after the IDs, and (grouped) a task's age on its detail line.
+    pub narrow: bool
+    /// The rows above the list: the top line and a blank one, and on a tall board one
+    /// for the scroll mark (the image look's header takes them all: its status bar).
+    pub chrome: u64
+    /// The rows under the list: the compact panel, the message and the keys.
+    pub footer: u64
+    /// The list's rows.
+    pub avail: u64
+    /// A short board's message goes on the key row.
+    pub msg_on_keys: bool
+}
+
+/// The sizes of a board in `area`, and the message rows above its keys.
+pub fn Sizes.of(a: board.app.App, area: board.screen.Rect) -> (Sizes, Vec<board.screen.Span>) { bp.todo("board.ui.Sizes.of") }
+
+pub fn draw(mut f: board.screen.Frame, mut a: board.app.App) needs { bp.Sys } { bp.todo("board.ui.draw") }
+
+/// The whole board as `--render` draws it (image::render_file), `w` columns wide: its
+/// top line (a tall board's: with its status bar), all of its list and its key row.
+pub fn whole(a: board.app.App, w: u64, now: bp.timeutil.Stamp) -> board.image.View needs { bp.Sys } { bp.todo("board.ui.whole") }

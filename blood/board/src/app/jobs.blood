@@ -1,0 +1,71 @@
+/// The slow commands the board runs in the background, the quick ones it waits for,
+/// and reading a worker's screen for a peek or an answer.
+namespace board.app
+
+/// A slow command, run in the background.
+@derive(Copy, Eq, Show)
+pub enum Job {
+    Accept, Close, Drop, DropForce, Start, Resume,
+    /// A backlog item made a task and started (`later L7 --start`).
+    StartItem
+}
+
+/// Something for a worker to run: the `bullpen` it runs, where, and what it's for.
+@derive(Eq, Show)
+pub struct Ask {
+    pub bullpen: str
+    pub root: str
+    pub args: Vec<str>
+    pub what: What
+}
+
+/// What a command is run for, which says what its `Msg` is.
+@derive(Eq, Show)
+pub enum What {
+    Job { id: str, job: Job }
+    Peek { id: str }
+    Prompt { id: str }
+}
+
+/// Run what was asked: the message that says what came of it.
+pub fn Ask.run(a: Ask) -> Msg needs { bp.Sys } { bp.todo("board.app.Ask.run") }
+
+pub fn Job.args(j: Job, id: str) -> Vec<str> { bp.todo("board.app.Job.args") }
+
+pub fn Job.doing(j: Job) -> str { bp.todo("board.app.Job.doing") }
+
+pub fn Job.done(j: Job) -> str { bp.todo("board.app.Job.done") }
+
+/// Run `bullpen <args>`: did it work, and what it said (stdout, else stderr). It never reads our
+/// terminal: it would wait there for keys meant for the board.
+pub fn run(bullpen: str, root: str, args: [str]) -> (bool, str) needs { bp.Sys } { bp.todo("board.app.run") }
+
+/// Run `bullpen <args>` in cwd and wait: did it work, and the last line it said.
+pub fn run_bullpen(bullpen: str, cwd: str, args: [str]) -> (bool, str) needs { bp.Sys } { bp.todo("board.app.run_bullpen") }
+
+/// What a command failed with, as a sentence: "BP-3's agent isn't running."
+pub fn said(line: str) -> str { bp.todo("board.app.said") }
+
+pub fn last_line(text: str) -> str { bp.todo("board.app.last_line") }
+
+pub fn App.job(a: App, id: str) -> Option<Job> { bp.todo("board.app.App.job") }
+
+/// Run `bullpen <args>` and wait: for quick commands.
+pub fn App.bp(a: App, args: [str]) -> (bool, str) needs { bp.Sys } { bp.todo("board.app.App.bp") }
+
+/// Is a command running on it still? Then the message says so.
+pub fn App.still(mut a: App, id: str) -> bool { bp.todo("board.app.App.still") }
+
+/// Start a slow command in the background (`asks`); its result comes back as Msg.Done.
+pub fn App.spawn(mut a: App, id: str, job: Job) { bp.todo("board.app.App.spawn") }
+
+pub fn App.done(mut a: App, id: str, job: Job, ok: bool, out: str) { bp.todo("board.app.App.done") }
+
+/// Read a task's screen again in the background, for a peek or an answer that's open.
+pub fn App.peek(mut a: App) { bp.todo("board.app.App.peek") }
+
+pub fn App.peeked(mut a: App, id: str, text: str, ok: bool) { bp.todo("board.app.App.peeked") }
+
+/// A prompt read for the answer that's open. One that can't be read (its agent
+/// went on, its pane is gone) closes it, saying why.
+pub fn App.prompted(mut a: App, id: str, prompt: Option<board.model.Prompt>, out: str) { bp.todo("board.app.App.prompted") }

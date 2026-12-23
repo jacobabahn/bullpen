@@ -1,0 +1,6 @@
+/// The escape codes a pane's screen has, read as ansi-to-tui reads them (the board's Rust shows
+/// a peek with it): the styles its SGR codes give its text, every other sequence left out.
+namespace board.ansi
+
+/// The first line of the text, styled; an empty one when there is none.
+pub fn line(raw: str) -> board.screen.Line { bp.todo("board.ansi.line") }

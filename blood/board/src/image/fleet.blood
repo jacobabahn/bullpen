@@ -1,0 +1,56 @@
+/// Mission control's own pieces in the image look (docs/mission.md): its header, the
+/// whole fleet at a glance, and a repository's heading in its list. The header is the
+/// name and the chips of what's blocked, needs you and is ready, then a status bar with
+/// a run of segments for each repository (a segment a task, in its group's colour, as the
+/// board's bar), its coordinator's mark and its name under it, and what needs you or is
+/// ready there when it fits; the runs wrap onto more lines rather than cut a name. A
+/// repository's heading is its name, its folder and how many are open, its coordinators
+/// at the right (each a mark and its state); a blocked coordinator's heading has
+/// its question under it in amber, as what a task that needs you says. A
+/// child of render.rs, so it draws with `Draw`'s own parts.
+namespace board.image.fleet
+
+/// Mission control's header.
+@derive(Eq, Hash, Show)
+pub struct Fleet {
+    pub name: str
+    pub after: str
+    pub chips: Vec<Chip>
+    pub clock: str
+    /// The bar's lines.
+    pub lines: Vec<Vec<FleetRepo>>
+}
+
+/// A chip of the header: its words, its number alone, and the status whose colour it takes.
+@derive(Eq, Hash, Show)
+pub struct Chip {
+    pub words: str
+    pub number: str
+    pub status: str
+}
+
+/// A repository in the header's bar.
+@derive(Eq, Hash, Show)
+pub struct FleetRepo {
+    pub name: str
+    /// Its coordinators' state as one word.
+    pub word: str
+    /// Its open tasks' statuses.
+    pub tasks: Vec<str>
+    pub said: str
+}
+
+/// The cells the header takes with this many lines of the bar.
+pub fn rows(lines: u64) -> u16 { bp.todo("board.image.fleet.rows") }
+
+/// The repositories packed into the bar's lines, `cols` columns wide.
+pub fn lines(move repos: Vec<FleetRepo>, cols: u64) -> Vec<Vec<FleetRepo>> { bp.todo("board.image.fleet.lines") }
+
+pub fn head(f: Fleet, rows: u16, c: board.image.render.Canvas, mut fonts: draw.font.Fonts) -> draw.skia.Pixmap fails { bp.Fail } {
+    bp.todo("board.image.fleet.head")
+}
+
+/// A repository's heading in the list, whose row's top is y.
+pub fn board.image.render.Draw.repo(mut d: board.image.render.Draw, r: board.ui.rows.RepoRow, y: f32) {
+    bp.todo("board.image.fleet.Draw.repo")
+}

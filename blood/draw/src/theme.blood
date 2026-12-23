@@ -8,7 +8,7 @@
 namespace draw.theme
 
 /// A colour as the terminal says it.
-@derive(Copy, Eq, Hash)
+@derive(Copy, Eq, Hash, Show)
 pub struct Rgb {
     pub r: u8
     pub g: u8
@@ -17,7 +17,7 @@ pub struct Rgb {
 
 @inline pub fn rgb(r: u8, g: u8, b: u8) -> Rgb { Rgb { r, g, b } }
 
-@derive(Copy, Eq, Hash)
+@derive(Copy, Eq, Hash, Show)
 pub struct Theme {
     pub fg: Rgb
     pub bg: Rgb

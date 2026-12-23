@@ -1,0 +1,119 @@
+/// Asking the terminal: whether it draws kitty graphics, its colours (OSC 10, 11, 4)
+/// and its cell size (CSI 16 t), then reading what it answers, up to its answer to a
+/// primary device attributes query (CSI c), which every terminal sends, last. What the
+/// answers say is bullpen-draw's (draw/src/answers.rs), which the tour asks with too.
+///
+/// The board's key reader (crossterm's) would take the answers for keys, so it stops
+/// while the board asks (`Gate`): the reader parks and says so, the board writes the
+/// questions between frames, and the reader reads the answers itself, then goes back
+/// to keys. A key typed meanwhile is read with the answers and passed on as a key
+/// (`keys`): letters, ⏎, esc, backspace, delete, tab, ctrl and alt with a key, the
+/// arrows (with ctrl, alt or shift), Home, End, PgUp, PgDn and paste.
+///
+/// An answer is never taken for keys. One cut off is held until the rest of it comes.
+/// When the answers don't all come in `WAIT`, the board goes on without them, but the
+/// reader keeps reading (`drain`), passing keys on as they come, until the device
+/// attributes come: the terminal's last answer, however late, so no answer reaches
+/// crossterm. An esc with nothing after it for `QUIET` is a key there (one typed while
+/// the answers are late), as crossterm takes it; when what comes next is an answer's
+/// rest after all, it's dropped as the answer, so only that esc was taken. A terminal that never sends its device
+/// attributes has the board's keys read here for the rest of the run, and isn't asked
+/// again.
+namespace board.image.term
+
+/// How long the board waits for the terminal's answers (ms).
+pub const WAIT: u64 = 2_000
+
+/// How long an esc read while the answers are late waits for more bytes before it's a key (ms).
+pub const QUIET: u64 = 100
+
+/// Where the answers are read from.
+pub enum Input {
+    /// The terminal, which the key reader reads too.
+    Tty
+    /// What a test says comes: each what's read next, None for nothing in all the time waited.
+    Script(Vec<Option<Vec<u8>>>)
+}
+
+/// What comes within `wait` ms; None when nothing does.
+pub fn Input.next(mut i: Input, wait: u64) -> Option<Vec<u8>> needs { bp.Sys } { bp.todo("board.image.term.Input.next") }
+
+/// The terminal's answers, and what's left unread.
+pub struct Heard {
+    pub answers: draw.answers.Answers
+    /// An answer cut off when the time ran out, which `drain` reads to its end.
+    pub left: Vec<u8>
+}
+
+/// Read the terminal's answers until its device attributes come,
+/// or `WAIT` passes. Keys typed after the answers are in the answers' `rest`.
+pub fn read_answers(mut i: Input, graphics: Option<u32>) -> Heard needs { bp.Sys } { bp.todo("board.image.term.read_answers") }
+
+/// Reading on after answers that didn't all come in time, until the device attributes
+/// come (the terminal's last answer), dropping the answers. A lone esc with
+/// nothing after it for `QUIET` is a key; but when what comes next goes on the way an
+/// answer does (`goes_on`), the esc was that answer's start, and the rest is dropped
+/// with it, not read as keys.
+pub struct Drain {
+    /// The cut-off answer read already.
+    pub buf: Vec<u8>
+    pub graphics: Option<u32>
+    /// A lone esc was passed on as a key last time round.
+    pub esc_passed: bool = false
+    pub done: bool = false
+}
+
+/// Read for `QUIET` or so: the keys typed meanwhile. The reader looks between for what it can't read
+/// here (the window's size).
+pub fn Drain.step(mut d: Drain, mut i: Input) -> Vec<board.keys.Typed> needs { bp.Sys } { bp.todo("board.image.term.Drain.step") }
+
+/// The keys in bytes typed while the reader was away: letters (UTF-8), ⏎, tab,
+/// backspace, esc, ctrl+letter, alt with any of these (esc first), the arrows, Home and
+/// End (with shift, alt or ctrl), PgUp, PgDn, Delete, shift+tab, and a bracketed paste.
+/// Anything else is dropped.
+pub fn keys(bytes: [u8]) -> Vec<board.keys.Typed> { bp.todo("board.image.term.keys") }
+
+/// Hands standard input from the key reader to the answers and back.
+pub struct Gate {
+    /// KEYS, WANTED, PARKED or ASKED.
+    priv stage: std.sync.Atomic<u32>
+}
+
+/// The reader reads keys.
+priv const KEYS: u32 = 0
+
+/// The board wants to ask: the reader is to stop at its next look.
+priv const WANTED: u32 = 1
+
+/// The reader has stopped; the board writes the questions.
+priv const PARKED: u32 = 2
+
+/// The questions are written: the reader reads the answers.
+priv const ASKED: u32 = 3
+
+pub fn Gate.new() -> Gate { Gate { stage: std.sync.Atomic.new(KEYS) } }
+
+/// The board wants to ask: false when it's asking already.
+pub fn Gate.want(g: Gate) -> bool { g.stage.compare_exchange(KEYS, WANTED, .SeqCst, .SeqCst).1 }
+
+/// Is the reader reading keys (not stopped for the board, nor reading answers)?
+pub fn Gate.open(g: Gate) -> bool { g.stage.load(.SeqCst) == KEYS }
+
+/// The reader, before it looks for a key: should it stop for the board?
+pub fn Gate.wanted(g: Gate) -> bool { g.stage.load(.SeqCst) == WANTED }
+
+/// The reader stops for the board: parked before the board hears of it, so the board's `asked`
+/// can't come first and be lost. Then it says so, and waits (`written`).
+pub fn Gate.park(g: Gate) { g.stage.store(PARKED, .SeqCst) }
+
+/// The reader waits until the questions are written: a frame's time at most, so it looks each
+/// millisecond.
+pub fn Gate.written(g: Gate) needs { bp.Sys } {
+    while g.stage.load(.SeqCst) == PARKED { std.sys.Clock.sleep(std.time.millis(1)) }
+}
+
+/// The board has written the questions: the reader reads the answers.
+pub fn Gate.asked(g: Gate) { let _ = g.stage.compare_exchange(PARKED, ASKED, .SeqCst, .SeqCst) }
+
+/// The gate opens to keys again.
+pub fn Gate.done(g: Gate) { g.stage.store(KEYS, .SeqCst) }

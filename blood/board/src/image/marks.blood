@@ -1,0 +1,28 @@
+/// The marks render.rs's `Draw` draws: each status's own shape in its colour (a disc, a
+/// rounded square, rings, a check, a diamond, a dotted ring), the marks that turn at a
+/// turn of their way round and one settling in at its size (sprite.rs draws their
+/// frames), the backlog's small circling arrow, and the list's scroll marks, small
+/// chevrons in its last column. A child of render.rs, so it draws with `Draw`'s own
+/// parts.
+namespace board.image.render
+
+/// The scroll marks in the last column: ↑ at the top when rows are above, ↓ at the
+/// bottom of an image `height` high when rows are below.
+pub fn Draw.scroll_marks(mut d: Draw, marks: Marks, height: f32) { bp.todo("board.image.render.Draw.scroll_marks") }
+
+pub fn Draw.mark_r(d: Draw) -> f32 { bp.todo("board.image.render.Draw.mark_r") }
+
+/// A mark as one frame of a sprite (sprite.blood): turned `turn` of the way round, at
+/// `scale` of its size.
+pub fn Draw.mark_frame(mut d: Draw, mark: board.ui.rows.Mark, cx: f32, cy: f32, turn: f32, scale: f32) {
+    bp.todo("board.image.render.Draw.mark_frame")
+}
+
+pub fn Draw.line(d: Draw) -> f32 { bp.todo("board.image.render.Draw.line") }
+
+/// A task's mark: each status's own shape in its colour. The marks that turn are
+/// drawn `turn` of the way round (0: as they stand still).
+pub fn Draw.mark(mut d: Draw, mark: board.ui.rows.Mark, cx: f32, cy: f32, turn: f32) { bp.todo("board.image.render.Draw.mark") }
+
+/// A task that came from the backlog: a small circling arrow.
+pub fn Draw.backlog_mark(mut d: Draw, cx: f32, cy: f32, r: f32) { bp.todo("board.image.render.Draw.backlog_mark") }

@@ -1,0 +1,55 @@
+/// Time, and the sentences under each task: what it needs, where it stands, what
+/// its agent is doing. Most are bullpen-core's (words.rs), which `ls` and `show` say
+/// too; the board's own are those it says differently on purpose: a finished task's
+/// (its key is on the bottom line), when a task its coordinator is on comes to you,
+/// and where a ready task's tour stands.
+namespace board.model
+
+pub fn now() -> bp.timeutil.Stamp needs { bp.Sys } { bp.timeutil.now() }
+
+/// "PR #12" for a pull request's URL; anything else as it is ("" for none).
+pub fn pr_short(url: Option<str>) -> str { bp.todo("board.model.pr_short") }
+
+/// Seconds since it entered its current status (0 when that isn't known).
+pub fn seconds_in_status(t: Task, at: bp.timeutil.Stamp) -> f64 needs { bp.Sys } { bp.todo("board.model.seconds_in_status") }
+
+/// "3m", "2h", "1d", "now", or "" with no time.
+pub fn ago(t: Task, at: bp.timeutil.Stamp) -> str needs { bp.Sys } { bp.todo("board.model.ago") }
+
+/// The PR's latest state in a few words, or "". A working task only shows what
+/// GitHub sent it back for: anything else is about the old push.
+pub fn pr_phrase(t: Task) -> str { bp.todo("board.model.pr_phrase") }
+
+/// What the task needs or where it stands, as a plain sentence, then what GitHub
+/// last said about its PR.
+pub fn task_detail(t: Task, cfg: Config, at: bp.timeutil.Stamp) -> str needs { bp.Sys } { bp.todo("board.model.task_detail") }
+
+/// Where a ready task's tour stands, as a nudge (a tour is never needed to accept),
+/// and a tour being written of one in review: "" otherwise, and when a failed one's
+/// note says why already.
+pub fn tour_phrase(t: Task) -> str { bp.todo("board.model.tour_phrase") }
+
+/// When a task its coordinator is on comes to you, if its coordinator doesn't settle
+/// it first: "Yours in 7 min.", "Yours any moment." (bullpen moves it then), or ""
+/// for a task that isn't waiting on its coordinator. `minutes` is the config's
+/// triage_minutes.
+pub fn yours_phrase(t: Task, minutes: u64, at: bp.timeutil.Stamp) -> str needs { bp.Sys } { bp.todo("board.model.yours_phrase") }
+
+/// task_detail, then when a task its coordinator is on comes to you, what
+/// auto-accept does with it, the model it chose and where it came from (the backlog).
+pub fn detail_with_auto(t: Task, cfg: Config, at: bp.timeutil.Stamp) -> str needs { bp.Sys } {
+    bp.todo("board.model.detail_with_auto")
+}
+
+/// The size of a task's change, for one in review or ready: "3 files, +120 −14".
+pub fn task_stat(t: Task) -> str { bp.todo("board.model.task_stat") }
+
+/// The line under a task in review or ready: the size of its change, then where its
+/// tour stands: "3 files, +120 −14 · Not toured yet".
+pub fn stat_line(t: Task) -> str { bp.todo("board.model.stat_line") }
+
+/// What the agent the task waits on is doing now, on one line: "" when it hasn't
+/// said, has stopped working, said it before the task's current status (with a
+/// little slack: the first words come before bullpen records the status), said it
+/// over DOING_FOR ago, or has gone quiet or hit the usage limit.
+pub fn doing_now(t: Task, at: bp.timeutil.Stamp) -> str needs { bp.Sys } { bp.todo("board.model.doing_now") }

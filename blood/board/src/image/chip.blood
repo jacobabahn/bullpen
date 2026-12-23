@@ -1,0 +1,27 @@
+/// Chips and keycaps, drawn with render.rs's `Draw`: a word in its colour on a fully
+/// round pill of that colour, faint (the header's counts, an overdue age); a ready
+/// task's risk, its word dim after a small tick of its colour; and a key in a small
+/// rounded cap with what it does after it, dim (the key row). Each is measured first,
+/// so what's beside it can make room.
+namespace board.image.chip
+
+pub fn width(f: draw.font.Fonts, text: str, px: f32) -> f32 { bp.todo("board.image.chip.width") }
+
+/// A chip whose right edge is at `right`, centred on `cy`; returns its left edge.
+pub fn chip(mut d: board.image.render.Draw, text: str, px: f32, right: f32, cy: f32, color: [u8; 4]) -> f32 {
+    bp.todo("board.image.chip.chip")
+}
+
+pub fn risk_width(f: draw.font.Fonts, text: str, px: f32) -> f32 { bp.todo("board.image.chip.risk_width") }
+
+/// A risk's tick and its word from `x`, on the baseline `base`; returns where it ends.
+pub fn risk(mut d: board.image.render.Draw, text: str, px: f32, x: f32, base: f32, color: [u8; 4]) -> f32 {
+    bp.todo("board.image.chip.risk")
+}
+
+pub fn keycap_width(f: draw.font.Fonts, key: str, what: str, px: f32) -> f32 { bp.todo("board.image.chip.keycap_width") }
+
+/// A key in its cap and what it does, from `x`, centred on `cy`; returns where it ends.
+pub fn keycap(mut d: board.image.render.Draw, key: str, what: str, px: f32, x: f32, cy: f32) -> f32 {
+    bp.todo("board.image.chip.keycap")
+}

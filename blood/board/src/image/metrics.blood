@@ -1,0 +1,47 @@
+/// The image look's type sizes and the room around them, in pixels, for a text size
+/// and a cell's height (render.rs lays the rows out with them): a title's, a detail's,
+/// a label's and the lines under a task's sizes, each line's height, and the room over
+/// a task, inside a card and between groups. Small, medium and large are one look at
+/// three sizes.
+namespace board.image.metrics
+
+/// The type's sizes and the space it gets, in pixels, for a text size and a cell.
+@derive(Copy, Eq, Show)
+pub struct Metrics {
+    /// A task's title, the top line.
+    pub title: f32
+    /// A detail line, a task's ID and age, a group's name and the message.
+    pub detail: f32
+    /// A label: a chip's word (a task's risk, the header's counts) and a key in its cap.
+    pub label: f32
+    /// A title line's height, and a detail line's.
+    pub line: f32
+    pub detail_line: f32
+    /// The lines under a task: their type, a size under a detail's (the ID's, the
+    /// age's), and their height.
+    pub body: f32
+    pub body_line: f32
+    /// The space above a task's (or an item's) first line: what's between two cards,
+    /// and the card's room over its type (`inset`); and the space above a heading.
+    pub pad: f32
+    pub head_pad: f32
+    /// The space between groups: more than is under a group's name, so the name sits
+    /// with its own tasks.
+    pub gap: f32
+    /// The space between a title's last line and the task's first detail line.
+    pub title_gap: f32
+    /// The room the selected task's card has inside it over its block's
+    /// first line and under its last (a little more: a line's type sits low in it,
+    /// with its descenders). The room under is part of the block's last row, so a card
+    /// ends where its block does.
+    pub inset: f32
+    pub below: f32
+}
+
+/// Every size sets its type at a share of a cell's height (medium's title about a
+/// terminal's own type) and gives the rows the height it needs: a detail smaller
+/// than a title, and room, a little between a task's title and its lines, a card's
+/// room round its type, and a few pixels between one card and the next. Small is
+/// medium's look in smaller type, so more tasks fit. A label is smaller than a
+/// detail at every size.
+pub fn Metrics.of(size: board.model.TextSize, cell_h: u32) -> Metrics { bp.todo("board.image.metrics.Metrics.of") }

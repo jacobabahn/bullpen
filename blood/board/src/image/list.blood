@@ -1,0 +1,51 @@
+/// The list's images for a frame, from its pieces (pieces.rs): the base image placed as
+/// its crops, the selected block's image, the tail's and the cap's, the scroll marks, and a
+/// placement of a mark's frames (sprite.rs) for each mark that moves. Each image is
+/// drawn only when what it shows changed (its key); shown.rs writes what changed.
+namespace board.image.list
+
+/// What the list's images of a frame are drawn with, besides its view and its plan, which go
+/// beside it.
+pub struct Frame {
+    pub c: board.image.render.Canvas
+    pub size: board.model.TextSize
+    /// The marks left out of the images, for a sprite (pieces.bare).
+    pub bare: board.image.pieces.Bare
+    /// The time (ms since the board started).
+    pub ms: u64
+}
+
+/// A key: what an image in this slot shows, with the cell size, the type and the colours; `what`
+/// is a hash of the rest.
+pub fn key(slot: board.image.shown.Slot, f: Frame, what: u64) -> u64 { bp.todo("board.image.list.key") }
+
+/// What the base image shows, whatever its window: a change to it draws the list again.
+pub fn base_shows(f: Frame, v: board.image.View, p: board.image.pieces.Plan) -> u64 { bp.todo("board.image.list.base_shows") }
+
+/// The list's base image: its key, its window (pixels from the list's top, and how many),
+/// and a hash of each row it shows.
+@derive(Eq, Show)
+pub struct ListImage {
+    pub key: u64
+    pub win: board.image.pieces.Window
+    pub layout: u64
+    pub first: u64
+    pub rows: Vec<u64>
+}
+
+pub fn list_image(f: Frame, v: board.image.View, p: board.image.pieces.Plan) -> ListImage { bp.todo("board.image.list.list_image") }
+
+/// Does the image drawn show the rows [from, to) as `now` would?
+pub fn still(drawn: ListImage, now: ListImage, from: u64, to: u64) -> bool { bp.todo("board.image.list.still") }
+
+/// The base image, for the worker's thread to draw.
+pub fn job(f: Frame, v: board.image.View, p: board.image.pieces.Plan, k: u64) -> board.image.worker.Job { bp.todo("board.image.list.job") }
+
+/// The list's images: the base's, the selected block's, the tail's, the cap's, then the sprites.
+/// With `jobs`, a base image that isn't on the terminal is put there, not drawn.
+pub fn wants(
+    f: Frame, v: board.image.View, p: board.image.pieces.Plan, k: u64, screen: board.image.shown.Screen, mut fonts: draw.font.Fonts,
+    mut jobs: Option<Vec<board.image.worker.Job>>,
+) -> Vec<board.image.shown.Want> fails { bp.Fail } {
+    bp.todo("board.image.list.wants")
+}

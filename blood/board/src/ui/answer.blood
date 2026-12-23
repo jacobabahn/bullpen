@@ -1,0 +1,16 @@
+/// The prompt a task's agent is at (`i`), drawn as bullpen web's permission card is
+/// (docs/web-look.md): who asks and about what, with an amber dot; the end of its screen
+/// above the prompt as it was; then the command as a terminal's band across the board,
+/// `$` before a Bash command's lines and what it's for under them, and a warning as a red
+/// band right under it; then the question and its options, each with the key that
+/// presses it. What it asks about is core's (asked.rs), which web's card reads too.
+namespace board.ui.answer
+
+/// `i` on a task at a prompt (`id`, its title `title`): its card, from the top, and the
+/// foot. `prompt` is None until its screen is read.
+pub fn draw_answer(
+    mut buf: board.screen.Buffer, area: board.screen.Rect, h: u64, id: str, title: str, prompt: Option<board.model.Prompt>,
+    picked: [str],
+) {
+    bp.todo("board.ui.answer.draw_answer")
+}

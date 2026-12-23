@@ -1,0 +1,15 @@
+/// A working task's running sub-agents as the board shows them (docs/board.md): read with
+/// core's keeper (chat/keeper.rs, bullpen web's too) each time the tasks are, from where
+/// each transcript was last read. Their count is a badge in the task's age's place, and
+/// the selected task has a line each: its role, what it does now and how long it has run.
+namespace board.model
+
+pub fn fill_agents(mut keeper: bp.chat.keeper.Keeper, dir: str, mut tasks: Vec<Task>, now: std.time.Timestamp) needs { bp.Sys } {
+    bp.todo("board.model.fill_agents")
+}
+
+pub fn agents_badge(n: u64) -> str { bp.todo("board.model.agents_badge") }
+
+pub fn agent_doing(doing: str) -> str { bp.todo("board.model.agent_doing") }
+
+pub fn agent_age(at: str, now: bp.timeutil.Stamp) -> str needs { bp.Sys } { bp.todo("board.model.agent_age") }

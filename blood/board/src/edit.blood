@@ -1,0 +1,36 @@
+/// The line you type a tell or an answer on: the text, the cursor in it, and the
+/// editing keys. The picker and the tour stepper (`LineEdit` in cli/src/line_edit.rs) take
+/// the same keys.
+namespace board.edit
+
+@derive(Eq, Show)
+pub struct LineEdit {
+    pub chars: Vec<u32> = []
+    /// The cursor: how many characters are before it.
+    pub at: u64 = 0
+    /// The first character shown when the line is longer than its room: `shown`'s, kept by who draws.
+    pub from: u64 = 0
+}
+
+/// What's shown of a line: its text, the cursor's column in it, and its first character.
+@derive(Eq, Show)
+pub struct Shown {
+    pub text: str
+    pub cursor: u64
+    pub from: u64
+}
+
+pub fn LineEdit.of(text: str) -> LineEdit { bp.todo("board.edit.LineEdit.of") }
+
+pub fn LineEdit.text(e: LineEdit) -> str { bp.todo("board.edit.LineEdit.text") }
+
+/// Apply an editing key. False when it isn't one (enter, esc), which the caller handles.
+pub fn LineEdit.key(mut e: LineEdit, k: board.keys.Key) -> bool { bp.todo("board.edit.LineEdit.key") }
+
+/// Pasted text, at the cursor: on one line, so a newline or a tab is a space
+/// (a pasted newline doesn't send it), and other control characters go.
+pub fn LineEdit.paste(mut e: LineEdit, text: str) { bp.todo("board.edit.LineEdit.paste") }
+
+/// What's shown in `room` columns. The shown part moves only when the cursor would leave it, as a
+/// shell's line does: whoever draws it keeps `from` in the line for the next time.
+pub fn LineEdit.shown(e: LineEdit, room: u64) -> Shown { bp.todo("board.edit.LineEdit.shown") }

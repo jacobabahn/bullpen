@@ -1,0 +1,62 @@
+/// The board's list: the header line, the rows of tasks under their groups, scrolled
+/// to keep the selected task in view, and the compact layout's detail panel. The
+/// Later group's rows are later.rs's. What each row says is rows.rs's.
+namespace board.ui.list
+
+/// The header, the list and its scroll marks. Keeps the selected task in view, and
+/// sets `a.top` and `a.page`; with the image look, hands them to image/ instead.
+pub fn draw_list(mut buf: board.screen.Buffer, area: board.screen.Rect, mut a: board.app.App, s: board.ui.Sizes, now: bp.timeutil.Stamp)
+    needs { bp.Sys }
+{
+    bp.todo("board.ui.list.draw_list")
+}
+
+/// The board's top line as values, fit to its columns: the text header and the image
+/// look's (image/frame.rs) draw it.
+@derive(Eq, Hash, Show)
+pub struct Head {
+    /// The repository's name (bold).
+    pub name: str = ""
+    /// After it, dim: auto-accept, whose board this is, what it hides.
+    pub auto: str = ""
+    /// The other repositories with something for you; amber when one needs you.
+    pub others: str = ""
+    pub others_amber: bool = false
+    /// At the right edge: what needs you or is ready here, each with the status whose
+    /// colour it takes, and what goes between them.
+    pub counts: Vec<(str, str)> = []
+    pub sep: str = ""
+    /// Each open group's count, in the board's order: the image look's status bar.
+    pub tallies: Vec<Tally> = []
+}
+
+/// A group's count for the image look's status bar (image/bar.rs): a segment per task
+/// in its status's colour, and under the bar the number and the word.
+@derive(Eq, Hash, Show)
+pub struct Tally {
+    pub n: u64
+    /// What its tasks are, short: "need you", "ready", "in review".
+    pub word: str
+    /// The group's first status, whose colour it takes.
+    pub status: str
+}
+
+/// The header: the repository, and what you act on.
+pub fn head(a: board.app.App, groups: [board.model.Group], w: u64) -> Head { bp.todo("board.ui.list.head") }
+
+/// The first row to show, from `top`: keeps the selected task (or item) in view with
+/// its details, starting at a heading or a task.
+pub fn scroll(rows: [board.ui.rows.Row], top: u64, avail: u64) -> u64 { bp.todo("board.ui.list.scroll") }
+
+/// The same, for rows of these heights in a list `room` high (the image look's, whose
+/// rows aren't a cell each).
+pub fn scroll_by(rows: [board.ui.rows.Row], top: u64, heights: [u32], room: u32) -> u64 { bp.todo("board.ui.list.scroll_by") }
+
+/// The compact layout's detail panel, above the message and the keys: the selected
+/// task's title, then what there is to say about it.
+pub fn draw_panel(
+    mut buf: board.screen.Buffer, area: board.screen.Rect, a: board.app.App, s: board.ui.Sizes, cur: board.model.Task,
+    now: bp.timeutil.Stamp,
+) needs { bp.Sys } {
+    bp.todo("board.ui.list.draw_panel")
+}

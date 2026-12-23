@@ -1,0 +1,41 @@
+/// Drawing mission control. It lays itself out for the terminal it's in: from WIDE
+/// columns the list and the selected task's detail sit side by side in frames, and
+/// every task gets a line of what it's doing; from TWO_COLUMNS the same, with the
+/// repos' tasks a line each; under that one column, the selected task's detail under
+/// it in the list. The top line has the totals and the time, the bottom rows the
+/// message and the keys, as on the board (whose questions, answers and typed lines
+/// these are). An ask of the chief's is a row as a Later item that asks is on the board
+/// (`?` in amber), its reason under it, and yes or no asked at the bottom.
+namespace board.mission.draw
+
+/// From this many columns the selected task's detail is beside the list.
+pub const WIDE: u64 = 140
+
+/// From this many the list has two columns' worth of words.
+pub const TWO_COLUMNS: u64 = 80
+
+/// Mission control's own keys, after the selected task's.
+pub const OWN_KEYS: [(str, str); 3] = [("n", "next"), ("/", "find"), ("q", "quit")]
+
+/// An ask's.
+pub const ASK_KEYS: [(str, str); 1] = [("i", "answer")]
+
+@derive(Copy, Eq, Show)
+pub enum Size { Wide, Two, One }
+
+pub fn Size.of(w: u64) -> Size { bp.todo("board.mission.draw.Size.of") }
+
+/// The list's columns, beside the detail.
+pub fn list_width(w: u64, size: Size) -> u64 { bp.todo("board.mission.draw.list_width") }
+
+pub fn draw_mission(mut f: board.screen.Frame, mut m: board.mission.Mission) needs { bp.Sys } { bp.todo("board.mission.draw.draw_mission") }
+
+/// What an ask says, each text with its style.
+pub fn ask_texts(a: [bp.json.Field]) -> Vec<board.screen.Span> { bp.todo("board.mission.draw.ask_texts") }
+
+/// The selected task's (or ask's) keys, for the key row.
+pub fn selected_keys(m: board.mission.Mission) -> Vec<(str, str)> { bp.todo("board.mission.draw.selected_keys") }
+
+pub fn status_word(st: str) -> str { bp.todo("board.mission.draw.status_word") }
+
+pub fn message_rows(m: board.mission.Mission, w: u64) -> Vec<board.screen.Span> { bp.todo("board.mission.draw.message_rows") }

@@ -1,0 +1,52 @@
+/// The backlog as the board shows it (docs/backlog.md): the items still on the list,
+/// in order, as one line under Queued (Later) or, expanded with `L`, a row each, and
+/// the keys and words each item gets (its mark and line). The list itself is
+/// bullpen-core's: `load_later` reads it with `backlog::read`.
+namespace board.model
+
+/// An item on the list: one that asks for a yes, or one that's kept.
+@derive(Eq, Show)
+pub struct Item {
+    pub id: str = ""
+    pub title: str = ""
+    /// "asks" or "kept"
+    pub state: str = ""
+    /// Who added it: "person", a coordinator's ID, a task's.
+    pub by: str = ""
+    /// It has a brief: `s` starts it without the coordinator.
+    pub brief: bool = false
+    /// Why the coordinator passed over it this time.
+    pub skipped: str = ""
+}
+
+pub fn Item.from_obj(o: [bp.json.Field]) -> Item { bp.todo("board.model.Item.from_obj") }
+
+/// Does it wait on the person: a worker's idea that asks for a yes?
+pub fn Item.asks(i: Item) -> bool { i.state == "asks" }
+
+/// Is this ID an item's (`L7`), not a task's?
+pub fn is_item(id: str) -> bool { bp.todo("board.model.is_item") }
+
+/// The repo's open items, in list order. A file caught half-written reads as empty
+/// until next time.
+pub fn load_later(dir: str) -> Vec<Item> needs { bp.Sys } { bp.todo("board.model.load_later") }
+
+/// The Later line, collapsed: "Later · 6 · next: Tidy the watcher", or what waits on
+/// you there, "Later · 6 · 2 to decide (L8, L9)". The bool: something does (amber).
+pub fn later_line(items: [Item]) -> (str, bool) { bp.todo("board.model.later_line") }
+
+/// The mark an item gets: `?` for one that asks (amber), `◇` for a kept one (dim).
+pub fn item_mark(i: Item) -> str { bp.todo("board.model.item_mark") }
+
+/// The line under the selected item: what's to know, and what its keys do.
+pub fn item_detail(i: Item) -> str { bp.todo("board.model.item_detail") }
+
+/// The keys for the selected item, for the footer.
+pub fn item_keys(i: Item) -> Vec<(str, str)> { bp.todo("board.model.item_keys") }
+
+/// The y/n question `n` asks before an item is dropped: `Drop L7 "Tidy the errors"?`.
+pub fn item_confirm(i: Item) -> str { bp.todo("board.model.item_confirm") }
+
+/// What the board says to the coordinator for an item with no brief: write one, then
+/// start it. Typed into its pane as the person would (`bullpen say`).
+pub fn brief_request(i: Item) -> str { bp.todo("board.model.brief_request") }

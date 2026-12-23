@@ -1,0 +1,175 @@
+/// Tasks as bullpen-core reads them, with the board's typed view of each, what a
+/// task is waiting on, and loading a repo's tasks. A `Task` is the object core read
+/// (`obj()`, which core's sentences read) and the board's typed view of the fields it
+/// reads itself; `load_tasks` (core's fleet reader, as mission control's); what a queued task waits on and
+/// what its agent is doing.
+namespace board.model
+
+/// Its guided review tour (`bullpen tour`): being written, written or failed.
+@derive(Eq, Show)
+pub struct TourRun {
+    /// "writing", "written" or "failed"
+    pub state: str = ""
+    /// The commit it was written on.
+    pub commit: Option<str> = .None
+    /// The commit of the tour the person last opened: it's toured when that's this one.
+    pub opened: Option<str> = .None
+    /// The worker's ready since changed the code: it's of the old code.
+    pub stale: Option<bool> = .None
+}
+
+/// What `bullpen tour --show --json` says of a task's tour: "writing", "failed", "current",
+/// "stale" or "none".
+@derive(Eq, Show)
+pub struct TourShow {
+    pub state: str = ""
+}
+
+pub fn TourShow.parse(out: str) -> Option<TourShow> { bp.todo("board.model.TourShow.parse") }
+
+/// Why a task waits on someone: {"by": "worker" | "reviewer", "kind": "prompt" | ...}.
+@derive(Eq, Show)
+pub struct Stop {
+    pub by: str = ""
+    pub kind: str = ""
+}
+
+/// What `i` answers on a task that needs you.
+@derive(Copy, Eq, Show)
+pub enum Question {
+    /// Its worker or reviewer is at a prompt: press one of its options.
+    Prompt
+    /// Its coordinator asked: the answer goes to the coordinator.
+    Ask
+}
+
+/// The prompt a task's agent is at, as `bullpen prompt` reads it off its screen.
+@derive(Eq, Show)
+pub struct Prompt {
+    /// "worker" or "reviewer"
+    pub who: str = ""
+    /// None: its screen shows no prompt now.
+    pub question: Option<str> = .None
+    /// (key, label): "1", "Yes"
+    pub options: Vec<(str, str)> = []
+    /// Which prompt it is: `bullpen answer --prompt` refuses another.
+    pub id: Option<str> = .None
+    /// The end of its screen, in colour.
+    pub screen: Vec<str> = []
+    pub several: bool = false
+    pub checked: Vec<str> = []
+}
+
+/// What `bullpen prompt` printed, or None when it said something else (an error).
+pub fn Prompt.parse(out: str) -> Option<Prompt> { bp.todo("board.model.Prompt.parse") }
+
+/// The label of the option this key picks: digits as they are, y and n either case.
+pub fn Prompt.option(p: Prompt, c: u32) -> Option<(str, str)> { bp.todo("board.model.Prompt.option") }
+
+/// A task: the object bullpen-core read, which bullpen-core's sentences read, and the
+/// board's typed view of it (the fields below, read from it once).
+pub struct Task {
+    /// The task as its file has it.
+    pub obj: Vec<bp.json.Field> = []
+    pub id: str = ""
+    pub title: str = ""
+    pub status: str = ""
+    pub note: Option<str> = .None
+    pub why: Option<str> = .None
+    pub pr: Option<str> = .None
+    pub block: Option<str> = .None
+    pub worktree: Option<str> = .None
+    /// The size of its change: "3 files, +120 −14".
+    pub diffstat: Option<str> = .None
+    /// The ID of the coordinator that owns it: its news goes there.
+    pub coordinator: Option<str> = .None
+    /// What its worker said it did (`ready`, `finish`).
+    pub summary: Option<str> = .None
+    /// Its coordinator asked the person about it (`bullpen ask`): the question is its why.
+    pub ask: Option<bool> = .None
+    /// Why it waits on someone: its worker's or reviewer's stop.
+    pub stop: Option<Stop> = .None
+    /// Its guided review tour, once one was asked for.
+    pub tour: Option<TourRun> = .None
+    /// What it waits on, from the other tasks: "Waits on BP-8, BP-9 (dropped)", or "".
+    pub waits: str = ""
+    /// What the agent it waits on (worker, or reviewer in review) last said it's doing:
+    /// <state>/doing/<block>.json, as the watcher writes it.
+    pub doing: Option<Vec<bp.json.Field>> = .None
+    pub agents: Vec<bp.chat.subagents.Subagent> = []
+}
+
+/// The task in this object, or None when it has no id or status (or one of the
+/// wrong shape): the board can't show it.
+pub fn Task.from_obj(move obj: Vec<bp.json.Field>) -> Option<Task> { bp.todo("board.model.Task.from_obj") }
+
+/// The task with these fields over its own (the tests').
+pub fn Task.with(t: Task, more: bp.json.Value) -> Task { bp.todo("board.model.Task.with") }
+
+/// The number after the prefix: tasks sort by it.
+pub fn Task.num(t: Task) -> i64 { bp.todo("board.model.Task.num") }
+
+/// Does it need you (needs, or stopped)? Core's rule.
+pub fn Task.needs_you(t: Task) -> bool { bp.todo("board.model.Task.needs_you") }
+
+/// Does it wait on your accept or close (ready, or finished)? Core's rule.
+pub fn Task.awaits_accept(t: Task) -> bool { bp.todo("board.model.Task.awaits_accept") }
+
+/// Is it ready with nothing to merge (no commits): no review, tour or merge to do?
+pub fn Task.nothing_to_merge(t: Task) -> bool { bp.todo("board.model.Task.nothing_to_merge") }
+
+/// Stopped on something its coordinator sees to: not yours (yet).
+pub fn Task.triage(t: Task) -> bool { t.status == "triage" }
+
+/// Is it stopped on its reviewer (a prompt, or no verdict)? Core's rule, by its stop:
+/// one stopped at the usage limit is seen to as its worker's.
+pub fn Task.on_reviewer(t: Task) -> bool { bp.todo("board.model.Task.on_reviewer") }
+
+/// Is it its reviewer's turn (in review, or stopped on its reviewer), so ⏎ and peek
+/// open the reviewer? Core's `whose_turn`, as the command line has it.
+pub fn Task.reviewers_turn(t: Task) -> bool { bp.todo("board.model.Task.reviewers_turn") }
+
+pub fn Task.closed(t: Task) -> bool { bp.todo("board.model.Task.closed") }
+
+/// The question the person can answer from the board, if any: its coordinator's
+/// (an ask) before its agent's prompt.
+pub fn Task.question(t: Task) -> Option<Question> { bp.todo("board.model.Task.question") }
+
+/// Has the agent the task is waiting on (its worker, or its reviewer in review)
+/// shown no progress for too long?
+pub fn Task.is_stuck(t: Task) -> bool { bp.todo("board.model.Task.is_stuck") }
+
+/// Is the agent the task is waiting on stopped at the usage limit?
+pub fn Task.is_limited(t: Task) -> bool { bp.todo("board.model.Task.is_limited") }
+
+/// Does it get the amber (or red) bar: it needs you, or its agent has gone quiet.
+pub fn Task.flagged(t: Task) -> bool { bp.todo("board.model.Task.flagged") }
+
+/// The pane of the agent it waits on now: the reviewer's in review, else the worker's.
+pub fn Task.agent_block(t: Task) -> Option<str> { bp.todo("board.model.Task.agent_block") }
+
+/// Can it have a tour: ready or in review, so its code isn't changing.
+pub fn Task.tourable(t: Task) -> bool { bp.todo("board.model.Task.tourable") }
+
+pub fn Task.tour_writing(t: Task) -> bool { bp.todo("board.model.Task.tour_writing") }
+
+/// Has the person opened the tour of its code as it is?
+pub fn Task.toured(t: Task) -> bool { bp.todo("board.model.Task.toured") }
+
+/// Did it come from the backlog? A dim ↻ follows its mark.
+pub fn Task.is_from_backlog(t: Task) -> bool { bp.todo("board.model.Task.is_from_backlog") }
+
+/// When it entered its current status.
+pub fn Task.stamp(t: Task) -> Option<str> { bp.todo("board.model.Task.stamp") }
+
+/// The repo's tasks, by ID, through core's fleet reader (kept by the caller between
+/// loads), each with what the agent it waits on last said. A file caught half-written
+/// is left out until next time.
+pub fn load_tasks(mut reader: bp.fleet.Reader, dir: str) -> Vec<Task> needs { bp.Sys } { bp.todo("board.model.load_tasks") }
+
+/// These tasks as the board shows them, each with what it waits on; one that has no
+/// id or status (or one of the wrong shape) is left out.
+pub fn tasks_of(move all: Vec<Vec<bp.json.Field>>) -> Vec<Task> { bp.todo("board.model.tasks_of") }
+
+/// Fill in what each task waits on: the tasks in its `after` that aren't done.
+pub fn link_waits(mut tasks: Vec<Task>) { bp.todo("board.model.link_waits") }

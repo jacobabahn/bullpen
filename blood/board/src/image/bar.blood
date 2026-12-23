@@ -1,0 +1,26 @@
+/// The header's status bar, on a tall board: under the top line, a segment for each open
+/// task, in its group's colour (theme.rs's `group`) and the board's order, and under it
+/// each group's dot, count and word, from what
+/// needs you, as many as fit, then "+N more" for the tasks of the rest. It says
+/// the whole repository at a glance, however the list is scrolled. It shows counts
+/// only (ui/list.rs's `Tally`), so the header's image changes, and is sent again, only
+/// when a count does.
+namespace board.image.bar
+
+/// The status bar and its counts, over the pixel row `bottom`.
+pub fn draw_bar(mut d: board.image.render.Draw, c: board.image.render.Canvas, tallies: [board.ui.list.Tally], bottom: f32) {
+    bp.todo("board.image.bar.draw_bar")
+}
+
+/// A segment of the bar in a status's colour.
+pub fn mark(mut d: board.image.render.Draw, x: f32, y: f32, w: f32, h: f32, status: str) { bp.todo("board.image.bar.mark") }
+
+/// A segment: where it starts and ends, and its status.
+@derive(Eq, Show)
+pub struct Segment {
+    pub from: f32
+    pub to: f32
+    pub status: str
+}
+
+pub fn segments(tallies: [board.ui.list.Tally], l: f32, r: f32, gap: f32) -> Vec<Segment> { bp.todo("board.image.bar.segments") }

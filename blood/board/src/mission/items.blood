@@ -1,0 +1,101 @@
+/// What mission control lists, apart from how it draws it: the chief's asks that wait,
+/// then every repo's tasks as one inbox (what needs you, then what's ready, longest wait
+/// first), then each repo with its coordinators and its other open tasks in the board's
+/// order. All of it comes from the fleet snapshot (bullpen_core::fleet).
+namespace board.mission.items
+
+/// A task on the screen: fleet.repos[repo].open[task].
+@derive(Copy, Eq, Show)
+pub struct Item {
+    pub repo: u64
+    pub task: u64
+}
+
+@derive(Copy, Eq, Show)
+pub enum Pick {
+    Task(Item)
+    Ask(u64)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Head { Asks, NeedsYou, Ready }
+
+/// A part's heading as text: "NEEDS YOU".
+pub fn Head.text(h: Head) -> str {
+    match h {
+        .Asks => "THE CHIEF ASKS",
+        .NeedsYou => "NEEDS YOU",
+        .Ready => "READY",
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Row {
+    Head(Head)
+    Ask(u64)
+    /// A task; in the inbox it names its repo.
+    Task { item: Item, inbox: bool }
+    /// A repo's line: its name, root, coordinators and how many are open.
+    Repo(u64)
+    Gap
+}
+
+/// The chief's asks that wait.
+pub fn asks(f: bp.fleet.Fleet) -> view Vec<Vec<bp.json.Field>> { bp.todo("board.mission.items.asks") }
+
+pub fn status(t: bp.fleet.TaskState) -> str { bp.todo("board.mission.items.status") }
+
+pub fn id(t: bp.fleet.TaskState) -> str { bp.todo("board.mission.items.id") }
+
+/// Is it in the inbox: it needs you (needs, stopped), or waits on your
+/// accept or close (ready, finished): core's rules, by status.
+pub fn in_inbox(t: bp.fleet.TaskState) -> bool { bp.todo("board.mission.items.in_inbox") }
+
+pub fn rows(f: bp.fleet.Fleet) -> Vec<Row> { bp.todo("board.mission.items.rows") }
+
+pub fn picks(rows: [Row]) -> Vec<Pick> { bp.todo("board.mission.items.picks") }
+
+pub fn needs_you_at(f: bp.fleet.Fleet, p: Pick) -> bool { bp.todo("board.mission.items.needs_you_at") }
+
+pub fn ask_act(a: [bp.json.Field]) -> str { bp.todo("board.mission.items.ask_act") }
+
+pub fn ask_detail(a: [bp.json.Field]) -> str { bp.todo("board.mission.items.ask_detail") }
+
+/// The totals on the top line: needs you, ready, running (working or in review), open,
+/// and how many repos.
+@derive(Copy, Eq, Show)
+pub struct Totals {
+    pub needs: u64 = 0
+    pub ready: u64 = 0
+    pub running: u64 = 0
+    pub open: u64 = 0
+    pub repos: u64 = 0
+    /// Coordinators blocked on a question in their panes.
+    pub blocked: u64 = 0
+    pub asks: u64 = 0
+}
+
+pub fn totals(f: bp.fleet.Fleet) -> Totals { bp.todo("board.mission.items.totals") }
+
+/// Is one of a repo's coordinators blocked on a question in its pane: it waits on you.
+pub fn coordinator_blocked(r: bp.fleet.RepoState) -> bool { bp.todo("board.mission.items.coordinator_blocked") }
+
+pub fn asks_words(n: u64) -> str { bp.todo("board.mission.items.asks_words") }
+
+pub fn totals_words(t: Totals) -> str { bp.todo("board.mission.items.totals_words") }
+
+pub fn totals_marks(t: Totals) -> str { bp.todo("board.mission.items.totals_marks") }
+
+/// A coordinator's mark and word: "●" working, "●" blocked (at a question in its pane),
+/// "○" idle, "✕" gone, "?" when its note can't be read.
+pub fn coordinator_mark(c: bp.fleet.Coordinator) -> str { bp.todo("board.mission.items.coordinator_mark") }
+
+/// A repo's coordinators in words: "c3 ● working", "c1 ○ idle, c2 ✕ gone", or
+/// "no coordinator". `short`: marks only ("c3 ●").
+pub fn coordinators_words(r: bp.fleet.RepoState, short: bool) -> str { bp.todo("board.mission.items.coordinators_words") }
+
+/// How many of a repo's tasks are open, in words: "5 open", "nothing open"; with the
+/// task files that don't parse: "5 open · 1 file doesn't parse".
+pub fn open_words(r: bp.fleet.RepoState) -> str { bp.todo("board.mission.items.open_words") }
+
+pub fn tilde(path: str) -> str needs { bp.Sys } { bp.todo("board.mission.items.tilde") }

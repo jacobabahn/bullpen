@@ -1,0 +1,6 @@
+/// What each key does: a mode's keys while one is open, else the board's and the
+/// selected task's (or the selected backlog item's: later.rs).
+namespace board.app
+
+/// Handle a key. False when the board should quit.
+pub fn App.key(mut a: App, k: board.keys.Key) -> bool needs { bp.Sys } { bp.todo("board.app.App.key") }

@@ -1,0 +1,23 @@
+/// What takes the whole board for a while: a text or a peek at a worker's screen, and a
+/// coordinator's question with its answer line. The prompt a task's agent is at is
+/// answer.rs's.
+namespace board.ui.overlay
+
+/// A full-screen text, or a peek at a worker's screen (`peek`): its title, its lines,
+/// and a foot. A peek that can't read the screen (`failed`) says why, in bold.
+pub fn draw_overlay(
+    mut buf: board.screen.Buffer, area: board.screen.Rect, h: u64, title: str, lines: [str], peek: bool, failed: bool,
+) {
+    bp.todo("board.ui.overlay.draw_overlay")
+}
+
+/// A line of a worker's screen, with the colours its escape codes give it.
+pub fn screen_line(raw: str) -> board.screen.Line { board.ansi.line(raw) }
+
+/// `i` on a coordinator's question: the task, the whole question wrapped, then the
+/// line the answer is typed on. The cursor's column and the line's new `from`, and its row.
+pub fn draw_ask(
+    mut buf: board.screen.Buffer, area: board.screen.Rect, h: u64, title: str, question: str, text: board.edit.LineEdit,
+) -> (board.ui.bottom.Typing, u64) {
+    bp.todo("board.ui.overlay.draw_ask")
+}

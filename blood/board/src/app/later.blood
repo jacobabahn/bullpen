@@ -1,0 +1,28 @@
+/// The Later group's keys: `L` expands the backlog into rows (or folds it back to its
+/// line), and on a selected item `y` keeps it, `n` drops it (once you say y), `s` starts it (or, with
+/// no brief, asks the coordinator to write one), `J`/`K` move it and ⏎ shows it in
+/// full. Each runs `bullpen later`; the board redraws when backlog.json changes.
+namespace board.app
+
+/// The item selected, when the Later group is expanded and the selection is one: its place in `later`.
+pub fn App.current_item(a: App) -> Option<u64> { bp.todo("board.app.App.current_item") }
+
+/// The IDs j and k move through: the tasks the board shows, then (expanded) the items.
+pub fn App.nav_ids(a: App) -> Vec<str> { bp.todo("board.app.App.nav_ids") }
+
+/// L: expand the Later group, its first item selected, or fold it back to its line.
+pub fn App.toggle_later(mut a: App) { bp.todo("board.app.App.toggle_later") }
+
+/// A key on the selected item. False when it isn't one of the item's keys: the
+/// board's own keys (moving, help) still work. `ch` is the character typed without ctrl.
+pub fn App.item_key(mut a: App, code: board.keys.Code, ch: Option<u32>) -> bool needs { bp.Sys } {
+    bp.todo("board.app.App.item_key")
+}
+
+/// y to an item's drop: `bullpen later L7 --drop`, and the selection goes on to the
+/// next item.
+pub fn App.drop_item(mut a: App, id: str) needs { bp.Sys } { bp.todo("board.app.App.drop_item") }
+
+/// An item's start finished: what it became, selected. "L7 is BP-150 now, started
+/// in ..." says the task.
+pub fn App.item_started(mut a: App, id: str, ok: bool, out: str) { bp.todo("board.app.App.item_started") }

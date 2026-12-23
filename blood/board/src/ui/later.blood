@@ -1,0 +1,24 @@
+/// The Later group, last under Queued: the backlog's open items, folded to one line
+/// ("Later · 6 · next: ..."), amber when something there waits on you, or with `L` a
+/// row per item (`?` amber for one that asks, `◇` dim for a kept one), the selected one
+/// with a line saying what its keys do, red while its drop is asked about.
+namespace board.ui.later
+
+/// The Later group's rows: its line, or expanded an item each; `after_rows`: with a gap first.
+pub fn later_rows(a: board.app.App, items: [board.model.Item], after_rows: bool, detail_w: u64, selection: bool) -> Vec<board.ui.rows.Row> {
+    bp.todo("board.ui.later.later_rows")
+}
+
+pub fn draw_later_line(mut buf: board.screen.Buffer, area: board.screen.Rect, y: u64, a: board.app.App, text: str, amber: bool, w: u64) {
+    bp.todo("board.ui.later.draw_later_line")
+}
+
+pub fn draw_item(
+    mut buf: board.screen.Buffer, area: board.screen.Rect, y: u64, a: board.app.App, i: board.ui.rows.ItemRow, idw: u64, w: u64,
+) {
+    bp.todo("board.ui.later.draw_item")
+}
+
+pub fn draw_item_detail(mut buf: board.screen.Buffer, area: board.screen.Rect, y: u64, text: str, detail_w: u64) {
+    bp.todo("board.ui.later.draw_item_detail")
+}

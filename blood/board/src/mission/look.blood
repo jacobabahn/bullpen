@@ -1,0 +1,62 @@
+/// Mission control in the image look (`board_look image`, docs/mission.md): the frame's
+/// values for the board's image code (image/), which draws, sends and places them as
+/// it does the board's. The header is mission control's own (image/fleet.rs: its counts
+/// as chips, and the fleet's bar, a run of segments for each repository with its
+/// coordinator's mark and name); the list is the board's rows (ui/rows.rs), every
+/// repository's tasks drawn as its board draws them, with a heading for each repository
+/// (`Row::Repo`) and the inbox's tasks naming theirs, and the chief's asks first, each
+/// drawn as a Later item that asks is (`Row::Item`); beside the list, from 80 columns,
+/// the selected task's page (image/page.rs); the bottom rows are the message and the
+/// keys, as on the board. What's typed or asked at the bottom, a peek and an answer stay
+/// text. j and k only place images: the list is the board's pieces, and drawing ahead
+/// presses them here off screen (`Host::moved`).
+namespace board.mission.look
+
+/// The frame's view for the images, in `area`, with these message rows; None when the
+/// pane is too short for them. The bottom rows are values unless something is typed or
+/// asked there (then they're text, `foot` None).
+pub fn laid(m: board.mission.Mission, area: board.screen.Rect, msg: [board.screen.Span], now: bp.timeutil.Stamp) -> Option<board.image.View>
+    needs { bp.Sys }
+{
+    bp.todo("board.mission.look.laid")
+}
+
+pub fn list(m: board.mission.Mission, selection: bool, now: bp.timeutil.Stamp) -> board.ui.rows.Rows needs { bp.Sys } {
+    bp.todo("board.mission.look.list")
+}
+
+/// Mission control draws for the image look as its frame laid it out (draw.blood), in the
+/// global settings' type.
+impl board.image.Host for board.mission.Mission {
+    fn look(h: Self) -> board.model.Look { h.look }
+    fn style(h: Self) -> board.image.Type {
+        board.image.Type { size: h.cfg.text_size, font: h.cfg.font.clone(), motion: h.cfg.motion }
+    }
+    fn started(h: Self) -> u64 { h.started }
+    fn laid(h: Self) -> Option<board.image.View> { h.r#view.clone() }
+    fn placed(mut h: Self, top: u64, page: u64) {
+        h.top = top
+        h.page = page
+    }
+    fn fall_back(mut h: Self, why: str) {
+        h.look = .Text
+        h.msg = board.app.info(why)
+    }
+    fn drawable(h: Self) -> bool { true }
+    fn at_rest(h: Self) -> bool { !h.quitting && !h.board_open() && h.answering is .None }
+}
+
+/// Press `key` on mission control and draw its frame off screen; then put back what
+/// the key changed (the selection, the message, the list's first row).
+pub fn moved(mut m: board.mission.Mission, key: u32, area: board.screen.Rect) -> Option<board.image.View> needs { bp.Sys } {
+    bp.todo("board.mission.look.moved")
+}
+
+/// `--render FILE`: mission control as the image look draws it, `cols` columns wide
+/// (the header, the whole list with the page beside it, the keys), at a cell of `cell`
+/// pixels, in `theme`'s colours.
+pub fn render(mut m: board.mission.Mission, cols: u16, cell: draw.cut.Cell, theme: draw.theme.Theme, path: str)
+    needs { bp.Sys } fails { bp.Fail }
+{
+    bp.todo("board.mission.look.render")
+}

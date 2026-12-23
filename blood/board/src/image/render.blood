@@ -1,0 +1,219 @@
+/// Drawing the board's list as an image: the rows rows.rs describes (the same the text
+/// list draws), one under the other, each as tall as the type size makes it (more than
+/// a cell at every size), and a detail's text wrapped by pixels to its room; the image
+/// itself is the list's block of cells. The type is real (font.rs), the marks are drawn
+/// shapes (marks.rs) in the status colours (rings, a check, a diamond), the selected
+/// task sits on a card (a faint fill and a quiet edge, its mark inside; mission
+/// control's has ⏎ in a cap at its lower right when its last line leaves room) and
+/// nothing else is boxed: what a task that needs you says is in its colour, and a risk
+/// is a tick and its word (chip.rs) after the task's stat line. A task is one block:
+/// its mark and ID in a gutter, its title's lines (up to three) and its details from
+/// the title's left edge (on a board under 44 columns the ID is on the title's first
+/// line, and the rest start under it), and under its last line the room its card has
+/// there. A block is laid out the same selected or not, so moving the selection moves
+/// nothing else. The title is the loudest thing on a row: the ID, the
+/// age and the group's name are a detail's size. The marks that move are left out when
+/// the image look places them over the list (sprite.rs draws their frames with
+/// `Draw`). The list's last column has the scroll marks. Nothing here touches the
+/// terminal: given rows and a size in pixels, it lays them out and returns an image, or
+/// a window of pixels of them (pieces.rs), drawn as that part of the whole would be.
+namespace board.image.render
+
+/// An image's place on the terminal: its columns, and a cell's size in pixels.
+@derive(Copy, Eq, Hash, Show)
+pub struct Grid {
+    pub cols: u64
+    pub cell_w: u32
+    pub cell_h: u32
+}
+
+pub fn Grid.width(g: Grid) -> u32 { g.cols.to_u32() * g.cell_w }
+
+/// What an image is drawn on and in: its grid, the type's sizes and the colours.
+@derive(Copy)
+pub struct Canvas {
+    pub grid: Grid
+    pub m: board.image.metrics.Metrics
+    pub theme: draw.theme.Theme
+}
+
+pub fn Canvas.new(grid: Grid, size: board.model.TextSize, theme: draw.theme.Theme) -> Canvas {
+    Canvas { grid, m: board.image.metrics.Metrics.of(size, grid.cell_h), theme }
+}
+
+/// A cell's width.
+pub fn Canvas.c(c: Canvas) -> f32 { c.grid.cell_w.to_f32() }
+
+/// Where text starts (a group's name, the top line, the keys) and ends: a column and
+/// a half in from each side (the right's last part has the list's scroll marks).
+/// The rules and the status bar run between the two, and a card reaches a column
+/// past each (`out`), so it's as far from the pane's left edge as from its right.
+pub fn Canvas.left(c: Canvas) -> f32 { (1.5 * c.c()).round() }
+
+/// How far the card reaches past where text starts and ends: its room beside its type.
+pub fn Canvas.out(c: Canvas) -> f32 { c.c().round() }
+
+pub fn Canvas.right(c: Canvas) -> f32 { c.grid.width().to_f32() - c.left() }
+
+/// Whether there are rows above the image's (↑ at its top right) and below (↓ at its bottom).
+@derive(Copy, Eq, Hash, Show)
+pub struct Marks {
+    pub up: bool = false
+    pub down: bool = false
+}
+
+@derive(Eq, Show)
+pub struct Place {
+    pub row: u64
+    pub y: u32
+    pub h: u32
+    /// The task's or item's ID, on its own row.
+    pub id: Option<str>
+}
+
+/// The rows drawn: the image (premultiplied RGBA), and where each row is.
+pub struct Sheet {
+    pub pixmap: draw.skia.Pixmap
+    pub places: Vec<Place>
+}
+
+/// The rows laid out: each one's height in pixels, a task's (or an item's) title, or a
+/// detail's text, as the lines it's drawn on, and the ID column's width. Which task is
+/// selected changes none of it.
+@derive(Eq, Show)
+pub struct Laid {
+    pub heights: Vec<u32>
+    pub lines: Vec<Vec<str>>
+    pub idw: f32
+    /// The repositories' names' column (mission control's inbox): the widest name's width.
+    pub repow: f32
+}
+
+/// Rows [a, b)'s heights, in pixels.
+pub fn Laid.tall(l: Laid, a: u64, b: u64) -> u32 {
+    let sum: u32 = 0
+    for i in a..std.num.min(b, l.heights.len()) { sum += l.heights[i] }
+    sum
+}
+
+/// Lay the rows out: a title cut to its row, or wrapped (one that's yours), a detail's
+/// text wrapped by pixels to the room its type has, and how tall each row is: a
+/// block's last row with the room its card has under it.
+pub fn lay(rows: board.ui.rows.Rows, c: Canvas, f: draw.font.Fonts) -> Laid { bp.todo("board.image.render.lay") }
+
+/// The rows from `top` that fit in `room` pixels whole: [top, end). One at least, cut if
+/// it must be.
+pub fn fitting(l: Laid, top: u64, room: u32) -> u64 { bp.todo("board.image.render.fitting") }
+
+/// What of the laid-out rows an image shows: rows [first, past), the first `at` pixels down the
+/// layout (where it is in the whole list, so a row is drawn at the same place in every
+/// image of it, to the bit), of which the pixels [y, y + h) from the first one's top;
+/// the scroll marks; and the rows whose marks are left out (`bare`, by row; past its end: none),
+/// for sprite.blood to place over them.
+@derive(Eq, Show)
+pub struct Cut {
+    pub first: u64
+    pub past: u64
+    pub at: u32 = 0
+    pub y: u32 = 0
+    pub h: u32
+    pub marks: Marks = Marks {}
+    pub bare: Vec<bool> = []
+}
+
+/// All of rows [first, past), from their top, in an image `h` high, every mark drawn.
+pub fn Cut.rows(first: u64, past: u64, h: u32) -> Cut { Cut { first, past, h } }
+
+/// Draw the rows `cut` says, one under the other, as `laid` lays them out, as an image
+/// the grid's columns wide and `cut.h` pixels high, with the scroll marks.
+pub fn render(rows: board.ui.rows.Rows, laid: Laid, cut: Cut, c: Canvas, mut fonts: draw.font.Fonts) -> Sheet fails { bp.Fail } {
+    bp.todo("board.image.render.render")
+}
+
+/// Where a task's (or item's) mark is in its row: across from the image's left edge,
+/// down from the row's top.
+pub fn mark_at(c: Canvas) -> (f32, f32) { bp.todo("board.image.render.mark_at") }
+
+pub fn mark_reach(c: Canvas, scale: f32) -> f32 { bp.todo("board.image.render.mark_reach") }
+
+/// Where things go across a row, and how tall a row is (geo.blood).
+@derive(Copy)
+pub struct Geo {
+    pub c: Canvas
+    pub idw: f32 = 0.0
+    pub repow: f32 = 0.0
+}
+
+/// What draws on an image. It holds the image and the fonts while it does (`Draw.new` takes them,
+/// `Draw.done` gives them back), so its functions are methods as the Rust's are.
+pub struct Draw {
+    pub pm: draw.skia.Pixmap
+    pub fonts: draw.font.Fonts
+    pub theme: draw.theme.Theme
+    pub g: Geo
+    /// The type being drawn, and the height of the line it's centred in.
+    pub px: f32
+    pub line_h: f32
+    /// The marks' size, 1 but while one settles in (sprite.blood).
+    pub scale: f32
+    /// How far up what's drawn goes: the top of the window of the rows drawn (render).
+    pub shift: f32
+}
+
+/// Draw on `pm` with `fonts`, which are the drawer's until `done`.
+pub fn Draw.new(move pm: draw.skia.Pixmap, mut fonts: draw.font.Fonts, c: Canvas, idw: f32) -> Draw {
+    Draw {
+        pm, fonts: std.mem.replace(mut fonts, draw.font.Fonts.none()), theme: c.theme, g: Geo { c, idw },
+        px: c.m.title, line_h: c.m.line, scale: 1.0, shift: 0.0,
+    }
+}
+
+/// The image drawn; the fonts go back.
+pub fn Draw.done(move d: Draw, mut fonts: draw.font.Fonts) -> draw.skia.Pixmap {
+    let Draw { pm, fonts: used, .. } = move d
+    fonts = used
+    pm
+}
+
+/// Draw in this type from here on, centred in lines this high.
+pub fn Draw.set(mut d: Draw, px: f32, line_h: f32) {
+    d.px = px
+    d.line_h = line_h
+}
+
+pub fn Draw.right(d: Draw) -> f32 { d.g.c.right() }
+
+pub fn Draw.width(d: Draw, s: str, weight: draw.font.Weight) -> f32 { d.fonts.width(s, weight, d.px) }
+
+/// Text on the line whose top is y, from x, cut to `max` pixels; returns where it ends.
+pub fn Draw.text(mut d: Draw, s: str, weight: draw.font.Weight, x: f32, y: f32, max: f32, color: [u8; 4]) -> f32 {
+    d.text_in(d.px, s, weight, x, y, max, color)
+}
+
+/// Text in type `px` on the baseline of the line being drawn (its type's), whose top
+/// is y: an ID or an age beside a title.
+pub fn Draw.text_in(mut d: Draw, px: f32, s: str, weight: draw.font.Weight, x: f32, y: f32, max: f32, color: [u8; 4]) -> f32 {
+    bp.todo("board.image.render.Draw.text_in")
+}
+
+pub fn Draw.fill(mut d: Draw, path: draw.skia.Path, color: [u8; 4]) { bp.todo("board.image.render.Draw.fill") }
+
+pub fn Draw.stroke(mut d: Draw, path: draw.skia.Path, width: f32, color: [u8; 4]) { bp.todo("board.image.render.Draw.stroke") }
+
+pub fn Draw.rounded_fill(mut d: Draw, x: f32, y: f32, w: f32, h: f32, r: f32, color: [u8; 4]) {
+    bp.todo("board.image.render.Draw.rounded_fill")
+}
+
+pub fn Draw.rounded_edge(mut d: Draw, x: f32, y: f32, w: f32, h: f32, r: f32, lw: f32, color: [u8; 4]) {
+    bp.todo("board.image.render.Draw.rounded_edge")
+}
+
+/// Text in type `px` centred in a box `h` high whose top is y; returns where it ends.
+pub fn Draw.boxed(mut d: Draw, px: f32, s: str, weight: draw.font.Weight, x: f32, y: f32, h: f32, color: [u8; 4]) -> f32 {
+    bp.todo("board.image.render.Draw.boxed")
+}
+
+/// Text in type `px` on the baseline `base`; returns where it ends.
+pub fn Draw.on_baseline(mut d: Draw, px: f32, s: str, weight: draw.font.Weight, x: f32, base: f32, color: [u8; 4]) -> f32 {
+    bp.todo("board.image.render.Draw.on_baseline")
+}

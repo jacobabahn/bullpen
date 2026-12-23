@@ -1,0 +1,5 @@
+/// The `?` list: every board key under its heading, then the marks, scrolled to fit.
+namespace board.ui.help
+
+/// The `?` list, from its line `top` (or the last that fills the screen): the line it's scrolled to.
+pub fn draw_help(mut buf: board.screen.Buffer, area: board.screen.Rect, h: u64, top: u64) -> u64 { bp.todo("board.ui.help.draw_help") }

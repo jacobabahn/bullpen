@@ -1,0 +1,202 @@
+/// The board's state and what it does with a key or a message: `App`, its modes, and
+/// the selection. The keys (the Later group's apart), the background commands and
+/// reloading the board's program are files of this namespace of their own.
+///
+/// `App` starts no thread: what it wants run in the background it puts in `asks`, which the loop
+/// (board.crew) hands to its workers; what comes of it is a `Msg` to `handle`.
+namespace board.app
+
+/// What the bottom of the board is doing besides showing keys.
+pub enum Mode {
+    Normal
+    /// A full-screen text until any key; a peek at a task keeps updating until esc or
+    /// q, and t ⏎ i a d v go back to the board and act on the task.
+    Overlay { title: str, lines: Vec<str>, peek: Option<str> }
+    /// The `?` list, scrolled to its top line; scroll keys scroll, any other key closes.
+    Help { top: u64 }
+    /// Typing a line to tell a task's worker, or with reply, to answer its coordinator's question.
+    Tell { id: str, text: board.edit.LineEdit, reply: bool }
+    /// The prompt a task's agent is at, read again every second (None until first read),
+    /// until an option is pressed or esc.
+    Answer { id: str, title: str, prompt: Option<board.model.Prompt>, picked: Vec<str> }
+    /// g on a task whose tour is stale: n writes a new one, o opens the old one.
+    Stale { id: str }
+    /// q: y quits the board, any other key stays.
+    Quit
+}
+
+/// What a message on the board is: a failure (red, and kept until the next action on
+/// a task), something that worked (green), or just information.
+@derive(Copy, Eq, Show)
+pub enum Kind { Info, Done, Failed }
+
+/// The board's message line: what just happened. It wraps to a few rows.
+@derive(Eq, Show)
+pub struct Note {
+    pub text: str = ""
+    pub kind: Kind = .Info
+}
+
+pub fn info(text: str) -> Note { Note { text: text.clone(), kind: .Info } }
+
+pub fn done(text: str) -> Note { Note { text: text.clone(), kind: .Done } }
+
+pub fn failed(text: str) -> Note { Note { text: text.clone(), kind: .Failed } }
+
+/// What a command came to: what it did, or why it failed.
+pub fn note_of(ok: bool, worked: str, err: str) -> Note { if ok { done(worked) } else { failed(err) } }
+
+pub fn Note.is_empty(n: Note) -> bool { n.text.is_empty() }
+
+pub fn Note.clear(mut n: Note) { n = Note {} }
+
+/// A board: what it's of, what it read, and what it shows of it.
+pub struct App {
+    pub dir: str
+    pub root: str
+    pub bullpen: str
+    /// The coordinator this board sits beside (`--coordinator`): other ones' tasks are
+    /// hidden, or dimmed with `o`.
+    pub me: Option<str>
+    pub repo_name: str
+    pub cfg: board.model.Config
+    pub tasks: Vec<board.model.Task>
+    /// Reads the tasks (core's fleet reader, as mission control's): kept between reloads,
+    /// it reads a task file again only when it changed.
+    pub reader: bp.fleet.Reader
+    pub keeper: bp.chat.keeper.Keeper
+    /// The backlog's open items, in list order: the Later group.
+    pub later: Vec<board.model.Item>
+    /// `L`: the Later group shows a row per item, not its one line.
+    pub later_open: bool
+    /// What needs you or is ready in other repositories, looked at every few seconds.
+    pub others: board.model.OtherRepos
+    pub sel: Option<str>
+    /// `f`: closed tasks shown too.
+    pub closed: bool
+    pub msg: Note
+    /// The first row shown, when the tasks don't all fit.
+    pub top: u64
+    /// A y/n question shown on the task's row.
+    pub pending: Option<(board.model.Action, str)>
+    /// Slow commands still running, by task, oldest first.
+    pub running: Vec<(str, Job)>
+    pub mode: Mode
+    /// Screen height, for how much a peek shows.
+    pub height: u16
+    /// How many tasks the list showed last time it was drawn: a page, for PgDn and PgUp.
+    pub page: u64
+    /// When the board started (board.clock): spinners turn by it.
+    pub started: u64
+    /// What to run in the background, for the loop to take.
+    pub asks: Vec<Ask>
+    /// A peek read is in flight.
+    pub peeking: bool
+    /// The peek's last read failed: it shows why, and isn't live.
+    pub peek_failed: bool
+    /// When the peek reads the screen again (board.clock).
+    pub peek_due: u64
+    /// The peek shows the task's reviewer, not its worker (a task in review).
+    pub peek_review: bool
+    /// The board's own program, as it was when it started: replaced, the board reloads.
+    pub exe: Option<(str, ExeId)>
+    /// The Rex session `v` opens a diff over (`diff --session`); None: the command's own
+    /// choice, the coordinator's. Mission control sets its own, so the diff opens over it.
+    pub pane_session: Option<str>
+    /// ⏎ also has the Rex app show the pane's session (`go --switch`): mission control
+    /// sets it, since it lives in a session of its own and the pane can't come to it.
+    pub go_switch: bool
+    /// How the list is drawn this run: the board_look setting, until `I` switches it.
+    pub look: board.model.Look
+    /// The board_look setting as last read: a change to it changes `look`.
+    pub look_set: board.model.Look
+    /// The board is drawn as images this frame (image/): the text leaves its cells blank
+    /// and puts what they'd say in `view`.
+    pub image: bool
+    /// The board as laid out this frame, for the images.
+    pub r#view: Option<board.image.View>
+}
+
+/// What the board hears.
+pub enum Msg {
+    Key(board.keys.Key)
+    /// Pasted text (bracketed paste): it goes into a line being typed, and is never keys.
+    Paste(str)
+    Redraw
+    Changed
+    Done { id: str, job: Job, ok: bool, out: str }
+    Peeked { id: str, text: str, ok: bool }
+    Prompted { id: str, prompt: Option<board.model.Prompt>, out: str }
+    /// The key reader has stopped so the board can ask the terminal something (image/term.rs).
+    Parked
+    Answered(draw.answers.Answers)
+    /// A base image drawn ahead on its own thread (image/worker.rs).
+    Ready(board.image.worker.Ready)
+}
+
+/// The board as the command line starts it; `exe` is its own program, to reload
+/// when that's replaced.
+pub fn App.new(args: Args, exe: Option<str>) -> App needs { bp.Sys } { bp.todo("board.app.App.new") }
+
+/// A repo's board with nothing read yet and no program to reload, which mission
+/// control drives: it fills in `tasks` and `cfg` from its snapshot, and sends it the
+/// keys it acts on a task with.
+pub fn App.for_repo(dir: str, root: str, bullpen: str) -> App needs { bp.Sys } { bp.todo("board.app.App.for_repo") }
+
+pub fn App.reload(mut a: App) needs { bp.Sys } { bp.todo("board.app.App.reload") }
+
+/// Read the settings, the tasks and the backlog, and nothing else (`--render` does only this).
+pub fn App.read(mut a: App) needs { bp.Sys } { bp.todo("board.app.App.read") }
+
+/// The groups the board shows: without the tasks it hides.
+pub fn App.groups(a: App) -> Vec<board.model.Group> { bp.todo("board.app.App.groups") }
+
+/// The tasks shown, in the board's order: each one's place in `tasks`.
+pub fn App.order(a: App) -> Vec<u64> { bp.todo("board.app.App.order") }
+
+/// The task of this ID: its place in `tasks`.
+pub fn App.find(a: App, id: str) -> Option<u64> { bp.todo("board.app.App.find") }
+
+/// The selected task, its place in `tasks`: none while an item of the Later group is selected.
+pub fn App.current(a: App) -> Option<u64> { bp.todo("board.app.App.current") }
+
+/// Keep the selection on a task (or item) that's still shown.
+pub fn App.settle(mut a: App) { bp.todo("board.app.App.settle") }
+
+/// The next task after position `i` that needs you (wrapping round), other than
+/// `skip`; once nothing needs you, the next that's ready to accept or finished
+/// (to close). The bool says it needs you.
+pub fn App.next_up(a: App, i: u64, skip: Option<str>) -> Option<(str, bool)> { bp.todo("board.app.App.next_up") }
+
+/// How long the loop may wait for something to happen before redrawing (ms).
+pub fn App.tick(a: App) -> u64 { bp.todo("board.app.App.tick") }
+
+/// Handle one message. False when the board should quit.
+pub fn App.handle(mut a: App, m: Msg) -> bool needs { bp.Sys } { bp.todo("board.app.App.handle") }
+
+/// `I`: draw the list as an image, or as text again, for this run (the board_look
+/// setting is what a board starts with).
+pub fn App.switch_look(mut a: App) { bp.todo("board.app.App.switch_look") }
+
+/// Show or hide the other coordinators' tasks, and remember it for this board.
+pub fn App.toggle_others(mut a: App) needs { bp.Sys } { bp.todo("board.app.App.toggle_others") }
+
+/// The board draws for the image look as its frame laid it out (ui/), in its settings' type.
+impl board.image.Host for App {
+    fn look(h: Self) -> board.model.Look { h.look }
+    fn style(h: Self) -> board.image.Type {
+        board.image.Type { size: h.cfg.text_size, font: h.cfg.font.clone(), motion: h.cfg.motion }
+    }
+    fn started(h: Self) -> u64 { h.started }
+    fn laid(h: Self) -> Option<board.image.View> { h.r#view.clone() }
+    fn placed(mut h: Self, top: u64, page: u64) {
+        h.top = top
+        h.page = page
+    }
+    fn fall_back(mut h: Self, why: str) {
+        h.look = .Text
+        h.msg = info(why)
+    }
+    fn drawable(h: Self) -> bool { h.cfg.layout is .Grouped }
+    fn at_rest(h: Self) -> bool { h.mode is .Normal && h.pending is .None }
+}

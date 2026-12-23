@@ -1,0 +1,17 @@
+/// Fitting text to columns: width, fit, pad, wrap. The width is bullpen-core's, which
+/// `ls` cuts by too.
+namespace board.model
+
+pub fn width(text: str) -> u64 { bp.text.width(text) }
+
+pub fn first_fit(texts: [str], w: u64) -> str { bp.todo("board.model.first_fit") }
+
+/// Cut text to width, with an ellipsis when it doesn't fit.
+pub fn fit(text: str, w: u64) -> str { bp.todo("board.model.fit") }
+
+pub fn pad(text: str, w: u64) -> str { bp.todo("board.model.pad") }
+
+/// Wrap text into at most `lines` lines of width columns, ending in " …" when cut.
+pub fn wrap(text: str, w: u64, lines: u64) -> Vec<str> { bp.todo("board.model.wrap") }
+
+pub fn split_at_width(s: str, w: u64) -> (str, str) { bp.todo("board.model.split_at_width") }

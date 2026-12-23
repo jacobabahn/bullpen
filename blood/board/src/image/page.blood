@@ -1,0 +1,43 @@
+/// The selected task's detail in mission control's image look, a page beside the list
+/// (docs/mission.md): its ID, repository and folder, small; its title, large; its mark
+/// and status, coloured as its mark, and its age; its keys in caps, `p` and `⏎` first;
+/// what its agent is doing, where it stands and the size of its change; then, for a task
+/// in review, ready or finished, what its worker said, under a rule. The image is only
+/// as tall as what it says (a whole number of cells, at most the list's), and its type
+/// no wider than reads well. A child of render.rs, so it draws with `Draw`'s own parts.
+namespace board.image.page
+
+@derive(Eq, Hash, Show)
+pub struct Page {
+    pub id: str
+    /// Its repository and folder: "bullpen · ~/dev/bullpen".
+    pub place: str
+    pub title: str
+    pub mark: board.ui.rows.Mark
+    /// Its status, whose colour the status's words take.
+    pub status: str
+    /// Its status in words ("needs you") and its age.
+    pub words: str
+    pub age: str
+    pub keys: Vec<(str, str)>
+    /// What its agent is doing, where it stands, its change's size: each with its ink.
+    pub lines: Vec<(str, Ink)>
+    /// What its worker said, a paragraph each.
+    pub said: Vec<str>
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Ink { Text, Soft, Dim }
+
+/// The widest the page's image is, in columns: its lines no longer than read well.
+pub const MOST_COLS: u64 = 96
+
+/// How many cells high the page is, at most `most`. Measured once for a page and a
+/// canvas (kept in `measured` for the last few), since every frame asks.
+pub fn rows(p: Page, c: board.image.render.Canvas, mut fonts: draw.font.Fonts, mut measured: Map<u64, f32>, most: u16) -> u16 {
+    bp.todo("board.image.page.rows")
+}
+
+pub fn draw_page(p: Page, rows: u16, c: board.image.render.Canvas, mut fonts: draw.font.Fonts) -> draw.skia.Pixmap fails { bp.Fail } {
+    bp.todo("board.image.page.draw_page")
+}

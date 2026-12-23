@@ -1,0 +1,30 @@
+/// The keys each task gets, and the y/n questions of an accept or a drop.
+namespace board.model
+
+/// What ⏎ is called for this task, wherever it's named: `reviewer` when it opens its
+/// reviewer's pane (its reviewer's turn), else `open`.
+pub fn enter_name(t: Task) -> str { bp.todo("board.model.enter_name") }
+
+/// The keys that make sense for this task, for the footer: (key, what it does).
+pub fn task_keys(t: Option<Task>) -> Vec<(str, str)> { bp.todo("board.model.task_keys") }
+
+@derive(Copy, Eq, Show)
+pub enum Action {
+    Accept, Close, Drop, DropForce,
+    /// An item of the Later group: its question is `item_confirm`'s.
+    DropItem
+}
+
+/// What could go wrong with an accept or a drop, worst first, each in full and in
+/// short (bullpen-core's, which the page asks too).
+pub fn confirm_risks(action: Action, t: Task, cfg: Config) -> Vec<(str, str)> { bp.todo("board.model.confirm_risks") }
+
+/// Does the confirm turn red: a drop, or an accept with a risk.
+pub fn confirm_risky(action: Action, t: Task, cfg: Config) -> bool { bp.todo("board.model.confirm_risky") }
+
+/// The question a task's own row turns into while the board waits for y or n, in
+/// shorter and shorter words: the row shows the first that fits (bullpen-core's).
+pub fn confirm_texts(action: Action, t: Task, cfg: Config) -> Vec<str> { bp.todo("board.model.confirm_texts") }
+
+/// The longest question, as the row says it with all the room it needs.
+pub fn confirm_text(action: Action, t: Task, cfg: Config) -> str { bp.todo("board.model.confirm_text") }

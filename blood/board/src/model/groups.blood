@@ -1,0 +1,30 @@
+/// The board's groups (core's table) and marks, and what it hides.
+namespace board.model
+
+/// A group the board shows: its heading, and where its tasks are in the list of them.
+@derive(Eq, Show)
+pub struct Group {
+    pub heading: str
+    pub tasks: Vec<u64>
+}
+
+/// The groups that have tasks, each sorted by ID; the closed ones only with `closed`.
+pub fn board_groups(tasks: [Task], closed: bool) -> Vec<Group> { bp.todo("board.model.board_groups") }
+
+/// The groups this board shows: board_groups without the tasks it hides.
+pub fn shown_groups(tasks: [Task], cfg: Config, me: Option<str>, closed: bool) -> Vec<Group> { bp.todo("board.model.shown_groups") }
+
+/// How many tasks the board hides, by coordinator in the config's order: those it
+/// would show with the others' tasks on (closed ones only with `closed`).
+pub fn hidden(tasks: [Task], cfg: Config, me: Option<str>, closed: bool) -> Vec<(str, u64)> { bp.todo("board.model.hidden") }
+
+/// What a board with nothing to show says instead, the first line bold: that there
+/// are no tasks yet, or what the tasks it has are hidden behind (`o`, `f`).
+pub fn empty_board(tasks: [Task], cfg: Config, me: Option<str>, closed: bool) -> Vec<str> { bp.todo("board.model.empty_board") }
+
+/// The header's note of what's hidden: "+4 in c2 · o shows", "" when nothing is.
+/// Without `key` (on a crowded top line) it's "+4 in c2".
+pub fn hidden_hint(hidden: [(str, u64)], key: bool) -> str { bp.todo("board.model.hidden_hint") }
+
+/// A task's title as the board shows it: another coordinator's starts with its ID.
+pub fn shown_title(t: Task, cfg: Config, me: Option<str>) -> str { bp.todo("board.model.shown_title") }

@@ -1,0 +1,62 @@
+/// The image look's small images placed over the list, each sent once and then only
+/// placed: the marks that move, and the scroll marks. A mark that turns (working, in
+/// review, a command running, a tour being written) is a strip of its frames, at the
+/// text board's pace; a mark that settles in when a task's status changes is a strip of
+/// its sizes. Each mark on screen is a placement of its strip, and a tick changes only
+/// which frame the placement crops: a few dozen bytes, never the list again. The list's
+/// images leave those marks out (render.rs's `bare`).
+///
+/// A strip's frames are tiles a few cells high, the mark at the same height in each,
+/// with a cell's room above and below: a placement crops the cells the mark covers from
+/// wherever its centre falls in a cell, so a mark that isn't on a cell's line (rows
+/// needn't be whole cells) still lands where the list put it.
+namespace board.image.sprite
+
+/// A mark's tiles take the list's first columns, where its marks are: as many as reach
+/// past its right edge at its largest (three at least).
+pub fn cols(c: board.image.render.Canvas) -> u16 { bp.todo("board.image.sprite.cols") }
+
+/// How long a mark settling in holds each of its sizes: 160 ms in all, growing past its
+/// size and back.
+pub const POP_MS: u64 = 40
+
+@derive(Eq, Hash, Ord, Show)
+pub enum Sprite {
+    /// A mark, frame by frame: one that turns, or one settling in.
+    Mark(board.ui.rows.Mark)
+    /// The scroll marks: ↑ in its top cell, ↓ in the one under.
+    Chevrons
+}
+
+/// Does the mark turn (as on the text board)?
+pub fn turns(mark: board.ui.rows.Mark) -> bool { mark is .Working | .Review | .Job | .Tour { .. } }
+
+/// A mark's frames, and how long each is held: the text board's (ui/mod.blood) for one that
+/// turns, POP's for one settling in.
+pub fn frames(mark: board.ui.rows.Mark) -> (u64, u64) { bp.todo("board.image.sprite.frames") }
+
+pub fn settling_ms() -> u64 { 4 * POP_MS }
+
+/// The frame of a mark `ms` after its animation began: a turning one's goes round, a
+/// settling one's stops at its last.
+pub fn frame(mark: board.ui.rows.Mark, ms: u64) -> u64 { bp.todo("board.image.sprite.frame") }
+
+/// Draw a sprite: a mark's frames one under the other, each a tile `cols` cells wide; or
+/// the two scroll marks, a cell each.
+pub fn draw_sprite(s: Sprite, c: board.image.render.Canvas, mut fonts: draw.font.Fonts) -> draw.skia.Pixmap fails { bp.Fail } {
+    bp.todo("board.image.sprite.draw_sprite")
+}
+
+/// Where a mark's frame goes: the list's cell row it starts on, how many cells, and the
+/// crop of the strip (its top and height in pixels).
+@derive(Copy, Eq, Show)
+pub struct At {
+    pub row: u16
+    pub rows: u16
+    pub crop_y: u32
+    pub crop_h: u32
+}
+
+/// Where frame `f` of a mark whose centre is `cy` pixels (whole) down the list goes, in
+/// a list `rows_n` cells high; None when none of it is in the list.
+pub fn at(c: board.image.render.Canvas, cy: u32, f: u64, rows_n: u16) -> Option<At> { bp.todo("board.image.sprite.at") }

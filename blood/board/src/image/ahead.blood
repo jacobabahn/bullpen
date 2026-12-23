@@ -1,0 +1,37 @@
+/// Drawing ahead: while the board waits for a key, the images a j or a k would want
+/// next (the selected block a task down or up, the cell under it, the key row for that
+/// task) are drawn and sent but not placed, so that key only places them: a few hundred
+/// bytes, and nothing to draw. shown.rs keeps them with the images a frame replaced
+/// (bounded, and deleted with the rest).
+///
+/// The list's base image, when a key would scroll it out of its window, is drawn on a
+/// thread of its own (worker.rs), so a key that comes meanwhile doesn't wait for it.
+///
+/// What a key would show is worked out by pressing it on the board, drawing the frame
+/// off screen, and putting back what the key changed (the selection and the message).
+/// Only on the board itself, with nothing asked: there j and k only move the selection.
+namespace board.image
+
+/// In the keys still to draw ahead for: the list's next window (`far`).
+pub const FAR: u32 = 0
+
+/// After a frame: what's left to draw ahead is j's and k's, for this view.
+pub fn Picture.plan_ahead(mut p: Picture, v: Option<View>) { bp.todo("board.image.Picture.plan_ahead") }
+
+/// While the board waits for a key: draw what one key would want next (j's first)
+/// and send it, unplaced. True while there's more to draw; the board looks for a key
+/// between each. `area` is the board's, in cells.
+pub fn Picture.ahead(mut p: Picture, mut a: board.app.App, area: board.screen.Rect, mut out: std.bytes.Bytes) -> bool needs { bp.Sys } {
+    bp.todo("board.image.Picture.ahead")
+}
+
+/// `ahead`, for mission control.
+pub fn Picture.ahead_mission(mut p: Picture, mut m: board.mission.Mission, area: board.screen.Rect, mut out: std.bytes.Bytes) -> bool
+    needs { bp.Sys }
+{
+    bp.todo("board.image.Picture.ahead_mission")
+}
+
+/// The board's view after `key`, drawn off screen, with what the key changed put back;
+/// None when the key wouldn't move the selection.
+pub fn moved(mut a: board.app.App, key: u32, area: board.screen.Rect) -> Option<View> needs { bp.Sys } { bp.todo("board.image.moved") }

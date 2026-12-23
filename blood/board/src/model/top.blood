@@ -1,0 +1,67 @@
+/// The top line's counts: this repo's and the other repositories' (from core's fleet.rs
+/// snapshot).
+namespace board.model
+
+/// Another repository with tasks that need you or are ready, for the top line.
+@derive(Eq, Show)
+pub struct RepoCount {
+    pub name: str
+    /// Needs you (needs or stopped).
+    pub needs: u64
+    /// Waits on your accept or close (ready or finished).
+    pub ready: u64
+}
+
+/// How often the board looks at the other repositories (ms): their tasks aren't watched.
+pub const OTHERS_EVERY: u64 = 10_000
+
+/// The other repositories' counts, kept between looks. A look takes the snapshot of
+/// every repo (bullpen_core::fleet), whose reader is kept: it reads a task file again
+/// only when the file changed.
+pub struct OtherRepos {
+    pub counts: Vec<RepoCount> = []
+    pub reader: bp.fleet.Reader
+    /// When it last looked (board.clock).
+    pub looked: Option<u64> = .None
+}
+
+pub fn OtherRepos.new() -> OtherRepos { OtherRepos { counts: [], reader: bp.fleet.Reader.new(), looked: .None } }
+
+pub fn OtherRepos.refresh(mut o: OtherRepos, me: str) needs { bp.Sys } { bp.todo("board.model.OtherRepos.refresh") }
+
+/// The repositories beside me (<state>/repos/*) whose checkout is still there,
+/// each with what needs you and what's ready; those with neither are left out.
+/// A snapshot that can't be read (a broken global config) keeps the last counts.
+pub fn OtherRepos.look(mut o: OtherRepos, me: str) needs { bp.Sys } { bp.todo("board.model.OtherRepos.look") }
+
+/// What you act on among the tasks of these groups: how many need you (needs or stopped) and
+/// how many wait on your accept or close (ready or finished).
+pub fn acts(tasks: [Task], groups: [Group]) -> (u64, u64) { bp.todo("board.model.acts") }
+
+/// This repository's part of the top line: what needs you and what's ready, each
+/// with the status whose colour it takes, in words ("2 need you", "3 ready") or
+/// marks ("●2", "✔3"). Words go between " · ", marks between spaces.
+pub fn act_parts(needs_n: u64, ready: u64, words: bool) -> Vec<(str, str)> { bp.todo("board.model.act_parts") }
+
+pub fn act_sep(words: bool) -> str { if words { " · " } else { " " } }
+
+/// The right of the top line: the other repositories' text (put after " · "),
+/// and this repository's counts at the right edge, two columns after it.
+@derive(Eq, Show)
+pub struct Top {
+    pub others: str = ""
+    /// Each part with the status whose colour it takes, between `sep`.
+    pub counts: Vec<(str, str)> = []
+    pub sep: str = ""
+    /// Nothing was cut or left out.
+    pub whole: bool = false
+}
+
+/// How the top line's `room` columns after the repository's name (and its
+/// coordinator and hidden tasks, which come first) are shared. The other
+/// repositories get the room first: their words, else their marks, else their
+/// marks cut to no less than 8 columns. This repository's counts take words when
+/// they fit beside them, else marks, else only what needs you ("●2"). Without room
+/// for both, the other repositories' marks stay whole and this one's counts go:
+/// they are on the group headings below.
+pub fn top_right(needs_n: u64, ready: u64, others: [RepoCount], room: u64) -> Top { bp.todo("board.model.top_right") }

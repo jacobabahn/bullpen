@@ -1,0 +1,53 @@
+/// Reloading the board when its program is replaced: telling one program file from
+/// another, and the command line the new one starts with (and `--render`'s).
+namespace board.app
+
+/// What tells one program file from another: a rebuild renames a new file into place,
+/// so its inode (and size or mtime) changes.
+@derive(Copy, Eq, Show)
+pub struct ExeId {
+    pub dev: u64
+    pub ino: u64
+    pub len: u64
+    /// Nanoseconds since the epoch.
+    pub changed: i64
+}
+
+/// The file at path, if it's a whole program (executable, not empty).
+pub fn ExeId.of(path: str) -> Option<ExeId> needs { bp.Sys } { bp.todo("board.app.ExeId.of") }
+
+/// The program to exec in place of this one, when the board's program was replaced
+/// and nothing would be lost: no command running, no y/n asked, nothing being typed
+/// or answered. (An overlay just closes.)
+pub fn App.replaced(a: App) -> Option<str> needs { bp.Sys } { bp.todo("board.app.App.replaced") }
+
+/// Would a reload lose something: a command running, a y/n asked, something being
+/// typed or answered?
+pub fn App.busy(a: App) -> bool { bp.todo("board.app.App.busy") }
+
+/// The arguments the new program starts with: these, plus what the board shows
+/// that isn't saved anywhere else (the selection and `f`; `l` and `o` are settings).
+pub fn App.restart_args(a: App) -> Vec<str> { bp.todo("board.app.App.restart_args") }
+
+/// The command line: where to look, and (from a reload) what the board showed.
+@derive(Eq, Show)
+pub struct Args {
+    pub dir: str = ""
+    pub root: str = ""
+    pub bullpen: str = ""
+    pub me: Option<str> = .None
+    pub select: Option<str> = .None
+    pub closed: bool = false
+    pub reloaded: bool = false
+    /// The look `I` switched to, over the setting's.
+    pub look: Option<board.model.Look> = .None
+    /// `--render FILE`: write the list as an image to FILE and quit (image/).
+    pub render: Option<str> = .None
+    /// `--cols N`: how wide a list `--render` draws.
+    pub cols: Option<u64> = .None
+    /// `--theme light|dark`: the colours `--render` draws in (dark by default).
+    pub theme: Option<draw.theme.Theme> = .None
+}
+
+/// Fails with why the arguments aren't a board's.
+pub fn parse_args(argv: [str]) -> Args fails { bp.Fail } { bp.todo("board.app.parse_args") }

@@ -1,0 +1,154 @@
+/// Mission control: one screen across every repo bullpen knows (`bullpen mission`).
+/// It lists the chief's asks that wait and every repo's tasks as one inbox (what needs
+/// you, then what's ready), then each repo with its coordinators and its other open
+/// tasks, and the selected task's (or ask's) detail beside them.
+///
+/// What it shows comes from the fleet snapshot (bullpen_core::fleet), read again when
+/// the state folder changes and once a second, through a kept Reader that reads a file
+/// again only when it changed. Whether each coordinator's pane is alive is Rex's to say:
+/// `bullpen repos --json` asks it, in the background every few seconds.
+///
+/// The keys on a task are the board's: each repo has a board's `App` of its own, with
+/// its tasks from the snapshot, and a key on a task goes to its repo's App with that
+/// task selected. So every action runs the `bullpen` command in that task's repo, as
+/// the board does, and its questions, answers and lines to type are the board's.
+///
+/// An ask of the chief's is mission control's own: `i` (or ⏎) on it asks yes or no, and
+/// the answer runs `bullpen chief yes` or `no` in the background, as the CLI does it.
+/// `bullpen mission --ask A3` (`go --next`'s) hands one over in <state>/mission-ask.json,
+/// taken on the next read: that ask selected, asking.
+namespace board.mission
+
+/// The global settings over the defaults; the defaults when they can't be read (each
+/// repository's board says why).
+pub fn global() -> board.model.Config needs { bp.Sys } { bp.todo("board.mission.global") }
+
+/// What mission control's loop hears.
+pub enum MMsg {
+    Key(board.keys.Key)
+    Paste(str)
+    Redraw
+    /// Something under the state folder changed.
+    Changed
+    /// A repo's board said something (a command finished, a prompt was read).
+    Board { dir: str, msg: board.app.Msg }
+    /// Which coordinators' panes are alive: (repo's state folder, coordinator, alive).
+    Alive(Vec<(str, str, bp.fleet.Asked)>)
+    /// The image look's: the key reader stopped for the terminal's answers, or read
+    /// them; an image drawn ahead is ready (the board's `Msg.Parked`, `Answered`, `Ready`).
+    Look(board.app.Msg)
+    Said { ask: str, yes: bool, ok: bool, out: str }
+}
+
+/// What's selected: the repo's state folder (the chief's, for an ask), and the ID.
+@derive(Eq, Hash, Show)
+pub struct Sel {
+    pub dir: str
+    pub id: str
+}
+
+pub struct Mission {
+    pub state: str
+    pub bullpen: str
+    pub fleet: bp.fleet.Fleet
+    pub reader: bp.fleet.Reader
+    /// The last answer about each coordinator's pane, by its repo's state folder and its ID.
+    pub alive: Map<Sel, bp.fleet.Asked>
+    /// Each repo's board (its `dir`, the state folder): the keys on its tasks go there.
+    pub boards: Vec<board.app.App>
+    pub sel: Option<Sel>
+    /// Where the selection was in the list: a task that leaves it hands the selection
+    /// to the one that takes its place.
+    pub sel_at: u64
+    pub msg: board.app.Note
+    /// q asks to be sure.
+    pub quitting: bool
+    pub answering: Option<str>
+    pub saying: Vec<str>
+    /// The first row shown, and how many tasks the list showed (a page).
+    pub top: u64
+    pub page: u64
+    pub height: u16
+    /// When it started (board.clock).
+    pub started: u64
+    /// The Rex session this runs in: a diff opens over it.
+    pub session: Option<str>
+    /// The global settings (the board's look, type and motion are mission control's too).
+    pub cfg: board.model.Config
+    /// Drawn as text or images: the board_look setting, until the images can't be drawn.
+    pub look: board.model.Look
+    /// The board_look setting as last read: a change to it changes `look`.
+    pub look_set: board.model.Look
+    /// Drawn as images this frame (the terminal draws them), and the frame's view for them.
+    pub image: bool
+    pub r#view: Option<board.image.View>
+    /// Its own commands to run in the background, for the loop to take: the chief's asks answered.
+    /// Its boards' are in theirs.
+    pub asks: Vec<Answer>
+}
+
+/// `bullpen chief yes` or `no` to an ask, for a worker to run.
+@derive(Eq, Show)
+pub struct Answer {
+    pub ask: str
+    pub yes: bool
+}
+
+pub fn Mission.new(state: str, bullpen: str, sel: Option<Sel>) -> Mission needs { bp.Sys } { bp.todo("board.mission.Mission.new") }
+
+/// Read the snapshot again (only the files that changed). One that can't be read
+/// (a broken global config) keeps the last, and says why.
+pub fn Mission.reload(mut m: Mission) needs { bp.Sys } { bp.todo("board.mission.Mission.reload") }
+
+/// Show this snapshot: the coordinators get the last word on their panes, and each
+/// repo's board its tasks and settings.
+pub fn Mission.take(mut m: Mission, move f: bp.fleet.Fleet) needs { bp.Sys } { bp.todo("board.mission.Mission.take") }
+
+/// The board of this repo's state folder: its place in `boards`.
+pub fn Mission.board_of(m: Mission, dir: str) -> Option<u64> { bp.todo("board.mission.Mission.board_of") }
+
+pub fn Mission.rows(m: Mission) -> Vec<board.mission.items.Row> { bp.todo("board.mission.Mission.rows") }
+
+pub fn Mission.picks(m: Mission) -> Vec<board.mission.items.Pick> { board.mission.items.picks(m.rows()) }
+
+pub fn Mission.picked(m: Mission) -> Option<board.mission.items.Pick> { bp.todo("board.mission.Mission.picked") }
+
+pub fn Mission.current(m: Mission) -> Option<board.mission.items.Item> { bp.todo("board.mission.Mission.current") }
+
+/// The chief's ask selected: its place in the asks (`items.asks`).
+pub fn Mission.current_ask(m: Mission) -> Option<u64> { bp.todo("board.mission.Mission.current_ask") }
+
+pub fn Mission.settle(mut m: Mission) { bp.todo("board.mission.Mission.settle") }
+
+/// The board of the selected task's repo: its place in `boards`.
+pub fn Mission.active(m: Mission) -> Option<u64> { bp.todo("board.mission.Mission.active") }
+
+/// Is a board asking or being typed into: then every key goes to it.
+pub fn Mission.board_open(m: Mission) -> bool { bp.todo("board.mission.Mission.board_open") }
+
+/// How long the loop may wait before drawing again (ms): the marks move while agents
+/// work, a command's spinner faster.
+pub fn Mission.tick(m: Mission) -> u64 { bp.todo("board.mission.Mission.tick") }
+
+pub fn Mission.busy(m: Mission) -> bool { bp.todo("board.mission.Mission.busy") }
+
+/// Read a prompt being answered again, on every board that has one open.
+pub fn Mission.peek(mut m: Mission) { bp.todo("board.mission.Mission.peek") }
+
+/// Handle one message. False when mission control should quit.
+pub fn Mission.handle(mut m: Mission, msg: MMsg) -> bool needs { bp.Sys } { bp.todo("board.mission.Mission.handle") }
+
+/// Handle a key. False when mission control should quit.
+pub fn Mission.key(mut m: Mission, k: board.keys.Key) -> bool needs { bp.Sys } { bp.todo("board.mission.Mission.key") }
+
+/// The selected task.
+@derive(Copy, Eq, Show)
+pub struct Current {
+    /// Its repo's board's place in `boards`, and the task's in its `tasks`.
+    pub app: u64
+    pub task: u64
+    pub item: board.mission.items.Item
+}
+
+/// The selected task's repo's board and the task in it, for drawing its detail.
+pub fn Mission.current_task(m: Mission) -> Option<Current> { bp.todo("board.mission.Mission.current_task") }
