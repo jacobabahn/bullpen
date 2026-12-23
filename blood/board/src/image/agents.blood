@@ -1,0 +1,63 @@
+/// A working task's sub-agents in the image look (docs/board.md): their count's badge in
+/// its age's place, plain as an age (a small hooked arrow, then the count dim, with
+/// nothing round them, as a risk's tick and word), and the selected task's line for
+/// each: the arrow, its role, what it does now dim, and how long it has run at the right,
+/// under the task's age.
+namespace board.image.render
+
+priv const HOOK: f32 = 0.55
+priv const HOOK_GAP: f32 = 0.3
+
+priv fn badge_width(f: draw.font.Fonts, n: u64, px: f32) -> f32 {
+    (HOOK + HOOK_GAP) * px + f.width(draw.font.tabular("$n"), .Bold, px)
+}
+
+pub fn Geo.badge(g: Geo, t: board.ui.rows.TaskRow) -> Option<u64> {
+    if t.asked is .None && t.agents is .Some(n) && n > 0 { .Some(n) } else { .None }
+}
+
+pub fn Geo.badge_room(g: Geo, t: board.ui.rows.TaskRow, f: draw.font.Fonts) -> f32 {
+    if t.asked is .None && t.agents is .Some(n) { badge_width(f, std.num.max(n, 1), g.c.m.label) } else { 0.0 }
+}
+
+priv fn Draw.hook(mut d: Draw, x: f32, cy: f32, size: f32, color: [u8; 4]) {
+    let lw = (0.09 * size / HOOK).max(1.1)
+    let (top, end) = (cy - 0.55 * size, x + size)
+    let head = 0.32 * size
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(x + lw / 2.0, top)
+    pb.line_to(x + lw / 2.0, cy)
+    pb.line_to(end - lw / 2.0, cy)
+    pb.move_to(end - lw / 2.0 - head, cy - head)
+    pb.line_to(end - lw / 2.0, cy)
+    pb.line_to(end - lw / 2.0 - head, cy + head)
+    if pb.finish() is .Some(p) { d.stroke(p, lw, color) }
+}
+
+/// The badge, its right edge at `right`, on the title's first line, whose top is y.
+pub fn Draw.agents_badge(mut d: Draw, n: u64, right: f32, y: f32) {
+    let px = d.g.c.m.label
+    let dim = d.theme.dim()
+    let x = (right - badge_width(d.fonts, n, px)).round()
+    let base = d.baseline(y)
+    let (x_up, _) = d.fonts.ink("x", .Bold, px)
+    d.hook(x, base - x_up / 2.0, HOOK * px, dim)
+    let _ = d.on_baseline(px, draw.font.tabular("$n"), .Bold, x + (HOOK + HOOK_GAP) * px, base, dim)
+}
+
+pub fn Draw.agent(mut d: Draw, a: board.ui.rows.AgentRow, y: f32) {
+    if a.is_room() { return }
+    let (soft, dim) = (d.theme.soft(), d.theme.dim())
+    let px = d.px
+    let x = d.g.body_x()
+    let base = d.baseline(y)
+    let (x_up, _) = d.fonts.ink("x", .Regular, px)
+    d.hook(x, base - x_up / 2.0, HOOK * px, dim)
+    let age_w = d.width(a.age, .Regular)
+    let right = d.right()
+    let _ = d.text(a.age, .Regular, right - age_w, y, age_w + 1.0, dim)
+    let from = x + (HOOK + HOOK_GAP) * px
+    let room = right - age_w - if a.age.is_empty() { 0.0 } else { 0.8 * px }
+    let end = d.text(a.role, .Regular, from, y, room - from, if a.selected { soft } else { dim })
+    if !a.doing.is_empty() && end + px < room { let _ = d.text(" · ${a.doing}", .Regular, end, y, room - end, dim) }
+}

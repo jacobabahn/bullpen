@@ -1,0 +1,191 @@
+/// Drawing a row of the list (render.blood's `Draw`): a group's name, a task and its lines, an
+/// item of the backlog, what an empty board says.
+namespace board.image.render
+
+/// A row whose top is y, `h` high; a task's or item's title, or a detail's text, on
+/// `lines`; its mark left out when `bare`.
+pub fn Draw.row(mut d: Draw, row: board.ui.rows.Row, lines: [str], y: f32, h: f32, bare: bool) {
+    let m = d.g.c.m
+    let (fg, dim) = (d.theme.text(), d.theme.dim())
+    let left = d.g.c.left()
+    let full = d.right() - left
+    if row.is_detail() { d.set(m.body, m.body_line) } else { d.set(m.title, m.line) }
+    match row {
+        .Head { name, count } => {
+            let y = y + h - m.detail_line
+            d.set(m.detail, m.detail_line)
+            let end = d.text(name, .Bold, left, y, full, d.theme.heading())
+            let gap = 0.5 * d.px
+            let _ = d.text("$count", .Regular, end + gap, y, d.right() - end - gap, dim)
+        }
+        .Task(t) => d.task(t, lines, y, bare)
+        .Detail(r) => d.detail(r, lines, y)
+        .Agent(a) => d.agent(a, y)
+        .Gap => {}
+        .Empty { text, first } => {
+            let _ = if first { d.text(text, .Bold, left, y, full, fg) } else { d.text(text, .Regular, left, y, full, dim) }
+        }
+        .Later { text, amber } => {
+            let y = y + m.pad
+            d.set(m.detail, m.line)
+            let at = text.find(" ·") ?? text.len()
+            let yellow = draw.theme.solid(d.theme.yellow)
+            let end = d.text("${text[..at]}", .Bold, left, y, full, if amber { yellow } else { d.theme.heading() })
+            let _ = d.text("${text[at..]}", .Regular, end, y, d.right() - end, if amber { yellow } else { dim })
+        }
+        .Item(i) => d.item(i, lines, y + m.pad, bare)
+        .Repo(r) => d.repo(r, y + m.head_pad)
+        .ItemDetail { selected, .. } => {
+            let x = d.g.body_x()
+            let color = if selected { d.theme.soft() } else { dim }
+            for k in 0..lines.len {
+                let _ = d.text(lines[k], .Regular, x, y + k.to_f32() * m.body_line, d.right() - x, color)
+            }
+        }
+    }
+}
+
+priv fn joined(lines: [str]) -> str {
+    let out = ""
+    for k in 0..lines.len {
+        if k > 0 { out.push(" ") }
+        out.push(lines[k])
+    }
+    out
+}
+
+/// A line under a task: dim, but what a task that needs you (or stopped) says, in its flag's
+/// colour, and the selected task's, a step under the title's foreground (a stat line is dim).
+priv fn Draw.detail(mut d: Draw, r: board.ui.rows.DetailRow, lines: [str], y: f32) {
+    let m = d.g.c.m
+    let dim = d.theme.dim()
+    let color = if r.stat {
+        dim
+    } else if r.loud && r.flag is .Some(f) {
+        board.image.theme.ink(d.theme, f)
+    } else if r.selected {
+        d.theme.soft()
+    } else {
+        dim
+    }
+    let x = d.g.body_x()
+    // (found in the lines as drawn, which may have dropped a dot)
+    let keys = key_letters(joined(lines), r.lead)
+    let seen: u64 = 0
+    // a narrow board's age: a task's that needs you or stopped is semibold, in its flag's colour;
+    // one that has waited too long, and isn't flagged, in the foreground
+    let age_color = if r.flag is .Some(f) { board.image.theme.ink(d.theme, f) } else if r.stale { d.theme.text() } else { dim }
+    let weight: draw.font.Weight = if age_bold(r) { .Bold } else { .Regular }
+    for k in 0..lines.len {
+        let y = y + k.to_f32() * m.body_line
+        // the age starts the first line
+        let (age, rest) = board.model.split_at_width(lines[k], if k == 0 { r.lead } else { 0 })
+        let after = d.text(age, weight, x, y, d.right() - x, age_color)
+        seen += letters(age)
+        let _ = if r.stat { d.stat(rest, after, y, color) } else { d.said(rest, after, y, color, keys, mut seen) }
+    }
+    // its task's risk, a chip at the right of its last line, so risks make a
+    // column down the list; its word on the line's baseline
+    if r.risk is .Some(level) {
+        let base = d.baseline(y + (std.num.max(lines.len, 1) - 1).to_f32() * m.body_line)
+        let of = d.theme.risk(level)
+        let color = draw.theme.solid(draw.theme.lit(draw.theme.Rgb { r: of[0], g: of[1], b: of[2] }))
+        let at = d.right() - d.g.risk_width(level, d.fonts)
+        let _ = board.image.chip.risk(mut d, level, m.label, at, base, color)
+    }
+}
+
+priv fn Draw.task(mut d: Draw, t: board.ui.rows.TaskRow, lines: [str], y: f32, bare: bool) {
+    let y = y + d.g.c.m.pad
+    let (cx, cy) = (d.g.mark_x(), y + d.line_h / 2.0)
+    if !bare { d.mark(t.mark, cx, cy, 0.0) }
+    let tone: Option<[u8; 4]> = if t.asked is .Some(risky) {
+        .Some(draw.theme.solid(if risky { d.theme.red } else { d.theme.green }))
+    } else {
+        .None
+    }
+    let id_end = d.id(t.id, t.selected, tone, y)
+    if t.from_backlog {
+        let r = 0.2 * d.px
+        d.backlog_mark(id_end + 0.25 * d.px + r, cy, r)
+    }
+    // the right side: the age at a detail's size (its risk is after its last line)
+    let small = d.g.c.m.detail
+    let right = d.right()
+    let age_w = d.g.age_width(t, d.fonts)
+    if d.g.badge(t) is .Some(n) {
+        d.agents_badge(n, right, y)
+    } else if d.g.overdue(t) {
+        let color = if t.flag is .Some(f) { board.image.theme.ink(d.theme, f) } else { d.theme.text() }
+        let _ = board.image.chip.chip(mut d, t.age, d.g.c.m.label, right, cy, color)
+    } else {
+        let weight: draw.font.Weight = .Bold
+        let color = d.theme.dim()
+        if tone is .Some(c) {
+            color = c
+        } else if t.flag is .Some(f) {
+            color = board.image.theme.ink(d.theme, f)
+        } else {
+            weight = .Regular
+        }
+        let x = right - d.fonts.width(t.age, weight, small)
+        let _ = d.text_in(small, t.age, weight, x, y, age_w + 1.0, color)
+    }
+    let color = if tone is .Some(c) {
+        c
+    } else if t.selected || t.yours {
+        d.theme.text()
+    } else if t.quiet {
+        d.theme.quiet()
+    } else {
+        d.theme.soft()
+    }
+    // (its other lines run to where text ends, as its details do: the age is beside the first)
+    let first = d.g.task_right(t, d.fonts)
+    // mission control's inbox: its repository's name first, regular and dim
+    let lead = d.g.repo_width(t)
+    if lead > 0.0 { let _ = d.text(t.repo, .Regular, d.g.title_x(), y, lead, d.theme.dim()) }
+    d.title(lines, title_weight(t), first, right, lead, y, color)
+}
+
+/// A title's lines: the first from the title column (`lead` further in), ending at
+/// `first`, the rest from under it (`body_x`) to `rest`.
+priv fn Draw.title(
+    mut d: Draw, lines: [str], weight: draw.font.Weight, first: f32, rest: f32, lead: f32, y: f32, color: [u8; 4],
+) {
+    for k in 0..lines.len {
+        let (x, end) = if k == 0 { (d.g.title_x() + lead, first) } else { (d.g.body_x(), rest) }
+        let _ = d.text(lines[k], weight, x, y + k.to_f32() * d.line_h, end - x + 1.0, color)
+    }
+}
+
+/// An ID, at a detail's size on the title's baseline, its figures tabular (so IDs
+/// are a column): dim, or in the foreground when selected (its weight the same, so
+/// it keeps its width), or semibold in `tone` when it's asked about. Returns where
+/// it ends.
+priv fn Draw.id(mut d: Draw, id: str, selected: bool, tone: Option<[u8; 4]>, y: f32) -> f32 {
+    let (x, px, id) = (d.g.text_x(), d.g.id_px(), draw.font.tabular(id))
+    let weight: draw.font.Weight = if tone is .Some(_) { .Bold } else { .Regular }
+    let color = if tone is .Some(c) { c } else if selected { d.theme.text() } else { d.theme.dim() }
+    let w = d.fonts.width(id, weight, px)
+    d.text_in(px, id, weight, x, y, w + 1.0, color)
+}
+
+/// An item's row, from its first line's top y.
+priv fn Draw.item(mut d: Draw, i: board.ui.rows.ItemRow, lines: [str], y: f32, bare: bool) {
+    let (cx, cy) = (d.g.mark_x(), y + d.line_h / 2.0)
+    let r = d.mark_r()
+    if i.job {
+        if !bare { d.mark(.Job, cx, cy, 0.0) }
+    } else if i.asks {
+        let w = d.width("?", .Bold)
+        let _ = d.text("?", .Bold, cx - w / 2.0, y, w + 1.0, draw.theme.solid(d.theme.yellow))
+    } else if draw.shape.diamond(cx, cy, r * 0.9) is .Some(p) {
+        d.stroke(p, d.line(), d.theme.dim())
+    }
+    let red = draw.theme.solid(d.theme.red)
+    let _ = d.id(i.id, i.selected, if i.asked { .Some(red) } else { .None }, y)
+    let color = if i.asked { red } else { d.theme.text() }
+    let right = d.right()
+    d.title(lines, .Bold, right, right, 0.0, y, color)
+}

@@ -7,20 +7,132 @@
 /// when a count does.
 namespace board.image.bar
 
+/// The bar's top and its height, of a cell's height.
+priv const TOP: f32 = 1.8
+priv const HEIGHT: f32 = 0.24
+
 /// The status bar and its counts, over the pixel row `bottom`.
 pub fn draw_bar(mut d: board.image.render.Draw, c: board.image.render.Canvas, tallies: [board.ui.list.Tally], bottom: f32) {
-    bp.todo("board.image.bar.draw_bar")
+    let ch = c.grid.cell_h.to_f32()
+    let (l, r) = (c.left(), c.right())
+    let (top, h) = ((TOP * ch).round(), (HEIGHT * ch).round().max(2.0))
+    let segs = segments(tallies, l, r, gap(c))
+    for seg in segs {
+        mark(mut d, seg.x, top, seg.w, h, seg.status)
+    }
+    let y = ((top + h + bottom - ch) / 2.0).round()
+    counts(mut d, tallies, l, r, y, ch, c.m.label)
 }
 
 /// A segment of the bar in a status's colour.
-pub fn mark(mut d: board.image.render.Draw, x: f32, y: f32, w: f32, h: f32, status: str) { bp.todo("board.image.bar.mark") }
+pub fn mark(mut d: board.image.render.Draw, x: f32, y: f32, w: f32, h: f32, status: str) {
+    let (r, color) = ((h.min(w) / 2.0).floor(), d.theme.group(status))
+    d.rounded_fill(x, y, w, h, r, color)
+}
 
-/// A segment: where it starts and ends, and its status.
+priv fn gap(c: board.image.render.Canvas) -> f32 {
+    (0.18 * c.grid.cell_w.to_f32()).round().max(2.0)
+}
+
+/// A segment: its left, its width and its group's status.
 @derive(Eq, Show)
 pub struct Segment {
-    pub from: f32
-    pub to: f32
+    pub x: f32
+    pub w: f32
     pub status: str
 }
 
-pub fn segments(tallies: [board.ui.list.Tally], l: f32, r: f32, gap: f32) -> Vec<Segment> { bp.todo("board.image.bar.segments") }
+/// The segments from l to r, each its left, its width and its group's status: one a
+/// task, `gap` apart; with too many tasks for that, one a group, as wide as its share.
+pub fn segments(tallies: [board.ui.list.Tally], l: f32, r: f32, gap: f32) -> Vec<Segment> {
+    let total: u64 = 0
+    for t in tallies { total += t.n }
+    if total == 0 {
+        return []
+    }
+    let per_task = each(total, l, r, gap) >= 2.0
+    let out: Vec<Segment> = []
+    let x = l
+    if per_task {
+        let w = each(total, l, r, gap)
+        for t in tallies {
+            for _ in 0..t.n {
+                out.push(Segment { x, w, status: t.status.clone() })
+                x += w + gap
+            }
+        }
+        return out
+    }
+    let room = r - l - gap * (tallies.len() - 1).to_f32()
+    for t in tallies {
+        let w = room * t.n.to_f32() / total.to_f32()
+        out.push(Segment { x, w, status: t.status.clone() })
+        x += w + gap
+    }
+    out
+}
+
+priv fn each(n: u64, l: f32, r: f32, gap: f32) -> f32 {
+    (r - l - gap * (n - 1).to_f32()) / n.to_f32()
+}
+
+/// The counts' line, whose top is y, `h` high, in type `px`: each group's dot in its
+/// colour (the bar's segments' shape, whatever its tasks' mark), its number and its word, dim, in the bar's
+/// order, so it keys the bar from its first segment (what needs you, red and amber).
+/// The groups that don't fit before r go from the end, and "+N more" says how many
+/// tasks they have.
+priv fn counts(
+    mut d: board.image.render.Draw, tallies: [board.ui.list.Tally], l: f32, r: f32, y: f32, h: f32, px: f32,
+) {
+    let theme = d.theme
+    let (shown, more) = fitting(d, tallies, r - l, px)
+    let x = l
+    for i in 0..shown {
+        let start = if i == 0 { x } else { x + PAIR * px }
+        let dot = (DOT_R * 2.0 * px).round()
+        let num = start + DOT * px
+        mark(mut d, start, (y + (h - dot) / 2.0).round(), dot, dot, tallies[i].status)
+        let end = d.boxed(px, draw.font.tabular("${tallies[i].n}"), .Bold, num, y, h, theme.text()) + AFTER * px
+        x = d.boxed(px, " ${tallies[i].word}", .Regular, end, y, h, theme.dim())
+    }
+    if !more.is_empty() {
+        let start = if shown == 0 { x } else { x + PAIR * px }
+        let _ = d.boxed(px, more, .Regular, start, y, h, theme.heading())
+    }
+}
+
+/// How many of the groups' counts fit in `room` pixels, and what says the rest ("+N
+/// more", their tasks; empty when all fit).
+priv fn fitting(d: board.image.render.Draw, tallies: [board.ui.list.Tally], room: f32, px: f32) -> (u64, str) {
+    let shown: u64 = tallies.len()
+    loop {
+        let rest: u64 = 0
+        for k in shown..tallies.len() { rest += tallies[k].n }
+        let more: str = if rest == 0 { "" } else { "+${rest} more" }
+        let parts = shown + if rest > 0 { 1 } else { 0 }
+        let w: f32 = 0.0
+        for k in 0..shown { w += pair(d, tallies[k], px) }
+        let total_w = w + d.fonts.width(more, .Regular, px)
+        let gap_parts: u64 = if parts > 0 { parts - 1 } else { 0 }
+        if shown == 0 || total_w + PAIR * px * gap_parts.to_f32() <= room {
+            return (shown, more)
+        }
+        if shown == 0 { break }
+        shown -= 1
+    }
+    (0, "")
+}
+
+priv fn pair(d: board.image.render.Draw, t: board.ui.list.Tally, px: f32) -> f32 {
+    DOT * px + AFTER * px + d.fonts.width(draw.font.tabular("${t.n}"), .Bold, px)
+        + d.fonts.width(" ${t.word}", .Regular, px)
+}
+
+/// The room after a count's number besides its space, of the type's size.
+priv const AFTER: f32 = 0.1
+
+/// A dot's radius, and how far its number starts from its left, of the type's size.
+priv const DOT_R: f32 = 0.25
+priv const DOT: f32 = 0.8
+/// The space between one group's count and the next, of the type's size.
+priv const PAIR: f32 = 0.9

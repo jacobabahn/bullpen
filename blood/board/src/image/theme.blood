@@ -15,4 +15,37 @@ pub fn flag(t: draw.theme.Theme, f: board.ui.rows.Flag) -> draw.theme.Rgb { if f
 /// the terminal has it for text, taken toward the foreground (a light theme's) or
 /// lifted toward it (a dark one's) in eighths until it reads at 4.5:1 on the
 /// selected card, the faintest thing it's drawn on.
-pub fn ink(t: draw.theme.Theme, f: board.ui.rows.Flag) -> [u8; 4] { bp.todo("board.image.theme.ink") }
+pub fn ink(t: draw.theme.Theme, f: board.ui.rows.Flag) -> [u8; 4] {
+    let c = flag(t, f)
+    let card = over(t.tint(), t.bg)
+    let k: u16 = 0
+    while k < 8 {
+        let ink = draw.theme.Rgb { r: mix(c.r, t.fg.r, k), g: mix(c.g, t.fg.g, k), b: mix(c.b, t.fg.b, k) }
+        if contrast(ink, card) >= 4.5 { return draw.theme.solid(ink) }
+        k += 1
+    }
+    draw.theme.solid(t.fg)
+}
+
+priv fn mix(a: u8, f: u8, k: u16) -> u8 {
+    ((a.to_u16() * (8 - k) + f.to_u16() * k) / 8).to_u8()
+}
+
+/// `c` laid over `bg`, as a fill is.
+priv fn over(c: [u8; 4], bg: draw.theme.Rgb) -> draw.theme.Rgb {
+    draw.theme.Rgb {
+        r: over_mix(c[0], bg.r, c[3]),
+        g: over_mix(c[1], bg.g, c[3]),
+        b: over_mix(c[2], bg.b, c[3]),
+    }
+}
+
+priv fn over_mix(f: u8, b: u8, a: u8) -> u8 {
+    ((f.to_u16() * a.to_u16() + b.to_u16() * (255 - a.to_u16())) / 255).to_u8()
+}
+
+priv fn contrast(a: draw.theme.Rgb, b: draw.theme.Rgb) -> f32 {
+    let a = draw.theme.luminance(a)
+    let b = draw.theme.luminance(b)
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}

@@ -1,0 +1,125 @@
+/// Where things go across a row, and how tall a row is (`Geo`).
+namespace board.image.render
+
+priv const TITLE_GAP: f32 = 1.05
+
+/// The least space between a line's text and its risk's chip at its right, of the line's type.
+priv const RISK_GAP: f32 = 0.6
+
+/// The space after a task's repository's name, before its title, of a title's size.
+priv const REPO_GAP: f32 = 0.5
+
+/// A title is semibold, but a queued task's or a quiet one's (closed, the
+/// coordinator's), which is regular, so what's on the move leads: its lines under it are
+/// regular.
+pub fn title_weight(t: board.ui.rows.TaskRow) -> draw.font.Weight {
+    let queued = t.mark is .Still { status } && status == "todo"
+    if t.quiet || queued { .Regular } else { .Bold }
+}
+
+/// A detail line's age (a narrow board's) is semibold: its task needs you or stopped.
+pub fn age_bold(d: board.ui.rows.DetailRow) -> bool { d.stale || d.flag is .Some(_) }
+
+/// A mark's radius, to half a pixel: a little under the title's capital's height across.
+pub fn Geo.mark_r(g: Geo) -> f32 { ((0.76 * g.c.m.title).round() / 2.0).min(0.8 * g.c.c()) }
+
+/// A mark's centre, on a whole pixel (so a mark placed over the list is smoothed as
+/// one drawn in it): its left edge is where a group's name starts.
+pub fn Geo.mark_x(g: Geo) -> f32 { (g.c.left() + g.mark_r()).round() }
+
+/// How far a mark reaches from its centre, at `scale` (a mark settling in grows past
+/// its size: sprite.blood), with its stroke and a pixel for its edge.
+pub fn Geo.mark_reach(g: Geo, scale: f32) -> f32 { 1.15 * g.mark_r() * scale + (g.mark_r() * 0.3).max(1.2) + 2.0 }
+
+/// Where a task's ID starts: two columns past its mark's left edge, or past a
+/// larger type's mark and a little space.
+pub fn Geo.text_x(g: Geo) -> f32 {
+    (g.c.left() + 2.0 * g.c.c()).max(g.mark_x() + g.mark_r() + 0.4 * g.c.m.title)
+}
+
+/// Where a title starts: past the ID column and a gap (on a board under 44
+/// columns, where the ID is a word before the title, a little more than a space).
+pub fn Geo.title_x(g: Geo) -> f32 {
+    let gap: f32 = if g.narrow() { 0.5 } else { 0.8 }
+    g.text_x() + g.idw + gap * g.c.m.title
+}
+
+/// Where a title's other lines start, and the task's details under it: under its
+/// first line (the ID and the mark hang in a gutter at their left); on a board under
+/// 44 columns, where every pixel counts, under the ID (the mark alone hangs), so the
+/// title and its details get the pane's width.
+pub fn Geo.body_x(g: Geo) -> f32 { if g.narrow() { g.text_x() } else { g.title_x() } }
+
+pub fn Geo.id_px(g: Geo) -> f32 { g.c.m.detail }
+
+/// A board under 44 columns (the image's are one fewer, the last column the text's).
+priv fn Geo.narrow(g: Geo) -> bool { g.c.grid.cols + 1 < 44 }
+
+/// Does the selected task's key fit at the right of its block's last line (`row`,
+/// a detail, drawn on `lines`) as that line is, after its risk's chip? The line is
+/// never cut or moved for it: where it doesn't fit it's left out, and the key row
+/// has it.
+pub fn Geo.key_fits(g: Geo, row: board.ui.rows.Row, lines: [str], key: str, what: str, f: draw.font.Fonts) -> bool {
+    if row is .Detail(d) {
+        let line: f32 = if lines.len == 0 { 0.0 } else { f.width(lines[lines.len - 1], .Bold, g.c.m.body) }
+        let risk: f32 = if d.risk is .Some(level) { g.risk_room(level, f) } else { 0.0 }
+        return line + g.caps(d) + risk + g.key_width(key, what, f) <= g.detail_room()
+    }
+    false
+}
+
+/// The room the selected task's key takes at the right of its last line: its cap,
+/// what it does, and a gap before it.
+priv fn Geo.key_width(g: Geo, key: str, what: str, f: draw.font.Fonts) -> f32 {
+    let px = g.key_px()
+    board.image.chip.keycap_width(f, key, what, px) + 0.8 * px
+}
+
+pub fn Geo.key_px(g: Geo) -> f32 { g.c.m.label }
+
+pub fn Geo.detail_room(g: Geo) -> f32 { g.c.right() - g.body_x() }
+
+/// The width a task's age takes at the right of its title's first line: its own
+/// (an overdue one's chip's, or a working task's `badge_room`), so a short age leaves the title its room.
+pub fn Geo.age_width(g: Geo, t: board.ui.rows.TaskRow, f: draw.font.Fonts) -> f32 {
+    let age: f32 = if t.age.is_empty() {
+        0.0
+    } else if g.overdue(t) {
+        board.image.chip.width(f, t.age, g.c.m.label)
+    } else {
+        f.width(t.age, .Bold, g.c.m.detail)
+    }
+    age.max(g.badge_room(t, f))
+}
+
+/// A task whose age has waited too long, and isn't being asked about: its age is a chip.
+pub fn Geo.overdue(g: Geo, t: board.ui.rows.TaskRow) -> bool { t.stale && t.asked is .None }
+
+pub fn Geo.risk_width(g: Geo, level: str, f: draw.font.Fonts) -> f32 { board.image.chip.risk_width(f, level, g.c.m.label) }
+
+/// The room a task's repository's name takes before its title's first line (mission
+/// control's inbox): the name at a title's size and a gap; none on a board.
+pub fn Geo.repo_width(g: Geo, t: board.ui.rows.TaskRow) -> f32 {
+    if t.repo.is_empty() { 0.0 } else { g.repow + REPO_GAP * g.c.m.title }
+}
+
+pub fn Geo.task_right(g: Geo, t: board.ui.rows.TaskRow, f: draw.font.Fonts) -> f32 {
+    g.c.right() - g.age_width(t, f) - TITLE_GAP * g.c.m.title
+}
+
+/// A row's height in whole pixels, with its title (or a detail's text) on `lines` lines.
+pub fn Geo.height(g: Geo, row: board.ui.rows.Row, lines: u64) -> u32 {
+    let m = g.c.m
+    let h: f32 = match row {
+        .Head { .. } => m.head_pad + m.detail_line + (0.5 * m.title).round(),
+        .Task(_) | .Item(_) => m.pad + lines.to_f32() * m.line + m.title_gap,
+        .Later { .. } => m.pad + m.line,
+        .Detail(_) | .ItemDetail { .. } => lines.to_f32() * m.body_line,
+        .Agent(_) => m.body_line,
+        .Gap => m.gap,
+        .Empty { .. } => m.line,
+        // (a blocked coordinator's question under it, and a block's room under that)
+        .Repo(r) => m.head_pad + m.line + if r.question is .Some(_) { m.body_line + m.below } else { m.title_gap },
+    }
+    h.round().to_u32()
+}

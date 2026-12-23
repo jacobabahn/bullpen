@@ -1,0 +1,124 @@
+/// A task's lines laid out for the image look, `Geo`'s: a
+/// detail's text wrapped by pixels to the room under its title (a cut one clearly
+/// inside where text ends), a stat line broken at its dots and set apart from the words
+/// over it, and the room for a ready task's risk's chip after its last line.
+namespace board.image.render
+
+/// How far inside where text ends a detail cut with "…" ends, of its type.
+priv const CUT_IN: f32 = 0.3
+
+/// The space over a stat line under other lines, of a line's height.
+priv const STAT_GAP: f32 = 0.3
+
+/// A detail's text wrapped at its spaces to the room under the ID, `most` lines at
+/// most (the first `less` narrower, and every one `key` narrower), the last cut with
+/// "…" when there's more. One line at least, so a row is never empty.
+pub fn Geo.detail_lines(g: Geo, text: str, most: u64, less: f32, key: f32, f: draw.font.Fonts) -> Vec<str> {
+    let room = g.detail_room() - key
+    let px = g.c.m.body
+    let lines = f.wrap(text, .Regular, px, room - less, room, most)
+    if is_cut(lines) {
+        let in_ = room - CUT_IN * px
+        lines = f.wrap(text, .Regular, px, in_ - less, in_, most)
+    }
+    f.fill_last(mut lines, .Regular, px, room)
+    at_dots(mut lines, f, px, room)
+    if lines.is_empty() { lines.push("") }
+    lines
+}
+
+priv fn is_cut(lines: [str]) -> bool { lines.len > 0 && lines[lines.len - 1].ends_with("…") }
+
+/// The room the caps of the keys a detail's text names take on a line: their sides.
+pub fn Geo.caps(g: Geo, d: board.ui.rows.DetailRow) -> f32 {
+    key_letters(d.text, d.lead).len().to_f32() * 2.0 * KEY_SIDE * g.c.m.body
+}
+
+/// A detail's lines with room for its task's risk's chip after the last: as they
+/// wrap when it fits there; else with the chip's room off every line, when that
+/// cuts no more (a stat line breaks at its dot: "Not toured yet ● high"); else the
+/// chip on a line of its own. A stat line takes a second line when it must, and
+/// one `stacked` is a part a line, broken at its dots. Its figures are tabular.
+pub fn Geo.with_risk(g: Geo, d: board.ui.rows.DetailRow, less: f32, stacked: bool, f: draw.font.Fonts) -> Vec<str> {
+    let text = draw.font.tabular(d.text)
+    let most = if d.stat { std.num.max(d.lines, 2) } else { d.lines }
+    let px = g.c.m.body
+    let lines: Vec<str> = []
+    let caps = g.caps(d)
+    if stacked && d.stat && std.text.count(text, " · ") + 1 <= most {
+        for p in text.split(" · ") { lines.push(f.fit("$p", .Regular, px, g.detail_room())) }
+    } else {
+        lines = g.detail_lines(text, most, less, caps, f)
+    }
+    let level = d.risk ?? { return lines }
+    let chip = g.risk_room(level, f)
+    if ends(lines, f, px) + caps + chip <= g.detail_room() { return lines }
+    let narrower = g.detail_lines(text, most, less, caps + chip, f)
+    if is_cut(narrower) == is_cut(lines) && ends(narrower, f, px) + caps + chip <= g.detail_room() { return narrower }
+    lines.push("")
+    lines
+}
+
+/// Where the last of the lines ends, from its start.
+priv fn ends(lines: [str], f: draw.font.Fonts, px: f32) -> f32 {
+    if lines.len == 0 { 0.0 } else { f.width(lines[lines.len - 1], .Regular, px) }
+}
+
+/// Which rows' stat lines are stacked, a part a line: every one in a group where
+/// one must break at its dot to have room for its risk's chip, so the group's facts
+/// take one shape.
+pub fn Geo.stacked(g: Geo, rows: board.ui.rows.Rows, f: draw.font.Fonts) -> Vec<bool> {
+    let n = rows.rows.len()
+    let out: Vec<bool> = []
+    let start: u64 = 0
+    for i in 0..n + 1 {
+        if i < n && !(rows.rows[i] is .Head { .. }) { continue }
+        let breaks = false
+        for k in start..i {
+            if rows.rows[k] is .Detail(d) && d.stat && d.risk is .Some(_) && g.with_risk(d, 0.0, false, f).len() > 1 {
+                breaks = true
+                break
+            }
+        }
+        for _ in start..i { out.push(breaks) }
+        start = i
+    }
+    out
+}
+
+pub fn Geo.risk_room(g: Geo, level: str, f: draw.font.Fonts) -> f32 { RISK_GAP * g.c.m.body + g.risk_width(level, f) }
+
+/// The space over a stat line under other lines of its task's, setting its facts
+/// apart from their words, in whole pixels.
+pub fn Geo.stat_gap(g: Geo, rows: board.ui.rows.Rows, i: u64) -> f32 {
+    let stat = i < rows.rows.len() && rows.rows[i] is .Detail(d) && d.stat
+    if stat && i > 0 && rows.rows[i - 1].is_detail() { (STAT_GAP * g.c.m.body_line).round() } else { 0.0 }
+}
+
+/// Lines wrapped from parts said apart by " · " (a stat line's "5 files, +96 −31 · Not
+/// toured yet") break between parts where they can: a line's last part, cut by the
+/// break, goes down whole when the line under it has room (`room` pixels in type `px`); and no
+/// line starts or ends with the dot. (So a line's text can lose a dot: what's drawn on it is read
+/// from the lines, not the text.)
+pub fn at_dots(mut lines: Vec<str>, f: draw.font.Fonts, px: f32, room: f32) {
+    let k: u64 = 1
+    while k < lines.len() {
+        // (a line that starts at a dot has the part above it whole)
+        let dot: Option<u64> = try { .Some(lines[k - 1].rfind(" · ")?) } catch { _ => .None }
+        if !lines[k].ends_with("…") && !lines[k].starts_with("· ") && dot is .Some(at) {
+            let head = lines[k - 1][..at].clone()
+            let down = "${lines[k - 1][at + " · ".len()..]} ${lines[k]}"
+            if head.contains(" ") && f.width(down, .Regular, px) <= room {
+                lines[k - 1] = head
+                lines[k] = down
+            }
+        }
+        k += 1
+    }
+    for i in 0..lines.len() {
+        let (from, to) = (0u64, lines[i].len())
+        while lines[i][from..to].starts_with("· ") { from += "· ".len() }
+        while lines[i][from..to].ends_with(" ·") { to -= " ·".len() }
+        if from > 0 || to < lines[i].len() { lines[i] = lines[i][from..to].clone() }
+    }
+}
