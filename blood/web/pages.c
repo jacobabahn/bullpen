@@ -5,12 +5,12 @@
 #include <malloc.h>
 
 /* A reply is copied into a buffer of its own, and a big snapshot's (128 KiB and up) was mapped and
-   given back to the system for each request: keep up to 1 MiB for the next one. One arena, as
-   Blood's own allocator has all the small blocks, so threads rarely meet here. */
+   given back to the system for each request: keep up to 1 MiB for the next one. glibc gives each
+   thread an arena of its own, and that's left so: with one for all of them, the server's threads
+   waited on each other for these buffers and answered half as many requests. */
 __attribute__((constructor)) static void keep_buffers(void) {
     mallopt(M_MMAP_THRESHOLD, 1 << 20);
     mallopt(M_TRIM_THRESHOLD, 1 << 20);
-    mallopt(M_ARENA_MAX, 1);
 }
 #endif
 

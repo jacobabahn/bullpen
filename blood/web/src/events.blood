@@ -12,7 +12,7 @@
 /// for any task. Each event's id says where the stream is (resume.blood): one opened again
 /// from it has what it missed, once.
 ///
-/// No stream has a thread of its own. The server's thread asks each for its next event when its
+/// No stream has a thread of its own. The lane that has it asks it for its next event when its
 /// client has room (`pull`), from the snapshot, the polls and the actions that ended as they are
 /// then; only its chat has work that blocks (a transcript found and read), done by a job of the
 /// crew's, one at a time for each stream (`turn`), which leaves what's to be sent in its outbox.
@@ -48,7 +48,7 @@ priv struct Polled {
     n: u64
 }
 
-/// Where a stream is: the server's thread's alone.
+/// Where a stream is: its lane's alone (a thread of the server's: main.blood).
 pub struct Line {
     id: u64
     at: web.resume.At
@@ -89,7 +89,7 @@ pub struct Follow {
     look: u64
 }
 
-/// A stream's chat, as its job and the server's thread share it.
+/// A stream's chat, as its job and its lane share it.
 priv struct Chat {
     id: u64
     /// None while its job has it
@@ -333,7 +333,7 @@ priv fn unfollow(o: On) needs { web.Web } {
     web.transcripts.Store.unwatch(o.path)
 }
 
-/// The stream's next bytes, onto out: whether there may be more now. The server's thread calls it.
+/// The stream's next bytes, onto out: whether there may be more now. Its lane calls it.
 pub fn pull(id: u64, mut out: std.bytes.Bytes) -> bool needs { web.Web } {
     let l = Streams.line(id) ?? { return false }
     if l.sent == l.event.len() {

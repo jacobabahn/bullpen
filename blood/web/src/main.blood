@@ -18,11 +18,17 @@ priv struct Args {
 /// `Web` with threads and the socket.
 priv bundle Serving = { bp.Threads, web.Web, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Unix.Live }
 
-/// How many requests that may block (a run of bullpen, a transcript read) are answered at once;
-/// more wait for one of these to end.
-const WORKERS: u64 = 32
+/// The most lanes: threads that take connections, each with a copy of the socket and the
+/// connections it took. A connection is its lane's till it closes. (docs/experiments/blood.md has
+/// what each number of them does.)
+const LANES: u64 = 6
+/// How many requests that may block (a run of bullpen, a transcript read) are answered at once,
+/// shared out among the lanes; more of a lane's wait for one of its own to end.
+const WORKERS: u64 = 36
 /// The most that wait.
-const WAITING: u64 = 4096
+const WAITING: u64 = 1024
+/// How many connections the kernel keeps for lanes that are all busy.
+const BACKLOG: i32 = 1024
 /// The most a request's body has: axum's own limit.
 const BODY: u64 = 2097152
 /// No time limit on a client that says nothing, or reads slowly (a day).
@@ -63,41 +69,48 @@ priv fn run(program: str, argv: [str]) needs { Serving } fails { bp.Fail } {
     let gate = web.auth.Gate.new(args.state)?
     let sock = std.path.join(args.state, "web.sock")
     free(sock)?
-    let config = http.ServerConfig { config: http.Config { idle_ms: NEVER, write_ms: NEVER, max_body: BODY } }
-    let (server, handle) = try { http.BoundServer.bind_unix(sock, config)? } catch {
+    let listener = try { std.sys.Unix.listen(sock, BACKLOG)? } catch {
         e => fail bp.said("couldn't make the socket $sock: ${bp.io_text(e)}"),
     }
-    try { bp.chmod(sock, 0o600)? } catch {
-        e => {
-            server.close()
-            handle.release()
-            fail bp.said(bp.io_text(e))
-        },
-    }
+    defer std.sys.Net.close_quiet(move listener)
+    try { bp.chmod(sock, 0o600)? } catch { e => fail bp.said(bp.io_text(e)) }
     say_how_to_reach(sock, gate)
     started(args.state, args.bullpen)
     web.sends.load()
-    let options = http.WorkerConfig { workers: WORKERS, offload: http.OffloadOptions { max_in_flight: WAITING } }
-    let pool = try { http.WorkerPool.new(options)? } catch {
-        _ => {
-            server.close()
-            handle.release()
-            fail bp.said("can't have $WORKERS threads")
-        },
+    let lanes: std.sync.Channel<http.BoundServer> = std.sync.Channel.unbounded<http.BoundServer>()
+    let handles = Vec.new_linear<http.ServerHandle>()
+    for _ in 0..lane_count() {
+        match (try bp.another(listener)) {
+            .Ok(mine) => {
+                let (server, handle) = http.BoundServer.from_listener(move mine, .Unix { path: sock.clone() }, config())
+                match lanes.send(move server) {
+                    .Ok(()) => (),
+                    .Err(.Full { item }) | .Err(.Closed { item }) => item.close(),
+                }
+                handles.push_linear(move handle)
+            },
+            .Err(e) => ended("couldn't share the socket $sock: ${bp.io_text(e)}"),
+        }
     }
-    defer pool.release()
-    provide { web.crew.Bell.Of(move handle) } {
-        serve(gate, sock, program, argv, pool, move server)?
-    }
+    defer lanes.close_drain(|move s: http.BoundServer| s.close())
+    provide { web.crew.Bell.Of(move handles) } { serve(gate, sock, program, argv, lanes) }
+}
+
+priv fn config() -> http.ServerConfig {
+    http.ServerConfig { config: http.Config { idle_ms: NEVER, write_ms: NEVER, max_body: BODY } }
+}
+
+/// A lane for each processor, up to LANES.
+priv fn lane_count() -> u64 needs { bp.Sys } {
+    let cpus = std.os.cpu_count()
+    if cpus < 1 { 1 } else if cpus < LANES { cpus } else { LANES }
 }
 
 /// Answer requests, and keep what they're answered from, for as long as the program runs: nothing
 /// here ends.
 priv fn serve(
-    gate: web.auth.Gate, sock: str, program: str, argv: [str], pool: http.WorkerPool,
-    move server: http.BoundServer,
-) needs { Serving } fails { bp.Fail } {
-    let failed = "it stopped serving"
+    gate: web.auth.Gate, sock: str, program: str, argv: [str], lanes: std.sync.Channel<http.BoundServer>,
+) needs { Serving } {
     scope {
         let others = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         others.push_linear(fork { web.fleet.keep_reading() })
@@ -107,17 +120,45 @@ priv fn serve(
         others.push_linear(fork { web.mission.keep_working() })
         others.push_linear(fork { web.crew.beat() })
         others.push_linear(fork { reload_on_rebuild(sock, program, argv) })
-        others.push_linear(fork { provide { web.routes.Work(gate), http.SseHub.None } { pool.run() } })
         // nothing is answered before there's a snapshot
         while web.fleet.Latest.n() == 0 { std.sys.Clock.sleep(std.time.millis(1)) }
-        provide { web.routes.Ex(gate), http.SseHub.None, http.Ticker.None, http.PipeLane.None, http.WorkerLane.FromPool(pool) } {
-            let ran: Option<()> = try server.run_unix()
-            if ran is .None { failed = "it can't serve on $sock" }
-        }
-        std.sys.Stdio.eprintln("bullpen web: $failed")
-        std.os.exit(1)
+        let n = lanes.len()
+        for at in 0..n { others.push_linear(fork { lane(gate, sock, at, n, lanes) }) }
         for t in move others { std.tasks.Task.join_ok<()>(move t) }
     }
+}
+
+/// Take connections and answer them, with threads of its own for what blocks. It ends only when it
+/// can't, and the program with it.
+priv fn lane(gate: web.auth.Gate, sock: str, at: u64, n: u64, lanes: std.sync.Channel<http.BoundServer>) needs { Serving } {
+    let server = (try lanes.recv()).ok() ?? { return }
+    let options = http.WorkerConfig { workers: WORKERS / n, offload: http.OffloadOptions { max_in_flight: WAITING } }
+    let pool = try { http.WorkerPool.new(options)? } catch {
+        _ => {
+            server.close()
+            ended("can't have ${WORKERS / n} threads")
+            return
+        },
+    }
+    defer pool.release()
+    scope {
+        let work: std.tasks.Task<(), std.tasks.NoError> = fork {
+            provide { web.routes.Work(gate), http.SseHub.None } { pool.run() }
+        }
+        provide {
+            web.routes.Ex(gate, at, n), http.SseHub.None, http.Ticker.None, http.PipeLane.None,
+            http.WorkerLane.FromPool(pool),
+        } {
+            let ran: Option<()> = try server.run_unix()
+            ended(if ran is .None { "it can't serve on $sock" } else { "it stopped serving" })
+        }
+        std.tasks.Task.join_ok<()>(move work)
+    }
+}
+
+priv fn ended(why: str) needs { bp.Sys } {
+    std.sys.Stdio.eprintln("bullpen web: $why")
+    std.os.exit(1)
 }
 
 /// The state folder, which holds the socket: made 0700 if it's new, and refused when

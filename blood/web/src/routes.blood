@@ -1,8 +1,8 @@
 /// The routes (docs/prd/web.md, Routes), each a few lines over the modules that do the
 /// work, all behind the checks in auth.blood. The page's files are page.blood's.
 ///
-/// The server's thread answers what's ready (the page's files, the snapshot) and feeds the event
-/// streams; what may block (a transcript read, a `bullpen` run) is a worker's (`Work`).
+/// The server's lanes (main.blood) answer what's ready (the page's files, the snapshot) and feed
+/// the event streams; what may block (a transcript read, a `bullpen` run) is a worker's (`Work`).
 namespace web.routes
 
 const JSON: str = "application/json"
@@ -54,7 +54,9 @@ const WORKED: [(http.Method, str, u32); 16] = [
 /// An answer other than the one a route is for.
 priv struct No { answer: http.Response }
 
-pub layer Ex(gate: web.auth.Gate): http.Exchange needs { web.Web } {
+/// One of the server's threads: `lane`, of `lanes`. Each numbers its requests from 1, and `own`
+/// makes a number no other has of them.
+pub layer Ex(gate: web.auth.Gate, lane: u64, lanes: u64): http.Exchange needs { web.Web } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/api/fleet", FLEET)?
         b.add(.Post, "/api/mission/check", CHECK)?
@@ -77,7 +79,7 @@ pub layer Ex(gate: web.auth.Gate): http.Exchange needs { web.Web } {
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
         if turned_away(gate, req) is .Some(answer) { return .Reply(answer) }
-        if meta.route_id == EVENTS { return stream(meta, req) }
+        if meta.route_id == EVENTS { return stream(own(meta.request_id, lane, lanes), req) }
         .Reply(ready(meta, req))
     }
     fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
@@ -88,9 +90,11 @@ pub layer Ex(gate: web.auth.Gate): http.Exchange needs { web.Web } {
         if web.events.pull(flight.raw(), mut out) { .More } else { .Wait }
     }
     fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {
-        if meta.route_id == EVENTS { web.events.close(meta.request_id) }
+        if meta.route_id == EVENTS { web.events.close(own(meta.request_id, lane, lanes)) }
     }
 }
+
+priv fn own(request: u64, lane: u64, lanes: u64) -> u64 { request * lanes + lane }
 
 /// The bare 403 of a request the gate refuses, with its line in the log; None for one it lets in.
 priv fn turned_away(gate: web.auth.Gate, req: http.Request) -> Option<http.Response> needs { web.Web } {
@@ -106,7 +110,7 @@ priv fn head_of(req: http.Request) -> [u8] from { req } {
     req.rx.view_range(h.off.to_u64(), h.off.to_u64() + h.len.to_u64())
 }
 
-/// What the server's thread answers itself.
+/// What the server's threads answer themselves.
 priv fn ready(meta: http.RequestMeta, req: http.Request) -> http.Response needs { web.Web } {
     match meta.route_id {
         FLEET => typed(JSON, .Text(web.fleet.Latest.json())),
@@ -143,7 +147,7 @@ priv fn allowed(allow: str) -> str {
 /// `Last-Event-ID` it got to, which has all of that as it is now; one the page opens
 /// has the last event's id, on whatever stream, as `last`: the chat's part of that may
 /// be another chat's, so `cursor` says it.
-priv fn stream(meta: http.RequestMeta, req: http.Request) -> http.Outcome needs { web.Web } {
+priv fn stream(id: u64, req: http.Request) -> http.Outcome needs { web.Web } {
     let q = asked(req)
     let again: Option<web.resume.At> = match req.header("last-event-id") {
         .Some(id) => .Some(web.resume.At.parse(id)),
@@ -181,8 +185,8 @@ priv fn stream(meta: http.RequestMeta, req: http.Request) -> http.Outcome needs 
     }
     let head = http.ResponseHead.ok()
     let _ = try head.headers.set("content-type", "text/event-stream")
-    if !(req.method() is .Head) { web.events.open(meta.request_id, watch, panels, at) }
-    .Pull { head, flight: http.FlightId.new(meta.request_id) }
+    if !(req.method() is .Head) { web.events.open(id, watch, panels, at) }
+    .Pull { head, flight: http.FlightId.new(id) }
 }
 
 pub layer Work(gate: web.auth.Gate): http.WorkerHandler needs { web.Web } {

@@ -39,7 +39,7 @@ pub enum Heard {
 
 priv struct Now {
     n: u64
-    text: str
+    text: std.sync.Shared<str>
 }
 
 /// The snapshot as sent: its JSON, and its number (the `fleet` event's id), one more only when the
@@ -57,26 +57,55 @@ pub shareable service Latest default Latest.Live {
 }
 
 pub layer Latest.Live: Latest {
-    let kept: std.sync.Mutex<Now> = std.sync.Mutex.new(Now { n: 0, text: "" })
+    let kept: std.sync.Mutex<Now> = std.sync.Mutex.new(Now { n: 0, text: std.sync.Shared.new<str>("") })
     let heard: std.sync.Channel<Heard> = std.sync.Channel.unbounded<Heard>()
     defer drop_heard(move heard)
+    defer drop_kept(move kept)
     fn n() -> u64 { kept.with { mut k => k.n } }
     fn json() -> str {
-        let text: str = ""
-        kept.with { mut k => text = k.text.clone() }
-        text
+        let (_, text) = lent(kept)
+        copied(move text)
     }
-    fn now() -> (u64, str) { kept.with { mut k => (k.n, k.text.clone()) } }
+    fn now() -> (u64, str) {
+        let (n, text) = lent(kept)
+        (n, copied(move text))
+    }
     fn put(move json: str) -> bool {
-        kept.with { mut k =>
-            if k.n > 0 && k.text == json { return false }
-            k.n += 1
-            k.text = json.clone()
-            true
-        }
+        let (n, was) = lent(kept)
+        let same = n > 0 && was.with(|t: str| t == json)
+        was.release()
+        if same { return false }
+        let next = std.sync.Shared.new<str>(move json)
+        replaced(kept, move next).release()
+        true
     }
     fn tell(move h: Heard) { let _ = heard.send(h) }
     fn hear(ns: u64) -> Option<Heard> { heard.recv_timeout(ns).ok() }
+}
+
+priv fn lent(kept: std.sync.Mutex<Now>) -> (u64, std.sync.Shared<str>) {
+    std.sync.Mutex.with<Now, (u64, std.sync.Shared<str>)>(kept, |mut k: Now| (k.n, k.text.share()))
+}
+
+/// Make this the snapshot, the next one: the one before it.
+priv fn replaced(kept: std.sync.Mutex<Now>, move next: std.sync.Shared<str>) -> std.sync.Shared<str> {
+    std.sync.Mutex.with<Now, ()>(kept, |mut k: Now| {
+        k.n += 1
+        std.mem.swap(mut k.text, mut next)
+    })
+    move next
+}
+
+/// A copy, made with no lock held: it's long, and every thread of the server's asks for one.
+priv fn copied(move text: std.sync.Shared<str>) -> str {
+    let out = text.with(|t: str| t.clone())
+    text.release()
+    out
+}
+
+priv fn drop_kept(move kept: std.sync.Mutex<Now>) {
+    let Now { n: _, text } = std.sync.Mutex.into_inner<Now>(move kept)
+    text.release()
 }
 
 priv fn drop_heard(move heard: std.sync.Channel<Heard>) { heard.release() }

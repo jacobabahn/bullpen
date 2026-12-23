@@ -74,7 +74,7 @@ pub fn pause(ms: u64) {
     never.release()
 }
 
-/// Tells the server that a stream has something to send.
+/// Tells the server's threads that a stream has something to send.
 pub shareable service Bell default Bell.None {
     fn ring();
 }
@@ -83,12 +83,13 @@ pub layer Bell.None: Bell {
     fn ring() {}
 }
 
-pub layer Bell.Of(move handle: http.ServerHandle): Bell {
-    defer let_go(move handle)
-    fn ring() { handle.wake() }
+/// Every thread of the server's is told: which has the stream isn't kept anywhere.
+pub layer Bell.Of(move handles: Vec<http.ServerHandle>): Bell {
+    defer let_go(move handles)
+    fn ring() { for h in handles { h.wake() } }
 }
 
-priv fn let_go(move handle: http.ServerHandle) { handle.release() }
+priv fn let_go(move handles: Vec<http.ServerHandle>) { Vec.drain_with(move handles, |move h: http.ServerHandle| h.release()) }
 
 /// The longest the beat rests.
 const REST: u64 = 60_000_000_000
