@@ -8,21 +8,51 @@
 namespace bp.words
 
 /// Every task of a repo by ID, for what a task waits on (Rust's `Every`).
-pub fn every(tasks: [Vec<bp.json.Field>]) -> Map<str, Vec<bp.json.Field>> { bp.todo("words.every") }
+pub fn every(tasks: [Vec<bp.json.Field>]) -> Map<str, Vec<bp.json.Field>> {
+    let out: Map<str, Vec<bp.json.Field>> = Map.new()
+    for t in tasks {
+        out.insert(bp.json.s(t, "id").to_owned(), t.clone())
+    }
+    out
+}
 
 /// Seconds a task can need you before its age turns red, as on the board.
 pub const STALE: f64 = 300.0
 /// How old a note of what an agent is doing can be and still show.
 pub const DOING_FOR: f64 = 1800.0
 
-pub fn mark(status: str) -> str { bp.todo("words.mark") }
+/// The status's mark, on the board and in `ls`.
+pub fn mark(status: str) -> str {
+    match status {
+        "needs" => "●",
+        "stopped" => "■",
+        "triage" => "◎",
+        "ready" => "✔",
+        "finished" => "◆",
+        "done" => "·", // dim, unlike ready's bold ✔
+        "review" => "◐",
+        "working" => "○",
+        "todo" => "◌", // a dotted circle: not started yet
+        "dropped" => "–",
+        _ => " ",
+    }
+}
 
 /// Every status with a mark.
 pub const MARKED: [str; 10] = [
     "needs", "stopped", "triage", "ready", "finished", "done", "review", "working", "todo", "dropped",
 ]
 
-pub fn count_phrase(n: u64, what: str) -> str { bp.todo("words.count_phrase") }
+/// A count of tasks in words, as the board's top line, mission control and `repos` say
+/// it: "1 needs you", "2 need you" (what: "needs"), else "3 ready", "4 running" (what
+/// is the word).
+pub fn count_phrase(n: u64, what: str) -> str {
+    match what {
+        "needs" if n == 1 => "1 needs you",
+        "needs" => "$n need you",
+        _ => "$n $what",
+    }
+}
 
 /// The board's groups, in order, each heading with its statuses: what the person does next comes
 /// first. The board shows them, and `ls` and mission control list tasks in their order
@@ -39,61 +69,522 @@ pub const BOARD_GROUPS: [(str, Vec<str>); 8] = [
     ("Closed", ["done", "dropped"]),
 ]
 
-pub fn board_order(move tasks: Vec<Vec<bp.json.Field>>) -> Vec<Vec<bp.json.Field>> { bp.todo("words.board_order") }
+/// Where a status's group comes in BOARD_GROUPS; a status in none comes after them all.
+priv fn board_group(status: str) -> u64 {
+    for i in 0..BOARD_GROUPS.len() {
+        for st in BOARD_GROUPS[i].1 {
+            if st == status { return i }
+        }
+    }
+    BOARD_GROUPS.len()
+}
 
-pub fn mark_color(t: [bp.json.Field]) -> str { bp.todo("words.mark_color") }
+/// Tasks as the board lists them: by group (needs you first), then by number.
+pub fn board_order(move tasks: Vec<Vec<bp.json.Field>>) -> Vec<Vec<bp.json.Field>> {
+    tasks.sort_by_key { t => (board_group(bp.json.s(t, "status")), bp.task.task_num(t)) }
+    tasks
+}
 
-pub fn ago(t: [bp.json.Field], at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } { bp.todo("words.ago") }
+/// The SGR colour of a task's mark: a quiet agent's in the colour of one that needs you.
+pub fn mark_color(t: [bp.json.Field]) -> str {
+    if is_stuck(t) {
+        return "1;33"
+    }
+    match bp.json.s(t, "status") {
+        "needs" => "1;33",
+        "stopped" => "1;31",
+        "ready" | "finished" => "1;32",
+        "review" => "1;34",
+        _ => "2",
+    }
+}
 
-pub fn ago_since(stamp: str, at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } { bp.todo("words.ago_since") }
+/// "3m", "2h", "1d", "now", or "" with no time.
+pub fn ago(t: [bp.json.Field], at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } {
+    match bp.task.stamp(t) {
+        .Some(st) => ago_since(st, at),
+        .None => "",
+    }
+}
 
-pub fn stale(t: [bp.json.Field], at: Option<bp.timeutil.Stamp>) -> bool needs { bp.Sys } { bp.todo("words.stale") }
+pub fn ago_since(stamp: str, at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } {
+    let secs = bp.timeutil.seconds_since(stamp, at).to_i64()
+    if secs >= 86400 { return "${secs / 86400}d" }
+    if secs >= 3600 { return "${secs / 3600}h" }
+    if secs >= 60 { return "${secs / 60}m" }
+    "now"
+}
 
-pub fn is_stuck(t: [bp.json.Field]) -> bool { bp.todo("words.is_stuck") }
+/// Has it needed you long enough for its age to turn red?
+pub fn stale(t: [bp.json.Field], at: Option<bp.timeutil.Stamp>) -> bool needs { bp.Sys } {
+    if bp.json.s(t, "status") != "needs" { return false }
+    match bp.task.stamp(t) {
+        .Some(st) => bp.timeutil.seconds_since(st, at) >= STALE,
+        .None => false,
+    }
+}
 
-pub fn stuck_phrase(t: [bp.json.Field], at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } { bp.todo("words.stuck_phrase") }
+/// Has the agent the task waits on (its worker, or its reviewer in review) shown no
+/// progress for too long?
+pub fn is_stuck(t: [bp.json.Field]) -> bool {
+    bp.task.on_waited(t, "stuck")
+}
 
-pub fn sent_back_by_github(t: [bp.json.Field]) -> bool { bp.todo("words.sent_back_by_github") }
+/// "no progress for 25 min", or "" for a task that isn't stuck.
+pub fn stuck_phrase(t: [bp.json.Field], at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } {
+    if !is_stuck(t) { return "" }
+    let m = (bp.timeutil.seconds_since(bp.json.s(bp.json.obj(t, "stuck"), "since"), at) / 60.0)
+        .floor().to_i64()
+    if m < 120 {
+        "no progress for $m min"
+    } else {
+        "no progress for ${std.i64.div_floor(m, 60)} h"
+    }
+}
 
-pub fn pr_phrase(t: [bp.json.Field]) -> str { bp.todo("words.pr_phrase") }
+/// Is the worker fixing failed checks or comments from its PR?
+pub fn sent_back_by_github(t: [bp.json.Field]) -> bool {
+    bp.json.yes(bp.json.obj(t, "gh"), "sent")
+}
+
+/// The PR's latest state in a few words, for the board and `show`, or "". A working
+/// task only shows what GitHub sent it back for: anything else is about the old push.
+pub fn pr_phrase(t: [bp.json.Field]) -> str {
+    let g = bp.json.obj(t, "gh")
+    let state = bp.json.s(g, "state")
+    if state == "merged" || state == "closed" {
+        return "$state on GitHub"
+    }
+    if bp.json.s(t, "status") == "working" && !sent_back_by_github(t) {
+        return ""
+    }
+    let parts: Vec<str> = []
+    if bp.json.get(g, "checks") is .Some(c) && bp.json.truthy(c) {
+        parts.push("checks ${bp.json.py_str(c)}")
+    }
+    if bp.json.get(g, "new") is .Some(n) && bp.json.truthy(n) {
+        let one = bp.json.as_f64(n) == .Some(1.0) || bp.json.as_bool(n) == .Some(true)
+        parts.push("${bp.json.py_str(n)} new comment${if one { "" } else { "s" }}")
+    }
+    std.text.join(parts, ", ")
+}
 
 /// The tasks t waits on that aren't done, with their status (None: no such task).
-pub fn open_deps(t: [bp.json.Field], every: Map<str, Vec<bp.json.Field>>) -> Vec<(str, Option<str>)> { bp.todo("words.open_deps") }
+/// A task closed with its branch kept is open still: its work never reached the base branch.
+pub fn open_deps(t: [bp.json.Field], every: Map<str, Vec<bp.json.Field>>) -> Vec<(str, Option<str>)> {
+    let out: Vec<(str, Option<str>)> = []
+    if bp.json.list(t, "after") is .Some(after) {
+        for v in after {
+            let d = bp.json.py_str(v)
+            let found = every.get_view_str(d)
+            let (st, kept): (Option<str>, bool) = match found {
+                .Some(o) => {
+                    let fields = o.view_of()
+                    let st: Option<str> = match bp.json.at(fields, "status") {
+                        .Some(sv) => match bp.json.as_str(sv) {
+                            .Some(s) => .Some(s.to_owned()),
+                            .None => .None,
+                        },
+                        .None => .None,
+                    }
+                    (st, bp.json.yes(fields, "kept"))
+                }
+                .None => (.None, false),
+            }
+            let done = match st {
+                .Some(s) => s == "done",
+                .None => false,
+            }
+            if !done || kept {
+                out.push((d, st))
+            }
+        }
+    }
+    out
+}
 
-pub fn waits_phrase(t: [bp.json.Field], every: Map<str, Vec<bp.json.Field>>) -> str { bp.todo("words.waits_phrase") }
+/// "Waits on BP-8, BP-9 (dropped)" for a todo task with open
+/// dependencies, else "".
+pub fn waits_phrase(t: [bp.json.Field], every: Map<str, Vec<bp.json.Field>>) -> str {
+    if bp.json.s(t, "status") != "todo" { return "" }
+    let deps = open_deps(t, every)
+    if deps.is_empty() { return "" }
+    let words: Vec<str> = []
+    for i in 0..deps.len() {
+        let d = deps[i].0
+        match deps[i].1 {
+            .Some("dropped") => words.push("$d (dropped)"),
+            .Some("done") => words.push("$d (branch kept, not merged)"),
+            .None => words.push("$d (missing)"),
+            _ => words.push("$d"),
+        }
+    }
+    "Waits on ${std.text.join(words, ", ")}"
+}
 
-pub fn agent_block(t: [bp.json.Field]) -> Option<str> { bp.todo("words.agent_block") }
+/// The pane of the agent the task waits on now: its reviewer's in review, its worker's
+/// while working.
+pub fn agent_block(t: [bp.json.Field]) -> Option<str> {
+    let block: Option<view bp.json.Value> = match bp.json.s(t, "status") {
+        "review" => bp.json.at(bp.json.obj(t, "review"), "block"),
+        "working" => bp.json.at(t, "block"),
+        _ => .None,
+    }
+    match block {
+        .Some(b) if bp.json.truthy(b) => .Some(bp.json.py_str(b)),
+        _ => .None,
+    }
+}
 
-pub fn doing_now(t: [bp.json.Field], at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("words.doing_now") }
+/// What the agent the task waits on last said it's doing, on one line, as the board
+/// shows it in place of its sentence: "" when it hasn't said, isn't working, said it
+/// before the task's status (less 30 s), over DOING_FOR ago, or is quiet or limited.
+pub fn doing_now(t: [bp.json.Field], at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } fails { bp.Fail } {
+    let block = match agent_block(t) {
+        .Some(b) => b,
+        .None => return "",
+    }
+    if is_stuck(t) || bp.task.is_limited(t) || bp.json.yes(t, "note") {
+        return ""
+    }
+    let path = std.path.join(bp.paths.state(), "doing/${bp.paths.safe(block)}.json")
+    let v = try { bp.json.read(path)? } catch {
+        bp.json.Unread { why } => fail bp.said("$path doesn't parse ($why): fix it, or move it away"),
+    }
+    match v {
+        .Some(.Dict(d)) => doing_said(t, d, at),
+        _ => "",
+    }
+}
 
-pub fn doing_said(t: [bp.json.Field], d: [bp.json.Field], at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } { bp.todo("words.doing_said") }
+/// doing_now with the agent's note read (<state>/doing/<block>.json: {"state", "text",
+/// "at"}): what it says, or "" when it doesn't count.
+pub fn doing_said(t: [bp.json.Field], d: [bp.json.Field], at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } {
+    if is_stuck(t) || bp.task.is_limited(t) || bp.json.yes(t, "note") {
+        return ""
+    }
+    let when: f64 = match bp.json.at(d, "at") {
+        .Some(.Float(f)) => f,
+        .Some(.Int(n)) => n.to_f64(),
+        .Some(.Bool(b)) => if b { 1.0 } else { 0.0 },
+        _ => return "",
+    }
+    if bp.json.s(d, "state") != "working" {
+        return ""
+    }
+    let since: f64 = match bp.task.stamp(t) {
+        .Some(st) => match bp.timeutil.parse(st) {
+            .Some(x) => secs(x) - 30.0,
+            .None => std.f64.NEG_INFINITY,
+        },
+        .None => std.f64.NEG_INFINITY,
+    }
+    let now = secs(at ?? bp.timeutil.now())
+    if when < since || now - when > DOING_FOR {
+        return ""
+    }
+    let text = match bp.json.get(d, "text") {
+        .Some(v) if bp.json.truthy(v) => bp.json.py_str(v),
+        _ => "",
+    }
+    bp.text.squash(text)
+}
 
-pub fn board_kind(kind: Option<view bp.json.Value>) -> Option<str> { bp.todo("words.board_kind") }
+/// `timestamp_micros() as f64 / 1e6`.
+priv fn secs(x: bp.timeutil.Stamp) -> f64 {
+    std.i64.div_floor(x.ns, 1000).to_f64() / 1e6
+}
 
-pub fn first_sentence(summary: str) -> str { bp.todo("words.first_sentence") }
+pub fn board_kind(kind: Option<view bp.json.Value>) -> Option<str> {
+    let v = match kind {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    let s = match bp.json.as_str(v) {
+        .Some(s) => s,
+        .None => return .None,
+    }
+    match s {
+        "full" => .Some("full review"),
+        "light" => .Some("light review"),
+        "followup" => .Some("follow-up review"),
+        "tour" => .Some("review of your comments"),
+        "rebase" => .Some("rebase check"),
+        "rebased" => .Some("review after a rebase"),
+        _ => .None,
+    }
+}
 
-pub fn limit_detail(lim: [bp.json.Field], at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } { bp.todo("words.limit_detail") }
+/// "Recorded the demo." from "# Recorded the demo", or "" when there's none.
+pub fn first_sentence(summary: str) -> str {
+    for line in bp.text.splitlines(summary) {
+        let line = bp.text.strip(line)
+        let i: u64 = 0
+        while i < line.len() && line.byte(i) == '#' { i += 1 }
+        let line = bp.text.strip(line[i..])
+        if !line.is_empty() {
+            return if line.ends_with(".") || line.ends_with("!") || line.ends_with("?") {
+                line.to_owned()
+            } else {
+                "$line."
+            }
+        }
+    }
+    ""
+}
 
-pub fn status_detail(cfg: [bp.json.Field], t: [bp.json.Field], waits: str, at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } { bp.todo("words.status_detail") }
+pub fn limit_detail(lim: [bp.json.Field], at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } {
+    let reviewer = bp.json.s(lim, "who") == "reviewer"
+    let scope = bp.limit.scope_in(lim)
+    let who = if reviewer {
+        "Reviewer stopped at ${bp.limit.name(scope)}"
+    } else {
+        bp.limit.mark(scope)
+    }
+    if bp.json.get(lim, "resets") is .Some(resets) && bp.json.truthy(resets) {
+        let when = bp.timeutil.parse(bp.json.py_str(resets)) ?? bp.timeutil.now()
+        return "$who, resets ${bp.timeutil.clock(when, at)}. Continues by itself then."
+    }
+    let next = if reviewer { "⏎ opens it." } else { "t tells it to continue." }
+    "$who, reset time unknown. $next"
+}
 
-pub fn finished_detail(t: [bp.json.Field]) -> str { bp.todo("words.finished_detail") }
+/// A value as an f-string shows it: Python's str(), "" for a missing or false one (`x or ""`).
+priv fn or_empty(t: [bp.json.Field], key: str) -> str {
+    match bp.json.at(t, key) {
+        .Some(v) if bp.json.truthy(v) => bp.json.py_str(v),
+        _ => "",
+    }
+}
 
-pub fn kept_detail(kept: [bp.json.Field]) -> str { bp.todo("words.kept_detail") }
+/// The board's sentence for where the task stands, by the repo's settings (cfg). waits:
+/// what a queued task waits on (waits_phrase).
+pub fn status_detail(cfg: [bp.json.Field], t: [bp.json.Field], waits: str, at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } {
+    let r = bp.json.obj(t, "review")
+    let rnd: str = match bp.json.at(r, "round") {
+        .Some(v) if bp.json.truthy(v) => bp.json.py_str(v),
+        _ => "1",
+    }
+    let why = or_empty(t, "why")
+    let st = bp.json.s(t, "status")
+    let pr = bp.task.pr_short(bp.json.s(t, "pr"))
+    if pr.is_empty() && bp.json.yes(t, "local") {
+        pr = "Local branch ${or_empty(t, "branch")}"
+    }
+    if bp.json.yes(t, "note") {
+        return or_empty(t, "note")
+    }
+    if is_stuck(t) {
+        let quiet = stuck_phrase(t, at)
+        if bp.json.s(bp.json.obj(t, "stuck"), "who") == "reviewer" {
+            return "Reviewer has shown $quiet. ⏎ opens it."
+        }
+        return "${bp.text.upper_first(quiet)}. p shows its screen."
+    }
+    if bp.task.is_limited(t) {
+        return limit_detail(bp.json.obj(t, "limit"), at)
+    }
+    let ended = why == "Ended its turn without saying ready"
+    match st {
+        "needs" if ended => "Stopped mid-task, probably with a question. p shows its screen.",
+        "triage" if ended => "Ended its turn without ready.",
+        "needs" if why.is_empty() => "Waiting for you.",
+        "triage" if why.is_empty() => "Waiting for its coordinator.",
+        "needs" | "triage" => why,
+        "stopped" => "Its agent exited. r resumes it.",
+        "review" => {
+            let kind: str = match board_kind(bp.json.at(r, "kind")) {
+                .Some(k) => k,
+                .None => if bp.json.yes(r, "kind") { "review" } else { "reviewer" },
+            }
+            let rounds: str = match bp.json.at(cfg, "review_rounds") {
+                .Some(v) => bp.json.py_str(v),
+                .None => "None",
+            }
+            "${bp.text.upper_first(kind)} on round $rnd of $rounds."
+        }
+        "ready" if bp.task.nothing_to_merge(t) => "Done, with nothing to merge.",
+        "finished" => {
+            let closes = if bp.task.keeps_branch(t) {
+                "a closes it, keeping the branch."
+            } else {
+                "a closes it."
+            }
+            "${finished_detail(t)} $closes"
+        }
+        "ready" => {
+            let text: str = match bp.json.s(r, "verdict") {
+                "approved" => {
+                    let kind: str = board_kind(bp.json.at(r, "kind")) ?? "review"
+                    "$pr, approved by $kind."
+                }
+                "changes" => "$pr. Review still asks for changes.",
+                _ if !pr.is_empty() => "$pr.",
+                _ => "Done.",
+            }
+            let text: str = match bp.json.at(t, "rebased") {
+                .Some(b) if bp.json.truthy(b) => "$text Rebased onto ${bp.json.py_str(b)}.",
+                _ => text,
+            }
+            match bp.risk.shown(t) {
+                .Some((level, risk_why)) if risk_why.is_empty() => {
+                    "$text ${bp.text.upper_first(level)} risk."
+                }
+                .Some((level, risk_why)) => "$text ${bp.text.upper_first(level)} risk: $risk_why.",
+                .None => text,
+            }
+        }
+        "working" if bp.json.has(bp.json.obj(t, "job"), "since") => {
+            let what = bp.json.s(bp.json.obj(t, "job"), "what")
+            if what.is_empty() {
+                "Waiting on its background job: it takes another turn when that ends."
+            } else {
+                "Waiting on its job ($what): it takes another turn when that ends."
+            }
+        }
+        "working" if sent_back_by_github(t) => "Fixing what GitHub said.",
+        "working" if bp.json.s(r, "verdict") == "changes" => "Fixing what review round $rnd found.",
+        "working" if bp.json.s(r, "verdict") == "approved" && bp.json.yes(r, "conflict") => {
+            "Approved, rebasing onto ${or_empty(t, "base")}: its branch conflicted."
+        }
+        "todo" if waits.is_empty() => "Not started. s starts it.",
+        "todo" => "$waits.",
+        "done" if bp.json.yes(t, "kept") => kept_detail(bp.json.obj(t, "kept")),
+        "done" if bp.json.yes(t, "local") && !bp.json.yes(t, "pr") => {
+            if bp.json.yes(t, "merged") && bp.json.yes(t, "base") {
+                "Accepted. Merged into ${or_empty(t, "base")}."
+            } else {
+                "Accepted."
+            }
+        }
+        "done" if bp.json.yes(t, "closed") => "Closed, nothing to merge.",
+        "done" if !pr.is_empty() => "Accepted. $pr merged.",
+        "done" => "Accepted.",
+        "dropped" => "Dropped.",
+        _ => "",
+    }
+}
 
-pub fn with_gh(t: [bp.json.Field], move text: str) -> str { bp.todo("words.with_gh") }
+/// A finished task: nothing to merge, or its branch to be kept, then its summary's
+/// first sentence.
+pub fn finished_detail(t: [bp.json.Field]) -> str {
+    let what = if bp.task.keeps_branch(t) {
+        "Finished, branch to be kept"
+    } else {
+        "Finished, nothing to merge"
+    }
+    let line = first_sentence(or_empty(t, "summary"))
+    if line.is_empty() { "$what." } else { "$what: $line" }
+}
 
-pub fn model_detail(cfg: [bp.json.Field], t: [bp.json.Field]) -> str { bp.todo("words.model_detail") }
+/// A task closed with its branch kept (`close --keep-branch`): where the branch is.
+pub fn kept_detail(kept: [bp.json.Field]) -> str {
+    let branch = bp.json.s(kept, "branch")
+    match bp.json.s(kept, "remote") {
+        "" => "Closed, branch kept here: $branch, not pushed.",
+        remote => "Closed, branch kept: $branch on $remote.",
+    }
+}
 
-pub fn auto_detail(cfg: [bp.json.Field], t: [bp.json.Field]) -> str { bp.todo("words.auto_detail") }
+/// A task's sentence, then what GitHub last said of its PR (not for a closed task, or
+/// one with a note).
+pub fn with_gh(t: [bp.json.Field], move text: str) -> str {
+    let gh = if bp.task.is_closed(bp.json.s(t, "status")) || bp.json.yes(t, "note") {
+        ""
+    } else {
+        pr_phrase(t)
+    }
+    if gh.is_empty() { return text }
+    let line = "$text ${bp.text.upper_first(gh)}."
+    bp.text.strip(line).to_owned()
+}
 
-pub fn from_backlog(t: [bp.json.Field]) -> bool { bp.todo("words.from_backlog") }
+/// "Model: opus." for an open task with a worker model of its own, else "".
+pub fn model_detail(cfg: [bp.json.Field], t: [bp.json.Field]) -> str {
+    match bp.task.own_model(cfg, t) {
+        .Some(m) if !bp.task.is_closed(bp.json.s(t, "status")) => "Model: $m.",
+        _ => "",
+    }
+}
 
-pub fn from_mark(t: [bp.json.Field]) -> str { bp.todo("words.from_mark") }
+/// What auto-accept does with it, when that isn't what the config says for all.
+pub fn auto_detail(cfg: [bp.json.Field], t: [bp.json.Field]) -> str {
+    let on = bp.json.yes(cfg, "auto_accept")
+    let st = bp.json.s(t, "status")
+    if bp.task.is_closed(st) {
+        ""
+    } else if bp.json.yes(t, "auto_wait") && st == "ready" {
+        "Auto-accepts once its checks pass."
+    } else if bp.task.from_untrusted_issue(t) && (on || bp.json.yes(t, "auto_accept")) {
+        "Kept for you: from an issue whose author isn't trusted."
+    } else if on && (bp.json.at(t, "auto_accept") is .Some(.Bool(false))) {
+        "Kept for you: no auto-accept."
+    } else if !on && (bp.json.at(t, "auto_accept") is .Some(.Bool(true))) {
+        "Auto-accepts once approved."
+    } else {
+        ""
+    }
+}
 
-pub fn from_detail(t: [bp.json.Field]) -> str { bp.todo("words.from_detail") }
+/// Did the task come from the backlog (`bullpen later L7 --start`, or pickup)? It has an
+/// `origin` then.
+pub fn from_backlog(t: [bp.json.Field]) -> bool {
+    !bp.json.s(t, "origin").is_empty()
+}
 
-pub fn board_detail(cfg: [bp.json.Field], t: [bp.json.Field], every: Map<str, Vec<bp.json.Field>>, at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("words.board_detail") }
+/// What follows a task's mark (before its ID) on the board, in `ls` and in `pick`: a
+/// dim "↻" for one that came from the backlog, else the usual space.
+pub fn from_mark(t: [bp.json.Field]) -> str {
+    if from_backlog(t) { "↻" } else { " " }
+}
 
-pub fn board_sentence(cfg: [bp.json.Field], t: [bp.json.Field], every: Map<str, Vec<bp.json.Field>>, at: Option<bp.timeutil.Stamp>, move doing: str) -> str needs { bp.Sys } { bp.todo("words.board_sentence") }
+/// Where an open task from the backlog came from: "From the backlog (L7).", or for one
+/// pickup started, "Started by itself (L7)."; "" for any other.
+pub fn from_detail(t: [bp.json.Field]) -> str {
+    if !from_backlog(t) || bp.task.is_closed(bp.json.s(t, "status")) {
+        return ""
+    }
+    let item: str = match bp.json.s(t, "from") {
+        "" => "",
+        f => " ($f)",
+    }
+    match bp.json.s(t, "started_by") {
+        "itself" => "Started by itself$item.",
+        _ => "From the backlog$item.",
+    }
+}
 
-pub fn from_around(t: [bp.json.Field], parts: [str]) -> str { bp.todo("words.from_around") }
+/// The board's sentence for a task: what its agent is doing now, else where it stands,
+/// what GitHub said, what auto-accept does with it and its own model.
+pub fn board_detail(cfg: [bp.json.Field], t: [bp.json.Field], every: Map<str, Vec<bp.json.Field>>, at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } fails { bp.Fail } {
+    let doing = doing_now(t, at)?
+    board_sentence(cfg, t, every, at, move doing)
+}
+
+/// board_detail with what its agent is doing already read (doing_said's, "" for nothing).
+pub fn board_sentence(cfg: [bp.json.Field], t: [bp.json.Field], every: Map<str, Vec<bp.json.Field>>, at: Option<bp.timeutil.Stamp>, move doing: str) -> str needs { bp.Sys } {
+    if !doing.is_empty() { return doing }
+    let text = with_gh(t, status_detail(cfg, t, waits_phrase(t, every), at))
+    let model = model_detail(cfg, t)
+    from_around(t, [text, auto_detail(cfg, t), model])
+}
+
+/// A task's sentence from its parts, with where it came from: first for one that
+/// started itself (that's what to notice), else last.
+pub fn from_around(t: [bp.json.Field], parts: [str]) -> str {
+    let from = from_detail(t)
+    let out: str = ""
+    let first = bp.json.s(t, "started_by") == "itself"
+    if first && !from.is_empty() { out.push(from) }
+    for i in 0..parts.len() {
+        if !parts[i].is_empty() {
+            if !out.is_empty() { out.push(" ") }
+            out.push(parts[i])
+        }
+    }
+    if !first && !from.is_empty() {
+        if !out.is_empty() { out.push(" ") }
+        out.push(from)
+    }
+    out
+}
