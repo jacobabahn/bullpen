@@ -1,0 +1,114 @@
+namespace bp.chat.keeper
+
+priv const AT: str = "2026-12-08T00:46:20.370Z"
+priv const SESSION: str = "1b5e8c2a-0000-4000-8000-00000000000"
+
+priv fn agent(id: str, description: str) -> str {
+    "{\"type\":\"assistant\",\"uuid\":\"u-$id\",\"timestamp\":\"$AT\",\"message\":{\"id\":\"m\",\"content\":[{\"type\":\"tool_use\",\"id\":\"$id\",\"name\":\"Agent\",\"input\":{\"description\":\"$description\"}}]}}\n"
+}
+
+priv fn transcript(dir: str, session: str, text: str) needs { bp.Sys } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$dir/projects/-w")?
+    std.sys.write_text("$dir/projects/-w/$session.jsonl", text)?
+}
+
+priv fn task(id: str, status: str, chat: str) -> Vec<bp.json.Field> {
+    [
+        bp.json.of("id", bp.json.text(id)),
+        bp.json.of("status", bp.json.text(status)),
+        bp.json.of("chat", bp.json.text(chat)),
+        bp.json.of("worktree", bp.json.text("/w")),
+    ]
+}
+
+priv fn when() -> std.time.Timestamp needs { bp.Sys } {
+    std.time.Timestamp { ns: (bp.timeutil.parse(AT) ?? bp.timeutil.now()).ns + 60_000_000_000 }
+}
+
+/// The roles of a task's, with a comma after each.
+priv fn roles(read: Map<Key, Vec<bp.chat.subagents.Subagent>>, id: str) -> str {
+    let out: str = ""
+    for a in read.lookup(Key { dir: "/state/r", id: "$id" }) ?? [] { out.push("${a.role},") }
+    out
+}
+
+priv fn keeper(dir: str) -> Keeper needs { bp.Sys } { Keeper.new("$dir/projects", "$dir/brain") }
+
+test "a working task has its worker's sub-agents and one with none has no entry" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        transcript(env.dir, "${SESSION}1", "${agent("t1", "Provider")}${agent("t2", "Page")}")?
+        let k = keeper(env.dir)
+        let one = task("BP-1", "working", "${SESSION}1")
+        let two = task("BP-2", "working", "")
+        let read = k.read([("/state/r", one), ("/state/r", two)], when())
+        assert roles(read, "BP-1") == "Provider,Page,"
+        let agents = read.get(Key { dir: "/state/r", id: "BP-1" })?
+        assert agents[0].id == "t1" && agents[0].at == AT
+        assert read.len() == 1
+    }
+}
+
+test "a task not working has none" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        transcript(env.dir, "${SESSION}2", agent("t1", "Provider"))?
+        let k = keeper(env.dir)
+        let review = task("BP-1", "review", "${SESSION}2")
+        let needs_you = task("BP-2", "needs", "${SESSION}2")
+        assert k.read([("/state/r", review), ("/state/r", needs_you)], when()).is_empty()
+    }
+}
+
+test "an antigravity worker has the sub-agents of its conversation and not a claude transcript of its id" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let conversation = "${SESSION}6"
+        transcript(env.dir, conversation, agent("t1", "Claude's"))?
+        let logs = "${env.dir}/brain/$conversation/.system_generated/logs"
+        std.sys.Fs.make_dir_all(logs)?
+        let args = "{\"Prompt\":\"go\",\"Role\":\"Auditor\",\"TypeName\":\"research\"}"
+        std.sys.write_text(
+            "$logs/transcript_full.jsonl",
+            "{\"step_index\":1,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"created_at\":\"$AT\",\"tool_calls\":[{\"name\":\"invoke_subagent\",\"args\":$args}]}\n",
+        )?
+        let k = keeper(env.dir)
+        let agy = task("BP-3", "working", conversation)
+        bp.json.set(mut agy, "agent", bp.json.text("agy"))
+        assert roles(k.read([("/state/r", agy)], when()), "BP-3") == "Auditor,"
+        let _ = bp.json.remove(mut agy, "agent")
+        assert roles(k.read([("/state/r", agy)], when()), "BP-3") == "Claude's,"
+    }
+}
+
+test "a worker started again is followed in its new transcript" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        transcript(env.dir, "${SESSION}3", agent("t1", "Old"))?
+        transcript(env.dir, "${SESSION}4", agent("t2", "New"))?
+        let k = keeper(env.dir)
+        let old = task("BP-1", "working", "${SESSION}3")
+        assert roles(k.read([("/state/r", old)], when()), "BP-1") == "Old,"
+        let new = task("BP-1", "working", "${SESSION}4")
+        assert roles(k.read([("/state/r", new)], when()), "BP-1") == "New,"
+    }
+}
+
+test "a task read again is read on from where it was and one left out is forgotten" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        transcript(env.dir, "${SESSION}5", agent("t1", "First"))?
+        let k = keeper(env.dir)
+        let t = task("BP-1", "working", "${SESSION}5")
+        assert roles(k.read([("/state/r", t)], when()), "BP-1") == "First,"
+        bp.files.append("${env.dir}/projects/-w/${SESSION}5.jsonl", agent("t2", "Second"))?
+        assert roles(k.read([("/state/r", t)], when()), "BP-1") == "First,Second,"
+        let _ = k.read([], when())
+        assert k.tasks.is_empty()
+    }
+}

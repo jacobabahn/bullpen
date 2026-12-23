@@ -1,0 +1,131 @@
+namespace bp.chat.opencode_subagents
+
+priv const PARENT: str = "ses_da3587b82ffeUeWx5J7rmVEQOS"
+priv const SHORT: str = "ses_da35551f2ffe0daCPpGrwI1ws5"
+priv const LONG: str = "ses_da35551f1ffeC0DR2AmV54FZzn"
+
+priv fn soon() -> std.time.Timestamp { std.time.Timestamp { ns: (1796851051729 + 60_000) * 1_000_000 } }
+
+/// The roles, with a comma after each.
+priv fn roles(agents: [bp.chat.subagents.Subagent]) -> str {
+    let out: str = ""
+    for a in agents { out.push("${a.role},") }
+    out
+}
+
+/// A follower of the parent's session in db.
+priv fn following(db: str) -> bp.chat.subagents.Followed {
+    bp.chat.subagents.Followed.new(bp.chat.opencode.session_path(db, PARENT))
+}
+
+/// The message in which the parent starts the two, still going, without its parts, and its parts.
+priv fn starting(e: bp.json.Value) -> (bp.json.Value, Vec<bp.json.Value>) {
+    let m = bp.chat.opencode_db.messages(e)[28].clone()
+    let o: Vec<bp.json.Field> = (bp.json.as_obj(m) ?? []).to_vec()
+    let parts: Vec<bp.json.Value> = (bp.json.list(o, "content") ?? []).to_vec()
+    let time: Vec<bp.json.Field> = bp.json.obj(o, "time").to_vec()
+    let _ = bp.json.remove(mut time, "completed")
+    bp.json.set(mut o, "time", .Dict(time))
+    bp.json.set(mut o, "content", .List([]))
+    (.Dict(o), parts)
+}
+
+test "two started at once run with their roles until each child ends or reports" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let db = "${env.dir}/opencode.db"
+        let _ = bp.chat.opencode_db.load_upto(db, PARENT, 29)?
+        let f = following(db)
+        let started = f.read(soon())
+        assert roles(started) == "Run sleep 15,Run sleep 30,"
+        assert started[0].kind == "general" && started[0].id == "call_ea8cbad0a18f4e55b1035bba"
+        assert started[0].doing == ""
+        let _ = bp.chat.opencode_db.load_upto(db, SHORT, 2)?
+        let _ = bp.chat.opencode_db.load_upto(db, LONG, 2)?
+        let read = f.read(soon())
+        assert read.len() == 2
+        assert read[0].doing == "Running sleep 15; echo \"exit=$?\"" && read[1].doing == "Running sleep 30"
+        let _ = bp.chat.opencode_db.load_upto(db, PARENT, 32)?
+        assert roles(f.read(soon())) == "Run sleep 30,"
+        // its own idle ends it before its result reaches its agent
+        let _ = bp.chat.opencode_db.load(db, LONG)?
+        assert roles(f.read(soon())) == ""
+    }
+}
+
+test "one read while its input still comes has its role once it has come" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let db = "${env.dir}/opencode.db"
+        let (step, parts) = starting(bp.chat.opencode_db.load_upto(db, PARENT, 28)?)
+        let id = bp.json.str_at(step, "id")
+        bp.chat.opencode_db.message(db, PARENT, 290, step)?
+        let call: Vec<bp.json.Field> = (bp.json.as_obj(parts[1]) ?? []).to_vec()
+        bp.json.set(mut call, "state", bp.json.parse("{\"status\":\"pending\",\"input\":{}}")?)
+        bp.chat.opencode_db.part(db, PARENT, id, 0, parts[0], 0)?
+        bp.chat.opencode_db.part(db, PARENT, id, 1, .Dict(call), 0)?
+        let f = following(db)
+        assert roles(f.read(soon())) == "Agent,"
+        bp.chat.opencode_db.part(db, PARENT, id, 1, parts[1], 0)?
+        let read = f.read(soon())
+        assert roles(read) == "Run sleep 15," && read[0].kind == "general"
+    }
+}
+
+test "one started after a call still running is read while that runs" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let db = "${env.dir}/opencode.db"
+        let (step, parts) = starting(bp.chat.opencode_db.load_upto(db, PARENT, 28)?)
+        let id = bp.json.str_at(step, "id")
+        bp.chat.opencode_db.message(db, PARENT, 290, step)?
+        let shell = r#"{"type":"tool","id":"call_shell","name":"shell","state":{"status":"running","input":{"command":"cargo test"}}}"#
+        bp.chat.opencode_db.part(db, PARENT, id, 0, bp.json.parse(shell)?, 0)?
+        bp.chat.opencode_db.part(db, PARENT, id, 1, parts[1], 0)?
+        let f = following(db)
+        assert roles(f.read(soon())) == "Run sleep 15,"
+    }
+}
+
+test "one kept between runs goes on and a call to an ended one wakes it" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let db = "${env.dir}/opencode.db"
+        let _ = bp.chat.opencode_db.load_upto(db, PARENT, 32)?
+        let _ = bp.chat.opencode_db.load(db, SHORT)?
+        let f = following(db)
+        assert roles(f.read(soon())) == "Run sleep 30,"
+        let kept = f.kept()
+        assert bp.json.str_at(kept, "path") == "$db/$PARENT"
+        let again = bp.chat.subagents.Followed.resumed(kept) ?? following("")
+        assert again.count(soon()) == 1
+        let _ = bp.chat.opencode_db.load(db, PARENT)?
+        assert again.count(soon()) == 0
+        let wake = "{\"type\":\"tool\",\"id\":\"call_again\",\"name\":\"subagent\",\"state\":{\"status\":\"completed\",\"input\":{\"sessionID\":\"$SHORT\",\"prompt\":\"And once more\"},\"metadata\":{\"sessionID\":\"$SHORT\"}},\"time\":{\"created\":1796851125000}}"
+        let step = "{\"id\":\"msg_zz\",\"type\":\"assistant\",\"time\":{\"created\":1796851125000,\"completed\":1796851125100},\"content\":[$wake]}"
+        bp.chat.opencode_db.message(db, PARENT, 1000, bp.json.parse(step)?)?
+        let user = "{\"id\":\"msg_zz2\",\"type\":\"user\",\"time\":{\"created\":1796851125050},\"text\":\"And once more\"}"
+        bp.chat.opencode_db.message(db, SHORT, 1000, bp.json.parse(user)?)?
+        let kept = again.kept()
+        assert (bp.json.list(bp.json.as_obj(kept) ?? [], "ended") ?? []).len() == 2
+        assert roles(again.read(soon())) == "Run sleep 15,"
+    }
+}
+
+test "an opencode worker has its session's sub-agents from bullpen's database" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let _ = bp.chat.opencode_db.load_upto(bp.chat.opencode.db(), PARENT, 29)?
+        let task = "{\"id\":\"BP-4\",\"status\":\"working\",\"chat\":\"$PARENT\",\"worktree\":\"/w\",\"agent\":\"opencode\"}"
+        let task: Vec<bp.json.Field> = (bp.json.as_obj(bp.json.parse(task)?) ?? []).to_vec()
+        let keeper = bp.chat.keeper.Keeper.new("${env.dir}/projects", "${env.dir}/brain")
+        let read = keeper.read([("/state/r", task)], soon())
+        let agents = read.get(bp.chat.keeper.Key { dir: "/state/r", id: "BP-4" })?
+        assert roles(agents) == "Run sleep 15,Run sleep 30,"
+    }
+}

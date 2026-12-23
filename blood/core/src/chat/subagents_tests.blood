@@ -1,0 +1,212 @@
+namespace bp.chat.subagents
+
+priv const AT: str = "2026-12-08T00:46:20.370Z"
+
+/// The tools' names inside records are as they're written: no spaces.
+priv fn call(id: str, tool: str, input: str) -> str {
+    "{\"type\":\"assistant\",\"uuid\":\"u-$id\",\"timestamp\":\"$AT\",\"cwd\":\"/w\",\"message\":{\"id\":\"m-$id\",\"content\":[{\"type\":\"tool_use\",\"id\":\"$id\",\"name\":\"$tool\",\"input\":$input}]}}"
+}
+
+priv fn agent(id: str, description: str) -> str {
+    call(id, "Agent", "{\"description\":\"$description\",\"subagent_type\":\"general-purpose\",\"prompt\":\"go\"}")
+}
+
+priv fn result(id: str, detail: str) -> str {
+    "{\"type\":\"user\",\"uuid\":\"r-$id\",\"timestamp\":\"$AT\",\"toolUseResult\":$detail,\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"$id\",\"content\":\"done\"}]}}"
+}
+
+priv fn launched(id: str, agent: str) -> str {
+    result(id, "{\"isAsync\":true,\"status\":\"async_launched\",\"agentId\":\"$agent\"}")
+}
+
+priv fn notice(call: str, agent: str, status: str) -> str {
+    let text = "<task-notification>\\n<task-id>$agent</task-id>\\n<tool-use-id>$call</tool-use-id>\\n<status>$status</status>\\n</task-notification>"
+    "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"$AT\",\"content\":\"$text\"}"
+}
+
+/// The roles of those running after these lines, with a comma after each.
+priv fn running(lines: [str]) -> str {
+    let calls = Calls {}
+    for l in lines { calls.line(l) }
+    let out: str = ""
+    for l in calls.running() { out.push("${l.role},") }
+    out
+}
+
+/// The same of a follower's.
+priv fn roles(agents: [Subagent]) -> str {
+    let out: str = ""
+    for a in agents { out.push("${a.role},") }
+    out
+}
+
+test "an agent or task call runs with its description as its role until its result" {
+    let one = agent("t1", "Provider")
+    let two = call("t2", "Task", "{\"subagent_type\":\"Explore\"}")
+    assert running(["$one", "$two"]) == "Provider,Explore,"
+    let calls = Calls {}
+    calls.line(one)
+    let first = calls.running()[0].clone()
+    assert first.call == "t1" && first.kind == "general-purpose" && first.at == AT
+    assert running([one, two, result("t1", "{\"status\":\"completed\"}")]) == "Explore,"
+    assert running([call("t3", "Agent", "{\"description\":\" \"}")]) == "Agent,"
+}
+
+test "other tools and sidechain records start none" {
+    let side = agent("s1", "Nested").replace("\"cwd\"", "\"isSidechain\":true,\"cwd\"")
+    assert running([call("b1", "Bash", "{\"command\":\"ls\"}"), side]) == ""
+}
+
+test "one in the background runs past its launch until its notification whatever it says" {
+    for status in ["completed", "failed", "killed", "stopped"] {
+        assert running([agent("t1", "Review"), launched("t1", "a1")]) == "Review,"
+        assert running([agent("t1", "Review"), launched("t1", "a1"), notice("t1", "a1", status)]) == ""
+    }
+    // one with no status isn't its end
+    assert running([agent("t1", "Review"), launched("t1", "a1"), notice("t1", "a1", "")]) == "Review,"
+}
+
+test "a notification names it by its agent alone or comes in a user record" {
+    assert running([agent("t1", "Review"), launched("t1", "a1"), notice("", "a1", "completed")]) == ""
+    let text = "<task-notification>\\n<tool-use-id>t1</tool-use-id>\\n<status>killed</status>\\n</task-notification>"
+    let user = "{\"type\":\"user\",\"uuid\":\"n\",\"timestamp\":\"$AT\",\"message\":{\"content\":\"$text\"}}"
+    assert running([agent("t1", "Review"), launched("t1", "a1"), user]) == ""
+    assert running([agent("t1", "Review"), launched("t1", "a1"), notice("b9", "bx", "completed")]) == "Review,"
+}
+
+/// A transcript of these lines, and its folder of sub-agents.
+priv fn session(dir: str, lines: [str]) -> str needs { bp.Sys } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$dir/projects/-w/s1/subagents")?
+    let path = "$dir/projects/-w/s1.jsonl"
+    put(path, lines)?
+    path
+}
+
+priv fn put(path: str, lines: [str]) needs { bp.Sys } fails { std.sys.IoError } {
+    let text: str = ""
+    for l in lines { text.push("$l\n") }
+    std.sys.write_text(path, text)?
+}
+
+priv fn sidechain(line: str) -> str { line.replace("\"cwd\"", "\"isSidechain\":true,\"cwd\"") }
+
+/// A sub-agent's own transcript.
+priv fn sub_file(dir: str, agent: str, line: str) -> str needs { bp.Sys } fails { std.sys.IoError } {
+    let file = "$dir/projects/-w/s1/subagents/agent-$agent.jsonl"
+    put(file, [sidechain(line)])?
+    file
+}
+
+/// The moment this many minutes after AT.
+priv fn minutes(m: i64) -> std.time.Timestamp needs { bp.Sys } {
+    let at = bp.timeutil.parse(AT) ?? bp.timeutil.now()
+    std.time.Timestamp { ns: at.ns + m * 60_000_000_000 }
+}
+
+test "what one does is the latest call in its own transcript" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let path = session(env.dir, [agent("t1", "Provider"), launched("t1", "a1")])?
+        let f = Followed.new(path)
+        let got = f.read(minutes(1))
+        assert got.len() == 1 && got[0].id == "t1" && got[0].role == "Provider" && got[0].doing == ""
+        let file = sub_file(env.dir, "a1", call("c1", "Read", "{\"file_path\":\"/w/src/a.rs\"}"))?
+        assert f.read(minutes(1))[0].doing == "Reading src/a.rs"
+        bp.files.append(file, "${sidechain(call("c2", "Edit", "{\"file_path\":\"/w/src/model.rs\"}"))}\n")?
+        let got = f.read(minutes(1))
+        assert got[0].doing == "Editing src/model.rs"
+        assert bp.json.compact(got[0].to_json())
+            == "{\"id\":\"t1\",\"role\":\"Provider\",\"kind\":\"general-purpose\",\"at\":\"$AT\",\"doing\":\"Editing src/model.rs\"}"
+        bp.files.append(path, "${notice("t1", "a1", "completed")}\n")?
+        assert f.read(minutes(1)).is_empty()
+    }
+}
+
+test "only the end of a long transcript is read for what one does" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let path = session(env.dir, [agent("t1", "Provider"), launched("t1", "a1")])?
+        let long: str = ""
+        for _ in 0..70_000 { long.push("é") }
+        let file = "${env.dir}/projects/-w/s1/subagents/agent-a1.jsonl"
+        let read = sidechain(call("c1", "Read", "{\"file_path\":\"/w/src/a.rs\"}"))
+        put(file, ["$read", "{\"x\":\"$long\"}"])?
+        let f = Followed.new(path)
+        assert f.read(minutes(1))[0].doing == "" // the call is further back than that
+        bp.files.append(file, "$read\n")?
+        assert f.read(minutes(1))[0].doing == "Reading src/a.rs"
+    }
+}
+
+test "one in the foreground is found by its meta file" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let path = session(env.dir, [agent("t1", "Tools")])?
+        let clippy = "{\"command\":\"cargo clippy\",\"description\":\"Running clippy\"}"
+        let _ = sub_file(env.dir, "a7", call("c1", "Bash", clippy))?
+        let subs = "${env.dir}/projects/-w/s1/subagents"
+        std.sys.write_text("$subs/agent-a7.meta.json", "{\"toolUseId\":\"t1\",\"description\":\"Tools\"}")?
+        std.sys.write_text("$subs/agent-a8.meta.json", "{")?
+        let f = Followed.new(path)
+        assert f.read(minutes(1))[0].doing == "Running clippy"
+        bp.files.append(path, "${result("t1", "{\"status\":\"completed\",\"agentId\":\"a7\"}")}\n")?
+        assert f.read(minutes(1)).is_empty()
+    }
+}
+
+test "one whose transcript went unwritten too long is gone" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let path = session(
+            env.dir,
+            [agent("t1", "Written"), launched("t1", "a1"), agent("t2", "Unwritten"), launched("t2", "a2")],
+        )?
+        let file = sub_file(env.dir, "a1", call("c1", "Read", "{\"file_path\":\"/w/a\"}"))?
+        std.sys.Fs.set_times(file, .At(minutes(10)), .At(minutes(10)))?
+        let f = Followed.new(path)
+        assert roles(f.read(minutes(14))) == "Written,Unwritten,"
+        assert roles(f.read(minutes(20))) == "Written,"
+        assert roles(f.read(minutes(26))) == ""
+    }
+}
+
+test "a transcript written anew is read from its start" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let path = session(
+            env.dir,
+            [agent("t1", "First"), launched("t1", "a1"), agent("t2", "Second"), launched("t2", "a2")],
+        )?
+        let f = Followed.new(path)
+        assert f.read(minutes(0)).len() == 2
+        put(path, [agent("t3", "Third")])?
+        assert roles(f.read(minutes(0))) == "Third,"
+    }
+}
+
+test "a follower kept and resumed reads on from where it stopped" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let path = session(env.dir, [agent("t1", "First"), launched("t1", "a1"), agent("t2", "Second")])?
+        let f = Followed.new(path)
+        assert f.count(minutes(0)) == 2
+        let kept = f.kept()
+        assert bp.json.compact(kept).starts_with("{\"path\":\"$path\",\"offset\":${f.offset},\"running\":[{\"call\":\"t1\",\"role\":\"First\",\"kind\":\"general-purpose\",\"at\":\"$AT\",\"agent\":\"a1\"},")
+        assert bp.json.in_(kept, "ended") is .None
+        bp.files.append(path, "${notice("t1", "a1", "completed")}\n")?
+        let again = Followed.resumed(kept) ?? Followed.new("")
+        assert again.offset == f.offset
+        assert roles(again.read(minutes(0))) == "Second,"
+        bp.files.append(path, "${result("t2", "{\"status\":\"completed\"}")}\n")?
+        let once_more = Followed.resumed(again.kept()) ?? Followed.new("")
+        assert once_more.path == path && once_more.count(minutes(0)) == 0
+        assert Followed.resumed(bp.json.parse("{\"offset\":3}")?) is .None
+        assert Followed.resumed(bp.json.parse("{\"path\":\"/x\"}")?) is .None
+    }
+}
