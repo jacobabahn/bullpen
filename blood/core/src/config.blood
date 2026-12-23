@@ -1,0 +1,30 @@
+/// A repo's settings, in layers: the built-in defaults, then the global config.json,
+/// then the repo's own. And the migrations a repo's state gets once, from before
+/// triage, recorded stops and the layers (Repo::new runs them).
+namespace bp.config
+
+pub fn global_config_path() -> str needs { bp.Sys } { bp.todo("config.global_config_path") }
+
+pub fn default_config_path() -> str needs { bp.Sys } { bp.todo("config.default_config_path") }
+
+pub fn read_global_file() -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } { bp.todo("config.read_global_file") }
+
+pub fn read_global() -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } { bp.todo("config.read_global") }
+
+pub fn inherited_config() -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } { bp.todo("config.inherited_config") }
+
+pub fn read_own(dir: str) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } { bp.todo("config.read_own") }
+
+pub fn load_config(dir: str) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } { bp.todo("config.load_config") }
+
+pub fn config_source(repo: bp.repo.Repo, key: str) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("config.config_source") }
+
+pub fn task_files(dir: str) -> Vec<str> needs { bp.Sys } { bp.todo("config.task_files") }
+
+pub fn migrate_triage(repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } { bp.todo("config.migrate_triage") }
+
+pub fn stop_from_why(why: Option<str>) -> Option<bp.json.Value> { bp.todo("config.stop_from_why") }
+
+pub fn migrate_stops(repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } { bp.todo("config.migrate_stops") }
+
+pub fn migrate_layers(mut repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } { bp.todo("config.migrate_layers") }

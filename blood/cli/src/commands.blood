@@ -4,7 +4,7 @@ namespace cmd.commands
 
 /// Run the command name with its arguments (after the name): its exit status, or None when
 /// there's no such command here.
-pub fn run(name: str, argv: Vec<str>) -> Option<u8> needs { bp.Sys } fails { bp.Fail } {
+pub fn run(name: str, argv: Vec<str>) -> Option<u8> needs { bp.Threads } fails { bp.Fail } {
     match name {
         "_nop" => .Some(0),
         "_news_kinds" if argv.is_empty() => .Some(cmd.news.kind.cmd_news_kinds(argv)?),

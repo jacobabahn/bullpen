@@ -1,0 +1,36 @@
+/// For tests: `provide { bp.Testing } { … }` is `bp.Threads` with the settings and state of no
+/// machine (Rust's isolate_tests), and `bp.testenv.new` a home, state and config folder of the
+/// test's own. Each `provide` has an environment of its own, so tests run side by side.
+namespace bp.testenv
+
+/// The config folder ($XDG_CONFIG_HOME) and the state folder ($BULLPEN_STATE) a test has until
+/// it makes its own.
+pub const CONFIG: str = "/nonexistent/bullpen-tests/config"
+pub const STATE: str = "/nonexistent/bullpen-tests/state"
+
+/// A test's own HOME, BULLPEN_STATE and XDG_CONFIG_HOME, in a fresh folder: `defer
+/// bp.testenv.close(move env)` removes it.
+pub linear struct Env { pub dir: str }
+
+pub fn new() -> Env needs { bp.Sys } fails { std.sys.IoError } {
+    let base = bp.Env.var("TMPDIR") ?? "/tmp"
+    let dir = "$base/bullpen-core-test-${std.sys.Process.pid()}-${std.sys.Clock.wall().ns}-${std.sys.Clock.now()}"
+    std.sys.Fs.make_dir_all("$dir/home")?
+    bp.Env.put("HOME", .Some("$dir/home"))
+    bp.Env.put("BULLPEN_STATE", .Some("$dir/state"))
+    bp.Env.put("XDG_CONFIG_HOME", .Some("$dir/config"))
+    Env { dir }
+}
+
+pub fn close(move e: Env) needs { bp.Sys } {
+    let Env { dir } = move e
+    let _ = try std.sys.Fs.remove_tree(dir)
+}
+
+pub fn Env.state(e: Env) -> str { "${e.dir}/state" }
+
+/// Write the global config.json.
+pub fn Env.global(e: Env, text: str) needs { bp.Sys } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("${e.dir}/config/bullpen")?
+    std.sys.write_text("${e.dir}/config/bullpen/config.json", text)?
+}

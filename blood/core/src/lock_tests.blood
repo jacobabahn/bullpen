@@ -1,0 +1,26 @@
+namespace bp.lock
+
+priv fn got(move held: Option<Held>) -> bool needs { bp.Sys } {
+    match move held {
+        .Some(h) => { release(move h); true },
+        .None => false,
+    }
+}
+
+test "a held lock keeps another out" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let path = "${env.dir}/deep/x.lock"
+        {
+            let held = lock(path)?
+            defer release(move held)
+            assert !got(try_lock(path)?)
+            assert !got(take_within(path, std.time.millis(60))?)
+            assert !got(take(path, false)?)
+        }
+        assert got(try_lock(path)?)
+        assert got(take(path, true)?)
+        assert std.sys.Fs.stat(path)?.len == 0
+    }
+}

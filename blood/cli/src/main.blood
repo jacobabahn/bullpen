@@ -5,7 +5,7 @@ namespace cmd
 /// A command that isn't ported yet runs the Rust build's, in this process's place; with
 /// BULLPEN_BLOOD_STRICT set it says so and exits 70 instead. Goes away with the last of them.
 priv fn unported(argv: Vec<str>) -> u8 needs { bp.Sys } {
-    if std.sys.Env.var("BULLPEN_BLOOD_STRICT") is .Some(_) {
+    if bp.Env.var("BULLPEN_BLOOD_STRICT") is .Some(_) {
         let name = if argv.is_empty() { "the help" } else { argv[0].clone() }
         std.sys.Stdio.eprintln("bullpen: $name isn't ported to Blood yet")
         return 70
@@ -20,7 +20,7 @@ priv fn unported(argv: Vec<str>) -> u8 needs { bp.Sys } {
 }
 
 /// Run the command argv names; its exit status.
-priv fn run(argv: Vec<str>) -> u8 needs { bp.Sys } {
+priv fn run(argv: Vec<str>) -> u8 needs { bp.Threads } {
     if argv.is_empty() { return unported(argv) }
     let status = try { cmd.commands.run(argv[0], argv.slice(1, argv.len()))? } catch {
         bp.Fail.Said { msg } => {
@@ -34,5 +34,6 @@ priv fn run(argv: Vec<str>) -> u8 needs { bp.Sys } {
 }
 
 pub fn main() -> u8 {
-    provide { bp.Sys } { run(std.os.args()) }
+    let argv = provide { std.sys.SystemEnv } { std.os.args() }
+    provide { bp.Threads } { run(argv) }
 }

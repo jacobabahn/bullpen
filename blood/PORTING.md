@@ -50,6 +50,11 @@ it says why. Add no others. No file reaches 1000 lines; lines are at most 120 ch
 | `println!`, `print!`; `writeln!(out, …).is_ok()` | `bp.println`, `bp.print`; `bp.wrote` (`blood/core/src/out.blood`) |
 | `std::process::exit(n)` deep in a command | `fail bp.Fail.Exit { code: n }` |
 | anything outside the program (files, env, clock, programs, terminal) | `needs { bp.Sys }`, and nothing finer. A pure function has no `needs` |
+| `std::env::var("X")`, `set_var` | `bp.Env.var("X")`, `bp.Env.put("X", .Some(v))` (never `std.sys.Env`: it can't cross to a thread). A child gets it by `bp.child_env()`; `bp.proc` does that itself |
+| `std::thread`, `thread::scope` | `scope { let t = fork { … } … }`, `std.tasks.par_map`: `needs { bp.Threads }`, which is `bp.Sys` and threads. A function that takes a closure that fails (`f: … -> T fails E`) says `bp.Sys`: with threads in its `needs` the closure isn't let fail |
+| a `File` that holds a lock | `bp.lock.Held`, linear: `defer bp.lock.release(move held)` |
+| `SystemTime`, `DateTime<FixedOffset>` | `std.time.Timestamp`, `bp.timeutil.Stamp` |
+| `find(…) -> Result<T, Why>` | `-> T fails { Why }` |
 | `static`, `OnceLock`, `thread_local!` | `bp.Mem` (`blood/core/src/mem.blood`), the key named for its owner: `"paths.home"` |
 | `libc::…` | `std.os.Libc`, `std.sys.*`; what they lack goes in `bp.LibC` (`blood/core/src/os.blood`) |
 | `s.trim()`, `.lines()`, `.split_whitespace()` | `bp.rs.trim(s)`, `.trim_start`, `.trim_end`, `.lines`, `.words`: `std`'s know only ASCII whitespace |
@@ -85,6 +90,9 @@ every step, and a command goes in that `match` only when all it calls is ported.
 
 - A worktree each: `blood/worktree NAME` makes one, on a branch NAME off your own, ready to build
   and test. One file that doesn't parse stops everyone in the same checkout, so never share one.
+- A test that reaches outside: `provide { bp.Testing } { let env = bp.testenv.new()?; defer
+  bp.testenv.close(move env) … }`, never `bp.Sys`: it has no settings or state of the machine's, and
+  its own HOME, state and config once `new` made them.
 - While you write: `cd blood && blood test FILE`, `blood check`. An error names the fix: read it.
 - Against the spec: `blood/build bullpen`, then `BULLPEN_IMPL=blood python3 tests/run.py WORD…` runs
   the Python tests whose module, class or name has one of the words, on Blood. `python3 tests/run.py

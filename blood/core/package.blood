@@ -2,5 +2,5 @@
 Package {
     name: "bp"
     src: "src"
-    ffi: Ffi { symbols: ["access", "getuid"] }
+    ffi: Ffi { symbols: ["access", "getuid", "getenv"] }
 }
