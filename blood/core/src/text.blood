@@ -46,13 +46,3 @@ pub fn shell_join(words: [str]) -> str { bp.todo("text.shell_join") }
 pub fn is_printable(c: u32) -> bool { bp.todo("text.is_printable") }
 
 pub fn printable(s: str) -> bool { bp.todo("text.printable") }
-
-/// Rust's `str::trim`: without the whitespace (Unicode's) around it.
-pub fn trim(s: str) -> view str from { s } { bp.todo("text.trim") }
-
-pub fn trim_start(s: str) -> view str from { s } { bp.todo("text.trim_start") }
-
-pub fn trim_end(s: str) -> view str from { s } { bp.todo("text.trim_end") }
-
-/// Rust's `str::lines`: at \n, each without a \r before it, and no last empty line.
-pub fn lines(s: str) -> Vec<view str> from { s } { bp.todo("text.lines") }

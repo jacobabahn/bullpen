@@ -1,0 +1,75 @@
+/// One line of a Claude Code transcript into what it says for the chat (`Record`s), or
+/// nothing. A whitelist: bookkeeping records (attachments, API requests, data flow,
+/// file history, cost, the per-launch owner records), sidechains, meta notes, thinking
+/// and any record type this doesn't know say nothing, and a line that isn't JSON is
+/// skipped, never an error. The Stop hook's summary (`stop_hook_summary`) says only that
+/// the turn ended (`Stopped`): Claude Code doesn't always write the turn's length.
+/// docs/prd/web.md's "Transcripts into chat" has the table. Antigravity's records are
+/// agy.rs's, and the lines opencode.rs makes of an OpenCode session's rows (`"type":
+/// "opencode"`) its own.
+namespace bp.chat.records
+
+/// What a record says, in the order its content has it. `uuid` and `at` (the record's timestamp)
+/// come from the record each part is in.
+@derive(Eq)
+pub enum Record {
+    /// The `-n` name (`custom-title`), for the header and for finding a transcript.
+    Title(str)
+    /// The permission mode (`permission-mode`), for the header.
+    Mode(str)
+    /// Text a user record carries: what was typed into the pane (by the person, a coordinator's
+    /// `tell`, bullpen's news), or a message absorbed mid-turn.
+    Typed { uuid: str, at: str, text: str }
+    /// A `<task-notification>`: what a background job, a monitor or a Stop hook said.
+    Notice { uuid: str, at: str, text: str }
+    /// A tool's result: it completes its call.
+    Result(Outcome)
+    /// The agent's words (an `assistant` text block), with its API message's ID.
+    Said { uuid: str, at: str, message: str, text: str }
+    /// A tool call (an `assistant` tool_use block).
+    Call(Call)
+    /// A turn ended (`turn_duration`).
+    Worked { uuid: str, at: str, ms: u64 }
+    Stopped
+    Interrupted { uuid: str, at: str }
+    /// `compact_boundary`: what came before was summarised for the model.
+    Compacted { uuid: str, at: str }
+    /// A system record at level `error`.
+    Error { uuid: str, at: str, text: str }
+    /// `queue-operation` enqueue: something typed while the agent works waits its turn.
+    Queued { at: str, text: str }
+    /// `queue-operation` remove: what waited is taken back, or taken in mid-turn (a dequeue says
+    /// nothing: the user record it leads to has the text), and as which delivery ("" for none).
+    Unqueued { text: str, delivery: str }
+    /// `queue-operation` popAll: all that waited is back in the input box, to edit.
+    AllUnqueued
+    /// What was taken in mid-turn (a `Typed` or a `Notice`), and as which delivery.
+    Absorbed { delivery: str, record: Box<Record> }
+}
+
+/// A tool call: its ID, the tool's name, its input, and the folder it ran in.
+@derive(Eq)
+pub struct Call {
+    pub uuid: str
+    pub at: str
+    pub message: str
+    pub id: str
+    pub name: str
+    pub input: bp.json.Value
+    pub cwd: str
+}
+
+/// A tool's result: its call's ID, whether it failed, its text, and `toolUseResult` (the tool's own
+/// account: stdout and stderr, or an AskUserQuestion's answers).
+@derive(Eq)
+pub struct Outcome {
+    pub at: str
+    pub id: str
+    pub error: bool
+    pub text: str
+    pub detail: bp.json.Value
+}
+
+pub fn parse(line: str) -> Vec<Record> { bp.todo("chat.records.parse") }
+
+pub fn parse_sidechain(line: str) -> Vec<Record> { bp.todo("chat.records.parse_sidechain") }

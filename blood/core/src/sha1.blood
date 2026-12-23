@@ -1,0 +1,7 @@
+/// SHA-1 (FIPS 180-4), for a review's own lines (review.rs): hashlib.sha1's hex digest,
+/// with no crate, so the hashes the Python wrote into a task still match.
+namespace bp.sha1
+
+pub fn hex(data: [u8]) -> str { bp.todo("sha1.hex") }
+
+pub fn digest(data: [u8]) -> [u8; 20] { bp.todo("sha1.digest") }

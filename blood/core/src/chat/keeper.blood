@@ -1,0 +1,37 @@
+/// Each working task's running sub-agents, kept between reads, for bullpen web's snapshot
+/// and the board (docs/subagents.md). Its worker's transcript is found as its chat is
+/// (`find`) and followed from where it was read (subagents.rs's `Followed`); one matched by
+/// title is looked for again every FIND_AGAIN, in case a newer one is its own. An
+/// Antigravity worker's conversation is found as its chat is too (agy.rs's `find`), in
+/// `brain`, and an OpenCode worker's session in its database (opencode.rs's `find`), bullpen's
+/// own unless `opencode_in` names another. A task that isn't working has none.
+namespace bp.chat.keeper
+
+priv struct Kept {
+    chat: str
+    cwd: str
+    agent: bp.task.AgentKind
+    looked: Option<u64> = .None
+    found: Option<(bp.chat.subagents.Followed, bp.chat.Source)> = .None
+}
+
+/// Whose sub-agents: a repo's state folder, and its task's ID.
+@derive(Eq, Hash)
+pub struct Key {
+    pub dir: str
+    pub id: str
+}
+
+pub struct Keeper {
+    priv projects: str
+    priv brain: str
+    priv opencode: str
+    priv tasks: Map<Key, Kept>
+}
+
+pub fn Keeper.new(projects: str, brain: str) -> Keeper needs { bp.Sys } { bp.todo("chat.keeper.Keeper.new") }
+
+pub fn Keeper.opencode_in(move k: Keeper, db: str) -> Keeper { bp.todo("chat.keeper.Keeper.opencode_in") }
+
+/// The running sub-agents of each working task, of these (each with its repo's state folder).
+pub fn Keeper.read(mut k: Keeper, tasks: [(str, view Vec<bp.json.Field>)], now: std.time.Timestamp) -> Map<Key, Vec<bp.chat.subagents.Subagent>> needs { bp.Sys } { bp.todo("chat.keeper.Keeper.read") }

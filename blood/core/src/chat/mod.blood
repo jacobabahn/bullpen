@@ -1,0 +1,81 @@
+/// An agent's Claude Code transcript as a chat, for `bullpen web`: finding the file
+/// (`find`: the session ID bullpen recorded, else the newest transcript in the agent's
+/// folder whose title is the agent's `-n` name, unless it's too old to be it) and reading
+/// it on from a byte offset to its last whole line (`Transcript::read`), its records made
+/// into chat items (items.rs) as docs/prd/web.md's "Transcripts into chat" says. An
+/// Antigravity agent's is agy.rs's, and an OpenCode agent's session opencode.rs's, named by a
+/// path of its own that `read_from` reads as it reads a file; `find_of` finds each kind's.
+/// `read_lines` gives each line the offset past it, for a reader that needs to know where a
+/// turn ended (bullpen acp's): a file's is the byte after its line break.
+namespace bp.chat
+
+/// Whose transcript: a task's worker or reviewer (by the task's ID), a repo's coordinator (by the
+/// repo's name), or the chief. Each is started with its own `-n` name.
+@derive(Eq)
+pub enum Agent {
+    Worker(str)
+    Reviewer(str)
+    Coordinator(str)
+    Chief
+}
+
+pub fn Agent.named(a: Agent, title: str) -> bool { bp.todo("chat.Agent.named") }
+
+/// How a transcript was found: by the session ID bullpen recorded, or matched by title.
+@derive(Copy, Eq)
+pub enum Source {
+    Recorded
+    Title
+}
+
+pub fn Source.word(s: Source) -> str { bp.todo("chat.Source.word") }
+
+pub fn Source.named(word: str) -> Option<Source> { bp.todo("chat.Source.named") }
+
+/// Why no transcript was found.
+@derive(Copy, Eq)
+pub enum Unfound {
+    /// None is there (yet).
+    Nothing
+    /// None is recorded, and the newest with its title was last written before the agent started, or
+    /// before its last turn.
+    Old
+}
+
+pub fn projects() -> str needs { bp.Sys } { bp.todo("chat.projects") }
+
+pub fn recorded(task: [bp.json.Field], reviewer: bool) -> view str from { task } { bp.todo("chat.recorded") }
+
+pub fn folder(projects: str, cwd: str) -> str { bp.todo("chat.folder") }
+
+pub fn find(projects: str, chat: str, cwd: str, agent: Agent, since: Option<std.time.Timestamp>) -> (str, Source) needs { bp.Sys } fails { Unfound } { bp.todo("chat.find") }
+
+pub fn find_of(
+    kind: bp.task.AgentKind, chat: str, cwd: str, agent: Agent, repo_dir: str, since: Option<std.time.Timestamp>,
+) -> (str, Source) needs { bp.Sys } fails { Unfound } { bp.todo("chat.find_of") }
+
+pub fn title(path: str) -> Option<str> needs { bp.Sys } { bp.todo("chat.title") }
+
+/// How far into a transcript its title is looked for: Claude Code writes it first.
+pub const TITLE_BYTES: u64 = 65536
+
+pub fn modified(path: str) -> std.time.Timestamp needs { bp.Sys } { bp.todo("chat.modified") }
+
+pub fn read_from(path: str, offset: u64) -> (Vec<str>, u64) needs { bp.Sys } fails { std.sys.IoError } { bp.todo("chat.read_from") }
+
+pub fn read_lines(path: str, offset: u64) -> (Vec<(str, u64)>, u64) needs { bp.Sys } fails { std.sys.IoError } { bp.todo("chat.read_lines") }
+
+/// A transcript being read: its file, how it was found, how far it is read, and its chat.
+pub struct Transcript {
+    pub path: str
+    pub source: Source
+    pub offset: u64
+    pub cwd: str
+    pub chat: bp.chat.items.Chat
+}
+
+pub fn Transcript.new(path: str, source: Source) -> Transcript { bp.todo("chat.Transcript.new") }
+
+pub fn Transcript.new_in(path: str, source: Source, cwd: str) -> Transcript { bp.todo("chat.Transcript.new_in") }
+
+pub fn Transcript.read(mut t: Transcript) -> Vec<bp.chat.items.Item> needs { bp.Sys } fails { std.sys.IoError } { bp.todo("chat.Transcript.read") }

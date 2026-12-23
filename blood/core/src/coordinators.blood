@@ -1,0 +1,14 @@
+/// A repo's coordinators as its settings list them, and who sees to a task: the rule
+/// the command line (cli/src/coordinators.rs, asking Rex whether each pane is alive) and
+/// the board (which takes a listed coordinator as running) both go by.
+///
+/// cfg["coordinators"] lists them, oldest (the primary) first. A task belongs to the one
+/// that added it (t["coordinator"]).
+namespace bp.coordinators
+
+pub fn list(cfg: [bp.json.Field]) -> Vec<[bp.json.Field]> from { cfg } { bp.todo("coordinators.list") }
+
+/// The coordinators who see to a task, of these: its owner while the owner's pane is running
+/// (alive, asked of a coordinator), else every running coordinator, else none (the task needs the
+/// person).
+pub fn sees_to(move cs: Vec<[bp.json.Field]>, t: [bp.json.Field], alive: [bp.json.Field] -> bool fails E) -> Vec<[bp.json.Field]> from { cs } fails E { bp.todo("coordinators.sees_to") }

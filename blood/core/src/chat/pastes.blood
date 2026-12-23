@@ -1,0 +1,16 @@
+/// What Claude Code took as a paste, in the text of a message: it puts each in
+/// `<pasted_content id="d536">` and `</pasted_content id="d536">` (the closing tag had no
+/// ID before), words typed before and after it outside.
+namespace bp.chat.pastes
+
+/// A part of a message: words, or what was pasted.
+pub enum Part {
+    Words(view str)
+    Pasted(view str)
+}
+
+/// A message in parts, as written. A tag that isn't whole, or is never closed, is words.
+pub fn split(text: str) -> Vec<Part> from { text } { bp.todo("chat.pastes.split") }
+
+/// A message without the tags.
+pub fn untagged(text: str) -> str { bp.todo("chat.pastes.untagged") }

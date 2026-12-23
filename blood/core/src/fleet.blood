@@ -1,0 +1,155 @@
+/// Every repo bullpen knows, in one snapshot: its root, settings and coordinators, its
+/// open tasks with the board's words for each, and its counts (what needs you, what's
+/// ready, what's running). `bullpen repos`, `ls --all-repos` and the board's top line
+/// read it, and so does mission control. `repos` is its list of repos alone (`news
+/// --recent --all-repos`), and `unread` those it leaves out (`doctor --all-repos`).
+///
+/// Only files are read, and only these: <state>/repos/*/config.json, each repo's tasks,
+/// and doing/ for the panes they name. A `Reader` kept between snapshots (a long-running
+/// program's) reads a file again only when its time or size changed. Its `read_repo` reads
+/// one repo's tasks the same way, for that repo's board. Whether a coordinator's pane is
+/// alive is Rex's to say, so it's asked apart (`Fleet::ask_alive`), and so is whether an
+/// Antigravity one that Rex says works waits (`ask_waits`: its turn ended, and a command of
+/// its own runs on, its wait for news). `bullpen repos --json` says both of each pane, the
+/// chief's too, and `asked_from` reads them back for the board and bullpen web (`Asked`).
+namespace bp.fleet
+
+/// Every known repo whose checkout is still there, by state folder, and the chief.
+pub struct Fleet {
+    pub repos: Vec<RepoState> = []
+    pub chief: Option<bp.fleet.chief.Chief> = .None
+}
+
+pub struct RepoState {
+    /// Its root, state folder and settings (read, never migrated or saved).
+    pub repo: bp.repo.Repo
+    pub coordinators: Vec<Coordinator>
+    /// Its open tasks, in the board's order.
+    pub open: Vec<TaskState>
+    /// Every task, closed ones too, by number.
+    pub all: Vec<Vec<bp.json.Field>>
+    pub every: Map<str, Vec<bp.json.Field>>
+    pub counts: Counts
+    /// Task files that don't parse, each with why: left out of the rest.
+    pub broken: Vec<str>
+}
+
+/// What you act on and what's under way.
+@derive(Copy, Eq)
+pub struct Counts {
+    /// Needs or stopped.
+    pub needs: u64 = 0
+    /// Ready or finished: waits on your accept or close.
+    pub ready: u64 = 0
+    /// Working or in review: an agent on it.
+    pub running: u64 = 0
+}
+
+/// A coordinator: its pane, and what the watcher last noted it doing (doing/<block>.json).
+pub struct Coordinator {
+    pub id: str = ""
+    pub block: str = ""
+    pub session: str = ""
+    /// Rex's state for its pane ("working", "idle", "done", "blocked"); "" when none noted.
+    pub state: str = ""
+    pub text: str = ""
+    /// When it was noted (seconds since the epoch).
+    pub at: Option<f64> = .None
+    /// Is its pane running: None until asked (Fleet.ask_alive).
+    pub alive: Option<bool> = .None
+    /// Its doing/ note is there but doesn't parse: its state isn't known (not idle).
+    pub unread: bool = false
+    pub agent: bp.task.AgentKind = .Claude
+    pub waits: bool = false
+}
+
+/// The pane a question of `Fleet.ask_alive` or `ask_waits` is about.
+pub struct Pane {
+    pub session: str
+    pub block: str
+}
+
+@derive(Copy, Eq)
+pub struct Asked {
+    pub alive: bool = false
+    pub waits: bool = false
+}
+
+/// What `bullpen repos --json` says of each pane: (the repo's state folder, the coordinator's ID,
+/// the answers), the chief's as ("", "chief", …).
+pub fn asked_from(json: str) -> Option<Vec<(str, str, Asked)>> { bp.todo("fleet.asked_from") }
+
+pub fn Coordinator.word(c: Coordinator) -> str { bp.todo("fleet.Coordinator.word") }
+
+/// An open task with the board's words for it.
+pub struct TaskState {
+    pub task: Vec<bp.json.Field>
+    pub mark: str
+    /// The board's sentence (what its agent is doing, when it said, else where it stands).
+    pub words: str
+    /// What its agent is doing now, as the board shows it; "" when it hasn't said.
+    pub doing: str
+}
+
+/// One repo's tasks alone, as its board reads them (Reader.read_repo).
+pub struct RepoTasks {
+    /// Every task, closed ones too, by number.
+    pub all: Vec<Vec<bp.json.Field>> = []
+    /// Task files that don't parse (maybe caught half-written), each with why: left out.
+    pub broken: Vec<str> = []
+    /// What the watcher last noted the agent each task waits on doing, by its pane (agent_block); a
+    /// note that's missing or doesn't parse isn't here.
+    pub doing: Map<str, Vec<bp.json.Field>> = Map.new()
+}
+
+/// A file read once, kept with the time and size it had: its object (None: missing), or why it
+/// doesn't parse.
+priv struct Seen {
+    changed: i64
+    len: u64
+    read: Result<Option<Vec<bp.json.Field>>, str>
+}
+
+/// Reads the files a snapshot needs; kept between snapshots, it reads again only the files whose
+/// time or size changed (or that changed in the last two seconds).
+pub struct Reader {
+    priv files: Map<str, Seen> = Map.new()
+    /// The files the snapshot being read used: the others are forgotten after it.
+    priv used: Set<str> = Set.new()
+}
+
+pub fn Reader.new() -> Reader { bp.todo("fleet.Reader.new") }
+
+pub fn Reader.read(mut r: Reader, state: str) -> Fleet needs { bp.Sys } fails { bp.Fail } { bp.todo("fleet.Reader.read") }
+
+pub fn Reader.read_repo(mut r: Reader, dir: str) -> RepoTasks needs { bp.Sys } { bp.todo("fleet.Reader.read_repo") }
+
+pub fn read() -> Fleet needs { bp.Sys } fails { bp.Fail } { bp.todo("fleet.read") }
+
+/// A known repo the snapshot leaves out because its settings can't be read: its config.json doesn't
+/// parse (so which checkout it's for can't be told: no root), or the global config.json doesn't.
+@derive(Eq)
+pub struct Unread {
+    pub dir: str
+    pub root: Option<str>
+}
+
+pub fn repos(state: str) -> Vec<bp.repo.Repo> needs { bp.Sys } fails { bp.Fail } { bp.todo("fleet.repos") }
+
+pub fn unread(state: str) -> Vec<Unread> needs { bp.Sys } { bp.todo("fleet.unread") }
+
+pub fn counts(tasks: [Vec<bp.json.Field>]) -> Counts { bp.todo("fleet.counts") }
+
+/// Ask whether each coordinator's pane is running (Rex's answer), all at once: each question is a
+/// Rex call of its own. One that can't be asked isn't: `{ p => asks(p) ?? false }`.
+pub fn Fleet.ask_alive(mut f: Fleet, alive: Pane -> bool from {}) needs { bp.Threads } { bp.todo("fleet.Fleet.ask_alive") }
+
+pub fn Fleet.ask_waits(mut f: Fleet, waits: Pane -> bool from {}) needs { bp.Threads } { bp.todo("fleet.Fleet.ask_waits") }
+
+pub fn Fleet.to_json(f: Fleet) -> bp.json.Value { bp.todo("fleet.Fleet.to_json") }
+
+pub fn RepoState.to_json(r: RepoState) -> bp.json.Value { bp.todo("fleet.RepoState.to_json") }
+
+pub fn Coordinator.take(mut c: Coordinator, asked: Option<Asked>) { bp.todo("fleet.Coordinator.take") }
+
+pub fn Coordinator.to_json(c: Coordinator) -> bp.json.Value { bp.todo("fleet.Coordinator.to_json") }

@@ -1,0 +1,24 @@
+/// The questions an accept or a drop asks first, in the board's words, and whether they
+/// turn red: the board's y/n row (board/src/model/confirm.rs) and the page's confirm
+/// (bullpen web) both ask them from here. Risks come worst first: failing or running
+/// checks, changes asked for, no review; a worker or reviewer still running.
+namespace bp.confirm
+
+@derive(Copy, Eq)
+pub enum Action {
+    /// Merge a ready task (or clean up one with nothing to merge).
+    Accept
+    /// Close a finished one.
+    Close
+    Drop
+    /// Drop it though its worktree has uncommitted changes (`drop --force`).
+    DropForce
+}
+
+/// What could go wrong with it, worst first, each in full and in short. `review`: the repo's review
+/// setting (no verdict is a risk only with review on).
+pub fn risks(action: Action, t: [bp.json.Field], review: bool) -> Vec<(str, str)> { bp.todo("confirm.risks") }
+
+pub fn risky(action: Action, t: [bp.json.Field], review: bool) -> bool { bp.todo("confirm.risky") }
+
+pub fn texts(action: Action, t: [bp.json.Field], merge: str, review: bool) -> Vec<str> { bp.todo("confirm.texts") }

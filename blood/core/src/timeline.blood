@@ -1,0 +1,43 @@
+/// A task's timeline: one line of JSON per event that matters, for `bullpen stats`,
+/// in <state>/repos/<repo>/timeline/<ID>.jsonl. Nearly every entry comes from
+/// `Repo::save_task`, which compares the task as it was with the task it saves
+/// (`changes`): nothing that only reads tasks (ls, the board) writes here.
+///
+/// Each entry has `at` (an ISO stamp) and `event`:
+///
+///   added            the task was added (status: its first status)
+///   status           its status changed: from, to; stop (who stopped and how) and why
+///                    for a stopped one; ask for a question to the person; back (why it
+///                    was sent back to work: review, rebase, person, pr, limit); outcome
+///                    for a done one (accepted, closed, kept); risk (level, why) for a
+///                    ready one with a risk label
+///   turn_ended       its worker ended a turn
+///   review_started   a reviewer started: round, kind (full, light, followup, rebase,
+///                    rebased, tour)
+///   review_finished  a reviewer gave its verdict: round, kind, verdict
+///   accept_refused   an auto-accept didn't merge it: reason (conflict, checks, comments, other), why
+///
+/// accept_refused changes nothing a save sees, so the auto-accept records it itself:
+/// `record` is for an event no save shows. A step that sends a task back sets its
+/// trip-back mark with `send_back` (the cli's `hand_back` takes its reason).
+namespace bp.timeline
+
+/// The task key a caller sets before a save that sends the task back to work, saying why ("review",
+/// "rebase", "person", "pr", "limit"). The save takes it off the task.
+pub const BACK: str = "back"
+
+pub fn path(dir: str, id: str) -> str { bp.todo("timeline.path") }
+
+pub fn send_back(mut t: Vec<bp.json.Field>, why: str) { bp.todo("timeline.send_back") }
+
+pub fn entry(event: str, move fields: Vec<bp.json.Field>) -> Vec<bp.json.Field> needs { bp.Sys } { bp.todo("timeline.entry") }
+
+pub fn append(dir: str, id: str, entries: [Vec<bp.json.Field>]) needs { bp.Sys } { bp.todo("timeline.append") }
+
+pub fn record(dir: str, id: str, event: str, move fields: Vec<bp.json.Field>) needs { bp.Sys } { bp.todo("timeline.record") }
+
+pub fn read(dir: str, id: str) -> Option<Vec<Vec<bp.json.Field>>> needs { bp.Sys } { bp.todo("timeline.read") }
+
+pub fn changes(old: [bp.json.Field], mut t: Vec<bp.json.Field>) -> Vec<Vec<bp.json.Field>> needs { bp.Sys } { bp.todo("timeline.changes") }
+
+pub fn outcome(t: [bp.json.Field]) -> str { bp.todo("timeline.outcome") }

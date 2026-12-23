@@ -1,0 +1,139 @@
+/// Records into chat items (`Chat`): the brief, your messages, the coordinator's, news
+/// lines, what the agent said, its tool calls grouped into one line a run, questions
+/// (AskUserQuestion), dividers and errors. Fed a transcript's lines in order, it keeps
+/// what it made and which items are new or changed since it was last asked
+/// (`take_changed`), so a file read on from its offset sends only those. An item keeps
+/// its `id` as it changes (a tool line whose call finished, a question answered, a
+/// queued message taken in, a call read again with its input whole: OpenCode's, first
+/// read while its input still comes). A tool call keeps its command's first line (Bash's,
+/// Antigravity's run_command) and the end of its output once it finished, failed or not,
+/// for bullpen acp. It counts the turns that ended (`turns_ended`: a Stop hook ran, the
+/// turn's length was written, Antigravity's turn ended (agy.rs), or the person pressed
+/// esc, after something was said or typed), so a reader that feeds lines one by one knows
+/// the line that ended each.
+namespace bp.chat.items
+
+/// A chat item: its ID (the record it started from, or its first tool call's), the time it started,
+/// and what it is.
+@derive(Eq)
+pub struct Item {
+    pub id: str
+    pub at: str
+    pub kind: Kind
+}
+
+@derive(Eq)
+pub enum Kind {
+    /// The first message, bullpen's "You are the …", and the brief it names, if any.
+    Brief { text: str, file: Option<str> }
+    /// What the person typed.
+    You { text: str }
+    /// What a coordinator typed (`Coordinator: ` taken off).
+    Coordinator { text: str }
+    Chief { text: str }
+    /// A news line, or a message bullpen typed to a worker itself (`bullpen · ` taken off, and the
+    /// margin of the lines after it), and the task it names first.
+    News { text: str, task: Option<str> }
+    /// The agent's words, as Markdown.
+    Said { text: str }
+    /// A run of tool calls between two things said, and when its last result came.
+    Tools { calls: Vec<ToolCall>, until: str }
+    /// An AskUserQuestion: its questions (the tool's input) and, once it has its result, the answers
+    /// chosen or the error.
+    Question { questions: bp.json.Value, answers: Option<bp.json.Value>, error: Option<str> }
+    /// A turn ended, after this long.
+    Worked { ms: u64 }
+    Compacted
+    /// The person pressed esc: Claude Code's "[Request interrupted by user]", agy's cancelled call.
+    Interrupted
+    Error { text: str }
+    /// Typed while the agent worked, waiting its turn; `gone` once taken in or taken back.
+    Queued { text: str, gone: bool }
+}
+
+/// One call in a tool line: its tool, what it did in a few words, and how it went.
+@derive(Eq)
+pub struct ToolCall {
+    pub id: str
+    pub name: str
+    pub what: str
+    /// What its line says while it runs: "Running python3 tests/run.py".
+    pub doing: str
+    pub state: State
+    /// A failed call's first lines, and the end of its output.
+    pub error: Option<str>
+    pub tail: Option<str>
+    pub command: str
+    pub out: Option<str>
+}
+
+@derive(Copy, Eq)
+pub enum State {
+    Running
+    Done
+    Failed
+}
+
+/// A transcript's chat so far, and its header's title and permission mode.
+pub struct Chat {
+    priv items: Vec<Item> = []
+    /// A call's ID to its item, and its place in a tool line (None: a question).
+    priv calls: Map<str, (u64, Option<u64>)> = Map.new()
+    /// The tool line still open: calls join it until something else is said.
+    priv run: Option<u64> = .None
+    /// The last item said, and its API message: its next text block joins it.
+    priv last_said: Option<(u64, str)> = .None
+    priv seen: Set<str> = Set.new()
+    /// Queued items not yet gone, oldest first.
+    priv queued: Vec<u64> = []
+    /// The deliveries whose removal from the queue came, and not yet what was delivered.
+    priv removed: Set<str> = Set.new()
+    /// The items new or changed since `take_changed`, each once.
+    priv changed: Vec<u64> = []
+    priv started: bool = false
+    /// Where the agent runs, as Antigravity's calls don't say.
+    priv cwd: str = ""
+    priv ended: u64 = 0
+    priv open: bool = false
+    /// Antigravity's calls that wait for their results, which come in this order, and the step that
+    /// made them.
+    priv step: str = ""
+    priv unanswered: Vec<str> = []
+    pub title: Option<str> = .None
+    pub mode: Option<str> = .None
+}
+
+pub fn Chat.new() -> Chat { bp.todo("chat.items.Chat.new") }
+
+pub fn Chat.with_cwd(move cwd: str) -> Chat { bp.todo("chat.items.Chat.with_cwd") }
+
+pub fn Chat.turns_ended(c: Chat) -> u64 { bp.todo("chat.items.Chat.turns_ended") }
+
+/// Every item, oldest first; queued ones that are gone are left out.
+pub fn Chat.items(c: Chat) -> Vec<view Item> from { c } { bp.todo("chat.items.Chat.items") }
+
+/// Every item, oldest first, queued ones that are gone too (a reader that has one needs to hear it
+/// went).
+pub fn Chat.all(c: Chat) -> [Item] from { c } { bp.todo("chat.items.Chat.all") }
+
+/// The items made or changed since the last call, oldest first.
+pub fn Chat.take_changed(mut c: Chat) -> Vec<Item> { bp.todo("chat.items.Chat.take_changed") }
+
+/// Feed a transcript's line.
+pub fn Chat.line(mut c: Chat, line: str) { bp.todo("chat.items.Chat.line") }
+
+pub fn Chat.record(mut c: Chat, move r: bp.chat.records.Record) { bp.todo("chat.items.Chat.record") }
+
+pub fn task_named(text: str) -> Option<str> { bp.todo("chat.items.task_named") }
+
+pub fn summary(calls: [ToolCall]) -> str { bp.todo("chat.items.summary") }
+
+pub fn doing_words(c: bp.chat.records.Call) -> str { bp.todo("chat.items.doing_words") }
+
+pub fn running(calls: [ToolCall]) -> Option<view str> from { calls } { bp.todo("chat.items.running") }
+
+pub fn span(ms: u64) -> str { bp.todo("chat.items.span") }
+
+pub fn parts(text: str) -> Vec<bp.json.Value> { bp.todo("chat.items.parts") }
+
+pub fn Item.json(i: Item) -> bp.json.Value needs { bp.Sys } { bp.todo("chat.items.Item.json") }

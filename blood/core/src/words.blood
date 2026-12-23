@@ -1,0 +1,99 @@
+/// What the board says about a task, for `ls`, `show` and the board: its mark, the
+/// board's groups (`BOARD_GROUPS`) and order, its age, and the board's sentence for where
+/// it stands. The board (board/src/model/detail.rs) says these too, and keeps its own
+/// words only where they differ on purpose.
+///
+/// A backlog task's `↻` (`from_mark`, `from_detail`); the board's sentence is `board_detail`,
+/// made of `status_detail`, `with_gh`, `auto_detail`, `model_detail` and `doing_said`.
+namespace bp.words
+
+/// Every task of a repo by ID, for what a task waits on (Rust's `Every`).
+pub fn every(tasks: [Vec<bp.json.Field>]) -> Map<str, Vec<bp.json.Field>> { bp.todo("words.every") }
+
+/// Seconds a task can need you before its age turns red, as on the board.
+pub const STALE: f64 = 300.0
+/// How old a note of what an agent is doing can be and still show.
+pub const DOING_FOR: f64 = 1800.0
+
+pub fn mark(status: str) -> str { bp.todo("words.mark") }
+
+/// Every status with a mark.
+pub const MARKED: [str; 10] = [
+    "needs", "stopped", "triage", "ready", "finished", "done", "review", "working", "todo", "dropped",
+]
+
+pub fn count_phrase(n: u64, what: str) -> str { bp.todo("words.count_phrase") }
+
+/// The board's groups, in order, each heading with its statuses: what the person does next comes
+/// first. The board shows them, and `ls` and mission control list tasks in their order
+/// (board_order). A task its coordinator sees to (triage) sits below what needs you: it isn't yours
+/// yet.
+pub const BOARD_GROUPS: [(str, Vec<str>); 8] = [
+    ("Needs you", ["needs", "stopped"]),
+    ("Coordinator on it", ["triage"]),
+    ("Ready to accept", ["ready"]),
+    ("Finished", ["finished"]),
+    ("In review", ["review"]),
+    ("Working", ["working"]),
+    ("Queued", ["todo"]),
+    ("Closed", ["done", "dropped"]),
+]
+
+pub fn board_order(move tasks: Vec<Vec<bp.json.Field>>) -> Vec<Vec<bp.json.Field>> { bp.todo("words.board_order") }
+
+pub fn mark_color(t: [bp.json.Field]) -> str { bp.todo("words.mark_color") }
+
+pub fn ago(t: [bp.json.Field], at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } { bp.todo("words.ago") }
+
+pub fn ago_since(stamp: str, at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } { bp.todo("words.ago_since") }
+
+pub fn stale(t: [bp.json.Field], at: Option<bp.timeutil.Stamp>) -> bool needs { bp.Sys } { bp.todo("words.stale") }
+
+pub fn is_stuck(t: [bp.json.Field]) -> bool { bp.todo("words.is_stuck") }
+
+pub fn stuck_phrase(t: [bp.json.Field], at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } { bp.todo("words.stuck_phrase") }
+
+pub fn sent_back_by_github(t: [bp.json.Field]) -> bool { bp.todo("words.sent_back_by_github") }
+
+pub fn pr_phrase(t: [bp.json.Field]) -> str { bp.todo("words.pr_phrase") }
+
+/// The tasks t waits on that aren't done, with their status (None: no such task).
+pub fn open_deps(t: [bp.json.Field], every: Map<str, Vec<bp.json.Field>>) -> Vec<(str, Option<str>)> { bp.todo("words.open_deps") }
+
+pub fn waits_phrase(t: [bp.json.Field], every: Map<str, Vec<bp.json.Field>>) -> str { bp.todo("words.waits_phrase") }
+
+pub fn agent_block(t: [bp.json.Field]) -> Option<str> { bp.todo("words.agent_block") }
+
+pub fn doing_now(t: [bp.json.Field], at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("words.doing_now") }
+
+pub fn doing_said(t: [bp.json.Field], d: [bp.json.Field], at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } { bp.todo("words.doing_said") }
+
+pub fn board_kind(kind: Option<view bp.json.Value>) -> Option<str> { bp.todo("words.board_kind") }
+
+pub fn first_sentence(summary: str) -> str { bp.todo("words.first_sentence") }
+
+pub fn limit_detail(lim: [bp.json.Field], at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } { bp.todo("words.limit_detail") }
+
+pub fn status_detail(cfg: [bp.json.Field], t: [bp.json.Field], waits: str, at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } { bp.todo("words.status_detail") }
+
+pub fn finished_detail(t: [bp.json.Field]) -> str { bp.todo("words.finished_detail") }
+
+pub fn kept_detail(kept: [bp.json.Field]) -> str { bp.todo("words.kept_detail") }
+
+pub fn with_gh(t: [bp.json.Field], move text: str) -> str { bp.todo("words.with_gh") }
+
+pub fn model_detail(cfg: [bp.json.Field], t: [bp.json.Field]) -> str { bp.todo("words.model_detail") }
+
+pub fn auto_detail(cfg: [bp.json.Field], t: [bp.json.Field]) -> str { bp.todo("words.auto_detail") }
+
+pub fn from_backlog(t: [bp.json.Field]) -> bool { bp.todo("words.from_backlog") }
+
+pub fn from_mark(t: [bp.json.Field]) -> str { bp.todo("words.from_mark") }
+
+pub fn from_detail(t: [bp.json.Field]) -> str { bp.todo("words.from_detail") }
+
+pub fn board_detail(cfg: [bp.json.Field], t: [bp.json.Field], every: Map<str, Vec<bp.json.Field>>, at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("words.board_detail") }
+
+pub fn board_sentence(cfg: [bp.json.Field], t: [bp.json.Field], every: Map<str, Vec<bp.json.Field>>, at: Option<bp.timeutil.Stamp>, move doing: str) -> str needs { bp.Sys } { bp.todo("words.board_sentence") }
+
+pub fn from_around(t: [bp.json.Field], parts: [str]) -> str { bp.todo("words.from_around") }

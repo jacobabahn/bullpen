@@ -1,0 +1,30 @@
+/// The sub-agents an Antigravity (`agy`) agent has running, for subagents.rs's `Followed`
+/// (docs/subagents.md): its `invoke_subagent` calls, read from its transcript with agy.rs's
+/// reader, each with its `Role` as its role and when it was called. The call's result names
+/// the sub-agent's own conversation (`Created the following subagent:`). One ends when a
+/// message from that conversation reaches its agent (its report, or a question for it), when
+/// `manage_subagents` kills it (or its `<id>.json` in the agent's `subagents/` folder says
+/// SUBAGENT_STATE_KILLED), or when Antigravity says a restart stopped them all; a
+/// `send_message` to it starts it again. What it does now is the latest call in its own
+/// conversation's transcript.
+namespace bp.chat.agy_subagents
+
+pub struct Launches {
+    pub launches: Vec<bp.chat.subagents.Launch> = []
+    /// The calls that wait for their results, in order: a sub-agent's call's ID, None for another's.
+    priv unanswered: Vec<Option<str>> = []
+}
+
+pub fn Launches.line(mut l: Launches, line: str) { bp.todo("chat.agy_subagents.Launches.line") }
+
+pub fn Launches.running(l: Launches) -> Vec<bp.chat.subagents.Launch> { bp.todo("chat.agy_subagents.Launches.running") }
+
+pub fn Launches.wakeable(l: Launches) -> Vec<bp.chat.subagents.Launch> { bp.todo("chat.agy_subagents.Launches.wakeable") }
+
+pub fn Launches.resume(mut l: Launches, move launches: Vec<bp.chat.subagents.Launch>) { bp.todo("chat.agy_subagents.Launches.resume") }
+
+pub fn transcript_of(agents: str, agent: str) -> Option<str> needs { bp.Sys } { bp.todo("chat.agy_subagents.transcript_of") }
+
+pub fn killed(agents: str, agent: str) -> bool needs { bp.Sys } { bp.todo("chat.agy_subagents.killed") }
+
+pub fn latest_call(lines: [view str]) -> Option<str> { bp.todo("chat.agy_subagents.latest_call") }

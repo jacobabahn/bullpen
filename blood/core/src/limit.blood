@@ -1,0 +1,66 @@
+/// The usage limits noted in <state>/limit.json, by scope (`{"global": {"at", "resets",
+/// "text"}, "fable": {...}}`, written by the command line when an agent hits one), and
+/// whom each holds now. A limit that names a model ("You've hit your Fable limit") holds
+/// only the agents that run on it; any other ("5-hour", "weekly") is "global" and holds
+/// every Claude agent. No Claude limit holds an Antigravity agent, nor an Antigravity one a
+/// Claude agent: Antigravity's are "antigravity", or "antigravity:<model>" for one model of its
+/// ("antigravity:gemini-4-neon", whatever its effort), held by the agents on it and those that
+/// name no model, whose model isn't known (docs/usage-limit.md). OpenCode's are the same,
+/// "opencode" or "opencode:<provider/model>", and hold OpenCode agents alone. A file of the old
+/// form, one limit with no scope, is read as global. `start`, the queue and the waiters
+/// go by it, and so does bullpen web's Usage limit panel.
+namespace bp.limit
+
+/// Seconds a limit with no known reset time holds `start` back.
+pub const LIMIT_FORGET: f64 = 18000.0
+pub const GLOBAL: str = "global"
+pub const AGY: str = "antigravity"
+pub const OPENCODE: str = "opencode"
+
+/// What an agent runs on: whose, and the model when it's known.
+@derive(Eq)
+pub enum Runs {
+    Claude(Option<str>)
+    Agy(Option<str>)
+    OpenCode(Option<str>)
+}
+
+pub fn Runs.model(r: Runs) -> Option<str> { bp.todo("limit.Runs.model") }
+
+pub fn opencode_scope(model: Option<str>) -> str { bp.todo("limit.opencode_scope") }
+
+pub fn agy_scope(model: Option<str>) -> str { bp.todo("limit.agy_scope") }
+
+pub fn agy_family(model: str) -> str { bp.todo("limit.agy_family") }
+
+pub fn agy_id(models: str, display: str) -> Option<str> { bp.todo("limit.agy_id") }
+
+pub fn scope_of(text: str, model: Option<str>) -> str { bp.todo("limit.scope_of") }
+
+pub fn applies(scope: str, runs: Runs) -> bool { bp.todo("limit.applies") }
+
+pub fn name(scope: str) -> str { bp.todo("limit.name") }
+
+pub fn mark(scope: str) -> str { bp.todo("limit.mark") }
+
+pub fn scope_in(lim: [bp.json.Field]) -> view str from { lim } { bp.todo("limit.scope_in") }
+
+pub fn holds(lim: [bp.json.Field], at: Option<bp.timeutil.Stamp>) -> bool needs { bp.Sys } { bp.todo("limit.holds") }
+
+/// The limits in the file, each with its scope: "global" first, then by name.
+pub fn noted(file: str) -> Vec<(str, Vec<bp.json.Field>)> needs { bp.Sys } fails { bp.Fail } { bp.todo("limit.noted") }
+
+pub fn in_force(file: str, at: Option<bp.timeutil.Stamp>) -> Vec<(str, Vec<bp.json.Field>)> needs { bp.Sys } fails { bp.Fail } { bp.todo("limit.in_force") }
+
+pub fn holding(file: str, runs: Runs, at: Option<bp.timeutil.Stamp>) -> Option<(str, Vec<bp.json.Field>)> needs { bp.Sys } fails { bp.Fail } { bp.todo("limit.holding") }
+
+pub fn change<R>(file: str, f: (mut Vec<bp.json.Field>) -> R fails E) -> R needs { bp.Sys } fails { bp.Fail, E } { bp.todo("limit.change") }
+
+pub fn says_limit(text: str) -> bool { bp.todo("limit.says_limit") }
+
+pub fn ci(c: u32, p: u32) -> bool { bp.todo("limit.ci") }
+
+/// The (?i) word at i: where it ends.
+pub fn lit(t: [u32], i: u64, word: str) -> Option<u64> { bp.todo("limit.lit") }
+
+pub fn runs_of(cmd: [str]) -> Runs { bp.todo("limit.runs_of") }

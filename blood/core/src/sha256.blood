@@ -1,0 +1,6 @@
+/// SHA-256 (FIPS 180-4), for file_hash: hashlib.sha256's hex digest, with no crate.
+namespace bp.sha256
+
+pub fn hex(data: [u8]) -> str { bp.todo("sha256.hex") }
+
+pub fn digest(data: [u8]) -> [u8; 32] { bp.todo("sha256.digest") }

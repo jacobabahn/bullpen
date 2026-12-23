@@ -1,0 +1,31 @@
+/// The sub-agents an OpenCode agent has running, for subagents.rs's `Followed`
+/// (docs/subagents.md): its `subagent` calls, read from its session's lines (opencode.rs),
+/// each with its description as its role, its agent as its kind (as its input says when last
+/// read: a call is read while its input still comes), and when it was called. The
+/// call's result names the child session it runs in, whose own messages say what it does now
+/// (its latest tool call) and whether it still runs: until its last message is its `idle`,
+/// or its result (a `synthetic` message from it) reaches its agent. A `subagent` call that
+/// names a child session already started wakes it again.
+namespace bp.chat.opencode_subagents
+
+pub struct Launches { pub launches: Vec<bp.chat.subagents.Launch> = [] }
+
+pub fn Launches.line(mut l: Launches, line: str) { bp.todo("chat.opencode_subagents.Launches.line") }
+
+pub fn Launches.running(l: Launches) -> Vec<bp.chat.subagents.Launch> { bp.todo("chat.opencode_subagents.Launches.running") }
+
+pub fn Launches.wakeable(l: Launches) -> Vec<bp.chat.subagents.Launch> { bp.todo("chat.opencode_subagents.Launches.wakeable") }
+
+pub fn Launches.resume(mut l: Launches, move launches: Vec<bp.chat.subagents.Launch>) { bp.todo("chat.opencode_subagents.Launches.resume") }
+
+pub fn session_of_child(parent: str, child: str) -> Option<str> { bp.todo("chat.opencode_subagents.session_of_child") }
+
+@derive(Copy)
+pub struct Child {
+    pub written: std.time.Timestamp
+    pub idle: bool
+}
+
+pub fn child(path: str) -> Option<Child> needs { bp.Sys } { bp.todo("chat.opencode_subagents.child") }
+
+pub fn latest_call(path: str) -> Option<str> needs { bp.Sys } { bp.todo("chat.opencode_subagents.latest_call") }

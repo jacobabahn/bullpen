@@ -1,0 +1,75 @@
+/// The sub-agents a Claude Code agent has running, for bullpen web's sidebar (docs/subagents.md):
+/// its Agent (or Task) calls, read from its transcript as it grows (`Calls`), each with its
+/// description as its role and when it started. One ends with its call's result, or for one
+/// run in the background with its `<task-notification>` (completed, failed, killed or
+/// stopped). What each does now is the latest call in its own transcript,
+/// `<session>/subagents/agent-<agentId>.jsonl`; one whose file hasn't been written for
+/// STALE went with the process that ran it, which no record says. A follower can be
+/// kept between runs of a short-lived process (`kept`, `resumed`): bullpen's capsule marks
+/// (cli/src/panes/marks.rs) count them that way, reading on from where the last run stopped.
+/// An Antigravity agent's transcript is followed the same way, its calls read by
+/// agy_subagents.rs, and an OpenCode agent's session by opencode_subagents.rs, its
+/// sub-agents' child sessions in its database.
+namespace bp.chat.subagents
+
+/// An agent whose file hasn't been written for this many nanoseconds is gone.
+pub const STALE: i64 = 900_000_000_000
+
+@derive(Eq)
+pub struct Launch {
+    pub call: str = ""
+    pub role: str = ""
+    pub kind: str = ""
+    pub at: str = ""
+    pub agent: str = ""
+    pub ended: bool = false
+}
+
+pub struct Calls { priv launches: Vec<Launch> = [] }
+
+pub fn Calls.line(mut c: Calls, line: str) { bp.todo("chat.subagents.Calls.line") }
+
+pub fn Calls.running(c: Calls) -> Vec<Launch> { bp.todo("chat.subagents.Calls.running") }
+
+priv enum Reader {
+    Claude(Calls)
+    Agy(bp.chat.agy_subagents.Launches)
+    OpenCode(bp.chat.opencode_subagents.Launches)
+}
+
+@derive(Eq)
+pub struct Subagent {
+    pub id: str
+    pub role: str
+    pub kind: str
+    pub at: str
+    pub doing: str
+}
+
+pub fn Subagent.to_json(s: Subagent) -> bp.json.Value { bp.todo("chat.subagents.Subagent.to_json") }
+
+/// What a file's latest call was, when the file had this time and size.
+priv struct Doing {
+    at: i64
+    len: u64
+    words: str
+}
+
+pub struct Followed {
+    pub path: str
+    priv offset: u64
+    priv calls: Reader
+    priv metas: Map<str, str>
+    priv read_metas: Set<str>
+    priv doing: Map<str, Doing>
+}
+
+pub fn Followed.new(path: str) -> Followed { bp.todo("chat.subagents.Followed.new") }
+
+pub fn Followed.kept(f: Followed) -> bp.json.Value { bp.todo("chat.subagents.Followed.kept") }
+
+pub fn Followed.resumed(v: bp.json.Value) -> Option<Followed> { bp.todo("chat.subagents.Followed.resumed") }
+
+pub fn Followed.read(mut f: Followed, now: std.time.Timestamp) -> Vec<Subagent> needs { bp.Sys } { bp.todo("chat.subagents.Followed.read") }
+
+pub fn Followed.count(mut f: Followed, now: std.time.Timestamp) -> u64 needs { bp.Sys } { bp.todo("chat.subagents.Followed.count") }

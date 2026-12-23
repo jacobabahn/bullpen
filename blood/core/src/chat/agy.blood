@@ -1,0 +1,38 @@
+/// Antigravity's (`agy`) conversations as a chat: finding an agent's, its records, and its
+/// `ask_question`. Each has a folder of its own, `<brain>/<conversation ID>/`, with its
+/// steps as JSON lines in `.system_generated/logs/` (transcript_full.jsonl, or the shorter
+/// transcript.jsonl, whose arguments are JSON in strings). A step has no ID but its number,
+/// and a tool's result names no call: results come in their calls' order. A turn ends at a
+/// reply that calls no tool, at an error, or at a call cancelled (esc). `turn_began` is
+/// when the turn a transcript ends with began (docs/antigravity.md, The working line), and
+/// `ended_in_error` the error its last step is, as a turn that hit a limit ends.
+namespace bp.chat.agy
+
+/// What ends a coordinator's or the chief's opening words, before its guide.
+pub const GUIDE_FOLLOWS: str = "\nYour guide follows. Follow it from now on."
+
+pub const CHIEF_OPENS: str = "You are the bullpen chief."
+
+pub fn brain() -> str needs { bp.Sys } { bp.todo("chat.agy.brain") }
+
+pub fn find(
+    brain: str, chat: str, cwd: str, agent: bp.chat.Agent, repo_dir: str, since: Option<std.time.Timestamp>,
+) -> (str, bp.chat.Source) needs { bp.Sys } fails { bp.chat.Unfound } { bp.todo("chat.agy.find") }
+
+pub fn is_transcript(path: str) -> bool { bp.todo("chat.agy.is_transcript") }
+
+pub fn transcript(conversation: str) -> Option<str> needs { bp.Sys } { bp.todo("chat.agy.transcript") }
+
+pub fn opening(transcript: str) -> Option<str> needs { bp.Sys } { bp.todo("chat.agy.opening") }
+
+pub fn turn_began(transcript: str) -> Option<str> needs { bp.Sys } { bp.todo("chat.agy.turn_began") }
+
+pub fn ended_in_error(transcript: str) -> Option<str> needs { bp.Sys } { bp.todo("chat.agy.ended_in_error") }
+
+pub fn is_call(id: str) -> bool { bp.todo("chat.agy.is_call") }
+
+pub fn records(r: [bp.json.Field]) -> Vec<bp.chat.records.Record> { bp.todo("chat.agy.records") }
+
+pub fn questions(v: Option<view bp.json.Value>) -> bp.json.Value { bp.todo("chat.agy.questions") }
+
+pub fn answers(questions: bp.json.Value, text: str) -> Option<bp.json.Value> { bp.todo("chat.agy.answers") }

@@ -1,0 +1,52 @@
+/// OpenCode's (`opencode`) sessions as a chat (docs/opencode.md, Its chat). Its sessions are
+/// rows in its SQLite database, bullpen's own (`db`, `OPENCODE_DB` in bullpen's state), read
+/// read-only: `session_message` (a session's messages, `seq` rising) and `session_part` (an
+/// assistant message's parts, by `ordinal`). A session is named by a path that is the
+/// database's with its ID after it (`<db>/<session ID>`), so it is found, kept and read on
+/// as a transcript file is. `read_from` turns its rows into lines of JSON that `records`
+/// reads, from an offset that is a message's `seq`, the `ordinal` of its first part not yet
+/// final and the ordinal past the parts read: a part is read once it is final (a text with a
+/// part after it, or its message completed; a tool call done or failed), and a running call
+/// is read again until it is, the parts after it read on (a step's calls run together), its
+/// texts once and its calls again. `read_lines` gives each line the offset past it: a row's
+/// is the next message's, so a turn read to its `idle` ends where the next read starts. A
+/// coordinator's go-on with no wait for its news (`NO_WAIT`, its plugin's) isn't typed.
+/// `turn_began` is when the turn running now began: its first message after the last `idle`.
+namespace bp.chat.opencode
+
+pub fn db() -> str needs { bp.Sys } { bp.todo("chat.opencode.db") }
+
+pub fn is_id(chat: str) -> bool { bp.todo("chat.opencode.is_id") }
+
+pub fn session_path(db: str, session: str) -> str { bp.todo("chat.opencode.session_path") }
+
+/// (the database, the session ID) a session's path names; None for any other path.
+pub fn session_of(path: str) -> Option<(str, str)> { bp.todo("chat.opencode.session_of") }
+
+pub fn find(db: str, chat: str) -> (str, bp.chat.Source) needs { bp.Sys } fails { bp.chat.Unfound } { bp.todo("chat.opencode.find") }
+
+pub fn stamp(ms: i64) -> str { bp.todo("chat.opencode.stamp") }
+
+pub fn read_from(path: str, from_: u64) -> (Vec<str>, u64) needs { bp.Sys } fails { std.sys.IoError } { bp.todo("chat.opencode.read_from") }
+
+pub fn read_lines(path: str, from_: u64) -> (Vec<(str, u64)>, u64) needs { bp.Sys } fails { std.sys.IoError } { bp.todo("chat.opencode.read_lines") }
+
+pub fn records(r: [bp.json.Field]) -> Vec<bp.chat.records.Record> { bp.todo("chat.opencode.records") }
+
+pub fn call(p: bp.json.Value, uuid: str, at: str, message: str, cwd: str) -> bp.chat.records.Call { bp.todo("chat.opencode.call") }
+
+pub fn questions(v: Option<view bp.json.Value>) -> bp.json.Value { bp.todo("chat.opencode.questions") }
+
+pub fn written(path: str) -> Option<std.time.Timestamp> needs { bp.Sys } { bp.todo("chat.opencode.written") }
+
+pub fn turn_began(path: str) -> Option<str> needs { bp.Sys } { bp.todo("chat.opencode.turn_began") }
+
+pub struct Failed {
+    pub error: bp.json.Value
+    pub at: i64
+    pub model: Option<str>
+}
+
+pub fn failed(path: str) -> Option<Failed> needs { bp.Sys } { bp.todo("chat.opencode.failed") }
+
+pub fn typed_since(path: str, words: str, since: Option<i64>) -> bool needs { bp.Sys } { bp.todo("chat.opencode.typed_since") }

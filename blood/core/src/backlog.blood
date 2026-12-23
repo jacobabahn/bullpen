@@ -1,0 +1,52 @@
+/// The backlog: work that isn't a task yet (docs/backlog.md). One list per repo,
+/// `backlog.json` in its state folder, in list order (first is next), its items `L1`,
+/// `L2`, ... Read and written under its lock (`backlog.lock`), so two commands adding at
+/// once both land (`change`); an item moves in the list with `move_item`. Shared by the
+/// command line (`bullpen later`) and the board.
+namespace bp.backlog
+
+pub const STATES: [str; 5] = ["asks", "kept", "started", "dropped", "done"]
+
+/// The list: the next item's number, and the items in order.
+@derive(Eq)
+pub struct Backlog {
+    pub next: i64
+    pub items: Vec<Vec<bp.json.Field>>
+}
+
+/// Where an item moves to, among the open ones.
+@derive(Copy, Eq)
+pub enum Move {
+    Top
+    Up
+    Down
+    Bottom
+}
+
+/// The states of an item still on the list: it may be moved, kept, dropped or started.
+pub fn is_open(item: [bp.json.Field]) -> bool { bp.todo("backlog.is_open") }
+
+pub fn path(repo: bp.repo.Repo) -> str { bp.todo("backlog.path") }
+
+pub fn load(repo: bp.repo.Repo) -> Backlog needs { bp.Sys } fails { bp.Fail } { bp.todo("backlog.load") }
+
+pub fn read(file: str) -> Backlog needs { bp.Sys } fails { bp.Fail } { bp.todo("backlog.read") }
+
+/// Load the backlog under its lock, change it with f and write it back; f's answer. Nothing is
+/// written when f fails.
+pub fn change<T>(repo: bp.repo.Repo, f: (mut Backlog) -> T fails E) -> T needs { bp.Sys } fails { bp.Fail, E } { bp.todo("backlog.change") }
+
+pub fn norm_id(word: str) -> Option<str> { bp.todo("backlog.norm_id") }
+
+pub fn is_item_id(word: str) -> bool { bp.todo("backlog.is_item_id") }
+
+pub fn Backlog.add(mut b: Backlog, title: str, by: str, state: str, top: bool) -> str needs { bp.Sys } { bp.todo("backlog.Backlog.add") }
+
+/// Where the item with this ID is in `items` (Rust's `item` and `item_mut`: `b.items[i]`).
+pub fn Backlog.index(b: Backlog, id: str) -> u64 fails { bp.Fail } { bp.todo("backlog.Backlog.index") }
+
+pub fn Backlog.item(b: Backlog, id: str) -> Vec<bp.json.Field> fails { bp.Fail } { bp.todo("backlog.Backlog.item") }
+
+pub fn Backlog.open(b: Backlog) -> Vec<[bp.json.Field]> from { b } { bp.todo("backlog.Backlog.open") }
+
+pub fn Backlog.move_item(mut b: Backlog, id: str, to: Move) -> bool fails { bp.Fail } { bp.todo("backlog.Backlog.move_item") }

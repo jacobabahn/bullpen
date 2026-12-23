@@ -1,0 +1,18 @@
+/// Resolving a pane: `resolve_block` asks `rex block inspect TARGET --json`, which takes
+/// anything `-b` does (a block's ID, the end of one, or its label), for the block's ID,
+/// label and session. The command line's Rex adapter (cli/src/rex/) gives it out; it lives
+/// here as the board needs it too, for the session of the pane this runs in
+/// (`session_here`): the one holding `REX_BLOCK`, else `REX_SESSION` (only a Rex older than
+/// 0.1.0-preview.23 sets it), else "".
+namespace bp.rex
+
+pub struct Resolved {
+    pub session: str
+    pub block: Vec<bp.json.Field>
+}
+
+pub fn Resolved.id(r: Resolved) -> view str from { r } { bp.todo("rex.Resolved.id") }
+
+pub fn resolve_block(session: str, target: str) -> Option<Resolved> needs { bp.Sys } fails { bp.Fail } { bp.todo("rex.resolve_block") }
+
+pub fn session_here() -> str needs { bp.Sys } { bp.todo("rex.session_here") }

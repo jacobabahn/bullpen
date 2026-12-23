@@ -1,0 +1,22 @@
+/// Which conversation is a coordinator's own: the session `up` recorded on its entry
+/// (`chat`, at `chat_at`) or the one whose turn its Stop hook last saw end (`chat` in
+/// its wait file, `news-<id>.wait`, with its `at`), whichever was recorded last; and the
+/// moment a transcript matched by its title must reach to be it (`since`).
+namespace bp.chat.coordinator
+
+/// What a repo's state folder says of a coordinator's conversation.
+@derive(Eq)
+pub struct Own {
+    /// Its session ID; "" when none is recorded.
+    pub session: str = ""
+    /// The latest that it is known to have started, or to have had a turn.
+    pub since: Option<bp.timeutil.Stamp> = .None
+}
+
+pub fn wait_path(dir: str, cid: str) -> str { bp.todo("chat.coordinator.wait_path") }
+
+pub fn wait_lock(dir: str, cid: str) -> str { bp.todo("chat.coordinator.wait_lock") }
+
+pub fn own(dir: str, entry: [bp.json.Field]) -> Own needs { bp.Sys } { bp.todo("chat.coordinator.own") }
+
+pub fn last_turn(dir: str, cid: str) -> Option<bp.timeutil.Stamp> needs { bp.Sys } { bp.todo("chat.coordinator.last_turn") }
