@@ -76,3 +76,14 @@ test "days are local dates, and the last n end today" {
         assert days_ending(on(2, 12, 0), 0).is_empty()
     }
 }
+
+test "a stamp i64 nanoseconds don't reach is the nearest they do" {
+    provide { bp.Testing } {
+        assert seconds_since("2999-01-01T00:00:00+00:00", .None) < -1e9
+        assert seconds_since("2999-01-01T00:00:00", .None) < -1e9
+        assert seconds_since("0001-01-01T00:00:00Z", .None) > 1e9
+        assert parse("2999-02-29T00:00:00Z") is .None
+        assert parse("2800-02-29T00:00:00Z") is .Some(_)
+        assert parse("2999-13-01T00:00:00") is .None
+    }
+}

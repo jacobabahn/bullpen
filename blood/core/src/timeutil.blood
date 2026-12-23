@@ -75,6 +75,11 @@ priv fn pad(mut out: str, n: u64, w: u64) {
     out.push(s)
 }
 
+/// The first and the last instant a stamp reads as (1874 and 2160): one from before or after reads
+/// as that end, where Rust has it as it is. Any two are then less than an i64 of nanoseconds apart.
+priv const FIRST: i64 = -3_000_000_000_000_000_000
+priv const LAST: i64 = 6_000_000_000_000_000_000
+
 /// datetime.fromisoformat for the stamps bullpen writes. One without an offset is read as local
 /// time (Python would fail to subtract it from an aware one).
 pub fn parse(stamp: str) -> Option<Stamp> needs { bp.Sys } {
@@ -87,14 +92,22 @@ priv fn rfc3339(stamp: str) -> Option<Stamp> {
     let n = stamp.len()
     if n < 20 { return .None }
     // a space may stand for the T
-    let t = if stamp.byte(10) == ' ' {
-        std.time.parse_rfc3339("${stamp[..10]}T${stamp[11..]}") ?? { return .None }
-    } else {
-        std.time.parse_rfc3339(stamp) ?? { return .None }
-    }
+    let text = if stamp.byte(10) == ' ' { "${stamp[..10]}T${stamp[11..]}" } else { "$stamp" }
+    let year = year_of(text) ?? { return .None }
+    // the same date in a year i64 nanoseconds reach: the calendar is the same every 400 years
+    if year < 1874 || year > 2160 { text = "${1700 + (year + 300) % 400}${text[4..]}" }
+    let t = std.time.parse_rfc3339(text) ?? { return .None }
+    t.ns = if year < 1874 { FIRST } else if year > 2160 { LAST } else { std.num.clamp(t.ns, FIRST, LAST) }
     if stamp.byte(n - 1) == 'Z' || stamp.byte(n - 1) == 'z' { return .Some(Stamp { ns: t.ns, offset: 0 }) }
     let off = two(stamp, n - 5) * 3600 + two(stamp, n - 2) * 60
     .Some(Stamp { ns: t.ns, offset: if stamp.byte(n - 6) == '-' { -off } else { off } })
+}
+
+/// The four digits a stamp begins with.
+priv fn year_of(s: str) -> Option<i64> {
+    let p = Digits { at: 0 }
+    let year = p.take(s, 4)
+    if p.at == 4 { year } else { .None }
 }
 
 /// The two digits at `at`, as a number.
@@ -135,8 +148,9 @@ priv fn naive(stamp: str) -> Option<i64> {
     }
     let date = std.time.date(year.to_i32(), std.time.Month(month.to_u8()), std.time.Day(day.to_u8())) ?? { return .None }
     let days = std.time.days_from_civil(date)
-    if days < -106751 || days > 106750 { return .None }
-    .Some((days * 86400 + hour * 3600 + minute * 60 + second) * 1_000_000_000 + nano)
+    if year < 1874 { return .Some(FIRST) }
+    if year > 2160 { return .Some(LAST) }
+    .Some(std.num.clamp((days * 86400 + hour * 3600 + minute * 60 + second) * 1_000_000_000 + nano, FIRST, LAST))
 }
 
 /// Where in a stamp it has been read to.
