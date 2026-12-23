@@ -1,0 +1,94 @@
+/// Tests of record.blood: a news line's parts, whose it is, and what a reader is shown.
+namespace cmd.news.record
+
+const AT: str = "2026-11-15T14:03:00-06:00"
+
+priv fn rec(line: str) -> Record fails { NotFound } { parse(line) ?? { fail NotFound {} } }
+
+priv fn kind_of(event: str, text: str) -> Option<cmd.news.kind.Kind> fails { NotFound } {
+    rec("$AT BP-3 $event: bullpen · $text")?.kind()
+}
+
+test "a line in its parts" {
+    let r = rec("$AT [c1,c2] BP-3 ready: bullpen · BP-3 is ready: Fix it")?
+    assert r.stamp == AT
+    assert r.to == ["c1", "c2"]
+    assert r.task == "BP-3" && r.event == "ready"
+    assert r.said == "bullpen · BP-3 is ready: Fix it"
+    assert r.text() == "BP-3 is ready: Fix it"
+    let g = rec("$AT - guide: bullpen · Your guide changed")?
+    assert g.to.is_empty()
+    assert g.text() == "Your guide changed"
+    assert rec("$AT BP-3 needs-you: bullpen · a: b")?.event == "needs-you"
+    assert rec("$AT [c1 ready: said")?.task == "[c1"
+    let junk: Vec<str> = ["\t+ a diff line", "junk", "$AT BP-3 ready:x", "$AT BP-3 a:b: x"]
+    for j in junk { assert parse(j) is .None }
+}
+
+test "a record's kind says whether it wakes and an unknown event wakes" {
+    let rides: Vec<str> = [
+        "started", "rebased", "accepted", "closed", "pickup", "queue", "tour-sent", "not-auto-accepted", "working",
+        "rebase_sent", "pr-sent-back", "limit-continued",
+    ]
+    for e in rides { assert !rec("$AT BP-3 $e: bullpen · x")?.wakes() }
+    let wake: Vec<str> = [
+        "ready", "quiet", "needs-you", "keys", "pickup-ask", "queue-failed", "not-rebased", "pr-feedback",
+        "limit-reset", "a-new-one",
+    ]
+    for e in wake { assert rec("$AT BP-3 $e: bullpen · x")?.wakes() }
+}
+
+test "an old line of an event since split reads by its wording" {
+    let sent = "BP-3's PR checks failed: test. Sent back to its worker."
+    assert kind_of("pr-feedback", sent)? == .Some(.PrSentBack)
+    let kept = "BP-3's PR checks failed: test. Not sent to its worker, which is on a prompt: `bullpen tell BP-3` it when it's free"
+    assert kind_of("pr-feedback", kept)? == .Some(.PrFeedback)
+    let stopped = "For the coordinator: BP-3's PR checks failed: test. The message didn't reach its worker (x)"
+    assert rec("$AT BP-3 pr-feedback: bullpen · $stopped")?.wakes()
+    let all = "the usage limit has reset: continued BP-4, BP-6's reviewer: nothing to do"
+    assert kind_of("limit-reset", all)? == .Some(.LimitContinued)
+    let some = "the usage limit has reset: continued BP-4 (not continued: boom; tell the person)"
+    assert kind_of("limit-reset", some)? == .Some(.LimitReset)
+    assert kind_of("pr-sent-back", sent)? == .Some(.PrSentBack)
+}
+
+test "whose news" {
+    let listed: Vec<str> = ["c1", "c2"]
+    assert rec("t [c1,c2] BP-1 x: bullpen · hi")?.is_for("c2", listed)
+    assert !rec("t [c1] BP-1 x: bullpen · hi")?.is_for("c2", listed)
+    assert rec("t [c7] BP-1 x: bullpen · hi")?.is_for("c2", listed)
+    assert rec("t BP-1 x: bullpen · [c1]")?.is_for("c2", listed)
+    assert rec("t [c1] BP-1 x: bullpen · hi")?.is_for("", listed)
+    assert !rec("t [chief] c1 coordinator-blocked: bullpen · hi")?.is_for("c1", listed)
+    assert !rec("t [chief] c1 coordinator-blocked: bullpen · hi")?.is_for("", listed)
+}
+
+test "what a line is to the chief" {
+    assert rec("t [c1] BP-1 ready: bullpen · BP-1 is ready: x")?.for_chief_on(false) == .Rides
+    assert rec("t [c1] BP-1 needs-you: bullpen · BP-1 needs you: x")?.for_chief_on(true) == .Wakes
+    assert rec("t [c1] BP-1 needs-you: bullpen · BP-1 needs you: x")?.for_chief_on(false) == .Rides
+    assert rec("t [c1] BP-1 started: bullpen · BP-1 started")?.for_chief_on(false) == .Rides
+    assert rec("t [c1] BP-1 guide: bullpen · Your coordinator guide changed")?.for_chief_on(false) == .Never
+    assert rec("t [c1] BP-1 quiet: bullpen · For the coordinator: BP-1 ended")?.for_chief_on(false) == .Never
+    assert rec("t BP-1 quiet: bullpen · BP-1 ended its turn. No coordinator")?.for_chief_on(true) == .Wakes
+    assert rec("t [c1] BP-1 odd: bullpen · new")?.for_chief_on(false) == .Rides
+}
+
+test "records wait for their end" {
+    assert raw("a\n\tb\nc\n\td\npart") == [Raw { start: 0, end: 5 }]
+    assert raw("a\n\tb\nc\n") == [Raw { start: 0, end: 5 }, Raw { start: 5, end: 7 }]
+    assert raw("").is_empty()
+}
+
+test "what a reader is shown" {
+    let listed: Vec<str> = ["c1", "c2"]
+    let data = "t [c1] BP-1 x: bullpen · hi\n\t+ a\nt [c2] BP-1 x: bullpen · not yours\njunk\n"
+    let recs = raw(data)
+    assert recs.len() == 3
+    assert shown(data[recs[0].start..recs[0].end], "c1", listed) == .Some(["bullpen · hi", "│ + a"])
+    assert shown(data[recs[1].start..recs[1].end], "c1", listed) is .None
+    assert shown(data[recs[2].start..recs[2].end], "c1", listed) == .Some(["junk"])
+    assert shown("\torphan\n", "c1", []) is .None
+    let r = read(data[recs[0].start..recs[0].end]) ?? { fail NotFound {} }
+    assert r.more == ["+ a"]
+}

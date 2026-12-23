@@ -1,0 +1,47 @@
+/// Tests of acts.blood: what the chief may run from its pane.
+namespace cmd.chief.acts
+
+test "the chief may read and say but not act" {
+    let reads: Vec<str> = [
+        "repos", "ls", "show", "diff", "peek", "prompt", "stats", "later", "say", "chief", "doctor",
+    ]
+    for name in reads { assert may(name, []) }
+    let others: Vec<str> = [
+        "accept", "close", "drop", "start", "resume", "tell", "brief", "add", "config", "up", "go",
+    ]
+    for name in others { assert !may(name, []) }
+}
+
+test "a flag that acts is refused by any prefix argparse takes" {
+    assert !may("doctor", ["--all-repos", "--fix"])
+    assert !may("doctor", ["--fi"])
+    assert !may("issues", ["--now"])
+    assert may("doctor", ["--all-repos", "--json"])
+    assert may("show", ["BP-3", "--", "--fix"])
+    assert !may("rules", ["--edit"])
+    assert !may("diff", ["BP-3", "--pane"])
+    assert may("diff", ["BP-3", "--stat"])
+    let flags: Vec<str> = ["--score=clear,small,low,yes", "--why", "--area", "--brief-file"]
+    for flag in flags { assert !may("issue", ["12", flag.clone()]) }
+    assert may("issue", ["12"])
+}
+
+test "news is the chief's only as recent lines" {
+    assert !may("news", [])
+    assert !may("news", ["--follow"])
+    assert may("news", ["--recent", "--all-repos"])
+    assert may("news", ["--rec=5"])
+}
+
+test "its acts are what waits on the person and none of them reads" {
+    for name in ACTS { assert !may(name, []) }
+    let others: Vec<str> = ["tell", "brief", "add", "config", "up", "later"]
+    for name in others { assert !is_act(name) }
+    assert is_act("limit")
+}
+
+test "a refusal says whose pane it is and what the chief may do" {
+    let said = try refuse("running `bullpen up`")
+    assert said is .Err(.Said { msg })
+        && msg == "not running `bullpen up`: this is the chief's pane, and that isn't the chief's to do. It reads every repository, delegates work to their coordinators with `bullpen say --repo REPO`, and acts only on what waits on the person (accept, close, drop, revert, answer, reply, start, resume, limit), on the person's word"
+}

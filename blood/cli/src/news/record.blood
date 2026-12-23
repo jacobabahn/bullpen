@@ -1,0 +1,211 @@
+/// The one reader of news.log. A record is a line `<stamp>[ [to]] <task> <event>:
+/// <said>` (news() writes `said` as `bullpen · <text>`) and the tab-led lines after it
+/// (a diff). The backstop (wake.blood), `news`, `news --recent`, the last line about a
+/// task (ready_news) and the tests' news check (`_news_log`) all read it through here.
+namespace cmd.news.record
+
+/// One logged line of news, and the lines after it.
+@derive(Eq)
+pub struct Record {
+    pub stamp: str
+    /// the coordinators it is for (none named: everyone)
+    pub to: Vec<str>
+    pub task: str
+    /// its kind's word (kind.blood)
+    pub event: str
+    /// all after `<event>: `
+    pub said: str
+    /// the tab-led lines after it, without their tab
+    pub more: Vec<str>
+}
+
+/// A record's first line in its parts, or None for one that isn't a news line (a
+/// diff line, or junk).
+pub fn parse(line: str) -> Option<Record> {
+    if line.starts_with("\t") { return .None }
+    let a = line.find(" ") ?? { return .None }
+    let at = a + 1
+    let to: Vec<str> = []
+    if at < line.len() && line.byte(at) == '[' {
+        let end = line.find_from("] ", at + 1) ?? line.len()
+        if end < line.len() {
+            to = std.text.split(line[at + 1..end].clone(), ",")
+            at = end + 2
+        }
+    }
+    let b = line.find_from(" ", at) ?? { return .None }
+    let c = line.find_from(": ", b + 1) ?? { return .None }
+    let event: view str = line[b + 1..c]
+    let said: view str = line[c + 2..]
+    if a == 0 || event.is_empty() || event.contains(" ") || event.contains(":") || said.contains("\n") {
+        return .None
+    }
+    .Some(Record {
+        stamp: line[..a].clone(),
+        to,
+        task: line[at..b].clone(),
+        event: event.to_owned(),
+        said: said.to_owned(),
+        more: [],
+    })
+}
+
+/// A record of its bytes in the log (as `raw` finds them), or None when its first line isn't a
+/// news line.
+pub fn read(rec: [u8]) -> Option<Record> {
+    let end = line_end(rec, 0)
+    let r = parse(decoded(rec[..end])) ?? { return .None }
+    r.more = more_lines(rec, end)
+    .Some(r)
+}
+
+/// What it says, without `bullpen · `.
+pub fn Record.text(r: Record) -> view str from { r } {
+    let i = r.said.find(bp.marks.NEWS) ?? { return r.said }
+    r.said[i + bp.marks.NEWS.len()..]
+}
+
+/// Its kind, if its event names one (an old log's may not). An old log wrote both
+/// kinds of a split event under its one word: its wording says which.
+pub fn Record.kind(r: Record) -> Option<cmd.news.kind.Kind> {
+    let k = cmd.news.kind.of_event(r.event) ?? { return .None }
+    let text: view str = r.text()
+    match k {
+        .PrFeedback => .Some(if text.ends_with(". Sent back to its worker.") { .PrSentBack } else { k }),
+        .LimitReset => .Some(if text.ends_with(": nothing to do") { .LimitContinued } else { k }),
+        _ => .Some(k),
+    }
+}
+
+/// Is it worth waking a coordinator for? Its kind says; an event no kind has wakes.
+pub fn Record.wakes(r: Record) -> bool {
+    match r.kind() {
+        .Some(k) => k.wakes(),
+        .None => true,
+    }
+}
+
+pub fn Record.for_chief_on(r: Record, chiefs_work: bool) -> cmd.news.kind.Chief {
+    match r.kind() {
+        .Some(k) => cmd.chief.word.column(k, chiefs_work, r.text()),
+        .None => .Rides,
+    }
+}
+
+pub fn Record.chiefs_alone(r: Record) -> bool {
+    for c in r.to {
+        if c != cmd.chief.ROLE { return false }
+    }
+    !r.to.is_empty()
+}
+
+/// Is it for coordinator cid? One that names none, or only coordinators no longer
+/// listed, is for everyone; with no coordinator (cid empty), all news is.
+pub fn Record.is_for(r: Record, cid: str, listed: [str]) -> bool {
+    if r.chiefs_alone() { return false }
+    if r.to.is_empty() || cid.is_empty() || r.to.contains(cid) { return true }
+    for c in r.to {
+        for l in listed {
+            if l == c { return false }
+        }
+    }
+    true
+}
+
+pub fn Record.to_json(r: Record) -> bp.json.Value {
+    .Dict([
+        bp.json.Field { key: "time", value: .Str(r.stamp.clone()) },
+        bp.json.Field { key: "to", value: bp.json.of_strs(r.to) },
+        bp.json.Field { key: "task", value: .Str(r.task.clone()) },
+        bp.json.Field { key: "event", value: .Str(r.event.clone()) },
+        bp.json.Field { key: "said", value: .Str(r.said.clone()) },
+        bp.json.Field { key: "text", value: .Str(r.text().to_owned()) },
+        bp.json.Field { key: "more", value: bp.json.of_strs(r.more) },
+    ])
+}
+
+/// Where a record is in the data read.
+@derive(Copy, Eq)
+pub struct Raw {
+    pub start: u64
+    pub end: u64
+}
+
+/// Where the whole records in data are, each a news line with the tab-led lines after it. One
+/// still being written isn't given, nor the record it would end.
+pub fn raw(data: [u8]) -> Vec<Raw> {
+    let out: Vec<Raw> = []
+    let start: u64 = 0
+    let at: u64 = 0
+    while at < data.len() {
+        let end = line_end(data, at)
+        if data[end - 1] != '\n' { return out }
+        if at > start && data[at] != '\t' {
+            out.push(Raw { start, end: at })
+            start = at
+        }
+        at = end
+    }
+    if at > start { out.push(Raw { start, end: at }) }
+    out
+}
+
+/// Where the line at `at` ends, its newline included.
+priv fn line_end(data: [u8], at: u64) -> u64 {
+    let nl = std.bytes.find_byte(data, at, data.len(), '\n')
+    if nl < data.len() { nl + 1 } else { nl }
+}
+
+/// What a reader shows of a record's bytes, if they are for coordinator cid: the first line from
+/// `bullpen · ` on, and the lines after it behind a margin (marks.blood). A first line that isn't
+/// a news line is for everyone, shown whole; a tab-led one with no line before it (a cursor left
+/// between them) is for no one.
+pub fn shown(rec: [u8], cid: str, listed: [str]) -> Option<Vec<str>> {
+    let end = line_end(rec, 0)
+    let first = decoded(rec[..end])
+    if first.starts_with("\t") { return .None }
+    if parse(first) is .Some(r) && !r.is_for(cid, listed) { return .None }
+    let at = first.find(bp.marks.NEWS) ?? 0
+    let lines: Vec<str> = [first[at..].clone()]
+    for l in more_lines(rec, end) { lines.push(bp.marks.with_margin(l)) }
+    .Some(lines)
+}
+
+/// A raw line as Python decodes it (errors="replace"), without its newline.
+priv fn decoded(raw: [u8]) -> str {
+    let end = raw.len()
+    while end > 0 && raw[end - 1] == '\n' { end -= 1 }
+    std.text.from_utf8_lossy(raw[..end])
+}
+
+/// The lines from `at` on, without their first character (the tab).
+priv fn more_lines(rec: [u8], from: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = from
+    while at < rec.len() {
+        let end = line_end(rec, at)
+        let t = decoded(rec[at..end])
+        out.push(if t.is_empty() { "" } else { t[std.text.decode_char(t, 0).len..].clone() })
+        at = end
+    }
+    out
+}
+
+/// `_news_log LOG...`: the records of these logs as JSON, one array per log, for the
+/// tests' news check (support.py), which reads the log through here rather than parse it.
+pub fn cmd_news_log(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let logs: Vec<bp.json.Value> = []
+    for path in argv {
+        let data = try { std.sys.Fs.read(path)? } catch { e => fail bp.io(e) }
+        let records: Vec<bp.json.Value> = []
+        for r in raw(data) {
+            if read(data[r.start..r.end]) is .Some(rec) { records.push(rec.to_json()) }
+        }
+        logs.push(.Dict([
+            bp.json.Field { key: "log", value: .Str(path.clone()) },
+            bp.json.Field { key: "records", value: .List(records) },
+        ]))
+    }
+    bp.println(bp.json.dumps(.List(logs)))
+    0
+}

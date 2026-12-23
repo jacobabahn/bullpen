@@ -1,0 +1,6 @@
+namespace cmd.chief.word
+
+pub fn column(kind: cmd.news.kind.Kind, chiefs: bool, text: str) -> cmd.news.kind.Chief {
+    let column = if chiefs { kind.for_chiefs_work() } else { kind.for_chief() }
+    column.of_line(text)
+}

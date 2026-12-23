@@ -1,0 +1,36 @@
+/// The marks on what bullpen writes to an agent, which the chat reader (`chat`) tells
+/// its words by: `bullpen · ` opens a news line and a message bullpen itself types to
+/// a worker or reviewer; a margin, `│ `, goes before each line that comes after a news
+/// line (a guide's diff, a section). A margin is no space, so a monitor neither trims
+/// it nor drops a blank line that has it, and nothing after it opens a line. `NO_WAIT` opens
+/// what a coordinator's turn end has it go on with when no wait for its news runs, which a
+/// chat shows no more than Claude Code's Stop hook's reason.
+namespace bp.marks
+
+/// What bullpen's news lines, and its own messages to an agent, start with.
+pub const NEWS: str = "bullpen · "
+pub const NO_WAIT: str = "bullpen: nothing waits for your news."
+priv const MARGIN: str = "│"
+
+/// A message of bullpen's own (not the person's or a coordinator's), marked as that.
+pub fn from_bullpen(msg: str) -> str { "$NEWS$msg" }
+
+/// A line that comes after a news line, behind the margin.
+pub fn with_margin(line: str) -> str { if line.is_empty() { MARGIN } else { "$MARGIN $line" } }
+
+pub fn behind_margin(line: str) -> Option<view str> from { line } {
+    if !line.starts_with(MARGIN) { return .None }
+    let rest: view str = line[MARGIN.len()..]
+    if rest.is_empty() { return .Some(rest) }
+    if !rest.starts_with(" ") { return .None }
+    let words: view str = rest[1..]
+    .Some(words)
+}
+
+test "a line goes behind the margin and comes back" {
+    let lines: Vec<str> = [" kept", "+added", "", " ", "│ +quoted", "bullpen · BP-1 is ready"]
+    for line in lines { assert behind_margin(with_margin(line)) is .Some(t) && t == line }
+    assert with_margin("") == "│"
+    let not: Vec<str> = ["", "bullpen · BP-1 is ready", "+│ x", "│x", " │ x"]
+    for line in not { assert behind_margin(line) is .None }
+}

@@ -8,6 +8,15 @@ pub fn run(name: str, argv: Vec<str>) -> Option<u8> needs { bp.Sys } fails { bp.
     match name {
         "_nop" => .Some(0),
         "_news_kinds" if argv.is_empty() => .Some(cmd.news.kind.cmd_news_kinds(argv)?),
+        "_news_log" => if flagged(argv) { .None } else { .Some(cmd.news.record.cmd_news_log(argv)?) },
         _ => .None,
     }
+}
+
+/// Until `cmd.args` is here: a call with an option goes to the Rust build, which reads it.
+priv fn flagged(argv: [str]) -> bool {
+    for a in argv {
+        if a.starts_with("-") { return true }
+    }
+    false
 }
