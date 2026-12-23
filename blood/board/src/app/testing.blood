@@ -1,0 +1,39 @@
+/// Helpers the app's tests share.
+namespace board.app.testing
+
+/// A board on these tasks, with no state folder and no bullpen to run.
+pub fn board_of(move tasks: Vec<board.model.Task>) -> board.app.App needs { bp.Sys } {
+    let dir = "/nonexistent/bullpen-board-test"
+    let args = board.app.Args { dir: "$dir", root: "$dir", bullpen: "$dir/no-bullpen" }
+    let a = board.app.App.new(args, .None)
+    a.tasks = tasks
+    a.repo_name = "repo"
+    a
+}
+
+pub fn press(mut a: board.app.App, c: u32) needs { bp.Sys } { let _ = a.key(board.keys.Key { code: .Char(c), mods: 0 }) }
+
+pub fn key(mut a: board.app.App, code: board.keys.Code) needs { bp.Sys } { let _ = a.key(board.keys.Key { code, mods: 0 }) }
+
+pub fn owned(id: str, status: str, c: str) -> board.model.Task {
+    board.model.testing.task_with(id, status, "{\"coordinator\": \"$c\"}")
+}
+
+pub fn needs_you(id: str, ask: bool, kind: str) -> board.model.Task {
+    let t = board.model.testing.task_with(id, "needs", "{\"stop\": {\"by\": \"worker\", \"kind\": \"$kind\"}}")
+    if ask { t.with(board.model.testing.json("{\"ask\": true}")) } else { t }
+}
+
+pub fn prompt(options: [(str, str)]) -> board.model.Prompt {
+    let own: Vec<(str, str)> = []
+    for o in options { own.push(("${o.0}", "${o.1}")) }
+    board.model.Prompt {
+        who: "worker", question: .Some("Do you want to proceed?"), options: own, id: .Some("ab12"), screen: ["touch hello.txt"],
+    }
+}
+
+/// A program at `path`, to run.
+pub fn program(path: str, text: str) needs { bp.Sys } fails { std.sys.IoError, bp.Fail } {
+    std.sys.write_text(path, text)?
+    let _ = bp.proc.run(["chmod", "755", "$path"], true)?
+}

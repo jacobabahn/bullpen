@@ -1,0 +1,68 @@
+/// Helpers the board's drawing tests share.
+namespace board.ui.testing
+
+pub fn app(move tasks: Vec<board.model.Task>, gap: u64, layout: board.model.Layout) -> board.app.App needs { bp.Sys } {
+    let a = board.app.testing.board_of(move tasks)
+    a.cfg = board.model.testing.config("{\"board_bottom_gap\": $gap, \"board_layout\": \"${layout.name()}\"}")
+    a
+}
+
+pub fn ready(id: str) -> board.model.Task { board.model.testing.task_with(id, "ready", "{\"title\": \"Task $id\"}") }
+
+/// The board drawn on a terminal this size.
+pub fn drawn(mut a: board.app.App, w: u16, h: u16) -> board.screen.Frame needs { bp.Sys } {
+    let f = board.screen.Frame.new(board.screen.rect(0, 0, w, h))
+    board.ui.draw(mut f, mut a)
+    f
+}
+
+/// A frame's rows as text, trailing spaces cut.
+pub fn rows(f: board.screen.Frame) -> Vec<str> {
+    let out: Vec<str> = []
+    for y in 0u16..f.buf.area.height { 
+        let row = f.buf.row(y)
+        out.push("${bp.rs.trim_end(row)}")
+    }
+    out
+}
+
+/// The board's rows as text, trailing spaces cut.
+pub fn screen(mut a: board.app.App, w: u16, h: u16) -> Vec<str> needs { bp.Sys } { rows(drawn(mut a, w, h)) }
+
+pub fn row(s: [str], from_bottom: u64) -> str { "${s[s.len() - 1 - from_bottom]}" }
+
+/// The cell a text's first character is in.
+pub fn cell_of(f: board.screen.Frame, text: str) -> Option<board.screen.Cell> {
+    for y in 0u16..f.buf.area.height {
+        for x in 0u16..f.buf.area.width {
+            let at = ""
+            let i = x
+            while i < f.buf.area.width && at.len() < text.len() {
+                at.push(f.buf.symbol(i, y))
+                i += 1
+            }
+            if at.starts_with(text) { return .Some(f.buf.cell(x, y)) }
+        }
+    }
+    .None
+}
+
+/// The colour of the text's first cell.
+pub fn tone_of(mut a: board.app.App, w: u16, h: u16, text: str) -> Option<board.screen.Color> needs { bp.Sys } {
+    let c = cell_of(drawn(mut a, w, h), text) ?? { return .None }
+    .Some(c.fg)
+}
+
+pub const QUESTION: str = "Pick: candidate 4 (one rule for who sees to a task), 3 (reviews that ask before they block), or both. 4 changes how triage works for every coordinator; 3 only touches the reviewer's prompt and is easy to undo."
+
+pub fn asking(id: str) -> board.model.Task {
+    let o: Vec<bp.json.Field> = [
+        bp.json.of("status", bp.json.text("needs")), bp.json.of("ask", .Bool(true)), bp.json.of("why", bp.json.text(QUESTION)),
+        bp.json.of("title", bp.json.text("Architecture round 2: review")),
+    ]
+    ready(id).with(.Dict(o))
+}
+
+pub fn asks(id: str) -> board.model.Task {
+    ready(id).with(board.model.testing.json("{\"status\": \"needs\", \"why\": \"Asks: python3 or python?\"}"))
+}

@@ -1,0 +1,53 @@
+/// Helpers the model's tests share.
+namespace board.model.testing
+
+/// A JSON text's value: the Rust tests' `json!(…)`.
+pub fn json(text: str) -> bp.json.Value {
+    try { bp.json.parse(text)? } catch { _ => bp.todo("not JSON: $text") }
+}
+
+/// A JSON object's text as its fields.
+pub fn fields(text: str) -> Vec<bp.json.Field> {
+    match json(text) {
+        .Dict(o) => o.clone(),
+        _ => bp.todo("not a JSON object: $text"),
+    }
+}
+
+/// The built-in defaults (rebase, 2 review rounds, workers float...).
+pub fn defaults() -> board.model.Config { board.model.Config.from_obj(bp.settings.defaults()) }
+
+/// The defaults with this JSON object's settings over them.
+pub fn config(text: str) -> board.model.Config { defaults().with(json(text)) }
+
+pub fn task(id: str, status: str) -> board.model.Task {
+    let o: Vec<bp.json.Field> = [bp.json.of("id", bp.json.text(id)), bp.json.of("status", bp.json.text(status))]
+    board.model.Task.from_obj(o) ?? bp.todo("a task")
+}
+
+/// `task`, with this JSON object's fields over its own.
+pub fn task_with(id: str, status: str, more: str) -> board.model.Task { task(id, status).with(json(more)) }
+
+pub fn merge(how: str) -> board.model.Config { config("{\"merge\": \"$how\"}") }
+
+pub const AT: str = "2026-12-08T00:46:20.370Z"
+
+const SESSION: str = "1b5e8c2a-0000-4000-8000-0000000000b1"
+
+pub fn working(id: str) -> board.model.Task { task_with(id, "working", "{\"chat\": \"$SESSION\", \"worktree\": \"/w\"}") }
+
+/// A transcript in `projects` of the worker in /w, which started a sub-agent of each of these roles.
+pub fn transcript(projects: str, roles: [str], at: str) needs { bp.Sys } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$projects/-w")?
+    let lines = ""
+    for i in 0..roles.len() {
+        let call = "{\"type\": \"tool_use\", \"id\": \"t$i\", \"name\": \"Agent\", \"input\": {\"description\": \"${roles[i]}\"}}"
+        let said = "{\"type\": \"assistant\", \"uuid\": \"u$i\", \"timestamp\": \"$at\", \"message\": {\"id\": \"m\", \"content\": [$call]}}"
+        lines.push("$said\n")
+    }
+    std.sys.write_text("$projects/-w/$SESSION.jsonl", lines)?
+}
+
+pub fn sub(role: str, doing: str, at: str) -> bp.chat.subagents.Subagent {
+    bp.chat.subagents.Subagent { id: "t-$role", role: "$role", kind: "", at: "$at", doing: "$doing" }
+}

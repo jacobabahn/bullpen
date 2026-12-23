@@ -1,0 +1,78 @@
+/// Helpers mission control's tests share: a state folder of repos on disk, read as
+/// mission control reads it. The folder is `bp.testenv`'s (`env.state()`).
+namespace board.mission.testing
+
+/// A repo with a checkout, these coordinators and these tasks (each JSON text); its state folder.
+pub fn repo(state: str, name: str, coordinators: str, tasks: [bp.json.Value]) -> str needs { bp.Sys } fails { std.sys.IoError } {
+    let root = "$state/checkouts/$name"
+    std.sys.Fs.make_dir_all(root)?
+    let dir = "$state/repos/$name"
+    std.sys.Fs.make_dir_all("$dir/tasks")?
+    let cfg: Vec<bp.json.Field> = [
+        bp.json.of("root", bp.json.text(root)), bp.json.of("coordinators", board.model.testing.json(coordinators)),
+        bp.json.of("prefix", bp.json.text("BP")),
+    ]
+    std.sys.write_text("$dir/config.json", bp.json.compact_obj(cfg))?
+    for t in tasks {
+        std.sys.write_text("$dir/tasks/${bp.json.str_at(t, "id")}.json", bp.json.compact(t))?
+    }
+    dir
+}
+
+/// This many minutes ago, as a task's stamp has it.
+pub fn ago(minutes: i64) -> str needs { bp.Sys } {
+    let now = bp.timeutil.now()
+    bp.timeutil.iso_seconds(bp.timeutil.Stamp { ns: now.ns - minutes * 60_000_000_000, offset: now.offset })
+}
+
+/// The chief asks to do `act` to this repo's task.
+pub fn ask(state: str, id: str, act: str, repo: str, task: str, minutes: i64) needs { bp.Sys } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$state/chief/asks")?
+    std.sys.write_text("$state/chief.json", "{\"session\": \"chief\", \"block\": \"b9\"}")?
+    let a = "{\"id\": \"$id\", \"made\": \"${ago(minutes)}\", \"act\": \"$act\", \"argv\": [\"$task\"], \"command\": \"bullpen $act $task\", \"repo\": \"$repo\", \"folder\": \"$state/checkouts/$repo\", \"task\": \"$task\", \"coordinator\": \"\", \"status\": \"ready\", \"rule\": \"accept-high\", \"why\": \"it's what you asked for\", \"answer\": null}"
+    std.sys.write_text("$state/chief/asks/$id.json", a)?
+}
+
+/// Mission control on this state folder, read once, with no bullpen to run.
+pub fn mission(state: str) -> board.mission.Mission needs { bp.Sys } {
+    let m = board.mission.Mission.new(state, "$state/no-bullpen", .None)
+    m.session = .None
+    m.reload()
+    m
+}
+
+/// A task: its ID, status and title, waiting since `minutes` back.
+pub fn t(id: str, status: str, title: str, minutes: i64) -> bp.json.Value needs { bp.Sys } {
+    .Dict([
+        bp.json.of("id", bp.json.text(id)), bp.json.of("status", bp.json.text(status)), bp.json.of("title", bp.json.text(title)),
+        bp.json.of("since", bp.json.text(ago(minutes))),
+    ])
+}
+
+/// The ID of the ask selected, else `selected`.
+pub fn picked(m: board.mission.Mission) -> str {
+    match m.current_ask() {
+        .Some(n) => "${bp.json.s(board.mission.items.asks(m.fleet)[n], "id")}",
+        .None => selected(m),
+    }
+}
+
+/// The selected task, as "repo BP-1".
+pub fn selected(m: board.mission.Mission) -> str {
+    let c = m.current_task() ?? bp.todo("a task selected")
+    "${std.path.file_name_view(m.boards[c.app].root) ?? ""} ${m.boards[c.app].tasks[c.task].id}"
+}
+
+pub fn press(mut m: board.mission.Mission, c: u32) -> bool needs { bp.Sys } { m.key(board.keys.Key { code: .Char(c), mods: 0 }) }
+
+pub fn key(mut m: board.mission.Mission, code: board.keys.Code) -> bool needs { bp.Sys } { m.key(board.keys.Key { code, mods: 0 }) }
+
+/// Mission control drawn on a terminal this size.
+pub fn drawn(mut m: board.mission.Mission, w: u16, h: u16) -> board.screen.Frame needs { bp.Sys } {
+    let f = board.screen.Frame.new(board.screen.rect(0, 0, w, h))
+    board.mission.draw.draw_mission(mut f, mut m)
+    f
+}
+
+/// The screen as text, trailing spaces cut.
+pub fn screen(mut m: board.mission.Mission, w: u16, h: u16) -> Vec<str> needs { bp.Sys } { board.ui.testing.rows(drawn(mut m, w, h)) }
