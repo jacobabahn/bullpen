@@ -2,6 +2,9 @@
 /// and reading a worker's screen for a peek or an answer.
 namespace board.app
 
+/// How often a peek reads the screen again (ms).
+priv const PEEK_EVERY: u64 = 1_000
+
 /// A slow command, run in the background.
 @derive(Copy, Eq, Show)
 pub enum Job {
@@ -28,44 +31,182 @@ pub enum What {
 }
 
 /// Run what was asked: the message that says what came of it.
-pub fn Ask.run(a: Ask) -> Msg needs { bp.Sys } { bp.todo("board.app.Ask.run") }
+pub fn Ask.run(a: Ask) -> Msg needs { bp.Sys } {
+    let (ok, out) = board.app.run(a.bullpen, a.root, a.args)
+    match a.what {
+        .Job { id, job } => .Done { id: id.clone(), job, ok, out: last_line(out) }
+        // a screen that can't be read: why, in the board's words
+        .Peek { id } => .Peeked { id: id.clone(), text: if ok { out } else { said(last_line(out)) }, ok }
+        .Prompt { id } => {
+            let prompt: Option<board.model.Prompt> = if ok { board.model.Prompt.parse(out) } else { .None }
+            .Prompted { id: id.clone(), prompt, out: last_line(out) }
+        }
+    }
+}
 
-pub fn Job.args(j: Job, id: str) -> Vec<str> { bp.todo("board.app.Job.args") }
+pub fn Job.args(j: Job, id: str) -> Vec<str> {
+    match j {
+        .Accept | .Close => ["accept", "$id"] // accept closes a finished task
+        .Drop => ["drop", "$id"]
+        .DropForce => ["drop", "$id", "--force"]
+        .Start => ["start", "$id"]
+        .Resume => ["resume", "$id"]
+        .StartItem => ["later", "$id", "--start"]
+    }
+}
 
-pub fn Job.doing(j: Job) -> str { bp.todo("board.app.Job.doing") }
+pub fn Job.doing(j: Job) -> str {
+    match j {
+        .Accept => "Accepting"
+        .Close => "Closing"
+        .Drop | .DropForce => "Dropping"
+        .Start | .StartItem => "Starting"
+        .Resume => "Resuming"
+    }
+}
 
-pub fn Job.done(j: Job) -> str { bp.todo("board.app.Job.done") }
+pub fn Job.done(j: Job) -> str {
+    match j {
+        .Accept => "Accepted"
+        .Close => "Closed"
+        .Drop | .DropForce => "Dropped"
+        .Start | .StartItem => "Started"
+        .Resume => "Resumed"
+    }
+}
 
 /// Run `bullpen <args>`: did it work, and what it said (stdout, else stderr). It never reads our
 /// terminal: it would wait there for keys meant for the board.
-pub fn run(bullpen: str, root: str, args: [str]) -> (bool, str) needs { bp.Sys } { bp.todo("board.app.run") }
+pub fn run(bullpen: str, root: str, args: [str]) -> (bool, str) needs { bp.Sys } {
+    let cmd = std.sys.command("$bullpen")
+    for arg in args { cmd.args.push("$arg") }
+    cmd.cwd = "$root"
+    let out = try { std.sys.Process.run_status(cmd)? } catch { e => return (false, "can't run $bullpen: ${bp.io_text(e)}") }
+    let ok = out.status is .Code { code: 0 }
+    (ok, if ok { out.stdout.clone() } else { out.stderr.clone() })
+}
 
 /// Run `bullpen <args>` in cwd and wait: did it work, and the last line it said.
-pub fn run_bullpen(bullpen: str, cwd: str, args: [str]) -> (bool, str) needs { bp.Sys } { bp.todo("board.app.run_bullpen") }
+pub fn run_bullpen(bullpen: str, cwd: str, args: [str]) -> (bool, str) needs { bp.Sys } {
+    let (ok, out) = run(bullpen, cwd, args)
+    (ok, last_line(out))
+}
+
+/// An accept that changed bullpen's keys.lua ends by saying so: that, not "Accepted",
+/// is the line to show, since Rex runs the old keys until its config is reloaded.
+priv fn keys_changed(job: Job, out: str) -> bool { job is .Accept && out.starts_with("Keys changed") }
 
 /// What a command failed with, as a sentence: "BP-3's agent isn't running."
-pub fn said(line: str) -> str { bp.todo("board.app.said") }
+pub fn said(line: str) -> str {
+    if line.is_empty() || line.ends_with(".") || line.ends_with("!") || line.ends_with("?") { "$line" } else { "$line." }
+}
 
-pub fn last_line(text: str) -> str { bp.todo("board.app.last_line") }
+pub fn last_line(text: str) -> str {
+    let lines = bp.rs.lines(bp.rs.trim(text))
+    if lines.is_empty() { return "" }
+    let last = lines[lines.len() - 1]
+    if last.starts_with("bullpen: ") { "${last["bullpen: ".len()..]}" } else { "$last" }
+}
 
-pub fn App.job(a: App, id: str) -> Option<Job> { bp.todo("board.app.App.job") }
+pub fn App.job(a: App, id: str) -> Option<Job> {
+    for r in a.running { if r.0 == id { return .Some(r.1) } }
+    .None
+}
 
 /// Run `bullpen <args>` and wait: for quick commands.
-pub fn App.bp(a: App, args: [str]) -> (bool, str) needs { bp.Sys } { bp.todo("board.app.App.bp") }
+pub fn App.bp(a: App, args: [str]) -> (bool, str) needs { bp.Sys } {
+    run_bullpen(a.bullpen, a.root, args)
+}
 
 /// Is a command running on it still? Then the message says so.
-pub fn App.still(mut a: App, id: str) -> bool { bp.todo("board.app.App.still") }
+pub fn App.still(mut a: App, id: str) -> bool {
+    let j = a.job(id) ?? { return false }
+    a.msg = info("$id is still ${bp.rs.lower(j.doing())}.")
+    true
+}
+
+priv fn App.ask(mut a: App, move args: Vec<str>, move what: What) {
+    a.asks.push(Ask { bullpen: a.bullpen.clone(), root: a.root.clone(), args, what })
+}
 
 /// Start a slow command in the background (`asks`); its result comes back as Msg.Done.
-pub fn App.spawn(mut a: App, id: str, job: Job) { bp.todo("board.app.App.spawn") }
+pub fn App.spawn(mut a: App, id: str, job: Job) {
+    if a.still(id) { return }
+    a.running.push(("$id", job))
+    a.ask(job.args(id), .Job { id: "$id", job })
+}
 
-pub fn App.done(mut a: App, id: str, job: Job, ok: bool, out: str) { bp.todo("board.app.App.done") }
+pub fn App.done(mut a: App, id: str, job: Job, ok: bool, out: str) {
+    let left: Vec<(str, Job)> = []
+    for r in a.running { if r.0 != id { left.push((r.0.clone(), r.1)) } }
+    a.running = left
+    // accepted or closed: on to the next task that needs you, to run down a queue
+    // (unless the selection already moved off it)
+    if ok && job is .Accept | .Close && a.sel is .Some(sel) && sel == id {
+        let at: u64 = 0
+        let order = a.order()
+        for i in 0..order.len() { if a.tasks[order[i]].id == id { at = i } }
+        if a.next_up(at, .Some("$id")) is .Some(next) { a.sel = .Some(next.0.clone()) }
+    }
+    if job is .StartItem {
+        a.item_started(id, ok, out)
+    } else if job is .Drop && !ok && out.contains("uncommitted") && a.pending is .None {
+        // ask again on its row, about losing the changes this time
+        a.sel = .Some("$id")
+        a.pending = .Some((.DropForce, "$id"))
+        a.msg.clear()
+    } else {
+        a.msg = if keys_changed(job, out) { board.app.done(out) } else { note_of(ok, "${job.done()} $id.", out) }
+    }
+}
 
 /// Read a task's screen again in the background, for a peek or an answer that's open.
-pub fn App.peek(mut a: App) { bp.todo("board.app.App.peek") }
+pub fn App.peek(mut a: App) {
+    let id = ""
+    let answer = false
+    if a.mode is .Overlay { peek: .Some(at), .. } {
+        id = "$at"
+    } else if a.mode is .Answer { id: at, .. } {
+        id = "$at"
+        answer = true
+    } else {
+        return
+    }
+    if a.peeking || board.clock.ms() < a.peek_due { return }
+    a.peeking = true
+    let h = a.height.to_u64()
+    if answer {
+        a.ask(["prompt", id.clone(), "--lines", "${std.num.max(h.saturating_sub(6), 1)}", "--json"], .Prompt { id })
+        return
+    }
+    let args: Vec<str> = ["peek", id.clone(), "--lines", "${std.num.max(h.saturating_sub(4), 1)}", "--vt"]
+    if a.peek_review { args.push("--review") }
+    a.ask(args, .Peek { id })
+}
 
-pub fn App.peeked(mut a: App, id: str, text: str, ok: bool) { bp.todo("board.app.App.peeked") }
+pub fn App.peeked(mut a: App, id: str, text: str, ok: bool) {
+    a.peeking = false
+    a.peek_due = board.clock.ms() + PEEK_EVERY
+    if a.mode is .Overlay { title, peek: .Some(at), .. } && at == id {
+        let lines: Vec<str> = ["$l" for l in bp.rs.lines(text)]
+        a.mode = .Overlay { title: title.clone(), lines, peek: .Some("$id") }
+        a.peek_failed = !ok
+    }
+}
 
 /// A prompt read for the answer that's open. One that can't be read (its agent
 /// went on, its pane is gone) closes it, saying why.
-pub fn App.prompted(mut a: App, id: str, prompt: Option<board.model.Prompt>, out: str) { bp.todo("board.app.App.prompted") }
+pub fn App.prompted(mut a: App, id: str, prompt: Option<board.model.Prompt>, out: str) {
+    a.peeking = false
+    a.peek_due = board.clock.ms() + PEEK_EVERY
+    if a.mode is .Answer { id: at, title, prompt: shown, picked } && at == id {
+        if prompt is .Some(p) {
+            let same = shown is .Some(s) && s.id == p.id
+            let kept = if same { picked.clone() } else { p.checked.clone() }
+            a.mode = .Answer { id: "$id", title: title.clone(), prompt: .Some(p.clone()), picked: kept }
+        } else {
+            a.mode = .Normal
+            a.msg = failed(out)
+        }
+    }
+}

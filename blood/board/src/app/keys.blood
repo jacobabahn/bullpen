@@ -2,5 +2,387 @@
 /// selected task's (or the selected backlog item's: later.rs).
 namespace board.app
 
+/// The keys that do something to a task (or leave the board for the coordinator).
+priv const TASK_KEYS: str = "adsrpvtigcyJK"
+
+/// Does this key do something to a task (or leave the board for the coordinator)?
+/// Esc counts too: it puts a failure away.
+priv fn acts_on_task(code: board.keys.Code, ch: Option<u32>) -> bool {
+    if code is .Enter | .Esc { return true }
+    ch is .Some(c) && TASK_KEYS.contains(std.text.from_scalar(c))
+}
+
+/// A key in a peek: None stays in it, Some(false) goes back to the board, Some(true)
+/// goes back and does what the key does there.
+priv fn peek_key(code: board.keys.Code) -> Option<bool> {
+    match code {
+        .Esc | .Char { c: 'q' } => .Some(false)
+        .Enter | .Char { c: 't' } | .Char { c: 'i' } | .Char { c: 'a' } | .Char { c: 'd' } | .Char { c: 'v' } => .Some(true)
+        _ => .None
+    }
+}
+
 /// Handle a key. False when the board should quit.
-pub fn App.key(mut a: App, k: board.keys.Key) -> bool needs { bp.Sys } { bp.todo("board.app.App.key") }
+pub fn App.key(mut a: App, k: board.keys.Key) -> bool needs { bp.Sys } {
+    if k.ctrl() && k.code is .Char { c: 'c' } { return false }
+    match a.mode {
+        .Normal => {}
+        .Overlay { .. } => { if !a.overlay_key(k.code) { return true } }
+        .Quit => return a.quit_key(k.code)
+        .Help { top } => {
+            a.help_key(k.code, top)
+            return true
+        }
+        .Answer { .. } => {
+            a.answer_key(k.code)
+            return true
+        }
+        .Stale { .. } => {
+            a.stale_key(k.typed())
+            return true
+        }
+        .Tell { .. } => {
+            a.tell_key(k)
+            return true
+        }
+    }
+    a.board_key(k)
+}
+
+/// Open what `i` answers on the task: its agent's prompt, or a line for the
+/// coordinator's question.
+priv fn App.answer(mut a: App, t: board.model.Task) {
+    match t.question() {
+        .Some(.Prompt) => {
+            a.mode = .Answer { id: t.id.clone(), title: t.title.clone(), prompt: .None, picked: [] }
+            a.peek_due = board.clock.ms()
+            a.peek()
+        }
+        .Some(.Ask) => a.mode = .Tell { id: t.id.clone(), text: board.edit.LineEdit {}, reply: true }
+        .None => {
+            a.msg = info(if t.needs_you() { "${t.id} asks nothing here: ⏎ opens it." } else { "${t.id} doesn't need you." })
+        }
+    }
+}
+
+/// A key while a prompt is shown: an option's key presses it (if the prompt is
+/// still on its screen), ⏎ opens the pane, esc or q goes back.
+priv fn App.answer_key(mut a: App, code: board.keys.Code) needs { bp.Sys } {
+    let id = ""
+    let prompt: Option<board.model.Prompt> = .None
+    let picked: Vec<str> = []
+    if a.mode is .Answer { id: at, prompt: shown, picked: now, .. } {
+        id = at.clone()
+        prompt = shown.clone()
+        picked = now.clone()
+    }
+    if code is .Esc | .Char { c: 'q' } {
+        a.mode = .Normal
+    } else if code is .Enter {
+        a.mode = .Normal
+        let (ok, out) = a.go(id, prompt is .Some(p) && p.who == "reviewer")
+        a.msg = note_of(ok, "Opened $id.", out)
+    } else if code is .Char { c } && prompt is .Some(p) && p.id is .Some(pid) {
+        if p.several {
+            a.several_key(id, p, pid, c, picked)
+            return
+        }
+        let (key, label) = p.option(c) ?? { return }
+        a.mode = .Normal
+        let (ok, out) = a.bp(["answer", "$id", "$key", "--prompt", "$pid"])
+        a.msg = note_of(ok, "Answered $id: $label.", out)
+    }
+}
+
+/// A key on a prompt that takes several options: an option's key checks or unchecks it, s sends them.
+priv fn App.several_key(mut a: App, id: str, p: board.model.Prompt, pid: str, c: u32, move picked: Vec<str>) needs { bp.Sys } {
+    if c == 's' {
+        let keys: Vec<str> = []
+        let labels: Vec<str> = []
+        for o in p.options {
+            if picked.contains(o.0) {
+                keys.push(o.0.clone())
+                labels.push(o.1.clone())
+            }
+        }
+        if keys.is_empty() {
+            a.msg = info("Nothing checked: an option's key checks it.")
+            return
+        }
+        a.mode = .Normal
+        let (ok, out) = a.bp(["answer", "$id", std.text.join(keys, ","), "--prompt", "$pid"])
+        a.msg = note_of(ok, "Answered $id: ${std.text.join(labels, ", ")}.", out)
+        return
+    }
+    let (key, _) = p.option(c) ?? { return }
+    let now: Vec<str> = []
+    for k in picked { if k != key { now.push(k.clone()) } }
+    if now.len() == picked.len() { now.push(key) }
+    if a.mode is .Answer { title, .. } {
+        a.mode = .Answer { id: "$id", title: title.clone(), prompt: .Some(p.clone()), picked: now }
+    }
+}
+
+/// g: the task's guided tour. A current one opens; with none, one is written and
+/// opens when it's done; a stale one asks first.
+priv fn App.tour(mut a: App, t: board.model.Task) needs { bp.Sys } {
+    if !t.tourable() {
+        a.msg = info(if t.status == "finished" { "${t.id} has no code to tour." } else { "${t.id} gets a tour once it's in review." })
+        return
+    }
+    if !t.tour_writing() {
+        let (ok, out) = run(a.bullpen, a.root, ["tour", "${t.id}", "--show", "--json"])
+        if !ok {
+            a.msg = failed(last_line(out))
+            return
+        }
+        if board.model.TourShow.parse(out) is .Some(s) && s.state == "stale" {
+            a.mode = .Stale { id: t.id.clone() }
+            a.msg = info("${t.id}'s tour is stale: the code changed.")
+            return
+        }
+    }
+    a.open_tour(t.id, false)
+}
+
+/// `bullpen go <id>`: the task's pane (its reviewer's), and with go_switch the Rex
+/// app goes to its session.
+priv fn App.go(a: App, id: str, reviewer: bool) -> (bool, str) needs { bp.Sys } {
+    let args: Vec<str> = ["go", "$id"]
+    if reviewer { args.push("--review") }
+    if a.go_switch { args.push("--switch") }
+    a.bp(args)
+}
+
+/// `bullpen tour <id> --pane`: open the stepper, or start writing a tour (new) that opens when written.
+priv fn App.open_tour(mut a: App, id: str, new: bool) needs { bp.Sys } {
+    let args: Vec<str> = ["tour", "$id", "--pane"]
+    if new { args.push("--new") }
+    let (ok, out) = a.bp(args)
+    a.msg = note_of(ok, "${bp.text.upper_first(out)}.", out)
+}
+
+/// A key while g asks about a stale tour.
+priv fn App.stale_key(mut a: App, typed: str) needs { bp.Sys } {
+    let id = if a.mode is .Stale { id: at } { at.clone() } else { "" }
+    a.mode = .Normal
+    match typed {
+        "n" => a.open_tour(id, true)
+        "o" => a.open_tour(id, false)
+        _ => a.msg = info("Cancelled.")
+    }
+}
+
+/// A key on a full-screen text. True when it goes on to act on the board: a key
+/// that leaves a peek for the board acts there on the peeked task.
+priv fn App.overlay_key(mut a: App, code: board.keys.Code) -> bool {
+    let id: Option<str> = if a.mode is .Overlay { peek, .. } { peek.clone() } else { .None }
+    if id is .None {
+        a.mode = .Normal
+        return false
+    }
+    let back = peek_key(code) ?? { return false }
+    a.mode = .Normal
+    // back on the board with the peeked task selected, the key acts on it
+    if back { a.sel = id }
+    back
+}
+
+/// A key while q asks to be sure: y quits (false), any other stays.
+priv fn App.quit_key(mut a: App, code: board.keys.Code) -> bool {
+    if code is .Char { c: 'y' } | .Char { c: 'Y' } { return false }
+    a.mode = .Normal
+    a.msg = info("Cancelled.")
+    true
+}
+
+/// A key in the `?` list: scroll keys scroll, any other closes it.
+priv fn App.help_key(mut a: App, code: board.keys.Code, top: u64) {
+    // the draw keeps it in range: it knows how many lines the list wraps to
+    let page = std.num.max(a.height.to_u64().saturating_sub(4), 1)
+    a.mode = match code {
+        .Down | .Char { c: 'j' } => .Help { top: top + 1 }
+        .Up | .Char { c: 'k' } => .Help { top: top.saturating_sub(1) }
+        .PageDown | .Char { c: ' ' } => .Help { top: top + page }
+        .PageUp | .Char { c: 'b' } => .Help { top: top.saturating_sub(page) }
+        _ => .Normal
+    }
+}
+
+/// A key while typing a line to tell a worker or answer its coordinator: ⏎ sends
+/// it, esc drops it.
+priv fn App.tell_key(mut a: App, k: board.keys.Key) needs { bp.Sys } {
+    let id = ""
+    let line = board.edit.LineEdit {}
+    let reply = false
+    if a.mode is .Tell { id: at, text, reply: r } {
+        id = at.clone()
+        line = text.clone()
+        reply = r
+    }
+    if line.key(k) {
+        a.mode = .Tell { id, text: line, reply }
+        return
+    }
+    if k.code is .Esc { a.mode = .Normal }
+    if !(k.code is .Enter) { return }
+    a.mode = .Normal
+    let text = "${bp.rs.trim(line.text())}"
+    if text.is_empty() { return }
+    let (ok, out) = a.bp([if reply { "reply" } else { "tell" }, "$id", text])
+    a.msg = note_of(ok, if reply { "Answer sent to $id's coordinator." } else { "Sent to $id." }, out)
+}
+
+/// What y does to the question asked.
+priv fn App.said_yes(mut a: App, action: board.model.Action, id: str) needs { bp.Sys } {
+    match action {
+        .Accept => a.spawn(id, .Accept)
+        .Close => a.spawn(id, .Close)
+        .Drop => a.spawn(id, .Drop)
+        .DropForce => a.spawn(id, .DropForce)
+        .DropItem => a.drop_item(id)
+    }
+}
+
+/// A key on the board itself: moving, the board's keys, then the selected task's.
+priv fn App.board_key(mut a: App, k: board.keys.Key) -> bool needs { bp.Sys } {
+    let ctrl = k.ctrl()
+    let ch: Option<u32> = if k.code is .Char { c } { .Some(c) } else { .None }
+    let plain: Option<u32> = if ctrl { .None } else { ch }
+    // a failure stays while you look around, until the next action on a task (or esc)
+    if a.msg.kind != .Failed || a.pending is .Some(_) || acts_on_task(k.code, plain) { a.msg.clear() }
+
+    let asked: Option<(board.model.Action, str)> = std.mem.replace(mut a.pending, .None)
+    if asked is .Some(q) {
+        if ch is .Some('y') | .Some('Y') { a.said_yes(q.0, q.1) } else { a.msg = info("Cancelled.") }
+        return true
+    }
+    if plain is .Some('L') {
+        a.toggle_later()
+        return true
+    }
+    // an item of the Later group selected: its keys first (its n drops, its s starts)
+    if !ctrl && a.item_key(k.code, ch) { return true }
+
+    let ids = a.nav_ids()
+    let i: u64 = 0
+    if a.sel is .Some(sel) { for j in 0..ids.len() { if ids[j] == sel { i = j } } }
+    // the selection moves; the list scrolls to keep it in view
+    let page = std.num.max(a.page, 1)
+    let half = std.num.max(page / 2, 1)
+    let to: Option<u64> = match k.code {
+        // before the letters: ctrl+d isn't d (drop)
+        .Char { c: 'd' } if ctrl => .Some(i + half)
+        .Char { c: 'u' } if ctrl => .Some(i.saturating_sub(half))
+        .Char { .. } if ctrl => return true
+        .Down | .Char { c: 'j' } => .Some(i + 1)
+        .Up | .Char { c: 'k' } => .Some(i.saturating_sub(1))
+        .PageDown => .Some(i + page)
+        .PageUp => .Some(i.saturating_sub(page))
+        .End | .Char { c: 'G' } => .Some(ids.len())
+        .Home => .Some(0)
+        _ => .None
+    }
+    if to is .Some(n) {
+        a.sel = if ids.is_empty() { .None } else { .Some(ids[std.num.min(n, ids.len() - 1)].clone()) }
+        return true
+    }
+    match k.typed() {
+        "q" => a.mode = .Quit
+        "/" => {
+            // a floating pane over this window; it goes where you choose, or esc
+            let (ok, out) = a.bp(["pick", "--pane"])
+            if !ok { a.msg = failed(out) }
+        }
+        "?" => a.mode = .Help { top: 0 }
+        "l" => {
+            let layout = a.cfg.layout.other()
+            a.cfg.layout = layout
+            a.top = 0
+            let (ok, out) = a.bp(["config", "--board-layout", layout.name()])
+            a.msg = if ok { info(if layout is .Grouped { "Grouped layout." } else { "Compact layout." }) } else { failed(out) }
+        }
+        "I" => a.switch_look()
+        "f" => {
+            a.closed = !a.closed
+            a.top = 0
+            // a failure stays while you look around
+            if a.msg.kind != .Failed { a.msg = info(if a.closed { "Showing closed tasks too." } else { "Hiding closed tasks." }) }
+        }
+        "o" => a.toggle_others()
+        "c" => {
+            let (ok, out) = a.bp(["go"])
+            a.msg = note_of(ok, "Opened the coordinator.", out)
+        }
+        "n" => {
+            let (id, needs_you) = a.next_up(i, .None) ?? {
+                a.msg = info("Nothing needs you.")
+                return true
+            }
+            if !needs_you {
+                let ready = a.find(id) is .Some(at) && a.tasks[at].status == "ready"
+                a.msg = info("Nothing needs you: $id is ${if ready { "ready" } else { "finished" }}.")
+            }
+            a.sel = .Some(id)
+        }
+        _ => a.task_key(k)
+    }
+    true
+}
+
+priv fn App.task_key(mut a: App, k: board.keys.Key) needs { bp.Sys } {
+    let at = a.current() ?? { return }
+    let cur = a.tasks[at].clone()
+    let sel = cur.id.clone()
+    if k.code is .Enter {
+        // a pane that opens in another tab shows nothing here: say it worked
+        if cur.reviewers_turn() {
+            let (ok, out) = a.go(sel, true)
+            a.msg = note_of(ok, "Opened $sel's reviewer.", out)
+        } else if cur.block is .Some(_) {
+            let (ok, out) = a.go(sel, false)
+            a.msg = note_of(ok, "Opened $sel.", out)
+        } else {
+            a.msg = info(match cur.status {
+                "todo" => "Not started yet: s starts it."
+                "stopped" => "Its agent exited: r resumes it."
+                _ => "$sel has no pane open."
+            })
+        }
+        return
+    }
+    match k.typed() {
+        "a" => {
+            if cur.status != "ready" && cur.status != "finished" {
+                a.msg = info(if cur.closed() { "$sel is closed already." } else { "$sel isn't ready yet." })
+            } else if !a.still(sel) {
+                a.pending = .Some((if cur.status == "ready" { .Accept } else { .Close }, sel))
+            }
+        }
+        "d" => { if !cur.closed() && !a.still(sel) { a.pending = .Some((.Drop, sel)) } }
+        "s" => a.spawn(sel, .Start)
+        "r" => a.spawn(sel, .Resume)
+        "p" => {
+            // in review, the reviewer's screen: what ⏎ opens
+            a.peek_review = cur.reviewers_turn()
+            let whose = if a.peek_review { " · its reviewer" } else { "" }
+            a.mode = .Overlay { title: "$sel  ${cur.title}$whose", lines: ["…"], peek: .Some(sel) }
+            a.peek_failed = false
+            a.peek_due = board.clock.ms()
+            a.peek()
+        }
+        "v" => {
+            let args: Vec<str> = ["diff", sel.clone(), "--pane"]
+            if a.pane_session is .Some(session) {
+                args.push("--session")
+                args.push(session.clone())
+            }
+            let (ok, out) = a.bp(args)
+            a.msg = note_of(ok, "Opened $sel's diff.", out)
+        }
+        "t" => a.mode = .Tell { id: sel, text: board.edit.LineEdit {}, reply: false }
+        "i" => a.answer(cur)
+        "g" => a.tour(cur)
+        _ => {}
+    }
+}

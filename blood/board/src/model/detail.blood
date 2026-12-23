@@ -8,48 +8,96 @@ namespace board.model
 pub fn now() -> bp.timeutil.Stamp needs { bp.Sys } { bp.timeutil.now() }
 
 /// "PR #12" for a pull request's URL; anything else as it is ("" for none).
-pub fn pr_short(url: Option<str>) -> str { bp.todo("board.model.pr_short") }
+pub fn pr_short(url: Option<str>) -> str {
+    bp.task.pr_short(url ?? "")
+}
 
 /// Seconds since it entered its current status (0 when that isn't known).
-pub fn seconds_in_status(t: Task, at: bp.timeutil.Stamp) -> f64 needs { bp.Sys } { bp.todo("board.model.seconds_in_status") }
+pub fn seconds_in_status(t: Task, at: bp.timeutil.Stamp) -> f64 needs { bp.Sys } {
+    let since = bp.task.stamp(t.obj) ?? { return 0.0 }
+    bp.timeutil.seconds_since(since, .Some(at))
+}
 
 /// "3m", "2h", "1d", "now", or "" with no time.
-pub fn ago(t: Task, at: bp.timeutil.Stamp) -> str needs { bp.Sys } { bp.todo("board.model.ago") }
+pub fn ago(t: Task, at: bp.timeutil.Stamp) -> str needs { bp.Sys } {
+    bp.words.ago(t.obj, .Some(at))
+}
 
 /// The PR's latest state in a few words, or "". A working task only shows what
 /// GitHub sent it back for: anything else is about the old push.
-pub fn pr_phrase(t: Task) -> str { bp.todo("board.model.pr_phrase") }
+pub fn pr_phrase(t: Task) -> str {
+    bp.words.pr_phrase(t.obj)
+}
 
 /// What the task needs or where it stands, as a plain sentence, then what GitHub
 /// last said about its PR.
-pub fn task_detail(t: Task, cfg: Config, at: bp.timeutil.Stamp) -> str needs { bp.Sys } { bp.todo("board.model.task_detail") }
+pub fn task_detail(t: Task, cfg: Config, at: bp.timeutil.Stamp) -> str needs { bp.Sys } {
+    bp.words.with_gh(t.obj, status_detail(t, cfg, at))
+}
 
 /// Where a ready task's tour stands, as a nudge (a tour is never needed to accept),
 /// and a tour being written of one in review: "" otherwise, and when a failed one's
 /// note says why already.
-pub fn tour_phrase(t: Task) -> str { bp.todo("board.model.tour_phrase") }
+pub fn tour_phrase(t: Task) -> str {
+    if t.tour_writing() { return "Writing its tour…" }
+    if t.status != "ready" || t.nothing_to_merge() { return "" }
+    if t.toured() { return "Toured." }
+    let r = t.tour ?? { return "Not toured yet." }
+    if r.state == "written" && !(r.stale is .Some(true)) { return "Tour written, not opened yet." }
+    if r.state == "failed" { "" } else { "Not toured yet." }
+}
 
 /// When a task its coordinator is on comes to you, if its coordinator doesn't settle
 /// it first: "Yours in 7 min.", "Yours any moment." (bullpen moves it then), or ""
 /// for a task that isn't waiting on its coordinator. `minutes` is the config's
 /// triage_minutes.
-pub fn yours_phrase(t: Task, minutes: u64, at: bp.timeutil.Stamp) -> str needs { bp.Sys } { bp.todo("board.model.yours_phrase") }
+pub fn yours_phrase(t: Task, minutes: u64, at: bp.timeutil.Stamp) -> str needs { bp.Sys } {
+    if !t.triage() { return "" }
+    let entered = bp.task.stamp(t.obj) ?? { return "" }
+    let since = bp.timeutil.parse(entered) ?? { return "" }
+    let left = minutes.to_i64() * 60 - (at.ns - since.ns) / 1_000_000_000
+    let m = (left + 59) / 60 // a part of a minute counts as one
+    if m <= 0 { return "Yours any moment." }
+    if m < 120 { "Yours in $m min." } else { "Yours in ${m / 60} h." }
+}
 
 /// task_detail, then when a task its coordinator is on comes to you, what
 /// auto-accept does with it, the model it chose and where it came from (the backlog).
 pub fn detail_with_auto(t: Task, cfg: Config, at: bp.timeutil.Stamp) -> str needs { bp.Sys } {
-    bp.todo("board.model.detail_with_auto")
+    let parts: Vec<str> = [
+        task_detail(t, cfg, at), yours_phrase(t, cfg.triage_minutes, at), bp.words.auto_detail(cfg.obj, t.obj),
+        bp.words.model_detail(cfg.obj, t.obj),
+    ]
+    "${bp.rs.trim(bp.words.from_around(t.obj, parts))}"
+}
+
+/// Where the task stands: bullpen-core's sentence, but a finished task's without
+/// "a closes it." (the bottom line shows its keys).
+priv fn status_detail(t: Task, cfg: Config, at: bp.timeutil.Stamp) -> str needs { bp.Sys } {
+    if t.status == "finished" && (t.note ?? "").is_empty() { return bp.words.finished_detail(t.obj) }
+    bp.words.status_detail(cfg.obj, t.obj, t.waits, .Some(at))
 }
 
 /// The size of a task's change, for one in review or ready: "3 files, +120 −14".
-pub fn task_stat(t: Task) -> str { bp.todo("board.model.task_stat") }
+pub fn task_stat(t: Task) -> str {
+    if t.status != "review" && t.status != "ready" { return "" }
+    if t.diffstat is .Some(d) { d.clone() } else { "" }
+}
 
 /// The line under a task in review or ready: the size of its change, then where its
 /// tour stands: "3 files, +120 −14 · Not toured yet".
-pub fn stat_line(t: Task) -> str { bp.todo("board.model.stat_line") }
+pub fn stat_line(t: Task) -> str {
+    let tour = tour_phrase(t)
+    if tour.ends_with(".") { tour = "${tour[..tour.len() - 1]}" }
+    let stat = task_stat(t)
+    if stat.is_empty() || tour.is_empty() { "$stat$tour" } else { "$stat · $tour" }
+}
 
 /// What the agent the task waits on is doing now, on one line: "" when it hasn't
 /// said, has stopped working, said it before the task's current status (with a
 /// little slack: the first words come before bullpen records the status), said it
 /// over DOING_FOR ago, or has gone quiet or hit the usage limit.
-pub fn doing_now(t: Task, at: bp.timeutil.Stamp) -> str needs { bp.Sys } { bp.todo("board.model.doing_now") }
+pub fn doing_now(t: Task, at: bp.timeutil.Stamp) -> str needs { bp.Sys } {
+    let d = t.doing ?? { return "" }
+    bp.words.doing_said(t.obj, d, .Some(at))
+}

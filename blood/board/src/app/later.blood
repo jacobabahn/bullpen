@@ -4,25 +4,124 @@
 /// full. Each runs `bullpen later`; the board redraws when backlog.json changes.
 namespace board.app
 
+/// The item of this ID: its place in `later`.
+priv fn item_at(a: App, id: str) -> Option<u64> {
+    for i in 0..a.later.len() { if a.later[i].id == id { return .Some(i) } }
+    .None
+}
+
 /// The item selected, when the Later group is expanded and the selection is one: its place in `later`.
-pub fn App.current_item(a: App) -> Option<u64> { bp.todo("board.app.App.current_item") }
+pub fn App.current_item(a: App) -> Option<u64> {
+    if !a.later_open { return .None }
+    let sel = a.sel ?? { return .None }
+    item_at(a, sel)
+}
 
 /// The IDs j and k move through: the tasks the board shows, then (expanded) the items.
-pub fn App.nav_ids(a: App) -> Vec<str> { bp.todo("board.app.App.nav_ids") }
+pub fn App.nav_ids(a: App) -> Vec<str> {
+    let ids: Vec<str> = [a.tasks[i].id.clone() for i in a.order()]
+    if a.later_open { for i in a.later { ids.push(i.id.clone()) } }
+    ids
+}
 
 /// L: expand the Later group, its first item selected, or fold it back to its line.
-pub fn App.toggle_later(mut a: App) { bp.todo("board.app.App.toggle_later") }
+pub fn App.toggle_later(mut a: App) {
+    if a.later_open {
+        a.later_open = false
+        if a.sel is .Some(sel) && board.model.is_item(sel) { a.sel = last_task(a) }
+        return
+    }
+    if a.later.is_empty() {
+        a.msg = info("The backlog is empty: `bullpen later \"...\"` adds an idea to it.")
+        return
+    }
+    a.later_open = true
+    a.sel = .Some(a.later[0].id.clone())
+}
 
 /// A key on the selected item. False when it isn't one of the item's keys: the
 /// board's own keys (moving, help) still work. `ch` is the character typed without ctrl.
 pub fn App.item_key(mut a: App, code: board.keys.Code, ch: Option<u32>) -> bool needs { bp.Sys } {
-    bp.todo("board.app.App.item_key")
+    let at = a.current_item() ?? { return false }
+    let item = a.later[at].clone()
+    let id = item.id.clone()
+    if ch is .Some(c) {
+        match c {
+            'y' => { let _ = a.later_says(["later", id, "--keep"]) }
+            // asked first, as a task's drop is: the drop itself is drop_item's
+            'n' => a.pending = .Some((.DropItem, id))
+            'J' => { let _ = a.later_says(["later", id, "--down"]) }
+            'K' => { let _ = a.later_says(["later", id, "--up"]) }
+            's' => { if item.brief { a.spawn(id, .StartItem) } else { a.ask_for_brief(item) } }
+            _ => return false
+        }
+        return true
+    }
+    if !(code is .Enter) { return false }
+    let (ok, out) = run(a.bullpen, a.root, ["later", "$id"])
+    let lines: Vec<str> = if ok { ["$l" for l in bp.rs.lines(out)] } else { [said(last_line(out))] }
+    a.mode = .Overlay { title: "$id  ${item.title}", lines, peek: .None }
+    true
 }
 
 /// y to an item's drop: `bullpen later L7 --drop`, and the selection goes on to the
 /// next item.
-pub fn App.drop_item(mut a: App, id: str) needs { bp.Sys } { bp.todo("board.app.App.drop_item") }
+pub fn App.drop_item(mut a: App, id: str) needs { bp.Sys } {
+    let next = neighbour(a, id)
+    if a.later_says(["later", "$id", "--drop"]) { a.sel = next }
+}
+
+priv fn last_task(a: App) -> Option<str> {
+    let order = a.order()
+    if order.is_empty() { .None } else { .Some(a.tasks[order[order.len() - 1]].id.clone()) }
+}
+
+/// Run a quick `bullpen later ...` and say what it said. Whether it worked.
+priv fn App.later_says(mut a: App, args: [str]) -> bool needs { bp.Sys } {
+    let (ok, out) = a.bp(args)
+    a.msg = note_of(ok, said(bp.text.upper_first(out)), out)
+    ok
+}
+
+/// The selection once item id leaves the list: the next item, else the one before,
+/// else the last task.
+priv fn neighbour(a: App, id: str) -> Option<str> {
+    let at = item_at(a, id) ?? { return .None }
+    if at + 1 < a.later.len() { return .Some(a.later[at + 1].id.clone()) }
+    if at > 0 { return .Some(a.later[at - 1].id.clone()) }
+    last_task(a)
+}
+
+/// s on an item with no brief: the coordinator is asked to write one and start it,
+/// typed into its pane (`bullpen say`), and the board hands over to it, as c does.
+priv fn App.ask_for_brief(mut a: App, item: board.model.Item) needs { bp.Sys } {
+    let args: Vec<str> = ["say"]
+    if a.me is .Some(me) {
+        args.push("--coordinator")
+        args.push(me.clone())
+    }
+    args.push(board.model.brief_request(item))
+    let (ok, out) = a.bp(args)
+    if !ok {
+        a.msg = failed(out)
+        return
+    }
+    let (went, why) = a.bp(["go"])
+    a.msg = note_of(went, "Asked the coordinator to write ${item.id}'s brief and start it.", why)
+}
 
 /// An item's start finished: what it became, selected. "L7 is BP-150 now, started
 /// in ..." says the task.
-pub fn App.item_started(mut a: App, id: str, ok: bool, out: str) { bp.todo("board.app.App.item_started") }
+pub fn App.item_started(mut a: App, id: str, ok: bool, out: str) {
+    let lead = "$id is "
+    if ok && out.starts_with(lead) {
+        let rest = out[lead.len()..]
+        let task = "${rest[..rest.find(" ") ?? rest.len()]}"
+        if task.contains("-") {
+            a.msg = done("Started $id: it's $task now.")
+            a.sel = .Some(task)
+            return
+        }
+    }
+    a.msg = note_of(ok, "Started $id.", out)
+}

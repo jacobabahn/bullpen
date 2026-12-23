@@ -9,7 +9,7 @@ pub fn fill_agents(
 ) needs { bp.Sys } {
     let read = {
         let pairs: Vec<(str, view Vec<bp.json.Field>)> = []
-        for t in tasks { pairs.push(("$dir", t.obj)) }
+        for i in 0..tasks.len() { std.buf.push<(str, view Vec<bp.json.Field>)>(mut pairs.items, ("$dir", tasks[i].obj)) }
         keeper.read(pairs, now)
     }
     for t in mut tasks {

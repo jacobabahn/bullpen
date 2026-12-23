@@ -136,50 +136,200 @@ pub enum Msg {
 
 /// The board as the command line starts it; `exe` is its own program, to reload
 /// when that's replaced.
-pub fn App.new(args: Args, exe: Option<str>) -> App needs { bp.Sys } { bp.todo("board.app.App.new") }
+pub fn App.new(args: Args, exe: Option<str>) -> App needs { bp.Sys } {
+    let cfg = board.model.Config.load(args.dir)
+    let look = args.look ?? cfg.look
+    let id: Option<ExeId> = if exe is .Some(path) { ExeId.of(path) } else { .None }
+    let program: Option<(str, ExeId)> = if exe is .Some(path) && id is .Some(i) { .Some((path.clone(), i)) } else { .None }
+    let now = board.clock.ms()
+    App {
+        repo_name: std.path.file_name(args.root) ?? ""
+        look, look_set: cfg.look, image: false, r#view: .None, cfg, tasks: []
+        reader: bp.fleet.Reader.new()
+        keeper: bp.chat.keeper.Keeper.new(bp.chat.projects(), bp.chat.agy.brain())
+        later: [], later_open: false
+        others: board.model.OtherRepos.new()
+        dir: args.dir.clone(), root: args.root.clone(), bullpen: args.bullpen.clone(), me: args.me.clone()
+        sel: args.select.clone(), closed: args.closed
+        msg: if args.reloaded { info("Reloaded: the board was rebuilt.") } else { Note {} }
+        top: 0, pending: .None, running: [], mode: .Normal, height: 0, page: 1, started: now, asks: []
+        peeking: false, peek_failed: false, peek_due: now, peek_review: false
+        exe: program, pane_session: .None, go_switch: false
+    }
+}
 
 /// A repo's board with nothing read yet and no program to reload, which mission
 /// control drives: it fills in `tasks` and `cfg` from its snapshot, and sends it the
 /// keys it acts on a task with.
-pub fn App.for_repo(dir: str, root: str, bullpen: str) -> App needs { bp.Sys } { bp.todo("board.app.App.for_repo") }
+pub fn App.for_repo(dir: str, root: str, bullpen: str) -> App needs { bp.Sys } {
+    App.new(Args { dir: dir.clone(), root: root.clone(), bullpen: bullpen.clone() }, .None)
+}
 
-pub fn App.reload(mut a: App) needs { bp.Sys } { bp.todo("board.app.App.reload") }
+pub fn App.reload(mut a: App) needs { bp.Sys } {
+    a.read()
+    if a.cfg.look != a.look_set {
+        a.look = a.cfg.look
+        a.look_set = a.cfg.look
+    }
+    // the backlog emptied: the next item added shows as the folded line again
+    if a.later.is_empty() { a.later_open = false }
+    // a drop asked about an item that has gone meanwhile
+    if a.pending is .Some(p) && p.0 is .DropItem && item_at(a, p.1) is .None { a.pending = .None }
+    if a.cfg.other_repos {
+        let dir = a.dir.clone()
+        a.others.refresh(dir)
+    } else {
+        a.others = board.model.OtherRepos.new()
+    }
+    a.take_select()
+}
 
 /// Read the settings, the tasks and the backlog, and nothing else (`--render` does only this).
-pub fn App.read(mut a: App) needs { bp.Sys } { bp.todo("board.app.App.read") }
+pub fn App.read(mut a: App) needs { bp.Sys } {
+    a.cfg = board.model.Config.load(a.dir)
+    a.tasks = board.model.load_tasks(mut a.reader, a.dir)
+    board.model.fill_agents(mut a.keeper, a.dir, mut a.tasks, std.sys.Clock.wall())
+    a.later = board.model.load_later(a.dir)
+}
+
+/// A selection asked for longer ago than this is left over (no board read it then).
+priv const SELECT_FOR: i64 = 30_000_000_000
+
+/// Select the task `bullpen go <id> --board` asked this board to (the picker does,
+/// for a task with no pane): select/<this board's coordinator> holds its ID. One
+/// older than 30 seconds is left over (no board read it then) and is dropped.
+priv fn App.take_select(mut a: App) needs { bp.Sys } {
+    let path = std.path.join(std.path.join(a.dir, "select"), a.me ?? "board")
+    let read: Option<str> = try { bp.files.read(path)? } catch { _ => .None }
+    let text = read ?? { return }
+    let age: Option<i64> = if bp.files.stat(path) is .Some(st) { .Some(std.sys.Clock.wall().ns - st.modified.ns) } else { .None }
+    let fresh = age is .Some(n) && n >= 0 && n < SELECT_FOR
+    let _ = try bp.files.remove(path)
+    let id = "${bp.rs.trim(text)}"
+    if !fresh || (a.sel is .Some(s) && s == id) { return }
+    let at = a.find(id) ?? { return }
+    if a.order().contains(at) {
+        a.sel = .Some(id)
+        a.pending = .None // a question about the task that was selected
+    } else if a.cfg.hides(a.tasks[at], a.me) {
+        let whose = a.tasks[at].coordinator ?? "another coordinator"
+        a.msg = info("$id is $whose's: o shows it.")
+    }
+}
 
 /// The groups the board shows: without the tasks it hides.
-pub fn App.groups(a: App) -> Vec<board.model.Group> { bp.todo("board.app.App.groups") }
+pub fn App.groups(a: App) -> Vec<board.model.Group> {
+    board.model.shown_groups(a.tasks, a.cfg, a.me, a.closed)
+}
 
 /// The tasks shown, in the board's order: each one's place in `tasks`.
-pub fn App.order(a: App) -> Vec<u64> { bp.todo("board.app.App.order") }
+pub fn App.order(a: App) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for g in a.groups() { for i in g.tasks { out.push(i) } }
+    out
+}
 
 /// The task of this ID: its place in `tasks`.
-pub fn App.find(a: App, id: str) -> Option<u64> { bp.todo("board.app.App.find") }
+pub fn App.find(a: App, id: str) -> Option<u64> {
+    for i in 0..a.tasks.len() { if a.tasks[i].id == id { return .Some(i) } }
+    .None
+}
 
 /// The selected task, its place in `tasks`: none while an item of the Later group is selected.
-pub fn App.current(a: App) -> Option<u64> { bp.todo("board.app.App.current") }
+pub fn App.current(a: App) -> Option<u64> {
+    if a.current_item() is .Some(_) { return .None }
+    let order = a.order()
+    if a.sel is .Some(sel) { for i in order { if a.tasks[i].id == sel { return .Some(i) } } }
+    if order.is_empty() { .None } else { .Some(order[0]) }
+}
 
 /// Keep the selection on a task (or item) that's still shown.
-pub fn App.settle(mut a: App) { bp.todo("board.app.App.settle") }
+pub fn App.settle(mut a: App) {
+    let ids = a.nav_ids()
+    if a.sel is .Some(sel) && ids.contains(sel) { return }
+    a.sel = if ids.is_empty() { .None } else { .Some(ids[0].clone()) }
+}
 
 /// The next task after position `i` that needs you (wrapping round), other than
 /// `skip`; once nothing needs you, the next that's ready to accept or finished
 /// (to close). The bool says it needs you.
-pub fn App.next_up(a: App, i: u64, skip: Option<str>) -> Option<(str, bool)> { bp.todo("board.app.App.next_up") }
+pub fn App.next_up(a: App, i: u64, skip: Option<str>) -> Option<(str, bool)> {
+    let order = a.order()
+    for needs_you in [true, false] {
+        let first: Option<u64> = .None
+        for j in 0..order.len() {
+            let t = a.tasks[order[j]]
+            if !(if needs_you { t.needs_you() } else { t.awaits_accept() }) || (skip is .Some(s) && s == t.id) { continue }
+            if j > i { return .Some((t.id.clone(), needs_you)) }
+            if first is .None { first = .Some(j) }
+        }
+        if first is .Some(j) { return .Some((a.tasks[order[j]].id.clone(), needs_you)) }
+    }
+    .None
+}
 
 /// How long the loop may wait for something to happen before redrawing (ms).
-pub fn App.tick(a: App) -> u64 { bp.todo("board.app.App.tick") }
+pub fn App.tick(a: App) -> u64 {
+    // a command's spinner turns fast
+    if !a.running.is_empty() || a.tasks.any({ t => t.tour_writing() }) { return 50 }
+    // under half of MARK_MS, so the marks show every frame
+    if a.tasks.any({ t => t.status == "working" || t.status == "review" }) { return 100 }
+    if a.mode is .Overlay { peek: .Some(_), .. } | .Answer { .. } { return 250 }
+    1000 // ages move on by the minute
+}
 
 /// Handle one message. False when the board should quit.
-pub fn App.handle(mut a: App, m: Msg) -> bool needs { bp.Sys } { bp.todo("board.app.App.handle") }
+pub fn App.handle(mut a: App, m: Msg) -> bool needs { bp.Sys } {
+    match m {
+        .Key(k) => return a.key(k)
+        .Paste(text) => {
+            if a.mode is .Tell { id, text: typed, reply } {
+                let line = typed.clone()
+                line.paste(text)
+                a.mode = .Tell { id: id.clone(), text: line, reply }
+            }
+        }
+        .Done { id, job, ok, out } => a.done(id, job, ok, out)
+        .Peeked { id, text, ok } => a.peeked(id, text, ok)
+        .Prompted { id, prompt, out } => a.prompted(id, prompt, out)
+        .Redraw | .Changed | .Parked | .Answered(_) | .Ready(_) => {}
+    }
+    true
+}
 
 /// `I`: draw the list as an image, or as text again, for this run (the board_look
 /// setting is what a board starts with).
-pub fn App.switch_look(mut a: App) { bp.todo("board.app.App.switch_look") }
+pub fn App.switch_look(mut a: App) {
+    a.look = a.look.other()
+    a.msg = info(if a.look is .Text {
+        "Drawing the list as text."
+    } else if a.cfg.layout is .Compact {
+        "The compact layout stays text: l switches to grouped."
+    } else {
+        "Drawing the list as an image."
+    })
+}
 
 /// Show or hide the other coordinators' tasks, and remember it for this board.
-pub fn App.toggle_others(mut a: App) needs { bp.Sys } { bp.todo("board.app.App.toggle_others") }
+pub fn App.toggle_others(mut a: App) needs { bp.Sys } {
+    let me = a.me ?? ""
+    if a.me is .None || a.cfg.coordinators.len() < 2 {
+        a.msg = info("One coordinator: every task is shown.")
+        return
+    }
+    let who = "$me"
+    let on = !a.cfg.shows_others(a.me)
+    let others: Vec<str> = []
+    for c in a.cfg.board_others { if c != who { others.push(c.clone()) } }
+    if on { others.push(who.clone()) }
+    a.cfg.board_others = others
+    a.top = 0
+    let (ok, out) = a.bp(["config", "--board-others", if on { "on" } else { "off" }, "--coordinator", "$who"])
+    let rest: Vec<str> = []
+    for c in a.cfg.coordinators { if c != who { rest.push(c.clone()) } }
+    let theirs = if rest.len() == 1 { "${rest[0]}'s tasks" } else { "other coordinators' tasks" }
+    a.msg = if !ok { failed(out) } else if on { info("Showing $theirs too.") } else { info("Hiding $theirs.") }
+}
 
 /// The board draws for the image look as its frame laid it out (ui/), in its settings' type.
 impl board.image.Host for App {

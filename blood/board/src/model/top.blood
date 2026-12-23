@@ -27,23 +27,98 @@ pub struct OtherRepos {
 
 pub fn OtherRepos.new() -> OtherRepos { OtherRepos { counts: [], reader: bp.fleet.Reader.new(), looked: .None } }
 
-pub fn OtherRepos.refresh(mut o: OtherRepos, me: str) needs { bp.Sys } { bp.todo("board.model.OtherRepos.refresh") }
+pub fn OtherRepos.refresh(mut o: OtherRepos, me: str) needs { bp.Sys } {
+    let now = board.clock.ms()
+    if o.looked is .Some(t) && now < t + OTHERS_EVERY { return }
+    o.looked = .Some(now)
+    o.look(me)
+}
 
 /// The repositories beside me (<state>/repos/*) whose checkout is still there,
 /// each with what needs you and what's ready; those with neither are left out.
 /// A snapshot that can't be read (a broken global config) keeps the last counts.
-pub fn OtherRepos.look(mut o: OtherRepos, me: str) needs { bp.Sys } { bp.todo("board.model.OtherRepos.look") }
+pub fn OtherRepos.look(mut o: OtherRepos, me: str) needs { bp.Sys } {
+    let state = try { std.path.parent(std.path.parent(me)?)? } catch { _ => return }
+    let fleet = try { o.reader.read(state)? } catch { _ => return }
+    let mine = std.path.file_name(me) ?? ""
+    let counts: Vec<RepoCount> = []
+    for r in fleet.repos {
+        if (std.path.file_name(r.repo.dir) ?? "") != mine && r.counts.needs + r.counts.ready > 0 {
+            counts.push(RepoCount { name: r.repo.name(), needs: r.counts.needs, ready: r.counts.ready })
+        }
+    }
+    o.counts = counts
+}
 
 /// What you act on among the tasks of these groups: how many need you (needs or stopped) and
 /// how many wait on your accept or close (ready or finished).
-pub fn acts(tasks: [Task], groups: [Group]) -> (u64, u64) { bp.todo("board.model.acts") }
+pub fn acts(tasks: [Task], groups: [Group]) -> (u64, u64) {
+    let needs_n: u64 = 0
+    let ready: u64 = 0
+    for g in groups {
+        for i in g.tasks {
+            if tasks[i].needs_you() { needs_n += 1 }
+            if tasks[i].awaits_accept() { ready += 1 }
+        }
+    }
+    (needs_n, ready)
+}
 
 /// This repository's part of the top line: what needs you and what's ready, each
 /// with the status whose colour it takes, in words ("2 need you", "3 ready") or
 /// marks ("●2", "✔3"). Words go between " · ", marks between spaces.
-pub fn act_parts(needs_n: u64, ready: u64, words: bool) -> Vec<(str, str)> { bp.todo("board.model.act_parts") }
+pub fn act_parts(needs_n: u64, ready: u64, words: bool) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if needs_n > 0 { out.push((act_part(needs_n, "needs", words), "needs")) }
+    if ready > 0 { out.push((act_part(ready, "ready", words), "ready")) }
+    out
+}
+
+priv fn act_part(n: u64, status: str, words: bool) -> str {
+    if words { bp.words.count_phrase(n, status) } else { "${bp.words.mark(status)}$n" }
+}
 
 pub fn act_sep(words: bool) -> str { if words { " · " } else { " " } }
+
+priv fn act_width(needs_n: u64, ready: u64, words: bool) -> u64 {
+    let parts = act_parts(needs_n, ready, words)
+    let w = width(act_sep(words)) * parts.len().saturating_sub(1)
+    for p in parts { w += width(p.0) }
+    w
+}
+
+/// The other repositories on the top line, in words ("shop: 1 needs you, 2 ready · web: 1 ready")
+/// or in marks ("shop ●1 ✔2 · web ✔1").
+priv fn others_said(counts: [RepoCount], words: bool) -> str {
+    let out = ""
+    for c in counts {
+        if !out.is_empty() { out.push(" · ") }
+        out.push(c.name)
+        out.push(if words { ": " } else { " " })
+        let first = true
+        for p in act_parts(c.needs, c.ready, words) {
+            if !first { out.push(if words { ", " } else { " " }) }
+            first = false
+            out.push(p.0)
+        }
+    }
+    out
+}
+
+/// This repository's counts in the fullest form that fits beside `taken` columns: words,
+/// marks, or (without `all`) only what needs you.
+priv fn mine_beside(needs_n: u64, ready: u64, taken: u64, all: bool, room: u64) -> Option<Top> {
+    let forms: [(u64, bool); 3] = [(ready, true), (ready, false), (0, false)]
+    for k in 0u64..if all { 2 } else { 3 } {
+        let (r, words) = forms[k]
+        if taken + gap(act_width(needs_n, r, words)) <= room {
+            return .Some(Top { counts: act_parts(needs_n, r, words), sep: act_sep(words), whole: r == ready })
+        }
+    }
+    .None
+}
+
+priv fn gap(w: u64) -> u64 { if w == 0 { 0 } else { w + 2 } }
 
 /// The right of the top line: the other repositories' text (put after " · "),
 /// and this repository's counts at the right edge, two columns after it.
@@ -64,4 +139,23 @@ pub struct Top {
 /// they fit beside them, else marks, else only what needs you ("●2"). Without room
 /// for both, the other repositories' marks stay whole and this one's counts go:
 /// they are on the group headings below.
-pub fn top_right(needs_n: u64, ready: u64, others: [RepoCount], room: u64) -> Top { bp.todo("board.model.top_right") }
+pub fn top_right(needs_n: u64, ready: u64, others: [RepoCount], room: u64) -> Top {
+    if others.len() > 0 {
+        let marks = others_said(others, false)
+        for o in [others_said(others, true), marks.clone()] {
+            if mine_beside(needs_n, ready, 3 + width(o), true, room) is .Some(t) { return Top { others: o.clone(), ..t.clone() } }
+        }
+        let left = room.saturating_sub(3 + gap(act_width(needs_n, ready, false)))
+        if left >= 8 {
+            let cut = fit(marks, left)
+            // "shop ●1…", not "shop ●1 …"
+            if cut.ends_with(" …") { cut = "${bp.rs.trim_end(cut[..cut.len() - "…".len()])}…" }
+            if mine_beside(needs_n, ready, 3 + width(cut), true, room) is .Some(t) {
+                return Top { others: cut, whole: false, ..t.clone() }
+            }
+        }
+        if 3 + width(marks) <= room { return Top { others: marks, whole: needs_n + ready == 0 } }
+    }
+    let t = mine_beside(needs_n, ready, 0, false, room) ?? { return Top {} }
+    Top { whole: t.whole && others.len() == 0, ..t }
+}
