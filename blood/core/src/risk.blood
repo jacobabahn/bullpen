@@ -7,14 +7,48 @@ namespace bp.risk
 /// The levels, lowest first.
 pub const LEVELS: [str; 3] = ["low", "medium", "high"]
 
-pub fn rank(level: str) -> u64 { bp.todo("risk.rank") }
+/// A level's place in LEVELS (0 for one it doesn't know).
+pub fn rank(level: str) -> u64 {
+    for i in 0..LEVELS.len() {
+        if LEVELS[i] == level { return i }
+    }
+    0
+}
 
 /// (level, why) of a task's label, whatever its status, or None when it has none.
-pub fn stored(t: [bp.json.Field]) -> Option<(str, str)> { bp.todo("risk.stored") }
+pub fn stored(t: [bp.json.Field]) -> Option<(str, str)> {
+    let r = bp.json.obj(t, "risk")
+    let level = bp.json.s(r, "level")
+    for i in 0..LEVELS.len() {
+        if LEVELS[i] == level {
+            return .Some((level.to_owned(), bp.json.s(r, "why").to_owned()))
+        }
+    }
+    .None
+}
 
 /// (level, why) of a ready task's label: what the board and `ls` show, or None.
-pub fn shown(t: [bp.json.Field]) -> Option<(str, str)> { bp.todo("risk.shown") }
+pub fn shown(t: [bp.json.Field]) -> Option<(str, str)> {
+    if bp.json.s(t, "status") != "ready" {
+        return .None
+    }
+    stored(t)
+}
 
-pub fn label(level: str, why: str) -> str { bp.todo("risk.label") }
+/// "risk: high · changes how accept merges".
+pub fn label(level: str, why: str) -> str {
+    if why.is_empty() {
+        "risk: $level"
+    } else {
+        "risk: $level · $why"
+    }
+}
 
-pub fn level_sgr(level: str) -> str { bp.todo("risk.level_sgr") }
+/// The SGR colour of a level's word: green, amber (yellow), bold red.
+pub fn level_sgr(level: str) -> str {
+    match level {
+        "high" => "1;31",
+        "medium" => "33",
+        _ => "32",
+    }
+}
