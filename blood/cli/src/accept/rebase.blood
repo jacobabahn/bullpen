@@ -7,9 +7,6 @@
 /// `stale_conflicts`, by `conflicts_with`.
 namespace cmd.accept.rebase
 
-/// How a worker settles a conflict, in words for its prompt.
-const KEEP_BOTH: str = "where both sides changed the same place, keep both"
-
 /// Bring the other open tasks on the accepted task's base up to date. touched: the
 /// files the accepted change touched (None: not known).
 pub fn rebase_others(
@@ -17,34 +14,13 @@ pub fn rebase_others(
     accepted: [bp.json.Field],
     touched: Option<Vec<str>>,
 ) needs { bp.Sys } fails { bp.Fail } {
-    if !bp.json.yes(repo.cfg, "rebase_others") { return }
-    let aid = bp.json.s(accepted, "id")
-    let said: Vec<str> = []
-    let others = repo.tasks()?
-    others.retain(|o| is_other(o, accepted))
-    for o in others {
-        let t = o.clone()
-        let line = try { rebase_other(repo, mut t, accepted, touched)? } catch {
-            e => .Some("${bp.json.s(o, "id")} not rebased ($e)"),
-        }
-        if line is .Some(l) { said.push(l.clone()) }
-    }
-    if said.is_empty() { return }
-    let line = "After $aid: ${std.text.join(said, "; ")}."
-    cmd.news.news(repo, accepted, after_kind(said), line, cmd.news.Opts { everyone: true })?
+    bp.todo("accept.rebase.rebase_others")
 }
 
 /// The kind of an `After BP-3: ...` line, from what it says of each task: NotRebased
 /// when one needs seeing to (not rebased, its push failed, or the message to rebase
 /// didn't reach its worker), else Rebased.
-pub fn after_kind(said: [str]) -> cmd.news.kind.Kind {
-    for l in said {
-        if l.contains("not rebased") || l.contains("the push failed") || l.contains("didn't reach its worker") {
-            return .NotRebased
-        }
-    }
-    .Rebased
-}
+pub fn after_kind(said: [str]) -> cmd.news.kind.Kind { bp.todo("accept.rebase.after_kind") }
 
 /// Rebase a task between turns onto base_ref, keeping both sides of a trivial conflict;
 /// one that conflicts otherwise goes back to its worker. by: the accepts that moved the
@@ -55,61 +31,7 @@ pub fn rebase_task(
     by: str,
     base_ref: str,
 ) -> str needs { bp.Sys } fails { bp.Fail } {
-    let id = bp.json.s(t, "id").to_owned()
-    let wt = bp.json.s(t, "worktree").to_owned()
-    let done = bp.proc.git(wt, ["rebase", "-q", base_ref.clone()], false)?.ok()
-    let both: Vec<str> = [] // files where bullpen kept both sides of a conflict
-    while !done {
-        let files = unmerged(wt)?
-        let shown = bp.proc.git(wt, ["diff"], false)?.stdout // the conflicts, before anything is resolved
-        if files.is_empty() || !all_kept(wt, files) {
-            let _ = bp.proc.git(wt, ["rebase", "--abort"], false)?
-            return rebase_conflict(repo, mut t, by, base_ref, files, shown)?
-        }
-        let add: Vec<str> = ["add", "--"]
-        for f in files { add.push(f.clone()) }
-        let _ = bp.proc.git(wt, add, true)?
-        for f in files {
-            if !both.contains(f) { both.push(f.clone()) }
-        }
-        save_conflicts(repo, mut t, files, shown)?
-        done = go_on(wt)?
-    }
-    if cmd.modes.refresh(repo, t)? is .Some(failed) {
-        return "$id rebased, but the push failed: $failed" // its PR gets the rebased branch
-    }
-    let base = bp.json.cloned(t, "base")
-    bp.json.set(mut t, "rebased", base)
-    if bp.json.s(t, "status") == "ready" && bp.json.yes(t, "diffstat") {
-        bp.json.set(mut t, "diffstat", bp.json.opt(cmd.review.shortstat(wt, base_ref)?))
-    }
-    let rebased = "$id rebased"
-    if !both.is_empty() {
-        rebased.push(", keeping both sides of a conflict in ${cmd.git_names.listed(both)}")
-    }
-    if bp.json.s(bp.json.obj(t, "review"), "verdict") == "approved" {
-        let check = cmd.review.rebase_check(t, base_ref)?
-        if check is .Some(.Kept(why)) {
-            cmd.review.keep_approval(mut t, base_ref)?
-            if bp.json.s(t, "status") == "ready" {
-                cmd.become_ready.make_ready(repo, mut t, base_ref, .Rebased)? // labelled for its code now
-            } else {
-                cmd.saves.save(repo, mut t)?
-            }
-            return "$rebased; its approval carried over ($why)"
-        }
-        if bp.json.s(t, "status") == "ready" && bp.json.yes(repo.cfg, "review") {
-            let rebase: Option<Vec<str>> = if check is .Some(.Rebase(files)) { .Some(files.clone()) } else { .None }
-            cmd.review.start_review(repo, mut t, base_ref, rebase)?
-            return if rebase.is_some() {
-                "$rebased; a rebase check looks at the resolution"
-            } else {
-                "$rebased, but its patch changed: a reviewer checks it again"
-            }
-        }
-    }
-    cmd.saves.save(repo, mut t)?
-    rebased
+    bp.todo("accept.rebase.rebase_task")
 }
 
 /// What a working task's work meets in the accepted change.
@@ -125,100 +47,22 @@ pub enum Need {
 
 /// The need, from what was found: conflicts first, then uncommitted changes.
 pub fn conflict_or(conflicts: [str], no_overlap: bool, uncommitted: [str]) -> Need {
-    if no_overlap {
-        .Alone("no overlap")
-    } else if !conflicts.is_empty() {
-        .Conflict(sorted(conflicts.to_vec()))
-    } else if !uncommitted.is_empty() {
-        .Uncommitted(uncommitted.to_vec())
-    } else {
-        .Alone("no conflict")
-    }
+    bp.todo("accept.rebase.conflict_or")
 }
 
 /// What a working task is told when the accepted change meets its work: what landed,
 /// where it meets the work, and to rebase at a good point (committing first, when the
 /// work is uncommitted). Nothing for a task that is left alone.
-pub fn told(base: str, accepted: [bp.json.Field], need: Need, base_ref: str) -> str {
-    let title = bp.json.s(accepted, "title")
-    let about = if title.is_empty() { "" } else { " ($title)" }
-    let landed = "$base moved: ${bp.json.s(accepted, "id")}$about was just accepted"
-    let how = onto(base_ref)
-    match need {
-        .Alone(_) => "",
-        .Conflict(files) => {
-            let at = cmd.git_names.listed(files)
-            "$landed, and your branch conflicts with it in $at. At a good point, $how; $KEEP_BOTH."
-        },
-        .Uncommitted(files) => {
-            let at = cmd.git_names.listed(files)
-            let then = "Commit them at a good point, then $how."
-            "$landed, and it changed $at, where you have uncommitted changes. $then"
-        },
-    }
-}
+pub fn told(base: str, accepted: [bp.json.Field], need: Need, base_ref: str) -> str { bp.todo("accept.rebase.told") }
 
 /// How a worker rebases onto base_ref, in words for its prompt.
-pub fn onto(base_ref: str) -> str {
-    if base_ref.starts_with("origin/") {
-        return "run `git fetch origin`, then rebase your branch onto $base_ref"
-    }
-    "rebase your branch onto $base_ref"
-}
+pub fn onto(base_ref: str) -> str { bp.todo("accept.rebase.onto") }
 
 /// The file with every conflict replaced by the base's added lines, then the task's;
 /// None when a conflict isn't lines both sides added at one place, or there is none.
-pub fn both_sides(content: str) -> Option<str> {
-    let out: str = ""
-    let part: Part = .Outside
-    let found = false
-    let ours: str = ""
-    let base: str = ""
-    let theirs: str = ""
-    for line in lines_with_ends(content) {
-        let end = line.len()
-        while end > 0 && (line.byte(end - 1) == '\n' || line.byte(end - 1) == '\r') { end -= 1 }
-        let mark = marker(line[..end])
-        match part {
-            .Outside => {
-                if mark is .Some('<') {
-                    part = .Ours
-                    found = true
-                    ours = ""
-                    base = ""
-                    theirs = ""
-                } else {
-                    out.push(line) // outside a conflict, "=======" is just a line
-                }
-            },
-            .Ours => match mark {
-                .None => ours.push(line),
-                .Some('|') => { part = .Base },
-                .Some(_) => return .None, // a marker out of place
-            },
-            .Base => match mark {
-                .None => base.push(line),
-                .Some('=') => { part = .Theirs },
-                .Some(_) => return .None,
-            },
-            .Theirs => match mark {
-                .None => theirs.push(line),
-                .Some('>') => {
-                    if !base.is_empty() { return .None } // one side changed lines the other kept or changed
-                    out.push(ours)
-                    out.push(theirs)
-                    part = .Outside
-                },
-                .Some(_) => return .None,
-            },
-        }
-    }
-    if part is .Outside && found { .Some(out) } else { .None }
-}
+pub fn both_sides(content: str) -> Option<str> { bp.todo("accept.rebase.both_sides") }
 
-pub fn names_of(files: [str]) -> str {
-    if files.is_empty() { "some files" } else { cmd.git_names.listed(files) }
-}
+pub fn names_of(files: [str]) -> str { bp.todo("accept.rebase.names_of") }
 
 /// Send a task whose branch doesn't rebase onto base_ref back to its worker (resumed if
 /// its pane is gone), why first: the files it conflicts in, and to rebase and fix them.
@@ -233,10 +77,7 @@ pub fn send_back_conflict(
     files: [str],
     shown: str,
 ) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
-    save_conflicts(repo, mut t, files, shown)?
-    let msg = "$why: conflicts in ${names_of(files)}. Your branch is as it was. Now ${onto(base_ref)}; $KEEP_BOTH. "
-    msg.push("Run the full suite again, commit, and run your ready command again.")
-    cmd.start.launch.hand_back(repo, mut t, msg, "rebase")?
+    bp.todo("accept.rebase.send_back_conflict")
 }
 
 /// What a branch conflicts with its base in: the base, the files, the conflicts as git shows them.
@@ -254,33 +95,14 @@ pub fn base_conflict(
     repo: bp.repo.Repo,
     t: [bp.json.Field],
 ) -> Option<BaseConflict> needs { bp.Sys } fails { bp.Fail } {
-    let wt = bp.json.s(t, "worktree")
-    if wt.is_empty() || !bp.files.is_dir(wt) { return .None }
-    if !cmd.modes.is_local(repo, t)? {
-        let base = bp.json.py_str(bp.json.cloned(t, "base"))
-        let _ = cmd.modes.quiet_git(repo, ["fetch", "-q", "origin", base], 60)? // unfetched: it goes by what it has
-    }
-    let base_ref = cmd.modes.task_base_ref(repo, t)?
-    if on_top(wt, base_ref, "HEAD")? || !is_clean(wt)? { return .None }
-    let old = bp.text.strip(bp.proc.git(wt, ["rev-parse", "HEAD"], true)?.stdout).to_owned()
-    if bp.proc.git(wt, ["rebase", "-q", base_ref.clone()], false)?.ok() {
-        let _ = bp.proc.git(wt, ["reset", "-q", "--hard", old], true)? // only a trial: the branch stays as it was
-        return .None
-    }
-    let files = unmerged(wt)?
-    let shown = bp.proc.git(wt, ["diff"], false)?.stdout
-    let _ = bp.proc.git(wt, ["rebase", "--abort"], false)?
-    if files.is_empty() { .None } else { .Some(BaseConflict { base_ref, files, shown }) }
+    bp.todo("accept.rebase.base_conflict")
 }
 
 /// For `show`: the files a ready task's branch conflicts with its base in, as the base
 /// is here now (nothing is fetched or written: a trial merge). None when it still
 /// rebases, isn't ready, or that can't be told.
 pub fn stale_conflicts(repo: bp.repo.Repo, t: [bp.json.Field]) -> Option<Vec<str>> needs { bp.Sys } fails { bp.Fail } {
-    let branch = bp.json.s(t, "branch")
-    if bp.json.s(t, "status") != "ready" || branch.is_empty() { return .None }
-    let base_ref = cmd.modes.task_base_ref(repo, t)?
-    conflicts_with(repo.root, base_ref, "refs/heads/$branch")?
+    bp.todo("accept.rebase.stale_conflicts")
 }
 
 /// The files head conflicts with base_ref in (a trial merge in dir, nothing written):
@@ -288,306 +110,8 @@ pub fn stale_conflicts(repo: bp.repo.Repo, t: [bp.json.Field]) -> Option<Vec<str
 /// (left_in_review.blood). None when head is on top of base_ref, merges cleanly, or that
 /// can't be told.
 pub fn conflicts_with(dir: str, base_ref: str, head: str) -> Option<Vec<str>> needs { bp.Sys } fails { bp.Fail } {
-    if on_top(dir, base_ref, head)? {
-        return .None // on top of it (or the branch is gone, which merge-tree says below)
-    }
-    let files = merge_conflicts(dir, base_ref, head)? ?? []
-    if files.is_empty() { .None } else { .Some(files) }
+    bp.todo("accept.rebase.conflicts_with")
 }
 
 /// `show`'s line for a ready task that no longer rebases onto its base.
-pub fn stale_line(t: [bp.json.Field], files: [str]) -> str {
-    let base = bp.json.py_str(bp.json.cloned(t, "base"))
-    let at = cmd.git_names.listed(files)
-    let tell = "`bullpen tell ${bp.json.s(t, "id")}` it to rebase and run ready again"
-    "   rebase: no longer rebases onto $base: conflicts in $at. $tell"
-}
-
-/// Is o an open task on the accepted one's base, with a worktree here?
-priv fn is_other(o: [bp.json.Field], accepted: [bp.json.Field]) -> bool needs { bp.Sys } {
-    let status = bp.json.s(o, "status")
-    bp.json.s(o, "id") != bp.json.s(accepted, "id")
-        && !bp.task.is_closed(status)
-        && status != "finished"
-        && same_base(o, accepted)
-        && bp.json.yes(o, "worktree")
-        && bp.files.is_dir(bp.json.s(o, "worktree"))
-}
-
-priv fn same_base(o: [bp.json.Field], accepted: [bp.json.Field]) -> bool {
-    if bp.json.at(o, "base") is .Some(a) {
-        bp.json.at(accepted, "base") is .Some(b) && a == b
-    } else {
-        !bp.json.has(accepted, "base")
-    }
-}
-
-/// Bring one task up to date with its base; say how in a few words, or None when there
-/// was nothing to do.
-priv fn rebase_other(
-    repo: bp.repo.Repo,
-    mut t: Vec<bp.json.Field>,
-    accepted: [bp.json.Field],
-    touched: Option<Vec<str>>,
-) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
-    let id = bp.json.s(t, "id").to_owned()
-    let wt = bp.json.s(t, "worktree").to_owned()
-    let base_ref = cmd.modes.task_base_ref(repo, t)?
-    if on_top(wt, base_ref, "HEAD")? { return .None } // already on top of it
-    let status = bp.json.s(t, "status").to_owned()
-    if cmd.accept.left_in_review.in_review(t) {
-        // a reviewer is on it: its approval checks it against the base (left_in_review.blood)
-        cmd.accept.left_in_review.mark(repo, id, bp.json.s(accepted, "id"))?
-        return .Some("$id left in review")
-    }
-    if status == "working" && cmd.host.Agent.of(t).alive()? {
-        return .Some(tell_to_rebase(t, accepted, base_ref, touched)?)
-    }
-    if !bp.task.worker_idle(t) {
-        // mid-turn: on a prompt, or failed
-        let who = if status == "needs" { "the person" } else { "its coordinator" }
-        return .Some("$id waiting on $who, not rebased")
-    }
-    if !is_clean(wt)? { return .Some("$id has uncommitted changes, not rebased") }
-    .Some(rebase_task(repo, mut t, bp.json.s(accepted, "id"), base_ref)?)
-}
-
-/// Is head on top of base_ref?
-priv fn on_top(dir: str, base_ref: str, head: str) -> bool needs { bp.Sys } fails { bp.Fail } {
-    bp.proc.git(dir, ["merge-base", "--is-ancestor", base_ref.clone(), head.clone()], false)?.ok()
-}
-
-priv fn is_clean(wt: str) -> bool needs { bp.Sys } fails { bp.Fail } {
-    bp.text.strip(bp.proc.git(wt, ["status", "--porcelain"], true)?.stdout).is_empty()
-}
-
-/// Resolve each file keeping both sides; false at the first that isn't a trivial conflict.
-priv fn all_kept(wt: str, files: [str]) -> bool needs { bp.Sys } {
-    for f in files {
-        if !keep_both_sides(wt, f) { return false }
-    }
-    true
-}
-
-/// `git rebase --continue`, taking each commit's message as it is: whether it went through.
-priv fn go_on(wt: str) -> bool needs { bp.Sys } fails { bp.Fail } {
-    let c = std.sys.command("git")
-    for a in ["-C", wt.clone(), "rebase", "--continue"] { std.sys.arg(mut c, a) }
-    c.env = .Some(bp.child_env_with(["GIT_EDITOR=true"]))
-    try {
-        let _ = std.sys.Process.run(c)?
-        true
-    } catch {
-        std.sys.Nonzero { .. } => false,
-        std.sys.IoError { kind, path } => fail bp.io(std.sys.IoError { kind, path }),
-    }
-}
-
-priv fn sorted(move xs: Vec<str>) -> Vec<str> {
-    xs.sort()
-    xs.dedup()
-    xs
-}
-
-/// The names a git command lists (git_names.names), in order; none when git fails.
-priv fn names(wt: str, args: [str]) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
-    sorted(cmd.git_names.names(wt, args)? ?? [])
-}
-
-/// The files a rebase stopped with unmerged, exactly as named.
-priv fn unmerged(wt: str) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
-    cmd.git_names.names(wt, ["diff", "--name-only", "--diff-filter=U"])? ?? []
-}
-
-/// What's in both a and b, in a's order.
-priv fn in_both(a: [str], b: Vec<str>) -> Vec<str> {
-    let out: Vec<str> = []
-    for x in a {
-        if b.contains(x) { out.push(x.clone()) }
-    }
-    out
-}
-
-/// Whether a working task's work meets the accepted change (the files in touched;
-/// None: whatever its base gained since the task branched off).
-priv fn rebase_need(
-    wt: str,
-    base_ref: str,
-    touched: Option<Vec<str>>,
-) -> Need needs { bp.Sys } fails { bp.Fail } {
-    let changed = if touched is .Some(t) {
-        t.clone()
-    } else {
-        names(wt, ["diff", "--name-only", "--no-renames", "HEAD...$base_ref"])?
-    }
-    let committed = names(wt, ["diff", "--name-only", "--no-renames", "$base_ref...HEAD"])?
-    let uncommitted = names(wt, ["diff", "--name-only", "--no-renames", "HEAD"])?
-    for f in names(wt, ["ls-files", "--others", "--exclude-standard"])? { uncommitted.push(f.clone()) }
-    let conflicts: Vec<str> = []
-    let in_committed = in_both(changed, committed)
-    if !in_committed.is_empty() {
-        // when it can't tell: say so to the worker rather than guess
-        conflicts = merge_conflicts(wt, base_ref, "HEAD")? ?? in_committed.clone()
-    }
-    let in_uncommitted = in_both(changed, uncommitted)
-    conflict_or(conflicts, in_committed.is_empty() && in_uncommitted.is_empty(), in_uncommitted)
-}
-
-/// The files a merge of head into base_ref would conflict in (a trial merge, `git
-/// merge-tree`, which writes nothing); empty when it merges cleanly, None when git
-/// couldn't tell.
-priv fn merge_conflicts(dir: str, base_ref: str, head: str) -> Option<Vec<str>> needs { bp.Sys } fails { bp.Fail } {
-    let args: Vec<str> = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z"]
-    args.push(base_ref.clone())
-    args.push(head.clone())
-    let p = bp.proc.git(dir, args, false)?
-    if p.code == 0 { return .Some([]) }
-    if p.code != 1 { return .None }
-    // the tree, then the conflicted files
-    let out: Vec<str> = []
-    let listed = cmd.git_names.names_of(p.stdout)
-    for i in 1..std.num.max(listed.len(), 1) { out.push(listed[i].clone()) }
-    .Some(out)
-}
-
-/// A working task: type into its pane that the base moved, only when that meets its
-/// work (a conflict, or uncommitted changes in the files the accepted change touched).
-priv fn tell_to_rebase(
-    t: [bp.json.Field],
-    accepted: [bp.json.Field],
-    base_ref: str,
-    touched: Option<Vec<str>>,
-) -> str needs { bp.Sys } fails { bp.Fail } {
-    let id = bp.json.s(t, "id")
-    let need = rebase_need(bp.json.s(t, "worktree"), base_ref, touched)?
-    let said = match need {
-        .Alone(why) => return "$id left alone ($why)",
-        .Conflict(files) => "conflicts in ${cmd.git_names.listed(files)}",
-        .Uncommitted(files) => "uncommitted changes in ${cmd.git_names.listed(files)}",
-    }
-    let base = bp.json.py_str(bp.json.cloned(t, "base"))
-    let msg = told(base, accepted, need, base_ref)
-    cmd.host.Agent.of(t).send(bp.marks.from_bullpen(msg))?
-    "$id told to rebase ($said)"
-}
-
-/// Note on the task's review the files a rebase conflicted in (adding to any noted
-/// before), and keep the conflicts as git showed them, for a rebase check.
-priv fn save_conflicts(
-    repo: bp.repo.Repo,
-    mut t: Vec<bp.json.Field>,
-    files: [str],
-    shown: str,
-) needs { bp.Sys } fails { bp.Fail } {
-    let f = "${repo.dir}/briefs/${bp.json.s(t, "id")}.rebase-conflicts.diff"
-    if bp.json.obj(t, "review").is_empty() { return }
-    let conflict: Vec<str> = []
-    if bp.json.list(bp.json.obj(t, "review"), "conflict") is .Some(items) {
-        for v in items { conflict.push(bp.json.py_str(v)) }
-    }
-    for x in files { conflict.push(x.clone()) }
-    note_on_review(mut t, "conflict", bp.json.of_strs(sorted(move conflict)))
-    let text: str = ""
-    if bp.json.yes(bp.json.obj(t, "review"), "conflict_diff") && bp.files.is_file(f) {
-        text = bp.files.read(f)? ?? ""
-    }
-    text.push(shown)
-    bp.files.write(f, text)?
-    note_on_review(mut t, "conflict_diff", .Str(f))
-}
-
-priv fn note_on_review(mut t: Vec<bp.json.Field>, key: str, move v: bp.json.Value) {
-    let r = bp.json.take_obj(mut t, "review") ?? []
-    bp.json.set(mut r, key, v)
-    bp.json.set(mut t, "review", .Dict(r))
-}
-
-/// A conflict marker line (`^(<{7}|\|{7}|={7}|>{7})( |$)`): its first character.
-priv fn marker(line: str) -> Option<u8> {
-    if line.len() < 7 { return .None }
-    let c = line.byte(0)
-    if c != '<' && c != '|' && c != '=' && c != '>' { return .None }
-    let n: u64 = 0
-    while n < line.len() && line.byte(n) == c { n += 1 }
-    if n != 7 || (line.len() > 7 && line.byte(7) != ' ') { return .None }
-    .Some(c)
-}
-
-/// str.splitlines(keepends=True).
-priv fn lines_with_ends(text: str) -> Vec<str> {
-    let out: Vec<str> = []
-    let at: u64 = 0
-    for line in bp.text.splitlines(text) {
-        let end = at + line.len()
-        let brk: u64 = if end >= text.len() {
-            0
-        } else if text[end..].starts_with("\r\n") {
-            2
-        } else {
-            std.text.decode_char(text, end).len
-        }
-        out.push(text[at..end + brk].clone())
-        at = end + brk
-    }
-    out
-}
-
-/// Resolve a trivial conflict mid-rebase: in a doc or test file that both sides changed,
-/// every conflict is lines both sides added at the same place (nothing in the base
-/// between them). Writes the file with the base's lines, then the task's, and returns
-/// true; returns false, leaving it be, for anything else.
-priv fn keep_both_sides(wt: str, path: str) -> bool needs { bp.Sys } {
-    let name: view str = path[(path.rfind("/") ?? { return kept(wt, path, path) }) + 1..]
-    kept(wt, path, name)
-}
-
-priv fn kept(wt: str, path: str, name: str) -> bool needs { bp.Sys } {
-    let test_file = path.starts_with("tests/") || path.contains("/tests/") || name.starts_with("test_")
-    if !(cmd.review.is_doc(path) || test_file) { return false }
-    let staged = bp.proc.git(wt, ["ls-files", "-u", "-z", "--", path.clone()], true) ?? { return false }
-    let stages: Vec<str> = []
-    for row in cmd.git_names.names_of(staged.stdout) {
-        let words = bp.text.split(row)
-        if words.len() > 2 { stages.push(words[2].to_owned()) }
-    }
-    if sorted(move stages) != ["1", "2", "3"] { return false } // added on both sides, deleted on one, ...
-    let out = bp.proc.git(wt, ["checkout", "--conflict=diff3", "--", path.clone()], false) ?? { return false }
-    if !out.ok() { return false }
-    let file = "$wt/$path"
-    let bytes = std.sys.Fs.read(file) ?? { return false }
-    if !bytes.view_of().is_valid_utf8() { return false }
-    let .Some(resolved) = both_sides(bp.proc.text(bytes)) else { return false }
-    (try bp.files.write(file, resolved)) is .Ok(_)
-}
-
-/// Which part of a conflict a line is in.
-@derive(Copy, Eq)
-enum Part {
-    Outside
-    Ours
-    Base
-    Theirs
-}
-
-/// The task's branch doesn't rebase onto the moved base: it's left as it was, and the
-/// conflict goes to its worker, like review findings do.
-priv fn rebase_conflict(
-    repo: bp.repo.Repo,
-    mut t: Vec<bp.json.Field>,
-    by: str,
-    base_ref: str,
-    files: [str],
-    shown: str,
-) -> str needs { bp.Sys } fails { bp.Fail } {
-    let id = bp.json.s(t, "id").to_owned()
-    let were = if by.contains(" and ") { "were" } else { "was" }
-    let base = bp.json.py_str(bp.json.cloned(t, "base"))
-    let why = "$base moved ($by $were accepted) and your branch doesn't rebase cleanly onto it"
-    let at = names_of(files)
-    if send_back_conflict(repo, mut t, why, base_ref, files, shown)? is .Some(failed) {
-        // left where it was
-        let line = "$id conflicts in $at, but the message didn't reach its worker ($failed): "
-        return "$line`bullpen tell $id` it to rebase onto $base_ref and fix them"
-    }
-    "$id conflicts in $at, sent back"
-}
+pub fn stale_line(t: [bp.json.Field], files: [str]) -> str { bp.todo("accept.rebase.stale_line") }

@@ -18,26 +18,87 @@ pub const LABEL: str = "bullpen: chief"
 pub const ROLE: str = "chief"
 pub const FROM_CHIEF: str = "Chief: "
 
-pub fn cmd_chief(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.cmd_chief") }
+pub fn cmd_chief(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    if !argv.is_empty() {
+        let rest: Vec<str> = argv.view_of()[1..].to_vec()
+        match argv[0] {
+            "up" => return cmd.chief.start.cmd_up(rest)?,
+            "tell" => return cmd.chief.tell.cmd_tell(rest)?,
+            "guide" => return cmd.chief.guide.cmd_guide(rest)?,
+            "news" => return cmd.news.chief.cmd_news(rest)?,
+            "asks" => return cmd.chief.asks.cmd_asks(rest)?,
+            "yes" => return cmd.chief.asks.cmd_yes(rest)?,
+            "no" => return cmd.chief.asks.cmd_no(rest)?,
+            "log" => return cmd.chief.log.cmd_log(rest)?,
+            "hold" => return cmd.chief.hold.cmd_hold(rest)?,
+            "replies" => return cmd.chief.replies.cmd_replies(rest)?,
+            _ => {},
+        }
+    }
+    let _ = cmd.args.Args.parse("chief", argv, options())?
+    let (rec, made) = cmd.chief.start.up()?
+    let block = bp.json.s(rec, "block").to_owned()
+    cmd.rex.rex_focus(bp.json.s(rec, "session"), block)?
+    bp.println("the chief ${if made { "started" } else { "focused" }}: $block")
+    if made { cmd.chief.start.say_unasked(rec) }
+    0
+}
 
-pub fn folder() -> str needs { bp.Sys } { bp.todo("chief.folder") }
+pub fn folder() -> str needs { bp.Sys } { "${bp.paths.state()}/chief" }
 
-pub fn record() -> Vec<bp.json.Field> needs { bp.Sys } { bp.todo("chief.record") }
+pub fn record() -> Vec<bp.json.Field> needs { bp.Sys } { cmd.news.wake.read_or_empty(record_path()) }
 
-pub fn save(rec: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.save") }
+pub fn save(rec: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    let _ = try bp.files.make_dirs(bp.paths.state())
+    let path = record_path()
+    let done = try bp.files.write(path, "${bp.json.dumps_obj(rec)}\n")
+    if done is .Err(e) { fail bp.said("can't write $path: $e") }
+}
 
-pub fn running() -> Option<Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.running") }
+pub fn running() -> Option<Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } {
+    let rec = record()
+    if cmd.rex.alive(bp.json.s(rec, "session"), bp.json.s(rec, "block"))? { .Some(rec) } else { .None }
+}
 
 pub fn running_or_closed() -> Option<Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("chief.running_or_closed")
+    let rec = record()
+    if cmd.rex.still_running(bp.json.s(rec, "session"), bp.json.s(rec, "block"), LABEL)? { .Some(rec) } else { .None }
 }
 
-pub fn runs() -> bool needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.runs") }
+pub fn runs() -> bool needs { bp.Sys } fails { bp.Fail } { ever() && running()? is .Some(_) }
 
-pub fn started_here() -> bool needs { bp.Sys } { bp.todo("chief.started_here") }
+pub fn started_here() -> bool needs { bp.Sys } { bp.files.exists(record_path()) }
 
 pub fn hear(repo: bp.repo.Repo, about: str, kind: cmd.news.kind.Kind, line: str) needs { bp.Sys } {
-    bp.todo("chief.hear")
+    let told = try cmd.news.chief.for_the_chief(repo, about, kind, line, [])
+    if told is .Err(e) { std.sys.Stdio.eprintln("bullpen: the chief wasn't told ($e): $line") }
 }
 
-pub fn ever() -> bool needs { bp.Sys } { bp.todo("chief.ever") }
+pub fn ever() -> bool needs { bp.Sys } { started_here() || bp.files.exists("${bp.paths.default_state()}/chief.json") }
+
+priv fn record_path() -> str needs { bp.Sys } { "${bp.paths.state()}/chief.json" }
+
+/// Its subcommands, each run by `cmd_chief`.
+priv const SUBCOMMANDS: [str; 10] = [
+    "up", "tell", "guide", "news", "asks", "yes", "no", "log", "hold", "replies",
+]
+
+priv fn options() -> Vec<cmd.args.Arg> {
+    let command = cmd.args.pos(
+        "command",
+        .Maybe,
+        "up: start it without going there (--here: make the agent in this pane the chief); tell: type a message to "
+            .concat("it; guide: print its guide; news: its news, in its own pane; asks, yes A3, no A3: the acts it asks ")
+            .concat("you first about, and your answer; log: what it did and asked; hold (--release): stop its acts, ")
+            .concat("and let them go again; replies (R3): what the coordinators answered it"),
+    )
+    [
+        command.choices(SUBCOMMANDS),
+        cmd.args.value(
+            "--from",
+            "BLOCK",
+            "the pane the key was pressed in (lua/keys.lua passes it; not needed)",
+        ),
+        cmd.args.value("--session", "SESSION", "the session the key was pressed in (not needed)"),
+    ]
+}

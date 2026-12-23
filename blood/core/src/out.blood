@@ -19,3 +19,8 @@ pub fn println(line: str) needs { bp.Sys } { print("$line\n") }
 pub fn wrote(line: str) -> bool needs { bp.Sys } {
     try { std.sys.Stdio.write_out("$line\n")?; true } catch { _ => false }
 }
+
+/// `wrote`, on stderr.
+pub fn wrote_err(line: str) -> bool needs { bp.Sys } {
+    try { std.sys.Stdio.write_err_bytes("$line\n")?; true } catch { _ => false }
+}

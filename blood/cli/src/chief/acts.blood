@@ -87,3 +87,9 @@ pub fn refuse(doing: str) fails { bp.Fail } {
         .concat("their coordinators with `bullpen say --repo REPO`, and acts only on what waits on the person ($its), ")
         .concat("on the person's word"))
 }
+
+pub fn check(name: str, argv: [str]) needs { bp.Sys } fails { bp.Fail } {
+    if name.starts_with("_") || may(name, argv) || is_act(name) || !cmd.persons.chief_here() { return }
+    cmd.chief.gate.refused_outright(name, argv, NOT_ITS)
+    refuse("running `bullpen $name`")?
+}

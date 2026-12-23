@@ -54,7 +54,38 @@ pub fn news(
     text: str,
     move o: Opts,
 ) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("news.news")
+    let line = bp.marks.from_bullpen(bp.text.squash(text))
+    let Opts { everyone, skip, typed, to, more } = move o
+    let waits = false
+    if to.is_empty() {
+        let (all, none) = news_to(repo, task, everyone)?
+        to = all
+        waits = none
+    }
+    let chiefs = cmd.chief.word.is_chiefs(task)
+    let chief_alone = false
+    if !skip.is_empty() && to.contains(skip) {
+        to.retain { c => c != skip }
+        if to.is_empty() && !(chiefs && cmd.news.chief.started_here()) {
+            return // only the coordinator that did it would hear it
+        }
+        chief_alone = to.is_empty()
+    }
+    bp.files.make_dirs(repo.dir)?
+    let nobody: Vec<str> = []
+    cmd.news.wake.before_logged(repo, if waits || chief_alone { nobody } else { to.clone() })?
+    if chief_alone { to = [cmd.chief.ROLE] }
+    let whom = if to.is_empty() { "" } else { " [${std.text.join(to, ",")}]" }
+    let record = "${bp.timeutil.iso_now()}$whom ${bp.json.s(task, "id")} ${kind.event()}: $line\n"
+    for l in more { record.push("\t$l\n") }
+    bp.files.append("${repo.dir}/news.log", record)?
+    cmd.news.wake.after_logged(repo, kind, cmd.chief.word.column(kind, chiefs, text))?
+    if cmd.news.wake.typed(repo) && !chief_alone {
+        let message = if typed.is_empty() { line } else { bp.text.squash(typed) }
+        for l in more { message.push("$LINE_BREAK${bp.marks.with_margin(l)}") }
+        if waits { to = [] }
+        type_news(repo, message, to)?
+    }
 }
 
 pub fn say(
@@ -63,7 +94,7 @@ pub fn say(
     kind: cmd.news.kind.Kind,
     text: str,
 ) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("news.say")
+    news(repo, task, kind, text, Opts {})?
 }
 
 /// (IDs, waits): the coordinators a line of news is for, those who see to the task
@@ -74,7 +105,17 @@ pub fn news_to(
     task: [bp.json.Field],
     everyone: bool,
 ) -> (Vec<str>, bool) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("news.news_to")
+    let to: Vec<str> = []
+    if everyone {
+        for c in cmd.coordinators.coordinators(repo) {
+            if cmd.coordinators.alive(.Some(c))? { to.push(bp.json.s(c, "id").to_owned()) }
+        }
+    } else {
+        for c in cmd.coordinators.sees_to(repo, task)? { to.push(bp.json.s(c, "id").to_owned()) }
+    }
+    let waits = to.is_empty()
+    if waits { to = ids(repo) }
+    (to, waits)
 }
 
 /// The news that the task is ready: `BP-3 is ready: <title> (<facts>)<then>`, the title
@@ -88,11 +129,48 @@ pub fn ready_news(
     then: str,
     again: bool,
 ) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("news.ready_news")
+    let wt = bp.json.s(t, "worktree").to_owned()
+    let base: Option<str> = .None
+    if !wt.is_empty() && bp.files.is_dir(wt) {
+        base = bp.proc.merge_base(wt, cmd.modes.task_base_ref(repo, t)?)?
+    }
+    let said = ""
+    if again || bp.json.has(t, "ready_told") {
+        let moved = bp.json.yes(t, "ready_told") && base is .Some(b) && !(bp.json.get(t, "ready_told") is .Some(.Str(was)) && was == b)
+        said = if moved { " again after a rebase" } else { " again" }
+    }
+    bp.json.set(mut t, "ready_told", .Str(base ?? ""))
+    try { bp.json.write_obj(repo.task_path(bp.json.s(t, "id")), t)? } catch { e => fail bp.io(e) }
+    let known: Vec<str> = []
+    for f in facts {
+        if !f.is_empty() { known.push(f.clone()) }
+    }
+    let text = "${bp.json.s(t, "id")} is ready$said: ${bp.json.s(t, "title")}"
+    if !known.is_empty() { text.push(" (${std.text.join(known, ", ")})") }
+    text.push(then)
+    if bp.risk.shown(t) is .Some(risk) { text.push("; ${bp.risk.label(risk.0, risk.1)}") }
+    if last_news(repo, bp.json.s(t, "id")) is .Some(last) {
+        if last == bp.marks.from_bullpen(bp.text.squash(text)) { return }
+    }
+    say(repo, t, .Ready, text)?
 }
 
 /// The last line of news about task tid, what it said as it was logged, or None.
-pub fn last_news(repo: bp.repo.Repo, tid: str) -> Option<str> needs { bp.Sys } { bp.todo("news.last_news") }
+pub fn last_news(repo: bp.repo.Repo, tid: str) -> Option<str> needs { bp.Sys } {
+    let log = "${repo.dir}/news.log"
+    let size = bp.files.size(log) ?? { return .None }
+    let data = try { bp.files.read_part(log, if size > TAIL { size - TAIL } else { 0 }, std.u64.MAX)? } catch {
+        _ => return .None,
+    }
+    let text = std.text.from_utf8_lossy(data.view_of())
+    let lines = bp.text.splitlines(text)
+    let i = lines.len()
+    while i > 0 {
+        i -= 1
+        if cmd.news.record.parse(lines[i]) is .Some(r) && r.task == tid { return .Some(r.said.clone()) }
+    }
+    .None
+}
 
 /// News of something the person may have done elsewhere (the board, a shell). The
 /// coordinator whose pane ran it isn't told: it would only repeat what it just ran.
@@ -102,7 +180,8 @@ pub fn tell_coordinator(
     kind: cmd.news.kind.Kind,
     text: str,
 ) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("news.tell_coordinator")
+    let skip = calling(repo) ?? ""
+    news(repo, task, kind, text, Opts { skip })?
 }
 
 /// News that the task was accepted, not by auto-accept: it wakes the coordinators who see
@@ -110,60 +189,475 @@ pub fn tell_coordinator(
 /// When that one alone would hear it, with news by wake, its line rides along with the
 /// next that wakes. One record either way: `news --recent` shows an accept once.
 pub fn accepted_news(repo: bp.repo.Repo, task: [bp.json.Field], text: str) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("news.accepted_news")
+    let me = calling(repo)
+    let (to, _) = news_to(repo, task, false)?
+    if cmd.news.wake.by_waiter(repo) && me is .Some(id) {
+        let alone = true
+        for c in to { alone = alone && c == id }
+        if alone { return say(repo, task, .Accepted, text)? }
+    }
+    tell_coordinator(repo, task, .AcceptedElsewhere, text)?
 }
 
 /// The command a coordinator follows its news with (its guide and `up` name it).
-pub fn follow_cmd() -> str needs { bp.Sys } { bp.todo("news.follow_cmd") }
+pub fn follow_cmd() -> str needs { bp.Sys } {
+    bp.text.shell_join(cmd.rex.with_state([bp.paths.self_bin(), "news", "--follow"]))
+}
 
-pub fn news_mode_line(repo: bp.repo.Repo) -> str needs { bp.Sys } { bp.todo("news.news_mode_line") }
+pub fn news_mode_line(repo: bp.repo.Repo) -> str needs { bp.Sys } {
+    if repo.cfg_str("news") == "monitor" {
+        return "news: by monitor. Nothing is typed: the coordinator must run the Monitor tool on `${follow_cmd()}` "
+            .concat("(its guide says how).")
+    }
+    if cmd.news.wake.by_waiter(repo) {
+        if cmd.news.hook.waits(repo) {
+            let wait = cmd.news.agy.wait_command()
+            return "news: by wake. Nothing is typed: a hook in ${cmd.news.hook.file(repo)} keeps `$wait` armed in the "
+                .concat("background so news wakes the coordinator.")
+        }
+        return "news: by wake. Nothing is typed and the coordinator starts nothing: a hook in ${cmd.news.hook.FILE} "
+            .concat("parks a waiter each time its turn ends, which wakes it with the news.")
+    }
+    if cmd.news.hook.waits(repo) && cmd.news.hook.kind(repo) is .Some(k) {
+        return "news: typed into the coordinator's pane (`bullpen config --news wake`: a hook in ${k.title()} keeps a "
+            .concat("background wait for it instead, with nothing typed).")
+    }
+    "news: typed into the coordinator's pane (`bullpen config --news wake`: a hook in Claude Code wakes the "
+        .concat("coordinator instead, with nothing typed).")
+}
 
 /// Path.touch(): make the file, or update its time when it is there.
-pub fn touch(path: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("news.touch") }
+pub fn touch(path: str) needs { bp.Sys } fails { bp.Fail } { bp.files.touch(path)? }
 
-/// Typed news waiting for coordinator cid. Without one: news that came while no
+/// Typed news waiting for coordinator cid. With "": news that came while no
 /// coordinator was alive (or there was none), for every one alive when it's typed.
-pub fn outbox_path(repo: bp.repo.Repo, cid: Option<str>) -> str { bp.todo("news.outbox_path") }
+pub fn outbox_path(repo: bp.repo.Repo, cid: str) -> str {
+    if cid.is_empty() { "${repo.dir}/outbox.txt" } else { "${repo.dir}/outbox-${bp.paths.safe(cid)}.txt" }
+}
 
 /// The outboxes in a repo's state folder, in order (glob outbox*.txt, sorted).
-pub fn outboxes(dir: str) -> Vec<str> needs { bp.Sys } { bp.todo("news.outboxes") }
+pub fn outboxes(dir: str) -> Vec<str> needs { bp.Sys } {
+    let out: Vec<str> = []
+    let entries = try { std.sys.Fs.list(dir)? } catch { _ => return out }
+    for e in entries {
+        let n: view str = e.name
+        if n.starts_with("outbox") && n.ends_with(".txt") && n.len() >= "outbox.txt".len() { out.push("$dir/$n") }
+    }
+    out
+}
 
 /// Type a line into these coordinators' prompts, now or once their input is empty.
 pub fn type_news(repo: bp.repo.Repo, line: str, to: [str]) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("news.type_news")
+    bp.files.make_dirs(repo.dir)?
+    if to.is_empty() { bp.files.append(outbox_path(repo, ""), "$line\n")? }
+    for cid in to { bp.files.append(outbox_path(repo, cid), "$line\n")? }
+    deliver_or_leave_to_watcher(repo)?
 }
 
-pub fn watcher_retry_path() -> str needs { bp.Sys } { bp.todo("news.watcher_retry_path") }
+pub fn watcher_retry_path() -> str needs { bp.Sys } { "${bp.paths.state()}/outbox" }
 
 pub fn deliver_or_leave_to_watcher(repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("news.deliver_or_leave_to_watcher")
+    let delivered = try deliver(repo)
+    if !(delivered is .Ok(true)) { touch(watcher_retry_path())? }
+    if delivered is .Err(e) { fail e.clone() }
 }
 
 /// Type each coordinator's waiting news into its pane, oldest first; a gone one's goes to
 /// the live ones. One delivery at a time per repo (docs/news.md). False if some has to
 /// wait: another delivery is under way, no coordinator is live, or the person is typing.
-pub fn deliver(repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fail } { bp.todo("news.deliver") }
+pub fn deliver(repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fail } {
+    if outboxes(repo.dir).is_empty() { return true }
+    let one_at_a_time = try { bp.lock.try_lock(delivery_lock(repo))? } catch { e => fail bp.io(e) }
+    match move one_at_a_time {
+        .Some(held) => {
+            defer bp.lock.release(move held)
+            deliver_alone(repo)?
+        },
+        .None => false,
+    }
+}
 
-pub fn delivery_lock(repo: bp.repo.Repo) -> str { bp.todo("news.delivery_lock") }
+pub fn delivery_lock(repo: bp.repo.Repo) -> str { "${repo.dir}/deliver.lock" }
 
 /// Is something half-typed in the input of the Claude Code on this captured screen (in
 /// colour)? Typing news there would send it along (the Rex host's `holds`). Faint text
 /// there is Claude Code's suggestion or placeholder, not the person's: a suggestion can
 /// show for as long as the pane is idle, so it mustn't hold news. An input in shell mode is
 /// one, even when it's empty.
-pub fn draft_in(screen: str) -> bool { bp.todo("news.draft_in") }
+pub fn draft_in(screen: str) -> bool {
+    cmd.screen.queue.in_shell_mode(screen) || input_in(screen) is .Some(i) && !i.typed.is_empty()
+}
 
 /// The message Claude Code suggests in the empty input on this captured screen (in colour):
 /// the faint text there, when its ❯ isn't faint too (it is while the agent works) and the
 /// box is that one line. One cut short (a pane too narrow for it, its end a …) isn't one.
-pub fn suggestion_in(screen: str) -> Option<str> { bp.todo("news.suggestion_in") }
+pub fn suggestion_in(screen: str) -> Option<str> {
+    let i = input_in(screen) ?? { return .None }
+    if !i.typed.is_empty() || !i.ready || !i.one_line || i.faint.is_empty() || i.faint.ends_with("…") { return .None }
+    for p in PLACEHOLDERS {
+        if i.faint.starts_with(p) { return .None }
+    }
+    .Some(i.faint)
+}
 
 /// What's typed in Claude Code's input box on this captured screen (in colour), a line each.
-pub fn typed_in(screen: str) -> Option<str> { bp.todo("news.typed_in") }
+pub fn typed_in(screen: str) -> Option<str> {
+    let i = input_in(screen) ?? { return .None }
+    let text = i.typed
+    for row in i.typed_below_down_to_its_rule { text.push("\n$row") }
+    .Some(bp.text.strip(text).to_owned())
+}
 
 /// One line of a `rex capture --format=vt` screen in pieces, each with its style. A style
 /// carries on from line to line until reset, so the state is shared: pass the lines of one
 /// capture in order.
-pub fn styled_line(raw: str, mut style: Style) -> Vec<(str, Style)> { bp.todo("news.styled_line") }
+pub fn styled_line(raw: str, mut style: Style) -> Vec<(str, Style)> {
+    let out: Vec<(str, Style)> = []
+    let pos: u64 = 0
+    let i: u64 = 0
+    while i < raw.len() {
+        if raw.byte(i) != ESC {
+            i += 1
+            continue
+        }
+        let (n, esc) = vt_esc(raw[i..]) ?? {
+            i += 1
+            continue
+        }
+        if i > pos { out.push((raw[pos..i].clone(), style)) }
+        pos = i + n
+        i = pos
+        match esc {
+            .Sgr(params) => style = sgr_style(params, style),
+            .Forward(digits) => {
+                // cursor forward: a gap
+                let gap: u64 = if digits.is_empty() { 1 } else { std.num.parse_u64(digits) ?? 0 }
+                if gap > 0 { out.push((std.text.repeat(" ", gap), style)) }
+            },
+            .Other => {},
+        }
+    }
+    let rest = raw[pos..].clone()
+    if rest.contains("\r") { rest = std.text.replace(rest, "\r", "") }
+    if !rest.is_empty() { out.push((rest, style)) }
+    out
+}
 
-pub fn sgr_style(params: str, style: Style) -> Style { bp.todo("news.sgr_style") }
+pub fn sgr_style(params: str, style: Style) -> Style {
+    let now = style
+    let ps: Vec<str> = if params.is_empty() { ["0"] } else { std.text.split(params.clone(), ";") }
+    let i: u64 = 0
+    while i < ps.len() {
+        let whole: view str = ps[i]
+        let colon = whole.find(":") ?? whole.len()
+        let p: view str = whole[..colon]
+        let alone = colon == whole.len()
+        match p {
+            "" | "0" => now = Style {},
+            "2" => now.faint = true,
+            "22" => now.faint = false,
+            "7" => now.reversed = true,
+            "27" => now.reversed = false,
+            "38" => now.colour = if alone { colour(ps, i + 1) } else { .None },
+            "39" => now.colour = .None,
+            "49" => now.background = false,
+            "48" => now.background = true,
+            _ => {
+                let n = u8_of(p) ?? 0
+                if n >= 30 && n <= 37 { now.colour = .Some(.Of(n - 30)) }
+                if n >= 90 && n <= 97 { now.colour = .Some(.Of(n - 82)) }
+                if n >= 40 && n <= 47 || n >= 100 && n <= 107 { now.background = true }
+            },
+        }
+        if alone && i + 1 < ps.len() && (p == "38" || p == "48" || p == "58") {
+            i += match ps[i + 1] {
+                "5" => 2,
+                "2" => 4,
+                _ => 1,
+            }
+        }
+        i += 1
+    }
+    now
+}
+
+/// The IDs of the repo's coordinators, oldest first.
+pub fn ids(repo: bp.repo.Repo) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in cmd.coordinators.coordinators(repo) { out.push(bp.json.s(c, "id").to_owned()) }
+    out
+}
+
+/// The ID of the coordinator whose pane runs this; None anywhere else.
+priv fn calling(repo: bp.repo.Repo) -> Option<str> needs { bp.Sys } {
+    let c = cmd.coordinators.calling_coordinator(repo) ?? { return .None }
+    .Some(bp.json.s(c, "id").to_owned())
+}
+
+/// How much of the log's end `last_news` reads.
+priv const TAIL: u64 = 65536
+
+/// An outbox's lines, taken out of it.
+pub fn take_lines(path: str) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    let text = bp.files.read(path)? ?? ""
+    let out: Vec<str> = []
+    for l in bp.text.splitlines(text) { out.push(l.to_owned()) }
+    bp.files.remove(path)?
+    out
+}
+
+pub fn add_lines(path: str, lines: [str]) needs { bp.Sys } fails { bp.Fail } {
+    if lines.is_empty() { return }
+    let text = ""
+    for l in lines { text.push("$l\n") }
+    bp.files.append(path, text)?
+}
+
+/// An outbox's lines but those whose Enter failed (enter.blood), taken out of it.
+priv fn take_unsent(path: str) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    let lines = take_lines(path)?
+    lines.retain { l => cmd.news.enter.unentered(l) is .None }
+    lines
+}
+
+priv fn deliver_alone(repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let files = outboxes(repo.dir)
+    if files.is_empty() { return true }
+    let live: Vec<Vec<bp.json.Field>> = []
+    for c in cmd.coordinators.coordinators(repo) {
+        if cmd.coordinators.alive(.Some(c))? { live.push(c.clone()) }
+    }
+    if live.is_empty() { return false }
+    for path in files {
+        if to_a_live_one(path, live) { continue }
+        let lines = take_unsent(path)?
+        for c in live { add_lines(outbox_path(repo, bp.json.s(c, "id")), lines)? }
+    }
+    let done = true
+    for c in live {
+        let path = outbox_path(repo, bp.json.s(c, "id"))
+        if !bp.files.exists(path) { continue }
+        let agent = cmd.host.Agent.of(c)
+        if cmd.news.enter.line_still_waits_on_enter(agent, path)? || agent.holds()? is .Some(_) {
+            done = false
+            continue
+        }
+        if !type_all(agent, path, take_unsent(path)?)? { done = false }
+    }
+    done
+}
+
+/// Is the outbox at path that of one of these coordinators?
+priv fn to_a_live_one(path: str, live: [Vec<bp.json.Field>]) -> bool {
+    let name = std.path.file_name(path) ?? ""
+    if name == "outbox.txt" { return false }
+    let cid: view str = name["outbox-".len()..name.len() - ".txt".len()]
+    for c in live {
+        if bp.json.s(c, "id") == cid { return true }
+    }
+    false
+}
+
+/// Type these lines, taken out of the outbox at path, oldest first. False when one's Enter failed:
+/// it and those after it are back in the outbox, before any that came meanwhile.
+priv fn type_all(agent: cmd.host.Agent, path: str, lines: Vec<str>) -> bool needs { bp.Sys } fails { bp.Fail } {
+    for i in 0..lines.len() {
+        let sent = try agent.type_message(std.text.replace(lines[i], LINE_BREAK, "\n"))
+        match sent {
+            .Ok(.Entered) => {},
+            .Ok(.NotEntered(_)) => {
+                let came_meanwhile = take_lines(path)?
+                let left: Vec<str> = [cmd.news.enter.mark(lines[i])]
+                for j in i + 1..lines.len() { left.push(lines[j].clone()) }
+                left.append_move(move came_meanwhile)
+                add_lines(path, left)?
+                return false
+            },
+            .Err(e) => {
+                add_lines(path, lines.view_of()[i..])?
+                fail e.clone()
+            },
+        }
+    }
+    true
+}
+
+/// What Claude Code puts in an empty input that is no suggestion, by how it starts: a new
+/// session's example, queued messages, a message taken back, a teammate's view, what to do
+/// after an error, and the first screen's (2.1.333).
+priv const PLACEHOLDERS: [str; 9] = [
+    "Try \"",
+    "Press up to ",
+    "Press Enter to edit ",
+    "Taking your message back",
+    "Message @",
+    "Resend your message to try again",
+    "Once fixed, resend your message",
+    "Run /rewind to go back",
+    "Describe something to build, change, or fix",
+]
+
+/// Claude Code's input box on a captured screen.
+priv struct Input {
+    /// what's typed on its first line
+    typed: str = ""
+    typed_below_down_to_its_rule: Vec<str> = []
+    /// the faint text there
+    faint: str = ""
+    /// its ❯ isn't faint
+    ready: bool = false
+    /// it's a line between its two rules (the one above may have the session's name in it)
+    one_line: bool = false
+}
+
+/// A line of the screen: its pieces, and its text without the space around it.
+priv struct Row {
+    pieces: Vec<(str, Style)>
+    text: str
+}
+
+/// The lines of the screen that aren't blank.
+priv fn rows(screen: str) -> Vec<Row> {
+    let style: Style = Style {}
+    let out: Vec<Row> = []
+    for l in bp.text.splitlines(screen) {
+        let pieces = styled_line(l, mut style)
+        let whole = ""
+        for p in pieces { whole.push(p.0) }
+        let text = bp.text.strip(whole).to_owned()
+        if !text.is_empty() { out.push(Row { pieces, text }) }
+    }
+    out
+}
+
+priv fn is_rule(r: Row) -> bool { std.text.replace(r.text, "─", "").is_empty() }
+
+/// The input box: the last line starting ❯ of the last ten that aren't blank.
+priv fn input_in(screen: str) -> Option<Input> {
+    let lines = rows(screen)
+    let from: u64 = if lines.len() > 10 { lines.len() - 10 } else { 0 }
+    let at = lines.len()
+    loop {
+        if at == from { return .None }
+        at -= 1
+        if lines[at].text.starts_with("❯") { break }
+    }
+    let input: Input = Input {}
+    let rule = at + 1
+    while rule < lines.len() && !is_rule(lines[rule]) { rule += 1 }
+    if rule < lines.len() {
+        for i in at + 1..rule { input.typed_below_down_to_its_rule.push(typed_on(lines[i])) }
+    }
+    input.one_line = at > 0 && lines[at - 1].text.ends_with("─") && rule == at + 1 && rule < lines.len()
+    let pieces: Vec<(str, Style)> = []
+    let after = false
+    for p in lines[at].pieces {
+        if after {
+            pieces.push(p.clone())
+            continue
+        }
+        let mark = p.0.find("❯") ?? { continue }
+        after = true
+        input.ready = !p.1.faint
+        pieces.push((p.0[mark + "❯".len()..].clone(), p.1))
+    }
+    let cursor = cursor_on_faint(pieces)
+    for i in 0..pieces.len() {
+        if pieces[i].1.faint || cursor == .Some(i) {
+            input.faint.push(pieces[i].0)
+        } else {
+            input.typed.push(pieces[i].0)
+        }
+    }
+    input.typed = bp.text.strip(input.typed).to_owned()
+    input.faint = bp.text.strip(input.faint).to_owned()
+    .Some(input)
+}
+
+/// What on the line isn't faint, without the space around it.
+priv fn typed_on(r: Row) -> str {
+    let own = ""
+    for p in r.pieces {
+        if !p.1.faint { own.push(p.0) }
+    }
+    bp.text.strip(own).to_owned()
+}
+
+/// The piece that is a cursor drawn on the faint text's first character, which isn't faint itself.
+priv fn cursor_on_faint(pieces: [(str, Style)]) -> Option<u64> {
+    let first: Option<u64> = .None
+    let more = false
+    for i in 0..pieces.len() {
+        if bp.text.strip(pieces[i].0).is_empty() { continue }
+        if first is .None {
+            if !pieces[i].1.reversed || bp.text.len(pieces[i].0) != 1 { return .None }
+            first = .Some(i)
+        } else if pieces[i].1.faint {
+            more = true
+        } else {
+            return .None
+        }
+    }
+    if more { first } else { .None }
+}
+
+/// A number of a colour's, as SGR gives it.
+priv fn u8_of(p: str) -> Option<u8> {
+    let n = std.num.parse_u64(p) ?? { return .None }
+    if n > 255 { .None } else { .Some(n.to_u8()) }
+}
+
+/// The colour an SGR's 38 names, by the numbers after it (from ps[at] on).
+priv fn colour(ps: [str], at: u64) -> Option<Colour> {
+    let ns: Vec<u8> = []
+    for i in at..std.num.min(ps.len(), at + 4) {
+        ns.push(u8_of(ps[i]) ?? { break })
+    }
+    if ns.len() >= 2 && ns[0] == 5 { return .Some(.Of(ns[1])) }
+    if ns.len() == 4 && ns[0] == 2 { return .Some(.Rgb(ns[1], ns[2], ns[3])) }
+    .None
+}
+
+priv const ESC: u8 = 27
+
+/// What vt_esc matched at the start of a string.
+priv enum Esc {
+    /// `\x1b[<params>m`
+    Sgr(str)
+    /// `\x1b[<n>C`
+    Forward(str)
+    Other
+}
+
+/// How many of text's bytes from `at` on are from `lo` to `hi`.
+priv fn span(text: str, at: u64, lo: u8, hi: u8) -> u64 {
+    let i = at
+    while i < text.len() && text.byte(i) >= lo && text.byte(i) <= hi { i += 1 }
+    i - at
+}
+
+/// An escape at the start of text, its length and what it is:
+/// `\x1b\[([0-9;:]*)m|\x1b\[(\d*)C|\x1b\[[0-9;:?<=>]*[ -/]*[@-~]|\x1b[@-_]`,
+/// and what's between ESC ] and its end (a link's address).
+priv fn vt_esc(text: str) -> Option<(u64, Esc)> {
+    if text.len() < 2 || text.byte(0) != ESC { return .None }
+    let c = text.byte(1)
+    if c == '[' {
+        let end = 2 + span(text, 2, '0', ';') // 0 to 9, : and ;
+        if end < text.len() && text.byte(end) == 'm' { return .Some((end + 1, .Sgr(text[2..end].clone()))) }
+        let digits = 2 + span(text, 2, '0', '9')
+        if digits < text.len() && text.byte(digits) == 'C' {
+            return .Some((digits + 1, .Forward(text[2..digits].clone())))
+        }
+        let i = 2 + span(text, 2, '0', '?')
+        i += span(text, i, ' ', '/')
+        if span(text, i, '@', '~') > 0 { return .Some((i + 1, .Other)) }
+    }
+    if c == ']' {
+        let bell = text.find("\x07") ?? text.len()
+        let st = text.find("\x1b\\") ?? text.len()
+        if bell < st + 2 && bell < text.len() { return .Some((bell + 1, .Other)) }
+        if st < text.len() { return .Some((st + 2, .Other)) }
+    }
+    if c >= '@' && c <= '_' { .Some((2, .Other)) } else { .None }
+}

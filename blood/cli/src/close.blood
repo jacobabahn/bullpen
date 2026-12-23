@@ -47,13 +47,13 @@ pub fn close<E>(
     cmd.saves.save(repo, mut t)?
     if cmd.stop_hook.file_of(t) is .Some(file) {
         try { file.unignore(repo)? } catch {
-            e => cmd.lines.eprintln("bullpen: .git/info/exclude still has ${file.file()}: $e"),
+            e => std.sys.Stdio.eprintln("bullpen: .git/info/exclude still has ${file.file()}: $e"),
         }
     }
     if !merged(t) { cmd.issues.write.unstarted(repo, t)? }
     then(t)?
     try { cmd.chief.jobs.closed(repo, t)? } catch {
-        e => cmd.lines.eprintln("bullpen: the chief wasn't told ${bp.json.s(t, "id")}'s job is done: $e"),
+        e => std.sys.Stdio.eprintln("bullpen: the chief wasn't told ${bp.json.s(t, "id")}'s job is done: $e"),
     }
     worker.close_last()?
 }
@@ -129,7 +129,7 @@ pub fn cmd_drop(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
     if cmd.chief.gate.gate("drop", argv, repo, t, "", .Some("drop"))? is .Asked { return 0 }
     let force = a.flag("--force")
     let wt = bp.json.s(t, "worktree")
-    if !wt.is_empty() && bp.files.exists(wt) && !force && dirty(wt)? {
+    if !wt.is_empty() && bp.exists(wt) && !force && dirty(wt)? {
         fail bp.said("$id has uncommitted changes in $wt; pass --force to discard them")
     }
     close<bp.Fail>(repo, mut t, "dropped", { t =>

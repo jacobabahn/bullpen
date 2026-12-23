@@ -42,33 +42,46 @@ pub struct Unread {
 
 /// Is news typed into the coordinators' panes? (As news() decides it.) Then the backstop
 /// has nothing to do.
-pub fn typed(repo: bp.repo.Repo) -> bool { bp.todo("news.wake.typed") }
+pub fn typed(repo: bp.repo.Repo) -> bool { typed_mode(repo.cfg_str("news")) }
 
-pub fn typed_mode(news: str) -> bool { bp.todo("news.wake.typed_mode") }
+pub fn typed_mode(news: str) -> bool { !(news == "monitor" || news == "wake") }
 
 /// Does a waiter in the coordinator's Stop hook bring the news (`config --news wake`)?
-pub fn by_waiter(repo: bp.repo.Repo) -> bool { bp.todo("news.wake.by_waiter") }
+pub fn by_waiter(repo: bp.repo.Repo) -> bool { repo.cfg_str("news") == "wake" }
 
 /// Does an Antigravity or OpenCode coordinator wait for its news with `news --wait` (agy.blood)?
-pub fn by_wait(repo: bp.repo.Repo) -> bool { bp.todo("news.wake.by_wait") }
+pub fn by_wait(repo: bp.repo.Repo) -> bool { by_waiter(repo) && cmd.news.hook.waits(repo) }
 
 /// Does a live waiter own coordinator cid's wait?
-pub fn has_waiter(repo: bp.repo.Repo, cid: str) -> bool needs { bp.Sys } { bp.todo("news.wake.has_waiter") }
-
-/// End the waiter that owns coordinator cid's wait: it goes at its next look.
-pub fn end_waiter(repo: bp.repo.Repo, cid: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("news.wake.end_waiter") }
-
-pub fn forget_agent(repo: bp.repo.Repo, cid: str) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("news.wake.forget_agent")
+pub fn has_waiter(repo: bp.repo.Repo, cid: str) -> bool needs { bp.Sys } {
+    cmd.news.waiter.live(wait_file(repo, cid), bp.timeutil.now())
 }
 
-pub fn wake_due_path() -> str needs { bp.Sys } { bp.todo("news.wake.wake_due_path") }
+/// End the waiter that owns coordinator cid's wait: it goes at its next look.
+pub fn end_waiter(repo: bp.repo.Repo, cid: str) needs { bp.Sys } fails { bp.Fail } {
+    update_wait(repo, cid, { mut w => let _ = bp.json.remove(mut w, "waiter") })?
+}
+
+pub fn forget_agent(repo: bp.repo.Repo, cid: str) needs { bp.Sys } fails { bp.Fail } {
+    update_wait(repo, cid, { mut w =>
+        let _ = bp.json.remove(mut w, "chat")
+        let _ = bp.json.remove(mut w, "waiter")
+    })?
+}
+
+pub fn wake_due_path() -> str needs { bp.Sys } { "${bp.paths.state()}/wake-due" }
 
 /// Before news() logs a line that isn't typed: a coordinator it is for that has never
 /// read news starts reading here, so the line is new to it (old news stays old, as for
 /// a first `bullpen news`).
 pub fn before_logged(repo: bp.repo.Repo, to: [str]) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("news.wake.before_logged")
+    cmd.news.chief.before_logged(repo)?
+    if typed(repo) { return }
+    let size = cmd.news.read.news_size(repo)
+    let all: Vec<str> = if to.is_empty() { cmd.news.ids(repo) } else { to.to_vec() }
+    for cid in all {
+        if cmd.news.read.news_cursor(repo, cid)? is .None { cmd.news.read.set_news_cursor(repo, size, cid)? }
+    }
 }
 
 /// After news() logged a line that isn't typed: the watcher looks for unread news.
@@ -77,7 +90,7 @@ pub fn after_logged(
     kind: cmd.news.kind.Kind,
     chief: cmd.news.kind.Chief,
 ) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("news.wake.after_logged")
+    if !typed(repo) && kind.wakes() || cmd.news.chief.wakes_maybe(chief) { cmd.news.touch(wake_due_path())? }
 }
 
 /// The whole records after offset, for coordinator cid or not.
@@ -87,49 +100,287 @@ pub fn unread(
     cid: str,
     listed: [str],
 ) -> Vec<Unread> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("news.wake.unread")
+    let log = "${repo.dir}/news.log"
+    if !bp.files.exists(log) { return [] }
+    let data = try { bp.files.read_part(log, offset, std.u64.MAX)? } catch { e => fail bp.io(e) }
+    let out: Vec<Unread> = []
+    for at in cmd.news.record.raw(data) {
+        let raws: [u8] = data.view_of()[at.start..at.end]
+        let end = offset + at.end
+        match cmd.news.record.shown(raws, cid, listed) {
+            .None => out.push(Unread { end, said: .None, wakes_since: .None, what: "" }),
+            .Some(lines) => {
+                let said: Option<str> = .Some(std.text.join(lines, cmd.news.LINE_BREAK))
+                let since: Option<str> = .None
+                let what = ""
+                if cmd.news.record.read(raws) is .Some(r) {
+                    if r.wakes() { since = .Some(r.stamp.clone()) }
+                    what = "${r.task} ${r.event}"
+                }
+                out.push(Unread { end, said, wakes_since: since, what })
+            },
+        }
+    }
+    out
 }
 
-pub fn wait_file(repo: bp.repo.Repo, cid: str) -> Vec<bp.json.Field> needs { bp.Sys } { bp.todo("news.wake.wait_file") }
+pub fn wait_file(repo: bp.repo.Repo, cid: str) -> Vec<bp.json.Field> needs { bp.Sys } {
+    read_or_empty(bp.chat.coordinator.wait_path(repo.dir, cid))
+}
 
-pub fn kept_chat(repo: bp.repo.Repo, cid: str) -> str needs { bp.Sys } { bp.todo("news.wake.kept_chat") }
+pub fn kept_chat(repo: bp.repo.Repo, cid: str) -> str needs { bp.Sys } {
+    bp.json.s(bp.json.obj(wait_file(repo, cid), "chat"), "session").to_owned()
+}
 
-pub fn paused(repo: bp.repo.Repo, cid: str) -> bool needs { bp.Sys } { bp.todo("news.wake.paused") }
+pub fn paused(repo: bp.repo.Repo, cid: str) -> bool needs { bp.Sys } { bp.json.has(wait_file(repo, cid), "paused") }
 
 /// Pause coordinator cid's news. False if it was paused already.
-pub fn pause(repo: bp.repo.Repo, cid: str) -> bool needs { bp.Sys } fails { bp.Fail } { bp.todo("news.wake.pause") }
+pub fn pause(repo: bp.repo.Repo, cid: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    update_wait(repo, cid, { mut w =>
+        if bp.json.has(w, "paused") {
+            false
+        } else {
+            bp.json.set(mut w, "paused", .Str(bp.timeutil.iso_now()))
+            true
+        }
+    })?
+}
 
 /// End coordinator cid's pause. False if it wasn't paused. News logged during the pause
 /// gets a minute from now for a reader to take it, before the backstop types it.
-pub fn resume(repo: bp.repo.Repo, cid: str) -> bool needs { bp.Sys } fails { bp.Fail } { bp.todo("news.wake.resume") }
+pub fn resume(repo: bp.repo.Repo, cid: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let was = update_wait(repo, cid, { mut w =>
+        if bp.json.remove(mut w, "paused") is .None {
+            false
+        } else {
+            bp.json.set(mut w, "resumed", .Str(bp.timeutil.iso_now()))
+            true
+        }
+    })?
+    if was { cmd.news.touch(wake_due_path())? }
+    was
+}
 
-pub fn lock_path(repo: bp.repo.Repo, cid: str) -> str { bp.todo("news.wake.lock_path") }
+pub fn lock_path(repo: bp.repo.Repo, cid: str) -> str { "${repo.dir}/news-${bp.paths.safe(cid)}.lock" }
 
 /// The backstop for every coordinator of a repo whose news isn't typed. Waits if news
 /// waits for any of them.
-pub fn check_repo(repo: bp.repo.Repo) -> Left needs { bp.Sys } fails { bp.Fail } { bp.todo("news.wake.check_repo") }
+pub fn check_repo(repo: bp.repo.Repo) -> Left needs { bp.Sys } fails { bp.Fail } {
+    if typed(repo) { return .Done }
+    let listed = cmd.news.ids(repo)
+    let left: Left = .Done
+    for c in cmd.coordinators.coordinators(repo) {
+        if check(repo, c, listed)? == .Waits { left = .Waits }
+    }
+    left
+}
 
 /// `_wake_check` (the watcher, while `<state>/wake-due` exists): the backstop, for every
 /// repo; wake-due stays only while something waits. It goes before the checks and is
 /// made again after them: a line logged meanwhile makes it too, and that one stays.
-pub fn cmd_wake_check(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("news.wake.cmd_wake_check") }
+pub fn cmd_wake_check(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let _ = cmd.args.Args.parse("_wake_check", argv, [])?
+    remove_mark(wake_due_path())?
+    let waits = false
+    for d in cmd.notifications.folders_with({ n => n == "news.log" }) {
+        let repo = cmd.notifications.repo_at(d)?
+        if check_repo(repo)? == .Waits { waits = true }
+    }
+    let chief = try cmd.news.chief_backstop.check()
+    if !(chief is .Ok(false)) { waits = true }
+    mark_wait()
+    if waits { cmd.news.touch(wake_due_path())? }
+    if chief is .Err(e) { fail e.clone() }
+    0
+}
 
 /// Remove one of the watcher's marks (`<state>/wake-due`, `<state>/outbox`), there or not.
-pub fn remove_mark(path: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("news.wake.remove_mark") }
+pub fn remove_mark(path: str) needs { bp.Sys } fails { bp.Fail } { bp.files.remove(path)? }
 
 /// For the tests: a pause after the watcher's round (`_wake_check`, `_flush`) has looked,
 /// so a test can log a line right then (BULLPEN_MARK_WAIT, seconds).
-pub fn mark_wait() needs { bp.Sys } { bp.todo("news.wake.mark_wait") }
+pub fn mark_wait() needs { bp.Sys } {
+    let wait = bp.Env.var("BULLPEN_MARK_WAIT") ?? { return }
+    let seconds = std.num.parse_f64(wait) ?? { return }
+    std.time.sleep(std.time.nanos((std.num.max(seconds, 0.0) * 1000000000.0).to_u64()))
+}
 
 /// `news --pause` / `--resume` for coordinator cid: what to say.
 pub fn pause_line(repo: bp.repo.Repo, cid: str, on: bool) -> str needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("news.wake.pause_line")
+    if on {
+        let already = if pause(repo, cid)? { "" } else { " already" }
+        return "${bp.marks.NEWS}news for $cid is paused$already: nothing types it into your pane until "
+            .concat("`bullpen news --resume` (or the next `bullpen up`). It is still logged, and `bullpen news` prints it.")
+    }
+    if resume(repo, cid)? {
+        "${bp.marks.NEWS}news for $cid is on again. What came during the pause: `bullpen news` prints it."
+    } else {
+        "${bp.marks.NEWS}news for $cid wasn't paused."
+    }
 }
 
 /// After `up`: a coordinator back may have news no reader took.
-pub fn after_up(repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } { bp.todo("news.wake.after_up") }
+pub fn after_up(repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } {
+    if !typed(repo) { cmd.news.touch(wake_due_path())? }
+}
 
 /// `up` for coordinator cid ends its pause: the line saying so, if it was paused.
 pub fn end_pause_at_up(repo: bp.repo.Repo, cid: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("news.wake.end_pause_at_up")
+    if !resume(repo, cid)? { return .None }
+    .Some("News for $cid was paused: `up` ended the pause (`bullpen news --pause` pauses it again).")
+}
+
+/// The object in the file at path; {} when it isn't there or isn't one.
+pub fn read_or_empty(path: str) -> Vec<bp.json.Field> needs { bp.Sys } {
+    let got = try { bp.json.read_obj(path)? } catch { _ => return [] }
+    got ?? []
+}
+
+/// `news-<cid>.wait` holds what waking coordinator cid goes by: the pause (`paused`),
+/// the backstop's notes (`held`, `resumed`), the waiter that owns the wait (`waiter`),
+/// the last wake (`woke`, `woke_for`: waiter.blood) and the conversation whose turn last
+/// ended (`chat`: its `session` and `transcript`, and when, `at`).
+///
+/// Change it: read, change, written by rename, one writer at a time (the
+/// waiter, the backstop and `--pause` all write it, so none loses another's keys).
+pub fn update_wait<T>(
+    repo: bp.repo.Repo,
+    cid: str,
+    change: (mut Vec<bp.json.Field>) -> T,
+) -> T needs { bp.Sys } fails { bp.Fail } {
+    let held = try { bp.lock.lock(bp.chat.coordinator.wait_lock(repo.dir, cid))? } catch { e => fail bp.io(e) }
+    defer bp.lock.release(move held)
+    let path = bp.chat.coordinator.wait_path(repo.dir, cid)
+    let w = wait_file(repo, cid)
+    let before = w.clone()
+    let out = change(mut w)
+    if w.is_empty() {
+        bp.files.remove(path)?
+    } else if w != before {
+        try { bp.json.write_obj(path, w)? } catch { e => fail bp.io(e) } // by rename
+    }
+    out
+}
+
+/// Is a reader taking coordinator cid's news right now? A `news --follow` holds its lock;
+/// a waiter (`news --wake`, parked by the coordinator's Stop hook) is named in its wait
+/// file, and wakes the coordinator itself within its batch window.
+priv fn live_reader(
+    repo: bp.repo.Repo,
+    cid: str,
+    w: [bp.json.Field],
+) -> bool needs { bp.Sys } fails { bp.Fail } {
+    if cmd.news.waiter.live(w, bp.timeutil.now()) { return true }
+    let got = try { bp.lock.try_lock(lock_path(repo, cid))? } catch { e => fail bp.io(e) }
+    match move got {
+        .Some(held) => {
+            bp.lock.release(move held)
+            false
+        },
+        .None => true,
+    }
+}
+
+/// The cursor, which the log may have been cut short of; None: never read.
+priv fn cursor_in(repo: bp.repo.Repo, cid: str) -> Option<u64> needs { bp.Sys } fails { bp.Fail } {
+    let at = cmd.news.read.news_cursor(repo, cid)? ?? { return .None }
+    .Some(std.num.min(at, cmd.news.read.news_size(repo)))
+}
+
+/// The backstop for one live coordinator.
+priv fn check(
+    repo: bp.repo.Repo,
+    c: [bp.json.Field],
+    listed: [str],
+) -> Left needs { bp.Sys } fails { bp.Fail } {
+    let cid = bp.json.s(c, "id").to_owned()
+    if paused(repo, cid) { return .Done }
+    let cursor = cursor_in(repo, cid)? ?? { return .Done }
+    let first = first_wake(unread(repo, cursor, cid, listed)?) ?? { return .Done }
+    if !cmd.coordinators.alive(.Some(c))? { return .Done }
+    let w = wait_file(repo, cid)
+    let unread_for = bp.timeutil.seconds_since(first, .None)
+    if bp.json.at(w, "resumed") is .Some(v) {
+        let resumed = bp.json.py_str(v)
+        if !resumed.is_empty() { unread_for = std.num.min(unread_for, bp.timeutil.seconds_since(resumed, .None)) }
+    }
+    if unread_for < UNREAD_FOR || live_reader(repo, cid, w)? { return .Waits }
+    if cmd.host.Agent.of(c).holds()? is .Some(hold) {
+        held_by(repo, c, cursor, hold)?
+        return .Waits
+    }
+    let got = try { bp.lock.try_lock(lock_path(repo, cid))? } catch { e => fail bp.io(e) }
+    match move got {
+        .Some(reading) => {
+            defer bp.lock.release(move reading)
+            to_outbox(repo, cid, cursor_in(repo, cid)? ?? cursor, listed)?
+        },
+        .None => return .Waits, // a reader came
+    }
+    update_wait(repo, cid, { mut w =>
+        let _ = bp.json.remove(mut w, "held")
+        let _ = bp.json.remove(mut w, "resumed")
+    })?
+    cmd.news.deliver_or_leave_to_watcher(repo)?
+    .Done
+}
+
+priv fn first_wake(records: [Unread]) -> Option<str> {
+    for r in records {
+        if r.wakes_since is .Some(since) { return .Some(since.clone()) }
+    }
+    .None
+}
+
+/// Every line since the cursor in the coordinator's outbox, and the cursor past them.
+priv fn to_outbox(
+    repo: bp.repo.Repo,
+    cid: str,
+    cursor: u64,
+    listed: [str],
+) needs { bp.Sys } fails { bp.Fail } {
+    let records = unread(repo, cursor, cid, listed)?
+    let said: Vec<str> = []
+    for r in records {
+        if r.said is .Some(line) { said.push(line.clone()) }
+    }
+    cmd.news.add_lines(cmd.news.outbox_path(repo, cid), said)?
+    if !records.is_empty() { cmd.news.read.set_news_cursor(repo, records[records.len() - 1].end, cid)? }
+}
+
+/// A draft (or a menu) holds the batch that starts at the cursor: after DRAFT_FOR, the
+/// person hears once for it.
+priv fn held_by(
+    repo: bp.repo.Repo,
+    c: [bp.json.Field],
+    cursor: u64,
+    hold: cmd.host.Hold,
+) needs { bp.Sys } fails { bp.Fail } {
+    let cid = bp.json.s(c, "id").to_owned()
+    let tell = update_wait(repo, cid, { mut w => tell_now(mut w, cursor) })?
+    if !tell { return }
+    let by = match hold {
+        .Draft => "your draft in its input",
+        .Menu => "a menu in its pane, waiting on an answer,",
+    }
+    let text = "Your coordinator ($cid) has news it hasn't seen: $by has held it for ${(DRAFT_FOR / 60.0).to_i64()} minutes."
+    cmd.notifications.tell_person_from_coordinator(repo, c, text)
+}
+
+/// Note in the wait file that the batch at cursor is held. Is it time to tell the person?
+priv fn tell_now(mut w: Vec<bp.json.Field>, cursor: u64) -> bool needs { bp.Sys } {
+    let held = bp.json.obj(w, "held").to_vec()
+    if !(bp.json.get(held, "batch") is .Some(.Int(at)) && at == cursor.to_i64()) {
+        bp.json.set(mut w, "held", .Dict([
+            bp.json.of("batch", .Int(cursor.to_i64())),
+            bp.json.of("since", .Str(bp.timeutil.iso_now())),
+            bp.json.of("told", .Bool(false)),
+        ]))
+        return false
+    }
+    let since = if bp.json.at(held, "since") is .Some(v) { bp.json.py_str(v) } else { "" }
+    if bp.json.yes(held, "told") || bp.timeutil.seconds_since(since, .None) < DRAFT_FOR { return false }
+    bp.json.set(mut held, "told", .Bool(true))
+    bp.json.set(mut w, "held", .Dict(held))
+    true
 }

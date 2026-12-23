@@ -10,23 +10,307 @@
 /// lock the Python took; a second follower waits, a one-off read doesn't.
 namespace cmd.news.read
 
-pub fn cmd_news(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("news.read.cmd_news") }
+pub fn cmd_news(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let spec = options()
+    let a = cmd.args.Args.parse("news", argv, spec)?
+    let follow = a.flag("--follow")
+    if a.flag("--recent") {
+        if follow { return usage("--recent and --follow don't go together")? }
+        let n = cmd.news.recent.RECENT
+        if a.arg("N") is .Some(given) {
+            n = std.num.parse_u64(bp.text.strip(given)) ?? { return usage("argument N: not a count of lines: '$given'")? }
+        }
+        return cmd.news.recent.print_recent(n, a.flag("--all-repos"), a.flag("--json"))?
+    }
+    if a.flag("--pause") || a.flag("--resume") {
+        if follow || a.flag("--wake") || a.flag("--wait") || a.flag("--pause") && a.flag("--resume") {
+            return usage("--pause and --resume go alone")?
+        }
+        return pause_or_resume(a.flag("--pause"))?
+    }
+    if a.arg("N").is_some() || a.flag("--all-repos") || a.flag("--json") {
+        return usage("N, --all-repos and --json go with --recent")?
+    }
+    if a.flag("--wake") {
+        if follow { return usage("--wake and --follow don't go together")? }
+        let timeout = seconds(a, "--timeout")? ?? cmd.news.waiter.TIMEOUT
+        return cmd.news.waiter.cmd_wake(seconds(a, "--every")? ?? 1.0, timeout)?
+    }
+    if a.flag("--wait") {
+        if follow { return usage("--wait and --follow don't go together")? }
+        let timeout = seconds(a, "--timeout")? ?? cmd.news.waiter.NO_HOOK_TIMEOUT
+        return cmd.news.agy.cmd_wait(seconds(a, "--every")? ?? 1.0, timeout)?
+    }
+    if a.opt("--timeout").is_some() { return usage("--timeout goes with --wake or --wait")? }
+    let every = seconds(a, "--every")? ?? 0.5
+    let stops = cmd.news.stops.hold()?
+    let ended = try read_all(stops, follow, every)
+    match ended {
+        .Ok(.Some(sig)) => {
+            // Ctrl-C ends it quietly; the others as they end any program
+            if sig is .Int { cmd.news.stops.end(move stops) } else { cmd.news.stops.die(move stops, sig) }
+            0
+        },
+        .Ok(.None) => {
+            cmd.news.stops.end(move stops)
+            0
+        },
+        .Err(e) => {
+            cmd.news.stops.end(move stops)
+            fail e.clone()
+        },
+    }
+}
 
-pub fn cursor_path(repo: bp.repo.Repo, cid: str) -> str { bp.todo("news.read.cursor_path") }
+pub fn cursor_path(repo: bp.repo.Repo, cid: str) -> str {
+    if cid.is_empty() { "${repo.dir}/news.cursor" } else { "${repo.dir}/news-${bp.paths.safe(cid)}.cursor" }
+}
 
 /// How far into news.log (in bytes) coordinator cid has read with `bullpen news`, or
 /// None: never. (news.cursor: the one cursor from before several coordinators, or the
 /// reader when there's no coordinator; c1 carries it on.)
 pub fn news_cursor(repo: bp.repo.Repo, cid: str) -> Option<u64> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("news.read.news_cursor")
+    let paths: Vec<str> = [cursor_path(repo, cid)]
+    if cid == "c1" { paths.push(cursor_path(repo, "")) }
+    for path in paths {
+        let got = try bp.files.read(path)
+        if got is .Ok(.Some(text)) && py_int(text) is .Some(n) {
+            if n < 0 { fail bp.said("negative seek position $n") }
+            return .Some(n.to_u64())
+        }
+    }
+    .None
 }
 
 /// Python's int() of a str, for the plain cases: spaces around, a sign, digits with
 /// single underscores between them. None where int() fails.
-pub fn py_int(text: str) -> Option<i64> { bp.todo("news.read.py_int") }
-
-pub fn set_news_cursor(repo: bp.repo.Repo, offset: u64, cid: str) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("news.read.set_news_cursor")
+pub fn py_int(text: str) -> Option<i64> {
+    let t: view str = bp.text.strip(text)
+    let neg = t.starts_with("-")
+    let body: view str = if neg || t.starts_with("+") { t[1..] } else { t }
+    if body.is_empty() || body.starts_with("_") || body.ends_with("_") || body.contains("__") { return .None }
+    let n: i64 = 0
+    for i in 0..body.len() {
+        let b = body.byte(i)
+        if b == '_' { continue }
+        if b < '0' || b > '9' { return .None }
+        let digit = (b - '0').to_i64()
+        if n > (std.i64.MAX - digit) / 10 { return .None }
+        n = n * 10 + digit
+    }
+    .Some(if neg { -n } else { n })
 }
 
-pub fn news_size(repo: bp.repo.Repo) -> u64 needs { bp.Sys } { bp.todo("news.read.news_size") }
+pub fn set_news_cursor(repo: bp.repo.Repo, offset: u64, cid: str) needs { bp.Sys } fails { bp.Fail } {
+    bp.files.make_dirs(repo.dir)?
+    let path = cursor_path(repo, cid)
+    let tmp = "${repo.dir}/.${std.path.file_name(path) ?? ""}.tmp"
+    bp.files.write(tmp, "$offset\n")?
+    bp.files.rename(tmp, path)?
+}
+
+pub fn news_size(repo: bp.repo.Repo) -> u64 needs { bp.Sys } { bp.files.size("${repo.dir}/news.log") ?? 0 }
+
+priv const NOT_A_COORDINATOR: str = "this pane isn't one of this repo's coordinators, so it doesn't read their news: don't start the monitor again (`bullpen up --here` here makes it one)"
+
+priv fn options() -> Vec<cmd.args.Arg> {
+    [
+        cmd.args.flag("--follow", "keep running and print each line as it is logged"),
+        cmd.args.value("--every", "EVERY", cmd.args.SUPPRESS), // seconds between looks
+        cmd.args.flag(
+            "--recent",
+            "print the last N lines (20 without N), each with its time, and exit; it reads only: no cursor moves",
+        ),
+        cmd.args.pos("N", .Maybe, "with --recent: how many lines"),
+        cmd.args.flag("--all-repos", "with --recent: every repo bullpen knows, each line with its repo"),
+        cmd.args.flag("--json", "with --recent: the lines as JSON"),
+        cmd.args.flag(
+            "--pause",
+            "stop news reaching this coordinator unasked (it is still logged) until --resume or the next `bullpen up`",
+        ),
+        cmd.args.flag("--resume", "end a pause"),
+        cmd.args.flag(
+            "--wake",
+            "for a Claude Code Stop hook with asyncRewake: wait for this coordinator's news, then print it to stderr "
+                .concat("and exit 2, which wakes the session"),
+        ),
+        cmd.args.flag(
+            "--wait",
+            "for an Antigravity coordinator, in the background: wait for this coordinator's next news, print it "
+                .concat("and end"),
+        ),
+        cmd.args.value(
+            "--timeout",
+            "SECONDS",
+            "with --wake: the hook's timeout (86400 without); with --wait: how long it lasts (30 days without); the "
+                .concat("wait ends a minute before it"),
+        ),
+    ]
+}
+
+priv fn usage(msg: str) -> u8 needs { bp.Sys } fails { bp.Fail } { cmd.args.usage_error("news", options(), msg)? }
+
+/// The number given for the option name, if any.
+priv fn seconds(a: cmd.args.Args, name: str) -> Option<f64> needs { bp.Sys } fails { bp.Fail } {
+    let given = a.opt(name) ?? { return .None }
+    let n = std.num.parse_f64(bp.text.strip(given)) ?? {
+        let _ = usage("argument $name: invalid float value: '$given'")?
+        0.0
+    }
+    .Some(n)
+}
+
+/// Print what's new, and with follow what comes, until there's nothing left to do here (None) or a
+/// signal comes (that one).
+priv fn read_all(
+    stops: cmd.news.stops.Stops,
+    follow: bool,
+    every: f64,
+) -> Option<std.sys.Signal> needs { bp.Sys } fails { bp.Fail } {
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    bp.files.make_dirs(repo.dir)?
+    let cid = news_reader(repo)
+    if not_a_reader(mut repo, cid)? {
+        if !follow { fail bp.said(NOT_A_COORDINATOR) }
+        say(NOT_A_COORDINATOR) // the Monitor tool shows what's printed: say it there
+        return .None
+    }
+    let lock = if cid.is_empty() { "${repo.dir}/news.lock" } else { cmd.news.wake.lock_path(repo, cid) }
+    loop {
+        let got = try { bp.lock.try_lock(lock)? } catch { e => fail bp.io(e) }
+        match move got {
+            .Some(held) => {
+                defer bp.lock.release(move held)
+                return read_on(stops, mut repo, cid, follow, every)?
+            },
+            .None => {},
+        }
+        if !follow { fail bp.said("news is being followed already (`bullpen news --follow` is running)") }
+        if stops.nap(LOCK_LOOK) is .Some(sig) { return .Some(sig) }
+    }
+}
+
+/// Seconds between a second follower's looks at the lock.
+priv const LOCK_LOOK: f64 = 0.1
+
+/// `read_all`, its lock held.
+priv fn read_on(
+    stops: cmd.news.stops.Stops,
+    mut repo: bp.repo.Repo,
+    cid: str,
+    follow: bool,
+    every: f64,
+) -> Option<std.sys.Signal> needs { bp.Sys } fails { bp.Fail } {
+    let offset = news_cursor(repo, cid)? ?? {
+        // first time: old news stays old
+        let size = news_size(repo)
+        set_news_cursor(repo, size, cid)?
+        size
+    }
+    loop {
+        if stops.came() is .Some(sig) { return .Some(sig) }
+        if follow {
+            let mode = bp.json.s(bp.config.load_config(repo.dir)?, "news").to_owned()
+            if mode == "wake" {
+                say("news wakes you by itself now (`bullpen config --news wake`): don't start the monitor again")
+                return .None
+            }
+            if mode != "monitor" {
+                say("news is typed into your pane now (`bullpen config --news type`): don't start the monitor again")
+                return .None
+            }
+            if not_a_reader(mut repo, cid)? {
+                say(NOT_A_COORDINATOR) // dropped while following
+                return .None
+            }
+        }
+        match print_news(stops, repo, mut offset, cid)? {
+            .Read => {},
+            .Gone => return .None,
+            .Stopped(sig) => return .Some(sig),
+        }
+        if !follow { return .None }
+        if stops.nap(every) is .Some(sig) { return .Some(sig) }
+    }
+}
+
+/// `news --pause` / `--resume`, for the coordinator whose pane runs it.
+priv fn pause_or_resume(on: bool) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let cid = news_reader(repo)
+    if cid.is_empty() { fail bp.said("this repo has no coordinator: there's no news to pause") }
+    // outside Rex there's no telling whose pane this is: a pause is one coordinator's own
+    if (bp.Env.var("REX_BLOCK") ?? "").is_empty() || not_a_reader(mut repo, cid)? {
+        fail bp.said(
+            "this pane isn't one of this repo's coordinators: pause news from the coordinator's own pane",
+        )
+    }
+    if on && cmd.news.wake.typed(repo) {
+        fail bp.said(
+            "news is typed into the coordinator's pane in this repo (`bullpen config --news type`): there's nothing "
+                .concat("to pause"),
+        )
+    }
+    let _ = bp.wrote(cmd.news.wake.pause_line(repo, cid, on)?)
+    0
+}
+
+/// Print a line of bullpen's own; a reader that's gone is no error.
+priv fn say(line: str) needs { bp.Sys } { let _ = bp.wrote(bp.marks.from_bullpen(line)) }
+
+/// Whose news it prints: the coordinator in whose pane it runs, else the primary one;
+/// "" (all news) when the repo has none.
+priv fn news_reader(repo: bp.repo.Repo) -> str needs { bp.Sys } {
+    if cmd.coordinators.calling_coordinator(repo) is .Some(c) { return bp.json.s(c, "id").to_owned() }
+    if cmd.coordinators.primary(repo) is .Some(c) { bp.json.s(c, "id").to_owned() } else { "" }
+}
+
+/// Is `bullpen news` running in a Rex pane other than coordinator cid's? Each line is
+/// printed once, so a reader there (an agent that used to be the coordinator, a shell)
+/// would take lines from the coordinator's own monitor. Outside Rex there's no telling:
+/// it reads the primary's news, as before.
+priv fn not_a_reader(mut repo: bp.repo.Repo, cid: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let block = bp.Env.var("REX_BLOCK") ?? ""
+    if block.is_empty() || cid.is_empty() { return false }
+    repo.cfg = bp.config.load_config(repo.dir)? // read again: it can change while we follow
+    if cmd.coordinators.coordinator_at(repo, block, false) is .Some(me) { bp.json.s(me, "id") != cid } else { true }
+}
+
+/// How a reading ended: on its own, the reader gone (a closed pipe), or at a signal.
+priv enum Out {
+    Read
+    Gone
+    Stopped(std.sys.Signal)
+}
+
+/// Print coordinator cid's news logged after offset, moving its cursor and offset past each record
+/// once it is out (or skipped: another coordinator's). A record's own lines after it
+/// (each starting with a tab: a diff) go with it. A line still being written waits.
+priv fn print_news(
+    stops: cmd.news.stops.Stops,
+    repo: bp.repo.Repo,
+    mut offset: u64,
+    cid: str,
+) -> Out needs { bp.Sys } fails { bp.Fail } {
+    let size = news_size(repo)
+    if offset > size {
+        // the log was removed or cut short: what's there now is new
+        offset = 0
+        set_news_cursor(repo, 0, cid)?
+    }
+    if offset == size { return .Read }
+    let fresh = repo.clone()
+    fresh.cfg = bp.config.load_config(repo.dir)?
+    let listed = cmd.news.ids(fresh)
+    let data = try { bp.files.read_part("${repo.dir}/news.log", offset, std.u64.MAX)? } catch { e => fail bp.io(e) }
+    let from = offset
+    for at in cmd.news.record.raw(data) {
+        if stops.came() is .Some(sig) { return .Stopped(sig) }
+        if cmd.news.record.shown(data.view_of()[at.start..at.end], cid, listed) is .Some(lines) {
+            if !bp.wrote(std.text.join(lines, "\n")) { return .Gone }
+        }
+        offset = from + at.end
+        set_news_cursor(repo, offset, cid)?
+    }
+    .Read
+}

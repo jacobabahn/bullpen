@@ -117,3 +117,18 @@ pub fn chdir(path: str) needs { bp.Sys } fails { bp.Fail } {
         let _ = try { LibC.chdir(c)? } catch { std.os.Errno { code } => fail io(std.sys.io_of(code, path)) }
     }
 }
+
+/// What stands at path, through links (Rust's `Path::is_dir`, `is_file` and `exists`): None when
+/// nothing does, or it can't be told.
+priv fn kind_at(path: str) -> Option<std.sys.FileKind> needs { bp.Sys } {
+    let st = try { std.sys.Fs.stat(path)? } catch { std.sys.IoError { .. } => return .None }
+    if !(st.kind is .Symlink) { return .Some(st.kind) }
+    let real = try { std.sys.Fs.resolve(path)? } catch { std.sys.IoError { .. } => return .None }
+    try { .Some(std.sys.Fs.stat(real)?.kind) } catch { std.sys.IoError { .. } => .None }
+}
+
+pub fn exists(path: str) -> bool needs { bp.Sys } { kind_at(path).is_some() }
+
+pub fn is_dir(path: str) -> bool needs { bp.Sys } { kind_at(path) is .Some(.Dir) }
+
+pub fn is_file(path: str) -> bool needs { bp.Sys } { kind_at(path) is .Some(.File) }

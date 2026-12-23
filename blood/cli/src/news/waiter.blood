@@ -44,14 +44,32 @@ pub const NO_HOOK_TIMEOUT: f64 = 2592000.0
 /// Seconds before its timeout that a waiter ends by itself.
 pub const EXPIRE_BEFORE: f64 = 60.0
 
-pub fn settle() -> f64 needs { bp.Sys } { bp.todo("news.waiter.settle") }
+pub fn settle() -> f64 needs { bp.Sys } {
+    let wait = bp.Env.var("BULLPEN_SETTLE_WAIT") ?? { return SETTLE }
+    std.num.parse_f64(wait) ?? SETTLE
+}
 
 /// Does a live waiter own coordinator's wait (w: its wait file) at time `at`? Its
 /// process runs and it hasn't expired.
-pub fn live(w: [bp.json.Field], at: bp.timeutil.Stamp) -> bool needs { bp.Sys } { bp.todo("news.waiter.live") }
+pub fn live(w: [bp.json.Field], at: bp.timeutil.Stamp) -> bool needs { bp.Sys } {
+    let waiter = bp.json.obj(w, "waiter")
+    let pid = if bp.json.get(waiter, "pid") is .Some(.Int(n)) { n } else { 0 }
+    if pid <= 0 || bp.timeutil.seconds_since(bp.json.s(waiter, "until"), .Some(at)) > 0.0 { return false }
+    running(pid.to_u64())
+}
 
 /// What Claude Code gives a hook on stdin, as an object ({} when run by hand).
-pub fn hook_input() -> Vec<bp.json.Field> needs { bp.Sys } { bp.todo("news.waiter.hook_input") }
+pub fn hook_input() -> Vec<bp.json.Field> needs { bp.Sys } {
+    if std.sys.Stdio.is_tty(0) { return [] }
+    let data = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Stdio.read_in(mut data) ?? 0
+        if n == 0 { break }
+    }
+    let text = data.to_str() ?? { return [] }
+    let v = bp.json.parse(text) ?? { return [] }
+    if v is .Dict(o) { o.clone() } else { [] }
+}
 
 /// Keep the conversation of repo's coordinator in pane block, whose turn just ended, as
 /// the wait file's `chat`: its session and transcript (the newest, after a `/clear`),
@@ -63,9 +81,470 @@ pub fn keep_chat(
     transcript: str,
     at: bp.timeutil.Stamp,
 ) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("news.waiter.keep_chat")
+    let cid = id_at(repo, block) ?? { return }
+    if session.is_empty() { return }
+    let chat: Vec<bp.json.Field> = [
+        bp.json.of("session", bp.json.text(session)),
+        bp.json.of("transcript", bp.json.text(transcript)),
+        bp.json.of("at", .Str(bp.timeutil.iso_micro(at))),
+    ]
+    cmd.news.wake.update_wait(repo, cid, { mut w => bp.json.set(mut w, "chat", .Dict(chat.clone())) })?
 }
 
 /// `news --wake`: wait for this pane's coordinators' news. Exit 2 with the lines on stderr
 /// wakes its session; exit 0 is quiet.
-pub fn cmd_wake(every: f64, timeout: f64) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("news.waiter.cmd_wake") }
+pub fn cmd_wake(every: f64, timeout: f64) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let block = bp.Env.var("REX_BLOCK") ?? ""
+    let repos = bp.repo.repos_of(block)?
+    if repos.is_empty() { return 0 } // not a coordinator's pane: every other Claude session's turn end
+    let input = hook_input()
+    let session = session_in(input)
+    let event = bp.json.s(input, "hook_event_name").to_owned()
+    let transcript = bp.json.s(input, "transcript_path").to_owned()
+    for repo in repos {
+        let _ = try keep_chat(repo, block, session, transcript, bp.timeutil.now())
+        if event != "StopFailure" {
+            let said = bp.json.s(input, "last_assistant_message").to_owned()
+            let _ = try cmd.chief.waits.turn_ended(repo, block, transcript, said)
+        }
+    }
+    let stops = cmd.news.stops.hold()?
+    let ended = try wake_all(stops, move repos, block, event, session, every, timeout)
+    cmd.news.stops.end(move stops)
+    if ended is .Err(e) { fail e.clone() }
+    if ended is .Ok(code) { code } else { 0 }
+}
+
+/// Events whose line is said again and again about one task while nothing changes
+/// (triage's "ended its turn without `ready` 22 / 25 / 28 min ago").
+pub const REPEATS: [str; 1] = ["quiet"]
+
+@derive(Eq)
+pub enum Step {
+    /// look again in a second
+    Wait
+    /// end quietly, exit 0
+    Quit
+    /// exit 2: this was printed to stderr (`--wait`: to stdout, exit 0), and the cursor is
+    /// past it
+    Wake(str)
+}
+
+pub struct Waiter {
+    repo: bp.repo.Repo
+    cid: str
+    block: str
+    /// how the wait file names it: its pid and when it started
+    pid: i64
+    started_as: str
+    started: bp.timeutil.Stamp
+    /// its turn ended in an API error (StopFailure)
+    failed: bool
+    /// seconds it waits before it expires
+    lasts: f64
+    /// news.log's size at the last look
+    seen: Option<u64> = .None
+    /// when the size last changed
+    changed: bp.timeutil.Stamp
+    /// since when a batch worth a wake has waited
+    batch: Option<bp.timeutil.Stamp> = .None
+    /// where a usage limit is noted (<state>/limit.json)
+    limit_file: str
+    runs: bp.limit.Runs
+    /// it is a `news --wait`'s (agy.blood), not a hook's: each batch ends one, so only its
+    /// settling paces it
+    waited: bool = false
+    /// it has begun to hand over: the process ends after this look
+    over: bool = false
+    /// it is done waiting, but couldn't give its wait up yet
+    leaving: bool = false
+}
+
+/// The ID of repo's coordinator in pane block.
+priv fn id_at(repo: bp.repo.Repo, block: str) -> Option<str> {
+    let c = cmd.coordinators.coordinator_at(repo, block, false) ?? { return .None }
+    .Some(bp.json.s(c, "id").to_owned())
+}
+
+/// Seconds from t to at, to the millisecond.
+pub fn since(t: bp.timeutil.Stamp, at: bp.timeutil.Stamp) -> f64 { ((at.ns - t.ns) / 1000000).to_f64() / 1000.0 }
+
+pub fn later(t: bp.timeutil.Stamp, seconds: f64) -> bp.timeutil.Stamp {
+    bp.timeutil.Stamp { ns: t.ns + (seconds * 1000.0).to_i64() * 1000000, offset: t.offset }
+}
+
+priv fn age(stamp: str, at: bp.timeutil.Stamp) -> f64 needs { bp.Sys } { bp.timeutil.seconds_since(stamp, .Some(at)) }
+
+/// Is there a process pid, ours or another's?
+priv fn running(pid: u64) -> bool needs { bp.Sys } {
+    let asked = try std.sys.Process.kill(pid, 0)
+    match asked {
+        .Ok(_) => true,
+        .Err(e) => e.code == std.os.EPERM,
+    }
+}
+
+/// The session a hook's input names, else the one this runs in.
+pub fn session_in(input: [bp.json.Field]) -> str needs { bp.Sys } {
+    let id = bp.json.s(input, "session_id").to_owned()
+    if id.is_empty() { bp.Env.var("CLAUDE_CODE_SESSION_ID") ?? "" } else { id }
+}
+
+/// Take `from` off the wait file's last wake: it was heard, or nothing of it is left to say.
+pub fn heard(mut w: Vec<bp.json.Field>) {
+    let woke = bp.json.take_obj(mut w, "woke") ?? { return }
+    let _ = bp.json.remove(mut woke, "from")
+    bp.json.set(mut w, "woke", .Dict(woke))
+}
+
+/// The waiter for repo's coordinator in pane block, started by hook event (`Stop`,
+/// `StopFailure`) of a session; it takes the wait over. None: nothing to wait for
+/// here (not a coordinator's pane, news that isn't `wake`, a pause).
+pub fn Waiter.take(
+    repo: bp.repo.Repo,
+    block: str,
+    event: str,
+    session: str,
+    timeout: f64,
+    at: bp.timeutil.Stamp,
+    limit_file: str,
+) -> Option<Waiter> needs { bp.Sys } fails { bp.Fail } {
+    let cid = id_at(repo, block) ?? { return .None }
+    if !cmd.news.wake.by_waiter(repo) { return .None }
+    let failed = event == "StopFailure"
+    let me = Waiter {
+        repo: repo.clone(),
+        cid,
+        block: block.clone(),
+        pid: std.sys.Process.pid().to_i64(),
+        started_as: bp.timeutil.iso_micro(at),
+        started: at,
+        failed,
+        lasts: std.num.max(timeout - EXPIRE_BEFORE, 0.0),
+        changed: at,
+        limit_file: limit_file.clone(),
+        runs: cmd.limit_scope.coordinator_runs(repo),
+    }
+    let named = in_file(me.pid, me.started_as, later(at, me.lasts), event, session)
+    let took = cmd.news.wake.update_wait(repo, me.cid, { mut w =>
+        if bp.json.has(w, "paused") {
+            false
+        } else {
+            bp.json.set(mut w, "waiter", .Dict(named.clone()))
+            if !failed { heard(mut w) } // the turn ended well: the last wake was heard
+            true
+        }
+    })?
+    if took { .Some(me) } else { .None }
+}
+
+/// A waiter as its wait file names it.
+pub fn in_file(
+    pid: i64,
+    started: str,
+    until: bp.timeutil.Stamp,
+    event: str,
+    session: str,
+) -> Vec<bp.json.Field> {
+    [
+        bp.json.of("pid", .Int(pid)),
+        bp.json.of("started", bp.json.text(started)),
+        bp.json.of("until", .Str(bp.timeutil.iso_seconds(until))),
+        bp.json.of("event", bp.json.text(event)),
+        bp.json.of("session", bp.json.text(session)),
+    ]
+}
+
+/// Is the waiter the wait file w names the one of this pid, started then?
+pub fn names(w: [bp.json.Field], pid: i64, started: str) -> bool {
+    let waiter = bp.json.obj(w, "waiter")
+    bp.json.get(waiter, "pid") is .Some(.Int(n)) && n == pid && bp.json.s(waiter, "started") == started
+}
+
+/// The waiter a `news --wait` is (`take`).
+pub fn Waiter.take_waited(
+    repo: bp.repo.Repo,
+    block: str,
+    session: str,
+    timeout: f64,
+) -> Option<Waiter> needs { bp.Sys } fails { bp.Fail } {
+    if !cmd.news.wake.by_wait(repo) { return .None }
+    let took = Waiter.take(repo, block, "Wait", session, timeout, bp.timeutil.now(), cmd.limit.limit_file())?
+    let me = took ?? { return .None }
+    me.waited = true
+    .Some(me)
+}
+
+pub fn Waiter.leave(w: Waiter) needs { bp.Sys } fails { bp.Fail } {
+    cmd.news.wake.update_wait(w.repo, w.cid, { mut f =>
+        if names(f, w.pid, w.started_as) { let _ = bp.json.remove(mut f, "waiter") }
+    })?
+}
+
+pub fn Waiter.still_waits(mut w: Waiter) -> bool needs { bp.Sys } fails { bp.Fail } {
+    w.repo.cfg = bp.config.load_config(w.repo.dir)?
+    let waits = if w.waited { cmd.news.wake.by_wait(w.repo) } else { cmd.news.wake.by_waiter(w.repo) }
+    waits && id_at(w.repo, w.block) is .Some(id) && id == w.cid
+}
+
+/// The records past the cursor (which starts at the end of the log for a
+/// coordinator that never read news: old news stays old).
+priv fn Waiter.unread(w: Waiter) -> (u64, Vec<cmd.news.wake.Unread>) needs { bp.Sys } fails { bp.Fail } {
+    let size = cmd.news.read.news_size(w.repo)
+    let cursor = size
+    if cmd.news.read.news_cursor(w.repo, w.cid)? is .Some(at) {
+        cursor = std.num.min(at, size)
+    } else {
+        cmd.news.read.set_news_cursor(w.repo, size, w.cid)?
+    }
+    (cursor, cmd.news.wake.unread(w.repo, cursor, w.cid, cmd.news.ids(w.repo))?)
+}
+
+/// One look, at time `at`. `say` hands the lines to the session (stderr, or stdout); it says false
+/// when nobody is there to read them, or a signal came first: this is over.
+pub fn Waiter.step(
+    mut me: Waiter,
+    at: bp.timeutil.Stamp,
+    say: (str) -> bool,
+) -> Step needs { bp.Sys } fails { bp.Fail } {
+    let w = cmd.news.wake.wait_file(me.repo, me.cid)
+    if bp.json.has(w, "paused") || !names(w, me.pid, me.started_as) { return .Quit }
+    let size = cmd.news.read.news_size(me.repo)
+    if me.seen != .Some(size) {
+        me.seen = .Some(size)
+        me.changed = at
+        if !me.still_waits()? { return .Quit }
+        let (_, new) = me.unread()?
+        me.batch = if worth(new, w, at).is_empty() { .None } else { .Some(me.batch ?? at) }
+    }
+    let again = me.failed && bp.json.has(bp.json.obj(w, "woke"), "from")
+    let expiring = since(me.started, at) >= me.lasts
+    if me.batch is .None && !again { return if expiring { .Quit } else { .Wait } }
+    if !expiring && !(me.settled(at) && me.may_wake(w, at)?) { return .Wait }
+    if !me.still_waits()? { return .Quit }
+    let got = try { bp.lock.try_lock(cmd.news.wake.lock_path(me.repo, me.cid))? } catch { e => fail bp.io(e) }
+    match move got {
+        .Some(held) => {
+            defer bp.lock.release(move held)
+            me.deliver(at, again, say)?
+        },
+        .None => {
+            // a `news --follow` (or the backstop) is reading: look again once it has
+            me.seen = .None
+            .Wait
+        },
+    }
+}
+
+priv fn Waiter.settled(me: Waiter, at: bp.timeutil.Stamp) -> bool needs { bp.Sys } {
+    let batch = me.batch ?? { return true }
+    since(me.changed, at) >= settle() || since(batch, at) >= SETTLE_AT_MOST
+}
+
+priv fn Waiter.may_wake(
+    me: Waiter,
+    w: [bp.json.Field],
+    at: bp.timeutil.Stamp,
+) -> bool needs { bp.Sys } fails { bp.Fail } {
+    me.waited || past_gap(me.failed, me.limit_file, me.runs, w, at)?
+}
+
+/// Has it been long enough since the last wake the wait file w notes, and does no usage limit with a
+/// known reset hold the agent?
+pub fn past_gap(
+    failed: bool,
+    limit_file: str,
+    runs: bp.limit.Runs,
+    w: [bp.json.Field],
+    at: bp.timeutil.Stamp,
+) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let gap = if failed { FAILED_GAP } else { WAKE_GAP }
+    if bp.limit.holding(limit_file, runs, .Some(at))? is .Some(held) {
+        if bp.json.yes(held.1, "resets") { return false } // the turn would only fail: after the reset
+        gap = FAILED_GAP
+    }
+    let last = bp.json.s(bp.json.obj(w, "woke"), "at").to_owned()
+    last.is_empty() || age(last, at) >= gap
+}
+
+/// Hand over what waits, the news lock held: every record since the cursor (and,
+/// again, the last wake's when its turn failed).
+priv fn Waiter.deliver(
+    mut me: Waiter,
+    at: bp.timeutil.Stamp,
+    again: bool,
+    say: (str) -> bool,
+) -> Step needs { bp.Sys } fails { bp.Fail } {
+    let w = cmd.news.wake.wait_file(me.repo, me.cid)
+    if bp.json.has(w, "paused") || !names(w, me.pid, me.started_as) { return .Quit }
+    let (cursor, new) = me.unread()?
+    let from: Option<u64> = .None
+    if again && bp.json.get(bp.json.obj(w, "woke"), "from") is .Some(.Int(n)) && n >= 0 { from = .Some(n.to_u64()) }
+    let woken = worth(new, w, at)
+    if woken.is_empty() && from is .None {
+        me.batch = .None // a reader took it since
+        return .Wait
+    }
+    let lines: Vec<str> = []
+    if from is .Some(f) && f < cursor {
+        lines.push(bp.marks.from_bullpen(AGAIN))
+        for r in cmd.news.wake.unread(me.repo, f, me.cid, cmd.news.ids(me.repo))? {
+            if r.end <= cursor && r.said is .Some(line) { lines.push(line.clone()) }
+        }
+    }
+    for r in new {
+        if r.said is .Some(line) { lines.push(line.clone()) }
+    }
+    if lines.is_empty() {
+        me.batch = .None // nothing of the failed wake is left to say (the log was cut)
+        cmd.news.wake.update_wait(me.repo, me.cid, { mut f => heard(mut f) })?
+        return .Wait
+    }
+    let end = if new.is_empty() { cursor } else { new[new.len() - 1].end }
+    // a cursor that can't be written is known before anything is out
+    let held = cmd.news.read.news_cursor(me.repo, me.cid)? ?? cursor
+    cmd.news.read.set_news_cursor(me.repo, held, me.cid)?
+    me.over = true
+    let said = std.text.replace(std.text.join(lines, "\n"), cmd.news.LINE_BREAK, "\n")
+    if !say(said) { return .Quit }
+    cmd.news.read.set_news_cursor(me.repo, end, me.cid)?
+    let first = std.num.min(from ?? cursor, cursor)
+    let _ = try cmd.news.wake.update_wait(me.repo, me.cid, { mut f => note_wake(mut f, woken, first, at) })
+    .Wake(said)
+}
+
+/// What comes before the news of a turn that failed.
+pub const AGAIN: str = "your last turn ended in an error, so here is its news again, in case it wasn't acted on:"
+
+/// Note in the wait file a wake at `at` by the lines `woken`, whose news starts at `from` in the log.
+priv fn note_wake(mut w: Vec<bp.json.Field>, woken: [str], from: u64, at: bp.timeutil.Stamp) needs { bp.Sys } {
+    let told: Vec<bp.json.Field> = []
+    for f in bp.json.obj(w, "woke_for") {
+        if age(bp.json.py_str(f.value), at) < REPEAT_FOR { told.push(f.clone()) }
+    }
+    for what in woken {
+        if repeats(what) { bp.json.set(mut told, what, .Str(bp.timeutil.iso_seconds(at))) }
+    }
+    bp.json.set(mut w, "woke", .Dict([
+        bp.json.of("at", .Str(bp.timeutil.iso_seconds(at))),
+        bp.json.of("from", .Int(from.to_i64())),
+    ]))
+    for key in ["waiter", "held", "resumed", "woke_for"] { let _ = bp.json.remove(mut w, key) }
+    if !told.is_empty() { bp.json.set(mut w, "woke_for", .Dict(told)) }
+}
+
+/// Is "<task> <event>" one of the lines that repeat?
+priv fn repeats(what: str) -> bool {
+    for event in REPEATS {
+        if what == event || what.ends_with(" $event") { return true }
+    }
+    false
+}
+
+/// Which of these unread records wake the coordinator, each as "<task> <event>": its event does
+/// (wake.blood), and it isn't a repeat of a line about the same task that woke it within REPEAT_FOR.
+priv fn worth(
+    records: [cmd.news.wake.Unread],
+    w: [bp.json.Field],
+    at: bp.timeutil.Stamp,
+) -> Vec<str> needs { bp.Sys } {
+    let told = bp.json.obj(w, "woke_for")
+    let out: Vec<str> = []
+    for r in records {
+        if r.wakes_since is .None { continue }
+        if repeats(r.what) && bp.json.at(told, r.what) is .Some(when) {
+            if age(bp.json.py_str(when), at) < REPEAT_FOR { continue }
+        }
+        out.push(r.what.clone())
+    }
+    out
+}
+
+/// One look of each waiter, the quiet ones gone: 2 when one woke (the rest give their
+/// waits up: its turn's end starts them again), 0 when none is left. One that fails goes
+/// too, and the rest wait on (its repo's own commands say why); the last one's error is
+/// the process's. One that can't give its wait up is kept, to try again at each look:
+/// while its wait file names this process, the backstop leaves its news alone.
+pub fn look(
+    mut waiters: Vec<Waiter>,
+    at: bp.timeutil.Stamp,
+    say: (str) -> bool,
+) -> Option<u8> needs { bp.Sys } fails { bp.Fail } {
+    let i: u64 = 0
+    while i < waiters.len() {
+        let stepped: Result<Step, bp.Fail> = .Ok(.Quit)
+        if !waiters[i].leaving { stepped = try waiters[i].step(at, say) }
+        if stepped is .Ok(.Wait) {
+            i += 1
+            continue
+        }
+        if waiters[i].over || is_last(waiters, i) {
+            leave_all(waiters)
+            match stepped {
+                .Ok(.Wake(_)) => return .Some(2),
+                .Ok(_) => return .Some(0),
+                .Err(e) => fail e.clone(),
+            }
+        }
+        let left = try waiters[i].leave()
+        if left is .Ok(_) {
+            let _ = try waiters.remove(i)
+        } else {
+            waiters[i].leaving = true
+            i += 1
+        }
+    }
+    .None
+}
+
+/// Do all but the i-th only wait to give their waits up?
+priv fn is_last(waiters: [Waiter], i: u64) -> bool {
+    for j in 0..waiters.len() {
+        if j != i && !waiters[j].leaving { return false }
+    }
+    true
+}
+
+/// Give up the waits, as the process ends. One that can't be given up isn't live once
+/// the process is gone, and the lines of a wake may be out already.
+pub fn leave_all(waiters: [Waiter]) needs { bp.Sys } {
+    for w in waiters { let _ = try w.leave() }
+}
+
+/// `cmd_wake`, once its coordinators' turn's end is seen to: 2 when it woke the session.
+priv fn wake_all(
+    stops: cmd.news.stops.Stops,
+    move repos: Vec<bp.repo.Repo>,
+    block: str,
+    event: str,
+    session: str,
+    every: f64,
+    timeout: f64,
+) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let waiters: Vec<Waiter> = []
+    let failed: Option<bp.Fail> = .None
+    for repo in repos {
+        let took = try Waiter.take(repo, block, event, session, timeout, bp.timeutil.now(), cmd.limit.limit_file())
+        match move took {
+            .Ok(.Some(w)) => waiters.push(w),
+            .Ok(.None) => {},
+            .Err(e) => failed = .Some(e), // the other repos' wait all the same
+        }
+    }
+    if waiters.is_empty() {
+        if failed is .Some(e) { fail e.clone() }
+        return 0
+    }
+    loop {
+        if stops.came() is .Some(_) || bp.reader_gone(2) {
+            leave_all(waiters)
+            return 0
+        }
+        let code = look(mut waiters, bp.timeutil.now(), { lines => stops.came() is .None && bp.wrote_err(lines) })?
+        if code is .Some(n) { return n }
+        if stops.nap(every) is .Some(_) {
+            leave_all(waiters)
+            return 0
+        }
+    }
+}

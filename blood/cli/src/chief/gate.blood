@@ -34,19 +34,180 @@ pub fn gate(
     rule: Option<str> = .None,
     prompt: Option<str> = .None,
 ) -> Go needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("chief.gate.gate")
+    if cleared() || !cmd.persons.chief_here() { return .On }
+    let e = entry(verb, argv, repo, task, coordinator)
+    if cmd.chief.hold.on() is .Some(h) { fail refused(e, cmd.chief.hold.words(h)) }
+    let most = burst()
+    if acts_lately() >= most {
+        let why = "$most acts in $BURST_MINUTES minutes"
+        cmd.chief.hold.put("brake", why)?
+        let line = "You're on hold: your brake stopped you after $why. The person releases it with "
+            .concat("`bullpen chief hold --release`")
+        cmd.chief.hear(repo, cmd.chief.ROLE, .Brake, line)
+        fail refused(e, cmd.chief.hold.words(cmd.chief.hold.on() ?? []))
+    }
+    if cmd.chief.rules.asking(cmd.chief.rules.asks(), rule) is .Some(asks) {
+        let id = cmd.chief.asks.make(verb, argv, repo, task, coordinator, prompt, asks, reason())?
+        let _ = bp.Mem.swap(LOGGED, .Some(.Bool(true)))
+        bp.json.set(mut e, "outcome", bp.json.text("asked"))
+        bp.json.set(mut e, "ask", bp.json.text(id))
+        bp.json.set(mut e, "said", .Str("asks first: $asks"))
+        cmd.chief.log.add(e)?
+        cmd.acp.chief.soon()
+        bp.println("Asked the person ($id): you'll hear their answer as news. Nothing was done yet")
+        return .Asked
+    }
+    let _ = bp.Mem.swap(CLEARED, .Some(.Bool(true)))
+    let _ = bp.Mem.swap(PENDING, .Some(.Dict(e)))
+    .On
 }
 
-pub fn cleared() -> bool needs { bp.Sys } { bp.todo("chief.gate.cleared") }
+pub fn cleared() -> bool needs { bp.Sys } { bp.Mem.get(CLEARED) is .Some(_) }
 
-pub fn by() -> str needs { bp.Sys } { bp.todo("chief.gate.by") }
+pub fn by() -> str needs { bp.Sys } { if cleared() { " by the chief" } else { "" } }
 
-pub fn saying(repo: bp.repo.Repo, coordinator: str, text: str) needs { bp.Sys } { bp.todo("chief.gate.saying") }
+pub fn saying(repo: bp.repo.Repo, coordinator: str, text: str) needs { bp.Sys } {
+    let _ = bp.Mem.swap(PENDING, .Some(.Dict([
+        bp.json.of("act", bp.json.text("say")),
+        bp.json.of("repo", .Str(repo.name())),
+        bp.json.of("coordinator", bp.json.text(coordinator)),
+        bp.json.of("said", bp.json.text(text)),
+    ])))
+}
 
-pub fn refused_outright(name: str, argv: [str], why: str) needs { bp.Sys } { bp.todo("chief.gate.refused_outright") }
+pub fn refused_outright(name: str, argv: [str], why: str) needs { bp.Sys } {
+    let _ = refused(
+        [bp.json.of("act", bp.json.text(name)), bp.json.of("command", .Str(cmd.chief.asks.command(name, argv)))],
+        why,
+    )
+}
 
-pub fn finish(name: str, argv: [str], result: Result<u8, bp.Fail>) needs { bp.Sys } { bp.todo("chief.gate.finish") }
+pub fn finish(name: str, argv: [str], result: Result<u8, bp.Fail>) needs { bp.Sys } {
+    if result is .Err(.Exit { .. }) { return } // a usage error's: it did nothing
+    let e: Vec<bp.json.Field> = []
+    if bp.Mem.swap(PENDING, .None) is .Some(.Dict(pending)) {
+        e = pending.clone()
+    } else if result is .Err(_) && failed_early(name, argv) is .Some(early) {
+        e = early.clone()
+    } else {
+        return
+    }
+    let outcome = "failed"
+    match result {
+        .Ok(n) => if n == 0 { outcome = "done" } else { bp.json.set(mut e, "said", .Str("it exited $n")) },
+        .Err(err) => {
+            let was = bp.json.s(e, "said").to_owned()
+            bp.json.set(mut e, "said", .Str(if was.is_empty() { "$err" } else { "$was · $err" }))
+        },
+    }
+    bp.json.set(mut e, "outcome", .Str(outcome))
+    logged(e)
+}
 
-pub fn take_reason(mut argv: Vec<str>) needs { bp.Sys } { bp.todo("chief.gate.take_reason") }
+pub fn take_reason(mut argv: Vec<str>) needs { bp.Sys } {
+    let end: u64 = 0
+    while end < argv.len() && argv[end] != "--" { end += 1 }
+    let at: u64 = 0
+    while at < end && argv[at] != FLAG && !argv[at].starts_with("--reason=") { at += 1 }
+    if at == end { return }
+    let given = argv[at].clone()
+    let why = ""
+    if given != FLAG {
+        why = given[FLAG.len() + 1..].clone()
+    } else if at + 1 < end {
+        why = argv[at + 1].clone()
+        let _ = try argv.remove(at + 1)
+    }
+    let _ = try argv.remove(at)
+    let _ = bp.Mem.swap(REASON, .Some(.Str(why)))
+}
 
-pub fn burst() -> i64 needs { bp.Sys } { bp.todo("chief.gate.burst") }
+pub fn burst() -> i64 needs { bp.Sys } {
+    let cfg = bp.config.inherited_config() ?? []
+    if bp.json.get(cfg, "chief_burst") is .Some(.Int(n)) && n > 0 { n } else { BURST }
+}
+
+priv const BURST: i64 = 20
+priv const FLAG: str = "--reason"
+
+/// What this process keeps (`bp.Mem`): that an act went through the gate, that what came of it is in
+/// the log already, the log's entry to finish, and the reason given.
+priv const CLEARED: str = "chief.gate.cleared"
+priv const LOGGED: str = "chief.gate.logged"
+priv const PENDING: str = "chief.gate.pending"
+priv const REASON: str = "chief.gate.reason"
+
+/// The log's entry of a command of the chief's that failed before it got to the gate.
+priv fn failed_early(name: str, argv: [str]) -> Option<Vec<bp.json.Field>> needs { bp.Sys } {
+    if bp.Mem.get(LOGGED) is .Some(_) || !cmd.chief.acts.is_act(name) || !cmd.persons.chief_here() { return .None }
+    let e: Vec<bp.json.Field> = [bp.json.of("act", bp.json.text(name))]
+    let repo = try here()
+    if repo is .Ok(r) { bp.json.set(mut e, "repo", .Str(r.name())) }
+    bp.json.set(mut e, "command", .Str(cmd.chief.asks.command(name, argv)))
+    let why = reason()
+    if !why.is_empty() { bp.json.set(mut e, "why", .Str(why)) }
+    .Some(e)
+}
+
+priv fn here() -> bp.repo.Repo needs { bp.Sys } fails { bp.Fail } { bp.repo.Repo.new(bp.repo.repo_root()?)? }
+
+priv fn reason() -> str needs { bp.Sys } { if bp.Mem.get(REASON) is .Some(.Str(why)) { why.clone() } else { "" } }
+
+priv fn logged(e: [bp.json.Field]) needs { bp.Sys } {
+    let done = try cmd.chief.log.add(e.to_vec())
+    if done is .Err(err) { std.sys.Stdio.eprintln("bullpen: the chief's log wasn't written: $err") }
+}
+
+/// Log that the act of entry e was refused: the failure saying so.
+priv fn refused(e: [bp.json.Field], why: str) -> bp.Fail needs { bp.Sys } {
+    let _ = bp.Mem.swap(LOGGED, .Some(.Bool(true)))
+    let said = e.to_vec()
+    bp.json.set(mut said, "outcome", bp.json.text("refused"))
+    bp.json.set(mut said, "said", bp.json.text(why))
+    logged(said)
+    let task = bp.json.s(e, "task").to_owned()
+    let doing = if task.is_empty() {
+        "running `${bp.json.s(e, "command")}`"
+    } else {
+        "${ing(bp.json.s(e, "act"))} $task"
+    }
+    bp.said("not $doing: $why")
+}
+
+priv fn ing(verb: str) -> str {
+    match verb {
+        "close" | "resume" => "${verb[..verb.len() - 1]}ing",
+        "drop" => "dropping",
+        _ => "${verb}ing",
+    }
+}
+
+priv fn entry(
+    verb: str,
+    argv: [str],
+    repo: bp.repo.Repo,
+    task: [bp.json.Field],
+    coordinator: str,
+) -> Vec<bp.json.Field> needs { bp.Sys } {
+    let e: Vec<bp.json.Field> = [bp.json.of("act", bp.json.text(verb)), bp.json.of("repo", .Str(repo.name()))]
+    if !task.is_empty() { bp.json.set(mut e, "task", bp.json.text(bp.json.s(task, "id"))) }
+    if !coordinator.is_empty() { bp.json.set(mut e, "coordinator", bp.json.text(coordinator)) }
+    bp.json.set(mut e, "command", .Str(cmd.chief.asks.command(verb, argv)))
+    let why = reason()
+    if !why.is_empty() { bp.json.set(mut e, "why", .Str(why)) }
+    e
+}
+
+/// The chief's acts that count for the brake, since the person's last release at most.
+priv fn acts_lately() -> i64 needs { bp.Sys } {
+    let from = bp.timeutil.now()
+    from.ns -= BURST_MINUTES * 60000000000
+    if cmd.chief.hold.released() is .Some(r) && r.ns > from.ns { from = r }
+    let n: i64 = 0
+    for e in cmd.chief.log.since(cmd.chief.log.entries(), from) {
+        let outcome = bp.json.s(e, "outcome").to_owned()
+        let counts = outcome == "done" || outcome == "failed" || outcome == "asked"
+        if counts && bp.json.s(e, "act") != "say" && !(bp.json.get(e, "yes") is .Some(.Bool(true))) { n += 1 }
+    }
+    n
+}

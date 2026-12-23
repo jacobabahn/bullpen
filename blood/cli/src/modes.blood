@@ -339,7 +339,7 @@ priv fn rebased(
     old: str,
     head_ref: str,
 ) -> str needs { bp.Sys } fails { bp.Fail } {
-    if wt.is_empty() || !bp.files.exists(wt) { fail bp.said("merge refused: $id has no worktree to rebase in") }
+    if wt.is_empty() || !bp.exists(wt) { fail bp.said("merge refused: $id has no worktree to rebase in") }
     if !git_out(wt, ["status", "--porcelain"])?.is_empty() {
         fail bp.said("merge refused: $id has uncommitted changes in $wt")
     }

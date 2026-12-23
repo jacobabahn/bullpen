@@ -14,107 +14,19 @@ namespace cmd.push_remote
 
 /// `_push` (bullpen): push the base branch to the push remote, one push at a time. A
 /// failure is news (to the task's coordinator, or everyone), and exit 1.
-pub fn cmd_push(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
-    let spec = [cmd.args.pos("base", .One, ""), cmd.args.value("--task", "TASK", cmd.args.SUPPRESS)]
-    let a = cmd.args.Args.parse("_push", argv, spec)?
-    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
-    let tid = a.opt("--task") ?? ""
-    let task: Option<Vec<bp.json.Field>> = if tid.is_empty() { .None } else { (try repo.task(tid)).ok() }
-    let asked = cmd.asked.Asked.new()
-    let .Some(remote) = cmd.modes.push_remote(repo, mut asked)? else {
-        if task is .Some(t) { cmd.issues.write.close_fixed(repo, t, false)? }
-        return 0
-    }
-    let base = a.arg("base") ?? ""
-    bp.files.make_dirs(repo.dir)?
-    let p = push_locked(repo, remote, base)?
-    if task is .Some(t) {
-        cmd.issues.write.close_fixed(repo, t, p.ok())? // an accepted issue's task: after the push, pushed or not
-    }
-    if p.ok() { return 0 }
-    let why = push_reason(if p.stderr.is_empty() { p.stdout } else { p.stderr }, remote, base)
-    let after: str = ""
-    let counts: str = ""
-    if task is .Some(t) {
-        after = "After ${bp.json.s(t, "id")}, "
-        counts = "The accept still counts; "
-    }
-    // the next accept or `up` pushes again by itself: only a push that keeps failing is the person's
-    let then = if why.starts_with("rejected") {
-        "Tell the person: it stays behind until they do that"
-    } else {
-        "Nothing to do the first time; if it keeps failing, tell the person"
-    }
-    let behind = "`bullpen doctor` says how far behind $remote is"
-    let line = "$after$base wasn't pushed to $remote: $why. $counts$behind. $then."
-    if task is .Some(t) {
-        cmd.news.news(repo, t, .Push, line, cmd.news.Opts {})?
-    } else {
-        // the news log's task column when no task is behind a push
-        let push_news: Vec<bp.json.Field> = [bp.json.of("id", .Str("push"))]
-        cmd.news.news(repo, push_news, .Push, line, cmd.news.Opts { everyone: true })?
-    }
-    1
-}
+pub fn cmd_push(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("push_remote.cmd_push") }
 
-pub fn push_reason(out: str, remote: str, base: str) -> str {
-    if out.contains("[rejected]") || out.contains("non-fast-forward") || out.contains("fetch first") {
-        let why = "rejected, $remote has commits $base doesn't (bullpen never force-pushes: "
-        return "$why`git pull $remote $base` by hand, then `git push $remote $base`)"
-    }
-    let first: view str = ""
-    let fatal: view str = ""
-    for l in bp.text.splitlines(out) {
-        let line = bp.text.strip(l)
-        if line.is_empty() || line.starts_with("hint:") { continue }
-        if first.is_empty() { first = line }
-        let is_fatal = line.starts_with("fatal:") || line.starts_with("error:") || line.starts_with("remote:")
-        if fatal.is_empty() && (is_fatal || line.starts_with("ERROR")) { fatal = line }
-    }
-    if !fatal.is_empty() { return bp.task.clip(fatal, 200) }
-    if !first.is_empty() { return bp.task.clip(first, 200) }
-    let text = bp.text.squash(out)
-    if text.is_empty() { "git push failed" } else { bp.task.clip(text, 200) }
-}
+pub fn push_reason(out: str, remote: str, base: str) -> str { bp.todo("push_remote.push_reason") }
 
 /// `up`: push the base branch when it has commits the push remote didn't get (after an
 /// offline spell, say), as far as this checkout last saw it. Says what it started.
 pub fn catch_up_push(repo: bp.repo.Repo, mut asked: cmd.asked.Asked) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
-    let .Some(remote) = cmd.modes.push_remote(repo, mut asked)? else { return .None }
-    if !bp.proc.git(repo.root, ["remote", "get-url", remote.clone()], false)?.ok() { return .None }
-    let base = asked.base(repo)?
-    let local = "refs/heads/$base"
-    if !has_ref(repo, local)? { return .None }
-    let seen = "refs/remotes/$remote/$base"
-    if has_ref(repo, seen)? && ahead(repo, seen, local)? == 0 { return .None }
-    cmd.modes.push_base(repo, mut asked, base, .None)?
+    bp.todo("push_remote.catch_up_push")
 }
 
 /// doctor: the push remote is there, reachable without a prompt, and how far behind the base.
 pub fn check_push(repo: Option<bp.repo.Repo>, why_not: Option<str>) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
-    let to = match push_target(repo, why_not)? {
-        .At(t) => t,
-        .Said(how, what) => return (how, what),
-    }
-    let name = to.name
-    let base = to.base
-    let local = "refs/heads/$base"
-    let p = cmd.modes.quiet_git(to.repo, ["ls-remote", "--heads", name.clone(), local.clone()], 20)?
-    if !p.ok() {
-        let why = push_reason(if p.stderr.is_empty() { p.stdout } else { p.stderr }, name, base)
-        return ("fail", "can't reach $name without a prompt: $why")
-    }
-    let words = bp.text.split(p.stdout)
-    if words.is_empty() { return ("fail", "$name has no $base yet: `git push $name $base`") }
-    let theirs = words[0].to_owned()
-    let known = bp.proc.git(to.repo.root, ["cat-file", "-e", "$theirs^{commit}"], false)?.ok()
-    if !known || !on_top(to.repo, theirs, local)? {
-        let why = "$name's $base has commits this one doesn't, so pushes are rejected: "
-        return ("fail", "$why`git pull $name $base`, then `git push $name $base`")
-    }
-    let n = ahead(to.repo, theirs, local)?
-    if n != 0 { return ("fail", "$name is ${bp.task.commits(n)} behind $base: `git push $name $base`") }
-    ("ok", "$name has $base as it is here")
+    bp.todo("push_remote.check_push")
 }
 
 /// doctor --all-repos: the push remote's base branch as this checkout last saw it (its
@@ -123,87 +35,5 @@ pub fn check_push_seen(
     repo: Option<bp.repo.Repo>,
     why_not: Option<str>,
 ) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
-    let to = match push_target(repo, why_not)? {
-        .At(t) => t,
-        .Said(how, what) => return (how, what),
-    }
-    let name = to.name
-    let base = to.base
-    let local = "refs/heads/$base"
-    let seen = "refs/remotes/$name/$base"
-    if !has_ref(to.repo, seen)? {
-        let why = "can't tell without the network: this checkout has never seen $name's $base (`git fetch $name`)"
-        return ("skip", why)
-    }
-    if !on_top(to.repo, seen, local)? {
-        let why = "$name's $base, as this checkout last saw it, has commits this one doesn't, so pushes are "
-        return ("fail", "${why}rejected: `git pull $name $base`, then `git push $name $base`")
-    }
-    let n = ahead(to.repo, seen, local)?
-    if n != 0 {
-        let behind = "$name is ${bp.task.commits(n)} behind $base"
-        return ("fail", "$behind, as this checkout last saw it: `git push $name $base`")
-    }
-    ("ok", "$name had $base as it is here, when this checkout last saw it")
-}
-
-/// Push base to remote once an earlier push is over: the branch as it is then, so a later
-/// accept's commits go too, never an older tip.
-priv fn push_locked(repo: bp.repo.Repo, remote: str, base: str) -> bp.proc.Done needs { bp.Sys } fails { bp.Fail } {
-    let path = "${repo.dir}/push.lock"
-    let held = try { bp.lock.lock(path)? } catch {
-        e => fail bp.said("can't take the push lock $path: ${bp.io_text(e)}"),
-    }
-    defer bp.lock.release(move held)
-    let refspec = "refs/heads/$base:refs/heads/$base"
-    cmd.modes.quiet_git(repo, ["push", "-q", remote.clone(), refspec], 60)?
-}
-
-priv fn has_ref(repo: bp.repo.Repo, name: str) -> bool needs { bp.Sys } fails { bp.Fail } {
-    bp.proc.git(repo.root, ["rev-parse", "-q", "--verify", name.clone()], false)?.ok()
-}
-
-priv fn on_top(repo: bp.repo.Repo, from: str, to: str) -> bool needs { bp.Sys } fails { bp.Fail } {
-    bp.proc.git(repo.root, ["merge-base", "--is-ancestor", from.clone(), to.clone()], false)?.ok()
-}
-
-/// How many commits `to` has that `from` doesn't.
-priv fn ahead(repo: bp.repo.Repo, from: str, to: str) -> i64 needs { bp.Sys } fails { bp.Fail } {
-    let p = bp.proc.git(repo.root, ["rev-list", "--count", "$from..$to"], true)?
-    bp.text.strip(p.stdout).parse_i64() ?? { fail bp.said("git rev-list said ${bp.rs.debug(p.stdout)}") }
-}
-
-/// The repo, the push remote doctor checks and the base branch.
-struct Target {
-    repo: bp.repo.Repo
-    name: str
-    base: str
-}
-
-/// What there is to check, or the check's result when there's nothing to (none set, remote
-/// mode, no such remote).
-enum Aim {
-    At(Target)
-    Said(str, str)
-}
-
-priv fn push_target(repo: Option<bp.repo.Repo>, why_not: Option<str>) -> Aim needs { bp.Sys } fails { bp.Fail } {
-    let .Some(r) = repo else {
-        let why = if why_not is .Some(w) { w.clone() } else { "not in a git repository" }
-        return .Said("skip", "can't tell: $why")
-    }
-    let name = r.cfg_str("push_remote")
-    if name.is_empty() {
-        let none = "none (`bullpen config --push-remote <remote>` backs up the base branch after each accept)"
-        return .Said("skip", none)
-    }
-    if r.has_origin()? {
-        let why = "$name is set, but this repo has an origin remote (remote mode), so nothing is pushed to it"
-        return .Said("skip", why)
-    }
-    if !bp.proc.git(r.root, ["remote", "get-url", name.to_owned()], false)?.ok() {
-        let how = "`git remote add $name <url>`, or `bullpen config --push-remote \"\"`"
-        return .Said("fail", "there's no remote $name: $how")
-    }
-    .At(Target { repo: r.clone(), name: name.to_owned(), base: r.base()? })
+    bp.todo("push_remote.check_push_seen")
 }

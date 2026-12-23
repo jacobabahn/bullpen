@@ -9,3 +9,7 @@ pub fn mark(line: str) -> str { bp.todo("news.enter.mark") }
 pub fn unentered(line: str) -> Option<str> { bp.todo("news.enter.unentered") }
 
 pub fn box_holds_just(typed: str, line: str) -> bool { bp.todo("news.enter.box_holds_just") }
+
+pub fn line_still_waits_on_enter(agent: cmd.host.Agent, outbox: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.enter.line_still_waits_on_enter")
+}
