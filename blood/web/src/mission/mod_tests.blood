@@ -1,0 +1,83 @@
+namespace web.mission
+
+test "panels are named in a list once each and anything else is refused" {
+    assert panels("health, limit,health")? == [Panel.Health, Panel.Limit]
+    assert panels("")?.is_empty()
+    let why = match (try panels("limit,weather")) {
+        .Ok(_) => {
+            assert false
+            ""
+        },
+        .Err(bp.Fail.Said { msg }) => msg,
+        .Err(_) => {
+            assert false
+            ""
+        },
+    }
+    assert why.contains("no panel weather")
+}
+
+test "an answer has the panels asked for in their order" {
+    let p = Panels { n: 0, json: no_panels() }
+    p.json[0] = .Some("{\"limited\":false}")
+    p.json[3] = .Some("{\"lines\":[]}")
+    assert p.has([.Health, .Limit])
+    assert !p.has([.Limit, .Stats])
+    let answer = bp.json.parse(p.answer([.Health, .Limit])) ?? { assert false; return }
+    let o = bp.json.as_obj(answer) ?? { assert false; return }
+    assert o.len() == 2 && o[0].key == "health" && o[1].key == "limit"
+    let limit = bp.json.obj(o, "limit")
+    assert bp.json.as_bool(bp.json.cloned(limit, "limited")) == .Some(false)
+}
+
+test "a panel no one wants is worked out no more and its stats are forgotten" {
+    provide { web.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        web.started(env.state(), "/nonexistent/bullpen")
+        let _ = web.fleet.Latest.put("{\"repos\": []}")
+        let kept = Kept {}
+        let all = work(mut kept, [true, true, true, false])
+        assert all[0].is_some() && all[1].is_some() && all[2].is_some()
+        assert all[3].is_none()
+        let none = work(mut kept, [false, false, false, false])
+        for each in none {
+            assert each.is_none()
+        }
+        assert web.mission.doctor.Doctor.last().started is .None
+    }
+}
+
+test "the worker does nothing while no panel is wanted" {
+    provide { web.Testing } {
+        assert Board.wanted() == [false, false, false, false]
+        assert Board.rounds() == 0
+        let now = Board.now()
+        assert now.n == 0 && now.json == no_panels()
+        Board.want([.Limit])
+        assert Board.wanted() == [true, false, false, false]
+        Board.want([.Limit])
+        assert Board.wanted() == [true, false, false, false]
+        Board.unwant([.Limit])
+        assert Board.wanted() == [true, false, false, false]
+        Board.unwant([.Limit])
+        assert Board.wanted() == [false, false, false, false]
+        assert !Board.put(no_panels())
+        assert Board.now().n == 0
+        let one = no_panels()
+        one[0] = .Some("{\"limited\":false}")
+        assert Board.put(one)
+        assert Board.now().n == 1
+        let same = no_panels()
+        same[0] = .Some("{\"limited\":false}")
+        assert !Board.put(same)
+        assert Board.now().n == 1
+        Board.round()
+        assert Board.rounds() == 1
+        assert Board.put(no_panels())
+        let cleared = Board.now()
+        assert cleared.n == 2 && cleared.json == no_panels()
+        assert !Board.put(no_panels())
+        assert Board.rounds() == 1
+    }
+}
