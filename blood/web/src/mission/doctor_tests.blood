@@ -1,0 +1,54 @@
+namespace web.mission.doctor
+
+priv fn data(text: str) -> bp.json.Value {
+    bp.json.parse(text) ?? { assert false; .Null }
+}
+
+test "doctors fail and warn checks are lines each named with its repository" {
+    let found = data(r#"{
+  "shared": [
+    {"name": "rex", "state": "ok", "text": "0.4"},
+    {"name": "watcher", "state": "fail", "text": "not running: run `bullpen up`"}
+  ],
+  "repos": [{
+    "repo": "/r/tally", "name": "tally",
+    "checks": [
+      {"name": "remote", "state": "warn", "text": "no origin"},
+      {"name": "hooks", "state": "skip", "text": ""}
+    ]
+  }],
+  "problems": []
+}"#)
+    assert lines(found) == [
+        .Dict([
+            bp.json.of("level", .Str("fail")),
+            bp.json.of("kind", .Str("doctor")),
+            bp.json.of("repo", .Null),
+            bp.json.of("id", .Null),
+            bp.json.of("text", .Str("watcher: not running: run `bullpen up`")),
+        ]),
+        .Dict([
+            bp.json.of("level", .Str("warn")),
+            bp.json.of("kind", .Str("doctor")),
+            bp.json.of("repo", .Str("tally")),
+            bp.json.of("id", .Null),
+            bp.json.of("text", .Str("remote: no origin")),
+        ]),
+    ]
+}
+
+test "a doctor that cant run says so and isnt run again before its time" {
+    provide { web.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        web.started(env.dir.clone(), "/nonexistent/bullpen")
+        when_due()
+        if web.crew.Crew.take(false) is .Some(.Doctor) { work() }
+        let run = Doctor.last()
+        let started = run.started
+        let error: str = if run.error is .Some(e) { e.clone() } else { "" }
+        assert error.contains("couldn't run bullpen doctor")
+        when_due()
+        assert Doctor.last().started == started
+    }
+}

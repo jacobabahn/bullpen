@@ -76,4 +76,45 @@ priv fn doctor() -> Vec<bp.json.Value> needs { web.Web } fails { bp.Fail } {
 }
 
 /// What `bullpen doctor --json` found, as the panel's lines: its FAIL and WARN checks.
-pub fn lines(doctor: bp.json.Value) -> Vec<bp.json.Value> { bp.todo("mission.doctor.lines") }
+pub fn lines(doctor: bp.json.Value) -> Vec<bp.json.Value> {
+    let out: Vec<bp.json.Value> = []
+    if bp.json.in_(doctor, "shared") is .Some(.List(checks)) {
+        for c in checks {
+            if check_line(.Null, c) is .Some(line) { out.push(line) }
+        }
+    }
+    if bp.json.in_(doctor, "repos") is .Some(.List(repos)) {
+        for r in repos {
+            let repo: bp.json.Value = match r {
+                .Dict(o) => bp.json.cloned(o, "name"),
+                _ => .Null,
+            }
+            if bp.json.in_(r, "checks") is .Some(.List(checks)) {
+                for c in checks {
+                    if check_line(repo, c) is .Some(line) { out.push(line) }
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn check_line(repo: bp.json.Value, c: bp.json.Value) -> Option<bp.json.Value> {
+    if c is .Dict(o) {
+        let level: str = match bp.json.at(o, "state") {
+            .Some(.Str(s)) if s == "fail" || s == "warn" => s.clone(),
+            _ => return .None,
+        }
+        let name = bp.json.s(o, "name")
+        let text = bp.json.s(o, "text")
+        .Some(.Dict([
+            bp.json.of("level", .Str(level)),
+            bp.json.of("kind", .Str("doctor")),
+            bp.json.of("repo", repo.clone()),
+            bp.json.of("id", .Null),
+            bp.json.of("text", .Str("$name: $text")),
+        ]))
+    } else {
+        .None
+    }
+}
