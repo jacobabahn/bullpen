@@ -11,22 +11,136 @@ pub struct Ran {
     pub over: Option<str>
 }
 
-pub fn hook_log(repo: bp.repo.Repo, t: [bp.json.Field], name: str) -> str { bp.todo("hooks.hook_log") }
+pub fn hook_log(repo: bp.repo.Repo, t: [bp.json.Field], name: str) -> str {
+    "${repo.dir}/briefs/${bp.json.s(t, "id")}.$name.log"
+}
+
+/// A hook to run: its argv, where it came from, and the other source it wins over.
+priv struct Hook {
+    argv: Vec<str>
+    source: str
+    over: Option<str>
+}
+
+/// The task's setup or teardown, or None: the repo's config.json first, then
+/// .bullpen/<name>.sh as committed on the task's base.
+priv fn hook(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    name: str,
+) -> Option<Hook> needs { bp.Sys } fails { bp.Fail } {
+    let git_ref = cmd.modes.task_base_ref(repo, t)?
+    let path = ".bullpen/$name.sh"
+    let p = bp.proc.git(repo.root, ["show", "$git_ref:$path"], false)?
+    let committed = p.ok() && !bp.text.strip(p.stdout).is_empty()
+    if bp.json.yes(repo.cfg, name) {
+        return .Some(Hook {
+            argv: ["sh", "-c", bp.json.py_str(bp.json.cloned(repo.cfg, name))],
+            source: "config.json's $name",
+            over: if committed { .Some("$path on $git_ref") } else { .None },
+        })
+    }
+    if !committed { return .None }
+    let script = "${repo.dir}/briefs/${bp.json.s(t, "id")}.$name.sh"
+    bp.files.write(script, p.stdout)?
+    bp.files.chmod(script, 0o755)?
+    let argv: Vec<str> = if p.stdout.starts_with("#!") { [script] } else { ["sh", script] }
+    .Some(Hook { argv, source: "$path on $git_ref", over: .None })
+}
 
 /// Run the task's setup or teardown in its worktree, its output in <ID>.<name>.log.
 /// None when there is none.
 pub fn run_hook(repo: bp.repo.Repo, t: [bp.json.Field], name: str) -> Option<Ran> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("hooks.run_hook")
+    let .Some(h) = hook(repo, t, name)? else { return .None }
+    let log = hook_log(repo, t, name)
+    let id = bp.json.s(t, "id")
+    let wt = bp.json.s(t, "worktree")
+    let over = if h.over is .Some(o) { " (over $o)" } else { "" }
+    bp.files.write(log, "# $name for $id at ${bp.timeutil.iso_now()}: ${h.source}$over\n")?
+    let more: Vec<str> = [
+        "BULLPEN_TASK=$id",
+        "BULLPEN_WORKTREE=$wt",
+        "BULLPEN_MAIN=${repo.root_str()}",
+        "BULLPEN_BRANCH=${bp.json.s(t, "branch")}",
+    ]
+    let code: i32 = 127
+    match (try ran(h.argv, wt, more, log)) {
+        .Ok(n) => { code = n }
+        .Err(e) => { bp.files.append(log, "$e\n")? }
+    }
+    bp.files.append(log, "# exit $code\n")?
+    .Some(Ran { code, log, source: h.source, over: h.over })
+}
+
+/// Run a hook to its end: its exit code, or minus the signal that killed it.
+priv fn ran(argv: [str], cwd: str, more: [str], log: str) -> i32 needs { bp.Sys } fails { bp.Fail } {
+    let child = cmd.jobs.start_logged(argv, cwd, more, log)?
+    let end = try { (move child).wait()? } catch { e => fail bp.io(e) }
+    match end {
+        .Code { code } => code.to_i32(),
+        .Signal { number } => -number.to_i32(),
+        .Unknown => -1,
+    }
+}
+
+/// Run the task's teardown before its worktree goes. A failure is logged and said,
+/// never in the way. Returns whether one ran.
+priv fn tear_down(repo: bp.repo.Repo, t: [bp.json.Field]) -> bool needs { bp.Sys } {
+    let wt = bp.json.s(t, "worktree")
+    if wt.is_empty() || !bp.files.exists(wt) { return false }
+    let id = bp.json.s(t, "id")
+    match (try run_hook(repo, t, "teardown")) {
+        .Err(e) => {
+            cmd.lines.eprintln("$id: teardown couldn't run: $e")
+            false
+        }
+        .Ok(.None) => false,
+        .Ok(.Some(r)) => {
+            if r.code != 0 {
+                let why = "teardown failed (exit ${r.code}): see ${r.log}"
+                cmd.lines.eprintln("$id: $why; removing the worktree anyway")
+            }
+            true
+        }
+    }
 }
 
 /// Remove the task's worktree (its teardown first), Claude Code's scratch folder for it
 /// (`<temp>/claude-<uid>/<its path, / turned into ->`: claude_tmp.rs), and its branch.
 pub fn remove_worktree(repo: bp.repo.Repo, t: [bp.json.Field], force: bool) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("hooks.remove_worktree")
+    // what a teardown leaves behind mustn't keep the worktree (drop checked it was clean before)
+    let forced = tear_down(repo, t) || force
+    let wt = bp.json.s(t, "worktree")
+    let scratch = cmd.claude_tmp.names(repo, wt) // Claude Code's scratch folder for it, gone with it
+    if !wt.is_empty() && bp.files.exists(wt) {
+        let args: Vec<str> = ["worktree", "remove"]
+        if forced { args.push("--force") }
+        args.push(wt.to_owned())
+        let _ = bp.proc.git(repo.root, args, true)?
+    }
+    let _ = cmd.claude_tmp.forget(scratch)
+    cmd.stop_hook.forget(repo, bp.json.s(t, "id")) // its worker's turn record goes with its worktree
+    let branch = bp.json.s(t, "branch")
+    if !branch.is_empty() && !bp.json.yes(t, "kept") {
+        // a task closed with --keep-branch keeps it
+        let _ = bp.proc.git(repo.root, ["branch", "-D", branch.to_owned()], false)?
+    }
 }
 
 /// Run the task's setup in its new worktree. On failure the task stops (saved, news
 /// sent) and this returns false; its next start or resume sets it up again.
 pub fn set_up(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>) -> bool needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("hooks.set_up")
+    if run_hook(repo, t, "setup")? is .Some(r) {
+        let id = bp.json.s(t, "id").to_owned()
+        if r.over is .Some(over) { cmd.lines.eprintln("$id: running ${r.source}, over $over") }
+        if r.code != 0 {
+            let why = "Setup failed (exit ${r.code}): see ${r.log}"
+            let line = "$id's setup failed (exit ${r.code}), so its worker didn't start: see ${r.log}. "
+            let how = "`bullpen start $id` sets it up again"
+            let _ = cmd.stops.stop(repo, mut t, "worker", "setup", why, ["$line$how"], .Stopped)?
+            return false
+        }
+    }
+    let _ = bp.json.remove(mut t, "needs_setup")
+    true
 }

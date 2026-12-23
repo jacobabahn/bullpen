@@ -87,7 +87,7 @@ priv fn supervise(job: Job, tell: Option<i32>) -> Option<i64> needs { bp.Sys } {
     let pid: Option<i64> = .None
     let why: Option<str> = .None
     for fd in job.pass_fds { close_on_exec(fd, false) }
-    let child: Result<std.sys.IoChild, bp.Fail> = try start_job(job)
+    let child: Result<std.sys.IoChild, bp.Fail> = try start_logged(job.argv, job.cwd, [], job.log)
     if tell is .None { for fd in job.pass_fds { close_on_exec(fd, true) } }
     match move child {
         .Ok(c) => {
@@ -132,15 +132,22 @@ priv fn logged(log: str, line: str) -> bool needs { bp.Sys } {
     true
 }
 
-/// Start the job's program, its output into the log, keeping the fds it is passed.
-priv fn start_job(job: Job) -> std.sys.IoChild needs { bp.Sys } fails { bp.Fail } {
-    if job.argv.is_empty() { fail bp.said("no command") }
-    let program = job.argv[0]
+/// Start a program in cwd, its output at the end of the log and nothing to read, with more's
+/// `KEY=VALUE`s set. Why it can't be started is said as Python says it: "[Errno 2] No such file or
+/// directory: 'x'".
+pub fn start_logged(
+    argv: [str],
+    cwd: str,
+    more: [str],
+    log: str,
+) -> std.sys.IoChild needs { bp.Sys } fails { bp.Fail } {
+    if argv.is_empty() { fail bp.said("no command") }
+    let program = argv[0]
     let c = std.sys.command(program)
-    for a in job.argv.slice(1, job.argv.len()) { std.sys.arg(mut c, a) }
-    c.cwd = job.cwd.clone()
-    c.env = .Some(bp.child_env_with([]))
-    c.stdout = .File { path: job.log.clone(), append: true }
+    for i in 1..argv.len() { std.sys.arg(mut c, argv[i]) }
+    c.cwd = "$cwd"
+    c.env = .Some(bp.child_env_with(more))
+    c.stdout = .File { path: "$log", append: true }
     c.stderr = c.stdout.clone()
     let how = std.sys.SpawnOptions {
         stdin: .Null,

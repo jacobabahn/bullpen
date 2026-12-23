@@ -31,6 +31,15 @@ priv fn put(path: str, how: std.sys.OpenHow, text: str) needs { bp.Sys } fails {
     } catch { e => fail bp.io(e) }
 }
 
+/// Set a file's permission bits.
+pub fn chmod(path: str, mode: u32) needs { bp.Sys } fails { bp.Fail } {
+    try {
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.close_quiet(move fd)
+        std.sys.set_file_mode(fd, mode)?
+    } catch { e => fail bp.io(e) }
+}
+
 /// Path.touch(): make the file, or update its time when it is there.
 pub fn touch(path: str) needs { bp.Sys } fails { bp.Fail } {
     try {

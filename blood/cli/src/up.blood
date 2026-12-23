@@ -1,6 +1,13 @@
 /// `up`: a repo's coordinator, its board and the watcher.
 namespace cmd.up
 
+const UP: [cmd.args.Arg; 4] = [
+    cmd.args.flag("--here", "make the agent in this pane the coordinator"),
+    cmd.args.value("--session", "SESSION", "Rex session (default: this pane's)"),
+    cmd.args.flag("--no-board", "don't open the task board"),
+    cmd.args.flag("--verbose", "name each pane's block ID, and how news reaches the coordinator"),
+]
+
 /// What happened ("started"), to what ("watcher"), its block IDs: one line, or a line each with --verbose.
 @derive(Eq)
 pub struct Said {
@@ -10,13 +17,142 @@ pub struct Said {
 }
 
 /// `up`: start (or register) this repo's coordinator, its board and the watcher.
-pub fn cmd_up(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("up.cmd_up") }
+pub fn cmd_up(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("up", argv, UP)?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let by_hand = a.flag("--here")
+    if by_hand {
+        // an agent's pane made a coordinator's would be an agent's no more (persons.rs)
+        cmd.persons.check(repo, "making this pane a coordinator", cmd.persons.SAY)?
+    }
+    let asked = cmd.asked.Asked.new() // nothing up does changes origin, the base or the base's ref
+    let asked_session: Option<str> = if a.opt("--session") is .Some(s) { .Some("$s") } else { .None }
+    let session = cmd.coordinators.session_for(repo, asked_session)?
+    if session.is_empty() { fail bp.said("not inside Rex: pass --session") }
+    cmd.go.relink.relink(mut repo, session)?
+    cmd.coordinators.prune(mut repo)?
+    let restart = bp.json.remove(mut repo.cfg, cmd.agy_resume.RESTART)
+    // pruned: only live ones are left
+    let live: Vec<(str, str)> = []
+    for c in cmd.coordinators.coordinators(repo) {
+        live.push((bp.json.s(c, "id").to_owned(), bp.json.s(c, "block").to_owned()))
+    }
+    let how = follow(repo)
+    let me = bp.paths.self_bin()
+    let said: Vec<Said> = []
+    let mine: Vec<str> = []
+    if by_hand {
+        mine.push(here(mut repo, mut asked, session, live, how, me)?)
+    } else if !live.is_empty() {
+        let what = if live.len() > 1 { "coordinators ${ids(live, " and ", false)}" } else { "coordinator" }
+        said.push(Said { happened: "already running", what, block: ids(live, ", ", true) })
+        for (id, _) in live { mine.push(id.clone()) }
+    } else {
+        let (cid, block) = start(mut repo, mut asked, session, restart, how, me)?
+        said.push(Said { happened: "started", what: "coordinator", block })
+        mine.push(cid)
+    }
+    cmd.copies.record_unrecorded(mut repo)
+    repo.save()?
+    cmd.copies.clear_note(repo)
+    let after: Vec<str> = []
+    for cid in mine {
+        cmd.acp.mirror.soon(repo, cid)
+        if cmd.news.wake.end_pause_at_up(repo, cid)? is .Some(line) { after.push(line) }
+    }
+    cmd.news.wake.after_up(repo)?
+    if news_hook(repo) is .Some(line) { after.push(line) }
+    cmd.guide.tell_guide_changes(mut repo, mut asked) // the others (all of them, without --here), after a pull
+    if !a.flag("--no-board") {
+        for cid in mine { for s in cmd.board.ensure_board(mut repo, session, cid, true)? { said.push(s.clone()) } }
+    }
+    cmd.panes.gather(repo, session)?
+    // from the copy this repo's coordinator uses (recorded above); one that is gone is doctor's to say
+    let copy = cmd.copies.coordinator_copy(repo) ?? bp.paths.home()
+    if cmd.copies.there(copy) {
+        for s in cmd.watcher.ensure_watcher(session, copy, true)? { said.push(s.clone()) }
+    }
+    if a.flag("--verbose") {
+        for s in said {
+            let words = bp.rs.words(s.what)
+            bp.println("${if words.is_empty() { "" } else { words[0].to_owned() }} ${s.happened}: ${s.block}")
+        }
+    } else if !said.is_empty() {
+        bp.println(up_line(said, !by_hand && live.is_empty()))
+    }
+    for line in after { bp.println(line) }
+    if cmd.push_remote.catch_up_push(repo, mut asked)? is .Some(pushed) { bp.println(pushed) }
+    if cmd.build.rebuild_if_stale(repo) is .Some(rebuilt) { bp.println(rebuilt) }
+    if cmd.doctor.up_hint(repo.root, mut asked) is .Some(hint) { bp.println(hint) }
+    if a.flag("--verbose") || repo.cfg_str("news") == "monitor" { bp.println(cmd.news.news_mode_line(repo)) }
+    cmd.backlog.pickup.soon(repo) // a Rex session now: there may be room
+    cmd.issues.timer.ensure(repo)? // the watcher's file for the issues timer, if it is missing
+    0
+}
 
-pub fn follow(repo: bp.repo.Repo) -> str { bp.todo("up.follow") }
+/// Start a coordinator in a pane of its own: its ID and block. restart: how an Antigravity or
+/// OpenCode one that ended goes on in its own conversation.
+priv fn start(
+    mut repo: bp.repo.Repo,
+    mut asked: cmd.asked.Asked,
+    session: str,
+    restart: Option<bp.json.Value>,
+    follow: str,
+    me: str,
+) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    let label = cmd.rex.coordinator_label(repo)
+    let agent = bp.json.strs(repo.cfg, "coordinator_cmd")
+    if cmd.news.hook.waits(repo) && repo.cfg_str("news") == "monitor" { fail bp.said(cmd.news.hook.no_monitor(repo)) }
+    let argv: Vec<str> = []
+    let chat: Option<str> = .None
+    if restart is .Some(r) && bp.task.AgentKind.of_cmd(agent) == .Some(cmd.agy_resume.restart_agent(r)) {
+        argv = bp.proc.resolve(bp.task.for_folder(agent, repo.root_str()))
+        let guide = cmd.guide.guide_text(.Some(repo.clone()), mut asked)?
+        for w in cmd.agy_resume.again(r, follow, guide) { argv.push(w.clone()) }
+        if bp.json.in_(r, "chat") is .Some(.Str(c)) { chat = .Some(c.clone()) }
+    } else {
+        let prompt = first_message(repo.root, me, follow)
+        let (words, id) = launch(repo, mut asked, agent, prompt, label)?
+        argv = words
+        chat = id
+    }
+    let held = cmd.opencode_prompt.held(argv)
+    let block = cmd.rex.rex_run(session, repo.root, label, argv, true)?
+    cmd.opencode_prompt.send(move held, session, block)
+    let cid = cmd.coordinators.add_coordinator(mut repo, block, session)?
+    keep_chat(mut repo, cid, chat)
+    note_coordinator(mut repo, cid, agent)
+    given_guide(mut repo, mut asked, cid)?
+    (cid, block)
+}
+
+/// With news by `wake`: the hook that parks the waiter is in the repo's settings, for
+/// the copy of bullpen its coordinator uses (written, or brought up to date). The line
+/// saying so, or why it couldn't be; None when it was fine, or isn't wanted.
+priv fn news_hook(repo: bp.repo.Repo) -> Option<str> needs { bp.Sys } {
+    if !cmd.news.wake.by_waiter(repo) { return .None }
+    match (try cmd.news.hook.install(repo)) {
+        .Ok(false) => .None,
+        .Ok(true) =>
+            .Some("News hook written to ${cmd.news.hook.file(repo)}: it wakes the coordinator with its news."),
+        .Err(e) => .Some("The news hook isn't in place: $e. See `bullpen doctor`."),
+    }
+}
+
+pub fn follow(repo: bp.repo.Repo) -> str {
+    let news = repo.cfg_str("news")
+    if news == "monitor" { return "News comes by monitor: start it first" }
+    if news == "wake" && cmd.news.hook.waits(repo) { return "News comes by wake: start your wait for it first" }
+    ""
+}
 
 /// What a new coordinator is told first: who it is, where bullpen is, and to read the
 /// standing rules (so its briefs don't repeat them) and the tasks before it says it's ready.
-pub fn first_message(root: str, me: str, follow: str) -> str needs { bp.Sys } { bp.todo("up.first_message") }
+pub fn first_message(root: str, me: str, follow: str) -> str {
+    let first = if follow.is_empty() { "" } else { "$follow, as your guide says. " }
+    let who = "You are the bullpen coordinator for $root. The bullpen CLI is $me. $first"
+    "${who}Run `$me rules` and `$me ls`, then say in one short line that you are ready."
+}
 
 pub fn launch(
     repo: bp.repo.Repo,
@@ -25,15 +161,121 @@ pub fn launch(
     prompt: str,
     label: str,
 ) -> (Vec<str>, Option<str>) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("up.launch")
+    let argv = bp.proc.resolve(bp.task.for_folder(agent, repo.root_str()))
+    let chat: Option<str> = .None
+    if cmd.chat_ids.start(agent) is .Some(c) {
+        for f in c.flags { argv.push(f.clone()) }
+        chat = c.id
+    }
+    let guide = cmd.guide.guide_text(.Some(repo.clone()), mut asked)?
+    let flag: str = match bp.task.AgentKind.of_cmd(agent) {
+        .Some(.Agy) => "--prompt-interactive",
+        .Some(.OpenCode) => "--prompt",
+        _ => "",
+    }
+    if flag.is_empty() {
+        let more: Vec<str> = ["-n", label.clone(), "--append-system-prompt", guide, prompt.clone()]
+        for m in more { argv.push(m.clone()) }
+    } else {
+        // it has no file for a system prompt
+        argv.push(flag)
+        argv.push("$prompt${bp.chat.agy.GUIDE_FOLLOWS}\n\n$guide")
+    }
+    (argv, chat)
+}
+
+/// `up --here`: the agent in this pane is a coordinator (it may be one already). Says
+/// so, and how to read the guide; its ID.
+priv fn here(
+    mut repo: bp.repo.Repo,
+    mut asked: cmd.asked.Asked,
+    session: str,
+    live: [(str, str)],
+    follow: str,
+    me: str,
+) -> str needs { bp.Sys } fails { bp.Fail } {
+    let block = bp.Env.var("REX_BLOCK") ?? ""
+    if block.is_empty() { fail bp.said("--here needs REX_BLOCK (run it from the agent's own Rex pane)") }
+    let c: Vec<bp.json.Field> =
+        if cmd.coordinators.coordinator_at(repo, block, false) is .Some(found) { found.to_vec() } else { [] }
+    let cid = bp.json.s(c, "id").to_owned()
+    if c.is_empty() {
+        cid = cmd.coordinators.add_coordinator(mut repo, block, session)?
+        keep_chat(mut repo, cid, cmd.chat_ids.own())
+        let others = if live.is_empty() {
+            ""
+        } else {
+            " The other coordinators stay: ${ids(live, ", ", true)}. Tasks you add are yours."
+        }
+        bp.print("coordinator $cid: this pane ($block).$others ")
+    } else {
+        bp.json.set(mut c, "session", bp.json.text(session))
+        cmd.copies.record(mut c) // its agent ran this copy's bullpen
+        let _ = cmd.coordinators.put_coordinator(mut repo, move c)
+        keep_chat(mut repo, cid, cmd.chat_ids.own())
+        bp.print("coordinator $cid: this pane ($block), already. ")
+    }
+    let ran: Vec<str> = if cmd.chat_ids.in_agy() { ["agy"] } else { [] }
+    note_coordinator(mut repo, cid, ran)
+    given_guide(mut repo, mut asked, cid)? // it's told to read it now
+    let first = if follow.is_empty() { "" } else { " $follow, as the guide says." }
+    bp.println("Run `$me guide` to read the coordinator's guide.$first")
+    cid
 }
 
 /// Coordinator cid has the guide as it is now.
 pub fn given_guide(mut repo: bp.repo.Repo, mut asked: cmd.asked.Asked, cid: str) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("up.given_guide")
+    let text = cmd.guide.guide_text(.Some(repo.clone()), mut asked)?
+    let .Some(found) = cmd.coordinators.coordinator(repo, cid) else { return }
+    let c: Vec<bp.json.Field> = found.to_vec()
+    cmd.guide.give_guide(mut c, text)?
+    let _ = cmd.coordinators.put_coordinator(mut repo, move c)
+}
+
+/// The coordinators' IDs, joined; with their blocks: "c1 (blk1)".
+priv fn ids(live: [(str, str)], sep: str, blocks: bool) -> str {
+    let each: Vec<str> = []
+    for (id, block) in live { each.push(if blocks { "$id ($block)" } else { "$id" }) }
+    std.text.join(each, sep)
 }
 
 /// `up`'s one line for people: "Coordinator, board and watcher started. Tell the
 /// coordinator what you want." on a first run, else what started or was running
 /// already.
-pub fn up_line(said: [Said], fresh: bool) -> str { bp.todo("up.up_line") }
+pub fn up_line(said: [Said], fresh: bool) -> str {
+    let happenings: Vec<str> = []
+    for s in said { if !happenings.contains(s.happened) { happenings.push(s.happened.clone()) } }
+    let parts: Vec<str> = []
+    let hint = ""
+    for happened in happenings {
+        let names: Vec<str> = []
+        for s in said { if s.happened == happened { names.push(s.what.clone()) } }
+        let last = names.len() - 1
+        let before = std.text.join(names.slice(0, last), ", ")
+        let who = if last == 0 { names[0].clone() } else { "$before and ${names[last]}" }
+        parts.push("${bp.text.upper_first(who)} $happened.")
+        if fresh && happened == "started" && names.contains("coordinator") {
+            hint = " Tell the coordinator what you want."
+        }
+    }
+    "${std.text.join(parts, " ")}$hint"
+}
+
+/// Keep the coordinator's conversation (chat_ids.rs) on its entry, when it is known, and
+/// when: its Stop hook's is the newer one after that (bullpen_core::chat::coordinator).
+priv fn keep_chat(mut repo: bp.repo.Repo, cid: str, chat: Option<str>) needs { bp.Sys } {
+    let .Some(id) = chat else { return }
+    let .Some(found) = cmd.coordinators.coordinator(repo, cid) else { return }
+    let c: Vec<bp.json.Field> = found.to_vec()
+    bp.json.set(mut c, "chat", bp.json.text(id))
+    bp.json.set(mut c, "chat_at", .Str(bp.timeutil.iso_now_micro()))
+    let _ = cmd.coordinators.put_coordinator(mut repo, move c)
+}
+
+/// Which agent the coordinator is (core's AgentKind::note).
+priv fn note_coordinator(mut repo: bp.repo.Repo, cid: str, agent: [str]) {
+    let .Some(found) = cmd.coordinators.coordinator(repo, cid) else { return }
+    let c: Vec<bp.json.Field> = found.to_vec()
+    bp.task.AgentKind.note(mut c, agent)
+    let _ = cmd.coordinators.put_coordinator(mut repo, move c)
+}

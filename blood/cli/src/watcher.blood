@@ -3,35 +3,133 @@
 /// stamp: their hashes): after a merge (`refresh_watcher`) or a build.
 namespace cmd.watcher
 
+const LABEL: str = "bullpen: watcher"
+
+priv fn watcher_json() -> str needs { bp.Sys } { std.path.join(bp.paths.state(), "watcher.json") }
+
+priv fn keep(record: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    try { bp.json.write_obj(watcher_json(), record)? } catch { e => fail bp.io(e) }
+}
+
+/// Is what a record keeps this stamp, whatever order it's written in?
+priv fn same_stamp(kept: bp.json.Value, stamp: bp.json.Value) -> bool {
+    let .Dict(o) = kept else { return false }
+    o.len() == 2 && bp.json.cloned(o, "watch") == .Str(bp.json.str_at(stamp, "watch").to_owned())
+        && bp.json.cloned(o, "bullpen") == .Str(bp.json.str_at(stamp, "bullpen").to_owned())
+}
+
 /// What a watcher from the copy of bullpen at copy runs: a hash of its watch.lua, and
 /// the bullpen it calls, by its build's stamp (the source hash target/bullpen was built
 /// from; "" before the first `bullpen build`). A watcher started from other contents is stale.
 pub fn watcher_stamp_of(copy: str) -> bp.json.Value needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("watcher.watcher_stamp_of")
+    let built = cmd.build.Program.Cli.stamp_in(copy)?
+    let watch = bp.proc.file_hash(std.path.join(copy, "lua/watch.lua"))?
+    .Dict([bp.json.of("watch", .Str(watch)), bp.json.of("bullpen", bp.json.text(bp.json.s(built, "source")))])
 }
 
 /// The watcher's record: its block, session, stamp and the copy of bullpen it runs
 /// ({} when none was started).
-pub fn watcher_record() -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } { bp.todo("watcher.watcher_record") }
+pub fn watcher_record() -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    bp.json.read_obj(watcher_json())? ?? []
+}
 
 /// The copy of bullpen the recorded watcher runs (its watch.lua, the bin/bullpen it
 /// calls), or None for one started before that was recorded.
-pub fn watcher_copy(w: [bp.json.Field]) -> Option<str> { bp.todo("watcher.watcher_copy") }
+pub fn watcher_copy(w: [bp.json.Field]) -> Option<str> {
+    let home = bp.json.s(w, "home")
+    if home.is_empty() { .None } else { .Some(home.to_owned()) }
+}
 
 /// Start the watcher from the copy of bullpen at copy unless a current one from it runs;
 /// one started from an older watch.lua or bullpen, or from another copy, is closed and
 /// replaced. There is one watcher for the whole state folder (every repo's panes). Says
 /// what it did on stdout, or when quiet leaves that to the caller (`up`): what it returns.
 pub fn ensure_watcher(session: str, copy: str, quiet: bool) -> Vec<cmd.up.Said> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("watcher.ensure_watcher")
+    let w = watcher_record()?
+    let stamp = watcher_stamp_of(copy)?
+    let running = cmd.rex.still_running(bp.json.s(w, "session"), bp.json.s(w, "block"), LABEL)?
+    if running && same_stamp(bp.json.cloned(w, "stamp"), stamp) {
+        let .Some(theirs) = watcher_copy(w) else {
+            bp.json.set(mut w, "home", bp.json.text(copy))
+            keep(w)?
+            return []
+        }
+        // else the same contents, another copy's bin
+        if cmd.copies.same(theirs, copy) { return [] }
+    }
+    let rex = bp.paths.rex()
+    let argv: Vec<str> = [
+        bp.proc.which(rex) ?? rex,
+        "do",
+        "--all",
+        std.path.join(copy, "lua/watch.lua"),
+        "bin=${std.path.join(copy, "bin/bullpen")}",
+        "state=${bp.paths.state()}",
+    ]
+    // Detached: it runs without a tab of its own.
+    let args: bp.json.Value = .Dict([
+        bp.json.of("flavor", .Str(bp.settings.TERMINAL)),
+        bp.json.of("label", .Str(LABEL)),
+        bp.json.of("options", cmd.rex.terminal(argv, bp.paths.user_home())),
+    ])
+    let block = ""
+    if cmd.rex.rex_api(session, "session.new_block", args, true)? is .Some(r) {
+        block = bp.json.str_at(r, "block_id").to_owned()
+    }
+    if block.is_empty() { fail bp.said("couldn't start the watcher") }
+    if running { cmd.rex.rex_close(bp.json.s(w, "session"), bp.json.s(w, "block"))? }
+    keep([
+        bp.json.of("block", bp.json.text(block)),
+        bp.json.of("session", bp.json.text(session)),
+        bp.json.of("stamp", stamp),
+        bp.json.of("home", bp.json.text(copy)),
+    ])?
+    let happened: str = if running { "restarted (watch.lua or bullpen changed)" } else { "started" }
+    if !quiet { bp.println("watcher $happened: $block") }
+    [cmd.up.Said { happened, what: "watcher", block }]
+}
+
+/// The copy of bullpen whose watcher a command in repo sees to: the one the repo's
+/// coordinator was started from (copies.rs), whichever copy runs the command. None when
+/// that copy is gone (doctor says so: no guess), or, with no copy recorded for the repo,
+/// when a watcher from another copy runs: it is left alone.
+priv fn copy_for(repo: bp.repo.Repo) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    if cmd.copies.coordinator_copy(repo) is .Some(copy) {
+        return if cmd.copies.there(copy) { .Some(copy) } else { .None }
+    }
+    let w = watcher_record()?
+    let home = bp.paths.home()
+    if watcher_copy(w) is .Some(c) && !cmd.copies.same(c, home) {
+        if cmd.rex.still_running(bp.json.s(w, "session"), bp.json.s(w, "block"), LABEL)? { return .None }
+    }
+    .Some(home)
+}
+
+priv fn refreshed(repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } {
+    let session = cmd.coordinators.session_for(repo, .None)?
+    let .Some(copy) = copy_for(repo)? else { return }
+    if !session.is_empty() { let _ = ensure_watcher(session, copy, false)? }
+}
+
+priv fn restarted() needs { bp.Sys } fails { bp.Fail } {
+    let w = watcher_record()?
+    let home = bp.paths.home()
+    if watcher_copy(w) is .Some(c) && !cmd.copies.same(c, home) { return }
+    if cmd.rex.still_running(bp.json.s(w, "session"), bp.json.s(w, "block"), LABEL)? {
+        let _ = ensure_watcher(bp.json.s(w, "session"), home, false)?
+    }
 }
 
 /// After a merge that may have changed the watcher (accept): make sure a current one
 /// runs, from the repo's copy of bullpen (copy_for), never this one in its place. Never
 /// fails the command that called it.
-pub fn refresh_watcher(repo: bp.repo.Repo) needs { bp.Sys } { bp.todo("watcher.refresh_watcher") }
+pub fn refresh_watcher(repo: bp.repo.Repo) needs { bp.Sys } {
+    if (try refreshed(repo)) is .Err(e) { cmd.lines.eprintln("bullpen: $e") }
+}
 
 /// After a build of this copy: a running watcher of this copy's, started from the old
 /// build, is replaced (none is started, and another copy's is left alone). Never fails
 /// the build.
-pub fn restart_watcher() needs { bp.Sys } { bp.todo("watcher.restart_watcher") }
+pub fn restart_watcher() needs { bp.Sys } {
+    if (try restarted()) is .Err(e) { cmd.lines.eprintln("bullpen: $e") }
+}

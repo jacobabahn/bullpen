@@ -28,7 +28,28 @@ pub fn named(
     spec: [cmd.args.Arg],
     a: cmd.args.Args,
 ) -> (bp.repo.Repo, Pane) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("whose_pane.named")
+    let path = a.opt("--repo")
+    let block = bp.Env.var("REX_BLOCK") ?? ""
+    let cid = a.opt("--coordinator")
+    if a.arg("id") is .Some(id) {
+        if cid.is_some() {
+            return cmd.args.usage_error(name, spec, "give a task's ID or --coordinator, not both")?
+        }
+        let repo = if path is .Some(p) {
+            cmd.go.repo_or_here(p, block)?
+        } else {
+            bp.repo.Repo.new(bp.repo.repo_root()?)?
+        }
+        let t = repo.task(id)?
+        return (repo, .Task(t))
+    }
+    let .Some(asked) = cid else {
+        return cmd.args.usage_error(name, spec, "the following arguments are required: id")?
+    }
+    let at = cmd.go.repo_or_here(path ?? "", block)?
+    let who = cmd.say.which(at, asked)?
+    let (repo, c) = cmd.say.running(move at, who)?
+    (repo, .Coordinator(who, cmd.host.Agent.of(c)))
 }
 
 pub fn chief(
@@ -37,5 +58,14 @@ pub fn chief(
     a: cmd.args.Args,
     running: bool,
 ) -> Option<cmd.host.Agent> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("whose_pane.chief")
+    if !a.flag("--chief") { return .None }
+    if a.arg("id").is_some() || a.opt("--coordinator").is_some() {
+        let why = "--chief is the chief's pane: not with a task's ID or --coordinator"
+        return cmd.args.usage_error(name, spec, why)?
+    }
+    if !running { return .Some(cmd.host.Agent.of(cmd.chief.record())) }
+    let .Some(rec) = cmd.chief.running()? else {
+        fail bp.said("no chief is running: `bullpen chief up` starts one")
+    }
+    .Some(cmd.host.Agent.of(rec))
 }

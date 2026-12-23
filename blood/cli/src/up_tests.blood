@@ -1,0 +1,32 @@
+namespace cmd.up
+
+priv fn said(rows: [(str, str)]) -> Vec<Said> {
+    let all: Vec<Said> = []
+    for (w, n) in rows { all.push(Said { happened: "$w", what: "$n", block: "blk" }) }
+    all
+}
+
+test "a first up names what started and says what to do" {
+    let s = said([("started", "coordinator"), ("started", "board"), ("started", "watcher")])
+    assert(up_line(s, true) == "Coordinator, board and watcher started. Tell the coordinator what you want.")
+    assert(up_line(s, false) == "Coordinator, board and watcher started.")
+}
+
+test "an up again says what was running and what started" {
+    let s = said([
+        ("already running", "coordinators c1 and c2"),
+        ("started", "board"),
+        ("restarted (watch.lua or bullpen changed)", "watcher"),
+    ])
+    let running = "Coordinators c1 and c2 already running. Board started. "
+    assert(up_line(s, true) == "${running}Watcher restarted (watch.lua or bullpen changed).")
+}
+
+test "the first message has the rules read before ls" {
+    let who = "You are the bullpen coordinator for /r. The bullpen CLI is /b/bullpen. "
+    let then = "Run `/b/bullpen rules` and `/b/bullpen ls`, then say in one short line that you are ready."
+    assert(first_message("/r", "/b/bullpen", "") == "$who$then")
+    let m = first_message("/r", "bp", "News comes by monitor: start it first")
+    let first = "bp. News comes by monitor: start it first, as your guide says. Run `bp rules` and `bp ls`,"
+    assert(m.contains(first))
+}
