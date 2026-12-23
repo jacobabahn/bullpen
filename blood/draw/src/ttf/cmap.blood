@@ -1,0 +1,313 @@
+/// Character-to-glyph mapping: ttf-parser's cmap tables (formats 0, 2, 4, 6, 10, 12, 13; 8 and
+/// 14 are parsed to keep the subtable order, and map nothing here).
+namespace draw.ttf.cmap
+
+@derive(Copy, Eq)
+pub enum Format {
+    /// A subtable that doesn't parse; an iteration over subtables ends here, as ttf-parser's does.
+    Invalid
+    Mixed
+    Uvs
+    F0 { glyphs: u64 }
+    F2 { keys: u64, headers: u64, headers_count: u64, base: u64, data_len: u64 }
+    F4 { start: u64, end: u64, deltas: u64, offsets: u64, offsets_pos: u64, count: u32,
+         base: u64, data_len: u64 }
+    F6 { first: u16, glyphs: u64, count: u64 }
+    F10 { first: u32, glyphs: u64, count: u32 }
+    F12 { groups: u64, count: u32 }
+    F13 { groups: u64, count: u32 }
+}
+
+@derive(Copy, Eq)
+pub struct Sub {
+    priv platform: u16
+    priv encoding: u16
+    priv fmt: Format
+}
+
+pub fn parse(d: [u8], off: u64, len: u64) -> Option<Vec<Sub>> {
+    if off > d.len() || len > d.len() - off { return .None }
+    let t: [u8] = d[off..off + len]
+    let count = draw.ttf.u16_at(t, 2)?
+    let rec_bytes = count.to_u64() * 8
+    if 4 > t.len() || rec_bytes > t.len() - 4 { return .None }
+    let out: Vec<Sub> = []
+    for i in 0..count.to_u64() {
+        let rec = 4 + i * 8
+        let platform = draw.ttf.u16_at(t, rec) ?? { return .None }
+        if platform > 4 {
+            out.push(Sub { platform, encoding: 0, fmt: .Invalid })
+            break
+        }
+        let encoding = draw.ttf.u16_at(t, rec + 2) ?? { return .None }
+        let ro = draw.ttf.u32_at(t, rec + 4)?.to_u64()
+        if ro > t.len() {
+            out.push(Sub { platform, encoding, fmt: .Invalid })
+            break
+        }
+        let s: [u8] = t[ro..]
+        let f = draw.ttf.u16_at(s, 0) ?? {
+            out.push(Sub { platform, encoding, fmt: .Invalid })
+            break
+        }
+        let parsed = parse_sub(f, s, off + ro)
+        if parsed is .Some(fmt) {
+            out.push(Sub { platform, encoding, fmt })
+        } else {
+            out.push(Sub { platform, encoding, fmt: .Invalid })
+            break
+        }
+    }
+    .Some(out)
+}
+
+priv fn parse_sub(f: u16, s: [u8], base: u64) -> Option<Format> {
+    match f {
+        0 => {
+            let st = draw.ttf.Stream.new(0)
+            let _ = st.read_u16(s)?
+            let _ = st.read_u16(s)?
+            let _ = st.read_u16(s)?
+            let start = st.read_bytes(s, 256)?
+            .Some(.F0 { glyphs: base + start })
+        },
+        2 => {
+            let st = draw.ttf.Stream.new(0)
+            st.skip(6)
+            let keys_start = st.read_bytes(s, 512)?
+            let max_key: u32 = 0
+            for i in 0..256u64 {
+                let n = draw.ttf.u16_at(s, keys_start + i * 2)? / 8
+                if n.to_u32() > max_key { max_key = n.to_u32() }
+            }
+            let headers_count = max_key.to_u64() + 1
+            let headers_start = st.read_bytes(s, headers_count * 8)?
+            .Some(.F2 {
+                keys: base + keys_start,
+                headers: base + headers_start,
+                headers_count,
+                base,
+                data_len: s.len,
+            })
+        },
+        4 => {
+            let st = draw.ttf.Stream.new(0)
+            st.skip(6)
+            let seg_x2 = st.read_u16(s)?
+            if seg_x2 < 2 { return .None }
+            let seg_count = (seg_x2 / 2).to_u32()
+            st.skip(6)
+            let bytes = seg_count.to_u64() * 2
+            let end_start = st.read_bytes(s, bytes)?
+            st.skip(2)
+            let start_start = st.read_bytes(s, bytes)?
+            let delta_start = st.read_bytes(s, bytes)?
+            let offsets_pos = st.offset()
+            let offsets_start = st.read_bytes(s, bytes)?
+            .Some(.F4 {
+                start: base + start_start,
+                end: base + end_start,
+                deltas: base + delta_start,
+                offsets: base + offsets_start,
+                offsets_pos,
+                count: seg_count,
+                base,
+                data_len: s.len,
+            })
+        },
+        6 => {
+            let st = draw.ttf.Stream.new(0)
+            st.skip(6)
+            let first = st.read_u16(s)?
+            let count = st.read_u16(s)?
+            let glyphs_start = st.read_bytes(s, count.to_u64() * 2)?
+            .Some(.F6 { first, glyphs: base + glyphs_start, count: count.to_u64() })
+        },
+        8 => .Some(.Mixed),
+        10 => {
+            let st = draw.ttf.Stream.new(0)
+            st.skip(12)
+            let first = st.read_u32(s)?
+            let count = st.read_u32(s)?
+            let glyphs_start = st.read_bytes(s, count.to_u64() * 2)?
+            .Some(.F10 { first, glyphs: base + glyphs_start, count })
+        },
+        12 => {
+            let st = draw.ttf.Stream.new(0)
+            st.skip(12)
+            let count = st.read_u32(s)?
+            let groups_start = st.read_bytes(s, count.to_u64() * 12)?
+            .Some(.F12 { groups: base + groups_start, count })
+        },
+        13 => {
+            let st = draw.ttf.Stream.new(0)
+            st.skip(12)
+            let count = st.read_u32(s)?
+            let groups_start = st.read_bytes(s, count.to_u64() * 12)?
+            .Some(.F13 { groups: base + groups_start, count })
+        },
+        14 => {
+            let st = draw.ttf.Stream.new(0)
+            st.skip(6)
+            let count = st.read_u32(s)?
+            let _ = st.read_bytes(s, count.to_u64() * 11)?
+            .Some(.Uvs)
+        },
+        _ => .None,
+    }
+}
+
+pub fn lookup(d: [u8], subs: [Sub], cp: u32) -> Option<u16> {
+    for s in subs {
+        let fmt = s.fmt
+        if fmt is .Invalid { return .None }
+        if !is_unicode(s.platform, s.encoding, fmt) { continue }
+        if lookup_format(d, fmt, cp) is .Some(id) { return .Some(id) }
+    }
+    .None
+}
+
+priv fn is_unicode(platform: u16, encoding: u16, fmt: Format) -> bool {
+    if platform == 0 { return true }
+    if platform == 3 {
+        if encoding == 1 { return true }
+        if encoding == 10 {
+            return match fmt {
+                .F12 { .. } => true,
+                .F13 { .. } => true,
+                _ => false,
+            }
+        }
+    }
+    false
+}
+
+priv fn lookup_format(d: [u8], fmt: Format, cp: u32) -> Option<u16> {
+    match fmt {
+        .F0 { glyphs } => {
+            if cp >= 256 { return .None }
+            let g = draw.ttf.u8_at(d, glyphs + cp.to_u64())?
+            if g != 0 { .Some(g.to_u16()) } else { .None }
+        },
+        .F2 { keys, headers, headers_count, base, data_len } => {
+            if cp > 65535 { return .None }
+            let cp16 = cp.to_u16()
+            let high = cp16 >> 8
+            let low = cp16 & 0x00FF
+            let i: u64 = if cp16 < 0xFF {
+                0
+            } else {
+                let key = draw.ttf.u16_at(d, keys + high.to_u64() * 2)?
+                (key / 8).to_u64()
+            }
+            if i >= headers_count { return .None }
+            let h = headers + i * 8
+            let first_code = draw.ttf.u16_at(d, h)?
+            let entry_count = draw.ttf.u16_at(d, h + 2)?
+            let id_delta = draw.ttf.i16_at(d, h + 4)?
+            let id_range_offset = draw.ttf.u16_at(d, h + 6)?
+            let range_sum = first_code.to_u32() + entry_count.to_u32()
+            if range_sum > 65535 { return .None }
+            let range_end = range_sum.to_u16()
+            if low < first_code || low >= range_end { return .None }
+            let index_offset = (low - first_code).to_u64() * 2
+            let offset = 518 + 8 * (i + 1) - 2 + id_range_offset.to_u64() + index_offset
+            if offset > data_len || data_len - offset < 2 { return .None }
+            let glyph = draw.ttf.u16_at(d, base + offset)?
+            if glyph == 0 { return .None }
+            let sum = glyph.to_i32() + id_delta.to_i32()
+            let rem = sum % 65536
+            if rem < 0 || rem > 65535 { return .None }
+            .Some(rem.to_u16())
+        },
+        .F4 { start, end, deltas, offsets, offsets_pos, count, base, data_len } => {
+            if cp > 65535 { return .None }
+            let cp16 = cp.to_u16()
+            let lo: u64 = 0
+            let hi: u64 = count.to_u64()
+            while hi > lo {
+                let index = (lo + hi) / 2
+                let end_value = draw.ttf.u16_at(d, end + index * 2)?
+                if end_value >= cp16 {
+                    let start_value = draw.ttf.u16_at(d, start + index * 2)?
+                    if start_value > cp16 {
+                        hi = index
+                    } else {
+                        let id_range_offset = draw.ttf.u16_at(d, offsets + index * 2)?
+                        let id_delta = draw.ttf.i16_at(d, deltas + index * 2)?
+                        if id_range_offset == 0 {
+                            return .Some(cp16.wrapping_add(id_delta.to_u16()))
+                        } else if id_range_offset == 0xFFFF {
+                            return .None
+                        }
+                        let delta = (cp16.to_u32() - start_value.to_u32()) * 2
+                        if delta > 65535 { return .None }
+                        let delta16 = delta.to_u16()
+                        let pos16 = (offsets_pos + index * 2).to_u16()
+                        let pos = pos16.wrapping_add(delta16).wrapping_add(id_range_offset)
+                        let po = pos.to_u64()
+                        if po > data_len || data_len - po < 2 { return .None }
+                        let array_value = draw.ttf.u16_at(d, base + po)?
+                        if array_value == 0 { return .None }
+                        let gid = array_value.to_i16().wrapping_add(id_delta)
+                        if gid < 0 { return .None }
+                        return .Some(gid.to_u16())
+                    }
+                } else {
+                    lo = index + 1
+                }
+            }
+            .None
+        },
+        .F6 { first, glyphs, count } => {
+            if cp > 65535 { return .None }
+            let cp16 = cp.to_u16()
+            let idx = cp16.checked_sub(first) ?? { return .None }
+            if idx.to_u64() >= count { return .None }
+            draw.ttf.u16_at(d, glyphs + idx.to_u64() * 2)
+        },
+        .F10 { first, glyphs, count } => {
+            let idx = cp.checked_sub(first) ?? { return .None }
+            if idx >= count { return .None }
+            draw.ttf.u16_at(d, glyphs + idx.to_u64() * 2)
+        },
+        .F12 { groups, count } => {
+            let size = count
+            if size == 0 { return .None }
+            let base_idx: u32 = 0
+            while size > 1 {
+                let half = size / 2
+                let mid = base_idx + half
+                let g = groups + mid.to_u64() * 12
+                let gs = draw.ttf.u32_at(d, g)?
+                if !(gs > cp) { base_idx = mid }
+                size -= half
+            }
+            let g = groups + base_idx.to_u64() * 12
+            let gs = draw.ttf.u32_at(d, g)?
+            let ge = draw.ttf.u32_at(d, g + 4)?
+            if gs > cp || ge < cp { return .None }
+            let sg = draw.ttf.u32_at(d, g + 8)?
+            if sg > std.u32.MAX - cp { return .None }
+            let sum = sg + cp
+            if sum < gs { return .None }
+            let id = sum - gs
+            if id > 65535 { return .None }
+            .Some(id.to_u16())
+        },
+        .F13 { groups, count } => {
+            for i in 0..count.to_u64() {
+                let g = groups + i * 12
+                let gs = draw.ttf.u32_at(d, g)?
+                let ge = draw.ttf.u32_at(d, g + 4)?
+                if cp >= gs && cp <= ge {
+                    let sg = draw.ttf.u32_at(d, g + 8)?
+                    if sg > 65535 { return .None }
+                    return .Some(sg.to_u16())
+                }
+            }
+            .None
+        },
+        _ => .None,
+    }
+}

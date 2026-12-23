@@ -1,0 +1,655 @@
+/// Compact Font Format (CFF1) tables: ttf-parser's cff1, index, dict, charset and encoding.
+namespace draw.ttf.cff
+
+@derive(Copy, Eq)
+pub struct Index {
+    priv off_off: u64
+    priv off_size: u8
+    priv num_offsets: u32
+    priv data_off: u64
+    priv data_len: u64
+}
+
+pub fn Index.empty() -> Index {
+    Index { off_off: 0, off_size: 1, num_offsets: 0, data_off: 0, data_len: 0 }
+}
+
+pub fn Index.len(ix: Index) -> u32 {
+    if ix.num_offsets == 0 { 0 } else { ix.num_offsets - 1 }
+}
+
+priv fn offsets_get(ix: Index, c: [u8], index: u32) -> Option<u32> {
+    if index >= ix.num_offsets { return .None }
+    let at = ix.off_off + index.to_u64() * ix.off_size.to_u64()
+    let n: u32 = match ix.off_size {
+        1 => draw.ttf.u8_at(c, at)?.to_u32(),
+        2 => draw.ttf.u16_at(c, at)?.to_u32(),
+        3 => draw.ttf.u24_at(c, at)?,
+        4 => draw.ttf.u32_at(c, at)?,
+        _ => return .None,
+    }
+    let v = n.checked_sub(1) ?? { return .None }
+    .Some(v)
+}
+
+pub fn Index.get(ix: Index, c: [u8], index: u32) -> Option<(u64, u64)> {
+    let next = index.checked_add(1) ?? { return .None }
+    let start = offsets_get(ix, c, index)?
+    let end = offsets_get(ix, c, next)?
+    if start > end || end.to_u64() > ix.data_len { return .None }
+    .Some((ix.data_off + start.to_u64(), end.to_u64() - start.to_u64()))
+}
+
+priv fn parse_index_impl(count: u32, c: [u8], mut s: draw.ttf.Stream) -> Option<Index> {
+    if count == 0 || count == std.u32.MAX { return .Some(Index.empty()) }
+    let size_byte = s.read_u8(c)?
+    let size: u8 = if size_byte == 1 { 1 } else if size_byte == 2 { 2 }
+        else if size_byte == 3 { 3 } else if size_byte == 4 { 4 } else { return .None }
+    let entries = count + 1
+    let offsets_len = entries.to_u64() * size.to_u64()
+    let off_off = s.read_bytes(c, offsets_len)?
+    let num_offsets = entries
+    let ix = Index { off_off, off_size: size, num_offsets, data_off: 0, data_len: 0 }
+    let last_index = num_offsets - 1
+    if offsets_get(ix, c, last_index) is .Some(last) {
+        let data_off = s.read_bytes(c, last.to_u64())?
+        ix.data_off = data_off
+        ix.data_len = last.to_u64()
+        .Some(ix)
+    } else {
+        .Some(Index.empty())
+    }
+}
+
+priv fn parse_index(c: [u8], mut s: draw.ttf.Stream) -> Option<Index> {
+    let count = s.read_u16(c)?.to_u32()
+    parse_index_impl(count, c, mut s)
+}
+
+priv fn skip_index(c: [u8], mut s: draw.ttf.Stream) -> Option<()> {
+    let count = s.read_u16(c)?.to_u32()
+    if count == 0 || count == std.u32.MAX { return .Some(()) }
+    let size_byte = s.read_u8(c)?
+    let size: u8 = if size_byte == 1 { 1 } else if size_byte == 2 { 2 }
+        else if size_byte == 3 { 3 } else if size_byte == 4 { 4 } else { return .None }
+    let entries = count + 1
+    let offsets_len = entries.to_u64() * size.to_u64()
+    let off_off = s.read_bytes(c, offsets_len)?
+    let ix = Index { off_off, off_size: size, num_offsets: entries, data_off: 0, data_len: 0 }
+    if offsets_get(ix, c, entries - 1) is .Some(last) {
+        s.pos += last.to_u64()
+    }
+    .Some(())
+}
+
+@derive(Copy, Eq)
+priv struct Dict {
+    offset: u64
+    operands_offset: u64
+    operands: [f64; 48]
+    operands_len: u16
+}
+
+priv fn Dict.new() -> Dict {
+    Dict { offset: 0, operands_offset: 0, operands: [0.0; 48], operands_len: 0 }
+}
+
+priv fn is_dict_op(b: u8) -> bool {
+    b <= 27 || b == 31 || b == 255
+}
+
+priv fn skip_number(b0: u8, mut s: draw.ttf.Stream, data: [u8]) -> Option<()> {
+    if b0 == 28 { s.skip(2) } else if b0 == 29 { s.skip(4) } else if b0 == 30 {
+        while !s.at_end(data) {
+            let b1 = s.read_u8(data)?
+            let nibble1 = b1 >> 4
+            let nibble2 = b1 & 15
+            if nibble1 == 15 || nibble2 == 15 { break }
+        }
+    } else if b0 >= 32 && b0 <= 246 { } else if b0 >= 247 && b0 <= 254 {
+        s.skip(1)
+    } else { return .None }
+    .Some(())
+}
+
+priv fn Dict.parse_next(mut d: Dict, data: [u8]) -> Option<u16> {
+    let s = draw.ttf.Stream.new_at(data, d.offset)?
+    d.operands_offset = d.offset
+    while !s.at_end(data) {
+        let b = s.read_u8(data)?
+        if is_dict_op(b) {
+            let op = b.to_u16()
+            if b == 12 { op = 1200 + s.read_u8(data)?.to_u16() }
+            d.offset = s.offset()
+            return .Some(op)
+        }
+        skip_number(b, mut s, data)?
+    }
+    .None
+}
+
+priv fn Dict.parse_operands(mut d: Dict, data: [u8]) -> Option<()> {
+    let s = draw.ttf.Stream.new_at(data, d.operands_offset)?
+    d.operands_len = 0
+    while !s.at_end(data) {
+        let b = s.read_u8(data)?
+        if is_dict_op(b) { break }
+        let op = parse_number(b, mut s, data)?
+        d.operands[d.operands_len.to_u64()] = op
+        d.operands_len += 1
+        if d.operands_len.to_u64() >= 48 { break }
+    }
+    .Some(())
+}
+
+priv fn parse_float(mut s: draw.ttf.Stream, data: [u8]) -> Option<f64> {
+    let buf: [u8; 64] = [0u8; 64]
+    let idx: u64 = 0
+    loop {
+        let b1 = s.read_u8(data)?
+        let n1 = b1 >> 4
+        let n2 = b1 & 15
+        let stop = false
+        for k in 0..2u64 {
+            let nib: u8 = if k == 0 { n1 } else { n2 }
+            if nib == 15 { stop = true; break }
+            if idx == 64 { return .None }
+            if nib <= 9 { buf[idx] = 48 + nib }
+            else if nib == 10 { buf[idx] = 46 }
+            else if nib == 11 { buf[idx] = 69 }
+            else if nib == 12 {
+                if idx + 1 == 64 { return .None }
+                buf[idx] = 69
+                idx += 1
+                buf[idx] = 45
+            } else if nib == 13 { return .None }
+            else if nib == 14 { buf[idx] = 45 }
+            else { return .None }
+            idx += 1
+        }
+        if stop { break }
+    }
+    let v = std.num.parse_f64_bytes(buf[0..idx]) ?? { return .None }
+    .Some(v)
+}
+
+priv fn parse_number(b0: u8, mut s: draw.ttf.Stream, data: [u8]) -> Option<f64> {
+    if b0 == 28 {
+        .Some(s.read_i16(data)?.to_i32().to_f64())
+    } else if b0 == 29 {
+        .Some(s.read_i32(data)?.to_f64())
+    } else if b0 == 30 {
+        parse_float(mut s, data)
+    } else if b0 >= 32 && b0 <= 246 {
+        .Some((b0.to_i32() - 139).to_f64())
+    } else if b0 >= 247 && b0 <= 250 {
+        let b1 = s.read_u8(data)?.to_i32()
+        .Some(((b0.to_i32() - 247) * 256 + b1 + 108).to_f64())
+    } else if b0 >= 251 && b0 <= 254 {
+        let b1 = s.read_u8(data)?.to_i32()
+        .Some((-(b0.to_i32() - 251) * 256 - b1 - 108).to_f64())
+    } else {
+        .None
+    }
+}
+
+priv fn Dict.parse_offset(mut d: Dict, data: [u8]) -> Option<u64> {
+    d.parse_operands(data)?
+    if d.operands_len != 1 { return .None }
+    let n = d.operands[0].to_i32()
+    if n < 0 { .None } else { .Some(n.to_u64()) }
+}
+
+priv fn Dict.parse_range(mut d: Dict, data: [u8]) -> Option<(u64, u64)> {
+    d.parse_operands(data)?
+    if d.operands_len != 2 { return .None }
+    let len = d.operands[0].to_i32()
+    let start = d.operands[1].to_i32()
+    if len < 0 || start < 0 { return .None }
+    let end = start.to_u64() + len.to_u64()
+    .Some((start.to_u64(), end))
+}
+
+priv fn Dict.parse_number(mut d: Dict, data: [u8]) -> Option<f64> {
+    d.parse_operands(data)?
+    if d.operands_len == 0 { .None } else { .Some(d.operands[0]) }
+}
+
+struct TopDict {
+    charset_offset: Option<u64>
+    encoding_offset: Option<u64>
+    char_strings_offset: u64
+    private_dict_range: Option<(u64, u64)>
+    has_ros: bool
+    fd_array_offset: Option<u64>
+    fd_select_offset: Option<u64>
+}
+
+priv fn parse_top_dict(c: [u8], mut s: draw.ttf.Stream) -> Option<TopDict> {
+    let index = parse_index(c, mut s)?
+    let (item_off, item_len) = index.get(c, 0)?
+    let item: [u8] = c[item_off..item_off + item_len]
+    let top = TopDict {
+        charset_offset: .None,
+        encoding_offset: .None,
+        char_strings_offset: 0,
+        private_dict_range: .None,
+        has_ros: false,
+        fd_array_offset: .None,
+        fd_select_offset: .None,
+    }
+    let dp = Dict.new()
+    while dp.parse_next(item) is .Some(operator) {
+        if operator == 15 {
+            top.charset_offset = dp.parse_offset(item)
+        } else if operator == 16 {
+            top.encoding_offset = dp.parse_offset(item)
+        } else if operator == 17 {
+            top.char_strings_offset = dp.parse_offset(item) ?? { return .None }
+        } else if operator == 18 {
+            top.private_dict_range = dp.parse_range(item)
+        } else if operator == 1207 {
+            dp.parse_operands(item)?
+        } else if operator == 1230 {
+            top.has_ros = true
+        } else if operator == 1236 {
+            top.fd_array_offset = dp.parse_offset(item)
+        } else if operator == 1237 {
+            top.fd_select_offset = dp.parse_offset(item)
+        }
+    }
+    .Some(top)
+}
+
+struct PrivateDict {
+    local_subroutines_offset: Option<u64>
+}
+
+priv fn parse_private_dict(data: [u8]) -> PrivateDict {
+    let out = PrivateDict { local_subroutines_offset: .None }
+    let dp = Dict.new()
+    while dp.parse_next(data) is .Some(operator) {
+        if operator == 19 {
+            out.local_subroutines_offset = dp.parse_offset(data)
+        } else if operator == 20 {
+            let _ = dp.parse_number(data)
+        } else if operator == 21 {
+            let _ = dp.parse_number(data)
+        }
+    }
+    out
+}
+
+priv fn parse_font_dict(data: [u8]) -> Option<(u64, u64)> {
+    let dp = Dict.new()
+    while dp.parse_next(data) is .Some(operator) {
+        if operator == 18 { return dp.parse_range(data) }
+    }
+    .None
+}
+
+@derive(Copy, Eq)
+pub enum Charset {
+    IsoAdobe
+    Expert
+    ExpertSubset
+    F0 { off: u64, count: u64 }
+    F1 { off: u64, count: u64 }
+    F2 { off: u64, count: u64 }
+}
+
+priv fn parse_charset(c: [u8], glyphs: u16, mut s: draw.ttf.Stream) -> Option<Charset> {
+    let format = s.read_u8(c)?
+    if format == 0 {
+        let count = glyphs.to_u64() - 1
+        let off = s.read_bytes(c, count * 2)?
+        .Some(.F0 { off, count })
+    } else if format == 1 {
+        let scan = s
+        let total_left = glyphs - 1
+        let count: u16 = 0
+        while total_left > 0 {
+            scan.skip(2)
+            let left = scan.read_u8(c)?.to_u16()
+            let need = left + 1
+            total_left = total_left.checked_sub(need) ?? { return .None }
+            count += 1
+        }
+        let off = s.read_bytes(c, count.to_u64() * 3)?
+        .Some(.F1 { off, count: count.to_u64() })
+    } else if format == 2 {
+        let scan = s
+        let total_left = glyphs - 1
+        let count: u16 = 0
+        while total_left > 0 {
+            scan.skip(2)
+            let left = scan.read_u16(c)?
+            let need = left.checked_add(1) ?? { return .None }
+            total_left = total_left.checked_sub(need) ?? { return .None }
+            count += 1
+        }
+        let off = s.read_bytes(c, count.to_u64() * 4)?
+        .Some(.F2 { off, count: count.to_u64() })
+    } else {
+        .None
+    }
+}
+
+pub fn Charset.sid_to_gid(ch: Charset, c: [u8], sid: u16) -> Option<u16> {
+    if sid == 0 { return .Some(0) }
+    match ch {
+        .IsoAdobe | .Expert | .ExpertSubset => .None,
+        .F0 { off, count } => {
+            for i in 0..count {
+                let v = draw.ttf.u16_at(c, off + i * 2)?
+                if v == sid { return .Some((i + 1).to_u16()) }
+            }
+            .None
+        },
+        .F1 { off, count } => {
+            let gid: u16 = 1
+            for i in 0..count {
+                let at = off + i * 3
+                let first = draw.ttf.u16_at(c, at)?
+                let left = draw.ttf.u8_at(c, at + 2)?.to_u16()
+                let last = first.to_u32() + left.to_u32()
+                if first <= sid && sid.to_u32() <= last {
+                    return .Some(gid.wrapping_add(sid - first))
+                }
+                gid = gid.wrapping_add(left + 1)
+            }
+            .None
+        },
+        .F2 { off, count } => {
+            let gid: u16 = 1
+            for i in 0..count {
+                let at = off + i * 4
+                let first = draw.ttf.u16_at(c, at)?
+                let left = draw.ttf.u16_at(c, at + 2)?
+                let last = first.to_u32() + left.to_u32()
+                if first <= sid && sid.to_u32() <= last {
+                    return .Some(gid.wrapping_add(sid - first))
+                }
+                gid = gid.wrapping_add(left.wrapping_add(1))
+            }
+            .None
+        },
+    }
+}
+
+pub fn Charset.gid_to_sid(ch: Charset, c: [u8], gid: u16) -> Option<u16> {
+    match ch {
+        .IsoAdobe => if gid <= 228 { .Some(gid) } else { .None },
+        .Expert => {
+            if gid.to_u64() < 166 { .Some(draw.ttf.names.EXPERT_ENCODING[gid.to_u64()]) }
+            else { .None }
+        },
+        .ExpertSubset => {
+            if gid.to_u64() < 87 { .Some(draw.ttf.names.EXPERT_SUBSET_ENCODING[gid.to_u64()]) }
+            else { .None }
+        },
+        .F0 { off, count } => {
+            if gid == 0 { return .Some(0) }
+            let idx = (gid - 1).to_u64()
+            if idx >= count { return .None }
+            draw.ttf.u16_at(c, off + idx * 2)
+        },
+        .F1 { off, count } => {
+            if gid == 0 { return .Some(0) }
+            let sid = gid - 1
+            for i in 0..count {
+                let at = off + i * 3
+                let first = draw.ttf.u16_at(c, at)?
+                let left = draw.ttf.u8_at(c, at + 2)?.to_u16()
+                if sid <= left {
+                    return .Some(sid.checked_add(first) ?? { return .None })
+                }
+                sid = sid.checked_sub(left + 1) ?? { return .None }
+            }
+            .None
+        },
+        .F2 { off, count } => {
+            if gid == 0 { return .Some(0) }
+            let sid = gid - 1
+            for i in 0..count {
+                let at = off + i * 4
+                let first = draw.ttf.u16_at(c, at)?
+                let left = draw.ttf.u16_at(c, at + 2)?
+                if sid <= left {
+                    return .Some(sid.checked_add(first) ?? { return .None })
+                }
+                let step = left.checked_add(1) ?? { return .None }
+                sid = sid.checked_sub(step) ?? { return .None }
+            }
+            .None
+        },
+    }
+}
+
+priv fn parse_encoding(c: [u8], mut s: draw.ttf.Stream) -> Option<()> {
+    let raw = s.read_u8(c)?
+    let has_supp = raw & 0x80 != 0
+    let format = raw & 0x7F
+    let count = s.read_u8(c)?.to_u64()
+    if format == 0 {
+        let _ = s.read_bytes(c, count)?
+    } else if format == 1 {
+        let _ = s.read_bytes(c, count * 2)?
+    } else {
+        return .None
+    }
+    if has_supp {
+        let scount = s.read_u8(c)?.to_u64()
+        let _ = s.read_bytes(c, scount * 3)?
+    }
+    .Some(())
+}
+
+@derive(Copy, Eq)
+priv enum FdSelect {
+    F0 { off: u64, count: u16 }
+    F3 { off: u64, len: u64 }
+}
+
+priv fn parse_fd_select(c: [u8], glyphs: u16, mut s: draw.ttf.Stream) -> Option<FdSelect> {
+    let format = s.read_u8(c)?
+    if format == 0 {
+        let off = s.read_bytes(c, glyphs.to_u64())?
+        .Some(.F0 { off, count: glyphs })
+    } else if format == 3 {
+        let tail = s.tail(c)?
+        .Some(.F3 { off: tail, len: c.len() - tail })
+    } else {
+        .None
+    }
+}
+
+priv fn FdSelect.font_dict_index(sel: FdSelect, c: [u8], glyph: u16) -> Option<u8> {
+    match sel {
+        .F0 { off, count } => {
+            if glyph >= count { return .None }
+            draw.ttf.u8_at(c, off + glyph.to_u64())
+        },
+        .F3 { off, len } => {
+            let data: [u8] = c[off..off + len]
+            let s = draw.ttf.Stream.new(0)
+            let n = s.read_u16(data)?
+            if n == 0 { return .None }
+            let ranges = n.checked_add(1) ?? { return .None }
+            let prev_first = s.read_u16(data)?
+            let prev_index = s.read_u8(data)?
+            for _ in 1..ranges.to_u32() {
+                let curr = s.read_u16(data)?
+                if prev_first <= glyph && glyph < curr { return .Some(prev_index) }
+                prev_index = s.read_u8(data)?
+                prev_first = curr
+            }
+            .None
+        },
+    }
+}
+
+@derive(Copy, Eq)
+priv enum Kind {
+    Sid { local_subrs: Index }
+    Cid { fd_array: Index, fd_select: FdSelect }
+}
+
+@derive(Copy)
+pub struct Table {
+    priv base: u64
+    priv len: u64
+    priv strings: Index
+    priv global_subrs: Index
+    priv charset: Charset
+    priv number_of_glyphs: u16
+    priv char_strings: Index
+    priv kind: Kind
+}
+
+priv fn parse_cid_metadata(c: [u8], top: TopDict, glyphs: u16) -> Option<Kind> {
+    let charset_off = top.charset_offset ?? { return .None }
+    let fd_array_off = top.fd_array_offset ?? { return .None }
+    let fd_select_off = top.fd_select_offset ?? { return .None }
+    if charset_off <= 2 { return .None }
+    let fa = draw.ttf.Stream.new_at(c, fd_array_off)?
+    let fd_array = parse_index(c, mut fa)?
+    let fs = draw.ttf.Stream.new_at(c, fd_select_off)?
+    let fd_select = parse_fd_select(c, glyphs, mut fs)?
+    .Some(.Cid { fd_array, fd_select })
+}
+
+priv fn parse_sid_metadata(c: [u8], top: TopDict) -> Option<Kind> {
+    let local_subrs = Index.empty()
+    let range = top.private_dict_range ?? {
+        return .Some(.Sid { local_subrs })
+    }
+    if range.0 > range.1 || range.1 > c.len() { return .None }
+    let pd: [u8] = c[range.0..range.1]
+    let private = parse_private_dict(pd)
+    if private.local_subroutines_offset is .Some(offset) {
+        let start = range.0.checked_add(offset) ?? { return .Some(.Sid { local_subrs }) }
+        if start > c.len() { return .None }
+        let s = draw.ttf.Stream.new(start)
+        local_subrs = parse_index(c, mut s) ?? { return .None }
+    }
+    .Some(.Sid { local_subrs })
+}
+
+pub fn parse(d: [u8], off: u64, len: u64) -> Option<Table> {
+    if off > d.len() || len > d.len() - off { return .None }
+    let c: [u8] = d[off..off + len]
+    let s = draw.ttf.Stream.new(0)
+    let major = s.read_u8(c)?
+    s.skip(1)
+    let header_size = s.read_u8(c)?
+    s.skip(1)
+    if major != 1 { return .None }
+    if header_size > 4 { s.skip((header_size - 4).to_u64()) }
+    skip_index(c, mut s)?
+    let top = parse_top_dict(c, mut s)?
+    if top.char_strings_offset == 0 { return .None }
+    let strings = parse_index(c, mut s)?
+    let global_subrs = parse_index(c, mut s)?
+    let cs_stream = draw.ttf.Stream.new_at(c, top.char_strings_offset)?
+    let char_strings = parse_index(c, mut cs_stream)?
+    let cs_len = char_strings.len()
+    if cs_len == 0 || cs_len > 65535 { return .None }
+    let glyphs = cs_len.to_u16()
+    let charset = match top.charset_offset {
+        .Some(0) => Charset.IsoAdobe,
+        .Some(1) => Charset.Expert,
+        .Some(2) => Charset.ExpertSubset,
+        .Some(offset) => {
+            let chs = draw.ttf.Stream.new_at(c, offset)?
+            parse_charset(c, glyphs, mut chs)?
+        },
+        .None => Charset.IsoAdobe,
+    }
+    let kind = if top.has_ros {
+        parse_cid_metadata(c, top, glyphs)?
+    } else {
+        if top.encoding_offset is .Some(eoff) && eoff != 0 && eoff != 1 {
+            let es = draw.ttf.Stream.new_at(c, eoff)?
+            parse_encoding(c, mut es)?
+        }
+        parse_sid_metadata(c, top)?
+    }
+    .Some(Table {
+        base: off,
+        len,
+        strings,
+        global_subrs,
+        charset,
+        number_of_glyphs: glyphs,
+        char_strings,
+        kind,
+    })
+}
+
+pub fn Table.initial_local_subrs(t: Table) -> Option<Index> {
+    match t.kind {
+        .Sid { local_subrs } => .Some(local_subrs),
+        .Cid { .. } => .None,
+    }
+}
+
+pub fn Table.has_sid(t: Table) -> bool {
+    match t.kind { .Sid { .. } => true, .Cid { .. } => false }
+}
+
+pub fn Table.global_subrs(t: Table) -> Index { t.global_subrs }
+
+pub fn Table.char_string(t: Table, c: [u8], glyph: u16) -> Option<(u64, u64)> {
+    t.char_strings.get(c, glyph.to_u32())
+}
+
+pub fn Table.cid_local_subrs(t: Table, c: [u8], glyph: u16) -> Option<Index> {
+    match t.kind {
+        .Sid { .. } => .None,
+        .Cid { fd_array, fd_select } => {
+            let fdi = fd_select.font_dict_index(c, glyph)?
+            let fr = fd_array.get(c, fdi.to_u32())?
+            if fr.0 > c.len() || fr.1 > c.len() - fr.0 { return .None }
+            let fd: [u8] = c[fr.0..fr.0 + fr.1]
+            let pr = parse_font_dict(fd)?
+            if pr.0 > pr.1 || pr.1 > c.len() { return .None }
+            let pd: [u8] = c[pr.0..pr.1]
+            let private = parse_private_dict(pd)
+            let soff = private.local_subroutines_offset ?? { return .None }
+            let start = pr.0.checked_add(soff) ?? { return .None }
+            if start > c.len() { return .None }
+            let s = draw.ttf.Stream.new(start)
+            parse_index(c, mut s)
+        },
+    }
+}
+
+pub fn Table.seac_gid(t: Table, c: [u8], n: f32) -> Option<u16> {
+    let iv = draw.ttf.f32_to_i32(n)?
+    if iv < 0 || iv > 255 { return .None }
+    let code = iv.to_u8()
+    let sid = draw.ttf.names.STANDARD_ENCODING[code.to_u64()].to_u16()
+    match t.charset {
+        .IsoAdobe => if code <= 228 { .Some(sid) } else { .None },
+        .Expert | .ExpertSubset => .None,
+        _ => t.charset.sid_to_gid(c, sid),
+    }
+}
+
+pub fn outline(d: [u8], t: Table, glyph: u16, mut cmds: Vec<draw.hint.Cmd>) -> Option<draw.ttf.Box> {
+    let c: [u8] = d[t.base..t.base + t.len]
+    draw.ttf.charstring.outline(c, t, glyph, mut cmds)
+}
+
+pub fn glyph_name(d: [u8], t: Table, glyph: u16) -> Option<str> {
+    if !t.has_sid() { return .None }
+    let c: [u8] = d[t.base..t.base + t.len]
+    let sid = t.charset.gid_to_sid(c, glyph)?
+    if sid < 391 { return .Some(draw.ttf.names.STANDARD_NAMES[sid.to_u64()]) }
+    let idx = sid.to_u32() - 391
+    let (off, len) = t.strings.get(c, idx)?
+    let bytes = c[off..off + len]
+    if !std.bytes.is_valid_utf8(bytes) { return .None }
+    .Some(std.bytes.to_str(bytes) ?? "")
+}

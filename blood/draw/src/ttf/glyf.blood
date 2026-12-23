@@ -1,0 +1,376 @@
+/// TrueType glyph outlines: ttf-parser's glyf and loca tables, with composite glyph transforms.
+namespace draw.ttf.glyf
+
+@derive(Copy, Eq)
+priv struct Transform {
+    a: f32
+    b: f32
+    c: f32
+    d: f32
+    e: f32
+    f: f32
+}
+
+priv fn Transform.default() -> Transform {
+    Transform { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 }
+}
+
+priv fn Transform.combine(ts1: Transform, ts2: Transform) -> Transform {
+    Transform {
+        a: ts1.a * ts2.a + ts1.c * ts2.b,
+        b: ts1.b * ts2.a + ts1.d * ts2.b,
+        c: ts1.a * ts2.c + ts1.c * ts2.d,
+        d: ts1.b * ts2.c + ts1.d * ts2.d,
+        e: ts1.a * ts2.e + ts1.c * ts2.f + ts1.e,
+        f: ts1.b * ts2.e + ts1.d * ts2.f + ts1.f,
+    }
+}
+
+priv fn Transform.apply(ts: Transform, x: f32, y: f32) -> (f32, f32) {
+    let tx = x
+    let ty = y
+    (ts.a * tx + ts.c * ty + ts.e, ts.b * tx + ts.d * ty + ts.f)
+}
+
+pub struct Table {
+    priv glyf_off: u64
+    priv glyf_len: u64
+    priv loca_off: u64
+    priv loca_short: bool
+    priv loca_count: u16
+}
+
+pub fn parse(
+    d: [u8], loca_off: u64, loca_len: u64, short: bool, glyphs: u16, glyf_off: u64, glyf_len: u64,
+) -> Option<Table> {
+    let base_total: u16 = if glyphs == 65535 { 65535 } else { glyphs + 1 }
+    let unit: u64 = if short { 2 } else { 4 }
+    let actual = loca_len / unit
+    if actual > 65535 { return .None }
+    let total = std.num.min(base_total, actual.to_u16())
+    .Some(Table {
+        glyf_off,
+        glyf_len,
+        loca_off,
+        loca_short: short,
+        loca_count: total,
+    })
+}
+
+priv fn glyph_range(d: [u8], t: Table, glyph: u16) -> Option<(u64, u64)> {
+    if glyph == 65535 { return .None }
+    if glyph.to_u64() + 1 >= t.loca_count.to_u64() { return .None }
+    let unit: u64 = if t.loca_short { 2 } else { 4 }
+    let at = t.loca_off + glyph.to_u64() * unit
+    let start: u64 = if t.loca_short {
+        draw.ttf.u16_at(d, at)?.to_u64() * 2
+    } else {
+        draw.ttf.u32_at(d, at)?.to_u64()
+    }
+    let end: u64 = if t.loca_short {
+        draw.ttf.u16_at(d, at + 2)?.to_u64() * 2
+    } else {
+        draw.ttf.u32_at(d, at + 4)?.to_u64()
+    }
+    if start >= end { .None } else { .Some((start, end)) }
+}
+
+@derive(Copy, Eq)
+priv struct Point {
+    x: f32
+    y: f32
+}
+
+priv fn Point.lerp(a: Point, other: Point, t: f32) -> Point {
+    Point { x: a.x + t * (other.x - a.x), y: a.y + t * (other.y - a.y) }
+}
+
+struct Builder {
+    transform: Transform
+    is_default_ts: bool
+    bbox: draw.ttf.RectF
+    first_on_curve: Option<Point>
+    first_off_curve: Option<Point>
+    last_off_curve: Option<Point>
+}
+
+priv fn Builder.new(ts: Transform, bbox: draw.ttf.RectF) -> Builder {
+    Builder {
+        transform: ts,
+        is_default_ts: ts.a == 1.0 && ts.b == 0.0 && ts.c == 0.0 && ts.d == 1.0
+            && ts.e == 0.0 && ts.f == 0.0,
+        bbox,
+        first_on_curve: .None,
+        first_off_curve: .None,
+        last_off_curve: .None,
+    }
+}
+
+priv fn Builder.move_to(mut b: Builder, mut cmds: Vec<draw.hint.Cmd>, x0: f32, y0: f32) {
+    let x = x0
+    let y = y0
+    if !b.is_default_ts {
+        let r = Transform.apply(b.transform, x, y)
+        x = r.0
+        y = r.1
+    }
+    b.bbox.extend_by(x, y)
+    cmds.push(.Move(draw.hint.p(x, y)))
+}
+
+priv fn Builder.line_to(mut b: Builder, mut cmds: Vec<draw.hint.Cmd>, x0: f32, y0: f32) {
+    let x = x0
+    let y = y0
+    if !b.is_default_ts {
+        let r = Transform.apply(b.transform, x, y)
+        x = r.0
+        y = r.1
+    }
+    b.bbox.extend_by(x, y)
+    cmds.push(.Line(draw.hint.p(x, y)))
+}
+
+priv fn Builder.quad_to(
+    mut b: Builder, mut cmds: Vec<draw.hint.Cmd>,
+    x1: f32, y1: f32, x0: f32, y0: f32,
+) {
+    let cx = x1
+    let cy = y1
+    let x = x0
+    let y = y0
+    if !b.is_default_ts {
+        let r1 = Transform.apply(b.transform, cx, cy)
+        cx = r1.0
+        cy = r1.1
+        let r2 = Transform.apply(b.transform, x, y)
+        x = r2.0
+        y = r2.1
+    }
+    b.bbox.extend_by(cx, cy)
+    b.bbox.extend_by(x, y)
+    cmds.push(.Quad(draw.hint.p(cx, cy), draw.hint.p(x, y)))
+}
+
+priv fn Builder.push_point(
+    mut b: Builder, mut cmds: Vec<draw.hint.Cmd>,
+    x: f32, y: f32, on_curve_point: bool, last_point: bool,
+) {
+    let pt = Point { x, y }
+    if b.first_on_curve.is_none() {
+        if on_curve_point {
+            b.first_on_curve = .Some(pt)
+            b.move_to(mut cmds, pt.x, pt.y)
+        } else if b.first_off_curve is .Some(offcurve) {
+            let mid = offcurve.lerp(pt, 0.5)
+            b.first_on_curve = .Some(mid)
+            b.last_off_curve = .Some(pt)
+            b.move_to(mut cmds, mid.x, mid.y)
+        } else {
+            b.first_off_curve = .Some(pt)
+        }
+    } else if b.last_off_curve is .Some(offcurve) {
+        if on_curve_point {
+            b.last_off_curve = .None
+            b.quad_to(mut cmds, offcurve.x, offcurve.y, pt.x, pt.y)
+        } else {
+            b.last_off_curve = .Some(pt)
+            let mid = offcurve.lerp(pt, 0.5)
+            b.quad_to(mut cmds, offcurve.x, offcurve.y, mid.x, mid.y)
+        }
+    } else if on_curve_point {
+        b.line_to(mut cmds, pt.x, pt.y)
+    } else {
+        b.last_off_curve = .Some(pt)
+    }
+    if last_point { b.finish_contour(mut cmds) }
+}
+
+priv fn Builder.finish_contour(mut b: Builder, mut cmds: Vec<draw.hint.Cmd>) {
+    if b.first_off_curve is .Some(offcurve1) && b.last_off_curve is .Some(offcurve2) {
+        b.last_off_curve = .None
+        let mid = offcurve2.lerp(offcurve1, 0.5)
+        b.quad_to(mut cmds, offcurve2.x, offcurve2.y, mid.x, mid.y)
+    }
+    if b.first_on_curve is .Some(p) && b.first_off_curve is .Some(offcurve1) {
+        b.quad_to(mut cmds, offcurve1.x, offcurve1.y, p.x, p.y)
+    } else if b.first_on_curve is .Some(p) && b.last_off_curve is .Some(offcurve2) {
+        b.quad_to(mut cmds, offcurve2.x, offcurve2.y, p.x, p.y)
+    } else if b.first_on_curve is .Some(p) {
+        b.line_to(mut cmds, p.x, p.y)
+    }
+    b.first_on_curve = .None
+    b.first_off_curve = .None
+    b.last_off_curve = .None
+    cmds.push(.Close)
+}
+
+priv fn sat_sub(a: u16, b: u16) -> u16 { if a >= b { a - b } else { 0 } }
+
+priv fn outline_simple(
+    body: [u8], nc: u32, mut b: Builder, mut cmds: Vec<draw.hint.Cmd>,
+) -> Option<()> {
+    let end_bytes = nc.to_u64() * 2
+    if end_bytes > body.len { return .None }
+    let last_endpoint = draw.ttf.u16_at(body, (nc - 1).to_u64() * 2)?
+    let points_total = last_endpoint.checked_add(1) ?? { return .None }
+    if points_total == 1 { return .Some(()) }
+    let st = draw.ttf.Stream.new(end_bytes)
+    let instructions_len = st.read_u16(body)?
+    st.skip(instructions_len.to_u64())
+    let flags_offset = st.offset()
+    let flags_left = points_total.to_u32()
+    let x_len: u32 = 0
+    let y_len: u32 = 0
+    while flags_left > 0 {
+        let flags = st.read_u8(body)?
+        let repeats: u32 = if flags & 0x08 != 0 {
+            st.read_u8(body)?.to_u32() + 1
+        } else { 1 }
+        if repeats > flags_left { return .None }
+        if flags & 0x02 != 0 { x_len += repeats }
+        else if flags & 0x10 == 0 { x_len += repeats * 2 }
+        if flags & 0x04 != 0 { y_len += repeats }
+        else if flags & 0x20 == 0 { y_len += repeats * 2 }
+        flags_left -= repeats
+    }
+    let x_coords_offset = st.offset()
+    let y_coords_offset = x_coords_offset + x_len.to_u64()
+    let y_coords_end = y_coords_offset + y_len.to_u64()
+    if flags_offset > x_coords_offset || x_coords_offset > y_coords_offset
+        || y_coords_offset > y_coords_end || y_coords_end > body.len { return .None }
+    let flags_data: [u8] = body[flags_offset..x_coords_offset]
+    let x_data: [u8] = body[x_coords_offset..y_coords_offset]
+    let y_data: [u8] = body[y_coords_offset..y_coords_end]
+
+    let ep_index: u16 = 1
+    let ep_left = draw.ttf.u16_at(body, 0)?
+    let fs = draw.ttf.Stream.new(0)
+    let repeats_left: u8 = 0
+    let flags: u8 = 0
+    let xs = draw.ttf.Stream.new(0)
+    let ys = draw.ttf.Stream.new(0)
+    let x_prev: i16 = 0
+    let y_prev: i16 = 0
+    for _ in 0..points_total.to_u64() {
+        let last_point: bool = if ep_left == 0 {
+            if ep_index.to_u64() < nc.to_u64() {
+                let end = draw.ttf.u16_at(body, ep_index.to_u64() * 2)?
+                let prev = draw.ttf.u16_at(body, (ep_index - 1).to_u64() * 2) ?? 0
+                ep_left = sat_sub(sat_sub(end, prev), 1)
+            }
+            if ep_index < 65535 { ep_index += 1 }
+            true
+        } else {
+            ep_left -= 1
+            false
+        }
+        if repeats_left == 0 {
+            flags = fs.read_u8(flags_data) ?? 0
+            if flags & 0x08 != 0 { repeats_left = fs.read_u8(flags_data) ?? 0 }
+        } else {
+            repeats_left -= 1
+        }
+        let n: i16 = 0
+        if flags & 0x02 != 0 {
+            n = (xs.read_u8(x_data) ?? 0).to_i16()
+            if flags & 0x10 == 0 { n = -n }
+        } else if flags & 0x10 == 0 {
+            n = xs.read_i16(x_data) ?? 0
+        }
+        x_prev = x_prev.wrapping_add(n)
+        let m: i16 = 0
+        if flags & 0x04 != 0 {
+            m = (ys.read_u8(y_data) ?? 0).to_i16()
+            if flags & 0x20 == 0 { m = -m }
+        } else if flags & 0x20 == 0 {
+            m = ys.read_i16(y_data) ?? 0
+        }
+        y_prev = y_prev.wrapping_add(m)
+        b.push_point(
+            mut cmds, x_prev.to_f32(), y_prev.to_f32(), flags & 0x01 != 0, last_point,
+        )
+    }
+    .Some(())
+}
+
+@derive(Copy, Eq)
+priv struct Comp {
+    glyph_id: u16
+    transform: Transform
+}
+
+struct CompIter {
+    s: draw.ttf.Stream
+}
+
+priv fn CompIter.new() -> CompIter { CompIter { s: draw.ttf.Stream.new(0) } }
+
+priv fn f2dot14(v: i16) -> f32 { v.to_f32() / 16384.0 }
+
+priv fn CompIter.next(mut it: CompIter, body: [u8]) -> Option<Comp> {
+    let flags = it.s.read_u16(body)?
+    let glyph_id = it.s.read_u16(body)?
+    let ts = Transform.default()
+    if flags & 0x0002 != 0 {
+        if flags & 0x0001 != 0 {
+            ts.e = it.s.read_i16(body)?.to_f32()
+            ts.f = it.s.read_i16(body)?.to_f32()
+        } else {
+            ts.e = it.s.read_u8(body)?.to_i8().to_f32()
+            ts.f = it.s.read_u8(body)?.to_i8().to_f32()
+        }
+    }
+    if flags & 0x0080 != 0 {
+        ts.a = f2dot14(it.s.read_i16(body)?)
+        ts.b = f2dot14(it.s.read_i16(body)?)
+        ts.c = f2dot14(it.s.read_i16(body)?)
+        ts.d = f2dot14(it.s.read_i16(body)?)
+    } else if flags & 0x0040 != 0 {
+        ts.a = f2dot14(it.s.read_i16(body)?)
+        ts.d = f2dot14(it.s.read_i16(body)?)
+    } else if flags & 0x0008 != 0 {
+        ts.a = f2dot14(it.s.read_i16(body)?)
+        ts.d = ts.a
+    }
+    if flags & 0x0020 == 0 { it.s.pos = body.len }
+    .Some(Comp { glyph_id, transform: ts })
+}
+
+priv fn outline_impl(
+    d: [u8], t: Table, gd: [u8], depth: u8, mut b: Builder, mut cmds: Vec<draw.hint.Cmd>,
+) -> Option<Option<draw.ttf.Box>> {
+    if depth >= 32 { return .None }
+    let nc = draw.ttf.i16_at(gd, 0)?
+    if nc > 0 {
+        if gd.len < 10 { return .None }
+        let body: [u8] = gd[10..]
+        outline_simple(body, nc.to_u32(), mut b, mut cmds)?
+    } else if nc < 0 {
+        if gd.len < 10 { return .None }
+        let body: [u8] = gd[10..]
+        let it = CompIter.new()
+        while it.next(body) is .Some(comp) {
+            if glyph_range(d, t, comp.glyph_id) is .Some(range) {
+                if range.1 <= t.glyf_len {
+                    let start = t.glyf_off + range.0
+                    let end = t.glyf_off + range.1
+                    let gd2: [u8] = d[start..end]
+                    let tr = Transform.combine(b.transform, comp.transform)
+                    let cb = Builder.new(tr, b.bbox)
+                    let _ = outline_impl(d, t, gd2, depth + 1, mut cb, mut cmds)?
+                    b.bbox = cb.bbox
+                }
+            }
+        }
+    }
+    if b.bbox.is_default() { return .Some(.None) }
+    .Some(b.bbox.to_box())
+}
+
+pub fn outline(d: [u8], t: Table, glyph: u16, mut cmds: Vec<draw.hint.Cmd>) -> Option<draw.ttf.Box> {
+    let range = glyph_range(d, t, glyph)?
+    if range.1 > t.glyf_len { return .None }
+    let gd: [u8] = d[t.glyf_off + range.0..t.glyf_off + range.1]
+    let b = Builder.new(Transform.default(), draw.ttf.RectF.new())
+    outline_impl(d, t, gd, 0, mut b, mut cmds)?
+}

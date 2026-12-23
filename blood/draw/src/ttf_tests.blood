@@ -1,0 +1,832 @@
+/// Tests for the ttf-parser port: the built-in fonts, truncations, cmap and CFF charstrings.
+namespace draw.ttf
+
+struct Expect {
+    units: u16
+    asc: i16
+    cap: i16
+    xh: i16
+    glyphs: u16
+    a: Option<u16>
+    a_adv: Option<u16>
+    g: Option<u16>
+    g_adv: Option<u16>
+    ell: Option<u16>
+    ell_adv: Option<u16>
+    dot: Option<u16>
+    dot_adv: Option<u16>
+    dash: Option<u16>
+    dash_adv: Option<u16>
+    g_box: Box
+    total_cmds: u64
+    one_tf: Option<u16>
+}
+
+priv fn check_char(face: Face, cp: u32, gid: Option<u16>, adv: Option<u16>) {
+    assert face.glyph_index(cp) == gid
+    if gid is .Some(g) { assert face.glyph_hor_advance(g) == adv }
+}
+
+priv fn check_face(face: Face, e: Expect) {
+    assert face.units_per_em() == e.units
+    assert face.ascender() == e.asc
+    assert face.capital_height() == Option.Some(e.cap)
+    assert face.x_height() == Option.Some(e.xh)
+    assert face.number_of_glyphs() == e.glyphs
+    check_char(face, 0x41, e.a, e.a_adv)
+    check_char(face, 0x67, e.g, e.g_adv)
+    check_char(face, 0x2026, e.ell, e.ell_adv)
+    check_char(face, 0xB7, e.dot, e.dot_adv)
+    check_char(face, 0x2500, e.dash, e.dash_adv)
+    assert face.glyph_bounding_box(e.g ?? 0) == Option.Some(e.g_box)
+    assert face.glyph_name(e.a ?? 0) == Option.Some("A")
+    assert face.glyph_name(e.g ?? 0) == Option.Some("g")
+    if e.one_tf is .Some(gid) {
+        assert face.glyph_name(gid) == Option.Some("one.tf")
+    }
+    let cmds: Vec<draw.hint.Cmd> = []
+    let total: u64 = 0
+    for g in 0..e.glyphs.to_u64() {
+        cmds.clear()
+        let _ = face.outline_glyph(g.to_u16(), mut cmds)
+        total += cmds.len()
+    }
+    assert total == e.total_cmds
+}
+
+test "Inter Regular" {
+    provide { bp.Sys } {
+        let data = draw.fonts.bytes(.Regular)
+        let face = Face.parse(data, 0)?
+        check_face(face, Expect {
+            units: 2048, asc: 1984, cap: 1490, xh: 1118, glyphs: 2937,
+            a: .Some(2), a_adv: .Some(1413),
+            g: .Some(658), g_adv: .Some(1256),
+            ell: .Some(1503), ell_adv: .Some(1770),
+            dot: .Some(1509), dot_adv: .Some(590),
+            dash: .None, dash_adv: .None,
+            g_box: Box { x_min: 104, y_min: -442, x_max: 1098, y_max: 1132 },
+            total_cmds: 86820,
+            one_tf: .Some(1360),
+        })
+        assert face.glyph_bounding_box(3) ==
+            Option.Some(Box { x_min: 52, y_min: 0, x_max: 1361, y_max: 1910 })
+    }
+}
+
+test "Inter SemiBold" {
+    provide { bp.Sys } {
+        let data = draw.fonts.bytes(.Semibold)
+        let face = Face.parse(data, 0)?
+        check_face(face, Expect {
+            units: 2048, asc: 1984, cap: 1490, xh: 1118, glyphs: 2937,
+            a: .Some(2), a_adv: .Some(1490),
+            g: .Some(658), g_adv: .Some(1281),
+            ell: .Some(1503), ell_adv: .Some(1958),
+            dot: .Some(1509), dot_adv: .Some(653),
+            dash: .None, dash_adv: .None,
+            g_box: Box { x_min: 89, y_min: -442, x_max: 1143, y_max: 1132 },
+            total_cmds: 84843,
+            one_tf: .Some(1360),
+        })
+    }
+}
+
+test "JetBrains Mono" {
+    provide { bp.Sys } {
+        let data = draw.fonts.bytes(.Mono)
+        let face = Face.parse(data, 0)?
+        check_face(face, Expect {
+            units: 1000, asc: 1020, cap: 730, xh: 550, glyphs: 1590,
+            a: .Some(1), a_adv: .Some(600),
+            g: .Some(245), g_adv: .Some(600),
+            ell: .Some(813), ell_adv: .Some(600),
+            dot: .Some(818), dot_adv: .Some(600),
+            dash: .Some(1256), dash_adv: .Some(600),
+            g_box: Box { x_min: 88, y_min: -180, x_max: 507, y_max: 560 },
+            total_cmds: 40084,
+            one_tf: .None,
+        })
+        assert face.glyph_bounding_box(2) ==
+            Option.Some(Box { x_min: 50, y_min: 0, x_max: 550, y_max: 950 })
+    }
+}
+
+priv fn parse_maybe(move v: Vec<u8>) -> Option<Face> {
+    try { .Some(Face.parse(v, 0)?) } catch { _ => .None }
+}
+
+priv fn poke_truncated(f: [u8], n: u64) {
+    let cut: Vec<u8> = Vec.with_capacity(n)
+    cut.push_bytes(f[0..n])
+    if parse_maybe(cut) is .Some(face) {
+        let _ = face.units_per_em()
+        let _ = face.ascender()
+        let _ = face.capital_height()
+        let _ = face.x_height()
+        let _ = face.number_of_glyphs()
+        let _ = face.glyph_index(0x41)
+        let _ = face.glyph_index(0x67)
+        let _ = face.glyph_hor_advance(2)
+        let _ = face.glyph_name(0)
+        let cmds: Vec<draw.hint.Cmd> = []
+        let limit = std.num.min(60, face.number_of_glyphs().to_u64())
+        for g in 0..limit {
+            cmds.clear()
+            let _ = face.outline_glyph(g.to_u16(), mut cmds)
+        }
+        if face.glyph_index(0x67) is .Some(g) {
+            cmds.clear()
+            let _ = face.outline_glyph(g, mut cmds)
+        }
+    }
+}
+
+test "truncated fonts never trap" {
+    provide { bp.Sys } {
+        for f in [draw.fonts.File.Regular, draw.fonts.File.Semibold, draw.fonts.File.Mono] {
+            let d = draw.fonts.bytes(f)
+            let n = d.len()
+            for i in 0..21u64 {
+                let cut = i * 997
+                if cut <= n { poke_truncated(d.view_of(), cut) }
+            }
+            let h = n / 2
+            while h > 0 {
+                poke_truncated(d.view_of(), h)
+                h = h / 2
+            }
+            if n > 1 { poke_truncated(d.view_of(), n - 1) }
+            if n > 100 { poke_truncated(d.view_of(), n - 100) }
+        }
+    }
+}
+
+test "nonsense is UnknownMagic" {
+    let v: Vec<u8> = b"not a font"
+    let ok = try { let _ = Face.parse(v, 0)?; false } catch {
+        Bad.UnknownMagic => true,
+        _ => false,
+    }
+    assert ok
+    let empty: Vec<u8> = []
+    let ok2 = try { let _ = Face.parse(empty, 0)?; false } catch {
+        Bad.UnknownMagic => true,
+        _ => false,
+    }
+    assert ok2
+    assert std.text.show(Bad.MalformedFont) == "malformed font"
+    assert std.text.show(Bad.UnknownMagic) == "unknown magic"
+    assert std.text.show(Bad.FaceIndexOutOfBounds) == "face index is out of bounds"
+    assert std.text.show(Bad.NoHeadTable) == "the head table is missing or malformed"
+    assert std.text.show(Bad.NoHheaTable) == "the hhea table is missing or malformed"
+    assert std.text.show(Bad.NoMaxpTable) == "the maxp table is missing or malformed"
+}
+
+priv fn w16(v: [u8], n: u16) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(v.len() + 2)
+    out.push_bytes(v)
+    out.push((n >> 8).to_u8())
+    out.push((n & 255).to_u8())
+    out
+}
+
+priv fn wi16(v: [u8], n: i16) -> Vec<u8> {
+    w16(v, n.to_u16())
+}
+
+priv fn w32(v: [u8], n: u32) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(v.len() + 4)
+    out.push_bytes(v)
+    w32_into(mut out, n)
+    out
+}
+
+priv fn w32_into(mut out: Vec<u8>, n: u32) {
+    out.push((n >> 24).to_u8())
+    out.push(((n >> 16) & 255).to_u8())
+    out.push(((n >> 8) & 255).to_u8())
+    out.push((n & 255).to_u8())
+}
+
+priv fn skip_tables_test() {
+    let d: Vec<u8> = b"\x00\x01\x00\x00"
+    let d = w16(d, 0)
+    let d = w16(d, 0)
+    let d = w16(d, 0)
+    let d = w16(d, 0)
+    assert try { let _ = Face.parse(d, 0)?; false } catch { Bad.NoHeadTable => true, _ => false }
+    let d2: Vec<u8> = b"\x00\x01\x00\x00"
+    let d2 = w16(d2, 65535)
+    let d2 = w16(d2, 0)
+    let d2 = w16(d2, 0)
+    let d2 = w16(d2, 0)
+    assert try { let _ = Face.parse(d2, 0)?; false } catch { Bad.MalformedFont => true, _ => false }
+    let c: Vec<u8> = b"ttcf"
+    let c = w32(c, 0)
+    let c = w32(c, 0)
+    assert try { let _ = Face.parse(c, 0)?; false } catch { Bad.FaceIndexOutOfBounds => true, _ => false }
+}
+
+test "Face.parse table errors" { skip_tables_test() }
+
+priv fn cmap_one(sub: Vec<u8>, platform: u16, encoding: u16) -> Vec<u8> {
+    let d: Vec<u8> = []
+    let d = w16(d, 0)
+    let d = w16(d, 1)
+    let d = w16(d, platform)
+    let d = w16(d, encoding)
+    let d = w32(d, 12)
+    d.push_bytes(sub.view_of())
+    d
+}
+
+priv fn cmap_lookup(c: [u8], cp: u32) -> Option<u16> {
+    let subs = draw.ttf.cmap.parse(c, 0, c.len()) ?? { return .None }
+    draw.ttf.cmap.lookup(c, subs.view_of(), cp)
+}
+
+test "cmap format 0" {
+    let sub: Vec<u8> = []
+    let sub = w16(sub, 0)
+    let sub = w16(sub, 262)
+    let sub = w16(sub, 0)
+    for _ in 0..256 { sub.push(0) }
+    sub[6 + 0x40] = 100
+    let c = cmap_one(sub, 0, 0)
+    assert cmap_lookup(c, 0) == Option.None
+    assert cmap_lookup(c, 0x40) == Option.Some(100)
+    assert cmap_lookup(c, 100) == Option.None
+}
+
+test "cmap format 2 codepoint at range end" {
+    let sub: Vec<u8> = []
+    let sub = w16(sub, 2)
+    let sub = w16(sub, 532)
+    let sub = w16(sub, 0)
+    for _ in 0..256 { sub = w16(sub, 0) }
+    let sub = w16(sub, 40)
+    let sub = w16(sub, 2)
+    let sub = w16(sub, 0)
+    let sub = w16(sub, 2)
+    let sub = w16(sub, 100)
+    let sub = w16(sub, 1000)
+    let sub = w16(sub, 10000)
+    let c = cmap_one(sub, 0, 0)
+    assert cmap_lookup(c, 39) == Option.None
+    assert cmap_lookup(c, 40) == Option.Some(100)
+    assert cmap_lookup(c, 41) == Option.Some(1000)
+    assert cmap_lookup(c, 42) == Option.None
+}
+
+priv fn f4_single() -> Vec<u8> {
+    let d: Vec<u8> = []
+    let d = w16(d, 4)
+    let d = w16(d, 32)
+    let d = w16(d, 0)
+    let d = w16(d, 4)
+    let d = w16(d, 2)
+    let d = w16(d, 0)
+    let d = w16(d, 2)
+    let d = w16(d, 65)
+    let d = w16(d, 65535)
+    let d = w16(d, 0)
+    let d = w16(d, 65)
+    let d = w16(d, 65535)
+    let d = wi16(d, -64)
+    let d = wi16(d, 1)
+    let d = w16(d, 0)
+    let d = w16(d, 0)
+    d
+}
+
+test "cmap format 4 single glyph" {
+    let c = cmap_one(f4_single(), 0, 0)
+    assert cmap_lookup(c, 0x41) == Option.Some(1)
+    assert cmap_lookup(c, 0x42) == Option.None
+}
+
+test "cmap format 4 continuous and unordered" {
+    let d: Vec<u8> = []
+    let d = w16(d, 4)
+    let d = w16(d, 32)
+    let d = w16(d, 0)
+    let d = w16(d, 4)
+    let d = w16(d, 2)
+    let d = w16(d, 0)
+    let d = w16(d, 2)
+    let d = w16(d, 73)
+    let d = w16(d, 65535)
+    let d = w16(d, 0)
+    let d = w16(d, 65)
+    let d = w16(d, 65535)
+    let d = wi16(d, -64)
+    let d = wi16(d, 1)
+    let d = w16(d, 0)
+    let d = w16(d, 0)
+    let c = cmap_one(d, 0, 0)
+    assert cmap_lookup(c, 0x40) == Option.None
+    assert cmap_lookup(c, 0x41) == Option.Some(1)
+    assert cmap_lookup(c, 0x42) == Option.Some(2)
+    assert cmap_lookup(c, 0x49) == Option.Some(9)
+    assert cmap_lookup(c, 0x4A) == Option.None
+
+    let u: Vec<u8> = []
+    let u = w16(u, 4)
+    let u = w16(u, 42)
+    let u = w16(u, 0)
+    let u = w16(u, 4)
+    let u = w16(u, 2)
+    let u = w16(u, 0)
+    let u = w16(u, 2)
+    let u = w16(u, 69)
+    let u = w16(u, 65535)
+    let u = w16(u, 0)
+    let u = w16(u, 65)
+    let u = w16(u, 65535)
+    let u = wi16(u, 0)
+    let u = wi16(u, 1)
+    let u = w16(u, 4)
+    let u = w16(u, 0)
+    let u = w16(u, 1)
+    let u = w16(u, 10)
+    let u = w16(u, 100)
+    let u = w16(u, 1000)
+    let u = w16(u, 10000)
+    let cu = cmap_one(u, 0, 0)
+    assert cmap_lookup(cu, 0x40) == Option.None
+    assert cmap_lookup(cu, 0x41) == Option.Some(1)
+    assert cmap_lookup(cu, 0x42) == Option.Some(10)
+    assert cmap_lookup(cu, 0x45) == Option.Some(10000)
+    assert cmap_lookup(cu, 0x46) == Option.None
+    assert cmap_lookup(cu, 0x1FFFF) == Option.None
+}
+
+test "cmap format 4 multiple ranges" {
+    let d: Vec<u8> = []
+    let d = w16(d, 4)
+    let d = w16(d, 48)
+    let d = w16(d, 0)
+    let d = w16(d, 8)
+    let d = w16(d, 4)
+    let d = w16(d, 1)
+    let d = w16(d, 4)
+    for x in [65u16, 69, 73, 65535] { d = w16(d, x) }
+    let d = w16(d, 0)
+    for x in [65u16, 67, 71, 65535] { d = w16(d, x) }
+    for x in [-64i16, -65, -66, 1] { d = wi16(d, x) }
+    for _ in 0..4 { d = w16(d, 0) }
+    let c = cmap_one(d, 0, 0)
+    assert cmap_lookup(c, 0x40) == Option.None
+    assert cmap_lookup(c, 0x41) == Option.Some(1)
+    assert cmap_lookup(c, 0x42) == Option.None
+    assert cmap_lookup(c, 0x43) == Option.Some(2)
+    assert cmap_lookup(c, 0x44) == Option.Some(3)
+    assert cmap_lookup(c, 0x45) == Option.Some(4)
+    assert cmap_lookup(c, 0x46) == Option.None
+    assert cmap_lookup(c, 0x47) == Option.Some(5)
+    assert cmap_lookup(c, 0x49) == Option.Some(7)
+    assert cmap_lookup(c, 0x4A) == Option.None
+}
+
+test "cmap format 10" {
+    let ten: Vec<u8> = []
+    let ten = w16(ten, 10)
+    let ten = w16(ten, 0)
+    let ten = w32(ten, 24)
+    let ten = w32(ten, 0)
+    let ten = w32(ten, 0x10000)
+    let ten = w32(ten, 2)
+    let ten = w16(ten, 500)
+    let ten = w16(ten, 501)
+    let c = cmap_one(ten, 0, 0)
+    assert cmap_lookup(c, 0xFFFF) == Option.None
+    assert cmap_lookup(c, 0x10000) == Option.Some(500)
+    assert cmap_lookup(c, 0x10001) == Option.Some(501)
+    assert cmap_lookup(c, 0x10002) == Option.None
+}
+
+test "cmap format 6 and 12 and 13" {
+    let six: Vec<u8> = []
+    let six = w16(six, 6)
+    let six = w16(six, 20)
+    let six = w16(six, 0)
+    let six = w16(six, 65)
+    let six = w16(six, 3)
+    let six = w16(six, 10)
+    let six = w16(six, 20)
+    let six = w16(six, 30)
+    let c6 = cmap_one(six, 0, 0)
+    assert cmap_lookup(c6, 64) == Option.None
+    assert cmap_lookup(c6, 65) == Option.Some(10)
+    assert cmap_lookup(c6, 67) == Option.Some(30)
+    assert cmap_lookup(c6, 68) == Option.None
+
+    let twelve: Vec<u8> = []
+    let twelve = w16(twelve, 12)
+    let twelve = w16(twelve, 0)
+    let twelve = w32(twelve, 28)
+    let twelve = w32(twelve, 0)
+    let twelve = w32(twelve, 1)
+    let twelve = w32(twelve, 0x1F600)
+    let twelve = w32(twelve, 0x1F601)
+    let twelve = w32(twelve, 500)
+    let c12 = cmap_one(twelve, 3, 10)
+    assert cmap_lookup(c12, 0x1F600) == Option.Some(500)
+    assert cmap_lookup(c12, 0x1F601) == Option.Some(501)
+    assert cmap_lookup(c12, 0x1F602) == Option.None
+
+    let thirteen: Vec<u8> = []
+    let thirteen = w16(thirteen, 13)
+    let thirteen = w16(thirteen, 0)
+    let thirteen = w32(thirteen, 28)
+    let thirteen = w32(thirteen, 0)
+    let thirteen = w32(thirteen, 1)
+    let thirteen = w32(thirteen, 0x41)
+    let thirteen = w32(thirteen, 0x5A)
+    let thirteen = w32(thirteen, 42)
+    let c13 = cmap_one(thirteen, 3, 10)
+    assert cmap_lookup(c13, 0x40) == Option.None
+    assert cmap_lookup(c13, 0x41) == Option.Some(42)
+    assert cmap_lookup(c13, 0x5A) == Option.Some(42)
+    assert cmap_lookup(c13, 0x5B) == Option.None
+}
+
+priv fn ci(mut v: Vec<u8>, n: i32) {
+    if n >= -107 && n <= 107 {
+        v.push((n + 139).to_u8())
+    } else if n >= 108 && n <= 1131 {
+        let x = n - 108
+        v.push(((x >> 8) + 247).to_u8())
+        v.push((x & 255).to_u8())
+    } else if n >= -1131 && n <= -108 {
+        let x = -n - 108
+        v.push(((x >> 8) + 251).to_u8())
+        v.push((x & 255).to_u8())
+    } else if n >= -32768 && n <= 32767 {
+        v.push(28)
+        v.push((n >> 8).to_u8())
+        v.push((n & 255).to_u8())
+    } else {
+        v.push(29)
+        v.push((n >> 24).to_u8())
+        v.push(((n >> 16) & 255).to_u8())
+        v.push(((n >> 8) & 255).to_u8())
+        v.push((n & 255).to_u8())
+    }
+}
+
+priv fn cff_bytes(global: Vec<u8>, local: Vec<u8>, chars: Vec<u8>) -> Vec<u8> {
+    let w: Vec<u8> = []
+    w.push(1)
+    w.push(0)
+    w.push(4)
+    w.push(0)
+    w.push_bytes(b"\x00\x00")
+    w.push_bytes(b"\x00\x01")
+    w.push(1)
+    w.push(1)
+    w.push(if local.len() == 0 { 3 } else { 6 })
+    let charstr_offset: u64 = 13
+    charstr_offset += 2
+    if global.len() != 0 { charstr_offset += 5 + global.len() } else { charstr_offset += 2 }
+    if local.len() != 0 { charstr_offset += 3 }
+    ci(mut w, charstr_offset.to_i32())
+    w.push(17)
+    if local.len() != 0 {
+        ci(mut w, 2)
+        ci(mut w, (charstr_offset + 5 + chars.len()).to_i32())
+        w.push(18)
+    }
+    w.push_bytes(b"\x00\x00")
+    if global.len() == 0 {
+        w.push_bytes(b"\x00\x00")
+    } else {
+        w.push_bytes(b"\x00\x01\x01\x01")
+        w.push((global.len() + 1).to_u8())
+        w.push_bytes(global.view_of())
+    }
+    w.push_bytes(b"\x00\x01\x01\x01")
+    w.push((chars.len() + 1).to_u8())
+    w.push_bytes(chars.view_of())
+    if local.len() != 0 {
+        ci(mut w, 2)
+        w.push(19)
+        w.push_bytes(b"\x00\x01\x01\x01")
+        w.push((local.len() + 1).to_u8())
+        w.push_bytes(local.view_of())
+    }
+    w
+}
+
+priv fn path_text(cmds: [draw.hint.Cmd]) -> str {
+    let s: str = ""
+    for c in cmds {
+        match c {
+            .Move(p) => {
+                s.push("M ")
+                s.push_i64(p.x.to_i32().to_i64())
+                s.push(" ")
+                s.push_i64(p.y.to_i32().to_i64())
+                s.push(" ")
+            },
+            .Line(p) => {
+                s.push("L ")
+                s.push_i64(p.x.to_i32().to_i64())
+                s.push(" ")
+                s.push_i64(p.y.to_i32().to_i64())
+                s.push(" ")
+            },
+            .Quad(p1, p) => {
+                s.push("Q ")
+                s.push_i64(p1.x.to_i32().to_i64())
+                s.push(" ")
+                s.push_i64(p1.y.to_i32().to_i64())
+                s.push(" ")
+                s.push_i64(p.x.to_i32().to_i64())
+                s.push(" ")
+                s.push_i64(p.y.to_i32().to_i64())
+                s.push(" ")
+            },
+            .Cubic(p1, p2, p) => {
+                s.push("C ")
+                s.push_i64(p1.x.to_i32().to_i64())
+                s.push(" ")
+                s.push_i64(p1.y.to_i32().to_i64())
+                s.push(" ")
+                s.push_i64(p2.x.to_i32().to_i64())
+                s.push(" ")
+                s.push_i64(p2.y.to_i32().to_i64())
+                s.push(" ")
+                s.push_i64(p.x.to_i32().to_i64())
+                s.push(" ")
+                s.push_i64(p.y.to_i32().to_i64())
+                s.push(" ")
+            },
+            .Close => s.push("Z "),
+        }
+    }
+    s
+}
+
+priv fn run_cff(global: Vec<u8>, local: Vec<u8>, chars: Vec<u8>) -> (Option<Box>, Vec<draw.hint.Cmd>) {
+    let data = cff_bytes(global, local, chars)
+    let t = draw.ttf.cff.parse(data.view_of(), 0, data.len()) ?? {
+        return (Option<Box>.None, [])
+    }
+    let cmds: Vec<draw.hint.Cmd> = []
+    let b = draw.ttf.charstring.outline(data.view_of(), t, 0, mut cmds)
+    (b, cmds)
+}
+
+priv fn run_cff_ok(global: Vec<u8>, local: Vec<u8>, chars: Vec<u8>, path: str) {
+    let (b, cmds) = run_cff(global, local, chars)
+    assert b is .Some(_)
+    assert path_text(cmds.view_of()) == path
+}
+
+test "CFF outlines" {
+    let c1: Vec<u8> = []
+    ci(mut c1, 10)
+    ci(mut c1, 20)
+    c1.push(21)
+    c1.push(14)
+    let (b, cmds) = run_cff([], [], c1)
+    assert path_text(cmds.view_of()) == "M 10 20 Z "
+    assert b == Option.Some(Box { x_min: 10, y_min: 20, x_max: 10, y_max: 20 })
+
+    let c2: Vec<u8> = []
+    ci(mut c2, 10)
+    ci(mut c2, 20)
+    c2.push(21)
+    ci(mut c2, 30)
+    ci(mut c2, 40)
+    c2.push(5)
+    c2.push(14)
+    run_cff_ok([], [], c2, "M 10 20 L 40 60 Z ")
+
+    let c3: Vec<u8> = []
+    ci(mut c3, 10)
+    c3.push(22)
+    c3.push(14)
+    run_cff_ok([], [], c3, "M 10 0 Z ")
+
+    let c4: Vec<u8> = []
+    ci(mut c4, 10)
+    c4.push(4)
+    c4.push(14)
+    run_cff_ok([], [], c4, "M 0 10 Z ")
+
+    let c5: Vec<u8> = []
+    ci(mut c5, 10)
+    ci(mut c5, 20)
+    c5.push(21)
+    ci(mut c5, 30)
+    ci(mut c5, 40)
+    ci(mut c5, 50)
+    c5.push(6)
+    c5.push(14)
+    run_cff_ok([], [], c5, "M 10 20 L 40 20 L 40 60 L 90 60 Z ")
+
+    let c6: Vec<u8> = []
+    ci(mut c6, 10)
+    ci(mut c6, 20)
+    c6.push(21)
+    ci(mut c6, 30)
+    ci(mut c6, 40)
+    c6.push(7)
+    c6.push(14)
+    run_cff_ok([], [], c6, "M 10 20 L 10 50 L 50 50 Z ")
+
+    let c7: Vec<u8> = []
+    ci(mut c7, 10)
+    ci(mut c7, 20)
+    c7.push(21)
+    ci(mut c7, 30)
+    ci(mut c7, 40)
+    ci(mut c7, 50)
+    ci(mut c7, 60)
+    ci(mut c7, 70)
+    ci(mut c7, 80)
+    c7.push(8)
+    c7.push(14)
+    run_cff_ok([], [], c7, "M 10 20 C 40 60 90 120 160 200 Z ")
+
+    let c8: Vec<u8> = []
+    ci(mut c8, 10)
+    ci(mut c8, 20)
+    c8.push(21)
+    ci(mut c8, 30)
+    ci(mut c8, 40)
+    ci(mut c8, 50)
+    ci(mut c8, 60)
+    c8.push(27)
+    c8.push(14)
+    run_cff_ok([], [], c8, "M 10 20 C 40 20 80 70 140 70 Z ")
+
+    let c9: Vec<u8> = []
+    ci(mut c9, 10)
+    ci(mut c9, 20)
+    c9.push(21)
+    ci(mut c9, 30)
+    ci(mut c9, 40)
+    ci(mut c9, 50)
+    ci(mut c9, 60)
+    c9.push(26)
+    c9.push(14)
+    run_cff_ok([], [], c9, "M 10 20 C 10 50 50 100 50 160 Z ")
+
+    let c10: Vec<u8> = []
+    ci(mut c10, 10)
+    ci(mut c10, 20)
+    c10.push(21)
+    ci(mut c10, 30)
+    c10.push(22)
+    c10.push(14)
+    run_cff_ok([], [], c10, "M 10 20 Z M 40 20 Z ")
+}
+
+test "CFF subroutines and flex and errors" {
+    let local: Vec<u8> = []
+    ci(mut local, 30)
+    ci(mut local, 40)
+    local.push(5)
+    local.push(11)
+    let c1: Vec<u8> = []
+    ci(mut c1, 10)
+    c1.push(22)
+    ci(mut c1, -107)
+    c1.push(10)
+    c1.push(14)
+    run_cff_ok([], local, c1, "M 10 0 L 40 40 Z ")
+
+    let global: Vec<u8> = []
+    ci(mut global, 30)
+    ci(mut global, 40)
+    global.push(5)
+    global.push(11)
+    let c2: Vec<u8> = []
+    ci(mut c2, 10)
+    c2.push(22)
+    ci(mut c2, -107)
+    c2.push(29)
+    c2.push(14)
+    run_cff_ok(global, [], c2, "M 10 0 L 40 40 Z ")
+
+    let f: Vec<u8> = []
+    ci(mut f, 10)
+    f.push(22)
+    for _ in 0..12u64 { ci(mut f, 10) }
+    ci(mut f, 0)
+    f.push(12)
+    f.push(35)
+    f.push(14)
+    let (fb, fcmds) = run_cff([], [], f)
+    assert fb is .Some(_)
+    assert path_text(fcmds.view_of()) ==
+        "M 10 0 C 20 10 30 20 40 30 C 50 40 60 50 70 60 Z "
+
+    let bad: Vec<u8> = []
+    ci(mut bad, 10)
+    bad.push(2)
+    bad.push(14)
+    let (bb, _) = run_cff([], [], bad)
+    assert bb is .None
+    let only: Vec<u8> = [14]
+    let (ob, _) = run_cff([], [], only)
+    assert ob is .None
+    let after: Vec<u8> = [14, 14]
+    let (ab, _) = run_cff([], [], after)
+    assert ab is .None
+    let hf: Vec<u8> = []
+    ci(mut hf, 10)
+    hf.push(22)
+    for _ in 0..7u64 { ci(mut hf, 10) }
+    hf.push(12)
+    hf.push(34)
+    hf.push(14)
+    run_cff_ok([], [], hf, "M 10 0 C 20 0 30 10 40 10 C 50 10 60 0 70 0 Z ")
+
+    let hf1: Vec<u8> = []
+    ci(mut hf1, 10)
+    hf1.push(22)
+    for _ in 0..9u64 { ci(mut hf1, 10) }
+    hf1.push(12)
+    hf1.push(36)
+    hf1.push(14)
+    run_cff_ok([], [], hf1, "M 10 0 C 20 10 30 20 40 20 C 50 20 60 30 70 0 Z ")
+
+    let fl1: Vec<u8> = []
+    ci(mut fl1, 10)
+    fl1.push(22)
+    for _ in 0..11u64 { ci(mut fl1, 10) }
+    fl1.push(12)
+    fl1.push(37)
+    fl1.push(14)
+    run_cff_ok([], [], fl1,
+        "M 10 0 C 20 10 30 20 40 30 C 50 40 60 50 10 60 Z ")
+
+    let rec: Vec<u8> = []
+    ci(mut rec, -107)
+    rec.push(10)
+    let rc: Vec<u8> = []
+    ci(mut rc, 10)
+    rc.push(22)
+    ci(mut rc, -107)
+    rc.push(10)
+    rc.push(14)
+    let (rb, _) = run_cff([], rec, rc)
+    assert rb is .None
+
+    let miss: Vec<u8> = []
+    ci(mut miss, 10)
+    let (mb, _) = run_cff([], [], miss)
+    assert mb is .None
+
+    let big: Vec<u8> = []
+    ci(mut big, 32767)
+    big.push(22)
+    ci(mut big, 32767)
+    big.push(6)
+    big.push(14)
+    let (bb2, _) = run_cff([], [], big)
+    assert bb2 is .None
+
+    let many: Vec<u8> = []
+    for _ in 0..50u64 { ci(mut many, 0) }
+    let (ob2, _) = run_cff([], [], many)
+    assert ob2 is .None
+
+    let seac: Vec<u8> = []
+    ci(mut seac, 5)
+    ci(mut seac, 6)
+    ci(mut seac, 32)
+    ci(mut seac, 33)
+    seac.push(14)
+    ci(mut seac, 10)
+    ci(mut seac, 20)
+    seac.push(21)
+    seac.push(14)
+    ci(mut seac, 20)
+    ci(mut seac, 30)
+    seac.push(21)
+    seac.push(14)
+    let w: Vec<u8> = []
+    w.push_bytes(b"\x01\x00\x04\x00\x00\x00\x00\x01\x01\x01\x03")
+    ci(mut w, 17)
+    w.push(17)
+    w.push_bytes(b"\x00\x00\x00\x00\x00\x03\x01\x01\x06\x0a\x0e")
+    w.push_bytes(seac.view_of())
+    let st = draw.ttf.cff.parse(w.view_of(), 0, w.len()) ?? { assert false; return }
+    let sm: Vec<draw.hint.Cmd> = []
+    let sb = draw.ttf.charstring.outline(w.view_of(), st, 0, mut sm)
+    assert sb == Option.Some(Box { x_min: 10, y_min: 20, x_max: 25, y_max: 36 })
+    assert path_text(sm.view_of()) == "M 10 20 Z M 25 36 Z "
+
+    let line_only: Vec<u8> = []
+    ci(mut line_only, 10)
+    line_only.push(5)
+    line_only.push(14)
+    let (lb, _) = run_cff([], [], line_only)
+    assert lb is .None
+}
