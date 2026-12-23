@@ -85,14 +85,14 @@ priv fn drop_heard(move heard: std.sync.Channel<Heard>) { heard.release() }
 pub fn parsed() -> Vec<bp.json.Field> needs { web.Web } { web.object(Latest.json()) }
 
 /// What reads the state folder, and what it keeps from one read to the next.
-pub struct Reading {
+priv struct Reading {
     reader: bp.fleet.Reader
     keeper: bp.chat.keeper.Keeper
     alive: Vec<Alive>
 }
 
 /// Read the first snapshot.
-pub fn first() -> Reading needs { web.Web } {
+priv fn first() -> Reading needs { web.Web } {
     let r = Reading {
         reader: bp.fleet.Reader.new(),
         keeper: bp.chat.keeper.Keeper.new(bp.chat.projects(), bp.chat.agy.brain()),
@@ -102,9 +102,10 @@ pub fn first() -> Reading needs { web.Web } {
     r
 }
 
-/// Read the snapshot again after each change (once things settle) and every second;
+/// Read the first snapshot, then read it again after each change (once things settle) and every second;
 /// send it on when it changed.
-pub fn keep_reading(move r: Reading) needs { web.Web } {
+pub fn keep_reading() needs { web.Web } {
+    let r = first()
     let read_at = std.sys.Clock.now()
     while true {
         let since = std.sys.Clock.now() - read_at

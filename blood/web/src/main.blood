@@ -1,7 +1,204 @@
-/// `bullpen web` (in the making).
+/// `bullpen web`: every coordinator and task bullpen runs, as a page (docs/web.md,
+/// docs/prd/web.md). This is its command line, the Unix socket it serves on
+/// (`<state>/web.sock`, 0600 in a folder only the person can open: never a TCP port),
+/// and reloading itself when its program is rebuilt. `tailscale serve` is what reaches
+/// it from the tailnet; it prints that line (for a port Tailscale doesn't already use
+/// or funnel: serve.blood) and never runs it.
 namespace web
 
+/// What it was started with.
+priv struct Args {
+    /// the state folder: every repo's tasks, and the socket
+    state: str
+    /// the `bullpen` program, run for what only it can say (coordinators' liveness) and
+    /// for every action
+    bullpen: str
+}
+
+/// `Web` with threads and the socket.
+priv bundle Serving = { bp.Threads, web.Web, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Unix.Live }
+
+/// How many requests that may block (a run of bullpen, a transcript read) are answered at once;
+/// more wait for one of these to end.
+const WORKERS: u64 = 32
+/// The most that wait.
+const WAITING: u64 = 4096
+/// The most a request's body has: axum's own limit.
+const BODY: u64 = 2097152
+/// No time limit on a client that says nothing, or reads slowly (a day).
+const NEVER: u64 = 86_400_000
+/// How often the server's thread looks at its streams when nothing wakes it: a ping is as late.
+const TICK: u64 = 500
+
+priv fn parse_args(argv: [str]) -> Args fails { bp.Fail } {
+    let state: Option<str> = .None
+    let bullpen: Option<str> = .None
+    let i: u64 = 0
+    while i < argv.len() {
+        let a = argv[i].clone()
+        if a != "--state" && a != "--bullpen" { fail bp.said("unknown argument $a: it's run by `bullpen web`") }
+        if i + 1 == argv.len() { fail bp.said("$a needs a value") }
+        let v = argv[i + 1].clone()
+        if a == "--state" { state = .Some(v) } else { bullpen = .Some(v) }
+        i += 2
+    }
+    if state is .Some(state) && bullpen is .Some(bullpen) { return Args { state, bullpen } }
+    fail bp.said("--state and --bullpen are needed: it's run by `bullpen web`")
+}
+
 pub fn main() -> u8 {
-    provide { web.Web } { std.sys.Stdio.eprintln(web.page.version()) }
-    0
+    let (program, argv) = provide { std.sys.SystemEnv } { (std.os.argv0_bytes(), std.os.args()) }
+    provide { Serving } {
+        bp.ignore_closed_pipe()
+        try { run(if program is .Some(p) { p.into_str_lossy() } else { "" }, argv)?; 0 } catch {
+            e => {
+                std.sys.Stdio.eprintln("bullpen web: $e")
+                1
+            },
+        }
+    }
+}
+
+priv fn run(program: str, argv: [str]) needs { Serving } fails { bp.Fail } {
+    let args = parse_args(argv)?
+    private_folder(args.state)?
+    let gate = web.auth.Gate.new(args.state)?
+    let sock = std.path.join(args.state, "web.sock")
+    free(sock)?
+    let config = http.ServerConfig {
+        config: http.Config { idle_ms: NEVER, write_ms: NEVER, max_body: BODY }, tick_ms: .Some(TICK),
+    }
+    let (server, handle) = try { http.BoundServer.bind_unix(sock, config)? } catch {
+        e => fail bp.said("couldn't make the socket $sock: ${bp.io_text(e)}"),
+    }
+    try { bp.chmod(sock, 0o600)? } catch {
+        e => {
+            server.close()
+            handle.release()
+            fail bp.said(bp.io_text(e))
+        },
+    }
+    say_how_to_reach(sock, gate)
+    started(args.state, args.bullpen)
+    web.sends.load()
+    let options = http.WorkerConfig { workers: WORKERS, offload: http.OffloadOptions { max_in_flight: WAITING } }
+    let pool = try { http.WorkerPool.new(options)? } catch {
+        _ => {
+            server.close()
+            handle.release()
+            fail bp.said("can't have $WORKERS threads")
+        },
+    }
+    defer pool.release()
+    provide { web.crew.Bell.Of(move handle) } {
+        serve(gate, sock, program, argv, pool, move server)?
+    }
+}
+
+/// Answer requests, and keep what they're answered from, for as long as the program runs: nothing
+/// here ends.
+priv fn serve(
+    gate: web.auth.Gate, sock: str, program: str, argv: [str], pool: http.WorkerPool,
+    move server: http.BoundServer,
+) needs { Serving } fails { bp.Fail } {
+    let failed = "it stopped serving"
+    scope {
+        let others = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        others.push_linear(fork { web.fleet.keep_reading() })
+        others.push_linear(fork { web.fleet.keep_asking() })
+        others.push_linear(fork { web.watch.state_folder() })
+        others.push_linear(fork { web.watch.transcripts() })
+        others.push_linear(fork { web.mission.keep_working() })
+        others.push_linear(fork { web.crew.beat() })
+        others.push_linear(fork { reload_on_rebuild(sock, program, argv) })
+        others.push_linear(fork { provide { web.routes.Work, http.SseHub.None } { pool.run() } })
+        // nothing is answered before there's a snapshot
+        while web.fleet.Latest.n() == 0 { std.sys.Clock.sleep(std.time.millis(1)) }
+        provide { web.routes.Ex(gate), http.SseHub.None, http.Ticker.None, http.PipeLane.None, http.WorkerLane.FromPool(pool) } {
+            let ran: Option<()> = try server.run_unix()
+            if ran is .None { failed = "it can't serve on $sock" }
+        }
+        std.sys.Stdio.eprintln("bullpen web: $failed")
+        std.os.exit(1)
+        for t in move others { std.tasks.Task.join_ok<()>(move t) }
+    }
+}
+
+/// The state folder, which holds the socket: made 0700 if it's new, and refused when
+/// anyone but the person can open it (a socket there could be reached by them).
+priv fn private_folder(state: str) needs { bp.Sys } fails { bp.Fail } {
+    if !bp.files.exists(state) {
+        try { make(state)? } catch { e => fail bp.said("couldn't make $state: ${bp.io_text(e)}") }
+    }
+    let st = try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(state))? } catch {
+        e => fail bp.said(bp.io_text(e)),
+    }
+    let mode = st.mode & 0o777
+    if mode & 0o077 != 0 {
+        fail bp.said("$state can be opened by others (its mode is ${octal(mode)}), and its socket would be too: run `chmod 700 $state` (bullpen needs no one else in it), then `bullpen web` again")
+    }
+}
+
+/// The folder and those it's in, each that isn't there 0700.
+priv fn make(dir: str) needs { bp.Sys } fails { std.sys.IoError } {
+    if dir.is_empty() || bp.files.is_dir(dir) { return }
+    if (try std.path.parent(dir)) is .Ok(up) { make(up)? }
+    std.sys.Fs.create_dir_mode(dir, 0o700)?
+}
+
+priv fn octal(mode: u16) -> str {
+    let out: str = ""
+    let shift: u16 = 6
+    while true {
+        let d = mode >> shift & 7
+        if d > 0 || !out.is_empty() || shift == 0 { out.push("$d") }
+        if shift == 0 { break }
+        shift -= 3
+    }
+    out
+}
+
+/// The socket's path, free to bind: a socket left by a server that's gone is removed;
+/// one a server still answers on is refused.
+priv fn free(sock: str) needs { bp.Sys, std.sys.Net, std.sys.Unix } fails { bp.Fail } {
+    if (try std.sys.Fs.stat(sock)) is .Err(_) { return }
+    if (try std.sys.Unix.connect(sock)) is .Ok(fd) {
+        std.sys.Net.close_quiet(move fd)
+        fail bp.said("it's already running: $sock answers")
+    }
+    try { std.sys.Fs.remove(sock)? } catch { e => fail bp.said("couldn't remove the old $sock: ${bp.io_text(e)}") }
+}
+
+/// Where it listens, and how to reach it from the tailnet, from what Tailscale already
+/// serves (never run here).
+priv fn say_how_to_reach(sock: str, gate: web.auth.Gate) needs { web.Web } {
+    bp.println("bullpen web: serving on $sock (only you can connect to it)")
+    let plan: Result<web.serve.Plan, bp.Fail> = match (try web.serve.tailscale_json(["serve", "status", "--json"])) {
+        .Ok(s) => .Ok(web.serve.plan(web.serve.ports(s), gate.port(), sock)),
+        .Err(e) => .Err(e),
+    }
+    for line in web.serve.say(plan, gate.host(), gate.port(), sock, std.text.join(gate.users().to_vec(), ", ")) {
+        bp.println(line)
+    }
+}
+
+/// Its program's file as it was started (`bullpen web` runs target/bullpen-web, which a
+/// rebuild renames a new one onto): when that file changes, exec the new one with the
+/// same arguments. Its socket goes with the old process; the new one makes it again,
+/// and the page's event stream reconnects by itself.
+priv fn reload_on_rebuild(sock: str, exe: str, args: [str]) needs { bp.Sys } {
+    if !exe.starts_with("/") { return }
+    let was = bp.files.stat(exe) ?? { return }
+    while true {
+        std.sys.Clock.sleep(std.time.millis(1000))
+        let now = bp.files.stat(exe) ?? { continue }
+        if now.modified == was.modified && now.inode == was.inode { continue }
+        std.sys.Stdio.eprintln("bullpen web: its program was rebuilt: reloading")
+        let _ = try std.sys.Fs.remove(sock)
+        let argv: Vec<str> = [exe.clone()]
+        for a in args { argv.push(a.clone()) }
+        let code = bp.exec(exe, argv)
+        std.sys.Stdio.eprintln("bullpen web: couldn't reload the rebuilt program: ${bp.io_text(std.sys.io_of(code, exe))}")
+        std.os.exit(1)
+    }
 }

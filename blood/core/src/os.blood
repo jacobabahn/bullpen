@@ -6,6 +6,7 @@ namespace bp
 pub shareable extern service LibC {
     fn access(path: std.ffi.CStr, mode: i32) -> i32 = "access";
     fn chdir(path: std.ffi.CStr) -> i32 fails { std.os.Errno } = "chdir";
+    fn chmod(path: std.ffi.CStr, mode: u32) -> i32 fails { std.os.Errno } = "chmod";
     fn getuid() -> u32 = "getuid";
     fn getenv(name: std.ffi.CStr) -> Option<std.ffi.CStr> = "getenv";
     fn signal(signum: i32, handler: u64) -> u64 = "signal";
@@ -28,6 +29,16 @@ pub fn runnable(path: str) -> bool needs { bp.Sys } {
     provide { std.mem.Arena } {
         let c = std.ffi.CStr.from_str(path) ?? { return false }
         LibC.access(c, 1) == 0
+    }
+}
+
+/// Set the mode of what's at path (a socket has no other way).
+pub fn chmod(path: str, mode: u32) needs { bp.Sys } fails { std.sys.IoError } {
+    provide { std.mem.Arena } {
+        let c = std.ffi.CStr.from_str(path) ?? { fail std.sys.io(.NotFound, path) }
+        let _ = try { LibC.chmod(c, mode)? } catch {
+            std.os.Errno { code } => fail std.sys.io_of(code, path),
+        }
     }
 }
 
