@@ -7,7 +7,7 @@ You talk to the coordinator. It turns your request into tasks, starts one worker
 ## Quick start
 
 ```sh
-./install.sh            # build bullpen + bullpen-board and link bin/bullpen into ~/.local/bin
+./install.sh            # build bullpen + bullpen-board and link bullpen into ~/.local/bin
 bullpen keys --install  # add cmd+; keybindings to your Rex config (init.lua) and reload it
 bullpen doctor          # verify Rex, git, gh, agents, cargo, and hooks (with --fix where supported)
 bullpen up              # in a Rex pane inside your repo: start coordinator, board, and watcher

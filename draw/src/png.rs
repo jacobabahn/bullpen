@@ -29,7 +29,7 @@ pub fn encode(pm: &Pixmap) -> Vec<u8> {
     ihdr.extend((h as u32).to_be_bytes());
     ihdr.extend([8, 6, 0, 0, 0]); // 8 bits, RGBA, deflate, adaptive filters, no interlace
     chunk(&mut out, b"IHDR", &ihdr);
-    chunk(&mut out, b"IDAT", &miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6));
+    chunk(&mut out, b"IDAT", &miniz_oxide::deflate::compress_to_vec_zlib(&raw, 2));
     chunk(&mut out, b"IEND", &[]);
     out
 }
