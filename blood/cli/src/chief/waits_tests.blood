@@ -123,3 +123,59 @@ test "a long message Claude Code took as a paste is taken in and answered" {
         assert waits.is_empty()
     }
 }
+
+priv fn at_ms(t: str) -> bp.json.Value needs { bp.Sys } {
+    .Int(if bp.timeutil.parse(t) is .Some(at) { at.ns / 1_000_000 } else { 0 })
+}
+
+priv fn typed(id: str, at: str, text: str) -> bp.json.Value needs { bp.Sys } {
+    .Dict([
+        bp.json.of("id", bp.json.text(id)),
+        bp.json.of("type", bp.json.text("user")),
+        bp.json.of("time", .Dict([bp.json.of("created", at_ms(at))])),
+        bp.json.of("text", bp.json.text(text)),
+    ])
+}
+
+test "an OpenCode coordinator's reply is read from its session" {
+    provide { bp.Testing } {
+        let dir = "/tmp/bullpen-waits-opencode-${std.sys.Process.pid()}"
+        let db = "$dir/opencode.db"
+        let info: bp.json.Value = .Dict([
+            bp.json.of("id", bp.json.text("ses_c")),
+            bp.json.of("location", .Dict([bp.json.of("directory", bp.json.text("/repo"))])),
+            bp.json.of("time", .Dict([bp.json.of("created", .Int(1)), bp.json.of("updated", .Int(2))])),
+        ])
+        let step: bp.json.Value = .Dict([
+            bp.json.of("id", bp.json.text("m3")),
+            bp.json.of("type", bp.json.text("assistant")),
+            bp.json.of("time", .Dict([
+                bp.json.of("created", at_ms("2026-12-03T20:00:05Z")),
+                bp.json.of("completed", at_ms("2026-12-03T20:01:00Z")),
+            ])),
+            bp.json.of("content", .List([.Dict([
+                bp.json.of("type", bp.json.text("text")),
+                bp.json.of("text", bp.json.text("Two changes matter:\n- one\n- two")),
+            ])])),
+        ])
+        let idle: bp.json.Value = .Dict([
+            bp.json.of("id", bp.json.text("m4")),
+            bp.json.of("type", bp.json.text("idle")),
+            bp.json.of("time", .Dict([bp.json.of("created", at_ms("2026-12-03T20:01:01Z"))])),
+            bp.json.of("outcome", bp.json.text("succeeded")),
+        ])
+        let older = typed("m1", "2026-12-03T19:00:00Z", "You are the bullpen coordinator for /repo.")
+        let asks = typed("m2", "2026-12-03T20:00:01Z", "Chief: review Rex's changelogs")
+        bp.chat.opencode_db.write(db, [
+            bp.chat.opencode_db.a_session(info),
+            bp.chat.opencode_db.a_message("ses_c", 1, older),
+            bp.chat.opencode_db.a_message("ses_c", 2, asks),
+            bp.chat.opencode_db.a_message("ses_c", 3, step),
+            bp.chat.opencode_db.a_message("ses_c", 4, idle),
+        ])?
+        let waits: Vec<Asked> = [asked(ASKED_AT, "review Rex's changelogs")]
+        let got = answer(mut waits, tail("$db/ses_c"), "")
+        assert got is .Some(a) && a.0.len() == 1 && a.1 == "Two changes matter:\n- one\n- two"
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
