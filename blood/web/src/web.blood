@@ -20,6 +20,23 @@ pub bundle Web = {
     web.workings.Begun.Live,
 }
 
+/// `Web` for tests: the environment its own, and tasks with it.
+pub bundle Testing = {
+    bp.Testing,
+    web.page.C,
+    web.act.Runs.Live,
+    web.crew.Bell.None,
+    web.crew.Crew.Live,
+    web.events.Streams.Live,
+    web.fleet.Latest.Live,
+    web.mission.Board.Live,
+    web.mission.doctor.Doctor.Live,
+    web.polls.Polls.Live,
+    web.sends.Sends.Live,
+    web.transcripts.Store.Live,
+    web.workings.Begun.Live,
+}
+
 /// The state folder: every repo's tasks, and the socket.
 pub fn state() -> str needs { web.Web } { kept("web.state") }
 
@@ -48,7 +65,35 @@ pub struct Ran {
 /// Run `bullpen ARGS` in the folder, as the person (no REX_BLOCK), on this state folder, with
 /// nothing to read: what it printed, any bytes that aren't text replaced. It fails when it
 /// couldn't be run at all, with why.
-pub fn ran(cwd: str, args: [str]) -> Ran needs { web.Web } fails { std.sys.IoError } { bp.todo("web.ran") }
+pub fn ran(cwd: str, args: [str]) -> Ran needs { web.Web } fails { std.sys.IoError } {
+    let cmd = std.sys.command(bullpen())
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.cwd = cwd.clone()
+    let env = bp.child_env_with(["BULLPEN_STATE=${state()}"])
+    env.retain(|e| !e.starts_with("REX_BLOCK="))
+    cmd.env = .Some(env)
+    let o = std.sys.Process.run_status(cmd)?
+    let code: Option<i32> = match o.status {
+        .Code { code } => .Some(code.to_i32()),
+        .Signal { .. } | .Unknown => .None,
+    }
+    Ran { code, out: o.stdout, err: o.stderr }
+}
+
+test "bullpen is run in the folder, on this state, as the person, with nothing to read" {
+    provide { web.Testing } {
+        started("/s", "sh")
+        bp.Env.put("REX_BLOCK", .Some("b1"))
+        let script = "echo \"$$BULLPEN_STATE $${REX_BLOCK-none} $$(pwd) $$1\"; cat; printf 'a\\377b' >&2; exit 3"
+        let r = ran("/", ["-c", script, "sh", "two words"])?
+        assert r.out == "/s none / two words\n"
+        assert r.err == "a\u{fffd}b"
+        assert r.code == .Some(3)
+        assert ran("/", ["-c", "kill -TERM $$$$"])?.code is .None
+        started("/s", "/no/such/bullpen")
+        assert (try ran("/", [])) is .Err(_)
+    }
+}
 
 /// The objects in the list at key, in their order; none when there's no list (what else is in it
 /// is left out). `bp.json.obj`, `s` and `get` read the rest of what Rust has as `v["a"]["b"]`.
