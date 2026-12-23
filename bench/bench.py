@@ -57,6 +57,7 @@ CLI = [
     ("add (writes)", "small", ["add", "Bench task", "--brief", "A brief."], True),
     ("later (writes)", "small", ["later", "An idea from the benchmark"], True),
 ]
+MORE_IS_BETTER = ("requests_per_s",)
 FIXTURES = {"small": {"tasks": 30}, "large": {"tasks": 1000, "extra": 8}}
 
 
@@ -150,7 +151,8 @@ def show_row(name, row, metric, ref):
             cells.append(f"{i} {v.get('error', 'not measured')}")
             continue
         spread = f" ({v[metric]['p10']:.2f}–{v[metric]['p90']:.2f})" if isinstance(v.get(metric), dict) else ""
-        ratio = f" {base / x:.2f}x" if i != ref and base and x else ""
+        better = x / base if base and metric in MORE_IS_BETTER else base / x if base and x else 0
+        ratio = f" {better:.2f}x" if i != ref and better else ""
         cells.append(f"{i} {x:.2f}{spread}{ratio}" + ("" if v.get("same", True) else " DIFFERS"))
     print(f"  {name:<34} {metric:<14} " + "  |  ".join(cells), flush=True)
 

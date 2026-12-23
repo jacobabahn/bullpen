@@ -12,6 +12,7 @@ import time
 
 CELL = (16, 34)
 QUERY = re.compile(rb"\x1b_G[^\x1b]*?i=(\d+)[^\x1b]*?a=q[^\x1b]*\x1b\\|\x1b_G[^\x1b]*?a=q[^\x1b]*?i=(\d+)[^\x1b]*\x1b\\")
+UNSEEN = re.compile(rb"\x1b\[[0-9;:]*m|\x1b\[\?(?:25|2026)[hl]")
 COLOURS = {0: "0000/0000/0000", 1: "cdcd/0000/0000", 2: "0000/cdcd/0000", 3: "cdcd/cdcd/0000", 4: "0000/0000/eeee"}
 
 
@@ -55,7 +56,8 @@ class Term:
 
     def quiet(self, gap, limit=10.0, need=0, until=None):
         """Read until nothing came for `gap` seconds, once at least `need` bytes have and `until` was
-        drawn: how many bytes came, and when the first and the last of them did."""
+        drawn: how many bytes came, and when the first and the last that show did (a write of colour
+        resets alone changes nothing on the screen)."""
         got, start = 0, time.perf_counter()
         first = last = start
         while time.perf_counter() - start < limit:
@@ -69,8 +71,9 @@ class Term:
                 break
             if not data:
                 break
-            last = time.perf_counter()
-            first = first if got else last
+            if UNSEEN.sub(b"", data):
+                last = time.perf_counter()
+                first = last if first == start else first
             got += len(data)
             self.seen = (self.seen + data)[-400000:]
             self.answer(data)
