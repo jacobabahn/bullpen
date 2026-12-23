@@ -296,7 +296,7 @@ pub fn missing(repo: bp.repo.Repo, t: [bp.json.Field]) -> Option<str> needs { bp
         return .None
     }
     if file_of(t) is .Some(file) {
-        let top = bp.json.s(t, "worktree")
+        let top = bp.json.s(t, "worktree").to_owned()
         if file.refusal(top) is .Some(_) {
             return .None
         }
