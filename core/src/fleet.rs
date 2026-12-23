@@ -13,6 +13,7 @@
 //! its own runs on, its wait for news). `bullpen repos --json` says both of each pane, the
 //! chief's too, and `asked_from` reads them back for the board and bullpen web (`Asked`).
 
+use crate::closed;
 use crate::config::{load_config, read_own, task_files};
 use crate::coordinators;
 use crate::json::{self, s, Obj};
@@ -164,6 +165,7 @@ pub struct Reader {
     files: HashMap<PathBuf, Seen>,
     /// the files the snapshot being read used: the others are forgotten after it
     used: BTreeSet<PathBuf>,
+    open_only: bool,
 }
 
 impl Reader {
@@ -204,10 +206,15 @@ impl Reader {
     fn tasks(&mut self, dir: &Path) -> (Vec<Obj>, Vec<String>) {
         let mut all = Vec::new();
         let mut broken = Vec::new();
-        for p in task_files(dir) {
-            match self.obj(&p) {
-                Ok(Some(t)) => all.push(t),
-                Ok(None) => {}
+        let read: Vec<Result<Obj, String>> = if self.open_only {
+            closed::tasks(dir).into_iter().map(|t| t.map_err(|e| e.0)).collect()
+        } else {
+            let files = task_files(dir);
+            files.iter().filter_map(|p| self.obj(p).transpose()).collect()
+        };
+        for t in read {
+            match t {
+                Ok(t) => all.push(t),
                 Err(e) => broken.push(e),
             }
         }
@@ -319,6 +326,14 @@ impl Reader {
 
 pub fn read() -> Res<Fleet> {
     Reader::default().read(&state())
+}
+
+pub fn read_open() -> Res<Fleet> {
+    let mut r = Reader {
+        open_only: true,
+        ..Default::default()
+    };
+    r.read(&state())
 }
 
 /// <state>/repos/*, sorted.

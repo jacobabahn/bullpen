@@ -9,6 +9,7 @@
 
 use crate::asked::Asked;
 use crate::jobs::{background, Job};
+use bullpen_core::git_files;
 use bullpen_core::json::{get, obj, py_str, s, truthy, Obj};
 use bullpen_core::paths::self_bin;
 use bullpen_core::proc::{git, quiet, run_in, run_input, Done};
@@ -60,7 +61,12 @@ pub fn task_base_ref(repo: &Repo, t: &Obj) -> Res<String> {
     let base = t.get("base").map_or("None".into(), py_str);
     if remote(repo, t)? && truthy(t.get("worktree")) {
         let on_origin = format!("origin/{base}");
-        if git(s(t, "worktree"), &["rev-parse", "-q", "--verify", &on_origin], false)?.ok() {
+        let wt = Path::new(s(t, "worktree"));
+        let there = match git_files::has_branch_on("origin", &base, wt) {
+            Some(there) => there,
+            None => git(wt, &["rev-parse", "-q", "--verify", &on_origin], false)?.ok(),
+        };
+        if there {
             return Ok(on_origin);
         }
     }

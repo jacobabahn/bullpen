@@ -195,14 +195,14 @@ pub fn read_obj(path: &Path) -> Res<Option<Obj>> {
 /// Write JSON: dumps and a newline, into a temporary file in
 /// the same folder (.tmp-*) that then replaces the old one.
 pub fn write(path: &Path, v: &Value) -> io::Result<()> {
-    write_text(path, &dumps(v))
+    replace(path, &dumps(v))
 }
 
 pub fn write_obj(path: &Path, o: &Obj) -> io::Result<()> {
-    write_text(path, &dumps_obj(o))
+    replace(path, &dumps_obj(o))
 }
 
-fn write_text(path: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn replace(path: &Path, text: &str) -> io::Result<()> {
     let dir = path
         .parent()
         .filter(|d| !d.as_os_str().is_empty())

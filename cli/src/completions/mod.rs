@@ -176,7 +176,7 @@ fn open_ids(repo: &str) -> Res<Vec<String>> {
         "" => Repo::new(repo_root()?)?,
         named => repo_or_here(named, "")?,
     };
-    let open = repo.tasks()?.into_iter().filter(|t| !is_closed(s(t, "status")));
+    let open = repo.open_tasks()?.into_iter().filter(|t| !is_closed(s(t, "status")));
     Ok(open
         .map(|t| format!("{}\t{}", s(&t, "id"), one_line(s(&t, "title"))))
         .collect())

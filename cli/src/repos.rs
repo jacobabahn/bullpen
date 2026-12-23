@@ -18,7 +18,7 @@ const REPOS: &[Arg] = &[flag(
 
 pub fn cmd_repos(argv: &[String]) -> Res<i32> {
     let a = Args::parse("repos", argv, REPOS);
-    let mut fleet = fleet::read()?;
+    let mut fleet = fleet::read_open()?;
     fleet.ask_alive(crate::rex::alive);
     fleet.ask_waits(|session, block| {
         let agent = Agent {
