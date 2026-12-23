@@ -8,13 +8,22 @@
 /// (`?` in amber), its reason under it, and yes or no asked at the bottom.
 namespace board.mission.draw
 
-/// From this many columns the selected task's detail is beside the list.
+/// From this many columns, the wide layout: a detail line under every task.
 pub const WIDE: u64 = 140
 
-/// From this many the list has two columns' worth of words.
+/// From this many, two columns: the list, and the selected task's detail beside it.
 pub const TWO_COLUMNS: u64 = 80
 
-/// Mission control's own keys, after the selected task's.
+/// How many lines of detail the selected task gets in one column.
+priv const SELECTED_LINES: u64 = 6
+
+/// How many rows a message wraps to, at most.
+priv const MESSAGE_LINES: u64 = 3
+
+/// More lines than any text wraps to.
+priv const EVERY_LINE: u64 = 1_000_000
+
+/// Mission control's own keys, after the selected task's on the bottom row.
 pub const OWN_KEYS: [(str, str); 3] = [("n", "next"), ("/", "find"), ("q", "quit")]
 
 /// An ask's.
@@ -23,19 +32,679 @@ pub const ASK_KEYS: [(str, str); 1] = [("i", "answer")]
 @derive(Copy, Eq, Show)
 pub enum Size { Wide, Two, One }
 
-pub fn Size.of(w: u64) -> Size { bp.todo("board.mission.draw.Size.of") }
+pub fn Size.of(w: u64) -> Size { if w >= WIDE { .Wide } else if w >= TWO_COLUMNS { .Two } else { .One } }
 
-/// The list's columns, beside the detail.
-pub fn list_width(w: u64, size: Size) -> u64 { bp.todo("board.mission.draw.list_width") }
+/// The list's width in two columns: under half of a wide screen, half of a smaller one.
+pub fn list_width(w: u64, size: Size) -> u64 {
+    if size is .Wide { std.num.min(std.num.max(w * 45 / 100, 60), 90) } else { w / 2 }
+}
 
-pub fn draw_mission(mut f: board.screen.Frame, mut m: board.mission.Mission) needs { bp.Sys } { bp.todo("board.mission.draw.draw_mission") }
+priv fn plain() -> board.screen.Style { board.screen.Style.new() }
+
+priv fn amber() -> board.screen.Style { plain().ink(board.ui.AMBER) }
+
+priv fn tinted() -> board.screen.Style { plain().on(board.ui.TINT) }
+
+pub fn draw_mission(mut f: board.screen.Frame, mut m: board.mission.Mission) needs { bp.Sys } {
+    let area = f.buf.area
+    m.height = area.height
+    m.r#view = .None
+    // a prompt being answered, or a coordinator's question, takes the whole screen
+    if m.active() is .Some(i) && draw_over(mut f, area, mut m.boards[i]) { return }
+    let w = area.width.to_u64()
+    let h = area.height.to_u64()
+    let now = board.model.now()
+    let size = Size.of(w)
+    let msg = message_rows(m, w)
+    // the image look: the images are drawn over these blank cells (look.blood); what's typed
+    // or asked at the bottom stays text
+    if m.image && board.mission.look.laid(m, area, msg, now) is .Some(v) {
+        let typed = v.foot is .None
+        m.r#view = .Some(v)
+        if typed { draw_bottom(mut f, area, mut m, msg) }
+        return
+    }
+    top_line(mut f.buf, area, m, size, now)
+    // the rows between the top line and the message and keys
+    let body = board.screen.rect(area.x, area.y + 1, area.width, h.saturating_sub(2 + msg.len()).to_u16())
+    if size is .One {
+        let list = board.screen.rect(body.x, body.y + 1, body.width, less(body.height, 1))
+        draw_list(mut f.buf, list, mut m, size, now)
+    } else {
+        let lw = list_width(w, size).to_u16()
+        let left = board.screen.rect(body.x, body.y, lw, body.height)
+        let right = board.screen.rect(body.x + lw, body.y, body.width - lw, body.height)
+        frame(mut f.buf, left, " Inbox and repos ")
+        frame(mut f.buf, right, " Detail ")
+        draw_list(mut f.buf, inner(left), mut m, size, now)
+        draw_detail(mut f.buf, inner(right), m, now)
+    }
+    draw_bottom(mut f, area, mut m, msg)
+}
+
+/// What takes the whole screen on this board: false when nothing does.
+priv fn draw_over(mut f: board.screen.Frame, area: board.screen.Rect, mut a: board.app.App) -> bool {
+    let h = area.height.to_u64()
+    if a.mode is .Overlay { title, lines, peek } {
+        board.ui.overlay.draw_overlay(mut f.buf, area, h, title, lines, peek is .Some(_), a.peek_failed)
+        return true
+    }
+    if a.mode is .Answer { id, title, prompt, picked } {
+        board.ui.answer.draw_answer(mut f.buf, area, h, id, title, prompt, picked)
+        return true
+    }
+    if a.mode is .Tell { id, text, reply: true } {
+        let title = id.clone()
+        let question = "Waiting for you."
+        if a.find(id) is .Some(i) {
+            title = "${a.tasks[i].id}  ${a.tasks[i].title}"
+            if a.tasks[i].why is .Some(why) && !why.is_empty() { question = why.clone() }
+        }
+        let (typing, y) = board.ui.overlay.draw_ask(mut f.buf, area, h, title, question, text)
+        board.ui.bottom.typed_from(mut a, typing.from)
+        f.cursor = .Some((area.x + typing.x.to_u16(), area.y + y.to_u16()))
+        return true
+    }
+    false
+}
+
+/// A dim border with a title on it.
+priv fn frame(mut buf: board.screen.Buffer, r: board.screen.Rect, title: str) {
+    if r.width < 2 || r.height == 0 { return }
+    let dim = board.ui.dim()
+    let across = r.width.to_u64() - 2
+    let right = r.right() - 1
+    let _ = buf.set_string(r.x, r.bottom() - 1, "└${"─".repeat(across)}┘", across + 2, dim)
+    let _ = buf.set_string(r.x, r.y, "┌${"─".repeat(across)}┐", across + 2, dim)
+    let _ = buf.set_string(r.x + 1, r.y, title, across, dim)
+    for y in r.y + 1..std.num.max(r.bottom() - 1, r.y + 1) {
+        let _ = buf.set_string(r.x, y, "│", 1, dim)
+        let _ = buf.set_string(right, y, "│", 1, dim)
+    }
+}
+
+priv fn less(n: u16, by: u16) -> u16 { if n > by { n - by } else { 0 } }
+
+/// Inside a frame's border.
+priv fn inner(r: board.screen.Rect) -> board.screen.Rect {
+    board.screen.rect(r.x + 1, r.y + 1, less(r.width, 2), less(r.height, 2))
+}
+
+/// The time at the right of the top line: "14:05", or with the day "Mon 7 Dec 14:05".
+pub fn clock(now: bp.timeutil.Stamp, day: bool) -> str {
+    let dt = std.time.at_offset(std.time.Timestamp { ns: now.ns }, now.offset)
+    if !day { return "${std.time.format_civil(dt, "%H:%M")}" }
+    "${std.time.format_civil(dt, "%a")} ${dt.date.day.to_u64()} ${std.time.format_civil(dt, "%b %H:%M")}"
+}
+
+/// "MISSION CONTROL   3 need you · 2 ready · 4 of 9 running · 2 repos", the time at
+/// the right; in one column "MISSION  ●3 ✔2 4/9".
+priv fn top_line(
+    mut buf: board.screen.Buffer, area: board.screen.Rect, m: board.mission.Mission, size: Size, now: bp.timeutil.Stamp,
+) {
+    let w = area.width.to_u64()
+    let t = board.mission.items.totals(m.fleet)
+    let one = size is .One
+    let name = if one { "MISSION" } else { "MISSION CONTROL" }
+    let totals = if one { board.mission.items.totals_marks(t) } else { board.mission.items.totals_words(t) }
+    let time = clock(now, !one)
+    board.ui.put_span(mut buf, area, 0, 1, board.screen.span(name, board.ui.bold()))
+    let x = 1 + board.model.width(name) + 3
+    let room = w.saturating_sub(x + board.model.width(time) + 4)
+    let style = if t.needs > 0 || t.blocked > 0 { amber() } else { board.ui.dim() }
+    board.ui.put_span(mut buf, area, 0, x, board.screen.span(board.model.fit(totals, room), style))
+    let at = w.saturating_sub(2 + board.model.width(time))
+    board.ui.put_span(mut buf, area, 0, at, board.screen.span(time, board.ui.dim()))
+}
+
+priv enum Drawn {
+    Head(board.mission.items.Head)
+    Repo(u64)
+    Title { item: board.mission.items.Item, inbox: bool }
+    Detail { item: board.mission.items.Item, text: str, loud: bool }
+    Ask(u64)
+    AskDetail { ask: u64, text: str }
+    Gap
+}
+
+priv fn Drawn.pick(d: Drawn) -> Option<board.mission.items.Pick> {
+    match d {
+        .Title { item, .. } => .Some(.Task(item)),
+        .Detail { item, .. } => .Some(.Task(item)),
+        .Ask(n) => .Some(.Ask(n)),
+        .AskDetail { ask, .. } => .Some(.Ask(ask)),
+        _ => .None,
+    }
+}
+
+priv fn Drawn.is_entry(d: Drawn) -> bool { d is .Title { .. } | .Ask(_) }
+
+/// How many detail lines a task gets: in the inbox, or anywhere on a wide screen, one
+/// (what its agent is doing, else where it stands); in one column only the selected
+/// task's, up to SELECTED_LINES (two columns have the detail beside).
+priv fn detail_lines(size: Size, inbox: bool, selected: bool) -> u64 {
+    match size {
+        .One => if selected { SELECTED_LINES } else { 0 },
+        .Wide => 1,
+        .Two => if inbox { 1 } else { 0 },
+    }
+}
+
+priv fn drawn_lines(
+    m: board.mission.Mission, rows: [board.mission.items.Row], size: Size, w: u64,
+    cur: Option<board.mission.items.Pick>,
+) -> Vec<Drawn> {
+    let out: Vec<Drawn> = []
+    let room = w.saturating_sub(6)
+    let asks = board.mission.items.asks(m.fleet)
+    for row in rows {
+        match row {
+            .Head(h) => out.push(.Head(h)),
+            .Gap => out.push(.Gap),
+            .Repo(r) => out.push(.Repo(r)),
+            .Ask(n) => {
+                out.push(.Ask(n))
+                let most = detail_lines(size, true, cur == .Some(.Ask(n)))
+                let lines = board.model.wrap(board.mission.items.ask_detail(asks[n]), room, most)
+                for l in move lines { out.push(.AskDetail { ask: n, text: l }) }
+            },
+            .Task { item, inbox } => {
+                out.push(.Title { item, inbox })
+                let most = detail_lines(size, inbox, cur == .Some(.Task(item)))
+                if most == 0 || m.fleet.repos[item.repo].open[item.task].words.is_empty() { continue }
+                // what you read and act on is at normal weight, the rest dim
+                let loud = board.mission.items.in_inbox(m.fleet.repos[item.repo].open[item.task])
+                let lines = board.model.wrap(m.fleet.repos[item.repo].open[item.task].words, room, most)
+                for l in move lines { out.push(.Detail { item, text: l, loud }) }
+            },
+        }
+    }
+    out
+}
+
+/// The first line shown, moved from `top` to keep the selected task's in view.
+priv fn scroll(lines: [Drawn], top: u64, avail: u64, cur: Option<board.mission.items.Pick>) -> u64 {
+    let top = std.num.min(top, lines.len().saturating_sub(avail))
+    if cur is .None { return top }
+    let first = lines.find_index(|l| l.is_entry() && l.pick() == cur) ?? { return top }
+    let last = first
+    for i in first..lines.len() { if lines[i].pick() == cur { last = i } }
+    let head: u64 = if first > 0 && lines[first - 1] is .Head(_) | .Repo(_) { 1 } else { 0 }
+    if first < top + head { return first - head }
+    if last >= top + avail { return std.num.min((last + 1).saturating_sub(avail), first) }
+    top
+}
+
+/// The columns the list's IDs and the inbox's repo names share.
+@derive(Copy)
+priv struct Columns {
+    ids: u64
+    repos: u64
+}
+
+priv fn columns(m: board.mission.Mission, rows: [board.mission.items.Row]) -> Columns {
+    let out = Columns { ids: 0, repos: 0 }
+    let asks = board.mission.items.asks(m.fleet)
+    for r in rows {
+        let w = match r {
+            .Task { item, .. } => board.model.width(board.mission.items.id(m.fleet.repos[item.repo].open[item.task])),
+            .Ask(n) => board.model.width(bp.json.s(asks[n], "id")),
+            _ => 0,
+        }
+        out.ids = std.num.max(out.ids, w)
+    }
+    for r in m.fleet.repos { out.repos = std.num.max(out.repos, board.model.width(r.repo.name())) }
+    out.repos = std.num.min(out.repos, 16)
+    out
+}
+
+priv fn draw_list(
+    mut buf: board.screen.Buffer, area: board.screen.Rect, mut m: board.mission.Mission, size: Size,
+    now: bp.timeutil.Stamp,
+) needs { bp.Sys } {
+    let w = area.width.to_u64()
+    let avail = std.num.max(area.height.to_u64(), 1)
+    let rows = m.rows()
+    let cur = m.picked_of(board.mission.items.picks(rows))
+    let lines = drawn_lines(m, rows, size, w, cur)
+    if lines.is_empty() {
+        let how = board.model.fit("`bullpen up` in one starts its bullpen.", w.saturating_sub(2))
+        board.ui.put_span(mut buf, area, 0, 1, board.screen.span("No repositories yet.", board.ui.bold()))
+        board.ui.put_span(mut buf, area, 1, 1, board.screen.span(how, board.ui.dim()))
+        return
+    }
+    m.top = scroll(lines, m.top, avail, cur)
+    let end = std.num.min(m.top + avail, lines.len())
+    let page: u64 = 0
+    for i in m.top..end { if lines[i].is_entry() { page += 1 } }
+    m.page = std.num.max(page, 1)
+    let cols = columns(m, rows)
+    for i in m.top..end { draw_line(mut buf, area, i - m.top, m, lines[i], cols, size, cur, now) }
+    let x = w.saturating_sub(2)
+    if end < lines.len() { board.ui.put_span(mut buf, area, avail - 1, x, board.screen.span("↓", board.ui.dim())) }
+    if m.top > 0 { board.ui.put_span(mut buf, area, 0, x, board.screen.span("↑", board.ui.dim())) }
+}
+
+priv fn draw_line(
+    mut buf: board.screen.Buffer, area: board.screen.Rect, y: u64, m: board.mission.Mission, l: Drawn, cols: Columns,
+    size: Size, cur: Option<board.mission.items.Pick>, now: bp.timeutil.Stamp,
+) needs { bp.Sys } {
+    let w = area.width.to_u64()
+    let selected = cur is .Some(_) && l.pick() == cur
+    match l {
+        .Head(h) => board.ui.put_span(mut buf, area, y, 1, board.screen.span(h.text(), board.ui.bold())),
+        .Gap => {},
+        .Repo(r) => {
+            board.ui.put(mut buf, area, y, 0, repo_line(m.fleet.repos[r], w, size))
+            if board.mission.items.coordinator_blocked(m.fleet.repos[r]) { amber_bar(mut buf, area, y) }
+        },
+        .Title { item, inbox } => {
+            bar(mut buf, area, y, m.fleet.repos[item.repo].open[item.task])
+            board.ui.put_span(mut buf, area, y, 1, task_mark(m, item))
+            board.ui.put(mut buf, area, y, 3, title_line(m, item, inbox, cols, selected, w, now))
+        },
+        .Ask(n) => {
+            amber_bar(mut buf, area, y)
+            let a = board.mission.items.asks(m.fleet)[n]
+            let mark = if m.saying.contains(bp.json.s(a, "id")) {
+                board.screen.span(spinner(m), board.ui.bold())
+            } else {
+                board.screen.span("?", board.ui.bold().ink(board.ui.AMBER))
+            }
+            board.ui.put_span(mut buf, area, y, 1, mark)
+            board.ui.put(mut buf, area, y, 3, ask_line(m, a, cols, selected, w, now))
+        },
+        .AskDetail { text, .. } => {
+            amber_bar(mut buf, area, y)
+            detail_line(mut buf, area, y, text, selected, true)
+        },
+        .Detail { item, text, loud } => {
+            bar(mut buf, area, y, m.fleet.repos[item.repo].open[item.task])
+            detail_line(mut buf, area, y, text, selected, loud)
+        },
+    }
+}
+
+/// A line under a task or an ask: across the row in the selected one's tint.
+priv fn detail_line(
+    mut buf: board.screen.Buffer, area: board.screen.Rect, y: u64, text: str, selected: bool, loud: bool,
+) {
+    let room = area.width.to_u64().saturating_sub(7)
+    let said = board.model.fit(text, room)
+    let sp = if selected {
+        board.screen.span(board.model.pad(said, room), tinted())
+    } else {
+        board.screen.span(said, if loud { plain() } else { board.ui.dim() })
+    }
+    board.ui.put_span(mut buf, area, y, 6, sp)
+}
+
+priv fn spinner(m: board.mission.Mission) -> str { board.ui.frame_at(m.started, board.ui.SPINNER, board.ui.SPINNER_MS) }
+
+priv fn amber_bar(mut buf: board.screen.Buffer, area: board.screen.Rect, y: u64) {
+    board.ui.put_span(mut buf, area, y, 0, board.screen.span("▌", amber()))
+}
+
+/// The amber (or red) bar beside a task that needs you, or whose agent went quiet.
+priv fn bar(mut buf: board.screen.Buffer, area: board.screen.Rect, y: u64, t: bp.fleet.TaskState) {
+    let st = board.mission.items.status(t)
+    if !bp.task.needs_you(st) && !bp.words.is_stuck(t.task) { return }
+    let ink: board.screen.Color = if st == "stopped" { .Red } else { board.ui.AMBER }
+    board.ui.put_span(mut buf, area, y, 0, board.screen.span("▌", plain().ink(ink)))
+}
+
+/// A task's mark: a spinner while a command runs on it, the board's moving marks for
+/// working and in review, else its status's.
+priv fn task_mark(m: board.mission.Mission, i: board.mission.items.Item) -> board.screen.Span {
+    let t = m.fleet.repos[i.repo].open[i.task]
+    let st = board.mission.items.status(t)
+    let b = m.board_of(m.fleet.repos[i.repo].repo.dir)
+    if b is .Some(b) && m.boards[b].job(board.mission.items.id(t)) is .Some(_) {
+        return board.screen.span(spinner(m), board.ui.bold())
+    }
+    let stuck = bp.words.is_stuck(t.task)
+    if stuck || bp.task.is_limited(t.task) {
+        return board.screen.span(t.mark, board.ui.mark_style(if stuck { "needs" } else { "$st" }))
+    }
+    match st {
+        "working" => board.screen.span(board.ui.frame_at(m.started, board.ui.WORKING, board.ui.MARK_MS), plain()),
+        "review" => {
+            let frame = board.ui.frame_at(m.started, board.ui.REVIEW, board.ui.MARK_MS)
+            board.screen.span(frame, board.ui.mark_style("review"))
+        },
+        _ => board.screen.span(t.mark, board.ui.mark_style(st)),
+    }
+}
+
+/// The styles of a row's repo, ID, title and age.
+@derive(Copy)
+priv struct Styles {
+    lead: board.screen.Style
+    id: board.screen.Style
+    title: board.screen.Style
+    age: board.screen.Style
+}
+
+/// A row asked y/n about, in the question's colour.
+priv fn asked_styles(tone: board.screen.Color) -> Styles {
+    let loud = board.ui.bold().ink(tone)
+    Styles { lead: loud, id: board.ui.rev().plus(board.screen.BOLD).ink(tone), title: loud, age: loud }
+}
+
+priv fn row_styles(selected: bool, quiet: bool, age: board.screen.Style) -> Styles {
+    if selected {
+        let id = board.ui.rev().plus(board.screen.BOLD)
+        return Styles { lead: tinted(), id, title: tinted(), age: age.on(board.ui.TINT) }
+    }
+    Styles { lead: board.ui.dim(), id: board.ui.dim(), title: if quiet { board.ui.dim() } else { plain() }, age }
+}
+
+/// The columns a row's words have after its mark, and what the repo and the ID take of them.
+priv fn lead_of(repo: str, cols: Columns) -> str {
+    "${board.model.pad(board.model.fit(repo, cols.repos), cols.repos)} "
+}
+
+/// The row's repo, its ID, and its title up to what's at the right edge (`right` columns wide).
+priv fn words_of(lead: str, id: str, title: str, idw: u64, all: u64, right: u64, st: Styles) -> Vec<board.screen.Span> {
+    let taken = board.model.width(lead) + idw
+    let said = "  ${board.model.fit(title, all.saturating_sub(taken + 2 + right + 2))}"
+    let middle = " ".repeat(idw.saturating_sub(board.model.width(id)))
+    middle.push(board.model.pad(said, all.saturating_sub(taken + right)))
+    [board.screen.span(lead, st.lead), board.screen.span("$id", st.id), board.screen.span(middle, st.title)]
+}
+
+/// A task's line: (in the inbox) its repo, its ID, title and age at the right edge. Asked
+/// y/n about, it says "y / n" for the age, in the question's colour.
+priv fn title_line(
+    m: board.mission.Mission, i: board.mission.items.Item, inbox: bool, cols: Columns, selected: bool, w: u64,
+    now: bp.timeutil.Stamp,
+) -> board.screen.Line needs { bp.Sys } {
+    let t = m.fleet.repos[i.repo].open[i.task]
+    let id = board.mission.items.id(t)
+    let name = if inbox { m.fleet.repos[i.repo].repo.name() } else { "" }
+    let lead = if name.is_empty() { "" } else { lead_of(name, cols) }
+    let all = w.saturating_sub(4)
+    let title = bp.json.s(t.task, "title")
+    if asked_tone(m, i, id) is .Some(tone) {
+        let st = asked_styles(tone)
+        let spans = words_of(lead, id, title, cols.ids, all, 5, st)
+        spans.push(board.screen.span("y / n", st.age))
+        return board.screen.line(move spans)
+    }
+    let age = bp.words.ago(t.task, .Some(now))
+    // a ready task's risk, a coloured word before its age
+    let risk = if bp.risk.shown(t.task) is .Some(r) { r.0.clone() } else { "" }
+    let gap: u64 = if risk.is_empty() || age.is_empty() { 0 } else { 2 }
+    let right = board.model.width(age) + board.model.width(risk) + gap
+    let st = row_styles(selected, board.mission.items.status(t) == "triage", age_style(t, now))
+    let spans = words_of(lead, id, title, cols.ids, all, right, st)
+    if !risk.is_empty() {
+        let ink = board.ui.risk_style(risk)
+        spans.push(board.screen.span(risk, if selected { ink.on(board.ui.TINT) } else { ink }))
+        if gap > 0 { spans.push(board.screen.span("  ", if selected { tinted() } else { plain() })) }
+    }
+    spans.push(board.screen.span(age, st.age))
+    board.screen.line(move spans)
+}
+
+priv fn age_style(t: bp.fleet.TaskState, now: bp.timeutil.Stamp) -> board.screen.Style needs { bp.Sys } {
+    if bp.task.needs_you(board.mission.items.status(t)) && bp.task.stamp(t.task) is .Some(at)
+        && bp.timeutil.seconds_since(at, .Some(now)) >= bp.words.STALE
+    {
+        return board.ui.bold().ink(.Red)
+    }
+    board.ui.dim()
+}
+
+/// The colour of the y/n question asked about this task, red when it's risky; None when none is.
+priv fn asked_tone(m: board.mission.Mission, i: board.mission.items.Item, id: str) -> Option<board.screen.Color> {
+    let b = m.board_of(m.fleet.repos[i.repo].repo.dir) ?? { return .None }
+    let p = m.boards[b].pending ?? { return .None }
+    if p.1 != id { return .None }
+    if m.boards[b].find(id) is .Some(at) && board.model.confirm_risky(p.0, m.boards[b].tasks[at], m.boards[b].cfg) {
+        return .Some(.Red)
+    }
+    .Some(.Green)
+}
+
+priv fn ask_line(
+    m: board.mission.Mission, a: [bp.json.Field], cols: Columns, selected: bool, w: u64, now: bp.timeutil.Stamp,
+) -> board.screen.Line needs { bp.Sys } {
+    let id = bp.json.s(a, "id")
+    let asked = m.answering is .Some(on) && on == id
+    let age = if asked { "y / n" } else { bp.words.ago_since(bp.json.s(a, "made"), .Some(now)) }
+    let st = if asked { asked_styles(board.ui.AMBER) } else { row_styles(selected, false, board.ui.dim()) }
+    let lead = lead_of(bp.json.s(a, "repo"), cols)
+    let act = board.mission.items.ask_act(a)
+    let spans = words_of(lead, id, act, cols.ids, w.saturating_sub(4), board.model.width(age), st)
+    spans.push(board.screen.span(age, st.age))
+    board.screen.line(move spans)
+}
+
+/// A repo's line: its name, its root, its coordinators, and how many tasks are open at
+/// the right ("bullpen  ~/dev/bullpen   c3 ● working   5 open"). Without room the root
+/// goes, then the coordinators' words become marks. A coordinator blocked on a question
+/// is in bold amber (and the line gets the amber bar, as a task that needs you does);
+/// one that's gone, or none, in amber.
+priv fn repo_line(r: bp.fleet.RepoState, w: u64, size: Size) -> board.screen.Line needs { bp.Sys } {
+    let name = r.repo.name()
+    let root = board.mission.items.tilde(r.repo.root_str())
+    let open = board.mission.items.open_words(r)
+    let room = w.saturating_sub(3 + board.model.width(name) + board.model.width(open) + 2)
+    let coords = board.mission.items.coordinators_words(r, false)
+    if size is .One || board.model.width(coords) > room { coords = board.mission.items.coordinators_words(r, true) }
+    let fits = board.model.width(root) + 3 + board.model.width(coords) <= room
+    let mid = if fits && !root.is_empty() { "  $root" } else { "" }
+    let style = if board.mission.items.coordinator_blocked(r) {
+        board.ui.bold().ink(board.ui.AMBER)
+    } else if r.coordinators.is_empty() || r.coordinators.any(|c| c.word() == "gone") {
+        amber()
+    } else {
+        board.ui.dim()
+    }
+    let around = board.model.width(name) + board.model.width(mid) + board.model.width(coords) + board.model.width(open)
+    board.screen.line([
+        board.screen.span(" $name", board.ui.bold()), board.screen.span(mid, board.ui.dim()), board.screen.raw("   "),
+        board.screen.span(board.model.fit(coords, room), style),
+        board.screen.raw(" ".repeat(w.saturating_sub(around + 5))),
+        board.screen.span(open, board.ui.dim()),
+    ])
+}
+
+/// The detail's lines as they're put together, each cut or wrapped to `room` columns.
+priv struct Page {
+    room: u64
+    lines: Vec<board.screen.Line> = []
+}
+
+priv fn Page.cut(mut p: Page, text: str, style: board.screen.Style) {
+    p.lines.push(board.screen.line_of(board.model.fit(text, p.room), style))
+}
+
+priv fn Page.gap(mut p: Page) { p.lines.push(board.screen.Line {}) }
+
+priv fn Page.wrapped(mut p: Page, text: str, style: board.screen.Style) {
+    for l in board.model.wrap(text, p.room, EVERY_LINE) { p.lines.push(board.screen.line_of(l, style)) }
+}
+
+/// Its mark and where it stands, then its age.
+priv fn Page.status(mut p: Page, mark: str, style: board.screen.Style, words: str, age: str) {
+    let said = if age.is_empty() { "$words" } else { "$words · $age" }
+    p.lines.push(board.screen.line([board.screen.span("$mark ", style), board.screen.span(said, board.ui.bold())]))
+}
+
+priv fn Page.draw(p: Page, mut buf: board.screen.Buffer, area: board.screen.Rect) {
+    for y in 0..std.num.min(p.lines.len(), area.height.to_u64()) { board.ui.put(mut buf, area, y, 1, p.lines[y]) }
+}
+
+/// The selected task's detail: its title, its repo, where it stands and what its agent
+/// is doing, the size of its change and its tour, and what its worker said it did.
+priv fn draw_detail(
+    mut buf: board.screen.Buffer, area: board.screen.Rect, m: board.mission.Mission, now: bp.timeutil.Stamp,
+) needs { bp.Sys } {
+    let p = Page { room: area.width.to_u64().saturating_sub(2) }
+    if m.current_ask() is .Some(n) {
+        draw_ask_detail(mut buf, area, mut p, board.mission.items.asks(m.fleet)[n], now)
+        return
+    }
+    let c = m.current_task() ?? {
+        board.ui.put_span(mut buf, area, 0, 1, board.screen.span("Nothing open in any repository.", board.ui.dim()))
+        return
+    }
+    let t = m.boards[c.app].tasks[c.task]
+    let r = m.fleet.repos[c.item.repo]
+    p.cut("${t.id}  ${t.title}", board.ui.bold())
+    p.cut("${r.repo.name()} · ${board.mission.items.tilde(r.repo.root_str())}", board.ui.dim())
+    p.gap()
+    p.status(r.open[c.item.task].mark, board.ui.mark_style(t.status), status_word(t.status), board.model.ago(t, now))
+    // what its agent is doing now, where it stands (with auto-accept and the model it chose), the
+    // size of its change and its tour
+    let loud = if t.needs_you() || t.awaits_accept() { plain() } else { board.ui.dim() }
+    let doing = r.open[c.item.task].doing.clone()
+    if !doing.is_empty() { p.wrapped(doing, plain()) }
+    let detail = board.model.detail_with_auto(t, m.boards[c.app].cfg, now)
+    if !detail.is_empty() { p.wrapped(detail, loud) }
+    let stat = board.model.stat_line(t)
+    if !stat.is_empty() { p.wrapped(stat, board.ui.dim()) }
+    let summary = bp.rs.trim(t.summary ?? "")
+    if !summary.is_empty() && (t.status == "review" || t.status == "ready" || t.status == "finished") {
+        p.gap()
+        p.cut("What its worker said", board.ui.bold())
+        for l in bp.rs.lines(summary) { p.wrapped(l, board.ui.dim()) }
+    }
+    p.draw(mut buf, area)
+}
+
+priv fn draw_ask_detail(
+    mut buf: board.screen.Buffer, area: board.screen.Rect, mut p: Page, a: [bp.json.Field], now: bp.timeutil.Stamp,
+) needs { bp.Sys } {
+    p.cut("${bp.json.s(a, "id")}  The chief asks: ${board.mission.items.ask_act(a)}", board.ui.bold())
+    p.cut("${bp.json.s(a, "repo")} · ${board.mission.items.tilde(bp.json.s(a, "folder"))}", board.ui.dim())
+    p.gap()
+    p.status("?", board.ui.bold().ink(board.ui.AMBER), "asks you", bp.words.ago_since(bp.json.s(a, "made"), .Some(now)))
+    for sp in ask_texts(a) { p.wrapped(sp.text, sp.style) }
+    p.draw(mut buf, area)
+}
 
 /// What an ask says, each text with its style.
-pub fn ask_texts(a: [bp.json.Field]) -> Vec<board.screen.Span> { bp.todo("board.mission.draw.ask_texts") }
+pub fn ask_texts(a: [bp.json.Field]) -> Vec<board.screen.Span> {
+    let out: Vec<board.screen.Span> = []
+    let why = bp.json.s(a, "why")
+    if !why.is_empty() { out.push(board.screen.raw("Why: $why")) }
+    out.push(board.screen.span("Asks first under chief_asks: ${bp.json.s(a, "rule")}", board.ui.dim()))
+    out.push(board.screen.span("A yes runs, as you: ${bp.json.s(a, "command")}", board.ui.dim()))
+    out.push(board.screen.span("i answers it: y runs it, n tells the chief no.", board.ui.dim()))
+    out
+}
 
 /// The selected task's (or ask's) keys, for the key row.
-pub fn selected_keys(m: board.mission.Mission) -> Vec<(str, str)> { bp.todo("board.mission.draw.selected_keys") }
+pub fn selected_keys(m: board.mission.Mission) -> Vec<(str, str)> needs { bp.Sys } {
+    if m.current_ask() is .Some(_) { return [("i", "answer")] }
+    let c = m.current_task() ?? { return [] }
+    board.model.task_keys(.Some(m.boards[c.app].tasks[c.task].clone()))
+}
 
-pub fn status_word(st: str) -> str { bp.todo("board.mission.draw.status_word") }
+pub fn status_word(st: str) -> str {
+    match st {
+        "needs" => "needs you",
+        "stopped" => "stopped: its agent exited",
+        "triage" => "its coordinator is on it",
+        "ready" => "ready to accept",
+        "review" => "in review",
+        "todo" => "queued",
+        other => "$other",
+    }
+}
 
-pub fn message_rows(m: board.mission.Mission, w: u64) -> Vec<board.screen.Span> { bp.todo("board.mission.draw.message_rows") }
+priv fn spans_of(text: str, w: u64, style: board.screen.Style) -> Vec<board.screen.Span> {
+    [board.screen.span(l, style) for l in board.model.wrap(text, w.saturating_sub(2), MESSAGE_LINES)]
+}
+
+/// The message rows above the keys: a y/n being asked, what just happened, else what's
+/// still running in any repo.
+pub fn message_rows(m: board.mission.Mission, w: u64) -> Vec<board.screen.Span> {
+    if m.answering is .Some(id) {
+        for a in board.mission.items.asks(m.fleet) {
+            if bp.json.s(a, "id") != id { continue }
+            let text = "Yes to $id? It runs ${bp.json.s(a, "command")} in ${bp.json.s(a, "repo")}, as you."
+            return spans_of(text, w, board.ui.bold().ink(board.ui.AMBER))
+        }
+    }
+    if m.active() is .Some(i) && m.boards[i].pending is .Some(_) {
+        return board.ui.bottom.message(m.boards[i], w, MESSAGE_LINES)
+    }
+    if !m.msg.is_empty() {
+        let style = match m.msg.kind {
+            .Failed => board.ui.bold().ink(.Red),
+            .Done => board.ui.bold().ink(.Green),
+            .Info => board.ui.bold(),
+        }
+        return spans_of(m.msg.text, w, style)
+    }
+    let n: u64 = 0
+    let first = ""
+    for b in m.boards {
+        for r in b.running {
+            if n == 0 { first = "${r.1.doing()} ${r.0}…" }
+            n += 1
+        }
+    }
+    if n == 0 { return [] }
+    if n > 1 { first.push(" (+${n - 1} more)") }
+    [board.screen.span(board.model.fit(first, w.saturating_sub(2)), board.ui.dim())]
+}
+
+/// The message rows, then the last row: a line being typed (the cursor on it), what y does, or
+/// the keys.
+priv fn draw_bottom(
+    mut f: board.screen.Frame, area: board.screen.Rect, mut m: board.mission.Mission, msg: [board.screen.Span],
+) needs { bp.Sys } {
+    let w = area.width.to_u64()
+    let room = w.saturating_sub(2)
+    let last = area.height.to_u64().saturating_sub(1)
+    for j in 0..msg.len() { board.ui.put_span(mut f.buf, area, (last + j).saturating_sub(msg.len()), 1, msg[j]) }
+    if m.quitting {
+        let texts: [str; 2] = ["y quits mission control   any other key stays", "y quits   n stays"]
+        let said = board.model.first_fit(texts, room)
+        board.ui.put_span(mut f.buf, area, last, 1, board.screen.span(said, board.ui.bold()))
+        return
+    }
+    if m.answering is .Some(_) {
+        let whole = "y yes, run it   n no, tell the chief   any other key: not now"
+        let texts: [str; 2] = [whole, "y yes   n no   esc not now"]
+        let said = board.model.first_fit(texts, room)
+        board.ui.put_span(mut f.buf, area, last, 1, board.screen.span(said, board.ui.bold()))
+        return
+    }
+    if m.active() is .Some(i) {
+        if m.boards[i].mode is .Tell { id, text, .. } {
+            let typing = board.ui.bottom.input_line(mut f.buf, area, last, "Tell $id:", text)
+            board.ui.bottom.typed_from(mut m.boards[i], typing.from)
+            f.cursor = .Some((area.x + typing.x.to_u16(), area.y + last.to_u16()))
+            return
+        }
+        if m.boards[i].mode is .Stale { .. } {
+            let said = board.model.fit("n new tour   o the old one   esc cancels", room)
+            board.ui.put_span(mut f.buf, area, last, 1, board.screen.span(said, board.ui.bold()))
+            return
+        }
+        if board.ui.bottom.pending_keys(m.boards[i], w) is .Some(sp) {
+            board.ui.put_span(mut f.buf, area, last, 1, sp)
+            return
+        }
+    }
+    board.ui.put(mut f.buf, area, last, 1, key_row(m, w))
+}
+
+/// The selected task's keys, then mission control's own; the task's go from their end to fit.
+priv fn key_row(m: board.mission.Mission, w: u64) -> board.screen.Line needs { bp.Sys } {
+    let keys = selected_keys(m)
+    while true {
+        let all = keys.clone()
+        for k in OWN_KEYS { all.push(k.clone()) }
+        let l = board.ui.bottom.key_line(all)
+        if l.width() + 2 <= w || keys.is_empty() { return l }
+        keys.truncate(keys.len() - 1)
+    }
+    board.screen.Line {}
+}

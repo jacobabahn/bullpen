@@ -48,7 +48,8 @@ pub fn message(a: board.app.App, w: u64, most: u64) -> Vec<board.screen.Span> {
     [board.screen.span(board.model.fit(said, room), board.ui.dim())]
 }
 
-priv fn tone(sp: board.screen.Span) -> Tone {
+/// The tone a message row was drawn in.
+pub fn tone(sp: board.screen.Span) -> Tone {
     if sp.style.fg is .Some(.Red) { return .Red }
     if sp.style.fg is .Some(.Green) { return .Green }
     if sp.style.add & board.screen.DIM != 0 { .Dim } else { .Plain }

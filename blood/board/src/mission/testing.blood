@@ -25,6 +25,17 @@ pub fn ago(minutes: i64) -> str needs { bp.Sys } {
     bp.timeutil.iso_seconds(bp.timeutil.Stamp { ns: now.ns - minutes * 60_000_000_000, offset: now.offset })
 }
 
+/// `t`, with this JSON object's fields too.
+pub fn t_with(id: str, status: str, title: str, minutes: i64, more: str) -> bp.json.Value needs { bp.Sys } {
+    let v = t(id, status, title, minutes)
+    if v is .Dict(o) {
+        let with = o.clone()
+        for f in board.model.testing.fields(more) { with.push(f.clone()) }
+        return .Dict(with)
+    }
+    v
+}
+
 /// The chief asks to do `act` to this repo's task.
 pub fn ask(state: str, id: str, act: str, repo: str, task: str, minutes: i64) needs { bp.Sys } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all("$state/chief/asks")?
@@ -50,7 +61,7 @@ pub fn t(id: str, status: str, title: str, minutes: i64) -> bp.json.Value needs 
 }
 
 /// The ID of the ask selected, else `selected`.
-pub fn picked(m: board.mission.Mission) -> str {
+pub fn picked(m: board.mission.Mission) -> str needs { bp.Sys } {
     match m.current_ask() {
         .Some(n) => "${bp.json.s(board.mission.items.asks(m.fleet)[n], "id")}",
         .None => selected(m),
@@ -58,7 +69,7 @@ pub fn picked(m: board.mission.Mission) -> str {
 }
 
 /// The selected task, as "repo BP-1".
-pub fn selected(m: board.mission.Mission) -> str {
+pub fn selected(m: board.mission.Mission) -> str needs { bp.Sys } {
     let c = m.current_task() ?? bp.todo("a task selected")
     "${std.path.file_name_view(m.boards[c.app].root) ?? ""} ${m.boards[c.app].tasks[c.task].id}"
 }

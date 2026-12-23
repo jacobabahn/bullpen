@@ -1,0 +1,405 @@
+namespace board.mission
+
+priv fn t(id: str, status: str, title: str, minutes: i64) -> bp.json.Value needs { bp.Sys } {
+    board.mission.testing.t(id, status, title, minutes)
+}
+
+priv fn press(mut m: Mission, c: str) -> bool needs { bp.Sys } { m.key(board.keys.ch(c)) }
+
+priv fn key(mut m: Mission, code: board.keys.Code) needs { bp.Sys } { let _ = m.key(board.keys.key(code)) }
+
+priv fn selected(m: Mission) -> str needs { bp.Sys } { board.mission.testing.selected(m) }
+
+priv fn picked(m: Mission) -> str needs { bp.Sys } { board.mission.testing.picked(m) }
+
+/// The board of this repo: its place in `boards`.
+priv fn board_in(m: Mission, repo: str) -> u64 {
+    m.boards.find_index(|a| a.dir.ends_with("/repos/$repo")) ?? bp.todo("a board")
+}
+
+priv fn job(m: Mission, repo: str, id: str) -> Option<board.app.Job> { m.boards[board_in(m, repo)].job(id) }
+
+priv fn two_repos(state: str) needs { bp.Sys } fails { std.sys.IoError } {
+    let _ = board.mission.testing.repo(state, "shop", "[]", [
+        t("BP-1", "working", "Build", 30), t("BP-2", "needs", "Asks", 5), t("BP-3", "ready", "Done one", 60),
+        t("BP-4", "todo", "Later", 1),
+    ])?
+    let _ = board.mission.testing.repo(state, "web", "[]", [
+        t("BP-1", "stopped", "Exited", 20), t("BP-3", "ready", "Also done", 10),
+    ])?
+}
+
+test "the selection moves through every repo's tasks in the list's order" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        two_repos(env.state())?
+        let m = board.mission.testing.mission(env.state())
+        let seen = selected(m)
+        for _ in 0u64..6 {
+            let _ = press(mut m, "j")
+            seen.push(", ${selected(m)}")
+        }
+        assert seen == "web BP-1, shop BP-2, shop BP-3, web BP-3, shop BP-1, shop BP-4, shop BP-4"
+        key(mut m, .Home)
+        assert selected(m) == "web BP-1"
+        let _ = press(mut m, "G")
+        assert selected(m) == "shop BP-4"
+        let _ = press(mut m, "k")
+        assert selected(m) == "shop BP-1"
+    }
+}
+
+test "n goes to the next task that needs you in any repo, then to what is ready" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        two_repos(env.state())?
+        let m = board.mission.testing.mission(env.state())
+        let _ = press(mut m, "n")
+        assert selected(m) == "shop BP-2"
+        let _ = press(mut m, "n")
+        assert selected(m) == "web BP-1" // round again
+        let two = "${env.dir}/two"
+        let _ = board.mission.testing.repo(two, "web", "[]", [
+            t("BP-1", "working", "a", 1), t("BP-2", "finished", "b", 1),
+        ])?
+        m = board.mission.testing.mission(two)
+        let _ = press(mut m, "n")
+        assert selected(m) == "web BP-2" && m.msg.text == "Nothing needs you: BP-2 is finished."
+        let one = "${env.dir}/one"
+        let _ = board.mission.testing.repo(one, "web", "[]", [t("BP-1", "working", "a", 1)])?
+        m = board.mission.testing.mission(one)
+        let _ = press(mut m, "n")
+        assert m.msg.text == "Nothing needs you."
+    }
+}
+
+test "a key on a task goes to its own repo's board though another repo has its id" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        two_repos(env.state())?
+        let m = board.mission.testing.mission(env.state())
+        for _ in 0u64..3 { let _ = press(mut m, "j") }
+        assert selected(m) == "web BP-3"
+        let _ = press(mut m, "a")
+        let web = board_in(m, "web")
+        assert m.boards[web].pending == .Some((.Accept, "BP-3"))
+        assert m.boards[board_in(m, "shop")].pending is .None
+        // while it asks, every key goes to that board: y accepts there
+        let _ = press(mut m, "y")
+        assert job(m, "web", "BP-3") is .Some(.Accept)
+        assert job(m, "shop", "BP-3") is .None
+        // the result comes back from that board, and is said
+        let dir = m.boards[web].dir.clone()
+        let _ = m.handle(.Board { dir, msg: .Done { id: "BP-3", job: .Accept, ok: true, out: "" } })
+        assert m.msg.text == "Accepted BP-3."
+        assert m.boards[web].running.is_empty()
+    }
+}
+
+test "n or any other key cancels a question as on the board" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        two_repos(env.state())?
+        let m = board.mission.testing.mission(env.state())
+        let _ = press(mut m, "d") // web BP-1, stopped
+        assert m.boards[board_in(m, "web")].pending == .Some((.Drop, "BP-1"))
+        let _ = press(mut m, "j") // not a move: it cancels
+        assert m.boards[board_in(m, "web")].pending is .None
+        assert m.msg.text == "Cancelled." && selected(m) == "web BP-1"
+    }
+}
+
+test "t types a line for the task's worker and esc drops it" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        two_repos(env.state())?
+        let m = board.mission.testing.mission(env.state())
+        for c in ["j", "t", "j", "k"] { let _ = press(mut m, c) } // the last two typed, not moves
+        assert selected(m) == "shop BP-2"
+        let shop = board_in(m, "shop")
+        assert m.boards[shop].mode is .Tell { id, text, reply: false } && id == "BP-2" && text.text() == "jk"
+        key(mut m, .Esc)
+        assert m.boards[shop].mode is .Normal
+    }
+}
+
+test "enter and s and r act as the board does" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        two_repos(env.state())?
+        let m = board.mission.testing.mission(env.state())
+        let _ = press(mut m, "G") // shop BP-4, queued
+        key(mut m, .Enter)
+        assert m.msg.text == "Not started yet: s starts it."
+        let _ = press(mut m, "s")
+        assert job(m, "shop", "BP-4") is .Some(.Start)
+        key(mut m, .Home) // web BP-1, stopped
+        let _ = press(mut m, "r")
+        assert job(m, "web", "BP-1") is .Some(.Resume)
+    }
+}
+
+test "a task that leaves the list hands the selection to the one in its place" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        two_repos(env.state())?
+        let m = board.mission.testing.mission(env.state())
+        for _ in 0u64..2 { let _ = press(mut m, "j") }
+        assert selected(m) == "shop BP-3"
+        let done = "{\"id\": \"BP-3\", \"status\": \"done\", \"since\": \"2020-01-01T00:00:00+00:00\"}"
+        std.sys.write_text("${env.state()}/repos/shop/tasks/BP-3.json", done)?
+        m.reload()
+        assert selected(m) == "web BP-3"
+    }
+}
+
+test "q asks first" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        two_repos(env.state())?
+        let m = board.mission.testing.mission(env.state())
+        let _ = press(mut m, "q")
+        assert m.quitting
+        assert press(mut m, "n")
+        assert !m.quitting && m.msg.text == "Cancelled."
+        let _ = press(mut m, "q")
+        assert !press(mut m, "y")
+    }
+}
+
+test "a command that can't run says why" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        two_repos(env.state())?
+        let m = board.mission.testing.mission(env.state())
+        let _ = press(mut m, "/")
+        assert m.msg.kind is .Failed && m.msg.text.contains("can't run")
+        let _ = press(mut m, "v")
+        assert m.msg.text.contains("can't run")
+    }
+}
+
+test "rex says which coordinators are alive" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let c1 = "[{\"id\": \"c1\", \"block\": \"block:a\", \"session\": \"s\"}]"
+        let dir = board.mission.testing.repo(env.state(), "shop", c1, [])?
+        let m = board.mission.testing.mission(env.state())
+        assert m.fleet.repos[0].coordinators[0].alive is .None
+        let _ = m.handle(.Alive([(dir, "c1", bp.fleet.Asked {})]))
+        assert m.fleet.repos[0].coordinators[0].word() == "gone"
+        m.reload() // kept on the next read
+        assert m.fleet.repos[0].coordinators[0].word() == "gone"
+    }
+}
+
+test "no repos and nothing to act on" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let m = board.mission.testing.mission(env.state())
+        assert m.current() is .None
+        key(mut m, .Enter)
+        assert m.msg.text == "Nothing open in any repository."
+    }
+}
+
+/// Mission control on these tasks in one repo, `shop`, whose boards run a bullpen that
+/// logs its arguments (`calls`).
+priv fn logging(env: bp.testenv.Env, tasks: [bp.json.Value]) -> Mission
+    needs { bp.Sys } fails { std.sys.IoError, bp.Fail }
+{
+    let _ = board.mission.testing.repo(env.state(), "shop", "[]", tasks)?
+    let exe = "${env.dir}/bullpen"
+    let text = "#!/bin/sh\n[ \"$$1\" = --ready ] && exit 0\necho \"$$*\" >> ${env.dir}/log\n"
+    board.app.testing.program(exe, text)?
+    let m = board.mission.testing.mission(env.state())
+    m.boards[0].bullpen = exe
+    m
+}
+
+/// What the logging bullpen was asked, once what the board wants run in the background has.
+priv fn calls(env: bp.testenv.Env, mut m: Mission) -> Vec<str> needs { bp.Sys } {
+    for ask in std.mem.take(mut m.boards[0].asks) { let _ = ask.run() }
+    let log = (try { bp.files.read("${env.dir}/log")? } catch { _ => .None }) ?? ""
+    ["$l" for l in bp.rs.lines(log)]
+}
+
+priv fn with_pane(id: str, status: str, title: str) -> bp.json.Value needs { bp.Sys } {
+    let v = t(id, status, title, 3)
+    if v is .Dict(o) {
+        let with = o.clone()
+        with.push(bp.json.of("block", .Str("blk-$id")))
+        with.push(bp.json.of("session", .Str("session:shop")))
+        return .Dict(with)
+    }
+    v
+}
+
+test "p peeks at the worker's screen over mission control and esc closes it" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let m = logging(env, [with_pane("BP-1", "working", "Build")])?
+        let _ = press(mut m, "p")
+        assert m.boards[0].mode is .Overlay { peek: .Some(id), .. } && id == "BP-1"
+        let s = board.mission.testing.screen(mut m, 100, 20)
+        assert s[0] == " BP-1  Build"
+        assert s[19].contains("esc returns")
+        m.peek() // what the loop does before each draw: read the screen
+        let got = calls(env, mut m)
+        assert got.len() == 1 && got[0].starts_with("peek BP-1 --lines ") && got[0].ends_with(" --vt")
+        let _ = press(mut m, "j") // keys stay in the peek: j isn't a move
+        assert m.boards[0].mode is .Overlay { .. }
+        key(mut m, .Esc)
+        assert m.boards[0].mode is .Normal
+        assert board.mission.testing.screen(mut m, 100, 20)[0].starts_with(" MISSION CONTROL")
+    }
+}
+
+test "p on a task in review peeks at its reviewer" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let m = logging(env, [with_pane("BP-1", "review", "Build")])?
+        let _ = press(mut m, "p")
+        assert board.mission.testing.screen(mut m, 100, 20)[0] == " BP-1  Build · its reviewer"
+        m.peek()
+        let got = calls(env, mut m)
+        assert got[0].starts_with("peek BP-1 --lines ") && got[0].ends_with(" --vt --review")
+        let _ = press(mut m, "q")
+        assert m.boards[0].mode is .Normal
+        assert !m.quitting // q left the peek; it didn't ask to quit
+    }
+}
+
+test "enter goes to the task's pane and has rex show its session" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let m = logging(env, [with_pane("BP-1", "working", "Build"), with_pane("BP-2", "review", "Check")])?
+        assert selected(m) == "shop BP-2" // in review, listed first
+        key(mut m, .Enter)
+        assert m.msg.text == "Opened BP-2's reviewer."
+        let _ = press(mut m, "j")
+        key(mut m, .Enter)
+        assert m.msg.text == "Opened BP-1."
+        let _ = press(mut m, "p") // from a peek, ⏎ does the same
+        key(mut m, .Enter)
+        assert m.boards[0].mode is .Normal
+        let got = calls(env, mut m)
+        got.retain(|c| c.starts_with("go "))
+        assert std.text.join(got, ", ") == "go BP-2 --review --switch, go BP-1 --switch, go BP-1 --switch"
+    }
+}
+
+test "enter on a task with no pane says so and runs nothing" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let m = logging(env, [t("BP-1", "todo", "Later", 1), t("BP-2", "finished", "Done", 1)])?
+        // the finished one is listed first (ready), the queued one last
+        assert selected(m) == "shop BP-2"
+        key(mut m, .Enter)
+        assert m.msg.text == "BP-2 has no pane open."
+        let _ = press(mut m, "G")
+        assert selected(m) == "shop BP-1"
+        key(mut m, .Enter)
+        assert m.msg.text == "Not started yet: s starts it."
+        assert calls(env, mut m).is_empty()
+    }
+}
+
+priv fn with_asks(state: str) needs { bp.Sys } fails { std.sys.IoError } {
+    let _ = board.mission.testing.repo(state, "shop", "[]", [
+        t("BP-1", "ready", "Done", 30), t("BP-2", "needs", "Asks", 10),
+    ])?
+    board.mission.testing.ask(state, "A1", "accept", "shop", "BP-1", 20)?
+    board.mission.testing.ask(state, "A2", "drop", "shop", "BP-2", 1)?
+}
+
+test "the selection and n take in the chief's asks with what needs you" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        with_asks(env.state())?
+        let m = board.mission.testing.mission(env.state())
+        let seen = picked(m)
+        for c in ["j", "j", "n", "n"] {
+            let _ = press(mut m, c)
+            seen.push(", ${picked(m)}")
+        }
+        assert seen == "A1, A2, shop BP-2, A1, A2"
+        let _ = press(mut m, "a")
+        assert m.msg.text == "A2 is the chief's ask: i answers it, yes or no."
+        assert m.boards[0].pending is .None
+    }
+}
+
+test "i on an ask asks yes or no and the answer runs as chief yes or no" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        with_asks(env.state())?
+        let m = board.mission.testing.mission(env.state())
+        let _ = press(mut m, "i")
+        assert m.answering == .Some("A1")
+        let s = board.mission.testing.screen(mut m, 100, 20)
+        assert s.any(|l| l.contains("Yes to A1? It runs bullpen accept BP-1 in shop, as you."))
+        assert s[19].contains("y yes, run it   n no, tell the chief")
+        assert s.any(|l| l.contains("A1") && l.contains("y / n"))
+        let _ = press(mut m, "x")
+        assert m.answering is .None && m.msg.text == "Not answered: A1 still waits."
+        key(mut m, .Enter)
+        let _ = press(mut m, "y")
+        assert m.answering is .None && m.saying.contains("A1")
+        assert m.asks == [Answer { ask: "A1", yes: true }]
+        assert m.msg.text == "Saying yes to A1…"
+        let _ = press(mut m, "i")
+        assert m.msg.text == "A1 is being answered." && m.answering is .None
+        let _ = m.handle(.Said { ask: "A1", yes: true, ok: true, out: "Accepted BP-1." })
+        assert m.saying.is_empty() && m.msg.text == "Said yes to A1: Accepted BP-1."
+        for c in ["j", "i", "n"] { let _ = press(mut m, c) }
+        assert m.msg.text == "Saying no to A2…"
+        let _ = m.handle(.Said { ask: "A2", yes: false, ok: true, out: "" })
+        assert m.msg.text == "Told the chief no to A2."
+        let _ = m.handle(.Said { ask: "A2", yes: true, ok: false, out: "A2 is void, so nothing was run: BP-2 is gone" })
+        assert m.msg == board.app.failed("A2 is void, so nothing was run: BP-2 is gone")
+    }
+}
+
+priv fn hand(state: str, ask: str, at: str) needs { bp.Sys } fails { std.sys.IoError } {
+    std.sys.write_text("$state/mission-ask.json", "{\"ask\": \"$ask\", \"at\": \"$at\"}")?
+}
+
+test "an ask handed over is selected and asked once, and a stale one is not" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let state = env.state()
+        with_asks(state)?
+        hand(state, "A2", bp.timeutil.iso_now())?
+        let m = board.mission.testing.mission(state)
+        assert picked(m) == "A2" && m.answering == .Some("A2")
+        assert !bp.files.exists("$state/mission-ask.json") // taken once
+        let _ = press(mut m, "x")
+        m.reload()
+        assert m.answering is .None
+        hand(state, "A2", board.mission.testing.ago(5))?
+        m.reload()
+        assert m.answering is .None
+        hand(state, "A9", bp.timeutil.iso_now())?
+        m.reload()
+        assert m.answering is .None && m.msg.text == "The chief's ask A9 doesn't wait on you any more."
+    }
+}
