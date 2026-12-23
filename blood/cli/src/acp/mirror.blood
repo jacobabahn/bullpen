@@ -220,7 +220,8 @@ priv fn start_wait() -> u64 needs { bp.Sys } {
 }
 
 /// Wait for the turn a hook said began to be written; where it starts when it has ended by then.
-priv fn await_turn(repo: bp.repo.Repo, a: cmd.acp.agent.Agent, homes: cmd.acp.agent.Homes) -> Option<u64> needs { bp.Sys } {
+priv fn await_turn(repo: bp.repo.Repo, a: cmd.acp.agent.Agent, homes: cmd.acp.agent.Homes)
+    -> Option<u64> needs { bp.Sys } {
     let path = a.transcript(homes) ?? { return .None }
     let e = cmd.acp.map.entry(repo, a.id)
     let r = cmd.acp.turns.Reader.new(path, cmd.acp.map.Cursor.of(e).in_file(path))
@@ -255,7 +256,8 @@ priv fn at(e: [bp.json.Field], key: str, here: str) -> Option<u64> {
 
 /// Start a run for the turn going on (or for the one awaited, though it has ended), or a catch-up
 /// for the turns missed; whether one was.
-priv fn turn(repo: bp.repo.Repo, id: str, mut r: cmd.acp.turns.Reader, call: Call, awaited: Option<u64>) -> bool needs { bp.Sys } {
+priv fn turn(repo: bp.repo.Repo, id: str, mut r: cmd.acp.turns.Reader, call: Call, awaited: Option<u64>)
+    -> bool needs { bp.Sys } {
     let e = cmd.acp.map.entry(repo, id)
     let now = std.sys.Clock.now()
     let until = if awaited is .Some(_) { now } else {
@@ -284,7 +286,8 @@ priv fn turn(repo: bp.repo.Repo, id: str, mut r: cmd.acp.turns.Reader, call: Cal
 }
 
 /// Send the thread text, and note under key the place in the transcript it is about.
-priv fn say(repo: bp.repo.Repo, id: str, thread: str, text: str, key: str, place: u64, path: str) -> bool needs { bp.Sys } {
+priv fn say(repo: bp.repo.Repo, id: str, thread: str, text: str, key: str, place: u64, path: str)
+    -> bool needs { bp.Sys } {
     if cmd.acp.t3.run(["thread", "send", thread.clone(), text.clone()]) is .None { return false }
     cmd.acp.map.change(repo, id, { mut e =>
         bp.json.set(mut e, key, .Int(place.to_i64()))
@@ -371,10 +374,12 @@ priv fn attach_due(e: [bp.json.Field]) -> bool needs { bp.Sys } {
 }
 
 /// Send a thread no session was bound to its attach again; whether it went.
-priv fn reattach(repo: bp.repo.Repo, a: cmd.acp.agent.Agent, e: [bp.json.Field], covers: Covers) -> bool needs { bp.Sys } {
+priv fn reattach(repo: bp.repo.Repo, a: cmd.acp.agent.Agent, e: [bp.json.Field], covers: Covers)
+    -> bool needs { bp.Sys } {
     let thread = bp.json.s(e, "thread").to_owned()
     bp.println("${a.id}'s thread $thread has no session bound: sending its attach again")
-    if cmd.acp.t3.run(["thread", "send", thread, cmd.acp.marker.attach(a.id, repo.root_str())]) is .None { return false }
+    let attach = cmd.acp.marker.attach(a.id, repo.root_str())
+    if cmd.acp.t3.run(["thread", "send", thread, attach]) is .None { return false }
     cmd.acp.map.change(repo, a.id, { mut e =>
         bp.json.set(mut e, "reattached", .Str(bp.timeutil.iso_now()))
         note_attach(mut e, covers)

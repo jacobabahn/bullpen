@@ -1,0 +1,110 @@
+namespace cmd.acp.handoff
+
+/// Note a handoff of c1 done as how says, from its Claude Code conversation.
+priv fn note(w: cmd.acp.fake.World, how: str, resumed: bool) needs { bp.Sys } {
+    match cmd.acp.map.hold(w.repo, "c1") {
+        .None => assert false,
+        .Some(held) => {
+            let begun = Begun { held: move held, from_in: .Some(w.transcript("c1")) }
+            noted(move begun, w.repo, "c1", cmd.acp.fake.o(how), resumed)
+        },
+    }
+}
+
+test "a handoff's run shows the outgoing agent's turns up to the handoff, then who took over, once" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("c1", cmd.acp.fake.turn(1, "Coordinator: start BP-1"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, _) = t3.attached("c1")
+            w.write("c1", cmd.acp.fake.turn(2, "bullpen · You are handing off as c1: write handoff.md"))
+            let upto = w.size("c1")
+            note(w, "{\"from\": \"claude\", \"to\": \"agy\", \"how\": \"graceful\"}", false)
+            w.write("c1", cmd.acp.fake.turn(3, "after the handoff"))
+            let waits = pending(cmd.acp.map.entry(w.repo, "c1"))
+            cmd.acp.fake.holds(waits.len() == 1 && number(waits[0], "upto") == upto)
+            let id = t3.prompt(sid, "[bullpen handoff c1: claude to agy]")
+            let a = t3.answer(id)
+            cmd.acp.fake.same(a.stop(), "end_turn")
+            let said = a.texts()
+            cmd.acp.fake.same(said[0], "_Before the handoff, Claude Code (1 turn):_")
+            // Its last turn, and none after `upto`.
+            cmd.acp.fake.all_same(a.commands(), ["make test-2"])
+            let line = "**c1 handed off** from Claude Code to Antigravity. Antigravity takes it from here in a new "
+            line.push("conversation, starting from handoff.md.")
+            cmd.acp.fake.same(said[said.len() - 1], line)
+            let e = cmd.acp.map.entry(w.repo, "c1")
+            cmd.acp.fake.holds(pending(e).is_empty() && !bp.json.has(e, "handoff_sent"))
+            cmd.acp.fake.holds(cmd.acp.map.Cursor.of(e).in_file(w.transcript("c1")) == upto)
+            let id = t3.prompt(sid, "[bullpen handoff c1: claude to agy]")
+            cmd.acp.fake.all_same(t3.answer(id).texts(), ["_Nothing to show: this handoff is in the thread already._"])
+        })
+    }
+}
+
+test "a cold handoff says why, and a resumed agent goes on in its own conversation" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("c1", cmd.acp.fake.turn(1, "Coordinator: start BP-1"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, _) = t3.attached("c1")
+            let how = "{\"from\": \"agy\", \"to\": \"claude\", \"how\": \"cold\", \"why\": \"its pane is gone\"}"
+            note(w, how, true)
+            let id = t3.prompt(sid, "[bullpen handoff c1: agy to claude]")
+            // Nothing it hadn't shown: no turns before the line.
+            let line = "**c1 handed off** from Antigravity to Claude Code, cold: its pane is gone. "
+            line.push("Claude Code goes on in its own conversation of c1, told what changed while it was away.")
+            cmd.acp.fake.all_same(t3.answer(id).texts(), [line])
+        })
+    }
+}
+
+test "the mirror sends a handoff's run once, and a second handoff after it once more" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        cmd.acp.map.change(w.repo, "c1", { mut e => bp.json.set(mut e, "thread", .Str("thread-1")) })
+        note(w, "{\"from\": \"claude\", \"to\": \"agy\", \"how\": \"cold\"}", false)
+        let last = bp.json.s(pending(cmd.acp.map.entry(w.repo, "c1"))[0], "noted").to_owned()
+        cmd.acp.map.change(w.repo, "c1", { mut e => bp.json.set(mut e, "handoff_sent", .Str(last.clone())) })
+        // Sent already: not again.
+        assert !send(w.repo, "c1", cmd.acp.map.entry(w.repo, "c1"))
+        note(w, "{\"from\": \"agy\", \"to\": \"claude\", \"how\": \"cold\"}", true)
+        let e = cmd.acp.map.entry(w.repo, "c1")
+        let all = pending(e)
+        assert all.len() == 2
+        // The second is still to send.
+        assert bp.json.s(e, "handoff_sent") != bp.json.s(all[1], "noted")
+    }
+}
+
+test "a turn's run that T3 runs after the handoff shows the handoff first" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("c1", cmd.acp.fake.turn(1, "Coordinator: start BP-1"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, _) = t3.attached("c1")
+            w.write("c1", cmd.acp.fake.turn(2, "the outgoing agent's last"))
+            note(w, "{\"from\": \"claude\", \"to\": \"claude\", \"how\": \"graceful\"}", true)
+            w.write("c1", cmd.acp.fake.turn(3, "the new agent's first"))
+            let id = t3.prompt(sid, "[bullpen c1] you, in Rex: the outgoing agent's last")
+            let kinds: Vec<str> = []
+            for t in t3.answer(id).texts() {
+                if t.starts_with("**c1 handed off**") { kinds.push("line") }
+                if t == "Turn 2 done." || t == "Turn 3 done." { kinds.push(t.clone()) }
+            }
+            cmd.acp.fake.all_same(kinds, ["Turn 2 done.", "line", "Turn 3 done."])
+            cmd.acp.fake.holds(pending(cmd.acp.map.entry(w.repo, "c1")).is_empty())
+        })
+    }
+}

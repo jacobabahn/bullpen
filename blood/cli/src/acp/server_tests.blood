@@ -84,7 +84,8 @@ test "a thread in a folder outside the repo is the repo's its attach names" {
         })
         let t3 = cmd.acp.fake.Client.new()?
         let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
-            let ok = t3.call("session/load", "{\"sessionId\": \"$kept\", \"cwd\": \"/home/dev\", \"mcpServers\": []}").it
+            let there = "{\"sessionId\": \"$kept\", \"cwd\": \"/home/dev\", \"mcpServers\": []}"
+            let ok = t3.call("session/load", there).it
             cmd.acp.fake.same(bp.json.compact(cmd.acp.fake.at(ok, "result")), "{}")
         })
     }
@@ -145,7 +146,8 @@ test "after a rebuild the next message goes to the new program, with the session
             let sid = t3.session()
             let id = t3.prompt(sid, "[bullpen attach BP-1]")
             let _ = t3.answer(id)
-            let stray = cmd.acp.fake.text_at(t3.call("session/new", "{\"cwd\": \"/home/dev\", \"mcpServers\": []}").it, "result.sessionId")
+            let made = t3.call("session/new", "{\"cwd\": \"/home/dev\", \"mcpServers\": []}").it
+            let stray = cmd.acp.fake.text_at(made, "result.sessionId")
             cmd.acp.fake.Stage.rebuild()
             w.write("BP-1", cmd.acp.fake.turn(2, "more"))
             asked = t3.prompt(sid, "[bullpen catch-up BP-1: 1 turn]")

@@ -168,7 +168,9 @@ priv fn of(folder: str) -> bp.repo.Repo needs { bp.Sys } {
 }
 
 /// The JSON object in the file at path; None when there's none to read.
-priv fn read(path: str) -> Option<Vec<bp.json.Field>> needs { bp.Sys } { try { bp.json.read_obj(path)? } catch { _ => .None } }
+priv fn read(path: str) -> Option<Vec<bp.json.Field>> needs { bp.Sys } {
+    try { bp.json.read_obj(path)? } catch { _ => .None }
+}
 
 priv fn record(repo: bp.repo.Repo) -> Vec<bp.json.Field> needs { bp.Sys } {
     let none: Vec<bp.json.Field> = []
@@ -185,7 +187,9 @@ priv fn last_line(said: str) -> str {
 
 priv fn asks_dir(repo: bp.repo.Repo) -> str { std.path.join(repo.dir, "asks") }
 
-priv fn ask(repo: bp.repo.Repo, id: str) -> Option<Vec<bp.json.Field>> needs { bp.Sys } { read(std.path.join(asks_dir(repo), "$id.json")) }
+priv fn ask(repo: bp.repo.Repo, id: str) -> Option<Vec<bp.json.Field>> needs { bp.Sys } {
+    read(std.path.join(asks_dir(repo), "$id.json"))
+}
 
 priv fn answer_of(a: [bp.json.Field]) -> Option<str> {
     if bp.json.at(a, "answer") is .Some(.Str(said)) { .Some(said.clone()) } else { .None }
@@ -249,7 +253,8 @@ priv fn asking(mut run: cmd.acp.stream.Run, id: str, a: [bp.json.Field]) -> Aske
     }
 }
 
-priv fn cut_off(run: cmd.acp.stream.Run, id: str, stop: cmd.acp.stream.Stop) -> cmd.acp.stream.Stop needs { cmd.acp.link.Served } {
+priv fn cut_off(run: cmd.acp.stream.Run, id: str, stop: cmd.acp.stream.Stop)
+    -> cmd.acp.stream.Stop needs { cmd.acp.link.Served } {
     if stop == .Cancelled && !run.stopped() {
         cmd.acp.map.change(run.repo, ID, { mut e =>
             let kept: Vec<str> = []

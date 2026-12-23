@@ -85,7 +85,17 @@ pub layer Stage.Bare: Stage {
     fn says(command: str, ok: bool, text: str) {
         props.with { mut p => let _ = p.said.insert(command.clone(), (ok, text.clone())) }
     }
-    fn know(k: Known) { props.with { mut p => p.known.push(k.clone()) } }
+    fn know(k: Known) {
+        props.with { mut p =>
+            for i in 0..p.known.len() {
+                if p.known[i].exactly == k.exactly {
+                    p.known[i] = k.clone()
+                    return
+                }
+            }
+            p.known.push(k.clone())
+        }
+    }
     fn known() -> Vec<Known> { props.with { mut p => p.known.clone() } }
     fn rebuild() { props.with { mut p => p.rebuilt = true } }
     fn rebuilt() -> bool {
@@ -150,7 +160,7 @@ pub fn World.new(env: bp.testenv.Env) -> World needs { bp.Sys, Stage } fails { s
     w
 }
 
-/// Have the stage know the world's repos, as they are now, last.
+/// Have the stage know the world's repos as they are now.
 pub fn World.on_stage(w: World) needs { Stage } {
     Stage.know(Known { under: w.repo.root.clone(), exactly: "/p", repo: w.repo.clone() })
     Stage.know(Known { under: w.chief.root.clone(), exactly: w.chief.root.clone(), repo: w.chief.clone() })
@@ -200,6 +210,32 @@ pub fn World.agy_transcript(w: World, who: str) -> str needs { bp.Sys } {
 
 pub fn World.write_agy(w: World, who: str, steps: [str]) needs { bp.Sys } {
     append(w.agy_transcript(who), steps)
+}
+
+/// Have who be an Antigravity agent.
+pub fn World.agy(mut w: World, who: str) needs { bp.Sys, Stage } {
+    match who {
+        "chief" => {
+            let path = "${w.dir}/cstate/chief.json"
+            let none: Vec<bp.json.Field> = []
+            let rec = try { bp.json.read_obj(path)? ?? none } catch { _ => none }
+            assert !rec.is_empty()
+            bp.json.set(mut rec, "agent", .Str("agy"))
+            assert (try bp.json.write_obj(path, rec)) is .Ok(_)
+        },
+        "c1" => w.coordinator("agent", .Str("agy")),
+        _ => w.task("agent", "\"agy\""),
+    }
+}
+
+/// Set key in the coordinator's entry.
+pub fn World.coordinator(mut w: World, key: str, value: bp.json.Value) needs { bp.Sys, Stage } {
+    if at(.Dict(w.repo.cfg.clone()), "coordinators.0") is .Dict(c) {
+        let now = c.clone()
+        bp.json.set(mut now, key, value.clone())
+        bp.json.set(mut w.repo.cfg, "coordinators", .List([.Dict(now)]))
+    }
+    w.on_stage()
 }
 
 /// Set key in the worker's task to what the JSON text says.
@@ -490,7 +526,8 @@ pub fn Client.prompt(mut c: Client, session: str, text: str) -> i64 needs { bp.S
 
 /// Send what the person typed in the thread.
 pub fn Client.types(mut c: Client, session: str, text: str) -> i64 needs { bp.Sys } {
-    c.request("session/prompt", "{\"sessionId\": \"$session\", \"prompt\": [{\"type\": \"text\", \"text\": ${q(text)}}]}")
+    let block = "{\"type\": \"text\", \"text\": ${q(text)}}"
+    c.request("session/prompt", "{\"sessionId\": \"$session\", \"prompt\": [$block]}")
 }
 
 /// A session attached to who: its ID, and what the attach showed.
@@ -500,4 +537,47 @@ pub fn Client.attached(mut c: Client, who: str) -> (str, Answer) needs { bp.Sys 
     let a = c.answer(id)
     assert a.stop() == "end_turn"
     (sid, a)
+}
+
+/// A step of an Antigravity transcript, with these fields (JSON's text) after its own.
+priv fn agy_step(n: u64, kind: str, status: str, more: str) -> str {
+    let s = "{\"step_index\": $n, \"type\": \"$kind\", \"status\": \"$status\", \"created_at\": \"$AT\", "
+    "$s\"source\": $more}"
+}
+
+pub fn agy_typed(n: u64, text: str) -> str {
+    let content = "<USER_REQUEST>\n$text\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnow\n</ADDITIONAL_METADATA>"
+    agy_step(n, "USER_INPUT", "DONE", "\"USER_EXPLICIT\", \"content\": ${q(content)}")
+}
+
+pub fn agy_said(n: u64, text: str) -> str {
+    agy_step(n, "PLANNER_RESPONSE", "DONE", "\"MODEL\", \"content\": ${q(text)}")
+}
+
+pub fn agy_run(n: u64, command: str) -> str {
+    let args = "{\"CommandLine\": ${q(command)}, \"toolSummary\": \"\"}"
+    let calls = "[{\"name\": \"run_command\", \"args\": $args}]"
+    agy_step(n, "PLANNER_RESPONSE", "DONE", "\"MODEL\", \"tool_calls\": $calls")
+}
+
+pub fn agy_ran(n: u64, out: str) -> str {
+    let content = "Created At: $AT\nCompleted At: $AT\nCommand exited with code 0.\n\nCommand output:\n$out"
+    agy_step(n, "GENERIC", "DONE", "\"MODEL\", \"content\": ${q(content)}")
+}
+
+pub fn agy_cancelled(n: u64) -> str {
+    let content = "Created At: $AT\nCompleted At: $AT\nStep was canceled"
+    agy_step(n, "GENERIC", "CANCELED", "\"MODEL\", \"content\": ${q(content)}")
+}
+
+/// `turn`, as Antigravity writes it.
+pub fn agy_turn(n: u64, opener: str) -> Vec<str> {
+    let t = agy_opening(n, opener)
+    t.push(agy_said(10 * n + 3, "Turn $n done."))
+    t
+}
+
+/// `opening`, as Antigravity writes it.
+pub fn agy_opening(n: u64, opener: str) -> Vec<str> {
+    [agy_typed(10 * n, opener), agy_run(10 * n + 1, "make test-$n"), agy_ran(10 * n + 2, "$n passed")]
 }

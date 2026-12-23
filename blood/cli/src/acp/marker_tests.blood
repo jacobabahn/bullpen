@@ -1,7 +1,9 @@
 namespace cmd.acp.marker
 
 priv fn wrapped(message: str) -> str {
-    "<t3_code_instructions>\n## T3 Code interaction mode: Default\n</t3_code_instructions>\n\n<user_request>\n[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\n$message\n</user_request>"
+    let s = "<t3_code_instructions>\n## T3 Code interaction mode: Default\n</t3_code_instructions>\n\n<user_request>\n"
+    s.push("[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\n")
+    "$s$message\n</user_request>"
 }
 
 test "each marker is read bare or in T3's wrapping" {

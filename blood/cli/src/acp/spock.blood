@@ -57,7 +57,9 @@ priv fn same(a: [bp.json.Field], b: [bp.json.Field]) -> bool {
     true
 }
 
-priv fn number(e: [bp.json.Field], key: str) -> Option<u64> { if bp.json.at(e, key) is .Some(v) { bp.json.as_u64(v) } else { .None } }
+priv fn number(e: [bp.json.Field], key: str) -> Option<u64> {
+    if bp.json.at(e, key) is .Some(v) { bp.json.as_u64(v) } else { .None }
+}
 
 /// A line at the file's end, after the empty state every trace starts with.
 priv fn write(file: str, line: str) needs { bp.Sys } {

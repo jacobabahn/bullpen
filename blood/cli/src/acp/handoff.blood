@@ -185,4 +185,6 @@ priv fn pending(e: [bp.json.Field]) -> Vec<Vec<bp.json.Field>> {
     out
 }
 
-priv fn number(o: [bp.json.Field], key: str) -> u64 { if bp.json.at(o, key) is .Some(v) { bp.json.as_u64(v) ?? 0 } else { 0 } }
+priv fn number(o: [bp.json.Field], key: str) -> u64 {
+    if bp.json.at(o, key) is .Some(v) { bp.json.as_u64(v) ?? 0 } else { 0 }
+}
