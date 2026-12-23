@@ -1,0 +1,86 @@
+/// `cos` and `acos` rounded to the nearest f64, as glibc's (Rust's) are but for about one value in
+/// a thousand. std's are within an ulp or two, and where a curve is cut at an image's edge the solver
+/// (path64.blood) asks whether two sums are equal: a last bit moves the cut, and its pixels.
+namespace draw.skia.nearest
+
+/// A number as the sum of two, the second under half the first's last bit.
+@derive(Copy)
+priv struct Two { hi: f64, lo: f64 }
+
+@inline
+priv fn sum(a: f64, b: f64) -> Two {
+    let s = a + b
+    let v = s - a
+    Two { hi: s, lo: (a - (s - v)) + (b - v) }
+}
+
+@inline
+priv fn product(a: f64, b: f64) -> Two {
+    let split: f64 = 134217729.0
+    let (p, x, y) = (a * b, split * a, split * b)
+    let (ah, bh) = (x - (x - a), y - (y - b))
+    let (al, bl) = (a - ah, b - bh)
+    Two { hi: p, lo: ((ah * bh - p) + ah * bl + al * bh) + al * bl }
+}
+
+priv fn Two.neg(a: Two) -> Two { Two { hi: -a.hi, lo: -a.lo } }
+
+priv fn Two.plus(a: Two, b: Two) -> Two {
+    let s = sum(a.hi, b.hi)
+    let t = sum(a.lo, b.lo)
+    let u = sum(s.hi, s.lo + t.hi)
+    sum(u.hi, u.lo + t.lo)
+}
+
+priv fn Two.times(a: Two, b: Two) -> Two {
+    let p = product(a.hi, b.hi)
+    sum(p.hi, p.lo + (a.hi * b.lo + a.lo * b.hi))
+}
+
+/// Divided by a whole number.
+priv fn Two.over(a: Two, n: f64) -> Two {
+    let q = a.hi / n
+    let p = product(q, n)
+    sum(q, ((a.hi - p.hi) - p.lo + a.lo) / n)
+}
+
+/// 1 - r²/(k(k+1)) (1 - r²/((k+2)(k+3)) (1 - …)): the cosine's series from k = 1, and the sine's
+/// over r from k = 2.
+priv fn series(r2: Two, k: f64) -> Two {
+    let one = Two { hi: 1.0, lo: 0.0 }
+    let s = one
+    let n = k + 26.0
+    while n >= k {
+        let t = r2.times(s).over(n * (n + 1.0))
+        s = one.plus(t.neg())
+        n -= 2.0
+    }
+    s
+}
+
+/// The cosine and sine of an angle of a few turns at most.
+priv fn cos_sin(x: f64) -> (Two, Two) {
+    let k = (x * 0.6366197723675814).round()
+    let a = product(-k, 1.5707963267948966)
+    let b = product(-k, 6.123233995736766e-17)
+    let r = sum(x, a.hi).plus(Two { hi: a.lo, lo: 0.0 }).plus(b)
+    let r2 = r.times(r)
+    let (c, s) = (series(r2, 1.0), r.times(series(r2, 2.0)))
+    match k.to_i64() & 3 {
+        0 => (c, s),
+        1 => (s.neg(), c),
+        2 => (c.neg(), s.neg()),
+        _ => (s, c.neg()),
+    }
+}
+
+pub fn cos(x: f64) -> f64 { cos_sin(x).0.hi }
+
+pub fn acos(x: f64) -> f64 {
+    if !(x.abs() < 1.0) { return x.acos() }
+    // one step of Newton's from std's, which is right to its last bits
+    let t = x.acos()
+    let (c, s) = cos_sin(t)
+    let off = c.plus(Two { hi: -x, lo: 0.0 })
+    t + off.hi / s.hi
+}
