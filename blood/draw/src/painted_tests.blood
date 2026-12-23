@@ -4,7 +4,7 @@ namespace draw.font
 priv fn painted(mut f: Fonts, w: u32, h: u32, dx: f32, dy: f32) -> draw.skia.Pixmap fails { bp.Fail } {
     let pm = draw.skia.Pixmap.new(w, h) ?? { fail bp.said("no image") }
     let x: f32 = 4.0 - dx
-    for (px, base, weight) in [(13.0f32, 20.0f32, Weight.Regular), (21.5f32, 50.0f32, Weight.Semibold), (30.0f32, 90.0f32, Weight.Regular)] {
+    for (px, base, weight) in [(13.0f32, 20.0f32, Weight.Regular), (21.5f32, 50.0f32, Weight.Bold), (30.0f32, 90.0f32, Weight.Regular)] {
         let _ = f.draw(mut pm, "Agile §8: 0→1 “quoted”…", weight, px, x, base - dy, [230, 220, 210, 200])
     }
     pm
