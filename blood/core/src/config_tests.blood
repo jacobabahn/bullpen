@@ -1,0 +1,265 @@
+namespace bp.config
+
+/// What python3 left in a repo's state from before triage, stops and the layers, after
+/// `core.Repo("/nonexistent/proj")`: the files before, and after.
+priv const GLOBAL: str = r#"{"merge": "merge", "max_running": 5, "prefix": "ZZ", "root": "/x"}
+"#
+priv const OLD_CONFIG: str = r#"{"prefix": "XY", "next": 4, "max_running": 3, "merge": "squash", "notify": "needs", "coordinator": {"block": "b1", "session": "s1"}, "board": {"block": "b2", "session": "s1"}, "worker": ["claude", "--permission-mode", "auto"], "custom": 1}
+"#
+priv const NEW_CONFIG: str = r#"{
+  "prefix": "XY",
+  "next": 4,
+  "base": null,
+  "merge": "squash",
+  "push_remote": null,
+  "news": "type",
+  "issues_repo": null,
+  "coordinators": [
+    {
+      "id": "c1",
+      "block": "b1",
+      "session": "s1",
+      "board": {
+        "block": "b2",
+        "session": "s1"
+      }
+    }
+  ],
+  "next_coordinator": 2,
+  "custom": 1,
+  "root": "/nonexistent/proj",
+  "triage_migrated": true,
+  "stops_migrated": true,
+  "layered": true
+}
+"#
+priv const TASKS: [(str, str, str); 6] = [
+    (
+        "XY-1",
+        r#"{"id": "XY-1", "status": "needs", "why": "Failed: boom", "updated": "u"}
+"#,
+        r#"{
+  "id": "XY-1",
+  "status": "triage",
+  "why": "Failed: boom",
+  "updated": "u",
+  "stop": {
+    "by": "worker",
+    "kind": "failed"
+  }
+}
+"#,
+    ),
+    (
+        "XY-2",
+        r#"{"id": "XY-2", "status": "needs", "why": "Needs you (permission): Allow?"}
+"#,
+        r#"{
+  "id": "XY-2",
+  "status": "needs",
+  "why": "Needs you (permission): Allow?",
+  "stop": {
+    "by": "worker",
+    "kind": "prompt"
+  }
+}
+"#,
+    ),
+    (
+        "XY-3",
+        r#"{"id": "XY-3", "status": "needs", "why": "Delete it?", "ask": true, "ask_of": "Ended its turn without saying ready"}
+"#,
+        r#"{
+  "id": "XY-3",
+  "status": "needs",
+  "why": "Delete it?",
+  "ask": true,
+  "stop": {
+    "by": "worker",
+    "kind": "ended"
+  }
+}
+"#,
+    ),
+    (
+        "XY-10",
+        r#"{"id": "XY-10", "status": "working", "why": null}
+"#,
+        r#"{"id": "XY-10", "status": "working", "why": null}
+"#,
+    ),
+    (
+        "XY-4",
+        r#"{"id": "XY-4", "status": "stopped", "why": "Its pane was gone", "stop": {"by": "worker", "kind": "pane_gone"}}
+"#,
+        r#"{"id": "XY-4", "status": "stopped", "why": "Its pane was gone", "stop": {"by": "worker", "kind": "pane_gone"}}
+"#,
+    ),
+    (
+        "XY-5",
+        r#"{"id": "XY-5", "status": "triage", "why": null, "ask_of": "x"}
+"#,
+        r#"{
+  "id": "XY-5",
+  "status": "triage",
+  "why": null
+}
+"#,
+    ),
+]
+
+priv fn write(path: str, text: str) needs { bp.Sys } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.write_text(path, text)?
+}
+
+priv fn failed() -> str needs { bp.Sys } {
+    try {
+        let _ = read_global_file()?
+        ""
+    } catch {
+        bp.Fail.Said { msg } => msg,
+        _ => "",
+    }
+}
+
+priv fn json(text: str) -> bp.json.Value { bp.json.parse(text) ?? .Null }
+
+test "an old repo is migrated as Python migrates it" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        env.global(GLOBAL)?
+        let dir = "${env.state()}/repos/nonexistent-proj"
+        write("$dir/config.json", OLD_CONFIG)?
+        for (id, before, _) in TASKS { write("$dir/tasks/$id.json", before)? }
+        let repo = bp.repo.Repo.new("/nonexistent/proj")?
+        assert std.sys.Fs.read_text("$dir/config.json")? == NEW_CONFIG
+        for (id, _, after) in TASKS { assert std.sys.Fs.read_text("$dir/tasks/$id.json")? == after }
+        for (key, from) in [("merge", "repo"), ("max_running", "global"), ("prefix", "repo"), ("review", "default"),
+            ("base", "default")] {
+            assert config_source(repo, key)? == from
+        }
+        let ids: str = ""
+        for t in repo.tasks()? { ids.push("${bp.json.s(t, "id")} ") }
+        assert ids == "XY-1 XY-2 XY-3 XY-4 XY-5 XY-10 "
+        // a migrated repo isn't migrated again: its tasks are left as they are
+        let t7 = r#"{"id": "XY-7", "status": "needs", "why": "Failed"}"#
+        write("$dir/tasks/XY-7.json", t7)?
+        let _ = bp.repo.Repo.new("/nonexistent/proj")?
+        assert std.sys.Fs.read_text("$dir/tasks/XY-7.json")? == t7
+    }
+}
+
+test "settings layer: defaults, then global, then the repo" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        // the global file can't hold what only a repo has, nor bullpen's own notes
+        env.global(r#"{"merge": "squash", "review_rounds": 4, "prefix": "ZZ", "next": 9, "layered": false}"#)?
+        let dir = "${env.state()}/repos/nonexistent-proj"
+        write("$dir/config.json", r#"{"review_rounds": 1, "prefix": "AB", "layered": true}"#)?
+        let cfg = load_config(dir)?
+        assert bp.json.cloned(cfg, "merge") == .Str("squash") // global over the default
+        assert bp.json.cloned(cfg, "review_rounds") == .Int(1) // the repo's over the global
+        assert bp.json.cloned(cfg, "prefix") == .Str("AB")
+        assert bp.json.cloned(cfg, "next") == .Int(1) // the global's next is ignored
+        assert bp.json.cloned(cfg, "max_running") == .Int(3) // the default
+        assert cfg[0].key == "prefix" // the table's order, the repo's extras after
+        assert cfg[cfg.len() - 1].key == "layered"
+        assert bp.json.dumps_obj(read_global()?) == "{\n  \"merge\": \"squash\",\n  \"review_rounds\": 4\n}"
+        let inherited = inherited_config()?
+        assert bp.json.s(inherited, "merge") == "squash" && bp.json.s(inherited, "prefix") == "BP"
+    }
+}
+
+test "a repo writes only its own settings" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        env.global(r#"{"merge": "squash"}"#)?
+        let repo = bp.repo.Repo.new("/a/b/")?
+        assert repo.dir == "${env.state()}/repos/a-b"
+        assert !bp.exists("${repo.dir}/config.json") // a new repo writes nothing until saved
+        repo.set("review", .Bool(false))
+        repo.set("merge", .Str("rebase"))
+        repo.save()?
+        assert std.sys.Fs.read_text("${repo.dir}/config.json")? == r#"{
+  "prefix": "BP",
+  "next": 1,
+  "base": null,
+  "merge": "rebase",
+  "push_remote": null,
+  "review": false,
+  "news": "type",
+  "issues_repo": null,
+  "coordinators": [],
+  "next_coordinator": 1,
+  "root": "/a/b",
+  "triage_migrated": true,
+  "stops_migrated": true,
+  "layered": true
+}
+"#
+        assert config_source(repo, "merge")? == "repo"
+        repo.unset("merge")?
+        assert repo.cfg_str("merge") == "squash" // the global one again
+        assert config_source(repo, "merge")? == "global"
+        assert config_source(repo, "prefix")? == "default" // written down, but the default
+        repo.set("prefix", .Str("QQ"))
+        assert config_source(repo, "prefix")? == "repo"
+    }
+}
+
+test "the old coordinator becomes c1" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.state()}/repos/nonexistent-proj"
+        write("$dir/config.json",
+            r#"{"coordinator": {"block": "b1", "session": "s1"}, "board": {"block": "b2"}, "layered": true}"#)?
+        let cfg = load_config(dir)?
+        assert !bp.json.has(cfg, "coordinator") && !bp.json.has(cfg, "board")
+        assert bp.json.cloned(cfg, "coordinators") ==
+            json(r#"[{"id": "c1", "block": "b1", "session": "s1", "board": {"block": "b2"}}]"#)
+        assert bp.json.cloned(cfg, "next_coordinator") == .Int(2)
+        // one that has coordinators already keeps them; a board alone goes
+        write("$dir/config.json", r#"{"coordinator": {"block": "b1"}, "coordinators": [{"id": "c3"}], "board": null}"#)?
+        let cfg = load_config(dir)?
+        assert bp.json.cloned(cfg, "coordinators") == json(r#"[{"id": "c3"}]"#)
+        assert bp.json.cloned(cfg, "next_coordinator") == .Int(1)
+        assert !bp.json.has(cfg, "board")
+    }
+}
+
+test "a broken global config says so" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let path = "${env.dir}/config/bullpen/config.json"
+        env.global("[1]")?
+        assert failed() == "$path isn't a JSON object ({...}): fix it, or move it away"
+        env.global("{oops")?
+        assert failed().starts_with("$path doesn't parse (") && failed().ends_with("): fix it, or move it away")
+        std.sys.Fs.remove(path)?
+        assert read_global_file()?.is_empty()
+        std.sys.Fs.make_dir_all(path)?
+        assert failed() == "$path is a folder, not a file: move it away"
+    }
+}
+
+test "old whys say the stop" {
+    for (why, by, kind) in [
+        ("Needs you (permission): Allow?", "worker", "prompt"),
+        ("Reviewer needs you (input)", "reviewer", "prompt"),
+        ("Failed (coordinator didn't resolve it)", "worker", "failed"),
+        ("Reviewer exited without a verdict", "reviewer", "exited"),
+        ("Its pane was gone", "worker", "pane_gone"),
+        ("Couldn't be continued after the usage limit: x", "worker", "limit"),
+        ("Something else", "worker", "other"),
+    ] {
+        assert stop_from_why(.Some("$why")) == .Some(json("{\"by\": \"$by\", \"kind\": \"$kind\"}"))
+    }
+    assert stop_from_why(.None) is .None
+    assert stop_from_why(.Some("")) is .None
+}

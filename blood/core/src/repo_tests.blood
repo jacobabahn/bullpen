@@ -1,0 +1,222 @@
+namespace bp.repo
+
+priv fn obj(text: str) -> Vec<bp.json.Field> {
+    let v = bp.json.parse(text) ?? .Null
+    if bp.json.as_obj(v) is .Some(o) { o.to_vec() } else { [] }
+}
+
+priv fn read(path: str) -> Vec<bp.json.Field> needs { bp.Sys } { readable(path) ?? [] }
+
+priv fn said(e: bp.Fail) -> str { if e is .Said { msg } { msg.clone() } else { "" } }
+
+test "ids, paths and names" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let repo = Repo.new("/home/u/dev/my proj")?
+        assert repo.dir == "${env.state()}/repos/home-u-dev-my_proj"
+        assert repo.name() == "my proj"
+        assert repo.norm("3") == "BP-3"
+        assert repo.norm("ab-3") == "AB-3"
+        bp.json.set(mut repo.cfg, "prefix", .Str("XY"))
+        assert repo.norm("12") == "XY-12"
+        assert repo.task_path("XY-1") == "${repo.dir}/tasks/XY-1.json"
+        assert repo.worktree_dir(obj(r#"{"id": "XY-2"}"#)) == "/home/u/dev/my proj-bullpen/XY-2"
+        let err = try { let _ = repo.task("9")?; "" } catch { e => said(e) }
+        assert err == "no task XY-9 in /home/u/dev/my proj: `bullpen ls --all` lists them"
+        for (given, root) in [("/a//b/./c/", "/a/b/c"), ("/", "/"), ("./x", "./x"), ("x/", "x"), ("/a/../b", "/a/../b")] {
+            assert py_path(given) == root
+        }
+    }
+}
+
+test "save_task stamps it and returns what it was" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let repo = Repo.new("/r")?
+        let t = obj(r#"{"id": "BP-2", "status": "working", "note": "n", "stuck": 1, "auto_wait": true}"#)
+        assert repo.save_task(mut t)?.is_empty()
+        let since = bp.json.s(t, "since").to_owned()
+        assert since.len() == "2026-11-12T21:42:21.123456-06:00".len()
+        assert bp.json.s(t, "updated").len() == "2026-11-12T21:42:21-06:00".len()
+        // a new status: its note, stuck and auto_wait go (note stays as null, where it was)
+        let keys: str = ""
+        for f in t { keys.push("${f.key} ") }
+        assert keys == "id status note updated since "
+        assert bp.json.at(t, "note") is .Some(.Null)
+        assert read(repo.task_path("BP-2")) == t
+        // the same status: its since and note stay
+        bp.json.set(mut t, "note", .Str("still"))
+        bp.json.set(mut t, "stuck", .Int(2))
+        let old = repo.save_task(mut t)?
+        assert bp.json.s(old, "status") == "working"
+        assert bp.json.s(t, "since") == since && bp.json.s(t, "note") == "still"
+        assert bp.json.cloned(t, "stuck") == .Int(2)
+        // a since lost is stamped again
+        let _ = bp.json.remove(mut t, "since")
+        let _ = repo.save_task(mut t)?
+        assert !bp.json.s(t, "since").is_empty()
+        let text = std.sys.Fs.read_text(repo.task_path("BP-2"))?
+        assert text.ends_with("}\n") && text.starts_with("{\n  \"id\": \"BP-2\"")
+        let none = obj(r#"{"status": "x"}"#)
+        assert (try repo.save_task(mut none)) is .Err(_)
+    }
+}
+
+test "tasks come by number" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let repo = Repo.new("/r")?
+        for n in [10u64, 2, 1] {
+            bp.json.write_obj(repo.task_path("BP-$n"), [bp.json.of("id", .Str("BP-$n")), bp.json.of("status", .Str("todo"))])?
+        }
+        let ids: str = ""
+        for t in repo.tasks()? { ids.push("${bp.json.s(t, "id")} ") }
+        assert ids == "BP-1 BP-2 BP-10 "
+        assert bp.json.s(repo.task("bp-10")?, "id") == "BP-10"
+        std.sys.write_text(repo.task_path("BP-3"), "{")?
+        let err = try { let _ = repo.tasks()?; "" } catch { e => said(e) }
+        assert err.contains("BP-3.json doesn't parse (")
+    }
+}
+
+test "the gh program" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let repo = Repo.new("/r")?
+        bp.Env.put("BULLPEN_GH", .None)
+        assert repo.gh() == "gh"
+        bp.json.set(mut repo.cfg, "gh", .Str("/opt/gh"))
+        assert repo.gh() == "/opt/gh"
+        bp.Env.put("BULLPEN_GH", .Some("/env/gh"))
+        assert repo.gh() == "/env/gh"
+    }
+}
+
+/// A git repository in the test's folder, with one commit on branch.
+priv fn git_repo(dir: str, branch: str) -> str needs { bp.Sys } fails { bp.Fail, std.sys.IoError } {
+    let root = "$dir/proj"
+    std.sys.Fs.make_dir_all(root)?
+    let steps: Vec<Vec<str>> = [["init", "-q", "-b", "$branch"], ["commit", "-q", "--allow-empty", "-m", "first"]]
+    for args in steps {
+        let all: Vec<str> = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+        for a in args { all.push(a.clone()) }
+        let _ = bp.proc.git(root, all, true)?
+    }
+    root
+}
+
+test "base and origin come from git" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let root = git_repo(env.dir, "trunk")?
+        let canon = std.sys.Fs.resolve(root)?
+        assert repo_root_of(root)? == canon
+        assert repo_root_of("$root/.git")? == canon
+        let err = try { repo_root_of("/")? } catch { e => said(e) }
+        assert err == "not in a git repository"
+        let repo = Repo.new(root)?
+        assert !repo.has_origin()?
+        assert repo.base()? == "trunk"
+        bp.json.set(mut repo.cfg, "base", .Str("dev"))
+        assert repo.base()? == "dev"
+    }
+}
+
+test "panes are indexed by block" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let repo = Repo.new("/r")?
+        repo.save()?
+        index_block("blk/1", repo, "worker")?
+        let idx = "${env.state()}/blocks/blk_1.json"
+        assert std.sys.Fs.read_text(idx)? == "{\n  \"repo\": \"/r\",\n  \"role\": \"worker\",\n  \"stuck_after\": 20\n}\n"
+        assert bp.is_dir("${env.state()}/doing")
+        bp.json.set(mut repo.cfg, "stuck_after", .Int(5))
+        reindex(repo)?
+        assert bp.json.cloned(read(idx), "stuck_after") == .Int(5)
+        note_process("blk/1", 42, "then")?
+        assert bp.json.cloned(read(idx), "pid") == .Int(42)
+        mark_compacting("blk/1", true)?
+        let o = read(idx)
+        assert o[o.len() - 1].key == "compacting"
+        mark_compacting("blk/1", false)?
+        assert !bp.json.has(read(idx), "compacting")
+        mark_compacting("nope", true)? // an unknown pane: nothing
+        assert !bp.exists("${env.state()}/blocks/nope.json")
+        let .Some((found, role)) = lookup_block(.Some("blk/1"))? else { assert false; return }
+        assert found.root == "/r" && role == "worker"
+        assert lookup_block(.Some("other"))? is .None
+        assert lookup_block(.None)? is .None
+        index_unowned("blk/9", "chief")?
+        assert bp.json.s(read("${env.state()}/blocks/blk_9.json"), "role") == "chief"
+        assert lookup_block(.Some("blk/9"))? is .None
+        assert find_repo(.Some("blk/1"))?.root == "/r"
+        std.sys.write_text("${env.state()}/doing/blk_1.json", "{}")?
+        unindex_block("blk/1")?
+        unindex_block("blk/1")? // gone already: fine
+        assert !bp.exists(idx) && !bp.exists("${env.state()}/doing/blk_1.json")
+    }
+}
+
+test "find_repo falls back to the latest coordinator" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let a = Repo.new("/ra")?
+        a.cfg = bp.config.over(a.cfg, obj(r#"{"coordinators": [{"id": "c1", "block": "ba"}]}"#))
+        a.save()?
+        let b = Repo.new("/rb")?
+        b.cfg = bp.config.over(b.cfg, obj(r#"{"coordinators": [{"id": "c1", "block": null}, {"id": "c2", "block": "bb"}]}"#))
+        b.save()?
+        index_block("ba", a, "coordinator")?
+        std.time.sleep(std.time.millis(20))
+        index_block("bb", b, "coordinator")?
+        // the tests run in this checkout, which has no bullpen state in the test's folder
+        assert find_repo(.None)?.root == "/rb"
+        std.sys.Fs.remove_tree("${env.state()}/blocks")?
+        let err = try { find_repo(.None)?.root.clone() } catch { e => said(e) }
+        assert err == "no bullpen here: run `bullpen up` in a repository first"
+    }
+}
+
+test "a pane that coordinates several repositories asks which" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        for root in ["/x/ra", "/x/rb"] {
+            let r = Repo.new(root)?
+            r.cfg = bp.config.over(r.cfg, obj(r#"{"coordinators": [{"id": "c1", "block": "b"}]}"#))
+            r.save()?
+            index_block("b", r, "coordinator")?
+        }
+        assert repos_of("b")?.len() == 2
+        let err = try { find_repo(.Some("b"))?.root.clone() } catch { e => said(e) }
+        assert err == "this pane coordinates 2 repositories (ra, rb), and this folder is in none of them: give the one you mean, --repo /x/ra or --repo /x/rb"
+        assert find_repo_from_afar("b")?.root == "/x/rb"
+    }
+}
+
+test "known repos are those still checked out" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let here = git_repo(env.dir, "main")?
+        let r = Repo.new(here)?
+        r.save()?
+        let gone = Repo.new("/gone/repo")?
+        gone.save()?
+        std.sys.Fs.make_dir_all("${env.state()}/repos/broken")?
+        std.sys.write_text("${env.state()}/repos/broken/config.json", "{")?
+        let known = known_repos()?
+        assert known.len() == 1 && known[0].root == here
+        let .Some(named) = known_named("PROJ")? else { assert false; return }
+        assert named.root == here
+        assert known_named("repo")? is .None
+    }
+}
