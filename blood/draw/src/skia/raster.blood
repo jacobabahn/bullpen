@@ -1,0 +1,397 @@
+/// Filling a path smoothed at its edges (tiny-skia's blitter.rs, alpha_runs.rs, scan/path.rs and
+/// scan/path_aa.rs): each pixel's coverage from sixteen samples, four rows of four, walking the
+/// path's edges down, and a colour laid on by it. The arithmetic is its 16-bit pipeline's
+/// (pipeline/lowp.rs): `(v + 255) >> 8` for a division by 255.
+namespace draw.skia.raster
+
+/// What's drawn on, and with what colour: a mask's bytes, or an image's pixels, from `base` on,
+/// `stride` of them a row, `w` by `h` of them.
+pub struct Canvas {
+    pub data: Vec<u8>
+    pub base: u64
+    pub stride: u64
+    pub w: u32
+    pub h: u32
+    pub is_mask: bool
+    /// the colour is opaque: what's covered whole is it alone
+    pub opaque: bool
+    /// the colour premultiplied, red in the low byte
+    pub src: u32
+}
+
+const LANES: u32 = 0x00ff_00ff
+
+/// `v / 255` of the two 16-bit lanes of v, each byte times byte.
+@inline priv fn div255(v: u32) -> u32 { (v + LANES) >> 8 & LANES }
+
+/// Each byte of p times c, over 255.
+@inline
+priv fn scale(p: u32, c: u32) -> u32 { div255((p & LANES) * c) | div255((p >> 8 & LANES) * c) << 8 }
+
+/// s over d (both premultiplied).
+@inline pub fn over(s: u32, d: u32) -> u32 { s + scale(d, 255 - (s >> 24)) }
+
+/// From d to s, by c.
+@inline
+priv fn lerp(d: u32, s: u32, c: u32) -> u32 {
+    let i = 255 - c
+    div255((d & LANES) * i + (s & LANES) * c) | div255((d >> 8 & LANES) * i + (s >> 8 & LANES) * c) << 8
+}
+
+@inline
+priv fn Canvas.at(c: Canvas, x: u32, y: u32) -> u64 { c.base + y.to_u64() * c.stride + x.to_u64() }
+
+/// `n` pixels from (x, y) covered whole.
+pub fn Canvas.blit_h(mut c: Canvas, x: u32, y: u32, n: u32) {
+    let i = c.at(x, y)
+    let to = i + n.to_u64()
+    if c.is_mask {
+        let row = c.data.slice_mut(i, to)
+        row.fill(255)
+        return
+    }
+    let src = c.src
+    let row = c.data.slice_mut(i * 4, to * 4)
+    if c.opaque {
+        for k in 0..row.len() / 4 { std.bytes.store_u32_le_slice(mut row, k * 4, src) }
+    } else {
+        for k in 0..row.len() / 4 {
+            let d = std.bytes.load_u32_le(row, k * 4)
+            std.bytes.store_u32_le_slice(mut row, k * 4, over(src, d))
+        }
+    }
+}
+
+/// `n` pixels from (x, y) covered by `a` of 255.
+pub fn Canvas.blit_a(mut c: Canvas, x: u32, y: u32, n: u32, a: u8) {
+    if n == 0 { return }
+    let i = c.at(x, y)
+    let to = i + n.to_u64()
+    let cov = a.to_u32()
+    if c.is_mask {
+        let row = c.data.slice_mut(i, to)
+        for b in mut row { b = ((b.to_u32() * (255 - cov) + 255 * cov + 255) >> 8).to_u8() }
+        return
+    }
+    let src = c.src
+    let row = c.data.slice_mut(i * 4, to * 4)
+    if c.opaque {
+        for k in 0..row.len() / 4 {
+            let d = std.bytes.load_u32_le(row, k * 4)
+            std.bytes.store_u32_le_slice(mut row, k * 4, lerp(d, src, cov))
+        }
+    } else {
+        let s = scale(src, cov)
+        for k in 0..row.len() / 4 {
+            let d = std.bytes.load_u32_le(row, k * 4)
+            std.bytes.store_u32_le_slice(mut row, k * 4, over(s, d))
+        }
+    }
+}
+
+/// `n` pixels down from (x, y) covered by `a`.
+pub fn Canvas.blit_v(mut c: Canvas, x: u32, y: u32, n: u32, a: u8) {
+    for k in 0..n { c.blit_a(x, y + k, 1, a) }
+}
+
+pub fn Canvas.blit_rect(mut c: Canvas, x: u32, y: u32, w: u32, h: u32) {
+    for k in 0..h { c.blit_h(x, y + k, w) }
+}
+
+// Runs: a row of coverage, each of its values and how far it goes, at the run's first pixel (0:
+// the end).
+
+const SHIFT: u32 = 2
+const SCALE: u32 = 4
+const MASK: u32 = 3
+
+/// The row being sampled: what the samples cover so far of its pixels, laid on the canvas once
+/// it's whole (`SuperBlitter`).
+priv struct Sampler {
+    curr_iy: i32
+    width: u32
+    left: u32
+    super_left: u32
+    curr_y: i32
+    top: i32
+    runs: Vec<u16>
+    alpha: Vec<u8>
+    offset_x: u64
+}
+
+priv fn reset(mut s: Sampler) {
+    s.runs[0] = s.width.to_u16()
+    s.runs[s.width.to_u64()] = 0
+    s.alpha[0] = 0
+}
+
+/// Lay the row on the canvas.
+priv fn flush(mut s: Sampler, mut c: Canvas) {
+    if s.curr_iy < s.top { return }
+    let first = s.runs[0].to_u64()
+    if first != 0 && !(s.alpha[0] == 0 && s.runs[first] == 0) {
+        let y = s.curr_iy.to_u32()
+        let x = s.left
+        let i: u64 = 0
+        while s.runs[i] != 0 {
+            let n = s.runs[i].to_u32()
+            let a = s.alpha[i]
+            if a == 255 {
+                c.blit_h(x, y, n)
+            } else if a != 0 {
+                c.blit_a(x, y, n, a)
+            }
+            x += n
+            i += n.to_u64()
+        }
+        reset(mut s)
+        s.offset_x = 0
+    }
+    s.curr_iy = s.top - 1
+}
+
+/// Make a run start at `from + x` and at `from + x + count`.
+priv fn break_run(mut runs: [u16], mut alpha: [u8], from: u64, x: u64, count: u64) {
+    split_at(mut runs, mut alpha, from, x)
+    split_at(mut runs, mut alpha, from + x, count)
+}
+
+@inline
+priv fn split_at(mut runs: [u16], mut alpha: [u8], from: u64, x: u64) {
+    let at = from
+    let x = x
+    while x > 0 {
+        let n = runs[at].to_u64()
+        if x < n {
+            alpha[at + x] = alpha[at]
+            runs[at] = x.to_u16()
+            runs[at + x] = (n - x).to_u16()
+            return
+        }
+        at += n
+        x -= n
+    }
+}
+
+/// 0 to 255 of 0 to 256.
+@inline priv fn catch_overflow(a: u32) -> u8 { (a - (a >> 8)).to_u8() }
+
+/// Add a span to the row: one pixel from `x` by start_alpha (when it isn't 0), `middle` by
+/// max_value, one by stop_alpha. Returns the offset for the next span of the same row.
+@overflow(wrap)
+priv fn add(mut s: Sampler, x: u32, start_alpha: u8, middle: u64, stop_alpha: u8, max_value: u8) {
+    let runs = s.runs.slice_mut(0, s.runs.len())
+    let alpha = s.alpha.slice_mut(0, s.alpha.len())
+    let at = s.offset_x
+    let last = at
+    let x = x.to_u64() - at
+    if start_alpha != 0 {
+        break_run(mut runs, mut alpha, at, x, 1)
+        at += x
+        alpha[at] = catch_overflow(alpha[at].to_u32() + start_alpha.to_u32())
+        at += 1
+        x = 0
+    }
+    if middle != 0 {
+        break_run(mut runs, mut alpha, at, x, middle)
+        at += x
+        x = 0
+        let left = middle
+        while left != 0 {
+            alpha[at] = catch_overflow(alpha[at].to_u32() + max_value.to_u32())
+            let n = runs[at].to_u64()
+            at += n
+            left -= n
+        }
+        last = at
+    }
+    if stop_alpha != 0 {
+        break_run(mut runs, mut alpha, at, x, 1)
+        at += x
+        alpha[at] += stop_alpha
+        last = at
+    }
+    s.offset_x = last
+}
+
+/// A run of samples: `width` of them from (x, y), in samples.
+@overflow(wrap)
+priv fn sample_h(mut s: Sampler, mut c: Canvas, x: u32, y: u32, width: u32) {
+    let iy = (y >> SHIFT).to_i32()
+    let x = x
+    let width = width
+    // a cubic can go a little beyond its bounds
+    if x >= s.super_left {
+        x -= s.super_left
+    } else {
+        width = x + width
+        x = 0
+    }
+    if s.curr_y != y.to_i32() {
+        s.offset_x = 0
+        s.curr_y = y.to_i32()
+    }
+    if iy != s.curr_iy {
+        flush(mut s, mut c)
+        s.curr_iy = iy
+    }
+    let stop = x + width
+    let fb = x & MASK
+    let fe = stop & MASK
+    let n = (stop.to_i32() >> 2) - (x.to_i32() >> 2) - 1
+    if n < 0 {
+        fb = fe - fb
+        n = 0
+        fe = 0
+    } else if fb == 0 {
+        n += 1
+    } else {
+        fb = SCALE - fb
+    }
+    let max_value = 64 - (((y & MASK) + 1) >> SHIFT)
+    add(mut s, x >> SHIFT, (fb << 4).to_u8(), n.to_u64(), (fe << 4).to_u8(), max_value.to_u8())
+}
+
+/// Fill the path on the canvas, cut to it.
+pub fn fill_path(mut c: Canvas, path: draw.skia.Path) {
+    let clip = draw.skia.IntRect { x: 0, y: 0, w: c.w, h: c.h }
+    let b = path.bounds
+    let r = draw.skia.Rect.from_ltrb(b.left.floor(), b.top.floor(), b.right.ceil(), b.bottom.ceil())
+    let .Some(r) = r else { return }
+    let .Some(ir) = r.round_out() else { return }
+    let .Some(sect) = ir.intersect(clip) else { return }
+    let contained = clip.contains(ir)
+    let edges = draw.skia.edge.build_edges(path, if contained { .None } else { .Some(clip) }, SHIFT.to_i32())
+    let .Some(edges) = edges else { return }
+    edges.sort_by { a, b =>
+        if a.first_y == b.first_y { a.x.cmp(b.x) } else { a.first_y.cmp(b.first_y) }
+    }
+    let list: Vec<draw.skia.edge.Edge> = Vec.with_capacity(edges.len() + 2)
+    list.push(draw.skia.edge.Edge { next: 1, x: -2147483648, first_y: -2147483648 })
+    let i: u32 = 1
+    for e in edges {
+        list.push(draw.skia.edge.Edge { prev: i - 1, next: i + 1, ..e })
+        i += 1
+    }
+    list.push(draw.skia.edge.Edge { prev: i - 1, first_y: 2147483647 })
+
+    let start_y = ir.y << 2
+    let stop_y = ir.bottom() << 2
+    if !contained {
+        start_y = std.num.max(start_y, 0)
+        stop_y = std.num.min(stop_y, c.h.to_i32() << 2)
+    }
+    if start_y < 0 || stop_y < 0 { return }
+    let n = sect.w.to_u64() + 1
+    let s = Sampler {
+        curr_iy: sect.y - 1, width: sect.w, left: sect.x.to_u32(), super_left: sect.x.to_u32() << SHIFT,
+        curr_y: (sect.y << 2) - 1, top: sect.y, runs: Vec.filled(n, 0), alpha: Vec.filled(n, 0), offset_x: 0,
+    }
+    reset(mut s)
+    walk_edges(mut list, mut s, mut c, start_y, stop_y, c.w << SHIFT)
+    flush(mut s, mut c)
+}
+
+@overflow(wrap)
+priv fn walk_edges(
+    mut edges: [draw.skia.edge.Edge], mut s: Sampler, mut c: Canvas, start_y: i32, stop_y: i32, right_clip: u32,
+) {
+    let y = start_y
+    loop {
+        let w: i32 = 0
+        let left: u32 = 0
+        let prev_x = edges[0].x
+        let i = edges[0].next.to_u64()
+        while edges[i].first_y <= y {
+            let x = ((edges[i].x + 32768) >> 16).to_u32()
+            if w == 0 { left = x }
+            w += edges[i].winding
+            if w == 0 && x != left { sample_h(mut s, mut c, left, y.to_u32(), x - left) }
+            let next = edges[i].next.to_u64()
+            let on = true
+            if edges[i].last_y == y {
+                on = match edges[i].kind {
+                    .Line => false,
+                    .Quad => edges[i].curve_count > 0 && draw.skia.edge.Edge.update(mut edges[i]),
+                    .Cubic => edges[i].curve_count < 0 && draw.skia.edge.Edge.update(mut edges[i]),
+                }
+            } else {
+                edges[i].x += edges[i].dx
+            }
+            if !on {
+                remove_edge(mut edges, i)
+            } else if edges[i].x < prev_x {
+                backward_insert_edge(mut edges, i)
+            } else {
+                prev_x = edges[i].x
+            }
+            i = next
+        }
+        // was the right edge cut away?
+        if w != 0 && right_clip != left { sample_h(mut s, mut c, left, y.to_u32(), right_clip - left) }
+        y += 1
+        if y >= stop_y { return }
+        insert_new_edges(mut edges, i, y)
+    }
+}
+
+@inline
+priv fn remove_edge(mut edges: [draw.skia.edge.Edge], i: u64) {
+    let prev = edges[i].prev
+    let next = edges[i].next
+    edges[prev.to_u64()].next = next
+    edges[next.to_u64()].prev = prev
+}
+
+@inline
+priv fn insert_edge_after(mut edges: [draw.skia.edge.Edge], i: u64, after: u64) {
+    let next = edges[after].next
+    edges[i].prev = after.to_u32()
+    edges[i].next = next
+    edges[next.to_u64()].prev = i.to_u32()
+    edges[after].next = i.to_u32()
+}
+
+/// Move an edge back to its place by x.
+priv fn backward_insert_edge(mut edges: [draw.skia.edge.Edge], i: u64) {
+    let x = edges[i].x
+    let prev = edges[i].prev.to_u64()
+    while prev != 0 && edges[prev].x > x { prev = edges[prev].prev.to_u64() }
+    if edges[prev].next.to_u64() != i {
+        remove_edge(mut edges, i)
+        insert_edge_after(mut edges, i, prev)
+    }
+}
+
+/// Put the edges that start on this row among those there, by x.
+priv fn insert_new_edges(mut edges: [draw.skia.edge.Edge], first: u64, y: i32) {
+    if edges[first].first_y != y { return }
+    let start = edges[first].prev.to_u64()
+    if edges[start].x <= edges[first].x { return }
+    let x = edges[first].x
+    while edges[start].prev != draw.skia.edge.NONE {
+        start = edges[start].prev.to_u64()
+        if edges[start].x <= x { break }
+    }
+    let i = first
+    loop {
+        let next = edges[i].next.to_u64()
+        let keep = false
+        loop {
+            let after = edges[start].next.to_u64()
+            if after == i {
+                keep = true
+                break
+            }
+            if edges[after].x >= edges[i].x { break }
+            start = after
+        }
+        if !keep {
+            remove_edge(mut edges, i)
+            insert_edge_after(mut edges, i, start)
+        }
+        start = i
+        i = next
+        if edges[i].first_y != y { return }
+    }
+}

@@ -54,22 +54,144 @@ pub fn Pixmap.clone_rect(pm: Pixmap, r: IntRect) -> Option<Pixmap> {
 
 /// Lay `src` on it with its top left at (x, y), over what's there; what falls outside is cut off.
 pub fn Pixmap.draw_pixmap(mut pm: Pixmap, x: i32, y: i32, src: Pixmap) {
-    bp.todo("draw.skia.Pixmap.draw_pixmap")
+    let x0 = std.num.max(x, 0).to_i64()
+    let x1 = std.num.min(x.to_i64() + src.w.to_i64(), pm.w.to_i64())
+    let y0 = std.num.max(y, 0).to_i64()
+    let y1 = std.num.min(y.to_i64() + src.h.to_i64(), pm.h.to_i64())
+    if x0 >= x1 || y0 >= y1 { return }
+    let n = (x1 - x0).to_u64() * 4
+    for k in y0..y1 {
+        let to = (k * pm.w.to_i64() + x0).to_u64() * 4
+        let from = ((k - y.to_i64()) * src.w.to_i64() + x0 - x.to_i64()).to_u64() * 4
+        let row = pm.data.slice_mut(to, to + n)
+        lay(mut row, src.data.view_of()[from..from + n])
+    }
 }
+
+/// A row of pixels over another, in floats as tiny-skia lays a pattern.
+priv fn lay(mut row: [u8], src: [u8]) {
+    for i in 0..row.len() / 4 {
+        let s = std.bytes.load_u32_le(src, i * 4)
+        if s >= 0xff00_0000 {
+            std.bytes.store_u32_le_slice(mut row, i * 4, s)
+        } else if s != 0 {
+            let inv = 1.0 - (s >> 24).to_f32() * UNIT
+            for k in i * 4..i * 4 + 4 {
+                let v = row[k].to_f32() * UNIT * inv + src[k].to_f32() * UNIT
+                row[k] = (v.min(1.0) * 255.0).round_ties_even().to_u8()
+            }
+        }
+    }
+}
+
+const UNIT: f32 = 1.0 / 255.0
+
+/// The most pixels a side drawn at once: past it, sixteenths of a pixel don't fit the fixed point,
+/// so a larger image is drawn as tiles.
+const TILE: u32 = 8191
 
 /// Fill a path moved by (dx, dy) with a colour, smoothed at its edges.
 pub fn Pixmap.fill_path(mut pm: Pixmap, path: Path, paint: Paint, dx: f32, dy: f32) {
-    bp.todo("draw.skia.Pixmap.fill_path")
+    let c = canvas(mut pm, paint, 1.0)
+    fill_on(mut c, path, dx, dy)
+    pm.data = c.data
 }
 
 /// Stroke a path moved by (dx, dy). A stroke a pixel wide or less is a hairline, fainter the
 /// thinner it is.
 pub fn Pixmap.stroke_path(mut pm: Pixmap, path: Path, paint: Paint, stroke: Stroke, dx: f32, dy: f32) {
-    bp.todo("draw.skia.Pixmap.stroke_path")
+    if stroke.width < 0.0 { return }
+    if stroke.width > 1.0 {
+        let .Some(outline) = draw.skia.stroker.stroke(path, stroke, 1.0) else { return }
+        pm.fill_path(outline, paint, dx, dy)
+        return
+    }
+    let coverage = if stroke.width == 0.0 { 1.0 } else { stroke.width }
+    let opacity: f32 = 1.0
+    if coverage != 1.0 { opacity = ((255 * (coverage * 256.0).to_i32()) >> 8).to_f32() / 255.0 }
+    let .Some(p) = path.clone().moved(dx, dy) else { return }
+    let c = canvas(mut pm, paint, opacity)
+    let (w, h) = (c.w, c.h)
+    each_tile(mut c, p, w, h, true, stroke.line_cap)
+    pm.data = c.data
 }
 
 /// Fill a rectangle, smoothed at its edges.
-pub fn Pixmap.fill_rect(mut pm: Pixmap, r: Rect, paint: Paint) { bp.todo("draw.skia.Pixmap.fill_rect") }
+pub fn Pixmap.fill_rect(mut pm: Pixmap, r: Rect, paint: Paint) {
+    if pm.w > TILE || pm.h > TILE {
+        let b = PathBuilder.with_capacity(5, 4)
+        b.move_to(r.left, r.top)
+        b.line_to(r.right, r.top)
+        b.line_to(r.right, r.bottom)
+        b.line_to(r.left, r.bottom)
+        b.close()
+        let .Some(p) = b.finish() else { return }
+        pm.fill_path(p, paint, 0.0, 0.0)
+        return
+    }
+    let c = canvas(mut pm, paint, 1.0)
+    draw.skia.hairline.fill_rect(mut c, r)
+    pm.data = c.data
+}
+
+/// The image to draw on, taken out of `pm`: put its data back after.
+priv fn canvas(mut pm: Pixmap, paint: Paint, opacity: f32) -> draw.skia.raster.Canvas {
+    let c = paint.color
+    let a = c[3].to_f32() / 255.0
+    if opacity != 1.0 { a = a * opacity }
+    let src: u32 = 0
+    for k in 0u32..3 { src |= part(c[k.to_u64()], a).to_u32() << (k * 8) }
+    src |= (a * 255.0 + 0.5).to_u8().to_u32() << 24
+    draw.skia.raster.Canvas {
+        data: std.mem.take(mut pm.data), base: 0, stride: pm.w.to_u64(), w: pm.w, h: pm.h, is_mask: false,
+        opaque: a == 1.0, src,
+    }
+}
+
+/// Fill a path moved by (dx, dy) on the canvas, by tiles when it's large.
+priv fn fill_on(mut c: draw.skia.raster.Canvas, path: Path, dx: f32, dy: f32) {
+    if dx == 0.0 && dy == 0.0 && c.w <= TILE && c.h <= TILE {
+        if fillable(path) { draw.skia.raster.fill_path(mut c, path) }
+        return
+    }
+    let .Some(p) = path.clone().moved(dx, dy) else { return }
+    if !fillable(p) { return }
+    let (w, h) = (c.w, c.h)
+    each_tile(mut c, p, w, h, false, .Butt)
+}
+
+/// Is the path neither level nor upright, nor so far off that its sums aren't finite?
+priv fn fillable(path: Path) -> bool {
+    let b = path.bounds
+    let near: f32 = 1.0 / 4096.0
+    if b.width().abs() <= near || b.height().abs() <= near { return false }
+    let max = std.f32.MAX * 0.25
+    b.left >= -max && b.top >= -max && b.right <= max && b.bottom <= max
+}
+
+/// Fill or stroke a path on each tile of a canvas `w` by `h`.
+priv fn each_tile(mut c: draw.skia.raster.Canvas, move path: Path, w: u32, h: u32, stroked: bool, cap: LineCap) {
+    let p = path
+    let y: u32 = 0
+    while y < h {
+        let x: u32 = 0
+        while x < w {
+            let .Some(there) = p.moved(-(x.to_f32()), -(y.to_f32())) else { return }
+            c.base = y.to_u64() * c.stride + x.to_u64()
+            c.w = std.num.min(w - x, TILE)
+            c.h = std.num.min(h - y, TILE)
+            if stroked {
+                draw.skia.hairline.stroke_path(mut c, there, cap)
+            } else {
+                draw.skia.raster.fill_path(mut c, there)
+            }
+            let .Some(back) = there.moved(x.to_f32(), y.to_f32()) else { return }
+            p = back
+            x += TILE
+        }
+        y += TILE
+    }
+}
 
 /// How much of each pixel is covered, 0 to 255.
 pub struct Mask {
@@ -84,7 +206,14 @@ pub fn Mask.new(w: u32, h: u32) -> Option<Mask> {
 }
 
 /// Fill a path moved by (dx, dy), smoothed at its edges.
-pub fn Mask.fill_path(mut m: Mask, path: Path, dx: f32, dy: f32) { bp.todo("draw.skia.Mask.fill_path") }
+pub fn Mask.fill_path(mut m: Mask, path: Path, dx: f32, dy: f32) {
+    let c = draw.skia.raster.Canvas {
+        data: std.mem.take(mut m.data), base: 0, stride: m.w.to_u64(), w: m.w, h: m.h, is_mask: true, opaque: true,
+        src: 0xffff_ffff,
+    }
+    fill_on(mut c, path, dx, dy)
+    m.data = c.data
+}
 
 /// A straight colour premultiplied as tiny-skia does it (`Color::premultiply().to_color_u8()`).
 pub fn premultiplied(c: [u8; 4]) -> [u8; 4] {
