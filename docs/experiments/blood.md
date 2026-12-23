@@ -143,4 +143,55 @@ at the end), from copies of the programs. Every command's output and every pixel
 - **Large states gain most**: 1000 tasks are read and drawn in half to two thirds of the time.
 - **Behind the Rust**: memory where there's little to hold (a command 3 to 4 MB more at its peak,
   the text board 1.9 MB, the web server 1.7 MB), and image keys send 4% more bytes.
+- **The web server under a full load** is what the table can't say: its client is Python, and is
+  the limit. With a client in C and 1000 tasks, Rust answers 117,000 task lists a second and Blood
+  34,000: Blood serves from one core and Rust from about five. A request takes 30.0 µs of CPU in
+  Blood and 47.5 µs in Rust.
 - **Not measured**: macOS, and an open chat's idle CPU on the web.
+
+## Four design gains, in both
+
+None of these is the language's: each is made in the Rust and in the Blood (28cb85b0), so that the
+two can be told apart.
+
+1. **Closed tasks aren't read** by `ls`, `show`, `repos` and completions: `closed.index` holds what
+   they ask of one, while its file is as it was (`core/src/closed.rs`).
+2. **git is asked less**: which repository a folder is in and whether a branch is on origin are read
+   from its files when they're plain (`core/src/git_files.rs`), and `show` asks for one merge fewer.
+3. **A key's image** is compressed at zlib level 3, not 6, and its rows are filtered more cheaply.
+   Blood also stopped making a table again for every image, which was its port's own waste.
+4. **People run the program itself**, not `bin/bullpen`, a shell script, first.
+
+All four side by side, 100 runs of each command, load 1.1 at the start and 1.5 at the end; `rust`
+and `blood` are the two of the tables above, by `bin/bullpen`. Output and pixels were the same.
+Every case is in `bench/results/four-28cb85b0.json`.
+
+| | Rust | Blood | Rust, with the four | Blood, with the four | both gains |
+|---|---|---|---|---|---|
+| start-up (_nop) | 2.44 ms | 2.04 ms | 1.69 ms | 1.45 ms | 1.7× |
+| ls | 4.73 ms | 3.61 ms | 2.04 ms | 1.80 ms | 2.6× |
+| show BP-5 | 9.25 ms | 8.50 ms | 5.23 ms | 4.75 ms | 1.9× |
+| config | 4.53 ms | 3.42 ms | 2.19 ms | 1.66 ms | 2.7× |
+| news | 3.56 ms | 3.27 ms | 1.54 ms | 1.35 ms | 2.6× |
+| check | 11.3 ms | 10.6 ms | 9.14 ms | 8.96 ms | 1.3× |
+| add (writes) | 12.2 ms | 11.3 ms | 7.59 ms | 6.87 ms | 1.8× |
+| ls, 1000 tasks | 23.0 ms | 12.5 ms | 7.39 ms | 4.75 ms | 4.9× |
+| ls --all --json, 1000 tasks | 21.3 ms | 12.9 ms | 19.1 ms | 10.6 ms | 2.0× |
+| repos --json, 9 repos | 35.5 ms | 20.3 ms | 13.7 ms | 8.71 ms | 4.1× |
+| stats, 1000 tasks | 27.3 ms | 17.8 ms | 25.4 ms | 15.8 ms | 1.7× |
+| image, small: a key | 12.2 ms | 11.2 ms | 11.8 ms | 5.28 ms | 2.3× |
+| image, small: first frame | 227 ms | 177 ms | 215 ms | 149 ms | 1.5× |
+| image, large: a key | 24.7 ms | 14.7 ms | 23.0 ms | 13.1 ms | 1.9× |
+| image, large: first frame | 249 ms | 185 ms | 235 ms | 157 ms | 1.6× |
+| image: bytes a key | 25.8 KB | 26.8 KB | 26.6 KB | 29.4 KB | 0.88× |
+
+- **The command line gains more from the design than from the language**: with 1000 tasks `ls` is
+  3.1 times as fast by the four alone, 1.8 by Blood alone, 4.9 by both.
+- **An image key gains in Blood, hardly in Rust** (4 to 7%, within what a key's time varies by).
+- **The text board and the web server** have nothing of the four, and differ by noise. With 1000
+  tasks the run above has Blood with the four behind Blood without: a text key 0.89 ms against
+  0.74, web requests 7,451 a second against 10,095. Three runs more have the key within 0.01 ms, and
+  requests at 7,279, 7,933 and 7,276 with the four against 7,573, 7,243 and 7,045 without. Rust's
+  were 8,700, 7,667 and 8,845: ahead of Blood without the four in all three.
+- **Level 1** encodes four times as fast as 3 and sends about half as much again: worth it only on
+  a fast local network, so it isn't used.
