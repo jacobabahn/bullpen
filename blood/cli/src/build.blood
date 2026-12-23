@@ -279,8 +279,7 @@ priv fn lock_build(wait: bool) -> Option<bp.lock.Held> needs { bp.Sys } fails { 
 priv fn mark(fd: i32, pid: u32) needs { bp.Sys } fails { bp.Fail } {
     let held = bp.lock.known(fd)
     let put: Result<(), std.sys.IoError> = try held.put("$pid\n")
-    let raw = bp.lock.number(move held)
-    let _ = raw
+    let _ = bp.lock.number(move held) // still held: whoever gave the number lets go of it
     if put is .Err(e) { fail bp.io(e) }
 }
 
@@ -291,7 +290,7 @@ pub fn holder() -> Option<i32> needs { bp.Sys } {
     let n = std.num.parse_i64(bp.text.strip(given)) ?? { return .None }
     if n <= 0 || n > 2147483647 { return .None }
     let pid = n.to_i32()
-    // SAFETY: signal 0 only asks whether the process is there
+    // signal 0 only asks whether the process is there
     let alive: Result<(), std.os.Errno> = try std.sys.Process.kill(pid.to_u64(), 0)
     if alive is .Ok(_) { .Some(pid) } else { .None }
 }
@@ -316,38 +315,10 @@ priv fn wait_for_build() -> bp.lock.Held needs { bp.Sys } fails { bp.Fail } {
                 who = " (pid $pid)"
                 stop = "stop it (`kill $pid`)"
             }
-            let raw: str = ""
-            raw.push_f64_shortest_compact(wait)
-            let wait_text: str = if raw.contains("e") {
-                let e_at = raw.find("e") ?? raw.len()
-                let mant: view str = raw[..e_at]
-                let neg = mant.starts_with("-")
-                let body: view str = if neg { mant[1..] } else { mant }
-                let dot = body.find(".") ?? body.len()
-                let digits: str = ""
-                for ch in body.chars() { if ch != '.' { digits.push_char(ch) } }
-                let pos: i64 = dot.to_i64() + (std.num.parse_i64(raw[e_at + 1..]) ?? 0)
-                let out: str = ""
-                if neg { out.push("-") }
-                if pos <= 0 {
-                    out.push("0.")
-                    for _ in 0..(-pos).to_u64() { out.push("0") }
-                    out.push(digits)
-                } else if pos.to_u64() >= digits.len() {
-                    out.push(digits)
-                    for _ in digits.len()..pos.to_u64() { out.push("0") }
-                } else {
-                    let p = pos.to_u64()
-                    out.push(digits[..p])
-                    out.push(".")
-                    out.push(digits[p..])
-                }
-                out
-            } else {
-                raw
-            }
+            let secs = ""
+            secs.push_f64_shortest_compact(wait)
             let log = build_log()
-            let message = "the build that's running$who still isn't done after ${wait_text}s: if it's stuck, $stop"
+            let message = "the build that's running$who still isn't done after ${secs}s: if it's stuck, $stop"
             message.push(" and run this again (log: $log)")
             fail bp.said(message)
         }
@@ -668,7 +639,7 @@ pub fn cmd_build_bg(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
     let fd = n.to_i32()
     let ok_fd: Result<i32, std.os.Errno> = try std.os.Libc.fcntl(fd, 1, 0)
     if ok_fd is .Err(_) { fail bp.said("[Errno 9] Bad file descriptor: $fd") }
-    // SAFETY: the fd was passed to this program to own: the build lock, held for it
+    // the fd was passed to this program to own: the build lock, held for it
     let _lock = std.os.from_raw(fd)
     defer std.sys.Fs.close_quiet(move _lock)
     let progs = programs(true)
@@ -742,7 +713,6 @@ pub fn catch_up(argv: [str]) -> bool needs { bp.Sys } fails { bp.Fail } {
     let fd = bp.lock.number(move lock)
     {
         let closing = bp.lock.known(fd)
-        // the job keeps it; this command's copy closes here
         defer bp.lock.release(move closing)
         if Program.stale(.Cli)? && !Program.dirty(.Cli)? {
             cmd.lines.eprintln(
@@ -764,8 +734,10 @@ pub fn catch_up(argv: [str]) -> bool needs { bp.Sys } fails { bp.Fail } {
     }
     if now_stat.inode == was || !built { return true } // no new build: it would say the same again
     bp.Env.put("BULLPEN_CAUGHT_UP", .Some("$me"))
-    let code = bp.exec(bp.paths.self_bin(), argv.to_vec())
     let bin = bp.paths.self_bin()
+    let again: Vec<str> = [bin.clone()]
+    for a in argv { again.push(a.clone()) }
+    let code = bp.exec(bin, again)
     fail bp.said("couldn't run $bin: ${bp.io_text(std.sys.io_of(code, bin))}")
 }
 
