@@ -7,7 +7,11 @@ namespace draw.answers
 
 /// The questions: the graphics query (with `graphics`), the colours, the cell size,
 /// and last the device attributes, whose answer ends the answers.
-pub fn questions(graphics: Option<u32>) -> str { bp.todo("draw.answers.questions") }
+pub fn questions(graphics: Option<u32>) -> str {
+    let q: str = if graphics is .Some(id) { draw.kitty.query(id) } else { "" }
+    q.push("\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b]4;1;?;2;?;3;?;4;?\x1b\\\x1b[16t\x1b[c")
+    q
+}
 
 @derive(Eq)
 pub struct Answers {
@@ -28,4 +32,150 @@ pub struct Answers {
 
 /// Read the answers in `bytes` (to the graphics query with ID `graphics`). An escape
 /// sequence cut off at the end, or a lone escape there, is left for more bytes (`whole`).
-pub fn parse(bytes: [u8], graphics: Option<u32>) -> Answers { bp.todo("draw.answers.parse") }
+pub fn parse(bytes: [u8], graphics: Option<u32>) -> Answers {
+    let a: Answers = Answers {}
+    let i: u64 = 0
+    let n: u64 = bytes.len
+    while i < n {
+        if bytes[i] == 0x1b && i + 1 >= n {
+            break
+        }
+        if bytes[i] != 0x1b {
+            a.rest.push(bytes[i])
+            i += 1
+            continue
+        }
+        let kind = bytes[i + 1]
+        let start = i + 2
+        let end: Option<(u64, u64)> = if kind == ']' || kind == '_' || kind == 'P' {
+            string_end(bytes, start)
+        } else if kind == '[' {
+            csi_end(bytes, start)
+        } else {
+            a.rest.push(bytes[i])
+            i += 1
+            continue
+        }
+        let .Some((body_end, next)) = end else { break }
+        let body: str = std.text.from_utf8_lossy(bytes[start..body_end])
+        let known: bool = if kind == ']' {
+            osc(body, mut a.said)
+        } else if kind == '_' {
+            if graphics is .Some(id) && body.starts_with("G") {
+                let rest: str = body[1..].clone()
+                let sep = (try rest.find(";")).ok()
+                let control: str = if sep is .Some(k) { rest[..k].clone() } else { rest.clone() }
+                let msg: str = if sep is .Some(k) { rest[k + 1..].clone() } else { "" }
+                let want: str = "i=${id}"
+                let matched: bool = false
+                for kv in control.split(",") {
+                    if kv == want {
+                        matched = true
+                        break
+                    }
+                }
+                if matched && msg == "OK" {
+                    a.graphics = true
+                }
+            }
+            true
+        } else if kind == 'P' {
+            true
+        } else {
+            csi(body, mut a)
+        }
+        if !known {
+            a.rest.push_bytes(bytes[i..next])
+        }
+        i = next
+    }
+    a.whole = i
+    a
+}
+
+/// An OSC or APC string's end: (where its body ends, where the next byte is), at BEL or ESC \.
+priv fn string_end(b: [u8], from: u64) -> Option<(u64, u64)> {
+    let j = from
+    while j < b.len {
+        let c = b[j]
+        if c == 0x07 {
+            return .Some((j, j + 1))
+        }
+        if c == 0x1b {
+            if j + 1 >= b.len {
+                return .None
+            }
+            if b[j + 1] == '\\' {
+                return .Some((j, j + 2))
+            }
+        }
+        j += 1
+    }
+    .None
+}
+
+/// A CSI sequence's end: at its final byte (0x40 to 0x7e).
+priv fn csi_end(b: [u8], from: u64) -> Option<(u64, u64)> {
+    let j = from
+    while j < b.len {
+        if b[j] >= 0x40 && b[j] <= 0x7e {
+            return .Some((j + 1, j + 1))
+        }
+        j += 1
+    }
+    .None
+}
+
+/// An OSC answer about a colour: 10 the foreground, 11 the background, 4;N a palette entry.
+priv fn osc(body: str, mut said: draw.theme.Said) -> bool {
+    let parts = body.split(";")
+    let head: view str = parts[0]
+    if head == "10" {
+        said.fg = if parts.len() > 1 { draw.theme.parse_color(parts[1]) } else { .None }
+    } else if head == "11" {
+        said.bg = if parts.len() > 1 { draw.theme.parse_color(parts[1]) } else { .None }
+    } else if head == "4" {
+        let i: u64 = 1
+        while i + 1 < parts.len() {
+            let name = parts[i]
+            let color = parts[i + 1]
+            let parsed: Option<u8> = (try std.num.parse_u8(name)).ok()
+            if parsed is .Some(index) {
+                if draw.theme.parse_color(color) is .Some(c) {
+                    said.palette.push(draw.theme.Entry { index, color: c })
+                }
+            }
+            i += 2
+        }
+    }
+    true
+}
+
+/// A CSI answer: the device attributes (`?…c`, the last) or the cell size (`6;H;Wt`).
+/// Anything else is a key.
+priv fn csi(body: str, mut a: Answers) -> bool {
+    if body.starts_with("?") && body.ends_with("c") {
+        a.done = true
+        return true
+    }
+    if body.starts_with("6;") && body.ends_with("t") {
+        let n: u64 = body.len()
+        let size: view str = body[2..n - 1]
+        let sep = (try size.find(";")).ok()
+        if sep is .Some(k) {
+            let h_s: view str = size[..k]
+            let w_s: view str = size[k + 1..]
+            let hs: Option<u32> = (try std.num.parse_u32(h_s)).ok()
+            let ws: Option<u32> = (try std.num.parse_u32(w_s)).ok()
+            if hs is .Some(h) {
+                if ws is .Some(w) {
+                    if h > 0 && w > 0 {
+                        a.cell = .Some(draw.cut.Cell { w, h })
+                    }
+                }
+            }
+        }
+        return true
+    }
+    false
+}

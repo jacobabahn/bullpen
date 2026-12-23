@@ -1,0 +1,44 @@
+/// Tests of kitty.blood: the query, upload chunks, placement commands and base64.
+namespace draw.kitty
+
+test "the query asks about a one pixel image it doesnt keep" {
+    assert query(7) == "\x1b_Gi=7,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\"
+}
+
+test "an upload is png in base64 chunks the last saying so" {
+    let small = upload(5, b"abc")
+    assert small == "\x1b_Ga=t,f=100,t=d,i=5,q=2,m=0;YWJj\x1b\\"
+    let big_input: Vec<u8> = std.bytes.Bytes.zeroed(6000).into_vec()
+    let big = upload(5, big_input.view_of())
+    let parts = big.split("\x1b\\")
+    assert parts.len() == 3
+    assert parts[0].starts_with("\x1b_Ga=t,f=100,t=d,i=5,q=2,m=1;")
+    assert parts[1].starts_with("\x1b_Gq=2,m=0;")
+    assert parts[2].is_empty()
+    assert parts[0].len() - "\x1b_Ga=t,f=100,t=d,i=5,q=2,m=1;".len() == 4096
+}
+
+test "a placement crops the image to its cells and puts the cursor back" {
+    let p = Place {
+        id: 9, p: 1, col: 0, row: 2, crop_x: 0, crop_y: 60, crop_w: 400, crop_h: 200,
+        cols: 40, rows: 10, z: 0,
+    }
+    assert place(p) == "\x1b7\x1b[3;1H\x1b_Ga=p,i=9,p=1,x=0,y=60,w=400,h=200,c=40,r=10,C=1,q=2\x1b\\\x1b8"
+    // another placement of it, over the images at z 0
+    let q = Place { p: 3, col: 39, crop_x: 10, z: 1, ..p }
+    assert place(q) == "\x1b7\x1b[3;40H\x1b_Ga=p,i=9,p=3,x=10,y=60,w=400,h=200,c=40,r=10,z=1,C=1,q=2\x1b\\\x1b8"
+}
+
+test "hiding keeps the image and deleting frees it" {
+    assert hide(9) == "\x1b_Ga=d,d=i,i=9,q=2\x1b\\"
+    assert unplace(9, 3) == "\x1b_Ga=d,d=i,i=9,p=3,q=2\x1b\\"
+    assert delete(9) == "\x1b_Ga=d,d=I,i=9,q=2\x1b\\"
+}
+
+test "base64 is the standard one" {
+    assert base64(b"") == ""
+    assert base64(b"f") == "Zg=="
+    assert base64(b"fo") == "Zm8="
+    assert base64(b"foo") == "Zm9v"
+    assert base64(b"foobar") == "Zm9vYmFy"
+}

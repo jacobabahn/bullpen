@@ -1,0 +1,126 @@
+/// Tests of answers.blood: the questions, answers with keys mixed in, cuts at every byte,
+/// endings, graphics IDs, cell sizes, rest keys and palette entries.
+namespace draw.answers
+
+test "the questions ask the colours, cell and device attributes last" {
+    let plain = questions(.None)
+    assert plain == "\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b]4;1;?;2;?;3;?;4;?\x1b\\\x1b[16t\x1b[c"
+    let wanted: str = draw.kitty.query(7)
+    wanted.push("\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b]4;1;?;2;?;3;?;4;?\x1b\\\x1b[16t\x1b[c")
+    assert questions(.Some(7)) == wanted
+}
+
+test "a whole set of answers with keys mixed in" {
+    let input: Vec<u8> = Vec.with_capacity_u8(96)
+    input.push_bytes(b"ab\x1b]10;#ff0000\x1b\\xy")
+    input.push_bytes(b"\x1b]11;rgb:00/ff/00\x07")
+    input.push_bytes(b"\x1b]4;1;#ff0000;2;rgb:0/f/0\x1b\\")
+    input.push_bytes(b"\x1b_Ga=q,i=9;OK\x1b\\\x1b[6;40;20t")
+    input.push_bytes(b"\x1b[?62;c")
+    let a = parse(input.view_of(), .Some(9))
+    assert a.done && a.graphics
+    assert a.said.fg == .Some(draw.theme.rgb(255, 0, 0))
+    assert a.said.bg == .Some(draw.theme.rgb(0, 255, 0))
+    assert a.said.palette.len() == 2
+    assert a.said.palette[0].index == 1 && a.said.palette[0].color == draw.theme.rgb(255, 0, 0)
+    assert a.said.palette[1].index == 2 && a.said.palette[1].color == draw.theme.rgb(0, 255, 0)
+    let want_cell: Option<draw.cut.Cell> = .Some(draw.cut.Cell { w: 20, h: 40 })
+    assert a.cell == want_cell
+    assert std.bytes.eq(a.rest.view_of(), b"abxy")
+    assert a.whole == input.len()
+}
+
+test "an answer cut at every byte leaves whole and rest right" {
+    let answer: str = "\x1b]10;#112233\x1b\\"
+    let all: str = "k"
+    all.push(answer)
+    all.push("z")
+    let bytes: Vec<u8> = Vec.with_capacity_u8(all.len())
+    for i in 0..all.len() {
+        bytes.push_byte(all.byte(i))
+    }
+    let e: u64 = 1 + answer.len()
+    let n: u64 = all.len()
+    let want_fg: Option<draw.theme.Rgb> = .Some(draw.theme.rgb(0x11, 0x22, 0x33))
+    for cut in 0..=n {
+        let got = parse(bytes.view_of()[0..cut], .None)
+        if cut == 0 {
+            assert got.whole == 0 && got.rest.is_empty()
+        } else if cut <= 1 {
+            assert got.whole == 1 && std.bytes.eq(got.rest.view_of(), b"k")
+        } else if cut < e {
+            assert got.whole == 1 && std.bytes.eq(got.rest.view_of(), b"k")
+        } else if cut == e {
+            assert got.whole == e && std.bytes.eq(got.rest.view_of(), b"k")
+        } else {
+            assert got.whole == cut && std.bytes.eq(got.rest.view_of(), b"kz")
+        }
+        if cut >= e {
+            assert got.said.fg == want_fg
+        } else {
+            assert got.said.fg is .None
+        }
+    }
+}
+
+test "a lone escape at the end is left for more bytes" {
+    let lone = parse(b"\x1b", .None)
+    assert lone.whole == 0 && lone.rest.is_empty()
+    assert !lone.done && !lone.graphics && lone.cell is .None
+    let after = parse(b"a\x1b", .None)
+    assert after.whole == 1 && std.bytes.eq(after.rest.view_of(), b"a")
+}
+
+test "an answer ends at BEL or at ESC backslash" {
+    let bel = parse(b"\x1b]10;#ff0000\x07", .None)
+    assert bel.said.fg == .Some(draw.theme.rgb(255, 0, 0))
+    assert bel.whole == "\x1b]10;#ff0000\x07".len()
+    let esc = parse(b"\x1b]11;#00ff00\x1b\\", .None)
+    assert esc.said.bg == .Some(draw.theme.rgb(0, 255, 0))
+    assert esc.whole == "\x1b]11;#00ff00\x1b\\".len()
+}
+
+test "graphics OK is only for the right id" {
+    let ok: Vec<u8> = b"\x1b_Gi=5;OK\x1b\\"
+    assert parse(ok.view_of(), .Some(5)).graphics
+    assert !parse(ok.view_of(), .Some(6)).graphics
+    assert !parse(ok.view_of(), .None).graphics
+    let tagged: Vec<u8> = b"\x1b_Ga=q,i=5,s=1;OK\x1b\\"
+    assert parse(tagged.view_of(), .Some(5)).graphics
+    assert !parse(tagged.view_of(), .Some(1)).graphics
+    let no: Vec<u8> = b"\x1b_Gi=5;NO\x1b\\"
+    assert !parse(no.view_of(), .Some(5)).graphics
+}
+
+test "a cell size of zero is ignored" {
+    let zero_h = parse(b"\x1b[6;0;10t", .None)
+    assert zero_h.cell is .None && zero_h.whole == "\x1b[6;0;10t".len()
+    let zero_w = parse(b"\x1b[6;10;0t", .None)
+    assert zero_w.cell is .None
+    let want = draw.cut.Cell { w: 20, h: 40 }
+    let some = parse(b"\x1b[6;40;20t", .None)
+    assert some.cell == .Some(want)
+    let plus = parse(b"\x1b[6;+40;+20t", .None)
+    assert plus.cell == .Some(want)
+    let kept = parse(b"\x1b[6;40;20t\x1b[6;0;10t", .None)
+    assert kept.cell == .Some(want)
+}
+
+test "an arrow key is kept in rest" {
+    let arrow = parse(b"\x1b[A", .None)
+    assert arrow.whole == 3 && std.bytes.eq(arrow.rest.view_of(), b"\x1b[A")
+    assert !arrow.done && arrow.cell is .None
+    let mixed: Vec<u8> = b"q\x1b[A\x1b]10;#010203\x1b\\"
+    let got = parse(mixed.view_of(), .None)
+    assert got.whole == mixed.len()
+    assert std.bytes.eq(got.rest.view_of(), b"q\x1b[A")
+    assert got.said.fg == .Some(draw.theme.rgb(1, 2, 3))
+}
+
+test "two palette entries in one OSC 4" {
+    let got = parse(b"\x1b]4;1;#ff0000;2;rgb:0/f/0\x1b\\", .None)
+    assert got.said.palette.len() == 2
+    assert got.said.palette[0].index == 1 && got.said.palette[0].color == draw.theme.rgb(255, 0, 0)
+    assert got.said.palette[1].index == 2 && got.said.palette[1].color == draw.theme.rgb(0, 255, 0)
+    assert got.said.fg is .None && got.said.bg is .None
+}

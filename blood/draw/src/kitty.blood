@@ -6,6 +6,9 @@
 /// it. Every command but the query asks for no answer (q=2), so none comes back as keys.
 namespace draw.kitty
 
+/// Base64 chunks the protocol takes at most.
+priv const CHUNK: u64 = 4096
+
 /// Where an image is shown: its placement's number (a new placement with the same
 /// number replaces it in place), the top-left cell (0-based), the crop of the image (in
 /// pixels), the block of cells it fills, and its z-index (over the images at 0 when 1).
@@ -24,24 +27,106 @@ pub struct Place {
     pub z: i32
 }
 
+priv fn apc(control: str, payload: str) -> str {
+    let out: str = std.text.with_capacity(control.len() + payload.len() + 6)
+    out.push("\x1b_G")
+    out.push(control)
+    if !payload.is_empty() {
+        out.push(";")
+        out.push(payload)
+    }
+    out.push("\x1b\\")
+    out
+}
+
 /// Ask whether the terminal draws images: a one-pixel image it checks and doesn't keep.
 /// A terminal that does answers `ESC _ G i=<id>;OK ESC \`.
-pub fn query(id: u32) -> str { bp.todo("draw.kitty.query") }
+pub fn query(id: u32) -> str {
+    apc("i=${id},s=1,v=1,a=q,t=d,f=24", "AAAA")
+}
 
 /// Send a PNG as image `id`, in chunks.
-pub fn upload(id: u32, png: [u8]) -> str { bp.todo("draw.kitty.upload") }
+pub fn upload(id: u32, png: [u8]) -> str {
+    let data = std.enc.base64_str(png, std.enc.Base64.Standard)
+    let n: u64 = data.len()
+    if n == 0 {
+        return apc("a=t,f=100,t=d,i=${id},q=2,m=0", "")
+    }
+    let chunks: u64 = (n + CHUNK - 1) / CHUNK
+    let out: str = std.text.with_capacity(n + chunks * 40 + 16)
+    let at: u64 = 0
+    for k in 0..chunks {
+        let end = std.num.min(at + CHUNK, n)
+        let more: str = if k + 1 < chunks { "1" } else { "0" }
+        out.push("\x1b_G")
+        if k == 0 {
+            out.push("a=t,f=100,t=d,i=")
+            out.push_u64(id.to_u64())
+            out.push(",q=2,m=")
+        } else {
+            out.push("q=2,m=")
+        }
+        out.push(more)
+        out.push(";")
+        let part: view str = data[at..end]
+        out.push(part)
+        out.push("\x1b\\")
+        at = end
+    }
+    out
+}
 
 /// Show (or move) an image's placement: the cursor goes to its cell and back, and
 /// doesn't move for the image (C=1).
-pub fn place(p: Place) -> str { bp.todo("draw.kitty.place") }
+pub fn place(p: Place) -> str {
+    let control: str = ""
+    control.push("a=p,i=")
+    control.push_u64(p.id.to_u64())
+    control.push(",p=")
+    control.push_u64(p.p.to_u64())
+    control.push(",x=")
+    control.push_u64(p.crop_x.to_u64())
+    control.push(",y=")
+    control.push_u64(p.crop_y.to_u64())
+    control.push(",w=")
+    control.push_u64(p.crop_w.to_u64())
+    control.push(",h=")
+    control.push_u64(p.crop_h.to_u64())
+    control.push(",c=")
+    control.push_u64(p.cols.to_u64())
+    control.push(",r=")
+    control.push_u64(p.rows.to_u64())
+    if p.z != 0 {
+        control.push(",z=")
+        control.push_i64(p.z.to_i64())
+    }
+    control.push(",C=1,q=2")
+    let out: str = std.text.with_capacity(control.len() + 32)
+    out.push("\x1b7\x1b[")
+    out.push_u64((p.row + 1).to_u64())
+    out.push(";")
+    out.push_u64((p.col + 1).to_u64())
+    out.push("H")
+    out.push(apc(control, ""))
+    out.push("\x1b8")
+    out
+}
 
 /// Take image `id` off the screen, keeping its data to place again.
-pub fn hide(id: u32) -> str { bp.todo("draw.kitty.hide") }
+pub fn hide(id: u32) -> str {
+    apc("a=d,d=i,i=${id},q=2", "")
+}
 
 /// Take placement `p` of image `id` off the screen, keeping the image and its others.
-pub fn unplace(id: u32, p: u32) -> str { bp.todo("draw.kitty.unplace") }
+pub fn unplace(id: u32, p: u32) -> str {
+    apc("a=d,d=i,i=${id},p=${p},q=2", "")
+}
 
 /// Delete image `id` and its data.
-pub fn delete(id: u32) -> str { bp.todo("draw.kitty.delete") }
+pub fn delete(id: u32) -> str {
+    apc("a=d,d=I,i=${id},q=2", "")
+}
 
-pub fn base64(data: [u8]) -> str { bp.todo("draw.kitty.base64") }
+pub fn base64(data: [u8]) -> str {
+    std.enc.base64_str(data, std.enc.Base64.Standard)
+}

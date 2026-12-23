@@ -1,0 +1,187 @@
+/// Tests of cut.blood: pieces under the limit, their placement and an upload's sizes.
+namespace draw.cut
+
+priv const CELL: Cell = Cell { w: 19, h: 37 }
+
+/// An image whose every pixel is its own (from where it is).
+priv fn pattern(w: u32, h: u32) -> draw.skia.Pixmap {
+    let n: u64 = w.to_u64() * h.to_u64()
+    let data: Vec<u8> = Vec.with_capacity_u8(n * 4)
+    for i in 0..n {
+        let v = i.to_u32().wrapping_mul(2_654_435_761)
+        data.push_byte((v >> 24).to_u8() / 2)
+        data.push_byte((v >> 16).to_u8() / 2)
+        data.push_byte((v >> 8).to_u8() / 2)
+        data.push_byte(255)
+    }
+    draw.skia.Pixmap { w, h, data }
+}
+
+/// What placements of the pieces show, put together as one picture the crop's size.
+priv fn shown(whole: draw.kitty.Place, cut: [Piece], parts: [draw.skia.Pixmap], cell: Cell)
+    -> draw.skia.Pixmap fails { NotFound } {
+    let cw = cell.w
+    let ch = cell.h
+    let out = draw.skia.Pixmap.new(whole.cols.to_u32() * cw, whole.rows.to_u32() * ch).get()?
+    let covered: Vec<u8> = std.bytes.Bytes.zeroed(whole.cols.to_u64() * whole.rows.to_u64()).into_vec()
+    let placements = split(whole, cut, cell)
+    for pi in 0..placements.len() {
+        let at = placements[pi].place
+        let i = placements[pi].piece
+        assert at.crop_w == at.cols.to_u32() * cw && at.crop_h == at.rows.to_u32() * ch
+        let piece = cut[i]
+        assert at.crop_x + at.crop_w <= piece.w && at.crop_y + at.crop_h <= piece.h
+        let rect = draw.skia.IntRect.from_xywh(
+            at.crop_x.to_i32(), at.crop_y.to_i32(), at.crop_w, at.crop_h,
+        ).get()?
+        let part = parts[i].clone_rect(rect).get()?
+        let x: u64 = ((at.col - whole.col).to_u32() * cw).to_u64()
+        let y: u64 = ((at.row - whole.row).to_u32() * ch).to_u64()
+        let row_bytes: u64 = part.w.to_u64() * 4
+        for r in 0..part.h.to_u64() {
+            let dst_at: u64 = ((y + r) * out.w.to_u64() + x) * 4
+            let src_from: u64 = r * row_bytes
+            std.Vec.copy_from_slice(mut out.data, dst_at, part.data.view_of(), src_from, row_bytes)
+        }
+        let r0: u64 = (at.row - whole.row).to_u64()
+        let rows: u64 = at.rows.to_u64()
+        let c0: u64 = (at.col - whole.col).to_u64()
+        let cols: u64 = at.cols.to_u64()
+        for r in r0..r0 + rows {
+            for c in c0..c0 + cols {
+                let idx = r * whole.cols.to_u64() + c
+                covered[idx] = covered[idx] + 1
+            }
+        }
+    }
+    for n in covered {
+        assert n == 1
+    }
+    out
+}
+
+priv fn cut_up(pm: draw.skia.Pixmap, cell: Cell)
+    -> (Vec<Piece>, Vec<draw.skia.Pixmap>) fails { NotFound } {
+    let cut = pieces(pm.w, pm.h, cell).get()?
+    let parts: Vec<draw.skia.Pixmap> = Vec.with_capacity(cut.len())
+    for i in 0..cut.len() {
+        let p = cut[i]
+        let rect = draw.skia.IntRect.from_xywh(p.x.to_i32(), p.y.to_i32(), p.w, p.h).get()?
+        parts.push(pm.clone_rect(rect).get()?)
+    }
+    (cut, parts)
+}
+
+test "an image under the limit is one piece placed as it is" {
+    let want: Vec<Piece> = [Piece { x: 0, y: 0, w: 1463, h: 1500 }]
+    assert pieces(1463, 1500, CELL) == .Some(want)
+    let p = draw.kitty.Place {
+        id: 1, p: 2, col: 3, row: 4, crop_x: 0, crop_y: 5, crop_w: 7, crop_h: 9,
+        cols: 1, rows: 1, z: 1,
+    }
+    let cut: Vec<Piece> = [Piece { x: 0, y: 0, w: 10, h: 10 }]
+    let got = split(p, cut.view_of(), CELL)
+    let want_split: Vec<Part> = [Part { piece: 0, place: p }]
+    assert got == want_split
+}
+
+test "every piece is under the limit and they cover the image" {
+    // a 300×100 pane's worth, a 77-column board's two pages, and one too wide for a strip
+    let sizes: Vec<(u32, u32)> = [
+        (5700, 3700), (1463, 5328), (130_000, 200), (9_500_000 / 4 / 74 + 1, 400),
+    ]
+    for si in 0..sizes.len() {
+        let (w, h) = sizes[si]
+        let cut = pieces(w, h, CELL).get()?
+        assert cut.len() > 1
+        for p in cut {
+            assert fits(p.w, p.h) && p.x + p.w <= w && p.y + p.h <= h
+        }
+        let covers_w = false
+        let covers_h = false
+        for p in cut {
+            if p.x + p.w == w { covers_w = true }
+            if p.y + p.h == h { covers_h = true }
+        }
+        assert covers_w && covers_h
+        for p in cut {
+            if p.y == 0 { continue }
+            let over = false
+            for q in cut {
+                if q.x == p.x && q.y < p.y && q.y + q.h >= p.y + CELL.h {
+                    over = true
+                    break
+                }
+            }
+            assert over
+        }
+    }
+    let wide = pieces(9_500_000 / 4 / 74 + 1, 400, CELL).get()?
+    let top: u64 = 0
+    for p in wide {
+        if p.y == 0 { top += 1 }
+    }
+    assert top == 2
+    // a cell so big not even two of them are under it
+    assert pieces(4000, 4000, Cell { w: 1600, h: 1600 }) is .None
+}
+
+test "strips placed are the image whole whatever the crop" {
+    let pm = pattern(1463, 5328)
+    let (cut, parts) = cut_up(pm, CELL)?
+    assert cut.len() >= 3
+    // crops at the board's list's phases (rows that aren't whole cells), and from the top
+    let crops: Vec<u32> = [0, 1, 36, 37, 1000, 1999, 2400, 2405, 3000]
+    for crop_y in crops {
+        let rows_u32: u32 = std.num.min((5328u32 - crop_y) / 37u32, 72u32)
+        let rows = rows_u32.to_u16()
+        let whole = draw.kitty.Place {
+            id: 9, p: 1, col: 2, row: 3, crop_x: 0, crop_y, crop_w: 1463,
+            crop_h: rows.to_u32() * 37, cols: 77, rows, z: 0,
+        }
+        let got = shown(whole, cut.view_of(), parts.view_of(), CELL)?
+        let rect = draw.skia.IntRect.from_xywh(
+            0, crop_y.to_i32(), 1463, rows.to_u32() * 37,
+        ).get()?
+        let want = pm.clone_rect(rect).get()?
+        assert std.bytes.eq(got.data.view_of(), want.data.view_of())
+    }
+}
+
+test "pieces side by side placed are the image whole" {
+    let cell = Cell { w: 40, h: 37 }
+    let w: u32 = 9_500_000 / 4 / 74 + 300 // a strip two cells high is over
+    let pm = pattern(w / 40 * 40, 300)
+    let (cut, parts) = cut_up(pm, cell)?
+    let top: u64 = 0
+    for p in cut {
+        if p.y == 0 { top += 1 }
+    }
+    assert top >= 2
+    let cols = (pm.w / 40).to_u16()
+    let crops: Vec<u32> = [0, 20, 37]
+    for crop_y in crops {
+        let rows = ((300u32 - crop_y) / 37u32).to_u16()
+        let whole = draw.kitty.Place {
+            id: 9, p: 1, col: 0, row: 0, crop_x: 0, crop_y, crop_w: pm.w,
+            crop_h: rows.to_u32() * 37, cols, rows, z: 0,
+        }
+        let got = shown(whole, cut.view_of(), parts.view_of(), cell)?
+        let rect = draw.skia.IntRect.from_xywh(
+            0, crop_y.to_i32(), pm.w, rows.to_u32() * 37,
+        ).get()?
+        let want = pm.clone_rect(rect).get()?
+        assert std.bytes.eq(got.data.view_of(), want.data.view_of())
+    }
+}
+
+test "an upload says its images size" {
+    let pm = pattern(30, 7)
+    let pm2 = pattern(5, 9)
+    let encoded = draw.png.encode(pm)
+    let encoded2 = draw.png.encode(pm2)
+    let out = draw.kitty.upload(3, encoded.view_of())
+    out.push(draw.kitty.upload(4, encoded2.view_of()))
+    let want: Vec<(u32, u32)> = [(30, 7), (5, 9)]
+    assert uploaded(out) == want
+}

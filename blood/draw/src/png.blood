@@ -3,4 +3,118 @@
 /// pixel to its left, or against the row above), then zlib.
 namespace draw.png
 
-pub fn encode(pm: draw.skia.Pixmap) -> Vec<u8> { bp.todo("draw.png.encode") }
+pub fn encode(pm: draw.skia.Pixmap) -> Vec<u8> {
+    let w: u64 = pm.w.to_u64()
+    let h: u64 = pm.h.to_u64()
+    let n: u64 = w * h * 4
+    let rgba: Vec<u8> = std.bytes.Bytes.zeroed(n).into_vec()
+    let src: [u8] = pm.data.view_of()
+    let count: u64 = src.len / 4
+    let un: Vec<u8> = []
+    {
+        let dst: [u8] = rgba.slice_mut(0, n)
+        for i in 0..count {
+            let at = i * 4
+            let a = src[at + 3]
+            if a == 0 {
+                continue
+            } else if a == 255 {
+                std.bytes.store_u32_le_slice(mut dst, at, std.bytes.load_u32_le(src, at))
+            } else {
+                if un.is_empty() {
+                    un = unmultiplied()
+                }
+                let base: u64 = a.to_u64() << 8
+                let r: u32 = un[base | src[at].to_u64()].to_u32()
+                let g: u32 = un[base | src[at + 1].to_u64()].to_u32()
+                let b: u32 = un[base | src[at + 2].to_u64()].to_u32()
+                let word: u32 = r | (g << 8) | (b << 16) | (a.to_u32() << 24)
+                std.bytes.store_u32_le_slice(mut dst, at, word)
+            }
+        }
+    }
+    let stride: u64 = w * 4
+    let raw: Vec<u8> = std.bytes.Bytes.zeroed((stride + 1) * h).into_vec()
+    let rgba_view: [u8] = rgba.view_of()
+    let empty: [u8] = rgba_view[0..0]
+    for y in 0..h {
+        let row: [u8] = rgba_view[y * stride..(y + 1) * stride]
+        let has_above: bool = y > 0
+        let above: [u8] = if has_above { rgba_view[(y - 1) * stride..y * stride] } else { empty }
+        let into: [u8] = raw.slice_mut(y * (stride + 1), (y + 1) * (stride + 1))
+        filter(row, above, has_above, mut into)
+    }
+    let compressed: Vec<u8> = std.compress.deflate.deflate_zlib_level(raw.view_of(), 6u8)
+    let out: Vec<u8> = Vec.with_capacity_u8(compressed.len() + 57)
+    out.push_bytes(b"\x89PNG\r\n\x1a\n")
+    let ihdr: Vec<u8> = Vec.with_capacity_u8(13)
+    ihdr.push_u32_be(w.to_u32())
+    ihdr.push_u32_be(h.to_u32())
+    ihdr.push_bytes(b"\x08\x06\x00\x00\x00")
+    chunk(mut out, b"IHDR", ihdr.view_of())
+    chunk(mut out, b"IDAT", compressed.view_of())
+    chunk(mut out, b"IEND", b"")
+    out
+}
+
+/// Each premultiplied channel `v` at alpha `a`, straight (at `a << 8 | v`): as
+/// tiny-skia's `demultiply` makes it, worked out once.
+priv fn unmultiplied() -> Vec<u8> {
+    let t: Vec<u8> = std.bytes.Bytes.zeroed(65536).into_vec()
+    for a in 1u32..256u32 {
+        for v in 0u32..a + 1u32 {
+            let a8 = a.to_u8()
+            let v8 = v.to_u8()
+            let c = draw.skia.demultiply([v8, v8, v8, a8])
+            t[((a << 8) | v).to_u64()] = c[0]
+        }
+    }
+    t
+}
+
+priv fn small(b: u8) -> u32 {
+    let v: u32 = b.to_u32()
+    if v <= 128 { v } else { 256 - v }
+}
+
+/// A row filtered into `into` (the filter's number, then the bytes): by Sub (each byte
+/// less the pixel's to its left) or Up (less the byte above), whichever leaves the
+/// smaller bytes, or not at all.
+priv fn filter(row: [u8], above: [u8], has_above: bool, mut into: [u8]) {
+    let n: u64 = row.len
+    let none_cost: u32 = 0
+    let sub_cost: u32 = 0
+    let up_cost: u32 = 0
+    for i in 0..n {
+        let x: u8 = row[i]
+        none_cost += small(x)
+        let left: u8 = if i >= 4 { row[i - 4] } else { 0 }
+        sub_cost += small(x.wrapping_sub(left))
+        if has_above {
+            up_cost += small(x.wrapping_sub(above[i]))
+        }
+    }
+    if has_above && up_cost < std.num.min(sub_cost, none_cost) {
+        into[0] = 2
+        for i in 0..n {
+            into[i + 1] = row[i].wrapping_sub(above[i])
+        }
+    } else if sub_cost < none_cost {
+        into[0] = 1
+        for i in 0..n {
+            let left: u8 = if i >= 4 { row[i - 4] } else { 0 }
+            into[i + 1] = row[i].wrapping_sub(left)
+        }
+    } else {
+        into[0] = 0
+        let _ = std.slice.copy_bytes(mut into[1..n + 1], row)
+    }
+}
+
+priv fn chunk(mut out: Vec<u8>, kind: [u8; 4], data: [u8]) {
+    out.push_u32_be(data.len().to_u32())
+    out.push_bytes(kind)
+    out.push_bytes(data)
+    let crc: u32 = std.hash.crc32_from(std.hash.crc32(kind), data)
+    out.push_u32_be(crc)
+}
