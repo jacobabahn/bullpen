@@ -3,4 +3,72 @@
 /// the whole snapshot (core/src/fleet.rs). It answers "is everything up?" from any shell.
 namespace cmd.repos
 
-pub fn cmd_repos(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("repos.cmd_repos") }
+const REPOS: [cmd.args.Arg; 1] = [cmd.args.flag(
+    "--json",
+    "the whole snapshot: each repository's root, settings, coordinators, open tasks (with the board's words) and counts",
+)]
+
+pub fn cmd_repos(argv: Vec<str>) -> u8 needs { bp.Threads } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("repos", argv, REPOS)?
+    let fleet = bp.fleet.read()?
+    fleet.ask_alive { p => cmd.rex.alive(p.session, p.block) ?? false }
+    fleet.ask_waits { p => waits(p.session, p.block) }
+    if a.flag("--json") {
+        cmd.show.print_all([bp.json.dumps(fleet.to_json())])?
+    } else {
+        cmd.show.print_all(repo_lines(fleet))?
+    }
+    0
+}
+
+/// Is the Antigravity coordinator in this pane, which Rex says works, idle?
+priv fn waits(session: str, block: str) -> bool needs { bp.Sys } {
+    let agent = cmd.host.Agent.on_rex(session, block)
+    agent.kind = .Agy
+    try { agent.turn()? is .Idle } catch { _ => false }
+}
+
+/// One line per repository, its name padded so the rest lines up:
+/// "shop  c1 working · 1 needs you · 2 ready · 3 running".
+pub fn repo_lines(fleet: bp.fleet.Fleet) -> Vec<str> {
+    if fleet.repos.is_empty() { return ["no repositories yet: `bullpen up` in one starts its bullpen"] }
+    let w: u64 = 0
+    for r in fleet.repos { w = std.num.max(w, bp.text.width(r.repo.name())) }
+    let out: Vec<str> = Vec.with_capacity(fleet.repos.len())
+    for r in fleet.repos {
+        let line = r.repo.name()
+        for _ in bp.text.width(line)..w { line.push(" ") }
+        line.push("  ")
+        line.push(coordinators_words(r))
+        for c in count_words(r) {
+            line.push(" · ")
+            line.push(c)
+        }
+        out.push(line)
+    }
+    out
+}
+
+/// "c1 working, c2 gone", or "no coordinator".
+priv fn coordinators_words(r: bp.fleet.RepoState) -> str {
+    if r.coordinators.is_empty() { return "no coordinator" }
+    let each: Vec<str> = []
+    for c in r.coordinators { each.push("${c.id} ${c.word()}") }
+    std.text.join(each, ", ")
+}
+
+/// "1 needs you", "2 ready", "3 running" (those that aren't 0), else "4 open" or
+/// "nothing open"; and the task files that don't parse.
+priv fn count_words(r: bp.fleet.RepoState) -> Vec<str> {
+    let out: Vec<str> = []
+    if r.counts.needs > 0 { out.push(bp.words.count_phrase(r.counts.needs, "needs")) }
+    if r.counts.ready > 0 { out.push(bp.words.count_phrase(r.counts.ready, "ready")) }
+    if r.counts.running > 0 { out.push(bp.words.count_phrase(r.counts.running, "running")) }
+    if out.is_empty() { out.push(if r.open.is_empty() { "nothing open" } else { "${r.open.len()} open" }) }
+    match r.broken.len() {
+        0 => {},
+        1 => out.push("1 task file doesn't parse"),
+        n => out.push("$n task files don't parse"),
+    }
+    out
+}

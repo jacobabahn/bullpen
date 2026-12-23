@@ -1,0 +1,140 @@
+/// One task line, as the board says it, for `ls` and `show` (its
+/// words are core's words.rs): its mark, ID, title, age and the board's sentence (or its
+/// rows, `task_rows`, on a narrow terminal), cut to the terminal's width and coloured there.
+namespace cmd.task_line
+
+priv fn sgr(code: str, text: str, color: bool) -> str {
+    if color && !text.is_empty() { "\u{1b}[${code}m$text\u{1b}[0m" } else { text.clone() }
+}
+
+/// A closed task's title, or one its coordinator is on, is dim.
+priv fn title_code(t: [bp.json.Field]) -> str {
+    let st = bp.json.s(t, "status")
+    if bp.task.is_closed(st) || st == "triage" { "2" } else { "0" }
+}
+
+/// The mark, the ID and the title, coloured as on the board.
+priv fn head(t: [bp.json.Field], tid: str, title: str, color: bool) -> str {
+    // a task from the backlog has a dim ↻ in the space after its mark
+    let from = bp.words.from_mark(t)
+    let out = sgr(bp.words.mark_color(t), bp.words.mark(bp.json.s(t, "status")), color)
+    out.push(if from == " " { from } else { sgr("2", from, color) })
+    out.push(sgr("2", tid, color))
+    out.push("  ")
+    out.push(sgr(title_code(t), title, color))
+    out
+}
+
+priv fn age_code(t: [bp.json.Field]) -> str needs { bp.Sys } {
+    if bp.words.stale(t, .None) { "1;31" } else { "2" }
+}
+
+/// A ready task's risk level, the word before its age ("" for none).
+priv fn risk_word(t: [bp.json.Field]) -> str {
+    if bp.risk.shown(t) is .Some(l) { l.0.clone() } else { "" }
+}
+
+/// The risk word and the age, as one text.
+priv fn when_of(risk: str, age: str) -> str {
+    if risk.is_empty() { return age.clone() }
+    if age.is_empty() { risk.clone() } else { "$risk  $age" }
+}
+
+/// One task as the board says it: mark, ID, title, age, then the board's sentence.
+/// Cut to `cut` columns when given (the title keeps room for the age); in colour with
+/// color, as on the board: the mark in its status's colour, the rest dim.
+pub fn task_line(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    every: Map<str, Vec<bp.json.Field>>,
+    idw: u64,
+    cut: Option<i64>,
+    color: bool,
+) -> str needs { bp.Sys } fails { bp.Fail } {
+    let tid = bp.text.ljust(bp.json.s(t, "id"), idw)
+    let risk = risk_word(t)
+    let age = bp.words.ago(t, .None)
+    let when = when_of(risk, age)
+    let text = bp.words.board_detail(repo.cfg, t, every, .None)?
+    let head_w: i64 = 4 + bp.text.len(tid).to_i64()
+    let age_room: i64 = if when.is_empty() { 0 } else { bp.text.len(when).to_i64() + 2 }
+    let title: str = bp.json.s(t, "title").to_owned()
+    if cut is .Some(w) {
+        title = bp.text.fit(title, std.num.max(w - head_w - age_room, 1))
+        let room = w - head_w - bp.text.width(title).to_i64() - age_room - 2
+        text = if room >= 4 { bp.text.fit(text, room) } else { "" }
+    }
+    let out = head(t, tid, title, color)
+    if !risk.is_empty() {
+        out.push("  ")
+        out.push(sgr(bp.risk.level_sgr(risk), risk, color))
+    }
+    if !age.is_empty() {
+        out.push("  ")
+        out.push(sgr(age_code(t), age, color))
+    }
+    if !text.is_empty() {
+        out.push("  ")
+        out.push(sgr("2", text, color))
+    }
+    out
+}
+
+/// The board's rows for a task, for a terminal too narrow for task_line: mark, ID,
+/// title and the age at the right edge, then the board's sentence under the title in
+/// `lines` lines (by default the board's: two for one that needs you, else one).
+pub fn task_rows(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    every: Map<str, Vec<bp.json.Field>>,
+    idw: u64,
+    cols: i64,
+    color: bool,
+    lines: Option<u64>,
+) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    let st = bp.json.s(t, "status")
+    let tid = bp.text.ljust(bp.json.s(t, "id"), idw)
+    let risk = risk_word(t)
+    let age = bp.words.ago(t, .None)
+    let when = when_of(risk, age)
+    let w = cols - 1 // never into the last column
+    let head_w: i64 = 4 + bp.text.len(tid).to_i64()
+    let when_w = bp.text.len(when).to_i64()
+    let title = bp.text.fit(bp.json.s(t, "title"), std.num.max(w - head_w - when_w - 2, 1))
+    let row = head(t, tid, title, color)
+    if !when.is_empty() {
+        for _ in 0..std.num.max(w - head_w - bp.text.width(title).to_i64() - when_w, 2) { row.push(" ") }
+    }
+    if risk.is_empty() {
+        row.push(sgr(age_code(t), when, color))
+    } else {
+        row.push(sgr(bp.risk.level_sgr(risk), risk, color))
+        if !age.is_empty() {
+            row.push("  ")
+            row.push(sgr(age_code(t), age, color))
+        }
+    }
+    let rows: Vec<str> = [row]
+    let text = bp.words.board_detail(repo.cfg, t, every, .None)?
+    let two = st == "needs" || st == "stopped" || st == "finished" || bp.words.is_stuck(t) || bp.task.is_limited(t)
+        || !bp.words.pr_phrase(t).is_empty()
+    let n = lines ?? (if two { 2u64 } else { 1u64 })
+    for line in bp.text.wrap(text, w - head_w, n) {
+        if !line.is_empty() {
+            let indented: str = ""
+            for _ in 0..head_w { indented.push(" ") }
+            indented.push(sgr("2", line, color))
+            rows.push(indented)
+        }
+    }
+    rows
+}
+
+/// The terminal's width when stdout is one, else None: piped output is whole.
+pub fn term_width() -> Option<i64> needs { bp.Sys } {
+    if std.sys.Stdio.is_tty(1) { .Some(cmd.help.term_width().to_i64()) } else { .None }
+}
+
+pub fn colored() -> bool needs { bp.Sys } {
+    std.sys.Stdio.is_tty(1) && (bp.Env.var("NO_COLOR") ?? "").is_empty()
+}
