@@ -1,0 +1,6 @@
+/// Writing an image as PNG (8-bit RGBA, straight alpha), for the terminal and for
+/// `--render`: each row filtered the way that leaves it smallest (none, against the
+/// pixel to its left, or against the row above), then zlib.
+namespace draw.png
+
+pub fn encode(pm: draw.skia.Pixmap) -> Vec<u8> { bp.todo("draw.png.encode") }

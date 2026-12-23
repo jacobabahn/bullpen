@@ -46,23 +46,17 @@ it says why. Add no others. No file reaches 1000 lines; lines are at most 120 ch
 | `Obj` / `&Obj` / `&mut Obj` | `Vec<bp.json.Field>` / `[bp.json.Field]` / `mut t: Vec<bp.json.Field>` |
 | `Value`, `json!(…)` | `bp.json.Value`: `.Null .Bool(b) .Int(n) .Float(f) .Str(s) .List(v) .Dict(o)` |
 | `s(t, "id")`, `obj`, `get`, `truthy(t.get(k))` | `bp.json.s(t, "id")`, `.obj`, `.get`, `.yes(t, k)`; `bp.json.set(mut t, k, v)`, `.remove` |
-| `json!({"id": 1, "t": t})`, `{v}` of a `Value`, `serde_json::to_string` | `.Dict([bp.json.of("id", .Int(1)), bp.json.of("t", bp.json.text(t))])`, `bp.json.compact(v)` |
 | `Res<T>`, `fail(format!(…))` | `-> T needs { bp.Sys } fails { bp.Fail }`, `fail bp.said("…")`; an io error is `bp.io(e)` |
 | `println!`, `print!`; `writeln!(out, …).is_ok()` | `bp.println`, `bp.print`; `bp.wrote` (`blood/core/src/out.blood`) |
 | `std::process::exit(n)` deep in a command | `fail bp.Fail.Exit { code: n }` |
 | anything outside the program (files, env, clock, programs, terminal) | `needs { bp.Sys }`, and nothing finer. A pure function has no `needs` |
-| `std::env::var("X")`, `set_var` | `bp.Env.var("X")`, `bp.Env.put("X", .Some(v))` (never `std.sys.Env`: it can't cross to a thread). A child gets it by `bp.child_env()`; `bp.proc` does that itself |
-| `std::thread`, `thread::scope` | `scope { let t = fork { … } … }`, `std.tasks.par_map`: `needs { bp.Threads }`, which is `bp.Sys` and threads. A function that takes a closure that fails (`f: … -> T fails E`) says `bp.Sys`: with threads in its `needs` the closure isn't let fail |
-| a `File` that holds a lock | `bp.lock.Held`, linear: `defer bp.lock.release(move held)` |
-| `SystemTime`, `DateTime<FixedOffset>` | `std.time.Timestamp`, `bp.timeutil.Stamp` |
-| `find(…) -> Result<T, Why>` | `-> T fails { Why }` |
 | `static`, `OnceLock`, `thread_local!` | `bp.Mem` (`blood/core/src/mem.blood`), the key named for its owner: `"paths.home"` |
 | `libc::…` | `std.os.Libc`, `std.sys.*`; what they lack goes in `bp.LibC` (`blood/core/src/os.blood`) |
 | `s.trim()`, `.lines()`, `.split_whitespace()` | `bp.rs.trim(s)`, `.trim_start`, `.trim_end`, `.lines`, `.words`: `std`'s know only ASCII whitespace |
 | `Box<dyn Fn>` in a field, `dyn Trait`, a table of functions | an `enum` and a `match`: closures can't be stored, and a `fn(…)` type can't say `needs` |
 | `cmd_x(argv: &[String]) -> Res<i32>` | `pub fn cmd_x(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail }`, and a row in `cmd.commands.run` |
 | `catch_unwind` | nothing: Blood has no unwinding. Make it a failure and catch that |
-| `include_str!` | none: see how `blood/draw` or `blood/web` does it |
+| `include_str!`, `include_bytes!` | a C source of the package that `#embed`s the file: see [Files built in](#files-built-in) |
 
 A function that returns a reference returns a view: `-> view str from { t }`,
 `-> [Field] from { t }`. A struct can't be returned as an empty view, a slice (`o[0..0]`) or `""`
@@ -70,6 +64,19 @@ can.
 Clone when the Rust clones, not to quiet the checker: speed is measured.
 A function that returns a `Vec<view str>` of its text takes it as `s: view str`, with no `from`:
 taken as `s: str`, a caller can't pass it a view (`view_escapes`).
+
+## Files built in
+
+Blood has no `include_str!`; C23 has `#embed`. As `draw` does it (`blood/draw/fonts.c`,
+`blood/draw/src/fonts.blood`):
+
+- `package.blood` compiles a C source: `ffi: Ffi { common: Link { c_sources: ["fonts.c"], c_flags: ["-std=c23"] } }`,
+  and names `Dep { name: "bp", allow_ffi: true }`. The file embedded has to be inside the package's folder (no `..`, no
+  link): copy it there. Name it `.inc` when it changes often: the build only tracks C's own suffixes and that one.
+- The C has two functions, `uint32_t …_len(…)` and `void …_copy(…, uint8_t *into, uint64_t len)` (Blood passes
+  `mut into: [u8]` as those last two). They're declared in `bp.LibC`, so no one needs more than `bp.Sys`, and named in
+  core's `symbols`; a program that doesn't call them needs no C.
+- `std.bytes.Bytes.zeroed(n).into_vec()`, then copy into it.
 
 ## Signatures first
 
@@ -87,27 +94,10 @@ A command `cmd.commands.run` doesn't know runs the Rust build instead, so the co
 every step, and a command goes in that `match` only when all it calls is ported.
 `BULLPEN_BLOOD_STRICT=1` turns that off.
 
-## Commands
-
-- Never name a parameter or local `cmd` (or `bp`): it hides the namespace, and `cmd.lines` is then
-  a missing field.
-- A command's arguments: `const GO: [cmd.args.Arg; 2] = [cmd.args.flag("--next", "…"), …]`, then
-  `let a = cmd.args.Args.parse("go", argv, GO)?` before anything else (`completions` probes it).
-  `a.opt("--x") ?? ""`, `a.arg("id")`, `a.args("ID")`, `a.flag("--next")`. The Rust's `Nargs::Some`
-  is `.Many`. `usage_error(…) -> !` is `cmd.args.usage_error("go", GO, "…")?`, of any type.
-- A ported command is one line in `cmd.commands.run`'s `match`, `"go" => .Some(cmd.go.cmd_go(argv)?),`;
-  `COMMANDS` has its help already. A test holds the two together.
-- `eprintln!`, `eprint!`, `line_to!` are `cmd.lines.eprintln("…")`, `.eprint`, `.line_to(fd, "…")`.
-- A `for` binder can't be returned as a view: loop over the index and return `xs[i]`. A `const` table
-  is a sized array (`[T; 3]`), passed as `[T]`; a slice of owners as a `const` is refused.
-
 ## Working
 
 - A worktree each: `blood/worktree NAME` makes one, on a branch NAME off your own, ready to build
   and test. One file that doesn't parse stops everyone in the same checkout, so never share one.
-- A test that reaches outside: `provide { bp.Testing } { let env = bp.testenv.new()?; defer
-  bp.testenv.close(move env) … }`, never `bp.Sys`: it has no settings or state of the machine's, and
-  its own HOME, state and config once `new` made them.
 - While you write: `cd blood && blood test FILE`, `blood check`. An error names the fix: read it.
 - Against the spec: `blood/build bullpen`, then `BULLPEN_IMPL=blood python3 tests/run.py WORD…` runs
   the Python tests whose module, class or name has one of the words, on Blood. `python3 tests/run.py

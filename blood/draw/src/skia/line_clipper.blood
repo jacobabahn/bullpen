@@ -1,0 +1,7 @@
+/// A line cut to a rectangle (tiny-skia's line_clipper.rs).
+namespace draw.skia.line_clipper
+
+/// The part of the line inside `clip` in `into`; false when there's none.
+pub fn intersect(src: [draw.skia.Point; 2], clip: draw.skia.Rect, mut into: [draw.skia.Point; 2]) -> bool {
+    bp.todo("line_clipper.intersect")
+}

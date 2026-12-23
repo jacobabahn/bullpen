@@ -1,0 +1,74 @@
+/// The image look's type: Inter (built in, regular and semibold), or a font file the
+/// `board_font` setting names, and for code JetBrains Mono (built in, regular; its
+/// bold drawn heavier), measured and drawn glyph by glyph. A glyph is drawn once per
+/// size into a coverage mask, its strokes on whole pixels (hint.blood), and kept; a
+/// character the font lacks is drawn from Inter, else as the font's empty box.
+namespace draw.font
+
+@derive(Copy, Eq, Hash)
+pub enum Weight {
+    Regular
+    Bold
+}
+
+/// The faces text is drawn from, and the glyphs drawn so far.
+pub struct Fonts { priv todo: bool }
+
+/// Inter, built in.
+pub fn Fonts.builtin() -> Fonts needs { bp.Sys } { bp.todo("draw.font.Fonts.builtin") }
+
+/// JetBrains Mono, built in, with Inter for what it lacks: code.
+pub fn Fonts.mono() -> Fonts needs { bp.Sys } { bp.todo("draw.font.Fonts.mono") }
+
+/// The font file at path, with Inter for what it lacks; why not, when it can't be read.
+pub fn Fonts.from_file(path: str) -> Fonts needs { bp.Sys } fails { bp.Fail } { bp.todo("draw.font.Fonts.from_file") }
+
+/// The font `board_font` names, else Inter.
+pub fn Fonts.load(path: Option<str>) -> Fonts needs { bp.Sys } fails { bp.Fail } { bp.todo("draw.font.Fonts.load") }
+
+pub fn Fonts.width(f: Fonts, text: str, weight: Weight, px: f32) -> f32 { bp.todo("draw.font.Fonts.width") }
+
+/// The height of a capital at `px`: text is centred on it.
+pub fn Fonts.cap_height(f: Fonts, px: f32) -> f32 { bp.todo("draw.font.Fonts.cap_height") }
+
+/// How far text's ink reaches above its baseline and below it, at `px`: what a
+/// key's cap centres (a "p" hangs below its baseline, an "r" doesn't).
+pub fn Fonts.ink(f: Fonts, text: str, weight: Weight, px: f32) -> (f32, f32) { bp.todo("draw.font.Fonts.ink") }
+
+/// Text cut to `max` pixels wide, with "…" when it was cut: after its last whole
+/// word that fits (and not after a full stop, a comma or a colon); in a word only
+/// when that would leave under FILL of the room used (one long word, a path).
+pub fn Fonts.fit(f: Fonts, text: str, weight: Weight, px: f32, max: f32) -> str { bp.todo("draw.font.Fonts.fit") }
+
+/// Text wrapped at its spaces: a first line `first` pixels wide, then lines `rest`
+/// wide, `most` lines at most, the last cut with "…" when there's more. A word
+/// longer than a line is broken where the line ends, the rest of it on the next.
+pub fn Fonts.wrap(f: Fonts, text: str, weight: Weight, px: f32, first: f32, rest: f32, most: u64) -> Vec<str> {
+    bp.todo("draw.font.Fonts.wrap")
+}
+
+/// A detail's last line of one word takes the last word of the line above it (or,
+/// when a key is among that line's last three words, the key with its phrase: "p
+/// shows its screen", from the letter on); a key whose phrase the break splits ("p
+/// shows / its screen") goes down with it. A key is the board's phrase's form (`is_key`). The
+/// lines are otherwise full to the measure.
+pub fn Fonts.fill_last(f: Fonts, mut lines: Vec<str>, weight: Weight, px: f32, max: f32) {
+    bp.todo("draw.font.Fonts.fill_last")
+}
+
+/// A last line of one word takes the last word of the line above it, when that line
+/// has three or more and the two fit: a word isn't left alone under a full line.
+pub fn Fonts.no_widow(f: Fonts, mut lines: Vec<str>, weight: Weight, px: f32, max: f32) {
+    bp.todo("draw.font.Fonts.no_widow")
+}
+
+/// Draw text from (x, y), the start of its baseline, in colour; returns where the pen ends.
+pub fn Fonts.draw(mut f: Fonts, mut pm: draw.skia.Pixmap, text: str, weight: Weight, px: f32, x: f32, y: f32, color: [u8; 4]) -> f32 {
+    bp.todo("draw.font.Fonts.draw")
+}
+
+/// Text with its figures tabular, each as wide as the others (an ID's, a count's), so
+/// figures in a column line up: each is a character of the Private Use Area, which
+/// `Fonts` draws as the face's tabular figure ("one.tf", with a foot: not a narrow one
+/// spaced out), or its own figure when the face has none.
+pub fn tabular(text: str) -> str { bp.todo("draw.font.tabular") }

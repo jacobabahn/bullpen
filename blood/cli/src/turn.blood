@@ -1,9 +1,0 @@
-/// `_turn`: whether a task's worker or reviewer, a coordinator, or the chief, is working in a turn now,
-/// as JSON, for bullpen web's working line: `{secs, line, doing, tool}` (each null when it
-/// isn't known; `line`, whether its line is on the screen), `false` when no turn runs, `null`
-/// when that isn't known. It reads the pane, and for an Antigravity or OpenCode agent the
-/// transcript `--transcript` names (OpenCode's session, as opencode.blood names it), as its
-/// screen has no time for the turn (docs/antigravity.md, docs/opencode.md).
-namespace cmd.turn
-
-pub fn cmd_turn(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("turn.cmd_turn") }

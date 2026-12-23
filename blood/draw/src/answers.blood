@@ -1,0 +1,31 @@
+/// The terminal's answers to the questions an image look asks before it draws: whether
+/// it draws kitty graphics, its colours (OSC 10, 11, 4) and its cell size (CSI 16 t),
+/// then its primary device attributes (CSI c), which every terminal sends, last, so
+/// they end the answers. Reading them is the caller's: the board's key reader
+/// (board/src/image/term.blood) and the tour's (cli/src/stepper/look/).
+namespace draw.answers
+
+/// The questions: the graphics query (with `graphics`), the colours, the cell size,
+/// and last the device attributes, whose answer ends the answers.
+pub fn questions(graphics: Option<u32>) -> str { bp.todo("draw.answers.questions") }
+
+@derive(Eq)
+pub struct Answers {
+    /// it said OK to the graphics query
+    pub graphics: bool = false
+    pub said: draw.theme.Said = draw.theme.Said {}
+    /// a cell's width and height in pixels
+    pub cell: Option<draw.cut.Cell> = .None
+    /// its answer to the device attributes came: everything it would say has
+    /// (none: it didn't answer in time)
+    pub done: bool = false
+    /// what wasn't an answer: keys typed meanwhile
+    pub rest: Vec<u8> = []
+    /// the bytes read whole: from here on is an escape sequence cut off at the end
+    /// (an answer, or a key, whose rest hasn't come), in neither `rest` nor the answers
+    pub whole: u64 = 0
+}
+
+/// Read the answers in `bytes` (to the graphics query with ID `graphics`). An escape
+/// sequence cut off at the end, or a lone escape there, is left for more bytes (`whole`).
+pub fn parse(bytes: [u8], graphics: Option<u32>) -> Answers { bp.todo("draw.answers.parse") }

@@ -1,0 +1,166 @@
+/// A path, its contours as verbs and the points they take (tiny-skia-path's path.rs and
+/// path_builder.rs), and what builds one.
+namespace draw.skia
+
+@derive(Copy, Eq)
+pub enum Verb {
+    /// one point
+    Move
+    /// one point
+    Line
+    /// two: the control, the end
+    Quad
+    /// three: the two controls, the end
+    Cubic
+    Close
+}
+
+/// A path that can be drawn: two verbs at least, its points all finite and inside `bounds`.
+pub struct Path {
+    pub verbs: Vec<Verb>
+    pub points: Vec<Point>
+    pub bounds: Rect
+}
+
+/// The path moved by (dx, dy).
+pub fn Path.moved(move p: Path, dx: f32, dy: f32) -> Option<Path> {
+    if dx == 0.0 && dy == 0.0 { return .Some(p) }
+    for q in mut p.points {
+        q.x += dx
+        q.y += dy
+    }
+    let bounds = Rect.from_points(p.points)?
+    p.bounds = bounds
+    .Some(p)
+}
+
+pub struct PathBuilder {
+    pub verbs: Vec<Verb>
+    pub points: Vec<Point>
+    pub last_move_to_index: u64
+    pub move_to_required: bool
+}
+
+pub fn PathBuilder.new() -> PathBuilder {
+    PathBuilder { verbs: [], points: [], last_move_to_index: 0, move_to_required: true }
+}
+
+pub fn PathBuilder.with_capacity(verbs: u64, points: u64) -> PathBuilder {
+    PathBuilder {
+        verbs: Vec.with_capacity(verbs), points: Vec.with_capacity(points), last_move_to_index: 0, move_to_required: true,
+    }
+}
+
+pub fn PathBuilder.is_empty(b: PathBuilder) -> bool { b.verbs.is_empty() }
+
+pub fn PathBuilder.move_to(mut b: PathBuilder, x: f32, y: f32) {
+    let n = b.verbs.len()
+    if n > 0 && b.verbs[n - 1] == Verb.Move {
+        b.points[b.points.len() - 1] = pt(x, y)
+    } else {
+        b.last_move_to_index = b.points.len()
+        b.move_to_required = false
+        b.verbs.push(.Move)
+        b.points.push(pt(x, y))
+    }
+}
+
+priv fn inject_move_to(mut b: PathBuilder) {
+    if !b.move_to_required { return }
+    if b.last_move_to_index < b.points.len() {
+        let p = b.points[b.last_move_to_index]
+        b.move_to(p.x, p.y)
+    } else {
+        b.move_to(0.0, 0.0)
+    }
+}
+
+pub fn PathBuilder.line_to(mut b: PathBuilder, x: f32, y: f32) {
+    inject_move_to(mut b)
+    b.verbs.push(.Line)
+    b.points.push(pt(x, y))
+}
+
+pub fn PathBuilder.quad_to(mut b: PathBuilder, x1: f32, y1: f32, x: f32, y: f32) {
+    inject_move_to(mut b)
+    b.verbs.push(.Quad)
+    b.points.push(pt(x1, y1))
+    b.points.push(pt(x, y))
+}
+
+pub fn PathBuilder.cubic_to(mut b: PathBuilder, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+    inject_move_to(mut b)
+    b.verbs.push(.Cubic)
+    b.points.push(pt(x1, y1))
+    b.points.push(pt(x2, y2))
+    b.points.push(pt(x, y))
+}
+
+pub fn PathBuilder.close(mut b: PathBuilder) {
+    let n = b.verbs.len()
+    if n > 0 && b.verbs[n - 1] != Verb.Close { b.verbs.push(.Close) }
+    b.move_to_required = true
+}
+
+pub fn PathBuilder.last_point(b: PathBuilder) -> Option<Point> {
+    let n = b.points.len()
+    if n == 0 { .None } else { .Some(b.points[n - 1]) }
+}
+
+pub fn PathBuilder.set_last_point(mut b: PathBuilder, p: Point) {
+    let n = b.points.len()
+    if n == 0 { b.move_to(p.x, p.y) } else { b.points[n - 1] = p }
+}
+
+pub fn PathBuilder.is_zero_length_since_point(b: PathBuilder, start: u64) -> bool {
+    for i in start + 1..std.num.max(b.points.len(), start + 1) {
+        if b.points[i] != b.points[start] { return false }
+    }
+    true
+}
+
+pub fn PathBuilder.push_path_builder(mut b: PathBuilder, other: PathBuilder) {
+    if other.is_empty() { return }
+    if b.last_move_to_index != 0 { b.last_move_to_index = b.points.len() + other.last_move_to_index }
+    b.verbs.append_copy(other.verbs)
+    b.points.append_copy(other.points)
+}
+
+/// The other's last contour, backwards, on the end of this.
+pub fn PathBuilder.reverse_path_to(mut b: PathBuilder, other: PathBuilder) {
+    if other.is_empty() { return }
+    let at = other.points.len() - 1
+    let i = other.verbs.len()
+    while i > 0 {
+        i -= 1
+        match other.verbs[i] {
+            .Move => break,
+            .Line => {
+                let p = other.points[at - 1]
+                at -= 1
+                b.line_to(p.x, p.y)
+            },
+            .Quad => {
+                let p1 = other.points[at - 1]
+                let p2 = other.points[at - 2]
+                at -= 2
+                b.quad_to(p1.x, p1.y, p2.x, p2.y)
+            },
+            .Cubic => {
+                let p1 = other.points[at - 1]
+                let p2 = other.points[at - 2]
+                let p3 = other.points[at - 3]
+                at -= 3
+                b.cubic_to(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y)
+            },
+            .Close => {},
+        }
+    }
+}
+
+/// The path built; None for an empty one, a lone move, or a point that isn't finite.
+pub fn PathBuilder.finish(move b: PathBuilder) -> Option<Path> {
+    if b.verbs.len() < 2 { return .None }
+    let bounds = Rect.from_points(b.points)?
+    .Some(Path { verbs: b.verbs, points: b.points, bounds })
+}

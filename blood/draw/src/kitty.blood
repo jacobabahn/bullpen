@@ -1,0 +1,47 @@
+/// The kitty graphics protocol's commands, as bytes: the query that says whether the
+/// terminal draws images, an upload (PNG, base64 in chunks), a placement (a crop of
+/// the image pinned to a block of cells: the terminal scales the crop to them; an
+/// image can have several, each with its number, and one with a z-index above
+/// another's), and taking one placement or all of an image off the screen, or deleting
+/// it. Every command but the query asks for no answer (q=2), so none comes back as keys.
+namespace draw.kitty
+
+/// Where an image is shown: its placement's number (a new placement with the same
+/// number replaces it in place), the top-left cell (0-based), the crop of the image (in
+/// pixels), the block of cells it fills, and its z-index (over the images at 0 when 1).
+@derive(Copy, Eq, Hash)
+pub struct Place {
+    pub id: u32
+    pub p: u32
+    pub col: u16
+    pub row: u16
+    pub crop_x: u32
+    pub crop_y: u32
+    pub crop_w: u32
+    pub crop_h: u32
+    pub cols: u16
+    pub rows: u16
+    pub z: i32
+}
+
+/// Ask whether the terminal draws images: a one-pixel image it checks and doesn't keep.
+/// A terminal that does answers `ESC _ G i=<id>;OK ESC \`.
+pub fn query(id: u32) -> str { bp.todo("draw.kitty.query") }
+
+/// Send a PNG as image `id`, in chunks.
+pub fn upload(id: u32, png: [u8]) -> str { bp.todo("draw.kitty.upload") }
+
+/// Show (or move) an image's placement: the cursor goes to its cell and back, and
+/// doesn't move for the image (C=1).
+pub fn place(p: Place) -> str { bp.todo("draw.kitty.place") }
+
+/// Take image `id` off the screen, keeping its data to place again.
+pub fn hide(id: u32) -> str { bp.todo("draw.kitty.hide") }
+
+/// Take placement `p` of image `id` off the screen, keeping the image and its others.
+pub fn unplace(id: u32, p: u32) -> str { bp.todo("draw.kitty.unplace") }
+
+/// Delete image `id` and its data.
+pub fn delete(id: u32) -> str { bp.todo("draw.kitty.delete") }
+
+pub fn base64(data: [u8]) -> str { bp.todo("draw.kitty.base64") }

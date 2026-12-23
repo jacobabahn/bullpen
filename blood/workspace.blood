@@ -1,4 +1,5 @@
-/// bullpen in Blood: `core` (what the programs share), `cli` (the program `bullpen`).
+/// bullpen in Blood: `core` (what the programs share), `cli` (the program `bullpen`), `draw` (what
+/// the image look draws with).
 Workspace {
-    members: ["core", "cli"]
+    members: ["core", "cli", "draw"]
 }

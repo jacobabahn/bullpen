@@ -431,7 +431,6 @@ pub fn table() -> bp.json.Value {
 }
 
 pub fn cmd_news_kinds(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
-    let _ = cmd.args.Args.parse("_news_kinds", argv, [])?
     bp.println(bp.json.dumps(table()))
     0
 }

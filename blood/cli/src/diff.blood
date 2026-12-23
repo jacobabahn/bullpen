@@ -1,6 +1,0 @@
-/// `diff`: a task's changes against its base, through a
-/// pager, as `--stat` just the files, or in a pane of its own (`--pane`, the board's v).
-namespace cmd.diff
-
-/// `diff`: a task's changes against its base, through a pager; --stat just the files.
-pub fn cmd_diff(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("diff.cmd_diff") }

@@ -1,0 +1,30 @@
+/// Putting a glyph's strokes on whole pixels, a light auto-hinting as FreeType's autofit
+/// does it: the outline's upright stems and its bars, found from its edges, each get a
+/// whole number of pixels and edges on pixel boundaries; the baseline, the x-height and
+/// the capitals' height land on rows, with the bars that sit on them; the rest of the
+/// outline moves with the nearest of these, straight between them. A glyph keeps its
+/// shape and its advance (nothing is laid out differently), and its strokes are solid:
+/// unhinted, a stem 2.5 pixels wide is drawn wherever it falls, as grey-edged columns
+/// (the code font's "m" at a 19×37 cell was 192/255/192 across its middle stem).
+namespace draw.hint
+
+/// A point of an outline, in font units (y up).
+@derive(Copy, Eq)
+pub struct P {
+    pub x: f32
+    pub y: f32
+}
+
+@inline pub fn p(x: f32, y: f32) -> P { P { x, y } }
+
+@derive(Copy, Eq)
+pub enum Cmd {
+    Move(P)
+    Line(P)
+    Quad(P, P)
+    Cubic(P, P, P)
+    Close
+}
+
+/// A glyph's outline as the font has it, to be fitted to a size's pixels.
+pub struct Outline { pub cmds: Vec<Cmd> }

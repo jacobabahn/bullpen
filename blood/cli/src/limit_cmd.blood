@@ -1,7 +1,0 @@
-/// `bullpen limit`: the usage limits in force, a line each with when it resets and the
-/// agents waiting for it; `--clear [SCOPE]` forgets one (every one, with no scope), and
-/// continues the agents it held as its reset would. Clearing is the person's: refused to
-/// a worker or reviewer, and asked of the person when the chief does it (`clear-limit`).
-namespace cmd.limit_cmd
-
-pub fn cmd_limit(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("limit_cmd.cmd_limit") }

@@ -1,0 +1,106 @@
+/// The images drawn on (tiny-skia's pixmap.rs, mask.rs and painter.rs): `Pixmap`, whose pixels are
+/// premultiplied RGBA, and `Mask`, a coverage alone.
+namespace draw.skia
+
+/// An image `w` by `h`, four bytes a pixel (red, green, blue, alpha, premultiplied), its rows from
+/// the top.
+@derive(Eq)
+pub struct Pixmap {
+    pub w: u32
+    pub h: u32
+    pub data: Vec<u8>
+}
+
+/// A clear image; None when it has no pixels, or too many.
+pub fn Pixmap.new(w: u32, h: u32) -> Option<Pixmap> {
+    if w == 0 || h == 0 || w > 536870911 { return .None }
+    let n = w.to_u64() * h.to_u64() * 4
+    if n > 2147483647 * 4 { return .None }
+    .Some(Pixmap { w, h, data: zeroed(n) })
+}
+
+priv fn zeroed(n: u64) -> Vec<u8> { std.bytes.Bytes.zeroed(n).into_vec() }
+
+/// Every pixel this colour (straight RGBA).
+pub fn Pixmap.fill(mut pm: Pixmap, color: [u8; 4]) {
+    let c = premultiplied(color)
+    let one = c[0].to_u32() | c[1].to_u32() << 8 | c[2].to_u32() << 16 | c[3].to_u32() << 24
+    for i in 0..pm.data.len() / 4 { pm.data.put_u32_le(i * 4, one) }
+}
+
+/// The pixel at (x, y), premultiplied as it's kept; it traps outside the image.
+pub fn Pixmap.pixel(pm: Pixmap, x: u32, y: u32) -> [u8; 4] {
+    let i = (y.to_u64() * pm.w.to_u64() + x.to_u64()) * 4
+    [pm.data[i], pm.data[i + 1], pm.data[i + 2], pm.data[i + 3]]
+}
+
+/// The pixel at (x, y) as straight RGBA (`pixel(x, y).demultiply()`).
+pub fn Pixmap.straight(pm: Pixmap, x: u32, y: u32) -> [u8; 4] { demultiply(pm.pixel(x, y)) }
+
+/// The part of it in the rectangle, as an image of its own; None when it isn't all inside.
+pub fn Pixmap.clone_rect(pm: Pixmap, r: IntRect) -> Option<Pixmap> {
+    if r.x < 0 || r.y < 0 { return .None }
+    let x = r.x.to_u32().to_u64()
+    let y = r.y.to_u32().to_u64()
+    if x + r.w.to_u64() > pm.w.to_u64() || y + r.h.to_u64() > pm.h.to_u64() { return .None }
+    let row = r.w.to_u64() * 4
+    let out: Vec<u8> = Vec.with_capacity(row * r.h.to_u64())
+    for k in 0..r.h.to_u64() {
+        let from = ((y + k) * pm.w.to_u64() + x) * 4
+        out.push_bytes(pm.data.view_of()[from..from + row])
+    }
+    .Some(Pixmap { w: r.w, h: r.h, data: out })
+}
+
+/// Lay `src` on it with its top left at (x, y), over what's there; what falls outside is cut off.
+pub fn Pixmap.draw_pixmap(mut pm: Pixmap, x: i32, y: i32, src: Pixmap) {
+    bp.todo("draw.skia.Pixmap.draw_pixmap")
+}
+
+/// Fill a path moved by (dx, dy) with a colour, smoothed at its edges.
+pub fn Pixmap.fill_path(mut pm: Pixmap, path: Path, paint: Paint, dx: f32, dy: f32) {
+    bp.todo("draw.skia.Pixmap.fill_path")
+}
+
+/// Stroke a path moved by (dx, dy). A stroke a pixel wide or less is a hairline, fainter the
+/// thinner it is.
+pub fn Pixmap.stroke_path(mut pm: Pixmap, path: Path, paint: Paint, stroke: Stroke, dx: f32, dy: f32) {
+    bp.todo("draw.skia.Pixmap.stroke_path")
+}
+
+/// Fill a rectangle, smoothed at its edges.
+pub fn Pixmap.fill_rect(mut pm: Pixmap, r: Rect, paint: Paint) { bp.todo("draw.skia.Pixmap.fill_rect") }
+
+/// How much of each pixel is covered, 0 to 255.
+pub struct Mask {
+    pub w: u32
+    pub h: u32
+    pub data: Vec<u8>
+}
+
+pub fn Mask.new(w: u32, h: u32) -> Option<Mask> {
+    if w == 0 || h == 0 { return .None }
+    .Some(Mask { w, h, data: zeroed(w.to_u64() * h.to_u64()) })
+}
+
+/// Fill a path moved by (dx, dy), smoothed at its edges.
+pub fn Mask.fill_path(mut m: Mask, path: Path, dx: f32, dy: f32) { bp.todo("draw.skia.Mask.fill_path") }
+
+/// A straight colour premultiplied as tiny-skia does it (`Color::premultiply().to_color_u8()`).
+pub fn premultiplied(c: [u8; 4]) -> [u8; 4] {
+    if c[3] == 255 { return c }
+    let a = c[3].to_f32() / 255.0
+    let one = [part(c[0], a), part(c[1], a), part(c[2], a), c[3]]
+    one
+}
+
+priv fn part(v: u8, a: f32) -> u8 { (v.to_f32() / 255.0 * a * 255.0 + 0.5).to_u8() }
+
+/// A premultiplied pixel straight again, as tiny-skia does it.
+pub fn demultiply(p: [u8; 4]) -> [u8; 4] {
+    if p[3] == 255 { return p }
+    let a = p[3].to_f64() / 255.0
+    [back(p[0], a), back(p[1], a), back(p[2], a), p[3]]
+}
+
+priv fn back(v: u8, a: f64) -> u8 { (v.to_f64() / a + 0.5).to_u8() }

@@ -1,0 +1,34 @@
+/// Bezier curves cut, measured and solved: tiny-skia-path's path_geometry.rs and tiny-skia's.
+namespace draw.skia.geometry
+
+/// A quadratic as A·t² + B·t + C.
+@derive(Copy, Eq)
+pub struct QuadCoeff {
+    pub a: draw.skia.Point
+    pub b: draw.skia.Point
+    pub c: draw.skia.Point
+}
+
+pub fn QuadCoeff.from_points(p: [draw.skia.Point; 3]) -> QuadCoeff { bp.todo("QuadCoeff.from_points") }
+
+/// A cubic as A·t³ + B·t² + C·t + D.
+@derive(Copy, Eq)
+pub struct CubicCoeff {
+    pub a: draw.skia.Point
+    pub b: draw.skia.Point
+    pub c: draw.skia.Point
+    pub d: draw.skia.Point
+}
+
+pub fn CubicCoeff.from_points(p: [draw.skia.Point; 4]) -> CubicCoeff { bp.todo("CubicCoeff.from_points") }
+
+/// Add the conic from the last point to (x, y) by (x1, y1), as quadratics (path_builder.rs's
+/// `conic_to`).
+pub fn conic_to(mut b: draw.skia.PathBuilder, x1: f32, y1: f32, x: f32, y: f32, weight: f32) {
+    bp.todo("geometry.conic_to")
+}
+
+/// Cut a cubic where it bends most (its t's in `ts`), the pieces end to end in `into`: how many.
+pub fn chop_cubic_at_max_curvature(src: [draw.skia.Point; 4], mut ts: [f32; 3], mut into: [draw.skia.Point; 13]) -> u64 {
+    bp.todo("geometry.chop_cubic_at_max_curvature")
+}

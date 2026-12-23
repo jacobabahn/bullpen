@@ -1,0 +1,51 @@
+/// The edges a path is filled between (tiny-skia's edge.rs and edge_builder.rs): straight lines
+/// in fixed point, a curve as the lines it steps along.
+namespace draw.skia.edge
+
+@derive(Copy, Eq)
+pub enum Kind {
+    Line
+    Quad
+    Cubic
+}
+
+pub const NONE: u32 = 0xffff_ffff
+
+/// An edge as it's walked down: `x` at the row it's on and `dx` a row (16.16), the rows it's on,
+/// which way it goes, and its place in the list of edges (NONE: no neighbour). A curve is the line
+/// it's on now, with what it needs to step to the next (`update`).
+@derive(Copy)
+pub struct Edge {
+    pub kind: Kind = .Line
+    pub prev: u32 = NONE
+    pub next: u32 = NONE
+    pub x: i32 = 0
+    pub dx: i32 = 0
+    pub first_y: i32 = 0
+    pub last_y: i32 = 0
+    pub winding: i32 = 0
+    /// a quadratic's counts down to 0, a cubic's up to 0
+    pub curve_count: i32 = 0
+    pub curve_shift: i32 = 0
+    pub dshift: i32 = 0
+    pub cx: i32 = 0
+    pub cy: i32 = 0
+    pub cdx: i32 = 0
+    pub cdy: i32 = 0
+    pub cddx: i32 = 0
+    pub cddy: i32 = 0
+    pub cdddx: i32 = 0
+    pub cdddy: i32 = 0
+    pub last_px: i32 = 0
+    pub last_py: i32 = 0
+}
+
+/// Step a curve to its next line that isn't level; false when it has none (`QuadraticEdge::update`
+/// or `CubicEdge::update`).
+pub fn Edge.update(mut e: Edge) -> bool { bp.todo("Edge.update") }
+
+/// The path's edges, in its order; None for fewer than two. `clip` (in pixels, not shifted) cuts
+/// them to it; `shift` is the supersampling's: 2.
+pub fn build_edges(path: draw.skia.Path, clip: Option<draw.skia.IntRect>, shift: i32) -> Option<Vec<Edge>> {
+    bp.todo("edge.build_edges")
+}

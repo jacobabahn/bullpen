@@ -1,0 +1,60 @@
+/// Reading a font file: what ttf-parser 0.25 gives the image look, ported from it. A character's
+/// glyph (cmap), its advance (hmtx), its outline and its box (glyf, CFF), its name (post, CFF), and
+/// the font's heights (OS/2, hhea, head). A glyph is its number in the font, 0 the empty box.
+namespace draw.ttf
+
+/// A font, its file with it.
+pub struct Face {
+    priv data: Vec<u8>
+}
+
+/// Why a file isn't a font (ttf-parser's `FaceParsingError`, as it prints).
+@derive(Eq)
+pub enum Bad {
+    MalformedFont
+    UnknownMagic
+    FaceIndexOutOfBounds
+    NoHeadTable
+    NoHheaTable
+    NoMaxpTable
+}
+
+impl std.Show for Bad {
+    fn show(x: Self, mut s: str) { bp.todo("draw.ttf.Bad.show") }
+}
+
+/// A glyph's box, in font units (y up).
+@derive(Copy, Eq)
+pub struct Box {
+    pub x_min: i16
+    pub y_min: i16
+    pub x_max: i16
+    pub y_max: i16
+}
+
+/// The font at `index` in the file (0, but in a collection).
+pub fn Face.parse(move data: Vec<u8>, index: u32) -> Face fails { Bad } { bp.todo("draw.ttf.Face.parse") }
+
+pub fn Face.units_per_em(f: Face) -> u16 { bp.todo("draw.ttf.Face.units_per_em") }
+
+pub fn Face.ascender(f: Face) -> i16 { bp.todo("draw.ttf.Face.ascender") }
+
+pub fn Face.capital_height(f: Face) -> Option<i16> { bp.todo("draw.ttf.Face.capital_height") }
+
+pub fn Face.x_height(f: Face) -> Option<i16> { bp.todo("draw.ttf.Face.x_height") }
+
+pub fn Face.number_of_glyphs(f: Face) -> u16 { bp.todo("draw.ttf.Face.number_of_glyphs") }
+
+/// The glyph of a code point; None when the font lacks it.
+pub fn Face.glyph_index(f: Face, c: u32) -> Option<u16> { bp.todo("draw.ttf.Face.glyph_index") }
+
+pub fn Face.glyph_hor_advance(f: Face, glyph: u16) -> Option<u16> { bp.todo("draw.ttf.Face.glyph_hor_advance") }
+
+pub fn Face.glyph_bounding_box(f: Face, glyph: u16) -> Option<Box> { bp.todo("draw.ttf.Face.glyph_bounding_box") }
+
+pub fn Face.glyph_name(f: Face, glyph: u16) -> Option<str> { bp.todo("draw.ttf.Face.glyph_name") }
+
+/// The glyph's outline on the end of `into`, in font units; false when it has none (a space).
+pub fn Face.outline_glyph(f: Face, glyph: u16, mut into: Vec<draw.hint.Cmd>) -> bool {
+    bp.todo("draw.ttf.Face.outline_glyph")
+}

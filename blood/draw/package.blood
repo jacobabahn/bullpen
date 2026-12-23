@@ -1,0 +1,13 @@
+/// What bullpen's image look draws with, for the board and the tour: fonts, shapes, colours, PNG
+/// and the kitty graphics protocol. `fonts.c` holds the font files.
+Package {
+    name: "draw"
+    src: "src"
+    ffi: Ffi {
+        common: Link {
+            c_sources: ["fonts.c"]
+            c_flags: ["-std=c23"]
+        }
+    }
+    deps: [Dep { name: "bp", allow_ffi: true }]
+}

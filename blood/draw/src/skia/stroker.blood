@@ -1,0 +1,8 @@
+/// A path's stroke as a path to fill (tiny-skia-path's stroker.rs), for butt and round ends and
+/// mitred corners.
+namespace draw.skia.stroker
+
+/// The outline of `path` stroked. `res_scale` is how much what's drawn is scaled up: 1 here.
+pub fn stroke(path: draw.skia.Path, how: draw.skia.Stroke, res_scale: f32) -> Option<draw.skia.Path> {
+    bp.todo("draw.skia.stroker.stroke")
+}
