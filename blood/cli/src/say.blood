@@ -68,7 +68,7 @@ pub fn which(repo: bp.repo.Repo, named: str) -> str needs { bp.Sys } fails { bp.
     let name = repo.name()
     if ids.is_empty() { fail bp.said("$name has no coordinator: `bullpen up` there starts one") }
     if !named.is_empty() {
-        if ids.contains(named) { return named.clone() }
+        if ids.contains(named) { return "$named" }
         fail bp.said("$name has no coordinator $named; it has ${std.text.join(ids, ", ")}")
     }
     if ids.len() > 1 {
