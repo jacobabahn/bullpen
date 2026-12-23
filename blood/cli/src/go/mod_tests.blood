@@ -1,0 +1,72 @@
+namespace cmd.go
+
+test "since takes the first of since and updated" {
+    assert since([
+        bp.json.of("since", bp.json.text("t1")),
+        bp.json.of("updated", bp.json.text("t2")),
+    ]) == "t1"
+    assert since([bp.json.of("since", .Null), bp.json.of("updated", bp.json.text("t2"))]) == "t2"
+    assert since([]) == ""
+}
+
+test "replace once changes only the first match" {
+    assert replace_once("BP-3 is stopped", "BP-3 is ", "it's ") == "it's stopped"
+    assert replace_once("no match", "x", "y") == "no match"
+}
+
+test "from block takes the flag else REX_BLOCK" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        bp.Env.put("REX_BLOCK", .Some("blk-env"))
+        let flag = cmd.args.Args.parse("go", ["--from", "blk-flag"], GO)?
+        assert from_block(flag) == "blk-flag"
+        let env_only = cmd.args.Args.parse("go", [], GO)?
+        assert from_block(env_only) == "blk-env"
+    }
+}
+
+test "hide outside a known pane exits three" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        bp.Env.put("REX_BLOCK", .Some(""))
+        assert cmd_hide([])? == 3
+    }
+}
+
+test "go outside a repository fails cleanly" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        assert (try cmd_go([])) is .Err(_)
+    }
+}
+
+test "adopt outside a coordinator pane fails" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        bp.Env.put("REX_BLOCK", .Some(""))
+        assert (try cmd_adopt([])) is .Err(_)
+    }
+}
+
+priv fn ask(id: str, made: str) -> Vec<bp.json.Field> {
+    [bp.json.of("id", .Str("$id")), bp.json.of("made", .Str("$made"))]
+}
+
+test "what waited longest is first, one with no time before all, and equals keep their order" {
+    provide { bp.Testing } {
+        let stops: Vec<Stop> = [
+            .Ask(ask("A1", "2026-07-02T10:00:00+02:00")),
+            .Ask(ask("A2", "2026-07-02T08:00:00+00:00")),
+            .Ask(ask("A3", "2026-07-02T07:00:00+00:00")),
+            .Ask(ask("A4", "")),
+        ]
+        by_time(mut stops)
+        let order: Vec<str> = []
+        for s in stops { if s is .Ask(a) { order.push(bp.json.s(a, "id").to_owned()) } }
+        assert std.text.join(order, " ") == "A4 A3 A1 A2"
+    }
+}

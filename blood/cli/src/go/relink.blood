@@ -6,6 +6,275 @@
 /// the pane it would show is gone.
 namespace cmd.go.relink
 
+/// Which sessions a pane recorded in one is looked for here: this session, or one that
+/// no longer exists (a restart renamed it).
+priv struct Ours {
+    session: str
+    view: Vec<bp.json.Field>
+    known: Map<str, bool>
+}
+
+priv fn Ours.ours(mut o: Ours, stored: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    if stored.is_empty() || stored == o.session || stored == bp.json.s(o.view, "session_id")
+        || stored == bp.json.s(o.view, "label") {
+        return true
+    }
+    if !o.known.contains(stored) {
+        let absent = cmd.rex.rex_view(stored)?.is_none()
+        o.known.insert("$stored", absent)
+    }
+    o.known.get(stored) ?? false
+}
+
+priv fn kept(
+    session: str,
+    mut view: cmd.panes.View,
+    block: str,
+    label: str,
+    what: str,
+) -> bool needs { bp.Sys } fails { bp.Fail } {
+    if cmd.rex.still_running(session, block, label)? { return true }
+    bp.println("$what: Rex brought its pane back without its program, so it is closed")
+    view.rex = cmd.rex.rex_view(session)?
+    view.detached = .None
+    view.tabs = []
+    false
+}
+
 /// Find the repo's coordinators, boards, workers and reviewers again in session, by
 /// their labels. Panes that are gone are forgotten (a working task is stopped).
-pub fn relink(mut repo: bp.repo.Repo, session: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("go.relink.relink") }
+pub fn relink(mut repo: bp.repo.Repo, session: str) needs { bp.Sys } fails { bp.Fail } {
+    let .Some(first) = cmd.rex.rex_view(session)? else { return }
+    let view = cmd.panes.View { rex: .Some(first.clone()) }
+    let ours = Ours { session: "$session", view: first, known: Map.new() }
+    let cs: Vec<bp.json.Value> = match bp.json.cloned(repo.cfg, "coordinators") {
+        .List(l) => l,
+        _ => [],
+    }
+    // A pane bullpen started is found again by its label; one made a coordinator with
+    // `up --here` isn't (its label is its agent's): it's forgotten.
+    let taken: Set<str> = Set.new()
+    for v in cs {
+        if v is .Dict(c) {
+            taken.insert(cmd.host.text(c, "block"))
+            taken.insert(cmd.host.text(bp.json.obj(c, "board"), "block"))
+        }
+    }
+    let restart: Option<bp.json.Value> = .None
+    let i: u64 = 0
+    while i < cs.len() {
+        let .Dict(c0) = cs[i].clone() else { i += 1; continue }
+        let c = c0
+        let block = cmd.host.text(c, "block")
+        let label = cmd.rex.coordinator_label(repo)
+        let what = "coordinator ${cmd.host.text(c, "id")}"
+        let shown = cmd.rex.find_pane(cmd.rex.lent(view.rex), block, "").is_some()
+        if shown {
+            if kept(session, mut view, block, label, what)? {
+                bp.json.set(mut c, "session", bp.json.text(session))
+                cs[i] = .Dict(c)
+                i += 1
+                continue
+            }
+        }
+        if shown {
+            let got = cmd.agy_resume.restart_of(
+                c,
+                { => cmd.news.wake.kept_chat(repo, bp.json.s(c, "id")) },
+            )
+            match move got {
+                .Some(r) => restart = .Some(r),
+                .None => {},
+            }
+        }
+        if !ours.ours(cmd.host.text(c, "session"))?
+            || cmd.coordinators.alive(.Some(c.view_of()))? {
+            i += 1
+            continue
+        }
+        bp.repo.unindex_block(block)?
+        let hits = cmd.rex.find_panes(cmd.rex.lent(view.rex), cmd.rex.coordinator_label(repo))
+        let hit_index: Option<u64> = .None
+        for k in 0..hits.len() {
+            if !taken.contains(hits[k].block) {
+                hit_index = .Some(k)
+                break
+            }
+        }
+        if hit_index is .Some(k) {
+            let hit_block = "${hits[k].block}"
+            bp.json.set(mut c, "block", bp.json.text(hit_block))
+            bp.json.set(mut c, "session", bp.json.text(session))
+            taken.insert(hit_block.clone())
+            bp.repo.index_block(hit_block, repo, "coordinator")?
+            bp.println("coordinator ${cmd.host.text(c, "id")}: found again ($hit_block)")
+            cs[i] = .Dict(c)
+            i += 1
+        } else {
+            let b = cmd.host.text(bp.json.obj(c, "board"), "block")
+            if cmd.rex.find_pane(cmd.rex.lent(view.rex), b, "") is .Some(_) {
+                cmd.rex.rex_close(session, b)? // its coordinator is gone
+            }
+            bp.repo.unindex_block(b)?
+            bp.println("coordinator ${cmd.host.text(c, "id")}: its pane is gone, so it is dropped")
+            let _ = cs.try_remove(i)
+        }
+    }
+    let k: u64 = 0
+    while k < cs.len() {
+        let .Dict(c0) = cs[k].clone() else { k += 1; continue }
+        let c = c0
+        let b = bp.json.obj(c, "board").to_vec()
+        if !bp.json.yes(c, "board") { k += 1; continue }
+        let block = cmd.host.text(b, "block")
+        let what = "board of ${cmd.host.text(c, "id")}"
+        let shown = cmd.rex.find_pane(cmd.rex.lent(view.rex), block, "").is_some()
+        if shown {
+            if kept(session, mut view, block, cmd.rex.board_label(repo), what)? {
+                if bp.json.at(c, "board") is .Some(.Dict(_)) {
+                    let board = bp.json.obj(c, "board").to_vec()
+                    bp.json.set(mut board, "session", bp.json.text(session))
+                    bp.json.set(mut c, "board", .Dict(board))
+                }
+                cs[k] = .Dict(c)
+                k += 1
+                continue
+            }
+        }
+        if !ours.ours(cmd.host.text(b, "session"))? {
+            k += 1
+            continue
+        }
+        bp.repo.unindex_block(cmd.host.text(b, "block"))?
+        // the board beside its coordinator, else any board nobody has
+        let home = cmd.rex.find_pane(cmd.rex.lent(view.rex), cmd.host.text(c, "block"), "")
+        let all_hits = cmd.rex.find_panes(cmd.rex.lent(view.rex), cmd.rex.board_label(repo))
+        let hits: Vec<cmd.rex.Where> = []
+        for h in move all_hits {
+            if !taken.contains(h.block) { hits.push(h) }
+        }
+        let beside: Option<u64> = .None
+        for j in 0..hits.len() {
+            if home is .Some(h) {
+                let same = if h.window is .Some(hw) {
+                    hits[j].window is .Some(ww) && ww == hw
+                } else {
+                    hits[j].window is .None
+                }
+                if same {
+                    beside = .Some(j)
+                    break
+                }
+            }
+        }
+        let chosen: Option<u64> = if beside is .Some(j) {
+            .Some(j)
+        } else if !hits.is_empty() {
+            .Some(0)
+        } else {
+            .None
+        }
+        match chosen {
+            .Some(j) => {
+                let hit = "${hits[j].block}"
+                let board: Vec<bp.json.Field> = [
+                    bp.json.of("block", bp.json.text(hit)),
+                    bp.json.of("session", bp.json.text(session)),
+                ]
+                bp.json.set(mut c, "board", .Dict(board))
+                taken.insert(hit.clone())
+                bp.repo.index_block(hit, repo, "board")?
+                bp.println("board of ${cmd.host.text(c, "id")}: found again ($hit)")
+            },
+            .None => bp.json.set(mut c, "board", .Null),
+        }
+        cs[k] = .Dict(c)
+        k += 1
+    }
+    bp.json.set(mut repo.cfg, "coordinators", .List(cs))
+    match move restart {
+        .Some(r) => bp.json.set(mut repo.cfg, cmd.agy_resume.RESTART, r),
+        .None => {},
+    }
+    repo.save()?
+    let tasks = repo.tasks()?
+    for t in move tasks {
+        let block = cmd.host.text(t, "block")
+        if bp.task.is_closed(bp.json.s(t, "status")) || block.is_empty() { continue }
+        let label = "bullpen: ${bp.json.s(t, "id")}"
+        let there = cmd.panes.find(session, mut view, block, "")?
+        if there is .Some(_) {
+            if kept(session, mut view, block, label, bp.json.s(t, "id"))? { continue }
+        }
+        if !ours.ours(cmd.host.text(t, "session"))? { continue }
+        bp.repo.unindex_block(block)?
+        let id = bp.json.s(t, "id").to_owned()
+        let found = cmd.panes.find(session, mut view, "", "bullpen: $id")?
+        match move found {
+            .Some(hit) => {
+                let hit_block = "${hit.block}"
+                bp.json.set(mut t, "block", bp.json.text(hit_block))
+                bp.json.set(mut t, "session", bp.json.text(session))
+                cmd.persons.index_agent(cmd.host.Agent.on_rex(session, hit_block), repo, id)?
+                bp.println("$id: found again ($hit_block)")
+            },
+            .None => {
+                bp.json.set(mut t, "block", .Null)
+                let st = bp.json.s(t, "status")
+                if (st == "working" || bp.task.is_waiting(st)) && !bp.task.is_limited(t) {
+                    // a limited one is resumed later
+                    let stopped: bp.json.Value = .Dict([
+                        bp.json.of("by", .Str("worker")),
+                        bp.json.of("kind", .Str("pane_gone")),
+                    ])
+                    bp.task.set_status(mut t, "stopped", .Some("Its pane was gone"), .Some(stopped))
+                }
+            },
+        }
+        cmd.saves.save(repo, mut t)?
+    }
+    relink_reviewers(repo, session, mut view)?
+}
+
+priv fn relink_reviewers(
+    repo: bp.repo.Repo,
+    session: str,
+    mut view: cmd.panes.View,
+) needs { bp.Sys } fails { bp.Fail } {
+    let tasks = repo.tasks()?
+    for t in move tasks {
+        let block = cmd.host.text(bp.json.obj(t, "review"), "block")
+        if bp.task.is_closed(bp.json.s(t, "status")) || block.is_empty() { continue }
+        let what = "${bp.json.s(t, "id")}'s reviewer"
+        let there = cmd.panes.find(session, mut view, block, "")?
+        if there is .Some(_) {
+            if kept(session, mut view, block, cmd.rex.review_label(t), what)? { continue }
+        }
+        bp.repo.unindex_block(block)?
+        let hit = cmd.panes.find(session, mut view, "", cmd.rex.review_label(t))?
+        if bp.json.at(t, "review") is .Some(.Dict(_)) {
+            let review = bp.json.obj(t, "review").to_vec()
+            let block_value: bp.json.Value = if hit is .Some(h) { .Str("${h.block}") } else { .Null }
+            bp.json.set(mut review, "block", block_value)
+            bp.json.set(mut review, "session", bp.json.text(session))
+            bp.json.set(mut t, "review", .Dict(review))
+        }
+        let id = bp.json.s(t, "id").to_owned()
+        if hit is .Some(h) {
+            cmd.persons.index_agent(cmd.host.Agent.on_rex(session, "${h.block}"), repo, "$id review")?
+        } else if bp.task.whose_turn(t) is .Some(w) && w == "reviewer"
+            && !bp.json.yes(bp.json.obj(t, "review"), "verdict") && !bp.task.is_limited(t) {
+            let line = "${id}'s reviewer's pane was gone after a Rex restart: `bullpen review $id` starts a new one"
+            let _ = cmd.stops.stop(
+                repo,
+                mut t,
+                "reviewer",
+                "pane_gone",
+                "Reviewer's pane was gone",
+                [line],
+                .Stopped,
+            )?
+        }
+        cmd.saves.save(repo, mut t)?
+    }
+}

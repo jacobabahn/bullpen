@@ -140,6 +140,15 @@ pub fn run(name: str, argv: Vec<str>) -> Option<u8> needs { bp.Threads } fails {
         "issue" => .Some(cmd.issues.r#view.cmd_issue(argv)?),
         "_pickup" => .Some(cmd.backlog.pickup.cmd_pickup(argv)?),
         "_issues" => .Some(cmd.issues.timer.cmd_timer(argv)?),
+        "hide" => .Some(cmd.go.cmd_hide(argv)?),
+        "board" => .Some(cmd.board.cmd_board(argv)?),
+        "mission" => .Some(cmd.mission.cmd_mission(argv)?),
+        "web" => .Some(cmd.web.cmd_web(argv)?),
+        "build" => .Some(cmd.build.cmd_build(argv)?),
+        "_build_board" => .Some(cmd.build.cmd_build_bg(argv)?),
+        "keys" => .Some(cmd.keys.cmd_keys(argv)?),
+        "_coordinator_gone" => .Some(cmd.coordinators.cmd_coordinator_gone(argv)?),
+        "_rex" => .Some(cmd.rex.cmd.cmd_rex(argv)?),
         _ => .None,
     }
 }
