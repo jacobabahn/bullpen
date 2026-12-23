@@ -1,0 +1,47 @@
+namespace cmd.acp.agent
+
+test "a_worker_and_a_coordinator_are_found_by_their_ids" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        let bp1 = match named(w.repo, "BP-1") {
+            .Some(a) => a,
+            .None => {
+                assert false
+                return
+            },
+        }
+        assert bp1.title == "BP-1 · Fix the login"
+        assert bp1.chat == cmd.acp.fake.WORKER_CHAT && !bp1.ended
+        let c1 = match named(w.repo, "c1") {
+            .Some(a) => a,
+            .None => {
+                assert false
+                return
+            },
+        }
+        assert c1.chat == cmd.acp.fake.COORDINATOR_CHAT
+        assert c1.cwd == w.repo.root
+        assert c1.title.starts_with("c1 · ")
+        assert named(w.repo, "BP-9") is .None
+        assert named(w.repo, "c9") is .None
+        w.write("BP-1", [cmd.acp.fake.typed("u1", "go")])
+        assert bp1.transcript(w.homes()) == .Some(w.transcript("BP-1"))
+    }
+}
+
+test "a_worker_never_started_isnt_shown" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        let queued: Vec<bp.json.Field> = [
+            bp.json.of("id", bp.json.text("BP-3")),
+            bp.json.of("title", bp.json.text("y")),
+            bp.json.of("status", bp.json.text("queued")),
+        ]
+        std.sys.write_text(w.repo.task_path("BP-3"), bp.json.dumps_obj(queued))?
+        assert named(w.repo, "BP-3") is .None
+    }
+}

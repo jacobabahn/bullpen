@@ -1,0 +1,111 @@
+namespace cmd.acp.turns
+
+priv fn fixture(name: str) -> str needs { bp.Sys } {
+    "${bp.paths.home()}/core/src/chat/tests/fixtures/$name.jsonl"
+}
+
+test "a_recorded_transcript_splits_into_its_turns_at_their_ends" {
+    provide { cmd.acp.fake.Staged } {
+        let path = fixture("bp232-worker")
+        let r = Reader.new(path, 0)
+        assert r.read()?
+        let done = r.done()
+        assert done.len() == 2 && r.open() is .None
+        if done[0].opener() is .Some(o) {
+            match o.kind {
+                .Brief { .. } => {},
+                _ => assert false,
+            }
+        } else {
+            assert false
+        }
+        if done[1].opener() is .Some(o) {
+            match o.kind {
+                .You { text } => assert text.starts_with("The reviewer asked for changes"),
+                _ => assert false,
+            }
+        } else {
+            assert false
+        }
+        let bytes: Vec<u8> = std.sys.Fs.read(path)?
+        for i in 0..done.len() {
+            let end = done[i].end ?? 0
+            assert bytes[end - 1] == '\n'
+        }
+        let first_end = done[0].end ?? 0
+        let second = done[1].clone()
+        let on = Reader.new(path, first_end)
+        assert on.read()?
+        assert on.turns.len() == 1
+        assert on.turns[0] == second
+        let coordinator = Reader.new(fixture("coordinator"), 0)
+        assert coordinator.read()?
+        assert coordinator.done().len() == 5
+    }
+}
+
+test "a_turn_goes_on_until_its_end_and_its_items_change_in_place" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("BP-1", cmd.acp.fake.turn(1, "go"))
+        let lines = cmd.acp.fake.opening(2, "more")
+        let result = lines.remove(2) ?? {
+            assert false
+            return
+        }
+        w.write("BP-1", lines)
+        let path = w.transcript("BP-1")
+        let r = Reader.new(path, 0)
+        assert r.read()?
+        let done = r.done()
+        assert done.len() == 1
+        if r.open() is .Some(open) {
+            assert open.items.len() == 3
+        } else {
+            assert false
+        }
+        let first_end = done[0].end ?? 0
+        assert r.ended_at() == first_end
+        w.write("BP-1", [result, cmd.acp.fake.stop("end-2")])
+        assert r.read()?
+        assert !r.read()?
+        let done = r.done()
+        assert done.len() == 2 && r.open() is .None
+        if done[1].items[1].kind is .Tools { calls, .. } {
+            if calls[0].out is .Some(out) {
+                assert out == "2 passed"
+            } else {
+                assert false
+            }
+        } else {
+            assert false
+        }
+        assert done[1].end == bp.files.size(path)
+    }
+}
+
+priv fn sized(items: [u64]) -> Vec<Turn> {
+    let out: Vec<Turn> = Vec.with_capacity(items.len())
+    for i in 0..items.len() {
+        let t: Vec<bp.chat.items.Item> = Vec.with_capacity(items[i])
+        for _ in 0..items[i] {
+            t.push(bp.chat.items.Item {
+                id: "".clone(),
+                at: "".clone(),
+                kind: bp.chat.items.Kind.Compacted,
+            })
+        }
+        out.push(Turn { items: t, end: .Some(0) })
+    }
+    out
+}
+
+test "the_newest_turns_within_a_budget_are_kept_and_always_the_last" {
+    assert newest_within(sized([]), 10) == 0
+    assert newest_within(sized([3, 3, 3]), 10) == 0
+    assert newest_within(sized([3, 4, 3, 3]), 10) == 1
+    assert newest_within(sized([3, 5, 3, 3]), 10) == 2
+    assert newest_within(sized([3, 50]), 10) == 1
+}

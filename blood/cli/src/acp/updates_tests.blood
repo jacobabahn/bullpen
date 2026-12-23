@@ -1,0 +1,87 @@
+namespace cmd.acp.updates
+
+priv fn item(id: str, move kind: bp.chat.items.Kind) -> bp.chat.items.Item {
+    bp.chat.items.Item { id: id.clone(), at: "".clone(), kind: move kind }
+}
+
+priv fn call(state: bp.chat.items.State, move out: Option<str>) -> bp.chat.items.ToolCall {
+    bp.chat.items.ToolCall {
+        id: "toolu-1".clone(),
+        name: "Bash".clone(),
+        what: "Run the tests".clone(),
+        doing: "Run the tests".clone(),
+        state,
+        error: .None,
+        tail: .None,
+        command: "cargo test".clone(),
+        out: move out,
+    }
+}
+
+test "words_said_go_as_they_grow_under_one_message_id" {
+    let e = Emitter.new()
+    let first = e.item(item("a1", bp.chat.items.Kind.Said { text: "Looking.".clone() }))
+    assert first.len() == 1 && first[0] == message("m-a1", "Looking.")
+    let more = e.item(item("a1", bp.chat.items.Kind.Said { text: "Looking.\n\nFound it.".clone() }))
+    assert more.len() == 1 && more[0] == message("m-a1", "\n\nFound it.")
+    assert e.item(item("a1", bp.chat.items.Kind.Said {
+        text: "Looking.\n\nFound it.".clone(),
+    })).is_empty()
+    assert cmd.acp.fake.text_at(more[0], "messageId") == "m-a1"
+}
+
+test "a_call_starts_with_its_command_and_finishes_with_its_output" {
+    let e = Emitter.new()
+    let running = item("c", bp.chat.items.Kind.Tools {
+        calls: [call(.Running, .None)],
+        until: "".clone(),
+    })
+    let started = e.item(running.clone())
+    assert started.len() == 1
+    assert cmd.acp.fake.text_at(started[0], "sessionUpdate") == "tool_call"
+    assert cmd.acp.fake.text_at(started[0], "kind") == "execute"
+    assert cmd.acp.fake.text_at(started[0], "rawInput.command") == "cargo test"
+    assert cmd.acp.fake.text_at(started[0], "status") == "in_progress"
+    assert e.item(running).is_empty()
+    let done = item("c", bp.chat.items.Kind.Tools {
+        calls: [call(.Done, .Some("ok".clone()))],
+        until: "".clone(),
+    })
+    let finished = e.item(done.clone())
+    assert finished.len() == 1
+    assert cmd.acp.fake.text_at(finished[0], "sessionUpdate") == "tool_call_update"
+    assert cmd.acp.fake.text_at(finished[0], "status") == "completed"
+    assert cmd.acp.fake.text_at(finished[0], "content.0.content.text") == "ok"
+    let late = Emitter.new()
+    assert late.item(done).len() == 2
+}
+
+test "messages_typed_to_the_agent_are_quoted_and_a_question_is_answered_in_rex" {
+    let e = Emitter.new()
+    let said = e.item(item("u", bp.chat.items.Kind.Coordinator {
+        text: "rebase\nthen test".clone(),
+    }))
+    assert cmd.acp.fake.text_at(said[0], "content.text") == "> **coordinator:** rebase\n> then test"
+    let q: bp.json.Value = .List([.Dict([
+        bp.json.of("question", bp.json.text("Which way?")),
+        bp.json.of("options", .List([
+            .Dict([bp.json.of("label", bp.json.text("A"))]),
+            .Dict([bp.json.of("label", bp.json.text("B"))]),
+        ])),
+    ])])
+    let asked = e.item(item("q", bp.chat.items.Kind.Question {
+        questions: q.clone(),
+        answers: .None,
+        error: .None,
+    }))
+    let text = cmd.acp.fake.text_at(asked[0], "content.text")
+    assert text.contains("Which way? (A / B)") && text.ends_with("Answer it in Rex.")
+    let answers: Option<bp.json.Value> = .Some(.Dict([bp.json.of("Which way?", bp.json.text("B"))]))
+    let answered = e.item(item("q", bp.chat.items.Kind.Question {
+        questions: q,
+        answers,
+        error: .None,
+    }))
+    assert cmd.acp.fake.text_at(answered[0], "content.text").ends_with("Answered: Which way? → B")
+    assert e.item(item("w", bp.chat.items.Kind.Worked { ms: 5 })).is_empty()
+}
