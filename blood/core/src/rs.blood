@@ -126,6 +126,8 @@ test "bytes that aren't text are Rust's" {
 test "debug is Rust's" {
     assert debug("a \"b\" \\ 'c'") == "\"a \\\"b\\\" \\\\ 'c'\""
     assert debug("\n\r\t\0\u{1b}\u{7f}\u{200b}é😀") == "\"\\n\\r\\t\\0\\u{1b}\\u{7f}\\u{200b}é😀\""
+}
+
 /// `str::to_uppercase`: `std.text.upper`, and what one character becomes two or three of.
 pub fn upper(s: str) -> str {
     if std.text.is_ascii(s) { return std.text.upper(s) }
