@@ -330,7 +330,7 @@ pub fn give_guide(mut c: Vec<bp.json.Field>, text: str) needs { bp.Sys } fails {
         let bytes: Vec<u8> = []
         bytes.push_bytes(text)
         try {
-            std.sys.Fs.write(tmp, bytes)?
+            bp.files.over(tmp, bytes)?
             std.sys.Fs.rename(tmp, path)?
         } catch { e => fail os_error(e, tmp) }
     }

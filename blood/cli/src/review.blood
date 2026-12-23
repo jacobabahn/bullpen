@@ -717,7 +717,7 @@ pub fn start_review(
     put(mut kind_vals, "look", look)
     let told = cmd.review.since.read_text(std.path.join(bp.paths.prompts(), "reviewer.md"))?
     let text = cmd.start.launch.py_format(told, kind_vals)
-    try { std.sys.write_text(prompt, text)? } catch { e => fail bp.io(e) }
+    bp.files.write(prompt, text)?
     let first = "You are the reviewer for bullpen task $id. Read $prompt and follow it."
     let reviewer: Vec<str> = bp.json.strs(repo.cfg, "reviewer")
     let model = review_model(repo, kind, reviewer)

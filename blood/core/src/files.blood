@@ -27,12 +27,18 @@ pub fn write_bytes(path: str, bytes: [u8]) needs { bp.Sys } fails { bp.Fail } { 
 pub fn append(path: str, text: str) needs { bp.Sys } fails { bp.Fail } { put(path, .Append, text)? }
 
 priv fn put(path: str, how: std.sys.OpenHow, text: [u8]) needs { bp.Sys } fails { bp.Fail } {
-    try {
-        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), how, 0o666)?
-        defer std.sys.Fs.close_quiet(move fd)
-        std.sys.Fs.write_all(fd, text)?
-    } catch { e => fail bp.io(e) }
+    try { put_raw(path, how, text)? } catch { e => fail bp.io(e) }
 }
+
+priv fn put_raw(path: str, how: std.sys.OpenHow, text: [u8]) needs { bp.Sys } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), how, 0o666)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, text)?
+}
+
+/// `write_bytes`, failing as std does. Not `std.sys.Fs.write`: that makes a file 644 whatever the
+/// umask, where Rust's `fs::write` leaves it to the umask.
+pub fn over(path: str, bytes: [u8]) needs { bp.Sys } fails { std.sys.IoError } { put_raw(path, .Truncate, bytes)? }
 
 /// Set a file's permission bits.
 pub fn chmod(path: str, mode: u32) needs { bp.Sys } fails { bp.Fail } {

@@ -42,7 +42,7 @@ pub fn cmd_verdict(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
     let text = cmd.ready.summary_text(a, "findings", true)?
     let kind = bp.json.s(was, "kind").to_owned()
     let findings = std.path.join(std.path.join(repo.dir, "briefs"), findings_name(id, was))
-    try { std.sys.write_text(findings, "$text\n")? } catch { e => fail bp.io(e) }
+    bp.files.write(findings, "$text\n")?
     cmd.review.remove_scratch(was)? // the findings are copied: the reviewer's own files can go
     let rounds = cmd.review.rounds(repo)
     let reviewer = cmd.agents.agent(t, "reviewer")

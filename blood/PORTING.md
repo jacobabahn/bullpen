@@ -160,9 +160,10 @@ every step, and a command goes in that `match` only when all it calls is ported.
 - While you write: `cd blood && blood test FILE`, `blood check`. An error names the fix: read it.
 - Against the spec: `blood/build bullpen`, then `BULLPEN_IMPL=blood python3 tests/run.py WORD…` runs
   the Python tests whose module, class or name has one of the words, on Blood. `python3 tests/run.py
-  WORD…` alone runs them on Rust. Two of them fail on Rust too, on this machine's git:
-  `test_a_task_left_in_review_that_conflicts_is_sent_back_when_approved` and
-  `test_an_auto_accept_refused_for_a_conflict_sends_it_back_to_rebase`.
+  WORD…` alone runs them on Rust. Run them with `env -u GIT_EDITOR`: an agent's shell may set it to
+  `false`, and two tests of a rebase fail then, on Rust too.
+- A file made is `bp.files.write` or `over`: std's own `write`, `write_text` and `open` make it 644
+  whatever the umask.
 - For output no test covers, run both and `cmp`: `target/bullpen …` and `target/blood/bullpen …`,
   with `BULLPEN_STATE`, `XDG_CONFIG_HOME` and `BULLPEN_REX` set to a scratch folder and
   `target/fake-rex`. **Never** run either against the person's own state, Rex or repositories. Set

@@ -56,7 +56,7 @@ pub fn Carry.save(c: Carry, path: str) needs { bp.Sys } fails { std.sys.IoError 
     out.push_str(bp.json.compact_obj(sessions))
     out.push_byte(10)
     out.push_bytes(c.pending.view_of())
-    std.sys.Fs.write(path, out.into_vec())?
+    bp.files.over(path, out.view_of())?
 }
 
 pub fn Carry.take(path: str) -> Carry needs { bp.Sys } {

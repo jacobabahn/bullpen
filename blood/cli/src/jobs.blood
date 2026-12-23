@@ -126,7 +126,7 @@ priv fn say_pid(tell: Option<i32>, pid: str) needs { bp.Sys } {
 
 /// A line at the end of the log, in one write; false when the log can't be opened.
 priv fn logged(log: str, line: str) -> bool needs { bp.Sys } {
-    let f = std.sys.Fs.open(log, .Append) ?? { return false }
+    let f = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(log), .Append, 0o666) ?? { return false }
     let _ = try cmd.lines.line_to(f, line)
     std.sys.Fs.close_quiet(move f)
     true

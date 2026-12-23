@@ -75,7 +75,7 @@ priv fn hand_over(ask: str) needs { bp.Sys } fails { bp.Fail } {
     bp.json.set(mut o, "at", .Str(bp.timeutil.iso_now()))
     let text = bp.json.dumps(.Dict(o))
     text.push("\n")
-    try { std.sys.Fs.write(ask_file(), std.bytes.of_str(text))? } catch {
+    try { bp.files.over(ask_file(), std.bytes.of_str(text))? } catch {
         e => fail bp.said("can't write ${ask_file()}: ${bp.io_text(e)}")
     }
 }
@@ -113,7 +113,7 @@ priv fn save(session: str, block: str) needs { bp.Sys } fails { bp.Fail } {
     let text = bp.json.dumps(.Dict(o))
     text.push("\n")
     let _ = try std.sys.Fs.make_dir_all(bp.paths.state())
-    try { std.sys.Fs.write(record(), std.bytes.of_str(text))? } catch {
+    try { bp.files.over(record(), std.bytes.of_str(text))? } catch {
         e => fail bp.said("can't write ${record()}: ${bp.io_text(e)}")
     }
 }

@@ -57,7 +57,7 @@ pub fn append(dir: str, id: str, entries: [Vec<bp.json.Field>]) needs { bp.Sys }
     let parent = try { std.path.parent(p)? } catch { _ => "" }
     let _ = try {
         if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }
-        let fd = std.sys.Fs.open(p, .Append)?
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(p), .Append, 0o666)?
         defer std.sys.Fs.close_quiet(move fd)
         std.sys.Fs.write_all(fd, text)?
     } catch {

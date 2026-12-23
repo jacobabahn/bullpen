@@ -56,7 +56,7 @@ Every case, with its spread, is in `bench/results/rust-69df29e.json`. Besides:
 | build from nothing | 62.9 s (323 s of CPU) |
 | build after an edit in `core`, release | 19.7 s |
 | build after an edit in `cli`, release | 14.0 s |
-| test suite | 1578 tests in 51 s, 2 failing on this machine's git |
+| test suite | 1578 tests in 51 s, all passing (`GIT_EDITOR=false` in the shell fails 2) |
 
 ## After: Blood
 

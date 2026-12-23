@@ -508,7 +508,7 @@ pub fn render_file(
     v: View, size: board.model.TextSize, cell: draw.cut.Cell, theme: draw.theme.Theme, font: Option<str>, path: str,
 ) needs { bp.Sys } fails { bp.Fail } {
     let png = draw.png.encode(rendered(v, size, cell, theme, font)?)
-    try { std.sys.Fs.write(path, png)? } catch { e => fail bp.said("can't write $path: ${bp.io_text(e)}") }
+    try { bp.files.over(path, png)? } catch { e => fail bp.said("can't write $path: ${bp.io_text(e)}") }
 }
 
 /// The picture `render_file` writes.
