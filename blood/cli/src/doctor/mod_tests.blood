@@ -1,0 +1,41 @@
+namespace cmd.doctor
+
+test "problems are counted in words" {
+    assert problems_phrase(1) == "1 problem"
+    assert problems_phrase(2) == "2 problems"
+    assert problems_phrase(0) == "0 problems"
+}
+
+test "the last line names the problems" {
+    assert summary([]) == "All good."
+    assert summary(["keys", "shop/coordinators"]) == "2 problems: keys, shop/coordinators."
+}
+
+test "each check has a name of its own" {
+    for i in 0..CHECKS.len() {
+        let name = about(CHECKS[i]).name
+        assert !name.is_empty()
+        for j in 0..i { assert about(CHECKS[j]).name != name }
+        for k in 0..name.len() { assert name.byte(k) >= 'a' && name.byte(k) <= 'z' }
+    }
+}
+
+test "--fix's help lists the fixes that run anywhere, then this repository's" {
+    assert listed(["a"]) == "a"
+    assert listed(["a", "b"]) == "a, and b"
+    assert listed(["a", "b", "c"]) == "a, b, and c"
+    let help = fix_help()
+    assert help.starts_with("first fix what bullpen can by itself: the Claude scratch folders")
+    assert help.contains("; and in this repository, the news hook")
+}
+
+priv fn left(c: Check) -> str { if fix_of(c) is .Some(f) { f.left ?? "" } else { "" } }
+
+test "a fix that fails says what it left in a whole phrase" {
+    for c in CHECKS {
+        let l = left(c)
+        assert l.is_empty() || l.ends_with(" as it was") || l.ends_with(" as they were")
+    }
+    assert left(.Workers) == "the workers' Stop hooks as they were"
+    assert left(.News) == "the news hook as it was"
+}

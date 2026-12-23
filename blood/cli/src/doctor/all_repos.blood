@@ -1,0 +1,7 @@
+/// `doctor --all-repos`: the checks about the setup (Rex, the builds, the keys, the
+/// watcher, the state folder) once, then each known repo's own, for every repo bullpen
+/// has state for: the snapshot's (core/src/fleet.rs), and those it can't read. A repo
+/// whose checkout is gone is left out, as `ls --all-repos` does.
+namespace cmd.doctor.all_repos
+
+pub fn doctor_all(as_json: bool) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.all_repos.doctor_all") }

@@ -1,0 +1,5 @@
+/// doctor's `news`: with news by `wake`, the hook that parks the waiter is in place
+/// (news/hook.rs) and has what it needs; with any other news, none of it is left over.
+namespace cmd.doctor.news
+
+pub fn check_news(repo: Option<bp.repo.Repo>, why_not: Option<str>) -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.news.check_news") }

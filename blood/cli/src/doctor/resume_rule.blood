@@ -1,0 +1,8 @@
+/// doctor's check that Rex brings this repository's OpenCode agents back after a restart.
+/// OpenCode reports nothing to Rex, so only a detect rule in the person's Rex config does
+/// (docs/opencode.md, A Rex restart): one whose command and flags match each command
+/// bullpen starts OpenCode with, as `rex config check --json` lists the rules in force.
+/// Bullpen never writes that rule: doctor says when it's missing, and what it is.
+namespace cmd.doctor.resume_rule
+
+pub fn check(cfg: [bp.json.Field]) -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.resume_rule.check") }

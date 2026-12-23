@@ -309,3 +309,17 @@ test "a section that came is told whole and one that only went is not" {
     let t = told(.Some(no_auto.clone()), S.replace("rep 1", "rep one"))
     assert t.line == "Your coordinator guide changed (sections: Auto-accept, Reporting). Read the change below and follow it from now on:"
 }
+
+priv fn decode_said(bytes: [u8]) -> str {
+    try { decode(bytes)? } catch { e => "$e" }
+}
+
+test "a file that isn't UTF-8 is Python's decode error" {
+    assert decode_said(b"ab\xffc") == "'utf-8' codec can't decode byte 0xff in position 2: invalid start byte"
+    assert decode_said(b"a\xe2\x28\xa1") == "'utf-8' codec can't decode byte 0xe2 in position 1: invalid continuation byte"
+    assert decode_said(b"ab\xe2\x82") == "'utf-8' codec can't decode bytes in position 2-3: unexpected end of data"
+    assert decode_said(b"ab\xe2") == "'utf-8' codec can't decode byte 0xe2 in position 2: unexpected end of data"
+    assert decode_said(b"\xf0\x90(") == "'utf-8' codec can't decode bytes in position 0-1: invalid continuation byte"
+    assert decode_said(b"\xe0\x80") == "'utf-8' codec can't decode byte 0xe0 in position 0: invalid continuation byte"
+    assert decode(b"a\r\nb\rc\n")? == "a\nb\nc\n"
+}

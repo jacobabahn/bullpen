@@ -1,0 +1,4 @@
+/// doctor's checks of this repository's coordinators.
+namespace cmd.doctor.repo
+
+pub fn check_coordinators(repo: Option<bp.repo.Repo>, why_not: Option<str>) -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.repo.check_coordinators") }

@@ -1,0 +1,11 @@
+/// doctor's checks of bullpen's own builds: the command line, the board, bullpen web, and
+/// the cargo that builds them.
+namespace cmd.doctor.builds
+
+pub fn check_board() -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.builds.check_board") }
+
+pub fn check_web() -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.builds.check_web") }
+
+pub fn check_cli() -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.builds.check_cli") }
+
+pub fn check_cargo() -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.builds.check_cargo") }

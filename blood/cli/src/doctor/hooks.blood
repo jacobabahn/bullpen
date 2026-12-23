@@ -1,0 +1,9 @@
+/// doctor's checks of the setup and teardown hooks a new task would get.
+namespace cmd.doctor.hooks
+
+pub fn check_hook(
+    repo: Option<bp.repo.Repo>,
+    mut asked: cmd.asked.Asked,
+    name: str,
+    why_not: Option<str>,
+) -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.hooks.check_hook") }

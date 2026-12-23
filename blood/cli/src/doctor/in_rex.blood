@@ -1,0 +1,6 @@
+/// doctor's checks of bullpen's parts in Rex: its keys, and the watcher.
+namespace cmd.doctor.in_rex
+
+pub fn check_keys() -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.in_rex.check_keys") }
+
+pub fn check_watcher() -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.in_rex.check_watcher") }

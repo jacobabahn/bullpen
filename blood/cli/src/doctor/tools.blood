@@ -1,0 +1,9 @@
+/// doctor's checks of the programs bullpen runs: Rex (its server and version), gh, and
+/// the agents' programs.
+namespace cmd.doctor.tools
+
+pub fn check_rex() -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.tools.check_rex") }
+
+pub fn check_gh(repo: Option<bp.repo.Repo>) -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.tools.check_gh") }
+
+pub fn check_agents(cfg: [bp.json.Field]) -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.tools.check_agents") }

@@ -1,0 +1,9 @@
+/// doctor's checks of bullpen's files: the state folder, the global config.json and
+/// this repository's.
+namespace cmd.doctor.files
+
+pub fn check_state() -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.files.check_state") }
+
+pub fn check_config(d: str) -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.files.check_config") }
+
+pub fn check_global() -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.files.check_global") }

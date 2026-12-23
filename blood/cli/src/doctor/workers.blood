@@ -1,0 +1,8 @@
+/// doctor's `workers`: each running Claude Code worker has its Stop hook (stop_hook/),
+/// which says what it waits on when its turn ends. A task started before workers had
+/// one isn't a problem: its worker does without, until it starts again.
+namespace cmd.doctor.workers
+
+pub fn check_workers(repo: Option<bp.repo.Repo>, why_not: Option<str>) -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.workers.check_workers") }
+
+pub fn fix_workers(repo: bp.repo.Repo) -> Vec<str> needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.workers.fix_workers") }

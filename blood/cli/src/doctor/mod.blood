@@ -1,22 +1,360 @@
 /// doctor: is everything bullpen needs in place?
 ///
-/// A check is a `DoctorCheck` value in the module for its kind (tools.rs, builds.rs,
-/// in_rex.rs, resume_rule.rs, files.rs, hooks.rs, repo.rs, news.rs, workers.rs,
-/// remote.rs), which `MODULES` lists in doctor's order. Each returns (state, what it
+/// A check is a `Check`, its function in the module for its kind (tools, builds,
+/// in_rex, resume_rule, files, hooks, repo, news, workers), listed in `CHECKS` in doctor's order.
+/// `about` says its name and when it runs, `run` runs it. Each returns (state, what it
 /// found): "ok", "fail" (with the fix in the text), "warn" (something to see to, that
 /// stops nothing) or "skip" (it doesn't apply, or can't be told). `doctor` runs them all; `up` runs those
-/// that aren't `slow` and only counts problems. `doctor --all-repos` (all_repos.rs) runs
+/// that aren't `slow` and only counts problems. `doctor --all-repos` (all_repos) runs
 /// the `shared` ones once, then each repo's. `--json` prints the checks alone; `up`'s
 /// hint is `up_hint`; `doctor --fix` (`fix`) runs each check's own fix, if it has one.
 namespace cmd.doctor
 
-/// What a check found: its state ("ok", "fail", "warn" or "skip") and the text after it.
+@derive(Copy, Eq)
+priv enum Check {
+    Rex
+    Gh
+    Agents
+    Bullpen
+    Board
+    Web
+    Cargo
+    Keys
+    Watcher
+    Restarts
+    State
+    Temp
+    Global
+    Config
+    Setup
+    Teardown
+    Coordinators
+    Copy
+    Risk
+    News
+    Workers
+    Push
+}
+
+/// The checks, in doctor's order.
+const CHECKS: [Check; 22] = [
+    .Rex, .Gh, .Agents, .Bullpen, .Board, .Web, .Cargo, .Keys, .Watcher, .Restarts, .State, .Temp, .Global, .Config,
+    .Setup, .Teardown, .Coordinators, .Copy, .Risk, .News, .Workers, .Push,
+]
+
+priv struct About {
+    /// its line's name
+    name: str
+    /// about the setup rather than a repo, the same for every repo: `--all-repos` runs it once
+    shared: bool = false
+    /// left out by `up`: it needs the network, sizes folders, or is something `up` sees to itself
+    slow: bool = false
+    /// left out where there's no repository's state folder (outside a git repository)
+    needs_dir: bool = false
+}
+
+priv fn about(c: Check) -> About {
+    match c {
+        .Rex => About { name: "rex", shared: true },
+        .Gh => About { name: "gh", slow: true },
+        .Agents => About { name: "agents" },
+        .Bullpen => About { name: "bullpen", shared: true },
+        .Board => About { name: "board", shared: true },
+        .Web => About { name: "web", shared: true },
+        .Cargo => About { name: "cargo", shared: true, slow: true },
+        .Keys => About { name: "keys", shared: true },
+        .Watcher => About { name: "watcher", shared: true, slow: true },
+        .Restarts => About { name: "restarts" },
+        .State => About { name: "state", shared: true },
+        // the temp folder: how full it is, and the Claude scratch folders closed tasks left in it
+        .Temp => About { name: "temp", shared: true, slow: true },
+        .Global => About { name: "global", shared: true },
+        .Config => About { name: "config", needs_dir: true },
+        .Setup => About { name: "setup" },
+        .Teardown => About { name: "teardown" },
+        .Coordinators => About { name: "coordinators", slow: true },
+        // the copy of bullpen this repo's coordinator uses
+        .Copy => About { name: "copy" },
+        .Risk => About { name: "risk", slow: true },
+        .News => About { name: "news", slow: true },
+        .Workers => About { name: "workers", slow: true },
+        .Push => About { name: "push", slow: true },
+    }
+}
+
+/// What a check found: about the repo at `place` (its settings `cfg`, the defaults outside a
+/// repository), with what the command asked git already, in this run.
+priv fn run_check(
+    c: Check,
+    place: Place,
+    cfg: [bp.json.Field],
+    mut asked: cmd.asked.Asked,
+    run: Run,
+) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    match c {
+        .Rex => cmd.doctor.tools.check_rex()?,
+        .Gh => cmd.doctor.tools.check_gh(place.repo)?,
+        .Agents => cmd.doctor.tools.check_agents(cfg)?,
+        .Bullpen => cmd.doctor.builds.check_cli()?,
+        .Board => cmd.doctor.builds.check_board()?,
+        .Web => cmd.doctor.builds.check_web()?,
+        .Cargo => cmd.doctor.builds.check_cargo()?,
+        .Keys => cmd.doctor.in_rex.check_keys()?,
+        .Watcher => cmd.doctor.in_rex.check_watcher()?,
+        .Restarts => cmd.doctor.resume_rule.check(cfg)?,
+        .State => cmd.doctor.files.check_state()?,
+        .Temp => cmd.claude_tmp.check(),
+        .Global => cmd.doctor.files.check_global()?,
+        .Config => if place.dir is .Some(d) {
+            cmd.doctor.files.check_config(d)?
+        } else {
+            ("skip", "not in a git repository")
+        },
+        .Setup => cmd.doctor.hooks.check_hook(place.repo, mut asked, "setup", place.why_not)?,
+        .Teardown => cmd.doctor.hooks.check_hook(place.repo, mut asked, "teardown", place.why_not)?,
+        .Coordinators => cmd.doctor.repo.check_coordinators(place.repo, place.why_not)?,
+        .Copy => cmd.copies.check_copy(place.repo, place.why_not)?,
+        .Risk => cmd.risk_paths.check_risk(place.repo, place.why_not),
+        .News => cmd.doctor.news.check_news(place.repo, place.why_not)?,
+        .Workers => cmd.doctor.workers.check_workers(place.repo, place.why_not)?,
+        // for each repo, from local refs, without the network
+        .Push => if run is .EachRepo {
+            cmd.push_remote.check_push_seen(place.repo, place.why_not)?
+        } else {
+            cmd.push_remote.check_push(place.repo, place.why_not)?
+        },
+    }
+}
+
+/// What `doctor --fix` does for a check.
+priv struct Fix {
+    help: str
+    /// How an error ends "--fix left ...": "the news hook as it was". None for a fix that runs in
+    /// any folder (outside a repository too), first.
+    left: Option<str> = .None
+}
+
+priv fn fix_of(c: Check) -> Option<Fix> {
+    match c {
+        .Temp => .Some(Fix { help: "the Claude scratch folders closed tasks of any repository left in the temp folder" }),
+        .News => .Some(Fix {
+            help: "the news hook in .claude/settings.local.json (written with `config --news wake`, removed with any other news)",
+            left: .Some("the news hook as it was"),
+        }),
+        .Workers => .Some(Fix {
+            help: "a running worker's Stop hook",
+            left: .Some("the workers' Stop hooks as they were"),
+        }),
+        _ => .None,
+    }
+}
+
+/// Run a repository's fix: what it did, each in words.
+priv fn fix_in(c: Check, repo: bp.repo.Repo) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    match c {
+        .News => if cmd.news.hook.sync(repo)? is .Some(did) { [did.clone()] } else { [] },
+        .Workers => cmd.doctor.workers.fix_workers(repo)?,
+        _ => [],
+    }
+}
+
+/// The repo a run of the checks is about: its Repo, its state folder, and why there's
+/// no Repo when there's a folder (its config.json, or the global one, doesn't parse).
+pub struct Place {
+    pub repo: Option<bp.repo.Repo> = .None
+    pub dir: Option<str> = .None
+    pub why_not: Option<str> = .None
+}
+
+/// The repo at root (None: outside a git repository) and its state folder.
+priv fn place_at(root: Option<str>) -> Place needs { bp.Sys } {
+    let .Some(root) = root else { return Place {} }
+    let name = std.text.trim_bytes(root, { b => b == '/' }).replace("/", "-")
+    let dir = std.path.join(std.path.join(bp.paths.state(), "repos"), bp.paths.safe(name))
+    // no repo: its config.json, or the global one, doesn't parse
+    place_of((try bp.repo.Repo.new(root)).ok(), dir)
+}
+
+pub fn place_of(repo: Option<bp.repo.Repo>, dir: str) -> Place needs { bp.Sys } {
+    let why_not: Option<str> = if repo is .Some(_) {
+        .None
+    } else if (try bp.config.read_global_file()) is .Ok(_) {
+        .Some("config.json doesn't parse")
+    } else {
+        .Some("the global config.json doesn't parse")
+    }
+    Place { repo: repo.clone(), dir: .Some(dir.clone()), why_not }
+}
+
+@derive(Copy, Eq)
+pub enum Run {
+    /// `doctor` in one repo: all of them.
+    Doctor
+    /// `up`: the quick ones, with no network and nothing `up` itself sees to.
+    Up
+    /// `doctor --all-repos`, once: those about the setup rather than a repo.
+    Shared
+    /// `doctor --all-repos`, for each repo: the rest, with the push remote from local refs.
+    EachRepo
+}
+
+/// A check's name, state and text.
 @derive(Eq)
-pub struct Found {
+pub struct Line {
+    pub name: str
     pub state: str
     pub text: str
 }
 
-pub fn found(state: str, text: str) -> Found { Found { state: state.clone(), text: text.clone() } }
+/// What each check found, in doctor's order.
+pub fn doctor_checks(place: Place, run: Run, mut asked: cmd.asked.Asked) -> Vec<Line> needs { bp.Sys } {
+    let cfg = if place.repo is .Some(r) { r.cfg.clone() } else { bp.settings.defaults() }
+    let out: Vec<Line> = []
+    for c in CHECKS {
+        let a = about(c)
+        if a.needs_dir && place.dir is .None { continue }
+        let wanted = match run {
+            .Doctor => true,
+            .Up => !a.slow,
+            .Shared => a.shared,
+            .EachRepo => !a.shared,
+        }
+        if !wanted { continue }
+        let (state, text) = try { run_check(c, place, cfg, mut asked, run)? } catch { e => ("skip", "can't tell: $e") }
+        out.push(Line { name: a.name, state, text })
+    }
+    out
+}
 
-pub fn cmd_doctor(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.cmd_doctor") }
+priv fn problems_phrase(n: u64) -> str { if n == 1 { "1 problem" } else { "$n problems" } }
+
+/// doctor's flags, `--fix`'s help from the checks' fixes.
+priv fn doctor_args() -> [cmd.args.Arg; 3] {
+    [
+        cmd.args.flag("--all-repos", "every repository bullpen knows: the checks about the setup once, then each repo's (its push remote as last fetched or pushed, without the network)"),
+        cmd.args.flag("--json", "the checks as JSON: {name, state, text} each, and the problems' names"),
+        cmd.args.flag("--fix", fix_help()),
+    ]
+}
+
+/// "first fix what bullpen can by itself: <each fix that runs anywhere>; and in this
+/// repository, <each of this repository's>".
+priv fn fix_help() -> str {
+    let parts: Vec<str> = []
+    let here: Vec<str> = []
+    for c in CHECKS {
+        if fix_of(c) is .Some(f) {
+            if f.left is .None { parts.push(f.help.clone()) } else { here.push(f.help.clone()) }
+        }
+    }
+    if !here.is_empty() {
+        let and = if parts.is_empty() { "" } else { "and " }
+        parts.push("${and}in this repository, ${listed(here)}")
+    }
+    "first fix what bullpen can by itself: ${std.text.join(parts, "; ")}"
+}
+
+/// "a", "a, and b", "a, b, and c".
+priv fn listed(items: [str]) -> str {
+    let out: str = ""
+    for i in 0..items.len() {
+        if i > 0 { out.push(if i + 1 == items.len() { ", and " } else { ", " }) }
+        out.push(items[i])
+    }
+    out
+}
+
+/// `doctor`: one line per check, with the fix for what's wrong.
+pub fn cmd_doctor(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("doctor", argv, doctor_args())?
+    let json = a.flag("--json")
+    if a.flag("--all-repos") {
+        if a.flag("--fix") { fail bp.said("--fix is for one repository: run `bullpen doctor --fix` in it") }
+        return cmd.doctor.all_repos.doctor_all(json)?
+    }
+    let place = place_at((try bp.repo.repo_root()).ok())
+    if a.flag("--fix") { fix(place, json)? }
+    let asked = cmd.asked.Asked.new()
+    let res = doctor_checks(place, .Doctor, mut asked)
+    let failed: Vec<str> = []
+    for l in res {
+        if l.state == "fail" { failed.push(l.name.clone()) }
+    }
+    if json {
+        let root: bp.json.Value = if place.repo is .Some(r) { bp.json.text(r.root) } else { .Null }
+        bp.println(bp.json.dumps(.Dict([
+            bp.json.of("repo", root),
+            bp.json.of("checks", checks_json(res)),
+            bp.json.of("problems", bp.json.of_strs(failed)),
+        ])))
+    } else {
+        print_lines(res, "")
+        bp.println(summary(failed))
+    }
+    if failed.is_empty() { 0 } else { 1 }
+}
+
+/// Said on stderr with --json, whose output is the checks alone.
+priv fn say_fixed(name: str, did: str, json: bool) needs { bp.Sys } {
+    if json { cmd.lines.eprintln("fixed  $name: $did") } else { bp.println("fixed  $name: $did") }
+}
+
+/// `doctor --fix`: what bullpen can fix by itself, before the checks.
+priv fn fix(place: Place, json: bool) needs { bp.Sys } fails { bp.Fail } {
+    if cmd.claude_tmp.fix() is .Some(did) { say_fixed("temp", did, json) }
+    let .Some(repo) = place.repo else {
+        if place.why_not is .Some(why) { fail bp.said("--fix can't tell this repository's settings: $why") }
+        return // outside a repository: the fixes that run anywhere alone
+    }
+    for c in CHECKS {
+        let .Some(f) = fix_of(c) else { continue }
+        let .Some(left) = f.left else { continue }
+        try {
+            for did in fix_in(c, repo)? { say_fixed(about(c).name, did, json) }
+        } catch {
+            e => cmd.lines.eprintln("bullpen: --fix left $left: $e"),
+        }
+    }
+}
+
+/// "ok    rex: ...", one line per check, each after indent.
+pub fn print_lines(res: [Line], indent: str) needs { bp.Sys } {
+    for l in res {
+        let mark = match l.state {
+            "ok" => "ok  ",
+            "fail" => "FAIL",
+            "warn" => "WARN",
+            _ => "--  ",
+        }
+        bp.println("$indent$mark  ${l.name}: ${bp.paths.homes(l.text)}")
+    }
+}
+
+/// doctor's last line: "All good." or "2 problems: keys, watcher."
+pub fn summary(failed: Vec<str>) -> str {
+    if failed.is_empty() { return "All good." }
+    "${problems_phrase(failed.len())}: ${std.text.join(failed, ", ")}."
+}
+
+/// [{name, state, text}], the text with ~ for the home folder as doctor prints it.
+pub fn checks_json(res: [Line]) -> bp.json.Value needs { bp.Sys } {
+    let out: Vec<bp.json.Value> = []
+    for l in res {
+        out.push(.Dict([
+            bp.json.of("name", bp.json.text(l.name)),
+            bp.json.of("state", bp.json.text(l.state)),
+            bp.json.of("text", .Str(bp.paths.homes(l.text))),
+        ]))
+    }
+    .List(out)
+}
+
+/// `up`'s one line about problems doctor would find in the repo at root, or None. With
+/// what `up` asked git already.
+pub fn up_hint(root: str, mut asked: cmd.asked.Asked) -> Option<str> needs { bp.Sys } {
+    let n: u64 = 0
+    for l in doctor_checks(place_at(.Some(root.clone())), .Up, mut asked) {
+        if l.state == "fail" { n += 1 }
+    }
+    if n == 0 { .None } else { .Some("${problems_phrase(n)}: run `bullpen doctor`") }
+}
