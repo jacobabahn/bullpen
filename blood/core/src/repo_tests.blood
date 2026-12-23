@@ -136,7 +136,7 @@ test "panes are indexed by block" {
         index_block("blk/1", repo, "worker")?
         let idx = "${env.state()}/blocks/blk_1.json"
         assert std.sys.Fs.read_text(idx)? == "{\n  \"repo\": \"/r\",\n  \"role\": \"worker\",\n  \"stuck_after\": 20\n}\n"
-        assert bp.is_dir("${env.state()}/doing")
+        assert bp.files.is_dir("${env.state()}/doing")
         bp.json.set(mut repo.cfg, "stuck_after", .Int(5))
         reindex(repo)?
         assert bp.json.cloned(read(idx), "stuck_after") == .Int(5)
@@ -148,7 +148,7 @@ test "panes are indexed by block" {
         mark_compacting("blk/1", false)?
         assert !bp.json.has(read(idx), "compacting")
         mark_compacting("nope", true)? // an unknown pane: nothing
-        assert !bp.exists("${env.state()}/blocks/nope.json")
+        assert !bp.files.exists("${env.state()}/blocks/nope.json")
         let .Some((found, role)) = lookup_block(.Some("blk/1"))? else { assert false; return }
         assert found.root == "/r" && role == "worker"
         assert lookup_block(.Some("other"))? is .None
@@ -160,7 +160,7 @@ test "panes are indexed by block" {
         std.sys.write_text("${env.state()}/doing/blk_1.json", "{}")?
         unindex_block("blk/1")?
         unindex_block("blk/1")? // gone already: fine
-        assert !bp.exists(idx) && !bp.exists("${env.state()}/doing/blk_1.json")
+        assert !bp.files.exists(idx) && !bp.files.exists("${env.state()}/doing/blk_1.json")
     }
 }
 

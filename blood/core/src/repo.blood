@@ -50,7 +50,7 @@ pub fn Repo.new(root: str) -> Repo needs { bp.Sys } fails { bp.Fail } {
     let triaged = bp.json.yes(repo.cfg, "triage_migrated")
     let stopped = bp.json.yes(repo.cfg, "stops_migrated")
     let layered = bp.json.yes(repo.cfg, "layered")
-    if !(triaged && stopped && layered) && (made || bp.exists("${repo.dir}/config.json")) {
+    if !(triaged && stopped && layered) && (made || bp.files.exists("${repo.dir}/config.json")) {
         if !triaged { bp.config.migrate_triage(repo)? }
         if !stopped { bp.config.migrate_stops(repo)? }
         if !layered { bp.config.migrate_layers(mut repo)? }
@@ -331,7 +331,7 @@ pub fn lookup_block(block: Option<str>) -> Option<(Repo, str)> needs { bp.Sys } 
 /// whose coordinator most recently started.
 pub fn find_repo(from_block: Option<str>) -> Repo needs { bp.Sys } fails { bp.Fail } {
     if pane_repo(from_block ?? "")? is .Some(repo) { return repo }
-    if here() is .Some(repo) && bp.exists("${repo.dir}/config.json") { return repo }
+    if here() is .Some(repo) && bp.files.exists("${repo.dir}/config.json") { return repo }
     let latest: Option<i64> = .None
     let root: str = ""
     for cfg in config_files()? {
@@ -423,7 +423,7 @@ pub fn config_files() -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
     let out: Vec<str> = []
     for name in names {
         let p = "$repos/$name/config.json"
-        if bp.is_file(p) { out.push(p) }
+        if bp.files.is_file(p) { out.push(p) }
     }
     out
 }
@@ -436,7 +436,7 @@ pub fn known_repos() -> Vec<Repo> needs { bp.Sys } fails { bp.Fail } {
         // a config.json caught half-written, or broken: that repo's own commands say so
         let cfg = readable(path) ?? { continue }
         let root = bp.json.s(cfg, "root")
-        if !root.is_empty() && bp.is_dir(root) { out.push(Repo.new(root)?) }
+        if !root.is_empty() && bp.files.is_dir(root) { out.push(Repo.new(root)?) }
     }
     out
 }

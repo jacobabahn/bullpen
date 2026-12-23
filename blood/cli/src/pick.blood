@@ -2,4 +2,404 @@
 /// best first; `--pane` opens the picker in a floating pane (the jump key).
 namespace cmd.pick
 
-pub fn cmd_pick(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("pick.cmd_pick") }
+const PICK_LABEL: str = "bullpen: jump"
+const PICK_BOUNDS: [f64; 4] = [0.15, 0.12, 0.7, 0.6] // the middle of the window: x, y, w, h
+
+const PICK: [cmd.args.Arg; 4] = [
+    cmd.args.flag("--pane", "open the picker in a floating pane (the jump key)"),
+    cmd.args.value("--filter", "QUERY", "print the open tasks matching QUERY, best first"),
+    cmd.args.value("--from", "FROM_BLOCK", "the pane you're in (default: this one)"),
+    cmd.args.value("--session", "SESSION", "the session you're in (key bindings pass it)"),
+]
+
+/// An open task, and the place of its repository in `Items.repos`.
+priv struct Item {
+    repo: u64
+    task: Vec<bp.json.Field>
+}
+
+priv struct Items {
+    repos: Vec<bp.repo.Repo>
+    list: Vec<Item>
+}
+
+/// What the picker lists first: what needs you, then what's ready, then the board's order.
+priv fn pick_first(t: [bp.json.Field]) -> u8 {
+    match bp.json.s(t, "status") {
+        "needs" | "stopped" => 0,
+        "ready" | "finished" => 1,
+        _ => 2,
+    }
+}
+
+/// Every open task bullpen knows: home's first, then the other
+/// repositories', each with what needs you first, then what's ready, then the rest in
+/// the board's order.
+priv fn pick_items(home: Option<bp.repo.Repo>) -> Items needs { bp.Sys } fails { bp.Fail } {
+    let repos: Vec<bp.repo.Repo> = []
+    let known = bp.repo.known_repos()?
+    if home is .Some(h) {
+        known.retain { r => r.dir != h.dir }
+        repos.push(h.clone())
+    }
+    repos.append_move(known)
+    let list: Vec<Item> = []
+    for i in 0..repos.len() {
+        let tasks = bp.words.board_order(repos[i].tasks()?)
+        for first in 0u8..3u8 {
+            for t in tasks {
+                if pick_first(t) == first && !bp.task.is_closed(bp.json.s(t, "status")) {
+                    list.push(Item { repo: i, task: t.clone() })
+                }
+            }
+        }
+    }
+    Items { repos, list }
+}
+
+/// One line per task: its mark, ID and title (no age or sentence, so a search for "12"
+/// finds BP-12, not a task 12m old), after its repository's name when the tasks come
+/// from more than one.
+priv fn pick_lines(items: Items) -> Vec<str> {
+    let many = false
+    let rw: u64 = 0
+    let iw: u64 = 0
+    for it in items.list {
+        if items.repos[it.repo].dir != items.repos[items.list[0].repo].dir { many = true }
+        rw = std.num.max(rw, bp.text.len(items.repos[it.repo].name()))
+        iw = std.num.max(iw, bp.text.len(bp.json.s(it.task, "id")))
+    }
+    let out: Vec<str> = Vec.with_capacity(items.list.len())
+    for it in items.list {
+        let line: str = ""
+        if many {
+            line.push(bp.text.ljust(items.repos[it.repo].name(), rw))
+            line.push("  ")
+        }
+        line.push(bp.words.mark(bp.json.s(it.task, "status")))
+        line.push(bp.words.from_mark(it.task))
+        line.push(bp.text.ljust(bp.json.s(it.task, "id"), iw))
+        line.push("  ")
+        if bp.json.at(it.task, "title") is .Some(title) { line.push(bp.json.py_str(title)) }
+        out.push(line)
+    }
+    out
+}
+
+/// The characters of a text.
+priv fn chars(text: str) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(text.len())
+    let i: u64 = 0
+    while i < text.len() {
+        let d = std.text.decode_char(text, i)
+        let c: u32 = d.c
+        out.push(c)
+        i += d.len
+    }
+    out
+}
+
+priv fn is_alnum(c: u32) -> bool {
+    if std.text.Char.check(c) is .Some(c) { std.text.is_alphanumeric(c) } else { false }
+}
+
+/// The words of a text, each its characters, in lower case.
+priv fn words_of(text: str) -> Vec<Vec<u32>> {
+    let low = bp.rs.lower(text)
+    let out: Vec<Vec<u32>> = []
+    for w in bp.text.split(low) { out.push(chars(w)) }
+    out
+}
+
+/// How well text matches query, or None when it doesn't. Each word of the query must be
+/// in one word of text, its letters in order but not necessarily together (case
+/// ignored): "lgn" finds "login", but "digest" doesn't find "Migrate sessions table".
+/// Letters together, and at the start of a word, score higher.
+pub fn fuzzy_score(query: str, text: str) -> Option<i64> { score_of(words_of(query), text) }
+
+priv fn score_of(query: [Vec<u32>], text: str) -> Option<i64> {
+    let total: i64 = 0
+    if query.is_empty() { return .Some(total) }
+    let words = words_of(text)
+    for word in query {
+        let best: Option<i64> = .None
+        for low in words {
+            for start in 0..low.len() {
+                if low[start] != word[0] { continue }
+                if word_score(word, low, start) is .Some(n) && n > (best ?? n - 1) { best = .Some(n) }
+            }
+        }
+        let .Some(b) = best else { return .None }
+        total += b
+    }
+    .Some(total)
+}
+
+/// The score of word's letters found in low from start on, each as early as it can be.
+priv fn word_score(word: [u32], low: [u32], start: u64) -> Option<i64> {
+    let score: i64 = 0
+    let prev: Option<u64> = .None
+    let i = start
+    for c in word {
+        while i < low.len() && low[i] != c { i += 1 }
+        if i >= low.len() { return .None }
+        if prev is .Some(p) { score += if i == p + 1 { 3 } else { -std.num.min(i - p - 1, 5u64).to_i64() } }
+        if i == 0 || !is_alnum(low[i - 1]) { score += 2 }
+        score += 1
+        prev = .Some(i)
+        i += 1
+    }
+    .Some(score)
+}
+
+/// The indexes of the lines matching query, best first; ties keep their order.
+pub fn pick_filter(query: str, lines: [str]) -> Vec<u64> {
+    let asked = words_of(query)
+    let scores: Vec<i64> = Vec.with_capacity(lines.len())
+    let out: Vec<u64> = []
+    for i in 0..lines.len() {
+        let n = score_of(asked, lines[i])
+        scores.push(n ?? 0)
+        if n is .Some(_) { out.push(i) }
+    }
+    std.slice.sort_by(mut out) { a, b => scores[b].cmp(scores[a]) }
+    out
+}
+
+const PICK_UP: [str; 4] = ["\x1b[A", "\x1bOA", "\x10", "\x0b"] // ↑, ctrl+p, ctrl+k
+const PICK_DOWN: [str; 3] = ["\x1b[B", "\x1bOB", "\x0e"] // ↓, ctrl+n
+const PICK_PROMPT: str = "jump to> "
+const PICK_HINT: str = "⏎ go · esc close · ↑↓ move"
+
+@derive(Copy, Eq)
+pub enum Act {
+    Choose
+    Cancel
+}
+
+/// What the picker shows and does with each key, apart from the terminal.
+pub struct Picker {
+    pub lines: Vec<str>
+    /// each line's mark colour (an SGR code), as on the board
+    colors: Vec<str>
+    edit: cmd.line_edit.LineEdit
+    pub sel: u64
+    pub shown: Vec<u64>
+    pub msg: str
+}
+
+pub fn Picker.new(move lines: Vec<str>, move colors: Vec<str>) -> Picker {
+    let shown = pick_filter("", lines)
+    let msg = if lines.is_empty() { "no open tasks in any repository" } else { "" }
+    Picker { lines, colors, edit: cmd.line_edit.LineEdit {}, sel: 0, shown, msg }
+}
+
+pub fn Picker.query(p: Picker) -> str { p.edit.text() }
+
+/// Apply one key: Choose or Cancel when it ends the picker, else None.
+pub fn Picker.key(mut p: Picker, k: str) -> Option<Act> {
+    if k == "\r" || k == "\n" { return if p.shown.is_empty() { .None } else { .Some(.Choose) } }
+    if k == "\x1b" || k == "\x03" || k == "\x07" || (k == "\x04" && p.query().is_empty()) { return .Some(.Cancel) }
+    if one_of(PICK_UP, k) {
+        p.sel = p.sel.saturating_sub(1)
+    } else if one_of(PICK_DOWN, k) {
+        p.sel = std.num.min(p.sel + 1, p.shown.len().saturating_sub(1))
+    } else {
+        let query = p.query()
+        if p.edit.key(k) && p.query() != query {
+            p.sel = 0
+            p.msg = ""
+            p.shown = pick_filter(p.query(), p.lines)
+        }
+    }
+    .None
+}
+
+pub fn Picker.chosen(p: Picker) -> Option<u64> { if p.sel < p.shown.len() { .Some(p.shown[p.sel]) } else { .None } }
+
+/// The query as shown after the prompt, and the cursor's column on screen, from 1.
+pub fn Picker.typed(mut p: Picker, width: i64) -> (str, i64) {
+    let prompt = bp.text.len(PICK_PROMPT).to_i64()
+    let (shown, col) = p.edit.view(width - prompt - 1)
+    (shown, prompt + col.to_i64() + 1)
+}
+
+/// The picker's lines: the query, a hint, then the matching tasks around the selected one.
+pub fn Picker.screen(mut p: Picker, width: i64, height: i64) -> Vec<str> {
+    let rows = std.num.max(height - 2, 1i64).to_u64()
+    let first = (p.sel + 1).saturating_sub(rows)
+    let count = "${p.shown.len()}/${p.lines.len()}"
+    let (typed, _) = p.typed(width)
+    let out: Vec<str> = ["$PICK_PROMPT$typed"]
+    // a failure in the normal weight, after the count; else the keys, dim
+    out.push(if p.msg.is_empty() {
+        "\x1b[2m${bp.text.fit("$count  $PICK_HINT", width)}\x1b[0m"
+    } else {
+        "\x1b[2m$count\x1b[0m  ${bp.text.fit(p.msg, std.num.max(width - bp.text.len(count).to_i64() - 2, 0i64))}"
+    })
+    for n in first..std.num.min(first + rows, p.shown.len()) {
+        let i = p.shown[n]
+        let line = p.paint(bp.text.fit(p.lines[i], std.num.max(width - 2, 0i64)), i)
+        out.push(if n == p.sel { "\x1b[7m> $line\x1b[0m" } else { "  $line" })
+    }
+    out
+}
+
+/// The line with its mark in colour; the reset keeps the selected row reversed.
+priv fn Picker.paint(p: Picker, line: str, i: u64) -> str {
+    if p.colors.is_empty() { return "$line" }
+    let at: u64 = 0
+    while at < line.len() {
+        let n = std.text.decode_char(line, at).len
+        if !is_mark(line[at..at + n]) {
+            at += n
+            continue
+        }
+        let out = "${line[..at]}\x1b[${p.colors[i]}m${line[at..at + n]}\x1b[22;39m"
+        let rest = line[at + n..]
+        // a task from the backlog: its ↻ dim
+        if rest.starts_with("↻") {
+            out.push("\x1b[2m↻\x1b[22m")
+            out.push(rest["↻".len()..])
+        } else {
+            out.push(rest)
+        }
+        return out
+    }
+    "$line"
+}
+
+priv fn is_mark(c: str) -> bool {
+    for st in bp.words.MARKED { if bp.words.mark(st) == c { return true } }
+    false
+}
+
+priv fn one_of(keys: [str], k: str) -> bool {
+    for x in keys { if x == k { return true } }
+    false
+}
+
+/// To the terminal; one that's gone is no failure.
+priv fn put(text: str) needs { bp.Sys } { let _ = try std.sys.Stdio.write_out(text) }
+
+/// Run the picker on the terminal until a task is chosen or it's closed.
+priv fn pick_tui(mut p: Picker, items: Items, session: str) needs { bp.Sys } fails { bp.Fail } {
+    let raw = try { cmd.line_edit.Raw.new(0)? } catch {
+        e => fail bp.said("couldn't set up the terminal: ${bp.io_text(e)}"),
+    }
+    let decoder = cmd.line_edit.Decoder {}
+    put(cmd.line_edit.PASTE_ON)
+    let done = false
+    while !done {
+        let (cols, rows) = cmd.line_edit.term_size()
+        let lines = p.screen(cols, rows)
+        let (_, col) = p.typed(cols)
+        put("\x1b[H\x1b[2J${std.text.join(lines, "\r\n")}\x1b[1;${col}H")
+        for k in cmd.line_edit.read_keys(0, mut decoder) {
+            let .Some(a) = p.key(k) else { continue }
+            if a == .Choose {
+                p.msg = if p.chosen() is .Some(i) { choose(items, session, i) ?? "" } else { "" }
+                done = p.msg.is_empty()
+            } else {
+                done = true
+            }
+            break
+        }
+    }
+    raw.close()
+    put("${cmd.line_edit.PASTE_OFF}\x1b[H\x1b[2J")
+}
+
+/// Go to the task's pane; with none (queued, stopped, a pane that's gone), to its
+/// board with the task selected; failing both, why it couldn't go there.
+priv fn choose(items: Items, session: str, i: u64) -> Option<str> needs { bp.Sys } {
+    let it = items.list[i]
+    let argv: Vec<str> = [
+        bp.paths.self_bin(), "go", bp.json.s(it.task, "id").to_owned(), "--repo", items.repos[it.repo].root_str(),
+    ]
+    let board = argv.clone()
+    board.push("--board")
+    if !session.is_empty() {
+        for a in ["--session", "$session"] {
+            argv.push("$a")
+            board.push("$a")
+        }
+    }
+    let p = (try bp.proc.run(argv, false)).ok()
+    if p is .Some(d) && d.ok() { return .None }
+    if (try bp.proc.run(board, false)).ok() is .Some(d) && d.ok() { return .None }
+    let .Some(d) = p else { return .Some("couldn't go there") }
+    let err = bp.text.strip(d.stderr)
+    if err.starts_with("bullpen: ") { err = err["bullpen: ".len()..] }
+    .Some(if err.is_empty() { "couldn't go there" } else { "$err" })
+}
+
+/// `pick`: type part of any open task, in any repository, and go to it.
+pub fn cmd_pick(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("pick", argv, PICK)?
+    let env = bp.Env.var("REX_BLOCK") ?? ""
+    let from_block = a.opt("--from") ?? env
+    let session = a.opt("--session") ?? ""
+    if a.flag("--pane") {
+        pick_pane(from_block, session)?
+        return 0
+    }
+    let home = if a.opt("--from") is .Some(from) {
+        (try bp.repo.find_repo_from_afar(from)).ok()
+    } else {
+        (try bp.repo.find_repo(if env.is_empty() { .None } else { .Some(env.clone()) })).ok()
+    }
+    let items = pick_items(home)?
+    let lines = pick_lines(items)
+    if a.opt("--filter") is .Some(query) {
+        let out: str = ""
+        for i in pick_filter(query, lines) {
+            out.push(lines[i])
+            out.push("\n")
+        }
+        bp.print(out)
+        return 0
+    }
+    if !std.sys.Stdio.is_tty(0) {
+        fail bp.said("pick needs a terminal (--filter prints the matching tasks instead)")
+    }
+    let colors: Vec<str> = []
+    for it in items.list { colors.push(bp.words.mark_color(it.task)) }
+    let p = Picker.new(move lines, move colors)
+    pick_tui(mut p, items, session)?
+    0
+}
+
+/// Open the picker in a floating pane in the middle of the window of the pane you're
+/// in; it closes itself when you choose or press esc. One picker at a time.
+priv fn pick_pane(from_block: str, named: str) needs { bp.Sys } fails { bp.Fail } {
+    let session = if named.is_empty() { bp.rex.session_here() } else { "$named" }
+    let seen = cmd.rex.rex_view(session)?
+    for w in cmd.rex.find_panes(bp.json.lent(seen), PICK_LABEL) { cmd.rex.rex_close(session, w.block)? }
+    let argv: Vec<str> = [bp.paths.self_bin(), "pick"]
+    if !from_block.is_empty() {
+        argv.push("--from")
+        argv.push("$from_block")
+    }
+    if !session.is_empty() {
+        argv.push("--session")
+        argv.push("$session")
+    }
+    let bounds: Vec<bp.json.Value> = []
+    for b in PICK_BOUNDS { bounds.push(.Float(b)) }
+    let block: bp.json.Value = .Dict([
+        bp.json.of("flavor", bp.json.text(bp.settings.TERMINAL)),
+        bp.json.of("label", bp.json.text(PICK_LABEL)),
+        bp.json.of("options", cmd.rex.terminal(argv, bp.paths.user_home())),
+    ])
+    let spec: Vec<bp.json.Field> = [
+        bp.json.of("bounds", .List(bounds)),
+        bp.json.of("layout", .Dict([bp.json.of("block", block)])),
+    ]
+    if !from_block.is_empty() && cmd.rex.find_pane(bp.json.lent(seen), from_block, "") is .Some(w) && w.window is .Some(window) {
+        bp.json.set(mut spec, "window_id", bp.json.text(window))
+    }
+    let r = cmd.rex.rex_api(session, "session.new_layer", .Dict(spec), true)?
+    let layer = if r is .Some(v) && bp.json.in_(v, "layer_id") is .Some(id) { bp.json.py_str(id) } else { "" }
+    let _ = cmd.rex.set_layer(session, layer, "normal", true)?
+}

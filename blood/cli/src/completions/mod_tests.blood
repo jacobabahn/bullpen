@@ -1,0 +1,63 @@
+namespace cmd.completions
+
+test "every listed command says its arguments without running" {
+    provide { bp.Threads } {
+        for c in cmd.commands.COMMANDS {
+            if c.group is .Some(_) {
+                assert cmd.args.probe(c.name)? is .Some(_)
+            }
+        }
+    }
+}
+
+priv fn find_cmd(cmds: [Cmd], name: str) -> u64 {
+    for i in 0..cmds.len() {
+        if cmds[i].name == name { return i }
+    }
+    assert false
+    0
+}
+
+test "a command comes with its options and what they take" {
+    provide { bp.Threads } {
+        let cmds = cmds()
+        let go = find_cmd(cmds, "go")
+        let repo = false
+        for o in cmds[go].opts {
+            if o.name == "--repo" { repo = o.takes is .Repo }
+        }
+        assert repo
+        assert cmds[go].takes_ids()
+        let ls = find_cmd(cmds, "ls")
+        assert !cmds[ls].takes_ids()
+        let all_repos = false
+        for o in cmds[ls].opts {
+            if o.name == "--all-repos" { all_repos = true }
+        }
+        assert all_repos
+        let completions = find_cmd(cmds, "completions")
+        assert cmds[completions].words() == ["zsh", "bash", "fish"]
+        for c in cmds {
+            assert !c.name.starts_with("_")
+        }
+    }
+}
+
+test "a long help is cut at a word" {
+    assert short("a  short\n  one") == "a short one"
+    let long = std.text.repeat("word ", 30)
+    let cut = short(long)
+    assert cut.ends_with("word…")
+    assert cut.char_count() <= HELP_WIDTH + 1
+}
+
+test "zsh quotes what it says" {
+    let choices: Vec<str> = ["a", "b"]
+    let o = Opt { name: "--x", help: "it's [this]", takes: .Choices(choices) }
+    assert cmd.completions.zsh.option(o) == "--x=[it's \\[this\\]]:value:(a b)"
+    assert cmd.completions.zsh.quote("it's") == "'it'\\''s'"
+}
+
+test "fish quotes what it says" {
+    assert cmd.completions.fish.quote("it's a \\") == "'it\\'s a \\\\'"
+}

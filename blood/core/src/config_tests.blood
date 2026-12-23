@@ -180,7 +180,7 @@ test "a repo writes only its own settings" {
         env.global(r#"{"merge": "squash"}"#)?
         let repo = bp.repo.Repo.new("/a/b/")?
         assert repo.dir == "${env.state()}/repos/a-b"
-        assert !bp.exists("${repo.dir}/config.json") // a new repo writes nothing until saved
+        assert !bp.files.exists("${repo.dir}/config.json") // a new repo writes nothing until saved
         repo.set("review", .Bool(false))
         repo.set("merge", .Str("rebase"))
         repo.save()?
