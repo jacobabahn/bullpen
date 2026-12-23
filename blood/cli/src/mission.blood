@@ -119,7 +119,7 @@ priv fn save(session: str, block: str) needs { bp.Sys } fails { bp.Fail } {
 }
 
 priv fn argv() -> Vec<str> needs { bp.Sys } {
-    let out: Vec<str> = [bp.paths.self_bin(), "mission".clone(), "--here".clone()]
+    let out: Vec<str> = [bp.paths.self_bin(), "mission", "--here"]
     out
 }
 
@@ -143,10 +143,10 @@ priv fn here() -> u8 needs { bp.Sys } fails { bp.Fail } {
     let bin = bp.paths.self_bin()
     let args: Vec<str> = [
         exe.clone(),
-        "--mission".clone(),
-        "--state".clone(),
+        "--mission",
+        "--state",
         st,
-        "--bullpen".clone(),
+        "--bullpen",
         bin,
     ]
     let err = bp.exec(exe, args)

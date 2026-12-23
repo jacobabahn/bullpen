@@ -19,6 +19,7 @@ pub shareable extern service LibC {
     fn pipe(mut ends: std.sys.PipePair) -> i32 = "pipe";
     fn tcgetattr(fd: i32, mut mode: std.os.SockValue) -> i32 fails { std.os.Errno } = "tcgetattr";
     fn tcsetattr(fd: i32, when: i32, mode: std.os.SockValue) -> i32 = "tcsetattr";
+    fn statvfs(path: std.ffi.CStr, mut into: std.os.SockValue) -> i32 = "statvfs";
     @target(os: "macos")
     fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, mut into: [u8]) -> i32 = "proc_pidinfo";
     /// The files built into a program: each from its package's C source (draw/fonts.c).
@@ -66,6 +67,21 @@ pub fn reader_gone(fd: i32) -> bool needs { bp.Sys } {
 
 /// POLLERR, POLLHUP and POLLNVAL.
 priv const GONE: i16 = 56
+
+/// The filesystem path is on: the bytes it has, those free, and those free to this person.
+pub fn filesystem(path: str) -> Option<(u64, u64, u64)> needs { bp.Sys } {
+    let st = std.os.SockValue { bytes: [0u8; 128] }
+    provide { std.mem.Arena } {
+        let c = std.ffi.CStr.from_str(path) ?? { return .None }
+        if LibC.statvfs(c, mut st) != 0 { return .None }
+    }
+    let unit = st.load_u64_le(8) // f_frsize, then f_blocks, f_bfree and f_bavail: 32 bits each on a Mac
+    if std.os.linux() {
+        return .Some((st.load_u64_le(16) * unit, st.load_u64_le(24) * unit, st.load_u64_le(32) * unit))
+    }
+    let n: [u32; 3] = [st.load_u32_le(16), st.load_u32_le(20), st.load_u32_le(24)]
+    .Some((n[0].to_u64() * unit, n[1].to_u64() * unit, n[2].to_u64() * unit))
+}
 
 /// Is there something to read on fd within ms milliseconds?
 pub fn readable(fd: i32, ms: i32) -> bool needs { bp.Sys } {

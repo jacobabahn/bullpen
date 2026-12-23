@@ -48,7 +48,7 @@ pub fn bases() -> Vec<str> needs { bp.Sys } {
             break
         }
     }
-    if !has_tmp { out.push("/tmp".clone()) }
+    if !has_tmp { out.push("/tmp") }
     out
 }
 
@@ -217,35 +217,10 @@ pub fn size(dir: str) -> u64 needs { bp.Sys } {
 
 /// How full the filesystem at path is: (percent used, bytes free), as `df` says it.
 pub fn fullness(path: str) -> Option<(u64, u64)> needs { bp.Sys } {
-    let got = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
-    if !(got is .Ok(_)) { return .None }
-    // std has no statvfs and bp.LibC has no statvfs symbol: ask df for the filesystem's numbers.
-    let cmd = std.sys.command("df")
-    std.sys.arg(mut cmd, "-P")
-    std.sys.arg(mut cmd, "-k")
-    std.sys.arg(mut cmd, path.clone())
-    let ran = try { std.sys.Process.run_status(cmd)? } catch { _ => return .None }
-    match ran.status {
-        .Code { code } => if code != 0 { return .None },
-        _ => return .None,
-    }
-    let data: str = ""
-    for l in bp.rs.lines(ran.stdout) {
-        if !l.is_empty() { data = l.to_owned() }
-    }
-    let avail_text: str = ""
-    let cap_text: str = ""
-    let idx: u64 = 0
-    for w in bp.rs.words(data) {
-        if idx == 3 { avail_text = w.to_owned() }
-        if idx == 4 { cap_text = w.to_owned() }
-        idx += 1
-    }
-    if idx < 5 || !cap_text.ends_with("%") { return .None }
-    let avail_units = try { std.num.parse_u64(avail_text)? } catch { _ => return .None }
-    let pct_text: str = cap_text[..cap_text.len() - 1].clone()
-    let pct = try { std.num.parse_u64(pct_text)? } catch { _ => return .None }
-    .Some((pct, avail_units * 1024))
+    let (all, free, avail) = bp.filesystem(path)?
+    let used = all - free
+    if used + avail == 0 { return .None }
+    .Some(((used * 100 + used + avail - 1) / (used + avail), avail))
 }
 
 /// doctor's `temp` line: how full each temp folder with Claude scratch in it is (the

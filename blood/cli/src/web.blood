@@ -29,7 +29,7 @@ pub fn cmd_web(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
     }
     let st = bp.paths.state()
     let bin = bp.paths.self_bin()
-    let args: Vec<str> = [exe.clone(), "--state".clone(), st, "--bullpen".clone(), bin]
+    let args: Vec<str> = [exe.clone(), "--state", st, "--bullpen", bin]
     let err = bp.exec(exe, args)
     let why = std.os.Errno.message(std.os.Errno { code: err })
     fail bp.said("couldn't run $exe: $why (os error $err)")
