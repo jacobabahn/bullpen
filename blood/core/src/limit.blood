@@ -17,6 +17,14 @@ pub const GLOBAL: str = "global"
 pub const AGY: str = "antigravity"
 pub const OPENCODE: str = "opencode"
 
+priv const AGY_MODEL: str = "antigravity:"
+priv const OPENCODE_MODEL: str = "opencode:"
+priv const EFFORTS: [str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"]
+priv const NOT_MODELS: [str; 15] = [
+    "usage", "session", "weekly", "daily", "monthly", "hourly", "hour", "spend", "rate", "plan", "claude",
+    "extra", "max", "pro", "api",
+]
+
 /// What an agent runs on: whose, and the model when it's known.
 @derive(Eq)
 pub enum Runs {
@@ -25,42 +33,438 @@ pub enum Runs {
     OpenCode(Option<str>)
 }
 
-pub fn Runs.model(r: Runs) -> Option<str> { bp.todo("limit.Runs.model") }
+pub fn Runs.model(r: Runs) -> Option<str> {
+    match r {
+        .Claude(m) => m.clone(),
+        .Agy(m) => m.clone(),
+        .OpenCode(m) => m.clone(),
+    }
+}
 
-pub fn opencode_scope(model: Option<str>) -> str { bp.todo("limit.opencode_scope") }
+pub fn opencode_scope(model: Option<str>) -> str {
+    if model is .Some(m) {
+        let trimmed: view str = bp.rs.trim(m)
+        if !trimmed.is_empty() {
+            return "$OPENCODE_MODEL$trimmed"
+        }
+    }
+    OPENCODE
+}
 
-pub fn agy_scope(model: Option<str>) -> str { bp.todo("limit.agy_scope") }
+pub fn agy_scope(model: Option<str>) -> str {
+    if model is .Some(m) {
+        let family = agy_family(m)
+        if !family.is_empty() {
+            return "$AGY_MODEL$family"
+        }
+    }
+    AGY
+}
 
-pub fn agy_family(model: str) -> str { bp.todo("limit.agy_family") }
+pub fn agy_family(model: str) -> str {
+    let lowered = std.text.ascii_lower_str(model)
+    let words = bp.rs.words(lowered)
+    let slug: str = ""
+    for i in 0..words.len() {
+        if i > 0 { slug.push("-") }
+        slug.push(words[i])
+    }
+    let cut = std.text.rfind(slug, "-") ?? slug.len()
+    if cut < slug.len() {
+        let family: view str = slug[..cut]
+        let effort: view str = slug[cut + 1..]
+        for e in EFFORTS {
+            if std.text.eq_ignore_ascii_case(e, effort) {
+                return family.to_owned()
+            }
+        }
+    }
+    slug
+}
 
-pub fn agy_id(models: str, display: str) -> Option<str> { bp.todo("limit.agy_id") }
+priv fn without_effort(name: view str) -> str {
+    let cut: u64 = name.len()
+    let at: u64 = 0
+    while at + 1 < name.len() {
+        if name.byte(at) == ' ' && name.byte(at + 1) == '(' { cut = at }
+        at += 1
+    }
+    if cut == name.len() { return name.to_owned() }
+    let family: view str = name[..cut]
+    let effort: view str = name[cut + 2..]
+    let end: u64 = effort.len()
+    while end > 0 && effort.byte(end - 1) == ')' { end -= 1 }
+    let bare: view str = effort[..end]
+    for e in EFFORTS {
+        if e.len() != end { continue }
+        let same: bool = true
+        for j in 0..end {
+            let a = bare.byte(j)
+            let b = e.byte(j)
+            let al: u8 = if a >= 'A' && a <= 'Z' { a + 32 } else { a }
+            let bl: u8 = if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+            if al != bl { same = false; break }
+        }
+        if same { return family.to_owned() }
+    }
+    name.to_owned()
+}
 
-pub fn scope_of(text: str, model: Option<str>) -> str { bp.todo("limit.scope_of") }
+pub fn agy_id(models: str, display: str) -> Option<str> {
+    let shown: view str = bp.rs.trim(display)
+    let families: Vec<str> = []
+    for l in bp.rs.lines(models) {
+        let tab = l.find("\t") ?? { continue }
+        let trimmed: view str = bp.rs.trim(l[tab + 1..])
+        if trimmed == shown || without_effort(trimmed) == shown {
+            families.push(agy_family(bp.rs.trim(l[..tab]).to_owned()))
+        }
+    }
+    families.dedup()
+    if families.len() == 1 {
+        .Some(families[0].clone())
+    } else {
+        .None
+    }
+}
 
-pub fn applies(scope: str, runs: Runs) -> bool { bp.todo("limit.applies") }
+pub fn scope_of(text: str, model: Option<str>) -> str {
+    let lower = std.text.ascii_lower_str(text)
+    let hit = lower.find("hit your ") ?? { return GLOBAL }
+    let from = hit + 9
+    let end = std.text.find_from(lower, "limit", from) ?? { return GLOBAL }
+    let span: view str = text[from..end]
+    let named: Option<str> = .None
+    for w in bp.rs.words(span) {
+        let all_alpha: bool = true
+        for i in 0..w.len() {
+            if !std.text.is_ascii_alpha(w.byte(i)) { all_alpha = false; break }
+        }
+        if !all_alpha { continue }
+        let first = w.byte(0)
+        if first < 'A' || first > 'Z' { continue }
+        let excluded: bool = false
+        for m in NOT_MODELS {
+            if std.text.eq_ignore_ascii_case(w, m) { excluded = true; break }
+        }
+        if excluded { continue }
+        let lw: str = ""
+        for j in 0..w.len() {
+            let b = w.byte(j)
+            if b >= 'A' && b <= 'Z' { lw.push_byte(b + 32) } else { lw.push_byte(b) }
+        }
+        named = .Some(lw)
+        break
+    }
+    let w = match named {
+        .Some(w) => w,
+        .None => return GLOBAL,
+    }
+    let runs_here: bool = bp.task.is_claude_alias(w)
+    if !runs_here && model is .Some(m) {
+        let low = std.text.ascii_lower_str(m)
+        if low.contains(w) { return w }
+    }
+    if runs_here { w } else { GLOBAL }
+}
 
-pub fn name(scope: str) -> str { bp.todo("limit.name") }
+pub fn applies(scope: str, runs: Runs) -> bool {
+    match runs {
+        .Agy(model) => {
+            if scope.starts_with(AGY_MODEL) {
+                let family: view str = scope[AGY_MODEL.len()..]
+                match model {
+                    .None => true,
+                    .Some(m) => agy_family(m) == family,
+                }
+            } else {
+                scope == AGY
+            }
+        },
+        .OpenCode(model) => {
+            if scope.starts_with(OPENCODE_MODEL) {
+                let named: view str = scope[OPENCODE_MODEL.len()..]
+                match model {
+                    .None => true,
+                    .Some(m) => m == named,
+                }
+            } else {
+                scope == OPENCODE
+            }
+        },
+        .Claude(model) => {
+            let theirs = scope.starts_with(AGY) || scope.starts_with(OPENCODE)
+            if scope == GLOBAL { return true }
+            if theirs { return false }
+            match model {
+                .None => false,
+                .Some(m) => {
+                    let low: str = ""
+                    for c in m.chars() {
+                        if c == std.text.Char(0x130u32) {
+                            low.push_scalar(105u32)
+                            low.push_scalar(0x307u32)
+                        } else {
+                            low.push_char(std.text.lower_char(c))
+                        }
+                    }
+                    low.contains(scope)
+                },
+            }
+        },
+    }
+}
 
-pub fn mark(scope: str) -> str { bp.todo("limit.mark") }
+pub fn name(scope: str) -> str {
+    if scope == GLOBAL || scope.is_empty() { return "the usage limit" }
+    if scope == AGY { return "Antigravity's limit" }
+    if scope.starts_with(AGY_MODEL) {
+        let family: view str = scope[AGY_MODEL.len()..]
+        return "Antigravity's $family limit"
+    }
+    if scope == OPENCODE { return "OpenCode's limit" }
+    if scope.starts_with(OPENCODE_MODEL) {
+        let named: view str = scope[OPENCODE_MODEL.len()..]
+        return "OpenCode's $named limit"
+    }
+    let first = bp.text.upper_first(scope)
+    "$first's limit"
+}
 
-pub fn scope_in(lim: [bp.json.Field]) -> view str from { lim } { bp.todo("limit.scope_in") }
+pub fn mark(scope: str) -> str {
+    if scope == GLOBAL || scope.is_empty() { return "Usage limit" }
+    if scope == AGY { return "Antigravity limit" }
+    if scope.starts_with(AGY_MODEL) {
+        let family: view str = scope[AGY_MODEL.len()..]
+        return "Antigravity $family limit"
+    }
+    if scope == OPENCODE { return "OpenCode limit" }
+    if scope.starts_with(OPENCODE_MODEL) {
+        let named: view str = scope[OPENCODE_MODEL.len()..]
+        return "OpenCode $named limit"
+    }
+    let first = bp.text.upper_first(scope)
+    "$first limit"
+}
 
-pub fn holds(lim: [bp.json.Field], at: Option<bp.timeutil.Stamp>) -> bool needs { bp.Sys } { bp.todo("limit.holds") }
+pub fn scope_in(lim: [bp.json.Field]) -> view str from { lim } {
+    let scope = bp.json.s(lim, "scope")
+    if scope.is_empty() { "global" } else { scope }
+}
+
+pub fn holds(lim: [bp.json.Field], at: Option<bp.timeutil.Stamp>) -> bool needs { bp.Sys } {
+    if bp.json.yes(lim, "resets") {
+        bp.timeutil.seconds_since(bp.json.s(lim, "resets"), at) < 0.0
+    } else {
+        bp.timeutil.seconds_since(bp.json.s(lim, "at"), at) < LIMIT_FORGET
+    }
+}
+
+priv fn by_scope(move all: Vec<bp.json.Field>) -> Vec<bp.json.Field> {
+    let old: bool = false
+    for i in 0..all.len() {
+        if !(all[i].value is .Dict(_)) {
+            old = true
+            break
+        }
+    }
+    if old {
+        let out: Vec<bp.json.Field> = [bp.json.of(GLOBAL, bp.json.dict(move all))]
+        return out
+    }
+    all
+}
+
+priv fn noted_order(
+    a: (str, Vec<bp.json.Field>),
+    b: (str, Vec<bp.json.Field>),
+) -> Ordering {
+    let ag = a.0 != GLOBAL
+    let bg = b.0 != GLOBAL
+    if ag != bg {
+        return if ag { .Greater } else { .Less }
+    }
+    std.text.cmp(a.0, b.0)
+}
 
 /// The limits in the file, each with its scope: "global" first, then by name.
-pub fn noted(file: str) -> Vec<(str, Vec<bp.json.Field>)> needs { bp.Sys } fails { bp.Fail } { bp.todo("limit.noted") }
+pub fn noted(file: str) -> Vec<(str, Vec<bp.json.Field>)> needs { bp.Sys } fails { bp.Fail } {
+    let read: Option<bp.json.Value> = try { bp.json.read(file)? } catch {
+        bp.json.Unread { why } => {
+            return fail bp.said("$file doesn't parse ($why): fix it, or move it away")
+        },
+    }
+    let all: Vec<bp.json.Field> = match move read {
+        .Some(.Dict(o)) => o,
+        _ => return [],
+    }
+    let entries = by_scope(move all)
+    let out: Vec<(str, Vec<bp.json.Field>)> = []
+    for f in move entries {
+        let bp.json.Field { key, value } = move f
+        match move value {
+            .Dict(o) => if o.len() > 0 { out.push((key, o)) },
+            _ => {},
+        }
+    }
+    out.sort_by { a, b => noted_order(a, b) }
+    out
+}
 
-pub fn in_force(file: str, at: Option<bp.timeutil.Stamp>) -> Vec<(str, Vec<bp.json.Field>)> needs { bp.Sys } fails { bp.Fail } { bp.todo("limit.in_force") }
+pub fn in_force(
+    file: str,
+    at: Option<bp.timeutil.Stamp>,
+) -> Vec<(str, Vec<bp.json.Field>)> needs { bp.Sys } fails { bp.Fail } {
+    let entries = noted(file)?
+    let out: Vec<(str, Vec<bp.json.Field>)> = []
+    for item in move entries {
+        if holds(item.1, at) {
+            out.push(item)
+        }
+    }
+    out
+}
 
-pub fn holding(file: str, runs: Runs, at: Option<bp.timeutil.Stamp>) -> Option<(str, Vec<bp.json.Field>)> needs { bp.Sys } fails { bp.Fail } { bp.todo("limit.holding") }
+pub fn holding(
+    file: str,
+    runs: Runs,
+    at: Option<bp.timeutil.Stamp>,
+) -> Option<(str, Vec<bp.json.Field>)> needs { bp.Sys } fails { bp.Fail } {
+    let entries = in_force(file, at)?
+    for item in move entries {
+        if applies(item.0, runs) {
+            return .Some(item)
+        }
+    }
+    .None
+}
 
-pub fn change<R>(file: str, f: (mut Vec<bp.json.Field>) -> R fails E) -> R needs { bp.Sys } fails { bp.Fail, E } { bp.todo("limit.change") }
+pub fn change<R>(
+    file: str,
+    f: (mut Vec<bp.json.Field>) -> R fails E,
+) -> R needs { bp.Sys } fails { bp.Fail, E } {
+    let lock_path = std.path.with_extension(file, "json.lock") ?? "$file"
+    let held = try { bp.lock.lock(lock_path)? } catch {
+        e => fail bp.io(e),
+    }
+    defer bp.lock.release(move held)
+    let entries = noted(file)?
+    let all: Vec<bp.json.Field> = []
+    for entry in move entries {
+        let (scope, lim) = move entry
+        all.push(bp.json.of(scope, bp.json.dict(move lim)))
+    }
+    let r = f(mut all)?
+    if all.len() == 0 {
+        try { std.sys.Fs.remove(file)? } catch {
+            e => if !(e.kind is .NotFound) { fail bp.io(e) },
+        }
+    } else {
+        try { bp.json.write_obj(file, all)? } catch {
+            e => fail bp.io(e),
+        }
+    }
+    r
+}
 
-pub fn says_limit(text: str) -> bool { bp.todo("limit.says_limit") }
+/// LIMIT_RE: does the text say an agent is at its limit? `(?i)you['’]ve hit your
+/// [\w' -]*limit|usage limit reached|limit will reset|out of usage credits`.
+pub fn says_limit(text: str) -> bool {
+    let t: Vec<u32> = Vec.with_capacity(text.len())
+    let at: u64 = 0
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        let c: u32 = d.c
+        t.push(c)
+        at += d.len
+    }
+    for i in 0..t.len() {
+        let hit: bool = false
+        match lit(t, i, "you") {
+            .Some(j) => {
+                if j < t.len() && (t[j] == 39u32 || t[j] == 0x2019u32) {
+                    match lit(t, j + 1, "ve hit your ") {
+                        .Some(cut) => {
+                            let k = cut
+                            loop {
+                                if lit(t, k, "limit") is .Some(_) {
+                                    hit = true
+                                    break
+                                }
+                                if k < t.len()
+                                    && (bp.paths.is_word(t[k]) || t[k] == 39u32 || t[k] == 32u32
+                                        || t[k] == 45u32)
+                                {
+                                    k += 1
+                                } else {
+                                    break
+                                }
+                            }
+                        },
+                        .None => {},
+                    }
+                }
+            },
+            .None => {},
+        }
+        if !hit {
+            for w in ["usage limit reached", "limit will reset", "out of usage credits"] {
+                if lit(t, i, w) is .Some(_) {
+                    hit = true
+                    break
+                }
+            }
+        }
+        if hit { return true }
+    }
+    false
+}
 
-pub fn ci(c: u32, p: u32) -> bool { bp.todo("limit.ci") }
+/// One character of the text against one of a (?i) pattern: re folds case simply,
+/// and also takes İ and ı for i, ſ for s and the Kelvin sign for k.
+pub fn ci(c: u32, p: u32) -> bool {
+    let lc: u32 = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+    let lp: u32 = if p >= 'A' && p <= 'Z' { p + 32 } else { p }
+    if c == p || (c < 128 && p < 128 && lc == lp) { return true }
+    if p == 'i' || p == 'I' {
+        return c == 0x130u32 || c == 0x131u32
+    }
+    if p == 's' || p == 'S' {
+        return c == 0x17fu32
+    }
+    if p == 'k' || p == 'K' {
+        return c == 0x212au32
+    }
+    false
+}
 
 /// The (?i) word at i: where it ends.
-pub fn lit(t: [u32], i: u64, word: str) -> Option<u64> { bp.todo("limit.lit") }
+pub fn lit(t: [u32], i: u64, word: str) -> Option<u64> {
+    let n = std.text.char_count(word)
+    if i > t.len() || n > t.len() - i { return .None }
+    let k: u64 = 0
+    for p in word.chars() {
+        let pc: u32 = p
+        if !ci(t[i + k], pc) { return .None }
+        k += 1
+    }
+    .Some(i + n)
+}
 
-pub fn runs_of(cmd: [str]) -> Runs { bp.todo("limit.runs_of") }
+pub fn runs_of(cmd: [str]) -> Runs {
+    match bp.task.AgentKind.of_cmd(cmd) {
+        .Some(.Agy) => .Agy(bp.task.model_in(cmd)),
+        .Some(.OpenCode) => {
+            let m = bp.task.model_in(cmd)
+            match m {
+                .Some(x) => if x.contains("/") { .OpenCode(.Some(x)) } else { .OpenCode(.None) },
+                .None => .OpenCode(.None),
+            }
+        },
+        _ => if bp.task.supports_model(cmd) {
+            .Claude(bp.task.model_in(cmd))
+        } else {
+            .Claude(.None)
+        },
+    }
+}
