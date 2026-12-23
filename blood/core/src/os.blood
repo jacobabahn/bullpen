@@ -9,6 +9,8 @@ pub shareable extern service LibC {
     fn chmod(path: std.ffi.CStr, mode: u32) -> i32 fails { std.os.Errno } = "chmod";
     fn getuid() -> u32 = "getuid";
     fn getenv(name: std.ffi.CStr) -> Option<std.ffi.CStr> = "getenv";
+    /// The same, of a short name in a buffer: a `CStr` costs a page of its own, set up and taken down.
+    fn getenv_short(name: std.os.SockValue) -> Option<std.ffi.CStr> = "getenv";
     fn setenv(name: std.ffi.CStr, value: std.ffi.CStr, overwrite: i32) -> i32 = "setenv";
     fn unsetenv(name: std.ffi.CStr) -> i32 = "unsetenv";
     fn tzset() = "tzset";
