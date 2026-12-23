@@ -245,22 +245,16 @@ pub fn age(a: str, b: str) -> (str, str) needs { bp.Sys } {
     }
 }
 
+/// Has the copy the code that labels risk? One from before bullpen was Blood has the Rust's.
+priv fn has_labels(copy: str) -> bool needs { bp.Sys } {
+    bp.files.is_file(std.path.join(copy, "blood/cli/src/risk.blood")) ||
+        bp.files.is_file(std.path.join(copy, "cli/src/risk.rs"))
+}
+
 /// What copy `ours` relies on that `theirs` has no code for, as a sentence to end a
 /// line with, or "". Told by a file of the source: cheap, and enough for a hint.
 priv fn lacks(ours: str, theirs: str) -> str needs { bp.Sys } {
-    let risk = "cli/src/risk.rs"
-    let ours_got = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(std.path.join(ours, risk)))
-    let ours_file = match ours_got {
-        .Ok(st) => st.kind is .File,
-        .Err(_) => false,
-    }
-    if !ours_file { return "" }
-    let theirs_got = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(std.path.join(theirs, risk)))
-    let theirs_file = match theirs_got {
-        .Ok(st) => st.kind is .File,
-        .Err(_) => false,
-    }
-    if theirs_file { return "" }
+    if !has_labels(ours) || has_labels(theirs) { return "" }
     let msg = ". That copy has no risk label: a task it makes ready gets its label late, from this one's "
     msg.push("`check --fix` (the watcher runs it)")
     msg

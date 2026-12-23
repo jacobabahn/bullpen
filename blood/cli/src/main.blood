@@ -1,23 +1,5 @@
-/// bullpen's entry: `bin/bullpen` runs `target/blood/bullpen` when `BULLPEN_IMPL` is `blood`.
-/// It runs the command argv names (commands.blood); one that isn't ported yet runs the Rust's.
+/// bullpen's entry (`bin/bullpen` runs it): it runs the command argv names (commands.blood).
 namespace cmd
-
-/// A command that isn't ported yet runs the Rust build's, in this process's place; with
-/// BULLPEN_BLOOD_STRICT set it says so and exits 70 instead. Goes away with the last of them.
-priv fn unported(argv: Vec<str>) -> u8 needs { bp.Sys } {
-    if bp.Env.var("BULLPEN_BLOOD_STRICT") is .Some(_) {
-        let name = if argv.is_empty() { "the help" } else { argv[0].clone() }
-        std.sys.Stdio.eprintln("bullpen: $name isn't ported to Blood yet")
-        return 70
-    }
-    let full: Vec<str> = ["bullpen"]
-    for a in argv { full.push(a.clone()) }
-    let here = std.sys.Process.self_path() ?? ""
-    let rust = std.path.join(std.path.parent(std.path.parent(here) ?? "") ?? "", "bullpen")
-    let code = bp.exec(rust, full)
-    std.sys.Stdio.eprintln("bullpen: can't run $rust (os error $code)")
-    1
-}
 
 /// Run the command argv names: its error is "bullpen: …", exit 1; what its saves set off runs
 /// after. A command the chief may not run is refused in its pane before it runs
@@ -30,7 +12,10 @@ priv fn run(argv: Vec<str>) -> u8 needs { bp.Threads } {
     let result: Result<u8, bp.Fail> = .Ok(0)
     match (try ran(name, rest)) {
         .Ok(.Some(code)) => { result = .Ok(code) }
-        .Ok(.None) => return unported(argv),
+        .Ok(.None) => {
+            cmd.lines.eprintln(cmd.help.unknown_command(name))
+            return 2
+        }
         .Err(.Exit { code }) => return code, // it ends there, as Rust's process::exit
         .Err(.Probed) => return 0,
         .Err(e) => { result = .Err(e) }

@@ -1,12 +1,13 @@
 # Porting bullpen to Blood
 
-The Rust in `core/`, `cli/`, `board/`, `web/` and `draw/` is being rewritten in
-[Blood](https://github.com/anomalyco/blood), whole. This page is what everyone who ports agrees on.
-What it is measured by is in `docs/experiments/blood.md`.
+The Rust in `core/`, `cli/`, `board/`, `web/` and `draw/` was rewritten in
+[Blood](https://github.com/anomalyco/blood), whole, and the Blood is what runs now
+(`docs/rebuilds.md`). This page is what everyone who ported it agreed on, and the language's traps.
+What it was measured by is in `docs/experiments/blood.md`.
 
-**The Rust is the spec.** Same output to the byte, same files, same exit codes, same order of
-effects. Port what a function does, not its Rust: no redesign, no new features, no dropped edge
-cases. A bug you find in the Rust is ported as it is, and reported to your lead.
+**While it was ported, the Rust was the spec.** Same output to the byte, same files, same exit
+codes, same order of effects. Port what a function does, not its Rust: no redesign, no new features,
+no dropped edge cases. A bug you find in the Rust is ported as it is, and reported to your lead.
 
 ## Before you write any
 
@@ -15,7 +16,8 @@ cases. A bug you find in the Rust is ported as it is, and reported to your lead.
   syntax or `std` from another language.
 - `std` and Blood's packages, as source: `/tmp/opencode/blood-src/repo/std` and `.../pkg`. Grep
   them before you write a helper; look for one in `bp` (`blood/core/src`) before that.
-- `blood` is `~/.blood/bin/blood` (0.0.19). `blood guide TOPIC` works offline.
+- `blood` is `bin/bullpen-blood`: the version `package.lock` names, 0.0.19. `blood guide TOPIC`
+  works offline.
 - `blood/core/src/json.blood` is the example to write like.
 
 ## Where things go
@@ -98,10 +100,6 @@ The Rust's `unwrap` and `expect` are `x ?? bp.never("a kept image")`: it has any
 naming the function it's in. A trap ends the program with 101; the board gives the terminal back
 first (`blood/board/guard.c`).
 
-A command `cmd.commands.run` doesn't know runs the Rust build instead, so the command line works at
-every step, and a command goes in that `match` only when all it calls is ported.
-`BULLPEN_BLOOD_STRICT=1` turns that off.
-
 ## Commands
 
 - Never name a parameter or local `cmd` (or `bp`): it hides the namespace, and `cmd.lines` is then
@@ -157,21 +155,20 @@ every step, and a command goes in that `match` only when all it calls is ported.
 - A test that reaches outside: `provide { bp.Testing } { let env = bp.testenv.new()?; defer
   bp.testenv.close(move env) … }`, never `bp.Sys`: it has no settings or state of the machine's, and
   its own HOME, state and config once `new` made them.
-- While you write: `cd blood && blood test FILE`, `blood check`. An error names the fix: read it.
-- Against the spec: `blood/build bullpen`, then `BULLPEN_IMPL=blood python3 tests/run.py WORD…` runs
-  the Python tests whose module, class or name has one of the words, on Blood. `python3 tests/run.py
-  WORD…` alone runs them on Rust. Run them with `env -u GIT_EDITOR`: an agent's shell may set it to
-  `false`, and two tests of a rebase fail then, on Rust too.
+- While you write: `cd blood && ../bin/bullpen-blood test FILE`, `… check`. An error names the fix:
+  read it. One at a time: a second run in the same checkout stops the first when the source changed.
+- `python3 tests/run.py WORD…` builds the programs and runs the Python tests whose module, class or
+  name has one of the words. Run them with `env -u GIT_EDITOR`: an agent's shell may set it to
+  `false`, and two tests of a rebase fail then.
 - A file made is `bp.files.write` or `over`: std's own `write`, `write_text` and `open` make it 644
   whatever the umask.
-- For output no test covers, run both and `cmp`: `target/bullpen …` and `target/blood/bullpen …`,
-  with `BULLPEN_STATE`, `XDG_CONFIG_HOME` and `BULLPEN_REX` set to a scratch folder and
-  `target/fake-rex`. **Never** run either against the person's own state, Rex or repositories. Set
-  `BULLPEN_BLOOD_STRICT=1` for the Blood one, or a command not in `cmd.commands.run` yet runs the
-  Rust, and you compare Rust with Rust: same bytes, same time, nothing shown.
+- For output no test covers, run both and `cmp`: `target/blood/bullpen …` and the Rust's
+  (`bin/bullpen-cargo build --release -p bullpen-cli`, `target/release/bullpen …`), with
+  `BULLPEN_STATE`, `XDG_CONFIG_HOME` and `BULLPEN_REX` set to a scratch folder and
+  `target/fake-rex`. **Never** run either against the person's own state, Rex or repositories.
 - The machine is shared by about thirty agents: no whole suite but a lead's, before the end;
-  scratch files in `/tmp/opencode/NAME`, removed after; no cargo builds.
-- Don't edit the Rust, the Python tests or `bench/`.
+  scratch files in `/tmp/opencode/NAME`, removed after.
+- Don't edit the Rust.
 - Commit small and often, as `feat(blood): port cli/src/news`. No mention of AI anywhere in a
   commit.
 - To squash, `git reset --soft $(git merge-base blood HEAD)`, never `git reset --soft blood`:

@@ -30,7 +30,7 @@ class WatchBuildTest(unittest.TestCase):
 
     def pull(self, text="fn main() { pulled() }\n", crate="cli"):
         """A commit to the source that no accept of this copy made: a `git pull`."""
-        (self.home / crate / "src" / "main.rs").write_text(text)
+        (self.home / "blood" / crate / "src" / "main.blood").write_text(text)
         self.git("commit", "-qam", "Pulled")
 
     def check(self):
@@ -81,7 +81,7 @@ class WatchBuildTest(unittest.TestCase):
         self.assertEqual(self.builds(), 1)
         lines = self.build_lines()
         self.assertEqual(len(lines), 1, lines)
-        self.assertIn("uncommitted changes under core/, cli/, board/, lua/", lines[0])
+        self.assertIn("uncommitted changes under blood/, web/src/page/, lua/", lines[0])
         self.git("checkout", "-q", "--", "lua")
         self.check()  # dropped: built
         self.assertEqual(self.builds(), 2)
@@ -109,7 +109,7 @@ class WatchBuildTest(unittest.TestCase):
         self.assertEqual(len(self.build_lines()), 1)
 
     def test_a_running_build_is_left_alone_and_said_once_when_it_is_still_running_a_check_later(self):
-        (self.fake / "cargo_slow").write_text("4")
+        (self.fake / "build_slow").write_text("4")
         self.pull()
         self.assertIn("rebuilding", self.bp("up").stdout)  # the build that's running
         check = lambda: self.bp("check", "--fix", "--quiet", "--all-repos")
@@ -127,7 +127,7 @@ class WatchBuildTest(unittest.TestCase):
         self.assertFalse((self.target / "watch-build.json").exists())
 
     def test_a_running_build_whose_pid_is_gone_is_said_without_a_pid(self):
-        # cargo holding the lock after its build was killed: the pid in the file isn't running
+        # the compiler holding the lock after its build was killed: the pid in the file isn't running
         gone = subprocess.Popen(["true"])
         gone.wait()
         hold = subprocess.Popen([sys.executable, "-c", (
@@ -154,7 +154,7 @@ class WatchBuildTest(unittest.TestCase):
         self.assertEqual(self.builds(), 2)
 
     def test_a_build_that_failed_isnt_tried_again_for_the_same_source(self):
-        (self.fake / "cargo_fails").write_text("")
+        (self.fake / "build_fails").write_text("")
         self.pull()
         self.check()
         self.check()
@@ -163,8 +163,8 @@ class WatchBuildTest(unittest.TestCase):
         lines = self.build_lines()
         self.assertEqual(len(lines), 1, lines)
         self.assertIn("bullpen's command line wasn't rebuilt: ", lines[0])
-        self.assertIn("error[E0425]", lines[0])
-        (self.fake / "cargo_fails").unlink()
+        self.assertIn("rejected unknown_name", lines[0])
+        (self.fake / "build_fails").unlink()
         self.pull("fn main() { fixed() }\n")  # a new commit is tried
         self.check()
         self.assertEqual(self.builds(), 3)

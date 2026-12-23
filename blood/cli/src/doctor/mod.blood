@@ -18,7 +18,7 @@ priv enum Check {
     Bullpen
     Board
     Web
-    Cargo
+    Blood
     Keys
     Watcher
     Restarts
@@ -38,7 +38,7 @@ priv enum Check {
 
 /// The checks, in doctor's order.
 const CHECKS: [Check; 22] = [
-    .Rex, .Gh, .Agents, .Bullpen, .Board, .Web, .Cargo, .Keys, .Watcher, .Restarts, .State, .Temp, .Global, .Config,
+    .Rex, .Gh, .Agents, .Bullpen, .Board, .Web, .Blood, .Keys, .Watcher, .Restarts, .State, .Temp, .Global, .Config,
     .Setup, .Teardown, .Coordinators, .Copy, .Risk, .News, .Workers, .Push,
 ]
 
@@ -61,7 +61,7 @@ priv fn about(c: Check) -> About {
         .Bullpen => About { name: "bullpen", shared: true },
         .Board => About { name: "board", shared: true },
         .Web => About { name: "web", shared: true },
-        .Cargo => About { name: "cargo", shared: true, slow: true },
+        .Blood => About { name: "blood", shared: true, slow: true },
         .Keys => About { name: "keys", shared: true },
         .Watcher => About { name: "watcher", shared: true, slow: true },
         .Restarts => About { name: "restarts" },
@@ -98,7 +98,7 @@ priv fn run_check(
         .Bullpen => cmd.doctor.builds.check_cli()?,
         .Board => cmd.doctor.builds.check_board()?,
         .Web => cmd.doctor.builds.check_web()?,
-        .Cargo => cmd.doctor.builds.check_cargo()?,
+        .Blood => cmd.doctor.builds.check_blood()?,
         .Keys => cmd.doctor.in_rex.check_keys()?,
         .Watcher => cmd.doctor.in_rex.check_watcher()?,
         .Restarts => cmd.doctor.resume_rule.check(cfg)?,

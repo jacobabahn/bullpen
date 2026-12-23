@@ -8,10 +8,10 @@
     python3 tests/run.py board tour      # only tests whose module, class or name has one of these
     python3 tests/run.py -j 4            # 4 processes (default: one per CPU)
 
-The tests run bin/bullpen, which runs the Rust build (target/bullpen), bullpen web's
+The tests run bin/bullpen, which runs the build (target/bullpen), bullpen web's
 server (target/bullpen-web), and the fake rex, gh and t3 in tests/fakes (target/fake-rex,
 target/fake-gh, target/fake-t3): they're built first (at low
-priority), and the run stops with cargo's error if that fails. Each process
+priority), and the run stops with the compiler's error if that fails. Each process
 runs a few tests at a time, in a temp folder of its own (setUpModule), so
 tests that share nothing but the machine run side by side. The processes run at low
 priority (nice 10), and so does everything they start, so several agents running the
@@ -120,10 +120,9 @@ def run_chunk(names):
 def build():
     """Build the command line the tests run, bullpen web, and their fake rex, gh and t3
     (tests/fakes), unless they're built from their source as it is, and put them in
-    place with their stamps, as `bullpen build` does (holding the build lock). In a
-    worktree they're cargo's dev build, which shares what `cargo test` compiles; in a
-    checkout of its own, which may be the bullpen someone runs, its release one. Exits
-    with cargo's error when the build fails."""
+    place with their stamps, as `bullpen build` does (holding the build lock). The fakes are
+    Rust: cargo's dev build, which shares what `cargo test` compiles. Exits with the
+    compiler's error when a build fails."""
     import fcntl
     import json
     import shutil
@@ -132,21 +131,26 @@ def build():
     if support.cli_built() and support.web_built() and support.fakes_built():
         return
     root = HERE.parent
-    profile, built = ("dev", "debug") if (root / ".git").is_file() else ("release", "release")
     target = root / "target"
     target.mkdir(exist_ok=True)
-    argv = [str(root / "bin" / "bullpen-cargo"), "build", "--profile", profile, "--manifest-path", str(root / "Cargo.toml"),
-            "-p", "bullpen-cli", "-p", "bullpen-web", "-p", "bullpen-fakes"]
+    make = {("bullpen", "bullpen-web"): (target / "blood", [str(root / "blood" / "build"), "bullpen", "bullpen-web"]),
+            support.FAKES: (target / "debug", [str(root / "bin" / "bullpen-cargo"), "build", "--manifest-path",
+                                               str(root / "Cargo.toml"), "-p", "bullpen-fakes"])}
+    if support.cli_built() and support.web_built():
+        del make["bullpen", "bullpen-web"]
+    if support.fakes_built():
+        del make[support.FAKES]
     with (target / "build.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         source, web, fakes = support.cli_source_hash(), support.web_source_hash(), support.fakes_source_hash()
-        p = subprocess.run(["nice", *argv], cwd=root, stdin=subprocess.DEVNULL, text=True, capture_output=True)
-        if p.returncode != 0:
-            sys.exit(f"bullpen's command line, bullpen web, or the tests' fakes, didn't build:\n\n{p.stdout}{p.stderr}")
-        for name in ("bullpen", "bullpen-web", *support.FAKES):
-            tmp = target / f".{name}.{os.getpid()}"  # a copy, renamed into place
-            shutil.copy2(target / built / name, tmp)
-            os.replace(tmp, target / name)
+        for names, (made, argv) in make.items():
+            p = subprocess.run(["nice", *argv], cwd=root, stdin=subprocess.DEVNULL, text=True, capture_output=True)
+            if p.returncode != 0:
+                sys.exit(f"{', '.join(names)} didn't build:\n\n{p.stdout}{p.stderr}")
+            for name in names:
+                tmp = target / f".{name}.{os.getpid()}"  # a copy, renamed into place
+                shutil.copy2(made / name, tmp)
+                os.replace(tmp, target / name)
         (target / "bullpen.json").write_text(json.dumps({"source": source}, indent=2) + "\n")
         (target / "bullpen-web.json").write_text(json.dumps({"source": web}, indent=2) + "\n")
         (target / "fakes.json").write_text(json.dumps({"source": fakes}, indent=2) + "\n")

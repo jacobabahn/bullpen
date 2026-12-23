@@ -17,7 +17,7 @@ from support import setUpModule, tearDownModule, sh  # a temp folder for each mo
 
 
 class SelfUpdateTest(unittest.TestCase):
-    """bullpen's own checkout (test_board_build's copy, local mode, a fake cargo) with a
+    """bullpen's own checkout (test_board_build's copy, local mode, a fake compiler) with a
     backup remote to push to."""
 
     B = test_board_build.BoardBuildTest
@@ -41,7 +41,7 @@ class SelfUpdateTest(unittest.TestCase):
         """A commit in where that adds a command to the command line (cli/ changes): `_t11b`,
         which only the new build has."""
         where = Path(where)
-        (where / "cli" / "src" / "main.rs").write_text("// moved: _t11b\nfn main() { _t11b() }\n")
+        (where / "blood" / "cli" / "src" / "main.blood").write_text("// moved: _t11b\nfn main() { _t11b() }\n")
         sh("git", "-C", str(where), "commit", "-qam", "_t11b is new")
 
     def task_moving_a_command(self):
@@ -85,7 +85,7 @@ class SelfUpdateTest(unittest.TestCase):
         tid, wt = self.task_moving_a_command()
         reviewer = self.show(tid)["review"]["block"]
         (self.fake / f"kills_tree_{reviewer}").write_text("")
-        (self.fake / "cargo_slow").write_text("1")  # as for real, both take a while
+        (self.fake / "build_slow").write_text("1")  # as for real, both take a while
         hook = self.backup / "hooks" / "pre-receive"
         hook.write_text("#!/bin/sh\nsleep 1\n")
         hook.chmod(0o755)
@@ -97,9 +97,9 @@ class SelfUpdateTest(unittest.TestCase):
     def old_build(self, *missing):
         """The build in place doesn't have these internal commands yet (the merge that adds
         them isn't built): it says the name is unknown to it, so the call catches up. (The
-        name goes on as `_missing:NAME`, which every build of the fake cargo turns back.)"""
+        name goes on as `_missing:NAME`, which every build of the fake compiler turns back.)"""
         build = self.target / "bullpen"
-        real = self.target / "release" / "bullpen-real"
+        real = self.target / "blood" / "bullpen-real"
         line = f'case $1 in {"|".join(missing)}) n=$1; shift; exec "{real}" "_missing:$n" "$@" ;; esac  # old\n'
         build.write_text(build.read_text().replace("#!/bin/sh\n", "#!/bin/sh\n" + line, 1))
     def test_a_tour_through_the_old_build_catches_up_and_is_written(self):
@@ -121,7 +121,7 @@ class SelfUpdateTest(unittest.TestCase):
         self.bp("ready", tid, "--summary", "Fixed.", cwd=wt)
         # a merge that adds _tour, not yet built: cli/ changes
         # (the new build answers _t11a, a name only it has, itself)
-        (self.home / "cli" / "src" / "main.rs").write_text("// moved: _t11a\nfn main() { _t11a() }\n")
+        (self.home / "blood" / "cli" / "src" / "main.blood").write_text("// moved: _t11a\nfn main() { _t11a() }\n")
         self.git("commit", "-qam", "_tour is new")
         self.old_build("_tour")
         self.assertIn("writing a tour of", self.bp("tour", tid).stdout)
@@ -153,7 +153,7 @@ class SelfUpdateTest(unittest.TestCase):
         self.bp("up")
         cfg = next((self.tmp / "state" / "repos").glob("*/config.json"))
         block = json.loads(cfg.read_text())["coordinators"][0]["block"]
-        (self.home / "cli" / "src" / "main.rs").write_text("// moved: _t11b\nfn main() { _t11b() }\n")
+        (self.home / "blood" / "cli" / "src" / "main.blood").write_text("// moved: _t11b\nfn main() { _t11b() }\n")
         self.git("commit", "-qam", "_coordinator_gone is new")
         self.old_build("_coordinator_gone")
         (self.fake / "alive" / block).unlink()
@@ -171,7 +171,7 @@ class SelfUpdateTest(unittest.TestCase):
         # a task that changes the command line again: it merges, rebuilds again and pushes
         self.bp("config", "--auto-accept", "on")
         tid, wt = self.task_moving_a_command()
-        (self.home / "core" / "src" / "lib.rs").write_text("// _auto_accept's merge\n")
+        (self.home / "blood" / "core" / "src" / "lib.blood").write_text("// _auto_accept's merge\n")
         self.git("commit", "-qam", "_auto_accept is new")
         self.old_build("_auto_accept", "_prs")
         self.bp("verdict", tid, "approve", "--summary", "Fine.", cwd=wt)
@@ -240,9 +240,9 @@ class SelfUpdateTest(unittest.TestCase):
     def failed_old_build(self):
         """A merge whose build failed: the old build in place, its source's build marked failed."""
         self.move_a_command(self.home)
-        (self.fake / "cargo_fails").write_text("")
+        (self.fake / "build_fails").write_text("")
         self.bp("_t11b", ok=False)
-        (self.fake / "cargo_fails").unlink()
+        (self.fake / "build_fails").unlink()
         self.assertIn("its last build failed", self.bp("_t11b", ok=False).stderr)
 
     def test_build_rebuilds_a_failed_build_with_the_old_build(self):
@@ -274,7 +274,7 @@ class SelfUpdateTest(unittest.TestCase):
         p = self.bp("_t11b", ok=False)
         self.assertEqual((p.returncode, p.stderr),
                          (2, "bullpen: no command `_t11b`. `bullpen --help` lists them.\n"))
-        self.assertEqual(self.builds(), 1)  # setUp's: no cargo
+        self.assertEqual(self.builds(), 1)  # setUp's: no build
         self.assertEqual({f.name: f.read_bytes() for f in self.target.iterdir() if f.is_file()}, before)  # no lock, no stamp
         self.assertIn("builds are off here", self.bp("build", ok=False).stderr)
         self.assertNotIn("rebuilding", self.bp("up").stdout)
@@ -302,7 +302,7 @@ class SelfUpdateTest(unittest.TestCase):
 
     def test_a_moved_command_with_a_failed_build_says_so(self):
         self.move_a_command(self.home)
-        (self.fake / "cargo_fails").write_text("")
+        (self.fake / "build_fails").write_text("")
         p = self.bp("_t11b", ok=False)
         self.assertEqual(p.returncode, 2)
         self.assertIn("`_t11b` isn't in this build of bullpen: rebuild it with `bullpen build`", p.stderr)

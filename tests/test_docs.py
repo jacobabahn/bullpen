@@ -150,9 +150,9 @@ class DocsTest(unittest.TestCase):
         use = (ROOT / "docs" / "board.md").read_text()
         rows = [r.split(" | ") for r in re.findall(r"^\| (.+) \|$", use, re.M)]
         cells = {r[1]: r[0] for r in rows if len(r) == 2}
-        # every still mark (core's mark() in core/src/words.rs, which the board shows), each in docs/board.md beside its words
-        src = (ROOT / "core" / "src" / "words.rs").read_text()
-        body = src[src.index("pub fn mark(status: &str)"):]
+        # every still mark (mark() in blood/core/src/words.blood), each in docs/board.md beside its words
+        src = (ROOT / "blood" / "core" / "src" / "words.blood").read_text()
+        body = src[src.index("pub fn mark(status: str)"):]
         marks = dict(re.findall(r'"(\w+)" => "(.)"', body[:body.index("\n}\n")]))
         self.assertGreaterEqual(len(marks), 10)
         for st, mark in marks.items():
@@ -161,12 +161,12 @@ class DocsTest(unittest.TestCase):
             self.assertIn(words, cells)
         self.assertIn("`◐`", cells["in review"])
         self.assertIn("`○`", cells["working"])
-        # the turning marks: the first frame of each animation in board/src/ui/mod.rs
-        ui = (ROOT / "board" / "src" / "ui" / "mod.rs").read_text()
+        # the turning marks: the first frame of each animation in blood/board/src/ui/mod.blood
+        ui = (ROOT / "blood" / "board" / "src" / "ui" / "mod.blood").read_text()
         for name, words in (("REVIEW", "in review"), ("WORKING", "working")):
-            first = re.search(name + r': &\[&str\] = &\["(.)"', ui).group(1)
+            first = re.search(name + r': \[str; \d+\] = \["(.)"', ui).group(1)
             self.assertIn(f"`{first}`", cells[words])
-        spin = re.search(r'SPINNER: &\[&str\] = &\["(.)"', ui).group(1)
+        spin = re.search(r'SPINNER: \[str; \d+\] = \["(.)"', ui).group(1)
         self.assertTrue(any(c.startswith(f"`{spin}`") for c in cells.values()))
         # every key of the board (BOARD_KEYS in board/src/ui/help.rs, the tour's aside), in its order
         help = (ROOT / "board" / "src" / "ui" / "help.rs").read_text()

@@ -1,5 +1,5 @@
 /// doctor's checks of bullpen's own builds: the command line, the board, bullpen web, and
-/// the cargo that builds them.
+/// the Blood that builds them.
 namespace cmd.doctor.builds
 
 /// os.access(path, X_OK): a folder counts too.
@@ -53,12 +53,12 @@ pub fn check_web() -> (str, str) needs { bp.Sys } fails { bp.Fail } {
         return own
     }
     if !cmd.build.programs(false).contains(.Web) {
-        return ("skip", "${bp.paths.home()} has no web/: nothing to build")
+        return ("skip", "${bp.paths.home()} has no blood/web/: nothing to build")
     }
     check_build(.Web, "a running `bullpen web` starts the new one when it's done")?
 }
 
-/// bin/bullpen's Rust build, built from its source as it is now.
+/// bin/bullpen's build, built from its source as it is now.
 pub fn check_cli() -> (str, str) needs { bp.Sys } fails { bp.Fail } {
     check_build(.Cli, "commands run it from their next call")?
 }
@@ -98,13 +98,13 @@ priv fn check_build(prog: cmd.build.Program, then: str) -> (str, str) needs { bp
     )
 }
 
-/// The cargo bullpen's build would use (bin/bullpen-cargo), found the way a build
+/// The Blood bullpen's build would use (bin/bullpen-blood), found the way a build
 /// started from here would find it: a background rebuild inherits this environment.
-pub fn check_cargo() -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+pub fn check_blood() -> (str, str) needs { bp.Sys } fails { bp.Fail } {
     if cmd.build.programs(false).is_empty() {
-        return ("skip", "${bp.paths.home()} has no Cargo.toml: nothing to build")
+        return ("skip", "${bp.paths.home()} has no blood/workspace.blood: nothing to build")
     }
-    let lookup = cmd.build.bullpen_cargo()
+    let lookup = cmd.build.bullpen_blood()
     let p = bp.proc.run_in([lookup, "--which"], bp.paths.home(), false)?
     if p.ok() {
         return ("ok", bp.text.strip(p.stdout).to_owned())
@@ -118,7 +118,7 @@ pub fn check_cargo() -> (str, str) needs { bp.Sys } fails { bp.Fail } {
             break
         }
     }
-    let said: str = if raw_said.starts_with("bullpen-cargo: ") { raw_said[15..].clone() } else { raw_said }
+    let said: str = if raw_said.starts_with("bullpen-blood: ") { raw_said[15..].clone() } else { raw_said }
     (
         "fail",
         "$said: bullpen's build can't run (from here, or a rebuild started from here)",

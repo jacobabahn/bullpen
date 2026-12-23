@@ -1,6 +1,6 @@
 # The board
 
-The task board (`bullpen board`, a Rust program in `board/`) sits in a narrow
+The task board (`bullpen board`, a program of its own, in `blood/board/`) sits in a narrow
 pane beside the coordinator and updates as soon as a task changes.
 It groups tasks by what you do next: needs you, coordinator on it (dimmed: see
 [Triage](triage.md)), ready to accept, finished (nothing to merge, or a branch to

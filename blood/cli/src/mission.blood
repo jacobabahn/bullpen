@@ -137,7 +137,7 @@ priv fn here() -> u8 needs { bp.Sys } fails { bp.Fail } {
     }
     if !is_file {
         let install = std.path.join(bp.paths.home(), "install.sh")
-        fail bp.said("mission control isn't built: run $install (needs cargo)")
+        fail bp.said("mission control isn't built: run $install (needs Blood)")
     }
     let st = bp.paths.state()
     let bin = bp.paths.self_bin()

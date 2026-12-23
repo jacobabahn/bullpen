@@ -75,16 +75,14 @@ pub fn realpath(p: str) -> str needs { bp.Sys } { bp.paths.resolve(p) }
 
 /// The board program `bullpen board` runs: BULLPEN_BOARD, else the copy bullpen builds
 /// (target/bullpen-board, renamed into place once it's whole, so a board never runs a
-/// half-written file), else cargo's own output.
+/// half-written file).
 pub fn board_exe() -> str needs { bp.Sys } {
     let given = bp.Env.var("BULLPEN_BOARD") ?? ""
     if !given.is_empty() { return given }
-    let board = std.path.join(bp.paths.home(), "target/bullpen-board")
-    let cargo = std.path.join(bp.paths.home(), "target/release/bullpen-board")
-    if bp.files.exists(board) || !bp.files.exists(cargo) { board } else { cargo }
+    std.path.join(bp.paths.home(), "target/bullpen-board")
 }
 
-/// `board`: the board is a Rust program (board/): it reads the repo's state directory
+/// `board`: the board is a program of its own (blood/board/): it reads the repo's state directory
 /// and does everything through this command. It execs itself again when its program is
 /// replaced (a rebuild), keeping what it shows.
 pub fn cmd_board(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
@@ -92,7 +90,7 @@ pub fn cmd_board(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
     let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
     let exe = board_exe()
     if !bp.runnable(exe) {
-        fail bp.said("the board isn't built: run ${bp.paths.home()}/install.sh (needs cargo)")
+        fail bp.said("the board isn't built: run ${bp.paths.home()}/install.sh (needs Blood)")
     }
     let args: Vec<str> = [
         exe.clone(), "--dir", repo.dir.clone(), "--root", repo.root.clone(), "--bullpen", bp.paths.self_bin(),

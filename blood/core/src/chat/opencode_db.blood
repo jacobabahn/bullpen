@@ -7,9 +7,12 @@ namespace bp.chat.opencode_db
 /// Runs the steps it is given on stdin, [["session", info], ["message", session, seq, message],
 /// ["part", session, message, ordinal, part, at]], in one transaction each.
 const WRITER: str = r#"
-import json, sqlite3, sys
-c = sqlite3.connect(sys.argv[1], isolation_level=None)
-c.execute("PRAGMA journal_mode=wal")
+import json, sqlite3, sys, time
+c = sqlite3.connect(sys.argv[1], isolation_level=None, timeout=20)
+for wait in range(200):  # SQLite doesn't wait for a reader here, as it does for a write
+    try:
+        if c.execute("PRAGMA journal_mode").fetchone()[0] == "wal" or c.execute("PRAGMA journal_mode=wal"): break
+    except sqlite3.OperationalError: time.sleep(.05)
 c.executescript("""
 CREATE TABLE IF NOT EXISTS session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT NOT NULL,
   title TEXT, agent TEXT, model TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
@@ -39,7 +42,7 @@ def part(s, m, n, p, at):
     made = (p.get("time") or {}).get("created") or at
     c.execute("INSERT OR REPLACE INTO session_part VALUES (?,?,?,?,?,?,?,?)",
         (m, s, n, p.get("type"), p.get("id"), made, made, dumps(p)))
-c.execute("BEGIN")
+c.execute("BEGIN IMMEDIATE")
 for op, *args in json.load(sys.stdin): globals()[op](*args)
 c.execute("COMMIT")
 "#

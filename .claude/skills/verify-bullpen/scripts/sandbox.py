@@ -103,7 +103,7 @@ def build(board):
     os.environ.clear()
     os.environ.update(BASE_ENV)
     if board:
-        p = subprocess.run([str(ROOT / "bin" / "bullpen-cargo"), "build", "-q", "-p", "bullpen-board"], cwd=ROOT,
+        p = subprocess.run([str(ROOT / "blood" / "build"), "bullpen-board"], cwd=ROOT,
                            stdin=subprocess.DEVNULL, text=True, capture_output=True)
         if p.returncode != 0:
             die(f"the board didn't build:\n{p.stdout}{p.stderr}")
@@ -167,7 +167,7 @@ def cmd_new(a):
         (s / sub).mkdir(parents=True)
     (s / "state").chmod(0o700)
     (d / "evidence").mkdir()
-    board = ROOT / "target" / "debug" / "bullpen-board" if a.board else s / "fake" / "bullpen-board"
+    board = ROOT / "target" / "blood" / "bullpen-board" if a.board else s / "fake" / "bullpen-board"
     make_fakes(s / "fake", board)
     env = sandbox_env(d, board)
     make_project(s / "proj", env)

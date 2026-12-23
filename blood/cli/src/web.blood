@@ -1,11 +1,11 @@
 /// `web`: bullpen web, every coordinator and task as a page for a browser on the
-/// tailnet (docs/web.md). The server is a program of its own (web/, built into
+/// tailnet (docs/web.md). The server is a program of its own (blood/web/, built into
 /// target/bullpen-web as the board is): this runs it in the foreground, on the state
 /// folder, from any folder.
 namespace cmd.web
 
 /// The server `bullpen web` runs: BULLPEN_WEB, else the copy bullpen builds
-/// (target/bullpen-web, renamed into place once it's whole), else cargo's own output.
+/// (target/bullpen-web, renamed into place once it's whole).
 pub fn web_exe() -> str needs { bp.Sys } {
     let env = bp.Env.var("BULLPEN_WEB")
     match move env {
@@ -14,10 +14,7 @@ pub fn web_exe() -> str needs { bp.Sys } {
         },
         .None => {},
     }
-    let home = bp.paths.home()
-    let web = std.path.join(home, "target/bullpen-web")
-    let cargo = std.path.join(home, "target/release/bullpen-web")
-    if bp.files.exists(web) || !bp.files.exists(cargo) { web } else { cargo }
+    std.path.join(bp.paths.home(), "target/bullpen-web")
 }
 
 pub fn cmd_web(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
@@ -25,7 +22,7 @@ pub fn cmd_web(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
     let exe = web_exe()
     if !bp.runnable(exe) {
         let bin = bp.paths.self_bin()
-        fail bp.said("bullpen web isn't built: run `$bin build` (needs cargo)")
+        fail bp.said("bullpen web isn't built: run `$bin build` (needs Blood)")
     }
     let st = bp.paths.state()
     let bin = bp.paths.self_bin()

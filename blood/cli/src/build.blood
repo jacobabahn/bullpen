@@ -3,9 +3,9 @@
 /// build `up` and accept start, given the build lock by fd), their rebuild_if_stale,
 /// and the catch-up of an internal command this build doesn't have yet (catch_up).
 ///
-/// bullpen's own checkout (HOME) is one cargo workspace (Cargo.toml): core/, draw/ (what
+/// bullpen's own checkout (HOME) has one Blood workspace, blood/: core/, draw/ (what
 /// both draw images with), cli/ (the command line, bin/bullpen runs it), board/ and
-/// web/. Each program's source has a hash (its crates', draw's among them), and its
+/// web/. Each program's source has a hash (its packages', draw's among them), and its
 /// build records the hash it was built from (its stamp). `up`, and an accept in
 /// HOME's own repo, start a build in the background when a source no longer matches. An
 /// accept that merged into another copy of bullpen that runs from its own build starts
@@ -17,11 +17,10 @@
 /// (build_watch.rs).
 namespace cmd.build
 
-const SHARED: [str; 2] = ["Cargo.toml", "Cargo.lock"]
+const SHARED: [str; 3] = ["blood/workspace.blood", "blood/package.lock", "blood/build"]
 
-/// One of the workspace's programs: its crates, and where its build goes. What runs is
-/// a copy of cargo's output (installed), renamed into place once it's whole, never
-/// cargo's own, which it rewrites in place.
+/// One of the workspace's programs: its packages, and where its build goes. What runs is
+/// a copy of the compiler's output (installed), renamed into place once it's whole.
 @derive(Copy, Eq)
 pub enum Program {
     Cli
@@ -37,11 +36,12 @@ pub fn Program.name(p: Program) -> str {
     }
 }
 
+/// The folders its source is in; the page is the server's too, built into it.
 pub fn Program.crates(p: Program) -> Vec<str> {
     match p {
-        .Cli => ["core", "draw", "cli"].to_vec(),
-        .Board => ["core", "draw", "board"].to_vec(),
-        .Web => ["core", "web"].to_vec(),
+        .Cli => ["blood/core", "blood/draw", "blood/cli"].to_vec(),
+        .Board => ["blood/core", "blood/draw", "blood/board"].to_vec(),
+        .Web => ["blood/core", "web/src/page", "blood/web"].to_vec(),
     }
 }
 
@@ -51,14 +51,6 @@ pub fn Program.what(p: Program) -> str {
         .Cli => "bullpen's command line",
         .Board => "the board",
         .Web => "bullpen web",
-    }
-}
-
-priv fn Program.package(p: Program) -> str {
-    match p {
-        .Cli => "bullpen-cli",
-        .Board => "bullpen-board",
-        .Web => "bullpen-web",
     }
 }
 
@@ -85,7 +77,7 @@ pub struct Built {
     pub built: Vec<Program> = []
 }
 
-/// The cargo workspace's build folder.
+/// The build folder.
 pub fn target() -> str needs { bp.Sys } { target_in(bp.paths.home()) }
 
 /// The build folder of the copy of bullpen at root (this one's, or the checkout an accept merged into).
@@ -97,7 +89,7 @@ pub fn build_lock() -> str needs { bp.Sys } { std.path.join(target(), "build.loc
 
 pub fn build_log() -> str needs { bp.Sys } { std.path.join(target(), "build.log") }
 
-/// What runs: cargo's output, copied and renamed into place.
+/// What runs: the compiler's output, copied and renamed into place.
 pub fn Program.installed(p: Program) -> str needs { bp.Sys } {
     Program.installed_in(p, bp.paths.home())
 }
@@ -106,8 +98,8 @@ priv fn Program.installed_in(p: Program, root: str) -> str {
     std.path.join(target_in(root), Program.name(p))
 }
 
-priv fn Program.cargo_out(p: Program) -> str needs { bp.Sys } {
-    std.path.join(std.path.join(target(), "release"), Program.name(p))
+priv fn Program.made(p: Program) -> str needs { bp.Sys } {
+    std.path.join(std.path.join(target(), "blood"), Program.name(p))
 }
 
 /// {"source": the hash it was built from, "failed": a hash whose build failed,
@@ -128,14 +120,11 @@ pub fn Program.stamp_in(p: Program, root: str) -> Vec<bp.json.Field> needs { bp.
     bp.json.read_obj(Program.stamp_path_in(p, root))? ?? []
 }
 
-/// What its source is, relative to HOME: each crate's Cargo.toml and src/, and the workspace's files.
+/// What its source is, relative to HOME: its folders, and the workspace's files.
 priv fn Program.paths(p: Program) -> Vec<str> {
     let out: Vec<str> = []
     for s in SHARED { out.push(s.clone()) }
-    for c in Program.crates(p) {
-        out.push("$c/Cargo.toml")
-        out.push("$c/src")
-    }
+    out.append_move(Program.crates(p))
     out
 }
 
@@ -155,8 +144,7 @@ priv fn Program.files(p: Program, root: str) -> Vec<str> needs { bp.Sys } {
     out
 }
 
-/// A hash of its source, by path (the same bytes as the Python's was, so a stamp
-/// from before T13 still says what it built).
+/// A hash of its source, by path (tests/support.py's source_hash is the same).
 pub fn Program.source_hash(p: Program) -> str needs { bp.Sys } fails { bp.Fail } {
     Program.source_hash_in(p, bp.paths.home())?
 }
@@ -249,13 +237,13 @@ pub fn programs(background: bool) -> Vec<Program> needs { bp.Sys } {
 }
 
 priv fn programs_in(h: str, background: bool) -> Vec<Program> needs { bp.Sys } {
-    if !bp.files.exists(std.path.join(h, "Cargo.toml")) { return [] }
+    if !bp.files.exists(std.path.join(h, "blood/workspace.blood")) { return [] }
     let own_board = if bp.Env.var("BULLPEN_BOARD") is .Some(b) { !b.is_empty() } else { false }
     let out: Vec<Program> = []
     for p in [Program.Cli, Program.Board, Program.Web] {
         let crates = Program.crates(p)
         let leaf = crates[crates.len() - 1]
-        if !bp.files.exists(std.path.join(std.path.join(h, leaf), "Cargo.toml")) { continue }
+        if !bp.files.exists(std.path.join(std.path.join(h, leaf), "package.blood")) { continue }
         if background && own_board && p == .Board { continue }
         out.push(p)
     }
@@ -458,26 +446,22 @@ pub fn say(repo: bp.repo.Repo, p: Program, text: str) needs { bp.Sys } fails { b
     cmd.news.news(repo, task, kind, text, cmd.news.Opts { everyone: true })?
 }
 
-/// The one lookup of cargo every build uses (bin/bullpen-cargo): it runs the first cargo
-/// that works here, with what it needs, and when none does says what it tried.
-pub fn bullpen_cargo() -> str needs { bp.Sys } {
-    std.path.join(std.path.join(bp.paths.home(), "bin"), "bullpen-cargo")
+/// The one lookup of the compiler every build uses (bin/bullpen-blood): it runs the Blood that
+/// blood/package.lock names, and when there's none says what it tried.
+pub fn bullpen_blood() -> str needs { bp.Sys } {
+    std.path.join(std.path.join(bp.paths.home(), "bin"), "bullpen-blood")
 }
 
-/// What bin/bullpen-cargo says when no cargo works: its last stderr line starts with it.
-const NO_CARGO: str = "bullpen-cargo: no cargo works here"
+/// What bin/bullpen-blood says when there's none: its stderr line starts with it.
+const NO_BLOOD: str = "bullpen-blood: no Blood works here"
 
 priv fn executable(p: str) -> bool needs { bp.Sys } { bp.runnable(p) }
 
-/// Build these programs with cargo (bin/bullpen-cargo), its output appended to log: Ok, or why not.
-priv fn run_cargo(log: std.os.Fd, progs: [Program], nice: bool) -> Result<(), str>
+/// Build these programs (blood/build), its output appended to log: Ok, or why not.
+priv fn run_blood(log: std.os.Fd, progs: [Program], nice: bool) -> Result<(), str>
     needs { bp.Sys } fails { bp.Fail } {
-    let manifest = std.path.join(bp.paths.home(), "Cargo.toml")
-    let argv: Vec<str> = [bullpen_cargo(), "build", "--release", "--manifest-path", manifest]
-    for p in progs {
-        argv.push("-p")
-        argv.push(Program.package(p))
-    }
+    let argv: Vec<str> = [std.path.join(bp.paths.home(), "blood/build")]
+    for p in progs { argv.push(Program.name(p)) }
     let run_argv: Vec<str> = []
     if nice {
         run_argv.push("nice")
@@ -495,20 +479,20 @@ priv fn run_cargo(log: std.os.Fd, progs: [Program], nice: bool) -> Result<(), st
         let s: view str = bp.text.strip(l)
         if !s.is_empty() { lines.push(l.to_owned()) }
     }
-    let no_cargo: Option<str> = .None
+    let none_here: Option<str> = .None
     for l in lines {
-        if l.starts_with(NO_CARGO) {
-            no_cargo = .Some(l.clone())
+        if l.starts_with(NO_BLOOD) {
+            none_here = .Some(l.clone())
             break
         }
     }
-    if no_cargo is .Some(none) {
-        let tail: view str = none["bullpen-cargo: ".len()..]
+    if none_here is .Some(none) {
+        let tail: view str = none["bullpen-blood: ".len()..]
         return .Err(bp.text.strip(tail).to_owned())
     }
     let err_line: Option<str> = .None
     for l in lines {
-        if l.starts_with("error") {
+        if l.starts_with("error") || l.contains("] rejected ") {
             err_line = .Some(l.clone())
             break
         }
@@ -521,7 +505,7 @@ priv fn run_cargo(log: std.os.Fd, progs: [Program], nice: bool) -> Result<(), st
     } else {
         "exit ${proc.code}"
     }
-    .Err("cargo failed: $err")
+    .Err("the build failed: $err")
 }
 
 /// Build these programs and put them in place. In the background, it builds only the
@@ -547,11 +531,11 @@ pub fn build(progs: Vec<Program>, background: bool, nice: bool) -> Built needs {
     defer std.sys.Fs.close_quiet(move log_fd)
     let start = "${bp.timeutil.iso_now()} building ${names(chosen)} from ${bp.paths.home()}\n"
     try { std.sys.Fs.write_all(log_fd, start)? } catch { e => fail bp.io(e) }
-    let res = run_cargo(log_fd, chosen, nice)?
+    let res = run_blood(log_fd, chosen, nice)?
     if res.is_ok() {
         for p in chosen {
-            if !executable(Program.cargo_out(p)) {
-                res = .Err("cargo made no ${Program.cargo_out(p)}")
+            if !executable(Program.made(p)) {
+                res = .Err("it made no ${Program.made(p)}")
                 break
             }
         }
@@ -569,7 +553,7 @@ pub fn build(progs: Vec<Program>, background: bool, nice: bool) -> Built needs {
         let p = chosen[i]
         let src = srcs[i]
         let tmp = std.path.join(target(), ".${Program.name(p)}.${std.sys.Process.pid()}")
-        try { std.sys.Fs.copy_file(Program.cargo_out(p), tmp)? } catch { e => fail bp.io(e) }
+        try { std.sys.Fs.copy_file(Program.made(p), tmp)? } catch { e => fail bp.io(e) }
         let installed = Program.installed(p)
         bp.files.rename(tmp, installed)?
         let stamp: Vec<bp.json.Field> = [bp.json.of("source", .Str("$src"))]
@@ -585,7 +569,7 @@ pub fn cmd_build(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
     let _ = cmd.args.Args.parse("build", argv, [])?
     if no_build() { fail bp.said(NO_BUILD) }
     let progs = programs(false)
-    if progs.is_empty() { fail bp.said("${bp.paths.home()} has no Cargo.toml: nothing to build") }
+    if progs.is_empty() { fail bp.said("${bp.paths.home()} has no blood/workspace.blood: nothing to build") }
     let lock = (try { bp.lock.take(build_lock(), false)? } catch { e => fail bp.io(e) }) ?? {
         bp.println("another build of bullpen is running: waiting for it")
         wait_for_build()?

@@ -9,7 +9,7 @@ You talk to the coordinator. It turns your request into tasks, starts one worker
 ```sh
 ./install.sh            # build bullpen + bullpen-board and link bullpen into ~/.local/bin
 bullpen keys --install  # add cmd+; keybindings to your Rex config (init.lua) and reload it
-bullpen doctor          # verify Rex, git, gh, agents, cargo, and hooks (with --fix where supported)
+bullpen doctor          # verify Rex, git, gh, agents, Blood, and hooks (with --fix where supported)
 bullpen up              # in a Rex pane inside your repo: start coordinator, board, and watcher
 ```
 
@@ -114,7 +114,7 @@ Requirements:
 
 - **[Rex](https://www.superlogical.com/rex)** (`preview.26` or later, for minimized floating panes and `--env`; 1.0 or later for Claude Code to resume after a Rex restart)
 - **git**
-- **Rust / `cargo`** (both `bullpen` and `bullpen-board` are Rust binaries; `install.sh` requires `cargo`)
+- **[Blood](https://github.com/anomalyco/blood)**, the version `blood/package.lock` names (`install.sh` says what to run when it isn't there), and `clang` or `gcc` 15 for its few lines of C
 - **Claude Code** (default agent; customizable via `config.json`, or [Antigravity](docs/antigravity.md))
 - **`gh`** (signed in) — required for GitHub pull requests and issues; optional in [local mode](docs/local-mode.md)
 

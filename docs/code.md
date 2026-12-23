@@ -1,10 +1,20 @@
 # The code
 
-bullpen's command line is Rust (it was Python until the port of BP-101's
-`rust-port-plan.md`, BP-103 to BP-116). The tests are still Python (`tests/`,
-docs/tests.md), but for the checks of bullpen web's page (`tests/page/`: JavaScript, run in
-Chromium by `tests/page/run.py`); their fake Rex and fake gh are Rust (`tests/fakes/`,
-BP-138).
+bullpen's command line, its board and bullpen web's server are Blood, in `blood/`
+([Blood](https://github.com/anomalyco/blood) is the language; `docs/experiments/blood.md`
+has why, and what it's measured by). They were ported file by file from the Rust in `core/`,
+`draw/`, `cli/`, `board/` and `web/`, which is still here as the way back
+([Rebuilds](rebuilds.md#the-rust)). **A change goes in `blood/`**: nothing that runs is built
+from the Rust, but the page's files in `web/src/page/` and the tests' fakes.
+
+**Where this page names a Rust file, the Blood one is at the same place in `blood/`**:
+`cli/src/help.rs` is `blood/cli/src/help.blood`, and its functions have the same names.
+`blood/PORTING.md` has the language's traps, and how what was Rust is written.
+
+The tests are Python (`tests/`, docs/tests.md), but for Blood's own beside each module
+(`<module>_tests.blood`) and the checks of bullpen web's page (`tests/page/`: JavaScript,
+run in Chromium by `tests/page/run.py`); their fake Rex and fake gh are Rust
+(`tests/fakes/`, BP-138).
 
 - `bin/bullpen` is the entry bullpen runs itself by: Lua, the key bindings, the board and
   its own background jobs. It's a small `sh` script that
@@ -25,10 +35,16 @@ BP-138).
   `BULLPEN_BUILD_WAIT`, 600 s), or builds what's stale, and runs the call again with
   the new build, once. Only when it can't does it say to run `bullpen build`. A
   person's command never sets off a build: a typo gets the unknown-command line.
-- `install.sh` builds the command line with cargo itself, every time, before
-  `bullpen build` (the command line's own). Every place that runs cargo on bullpen
-  runs it through `bin/bullpen-cargo`, the one lookup of a working cargo
+- `install.sh` builds the command line itself, every time, before
+  `bullpen build` (the command line's own). Every place that runs the compiler on bullpen
+  runs it through `bin/bullpen-blood`, the one lookup of the version bullpen is built with
   (docs/rebuilds.md).
+- The Blood is one workspace (`blood/workspace.blood`, one `blood/package.lock`, built by
+  `blood/build` into `target/blood/`): `core` (the namespace `bp`: tasks, config, wording,
+  what the programs share), `cli` (`cmd`, the program `bullpen`), `board`, `web` (the server
+  `bullpen web` runs: docs/web.md) and `draw` (what the board's image look and the drawn
+  tour draw with). It uses four of Blood's own packages (`bsqlite`, `http`, `walk`,
+  `watch`, and what those need); ask before adding one.
 - The Rust is one cargo workspace (`Cargo.toml`, one `Cargo.lock`, built into
   `target/`): `core/` (`bullpen-core`: tasks, config, wording, what the command line
   and the board share), `cli/` (`bullpen-cli`, the program `bullpen`), `board/`,

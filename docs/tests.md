@@ -8,45 +8,42 @@ python3 tests/run.py -j 8             # on 8 processes instead
 python3 tests/run.py tour local_mode  # only tests whose module, class or name has one of these
 python3 tests/run.py --slowest 20     # and list the 20 slowest
 python3 -m unittest discover -s tests # the same tests one at a time (build first)
+(cd blood && ../bin/bullpen-blood test)       # Blood's own tests; with a FILE, only that one's
 bin/bullpen-cargo test --workspace    # the Rust tests: core's, the command line's and the board's: about 10 s once built
 python3 tests/page/run.py             # bullpen web's page, in headless Chromium: The page's checks, below
 ```
 
-The tests run `bin/bullpen`, which runs the Rust build (`target/bullpen`), and the fake
-`rex` and `gh` (below). So `tests/run.py` builds the command line and the fakes first, at
-low priority, when their source changed since the last build (it writes the build's
-stamps, `target/bullpen.json` as `bullpen build` does and `target/fakes.json`), and
-stops with cargo's error if they don't build. A test module run any other way
+The tests run `bin/bullpen`, which runs the build (`target/bullpen`), and the fake
+`rex` and `gh` (below). So `tests/run.py` builds the command line, bullpen web and the
+fakes first, at low priority, when their source changed since the last build (it writes the
+build's stamps, `target/bullpen.json` as `bullpen build` does and `target/fakes.json`), and
+stops with the compiler's error if they don't build. A test module run any other way
 says so when a build is missing or older than its source: run `tests/run.py` (for the
-command line, `bin/bullpen build` does too). In a worktree those programs are cargo's dev
-build: it shares what `cargo test` compiles, so a worktree compiles no release of its own,
-and an edit rebuilds in a second or two. A checkout whose `.git` is a folder, which may be
-the bullpen that someone runs, gets the release build, as `bullpen build` makes it. What
-the tests spend time in (core, the JSON, and what the images are drawn with) is optimized
-in the dev build too, in `Cargo.toml`. The board isn't built for the tests: they give bullpen a fake one
+command line, `bin/bullpen build` does too). An edit in `blood/` rebuilds in about 20
+seconds. The Rust isn't what the tests run: its crates have their own.
+The board isn't built for the tests: they give bullpen a fake one
 (`BULLPEN_BOARD`). Nor is this checkout, by anything a test runs: `tests/support.py`
 sets `BULLPEN_NO_BUILD=1`, so bullpen never builds, or takes the build lock in, the
 checkout it runs from (docs/rebuilds.md). The tests about building build a copy of
-bullpen, with a fake cargo (`tests/test_board_build.py`).
+bullpen, with a fake compiler (`tests/test_board_build.py`).
 
 The test processes run at low priority (nice 10), as does everything they start, so
 several agents can run the suite at once and the machine stays responsive. They use
 every CPU, and give way when anything else wants one.
 
-There's a module per area (`tests/test_tour.py`, `tests/test_news.py`, ...); what they
-share is in `tests/support.py`. Every test built on it is also held to one rule about
-news (`check_news`; see [News](news.md)): each line bullpen logged during the test
-has to be of a kind the table of kinds has (`cli/src/news/kind.rs`), and a kind with no
-row of the coordinator guide's news table has to say what the coordinator does itself
-(a command, who to tell, or "nothing to do"). The check reads the logs through
-`bullpen _news_log` and looks each line's row up by its event in `bullpen _news_kinds`,
-so a line's wording can change without a test's pattern changing; only a line that
-carries its own instruction is held to its wording, and only to that instruction. A
-line of a kind that does neither fails the test that sent it: give it its instruction,
-or its kind a row. Run the tests for what you're changing while you work, and
-`python3 tests/run.py --changed` right before `ready` (below). Plain `cargo` isn't on an
-agent's PATH: `bin/bullpen-cargo` (docs/rebuilds.md). Reviewers run only the tests that
-check a claim, never a whole suite.
+There's a module per area (`tests/test_tour.py`, `tests/test_news.py`, ...); what they share is
+in `tests/support.py`. Every test built on it is also held to one rule about news (`check_news`;
+see [News](news.md)): each line bullpen logged during the test has to be of a kind the table of
+kinds has (`cli/src/news/kind.rs`), and a kind with no row of the coordinator guide's news table
+has to say what the coordinator does itself (a command, who to tell, or "nothing to do"). The
+check reads the logs through `bullpen _news_log` and looks each line's row up by its event in
+`bullpen _news_kinds`, so a line's wording can change without a test's pattern changing; only a
+line that carries its own instruction is held to its wording, and only to that instruction. A
+line of a kind that does neither fails the test that sent it: give it its instruction, or its
+kind a row. Run the tests for what you're changing while you work, and `python3 tests/run.py
+--changed` right before `ready` (below). Plain `cargo` isn't on an agent's PATH:
+`bin/bullpen-cargo`, nor is `blood`: `bin/bullpen-blood` (docs/rebuilds.md). Reviewers run only
+the tests that check a claim, never a whole suite.
 
 The tests use fake `rex`, `gh` and `t3` programs and a local bare repository as origin, and
 run `bin/bullpen` as you do. The fakes are Rust, in `tests/fakes/` (the crate
@@ -214,11 +211,12 @@ A scratch script is only for what isn't a lasting rule: a screenshot, one readin
 `python3 tests/run.py --changed` takes the files that differ from the merge-base with
 `main` (or `origin/main`, the nearer; `--base REF` for a task based on another branch:
 without it the change only looks bigger), committed or not, new and deleted ones too. It
-runs the Python modules, the crates and the page's checks those can affect, the three side
-by side, and says in one line what it runs and why:
+runs the Python modules, the crates, the page's checks and `blood/`'s tests those can affect
+(the last once the rest are done, which run side by side), and says in one line what it runs
+and why:
 
 ```text
-changed since 95c691b: web/src/page/ (2 files). Running 8 of 49 Python modules (...), 1 of 6 crates (bullpen-web) and the page's checks
+changed since 95c691b: web/src/page/ (2 files). Running 8 of 49 Python modules (...), 1 of 6 crates (bullpen-web), blood/'s tests and the page's checks
 ```
 
 - **What affects what** is one table, `ROWS` in `tests/affected.py`: a path or a folder,
@@ -231,7 +229,7 @@ changed since 95c691b: web/src/page/ (2 files). Running 8 of 49 Python modules (
   look for who reads it, in the Rust too. A new test that reads a file of another area
   needs that area's row to name it.
 - **A pass is remembered** by the content it covered (every file that can affect that module,
-  crate or check, as it is in the checkout, with the Python and cargo it ran with, and for
+  crate or check, as it is in the checkout, with the Python, Blood and cargo it ran with, and for
   `test_comments` and `test_repo` the merge-base with main they count from) in
   `target/tests-passed.json`: a run again with nothing relevant changed runs nothing, and
   says so. After a fix, only what the fix affects and what failed runs. A failure is never
@@ -239,13 +237,14 @@ changed since 95c691b: web/src/page/ (2 files). Running 8 of 49 Python modules (
   test (`test_watcher` without `rex`), nor the page's checks when they skipped because there's
   no Playwright: a run with a skip says `SKIPPED` at its end, and the next one tries those
   again. Playwright's own version isn't part of what's remembered.
-- When `cli/src/acp/` changed, it also runs the model check of bullpen acp's mirror
+- When `blood/cli/src/acp/` changed, it also runs the model check of bullpen acp's mirror
   (`tests/model.py`, docs/acp.md: Model check), and fails with it.
 - When the change touches the CLI, the board, the web page or ACP, it names the matching map
   of `.claude/skills/verify-bullpen/features/` (`try it live: ...`, `MAPS` in `tests/affected.py`):
   a nudge, never a failure.
-- `--all` runs everything, whatever passed. cargo's output is in `target/tests-cargo.log` and
-  the page's in `target/tests-page.log`; a failure's is printed too.
+- `--all` runs everything, whatever passed. cargo's output is in `target/tests-cargo.log`,
+  Blood's in `target/tests-blood.log` and the page's in `target/tests-page.log`; a failure's is
+  printed too.
 - **A crate cargo warns about fails** as a failing test does: cargo says its warnings again
   from its cache, so a warning in a crate the change affects is seen however it was built.
 

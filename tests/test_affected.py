@@ -46,20 +46,21 @@ class TableTest(unittest.TestCase):
                 self.assertTrue(any(affected.row(p)[0] == path for p in paths if affected.row(p)))
                 if row != [affected.EVERYTHING]:
                     modules, crates = row
-                    self.assertLessEqual(set(crates), {*self.units.crates, affected.PAGE})
+                    self.assertLessEqual(set(crates), {*self.units.crates, affected.BLOOD, affected.PAGE})
                     for pattern in modules:
                         self.assertTrue(any(affected.fnmatch(m, pattern) for m in self.py), pattern)
 
     def test_a_change_names_the_feature_maps_of_the_areas_it_touches(self):
         def maps(*paths):
             return [p.removeprefix(affected.FEATURES) for p in affected.maps(paths)]
-        self.assertEqual(maps("cli/src/acp/tidy.rs"), ["t3-acp.md"])
-        self.assertEqual(maps("cli/src/screen/agy.rs", "core/src/chat/agy.rs", "cli/src/agy_hooks.rs"), ["agy.md"])
-        self.assertEqual(maps("cli/src/screen/opencode.rs", "core/src/chat/opencode.rs", "cli/src/opencode_prompt.rs",
-                              "cli/src/limit_opencode.rs"), ["opencode.md"])
-        self.assertEqual(maps("web/src/page/app.js", "board/src/ui.rs", "cli/src/main.rs", "cli/src/run.rs"),
+        self.assertEqual(maps("blood/cli/src/acp/tidy.blood"), ["t3-acp.md"])
+        self.assertEqual(maps("blood/cli/src/screen/agy.blood", "blood/core/src/chat/agy.blood",
+                              "blood/cli/src/agy_hooks.blood"), ["agy.md"])
+        self.assertEqual(maps("blood/cli/src/screen/opencode.blood", "blood/core/src/chat/opencode.blood",
+                              "blood/cli/src/opencode_prompt.blood", "blood/cli/src/limit_opencode.blood"), ["opencode.md"])
+        self.assertEqual(maps("web/src/page/app.js", "blood/board/src/ui.blood", "blood/cli/src/main.blood", "cli/src/run.rs"),
                          ["task-lifecycle.md", "board.md", "web.md"])
-        self.assertEqual(maps("docs/acp.md", "core/src/lib.rs", "tests/test_acp.py", "draw/src/lib.rs"), [])
+        self.assertEqual(maps("docs/acp.md", "blood/core/src/json.blood", "tests/test_acp.py", "cli/src/main.rs"), [])
 
     def test_each_feature_map_is_there(self):
         for path in affected.maps([area for area, _ in affected.MAPS]):
@@ -84,15 +85,22 @@ class TableTest(unittest.TestCase):
 
     def test_what_every_test_is_built_or_run_with_affects_everything(self):
         for path in ("tests/support.py", "tests/run.py", "tests/affected.py", "tests/fakes/src/rex.rs", "Cargo.toml",
-                     "Cargo.lock", "web/Cargo.toml", "bin/bullpen-cargo"):
+                     "Cargo.lock", "web/Cargo.toml", "bin/bullpen-cargo", "bin/bullpen-blood"):
             self.assertEqual(self.units.of(path), self.units.every, path)
 
     def test_a_crate_affects_those_that_depend_on_it(self):
-        self.assertEqual(self.units.of("core/src/new.rs"), self.py | self.crates("core", "cli", "board", "web"))
-        self.assertEqual(self.units.of("draw/fonts/x.ttf"), self.py | self.crates("draw", "cli", "board"))
-        self.assertEqual(self.units.of("cli/src/new.rs"), self.py | self.crates("cli"))
+        self.assertEqual(self.units.of("core/src/new.rs"), self.py | {affected.BLOOD} | self.crates("core", "cli", "board", "web"))
+        self.assertEqual(self.units.of("draw/fonts/x.ttf"), self.py | {affected.BLOOD} | self.crates("draw", "cli", "board"))
+        self.assertEqual(self.units.of("cli/src/new.rs"), self.py | {affected.BLOOD} | self.crates("cli"))
         # test_become_ready in cli reads the board's source
         self.assertEqual(self.units.of("board/src/new.rs"), self.crates("board", "cli") | {"test_cli"} | affected.ALWAYS)
+
+    def test_blood_affects_its_tests_and_the_modules_that_run_it(self):
+        web = {m for m in self.py if m.startswith("test_web")}
+        for path, modules in (("blood/core/src/new.blood", self.py), ("blood/cli/src/new.blood", self.py),
+                              ("blood/package.lock", self.py), ("blood/web/src/new.blood", web | affected.ALWAYS),
+                              ("blood/board/src/new.blood", {"test_cli"} | affected.ALWAYS)):
+            self.assertEqual(self.units.of(path), modules | {affected.BLOOD}, path)
 
     def test_the_crates_dependents_are_cargos(self):
         p = subprocess.run([str(ROOT / "bin" / "bullpen-cargo"), "metadata", "--no-deps", "--offline",
@@ -103,7 +111,7 @@ class TableTest(unittest.TestCase):
 
     def test_the_page_affects_the_web_modules(self):
         web = {m for m in self.py if m.startswith("test_web")}
-        self.assertEqual(self.units.of("web/src/page/new.js"), web | affected.ALWAYS | {"bullpen-web", affected.PAGE})
+        self.assertEqual(self.units.of("web/src/page/new.js"), web | affected.ALWAYS | {"bullpen-web", affected.BLOOD, affected.PAGE})
         self.assertEqual(self.units.of("web/src/new.rs"),
                          web | affected.ALWAYS | {"test_cli", "test_format", "bullpen-web"})
 
@@ -236,7 +244,7 @@ class ContentsTest(Repo):
 
     def test_a_units_content_is_the_files_that_can_affect_it(self):
         self.assertEqual(self.moved({"docs/news.md": "x"}), {"test_docs"})
-        self.assertEqual(self.moved({"web/src/page/app.js": "x"}), {"test_docs", "test_web", "bullpen-web", "page"})
+        self.assertEqual(self.moved({"web/src/page/app.js": "x"}), {"test_docs", "test_web", "bullpen-web", "blood", "page"})
         self.assertEqual(self.moved({"unknown": "x"}), affected.Units(self.root).every)
         self.assertEqual(self.moved({"target/x": "x"}), set())
         self.assertEqual(self.moved({"docs/news.md": "x"}), set())  # the same again
@@ -311,6 +319,17 @@ class RunTest(Repo):
             def stop(self):
                 pass
 
+        class Blood:
+            def __init__(self, wanted):
+                self.wanted = wanted
+                test.ran[-1] |= {"blood"} if wanted else set()
+
+            def failed(self):
+                return self.wanted and "blood" in test.broken
+
+            def stop(self):
+                pass
+
         def run_tests(names, jobs, slowest):
             test.ran[-1] |= {n.split(".")[0] for n in names}
             if callable(test.meanwhile):
@@ -324,7 +343,7 @@ class RunTest(Repo):
         contents = affected.contents
         for target, name, value in (
                 (changed, "ROOT", self.root), (changed, "PASSED", self.root / "target" / "tests-passed.json"),
-                (changed, "Cargo", Cargo), (changed, "Page", Page), (changed, "tools", lambda: ""),
+                (changed, "Cargo", Cargo), (changed, "Blood", Blood), (changed, "Page", Page), (changed, "tools", lambda: ""),
                 (changed, "plan", lambda u, e, r, plan=changed.plan: plan(u, e, r, self.root)),
                 (affected, "Units", lambda: units(self.root)),
                 (affected, "contents", lambda u, also="": contents(u, self.root, also)),
@@ -362,13 +381,13 @@ class RunTest(Repo):
     def test_a_pass_is_not_run_twice(self):
         self.write({"web/src/page/app.js": "x"})
         ran, said = self.go()
-        self.assertEqual(ran, {"test_web", "test_docs", "bullpen-web", "page"})
+        self.assertEqual(ran, {"test_web", "test_docs", "bullpen-web", "blood", "page"})
         self.assertRegex(said, r"^changed since \w{7}: web/src/page/\. Running 2 of 3 Python modules \(test_docs, test_web\), "
-                               r"1 of 2 crates \(bullpen-web\) and the page's checks\n")
+                               r"1 of 2 crates \(bullpen-web\), blood/'s tests and the page's checks\n")
         self.commit("committed")  # the content is the same
         ran, said = self.go()
         self.assertEqual(ran, set())
-        self.assertIn("Nothing to run: all 4 affected passed with this content", said)
+        self.assertIn("Nothing to run: all 5 affected passed with this content", said)
 
     def test_only_what_a_later_change_affects_runs_again(self):
         self.write({"web/src/page/app.js": "x"})
@@ -376,9 +395,9 @@ class RunTest(Repo):
         self.write({"docs/news.md": "y"})
         ran, said = self.go()
         self.assertEqual(ran, {"test_docs"})
-        self.assertIn("3 more passed with this content", said)
+        self.assertIn("4 more passed with this content", said)
         self.write({"web/src/page/app.js": "z"})
-        self.assertEqual(self.go()[0], {"test_web", "test_docs", "bullpen-web", "page"})
+        self.assertEqual(self.go()[0], {"test_web", "test_docs", "bullpen-web", "blood", "page"})
 
     def test_a_failure_is_never_remembered(self):
         self.write({"web/src/page/app.js": "x"})
@@ -407,7 +426,7 @@ class RunTest(Repo):
         everything = set(affected.Units().every)
         ran, said = self.go(everything=True)
         self.assertEqual(ran, everything)
-        self.assertIn("all 3 Python modules, all 2 crates and the page's checks", said)
+        self.assertIn("all 3 Python modules, all 2 crates, blood/'s tests and the page's checks", said)
         self.assertEqual(self.go(everything=True)[0], everything)
         self.write({"unknown": "x"})
         ran, said = self.go()
@@ -419,7 +438,7 @@ class RunTest(Repo):
         self.meanwhile = {"web/src/page/app.js": "edited"}
         self.go()
         self.meanwhile = None
-        self.assertEqual(self.go()[0], {"test_web", "test_docs", "bullpen-web", "page"})
+        self.assertEqual(self.go()[0], {"test_web", "test_docs", "bullpen-web", "blood", "page"})
 
     def test_page_checks_that_were_skipped_are_not_remembered_as_passed(self):
         self.write({"web/src/page/app.js": "x"})
@@ -502,7 +521,8 @@ class ToolsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             (root / "bin").mkdir()
-            shutil.copy2(ROOT / "bin" / "bullpen-cargo", root / "bin")
+            for name in ("bullpen-cargo", "bullpen-blood"):
+                shutil.copy2(ROOT / "bin" / name, root / "bin")
             found = root / "target" / "cargo.env"
             which = lambda: sh(str(root / "bin" / "bullpen-cargo"), "--which")
             with mock.patch.object(changed, "ROOT", root):

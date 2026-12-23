@@ -13,6 +13,6 @@ if [ -z "${LAND_UNDO:-}" ]; then
   done)
   [ -z "$undone" ] || { printf 'blood/land: this puts files back to an older version:\n%s\nSee "To squash" in PORTING.md; if you mean it, LAND_UNDO=1 blood/land\n' "$undone" >&2; exit 1; }
 fi
-(cd "$here/blood" && "${BLOOD:-$HOME/.blood/bin/blood}" check) || { echo "blood/land: it doesn't check on top of blood; nothing landed" >&2; exit 1; }
+(cd "$here/blood" && ../bin/bullpen-blood check) || { echo "blood/land: it doesn't check on top of blood; nothing landed" >&2; exit 1; }
 git -C "$main" merge -q --ff-only "$(git -C "$here" rev-parse HEAD)"
 git -C "$main" log --oneline -1

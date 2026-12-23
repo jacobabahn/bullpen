@@ -1,13 +1,24 @@
-"""Finding the cargo to build bullpen with (bin/bullpen-cargo), wherever the build starts:
+"""Finding the cargo that builds the Rust (bin/bullpen-cargo), wherever it's started:
 a mise shim with no version, rustup's proxy with no default toolchain, a job whose HOME
 or RUSTUP_HOME points elsewhere, and none at all."""
 
 import os
+import shutil
+import subprocess
+import tempfile
 import textwrap
 import unittest
+from pathlib import Path
 
-import test_board_build  # its setup, not its tests: a bare import keeps them out of this module
-from support import setUpModule, tearDownModule  # a temp folder for each module
+from support import setUpModule, tearDownModule, ROOT  # a temp folder for each module
+
+CARGO = textwrap.dedent("""\
+    #!/usr/bin/env python3
+    import os, sys
+    if os.path.exists(os.path.join(os.environ["FAKE_DIR"], "cargo_mise")) and "/.cargo/" not in sys.argv[0]:
+        sys.exit("mise ERROR No version is set for shim: cargo")
+    print("cargo 1.0.0 (fake)" if sys.argv[1:] == ["--version"] else "built")
+""")
 
 # rustup's proxy: the toolchain from RUSTUP_TOOLCHAIN, else the default in RUSTUP_HOME
 # (by default $HOME/.rustup), which must be installed; then the fake cargo.
@@ -34,12 +45,32 @@ PROXY = textwrap.dedent("""\
 
 
 class CargoTest(unittest.TestCase):
-    """test_board_build's copy of bullpen, its fake cargo on PATH, and HOME (the account's
-    home too) in the test's folder."""
+    """A checkout with bin/bullpen-cargo, a fake cargo on PATH, and HOME (the account's home
+    too) in the test's folder."""
 
-    B = test_board_build.BoardBuildTest
-    setUp_with_origin, setUp, bp, settle, board, news_log, install, edit_board = (
-        B.setUp_with_origin, B.setUp, B.bp, B.settle, B.board, B.news_log, B.install, B.edit_board)
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.home, self.fake = self.tmp / "bullpen", self.tmp / "fake"
+        for d in (self.home / "bin", self.fake, self.tmp / "home"):
+            d.mkdir(parents=True)
+        for f in ("bin/bullpen-cargo", "install.sh"):
+            shutil.copy2(ROOT / f, self.home / f)
+        self.program(self.fake / "cargo", CARGO)
+        self.env = {k: v for k, v in os.environ.items() if k not in ("RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN")}
+        self.env.update(HOME=str(self.tmp / "home"), PATH=f"{self.fake}:{self.env['PATH']}", FAKE_DIR=str(self.fake),
+                        BULLPEN_ACCOUNT_HOME=str(self.tmp / "home"), BULLPEN_MISE=str(self.fake / "no-mise"))
+
+    def program(self, where, text):
+        where.parent.mkdir(parents=True, exist_ok=True)
+        where.write_text(text)
+        where.chmod(0o755)
+
+    def cargo(self, *args, code=0):
+        p = subprocess.run([str(self.home / "bin" / "bullpen-cargo"), *(args or ["build"])], cwd=self.home, env=self.env,
+                           text=True, capture_output=True)
+        self.assertEqual(p.returncode, code, p.stderr)
+        return p.stderr if code else p.stdout.strip()
 
     def path_without_cargo(self):
         """PATH: the fake folder, then every other program but cargo, rustup and mise."""
@@ -54,21 +85,11 @@ class CargoTest(unittest.TestCase):
                         os.symlink(e.path, tools / e.name)
         self.env["PATH"] = f"{self.fake}:{tools}"
 
-    def rustups_cargo(self):
-        """A cargo of rustup's, in ~/.cargo/bin (one with a default toolchain)."""
-        rustup = self.tmp / "home" / ".cargo" / "bin" / "cargo"
-        rustup.parent.mkdir(parents=True)
-        rustup.write_text(test_board_build.fake_cargo().replace('(d / "cargo_mise").exists()', "False"))
-        rustup.chmod(0o755)
-
     def rustup_proxy(self, where):
         """rustup's proxy at where, which runs the fake cargo (moved out of PATH)."""
         real = self.tmp / "real-cargo"
-        if not real.exists():
-            (self.fake / "cargo").rename(real)
-        where.parent.mkdir(parents=True, exist_ok=True)
-        where.write_text(PROXY.replace("{real}", str(real)))
-        where.chmod(0o755)
+        (self.fake / "cargo").rename(real)
+        self.program(where, PROXY.replace("{real}", str(real)))
         self.path_without_cargo()
 
     def rustup_home(self, where, default=None, installed=()):
@@ -79,58 +100,35 @@ class CargoTest(unittest.TestCase):
         return where
 
     def remembered(self):
-        found = self.home / "target" / "cargo.env"
-        return dict(l.split("=", 1) for l in found.read_text().splitlines()) if found.exists() else {}
+        return dict(l.split("=", 1) for l in (self.home / "target" / "cargo.env").read_text().splitlines())
 
     def checks(self):
         log = self.fake / "version.log"
         return len(log.read_text().splitlines()) if log.exists() else 0
 
-    def build_lines(self):
-        return [l for l in self.news_log().splitlines() if " bullpen build: " in l]
-
-    def doctor_cargo(self):
-        line = next(l for l in self.bp("doctor", ok=False).stdout.splitlines() if " cargo: " in l)
-        return line.split(None, 1)[0], line.split(": ", 1)[1]
-
     def test_cargo_on_path_is_used_and_remembered(self):
-        self.bp("build")
-        self.assertIn("fn main() {}", self.board())
+        self.assertEqual(self.cargo(), "built")
         self.assertEqual(self.remembered(), {"cargo": str(self.fake / "cargo")})
-        self.assertEqual(self.doctor_cargo(), ("ok", f"{self.fake / 'cargo'} (cargo 1.0.0 (fake))"))
+        self.assertEqual(self.cargo("--which"), f"{self.fake / 'cargo'} (cargo 1.0.0 (fake))")
 
     def test_a_mise_shim_with_no_other_cargo_says_what_it_tried(self):
         (self.fake / "cargo_mise").write_text("")
         self.path_without_cargo()
-        p = self.bp("build", ok=False)
-        tried = (f"no cargo works here: tried cargo on PATH ({self.fake / 'cargo'}): a mise shim with no Rust "
-                 f"version set for {self.home}")
-        self.assertIn(tried, p.stderr)
-        self.assertFalse((self.target / "bullpen-board").exists())
-        state, text = self.doctor_cargo()
-        self.assertEqual(state, "FAIL")
-        self.assertIn(tried, text)
-        # the background rebuild's news line says the same
-        (self.target / "bullpen.json").unlink()
-        self.bp("up")
-        self.settle()
-        lines = self.build_lines()
-        self.assertEqual(len(lines), 1, lines)
-        self.assertIn(tried, lines[0])
+        self.assertIn(f"no cargo works here: tried cargo on PATH ({self.fake / 'cargo'}): a mise shim with no Rust "
+                      f"version set for {self.home}", self.cargo(code=127))
 
     def test_no_cargo_at_all(self):
         (self.fake / "cargo").unlink()
         self.path_without_cargo()
-        p = self.bp("build", ok=False)
         self.assertIn("no cargo works here: tried cargo on PATH: there's none. Install Rust (https://rustup.rs)",
-                      p.stderr)
+                      self.cargo(code=127))
 
     def test_a_mise_shim_falls_back_to_rustups_cargo(self):
         (self.fake / "cargo_mise").write_text("")
-        self.rustups_cargo()
-        self.bp("build")
-        self.assertIn("fn main() {}", self.board())
-        self.assertEqual(self.remembered()["cargo"], str(self.tmp / "home" / ".cargo" / "bin" / "cargo"))
+        rustups = self.tmp / "home" / ".cargo" / "bin" / "cargo"
+        self.program(rustups, CARGO)
+        self.assertEqual(self.cargo(), "built")
+        self.assertEqual(self.remembered()["cargo"], str(rustups))
 
     def test_a_job_whose_home_is_elsewhere_uses_the_accounts_rustup(self):
         # the incident: a rebuild started where HOME isn't the account's, so rustup's proxy
@@ -139,70 +137,49 @@ class CargoTest(unittest.TestCase):
         self.rustup_proxy(self.fake / "cargo")
         (self.tmp / "elsewhere").mkdir()
         self.env["HOME"] = str(self.tmp / "elsewhere")
-        self.assertIn("rebuilding", self.bp("up").stdout)
-        self.settle()
-        self.assertIn("fn main() {}", self.board())
-        self.assertEqual(self.build_lines(), [])
+        self.assertEqual(self.cargo(), "built")
         self.assertEqual(self.remembered(), {"cargo": str(self.fake / "cargo"), "RUSTUP_HOME": str(account),
                                              "CARGO_HOME": str(self.tmp / "home" / ".cargo")})
-        # the next build tries the one that worked first: one check, not two
+        # the next one tries the one that worked first: one check, not two
         before = self.checks()
-        self.edit_board("fn main() { v2() }\n")
-        self.bp("build")
-        self.assertIn("v2()", self.board())
+        self.assertEqual(self.cargo(), "built")
         self.assertEqual(self.checks() - before, 1)
 
     def test_rustup_home_pointing_elsewhere_uses_the_accounts_rustup(self):
         account = self.rustup_home(self.tmp / "home" / ".rustup", default="1.99", installed=["1.99"])
         self.rustup_proxy(self.fake / "cargo")
         self.env["RUSTUP_HOME"] = str(self.tmp / "nowhere")
-        self.bp("build")
-        self.assertIn("fn main() {}", self.board())
+        self.assertEqual(self.cargo(), "built")
         self.assertEqual(self.remembered()["RUSTUP_HOME"], str(account))
-        state, text = self.doctor_cargo()
-        self.assertEqual(state, "ok")
-        self.assertIn("with RUSTUP_HOME=~/.rustup", text)  # doctor says the home as ~
+        self.assertIn(f"with RUSTUP_HOME={account}", self.cargo("--which"))
 
     def test_rustup_with_no_default_uses_an_installed_toolchain_and_says_so(self):
         self.rustup_home(self.tmp / "home" / ".rustup", installed=["1.80.0-x", "1.99.1-x"])
         self.rustup_proxy(self.tmp / "home" / ".cargo" / "bin" / "cargo")
-        self.bp("build")
-        self.assertIn("fn main() {}", self.board())
-        self.assertEqual(self.remembered()["RUSTUP_TOOLCHAIN"], "1.99.1-x")
         self.assertIn("rustup has no default toolchain: using 1.99.1-x (set one with `rustup default 1.99.1-x`)",
-                      (self.target / "build.log").read_text())
+                      self.cargo("--which"))
+        self.assertEqual(self.remembered()["RUSTUP_TOOLCHAIN"], "1.99.1-x")
 
     def test_rustup_with_no_toolchain_says_so(self):
         self.rustup_proxy(self.fake / "cargo")
-        p = self.bp("build", ok=False)
         self.assertIn(f"tried cargo on PATH ({self.fake / 'cargo'}): rustup has no default toolchain in "
-                      f"{self.tmp / 'home' / '.rustup'}, and none installed", p.stderr)
+                      f"{self.tmp / 'home' / '.rustup'}, and none installed", self.cargo(code=127))
 
     def test_the_one_remembered_is_dropped_when_it_stops_working(self):
-        self.bp("build")
-        found = self.home / "target" / "cargo.env"
-        found.write_text(f"cargo={self.tmp / 'gone'}\n")
-        self.edit_board("fn main() { v2() }\n")
-        self.bp("build")
-        self.assertIn("v2()", self.board())
+        self.cargo()
+        (self.home / "target" / "cargo.env").write_text(f"cargo={self.tmp / 'gone'}\n")
+        self.assertEqual(self.cargo(), "built")
         self.assertEqual(self.remembered(), {"cargo": str(self.fake / "cargo")})
 
-    def test_install_with_a_mise_shim_falls_back_to_rustups_cargo(self):
-        (self.fake / "cargo_mise").write_text("")
-        self.rustups_cargo()
-        p = self.install()
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("fn main() {}", self.board())
-        self.assertTrue((self.tmp / "bin" / "bullpen").is_symlink())
-
-    def test_install_with_a_mise_shim_and_no_rustup_says_so(self):
+    def test_installing_the_rust_with_no_cargo_that_works_says_so(self):
         (self.fake / "cargo_mise").write_text("")
         self.path_without_cargo()
-        p = self.install()
+        p = subprocess.run([str(self.home / "install.sh"), "--rust"], cwd=self.home, text=True, capture_output=True,
+                           env={**self.env, "BIN_DIR": str(self.tmp / "bin")})
         self.assertEqual(p.returncode, 1)
-        self.assertIn("no cargo works here: tried cargo on PATH", p.stdout)  # cargo's output, shown
-        self.assertIn("a mise shim with no Rust version set for", p.stdout)
+        self.assertIn("a mise shim with no Rust version set for", p.stdout)  # cargo's output, shown
         self.assertIn("install.sh: bullpen wasn't built", p.stderr)
+        self.assertFalse((self.tmp / "bin").exists())
 
 
 if __name__ == "__main__":

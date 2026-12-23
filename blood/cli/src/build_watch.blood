@@ -7,7 +7,7 @@
 /// was skipped is one news line while the reason stands (target/watch-build.json).
 namespace cmd.build_watch
 
-const SOURCE: [str; 4] = ["core", "cli", "board", "lua"]
+const SOURCE: [str; 3] = ["blood", "web/src/page", "lua"]
 
 /// What this check last did: `skipped` (the reason it said in news), `seen` (a build it
 /// found running, not yet said) and `started` (it started a build: guide news is due).
