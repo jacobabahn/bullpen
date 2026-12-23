@@ -70,6 +70,216 @@ pub struct Outcome {
     pub detail: bp.json.Value
 }
 
-pub fn parse(line: str) -> Vec<Record> { bp.todo("chat.records.parse") }
+pub fn parse(line: str) -> Vec<Record> {
+    let v = try { bp.json.parse(line)? } catch { _ => return [] }
+    match v {
+        .Dict(r) => {
+            if bp.json.flag(r, "isSidechain") { [] } else { records(r) }
+        },
+        _ => [],
+    }
+}
 
-pub fn parse_sidechain(line: str) -> Vec<Record> { bp.todo("chat.records.parse_sidechain") }
+pub fn parse_sidechain(line: str) -> Vec<Record> {
+    let v = try { bp.json.parse(line)? } catch { _ => return [] }
+    match v {
+        .Dict(r) => records(r),
+        _ => [],
+    }
+}
+
+priv fn records(r: [bp.json.Field]) -> Vec<Record> {
+    match bp.json.s(r, "type") {
+        "custom-title" => one(.Title(bp.json.s(r, "customTitle").to_owned())),
+        "permission-mode" => one(.Mode(bp.json.s(r, "permissionMode").to_owned())),
+        "user" => user(r),
+        "assistant" => assistant(r),
+        "system" => system(r),
+        "queue-operation" => queue(r),
+        "attachment" => absorbed(r),
+        "opencode" => bp.chat.opencode.records(r),
+        _ => bp.chat.agy.records(r),
+    }
+}
+
+priv fn one(move r: Record) -> Vec<Record> {
+    let out: Vec<Record> = []
+    out.push(r)
+    out
+}
+
+/// A user record: typed text, a notice, or tool results. Meta notes (image sizes and
+/// the like) and the summary after a compaction are hidden.
+priv fn user(r: [bp.json.Field]) -> Vec<Record> {
+    if bp.json.flag(r, "isMeta") || bp.json.flag(r, "isCompactSummary")
+        || bp.json.flag(r, "isVisibleInTranscriptOnly") {
+        return []
+    }
+    let uuid = bp.json.s(r, "uuid").to_owned()
+    let at = bp.json.s(r, "timestamp").to_owned()
+    let msg = bp.json.obj(r, "message")
+    let content = bp.json.at(msg, "content")
+    let out: Vec<Record> = []
+    let text: str = ""
+    if content is .Some(.Str(s)) {
+        text = s.clone()
+    } else if content is .Some(.List(blocks)) {
+        let first = true
+        for b in blocks {
+            match bp.json.str_at(b, "type") {
+                "text" => {
+                    if !first { text.push("\n") }
+                    text.push(bp.json.str_at(b, "text"))
+                    first = false
+                },
+                "tool_result" => out.push(.Result(outcome(b, r, at))),
+                _ => {}
+            }
+        }
+    }
+    if !bp.rs.trim(text).is_empty() {
+        out.insert(0, typed(move uuid, move at, move text)) ?? {}
+    }
+    out
+}
+
+/// Typed text, or a notice when it is a `<task-notification>`.
+priv fn typed(move uuid: str, move at: str, move text: str) -> Record {
+    if bp.rs.trim_start(text).starts_with("<task-notification>") {
+        .Notice { uuid, at, text }
+    } else {
+        .Typed { uuid, at, text }
+    }
+}
+
+priv fn outcome(b: bp.json.Value, r: [bp.json.Field], at: str) -> Outcome {
+    let error = false
+    let text: str = ""
+    if b is .Dict(bo) {
+        error = bp.json.flag(bo, "is_error")
+        text = block_text(bp.json.at(bo, "content"))
+    }
+    Outcome {
+        at: at.clone(),
+        id: bp.json.str_at(b, "tool_use_id").to_owned(),
+        error,
+        text,
+        detail: bp.json.cloned(r, "toolUseResult"),
+    }
+}
+
+/// A tool result's content as text: a string, or its text blocks joined (an image
+/// block says nothing).
+priv fn block_text(v: Option<view bp.json.Value>) -> str {
+    let out: str = ""
+    if v is .Some(val) {
+        if val is .Str(s) {
+            out.push(s)
+        } else if val is .List(blocks) {
+            let first = true
+            for b in blocks {
+                if bp.json.str_at(b, "type") == "text" {
+                    if !first { out.push("\n") }
+                    out.push(bp.json.str_at(b, "text"))
+                    first = false
+                }
+            }
+        }
+    }
+    out
+}
+
+/// An assistant record: its text and tool calls. Thinking is hidden (its text is
+/// withheld; only a signature is kept).
+priv fn assistant(r: [bp.json.Field]) -> Vec<Record> {
+    let uuid = bp.json.s(r, "uuid")
+    let at = bp.json.s(r, "timestamp")
+    let msg = bp.json.obj(r, "message")
+    let id = bp.json.s(msg, "id")
+    let blocks = bp.json.list(msg, "content")
+    let out: Vec<Record> = []
+    if blocks is .Some(bs) {
+        for b in bs {
+            let kind = bp.json.str_at(b, "type")
+            let text = bp.json.str_at(b, "text")
+            if kind == "text" && !bp.rs.trim(text).is_empty() {
+                out.push(.Said {
+                    uuid: uuid.to_owned(),
+                    at: at.to_owned(),
+                    message: id.to_owned(),
+                    text: text.to_owned(),
+                })
+            } else if kind == "tool_use" {
+                let input: bp.json.Value = .Null
+                if b is .Dict(bo) { input = bp.json.cloned(bo, "input") }
+                out.push(.Call(Call {
+                    uuid: uuid.to_owned(),
+                    at: at.to_owned(),
+                    message: id.to_owned(),
+                    id: bp.json.str_at(b, "id").to_owned(),
+                    name: bp.json.str_at(b, "name").to_owned(),
+                    input,
+                    cwd: bp.json.s(r, "cwd").to_owned(),
+                }))
+            }
+        }
+    }
+    out
+}
+
+/// A system record: a turn's length, the Stop hook's summary, a compaction, or an error.
+/// The rest (the away summary, notices, local commands) are hidden.
+priv fn system(r: [bp.json.Field]) -> Vec<Record> {
+    let uuid = bp.json.s(r, "uuid")
+    let at = bp.json.s(r, "timestamp")
+    let sub = bp.json.s(r, "subtype")
+    if sub == "turn_duration" {
+        let ms: u64 = 0
+        if bp.json.at(r, "durationMs") is .Some(v) {
+            if v is .Int(n) && n >= 0 { ms = n.to_u64() }
+        }
+        one(.Worked { uuid: uuid.to_owned(), at: at.to_owned(), ms })
+    } else if sub == "stop_hook_summary" {
+        one(.Stopped)
+    } else if sub == "compact_boundary" {
+        one(.Compacted { uuid: uuid.to_owned(), at: at.to_owned() })
+    } else if bp.json.s(r, "level") == "error" {
+        one(.Error { uuid: uuid.to_owned(), at: at.to_owned(), text: bp.json.s(r, "content").to_owned() })
+    } else {
+        []
+    }
+}
+
+priv fn queue(r: [bp.json.Field]) -> Vec<Record> {
+    let op = bp.json.s(r, "operation")
+    if op == "popAll" { return one(.AllUnqueued) }
+    let text = match bp.json.at(r, "content") {
+        .Some(.Str(t)) => t.clone(),
+        _ => return [],
+    }
+    if op == "enqueue" {
+        one(.Queued { at: bp.json.s(r, "timestamp").to_owned(), text })
+    } else if op == "remove" {
+        one(.Unqueued { text, delivery: bp.json.s(r, "deliveryId").to_owned() })
+    } else {
+        []
+    }
+}
+
+/// An attachment says nothing, but one: a message typed while the agent worked and
+/// taken in mid-turn (`queued_command`) reaches the model as an attachment, not as a
+/// user record, and is what was typed all the same.
+priv fn absorbed(r: [bp.json.Field]) -> Vec<Record> {
+    let a = bp.json.obj(r, "attachment")
+    if bp.json.s(a, "type") != "queued_command" { return [] }
+    let text = bp.json.s(a, "prompt")
+    if bp.rs.trim(text).is_empty() { return [] }
+    one(.Absorbed {
+        delivery: bp.json.s(a, "delivery_id").to_owned(),
+        record: Box.new(typed(
+            bp.json.s(r, "uuid").to_owned(),
+            bp.json.s(r, "timestamp").to_owned(),
+            text.to_owned(),
+        )),
+    })
+}

@@ -1,0 +1,167 @@
+namespace bp.chat.records
+
+test "an unknown record type or a line that isnt json says nothing" {
+    assert parse(r#"{"type": "something-new", "uuid": "u1", "text": "hi"}"#).len() == 0
+    assert parse(r#"{"type":"user","message":{"content":"half"#).len() == 0
+    assert parse("").len() == 0
+    assert parse("[1, 2]").len() == 0
+    for t in [
+        "session-owner",
+        "api-request",
+        "data-flow-records",
+        "cost-state",
+        "file-history-snapshot",
+    ] {
+        assert parse("{\"type\":\"$t\",\"accountUuid\":\"x\"}").len() == 0
+    }
+}
+
+test "a user record is typed text a notice or tool results" {
+    let typed = r#"{"type": "user", "uuid": "u1", "timestamp": "T", "message": {"content": "hello"}}"#
+    let want: Vec<Record> = [.Typed { uuid: "u1", at: "T", text: "hello" }]
+    assert parse(typed) == want
+    let blocks = r#"{"type": "user", "uuid": "u2", "timestamp": "T",
+        "message": {"content": [{"type": "text", "text": "a"}, {"type": "image"}, {"type": "text", "text": "b"}]}}"#
+    let want: Vec<Record> = [.Typed { uuid: "u2", at: "T", text: "a\nb" }]
+    assert parse(blocks) == want
+    let notice = r#"{"type": "user", "uuid": "u3", "timestamp": "T",
+        "message": {"content": "<task-notification>\n<summary>done</summary>\n</task-notification>"}}"#
+    let want: Vec<Record> = [.Notice {
+        uuid: "u3",
+        at: "T",
+        text: "<task-notification>\n<summary>done</summary>\n</task-notification>",
+    }]
+    assert parse(notice) == want
+    let result = r#"{"type": "user", "uuid": "u4", "timestamp": "T2",
+        "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "is_error": true,
+            "content": [{"type": "text", "text": "Exit code 1"}]}]},
+        "toolUseResult": {"stdout": "out", "stderr": "err"}}"#
+    let want = Outcome {
+        at: "T2",
+        id: "t1",
+        error: true,
+        text: "Exit code 1",
+        detail: bp.json.parse(r#"{"stdout": "out", "stderr": "err"}"#)?,
+    }
+    let got: Vec<Record> = [.Result(want)]
+    assert parse(result) == got
+}
+
+test "meta notes the compaction summary and sidechains are hidden" {
+    for extra in [
+        "\"isMeta\":true",
+        "\"isCompactSummary\":true",
+        "\"isSidechain\":true",
+    ] {
+        let r = "{\"type\":\"user\",\"uuid\":\"u1\",\"message\":{\"content\":\"[Image: original 576x3275]\"},$extra}"
+        assert parse(r).len() == 0
+    }
+    let side = r#"{"type": "assistant", "isSidechain": true, "message": {"content": [{"type": "text", "text": "x"}]}}"#
+    assert parse(side).len() == 0
+    let want: Vec<Record> = [.Said { uuid: "", at: "", message: "", text: "x" }]
+    assert parse_sidechain(side) == want
+    assert parse_sidechain("[1]").len() == 0
+    assert parse_sidechain("{").len() == 0
+}
+
+test "an assistant record is its text and calls and never its thinking" {
+    let r = r#"{"type": "assistant", "uuid": "a1", "timestamp": "T", "cwd": "/w",
+        "message": {"id": "msg_1", "content": [
+            {"type": "thinking", "thinking": "", "signature": "xyz"},
+            {"type": "text", "text": "Reading it."},
+            {"type": "text", "text": "  "},
+            {"type": "tool_use", "id": "toolu_1", "name": "Read", "input": {"file_path": "/w/a.rs"}}]}}"#
+    let said: Record = .Said {
+        uuid: "a1",
+        at: "T",
+        message: "msg_1",
+        text: "Reading it.",
+    }
+    let call: Record = .Call(Call {
+        uuid: "a1",
+        at: "T",
+        message: "msg_1",
+        id: "toolu_1",
+        name: "Read",
+        input: bp.json.parse(r#"{"file_path": "/w/a.rs"}"#)?,
+        cwd: "/w",
+    })
+    let want: Vec<Record> = [said, call]
+    assert parse(r) == want
+    let no_input = r#"{"type": "assistant", "message": {"content": [{"type": "tool_use"}]}}"#
+    let want: Vec<Record> = [.Call(Call {
+        uuid: "", at: "", message: "", id: "", name: "", input: .Null, cwd: "",
+    })]
+    assert parse(no_input) == want
+}
+
+test "system records say a turns length a compaction or an error" {
+    let turn = r#"{"type": "system", "subtype": "turn_duration", "durationMs": 278141, "uuid": "s1", "timestamp": "T"}"#
+    let want: Vec<Record> = [.Worked { uuid: "s1", at: "T", ms: 278141 }]
+    assert parse(turn) == want
+    let compact = r#"{"type": "system", "subtype": "compact_boundary", "uuid": "s2", "timestamp": "T"}"#
+    let want: Vec<Record> = [.Compacted { uuid: "s2", at: "T" }]
+    assert parse(compact) == want
+    let error = r#"{"type": "system", "subtype": "api_error", "level": "error", "content": "Overloaded", "uuid": "s3"}"#
+    let want: Vec<Record> = [.Error { uuid: "s3", at: "", text: "Overloaded" }]
+    assert parse(error) == want
+    let stop = r#"{"type": "system", "subtype": "stop_hook_summary", "level": "info", "content": "x"}"#
+    let want: Vec<Record> = [.Stopped]
+    assert parse(stop) == want
+    for sub in ["away_summary", "informational", "local_command"] {
+        let r = "{\"type\":\"system\",\"subtype\":\"$sub\",\"level\":\"info\",\"content\":\"x\"}"
+        assert parse(r).len() == 0
+    }
+    let none = r#"{"type": "system", "subtype": "turn_duration", "durationMs": -1}"#
+    let want: Vec<Record> = [.Worked { uuid: "", at: "", ms: 0 }]
+    assert parse(none) == want
+    let stop_error = r#"{"type": "system", "subtype": "stop_hook_summary", "level": "error", "content": "x"}"#
+    let want: Vec<Record> = [.Stopped]
+    assert parse(stop_error) == want
+}
+
+test "the queue and a message taken in mid turn" {
+    let q = r#"{"type": "queue-operation", "operation": "enqueue", "timestamp": "T", "content": "wait"}"#
+    let want: Vec<Record> = [.Queued { at: "T", text: "wait" }]
+    assert parse(q) == want
+    let r = r#"{"type": "queue-operation", "operation": "remove", "content": "wait", "deliveryId": "d1"}"#
+    let want: Vec<Record> = [.Unqueued { text: "wait", delivery: "d1" }]
+    assert parse(r) == want
+    assert parse(r#"{"type": "queue-operation", "operation": "dequeue"}"#).len() == 0
+    assert parse(r#"{"type": "queue-operation", "operation": "enqueue", "content": 3}"#).len() == 0
+    let taken = r#"{"type": "attachment", "uuid": "t1", "timestamp": "T",
+        "attachment": {"type": "queued_command", "delivery_id": "d1",
+        "prompt": "bullpen · BP-3 started", "origin": {"kind": "human"}}}"#
+    let want: Vec<Record> = [.Absorbed {
+        delivery: "d1",
+        record: Box.new(.Typed { uuid: "t1", at: "T", text: "bullpen · BP-3 started" }),
+    }]
+    assert parse(taken) == want
+    let all = r#"{"type": "queue-operation", "operation": "popAll", "content": "wait"}"#
+    let want: Vec<Record> = [.AllUnqueued]
+    assert parse(all) == want
+    let other = r#"{"type": "attachment", "attachment": {"type": "skill_listing", "content": "x"}}"#
+    assert parse(other).len() == 0
+    let blank = r#"{"type": "attachment", "attachment": {"type": "queued_command", "prompt": "  "}}"#
+    assert parse(blank).len() == 0
+    let notice = r#"{"type": "attachment", "uuid": "t2", "timestamp": "T",
+        "attachment": {"type": "queued_command", "prompt": "<task-notification>x"}}"#
+    let want: Vec<Record> = [.Absorbed {
+        delivery: "",
+        record: Box.new(.Notice { uuid: "t2", at: "T", text: "<task-notification>x" }),
+    }]
+    assert parse(notice) == want
+}
+
+test "the title and permission mode feed the header" {
+    let t = r#"{"type": "custom-title", "customTitle": "BP-3: Fix it", "sessionId": "s"}"#
+    let want: Vec<Record> = [.Title("BP-3: Fix it")]
+    assert parse(t) == want
+    let m = r#"{"type": "permission-mode", "permissionMode": "auto"}"#
+    let want: Vec<Record> = [.Mode("auto")]
+    assert parse(m) == want
+    let empty: Vec<Record> = [.Title("")]
+    assert parse(r#"{"type": "custom-title"}"#) == empty
+    let empty: Vec<Record> = [.Mode("")]
+    assert parse(r#"{"type": "permission-mode"}"#) == empty
+}
