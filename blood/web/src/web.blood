@@ -1,0 +1,6 @@
+/// What bullpen web's modules share: `Web`, everything outside a function it may reach.
+namespace web
+
+/// `bp.Sys`, the page's files and the server's own state. A function here that reaches any of it
+/// says `needs { web.Web }`.
+pub bundle Web = { bp.Sys, web.page.C }

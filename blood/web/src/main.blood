@@ -1,0 +1,7 @@
+/// `bullpen web` (in the making).
+namespace web
+
+pub fn main() -> u8 {
+    provide { web.Web } { std.sys.Stdio.eprintln(web.page.version()) }
+    0
+}

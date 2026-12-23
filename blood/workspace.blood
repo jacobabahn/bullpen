@@ -1,5 +1,11 @@
 /// bullpen in Blood: `core` (what the programs share), `cli` (the program `bullpen`), `draw` (what
-/// the image look draws with).
+/// the image look draws with), `web` (the program `bullpen-web`).
 Workspace {
-    members: ["core", "cli", "draw"]
+    members: ["core", "cli", "draw", "web"]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { via: ["watch", "walk"], caps: [.Env, .Fs], allow_ffi: true }
+    ]
 }

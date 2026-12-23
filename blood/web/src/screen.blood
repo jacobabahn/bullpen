@@ -1,0 +1,4 @@
+/// A pane's screen as the page's `>_` draws it (the signatures).
+namespace web.screen
+
+pub fn css() -> str { bp.todo("screen.css") }

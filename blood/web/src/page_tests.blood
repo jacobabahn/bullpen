@@ -1,0 +1,21 @@
+/// Tests of the page's files and their version.
+namespace web.page
+
+priv fn some(files: [(str, str)]) -> str {
+    let all: Vec<(str, std.bytes.Bytes)> = []
+    for (path, text) in files { all.push((path.clone(), std.bytes.Bytes.from_vec(std.bytes.of_str(text)))) }
+    version_of(all)
+}
+
+test "the version is another when a file is, and only then" {
+    let was = some([("/", "<p>"), ("/a.js", "one"), ("/b.js", "two")])
+    assert was == some([("/b.js", "two"), ("/a.js", "one"), ("/", "<p>")])
+    assert was != some([("/", "another"), ("/a.js", "one"), ("/b.js", "two")])
+    assert was != some([("/", "<p>"), ("/a.js", "another"), ("/b.js", "two")])
+    assert was != some([("/", "<p>"), ("/a.js", "one"), ("/b.js", "another")])
+    assert was != some([("/a.js", "one"), ("/b.js", "two")])
+    assert was != some([("/", "<p>"), ("/b.js", "two")])
+    assert was != some([("/", "<p>"), ("/a.js", "one")])
+    assert was != some([("/", "<p>"), ("/a.js", "onet"), ("/b.js", "wo")])
+    assert was != some([("/", "<p>"), ("/a.js", "one"), ("/c.js", "two")])
+}
