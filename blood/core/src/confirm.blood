@@ -17,8 +17,102 @@ pub enum Action {
 
 /// What could go wrong with it, worst first, each in full and in short. `review`: the repo's review
 /// setting (no verdict is a risk only with review on).
-pub fn risks(action: Action, t: [bp.json.Field], review: bool) -> Vec<(str, str)> { bp.todo("confirm.risks") }
+pub fn risks(action: Action, t: [bp.json.Field], review: bool) -> Vec<(str, str)> {
+    let risks: Vec<(str, str)> = []
+    match action {
+        .Accept => {
+            match bp.json.s(bp.json.obj(t, "gh"), "checks") {
+                "failing" => risks.push(("Checks failing", "Checks failing")),
+                "running" => risks.push(("Checks still running", "Checks running")),
+                _ => {}
+            }
+            match bp.json.s(bp.json.obj(t, "review"), "verdict") {
+                "approved" => {}
+                "changes" => risks.push(("Review asks for changes", "Changes asked")),
+                _ if review && !bp.task.nothing_to_merge(t) => risks.push(("Not reviewed", "Not reviewed")),
+                _ => {}
+            }
+        }
+        .Drop => {
+            // only while its pane is open: bullpen clears the block when the pane goes
+            if bp.task.whose_turn(t) == .Some("reviewer") {
+                if !bp.json.s(bp.json.obj(t, "review"), "block").is_empty() {
+                    risks.push(("Its reviewer is still running", "Reviewer running"))
+                }
+            } else if (bp.json.s(t, "status") == "working"
+                || bp.json.s(t, "status") == "needs"
+                || bp.json.s(t, "status") == "triage") && !bp.json.s(t, "block").is_empty() {
+                risks.push(("Its worker is still running", "Worker running"))
+            }
+        }
+        .Close | .DropForce => {}
+    }
+    risks
+}
 
-pub fn risky(action: Action, t: [bp.json.Field], review: bool) -> bool { bp.todo("confirm.risky") }
+/// Does the question turn red: any drop, or an accept with a risk.
+pub fn risky(action: Action, t: [bp.json.Field], review: bool) -> bool {
+    match action {
+        .Accept | .Close => !risks(action, t, review).is_empty(),
+        .Drop | .DropForce => true,
+    }
+}
 
-pub fn texts(action: Action, t: [bp.json.Field], merge: str, review: bool) -> Vec<str> { bp.todo("confirm.texts") }
+/// The question, in shorter and shorter words (the board's row shows the first that
+/// fits). A risk comes first, so a cut never loses it, and the shortest is the risk
+/// alone. `merge`: the repo's merge setting.
+pub fn texts(action: Action, t: [bp.json.Field], merge: str, review: bool) -> Vec<str> {
+    let pr = bp.task.pr_short(bp.json.s(t, "pr"))
+    let verb: view str = match merge {
+        "rebase" => "rebase-merge",
+        "squash" => "squash-merge",
+        _ => merge,
+    }
+    let local = bp.json.flag(t, "local")
+    let b = bp.json.s(t, "base")
+    let base: view str = if b.is_empty() { "its base" } else { b }
+    let ask: str = match action {
+        .Accept if pr.is_empty() && local && !bp.task.nothing_to_merge(t) => "Accept and $verb into $base",
+        .Accept if pr.is_empty() => "Accept and clean up",
+        .Accept => "Accept and $verb",
+        .Close if bp.task.keeps_branch(t) => "Close it and keep its branch",
+        .Close => "Close it and remove its worktree",
+        .Drop if pr.is_empty() => "Drop it",
+        .Drop => "Drop it and close $pr",
+        .DropForce => "Discard uncommitted changes",
+    }
+    let rs = risks(action, t, review)
+    if rs.is_empty() {
+        return ["${ask}?"]
+    }
+    let worst: view str = rs[0].0
+    let short: view str = rs[0].1
+    let all: str = ""
+    for i in 0..rs.len() {
+        if i > 0 { all.push(", ") }
+        if i == 0 {
+            all.push(rs[i].0)
+        } else {
+            all.push(std.text.lower(rs[i].0))
+        }
+    }
+    let out: Vec<str> = match action {
+        .Accept => [
+            "$all. $ask anyway?",
+            "$worst. $ask anyway?",
+            "$worst. Accept anyway?",
+            "$short. Accept anyway?",
+            "$short. Accept?",
+            "$short.",
+        ],
+        _ => [
+            "$worst. $ask?",
+            "$short. $ask?",
+            "$short. Drop it?",
+            "$short. Drop?",
+            "$short.",
+        ],
+    }
+    out.dedup()
+    out
+}

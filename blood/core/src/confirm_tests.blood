@@ -1,0 +1,60 @@
+namespace bp.confirm
+
+priv fn task(v: str) -> Vec<bp.json.Field> {
+    let val: bp.json.Value = bp.json.parse(v) ?? .Null
+    match val {
+        .Dict(o) => o,
+        _ => [],
+    }
+}
+
+test "an accept names the merge and its risks worst first" {
+    let t = task("""
+        {"id": "BP-8", "status": "ready", "pr": "https://x/pull/42",
+         "gh": {"checks": "failing"}, "review": {"verdict": "changes"}}
+    """)
+    assert risks(.Accept, t, true) == [
+        ("Checks failing", "Checks failing"),
+        ("Review asks for changes", "Changes asked"),
+    ]
+    assert risky(.Accept, t, true)
+    let all = texts(.Accept, t, "rebase", true)
+    assert all[0] == "Checks failing, review asks for changes. Accept and rebase-merge anyway?"
+    assert all[all.len() - 1] == "Checks failing."
+    let fine = task("{\"status\": \"ready\", \"pr\": \"https://x/pull/7\", \"review\": {\"verdict\": \"approved\"}}")
+    assert texts(.Accept, fine, "squash", true) == ["Accept and squash-merge?"]
+    assert !risky(.Accept, fine, true)
+    // no verdict is a risk only with review on
+    let unreviewed = task("{\"status\": \"ready\", \"local\": true, \"base\": \"main\"}")
+    assert texts(.Accept, unreviewed, "rebase", true)[0] ==
+        "Not reviewed. Accept and rebase-merge into main anyway?"
+    assert texts(.Accept, unreviewed, "rebase", false) == ["Accept and rebase-merge into main?"]
+}
+
+test "a drop is always red and names the agent it stops" {
+    let working = task("{\"status\": \"working\", \"block\": \"w3\"}")
+    assert risky(.Drop, working, true)
+    assert texts(.Drop, working, "rebase", true)[0] == "Its worker is still running. Drop it?"
+    let in_review = task("{\"status\": \"review\", \"block\": \"w3\", \"review\": {\"block\": \"r3\"}}")
+    assert texts(.Drop, in_review, "rebase", true)[0] == "Its reviewer is still running. Drop it?"
+    assert texts(.Drop, task("{\"status\": \"todo\"}"), "rebase", true) == ["Drop it?"]
+    assert texts(.DropForce, working, "rebase", true) == ["Discard uncommitted changes?"]
+    let fin = task("{\"status\": \"finished\", \"keep_branch\": true}")
+    assert texts(.Close, fin, "rebase", true) == ["Close it and keep its branch?"]
+    assert !risky(.Close, fin, true)
+}
+
+test "risks without the task helpers" {
+    let running = task("""
+        {"status": "ready", "gh": {"checks": "running"}, "review": {"verdict": "approved"}}
+    """)
+    assert risks(.Accept, running, true) == [("Checks still running", "Checks running")]
+    let clean = task("{\"status\": \"finished\"}")
+    assert risks(.Close, clean, true).is_empty()
+    assert !risky(.Close, clean, true)
+    assert risky(.DropForce, clean, true)
+    let prefixed = task("""
+        {"status": "ready", "review": {"verdict": "changes"}, "gh": {"checks": "running"}}
+    """)
+    assert risky(.Accept, prefixed, true)
+}
