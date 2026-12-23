@@ -1,0 +1,246 @@
+namespace web.sends
+
+priv const ID: str = "0b3c1e9a-1111-4222-8333-444455556666"
+
+priv fn sent_answer() -> Answer {
+    Answer {
+        status: 200,
+        body: [
+            bp.json.of("ok", .Bool(true)),
+            bp.json.of("said", bp.json.text("sent to BP-1")),
+            bp.json.of("error", .Str("")),
+        ],
+    }
+}
+
+priv fn id_post(action: str, id: str) -> Post {
+    let body = [bp.json.of("send", bp.json.text(ID))]
+    match (try Post.new(action, "proj", id, body)) {
+        .Ok(p) => p,
+        .Err(_) => {
+            assert false
+            Post { action: "", agent: "", id: .None }
+        },
+    }
+}
+
+priv fn first_of(text: str) needs { web.Web } fails { Refused } {
+    match take(ID, id_post("tell", "BP-1"), text)? {
+        .First => (),
+        _ => assert false,
+    }
+}
+
+priv fn again_of(text: str) -> Option<Answer> needs { web.Web } fails { Refused } {
+    match take(ID, id_post("tell", "BP-1"), text)? {
+        .Again => Sends.ended(ID),
+        _ => {
+            assert false
+            .None
+        },
+    }
+}
+
+priv fn restart() needs { web.Web } {
+    Sends.load(Map.new())
+    web.sends.load()
+}
+
+priv fn torn(path: str) needs { bp.Sys } fails { bp.Fail } {
+    bp.files.append(path, "\n{\"id\":\"abcd")?
+}
+
+test "an id is run once and answered as it was over a restart too" {
+    provide { web.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        web.started(env.dir, "bullpen")
+        restart()
+        first_of("some words")?
+        say(ID, sent_answer())
+        assert again_of("some words")? == .Some(sent_answer())
+        restart()
+        assert again_of("some words")? == .Some(sent_answer())
+        let kept = bp.files.read("${env.dir}/${FILE}")? ?? ""
+        assert !kept.contains("some words")
+    }
+}
+
+test "one that's running is waited for" {
+    provide { web.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        web.started(env.dir, "bullpen")
+        restart()
+        first_of("x")?
+        let ended = again_of("x")?
+        assert ended is .None
+        say(ID, sent_answer())
+        assert answered(ID) == sent_answer()
+    }
+}
+
+test "one cut short isn't known" {
+    provide { web.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        web.started(env.dir, "bullpen")
+        restart()
+        first_of("x")?
+        restart()
+        match again_of("x")? {
+            .Some(after) => {
+                assert bp.json.as_bool(bp.json.cloned(after.body, "ok")) == .Some(false)
+                assert bp.json.as_bool(bp.json.cloned(after.body, "unknown")) == .Some(true)
+            },
+            .None => assert false,
+        }
+    }
+}
+
+test "an id is one agent's and one text's" {
+    provide { web.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        web.started(env.dir, "bullpen")
+        restart()
+        first_of("x")?
+        say(ID, sent_answer())
+        assert is_other(id_post("tell", "BP-1"), "y")
+        assert is_other(id_post("tell", "BP-2"), "x")
+        assert is_other(id_post("reply", "BP-1"), "x")
+    }
+}
+
+priv fn is_other(post: Post, text: str) -> bool needs { web.Web } {
+    match (try take(ID, post, text)) {
+        .Ok(.Other) => true,
+        _ => false,
+    }
+}
+
+test "one that can't be kept isn't run" {
+    provide { web.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        web.started(env.dir, "bullpen")
+        bp.files.make_dirs("${env.dir}/${FILE}")?
+        restart()
+        let why = match (try take(ID, id_post("tell", "BP-1"), "x")) {
+            .Ok(_) => {
+                assert false
+                ""
+            },
+            .Err(Refused { answer }) => bp.json.s(answer.body, "error").to_owned(),
+        }
+        assert why.ends_with("nothing was sent")
+        match again_of("x")? {
+            .Some(a) => assert a.status == 500,
+            .None => assert false,
+        }
+    }
+}
+
+test "one after a line cut short is kept" {
+    provide { web.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        web.started(env.dir, "bullpen")
+        let path = "${env.dir}/${FILE}"
+        restart()
+        torn(path)?
+        first_of("x")?
+        torn(path)?
+        say(ID, sent_answer())
+        restart()
+        assert again_of("x")? == .Some(sent_answer())
+        torn(path)?
+        restart()
+        assert again_of("x")? == .Some(sent_answer())
+    }
+}
+
+test "the old and what can't be read are dropped" {
+    let old = bp.json.compact_obj([
+        bp.json.of("id", .Str("old-old-old")),
+        bp.json.of("of", .Str("x")),
+        bp.json.of("at", .Int(1)),
+    ])
+    let end = ended_line("old-old-old", sent_answer())
+    let new = bp.json.compact_obj([
+        bp.json.of("id", bp.json.text(ID)),
+        bp.json.of("of", .Str("x")),
+        bp.json.of("at", .Int(KEPT)),
+    ])
+    let text = "$old\n$end\n$new\nhalf a li\n${ended_line(ID, sent_answer())}\n"
+    let (kept, lines) = read(text, KEPT + 2)
+    assert kept.len() == 1
+    match kept.lookup(ID) {
+        .Some(k) => assert k.ended == .Some(sent_answer()),
+        .None => assert false,
+    }
+    assert lines == "$new\n${ended_line(ID, sent_answer())}\n"
+}
+
+test "an id is letters digits and hyphens" {
+    let p = try Post.new("tell", "proj", "BP-1", [bp.json.of("text", .Str("x"))])
+    match p {
+        .Ok(p) => assert p.id is .None,
+        .Err(_) => assert false,
+    }
+    let wrongs: Vec<bp.json.Value> = [
+        .Str("short"),
+        .Str("a b c d e f g"),
+        .Str(std.text.repeat("x", 65)),
+        .Int(7),
+    ]
+    for i in 0..wrongs.len() {
+        let body = [bp.json.of("send", wrongs[i].clone())]
+        match (try Post.new("tell", "proj", "BP-1", body)) {
+            .Ok(_) => assert false,
+            .Err(_) => (),
+        }
+    }
+}
+
+test "the log has what came of it and no words" {
+    provide { web.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        web.started(env.dir, "bullpen")
+        restart()
+        let p = id_post("tell", "BP-1")
+        let answers: Vec<Answer> = [
+            sent_answer(),
+            Answer {
+                status: 200,
+                body: [
+                    bp.json.of("ok", .Bool(true)),
+                    bp.json.of("said", bp.json.text("something is half-typed")),
+                ],
+            },
+            Answer.refused(409, "busy"),
+            Answer.unknown("x"),
+        ]
+        for i in 0..answers.len() {
+            note_answer(p, answers[i])
+        }
+        note(p, "again")
+        let log = bp.files.read("${env.dir}/web.log")? ?? ""
+        let words: Vec<str> = []
+        for l in bp.rs.lines(log) {
+            match (try std.text.split_once(l, " ")) {
+                .Ok(pair) => words.push(pair.after.clone()),
+                .Err(_) => assert false,
+            }
+        }
+        let want: Vec<str> = [
+            "tell proj/BP-1 0b3c1e9a: sent",
+            "tell proj/BP-1 0b3c1e9a: waits",
+            "tell proj/BP-1 0b3c1e9a: refused",
+            "tell proj/BP-1 0b3c1e9a: unknown",
+            "tell proj/BP-1 0b3c1e9a: again",
+        ]
+        assert words == want
+    }
+}
