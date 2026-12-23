@@ -1,0 +1,250 @@
+namespace web.mission.stats
+
+priv fn val_at(v: bp.json.Value, key: str) -> bp.json.Value {
+    match bp.json.in_(v, key) {
+        .Some(x) => x.to_owned(),
+        .None => .Null,
+    }
+}
+
+priv fn at_idx(v: bp.json.Value, i: u64) -> bp.json.Value {
+    match v {
+        .List(items) => if i < items.len() { items[i].clone() } else { .Null },
+        _ => .Null,
+    }
+}
+
+priv fn data(text: str) -> bp.json.Value {
+    bp.json.parse(text) ?? { assert false; .Null }
+}
+
+priv fn at(text: str) -> bp.timeutil.Stamp needs { bp.Sys } {
+    bp.timeutil.parse(text) ?? { assert false; bp.timeutil.now() }
+}
+
+const DAYS7: [str; 7] = [
+    "2026-11-27",
+    "2026-11-28",
+    "2026-11-29",
+    "2026-11-30",
+    "2026-12-01",
+    "2026-12-02",
+    "2026-12-03",
+]
+
+priv fn days() -> Vec<str> {
+    let out: Vec<str> = []
+    for d in DAYS7 { out.push(d.clone()) }
+    out
+}
+
+test "the fleet has a bar a day its median its shares and each repositorys own" {
+    provide { bp.Testing } {
+        let tally = data(r#"{
+  "count": 2, "with_timeline": 2, "elapsed": {"median": 150},
+  "phases": {"working": {"total": 60}, "rebasing": {"total": 0}, "review_wait": {"total": 0},
+    "review": {"total": 20}, "person": {"total": 20}, "coordinator": {"total": 0},
+    "stalled": {"total": 0}, "queued": {"total": 0}},
+  "trips_back": {"review": 1, "checks": 1},
+  "tasks": [
+    {"id": "BP-1", "outcome": "accepted", "closed": "2026-12-03T10:00:00-06:00", "elapsed": 100, "review_rounds": 1},
+    {"id": "BP-2", "outcome": "branch kept", "closed": "2026-12-01T10:00:00-06:00", "elapsed": 200, "review_rounds": 2}
+  ]
+}"#)
+        let orchard = data(r#"{
+  "count": 1, "with_timeline": 0, "elapsed": {"median": 600},
+  "phases": {"working": {"total": 0}, "rebasing": {"total": 0}, "review_wait": {"total": 0},
+    "review": {"total": 0}, "person": {"total": 0}, "coordinator": {"total": 0},
+    "stalled": {"total": 0}, "queued": {"total": 0}},
+  "trips_back": {},
+  "tasks": [
+    {"id": "BP-9", "outcome": "dropped", "closed": "2026-12-03T11:00:00-06:00", "elapsed": 600, "review_rounds": null}
+  ]
+}"#)
+        let each: Vec<(str, bp.json.Value)> = [("tally", tally), ("orchard", orchard)]
+        let f = fleet(each, days())
+        assert at_idx(val_at(f, "days"), 6) == .Dict([
+            bp.json.of("day", .Str("2026-12-03")),
+            bp.json.of("accepted", .Int(1)),
+            bp.json.of("closed", .Int(0)),
+            bp.json.of("dropped", .Int(1)),
+        ])
+        assert at_idx(val_at(f, "days"), 4) == .Dict([
+            bp.json.of("day", .Str("2026-12-01")),
+            bp.json.of("accepted", .Int(0)),
+            bp.json.of("closed", .Int(1)),
+            bp.json.of("dropped", .Int(0)),
+        ])
+        assert (val_at(f, "count"), val_at(f, "median")) == (.Int(3), .Int(200))
+        assert val_at(f, "shares") == .Dict([
+            bp.json.of("working", .Int(60)),
+            bp.json.of("review", .Int(20)),
+            bp.json.of("person", .Int(20)),
+            bp.json.of("coordinator", .Int(0)),
+            bp.json.of("stalled", .Int(0)),
+            bp.json.of("queued", .Int(0)),
+        ])
+        assert (val_at(f, "rounds_per_task"), val_at(f, "trips_per_task")) == (.Float(1.5), .Float(1.0))
+        assert val_at(f, "repos") == .List([
+            .Dict([
+                bp.json.of("repo", .Str("tally")),
+                bp.json.of("count", .Int(2)),
+                bp.json.of("median", .Int(150)),
+            ]),
+            .Dict([
+                bp.json.of("repo", .Str("orchard")),
+                bp.json.of("count", .Int(1)),
+                bp.json.of("median", .Int(600)),
+            ]),
+        ])
+    }
+}
+
+test "a repository whose stats fail says why and counts nothing" {
+    provide { bp.Testing } {
+        let each: Vec<(str, bp.json.Value)> = [
+            ("tally", data(r#"{"error": "BP-9.json doesn't parse"}"#)),
+        ]
+        let f = fleet(each, days())
+        assert val_at(f, "repos") == .List([
+            .Dict([
+                bp.json.of("repo", .Str("tally")),
+                bp.json.of("error", .Str("BP-9.json doesn't parse")),
+            ]),
+        ])
+        assert (val_at(f, "count"), val_at(f, "median"), val_at(f, "trips_per_task")) ==
+            (.Int(0), .Null, .Null)
+    }
+}
+
+priv fn snapshot_for(closed: [str]) -> Vec<bp.json.Field> {
+    let tasks: Vec<bp.json.Value> = []
+    for id in closed {
+        tasks.push(.Dict([
+            bp.json.of("group", .Str("done")),
+            bp.json.of("task", .Dict([
+                bp.json.of("id", bp.json.text(id)),
+                bp.json.of("status", .Str("done")),
+            ])),
+        ]))
+    }
+    [
+        bp.json.of("repos", .List([
+            .Dict([
+                bp.json.of("name", .Str("tally")),
+                bp.json.of("dir", .Str("/s/tally")),
+                bp.json.of("root", .Str("/r/tally")),
+                bp.json.of("tasks", .List(tasks)),
+            ]),
+        ])),
+    ]
+}
+
+priv fn record(root: view str, since: view str) -> Result<bp.json.Value, str> needs { bp.Sys } {
+    let old = bp.Mem.get("stats.test.ran") ?? .List([])
+    let items: Vec<bp.json.Value> = match move old {
+        .List(xs) => xs.clone(),
+        _ => [],
+    }
+    items.push(.Dict([
+        bp.json.of("root", bp.json.text(root)),
+        bp.json.of("since", bp.json.text(since)),
+    ]))
+    let _ = bp.Mem.swap("stats.test.ran", .Some(.List(items)))
+    .Ok(.Dict([bp.json.of("count", .Int(0)), bp.json.of("tasks", .List([]))]))
+}
+
+priv fn runs() -> Vec<(str, str)> needs { bp.Sys } {
+    let out: Vec<(str, str)> = []
+    if bp.Mem.get("stats.test.ran") is .Some(.List(items)) {
+        for i in 0..items.len() {
+            if items[i] is .Dict(o) {
+                out.push((bp.json.s(o, "root").to_owned(), bp.json.s(o, "since").to_owned()))
+            }
+        }
+    }
+    out
+}
+
+test "stats are run again only when a task closes there or the day changes" {
+    provide { web.Testing } {
+        let _ = bp.Mem.swap("stats.test.ran", .Some(.List([])))
+        let st = Stats {}
+        let today = at("2026-12-03T12:00:00")
+        panel_with(mut st, snapshot_for(["BP-1"]), today, { root, since => record(root, since) })
+        panel_with(mut st, snapshot_for(["BP-1"]), today, { root, since => record(root, since) })
+        let r = runs()
+        assert r.len() == 1 && r[0].0 == "/r/tally" && r[0].1 == "2026-11-27"
+        panel_with(mut st, snapshot_for(["BP-1", "BP-2"]), today, { root, since => record(root, since) })
+        let tomorrow = at("2026-12-04T12:00:00")
+        panel_with(mut st, snapshot_for(["BP-1", "BP-2"]), tomorrow, { root, since => record(root, since) })
+        let r = runs()
+        assert r.len() == 3
+        assert r[2].1 == "2026-11-28"
+    }
+}
+
+priv fn fails_first(key: str, said: str) -> Result<bp.json.Value, str> needs { bp.Sys } {
+    let n = bp.Mem.count(key) + 1
+    if n == 1 { return .Err("$said") }
+    .Ok(.Dict([bp.json.of("count", .Int(0)), bp.json.of("tasks", .List([]))]))
+}
+
+priv fn count(key: str) -> i64 needs { bp.Sys } {
+    match bp.Mem.get(key) {
+        .Some(.Int(n)) => n,
+        _ => 0,
+    }
+}
+
+priv fn broken_snap(broken: [str]) -> Vec<bp.json.Field> {
+    let list: Vec<bp.json.Value> = []
+    for b in broken { list.push(bp.json.text(b)) }
+    [
+        bp.json.of("repos", .List([
+            .Dict([
+                bp.json.of("name", .Str("tally")),
+                bp.json.of("dir", .Str("/s/tally")),
+                bp.json.of("root", .Str("/r/tally")),
+                bp.json.of("tasks", .List([])),
+                bp.json.of("broken", .List(list)),
+            ]),
+        ])),
+    ]
+}
+
+test "a failed run isnt kept past a short wait nor once its broken files change" {
+    provide { web.Testing } {
+        let today = at("2026-12-03T12:00:00")
+        let _ = bp.Mem.swap("stats.test.fail1", .Some(.Int(0)))
+        let st = Stats {}
+        let p = panel_with(mut st, broken_snap(["BP-9.json"]), today, {
+            _, _ => fails_first("stats.test.fail1", "BP-9.json doesn't parse")
+        })
+        assert val_at(at_idx(val_at(p, "repos"), 0), "error") == .Str("BP-9.json doesn't parse")
+        panel_with(mut st, broken_snap(["BP-9.json"]), today, {
+            _, _ => fails_first("stats.test.fail1", "BP-9.json doesn't parse")
+        })
+        assert count("stats.test.fail1") == 1
+        let p = panel_with(mut st, broken_snap([]), today, {
+            _, _ => fails_first("stats.test.fail1", "BP-9.json doesn't parse")
+        })
+        assert count("stats.test.fail1") == 2
+        assert val_at(at_idx(val_at(p, "repos"), 0), "count") == .Int(0)
+
+        let _ = bp.Mem.swap("stats.test.fail2", .Some(.Int(0)))
+        let st = Stats { retry: 0 }
+        panel_with(mut st, broken_snap([]), today, {
+            _, _ => fails_first("stats.test.fail2", "bin/bullpen is being rebuilt")
+        })
+        let p = panel_with(mut st, broken_snap([]), today, {
+            _, _ => fails_first("stats.test.fail2", "bin/bullpen is being rebuilt")
+        })
+        assert count("stats.test.fail2") == 2
+        assert val_at(at_idx(val_at(p, "repos"), 0), "count") == .Int(0)
+        panel_with(mut st, broken_snap([]), today, {
+            _, _ => fails_first("stats.test.fail2", "bin/bullpen is being rebuilt")
+        })
+        assert count("stats.test.fail2") == 2
+    }
+}
