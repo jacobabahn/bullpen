@@ -5,6 +5,28 @@
 /// left running and its last reply. It has no transcript file.
 namespace cmd.stop_hook.opencode
 
-pub fn is_input(input: [bp.json.Field]) -> bool { bp.todo("stop_hook.opencode.is_input") }
+pub fn is_input(input: [bp.json.Field]) -> bool {
+    bp.json.s(input, "agent") == "opencode"
+}
 
-pub fn as_claudes(input: [bp.json.Field]) -> Vec<bp.json.Field> { bp.todo("stop_hook.opencode.as_claudes") }
+pub fn as_claudes(input: [bp.json.Field]) -> Vec<bp.json.Field> {
+    let jobs: Vec<bp.json.Value> = []
+    if bp.json.list(input, "background") is .Some(items) {
+        for b in items {
+            if b is .Dict(o) {
+                jobs.push(.Dict([
+                    bp.json.of("type", .Str(bp.json.s(o, "kind").to_owned())),
+                    bp.json.of("status", .Str("running")),
+                    bp.json.of("command", .Str(bp.json.s(o, "command").to_owned())),
+                    bp.json.of("description", .Str(bp.json.s(o, "description").to_owned())),
+                ]))
+            }
+        }
+    }
+    [
+        bp.json.of("session_id", .Str(bp.json.s(input, "sessionID").to_owned())),
+        bp.json.of("transcript_path", .Str("")),
+        bp.json.of("last_assistant_message", .Str(bp.json.s(input, "said").to_owned())),
+        bp.json.of("background_tasks", .List(jobs)),
+    ]
+}

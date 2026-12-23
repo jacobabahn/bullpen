@@ -1,0 +1,84 @@
+namespace cmd.stop_hook
+
+const CMD: str = "/b/bin/bullpen _worker_stop /s/turns/BP-1.json 2>/dev/null || true"
+
+priv fn obj(move v: bp.json.Value) -> Vec<bp.json.Field> {
+    match move v {
+        .Dict(o) => o,
+        _ => [],
+    }
+}
+
+test "put_adds_one_stop_entry_and_leaves_the_rest" {
+    let theirs: bp.json.Value = .Dict([bp.json.of("hooks", .List([
+        .Dict([bp.json.of("type", .Str("command")), bp.json.of("command", .Str("say done"))]),
+    ]))])
+    let st = obj(.Dict([
+        bp.json.of("permissions", .Dict([bp.json.of("allow", .List([]))])),
+        bp.json.of("hooks", .Dict([bp.json.of("Stop", .List([theirs.clone()]))])),
+    ]))
+    assert put(mut st, CMD)
+    match bp.json.list(bp.json.obj(st, "hooks"), "Stop") {
+        .Some(items) => {
+            assert items[0] == theirs
+            assert items[1] == .Dict([bp.json.of("hooks", .List([.Dict([
+                bp.json.of("type", .Str("command")),
+                bp.json.of("command", .Str(CMD.clone())),
+                bp.json.of("timeout", .Int(10)),
+            ])]))])
+        },
+        .None => assert false,
+    }
+    assert has(st, CMD)
+    assert !put(mut st, CMD)
+    let other = "/c/bin/bullpen _worker_stop /s/turns/BP-1.json 2>/dev/null || true"
+    assert !has(st, other)
+    assert put(mut st, other)
+    match bp.json.list(bp.json.obj(st, "hooks"), "Stop") {
+        .Some(items) => assert items.len() == 2,
+        .None => assert false,
+    }
+    assert has(st, other)
+}
+
+test "put_keeps_one_of_two_and_leaves_a_shape_it_doesnt_know" {
+    let mine: bp.json.Value = .Dict([
+        bp.json.of("type", .Str("command")),
+        bp.json.of("command", .Str(CMD.clone())),
+        bp.json.of("timeout", .Int(10)),
+    ])
+    let st = obj(.Dict([bp.json.of("hooks", .Dict([bp.json.of("Stop", .List([
+        .Dict([bp.json.of("hooks", .List([mine.clone()]))]),
+        .Dict([bp.json.of("hooks", .List([mine.clone()]))]),
+    ]))]))]))
+    assert put(mut st, CMD)
+    assert bp.json.cloned(bp.json.obj(st, "hooks"), "Stop") == .List([
+        .Dict([bp.json.of("hooks", .List([mine]))]),
+    ])
+    let odd = obj(.Dict([bp.json.of("hooks", .Str("nope"))]))
+    assert !put(mut odd, CMD)
+    assert bp.json.cloned(odd, "hooks") == .Str("nope")
+}
+
+test "the_command_never_fails_the_turn" {
+    assert CMD.ends_with("|| true")
+    assert ours(.Dict([bp.json.of("command", .Str(CMD.clone()))]))
+    assert !ours(.Dict([bp.json.of("command", .Str("/b/bin/bullpen news --wake"))]))
+}
+
+test "a_worker_is_denied_the_tools_that_schedule_a_wake_up_once" {
+    let settings = obj(.Dict([bp.json.of("permissions", .Dict([bp.json.of("deny", .List([
+        .Str("Bash(rm:*)"),
+        .Str("CronCreate"),
+    ]))]))]))
+    assert deny_wake_ups(mut settings)
+    assert bp.json.cloned(bp.json.obj(settings, "permissions"), "deny") == .List([
+        .Str("Bash(rm:*)"),
+        .Str("CronCreate"),
+        .Str("ScheduleWakeup"),
+    ])
+    assert !deny_wake_ups(mut settings)
+    let odd = obj(.Dict([bp.json.of("permissions", .Str("none"))]))
+    assert !deny_wake_ups(mut odd)
+    assert bp.json.cloned(odd, "permissions") == .Str("none")
+}

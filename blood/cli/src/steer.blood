@@ -3,11 +3,21 @@
 /// is. Their flags, and what they print. Pressing it is the host's (host/steer.blood).
 namespace cmd.steer
 
-pub fn now_flag() -> cmd.args.Arg { bp.todo("steer.now_flag") }
+pub fn now_flag() -> cmd.args.Arg {
+    let help = "have it take the message in now, if it's working: that cuts short what it writes or reads "
+    help.push("(a command goes on in the background)")
+    cmd.args.flag("--now", help)
+}
 
-pub fn queued_flag() -> cmd.args.Arg { bp.todo("steer.queued_flag") }
+pub fn queued_flag() -> cmd.args.Arg {
+    cmd.args.flag("--queued", "with --now: type nothing, the message is queued in its pane already")
+}
 
-pub fn others_flag() -> cmd.args.Arg { bp.todo("steer.others_flag") }
+pub fn others_flag() -> cmd.args.Arg {
+    let help = "with --now: up to N other messages queued there may go with it "
+    help.push("(they all go at once; default: none)")
+    cmd.args.value("--others", "N", help)
+}
 
 /// What --now and the flags with it ask for.
 @derive(Copy)
@@ -17,15 +27,55 @@ pub struct Steer {
     pub others: u64 = 0
 }
 
-pub fn asked(a: cmd.args.Args) -> Steer fails { bp.Fail } { bp.todo("steer.asked") }
+pub fn asked(a: cmd.args.Args) -> Steer fails { bp.Fail } {
+    let now = a.flag("--now")
+    let queued = a.flag("--queued")
+    let others: u64 = 0
+    if a.opt("--others") is .Some(v) {
+        let parsed: Option<u64> = try std.num.parse_u64(v)
+        if parsed is .Some(n) {
+            others = n
+        } else {
+            fail bp.said("--others is a number: how many other queued messages may go too")
+        }
+    }
+    if !now && (queued || a.opt("--others") is .Some(_)) {
+        fail bp.said("--queued and --others go with --now")
+    }
+    Steer { now, queued, others }
+}
 
 /// Send now the words queued in the agent's pane already; what to print.
 pub fn send_queued(agent: cmd.host.Agent, words: str, to: str, st: Steer) -> str needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("steer.send_queued")
+    let ask = cmd.host.steer.Ask { words: words.clone(), others: st.others, fresh: false }
+    match agent.send_now(ask)? {
+        .Taken => "sent to $to now",
+        .NotQueued(.Some(why)) => fail bp.said(
+            "$to's pane doesn't show that as queued, so nothing was pressed: $why",
+        ),
+        .NotQueued(.None) => fail bp.said(
+            "$to's pane doesn't show that as queued (it may have been taken in, or taken back): nothing was pressed",
+        ),
+        .Left { why, pressed: false } => fail bp.said("not sent now, so it's still queued for $to: $why"),
+        .Left { why, .. } => "queued for $to: $why",
+    }
 }
 
 /// The words were just typed and it's done (verb: "sent", "typed"): with --now, send them
 /// now; what to print. Never fails: they were typed, and a failure reads as if they weren't.
 pub fn typed(agent: cmd.host.Agent, words: str, verb: str, to: str, st: Steer) -> str needs { bp.Sys } {
-    bp.todo("steer.typed")
+    if !st.now {
+        return "$verb to $to"
+    }
+    let ask = cmd.host.steer.Ask { words: words.clone(), others: st.others, fresh: true }
+    let sent = try agent.send_now(ask)
+    match sent {
+        .Ok(.Taken) => "$verb to $to, and taken in now",
+        .Ok(.NotQueued(.None)) => "$verb to $to",
+        .Ok(.NotQueued(.Some(why))) =>
+            "$verb to $to, and whether it's queued there isn't known: $why",
+        .Ok(.Left { why, pressed: false }) => "queued for $to, not sent now: $why",
+        .Ok(.Left { why, .. }) => "queued for $to: $why",
+        .Err(e) => "$verb to $to, but whether it was taken in now isn't known: $e",
+    }
 }

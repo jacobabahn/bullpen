@@ -13,46 +13,258 @@
 /// the worker's turns only (whose.blood).
 namespace cmd.stop_hook.turn
 
+/// The most of the worker's last reply the record keeps: its end.
+pub const SAID_MAX: u64 = 2000
+/// The most of its input the hook reads.
+const INPUT_MAX: u64 = 4 << 20
+/// How long the question in a triage line may be.
+const QUESTION_MAX: u64 = 160
+
 /// `_worker_stop RECORD` (the worker's Stop hook): write the turn record from the hook's
 /// input, when the turn was the worker's. Fast, starts nothing, and exits 0 whatever happens: it must never block
 /// or fail the worker's turn.
 pub fn cmd_worker_stop(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("stop_hook.turn.cmd_worker_stop")
+    if argv.len() == 0 { return 0 }
+    let record_at = argv[0]
+    let data = std.bytes.Bytes.new()
+    let left: u64 = INPUT_MAX
+    while left > 0 {
+        let got = try { std.sys.Stdio.read_in_max(mut data, left)? }
+        match got {
+            .Ok(n) => {
+                if n == 0 { break }
+                left = left.saturating_sub(n)
+            },
+            .Err(_) => break,
+        }
+    }
+    let input: str = try { std.text.from_utf8_slice(data.view_of())? } catch { _ => "" }
+    let parsed = try { bp.json.parse(input)? }
+    match move parsed {
+        .Ok(.Dict(said)) => {
+            let fields: Vec<bp.json.Field> = if cmd.stop_hook.opencode.is_input(said) {
+                cmd.stop_hook.opencode.as_claudes(said)
+            } else {
+                said
+            }
+            if cmd.stop_hook.agy.is_input(fields) {
+                cmd.agy_resume.tell_rex(fields)
+            }
+            // the reviewer runs this hook too: its turn moves only its review's `chat`
+            if cmd.stop_hook.whose.settle(record_at, fields) is .Some(who) && who.writes_record() {
+                let rec = record(fields)
+                let _ = try bp.json.write_obj(record_at, rec)
+            }
+        },
+        _ => (),
+    }
+    0
 }
 
-pub fn record(input: [bp.json.Field]) -> Vec<bp.json.Field> needs { bp.Sys } { bp.todo("stop_hook.turn.record") }
+pub fn record(input: [bp.json.Field]) -> Vec<bp.json.Field> needs { bp.Sys } {
+    if cmd.stop_hook.agy.is_input(input) {
+        return cmd.stop_hook.agy.record(input)
+    }
+    let jobs: Vec<bp.json.Value> = []
+    if bp.json.list(input, "background_tasks") is .Some(items) {
+        for j in items {
+            if j is .Dict(o) {
+                let status_ok = match bp.json.at(o, "status") {
+                    .Some(.Str(st)) => st == "running",
+                    _ => true,
+                }
+                let shell = false
+                if bp.json.at(o, "type") is .Some(.Str(kind)) {
+                    if kind == "shell" { shell = true }
+                }
+                if status_ok && shell {
+                    jobs.push(.Dict([
+                        bp.json.of("command", .Str(bp.json.s(o, "command").to_owned())),
+                        bp.json.of("description", .Str(bp.json.s(o, "description").to_owned())),
+                    ]))
+                }
+            }
+        }
+    }
+    let said = bp.json.s(input, "last_assistant_message")
+    let n = std.text.char_count(said)
+    let skip = n.saturating_sub(SAID_MAX)
+    let at: u64 = 0
+    let left = skip
+    while left > 0 {
+        at += std.text.decode_char(said, at).len
+        left -= 1
+    }
+    let kept: str = said[at..].clone()
+    entry(bp.json.s(input, "session_id"), bp.json.s(input, "transcript_path"), jobs, kept)
+}
 
-pub fn entry(session: str, transcript: str, jobs: [bp.json.Value], said: str) -> Vec<bp.json.Field> needs { bp.Sys } {
-    bp.todo("stop_hook.turn.entry")
+pub fn entry(
+    session: str,
+    transcript: str,
+    jobs: [bp.json.Value],
+    said: str,
+) -> Vec<bp.json.Field> needs { bp.Sys } {
+    [
+        bp.json.of("at", .Str(bp.timeutil.iso_now_micro())),
+        bp.json.of("session", bp.json.text(session)),
+        bp.json.of("transcript", bp.json.text(transcript)),
+        bp.json.of("jobs", .List(jobs.to_vec())),
+        bp.json.of("said", bp.json.text(said)),
+    ]
 }
 
 /// The task's turn record, if the hook wrote it in the turn that just ended: not before
 /// the turn began (`turn_at`, set when its first working event came).
 pub fn this_turn(repo: bp.repo.Repo, t: [bp.json.Field]) -> Option<Vec<bp.json.Field>> needs { bp.Sys } {
-    bp.todo("stop_hook.turn.this_turn")
+    let began: view str = match bp.json.at(t, "turn_at") {
+        .Some(.Str(b)) => b,
+        _ => return .None,
+    }
+    let got = try { bp.json.read_obj(cmd.stop_hook.record_path(repo, bp.json.s(t, "id")))? }
+    let rec: Vec<bp.json.Field> = match got {
+        .Ok(.Some(r)) => r,
+        _ => return .None,
+    }
+    let at: view str = match bp.json.at(rec, "at") {
+        .Some(.Str(a)) => a,
+        _ => return .None,
+    }
+    let since_rec = bp.timeutil.seconds_since(at, .None)
+    let since_began = bp.timeutil.seconds_since(began, .None)
+    if since_rec <= since_began { .Some(rec) } else { .None }
 }
 
 /// The record's running jobs, in words: "`cargo test`", "`cargo test` and 1 more". None
 /// with none.
-pub fn jobs_phrase(rec: [bp.json.Field]) -> Option<str> { bp.todo("stop_hook.turn.jobs_phrase") }
+pub fn jobs_phrase(rec: [bp.json.Field]) -> Option<str> {
+    let jobs = bp.json.list(rec, "jobs") ?? { return .None }
+    if jobs.is_empty() { return .None }
+    let first = match jobs[0] {
+        .Dict(o) => o,
+        _ => return .None,
+    }
+    let name = one_line(bp.json.s(first, "command"))
+    if name.is_empty() { name = one_line(bp.json.s(first, "description")) }
+    if name.is_empty() { name = "a background job" }
+    let n = jobs.len() - 1
+    let more: str = if n == 0 { "" } else { " and $n more" }
+    let out = bp.task.clip(name, 60)
+    out.push(more)
+    .Some(out)
+}
 
 /// Start waiting on its job: the task's `job`, from the record (else unnamed, when only
 /// the screen says a shell runs). A wait already begun keeps its start.
 pub fn wait_on_job(mut t: Vec<bp.json.Field>, rec: Option<Vec<bp.json.Field>>) needs { bp.Sys } {
-    bp.todo("stop_hook.turn.wait_on_job")
+    let since: bp.json.Value = {
+        let job = bp.json.obj(t, "job")
+        match bp.json.at(job, "since") {
+            .Some(v) => v.to_owned(),
+            .None => .Str(bp.timeutil.iso_now()),
+        }
+    }
+    let what: Option<str> = match rec {
+        .Some(r) => jobs_phrase(r),
+        .None => .None,
+    }
+    bp.json.set(mut t, "job", .Dict([
+        bp.json.of("what", bp.json.opt(what)),
+        bp.json.of("since", since),
+    ]))
 }
 
 /// What the task waits on, in words, if it waits on its job.
-pub fn job_what(t: [bp.json.Field]) -> Option<str> { bp.todo("stop_hook.turn.job_what") }
+pub fn job_what(t: [bp.json.Field]) -> Option<str> {
+    if bp.json.at(t, "job") is .Some(.Dict(_)) {
+        let job = bp.json.obj(t, "job")
+        if bp.json.at(job, "what") is .Some(.Str(w)) {
+            return .Some(w.clone())
+        }
+        return .Some("")
+    }
+    .None
+}
 
 /// Text a worker wrote, fit for one news line: control characters gone, on one line,
 /// backticks as quotes (a command in a line is bullpen's, never the worker's), and double
 /// quotes single (the line quotes it).
-pub fn one_line(text: str) -> str { bp.todo("stop_hook.turn.one_line") }
+pub fn one_line(text: str) -> str {
+    let plain: str = ""
+    let i: u64 = 0
+    while i < text.len() {
+        let d = std.text.decode_char(text, i)
+        let c = d.c
+        if c < 0x20 || (c >= 0x7f && c <= 0x9f) {
+            plain.push(" ")
+        } else if c == '`' || c == '"' || c == 0x201c || c == 0x201d {
+            plain.push("'")
+        } else {
+            plain.push(text[i..i + d.len])
+        }
+        i += d.len
+    }
+    bp.text.squash(plain)
+}
 
 /// The question the worker ended its reply with, if it asked one: the last sentence
 /// ending in `?` among its reply's last lines, clipped to one line.
-pub fn question(said: str) -> Option<str> { bp.todo("stop_hook.turn.question") }
+pub fn question(said: str) -> Option<str> {
+    let cleaned: Vec<view str> = []
+    for l in bp.rs.lines(said) {
+        let t = bp.rs.trim(l)
+        if !t.is_empty() { cleaned.push(t) }
+    }
+    let from = if cleaned.len() > 8 { cleaned.len() - 8 } else { 0 }
+    let at = cleaned.len()
+    let found: Option<view str> = .None
+    while at > from {
+        at -= 1
+        if cleaned[at].contains("?") {
+            found = .Some(cleaned[at])
+            break
+        }
+    }
+    let .Some(raw) = found else { return .None }
+    let head: u64 = 0
+    while head < raw.len() {
+        let b = raw.byte(head)
+        if b == '#' || b == '>' || b == '*' || b == '-' || b == ' ' {
+            head += 1
+        } else {
+            break
+        }
+    }
+    let line: view str = raw[head..]
+    let end = line.rfind("?") ?? { return .None }
+    let before: view str = line[..end]
+    let upto: view str = line[..end + 1]
+    // back to the sentence's start: after the last `. `, `! ` or `? ` before it
+    let start: u64 = 0
+    if (try before.rfind(". ")) is .Ok(i) {
+        if i + 2 > start { start = i + 2 }
+    }
+    if (try before.rfind("! ")) is .Ok(i) {
+        if i + 2 > start { start = i + 2 }
+    }
+    if (try before.rfind("? ")) is .Ok(i) {
+        if i + 2 > start { start = i + 2 }
+    }
+    let rest: view str = upto[start..]
+    let qhead: u64 = 0
+    while qhead < rest.len() {
+        let b = rest.byte(qhead)
+        if b == '*' || b == '_' || b == ' ' { qhead += 1 } else { break }
+    }
+    let qown = one_line(rest[qhead..])
+    let qend = qown.len()
+    while qend > 0 {
+        let b = qown.byte(qend - 1)
+        if b == '*' || b == '_' { qend -= 1 } else { break }
+    }
+    let q: str = qown[..qend].clone()
+    if std.text.char_count(q) > 1 { .Some(bp.task.clip(q, QUESTION_MAX)) } else { .None }
+}
 
 /// The triage line for a worker that ended its turn without `ready`. rec: its turn's
 /// record; shell_min: `check` found it idle this long with a background shell running;
@@ -64,5 +276,32 @@ pub fn ended_line(
     shell_min: Option<i64>,
     job_gone: bool,
 ) -> str {
-    bp.todo("stop_hook.turn.ended_line")
+    let peek = "`bullpen peek $id`"
+    let job: Option<str> = match job_what(t) {
+        .Some(w) => if w.is_empty() { .None } else { .Some(w) },
+        .None => .None,
+    }
+    if shell_min is .Some(m) {
+        if job is .Some(w) {
+            let line = "$id ended its turn without `ready` $m min ago, and still waits on its job ($w): "
+            line.push("read it with $peek")
+            return line
+        }
+        let line = "$id ended its turn without `ready` $m min ago, and a background shell of its own still runs "
+        line.push("(a server, a watch?): read it with $peek")
+        return line
+    }
+    if job_gone {
+        let named: str = match job {
+            .Some(w) => " ($w)",
+            .None => "",
+        }
+        return "$id waited on its job$named, which has ended, but hasn't taken a turn since: read it with $peek"
+    }
+    if rec is .Some(r) {
+        if question(bp.json.s(r, "said")) is .Some(q) {
+            return "$id ended its turn with a question: \"$q\": $peek"
+        }
+    }
+    "$id ended its turn without `ready`: read it with $peek"
 }

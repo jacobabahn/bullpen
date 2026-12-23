@@ -18,16 +18,146 @@ pub enum Agent {
 }
 
 /// Does the task's turn record take this turn? The worker's, and an untold one.
-pub fn Agent.writes_record(a: Agent) -> bool { bp.todo("stop_hook.whose.Agent.writes_record") }
+pub fn Agent.writes_record(a: Agent) -> bool {
+    a != .Reviewer
+}
+
+/// The most of a transcript read for its title: it is among the first records.
+priv const TITLE_WITHIN: u64 = 64 << 10
+
+/// Whose turn of task id (t) the Stop hook's input is, if anyone's here. title: the
+/// transcript's `custom-title`, read only when the session ID doesn't tell.
+pub fn whose(t: [bp.json.Field], id: str, session: str, title: () -> Option<str>) -> Option<Agent> {
+    if !session.is_empty() && session == bp.json.s(t, "chat") {
+        return .Some(.Worker)
+    }
+    if !session.is_empty() && session == bp.json.s(bp.json.obj(t, "review"), "chat") {
+        return .Some(.Reviewer)
+    }
+    match title() {
+        .None => .Some(.Untold),
+        .Some(name) => {
+            if name == "$id review" { return .Some(.Reviewer) }
+            if name.starts_with("$id: ") { return .Some(.Worker) }
+            .None
+        },
+    }
+}
 
 /// The `custom-title` a transcript starts with, if it has one to read.
-pub fn title(transcript: str) -> Option<str> needs { bp.Sys } { bp.todo("stop_hook.whose.title") }
+pub fn title(transcript: str) -> Option<str> needs { bp.Sys } {
+    let bytes_result = try { bp.files.read_part(transcript, 0, TITLE_WITHIN)? }
+    let bytes = match bytes_result {
+        .Ok(b) => b,
+        .Err(_) => return .None,
+    }
+    let head: str = try { std.text.from_utf8_slice(bytes.view_of())? } catch { _ => return .None }
+    for line in bp.rs.lines(head) {
+        if !line.contains("\"custom-title\"") { continue }
+        let parsed = try { bp.json.parse(line)? }
+        if parsed is .Ok(.Dict(r)) && bp.json.at(r, "type") is .Some(.Str(kind)) && kind == "custom-title" {
+            if bp.json.at(r, "customTitle") is .Some(.Str(name)) {
+                return .Some(name.clone())
+            }
+            return .None
+        }
+    }
+    .None
+}
+
+/// The same for an Antigravity conversation, which has no title: by its opening words. One
+/// that opens as no agent of a task's is titled for none.
+priv fn opening_title(transcript: str) -> Option<str> needs { bp.Sys } {
+    let opening = bp.chat.agy.opening(transcript) ?? { return .None }
+    if role_id(opening, "worker") is .Some(id) {
+        return .Some("$id: ")
+    }
+    if role_id(opening, "reviewer") is .Some(id) {
+        return .Some("$id review")
+    }
+    .Some("")
+}
+
+priv fn role_id(opening: str, role: str) -> Option<str> {
+    let prefix = "You are the $role for bullpen task "
+    if !opening.starts_with(prefix) { return .None }
+    let rest: view str = opening[prefix.len()..]
+    let dot = rest.find(".") ?? { return .None }
+    .Some(rest[..dot].clone())
+}
 
 /// Move the agent's `chat` to session, if it is somewhere else. True if the task changed.
-pub fn follow(mut t: Vec<bp.json.Field>, who: Agent, session: str) -> bool { bp.todo("stop_hook.whose.follow") }
+pub fn follow(mut t: Vec<bp.json.Field>, who: Agent, session: str) -> bool {
+    if session.is_empty() {
+        return false
+    }
+    if who == .Worker {
+        if bp.json.s(t, "chat") != session {
+            bp.json.set(mut t, "chat", .Str(session.clone()))
+            return true
+        }
+        return false
+    }
+    if who == .Reviewer {
+        let got = bp.json.take_obj(mut t, "review")
+        match move got {
+            .Some(r) => {
+                if bp.json.s(r, "chat") != session {
+                    bp.json.set(mut r, "chat", .Str(session.clone()))
+                    bp.json.set(mut t, "review", .Dict(r))
+                    return true
+                }
+                bp.json.set(mut t, "review", .Dict(r))
+                return false
+            },
+            .None => return false,
+        }
+    }
+    false
+}
+
+/// The task file beside the turn record (`<state>/turns/BP-3.json`), and its ID.
+priv fn task_file(record: str) -> Option<(str, str)> {
+    let stem = std.path.OsPath.from_str(record).file_stem() ?? { return .None }
+    let id: str = try { std.text.from_utf8_slice(stem)? } catch { _ => return .None }
+    let up = std.path.parent(record) ?? { return .None }
+    let dir = std.path.parent(up) ?? { return .None }
+    .Some((std.path.join(std.path.join(dir, "tasks"), "$id.json"), id))
+}
 
 /// For the hook: whose turn the input is, moving that agent's `chat` in the task's file
 /// when its session moved. A task bullpen can't read leaves it untold.
 pub fn settle(record: str, input: [bp.json.Field]) -> Option<Agent> needs { bp.Sys } {
-    bp.todo("stop_hook.whose.settle")
+    let .Some((path, id)) = task_file(record) else {
+        return .Some(.Untold)
+    }
+    let got = try { bp.json.read_obj(path)? }
+    let t = match got {
+        .Ok(.Some(t)) => t,
+        _ => return .Some(.Untold),
+    }
+    let antigravity = cmd.stop_hook.agy.is_input(input)
+    let session: view str = if antigravity {
+        bp.json.s(input, "conversationId")
+    } else {
+        bp.json.s(input, "session_id")
+    }
+    let transcript: view str = if antigravity {
+        bp.json.s(input, "transcriptPath")
+    } else {
+        bp.json.s(input, "transcript_path")
+    }
+    let who = whose(t, id, session, { =>
+        if transcript.is_empty() {
+            .None
+        } else if antigravity {
+            opening_title(transcript)
+        } else {
+            title(transcript)
+        }
+    })?
+    if follow(mut t, who, session) {
+        let _ = try bp.json.write_obj(path, t)
+    }
+    .Some(who)
 }

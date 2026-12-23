@@ -3,8 +3,113 @@
 /// (`fullyIdle` says only that there are some).
 namespace cmd.stop_hook.agy
 
+/// The most of a transcript's end that is read.
+pub const TAIL: u64 = 256 << 10
+const RUNNING: str = "running as a background task with task id: "
+const COMMAND: str = "Task Description: "
+
 /// Is this a Stop hook's input from Antigravity?
-pub fn is_input(input: [bp.json.Field]) -> bool { bp.todo("stop_hook.agy.is_input") }
+pub fn is_input(input: [bp.json.Field]) -> bool {
+    bp.json.has(input, "conversationId")
+}
 
 /// The record for it.
-pub fn record(input: [bp.json.Field]) -> Vec<bp.json.Field> needs { bp.Sys } { bp.todo("stop_hook.agy.record") }
+pub fn record(input: [bp.json.Field]) -> Vec<bp.json.Field> needs { bp.Sys } {
+    let transcript = bp.json.s(input, "transcriptPath")
+    let (said, jobs) = read(tail(transcript) ?? "")
+    if !(bp.json.at(input, "fullyIdle") is .Some(.Bool(false))) {
+        jobs.clear()
+    } else if jobs.is_empty() {
+        jobs.push(("", "a background task"))
+    }
+    let out_jobs: Vec<bp.json.Value> = []
+    for j in move jobs {
+        out_jobs.push(.Dict([
+            bp.json.of("command", .Str(j.1)),
+            bp.json.of("description", .Str("")),
+        ]))
+    }
+    let n = std.text.char_count(said)
+    let skip = n.saturating_sub(cmd.stop_hook.turn.SAID_MAX)
+    let at: u64 = 0
+    let left = skip
+    while left > 0 {
+        at += std.text.decode_char(said, at).len
+        left -= 1
+    }
+    let kept: str = said[at..].clone()
+    cmd.stop_hook.turn.entry(bp.json.s(input, "conversationId"), transcript, out_jobs, kept)
+}
+
+/// The whole lines at a file's end.
+priv fn tail(path: str) -> Option<str> needs { bp.Sys } {
+    let size = bp.files.size(path) ?? { return .None }
+    let from = size.saturating_sub(TAIL)
+    let bytes_result = try { bp.files.read_part(path, from, from + TAIL)? }
+    let bytes = match bytes_result {
+        .Ok(b) => b,
+        .Err(_) => return .None,
+    }
+    let text = bp.rs.lossy(bytes.view_of())
+    if from == 0 { return .Some(text) }
+    let nl = text.find("\n") ?? { return .Some("") }
+    .Some(text[nl + 1..].clone())
+}
+
+/// The last thing said, and the tasks (ID and command) that were started and not heard of since.
+priv fn read(lines: str) -> (str, Vec<(str, str)>) {
+    let said: str = ""
+    let jobs: Vec<(str, str)> = []
+    for line in bp.rs.lines(lines) {
+        let parsed = try { bp.json.parse(line)? }
+        if parsed is .Ok(.Dict(step)) {
+            let text = bp.json.s(step, "content")
+            match bp.json.s(step, "type") {
+                "PLANNER_RESPONSE" => {
+                    if !bp.rs.trim(text).is_empty() {
+                        said = text.to_owned()
+                    }
+                },
+                "GENERIC" => {
+                    if bp.json.s(step, "status") == "RUNNING" {
+                        if started(text) is .Some(pair) {
+                            jobs.push(pair)
+                        }
+                    }
+                },
+                "SYSTEM_MESSAGE" => {
+                    let kept: Vec<(str, str)> = []
+                    for j in move jobs {
+                        if !over(text, j.0) { kept.push(j) }
+                    }
+                    jobs = kept
+                },
+                _ => (),
+            }
+        }
+    }
+    (said, jobs)
+}
+
+priv fn started(text: str) -> Option<(str, str)> {
+    let at = text.find(RUNNING) ?? { return .None }
+    let after: view str = text[at + RUNNING.len()..]
+    let first = bp.rs.lines(after)
+    if first.is_empty() { return .None }
+    let id: str = bp.rs.trim(first[0]).to_owned()
+    let command: view str = ""
+    for l in bp.rs.lines(text) {
+        if l.starts_with(COMMAND) {
+            command = bp.rs.trim(l[COMMAND.len()..])
+            break
+        }
+    }
+    .Some((id, command.to_owned()))
+}
+
+priv fn over(text: str, id: str) -> bool {
+    let sep = "Task id \"$id\" "
+    let at = text.find(sep) ?? { return false }
+    let after: view str = text[at + sep.len()..]
+    after.starts_with("finished") || after.starts_with("was canceled")
+}
