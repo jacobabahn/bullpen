@@ -1,0 +1,69 @@
+namespace cmd.check
+
+priv fn agent(state: str, kind: str, age: Option<f64>) -> cmd.host.State {
+    cmd.host.State { state: state.clone(), kind: kind.clone(), msg: "", age }
+}
+
+priv fn task(id: str, status: str) -> Vec<bp.json.Field> {
+    [bp.json.of("id", .Str(id.clone())), bp.json.of("status", .Str(status.clone()))]
+}
+
+priv fn fix(d: Option<Drift>) -> str { if d is .Some(d) { d.fix.clone() } else { "none" } }
+
+priv fn line(d: Option<Drift>) -> str { if d is .Some(d) { d.line.clone() } else { "none" } }
+
+test "needs_label is the prompt kind or the why in a few words" {
+    assert needs_label(.Some(.Str("Needs you (permission): run x"))) == "permission"
+    assert needs_label(.Some(.Str("Reviewer needs you (plan): ok?"))) == "plan"
+    assert needs_label(.Some(.Str("Failed: it broke"))) == "failed: it broke"
+    assert needs_label(.None) == "waiting"
+    let long: str = "Failed: "
+    for _ in 0..80 { long.push("x") }
+    assert std.text.len(needs_label(.Some(.Str(long)))) == 60
+}
+
+test "a shell counts once it has run past the limit" {
+    assert shell_minutes(agent("shell", "", .Some(1200.0)), 15.0) == .Some(20)
+    assert shell_minutes(agent("shell", "", .Some(600.0)), 15.0) == .None
+    assert shell_minutes(agent("idle", "", .Some(1200.0)), 15.0) == .None
+    assert shell_minutes(agent("shell", "", .None), 0.0) == .None
+}
+
+test "a worker drifts by what it does against its status" {
+    let working = task("BP-1", "working")
+    let idle = worker_drift(working, agent("idle", "", .None), 15.0)
+    assert line(idle) == "BP-1 is marked working but its agent is idle at its prompt: `bullpen peek` it"
+    assert fix(idle) == "idle"
+    assert fix(worker_drift(working, agent("gone", "", .None), 15.0)) == "gone"
+    assert fix(worker_drift(working, agent("shell", "", .Some(1200.0)), 15.0)) == "shell"
+    assert worker_drift(working, agent("shell", "", .Some(60.0)), 15.0) == .None
+    assert worker_drift(working, agent("working", "", .None), 15.0) == .None
+    let ok = task("BP-1", "working")
+    bp.json.set(mut ok, "ok", .Bool(true))
+    assert worker_drift(ok, agent("idle", "", .None), 15.0) == .None
+    assert fix(worker_drift(ok, agent("blocked", "plan", .None), 15.0)) == "blocked"
+    let asked = task("BP-1", "needs")
+    bp.json.set(mut asked, "ask", .Bool(true))
+    assert worker_drift(asked, agent("working", "", .None), 15.0) == .None
+    let at_prompt = task("BP-1", "needs")
+    let stop: Vec<bp.json.Field> = [bp.json.of("by", .Str("worker")), bp.json.of("kind", .Str("prompt"))]
+    bp.json.set(mut at_prompt, "stop", .Dict(stop))
+    assert worker_drift(at_prompt, agent("blocked", "", .None), 15.0) == .None
+    assert fix(worker_drift(at_prompt, agent("working", "", .None), 15.0)) == "working"
+}
+
+test "a reviewer drifts without a verdict" {
+    let review = task("BP-2", "review")
+    let idle = reviewer_drift(review, agent("idle", "", .None), 15.0)
+    assert line(idle) == "BP-2 is in review but its reviewer is idle without a verdict"
+    assert fix(idle) == "idle"
+    assert fix(reviewer_drift(review, agent("error", "", .None), 15.0)) == "error"
+    assert fix(reviewer_drift(review, agent("shell", "", .Some(1200.0)), 15.0)) == "shell"
+    assert reviewer_drift(review, agent("shell", "", .Some(60.0)), 15.0) == .None
+    let needs = task("BP-2", "needs")
+    bp.json.set(mut needs, "why", .Str("Reviewer needs you (plan): ok?"))
+    let again = reviewer_drift(needs, agent("working", "", .None), 15.0)
+    assert line(again) == "BP-2 is marked needs (plan) but its reviewer is working again"
+    let gone = reviewer_drift(needs, agent("gone", "", .None), 15.0)
+    assert line(gone) == "BP-2 is marked needs but its reviewer's pane is gone"
+}

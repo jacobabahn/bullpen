@@ -9,12 +9,39 @@
 /// labels a ready task that has no risk label (risk_late.blood).
 namespace cmd.check
 
+priv fn check_args() -> Vec<cmd.args.Arg> {
+    [
+        cmd.args.pos("ID", .Any, "only these tasks"),
+        cmd.args.flag("--fix", "apply the updates the missed events would have made (news included)"),
+        cmd.args.flag("--quiet", "print nothing"),
+        cmd.args.flag("--all-repos", "every repo bullpen knows (the watcher's)"),
+    ]
+}
+
 /// "permission" for "Needs you (permission): ...", else the why in a few words.
-pub fn needs_label(why: Option<bp.json.Value>) -> str { bp.todo("check.needs_label") }
+pub fn needs_label(why: Option<bp.json.Value>) -> str {
+    let text: str = ""
+    if why is .Some(v) {
+        if bp.json.truthy(v) { text = bp.json.py_str(v) }
+    }
+    let rest: view str = if text.starts_with("Reviewer ") { text["Reviewer ".len()..] } else { text }
+    let opens = "Needs you ("
+    if rest.starts_with(opens) || rest.starts_with("needs you (") {
+        let inside: view str = rest[opens.len()..]
+        if (try inside.find(")")) is .Ok(end) { return inside[..end].clone() }
+    }
+    if text.is_empty() { return "waiting" }
+    let n = std.text.decode_char(text, 0).len
+    bp.task.clip("${std.text.lower(text[..n])}${text[n..]}", 60)
+}
 
 /// Minutes an agent has been idle with a background shell running, once that's past
 /// limit (minutes): a server or a watch it left running, not a test run. Else None.
-pub fn shell_minutes(a: cmd.host.State, limit: f64) -> Option<i64> { bp.todo("check.shell_minutes") }
+pub fn shell_minutes(a: cmd.host.State, limit: f64) -> Option<i64> {
+    let .Some(age) = a.age else { return .None }
+    if a.state != "shell" || !(age >= limit * 60.0) { return .None }
+    .Some((age / 60.0).floor().to_i64())
+}
 
 /// A task whose status disagrees with its agent: what to say, and the event the watcher missed
 /// ("gone", "shell", or the agent's state).
@@ -28,14 +55,221 @@ pub struct Drift {
 /// is the event the watcher missed: "gone", "shell" (idle for long with a shell running),
 /// or the agent's state.
 pub fn worker_drift(t: [bp.json.Field], a: cmd.host.State, limit: f64) -> Option<Drift> {
-    bp.todo("check.worker_drift")
+    let tid = bp.json.s(t, "id")
+    let st = bp.json.s(t, "status")
+    if a.state == "gone" { return .Some(Drift { line: "$tid is marked $st but its pane is gone", fix: "gone" }) }
+    if a.state == "shell" {
+        if st != "working" { return .None }
+        let .Some(m) = shell_minutes(a, limit) else { return .None }
+        let idle = "$tid is marked working but its agent has been idle at its prompt for $m min"
+        return .Some(Drift { line: "$idle, with a background shell still running: `bullpen peek` it", fix: "shell" })
+    }
+    if st == "working" && a.state != "working" {
+        // its coordinator said it's fine (`bullpen ok`)
+        if bp.json.yes(t, "ok") && a.state != "blocked" { return .None }
+        let tail = if a.state == "idle" { ": `bullpen peek` it" } else { "" }
+        let line = "$tid is marked working but ${doing(a, "agent")}$tail"
+        return .Some(Drift { line, fix: a.state.clone() })
+    }
+    if !bp.task.is_waiting(st) || bp.json.yes(t, "ask") {
+        return .None // an ask waits on the person, whatever its agent does
+    }
+    if a.state == "working" || (a.state == "blocked" && !bp.task.at_prompt(t)) {
+        return .Some(Drift { line: marked(t, doing(a, "agent")), fix: a.state.clone() })
+    }
+    .None
 }
 
 /// The same for a task waiting on its reviewer.
 pub fn reviewer_drift(t: [bp.json.Field], a: cmd.host.State, limit: f64) -> Option<Drift> {
-    bp.todo("check.reviewer_drift")
+    let tid = bp.json.s(t, "id")
+    let st = bp.json.s(t, "status")
+    let ok = bp.json.yes(t, "ok")
+    let idle = "$tid is in review but its reviewer is idle without a verdict"
+    if a.state == "shell" {
+        if st != "review" || shell_minutes(a, limit).is_none() || ok { return .None }
+        return .Some(Drift { line: idle, fix: "shell" }) // its shell has run too long to count as busy
+    }
+    if a.state == "gone" {
+        let at = if st == "review" { "in review" } else { "marked $st" }
+        return .Some(Drift { line: "$tid is $at but its reviewer's pane is gone", fix: "gone" })
+    }
+    if st == "review" && (a.state == "idle" || a.state == "error") && !ok {
+        return .Some(Drift { line: idle, fix: a.state.clone() })
+    }
+    if st == "review" && a.state == "blocked" {
+        return .Some(Drift { line: "$tid is in review but ${doing(a, "reviewer")}", fix: "blocked" })
+    }
+    if bp.task.is_waiting(st) && a.state == "working" {
+        return .Some(Drift { line: marked(t, doing(a, "reviewer")), fix: "working" })
+    }
+    .None
 }
 
 /// `check`: compare each task's status with what its agent is doing now; --fix catches
 /// up. Exit 1 when some disagree (and weren't fixed).
-pub fn cmd_check(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("check.cmd_check") }
+pub fn cmd_check(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("check", argv, check_args())?
+    let fix = a.flag("--fix")
+    let all = a.flag("--all-repos")
+    let repos: Vec<bp.repo.Repo> = if all {
+        bp.repo.known_repos()?
+    } else {
+        [bp.repo.Repo.new(bp.repo.repo_root()?)?]
+    }
+    let drift: u64 = 0
+    for repo in repos {
+        let ids: Vec<str> = []
+        for i in a.args("ID") {
+            let id = repo.norm(i)
+            if !ids.contains(id) { ids.push(id) }
+        }
+        for i in ids { let _ = repo.task(i)? } // an unknown ID is an error, not "all agree"
+        drift += check_repo(repo, ids, fix, a.flag("--quiet"))?
+    }
+    if fix && all {
+        cmd.build_watch.catch_up(repos) // the watcher's check: its own copy's build too
+        cmd.chief.nudge.look(repos)
+    }
+    if drift > 0 && !fix { 1 } else { 0 }
+}
+
+/// What the agent is doing, in words: "its agent is idle at its prompt".
+priv fn doing(a: cmd.host.State, who: str) -> str {
+    match a.state {
+        "idle" => "its $who is idle at its prompt",
+        "blocked" => "its $who is waiting on you (${if a.kind.is_empty() { "input" } else { a.kind }})",
+        "error" => "its $who's turn failed",
+        _ => "its $who is working again",
+    }
+}
+
+/// The line for a task marked as waiting whose agent does something else.
+priv fn marked(t: [bp.json.Field], doing: str) -> str {
+    let why = needs_label(.Some(bp.json.cloned(t, "why")))
+    "${bp.json.s(t, "id")} is marked ${bp.json.s(t, "status")} ($why) but $doing"
+}
+
+/// A line for an idle worker whose work looks finished but never ran ready, or None.
+priv fn unready_hint(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    a: cmd.host.State,
+) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    let st = bp.json.s(t, "status")
+    if a.state != "idle" || !(st == "working" || bp.task.is_waiting(st)) { return .None }
+    let wt = bp.json.s(t, "worktree")
+    if !bp.json.yes(t, "worktree") || !bp.files.is_dir(wt) { return .None }
+    if !bp.text.strip(bp.proc.git(wt, ["status", "--porcelain"], false)?.stdout).is_empty() { return .None }
+    let range = "${cmd.modes.task_base_ref(repo, t)?}..HEAD"
+    let ahead = bp.text.strip(bp.proc.git(wt, ["rev-list", "--count", range], false)?.stdout).to_owned()
+    if !is_count(ahead) { return .None }
+    let idle = "${bp.json.s(t, "id")} is idle with commits and a clean worktree but never ran ready"
+    .Some("$idle: `bullpen peek` it, then `bullpen tell` it to run ready if it's done")
+}
+
+/// Is text a number (in digits) over 0?
+priv fn is_count(text: str) -> bool {
+    let over = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c < '0' || c > '9' { return false }
+        if c != '0' { over = true }
+    }
+    over
+}
+
+/// Apply the event the watcher missed, through its own path (and news).
+priv fn fix_drift(
+    repo: bp.repo.Repo,
+    id: str,
+    who: str,
+    block: str,
+    fix: str,
+    a: cmd.host.State,
+) needs { bp.Sys } fails { bp.Fail } {
+    if fix == "gone" {
+        cmd.events.gone(block)?
+        return
+    }
+    if who == "worker" {
+        let t = repo.task(id)?
+        bp.json.set(mut t, "last", .Null) // the event did come: don't take it for a repeat
+        try { bp.json.write_obj(repo.task_path(bp.json.s(t, "id")), t)? } catch { e => fail bp.io(e) }
+    }
+    let shell = fix == "shell"
+    let shell_min: Option<i64> = if shell { shell_minutes(a, 0.0) } else { .None }
+    cmd.events.event(cmd.events.Event {
+        block: block.clone(),
+        state: if shell { "idle" } else { fix.clone() },
+        kind: a.kind.clone(),
+        msg: a.msg.clone(),
+        shell_min,
+    })?
+}
+
+priv fn out(line: str, quiet: bool) needs { bp.Sys } {
+    if !quiet { bp.println(line) }
+}
+
+/// How long an idle agent's shell may run before it is drift. stuck_after 0 turns
+/// off only the "no progress" news: this check still runs, on the default.
+priv fn shell_limit(repo: bp.repo.Repo) -> f64 {
+    if bp.json.yes(repo.cfg, "stuck_after") { return bp.json.as_f64(bp.json.cloned(repo.cfg, "stuck_after")) ?? 0.0 }
+    bp.json.as_f64(bp.json.cloned(bp.settings.defaults(), "stuck_after")) ?? 20.0
+}
+
+/// Check the repo's tasks (those in ids, if given). Returns how many disagreed.
+priv fn check_repo(
+    repo: bp.repo.Repo,
+    ids: Vec<str>,
+    fix: bool,
+    quiet: bool,
+) -> u64 needs { bp.Sys } fails { bp.Fail } {
+    let fixed = if fix { " (fixed)" } else { "" }
+    let drift: u64 = 0
+    for one in repo.tasks()? {
+        let t = one.clone()
+        let id = bp.json.s(t, "id").to_owned()
+        if bp.task.is_closed(bp.json.s(t, "status")) || (!ids.is_empty() && !ids.contains(id)) { continue }
+        if cmd.stops.overdue(repo, t, .None)? is .Some(late) {
+            drift += 1
+            if fix {
+                cmd.stops.escalate(repo, mut t, late)?
+                t = repo.task(id)?
+            }
+            out("$id waits on its coordinator, but ${late.why}: it needs the person$fixed", quiet)
+        }
+        if cmd.risk_late.unlabelled(t) {
+            drift += 1
+            out(label(repo, id, fix), quiet)
+        }
+        // bullpen just changed it (start, tell, ready): its agent has yet to say
+        let since: f64 = if bp.task.stamp(t) is .Some(at) { bp.timeutil.seconds_since(at, .None) } else { 0.0 }
+        if since < cmd.host.SETTLE { continue }
+        let .Some((who, agent)) = cmd.agents.waited_on(t) else { continue }
+        let .Some(a) = agent.state()? else { continue }
+        if a.state == "working" && agent.compacting(a.msg)? { continue }
+        let limit = shell_limit(repo)
+        let found = if who == "worker" { worker_drift(t, a, limit) } else { reviewer_drift(t, a, limit) }
+        if found is .Some(d) {
+            drift += 1
+            if fix { fix_drift(repo, id, who, agent.id, d.fix, a)? }
+            out("${d.line}$fixed", quiet)
+        }
+        if who == "worker" {
+            if unready_hint(repo, repo.task(id)?, a)? is .Some(hint) { out(hint, quiet) }
+        }
+    }
+    drift
+}
+
+/// Label a ready task that has no risk label (with fix): the line that says so.
+priv fn label(repo: bp.repo.Repo, id: str, fix: bool) -> str needs { bp.Sys } {
+    let bare = "$id is ready without a risk label"
+    if !fix { return bare }
+    try {
+        let _ = cmd.risk_late.label_late(repo, id)?
+        "$bare (fixed)"
+    } catch { e => "$bare, and it can't be worked out: $e" }
+}
