@@ -74,10 +74,9 @@ priv fn read_named_text(json: str, name: str) -> Option<Vec<bp.json.Field>> fail
 pub fn write(path: str, hooks: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
     let dir = std.path.parent(path) ?? ""
     if !dir.is_empty() {
-        try { std.sys.Fs.make_dir_all(dir)? } catch { e => fail bp.io(e) }
+        bp.files.make_dirs(dir)?
     }
     let tmp = std.path.with_extension(path, "js.tmp") ?? "$path.tmp"
-    let content = text(hooks)
-    try { std.sys.Fs.write(tmp, std.bytes.of_str(content))? } catch { e => fail bp.io(e) }
-    try { std.sys.Fs.rename(tmp, path)? } catch { e => fail bp.io(e) }
+    bp.files.write(tmp, text(hooks))?
+    bp.files.rename(tmp, path)?
 }

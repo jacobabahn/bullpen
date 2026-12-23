@@ -184,12 +184,12 @@ pub fn Hooks.take(h: Hooks, repo: bp.repo.Repo, top: str, name: str) -> bool nee
     if removed is .None { return false }
     let why = h.refusal(top)
     if why is .Some(w) { fail bp.said("$w: take $name out of it yourself") }
-    let _ = lines_of(exclude(repo)?)?
+    let _ = lines_of(exclude(repo)?)? // read first: with no hook left, nothing would take its line out
     if hooks.is_empty() {
         try { std.sys.Fs.remove(path)? } catch { e => fail bp.io(e) }
         let parent = std.path.parent(path) ?? ""
         if !parent.is_empty() {
-            let _ = try std.sys.Fs.remove(parent)
+            let _ = try std.sys.Fs.remove(parent) // only when it's empty
         }
         let _ = try std.sys.Fs.remove(std.path.join(top, dir(h)))
     } else {
@@ -232,7 +232,7 @@ priv fn Hooks.ignore(h: Hooks, repo: bp.repo.Repo) needs { bp.Sys } fails { bp.F
     if has { return }
     let parent = std.path.parent(path) ?? ""
     if !parent.is_empty() {
-        try { std.sys.Fs.make_dir_all(parent)? } catch { e => fail bp.io(e) }
+        bp.files.make_dirs(parent)?
     }
     if lines.len() > 0 {
         let last = lines.len() - 1
@@ -242,7 +242,7 @@ priv fn Hooks.ignore(h: Hooks, repo: bp.repo.Repo) needs { bp.Sys } fails { bp.F
     lines.push(std.bytes.of_str("${mark(h)}\n$line\n"))
     let out = std.bytes.Bytes.new()
     for i in 0..lines.len() { out.push_bytes(lines[i]) }
-    try { std.sys.Fs.write(path, out.into_vec())? } catch { e => fail bp.io(e) }
+    bp.files.write_bytes(path, out)?
 }
 
 priv fn value_at(o: [bp.json.Field], key: str) -> Option<bp.json.Value> {
@@ -287,7 +287,7 @@ pub fn Hooks.unignore(h: Hooks, repo: bp.repo.Repo) needs { bp.Sys } fails { bp.
         let _ = try lines.remove(i)
         let out = std.bytes.Bytes.new()
         for j in 0..lines.len() { out.push_bytes(lines[j]) }
-        try { std.sys.Fs.write(path, out.into_vec())? } catch { e => fail bp.io(e) }
+        bp.files.write_bytes(path, out)?
     }
 }
 

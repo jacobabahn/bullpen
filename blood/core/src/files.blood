@@ -20,10 +20,13 @@ pub fn read(path: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
 /// Write text over the file at path, made when missing.
 pub fn write(path: str, text: str) needs { bp.Sys } fails { bp.Fail } { put(path, .Truncate, text)? }
 
+/// Write bytes over the file at path, made when missing.
+pub fn write_bytes(path: str, bytes: [u8]) needs { bp.Sys } fails { bp.Fail } { put(path, .Truncate, bytes)? }
+
 /// Write text at the end of the file at path, made when missing, in one write.
 pub fn append(path: str, text: str) needs { bp.Sys } fails { bp.Fail } { put(path, .Append, text)? }
 
-priv fn put(path: str, how: std.sys.OpenHow, text: str) needs { bp.Sys } fails { bp.Fail } {
+priv fn put(path: str, how: std.sys.OpenHow, text: [u8]) needs { bp.Sys } fails { bp.Fail } {
     try {
         let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), how, 0o666)?
         defer std.sys.Fs.close_quiet(move fd)
