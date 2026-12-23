@@ -25,9 +25,10 @@ python3 bench/bench.py --show bench/results/NAME.json      # its tables
   first frame, a key's frame and its bytes, idle CPU, memory; text and image looks); **bullpen
   web** (ready, a request, an event, idle CPU, memory).
 
-- **A key** is timed to the last write that shows. The first baseline, `rust-69df29e.json`, timed it to
-  the last write of any kind, and Rust's board ends a key in text with 25 bytes that show nothing,
-  20 ms on with 1000 tasks: its text keys (1.7 ms and 21.9 ms) are really 0.8 ms and 1.1 ms.
+- **A key** is timed to the last write that shows. The first baseline, `rust-69df29e.json`, timed it
+  to the last write of any kind, and Rust's board ends a key in text with 25 bytes that show
+  nothing, 20 ms on with 1000 tasks: its text keys (1.7 ms and 21.9 ms) are really 0.8 ms and 1.1
+  ms.
 
 Rust against itself (100 runs) says what a difference has to be to mean anything: the command
 line's medians are within 4% of each other, and most of the board's and web's within 10%. Three are
@@ -64,9 +65,9 @@ Every case, with its spread, is in `bench/results/rust-69df29e.json`. Besides:
 
 ## After: Blood at 927bf971
 
-Both measured side by side, 100 runs of each command, on a quiet machine (load 1.4 at the start, 0.7 at
-the end), from copies of the programs. Every command's output and every pixel was the same. Below 1×,
-Blood is less; for requests a second more is better. The spreads are in
+Both measured side by side, 100 runs of each command, on a quiet machine (load 1.4 at the start, 0.7
+at the end), from copies of the programs. Every command's output and every pixel was the same. Below
+1×, Blood is less; for requests a second more is better. The spreads are in
 `bench/results/rust-69df29e-blood-927bf971.json`.
 
 | command line | Rust | Blood | Blood ÷ Rust |
@@ -140,6 +141,6 @@ Blood is less; for requests a second more is better. The spreads are in
 | test suite | 1578 tests, all passing | 1578 tests, all passing |
 
 - **Large states gain most**: 1000 tasks are read and drawn in half to two thirds of the time.
-- **Behind the Rust**: memory where there's little to hold (a command 3 to 4 MB more at its peak, the
-  text board 1.9 MB, the web server 1.7 MB), and image keys send 4% more bytes.
+- **Behind the Rust**: memory where there's little to hold (a command 3 to 4 MB more at its peak,
+  the text board 1.9 MB, the web server 1.7 MB), and image keys send 4% more bytes.
 - **Not measured**: macOS, and an open chat's idle CPU on the web.

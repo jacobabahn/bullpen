@@ -6,11 +6,13 @@ docs/tests.md), but for the checks of bullpen web's page (`tests/page/`: JavaScr
 Chromium by `tests/page/run.py`); their fake Rex and fake gh are Rust (`tests/fakes/`,
 BP-138).
 
-- `bin/bullpen` is the entry everything runs: people, `install.sh`'s link, Lua, the key
-  bindings, the board and bullpen's own background jobs. It's a small `sh` script that
+- `bin/bullpen` is the entry bullpen runs itself by: Lua, the key bindings, the board and
+  its own background jobs. It's a small `sh` script that
   runs the build, `target/bullpen`, or with no build says to run `install.sh`. It forks
-  nothing on its usual path, and resolves a link (install.sh's) only when it's run
-  through one.
+  nothing on its usual path, and resolves a link only when it's run through one. People run
+  `target/bullpen` itself, by `install.sh`'s link: a shell script first costs them most of
+  a millisecond every command. With no build, their link leads nowhere until `install.sh`
+  has run again.
 - `target/bullpen` (`cli/src/main.rs`) looks the command up in its table,
   `cli/src/commands.rs`: every command, its group in `--help`, its help line, and the
   function that runs it (`bullpen _commands` prints the table). No command or `--help`
