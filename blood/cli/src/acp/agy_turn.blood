@@ -10,4 +10,27 @@ namespace cmd.acp.agy_turn
 
 pub const COMMAND: str = "_agy_turn"
 
-pub fn cmd_agy_turn(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("acp.agy_turn.cmd_agy_turn") }
+pub fn cmd_agy_turn(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let input = cmd.news.waiter.hook_input()
+    bp.println("{}")
+    let first = bp.json.at(input, "invocationNum") is .Some(.Int(n)) && n == 0
+    if first || bp.json.s(input, "agent") == "opencode" { began(bp.Env.var("REX_BLOCK") ?? "") }
+    0
+}
+
+priv fn began(block: str) needs { bp.Sys } {
+    if cmd.acp.chief.its_pane(block) {
+        cmd.acp.chief.soon()
+        return
+    }
+    let (repo, role) = try { bp.repo.lookup_block(.Some(block.clone()))? ?? { return } } catch { _ => return }
+    if role != "coordinator" {
+        if (try repo.task(role)) is .Ok(_) { cmd.acp.mirror.soon(repo, role) }
+        return
+    }
+    for repo in try { bp.repo.repos_of(block)? } catch { _ => return } {
+        if cmd.coordinators.coordinator_at(repo, block, false) is .Some(c) {
+            cmd.acp.mirror.soon(repo, bp.json.s(c, "id"))
+        }
+    }
+}

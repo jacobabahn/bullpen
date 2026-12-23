@@ -16,6 +16,8 @@
 /// that starts again loses both marks, and its next run brings its thread back.
 namespace cmd.acp.tidy
 
+pub const SETTLE_WAIT_SECS: i64 = 60
+
 pub fn saved(repo: bp.repo.Repo, t: [bp.json.Field], old: [bp.json.Field]) needs { bp.Sys } {
     bp.todo("acp.tidy.saved")
 }

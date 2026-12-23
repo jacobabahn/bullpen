@@ -27,35 +27,125 @@ pub const ID: str = "chief"
 pub const TITLE: str = "chief · bullpen's chief"
 pub const PROJECT: str = "bullpen's chief"
 
-pub fn on() -> bool needs { bp.Sys } { bp.todo("acp.chief.on") }
-
-pub fn target() -> bp.repo.Repo needs { bp.Sys } { bp.todo("acp.chief.target") }
-
-pub fn is_it(repo: bp.repo.Repo) -> bool { bp.todo("acp.chief.is_it") }
-
-/// The chief's target, when folder is its folder.
-pub fn at(folder: str) -> Option<bp.repo.Repo> needs { bp.Sys } { bp.todo("acp.chief.at") }
-
-pub fn soon() needs { bp.Sys } { bp.todo("acp.chief.soon") }
-
-pub fn project(repo: bp.repo.Repo) -> Result<(), str> needs { bp.Sys } { bp.todo("acp.chief.project") }
-
-pub fn its_pane(block: str) -> bool needs { bp.Sys } { bp.todo("acp.chief.its_pane") }
-
-pub fn agent(repo: bp.repo.Repo, id: str) -> Option<cmd.acp.agent.Agent> needs { bp.Sys } { bp.todo("acp.chief.agent") }
-
-pub fn pane(repo: bp.repo.Repo) -> Option<cmd.host.Agent> needs { bp.Sys } { bp.todo("acp.chief.pane") }
-
-pub fn hook_ended(repo: bp.repo.Repo) -> Option<bp.timeutil.Stamp> needs { bp.Sys } { bp.todo("acp.chief.hook_ended") }
-
-pub fn tell(run: cmd.acp.stream.Run, words: str) -> Result<(), str> needs { cmd.acp.link.Served } {
-    bp.todo("acp.chief.tell")
+pub fn on() -> bool needs { bp.Sys } {
+    bp.json.yes(inherited(), "t3_view")
 }
 
-pub fn send(repo: bp.repo.Repo) -> bool needs { bp.Sys } { bp.todo("acp.chief.send") }
+pub fn target() -> bp.repo.Repo needs { bp.Sys } {
+    of(cmd.chief.folder())
+}
+
+pub fn is_it(repo: bp.repo.Repo) -> bool {
+    repo.root == repo.dir && (std.path.file_name(repo.dir) ?? "") == ID
+}
+
+/// The chief's target, when folder is its folder.
+pub fn at(folder: str) -> Option<bp.repo.Repo> needs { bp.Sys } {
+    let chief = cmd.chief.folder()
+    if folder == chief { return .Some(target()) }
+    let a = std.sys.Fs.resolve(folder) ?? { return .None }
+    let b = std.sys.Fs.resolve(chief) ?? { return .None }
+    if a == b { .Some(target()) } else { .None }
+}
+
+pub fn soon() needs { bp.Sys } {
+    if !on() || !cmd.chief.started_here() { return }
+    let dir = cmd.chief.folder()
+    cmd.acp.mirror.job(dir, dir, ["_mirror", "--chief"])
+}
+
+pub fn project(repo: bp.repo.Repo) -> Result<(), str> needs { bp.Sys } {
+    cmd.acp.t3.ran_unless(["project", "add", repo.root_str(), "--title", PROJECT], PROJECT_THERE)
+}
+
+pub fn its_pane(block: str) -> bool needs { bp.Sys } {
+    !block.is_empty() && bp.json.s(cmd.chief.record(), "block") == block
+}
+
+pub fn agent(repo: bp.repo.Repo, id: str) -> Option<cmd.acp.agent.Agent> needs { bp.Sys } {
+    let rec = record(repo)
+    if id != ID || rec.is_empty() { return .None }
+    let started = bp.json.s(rec, "chat_at").to_owned()
+    if started.is_empty() { started = bp.json.s(rec, "started").to_owned() }
+    .Some(cmd.acp.agent.Agent {
+        id: ID,
+        title: TITLE,
+        whose: .Chief,
+        chat: bp.json.s(rec, "chat").to_owned(),
+        cwd: repo.dir.clone(),
+        since: if bp.timeutil.parse(started) is .Some(at) { .Some(std.time.Timestamp { ns: at.ns }) } else { .None },
+        ended: false,
+        agent: bp.task.AgentKind.of(rec),
+        dir: repo.dir.clone(),
+    })
+}
+
+pub fn pane(repo: bp.repo.Repo) -> Option<cmd.host.Agent> needs { bp.Sys } {
+    let pane = cmd.host.Agent.of(record(repo))
+    if pane.id.is_empty() { .None } else { .Some(pane) }
+}
+
+pub fn hook_ended(repo: bp.repo.Repo) -> Option<bp.timeutil.Stamp> needs { bp.Sys } {
+    let wait = read(std.path.join(repo.dir, "news.wait")) ?? { return .None }
+    let waiter = bp.json.obj(wait, "waiter")
+    match bp.json.s(waiter, "event") {
+        "Stop" | "StopFailure" => bp.timeutil.parse(bp.json.s(waiter, "started")),
+        _ => .None,
+    }
+}
+
+pub fn tell(run: cmd.acp.stream.Run, words: str) -> Result<(), str> needs { cmd.acp.link.Served } {
+    let (ok, said) = cmd.acp.link.Bullpen.run(run.repo.dir, ["chief", "tell", "--", words.clone()])
+    if ok { .Ok(()) } else { .Err(last_line(said)) }
+}
+
+pub fn send(repo: bp.repo.Repo) -> bool needs { bp.Sys } {
+    if !is_it(repo) { return false }
+    let waiting = waiting(repo)
+    cmd.acp.map.change(repo, ID, { mut e =>
+        let kept: Vec<str> = []
+        for a in bp.json.strs(e, "asks_sent") {
+            if waiting.contains(a) { kept.push(a.clone()) }
+        }
+        bp.json.set(mut e, "asks_sent", bp.json.of_strs(kept))
+    })
+    let e = cmd.acp.map.entry(repo, ID)
+    let was = bp.json.strs(e, "asks_sent")
+    let sent = false
+    for id in waiting {
+        if was.contains(id) { continue }
+        let text = cmd.acp.marker.ask(ID, id)
+        if cmd.acp.t3.run(["thread", "send", bp.json.s(e, "thread").to_owned(), text]) is .None { break }
+        cmd.acp.map.change(repo, ID, { mut e =>
+            let now = bp.json.strs(e, "asks_sent")
+            now.push(id.clone())
+            bp.json.set(mut e, "asks_sent", bp.json.of_strs(now))
+        })
+        sent = true
+    }
+    sent
+}
 
 pub fn show(mut run: cmd.acp.stream.Run, id: str) -> cmd.acp.stream.Stop needs { cmd.acp.link.Served } {
-    bp.todo("acp.chief.show")
+    if run.agent(ID) is .None { return .EndTurn }
+    if cmd.acp.map.by_session(run.repo, run.session) is .None { cmd.acp.map.bind(run.repo, ID, run.session) }
+    let a = ask(run.repo, id) ?? {
+        run.note("none", "_Not asked: the chief has no ask $id._")
+        return .EndTurn
+    }
+    if answer_of(a) is .Some(said) {
+        run.note("outdated", "_Not asked: $id was answered already ($said)._")
+        return .EndTurn
+    }
+    run.note("summary", summary(a))
+    match asking(mut run, id, a) {
+        .Ended(stop) => cut_off(run, id, stop),
+        .Chose(chose) => {
+            let said = answer(run, id, chose)
+            run.note("answer", said)
+            run.ended()
+        },
+    }
 }
 
 pub fn is_ask(word: str) -> bool {
@@ -64,4 +154,124 @@ pub fn is_ask(word: str) -> bool {
         if !std.text.is_ascii_digit(word.byte(i)) { return false }
     }
     true
+}
+
+const PROJECT_THERE: [str; 2] = ["ProjectAlreadyExistsError", "An active project already exists"]
+
+priv fn inherited() -> Vec<bp.json.Field> needs { bp.Sys } {
+    let none: Vec<bp.json.Field> = []
+    try { bp.config.inherited_config()? } catch { _ => none }
+}
+
+priv fn of(folder: str) -> bp.repo.Repo needs { bp.Sys } {
+    bp.repo.Repo { root: folder.clone(), dir: folder.clone(), cfg: inherited(), own: Set.new() }
+}
+
+/// The JSON object in the file at path; None when there's none to read.
+priv fn read(path: str) -> Option<Vec<bp.json.Field>> needs { bp.Sys } { try { bp.json.read_obj(path)? } catch { _ => .None } }
+
+priv fn record(repo: bp.repo.Repo) -> Vec<bp.json.Field> needs { bp.Sys } {
+    let none: Vec<bp.json.Field> = []
+    read(std.path.join(std.path.parent(repo.dir) ?? { return none }, "chief.json")) ?? none
+}
+
+priv fn last_line(said: str) -> str {
+    let lines = bp.rs.lines(bp.rs.trim(said))
+    if lines.is_empty() { return "" }
+    let line = bp.rs.trim(lines[lines.len() - 1]).to_owned()
+    while line.starts_with("bullpen: ") { line = line[9..].clone() }
+    line
+}
+
+priv fn asks_dir(repo: bp.repo.Repo) -> str { std.path.join(repo.dir, "asks") }
+
+priv fn ask(repo: bp.repo.Repo, id: str) -> Option<Vec<bp.json.Field>> needs { bp.Sys } { read(std.path.join(asks_dir(repo), "$id.json")) }
+
+priv fn answer_of(a: [bp.json.Field]) -> Option<str> {
+    if bp.json.at(a, "answer") is .Some(.Str(said)) { .Some(said.clone()) } else { .None }
+}
+
+/// The asks nobody answered, by their numbers.
+priv fn waiting(repo: bp.repo.Repo) -> Vec<str> needs { bp.Sys } {
+    let ids: Vec<str> = []
+    for a in cmd.chief.asks.all_in(asks_dir(repo)) {
+        if bp.json.get(a, "answer") is .None { ids.push(bp.json.s(a, "id").to_owned()) }
+    }
+    ids.sort_by_key(|id| bp.fleet.chief.ask_number(id))
+    ids
+}
+
+priv fn summary(a: [bp.json.Field]) -> str needs { bp.Sys } {
+    let what = bp.fleet.chief.ask_what(a)
+    let lines: Vec<str> = [
+        "**The chief asks you (${bp.json.s(a, "id")})**: ${bp.rs.trim(what)}",
+        "`${bp.json.s(a, "command")}`",
+    ]
+    if !bp.json.s(a, "why").is_empty() { lines.push("Its reason: ${bp.json.s(a, "why")}") }
+    lines.push("Asked under its rule `${bp.json.s(a, "rule")}`.")
+    if cmd.chief.asks.void(a) is .Some(why) { lines.push("_It's void: $why. Yes would run nothing._") }
+    std.text.join(lines, "\n")
+}
+
+priv fn question(a: [bp.json.Field]) -> Vec<bp.json.Field> {
+    let id = bp.json.s(a, "id")
+    let what = bp.fleet.chief.ask_what(a)
+    cmd.acp.ready.form("The chief's ask $id", "Yes to $id, ${bp.rs.trim(what)}?", [
+        cmd.acp.ready.Choice {
+            value: "yes", name: "Yes", what: "bullpen chief yes $id: runs `${bp.json.s(a, "command")}` as you",
+        },
+        cmd.acp.ready.Choice { value: "no", name: "No", what: "bullpen chief no $id: the chief hears your no" },
+    ])
+}
+
+/// How a question ended: with what the person chose (None: they dismissed it), or without them.
+enum Asked {
+    Chose(Option<str>)
+    Ended(cmd.acp.stream.Stop)
+}
+
+priv fn asking(mut run: cmd.acp.stream.Run, id: str, a: [bp.json.Field]) -> Asked needs { cmd.acp.link.Served } {
+    let asked = run.ask("elicitation/create", question(a))
+    defer cmd.acp.link.Link.forget(asked)
+    loop {
+        if cmd.acp.link.Link.answer(asked, run.pace.poll) is .Some(answer) {
+            if bp.json.str_at(answer, "action") == "accept" && bp.json.in_(answer, "content") is .Some(c) &&
+                bp.json.in_(c, "decision") is .Some(.Str(chose)) {
+                return .Chose(.Some(chose.clone()))
+            }
+            return .Chose(.None)
+        }
+        if run.cancelled() { return .Ended(.Cancelled) }
+        if ask(run.repo, id) is .Some(now) && answer_of(now) is .Some(said) {
+            run.note("gone", "_$id was answered elsewhere ($said): this question is gone._")
+            return .Ended(.EndTurn)
+        }
+    }
+}
+
+priv fn cut_off(run: cmd.acp.stream.Run, id: str, stop: cmd.acp.stream.Stop) -> cmd.acp.stream.Stop needs { cmd.acp.link.Served } {
+    if stop == .Cancelled && !run.stopped() {
+        cmd.acp.map.change(run.repo, ID, { mut e =>
+            let kept: Vec<str> = []
+            for a in bp.json.strs(e, "asks_sent") {
+                if a != id { kept.push(a.clone()) }
+            }
+            bp.json.set(mut e, "asks_sent", bp.json.of_strs(kept))
+        })
+    }
+    stop
+}
+
+priv fn answer(run: cmd.acp.stream.Run, id: str, chose: Option<str>) -> str needs { cmd.acp.link.Served } {
+    let (word, done, refused) = match chose ?? "" {
+        "yes" => ("yes", "Done.", "Not done:"),
+        "no" => ("no", "Said no.", "Not said:"),
+        _ => return "$id still waits: answer it in bullpen web, or with `bullpen chief yes $id` or `no`.",
+    }
+    if ask(run.repo, id) is .Some(now) && answer_of(now) is .Some(said) {
+        return "**$refused** $id was answered elsewhere ($said) while this asked."
+    }
+    let (ok, said) = cmd.acp.link.Bullpen.run(run.repo.dir, ["chief", word, id.clone()])
+    let line = last_line(said)
+    if !ok { "**$refused** $line" } else if line.is_empty() { "**$done**" } else { "**$done** $line" }
 }

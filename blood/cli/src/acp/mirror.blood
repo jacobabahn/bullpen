@@ -38,19 +38,89 @@
 /// jobs write to: the sweep's own output goes to the state folder's.
 namespace cmd.acp.mirror
 
+const TURN_WAIT: u64 = 3 * SECOND
+const START_WAIT: u64 = 20 * SECOND
+const WRITTEN_WAIT: u64 = 120 * SECOND
+const SWEEP_EVERY: u64 = 60 * SECOND
+const REATTACH_EVERY: u64 = 3600 * SECOND
+/// In the clock's nanoseconds.
+const SECOND: u64 = 1_000_000_000
+
+/// Wait a moment before reading a transcript again.
+priv fn pause() needs { bp.Sys } { std.time.sleep(std.time.millis(250)) }
+
 pub fn on(repo: bp.repo.Repo) -> bool { bp.json.yes(repo.cfg, "t3_view") }
 
-pub fn soon(repo: bp.repo.Repo, id: str) needs { bp.Sys } { bp.todo("acp.mirror.soon") }
+pub fn soon(repo: bp.repo.Repo, id: str) needs { bp.Sys } {
+    if on(repo) { job(repo.root, repo.dir, ["_mirror", id.clone()]) }
+}
 
-pub fn started(repo: bp.repo.Repo, id: str) needs { bp.Sys } { bp.todo("acp.mirror.started") }
+pub fn started(repo: bp.repo.Repo, id: str) needs { bp.Sys } {
+    if on(repo) { job(repo.root, repo.dir, ["_mirror", "--started", id.clone()]) }
+}
 
-pub fn sweep_soon() needs { bp.Sys } { bp.todo("acp.mirror.sweep_soon") }
+pub fn sweep_soon() needs { bp.Sys } {
+    let stamp = std.path.join(bp.paths.state(), "t3-sweep")
+    if bp.files.stat(stamp) is .Some(st) {
+        let age = std.sys.Clock.wall().ns - st.modified.ns
+        if age >= 0 && age.to_u64() < SWEEP_EVERY { return }
+    }
+    let any = cmd.acp.chief.on()
+    for repo in known() {
+        if on(repo) { any = true }
+    }
+    if !any { return }
+    let _ = try bp.files.write(stamp, bp.timeutil.iso_now())
+    job(bp.paths.home(), bp.paths.state(), ["_mirror", "--all"])
+}
 
-pub fn log(repo: bp.repo.Repo, line: str) needs { bp.Sys } { bp.todo("acp.mirror.log") }
+pub fn log(repo: bp.repo.Repo, line: str) needs { bp.Sys } {
+    let _ = try bp.files.append(std.path.join(repo.dir, "t3.log"), "${bp.timeutil.iso_now()} $line\n")
+}
 
-pub fn job(cwd: str, logs: str, args: Vec<str>) needs { bp.Sys } { bp.todo("acp.mirror.job") }
+pub fn job(cwd: str, logs: str, args: Vec<str>) needs { bp.Sys } {
+    let argv: Vec<str> = [bp.paths.self_bin()]
+    for a in args { argv.push(a.clone()) }
+    let wait = bp.Env.var("BULLPEN_T3_WAIT") ?? ""
+    let _ = cmd.jobs.background(cmd.jobs.Job {
+        argv, cwd: cwd.clone(), log: std.path.join(logs, "t3.log"), what: "Showing an agent in T3",
+    }, !wait.is_empty())
+}
 
-pub fn cmd_mirror(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("acp.mirror.cmd_mirror") }
+const MIRROR_ARGS: [cmd.args.Arg; 5] = [
+    cmd.args.flag("--all", "every agent of every repo with t3_view on, and the chief with the global t3_view on"),
+    cmd.args.flag("--chief", "the chief, with the global t3_view on"),
+    cmd.args.flag("--settle", "settle the threads of these closed tasks"),
+    cmd.args.flag("--started", "these workers' panes just started: wait for their first turn"),
+    cmd.args.pos("id", .Any, "the agents: a task's ID, or a coordinator's"),
+]
+
+pub fn cmd_mirror(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("_mirror", argv, MIRROR_ARGS)?
+    let homes = cmd.acp.agent.Homes.here()
+    if a.flag("--all") || a.flag("--chief") {
+        if a.flag("--all") {
+            for repo in known() {
+                if on(repo) { sweep(repo, homes) }
+            }
+        }
+        if cmd.acp.chief.on() {
+            mirror(cmd.acp.chief.target(), cmd.acp.chief.ID, homes, if a.flag("--all") { .Look } else { .Turn })
+        }
+        return 0
+    }
+    let repo = try { bp.repo.Repo.new(bp.repo.repo_root()?)? } catch { _ => return 0 }
+    if !on(repo) { return 0 }
+    let call: Call = if a.flag("--started") { .Start(std.sys.Clock.now() + start_wait()) } else { .Turn }
+    for id in a.args("id") {
+        if a.flag("--settle") {
+            cmd.acp.tidy.settle(repo, id, homes, std.time.seconds(cmd.acp.tidy.SETTLE_WAIT_SECS))
+        } else {
+            mirror(repo, id, homes, call)
+        }
+    }
+    0
+}
 
 /// What set a mirror job off, and so how long it waits for a turn.
 @derive(Copy, Eq)
@@ -62,7 +132,23 @@ pub enum Call {
 }
 
 pub fn mirror(repo: bp.repo.Repo, id: str, homes: cmd.acp.agent.Homes, call: Call) needs { bp.Sys } {
-    bp.todo("acp.mirror.mirror")
+    let a = cmd.acp.agent.named(repo, id) ?? { return }
+    if a.ended { return }
+    if call is .Start(until) {
+        while a.transcript(homes) is .None && std.sys.Clock.now() < until { pause() }
+    }
+    let awaited: Option<u64> = if call != .Look && a.agent != .Claude { await_turn(repo, a, homes) } else { .None }
+    match cmd.acp.map.hold(repo, id) {
+        .None => {},
+        .Some(lock) => {
+            let before = cmd.acp.map.entry(repo, id)
+            if !cmd.acp.tidy.done_with(before) {
+                let _ = held(repo, a, homes, call, awaited)
+                cmd.acp.spock.mirrored(repo, id, before, homes, awaited)
+            }
+            bp.lock.release(move lock)
+        },
+    }
 }
 
 /// The mirror's work for one agent, its lock held; whether it started a run.
@@ -71,7 +157,227 @@ pub fn held(
     a: cmd.acp.agent.Agent,
     homes: cmd.acp.agent.Homes,
     call: Call,
-    awaited: Option<u64>,
+    was_awaited: Option<u64>,
 ) -> bool needs { bp.Sys } {
-    bp.todo("acp.mirror.held")
+    let awaited = was_awaited
+    let e = cmd.acp.map.entry(repo, a.id)
+    let path = a.transcript(homes) ?? ""
+    if bp.json.has(e, "settled") { return false }
+    let r = cmd.acp.turns.Reader.new(path, cmd.acp.map.Cursor.of(e).in_file(path))
+    if !path.is_empty() { let _ = try r.read() }
+    let covers = Covers { transcript: path.clone(), ended: r.ended_at() }
+    if bp.json.s(e, "thread").is_empty() {
+        if !start(repo, a, covers) { return false }
+        awaited = .None
+    } else if bp.json.s(e, "session").is_empty() && attach_due(e) {
+        if !reattach(repo, a, e, covers) { return false }
+        awaited = .None
+    }
+    let handed = cmd.acp.handoff.send(repo, a.id, cmd.acp.map.entry(repo, a.id))
+    let sent = !path.is_empty() && turn(repo, a.id, mut r, call, awaited)
+    let reviewed = review(repo, a.id)
+    let asked = cmd.acp.ready.send(repo, a.id)
+    let chief_asked = cmd.acp.chief.send(repo)
+    handed || reviewed || asked || chief_asked || sent
+}
+
+priv fn known() -> Vec<bp.repo.Repo> needs { bp.Sys } {
+    let none: Vec<bp.repo.Repo> = []
+    try { bp.repo.known_repos()? } catch { _ => none }
+}
+
+/// The mirror's work for every agent of a repo.
+priv fn sweep(repo: bp.repo.Repo, homes: cmd.acp.agent.Homes) needs { bp.Sys } {
+    let live: Vec<str> = []
+    for c in cmd.coordinators.coordinators(repo) {
+        if try { cmd.coordinators.alive(.Some(c))? } catch { _ => false } {
+            let id = bp.json.s(c, "id").to_owned()
+            mirror(repo, id, homes, .Look)
+            live.push(id)
+        }
+    }
+    let groups = cmd.acp.group.Groups.new()
+    let none: Vec<Vec<bp.json.Field>> = []
+    for t in try { repo.tasks()? } catch { _ => none } {
+        if bp.task.is_closed(bp.json.s(t, "status")) || setting_up(t) { continue }
+        let id = bp.json.s(t, "id").to_owned()
+        mirror(repo, id, homes, .Look)
+        cmd.acp.group.again(repo, id, mut groups)
+        live.push(id)
+    }
+    for id in cmd.acp.tidy.to_settle(repo) { cmd.acp.tidy.settle(repo, id, homes, std.time.seconds(0)) }
+    for id in cmd.acp.map.locked(repo) {
+        if !live.contains(id) { cmd.acp.map.let_go(repo, id) }
+    }
+}
+
+/// Has the task no worker pane yet?
+priv fn setting_up(t: [bp.json.Field]) -> bool { bp.json.yes(t, "needs_setup") && bp.json.s(t, "block").is_empty() }
+
+priv fn start_wait() -> u64 needs { bp.Sys } {
+    let secs: Option<f64> = try std.num.parse_f64(bp.Env.var("BULLPEN_T3_START_WAIT") ?? "")
+    if secs is .Some(s) && s >= 0.0 { (s * 1e9).to_u64() } else { START_WAIT }
+}
+
+/// Wait for the turn a hook said began to be written; where it starts when it has ended by then.
+priv fn await_turn(repo: bp.repo.Repo, a: cmd.acp.agent.Agent, homes: cmd.acp.agent.Homes) -> Option<u64> needs { bp.Sys } {
+    let path = a.transcript(homes) ?? { return .None }
+    let e = cmd.acp.map.entry(repo, a.id)
+    let r = cmd.acp.turns.Reader.new(path, cmd.acp.map.Cursor.of(e).in_file(path))
+    let _ = try r.read()
+    if r.open() is .None && unsent(e, r) is .Some(_) { return .None }
+    let had = r.turns.len()
+    let until = std.sys.Clock.now() + WRITTEN_WAIT
+    while r.open() is .None && r.turns.len() == had && std.sys.Clock.now() < until {
+        pause()
+        let _ = try r.read()
+    }
+    if r.open() is .None && r.turns.len() > had { unsent(e, r) } else { .None }
+}
+
+/// Where the last turn that ended starts.
+priv fn last_starts(r: cmd.acp.turns.Reader) -> u64 {
+    let done = r.done()
+    if done.len() < 2 { r.from } else { done[done.len() - 2].end ?? r.from }
+}
+
+/// Where the last turn that ended starts, when no run was sent for it.
+priv fn unsent(e: [bp.json.Field], r: cmd.acp.turns.Reader) -> Option<u64> {
+    let starts = last_starts(r)
+    if r.done().is_empty() || at(e, "sent", r.path) == .Some(starts) { .None } else { .Some(starts) }
+}
+
+/// The place in this transcript that the entry's key says.
+priv fn at(e: [bp.json.Field], key: str, here: str) -> Option<u64> {
+    if bp.json.s(e, "${key}_in") != here { return .None }
+    if bp.json.at(e, key) is .Some(v) { bp.json.as_u64(v) } else { .None }
+}
+
+/// Start a run for the turn going on (or for the one awaited, though it has ended), or a catch-up
+/// for the turns missed; whether one was.
+priv fn turn(repo: bp.repo.Repo, id: str, mut r: cmd.acp.turns.Reader, call: Call, awaited: Option<u64>) -> bool needs { bp.Sys } {
+    let e = cmd.acp.map.entry(repo, id)
+    let now = std.sys.Clock.now()
+    let until = if awaited is .Some(_) { now } else {
+        match call {
+            .Look => now,
+            .Turn => now + TURN_WAIT,
+            .Start(until) => until,
+        }
+    }
+    while r.open() is .None && std.sys.Clock.now() < until {
+        pause()
+        let _ = try r.read()
+    }
+    let thread = bp.json.s(e, "thread").to_owned()
+    let going = r.open() is .Some(_)
+    let ended = r.done().len()
+    if going || ended > 0 && awaited == .Some(last_starts(r)) {
+        let starts = if going { r.ended_at() } else { last_starts(r) }
+        if at(e, "sent", r.path) == .Some(starts) { return false }
+        let by = cmd.acp.stream.opened_by(r.turns[r.turns.len() - 1])
+        return say(repo, id, thread, cmd.acp.marker.mirror(id, by.who, by.line), "sent", starts, r.path)
+    }
+    if ended == 0 || still_to_show(e, r) { return false }
+    let since = cmd.acp.stream.started_at(r.turns[0])
+    say(repo, id, thread, cmd.acp.marker.catch_up(id, ended, since), "caught_up", r.ended_at(), r.path)
+}
+
+/// Send the thread text, and note under key the place in the transcript it is about.
+priv fn say(repo: bp.repo.Repo, id: str, thread: str, text: str, key: str, place: u64, path: str) -> bool needs { bp.Sys } {
+    if cmd.acp.t3.run(["thread", "send", thread.clone(), text.clone()]) is .None { return false }
+    cmd.acp.map.change(repo, id, { mut e =>
+        bp.json.set(mut e, key, .Int(place.to_i64()))
+        bp.json.set(mut e, "${key}_in", bp.json.text(path))
+    })
+    true
+}
+
+/// Is a run already on its way that shows what r has?
+priv fn still_to_show(e: [bp.json.Field], r: cmd.acp.turns.Reader) -> bool {
+    if at(e, "sent", r.path) is .Some(sent) && sent >= r.from { return true }
+    if at(e, "attach", r.path) is .Some(covers) && covers > r.from { return true }
+    at(e, "caught_up", r.path) == .Some(r.ended_at())
+}
+
+/// Start a run for a review round the thread hasn't; whether one was.
+priv fn review(repo: bp.repo.Repo, id: str) -> bool needs { bp.Sys } {
+    let t = try { repo.task(id)? } catch { _ => return false }
+    let r = bp.json.obj(t, "review")
+    let key = cmd.acp.review.key(r)
+    let e = cmd.acp.map.entry(repo, id)
+    let was: Option<str> = if bp.json.at(e, "review_sent") is .Some(.Str(k)) { .Some(k.clone()) } else { .None }
+    let new = was != .Some(key.clone())
+    let looked = was is .Some(_) || bp.json.yes(e, "reviews_looked")
+    let first_look = !looked && !cmd.acp.review.going(t)
+    if !looked { cmd.acp.map.change(repo, id, { mut e => bp.json.set(mut e, "reviews_looked", .Bool(true)) }) }
+    if !new { return false }
+    let sent = false
+    if !key.is_empty() && !first_look {
+        let text = cmd.acp.marker.review(id, cmd.acp.review.round(r))
+        if cmd.acp.t3.run(["thread", "send", bp.json.s(e, "thread").to_owned(), text]) is .None { return false }
+        sent = true
+    }
+    cmd.acp.map.change(repo, id, { mut e => bp.json.set(mut e, "review_sent", bp.json.text(key)) })
+    sent
+}
+
+/// What an attach will show: the transcript ("": none yet), up to where its last turn ended.
+struct Covers {
+    transcript: str
+    ended: u64
+}
+
+/// Make the agent's thread; whether it was.
+priv fn start(repo: bp.repo.Repo, a: cmd.acp.agent.Agent, covers: Covers) -> bool needs { bp.Sys } {
+    let found = cmd.acp.t3.provider()
+    let provider = if found is .Ready { id } { id.clone() } else {
+        bp.println("No thread for ${a.id}: ${found.why()}")
+        return false
+    }
+    if cmd.acp.chief.is_it(repo) && cmd.acp.chief.project(repo) is .Err(why) {
+        bp.println("No thread for ${a.id}: its project wasn't made: $why")
+        return false
+    }
+    let root = repo.root_str()
+    let out = cmd.acp.t3.run([
+        "thread", "start", root, cmd.acp.marker.attach(a.id, root), "--provider", provider, "--model", "default",
+        "--title", a.title.clone(), "--json",
+    ]) ?? { return false }
+    let said = try { bp.json.parse(bp.rs.trim(out))? } catch { _ => return false }
+    let thread = bp.json.str_at(said, "threadId").to_owned()
+    if thread.is_empty() { return false }
+    cmd.acp.map.change(repo, a.id, { mut e =>
+        bp.json.set(mut e, "thread", bp.json.text(thread))
+        bp.json.set(mut e, "started", .Str(bp.timeutil.iso_now()))
+        note_attach(mut e, covers)
+    })
+    cmd.acp.group.join(repo, a, thread)
+    true
+}
+
+priv fn note_attach(mut e: Vec<bp.json.Field>, covers: Covers) {
+    if covers.transcript.is_empty() { return }
+    bp.json.set(mut e, "attach", .Int(covers.ended.to_i64()))
+    bp.json.set(mut e, "attach_in", bp.json.text(covers.transcript))
+}
+
+/// Was the attach last sent long enough ago to send it again?
+priv fn attach_due(e: [bp.json.Field]) -> bool needs { bp.Sys } {
+    let tried = bp.json.s(e, "reattached").to_owned()
+    if tried.is_empty() { tried = bp.json.s(e, "started").to_owned() }
+    let at = bp.timeutil.parse(tried) ?? { return true }
+    bp.timeutil.now().ns - at.ns >= REATTACH_EVERY.to_i64()
+}
+
+/// Send a thread no session was bound to its attach again; whether it went.
+priv fn reattach(repo: bp.repo.Repo, a: cmd.acp.agent.Agent, e: [bp.json.Field], covers: Covers) -> bool needs { bp.Sys } {
+    let thread = bp.json.s(e, "thread").to_owned()
+    bp.println("${a.id}'s thread $thread has no session bound: sending its attach again")
+    if cmd.acp.t3.run(["thread", "send", thread, cmd.acp.marker.attach(a.id, repo.root_str())]) is .None { return false }
+    cmd.acp.map.change(repo, a.id, { mut e =>
+        bp.json.set(mut e, "reattached", .Str(bp.timeutil.iso_now()))
+        note_attach(mut e, covers)
+    })
+    true
 }

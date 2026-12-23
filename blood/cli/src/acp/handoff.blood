@@ -36,12 +36,45 @@ pub struct Resumes {
 }
 
 pub fn begin(repo: bp.repo.Repo, cid: str, resume: Option<Resumes>) -> Option<Begun> needs { bp.Sys } {
-    bp.todo("acp.handoff.begin")
+    if !cmd.acp.mirror.on(repo) || bp.json.s(cmd.acp.map.entry(repo, cid), "thread").is_empty() { return .None }
+    match cmd.acp.map.hold(repo, cid) {
+        .None => .None,
+        .Some(held) => {
+            let homes = cmd.acp.agent.Homes.here()
+            match cmd.acp.agent.named(repo, cid) {
+                .None => {
+                    bp.lock.release(move held)
+                    .None
+                },
+                .Some(a) => {
+                    let from_in = a.transcript(homes)
+                    let was = from_in ?? ""
+                    if resume is .Some(r) && a.in_conversation(r.chat, r.agent).transcript(homes) is .Some(to_in) &&
+                        to_in != was {
+                        cmd.acp.map.start_at(repo, cid, cmd.acp.map.Cursor.at(to_in, length(to_in)))
+                    }
+                    .Some(Begun { held: move held, from_in: from_in.clone() })
+                },
+            }
+        },
+    }
 }
 
 pub fn noted(move begun: Begun, repo: bp.repo.Repo, cid: str, how: [bp.json.Field], resumed: bool) needs { bp.Sys } {
+    let h = how.to_vec()
+    bp.json.set(mut h, "resumed", .Bool(resumed))
+    bp.json.set(mut h, "in", bp.json.text(begun.from_in ?? ""))
+    bp.json.set(mut h, "upto", .Int(if begun.from_in is .Some(p) { length(p).to_i64() } else { 0 }))
+    bp.json.set(mut h, "noted", .Str(bp.timeutil.iso_now_micro()))
+    cmd.acp.map.change(repo, cid, { mut e =>
+        if !bp.json.has(e, "handoffs") { bp.json.set(mut e, "handoffs", .List([])) }
+        if bp.json.list(e, "handoffs") is .Some(l) {
+            let all = l.to_vec()
+            all.push(.Dict(h.clone()))
+            bp.json.set(mut e, "handoffs", .List(all))
+        }
+    })
     forget(move begun)
-    bp.todo("acp.handoff.noted")
 }
 
 /// Let a handoff that didn't happen go: nothing noted.
@@ -50,17 +83,106 @@ pub fn forget(move begun: Begun) needs { bp.Sys } {
     bp.lock.release(move held)
 }
 
-pub fn send(repo: bp.repo.Repo, id: str, e: [bp.json.Field]) -> bool needs { bp.Sys } { bp.todo("acp.handoff.send") }
+pub fn send(repo: bp.repo.Repo, id: str, e: [bp.json.Field]) -> bool needs { bp.Sys } {
+    let all = pending(e)
+    if all.is_empty() { return false }
+    let last = all[all.len() - 1].clone()
+    let noted = bp.json.s(last, "noted")
+    if bp.json.at(e, "handoff_sent") is .Some(.Str(sent)) && sent == noted { return false }
+    let agents: Vec<str> = []
+    for h in all { agents.push(bp.json.s(h, "from").to_owned()) }
+    agents.push(bp.json.s(last, "to").to_owned())
+    let text = cmd.acp.marker.handoff(id, agents)
+    if cmd.acp.t3.run(["thread", "send", bp.json.s(e, "thread").to_owned(), text]) is .None { return false }
+    cmd.acp.map.change(repo, id, { mut e => bp.json.set(mut e, "handoff_sent", .Str(noted.to_owned())) })
+    true
+}
 
-pub fn agent_name(name: str) -> str { bp.todo("acp.handoff.agent_name") }
+pub fn agent_name(name: str) -> str {
+    if bp.task.AgentKind.named(name) is .Some(k) { k.title() } else { name.clone() }
+}
 
-pub fn line(id: str, h: [bp.json.Field]) -> str { bp.todo("acp.handoff.line") }
+pub fn line(id: str, h: [bp.json.Field]) -> str {
+    let from = agent_name(bp.json.s(h, "from").to_owned())
+    let to = agent_name(bp.json.s(h, "to").to_owned())
+    let why = bp.json.s(h, "why")
+    let how = if bp.json.s(h, "how") != "cold" { "" } else if why.is_empty() { ", cold" } else { ", cold: $why" }
+    let then = if bp.json.flag(h, "resumed") {
+        "$to goes on in its own conversation of $id, told what changed while it was away."
+    } else {
+        "$to takes it from here in a new conversation, starting from handoff.md."
+    }
+    "**$id handed off** from $from to $to$how. $then"
+}
 
 pub fn show(mut run: cmd.acp.stream.Run, id: str) -> cmd.acp.stream.Stop needs { cmd.acp.link.Served } {
-    bp.todo("acp.handoff.show")
+    if run.agent(id) is .None { return .EndTurn }
+    if cmd.acp.map.by_session(run.repo, run.session) is .None { cmd.acp.map.bind(run.repo, id, run.session) }
+    if !flush(mut run, id) { run.note("handoff", "_Nothing to show: this handoff is in the thread already._") }
+    .EndTurn
 }
 
 /// Show the handoffs the thread hasn't, first; whether there were any.
 pub fn flush(mut run: cmd.acp.stream.Run, id: str) -> bool needs { cmd.acp.link.Served } {
-    bp.todo("acp.handoff.flush")
+    let e = cmd.acp.map.entry(run.repo, id)
+    let all = pending(e)
+    if all.is_empty() { return false }
+    let cursor = cmd.acp.map.Cursor.of(e)
+    let reached: Vec<(str, u64)> = []
+    for n in 0..all.len() {
+        let h = all[n]
+        let path = bp.json.s(h, "in").to_owned()
+        if !path.is_empty() {
+            let upto = number(h, "upto")
+            let from = cursor.in_file(path)
+            for r in reached {
+                if r.0 == path { from = r.1 }
+            }
+            let r = cmd.acp.turns.Reader.new(path, from)
+            let _ = try r.read()
+            let shown: Vec<u64> = []
+            for i in 0..r.turns.len() {
+                if r.turns[i].end is .Some(end) && end <= upto { shown.push(i) }
+            }
+            if !shown.is_empty() {
+                let who = agent_name(bp.json.s(h, "from").to_owned())
+                run.note("before-$n", "_Before the handoff, $who (${cmd.acp.stream.turns(shown.len())}):_")
+                for i in shown { run.missed(r.turns[i]) }
+                reached.push((path, r.turns[shown[shown.len() - 1]].end ?? 0))
+            }
+        }
+        run.note("handoff-$n", line(id, h))
+    }
+    for r in reached { run.advance(id, r.0, r.1) }
+    cmd.acp.map.change(run.repo, id, { mut e =>
+        let left: Vec<bp.json.Value> = []
+        for h in pending(e) {
+            let now = bp.json.s(h, "noted")
+            let seen = false
+            for s in all {
+                if bp.json.s(s, "noted") == now { seen = true }
+            }
+            if !seen { left.push(.Dict(h.clone())) }
+        }
+        if left.is_empty() {
+            let _ = bp.json.remove(mut e, "handoffs")
+            let _ = bp.json.remove(mut e, "handoff_sent")
+        } else {
+            bp.json.set(mut e, "handoffs", .List(left))
+        }
+    })
+    true
 }
+
+priv fn length(path: str) -> u64 needs { bp.Sys } { bp.files.size(path) ?? 0 }
+
+/// The handoffs the thread hasn't shown.
+priv fn pending(e: [bp.json.Field]) -> Vec<Vec<bp.json.Field>> {
+    let out: Vec<Vec<bp.json.Field>> = []
+    for h in bp.json.list(e, "handoffs") ?? [] {
+        if h is .Dict(o) { out.push(o.clone()) }
+    }
+    out
+}
+
+priv fn number(o: [bp.json.Field], key: str) -> u64 { if bp.json.at(o, key) is .Some(v) { bp.json.as_u64(v) ?? 0 } else { 0 } }

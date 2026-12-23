@@ -13,6 +13,8 @@ pub fn join(repo: bp.repo.Repo, a: cmd.acp.agent.Agent, thread: str) needs { bp.
 /// The groups a sweep has read, by coordinator.
 pub struct Groups { priv read: Map<str, Result<Option<bp.json.Value>, str>> = Map.new() }
 
+pub fn Groups.new() -> Groups { Groups {} }
+
 pub fn again(repo: bp.repo.Repo, id: str, mut groups: Groups) needs { bp.Sys } { bp.todo("acp.group.again") }
 
 pub fn group_of(thread: [bp.json.Field]) -> Option<bp.json.Value> { bp.todo("acp.group.group_of") }
