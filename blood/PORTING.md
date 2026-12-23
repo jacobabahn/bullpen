@@ -55,6 +55,7 @@ it says why. Add no others. No file reaches 1000 lines; lines are at most 120 ch
 | anything outside the program (files, env, clock, programs, terminal) | `needs { bp.Sys }`, and nothing finer. A pure function has no `needs` |
 | `std::env::var("X")`, `set_var` | `bp.Env.var("X")`, `bp.Env.put("X", .Some(v))` (never `std.sys.Env`: it can't cross to a thread). A child gets it by `bp.child_env()`; `bp.proc` does that itself |
 | `std::thread`, `thread::scope` | `scope { let t = fork { … } … }`, `std.tasks.par_map`: `needs { bp.Threads }`, which is `bp.Sys` and threads. A function that takes a closure that fails (`f: … -> T fails E`) says `bp.Sys`: with threads in its `needs` the closure isn't let fail. A service that isn't `shareable` (`std.sys.Signals`) never goes in `bp.Sys`: nothing that needs `bp.Sys` could run in a thread. What uses one provides it itself, as `cmd.news.stops` |
+| `impl T { fn name(&self) }` | `fn T.name(t: T)`. Inside it a bare `name(…)` is itself, not a free function of the same name: `fn T.name(t: T) { name(t) }` checks, and never returns |
 | a `File` that holds a lock | `bp.lock.Held`, linear: `defer bp.lock.release(move held)` |
 | `SystemTime`, `DateTime<FixedOffset>` | `std.time.Timestamp`, `bp.timeutil.Stamp` |
 | `find(…) -> Result<T, Why>` | `-> T fails { Why }` |
