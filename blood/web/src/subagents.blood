@@ -3,6 +3,81 @@
 /// bp.chat.keeper's, which the board reads too.
 namespace web.subagents
 
-pub fn add(mut keeper: bp.chat.keeper.Keeper, mut snapshot: Vec<bp.json.Field>, now: std.time.Timestamp) needs { bp.Sys } {
-    bp.todo("subagents.add")
+pub fn add(
+    mut keeper: bp.chat.keeper.Keeper, mut snapshot: Vec<bp.json.Field>, now: std.time.Timestamp,
+) needs { bp.Sys } {
+    let read = {
+        let pairs: Vec<(str, view Vec<bp.json.Field>)> = Vec.new()
+        let repos = web.dicts(snapshot, "repos")
+        for ri in 0..repos.len() {
+            let dir = bp.json.s(repos[ri], "dir").to_owned()
+            if bp.json.list(repos[ri], "tasks") is .Some(items) {
+                for ti in 0..items.len() {
+                    if items[ti] is .Dict(entry) {
+                        let ei = bp.json.index(entry, "task")
+                        if ei < entry.len() {
+                            match entry[ei].value {
+                                .Dict(task) => std.buf.push<(str, view Vec<bp.json.Field>)>(
+                                    mut pairs.items, (dir.clone(), task),
+                                ),
+                                _ => (),
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        keeper.read(pairs, now)
+    }
+    let idx = bp.json.index(snapshot, "repos")
+    if idx == snapshot.len() || !(snapshot[idx].value is .List(_)) {
+        return
+    }
+    let old = std.mem.replace(mut snapshot[idx].value, .Null)
+    let repos: Vec<bp.json.Value> = match move old { .List(items) => items, _ => [] }
+    for ri in 0..repos.len() {
+        if !(repos[ri] is .Dict(_)) {
+            continue
+        }
+        let repo_old = std.mem.replace(mut repos[ri], .Null)
+        let repo: Vec<bp.json.Field> = match move repo_old { .Dict(o) => o, _ => [] }
+        let ti = bp.json.index(repo, "tasks")
+        if ti < repo.len() && repo[ti].value is .List(_) {
+            let dir = bp.json.s(repo, "dir").to_owned()
+            let tasks_old = std.mem.replace(mut repo[ti].value, .Null)
+            let entries: Vec<bp.json.Value> = match move tasks_old { .List(items) => items, _ => [] }
+            for j in 0..entries.len() {
+                let id = task_id(entries[j])
+                let key = bp.chat.keeper.Key { dir: dir.clone(), id }
+                let agents = read.lookup(key)
+                if agents is .Some(agents) {
+                    let list: Vec<bp.json.Value> = []
+                    for a in agents {
+                        list.push(bp.chat.subagents.Subagent.to_json(a))
+                    }
+                    if entries[j] is .Dict(_) {
+                        let entry_old = std.mem.replace(mut entries[j], .Null)
+                        let entry: Vec<bp.json.Field> = match move entry_old { .Dict(o) => o, _ => [] }
+                        bp.json.set(mut entry, "agents", .List(list))
+                        entries[j] = .Dict(entry)
+                    } else {
+                        entries[j] = .Dict([bp.json.of("agents", .List(list))])
+                    }
+                }
+            }
+            repo[ti].value = .List(entries)
+        }
+        repos[ri] = .Dict(repo)
+    }
+    snapshot[idx].value = .List(repos)
+}
+
+priv fn task_id(t: bp.json.Value) -> str {
+    match bp.json.in_(t, "task") {
+        .Some(.Dict(task)) => match bp.json.at(task, "id") {
+            .Some(.Str(id)) => "$id",
+            _ => "",
+        },
+        _ => "",
+    }
 }
