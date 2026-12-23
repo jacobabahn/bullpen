@@ -1,0 +1,329 @@
+namespace web.act
+
+priv fn body(text: str) -> Vec<bp.json.Field> {
+    match (try bp.json.parse(text)).ok() {
+        .Some(.Dict(o)) => o.clone(),
+        _ => [],
+    }
+}
+
+priv fn snapshot() -> Vec<bp.json.Field> {
+    body(r#"{"repos": [{
+        "name": "proj", "root": "/src/proj",
+        "coordinators": [{"id": "c1", "block": "blk1"}],
+        "tasks": [{"task": {"id": "BP-1"}}]
+    }]}"#)
+}
+
+priv fn task() -> Whose needs { web.Web } {
+    match whose(snapshot(), "proj", "BP-1") {
+        .Some(w) => w,
+        .None => Whose { repo: "", id: "", root: "", coordinator: .None },
+    }
+}
+
+priv fn coordinator() -> Whose needs { web.Web } {
+    match whose(snapshot(), "proj", "c1") {
+        .Some(w) => w,
+        .None => Whose { repo: "", id: "", root: "", coordinator: .None },
+    }
+}
+
+priv fn answer_body(key: str, prompt: str) -> Vec<bp.json.Field> {
+    let out: Vec<bp.json.Field> = []
+    out.push(bp.json.of("key", bp.json.text(key)))
+    out.push(bp.json.of("prompt", bp.json.text(prompt)))
+    out
+}
+
+priv fn args_of(r: Result<Vec<str>, bp.Fail>) -> Vec<str> {
+    match r {
+        .Ok(v) => v.clone(),
+        .Err(_) => [],
+    }
+}
+
+priv fn failure(r: Result<Vec<str>, bp.Fail>) -> str {
+    match r {
+        .Ok(_) => "",
+        .Err(bp.Fail.Said { msg }) => msg.clone(),
+        .Err(_) => "",
+    }
+}
+
+priv fn claim_failure(r: Result<(), bp.Fail>) -> str {
+    match r {
+        .Ok(_) => "",
+        .Err(bp.Fail.Said { msg }) => msg.clone(),
+        .Err(_) => "",
+    }
+}
+
+test "whose is a task or a coordinator in a repo the snapshot has" {
+    provide { web.Web } {
+        web.started("/state", "bullpen")
+        let t = task()
+        let c = coordinator()
+        assert t.root == "/src/proj"
+        assert t.coordinator is .None
+        assert c.coordinator is .Some("blk1")
+        assert t.key() == "proj/BP-1"
+        assert whose(snapshot(), "proj", "BP-9") is .None
+        assert whose(snapshot(), "other", "BP-1") is .None
+    }
+}
+
+test "each action runs the boards command" {
+    provide { web.Web } {
+        web.started("/state", "bullpen")
+        let t = task()
+        let c = coordinator()
+        assert args_of(try command("tell", t, body(r#"{"text": "Also\nthe logout path "}"#)))
+            == ["tell", "BP-1", "--", "Also the logout path"]
+        assert args_of(try command("tell", c, body(r#"{"text": "-x"}"#)))
+            == ["say", "--coordinator", "c1", "--", "-x"]
+        assert args_of(try command("tell", t, body(r#"{"text": "go", "now": true}"#)))
+            == ["tell", "BP-1", "--now", "--others", "0", "--", "go"]
+        assert args_of(try command("tell", c, body(r#"{"text": "go", "now": true, "others": 1}"#)))
+            == ["say", "--coordinator", "c1", "--now", "--others", "1", "--", "go"]
+        assert args_of(try command("now", t, body(r#"{"text": "go", "others": 2}"#)))
+            == ["tell", "BP-1", "--now", "--others", "2", "--queued", "--", "go"]
+        assert args_of(try command("now", c, body(r#"{"text": "go", "others": "--x"}"#)))
+            == ["say", "--coordinator", "c1", "--now", "--others", "0", "--queued", "--", "go"]
+        assert args_of(try command("reply", t, body(r#"{"text": "Postgres"}"#)))
+            == ["reply", "BP-1", "--", "Postgres"]
+        assert args_of(try command("answer", t, body(r#"{"key": "2", "prompt": "abc123"}"#)))
+            == ["answer", "BP-1", "2", "--prompt", "abc123"]
+        assert args_of(try command("answer", c, body(r#"{"key": "Y", "prompt": "abc123"}"#)))
+            == ["answer", "--coordinator", "c1", "--prompt", "abc123", "y"]
+        assert args_of(try command("accept", t, body("{}"))) == ["accept", "BP-1"]
+        assert args_of(try command("drop", t, body(r#"{"force": true}"#)))
+            == ["drop", "BP-1", "--force"]
+        assert args_of(try command("tour", t, body("{}"))) == ["tour", "BP-1"]
+        assert args_of(try command("comment", t, body(r#"{"step": 2, "text": " Keep it.\nAnd this. "}"#)))
+            == ["tour-comment", "BP-1", "2", "--", "Keep it.\nAnd this."]
+        assert args_of(try command("uncomment", t, body(r#"{"n": 3}"#)))
+            == ["tour-comment", "BP-1", "--remove", "3"]
+        assert args_of(try command("send", t, body("{}"))) == ["tour", "BP-1", "--send"]
+        assert args_of(try command("place", t, body(r#"{"step": 4}"#)))
+            == ["tour", "BP-1", "--at", "4"]
+        assert args_of(try command("go", t, body(r#"{"who": "reviewer"}"#)))
+            == ["go", "BP-1", "--review", "--switch"]
+        assert args_of(try command("go", c, body("{}")))
+            == ["go", "--switch", "--from", "blk1"]
+    }
+}
+
+test "several options are answered as their keys joined by commas each once" {
+    provide { web.Web } {
+        web.started("/state", "bullpen")
+        let t = task()
+        let c = coordinator()
+        assert args_of(try command("answer", t, answer_body("1,3", "abc123")))
+            == ["answer", "BP-1", "1,3", "--prompt", "abc123"]
+        assert args_of(try command("answer", c, answer_body("2,10,4", "abc123")))
+            == ["answer", "--coordinator", "c1", "--prompt", "abc123", "2,10,4"]
+        for wrong in ["1,1", "1,3,1", "1,", ",1", "1,,3", "1, 3", "1,y", "y,n", "1,100", "", ","] {
+            assert failure(try command("answer", t, answer_body(wrong, "abc123")))
+                .contains("isn't a prompt's option")
+        }
+    }
+}
+
+test "a wrong request runs nothing" {
+    provide { web.Web } {
+        web.started("/state", "bullpen")
+        let t = task()
+        let c = coordinator()
+        assert failure(try command("tell", t, body(r#"{"text": " \n "}"#)))
+            == "say what? there's nothing to send"
+        assert failure(try command("answer", t, body(r#"{"key": "1"}"#)))
+            .contains("needs the prompt's id")
+        assert failure(try command("answer", t, body(r#"{"key": "1; rm", "prompt": "ab"}"#)))
+            .contains("isn't a prompt's option")
+        assert failure(try command("answer", t, body(r#"{"key": "1", "prompt": "--force"}"#)))
+            .contains("needs the prompt's id")
+        assert failure(try command("accept", c, body("{}")))
+            == "c1 is a coordinator: it can't be accepted"
+        assert failure(try command("comment", t, body(r#"{"step": 1, "text": " "}"#)))
+            == "say what the comment is"
+        assert failure(try command("comment", t, body(r#"{"step": "1; rm", "text": "x"}"#)))
+            == "step must be a number from 1"
+        assert failure(try command("place", t, body(r#"{"step": 0}"#)))
+            == "step must be a number from 1"
+        assert failure(try command("uncomment", t, body("{}"))) == "n must be a number from 1"
+        assert failure(try command("send", c, body("{}")))
+            == "c1 is a coordinator: it can't be toured"
+        assert failure(try command("rm", t, body("{}"))) == "rm isn't something the page does"
+        assert failure(try command("up", t, body("{}")))
+            == "BP-1 is a task: up starts a coordinator"
+    }
+}
+
+test "a handoff hands a coordinator to the agent named or back fresh and cold as asked" {
+    provide { web.Web } {
+        web.started("/state", "bullpen")
+        let t = task()
+        let c = coordinator()
+        assert args_of(try command("handoff", c, body(r#"{"agent": "agy", "cold": true}"#)))
+            == ["handoff", "--coordinator", "c1", "--agent", "agy", "--cold"]
+        assert args_of(try command("handoff", c, body(r#"{"agent": "claude", "fresh": true, "cold": false}"#)))
+            == ["handoff", "--coordinator", "c1", "--agent", "claude", "--fresh"]
+        assert args_of(try command("handoff", c, body(r#"{"agent": "back"}"#)))
+            == ["handoff", "--coordinator", "c1", "--back"]
+        assert failure(try command("handoff", c, body("{}")))
+            == "a handoff needs an agent: claude, agy, or back"
+        assert failure(try command("handoff", c, body(r#"{"agent": "--fresh"}"#)))
+            == "--fresh isn't an agent a coordinator can be handed to: claude or agy"
+        assert failure(try command("handoff", t, body(r#"{"agent": "agy"}"#)))
+            == "BP-1 is a task: a handoff hands a coordinator to another agent"
+        assert slow("handoff")
+    }
+}
+
+test "up starts a listed coordinator or the first of a repository with none" {
+    provide { web.Web } {
+        web.started("/state", "bullpen")
+        let snap = body(r#"{"repos": [{
+            "name": "proj", "root": "/src/proj",
+            "coordinators": [{"id": "c1", "block": "blk1", "session": "s1"}],
+            "tasks": [{"task": {"id": "BP-1"}}]
+        }, {
+            "name": "shop", "root": "/src/shop", "coordinators": [], "tasks": [{"task": {"id": "BP-1"}}]
+        }]}"#)
+        let .Some((w, session)) = whose_up(snap, "proj", "c1") else {
+            assert false
+            return
+        }
+        assert w.coordinator is .Some("blk1")
+        assert session is .None
+        assert args_of(try command("up", w, body("{}"))) == ["up"]
+        let .Some((w2, session2)) = whose_up(snap, "shop", "c1") else {
+            assert false
+            return
+        }
+        assert w2.root == "/src/shop"
+        assert session2 is .Some("s1")
+        assert up(session2) == ["up", "--session", "s1"]
+        assert whose_up(snap, "proj", "c2") is .None
+        assert whose_up(snap, "shop", "BP-1") is .None
+        assert whose_up(snap, "shop", "c") is .None
+        assert whose_up(snap, "other", "c1") is .None
+        assert slow("up")
+        let out = "coordinator c1: its pane is gone, so it is dropped\nCoordinator, board and watcher started.\n"
+        assert told("up", said(true, out, "")).said == "Coordinator, board and watcher started."
+        assert told("accept", said(true, out, "")).said == "coordinator c1: its pane is gone, so it is dropped"
+    }
+}
+
+test "what a command said is its first line or its errors last" {
+    let s = said(true, "\nsent to BP-1\nmore\n", "")
+    assert s.ok && s.said == "sent to BP-1" && s.error == ""
+    let s = said(false, "", "git said things\nbullpen: BP-1 isn't waiting at a prompt\n")
+    assert !s.ok && s.error == "BP-1 isn't waiting at a prompt"
+    assert said(false, "", "").error == "it failed, saying nothing"
+    assert refused_dirty("BP-1 has uncommitted changes in /w; pass --force to discard them")
+    assert !refused_dirty("BP-1 isn't open")
+}
+
+test "a task is acted on once at a time" {
+    provide { web.Web } {
+        web.started("/state", "bullpen")
+        assert (try claim("proj/BP-1", "accept")) is .Ok(_)
+        assert claim_failure(try claim("proj/BP-1", "drop"))
+            == "BP-1 is busy: its accept is still running"
+        assert (try claim("proj/BP-2", "drop")) is .Ok(_)
+        Runs.free("proj/BP-1")
+        assert (try claim("proj/BP-1", "drop")) is .Ok(_)
+        Runs.free("proj/BP-1")
+    }
+}
+
+priv fn end_action(id: str) needs { web.Web } {
+    finished(name(), "proj", id, "accept", said(true, "done", ""))
+}
+
+test "a stream hears each ended action once" {
+    provide { web.Web } {
+        web.started("/state", "bullpen")
+        end_action("BP-1")
+        let ended = Runs.ended()
+        let heard = std.num.min(0, ended)
+        let missed = Runs.since(0)
+        assert heard == 0 && missed.len() == 1
+        end_action("BP-2")
+        let after = Runs.since(1)
+        assert after.len() == 1 && after[0].n == 2
+        let v = after[0].event.clone()
+        assert bp.json.str_at(v, "task") == "BP-2"
+        let missed_event = missed[0].event.clone()
+        assert bp.json.str_at(v, "act") != bp.json.str_at(missed_event, "act")
+        let heard2 = std.num.min(1, Runs.ended())
+        let missed2 = Runs.since(1)
+        assert heard2 == 1 && missed2.len() == 1 && missed2[0].n == 2
+        assert Runs.since(2).is_empty()
+        for _ in 0..100 { end_action("BP-3") }
+        assert Runs.since(2).len() == KEPT
+        assert std.num.min(9999u64, Runs.ended()) == 102
+    }
+}
+
+test "clear on a usage limit is limit clear in the first repository" {
+    let w = whose_limit(snapshot(), "fable")
+    assert w is .Some(_)
+    let w = w ?? Whose { repo: "", id: "", root: "", coordinator: .None }
+    assert w.key() == "/limit fable" && w.root == "/src/proj"
+    assert whose_limit(body(r#"{"repos": []}"#), "fable") is .None
+    assert args_of(try limit("fable", "clear")) == ["limit", "--clear", "fable"]
+    assert failure(try limit("fable", "show")).contains("it clears one")
+    for scope in ["", "--all", "fa ble", "../x"] {
+        assert failure(try limit(scope, "clear")).contains("isn't a usage limit's scope")
+    }
+}
+
+test "keep and drop on a backlog item are laters" {
+    let w = whose_item(snapshot(), "proj", "L7")
+    assert w is .Some(_)
+    let w = w ?? Whose { repo: "", id: "", root: "", coordinator: .None }
+    assert w.key() == "proj/L7" && w.root == "/src/proj"
+    assert whose_item(snapshot(), "other", "L7") is .None
+    assert args_of(try later("L7", "keep")) == ["later", "L7", "--keep"]
+    assert args_of(try later("L12", "drop")) == ["later", "L12", "--drop"]
+    assert failure(try later("L7", "start")).contains("it keeps or drops one")
+    for item in ["BP-1", "L", "L7x", "--keep"] {
+        assert failure(try later(item, "keep")).contains("isn't a backlog item")
+    }
+}
+
+test "a run is the program with the state set and input from nowhere" {
+    provide { web.Web } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let state = "${env.dir}/state"
+        web.started(state, "/bin/sh")
+        bp.Env.put("REX_BLOCK", .Some("1"))
+        bp.Env.put("MY_TEST_VAR", .Some("hello"))
+        let s = run(env.dir, ["-c", r#"if [ /proc/self/fd/0 -ef /dev/null ]; then echo null; else echo other; fi"#])
+        assert s.ok && s.said == "null" && !s.maybe
+        let script = r#"printf '%s|%s|%s' "$BULLPEN_STATE" "${REX_BLOCK-unset}" "${MY_TEST_VAR-unset}"; echo"#
+        let s = run(env.dir, ["-c", script])
+        assert s.ok && s.said == "$state|unset|hello"
+        let s = run(env.dir, ["-c", "sleep 0.1; printf ok"])
+        assert s.ok && s.out == "ok"
+        let s = run(env.dir, ["-c", r#"printf '\377\376'"#])
+        assert s.ok && s.out == "\u{fffd}\u{fffd}"
+        let s = run(env.dir, ["-c", "exit 0"])
+        assert s.ok && !s.maybe
+        let s = run(env.dir, ["-c", "exit 1"])
+        assert !s.ok && !s.maybe
+        let s = run(env.dir, ["-c", "exit 2"])
+        assert !s.ok && !s.maybe
+        let s = run(env.dir, ["-c", "echo nope >&2; exit 3"])
+        assert !s.ok && s.maybe && s.error == "nope"
+        let s = run(env.dir, ["-c", r#"kill -TERM $$"#])
+        assert !s.ok && s.maybe
+        web.started(state, "/nowhere/bullpen-missing")
+        let s = run(env.dir, [])
+        assert !s.ok && !s.maybe && s.error == "couldn't run bullpen: No such file or directory (os error 2)"
+    }
+}
