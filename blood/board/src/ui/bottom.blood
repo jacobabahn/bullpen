@@ -3,20 +3,84 @@
 /// for image/ (`Foot`), except while something's typed or asked there.
 namespace board.ui.bottom
 
+/// How many rows a message wraps to, at most.
+priv const MESSAGE_LINES: u64 = 3
+
+/// More lines than any text wraps to.
+priv const EVERY_LINE: u64 = 1_000_000
+
+priv fn spans_of(lines: [str], style: board.screen.Style) -> Vec<board.screen.Span> {
+    [board.screen.span(l, style) for l in lines]
+}
+
 /// The message rows above the keys, at most `most` of them: the y/n question being
 /// asked (red when risky), what just happened (a failure red, what worked green),
 /// else what's still running.
-pub fn message(a: board.app.App, w: u64, most: u64) -> Vec<board.screen.Span> { bp.todo("board.ui.bottom.message") }
+pub fn message(a: board.app.App, w: u64, most: u64) -> Vec<board.screen.Span> {
+    let room = w.saturating_sub(2)
+    let rows = std.num.max(std.num.min(MESSAGE_LINES, most), 1)
+    let red = board.ui.bold().ink(.Red)
+    let green = board.ui.bold().ink(.Green)
+    if asked_item(a) is .Some(i) { return spans_of(board.model.wrap(board.model.item_confirm(a.later[i]), room, rows), red) }
+    if a.pending is .Some(p) && a.find(p.1) is .Some(at) {
+        let t = a.tasks[at]
+        // the fullest words that fit the rows there are, else the shortest, cut
+        let text = ""
+        for q in board.model.confirm_texts(p.0, t, a.cfg) {
+            text = "${t.id}: $q"
+            if board.model.wrap(text, room, EVERY_LINE).len() <= rows { break }
+        }
+        let tone = if board.model.confirm_risky(p.0, t, a.cfg) { red } else { green }
+        return spans_of(board.model.wrap(text, room, rows), tone)
+    }
+    if !a.msg.is_empty() {
+        let style = match a.msg.kind {
+            .Failed => red
+            .Done => green
+            .Info => board.ui.bold()
+        }
+        return spans_of(board.model.wrap(a.msg.text, room, rows), style)
+    }
+    if a.running.is_empty() { return [] }
+    let n = a.running.len()
+    let more = if n > 1 { " (+${n - 1} more)" } else { "" }
+    let said = "${a.running[n - 1].1.doing()} ${a.running[n - 1].0}…$more"
+    [board.screen.span(board.model.fit(said, room), board.ui.dim())]
+}
+
+priv fn tone(sp: board.screen.Span) -> Tone {
+    if sp.style.fg is .Some(.Red) { return .Red }
+    if sp.style.fg is .Some(.Green) { return .Green }
+    if sp.style.add & board.screen.DIM != 0 { .Dim } else { .Plain }
+}
 
 /// The message and key rows as values, for the image look (image/frame.rs): each line and
 /// the row it's on, counted from the list's foot. None while something is typed or asked
 /// there (a tell, a y/n question, the quit or stale tour question): that stays text.
 pub fn foot(a: board.app.App, s: board.ui.Sizes, msg: [board.screen.Span], cur: Option<u64>) -> Option<Foot> {
-    bp.todo("board.ui.bottom.foot")
+    if a.pending is .Some(_) || a.mode is .Tell { .. } | .Quit | .Stale { .. } { return .None }
+    // a board with no row under its list (too short) keeps them as text
+    if s.h < s.chrome + 1 + s.avail { return .None }
+    // the rows from the list's end to the board's last (the image's header takes the
+    // rows above the list, the text's ↓ row with them: board.ui.Sizes's chrome)
+    let last = s.h - s.chrome - s.avail - 1
+    let lines: Vec<(u16, FootLine)> = []
+    if s.msg_on_keys {
+        if !msg.is_empty() { lines.push((last.to_u16(), .Msg { text: msg[0].text.clone(), tone: tone(msg[0]) })) }
+        return .Some(Foot { lines })
+    }
+    let first = last.saturating_sub(msg.len())
+    for j in 0..msg.len() { lines.push(((first + j).to_u16(), .Msg { text: msg[j].text.clone(), tone: tone(msg[j]) })) }
+    lines.push((last.to_u16(), .Keys { keys: keys(a, cur) }))
+    .Some(Foot { lines })
 }
 
 /// The selected item's keys, else those of the selected task (its place in `tasks`).
-pub fn keys(a: board.app.App, cur: Option<u64>) -> Vec<(str, str)> { bp.todo("board.ui.bottom.keys") }
+pub fn keys(a: board.app.App, cur: Option<u64>) -> Vec<(str, str)> {
+    if a.current_item() is .Some(i) { return board.model.item_keys(a.later[i]) }
+    let t: Option<board.model.Task> = if cur is .Some(i) { .Some(a.tasks[i].clone()) } else { .None }
+    board.model.task_keys(t)
+}
 
 /// The bottom rows as values (the image look's): each line and its row.
 @derive(Eq, Hash, Show)
@@ -41,7 +105,13 @@ pub enum FootLine {
 pub enum Tone { Plain, Red, Green, Dim }
 
 /// The Later item whose drop the board is asking about: its place in `later`.
-pub fn asked_item(a: board.app.App) -> Option<u64> { bp.todo("board.ui.bottom.asked_item") }
+pub fn asked_item(a: board.app.App) -> Option<u64> {
+    let p = a.pending ?? { return .None }
+    if p.0 is .DropItem {
+        for i in 0..a.later.len() { if a.later[i].id == p.1 { return .Some(i) } }
+    }
+    .None
+}
 
 /// The message rows, then the last row: a line being typed, the y/n question's keys,
 /// or the selected task's keys. When a line is typed there, the cursor's column and the line's
@@ -50,7 +120,27 @@ pub fn draw_bottom(
     mut buf: board.screen.Buffer, area: board.screen.Rect, a: board.app.App, s: board.ui.Sizes, msg: [board.screen.Span],
     cur: Option<u64>,
 ) -> Option<Typing> {
-    bp.todo("board.ui.bottom.draw_bottom")
+    let room = s.w.saturating_sub(2)
+    let last = s.h.saturating_sub(1)
+    if s.msg_on_keys {
+        if !msg.is_empty() { board.ui.put_span(mut buf, area, last, 1, msg[0]) }
+        return .None
+    }
+    let first = s.h.saturating_sub(1 + msg.len())
+    for j in 0..msg.len() { board.ui.put_span(mut buf, area, first + j, 1, msg[j]) }
+    if a.mode is .Tell { id, text, .. } { return .Some(input_line(mut buf, area, last, "Tell $id:", text)) }
+    if a.mode is .Quit {
+        let texts: [str; 2] = ["y quits the board   any other key stays", "y quits   n stays"]
+        board.ui.put_span(mut buf, area, last, 1, board.screen.span(board.model.first_fit(texts, room), board.ui.bold()))
+    } else if a.mode is .Stale { .. } {
+        let said = board.model.fit("n new tour   o the old one   esc cancels", room)
+        board.ui.put_span(mut buf, area, last, 1, board.screen.span(said, board.ui.bold()))
+    } else if pending_keys(a, s.w) is .Some(sp) {
+        board.ui.put_span(mut buf, area, last, 1, sp)
+    } else {
+        board.ui.put(mut buf, area, last, 1, key_row(keys(a, cur), s.w))
+    }
+    .None
 }
 
 /// A line drawn while it's typed: the cursor's column, and what to keep in its `from`.
@@ -61,17 +151,82 @@ pub struct Typing {
 }
 
 /// Keep `from` in the line being typed (a `Tell`'s), for the next frame.
-pub fn typed_from(mut a: board.app.App, from: u64) { bp.todo("board.ui.bottom.typed_from") }
+pub fn typed_from(mut a: board.app.App, from: u64) {
+    if a.mode is .Tell { id, text, reply } {
+        if text.from == from { return }
+        let kept = text.clone()
+        kept.from = from
+        a.mode = .Tell { id: id.clone(), text: kept, reply }
+    }
+}
 
 /// The key row while a y/n is asked about a task: what y does (red when risky), and
 /// that any other key cancels. None when nothing is asked.
-pub fn pending_keys(a: board.app.App, w: u64) -> Option<board.screen.Span> { bp.todo("board.ui.bottom.pending_keys") }
+pub fn pending_keys(a: board.app.App, w: u64) -> Option<board.screen.Span> {
+    let p = a.pending ?? { return .None }
+    let risky = p.0 is .DropItem
+    let pr = ""
+    if a.find(p.1) is .Some(i) {
+        if board.model.confirm_risky(p.0, a.tasks[i], a.cfg) { risky = true }
+        // the PR a drop closes, said here too: a narrow row has no room for it
+        pr = board.model.pr_short(a.tasks[i].pr)
+    }
+    let verb = match p.0 {
+        .Accept => if risky { "accept anyway" } else { "accept" }
+        .Close => "close"
+        .Drop => if pr.is_empty() { "drop" } else { "drop and close $pr" }
+        .DropForce => "discard and drop"
+        .DropItem => "drop"
+    }
+    let texts: Vec<str> = ["y $verb   any other key cancels", "y $verb   n cancels"]
+    let tone = if risky { board.ui.bold().ink(.Red) } else { board.ui.bold() }
+    .Some(board.screen.span(board.model.first_fit(texts, w.saturating_sub(2)), tone))
+}
 
 /// The footer's keys: each key bold, what it does dim.
-pub fn key_line(keys: [(str, str)]) -> board.screen.Line { bp.todo("board.ui.bottom.key_line") }
+pub fn key_line(keys: [(str, str)]) -> board.screen.Line {
+    let spans: Vec<board.screen.Span> = []
+    for k in keys {
+        if !spans.is_empty() { spans.push(board.screen.span("  ", board.screen.Style.new())) }
+        spans.push(board.screen.span(k.0, board.ui.bold()))
+        spans.push(board.screen.span(" ${k.1}", board.ui.dim()))
+    }
+    board.screen.line(move spans)
+}
 
 /// A label, then what's typed, at row y: the part around the cursor when it's longer
 /// than the line.
 pub fn input_line(mut buf: board.screen.Buffer, area: board.screen.Rect, y: u64, label: str, text: board.edit.LineEdit) -> Typing {
-    bp.todo("board.ui.bottom.input_line")
+    let x = board.model.width(label) + 2
+    let shown = text.shown(area.width.to_u64().saturating_sub(x + 2))
+    board.ui.put_span(mut buf, area, y, 1, board.screen.span(label, board.ui.bold()))
+    board.ui.put_span(mut buf, area, y, x, board.screen.raw(shown.text))
+    Typing { x: x + shown.cursor, from: shown.from }
+}
+
+/// These keys with `help` at the right edge of `room` columns, or None when that leaves
+/// less than `gap` between them.
+priv fn keys_beside(keys: [(str, str)], help: board.screen.Line, room: u64, gap: u64) -> Option<board.screen.Line> {
+    let out = key_line(keys)
+    let fill = room.saturating_sub(out.width() + help.width())
+    if fill < gap && !keys.is_empty() { return .None }
+    out.spans.push(board.screen.raw(" ".repeat(fill)))
+    for sp in help.spans { out.spans.push(sp.clone()) }
+    .Some(out)
+}
+
+/// The key line: the task's keys, then `?` at the right edge. `?` is never dropped:
+/// with no room for "? keys" it goes bare, and then the task's last keys go first.
+priv fn key_row(move keys: Vec<(str, str)>, w: u64) -> board.screen.Line {
+    let room = w.saturating_sub(2) // from column 1, never into the last column
+    let words: Vec<(str, str)> = [("?", "keys")]
+    let help = key_line(words)
+    if keys.is_empty() { return help }
+    if keys_beside(keys, help, room, 3) is .Some(l) { return l.clone() }
+    let bare = board.screen.line_of("?", board.ui.bold())
+    while true {
+        if keys_beside(keys, bare, room, 2) is .Some(l) { return l.clone() }
+        keys.truncate(keys.len() - 1)
+    }
+    help
 }
