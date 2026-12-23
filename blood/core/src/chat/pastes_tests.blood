@@ -1,0 +1,46 @@
+namespace bp.chat.pastes
+
+test "a paste is between its tags whichever form the closing one has" {
+    let old = "See\n\n<pasted_content id=\"d536\">\na\nb\n</pasted_content>\nand c"
+    let new = "See\n\n<pasted_content id=\"d536\">\na\nb\n</pasted_content id=\"d536\">\nand c"
+    let want: Vec<Part> = [Part.Words("See\n\n"), Part.Pasted("\na\nb\n"), Part.Words("\nand c")]
+    assert split(old) == want
+    assert split(new) == want
+    let only: Vec<Part> = [Part.Pasted("a")]
+    assert split("<pasted_content>a</pasted_content>") == only
+    assert untagged(new) == "See\n\n\na\nb\n\nand c"
+}
+
+test "the closing tag is the one with the opening ones id" {
+    let body = "x </pasted_content> y </pasted_content id=\"b2\"> z"
+    let first = "<pasted_content id=\"a1\">$body</pasted_content id=\"a1\">"
+    let text = "$first<pasted_content id=\"b2\">w</pasted_content id=\"b2\">"
+    let want: Vec<Part> = [Part.Pasted(body), Part.Pasted("w")]
+    assert split(text) == want
+}
+
+test "a tag thats only named is words" {
+    for text in [
+        "plain",
+        "a <pasted_content id=\"d5\"> b",
+        "the <pasted_content tag",
+        "a <pasted_content x> b </pasted_content>",
+    ] {
+        let want: Vec<Part> = [Part.Words(text)]
+        assert split(text) == want
+    }
+    let text = "the <pasted_content tag: <pasted_content id=\"a1\">x</pasted_content id=\"a1\">"
+    let want: Vec<Part> = [Part.Words("the <pasted_content tag: "), Part.Pasted("x")]
+    assert split(text) == want
+    assert split("").len() == 0
+}
+
+test "an empty paste stays and a tag with a broken id is words" {
+    let empty: Vec<Part> = [Part.Pasted("")]
+    assert split("<pasted_content></pasted_content>") == empty
+    let spaces: Vec<Part> = [Part.Words("a"), Part.Pasted("b"), Part.Words("c")]
+    assert split("a<pasted_content id=\"x\" >b</pasted_content id=\"x\">c") == spaces
+    let plain_close: Vec<Part> = [Part.Words("a"), Part.Pasted("b")]
+    assert split("a<pasted_content id=\"x\">b</pasted_content>") == plain_close
+    assert untagged("<pasted_content></pasted_content>") == ""
+}
