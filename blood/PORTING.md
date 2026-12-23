@@ -71,24 +71,25 @@ it says why. Add no others. No file reaches 1000 lines; lines are at most 120 ch
 
 A function that returns a reference returns a view: `-> view str from { t }`,
 `-> [Field] from { t }`. A struct can't be returned as an empty view, a slice (`o[0..0]`) or `""`
-can.
-Clone when the Rust clones, not to quiet the checker: speed is measured.
-A `str` parameter's `.clone()` is still a view when the caller passed one, so a function that returns
-it, or keeps it in what it returns, writes `"$text"` (`view_escapes` shows at the caller, not there).
-A function that returns a `Vec<view str>` of its text takes it as `s: view str`, with no `from`:
-taken as `s: str`, a caller can't pass it a view (`view_escapes`).
+can. Clone when the Rust clones, not to quiet the checker: speed is measured. A `str` parameter's
+`.clone()` is still a view when the caller passed one, so a function that returns it, or keeps it in
+what it returns, writes `"$text"` (`view_escapes` shows at the caller, not there). A function that
+returns a `Vec<view str>` of its text takes it as `s: view str`, with no `from`: taken as `s: str`,
+a caller can't pass it a view (`view_escapes`).
 
 ## Files built in
 
 Blood has no `include_str!`; C23 has `#embed`. As `draw` does it (`blood/draw/fonts.c`,
 `blood/draw/src/fonts.blood`):
 
-- `package.blood` compiles a C source: `ffi: Ffi { common: Link { c_sources: ["fonts.c"], c_flags: ["-std=c23"] } }`,
-  and names `Dep { name: "bp", caps: [.Clock, .Fs, .Stdio], allow_ffi: true }` (bp reads SQLite; `draw` passes the same on). The file embedded has to be inside the package's folder (no `..`, no
-  link): copy it there. Name it `.inc` when it changes often: the build only tracks C's own suffixes and that one.
-- The C has two functions, `uint32_t …_len(…)` and `void …_copy(…, uint8_t *into, uint64_t len)` (Blood passes
-  `mut into: [u8]` as those last two). They're declared in `bp.LibC`, so no one needs more than `bp.Sys`, and named in
-  core's `symbols`; a program that doesn't call them needs no C.
+- `package.blood` compiles a C source:
+  `ffi: Ffi { common: Link { c_sources: ["fonts.c"], c_flags: ["-std=c23"] } }`, and names
+  `Dep { name: "bp", caps: [.Clock, .Fs, .Stdio], allow_ffi: true }` (bp reads SQLite; `draw` passes
+  the same on). The file embedded has to be inside the package's folder (no `..`, no link): copy it
+  there. Name it `.inc` when it changes often: the build only tracks C's own suffixes and that one.
+- The C has two functions, `uint32_t …_len(…)` and `void …_copy(…, uint8_t *into, uint64_t len)`
+  (Blood passes `mut into: [u8]` as those last two). They're declared in `bp.LibC`, so no one needs
+  more than `bp.Sys`, and named in core's `symbols`; a program that doesn't call them needs no C.
 - `std.bytes.Bytes.zeroed(n).into_vec()`, then copy into it.
 
 ## Signatures first
@@ -115,26 +116,33 @@ every step, and a command goes in that `match` only when all it calls is ported.
   `let a = cmd.args.Args.parse("go", argv, GO)?` before anything else (`completions` probes it).
   `a.opt("--x") ?? ""`, `a.arg("id")`, `a.args("ID")`, `a.flag("--next")`. The Rust's `Nargs::Some`
   is `.Many`. `usage_error(…) -> !` is `cmd.args.usage_error("go", GO, "…")?`, of any type.
-- A ported command is one line in `cmd.commands.run`'s `match`, `"go" => .Some(cmd.go.cmd_go(argv)?),`;
-  `COMMANDS` has its help already. A test holds the two together.
+- A ported command is one line in `cmd.commands.run`'s `match`,
+  `"go" => .Some(cmd.go.cmd_go(argv)?),`; `COMMANDS` has its help already. A test holds the two
+  together.
 - `eprintln!`, `eprint!`, `line_to!` are `cmd.lines.eprintln("…")`, `.eprint`, `.line_to(fd, "…")`.
-- What waits for the command's own work: `cmd.saves.later(.Pickup { root })`, an enum, as no closure is kept.
+- What waits for the command's own work: `cmd.saves.later(.Pickup { root })`, an enum, as no closure
+  is kept.
 - A repo's coordinators: `cmd.coordinators.coordinators(repo)` and `sees_to` lend from the repo, as
-  `coordinator`, `primary` and `owner` do: `c.to_vec()` to keep one. The Rust's `coordinator_mut` is a copy, changed, then `put_coordinator(mut repo, c)`.
+  `coordinator`, `primary` and `owner` do: `c.to_vec()` to keep one. The Rust's `coordinator_mut` is
+  a copy, changed, then `put_coordinator(mut repo, c)`.
 - An agent: `cmd.host.Agent`, whose `host` is an enum (`.Rex`); `ENTER_AFTER` and the like are
   `std.time.Duration`: `std.time.millis(100)`.
-- `typing(|| …)` is `cmd.typing.typing(try send(…))`: the work is a function, its `Result` handed over.
-- A `str` parameter that's returned as `p.clone()`, or a result a closure fills, counts as borrowed by callers that pass
-  a view of a local (`view_escapes`): return `"$p"`, and loop rather than pass a closure.
+- `typing(|| …)` is `cmd.typing.typing(try send(…))`: the work is a function, its `Result` handed
+  over.
+- A `str` parameter that's returned as `p.clone()`, or a result a closure fills, counts as borrowed
+  by callers that pass a view of a local (`view_escapes`): return `"$p"`, and loop rather than pass
+  a closure.
 - `cmd.rex.find_pane(cmd.rex.lent(seen), …)`, with `seen` what `rex_view` gave.
-- A linear value in an `Option` (`bp.lock.try_lock`) is taken as it comes, `if f()? is .Some(held)`: bound to a
-  name first, it's only lent (`view_escapes`).
-- `blood check` passes some code that only `blood test` or a build refuses (`[lower]`): test before you land.
+- A linear value in an `Option` (`bp.lock.try_lock`) is taken as it comes, `if f()? is .Some(held)`:
+  bound to a name first, it's only lent (`view_escapes`).
+- `blood check` passes some code that only `blood test` or a build refuses (`[lower]`): test before
+  you land.
 - A `match` can't change what's inside an enum in place (`json` too): copy, change, set it back.
-- `if bp.json.at(o, k) is .Some(.Dict(d)) { out.push(d.view_of()) }` dangles, and nothing refuses it: `d` is a copy that
-  goes with the `if`. Push `bp.json.obj(o, k)`. A match on a place (`items[i] is .Dict(d)`) is sound.
-- A `for` binder can't be returned as a view: loop over the index and return `xs[i]`. A `const` table
-  is a sized array (`[T; 3]`), passed as `[T]`; a slice of owners as a `const` is refused.
+- `if bp.json.at(o, k) is .Some(.Dict(d)) { out.push(d.view_of()) }` dangles, and nothing refuses
+  it: `d` is a copy that goes with the `if`. Push `bp.json.obj(o, k)`. A match on a place
+  (`items[i] is .Dict(d)`) is sound.
+- A `for` binder can't be returned as a view: loop over the index and return `xs[i]`. A `const`
+  table is a sized array (`[T; 3]`), passed as `[T]`; a slice of owners as a `const` is refused.
 
 ## Working
 
@@ -151,19 +159,20 @@ every step, and a command goes in that `match` only when all it calls is ported.
   `test_an_auto_accept_refused_for_a_conflict_sends_it_back_to_rebase`.
 - For output no test covers, run both and `cmp`: `target/bullpen …` and `target/blood/bullpen …`,
   with `BULLPEN_STATE`, `XDG_CONFIG_HOME` and `BULLPEN_REX` set to a scratch folder and
-  `target/fake-rex`. **Never** run either against the person's own state, Rex or repositories.
-  Set `BULLPEN_BLOOD_STRICT=1` for the Blood one, or a command not in `cmd.commands.run` yet runs the Rust, and you
-  compare Rust with Rust: same bytes, same time, nothing shown.
+  `target/fake-rex`. **Never** run either against the person's own state, Rex or repositories. Set
+  `BULLPEN_BLOOD_STRICT=1` for the Blood one, or a command not in `cmd.commands.run` yet runs the
+  Rust, and you compare Rust with Rust: same bytes, same time, nothing shown.
 - The machine is shared by about thirty agents: no whole suite but a lead's, before the end;
   scratch files in `/tmp/opencode/NAME`, removed after; no cargo builds.
 - Don't edit the Rust, the Python tests or `bench/`.
 - Commit small and often, as `feat(blood): port cli/src/news`. No mention of AI anywhere in a
   commit.
-- To squash, `git reset --soft $(git merge-base blood HEAD)`, never `git reset --soft blood`: `blood` moves while you
-  work, and that commits your old tree over what the others landed since. Read `git show --stat` before you land.
+- To squash, `git reset --soft $(git merge-base blood HEAD)`, never `git reset --soft blood`:
+  `blood` moves while you work, and that commits your old tree over what the others landed since.
+  Read `git show --stat` before you land.
 - `blood/land` rebases your branch on `blood`, checks it, and moves `blood` to it. Leads land;
   a child commits on its own branch, and its lead takes that in (`git rebase` or `cherry-pick`).
-- Take in `blood` with `git rebase blood`, never `git reset --soft blood`: that commits your old copy of
-  everyone's files over theirs, and it still checks.
+- Take in `blood` with `git rebase blood`, never `git reset --soft blood`: that commits your old
+  copy of everyone's files over theirs, and it still checks.
 
 Not done means not done: a stub, a skipped case or a failing test is said, by name, in your report.
