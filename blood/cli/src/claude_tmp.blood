@@ -219,6 +219,7 @@ pub fn size(dir: str) -> u64 needs { bp.Sys } {
 pub fn fullness(path: str) -> Option<(u64, u64)> needs { bp.Sys } {
     let got = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
     if !(got is .Ok(_)) { return .None }
+    // std has no statvfs and bp.LibC has no statvfs symbol: ask df for the filesystem's numbers.
     let cmd = std.sys.command("df")
     std.sys.arg(mut cmd, "-P")
     std.sys.arg(mut cmd, "-k")
