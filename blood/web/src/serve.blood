@@ -5,6 +5,9 @@
 /// never suggests Funnel, and it never runs `tailscale serve` itself.
 namespace web.serve
 
+/// Where it looks for a port when its own is taken: the first free one from here up.
+const FIRST_SPARE: i64 = 8444
+
 /// What one port of the serve config has: each handler's path and target (a proxy, a
 /// folder, a text, or a TCP forward), and whether Funnel puts it on the internet.
 @derive(Eq)
@@ -27,17 +30,274 @@ pub enum Plan {
 }
 
 /// A `tailscale` command's JSON output; why not, in words.
-pub fn tailscale_json(args: [str]) -> Vec<bp.json.Field> needs { web.Web } fails { bp.Fail } { bp.todo("serve.tailscale_json") }
+pub fn tailscale_json(args: [str]) -> Vec<bp.json.Field> needs { web.Web } fails { bp.Fail } {
+    let line = "`tailscale "
+    for i in 0..args.len() {
+        if i > 0 { line.push(" ") }
+        line.push(args[i])
+    }
+    line.push("`")
+    let run = std.sys.command("tailscale")
+    for a in args {
+        std.sys.arg(mut run, a)
+    }
+    let out = try { std.sys.Process.run_status(run)? } catch {
+        e => fail bp.said("$line: ${bp.io_text(e)}"),
+    }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) {
+        fail bp.said("$line: ${bp.rs.trim(out.stderr)}")
+    }
+    let v = try { bp.json.parse(out.stdout)? } catch {
+        b => fail bp.said("$line: ${std.text.show(b)}"),
+    }
+    match move v {
+        .Dict(o) => o,
+        _ => fail bp.said("$line: expected a JSON object"),
+    }
+}
 
 /// Every port the serve config (and each foreground `tailscale serve`'s) uses, in order.
-pub fn ports(status: [bp.json.Field]) -> Vec<Port> { bp.todo("serve.ports") }
+pub fn ports(status: [bp.json.Field]) -> Vec<Port> {
+    let out: Vec<Port> = []
+    add_config(status, mut out)
+    let foreground = bp.json.obj(status, "Foreground")
+    for i in 0..foreground.len() {
+        if foreground[i].value is .Dict(cfg) {
+            add_config(cfg, mut out)
+        }
+    }
+    out
+}
+
+priv fn add_config(cfg: [bp.json.Field], mut ports: Vec<Port>) {
+    let tcp = bp.json.obj(cfg, "TCP")
+    for i in 0..tcp.len() {
+        let n: Option<u16> = (try std.num.parse_u16(tcp[i].key)).ok()
+        if n is .Some(v) {
+            let at = slot(mut ports, v.to_i64())
+            if tcp[i].value is .Dict(t) {
+                if bp.json.get(t, "TCPForward") is .Some(.Str(to)) {
+                    ports[at].handlers.push(("", "a TCP forward to $to"))
+                }
+            }
+        }
+    }
+    let web = bp.json.obj(cfg, "Web")
+    for i in 0..web.len() {
+        if port_of(web[i].key) is .Some(n) {
+            let at = slot(mut ports, n)
+            if web[i].value is .Dict(w) {
+                let handlers = bp.json.obj(w, "Handlers")
+                for j in 0..handlers.len() {
+                    let path = handlers[j].key.clone()
+                    ports[at].handlers.push((path, target_of(handlers[j].value)))
+                }
+            }
+        }
+    }
+    let funnel = bp.json.obj(cfg, "AllowFunnel")
+    for i in 0..funnel.len() {
+        if funnel[i].value is .Bool(true) {
+            if port_of(funnel[i].key) is .Some(n) {
+                let at = slot(mut ports, n)
+                ports[at].funneled = true
+            }
+        }
+    }
+}
+
+priv fn slot(mut ports: Vec<Port>, port: i64) -> u64 {
+    let i: u64 = 0
+    while i < ports.len() && ports[i].port < port {
+        i += 1
+    }
+    if i < ports.len() && ports[i].port == port {
+        return i
+    }
+    ports.insert(i, Port { port, handlers: [], funneled: false }) ?? ()
+    i
+}
+
+/// The port of "box.ts.net:443".
+priv fn port_of(host_port: str) -> Option<i64> {
+    let pair = try { std.text.rsplit_once(host_port, ":")? } catch {
+        NotFound {} => return .None,
+    }
+    let n: Option<u16> = (try std.num.parse_u16(pair.after)).ok()
+    match n {
+        .Some(v) => .Some(v.to_i64()),
+        .None => .None,
+    }
+}
+
+/// What a web handler serves: its proxy ("unix:/path" for a socket), folder or text.
+priv fn target_of(h: view bp.json.Value) -> str {
+    if h is .Dict(fields) {
+        if bp.json.get(fields, "Proxy") is .Some(.Str(proxy)) {
+            return proxy.clone()
+        }
+        if bp.json.get(fields, "Path") is .Some(.Str(path)) {
+            return path.clone()
+        }
+        if bp.json.get(fields, "Text") is .Some(.Str(_)) {
+            return "a text"
+        }
+    }
+    "something"
+}
 
 /// What to say for the page's port, given what's served and the socket it's on.
-pub fn plan(ports: [Port], port: i64, sock: str) -> Plan { bp.todo("serve.plan") }
+pub fn plan(ports: [Port], port: i64, sock: str) -> Plan {
+    let at: u64 = 0
+    let found = false
+    while at < ports.len() {
+        if ports[at].port == port {
+            found = true
+            break
+        }
+        at += 1
+    }
+    if !found {
+        return .Serve
+    }
+    let ours = "unix:$sock"
+    let only_ours = is_ours(ports[at], ours)
+    if only_ours && !ports[at].funneled {
+        return .Already
+    }
+    let internet = "funneled (on the internet)"
+    let why = if only_ours {
+        "Tailscale serves this socket on port $port, but it's $internet"
+    } else if ports[at].handlers.is_empty() {
+        if ports[at].funneled {
+            "Port $port is $internet"
+        } else {
+            "Port $port is taken: Tailscale uses it"
+        }
+    } else {
+        let what: Vec<str> = []
+        for j in 0..ports[at].handlers.len() {
+            what.push(describe(ports[at].handlers[j].0, ports[at].handlers[j].1, ours))
+        }
+        let funnel: str = if ports[at].funneled { ", $internet" } else { "" }
+        "Port $port is taken: Tailscale serves ${std.text.join(what, ", ")} there$funnel"
+    }
+    let to: i64 = FIRST_SPARE
+    let served = false
+    for j in 0..ports.len() {
+        if ports[j].port != port && !ports[j].funneled && is_ours(ports[j], ours) {
+            to = ports[j].port
+            served = true
+            break
+        }
+    }
+    if !served {
+        to = spare(ports)
+    }
+    .Move { why, funneled: ports[at].funneled, to, served }
+}
+
+/// Whether this socket, at "/", is all a port serves.
+priv fn is_ours(p: Port, ours: str) -> bool {
+    p.handlers.len() == 1 && p.handlers[0].0 == "/" && p.handlers[0].1 == ours
+}
+
+/// One handler, as said: "http://127.0.0.1:3000", or "/docs → /srv/docs".
+priv fn describe(path: str, target: str, ours: str) -> str {
+    let shown: view str = if target == ours { "this socket" } else { target }
+    if path == "" || path == "/" {
+        shown.to_owned()
+    } else {
+        "$path → $shown"
+    }
+}
+
+/// The first port from 8444 up that nothing uses and that isn't funneled.
+priv fn spare(ports: [Port]) -> i64 {
+    let n: i64 = FIRST_SPARE
+    while n <= 65535 {
+        if !has_port(ports, n) {
+            return n
+        }
+        n += 1
+    }
+    FIRST_SPARE
+}
+
+priv fn has_port(ports: [Port], port: i64) -> bool {
+    for i in 0..ports.len() {
+        if ports[i].port == port {
+            return true
+        }
+        if ports[i].port > port {
+            return false
+        }
+    }
+    false
+}
 
 /// The line that serves the socket on a port, to the tailnet only.
-pub fn serve_line(port: i64, sock: str) -> str { bp.todo("serve.serve_line") }
+pub fn serve_line(port: i64, sock: str) -> str {
+    serve_line_on(std.os.target() is .Linux, port, sock)
+}
+
+/// On Linux it needs sudo: Tailscale lets only root (or an operator who may `sudo
+/// tailscale`) serve a Unix socket there.
+priv fn serve_line_on(linux: bool, port: i64, sock: str) -> str {
+    let sudo = if linux { "sudo " } else { "" }
+    match port {
+        443 => "${sudo}tailscale serve --bg unix:$sock",
+        _ => "${sudo}tailscale serve --bg --https=$port unix:$sock",
+    }
+}
 
 /// What `bullpen web` prints after where it listens: how to reach it from the tailnet,
 /// from the plan (or, when Tailscale couldn't be read, why, and the line for its port).
-pub fn say(plan: Result<Plan, bp.Fail>, host: str, port: i64, sock: str, users: str) -> Vec<str> { bp.todo("serve.say") }
+pub fn say(plan: Result<Plan, bp.Fail>, host: str, port: i64, sock: str, users: str) -> Vec<str> {
+    let stays = "(it stays until `tailscale serve reset`)"
+    let second = "the second stays until `tailscale serve reset`"
+    match plan {
+        .Ok(Plan.Serve) => [
+            "To reach it from your tailnet, run this once $stays:",
+            "  ${serve_line(port, sock)}",
+            "then open ${url(host, port, users)}",
+        ],
+        .Ok(Plan.Already) => [
+            "Tailscale already serves it on port $port, to your tailnet only: nothing to run.",
+            "Open ${url(host, port, users)}",
+        ],
+        .Ok(Plan.Move { why, funneled, to, served }) => {
+            let lines: Vec<str> = []
+            lines.push("$why.")
+            if funneled {
+                lines.push("bullpen web is for your tailnet only: it refuses a funneled port.")
+            }
+            if served {
+                lines.push("Tailscale already serves it on port $to, to your tailnet only: use that one, run")
+                lines.push("  bullpen config --global --web-port $to")
+                lines.push("then stop this one (ctrl-c), start `bullpen web` again and open ${url(host, to, users)}")
+            } else {
+                lines.push("Use port $to instead (free, and not funneled): run these once ($second):")
+                lines.push("  bullpen config --global --web-port $to")
+                lines.push("  ${serve_line(to, sock)}")
+                lines.push("then stop this one (ctrl-c), start `bullpen web` again and open ${url(host, to, users)}")
+            }
+            lines
+        },
+        .Err(e) => [
+            "Couldn't read what Tailscale serves ($e), so check that port $port is free and not funneled,",
+            "then, to reach it from your tailnet, run this once $stays:",
+            "  ${serve_line(port, sock)}",
+            "then open ${url(host, port, users)}",
+        ],
+    }
+}
+
+/// A host and port as a URL has them: the bare name on 443.
+priv fn address(host: str, port: i64) -> str {
+    if port == 443 { host.clone() } else { "$host:$port" }
+}
+
+priv fn url(host: str, port: i64, users: str) -> str {
+    "https://${address(host, port)}/ (for $users)"
+}

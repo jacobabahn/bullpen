@@ -1,0 +1,220 @@
+namespace web.serve
+
+const SOCK: str = "/s/web.sock"
+
+priv fn obj(text: str) -> Vec<bp.json.Field> {
+    match (try bp.json.parse(text)) {
+        .Ok(.Dict(o)) => o,
+        _ => [],
+    }
+}
+
+priv fn handlers(proxy: str) -> bp.json.Field {
+    bp.json.of("Handlers", .Dict([bp.json.of("/", .Dict([bp.json.of("Proxy", bp.json.text(proxy))]))]))
+}
+
+/// What `tailscale serve status --json` says when another app has 443 and 8443, both
+/// funneled, and 7448 for the tailnet.
+priv fn others() -> Vec<bp.json.Field> {
+    obj("""
+{
+  "TCP": {"443": {"HTTPS": true}, "7448": {"HTTPS": true}, "8443": {"HTTPS": true}},
+  "Web": {
+    "box.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3100"}}},
+    "box.ts.net:7448": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8890"}}},
+    "box.ts.net:8443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3200"}}}
+  },
+  "AllowFunnel": {"box.ts.net:443": true, "box.ts.net:8443": true}
+}
+""")
+}
+
+priv fn plan_for(status: [bp.json.Field], port: i64) -> Plan {
+    plan(ports(status), port, SOCK)
+}
+
+priv fn put_in(mut o: Vec<bp.json.Field>, outer: str, key: str, move v: bp.json.Value) {
+    let taken = bp.json.remove(mut o, outer)
+    let inner: Vec<bp.json.Field> = match move taken {
+        .Some(.Dict(d)) => d,
+        _ => [],
+    }
+    bp.json.set(mut inner, key, v)
+    bp.json.set(mut o, outer, .Dict(inner))
+}
+
+priv fn at_port(ps: [Port], port: i64) -> u64 {
+    for i in 0..ps.len() {
+        if ps[i].port == port {
+            return i
+        }
+    }
+    ps.len()
+}
+
+test "nothing served is the line to run" {
+    assert plan_for(obj("{}"), 443) == Plan.Serve
+    assert plan_for(others(), 9000) == Plan.Serve
+}
+
+test "a port another app has and funnels moves to 8444" {
+    assert plan_for(others(), 443) == Plan.Move {
+        why: "Port 443 is taken: Tailscale serves http://127.0.0.1:3100 there, funneled (on the internet)",
+        funneled: true,
+        to: 8444,
+        served: false,
+    }
+    match plan_for(others(), 7448) {
+        .Move { funneled, to, served, why } => {
+            assert !funneled
+            assert to == 8444
+            assert !served
+            assert why.contains("http://127.0.0.1:8890")
+        },
+        _ => assert false,
+    }
+}
+
+test "the spare port skips those in use" {
+    let s = others()
+    put_in(mut s, "TCP", "8444", .Dict([bp.json.of("HTTPS", .Bool(true))]))
+    put_in(mut s, "Web", "box.ts.net:8444", .Dict([handlers("http://127.0.0.1:1")]))
+    put_in(mut s, "TCP", "8445", .Dict([bp.json.of("TCPForward", bp.json.text("127.0.0.1:22"))]))
+    put_in(mut s, "AllowFunnel", "box.ts.net:8446", .Bool(true))
+    match plan_for(s, 8444) {
+        .Move { to, why, .. } => {
+            assert to == 8447
+            assert why.contains("Port 8444 is taken")
+        },
+        _ => assert false,
+    }
+    let p = ports(s)
+    let want: Vec<(str, str)> = [("", "a TCP forward to 127.0.0.1:22")]
+    assert p[at_port(p, 8445)].handlers == want
+    let at = at_port(p, 8446)
+    assert p[at].funneled && p[at].handlers.is_empty()
+}
+
+test "this socket already there is nothing to run" {
+    let s = others()
+    put_in(mut s, "TCP", "8444", .Dict([bp.json.of("HTTPS", .Bool(true))]))
+    put_in(mut s, "Web", "box.ts.net:8444", .Dict([handlers("unix:$SOCK")]))
+    assert plan_for(s, 8444) == Plan.Already
+    let fg = [
+        bp.json.of("Foreground", .Dict([
+            bp.json.of("abc", .Dict([
+                bp.json.of("Web", .Dict([
+                    bp.json.of("box.ts.net:443", .Dict([handlers("unix:$SOCK")])),
+                ])),
+            ])),
+        ])),
+    ]
+    assert plan_for(fg, 443) == Plan.Already
+}
+
+test "this socket already on another port is the one suggested" {
+    let s = others()
+    put_in(mut s, "TCP", "8444", .Dict([bp.json.of("HTTPS", .Bool(true))]))
+    put_in(mut s, "Web", "box.ts.net:8444", .Dict([handlers("http://127.0.0.1:1")]))
+    put_in(mut s, "TCP", "9000", .Dict([bp.json.of("HTTPS", .Bool(true))]))
+    put_in(mut s, "Web", "box.ts.net:9000", .Dict([handlers("unix:$SOCK")]))
+    match plan_for(s, 443) {
+        .Move { to, served, .. } => {
+            assert to == 9000
+            assert served
+        },
+        _ => assert false,
+    }
+    put_in(mut s, "AllowFunnel", "box.ts.net:9000", .Bool(true))
+    match plan_for(s, 443) {
+        .Move { to, served, .. } => {
+            assert to == 8445
+            assert !served
+        },
+        _ => assert false,
+    }
+}
+
+test "a port used with no handler is taken not funneled" {
+    let s = obj("""
+{
+  "TCP": {"8444": {"HTTPS": true}}
+}
+""")
+    assert plan_for(s, 8444) == Plan.Move {
+        why: "Port 8444 is taken: Tailscale uses it",
+        funneled: false,
+        to: 8445,
+        served: false,
+    }
+}
+
+test "this socket funneled is refused" {
+    let s: Vec<bp.json.Field> = [
+        bp.json.of("Web", .Dict([
+            bp.json.of("box.ts.net:443", .Dict([handlers("unix:$SOCK")])),
+        ])),
+    ]
+    bp.json.set(mut s, "AllowFunnel", .Dict([bp.json.of("box.ts.net:443", .Bool(true))]))
+    match plan_for(s, 443) {
+        .Move { funneled, to, served, why } => {
+            assert funneled
+            assert to == 8444
+            assert !served
+            assert why.contains("serves this socket on port 443, but it's funneled")
+        },
+        _ => assert false,
+    }
+}
+
+test "the line has sudo on linux alone" {
+    assert serve_line_on(true, 443, SOCK) == "sudo tailscale serve --bg unix:/s/web.sock"
+    assert serve_line_on(true, 8444, SOCK) == "sudo tailscale serve --bg --https=8444 unix:/s/web.sock"
+    assert serve_line_on(false, 443, SOCK) == "tailscale serve --bg unix:/s/web.sock"
+    assert serve_line_on(false, 8444, SOCK) == "tailscale serve --bg --https=8444 unix:/s/web.sock"
+    assert serve_line(443, SOCK) == serve_line_on(std.os.target() is .Linux, 443, SOCK)
+}
+
+test "it says what to run and never funnel" {
+    let free443 = std.text.join(say(.Ok(Plan.Serve), "box.ts.net", 443, SOCK, "ann@x.com"), "\n")
+    assert free443.contains("\n  ${serve_line(443, SOCK)}\n")
+    assert free443.ends_with("then open https://box.ts.net/ (for ann@x.com)")
+    let free8444 = std.text.join(say(.Ok(Plan.Serve), "box.ts.net", 8444, SOCK, "ann@x.com"), "\n")
+    assert free8444.contains("\n  ${serve_line(8444, SOCK)}\n")
+    assert free8444.contains("https://box.ts.net:8444/")
+    let there = std.text.join(say(.Ok(Plan.Already), "box.ts.net", 8444, SOCK, "ann@x.com"), "\n")
+    assert there.contains("nothing to run") && !there.contains("tailscale serve --bg")
+    let moved = std.text.join(
+        say(.Ok(plan_for(others(), 443)), "box.ts.net", 443, SOCK, "ann@x.com"),
+        "\n",
+    )
+    for line in [
+        "refuses a funneled port",
+        "\n  bullpen config --global --web-port 8444\n",
+        "\n  ${serve_line(8444, SOCK)}\n",
+        "https://box.ts.net:8444/",
+    ] {
+        assert moved.contains(line)
+    }
+    let elsewhere = std.text.join(
+        say(.Ok(Plan.Move {
+            why: "Port 443 is taken",
+            funneled: false,
+            to: 9000,
+            served: true,
+        }), "box.ts.net", 443, SOCK, "ann@x.com"),
+        "\n",
+    )
+    assert elsewhere.contains("already serves it on port 9000")
+    assert elsewhere.contains("\n  bullpen config --global --web-port 9000\n")
+    assert !elsewhere.contains("tailscale serve --bg")
+    let unread = std.text.join(
+        say(.Err(bp.said("`tailscale serve status --json`: no such file")), "box.ts.net", 443, SOCK, "ann@x.com"),
+        "\n",
+    )
+    assert unread.starts_with("Couldn't read what Tailscale serves (`tailscale")
+    assert unread.contains("\n  ${serve_line(443, SOCK)}\n")
+    for said in [free8444, there, moved, elsewhere, unread] {
+        assert !said.contains("tailscale funnel")
+    }
+}
