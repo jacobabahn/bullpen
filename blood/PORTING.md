@@ -83,7 +83,7 @@ Blood has no `include_str!`; C23 has `#embed`. As `draw` does it (`blood/draw/fo
 `blood/draw/src/fonts.blood`):
 
 - `package.blood` compiles a C source: `ffi: Ffi { common: Link { c_sources: ["fonts.c"], c_flags: ["-std=c23"] } }`,
-  and names `Dep { name: "bp", allow_ffi: true }`. The file embedded has to be inside the package's folder (no `..`, no
+  and names `Dep { name: "bp", caps: [.Clock, .Fs, .Stdio], allow_ffi: true }` (bp reads SQLite; `draw` passes the same on). The file embedded has to be inside the package's folder (no `..`, no
   link): copy it there. Name it `.inc` when it changes often: the build only tracks C's own suffixes and that one.
 - The C has two functions, `uint32_t …_len(…)` and `void …_copy(…, uint8_t *into, uint64_t len)` (Blood passes
   `mut into: [u8]` as those last two). They're declared in `bp.LibC`, so no one needs more than `bp.Sys`, and named in
