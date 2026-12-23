@@ -20,37 +20,76 @@ pub struct ExeId {
 }
 
 /// The program at path, when it's one that runs: executable, not empty.
-pub fn ExeId.of(path: str) -> Option<ExeId> needs { bp.Sys } { bp.todo("acp.reload.ExeId.of") }
+pub fn ExeId.of(path: str) -> Option<ExeId> needs { bp.Sys } {
+    let m = try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))? } catch { _ => return .None }
+    if !(m.kind is .File) || m.len == 0 || m.mode & 0o111 == 0 { return .None }
+    .Some(ExeId { dev: m.dev, ino: m.inode, len: m.len, mtime: m.modified.ns })
+}
 
 pub struct Program {
     pub path: str
-    seen: Option<ExeId>
+    pub seen: Option<ExeId>
 }
 
-pub fn Program.at(path: str) -> Program needs { bp.Sys } { bp.todo("acp.reload.Program.at") }
+pub fn Program.at(path: str) -> Program needs { bp.Sys } { Program { path: path.clone(), seen: ExeId.of(path) } }
 
 /// Is there a new program at path (said once a change), and no build going on?
 pub fn Program.rebuilt(mut p: Program, building: () -> bool) -> bool needs { bp.Sys } {
-    bp.todo("acp.reload.Program.rebuilt")
-}
-
-/// A session and the folder T3 gave it.
-@derive(Eq)
-pub struct Session {
-    pub id: str
-    pub folder: str
+    let now = ExeId.of(p.path) ?? { return false }
+    if p.seen == .Some(now) || building() { return false }
+    p.seen = .Some(now)
+    true
 }
 
 pub struct Carry {
-    pub sessions: Vec<Session>
+    /// the folder T3 gave each session
+    pub sessions: Map<str, str>
     pub pending: std.bytes.Bytes
 }
 
-pub fn Carry.none() -> Carry { Carry { sessions: [], pending: std.bytes.Bytes.new() } }
+pub fn Carry.none() -> Carry { Carry { sessions: Map.new(), pending: std.bytes.Bytes.new() } }
 
-pub fn Carry.save(c: Carry, path: str) needs { bp.Sys } fails { std.sys.IoError } { bp.todo("acp.reload.Carry.save") }
+pub fn Carry.save(c: Carry, path: str) needs { bp.Sys } fails { std.sys.IoError } {
+    let sessions: Vec<bp.json.Field> = []
+    for id in c.sessions.keys() { sessions.push(bp.json.of(id, bp.json.text(c.sessions.get(id) ?? ""))) }
+    let out = std.bytes.Bytes.new()
+    out.push_str(bp.json.compact_obj(sessions))
+    out.push_byte(10)
+    out.push_bytes(c.pending.view_of())
+    std.sys.Fs.write(path, out.into_vec())?
+}
 
-pub fn Carry.take(path: str) -> Carry needs { bp.Sys } { bp.todo("acp.reload.Carry.take") }
+pub fn Carry.take(path: str) -> Carry needs { bp.Sys } {
+    let bytes: Vec<u8> = std.sys.Fs.read(path) ?? []
+    let _ = try std.sys.Fs.remove(path)
+    let end = 0u64
+    while end < bytes.len() && bytes[end] != 10 { end += 1 }
+    if end == bytes.len() { return Carry.none() }
+    let pending = std.bytes.Bytes.new()
+    pending.push_bytes(bytes[end + 1..])
+    Carry { sessions: folders(bytes[..end]), pending }
+}
+
+/// The sessions of a carry's first line; none when any of it isn't one.
+priv fn folders(line: [u8]) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    if (try bp.json.parse(line)) is .Ok(.Dict(o)) {
+        for f in o {
+            if f.value is .Str(folder) { let _ = out.insert(f.key.clone(), folder.clone()) } else { return Map.new() }
+        }
+    }
+    out
+}
 
 /// Run program in this one's place, with carry; why it couldn't be.
-pub fn exec(program: str, carry: Carry) -> str needs { bp.Sys } { bp.todo("acp.reload.exec") }
+pub fn exec(program: str, carry: Carry) -> str needs { bp.Sys } {
+    let dir = bp.paths.state()
+    let file = "$dir/acp-carry-${std.sys.Process.pid()}"
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        carry.save(file)?
+    } catch { e => return bp.io_text(e) }
+    let code = bp.exec(program, [program.clone(), "acp", "--carry", file.clone()])
+    let _ = try std.sys.Fs.remove(file)
+    bp.io_text(std.sys.io_of(code, program))
+}

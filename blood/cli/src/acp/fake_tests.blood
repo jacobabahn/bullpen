@@ -1,0 +1,503 @@
+/// What the acp tests share: a repo of their own with a worker (BP-1, in pane blk-w) and a
+/// coordinator (c1, in blk-c), the chief's target (its folder, its record naming pane blk-h), their
+/// transcripts written a record at a time as Claude Code writes them, and a stage (`Stage`) that
+/// stands in for what a run reaches: panes that note what it types and interrupts (and refuse it
+/// when told to), bullpen commands that note what it ran, a rebuild to set off. `Client` is a fake T3
+/// that talks to `serve` over a pipe, as T3 0.1.16 does, answering the requests a run sends it too;
+/// `serving` runs `serve` while a test's body talks to it, on what an earlier one carried over.
+namespace cmd.acp.fake
+
+pub const WORKER_CHAT: str = "11111111-1111-4111-8111-111111111111"
+pub const COORDINATOR_CHAT: str = "22222222-2222-4222-8222-222222222222"
+pub const REVIEWER_CHAT: str = "33333333-3333-4333-8333-333333333333"
+pub const CHIEF_CHAT: str = "44444444-4444-4444-8444-444444444444"
+
+pub fn fast() -> cmd.acp.stream.Pace {
+    cmd.acp.stream.Pace { poll: std.time.millis(10), grace: std.time.millis(300), quiet: std.time.millis(200) }
+}
+
+/// What a run did in a pane.
+@derive(Eq)
+pub struct Did {
+    pub what: str
+    pub pane: str
+    pub words: str
+}
+
+/// A repository `Bullpen.repo_of` knows, and the folders in it.
+pub struct Known {
+    pub under: str
+    pub exactly: str
+    pub repo: bp.repo.Repo
+}
+
+/// The stage's side for the test: what the run did there, and what it is to meet.
+pub shareable service Stage {
+    /// A run did this in a pane; why it couldn't.
+    fn did(it: Did) -> Result<(), str>;
+    fn done() -> Vec<Did>;
+    /// Have the panes refuse all, with this why.
+    fn refuse(why: str);
+    /// A run ran a bullpen command: how it went.
+    fn run(args: [str]) -> (bool, str);
+    fn ran() -> Vec<Vec<str>>;
+    /// Have the bullpen command say this.
+    fn says(command: str, ok: bool, text: str);
+    fn know(k: Known);
+    fn known() -> Vec<Known>;
+    fn rebuild();
+    /// Was it rebuilt since last asked?
+    fn rebuilt() -> bool;
+}
+
+struct Props {
+    done: Vec<Did>
+    refuse: Option<str>
+    ran: Vec<Vec<str>>
+    said: Map<str, (bool, str)>
+    known: Vec<Known>
+    rebuilt: bool
+}
+
+pub layer Stage.Bare: Stage {
+    let props: std.sync.Mutex<Props> = std.sync.Mutex.new(Props {
+        done: [], refuse: .None, ran: [], said: Map.new(), known: [], rebuilt: false,
+    })
+    fn did(it: Did) -> Result<(), str> {
+        props.with { mut p =>
+            if p.refuse is .Some(why) {
+                .Err(why.clone())
+            } else {
+                p.done.push(it.clone())
+                .Ok(())
+            }
+        }
+    }
+    fn done() -> Vec<Did> { props.with { mut p => p.done.clone() } }
+    fn refuse(why: str) { props.with { mut p => p.refuse = .Some(why.clone()) } }
+    fn run(args: [str]) -> (bool, str) {
+        props.with { mut p =>
+            p.ran.push(args.to_vec())
+            p.said.get(args[0]) ?? (true, "Done.\n")
+        }
+    }
+    fn ran() -> Vec<Vec<str>> { props.with { mut p => p.ran.clone() } }
+    fn says(command: str, ok: bool, text: str) {
+        props.with { mut p => let _ = p.said.insert(command.clone(), (ok, text.clone())) }
+    }
+    fn know(k: Known) { props.with { mut p => p.known.push(k.clone()) } }
+    fn known() -> Vec<Known> { props.with { mut p => p.known.clone() } }
+    fn rebuild() { props.with { mut p => p.rebuilt = true } }
+    fn rebuilt() -> bool {
+        props.with { mut p =>
+            let was = p.rebuilt
+            p.rebuilt = false
+            was
+        }
+    }
+}
+
+pub layer cmd.acp.link.Bullpen.Staged: cmd.acp.link.Bullpen needs { Stage } {
+    fn repo_of(folder: str) -> Option<bp.repo.Repo> {
+        for k in Stage.known() {
+            if folder == k.under || folder == k.exactly || folder.starts_with("${k.under}/") {
+                return .Some(k.repo.clone())
+            }
+        }
+        .None
+    }
+    fn repos() -> Vec<bp.repo.Repo> {
+        let out: Vec<bp.repo.Repo> = []
+        for k in Stage.known() { out.push(k.repo.clone()) }
+        out
+    }
+    fn tell(pane: cmd.host.Agent, words: str) -> Result<(), str> {
+        Stage.did(Did { what: "tell", pane: pane.id.clone(), words: words.clone() })
+    }
+    fn interrupt(pane: cmd.host.Agent) -> Result<(), str> {
+        Stage.did(Did { what: "interrupt", pane: pane.id.clone(), words: "" })
+    }
+    fn run(root: str, args: [str]) -> (bool, str) { Stage.run(args) }
+    fn rebuilt() -> bool { Stage.rebuilt() }
+}
+
+/// What a test of a run is provided.
+pub bundle Staged = { bp.Testing, Stage.Bare }
+
+pub struct World {
+    pub dir: str
+    pub repo: bp.repo.Repo
+    pub chief: bp.repo.Repo
+}
+
+pub fn World.new(env: bp.testenv.Env) -> World needs { bp.Sys, Stage } fails { std.sys.IoError } {
+    let dir = env.dir.clone()
+    for d in ["proj", "state/tasks", "projects", "wt", "cstate/chief"] { std.sys.Fs.make_dir_all("$dir/$d")? }
+    let c1 = "{\"id\": \"c1\", \"block\": \"blk-c\", \"chat\": \"$COORDINATOR_CHAT\", "
+    c1.push("\"started\": \"2026-12-08T10:00:00+00:00\"}")
+    let repo = bp.repo.Repo {
+        root: "$dir/proj", dir: "$dir/state", cfg: o("{\"coordinators\": [$c1]}"), own: Set.new(),
+    }
+    let task = "{\"id\": \"BP-1\", \"title\": \"Fix the login\", \"status\": \"working\", \"block\": \"blk-w\", "
+    task.push("\"session\": \"s1\", \"worktree\": \"$dir/wt\", \"chat\": \"$WORKER_CHAT\"}")
+    bp.json.write_obj(repo.task_path("BP-1"), o(task))?
+    let rec = "{\"session\": \"session:chief\", \"block\": \"blk-h\", \"chat\": \"$CHIEF_CHAT\", "
+    rec.push("\"started\": \"2026-12-08T09:00:00+00:00\"}")
+    bp.json.write_obj("$dir/cstate/chief.json", o(rec))?
+    let chief = bp.repo.Repo { root: "$dir/cstate/chief", dir: "$dir/cstate/chief", cfg: [], own: Set.new() }
+    let w = World { dir, repo, chief }
+    w.on_stage()
+    w
+}
+
+/// Have the stage know the world's repos, as they are now, last.
+pub fn World.on_stage(w: World) needs { Stage } {
+    Stage.know(Known { under: w.repo.root.clone(), exactly: "/p", repo: w.repo.clone() })
+    Stage.know(Known { under: w.chief.root.clone(), exactly: w.chief.root.clone(), repo: w.chief.clone() })
+}
+
+pub fn World.homes(w: World) -> cmd.acp.agent.Homes {
+    cmd.acp.agent.Homes {
+        projects: "${w.dir}/projects", brain: "${w.dir}/brain", opencode: "${w.dir}/opencode/opencode.db",
+    }
+}
+
+pub fn World.transcript(w: World, who: str) -> str needs { bp.Sys } {
+    let (cwd, chat) = match who {
+        "c1" => (w.repo.root.clone(), COORDINATOR_CHAT),
+        "chief" => (w.chief.dir.clone(), CHIEF_CHAT),
+        "reviewer" => ("${w.dir}/wt", REVIEWER_CHAT),
+        _ => ("${w.dir}/wt", WORKER_CHAT),
+    }
+    let folder = bp.chat.folder("${w.dir}/projects", cwd)
+    let _ = try std.sys.Fs.make_dir_all(folder)
+    "$folder/$chat.jsonl"
+}
+
+pub fn World.write(w: World, who: str, records: [str]) needs { bp.Sys } {
+    append(w.transcript(who), records)
+}
+
+/// How long the transcript is.
+pub fn World.size(w: World, who: str) -> u64 needs { bp.Sys } { bp.files.size(w.transcript(who)) ?? 0 }
+
+/// Where the thread of who has its cursor.
+pub fn World.cursor(w: World, who: str) -> u64 needs { bp.Sys } {
+    cmd.acp.map.Cursor.of(cmd.acp.map.entry(w.repo, who)).offset
+}
+
+pub fn World.agy_transcript(w: World, who: str) -> str needs { bp.Sys } {
+    let chat = match who {
+        "c1" => COORDINATOR_CHAT,
+        "chief" => CHIEF_CHAT,
+        "reviewer" => REVIEWER_CHAT,
+        _ => WORKER_CHAT,
+    }
+    let logs = "${w.dir}/brain/$chat/.system_generated/logs"
+    let _ = try std.sys.Fs.make_dir_all(logs)
+    "$logs/transcript_full.jsonl"
+}
+
+pub fn World.write_agy(w: World, who: str, steps: [str]) needs { bp.Sys } {
+    append(w.agy_transcript(who), steps)
+}
+
+/// Set key in the worker's task to what the JSON text says.
+pub fn World.task(w: World, key: str, value: str) needs { bp.Sys } {
+    let none: Vec<bp.json.Field> = []
+    let t = try { w.repo.task("BP-1")? } catch { _ => none }
+    assert !t.is_empty()
+    bp.json.set(mut t, key, j(value))
+    let _ = try bp.json.write_obj(w.repo.task_path("BP-1"), t)
+}
+
+/// `assert got == want` for `serving`'s body, which can't assert itself; says what they are.
+pub fn same(got: str, want: str) needs { bp.Sys } {
+    if got != want { std.sys.Stdio.eprintln("got:  $got\nwant: $want") }
+    assert got == want
+}
+
+/// As `same`, for lists.
+pub fn all_same(got: [str], want: [str]) needs { bp.Sys } {
+    same(std.text.join(got.to_vec(), "\n"), std.text.join(want.to_vec(), "\n"))
+}
+
+/// `assert it`, for `serving`'s body.
+pub fn holds(it: bool) { assert it }
+
+/// Lines at the end of the file at path.
+pub fn append(path: str, lines: [str]) needs { bp.Sys } {
+    let text = ""
+    for l in lines { text.push("$l\n") }
+    assert (try bp.files.append(path, text)) is .Ok(_)
+}
+
+/// As `append`, one line each time this long passed: a thread's work.
+pub fn append_slowly(path: str, lines: [str], every: std.time.Duration) needs { bp.Sys } {
+    for l in lines {
+        std.time.sleep(every)
+        let _ = try bp.files.append(path, "$l\n")
+    }
+}
+
+/// The JSON text as a value.
+pub fn j(text: str) -> bp.json.Value {
+    match (try bp.json.parse(text)) {
+        .Ok(v) => v.clone(),
+        .Err(_) => {
+            assert text == "JSON"
+            .Null
+        },
+    }
+}
+
+/// The JSON text as an object.
+pub fn o(text: str) -> Vec<bp.json.Field> { if j(text) is .Dict(o) { o.clone() } else { [] } }
+
+/// text as JSON text.
+pub fn q(text: str) -> str { bp.json.compact(bp.json.text(text)) }
+
+/// What's at the dotted path in v ("result.stopReason", "content.0.type"); Null when nothing is.
+pub fn at(v: bp.json.Value, path: str) -> bp.json.Value {
+    let here = v.clone()
+    for key in std.text.split(path, ".") {
+        let next: bp.json.Value = .Null
+        match here {
+            .Dict(o) => { next = bp.json.cloned(o, key) },
+            .List(l) => {
+                let i = std.text.parse_u64(key) ?? 0
+                if i < l.len() { next = l[i].clone() }
+            },
+            _ => {},
+        }
+        here = next
+    }
+    here
+}
+
+/// The text at the dotted path in v; "" when it isn't one.
+pub fn text_at(v: bp.json.Value, path: str) -> str { if at(v, path) is .Str(s) { s.clone() } else { "" } }
+
+const AT: str = "2026-12-08T10:00:00.000Z"
+
+pub fn typed(uuid: str, text: str) -> str {
+    "{\"type\": \"user\", \"uuid\": \"$uuid\", \"timestamp\": \"$AT\", \"message\": {\"content\": ${q(text)}}}"
+}
+
+pub fn said(uuid: str, text: str) -> str {
+    let content = "{\"id\": \"msg-$uuid\", \"content\": [{\"type\": \"text\", \"text\": ${q(text)}}]}"
+    "{\"type\": \"assistant\", \"uuid\": \"$uuid\", \"timestamp\": \"$AT\", \"message\": $content}"
+}
+
+pub fn bash(uuid: str, id: str, command: str) -> str {
+    let call = "{\"type\": \"tool_use\", \"id\": \"$id\", \"name\": \"Bash\", \"input\": {\"command\": ${q(command)}}}"
+    let content = "{\"id\": \"msg-$uuid\", \"content\": [$call]}"
+    "{\"type\": \"assistant\", \"uuid\": \"$uuid\", \"timestamp\": \"$AT\", \"cwd\": \"/w\", \"message\": $content}"
+}
+
+pub fn result(uuid: str, id: str, out: str) -> str {
+    let content = "{\"type\": \"tool_result\", \"tool_use_id\": \"$id\", \"is_error\": false, \"content\": ${q(out)}}"
+    "{\"type\": \"user\", \"uuid\": \"$uuid\", \"timestamp\": \"$AT\", \"message\": {\"content\": [$content]}}"
+}
+
+pub fn interrupted(uuid: str) -> str { typed(uuid, "[Request interrupted by user]") }
+
+pub fn stop(uuid: str) -> str {
+    "{\"type\": \"system\", \"subtype\": \"stop_hook_summary\", \"uuid\": \"$uuid\", \"timestamp\": \"$AT\"}"
+}
+
+pub fn turn(n: u64, opener: str) -> Vec<str> {
+    let t = opening(n, opener)
+    t.push(stop("t$n-stop"))
+    t
+}
+
+pub fn opening(n: u64, opener: str) -> Vec<str> {
+    [
+        typed("t$n-in", opener), bash("t$n-call", "toolu-$n", "make test-$n"),
+        result("t$n-out", "toolu-$n", "$n passed"), said("t$n-said", "Turn $n done."),
+    ]
+}
+
+/// An answer, and the updates that came before it.
+pub struct Answer {
+    pub updates: Vec<bp.json.Value>
+    pub it: bp.json.Value
+}
+
+pub fn Answer.texts(a: Answer) -> Vec<str> { cmd.acp.fake.texts(a.updates) }
+pub fn Answer.commands(a: Answer) -> Vec<str> { cmd.acp.fake.commands(a.updates) }
+pub fn Answer.stop(a: Answer) -> str { text_at(a.it, "result.stopReason") }
+
+pub fn texts(updates: [bp.json.Value]) -> Vec<str> { picked(updates, "agent_message_chunk", "content.text") }
+
+pub fn commands(updates: [bp.json.Value]) -> Vec<str> { picked(updates, "tool_call", "rawInput.command") }
+
+/// What's at path in each update of this kind.
+pub fn picked(updates: [bp.json.Value], kind: str, path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for u in updates {
+        if text_at(u, "sessionUpdate") == kind { out.push(text_at(u, path)) }
+    }
+    out
+}
+
+/// T3 at its end of `serve`'s pipes: it writes to `to` what serve reads at `input`, and reads at
+/// `from` what serve writes to `out`.
+pub struct Client {
+    pub input: i32
+    pub out: i32
+    to: i32
+    from_: i32
+    got: std.bytes.Bytes
+    next: i64
+}
+
+pub fn Client.new() -> Client needs { bp.Sys } fails { std.os.Errno } {
+    let a = std.sys.PipePair { read: 0, write: 0 }
+    let b = std.sys.PipePair { read: 0, write: 0 }
+    let _ = std.sys.ProcSys.pipe(mut a)?
+    let _ = std.sys.ProcSys.pipe(mut b)?
+    Client { input: a.read, out: b.write, to: a.write, from_: b.read, got: std.bytes.Bytes.new(), next: 1_073_741_824 }
+}
+
+/// Run `serve` on what it carries while body talks to it, then hang up.
+pub fn serving(w: World, mut t3: Client, carry: cmd.acp.reload.Carry, body: |mut Client| -> ())
+    -> Option<cmd.acp.reload.Carry> needs { bp.Threads, Stage } {
+    serving_on(w, mut t3, carry, { mut t3 =>
+        body(mut t3)
+        t3.hang_up()
+    })
+}
+
+/// As `serving`, for a serve that ends by itself and leaves the pipes to another: what it carries
+/// over.
+pub fn serving_on(w: World, mut t3: Client, carry: cmd.acp.reload.Carry, body: |mut Client| -> ())
+    -> Option<cmd.acp.reload.Carry> needs { bp.Threads, Stage } {
+    let input = t3.input
+    provide { cmd.acp.link.Link.Live(t3.out), cmd.acp.link.Bullpen.Staged } {
+        scope {
+            let server = fork { cmd.acp.server.serve(input, carry.clone(), w.homes(), fast(), w.repo.root) }
+            body(mut t3)
+            server.join_ok()
+        }
+    }
+}
+
+/// Close T3's end: serve reads to its end.
+pub fn Client.hang_up(mut c: Client) needs { bp.Sys } {
+    if c.to >= 0 { std.sys.Fs.close_quiet(std.os.from_raw(c.to)) }
+    c.to = -1
+}
+
+pub fn Client.send(c: Client, message: str) needs { bp.Sys } {
+    let fd = std.os.from_raw(c.to)
+    let _ = try std.sys.Fs.write_all(fd, "$message\n")
+    let _ = std.os.into_raw(move fd)
+}
+
+/// Send a request, its params as JSON text; its ID.
+pub fn Client.request(mut c: Client, method: str, params: str) -> i64 needs { bp.Sys } {
+    let id = c.next
+    c.next += 1
+    c.send("{\"jsonrpc\": \"2.0\", \"method\": \"$method\", \"params\": $params, \"id\": $id}")
+    id
+}
+
+/// The next message within 10 seconds.
+pub fn Client.message(mut c: Client) -> bp.json.Value needs { bp.Sys } {
+    let until = std.sys.Clock.now() + 10_000_000_000
+    loop {
+        for i in 0..c.got.len() {
+            if c.got.byte(i) != 10 { continue }
+            let line = c.got.to_str_range(0, i) ?? ""
+            let rest = std.bytes.Bytes.new()
+            rest.push_bytes(c.got.view_range(i + 1, c.got.len()))
+            c.got = rest
+            return j(line)
+        }
+        let fds = std.os.poll_batch(c.from_, std.os.POLLIN)
+        let _ = try std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), 100)
+        // a message in time
+        assert std.sys.Clock.now() < until
+        if fds.items[0].revents == 0 { continue }
+        let buf: [u8; 65536] = [0; 65536]
+        let fd = std.os.from_raw(c.from_)
+        let n = fd.read(mut buf) ?? 0
+        let _ = std.os.into_raw(move fd)
+        c.got.push_bytes(buf[..n])
+    }
+}
+
+/// The answer to the request with this ID.
+pub fn Client.answer(mut c: Client, id: i64) -> Answer needs { bp.Sys } {
+    let updates: Vec<bp.json.Value> = []
+    loop {
+        let v = c.message()
+        if at(v, "id") is .Int(n) && n == id { return Answer { updates, it: v } }
+        if text_at(v, "method") == "session/update" { updates.push(at(v, "params.update")) }
+    }
+}
+
+/// The next request a run sends.
+pub fn Client.asked(mut c: Client) -> Answer needs { bp.Sys } {
+    let updates: Vec<bp.json.Value> = []
+    loop {
+        let v = c.message()
+        let method = text_at(v, "method")
+        if method == "session/update" {
+            updates.push(at(v, "params.update"))
+        } else if !method.is_empty() && !(at(v, "id") is .Null) {
+            return Answer { updates, it: v }
+        }
+    }
+}
+
+/// Answer a run's request, the result as JSON text.
+pub fn Client.reply(c: Client, request: bp.json.Value, result: str) needs { bp.Sys } {
+    c.send("{\"jsonrpc\": \"2.0\", \"id\": ${bp.json.compact(at(request, "id"))}, \"result\": $result}")
+}
+
+pub fn Client.cancel(c: Client, session: str) needs { bp.Sys } {
+    c.send("{\"jsonrpc\": \"2.0\", \"method\": \"session/cancel\", \"params\": {\"sessionId\": \"$session\"}}")
+}
+
+pub fn Client.next_update(mut c: Client) -> bp.json.Value needs { bp.Sys } {
+    loop {
+        let v = c.message()
+        if text_at(v, "method") == "session/update" { return at(v, "params.update") }
+    }
+}
+
+pub fn Client.call(mut c: Client, method: str, params: str) -> Answer needs { bp.Sys } {
+    let id = c.request(method, params)
+    c.answer(id)
+}
+
+pub fn Client.session(mut c: Client) -> str needs { bp.Sys } { c.session_in("/p") }
+
+pub fn Client.session_in(mut c: Client, cwd: str) -> str needs { bp.Sys } {
+    let init = c.call("initialize", "{\"protocolVersion\": 2, \"clientCapabilities\": {}}")
+    assert at(init.it, "result.protocolVersion") == .Int(1)
+    text_at(c.call("session/new", "{\"cwd\": \"$cwd\", \"mcpServers\": []}").it, "result.sessionId")
+}
+
+/// Send a prompt as T3's tools do.
+pub fn Client.prompt(mut c: Client, session: str, text: str) -> i64 needs { bp.Sys } {
+    let from_t3 = "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]"
+    c.types(session, "$from_t3\n\n$text")
+}
+
+/// Send what the person typed in the thread.
+pub fn Client.types(mut c: Client, session: str, text: str) -> i64 needs { bp.Sys } {
+    c.request("session/prompt", "{\"sessionId\": \"$session\", \"prompt\": [{\"type\": \"text\", \"text\": ${q(text)}}]}")
+}
+
+/// A session attached to who: its ID, and what the attach showed.
+pub fn Client.attached(mut c: Client, who: str) -> (str, Answer) needs { bp.Sys } {
+    let sid = c.session()
+    let id = c.prompt(sid, "[bullpen attach $who]")
+    let a = c.answer(id)
+    assert a.stop() == "end_turn"
+    (sid, a)
+}

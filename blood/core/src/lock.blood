@@ -56,6 +56,14 @@ pub fn release(move held: Held) needs { bp.Sys } {
     std.sys.Fs.close_quiet(move fd)
 }
 
+/// Let go of a lock that may not have been had.
+pub fn release_any(move held: Option<Held>) needs { bp.Sys } {
+    match move held {
+        .Some(h) => release(move h),
+        .None => {},
+    }
+}
+
 /// Is the lock held the file that's at path now (not one removed since)?
 pub fn Held.is_at(held: Held, path: str) -> bool needs { bp.Sys } {
     let ours: Result<std.sys.Stat, std.sys.IoError> = try std.sys.Fs.stat_fd(held.fd)

@@ -27,5 +27,288 @@ pub fn serve(
     pace: cmd.acp.stream.Pace,
     cwd: str,
 ) -> Option<cmd.acp.reload.Carry> needs { bp.Threads, cmd.acp.link.Link, cmd.acp.link.Bullpen } {
-    bp.todo("acp.server.serve")
+    let cmd.acp.reload.Carry { sessions, pending } = move carry
+    let input = Input { raw: input, read: move pending, at: 0 }
+    let st = State { sessions: move sessions, runs: Map.new(), made: 0, homes: homes.clone(), pace, cwd: cwd.clone() }
+    let next: Option<cmd.acp.reload.Carry> = .None
+    // a job goes to its thread through here: a forked one can't be given a value of its own
+    let jobs: std.sync.Channel<Job> = std.sync.Channel.unbounded<Job>()
+    scope {
+        let going: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+        loop {
+            let line = input.line() ?? { break }
+            if cmd.acp.link.Link.going() == 0 {
+                while (try going.pop_linear()) is .Ok(t) { t.join_ok() }
+                if cmd.acp.link.Bullpen.rebuilt() {
+                    next = .Some(cmd.acp.reload.Carry { sessions: st.sessions.clone(), pending: input.rest(line) })
+                    break
+                }
+            }
+            if (try bp.json.parse(line)) is .Ok(.Dict(msg)) && handle(mut st, msg) is .Some(job) {
+                let _ = jobs.try_send(job.clone())
+                going.push_linear(fork { if (try jobs.recv()) is .Ok(j) { answer(j) } })
+            }
+        }
+        cmd.acp.link.Link.cancel_all()
+        (move going).drain_with({ move t => t.join_ok() })
+    }
+    std.sync.Channel.release(move jobs)
+    next
+}
+
+/// The version `initialize` answers with: cli/Cargo.toml's.
+const VERSION: str = "0.1.0"
+
+/// What a server knows between messages: the folder T3 gave each session, each one's last run in
+/// `Link`, and how many sessions it made.
+struct State {
+    sessions: Map<str, str>
+    runs: Map<str, i64>
+    made: u64
+    homes: cmd.acp.agent.Homes
+    pace: cmd.acp.stream.Pace
+    cwd: str
+}
+
+/// A prompt to answer: its request's ID, and its run's number in `Link`.
+struct Job {
+    id: bp.json.Value
+    run: i64
+    session: str
+    folder: str
+    text: str
+    homes: cmd.acp.agent.Homes
+    pace: cmd.acp.stream.Pace
+}
+
+/// A file descriptor read a line at a time: what is read of it, from at on not given out yet.
+struct Input {
+    raw: i32
+    read: std.bytes.Bytes
+    at: u64
+}
+
+/// The next line, with its line break (the last may have none); None at the end, or at one that
+/// isn't text.
+priv fn Input.line(mut i: Input) -> Option<str> needs { bp.Sys } {
+    let look = i.at
+    loop {
+        while look < i.read.len() {
+            look += 1
+            if i.read.byte(look - 1) == 10 { return i.upto(look) }
+        }
+        let had = look - i.at
+        let kept = std.bytes.Bytes.new()
+        kept.push_bytes(i.read.view_range(i.at, i.read.len()))
+        i.read = kept
+        i.at = 0
+        look = had
+        if !i.more() { return if had == 0 { .None } else { i.upto(had) } }
+    }
+}
+
+priv fn Input.upto(mut i: Input, end: u64) -> Option<str> {
+    let line: Option<str> = try i.read.to_str_range(i.at, end)
+    i.at = end
+    line
+}
+
+/// line, and what is read after it.
+priv fn Input.rest(i: Input, line: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str(line)
+    out.push_bytes(i.read.view_range(i.at, i.read.len()))
+    out
+}
+
+/// Wait for more; false at the end.
+priv fn Input.more(mut i: Input) -> bool needs { bp.Sys } {
+    let buf: [u8; 65536] = [0; 65536]
+    let fd = std.os.from_raw(i.raw)
+    let got = 0u64
+    loop {
+        got = try { fd.read(mut buf)? } catch {
+            std.os.Errno { code } => if code == std.os.EINTR { continue } else { 0 },
+        }
+        break
+    }
+    let _ = std.os.into_raw(move fd)
+    i.read.push_bytes(buf[..got])
+    got > 0
+}
+
+priv fn send(id: bp.json.Value, key: str, move v: bp.json.Value) needs { cmd.acp.link.Link } {
+    cmd.acp.link.Link.send(.Dict([
+        bp.json.of("jsonrpc", bp.json.text("2.0")), bp.json.of("id", id.clone()), bp.json.of(key, v),
+    ]))
+}
+
+priv fn reply(id: bp.json.Value, move result: bp.json.Value) needs { cmd.acp.link.Link } { send(id, "result", result) }
+
+priv fn refuse(id: bp.json.Value, code: i64, message: str) needs { cmd.acp.link.Link } {
+    send(id, "error", .Dict([bp.json.of("code", .Int(code)), bp.json.of("message", bp.json.text(message))]))
+}
+
+/// Answer a message; a prompt is a job for a thread of its own.
+priv fn handle(mut st: State, msg: [bp.json.Field]) -> Option<Job> needs { cmd.acp.link.Served } {
+    let id = bp.json.cloned(msg, "id")
+    let p = bp.json.obj(msg, "params")
+    let session = bp.json.s(p, "sessionId")
+    let folder = if bp.json.at(p, "cwd") is .Some(.Str(c)) { c.clone() } else { st.cwd.clone() }
+    if !bp.json.has(msg, "method") {
+        if id is .Str(ask) { cmd.acp.link.Link.answered(ask, bp.json.cloned(msg, "result")) }
+        return .None
+    }
+    match bp.json.s(msg, "method") {
+        "initialize" => reply(id, initialized()),
+        "session/new" => {
+            let sid = new_session(mut st)
+            let _ = st.sessions.insert(sid.clone(), folder)
+            reply(id, .Dict([bp.json.of("sessionId", .Str(sid))]))
+        },
+        "session/load" | "session/resume" => {
+            if knows(folder, session) {
+                let _ = st.sessions.insert(session.to_owned(), folder)
+                reply(id, .Dict([]))
+            } else {
+                refuse(id, -32002, "Resource not found")
+            }
+        },
+        "session/list" => reply(id, listed(folder)),
+        "session/prompt" => {
+            let run = cmd.acp.link.Link.begin()
+            let _ = st.runs.insert(session.to_owned(), run)
+            return .Some(Job {
+                id: id.clone(),
+                run,
+                session: session.to_owned(),
+                folder: st.sessions.get(session) ?? st.cwd.clone(),
+                text: prompt_text(p),
+                homes: st.homes.clone(),
+                pace: st.pace,
+            })
+        },
+        "session/cancel" => {
+            if (try st.runs.get(session)) is .Ok(run) { cmd.acp.link.Link.halt(run, .Stopped) }
+        },
+        _ => {
+            if !(id is .Null) { refuse(id, -32601, "Method not found") }
+        },
+    }
+    .None
+}
+
+priv fn initialized() -> bp.json.Value {
+    .Dict([
+        bp.json.of("protocolVersion", .Int(1)),
+        bp.json.of("agentCapabilities", .Dict([
+            bp.json.of("loadSession", .Bool(true)),
+            bp.json.of("promptCapabilities", .Dict([
+                bp.json.of("image", .Bool(false)),
+                bp.json.of("audio", .Bool(false)),
+                bp.json.of("embeddedContext", .Bool(false)),
+            ])),
+            bp.json.of("sessionCapabilities", .Dict([bp.json.of("list", .Dict([])), bp.json.of("resume", .Dict([]))])),
+        ])),
+        bp.json.of("authMethods", .List([])),
+        bp.json.of("agentInfo", .Dict([
+            bp.json.of("name", bp.json.text("bullpen")), bp.json.of("version", bp.json.text(VERSION)),
+        ])),
+    ])
+}
+
+priv fn new_session(mut st: State) -> str needs { bp.Sys } {
+    let n = st.made
+    st.made += 1
+    let b = std.bytes.Bytes.new()
+    b.push_str("bullpen-")
+    b.push_hex(std.sys.Clock.wall().ns.to_u64(), 0, .Lower)
+    b.push_str("-")
+    b.push_hex(std.sys.Process.pid().to_u64(), 0, .Lower)
+    "${(move b).into_str_lossy()}-$n"
+}
+
+/// Is session one of bullpen's agents': in the folder's repository, or another?
+priv fn knows(folder: str, session: str) -> bool needs { cmd.acp.link.Served } {
+    if cmd.acp.link.Bullpen.repo_of(folder) is .Some(r) && cmd.acp.map.by_session(r, session) is .Some(_) {
+        return true
+    }
+    bound_in(session) is .Some(_)
+}
+
+priv fn listed(folder: str) -> bp.json.Value needs { cmd.acp.link.Served } {
+    let out: Vec<bp.json.Value> = []
+    if cmd.acp.link.Bullpen.repo_of(folder) is .Some(repo) {
+        for a in cmd.acp.map.agents(repo) {
+            if a.value is .Dict(e) && bp.json.at(e, "session") is .Some(.Str(sid)) {
+                let title = if cmd.acp.agent.named(repo, a.key) is .Some(g) { g.title.clone() } else { a.key.clone() }
+                out.push(.Dict([
+                    bp.json.of("sessionId", bp.json.text(sid)),
+                    bp.json.of("cwd", .Str(repo.root_str())),
+                    bp.json.of("title", .Str(title)),
+                ]))
+            }
+        }
+    }
+    .Dict([bp.json.of("sessions", .List(out))])
+}
+
+/// The repository of a prompt: the one its attach names, else the one its session is bound in, else
+/// the folder's.
+priv fn repo_for(folder: str, session: str, text: str) -> Option<bp.repo.Repo> needs { cmd.acp.link.Served } {
+    if cmd.acp.marker.attach_root(text) is .Some(root) && cmd.acp.link.Bullpen.repo_of(root) is .Some(r) {
+        return .Some(r.clone())
+    }
+    if bound_in(session) is .Some(r) { return .Some(r.clone()) }
+    cmd.acp.link.Bullpen.repo_of(folder)
+}
+
+priv fn bound_in(session: str) -> Option<bp.repo.Repo> needs { cmd.acp.link.Served } {
+    for r in cmd.acp.link.Bullpen.repos() {
+        if cmd.acp.map.by_session(r, session) is .Some(_) { return .Some(r.clone()) }
+    }
+    .None
+}
+
+priv fn prompt_text(p: [bp.json.Field]) -> str {
+    let texts: Vec<str> = []
+    for b in bp.json.list(p, "prompt") ?? [] {
+        if b is .Dict(o) && bp.json.s(o, "type") == "text" && bp.json.at(o, "text") is .Some(.Str(t)) {
+            texts.push(t.clone())
+        }
+    }
+    std.text.join(texts, "\n")
+}
+
+/// Answer a prompt: what its marker asks for, then why it ended.
+priv fn answer(j: Job) needs { cmd.acp.link.Served } {
+    let stop = prompt(j)
+    reply(j.id, .Dict([bp.json.of("stopReason", bp.json.text(stop.reason()))]))
+    let _ = cmd.acp.link.Link.over(j.run)
+}
+
+priv fn prompt(j: Job) -> cmd.acp.stream.Stop needs { cmd.acp.link.Served } {
+    let repo = repo_for(j.folder, j.session, j.text) ?? {
+        let note = cmd.acp.updates.message("n-norepo", "This thread's folder isn't a repository bullpen knows.")
+        cmd.acp.stream.send_to(j.session, note)
+        return .EndTurn
+    }
+    let run = cmd.acp.stream.Run {
+        repo,
+        homes: j.homes.clone(),
+        session: j.session.clone(),
+        pace: j.pace,
+        out: cmd.acp.updates.Emitter.new(),
+        id: j.run,
+    }
+    match cmd.acp.marker.read(j.text) {
+        .Attach(id) => cmd.acp.stream.attach(mut run, id),
+        .Mirror(id) => cmd.acp.stream.mirror(mut run, id),
+        .CatchUp(id) => cmd.acp.stream.catch_up(mut run, id),
+        .Review(id) => cmd.acp.review.show(mut run, id),
+        .Ready(id, n) => cmd.acp.ready.show(mut run, id, n),
+        .Ask(ask) => cmd.acp.chief.show(mut run, ask),
+        .Handoff(id) => cmd.acp.handoff.show(mut run, id),
+        .Typed => cmd.acp.typing.typed(mut run, j.text),
+    }
 }
