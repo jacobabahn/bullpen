@@ -2,8 +2,8 @@
 //! rest it does: which repository a folder is in (`common_dir`), and whether a branch is on
 //! origin (`has_branch_on`). Only the plain cases are answered. None means ask git: what it says
 //! about the rest (GIT_DIR and its like set, a submodule, a bare repository, a folder of someone
-//! else's, another filesystem, a symlinked .git, refs kept as reftable, a broken ref) is its own,
-//! and so is every error.
+//! else's, another filesystem, a symlinked .git, refs kept as reftable, a broken HEAD or ref, a
+//! repository version other than 0) is its own, and so is every error.
 
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -50,14 +50,33 @@ pub fn common_dir(path: &Path) -> Option<PathBuf> {
         let own = dir.join(text.strip_prefix("gitdir: ")?.trim_end_matches(['\n', '\r']));
         let up = std::fs::read_to_string(own.join("commondir")).ok()?;
         let common = own.join(up.trim_end_matches(['\n', '\r'])).canonicalize().ok()?;
-        let whole = own.join("HEAD").exists() && is_git_dir(&common) && mine(&own) && mine(&common);
+        let whole = has_head(&own) && is_git_dir(&common) && mine(&own) && mine(&common);
         return whole.then_some(common);
     }
     None
 }
 
 fn is_git_dir(dir: &Path) -> bool {
-    dir.join("HEAD").exists() && dir.join("objects").is_dir() && dir.join("refs").is_dir()
+    has_head(dir) && dir.join("objects").is_dir() && dir.join("refs").is_dir() && is_version_0(dir)
+}
+
+fn has_head(dir: &Path) -> bool {
+    std::fs::read_to_string(dir.join("HEAD")).is_ok_and(|t| t.starts_with("ref: refs/") || is_sha(t.trim_end()))
+}
+
+fn is_version_0(dir: &Path) -> bool {
+    let text = std::fs::read_to_string(dir.join("config")).unwrap_or_default();
+    let said = text.lines().filter_map(|l| {
+        let (k, v) = l.split_once('=')?;
+        k.trim()
+            .eq_ignore_ascii_case("repositoryformatversion")
+            .then(|| v.trim())
+    });
+    said.collect::<Vec<_>>() == ["0"]
+}
+
+fn is_sha(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 pub fn has_branch_on(remote: &str, branch: &str, dir: &Path) -> Option<bool> {
@@ -79,9 +98,7 @@ pub fn has_branch_on(remote: &str, branch: &str, dir: &Path) -> Option<bool> {
     refs.push(format!("refs/remotes/{name}/HEAD"));
     for r in refs {
         if let Ok(text) = std::fs::read_to_string(common.join(&r)) {
-            let sha = text.trim_end();
-            let whole = matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit());
-            return whole.then_some(true);
+            return is_sha(text.trim_end()).then_some(true);
         }
         if packed.contains(&format!(" {r}\n")) {
             return Some(true);
