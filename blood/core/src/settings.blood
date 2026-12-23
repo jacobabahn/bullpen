@@ -423,9 +423,8 @@ pub fn setting(name: str) -> Option<Setting> {
 /// DEFAULT_CONFIG: every setting's default, in the table's order.
 pub fn defaults() -> Vec<bp.json.Field> {
     let out: Vec<bp.json.Field> = Vec.with_capacity(SETTINGS.len())
-    for i in 0..SETTINGS.len() {
-        out.push(bp.json.of(SETTINGS[i].name, Val.to_value(SETTINGS[i].default)))
-    }
+    let table: [Setting] = SETTINGS
+    for s in table { out.push(bp.json.of(s.name, Val.to_value(s.default))) }
     out
 }
 
