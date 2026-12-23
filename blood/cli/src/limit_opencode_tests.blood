@@ -1,0 +1,85 @@
+/// OpenCode's limits as opencode 2.5.1 wrote its free gateway's refusal
+/// (core/src/chat/tests/fixtures/opencode-2.5.1/limit-free-tier.json).
+namespace cmd.limit_opencode
+
+priv fn val(text: str) -> bp.json.Value { bp.json.parse(text) ?? .Null }
+
+priv fn refused() -> bp.chat.opencode.Failed {
+    let raw = "{\"type\": \"provider.free-limit\", \"message\": \"Free usage limit reached. "
+    raw.push("Connect a provider or subscribe to OpenCode Go to keep going, or switch models.\", ")
+    raw.push("\"status\": 429, \"retryAfterMs\": 9689000}")
+    let error = val(raw)
+    bp.chat.opencode.Failed { at: 1796851112002, model: .Some("opencode/deepseek-v4.1-flash-free"), error }
+}
+
+test "a refused turn holds its model until its retry after" {
+    provide { bp.Testing } {
+        let .Some(h) = hit(refused()) else { assert false; return }
+        assert h.scope == "opencode:opencode/deepseek-v4.1-flash-free"
+        assert h.text.starts_with("Free usage limit reached.")
+        let resets = h.resets ?? { assert false; return }
+        assert resets.ns / 1_000_000 == 1796851112002 + 9689000
+        assert bp.limit.applies(
+            h.scope,
+            bp.limit.Runs.OpenCode(.Some("opencode/deepseek-v4.1-flash-free")),
+        )
+        assert bp.limit.applies(h.scope, bp.limit.Runs.OpenCode(.None))
+        assert !bp.limit.applies(
+            h.scope,
+            bp.limit.Runs.OpenCode(.Some("opencode/mimo-v2.6-flash-free")),
+        )
+        assert !bp.limit.applies(h.scope, bp.limit.Runs.Claude(.None))
+        assert !bp.limit.applies(h.scope, bp.limit.Runs.Claude(.Some("opencode")))
+        assert !bp.limit.applies(h.scope, bp.limit.Runs.Agy(.None))
+    }
+}
+
+test "with no model or retry after it holds every opencode agent with no reset" {
+    provide { bp.Testing } {
+        let f = refused()
+        f.model = .None
+        let .Dict(o) = f.error else { assert false; return }
+        bp.json.set(mut o, "retryAfterMs", .Null)
+        f.error = .Dict(o)
+        let .Some(h) = hit(f) else { assert false; return }
+        assert h.scope == "opencode"
+        assert h.resets is .None
+        assert bp.limit.applies(
+            "opencode",
+            bp.limit.Runs.OpenCode(.Some("opencode-go/deepseek-v4.1-flash")),
+        )
+        assert !bp.limit.applies("opencode", bp.limit.Runs.Claude(.None))
+    }
+}
+
+test "a rate limit is one and other errors arent" {
+    provide { bp.Testing } {
+        let limits: Vec<bp.json.Value> = [
+            val("{\"type\": \"provider.rate-limit\", \"message\": \"Too many requests\"}"),
+            val("{\"type\": \"provider.error\", \"status\": 429, \"message\": \"slow down\"}"),
+            val("{\"type\": \"provider.error\", \"message\": \"You've hit your weekly limit\"}"),
+        ]
+        for e in limits { assert is_limit(e) }
+        let others: Vec<bp.json.Value> = [
+            val("{\"type\": \"provider.context-limit\", \"message\": \"The context is too long\"}"),
+            val("{\"type\": \"provider.error\", \"status\": 500, \"message\": \"Internal error\"}"),
+            val("{\"type\": \"aborted\", \"message\": \"Command interrupted by the user\"}"),
+            .Null,
+        ]
+        for e in others { assert !is_limit(e) }
+        let f = refused()
+        f.error = val("{\"type\": \"provider.error\", \"status\": 500, \"message\": \"Internal error\"}")
+        assert hit(f) is .None
+    }
+}
+
+test "only a turn that ended reads one" {
+    provide { bp.Testing } {
+        let t: Vec<bp.json.Field> = [
+            bp.json.of("id", .Str("BP-1")),
+            bp.json.of("chat", .Str("ses_da3587b82ffeUeWx5J7rmVEQOS")),
+        ]
+        assert found(t, "worker", "working") is .None
+        assert found(t, "worker", "blocked") is .None
+    }
+}

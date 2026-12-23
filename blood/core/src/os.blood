@@ -9,6 +9,9 @@ pub shareable extern service LibC {
     fn chmod(path: std.ffi.CStr, mode: u32) -> i32 fails { std.os.Errno } = "chmod";
     fn getuid() -> u32 = "getuid";
     fn getenv(name: std.ffi.CStr) -> Option<std.ffi.CStr> = "getenv";
+    fn setenv(name: std.ffi.CStr, value: std.ffi.CStr, overwrite: i32) -> i32 = "setenv";
+    fn unsetenv(name: std.ffi.CStr) -> i32 = "unsetenv";
+    fn tzset() = "tzset";
     fn signal(signum: i32, handler: u64) -> u64 = "signal";
     fn fork() -> i32 = "fork";
     fn getppid() -> i32 = "getppid";
@@ -191,5 +194,25 @@ pub fn chdir(path: str) needs { bp.Sys } fails { bp.Fail } {
     provide { std.mem.Arena } {
         let c = std.ffi.CStr.from_str(path) ?? { fail io(std.sys.io(.Invalid, path)) }
         let _ = try { LibC.chdir(c)? } catch { std.os.Errno { code } => fail io(std.sys.io_of(code, path)) }
+    }
+}
+
+/// A named zone's offset at a Unix time, in seconds east of UTC (0 when it can't be told): the C
+/// library's local time with TZ set to that zone, which is put back after.
+pub fn zone_offset_in(name: str, secs: i64) -> i64 needs { bp.Sys } {
+    provide { std.mem.Arena } {
+        let key = std.ffi.CStr.from_str("TZ") ?? { return 0 }
+        let zone = std.ffi.CStr.from_str(name) ?? { return 0 }
+        let old = env_of("TZ")
+        let _ = LibC.setenv(key, zone, 1)
+        LibC.tzset()
+        let offset = std.sys.Clock.zone_offset(std.time.Timestamp { ns: secs * 1_000_000_000 }) ?? 0
+        if old is .Some(v) {
+            let _ = LibC.setenv(key, std.ffi.CStr.from_str(v) ?? { return offset }, 1)
+        } else {
+            let _ = LibC.unsetenv(key)
+        }
+        LibC.tzset()
+        offset
     }
 }

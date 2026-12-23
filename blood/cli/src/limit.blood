@@ -20,19 +20,44 @@ pub const LIMIT_STATES: [str; 3] = ["error", "idle", "done"]
 pub const LIMIT_GRACE: f64 = 120.0
 /// What a limited agent is told once the limit has reset.
 pub const LIMIT_CONTINUE: str = "The usage limit has reset. Carry on where you stopped."
+const LIMIT_LINES: u64 = 15
+const UNIX_PREFIX: str = "limit reached|"
+const DAYS: [str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+const MONTHS: [str; 12] = [
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+]
 
-pub fn limit_file() -> str needs { bp.Sys } { bp.todo("limit.limit_file") }
+pub fn limit_file() -> str needs { bp.Sys } {
+    std.path.join(bp.paths.state(), "limit.json")
+}
 
 /// "resets 3:00 PM" for a stored reset time, "reset time unknown" for none.
 pub fn limit_phrase(resets: Option<bp.json.Value>, at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } {
-    bp.todo("limit.limit_phrase")
+    match resets {
+        .Some(.Str(r)) => {
+            if !r.is_empty() {
+                if bp.timeutil.parse(r) is .Some(when) {
+                    return "resets ${bp.timeutil.clock(when, at)}"
+                }
+            }
+        },
+        _ => {},
+    }
+    "reset time unknown"
 }
 
 /// Is this agent of the task (its "worker" or its "reviewer") stopped at the limit?
-pub fn limited(t: [bp.json.Field], who: str) -> bool { bp.todo("limit.limited") }
+pub fn limited(t: [bp.json.Field], who: str) -> bool {
+    bp.task.is_limited(t) && bp.json.s(bp.json.obj(t, "limit"), "who") == who
+}
 
 pub fn limit_why(lim: [bp.json.Field], at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } {
-    bp.todo("limit.limit_why")
+    let mark = bp.limit.mark(bp.limit.scope_in(lim))
+    let resets: Option<bp.json.Value> = match bp.json.get(lim, "resets") {
+        .Some(v) => .Some(v.to_owned()),
+        .None => .None,
+    }
+    "$mark, ${limit_phrase(resets, at)}"
 }
 
 /// The limit message an agent's turn ended with, or None. It is the record's msg, or
@@ -46,7 +71,41 @@ pub fn limit_text(
     msg: str,
     seen: Option<str>,
 ) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("limit.limit_text")
+    if !in_list(LIMIT_STATES, state) { return .None }
+    if bp.limit.says_limit(msg) { return .Some("$msg") }
+    if state == "done" { return .None }
+    let p = cmd.rex.read.read_enough(session, block, .Text, false, { s =>
+        cmd.rex.read.has_filled_lines(s, LIMIT_LINES)
+    })?
+    let raw = bp.text.splitlines(p.stdout)
+    let lines: Vec<str> = []
+    for i in 0..raw.len() {
+        if !bp.text.strip(raw[i]).is_empty() { lines.push(bp.text.squash(raw[i])) }
+    }
+    let start = if lines.len() > LIMIT_LINES { lines.len() - LIMIT_LINES } else { 0 }
+    let n = lines.len()
+    let i = n
+    while i > start {
+        i -= 1
+        if bp.limit.says_limit(lines[i]) {
+            let end = std.num.min(i + 2, n)
+            let joined: str = ""
+            joined.push(lines[i])
+            if i + 1 < end {
+                joined.push(" ")
+                joined.push(lines[i + 1])
+            }
+            let text = bp.task.clip(joined, 200)
+            match seen {
+                .Some(s) => {
+                    if s == text { return .None }
+                    return .Some(text)
+                },
+                .None => return .Some(text),
+            }
+        }
+    }
+    .None
 }
 
 /// A limit an agent stopped at: its words, whom it holds (its scope) and when it resets.
@@ -56,6 +115,7 @@ pub struct Hit {
     pub resets: Option<bp.timeutil.Stamp>
 }
 
+/// Note the limit this agent of the task stopped at, if it did: False when it didn't.
 pub fn limit_hit(
     repo: bp.repo.Repo,
     mut t: Vec<bp.json.Field>,
@@ -64,11 +124,93 @@ pub fn limit_hit(
     state: str,
     msg: str,
 ) -> bool needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("limit.limit_hit")
+    let reviewing = who == "reviewer"
+    let agent = if reviewing {
+        bp.task.AgentKind.of(bp.json.obj(t, "review"))
+    } else {
+        bp.task.AgentKind.of(t)
+    }
+    let session = cmd.agents.pane(t, who).0
+    let msg = bp.text.strip(msg).to_owned()
+    let seen: Option<str> = if bp.json.at(t, "limit_seen") is .Some(.Str(l)) { .Some(l.clone()) } else { .None }
+    let found = match agent {
+        .Agy => cmd.limit_agy.found(repo, t, who, session, block, state, seen)?,
+        .OpenCode => cmd.limit_opencode.found(t, who, state),
+        .Claude => claude_hit(repo, t, who, limit_text(session, block, state, msg, seen)?),
+    }
+    let .Some(Hit { text, scope, resets: when }) = found else { return false }
+    let resets: bp.json.Value = .Null
+    let first = true
+    for (noted, lim) in bp.limit.noted(limit_file())? {
+        if noted != scope || !bp.limit.holds(lim, .None) { continue }
+        first = false
+        resets = bp.json.cloned(lim, "resets")
+        break
+    }
+    if when is .Some(w) { resets = .Str(bp.timeutil.iso_seconds(w)) }
+    let lim: Vec<bp.json.Field> = [
+        bp.json.of("at", .Str(bp.timeutil.iso_now())),
+        bp.json.of("resets", resets.clone()),
+        bp.json.of("text", .Str(text.clone())),
+    ]
+    bp.limit.change<()>(limit_file(), { mut all => bp.json.set(mut all, scope, .Dict(lim.clone())) })?
+    let id = bp.json.py_str(bp.json.cloned(t, "id"))
+    let status = bp.json.s(t, "status").to_owned()
+    let waits = if reviewing {
+        status == "review" || bp.task.is_waiting(status)
+    } else {
+        status == "working" || bp.task.is_waiting(status) || status == "stopped"
+    }
+    if waits {
+        // else the task doesn't wait on this agent: nothing to continue later
+        let lim: Vec<bp.json.Field> = [
+            bp.json.of("who", .Str(who.clone())),
+            bp.json.of("scope", .Str(scope.clone())),
+            bp.json.of("at", .Str(bp.timeutil.iso_now())),
+            bp.json.of("resets", resets.clone()),
+            bp.json.of("text", .Str(text)),
+        ]
+        let why = limit_why(lim, .None)
+        bp.task.set_status(mut t, if reviewing { "review" } else { "working" }, .Some(why), .None)
+        bp.json.set(mut t, "limit", .Dict(lim))
+        let last: bp.json.Value = if who == "worker" { .Str("$state|$msg") } else { bp.json.cloned(t, "last") }
+        bp.json.set(mut t, "last", last)
+        cmd.saves.save(repo, mut t)?
+    }
+    let line = cmd.limit_scope.hit_line(id, who, scope, resets, waits, first)
+    cmd.news.say(repo, t, .Limit, line)?
+    true
+}
+
+/// A Claude Code agent's limit, from its message.
+priv fn claude_hit(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    who: str,
+    said: Option<str>,
+) -> Option<Hit> needs { bp.Sys } {
+    let text = bp.task.clip(said?, 200)
+    let scope = bp.limit.scope_of(text, agent_model(repo, t, who))
+    let resets = limit_reset(text, .None)
+    .Some(Hit { text, scope, resets })
 }
 
 /// The agent the task waits on is working again: forget its limit, and let `start` through.
-pub fn limit_over(mut t: Vec<bp.json.Field>) -> bool needs { bp.Sys } fails { bp.Fail } { bp.todo("limit.limit_over") }
+pub fn limit_over(mut t: Vec<bp.json.Field>) -> bool needs { bp.Sys } fails { bp.Fail } {
+    if !bp.task.is_limited(t) { return false }
+    let lim = bp.json.obj(t, "limit").to_vec()
+    let _ = bp.json.remove(mut t, "limit")
+    bp.json.set(mut t, "limit_seen", bp.json.cloned(lim, "text"))
+    let scope = bp.limit.scope_in(lim).to_owned()
+    bp.limit.change<()>(limit_file(), { mut all =>
+        if bp.json.take_obj(mut all, scope) is .Some(o) {
+            let l = o.clone()
+            bp.json.set(mut l, "resets", .Str(bp.timeutil.iso_now()))
+            bp.json.set(mut all, scope, .Dict(l))
+        }
+    })?
+    true
+}
 
 /// When a limit message says the limit resets, as a local time, or None if it doesn't
 /// say so in a way we can read. Reads "resets 3pm", "resets 3:45pm", "resets Mon
@@ -78,5 +220,503 @@ pub fn limit_over(mut t: Vec<bp.json.Field>) -> bool needs { bp.Sys } fails { bp
 /// As Python's datetimes do it: the clock is at's (its fixed offset), or the named
 /// zone's, and the arithmetic and comparisons are on that wall clock.
 pub fn limit_reset(text: str, at: Option<bp.timeutil.Stamp>) -> Option<bp.timeutil.Stamp> needs { bp.Sys } {
-    bp.todo("limit.limit_reset")
+    let at_stamp: bp.timeutil.Stamp = at ?? bp.timeutil.now()
+    let t: Vec<u32> = []
+    for c: u32 in text.chars() { t.push(c) }
+    if unix_time(t) is .Some(secs) {
+        let ns = std.i64.checked_mul(secs, 1_000_000_000) ?? { return .None } // past 2262
+        return .Some(bp.timeutil.local(std.time.Timestamp { ns }))
+    }
+    let found: Option<Reset> = .None
+    let i: u64 = 0
+    while i < t.len() {
+        match reset_at(t, i) {
+            .Some(r) => {
+                found = .Some(r)
+                break
+            },
+            .None => {},
+        }
+        i += 1
+    }
+    let .Some(r) = found else { return .None }
+    if r.ap is .None && r.m is .None { return .None }
+    let hour = r.h
+    let minute = r.m ?? 0
+    if r.ap is .Some(ap) {
+        if hour < 1 || hour > 12 { return .None }
+        hour = hour % 12 + (if bp.limit.ci(ap, 'p') { 12 } else { 0 })
+    }
+    if hour > 23 || minute > 59 { return .None }
+    let at_secs = std.i64.div_floor(at_stamp.ns, 1_000_000_000)
+    let (here, fold) = match r.tz {
+        .None => (std.time.at_offset(std.time.Timestamp { ns: at_stamp.ns }, at_stamp.offset), false),
+        .Some(tz) => {
+            if !zone_exists(tz) { return .None }
+            let off0 = bp.zone_offset_in(tz, at_secs)
+            let here0 = std.time.at_offset(
+                std.time.Timestamp { ns: at_secs * 1_000_000_000 },
+                off0,
+            )
+            let fold0 = instant(tz, here0, false) != at_secs
+            (std.time.at_offset(std.time.Timestamp { ns: at_stamp.ns }, off0), fold0)
+        },
+    }
+    let when = wall_from(here.date, hour, minute)
+    let here_key = wall_secs(here)
+    let here_nano = here.time.nano.to_i64()
+    if r.month is .Some(month_i) {
+        let date = r.date ?? 0
+        if date < 1 || date > 31 || month_i > 11 { return .None }
+        let d = std.time.date(
+            here.date.year,
+            std.time.Month((month_i + 1).to_u8()),
+            std.time.Day(date.to_u8()),
+        ) ?? { return .None }
+        when = wall_from(d, hour, minute)
+        let when_key = wall_secs(when)
+        if when_key < here_key - 86400 || (when_key == here_key - 86400 && here_nano > 0) {
+            if here.date.year == std.i32.MAX { return .None }
+            let d2 = std.time.date(
+                here.date.year + 1,
+                std.time.Month((month_i + 1).to_u8()),
+                std.time.Day(date.to_u8()),
+            ) ?? { return .None }
+            when = wall_from(d2, hour, minute)
+        }
+    } else if r.day is .Some(day_i) {
+        let wd = weekday_monday0(std.time.weekday(here.date))
+        let ahead = std.i64.rem_floor(day_i.to_i64() - wd, 7)
+        let d = std.time.add_days(here.date, ahead)
+        when = wall_from(d, hour, minute)
+        fold = false
+        if wall_secs(when) <= here_key - 300 {
+            when = wall_from(std.time.add_days(d, 7), hour, minute)
+        }
+    } else if wall_secs(when) <= here_key - 300 {
+        when = wall_from(std.time.add_days(here.date, 1), hour, minute)
+        fold = false
+    }
+    let secs: i64 = match r.tz {
+        .None => wall_secs(when) - at_stamp.offset,
+        .Some(tz) => instant(tz, when, fold),
+    }
+    .Some(bp.timeutil.local(std.time.Timestamp { ns: secs * 1_000_000_000 }))
+}
+
+priv fn in_list(words: [str], s: str) -> bool {
+    for w in words {
+        if w == s { return true }
+    }
+    false
+}
+
+priv fn model_of(o: [bp.json.Field]) -> Option<str> {
+    match bp.json.get(o, "model") {
+        .Some(.Str(m)) => {
+            if !m.is_empty() { .Some(m.clone()) } else { .None }
+        },
+        _ => .None,
+    }
+}
+
+priv fn agent_model(repo: bp.repo.Repo, t: [bp.json.Field], who: str) -> Option<str> {
+    match who {
+        "reviewer" => model_of(bp.json.obj(t, "review")),
+        _ => match model_of(t) {
+            .Some(m) => .Some(m),
+            .None => cmd.limit_scope.worker_model(repo, t),
+        },
+    }
+}
+
+/// What RESET_RE's groups caught.
+priv struct Reset {
+    day: Option<u64> = .None
+    month: Option<u64> = .None
+    date: Option<u32> = .None
+    h: u32 = 0
+    m: Option<u32> = .None
+    ap: Option<u32> = .None
+    tz: Option<str> = .None
+}
+
+/// `limit reached\|(\d{10})\b`, as a number.
+priv fn unix_time(t: [u32]) -> Option<i64> {
+    let plen: u64 = 0
+    for _c: u32 in UNIX_PREFIX.chars() { plen += 1 }
+    let i: u64 = 0
+    while i < t.len() {
+        let j = i + plen
+        if j <= t.len() {
+            let same = true
+            let k: u64 = 0
+            for p: u32 in UNIX_PREFIX.chars() {
+                if t[i + k] != p {
+                    same = false
+                    break
+                }
+                k += 1
+            }
+            if same {
+                let ok = true
+                let n: i64 = 0
+                if j + 10 > t.len() {
+                    ok = false
+                } else {
+                    for d in 0..10 {
+                        match digit(t[j + d]) {
+                            .Some(v) => n = n * 10 + v.to_i64(),
+                            .None => {
+                                ok = false
+                                break
+                            },
+                        }
+                    }
+                }
+                if ok {
+                    let boundary = if j + 10 >= t.len() {
+                        true
+                    } else {
+                        !bp.paths.is_word(t[j + 10])
+                    }
+                    if boundary { return .Some(n) }
+                }
+            }
+        }
+        i += 1
+    }
+    .None
+}
+
+/// RESET_RE matched at i (re.search tries each i in turn):
+///   (?i)resets?(?:\s+at)?\s+
+///   (?:(?P<day>mon|tue|...)[a-z]*,?\s+)?
+///   (?:(?P<month>jan|...)[a-z]*\.?\s+(?P<date>\d{1,2})(?:,|\s+at)?\s+)?
+///   (?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>[ap])?(?(ap)\.?m\b\.?)
+///   (?:\s*\((?P<tz>[A-Za-z_]+(?:/[A-Za-z0-9_+-]+)*)\))?
+/// Each choice is tried in re's order, the greedy one first.
+priv fn reset_at(t: [u32], i: u64) -> Option<Reset> {
+    let j = bp.limit.lit(t, i, "reset")?
+    if j < t.len() && bp.limit.ci(t[j], 's') { j += 1 }
+    let with_at: Option<u64> = match spaces1(t, j) {
+        .Some(k) => match bp.limit.lit(t, k, "at") {
+            .Some(k2) => spaces1(t, k2),
+            .None => .None,
+        },
+        .None => .None,
+    }
+    let plain = spaces1(t, j)
+    if with_at is .Some(k) {
+        if attempt_after(t, k) is .Some(r) { return .Some(r) }
+    }
+    if plain is .Some(k) {
+        if attempt_after(t, k) is .Some(r) { return .Some(r) }
+    }
+    .None
+}
+
+priv fn attempt_after(t: [u32], k: u64) -> Option<Reset> {
+    match day_at(t, k) {
+        .Some((d, e)) => {
+            match dated_time(t, e) {
+                .Some(r) => {
+                    r.day = .Some(d)
+                    return .Some(r)
+                },
+                .None => {},
+            }
+        },
+        .None => {},
+    }
+    match dated_time(t, k) {
+        .Some(r) => {
+            r.day = .None
+            .Some(r)
+        },
+        .None => .None,
+    }
+}
+
+/// `(?P<day>mon|...)[a-z]*,?\s+`: the day and where the group ends.
+priv fn day_at(t: [u32], i: u64) -> Option<(u64, u64)> {
+    let d: u64 = 0
+    let j: u64 = 0
+    let found = false
+    for w in DAYS {
+        match bp.limit.lit(t, i, w) {
+            .Some(e) => {
+                j = e
+                found = true
+                break
+            },
+            .None => {},
+        }
+        d += 1
+    }
+    if !found { return .None }
+    while j < t.len() && is_az(t[j]) { j += 1 }
+    if j < t.len() && t[j] == ',' { j += 1 }
+    .Some((d, spaces1(t, j)?))
+}
+
+/// The month group, if it's there, then the time.
+priv fn dated_time(t: [u32], i: u64) -> Option<Reset> {
+    if month_at(t, i) is .Some(r) { return .Some(r) }
+    time_at(t, i)
+}
+
+/// `(?P<month>jan|...)[a-z]*\.?\s+(?P<date>\d{1,2})(?:,|\s+at)?\s+`, then the time.
+priv fn month_at(t: [u32], i: u64) -> Option<Reset> {
+    let month: u64 = 0
+    let j: u64 = 0
+    let found = false
+    for w in MONTHS {
+        match bp.limit.lit(t, i, w) {
+            .Some(e) => {
+                j = e
+                found = true
+                break
+            },
+            .None => {},
+        }
+        month += 1
+    }
+    if !found { return .None }
+    while j < t.len() && is_az(t[j]) { j += 1 }
+    if j < t.len() && t[j] == '.' { j += 1 }
+    let j = spaces1(t, j)?
+    let (first, second) = digits_at(t, j)?
+    let date2: u32 = first * 10 + (second ?? 0)
+    let ends: Vec<u64> = []
+    if second is .Some(_) { ends.push(j + 2) }
+    ends.push(j + 1)
+    let date_ends: Vec<(u64, u32)> = []
+    for k in ends {
+        let date = if k == j + 2 { date2 } else { first }
+        date_ends.push((k, date))
+    }
+    for pair in date_ends {
+        let k = pair.0
+        let date = pair.1
+        if k < t.len() && t[k] == ',' {
+            if month_time(t, k + 1, month, date) is .Some(r) { return .Some(r) }
+        }
+        match spaces1(t, k) {
+            .Some(s) => {
+                if bp.limit.lit(t, s, "at") is .Some(a) {
+                    if month_time(t, a, month, date) is .Some(r) { return .Some(r) }
+                }
+            },
+            .None => {},
+        }
+        if month_time(t, k, month, date) is .Some(r) { return .Some(r) }
+    }
+    .None
+}
+
+priv fn month_time(t: [u32], e: u64, month: u64, date: u32) -> Option<Reset> {
+    let pos = spaces1(t, e)?
+    let r = time_at(t, pos)?
+    r.month = .Some(month)
+    r.date = .Some(date)
+    .Some(r)
+}
+
+/// `\d{1,2}` at i: its value and the second digit, when there is one.
+priv fn digits_at(t: [u32], i: u64) -> Option<(u32, Option<u32>)> {
+    if i >= t.len() { return .None }
+    let first = match digit(t[i]) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    let second: Option<u32> = if i + 1 < t.len() { digit(t[i + 1]) } else { .None }
+    .Some((first, second))
+}
+
+/// `(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>[ap])?(?(ap)\.?m\b\.?)` and the zone.
+/// Everything after h may be left out, so the longest h always matches.
+priv fn time_at(t: [u32], i: u64) -> Option<Reset> {
+    let (first, second) = digits_at(t, i)?
+    let j = i + 1
+    let h: u32 = first
+    if second is .Some(b) {
+        j = i + 2
+        h = first * 10 + b
+    }
+    let r = Reset { h: h }
+    if j < t.len() && t[j] == ':' {
+        let d1: Option<u32> = if j + 1 < t.len() { digit(t[j + 1]) } else { .None }
+        let d2: Option<u32> = if j + 2 < t.len() { digit(t[j + 2]) } else { .None }
+        if d1 is .Some(a) && d2 is .Some(b) {
+            r.m = .Some(a * 10 + b)
+            j += 3
+        }
+    }
+    j = spaces(t, j)
+    if j < t.len() {
+        let ap = t[j]
+        if ap == 'a' || ap == 'A' || ap == 'p' || ap == 'P' {
+            let k = j + 1
+            if k < t.len() && t[k] == '.' { k += 1 }
+            if k < t.len() && bp.limit.ci(t[k], 'm') && (k + 1 >= t.len() || !bp.paths.is_word(t[k + 1])) {
+                k += 1
+                if k < t.len() && t[k] == '.' { k += 1 }
+                r.ap = .Some(ap)
+                j = k
+            }
+        }
+    }
+    r.tz = zone_at(t, j)
+    .Some(r)
+}
+
+/// `\s*\((?P<tz>[A-Za-z_]+(?:/[A-Za-z0-9_+-]+)*)\)` at i: the zone's name.
+priv fn zone_at(t: [u32], i: u64) -> Option<str> {
+    let j = spaces(t, i)
+    if j >= t.len() || t[j] != '(' { return .None }
+    j += 1
+    let start = j
+    while j < t.len() && is_zone_first(t[j]) { j += 1 }
+    if j == start { return .None }
+    while j < t.len() && t[j] == '/' && j + 1 < t.len() && is_zone_rest(t[j + 1]) {
+        j += 1
+        while j < t.len() && is_zone_rest(t[j]) { j += 1 }
+    }
+    if j >= t.len() || t[j] != ')' { return .None }
+    let out: str = ""
+    for k in start..j { out.push_scalar(t[k]) }
+    .Some(out)
+}
+
+priv fn is_zone_first(c: u32) -> bool { is_az(c) || c == '_' }
+
+priv fn is_zone_rest(c: u32) -> bool {
+    is_zone_first(c) || (c >= '0' && c <= '9') || c == '+' || c == '-'
+}
+
+// ---------- matching as re does ----------
+
+/// `(?i)[a-z]`.
+priv fn is_az(c: u32) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || c == 0x130 || c == 0x131 || c == 0x17f || c == 0x212a
+}
+
+/// `\s*`: where the run of whitespace at i ends.
+priv fn spaces(t: [u32], i: u64) -> u64 {
+    let j = i
+    while j < t.len() && bp.text.is_space(t[j]) { j += 1 }
+    j
+}
+
+/// `\s+`.
+priv fn spaces1(t: [u32], i: u64) -> Option<u64> {
+    let j = spaces(t, i)
+    if j > i { .Some(j) } else { .None }
+}
+
+/// The first digit (0) of each run of Unicode decimal digits (Nd), as `\d` and int()
+/// read them.
+const ZEROS: [u32; 76] = [
+    0x30, 0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66, 0xde6, 0xe50, 0xed0,
+    0xf20, 0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80, 0x1a90, 0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620,
+    0xa8d0, 0xa900, 0xa9d0, 0xa9f0, 0xaa50, 0xabf0, 0xff10, 0x104a0, 0x10d30, 0x10d40, 0x11066, 0x110f0, 0x11136,
+    0x111d0, 0x112f0, 0x11450, 0x114d0, 0x11650, 0x116c0, 0x116d0, 0x116da, 0x11730, 0x118e0, 0x11950, 0x11bf0,
+    0x11c50, 0x11d50, 0x11da0, 0x11f50, 0x16130, 0x16a60, 0x16ac0, 0x16b50, 0x16d70, 0x1ccf0, 0x1d7ce, 0x1d7d8,
+    0x1d7e2, 0x1d7ec, 0x1d7f6, 0x1e140, 0x1e2f0, 0x1e4f0, 0x1e5f1, 0x1e950, 0x1fbf0,
+]
+
+/// `\d`: the digit's value.
+priv fn digit(c: u32) -> Option<u32> {
+    let zero: u32 = 0
+    let found = false
+    for z in ZEROS {
+        if z <= c {
+            zero = z
+            found = true
+        } else {
+            break
+        }
+    }
+    if !found { return .None }
+    let d = c - zero
+    if d < 10 { .Some(d) } else { .None }
+}
+
+// ---------- a named zone's clock, through libc ----------
+
+/// Is there a zone of this name? As zoneinfo: a TZif file under the zoneinfo folder.
+priv fn zone_exists(name: str) -> bool needs { bp.Sys } {
+    let dir = bp.Env.var("TZDIR") ?? ""
+    let bytes = std.sys.Fs.read(std.path.join(if dir.is_empty() { "/usr/share/zoneinfo" } else { dir }, name)) ?? {
+        return false
+    }
+    bytes.len() >= 4 && bytes[..4] == b"TZif"
+}
+
+/// The Unix time the zone's clock shows `when` at, as zoneinfo does: of two, the
+/// earlier (the later with fold); in a gap, by the offset before it (after it, with
+/// fold).
+priv fn instant(zone: str, when: std.time.DateTime, fold: bool) -> i64 needs { bp.Sys } {
+    let n = std.time.days_from_civil(when.date) * 86400
+        + when.time.hour.to_i64() * 3600 + when.time.minute.to_i64() * 60
+        + when.time.second.to_i64()
+    let before = bp.zone_offset_in(zone, n - 86400)
+    let after = bp.zone_offset_in(zone, n + 86400)
+    let have = false
+    let lo: i64 = 0
+    let hi: i64 = 0
+    let u1 = n - before
+    if bp.zone_offset_in(zone, u1) == n - u1 {
+        have = true
+        lo = u1
+        hi = u1
+    }
+    let u2 = n - after
+    if bp.zone_offset_in(zone, u2) == n - u2 {
+        if !have {
+            have = true
+            lo = u2
+            hi = u2
+        } else {
+            if u2 < lo { lo = u2 }
+            if u2 > hi { hi = u2 }
+        }
+    }
+    if have {
+        if fold { hi } else { lo }
+    } else {
+        if fold { n - after } else { n - before }
+    }
+}
+
+priv fn wall_from(date: std.time.Date, hour: u32, minute: u32) -> std.time.DateTime {
+    std.time.DateTime {
+        date,
+        time: std.time.TimeOfDay {
+            hour: std.time.Hour(hour.to_u8()),
+            minute: std.time.Minute(minute.to_u8()),
+            second: std.time.Second(0u8),
+            nano: std.time.Nano(0u32),
+        },
+    }
+}
+
+priv fn wall_secs(dt: std.time.DateTime) -> i64 {
+    std.time.days_from_civil(dt.date) * 86400
+        + dt.time.hour.to_i64() * 3600 + dt.time.minute.to_i64() * 60
+        + dt.time.second.to_i64()
+}
+
+priv fn weekday_monday0(w: std.time.Weekday) -> i64 {
+    match w {
+        .Mon => 0,
+        .Tue => 1,
+        .Wed => 2,
+        .Thu => 3,
+        .Fri => 4,
+        .Sat => 5,
+        .Sun => 6,
+    }
 }
