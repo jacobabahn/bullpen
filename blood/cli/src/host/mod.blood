@@ -24,13 +24,15 @@ namespace cmd.host
 pub enum Host { Rex }
 
 /// Its name, as a record's "host" keeps it.
-pub fn Host.name(h: Host) -> str { bp.todo("host.Host.name") }
+pub fn Host.name(h: Host) -> str {
+    match h { .Rex => "rex" }
+}
 
 /// The host by its name, or None.
-pub fn named(name: str) -> Option<Host> { bp.todo("host.named") }
+pub fn named(name: str) -> Option<Host> { if name == "rex" { .Some(.Rex) } else { .None } }
 
 /// The host a new agent of task t's starts on.
-pub fn for_new(repo: bp.repo.Repo, t: [bp.json.Field]) -> Host { bp.todo("host.for_new") }
+pub fn for_new(repo: bp.repo.Repo, t: [bp.json.Field]) -> Host { .Rex }
 
 /// Start argv as task t's worker or reviewer (role), labelled label, in t's
 /// worktree, within where (a Rex session; "" for the host's default). The agent,
@@ -44,7 +46,7 @@ pub fn Host.start(
     argv: [str],
     role: str,
 ) -> (Agent, str) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("host.Host.start")
+    match h { .Rex => cmd.host.rex.start(repo, t, within, label, argv, role)? }
 }
 
 /// What would take what's typed into an agent's pane now: something half-typed in its
@@ -109,82 +111,140 @@ pub struct Agent {
 }
 
 /// An agent on Rex, in session, at block.
-pub fn Agent.on_rex(session: str, block: str) -> cmd.host.Agent { bp.todo("host.Agent.on_rex") }
+pub fn Agent.on_rex(session: str, block: str) -> cmd.host.Agent {
+    cmd.host.Agent { host: .Rex, within: session.clone(), id: block.clone(), kind: .Claude, chat: "" }
+}
+
+/// A record's value as text: "" when it's falsy.
+pub fn text(r: [bp.json.Field], key: str) -> str {
+    if bp.json.get(r, key) is .Some(v) { if bp.json.truthy(v) { return bp.json.py_str(v) } }
+    ""
+}
+
+/// Do two name the same agent? What it runs doesn't count.
+pub fn Agent.same(a: Agent, b: Agent) -> bool { a.host == b.host && a.within == b.within && a.id == b.id }
 
 /// The agent a record keeps (a task's, its review's, a coordinator's): its "host"
 /// (Rex when it has none, or one this build doesn't know), "session" and "block".
-pub fn Agent.of(rec: [bp.json.Field]) -> cmd.host.Agent { bp.todo("host.Agent.of") }
+pub fn Agent.of(rec: [bp.json.Field]) -> cmd.host.Agent {
+    cmd.host.Agent {
+        host: named(text(rec, "host")) ?? .Rex,
+        within: text(rec, "session"),
+        id: text(rec, "block"),
+        kind: bp.task.AgentKind.of(rec),
+        chat: text(rec, "chat"),
+    }
+}
 
 /// Keep it in rec, as `of` reads it.
-pub fn Agent.record(a: Agent, mut rec: Vec<bp.json.Field>) { bp.todo("host.Agent.record") }
+pub fn Agent.record(a: Agent, mut rec: Vec<bp.json.Field>) {
+    bp.json.set(mut rec, "block", .Str(a.id.clone()))
+    bp.json.set(mut rec, "session", .Str(a.within.clone()))
+    bp.json.set(mut rec, "host", .Str(a.host.name()))
+}
 
-pub fn Agent.alive(a: Agent) -> bool needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.alive") }
+pub fn Agent.alive(a: Agent) -> bool needs { bp.Sys } fails { bp.Fail } {
+    match a.host { .Rex => cmd.host.rex.alive(a)? }
+}
 
-pub fn Agent.tell(a: Agent, msg: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.tell") }
+pub fn Agent.tell(a: Agent, msg: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    match a.host { .Rex => cmd.host.rex.tell(a, msg)? }
+}
 
-pub fn Agent.send_now(a: Agent, ask: cmd.host.steer.Ask) -> cmd.host.steer.Now needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.send_now") }
+pub fn Agent.send_now(a: Agent, ask: cmd.host.steer.Ask) -> cmd.host.steer.Now needs { bp.Sys } fails { bp.Fail } {
+    match a.host { .Rex => cmd.host.steer.send_now(a, ask)? }
+}
 
-pub fn Agent.send(a: Agent, msg: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.send") }
+pub fn Agent.send(a: Agent, msg: str) needs { bp.Sys } fails { bp.Fail } {
+    if a.type_message(msg)? is .NotEntered(why) { fail bp.said("typed into its pane, but Enter failed: $why") }
+}
 
 pub fn Agent.type_message(a: Agent, msg: str) -> Sent needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("host.Agent.type_message")
+    match a.host { .Rex => cmd.host.rex.type_message(a, msg)? }
 }
 
 pub fn Agent.typed_in_box(a: Agent) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("host.Agent.typed_in_box")
+    match a.host { .Rex => cmd.host.rex.typed_in_box(a)? }
 }
 
-pub fn Agent.enter(a: Agent) needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.enter") }
+pub fn Agent.enter(a: Agent) needs { bp.Sys } fails { bp.Fail } {
+    match a.host { .Rex => cmd.host.rex.enter(a)? }
+}
 
-pub fn Agent.interrupt(a: Agent) needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.interrupt") }
+pub fn Agent.interrupt(a: Agent) needs { bp.Sys } fails { bp.Fail } {
+    match a.host { .Rex => cmd.host.rex.interrupt(a)? }
+}
 
 pub fn Agent.read_end(a: Agent, n: i64, colour: bool) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("host.Agent.read_end")
+    match a.host { .Rex => cmd.host.rex.read_end(a, n, colour)? }
 }
 
-pub fn Agent.pid(a: Agent) -> Option<i64> needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.pid") }
+pub fn Agent.pid(a: Agent) -> Option<i64> needs { bp.Sys } fails { bp.Fail } {
+    match a.host { .Rex => cmd.host.rex.pid(a)? }
+}
 
 pub fn Agent.status(a: Agent) -> Option<Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("host.Agent.status")
+    match a.host { .Rex => cmd.host.rex.status(a)? }
 }
 
-pub fn Agent.state(a: Agent) -> Option<State> needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.state") }
+pub fn Agent.state(a: Agent) -> Option<State> needs { bp.Sys } fails { bp.Fail } {
+    match a.host { .Rex => cmd.host.rex.state(a)? }
+}
 
 pub fn Agent.compacting(a: Agent, msg: str) -> bool needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("host.Agent.compacting")
+    match a.host { .Rex => cmd.host.rex.compacting(a, msg)? }
 }
 
-pub fn Agent.shell_running(a: Agent) -> bool needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.shell_running") }
+pub fn Agent.shell_running(a: Agent) -> bool needs { bp.Sys } fails { bp.Fail } {
+    match a.host { .Rex => cmd.host.rex.shell_running(a)? }
+}
 
 pub fn Agent.question(a: Agent) -> Option<cmd.screen.prompt.Prompt> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("host.Agent.question")
+    match a.host { .Rex => cmd.host.rex.question(a)? }
 }
 
-pub fn Agent.answer(a: Agent, key: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.answer") }
+pub fn Agent.answer(a: Agent, key: str) needs { bp.Sys } fails { bp.Fail } {
+    match a.host { .Rex => cmd.host.rex.answer(a, key)? }
+}
 
 pub fn Agent.choose(a: Agent, prompt: cmd.screen.prompt.Prompt, option: u64) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("host.Agent.choose")
+    match a.host { .Rex => cmd.host.rex.choose(a, prompt, option)? }
 }
 
 pub fn Agent.check(a: Agent, prompt: cmd.screen.prompt.Prompt, keys: [str]) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("host.Agent.check")
+    match a.host { .Rex => cmd.host.rex.check(a, prompt, keys)? }
 }
 
-pub fn Agent.holds(a: Agent) -> Option<Hold> needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.holds") }
+pub fn Agent.holds(a: Agent) -> Option<Hold> needs { bp.Sys } fails { bp.Fail } {
+    match a.host { .Rex => cmd.host.rex.holds(a)? }
+}
 
-pub fn Agent.suggestion(a: Agent) -> Option<str> needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.suggestion") }
+pub fn Agent.suggestion(a: Agent) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    match a.host { .Rex => cmd.host.rex.suggestion(a)? }
+}
 
-pub fn Agent.turn(a: Agent) -> Turn needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.turn") }
+pub fn Agent.turn(a: Agent) -> Turn needs { bp.Sys } fails { bp.Fail } {
+    match a.host { .Rex => cmd.host.rex.turn(a)? }
+}
 
-pub fn Agent.show(a: Agent, repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.show") }
+pub fn Agent.show(a: Agent, repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } {
+    match a.host { .Rex => cmd.panes.show(repo, a.within, a.id)? }
+}
 
 pub fn Agent.hide(a: Agent, repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("host.Agent.hide")
+    match a.host { .Rex => cmd.panes.hide(repo, a.within, a.id)? }
 }
 
-pub fn Agent.close(a: Agent) needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.close") }
+pub fn Agent.close(a: Agent) needs { bp.Sys } fails { bp.Fail } {
+    match a.host { .Rex => cmd.rex.rex_close(a.within, a.id)? }
+}
 
 /// close, last: after this command's other work (it may run in this agent).
-pub fn Agent.close_last(a: Agent) needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.close_last") }
+pub fn Agent.close_last(a: Agent) needs { bp.Sys } fails { bp.Fail } {
+    match a.host { .Rex => cmd.rex.close_last(a.within, a.id)? }
+}
 
-pub fn Agent.set_title(a: Agent, title: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.set_title") }
+pub fn Agent.set_title(a: Agent, title: str) needs { bp.Sys } fails { bp.Fail } {
+    // nothing on Rex: a pane's label is how bullpen finds it again after a Rex restart
+    match a.host { .Rex => {} }
+}
