@@ -9,10 +9,413 @@
 /// control character: what a pane prints is only ever text.
 namespace web.screen
 
+@derive(Copy, Eq)
+priv struct Style {
+    fg: Option<u8> = .None
+    bg: Option<u8> = .None
+    bold: bool = false
+    dim: bool = false
+    italic: bool = false
+    underline: bool = false
+    strike: bool = false
+    reverse: bool = false
+}
+
+@derive(Copy)
+priv struct Seq {
+    sgr: bool
+    at: u64
+    end: u64
+    len: u64
+}
+
 /// The screen's lines as HTML, one string a line. What a line sets carries on to the
 /// next, as on the screen.
-pub fn lines(lines: [str]) -> Vec<str> { bp.todo("screen.lines") }
+pub fn lines(lines: [str]) -> Vec<str> {
+    let style = Style {}
+    let out: Vec<str> = []
+    for l in lines { out.push(line(mut style, l)) }
+    out
+}
+
+priv fn line(mut style: Style, text: str) -> str {
+    let out: str = ""
+    let run: str = ""
+    let run_style = style
+    let at: u64 = 0
+    while at < text.len() {
+        if text.byte(at) == 27 {
+            match sequence(text, at + 1) {
+                .Some(seq) => {
+                    if seq.sgr { style.apply(text[seq.at..seq.end]) }
+                    at = at + 1 + seq.len
+                },
+                .None => break, // cut off: the rest of the line is the sequence's
+            }
+            continue
+        }
+        let d = std.text.decode_char(text, at)
+        let c = d.c
+        at += d.len
+        if (c <= 31 || (c >= 127 && c <= 159)) && c != '\t' { continue }
+        if style != run_style {
+            span(mut out, run, run_style)
+            run.clear()
+            run_style = style
+        }
+        run.push_char(c)
+    }
+    span(mut out, run, run_style)
+    out
+}
+
+priv fn span(mut out: str, text: str, style: Style) {
+    if text.is_empty() { return }
+    let classes = style.classes()
+    if classes.is_empty() {
+        out.push(escape(text))
+    } else {
+        out.push("<span class=\"")
+        out.push(classes)
+        out.push("\">")
+        out.push(escape(text))
+        out.push("</span>")
+    }
+}
+
+priv fn sequence(text: str, start: u64) -> Option<Seq> {
+    if start >= text.len() { return .None }
+    let first = text.byte(start)
+    if first == '[' {
+        let i = start + 1
+        while i < text.len() && text.byte(i) >= 0x30 && text.byte(i) <= 0x3f { i += 1 }
+        let params_end = i
+        while i < text.len() && text.byte(i) >= 0x20 && text.byte(i) <= 0x2f { i += 1 }
+        if i >= text.len() { return .None }
+        let fin = text.byte(i)
+        if fin < 0x40 || fin > 0x7e {
+            return .Some(Seq { sgr: false, at: 0, end: 0, len: i - start }) // not a sequence after all
+        }
+        let plain = params_end == i
+        if plain && params_end > start + 1 {
+            let p = text.byte(start + 1)
+            if p == '<' || p == '=' || p == '>' || p == '?' { plain = false }
+        }
+        let sgr = fin == 'm' && plain
+        return .Some(Seq { sgr: sgr, at: start + 1, end: params_end, len: i + 1 - start })
+    }
+    if first == ']' || first == 'P' || first == 'X' || first == '^' || first == '_' {
+        let j = start + 1
+        while j < text.len() {
+            let b = text.byte(j)
+            if b == 7 { return .Some(Seq { sgr: false, at: 0, end: 0, len: j - start + 1 }) }
+            if b == 27 && j + 1 < text.len() && text.byte(j + 1) == '\\' {
+                return .Some(Seq { sgr: false, at: 0, end: 0, len: j - start + 2 })
+            }
+            j += 1
+        }
+        return .None
+    }
+    if first < 128 {
+        let i = start
+        while i < text.len() && text.byte(i) >= 0x20 && text.byte(i) <= 0x2f { i += 1 }
+        if i >= text.len() { return .None }
+        return .Some(Seq { sgr: false, at: 0, end: 0, len: i + 1 - start })
+    }
+    .Some(Seq { sgr: false, at: 0, end: 0, len: 0 }) // ESC before text: the ESC alone goes
+}
+
+priv fn Style.apply(mut style: Style, params: str) {
+    let groups = params.split(";")
+    let i: u64 = 0
+    while i < groups.len() {
+        let group = groups[i]
+        i += 1
+        let parts = group.split(":")
+        let head: view str = parts[0]
+        let n: u32 = if head.is_empty() { 0 } else {
+            match parse32(head) {
+                .Some(v) => v,
+                .None => continue,
+            }
+        }
+        if n == 0 {
+            style = Style {}
+        } else if n == 1 {
+            style.bold = true
+        } else if n == 2 {
+            style.dim = true
+        } else if n == 3 {
+            style.italic = true
+        } else if n == 4 {
+            style.underline = parts.len() < 2 || parts[1] != "0"
+        } else if n == 7 {
+            style.reverse = true
+        } else if n == 9 {
+            style.strike = true
+        } else if n == 21 {
+            style.underline = true
+        } else if n == 22 {
+            style.bold = false
+            style.dim = false
+        } else if n == 23 {
+            style.italic = false
+        } else if n == 24 {
+            style.underline = false
+        } else if n == 27 {
+            style.reverse = false
+        } else if n == 29 {
+            style.strike = false
+        } else if n >= 30 && n <= 37 {
+            style.fg = .Some((n - 30).to_u8())
+        } else if n == 39 {
+            style.fg = .None
+        } else if n >= 40 && n <= 47 {
+            style.bg = .Some((n - 40).to_u8())
+        } else if n == 49 {
+            style.bg = .None
+        } else if n >= 90 && n <= 97 {
+            style.fg = .Some((n - 90 + 8).to_u8())
+        } else if n >= 100 && n <= 107 {
+            style.bg = .Some((n - 100 + 8).to_u8())
+        } else if n == 38 || n == 48 || n == 58 {
+            let colour: Option<u8> = if parts.len() > 1 {
+                extended_colon(parts, 1)
+            } else {
+                let (c, used) = extended_apart(groups, i)
+                i += used
+                c
+            }
+            if n == 38 {
+                if colour is .Some(c) { style.fg = .Some(c) }
+            } else if n == 48 {
+                if colour is .Some(c) { style.bg = .Some(c) }
+            }
+        }
+    }
+}
+
+priv fn Style.classes(style: Style) -> str {
+    let all: Vec<str> = []
+    if style.reverse {
+        if style.bg is .Some(n) {
+            all.push(joined_class("c", n))
+        } else {
+            all.push("cbg")
+        }
+        if style.fg is .Some(n) {
+            all.push(joined_class("g", n))
+        } else {
+            all.push("gfg")
+        }
+    } else {
+        if style.fg is .Some(n) { all.push(joined_class("c", n)) }
+        if style.bg is .Some(n) { all.push(joined_class("g", n)) }
+    }
+    if style.bold { all.push("bold") }
+    if style.dim { all.push("dim") }
+    if style.italic { all.push("ital") }
+    if style.underline { all.push("ul") }
+    if style.strike { all.push("strike") }
+    std.text.join(all, " ")
+}
+
+priv fn joined_class(prefix: str, n: u8) -> str {
+    let s = prefix.clone()
+    s.push_u64(n.to_u64())
+    s
+}
+
+priv fn parse32(s: str) -> Option<u32> {
+    let n: u64 = std.num.parse_u64(s) ?? 4294967296u64
+    if n > 0xffff_ffffu64 { return .None }
+    .Some(n.to_u32())
+}
+
+priv fn extended_colon(parts: [str], from: u64) -> Option<u8> {
+    if from >= parts.len() { return .None }
+    let kind = parts[from]
+    if kind == "5" {
+        if from + 1 >= parts.len() { return .None }
+        let n = match parse32(parts[from + 1]) {
+            .Some(v) => v,
+            .None => return .None,
+        }
+        return index(n)
+    }
+    if kind == "2" {
+        let count = parts.len() - from
+        let at: u64 = if count == 4 {
+            from + 1
+        } else if count >= 5 {
+            from + 2
+        } else {
+            return .None
+        }
+        let r = match parse32(parts[at]) { .Some(v) => v, .None => return .None }
+        let g = match parse32(parts[at + 1]) { .Some(v) => v, .None => return .None }
+        let b = match parse32(parts[at + 2]) { .Some(v) => v, .None => return .None }
+        return true_colour(r, g, b)
+    }
+    .None
+}
+
+priv fn extended_apart(groups: [str], from: u64) -> (Option<u8>, u64) {
+    if from >= groups.len() { return (.None, 0) }
+    let first = groups[from]
+    let remaining = groups.len() - from
+    if first == "5" {
+        let colour: Option<u8> = .None
+        if from + 1 < groups.len() {
+            match parse32(groups[from + 1]) {
+                .Some(n) => colour = index(n),
+                .None => {}
+            }
+        }
+        let used = if remaining < 2 { remaining } else { 2 }
+        return (colour, used)
+    }
+    if first == "2" {
+        let colour: Option<u8> = .None
+        if from + 3 < groups.len() {
+            let r = parse32(groups[from + 1])
+            let g = parse32(groups[from + 2])
+            let b = parse32(groups[from + 3])
+            if r is .Some(rv) && g is .Some(gv) && b is .Some(bv) {
+                colour = true_colour(rv, gv, bv)
+            }
+        }
+        let used = if remaining < 4 { remaining } else { 4 }
+        return (colour, used)
+    }
+    (.None, 1)
+}
+
+priv fn index(n: u32) -> Option<u8> {
+    if n <= 255u32 { .Some(n.to_u8()) } else { .None }
+}
+
+priv fn true_colour(r: u32, g: u32, b: u32) -> Option<u8> {
+    if r > 255u32 || g > 255u32 || b > 255u32 { return .None }
+    let wr = r.to_f64()
+    let wg = g.to_f64()
+    let wb = b.to_f64()
+    let best: u8 = 16
+    let best_d = distance(best, wr, wg, wb)
+    for i in 17u64..=255u64 {
+        let n = i.to_u8()
+        let d = distance(n, wr, wg, wb)
+        if d < best_d {
+            best = n
+            best_d = d
+        }
+    }
+    .Some(best)
+}
+
+priv fn distance(n: u8, wr: f64, wg: f64, wb: f64) -> f64 {
+    let c = rgb(n)
+    let dr = c[0].to_f64() - wr
+    let dg = c[1].to_f64() - wg
+    let db = c[2].to_f64() - wb
+    dr * dr + dg * dg + db * db
+}
+
+priv const SIXTEEN: [[u8; 3]; 16] = [
+    [0x00, 0x00, 0x00],
+    [0xcd, 0x00, 0x00],
+    [0x00, 0xcd, 0x00],
+    [0xcd, 0xcd, 0x00],
+    [0x00, 0x00, 0xee],
+    [0xcd, 0x00, 0xcd],
+    [0x00, 0xcd, 0xcd],
+    [0xe5, 0xe5, 0xe5],
+    [0x7f, 0x7f, 0x7f],
+    [0xff, 0x00, 0x00],
+    [0x00, 0xff, 0x00],
+    [0xff, 0xff, 0x00],
+    [0x5c, 0x5c, 0xff],
+    [0xff, 0x00, 0xff],
+    [0x00, 0xff, 0xff],
+    [0xff, 0xff, 0xff],
+]
+
+priv const PANEL_BG: [u8; 3] = [0x14, 0x16, 0x15]
+priv const PANEL_FG: [u8; 3] = [0xe5, 0xe5, 0xe5]
+priv const LEVEL: [u8; 6] = [0, 95, 135, 175, 215, 255]
+
+priv fn rgb(n: u8) -> [u8; 3] {
+    if n <= 15 {
+        return SIXTEEN[n.to_u64()]
+    }
+    if n <= 231 {
+        let i = n - 16
+        return [LEVEL[(i / 36).to_u64()], LEVEL[((i / 6) % 6).to_u64()], LEVEL[(i % 6).to_u64()]]
+    }
+    let v = 8 + 10 * (n - 232)
+    [v, v, v]
+}
 
 /// `/screen.css`: the panel's colours, and each class's: the 256 as text and as a
 /// background, and the attributes.
-pub fn css() -> str { bp.todo("screen.css") }
+pub fn css() -> str {
+    let out: str = "/* made by web/src/screen.rs: a pane's screen (>_), one terminal palette */\n"
+    let bg = hex(PANEL_BG)
+    let fg = hex(PANEL_FG)
+    out.push(".term{background:${bg}}.screen{color:${fg}}\n")
+    // app.css has a .dim of its own, with a colour of the page's: a dim run keeps the panel's
+    out.push(".screen .dim{opacity:.75;color:inherit}\n")
+    out.push(".screen .bold{font-weight:700}.screen .ital{font-style:italic}\n")
+    out.push(".screen .ul{text-decoration-line:underline}.screen .strike{text-decoration-line:line-through}\n")
+    out.push(".screen .ul.strike{text-decoration-line:underline line-through}\n")
+    out.push(".screen .cbg{color:${bg}}.screen .gfg{background:${fg}}\n")
+    let n: u64 = 0
+    while n <= 255 {
+        let c = hex(rgb(n.to_u8()))
+        out.push(".screen .c${n}{color:${c}}.screen .g${n}{background:${c}}")
+        out.push(if n % 4 == 3 { "\n" } else { " " })
+        n += 1
+    }
+    out
+}
+
+priv fn hex(c: [u8; 3]) -> str {
+    let out: str = "#"
+    out.push_hex_u64(c[0].to_u64(), 2)
+    out.push_hex_u64(c[1].to_u64(), 2)
+    out.push_hex_u64(c[2].to_u64(), 2)
+    out
+}
+
+priv fn escape(text: str) -> str {
+    let out: str = ""
+    let from: u64 = 0
+    let n = text.len()
+    let i: u64 = 0
+    while i < n {
+        let b = text.byte(i)
+        let rep = if b == '&' {
+            "&amp;"
+        } else if b == '<' {
+            "&lt;"
+        } else if b == '>' {
+            "&gt;"
+        } else if b == '"' {
+            "&quot;"
+        } else if b == '\'' {
+            "&#39;"
+        } else {
+            ""
+        }
+        if rep.is_empty() {
+            i += 1
+            continue
+        }
+        if from < i { out.push(text[from..i]) }
+        out.push(rep)
+        i += 1
+        from = i
+    }
+    if from < n { out.push(text[from..n]) }
+    out
+}
