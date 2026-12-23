@@ -1,0 +1,197 @@
+/// Tests of who may use the page. A request's headers are written as they come: a line each.
+namespace web.auth
+
+priv fn on_port(port: i64) -> Gate {
+    Gate { users: ["ann@example.com"], host: "box.tail1.ts.net", port, log: "/nonexistent/web.log" }
+}
+
+priv fn gate() -> Gate { on_port(443) }
+
+priv fn headers_of(pairs: [(str, str)]) -> str {
+    let out: str = ""
+    for (k, v) in pairs { out.push("$k: $v\r\n") }
+    out
+}
+
+/// What `tailscale serve` sends the socket for a browser asking for the page.
+const OK: [(str, str); 3] = [
+    (LOGIN, "ann@example.com"),
+    ("host", "localhost"),
+    (FORWARDED_HOST, "box.tail1.ts.net"),
+]
+
+const JSON: (str, str) = ("content-type", "application/json")
+const OURS: (str, str) = ("x-bullpen", "1")
+const SITE: (str, str) = ("sec-fetch-site", "same-origin")
+
+priv fn why(g: Gate, method: str, pairs: [(str, str)]) -> str { g.refusal(method, headers_of(pairs)) ?? "" }
+
+test "a get needs a login it names, and its host" {
+    let g = gate()
+    assert g.refusal("GET", headers_of(OK)) is .None
+    assert g.refusal("GET", headers_of([(LOGIN, "ANN@example.com"), OK[1], (FORWARDED_HOST, "Box.tail1.ts.net:443")])) is .None
+    assert why(g, "GET", OK[1..]).contains("no Tailscale login")
+    let other = why(g, "GET", [(LOGIN, "bob@example.com"), OK[1], OK[2]])
+    assert other.contains("bob@example.com isn't one of web_users")
+    let host = why(g, "GET", [OK[0], OK[1], (FORWARDED_HOST, "evil.example")])
+    assert host.contains("forwarded host \"evil.example\" isn't box.tail1.ts.net")
+}
+
+test "the host is localhost, and the name is forwarded once" {
+    let g = gate()
+    assert why(g, "GET", [OK[0], OK[1], OK[2]]) == ""
+    assert why(g, "GET", [OK[0], OK[1]]).contains("no forwarded host isn't")
+    for forwarded in [
+        "",
+        "localhost",
+        "box.tail1.ts.net, evil.example",
+        "evil.example, box.tail1.ts.net",
+        "box.tail1.ts.net,",
+        "box.tail1.ts.net:443, box.tail1.ts.net:443",
+        "box.tail1.ts.net.evil.example",
+        "user@box.tail1.ts.net",
+        "https://box.tail1.ts.net",
+    ] {
+        assert why(g, "GET", [OK[0], OK[1], (FORWARDED_HOST, forwarded.clone())]) != ""
+    }
+    // sent twice, whether the same or not, and in either order
+    for other in ["box.tail1.ts.net", "evil.example"] {
+        assert why(g, "GET", [OK[0], OK[1], OK[2], (FORWARDED_HOST, other.clone())]) != ""
+        assert why(g, "GET", [OK[0], OK[1], (FORWARDED_HOST, other.clone()), OK[2]]) != ""
+    }
+    // the page's own name isn't what `tailscale serve` sends a socket
+    for host in ["box.tail1.ts.net", "evil.example", "localhost:443", "localhost.", "LOCALHOST", "127.0.0.1", ""] {
+        assert why(g, "GET", [OK[0], ("host", host.clone()), OK[2]]).contains("host \"$host\", not the \"localhost\"")
+    }
+    assert why(g, "GET", [OK[0], OK[2]]).contains("no host, not the")
+    assert why(g, "GET", [OK[0], OK[1], OK[1], OK[2]]).contains("host \"localhost\", \"localhost\", not")
+}
+
+test "a funneled request is refused, whatever else it has" {
+    let g = gate()
+    for value in ["?1", "?0", ""] {
+        for method in ["GET", "HEAD", "POST"] {
+            assert why(g, method, [OK[0], OK[1], OK[2], (FUNNELED, value.clone())]).contains("funneled")
+        }
+    }
+    // (Tailscale gives it no login, but that isn't why)
+    assert why(g, "GET", [(FUNNELED, "?1")]).contains("funneled")
+}
+
+priv fn get(g: Gate, host: str) -> str { why(g, "GET", [OK[0], OK[1], (FORWARDED_HOST, host.clone())]) }
+
+test "the host has the page's port, left out only on 443" {
+    let g = on_port(8444)
+    assert get(g, "box.tail1.ts.net:8444") == ""
+    assert get(g, "Box.tail1.ts.net.:8444") == ""
+    assert get(g, "box.tail1.ts.net").contains("isn't box.tail1.ts.net:8444")
+    assert get(g, "box.tail1.ts.net:443") != ""
+    assert get(g, "box.tail1.ts.net:8445") != ""
+    let h = gate()
+    assert get(h, "box.tail1.ts.net:8444") != ""
+    assert get(h, "box.tail1.ts.net:") != ""
+    assert get(h, "box.tail1.ts.net:443x") != ""
+}
+
+priv fn splits(host: str, name: str, port: Option<i64>) -> bool {
+    let (n, p) = split_port(host)
+    n == name && p == port
+}
+
+test "a web_host with a port is its name and port" {
+    assert splits("box.ts.net:8444", "box.ts.net", .Some(8444))
+    assert splits("box.ts.net", "box.ts.net", .None)
+    assert splits("box.ts.net:99999", "box.ts.net:99999", .None)
+    assert splits("box.ts.net:+1", "box.ts.net:+1", .None)
+    assert splits("", "", .None) && splits(":", ":", .None) && splits(":0", "", .Some(0))
+    assert splits("a:99999999999999999999999", "a:99999999999999999999999", .None)
+    assert address("box.ts.net", 443) == "box.ts.net"
+    assert address("box.ts.net", 8444) == "box.ts.net:8444"
+}
+
+priv fn post_from(g: Gate, origin: str) -> str {
+    why(g, "POST", [
+        (LOGIN, "ann@example.com"),
+        ("host", "localhost"),
+        (FORWARDED_HOST, "box.tail1.ts.net:8444"),
+        ("content-type", "application/json"),
+        ("x-bullpen", "1"),
+        ("origin", origin.clone()),
+    ])
+}
+
+test "the origin has the page's port" {
+    let g = on_port(8444)
+    assert post_from(g, "https://box.tail1.ts.net:8444") == ""
+    assert post_from(g, "https://box.tail1.ts.net") != ""
+    assert post_from(g, "http://box.tail1.ts.net:8444") != ""
+    assert post_from(g, "https://evil.example:8444") != ""
+}
+
+test "a post must be the page's own" {
+    let g = gate()
+    assert why(g, "POST", [OK[0], OK[1], OK[2], JSON, OURS, SITE]) == ""
+    assert why(g, "POST", [OK[0], OK[1], OK[2], JSON, SITE]) != ""
+    assert why(g, "POST", [OK[0], OK[1], OK[2], OURS, SITE]) != ""
+    assert why(g, "POST", [OK[0], OK[1], OK[2], JSON, OURS]) != ""
+    // an Origin that is the page's does in place of Sec-Fetch-Site
+    assert why(g, "POST", [OK[0], OK[1], OK[2], JSON, OURS, ("origin", "https://box.tail1.ts.net")]) == ""
+    let cross = why(g, "POST", [
+        OK[0], OK[1], OK[2], JSON, OURS, ("sec-fetch-SITE", "cross-SITE"), ("origin", "https://evil.example"),
+    ])
+    assert cross.contains("another site")
+}
+
+test "every method but GET and HEAD must be the page's own" {
+    let g = gate()
+    for method in ["POST", "PUT", "DELETE", "PATCH", "OPTIONS", "get", "TRACE", "MADEUP", ""] {
+        assert why(g, method, OK) == "a \"\" body, not JSON"
+    }
+    assert why(g, "HEAD", OK) == ""
+    assert why(g, "POST", [OK[0], OK[1], OK[2], ("content-type", "text/plain; application/json")])
+        == "a \"text/plain; application/json\" body, not JSON"
+    assert why(g, "POST", [OK[0], OK[1], OK[2], ("content-type", "application/json; charset=utf-8")]) == "no X-Bullpen: 1"
+}
+
+test "a header is read as it came: its name in any case, its value without the spaces around it" {
+    let g = gate()
+    let ok = "TAILSCALE-User-Login:\t ann@example.com \t\r\nHost:localhost\r\nX-Forwarded-Host: box.tail1.ts.net\r\n"
+    assert g.refusal("GET", ok) is .None
+    // one that isn't text is as none
+    let odd = b"tailscale-user-login: ann@example.com\r\nhost: localhost\xc3\xa9\r\nx-forwarded-host: box.tail1.ts.net\r\n"
+    assert (g.refusal("GET", odd) ?? "").contains("host \"localhosté\", not the")
+    let login = b"tailscale-user-login: ann@example.com\xff\r\nhost: localhost\r\nx-forwarded-host: box.tail1.ts.net\r\n"
+    assert (g.refusal("GET", login) ?? "").contains("no Tailscale login")
+    // a name that only starts or ends like one isn't it
+    let near = "x-tailscale-user-login: ann@example.com\r\ntailscale-user-login2: ann@example.com\r\n"
+    assert (g.refusal("GET", near) ?? "").contains("no Tailscale login")
+    assert (g.refusal("GET", "") ?? "").contains("no Tailscale login")
+    assert (g.refusal("GET", "tailscale-user-login") ?? "").contains("no Tailscale login")
+}
+
+test "tailscale's status names this machine's login and host" {
+    let status = web.object("{\"Self\": {\"UserID\": 42, \"DNSName\": \"Box.tail1.ts.net.\"}, \"User\": {\"42\": {\"LoginName\": \"ann@example.com\"}, \"7\": {\"LoginName\": \"bob@example.com\"}}}")
+    let me = me_in(status)
+    assert me is .Some(_)
+    if me is .Some(m) { assert m.login == "ann@example.com" && m.host == "box.tail1.ts.net" }
+    assert me_in(web.object("{\"Self\": {\"UserID\": 1, \"DNSName\": \"x\"}, \"User\": {}}")) is .None
+}
+
+test "a log line is one line" {
+    assert printable("a\nb\u{1b}[31m\n") == "a?b?[31m\n"
+    assert printable("é\u{85}\u{7f}") == "é??\n"
+}
+
+test "web_users is a list of logins" {
+    let l = list(" ann@x.com, bob@y.com ,,")
+    assert l.len() == 2 && l[0] == "ann@x.com" && l[1] == "bob@y.com"
+    assert list("").is_empty()
+}
+
+test "an svg may use its own style, and nothing else does" {
+    assert csp_for("image/svg+xml") == SVG_CSP
+    assert !SVG_CSP.contains("script") && SVG_CSP.contains("default-src 'none'")
+    for kind in ["text/html; charset=utf-8", "text/javascript; charset=utf-8", "image/png", "image/x-icon", ""] {
+        assert csp_for(kind) == CSP
+    }
+}

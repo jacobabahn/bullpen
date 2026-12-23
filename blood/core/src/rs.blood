@@ -74,6 +74,60 @@ pub fn words(s: view str) -> Vec<view str> {
     out
 }
 
+/// `String::from_utf8_lossy`.
+pub fn lossy(bytes: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(bytes)
+    out.into_str_lossy()
+}
+
+/// `format!("{s:?}")` of a str. (Of the characters past ASCII that Rust escapes for not being
+/// printable, only the controls, the spaces, the marks of direction and joining, and U+FEFF.)
+pub fn debug(s: str) -> str {
+    let out: str = "\""
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        match d.c {
+            '"' => out.push("\\\""),
+            '\\' => out.push("\\\\"),
+            '\n' => out.push("\\n"),
+            '\r' => out.push("\\r"),
+            '\t' => out.push("\\t"),
+            0 => out.push("\\0"),
+            _ => if hidden(d.c) { push_escape(mut out, d.c) } else { out.push(s[i..i + d.len]) },
+        }
+        i += d.len
+    }
+    out.push("\"")
+    out
+}
+
+priv fn hidden(c: u32) -> bool {
+    c < 0x20 || (c >= 0x7f && c <= 0xa0) || c == 0xad || c == 0xfeff || (c >= 0x2000 && c <= 0x200f)
+        || (c >= 0x2028 && c <= 0x202f) || (c >= 0x205f && c <= 0x206f) || c == 0x1680 || c == 0x3000
+        || (c >= 0xe000 && c <= 0xf8ff) || (c >= 0x300 && c <= 0x36f)
+}
+
+priv fn push_escape(mut out: str, c: u32) {
+    let hex = std.bytes.Bytes.new()
+    let digits: u64 = 1
+    while c >> (4 * digits.to_u32()) != 0 { digits += 1 }
+    hex.push_hex(c.to_u64(), digits, .Lower)
+    out.push("\\u{")
+    out.push(hex.into_str_lossy())
+    out.push("}")
+}
+
+test "bytes that aren't text are Rust's" {
+    assert lossy(b"a\xffb\xe2\x82c\xf0\x9f\x98") == "a\u{fffd}b\u{fffd}c\u{fffd}"
+}
+
+test "debug is Rust's" {
+    assert debug("a \"b\" \\ 'c'") == "\"a \\\"b\\\" \\\\ 'c'\""
+    assert debug("\n\r\t\0\u{1b}\u{7f}\u{200b}é😀") == "\"\\n\\r\\t\\0\\u{1b}\\u{7f}\\u{200b}é😀\""
+}
+
 test "whitespace is Unicode's" {
     assert trim(" \u{b}\u{a0}\u{3000}é x\u{2028}\u{85}\n") == "é x"
     assert trim(" \u{a0} ") == ""

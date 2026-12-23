@@ -1,0 +1,312 @@
+/// Who may use the page, and from where (docs/prd/web.md, Security). Every request must
+/// carry a `Tailscale-User-Login` that `web_users` names (unset: the login this machine
+/// is logged in to Tailscale as), not be funneled, and have asked for the machine's
+/// tailnet name (`web_host`, else Tailscale's) with the page's port (`web_port`, else
+/// web_host's, else 443, which may be left out). `tailscale serve` says which name that
+/// was in `X-Forwarded-Host`, and sends a Unix socket the `Host` `localhost`. Anything
+/// but a GET must come from the page itself (JSON, `X-Bullpen: 1`, same origin).
+/// Anything else is a bare 403, logged in `<state>/web.log`. Every answer gets the
+/// page's headers (its CSP among them).
+namespace web.auth
+
+/// The header `tailscale serve` adds to each request, in place of any the client sent.
+const LOGIN: str = "tailscale-user-login"
+
+/// The `Host` the browser asked for, set by `tailscale serve` in place of any the client sent.
+const FORWARDED_HOST: str = "x-forwarded-host"
+
+/// The `Host` `tailscale serve` sends a Unix socket, whatever was asked for: every
+/// version that can serve one does, so the page's own name as `Host` isn't from it.
+const SOCKET_HOST: str = "localhost"
+
+/// What `tailscale serve` adds to a request from the internet (Funnel).
+const FUNNELED: str = "tailscale-funnel-request"
+
+/// The page's own: script, style and data from it alone, and never in a frame.
+const CSP: str = "default-src 'self'; frame-ancestors 'none'"
+
+const SVG_CSP: str = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+
+/// Who may connect, to which host, and where refusals are logged.
+pub struct Gate {
+    users: Vec<str>
+    /// the tailnet name, without a port
+    host: str
+    /// the HTTPS port `tailscale serve` gives the page
+    port: i64
+    log: str
+}
+
+/// From the global settings, asking Tailscale for what they leave unset.
+pub fn Gate.new(state: str) -> Gate needs { web.Web } fails { bp.Fail } {
+    let cfg = bp.config.inherited_config()?
+    let users = list(text(cfg, "web_users"))
+    let (name, host_port) = split_port(text(cfg, "web_host"))
+    let port: i64 = match bp.json.get(cfg, "web_port") {
+        .Some(v) => {
+            let n: i64 = if v is .Int(n) { n } else { 0 }
+            if n < 1 || n > 65535 {
+                let v = bp.json.compact(v)
+                fail bp.said("web_port is $v, not a port (1 to 65535): set it with `bullpen config --global --web-port PORT`")
+            }
+            n
+        },
+        .None => host_port ?? 443,
+    }
+    let host = lower(without_dots(name))
+    if users.is_empty() || host.is_empty() {
+        let me = try { tailscale_self()? } catch {
+            e => {
+                let why = std.text.show(e)
+                fail bp.said("couldn't ask Tailscale who this machine is ($why): log in to Tailscale, or set who may connect and the page's host name with `bullpen config --global --web-users LOGIN --web-host NAME`")
+            },
+        }
+        if users.is_empty() { users.push(me.login.clone()) }
+        if host.is_empty() { host = me.host.clone() }
+    }
+    Gate { users, host, port, log: std.path.join(state, "web.log") }
+}
+
+pub fn Gate.host(g: Gate) -> view str { g.host }
+
+pub fn Gate.port(g: Gate) -> i64 { g.port }
+
+/// The name with its port, as a URL has it: the bare name on 443.
+priv fn Gate.address(g: Gate) -> str { address(g.host, g.port) }
+
+pub fn Gate.users(g: Gate) -> [str] { g.users.view_of() }
+
+/// Why this request is refused, if it is. `head` is its header lines as they came, each with its
+/// line break.
+pub fn Gate.refusal(g: Gate, method: str, head: [u8]) -> Option<str> {
+    if !all(head, FUNNELED).is_empty() { return .Some("funneled: it came from the internet, not the tailnet") }
+    let login = value(head, LOGIN)
+    if login.is_empty() { return .Some("no Tailscale login (not through `tailscale serve`?)") }
+    let named = false
+    for u in g.users { named = named || std.text.eq_ignore_ascii_case(u, login) }
+    if !named { return .Some("$login isn't one of web_users") }
+    let other = other_host(g, head)
+    if other is .Some(_) { return other }
+    if method == "GET" || method == "HEAD" { return .None }
+    cross_site(g, head)
+}
+
+/// Why this request wasn't for the page's host, through `tailscale serve`, if it wasn't:
+/// each header must be there once, since one sent twice has no one value to check.
+priv fn other_host(g: Gate, head: [u8]) -> Option<str> {
+    if !(only(head, "host") is .Some(h) && h == SOCKET_HOST) {
+        let came = said(head, "host", "host")
+        return .Some("$came, not the \"$SOCKET_HOST\" `tailscale serve` sends a socket")
+    }
+    if only(head, FORWARDED_HOST) is .Some(h) && is_host(g, h) { return .None }
+    .Some("${said(head, FORWARDED_HOST, "forwarded host")} isn't ${g.address()}")
+}
+
+/// The machine's tailnet name with the page's port (left out: 443).
+priv fn is_host(g: Gate, host: str) -> bool {
+    let (name, port) = split_port(host)
+    (port ?? 443) == g.port && std.text.eq_ignore_ascii_case(without_dots(name), g.host)
+}
+
+/// Why a request that changes something may not be the page's own: a form on
+/// another site can send neither JSON nor a header of its own without a preflight
+/// (which nothing here answers), and the browser says where it comes from.
+priv fn cross_site(g: Gate, head: [u8]) -> Option<str> {
+    let kind = value(head, "content-type")
+    if bp.rs.trim(kind[..kind.find(";") ?? kind.len()]) != "application/json" {
+        return .Some("a ${bp.rs.debug(kind)} body, not JSON")
+    }
+    if value(head, "x-bullpen") != "1" { return .Some("no X-Bullpen: 1") }
+    let site = value(head, "sec-fetch-site")
+    let origin = value(head, "origin")
+    if site == "same-origin" || (origin.starts_with("https://") && is_host(g, origin["https://".len()..])) {
+        return .None
+    }
+    .Some("from another site (Sec-Fetch-Site ${bp.rs.debug(site)}, Origin ${bp.rs.debug(origin)})")
+}
+
+/// A line in web.log for a refusal: when, what was asked, why, who asked, and the host
+/// and forwarded host it came with.
+pub fn Gate.log(g: Gate, method: str, path: str, head: [u8], why: str) needs { web.Web } {
+    let login = value(head, LOGIN)
+    let who = if login.is_empty() { "no login" } else { "login $login" }
+    let at = bp.timeutil.iso_now()
+    let host = said(head, "host", "host")
+    let forwarded = said(head, FORWARDED_HOST, "forwarded host")
+    note(g.log, "$at refused $method $path: $why ($who, $host, $forwarded)")
+}
+
+/// Add a line to web.log.
+pub fn note(log: str, line: str) needs { web.Web } {
+    if (try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(log), .Append, 0o666)) is .Ok(fd) {
+        defer std.sys.Fs.close_quiet(move fd)
+        let _ = try std.sys.Fs.write_all(fd, printable(line))
+    }
+}
+
+/// Every value the header has in head, in the order they came, without the spaces around them.
+priv fn all(head: [u8], name: str) -> Vec<[u8]> from { head } {
+    let out: Vec<[u8]> = []
+    let from: u64 = 0
+    while from < head.len {
+        let end = from
+        while end < head.len && head[end] != '\n' { end += 1 }
+        let colon = from
+        while colon < end && head[colon] != ':' { colon += 1 }
+        if colon < end && same(head[from..colon], name) {
+            let a = colon + 1
+            let b = if end > a && head[end - 1] == '\r' { end - 1 } else { end }
+            while a < b && blank(head[a]) { a += 1 }
+            while b > a && blank(head[b - 1]) { b -= 1 }
+            let v: [u8] = head[a..b]
+            out.push(v)
+        }
+        from = end + 1
+    }
+    out
+}
+
+priv fn blank(c: u8) -> bool { c == ' ' || c == '\t' }
+
+/// Is this the header's name, whatever the case it came in? (name is in small letters)
+priv fn same(came: [u8], name: str) -> bool {
+    if came.len != name.len() { return false }
+    for i in 0..came.len {
+        let c = came[i]
+        if (if c >= 'A' && c <= 'Z' { c + 32 } else { c }) != name.byte(i) { return false }
+    }
+    true
+}
+
+/// A value as text: only when every byte is a printable ASCII character or a tab.
+priv fn ascii(v: [u8]) -> Option<str> {
+    for c in v {
+        if c != '\t' && (c < ' ' || c > '~') { return .None }
+    }
+    (try std.bytes.to_str(v)).ok()
+}
+
+/// A header's (first) value as text ("" when it's missing or not text).
+priv fn value(head: [u8], name: str) -> str {
+    let every = all(head, name)
+    if every.is_empty() { "" } else { ascii(every[0]) ?? "" }
+}
+
+/// A header's value, when it was sent once and is text.
+priv fn only(head: [u8], name: str) -> Option<str> {
+    let every = all(head, name)
+    if every.len() == 1 { ascii(every[0]) } else { .None }
+}
+
+/// What was sent as a header, for a refusal: `host "a"`, `host "a", "b"` or `no host`.
+priv fn said(head: [u8], name: str, word: str) -> str {
+    let every = all(head, name)
+    if every.is_empty() { return "no $word" }
+    let out: str = "$word "
+    for i in 0..every.len() {
+        if i > 0 { out.push(", ") }
+        out.push(bp.rs.debug(bp.rs.lossy(every[i])))
+    }
+    out
+}
+
+/// A line with no control characters but its newline: what a client sent can't forge
+/// lines of the log.
+priv fn printable(line: str) -> str {
+    let end = line.len()
+    while end > 0 && line.byte(end - 1) == '\n' { end -= 1 }
+    let out: str = ""
+    let i: u64 = 0
+    while i < end {
+        let d = std.text.decode_char(line, i)
+        if d.c < 0x20 || (d.c >= 0x7f && d.c < 0xa0) { out.push("?") } else { out.push(line[i..i + d.len]) }
+        i += d.len
+    }
+    out.push("\n")
+    out
+}
+
+priv fn text(cfg: [bp.json.Field], key: str) -> view str from { cfg } { bp.rs.trim(bp.json.s(cfg, key)) }
+
+/// The name without the dots it ends with.
+priv fn without_dots(name: str) -> view str from { name } {
+    let end = name.len()
+    while end > 0 && name.byte(end - 1) == '.' { end -= 1 }
+    name[..end]
+}
+
+priv fn lower(s: str) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        out.push_char(std.text.lower_char(d.c))
+        i += d.len
+    }
+    out
+}
+
+/// "box.ts.net:8444" as its name and port; a name with no port (or with something after
+/// its colon that isn't one) as itself and none.
+priv fn split_port(host: str) -> (view str, Option<i64>) from { host } {
+    let at = host.len()
+    while at > 0 && host.byte(at - 1) != ':' { at -= 1 }
+    if at == 0 || at == host.len() { return (host, .None) }
+    let n: i64 = 0
+    for i in at..host.len() {
+        let c = host.byte(i)
+        if c < '0' || c > '9' { return (host, .None) }
+        n = n * 10 + (c - '0').to_i64()
+        if n > 65535 { return (host, .None) }
+    }
+    (host[..at - 1], .Some(n))
+}
+
+/// A host and port as a URL has them: the bare name on 443.
+pub fn address(host: str, port: i64) -> str {
+    if port == 443 { host.clone() } else { "$host:$port" }
+}
+
+/// "ann@x.com, bob@y.com" as its logins.
+priv fn list(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in text.split(",") {
+        let one = bp.rs.trim(part)
+        if !one.is_empty() { out.push(one.to_owned()) }
+    }
+    out
+}
+
+/// This machine as Tailscale knows it: the login it's logged in as, and its tailnet name.
+priv struct Me { login: str, host: str }
+
+priv fn tailscale_self() -> Me needs { web.Web } fails { bp.Fail } {
+    let status = web.serve.tailscale_json(["status", "--json"])?
+    me_in(status) ?? { fail bp.said("`tailscale status --json` names no login or host for this machine") }
+}
+
+/// Self's login (its UserID's entry in User) and its DNSName, from `tailscale status --json`.
+priv fn me_in(status: [bp.json.Field]) -> Option<Me> {
+    let me = bp.json.obj(status, "Self")
+    let uid = match bp.json.at(me, "UserID") {
+        .Some(v) => bp.json.compact(v),
+        .None => return .None,
+    }
+    let login = bp.json.s(bp.json.obj(bp.json.obj(status, "User"), uid), "LoginName")
+    let host = lower(without_dots(bp.json.s(me, "DNSName")))
+    if login.is_empty() || host.is_empty() { return .None }
+    .Some(Me { login: login.to_owned(), host })
+}
+
+/// The headers every answer has, whatever it says, in the order they're sent; `kind` is its
+/// Content-Type ("" for none).
+pub fn headers(kind: str) -> [(str, str); 4] {
+    [
+        ("content-security-policy", csp_for(kind)),
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "no-referrer"),
+        ("cache-control", "no-store"),
+    ]
+}
+
+priv fn csp_for(kind: str) -> str { if kind == web.page.SVG { SVG_CSP } else { CSP } }
