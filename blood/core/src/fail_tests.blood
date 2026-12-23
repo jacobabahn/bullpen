@@ -1,0 +1,21 @@
+namespace bp
+
+test "a fail says its message" {
+    assert std.text.show(said("no task BP-9")) == "no task BP-9"
+    assert said("a") == .Said { msg: "a" } && said("a") != said("b")
+}
+
+test "an io error is a fail in the system's words" {
+    provide { bp.Testing } {
+        let got = try { std.sys.Fs.read_text("/nonexistent/bullpen-tests/x")? } catch {
+            std.sys.IoError { kind, path } => io_text(std.sys.IoError { kind, path }),
+            std.Malformed { .. } => "malformed",
+        }
+        assert got == "No such file or directory (os error 2)"
+        let got = try { std.sys.Fs.read_text("/")? } catch {
+            std.sys.IoError { kind, path } => io_text(std.sys.IoError { kind, path }),
+            std.Malformed { .. } => "malformed",
+        }
+        assert got == "Is a directory (os error 21)"
+    }
+}
