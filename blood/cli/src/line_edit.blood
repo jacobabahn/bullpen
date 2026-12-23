@@ -9,6 +9,27 @@ pub const PASTE_END: str = "\x1b[201~"
 pub const PASTE_ON: str = "\x1b[?2004h"
 pub const PASTE_OFF: str = "\x1b[?2004l"
 
+const LEFT: [str; 3] = ["\x1b[D", "\x1bOD", "\x02"]
+const RIGHT: [str; 3] = ["\x1b[C", "\x1bOC", "\x06"]
+const WORD_LEFT: [str; 3] = ["\x1bb", "\x1b[1;3D", "\x1b[1;5D"]
+const WORD_RIGHT: [str; 3] = ["\x1bf", "\x1b[1;3C", "\x1b[1;5C"]
+const HOME: [str; 5] = ["\x1b[H", "\x1bOH", "\x1b[1~", "\x1b[7~", "\x01"]
+const END: [str; 5] = ["\x1b[F", "\x1bOF", "\x1b[4~", "\x1b[8~", "\x05"]
+const UP: [str; 2] = ["\x1b[A", "\x1bOA"]
+const DOWN: [str; 2] = ["\x1b[B", "\x1bOB"]
+const NEW_LINE: [str; 2] = ["\n", "\x1b\r"]
+
+priv fn is_space(c: std.text.Char) -> bool {
+    bp.text.is_space(c)
+}
+
+priv fn has(xs: [str], k: str) -> bool {
+    for x in xs {
+        if x == k { return true }
+    }
+    false
+}
+
 /// What's typed in the picker (and the tour stepper's comment and tell boxes), and the
 /// cursor in it (a character index). The board's tell and answer line (board/src/edit.rs)
 /// takes the same keys. On one line, a pasted line break is a space; with lines, a paste
@@ -25,39 +46,361 @@ pub struct LineEdit {
 /// the rest of their character; bad ones become U+FFFD.
 pub struct Decoder { pending: Vec<u8> = [] }
 
-pub fn LineEdit.new(text: str, lines: bool) -> LineEdit needs { bp.Sys } { bp.todo("line_edit.LineEdit.new") }
+pub fn LineEdit.new(text: str, lines: bool) -> LineEdit needs { bp.Sys } {
+    let e: LineEdit = LineEdit { lines: lines }
+    e.paste(text)
+    e
+}
 
-pub fn LineEdit.text(l: LineEdit) -> str { bp.todo("line_edit.LineEdit.text") }
+pub fn LineEdit.text(l: LineEdit) -> str {
+    let out: str = ""
+    for c in l.chars { out.push_char(c) }
+    out
+}
 
 /// Apply one editing key; false when it isn't one (⏎, esc), for the caller.
-pub fn LineEdit.key(mut l: LineEdit, k: str) -> bool { bp.todo("line_edit.LineEdit.key") }
+pub fn LineEdit.key(mut l: LineEdit, k: str) -> bool {
+    let n = l.chars.len()
+    let at = l.at
+    if k.starts_with(PASTE_START) {
+        let rest: view str = k[PASTE_START.len()..]
+        if rest.ends_with(PASTE_END) {
+            let inner: view str = rest[..rest.len() - PASTE_END.len()]
+            l.paste(inner)
+        } else {
+            l.paste(rest)
+        }
+    } else if has(LEFT, k) {
+        l.at = at.saturating_sub(1)
+    } else if has(RIGHT, k) {
+        l.at = std.num.min(at + 1, n)
+    } else if has(WORD_LEFT, k) {
+        l.at = l.word_start()
+    } else if has(WORD_RIGHT, k) {
+        l.at = l.word_end()
+    } else if has(HOME, k) {
+        l.at = l.line_start()
+    } else if has(END, k) {
+        l.at = l.line_end()
+    } else if k == "\x7f" || k == "\x08" {
+        l.cut(at.saturating_sub(1), at)
+    } else if k == "\x1b[3~" {
+        l.cut(at, std.num.min(at + 1, n))
+    } else if has(["\x17", "\x1b\x7f", "\x1b\x08"], k) {
+        l.cut(l.word_start(), at)
+    } else if k == "\x1bd" {
+        l.cut(at, l.word_end())
+    } else if k == "\x15" {
+        l.cut(l.line_start(), at)
+    } else if k == "\x0b" {
+        l.cut(at, l.line_end())
+    } else if l.lines && has(NEW_LINE, k) {
+        l.insert("\n")
+    } else if l.lines && (has(UP, k) || has(DOWN, k)) {
+        l.move_line(if has(UP, k) { -1 } else { 1 })
+    } else if bp.text.printable(k) && !k.starts_with("\x1b") {
+        l.insert(k)
+    } else {
+        return false
+    }
+    true
+}
 
 /// Pasted text at the cursor: a tab is a space, a line break is one unless this has
 /// lines, and other control characters go.
-pub fn LineEdit.paste(mut l: LineEdit, text: str) { bp.todo("line_edit.LineEdit.paste") }
+pub fn LineEdit.paste(mut l: LineEdit, text: str) {
+    let t = std.text.replace(text, "\r\n", "\n")
+    t = std.text.replace(t, "\r", "\n")
+    t = std.text.replace(t, "\t", " ")
+    if !l.lines { t = std.text.replace(t, "\n", " ") }
+    let kept: str = ""
+    for c in t.chars() {
+        if c == '\n' || bp.text.is_printable(c) { kept.push_char(c) }
+    }
+    l.insert(kept)
+}
+
+priv fn LineEdit.insert(mut l: LineEdit, text: str) {
+    let add: Vec<std.text.Char> = Vec.with_capacity(text.len())
+    for c in text.chars() { add.push(c) }
+    let n = add.len()
+    let tail = l.chars.slice(l.at, l.chars.len())
+    l.chars.truncate(l.at)
+    l.chars.append_move(add)
+    l.chars.append_move(tail)
+    l.at += n
+}
+
+priv fn LineEdit.cut(mut l: LineEdit, a: u64, b: u64) {
+    let to = if b > a { b } else { a }
+    let tail = l.chars.slice(to, l.chars.len())
+    l.chars.truncate(a)
+    l.chars.append_move(tail)
+    l.at = a
+}
+
+priv fn LineEdit.word_start(l: LineEdit) -> u64 {
+    let i = l.at
+    while i > 0 && is_space(l.chars[i - 1]) { i -= 1 }
+    while i > 0 && !is_space(l.chars[i - 1]) { i -= 1 }
+    i
+}
+
+priv fn LineEdit.word_end(l: LineEdit) -> u64 {
+    let i = l.at
+    while i < l.chars.len() && is_space(l.chars[i]) { i += 1 }
+    while i < l.chars.len() && !is_space(l.chars[i]) { i += 1 }
+    i
+}
+
+priv fn LineEdit.line_start(l: LineEdit) -> u64 {
+    let i = l.at
+    while i > 0 {
+        if l.chars[i - 1] == '\n' { return i }
+        i -= 1
+    }
+    0
+}
+
+priv fn LineEdit.line_end(l: LineEdit) -> u64 {
+    let i = l.at
+    while i < l.chars.len() {
+        if l.chars[i] == '\n' { return i }
+        i += 1
+    }
+    l.chars.len()
+}
+
+/// Up or down a line, to the same column or the line's end.
+priv fn LineEdit.move_line(mut l: LineEdit, by: i32) {
+    let start = l.line_start()
+    let col = l.at - start
+    if by < 0 && start > 0 {
+        let prev: u64 = 0
+        let k = start - 1
+        while k > 0 {
+            k -= 1
+            if l.chars[k] == '\n' {
+                prev = k + 1
+                break
+            }
+        }
+        l.at = std.num.min(prev + col, start - 1)
+    } else if by > 0 && l.line_end() < l.chars.len() {
+        let next = l.line_end() + 1
+        let end = l.chars.len()
+        let k = next
+        while k < l.chars.len() {
+            if l.chars[k] == '\n' {
+                end = k
+                break
+            }
+            k += 1
+        }
+        l.at = std.num.min(next + col, end)
+    }
+}
+
+priv fn LineEdit.cols(l: LineEdit, a: u64, b: u64) -> u64 {
+    let n: u64 = 0
+    for i in a..b { n += bp.text.char_width(l.chars[i]) }
+    n
+}
 
 /// On one line: what's shown in room columns, and the cursor's column in it. The
 /// shown part moves only when the cursor would leave it, as a shell's line does.
-pub fn LineEdit.view(mut l: LineEdit, room: i64) -> (str, u64) { bp.todo("line_edit.LineEdit.view") }
+pub fn LineEdit.view(mut l: LineEdit, room: i64) -> (str, u64) {
+    let room: u64 = if room < 1 { 1 } else { room.to_u64() }
+    if l.left > l.at { l.left = l.at }
+    while l.left < l.at && l.cols(l.left, l.at) >= room { l.left += 1 }
+    let to = l.left
+    while to < l.chars.len() && l.cols(l.left, to + 1) <= room { to += 1 }
+    let out: str = ""
+    for i in l.left..to { out.push_char(l.chars[i]) }
+    (out, l.cols(l.left, l.at))
+}
 
 /// With lines: the text wrapped to width, at most `most` rows of it around the
 /// cursor, and the cursor's (row, column) in them.
 pub fn LineEdit.rows(mut l: LineEdit, width: i64, most: i64) -> (Vec<str>, (u64, u64)) {
-    bp.todo("line_edit.LineEdit.rows")
+    let width: u64 = if width < 2 { 2 } else { width.to_u64() }
+    let out: Vec<str> = []
+    let cur_row: u64 = 0
+    let cur_col: u64 = 0
+    let i: u64 = 0
+    let text = l.text()
+    let lines = std.text.split(text, "\n")
+    for line in lines {
+        let row: str = ""
+        let used: u64 = 0
+        for c in line.chars() {
+            let w = bp.text.char_width(c)
+            if used + w > width - 1 {
+                out.push(row)
+                row = ""
+                used = 0
+            }
+            if i == l.at {
+                cur_row = out.len()
+                cur_col = used
+            }
+            row.push_char(c)
+            used += w
+            i += 1
+        }
+        if i == l.at {
+            cur_row = out.len()
+            cur_col = used
+        }
+        out.push(row)
+        i += 1
+    }
+    let most: u64 = if most < 1 { 1 } else { most.to_u64() }
+    let sub = std.u64.saturating_sub(cur_row + 1, most)
+    if sub > l.top { l.top = sub }
+    if cur_row < l.top { l.top = cur_row }
+    let shown: Vec<str> = []
+    if l.top < out.len() {
+        let end = std.num.min(l.top + most, out.len())
+        for k in l.top..end { shown.push(out[k].clone()) }
+    }
+    (shown, (cur_row - l.top, cur_col))
 }
 
-pub fn split_keys(text: str) -> Vec<str> { bp.todo("line_edit.split_keys") }
+priv fn key_len(text: str) -> u64 {
+    let one: u64 = if text.is_empty() { 1 } else { std.text.decode_char(text, 0).len }
+    if text.starts_with(PASTE_START) {
+        let rest: view str = text[PASTE_START.len()..]
+        let end = rest.find(PASTE_END) ?? rest.len()
+        if end < rest.len() { return PASTE_START.len() + end + PASTE_END.len() }
+    }
+    if !text.starts_with("\x1b") { return one }
+    let rest: view str = text[1..]
+    if rest.is_empty() { return one }
+    let first = rest.byte(0)
+    if first == '[' {
+        let b: [u8] = rest
+        let j: u64 = 1
+        while j < b.len() && b[j] >= 0x30 && b[j] <= 0x3f { j += 1 }
+        while j < b.len() && b[j] >= 0x20 && b[j] <= 0x2f { j += 1 }
+        if j < b.len() && b[j] >= 0x40 && b[j] <= 0x7e { return 2 + j }
+        return one
+    }
+    if first == 'O' {
+        if rest.len() > 1 {
+            let d = std.text.decode_char(rest, 1)
+            return 2 + d.len
+        }
+        return one
+    }
+    if first == 0x1b { return one }
+    1 + std.text.decode_char(rest, 0).len
+}
 
-pub fn Decoder.decode(mut d: Decoder, data: [u8]) -> str { bp.todo("line_edit.Decoder.decode") }
+pub fn split_keys(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let piece: view str = text[i..]
+        let n = key_len(piece)
+        out.push(text[i..i + n].clone())
+        i += n
+    }
+    out
+}
+
+pub fn Decoder.decode(mut d: Decoder, data: [u8]) -> str {
+    for b in data { d.pending.push(b) }
+    let out: str = ""
+    let at: u64 = 0
+    loop {
+        let bytes: [u8] = d.pending.view_of()
+        let n = bytes.len()
+        let i: u64 = at
+        let good_end: u64 = n
+        let bad_at: u64 = n
+        let incomplete: bool = false
+        let failed: bool = false
+        while i < n {
+            let step: u64 = try {
+                std.bytes.utf8_step(bytes, i)?
+            } catch {
+                std.Malformed { at: pos } => {
+                    if pos >= n {
+                        incomplete = true
+                    } else {
+                        failed = true
+                        bad_at = pos
+                    }
+                    0
+                },
+            }
+            if incomplete || failed {
+                good_end = i
+                break
+            }
+            i += step
+        }
+        out.push(std.text.from_utf8_slice(bytes[at..good_end]) ?? "")
+        if failed {
+            out.push("\u{FFFD}")
+            let lead = good_end
+            let skip: u64 = if bad_at <= lead { 1 } else { bad_at - lead }
+            at = lead + skip
+            continue
+        }
+        if incomplete {
+            at = good_end
+            break
+        }
+        at = n
+        break
+    }
+    if at > 0 { d.pending.drop_front(at) }
+    out
+}
 
 /// Is there something to read on fd within ms milliseconds?
 pub fn ready(fd: i32, ms: i32) -> bool needs { bp.Sys } { bp.todo("line_edit.ready") }
+
+priv fn read_fd(fd: i32, n: u64) -> Vec<u8> needs { bp.Sys } {
+    let buf: Vec<u8> = std.Vec.zeroed_u8(n)
+    let got: i64 = {
+        let view: [u8] = buf.view_of_mut()
+        try { std.os.Libc.read(fd, mut view)? } catch { _ => -1i64 }
+    }
+    let keep: u64 = if got > 0 { got.to_u64() } else { 0 }
+    buf.truncate(keep)
+    buf
+}
 
 /// The keys one read of the terminal gives.
 pub fn read_keys(fd: i32, mut decoder: Decoder) -> Vec<str> needs { bp.Sys } { bp.todo("line_edit.read_keys") }
 
 /// shutil.get_terminal_size(): $COLUMNS and $LINES, else stdout's terminal, else 80×24.
-pub fn term_size() -> (i64, i64) needs { bp.Sys } { bp.todo("line_edit.term_size") }
+pub fn term_size() -> (i64, i64) needs { bp.Sys } {
+    let cols: i64 = if bp.Env.var("COLUMNS") is .Some(v) {
+        std.text.parse_i64(bp.rs.trim(v)) ?? 0
+    } else {
+        0
+    }
+    let rows: i64 = if bp.Env.var("LINES") is .Some(v) {
+        std.text.parse_i64(bp.rs.trim(v)) ?? 0
+    } else {
+        0
+    }
+    if cols <= 0 || rows <= 0 {
+        let c: i64 = 80
+        let r: i64 = 24
+        if cmd.help.stdout_size() is .Some(size) {
+            c = size.0.to_i64()
+            r = size.1.to_i64()
+        }
+        if cols <= 0 { cols = if c > 0 { c } else { 80 } }
+        if rows <= 0 { rows = if r > 0 { r } else { 24 } }
+    }
+    (cols, rows)
+}
 
 /// The terminal on fd in raw mode until `close` (tty.setraw, then the old settings back with
 /// TCSADRAIN): `let raw = Raw.new(0)?; defer raw.close()`.

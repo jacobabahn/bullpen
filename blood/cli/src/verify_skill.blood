@@ -4,6 +4,67 @@
 /// one gets no text at all.
 namespace cmd.verify_skill
 
-pub fn find(dir: str) -> Vec<(str, str)> needs { bp.Sys } { bp.todo("verify_skill.find") }
+const PLACES: [str; 2] = [".claude/skills", ".agents/skills"]
 
-pub fn brief_line(dir: str, lead: str) -> str needs { bp.Sys } { bp.todo("verify_skill.brief_line") }
+pub fn find(dir: str) -> Vec<(str, str)> needs { bp.Sys } {
+    let out: Vec<(str, str)> = []
+    for place in PLACES {
+        let listing: Vec<std.sys.DirEntry> = try {
+            std.sys.Fs.list(std.path.join(dir, place))?
+        } catch {
+            _ => []
+        }
+        let folders: Vec<str> = []
+        for e in listing {
+            if e.name.starts_with("verify-") { folders.push(e.name.clone()) }
+        }
+        folders.sort()
+        for folder in move folders {
+            let path = "$place/$folder/SKILL.md"
+            let read: Option<str> = try {
+                .Some(std.sys.Fs.read_text(std.path.join(dir, path))?)
+            } catch {
+                _ => .None
+            }
+            if read is .Some(text) {
+                let name = if front_name(text) is .Some(n) { n } else { folder }
+                out.push((name, path))
+            }
+        }
+    }
+    out
+}
+
+priv fn front_name(text: str) -> Option<str> {
+    let lines = bp.rs.lines(text)
+    if lines.is_empty() { return .None }
+    if bp.rs.trim_end(lines[0]) != "---" { return .None }
+    let found: Option<str> = .None
+    let i: u64 = 1
+    while i < lines.len() {
+        let l: view str = lines[i]
+        if bp.rs.trim_end(l) == "---" { break }
+        if l.starts_with("name:") {
+            let rest: view str = l["name:".len()..]
+            let trimmed = bp.rs.trim(rest)
+            let a: u64 = 0
+            let b = trimmed.len()
+            while a < b && (trimmed.byte(a) == '"' || trimmed.byte(a) == '\'') { a += 1 }
+            while b > a && (trimmed.byte(b - 1) == '"' || trimmed.byte(b - 1) == '\'') { b -= 1 }
+            let v: str = trimmed[a..b].clone()
+            if !v.is_empty() { found = .Some(v) }
+            break
+        }
+        i += 1
+    }
+    found
+}
+
+pub fn brief_line(dir: str, lead: str) -> str needs { bp.Sys } {
+    let found = find(dir)
+    if found.is_empty() { return "" }
+    let noun: view str = if found.len() == 1 { "skill" } else { "skills" }
+    let said: Vec<str> = Vec.with_capacity(found.len())
+    for f in found { said.push("`${f.0}` (`${f.1}`)") }
+    "\n${lead}To try a change live, use this repository's verify $noun: ${std.text.join(said, ", ")}."
+}
