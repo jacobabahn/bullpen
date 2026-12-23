@@ -12,10 +12,75 @@
 namespace cmd.risk_late
 
 /// Is the task ready with a change, and with no word about its risk in its record?
-pub fn unlabelled(t: [bp.json.Field]) -> bool { bp.todo("risk_late.unlabelled") }
+pub fn unlabelled(t: [bp.json.Field]) -> bool {
+    bp.json.s(t, "status") == "ready" && !bp.json.has(t, "risk") && !bp.task.nothing_to_merge(t)
+}
+
+/// Where the findings of the round that approved the task are, or None (no approval).
+/// A rebase check keeps the round it follows, and that round's findings have the
+/// reviewer's risk.
+priv fn approval_path(briefs: str, t: [bp.json.Field]) -> Option<str> {
+    let r = bp.json.obj(t, "review")
+    if bp.json.s(r, "verdict") != "approved" { return .None }
+    if bp.json.s(r, "kind") != "rebase" { return .Some(bp.json.s(r, "findings").to_owned()) }
+    let round: i64 = match bp.json.get(r, "round") {
+        .Some(.Int(n)) => n,
+        _ => return .None,
+    }
+    .Some(std.path.join(briefs, "${bp.json.s(t, "id")}.review-$round.findings.md"))
+}
+
+/// The copy of bullpen whose `ready` the task's worker was told to run: its brief names
+/// that copy's `bin/bullpen` (`<copy>/bin/bullpen ready BP-3 --summary-file ...`).
+priv fn told_copy(brief: str, tid: str) -> Option<str> {
+    let after = " ready $tid "
+    for l in bp.rs.lines(brief) {
+        if l.contains(after) {
+            let line = l.to_owned()
+            let parts = std.text.split(line, after)
+            let raw = bp.rs.trim(parts[0]).to_owned()
+            let bin = std.text.trim_matches(raw, "'\"").clone()
+            let copy = (std.text.strip_suffix(bin, "/bin/bullpen") ?? { return .None }).clone()
+            if !copy.starts_with("/") { return .None }
+            return .Some(copy)
+        }
+    }
+    .None
+}
 
 /// Label the task now, if it is still unlabelled, and tell its coordinator the label.
 /// True when it got one.
 pub fn label_late(repo: bp.repo.Repo, tid: str) -> bool needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("risk_late.label_late")
+    let t = repo.task(tid)?
+    if !unlabelled(t) { return false }
+    let base_ref = cmd.modes.task_base_ref(repo, t)?
+    let briefs = std.path.join(repo.dir, "briefs")
+    let text: Option<str> = try {
+        if approval_path(briefs, t) is .Some(p) { bp.files.read(p)? } else { .None }
+    } catch { _ => .None }
+    let said: cmd.risk.Said = match text {
+        .Some(text) => .Round(text),
+        .None => .Nothing,
+    }
+    cmd.risk.assess(repo, mut t, base_ref, said)?
+    let now = repo.task(tid)?
+    if !unlabelled(now) { return false }
+    bp.json.set(mut now, "risk", bp.json.cloned(t, "risk"))
+    try { bp.json.write_obj(repo.task_path(tid), now)? } catch { e => fail bp.io(e) }
+    let .Some(pair) = bp.risk.stored(now) else { return false }
+    let (level, why) = pair
+    let line = "$tid became ready without a risk label, so here it is: ${bp.risk.label(level, why)}. Tell the person"
+    cmd.news.say(repo, now, .Risk, line)?
+    // the copy that made it ready knows no label: doctor's `copy` says which, if it isn't ours
+    let full = std.path.join(briefs, "$tid.full.md")
+    let brief: Option<str> = try { bp.files.read(full)? } catch { _ => .None }
+    if brief is .Some(b) {
+        if told_copy(b, tid) is .Some(copy) {
+            // when it became ready, not now: the task may have waited long for its label
+            let since = bp.json.s(now, "since")
+            let at = if since.is_empty() { bp.timeutil.iso_now() } else { since.to_owned() }
+            cmd.copies.note_copy(repo, copy, "ready", at)
+        }
+    }
+    true
 }

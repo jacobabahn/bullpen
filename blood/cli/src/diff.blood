@@ -2,5 +2,151 @@
 /// pager, as `--stat` just the files, or in a pane of its own (`--pane`, the board's v).
 namespace cmd.diff
 
+const UNCOMMITTED: str = "Uncommitted (not in any commit yet):"
+
+priv fn id_arg() -> cmd.args.Arg { cmd.args.pos("id", .One, "the task, like BP-3") }
+
+priv fn diff_args() -> Vec<cmd.args.Arg> {
+    [
+        id_arg(),
+        cmd.args.flag("--stat", "just the files changed, no pager"),
+        cmd.args.flag("--pane", "show it in a floating pane (the board's v)"),
+        cmd.args.flag("--back", cmd.args.SUPPRESS),
+        cmd.args.value("--session", "SESSION", "the Rex session for its pane (default: the coordinator's)"),
+    ]
+}
+
+priv fn diff_label(t: [bp.json.Field]) -> str { "bullpen: ${bp.json.s(t, "id")} diff" }
+
 /// `diff`: a task's changes against its base, through a pager; --stat just the files.
-pub fn cmd_diff(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("diff.cmd_diff") }
+pub fn cmd_diff(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("diff", argv, diff_args())?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let t = repo.task(a.arg("id") ?? "")?
+    let wt = bp.json.s(t, "worktree").to_owned()
+    if !bp.json.yes(t, "worktree") || !bp.files.is_dir(wt) {
+        fail bp.said("${bp.task.is_status(t)}, with no worktree, so there's nothing to diff")
+    }
+    if a.flag("--pane") {
+        diff_pane(repo, t, a.opt("--session"))?
+        return 0
+    }
+    let base_ref = cmd.modes.task_base_ref(repo, t)?
+    if a.flag("--stat") {
+        bp.println(diff_stat(wt, base_ref, bp.json.s(t, "id"))?)
+        return 0
+    }
+    let delta = bp.proc.which("delta")
+    let tty = std.sys.Stdio.is_tty(1)
+    let color: str = if tty && delta is .None { "--color=always" } else { "--no-color" }
+    let text = bp.proc.git(wt, ["diff", color.clone(), "${base_ref}...HEAD"], true)?.stdout
+    let loose = bp.proc.git(wt, ["diff", color, "HEAD"], true)?.stdout
+    let untracked_out = bp.proc.git(wt, ["ls-files", "--others", "--exclude-standard"], true)?.stdout
+    let untracked = bp.text.splitlines(untracked_out)
+    if !loose.is_empty() || !untracked.is_empty() {
+        if !text.is_empty() { text.push("\n") }
+        text.push("$UNCOMMITTED\n\n$loose")
+        for f in untracked { text.push("untracked: $f\n") }
+    }
+    if text.is_empty() { text = "${bp.json.s(t, "id")} has no changes against $base_ref.\n" }
+    let pager_delta: Option<str> = if tty { delta } else { .None }
+    page(text, pager_delta, tty)?
+    if a.flag("--back") {
+        let c = cmd.coordinators.home_of(repo, t)?
+        let b = bp.json.obj(c, "board")
+        if cmd.rex.alive(bp.json.s(b, "session"), bp.json.s(b, "block"))? {
+            cmd.rex.rex_focus(bp.json.s(b, "session"), bp.json.s(b, "block"))?
+        }
+    }
+    0
+}
+
+/// The files the branch changed since its base, then any not committed yet.
+priv fn diff_stat(wt: str, base_ref: str, tid: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let committed = bp.proc.git(wt, ["diff", "--stat", "${base_ref}...HEAD"], true)?.stdout
+    let trimmed = bp.text.rstrip(committed)
+    let parts: Vec<str> = [
+        if trimmed.is_empty() { "$tid has no commits against $base_ref." } else { trimmed.to_owned() },
+    ]
+    let loose_out = bp.proc.git(wt, ["diff", "--stat", "HEAD"], true)?.stdout
+    let loose = bp.text.rstrip(loose_out)
+    let untracked_out = bp.proc.git(wt, ["ls-files", "--others", "--exclude-standard"], true)?.stdout
+    let untracked = bp.text.splitlines(untracked_out)
+    if !loose.is_empty() || !untracked.is_empty() {
+        let lines: Vec<str> = [UNCOMMITTED.clone()]
+        if !loose.is_empty() { lines.push(loose.to_owned()) }
+        for f in untracked { lines.push(" untracked: $f") }
+        parts.push(std.text.join(lines, "\n"))
+    }
+    std.text.join(parts, "\n\n")
+}
+
+/// Show text in delta, else `less -R`; straight to stdout when that's no terminal. The
+/// pager never quits by itself on a short diff: in a pane, that would close it at once.
+priv fn page(text: str, delta: Option<str>, tty: bool) needs { bp.Sys } fails { bp.Fail } {
+    if !tty {
+        try { std.sys.Stdio.write_out(text)? } catch { e => fail bp.io(e) }
+        return
+    }
+    let pager: std.sys.Command = match delta {
+        .Some(d) => {
+            let c = std.sys.command(d)
+            std.sys.arg(mut c, "--paging=always")
+            c
+        },
+        .None => {
+            let c = std.sys.command("less")
+            std.sys.arg(mut c, "-R")
+            std.sys.arg(mut c, "-+F")
+            c
+        },
+    }
+    // a pager quit before it read everything is EPIPE here, not the end of `diff --back`
+    bp.ignore_closed_pipe()
+    let how = std.sys.SpawnOptions {
+        stdin: .Pipe,
+        stdout: .Inherit,
+        stderr: .Inherit,
+        own_group: false,
+        reset_sigpipe: false,
+    }
+    let launched: Result<std.sys.IoChild, std.sys.IoError> = try std.sys.spawn_io(pager, how)
+    match launched {
+        .Ok(child) => {
+            let _ = try child.write_all(text)
+            child.close_stdin()
+            let _ = try { std.sys.IoChild.close(move child)? } catch { e => fail bp.io(e) }
+        },
+        .Err(e) => {
+            if e.kind is .NotFound {
+                try { std.sys.Stdio.write_out(text)? } catch { e2 => fail bp.io(e2) }
+            } else {
+                fail bp.io(e)
+            }
+        },
+    }
+}
+
+/// Show the diff in a floating pane over the board (a tab with --workers tabs);
+/// quitting the pager closes it and focuses the board again.
+priv fn diff_pane(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    session: Option<view str>,
+) needs { bp.Sys } fails { bp.Fail } {
+    let given: Option<str> = if session is .Some(s) { .Some(s.to_owned()) } else { .None }
+    let found = cmd.coordinators.session_for(repo, given)?
+    let session = if found.is_empty() { bp.json.s(t, "session").to_owned() } else { found }
+    let seen = cmd.rex.rex_view(session)?
+    if cmd.rex.find_pane(bp.json.lent(seen), "", diff_label(t)) is .Some(old) {
+        cmd.rex.rex_close(session, old.block)?
+    }
+    let argv: Vec<str> = [
+        bp.paths.self_bin(),
+        "diff",
+        bp.json.s(t, "id").to_owned(),
+        "--back",
+    ]
+    let (block, _) = cmd.panes.place(repo, t, session, diff_label(t), argv, "diff", false, true)?
+    cmd.panes.show(repo, session, block)?
+}

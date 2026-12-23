@@ -1,0 +1,47 @@
+namespace cmd.prs
+
+priv fn pr(text: str) -> Vec<bp.json.Field> {
+    match (try bp.json.parse(text)).ok() {
+        .Some(.Dict(fields)) => fields.clone(),
+        _ => [],
+    }
+}
+
+priv fn note(key: str, who: str, what: str) -> Note {
+    Note { key: .Str(key.clone()), who: who.clone(), what: what.clone() }
+}
+
+test "people_s_comments_and_reviews_are_feedback" {
+    let p = pr(r#"{
+        "comments": [
+            {"id": "c1", "author": {"login": "ann"}, "body": "  Please   rename it. "},
+            {"id": "c2", "author": {"login": "ci-bot[bot]"}, "body": "Coverage 90%"},
+            {"id": "c3", "author": {"login": "bob", "is_bot": true}, "body": "beep"},
+            {"url": "u4", "author": null, "body": "who?"},
+            {"id": "c5", "author": {"login": "ann"}, "body": "   "}
+        ],
+        "reviews": [
+            {"id": "r1", "author": {"login": "cat"}, "state": "APPROVED", "body": "LGTM"},
+            {"id": "r2", "author": {"login": "cat"}, "state": "CHANGES_REQUESTED", "body": "Fix the test."},
+            {"id": "r3", "author": {"login": "dan"}, "state": "CHANGES_REQUESTED", "body": ""},
+            {"submittedAt": "t5", "author": {"login": "eve"}, "state": "COMMENTED", "body": ""},
+            {"id": "r6", "author": {"login": "eve"}, "state": "COMMENTED", "body": "Nice"}
+        ]
+    }"#)
+    let got = feedback(p)
+    let want: Vec<Note> = [
+        note("c1", "ann", "Please rename it."),
+        note("u4", "someone", "who?"),
+        note("r2", "cat", "requested changes: Fix the test."),
+        note("r3", "dan", "requested changes"),
+        note("t5", "eve", "left comments on the code"),
+        note("r6", "eve", "reviewed: Nice"),
+    ]
+    assert got == want
+}
+
+test "seen_keys_are_kept_sorted_once" {
+    let input: Vec<bp.json.Value> = [.Str("b"), .Str("a"), .Str("b")]
+    let want: Vec<bp.json.Value> = [.Str("a"), .Str("b")]
+    assert sorted(move input) == want
+}

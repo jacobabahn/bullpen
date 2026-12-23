@@ -16,23 +16,270 @@ pub struct Change {
     pub what: str
 }
 
+/// A change of more lines than this is read from its file, not typed to the worker.
+priv const TYPED_LINES: u64 = 40
+
+priv enum Told {
+    /// the task hasn't started: its worker will read the new brief
+    NotStarted
+    Yes
+    NotRunning
+    AtPrompt
+    Failed(str)
+    /// it didn't reach the worker of a task in review: the review is stopped and the task
+    /// is its coordinator's (saved)
+    ReviewStopped(str)
+}
+
+priv fn id_arg() -> cmd.args.Arg { cmd.args.pos("id", .One, "the task, like BP-3") }
+
+priv fn brief_args() -> Vec<cmd.args.Arg> {
+    [
+        id_arg(),
+        cmd.args.value("--file", "FILE", "replace its brief with this file's text"),
+        cmd.args.value("--add", "TEXT", "add this to the end of its brief, as a dated section"),
+    ]
+}
+
 /// `brief`: print a task's brief, or change it and tell its worker what changed.
-pub fn cmd_brief(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("brief.cmd_brief") }
+pub fn cmd_brief(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("brief", argv, brief_args())?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let t = repo.task(a.arg("id") ?? "")?
+    let id = bp.json.s(t, "id").to_owned()
+    let briefs = std.path.join(repo.dir, "briefs")
+    let path = std.path.join(briefs, "$id.md")
+    let old = cmd.start.read_text(path)?
+    let file = a.opt("--file")
+    let add = a.opt("--add")
+    if file.is_some() || add.is_some() { cmd.hands.take(repo, id, "changing its brief")? }
+    let change: Option<Change> = match (file, add) {
+        (.None, .None) => {
+            bp.print(old)
+            return 0
+        },
+        (.Some(_), .Some(_)) => fail bp.said("give --file or --add, not both"),
+        (.Some(f), .None) => {
+            refuse(t)?
+            let text = cmd.start.read_text(f)?
+            if bp.text.strip(text).is_empty() {
+                fail bp.said("$f is empty: a brief says what a worker would do")
+            }
+            replaced(old, text)
+        },
+        (.None, .Some(text)) => {
+            refuse(t)?
+            if bp.text.strip(text).is_empty() { fail bp.said("give the text to add") }
+            let now = bp.timeutil.now()
+            let dt = std.time.at_offset(std.time.Timestamp { ns: now.ns }, now.offset)
+            let stamp = std.time.format_civil(dt, "%Y-%m-%d %H:%M")
+            .Some(added(old, text, stamp))
+        },
+    }
+    let .Some(change) = change else {
+        bp.println("$id's brief is as it was: nothing changed")
+        return 0
+    }
+    let n = count(t) + 1
+    let kept = std.path.join(briefs, "$id.brief-$n.md")
+    bp.files.write(kept, "${change.what}\n")?
+    bp.files.write(path, change.brief)?
+    let entry: bp.json.Value = .Dict([
+        bp.json.of("n", .Int(n)),
+        bp.json.of("at", .Str(bp.timeutil.iso_now())),
+        bp.json.of("how", .Str(change.how.clone())),
+        bp.json.of("file", .Str(kept.clone())),
+    ])
+    match bp.json.list(t, "brief_changes") {
+        .Some(items) => {
+            let list: Vec<bp.json.Value> = items.to_vec()
+            list.push(entry)
+            bp.json.set(mut t, "brief_changes", .List(list))
+        },
+        .None => bp.json.set(mut t, "brief_changes", .List([entry])),
+    }
+    let full = std.path.join(briefs, "$id.full.md")
+    if bp.files.is_file(full) { let _ = cmd.start.launch.write_full(repo, t, cmd.rules.task_rules(repo, t)?)? }
+    let msg = message(change, full, kept)
+    let told = tell(repo, mut t, msg)?
+    if !(told is .Yes || told is .ReviewStopped(_)) {
+        try { bp.json.write_obj(repo.task_path(id), t)? } catch { e => fail bp.io(e) }
+    }
+    let later = shell_quoted(pointer(full, kept))
+    match told {
+        .NotStarted => bp.println("$id's brief changed: its worker starts with it as it is now"),
+        .Yes => bp.println("$id's brief changed, and its worker is told what changed"),
+        .NotRunning => {
+            let tail = "Its worker isn't running, so it isn't told: `bullpen resume $id $later`"
+            bp.println("$id's brief changed. $tail")
+        },
+        .AtPrompt => {
+            let head = "$id's brief changed. Its worker is at a prompt, so it isn't told: "
+            let tail = "once that's answered, `bullpen tell $id $later`"
+            bp.println("$head$tail")
+        },
+        .ReviewStopped(why) => {
+            let note = "${REVIEW_STOPPED_A}${REVIEW_STOPPED_B}"
+            let later = shell_quoted("${pointer(full, kept)} $note")
+            let head = "$id's brief changed and its review is stopped, but the message didn't reach its worker "
+            fail bp.said("$head($why): `bullpen tell $id $later`")
+        },
+        .Failed(why) => {
+            let head = "$id's brief changed, but the message didn't reach its worker ($why): "
+            fail bp.said("$head`bullpen tell $id $later`")
+        },
+    }
+    0
+}
+
+/// A brief changes only under work that isn't done: not a ready, finished or closed task's.
+priv fn refuse(t: [bp.json.Field]) fails { bp.Fail } {
+    let id = bp.json.s(t, "id")
+    let status = bp.json.s(t, "status")
+    if bp.task.is_closed(status) {
+        fail bp.said("${bp.task.is_status(t)}: add a follow-up task for what's still wanted (`bullpen add`)")
+    }
+    // a ready task the person was asked about is still ready
+    let asked_from = bp.json.s(bp.json.obj(t, "asked_from"), "status")
+    if status == "ready" || status == "finished" || asked_from == "ready" || asked_from == "finished" {
+        let head = "${bp.task.is_status(t)}: its brief can't change under work that's done."
+        let ask = " Send it back first (`bullpen tell $id \"...\"`, then `bullpen brief` again), "
+        let tail = "or add a follow-up task (`bullpen add`)"
+        fail bp.said("$head$ask$tail")
+    }
+}
 
 /// The brief with text in place of it, or None when that changes nothing.
-pub fn replaced(old: str, text: str) -> Option<Change> { bp.todo("brief.replaced") }
+pub fn replaced(old: str, text: str) -> Option<Change> {
+    let brief = "${bp.text.rstrip(text)}\n"
+    if brief == old { return .None }
+    let diff = cmd.guide.unified_diff(
+        bp.text.splitlines(old),
+        bp.text.splitlines(brief),
+        "brief (before)",
+        "brief (now)",
+        3,
+    )
+    .Some(Change { how: "replaced", brief, what: std.text.join(diff, "\n") })
+}
 
 /// The brief with text added at its end, as a section dated stamp.
-pub fn added(old: str, text: str, stamp: str) -> Change { bp.todo("brief.added") }
+pub fn added(old: str, text: str, stamp: str) -> Change {
+    let section = "## Added $stamp\n\n${bp.text.strip(text)}"
+    let brief = "${bp.text.rstrip(old)}\n\n$section\n"
+    Change { how: "added", brief, what: section }
+}
 
 /// What the worker is told: the change itself when it's short, so it needn't read the
 /// brief again, else where to read it.
-pub fn message(change: Change, full: str, kept: str) -> str { bp.todo("brief.message") }
+pub fn message(change: Change, full: str, kept: str) -> str {
+    let lines = bp.text.splitlines(change.what).len()
+    if lines > TYPED_LINES { return pointer(full, kept) }
+    let said = if change.how == "added" { "This was added to it" } else { "This is what changed in it" }
+    let out = "Your brief changed: follow it as it is now. $said "
+    out.push("(the whole brief, $full, has it too: you needn't read the rest again):\n\n")
+    out.push(change.what)
+    out
+}
+
+/// One line that says where the change is, for a long change or a worker told later.
+priv fn pointer(full: str, kept: str) -> str {
+    let out = "Your brief changed: follow it as it is now. What changed is in "
+    out.push(kept)
+    out.push(" (the whole brief, $full, has it too: you needn't read the rest again).")
+    out
+}
+
+priv fn shell_quoted(text: str) -> str {
+    let out = "\""
+    out.push(text.replace("\"", "\\\""))
+    out.push("\"")
+    out
+}
+
+/// What a worker whose review was stopped is told after the change.
+priv const REVIEW_STOPPED_A: str = "The review of your work that was under way has been stopped: when you've done what "
+priv const REVIEW_STOPPED_B: str = "changed, run your ready command again."
+
+/// Is a reviewer on the task? In review, stopped on its reviewer (a prompt, no verdict),
+/// asked about during its review, or with a reviewer's pane and no verdict yet.
+priv fn in_review(t: [bp.json.Field]) -> bool {
+    let r = bp.json.obj(t, "review")
+    bp.task.whose_turn(t) == .Some("reviewer")
+        || bp.json.s(bp.json.obj(t, "asked_from"), "status") == "review"
+        || (bp.json.yes(r, "block") && !bp.json.yes(r, "verdict"))
+}
+
+/// Tell the task's worker msg, the way `tell` would. A review under way is of work on
+/// the brief as it was: its reviewer is closed and the task goes back to its worker
+/// (resumed, if its pane is gone), which runs `ready` again; that round isn't counted.
+priv fn tell(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>, msg: str) -> Told needs { bp.Sys } fails { bp.Fail } {
+    let status = bp.json.s(t, "status").to_owned()
+    if status == "todo" || bp.json.yes(t, "needs_setup") { return .NotStarted }
+    if in_review(t) {
+        cmd.review.close_reviewer(mut t)?
+        if bp.json.take_obj(mut t, "review") is .Some(o) {
+            let r = o.clone()
+            bp.json.set(mut r, "void", .Bool(true))
+            bp.json.set(mut t, "review", .Dict(r))
+        }
+        let with_note = "${msg}\n\n${REVIEW_STOPPED_A}${REVIEW_STOPPED_B}"
+        let failed: Option<str> = try {
+            cmd.start.launch.hand_back(repo, mut t, with_note, "person")?
+        } catch { e => .Some(bp.task.clip("$e", 160)) }
+        let .Some(why) = failed else { return .Yes }
+        // nobody is on it now: its coordinator's, not a review with no reviewer
+        let stopped = "Its brief changed, but that didn't reach its worker"
+        let _ = cmd.stops.stop(repo, mut t, "worker", "not_sent", stopped, [], .NotSent)?
+        return .ReviewStopped(why)
+    }
+    if !cmd.host.Agent.of(t).alive()? { return .NotRunning }
+    if bp.task.at_prompt(t) { return .AtPrompt }
+    if cmd.host.Agent.of(t).tell(bp.marks.from_bullpen(msg))? is .Some(why) { return .Failed(why) }
+    if bp.task.is_waiting(status) { bp.task.back_to_work(mut t) }
+    bp.json.set(mut t, "last", .Null)
+    cmd.saves.save(repo, mut t)?
+    .Yes
+}
 
 /// How many times the task's brief has changed.
-pub fn count(t: [bp.json.Field]) -> i64 { bp.todo("brief.count") }
+pub fn count(t: [bp.json.Field]) -> i64 {
+    if bp.json.list(t, "brief_changes") is .Some(items) { items.len().to_i64() } else { 0 }
+}
 
 /// For a reviewer's prompt, after the brief's path: that the brief changed since the
 /// round this one follows (prev, which saw `brief` changes), and where each change is.
 /// "" for a first round, or when it hasn't.
-pub fn changed_since(t: [bp.json.Field], prev: Option<[bp.json.Field]>) -> str { bp.todo("brief.changed_since") }
+pub fn changed_since(t: [bp.json.Field], prev: Option<[bp.json.Field]>) -> str {
+    let .Some(prev) = prev else { return "" }
+    let seen: i64 = match bp.json.at(prev, "brief") {
+        .Some(.Int(n)) => n,
+        _ => 0,
+    }
+    let files: Vec<str> = []
+    if bp.json.list(t, "brief_changes") is .Some(items) {
+        for c in items {
+            let n: i64 = match bp.json.in_(c, "n") {
+                .Some(.Int(n)) => n,
+                _ => 0,
+            }
+            if n > seen {
+                let file: str = match bp.json.in_(c, "file") {
+                    .Some(v) => bp.json.py_str(v),
+                    .None => "None",
+                }
+                files.push("`$file`")
+            }
+        }
+    }
+    if files.is_empty() { return "" }
+    let round = match bp.json.at(prev, "round") {
+        .Some(v) => bp.json.py_str(v),
+        .None => "None",
+    }
+    let out = "\n\nThe brief changed since round $round looked (what changed: "
+    out.push(std.text.join(files, ", "))
+    out.push("). Check the work against the brief as it is now: what was added to it is asked for too, ")
+    out.push("and what was taken out no longer is.")
+    out
+}

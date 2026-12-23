@@ -4,17 +4,343 @@
 /// saves.blood's (`followed`, `follow_saved`).
 namespace cmd.prs
 
-/// `_prs` (watcher): look at the PRs of tasks past ready: failed checks, people's
-/// comments, a merge or close outside bullpen.
-pub fn cmd_prs(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("prs.cmd_prs") }
-
 /// Something a person said on a PR: its key, who, and what in words.
+@derive(Eq)
 pub struct Note {
     pub key: bp.json.Value
     pub who: str
     pub what: str
 }
 
+/// `_prs` (watcher): look at the PRs of tasks past ready: failed checks, people's
+/// comments, a merge or close outside bullpen.
+pub fn cmd_prs(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let _ = cmd.args.Args.parse("_prs", argv, [])?
+    let following = false
+    for cfg in bp.repo.config_files()? {
+        let root: str = match (try bp.json.read(cfg)) {
+            .Ok(.Some(.Dict(o))) => bp.json.s(o, "root").to_owned(),
+            .Ok(_) => "",
+            .Err(bp.json.Unread { why }) => fail bp.said(why),
+        }
+        if root.is_empty() || !bp.files.is_dir(root) { continue }
+        let repo = bp.repo.Repo.new(root)?
+        let dir = std.path.parent(cfg) ?? ""
+        repo.cfg = bp.config.load_config(dir)?
+        repo.dir = dir
+        let tasks: Vec<Vec<bp.json.Field>> = []
+        let all = repo.tasks()?
+        for t in move all {
+            if cmd.saves.followed(t) { tasks.push(t) }
+        }
+        if tasks.is_empty() { continue } // local mode has no PRs to follow (followed goes by the task's mode)
+        for t in tasks { follow_pr(repo, t)? }
+        if !following {
+            let all = repo.tasks()?
+            for t in move all {
+                if cmd.saves.followed(t) {
+                    following = true
+                    break
+                }
+            }
+        }
+    }
+    if !following { bp.files.remove(std.path.join(bp.paths.state(), "prs"))? }
+    0
+}
+
+priv fn is_bot(author: Option<view bp.json.Value>) -> bool {
+    let a: [bp.json.Field] = match author {
+        .Some(.Dict(o)) => o,
+        _ => [],
+    }
+    bp.json.yes(a, "is_bot") || cmd.auto_accept.first_of(a, ["login"], "").ends_with("[bot]")
+}
+
+priv fn who(o: [bp.json.Field]) -> str {
+    let a: [bp.json.Field] = match bp.json.get(o, "author") {
+        .Some(.Dict(v)) => v,
+        _ => [],
+    }
+    cmd.auto_accept.first_of(a, ["login"], "someone")
+}
+
+priv fn key(o: [bp.json.Field], keys: [str]) -> Option<bp.json.Value> {
+    for k in keys {
+        if bp.json.at(o, k) is .Some(v) && bp.json.truthy(v) { return .Some(v.to_owned()) }
+    }
+    .None
+}
+
 /// [(key, who, what)] for the people's comments and reviews on a PR. An approval is not
 /// feedback; a review with no text means comments on the code.
-pub fn feedback(pr: [bp.json.Field]) -> Vec<Note> { bp.todo("prs.feedback") }
+pub fn feedback(pr: [bp.json.Field]) -> Vec<Note> {
+    let out: Vec<Note> = []
+    if bp.json.list(pr, "comments") is .Some(items) {
+        for c in items {
+            let c_obj: [bp.json.Field] = match c {
+                .Dict(o) => o,
+                _ => [],
+            }
+            let body: str = match bp.json.get(c_obj, "body") {
+                .Some(v) => text_of(v),
+                .None => "",
+            }
+            if !is_bot(bp.json.get(c_obj, "author")) && !bp.text.strip(body).is_empty() {
+                let k = key(c_obj, ["id", "url", "createdAt"]) ?? bp.json.cloned(c_obj, "createdAt")
+                out.push(Note { key: k, who: who(c_obj), what: bp.task.clip(body, 300) })
+            }
+        }
+    }
+    if bp.json.list(pr, "reviews") is .Some(items) {
+        for r in items {
+            let r_obj: [bp.json.Field] = match r {
+                .Dict(o) => o,
+                _ => [],
+            }
+            let state = bp.json.s(r_obj, "state")
+            if is_bot(bp.json.get(r_obj, "author"))
+                || !(state == "CHANGES_REQUESTED" || state == "COMMENTED")
+            {
+                continue
+            }
+            let raw: str = match bp.json.get(r_obj, "body") {
+                .Some(v) => text_of(v),
+                .None => "",
+            }
+            let body = bp.task.clip(raw, 300)
+            let what: str = if state == "CHANGES_REQUESTED" {
+                let on: str = if body.is_empty() { "" } else { ": $body" }
+                "requested changes$on"
+            } else if body.is_empty() {
+                "left comments on the code"
+            } else {
+                "reviewed: $body"
+            }
+            let k = key(r_obj, ["id"]) ?? bp.json.cloned(r_obj, "submittedAt")
+            out.push(Note { key: k, who: who(r_obj), what })
+        }
+    }
+    out
+}
+
+/// A JSON value as the text it holds (None and false: none).
+priv fn text_of(v: bp.json.Value) -> str {
+    if bp.json.truthy(v) { bp.json.py_str(v) } else { "" }
+}
+
+/// Values in Python's sorted order, for the strings and numbers gh gives.
+priv fn sorted(move v: Vec<bp.json.Value>) -> Vec<bp.json.Value> {
+    let n = v.len()
+    for i in 1..n {
+        let j = i
+        while j > 0 && cmp_value(v[j], v[j - 1]) is .Less {
+            v.swap(j, j - 1)
+            j -= 1
+        }
+    }
+    v.dedup()
+    v
+}
+
+priv fn cmp_value(a: bp.json.Value, b: bp.json.Value) -> Ordering {
+    match (bp.json.as_str(a), bp.json.as_str(b)) {
+        (.Some(x), .Some(y)) => x.cmp(y),
+        _ => match (bp.json.as_f64(a), bp.json.as_f64(b)) {
+            (.Some(x), .Some(y)) => if x < y { .Less } else if x > y { .Greater } else { .Equal },
+            (.None, .Some(_)) => .Less,
+            (.Some(_), .None) => .Greater,
+            (.None, .None) => .Equal,
+        },
+    }
+}
+
+priv fn mark_sent(mut t: Vec<bp.json.Field>) {
+    if bp.json.take_obj(mut t, "gh") is .Some(o) {
+        let g = o.clone()
+        bp.json.set(mut g, "sent", .Bool(true))
+        bp.json.set(mut t, "gh", .Dict(g))
+    } else {
+        bp.json.set(mut t, "gh", .Dict([bp.json.of("sent", .Bool(true))]))
+    }
+}
+
+priv fn undotted(line: str) -> view str from { line } {
+    let end = line.len()
+    while end > 0 && line.byte(end - 1) == '.' { end -= 1 }
+    line[..end]
+}
+
+priv fn follow_pr(repo: bp.repo.Repo, t: [bp.json.Field]) -> () needs { bp.Sys } fails { bp.Fail } {
+    let .Some(pr) = cmd.auto_accept.pr_view(repo, t)? else { return }
+    let t = repo.task(bp.json.s(t, "id"))?
+    if !cmd.saves.followed(t) { return }
+    let id = bp.json.s(t, "id").to_owned()
+    let url = match bp.json.at(t, "pr") {
+        .Some(v) => bp.json.py_str(v),
+        .None => bp.json.py_str(.Null),
+    }
+    let pr_name = bp.task.pr_short(url)
+    if !(bp.json.get(t, "gh") is .Some(.Dict(_))) { bp.json.set(mut t, "gh", .Dict([])) }
+    let state = bp.rs.lower(cmd.auto_accept.first_of(pr, ["state"], "OPEN"))
+    let path = repo.task_path(id)
+    if state == "merged" || state == "closed" {
+        if bp.json.take_obj(mut t, "gh") is .Some(o) {
+            let g = o.clone()
+            bp.json.set(mut g, "state", .Str(state.clone()))
+            bp.json.set(mut t, "gh", .Dict(g))
+        }
+        try { bp.json.write_obj(path, t)? } catch { e => fail bp.io(e) }
+        let verb = if state == "merged" { "accept" } else { "drop" }
+        let kind: cmd.news.kind.Kind = if state == "merged" { .PrMerged } else { .PrClosed }
+        let head = "$id's $pr_name was $state outside bullpen: tell the person; "
+        let line = "${head}`bullpen $verb $id` cleans up when they say so"
+        cmd.news.news(repo, t, kind, line, cmd.news.Opts {})?
+        return
+    }
+    let checked = cmd.auto_accept.checks(pr)
+    let summary = checked.summary
+    let failed = checked.failed
+    let head = cmd.auto_accept.first_of(pr, ["headRefOid"], "")
+    let gh = bp.json.obj(t, "gh")
+    let seen_failed: Vec<bp.json.Value> = if bp.json.list(gh, "failed") is .Some(l) { l.to_vec() } else { [] }
+    let new_failed: Vec<str> = []
+    for i in 0..failed.len() {
+        let mark: bp.json.Value = .Str("$head:${failed[i]}")
+        if !seen_failed.contains(mark) { new_failed.push(failed[i].clone()) }
+    }
+    let all_failed = seen_failed.clone()
+    for i in 0..failed.len() { all_failed.push(.Str("$head:${failed[i]}")) }
+    let seen: Vec<bp.json.Value> = if bp.json.list(gh, "seen") is .Some(l) { l.to_vec() } else { [] }
+    let new_notes: Vec<Note> = []
+    let notes = feedback(pr)
+    for note in move notes {
+        let was = false
+        for j in 0..seen.len() {
+            if seen[j] == note.key {
+                was = true
+                break
+            }
+        }
+        if !was { new_notes.push(note) }
+    }
+    let all_seen = seen.clone()
+    for i in 0..new_notes.len() { all_seen.push(new_notes[i].key.clone()) }
+    let old_new: i64 = if bp.json.get(gh, "new") is .Some(.Int(n)) { n } else { 0 }
+    let new_count = old_new + new_notes.len().to_i64()
+    if bp.json.take_obj(mut t, "gh") is .Some(o) {
+        let g = o.clone()
+        bp.json.set(mut g, "failed", .List(sorted(all_failed)))
+        bp.json.set(mut g, "checks", bp.json.opt(summary))
+        bp.json.set(mut g, "seen", .List(sorted(all_seen)))
+        bp.json.set(mut g, "new", .Int(new_count))
+        bp.json.set(mut t, "gh", .Dict(g))
+    }
+    let not_running = match summary {
+        .Some(s) => s != "running",
+        .None => true,
+    }
+    if bp.json.yes(t, "auto_wait") && (!failed.is_empty() || !new_notes.is_empty()) {
+        let _ = bp.json.remove(mut t, "auto_wait") // the person (or the worker) has something to look at first
+        let why: str = if failed.is_empty() { "its PR has new comments" } else { "its PR's checks failed" }
+        let reason: str = if failed.is_empty() { "comments" } else { "checks" }
+        cmd.auto_accept.refused(repo, t, reason, why)
+        let line = "$id not auto-accepted: $why (nothing to do: the news about that follows)"
+        cmd.news.news(repo, t, .NotAutoAccepted, line, cmd.news.Opts {})?
+    } else if bp.json.yes(t, "auto_wait") && not_running && bp.json.s(t, "status") == "ready" {
+        try { bp.json.write_obj(path, t)? } catch { e => fail bp.io(e) }
+        cmd.auto_accept.run_auto_accept(repo, mut t)?
+        return
+    }
+    if new_failed.is_empty() && new_notes.is_empty() {
+        try { bp.json.write_obj(path, t)? } catch { e => fail bp.io(e) }
+        return
+    }
+    let lines: Vec<str> = []
+    let asks: Vec<str> = []
+    if !new_failed.is_empty() {
+        let names = std.text.join(new_failed, ", ")
+        lines.push("$id's PR checks failed: $names")
+        let ask = "These checks failed on your pull request ($url): $names. "
+        ask.push("Look at them (`gh pr checks $url`) and fix them.")
+        asks.push(ask)
+    }
+    if !new_notes.is_empty() {
+        let said_parts: Vec<str> = []
+        for i in 0..new_notes.len() { said_parts.push("${new_notes[i].who} ${new_notes[i].what}") }
+        let said = std.text.join(said_parts, "; ")
+        let n = new_notes.len()
+        let s_ = if n != 1 { "s" } else { "" }
+        lines.push("$id's PR has $n new comment$s_: ${bp.task.clip(said, 200)}")
+        let ask = "New feedback on your pull request ($url): $said. "
+        ask.push("Read it in full with `gh pr view $url --comments` and address it; ")
+        ask.push("if you disagree, say why in your ready summary.")
+        asks.push(ask)
+    }
+    send_back(repo, mut t, lines, std.text.join(asks, " "))?
+}
+
+/// PR feedback goes to the task's worker, which fixes it and runs ready again. An
+/// unfinished review is moot once the work changes: close it, giving its round back.
+priv fn send_back(
+    repo: bp.repo.Repo,
+    mut t: Vec<bp.json.Field>,
+    lines: [str],
+    ask: str,
+) needs { bp.Sys } fails { bp.Fail } {
+    let id = bp.json.s(t, "id").to_owned()
+    let r = bp.json.obj(t, "review")
+    if bp.json.yes(r, "block") {
+        let unfinished = !bp.json.yes(r, "verdict")
+        let round: i64 = if bp.json.get(r, "round") is .Some(.Int(n)) { n } else { 1 }
+        cmd.review.close_reviewer(mut t)?
+        if unfinished {
+            if bp.json.take_obj(mut t, "review") is .Some(o) {
+                let rv = o.clone()
+                bp.json.set(mut rv, "round", .Int(std.num.max(0, round - 1)))
+                bp.json.set(mut t, "review", .Dict(rv))
+            }
+        }
+    }
+    let prefix = "$id's "
+    let first: view str = if lines[0].starts_with(prefix) { lines[0][prefix.len()..] } else { lines[0] }
+    let why = undotted(first).to_owned()
+    if !bp.task.worker_idle(t) {
+        // typing now would answer its prompt: keep the feedback for later
+        try { bp.json.write_obj(repo.task_path(id), t)? } catch { e => fail bp.io(e) }
+        let at = if bp.json.s(t, "status") == "needs" { "on a prompt" } else { "stopped mid-turn" }
+        let tell = "`bullpen tell $id` it when it's free"
+        let said: Vec<str> = []
+        for i in 0..lines.len() {
+            said.push("${undotted(lines[i])}. Not sent to its worker, which is $at: $tell")
+        }
+        for i in 0..said.len() { cmd.news.news(repo, t, .PrFeedback, said[i], cmd.news.Opts {})? }
+        return
+    }
+    if cmd.host.Agent.of(t).alive()? {
+        let full = "${ask} Then commit and run your ready command again."
+        let msg = bp.task.clip(full, 2000)
+        if cmd.start.launch.hand_back(repo, mut t, msg, "pr")? is .Some(failed) {
+            // its reviewer, if it had one, is closed: the coordinator passes this on
+            let said: Vec<str> = []
+            for i in 0..lines.len() {
+                let tail = ". The message didn't reach its worker ($failed): `bullpen tell $id` it"
+                said.push("${undotted(lines[i])}$tail")
+            }
+            let _ = cmd.stops.stop(repo, mut t, "worker", "not_sent", why, said, .NotSent)?
+            return
+        }
+        mark_sent(mut t) // the board says so once its worker is on it
+        cmd.saves.save(repo, mut t)?
+        let said: Vec<str> = []
+        for i in 0..lines.len() { said.push("${undotted(lines[i])}. Sent back to its worker.") }
+        for i in 0..said.len() { cmd.news.news(repo, t, .PrSentBack, said[i], cmd.news.Opts {})? }
+        return
+    }
+    mark_sent(mut t)
+    let said: Vec<str> = []
+    for i in 0..lines.len() {
+        said.push("${undotted(lines[i])}. Its worker's pane is gone: `bullpen resume $id` restarts it")
+    }
+    let _ = cmd.stops.stop(repo, mut t, "worker", "not_sent", why, said, .NotSent)?
+}
