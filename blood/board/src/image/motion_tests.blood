@@ -1,0 +1,274 @@
+/// The marks that move, scrolling, and what's kept (the rest of image_tests.blood).
+namespace board.image
+
+/// The images a mark's frames are in: those placed at z 1 that aren't the scroll marks'.
+priv fn marks_placed(out: str) -> Vec<str> {
+    [c.clone() for c in board.image.testing.commands(out) if c.starts_with("a=p") && c.contains(",z=1,") && !c.contains(",c=1,")]
+}
+
+priv fn a_task(id: str, status: str, title: str) -> board.model.Task {
+    board.model.testing.task_with(id, status, "{\"title\": \"$title\"}")
+}
+
+test "a working tasks mark turns by placing another frame not sending the list" {
+    provide { bp.Testing } {
+        let l = board.image.testing.asked_of([a_task("BP-1", "working", "Working"), board.model.testing.task("BP-2", "todo")])
+        let marks = marks_placed(l.frame())
+        assert marks.len() == 1 // BP-1's, over the list
+        // a frame later: the same placement, cropped to the next frame; nothing else
+        l.p.still = .Some(200)
+        let out = l.frame()
+        let next = board.image.testing.commands(out)
+        assert next.len() == 1 && next[0].starts_with("a=p") && next[0] != marks[0]
+        assert out.len() < 100
+        l.p.still = .Some(399)
+        assert l.frame() == ""
+        // round again: the first frame's placement
+        l.p.still = .Some(2000)
+        assert board.image.testing.commands(l.frame()) == marks
+    }
+}
+
+test "with motion off the marks are still in the list and time sends nothing" {
+    provide { bp.Testing } {
+        let ts: Vec<board.model.Task> = [a_task("BP-1", "working", "Working"), board.model.testing.task("BP-2", "review")]
+        let l = board.image.testing.look_of(move ts)
+        l.a.cfg = l.a.cfg.with(board.model.testing.json("{\"board_motion\": false}"))
+        let _ = l.asked()
+        assert marks_placed(l.frame()).is_empty()
+        l.p.still = .Some(1000)
+        assert l.frame() == ""
+        // a status changes: drawn in the list as it is, nothing settles in
+        l.a.tasks[1] = board.model.testing.task("BP-2", "ready")
+        assert marks_placed(l.frame()).is_empty()
+        assert l.p.tick() == .None
+    }
+}
+
+test "a mark settles in when its task changes status then goes back in the list" {
+    provide { bp.Testing } {
+        let l = board.image.testing.asked_of(board.image.testing.tasks(3))
+        let _ = l.frame()
+        assert l.p.tick() == .None
+        // BP-2 is ready: its mark is placed over the list, small, and the board redraws soon
+        l.p.still = .Some(1000)
+        l.a.tasks[1] = a_task("BP-2", "ready", "Task 2")
+        let first = marks_placed(l.frame())
+        assert first.len() == 1
+        assert l.p.tick() == .Some(40)
+        // it grows: only its placement changes, each 40 ms, and then it stands
+        let was = first[0].clone()
+        for ms in [1040u64, 1080, 1120] {
+            l.p.still = .Some(ms)
+            let next = board.image.testing.commands(l.frame())
+            assert next.len() == 1 && next[0] != was
+            was = next[0].clone()
+        }
+        l.p.still = .Some(1160)
+        assert l.frame() == ""
+        assert l.p.tick() == .None
+        // the list is drawn again for something else: the mark is back in it, its placement gone
+        l.a.tasks[1] = a_task("BP-2", "ready", "Task 2, renamed")
+        let out = l.frame()
+        assert marks_placed(out).is_empty()
+        assert !board.image.testing.placed(out).is_empty() // the list's crops and the block, placed again
+        let hid = false
+        for c in board.image.testing.commands(out) { hid = hid || (c.starts_with("a=d,d=i,") && !c.contains("p=")) }
+        assert hid
+    }
+}
+
+test "a j or k sends its new images before anything moves and takes the old off after" {
+    provide { bp.Testing } {
+        let l = board.image.testing.asked_of(board.image.testing.mixed())
+        let _ = l.frame_in(40, 40)
+        for sel in ["BP-4", "BP-2", "BP-5", "BP-1"] {
+            l.sel(sel)
+            let c = board.image.testing.commands(l.frame_in(40, 40))
+            // no cell is left without its image while the new block is on its way (BP-1's
+            // was kept: it's only placed)
+            let put = board.image.testing.first(c, "a=p") ?? bp.todo("a placement")
+            if board.image.testing.last(c, "a=t") is .Some(sent) { assert sent < put } else { assert sel == "BP-1" }
+            let off: Option<u64> = .None
+            for i in 0..c.len() {
+                if off is .None && (c[i].starts_with("a=d,d=I") || (c[i].starts_with("a=d,d=i,") && !c[i].contains("p="))) { off = .Some(i) }
+            }
+            assert board.image.testing.last(c, "a=p") is .Some(moved) && off is .Some(gone) && moved < gone
+        }
+    }
+}
+
+test "under an overlay a mark settling doesnt keep the board waking" {
+    provide { bp.Testing } {
+        let l = board.image.testing.asked_of(board.image.testing.tasks(3))
+        let _ = l.frame()
+        l.p.still = .Some(1000)
+        l.a.tasks[1] = a_task("BP-2", "ready", "Task 2")
+        let _ = l.frame()
+        assert l.p.tick().is_some()
+        // `?` opens: the images are hidden; time goes on, and the board needn't redraw for them
+        l.a.mode = .Help { top: 0 }
+        l.p.still = .Some(1500)
+        let _ = l.frame()
+        assert l.p.tick() == .None
+    }
+}
+
+test "the list is sent again for a change on screen or scrolling out of its window only" {
+    provide { bp.Testing } {
+        let l = board.image.testing.asked_of(board.image.testing.tasks(40))
+        let _ = l.frame_in(40, 40)
+        // down until the list scrolls out of its first window (the page): sent again, the
+        // page and the next one
+        let k: u64 = 1
+        while l.a.top == 0 {
+            k += 1
+            l.sel("BP-$k")
+            let _ = l.frame_in(40, 40)
+        }
+        let first = l.list()
+        // on down a little: the crops move, the list isn't sent
+        let top = l.a.top
+        while l.a.top == top {
+            k += 1
+            l.sel("BP-$k")
+            let _ = l.frame_in(40, 40)
+            assert l.list() == first
+        }
+        // a task off screen but in the window changes: nothing is sent; one shown changes:
+        // the list is
+        let v = l.a.r#view.clone() ?? bp.todo("a view")
+        let c = canvas(v.cols.to_u64(), board.image.testing.cell(10, 20), l.a.cfg.text_size, draw.theme.Theme.dark())
+        let plan = board.image.pieces.plan(v, c, draw.font.Fonts.builtin(), l.p.window_shown())
+        let off = ""
+        for i in plan.end..plan.past { if off.is_empty() && v.base.rows[i] is .Task(t) { off = t.id.clone() } }
+        assert !off.is_empty() // a task under the list, in its window
+        for i in 0..l.a.tasks.len() { if l.a.tasks[i].id == off { l.a.tasks[i].title = "Renamed" } }
+        assert l.frame_in(40, 40) == ""
+        l.a.tasks[k].title = "Renamed"
+        let out = l.frame_in(40, 40)
+        assert l.list() != first && board.image.testing.sends(out, l.list() ?? 0)
+        // on to the end: sent again a page on, not at each of the moves
+        let changes: u64 = 1
+        let was = l.list()
+        for n in k + 1..41 {
+            l.sel("BP-$n")
+            let _ = l.frame_in(40, 40)
+            if l.list() != was { changes += 1 }
+            was = l.list()
+        }
+        assert changes > 1 && changes * 2 < 40 - k
+    }
+}
+
+test "going back to a task places its block again and sends nothing" {
+    provide { bp.Testing } {
+        let l = board.image.testing.asked_of(board.image.testing.mixed())
+        let _ = l.frame_in(40, 40)
+        let first = l.p.screen.id(.Sel) ?? 0
+        l.sel("BP-4")
+        let _ = l.frame_in(40, 40)
+        l.sel("BP-1")
+        let out = l.frame_in(40, 40)
+        assert !out.contains("a=t,")
+        assert l.p.screen.id(.Sel) == .Some(first)
+        assert out.contains("a=p,i=$first,p=1,")
+    }
+}
+
+test "the images kept are bounded and deleted with the rest" {
+    provide { bp.Testing } {
+        let l = board.image.testing.asked_of(board.image.testing.tasks(30))
+        let _ = l.frame()
+        let all: Vec<u32> = []
+        for k in 2..31 {
+            l.sel("BP-$k")
+            for id in board.image.testing.sent(l.frame()) { all.push(id) }
+            assert l.p.screen.kept_ids().len() <= 16
+        }
+        // the oldest were deleted as more were kept; the rest go when the board is text again
+        l.a.look = .Text
+        let out = l.frame()
+        let deleted: u64 = 0
+        for id in all { if out.contains("a=d,d=I,i=$id,") { deleted += 1 } }
+        assert l.p.screen.kept_ids().is_empty() && deleted >= 16
+    }
+}
+
+test "no image is over the terminals limit and one cut up covers its cells once" {
+    provide { bp.Testing } {
+        // a pane far bigger than the person's: 300×100 cells of 19×37 pixels, large type,
+        // long titles, every status, a mark turning
+        let long = "A title long enough that the selected task's wraps to a second line and more, and more again so"
+        let statuses = ["todo", "ready", "review", "working"]
+        let ts: Vec<board.model.Task> = [a_task("BP-$i", statuses[i % 4], long) for i in 1u64..71]
+        ts[0] = board.ui.testing.asking("BP-1")
+        let l = board.image.testing.look_of(move ts)
+        l.a.cfg = board.model.testing.config("{\"board_bottom_gap\": 0, \"board_text_size\": \"large\", \"board_motion\": true}")
+        let _ = l.asked()
+        l.p.cell = .Some(board.image.testing.cell(19, 37))
+        let first = l.frame_in(300, 100)
+        let out = first.clone()
+        // scrolled out of the list's window (what's drawn ahead is these images too)
+        l.sel("BP-60")
+        out.push(l.frame_in(300, 100))
+        let sizes = draw.cut.uploaded(out)
+        for (w, h) in sizes { assert draw.cut.fits(w, h) }
+        // the list's window was cut: its pieces are the board's width, and more than two
+        let v = l.a.r#view.clone() ?? bp.todo("a view")
+        let wide: u64 = 0
+        for (w, _) in sizes { if w == v.cols.to_u32() * 19 { wide += 1 } }
+        assert wide > 6
+        // the first frame's placements under the marks cover each row once at most, and
+        // the list's rows all but its last
+        let under = ""
+        for c in first.split("\x1b7") { if !c.contains(",z=") { under.push("\x1b7$c") } }
+        let covers: Vec<u64> = Vec.filled(100, 0u64)
+        for p in board.image.testing.placed(under) {
+            for r in p.row..p.row + p.rows { covers[(r - 1).to_u64()] += 1 }
+        }
+        let once: u64 = 0
+        for n in covers {
+            assert n <= 1
+            once += n
+        }
+        assert once >= 96
+    }
+}
+
+test "render draws what needs you in its colour with nothing behind it in both themes" {
+    provide { bp.Testing } {
+        let since = board.mission.testing.ago(0)
+        let ts: Vec<board.model.Task> = [
+            board.model.testing.task_with("BP-1", "needs", "{\"title\": \"Pick one\", \"why\": \"Asks: python3 or python?\", \"since\": \"$since\"}"),
+            board.model.testing.task_with("BP-2", "stopped", "{\"title\": \"Notes\", \"why\": \"Its agent exited.\", \"since\": \"$since\"}"),
+            board.model.testing.task_with("BP-3", "ready", "{\"title\": \"Doctor\", \"diffstat\": \"1 file, +4 −1\", \"risk\": {\"level\": \"high\", \"why\": \"x\"}}"),
+            a_task("BP-4", "todo", "Later"),
+        ]
+        let a = board.app.testing.board_of(move ts)
+        a.settle()
+        a.image = true
+        for theme in [draw.theme.Theme.dark(), draw.theme.Theme.light()] {
+            let v = board.ui.whole(a, 61, bp.timeutil.now())
+            // (nothing selected: no card)
+            v.rows = v.base.clone()
+            let pm = rendered(v, .Medium, board.image.testing.cell(16, 34), theme, .None)?
+            let needs = false
+            let stopped = false
+            // left of where text starts
+            let left: u32 = 22
+            let clear = true
+            for y in 0..pm.h {
+                for x in 0..pm.w {
+                    let c = pm.straight(x, y)
+                    needs = needs || c == board.image.theme.ink(theme, .Needs)
+                    stopped = stopped || c == board.image.theme.ink(theme, .Stopped)
+                    if x < left && c != draw.theme.solid(theme.bg) { clear = false }
+                }
+            }
+            // what it needs, and why it stopped, in their colours, and nothing behind them: the
+            // pane's background, top to bottom
+            assert needs && stopped && clear
+        }
+    }
+}

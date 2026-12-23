@@ -1,0 +1,171 @@
+/// Helpers the image look's tests share: a board in the image look, its picture, and what's
+/// written to the terminal for them.
+namespace board.image.testing
+
+pub struct Look {
+    pub a: board.app.App
+    pub p: board.image.Picture
+    pub gate: board.image.term.Gate
+}
+
+/// A terminal's answer: it draws images (or not), with a cell 10 by 20 pixels.
+pub fn answer(graphics: bool) -> draw.answers.Answers { draw.answers.Answers { graphics, done: true, cell: .Some(cell(10, 20)) } }
+
+pub fn cell(w: u32, h: u32) -> draw.cut.Cell { draw.cut.Cell { w, h } }
+
+pub fn tasks(n: u64) -> Vec<board.model.Task> {
+    [board.model.testing.task_with("BP-$i", "todo", "{\"title\": \"Task $i\"}") for i in 1..n + 1]
+}
+
+/// A board on these tasks in the image look, whose picture's time stands still unless a test moves it.
+pub fn look_of(move ts: Vec<board.model.Task>) -> Look needs { bp.Sys } {
+    let a = board.app.testing.board_of(move ts)
+    a.cfg = board.model.testing.config("{\"board_bottom_gap\": 0}")
+    a.look = .Image
+    let p = board.image.Picture { window: .Says { cell: .None }, still: .Some(0) }
+    Look { a, p, gate: board.image.term.Gate.new() }
+}
+
+/// `look_of`, the terminal having said it draws images.
+pub fn asked_of(move ts: Vec<board.model.Task>) -> Look needs { bp.Sys } {
+    let l = look_of(move ts)
+    let _ = l.asked()
+    l
+}
+
+pub const LONG: str = "A title long enough that the selected task's wraps to a second line and more"
+
+priv fn titled(t: str) -> bp.json.Value { board.model.testing.json("{\"title\": \"$t\"}") }
+
+/// A board with tasks of every kind, as the pieces' tests have, in a taller pane: one
+/// needs you, two ready, one in review, one working, three queued.
+pub fn mixed() -> Vec<board.model.Task> {
+    [
+        board.ui.testing.asking("BP-1"),
+        board.ui.testing.ready("BP-2").with(board.model.testing.json("{\"title\": \"$LONG\", \"diffstat\": \"3 files, +13 −16\"}")),
+        board.model.testing.task("BP-3", "working").with(titled("Working on it")),
+        board.ui.testing.ready("BP-4"),
+        board.model.testing.task("BP-5", "review").with(titled(LONG)),
+        board.model.testing.task("BP-6", "todo").with(titled(LONG)),
+        board.model.testing.task("BP-7", "todo").with(titled("Task 7")),
+        board.model.testing.task("BP-8", "todo").with(titled("Task 8")),
+    ]
+}
+
+/// One `show`: whether it's to be drawn again, and what was written.
+pub fn Look.show(mut l: Look) -> (bool, str) needs { bp.Sys } {
+    let out = std.bytes.Bytes.new()
+    let again = l.p.show(mut l.a, l.gate, mut out)
+    (again, out.to_str() ?? "")
+}
+
+/// The reader has stopped: the questions, written.
+pub fn Look.parked(mut l: Look) -> str {
+    let out = std.bytes.Bytes.new()
+    l.p.parked(mut out)
+    l.gate.park()
+    l.gate.asked()
+    out.to_str() ?? ""
+}
+
+/// The picture once the terminal has said it draws images: the questions it was asked.
+pub fn Look.asked(mut l: Look) -> str needs { bp.Sys } {
+    let (again, out) = l.show()
+    assert !again
+    assert out.is_empty() && l.gate.wanted() // the key reader is to stop first
+    let q = l.parked() // it has
+    l.gate.done() // and has read the answers
+    l.p.answered(answer(true))
+    assert l.p.drawing(l.a)
+    q
+}
+
+pub fn Look.frame(mut l: Look) -> str needs { bp.Sys } { l.frame_in(40, 12) }
+
+/// Draw a frame (the board as images) and show it, as the main loop does: again at once
+/// when the picture says to. What was written to the terminal.
+pub fn Look.frame_in(mut l: Look, w: u16, h: u16) -> str needs { bp.Sys } {
+    let all = ""
+    loop {
+        l.a.image = l.p.drawing(l.a)
+        let _ = board.ui.testing.screen(mut l.a, w, h)
+        let (again, out) = l.show()
+        all.push(out)
+        if !again { return all }
+    }
+}
+
+pub fn Look.sel(mut l: Look, id: str) { l.a.sel = .Some("$id") }
+
+/// The key reader reads the answers asked: back to keys, with these answers.
+pub fn Look.answer_with(mut l: Look, a: draw.answers.Answers) {
+    assert l.parked() == draw.answers.questions(.None) // the colours, no graphics query
+    l.gate.done()
+    l.p.answered(a)
+}
+
+pub fn Look.list(l: Look) -> Option<u32> { l.p.screen.id(.List) }
+
+/// The commands written: each upload as its first chunk's control, and each other command.
+pub fn commands(out: str) -> Vec<str> {
+    let all: Vec<str> = []
+    let parts = out.split("\x1b_G")
+    for i in 1..parts.len() {
+        let c = parts[i]
+        let end = std.num.min(c.find(";") ?? c.len(), c.find("\x1b") ?? c.len())
+        let one = c[..end]
+        if !one.starts_with("q=2,m=") { all.push(one.clone()) }
+    }
+    all
+}
+
+/// A command's field: `field("a=p,i=3", "i=")` is 3.
+pub fn field(c: str, k: str) -> Option<u32> {
+    for f in c.split(",") {
+        if f.starts_with(k) && board.app.number(f[k.len()..], 4_294_967_295) is .Some(n) { return .Some(n.to_u32()) }
+    }
+    .None
+}
+
+@derive(Copy, Eq, Show)
+pub struct Placed {
+    pub id: u32
+    pub p: u32
+    /// The first row (1-based), and how many.
+    pub row: u32
+    pub rows: u32
+}
+
+/// The placements written.
+pub fn placed(out: str) -> Vec<Placed> {
+    let all: Vec<Placed> = []
+    let parts = out.split("\x1b7\x1b[")
+    for i in 1..parts.len() {
+        let c = parts[i]
+        let row = board.app.number(c[..c.find(";") ?? 0], 65535) ?? { continue }
+        let at = c.find("\x1b_G") ?? { continue }
+        let control = c[at + 3..]
+        let id = field(control, "i=") ?? { continue }
+        let p = field(control, "p=") ?? { continue }
+        let rows = field(control, "r=") ?? { continue }
+        all.push(Placed { id, p, row: row.to_u32(), rows })
+    }
+    all
+}
+
+/// The images sent, by ID, in order.
+pub fn sent(out: str) -> Vec<u32> { [field(c, "i=") ?? 0 for c in commands(out) if c.starts_with("a=t")] }
+
+pub fn sends(out: str, id: u32) -> bool { out.contains("a=t,f=100,t=d,i=$id,") }
+
+/// Where the first and last of the commands that begin so are.
+pub fn first(cs: Vec<str>, pre: str) -> Option<u64> {
+    for i in 0..cs.len() { if cs[i].starts_with(pre) { return .Some(i) } }
+    .None
+}
+
+pub fn last(cs: Vec<str>, pre: str) -> Option<u64> {
+    let at: Option<u64> = .None
+    for i in 0..cs.len() { if cs[i].starts_with(pre) { at = .Some(i) } }
+    at
+}

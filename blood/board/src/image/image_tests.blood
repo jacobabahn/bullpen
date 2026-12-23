@@ -1,0 +1,469 @@
+namespace board.image
+
+/// The images' IDs: the header's, the list's and the bottom rows', as first sent; then
+/// the selected block's.
+priv const HEAD: u32 = FIRST
+priv const LIST: u32 = FIRST + 1
+priv const FOOT: u32 = FIRST + 2
+priv const SEL: u32 = FIRST + 3
+
+priv fn task(id: str, status: str, more: str) -> board.model.Task { board.model.testing.task_with(id, status, more) }
+
+priv fn asked(n: u64) -> board.image.testing.Look needs { bp.Sys } { board.image.testing.asked_of(board.image.testing.tasks(n)) }
+
+test "the board asks the terminal once before drawing an image and draws text meanwhile" {
+    provide { bp.Testing } {
+        let l = board.image.testing.look_of(board.image.testing.tasks(3))
+        assert !l.p.drawing(l.a)
+        let q = l.asked()
+        assert q.starts_with(draw.kitty.query(PROBE)) && q.ends_with("\x1b[c")
+    }
+}
+
+test "the board is sent as images placed in their cells and its rows left blank" {
+    provide { bp.Testing } {
+        let l = asked(3)
+        let out = l.frame()
+        let s = board.ui.testing.screen(mut l.a, 40, 12)
+        for row in s { assert row.is_empty() } // the top line, the rows and the keys are the images'
+        let v = l.a.r#view.clone() ?? bp.todo("a view")
+        assert v.row0 == 0 && v.row == 3 && v.col == 0 && v.cols == 39 && v.rows_n == 6 && v.foot_n == 3
+        // the header's three rows (the top line and the status bar) and the three under the
+        // list, 39 columns of 10 pixels
+        for (id, row, rows) in [(HEAD, 1u32, 3u32), (FOOT, 10u32, 3u32)] {
+            assert out.contains("a=t,f=100,t=d,i=$id,q=2,")
+            let h = rows * 20
+            assert out.contains("\x1b7\x1b[$row;1H\x1b_Ga=p,i=$id,p=1,x=0,y=0,w=390,h=$h,c=39,r=$rows,C=1,q=2")
+        }
+        // the list's six rows: each covered once, by the list's crops, the selected block or the tail
+        let covered: Vec<u64> = [0, 0, 0, 0, 0, 0]
+        for p in board.image.testing.placed(out) {
+            if p.id >= LIST && p.id < LIST + 4 && p.id != FOOT {
+                for r in p.row..p.row + p.rows { covered[(r - 4).to_u64()] += 1 }
+            }
+        }
+        for i in 0..6 { assert covered[i] <= 1 && (i >= 4 || covered[i] == 1) }
+        assert out.contains("a=p,i=$SEL,p=1,")
+        assert l.frame() == ""
+    }
+}
+
+test "a change sends only the images it changes and places each before the old one goes" {
+    provide { bp.Testing } {
+        let l = board.image.testing.asked_of(board.image.testing.mixed())
+        let _ = l.frame_in(40, 40)
+        l.sel("BP-4") // the selection moves down a task: the list stays
+        let out = l.frame_in(40, 40)
+        assert !out.contains("i=$HEAD") && !board.image.testing.sends(out, LIST)
+        let new = board.image.testing.sent(out)[0]
+        let sent = out.find("a=t,f=100,t=d,i=$new") ?? 0
+        let put = out.find("a=p,i=$new") ?? 0
+        let off = out.find(draw.kitty.hide(SEL)) ?? 0
+        assert sent < put && put < off
+        assert l.p.screen.kept_ids().contains(SEL) // taken off, kept to place again
+        // the list's crops move: placed again, not sent
+        assert out.contains("a=p,i=$LIST,")
+        // a message changes the bottom rows' image alone
+        l.a.msg = board.app.failed("Couldn't accept BP-2.")
+        let out = l.frame_in(40, 40)
+        assert board.image.testing.sent(out).len() == 1
+        let v = l.a.r#view.clone() ?? bp.todo("a view")
+        for p in board.image.testing.placed(out) { assert p.row == (v.row + v.rows_n + 1).to_u32() }
+        assert !out.contains(draw.kitty.delete(HEAD)) && !out.contains(draw.kitty.delete(LIST))
+    }
+}
+
+test "the header with its status bar is sent again only when a count changes" {
+    provide { bp.Testing } {
+        let l = board.image.testing.asked_of(board.image.testing.mixed())
+        let _ = l.frame_in(40, 40)
+        // a title changes, and the selection: the counts don't
+        l.a.tasks[2].title = "Working on something else"
+        l.sel("BP-4")
+        assert !l.frame_in(40, 40).contains("i=$HEAD,")
+        // a queued task starts: one queued fewer, one more working
+        l.a.tasks[6] = task("BP-7", "working", "{\"title\": \"Task 7\"}")
+        let out = l.frame_in(40, 40)
+        let head: u32 = 0
+        for p in board.image.testing.placed(out) { if head == 0 && p.row == 1 && p.rows == 3 { head = p.id } }
+        assert head != 0 && head != HEAD && board.image.testing.sends(out, head)
+    }
+}
+
+test "moving the selection sends a small image not the list" {
+    provide { bp.Testing } {
+        let l = board.image.testing.asked_of(board.image.testing.mixed())
+        // (tall enough that the list doesn't scroll: scrolling sends its window, rightly)
+        l.p.cell = .Some(board.image.testing.cell(16, 34)) // a Mac's cell
+        let first = l.frame_in(60, 50)
+        assert first.split("a=t,f=100,t=d,i=$LIST,").len() == 2
+        let most: u64 = 0
+        for sel in ["BP-2", "BP-4", "BP-5", "BP-3", "BP-6"] {
+            l.sel(sel)
+            let out = l.frame_in(60, 50)
+            assert !board.image.testing.sends(out, LIST)
+            most = std.num.max(most, out.len())
+        }
+        assert most * 3 < first.len()
+    }
+}
+
+test "the list scrolls by its rows heights to keep the selection in view" {
+    provide { bp.Testing } {
+        let l = asked(30)
+        let _ = l.frame()
+        let text = board.image.testing.look_of(board.image.testing.tasks(30)).a
+        let _ = board.ui.testing.screen(mut text, 40, 12)
+        // a medium row is taller than a cell: fewer tasks to a page than the text list's
+        assert l.a.page < text.page
+        l.sel("BP-20")
+        let _ = l.frame()
+        let v = l.a.r#view.clone() ?? bp.todo("a view")
+        let at: u64 = 0
+        while !v.rows.rows[at].is_selected() { at += 1 }
+        assert l.a.top > 0 && l.a.top <= at
+        // the selected task and its detail are within the list's 6 rows of 20 pixels
+        let c = canvas(39, board.image.testing.cell(10, 20), .Medium, l.p.theme)
+        let laid = board.image.render.lay(v.rows, c, draw.font.Fonts.builtin())
+        assert laid.tall(l.a.top, at + 2) <= 120
+        // the text list's scrolling is its own: it goes by rows
+        text.sel = .Some("BP-20")
+        text.top = 0
+        let _ = board.ui.testing.screen(mut text, 40, 12)
+        let ones: Vec<u32> = Vec.filled(v.rows.rows.len(), 1u32)
+        assert board.ui.list.scroll_by(v.rows.rows, 0, ones, 6) == text.top
+    }
+}
+
+test "while a line is typed or a question asked the bottom rows are text" {
+    provide { bp.Testing } {
+        let l = asked(3)
+        let _ = l.frame()
+        l.a.mode = .Tell { id: "BP-1", text: board.edit.LineEdit {}, reply: false }
+        assert l.frame() == draw.kitty.hide(FOOT) // the list and the top line stay
+        let s = board.ui.testing.screen(mut l.a, 40, 12)
+        assert s[11].contains("Tell BP-1:")
+        for i in 0..11 { assert s[i].is_empty() }
+        // back: the image is placed again, not sent again
+        l.a.mode = .Normal
+        let out = l.frame()
+        assert out.contains("a=p,i=$FOOT") && !out.contains("a=t")
+        // a y/n question: its keys are text
+        l.a.pending = .Some((board.model.Action.Drop, "BP-1"))
+        let _ = l.frame()
+        assert board.ui.testing.screen(mut l.a, 40, 12)[11].contains("y drop")
+    }
+}
+
+priv fn height_at(size: str) -> u32 needs { bp.Sys } {
+    let l = board.image.testing.look_of(board.image.testing.tasks(3))
+    l.a.cfg = l.a.cfg.with(board.model.testing.json("{\"board_text_size\": \"$size\"}"))
+    let _ = l.asked()
+    let _ = l.frame()
+    let v = l.a.r#view.clone() ?? bp.todo("a view")
+    let c = canvas(39, board.image.testing.cell(10, 20), l.a.cfg.text_size, l.p.theme)
+    let laid = board.image.render.lay(v.rows, c, draw.font.Fonts.builtin())
+    laid.tall(0, laid.heights.len())
+}
+
+test "the text size setting sets the rows heights" {
+    provide { bp.Testing } {
+        let medium = height_at("medium")
+        assert height_at("small") < medium && medium < height_at("large")
+    }
+}
+
+test "the images are hidden under an overlay and deleted when the board is text again" {
+    provide { bp.Testing } {
+        // (a board with room for the list's image under the selected block)
+        let l = asked(3)
+        let _ = l.frame_in(40, 14)
+        l.a.mode = .Help { top: 0 }
+        let out = l.frame_in(40, 14)
+        for c in board.image.testing.commands(out) { assert c.starts_with("a=d,d=i,") && !c.contains("p=") }
+        for id in [HEAD, LIST, FOOT, SEL] { assert out.contains(draw.kitty.hide(id)) }
+        l.a.mode = .Normal
+        let out = l.frame_in(40, 14)
+        // placed again, not sent again
+        for id in [HEAD, LIST, FOOT, SEL] { assert out.contains("a=p,i=$id,") }
+        assert !out.contains("a=t")
+        l.a.look = .Text
+        let out = l.frame_in(40, 14)
+        for c in board.image.testing.commands(out) { assert c.starts_with("a=d,d=I,") }
+        for id in [HEAD, LIST, FOOT, SEL] { assert out.contains(draw.kitty.delete(id)) }
+        assert l.frame_in(40, 14) == ""
+    }
+}
+
+test "a terminal without kitty graphics gets the text list and a line saying why" {
+    provide { bp.Testing } {
+        let l = board.image.testing.look_of(board.image.testing.tasks(3))
+        let _ = l.show()
+        let _ = l.parked()
+        l.p.answered(board.image.testing.answer(false))
+        assert l.show().0 // draw again, as text
+        assert l.a.look == .Text
+        assert l.a.msg.text == "Drawing the list as text: the terminal doesn't draw kitty graphics."
+        let shown = false
+        for row in board.ui.testing.screen(mut l.a, 40, 12) { shown = shown || row.contains("BP-1") }
+        assert shown
+        let l = board.image.testing.look_of(board.image.testing.tasks(3))
+        let _ = l.show()
+        l.p.answered(draw.answers.Answers {})
+        assert l.show().0
+        assert l.a.msg.text == "Drawing the list as text: the terminal didn't answer the kitty graphics query."
+    }
+}
+
+test "a font that cant be loaded gets the text list and a line saying why" {
+    provide { bp.Testing } {
+        let l = board.image.testing.look_of(board.image.testing.tasks(3))
+        l.a.cfg = l.a.cfg.with(board.model.testing.json("{\"board_font\": \"/nonexistent/font.ttf\"}"))
+        let _ = l.asked()
+        l.a.image = true
+        let _ = board.ui.testing.screen(mut l.a, 40, 12)
+        let (again, out) = l.show()
+        assert again && out.is_empty()
+        assert l.a.look == .Text
+        assert l.a.msg.text.starts_with("Drawing the list as text: can't read the font /nonexistent/font.ttf")
+    }
+}
+
+test "a terminal that doesnt say its cell size gets the text list" {
+    provide { bp.Testing } {
+        let l = board.image.testing.look_of(board.image.testing.tasks(3))
+        let _ = l.show()
+        l.p.answered(draw.answers.Answers { graphics: true, done: true })
+        l.a.image = l.p.drawing(l.a)
+        let _ = board.ui.testing.screen(mut l.a, 40, 12)
+        assert l.show().0
+        assert l.a.msg.text == "Drawing the list as text: the terminal doesn't say its cell size in pixels."
+    }
+}
+
+test "the compact layout stays text" {
+    provide { bp.Testing } {
+        let l = asked(3)
+        l.a.cfg = l.a.cfg.with(board.model.testing.json("{\"board_layout\": \"compact\"}"))
+        assert !l.p.drawing(l.a)
+    }
+}
+
+priv fn black() -> Option<draw.theme.Rgb> { .Some(draw.theme.Rgb { r: 0, g: 0, b: 0 }) }
+
+test "colours asked again change the image" {
+    provide { bp.Testing } {
+        // (a board with room for the list's image under the selected block)
+        let l = asked(3)
+        let _ = l.frame_in(40, 14)
+        l.p.asking = .Some(false)
+        let light = board.image.testing.answer(true)
+        light.said.fg = black()
+        l.p.answered(light)
+        let out = l.frame_in(40, 14)
+        // each sent again, the old ones taken off and kept a while
+        let kept = l.p.screen.kept_ids()
+        for id in [HEAD, LIST, FOOT, SEL] { assert out.contains(draw.kitty.hide(id)) && kept.contains(id) }
+    }
+}
+
+test "i switches the look for this run" {
+    provide { bp.Testing } {
+        let a = board.app.testing.board_of(board.image.testing.tasks(1))
+        assert a.look == .Text
+        board.app.testing.press(mut a, 'I')
+        assert a.look == .Image && a.msg.text == "Drawing the list as an image."
+        board.app.testing.press(mut a, 'I')
+        assert a.look == .Text && a.msg.text == "Drawing the list as text."
+    }
+}
+
+test "after a resize the image is sent again" {
+    provide { bp.Testing } {
+        let l = asked(3)
+        let shown = board.image.testing.sent(l.frame()).len()
+        l.p.resized()
+        let out = l.frame()
+        // each image sent again, the old one deleted after
+        assert board.image.testing.sent(out).len() == shown
+        for id in [HEAD, LIST, FOOT, SEL] { assert out.contains(draw.kitty.delete(id)) }
+    }
+}
+
+/// Is every placement written its cells' pixels, at this cell?
+priv fn at_cell(out: str, w: u32, h: u32) -> bool {
+    let n: u64 = 0
+    for c in board.image.testing.commands(out) {
+        if !c.starts_with("a=p") { continue }
+        n += 1
+        let cols = board.image.testing.field(c, "c=") ?? 0
+        let rows = board.image.testing.field(c, "r=") ?? 0
+        if board.image.testing.field(c, "w=") != .Some(cols * w) { return false }
+        if board.image.testing.field(c, "h=") != .Some(rows * h) { return false }
+    }
+    n > 0
+}
+
+test "a board in a pane not sized yet is drawn again at its cell once it is" {
+    provide { bp.Testing } {
+        let l = board.image.testing.look_of(board.image.testing.tasks(3))
+        l.p.window = .Says { cell: .Some(board.image.testing.cell(8, 16)) }
+        let _ = l.asked()
+        assert at_cell(l.frame(), 8, 16)
+        l.p.window = .Says { cell: .Some(board.image.testing.cell(19, 37)) }
+        l.p.resized()
+        let out = l.frame()
+        assert at_cell(out, 19, 37) // each image its cells' pixels at the new cell
+        assert out.contains(draw.kitty.delete(HEAD)) // the header drawn at 8x16 is deleted
+    }
+}
+
+test "the colours are never asked again by time alone" {
+    provide { bp.Testing } {
+        let l = asked(3)
+        for _ in 0..3 {
+            let _ = l.frame()
+            l.sel("BP-2") // the board changes, as it does each second
+            let _ = l.frame()
+            l.sel("BP-1")
+        }
+        assert !l.gate.wanted()
+    }
+}
+
+test "a resize asks the colours and cell size again" {
+    provide { bp.Testing } {
+        let l = asked(3)
+        let _ = l.frame()
+        l.p.resized()
+        let _ = l.frame()
+        assert l.gate.wanted()
+        let light = board.image.testing.answer(true)
+        light.said.fg = black()
+        light.cell = .Some(board.image.testing.cell(12, 24))
+        l.answer_with(light)
+        assert black() == .Some(l.p.theme.fg) && l.p.cell == .Some(board.image.testing.cell(12, 24))
+        assert l.frame().contains("a=t,f=100") // drawn in them
+        let _ = l.frame()
+        assert !l.gate.wanted() // once
+    }
+}
+
+test "i twice asks the colours again" {
+    provide { bp.Testing } {
+        let l = asked(3)
+        let _ = l.frame()
+        board.app.testing.press(mut l.a, 'I')
+        let _ = l.frame() // text: the image goes, nothing is asked
+        assert !l.gate.wanted()
+        board.app.testing.press(mut l.a, 'I')
+        let _ = l.frame()
+        assert l.gate.wanted()
+        let light = board.image.testing.answer(true)
+        let white = draw.theme.Rgb { r: 255, g: 255, b: 255 }
+        light.said.bg = .Some(white)
+        l.answer_with(light)
+        assert l.p.theme.bg == white
+        assert l.frame().contains("a=t,f=100")
+    }
+}
+
+test "a resize while the answers are read asks once theyre read" {
+    provide { bp.Testing } {
+        let l = asked(3)
+        l.p.resized()
+        let _ = l.frame()
+        assert l.gate.wanted()
+        let _ = l.parked()
+        l.p.resized() // the reader is reading the answers: asked again after
+        let _ = l.frame()
+        l.p.answered(board.image.testing.answer(true))
+        let _ = l.frame()
+        assert l.p.due // the reader hasn't opened the gate yet
+        l.gate.done()
+        let _ = l.frame()
+        assert l.gate.wanted() && !l.p.due
+    }
+}
+
+test "answers that came late keep the colours they didnt say" {
+    provide { bp.Testing } {
+        let l = asked(3)
+        let first = board.image.testing.answer(true)
+        first.said.fg = .Some(draw.theme.Rgb { r: 1, g: 2, b: 3 })
+        first.said.bg = .Some(draw.theme.Rgb { r: 4, g: 5, b: 6 })
+        l.p.asking = .Some(false)
+        l.p.answered(first)
+        // late, with only the foreground
+        let late = draw.answers.Answers {}
+        late.said.fg = .Some(draw.theme.Rgb { r: 7, g: 8, b: 9 })
+        l.p.asking = .Some(false)
+        l.p.answered(late)
+        assert l.p.theme.fg == draw.theme.Rgb { r: 7, g: 8, b: 9 } && l.p.theme.bg == draw.theme.Rgb { r: 4, g: 5, b: 6 }
+        assert l.p.cell == .Some(board.image.testing.cell(10, 20))
+    }
+}
+
+test "a reload waits until the answers are read and a failed one leaves the image and keys working" {
+    provide { bp.Testing } {
+        let l = board.image.testing.look_of(board.image.testing.tasks(3))
+        assert l.p.idle(l.gate)
+        let _ = l.asked()
+        let _ = l.frame()
+        l.p.resized()
+        let _ = l.frame()
+        assert !l.p.idle(l.gate) // asking: no reload
+        let _ = l.parked()
+        assert !l.p.idle(l.gate)
+        l.p.answered(board.image.testing.answer(true))
+        assert !l.p.idle(l.gate) // the reader is still reading what's left
+        l.gate.done()
+        assert l.p.idle(l.gate)
+        let _ = l.frame()
+        // the reload deletes the image; the exec fails: the next frame sends it again,
+        // and the board can still ask the terminal (the reader is reading keys)
+        let out = std.bytes.Bytes.new()
+        l.p.clear(mut out)
+        assert (out.to_str() ?? "").starts_with("\x1b_Ga=d")
+        assert l.frame().contains("a=t,f=100")
+        l.p.resized()
+        let _ = l.frame()
+        assert l.gate.wanted()
+    }
+}
+
+test "a selected tasks sub agent changing sends its block not the list" {
+    provide { bp.Testing } {
+        let l = board.image.testing.look_of(board.image.testing.mixed())
+        l.a.tasks[2].agents = [board.model.testing.sub("Read the code", "Reading render.rs", board.mission.testing.ago(4))]
+        l.sel("BP-3")
+        let _ = l.asked()
+        l.p.cell = .Some(board.image.testing.cell(16, 34))
+        let _ = l.frame_in(60, 50)
+        l.a.tasks[2].agents[0].doing = "Editing keeper.rs"
+        let out = l.frame_in(60, 50)
+        assert !board.image.testing.sends(out, LIST)
+        assert board.image.testing.sent(out).len() == 1
+    }
+}
+
+test "an age changing off screen sends nothing" {
+    provide { bp.Testing } {
+        let l = asked(30)
+        let _ = l.frame()
+        l.a.tasks[29] = task("BP-30", "todo", "{\"title\": \"Task 30\", \"updated\": \"2020-01-01T00:00:00+00:00\"}")
+        assert l.frame() == ""
+    }
+}
+
+test "a board too short for rows under its list keeps them as text" {
+    provide { bp.Testing } {
+        let l = asked(3)
+        l.a.image = true
+        let s = board.ui.testing.screen(mut l.a, 40, 3)
+        assert l.a.r#view is .Some(v) && v.foot is .None
+        let keys = false
+        for row in s { keys = keys || row.contains("keys") }
+        assert keys
+    }
+}
