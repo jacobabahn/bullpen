@@ -1,0 +1,80 @@
+namespace cmd.agents
+
+priv fn t(text: str) -> Vec<bp.json.Field> {
+    let parsed = try bp.json.parse(text)
+    match parsed {
+        .Ok(.Dict(o)) => o,
+        _ => {
+            assert false
+            []
+        },
+    }
+}
+
+priv fn stopped(status: str, by: str, kind: str, more: str) -> Vec<bp.json.Field> {
+    let o = t("{\"id\": \"BP-3\", \"why\": \"x\"}")
+    bp.json.set(mut o, "status", .Str(status.clone()))
+    let stop = t("{}")
+    bp.json.set(mut stop, "by", .Str(by.clone()))
+    bp.json.set(mut stop, "kind", .Str(kind.clone()))
+    bp.json.set(mut o, "stop", .Dict(stop))
+    bp.json.extend(mut o, t(more))
+    o
+}
+
+priv fn same_agent(a: cmd.host.Agent, b: cmd.host.Agent) -> bool {
+    a.host == b.host && a.within == b.within && a.id == b.id
+}
+
+test "a task waits on its reviewers pane when stopped on it" {
+    let more = r#"{"review": {"block": "blk2", "session": "s"}, "block": "blk1"}"#
+    let x = stopped("needs", "reviewer", "ended", more)
+    match waited_on(x) {
+        .Some((who, a)) => {
+            assert who == "reviewer"
+            assert same_agent(a, cmd.host.Agent.on_rex("s", "blk2"))
+        },
+        .None => assert false,
+    }
+    bp.json.set(mut x, "stop", .Dict(t(r#"{"by": "worker", "kind": "failed"}"#)))
+    match waited_on(x) {
+        .Some((who, a)) => {
+            assert who == "worker"
+            assert same_agent(a, cmd.host.Agent.on_rex("", "blk1"))
+        },
+        .None => assert false,
+    }
+}
+
+test "a reviewer pane falls back to its workers session" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let x = t(r#"{"status": "review", "session": "s1", "block": "b1", "review": {"block": "b2"}}"#)
+        assert pane(x, "worker") == ("s1", "b1")
+        assert pane(x, "reviewer") == ("s1", "b2")
+        let review = t(r#"{"block": "b2"}"#)
+        bp.json.set(mut review, "session", .Str("s2"))
+        bp.json.set(mut x, "review", .Dict(review))
+        assert pane(x, "reviewer") == ("s2", "b2")
+        assert pane(t(r#"{"status": "todo"}"#), "reviewer") == ("", "")
+        assert waited_on(t(r#"{"status": "review", "block": "b1"}"#)) is .None
+        let ready = t(r#"{"status": "ready", "block": "b1"}"#)
+        assert !running(ready, .None)?
+    }
+}
+
+test "where a pane was placed" {
+    let x = t(r#"{"pane": "tabs", "review": {"pane": "background"}}"#)
+    assert placed(x, "worker") == "tabs"
+    assert placed(x, "reviewer") == "background"
+    assert placed(t(r#"{"pane": null}"#), "worker") == ""
+}
+
+test "a reviewer is on its reviews host in its workers session unless its own" {
+    let x = t(r#"{"session": "s", "block": "b1", "host": "rex", "review": {"block": "b2"}}"#)
+    assert same_agent(agent(x, "reviewer"), cmd.host.Agent.on_rex("s", "b2"))
+    assert same_agent(agent(x, "worker"), cmd.host.Agent.on_rex("s", "b1"))
+    let own = t(r#"{"session": "s", "block": "b1", "review": {"block": "b2", "session": "r"}}"#)
+    assert same_agent(agent(own, "reviewer"), cmd.host.Agent.on_rex("r", "b2"))
+}
