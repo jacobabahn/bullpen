@@ -1,0 +1,18 @@
+/// T3's orchestration commands, which its command line has no words for (a thread's
+/// group, settling it), sent as T3's own app sends them (docs/acp.md, How it works): a
+/// bearer token from `t3 auth session issue` with only the `orchestration:read` and
+/// `orchestration:operate` scopes and a 5-minute life, revoked when the batch is done,
+/// even when it failed; a websocket ticket for it (`POST
+/// /api/auth/websocket-ticket/rpc`); then T3's RPC socket (`/ws`), with one
+/// `orchestration.dispatchCommand` request per command. T3's server is the one its
+/// `userdata/server-runtime.json` names, on this machine only. When T3 isn't there, or
+/// answers anything else, the commands fail: `dispatch` says which went through, and why
+/// each other didn't, for its caller to log.
+namespace cmd.acp.rpc
+
+pub fn group_set(thread: str, group: bp.json.Value) -> bp.json.Value needs { bp.Sys } { bp.todo("acp.rpc.group_set") }
+
+pub fn settle(thread: str, latest_run: Option<str>) -> bp.json.Value needs { bp.Sys } { bp.todo("acp.rpc.settle") }
+
+/// Each command's outcome: Ok, or why it didn't go through.
+pub fn dispatch(commands: [bp.json.Value]) -> Vec<Result<(), str>> needs { bp.Sys } { bp.todo("acp.rpc.dispatch") }

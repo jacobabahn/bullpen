@@ -1,0 +1,53 @@
+/// The mirror (docs/acp.md): with the repo's `t3_view` on, bullpen gives each worker and
+/// coordinator a T3 thread on the `bullpen acp` provider and starts a T3 run for each
+/// turn it takes, so T3 shows it live. A job (`_mirror ID`, so the watcher's call returns
+/// at once) makes the thread when the agent has none (`t3 thread start … "[bullpen attach
+/// ID ROOT]"`), or sends that attach again to a thread no session was bound to, at most
+/// once an hour (`reattached`), then sends `[bullpen ID] who: first line` once for the turn
+/// going on, or, with none going on and turns T3 hasn't seen, `[bullpen catch-up ID: …]`.
+/// An Antigravity or OpenCode agent's job, at its turn's start (its hook or plugin), first
+/// waits for the turn to be written (`await_turn`), and sends its run even if it has ended
+/// by then. The job a worker's start
+/// sets off (`_mirror --started`, `Call::Start`) first waits for its transcript, and then
+/// for its first turn, longer than a turn's job does (`START_WAIT`, not `TURN_WAIT`): the
+/// agent writes it some seconds after its pane starts (docs/prd/acp.md, A worker's start).
+/// `_mirror --chief` does it for the chief, whose target is its own folder (chief.blood),
+/// with the global `t3_view` on, and asks it the chief's asks.
+/// `_mirror --all` does that for every agent of every repo with `t3_view` on (not a task
+/// still in its setup, with no worker pane yet), and the chief, when `bullpen acp` starts (T3 is back:
+/// its provider check alone starts it every 5 minutes),
+/// at most once a minute. When T3 isn't running, `t3` fails and nothing more is done: the cursor stays
+/// behind until the next send. Which `t3` runs, and the provider a thread is made on, are
+/// t3.blood's; with no provider turned on that runs `bullpen acp`, no thread is made.
+/// `t3.json` keeps the turn last sent (`sent`, where it starts) and the last catch-up
+/// (`caught_up`), so neither goes twice, and no catch-up goes while a turn sent is still
+/// ahead of the cursor, or while a new thread's attach is still to run: the mirror notes
+/// the end of the turns the attach will show (`attach`), and until the cursor passes it
+/// the attach's run, queued or going, is what shows them. A task's review round gets
+/// `[bullpen review ID: round N]` once (`review_sent`, the round's key, review.blood): the
+/// first time a thread's reviews are looked at (`reviews_looked`, noted whether or not T3
+/// answers), a round already ended is only noted, so turning `t3_view` on doesn't replay
+/// old verdicts, and a round that ran while T3 was away shows when it's back. A task that
+/// became ready gets `[bullpen ready ID: ask N]` once a readiness (ready.blood). A worker's
+/// new thread joins its coordinator's group (group.blood; the sweep tries again for one
+/// that missed), a coordinator handed to another agent gets `[bullpen handoff c1: …]`
+/// once, before its new agent's first turn (handoff.blood), and an ended task's thread is
+/// settled (tidy.blood, `_mirror --settle`,
+/// which alone catches a thread marked to settle up); the mirror sends an ended task's
+/// thread nothing. What went wrong is logged in the repo's `t3.log` (`log`), the one its
+/// jobs write to: the sweep's own output goes to the state folder's.
+namespace cmd.acp.mirror
+
+pub fn on(repo: bp.repo.Repo) -> bool { bp.json.yes(repo.cfg, "t3_view") }
+
+pub fn soon(repo: bp.repo.Repo, id: str) needs { bp.Sys } { bp.todo("acp.mirror.soon") }
+
+pub fn started(repo: bp.repo.Repo, id: str) needs { bp.Sys } { bp.todo("acp.mirror.started") }
+
+pub fn sweep_soon() needs { bp.Sys } { bp.todo("acp.mirror.sweep_soon") }
+
+pub fn log(repo: bp.repo.Repo, line: str) needs { bp.Sys } { bp.todo("acp.mirror.log") }
+
+pub fn job(cwd: str, logs: str, args: Vec<str>) needs { bp.Sys } { bp.todo("acp.mirror.job") }
+
+pub fn cmd_mirror(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("acp.mirror.cmd_mirror") }

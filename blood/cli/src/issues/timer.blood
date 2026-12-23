@@ -1,0 +1,29 @@
+/// The watcher's timer for GitHub issues (docs/issues.md). `<state>/issues` exists
+/// while some repo has `issues` on, and holds when the next read is due (seconds since
+/// 1970; empty: now), so the watcher's tick costs one small file read and calls
+/// `_issues` only then. `_issues` starts a read, as a job (jobs.blood: gh can be slow, and
+/// the watcher mustn't wait for it), in each repo with `issues` on whose last one is
+/// `issues_every` minutes old, and writes when the next is due.
+///
+/// The job (`_issues --read`) is the read `bullpen issues --now` does. New issues are
+/// one news line for the lot, which wakes a coordinator: each asks the person. A read
+/// that fails (gh signed out, no network) is one news line the first time and silence
+/// while it keeps failing; it never stops the watcher. `issues-timer.json` in the
+/// repo's state folder holds when the last read started and what it failed with.
+namespace cmd.issues.timer
+
+/// <state>/issues: there while some repo has `issues` on; in it, when the next read is due.
+pub fn flag() -> str needs { bp.Sys } { std.path.join(bp.paths.state(), "issues") }
+
+/// Have the watcher look at its next tick (`issues` was turned on, or `issues_every`
+/// changed): only a repo whose read is due is read then.
+pub fn soon() needs { bp.Sys } fails { bp.Fail } { bp.todo("issues.timer.soon") }
+
+/// `up`, in a repo with `issues` on: the watcher's file is there. It is missing where
+/// `issues` was turned on before there was a timer, or after an `_issues` that couldn't
+/// read this repo's config just then and so found no repo with issues on.
+pub fn ensure(repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } { bp.todo("issues.timer.ensure") }
+
+/// `_issues`: the watcher's timer. A read in every repo that is due one; then the flag
+/// says when the next is due, or goes when no repo has `issues` on.
+pub fn cmd_timer(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("issues.timer.cmd_timer") }

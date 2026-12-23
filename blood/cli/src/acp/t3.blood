@@ -1,0 +1,33 @@
+/// Which T3 bullpen talks to (docs/acp.md, How it works): the `t3` it runs, `$BULLPEN_T3`
+/// if set, else the version T3's service runs (`runtime/service-state.json` in T3's home,
+/// `$T3CODE_HOME` or `~/.t3`), as the `t3` on PATH may be an old launcher; and the
+/// provider its threads are made on, the instance in T3's settings (`providerInstances`
+/// in `userdata/settings.json`) whose local command is a `bullpen` with the argument
+/// `acp`. `bullpen acp setup --check` and the mirror both ask `provider`, so they agree:
+/// none, one that is turned off, or the one to use.
+namespace cmd.acp.t3
+
+@derive(Eq)
+pub enum Provider {
+    Missing
+    Disabled { id: str }
+    Ready { id: str }
+}
+
+pub fn Provider.why(p: Provider) -> str { bp.todo("acp.t3.Provider.why") }
+
+pub fn t3_home() -> str needs { bp.Sys } { bp.todo("acp.t3.t3_home") }
+
+pub fn program() -> Option<str> needs { bp.Sys } { bp.todo("acp.t3.program") }
+
+pub fn run(args: [str]) -> Option<str> needs { bp.Sys } { bp.todo("acp.t3.run") }
+
+/// What `t3` printed, or why it failed.
+pub fn ran(args: [str]) -> Result<str, str> needs { bp.Sys } { bp.todo("acp.t3.ran") }
+
+/// As `ran`, taking a failure that says any of fine as done.
+pub fn ran_unless(args: [str], fine: [str]) -> Result<(), str> needs { bp.Sys } { bp.todo("acp.t3.ran_unless") }
+
+pub fn provider() -> Provider needs { bp.Sys } { bp.todo("acp.t3.provider") }
+
+pub fn of(settings: [bp.json.Field]) -> Provider { bp.todo("acp.t3.of") }

@@ -1,0 +1,53 @@
+/// A coordinator handed to another agent (docs/handoff.md) keeps its one T3 thread: the
+/// same ID, the same thread, the same group, so the workers' threads still land beside it.
+/// What changes is the conversation the mirror reads, so the thread shows the handoff.
+///
+/// - `begin`, before the new agent starts, holds the coordinator's lock (`t3-c1.lock`, as a
+///   mirror job does), so no job sends the new agent's turns before the handoff is noted,
+///   and reads which transcript the outgoing agent wrote. A conversation the new agent
+///   resumes that the thread never saw starts where it is now (`map::start_at`): its turns
+///   from before aren't replayed into the thread, only those after the handoff.
+/// - `noted`, once the new agent is in place, notes the handoff in the coordinator's entry
+///   (`handoffs`: from, to, how and why, whether it resumed, and the outgoing transcript
+///   with its length then, `upto`) and lets the lock go.
+/// - `send`, in the mirror's job before the turn it sends, starts its run once,
+///   `[bullpen handoff c1: claude to agy]` (`handoff_sent`, the last one's `noted`), so it comes
+///   before the new agent's first turn in the thread. When T3 is away the sweep sends it when
+///   it's back.
+/// - `show` answers that run: the outgoing agent's turns the thread hasn't shown (its
+///   last, where it wrote handoff.md, say), each up to `upto` and no further, then a line
+///   saying who took over, how and why. Then the handoff is no longer pending, and the
+///   outgoing conversation's cursor stays where its turns end, for a swap back to go on from.
+///   Any other run of the coordinator's (an attach, a turn's, a catch-up, what the person
+///   typed) does the same first (`flush`): T3 may run one sent for the outgoing agent's last
+///   turn only after the handoff, and it reads the new agent's conversation.
+namespace cmd.acp.handoff
+
+/// A handoff begun: the coordinator's lock, held until `noted` or `forget`.
+pub linear struct Begun {
+    held: bp.lock.Held
+    from_in: Option<str>
+}
+
+/// A conversation the new agent resumes.
+pub struct Resumes {
+    pub chat: str
+    pub agent: bp.task.AgentKind
+}
+
+pub fn begin(repo: bp.repo.Repo, cid: str, resume: Option<Resumes>) -> Option<Begun> needs { bp.Sys } {
+    bp.todo("acp.handoff.begin")
+}
+
+pub fn noted(move begun: Begun, repo: bp.repo.Repo, cid: str, how: [bp.json.Field], resumed: bool) needs { bp.Sys } {
+    forget(move begun)
+    bp.todo("acp.handoff.noted")
+}
+
+/// Let a handoff that didn't happen go: nothing noted.
+pub fn forget(move begun: Begun) needs { bp.Sys } {
+    let Begun { held, .. } = move begun
+    bp.lock.release(move held)
+}
+
+pub fn send(repo: bp.repo.Repo, id: str, e: [bp.json.Field]) -> bool needs { bp.Sys } { bp.todo("acp.handoff.send") }

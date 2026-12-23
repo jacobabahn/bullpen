@@ -1,0 +1,33 @@
+/// `issues.json`, beside `backlog.json`: every issue bullpen has read, by number, so
+/// none is asked about twice. A record: `{"item": "L11", "decided": "yes" | "no" | null,
+/// "at": <when it was read, then when it was decided>, "updated": <the issue's updatedAt
+/// as last read>}`, and `closed` (when bullpen saw it gone from the open ones).
+namespace cmd.issues.store
+
+pub fn path(repo: bp.repo.Repo) -> str { std.path.join(repo.dir, "issues.json") }
+
+/// The records as they are now, by issue number (none when nothing was read yet).
+pub fn load(repo: bp.repo.Repo) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("issues.store.load")
+}
+
+/// Load the records under their lock (`issues.lock`), change them with f and write them
+/// back; f's answer. Nothing is written when f fails.
+pub fn change<T>(
+    repo: bp.repo.Repo,
+    f: |mut Vec<bp.json.Field>| -> T fails E,
+) -> T needs { bp.Sys } fails { bp.Fail, E } {
+    bp.todo("issues.store.change")
+}
+
+pub fn record(item: str, updated: str) -> bp.json.Value needs { bp.Sys } { bp.todo("issues.store.record") }
+
+/// What the person decided about an issue, as its item's state says it: on the list or
+/// a task is a yes, dropped is a no. None while it asks (or is done: a closed issue).
+pub fn decision_of(item: [bp.json.Field]) -> Option<str> { bp.todo("issues.store.decision_of") }
+
+/// Note the item's decision on its record, when it has one the record doesn't say yet.
+/// Whether the record is decided now.
+pub fn settle(mut rec: Vec<bp.json.Field>, item: [bp.json.Field]) -> bool needs { bp.Sys } {
+    bp.todo("issues.store.settle")
+}

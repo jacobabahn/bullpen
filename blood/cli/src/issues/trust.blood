@@ -1,0 +1,22 @@
+/// Whether an issue is trusted (docs/issues.md, "Who is trusted"): bullpen decides it,
+/// never the coordinator, and it alone lets an issue start by itself. Its author is the
+/// gh account's own login (`gh api user`, cached a day in `gh-login.json`), or is named
+/// in `issues_trusted`; or the issue has the label `issues_label` and that login added
+/// it (the last `labeled` event's actor: in a repository with collaborators anyone can
+/// add a label).
+namespace cmd.issues.trust
+
+/// Whether an issue is trusted, and why, in words: "ann is the gh account's own login".
+@derive(Eq)
+pub struct Trust {
+    pub yes: bool
+    pub why: str
+}
+
+/// The gh account's login: from `gh-login.json` if asked within a day, else from gh.
+pub fn login(repo: bp.repo.Repo) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("issues.trust.login") }
+
+/// Is the issue (as `gh issue view` gives it, with its number, author and labels) trusted?
+pub fn trusted(repo: bp.repo.Repo, slug: str, issue: [bp.json.Field]) -> Trust needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("issues.trust.trusted")
+}

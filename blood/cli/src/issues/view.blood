@@ -1,0 +1,13 @@
+/// `bullpen issue N`: one GitHub issue, printed for reading. Its text (title, labels,
+/// body, comments) is inside a fence that says whose it is, clipped; what's outside
+/// the fence is bullpen's: the number, the repository, whether it's trusted, the item
+/// on the backlog and the coordinator's judgement. With --score or --brief-file it
+/// records a judgement instead (judge.blood).
+namespace cmd.issues.r#view
+
+/// `issue`: print a GitHub issue for reading, its text fenced.
+pub fn cmd_issue(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("issues.r#view.cmd_issue") }
+
+pub fn fetch(repo: bp.repo.Repo, slug: str, n: u32) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("issues.r#view.fetch")
+}

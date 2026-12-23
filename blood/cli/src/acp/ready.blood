@@ -1,0 +1,22 @@
+/// A ready task asks the person in its worker's T3 thread what to do with it (docs/acp.md,
+/// Ready tasks): each time a task becomes ready (become_ready.blood, unless it's about to
+/// auto-accept), `readied` counts a new readiness in `t3.json` (`ready`), and the mirror
+/// sends `[bullpen ready ID: ask N]` once for it (`ready_sent`, `send`). That run shows
+/// the risk label, the review's verdict and its open findings, then asks with T3's form
+/// question (`elicitation/create`), not `session/request_permission`, which T3 answers by
+/// itself in a thread on full access: Accept (`bullpen accept`), Fix first (the findings
+/// typed back to the worker with `bullpen tell`, or `resume` with them when its pane is
+/// gone, only when there are open findings: a review that still asks for changes), Drop
+/// (`bullpen drop`, after a second question) or Later. While it asks, the run reads the
+/// task again every `poll`: once it's no longer that readiness (accepted, dropped, back
+/// to work, ready again), the run ends, which takes the question away in T3, with a line
+/// saying what happened; an answer that comes after that is refused. A question cut off
+/// because T3 went away (the run cancelled, not stopped by the person) could never be
+/// answered: `ready_sent` goes back, so the mirror asks again once T3 is back. The
+/// commands run as the board runs them (`Commands`, so the tests can stand in), and what
+/// they say is the run's last line.
+namespace cmd.acp.ready
+
+pub fn readied(repo: bp.repo.Repo, t: [bp.json.Field]) needs { bp.Sys } { bp.todo("acp.ready.readied") }
+
+pub fn send(repo: bp.repo.Repo, id: str) -> bool needs { bp.Sys } { bp.todo("acp.ready.send") }

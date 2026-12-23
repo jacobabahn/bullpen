@@ -1,0 +1,13 @@
+/// `_agy_turn`: an Antigravity agent's turn starting, for the mirror (docs/acp.md,
+/// Antigravity agents). Rex says an agy agent works for as long as a command it left
+/// running does, so a turn that the end of that command, or its news, woke brings no
+/// `working` event. Antigravity runs its PreInvocation hook (agy_hooks.blood) before each
+/// model call, the first of a turn with `invocationNum` 0: then the mirror job of the
+/// pane's worker, coordinators or chief starts, as a `working` event starts it (a
+/// reviewer's turns show in its round). Its answer, `{}`, asks nothing of Antigravity.
+/// OpenCode's plugin runs it at each turn's start (`"agent": "opencode"`, opencode_plugin.blood).
+namespace cmd.acp.agy_turn
+
+pub const COMMAND: str = "_agy_turn"
+
+pub fn cmd_agy_turn(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("acp.agy_turn.cmd_agy_turn") }

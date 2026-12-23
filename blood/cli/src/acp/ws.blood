@@ -1,0 +1,8 @@
+/// Just enough HTTP/1.1 and WebSocket (RFC 6455) client to talk to T3's server on this
+/// machine (rpc.blood), on std's TcpStream: a POST that reads its whole answer, and a
+/// socket that sends masked text frames and reads the server's, answering its pings and
+/// joining its fragments. No TLS, no extensions, no compression: T3 listens on loopback
+/// in plain HTTP. Every read and write has a deadline, so a T3 that hangs ends the call.
+namespace cmd.acp.ws
+
+pub fn base64(bytes: [u8]) -> str { bp.todo("acp.ws.base64") }

@@ -1,0 +1,18 @@
+/// `bullpen later`'s lines: the list in order (`◇` kept, `?` asks for a yes), then the
+/// items that became tasks, dim, while their task is open; and one item in full.
+namespace cmd.backlog.list
+
+/// Print the list (every item with all), or its items as JSON.
+pub fn print(repo: bp.repo.Repo, all: bool, as_json: bool) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("backlog.list.print")
+}
+
+/// The lines: the open items in order, then the rest (started, dropped), dim.
+pub fn lines(items: [Vec<bp.json.Field>], statuses: Map<str, str>, color: bool) -> Vec<str> {
+    bp.todo("backlog.list.lines")
+}
+
+/// One item in full, for `later L7`.
+pub fn detail(repo: bp.repo.Repo, item: [bp.json.Field]) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("backlog.list.detail")
+}

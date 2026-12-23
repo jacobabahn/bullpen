@@ -1,0 +1,64 @@
+/// The coordinator's judgement of an issue (docs/issues.md, "Judging one"): `bullpen
+/// issue N --score clarity,size,risk,worth --why "..." [--area ...] [--brief-file FILE]`.
+/// The score is four words from short lists; bullpen, not the coordinator, says whether
+/// the issue is trusted (trust.blood). A trusted issue worth doing (`yes`) whose score is
+/// within `issues_start` goes on the list (`kept`), so pickup starts it like any item; any other stays asking
+/// the person, and the coordinators get one line with its score and why. A brief given
+/// here (or to an issue's item with `later --brief-file`) is the coordinator's, with the
+/// issue quoted at its end, fenced (`with_quote`).
+namespace cmd.issues.judge
+
+pub const CLARITY: [str; 2] = ["clear", "vague"]
+pub const SIZE: [str; 3] = ["small", "medium", "large"]
+pub const RISK: [str; 2] = ["low", "high"]
+pub const WORTH: [str; 3] = ["yes", "unsure", "no"]
+
+/// The coordinator's score of an issue: a word from each list.
+@derive(Eq)
+pub struct Score {
+    pub clarity: str
+    pub size: str
+    pub risk: str
+    /// is it worth doing at all: only `yes` can start by itself
+    pub worth: str
+}
+
+/// "clear, small, low, worth doing: yes"
+pub fn Score.said(c: Score) -> str {
+    "${c.clarity}, ${c.size}, ${c.risk}, worth doing: ${c.worth}"
+}
+
+/// `--score`'s words, `clear,small,low,yes`; else what's wrong, with the lists.
+pub fn parse_score(given: str) -> Result<Score, str> { bp.todo("issues.judge.parse_score") }
+
+/// Is the score within issues_start (`off`, `small`, `medium`)? Only one worth doing
+/// (`yes`) can be. Trust is asked apart.
+pub fn within(score: Score, start: str) -> bool { bp.todo("issues.judge.within") }
+
+/// Why an issue still asks the person, when it does: None when it starts by itself.
+pub fn why_it_asks(score: Score, start: str, trust: cmd.issues.trust.Trust) -> Option<str> {
+    bp.todo("issues.judge.why_it_asks")
+}
+
+/// A judgement's score in words. One judged before the fourth word counts as unsure.
+pub fn score_of(judged: [bp.json.Field]) -> str { bp.todo("issues.judge.score_of") }
+
+/// `issue N` with --score or --brief-file: record the judgement on the issue's item, and
+/// its brief; start it by itself or ask the person.
+pub fn judge(repo: bp.repo.Repo, n: u32, a: cmd.args.Args) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("issues.judge.judge")
+}
+
+pub fn with_quote(brief: str, issue: [bp.json.Field]) -> str { bp.todo("issues.judge.with_quote") }
+
+/// A brief given to an item (`later --brief-file`, `--start`): for an issue's item, the
+/// issue quoted at its end (read from GitHub now); any other's as it is.
+pub fn brief_for(repo: bp.repo.Repo, item: [bp.json.Field], brief: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("issues.judge.brief_for")
+}
+
+/// A yes from the person to an issue's item that has no brief: the coordinators hear
+/// that it needs one before it can start.
+pub fn yes_needs_brief(repo: bp.repo.Repo, item: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("issues.judge.yes_needs_brief")
+}

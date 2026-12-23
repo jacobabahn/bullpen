@@ -1,0 +1,38 @@
+/// `bullpen later`: the backlog, where ideas go before they're tasks (docs/backlog.md).
+/// The list itself is core's (bullpen_core::backlog); here are its command (adding,
+/// keep, drop, skip and the moves), who is
+/// calling (the person, a coordinator, or a worker, whose items ask for a yes), and
+/// the line `show` says about a task that came from it. The list's lines are in
+/// list.blood, making an item a task in start.blood.
+namespace cmd.backlog
+
+pub enum Caller {
+    Person
+    /// a coordinator, by ID
+    Coordinator { id: str }
+    /// a task's worker (or reviewer), by its task
+    Worker { task: Vec<bp.json.Field> }
+}
+
+/// Who is calling: the task --from names, else the pane this runs in (a worker's or
+/// reviewer's, a coordinator's), else the person.
+pub fn caller(repo: bp.repo.Repo, from: Option<str>) -> Caller needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("backlog.caller")
+}
+
+/// `later`: add an idea to the backlog, list it, or change an item.
+pub fn cmd_later(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("backlog.cmd_later") }
+
+/// A brief file's text, which mustn't be empty.
+pub fn brief_text_of(f: str) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("backlog.brief_text_of") }
+
+/// Write an item's brief to briefs/<ID>.md; its file name there (the item's `brief`).
+pub fn write_brief(repo: bp.repo.Repo, id: str, text: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("backlog.write_brief")
+}
+
+/// Why a started (or dropped) item can't be changed.
+pub fn not_open(item: [bp.json.Field]) -> str { bp.todo("backlog.not_open") }
+
+/// For `show`: where a task came from, if the backlog: "     from: the backlog (L7), started by c3".
+pub fn from_line(t: [bp.json.Field]) -> Option<str> { bp.todo("backlog.from_line") }

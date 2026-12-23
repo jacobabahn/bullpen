@@ -1,0 +1,13 @@
+/// `bullpen acp`: bullpen's agents in T3 Code, over the Agent Client Protocol
+/// (docs/acp.md; the design is docs/prd/acp.md). T3 runs it as a Local ACP provider, and
+/// its sessions are bullpen's agents, which keep running in Rex: T3 only shows them. The
+/// server (server.blood) answers T3 over stdio; the mirror (mirror.blood) starts a T3 run for
+/// each turn an agent takes, each review round and each time a task becomes ready, which
+/// asks the person what to do with it (ready.blood). What the person types in a thread goes
+/// to the agent in Rex (typing.blood), and stopping a run there interrupts it. A rebuilt
+/// bullpen takes over a running `bullpen acp` between runs (reload.blood). `bullpen acp
+/// setup` prints the person's one-time provider setup, and with `--check` makes a thread
+/// on the provider to see that it answers.
+namespace cmd.acp
+
+pub fn cmd_acp(argv: Vec<str>) -> u8 needs { bp.Threads } fails { bp.Fail } { bp.todo("acp.cmd_acp") }

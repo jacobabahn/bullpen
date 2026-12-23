@@ -1,0 +1,93 @@
+/// What bullpen writes back to a GitHub issue (docs/issues.md, "What's written back"), as
+/// `issues_write` says: `labels` (the default) puts `bullpen: started` on an issue when its
+/// task starts and `bullpen: declined` on it when the person says no; `comments` adds a
+/// comment at each; `off` writes nothing. Unless off, an accepted issue's task closes it:
+/// `Closes #N` at the end of its PR (remote mode, `closes_line`), or after the push to the
+/// push remote (local mode, `close_fixed`, which `_push` calls; `close_after_push` is
+/// what a push job that dies first says). A task closed or dropped unmerged takes
+/// `bullpen: started` off again (`unstarted`, which the one close step calls). A task
+/// made from an issue records the issue's number and repository (`issue`), and its
+/// writes go there.
+///
+/// The labels made are noted in `issue-labels`, by repository and label, and one is
+/// forgotten when gh says it isn't there (deleted on GitHub), so the next write makes it.
+///
+/// Every write goes through `gh_write`: always with `-R`, never with a prompt, and not at
+/// all while issues are off or `issues_write` is off. What it writes is bullpen's fixed
+/// words, the task's ID, the commit and the person's own reason for a no: never a name,
+/// a brief, a diff or anything an agent wrote. A write that fails is one news line.
+namespace cmd.issues.write
+
+pub const STARTED: str = "bullpen: started"
+pub const DECLINED: str = "bullpen: declined"
+
+pub fn writes(repo: bp.repo.Repo) -> bool { bp.todo("issues.write.writes") }
+
+/// What bullpen will write to the repository's issues, said once when issues come on
+/// (`config --issues on`), with how to turn it off.
+pub fn what_it_writes(repo: bp.repo.Repo) -> str needs { bp.Sys } { bp.todo("issues.write.what_it_writes") }
+
+/// What a task made from an issue's item records of the issue (`issue: {number, repo}`),
+/// so every later write goes to the issue it started from, whatever `issues_repo` says
+/// by then. repo is "" when no repository could be told then.
+pub fn for_task(repo: bp.repo.Repo, item: [bp.json.Field]) -> Option<bp.json.Value> needs { bp.Sys } {
+    bp.todo("issues.write.for_task")
+}
+
+/// The issue a task was made from.
+pub struct Issue {
+    pub number: i64
+    /// Its repository, or why there is none.
+    pub slug: Result<str, str>
+}
+
+/// The issue a task was made from, as the task recorded it.
+pub fn issue_of(t: [bp.json.Field]) -> Option<Issue> { bp.todo("issues.write.issue_of") }
+
+/// The task's worker started: `bullpen: started` on its issue (and `bullpen: declined`
+/// off, from an earlier no), and with comments, "Being worked on as BP-3.". Once a task.
+pub fn started(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("issues.write.started")
+}
+
+/// The person said no to an issue's item (`later L --drop`, through `decided`):
+/// `bullpen: declined` on the issue, and with comments, a comment with their reason if
+/// they gave one.
+pub fn declined(repo: bp.repo.Repo, item: [bp.json.Field], why: Option<str>) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("issues.write.declined")
+}
+
+/// The task closed or was dropped without merging (close.blood's `close` calls this, before
+/// the pane it may run in is closed): its issue stays open, and loses `bullpen: started`
+/// (if bullpen put it there).
+pub fn unstarted(repo: bp.repo.Repo, t: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("issues.write.unstarted")
+}
+
+/// Remote mode: the line a task's PR body ends with, so that GitHub closes its issue at
+/// the merge (`Closes #12`, or `Closes owner/repo#12` when issues are read from another
+/// repository than origin's).
+pub fn closes_line(repo: bp.repo.Repo, t: [bp.json.Field]) -> Option<str> needs { bp.Sys } {
+    bp.todo("issues.write.closes_line")
+}
+
+/// Local mode, after an accept's merge and its push to the push remote (pushed: it
+/// went): close the task's issue with a comment naming the commit, or, not pushed, the
+/// task. A failed close is one news line; the accept stands.
+pub fn close_fixed(repo: bp.repo.Repo, t: [bp.json.Field], pushed: bool) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("issues.write.close_fixed")
+}
+
+/// Local mode: what an accept's push job (`_push --task`) does after the push, for its
+/// failure line, if it dies before it: ", then closing #12 on GitHub (if #12 is still
+/// open, `gh issue close 12 -R me/proj` closes it)". None when it closes nothing.
+pub fn close_after_push(repo: bp.repo.Repo, t: [bp.json.Field]) -> Option<str> {
+    bp.todo("issues.write.close_after_push")
+}
+
+/// `revert` of an accepted issue task: its issue stays closed (bullpen doesn't reopen
+/// it). Whoever ran the revert reads so, and the task's coordinator hears it, to ask the
+/// person.
+pub fn reverted(repo: bp.repo.Repo, t: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("issues.write.reverted")
+}

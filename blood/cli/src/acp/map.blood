@@ -1,0 +1,63 @@
+/// What bullpen keeps of T3's threads, in the repo's state folder (`t3.json`): for each
+/// agent with a thread (a task's ID, or a coordinator's), the T3 session `bullpen acp`
+/// bound to it (`session`), its thread (`thread`), and the cursor: the transcript T3 has
+/// seen and how far (`transcript`, `offset`), moved only forward, when a stream ends at a
+/// turn's end; a coordinator's handoff keeps the last KEPT it left (`cursors`, docs/acp.md).
+/// The mirror notes the turn it last sent (`sent`, the offset that turn
+/// starts at) and the last catch-up (`caught_up`, the offset it reached), so it sends each
+/// once. Several `bullpen acp` processes and mirror jobs write it at once: each change
+/// reads it again under `t3.lock` and sets only its own fields (ADR 0001). A mirror job
+/// holds its agent's own lock (`t3-ID.lock`) from reading its entry, through `t3`, to
+/// noting what it made or sent, so two jobs for one agent never both start a thread or
+/// send a turn; `t3.lock` is never held across `t3`, as the run `t3` starts takes it.
+/// An agent's lock file goes (`let_go`) once nothing can need it, and only while
+/// unheld: a job that took a lock whose file then went takes the new one instead.
+namespace cmd.acp.map
+
+pub fn path(repo: bp.repo.Repo) -> str { std.path.join(repo.dir, "t3.json") }
+
+pub fn hold(repo: bp.repo.Repo, id: str) -> Option<bp.lock.Held> needs { bp.Sys } { bp.todo("acp.map.hold") }
+
+pub fn let_go(repo: bp.repo.Repo, id: str) needs { bp.Sys } { bp.todo("acp.map.let_go") }
+
+pub fn locked(repo: bp.repo.Repo) -> Vec<str> needs { bp.Sys } { bp.todo("acp.map.locked") }
+
+pub fn agents(repo: bp.repo.Repo) -> Vec<bp.json.Field> needs { bp.Sys } { bp.todo("acp.map.agents") }
+
+pub fn entry(repo: bp.repo.Repo, id: str) -> Vec<bp.json.Field> needs { bp.Sys } { bp.todo("acp.map.entry") }
+
+pub fn by_session(repo: bp.repo.Repo, session: str) -> Option<str> needs { bp.Sys } { bp.todo("acp.map.by_session") }
+
+pub fn change(repo: bp.repo.Repo, id: str, f: |mut Vec<bp.json.Field>| -> ()) needs { bp.Sys } {
+    bp.todo("acp.map.change")
+}
+
+pub fn bind(repo: bp.repo.Repo, id: str, session: str) needs { bp.Sys } { bp.todo("acp.map.bind") }
+
+/// A transcript, and how far T3 has seen it.
+@derive(Eq)
+pub struct Kept {
+    pub path: str
+    pub offset: i64
+}
+
+@derive(Eq)
+pub struct Cursor {
+    pub transcript: str
+    pub offset: i64
+    pub kept: Vec<Kept>
+}
+
+pub fn Cursor.of(entry: [bp.json.Field]) -> Cursor { bp.todo("acp.map.Cursor.of") }
+
+pub fn Cursor.at(transcript: str, offset: i64) -> Cursor {
+    Cursor { transcript: transcript.clone(), offset, kept: [] }
+}
+
+pub fn Cursor.known(c: Cursor, transcript: str) -> Option<i64> { bp.todo("acp.map.Cursor.known") }
+
+pub fn Cursor.in_file(c: Cursor, transcript: str) -> i64 { Cursor.known(c, transcript) ?? 0 }
+
+pub fn advance(repo: bp.repo.Repo, id: str, to: Cursor) needs { bp.Sys } { bp.todo("acp.map.advance") }
+
+pub fn start_at(repo: bp.repo.Repo, id: str, to: Cursor) needs { bp.Sys } { bp.todo("acp.map.start_at") }

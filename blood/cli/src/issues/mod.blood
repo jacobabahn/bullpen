@@ -1,0 +1,59 @@
+/// GitHub issues, read into the backlog (docs/issues.md). `bullpen issues --now` asks gh
+/// for the repository's open issues once and compares them with `issues.json` (`sync`): one not
+/// seen before becomes a backlog item that asks for a yes, an undecided one that was
+/// edited is read again, a closed one's item is done. `bullpen issues` lists what's
+/// recorded, and `bullpen issue N` (view.blood) prints one for reading. The coordinator
+/// judges each (`issue N --score`, judge.blood): a trusted (trust.blood), clear, small,
+/// low-risk one goes on the list by itself, and the rest ask the person. A keep or drop
+/// of an issue's item is remembered (`decided`), so it is never asked again. What bullpen
+/// writes back to the issue (labels, comments, the close on accept) is write.blood.
+///
+/// The watcher reads them too, on a timer, and tells the coordinators of new ones in
+/// one news line (timer.blood).
+///
+/// An issue's text is whoever filed it's: only its title, clipped and without control
+/// characters (text.blood), its number and its author reach the backlog and the news.
+namespace cmd.issues
+
+/// Are issues on for the repo? Says so when not: every issues command does nothing then.
+pub fn on(repo: bp.repo.Repo) -> bool needs { bp.Sys } { bp.todo("issues.on") }
+
+/// `issues`: what's recorded of the repo's GitHub issues; --now reads them first.
+pub fn cmd_issues(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("issues.cmd_issues") }
+
+/// One thing a read changed: the line `issues --now` prints for it, and, for an issue
+/// not seen before, its number and what the news calls it (`#12 Title (author)`).
+pub struct Change {
+    pub line: str
+    pub new: Option<cmd.issues.text.New>
+    /// the item, when it asks for a yes now (new, edited or open again)
+    pub asks: Option<str>
+}
+
+pub struct Read {
+    pub slug: str
+    pub open: u64
+    pub changes: Vec<Change>
+}
+
+/// One read (`issues --now`, and the watcher's timer): ask gh for the repository's open
+/// issues and bring the records and the backlog up to date with them.
+pub fn read(repo: bp.repo.Repo) -> Read needs { bp.Sys } fails { bp.Fail } { bp.todo("issues.read") }
+
+/// What was said to an issue's item: a yes (`later --keep`, a start, a judgement's
+/// keep), or the person's no (`later --drop`), with their reason if they gave one.
+pub enum Decision {
+    Yes
+    No { why: Option<str> }
+}
+
+/// `later` kept, dropped or started item id: if it is an issue's, its record says so
+/// from now on, and the issue is never asked about again. A no is written back to the
+/// issue too (write.blood's `declined`).
+pub fn decided(repo: bp.repo.Repo, id: str, said: Decision) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("issues.decided")
+}
+
+/// An issue's item that a judgement took back off the list: its record is undecided
+/// again, so the issue asks the person.
+pub fn undecided(repo: bp.repo.Repo, id: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("issues.undecided") }

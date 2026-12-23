@@ -1,0 +1,26 @@
+/// `bullpen later L7 --start`: the item becomes a task (`add` with its title and brief,
+/// the task's `from` and `origin` saying where it came from) and its worker starts. The
+/// item records its task.
+namespace cmd.backlog.start
+
+/// Make item id a task, with brief as its brief (else the item's own), and start it.
+pub fn start(
+    repo: bp.repo.Repo,
+    id: str,
+    brief: Option<str>,
+    who: cmd.backlog.Caller,
+) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("backlog.start.start")
+}
+
+/// Make item id a task (todo), with brief as its brief (else the item's own), started_by
+/// on it and `add`'s flags given; its ID. The item records it.
+pub fn make_task(
+    repo: bp.repo.Repo,
+    id: str,
+    brief: Option<str>,
+    started_by: str,
+    flags: [str],
+) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("backlog.start.make_task")
+}
