@@ -6,4 +6,21 @@
 namespace cmd.settings_guard
 
 /// Fails, saying why, when this process may not write the global config.json.
-pub fn check_global_write() needs { bp.Sys } fails { bp.Fail } { bp.todo("settings_guard.check_global_write") }
+pub fn check_global_write() needs { bp.Sys } fails { bp.Fail } {
+    let path = bp.config.global_config_path()
+    if bp.paths.resolve(path) != bp.paths.resolve(bp.config.default_config_path()) { return }
+    let file = bp.paths.home_path(path)
+    if !cmd.persons.in_default_state() {
+        let state_shown = bp.paths.home_path(bp.paths.state())
+        let msg = "not changing $file: BULLPEN_STATE is $state_shown, so this bullpen is apart from the person's, "
+        msg.push("but the settings file is theirs. Set XDG_CONFIG_HOME to a folder of its own too (or, to change the ")
+        msg.push("person's settings, run it without BULLPEN_STATE)")
+        fail bp.said(msg)
+    }
+    let here = cmd.persons.agent_here()
+    if here is .Some(here_s) {
+        let msg = "not changing $file: $here_s, and those settings are the person's, for every repository. "
+        msg.push("To try settings out, set XDG_CONFIG_HOME, BULLPEN_STATE and BULLPEN_REX to a scratch folder's")
+        fail bp.said(msg)
+    }
+}
