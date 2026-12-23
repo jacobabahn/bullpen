@@ -1,0 +1,151 @@
+namespace board.app
+
+priv fn idea(id: str, state: str, brief: bool) -> board.model.Item {
+    board.model.Item { id: "$id", title: "Idea $id", state: "$state", by: "BP-9", brief }
+}
+
+/// A board on these tasks and three items whose bullpen, in `dir`, logs its arguments and says `out`.
+priv fn with_items(dir: str, move tasks: Vec<board.model.Task>, out: str) -> App needs { bp.Sys } fails { std.sys.IoError, bp.Fail } {
+    let a = board.app.testing.with_bullpen(dir, move tasks, "#!/bin/sh\necho \"$$*\" >> $dir/log\necho '$out'\n")?
+    a.later = [idea("L1", "kept", true), idea("L2", "asks", false), idea("L3", "kept", false)]
+    a.settle()
+    a
+}
+
+priv fn todo(id: str) -> board.model.Task { board.model.testing.task(id, "todo") }
+
+priv fn hit(mut a: App, keys: str) needs { bp.Sys } { board.app.testing.typed(mut a, keys) }
+
+priv fn at(a: App) -> str { board.app.testing.sel(a) }
+
+test "shift l expands the later group and folds it back" {
+    provide { bp.Testing } {
+        let a = board.app.testing.board_of([todo("BP-1"), todo("BP-2")])
+        a.settle()
+        hit(mut a, "L")
+        assert !a.later_open
+        assert a.msg.text == "The backlog is empty: `bullpen later \"...\"` adds an idea to it."
+        a.later = [idea("L1", "kept", true), idea("L2", "asks", false)]
+        hit(mut a, "L")
+        assert a.later_open
+        assert at(a) == "L1"
+        assert a.current_item() == .Some(0)
+        // no task is selected while an item is: the task keys do nothing to BP-1
+        assert a.current() is .None
+        hit(mut a, "d")
+        assert a.pending is .None
+        // j and k go on from the tasks into the items and back
+        hit(mut a, "j")
+        assert at(a) == "L2"
+        hit(mut a, "kk")
+        assert at(a) == "BP-2"
+        hit(mut a, "j")
+        // folded, the selection goes back to the last task
+        hit(mut a, "L")
+        assert !a.later_open
+        assert at(a) == "BP-2"
+        // a selection left on an item's ID while folded isn't an item
+        a.sel = .Some("L1")
+        assert a.current_item() is .None
+        a.settle()
+        assert at(a) == "BP-1"
+    }
+}
+
+test "y keeps n drops and j k move the item with bullpen later" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let a = with_items(env.dir, [todo("BP-1")], "L2 is on the list: Idea L2")?
+        hit(mut a, "Lj")
+        assert at(a) == "L2"
+        hit(mut a, "y")
+        assert a.msg == done("L2 is on the list: Idea L2.")
+        hit(mut a, "JK")
+        // n asks first, as a task's drop does; any key but y keeps the item
+        hit(mut a, "n")
+        assert a.pending == .Some((.DropItem, "L2"))
+        hit(mut a, "n")
+        assert a.pending is .None
+        assert a.msg.text == "Cancelled."
+        assert board.app.testing.calls(env.dir) == ["later L2 --keep", "later L2 --down", "later L2 --up"]
+        // y drops it, and the selection goes on to the next item
+        hit(mut a, "ny")
+        assert at(a) == "L3"
+        assert board.app.testing.calls(env.dir) == ["later L2 --keep", "later L2 --down", "later L2 --up", "later L2 --drop"]
+        // the last item dropped: the one before it
+        hit(mut a, "ny")
+        assert at(a) == "L2"
+    }
+}
+
+test "the group folds again once the backlog is empty" {
+    provide { bp.Testing } {
+        // the test board has no state folder: a reload finds the backlog empty
+        let a = board.app.testing.board_of([])
+        a.later = [idea("L1", "kept", true)]
+        hit(mut a, "Ln")
+        assert a.later_open && a.pending is .Some(_)
+        a.reload()
+        assert !a.later_open // the next item added shows as the folded line
+        assert a.pending is .None // no drop is asked about an item that has gone
+    }
+}
+
+test "a failed change says why" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let why = "L1 is a task already (BP-4): see to it there"
+        let a = board.app.testing.with_bullpen(env.dir, [], "#!/bin/sh\necho 'bullpen: $why' >&2\nexit 1\n")?
+        a.later = [idea("L1", "kept", true)]
+        hit(mut a, "Lny")
+        assert a.msg == failed(why)
+        assert at(a) == "L1" // it stays on the item
+    }
+}
+
+test "s starts an item with a brief in the background" {
+    provide { bp.Testing } {
+        let a = board.app.testing.board_of([todo("BP-1")])
+        a.later = [idea("L1", "kept", true)]
+        hit(mut a, "Ls")
+        assert a.job("L1") == .Some(.StartItem)
+        assert a.asks[0].args == ["later", "L1", "--start"]
+        a.done("L1", .StartItem, true, "L1 is BP-7 now, started in /w/BP-7 (branch b, pane 3)")
+        assert at(a) == "BP-7"
+        assert a.msg == done("Started L1: it's BP-7 now.")
+        assert a.running.is_empty()
+        a.done("L1", .StartItem, false, "L1 is BP-7 now, but it didn't start: no session")
+        assert a.msg == failed("L1 is BP-7 now, but it didn't start: no session")
+    }
+}
+
+test "s on an item with no brief asks the coordinator for one" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let a = with_items(env.dir, [], "ok")?
+        a.me = .Some("c2")
+        hit(mut a, "Ljs")
+        assert a.running.is_empty()
+        let said = board.app.testing.calls(env.dir)
+        assert said.len() == 2
+        assert said[0].starts_with("say --coordinator c2 Please write a brief for L2 from the backlog (\"Idea L2\")")
+        assert said[0].ends_with("`bullpen later L2 --start --brief-file FILE`.")
+        assert said[1] == "go"
+        assert a.msg == done("Asked the coordinator to write L2's brief and start it.")
+    }
+}
+
+test "enter shows the item in full" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let a = with_items(env.dir, [], "L1  Idea L1")?
+        hit(mut a, "L")
+        board.app.testing.key(mut a, .Enter)
+        assert a.mode is .Overlay { title, lines, peek } && title == "L1  Idea L1" && lines == ["L1  Idea L1"] && peek is .None
+        assert board.app.testing.calls(env.dir) == ["later L1"]
+    }
+}

@@ -1,0 +1,124 @@
+namespace board.model
+
+/// A repository's state under `state`: its checkout (made unless gone) and tasks of these statuses.
+priv fn top_repo(state: str, name: str, gone: bool, statuses: [str]) -> str needs { bp.Sys } fails { std.sys.IoError } {
+    let root = "$state/checkouts/$name"
+    if !gone { std.sys.Fs.make_dir_all(root)? }
+    let dir = "$state/repos/$name"
+    std.sys.Fs.make_dir_all("$dir/tasks")?
+    std.sys.write_text("$dir/config.json", "{\"root\": \"$root\"}")?
+    for i in 0..statuses.len() {
+        let id = "BP-${i + 1}"
+        std.sys.write_text("$dir/tasks/$id.json", "{\"id\": \"$id\", \"status\": \"${statuses[i]}\"}")?
+    }
+    dir
+}
+
+priv fn counted(name: str, needs_n: u64, ready: u64) -> RepoCount { RepoCount { name: "$name", needs: needs_n, ready } }
+
+test "the other repos are counted without this one" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let st = env.state()
+        let me = top_repo(st, "proj", false, ["needs", "ready"])?
+        let _ = top_repo(st, "shop", false, ["needs", "stopped", "ready", "finished", "working", "triage"])?
+        let _ = top_repo(st, "quiet", false, ["working", "todo", "done"])? // nothing for you: left out
+        let _ = top_repo(st, "gone", true, ["needs"])? // its checkout is gone: left out
+        let _ = top_repo(st, "web", false, ["ready"])?
+        let o = OtherRepos.new()
+        o.look(me)
+        assert o.counts == [counted("shop", 2, 2), counted("web", 0, 1)]
+        // a task changes: the next look sees it
+        std.sys.write_text("$st/repos/web/tasks/BP-2.json", r#"{"id": "BP-2", "status": "needs"}"#)?
+        o.look(me)
+        assert o.counts[1] == counted("web", 1, 1)
+        // refresh looks at most every OTHERS_EVERY
+        std.sys.Fs.remove_tree("$st/repos/web")?
+        o.refresh(me)
+        o.refresh(me)
+        assert o.counts.len() == 1
+        std.sys.Fs.remove_tree("$st/repos/shop")?
+        o.refresh(me)
+        assert o.counts.len() == 1
+    }
+}
+
+/// The top line's right as text: the other repos, and this one's counts.
+priv fn tr(needs_n: u64, ready: u64, others: [RepoCount], room: u64) -> (str, str) {
+    let t = top_right(needs_n, ready, others, room)
+    let counts = ""
+    for i in 0..t.counts.len() {
+        if i > 0 { counts.push(t.sep) }
+        counts.push(t.counts[i].0)
+    }
+    ("${t.others}", counts)
+}
+
+test "the other repos shrink to marks when the words dont fit" {
+    let counts: Vec<RepoCount> = [counted("shop", 1, 2), counted("web", 0, 1)]
+    assert others_said(counts, true) == "shop: 1 needs you, 2 ready · web: 1 ready"
+    assert others_said(counts, false) == "shop ●1 ✔2 · web ✔1"
+    assert tr(0, 0, counts, 80).0 == "shop: 1 needs you, 2 ready · web: 1 ready"
+    assert tr(0, 0, counts, 30).0 == "shop ●1 ✔2 · web ✔1"
+    assert width(tr(0, 0, counts, 13).0) == 10
+    assert tr(0, 0, counts, 10).0 == "" // under 8 columns: left out
+}
+
+/// The texts of a repository's counts.
+priv fn parts(needs_n: u64, ready: u64, words: bool) -> Vec<str> { ["${p.0}" for p in act_parts(needs_n, ready, words)] }
+
+test "the top line counts what you act on in words when they fit" {
+    assert parts(2, 3, true) == ["2 need you", "3 ready"]
+    assert parts(1, 0, true) == ["1 needs you"]
+    assert parts(2, 3, false) == ["●2", "✔3"]
+    assert parts(0, 0, true).is_empty()
+    // "2 need you · 3 ready" is 20 wide, "●2 ✔3" 5, each with 2 columns before it
+    assert tr(2, 3, [], 22) == ("", "2 need you · 3 ready")
+    assert tr(2, 3, [], 21) == ("", "●2 ✔3")
+    assert tr(2, 3, [], 7) == ("", "●2 ✔3")
+    assert tr(2, 3, [], 6) == ("", "●2") // then only what needs you
+    assert top_right(2, 3, [], 7).whole && !top_right(2, 3, [], 6).whole
+    assert tr(2, 3, [], 3) == ("", "")
+    assert tr(0, 3, [], 4) == ("", "✔3")
+    assert tr(0, 3, [], 3) == ("", "")
+    assert top_right(0, 0, [], 0).whole
+    let all = ["needs", "stopped", "ready", "finished", "working", "todo", "triage", "review"]
+    let ts: Vec<Task> = [board.model.testing.task("BP-1", s) for s in all]
+    assert acts(ts, board_groups(ts, false)) == (2, 2)
+}
+
+test "the other repos get the room before this ones counts" {
+    let shop: Vec<RepoCount> = [counted("shop", 1, 0)]
+    // "shop: 1 needs you" is 17 wide and " · " before it: 20
+    assert tr(2, 3, shop, 42) == ("shop: 1 needs you", "2 need you · 3 ready")
+    assert tr(2, 3, shop, 41) == ("shop: 1 needs you", "●2 ✔3")
+    assert tr(2, 3, shop, 27) == ("shop: 1 needs you", "●2 ✔3")
+    // then the other repos shrink to marks
+    assert tr(2, 3, shop, 26) == ("shop ●1", "●2 ✔3")
+    // their marks and this one's words, when their words are what's long
+    let two: Vec<RepoCount> = [counted("shop", 2, 4), counted("web", 0, 1)]
+    assert tr(2, 3, two, 44) == ("shop ●2 ✔4 · web ✔1", "2 need you · 3 ready")
+    // then cut, never under 8 columns, and this one's marks stay
+    let long: Vec<RepoCount> = [counted("jj-evolved-sandbox", 1, 2)]
+    assert tr(2, 3, long, 20) == ("jj-evolve…", "●2 ✔3")
+    assert !top_right(2, 3, long, 20).whole
+    // without room for both, the other repos' marks stay whole and this one's counts go
+    let jj: Vec<RepoCount> = [counted("jj-evolved", 0, 1)]
+    assert tr(1, 1, jj, 16) == ("jj-evolved ✔1", "")
+    assert !top_right(1, 1, jj, 16).whole
+    // and with no room for even those, this one's counts come back
+    assert tr(1, 1, jj, 15) == ("", "●1 ✔1")
+    assert top_right(1, 1, jj, 23).whole
+}
+
+test "the top line counts in the order of the groups" {
+    // what the top line counts, in the order the board lists their groups
+    let groups: Vec<str> = []
+    for i in 0..bp.words.BOARD_GROUPS.len() { for st in bp.words.BOARD_GROUPS[i].1 { groups.push("$st") } }
+    let counted: Vec<str> = ["${p.1}" for p in act_parts(1, 1, true)]
+    assert counted == ["needs", "ready"]
+    let needs_at = groups.find_index({ g => g == "needs" })
+    let ready_at = groups.find_index({ g => g == "ready" })
+    assert needs_at is .Some(a) && ready_at is .Some(b) && a < b
+}

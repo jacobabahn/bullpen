@@ -1,0 +1,79 @@
+namespace board.ui.testing
+
+test "a peek says which keys act from it and q asks on the key row" {
+    provide { bp.Testing } {
+        let a = app([ready("BP-1")], 0, .Grouped)
+        a.mode = .Overlay { title: "BP-1  Fix it", lines: ["$$ cargo test"], peek: .Some("BP-1") }
+        let s = screen(mut a, 42, 12)
+        assert row(s, 0) == " live · t tell  ⏎ open  esc returns"
+        let s = screen(mut a, 80, 12)
+        assert row(s, 0) == " live · t tell  ⏎ open  i answer  a accept  v diff  esc returns"
+        let s = screen(mut a, 24, 12)
+        assert row(s, 0) == " live · esc returns"
+
+        a.mode = .Quit
+        let s = screen(mut a, 42, 12)
+        assert row(s, 0) == " y quits the board   any other key stays"
+        let s = screen(mut a, 30, 12)
+        assert row(s, 0) == " y quits   n stays"
+    }
+}
+
+test "i on a question shows all of it above the answer" {
+    provide { bp.Testing } {
+        let a = app([asking("BP-31")], 1, .Grouped)
+        a.mode = .Tell { id: "BP-31", text: board.edit.LineEdit.of("Postgres"), reply: true }
+        let f = drawn(mut a, 42, 16)
+        let s = rows(f)
+        assert s[..] == [
+            " BP-31  Architecture round 2: review",
+            "",
+            " Pick: candidate 4 (one rule for who sees",
+            " to a task), 3 (reviews that ask before",
+            " they block), or both. 4 changes how",
+            " triage works for every coordinator; 3",
+            " only touches the reviewer's prompt and",
+            " is easy to undo.",
+            "",
+            "",
+            "",
+            "",
+            "",
+            " Answer: Postgres",
+            " ⏎ sends · esc returns",
+            "",
+        ]
+        // the question at normal weight, the cursor after what's typed
+        assert !on(f, 1, 2, board.screen.DIM)
+        assert f.cursor == .Some((17, 13))
+
+        // too short for all of it: cut with " …", the answer line kept
+        let s = screen(mut a, 42, 8)
+        assert s[2..] == [
+            " Pick: candidate 4 (one rule for who sees",
+            " to a task), 3 (reviews that ask before …",
+            "",
+            " Answer: Postgres",
+            " ⏎ sends · esc returns",
+            "",
+        ]
+
+        // a tell is still the one line at the bottom of the board
+        a.mode = .Tell { id: "BP-31", text: board.edit.LineEdit.of("hi"), reply: false }
+        assert row(screen(mut a, 42, 16), 1) == " Tell BP-31: hi"
+    }
+}
+
+test "a peek that cant read the screen says why and isnt live" {
+    provide { bp.Testing } {
+        let a = app([ready("BP-3")], 0, .Grouped)
+        a.mode = .Overlay { title: "BP-3  Fix it", lines: ["BP-3's agent isn't running."], peek: .Some("BP-3") }
+        a.peek_failed = true
+        let s = screen(mut a, 42, 12)
+        assert s[2] == " BP-3's agent isn't running."
+        assert row(s, 0) == " t tell  ⏎ open  i answer  esc returns"
+        a.peek_failed = false
+        let s = screen(mut a, 42, 12)
+        assert row(s, 0).starts_with(" live · ")
+    }
+}

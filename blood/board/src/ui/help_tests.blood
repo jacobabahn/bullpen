@@ -1,0 +1,45 @@
+namespace board.ui.testing
+
+test "the help fits a narrow board and scrolls to its end" {
+    provide { bp.Testing } {
+        let a = app([ready("BP-1")], 1, .Grouped)
+        a.mode = .Help { top: 0 }
+        let s = screen(mut a, 42, 24)
+        assert s[..6] == [
+            " Board keys",
+            "",
+            " Moving",
+            "   j k   select a task (↑ ↓ too)",
+            "   PgDn  a page down (ctrl+d: half)",
+            "   PgUp  a page up (ctrl+u: half)",
+        ]
+        // one short line per key: nothing is cut or wrapped at 42 columns
+        assert !(s.any { r => r.ends_with("…") })
+        assert (s.all { r => !r.starts_with("        ") })
+        assert row(s, 2).ends_with("↓")
+        assert row(s, 1) == " j k space scroll · esc returns"
+        assert row(s, 0) == ""
+
+        // scrolled past the end, it stops at the last line: the marks' legend
+        a.mode = .Help { top: 999 }
+        let s = screen(mut a, 42, 24)
+        let top = if a.mode is .Help { top: t } { t } else { 0 }
+        assert top < 999 && top > 0
+        assert s[1].ends_with("↑")
+        assert row(s, 2) == "   ◇     an idea on the list"
+        for line in ["   ▌     needs you; red: stopped", "   ◌↻    came from the backlog", "   ↳2    its worker's sub-agents running,", "   ●     needs you", "   ✔     ready to accept", "   ◜ ◐   in review (it turns)", "   ·     accepted"] {
+            assert (s.any { r => r == line })
+        }
+
+        // narrower, a long line wraps under its own text
+        a.mode = .Help { top: 0 }
+        let s = screen(mut a, 30, 24)
+        let i = s.find_index({ r => r.starts_with("   ⏎") }) ?? 0
+        assert s[i..i + 2] == ["   ⏎     open its pane, or", "         its reviewer's"]
+
+        // tall enough for all of it: no scrolling to offer
+        let s = screen(mut a, 42, 80)
+        assert row(s, 1) == " any key returns"
+        assert !(s.any { r => r.ends_with("↓") || r.ends_with("↑") })
+    }
+}

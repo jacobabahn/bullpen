@@ -198,7 +198,7 @@ priv const SELECT_FOR: i64 = 30_000_000_000
 /// Select the task `bullpen go <id> --board` asked this board to (the picker does,
 /// for a task with no pane): select/<this board's coordinator> holds its ID. One
 /// older than 30 seconds is left over (no board read it then) and is dropped.
-priv fn App.take_select(mut a: App) needs { bp.Sys } {
+pub fn App.take_select(mut a: App) needs { bp.Sys } {
     let path = std.path.join(std.path.join(a.dir, "select"), a.me ?? "board")
     let read: Option<str> = try { bp.files.read(path)? } catch { _ => .None }
     let text = read ?? { return }

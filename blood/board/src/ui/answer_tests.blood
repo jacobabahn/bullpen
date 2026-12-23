@@ -1,0 +1,171 @@
+namespace board.ui.testing
+
+const SCREEN: [str; 14] = [
+    "● Running the board's tests",
+    "  ⎿ 335 passed",
+    "",
+    "────────────────────────────────────────",
+    " \u{1b}[1mBash command\u{1b}[0m",
+    "",
+    "   cargo test -p bullpen-board",
+    "   Run the board's tests",
+    "⚠ Runs a build script",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    " Do you want to proceed?",
+    " ❯ 1. Yes",
+    "   2. Yes, and don't ask again for cargo test commands",
+    "   3. No, and tell Claude what to do differently",
+]
+
+priv fn prompt(who: str, screen: [str], question: str) -> board.model.Prompt {
+    let p = board.app.testing.prompt([
+        ("1", "Yes"), ("2", "Yes, and don't ask again for cargo test commands"),
+        ("3", "No, and tell Claude what to do differently"),
+    ])
+    p.who = "$who"
+    p.question = .Some("$question")
+    p.screen = ["$l" for l in screen]
+    p
+}
+
+priv fn answering(p: Option<board.model.Prompt>) -> board.app.App needs { bp.Sys } {
+    let a = app([ready("BP-1")], 1, .Grouped)
+    a.mode = .Answer { id: "BP-1", title: "Fix it", prompt: p.clone(), picked: [] }
+    a
+}
+
+test "a permission prompt is its card the command a band and its warning a red band under it" {
+    provide { bp.Testing } {
+        let a = answering(.Some(prompt("worker", SCREEN, "Do you want to proceed?")))
+        let f = drawn(mut a, 44, 20)
+        let s = rows(f)
+        assert s[..] == [
+            " ● BP-1 needs your answer · Bash command",
+            "   Fix it",
+            "",
+            " ● Running the board's tests",
+            "   ⎿ 335 passed",
+            "",
+            "",
+            "",
+            "",
+            "",
+            " $$ cargo test -p bullpen-board",
+            "   Run the board's tests",
+            " ⚠ Runs a build script",
+            "",
+            " Do you want to proceed?",
+            " 1  Yes",
+            " 2  Yes, and don't ask again for cargo tes…",
+            " 3  No, and tell Claude what to do differe…",
+            " live · ⏎ opens its pane · esc returns",
+            "",
+        ]
+        // the dot amber; the band across the board on the tint, its $$ dim; the warning red,
+        // reversed: a red band, whatever the theme
+        assert f.buf.cell(1, 0).fg == .Yellow
+        for x in [0u16, 2, 20, 42] {
+            assert f.buf.cell(x, 10).bg == board.ui.TINT && f.buf.cell(x, 11).bg == board.ui.TINT
+            assert f.buf.cell(x, 12).fg == .Red
+            assert on(f, x, 12, board.screen.REVERSED)
+        }
+        assert on(f, 1, 10, board.screen.DIM)
+        // the question bold; an option's key bold, a "No" dim
+        assert on(f, 1, 14, board.screen.BOLD)
+        assert on(f, 1, 15, board.screen.BOLD) && !on(f, 4, 15, board.screen.DIM)
+        assert on(f, 4, 17, board.screen.DIM)
+    }
+}
+
+test "another kind has no dollar and no warning no red band" {
+    provide { bp.Testing } {
+        let screen = ["────────", " Edit file", "   src/a.rs", " Do you want to make this edit?", " ❯ 1. Yes"]
+        let a = answering(.Some(prompt("reviewer", screen, "Do you want to make this edit?")))
+        let f = drawn(mut a, 44, 12)
+        let s = rows(f)
+        assert s[0] == " ● BP-1's reviewer needs your answer · Edi…"
+        let band = at(s, "src/a.rs")
+        assert s[band] == "   src/a.rs"
+        for y in 0u16..12 { assert !on(f, 1, y, board.screen.REVERSED) }
+        assert s[band + 1] == ""
+    }
+}
+
+test "a short pane drops the screen first and keeps the card" {
+    provide { bp.Testing } {
+        let a = answering(.Some(prompt("worker", SCREEN, "Do you want to proceed?")))
+        let s = screen(mut a, 44, 13)
+        assert !(s.any { l => l.contains("Running") })
+        assert s[3] == " $$ cargo test -p bullpen-board"
+        assert s[10] == " 3  No, and tell Claude what to do differe…"
+        assert s[11] == " live · ⏎ opens its pane · esc returns"
+        // too short for the whole card: the bands lose rows (what it's for, then the
+        // command's), the warning stays, and so do the question and every option
+        let s = screen(mut a, 44, 12)
+        assert s[2..11] == [
+            "",
+            " $$ cargo test -p bullpen-board",
+            " ⚠ Runs a build script",
+            "",
+            " Do you want to proceed?",
+            " 1  Yes",
+            " 2  Yes, and don't ask again for cargo tes…",
+            " 3  No, and tell Claude what to do differe…",
+            " live · ⏎ opens its pane · esc returns",
+        ]
+        let s = screen(mut a, 44, 10)
+        assert s[4..10] == [
+            " Do you want to proceed?",
+            " 1  Yes",
+            " 2  Yes, and don't ask again for cargo tes…",
+            " 3  No, and tell Claude what to do differe…",
+            " live · ⏎ opens its pane · esc returns",
+            "",
+        ]
+        let s = screen(mut a, 44, 8)
+        assert s[3..7] == [" 1  Yes", " 2  Yes, and don't ask again for cargo tes…", " 3  No, and tell Claude what to do differe…", " live · ⏎ opens its pane · esc returns"]
+    }
+}
+
+test "a question not on its screen shows the screen then the question" {
+    provide { bp.Testing } {
+        let a = answering(.Some(prompt("worker", ["line 1", "line 2"], "Go on?")))
+        let s = screen(mut a, 44, 14)
+        assert s[0] == " ● BP-1 needs your answer"
+        assert s[3..5] == [" line 1", " line 2"]
+        assert s[8..12] == [" Go on?", " 1  Yes", " 2  Yes, and don't ask again for cargo tes…", " 3  No, and tell Claude what to do differe…"]
+    }
+}
+
+test "while its read and with no prompt it says so" {
+    provide { bp.Testing } {
+        let a = answering(.None)
+        let s = screen(mut a, 44, 10)
+        assert s[7] == " Reading its screen…"
+        let p = prompt("worker", ["line 9"], "x")
+        p.question = .None
+        p.options = []
+        let a = answering(.Some(p))
+        let s = screen(mut a, 44, 10)
+        assert s[3] == " line 9" && s[7] == " No prompt to answer on its screen now."
+    }
+}
+
+test "a prompt of several answers marks each option and says how to check and send" {
+    provide { bp.Testing } {
+        let p = prompt("worker", ["line 1"], "Which may it do?")
+        p.options = [("1", "Read files"), ("2", "Run commands"), ("3", "Browse the web")]
+        p.several = true
+        p.checked = ["1"]
+        let a = answering(.None)
+        a.mode = .Answer { id: "BP-1", title: "Fix it", prompt: .Some(p), picked: ["3"] }
+        let s = screen(mut a, 80, 10)
+        assert s[4..9] == [
+            " Which may it do?",
+            " 1  [ ] Read files",
+            " 2  [ ] Run commands",
+            " 3  [x] Browse the web",
+            " live · a key checks or unchecks · s sends · ⏎ opens its pane · esc returns",
+        ]
+    }
+}

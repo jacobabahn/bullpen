@@ -37,3 +37,38 @@ pub fn program(path: str, text: str) needs { bp.Sys } fails { std.sys.IoError, b
     std.sys.write_text(path, text)?
     let _ = bp.proc.run(["chmod", "755", "$path"], true)?
 }
+
+/// Press ctrl and a letter; whether the board goes on.
+pub fn ctrl(mut a: board.app.App, c: u32) -> bool needs { bp.Sys } { a.key(board.keys.Key { code: .Char(c), mods: board.keys.CONTROL }) }
+
+/// Type a text, a key a character.
+pub fn typed(mut a: board.app.App, text: str) needs { bp.Sys } { for c: u32 in text.chars() { press(mut a, c) } }
+
+/// The task selected; "" when none is.
+pub fn sel(a: board.app.App) -> str { if a.sel is .Some(id) { id.clone() } else { "" } }
+
+/// A board on these tasks whose bullpen, in `dir`, is this script.
+pub fn with_bullpen(dir: str, move tasks: Vec<board.model.Task>, script: str) -> board.app.App
+    needs { bp.Sys } fails { std.sys.IoError, bp.Fail }
+{
+    program("$dir/bullpen", script)?
+    let a = board_of(move tasks)
+    a.bullpen = "$dir/bullpen"
+    a.root = "$dir"
+    a.settle()
+    a
+}
+
+/// A bullpen's script that logs its arguments, says the tour's state is `state` to
+/// `tour --show --json`, and answers `tour --pane` as the real one does.
+pub fn fake(dir: str, state: str) -> str {
+    let tour = "{\"id\": \"'$$2'\", \"state\": \"$state\", \"why\": null, \"steps\": []}"
+    let cases = "*--show*) echo '$tour' ;;\n*--new*) echo \"writing a tour of $$2: it opens when it's done\" ;;\n*) echo \"opened $$2's tour\" ;;"
+    "#!/bin/sh\necho \"$$*\" >> $dir/log\ncase \"$$*\" in\n$cases\nesac\n"
+}
+
+/// The commands a fake bullpen in `dir` was run as.
+pub fn calls(dir: str) -> Vec<str> needs { bp.Sys } {
+    let log: str = try { std.sys.Fs.read_text("$dir/log")? } catch { _ => "" }
+    ["$l" for l in bp.rs.lines(log)]
+}

@@ -1,0 +1,152 @@
+namespace board.ui.testing
+
+test "the last row is left for rexs capsules" {
+    provide { bp.Testing } {
+        let a = app([ready("BP-1")], 1, .Grouped)
+        let s = screen(mut a, 46, 12)
+        assert row(s, 0) == ""
+        assert row(s, 1).starts_with(" a accept  g tour  d drop")
+        assert row(s, 1).ends_with("? keys")
+
+        a.msg = board.app.done("Accepted BP-1")
+        let s = screen(mut a, 40, 12)
+        assert row(s, 2) == " Accepted BP-1"
+        assert row(s, 0) == ""
+
+        a.pending = .Some((.Drop, "BP-1"))
+        let s = screen(mut a, 40, 12)
+        assert row(s, 1) == " y drop   any other key cancels"
+        assert row(s, 0) == ""
+
+        a.pending = .None
+        a.mode = .Tell { id: "BP-1", text: board.edit.LineEdit.of("hi"), reply: false }
+        let s = screen(mut a, 40, 12)
+        assert row(s, 1) == " Tell BP-1: hi"
+        assert row(s, 0) == ""
+
+        a.mode = .Overlay { title: "Keys", lines: ["one"], peek: .None }
+        let s = screen(mut a, 40, 12)
+        assert row(s, 1) == " any key returns"
+        assert row(s, 0) == ""
+    }
+}
+
+test "the working and review marks turn five times a second and a command spinner fast" {
+    provide { bp.Testing } {
+        let working = ready("BP-1").with(json(r#"{"status": "working"}"#))
+        let review = ready("BP-2").with(json(r#"{"status": "review"}"#))
+        let a = app([working, review.clone(), ready("BP-3")], 0, .Grouped)
+        // the same frame through the first fifth of a second, the next one after it
+        assert marks(mut a, 0) == marks(mut a, 150)
+        let first = marks(mut a, 0)
+        let later = marks(mut a, 250)
+        assert first.0 != later.0
+        assert first.1 != later.1
+        // a command's spinner is feedback: it moves every tenth of a second
+        assert board.ui.frame_index(0, 8, board.ui.SPINNER_MS) != board.ui.frame_index(150, 8, board.ui.SPINNER_MS)
+        // the board redraws often enough to show every frame of the marks
+        a.tasks = [review]
+        assert a.tick() * 2 <= board.ui.MARK_MS
+    }
+}
+
+/// The marks of BP-1 and BP-2 this long after the board started.
+priv fn marks(mut a: board.app.App, ms: u64) -> (str, str) needs { bp.Sys } {
+    a.started = board.clock.ms() - ms
+    let f = drawn(mut a, 42, 24)
+    let s = rows(f)
+    (f.buf.symbol(1, at(s, "BP-1").to_u16()), f.buf.symbol(1, at(s, "BP-2").to_u16()))
+}
+
+/// Nine tasks in the compact layout, over a gap.
+priv fn compact(gap: u64) -> Vec<str> needs { bp.Sys } {
+    let tasks: Vec<board.model.Task> = [ready("BP-$i") for i in 1..=9]
+    let a = app(move tasks, gap, .Compact)
+    screen(mut a, 40, 16)
+}
+
+test "a gap of none is the old layout" {
+    provide { bp.Testing } {
+        let a = app([ready("BP-1")], 0, .Grouped)
+        a.msg = board.app.done("Accepted BP-1")
+        let s = screen(mut a, 46, 12)
+        assert row(s, 1) == " Accepted BP-1"
+        assert row(s, 0).starts_with(" a accept  g tour  d drop")
+        assert row(s, 0).ends_with("? keys")
+    }
+}
+
+test "the compact panel and scroll mark move up too" {
+    provide { bp.Testing } {
+        let old = compact(0)
+        let new = compact(1)
+        // everything from the top down is the same; the bottom rows move up by one
+        assert row(new, 0) == ""
+        for k in 0..8 {
+            assert row(new, k + 1) == row(old, k)
+        }
+        assert row(new, 7).starts_with(" ─")
+        assert row(new, 8).ends_with("↓")
+        // and the list has one row fewer
+        assert new[..7] == old[..7]
+    }
+}
+
+test "a short board drops the gap before the keys" {
+    provide { bp.Testing } {
+        // grouped and short: header, blank, one row and the keys
+        for h in [5u16, 4, 2] {
+            let a = app([ready("BP-1")], 1, .Grouped)
+            let s = screen(mut a, 40, h)
+            assert row(s, 0).starts_with(" a accept")
+        }
+        let a = app([ready("BP-1")], 1, .Grouped)
+        let s = screen(mut a, 40, 6)
+        assert row(s, 0) == ""
+        assert row(s, 1).starts_with(" a accept")
+        assert s[2].contains("BP-1")
+    }
+}
+
+test "a short board gives the list its spare rows" {
+    provide { bp.Testing } {
+        let tasks: Vec<board.model.Task> = [asks("BP-1"), asks("BP-2"), ready("BP-3")]
+        let a = app(tasks.clone(), 1, .Grouped)
+        let s = screen(mut a, 42, 10)
+        // header, blank, seven list rows, the keys, the capsules' row
+        assert s[1..9] == [
+            "",
+            " Needs you  2",
+            "▌● BP-1  Task BP-1",
+            "▌  Asks: python3 or python?",
+            "▌● BP-2  Task BP-2",
+            "▌  Asks: python3 or python?",
+            "                                        ↓",
+            " ⏎ open  t tell  p peek            ? keys",
+        ]
+        assert row(s, 0) == ""
+        // the scroll mark is past the ages, and the list moves down under it
+        a.sel = .Some("BP-3")
+        let s = screen(mut a, 42, 10)
+        assert s[1].ends_with("↑") && s[3].contains("BP-3")
+
+        // a message takes the key row, and the list keeps its rows
+        a.sel = .None
+        a.msg = board.app.done("Accepted BP-0.")
+        let s = screen(mut a, 42, 10)
+        assert row(s, 1) == " Accepted BP-0."
+        assert s[7].ends_with("↓")
+        // a y/n question gets a row of its own above the keys
+        a.msg = board.app.Note {}
+        a.pending = .Some((.Drop, "BP-1"))
+        let s = screen(mut a, 42, 10)
+        assert row(s, 2) == " BP-1: Drop it?"
+        assert row(s, 1) == " y drop   any other key cancels"
+
+        // a tall board keeps its blank rows
+        let a = app(tasks, 1, .Grouped)
+        let s = screen(mut a, 42, 12)
+        assert s[8] == ""
+        assert s[7].ends_with("↓") && !s[7].contains("Ready")
+    }
+}

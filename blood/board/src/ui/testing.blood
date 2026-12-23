@@ -66,3 +66,22 @@ pub fn asking(id: str) -> board.model.Task {
 pub fn asks(id: str) -> board.model.Task {
     ready(id).with(board.model.testing.json("{\"status\": \"needs\", \"why\": \"Asks: python3 or python?\"}"))
 }
+
+pub fn json(text: str) -> bp.json.Value { board.model.testing.json(text) }
+
+pub fn task(id: str, status: str) -> board.model.Task { board.model.testing.task(id, status) }
+
+/// Is a cell drawn with this (board.screen's DIM, BOLD …)?
+pub fn on(f: board.screen.Frame, x: u16, y: u16, what: u16) -> bool { f.buf.cell(x, y).mods & what == what }
+
+/// Does any row have this text?
+pub fn has(s: [str], text: str) -> bool { s.any { r => r.contains(text) } }
+
+/// The first row with this text.
+pub fn at(s: [str], text: str) -> u64 { s.find_index({ r => r.contains(text) }) ?? bp.todo("no row has $text") }
+
+/// A time these minutes ago.
+pub fn ago(m: i64) -> str needs { bp.Sys } {
+    let now = board.model.now()
+    bp.timeutil.isoformat(bp.timeutil.Stamp { ns: now.ns - m * 60_000_000_000, offset: now.offset })
+}

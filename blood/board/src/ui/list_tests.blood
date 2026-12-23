@@ -1,0 +1,671 @@
+namespace board.ui.testing
+
+/// A task of this coordinator's.
+priv fn theirs(id: str, who: str, status: str) -> board.model.Task {
+    ready(id).with(json("{\"coordinator\": \"$who\", \"status\": \"$status\"}"))
+}
+
+/// A task that just came to this status, whose agent says what it does.
+priv fn busy(id: str, status: str, text: str) -> board.model.Task needs { bp.Sys } {
+    let at = board.model.now().ns / 1_000_000_000 - 5
+    let t = ready(id).with(json("{\"since\": \"${ago(0)}\", \"review\": {\"round\": 1}, \"status\": \"$status\"}"))
+    t.doing = .Some(board.model.testing.fields("{\"state\": \"working\", \"text\": \"$text\", \"at\": $at}"))
+    t
+}
+
+/// A ready task with this tour (JSON).
+priv fn run(id: str, tour: str) -> board.model.Task { ready(id).with(json("{\"tour\": $tour}")) }
+
+priv fn why_task(id: str, status: str, title: str, why: str, m: i64) -> board.model.Task needs { bp.Sys } {
+    let said = if why.is_empty() { "null" } else { "\"$why\"" }
+    task(id, status).with(json("{\"title\": \"$title\", \"why\": $said, \"since\": \"${ago(m)}\"}"))
+}
+
+/// A task this many minutes in its status, which failed if it's one that says so.
+priv fn aged(id: str, status: str, m: i64) -> board.model.Task needs { bp.Sys } {
+    let failed = status == "stopped" || status == "needs" || status == "triage"
+    why_task(id, status, "Task $id", if failed { "Failed (exit 1)" } else { "" }, m)
+}
+
+priv fn risk(id: str, level: str) -> board.model.Task {
+    ready(id).with(json("{\"risk\": {\"level\": \"$level\", \"why\": \"changes how accept merges\"}}"))
+}
+
+priv fn with_agents(id: str, roles: [(str, str)]) -> board.model.Task needs { bp.Sys } {
+    let t = busy(id, "working", "Porting the keeper")
+    let since = ago(4)
+    t.agents = [board.model.testing.sub(r.0, r.1, since) for r in roles]
+    t
+}
+
+/// Press a key and draw the board again.
+priv fn key(mut a: board.app.App, code: board.keys.Code, mods: u8) -> Vec<str> needs { bp.Sys } {
+    let _ = a.key(board.keys.Key { code, mods })
+    screen(mut a, 42, 24)
+}
+
+/// Is the line under a task's title dim?
+priv fn dim_detail(f: board.screen.Frame, id: str) -> bool {
+    let s = rows(f)
+    let y = at(s, "$id ") + 1
+    assert s[y].char_count() > 3
+    on(f, 3, y.to_u16(), board.screen.DIM)
+}
+
+/// The last cell of a task's age.
+priv fn age(f: board.screen.Frame, id: str) -> board.screen.Cell { f.buf.cell(39, at(rows(f), "$id ").to_u16()) }
+
+/// The most lines each row under a task takes.
+priv fn lines(a: board.app.App, id: str) -> Vec<u64> needs { bp.Sys } {
+    let r = board.ui.rows.build(a, 42, false, board.model.now())
+    let i = (r.rows.find_index({ r => r is .Task(t) && t.id == id }) ?? bp.todo("no row")) + 1
+    let out: Vec<u64> = []
+    while i < r.rows.len() && r.rows[i] is .Detail(d) {
+        out.push(d.lines)
+        i += 1
+    }
+    out
+}
+
+/// A long title as a narrow board cuts it, without its badge.
+priv fn title_of(agents: [(str, str)]) -> str needs { bp.Sys } {
+    let t = with_agents("BP-1", agents).with(json(r#"{"title": "A title long enough to be cut on a narrow board"}"#))
+    let a = app([t], 0, .Grouped)
+    let s = screen(mut a, 30, 12)
+    let cut = s[3].clone()
+    if cut.ends_with("↳1") { cut = "${cut[..cut.len() - 4]}" }
+    "${bp.rs.trim_end(cut)}"
+}
+
+test "page down and up move a screenful at 42 columns" {
+    provide { bp.Testing } {
+        let ts: Vec<board.model.Task> = [ready("BP-$i") for i in 1..=30]
+        let a = app(move ts, 0, .Compact)
+        let s = screen(mut a, 42, 24)
+        let shown = a.page
+        assert shown > 3 && shown < 30
+        assert has(s, "BP-$shown ")
+        // a page down selects the task a page on, and the list scrolls to it
+        let s = key(mut a, .PageDown, 0)
+        let sel = "BP-${1 + shown}"
+        assert a.sel == .Some(sel.clone())
+        assert !has(s, "BP-1 ")
+        assert has(s, "$sel ")
+        // half a page (of what shows now: the heading's row has scrolled off) with
+        // ctrl+u, and ctrl+d doesn't drop
+        let half = a.page / 2
+        let _ = key(mut a, .Char('u'), board.keys.CONTROL)
+        assert a.sel == .Some("BP-${1 + shown - half}")
+        let _ = key(mut a, .Char('d'), board.keys.CONTROL)
+        assert a.sel == .Some(sel.clone())
+        assert a.pending is .None
+        // G and End go to the last, Home to the first, and the page keys stop at the ends
+        let s = key(mut a, .Char('G'), board.keys.SHIFT)
+        assert a.sel == .Some("BP-30")
+        assert has(s, "BP-30 ")
+        let _ = key(mut a, .PageDown, 0)
+        assert a.sel == .Some("BP-30")
+        let s = key(mut a, .Home, 0)
+        assert a.sel == .Some("BP-1")
+        assert has(s, "BP-1 ")
+        let _ = key(mut a, .PageUp, 0)
+        assert a.sel == .Some("BP-1")
+        let _ = key(mut a, .End, 0)
+        assert a.sel == .Some("BP-30")
+    }
+}
+
+test "a page in the grouped layout counts the tasks with their details" {
+    provide { bp.Testing } {
+        let ts: Vec<board.model.Task> = [ready("BP-$i") for i in 1..=30]
+        let a = app(move ts, 0, .Grouped)
+        let s = screen(mut a, 42, 24)
+        let titles = 0u64
+        for r in s { if r.contains("Task BP-") { titles += 1 } }
+        assert a.page == titles
+    }
+}
+
+test "the header says what is hidden and o labels them" {
+    provide { bp.Testing } {
+        let a = app([theirs("BP-1", "c1", "ready"), theirs("BP-2", "c2", "ready"), theirs("BP-3", "c2", "ready")], 1, .Grouped)
+        a.cfg.coordinators = ["c1", "c2"]
+        a.me = .Some("c1")
+        let s = screen(mut a, 60, 14)
+        assert s[0].contains("repo · c1 · +2 in c2 · o shows")
+        assert s[0].ends_with("1 ready") // counts what's shown
+        assert !has(s, "BP-2")
+        a.cfg.board_others = ["c1"]
+        let s = screen(mut a, 60, 14)
+        assert !s[0].contains("o shows") && s[0].ends_with("3 ready")
+        assert has(s, "BP-2  c2 · Task BP-2")
+        assert has(s, "BP-1  Task BP-1")
+    }
+}
+
+test "the header counts the other repos in the room left" {
+    provide { bp.Testing } {
+        let a = app([ready("BP-1")], 1, .Grouped)
+        a.others.counts = [board.model.RepoCount { name: "shop", needs: 1, ready: 2 }]
+        let s = screen(mut a, 60, 10)
+        assert s[0] == " repo · shop: 1 needs you, 2 ready                 1 ready"
+        // at the board's usual 42 columns this repo's count shrinks to its mark first
+        let s = screen(mut a, 42, 10)
+        assert s[0] == " repo · shop: 1 needs you, 2 ready    ✔1"
+        let s = screen(mut a, 30, 10)
+        assert s[0] == " repo · shop ●1 ✔2   1 ready"
+        let s = screen(mut a, 24, 10) // cut, never under 8 columns
+        assert s[0] == " repo · shop ●1 ✔2  ✔1"
+        let s = screen(mut a, 23, 10)
+        assert s[0] == " repo · shop ●1…   ✔1"
+        let s = screen(mut a, 20, 10) // the other repo's marks stay whole before this one's count
+        assert s[0] == " repo · shop ●1 ✔2"
+        let s = screen(mut a, 17, 10) // no room for them: this repo's count comes back
+        assert s[0] == " repo   1 ready"
+    }
+}
+
+test "a crowded top line drops o shows before the counts" {
+    provide { bp.Testing } {
+        // c1's board at 42 columns, with c3's tasks hidden and another repo ready
+        let tasks: Vec<board.model.Task> = [
+            theirs("BP-1", "c1", "needs"), theirs("BP-2", "c1", "ready"), theirs("BP-3", "c3", "working"), theirs("BP-4", "c3", "ready"),
+        ]
+        let a = app(tasks, 1, .Grouped)
+        a.repo_name = "bullpen"
+        a.cfg.coordinators = ["c1", "c3"]
+        a.me = .Some("c1")
+        let s = screen(mut a, 60, 10) // room for it all
+        assert s[0] == " bullpen · c1 · +2 in c3 · o shows   1 needs you · 1 ready"
+        let s = screen(mut a, 42, 10)
+        assert s[0] == " bullpen · c1 · +2 in c3           ●1 ✔1"
+        a.others.counts = [board.model.RepoCount { name: "jj-evolved", needs: 0, ready: 1 }]
+        let s = screen(mut a, 42, 10)
+        assert s[0] == " bullpen · c1 · +2 in c3 · jj-evolved ✔1"
+        let s = screen(mut a, 50, 10)
+        assert s[0] == " bullpen · c1 · +2 in c3 · jj-evolved ✔1   ●1 ✔1"
+    }
+}
+
+test "a working task shows what its agent is doing" {
+    provide { bp.Testing } {
+        let tasks: Vec<board.model.Task> = [
+            busy("BP-1", "working", "Running the board's tests with cargo test in board/"),
+            busy("BP-2", "review", "Reading the diff"),
+            board.model.testing.task_with("BP-3", "working", "{\"title\": \"Task BP-3\", \"since\": \"${ago(0)}\"}"),
+        ]
+        let a = app(tasks.clone(), 0, .Grouped)
+        let s = screen(mut a, 44, 16)
+        assert s[2..12] == [
+            " In review  1",
+            " ◜ BP-2  Task BP-2                     now",
+            "   Reading the diff",
+            "",
+            " Working  2",
+            " ⠋ BP-1  Task BP-1                     now",
+            "   Running the board's tests with cargo …",
+            " ⠋ BP-3  Task BP-3                     now",
+            "",
+            "",
+        ]
+
+        // compact: in the detail at the bottom, above the rest
+        let a = app(tasks, 0, .Compact)
+        a.sel = .Some("BP-1")
+        let s = screen(mut a, 44, 16)
+        assert s[10..13] == [
+            " BP-1  Task BP-1",
+            " Running the board's tests with cargo test…",
+            "",
+        ]
+        a.sel = .Some("BP-2")
+        let s = screen(mut a, 44, 16)
+        assert s[11..13] == [" Reading the diff", " Reviewer on round 1 of 2."]
+        a.sel = .Some("BP-3")
+        assert !has(screen(mut a, 44, 16), "Running")
+    }
+}
+
+test "a ready task says whether its toured and a tour being written spins" {
+    provide { bp.Testing } {
+        let tasks: Vec<board.model.Task> = [
+            ready("BP-1").with(json(r#"{"diffstat": "3 files, +12 −1"}"#)),
+            run("BP-2", "{\"state\": \"written\", \"commit\": \"abc\", \"opened\": \"abc\"}"),
+            run("BP-3", "{\"state\": \"written\", \"commit\": \"def\", \"opened\": \"abc\"}"),
+            run("BP-4", "{\"state\": \"writing\", \"commit\": \"\", \"opened\": null}"),
+            run("BP-5", "{\"state\": \"failed\", \"commit\": \"\", \"opened\": null}").with(json(r#"{"note": "tour failed: its tour doesn't parse"}"#)),
+        ]
+        // a tour of code the worker has changed since is no tour of this code
+        let old = run("BP-6", "{\"state\": \"written\", \"commit\": \"abc\", \"opened\": null, \"stale\": true}")
+        assert board.model.stat_line(old) == "Not toured yet"
+        // even once its old tour is opened anyway
+        let opened = run("BP-6", "{\"state\": \"written\", \"commit\": \"abc\", \"opened\": \"abc\", \"stale\": true}")
+        assert board.model.stat_line(opened) == "Not toured yet"
+        let a = app(tasks, 0, .Grouped)
+        let s = screen(mut a, 60, 24)
+        // a spinner turns in place of BP-4's mark
+        assert !s[12].starts_with(" ✔") && s[12].ends_with("BP-4  Task BP-4")
+        s[12] = "BP-4  Task BP-4"
+        assert s[2..18] == [
+            " Ready to accept  5",
+            " ✔ BP-1  Task BP-1",
+            "   Done.",
+            "   3 files, +12 −1 · Not toured yet",
+            " ✔ BP-2  Task BP-2",
+            "   Done.",
+            "   Toured",
+            " ✔ BP-3  Task BP-3",
+            "   Done.",
+            "   Tour written, not opened yet",
+            "BP-4  Task BP-4",
+            "   Done.",
+            "   Writing its tour…",
+            " ✔ BP-5  Task BP-5",
+            "   tour failed: its tour doesn't parse",
+            "",
+        ]
+        assert row(s, 0).starts_with(" a accept  g tour")
+    }
+}
+
+test "the selected task says all it has to say from under its id" {
+    provide { bp.Testing } {
+        let stopped = ready("BP-2").with(json(r#"{"status": "stopped"}"#))
+        let a = app([asking("BP-1"), stopped, asking("BP-3"), ready("BP-4")], 0, .Grouped)
+        a.sel = .Some("BP-1")
+        let f = drawn(mut a, 42, 24)
+        let s = rows(f)
+        // all of it under the ID for the selected task (up to eight lines), two for the others
+        assert s[3..17] == [
+            "▌● BP-1  Architecture round 2: review",
+            "▌  Pick: candidate 4 (one rule for who",
+            "▌  sees to a task), 3 (reviews that ask",
+            "▌  before they block), or both. 4",
+            "▌  changes how triage works for every",
+            "▌  coordinator; 3 only touches the",
+            "▌  reviewer's prompt and is easy to",
+            "▌  undo.",
+            "▌■ BP-2  Task BP-2",
+            "▌  Its agent exited. r resumes it.",
+            "▌● BP-3  Architecture round 2: review",
+            "▌  Pick: candidate 4 (one rule for who",
+            "▌  sees to a task), 3 (reviews that ask…",
+            "",
+        ]
+        // what needs you is at normal weight, and so is what a ready task says
+        assert !on(f, 3, 4, board.screen.DIM)
+        assert !on(f, 3, 12, board.screen.DIM) // stopped
+        assert !on(f, 3, 14, board.screen.DIM)
+        let done = at(s, "   Done.")
+        assert !on(f, 3, done.to_u16(), board.screen.DIM)
+
+        // selecting another task gives it the room, and BP-1 goes back to two lines
+        a.sel = .Some("BP-3")
+        let s = screen(mut a, 42, 24)
+        assert s[4..7] == [
+            "▌  Pick: candidate 4 (one rule for who",
+            "▌  sees to a task), 3 (reviews that ask…",
+            "▌■ BP-2  Task BP-2",
+        ]
+        assert s[8] == "▌● BP-3  Architecture round 2: review"
+        assert s[15] == "▌  undo."
+    }
+}
+
+test "another coordinators question stays dim" {
+    provide { bp.Testing } {
+        let a = app([
+            asking("BP-1").with(json(r#"{"coordinator": "c1"}"#)), asking("BP-2").with(json(r#"{"coordinator": "c2"}"#)), ready("BP-3"),
+        ], 0, .Grouped)
+        a.cfg.coordinators = ["c1", "c2"]
+        a.cfg.board_others = ["c1"]
+        a.me = .Some("c1")
+        a.sel = .Some("BP-3")
+        let f = drawn(mut a, 42, 24)
+        let s = rows(f)
+        let mine = at(s, "BP-1") + 1
+        let theirs = at(s, "BP-2") + 1
+        assert s[theirs].starts_with("▌  Pick:")
+        assert !on(f, 3, mine.to_u16(), board.screen.DIM)
+        assert on(f, 3, theirs.to_u16(), board.screen.DIM)
+
+        // selected, it's on the tint like any selected task, and not dim there
+        a.sel = .Some("BP-2")
+        let f = drawn(mut a, 42, 24)
+        let cell = f.buf.cell(3, theirs.to_u16())
+        assert cell.mods & board.screen.DIM == 0
+        assert cell.bg == board.ui.TINT
+    }
+}
+
+test "the selected task has its id reversed and its whole block tinted" {
+    provide { bp.Testing } {
+        let a = app([asking("BP-1"), ready("BP-12")], 0, .Grouped)
+        a.sel = .Some("BP-1")
+        let f = drawn(mut a, 42, 24)
+        let s = rows(f)
+        let title = at(s, "BP-1 ").to_u16()
+        assert s[title.to_u64()] == "▌● BP-1   Architecture round 2: review"
+        // the ID itself in reverse video, and not its padding: that shows in any theme
+        for x in 3u16..7 {
+            assert on(f, x, title, board.screen.REVERSED | board.screen.BOLD)
+            assert f.buf.cell(x, title).bg == .Reset
+        }
+        assert !on(f, 7, title, board.screen.REVERSED)
+        // the rest of its title row and every detail row on the tint, from column 3
+        // to the right edge, so the whole block reads as selected
+        let details: u16 = 0
+        while title + 1 + details < 24 && s[(title + 1 + details).to_u64()].starts_with("▌  ") { details += 1 }
+        assert details == 7
+        for y in title..=title + details {
+            let from: u16 = if y == title { 7 } else { 3 }
+            for x in from..40 {
+                assert f.buf.cell(x, y).bg == board.ui.TINT
+                assert !on(f, x, y, board.screen.DIM)
+            }
+            assert f.buf.cell(40, y).bg == .Reset
+            // the amber bar stays as it is
+            assert f.buf.symbol(0, y) == "▌"
+            assert f.buf.cell(0, y).fg == board.ui.AMBER
+            assert f.buf.cell(0, y).bg == .Reset
+        }
+        // another task: no reverse, no tint; a ready task's details at normal weight
+        let other = at(s, "BP-12").to_u16()
+        assert !on(f, 3, other, board.screen.REVERSED)
+        for y in other..other + 3 {
+            for x in 0u16..42 { assert f.buf.cell(x, y).bg == .Reset }
+        }
+        assert !on(f, 3, other + 1, board.screen.DIM)
+
+        // in the compact layout, the title row alone, the same way
+        a.cfg.layout = .Compact
+        let f = drawn(mut a, 42, 24)
+        let y: u16 = 0
+        while !(f.buf.symbol(3, y) == "B" && f.buf.symbol(6, y) == "1") { y += 1 }
+        assert on(f, 3, y, board.screen.REVERSED)
+        assert f.buf.cell(10, y).bg == board.ui.TINT
+        assert f.buf.cell(10, y + 1).bg == .Reset
+    }
+}
+
+test "a selected task low on the board scrolls its details into view" {
+    provide { bp.Testing } {
+        let a = app([asking("BP-$i") for i in 1..=7], 0, .Grouped)
+        a.sel = .Some("BP-7")
+        let s = screen(mut a, 42, 16)
+        let i = at(s, "BP-7")
+        assert s[i + 7] == "▌  undo."
+        assert s[1].ends_with("↑")
+    }
+}
+
+test "the details at 42 columns say when a task comes to you and open for needs" {
+    provide { bp.Testing } {
+        let finished = why_task("BP-64", "finished", "Record the demo video", "", 30).with(json("{\"summary\": \"# Recorded the demo video\"}"))
+        let a = app([
+            why_task("BP-61", "needs", "Fix the login redirect", "Failed (coordinator didn't resolve it)", 4),
+            why_task("BP-62", "triage", "Retry flaky upload test", "Ended its turn without saying ready", 3),
+            finished,
+        ], 1, .Grouped)
+        a.settle()
+        let s = screen(mut a, 42, 24)
+        // not selected, a task its coordinator is on still gets room for when it's yours
+        let i = at(s, "BP-62")
+        assert s[i + 1..i + 3] == ["   Ended its turn without ready. Yours", "   in 7 min."]
+        // a finished task doesn't spend its two lines on "a closes it": the key row says that
+        let i = at(s, "BP-64")
+        assert s[i + 1] == "   Finished, nothing to merge: Recorded"
+        assert s[i + 2] == "   the demo video."
+        // a needs task without a question: ⏎ opens it, and says so
+        assert row(s, 1).starts_with(" ⏎ open  t tell  p peek")
+    }
+}
+
+test "only background details are dim and a stopped tasks age turns red" {
+    provide { bp.Testing } {
+        let a = app([
+            aged("BP-1", "needs", 2),
+            aged("BP-2", "stopped", 6),
+            aged("BP-3", "stopped", 4),
+            aged("BP-4", "ready", 9),
+            aged("BP-5", "finished", 9),
+            busy("BP-6", "working", "Running the tests").with(json("{\"since\": \"${ago(9)}\"}")),
+            aged("BP-7", "todo", 9),
+            aged("BP-8", "triage", 1),
+            aged("BP-9", "review", 9),
+            aged("BP-10", "done", 9),
+        ], 1, .Grouped)
+        a.closed = true
+        a.sel = .Some("BP-1")
+        let f = drawn(mut a, 42, 48)
+        let s = rows(f)
+        // what you read and act on at normal weight
+        for id in ["BP-2", "BP-3", "BP-4", "BP-5"] {
+            assert !dim_detail(f, id)
+        }
+        // the background dim: working, queued, the coordinator's, in review, closed
+        for id in ["BP-6", "BP-7", "BP-8", "BP-9", "BP-10"] {
+            assert dim_detail(f, id)
+        }
+        // a stopped task's age is red after 5 minutes, as a needs task's is; not before
+        assert s[at(s, "BP-2 ")].ends_with(" 6m")
+        assert age(f, "BP-2").fg == .Red
+        assert age(f, "BP-2").mods & board.screen.DIM == 0
+        assert age(f, "BP-3").fg != .Red
+        assert age(f, "BP-3").mods & board.screen.DIM != 0
+        assert age(f, "BP-6").fg != .Red // a working task's age never is
+    }
+}
+
+test "a board with tasks but none shown says why" {
+    provide { bp.Testing } {
+        let a = app([theirs("BP-1", "c1", "done"), theirs("BP-2", "c1", "done")], 1, .Grouped)
+        let s = screen(mut a, 42, 12)
+        assert s[2..4] == [" Nothing open.", " f shows 2 closed."]
+        a.closed = true
+        let s = screen(mut a, 42, 12)
+        assert s[2] == " Closed  2"
+
+        // only another coordinator's: o shows them
+        let a = app([theirs("BP-3", "c3", "ready"), theirs("BP-4", "c3", "ready"), theirs("BP-5", "c1", "done")], 1, .Grouped)
+        a.cfg.coordinators = ["c1", "c3"]
+        a.me = .Some("c1")
+        let s = screen(mut a, 42, 12)
+        assert s[2..5] == [" Nothing of yours open.", " o shows 2 of c3's.", " f shows 1 closed."]
+
+        // and none at all
+        let a = app([], 1, .Grouped)
+        let s = screen(mut a, 42, 12)
+        assert s[2] == " No tasks yet."
+    }
+}
+
+test "a narrow board puts one space after the id and the age on the detail" {
+    provide { bp.Testing } {
+        let old = ago(12)
+        let tasks: Vec<board.model.Task> = [
+            asks("BP-3").with(json("{\"title\": \"Fix the login redirect after sign-in\", \"since\": \"$old\"}")),
+            ready("BP-10").with(json(r#"{"title": "Paginate the orders list", "why": null}"#)),
+        ]
+        let a = app(tasks.clone(), 0, .Grouped)
+        let s = screen(mut a, 30, 16)
+        assert s[2..10] == [
+            " Needs you  1",
+            "▌● BP-3  Fix the login redi…",
+            "▌  12m · Asks: python3 or",
+            "▌  python?",
+            "",
+            " Ready to accept  1",
+            " ✔ BP-10 Paginate the order…",
+            "   Done.",
+        ]
+        // a needs task's age is still red after five minutes
+        assert tone_of(mut a, 30, 14, "12m") == .Some(.Red)
+
+        // at 36 columns the age is back on the title
+        let s = screen(mut a, 36, 16)
+        assert s[3].ends_with("12m") && s[3].contains("BP-3   Fix")
+        assert s[4] == "▌  Asks: python3 or python?"
+
+        // compact: no detail lines, so the age stays on the title
+        let a = app(tasks, 0, .Compact)
+        let s = screen(mut a, 30, 20)
+        assert (s.any { r => r.starts_with("▌● BP-3  Fix the l") && r.ends_with("12m") })
+    }
+}
+
+test "the compact layout names its groups dim" {
+    provide { bp.Testing } {
+        let tasks: Vec<board.model.Task> = [asks("BP-1"), ready("BP-2"), ready("BP-3").with(json(r#"{"status": "working"}"#))]
+        let a = app(tasks, 0, .Compact)
+        a.sel = .Some("BP-2")
+        let s = screen(mut a, 42, 20)
+        assert s[2..8] == [
+            " Needs you  1",
+            "▌● BP-1  Task BP-1",
+            " Ready to accept  1",
+            " ✔ BP-2  Task BP-2",
+            " Working  1",
+            " ⠋ BP-3  Task BP-3",
+        ]
+        let f = drawn(mut a, 42, 20)
+        assert on(f, 1, 4, board.screen.DIM)
+    }
+}
+
+test "a ready task has its risk before its age in its colour" {
+    provide { bp.Testing } {
+        let a = app([risk("BP-1", "high"), risk("BP-2", "medium"), risk("BP-3", "low"), ready("BP-4")], 0, .Grouped)
+        let s = screen(mut a, 60, 24)
+        assert s[at(s, "BP-1")].contains("Task BP-1") && s[at(s, "BP-1")].ends_with("high")
+        assert s[at(s, "BP-2")].ends_with("medium") && s[at(s, "BP-3")].ends_with("low")
+        assert !s[at(s, "BP-4")].ends_with("low") && !s[at(s, "BP-4")].ends_with("high")
+        assert has(s, "High risk: changes how accept merges.")
+        assert tone_of(mut a, 60, 24, "high") == .Some(.Red)
+        assert tone_of(mut a, 60, 24, "medium") == .Some(board.ui.AMBER)
+        // the title gives way to it on a narrow board
+        let long = ready("BP-5").with(json(r#"{"title": "A long title that has to be cut to fit", "risk": {"level": "high", "why": "x"}}"#))
+        let a = app([long], 0, .Grouped)
+        let s = screen(mut a, 40, 12)
+        let r = s[at(s, "BP-5")].clone()
+        assert r.contains("…") && r.ends_with("high")
+    }
+}
+
+test "the header tallies the open groups in the boards order for the status bar" {
+    provide { bp.Testing } {
+        let a = app(
+            [task("BP-1", "todo"), ready("BP-2"), asking("BP-3"), task("BP-4", "stopped"), task("BP-5", "done"), ready("BP-6")],
+            0,
+            .Grouped,
+        )
+        a.closed = true // shown, but not open: no tally
+        let groups = a.groups()
+        let h = board.ui.list.head(a, groups, 42)
+        let t = [(t.n, t.word.clone(), t.status.clone()) for t in h.tallies]
+        // the tasks that need you are two: the one whose agent stopped apart, red in the bar
+        assert t == [(1, "asking", "needs"), (1, "stopped", "stopped"), (2, "ready", "ready"), (1, "queued", "todo")]
+        // the segments add up to the open tasks
+        let n = 0u64
+        for t in h.tallies { n += t.n }
+        assert n == 5
+    }
+}
+
+test "the boards task rows carry no key for the image looks card" {
+    provide { bp.Testing } {
+        // (the key row says the selected task's keys; mission control's card has ⏎)
+        let a = app([ready("BP-1"), asking("BP-2"), task("BP-3", "todo")], 0, .Grouped)
+        a.sel = .Some("BP-2")
+        let r = board.ui.rows.build(a, 42, false, board.model.now())
+        for row in r.rows { assert !(row is .Task(t) && t.key is .Some(_)) }
+    }
+}
+
+test "on the image board what a task needs from you gets four lines unselected" {
+    provide { bp.Testing } {
+        let a = app([asking("BP-1"), ready("BP-2")], 0, .Grouped)
+        a.sel = .Some("BP-2")
+        a.image = true
+        assert lines(a, "BP-1")[0] == 4
+        // the text list's rows are wrapped already, a row a line, two at most as before
+        a.image = false
+        let r = board.ui.rows.build(a, 42, false, board.model.now())
+        let i = r.rows.find_index({ r => r is .Task(t) && t.id == "BP-1" }) ?? bp.todo("no row")
+        assert !r.rows[i + 4].is_detail()
+    }
+}
+
+test "on the image board a task has the same lines selected or not" {
+    provide { bp.Testing } {
+        let a = app([asking("BP-1"), ready("BP-2").with(json(r#"{"diffstat": "3 files, +4 −1"}"#)), task("BP-3", "todo")], 0, .Grouped)
+        a.image = true
+        // what's yours to accept gets three lines; a queued task one
+        a.sel = .Some("BP-1")
+        let two = lines(a, "BP-2")
+        let three = lines(a, "BP-3")
+        assert two[0] == 3 && three[0] == 1
+        for id in ["BP-1", "BP-2", "BP-3"] {
+            a.sel = .Some("BP-1")
+            let other = lines(a, id)
+            a.sel = .Some("$id")
+            assert lines(a, id) == other
+        }
+    }
+}
+
+test "a working tasks sub agents are a badge in its ages place and the selected ones lines" {
+    provide { bp.Testing } {
+        let tasks: Vec<board.model.Task> = [
+            with_agents("BP-1", [("Read the board's code", "Reading render.rs"), ("Write the docs", "")]),
+            with_agents("BP-2", [("Port the keeper", "Editing keeper.rs")]),
+            busy("BP-3", "working", "Running the tests"),
+        ]
+        let a = app(tasks, 0, .Grouped)
+        a.sel = .Some("BP-2")
+        let s = screen(mut a, 44, 16)
+        assert s[2..10] == [
+            " Working  3",
+            " ⠋ BP-1  Task BP-1                      ↳2",
+            "   Porting the keeper",
+            " ⠋ BP-2  Task BP-2                      ↳1",
+            "   Porting the keeper",
+            "   ↳ Port the keeper · editing keeper.… 4m",
+            " ⠋ BP-3  Task BP-3                     now",
+            "   Running the tests",
+        ]
+        a.sel = .Some("BP-1")
+        let s = screen(mut a, 44, 16)
+        assert s[4..8] == [
+            "   Porting the keeper",
+            "   ↳ Read the board's code · reading r… 4m",
+            "   ↳ Write the docs                     4m",
+            " ⠋ BP-2  Task BP-2                      ↳1",
+        ]
+        a.pending = .Some((.Drop, "BP-1"))
+        assert screen(mut a, 44, 16)[3].ends_with("y / n")
+    }
+}
+
+test "a working tasks title is cut the same with its badge or without" {
+    provide { bp.Testing } {
+        assert title_of([]) == title_of([("Read", "")])
+        assert title_of([]).ends_with("…")
+    }
+}
+
+test "the compact panel has a line for each sub agent that fits then how many more" {
+    provide { bp.Testing } {
+        let a = app([with_agents("BP-1", [("Read", "Reading a.rs"), ("Write", ""), ("Test", "Running cargo")])], 0, .Compact)
+        let s = screen(mut a, 44, 16)
+        assert s[3] == " ⠋ BP-1  Task BP-1                      ↳3"
+        assert s[10..14] == [
+            " BP-1  Task BP-1",
+            " Porting the keeper",
+            " ↳ Read · reading a.rs                   4m",
+            " ↳ 2 more",
+        ]
+        let a = app([with_agents("BP-1", [("Read", "Reading a.rs")])], 0, .Compact)
+        assert screen(mut a, 44, 16)[12] == " ↳ Read · reading a.rs                   4m"
+    }
+}

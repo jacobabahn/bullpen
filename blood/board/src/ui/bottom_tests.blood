@@ -1,0 +1,149 @@
+namespace board.ui.testing
+
+/// A ready task with a pull request, its review's verdict and its checks.
+priv fn pull(id: str, n: u64, verdict: str, checks: str) -> board.model.Task {
+    let review = "{\"round\": 1, \"verdict\": \"$verdict\"}"
+    ready(id).with(json("{\"pr\": \"https://x/pull/$n\", \"review\": $review, \"gh\": {\"checks\": \"$checks\"}}"))
+}
+
+/// The key row of a board this wide on one task.
+priv fn keys(t: board.model.Task, w: u16) -> str needs { bp.Sys } {
+    let a = app([t.clone()], 0, .Grouped)
+    a.sel = .Some("BP-1")
+    row(screen(mut a, w, 12), 0)
+}
+
+test "a risky confirm names the risk in red" {
+    provide { bp.Testing } {
+        let safe = pull("BP-7", 41, "approved", "passing")
+        let risky = pull("BP-8", 42, "changes", "failing")
+        let working = ready("BP-9").with(json(r#"{"pr": "https://x/pull/43", "status": "working", "block": "w9"}"#))
+        let a = app([safe, risky, working], 1, .Grouped)
+
+        a.pending = .Some((.Accept, "BP-8"))
+        let s = screen(mut a, 42, 24)
+        // the task keeps its title, y / n for its age, and the whole question is above the keys
+        assert (s.any { r => r == " ✔ BP-8  Task BP-8                 y / n" })
+        assert s[20..23] == [
+                " BP-8: Checks failing, review asks for",
+                " changes. Accept and rebase-merge anyway?",
+                " y accept anyway   any other key cancels",
+            ]
+        assert tone_of(mut a, 42, 24, "BP-8: Checks failing") == .Some(.Red)
+        assert tone_of(mut a, 42, 24, "Task BP-8") == .Some(.Red)
+        assert tone_of(mut a, 42, 24, "y accept anyway") == .Some(.Red)
+        // with fewer rows, the shorter words that fit
+        let s = screen(mut a, 42, 11)
+        assert row(s, 2) == " BP-8: Checks failing. Accept anyway?"
+        assert has(s, "BP-8  Task BP-8")
+
+        // a safe accept stays green, its key row plain
+        a.pending = .Some((.Accept, "BP-7"))
+        let s = screen(mut a, 42, 24)
+        assert row(s, 2) == " BP-7: Accept and rebase-merge?"
+        assert row(s, 1) == " y accept   any other key cancels"
+        assert tone_of(mut a, 42, 24, "BP-7: Accept") == .Some(.Green)
+        assert tone_of(mut a, 42, 24, "y accept") == .Some(.Reset)
+
+        // a drop says whose agent it stops, and the key row is red too
+        a.pending = .Some((.Drop, "BP-9"))
+        let s = screen(mut a, 42, 24)
+        assert s[20..22] == [" BP-9: Its worker is still running. Drop", " it and close PR #43?"]
+        assert row(s, 1) == " y drop and close PR #43   n cancels"
+        assert tone_of(mut a, 42, 24, "y drop") == .Some(.Red)
+        assert (s.any { r => r.contains("BP-9  Task BP-9") && r.ends_with("y / n") })
+    }
+}
+
+test "a message wraps to three rows in its colour above the keys" {
+    provide { bp.Testing } {
+        let ts: Vec<board.model.Task> = [ready("BP-$i") for i in 1..=4]
+        let a = app(move ts, 1, .Grouped)
+        let quiet = screen(mut a, 42, 16)
+        a.msg = board.app.failed(
+            "BP-1 can't be accepted: its branch has conflicts with main in board/src/ui.rs. Rebase it, then accept it again.",
+        )
+        let f = drawn(mut a, 42, 16)
+        let s = rows(f)
+        // three rows, the last cut, then the keys and the capsules' row
+        assert s[11..14] == [
+                " BP-1 can't be accepted: its branch has",
+                " conflicts with main in board/src/ui.rs.",
+                " Rebase it, then accept it again.",
+            ]
+        assert row(s, 1).starts_with(" a accept")
+        assert row(s, 0) == ""
+        assert f.buf.cell(1, 11).fg == .Red
+        assert f.buf.cell(1, 13).fg == .Red
+        // the list gives up two rows for it, and says there's more below
+        assert s[10] == ""
+        assert s[9].ends_with("↓")
+        assert s[2..9] == quiet[2..9]
+
+        // a longer one is cut at three rows
+        a.msg = board.app.failed(std.text.repeat("word ", 40))
+        let s = screen(mut a, 42, 16)
+        assert s[13].ends_with("…") && s[10].is_empty()
+
+        // what worked is green, and one row
+        a.msg = board.app.done("Accepted BP-1.")
+        let f = drawn(mut a, 42, 16)
+        assert f.buf.symbol(1, 13) == "A"
+        assert f.buf.cell(1, 13).fg == .Green
+
+        // in the compact layout the detail panel moves up over the list instead
+        a.cfg.layout = .Compact
+        a.msg = board.app.failed(std.text.repeat("word ", 12))
+        let s = screen(mut a, 42, 16)
+        assert s[13].starts_with(" word") && s[12].starts_with(" word") && s[14].starts_with(" a accept")
+        assert s[7].starts_with(" ───")
+        assert s[8].starts_with(" BP-1  Task BP-1")
+    }
+}
+
+test "a long tell shows the part around the cursor at 42 columns" {
+    provide { bp.Testing } {
+        let a = app([asking("BP-31")], 0, .Grouped)
+        let text = board.edit.LineEdit.of("move the session table to postgres and keep the old one")
+        a.mode = .Tell { id: "BP-31", text: text.clone(), reply: false }
+        let f = drawn(mut a, 42, 16)
+        // the end, with the cursor after it, inside the line
+        assert row(rows(f), 0) == " Tell BP-31: tgres and keep the old one"
+        assert f.cursor == .Some((39, 15))
+        // home: the start, the cursor on its first letter
+        let _ = text.key(board.keys.Key { code: .Home, mods: 0 })
+        a.mode = .Tell { id: "BP-31", text: text.clone(), reply: false }
+        let f = drawn(mut a, 42, 16)
+        assert f.buf.row(15) == " Tell BP-31: move the session table to p  "
+        assert f.cursor == .Some((13, 15))
+        // the answer line scrolls the same way
+        let _ = text.key(board.keys.Key { code: .End, mods: 0 })
+        a.mode = .Tell { id: "BP-31", text, reply: true }
+        let f = drawn(mut a, 42, 16)
+        assert row(rows(f), 1) == " Answer:  postgres and keep the old one"
+        assert f.cursor == .Some((39, 14))
+    }
+}
+
+test "a stale tour asks on the last row" {
+    provide { bp.Testing } {
+        let a = app([ready("BP-1")], 1, .Grouped)
+        a.mode = .Stale { id: "BP-1" }
+        a.msg = board.app.info("BP-1's tour is stale: the code changed.")
+        let s = screen(mut a, 70, 10)
+        assert row(s, 2) == " BP-1's tour is stale: the code changed."
+        assert row(s, 1) == " n new tour   o the old one   esc cancels"
+    }
+}
+
+test "the key line never drops its question mark" {
+    provide { bp.Testing } {
+        let t = ready("BP-1").with(json(r#"{"worktree": "/w"}"#))
+        assert keys(t, 60) == " a accept  g tour  d drop  ⏎ open  v diff${std.text.repeat(" ", 12)}? keys"
+        // no room for "? keys": a bare ? at the right edge
+        assert keys(t, 46) == " a accept  g tour  d drop  ⏎ open  v diff   ?"
+        // less room: the task's last keys go, never the ?
+        assert keys(t, 42) == " a accept  g tour  d drop  ⏎ open       ?"
+        assert keys(t, 20) == " a accept         ?"
+    }
+}
