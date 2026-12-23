@@ -1,0 +1,139 @@
+/// What `bullpen acp` answers each prompt with (docs/prd/acp.md, How it works): an attach
+/// binds the session to its agent and replays the newest turns that have ended, as many
+/// as fit TURN_bp.chat.items.ItemS items (at least the last), under a line counting those left in Rex,
+/// and moves the cursor past them all; a mirrored turn shows what T3 missed (folded in
+/// front, under a heading) and then streams the agent's turn live from its transcript
+/// until the turn ends; a catch-up shows only what T3 missed. Each starts at the thread's
+/// cursor, so a late or repeated send shows nothing twice, and moves the cursor to the
+/// end of the last turn shown in full. A run the person stops in T3 (`session/cancel`)
+/// interrupts the agent (`Panes::interrupt`: Escape, on Rex) and shows its turn on to the
+/// esc that ends it, for `grace`; a run cancelled otherwise (T3 went away), or one whose
+/// turn didn't end, leaves its live turn behind the cursor, for the next run to show, and
+/// takes back the mirror's note that the turn was sent (`sent`), so a catch-up can. A
+/// missed turn of more than TURN_bp.chat.items.ItemS items is shown short: its opener, its tool lines,
+/// its last words and "Full turn in Rex". A live turn's opener is left out when it is one
+/// line: T3 shows the run's message, which quotes it. A send that finds no turn waits
+/// `grace` for one to start. A turn the transcript never shows ending (a pane closed
+/// mid-turn) ends once the agent's Stop hook noted an end after the run began and the
+/// transcript stayed quiet for `quiet`. A coordinator's handoff the thread hasn't shown
+/// comes first in any of them (handoff.blood).
+namespace cmd.acp.stream
+
+pub const TURN_bp.chat.items.ItemS: u64 = 200
+
+@derive(Copy)
+pub struct Pace {
+    pub poll: std.time.Duration
+    pub grace: std.time.Duration
+    pub quiet: std.time.Duration
+}
+
+/// The pace of a run in earnest: reads every 300 ms, waits 10 s, takes 5 s for quiet.
+pub fn pace() -> Pace {
+    Pace { poll: std.time.millis(300), grace: std.time.seconds(10), quiet: std.time.seconds(5) }
+}
+
+@derive(Copy, Eq)
+pub enum Stop {
+    EndTurn
+    Cancelled
+}
+
+pub fn Stop.reason(s: Stop) -> str {
+    match s {
+        .EndTurn => "end_turn",
+        .Cancelled => "cancelled",
+    }
+}
+
+/// One prompt being answered: a thread's run in T3. What it reaches outside is `Link`'s (T3)
+/// and `Bullpen`'s (link.blood).
+pub struct Run {
+    pub repo: bp.repo.Repo
+    pub homes: cmd.acp.agent.Homes
+    pub session: str
+    pub pace: Pace
+    pub out: cmd.acp.updates.Emitter
+    /// its number in `Link`, which knows whether it was cancelled
+    pub id: i64
+}
+
+/// Ask T3 something, for the person: the question's ID, for `Link.answer` and `Link.forget`.
+pub fn Run.ask(r: Run, method: str, move params: Vec<bp.json.Field>) -> str needs { cmd.acp.link.Served } {
+    bp.todo("acp.stream.Run.ask")
+}
+
+/// Send T3 an update of the run's session.
+pub fn Run.send(r: Run, update: bp.json.Value) needs { cmd.acp.link.Served } {
+    bp.todo("acp.stream.Run.send")
+}
+
+pub fn Run.emit(r: Run, updates: [bp.json.Value]) needs { cmd.acp.link.Served } {
+    bp.todo("acp.stream.Run.emit")
+}
+
+pub fn Run.note(mut r: Run, key: str, text: str) needs { cmd.acp.link.Served } {
+    bp.todo("acp.stream.Run.note")
+}
+
+pub fn Run.cancelled(r: Run) -> bool needs { cmd.acp.link.Served } {
+    bp.todo("acp.stream.Run.cancelled")
+}
+
+/// Did the person stop the run in T3 (and not T3 going away)?
+pub fn Run.stopped(r: Run) -> bool needs { cmd.acp.link.Served } {
+    bp.todo("acp.stream.Run.stopped")
+}
+
+pub fn Run.traced(r: Run, id: str, action: str) needs { bp.Sys } { bp.todo("acp.stream.Run.traced") }
+
+pub fn Run.ended(r: Run) -> Stop needs { cmd.acp.link.Served } {
+    bp.todo("acp.stream.Run.ended")
+}
+
+pub fn Run.agent(mut r: Run, id: str) -> Option<cmd.acp.agent.Agent> needs { cmd.acp.link.Served } {
+    bp.todo("acp.stream.Run.agent")
+}
+
+pub fn Run.from_cursor(r: Run, id: str, path: str) -> cmd.acp.turns.Reader needs { bp.Sys } {
+    bp.todo("acp.stream.Run.from_cursor")
+}
+
+pub fn Run.advance(r: Run, id: str, path: str, offset: u64) needs { bp.Sys } { bp.todo("acp.stream.Run.advance") }
+
+pub fn Run.missed(mut r: Run, t: cmd.acp.turns.Turn) needs { cmd.acp.link.Served } {
+    bp.todo("acp.stream.Run.missed")
+}
+
+pub fn attach(mut run: Run, id: str) -> Stop needs { cmd.acp.link.Served } {
+    bp.todo("acp.stream.attach")
+}
+
+pub fn catch_up(mut run: Run, id: str) -> Stop needs { cmd.acp.link.Served } {
+    bp.todo("acp.stream.catch_up")
+}
+
+pub fn mirror(mut run: Run, id: str) -> Stop needs { cmd.acp.link.Served } {
+    bp.todo("acp.stream.mirror")
+}
+
+pub fn live(mut run: Run, a: cmd.acp.agent.Agent, typed: bool) -> Stop needs { cmd.acp.link.Served } {
+    bp.todo("acp.stream.live")
+}
+
+/// Interrupt the agent in its pane; false, with a note saying why, when it couldn't be.
+pub fn interrupt(mut run: Run, pane: Option<cmd.host.Agent>) -> bool needs { cmd.acp.link.Served } {
+    bp.todo("acp.stream.interrupt")
+}
+
+pub fn turns(n: u64) -> str { if n == 1 { "1 turn" } else { "$n turns" } }
+
+/// Who opened a turn, and its first line.
+pub struct Opener {
+    pub who: str
+    pub line: str
+}
+
+pub fn opened_by(t: cmd.acp.turns.Turn) -> Opener { bp.todo("acp.stream.opened_by") }
+
+pub fn started_at(t: cmd.acp.turns.Turn) -> str needs { bp.Sys } { bp.todo("acp.stream.started_at") }

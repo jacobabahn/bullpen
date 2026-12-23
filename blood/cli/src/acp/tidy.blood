@@ -25,3 +25,8 @@ pub fn done_with(entry: [bp.json.Field]) -> bool {
 }
 
 pub fn to_settle(repo: bp.repo.Repo) -> Vec<str> needs { bp.Sys } { bp.todo("acp.tidy.to_settle") }
+
+/// Settle the thread of a task that ended, waiting this long for its runs to end.
+pub fn settle(repo: bp.repo.Repo, id: str, homes: cmd.acp.agent.Homes, wait: std.time.Duration) needs { bp.Sys } {
+    bp.todo("acp.tidy.settle")
+}

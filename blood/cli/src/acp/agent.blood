@@ -1,0 +1,62 @@
+/// Which agent a T3 thread is: a task's worker (by the task's ID) or a coordinator (by its
+/// ID, `c1`), found in the repo's state, or the chief, in its own target (chief.blood); its
+/// thread's title; where its transcript is, as `bullpen web` finds it (core's chat::find in
+/// Claude Code's projects, for an Antigravity agent chat::agy::find in its brain, for an
+/// OpenCode agent chat::opencode::find in bullpen's database: `Homes`); its pane, read again
+/// from the repo's state each time (a Rex restart moves it); and whether its Stop hook has
+/// noted a turn's end since a moment (the worker's turn record, the coordinator's wait file),
+/// for a turn whose end the transcript never shows.
+namespace cmd.acp.agent
+
+@derive(Eq)
+pub struct Agent {
+    pub id: str
+    pub title: str
+    pub whose: bp.chat.Agent
+    pub chat: str
+    pub cwd: str
+    pub since: Option<std.time.Timestamp>
+    pub ended: bool
+    pub agent: bp.task.AgentKind
+    /// its repo's state folder, for an Antigravity agent
+    pub dir: str
+}
+
+/// Where each kind of agent's transcripts are.
+pub struct Homes {
+    pub projects: str
+    pub brain: str
+    pub opencode: str
+}
+
+pub fn Homes.here() -> Homes needs { bp.Sys } { bp.todo("acp.agent.Homes.here") }
+
+pub fn Homes.find(
+    h: Homes,
+    kind: bp.task.AgentKind,
+    chat: str,
+    cwd: str,
+    whose: bp.chat.Agent,
+    dir: str,
+    since: Option<std.time.Timestamp>,
+) -> Option<str> needs { bp.Sys } {
+    bp.todo("acp.agent.Homes.find")
+}
+
+pub fn named(repo: bp.repo.Repo, id: str) -> Option<Agent> needs { bp.Sys } { bp.todo("acp.agent.named") }
+
+pub fn Agent.in_conversation(a: Agent, chat: str, agent: bp.task.AgentKind) -> Agent {
+    bp.todo("acp.agent.Agent.in_conversation")
+}
+
+pub fn Agent.pane(a: Agent, repo: bp.repo.Repo) -> Option<cmd.host.Agent> needs { bp.Sys } {
+    bp.todo("acp.agent.Agent.pane")
+}
+
+pub fn Agent.transcript(a: Agent, homes: Homes) -> Option<str> needs { bp.Sys } {
+    bp.todo("acp.agent.Agent.transcript")
+}
+
+pub fn Agent.hook_ended_since(a: Agent, repo: bp.repo.Repo, since: bp.timeutil.Stamp) -> bool needs { bp.Sys } {
+    bp.todo("acp.agent.Agent.hook_ended_since")
+}

@@ -1,0 +1,22 @@
+/// Step traces for the model check (docs/acp.md, Model check): with `BULLPEN_SPOCK_TRACE`
+/// set to a folder, each step of a task's T3 mirror that the model
+/// (`cli/src/acp/spock/acp_mirror.spock`) has appends a line of JSON to `<ID>.jsonl`
+/// there, as `spock trace` reads it: the model's action, and what the code can see of the
+/// model's state after it. Without it, nothing is read or written. Positions in the
+/// transcript count half turns, as the model's do: 2k where turn k starts, 2k + 1 inside
+/// it. A coordinator isn't traced: the model is a worker's.
+namespace cmd.acp.spock
+
+pub fn step(repo: bp.repo.Repo, id: str, action: str, homes: cmd.acp.agent.Homes) needs { bp.Sys } {
+    bp.todo("acp.spock.step")
+}
+
+pub fn mirrored(
+    repo: bp.repo.Repo,
+    id: str,
+    before: [bp.json.Field],
+    homes: cmd.acp.agent.Homes,
+    awaited: Option<u64>,
+) needs { bp.Sys } {
+    bp.todo("acp.spock.mirrored")
+}

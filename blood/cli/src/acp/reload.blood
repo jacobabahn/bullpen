@@ -1,0 +1,56 @@
+/// A running `bullpen acp` moving onto a rebuilt bullpen (docs/acp.md, A rebuilt bullpen).
+/// T3 keeps its `bullpen acp` processes as long as their threads, and a build renames a
+/// whole new program over the one they run (build.blood). Once that file is a new one (its
+/// `ExeId` changed: executable, not empty) and no build is running, `Program::rebuilt`
+/// says so, once a change, the server stops at the next message that comes while no run
+/// is going (server.blood), and the process execs the new program in place: the same
+/// process, stdin and stdout, so T3 sees nothing and keeps its sessions.
+/// What it carries over (`Carry`) is the sessions it knew and what it had read but not
+/// handled, that message first, in a file named by `--carry` (the sessions as a JSON
+/// line, then those bytes), which the new process reads and removes. If the exec fails,
+/// the old program carries on with it, and tries again after the next build.
+namespace cmd.acp.reload
+
+@derive(Copy, Eq)
+pub struct ExeId {
+    dev: u64
+    ino: u64
+    len: u64
+    mtime: i64
+}
+
+/// The program at path, when it's one that runs: executable, not empty.
+pub fn ExeId.of(path: str) -> Option<ExeId> needs { bp.Sys } { bp.todo("acp.reload.ExeId.of") }
+
+pub struct Program {
+    pub path: str
+    seen: Option<ExeId>
+}
+
+pub fn Program.at(path: str) -> Program needs { bp.Sys } { bp.todo("acp.reload.Program.at") }
+
+/// Is there a new program at path (said once a change), and no build going on?
+pub fn Program.rebuilt(mut p: Program, building: () -> bool) -> bool needs { bp.Sys } {
+    bp.todo("acp.reload.Program.rebuilt")
+}
+
+/// A session and the folder T3 gave it.
+@derive(Eq)
+pub struct Session {
+    pub id: str
+    pub folder: str
+}
+
+pub struct Carry {
+    pub sessions: Vec<Session>
+    pub pending: std.bytes.Bytes
+}
+
+pub fn Carry.none() -> Carry { Carry { sessions: [], pending: std.bytes.Bytes.new() } }
+
+pub fn Carry.save(c: Carry, path: str) needs { bp.Sys } fails { std.sys.IoError } { bp.todo("acp.reload.Carry.save") }
+
+pub fn Carry.take(path: str) -> Carry needs { bp.Sys } { bp.todo("acp.reload.Carry.take") }
+
+/// Run program in this one's place, with carry; why it couldn't be.
+pub fn exec(program: str, carry: Carry) -> str needs { bp.Sys } { bp.todo("acp.reload.exec") }

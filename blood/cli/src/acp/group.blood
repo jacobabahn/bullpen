@@ -1,0 +1,21 @@
+/// A worker's thread in its coordinator's group (docs/acp.md, Groups and settling): when
+/// the mirror makes the thread, it joins the group the coordinator's thread is in (read
+/// with `t3 thread show --json`: bullpen makes up no groups), over T3's RPC (rpc.blood), and
+/// its entry in `t3.json` notes the group (`group`). Each miss says why in the repo's
+/// `t3.log`. The sweep tries again, once a sweep, for an open task's thread with no
+/// `group` noted, when its coordinator's thread is in a group: it reads the worker's
+/// thread first, and one T3 already shows in a group, any group, is only noted, never
+/// moved.
+namespace cmd.acp.group
+
+pub fn join(repo: bp.repo.Repo, a: cmd.acp.agent.Agent, thread: str) needs { bp.Sys } { bp.todo("acp.group.join") }
+
+/// The groups a sweep has read, by coordinator.
+pub struct Groups { priv read: Map<str, Result<Option<bp.json.Value>, str>> = Map.new() }
+
+pub fn again(repo: bp.repo.Repo, id: str, mut groups: Groups) needs { bp.Sys } { bp.todo("acp.group.again") }
+
+pub fn group_of(thread: [bp.json.Field]) -> Option<bp.json.Value> { bp.todo("acp.group.group_of") }
+
+/// The thread as T3 shows it, or why it can't be read.
+pub fn shown(thread: str) -> Result<Vec<bp.json.Field>, str> needs { bp.Sys } { bp.todo("acp.group.shown") }

@@ -1,0 +1,46 @@
+/// An agent's transcript as turns, read on from an offset: its lines fed one by one to
+/// core's chat (`Chat`), so the offset each turn ends at is known (a file's to the byte, an
+/// OpenCode session's at the message after its `idle`: core's `read_lines`). A
+/// turn's items keep their first place as they change (a tool line gaining calls, a
+/// call finishing), and an item that changes after its turn ended changes it there. A
+/// divider or a queued message after a turn's end starts no turn, and belongs to none.
+/// `newest_within` picks the newest turns whose items fit a budget, at least the last.
+namespace cmd.acp.turns
+
+@derive(Eq)
+pub struct Turn {
+    pub items: Vec<bp.chat.items.Item>
+    pub end: Option<u64>
+}
+
+/// The message that opened the turn, if one did.
+pub fn Turn.opener(t: Turn) -> Option<view bp.chat.items.Item> from { t } { bp.todo("acp.turns.Turn.opener") }
+
+pub fn is_message(k: bp.chat.items.Kind) -> bool { bp.todo("acp.turns.is_message") }
+
+pub struct Reader {
+    pub path: str
+    pub from: u64
+    pub offset: u64
+    pub turns: Vec<Turn>
+    priv chat: bp.chat.items.Chat
+    /// each item's turn, by its ID
+    priv placed: Map<str, u64>
+}
+
+pub fn Reader.new(path: str, from: u64) -> Reader { bp.todo("acp.turns.Reader.new") }
+
+/// Read what was written since; whether there was any.
+pub fn Reader.read(mut r: Reader) -> bool needs { bp.Sys } fails { std.sys.IoError } {
+    bp.todo("acp.turns.Reader.read")
+}
+
+/// The turns that have ended.
+pub fn Reader.done(r: Reader) -> [Turn] from { r } { bp.todo("acp.turns.Reader.done") }
+
+/// The turn still going on, if one is: the last of `turns`.
+pub fn Reader.open(r: Reader) -> Option<view Turn> from { r } { bp.todo("acp.turns.Reader.open") }
+
+pub fn Reader.ended_at(r: Reader) -> u64 { bp.todo("acp.turns.Reader.ended_at") }
+
+pub fn newest_within(turns: [Turn], items: u64) -> u64 { bp.todo("acp.turns.newest_within") }

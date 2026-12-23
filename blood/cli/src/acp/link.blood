@@ -1,0 +1,51 @@
+/// What a run of `bullpen acp` reaches outside bullpen's state, as two services, so the tests can
+/// stand in for them: `Link`, T3 at the other end of stdout (server.blood), and `Bullpen`, the
+/// repositories, the agents' panes, bullpen's own commands and its program (mod.blood).
+namespace cmd.acp.link
+
+/// What a run needs.
+pub bundle Served = { bp.Sys, Link, Bullpen }
+
+/// Whether a run goes on.
+@derive(Copy, Eq)
+pub enum Halt {
+    Going
+    /// T3 went away
+    Cancelled
+    /// the person stopped the run in T3
+    Stopped
+}
+
+pub shareable service Link {
+    /// Send T3 a message, as one line.
+    fn send(message: bp.json.Value);
+    /// Have an answer to the question with this ID kept for `answer`, until `forget`.
+    fn expect(id: str);
+    fn forget(id: str);
+    /// T3 answered the question; nothing when none has that ID.
+    fn answered(id: str, result: bp.json.Value);
+    /// The answer, once: waited for so long.
+    fn answer(id: str, within: std.time.Duration) -> Option<bp.json.Value>;
+    /// A run begins: its number.
+    fn begin() -> i64;
+    fn halt(run: i64, how: Halt);
+    fn halted(run: i64) -> Halt;
+    /// The run is over: how many still go.
+    fn over(run: i64) -> u64;
+    fn going() -> u64;
+    /// Cancel every run.
+    fn cancel_all();
+}
+
+pub shareable service Bullpen {
+    /// The repository a folder is in, or the chief's target.
+    fn repo_of(folder: str) -> Option<bp.repo.Repo>;
+    fn repos() -> Vec<bp.repo.Repo>;
+    /// Type words to the agent in pane; why it wasn't.
+    fn tell(pane: cmd.host.Agent, words: str) -> Result<(), str>;
+    fn interrupt(pane: cmd.host.Agent) -> Result<(), str>;
+    /// Run a bullpen command in the folder root: whether it worked, and what it said.
+    fn run(root: str, args: [str]) -> (bool, str);
+    /// Is there a rebuilt bullpen to go on with? Said once a build.
+    fn rebuilt() -> bool;
+}

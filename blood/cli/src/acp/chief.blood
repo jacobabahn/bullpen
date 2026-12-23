@@ -1,10 +1,62 @@
 /// The chief in T3 (docs/acp.md, The chief): one thread for the machine's chief, beside the
-/// repositories' agents.
+/// repositories' agents. Its target isn't a repository: `target` is a `Repo` whose root and
+/// state folder are both the chief's folder (<state>/chief), so the mirror, the map
+/// (`t3.json` and `t3.log` there) and `bullpen acp` treat it as they treat a repository
+/// with one agent, `chief` (`ID`), and read its record (`chief.json`, beside the folder),
+/// its asks (`asks/`) and its Stop hook's wait (`news.wait`) from there. It's shown only
+/// while the global config's `t3_view` is on (`on`): a repository's own setting is about
+/// its own agents.
+///
+/// A mirror job for it (`_mirror --chief`, `soon`) starts at its turns: Rex's `working`
+/// event on its pane, its Stop hook waking a Claude Code chief with news, an Antigravity
+/// chief's PreInvocation hook and its Stop hook having it go on; and at each ask it makes.
+/// What the person types in its thread goes to it through `bullpen chief tell`. T3 starts a
+/// thread only in one of its projects (or a git repository's), and the chief's folder is in
+/// neither, so `project` adds it as one before its thread is started.
+///
+/// Its asks (`chief_asks`, docs/chief.md) are asked in its thread, each once
+/// (`asks_sent`): `[bullpen ask chief: A3]` starts a run that shows what it would do and
+/// asks Yes or No with T3's form question, as a ready task asks (ready.blood). Yes runs
+/// `bullpen chief yes A3`, No `bullpen chief no A3`, and dismissing it leaves it waiting.
+/// While it asks the run reads the ask again every `poll`: one answered elsewhere (bullpen
+/// web, mission control, the command line) ends the run, which takes the question away.
+/// One cut off because T3 went away is asked again once T3 is back.
 namespace cmd.acp.chief
 
 pub const ID: str = "chief"
 pub const TITLE: str = "chief · bullpen's chief"
 pub const PROJECT: str = "bullpen's chief"
+
+pub fn on() -> bool needs { bp.Sys } { bp.todo("acp.chief.on") }
+
+pub fn target() -> bp.repo.Repo needs { bp.Sys } { bp.todo("acp.chief.target") }
+
+pub fn is_it(repo: bp.repo.Repo) -> bool { bp.todo("acp.chief.is_it") }
+
+/// The chief's target, when folder is its folder.
+pub fn at(folder: str) -> Option<bp.repo.Repo> needs { bp.Sys } { bp.todo("acp.chief.at") }
+
+pub fn soon() needs { bp.Sys } { bp.todo("acp.chief.soon") }
+
+pub fn project(repo: bp.repo.Repo) -> Result<(), str> needs { bp.Sys } { bp.todo("acp.chief.project") }
+
+pub fn its_pane(block: str) -> bool needs { bp.Sys } { bp.todo("acp.chief.its_pane") }
+
+pub fn agent(repo: bp.repo.Repo, id: str) -> Option<cmd.acp.agent.Agent> needs { bp.Sys } { bp.todo("acp.chief.agent") }
+
+pub fn pane(repo: bp.repo.Repo) -> Option<cmd.host.Agent> needs { bp.Sys } { bp.todo("acp.chief.pane") }
+
+pub fn hook_ended(repo: bp.repo.Repo) -> Option<bp.timeutil.Stamp> needs { bp.Sys } { bp.todo("acp.chief.hook_ended") }
+
+pub fn tell(run: cmd.acp.stream.Run, words: str) -> Result<(), str> needs { cmd.acp.link.Served } {
+    bp.todo("acp.chief.tell")
+}
+
+pub fn send(repo: bp.repo.Repo) -> bool needs { bp.Sys } { bp.todo("acp.chief.send") }
+
+pub fn show(mut run: cmd.acp.stream.Run, id: str) -> cmd.acp.stream.Stop needs { cmd.acp.link.Served } {
+    bp.todo("acp.chief.show")
+}
 
 pub fn is_ask(word: str) -> bool {
     if word.len() < 2 || !word.starts_with("A") { return false }

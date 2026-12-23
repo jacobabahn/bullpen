@@ -1,0 +1,20 @@
+/// A task's review in its worker's T3 thread (docs/prd/acp.md, decision 7): until T3 makes
+/// subagent threads for any ACP agent, each review round is one tool call, "Review",
+/// `in_progress` while the reviewer works, with the reviewer's latest message as its
+/// content, then `completed` (approved) or `failed` (changes asked for, or the round ended
+/// with no verdict: its reviewer closed, the task closed, a new round begun), with the
+/// verdict and the findings. The mirror sends `[bullpen review ID: round N]` once a round
+/// (`key`: its round, commit and conversation), and that run follows the round from the
+/// task's record and the reviewer's transcript until it ends. Stopping the run in T3
+/// interrupts the reviewer in Rex, as Escape in its pane would.
+namespace cmd.acp.review
+
+pub fn key(r: [bp.json.Field]) -> str { bp.todo("acp.review.key") }
+
+pub fn round(r: [bp.json.Field]) -> i64 { bp.todo("acp.review.round") }
+
+pub fn going(t: [bp.json.Field]) -> bool { bp.todo("acp.review.going") }
+
+pub fn show(mut run: cmd.acp.stream.Run, id: str) -> cmd.acp.stream.Stop needs { cmd.acp.link.Served } {
+    bp.todo("acp.review.show")
+}

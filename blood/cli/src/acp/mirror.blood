@@ -51,3 +51,27 @@ pub fn log(repo: bp.repo.Repo, line: str) needs { bp.Sys } { bp.todo("acp.mirror
 pub fn job(cwd: str, logs: str, args: Vec<str>) needs { bp.Sys } { bp.todo("acp.mirror.job") }
 
 pub fn cmd_mirror(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("acp.mirror.cmd_mirror") }
+
+/// What set a mirror job off, and so how long it waits for a turn.
+@derive(Copy, Eq)
+pub enum Call {
+    Look
+    Turn
+    /// a worker's pane just started: until this moment (`std.sys.Clock.now`)
+    Start(u64)
+}
+
+pub fn mirror(repo: bp.repo.Repo, id: str, homes: cmd.acp.agent.Homes, call: Call) needs { bp.Sys } {
+    bp.todo("acp.mirror.mirror")
+}
+
+/// The mirror's work for one agent, its lock held; whether it started a run.
+pub fn held(
+    repo: bp.repo.Repo,
+    a: cmd.acp.agent.Agent,
+    homes: cmd.acp.agent.Homes,
+    call: Call,
+    awaited: Option<u64>,
+) -> bool needs { bp.Sys } {
+    bp.todo("acp.mirror.held")
+}

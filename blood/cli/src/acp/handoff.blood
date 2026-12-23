@@ -51,3 +51,16 @@ pub fn forget(move begun: Begun) needs { bp.Sys } {
 }
 
 pub fn send(repo: bp.repo.Repo, id: str, e: [bp.json.Field]) -> bool needs { bp.Sys } { bp.todo("acp.handoff.send") }
+
+pub fn agent_name(name: str) -> str { bp.todo("acp.handoff.agent_name") }
+
+pub fn line(id: str, h: [bp.json.Field]) -> str { bp.todo("acp.handoff.line") }
+
+pub fn show(mut run: cmd.acp.stream.Run, id: str) -> cmd.acp.stream.Stop needs { cmd.acp.link.Served } {
+    bp.todo("acp.handoff.show")
+}
+
+/// Show the handoffs the thread hasn't, first; whether there were any.
+pub fn flush(mut run: cmd.acp.stream.Run, id: str) -> bool needs { cmd.acp.link.Served } {
+    bp.todo("acp.handoff.flush")
+}

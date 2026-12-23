@@ -20,3 +20,21 @@ namespace cmd.acp.ready
 pub fn readied(repo: bp.repo.Repo, t: [bp.json.Field]) needs { bp.Sys } { bp.todo("acp.ready.readied") }
 
 pub fn send(repo: bp.repo.Repo, id: str) -> bool needs { bp.Sys } { bp.todo("acp.ready.send") }
+
+/// A choice of a form question.
+pub struct Choice {
+    pub value: str
+    pub name: str
+    pub what: str
+}
+
+/// The params of an `elicitation/create` that asks for one of choices.
+pub fn form(title: str, question: str, choices: [Choice]) -> Vec<bp.json.Field> { bp.todo("acp.ready.form") }
+
+pub fn show(mut run: cmd.acp.stream.Run, id: str, n: u64) -> cmd.acp.stream.Stop needs { cmd.acp.link.Served } {
+    bp.todo("acp.ready.show")
+}
+
+/// Run bullpen's own command with args in the folder root, away from any pane: whether it worked,
+/// and what it printed (its stderr when it failed).
+pub fn in_bullpen(root: str, args: [str]) -> (bool, str) needs { bp.Sys } { bp.todo("acp.ready.in_bullpen") }
