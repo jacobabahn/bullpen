@@ -96,7 +96,7 @@ Blood has no `include_str!`; C23 has `#embed`. As `draw` does it (`blood/draw/fo
 
 The Rust's `unwrap` and `expect` are `x ?? bp.never("a kept image")`: it has any type, and traps
 naming the function it's in. A trap ends the program with 101; the board gives the terminal back
-first (`board/guard.c`).
+first (`blood/board/guard.c`).
 
 A command `cmd.commands.run` doesn't know runs the Rust build instead, so the command line works at
 every step, and a command goes in that `match` only when all it calls is ported.
@@ -143,7 +143,7 @@ every step, and a command goes in that `match` only when all it calls is ported.
   what runs often: a short text goes to C in a flat struct, as `bp.Env.var` gives `getenv` its name.
 - A thread waiting in `pkg/watch` counts as one at work, so for as long as it waits Blood's runtime
   samples the machine's load four times a second (about 2 ms/s of CPU). `std.sys.Poll`, a channel's
-  `recv_timeout` and a sleep say they're waiting; `web/src/tree.blood` is inotify that way. And
+  `recv_timeout` and a sleep say they're waiting; `blood/web/src/tree.blood` is inotify that way. And
   `Clock.sleep` wakes twice a second: a long rest is a channel's `recv_timeout` (`web.crew.pause`).
 - A thread costs about 100 KB of memory, waiting or not.
 - To compare speed, `cp` every program first: one the linker has just written runs about 8% slower
