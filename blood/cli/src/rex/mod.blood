@@ -137,6 +137,11 @@ pub fn rex_view(session: str) -> Option<Vec<bp.json.Field>> needs { bp.Sys } fai
     if bp.json.has(o, "windows") { .Some(o.clone()) } else { .None }
 }
 
+/// A view kept (`rex_view`'s, cmd.panes.View's), lent as `find_pane` and `label_in` take it.
+pub fn lent(seen: Option<Vec<bp.json.Field>>) -> Option<[bp.json.Field]> from { seen } {
+    if seen is .Some(o) { .Some(o.view_of()) } else { .None }
+}
+
 /// The terminal device of a pane's program, or None.
 pub fn pane_tty(session: str, block: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
     let p = bp.proc.run(rex_argv(session, ["block", "call"], ["-b", block.clone(), "process"]), false)?
@@ -311,29 +316,37 @@ pub fn Where.layer_id(w: Where) -> str {
     if bp.json.at(w.layer, "layer_id") is .Some(v) { bp.json.py_str(v) } else { "" }
 }
 
-/// Each block of the view, with its window's ID and its layer, until f says false.
-priv fn each_placed(seen: Option<[bp.json.Field]>, f: (str, [bp.json.Field], [bp.json.Field]) -> bool) {
-    let .Some(v) = seen else { return }
-    let .Some(windows) = bp.json.list(v, "windows") else { return }
-    for w in windows {
-        let .Dict(window) = w else { continue }
-        let wid = if bp.json.at(window, "window_id") is .Some(id) { bp.json.py_str(id) } else { "" }
-        let .Some(layers) = bp.json.list(window, "layers") else { continue }
-        for l in layers {
-            let .Dict(layer) = l else { continue }
-            let .Some(blocks) = bp.json.list(layer, "blocks") else { continue }
-            for b in blocks {
-                if b is .Dict(block) {
-                    if !f(wid, layer, block) { return }
-                }
+/// The objects in the list at key.
+pub fn dicts(o: [bp.json.Field], key: str) -> Vec<[bp.json.Field]> from { o } {
+    let out: Vec<[bp.json.Field]> = []
+    if bp.json.list(o, key) is .Some(items) {
+        for i in 0..items.len() { if items[i] is .Dict(d) { out.push(d.view_of()) } }
+    }
+    out
+}
+
+/// The panes in the view with this ID, else (no ID given) this label, each where it is: every one,
+/// or the first.
+priv fn placed(seen: Option<[bp.json.Field]>, block: str, label: str, every: bool) -> Vec<Where> {
+    let out: Vec<Where> = []
+    let .Some(v) = seen else { return out }
+    for w in dicts(v, "windows") {
+        for layer in dicts(w, "layers") {
+            for b in dicts(layer, "blocks") {
+                if block.is_empty() && !cmd.rex.labels.is_label(b, label) { continue }
+                if !block.is_empty() && !is_block(b, block) { continue }
+                out.push(where_of(w, layer, b))
+                if !every { return out }
             }
         }
     }
+    out
 }
 
-priv fn where_of(wid: str, layer: [bp.json.Field], b: [bp.json.Field]) -> Where {
+priv fn where_of(w: [bp.json.Field], layer: [bp.json.Field], b: [bp.json.Field]) -> Where {
+    let window = if bp.json.at(w, "window_id") is .Some(id) { bp.json.py_str(id) } else { "" }
     let block = if bp.json.at(b, "block_id") is .Some(id) { bp.json.py_str(id) } else { "" }
-    Where { window: .Some(wid.clone()), layer: layer.to_vec(), block }
+    Where { window: .Some(window), layer: layer.to_vec(), block }
 }
 
 priv fn is_block(b: [bp.json.Field], block: str) -> bool {
@@ -342,23 +355,21 @@ priv fn is_block(b: [bp.json.Field], block: str) -> bool {
 
 /// Where a placed block is, by ID, else (no ID given) by label.
 pub fn find_pane(seen: Option<[bp.json.Field]>, block: str, label: str) -> Option<Where> {
-    let found: Option<Where> = .None
-    each_placed(seen) { w, layer, b =>
-        if !(if block.is_empty() { cmd.rex.labels.is_label(b, label) } else { is_block(b, block) }) { return true }
-        found = .Some(where_of(w, layer, b))
-        false
-    }
-    found
+    let found = placed(seen, block, label, false)
+    if found.is_empty() { .None } else { .Some(found[0].clone()) }
 }
 
 pub fn label_in(seen: Option<[bp.json.Field]>, block: str) -> Option<str> {
-    let found: Option<str> = .None
-    each_placed(seen) { _w, _layer, b =>
-        if !is_block(b, block) { return true }
-        if bp.json.at(b, "label") is .Some(.Str(l)) { found = .Some(l.clone()) }
-        false
+    let .Some(v) = seen else { return .None }
+    for w in dicts(v, "windows") {
+        for layer in dicts(w, "layers") {
+            for b in dicts(layer, "blocks") {
+                if !is_block(b, block) { continue }
+                return if bp.json.at(b, "label") is .Some(.Str(l)) { .Some(l.clone()) } else { .None }
+            }
+        }
     }
-    found
+    .None
 }
 
 pub fn rename_block(session: str, block: str, label: str) needs { bp.Sys } fails { bp.Fail } {
@@ -366,14 +377,7 @@ pub fn rename_block(session: str, block: str, label: str) needs { bp.Sys } fails
 }
 
 /// Where every placed block with this label is.
-pub fn find_panes(seen: Option<[bp.json.Field]>, label: str) -> Vec<Where> {
-    let found: Vec<Where> = []
-    each_placed(seen) { w, layer, b =>
-        if cmd.rex.labels.is_label(b, label) { found.push(where_of(w, layer, b)) }
-        true
-    }
-    found
-}
+pub fn find_panes(seen: Option<[bp.json.Field]>, label: str) -> Vec<Where> { placed(seen, "", label, true) }
 
 /// Set a floating layer's state ("normal", "minimized"); did Rex take it?
 pub fn set_layer(session: str, layer_id: str, state: str, focus: bool) -> bool needs { bp.Sys } fails { bp.Fail } {

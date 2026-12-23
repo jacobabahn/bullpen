@@ -5,13 +5,31 @@ namespace cmd.panes.float
 
 /// A Rex API call that must answer (Python's check=True and then r[...]).
 pub fn call(session: str, method: str, args: bp.json.Value) -> bp.json.Value needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("panes.float.call")
+    let .Some(v) = cmd.rex.rex_api(session, method, args, true)? else { fail bp.said("rex api $method said nothing") }
+    v
 }
 
 /// A value's key as text (Python's r[key]).
-pub fn key(v: bp.json.Value, k: str) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("panes.float.key") }
+pub fn key(v: bp.json.Value, k: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let .Some(x) = bp.json.in_(v, k) else { fail bp.said("rex said no $k") }
+    bp.json.py_str(x)
+}
 
-pub fn first_block(v: bp.json.Value) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("panes.float.first_block") }
+pub fn first_block(v: bp.json.Value) -> str needs { bp.Sys } fails { bp.Fail } {
+    if bp.json.in_(v, "block_ids") is .Some(.List(ids)) && !ids.is_empty() { return bp.json.py_str(ids[0]) }
+    fail bp.said("rex said no block_ids")
+}
+
+/// Float a block at bounds: what Rex says of it, when it says something.
+pub fn float(
+    session: str,
+    block: str,
+    move bounds: bp.json.Value,
+) -> Option<bp.json.Value> needs { bp.Sys } fails { bp.Fail } {
+    let args: bp.json.Value = .Dict([bp.json.of("block_id", bp.json.text(block)), bp.json.of("bounds", bounds)])
+    let .Some(r) = cmd.rex.rex_api(session, "session.float_block", args, false)? else { return .None }
+    if bp.json.truthy(r) { .Some(r) } else { .None }
+}
 
 pub fn place(
     repo: bp.repo.Repo,
@@ -19,12 +37,28 @@ pub fn place(
     session: str,
     spec: bp.json.Value,
 ) -> str needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("panes.float.place")
+    let args: Vec<bp.json.Field> = [
+        bp.json.of("bounds", cmd.panes.float_bounds()),
+        bp.json.of("layout", .Dict([bp.json.of("block", spec.clone())])),
+    ]
+    let seen = cmd.rex.rex_view(session)?
+    let home = cmd.coordinators.home_of(repo, t)?
+    if cmd.rex.find_pane(cmd.rex.lent(seen), bp.json.s(home, "block"), "") is .Some(at) {
+        args.push(bp.json.of("window_id", bp.json.opt(at.window)))
+    }
+    let r = call(session, "session.new_layer", .Dict(args))?
+    let _ = cmd.rex.set_layer(session, key(r, "layer_id")?, "minimized", false)?
+    first_block(r)?
 }
 
-pub fn show(session: str, at: cmd.rex.Where) -> bool needs { bp.Sys } fails { bp.Fail } { bp.todo("panes.float.show") }
+pub fn show(session: str, at: cmd.rex.Where) -> bool needs { bp.Sys } fails { bp.Fail } {
+    cmd.rex.set_layer(session, at.layer_id(), "normal", true)?
+}
 
-pub fn hide(session: str, at: cmd.rex.Where) -> bool needs { bp.Sys } fails { bp.Fail } { bp.todo("panes.float.hide") }
+pub fn hide(session: str, at: cmd.rex.Where) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let _ = cmd.rex.set_layer(session, at.layer_id(), "minimized", false)?
+    true
+}
 
 pub fn keep_home(
     session: str,
@@ -33,5 +67,15 @@ pub fn keep_home(
     c: [bp.json.Field],
     home: cmd.rex.Where,
 ) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("panes.float.keep_home")
+    let .Some(at) = cmd.rex.find_pane(cmd.rex.lent(seen.rex), block, "") else { return .None }
+    if at.window == home.window { return .None }
+    let to: bp.json.Value = .Dict([
+        bp.json.of("block_id", bp.json.text(block)),
+        bp.json.of("anchor_block_id", bp.json.cloned(c, "block")),
+    ])
+    if cmd.rex.rex_api(session, "session.move_block", to, false)? is .None { return .None }
+    if float(session, block, cmd.panes.float_bounds())? is .Some(r) {
+        let _ = cmd.rex.set_layer(session, key(r, "layer_id")?, "minimized", false)?
+    }
+    at.window.clone()
 }

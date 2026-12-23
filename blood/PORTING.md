@@ -123,6 +123,9 @@ every step, and a command goes in that `match` only when all it calls is ported.
 - An agent: `cmd.host.Agent`, whose `host` is an enum (`.Rex`); `ENTER_AFTER` and the like are
   `std.time.Duration`: `std.time.millis(100)`.
 - `typing(|| …)` is `cmd.typing.typing(try send(…))`: the work is a function, its `Result` handed over.
+- A `str` parameter that's returned as `p.clone()`, or a result a closure fills, counts as borrowed by callers that pass
+  a view of a local (`view_escapes`): return `"$p"`, and loop rather than pass a closure.
+- `cmd.rex.find_pane(cmd.rex.lent(seen), …)`, with `seen` what `rex_view` gave.
 - A linear value in an `Option` (`bp.lock.try_lock`) is taken as it comes, `if f()? is .Some(held)`: bound to a
   name first, it's only lent (`view_escapes`).
 - `blood check` passes some code that only `blood test` or a build refuses (`[lower]`): test before you land.
