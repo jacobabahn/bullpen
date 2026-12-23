@@ -240,16 +240,14 @@ once and were asked in turn; the median of seven rounds:
 
 | idle | Rust | Blood, one thread | Blood now |
 |---|---|---|---|
-| memory, small | 9.2 MB | 14.8 MB | 11.0 MB |
-| memory, 1000 tasks | 43.9 MB | 21.9 MB | 18.2 MB |
-| threads | 23 | 42 | 17 |
+| memory, small | 9.2 MB | 14.8 MB | 8.5 MB |
+| memory, 1000 tasks | 43.7 MB | 21.9 MB | 12.0 MB |
+| threads | 23 | 42 | 6 |
 | CPU a request, 1000 tasks, 32 connections | 48.9 µs | 27.0 µs | 48.2 µs |
 
 - **Ahead of the Rust from 2 connections up**, by 6 to 49% on the task lists and 14 to 50% on the
   page. **At one they're level**, within 5% either way: the kernel is most of a request.
-- **Memory just after the start is 1.8 MB more than the Rust's with few tasks**, most of it the
-  program's own code, and well under half of it with 1000. Once it has been used
-  (`bench/results/web-lanes.json`) it's less in both: 11.9 MB against 13.8, and 21.6 against 40.7.
+- **It holds less than the Rust, idle or busy**: see below.
 - **A new connection is answered sooner than by the Rust**: 45 to 81 µs against 79 to 213, in 4000
   of each in turn. Handing it from one thread to another costs about 1 µs.
 - **One page notices nothing**: this is room for many. With the benchmark's own client, in Python,
@@ -261,3 +259,29 @@ once and were asked in turn; the median of seven rounds:
   of its last reference, a false alarm: that's ordered by a fence, which the sanitizer doesn't
   follow.
 - The C client isn't in the repository.
+
+### Its memory
+
+It was 11.0 MB idle with 30 tasks (1.8 more than the Rust) and 18.2 with 1000. What brought it down:
+
+- **A thread is made when there's something for it.** Each costs about 100 KB, used or not. One that
+  answers requests is made with its first connection, and mission control's panels and the
+  transcripts watched have one only while a page looks at them. Idle, it has 6 threads, and had 17.
+- **Little is kept of a task closed more than three days ago**: its ID, its status and its dates,
+  which are all the server looks at.
+- **What a task waits on is looked up in a list of where each task stands**, not in a copy of every
+  task, and the state read isn't copied again to be shown. The commands have the first of these too.
+
+| memory | Rust, 30 tasks | Blood, 30 tasks | Rust, 1000 | Blood, 1000 |
+|---|---|---|---|---|
+| idle | 9.2 MB | 8.5 MB | 43.7 MB | 12.0 MB |
+| 2 pages open | 10.2 MB | 9.9 MB | 45.9 MB | 14.8 MB |
+| after the benchmark (`bench/results/web-memory.json`) | 13.6 MB | 11.4 MB | 40.6 MB | 17.5 MB |
+| 42 pages open and 64 connections asking | 73.7 MB | 28.3 MB | 151 MB | 74.3 MB |
+
+- **Neither gives back what a busy time took**, in the five seconds after it.
+- **The snapshot is the Rust's to the byte**, with closed tasks of every age, and tasks that wait on
+  them.
+- **It's as fast as it was**: side by side with the build before it, 1000 tasks and 2 to 64
+  connections, requests a second are within 3%, fifteen rounds of each.
+
