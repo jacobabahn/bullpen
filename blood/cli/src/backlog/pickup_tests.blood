@@ -1,0 +1,141 @@
+namespace cmd.backlog.pickup
+
+priv fn task(id: str, status: str, by: str, created: str) -> Vec<bp.json.Field> {
+    [
+        bp.json.of("id", bp.json.text(id)),
+        bp.json.of("status", bp.json.text(status)),
+        bp.json.of("started_by", bp.json.text(by)),
+        bp.json.of("created", bp.json.text(created)),
+    ]
+}
+
+const DAY: str = "2026-11-15T10:00:00"
+const TODAY: str = "2026-11-15"
+
+test "caps hold pickup back in order" {
+    provide { bp.Testing } {
+        let caps = Caps { max_running: 3, running: 1, waiting: 2, per_day: 4 }
+        let none: Vec<Vec<bp.json.Field>> = []
+        assert held(none, caps, TODAY) is .None
+        // anything that needs the person comes first, a hand-started task too
+        let needs: Vec<Vec<bp.json.Field>> = [task("BP-1", "needs", "person", DAY)]
+        assert held(needs, caps, TODAY) == .Some(.Needed)
+        let stopped: Vec<Vec<bp.json.Field>> = [task("BP-1", "stopped", "", DAY)]
+        assert held(stopped, caps, TODAY) == .Some(.Needed)
+        // two self-started tasks waiting for the person pause it
+        let pile: Vec<Vec<bp.json.Field>> = [
+            task("BP-1", "ready", ITSELF, DAY),
+            task("BP-2", "finished", ITSELF, DAY),
+        ]
+        assert held(pile, caps, TODAY) == .Some(.Paused { ids: ["BP-1", "BP-2"] })
+        // one in review is the one running
+        let one: Vec<Vec<bp.json.Field>> = [task("BP-1", "review", ITSELF, DAY)]
+        assert held(one, caps, TODAY) == .Some(.NoRoom)
+        // max_running working, hand-started ones count
+        let full: Vec<Vec<bp.json.Field>> = []
+        for n in 1i64..=3 { full.push(task("BP-$n", "working", "person", DAY)) }
+        assert held(full, caps, TODAY) == .Some(.NoRoom)
+        // the day's budget counts closed ones too, and only today's
+        let spent: Vec<Vec<bp.json.Field>> = []
+        for n in 1i64..=4 { spent.push(task("BP-$n", "done", ITSELF, DAY)) }
+        assert held(spent, caps, TODAY) == .Some(.Spent)
+        bp.json.set(mut spent[0], "created", bp.json.text("2026-11-14T10:00:00"))
+        assert held(spent, caps, TODAY) is .None
+    }
+}
+
+test "each cap holds at its edge and not below" {
+    provide { bp.Testing } {
+        // max_running: working tasks, hand-started or pickup's
+        let max_caps = Caps { max_running: 2, running: 10, waiting: 10, per_day: 10 }
+        let under: Vec<Vec<bp.json.Field>> = [task("BP-1", "working", "person", DAY)]
+        assert held(under, max_caps, TODAY) is .None
+        let at: Vec<Vec<bp.json.Field>> = [
+            task("BP-1", "working", "person", DAY),
+            task("BP-2", "working", "person", DAY),
+        ]
+        assert held(at, max_caps, TODAY) == .Some(.NoRoom)
+        // pickup_running: self-started tasks working or in review
+        let run_caps = Caps { max_running: 10, running: 2, waiting: 10, per_day: 10 }
+        let one: Vec<Vec<bp.json.Field>> = [task("BP-1", "working", ITSELF, DAY)]
+        assert held(one, run_caps, TODAY) is .None
+        let two: Vec<Vec<bp.json.Field>> = [
+            task("BP-1", "working", ITSELF, DAY),
+            task("BP-2", "review", ITSELF, DAY),
+        ]
+        assert held(two, run_caps, TODAY) == .Some(.NoRoom)
+        let one_caps = Caps { max_running: 10, running: 1, waiting: 10, per_day: 10 }
+        assert held(two[0..1], one_caps, TODAY) == .Some(.NoRoom)
+        // pickup_waiting: self-started tasks waiting for the person
+        let wait_caps = Caps { max_running: 10, running: 10, waiting: 2, per_day: 10 }
+        let one_wait: Vec<Vec<bp.json.Field>> = [task("BP-1", "ready", ITSELF, DAY)]
+        assert held(one_wait, wait_caps, TODAY) is .None
+        let two_wait: Vec<Vec<bp.json.Field>> = [
+            task("BP-1", "ready", ITSELF, DAY),
+            task("BP-2", "finished", ITSELF, DAY),
+        ]
+        assert held(two_wait, wait_caps, TODAY) == .Some(.Paused { ids: ["BP-1", "BP-2"] })
+        let wait_one = Caps { max_running: 10, running: 10, waiting: 1, per_day: 10 }
+        assert held(two_wait[0..1], wait_one, TODAY) == .Some(.Paused { ids: ["BP-1"] })
+        // pickup_per_day: tasks pickup made today, closed ones too
+        let day_caps = Caps { max_running: 10, running: 10, waiting: 10, per_day: 3 }
+        let two_day: Vec<Vec<bp.json.Field>> = [
+            task("BP-1", "done", ITSELF, DAY),
+            task("BP-2", "done", "person", DAY),
+        ]
+        assert held(two_day, day_caps, TODAY) is .None
+        let at_day: Vec<Vec<bp.json.Field>> = [
+            task("BP-1", "done", ITSELF, DAY),
+            task("BP-2", "done", ITSELF, DAY),
+            task("BP-3", "done", "person", DAY),
+        ]
+        assert held(at_day, day_caps, TODAY) is .None
+        let spent: Vec<Vec<bp.json.Field>> = [
+            task("BP-1", "done", ITSELF, DAY),
+            task("BP-2", "done", ITSELF, DAY),
+            task("BP-3", "done", ITSELF, DAY),
+        ]
+        assert held(spent, day_caps, TODAY) == .Some(.Spent)
+        let yesterday: Vec<Vec<bp.json.Field>> = [
+            task("BP-1", "done", ITSELF, DAY),
+            task("BP-2", "done", ITSELF, DAY),
+            task("BP-3", "done", ITSELF, "2026-11-14T10:00:00"),
+        ]
+        assert held(yesterday, day_caps, TODAY) is .None
+    }
+}
+
+test "ids read as a list" {
+    assert and_list([]) == ""
+    assert and_list(["BP-1"]) == "BP-1"
+    assert and_list(["BP-1", "BP-2"]) == "BP-1 and BP-2"
+    assert and_list(["A", "B", "C"]) == "A, B and C"
+}
+
+test "the pile stands while something else holds pickup" {
+    provide { bp.Testing } {
+        let tasks: Vec<Vec<bp.json.Field>> = [
+            task("BP-1", "ready", ITSELF, DAY),
+            task("BP-2", "ready", ITSELF, DAY),
+            task("BP-3", "needs", "person", DAY),
+        ]
+        let caps = Caps { max_running: 3, running: 1, waiting: 2, per_day: 4 }
+        assert held(tasks, caps, TODAY) == .Some(.Needed)
+        assert pile(tasks, 2) == .Some(["BP-1", "BP-2"])
+        bp.json.set(mut tasks[0], "status", bp.json.text("done"))
+        assert pile(tasks, 2) is .None
+    }
+}
+
+test "the pile counts every status that waits for the person" {
+    let tasks: Vec<Vec<bp.json.Field>> = [
+        task("BP-1", "ready", ITSELF, DAY),
+        task("BP-2", "finished", ITSELF, DAY),
+        task("BP-3", "needs", ITSELF, DAY),
+        task("BP-4", "stopped", ITSELF, DAY),
+        task("BP-5", "working", ITSELF, DAY),
+        task("BP-6", "ready", "person", DAY),
+    ]
+    assert pile(tasks, 4) == .Some(["BP-1", "BP-2", "BP-3", "BP-4"])
+    assert pile(tasks, 5) is .None
+}

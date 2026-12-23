@@ -4,15 +4,151 @@ namespace cmd.backlog.list
 
 /// Print the list (every item with all), or its items as JSON.
 pub fn print(repo: bp.repo.Repo, all: bool, as_json: bool) -> u8 needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("backlog.list.print")
+    let b = bp.backlog.load(repo)?
+    let statuses: Map<str, str> = Map.new()
+    for t in repo.tasks()? {
+        statuses.insert(bp.json.s(t, "id").to_owned(), bp.json.s(t, "status").to_owned())
+    }
+    let shown: Vec<Vec<bp.json.Field>> = []
+    for item in move b.items {
+        if all || listed(item, statuses) { shown.push(item) }
+    }
+    if as_json {
+        let items: Vec<bp.json.Value> = []
+        for item in shown {
+            items.push(.Dict(item.clone()))
+        }
+        bp.println(bp.json.dumps(.List(items)))
+        return 0
+    }
+    let out = lines(shown, statuses, cmd.task_line.colored())
+    if out.is_empty() {
+        bp.println("the backlog is empty: `bullpen later \"...\"` adds an idea to it")
+    } else {
+        bp.println(std.text.join(out, "\n"))
+    }
+    if cmd.backlog.pickup.status_line(repo)? is .Some(line) {
+        bp.println(line)
+    }
+    0
+}
+
+/// Whether the list shows the item: open, or started with its task not closed yet.
+priv fn listed(item: [bp.json.Field], statuses: Map<str, str>) -> bool {
+    if bp.backlog.is_open(item) { return true }
+    bp.json.s(item, "state") == "started" && !bp.task.is_closed(task_status(item, statuses))
+}
+
+priv fn task_status(item: [bp.json.Field], statuses: Map<str, str>) -> view str from { statuses } {
+    if statuses.get_view_str(bp.json.s(item, "task")) is .Some(v) { v } else { "" }
 }
 
 /// The lines: the open items in order, then the rest (started, dropped), dim.
 pub fn lines(items: [Vec<bp.json.Field>], statuses: Map<str, str>, color: bool) -> Vec<str> {
-    bp.todo("backlog.list.lines")
+    let idw: u64 = 0
+    for i in 0..items.len() {
+        idw = std.num.max(idw, bp.json.s(items[i], "id").len())
+    }
+    let open: Vec<u64> = []
+    let rest: Vec<u64> = []
+    for i in 0..items.len() {
+        if bp.backlog.is_open(items[i]) { open.push(i) } else { rest.push(i) }
+    }
+    let out: Vec<str> = []
+    for i in open {
+        out.push(line(items[i], idw, statuses))
+    }
+    for i in rest {
+        let l = line(items[i], idw, statuses)
+        if color { out.push("\x1b[2m$l\x1b[0m") } else { out.push(l) }
+    }
+    out
+}
+
+priv fn line(item: [bp.json.Field], idw: u64, statuses: Map<str, str>) -> str {
+    let id = bp.json.s(item, "id")
+    let state = bp.json.s(item, "state")
+    let mark: str = match state {
+        "kept" => "◇",
+        "asks" => "?",
+        "started" => "↳",
+        _ => "·",
+    }
+    let tail: Vec<str> = []
+    match state {
+        "asks" => tail.push("asks: from ${bp.json.s(item, "by")}"),
+        "started" => {
+            let status = task_status(item, statuses)
+            let said: str = if status.is_empty() {
+                "gone"
+            } else {
+                bp.task.status_words(status)
+            }
+            tail.push("${bp.json.s(item, "task")}, $said")
+        },
+        "kept" | "" => {},
+        state => tail.push(state.to_owned()),
+    }
+    if bp.backlog.is_open(item) && bp.json.yes(item, "brief") {
+        tail.push("has a brief")
+    }
+    if bp.backlog.is_open(item) && bp.json.yes(item, "skipped") {
+        tail.push("skipped: ${bp.json.s(item, "skipped")}")
+    }
+    let joined: str = if tail.is_empty() {
+        ""
+    } else {
+        " · ${std.text.join(tail, " · ")}"
+    }
+    let out: str = "$mark "
+    std.text.push_pad_end(mut out, id, idw, std.text.Char(32u32))
+    out.push("  ")
+    out.push(bp.json.s(item, "title"))
+    out.push(joined)
+    out
 }
 
 /// One item in full, for `later L7`.
 pub fn detail(repo: bp.repo.Repo, item: [bp.json.Field]) -> str needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("backlog.list.detail")
+    let id = bp.json.s(item, "id")
+    let by_raw = bp.json.s(item, "by")
+    let by: str = if by_raw == "person" { "you" } else { by_raw.to_owned() }
+    let out: Vec<str> = [
+        "$id  ${bp.json.s(item, "title")}",
+        "    state: ${bp.json.s(item, "state")}, added by $by at ${bp.json.s(item, "added")}",
+    ]
+    if bp.json.yes(item, "brief") {
+        let path = std.path.join(std.path.join(repo.dir, "briefs"), bp.json.s(item, "brief").to_owned())
+        out.push("    brief: $path")
+    }
+    let fields: [(str, str); 3] = [
+        ("note", "     note"),
+        ("skipped", "  skipped"),
+        ("task", "     task"),
+    ]
+    for pair in fields {
+        if bp.json.yes(item, pair.0) {
+            out.push("${pair.1}: ${bp.json.py_str(bp.json.cloned(item, pair.0))}")
+        }
+    }
+    out.push("     next: ${next_steps(item)}")
+    std.text.join(out, "\n")
+}
+
+priv fn next_steps(item: [bp.json.Field]) -> str {
+    let id = bp.json.s(item, "id")
+    let state = bp.json.s(item, "state")
+    if state == "asks" {
+        return "`bullpen later $id --keep` puts it on the list, `--drop` says no"
+    }
+    if state == "kept" && bp.json.yes(item, "brief") {
+        return "`bullpen later $id --start` makes it a task and starts it"
+    }
+    if state == "kept" {
+        return "`bullpen later $id --brief-file FILE` gives it a brief; then `--start`"
+    }
+    if state == "started" {
+        return "see to its task, ${bp.json.s(item, "task")}"
+    }
+    "`bullpen later $id --keep` puts it back on the list"
 }

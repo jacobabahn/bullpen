@@ -1,0 +1,146 @@
+namespace cmd.backlog.list
+
+priv fn task(pairs: [(str, bp.json.Value)]) -> Vec<bp.json.Field> {
+    let out: Vec<bp.json.Field> = []
+    for p in pairs { out.push(bp.json.of(p.0, p.1.clone())) }
+    out
+}
+
+test "a line says the item's mark, id, title and state" {
+    let kept = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Idea")),
+        ("state", bp.json.text("kept")),
+    ])
+    let none: Map<str, str> = Map.new()
+    assert line(kept, 2, none) == "◇ L7  Idea"
+    let asks = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Idea")),
+        ("state", bp.json.text("asks")),
+        ("by", bp.json.text("c1")),
+    ])
+    assert line(asks, 2, none) == "? L7  Idea · asks: from c1"
+    let dropped = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Idea")),
+        ("state", bp.json.text("dropped")),
+        ("brief", bp.json.text("L7.md")),
+        ("skipped", bp.json.text("later")),
+    ])
+    assert line(dropped, 2, none) == "· L7  Idea · dropped"
+    let done = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Idea")),
+        ("state", bp.json.text("done")),
+    ])
+    assert line(done, 2, none) == "· L7  Idea · done"
+    let odd = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Idea")),
+        ("state", bp.json.text("weird")),
+    ])
+    assert line(odd, 2, none) == "· L7  Idea · weird"
+    let blank = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Idea")),
+        ("state", bp.json.text("")),
+        ("brief", bp.json.text("L7.md")),
+    ])
+    assert line(blank, 2, none) == "· L7  Idea"
+}
+
+test "a line's tail says a brief and a skip on an open item" {
+    let none: Map<str, str> = Map.new()
+    let kept = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Idea")),
+        ("state", bp.json.text("kept")),
+        ("brief", bp.json.text("L7.md")),
+        ("skipped", bp.json.text("later")),
+    ])
+    assert line(kept, 2, none) == "◇ L7  Idea · has a brief · skipped: later"
+    let asks = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Idea")),
+        ("state", bp.json.text("asks")),
+        ("by", bp.json.text("c1")),
+        ("brief", bp.json.text("L7.md")),
+    ])
+    assert line(asks, 2, none) == "? L7  Idea · asks: from c1 · has a brief"
+}
+
+test "a started item's line says its task and its status" {
+    let statuses: Map<str, str> = Map.new()
+    statuses.insert("BP-3", "review")
+    statuses.insert("BP-4", "todo")
+    let item = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Idea")),
+        ("state", bp.json.text("started")),
+        ("task", bp.json.text("BP-3")),
+    ])
+    assert line(item, 2, statuses) == "↳ L7  Idea · BP-3, in review"
+    let todo = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Idea")),
+        ("state", bp.json.text("started")),
+        ("task", bp.json.text("BP-4")),
+    ])
+    assert line(todo, 2, statuses) == "↳ L7  Idea · BP-4, queued (todo)"
+    let gone = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Idea")),
+        ("state", bp.json.text("started")),
+        ("task", bp.json.text("BP-5")),
+    ])
+    assert line(gone, 2, statuses) == "↳ L7  Idea · BP-5, gone"
+}
+
+test "a line pads its id by characters to idw" {
+    let item = task([
+        ("id", bp.json.text("é")),
+        ("title", bp.json.text("Idea")),
+        ("state", bp.json.text("kept")),
+    ])
+    let none: Map<str, str> = Map.new()
+    assert line(item, 3, none) == "◇ é    Idea"
+}
+
+test "next steps say what the person can do with the item" {
+    let asks = task([
+        ("id", bp.json.text("L7")),
+        ("state", bp.json.text("asks")),
+    ])
+    assert next_steps(asks) == "`bullpen later L7 --keep` puts it on the list, `--drop` says no"
+    let kept_brief = task([
+        ("id", bp.json.text("L7")),
+        ("state", bp.json.text("kept")),
+        ("brief", bp.json.text("L7.md")),
+    ])
+    assert next_steps(kept_brief) == "`bullpen later L7 --start` makes it a task and starts it"
+    let kept = task([
+        ("id", bp.json.text("L7")),
+        ("state", bp.json.text("kept")),
+    ])
+    assert next_steps(kept) == "`bullpen later L7 --brief-file FILE` gives it a brief; then `--start`"
+    let kept_null = task([
+        ("id", bp.json.text("L7")),
+        ("state", bp.json.text("kept")),
+        ("brief", .Null),
+    ])
+    assert next_steps(kept_null) == "`bullpen later L7 --brief-file FILE` gives it a brief; then `--start`"
+    let started = task([
+        ("id", bp.json.text("L7")),
+        ("state", bp.json.text("started")),
+        ("task", bp.json.text("BP-3")),
+    ])
+    assert next_steps(started) == "see to its task, BP-3"
+    for state in ["dropped", "done", ""] {
+        let item = task([
+            ("id", bp.json.text("L7")),
+            ("state", bp.json.text(state)),
+        ])
+        assert next_steps(item) == "`bullpen later L7 --keep` puts it back on the list"
+    }
+}

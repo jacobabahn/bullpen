@@ -6,6 +6,35 @@
 /// list.blood, making an item a task in start.blood.
 namespace cmd.backlog
 
+priv const LATER: [cmd.args.Arg; 14] = [
+    cmd.args.pos(
+        "what",
+        .Maybe,
+        "an idea's title, to add it; or an item, like L7, to change it; none: the list",
+    ),
+    cmd.args.pos("why", .Maybe, "with --drop: why not"),
+    cmd.args.flag("--top", "add it at the top, or move the item there"),
+    cmd.args.flag("--up", "move the item up one"),
+    cmd.args.flag("--down", "move the item down one"),
+    cmd.args.flag("--bottom", "move the item to the bottom"),
+    cmd.args.value(
+        "--brief-file",
+        "FILE",
+        "its brief, read from a file: what a worker would need to do it",
+    ),
+    cmd.args.flag("--keep", "yes: an item that asks goes on the list"),
+    cmd.args.flag("--drop", "no: the item leaves the list"),
+    cmd.args.value("--skip", "WHY", "pass over the item this time, and why"),
+    cmd.args.flag("--start", "make the item a task now and start its worker (it needs a brief)"),
+    cmd.args.value(
+        "--from",
+        "ID",
+        "the task whose worker adds it (filled in from a worker's pane): it asks for a yes",
+    ),
+    cmd.args.flag("--json", "the list as JSON"),
+    cmd.args.flag("--all", "dropped items too, and started ones whose task closed"),
+]
+
 pub enum Caller {
     Person
     /// a coordinator, by ID
@@ -14,25 +43,317 @@ pub enum Caller {
     Worker { task: Vec<bp.json.Field> }
 }
 
+priv fn Caller.by(who: Caller) -> str {
+    match who {
+        .Person => "person",
+        .Coordinator { id } => id.clone(),
+        .Worker { task } => bp.json.s(task, "id").to_owned(),
+    }
+}
+
 /// Who is calling: the task --from names, else the pane this runs in (a worker's or
 /// reviewer's, a coordinator's), else the person.
 pub fn caller(repo: bp.repo.Repo, from: Option<str>) -> Caller needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("backlog.caller")
+    if from is .Some(f) && !f.is_empty() {
+        return .Worker { task: repo.task(f)? }
+    }
+    let block = bp.Env.var("REX_BLOCK") ?? ""
+    if bp.repo.lookup_block(.Some(block))? is .Some(found) {
+        let owner = found.0
+        let role = found.1
+        let space = role.find(" ") ?? role.len()
+        let tid: view str = role[..space]
+        if owner.root == repo.root && tid.contains("-") {
+            if (try repo.task(tid)) is .Ok(t) {
+                return .Worker { task: t }
+            }
+        }
+    }
+    if cmd.coordinators.calling_coordinator(repo) is .Some(c) {
+        return .Coordinator { id: bp.json.s(c, "id").to_owned() }
+    }
+    .Person
 }
 
 /// `later`: add an idea to the backlog, list it, or change an item.
-pub fn cmd_later(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("backlog.cmd_later") }
+pub fn cmd_later(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("later", argv, LATER)?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let what = a.arg("what") ?? ""
+    if what.is_empty() {
+        if item_flag(a) is .Some(f) {
+            fail bp.said("$f needs an item: `bullpen later L7 $f`")
+        }
+        return cmd.backlog.list.print(repo, a.flag("--all"), a.flag("--json"))?
+    }
+    let from: Option<str> = if a.opt("--from") is .Some(f) { .Some(f.to_owned()) } else { .None }
+    let who = caller(repo, from)?
+    if bp.backlog.is_item_id(what) {
+        let id = bp.backlog.norm_id(what) ?? ""
+        return change(repo, id, a, who)?
+    }
+    add(repo, what, a, who)?
+}
+
+/// The first flag given that is about one item, if any: with no item named it can't be
+/// done, and listing instead would hide the mistake.
+priv fn item_flag(a: cmd.args.Args) -> Option<str> {
+    let flags: [str; 7] = ["--top", "--up", "--down", "--bottom", "--keep", "--drop", "--start"]
+    for f in flags {
+        if a.flag(f) { return .Some(f.clone()) }
+    }
+    let opts: [str; 2] = ["--skip", "--brief-file"]
+    for f in opts {
+        if a.opt(f) is .Some(_) { return .Some(f.clone()) }
+    }
+    .None
+}
+
+/// Add an item: kept for the person and a coordinator, asking for a yes for a worker,
+/// whose coordinator hears of it.
+priv fn add(repo: bp.repo.Repo, title: str, a: cmd.args.Args, who: Caller) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let title = bp.text.strip(title).to_owned()
+    if cmd.persons.chief_here() {
+        cmd.chief.acts.refuse("adding \"$title\" to ${repo.name()}'s backlog")?
+    }
+    let doing: [str; 6] = ["--up", "--down", "--bottom", "--keep", "--drop", "--start"]
+    for f in doing {
+        if a.flag(f) {
+            fail bp.said("$f is for an item already on the list, like `later L7 $f`")
+        }
+    }
+    if a.opt("--skip") is .Some(_) || a.arg("why") is .Some(_) {
+        fail bp.said("a new item's title is one argument: put it in quotes")
+    }
+    let brief = brief_text(a)?
+    let state: str = if who is .Worker(_) { "asks" } else { "kept" }
+    let id = bp.backlog.change(repo, { mut b =>
+        let id = b.add(title, who.by(), state, a.flag("--top"))
+        if brief is .Some(text) {
+            let name = write_brief(repo, id, text)?
+            let i = b.index(id)?
+            bp.json.set(mut b.items[i], "brief", bp.json.text(name))
+        }
+        id
+    })?
+    bp.println(id)
+    if who is .Worker(task) {
+        let text = "${bp.json.s(task, "id")} added $id to the backlog: $title "
+        let text = text.concat("(`bullpen later $id --keep` puts it on the list, `--drop` says no)")
+        cmd.news.say(repo, task, .Later, text)?
+    }
+    cmd.backlog.pickup.soon(repo)
+    0
+}
+
+priv fn brief_text(a: cmd.args.Args) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    if a.opt("--brief-file") is .Some(f) && !f.is_empty() {
+        .Some(brief_text_of(f)?)
+    } else {
+        .None
+    }
+}
 
 /// A brief file's text, which mustn't be empty.
-pub fn brief_text_of(f: str) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("backlog.brief_text_of") }
+pub fn brief_text_of(f: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let text = cmd.start.read_text(f)?
+    if bp.text.strip(text).is_empty() {
+        fail bp.said("$f is empty: a brief says what a worker would do")
+    }
+    text
+}
 
 /// Write an item's brief to briefs/<ID>.md; its file name there (the item's `brief`).
 pub fn write_brief(repo: bp.repo.Repo, id: str, text: str) -> str needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("backlog.write_brief")
+    let briefs = std.path.join(repo.dir, "briefs")
+    bp.files.make_dirs(briefs)?
+    let name = "$id.md"
+    bp.files.write(std.path.join(briefs, name), "${bp.text.rstrip(text)}\n")?
+    name
+}
+
+/// What to do with an item, from the flags: one of them, and maybe a brief.
+priv fn change(repo: bp.repo.Repo, id: str, a: cmd.args.Args, who: Caller) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let why: Option<str> = if a.arg("why") is .Some(w) { .Some(w.to_owned()) } else { .None }
+    let viewing = (item_flag(a) is .None) && (why is .None)
+    if who is .Worker(t) && !viewing {
+        let tid = bp.json.s(t, "id")
+        fail bp.said("$tid's worker only adds to the backlog: the coordinator or the person decides on its items")
+    }
+    if !viewing {
+        cmd.persons.check(repo, "changing $id", "A worker only adds to the backlog")?
+    }
+    let acts: Vec<str> = []
+    let all_acts: [str; 7] = ["--top", "--up", "--down", "--bottom", "--keep", "--drop", "--start"]
+    for f in all_acts {
+        if a.flag(f) { acts.push(f.clone()) }
+    }
+    if a.opt("--skip") is .Some(_) { acts.push("--skip") }
+    if acts.len() > 1 {
+        fail bp.said("one of ${std.text.join(acts, ", ")} at a time")
+    }
+    if why is .Some(_) && !(acts.len() == 1 && acts[0] == "--drop") {
+        fail bp.said("a second argument is only for --drop: why not")
+    }
+    let maybe_brief = brief_text(a)?
+    let brief: Option<str> = if maybe_brief is .Some(text) {
+        let item = bp.backlog.load(repo)?.item(id)?
+        .Some(cmd.issues.judge.brief_for(repo, item, text)?)
+    } else {
+        .None
+    }
+    let act: Option<str> = if acts.is_empty() { .None } else { .Some(acts[0].clone()) }
+    if act is .Some("--start") {
+        return cmd.backlog.start.start(repo, id, brief, who)?
+    }
+    let said = bp.backlog.change(repo, { mut b =>
+        let said: Vec<str> = []
+        if brief is .Some(text) {
+            let name = write_brief(repo, id, text)?
+            let i = b.index(id)?
+            bp.json.set(mut b.items[i], "brief", bp.json.text(name))
+            said.push("$id has a brief: ${std.path.join(std.path.join(repo.dir, "briefs"), name)}")
+        }
+        let to: Option<bp.backlog.Move> = match act {
+            .Some("--top") => .Some(.Top),
+            .Some("--up") => .Some(.Up),
+            .Some("--down") => .Some(.Down),
+            .Some("--bottom") => .Some(.Bottom),
+            _ => .None,
+        }
+        if to is .Some(dir) {
+            said.push(move_to(mut b, id, dir)?)
+        } else if act is .Some("--keep") {
+            let i = b.index(id)?
+            said.push(keep(mut b.items[i])?)
+        } else if act is .Some("--drop") {
+            let i = b.index(id)?
+            said.push(drop(mut b.items[i], why)?)
+        } else if act is .Some("--skip") {
+            let i = b.index(id)?
+            said.push(skip(mut b.items[i], a.opt("--skip") ?? "")?)
+        } else if said.is_empty() {
+            let item = b.item(id)?
+            said.push(cmd.backlog.list.detail(repo, item)?)
+        }
+        said
+    })?
+    bp.println(std.text.join(said, "\n"))
+    if act is .Some("--keep") {
+        cmd.issues.decided(repo, id, .Yes)?
+    } else if act is .Some("--drop") {
+        cmd.issues.decided(repo, id, cmd.issues.Decision.No { why: why.clone() })?
+    }
+    if act is .Some("--keep") && who is .Person {
+        let item = bp.backlog.load(repo)?.item(id)?
+        cmd.issues.judge.yes_needs_brief(repo, item)?
+    }
+    if !viewing {
+        cmd.backlog.pickup.soon(repo)
+    }
+    0
+}
+
+/// --top, --up, --down, --bottom: where the item is now.
+priv fn move_to(mut b: bp.backlog.Backlog, id: str, to: bp.backlog.Move) -> str fails { bp.Fail } {
+    let _ = b.move_item(id, to)?
+    let open = b.open()
+    let k: u64 = 0
+    for i in 0..open.len() {
+        if bp.json.s(open[i], "id") == id {
+            k = i
+            break
+        }
+    }
+    "$id is ${k + 1} of ${open.len()} on the list"
+}
+
+/// --keep: an item that asks (or was dropped) goes on the list.
+priv fn keep(mut item: Vec<bp.json.Field>) -> str fails { bp.Fail } {
+    let id = bp.json.s(item, "id").to_owned()
+    let state = bp.json.s(item, "state")
+    if state == "kept" { return "$id is on the list already" }
+    if state == "asks" || state == "dropped" || state == "done" {
+        bp.json.set(mut item, "state", bp.json.text("kept"))
+        let issue = bp.json.obj(item, "issue")
+        let n: Option<bp.json.Value> = if bp.json.has(issue, "number") {
+            .Some(bp.json.cloned(issue, "number"))
+        } else {
+            .None
+        }
+        let needs: str = if n is .Some(number) && bp.json.s(item, "by") == "issue"
+            && !bp.json.yes(item, "brief") {
+            ". It needs a brief before it can start: `bullpen issue ${bp.json.compact(number)} --brief-file FILE`"
+        } else {
+            ""
+        }
+        return "$id is on the list: ${bp.json.s(item, "title")}$needs"
+    }
+    fail bp.said(not_open(item))
+}
+
+/// --drop: the item leaves the list, with why if given.
+priv fn drop(mut item: Vec<bp.json.Field>, why: Option<str>) -> str fails { bp.Fail } {
+    if !bp.backlog.is_open(item) {
+        fail bp.said(not_open(item))
+    }
+    bp.json.set(mut item, "state", bp.json.text("dropped"))
+    if why is .Some(w) {
+        let trimmed = bp.text.strip(w)
+        if !trimmed.is_empty() {
+            bp.json.set(mut item, "note", .Str(trimmed.to_owned()))
+        }
+    }
+    "${bp.json.s(item, "id")} dropped: ${bp.json.s(item, "title")}"
+}
+
+/// --skip: pass over the item this time; the reason shows on it.
+priv fn skip(mut item: Vec<bp.json.Field>, why: str) -> str fails { bp.Fail } {
+    if !bp.backlog.is_open(item) {
+        fail bp.said(not_open(item))
+    }
+    let trimmed = bp.text.strip(why)
+    if trimmed.is_empty() {
+        fail bp.said("say why it's skipped: `--skip \"overlaps BP-3\"`")
+    }
+    bp.json.set(mut item, "skipped", .Str(trimmed.to_owned()))
+    "${bp.json.s(item, "id")} skipped: $trimmed"
 }
 
 /// Why a started (or dropped) item can't be changed.
-pub fn not_open(item: [bp.json.Field]) -> str { bp.todo("backlog.not_open") }
+pub fn not_open(item: [bp.json.Field]) -> str {
+    let id = bp.json.s(item, "id")
+    let state = bp.json.s(item, "state")
+    if state == "started" {
+        let task = if bp.json.get(item, "task") is .Some(v) {
+            bp.json.py_str(v)
+        } else {
+            "None"
+        }
+        return "$id is a task already ($task): see to it there"
+    }
+    if state == "dropped" {
+        return "$id was dropped: `bullpen later $id --keep` puts it back first"
+    }
+    "$id is $state, not on the list"
+}
 
 /// For `show`: where a task came from, if the backlog: "     from: the backlog (L7), started by c3".
-pub fn from_line(t: [bp.json.Field]) -> Option<str> { bp.todo("backlog.from_line") }
+pub fn from_line(t: [bp.json.Field]) -> Option<str> {
+    let from = bp.json.s(t, "from")
+    if from.is_empty() { return .None }
+    let origin = bp.json.s(t, "origin")
+    let whence: str = if origin.is_empty() || origin == "backlog" {
+        "the backlog ($from)"
+    } else {
+        "$from ($origin)"
+    }
+    let by: str = match bp.json.s(t, "started_by") {
+        "" => "",
+        "person" => ", started by you",
+        "itself" => ", started by itself",
+        c => ", started by $c",
+    }
+    let out: Option<str> = .Some("     from: $whence$by")
+    out
+}
