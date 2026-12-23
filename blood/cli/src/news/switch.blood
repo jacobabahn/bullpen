@@ -71,22 +71,13 @@ pub fn switched(repo: bp.repo.Repo, was: str) -> Vec<str> needs { bp.Sys } fails
     for l in move section { parts.push(l) }
     let line = std.text.join(parts, cmd.news.LINE_BREAK)
     let me: Option<str> = match cmd.coordinators.calling_coordinator(repo) {
-        .Some(c) => .Some(bp.json.s(c, "block").to_owned()),
+        .Some(c) => .Some(bp.json.s(c, "id").to_owned()),
         .None => .None,
     }
     let told: Vec<str> = []
     let cs = cmd.coordinators.coordinators(repo)
-    let skipped = false
     for c in cs {
-        let mine = if skipped {
-            false
-        } else {
-            match me {
-                .Some(block) => bp.json.s(c, "block") == block,
-                .None => false,
-            }
-        }
-        if mine { skipped = true }
+        let mine = me is .Some(id) && bp.json.s(c, "id") == id
         if !mine && cmd.coordinators.alive(.Some(c))? {
             told.push(bp.json.s(c, "id").to_owned())
         }
@@ -98,7 +89,7 @@ pub fn switched(repo: bp.repo.Repo, was: str) -> Vec<str> needs { bp.Sys } fails
 }
 
 /// What removes a hook that `remove` couldn't, as its error says: not `doctor --fix` from
-/// an Antigravity file bullpen doesn't change (doctor/news.rs says so too).
+/// an Antigravity file bullpen doesn't change (doctor/news.blood says so too).
 priv fn fixes(repo: bp.repo.Repo, error: str) -> str needs { bp.Sys } {
     if cmd.agy_hooks.refusal(repo.root) is .Some(why) && error.starts_with(why) {
         return ""

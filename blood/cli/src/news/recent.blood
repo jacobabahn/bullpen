@@ -95,13 +95,13 @@ pub fn text_lines(
     out
 }
 
-/// When a line was logged, for a person: "3:04 PM" today, "Mon 3:04 PM" in the last
-/// week, "Oct 9 3:04 PM" before; the stamp as it is when it doesn't parse.
 priv fn local_time(ns: i64) -> std.time.DateTime needs { bp.Sys } {
     let ts = std.time.Timestamp { ns }
     try { std.time.local(ts)? } catch { _ => std.time.at_offset(ts, 0) }
 }
 
+/// When a line was logged, for a person: "3:04 PM" today, "Mon 3:04 PM" in the last
+/// week, "Oct 9 3:04 PM" before; the stamp as it is when it doesn't parse.
 pub fn when(stamp: str, at: bp.timeutil.Stamp) -> str needs { bp.Sys } {
     let found = bp.timeutil.parse(stamp)
     let .Some(t) = found else { return stamp.clone() }
