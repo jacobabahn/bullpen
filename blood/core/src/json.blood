@@ -78,10 +78,10 @@ pub fn list(o: [Field], key: str) -> Option<[Value]> from { o } {
 }
 
 /// One key and its value, for writing an object out: `[bp.json.of("id", .Int(1)), …]`.
-pub fn of(key: str, move v: Value) -> Field { Field { key: key.clone(), value: v } }
+pub fn of(key: str, move v: Value) -> Field { Field { key: "$key", value: v } }
 
 /// The text t, as a value.
-pub fn text(t: str) -> Value { .Str(t.clone()) }
+pub fn text(t: str) -> Value { .Str("$t") }
 
 /// Set key: in its place when the object has it, else last.
 pub fn set(mut o: Vec<Field>, key: str, move v: Value) {
@@ -89,7 +89,7 @@ pub fn set(mut o: Vec<Field>, key: str, move v: Value) {
     if i < o.len() {
         o[i].value = v
     } else {
-        o.push(Field { key: key.clone(), value: v })
+        o.push(Field { key: "$key", value: v })
     }
 }
 
@@ -148,7 +148,7 @@ pub fn dict(move fields: Vec<Field>) -> Value { .Dict(fields) }
 /// The text, or null (`json!(option)`).
 pub fn opt(t: Option<str>) -> Value {
     match t {
-        .Some(t) => .Str(t.clone()),
+        .Some(t) => .Str("$t"),
         .None => .Null,
     }
 }

@@ -72,6 +72,8 @@ A function that returns a reference returns a view: `-> view str from { t }`,
 `-> [Field] from { t }`. A struct can't be returned as an empty view, a slice (`o[0..0]`) or `""`
 can.
 Clone when the Rust clones, not to quiet the checker: speed is measured.
+A `str` parameter's `.clone()` is still a view when the caller passed one, so a function that returns
+it, or keeps it in what it returns, writes `"$text"` (`view_escapes` shows at the caller, not there).
 A function that returns a `Vec<view str>` of its text takes it as `s: view str`, with no `from`:
 taken as `s: str`, a caller can't pass it a view (`view_escapes`).
 

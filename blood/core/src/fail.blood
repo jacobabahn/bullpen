@@ -41,7 +41,7 @@ impl std.Show for Fail {
 }
 
 /// The Fail that says msg: `fail bp.said("…")`.
-pub fn said(msg: str) -> Fail { .Said { msg: msg.clone() } }
+pub fn said(msg: str) -> Fail { .Said { msg: "$msg" } }
 
 /// An io error as Rust's `std::io::Error` prints it: "No such file or directory (os error 2)".
 pub fn io_text(e: std.sys.IoError) -> str {
