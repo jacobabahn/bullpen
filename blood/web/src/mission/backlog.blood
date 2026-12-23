@@ -23,8 +23,142 @@ priv struct Seen {
     size: u64
 }
 
+priv const ASKING: u64 = 10
+
 pub fn Backlogs.panel(mut b: Backlogs, snapshot: [bp.json.Field]) -> bp.json.Value needs { bp.Sys } {
-    bp.todo("mission.backlog.panel")
+    let read: Map<str, Read> = Map.new()
+    let repos: Vec<bp.json.Value> = []
+    if bp.json.list(snapshot, "repos") is .Some(each) {
+        for r in each {
+            let dir = bp.json.str_at(r, "dir").to_owned()
+            let file = std.path.join(dir, "backlog.json")
+            let seen_now = seen(file)
+            let prior = b.read.remove(dir)
+            let list_fields: Vec<bp.json.Field> = match move prior {
+                .Some(kept) => {
+                    if kept.seen == seen_now { kept.list } else { list(file) }
+                },
+                .None => list(file),
+            }
+            let name: bp.json.Value = match bp.json.in_(r, "name") {
+                .Some(v) => v.to_owned(),
+                .None => .Null,
+            }
+            let v: Vec<bp.json.Field> = [bp.json.of("repo", name)]
+            bp.json.extend(mut v, list_fields.clone())
+            let issues_on = issues_on(r)
+            if !issues_on || !bp.json.has(v, "issues") { bp.json.set(mut v, "issues", .Null) }
+            bp.json.set(mut v, "prs", .List(prs(r)))
+            repos.push(.Dict(v))
+            read.insert(dir, Read { seen: seen_now, list: list_fields })
+        }
+    }
+    b.read = read
+    .Dict([bp.json.of("repos", .List(repos))])
 }
 
-pub fn list(file: str) -> Vec<bp.json.Field> needs { bp.Sys } { bp.todo("mission.backlog.list") }
+priv fn seen(file: str) -> Option<Seen> needs { bp.Sys } {
+    let st = bp.files.stat(file) ?? { return .None }
+    .Some(Seen { ns: st.modified.ns, size: st.len })
+}
+
+pub fn list(file: str) -> Vec<bp.json.Field> needs { bp.Sys } {
+    let backlog: bp.backlog.Backlog = match (try bp.backlog.read(file)) {
+        .Ok(b) => b,
+        .Err(e) => {
+            return [
+                bp.json.of("length", .Int(0)),
+                bp.json.of("asks", .Int(0)),
+                bp.json.of("next", .Null),
+                bp.json.of("asking", .List([])),
+                bp.json.of("issues", .Int(0)),
+                bp.json.of("error", .Str(std.text.show(e))),
+            ]
+        },
+    }
+    let open: Vec<u64> = []
+    for i in 0..backlog.items.len() {
+        if bp.backlog.is_open(backlog.items[i]) { open.push(i) }
+    }
+    let asks: Vec<u64> = []
+    for i in 0..open.len() {
+        let at = open[i]
+        if bp.json.s(backlog.items[at], "state") == "asks" { asks.push(at) }
+    }
+    let next: bp.json.Value = .Null
+    for i in 0..open.len() {
+        let at = open[i]
+        if bp.json.s(backlog.items[at], "state") == "kept" {
+            next = item(backlog.items[at])
+            break
+        }
+    }
+    let asking: Vec<bp.json.Value> = []
+    for i in 0..std.num.min(asks.len(), ASKING) {
+        asking.push(item(backlog.items[asks[i]]))
+    }
+    let issues: u64 = 0
+    for i in 0..asks.len() {
+        if bp.json.s(backlog.items[asks[i]], "by") == "issue" { issues += 1 }
+    }
+    [
+        bp.json.of("length", .Int(open.len().to_i64())),
+        bp.json.of("asks", .Int(asks.len().to_i64())),
+        bp.json.of("next", next),
+        bp.json.of("asking", .List(asking)),
+        bp.json.of("issues", .Int(issues.to_i64())),
+    ]
+}
+
+priv fn item(i: [bp.json.Field]) -> bp.json.Value {
+    let issue = bp.json.cloned(bp.json.obj(i, "issue"), "number")
+    .Dict([
+        bp.json.of("id", bp.json.text(bp.json.s(i, "id"))),
+        bp.json.of("title", bp.json.text(bp.json.s(i, "title"))),
+        bp.json.of("by", bp.json.text(bp.json.s(i, "by"))),
+        bp.json.of("issue", issue),
+    ])
+}
+
+priv fn issues_on(r: bp.json.Value) -> bool {
+    match r {
+        .Dict(o) => match bp.json.at(o, "settings") {
+            .Some(.Dict(s)) => bp.json.yes(s, "issues"),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+priv fn prs(repo: bp.json.Value) -> Vec<bp.json.Value> {
+    let out: Vec<bp.json.Value> = []
+    if bp.json.in_(repo, "tasks") is .Some(.List(tasks)) {
+        for t in tasks {
+            if t is .Dict(wrapper) && bp.json.s(wrapper, "group") != "done" {
+                if bp.json.at(wrapper, "task") is .Some(.Dict(task)) {
+                    if bp.json.yes(task, "pr") && !bp.json.yes(task, "local") {
+                        let gh = bp.json.obj(task, "gh")
+                        let state = bp.json.s(gh, "state")
+                        if state == "" || state == "open" {
+                            let feedback: i64 = match bp.json.at(gh, "new") {
+                                .Some(.Int(n)) => n,
+                                _ => 0,
+                            }
+                            let pr = bp.json.s(task, "pr")
+                            out.push(.Dict([
+                                bp.json.of("id", bp.json.text(bp.json.s(task, "id"))),
+                                bp.json.of("title", bp.json.text(bp.json.s(task, "title"))),
+                                bp.json.of("status", bp.json.text(bp.json.s(task, "status"))),
+                                bp.json.of("pr", bp.json.text(pr)),
+                                bp.json.of("name", bp.json.text(bp.task.pr_short(pr))),
+                                bp.json.of("checks", bp.json.cloned(gh, "checks")),
+                                bp.json.of("feedback", .Int(feedback)),
+                            ]))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
