@@ -19,16 +19,207 @@
 /// each running coordinator is told.
 namespace cmd.chief.start
 
-pub fn cmd_up(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.start.cmd_up") }
-
-pub fn say_unasked(rec: [bp.json.Field]) needs { bp.Sys } { bp.todo("chief.start.say_unasked") }
-
-pub fn up() -> (Vec<bp.json.Field>, bool) needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.start.up") }
-
-pub fn start(restart: Option<bp.json.Value>) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("chief.start.start")
+pub fn cmd_up(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("chief up", argv, [cmd.args.flag("--here", "make the agent in this pane the chief")])?
+    if a.flag("--here") { return here()? }
+    let (rec, made) = up()?
+    bp.println("the chief ${if made { "started" } else { "is running already" }}: ${bp.json.s(rec, "block")}")
+    if made { say_unasked(rec) }
+    0
 }
 
-pub fn command() -> Vec<str> needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.start.command") }
+pub fn say_unasked(rec: [bp.json.Field]) needs { bp.Sys } {
+    if bp.json.get(rec, "unasked") is .Some(.Bool(true)) { bp.println("Note: ${cmd.chief.agy.UNASKED}.") }
+}
 
-pub fn first_message(me: str) -> str needs { bp.Sys } { bp.todo("chief.start.first_message") }
+pub fn up() -> (Vec<bp.json.Field>, bool) needs { bp.Sys } fails { bp.Fail } {
+    let rec = cmd.chief.record()
+    let restart = cmd.agy_resume.restart_of(rec, { => "" })
+    if restart is .Some(_) {
+        let gone = cmd.rex.bare_shell(bp.json.s(rec, "session"), bp.json.s(rec, "block")) ?? false
+        if !gone { restart = .None }
+    }
+    if cmd.chief.running_or_closed()? is .Some(runs) { (runs.clone(), false) } else { (start(restart)?, true) }
+}
+
+pub fn start(restart: Option<bp.json.Value>) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    let argv0 = command()?
+    let agy = bp.task.is_antigravity(argv0)
+    let me = bp.paths.self_bin()
+    let text = cmd.chief.guide.text_for(agy)?
+    let argv: Vec<str> = []
+    let chat: Option<str> = .None
+    if !agy {
+        let c = claude(argv0, me)?
+        argv = c.0.clone()
+        chat = c.1.clone()
+    } else if restart is .Some(r) && cmd.agy_resume.restart_agent(r) == .Agy {
+        argv = cmd.chief.agy.argv_with(argv0, cmd.agy_resume.again(r, cmd.chief.agy.FOLLOW, text))?
+        if bp.json.in_(r, "chat") is .Some(.Str(id)) { chat = .Some(id.clone()) }
+    } else {
+        argv = cmd.chief.agy.argv(argv0, cmd.chief.agy.first_message(me), text)?
+    }
+    let (session, block) = cmd.rex.run_in_own_session(
+        cmd.chief.SESSION, "Chief", cmd.chief.folder(), cmd.chief.LABEL, argv,
+    )?
+    let rec = keep(session, block, chat, argv0, text)?
+    cmd.guide.tell_guide_changes_everywhere()
+    rec
+}
+
+pub fn command() -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    let cfg = bp.config.inherited_config()?
+    let argv = bp.json.strs(cfg, "chief_cmd")
+    if argv.is_empty() { argv = cmd.chief.agy.inherited(bp.json.strs(cfg, "coordinator_cmd")) }
+    if !bp.task.is_claude(argv) && !bp.task.is_antigravity(argv) {
+        fail bp.said(
+            "the chief runs Claude Code or Antigravity, and its command is `${std.text.join(argv, " ")}`: set "
+                .concat("`chief_cmd` in the global config.json to a claude or agy command"),
+        )
+    }
+    if bp.task.is_antigravity(argv) { cmd.chief.agy.check(argv)? }
+    argv
+}
+
+pub fn first_message(me: str) -> str needs { bp.Sys } {
+    "You are the bullpen chief. The bullpen CLI is $me. Run `$me repos` and `$me ls --all-repos`, then say "
+        .concat("in one short line that you are ready.")
+}
+
+priv const DENIED: [str; 3] = ["Write", "Edit", "NotebookEdit"]
+
+/// Claude Code's command line as the chief, and its conversation's ID.
+priv fn claude(argv0: [str], me: str) -> (Vec<str>, Option<str>) needs { bp.Sys } fails { bp.Fail } {
+    deny_writes()?
+    cmd.news.chief.install_hook()?
+    cmd.chief.agy.unguard()?
+    let argv = bp.proc.resolve(argv0)
+    let chat: Option<str> = .None
+    if cmd.chat_ids.start(argv0) is .Some(c) {
+        for f in c.flags { argv.push(f.clone()) }
+        chat = c.id.clone()
+    }
+    for a in ["-n", cmd.chief.LABEL, "--append-system-prompt"] { argv.push(a.clone()) }
+    argv.push(cmd.chief.guide.text_for(false)?)
+    argv.push(first_message(me))
+    (argv, chat)
+}
+
+/// Note the chief that runs now in block, started with this command and given this guide.
+priv fn keep(
+    session: str,
+    block: str,
+    chat: Option<str>,
+    argv: [str],
+    guide: str,
+) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    let rec: Vec<bp.json.Field> = []
+    bp.task.AgentKind.note(mut rec, argv)
+    if bp.task.is_antigravity(argv) && cmd.chief.agy.unasked(argv) { bp.json.set(mut rec, "unasked", .Bool(true)) }
+    cmd.guide.give_guide(mut rec, guide)?
+    bp.json.set(mut rec, "session", bp.json.text(session))
+    bp.json.set(mut rec, "block", bp.json.text(block))
+    if chat is .Some(id) {
+        bp.json.set(mut rec, "chat", bp.json.text(id))
+        bp.json.set(mut rec, "chat_at", .Str(bp.timeutil.iso_now_micro()))
+    }
+    bp.json.set(mut rec, "started", .Str(bp.timeutil.iso_now_micro()))
+    cmd.chief.save(rec)?
+    cmd.news.chief_backstop.forget()?
+    cmd.news.chief_waiter.update_wait({ mut w => let _ = bp.json.remove(mut w, bp.fleet.chief.NUDGED) })?
+    bp.repo.index_unowned(block, cmd.chief.ROLE)?
+    cmd.persons.note_agent_process(cmd.host.Agent.on_rex(session, block))?
+    cmd.acp.chief.soon()
+    rec
+}
+
+/// Deny Claude Code in the chief's folder the tools that write files.
+priv fn deny_writes() needs { bp.Sys } fails { bp.Fail } {
+    let path = "${cmd.chief.folder()}/${cmd.news.hook.FILE}"
+    let settings = cmd.news.hook.read(path)? ?? []
+    let permissions: Vec<bp.json.Field> = match bp.json.at(settings, "permissions") {
+        .None => [],
+        .Some(.Dict(o)) => o.clone(),
+        .Some(_) => fail bp.said("$path: its permissions aren't an object"),
+    }
+    let deny: Vec<bp.json.Value> = match bp.json.at(permissions, "deny") {
+        .None => [],
+        .Some(.List(tools)) => tools.clone(),
+        .Some(_) => fail bp.said("$path: its permissions.deny isn't a list"),
+    }
+    let had = deny.len()
+    for t in DENIED {
+        let there = false
+        for d in deny { there = there || d is .Str(name) && name == t }
+        if !there { deny.push(bp.json.text(t)) }
+    }
+    if deny.len() == had && bp.files.exists(path) { return }
+    bp.json.set(mut permissions, "deny", .List(deny))
+    bp.json.set(mut settings, "permissions", .Dict(permissions))
+    cmd.news.hook.write(path, settings)?
+}
+
+/// `chief up --here`.
+priv fn here() -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let block = bp.Env.var("REX_BLOCK") ?? ""
+    if block.is_empty() { fail bp.said("--here needs REX_BLOCK (run it from the agent's own Rex pane)") }
+    let session = bp.rex.session_here()
+    if session.is_empty() {
+        fail bp.said("--here: Rex can't say which session holds this pane ($block); is its server up?")
+    }
+    cmd.persons.check_anywhere("making this pane the chief", cmd.persons.SAY)?
+    let agy = cmd.chat_ids.in_agy()
+    let argv: Vec<str> = if agy { agy_here()? } else { [] }
+    let role = bp.json.s(bp.repo.block_entry(block), "role").to_owned()
+    if !role.is_empty() && role != cmd.chief.ROLE {
+        fail bp.said("this pane is bullpen's already (its $role's): make the chief in a pane of its own")
+    }
+    if role == cmd.chief.ROLE && bp.json.s(cmd.chief.record(), "block") == block {
+        bp.println("the chief: this pane ($block), already.")
+    } else {
+        if cmd.chief.running()? is .Some(other) {
+            fail bp.said(
+                "the chief runs already, in ${bp.json.s(other, "block")}: there is one for each state folder. "
+                    .concat("Close its pane first"),
+            )
+        }
+        if agy {
+            cmd.chief.agy.guard()?
+        } else {
+            deny_writes()?
+            cmd.news.chief.install_hook()?
+        }
+        let _ = keep(session, block, cmd.chat_ids.own(), argv, cmd.chief.guide.text_for(agy)?)?
+        cmd.guide.tell_guide_changes_everywhere()
+        bp.println("the chief: this pane ($block).")
+        if agy && cmd.chief.agy.unasked(argv) {
+            bp.println(std.text.replace(cmd.chief.agy.UNASKED, "as chief_cmd says", "as it was started"))
+        }
+    }
+    bp.println("Run `${bp.paths.self_bin()} chief guide` to read the chief's guide, and follow it.")
+    0
+}
+
+/// The command line of the Antigravity in this pane, when it runs in the chief's folder.
+priv fn agy_here() -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    let dir = cmd.chief.folder()
+    let p = cmd.agy_proc.above() ?? {
+        fail bp.said(
+            "this pane runs Antigravity, and the folder it runs in can't be read, so it can't be told to be the "
+                .concat("chief's ($dir): `bullpen chief up` starts an Antigravity chief there"),
+        )
+    }
+    if !same_folder(p.cwd, dir) {
+        fail bp.said(
+            "this Antigravity runs in ${p.cwd}: an Antigravity chief runs in the chief's folder, $dir, where bullpen's "
+                .concat("hook refuses its file writes. Start agy there (`cd $dir && agy`) and run this again, or ")
+                .concat("`bullpen chief up` starts one"),
+        )
+    }
+    p.argv.clone()
+}
+
+/// Are both there, and the same folder?
+priv fn same_folder(a: str, b: str) -> bool needs { bp.Sys } {
+    bp.files.exists(a) && bp.files.exists(b) && bp.paths.resolve(a) == bp.paths.resolve(b)
+}

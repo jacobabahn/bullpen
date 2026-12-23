@@ -1,0 +1,57 @@
+/// Tests of notifications.blood: what a change tells the person, and the sequence that says it.
+namespace cmd.notifications
+
+priv fn t(status: str, more: [(str, bp.json.Value)]) -> Vec<bp.json.Field> {
+    let o: Vec<bp.json.Field> = [
+        bp.json.of("id", bp.json.text("BP-3")),
+        bp.json.of("title", bp.json.text("Fix it")),
+        bp.json.of("status", bp.json.text(status)),
+    ]
+    for m in more { o.push(bp.json.of(m.0, m.1.clone())) }
+    o
+}
+
+priv fn needs(why: str) -> Vec<bp.json.Field> { t("needs", [("why", bp.json.text(why))]) }
+
+priv fn ask(why: str) -> Vec<bp.json.Field> { t("needs", [("why", bp.json.text(why)), ("ask", .Bool(true))]) }
+
+test "what a status change tells the person" {
+    let working = t("working", [])
+    let perm = needs("Needs you (permission): Allow rm?")
+    assert notice(perm, working) == .Some((.Needs, "BP-3 needs you (permission): Allow rm?"))
+    assert notice(needs("Reviewer needs you (input)"), t("review", [])) == .Some((.Needs, "BP-3's reviewer needs you (input)"))
+    let late = needs("Failed: boom (coordinator didn't resolve it)")
+    let want = "BP-3 needs you: Failed: boom (coordinator didn't resolve it)"
+    assert notice(late, t("triage", [])) == .Some((.Needs, want))
+    assert notice(perm, perm) is .None
+    let asked = ask("Use SQLite?")
+    assert notice(asked, perm) == .Some((.Needs, "BP-3 needs you: Use SQLite?")) // asked at a prompt
+    assert notice(asked, asked) is .None
+    assert notice(ask("Or Postgres?"), asked) == .Some((.Needs, "BP-3 needs you: Or Postgres?"))
+    assert notice(t("triage", [("why", bp.json.text("Ended its turn without saying ready"))]), working) is .None
+    let ready = t("ready", [])
+    assert notice(ready, t("review", [])) == .Some((.News, "BP-3 is ready: Fix it"))
+    assert notice(ready, ready) is .None
+    assert notice(t("finished", []), working) == .Some((.News, "BP-3 finished: Fix it"))
+    let auto = t("done", [("auto_accepted", .Bool(true))])
+    assert notice(auto, ready) == .Some((.News, "BP-3 was auto-accepted: Fix it"))
+    assert notice(t("done", [("auto_accepted", .Bool(false))]), ready) is .None // the person accepted it
+    assert notice(working, []) is .None
+}
+
+test "needs you, as the pattern reads it" {
+    assert needs_you("Needs you: Allow?") == .Some((false, 11))
+    assert needs_you("needs you") == .Some((false, 9))
+    assert needs_you("Reviewer needs you (input)") == .Some((true, 19))
+    assert needs_you("Needs yourself") is .None // \b
+    assert needs_you("Reviewer exited") is .None
+    assert notice(t("needs", []), []) == .Some((.Needs, "BP-3 needs you: it is stopped"))
+    assert notice(needs("Needs you"), []) == .Some((.Needs, "BP-3 needs you"))
+}
+
+test "the OSC has no control characters, and a title without semicolons" {
+    assert osc("bullpen · a;b", "x\ny;z\x07") == "\x1b]777;notify;bullpen · a b;x y;z\x07"
+    let sent = osc("t", std.text.repeat("w ", 200))
+    assert sent.ends_with("…\x07")
+    assert bp.text.len(sent) == bp.text.len("\x1b]777;notify;t;") + 240 + 1
+}

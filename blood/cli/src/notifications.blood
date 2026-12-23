@@ -20,41 +20,381 @@ pub enum Kind {
 }
 
 /// The repos' state folders that have a file whose name `want` takes.
-pub fn folders_with(want: (str) -> bool) -> Vec<str> needs { bp.Sys } { bp.todo("notifications.folders_with") }
+pub fn folders_with(want: (str) -> bool) -> Vec<str> needs { bp.Sys } {
+    let repos = "${bp.paths.state()}/repos"
+    let out: Vec<str> = []
+    for d in std.sys.Fs.list(repos) ?? [] {
+        for f in std.sys.Fs.list("$repos/${d.name}") ?? [] {
+            if want(f.name) {
+                out.push("$repos/${d.name}")
+                break
+            }
+        }
+    }
+    out
+}
 
 /// (kind, text) of the notification the task's change from old (as it was saved)
 /// deserves, else None.
-pub fn notice(t: [bp.json.Field], old: [bp.json.Field]) -> Option<(Kind, str)> { bp.todo("notifications.notice") }
+pub fn notice(t: [bp.json.Field], old: [bp.json.Field]) -> Option<(Kind, str)> {
+    let st = bp.json.s(t, "status").to_owned()
+    let was = if bp.json.at(old, "status") is .Some(.Str(w)) { w.clone() } else { "" }
+    let same_why = bp.json.cloned(old, "why") == bp.json.cloned(t, "why")
+    let asked = bp.json.yes(t, "ask") && !(bp.json.yes(old, "ask") && same_why)
+    let id = bp.json.s(t, "id").to_owned()
+    if st == "needs" && (was != "needs" || asked) {
+        let why = if bp.json.yes(t, "why") { bp.json.py_str(bp.json.cloned(t, "why")) } else { "it is stopped" }
+        let (reviewer, at) = needs_you(why) ?? { return .Some((.Needs, "$id needs you: $why")) }
+        let who = if reviewer { "$id's reviewer" } else { id }
+        let rest: view str = why[at..]
+        let tail = if rest.starts_with("(") { " $rest" } else if rest.is_empty() { "" } else { ": $rest" }
+        return .Some((.Needs, "$who needs you$tail"))
+    }
+    if st == was { return .None }
+    let title = if bp.json.at(t, "title") is .Some(v) { bp.json.py_str(v) } else { "None" }
+    match st {
+        "ready" => .Some((.News, "$id is ready: $title")),
+        "finished" => .Some((.News, "$id finished: $title")),
+        "done" => if bp.json.yes(t, "auto_accepted") { .Some((.News, "$id was auto-accepted: $title")) } else { .None },
+        _ => .None,
+    }
+}
 
 /// The save hook: tell the person of the task's change, if notify says to and they
 /// aren't looking. Never fails: a notification that can't go out is noted in notify.log.
 pub fn notify(repo: bp.repo.Repo, t: [bp.json.Field], old: [bp.json.Field]) needs { bp.Sys } {
-    bp.todo("notifications.notify")
+    let (kind, text) = notice(t, old) ?? { return }
+    let level = repo.cfg_str("notify").to_owned()
+    if level == "off" || level == "needs" && kind != .Needs { return }
+    let id = bp.json.s(t, "id").to_owned()
+    let sent = try tell(repo, t, text, kind == .Needs)
+    note_unsent(repo, id, text, sent)
 }
 
 /// A notification that isn't a task's change (pickup paused for the person), sent from
 /// t's panes as a needs-you one is: unless notify is off or the person is looking.
 /// Never fails, as notify.
 pub fn tell_person(repo: bp.repo.Repo, t: [bp.json.Field], text: str) needs { bp.Sys } {
-    bp.todo("notifications.tell_person")
+    if repo.cfg_str("notify") == "off" { return }
+    let id = bp.json.s(t, "id").to_owned()
+    let sent = try tell(repo, t, text, false)
+    note_unsent(repo, id, text, sent)
 }
 
 /// A notification about a coordinator, not a task (its news held behind a draft), sent
 /// from its board's pane, else its own. Never fails, as notify.
 pub fn tell_person_from_coordinator(repo: bp.repo.Repo, c: [bp.json.Field], text: str) needs { bp.Sys } {
-    bp.todo("notifications.tell_person_from_coordinator")
+    if repo.cfg_str("notify") == "off" { return }
+    let b = bp.json.obj(c, "board")
+    let panes = [
+        (bp.json.s(b, "session").to_owned(), bp.json.s(b, "block").to_owned()),
+        (bp.json.s(c, "session").to_owned(), bp.json.s(c, "block").to_owned()),
+    ]
+    let cid = bp.json.s(c, "id").to_owned()
+    let sent = try send_from(repo, panes, cid, text)
+    note_unsent(repo, cid, text, sent)
 }
 
 /// Write a notification (OSC 777) to a terminal device. False if it can't be opened.
 pub fn send_osc(tty: str, title: str, body: str) -> bool needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("notifications.send_osc")
+    let flags = std.os.O_WRONLY | O_NOCTTY | std.os.O_NONBLOCK | std.os.O_CLOEXEC
+    let fd = std.os.Libc.open(tty, flags, 0) ?? { return false }
+    // in one write, so it lands between two of the program's own
+    let wrote = try std.os.Libc.write(fd, osc(title, body))
+    std.sys.Fs.close_quiet(std.os.from_raw(fd))
+    if wrote is .Err(e) { fail py_os_error(e.code) }
+    true
 }
 
 /// The OSC 777 sequence: the title ends at the first ";", so it has none; the body may.
-pub fn osc(title: str, body: str) -> str { bp.todo("notifications.osc") }
+pub fn osc(title: str, body: str) -> str { "\x1b]777;notify;${clean(title, 60, ";")};${clean(body, 240, "")}\x07" }
 
 /// The repo whose state folder is d: its root from its config, its folder d.
-pub fn repo_at(d: str) -> bp.repo.Repo needs { bp.Sys } fails { bp.Fail } { bp.todo("notifications.repo_at") }
+pub fn repo_at(d: str) -> bp.repo.Repo needs { bp.Sys } fails { bp.Fail } {
+    let cfg = bp.json.read_obj("$d/config.json")? ?? []
+    let root = if bp.json.yes(cfg, "root") { bp.json.py_str(bp.json.cloned(cfg, "root")) } else { "/" }
+    let repo = bp.repo.Repo.new(root)?
+    repo.dir = d.clone()
+    repo.cfg = bp.config.load_config(d)?
+    repo
+}
 
 /// `_flush` (the watcher): deliver news, and send notifications, that had to wait.
-pub fn cmd_flush(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("notifications.cmd_flush") }
+pub fn cmd_flush(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let _ = cmd.args.Args.parse("_flush", argv, [])?
+    let mark = cmd.news.watcher_retry_path()
+    cmd.news.wake.remove_mark(mark)?
+    let waiting = false
+    let failed: Option<bp.Fail> = .None
+    for d in folders_with({ n => n.starts_with("outbox") && n.ends_with(".txt") && n.len() >= "outbox.txt".len() }) {
+        let done = try deliver_at(d)
+        match done {
+            .Ok(all) => waiting = waiting || !all,
+            .Err(e) => {
+                waiting = true
+                if failed is .None { failed = .Some(e.clone()) }
+            },
+        }
+    }
+    for d in folders_with({ n => n == "notify.json" }) {
+        if !flush_notifications(repo_at(d)?)? { waiting = true }
+    }
+    cmd.news.wake.mark_wait()
+    if waiting { cmd.news.touch(mark)? }
+    if failed is .Some(e) { fail e.clone() }
+    0
+}
+
+priv const NOTIFY_BURST: f64 = 10.0 // seconds
+priv const NOTIFY_QUIET: f64 = 3.0
+
+/// re.match(r"(Reviewer )?[Nn]eeds you\b:?\s*", why): (reviewer, where the rest starts).
+priv fn needs_you(why: str) -> Option<(bool, u64)> {
+    let reviewer = why.starts_with("Reviewer Needs you") || why.starts_with("Reviewer needs you")
+    let from: u64 = if reviewer { "Reviewer ".len() } else { 0 }
+    let rest: view str = why[from..]
+    if !rest.starts_with("Needs you") && !rest.starts_with("needs you") { return .None }
+    let at = from + "needs you".len()
+    if at < why.len() && bp.paths.is_word(std.text.decode_char(why, at).c) { return .None } // \b
+    if at < why.len() && why.byte(at) == ':' { at += 1 }
+    .Some((reviewer, why.len() - bp.text.lstrip(why[at..]).len()))
+}
+
+/// Send the task's notification, unless the person is looking, or (may_hold) one for another task
+/// has just gone out.
+priv fn tell(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    text: str,
+    may_hold: bool,
+) needs { bp.Sys } fails { bp.Fail } {
+    let id = bp.json.s(t, "id").to_owned()
+    if looking(repo, t)? { return log_notify(repo, id, text, "not sent: the person is looking")? }
+    if may_hold && held(repo, id, text)? { return log_notify(repo, id, text, "held: another task needs you too")? }
+    send_from(repo, notify_panes(repo, t)?, id, text)?
+}
+
+/// Note why a notification didn't go out, when it didn't.
+priv fn note_unsent(repo: bp.repo.Repo, id: str, text: str, sent: Result<(), bp.Fail>) needs { bp.Sys } {
+    if sent is .Err(e) { let _ = try log_notify(repo, id, text, "not sent: $e") }
+}
+
+/// Send it from the first of these panes (session, block) that has a terminal to write to.
+priv fn send_from(
+    repo: bp.repo.Repo,
+    panes: [(str, str)],
+    id: str,
+    text: str,
+) needs { bp.Sys } fails { bp.Fail } {
+    let title = bp.marks.from_bullpen(repo.name())
+    for p in panes {
+        if p.1.is_empty() { continue }
+        let tty = cmd.rex.pane_tty(p.0, p.1)? ?? { continue }
+        if send_osc(tty, title, text)? { return log_notify(repo, id, text, "sent to ${p.1}")? }
+    }
+    log_notify(repo, id, text, "not sent: no pane to send it from")?
+}
+
+/// Seconds since the epoch, as time.time().
+priv fn clock() -> f64 needs { bp.Sys } { std.time.wall_ns().to_f64() / 1000000000.0 }
+
+priv fn num(st: [bp.json.Field], key: str) -> f64 {
+    let v = bp.json.at(st, key) ?? { return 0.0 }
+    bp.json.as_f64(v) ?? 0.0
+}
+
+/// Run f on notify.json, locked against the other bullpen processes the same burst
+/// runs, and write it back: {"at": when the last went out, "ids": the
+/// tasks it and those held since were for, "held": [[ID, text], ...] waiting, "last":
+/// when the last was held}.
+priv fn with_notify_state<T>(
+    repo: bp.repo.Repo,
+    f: (mut Vec<bp.json.Field>) -> T,
+) -> T needs { bp.Sys } fails { bp.Fail } {
+    bp.files.make_dirs(repo.dir)?
+    let lock = try { bp.lock.lock("${repo.dir}/notify.lock")? } catch { e => fail bp.io(e) }
+    defer bp.lock.release(move lock)
+    let path = "${repo.dir}/notify.json"
+    let read = try bp.json.read(path)
+    let st: Vec<bp.json.Field> = match read {
+        .Ok(.Some(.Dict(o))) => o.clone(),
+        .Ok(_) => [],
+        .Err(e) => fail bp.said(e.why),
+    }
+    let out = f(mut st)
+    try { bp.json.write_obj(path, st)? } catch { e => fail bp.io(e) }
+    out
+}
+
+/// Hold a task's needs-you notification if one for another task went out in the last
+/// NOTIFY_BURST seconds; else note that this one goes out now. True if held.
+priv fn held(repo: bp.repo.Repo, id: str, text: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let hold = with_notify_state(repo, { mut st => hold_or_note(mut st, id, text, clock()) })?
+    if hold { cmd.news.touch(cmd.news.watcher_retry_path())? } // the watcher's outbox round sends it
+    hold
+}
+
+priv fn hold_or_note(mut st: Vec<bp.json.Field>, id: str, text: str, now: f64) -> bool {
+    let ids = bp.json.strs(st, "ids")
+    let burst = now - num(st, "at") < NOTIFY_BURST
+    let others = false
+    for i in ids { others = others || i != id }
+    if !burst { ids = [] }
+    if !ids.contains(id) { ids.push(id.clone()) }
+    if burst && others {
+        let hold: Vec<bp.json.Value> = []
+        for h in bp.json.list(st, "held") ?? [] {
+            if held_id(h) != id { hold.push(h.clone()) }
+        }
+        hold.push(.List([bp.json.text(id), bp.json.text(text)]))
+        bp.json.set(mut st, "held", .List(hold))
+        bp.json.set(mut st, "ids", bp.json.of_strs(ids))
+        bp.json.set(mut st, "last", .Float(now))
+        return true
+    }
+    bp.json.set(mut st, "at", .Float(now))
+    bp.json.set(mut st, "ids", bp.json.of_strs(ids))
+    false
+}
+
+/// The task a held notification ([ID, text]) is for.
+priv fn held_id(h: bp.json.Value) -> str {
+    let pair = bp.json.as_list(h) ?? { return "" }
+    if pair.len() > 0 && pair[0] is .Str(id) { id.clone() } else { "" }
+}
+
+/// What the held notifications come to.
+priv enum Held {
+    None
+    Waits
+    /// one, for all the tasks of the burst: the last held's, and what it says
+    Now(str, str)
+}
+
+/// Send the held notifications once none has come for NOTIFY_QUIET seconds: one, for
+/// all the tasks of the burst. False while some still wait.
+priv fn flush_notifications(repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fail } {
+    if !bp.files.exists("${repo.dir}/notify.json") { return true }
+    let out = with_notify_state(repo, { mut st => take_held(mut st, clock()) })?
+    match out {
+        .None => true,
+        .Waits => false,
+        .Now(last, text) => {
+            let sent = try send_for(repo, last, text)
+            if sent is .Err(e) { log_notify(repo, last, text, "not sent: $e")? }
+            true
+        },
+    }
+}
+
+priv fn send_for(repo: bp.repo.Repo, id: str, text: str) needs { bp.Sys } fails { bp.Fail } {
+    let t = repo.task(id)?
+    send_from(repo, notify_panes(repo, t)?, bp.json.s(t, "id"), text)?
+}
+
+priv fn take_held(mut st: Vec<bp.json.Field>, now: f64) -> Held {
+    let hold = (bp.json.list(st, "held") ?? []).to_vec()
+    if hold.is_empty() { return .None }
+    if now - num(st, "last") < NOTIFY_QUIET { return .Waits }
+    let ids = bp.json.strs(st, "ids")
+    let text = if hold.len() == 1 {
+        item(hold[0], 1)
+    } else {
+        "${ids.len()} tasks need you: ${std.text.join(ids, ", ")}"
+    }
+    bp.json.set(mut st, "held", .List([]))
+    bp.json.set(mut st, "at", .Float(now))
+    .Now(item(hold[hold.len() - 1], 0), text)
+}
+
+/// The i-th of a list, as Python's str() has it; "None" when there's none.
+priv fn item(v: bp.json.Value, i: u64) -> str {
+    let list = bp.json.as_list(v) ?? { return "None" }
+    if i < list.len() { bp.json.py_str(list[i]) } else { "None" }
+}
+
+/// (session, block) of the panes a notification can come from, best first: the task's
+/// reviewer if it is what needs the person, its worker, its coordinator's board, its
+/// coordinator. Clicking it opens the pane's tab: a pane in the background has none, so
+/// it's passed over (the board's Enter, or `go --next`, brings it up).
+priv fn notify_panes(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+) -> Vec<(str, str)> needs { bp.Sys } fails { bp.Fail } {
+    let c = cmd.coordinators.home_of(repo, t)?
+    let b = bp.json.obj(c, "board")
+    let out: Vec<(str, str)> = []
+    for who in ["reviewer", "worker"] {
+        let waited = who == "worker" || bp.task.waits_on(t) == .Some("reviewer")
+        if cmd.agents.placed(t, who) != "background" && waited { out.push(cmd.agents.pane(t, who)) }
+    }
+    out.push((bp.json.s(b, "session").to_owned(), bp.json.s(b, "block").to_owned()))
+    out.push((bp.json.s(c, "session").to_owned(), bp.json.s(c, "block").to_owned()))
+    out
+}
+
+/// Has the task's worker or reviewer pane, or its coordinator's board, focus in its
+/// session's active window? Then the person sees it already. (Rex can't say whether its
+/// app is in front, so this goes by the session alone.)
+priv fn looking(repo: bp.repo.Repo, t: [bp.json.Field]) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let c = cmd.coordinators.home_of(repo, t)?
+    let b = bp.json.obj(c, "board")
+    let panes = [
+        cmd.agents.pane(t, "worker"),
+        cmd.agents.pane(t, "reviewer"),
+        (bp.json.s(b, "session").to_owned(), bp.json.s(b, "block").to_owned()),
+    ]
+    let blocks: Vec<str> = []
+    let sessions: Vec<str> = []
+    for p in panes {
+        if p.1.is_empty() { continue }
+        blocks.push(p.1.clone())
+        if !sessions.contains(p.0) { sessions.push(p.0.clone()) }
+    }
+    for session in sessions {
+        if focused(cmd.rex.rex_view(session)? ?? [], blocks) { return true }
+    }
+    false
+}
+
+priv fn focused(v: [bp.json.Field], blocks: Vec<str>) -> bool {
+    let active = bp.json.cloned(v, "active_window_id")
+    for w in bp.json.list(v, "windows") ?? [] {
+        let o = bp.json.as_obj(w) ?? []
+        if bp.json.cloned(o, "window_id") != active { continue }
+        if bp.json.at(o, "focused_block_id") is .Some(.Str(f)) && blocks.contains(f) { return true }
+    }
+    false
+}
+
+/// `open`'s flag: the terminal doesn't become this process's own.
+priv const O_NOCTTY: i32 = if std.os.linux() { 256 } else { 131072 }
+
+/// text, n columns of it at most, a space for each control character and each one of `also`.
+priv fn clean(text: str, n: u64, also: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < text.len() {
+        let d = std.text.decode_char(text, i)
+        let c: view str = text[i..i + d.len]
+        out.push(if d.c < 32 || d.c == 127 || c == also { " " } else { c.to_owned() })
+        i += d.len
+    }
+    bp.task.clip(out, n)
+}
+
+/// An OSError as Python words it: "[Errno 11] Resource temporarily unavailable".
+priv fn py_os_error(code: i32) -> bp.Fail {
+    bp.said("[Errno $code] ${std.sys.io_of(code, "").kind.message()}")
+}
+
+priv fn log_notify(
+    repo: bp.repo.Repo,
+    tid: str,
+    text: str,
+    how: str,
+) needs { bp.Sys } fails { bp.Fail } {
+    bp.files.append("${repo.dir}/notify.log", "${bp.timeutil.iso_now()} $tid $how: $text\n")?
+}
+
+priv fn deliver_at(d: str) -> bool needs { bp.Sys } fails { bp.Fail } { cmd.news.deliver(repo_at(d)?)? }

@@ -3,4 +3,22 @@
 /// reads the pane.
 namespace cmd.suggestion
 
-pub fn cmd_suggestion(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("suggestion.cmd_suggestion") }
+pub fn cmd_suggestion(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let spec = [
+        cmd.args.pos("id", .Maybe, "the task, like BP-3 (none with --coordinator)"),
+        cmd.whose_pane.coordinator_arg(),
+        cmd.whose_pane.chief_arg(),
+        cmd.whose_pane.repo_arg(),
+    ]
+    let a = cmd.args.Args.parse("_suggestion", argv, spec)?
+    let agent = cmd.whose_pane.chief("_suggestion", spec, a, false)? ?? {
+        let (_, whose) = cmd.whose_pane.named("_suggestion", spec, a)?
+        match move whose {
+            .Task(t) => cmd.agents.agent(t, "worker"),
+            .Coordinator(_, coordinators) => coordinators,
+        }
+    }
+    let text: Option<str> = if agent.id.is_empty() { .None } else { agent.suggestion()? }
+    bp.println(bp.json.dumps_line(bp.json.opt(text)))
+    0
+}

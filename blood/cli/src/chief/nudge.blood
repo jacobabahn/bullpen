@@ -17,16 +17,114 @@ pub struct Quiet {
     pub turn_ended: Option<bp.timeutil.Stamp>
 }
 
-pub fn look(repos: [bp.repo.Repo]) needs { bp.Sys } { bp.todo("chief.nudge.look") }
+pub fn look(repos: [bp.repo.Repo]) needs { bp.Sys } {
+    if !cmd.chief.started_here() { return }
+    for repo in repos {
+        for c in cmd.coordinators.coordinators(repo) {
+            let done = try nudge(repo, c)
+            if done is .Err(e) {
+                std.sys.Stdio.eprintln("bullpen: ${bp.json.s(c, "id")} wasn't reminded of the chief's message: $e")
+            }
+        }
+    }
+}
 
 pub fn due(
     asked: [cmd.chief.waits.Asked],
     quiet_since: Option<Quiet>,
     at: bp.timeutil.Stamp,
 ) -> Vec<u64> needs { bp.Sys } {
-    bp.todo("chief.nudge.due")
+    let q = quiet_since ?? { return [] }
+    let long_ago = at.ns - QUIET_FOR * 1000000000
+    if q.since.ns > long_ago { return [] }
+    let out: Vec<u64> = []
+    for i in 0..asked.len() {
+        if asked[i].nudged { continue }
+        let sent = bp.timeutil.parse(asked[i].at) ?? { continue }
+        if sent.ns > long_ago { continue }
+        if q.turn_ended is .Some(end) && sent.ns >= end.ns { continue }
+        out.push(i)
+    }
+    out
 }
 
-pub fn reminder(lines: [str]) -> str { bp.todo("chief.nudge.reminder") }
+pub fn reminder(lines: [str]) -> str {
+    "${bp.marks.NEWS}The chief's ${message(lines)} ${quoted(lines)} still waits for your answer, and none reached it. "
+        .concat("Send it now with `bullpen say --chief \"...\"` from this pane: your answer, or what you still wait on. ")
+        .concat("This reminder comes once.")
+}
 
-pub fn for_the_chief(cid: str, lines: [str], failed: Option<str>) -> str { bp.todo("chief.nudge.for_the_chief") }
+pub fn for_the_chief(cid: str, lines: [str], failed: Option<str>) -> str {
+    let what = "$cid has been quiet for ${QUIET_FOR / 60} minutes without answering your ${message(lines)} "
+        .concat(quoted(lines))
+    if failed is .Some(why) { return "$what, and bullpen couldn't remind it: $why" }
+    "$what: bullpen reminded it, once, to answer with `say --chief`"
+}
+
+priv const LINE_MAX: u64 = 120
+
+priv fn nudge(repo: bp.repo.Repo, c: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    let cid = bp.json.s(c, "id").to_owned()
+    let at = bp.timeutil.now()
+    if !cmd.chief.waits.waiting(repo, cid) { return }
+    let long_ago = at
+    long_ago.ns -= QUIET_FOR * 1000000000
+    if due(cmd.chief.waits.read(repo, cid), .Some(Quiet { since: long_ago, turn_ended: .None }), at).is_empty() {
+        return
+    }
+    let state = cmd.host.Agent.of(c).state()?
+    let ends = [bp.chat.coordinator.last_turn(repo.dir, cid), cmd.chief.waits.written(repo, c)]
+    let quiet = quiet_since(state, bp.task.AgentKind.of(c) == .Agy, ends, at)
+    let lines = cmd.chief.waits.change(repo, cid, { mut asked => mark(mut asked, quiet, at) })?
+    if lines.is_empty() { return }
+    let typed = try cmd.say.say_to(repo, c, reminder(lines), cmd.steer.Steer {})
+    let failed: Option<str> = if typed is .Err(e) { .Some("$e") } else { .None }
+    cmd.news.chief.for_the_chief(repo, cid, .ChiefNudge, for_the_chief(cid, lines, failed), [])?
+}
+
+/// Mark those due as nudged: their lines.
+priv fn mark(
+    mut asked: Vec<cmd.chief.waits.Asked>,
+    quiet: Option<Quiet>,
+    at: bp.timeutil.Stamp,
+) -> Vec<str> needs { bp.Sys } {
+    let lines: Vec<str> = []
+    for i in due(asked, quiet, at) {
+        asked[i].nudged = true
+        lines.push(asked[i].line.clone())
+    }
+    lines
+}
+
+/// Since when an agent has been quiet, by its pane's state and when its last turn ended and its
+/// conversation was last written (ends). None: it isn't, or can't be told.
+pub fn quiet_since(
+    state: Option<cmd.host.State>,
+    agy: bool,
+    ends: [Option<bp.timeutil.Stamp>; 2],
+    at: bp.timeutil.Stamp,
+) -> Option<Quiet> {
+    let s = state ?? { return .None }
+    let since: Option<bp.timeutil.Stamp> = .None
+    let turn_ended: Option<bp.timeutil.Stamp> = .None
+    if s.state == "idle" || s.state == "shell" || s.state == "error" {
+        if s.age is .Some(age) { since = .Some(cmd.news.waiter.later(at, -age)) }
+    } else if s.state == "working" && agy {
+        if ends[0] is .None { return .None }
+        turn_ended = ends[0]
+    } else {
+        return .None
+    }
+    for end in ends {
+        if end is .Some(e) && !(since is .Some(was) && was.ns >= e.ns) { since = .Some(e) }
+    }
+    .Some(Quiet { since: since ?? { return .None }, turn_ended })
+}
+
+priv fn quoted(lines: [str]) -> str {
+    let q: Vec<str> = []
+    for l in lines { q.push("\"${bp.task.clip(l, LINE_MAX)}\"") }
+    std.text.join(q, " and ")
+}
+
+priv fn message(lines: [str]) -> str { if lines.len() == 1 { "message" } else { "messages" } }

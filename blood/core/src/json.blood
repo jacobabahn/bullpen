@@ -5,8 +5,8 @@
 /// An object is a `Vec<Field>`, its keys in their order; what only reads one takes a `[Field]`.
 namespace bp.json
 
-/// A JSON value. An integer past i64 is a `Float`.
-@derive(Eq)
+/// A JSON value. An integer past i64 is a `Float`. Two objects are equal whatever the order of
+/// their keys, as serde_json's are.
 pub enum Value {
     Null
     Bool(bool)
@@ -22,6 +22,30 @@ pub enum Value {
 pub struct Field {
     pub key: str
     pub value: Value
+}
+
+impl std.Eq for Value {
+    fn eq(a: Self, b: Self) -> bool {
+        match a {
+            .Null => b is .Null,
+            .Bool(x) => b is .Bool(y) && x == y,
+            .Int(x) => b is .Int(y) && x == y,
+            .Float(x) => b is .Float(y) && x == y,
+            .Str(x) => b is .Str(y) && x == y,
+            .List(x) => b is .List(y) && x == y,
+            .Dict(x) => b is .Dict(y) && same_keys(x, y),
+        }
+    }
+}
+
+priv fn same_keys(a: [Field], b: [Field]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        // most often the keys are in the same order
+        let j = if b[i].key == a[i].key { i } else { index(b, a[i].key) }
+        if j == b.len() || a[i].value != b[j].value { return false }
+    }
+    true
 }
 
 /// Where key is in o; its length when o has no such key.

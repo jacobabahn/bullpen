@@ -5,4 +5,40 @@
 /// watcher to type it later yet (its news, docs/prd/mission-web.md's M5).
 namespace cmd.chief.tell
 
-pub fn cmd_tell(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.tell.cmd_tell") }
+pub fn cmd_tell(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let spec = [
+        cmd.args.pos("text", .Many, "what to say"),
+        cmd.steer.now_flag(),
+        cmd.steer.queued_flag(),
+        cmd.steer.others_flag(),
+    ]
+    let a = cmd.args.Args.parse("chief tell", argv, spec)?
+    let st = cmd.steer.asked(a)?
+    let text = std.text.join(a.args("text"), " ")
+    if bp.rs.trim(text).is_empty() { fail bp.said("tell the chief what? give the words to type") }
+    if cmd.persons.chief_here() { fail bp.said("this is the chief's own pane: type it here") }
+    cmd.persons.check_anywhere("typing to the chief as the person", cmd.persons.SAY)?
+    let rec = cmd.chief.running()? ?? { fail bp.said("no chief is running: `bullpen chief up` starts one") }
+    let agent = cmd.host.Agent.of(rec)
+    if st.queued {
+        bp.println(cmd.steer.send_queued(agent, text, TO, st)?)
+        return 0
+    }
+    if agent.holds()? is .Some(hold) { fail bp.said(held(hold)) }
+    let done = try type_it(agent, text, st)
+    cmd.typing.typing(done)?
+}
+
+priv const TO: str = "the chief"
+
+priv fn type_it(agent: cmd.host.Agent, text: str, st: cmd.steer.Steer) needs { bp.Sys } fails { bp.Fail } {
+    if agent.tell(text)? is .Some(why) { fail bp.said("couldn't type into the chief's pane: $why") }
+    bp.println(cmd.steer.typed(agent, text, "typed", TO, st))
+}
+
+priv fn held(hold: cmd.host.Hold) -> str {
+    match hold {
+        .Draft => "something is half-typed in the chief's input: nothing was typed; try again once it's empty",
+        .Menu => "the chief is at a menu, where Enter would choose: nothing was typed; answer it first",
+    }
+}
