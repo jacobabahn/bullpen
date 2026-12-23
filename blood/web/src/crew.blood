@@ -1,7 +1,8 @@
 /// The threads that do what blocks (a `bullpen` run, a transcript read): as many as there is work
-/// for at once, made when it's first needed and kept. The beat gives them what's due (the polls,
-/// a chat whose transcript is looked for again), and is the one that makes them. And the bell,
-/// which tells the server its event streams have something to send.
+/// for at once, made when it's first needed and kept. The server's lanes give them the requests
+/// that may block (`Asks`). The beat gives them what's due (the polls, a chat whose transcript is
+/// looked for again), and is the one that makes them. And the bell, which tells the server its
+/// event streams have something to send.
 namespace web.crew
 
 /// The most threads that work at once.
@@ -19,10 +20,22 @@ pub enum Job {
     Doctor
 }
 
+/// A request, and where its answer goes.
+pub linear struct Ask {
+    job: http.OffloadJob<http.Outcome>
+    meta: http.RequestMeta
+    req: http.Request
+    body: http.CompletedBody
+}
+
+/// What a thread takes: a job, or a request to answer.
+pub linear enum Work { Do(Job), Answer(Ask) }
+
 pub shareable service Crew default Crew.Live {
     fn give(move job: Job);
-    /// The next job, waiting for one; None once it's over. `again` for all but a thread's first.
-    fn take(again: bool) -> Option<Job>;
+    fn ask(move ask: Ask);
+    /// The next piece of work, waiting for one; None once it's over. `again` for all but a thread's first.
+    fn take(again: bool) -> Option<Work>;
     /// Is there more to do than threads free to do it, and may there be one more? Then it's counted.
     fn short() -> bool;
     /// Wake the beat: something may be due sooner.
@@ -34,7 +47,7 @@ pub shareable service Crew default Crew.Live {
 }
 
 pub layer Crew.Live: Crew {
-    let jobs: std.sync.Channel<Job> = std.sync.Channel.unbounded<Job>()
+    let jobs: std.sync.Channel<Work> = std.sync.Channel.unbounded<Work>()
     let pokes: std.sync.Channel<bool> = std.sync.Channel.new<bool>(1)
     /// how many threads wait for a job, less the jobs that wait for a thread
     let free: std.sync.Atomic<i64> = std.sync.Atomic.new<i64>(0)
@@ -42,10 +55,14 @@ pub layer Crew.Live: Crew {
     defer done(move jobs)
     defer done_pokes(move pokes)
     fn give(move job: Job) {
-        let _ = jobs.send(job)
+        put(jobs, .Do(job))
         if free.fetch_sub(1, .AcqRel) <= 0 { let _ = pokes.try_send(true) }
     }
-    fn take(again: bool) -> Option<Job> {
+    fn ask(move ask: Ask) {
+        put(jobs, .Answer(move ask))
+        if free.fetch_sub(1, .AcqRel) <= 0 { let _ = pokes.try_send(true) }
+    }
+    fn take(again: bool) -> Option<Work> {
         if again { let _ = free.fetch_add(1, .AcqRel) }
         (try jobs.recv()).ok()
     }
@@ -63,7 +80,25 @@ pub layer Crew.Live: Crew {
     }
 }
 
-priv fn done(move jobs: std.sync.Channel<Job>) { jobs.release() }
+priv fn put(jobs: std.sync.Channel<Work>, move work: Work) {
+    match jobs.send(move work) {
+        .Ok(()) => (),
+        .Err(.Full { item }) | .Err(.Closed { item }) => undone(move item),
+    }
+}
+
+priv fn done(move jobs: std.sync.Channel<Work>) { jobs.close_drain(|move work: Work| undone(move work)) }
+
+/// Let go of what no one will do.
+priv fn undone(move work: Work) {
+    match move work {
+        .Answer(ask) => {
+            let Ask { job, meta: _, req: _, body: _ } = move ask
+            job.cancel()
+        },
+        .Do(_) => (),
+    }
+}
 
 priv fn done_pokes(move pokes: std.sync.Channel<bool>) { pokes.release() }
 
@@ -95,7 +130,7 @@ priv fn let_go(move handles: Vec<http.ServerHandle>) { Vec.drain_with(move handl
 const REST: u64 = 60_000_000_000
 
 /// Give out what's due as it comes due, and make the threads that do it, until it's stopped.
-pub fn beat() needs { bp.Threads, web.Web } {
+pub fn beat() needs { bp.Threads, http.WorkerHandler, web.Web } {
     scope {
         let threads = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         while !stopped() {
@@ -125,15 +160,86 @@ pub fn stop() needs { web.Web } {
 
 priv fn stopped() -> bool needs { web.Web } { bp.Mem.get("web.crew.stopped") is .Some(.Bool(true)) }
 
-priv fn work() needs { web.Web } {
+priv fn work() needs { http.WorkerHandler, web.Web } {
     let again = false
-    while Crew.take(again) is .Some(job) {
-        again = true
-        match job {
-            .Poll(d) => web.polls.read(d),
-            .Chat(id) => web.events.turn(id),
-            .Act(a) => web.act_routes.ended(a),
-            .Doctor => web.mission.doctor.work(),
+    while next(again) { again = true }
+}
+
+/// Take a piece of work, waiting for one, and do it: false once it's over.
+pub fn next(again: bool) -> bool needs { http.WorkerHandler, web.Web } {
+    match Crew.take(again) {
+        .Some(.Do(.Poll(d))) => web.polls.read(d),
+        .Some(.Do(.Chat(id))) => web.events.turn(id),
+        .Some(.Do(.Act(a))) => web.act_routes.ended(a),
+        .Some(.Do(.Doctor)) => web.mission.doctor.work(),
+        .Some(.Answer(ask)) => answer(move ask),
+        .None => return false,
+    }
+    true
+}
+
+priv fn answer(move ask: Ask) needs { http.WorkerHandler } {
+    let Ask { job, meta, req, body } = move ask
+    let _ = job.complete(http.WorkerHandler.handle(meta, mut req, body))
+}
+
+/// What a lane's server gives requests that may block to: the crew, not http's pool of threads for
+/// each lane, all of them made (and 72 KB of each touched) before there's a request. At most `most`
+/// of its wait or are being answered; it says it's busy to any more.
+pub layer Asks(most: u64): http.WorkerLane needs { Crew } {
+    let answers: std.sync.Mutex<Option<http.OffloadQueue<http.Outcome>>> = no_answers()
+    defer drop_answers(move answers)
+    fn is_active() -> bool { true }
+    fn is_closed() -> bool { false }
+    fn max_response_bytes() -> u64 { http.DEFAULT_WORKER_MAX_RESPONSE_BYTES }
+    fn claim_reactor(_reactor: u64, move wake: http.OffloadWake) -> bool {
+        let kept: Option<http.OffloadQueue<http.Outcome>> =
+            .Some(http.OffloadQueue.with_wake(http.OffloadOptions { max_in_flight: most }, move wake))
+        answers.with { mut a => std.mem.swap(mut a, mut kept) }
+        let_answers_go(move kept)
+        true
+    }
+    fn release_reactor(_reactor: u64) {
+        let was = answers.with { mut a => std.mem.replace(mut a, .None) }
+        let_answers_go(move was)
+    }
+    fn try_submit(
+        _reactor: u64, conn: http.ConnId, meta: http.RequestMeta,
+        move req: http.Request, move body: http.CompletedBody,
+    ) -> Result<(), (http.Overloaded, http.Request)> {
+        let got = answers.with { mut a => submitted(a, conn) }
+        match move got {
+            .Ok(job) => {
+                Crew.ask(Ask { job, meta, req, body })
+                .Ok(())
+            },
+            .Err(busy) => .Err((busy, req)),
         }
+    }
+    fn drain_into(_reactor: u64, mut out: Vec<http.OffloadResult<http.Outcome>>) -> u64 {
+        answers.with { mut a => if a is .Some(q) && q.pending() > 0 { q.drain_into(mut out) } else { 0 } }
+    }
+    fn in_flight() -> u64 { answers.with { mut a => if a is .Some(q) { q.in_flight() } else { 0 } } }
+}
+
+priv fn submitted(
+    answers: Option<http.OffloadQueue<http.Outcome>>, conn: http.ConnId,
+) -> Result<http.OffloadJob<http.Outcome>, http.Overloaded> {
+    match answers {
+        .Some(q) => try q.try_submit(conn),
+        .None => .Err(http.Overloaded { in_flight: 0, max_in_flight: 0, retry_after_secs: .None }),
+    }
+}
+
+priv fn no_answers() -> std.sync.Mutex<Option<http.OffloadQueue<http.Outcome>>> { std.sync.Mutex.new(.None) }
+
+priv fn drop_answers(move answers: std.sync.Mutex<Option<http.OffloadQueue<http.Outcome>>>) {
+    let_answers_go(std.sync.Mutex.into_inner(move answers))
+}
+
+priv fn let_answers_go(move answers: Option<http.OffloadQueue<http.Outcome>>) {
+    match move answers {
+        .Some(q) => q.release(),
+        .None => (),
     }
 }

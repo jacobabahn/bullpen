@@ -1,0 +1,80 @@
+/// Who takes a connection. One thread waits at the socket and gives each connection to the lane
+/// (main.blood) with the fewest open: were the lanes to take them themselves, some would have
+/// several and others none, as a connection stays where it was taken.
+///
+/// A lane's server listens on one end of a pair of sockets, not on the socket itself. What comes
+/// there is a connection's descriptor, as a number: it's one program, so that's all it needs.
+namespace web.door
+
+/// How many bytes a descriptor's number has.
+const NUMBER: u64 = 4
+
+/// How many connections each lane has open.
+pub shareable service Open {
+    /// The lane with the fewest, which now has one more.
+    fn least() -> u64;
+    fn closed(lane: u64);
+}
+
+pub layer Open.Lanes(lanes: u64): Open {
+    let open: std.sync.Mutex<Vec<u64>> = none_open(lanes)
+    fn least() -> u64 {
+        open.with { mut open =>
+            let at: u64 = 0
+            for i in 1..open.len() { if open[i] < open[at] { at = i } }
+            open[at] += 1
+            at
+        }
+    }
+    fn closed(lane: u64) { open.with { mut open => if open[lane] > 0 { open[lane] -= 1 } } }
+}
+
+priv fn none_open(lanes: u64) -> std.sync.Mutex<Vec<u64>> {
+    let open: Vec<u64> = []
+    for _ in 0..lanes { open.push(0) }
+    std.sync.Mutex.new(move open)
+}
+
+/// Take connections, and give each to a lane by its end of the pair, till the socket fails.
+pub fn give(listener: std.os.Fd, lanes: [std.os.Fd]) needs { Open, std.sys.Net, std.sys.Unix } {
+    while true {
+        match (try std.sys.Unix.accept(listener)) {
+            .Ok(conn) => {
+                let lane = Open.least()
+                let raw = std.os.into_raw(move conn)
+                if (try std.sys.Net.send(lanes[lane], bytes_of(raw.to_u32()))) is .Err(_) {
+                    std.sys.Net.close_quiet(move std.os.from_raw(raw))
+                    Open.closed(lane)
+                }
+            },
+            // the listener is gone, or there are too many files open: those that close make room
+            .Err(_) => web.crew.pause(100),
+        }
+    }
+}
+
+priv fn bytes_of(n: u32) -> [u8; 4] {
+    [(n >> 24).to_u8(), (n >> 16 & 0xff).to_u8(), (n >> 8 & 0xff).to_u8(), (n & 0xff).to_u8()]
+}
+
+/// A lane's side: the connections it's given are what its server accepts.
+pub layer Given: std.sys.Unix needs { std.sys.Net, std.sys.Unix } {
+    fn accept(listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } {
+        let number = std.bytes.Bytes.with_capacity(NUMBER)
+        let n = std.sys.Net.recv_upto(listener, mut number, NUMBER)?
+        if n < NUMBER { fail std.sys.io_of(std.os.EBADF, "") } // the other end is closed
+        let raw: u32 = 0
+        for b in number.view_range(0, number.len()) { raw = raw << 8 | b.to_u32() }
+        std.os.from_raw(raw.to_i32())
+    }
+    ..
+}
+
+/// And what it closes, it no longer has.
+pub layer Counted(lane: u64): std.sys.Net needs { std.sys.Net, Open } {
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } {
+        Open.closed(lane)
+        std.sys.Net.close(move fd)?
+    }
+    ..
+}

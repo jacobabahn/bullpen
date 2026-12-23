@@ -18,14 +18,12 @@ priv struct Args {
 /// `Web` with threads and the socket.
 priv bundle Serving = { bp.Threads, web.Web, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Unix.Live }
 
-/// The most lanes: threads that take connections, each with a copy of the socket and the
-/// connections it took. A connection is its lane's till it closes. (docs/experiments/blood.md has
-/// what each number of them does.)
-const LANES: u64 = 6
-/// How many requests that may block (a run of bullpen, a transcript read) are answered at once,
-/// shared out among the lanes; more of a lane's wait for one of its own to end.
-const WORKERS: u64 = 36
-/// The most that wait.
+/// The most lanes: threads that answer requests, each on the connections it was given (door.blood).
+/// A connection is its lane's till it closes. (docs/experiments/blood.md has what each number of
+/// them does.)
+const LANES: u64 = 8
+/// The most requests that may block (a run of bullpen, a transcript read) that wait or are being
+/// answered, shared out among the lanes.
 const WAITING: u64 = 1024
 /// How many connections the kernel keeps for lanes that are all busy.
 const BACKLOG: i32 = 1024
@@ -79,21 +77,28 @@ priv fn run(program: str, argv: [str]) needs { Serving } fails { bp.Fail } {
     web.sends.load()
     let lanes: std.sync.Channel<http.BoundServer> = std.sync.Channel.unbounded<http.BoundServer>()
     let handles = Vec.new_linear<http.ServerHandle>()
-    for _ in 0..lane_count() {
-        match (try bp.another(listener)) {
-            .Ok(mine) => {
-                let (server, handle) = http.BoundServer.from_listener(move mine, .Unix { path: sock.clone() }, config())
+    let ends = Vec.new_linear<std.os.Fd>()
+    let n = lane_count()
+    for _ in 0..n {
+        match (try std.sys.Unix.pair_nonblocking()) {
+            .Ok((end, theirs)) => {
+                let at: http.BoundAddr = .Unix { path: sock.clone() }
+                let (server, handle) = http.BoundServer.from_listener(move theirs, at, config())
                 match lanes.send(move server) {
                     .Ok(()) => (),
                     .Err(.Full { item }) | .Err(.Closed { item }) => item.close(),
                 }
                 handles.push_linear(move handle)
+                ends.push_linear(move end)
             },
-            .Err(e) => ended("couldn't share the socket $sock: ${bp.io_text(e)}"),
+            .Err(e) => ended("couldn't make its threads' sockets: ${bp.io_text(e)}"),
         }
     }
     defer lanes.close_drain(|move s: http.BoundServer| s.close())
-    provide { web.crew.Bell.Of(move handles) } { serve(gate, sock, program, argv, lanes) }
+    defer Vec.drain_with(move ends, |move end: std.os.Fd| std.sys.Net.close_quiet(move end))
+    provide { web.crew.Bell.Of(move handles), web.door.Open.Lanes(n), web.routes.Work(gate) } {
+        serve(gate, sock, program, argv, lanes, listener, ends)
+    }
 }
 
 priv fn config() -> http.ServerConfig {
@@ -110,7 +115,8 @@ priv fn lane_count() -> u64 needs { bp.Sys } {
 /// here ends.
 priv fn serve(
     gate: web.auth.Gate, sock: str, program: str, argv: [str], lanes: std.sync.Channel<http.BoundServer>,
-) needs { Serving } {
+    listener: std.os.Fd, ends: [std.os.Fd],
+) needs { Serving, http.WorkerHandler, web.door.Open } {
     scope {
         let others = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         others.push_linear(fork { web.fleet.keep_reading() })
@@ -120,39 +126,29 @@ priv fn serve(
         others.push_linear(fork { web.mission.keep_working() })
         others.push_linear(fork { web.crew.beat() })
         others.push_linear(fork { reload_on_rebuild(sock, program, argv) })
+        let _ = web.page.version() // made once, before every lane asks for it
         // nothing is answered before there's a snapshot
         while web.fleet.Latest.n() == 0 { std.sys.Clock.sleep(std.time.millis(1)) }
         let n = lanes.len()
         for at in 0..n { others.push_linear(fork { lane(gate, sock, at, n, lanes) }) }
+        web.door.give(listener, ends)
         for t in move others { std.tasks.Task.join_ok<()>(move t) }
     }
 }
 
-/// Take connections and answer them, with threads of its own for what blocks. It ends only when it
-/// can't, and the program with it.
-priv fn lane(gate: web.auth.Gate, sock: str, at: u64, n: u64, lanes: std.sync.Channel<http.BoundServer>) needs { Serving } {
+/// Take connections and answer them. It ends only when it can't, and the program with it.
+priv fn lane(
+    gate: web.auth.Gate, sock: str, at: u64, n: u64, lanes: std.sync.Channel<http.BoundServer>,
+) needs { Serving, web.door.Open } {
     let server = (try lanes.recv()).ok() ?? { return }
-    let options = http.WorkerConfig { workers: WORKERS / n, offload: http.OffloadOptions { max_in_flight: WAITING } }
-    let pool = try { http.WorkerPool.new(options)? } catch {
-        _ => {
-            server.close()
-            ended("can't have ${WORKERS / n} threads")
-            return
-        },
-    }
-    defer pool.release()
-    scope {
-        let work: std.tasks.Task<(), std.tasks.NoError> = fork {
-            provide { web.routes.Work(gate), http.SseHub.None } { pool.run() }
+    provide {
+        web.routes.Ex(gate, at, n), http.SseHub.None, http.Ticker.None, http.PipeLane.None,
+        web.crew.Asks(WAITING / n),
+    } {
+        let ran: Option<()> = provide { web.door.Given } {
+            provide { web.door.Counted(at) } { try server.run_unix() }
         }
-        provide {
-            web.routes.Ex(gate, at, n), http.SseHub.None, http.Ticker.None, http.PipeLane.None,
-            http.WorkerLane.FromPool(pool),
-        } {
-            let ran: Option<()> = try server.run_unix()
-            ended(if ran is .None { "it can't serve on $sock" } else { "it stopped serving" })
-        }
-        std.tasks.Task.join_ok<()>(move work)
+        ended(if ran is .None { "it can't serve on $sock" } else { "it stopped serving" })
     }
 }
 

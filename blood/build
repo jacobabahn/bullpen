@@ -7,12 +7,12 @@ mkdir -p "$out"
 cd "$here"
 for p in ${*:-bullpen bullpen-board bullpen-web}; do
     case $p in
-        bullpen) entry=cmd.main dir=cli ;;
-        bullpen-board) entry=board.main dir=board ;;
-        bullpen-web) entry=web.main dir=web ;;
+        bullpen) entry=cmd.main dir=cli opt=3 ;;
+        bullpen-board) entry=board.main dir=board opt=3 ;;
+        bullpen-web) entry=web.main dir=web opt=2 ;; # as fast as 3, and 0.7 MB less in memory
         *) echo "blood/build: no program $p" >&2; exit 2 ;;
     esac
     [ -d "$dir" ] || continue
-    "$blood" build "$entry" -o "$out/.$p.$$" >&2
+    "$blood" build "$entry" --opt=$opt -o "$out/.$p.$$" >&2
     mv "$out/.$p.$$" "$out/$p"
 done

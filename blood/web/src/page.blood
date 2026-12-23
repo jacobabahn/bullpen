@@ -78,10 +78,20 @@ priv fn raw(which: u64) -> std.bytes.Bytes needs { web.Web } {
     std.bytes.Bytes.from_vec(out)
 }
 
-/// A file's bytes as it's served: a text's `{{version}}` (index.html's) is the version.
+/// The page itself, as it's served.
+pub fn front() -> str needs { web.Web } { body(0).into_str_lossy() }
+
+/// Each file's type.
+pub fn kinds() -> Vec<str> {
+    let out: Vec<str> = []
+    for (_, kind) in FILES { out.push(kind.clone()) }
+    out
+}
+
+/// A file's bytes as it's served: a text's `{{version}}` (index.html's, the first) is the version.
 pub fn body(which: u64) -> std.bytes.Bytes needs { web.Web } {
     let bytes = raw(which)
-    if FILES[which].0 != "/" { return bytes }
+    if which > 0 { return bytes }
     let text = bytes.into_str_lossy()
     std.bytes.Bytes.from_vec(std.bytes.of_str(text.replace("{{version}}", version())))
 }

@@ -149,11 +149,9 @@ priv fn all(head: [u8], name: str) -> Vec<[u8]> from { head } {
     let out: Vec<[u8]> = []
     let from: u64 = 0
     while from < head.len {
-        let end = from
-        while end < head.len && head[end] != '\n' { end += 1 }
-        let colon = from
-        while colon < end && head[colon] != ':' { colon += 1 }
-        if colon < end && same(head[from..colon], name) {
+        let end = std.bytes.find_byte(head, from, head.len, '\n')
+        let colon = from + name.len()
+        if colon < end && head[colon] == ':' && same(head[from..colon], name) {
             let a = colon + 1
             let b = if end > a && head[end - 1] == '\r' { end - 1 } else { end }
             while a < b && blank(head[a]) { a += 1 }
@@ -168,7 +166,8 @@ priv fn all(head: [u8], name: str) -> Vec<[u8]> from { head } {
 
 priv fn blank(c: u8) -> bool { c == ' ' || c == '\t' }
 
-/// Is this the header's name, whatever the case it came in? (name is in small letters)
+/// Is this the header's name, whatever the case it came in? (name is in small letters, and has no
+/// colon)
 priv fn same(came: [u8], name: str) -> bool {
     if came.len != name.len() { return false }
     for i in 0..came.len {

@@ -57,6 +57,9 @@ priv struct No { answer: http.Response }
 /// One of the server's threads: `lane`, of `lanes`. Each numbers its requests from 1, and `own`
 /// makes a number no other has of them.
 pub layer Ex(gate: web.auth.Gate, lane: u64, lanes: u64): http.Exchange needs { web.Web } {
+    /// the page itself, and each file's type
+    let front: str = web.page.front()
+    let kinds: Vec<str> = web.page.kinds()
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/api/fleet", FLEET)?
         b.add(.Post, "/api/mission/check", CHECK)?
@@ -80,6 +83,11 @@ pub layer Ex(gate: web.auth.Gate, lane: u64, lanes: u64): http.Exchange needs { 
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
         if turned_away(gate, req) is .Some(answer) { return .Reply(answer) }
         if meta.route_id == EVENTS { return stream(own(meta.request_id, lane, lanes), req) }
+        if meta.route_id == FILE { return .Reply(typed(kinds[0], .Text(front.clone()))) }
+        if meta.route_id > FILE && meta.route_id != http.NO_ROUTE {
+            let i = (meta.route_id - FILE).to_u64()
+            return .Reply(typed(kinds[i], .Bytes(web.page.body(i).into_vec())))
+        }
         .Reply(ready(meta, req))
     }
     fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
@@ -110,7 +118,7 @@ priv fn head_of(req: http.Request) -> [u8] from { req } {
     req.rx.view_range(h.off.to_u64(), h.off.to_u64() + h.len.to_u64())
 }
 
-/// What the server's threads answer themselves.
+/// What the server's threads answer themselves, but for the page's files.
 priv fn ready(meta: http.RequestMeta, req: http.Request) -> http.Response needs { web.Web } {
     match meta.route_id {
         FLEET => typed(JSON, .Text(web.fleet.Latest.json())),
@@ -118,10 +126,6 @@ priv fn ready(meta: http.RequestMeta, req: http.Request) -> http.Response needs 
         CHECK => {
             web.mission.check_now()
             json([bp.json.of("ok", .Str("doctor is running: the Health panel has what it finds"))])
-        },
-        id if id >= FILE && id != http.NO_ROUTE => {
-            let i = (id - FILE).to_u64()
-            typed(web.page.FILES[i].1, .Bytes(web.page.body(i).into_vec()))
         },
         // nothing here: a bare 404, or 405 with what may be asked
         _ if meta.match_status == 405 => http.Response.empty(405).with_header("allow", allowed(req.allow)),

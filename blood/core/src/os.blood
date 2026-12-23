@@ -21,7 +21,6 @@ pub shareable extern service LibC {
     fn waitpid(pid: i32, mut status: std.sys.SpawnStatus, options: i32) -> i32 = "waitpid";
     fn exit_now(code: i32) = "_exit";
     fn dup2(from: i32, to: i32) -> i32 = "dup2";
-    fn fcntl(fd: i32, cmd: i32, ...arg: i32) -> i32 fails { std.os.Errno } = "fcntl";
     fn pipe(mut ends: std.sys.PipePair) -> i32 = "pipe";
     fn tcgetattr(fd: i32, mut mode: std.os.SockValue) -> i32 fails { std.os.Errno } = "tcgetattr";
     fn tcsetattr(fd: i32, when: i32, mode: std.os.SockValue) -> i32 = "tcsetattr";
@@ -75,16 +74,6 @@ pub fn chmod(path: str, mode: u32) needs { bp.Sys } fails { std.sys.IoError } {
             std.os.Errno { code } => fail std.sys.io_of(code, path),
         }
     }
-}
-
-
-/// Another descriptor of what fd is, closed on its own and not kept by a program this one runs.
-pub fn another(fd: std.os.Fd) -> std.os.Fd needs { bp.Sys } fails { std.sys.IoError } {
-    let dup_cloexec: i32 = if std.os.target() is .MacOs { 67 } else { 1030 } // F_DUPFD_CLOEXEC, on macOS and Linux
-    let raw = try { LibC.fcntl(fd.borrow().raw_fd(), dup_cloexec, 3)? } catch {
-        std.os.Errno { code } => fail std.sys.io_of(code, ""),
-    }
-    std.os.from_raw(raw)
 }
 
 pub fn uid() -> u32 needs { bp.Sys } { LibC.getuid() }

@@ -38,12 +38,12 @@ test "doctors fail and warn checks are lines each named with its repository" {
 }
 
 test "a doctor that cant run says so and isnt run again before its time" {
-    provide { web.Testing } {
+    provide { web.Testing, http.WorkerHandler.None } {
         let env = bp.testenv.new()?
         defer bp.testenv.close(move env)
         web.started(env.dir.clone(), "/nonexistent/bullpen")
         when_due()
-        if web.crew.Crew.take(false) is .Some(.Doctor) { work() }
+        let _ = web.crew.next(false)
         let run = Doctor.last()
         let started = run.started
         let error: str = if run.error is .Some(e) { e.clone() } else { "" }
