@@ -1,0 +1,94 @@
+namespace bp.fleet.chief
+
+priv fn put(state: str, file: str, text: str) needs { bp.Sys } fails { std.sys.IoError } {
+    let path = "$state/$file"
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+    std.sys.write_text(path, text)?
+}
+
+/// The chief of a snapshot's JSON, on one line.
+priv fn said(f: bp.fleet.Fleet) -> str {
+    let all = f.to_json()
+    if bp.json.in_(all, "chief") is .Some(c) { bp.json.compact(c) } else { "" }
+}
+
+test "no chief until one was started" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let fleet = bp.fleet.read()?
+        assert fleet.chief is .None
+        assert bp.json.compact(fleet.to_json()) == "{\"repos\":[],\"chief\":null}"
+    }
+}
+
+test "its pane conversation hold waiting asks and log" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let state = env.state()
+        put(state, "chief.json", r#"{"session":"chief","block":"b9","chat":"c0ffee","started":"2026-12-03T14:00:00"}"#)?
+        put(state, "doing/b9.json", r#"{"state":"working","text":"reading tally's news"}"#)?
+        put(state, "chief/hold.json", r#"{"since":"2026-12-03T14:02:00","by":"person"}"#)?
+        put(state, "chief/asks/A1.json", r#"{"id":"A1","answer":"yes"}"#)?
+        for id in ["A2", "A3", "A10"] { put(state, "chief/asks/$id.json", "{\"id\":\"$id\",\"answer\":null}")? }
+        put(state, "chief/log.jsonl", "{\"act\": \"say\"}\n")?
+        let fleet = bp.fleet.read()?
+        let waiting: str = ""
+        if fleet.chief is .Some(c) {
+            for a in c.asks { waiting.push("${bp.json.s(a, "id")} ") }
+        }
+        assert waiting == "A2 A3 A10 "
+        fleet.ask_alive { p => p.session == "chief" && p.block == "b9" }
+        assert said(fleet)
+            == "{\"state\":\"working\",\"alive\":true,\"waits\":false,\"block\":\"b9\",\"text\":\"reading tally's news\",\"at\":null,\"chat\":{\"session\":\"c0ffee\",\"since\":\"2026-12-03T14:00:00\"},\"folder\":\"$state/chief\",\"hold\":{\"since\":\"2026-12-03T14:02:00\",\"by\":\"person\"},\"asks\":3,\"log\":15,\"no_wait\":false}"
+        fleet.ask_alive { _ => false }
+        assert said(fleet).starts_with("{\"state\":\"gone\",\"alive\":false")
+    }
+}
+
+test "an antigravity chief's turn may have ended" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        put(env.state(), "chief.json", r#"{"block":"b9","agent":"agy"}"#)?
+        put(env.state(), "doing/b9.json", r#"{"state":"working"}"#)?
+        let fleet = bp.fleet.read()?
+        assert said(fleet).contains("\"chat\":{\"session\":\"\",\"since\":null,\"agy\":true}")
+        fleet.ask_waits { p => p.block == "b9" }
+        assert said(fleet).starts_with("{\"state\":\"idle\",\"alive\":null,\"waits\":true")
+    }
+}
+
+test "its conversation since its last turn once its hook said" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let record = r#"{"block":"b9","chat":"c0ffee","chat_at":"2026-12-03T15:00:00","started":"2026-12-03T14:00:00"}"#
+        put(env.state(), "chief.json", record)?
+        let c = said(bp.fleet.read()?)
+        assert c.contains("\"since\":\"2026-12-03T15:00:00\"")
+        assert c.contains("\"hold\":null,\"asks\":0,\"log\":0")
+    }
+}
+
+test "its wait for news is said not to start once its stop hook gave up" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        put(env.state(), "chief.json", r#"{"block":"b9"}"#)?
+        assert said(bp.fleet.read()?).ends_with("\"no_wait\":false}")
+        put(env.state(), "chief/news.wait", "{\"nudged\":$NUDGES}")?
+        assert said(bp.fleet.read()?).ends_with("\"no_wait\":false}")
+        put(env.state(), "chief/news.wait", "{\"nudged\":${NUDGES + 1}}")?
+        assert said(bp.fleet.read()?).ends_with("\"no_wait\":true}")
+    }
+}
+
+test "an ask in words is its act and what it is on" {
+    let a = bp.json.parse(r#"{"act":"accept","repo":"tally","task":"BP-41","coordinator":""}"#)?
+    assert ask_what(bp.json.as_obj(a) ?? []) == "accept tally BP-41"
+    let a = bp.json.parse(r#"{"act":"answer","repo":"tally","coordinator":"c2"}"#)?
+    assert ask_what(bp.json.as_obj(a) ?? []) == "answer tally c2"
+    assert ask_number("A12") == 12 && ask_number("A") == 0 && ask_number("x") == 0
+}

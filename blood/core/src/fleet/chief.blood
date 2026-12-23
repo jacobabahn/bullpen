@@ -9,7 +9,9 @@ namespace bp.fleet.chief
 pub const NUDGES: u64 = 3
 pub const NUDGED: str = "nudged"
 
-pub fn gave_up(wait: [bp.json.Field]) -> bool { bp.todo("fleet.chief.gave_up") }
+pub fn gave_up(wait: [bp.json.Field]) -> bool {
+    bp.json.at(wait, NUDGED) is .Some(v) && bp.json.as_u64(v) is .Some(n) && n > NUDGES
+}
 
 pub struct Chief {
     pub pane: bp.fleet.Coordinator
@@ -21,8 +23,74 @@ pub struct Chief {
     pub no_wait: bool
 }
 
-pub fn Chief.to_json(c: Chief) -> bp.json.Value { bp.todo("fleet.chief.Chief.to_json") }
+/// The chief of a state folder, None before one was started.
+pub fn read(mut r: bp.fleet.Reader, state: str) -> Option<Chief> needs { bp.Sys } {
+    let record = found(r.obj("$state/chief.json"))?
+    let pane = r.coordinator(state, record)
+    pane.id = "chief"
+    let folder = "$state/chief"
+    let hold = found(r.obj("$folder/hold.json"))
+    let asks = waiting_asks(mut r, "$folder/asks")
+    let log = bp.files.size("$folder/log.jsonl") ?? 0
+    let no_wait = found(r.obj("$folder/news.wait")) is .Some(w) && gave_up(w)
+    .Some(Chief { pane, folder, record, hold, asks, log, no_wait })
+}
 
-pub fn ask_number(id: str) -> i64 { bp.todo("fleet.chief.ask_number") }
+/// A file's object; None when it's missing or doesn't parse.
+priv fn found(move read: Result<Option<Vec<bp.json.Field>>, str>) -> Option<Vec<bp.json.Field>> {
+    match move read {
+        .Ok(o) => o,
+        .Err(_) => .None,
+    }
+}
 
-pub fn ask_what(a: [bp.json.Field]) -> str { bp.todo("fleet.chief.ask_what") }
+priv fn waiting_asks(mut r: bp.fleet.Reader, dir: str) -> Vec<Vec<bp.json.Field>> needs { bp.Sys } {
+    let waiting: Vec<Vec<bp.json.Field>> = []
+    for p in bp.config.json_files(dir) {
+        if found(r.obj(p)) is .Some(a) && bp.json.get(a, "answer") is .None { waiting.push(a) }
+    }
+    waiting.sort_by_key { a => ask_number(bp.json.s(a, "id")) }
+    waiting
+}
+
+pub fn Chief.to_json(c: Chief) -> bp.json.Value {
+    let since = if bp.json.s(c.record, "chat_at").is_empty() { "started" } else { "chat_at" }
+    let since = bp.json.s(c.record, since)
+    let chat: Vec<bp.json.Field> = [
+        bp.json.of("session", bp.json.text(bp.json.s(c.record, "chat"))),
+        bp.json.of("since", if since.is_empty() { .Null } else { bp.json.text(since) }),
+    ]
+    if bp.task.AgentKind.of(c.record) is .Agy { chat.push(bp.json.of("agy", .Bool(true))) }
+    let hold: bp.json.Value = if c.hold is .Some(h) { .Dict(h.clone()) } else { .Null }
+    .Dict([
+        bp.json.of("state", bp.json.text(c.pane.word())),
+        bp.json.of("alive", bp.fleet.alive_json(c.pane)),
+        bp.json.of("waits", .Bool(c.pane.waits)),
+        bp.json.of("block", bp.json.text(c.pane.block)),
+        bp.json.of("text", bp.json.text(c.pane.text)),
+        bp.json.of("at", bp.fleet.at_json(c.pane)),
+        bp.json.of("chat", .Dict(chat)),
+        bp.json.of("folder", bp.json.text(c.folder)),
+        bp.json.of("hold", hold),
+        bp.json.of("asks", .Int(c.asks.len().to_i64())),
+        bp.json.of("log", .Int(c.log.to_i64())),
+        bp.json.of("no_wait", .Bool(c.no_wait)),
+    ])
+}
+
+pub fn ask_number(id: str) -> i64 {
+    let from: u64 = 0
+    while from < id.len() && id.byte(from) == 'A' { from += 1 }
+    std.num.parse_i64(id[from..]) ?? 0
+}
+
+pub fn ask_what(a: [bp.json.Field]) -> str {
+    let on: str = ""
+    for key in ["repo", "task", "coordinator"] {
+        let w = bp.json.s(a, key)
+        if w.is_empty() { continue }
+        if !on.is_empty() { on.push(" ") }
+        on.push(w)
+    }
+    "${bp.json.s(a, "act")} $on"
+}

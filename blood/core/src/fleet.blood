@@ -77,9 +77,41 @@ pub struct Asked {
 
 /// What `bullpen repos --json` says of each pane: (the repo's state folder, the coordinator's ID,
 /// the answers), the chief's as ("", "chief", …).
-pub fn asked_from(json: str) -> Option<Vec<(str, str, Asked)>> { bp.todo("fleet.asked_from") }
+pub fn asked_from(json: str) -> Option<Vec<(str, str, Asked)>> {
+    let v = parsed(bp.rs.trim(json))?
+    let repos = bp.json.in_(v, "repos")?
+    let out: Vec<(str, str, Asked)> = []
+    for r in bp.json.as_list(repos)? {
+        let dir = bp.json.str_at(r, "dir")
+        if bp.json.in_(r, "coordinators") is .Some(cs) {
+            for c in bp.json.as_list(cs) ?? [] {
+                if bp.json.in_(c, "id") is .Some(.Str(id)) && asked(c) is .Some(a) {
+                    out.push(("$dir", "$id", a))
+                }
+            }
+        }
+    }
+    if bp.json.in_(v, "chief") is .Some(c) && asked(c) is .Some(a) { out.push(("", "chief", a)) }
+    .Some(out)
+}
 
-pub fn Coordinator.word(c: Coordinator) -> str { bp.todo("fleet.Coordinator.word") }
+priv fn parsed(json: view str) -> Option<bp.json.Value> {
+    try { .Some(bp.json.parse(json)?) } catch { _ => .None }
+}
+
+priv fn asked(c: bp.json.Value) -> Option<Asked> {
+    let alive = bp.json.as_bool(bp.json.in_(c, "alive")?)?
+    .Some(Asked { alive, waits: bp.json.in_(c, "waits") is .Some(.Bool(true)) })
+}
+
+/// Its state in a word: "gone", "working", "blocked" (on a question in its pane), "idle", or
+/// "unknown" when its note doesn't parse.
+pub fn Coordinator.word(c: Coordinator) -> str {
+    if c.alive is .Some(false) { return "gone" }
+    if c.unread { return "unknown" }
+    if c.state == "working" { return if c.waits { "idle" } else { "working" } }
+    if c.state == "blocked" { "blocked" } else { "idle" }
+}
 
 /// An open task with the board's words for it.
 pub struct TaskState {
@@ -110,6 +142,9 @@ priv struct Seen {
     read: Result<Option<Vec<bp.json.Field>>, str>
 }
 
+/// A change in the same second as a read may share its time: read again until this old (ns).
+priv const SETTLED: i64 = 2_000_000_000
+
 /// Reads the files a snapshot needs; kept between snapshots, it reads again only the files whose
 /// time or size changed (or that changed in the last two seconds).
 pub struct Reader {
@@ -118,13 +153,148 @@ pub struct Reader {
     priv used: Set<str> = Set.new()
 }
 
-pub fn Reader.new() -> Reader { bp.todo("fleet.Reader.new") }
+pub fn Reader.new() -> Reader {
+    Reader {}
+}
 
-pub fn Reader.read(mut r: Reader, state: str) -> Fleet needs { bp.Sys } fails { bp.Fail } { bp.todo("fleet.Reader.read") }
+pub fn Reader.read(mut r: Reader, state: str) -> Fleet needs { bp.Sys } fails { bp.Fail } {
+    r.used.clear()
+    let out: Vec<RepoState> = []
+    for repo in move repos(state)? { out.push(r.repo_state(state, move repo)) }
+    let chief = bp.fleet.chief.read(mut r, state)
+    r.forget_unused()
+    Fleet { repos: out, chief }
+}
 
-pub fn Reader.read_repo(mut r: Reader, dir: str) -> RepoTasks needs { bp.Sys } { bp.todo("fleet.Reader.read_repo") }
+/// One repo's tasks and what their agents are doing, from its state folder (dir,
+/// <state>/repos/<repo>; the notes are in <state>/doing): what a repo's board reads. Its settings
+/// aren't read: the board reads them its own way.
+pub fn Reader.read_repo(mut r: Reader, dir: str) -> RepoTasks needs { bp.Sys } {
+    r.used.clear()
+    let (all, broken) = r.tasks(dir)
+    let doing: Map<str, Vec<bp.json.Field>> = Map.new()
+    if state_of(dir) is .Some(state) {
+        for t in all {
+            if bp.words.agent_block(t) is .Some(block) && r.doing(state, block) is .Some(d) {
+                doing.insert("$block", d)
+            }
+        }
+    }
+    r.forget_unused()
+    RepoTasks { all, broken, doing }
+}
 
-pub fn read() -> Fleet needs { bp.Sys } fails { bp.Fail } { bp.todo("fleet.read") }
+/// The state folder of a repo's: <state> of <state>/repos/<repo>.
+priv fn state_of(dir: str) -> Option<str> {
+    try { .Some(std.path.parent(std.path.parent(dir)?)?) } catch { _ => .None }
+}
+
+priv fn Reader.forget_unused(mut r: Reader) {
+    for path in r.files.keys() {
+        if !r.used.contains(path) { let _ = r.files.remove(path) }
+    }
+}
+
+/// A repo's tasks by number, and the files that don't parse, each with why.
+priv fn Reader.tasks(mut r: Reader, dir: str) -> (Vec<Vec<bp.json.Field>>, Vec<str>) needs { bp.Sys } {
+    let all: Vec<Vec<bp.json.Field>> = []
+    let broken: Vec<str> = []
+    for p in bp.config.task_files(dir) {
+        match r.obj(p) {
+            .Ok(.Some(t)) => all.push(t),
+            .Ok(.None) => {},
+            .Err(why) => broken.push(why),
+        }
+    }
+    all.sort_by_key { t => bp.task.task_num(t) }
+    (all, broken)
+}
+
+priv fn Reader.repo_state(mut r: Reader, state: str, move repo: bp.repo.Repo) -> RepoState needs { bp.Sys } {
+    let (all, broken) = r.tasks(repo.dir)
+    let every = bp.words.every(all)
+    let open: Vec<TaskState> = []
+    for t in move bp.words.board_order(bp.task.listed(all.clone(), false)) {
+        open.push(r.task_state(state, repo.cfg, every, move t))
+    }
+    let coordinators: Vec<Coordinator> = []
+    for c in bp.coordinators.list(repo.cfg) { coordinators.push(r.coordinator(state, c)) }
+    let n = Counts {}
+    for t in open { n.count(bp.json.s(t.task, "status")) }
+    RepoState { repo, coordinators, open, all, every, counts: n, broken }
+}
+
+priv fn Reader.task_state(
+    mut r: Reader, state: str, cfg: [bp.json.Field], every: Map<str, Vec<bp.json.Field>>, move t: Vec<bp.json.Field>,
+) -> TaskState needs { bp.Sys } {
+    let doing: str = ""
+    if bp.words.agent_block(t) is .Some(block) && r.doing(state, block) is .Some(d) {
+        doing = bp.words.doing_said(t, d, .None)
+    }
+    let words = bp.words.board_sentence(cfg, t, every, .None, "$doing")
+    TaskState { mark: bp.words.mark(bp.json.s(t, "status")), words, doing, task: t }
+}
+
+/// A coordinator, or the chief, by its record and its note.
+pub fn Reader.coordinator(mut r: Reader, state: str, c: [bp.json.Field]) -> Coordinator needs { bp.Sys } {
+    let out = Coordinator {
+        id: "${bp.json.s(c, "id")}",
+        block: "${bp.json.s(c, "block")}",
+        session: "${bp.json.s(c, "session")}",
+        agent: bp.task.AgentKind.of(c),
+    }
+    match r.doing_note(state, out.block) {
+        .Ok(.Some(d)) => {
+            out.state = "${bp.json.s(d, "state")}"
+            out.text = "${bp.json.s(d, "text")}"
+            if bp.json.at(d, "at") is .Some(at) { out.at = bp.json.as_f64(at) }
+        },
+        .Ok(.None) => {},
+        .Err(_) => out.unread = true,
+    }
+    out
+}
+
+/// What the watcher noted pane block doing; None when nothing. A note that doesn't parse is None
+/// too: a task then says where it stands, as with no note.
+priv fn Reader.doing(mut r: Reader, state: str, block: str) -> Option<Vec<bp.json.Field>> needs { bp.Sys } {
+    match r.doing_note(state, block) {
+        .Ok(d) => d,
+        .Err(_) => .None,
+    }
+}
+
+/// The same, with Err for a note that doesn't parse.
+priv fn Reader.doing_note(
+    mut r: Reader, state: str, block: str,
+) -> Result<Option<Vec<bp.json.Field>>, str> needs { bp.Sys } {
+    if block.is_empty() { return .Ok(.None) }
+    r.obj("$state/doing/${bp.paths.safe(block)}.json")
+}
+
+/// A JSON object file: None when it's missing, Err with why when it doesn't parse.
+pub fn Reader.obj(mut r: Reader, path: str) -> Result<Option<Vec<bp.json.Field>>, str> needs { bp.Sys } {
+    let _ = r.used.insert("$path")
+    let st = bp.files.stat(path) ?? {
+        let _ = r.files.remove(path)
+        return .Ok(.None)
+    }
+    let changed = st.modified.ns
+    let settled = std.sys.Clock.wall().ns - changed > SETTLED
+    if settled && r.files.get_view_str(path) is .Some(seen) && seen.changed == changed && seen.len == st.len {
+        return seen.read.clone()
+    }
+    let read: Result<Option<Vec<bp.json.Field>>, str> = try { .Ok(bp.json.read_obj(path)?) } catch {
+        e => .Err(std.text.show(e)),
+    }
+    r.files.insert("$path", Seen { changed, len: st.len, read: read.clone() })
+    read
+}
+
+pub fn read() -> Fleet needs { bp.Sys } fails { bp.Fail } {
+    let r = Reader.new()
+    r.read(bp.paths.state())?
+}
 
 /// A known repo the snapshot leaves out because its settings can't be read: its config.json doesn't
 /// parse (so which checkout it's for can't be told: no root), or the global config.json doesn't.
@@ -134,22 +304,201 @@ pub struct Unread {
     pub root: Option<str>
 }
 
-pub fn repos(state: str) -> Vec<bp.repo.Repo> needs { bp.Sys } fails { bp.Fail } { bp.todo("fleet.repos") }
+/// What a state folder holds.
+priv enum Known {
+    Repo(bp.repo.Repo)
+    Unread(Unread, bp.Fail)
+    /// Its checkout is gone.
+    Gone
+}
 
-pub fn unread(state: str) -> Vec<Unread> needs { bp.Sys } { bp.todo("fleet.unread") }
+/// <state>/repos/*, sorted.
+priv fn repo_dirs(state: str) -> Vec<str> needs { bp.Sys } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list("$state/repos") ?? [] {
+        let dir = "$state/repos/${e.name}"
+        if bp.files.is_file("$dir/config.json") { out.push(dir) }
+    }
+    out.sort()
+    out
+}
 
-pub fn counts(tasks: [Vec<bp.json.Field>]) -> Counts { bp.todo("fleet.counts") }
+priv fn known(dir: str) -> Known needs { bp.Sys } {
+    let own = try { bp.config.read_own(dir)? } catch {
+        e => return .Unread(Unread { dir: "$dir", root: .None }, e),
+    }
+    let root = "${bp.json.s(own, "root")}"
+    if root.is_empty() || !bp.files.is_dir(root) { return .Gone }
+    let cfg = try { bp.config.load_config(dir)? } catch {
+        e => return .Unread(Unread { dir: "$dir", root: .Some(root) }, e),
+    }
+    let keys: Set<str> = Set.new()
+    for f in own { let _ = keys.insert("${f.key}") }
+    .Repo(bp.repo.Repo { root, dir: "$dir", cfg, own: keys })
+}
+
+/// The repos the snapshot is of: every known one whose checkout is still there, by state folder,
+/// with its settings (read, never migrated or saved). One whose config.json doesn't parse (maybe
+/// caught half-written) is left out: its own commands say so. Fails when the global config.json
+/// doesn't parse.
+pub fn repos(state: str) -> Vec<bp.repo.Repo> needs { bp.Sys } fails { bp.Fail } {
+    let out: Vec<bp.repo.Repo> = []
+    for dir in repo_dirs(state) {
+        match known(dir) {
+            .Repo(r) => out.push(r),
+            .Unread(u, e) => if u.root is .Some(_) { fail e },
+            .Gone => {},
+        }
+    }
+    out
+}
+
+/// The known repos `repos` leaves out (or fails on) because their settings can't be read, by state
+/// folder, for `doctor --all-repos` to report.
+pub fn unread(state: str) -> Vec<Unread> needs { bp.Sys } {
+    let out: Vec<Unread> = []
+    for dir in repo_dirs(state) {
+        if known(dir) is .Unread(u, _) { out.push(u) }
+    }
+    out
+}
+
+priv fn Counts.count(mut c: Counts, status: str) {
+    if bp.task.needs_you(status) {
+        c.needs += 1
+    } else if bp.task.awaits_accept(status) {
+        c.ready += 1
+    } else if status == "working" || status == "review" {
+        c.running += 1
+    }
+}
+
+pub fn counts(tasks: [Vec<bp.json.Field>]) -> Counts {
+    let c = Counts {}
+    for t in tasks { c.count(bp.json.s(t, "status")) }
+    c
+}
+
+/// Every coordinator's pane, the chief's last.
+priv fn Fleet.panes(f: Fleet) -> Vec<Pane> {
+    let out: Vec<Pane> = []
+    for r in f.repos {
+        for c in r.coordinators { out.push(c.pane()) }
+    }
+    if f.chief is .Some(c) { out.push(c.pane.pane()) }
+    out
+}
+
+priv fn Coordinator.pane(c: Coordinator) -> Pane { Pane { session: "${c.session}", block: "${c.block}" } }
+
+/// Does Rex say this one works, though its turn may have ended (`ask_waits`)?
+priv fn Coordinator.may_wait(c: Coordinator) -> bool { c.agent is .Agy && c.word() == "working" }
 
 /// Ask whether each coordinator's pane is running (Rex's answer), all at once: each question is a
 /// Rex call of its own. One that can't be asked isn't: `{ p => asks(p) ?? false }`.
-pub fn Fleet.ask_alive(mut f: Fleet, alive: Pane -> bool from {}) needs { bp.Threads } { bp.todo("fleet.Fleet.ask_alive") }
+pub fn Fleet.ask_alive(mut f: Fleet, alive: Pane -> bool from {}) needs { bp.Threads } {
+    let said = std.tasks.par_map(f.panes(), alive)
+    let n: u64 = 0
+    for i in 0..f.repos.len() {
+        for j in 0..f.repos[i].coordinators.len() {
+            f.repos[i].coordinators[j].alive = .Some(said[n])
+            n += 1
+        }
+    }
+    if f.chief is .Some(c) {
+        let c = c.clone()
+        c.pane.alive = .Some(said[n])
+        f.chief = .Some(c)
+    }
+}
 
-pub fn Fleet.ask_waits(mut f: Fleet, waits: Pane -> bool from {}) needs { bp.Threads } { bp.todo("fleet.Fleet.ask_waits") }
+pub fn Fleet.ask_waits(mut f: Fleet, waits: Pane -> bool from {}) needs { bp.Threads } {
+    let asked: Vec<Pane> = []
+    for r in f.repos {
+        for c in r.coordinators { if c.may_wait() { asked.push(c.pane()) } }
+    }
+    if f.chief is .Some(c) && c.pane.may_wait() { asked.push(c.pane.pane()) }
+    let said = std.tasks.par_map(asked, waits)
+    let n: u64 = 0
+    for i in 0..f.repos.len() {
+        for j in 0..f.repos[i].coordinators.len() {
+            if f.repos[i].coordinators[j].may_wait() {
+                f.repos[i].coordinators[j].waits = said[n]
+                n += 1
+            }
+        }
+    }
+    if f.chief is .Some(c) && c.pane.may_wait() {
+        let c = c.clone()
+        c.pane.waits = said[n]
+        f.chief = .Some(c)
+    }
+}
 
-pub fn Fleet.to_json(f: Fleet) -> bp.json.Value { bp.todo("fleet.Fleet.to_json") }
+/// The whole snapshot as JSON: {"repos": [...], "chief"}, for `bullpen repos --json`.
+pub fn Fleet.to_json(f: Fleet) -> bp.json.Value {
+    let repos: Vec<bp.json.Value> = []
+    for r in f.repos { repos.push(r.to_json()) }
+    let chief: bp.json.Value = if f.chief is .Some(c) { c.to_json() } else { .Null }
+    .Dict([bp.json.of("repos", .List(repos)), bp.json.of("chief", chief)])
+}
 
-pub fn RepoState.to_json(r: RepoState) -> bp.json.Value { bp.todo("fleet.RepoState.to_json") }
+pub fn RepoState.to_json(r: RepoState) -> bp.json.Value {
+    let tasks: Vec<bp.json.Value> = []
+    for t in r.open {
+        tasks.push(.Dict([
+            bp.json.of("mark", bp.json.text(t.mark)),
+            bp.json.of("words", bp.json.text(t.words)),
+            bp.json.of("doing", bp.json.text(t.doing)),
+            bp.json.of("task", .Dict(t.task.clone())),
+        ]))
+    }
+    let coordinators: Vec<bp.json.Value> = []
+    for c in r.coordinators { coordinators.push(c.to_json()) }
+    .Dict([
+        bp.json.of("name", .Str(r.repo.name())),
+        bp.json.of("root", .Str(r.repo.root_str())),
+        bp.json.of("dir", bp.json.text(r.repo.dir)),
+        bp.json.of("coordinators", .List(coordinators)),
+        bp.json.of("counts", .Dict([
+            bp.json.of("needs", .Int(r.counts.needs.to_i64())),
+            bp.json.of("ready", .Int(r.counts.ready.to_i64())),
+            bp.json.of("running", .Int(r.counts.running.to_i64())),
+        ])),
+        bp.json.of("tasks", .List(tasks)),
+        bp.json.of("broken", bp.json.of_strs(r.broken)),
+        bp.json.of("settings", .Dict(r.repo.cfg.clone())),
+    ])
+}
 
-pub fn Coordinator.take(mut c: Coordinator, asked: Option<Asked>) { bp.todo("fleet.Coordinator.take") }
+pub fn Coordinator.take(mut c: Coordinator, asked: Option<Asked>) {
+    match asked {
+        .Some(a) => {
+            c.alive = .Some(a.alive)
+            c.waits = a.waits
+        },
+        .None => {
+            c.alive = .None
+            c.waits = false
+        },
+    }
+}
 
-pub fn Coordinator.to_json(c: Coordinator) -> bp.json.Value { bp.todo("fleet.Coordinator.to_json") }
+/// true, false, or null when it wasn't asked.
+pub fn alive_json(c: Coordinator) -> bp.json.Value { if c.alive is .Some(a) { .Bool(a) } else { .Null } }
+
+pub fn at_json(c: Coordinator) -> bp.json.Value { if c.at is .Some(at) { .Float(at) } else { .Null } }
+
+pub fn Coordinator.to_json(c: Coordinator) -> bp.json.Value {
+    .Dict([
+        bp.json.of("id", bp.json.text(c.id)),
+        bp.json.of("block", bp.json.text(c.block)),
+        bp.json.of("session", bp.json.text(c.session)),
+        bp.json.of("alive", alive_json(c)),
+        bp.json.of("waits", .Bool(c.waits)),
+        bp.json.of("word", bp.json.text(c.word())),
+        bp.json.of("state", bp.json.text(c.state)),
+        bp.json.of("text", bp.json.text(c.text)),
+        bp.json.of("at", at_json(c)),
+    ])
+}
