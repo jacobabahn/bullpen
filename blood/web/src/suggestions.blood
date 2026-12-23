@@ -11,9 +11,82 @@ pub fn of(t: web.chat.Target) -> web.chat.Target {
 }
 
 /// Its suggestion now, null with none; None when it couldn't be read: the last one stays.
-pub fn polled(t: web.chat.Target) -> Option<bp.json.Value> needs { web.Web } { bp.todo("suggestions.polled") }
+pub fn polled(t: web.chat.Target) -> Option<bp.json.Value> needs { web.Web } {
+    let snapshot = web.fleet.parsed()
+    if !may_be_idle(snapshot, t) { return .Some(.Null) }
+    let w = match web.act.whose(snapshot, t.repo, t.id) {
+        .Some(w) => w,
+        .None => return .Some(.Null),
+    }
+    let said = web.act.run(w.root, args(w))
+    if !said.ok { return .None }
+    match (try bp.json.parse(said.out)) {
+        .Ok(v) => {
+            if v is .Str(_) || v is .Null { .Some(v) } else { .None }
+        },
+        .Err(_) => .None,
+    }
+}
+
+priv fn args(w: web.act.Whose) -> Vec<str> {
+    let out: Vec<str> = ["_suggestion"]
+    if w.is_chief() {
+        out.push("--chief")
+        return out
+    }
+    if w.coordinator is .Some(_) { out.push("--coordinator") }
+    out.push(w.id.clone())
+    out
+}
 
 /// May the agent be idle, as far as the snapshot says? A worker isn't while its task is
 /// queued, working (but for one its coordinator saw to where it stands: `ok`) or closed, or
 /// it's stopped at a prompt; a coordinator (or the chief) only when its word is idle.
-pub fn may_be_idle(snapshot: [bp.json.Field], t: web.chat.Target) -> bool { bp.todo("suggestions.may_be_idle") }
+pub fn may_be_idle(snapshot: [bp.json.Field], t: web.chat.Target) -> bool {
+    if t.is_chief() {
+        return says(bp.json.obj(snapshot, "chief"), "state", "idle")
+    }
+    if bp.json.list(snapshot, "repos") is .Some(repos) {
+        for i in 0..repos.len() {
+            if bp.json.as_obj(repos[i]) is .Some(r) && says(r, "name", t.repo) {
+                if bp.json.list(r, "coordinators") is .Some(cs) {
+                    for j in 0..cs.len() {
+                        if bp.json.as_obj(cs[j]) is .Some(c) && says(c, "id", t.id) {
+                            return says(c, "word", "idle")
+                        }
+                    }
+                }
+                if bp.json.list(r, "tasks") is .Some(tasks) {
+                    for j in 0..tasks.len() {
+                        if bp.json.as_obj(tasks[j]) is .Some(e)
+                            && bp.json.at(e, "task") is .Some(.Dict(_)) {
+                            let task = bp.json.obj(e, "task")
+                            if bp.json.s(task, "id") == t.id {
+                                let status: view str = bp.json.s(task, "status")
+                                let idle = if status == "" || status == "todo" {
+                                    false
+                                } else if status == "working" {
+                                    bp.json.yes(task, "ok")
+                                } else {
+                                    !bp.task.is_closed(status)
+                                }
+                                return idle && !bp.task.at_prompt(task)
+                            }
+                        }
+                    }
+                }
+                return false
+            }
+        }
+    }
+    false
+}
+
+priv fn says(o: [bp.json.Field], key: str, want: str) -> bool {
+    let i = bp.json.index(o, key)
+    if i == o.len() { return false }
+    match o[i].value {
+        .Str(s) => s == want,
+        _ => false,
+    }
+}
