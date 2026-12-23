@@ -1,0 +1,99 @@
+namespace bp.asked
+
+priv fn lines_of(ls: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..ls.len() {
+        out.push(unboxed(plain(ls[i])))
+    }
+    out
+}
+
+priv const BASH: [str; 11] = [
+    "● Creating empty hello.txt",
+    "────────────────────────────────────────",
+    " \x1b[1mBash command\x1b[0m",
+    "",
+    "   touch /tmp/hello.txt",
+    "   Create empty hello.txt",
+    "⚠ Writes outside the project",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    " Do you want to proceed?",
+    " ❯ 1. Yes",
+    "   2. No",
+]
+
+test "a prompt starts at its top edge and asks about the lines down to its question" {
+    let a = asked(lines_of(BASH), "Do you want to proceed?") ?? Asked { start: 0, at: 0, lines: [] }
+    assert (a.start, a.at) == (1, 8)
+    assert a.lines == [
+        "Bash command",
+        "touch /tmp/hello.txt",
+        "Create empty hello.txt",
+        "⚠ Writes outside the project",
+    ]
+    assert asked(lines_of(BASH), "Something else?") == .None
+}
+
+test "with no top edge it has the lines it can have" {
+    let screen: Vec<str> = []
+    for n in 1..=12 {
+        screen.push("line $n")
+    }
+    screen.push("Go on?")
+    let a = asked(screen, "Go on?") ?? Asked { start: 0, at: 0, lines: [] }
+    assert (a.start, a.at, a.lines.len()) == (4, 12, 8)
+}
+
+test "its band is the command what its for and its warnings" {
+    let band = (asked(lines_of(BASH), "Do you want to proceed?") ?? Asked { start: 0, at: 0, lines: [] }).band()
+    assert band == Band {
+        what: "Bash command",
+        bash: true,
+        command: ["touch /tmp/hello.txt"],
+        desc: .Some("Create empty hello.txt"),
+        warns: ["Writes outside the project"],
+    }
+    // another kind's lines are as they are, with no description
+    let edit = Asked { start: 0, at: 3, lines: ["Edit file", "src/a.rs", "+ one line"] }
+    let b = edit.band()
+    assert (b.bash, b.command.len(), b.desc) == (false, 2, .None)
+    // nothing asked: an empty band
+    assert Asked { start: 0, at: 0, lines: [] }.band() == Band {
+        what: "",
+        bash: false,
+        command: [],
+        desc: .None,
+        warns: [],
+    }
+}
+
+test "a box and escape codes are left out" {
+    assert plain("\x1b[2mdim\x1b[0m \x1b]8;;http://x\x07link\x1b]8;;\x07") == "dim link"
+    assert unboxed("│ Bash command   │") == " Bash command"
+}
+
+test "rules, corners, box edges and control codes" {
+    assert top_rule("╭─────╮")
+    assert top_rule("  ───  ")
+    assert !top_rule("╭──╮")
+    assert rule("╭───╮") && rule("╰───╯") && rule("---") && rule("━━━") && rule("╌╌╌") && rule("┄┄┄")
+    assert !rule("--")
+    assert unboxed("no box") == "no box"
+    assert unboxed("  │ box │  ") == " box"
+    assert plain("a\x01b\x7fc\td") == "abc\td"
+    assert plain("\x1b[31mred") == "red"
+    assert plain("\x1b]0;title\x1b\\after") == "after"
+    assert plain("tail\x1b") == "tail"
+}
+
+test "warnings strip repeats and blanks are skipped" {
+    let a = Asked {
+        start: 0,
+        at: 3,
+        lines: ["Bash command", "⚠⚠  hold on", "echo ok"],
+    }
+    let b = a.band()
+    assert b.warns == ["hold on"]
+    assert b.command == ["echo ok"]
+    assert b.desc == .None
+}
