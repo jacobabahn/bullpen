@@ -1,0 +1,12 @@
+/// The messages Antigravity (`agy` 1.5.27) has queued, typed while a turn runs and not taken in
+/// yet, as its screen shows them in colour: a line each right over its input box, "▸ " and the
+/// message's first line (one cut short, or of several lines, ends "..."), all in one colour, the
+/// last with "(alt+m to send immediately)", which names the key that sends them all now; its
+/// footer says "Press up to edit queued messages" meanwhile. Once the key is pressed, "⎿  Sending
+/// to agent..." is under them until its current step ends (`sending`). docs/antigravity.md:
+/// Sending now.
+namespace cmd.screen.agy_queue
+
+pub const FOOTER: str = "Press up to edit queued messages"
+
+pub fn queue_in(screen: str) -> Option<cmd.screen.queue.Queue> { bp.todo("screen.agy_queue.queue_in") }

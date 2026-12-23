@@ -1,0 +1,103 @@
+/// A repo's coordinators, and who sees to a task: which one a
+/// pane is, which are alive, and whose a task is; adding one, and dropping those whose
+/// panes are gone (`up`), or whose pane the watcher said closed (`_coordinator_gone`,
+/// which looks at the gone pane later, as a job: `coordinator_gone`). Whose board shows a
+/// task (`on_board`), and the session to work in (`session_for`).
+///
+/// cfg["coordinators"] lists them, oldest (the primary) first: {"id": "c1", "block",
+/// "session", "board": {"block", "session"}, "board_others", "bullpen": the copy of
+/// bullpen it was started from (copies.rs), "started": when, "chat", "chat_at": its
+/// conversation as `up` recorded it, and when (bullpen_core::chat::coordinator)}. A task belongs to the one
+/// that added it (t["coordinator"]). Who sees to it is that one alone while its pane is
+/// running, else every running coordinator: core's `sees_to` (core/src/coordinators.rs).
+namespace cmd.coordinators
+
+/// Coordinator c, changed, in place of the one with its ID (the caller saves the repo); false when
+/// there's none. To change one: `coordinator(repo, cid)`'s clone, changed, then this.
+pub fn put_coordinator(mut repo: bp.repo.Repo, move c: Vec<bp.json.Field>) -> bool {
+    bp.todo("coordinators.put_coordinator")
+}
+
+/// The repo's coordinators, oldest (the primary) first (an entry that isn't an object is left out).
+pub fn coordinators(repo: bp.repo.Repo) -> Vec<Vec<bp.json.Field>> { bp.todo("coordinators.coordinators") }
+
+pub fn coordinator(repo: bp.repo.Repo, cid: str) -> Option<[bp.json.Field]> from { repo } {
+    bp.todo("coordinators.coordinator")
+}
+
+/// The coordinator whose pane is block (or whose board is, with boards).
+pub fn coordinator_at(repo: bp.repo.Repo, block: str, boards: bool) -> Option<[bp.json.Field]> from { repo } {
+    bp.todo("coordinators.coordinator_at")
+}
+
+/// A new coordinator in pane block: its ID.
+pub fn add_coordinator(mut repo: bp.repo.Repo, block: str, session: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("coordinators.add_coordinator")
+}
+
+/// Forget coordinators whose panes are gone, and close their boards. Their tasks' news
+/// goes to the others.
+pub fn prune(mut repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } { bp.todo("coordinators.prune") }
+
+/// The watcher said coordinator c's pane is gone: a few seconds later, look in the
+/// background (a job of its own: jobs.rs), and drop c if its pane really closed.
+pub fn coordinator_gone(repo: bp.repo.Repo, c: [bp.json.Field]) needs { bp.Sys } {
+    bp.todo("coordinators.coordinator_gone")
+}
+
+/// `_coordinator_gone ID [--wait SECONDS]` (background): drop a coordinator whose pane
+/// closed, only while Rex still answers for its session but not for its pane, and has no
+/// pane of bullpen's coordinator label that no coordinator has. So a Rex shutdown or
+/// restart drops nobody: `up` finds the panes again.
+pub fn cmd_coordinator_gone(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("coordinators.cmd_coordinator_gone")
+}
+
+/// Does coordinator c's board show the task? Only one c sees to, or one nobody sees
+/// to, while c's board_others is off. With one coordinator (or c None), every task.
+pub fn on_board(
+    repo: bp.repo.Repo,
+    c: Option<[bp.json.Field]>,
+    t: [bp.json.Field],
+) -> bool needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("coordinators.on_board")
+}
+
+/// The Rex session to work in: given (--session), else the primary coordinator's while
+/// it exists (it may not, after a Rex restart), else the one we're running in.
+pub fn session_for(repo: bp.repo.Repo, given: Option<str>) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("coordinators.session_for")
+}
+
+pub fn alive(c: Option<[bp.json.Field]>) -> bool needs { bp.Sys } fails { bp.Fail } { bp.todo("coordinators.alive") }
+
+/// The task's coordinator, if it is still one (an older task may have none).
+pub fn owner(repo: bp.repo.Repo, t: [bp.json.Field]) -> Option<[bp.json.Field]> from { repo } {
+    bp.todo("coordinators.owner")
+}
+
+/// The oldest coordinator, if there is one.
+pub fn primary(repo: bp.repo.Repo) -> Option<[bp.json.Field]> from { repo } { bp.todo("coordinators.primary") }
+
+/// The coordinators who see to a task: its owner while the owner's pane is running,
+/// else every running coordinator, else none (the task needs the person). Core's rule,
+/// with Rex saying which panes are running.
+pub fn sees_to(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+) -> Vec<[bp.json.Field]> from { repo } needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("coordinators.sees_to")
+}
+
+/// Where a task's panes live: with the coordinator who sees to it, else (none running)
+/// with its owner, else the primary coordinator.
+pub fn home_of(repo: bp.repo.Repo, t: [bp.json.Field]) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("coordinators.home_of")
+}
+
+/// The coordinator whose own pane ran this command, or None. Rex gives each pane its
+/// block ID as REX_BLOCK. Unsure (no REX_BLOCK, or a stored block that is out of date)
+/// counts as none.
+pub fn calling_coordinator(repo: bp.repo.Repo) -> Option<[bp.json.Field]> from { repo } needs { bp.Sys } {
+    bp.todo("coordinators.calling_coordinator")
+}

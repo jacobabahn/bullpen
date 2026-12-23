@@ -1,0 +1,39 @@
+/// bullpen's background jobs: the push, the build, an auto-accept, a
+/// tour, a gone coordinator's look. Each is started so that it outlives the command and
+/// the pane it runs in, with its output in a log (the repo's jobs.log) and its failure
+/// in the news.
+///
+/// A command often runs in an agent's pane (Claude Code's Bash tool), and may close that
+/// pane last. When a pane's program ends, it kills the whole tree of the command it ran,
+/// by parent: a new session isn't enough, a job that is still the command's child dies
+/// with it (BP-118). So a job is started by a supervisor that leaves the command's tree
+/// at once (a double fork: its parent exits, and init adopts it), runs the job with its
+/// output in the log, and says a failure the job didn't say itself. Never start a job
+/// with a bare detached spawn.
+namespace cmd.jobs
+
+pub struct Job {
+    pub argv: Vec<str>
+    pub cwd: str
+    pub log: str
+    /// "Pushing main to backup": its failure is "<what> failed: …"
+    pub what: str
+    /// the task it is for: its failure is news to that task's coordinator
+    pub task: Option<str> = .None
+    /// open fds the job keeps (a lock it holds for the command)
+    pub pass_fds: Vec<i32> = []
+}
+
+/// Start the job: it outlives this command and its pane. Its output goes to its log;
+/// if it fails without saying so (it was killed, or it ended non-zero with output),
+/// "<what> failed: …" is news. A job that says its own failure (in the news) prints
+/// nothing and exits 1. wait (the tests): run it here and wait for it. Returns the
+/// job's pid, or None.
+pub fn background(job: Job, wait: bool) -> Option<i64> needs { bp.Sys } { bp.todo("jobs.background") }
+
+/// Why the job failed, from its exit code (minus the signal that killed it) and what it
+/// wrote, or None when it didn't (or said so itself: non-zero with no output).
+pub fn reason(log: str, start: u64, code: i32) -> Option<str> needs { bp.Sys } { bp.todo("jobs.reason") }
+
+/// Keep the log small: past LOG_MAX, only its last half (from a line's start).
+pub fn trim(log: str) needs { bp.Sys } { bp.todo("jobs.trim") }

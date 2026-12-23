@@ -1,0 +1,31 @@
+/// Saving a task, and what a save sets off: core writes it (`Repo::save_task`, which
+/// returns the task as it was), then the hooks run in order (`save`): the run queue and
+/// then pickup (both at later-time), the
+/// person's notification (notifications.rs), the PR to follow (for prs.rs's `_prs`), the
+/// capsule's mark to keep (for panes/marks.rs's `_marks`).
+/// Work that waits for the command's own work to be done (the run queue starting the
+/// next task) goes in `later`, and main runs it when the command returns (`run_later`).
+namespace cmd.saves
+
+/// Work that waits for the command's own work to be done.
+@derive(Eq)
+pub enum Later {
+    /// the run queue of the repo at root, then its pickup
+    Queue { root: str }
+    /// the pickup of the repo at root
+    Pickup { root: str }
+}
+
+/// Do it once the command's work is done (run_later). A later one with the same key (its kind and
+/// repo) replaces it, and runs once, in the place of the newest.
+pub fn later(l: Later) needs { bp.Sys } { bp.todo("saves.later") }
+
+/// Save the task, then run what the save sets off, in one fixed order.
+pub fn save(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>) needs { bp.Sys } fails { bp.Fail } { bp.todo("saves.save") }
+
+/// Does the watcher look at this task's PR? Only an open PR of a task that
+/// waits on review or the person: a working task is about to push anyway.
+pub fn followed(t: [bp.json.Field]) -> bool { bp.todo("saves.followed") }
+
+/// Run what `later` holds, first in first out, including what those add.
+pub fn run_later() needs { bp.Sys } { bp.todo("saves.run_later") }

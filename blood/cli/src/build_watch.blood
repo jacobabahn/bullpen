@@ -1,0 +1,11 @@
+/// The watcher's periodic check (`check --fix --all-repos`) keeps its own copy of bullpen
+/// built: when a program's source is newer than its build (a `git pull`, a merge made by
+/// a copy from before BP-165), it starts the background build an accept starts
+/// (build::start_rebuild: the same lock, log, stamps, news and watcher restart). Only
+/// this copy, the one the watcher runs, and only a settled tree: not while a build
+/// runs, a merge or rebase is in progress, or the source has uncommitted changes. Why it
+/// was skipped is one news line while the reason stands (target/watch-build.json).
+namespace cmd.build_watch
+
+/// Build this copy when its source is newer than its build. Never fails the check.
+pub fn catch_up(repos: [bp.repo.Repo]) needs { bp.Sys } { bp.todo("build_watch.catch_up") }

@@ -1,0 +1,32 @@
+/// What one command has asked git of its repo (`Asked`): the origin remote, the base branch
+/// and the ref new work starts from, each asked once, when first wanted. The command makes
+/// one and passes it along, so it goes with the command: nothing that runs on keeps one,
+/// and what changes a remote or a branch makes another. Only an answer is kept: where git
+/// failed (or couldn't run), the next that wants it asks again.
+namespace cmd.asked
+
+/// One command's answers from git, about one repo: `let asked = cmd.asked.Asked.new()`.
+pub struct Asked {
+    priv kept: std.sync.Mutex<Answers>
+}
+
+struct Answers {
+    origin: Option<bool> = .None
+    base: Option<str> = .None
+    base_ref: Option<str> = .None
+}
+
+pub fn Asked.new() -> Asked { Asked { kept: std.sync.Mutex.new(Answers {}) } }
+
+pub fn Asked.has_origin(a: Asked, repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("asked.Asked.has_origin")
+}
+
+pub fn Asked.base(a: Asked, repo: bp.repo.Repo) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("asked.Asked.base")
+}
+
+/// The base branch new work starts from: origin's copy when there is one.
+pub fn Asked.base_ref(a: Asked, repo: bp.repo.Repo) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("asked.Asked.base_ref")
+}

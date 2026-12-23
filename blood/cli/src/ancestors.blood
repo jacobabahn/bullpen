@@ -1,0 +1,10 @@
+/// The processes above this one, each with when it started, so that a process given the
+/// ID of one that ended isn't taken for it. From /proc on Linux, proc_pidinfo on macOS;
+/// anywhere else, or where a process can't be read, nothing.
+namespace cmd.ancestors
+
+/// When the process started; None when it can't be read (it's gone).
+pub fn started(pid: i64) -> Option<str> needs { bp.Sys } { bp.todo("ancestors.started") }
+
+/// The processes above this one, nearest first: (ID, when it started).
+pub fn above() -> Vec<(i64, str)> needs { bp.Sys } { bp.todo("ancestors.above") }

@@ -1,0 +1,36 @@
+/// Antigravity's (`agy`) screen: its input box (a `>` line between two whole rules, at most
+/// two footer lines under them), what's typed there, what it is doing, the background tasks
+/// its footer counts, and the menu it's at. It's read only of an agent whose record says it
+/// runs Antigravity (`Agent::agy`), and only where the screen ends as Antigravity's does.
+/// 1.5.27 lists the commands it runs in the background under its box, between rules of their
+/// own. `on_screen` says whether a live screen (Rex 1.0.2) holds all its readers look at: its
+/// box under the top line, else a menu whose question and context are under it.
+namespace cmd.screen.agy
+
+/// The input box's lines: the first, with its `>`, and the one after the last.
+pub fn input_box(lines: [str]) -> Option<(u64, u64)> { bp.todo("screen.agy.input_box") }
+
+pub fn over_footer(lines: [str]) -> Option<u64> { bp.todo("screen.agy.over_footer") }
+
+/// Is it at a menu of its, where Enter (or a key typed) would choose? (A screen captured in
+/// colour.)
+pub fn shows_menu(screen: str) -> bool { bp.todo("screen.agy.shows_menu") }
+
+/// Is something typed in its input box, which what's typed now would go along with? (A
+/// screen captured in colour.)
+pub fn has_draft(screen: str) -> bool { bp.todo("screen.agy.has_draft") }
+
+/// What's typed in its input box (a screen captured in colour), a line each; None with no box.
+pub fn typed_in(screen: str) -> Option<str> { bp.todo("screen.agy.typed_in") }
+
+/// What it is doing, as far as its screen says.
+pub fn state(text: str) -> Option<str> { bp.todo("screen.agy.state") }
+
+/// Does its footer count a background task ("1 task(s) · /tasks")?
+pub fn task_running(text: str) -> bool { bp.todo("screen.agy.task_running") }
+
+/// The menu the screen ends with. Where several can be chosen (checkboxes, "space Toggle"),
+/// its `checked` says which are now; a digit toggles one there.
+pub fn read_menu(text: str) -> Option<cmd.screen.prompt.Prompt> { bp.todo("screen.agy.read_menu") }
+
+pub fn on_screen(screen: str) -> bool { bp.todo("screen.agy.on_screen") }

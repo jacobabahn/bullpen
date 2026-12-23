@@ -1,0 +1,26 @@
+/// A task's hand: one act at a time on a task, whoever acts (the person, a coordinator,
+/// the chief). Each command that changes a task (accept, close, drop, start, resume,
+/// answer, reply, tell, brief, review) takes it first (`take`): a lock on
+/// <repo state>/hands/BP-3.json, held while the command runs, with who holds it and
+/// what it's doing written in it. A second command waits up to WAIT, then is refused
+/// with the holder's words ("BP-3: c1 is starting it; try again once that's done").
+///
+/// The lock is the system's (flock): it goes with the process that held it, so a hand
+/// whose process is gone is taken over. A command run under one that holds the hand (a
+/// process above this one) goes ahead: it's the same act.
+namespace cmd.hands
+
+/// How long a second command waits for a task's hand.
+pub const WAIT: std.time.Duration = std.time.seconds(2)
+
+pub fn path(repo: bp.repo.Repo, id: str) -> str { bp.todo("hands.path") }
+
+pub fn take(repo: bp.repo.Repo, id: str, doing: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("hands.take") }
+
+pub fn task(repo: bp.repo.Repo, arg: str, doing: str) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("hands.task")
+}
+
+pub fn release() needs { bp.Sys } { bp.todo("hands.release") }
+
+pub fn holder(repo: bp.repo.Repo, id: str) -> Vec<bp.json.Field> needs { bp.Sys } { bp.todo("hands.holder") }

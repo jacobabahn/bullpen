@@ -1,0 +1,54 @@
+/// Claude Code's scratch folder for a working directory: `<temp>/claude-<uid>/<the
+/// directory's path, each character but a letter or digit turned into ->` (as the folders
+/// on a machine show it: /home/me/.cache/x is `-home-me--cache-x`). A task's worker and
+/// reviewer run in its worktree, so the worktree's folder is theirs. It goes with the
+/// worktree (`names`, `forget`, from hooks.rs's remove_worktree); doctor's `temp` line
+/// (`check`) counts those of closed tasks left from before, and `doctor --fix` removes
+/// them (`fix`, `leftovers`).
+///
+/// Only a folder named for the exact path, right in `<temp>/claude-<uid>/`, is ever
+/// removed, and never through a symlink: neither `claude-<uid>` nor the folder may be one,
+/// and a link inside the folder goes as a link (remove_dir_all doesn't follow them).
+namespace cmd.claude_tmp
+
+/// A temp folder this full or fuller makes doctor's `temp` line a warning.
+pub const NEARLY_FULL: u64 = 90
+
+/// The temp folders Claude Code may keep its scratch in: BULLPEN_CLAUDE_TMP alone when
+/// set (the tests'), else CLAUDE_CODE_TMPDIR, TMPDIR and /tmp, each once.
+pub fn bases() -> Vec<str> needs { bp.Sys } { bp.todo("claude_tmp.bases") }
+
+/// `<base>/claude-<uid>`, this user's.
+pub fn root(base: str) -> str needs { bp.Sys } { bp.todo("claude_tmp.root") }
+
+/// The name Claude Code gives the scratch folder of the working directory path.
+pub fn folder_name(path: str) -> str { bp.todo("claude_tmp.folder_name") }
+
+/// The names of a worktree's scratch folders: for its path as bullpen has it and, while
+/// it's there, as the system resolves it. Empty when neither agent is Claude Code.
+pub fn names(repo: bp.repo.Repo, wt: str) -> Vec<str> needs { bp.Sys } { bp.todo("claude_tmp.names") }
+
+/// Remove the scratch folders named names, in each temp folder. Quiet: a folder that
+/// can't go stays. Returns those removed.
+pub fn forget(names: [str]) -> Vec<str> needs { bp.Sys } { bp.todo("claude_tmp.forget") }
+
+/// The scratch folders of closed tasks of every repo bullpen knows: named for a closed
+/// task's worktree that isn't there, and for no open task's.
+pub fn leftovers() -> Vec<str> needs { bp.Sys } { bp.todo("claude_tmp.leftovers") }
+
+/// The space a folder takes on disk, its links not followed.
+pub fn size(dir: str) -> u64 needs { bp.Sys } { bp.todo("claude_tmp.size") }
+
+/// How full the filesystem at path is: (percent used, bytes free), as `df` says it.
+pub fn fullness(path: str) -> Option<(u64, u64)> needs { bp.Sys } { bp.todo("claude_tmp.fullness") }
+
+/// doctor's `temp` line: how full each temp folder with Claude scratch in it is (the
+/// first, with none), and the scratch folders closed tasks left. "warn" when one is at
+/// least NEARLY_FULL percent full, "skip" when none can be told.
+pub fn check() -> (str, str) needs { bp.Sys } { bp.todo("claude_tmp.check") }
+
+/// `doctor --fix`'s part: remove the scratch folders closed tasks left. What it did, or None.
+pub fn fix() -> Option<str> needs { bp.Sys } { bp.todo("claude_tmp.fix") }
+
+/// A size as people read it: "9.8 GB", "120 MB", "4 KB".
+pub fn human(bytes: u64) -> str { bp.todo("claude_tmp.human") }

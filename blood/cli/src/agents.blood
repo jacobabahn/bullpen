@@ -1,0 +1,25 @@
+/// A task's agents: its worker and its reviewer, where each one's
+/// pane is (`pane`; `agent` as the host interface has it), and whether the one the task
+/// waits on (core's `waits_on`) is running. A session or block Python has as None is "".
+namespace cmd.agents
+
+/// (session, block) of the task's worker or reviewer pane; block "" when it has none.
+/// A reviewer runs in its worker's session unless its own is recorded.
+pub fn pane(t: [bp.json.Field], who: str) -> (str, str) { bp.todo("agents.pane") }
+
+/// The task's worker or reviewer, on the host its record names. A reviewer runs in its
+/// worker's session unless its own is recorded.
+pub fn agent(t: [bp.json.Field], who: str) -> cmd.host.Agent { bp.todo("agents.agent") }
+
+/// The placement the task's worker or reviewer pane was made with ("float", "tabs",
+/// "background"), or "" for one made before bullpen recorded it.
+pub fn placed(t: [bp.json.Field], who: str) -> str { bp.todo("agents.placed") }
+
+/// (who, agent) the task waits on now, or None: it waits on none, or that agent has no
+/// pane.
+pub fn waited_on(t: [bp.json.Field]) -> Option<(str, cmd.host.Agent)> { bp.todo("agents.waited_on") }
+
+/// Is the pane of the task's worker or reviewer (by default the one it waits on) alive?
+pub fn running(t: [bp.json.Field], who: Option<str>) -> bool needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("agents.running")
+}

@@ -1,0 +1,39 @@
+/// `up`: a repo's coordinator, its board and the watcher.
+namespace cmd.up
+
+/// What happened ("started"), to what ("watcher"), its block IDs: one line, or a line each with --verbose.
+@derive(Eq)
+pub struct Said {
+    pub happened: str
+    pub what: str
+    pub block: str
+}
+
+/// `up`: start (or register) this repo's coordinator, its board and the watcher.
+pub fn cmd_up(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("up.cmd_up") }
+
+pub fn follow(repo: bp.repo.Repo) -> str { bp.todo("up.follow") }
+
+/// What a new coordinator is told first: who it is, where bullpen is, and to read the
+/// standing rules (so its briefs don't repeat them) and the tasks before it says it's ready.
+pub fn first_message(root: str, me: str, follow: str) -> str needs { bp.Sys } { bp.todo("up.first_message") }
+
+pub fn launch(
+    repo: bp.repo.Repo,
+    asked: cmd.asked.Asked,
+    agent: [str],
+    prompt: str,
+    label: str,
+) -> (Vec<str>, Option<str>) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("up.launch")
+}
+
+/// Coordinator cid has the guide as it is now.
+pub fn given_guide(mut repo: bp.repo.Repo, asked: cmd.asked.Asked, cid: str) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("up.given_guide")
+}
+
+/// `up`'s one line for people: "Coordinator, board and watcher started. Tell the
+/// coordinator what you want." on a first run, else what started or was running
+/// already.
+pub fn up_line(said: [Said], fresh: bool) -> str { bp.todo("up.up_line") }

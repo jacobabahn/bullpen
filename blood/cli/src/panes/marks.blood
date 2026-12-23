@@ -1,0 +1,20 @@
+/// A capsule's live mark (docs/settings.md, Where panes live): a worker's capsule says in
+/// its label that its task needs you (●), is ready (✓), or how many sub-agents its worker
+/// has running. `_marks` keeps them: lua/watch.lua runs it every few seconds while
+/// <state>/marks exists, which a save of a task whose worker is in a capsule makes
+/// (`note_saved`) and `_marks` takes away once none is. A label is set only when its mark
+/// changed. The label's parts, and finding a pane whatever its mark, are rex/labels.rs's.
+/// Sub-agents are counted from the worker's transcript (core's chat::subagents), Claude
+/// Code's, Antigravity's or OpenCode's session, read on from where the last run stopped: <state>/marks.json
+/// keeps each follower between runs.
+namespace cmd.panes.marks
+
+pub fn mark_of(t: [bp.json.Field], agents: u64) -> Option<cmd.rex.labels.Mark> { bp.todo("panes.marks.mark_of") }
+
+pub fn in_capsule(repo: bp.repo.Repo, t: [bp.json.Field]) -> bool { bp.todo("panes.marks.in_capsule") }
+
+pub fn note_saved(repo: bp.repo.Repo, t: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("panes.marks.note_saved")
+}
+
+pub fn cmd_marks(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("panes.marks.cmd_marks") }

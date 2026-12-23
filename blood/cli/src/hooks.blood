@@ -1,0 +1,32 @@
+/// A worktree's hooks: the repo's config.json `setup` or `teardown`,
+/// else .bullpen/<name>.sh as committed on the task's base, run in the worktree: setup
+/// in a new one (`set_up`), teardown before it goes (`remove_worktree`, close's).
+namespace cmd.hooks
+
+/// What a hook's run came to: its exit code, its log, where it came from, what it won over.
+pub struct Ran {
+    pub code: i32
+    pub log: str
+    pub source: str
+    pub over: Option<str>
+}
+
+pub fn hook_log(repo: bp.repo.Repo, t: [bp.json.Field], name: str) -> str { bp.todo("hooks.hook_log") }
+
+/// Run the task's setup or teardown in its worktree, its output in <ID>.<name>.log.
+/// None when there is none.
+pub fn run_hook(repo: bp.repo.Repo, t: [bp.json.Field], name: str) -> Option<Ran> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("hooks.run_hook")
+}
+
+/// Remove the task's worktree (its teardown first), Claude Code's scratch folder for it
+/// (`<temp>/claude-<uid>/<its path, / turned into ->`: claude_tmp.rs), and its branch.
+pub fn remove_worktree(repo: bp.repo.Repo, t: [bp.json.Field], force: bool) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("hooks.remove_worktree")
+}
+
+/// Run the task's setup in its new worktree. On failure the task stops (saved, news
+/// sent) and this returns false; its next start or resume sets it up again.
+pub fn set_up(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>) -> bool needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("hooks.set_up")
+}

@@ -1,0 +1,20 @@
+/// Running a command on a session's host (`exec_on_session`): through Lua's
+/// `rex.exec.session` (Rex 1.0.2, by `rex do -e`), which runs it in a hidden terminal of
+/// the session, else here, where bullpen and Rex's server both run. bullpen's own git and
+/// tests never go through it: they run where the worktree is, which is here, and through
+/// Rex they would only be slower (docs/rex.md, Running a command for a pane). Its output
+/// is what a terminal showed, stdout and stderr as one.
+namespace cmd.rex.exec
+
+@derive(Eq)
+pub struct Ran {
+    pub ok: bool
+    pub code: i64
+    pub output: str
+}
+
+pub fn exec_on_session(session: str, argv: [str], cwd: str, timeout: u64) -> Ran needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("rex.exec.exec_on_session")
+}
+
+pub fn ran_guess102(v: bp.json.Value) -> Ran { bp.todo("rex.exec.ran_guess102") }

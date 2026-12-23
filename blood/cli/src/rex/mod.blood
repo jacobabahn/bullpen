@@ -1,0 +1,169 @@
+/// Rex: bullpen's one adapter to it. Every `rex` the command line runs goes through here:
+/// resolving a pane (`resolve_block`, `find_pane` by ID or label in the session's view),
+/// typing into it (`input.rs`: `submit`, `press`), reading it (`read.rs`: `read_screen`,
+/// the live screen; `read_all`, the whole scrollback), running a command on its session's
+/// host (`exec.rs`: `exec_on_session`), and focusing, placing and closing panes, its
+/// terminal and program. What the Rex here can do beyond 1.0.1 is found once a run
+/// (`features.rs`). An agent on Rex is reached through the host interface (host/rex.rs),
+/// which calls these; the Rex-only code (panes, boards, the watcher) calls them itself.
+/// A session or block that Python has as None is "" here: Rex is given `-s` only for a
+/// session there is. docs/rex.md lists each place bullpen talks to Rex.
+///
+/// A pane Rex starts doesn't inherit bullpen's environment: its settings (`state_env`,
+/// BULLPEN_BOARD too, so a board runs the program doctor and `up` expect of it) go to Rex
+/// as `--env` (`pane_env`) or the terminal's `env` (`terminal`), which Rex keeps with the
+/// terminal through a restart, and the command is the program itself, which Rex's resume
+/// rules go by. Only a hook's command, run by a shell, starts with `env` (`with_state`).
+/// An Antigravity agent's pane also has AGY_QUIET (`pane_env`): Antigravity's own notice
+/// that its conversation has been idle 30 minutes with a command in the background, a
+/// turn each time for an agent whose `news --wait` runs there, comes once a year instead
+/// (docs/antigravity.md, How it's started). An OpenCode agent's has OPENCODE_DB, a
+/// database of bullpen's own in its state, and its model, which its TUI takes from config
+/// alone: a `--model` bullpen gives it goes into OPENCODE_CONFIG_CONTENT (`pane_argv`
+/// takes it out of the command; docs/opencode.md, How it's started).
+/// A pane whose program a Rex restart didn't resume comes back as a bare shell
+/// (`bare_shell`: its shell in front, and no resume record); `still_running` closes such a
+/// pane of bullpen's label, and leaves one made bullpen's with `--here` to the person
+/// (docs/rex-restarts.md).
+namespace cmd.rex
+
+/// Where rex_split puts a pane: beside that block, ratio percent of it.
+pub struct Split {
+    pub session: str
+    pub beside: str
+    pub ratio: u32
+    pub label: str
+    pub cwd: str
+}
+
+pub const AGY_QUIET: str = "AGY_CLI_BACKGROUND_TASK_IDLE_NUDGE_SECONDS=31536000"
+
+/// Where a pane is, as find_pane gives it: its window (none for a detached one), its
+/// layer (as the view has it; {"kind": "detached"} for a detached one) and its block.
+@derive(Eq)
+pub struct Where {
+    pub window: Option<str>
+    pub layer: Vec<bp.json.Field>
+    pub block: str
+}
+
+pub fn alive(session: str, block: str) -> bool needs { bp.Sys } fails { bp.Fail } { bp.todo("rex.alive") }
+
+pub fn answers() -> bool needs { bp.Sys } fails { bp.Fail } { bp.todo("rex.answers") }
+
+pub fn server_status() -> bp.proc.Done needs { bp.Sys } fails { bp.Fail } { bp.todo("rex.server_status") }
+
+pub fn actions() -> bp.proc.Done needs { bp.Sys } fails { bp.Fail } { bp.todo("rex.actions") }
+
+pub fn config_check() -> bp.proc.Done needs { bp.Sys } fails { bp.Fail } { bp.todo("rex.config_check") }
+
+pub fn reload_config() -> bp.proc.Done needs { bp.Sys } fails { bp.Fail } { bp.todo("rex.reload_config") }
+
+pub fn rex_split(at: Split, argv: [str]) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("rex.rex_split") }
+
+/// Call a Rex server API method; -s fills in session_id. None when it fails or says
+/// nothing; JSON that doesn't parse is an error, as json.loads raises.
+pub fn rex_api(
+    session: str,
+    method: str,
+    args: bp.json.Value,
+    check: bool,
+) -> Option<bp.json.Value> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("rex.rex_api")
+}
+
+/// The session's windows, layers and blocks, or None if Rex can't say.
+pub fn rex_view(session: str) -> Option<Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("rex.rex_view")
+}
+
+/// The terminal device of a pane's program, or None.
+pub fn pane_tty(session: str, block: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } { bp.todo("rex.pane_tty") }
+
+pub fn state_env() -> Vec<str> needs { bp.Sys } { bp.todo("rex.state_env") }
+
+pub fn pane_env(argv: [str]) -> Vec<str> needs { bp.Sys } { bp.todo("rex.pane_env") }
+
+pub fn opencode_db() -> str needs { bp.Sys } { bp.todo("rex.opencode_db") }
+
+pub fn pane_argv(argv: [str]) -> Vec<str> needs { bp.Sys } { bp.todo("rex.pane_argv") }
+
+pub fn terminal(argv: [str], cwd: str) -> bp.json.Value needs { bp.Sys } { bp.todo("rex.terminal") }
+
+pub fn with_state(argv: [str]) -> Vec<str> needs { bp.Sys } { bp.todo("rex.with_state") }
+
+/// `rex run`: argv in a new tab, labelled label, in cwd; its block.
+pub fn rex_run(session: str, cwd: str, label: str, argv: [str], focus: bool) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("rex.rex_run")
+}
+
+pub fn run_in_own_session(
+    name: str,
+    window: str,
+    cwd: str,
+    label: str,
+    argv: [str],
+) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("rex.run_in_own_session")
+}
+
+/// The first of block_ids in what `rex run` or `rex split` printed.
+pub fn first_block(out: str) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("rex.first_block") }
+
+pub fn rex_focus(session: str, block: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("rex.rex_focus") }
+
+/// Have the Rex app show a session (on this window, when given): `rex do session.select`.
+/// Focusing a pane changes only its own session, not the session the app is showing.
+/// The app is REX_CLIENT's, else the one connected. None if it went, else why not.
+pub fn rex_select(session: str, window: Option<str>) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("rex.rex_select")
+}
+
+pub fn close_last(session: str, block: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("rex.close_last") }
+
+pub fn rex_close(session: str, block: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("rex.rex_close") }
+
+/// The layer's kind ("tiled", "floating", "detached"), "" if it has none.
+pub fn Where.kind(w: Where) -> view str from { w } { bp.todo("rex.Where.kind") }
+
+pub fn Where.layer_id(w: Where) -> str { bp.todo("rex.Where.layer_id") }
+
+/// Where a placed block is, by ID, else (no ID given) by label.
+pub fn find_pane(seen: Option<[bp.json.Field]>, block: str, label: str) -> Option<Where> { bp.todo("rex.find_pane") }
+
+pub fn label_in(seen: Option<[bp.json.Field]>, block: str) -> Option<str> { bp.todo("rex.label_in") }
+
+pub fn rename_block(session: str, block: str, label: str) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("rex.rename_block")
+}
+
+/// Where every placed block with this label is.
+pub fn find_panes(seen: Option<[bp.json.Field]>, label: str) -> Vec<Where> { bp.todo("rex.find_panes") }
+
+/// Set a floating layer's state ("normal", "minimized"); did Rex take it?
+pub fn set_layer(session: str, layer_id: str, state: str, focus: bool) -> bool needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("rex.set_layer")
+}
+
+pub fn coordinator_label(repo: bp.repo.Repo) -> str { bp.todo("rex.coordinator_label") }
+
+pub fn board_label(repo: bp.repo.Repo) -> str { bp.todo("rex.board_label") }
+
+pub fn review_label(t: [bp.json.Field]) -> str { bp.todo("rex.review_label") }
+
+/// The JSON a pane's program is, as `rex block call … process` says (its "child"), or
+/// None when Rex can't say.
+pub fn pane_process(session: str, block: str) -> Option<bp.json.Value> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("rex.pane_process")
+}
+
+pub fn bare_shell(session: str, block: str) -> bool needs { bp.Sys } fails { bp.Fail } { bp.todo("rex.bare_shell") }
+
+pub fn still_running(session: str, block: str, label: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("rex.still_running")
+}
+
+/// The program's own (root) status record in the pane, as Rex keeps it, or None.
+pub fn program_status(session: str, block: str) -> Option<Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("rex.program_status")
+}

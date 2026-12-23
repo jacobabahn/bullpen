@@ -1,0 +1,8 @@
+/// `_rex`: the Rex adapter's verbs by themselves, for the tests and for checking a newer Rex
+/// by hand (docs/rex.md, Checking a newer Rex): `features` (what was found, as JSON),
+/// `resolve TARGET`, `submit BLOCK TEXT`, `screen BLOCK` (the live screen; exit 3 where
+/// Rex can't read part of a terminal), `all BLOCK` and `exec -- ARGV...` (on the
+/// session's host, in --cwd).
+namespace cmd.rex.cmd
+
+pub fn cmd_rex(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("rex.cmd.cmd_rex") }

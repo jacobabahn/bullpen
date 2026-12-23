@@ -1,0 +1,17 @@
+/// The Antigravity (`agy`) process that a command runs under, one of its hooks or a command it
+/// runs: the nearest ancestor whose program is `agy`, with its command line and its folder,
+/// which is its workspace. Read from Linux's /proc; elsewhere none is found.
+namespace cmd.agy_proc
+
+@derive(Eq)
+pub struct AgyProc {
+    pub pid: i64
+    pub argv: Vec<str>
+    pub cwd: str
+}
+
+pub fn above() -> Option<AgyProc> needs { bp.Sys } { bp.todo("agy_proc.above") }
+
+pub fn of(proc: str, pid: i64) -> Option<AgyProc> needs { bp.Sys } { bp.todo("agy_proc.of") }
+
+pub fn argv_of(cmdline: [u8]) -> Option<Vec<str>> { bp.todo("agy_proc.argv_of") }

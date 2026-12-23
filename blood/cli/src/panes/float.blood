@@ -1,0 +1,37 @@
+/// The capsule (Float): a minimized floating pane in the window of its task's
+/// coordinator. `go` brings it up, the hide key minimizes it again. The workers tab's
+/// panes (tab.rs) are shown and hidden the same way.
+namespace cmd.panes.float
+
+/// A Rex API call that must answer (Python's check=True and then r[...]).
+pub fn call(session: str, method: str, args: bp.json.Value) -> bp.json.Value needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("panes.float.call")
+}
+
+/// A value's key as text (Python's r[key]).
+pub fn key(v: bp.json.Value, k: str) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("panes.float.key") }
+
+pub fn first_block(v: bp.json.Value) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("panes.float.first_block") }
+
+pub fn place(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    session: str,
+    spec: bp.json.Value,
+) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("panes.float.place")
+}
+
+pub fn show(session: str, at: cmd.rex.Where) -> bool needs { bp.Sys } fails { bp.Fail } { bp.todo("panes.float.show") }
+
+pub fn hide(session: str, at: cmd.rex.Where) -> bool needs { bp.Sys } fails { bp.Fail } { bp.todo("panes.float.hide") }
+
+pub fn keep_home(
+    session: str,
+    mut seen: cmd.panes.View,
+    block: str,
+    c: [bp.json.Field],
+    home: cmd.rex.Where,
+) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("panes.float.keep_home")
+}

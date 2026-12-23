@@ -1,0 +1,25 @@
+/// A pane's label in its parts: what bullpen finds it by ("bullpen: BP-3"), then a
+/// capsule's live mark (`Mark`, kept by panes/marks.rs), then the hide key's hint. Finding
+/// a pane by its label (`is_label`) reads only the first part (`found_by`), so a mark or a
+/// hint never hides a pane from it, and one started before either is found the same.
+namespace cmd.rex.labels
+
+/// A worker's or reviewer's floating pane says how to put it away (lua/keys.lua's
+/// default key): "bullpen: BP-3 · ctrl+esc hides".
+pub const HIDE_HINT: str = " · ctrl+esc hides"
+
+@derive(Copy, Eq)
+pub enum Mark {
+    Needs
+    Ready
+    Agents(u64)
+}
+
+pub fn label(found_by: str, mark: Option<Mark>, hint: bool) -> str { bp.todo("rex.labels.label") }
+
+pub fn remarked(now: str, mark: Option<Mark>) -> str { bp.todo("rex.labels.remarked") }
+
+pub fn found_by(label: str) -> view str from { label } { bp.todo("rex.labels.found_by") }
+
+/// Does block b (as the view lists it) have this label, whatever its mark and hint?
+pub fn is_label(b: [bp.json.Field], label: str) -> bool { bp.todo("rex.labels.is_label") }

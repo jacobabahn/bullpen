@@ -1,0 +1,31 @@
+/// What Claude Code's screen in a pane says, for the Rex host (host/rex.rs): a background
+/// shell of its own still running, compacting, what it is doing (a spinner, a question,
+/// its prompt: `screen_state`), the prompt it is at (prompt.rs), the messages it has
+/// queued (queue.rs), and the line a running turn has (spinner.rs). An Antigravity agent's
+/// screen is agy.rs's, and what it says of a turn agy_turn.rs's; an OpenCode agent's
+/// opencode.rs's. The Python's regexes
+/// are matched by hand.
+namespace cmd.screen
+
+pub const FOOTER_LINES: u64 = 6
+pub const STATE_LINES: u64 = 12
+
+/// SHELL_RE.search, for each of JOBS: `\b\d+ (?:background )?shells?\b|shells? still
+/// running`, ignoring case.
+pub fn shell_re_search(line: str) -> bool { bp.todo("screen.shell_re_search") }
+
+/// Does Claude Code's footer say a background shell of its own still runs?
+pub fn shell_running(text: str) -> bool { bp.todo("screen.shell_running") }
+
+/// COMPACT_RE.match: `^\W{0,2}\s*(?:Compacting conversation|Running Pre-?Compact hooks)`.
+pub fn compact_re_match(line: str) -> bool { bp.todo("screen.compact_re_match") }
+
+/// The screen's last n lines that aren't blank, stripped.
+pub fn stripped_lines(text: str, n: u64) -> Vec<view str> from { text } { bp.todo("screen.stripped_lines") }
+
+/// Does the status message, or else the screen, say it is compacting?
+pub fn compacting_in(msg: str, text: str) -> bool { bp.todo("screen.compacting_in") }
+
+/// What Claude Code's screen shows: working (a spinner), blocked (a question), idle (its
+/// prompt), or None if it's none of those.
+pub fn screen_state(text: str) -> Option<str> { bp.todo("screen.screen_state") }

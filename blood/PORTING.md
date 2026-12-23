@@ -112,6 +112,13 @@ every step, and a command goes in that `match` only when all it calls is ported.
 - A ported command is one line in `cmd.commands.run`'s `match`, `"go" => .Some(cmd.go.cmd_go(argv)?),`;
   `COMMANDS` has its help already. A test holds the two together.
 - `eprintln!`, `eprint!`, `line_to!` are `cmd.lines.eprintln("…")`, `.eprint`, `.line_to(fd, "…")`.
+- What waits for the command's own work: `cmd.saves.later(.Queue { root })`, an enum, as no closure is kept.
+- A repo's coordinators: `cmd.coordinators.coordinators(repo)` is a list of copies; `coordinator`,
+  `primary`, `owner` lend one. The Rust's `coordinator_mut` is a copy, changed, then `put_coordinator(mut repo, c)`.
+- An agent: `cmd.host.Agent`, whose `host` is an enum (`.Rex`); `ENTER_AFTER` and the like are
+  `std.time.Duration`: `std.time.millis(100)`.
+- `typing(|| …)` is `cmd.typing.typing(try send(…))`: the work is a function, its `Result` handed over.
+- A `match` can't change what's inside an enum in place (`json` too): copy, change, set it back.
 - A `for` binder can't be returned as a view: loop over the index and return `xs[i]`. A `const` table
   is a sized array (`[T; 3]`), passed as `[T]`; a slice of owners as a `const` is refused.
 

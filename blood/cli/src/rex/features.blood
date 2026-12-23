@@ -1,0 +1,24 @@
+/// What the Rex here can do beyond 1.0.1, found once a run and kept for it: a CLI whose
+/// `rex send --help` lists `--submit` is 1.0.2's, which also has partial `format` reads
+/// and Lua's `rex.exec.session`. A server older than the CLI may still refuse `--submit`:
+/// the first refusal (`is_refusal`) turns it off for the rest of the run (`note_refused`),
+/// and an older server ignores a read's `area`, which costs nothing but the whole terminal
+/// back. docs/rex.md (Rex 1.0.2) says what each feature replaces; a name with `guess102`
+/// in it is a shape not yet checked against a real 1.0.2 server.
+namespace cmd.rex.features
+
+pub fn new_cli() -> bool needs { bp.Sys } { bp.todo("rex.features.new_cli") }
+
+pub fn lists_submit(help: str) -> bool { bp.todo("rex.features.lists_submit") }
+
+pub fn submits() -> bool needs { bp.Sys } { bp.todo("rex.features.submits") }
+
+pub fn partial_reads() -> bool needs { bp.Sys } { bp.todo("rex.features.partial_reads") }
+
+pub fn session_exec() -> bool needs { bp.Sys } { bp.todo("rex.features.session_exec") }
+
+pub fn is_refusal(said: str) -> bool { bp.todo("rex.features.is_refusal") }
+
+pub fn note_refused() needs { bp.Sys } { bp.todo("rex.features.note_refused") }
+
+pub fn found() -> bp.json.Value needs { bp.Sys } { bp.todo("rex.features.found") }

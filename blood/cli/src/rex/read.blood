@@ -1,0 +1,71 @@
+/// Reading a pane: `read_all` is the whole terminal, scrollback and all (`rex capture`);
+/// `read_screen` is only its live screen, a `format` call with an `area` (Rex 1.0.2), or
+/// None where Rex can't read part of a terminal. `read_enough` reads the live screen and
+/// takes it when the reader's test says it holds what that reader looks at, else reads
+/// all: what each reader of a pane reads, and why, is in docs/rex.md (Reading a pane).
+/// A screen's text from either ends with a newline, as `rex capture` prints it.
+namespace cmd.rex.read
+
+pub const LIVE_FIRST_UP_TO: i64 = 100
+
+@derive(Copy, Eq)
+pub enum Format {
+    Text
+    Vt
+}
+
+pub fn read_all(
+    session: str,
+    block: str,
+    format: Format,
+    check: bool,
+) -> bp.proc.Done needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("rex.read.read_all")
+}
+
+pub fn live_area_guess102() -> bp.json.Value { bp.todo("rex.read.live_area_guess102") }
+
+pub fn read_screen(session: str, block: str, format: Format) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("rex.read.read_screen")
+}
+
+pub fn read_enough(
+    session: str,
+    block: str,
+    format: Format,
+    check: bool,
+    enough: str -> bool,
+) -> bp.proc.Done needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("rex.read.read_enough")
+}
+
+pub fn has_lines(text: str, n: u64) -> bool { bp.todo("rex.read.has_lines") }
+
+pub fn has_filled_lines(text: str, n: u64) -> bool { bp.todo("rex.read.has_filled_lines") }
+
+/// A pane's screen, as `rex capture --format=vt` gives it (its colours as escape codes).
+pub fn capture_vt(session: str, block: str) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("rex.read.capture_vt") }
+
+pub fn capture_vt_enough(session: str, block: str, enough: str -> bool) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("rex.read.capture_vt_enough")
+}
+
+/// The last n lines of a pane's screen (Python's lines[-n:]), without the blank ones at
+/// the end. vt keeps its colours, as escape codes; a gap the screen skips over (cursor
+/// forward) is spaces, as a reader of the codes would otherwise run its words together.
+pub fn screen_end(session: str, block: str, n: i64, vt: bool) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("rex.read.screen_end")
+}
+
+/// The escape sequences ESC [ <digits> C (cursor forward) as that many spaces (one for none).
+pub fn forward_as_spaces(text: str) -> str { bp.todo("rex.read.forward_as_spaces") }
+
+/// The text without its colour codes (ESC [ <digits ; :> m).
+pub fn without_sgr(text: str) -> str { bp.todo("rex.read.without_sgr") }
+
+/// The text on a pane's screen, or "" if Rex can't say.
+pub fn screen(session: str, block: str) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("rex.read.screen") }
+
+pub fn screen_enough(session: str, block: str, enough: str -> bool) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("rex.read.screen_enough")
+}

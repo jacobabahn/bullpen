@@ -1,0 +1,41 @@
+/// Typing into a pane: text with no Enter (`rex_send`, an answer's key), keys
+/// (`press`), and a message that's sent (`submit`): pasted and entered as one input by
+/// `rex send --submit` where Rex has it, else typed and then entered; ENTER_AFTER apart
+/// when Claude Code takes the text for a paste (`pastes`: a line break in it, or LONG
+/// bytes or more), as it takes an Enter in the same burst for part of the paste.
+/// Neither path sends the line breaks a message ends with. docs/rex.md (Typing into a
+/// pane) says why each is so.
+namespace cmd.rex.input
+
+pub const ENTER_AFTER: std.time.Duration = std.time.millis(100)
+pub const LONG: u64 = 1024
+
+@derive(Eq)
+pub enum Typing {
+    Entered
+    NotTyped(str)
+    NotEntered(str)
+}
+
+/// Type text into a terminal (no Enter).
+pub fn rex_send(session: str, block: str, text: str) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("rex.input.rex_send")
+}
+
+/// Press keys in a pane, one after another. None if it went through, else why not.
+pub fn press(session: str, block: str, keys: [str]) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("rex.input.press")
+}
+
+/// Type msg into a pane and press Enter. None if it went through, else why not.
+pub fn type_into(session: str, block: str, msg: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("rex.input.type_into")
+}
+
+pub fn pastes(text: str) -> bool { bp.todo("rex.input.pastes") }
+
+pub fn without_end_breaks(msg: str) -> view str from { msg } { bp.todo("rex.input.without_end_breaks") }
+
+pub fn submit(session: str, block: str, msg: str) -> Typing needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("rex.input.submit")
+}

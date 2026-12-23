@@ -1,0 +1,21 @@
+/// Getting around: `go`, `hide` and `adopt`, and putting a repo's panes
+/// where they belong (relink.rs). `repo_or_here` is the repo a `--repo` names (`say`'s
+/// too).
+namespace cmd.go
+
+/// `go`: focus a task's pane (or the coordinator's, or the board's).
+pub fn cmd_go(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("go.cmd_go") }
+
+/// The repository a `--repo` names: a path, else a known repository's folder name; with
+/// none, the one pane block or this folder belongs to.
+pub fn repo_or_here(path: str, block: str) -> bp.repo.Repo needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("go.repo_or_here")
+}
+
+/// `hide`: put the worker or reviewer pane you're in away (back into its capsule, or into
+/// the background) and go back to the board. Exits 3 if its placement has no away (a tab
+/// of its own), or it isn't one of bullpen's panes, so a key binding can let the key through.
+pub fn cmd_hide(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("go.cmd_hide") }
+
+/// `adopt`: make the coordinator in this pane the task's own: its news comes here.
+pub fn cmd_adopt(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("go.cmd_adopt") }

@@ -1,0 +1,9 @@
+/// Who may change the person's own settings, the default global config.json
+/// (~/.config/bullpen): not a worker or reviewer (persons.rs), and not a bullpen whose
+/// state folder isn't the default one (a trial run that was given a state folder of its
+/// own, but not a settings file). A global config.json that isn't the default one is
+/// whoever's made it, and reading isn't refused.
+namespace cmd.settings_guard
+
+/// Fails, saying why, when this process may not write the global config.json.
+pub fn check_global_write() needs { bp.Sys } fails { bp.Fail } { bp.todo("settings_guard.check_global_write") }

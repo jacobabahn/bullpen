@@ -1,0 +1,9 @@
+/// A repository's verify skill: `.claude/skills/verify-*/SKILL.md` or
+/// `.agents/skills/verify-*/SKILL.md`. A worker's footer and a full review name it in one
+/// line, next to their rule on trying a change live (docs/rules.md); a repository without
+/// one gets no text at all.
+namespace cmd.verify_skill
+
+pub fn find(dir: str) -> Vec<(str, str)> needs { bp.Sys } { bp.todo("verify_skill.find") }
+
+pub fn brief_line(dir: str, lead: str) -> str needs { bp.Sys } { bp.todo("verify_skill.brief_line") }

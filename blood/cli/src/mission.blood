@@ -1,0 +1,20 @@
+/// `mission`: mission control, every repo on one screen, in a Rex session of its own
+/// (`mission`). It makes the session, or a tab in it, when mission control isn't
+/// running, then focuses it; `cmd+;` `m` runs it (lua/keys.lua). `--here` runs the
+/// screen in this terminal: what its pane runs (the board's program, `--mission`).
+///
+/// Where it runs is kept in <state>/mission.json: {"session", "block"}. `--ask A3` (what
+/// `go --next` runs for an ask of the chief's) has it bring that ask up to answer:
+/// <state>/mission-ask.json, `{"ask", "at"}`, which mission control takes when it reads
+/// the state folder.
+namespace cmd.mission
+
+/// The session mission control lives in, and its pane's label.
+pub const SESSION: str = "mission"
+pub const LABEL: str = "bullpen: mission"
+
+pub fn cmd_mission(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("mission.cmd_mission") }
+
+pub fn bring_up(ask: Option<str>) -> (str, bool) needs { bp.Sys } fails { bp.Fail } { bp.todo("mission.bring_up") }
+
+pub fn pane() -> Option<str> needs { bp.Sys } { bp.todo("mission.pane") }

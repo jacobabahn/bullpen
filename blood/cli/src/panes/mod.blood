@@ -1,0 +1,128 @@
+/// Where a worker's, reviewer's or diff's pane lives: one placement
+/// each, with the same steps (place, show, hide, find), so the code that makes, shows,
+/// hides or finds a pane again never asks which one it is (docs/code.md, "Where a pane
+/// lives"). Here: `place`, `show`, `hide`, `find`, `gather` (keeping each pane home),
+/// where a pane is now (`placement_at`) and where a new one goes (`for_new`). A
+/// placement that does more than focus has a file of its own: float.rs, tab.rs,
+/// background.rs.
+///
+/// A view is the session's, as `rex_view` gives it (None when Rex can't say). Finding a
+/// background pane notes the session's detached blocks in it ("detached"), and making a
+/// workers tab notes the tab ("tabs"), so a view is passed on to be added to.
+namespace cmd.panes
+
+/// A session's view and what's noted beside it: what Rex says (rex_view: None when it can't), the
+/// detached blocks once they're asked for, and the workers tabs made since, window IDs by label.
+pub struct View {
+    pub rex: Option<Vec<bp.json.Field>> = .None
+    pub detached: Option<Vec<bp.json.Value>> = .None
+    pub tabs: Vec<bp.json.Field> = []
+}
+
+/// One way a pane can live. A pane bullpen placed is found again in the session's view,
+/// by its ID, else its label (an older Rex's restart gave it a new ID).
+@derive(Copy, Eq)
+pub enum Placement {
+    /// A minimized floating pane (a capsule) in the window of its task's coordinator:
+    /// `go` brings it up, the hide key minimizes it again.
+    Float
+    /// A capsule in its coordinator's workers tab (tab.rs).
+    Tab
+    /// A tab of its own. Shown by focusing it; the hide key has nothing to do there.
+    Tabs
+    /// A detached block: running, but in no tab (background.rs).
+    Background
+}
+
+pub fn Placement.name(p: Placement) -> str { bp.todo("panes.Placement.name") }
+
+/// The placement by its name (a setting's or a task's), or None.
+pub fn Placement.named(name: str) -> Option<Placement> { bp.todo("panes.Placement.named") }
+
+/// Start argv in task t's worktree, in a new pane labelled label, and return its
+/// block. hint: it's an agent's pane, which the hide key puts away; focus: show it now.
+pub fn Placement.place(
+    p: Placement,
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    session: str,
+    label: str,
+    argv: [str],
+    hint: bool,
+    focus: bool,
+) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("panes.Placement.place")
+}
+
+/// Bring up the pane at where (find's). False if the caller should focus it.
+pub fn Placement.show(
+    p: Placement,
+    repo: bp.repo.Repo,
+    session: str,
+    at: cmd.rex.Where,
+    mut seen: cmd.panes.View,
+) -> bool needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("panes.Placement.show")
+}
+
+/// Put the pane at where away. False if this placement has no away to put it.
+pub fn Placement.hide(p: Placement, session: str, at: cmd.rex.Where) -> bool needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("panes.Placement.hide")
+}
+
+/// Where a detached block is, as find gives it: in no window, on no layer.
+pub fn detached(block: str) -> cmd.rex.Where { bp.todo("panes.detached") }
+
+/// The placement for a new pane of task t's: role is "worker", "reviewer" or "diff".
+/// Workers go where the task's own choice (`start --pane`) says, else the `workers`
+/// setting; reviewers follow the `reviewers` setting, or with "same" the workers'. A
+/// diff floats, or gets a tab when workers get one each: never in the background, since
+/// it's made to be looked at.
+pub fn for_new(repo: bp.repo.Repo, t: [bp.json.Field], role: str) -> Placement { bp.todo("panes.for_new") }
+
+/// The placement task t's worker or reviewer pane was made with: recorded since
+/// background panes came; before that, workers and reviewers followed `workers`.
+pub fn made_with(repo: bp.repo.Repo, t: [bp.json.Field], role: str) -> Placement { bp.todo("panes.made_with") }
+
+/// The placement that shows and hides a pane, by where it is now (find's), not by the
+/// setting: a pane started before the setting changed keeps the way it was placed. A
+/// background pane that's up floats like a capsule: made says which it is.
+pub fn placement_at(at: Option<cmd.rex.Where>, made: Option<Placement>) -> Option<Placement> { bp.todo("panes.placement_at") }
+
+/// Start a pane for task t where its role's placement puts it: (block, the placement's
+/// name), which the caller records with the pane.
+pub fn place(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    session: str,
+    label: str,
+    argv: [str],
+    role: str,
+    hint: bool,
+    focus: bool,
+) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("panes.place")
+}
+
+/// Where a worker's or reviewer's pane is, by ID, else by label, wherever it lives, or
+/// None. A detached one has no window, and its layer's kind is "detached".
+pub fn find(session: str, mut seen: cmd.panes.View, block: str, label: str) -> Option<cmd.rex.Where> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("panes.find")
+}
+
+/// Focus a pane. A worker's or reviewer's comes up from where it's put away, and any
+/// other of theirs that's up is put away.
+pub fn show(repo: bp.repo.Repo, session: str, block: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("panes.show") }
+
+/// Put a pane away. False if it isn't somewhere bullpen can put it away from.
+pub fn hide(repo: bp.repo.Repo, session: str, block: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("panes.hide")
+}
+
+/// Keep every open task's worker and reviewer pane where its placement says, in its
+/// coordinator's tab (the primary coordinator's, when its own is gone). A coordinator
+/// that was restarted opens in a new tab: the panes move there, and a tab that moving
+/// them left empty closes. A workers tab's panes are kept in their coordinator's
+/// workers tab instead. Tabs and background panes are left where they are. Moving a
+/// pane focuses it in Rex: focus goes back to where it was.
+pub fn gather(repo: bp.repo.Repo, session: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("panes.gather") }

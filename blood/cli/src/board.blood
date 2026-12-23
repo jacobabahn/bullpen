@@ -1,0 +1,33 @@
+/// The board's program, and a coordinator's board pane beside it:
+/// `board`, and `ensure_board`, which `go` uses to start a board that was quit.
+namespace cmd.board
+
+/// Coordinator cid's task board, in a narrow pane to its right. A board running an older
+/// build than `bullpen board` runs now (old_board) is replaced: it never reloads. Says
+/// what it did on stderr, or when quiet leaves that to the caller (`up`): what it returns.
+pub fn ensure_board(
+    mut repo: bp.repo.Repo,
+    session: str,
+    cid: str,
+    quiet: bool,
+) -> Vec<cmd.up.Said> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("board.ensure_board")
+}
+
+/// A running board's program, when it isn't the one `bullpen board` runs now: an older
+/// install's path, which a rebuild never replaces, so the board never reloads. (A board
+/// on the right path whose file was rebuilt reloads by itself.) Else None.
+pub fn old_board(b: [bp.json.Field]) -> Option<str> needs { bp.Sys } fails { bp.Fail } { bp.todo("board.old_board") }
+
+/// os.path.realpath: the path with its links resolved, as far as it exists.
+pub fn realpath(p: str) -> str needs { bp.Sys } { bp.todo("board.realpath") }
+
+/// The board program `bullpen board` runs: BULLPEN_BOARD, else the copy bullpen builds
+/// (target/bullpen-board, renamed into place once it's whole, so a board never runs a
+/// half-written file), else cargo's own output.
+pub fn board_exe() -> str needs { bp.Sys } { bp.todo("board.board_exe") }
+
+/// `board`: the board is a Rust program (board/): it reads the repo's state directory
+/// and does everything through this command. It execs itself again when its program is
+/// replaced (a rebuild), keeping what it shows.
+pub fn cmd_board(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("board.cmd_board") }

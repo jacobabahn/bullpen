@@ -1,0 +1,54 @@
+/// The prompt Claude Code's screen ends with (`read_prompt`): its
+/// question, its options and an ID for it. A numbered menu with its ❯ on an option is
+/// answered by its number; a "(y/n)" question by y or n. The Python's regexes are matched
+/// by hand (`\d` as an ASCII digit).
+///
+/// Claude Code's menus: "❯ 1. Yes", "  2. No" (the ❯ marks the chosen one). Its old boxed
+/// layout puts a │ at each edge.
+namespace cmd.screen.prompt
+
+/// A prompt on the screen: its question, its options as (key, label), its ID, and, where
+/// no key presses an option (Antigravity's menus of arrows), the one it's on now.
+@derive(Eq)
+pub struct Prompt {
+    pub question: str
+    pub options: Vec<(str, str)>
+    pub id: str
+    pub chosen: Option<u64> = .None
+    pub checked: Option<Vec<str>> = .None
+}
+
+/// Lines a menu can have below it: "Esc to cancel · Tab to amend", a rule.
+pub const HINT_LINES: u64 = 3
+
+/// The line without a box's │ at either edge (`re.sub(r"^\s*│|│\s*$", "", line).rstrip()`).
+pub fn unboxed(line: str) -> str { bp.todo("screen.prompt.unboxed") }
+
+/// RULE_RE.match: `^\s*[╭╰]?[─━╌┄-]{3,}[╮╯]?\s*$`.
+pub fn is_rule(line: str) -> bool { bp.todo("screen.prompt.is_rule") }
+
+/// TOP_RULE_RE.match: `^\s*╭?─{3,}╮?\s*$`, a prompt's top edge (a dashed ╌ rule is inside it).
+pub fn is_top_rule(line: str) -> bool { bp.todo("screen.prompt.is_top_rule") }
+
+/// YES_NO_RE.search: `[(\[]\s*y\s*/\s*n\s*[)\]]`, ignoring case.
+pub fn is_yes_no(line: str) -> bool { bp.todo("screen.prompt.is_yes_no") }
+
+/// OPTION_RE.match: `^(\s*)(❯|›|>)?\s*(\d{1,2})\.\s+(\S.*)$`, as (indent, marked, number,
+/// label): the indent's length, whether it has a marker, its number and the rest.
+pub fn option(line: str) -> Option<(u64, bool, str, str)> { bp.todo("screen.prompt.option") }
+
+/// A short ID for a prompt from its lines: the same prompt on screen again, not just
+/// the same question ("Do you want to proceed?" asks about every command), as it ticks.
+pub fn prompt_id(lines: [str]) -> str { bp.todo("screen.prompt.prompt_id") }
+
+/// Where the prompt whose question is line i starts: below its top edge.
+pub fn prompt_top(lines: [str], i: u64) -> u64 { bp.todo("screen.prompt.prompt_top") }
+
+/// The question Claude Code's screen ends with, or None when it doesn't end with one. A
+/// menu's "Type something." is left out: it wants typing in the pane. Its id: prompt_id
+/// of the question, what's above it and its options.
+pub fn read_prompt(text: str) -> Option<cmd.screen.prompt.Prompt> { bp.todo("screen.prompt.read_prompt") }
+
+pub fn read_prompt_on_screen(screen: str) -> Option<Option<cmd.screen.prompt.Prompt>> {
+    bp.todo("screen.prompt.read_prompt_on_screen")
+}

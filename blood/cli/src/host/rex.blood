@@ -1,0 +1,12 @@
+/// Rex as a host: an agent is a pane (a block, in a session), started where its placement
+/// puts it (`panes/`). What it's doing and asking is read off its screen and Rex's
+/// status record of its program (`screen/`); messages are typed into it. Rex's own
+/// commands are `crate::rex`'s. Rex says an Antigravity agent works as long as a command of
+/// its own runs in the background, its wait for news too, so its turn and its state are its
+/// screen's while Rex says that (`agy_turn`). An OpenCode agent is stopped by an Escape and,
+/// once its screen says that armed its interrupt (or `ARMING` on), another: two pressed at once
+/// interrupt nothing (docs/opencode.md, Reading its screen).
+namespace cmd.host.rex
+
+/// Does Rex's record of a pane's program say it's Claude Code?
+pub fn is_claude(r: [bp.json.Field]) -> bool { bp.todo("host.rex.is_claude") }

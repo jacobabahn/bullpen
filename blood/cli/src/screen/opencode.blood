@@ -1,0 +1,27 @@
+/// OpenCode's (`opencode` 2.5.1) screen: its input box (a column of `┃` lines over a `╹▀▀▀`
+/// rule, the last of them saying its agent and model, its footer under the rule), what's
+/// typed there, whether a turn runs (the footer's `esc interrupt`) and an Escape has armed its
+/// interrupt (`esc again to interrupt`, which a second Escape then does), the shells its footer
+/// counts (`↓ 1 shell`; its sub-agents don't count), and the menus that take the box's
+/// place: a question (`Questions`, its options numbered, a digit answering at once), one
+/// of several answers (`[ ]` and `[✓]`, `enter toggle`: digits check, then Tab to its
+/// Submit and Enter), and a permission (`△ Permission required`, a row of buttons chosen
+/// by Right and Enter, the one chosen told by its background colour alone). It's read only
+/// of an agent whose record says it runs OpenCode (docs/opencode.md, Reading its screen).
+namespace cmd.screen.opencode
+
+pub fn typed_in(screen: str) -> Option<str> { bp.todo("screen.opencode.typed_in") }
+
+pub fn has_draft(screen: str) -> bool { bp.todo("screen.opencode.has_draft") }
+
+pub fn shows_menu(screen: str) -> bool { bp.todo("screen.opencode.shows_menu") }
+
+pub fn state(text: str) -> Option<str> { bp.todo("screen.opencode.state") }
+
+pub fn interrupt_armed(text: str) -> bool { bp.todo("screen.opencode.interrupt_armed") }
+
+pub fn shell_running(text: str) -> bool { bp.todo("screen.opencode.shell_running") }
+
+pub fn on_screen(screen: str) -> bool { bp.todo("screen.opencode.on_screen") }
+
+pub fn read_menu(screen: str) -> Option<cmd.screen.prompt.Prompt> { bp.todo("screen.opencode.read_menu") }

@@ -1,0 +1,41 @@
+/// Whose pane `prompt`, `answer` and `peek` work on: a task's (its ID), or with
+/// `--coordinator cN` a coordinator's own, in this repository or the one `--repo` names;
+/// or with `--chief` the chief's (`chief`), for bullpen web's chief column.
+namespace cmd.whose_pane
+
+pub fn coordinator_arg() -> cmd.args.Arg {
+    cmd.args.value("--coordinator", "ID", "a coordinator's own pane, like c1, in place of a task's")
+}
+
+pub fn repo_arg() -> cmd.args.Arg {
+    let help = "the repository (default: the pane's, else this folder's; this folder's too when "
+    cmd.args.value("--repo", "REPO", "${help}the pane coordinates several)")
+}
+
+pub fn chief_arg() -> cmd.args.Arg { cmd.args.flag("--chief", "the chief's pane, in place of a task's") }
+
+pub enum Pane {
+    /// a task, by its ID
+    Task(Vec<bp.json.Field>)
+    /// a coordinator, running: its ID and its agent
+    Coordinator(str, cmd.host.Agent)
+}
+
+/// The pane cmd's arguments name (spec is its arguments, for a usage error): the task
+/// its "id" names, or the coordinator --coordinator names (never both), and its repo.
+pub fn named(
+    name: str,
+    spec: [cmd.args.Arg],
+    a: cmd.args.Args,
+) -> (bp.repo.Repo, Pane) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("whose_pane.named")
+}
+
+pub fn chief(
+    name: str,
+    spec: [cmd.args.Arg],
+    a: cmd.args.Args,
+    running: bool,
+) -> Option<cmd.host.Agent> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("whose_pane.chief")
+}

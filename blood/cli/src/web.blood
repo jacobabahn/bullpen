@@ -1,0 +1,11 @@
+/// `web`: bullpen web, every coordinator and task as a page for a browser on the
+/// tailnet (docs/web.md). The server is a program of its own (web/, built into
+/// target/bullpen-web as the board is): this runs it in the foreground, on the state
+/// folder, from any folder.
+namespace cmd.web
+
+/// The server `bullpen web` runs: BULLPEN_WEB, else the copy bullpen builds
+/// (target/bullpen-web, renamed into place once it's whole), else cargo's own output.
+pub fn web_exe() -> str needs { bp.Sys } { bp.todo("web.web_exe") }
+
+pub fn cmd_web(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("web.cmd_web") }

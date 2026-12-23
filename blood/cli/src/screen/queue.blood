@@ -1,0 +1,67 @@
+/// The messages Claude Code has queued (typed while it works, not taken in yet), as its
+/// screen shows them in colour: each a block with a background of its own that starts ❯
+/// (a `!` command's starts !), one under another, a long one cut short with "… +21 lines",
+/// and right under the last, drawn as Claude Code's own (`hint`), "⎿  Queued · ctrl+enter to
+/// send now", which names the key that sends them all now (it can be rebound). And whether
+/// the input box under them is empty: one in shell mode (a ! in place of its ❯) is not.
+/// What can't be read for certain is said (`unsure`), never left out: a press sends it too
+/// (Claude Code 2.1.333; shell mode and the truecolor themes 2.1.334: docs/web.md, Send now).
+namespace cmd.screen.queue
+
+/// A queued message, as far as the screen shows it.
+@derive(Eq)
+pub struct Message {
+    /// its words, without their whitespace (`squeezed`)
+    pub words: str
+    /// what its block starts with: ❯, or ! for a command
+    pub prefix: str
+    /// its end isn't shown ("… +21 lines")
+    pub clipped: bool
+    /// its start isn't: it's above the screen
+    pub headless: bool
+}
+
+/// What a pane's screen shows as queued there.
+@derive(Eq)
+pub struct Queue {
+    /// oldest first; the last is right over the line that names the key
+    pub messages: Vec<Message>
+    /// the key that sends them now, as Rex takes it (a chord is several), when the line
+    /// names one to press
+    pub keys: Option<Vec<str>>
+    /// there may be more than these: they reach the top of the screen, or what's above
+    /// them can't be told from a queued one
+    pub unsure: bool
+    /// something is typed in its input box, or the box can't be read
+    pub draft: bool
+    pub sending: bool
+}
+
+/// Is this message one of them, as far as they're shown?
+pub fn Queue.has(q: Queue, words: str) -> bool { bp.todo("screen.queue.Queue.has") }
+
+/// Is something that isn't a message (a `!` command) queued?
+pub fn Queue.other_kind(q: Queue) -> bool { bp.todo("screen.queue.Queue.other_kind") }
+
+/// A message without its whitespace, which wrapping changes, and without the tags Claude
+/// Code's transcript puts around pasted text.
+pub fn squeezed(words: str) -> str { bp.todo("screen.queue.squeezed") }
+
+/// Is the input box on the screen? A prompt or a dialog in its place covers the queue too.
+pub fn has_input_box(screen: str) -> bool { bp.todo("screen.queue.has_input_box") }
+
+pub fn whole_input_box(screen: str) -> bool { bp.todo("screen.queue.whole_input_box") }
+
+/// The queue on a captured screen (in colour), or None when it shows none.
+pub fn queue_in(screen: str) -> Option<Queue> { bp.todo("screen.queue.queue_in") }
+
+/// Is the last input box on the screen in shell mode, where what's typed runs as a command?
+pub fn in_shell_mode(screen: str) -> bool { bp.todo("screen.queue.in_shell_mode") }
+
+/// The input box's upper rule, on a screen's plain lines.
+pub fn input_box_in(lines: [str]) -> Option<u64> { bp.todo("screen.queue.input_box_in") }
+
+/// The key as Rex takes it ("ctrl+enter", or "ctrl+x ctrl+s", pressed one after another),
+/// or None when that isn't one that's safe to press: each has ctrl or alt, so that none is
+/// a letter typed, an Enter, or an Esc.
+pub fn keys_of(named: str) -> Option<Vec<str>> { bp.todo("screen.queue.keys_of") }

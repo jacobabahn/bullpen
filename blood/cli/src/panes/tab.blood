@@ -1,0 +1,29 @@
+/// The workers tab (Tab): a capsule in its coordinator's workers tab (`bullpen: <repo>
+/// workers`), one tab per coordinator, made without taking focus the first time a pane
+/// goes there and found again by its label. Shown and hidden as any capsule: `go`
+/// switches to the tab, the hide key minimizes it and goes back to the board's tab. Rex
+/// keeps one pane up in a tab that has only floating ones, so the last one up there
+/// stays up. Rex closes the tab when its last pane closes.
+namespace cmd.panes.tab
+
+/// The label of coordinator c's workers tab: the first coordinator's has no ID in it.
+pub fn tab_label(repo: bp.repo.Repo, c: [bp.json.Field]) -> str { bp.todo("panes.tab.tab_label") }
+
+pub fn place(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    session: str,
+    spec: bp.json.Value,
+) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("panes.tab.place")
+}
+
+pub fn keep_home(
+    repo: bp.repo.Repo,
+    session: str,
+    mut seen: cmd.panes.View,
+    block: str,
+    c: [bp.json.Field],
+) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("panes.tab.keep_home")
+}

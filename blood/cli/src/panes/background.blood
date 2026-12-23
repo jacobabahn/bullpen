@@ -1,0 +1,27 @@
+/// The background (Background): a detached block, running but in no tab, so nothing
+/// shows it. `go` floats it over its coordinator's tab, with focus; the hide key
+/// detaches it again. Rex's view lists only placed blocks, so a detached one is found
+/// through session.list_blocks. A Rex restart brings a detached block back detached,
+/// with its ID (Rex 1.0; docs/rex-restarts.md).
+namespace cmd.panes.background
+
+pub fn place(
+    repo: bp.repo.Repo,
+    session: str,
+    spec: bp.json.Value,
+    focus: bool,
+) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("panes.background.place")
+}
+
+pub fn show(repo: bp.repo.Repo, session: str, at: cmd.rex.Where, mut seen: cmd.panes.View) -> bool needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("panes.background.show")
+}
+
+pub fn hide(session: str, at: cmd.rex.Where) -> bool needs { bp.Sys } fails { bp.Fail } { bp.todo("panes.background.hide") }
+
+/// A detached block with this ID, else (no ID given) this label. The session's detached
+/// blocks are asked for once per view, however many panes are looked for.
+pub fn find(session: str, mut seen: cmd.panes.View, block: str, label: str) -> Option<cmd.rex.Where> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("panes.background.find")
+}

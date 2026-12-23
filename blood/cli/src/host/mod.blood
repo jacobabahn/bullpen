@@ -1,0 +1,190 @@
+/// The host a task's agents run on: what bullpen asks of it, in bullpen's own terms.
+/// `Host` is the interface (start an agent, tell it something, stop its turn as Escape
+/// in its pane does, is it alive, read it, what state it's in and what it's asking,
+/// answer that, show, hide or close it, set its title); `Agent` is one agent, as a record
+/// keeps it (its host, where on the host it lives and its ID there), and calls its host.
+/// Rex is the one host now (rex.rs).
+///
+/// Host-neutral: everything here, and the code that reaches an agent through an
+/// `Agent` (a task's worker and reviewer, a coordinator). Rex-only, and left on
+/// `crate::rex`: sessions, blocks, layers, floats and capsules (`panes/`), the workers
+/// tab, boards, diff panes, the watcher (lua/watch.lua) and its pane, mission control's
+/// session, `go` and the hide key (they move between Rex panes, boards included),
+/// finding panes again after a Rex restart (`go/relink.rs`), starting a coordinator
+/// (`up`), notifications sent through a pane's terminal, `rex_view` and kitty graphics.
+///
+/// A record says which host its agent is on by its "host" (a host's `name`); one
+/// without it is on Rex, so task files from before hosts read as they did. Adding a
+/// host: implement `Host` in a file of its own here and add it to `named`.
+namespace cmd.host
+
+/// A host agents run on. Each has a file of its own here; what `Agent` asks goes to its host's
+/// functions of the same names (`cmd.host.rex.tell`), and a new host is a case more in each.
+@derive(Copy, Eq)
+pub enum Host { Rex }
+
+/// Its name, as a record's "host" keeps it.
+pub fn Host.name(h: Host) -> str { bp.todo("host.Host.name") }
+
+/// The host by its name, or None.
+pub fn named(name: str) -> Option<Host> { bp.todo("host.named") }
+
+/// The host a new agent of task t's starts on.
+pub fn for_new(repo: bp.repo.Repo, t: [bp.json.Field]) -> Host { bp.todo("host.for_new") }
+
+/// Start argv as task t's worker or reviewer (role), labelled label, in t's
+/// worktree, within where (a Rex session; "" for the host's default). The agent,
+/// and how the host placed it (Rex's placement name, recorded as the pane's "pane").
+pub fn Host.start(
+    h: Host,
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    within: str,
+    label: str,
+    argv: [str],
+    role: str,
+) -> (Agent, str) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("host.Host.start")
+}
+
+/// What would take what's typed into an agent's pane now: something half-typed in its
+/// input, which it would send along (or run, in shell mode), or a menu of Antigravity's,
+/// where Enter would choose.
+@derive(Copy, Eq)
+pub enum Hold {
+    Draft
+    Menu
+}
+
+@derive(Eq)
+pub enum Sent {
+    Entered
+    NotEntered(str)
+}
+
+/// Seconds a new idle, blocked or error state is left alone: its event may still be on the way.
+pub const SETTLE: f64 = 60.0
+
+/// What an agent is doing now. state: gone, working, blocked, error, idle or shell (its
+/// turn ended, but a background shell of its own runs, so it takes another). kind and
+/// msg: its host's words for it ("" when it has none). age: seconds in that state, None
+/// if unknown.
+pub struct State {
+    pub state: str
+    pub kind: str = ""
+    pub msg: str = ""
+    pub age: Option<f64> = .None
+}
+
+/// Whether an agent is working in a turn.
+@derive(Eq)
+pub enum Turn {
+    /// its host can't say, or it's at a prompt
+    Unknown
+    /// no turn runs (a background shell or agent of its own may)
+    Idle
+    Runs(Running)
+}
+
+/// What's known of a turn that runs.
+@derive(Eq)
+pub struct Running {
+    /// how long it has run
+    pub secs: Option<u64> = .None
+    /// its line is there, whether or not a time is on it (with none, it has just begun)
+    pub line: bool = false
+    pub doing: Option<cmd.screen.spinner.Doing> = .None
+    /// the tool it started last, in its host's words, and when they came: it may have ended
+    pub tool: Option<(str, str)> = .None
+}
+
+/// One agent: the host it's on, where there it lives (a Rex session; "" for the
+/// host's default) and its ID there (a Rex block; "" for none).
+pub struct Agent {
+    pub host: Host
+    pub within: str
+    pub id: str
+    pub kind: bp.task.AgentKind
+    pub chat: str
+}
+
+/// An agent on Rex, in session, at block.
+pub fn Agent.on_rex(session: str, block: str) -> cmd.host.Agent { bp.todo("host.Agent.on_rex") }
+
+/// The agent a record keeps (a task's, its review's, a coordinator's): its "host"
+/// (Rex when it has none, or one this build doesn't know), "session" and "block".
+pub fn Agent.of(rec: [bp.json.Field]) -> cmd.host.Agent { bp.todo("host.Agent.of") }
+
+/// Keep it in rec, as `of` reads it.
+pub fn Agent.record(a: Agent, mut rec: Vec<bp.json.Field>) { bp.todo("host.Agent.record") }
+
+pub fn Agent.alive(a: Agent) -> bool needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.alive") }
+
+pub fn Agent.tell(a: Agent, msg: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.tell") }
+
+pub fn Agent.send_now(a: Agent, ask: cmd.host.steer.Ask) -> cmd.host.steer.Now needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.send_now") }
+
+pub fn Agent.send(a: Agent, msg: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.send") }
+
+pub fn Agent.type_message(a: Agent, msg: str) -> Sent needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("host.Agent.type_message")
+}
+
+pub fn Agent.typed_in_box(a: Agent) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("host.Agent.typed_in_box")
+}
+
+pub fn Agent.enter(a: Agent) needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.enter") }
+
+pub fn Agent.interrupt(a: Agent) needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.interrupt") }
+
+pub fn Agent.read_end(a: Agent, n: i64, colour: bool) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("host.Agent.read_end")
+}
+
+pub fn Agent.pid(a: Agent) -> Option<i64> needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.pid") }
+
+pub fn Agent.status(a: Agent) -> Option<Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("host.Agent.status")
+}
+
+pub fn Agent.state(a: Agent) -> Option<State> needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.state") }
+
+pub fn Agent.compacting(a: Agent, msg: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("host.Agent.compacting")
+}
+
+pub fn Agent.shell_running(a: Agent) -> bool needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.shell_running") }
+
+pub fn Agent.question(a: Agent) -> Option<cmd.screen.prompt.Prompt> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("host.Agent.question")
+}
+
+pub fn Agent.answer(a: Agent, key: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.answer") }
+
+pub fn Agent.choose(a: Agent, prompt: cmd.screen.prompt.Prompt, option: u64) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("host.Agent.choose")
+}
+
+pub fn Agent.check(a: Agent, prompt: cmd.screen.prompt.Prompt, keys: [str]) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("host.Agent.check")
+}
+
+pub fn Agent.holds(a: Agent) -> Option<Hold> needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.holds") }
+
+pub fn Agent.suggestion(a: Agent) -> Option<str> needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.suggestion") }
+
+pub fn Agent.turn(a: Agent) -> Turn needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.turn") }
+
+pub fn Agent.show(a: Agent, repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.show") }
+
+pub fn Agent.hide(a: Agent, repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("host.Agent.hide")
+}
+
+pub fn Agent.close(a: Agent) needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.close") }
+
+/// close, last: after this command's other work (it may run in this agent).
+pub fn Agent.close_last(a: Agent) needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.close_last") }
+
+pub fn Agent.set_title(a: Agent, title: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("host.Agent.set_title") }

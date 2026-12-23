@@ -1,0 +1,38 @@
+/// Sending now what an agent has queued in a Rex pane (`tell --now`, `say --now`): the key its
+/// own screen names is pressed, once, and only when one screen shows all of it: the message is
+/// queued there, nothing is half-typed (the key sends that too), no prompt and no compaction is
+/// in the way, and no other message would go with it unasked. It types nothing. Claude Code's
+/// queue is queue.rs's, Antigravity's agy_queue.rs's (its key sends them once its current step
+/// ends: "Sending to agent..." is as good as taken in). What the key does is in docs/web.md
+/// (Send now) and docs/antigravity.md (Sending now). OpenCode keeps no queue: the Enter that
+/// typed it sends it into the running turn, so nothing is pressed (`opencode_now`); it's
+/// taken once its session has it, at its next step (docs/opencode.md, Sending now).
+namespace cmd.host.steer
+
+/// How it went.
+@derive(Eq)
+pub enum Now {
+    /// it was pressed, and the message was taken in
+    Taken
+    /// the pane doesn't show it as queued, so nothing was pressed; and why that says little,
+    /// when it does (a prompt, or the transcript view, covers the queue)
+    NotQueued(Option<str>)
+    /// its pane showed it queued, and it's still there, and why; pressed says whether the
+    /// key was
+    Left { why: str, pressed: bool }
+}
+
+/// What to send now, of what's queued.
+pub struct Ask {
+    /// the message, as it was typed
+    pub words: str
+    /// how many other messages queued there may go with it
+    pub others: u64
+    /// it was typed just now, so it may take a moment to show as queued
+    pub fresh: bool
+}
+
+/// Send the message now, if its pane shows that it's queued.
+pub fn send_now(a: cmd.host.Agent, ask: Ask) -> Now needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("host.steer.send_now")
+}

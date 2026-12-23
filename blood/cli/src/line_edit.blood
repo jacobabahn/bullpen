@@ -1,0 +1,71 @@
+/// Typing on a terminal: the keys a read gives, raw mode and
+/// bracketed paste, and the line editor the picker and the tour stepper's comment and
+/// tell boxes use.
+namespace cmd.line_edit
+
+pub const PASTE_START: str = "\x1b[200~"
+pub const PASTE_END: str = "\x1b[201~"
+/// Bracketed paste on and off: a paste arrives marked, so its line breaks don't press ⏎.
+pub const PASTE_ON: str = "\x1b[?2004h"
+pub const PASTE_OFF: str = "\x1b[?2004l"
+
+/// What's typed in the picker (and the tour stepper's comment and tell boxes), and the
+/// cursor in it (a character index). The board's tell and answer line (board/src/edit.rs)
+/// takes the same keys. On one line, a pasted line break is a space; with lines, a paste
+/// keeps its breaks and ctrl+j or alt+⏎ starts a new line. `LineEdit {}` is an empty one.
+pub struct LineEdit {
+    pub lines: bool = false
+    chars: Vec<std.text.Char> = []
+    pub at: u64 = 0
+    left: u64 = 0
+    top: u64 = 0
+}
+
+/// codecs' incremental UTF-8 decoder with "replace": bytes split across reads wait for
+/// the rest of their character; bad ones become U+FFFD.
+pub struct Decoder { pending: Vec<u8> = [] }
+
+pub fn LineEdit.new(text: str, lines: bool) -> LineEdit needs { bp.Sys } { bp.todo("line_edit.LineEdit.new") }
+
+pub fn LineEdit.text(l: LineEdit) -> str { bp.todo("line_edit.LineEdit.text") }
+
+/// Apply one editing key; false when it isn't one (⏎, esc), for the caller.
+pub fn LineEdit.key(mut l: LineEdit, k: str) -> bool { bp.todo("line_edit.LineEdit.key") }
+
+/// Pasted text at the cursor: a tab is a space, a line break is one unless this has
+/// lines, and other control characters go.
+pub fn LineEdit.paste(mut l: LineEdit, text: str) { bp.todo("line_edit.LineEdit.paste") }
+
+/// On one line: what's shown in room columns, and the cursor's column in it. The
+/// shown part moves only when the cursor would leave it, as a shell's line does.
+pub fn LineEdit.view(mut l: LineEdit, room: i64) -> (str, u64) { bp.todo("line_edit.LineEdit.view") }
+
+/// With lines: the text wrapped to width, at most `most` rows of it around the
+/// cursor, and the cursor's (row, column) in them.
+pub fn LineEdit.rows(mut l: LineEdit, width: i64, most: i64) -> (Vec<str>, (u64, u64)) {
+    bp.todo("line_edit.LineEdit.rows")
+}
+
+pub fn split_keys(text: str) -> Vec<str> { bp.todo("line_edit.split_keys") }
+
+pub fn Decoder.decode(mut d: Decoder, data: [u8]) -> str { bp.todo("line_edit.Decoder.decode") }
+
+/// Is there something to read on fd within ms milliseconds?
+pub fn ready(fd: i32, ms: i32) -> bool needs { bp.Sys } { bp.todo("line_edit.ready") }
+
+/// The keys one read of the terminal gives.
+pub fn read_keys(fd: i32, mut decoder: Decoder) -> Vec<str> needs { bp.Sys } { bp.todo("line_edit.read_keys") }
+
+/// shutil.get_terminal_size(): $COLUMNS and $LINES, else stdout's terminal, else 80×24.
+pub fn term_size() -> (i64, i64) needs { bp.Sys } { bp.todo("line_edit.term_size") }
+
+/// The terminal on fd in raw mode until `close` (tty.setraw, then the old settings back with
+/// TCSADRAIN): `let raw = Raw.new(0)?; defer raw.close()`.
+pub linear struct Raw {
+    fd: i32
+    old: std.os.SockValue
+}
+
+pub fn Raw.new(fd: i32) -> Raw needs { bp.Sys } fails { std.sys.IoError } { bp.todo("line_edit.Raw.new") }
+
+pub fn Raw.close(move r: Raw) needs { bp.Sys } { let Raw { fd, old } = move r }

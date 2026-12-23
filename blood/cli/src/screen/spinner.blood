@@ -1,0 +1,29 @@
+/// The line Claude Code's screen has over its input box while a turn runs, as "✢ Forging…
+/// (7m 28s · ↓ 9.4k tokens · thinking with high effort)": how long the turn has run, and
+/// whether it's thinking or compacting. Once the turn ends another line has its place,
+/// "✻ Brewed for 5s", or "✻ Waiting for 1 background agent to finish" while one of the
+/// agent's own still runs; while Claude Code writes text it often has none. A part that
+/// isn't understood is left out (Claude Code 2.1.333: docs/web.md, The working line).
+namespace cmd.screen.spinner
+
+/// What the line says.
+@derive(Eq)
+pub enum Spinner {
+    /// secs: how long the turn has run
+    Running { secs: Option<u64>, doing: Option<Doing> }
+    /// the turn is over but for a background agent of its own
+    Waiting
+}
+
+@derive(Copy, Eq)
+pub enum Doing {
+    Thinking
+    Compacting
+}
+
+pub fn Doing.word(d: Doing) -> str { bp.todo("screen.spinner.Doing.word") }
+
+/// The line on a captured screen: the first over the input box that starts at the margin
+/// and is no message (what's queued is under it, and a tip or a notice is indented). None
+/// when there's none, or the input box isn't on the screen.
+pub fn spinner_in(text: str) -> Option<Spinner> { bp.todo("screen.spinner.spinner_in") }

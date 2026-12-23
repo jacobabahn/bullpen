@@ -1,0 +1,34 @@
+/// bullpen's key bindings in the Rex config: the line that loads
+/// lua/keys.lua, `keys --install` adding it, and the hash accept checks to reload Rex's
+/// config (or say to) when keys.lua changed.
+namespace cmd.keys
+
+pub const KEYS_CHANGED: str = "Keys changed: run `rex config reload`"
+
+@derive(Eq)
+pub enum Reload {
+    Done
+    LeftToYou
+    Failed(str)
+}
+
+/// The line for the Rex config: keys.lua's setup, with this bullpen (and its state
+/// folder, when BULLPEN_STATE sets one).
+pub fn keys_line() -> str needs { bp.Sys } { bp.todo("keys.keys_line") }
+
+/// keys.lua as it is, which Rex reads only when its config loads: an accept that
+/// changes it says to reload.
+pub fn keys_hash() -> Option<str> needs { bp.Sys } { bp.todo("keys.keys_hash") }
+
+/// The keys.lua files the config's text loads with `dofile("…keys.lua").setup` (the
+/// regex `dofile\s*\(\s*["']([^"']*keys\.lua)["']\s*\)\s*\.\s*setup`, each match).
+pub fn keys_in_config(text: str) -> Vec<str> { bp.todo("keys.keys_in_config") }
+
+/// `keys`: print the Rex config line for bullpen's key bindings (--install: add it).
+pub fn cmd_keys(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("keys.cmd_keys") }
+
+pub fn reload_changed_keys() -> Reload needs { bp.Sys } { bp.todo("keys.reload_changed_keys") }
+
+pub fn keys_changed_news_and_board_line(r: Reload) -> (Option<str>, str) {
+    bp.todo("keys.keys_changed_news_and_board_line")
+}
