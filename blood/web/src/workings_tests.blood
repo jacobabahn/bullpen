@@ -1,0 +1,212 @@
+/// Tests of reading whether a watched agent is working.
+namespace web.workings
+
+const NOW: i64 = 1_000_000_000
+
+priv fn jv(text: str) -> bp.json.Value { bp.json.parse(text) ?? .Null }
+
+priv fn turn(secs: Option<i64>) -> bp.json.Value {
+    .Dict([
+        bp.json.of("secs", opt_i64(secs)),
+        bp.json.of("line", .Bool(secs is .Some(_))),
+        bp.json.of("doing", .Null),
+        bp.json.of("tool", .Null),
+    ])
+}
+
+/// A turn whose line has no time yet.
+priv fn started() -> bp.json.Value {
+    .Dict([
+        bp.json.of("secs", .Null),
+        bp.json.of("line", .Bool(true)),
+        bp.json.of("doing", .Null),
+        bp.json.of("tool", .Null),
+    ])
+}
+
+priv fn began(since: Option<i64>) -> bp.json.Value {
+    .Dict([
+        bp.json.of("since", opt_i64(since)),
+        bp.json.of("doing", .Null),
+        bp.json.of("tool", .Null),
+    ])
+}
+
+priv fn field_of(v: bp.json.Value, key: str) -> bp.json.Value { json_at(v, key) }
+
+/// The start of a turn read now, given what was read before.
+priv fn since_of(secs: Option<i64>, was: bp.json.Value) -> Option<i64> needs { bp.Sys } {
+    bp.json.as_i64(field_of(of(turn(secs), .Some(was.clone()), false, NOW), "since"))
+}
+
+priv fn next_step(was: bp.json.Value, t: bp.json.Value, began: bool, at: i64) -> bp.json.Value
+    needs { bp.Sys } {
+    of(t, .Some(was.clone()), began, at)
+}
+
+test "a turn began as long ago as its line says" {
+    provide { bp.Testing } {
+        assert since_of(.Some(7), jv("false")) == .Some(NOW - 7000)
+        // its line counts whole seconds: the same start, so no new event each second
+        assert since_of(.Some(7), began(.Some(NOW - 7900))) == .Some(NOW - 7900)
+        // it waited at a prompt, which its line doesn't count
+        assert since_of(.Some(7), began(.Some(NOW - 60_000))) == .Some(NOW - 7000)
+    }
+}
+
+test "with no time on its line it is the one known or when it was seen to begin" {
+    provide { bp.Testing } {
+        assert since_of(.None, began(.Some(NOW - 60_000))) == .Some(NOW - 60_000) // it writes: its line is hidden
+        assert since_of(.None, jv("false")) == .Some(NOW) // it was idle a second ago
+        assert since_of(.None, .Null) is .None // not known
+        assert field_of(of(turn(.None), .None, false, NOW), "since") == bp.json.Value.Null // the first read
+    }
+}
+
+test "a turn that follows another at once hasnt its time" {
+    provide { bp.Testing } {
+        let was = of(turn(.Some(12)), .Some(jv("false")), false, NOW)
+        let was = next_step(was, turn(.None), false, NOW + 1000)
+        assert bp.json.as_i64(field_of(was, "since")) == .Some(NOW - 12_000) // it writes
+        let was = next_step(was, started(), false, NOW + 2000)
+        assert bp.json.as_i64(field_of(was, "since")) == .Some(NOW + 2000) // the next turn's line
+        let was = next_step(was, started(), true, NOW + 2600)
+        assert bp.json.as_i64(field_of(was, "since")) == .Some(NOW + 2000) // still its first second
+        let was = next_step(was, turn(.None), false, NOW + 3000)
+        assert bp.json.as_i64(field_of(was, "since")) == .Some(NOW + 2000) // it writes before its time was read
+        let was = next_step(was, started(), false, NOW + 4000)
+        assert bp.json.as_i64(field_of(was, "since")) == .Some(NOW + 4000) // a short one's next
+        let was = next_step(was, turn(.Some(0)), false, NOW + 4100)
+        assert bp.json.as_i64(field_of(was, "since")) == .Some(NOW + 4000)
+        // by its transcript, with the line hidden
+        let was = next_step(was, turn(.None), true, NOW + 8000)
+        assert bp.json.as_i64(field_of(was, "since")) is .None
+        let was = next_step(was, turn(.None), false, NOW + 9000)
+        assert bp.json.as_i64(field_of(was, "since")) is .None
+        // with its line there, that has it
+        let was = next_step(was, turn(.Some(1)), true, NOW + 10_000)
+        assert bp.json.as_i64(field_of(was, "since")) == .Some(NOW + 9000)
+        // a line that stays without a time: by its transcript too
+        let was = next_step(was, started(), false, NOW + 20_000)
+        assert bp.json.as_i64(field_of(was, "since")) == .Some(NOW + 20_000)
+        let was = next_step(was, started(), false, NOW + 30_000)
+        assert bp.json.as_i64(field_of(was, "since")) == .Some(NOW + 20_000)
+        let was = next_step(was, started(), true, NOW + 31_000)
+        assert bp.json.as_i64(field_of(was, "since")) == .Some(NOW + 31_000)
+        let was = next_step(was, started(), true, NOW + 32_000)
+        assert bp.json.as_i64(field_of(was, "since")) == .Some(NOW + 31_000) // the same item
+    }
+}
+
+test "one just seen to begin keeps its start over its item" {
+    provide { bp.Testing } {
+        let seen: Option<i64> = .Some(NOW - 1000) // it was idle before that
+        assert bp.json.as_i64(field_of(of(turn(.None), .Some(began(seen)), true, NOW), "since")) == seen
+        assert field_of(of(started(), .Some(jv("false")), true, NOW), "since") == bp.json.Value.Int(NOW)
+    }
+}
+
+test "a line with no time says nothing where nothing was known nor for a compaction" {
+    provide { bp.Testing } {
+        let cases: Vec<Option<bp.json.Value>> = [.None, .Some(bp.json.Value.Null)]
+        for was in cases {
+            let one = of(started(), was, false, NOW)
+            assert field_of(one, "since") == bp.json.Value.Null
+            assert field_of(of(started(), .Some(one), false, NOW + 1000), "since") == bp.json.Value.Null
+        }
+        let compacts = jv(r#"{"secs": null, "line": true, "doing": "compacting", "tool": null}"#)
+        let was = began(.Some(NOW - 60_000))
+        assert field_of(of(compacts, .Some(was), false, NOW), "since") == bp.json.Value.Null
+    }
+}
+
+test "whats not understood is not known" {
+    provide { bp.Testing } {
+        let cases: [(bp.json.Value, bp.json.Value); 3] = [
+            (.Bool(false), .Bool(false)),
+            (.Bool(true), .Null),
+            (.Str("x"), .Null),
+        ]
+        for (said, expected) in cases {
+            assert of(said.clone(), .Some(jv("{\"since\": 1}")), false, NOW) == expected
+        }
+    }
+}
+
+test "the event has the time as its sent and null for no turn" {
+    provide { bp.Testing } {
+        let read = of(
+            jv("""
+{"secs": 7, "doing": "thinking", "tool": {"text": "Reading a.txt", "at": "2026-12-01T11:24:04.364828215-08:00"}}
+"""),
+            .None,
+            false,
+            NOW,
+        )
+        let tool: bp.json.Value = .Dict([
+            bp.json.of("text", .Str("Reading a.txt")),
+            bp.json.of("at", .Int(1_796_153_044_364)),
+        ])
+        assert event_at(read, NOW + 500) == .Dict([
+            bp.json.of("ms", .Int(7500)),
+            bp.json.of("doing", .Str("thinking")),
+            bp.json.of("tool", tool),
+        ])
+        // a stream opened later has the time by then
+        assert field_of(event_at(read, NOW + 60_000), "ms") == bp.json.Value.Int(67_000)
+        assert event_at(jv("false"), NOW) == .Bool(false)
+        assert event_at(.Null, NOW) == bp.json.Value.Null
+    }
+}
+
+priv fn items(kind: str) -> Vec<bp.json.Field> {
+    [
+        bp.json.of("items", .List([
+            .Dict([bp.json.of("kind", bp.json.text("said"))]),
+            .Dict([bp.json.of("kind", bp.json.text(kind))]),
+        ])),
+    ]
+}
+
+test "an edge is what begins or ends a turn" {
+    let edges = ["you", "coordinator", "news", "worked", "interrupted", "question"]
+    for kind in edges {
+        assert has(items(kind), EDGES)
+    }
+    let quiet = ["said", "tools", "queued"]
+    for kind in quiet {
+        assert !has(items(kind), EDGES)
+    }
+    let beginning: [str; 4] = ["you", "news", "worked", "question"]
+    let begins: [bool; 4] = [true, true, false, false]
+    for i in 0..beginning.len() {
+        assert has(items(beginning[i]), BEGIN) == begins[i]
+    }
+}
+
+test "a task thats queued or closed isnt read" {
+    let cases: [(str, bool); 6] = [
+        ("working", true),
+        ("review", true),
+        ("ready", true),
+        ("todo", false),
+        ("done", false),
+        ("dropped", false),
+    ]
+    for (status, reads) in cases {
+        let t = web.chat.Target { repo: "proj", id: "T-1", reviewer: false }
+        assert may_run(snapshot_of(status), t) == reads
+        let c = web.chat.Target { repo: "proj", id: "c1", reviewer: false }
+        assert may_run(snapshot_of(status), c) // a coordinator's
+    }
+}
+
+priv fn snapshot_of(status: str) -> Vec<bp.json.Field> {
+    let text = """
+{"repos": [{"name": "proj", "tasks": [{"task": {"id": "T-1", "status": "${status}"}}]}]}
+"""
+    match (try bp.json.parse(text)) {
+        .Ok(.Dict(o)) => o,
+        _ => [],
+    }
+}
