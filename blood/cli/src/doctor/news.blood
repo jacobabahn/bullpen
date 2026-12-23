@@ -2,4 +2,215 @@
 /// (news/hook.rs) and has what it needs; with any other news, none of it is left over.
 namespace cmd.doctor.news
 
-pub fn check_news(repo: Option<bp.repo.Repo>, why_not: Option<str>) -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.news.check_news") }
+/// The Claude Code version the hook was checked on (asyncRewake on Stop and StopFailure).
+pub const CLAUDE_AT_LEAST: (u64, u64, u64) = (2, 1, 325)
+
+/// The first `x.y.z` in what `claude --version` says ("2.1.325 (Claude Code)").
+pub fn version_in(text: str) -> Option<(u64, u64, u64)> {
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if !(std.text.is_ascii_digit(c) || c == '.') {
+            i += 1
+            continue
+        }
+        let from = i
+        while i < text.len() && (std.text.is_ascii_digit(text.byte(i)) || text.byte(i) == '.') { i += 1 }
+        let word = text[from..i].clone()
+        let parts = word.split(".")
+        if parts.len() < 3 { continue }
+        let a = std.num.parse_u64(parts[0]) ?? { continue }
+        let b = std.num.parse_u64(parts[1]) ?? { continue }
+        let c2 = std.num.parse_u64(parts[2]) ?? { continue }
+        return .Some((a, b, c2))
+    }
+    .None
+}
+
+/// "Claude Code 2.1.300 is older than ...", if the coordinator's program says a version
+/// and it is. One that can't be asked isn't a problem of the hook's.
+priv fn too_old(repo: bp.repo.Repo) -> Option<str> needs { bp.Sys } {
+    if !cmd.news.hook.claude(repo) { return .None } // another program's version says nothing
+    let program = cmd.news.hook.program(repo) ?? { return .None }
+    let said = match (try bp.proc.run([program, "--version"], false)) {
+        .Ok(d) => d,
+        .Err(_) => return .None,
+    }
+    let v = version_in(said.stdout) ?? { return .None }
+    if !(v < CLAUDE_AT_LEAST) { return .None }
+    let (a, b, c) = CLAUDE_AT_LEAST
+    .Some("Claude Code ${v.0}.${v.1}.${v.2} is older than $a.$b.$c, the version the hook was checked on: update it")
+}
+
+/// Seconds after a turn's end before a missing waiter counts: the hook is just starting.
+priv const PARKS_WITHIN: f64 = 10.0
+
+/// Has the coordinator been idle a moment, by its host's status of it (as `check` asks
+/// it)? With no status it isn't known, so not said. The host is asked, not the watcher's
+/// `doing/` note, which may lag it by a few seconds.
+priv fn idle(c: [bp.json.Field]) -> bool needs { bp.Sys } {
+    let status: Vec<bp.json.Field> = match (try cmd.host.Agent.of(c).status()) {
+        .Ok(.Some(st)) => st,
+        _ => return false,
+    }
+    let since = bp.json.s(status, "updated_at")
+    let state = bp.json.s(status, "state")
+    let quiet = since.is_empty() || bp.timeutil.seconds_since(since, .None) >= PARKS_WITHIN
+    (state == "idle" || state == "done") && quiet
+}
+
+/// The running, idle coordinators with no waiter (and no pause): each hears its news by
+/// typing until its next turn ends.
+priv fn unwatched(repo: bp.repo.Repo) -> Vec<str> needs { bp.Sys } {
+    let out: Vec<str> = []
+    for c in cmd.coordinators.coordinators(repo) {
+        let cid = bp.json.s(c, "id")
+        if cmd.news.wake.paused(repo, cid) { continue }
+        if cmd.news.wake.has_waiter(repo, cid) { continue }
+        let up = match (try cmd.coordinators.alive(.Some(c))) {
+            .Ok(v) => v,
+            .Err(_) => false,
+        }
+        if !up { continue }
+        if idle(c) { out.push(cid.to_owned()) }
+    }
+    out
+}
+
+/// What's wrong with the hook in Claude Code's settings.
+priv fn claudes_wrong(
+    repo: bp.repo.Repo,
+    move settings: Result<Option<Vec<bp.json.Field>>, bp.Fail>,
+) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    let wrong: Vec<str> = []
+    match move settings {
+        .Err(e) => wrong.push("$e: fix the file, then `bullpen up` writes the hook"),
+        .Ok(.None) => wrong.push("${cmd.news.hook.FILE} isn't there: `bullpen up` writes the hook"),
+        .Ok(.Some(st)) => {
+            let found = cmd.news.hook.found(st)
+            let command = cmd.news.hook.command(repo)
+            if found.is_empty() {
+                wrong.push("the news hook isn't in ${cmd.news.hook.FILE}: `bullpen up` writes it")
+            } else if !cmd.news.hook.current(st, command) {
+                let runs: Option<str> = .None
+                for item in found {
+                    let (_, c) = item
+                    if c != command {
+                        runs = .Some(c.clone())
+                        break
+                    }
+                }
+                if runs is .Some(c) {
+                    wrong.push("the news hook in ${cmd.news.hook.FILE} runs `$c`, not `$command`: `bullpen up` fixes it")
+                } else {
+                    wrong.push("the news hook in ${cmd.news.hook.FILE} isn't as bullpen writes it: `bullpen up` fixes it")
+                }
+            }
+            if !cmd.news.hook.ignored(repo)? {
+                wrong.push("git doesn't ignore ${cmd.news.hook.FILE} (a committed file isn't ignored: `git rm --cached ${cmd.news.hook.FILE}`; else `bullpen up` adds it to .git/info/exclude)")
+            }
+        },
+    }
+    wrong
+}
+
+/// How a hook that's left goes: not by bullpen from a file of Antigravity's or OpenCode's it doesn't change.
+priv fn removes(repo: bp.repo.Repo, from: Option<cmd.agy_hooks.Hooks>) -> str needs { bp.Sys } {
+    if from is .Some(h) {
+        if h.refusal(repo.root) is .Some(why) {
+            return "$why: take ${cmd.agy_hooks.NEWS} out of it yourself"
+        }
+    }
+    "`bullpen doctor --fix` removes it"
+}
+
+/// What's wrong with the hook in Antigravity's or OpenCode's file.
+priv fn waits_wrong(repo: bp.repo.Repo, h: cmd.agy_hooks.Hooks) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    let file = h.file()
+    let command = cmd.news.hook.stop_command(repo)
+    let found = try h.found(repo.root, cmd.agy_hooks.NEWS)
+    match move found {
+        .Err(e) => return ["$e: fix the file, then `bullpen up` writes the hook"],
+        .Ok(.None) => return ["the news hook isn't in $file: `bullpen up` writes it"],
+        .Ok(.Some(_)) => {},
+    }
+    if !h.current(repo.root, cmd.agy_hooks.NEWS, command)? {
+        return ["the news hook in $file isn't as bullpen writes it: `bullpen up` fixes it"]
+    }
+    if !h.ignored(repo.root)? {
+        return ["git doesn't ignore $file: `bullpen up` adds it to .git/info/exclude"]
+    }
+    []
+}
+
+pub fn check_news(repo: Option<bp.repo.Repo>, why_not: Option<str>) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    let .Some(r) = repo else {
+        let why: str = why_not ?? "not in a git repository"
+        return ("skip", "can't tell: $why")
+    }
+    let mode = r.cfg_str("news")
+    let settings = try cmd.news.hook.read(cmd.news.hook.path(r))
+    let claudes: bool = if settings is .Ok(.Some(st)) {
+        !cmd.news.hook.found(st).is_empty()
+    } else {
+        false
+    }
+    let theirs: Vec<cmd.agy_hooks.Hooks> = []
+    for h in [cmd.agy_hooks.Hooks.Agy, cmd.agy_hooks.Hooks.OpenCode] {
+        if (try h.found(r.root, cmd.agy_hooks.NEWS)) is .Ok(.Some(_)) { theirs.push(h) }
+    }
+    if mode != "wake" {
+        let left: Vec<str> = []
+        if claudes { left.push(cmd.news.hook.FILE.clone()) }
+        for h in theirs { left.push(h.file().clone()) }
+        if !left.is_empty() {
+            let from: Option<cmd.agy_hooks.Hooks> = if theirs.is_empty() { .None } else { .Some(theirs[0]) }
+            return (
+                "fail",
+                "news is `$mode`, but ${std.text.join(left, " and ")} still has bullpen's news hook: ${removes(r, from)}",
+            )
+        }
+        if mode == "monitor" && cmd.news.hook.waits(r) {
+            return ("fail", cmd.news.hook.no_monitor(r))
+        }
+        return ("skip", "news is `$mode`: no hook to check")
+    }
+    let wrong: Vec<str> = []
+    if cmd.news.hook.refusal(r) is .Some(why) { wrong.push(why.clone()) }
+    let own = cmd.news.hook.hooks(r)
+    if own is .Some(h) {
+        for w in waits_wrong(r, h)? { wrong.push(w.clone()) }
+    } else {
+        for w in claudes_wrong(r, move settings)? { wrong.push(w.clone()) }
+    }
+    for h in theirs {
+        let different = if own is .Some(o) { o.file() != h.file() } else { true }
+        if different {
+            wrong.push("${h.file()} still has bullpen's news hook for another agent: ${removes(r, .Some(h))}")
+        }
+    }
+    if claudes && own is .Some(_) {
+        wrong.push("${cmd.news.hook.FILE} still has bullpen's news hook for another agent: ${removes(r, .None)}")
+    }
+    if too_old(r) is .Some(why) { wrong.push(why.clone()) }
+    let idles = unwatched(r)
+    if !idles.is_empty() && wrong.is_empty() {
+        let one = idles.len() == 1
+        let who: str = if one { "${idles[0]} is" } else { "${std.text.join(idles, ", ")} are" }
+        let it = if one { "it hears" } else { "they hear" }
+        let its = if one { "its" } else { "their" }
+        wrong.push("$who idle with no news waiter: $it news by typing until $its next turn (say anything to start one; if a turn's end leaves no waiter, the hook doesn't run in that session: `/hooks` there lists it)")
+    }
+    if !wrong.is_empty() {
+        return ("fail", std.text.join(wrong, "; "))
+    }
+    (
+        "ok",
+        if own is .Some(h) {
+            "by wake: the hook is in ${h.file()} (Stop)"
+        } else {
+            let events: Vec<str> = cmd.news.hook.EVENTS.to_vec()
+            "by wake: the hook is in ${cmd.news.hook.FILE} (${std.text.join(events, ", ")})"
+        },
+    )
+}

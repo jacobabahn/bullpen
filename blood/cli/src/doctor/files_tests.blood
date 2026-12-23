@@ -1,0 +1,57 @@
+namespace cmd.doctor.files
+
+priv fn decode_error(text: str) -> str {
+    match (try bp.json.parse(text)) {
+        .Ok(_) => {
+            assert false
+            ""
+        },
+        .Err(e) => json_error(text, e),
+    }
+}
+
+test "json errors read as Python's" {
+    // what Python's json.loads says of each
+    let cases: [(str, str); 16] = [
+        ("", "Expecting value: line 1 column 1 (char 0)"),
+        ("{} x", "Extra data: line 1 column 4 (char 3)"),
+        ("{\n  \"a\" 1}", "Expecting ':' delimiter: line 2 column 7 (char 8)"),
+        (
+            "{",
+            "Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
+        ),
+        ("{\"a\":1", "Expecting ',' delimiter: line 1 column 7 (char 6)"),
+        ("[1,2", "Expecting ',' delimiter: line 1 column 5 (char 4)"),
+        (
+            "{\"a\":1,}",
+            "Illegal trailing comma before end of object: line 1 column 7 (char 6)",
+        ),
+        (
+            "[1,]",
+            "Illegal trailing comma before end of array: line 1 column 3 (char 2)",
+        ),
+        ("{\"a", "Unterminated string starting at: line 1 column 2 (char 1)"),
+        ("nul", "Expecting value: line 1 column 1 (char 0)"),
+        (
+            "{1:2}",
+            "Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
+        ),
+        ("{\"a\":", "Expecting value: line 1 column 6 (char 5)"),
+        (
+            "{\"a\":\"x\\\"y",
+            "Unterminated string starting at: line 1 column 6 (char 5)",
+        ),
+        (
+            "{\n\"a\":1,\n}",
+            "Illegal trailing comma before end of object: line 2 column 6 (char 7)",
+        ),
+        (
+            "\u{feff}{}",
+            "Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)",
+        ),
+        ("{\"a\":1}\n{}", "Extra data: line 2 column 1 (char 8)"),
+    ]
+    for (text, said) in cases {
+        assert decode_error(text) == said
+    }
+}

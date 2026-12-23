@@ -1,0 +1,68 @@
+namespace cmd.doctor.tools
+
+priv fn below(key: Option<RexVersion>, at: RexVersion) -> bool {
+    match key {
+        .Some(k) => k < at,
+        .None => false,
+    }
+}
+
+priv fn above(key: Option<RexVersion>, at: RexVersion) -> bool {
+    match key {
+        .Some(k) => k > at,
+        .None => false,
+    }
+}
+
+priv fn more(a: Option<RexVersion>, b: Option<RexVersion>) -> bool {
+    match a {
+        .Some(a) => match b {
+            .Some(b) => a > b,
+            .None => false,
+        },
+        .None => false,
+    }
+}
+
+test "rex versions compare previews before releases" {
+    assert below(rex_version_key("0.1.0-preview.25"), REX_MIN)
+    assert rex_version_key("0.1.0-preview.26") == .Some(REX_MIN)
+    assert more(rex_version_key("0.1.0"), rex_version_key("0.1.0-preview.99"))
+    assert above(rex_version_key("v0.2.0-preview.1"), REX_MIN)
+    assert above(rex_version_key("1.0.1"), REX_MIN)
+    assert rex_version_key("dev") == .None
+}
+
+test "rex versions that aren't ones" {
+    for t in ["", "0.1", "0.1.0.2", "0.1.0-preview.", "0.1.0-beta.1", "x0.1.0", "0.1.0-preview.1x", "vv0.1.0"] {
+        assert rex_version_key(t) == .None
+    }
+    assert rex_version_key("  v1.2.3\n") == .Some(RexVersion {
+        major: 1,
+        minor: 2,
+        patch: 3,
+        preview: std.u64.MAX,
+    })
+}
+
+priv fn said(scopes: str) -> str {
+    let head = "github.com\n  ✓ Logged in to github.com account me (keyring)\n"
+    let tail = "  - Active account: true\n  - Token scopes: $scopes\n"
+    "$head$tail"
+}
+
+test "gh says whether the token in use has the repo scope" {
+    assert repo_scope(said("'gist', 'read:org', 'repo', 'workflow'")) == .Some(true)
+    assert repo_scope(said("gist, read:org, repo")) == .Some(true) // an older gh: no quotes
+    assert repo_scope(said("'gist', 'public_repo'")) == .Some(false)
+    // can't tell: no scopes named (a fine-grained token, a token from the environment)
+    assert repo_scope(said("none")) == .None
+    assert repo_scope("github.com\n  ✓ Logged in to github.com account me (GH_TOKEN)\n") == .None
+    // a second account that isn't the one in use doesn't count, either way
+    let other =
+        "  ✓ Logged in to github.com account other (keyring)\n  - Active account: false\n  - Token scopes: 'repo'\n"
+    let gist = said("'gist'")
+    assert repo_scope("$gist$other") == .Some(false)
+    let repo_only = said("'repo'")
+    assert repo_scope("$repo_only$other") == .Some(true)
+}

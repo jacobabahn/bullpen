@@ -1,0 +1,41 @@
+namespace cmd.doctor.hooks
+
+test "a shebang's program skips env's options" {
+    assert shebang_program(["/bin/bash", "-e"]) == .Some("/bin/bash")
+    assert shebang_program(["/usr/bin/env", "bash"]) == .Some("bash")
+    assert shebang_program(["/usr/bin/env", "-S", "bash", "-e"]) == .Some("bash")
+    assert shebang_program(["/usr/bin/env", "-Sbash", "-e"]) == .Some("bash")
+    assert shebang_program(["/usr/bin/env", "-i", "FOO=1", "-u", "BAR", "python3"]) == .Some("python3")
+    assert shebang_program(["/usr/bin/env", "-S"]) == .None
+}
+
+priv fn words(text: str) -> Option<Vec<str>> {
+    shlex_split(text)
+}
+
+priv fn are(xs: [str]) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    for x in xs { out.push(x.clone()) }
+    .Some(out)
+}
+
+test "shlex splits words as Python does" {
+    assert words("cd . && echo hi") == are(["cd", ".", "&&", "echo", "hi"])
+    assert words("  a\tb\n") == are(["a", "b"])
+    assert words("") == are(Vec.new<str>())
+    assert words("'' a") == are(["", "a"])
+    assert words("'my prog' x") == are(["my prog", "x"])
+    assert words("a'b c'd") == are(["ab cd"])
+    assert words(r#""a \"b\" \\ \x""#) == are([r#"a "b" \ \x"#])
+    assert words(r"a\ b c") == are(["a b", "c"])
+    assert words("FOO=1 make") == are(["FOO=1", "make"])
+    assert words("a;b|c") == are(["a;b|c"])
+}
+
+test "shlex fails where Python raises" {
+    assert words("echo 'hi") == .None
+    assert words("echo \"hi") == .None
+    assert words("echo hi\\") == .None
+    assert words("ok 'later unclosed") == .None
+    assert words("\"a\\") == .None
+}

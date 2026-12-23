@@ -1,4 +1,63 @@
 /// doctor's checks of this repository's coordinators.
 namespace cmd.doctor.repo
 
-pub fn check_coordinators(repo: Option<bp.repo.Repo>, why_not: Option<str>) -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.repo.check_coordinators") }
+/// f"{d.get(key)}": the value as Python prints it, None when it isn't there.
+priv fn shown(o: [bp.json.Field], key: str) -> str {
+    if bp.json.at(o, key) is .Some(v) { bp.json.py_str(v) } else { "None" }
+}
+
+/// The coordinators config.json lists still have their panes (and boards).
+pub fn check_coordinators(
+    repo: Option<bp.repo.Repo>,
+    why_not: Option<str>,
+) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    if repo is .None && why_not is .Some(why) {
+        return ("skip", "can't tell: $why")
+    }
+    let .Some(r) = repo else {
+        return ("skip", "none yet: run `bullpen up`")
+    }
+    if !bp.json.yes(r.cfg, "coordinators") {
+        return ("skip", "none yet: run `bullpen up`")
+    }
+    let gone: Vec<str> = []
+    let old: Vec<str> = []
+    let ok: Vec<str> = []
+    for c in cmd.coordinators.coordinators(r) {
+        let id = shown(c, "id")
+        if !cmd.coordinators.alive(.Some(c))? {
+            gone.push("$id's pane (${shown(c, "block")}) is gone")
+            continue
+        }
+        let b = bp.json.obj(c, "board")
+        let board_block: Option<str> = if bp.json.get(b, "block") is .Some(v) && bp.json.truthy(v) {
+            .Some(bp.json.py_str(v))
+        } else {
+            .None
+        }
+        if board_block is .Some(bb) {
+            let session = if bp.json.get(b, "session") is .Some(v) { bp.json.py_str(v) } else { "" }
+            if !cmd.rex.alive(session, bb)? {
+                gone.push("$id's board ($bb) is gone")
+                continue
+            }
+            if cmd.board.old_board(b)? is .Some(o) && !o.is_empty() {
+                old.push("$id's board is from an older build")
+                continue
+            }
+        }
+        ok.push("$id (${shown(c, "block")})")
+    }
+    if gone.is_empty() && old.is_empty() {
+        return ("ok", std.text.join(ok, ", "))
+    }
+    let parts: Vec<str> = []
+    if !gone.is_empty() {
+        parts.push("${std.text.join(gone, "; ")}: run `bullpen up`, which drops gone coordinators and reopens boards")
+    }
+    if !old.is_empty() {
+        let them = if old.len() == 1 { "it" } else { "them" }
+        parts.push("${std.text.join(old, ", ")}: `bullpen up` restarts $them")
+    }
+    ("fail", std.text.join(parts, "; "))
+}

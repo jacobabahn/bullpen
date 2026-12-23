@@ -1,0 +1,11 @@
+namespace cmd.doctor.news
+
+test "the version is the first three numbers" {
+    assert version_in("2.1.325 (Claude Code)\n") == .Some((2, 1, 325))
+    assert version_in("claude v2.0.9-beta") == .Some((2, 0, 9))
+    assert version_in("") is .None
+    assert version_in("version 2.1") is .None
+    let older: (u64, u64, u64) = (2, 1, 99)
+    let newer: (u64, u64, u64) = (2, 2, 0)
+    assert older < CLAUDE_AT_LEAST && newer > CLAUDE_AT_LEAST
+}

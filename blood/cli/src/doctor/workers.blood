@@ -3,6 +3,78 @@
 /// one isn't a problem: its worker does without, until it starts again.
 namespace cmd.doctor.workers
 
-pub fn check_workers(repo: Option<bp.repo.Repo>, why_not: Option<str>) -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.workers.check_workers") }
+/// The tasks whose worker's pane is alive.
+priv fn running(repo: bp.repo.Repo) -> Vec<Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } {
+    let out: Vec<Vec<bp.json.Field>> = []
+    for t in repo.tasks()? {
+        if !bp.task.is_closed(bp.json.s(t, "status")) && bp.json.yes(t, "block") && cmd.host.Agent.of(t).alive()? {
+            out.push(t.clone())
+        }
+    }
+    out
+}
 
-pub fn fix_workers(repo: bp.repo.Repo) -> Vec<str> needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.workers.fix_workers") }
+pub fn check_workers(
+    repo: Option<bp.repo.Repo>,
+    why_not: Option<str>,
+) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    let .Some(r) = repo else {
+        let why: str = why_not ?? "not in a git repository"
+        return ("skip", "can't tell: $why")
+    }
+    let tasks = running(r)?
+    if tasks.is_empty() {
+        return ("skip", "no worker is running")
+    }
+    let wrong: Vec<str> = []
+    for t in tasks {
+        if cmd.stop_hook.missing(r, t) is .Some(why) {
+            wrong.push("${bp.json.s(t, "id")}'s worker has no Stop hook: $why")
+        }
+    }
+    if !wrong.is_empty() {
+        return ("fail", "${std.text.join(wrong, "; ")}: `bullpen doctor --fix` writes it again")
+    }
+    let hooked: u64 = 0
+    for t in tasks {
+        if bp.json.yes(t, "stop_hook") { hooked += 1 }
+    }
+    let before = tasks.len() - hooked
+    let agy: u64 = 0
+    let opencode: u64 = 0
+    for t in tasks {
+        let mark = bp.json.s(t, "stop_hook")
+        if mark == "agy" { agy += 1 }
+        if mark == "opencode" { opencode += 1 }
+    }
+    let agent: str = if agy == 0 && opencode == 0 {
+        "Claude "
+    } else if agy == hooked && opencode == 0 {
+        "Antigravity "
+    } else if agy == 0 && opencode == hooked {
+        "OpenCode "
+    } else {
+        ""
+    }
+    let text: str = if hooked == 1 {
+        "1 running ${agent}worker has its Stop hook"
+    } else {
+        "$hooked running ${agent}workers have their Stop hook"
+    }
+    if before > 0 {
+        text.push(" ($before other running, started before workers had one, or not Claude Code)")
+    }
+    ("ok", text)
+}
+
+/// `doctor --fix`: write the Stop hook again where it's missing. What was done, each.
+pub fn fix_workers(repo: bp.repo.Repo) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    let did: Vec<str> = []
+    for t in running(repo)? {
+        if cmd.stop_hook.missing(repo, t) is .Some(_) {
+            cmd.stop_hook.rewrite(repo, t)?
+            did.push("wrote ${bp.json.s(t, "id")}'s Stop hook again")
+        }
+    }
+    did
+}

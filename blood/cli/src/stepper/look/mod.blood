@@ -27,6 +27,16 @@ namespace cmd.stepper.look
 /// The tour's images get IDs from here up (the graphics query's is FIRST - 1).
 pub const FIRST: u32 = 0x54500001
 
+const FOOT: u16 = 2
+
+/// The rail's share of a pane's columns (percent), 24 to 48 columns: its steps' titles
+/// are the board's title size.
+const RAIL: i64 = 26
+
+/// The most pixels (bytes) an image is drawn on: a pane's, at a 2× cell, is a few tens
+/// of MB; past this the tour is text rather than risk the memory.
+const MOST: u64 = 268435456
+
 /// Where things go on a terminal `cols` by `rows`: the rail's columns (none on a narrow
 /// pane), the page's first column and its columns, the rows a tile is (the window's, or
 /// as many as fit under the terminal's limit: `fitted`), and the rows the window on the
@@ -41,12 +51,32 @@ pub struct Lay {
     pub view: u16
 }
 
-pub fn Lay.new(cols: i64, rows: i64, typed: u64) -> Lay { bp.todo("stepper.look.Lay.new") }
+pub fn Lay.new(cols: i64, rows: i64, typed: u64) -> Lay {
+    let cols = std.num.min(std.num.max(cols, 1i64), 1000i64)
+    let rows = std.num.min(std.num.max(rows, 3i64), 1000i64)
+    let rail: i64 = if cols >= 80 { std.num.min(std.num.max(cols * RAIL / 100, 24i64), 48i64) } else { 0 }
+    let tile = rows - FOOT.to_i64()
+    let view = if typed > 0 { std.num.max(rows - typed.to_i64() - 1, 1i64) } else { tile }
+    Lay {
+        cols: cols.to_u16(),
+        rows: rows.to_u16(),
+        rail: rail.to_u16(),
+        page_cols: (cols - rail).to_u16(),
+        tile: tile.to_u16(),
+        view: view.to_u16(),
+    }
+}
 
 /// The layout with tiles under the terminal's limit at a cell `cell` pixels: the
 /// window's rows shared evenly by as few tiles as fit (at least a row each: a row
 /// wider is cut across), so the first frame sends no rows past the window.
-pub fn Lay.fitted(lay: Lay, cell: draw.cut.Cell) -> Lay { bp.todo("stepper.look.Lay.fitted") }
+pub fn Lay.fitted(lay: Lay, cell: draw.cut.Cell) -> Lay {
+    let fits = draw.cut.rows_fitting(lay.page_cols.to_u32() * cell.w, cell.h)
+    let fit = std.num.min(std.num.max(fits, 1u32), 65535u32)
+    let window = lay.tile.to_u32()
+    let tiles = (window + fit - 1) / fit
+    Lay { tile: ((window + tiles - 1) / tiles).to_u16(), ..lay }
+}
 
 pub struct Look {
     pub th: draw.theme.Theme
@@ -77,7 +107,17 @@ pub fn Look.budgeted(
     move ty: cmd.stepper.look.ink.Type,
     budget: u64,
 ) -> Look {
-    bp.todo("stepper.look.Look.budgeted")
+    let sz = cmd.stepper.look.ink.Sizes.of(cell, ty)
+    Look {
+        th,
+        cell,
+        ink: cmd.stepper.look.ink.Ink.new(move ty, th, sz),
+        shown: cmd.stepper.look.shown.Shown.budgeted(FIRST, cell, budget),
+        rows: Map.new(),
+        largest: 0,
+        last: .None,
+        texted: false,
+    }
 }
 
 /// The terminal's cell is now `cell` pixels (the pane was sized, or resized): what was
@@ -85,7 +125,18 @@ pub fn Look.budgeted(
 /// frame draws everything at the new one, so no image is drawn at one cell and shown
 /// stretched to another. Whether it changed. What the terminal is told goes on the end of `out`,
 /// here and in all the rest.
-pub fn Look.set_cell(mut l: Look, cell: draw.cut.Cell, mut out: str) -> bool { bp.todo("stepper.look.Look.set_cell") }
+pub fn Look.set_cell(mut l: Look, cell: draw.cut.Cell, mut out: str) -> bool {
+    if cell == l.cell || cell.w == 0 || cell.h == 0 { return false }
+    l.shown.recut(cell, mut out)
+    l.cell = cell
+    let sz = cmd.stepper.look.ink.Sizes.of(cell, l.ink.ty)
+    l.ink.sz = sz
+    l.ink.s = sz.s
+    l.rows = Map.new()
+    l.last = .None
+    out.push("\x1b[2J")
+    true
+}
 
 pub fn Look.kept(l: Look) -> u64 { l.shown.kept() }
 
@@ -94,7 +145,15 @@ pub fn Look.kept_bytes(l: Look) -> u64 { l.shown.kept_bytes() }
 /// The rows page i has: measured once, on an image a pixel high (the code under it
 /// isn't drawn), and kept.
 pub fn Look.page_rows(mut l: Look, st: cmd.stepper.screen.Stepper, i: u64, lay: Lay) -> i64 {
-    bp.todo("stepper.look.Look.page_rows")
+    let width = l.page_width(lay)
+    let k = l.page_key(st, i, width)
+    if l.rows.get_cloned(k) is .Some(rows) { return rows }
+    if !l.ink.start(width, 1, 0.0) { return 1 }
+    let page = page_of(st, i)
+    let high = cmd.stepper.look.page.draw(mut l.ink, page)
+    let rows = std.num.max((high / l.cell.h.to_f32()).ceil().to_i64(), 1i64)
+    l.rows.insert(k, rows)
+    rows
 }
 
 /// Draw the stepper on a terminal `cols` by `rows`: send what's new, place what
@@ -107,7 +166,70 @@ pub fn Look.frame(
     rows: i64,
     mut out: str,
 ) fails { bp.Fail } {
-    bp.todo("stepper.look.Look.frame")
+    let typing = st.mode != .Read
+    let typed: Vec<str> = []
+    if typing { typed = st.typed_box(cols - Lay.new(cols, rows, 0).rail.to_i64(), rows).rows }
+    let lay = Lay.new(cols, rows, typed.len()).fitted(l.cell)
+    l.shown.begin()
+    if l.last is .Some(was) && (was.cols != lay.cols || was.rows != lay.rows) {
+        l.shown.hide_all(mut out)
+        out.push("\x1b[2J")
+    }
+    let page_rows = l.page_rows(st, st.at, lay)
+    let view = lay.view.to_i64()
+    st.top = std.num.min(std.num.max(st.top, 0i64), std.num.max(page_rows - view, 0i64))
+    // what's typed goes first: text, where the foot was
+    let from_col = lay.rail + 1
+    let first = lay.rows.to_i64() - typed.len().to_i64() - 1
+    if typing {
+        let wide = lay.page_cols.to_i64()
+        let lines = typed.clone()
+        lines.push(" \x1b[2m${st.typing_keys(wide)}\x1b[0m")
+        for k in 0..lines.len() {
+            let line = cmd.stepper.screen.clip_line(lines[k], wide - 1)
+            out.push("\x1b[${first + k.to_i64() + 1};${from_col}H\x1b[K$line\x1b[0m")
+        }
+    } else if l.texted {
+        for r in lay.view..lay.rows { out.push("\x1b[${r + 1};${from_col}H\x1b[K") }
+    }
+    l.texted = typing
+    let wants: Vec<draw.kitty.Place> = []
+    if lay.rail > 0 {
+        let (id, high) = l.rail(st, st.at, lay, mut out)?
+        wants.push(l.place(id, 1, (0, 0), 0, (lay.rail, high)))
+        if l.edge(high, lay, mut out)? is .Some(edge) {
+            wants.push(l.place(edge, 1, (lay.rail - 1, high), 0, (1, lay.rows - high)))
+        }
+    }
+    // the window on the page: one tile's crop, or the end of one and the start of the next
+    let tile = lay.tile.to_i64()
+    let row: i64 = 0
+    let t = st.top / tile
+    while row < view {
+        let .Some(sent) = l.tile(st, st.at, t, lay, mut out)? else { break }
+        let (id, n) = sent
+        let from = st.top + row - t * tile
+        let shown = std.num.min(n - from, view - row)
+        if shown <= 0 { break }
+        let p: u32 = if t % 2 == 0 { 1 } else { 2 }
+        wants.push(l.place(id, p, (lay.rail, row.to_u16()), from, (lay.page_cols, shown.to_u16())))
+        row += shown
+        t += 1
+    }
+    if !typing {
+        let more = page_rows - st.top - view > 0
+        let f = cmd.stepper.look.rail.Foot { msg: st.msg.clone(), more, end: st.at_end() }
+        let id = l.foot(f, lay, mut out)?
+        wants.push(l.place(id, 1, (lay.rail, lay.rows - FOOT), 0, (lay.page_cols, FOOT)))
+    }
+    l.shown.show(wants, mut out)
+    if typing {
+        let b = st.typed_box(lay.page_cols.to_i64(), lay.rows.to_i64())
+        out.push("\x1b[?25h\x1b[${first + b.row + 1};${lay.rail.to_i64() + b.col + 1}H")
+    } else {
+        out.push("\x1b[?25l")
+    }
+    l.last = .Some(lay)
 }
 
 /// While no key waits: send what a key would want next, unplaced, an image at a
@@ -126,8 +248,392 @@ pub fn Look.ahead(
     waiting: (mut str) -> bool,
     mut out: str,
 ) -> bool fails { bp.Fail } {
-    bp.todo("stepper.look.Look.ahead")
+    let .Some(lay) = l.last else { return false }
+    if st.mode != .Read { return false }
+    l.shown.begin()
+    let budget = l.shown.budget()
+    let placed = l.shown.placed_bytes()
+    let room: u64 = if budget > placed { budget - placed } else { 0 }
+    let wanted: Vec<(Ahead, u64)> = []
+    for job in jobs(st, lay) {
+        let .Some(want) = l.want(st, job, lay) else { continue }
+        let (k, bytes) = want
+        let twice = false
+        for w in wanted { if w.1 == k { twice = true } }
+        if twice || bytes > room { continue }
+        room -= bytes
+        wanted.push((job, k))
+    }
+    // those sent before are held first, so sending the rest deletes none of them
+    for w in wanted { let _ = l.shown.id(w.1) }
+    for w in wanted {
+        if waiting(mut out) { return true }
+        match w.0 {
+            .Tile(i, t) => { let _ = l.tile(st, i, t, lay, mut out)? },
+            .Rail(i) => { let _ = l.rail(st, i, lay, mut out)? },
+            .Edge(i) => {
+                let high = l.rail_of(st, i, lay).rows
+                let _ = l.edge(high, lay, mut out)?
+            },
+            .Foot(i) => {
+                let f = l.foot_ahead(st, i, lay)
+                let _ = l.foot(f, lay, mut out)?
+            },
+        }
+    }
+    false
 }
 
 /// The tour closes: every image it sent is deleted.
 pub fn Look.close(mut l: Look, mut out: str) { l.shown.delete_all(mut out) }
+
+/// What an image or a page shows, as a key: every part with its length, so no two are the same
+/// bytes.
+priv struct Key { h: std.hash.WyHash }
+
+priv fn Key.of(what: str) -> Key {
+    let k = Key { h: std.hash.WyHash.new(0) }
+    k.text(what)
+    k
+}
+
+priv fn Key.word(mut k: Key, n: u64) {
+    let bytes: [u8; 8] = [0; 8]
+    for i in 0..8 { bytes[i] = ((n >> (i * 8)) & 255).to_u8() }
+    k.h.update(bytes)
+}
+
+/// A number that's never under 0.
+priv fn Key.num(mut k: Key, n: i64) { k.word(n.to_u64()) }
+
+priv fn Key.text(mut k: Key, s: str) {
+    k.num(s.len().to_i64())
+    k.h.update(s)
+}
+
+priv fn Key.rgb(mut k: Key, c: draw.theme.Rgb) {
+    k.num(c.r.to_i64() * 65536 + c.g.to_i64() * 256 + c.b.to_i64())
+}
+
+/// The cell and the theme: everything is drawn anew for new ones.
+priv fn Key.look(mut k: Key, l: Look) {
+    k.num(l.cell.w.to_i64())
+    k.num(l.cell.h.to_i64())
+    for c in [l.th.fg, l.th.bg, l.th.red, l.th.green, l.th.yellow, l.th.blue] { k.rgb(c) }
+}
+
+priv fn Key.done(k: Key) -> u64 { k.h.finish() }
+
+/// The page's width in pixels.
+pub fn Look.page_width(l: Look, lay: Lay) -> u32 { lay.page_cols.to_u32() * l.cell.w }
+
+/// What page i shows, as a key: the step and your comments on it (or the end and all
+/// of them), at this width, cell and theme.
+priv fn Look.page_key(l: Look, st: cmd.stepper.screen.Stepper, i: u64, width: u32) -> u64 {
+    let end = i >= st.steps.len()
+    let k = Key.of(if end { "end" } else { "step" })
+    k.num(width.to_i64())
+    k.look(l)
+    if end {
+        k.text(st.tid)
+        k.num(st.steps.len().to_i64())
+        for c in st.comments {
+            k.text(cmd.stepper.screen.field(c, "step"))
+            k.text(cmd.stepper.screen.field(c, "title"))
+            k.text(bp.json.s(c, "text"))
+        }
+        return k.done()
+    }
+    k.num(i.to_i64())
+    k.text(bp.json.s(st.steps[i], "title"))
+    k.text(bp.json.s(st.steps[i], "note"))
+    for c in st.on_step(i) { k.text(c) }
+    k.done()
+}
+
+/// What page i says (the end's at i == the number of steps), its code from git.
+priv fn page_of(st: cmd.stepper.screen.Stepper, i: u64) -> cmd.stepper.look.page.Page {
+    if i >= st.steps.len() {
+        let comments: Vec<cmd.stepper.look.page.Said> = []
+        for c in st.comments {
+            comments.push(cmd.stepper.look.page.Said {
+                step: cmd.stepper.screen.field(c, "step"),
+                title: cmd.stepper.screen.field(c, "title"),
+                text: "${bp.json.s(c, "text")}",
+            })
+        }
+        return .End(cmd.stepper.look.page.End { tid: st.tid.clone(), steps: st.steps.len(), comments })
+    }
+    .Step(cmd.stepper.look.page.Step {
+        title: "${bp.json.s(st.steps[i], "title")}",
+        refs: refs(st.steps[i]),
+        note: "${bp.json.s(st.steps[i], "note")}",
+        comments: st.on_step(i),
+        files: cmd.stepper.look.code.parse(st.patch(i)),
+    })
+}
+
+/// A new image w by h pixels to draw on, from oy down what's drawn; an error when it
+/// can't be made.
+pub fn Look.start(mut l: Look, w: u32, h: u32, oy: f32) fails { bp.Fail } {
+    let bytes = w.to_u64() * h.to_u64() * 4
+    if bytes > MOST || !l.ink.start(w, h, oy) { fail bp.said("can't make an image $w×$h pixels") }
+    l.largest = std.num.max(l.largest, bytes)
+}
+
+/// What tile t of page i shows, as a key, and the rows it has: None past the page.
+priv fn Look.tile_key(
+    mut l: Look,
+    st: cmd.stepper.screen.Stepper,
+    i: u64,
+    t: i64,
+    lay: Lay,
+) -> Option<(u64, i64)> {
+    let rows = l.page_rows(st, i, lay)
+    let tile = lay.tile.to_i64()
+    let from = t * tile
+    if from >= rows || t < 0 { return .None }
+    let k = Key.of("tile")
+    k.word(l.page_key(st, i, l.page_width(lay)))
+    k.num(t)
+    k.num(tile)
+    .Some((k.done(), std.num.min(rows - from, tile)))
+}
+
+/// Tile t of page i sent: its ID, and the rows it has. A tile is the page drawn on an
+/// image the tile's height, shifted up by its top; one sent before is placed again.
+priv fn Look.tile(
+    mut l: Look,
+    st: cmd.stepper.screen.Stepper,
+    i: u64,
+    t: i64,
+    lay: Lay,
+    mut out: str,
+) -> Option<(u32, i64)> fails { bp.Fail } {
+    let .Some(at) = l.tile_key(st, i, t, lay) else { return .None }
+    let (k, n) = at
+    if l.shown.id(k) is .Some(id) { return .Some((id, n)) }
+    let ch = l.cell.h
+    l.start(l.page_width(lay), n.to_u32() * ch, (t * lay.tile.to_i64() * ch.to_i64()).to_f32())?
+    let page = page_of(st, i)
+    let _ = cmd.stepper.look.page.draw(mut l.ink, page)
+    let pm = l.ink.finish()
+    .Some((l.shown.send(k, pm, mut out)?, n))
+}
+
+/// A rail, what it shows as a key, and the rows it has.
+priv struct RailAt {
+    rail: cmd.stepper.look.rail.Rail
+    key: u64
+    rows: u16
+}
+
+/// The rail at step i, what it shows as a key, and the rows it has: as many as its
+/// steps need (`rail::height`), or the pane's when they need more (it scrolls then).
+pub fn Look.rail_of(mut l: Look, st: cmd.stepper.screen.Stepper, i: u64, lay: Lay) -> RailAt {
+    let steps: Vec<str> = []
+    let comments: Vec<u64> = []
+    for n in 0..st.steps.len() {
+        steps.push("${bp.json.s(st.steps[n], "title")}")
+        comments.push(st.on_step(n).len())
+    }
+    let r = cmd.stepper.look.rail.Rail { tid: st.tid.clone(), title: st.title.clone(), steps, at: i, comments }
+    let measured = l.rail_key("rail", r, lay, 0)
+    let needs: i64 = 0
+    if l.rows.get_cloned(measured) is .Some(rows) {
+        needs = rows
+    } else {
+        let w = (lay.rail.to_u32() * l.cell.w).to_f32()
+        let high = cmd.stepper.look.rail.height(l.ink.ty, l.ink.sz, w, r)
+        needs = (high / l.cell.h.to_f32()).ceil().to_i64()
+        l.rows.insert(measured, needs)
+    }
+    let rows = std.num.min(std.num.max(needs, 1i64), lay.rows.to_i64()).to_u16()
+    let key = l.rail_key("rail image", r, lay, rows)
+    RailAt { rail: r, key, rows }
+}
+
+priv fn Look.rail_key(l: Look, what: str, r: cmd.stepper.look.rail.Rail, lay: Lay, rows: u16) -> u64 {
+    let k = Key.of(what)
+    k.text(r.tid)
+    k.text(r.title)
+    k.num(r.steps.len().to_i64())
+    for s in r.steps { k.text(s) }
+    k.num(r.at.to_i64())
+    for n in r.comments { k.num(n.to_i64()) }
+    k.num(lay.rail.to_i64())
+    k.num(rows.to_i64())
+    k.look(l)
+    k.done()
+}
+
+pub fn Look.rail_image(
+    mut l: Look,
+    r: cmd.stepper.look.rail.Rail,
+    rows: u16,
+    lay: Lay,
+) -> draw.skia.Pixmap fails { bp.Fail } {
+    l.start(lay.rail.to_u32() * l.cell.w, rows.to_u32() * l.cell.h, 0.0)?
+    cmd.stepper.look.rail.draw(mut l.ink, r)
+    l.ink.finish()
+}
+
+/// The rail at step i sent: its ID, and the rows it has.
+pub fn Look.rail(
+    mut l: Look,
+    st: cmd.stepper.screen.Stepper,
+    i: u64,
+    lay: Lay,
+    mut out: str,
+) -> (u32, u16) fails { bp.Fail } {
+    let at = l.rail_of(st, i, lay)
+    if l.shown.id(at.key) is .Some(id) { return (id, at.rows) }
+    let pm = l.rail_image(at.rail, at.rows, lay)?
+    (l.shown.send(at.key, pm, mut out)?, at.rows)
+}
+
+/// What the rail's edge under a rail `from` rows high shows, as a key: None when the
+/// rail is the pane's height.
+priv fn Look.edge_key(l: Look, from: u16, lay: Lay) -> Option<u64> {
+    if from >= lay.rows { return .None }
+    let k = Key.of("edge")
+    k.num((lay.rows - from).to_i64())
+    k.look(l)
+    .Some(k.done())
+}
+
+/// The rail's edge under a rail `from` rows high, on its last column's image.
+pub fn Look.edge_image(mut l: Look, from: u16, lay: Lay) -> draw.skia.Pixmap fails { bp.Fail } {
+    l.start(l.cell.w, (lay.rows - from).to_u32() * l.cell.h, 0.0)?
+    cmd.stepper.look.rail.edge(mut l.ink)
+    l.ink.finish()
+}
+
+/// The rail's edge under a rail `from` rows high sent: its ID (None when there's no
+/// room under the rail).
+pub fn Look.edge(mut l: Look, from: u16, lay: Lay, mut out: str) -> Option<u32> fails { bp.Fail } {
+    let .Some(k) = l.edge_key(from, lay) else { return .None }
+    if l.shown.id(k) is .Some(id) { return .Some(id) }
+    let pm = l.edge_image(from, lay)?
+    .Some(l.shown.send(k, pm, mut out)?)
+}
+
+priv fn Look.foot_key(l: Look, f: cmd.stepper.look.rail.Foot, lay: Lay) -> u64 {
+    let k = Key.of("foot")
+    k.text(f.msg)
+    k.num(if f.more { 1 } else { 0 })
+    k.num(if f.end { 1 } else { 0 })
+    k.num(lay.page_cols.to_i64())
+    k.look(l)
+    k.done()
+}
+
+priv fn Look.foot(mut l: Look, f: cmd.stepper.look.rail.Foot, lay: Lay, mut out: str) -> u32 fails { bp.Fail } {
+    let k = l.foot_key(f, lay)
+    if l.shown.id(k) is .Some(id) { return id }
+    l.start(l.page_width(lay), FOOT.to_u32() * l.cell.h, 0.0)?
+    cmd.stepper.look.rail.foot(mut l.ink, f, l.cell.h.to_f32())
+    let pm = l.ink.finish()
+    l.shown.send(k, pm, mut out)?
+}
+
+/// Image id placed at a column and row, showing a size in cells of it from crop_y rows down.
+priv fn Look.place(l: Look, id: u32, p: u32, at: (u16, u16), crop_y: i64, size: (u16, u16)) -> draw.kitty.Place {
+    draw.kitty.Place {
+        id,
+        p,
+        col: at.0,
+        row: at.1,
+        crop_x: 0,
+        crop_y: (crop_y * l.cell.h.to_i64()).to_u32(),
+        crop_w: size.0.to_u32() * l.cell.w,
+        crop_h: size.1.to_u32() * l.cell.h,
+        cols: size.0,
+        rows: size.1,
+        z: 0,
+    }
+}
+
+/// An image drawn ahead: a tile of step i's page, its rail, the rail's edge under it
+/// (when it's shorter than the pane) or its foot.
+@derive(Copy, Eq)
+priv enum Ahead {
+    Tile(u64, i64)
+    Rail(u64)
+    Edge(u64)
+    Foot(u64)
+}
+
+priv fn jobs(st: cmd.stepper.screen.Stepper, lay: Lay) -> Vec<Ahead> {
+    let tile = lay.tile.to_i64()
+    let view = lay.view.to_i64()
+    let first = st.top / tile
+    let last = (st.top + view - 1) / tile
+    let window = (view + tile - 1) / tile
+    let out: Vec<Ahead> = [.Tile(st.at, last + 1), .Tile(st.at, first - 1)]
+    if st.at < st.steps.len() { step_jobs(mut out, st.at + 1, lay) }
+    for k in 2..window + 1 { out.push(.Tile(st.at, last + k)) }
+    for t in 1..window { out.push(.Tile(st.at + 1, t)) }
+    for k in 2..window + 1 { out.push(.Tile(st.at, first - k)) }
+    if st.at > 0 { step_jobs(mut out, st.at - 1, lay) }
+    out
+}
+
+/// Step i's rail, its first tile and its foot.
+priv fn step_jobs(mut out: Vec<Ahead>, i: u64, lay: Lay) {
+    if lay.rail > 0 {
+        out.push(.Rail(i))
+        out.push(.Edge(i))
+    }
+    out.push(.Tile(i, 0))
+    out.push(.Foot(i))
+}
+
+/// An image drawn ahead as a key, and the bytes it's sent as: None for a tile past
+/// its page.
+pub fn Look.want(mut l: Look, st: cmd.stepper.screen.Stepper, job: Ahead, lay: Lay) -> Option<(u64, u64)> {
+    let cell = l.cell
+    match job {
+        .Tile(i, t) => {
+            let .Some(at) = l.tile_key(st, i, t, lay) else { return .None }
+            .Some((at.0, l.shown.bytes_of(l.page_width(lay), at.1.to_u32() * cell.h)))
+        },
+        .Rail(i) => {
+            let at = l.rail_of(st, i, lay)
+            .Some((at.key, l.shown.bytes_of(lay.rail.to_u32() * cell.w, at.rows.to_u32() * cell.h)))
+        },
+        .Edge(i) => {
+            let high = l.rail_of(st, i, lay).rows
+            let .Some(k) = l.edge_key(high, lay) else { return .None }
+            .Some((k, l.shown.bytes_of(cell.w, (lay.rows - high).to_u32() * cell.h)))
+        },
+        .Foot(i) => {
+            let f = l.foot_ahead(st, i, lay)
+            .Some((l.foot_key(f, lay), l.shown.bytes_of(l.page_width(lay), FOOT.to_u32() * cell.h)))
+        },
+    }
+}
+
+/// Step i's foot as it first shows: no message.
+priv fn Look.foot_ahead(mut l: Look, st: cmd.stepper.screen.Stepper, i: u64, lay: Lay) -> cmd.stepper.look.rail.Foot {
+    let more = l.page_rows(st, i, lay) > lay.view.to_i64()
+    cmd.stepper.look.rail.Foot { msg: "", more, end: i == st.steps.len() }
+}
+
+/// A step's files and their line ranges ("1–8"), in its order.
+priv fn refs(step: [bp.json.Field]) -> Vec<cmd.stepper.look.page.Ref> {
+    let out: Vec<cmd.stepper.look.page.Ref> = []
+    let .Some(hunks) = bp.json.list(step, "hunks") else { return out }
+    for h in hunks {
+        if h is .Dict(r) {
+            let file = "${bp.json.s(r, "file")}"
+            let at = out.len()
+            for i in 0..out.len() { if out[i].file == file { at = i } }
+            if at == out.len() { out.push(cmd.stepper.look.page.Ref { file, lines: [] }) }
+            if bp.json.list(r, "lines") is .Some(l) && l.len() > 1 && l[0] is .Int(a) && l[1] is .Int(b) {
+                out[at].lines.push("$a–$b")
+            }
+        }
+    }
+    out
+}

@@ -2,10 +2,125 @@
 /// the cargo that builds them.
 namespace cmd.doctor.builds
 
-pub fn check_board() -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.builds.check_board") }
+/// os.access(path, X_OK): a folder counts too.
+pub fn executable(path: str) -> bool needs { bp.Sys } { bp.runnable(path) }
 
-pub fn check_web() -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.builds.check_web") }
+priv fn components_path(p: str) -> str {
+    let abs = p.starts_with("/")
+    let out: Vec<str> = []
+    let first = true
+    let i: u64 = 0
+    let n = p.len()
+    while i < n {
+        while i < n && p.byte(i) == '/' { i += 1 }
+        if i >= n { break }
+        let from = i
+        while i < n && p.byte(i) != '/' { i += 1 }
+        let c = p[from..i]
+        if c != "." || (first && !abs) {
+            out.push(c.clone())
+        }
+        first = false
+    }
+    if out.is_empty() { return if abs { "/" } else { "" } }
+    let joined = std.text.join(out, "/")
+    if abs { "/$joined" } else { joined }
+}
 
-pub fn check_cli() -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.builds.check_cli") }
+/// A program of the person's own choosing, when the variable names one: it only has to run.
+priv fn check_own(var: str) -> Option<(str, str)> needs { bp.Sys } {
+    let own = bp.Env.var(var) ?? { return .None }
+    if own.is_empty() { return .None }
+    let exe = components_path(own)
+    if executable(exe) {
+        .Some(("ok", "$exe ($var)"))
+    } else {
+        .Some(("fail", "$var is $exe, which isn't an executable file"))
+    }
+}
 
-pub fn check_cargo() -> (str, str) needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.builds.check_cargo") }
+/// Built from the board's source as it is now (see build::Program).
+pub fn check_board() -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    if check_own("BULLPEN_BOARD") is .Some(own) {
+        return own
+    }
+    check_build(.Board, "running boards reload when it's done")?
+}
+
+/// bullpen web's server, built from its source as it is now.
+pub fn check_web() -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    if check_own("BULLPEN_WEB") is .Some(own) {
+        return own
+    }
+    if !cmd.build.programs(false).contains(.Web) {
+        return ("skip", "${bp.paths.home()} has no web/: nothing to build")
+    }
+    check_build(.Web, "a running `bullpen web` starts the new one when it's done")?
+}
+
+/// bin/bullpen's Rust build, built from its source as it is now.
+pub fn check_cli() -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    check_build(.Cli, "commands run it from their next call")?
+}
+
+/// A program bullpen builds from its own checkout: built from its source as it is now, or being built.
+priv fn check_build(prog: cmd.build.Program, then: str) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    let build = "run `${bp.paths.self_bin()} build`"
+    let crates: Vec<str> = []
+    for c in cmd.build.Program.crates(prog) { crates.push("$c/") }
+    let src = std.text.join(crates, ", ")
+    let log = cmd.build.build_log()
+    if cmd.build.building()? {
+        return ("ok", "being rebuilt now (log: $log); $then")
+    }
+    if !executable(cmd.build.Program.installed(prog)) {
+        return ("fail", "not built: $build")
+    }
+    let st = cmd.build.Program.stamp(prog)?
+    let hash = cmd.build.Program.source_hash(prog)?
+    if bp.json.at(st, "source") is .Some(.Str(s)) && s == hash {
+        return ("ok", "${cmd.build.Program.installed(prog)}, built from $src as they are")
+    }
+    if bp.json.at(st, "failed") is .Some(.Str(s)) && s == hash {
+        return (
+            "fail",
+            "older than $src: its build failed (log: $log). Fix that, then $build",
+        )
+    }
+    if cmd.build.Program.dirty(prog)? {
+        let why = "which have uncommitted changes, so bullpen won't build it by itself"
+        let fix = "commit them, or $build to build them as they are"
+        return ("fail", "older than $src, $why: $fix")
+    }
+    (
+        "fail",
+        "older than $src: `bullpen up` rebuilds it in the background, or $build",
+    )
+}
+
+/// The cargo bullpen's build would use (bin/bullpen-cargo), found the way a build
+/// started from here would find it: a background rebuild inherits this environment.
+pub fn check_cargo() -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    if cmd.build.programs(false).is_empty() {
+        return ("skip", "${bp.paths.home()} has no Cargo.toml: nothing to build")
+    }
+    let lookup = cmd.build.bullpen_cargo()
+    let p = bp.proc.run_in([lookup, "--which"], bp.paths.home(), false)?
+    if p.ok() {
+        return ("ok", bp.text.strip(p.stdout).to_owned())
+    }
+    let lines = bp.text.splitlines(p.stderr)
+    let raw_said: str = ""
+    for i in 0..lines.len() {
+        let l = lines[lines.len() - 1 - i]
+        if !bp.text.strip(l).is_empty() {
+            raw_said = l.to_owned()
+            break
+        }
+    }
+    let said: str = if raw_said.starts_with("bullpen-cargo: ") { raw_said[15..].clone() } else { raw_said }
+    (
+        "fail",
+        "$said: bullpen's build can't run (from here, or a rebuild started from here)",
+    )
+}

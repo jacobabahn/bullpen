@@ -692,7 +692,21 @@ priv fn value(text: [u8], mut at: u64, depth: u64) -> Value fails { Bad } {
     if word(text, at, b"true") { at += 4; return .Bool(true) }
     if word(text, at, b"false") { at += 5; return .Bool(false) }
     if word(text, at, b"null") { at += 4; return .Null }
-    fail bad(text, at, "expected value")
+    fail not_a_value(text, at)
+}
+
+/// What serde says of text that starts as no value does, or as one of the three words.
+@cold
+priv fn not_a_value(text: [u8], at: u64) -> Bad {
+    let w: [u8] = match text[at] {
+        't' => b"true",
+        'f' => b"false",
+        'n' => b"null",
+        _ => return bad(text, at, "expected value"),
+    }
+    let i: u64 = 1
+    while at + i < text.len && i < w.len && text[at + i] == w[i] { i += 1 }
+    bad(text, at + i, if at + i >= text.len { "EOF while parsing a value" } else { "expected ident" })
 }
 
 priv fn word(text: [u8], at: u64, w: [u8]) -> bool {
@@ -707,11 +721,10 @@ priv fn object(text: [u8], mut at: u64, depth: u64) -> Vec<Field> fails { Bad } 
         return out
     }
     loop {
-        if at >= text.len { fail bad(text, at, "EOF while parsing an object") }
-        if text[at] != '"' { fail bad(text, at, if out.is_empty() { "key must be a string" } else { "trailing comma" }) }
+        if at >= text.len || text[at] != '"' { fail no_key(text, at, out.is_empty()) }
         let key = string(text, mut at)?
         at = std.json.skip_ws(text, at)
-        if at >= text.len || text[at] != ':' { fail bad(text, at, "expected `:`") }
+        if at >= text.len || text[at] != ':' { fail expected(text, at, "`:`", "an object") }
         at = std.json.skip_ws(text, at + 1)
         let v = value(text, mut at, depth + 1)?
         let i = index(out, key)
@@ -721,15 +734,35 @@ priv fn object(text: [u8], mut at: u64, depth: u64) -> Vec<Field> fails { Bad } 
             at += 1
             return out
         }
-        if at >= text.len || text[at] != ',' { fail bad(text, at, "expected `,` or `}`") }
+        if at >= text.len || text[at] != ',' { fail expected(text, at, "`,` or `}`", "an object") }
         at = std.json.skip_ws(text, at + 1)
     }
+}
+
+/// A mark that isn't there: another character is, or the text ends in the middle of `within`.
+@cold
+priv fn expected(text: [u8], at: u64, mark: str, within: str) -> Bad {
+    bad(text, at, if at >= text.len { "EOF while parsing $within" } else { "expected $mark" })
+}
+
+/// An object's key that isn't there, its first or one after a comma.
+@cold
+priv fn no_key(text: [u8], at: u64, first: bool) -> Bad {
+    let what = if at >= text.len {
+        if first { "EOF while parsing an object" } else { "EOF while parsing a value" }
+    } else if !first && text[at] == '}' {
+        "trailing comma"
+    } else {
+        "key must be a string"
+    }
+    bad(text, at, what)
 }
 
 priv fn items(text: [u8], mut at: u64, depth: u64) -> Vec<Value> fails { Bad } {
     let out: Vec<Value> = []
     at = std.json.skip_ws(text, at + 1)
-    if at < text.len && text[at] == ']' {
+    if at >= text.len { fail bad(text, at, "EOF while parsing a list") }
+    if text[at] == ']' {
         at += 1
         return out
     }
@@ -740,8 +773,9 @@ priv fn items(text: [u8], mut at: u64, depth: u64) -> Vec<Value> fails { Bad } {
             at += 1
             return out
         }
-        if at >= text.len || text[at] != ',' { fail bad(text, at, "expected `,` or `]`") }
+        if at >= text.len || text[at] != ',' { fail expected(text, at, "`,` or `]`", "a list") }
         at = std.json.skip_ws(text, at + 1)
+        if at < text.len && text[at] == ']' { fail bad(text, at, "trailing comma") }
     }
 }
 
@@ -766,12 +800,45 @@ priv fn number(text: [u8], mut at: u64) -> Value fails { Bad } {
             return .Int(n)
         }
     }
-    if lead_zero(t) { fail bad(text, from, "invalid number") }
-    let f = std.num.parse_f64_bytes(t) ?? { fail bad(text, from, "invalid number") }
-    if f.is_infinite() { fail bad(text, from, "number out of range") }
-    at = i
+    let end = number_end(text, from)?
+    if end < i && whole {
+        // another number's sign follows this one
+        let n: Option<i64> = try std.num.parse_i64_bytes(text[from..end])
+        if n is .Some(n) {
+            at = end
+            return .Int(n)
+        }
+    }
+    let f = std.num.parse_f64_bytes(text[from..end]) ?? { fail bad(text, from, "invalid number") }
+    if f.is_infinite() { fail bad(text, end - 1, "number out of range") }
+    at = end
     .Float(f)
 }
+
+/// Where the number that starts at `from` ends, by JSON's grammar; it fails where that breaks.
+priv fn number_end(text: [u8], from: u64) -> u64 fails { Bad } {
+    let i = from
+    if text[i] == '-' { i += 1 }
+    let whole = digits(text, i)?
+    if text[i] == '0' && whole > i + 1 { fail bad(text, i + 1, "invalid number") }
+    i = whole
+    if i < text.len && text[i] == '.' { i = digits(text, i + 1)? }
+    if i < text.len && (text[i] == 'e' || text[i] == 'E') {
+        i += 1
+        if i < text.len && (text[i] == '+' || text[i] == '-') { i += 1 }
+        i = digits(text, i)?
+    }
+    i
+}
+
+/// The end of the digits at `from`: one at least.
+priv fn digits(text: [u8], from: u64) -> u64 fails { Bad } {
+    let i = from
+    while i < text.len && text[i] >= '0' && text[i] <= '9' { i += 1 }
+    if i == from { fail bad(text, i, if i >= text.len { "EOF while parsing a value" } else { "invalid number" }) }
+    i
+}
+
 
 /// Does the number start with a 0 another digit follows, which JSON has not?
 priv fn lead_zero(t: [u8]) -> bool {

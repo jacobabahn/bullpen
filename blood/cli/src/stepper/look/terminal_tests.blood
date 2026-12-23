@@ -1,0 +1,93 @@
+/// A terminal's image store, for the drawn tour's tests: the kitty commands the tour
+/// writes, applied as Rex's terminal (libghostty's) applies them. Images are kept by ID
+/// with their bytes decoded (width × height × 4) up to a quota; an upload past it deletes
+/// the oldest images not on screen first, without a word. A placement of an image that
+/// isn't there is a blank on screen, noted in `blanks`.
+namespace cmd.stepper.look.terminal
+
+pub struct Terminal {
+    quota: u64
+    /// the images kept, oldest first: ID and bytes
+    images: Vec<(u32, u64)> = []
+    /// placements on screen: image and placement number
+    placed: Vec<(u32, u32)> = []
+    /// the images placed that weren't there
+    pub blanks: Vec<u32> = []
+    pub most: u64 = 0
+}
+
+pub fn Terminal.new(quota: u64) -> Terminal { Terminal { quota } }
+
+pub fn Terminal.bytes(term: Terminal) -> u64 {
+    let n: u64 = 0
+    for i in term.images { n += i.1 }
+    n
+}
+
+/// The value of k in a command's keys.
+priv fn value(control: str, k: str) -> Option<str> {
+    for kv in std.text.split(control, ",") {
+        if kv.starts_with("$k=") { return .Some("${kv[k.len() + 1..]}") }
+    }
+    .None
+}
+
+priv fn number(control: str, k: str) -> Option<u32> {
+    let .Some(v) = value(control, k) else { return .None }
+    let .Some(n) = (try std.num.parse_u64(v)).ok() else { return .None }
+    .Some(n.to_u32())
+}
+
+/// Apply what the tour wrote.
+pub fn Terminal.feed(mut term: Terminal, out: str) {
+    let parts = std.text.split(out, "\x1b_G")
+    for i in 1..parts.len() {
+        let body = std.text.split(parts[i], "\x1b\\")[0]
+        let control = std.text.split(body, ";")[0]
+        let what = value(control, "a") ?? ""
+        // a chunk after an upload's first has no ID and does nothing here
+        let .Some(id) = number(control, "i") else { continue }
+        match what {
+            "t" => {
+                let size = draw.cut.uploaded("\x1b_G$body")[0]
+                term.upload(id, size.0.to_u64() * size.1.to_u64() * 4)
+            },
+            "p" => {
+                let there = false
+                for im in term.images { if im.0 == id { there = true } }
+                if there { term.placed.push((id, number(control, "p") ?? 0)) } else { term.blanks.push(id) }
+            },
+            "d" => {
+                let all = value(control, "d") == .Some("I")
+                let p = number(control, "p")
+                if all { term.images.retain({ im => im.0 != id }) }
+                term.placed.retain({ at => at.0 != id || (!all && p is .Some(n) && at.1 != n) })
+            },
+            _ => {},
+        }
+    }
+}
+
+priv fn Terminal.shown(term: Terminal, id: u32) -> bool {
+    for at in term.placed { if at.0 == id { return true } }
+    false
+}
+
+priv fn Terminal.upload(mut term: Terminal, id: u32, bytes: u64) {
+    term.images.retain({ im => im.0 != id })
+    // the oldest not on screen go first, then the oldest of the rest
+    while term.bytes() + bytes > term.quota && !term.images.is_empty() {
+        let at: u64 = 0
+        for i in 0..term.images.len() {
+            if !term.shown(term.images[i].0) {
+                at = i
+                break
+            }
+        }
+        let gone = term.images[at].0
+        let _ = try term.images.remove(at)
+        term.placed.retain({ p => p.0 != gone })
+    }
+    term.images.push((id, bytes))
+    term.most = std.num.max(term.most, term.bytes())
+}

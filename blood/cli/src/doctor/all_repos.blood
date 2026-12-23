@@ -4,4 +4,235 @@
 /// whose checkout is gone is left out, as `ls --all-repos` does.
 namespace cmd.doctor.all_repos
 
-pub fn doctor_all(as_json: bool) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("doctor.all_repos.doctor_all") }
+/// A known repo: its name, its root (None when its config.json doesn't parse), its
+/// name in the problems (its folder's, with as many of the folders above it as tell it
+/// from another repo's), and its checks.
+priv struct Known {
+    name: str
+    root: Option<str>
+    label: str
+    checks: Vec<cmd.doctor.Line>
+}
+
+/// The failed checks: a shared one's by its name alone, a repo's as "repo/check".
+priv struct Problem {
+    name: str
+    root: Option<str>
+    check_name: str
+    check_text: str
+}
+
+priv fn cmp_dir(a: Option<str>, b: Option<str>) -> std.Ordering {
+    match a {
+        .None => match b {
+            .None => .Equal,
+            .Some(_) => .Less,
+        },
+        .Some(x) => match b {
+            .None => .Greater,
+            .Some(y) => std.text.cmp(x, y),
+        },
+    }
+}
+
+/// Every repo with state whose checkout is still there, by state folder, each with its
+/// own checks.
+priv fn known() -> Vec<Known> needs { bp.Sys } {
+    let state = bp.paths.state()
+    // the global config.json doesn't parse: then every repo is among the unread
+    let repos = match (try bp.fleet.repos(state)) {
+        .Ok(v) => v,
+        .Err(_) => [],
+    }
+    let places: Vec<(Option<str>, cmd.doctor.Place)> = []
+    for r in repos {
+        places.push((.Some(r.root.clone()), cmd.doctor.place_of(.Some(r.clone()), r.dir)))
+    }
+    for u in bp.fleet.unread(state) {
+        let root = u.root.clone()
+        let dir = u.dir.clone()
+        places.push((root, cmd.doctor.place_of(.None, dir)))
+    }
+    places.sort_by { a, b => cmp_dir(a.1.dir, b.1.dir) }
+    // a config.json that doesn't parse can't tell its checkout: it's named by its folder
+    let paths: Vec<str> = []
+    for i in 0..places.len() {
+        if places[i].0 is .Some(root) {
+            paths.push(root.clone())
+        } else if places[i].1.dir is .Some(d) {
+            if std.path.file_name_view(d) is .Some(n) {
+                paths.push(n.to_owned())
+            } else {
+                paths.push("")
+            }
+        } else {
+            paths.push("")
+        }
+    }
+    let ls = labels(paths)
+    let out: Vec<Known> = []
+    for i in 0..places.len() {
+        let root: Option<str> = if places[i].0 is .Some(r) { .Some(r.clone()) } else { .None }
+        let nm = name(paths[i])
+        let label = ls[i].clone()
+        let asked = cmd.asked.Asked.new()
+        let checks = cmd.doctor.doctor_checks(places[i].1, .EachRepo, mut asked)
+        out.push(Known { name: nm, root, label, checks })
+    }
+    out
+}
+
+priv fn name(path: str) -> str {
+    if std.path.file_name_view(path) is .Some(n) { n.to_owned() } else { "" }
+}
+
+priv fn path_parts(p: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    let absolute = p.starts_with("/")
+    for seg in p.split("/") {
+        if seg.is_empty() { continue }
+        if seg == "." {
+            if parts.is_empty() && !absolute { parts.push(seg.clone()) }
+            continue
+        }
+        parts.push(seg.clone())
+    }
+    let out: Vec<str> = []
+    let at = parts.len()
+    while at > 0 {
+        at -= 1
+        out.push(parts[at].clone())
+    }
+    out
+}
+
+/// Each path's last folder, with as many of the folders above it as tell it from the
+/// others': ~/a/shop and ~/b/shop are "a/shop" and "b/shop".
+priv fn labels(paths: [str]) -> Vec<str> {
+    let parts: Vec<Vec<str>> = []
+    for p in paths { parts.push(path_parts(p)) }
+    let out: Vec<str> = []
+    for i in 0..parts.len() {
+        let n: u64 = 1
+        while n < parts[i].len() {
+            let same: bool = false
+            for j in 0..parts.len() {
+                if j == i { continue }
+                if tail(parts[j], n) == tail(parts[i], n) {
+                    same = true
+                    break
+                }
+            }
+            if !same { break }
+            n += 1
+        }
+        let t = tail(parts[i], n)
+        let rev: Vec<str> = []
+        let at = t.len()
+        while at > 0 {
+            at -= 1
+            rev.push(t[at].clone())
+        }
+        let joined = std.text.join(rev, "/")
+        let cut = joined.skip_bytes(0, { b => b == '/' })
+        out.push(joined[cut..].clone())
+    }
+    out
+}
+
+priv fn tail(p: [str], n: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..p.len() {
+        if i >= n { break }
+        out.push(p[i].clone())
+    }
+    out
+}
+
+priv fn problems(shared: [cmd.doctor.Line], repos: [Known]) -> Vec<Problem> {
+    let out: Vec<Problem> = []
+    for l in shared {
+        if l.state == "fail" {
+            out.push(Problem {
+                name: l.name.clone(),
+                root: .None,
+                check_name: l.name.clone(),
+                check_text: l.text.clone(),
+            })
+        }
+    }
+    for r in repos {
+        for l in r.checks {
+            if l.state == "fail" {
+                out.push(Problem {
+                    name: "${r.label}/${l.name}",
+                    root: r.root.clone(),
+                    check_name: l.name.clone(),
+                    check_text: l.text.clone(),
+                })
+            }
+        }
+    }
+    out
+}
+
+/// A problem as JSON: its name, its check's, the folder to fix it in (null for one
+/// about the setup, or a repo whose config.json doesn't parse) and the check's text.
+priv fn problem_json(p: Problem) -> bp.json.Value needs { bp.Sys } {
+    let root: bp.json.Value = if p.root is .Some(r) { .Str(r.clone()) } else { .Null }
+    .Dict([
+        bp.json.of("name", .Str(p.name.clone())),
+        bp.json.of("check", .Str(p.check_name.clone())),
+        bp.json.of("repo", root),
+        bp.json.of("text", .Str(bp.paths.homes(p.check_text))),
+    ])
+}
+
+/// `doctor --all-repos`: the shared checks, then each repo's under its name.
+pub fn doctor_all(as_json: bool) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let place = cmd.doctor.Place { repo: .None, dir: .None, why_not: .None }
+    let asked = cmd.asked.Asked.new()
+    let shared = cmd.doctor.doctor_checks(place, .Shared, mut asked)
+    let repos = known()
+    let probs = problems(shared, repos)
+    if as_json {
+        let rs: Vec<bp.json.Value> = []
+        for r in repos {
+            let root: bp.json.Value = if r.root is .Some(root) { .Str(root.clone()) } else { .Null }
+            rs.push(.Dict([
+                bp.json.of("repo", root),
+                bp.json.of("name", bp.json.text(r.name)),
+                bp.json.of("checks", cmd.doctor.checks_json(r.checks)),
+            ]))
+        }
+        let ps: Vec<bp.json.Value> = []
+        for p in probs { ps.push(problem_json(p)) }
+        let v: bp.json.Value = .Dict([
+            bp.json.of("shared", cmd.doctor.checks_json(shared)),
+            bp.json.of("repos", .List(rs)),
+            bp.json.of("problems", .List(ps)),
+        ])
+        bp.println(bp.json.dumps(v))
+    } else {
+        bp.println("Setup, for every repo")
+        cmd.doctor.print_lines(shared, "  ")
+        if repos.is_empty() {
+            bp.println("")
+            bp.println("No repositories yet: `bullpen up` in one starts its bullpen.")
+        }
+        for r in repos {
+            bp.println("")
+            if r.root is .Some(root) {
+                bp.println("${r.name}  (${bp.paths.homes(root)})")
+            } else {
+                bp.println("${r.name}  (its config.json doesn't parse)")
+            }
+            cmd.doctor.print_lines(r.checks, "  ")
+        }
+        bp.println("")
+        let names: Vec<str> = []
+        for p in probs { names.push(p.name.clone()) }
+        bp.println(cmd.doctor.summary(names))
+    }
+    if probs.is_empty() { 0 } else { 1 }
+}
