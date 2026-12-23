@@ -46,6 +46,7 @@ it says why. Add no others. No file reaches 1000 lines; lines are at most 120 ch
 | `Obj` / `&Obj` / `&mut Obj` | `Vec<bp.json.Field>` / `[bp.json.Field]` / `mut t: Vec<bp.json.Field>` |
 | `Value`, `json!(…)` | `bp.json.Value`: `.Null .Bool(b) .Int(n) .Float(f) .Str(s) .List(v) .Dict(o)` |
 | `s(t, "id")`, `obj`, `get`, `truthy(t.get(k))` | `bp.json.s(t, "id")`, `.obj`, `.get`, `.yes(t, k)`; `bp.json.set(mut t, k, v)`, `.remove` |
+| `json!({"id": 1, "t": t})`, `{v}` of a `Value`, `serde_json::to_string` | `.Dict([bp.json.of("id", .Int(1)), bp.json.of("t", bp.json.text(t))])`, `bp.json.compact(v)` |
 | `Res<T>`, `fail(format!(…))` | `-> T needs { bp.Sys } fails { bp.Fail }`, `fail bp.said("…")`; an io error is `bp.io(e)` |
 | `println!`, `print!`; `writeln!(out, …).is_ok()` | `bp.println`, `bp.print`; `bp.wrote` (`blood/core/src/out.blood`) |
 | `std::process::exit(n)` deep in a command | `fail bp.Fail.Exit { code: n }` |

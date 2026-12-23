@@ -77,6 +77,12 @@ pub fn list(o: [Field], key: str) -> Option<[Value]> from { o } {
     }
 }
 
+/// One key and its value, for writing an object out: `[bp.json.of("id", .Int(1)), …]`.
+pub fn of(key: str, move v: Value) -> Field { Field { key: key.clone(), value: v } }
+
+/// The text t, as a value.
+pub fn text(t: str) -> Value { .Str(t.clone()) }
+
 /// Set key: in its place when the object has it, else last.
 pub fn set(mut o: Vec<Field>, key: str, move v: Value) {
     let i = index(o, key)
@@ -159,6 +165,100 @@ pub fn dumps_line_obj(o: [Field]) -> str {
     let out: str = ""
     put_obj(mut out, o, false, 0)
     out
+}
+
+/// `serde_json::to_string(v)`, and `{v}` of a Rust `Value`: no spaces, and text as it is but for
+/// quotes, backslashes and controls.
+pub fn compact(v: Value) -> str {
+    let out: str = ""
+    push_compact(mut out, v)
+    out
+}
+
+pub fn compact_obj(o: [Field]) -> str {
+    let out: str = ""
+    push_compact_obj(mut out, o)
+    out
+}
+
+pub fn push_compact(mut out: str, v: Value) {
+    match v {
+        .Null => out.push("null"),
+        .Bool(b) => out.push(if b { "true" } else { "false" }),
+        .Int(n) => out.push_i64(n),
+        .Float(f) => push_serde_float(mut out, f),
+        .Str(t) => push_serde_str(mut out, t),
+        .List(items) => {
+            out.push("[")
+            for i in 0..items.len() {
+                if i > 0 { out.push(",") }
+                push_compact(mut out, items[i])
+            }
+            out.push("]")
+        },
+        .Dict(o) => push_compact_obj(mut out, o),
+    }
+}
+
+pub fn push_compact_obj(mut out: str, o: [Field]) {
+    out.push("{")
+    for i in 0..o.len() {
+        if i > 0 { out.push(",") }
+        push_serde_str(mut out, o[i].key)
+        out.push(":")
+        push_compact(mut out, o[i].value)
+    }
+    out.push("}")
+}
+
+priv fn push_serde_str(mut out: str, t: str) {
+    out.push("\"")
+    let n = t.len()
+    let from: u64 = 0
+    for i in 0..n {
+        let c = t.byte(i)
+        if c >= ' ' && c != '"' && c != '\\' { continue }
+        if from < i { out.push(t[from..i]) }
+        match c {
+            '"' => out.push("\\\""),
+            '\\' => out.push("\\\\"),
+            '\n' => out.push("\\n"),
+            '\r' => out.push("\\r"),
+            '\t' => out.push("\\t"),
+            8 => out.push("\\b"),
+            12 => out.push("\\f"),
+            _ => push_u16(mut out, c.to_u32()),
+        }
+        from = i + 1
+    }
+    if from < n { out.push(t[from..n]) }
+    out.push("\"")
+}
+
+/// A float as serde_json writes it: "1e+16" and "1.5e-7", where Python's repr has "1.5e-07";
+/// 1e-5 is positional still ("0.00001"); null when it isn't finite.
+priv fn push_serde_float(mut out: str, f: f64) {
+    if f.is_nan() || f.is_infinite() {
+        out.push("null")
+        return
+    }
+    let t: str = ""
+    t.push_f64_shortest(f)
+    let e = t.find("e") ?? t.len()
+    if e < t.len() && t[e..] == "e-5" {
+        out.push(if f < 0.0 { "-0.0000" } else { "0.0000" })
+        for i in 0..e {
+            if std.text.is_ascii_digit(t.byte(i)) { out.push(t[i..i + 1]) }
+        }
+        return
+    }
+    if e == t.len() || t.byte(e + 1) == '-' {
+        out.push(t)
+        return
+    }
+    out.push(t[..e])
+    out.push("e+")
+    out.push(t[e + 1..])
 }
 
 /// Write v at depth (in indents) into out; without indent, on one line.
@@ -603,6 +703,18 @@ test "dumps is Python's" {
     let v = parse("{\"b\": 1.0, \"a\": [1, {}, [], \"é😀\\u007f\\n\"], \"c\": 1e16, \"d\": 1.5e-5, \"e\": -0.25}")?
     assert dumps(v) == "{\n  \"b\": 1.0,\n  \"a\": [\n    1,\n    {},\n    [],\n    \"\\u00e9\\ud83d\\ude00\\u007f\\n\"\n  ],\n  \"c\": 1e+16,\n  \"d\": 1.5e-05,\n  \"e\": -0.25\n}"
     assert dumps_line(parse("{\"a\":[1,true],\"b\":null}")?) == "{\"a\": [1, true], \"b\": null}"
+}
+
+test "compact is serde_json's" {
+    let v = parse("{\"b\": 1.0, \"a\": [1, {}, [], \"é😀\\u007f\\n\\u001b\\\"\\\\\"], \"c\": 1e16, \"d\": 1.5e-7, \"e\": null}")?
+    assert compact(v) == "{\"b\":1.0,\"a\":[1,{},[],\"é😀\u{7f}\\n\\u001b\\\"\\\\\"],\"c\":1e+16,\"d\":1.5e-7,\"e\":null}"
+    assert compact_obj([of("id", .Int(2)), of("t", text("x"))]) == "{\"id\":2,\"t\":\"x\"}"
+    let s: str = ""
+    for f in [0.1f64, 100000.0, 123456789012345680.0, 1e15, 1e-5, -1.25e-5, 0.00012, 1e21, -2.5e-9, 1e300] {
+        push_serde_float(mut s, f)
+        s.push(" ")
+    }
+    assert s == "0.1 100000.0 1.2345678901234568e+17 1000000000000000.0 0.00001 -0.0000125 0.00012 1e+21 -2.5e-9 1e+300 "
 }
 
 test "what isn't JSON says where" {
