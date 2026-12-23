@@ -136,3 +136,14 @@ test "files are written whole, with a newline" {
         assert std.sys.Fs.list("${env.dir}/w")?.len() == 1
     }
 }
+
+test "an object taken out and put back keeps its place" {
+    let v = parse("{\"a\":{\"x\":1},\"b\":2,\"c\":{\"y\":3}}")?
+    let o: Vec<Field> = (as_obj(v) ?? []).to_vec()
+    let a = take_obj(mut o, "a") ?? []
+    set(mut a, "x", .Int(9))
+    set(mut o, "a", .Dict(a))
+    assert compact_obj(o) == "{\"a\":{\"x\":9},\"b\":2,\"c\":{\"y\":3}}"
+    assert take_obj(mut o, "b") is .None && take_obj(mut o, "z") is .None
+    assert compact_obj(o) == "{\"a\":{\"x\":9},\"b\":2,\"c\":{\"y\":3}}"
+}
