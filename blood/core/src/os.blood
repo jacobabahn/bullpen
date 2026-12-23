@@ -7,6 +7,7 @@ pub shareable extern service LibC {
     fn access(path: std.ffi.CStr, mode: i32) -> i32 = "access";
     fn getuid() -> u32 = "getuid";
     fn getenv(name: std.ffi.CStr) -> Option<std.ffi.CStr> = "getenv";
+    fn signal(signum: i32, handler: u64) -> u64 = "signal";
 }
 
 /// May this process run the file at path (`access(path, X_OK)`)?
@@ -18,6 +19,9 @@ pub fn runnable(path: str) -> bool needs { bp.Sys } {
 }
 
 pub fn uid() -> u32 needs { bp.Sys } { LibC.getuid() }
+
+/// SIGPIPE as a program has it by default: writing to a closed pipe ends this process quietly.
+pub fn die_on_closed_pipe() needs { bp.Sys } { let _ = LibC.signal(std.os.SIGPIPE, 0) }
 
 /// Run the program at path in this process's place, with this process's environment. Returns
 /// only when it can't: the errno.

@@ -1,0 +1,31 @@
+namespace cmd.commands
+
+/// The names `run`'s match has, read off its source.
+priv fn ported() -> Vec<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("cli/src/commands.blood") ?? ""
+    let out: Vec<str> = []
+    for l in text.lines() {
+        let row = l.trim()
+        if !row.starts_with("\"") { continue }
+        let end = row.find("\" => .Some(") ?? { continue }
+        out.push(row[1..end].clone())
+    }
+    out
+}
+
+test "every command run knows is in the table, once" {
+    provide { std.sys.SystemFs } {
+        let names = ported()
+        assert names.contains("_nop") && names.contains("_commands")
+        for i in 0..names.len() {
+            assert known(names[i])
+            for j in 0..i { assert names[i] != names[j] }
+        }
+    }
+}
+
+test "the table has each command once" {
+    for i in 0..COMMANDS.len() {
+        for j in 0..i { assert COMMANDS[i].name != COMMANDS[j].name }
+    }
+}

@@ -86,6 +86,20 @@ A command `cmd.commands.run` doesn't know runs the Rust build instead, so the co
 every step, and a command goes in that `match` only when all it calls is ported.
 `BULLPEN_BLOOD_STRICT=1` turns that off.
 
+## Commands
+
+- Never name a parameter or local `cmd` (or `bp`): it hides the namespace, and `cmd.lines` is then
+  a missing field.
+- A command's arguments: `const GO: [cmd.args.Arg; 2] = [cmd.args.flag("--next", "…"), …]`, then
+  `let a = cmd.args.Args.parse("go", argv, GO)?` before anything else (`completions` probes it).
+  `a.opt("--x") ?? ""`, `a.arg("id")`, `a.args("ID")`, `a.flag("--next")`. The Rust's `Nargs::Some`
+  is `.Many`. `usage_error(…) -> !` is `cmd.args.usage_error("go", GO, "…")?`, of any type.
+- A ported command is one line in `cmd.commands.run`'s `match`, `"go" => .Some(cmd.go.cmd_go(argv)?),`;
+  `COMMANDS` has its help already. A test holds the two together.
+- `eprintln!`, `eprint!`, `line_to!` are `cmd.lines.eprintln("…")`, `.eprint`, `.line_to(fd, "…")`.
+- A `for` binder can't be returned as a view: loop over the index and return `xs[i]`. A `const` table
+  is a sized array (`[T; 3]`), passed as `[T]`; a slice of owners as a `const` is refused.
+
 ## Working
 
 - A worktree each: `blood/worktree NAME` makes one, on a branch NAME off your own, ready to build

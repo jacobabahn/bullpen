@@ -19,12 +19,11 @@ priv fn unported(argv: Vec<str>) -> u8 needs { bp.Sys } {
     1
 }
 
-/// Run the command argv names; its exit status.
+/// Run the command argv names: its error is "bullpen: …", exit 1.
 priv fn run(argv: Vec<str>) -> u8 needs { bp.Threads } {
-    if argv.is_empty() { return unported(argv) }
     let status = try { cmd.commands.run(argv[0], argv.slice(1, argv.len()))? } catch {
         bp.Fail.Said { msg } => {
-            std.sys.Stdio.eprintln("bullpen: $msg")
+            cmd.lines.eprintln("bullpen: $msg")
             return 1
         },
         bp.Fail.Exit { code } => return code,
@@ -33,7 +32,20 @@ priv fn run(argv: Vec<str>) -> u8 needs { bp.Threads } {
     if status is .Some(code) { code } else { unported(argv) }
 }
 
+priv fn start(argv: Vec<str>) -> u8 needs { bp.Threads } {
+    // die quietly on a closed pipe, as a shell tool does, whatever this process was started with
+    bp.die_on_closed_pipe()
+    if argv.is_empty() || argv[0] == "-h" || argv[0] == "--help" {
+        bp.print(cmd.help.top_help(cmd.help.term_width()))
+        return if argv.is_empty() { 2 } else { 0 }
+    }
+    if cmd.commands.known(argv[0]) { return run(argv) }
+    if argv[0].starts_with("_") { return unported(argv) }
+    cmd.lines.eprintln(cmd.help.unknown_command(argv[0]))
+    2
+}
+
 pub fn main() -> u8 {
     let argv = provide { std.sys.SystemEnv } { std.os.args() }
-    provide { bp.Threads } { run(argv) }
+    provide { bp.Threads } { start(argv) }
 }
