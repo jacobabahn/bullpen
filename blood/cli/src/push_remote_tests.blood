@@ -13,5 +13,5 @@ test "a failure is its first fatal line without hints" {
     assert push_reason("", "b", "main") == "git push failed"
     let long: str = "fatal: "
     for _ in 0..300 { long.push("x") }
-    assert std.text.len(push_reason(long, "b", "main")) == 200
+    assert bp.text.len(push_reason(long, "b", "main")) == 200
 }

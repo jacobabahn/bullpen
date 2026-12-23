@@ -19,7 +19,8 @@ test "what can be accepted" {
     // merged on GitHub: whatever its status
     let gh: Vec<bp.json.Field> = [bp.json.of("state", .Str("merged"))]
     assert can([bp.json.of("status", .Str("working")), bp.json.of("gh", .Dict(gh))])
-    // a branch to be kept: any open task
-    assert can([bp.json.of("status", .Str("working")), bp.json.of("keep_branch", .Bool(true))])
+    // a branch to be kept: finished, as any other
+    assert can([bp.json.of("status", .Str("finished")), bp.json.of("keep_branch", .Bool(true))])
+    assert !can([bp.json.of("status", .Str("working")), bp.json.of("keep_branch", .Bool(true))])
     assert !can([bp.json.of("status", .Str("done")), bp.json.of("keep_branch", .Bool(true))])
 }

@@ -19,7 +19,7 @@ test "needs_label is the prompt kind or the why in a few words" {
     assert needs_label(.None) == "waiting"
     let long: str = "Failed: "
     for _ in 0..80 { long.push("x") }
-    assert std.text.len(needs_label(.Some(.Str(long)))) == 60
+    assert bp.text.len(needs_label(.Some(.Str(long)))) == 60
 }
 
 test "a shell counts once it has run past the limit" {
