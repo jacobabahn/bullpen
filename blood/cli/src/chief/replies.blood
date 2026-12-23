@@ -51,14 +51,7 @@ priv fn add(
         bp.json.Field { key: "said", value: .Str(said.clone()) },
         bp.json.Field { key: "how", value: .Str(how.clone()) },
     ]
-    let fd = try { std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path()), .Append, 0o666)? } catch {
-        e => fail bp.io(e),
-    }
-    let text = "${bp.json.dumps_line_obj(rec)}\n"
-    {
-        defer std.sys.Fs.close_quiet(move fd)
-        try { std.sys.Fs.write_all(fd, text)? } catch { e => fail bp.io(e) }
-    }
+    bp.files.append(path(), "${bp.json.dumps_line_obj(rec)}\n")?
     id
 }
 

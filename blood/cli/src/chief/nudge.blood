@@ -12,6 +12,7 @@ namespace cmd.chief.nudge
 
 pub const QUIET_FOR: i64 = 600
 
+@derive(Copy, Eq)
 pub struct Quiet {
     pub since: bp.timeutil.Stamp
     pub turn_ended: Option<bp.timeutil.Stamp>

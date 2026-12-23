@@ -75,7 +75,7 @@ pub fn cmd_hold(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
         return 0
     }
     try { std.sys.Fs.remove(path())? } catch { e => fail bp.io(e) }
-    try { std.sys.write_text(released_path(), bp.timeutil.iso_now_micro())? } catch { e => fail bp.io(e) }
+    bp.files.write(released_path(), bp.timeutil.iso_now_micro())?
     bp.println("the chief may act again")
     0
 }

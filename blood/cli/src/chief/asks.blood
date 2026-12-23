@@ -314,19 +314,8 @@ priv fn run_as_person(folder: str, act: str, args: [str]) -> (bool, str) needs {
     std.sys.arg(mut proc, act)
     for a in args { std.sys.arg(mut proc, a.clone()) }
     std.sys.in_dir(mut proc, folder)
-    let entries = bp.child_env().entries_bytes()
-    let envp: Vec<str> = []
-    for i in 0..entries.len() {
-        let k = match (try entries[i].key.to_str()) {
-            .Ok(t) => t
-            .Err(_) => continue
-        }
-        let v = match (try entries[i].value.to_str()) {
-            .Ok(t) => t
-            .Err(_) => continue
-        }
-        if k != "REX_BLOCK" { envp.push("$k=$v") }
-    }
+    let envp = bp.child_env_with([])
+    envp.retain(|e| !e.starts_with("REX_BLOCK="))
     proc.env = .Some(envp)
     let out = try { std.sys.Process.run_status(proc)? } catch { e => fail bp.io(e) }
     bp.print(out.stdout)
