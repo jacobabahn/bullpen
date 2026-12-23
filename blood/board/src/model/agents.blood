@@ -4,12 +4,40 @@
 /// the selected task has a line each: its role, what it does now and how long it has run.
 namespace board.model
 
-pub fn fill_agents(mut keeper: bp.chat.keeper.Keeper, dir: str, mut tasks: Vec<Task>, now: std.time.Timestamp) needs { bp.Sys } {
-    bp.todo("board.model.fill_agents")
+pub fn fill_agents(
+    mut keeper: bp.chat.keeper.Keeper, dir: str, mut tasks: Vec<Task>, now: std.time.Timestamp,
+) needs { bp.Sys } {
+    let read = {
+        let pairs: Vec<(str, view Vec<bp.json.Field>)> = []
+        for t in tasks { pairs.push(("$dir", t.obj)) }
+        keeper.read(pairs, now)
+    }
+    for t in mut tasks {
+        let key = bp.chat.keeper.Key { dir: "$dir", id: "${t.id}" }
+        match read.remove(key) {
+            .Some(agents) => t.agents = agents,
+            .None => t.agents = [],
+        }
+    }
 }
 
-pub fn agents_badge(n: u64) -> str { bp.todo("board.model.agents_badge") }
+pub fn agents_badge(n: u64) -> str { "↳$n" }
 
-pub fn agent_doing(doing: str) -> str { bp.todo("board.model.agent_doing") }
+pub fn agent_doing(doing: str) -> str {
+    if doing.is_empty() { return "" }
+    let d = std.text.decode_char(doing, 0)
+    let first: view str = doing[0..d.len]
+    let lower = bp.rs.lower(first)
+    let out: str = ""
+    out.push(lower)
+    out.push(doing[d.len..])
+    out
+}
 
-pub fn agent_age(at: str, now: bp.timeutil.Stamp) -> str needs { bp.Sys } { bp.todo("board.model.agent_age") }
+pub fn agent_age(at: str, now: bp.timeutil.Stamp) -> str needs { bp.Sys } {
+    if bp.timeutil.parse(at) is .Some(_) {
+        bp.words.ago_since(at, .Some(now))
+    } else {
+        ""
+    }
+}

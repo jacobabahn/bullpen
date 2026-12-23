@@ -1,0 +1,103 @@
+namespace board.model
+
+priv fn task_read(text: str) -> Option<Task> {
+    Task.from_obj(board.model.testing.fields(text))
+}
+
+priv fn task_or(text: str) -> Task {
+    match task_read(text) {
+        .Some(t) => t,
+        .None => {
+            assert false
+            Task {}
+        }
+    }
+}
+
+priv fn prompt_or(text: str) -> Prompt {
+    match Prompt.parse(text) {
+        .Some(p) => p,
+        .None => {
+            assert false
+            Prompt {}
+        }
+    }
+}
+
+priv fn task_question_case(status: str, ask: Option<bool>, kind: str) -> Task {
+    let askv: bp.json.Value = match ask {
+        .Some(b) => .Bool(b),
+        .None => .Null,
+    }
+    let stop_fields: Vec<bp.json.Field> = [
+        bp.json.of("by", bp.json.text("worker")),
+        bp.json.of("kind", bp.json.text(kind)),
+    ]
+    let more: Vec<bp.json.Field> = [
+        bp.json.of("ask", askv),
+        bp.json.of("stop", .Dict(stop_fields)),
+    ]
+    board.model.testing.task("BP-1", status).with(.Dict(more))
+}
+
+test "a field of the wrong shape reads as missing" {
+    let t = task_or(r#"{"id":"BP-1","status":"ready","worktree":true,"tour":"?","diffstat":3}"#)
+    assert t.worktree is .None && t.diffstat is .None && t.tour is .None
+    assert bp.json.cloned(t.obj, "diffstat") == .Int(3) // as its file has it
+    assert task_read(r#"{"id":"BP-1"}"#) is .None // no status: not a task the board can show
+}
+
+test "a task that needs you says what i answers" {
+    assert task_question_case("needs", .None, "prompt").question() ==
+        Option<Question>.Some(Question.Prompt)
+    // the coordinator's first
+    assert task_question_case("needs", .Some(true), "prompt").question() ==
+        Option<Question>.Some(Question.Ask)
+    assert task_question_case("needs", .Some(true), "ended").question() ==
+        Option<Question>.Some(Question.Ask)
+    // an escalated triage: open its pane
+    assert task_question_case("needs", .None, "ended").question() is .None
+    assert task_question_case("working", .None, "prompt").question() is .None
+    let read = task_or(
+        r#"{"id":"BP-1","status":"needs","ask":true,"stop":{"by":"reviewer","kind":"prompt"}}"#)
+    assert read.question() == Option<Question>.Some(Question.Ask)
+    match read.stop {
+        .Some(s) => assert s.by == "reviewer",
+        .None => assert false,
+    }
+}
+
+test "a prompt is read from what bullpen prompt prints" {
+    let out = r#"{"who": "worker", "question": "Do you want to proceed?", "options": [["1", "Yes"], "#
+    out.push(r#"["2", "No"]], "id": "ab12", "screen": ["a", "b"]}"#)
+    let p = prompt_or(out)
+    assert p.who == "worker"
+    assert p.question == .Some("Do you want to proceed?")
+    assert p.id == .Some("ab12")
+    assert p.option('2') == .Some(("2", "No"))
+    assert p.option('3') is .None
+    let opts: Vec<(str, str)> = [("y", "Yes"), ("n", "No")]
+    let yn = Prompt { options: opts }
+    assert yn.option('Y') == .Some(("y", "Yes"))
+    let none = prompt_or(
+        r#"{"who": "worker", "question": null, "options": [], "id": null, "screen": []}"#)
+    assert none.question is .None && none.options.len() == 0
+    assert Prompt.parse("bullpen: BP-1 isn't waiting at a prompt") is .None
+}
+
+test "stuck and limit of the wrong shape read as missing" {
+    let t = task_or(r#"{"id":"BP-1","status":"working","stuck":1,"limit":"x"}"#)
+    assert !t.is_stuck() && !t.is_limited()
+}
+
+test "a prompt of several answers is read with the options checked" {
+    let out = r#"{"who": "worker", "question": "Which may it do?", "options": [["1", "Read"], "#
+    out.push(r#"["2", "Run"], ["3", "Browse"]], "id": "ab12", "screen": [], "draft": "", "#)
+    out.push(r#""several": true, "checked": ["1", "3"]}"#)
+    let p = prompt_or(out)
+    assert p.several == true && p.checked == ["1", "3"]
+    let one_text = r#"{"who": "worker", "question": "Go on?", "options": [["1", "Yes"]], "#
+    one_text.push(r#""id": "ab12", "screen": []}"#)
+    let one = prompt_or(one_text)
+    assert !one.several && one.checked.len() == 0
+}

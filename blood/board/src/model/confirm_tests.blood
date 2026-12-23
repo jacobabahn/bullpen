@@ -1,0 +1,146 @@
+namespace board.model
+
+priv fn confirm_approved() -> bp.json.Value {
+    board.model.testing.json(r#"{"round": 1, "verdict": "approved"}"#)
+}
+
+priv fn confirm_stopped(st: str, kind: str) -> Task {
+    let stop_fields: Vec<bp.json.Field> = [
+        bp.json.of("by", bp.json.text("reviewer")),
+        bp.json.of("kind", bp.json.text(kind)),
+    ]
+    let more: Vec<bp.json.Field> = [bp.json.of("stop", .Dict(stop_fields))]
+    board.model.testing.task("BP-1", st).with(.Dict(more))
+}
+
+priv fn confirm_worker_block(st: str) -> Task {
+    board.model.testing.task_with("BP-3", st, r#"{"block": "w3"}"#)
+}
+
+priv fn confirm_reviewer_block(st: str, why: str) -> Task {
+    let stop_fields: Vec<bp.json.Field> = [
+        bp.json.of("by", bp.json.text("reviewer")),
+        bp.json.of("kind", bp.json.text("prompt")),
+    ]
+    let review_fields: Vec<bp.json.Field> = [bp.json.of("block", bp.json.text("r3"))]
+    let more: Vec<bp.json.Field> = [
+        bp.json.of("block", bp.json.text("w3")),
+        bp.json.of("why", bp.json.text(why)),
+        bp.json.of("stop", .Dict(stop_fields)),
+        bp.json.of("review", .Dict(review_fields)),
+    ]
+    board.model.testing.task("BP-3", st).with(.Dict(more))
+}
+
+test "keys fit the task" {
+    let keys = task_keys(.Some(board.model.testing.task("BP-1", "ready")))
+    assert keys[0] == ("a", "accept")
+    // ⏎ opens the pane, with a question or without: it says so for both
+    let keys = task_keys(.Some(board.model.testing.task("BP-1", "needs")))
+    assert keys[0] == ("⏎", "open")
+    let asked = board.model.testing.task_with("BP-1", "needs", r#"{"ask": true}"#)
+    let keys = task_keys(.Some(asked))
+    assert keys[0] == ("i", "answer") && keys[1] == ("⏎", "open")
+    // stopped on its reviewer, ⏎ opens the reviewer, as in review
+    assert task_keys(.Some(confirm_stopped("needs", "ended")))[0] == ("⏎", "reviewer")
+    assert task_keys(.Some(confirm_stopped("triage", "ended")))[0] == ("⏎", "reviewer")
+    assert task_keys(.Some(board.model.testing.task("BP-1", "triage")))[0] == ("⏎", "open")
+    // a reviewer stopped at the usage limit is seen to as its worker's: ⏎ opens the worker
+    let limit = confirm_stopped("triage", "limit").with(board.model.testing.json(
+        r#"{"why": "Reviewer stopped at the usage limit"}"#))
+    assert task_keys(.Some(limit))[0] == ("⏎", "open")
+    assert task_keys(.None).is_empty()
+    let working = board.model.testing.task_with("BP-1", "working", r#"{"worktree": "/w"}"#)
+    let keys = task_keys(.Some(working))
+    assert keys[keys.len() - 1] == ("v", "diff")
+    let todo = task_keys(.Some(board.model.testing.task("BP-1", "todo")))
+    assert !todo.contains(("v", "diff"))
+    let done = board.model.testing.task_with("BP-1", "done", r#"{"worktree": "/w"}"#)
+    assert !task_keys(.Some(done)).contains(("v", "diff"))
+}
+
+test "confirm names the merge" {
+    let more: Vec<bp.json.Field> = [
+        bp.json.of("pr", bp.json.text("https://x/pull/7")),
+        bp.json.of("review", confirm_approved()),
+    ]
+    let t = board.model.testing.task("BP-1", "ready").with(.Dict(more))
+    let squash = board.model.testing.merge("squash")
+    let rebase = board.model.testing.merge("rebase")
+    assert confirm_text(Action.Accept, t, squash) == "Accept and squash-merge?"
+    assert !confirm_risky(Action.Accept, t, squash)
+    assert confirm_text(Action.Drop, t, rebase) == "Drop it and close PR #7?"
+    assert confirm_risky(Action.Drop, t, rebase) // a drop is always red
+    let nothing = board.model.testing.task_with("BP-1", "ready",
+        r#"{"why": "Nothing to merge (no commits)", "nothing_to_merge": true}"#)
+    assert confirm_text(Action.Accept, nothing, rebase) == "Accept and clean up?"
+    assert !confirm_risky(Action.Accept, nothing, rebase) // nothing to review
+    let fin = board.model.testing.task("BP-1", "finished")
+    assert !confirm_risky(Action.Close, fin, rebase)
+}
+
+test "an accept names its risks worst first" {
+    let cfg = board.model.testing.merge("rebase")
+    let pr = board.model.testing.task_with("BP-8", "ready", r#"{"pr": "https://x/pull/42"}"#)
+    let t = pr.clone().with(board.model.testing.json(
+        r#"{"gh": {"checks": "failing"}, "review": {"round": 2, "verdict": "changes"}}"#))
+    assert confirm_risks(Action.Accept, t, cfg) ==
+        [("Checks failing", "Checks failing"), ("Review asks for changes", "Changes asked")]
+    assert confirm_risky(Action.Accept, t, cfg)
+    assert confirm_texts(Action.Accept, t, cfg) == [
+        "Checks failing, review asks for changes. Accept and rebase-merge anyway?",
+        "Checks failing. Accept and rebase-merge anyway?",
+        "Checks failing. Accept anyway?",
+        "Checks failing. Accept?",
+        "Checks failing.",
+    ]
+    let t = pr.clone().with(board.model.testing.json(
+        r#"{"gh": {"checks": "passing"}, "review": {"round": 2, "verdict": "changes"}}"#))
+    assert confirm_text(Action.Accept, t, cfg) == "Review asks for changes. Accept and rebase-merge anyway?"
+    assert confirm_texts(Action.Accept, t, cfg)[4] == "Changes asked."
+    let t = pr.clone().with(board.model.testing.json(
+        r#"{"gh": {"checks": "running"}, "review": {"round": 1, "verdict": "approved"}}"#))
+    assert confirm_text(Action.Accept, t, cfg) == "Checks still running. Accept and rebase-merge anyway?"
+    assert confirm_texts(Action.Accept, t, cfg)[4] == "Checks running."
+    // no verdict: not reviewed, unless the repo has review off
+    let t = pr
+    assert confirm_text(Action.Accept, t, cfg) == "Not reviewed. Accept and rebase-merge anyway?"
+    let off = cfg.with(board.model.testing.json(r#"{"review": false}"#))
+    assert confirm_text(Action.Accept, t, off) == "Accept and rebase-merge?"
+    assert !confirm_risky(Action.Accept, t, off)
+    assert board.model.testing.defaults().review
+}
+
+test "a drop names the agent it stops" {
+    let cfg = board.model.testing.merge("rebase")
+    let t = confirm_worker_block("working").with(board.model.testing.json(
+        r#"{"pr": "https://x/pull/42"}"#))
+    assert confirm_texts(Action.Drop, t, cfg) == [
+        "Its worker is still running. Drop it and close PR #42?",
+        "Worker running. Drop it and close PR #42?",
+        "Worker running. Drop it?",
+        "Worker running. Drop?",
+        "Worker running.",
+    ]
+    for st in ["needs", "triage"] {
+        assert confirm_text(Action.Drop, confirm_worker_block(st), cfg) ==
+            "Its worker is still running. Drop it?"
+    }
+    // stopped on its reviewer: the reviewer is the one a drop stops
+    for st in ["review", "needs", "triage"] {
+        let t = confirm_reviewer_block(st, "Reviewer needs you: a prompt")
+        assert confirm_text(Action.Drop, t, cfg) == "Its reviewer is still running. Drop it?"
+    }
+    // its pane closed: nothing running to name
+    assert confirm_text(Action.Drop, board.model.testing.task("BP-3", "working"), cfg) == "Drop it?"
+    let exited = confirm_reviewer_block("triage", "Reviewer exited without a verdict").with(
+        board.model.testing.json(r#"{"review": {}}"#))
+    assert confirm_text(Action.Drop, exited, cfg) == "Drop it?"
+    for st in ["stopped", "ready", "todo"] {
+        assert confirm_text(Action.Drop, confirm_worker_block(st), cfg) == "Drop it?"
+    }
+    assert first_fit(confirm_texts(Action.Drop, t, cfg), 23) == "Worker running. Drop?"
+    assert first_fit(confirm_texts(Action.Drop, t, cfg), 24) == "Worker running. Drop it?"
+    assert first_fit(confirm_texts(Action.Drop, t, cfg), 15) == "Worker running."
+    assert first_fit(confirm_texts(Action.Drop, t, cfg), 10) == "Worker ru…"
+}

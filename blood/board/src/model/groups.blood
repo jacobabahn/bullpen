@@ -9,22 +9,109 @@ pub struct Group {
 }
 
 /// The groups that have tasks, each sorted by ID; the closed ones only with `closed`.
-pub fn board_groups(tasks: [Task], closed: bool) -> Vec<Group> { bp.todo("board.model.board_groups") }
+pub fn board_groups(tasks: [Task], closed: bool) -> Vec<Group> {
+    let out: Vec<Group> = []
+    for gi in 0..bp.words.BOARD_GROUPS.len() {
+        let heading = bp.words.BOARD_GROUPS[gi].0
+        if !closed && heading == "Closed" { continue }
+        let ts: Vec<u64> = []
+        for i in 0..tasks.len() {
+            if group_status_in(bp.words.BOARD_GROUPS[gi].1, tasks[i].status) { ts.push(i) }
+        }
+        ts.sort_by { a, b => Task.num(tasks[a]).cmp(Task.num(tasks[b])) }
+        if !ts.is_empty() { out.push(Group { heading: "$heading", tasks: ts }) }
+    }
+    out
+}
 
 /// The groups this board shows: board_groups without the tasks it hides.
-pub fn shown_groups(tasks: [Task], cfg: Config, me: Option<str>, closed: bool) -> Vec<Group> { bp.todo("board.model.shown_groups") }
+pub fn shown_groups(tasks: [Task], cfg: Config, me: Option<str>, closed: bool) -> Vec<Group> {
+    let out: Vec<Group> = []
+    for g in board_groups(tasks, closed) {
+        let kept: Vec<u64> = []
+        for i in 0..g.tasks.len() {
+            let idx = g.tasks[i]
+            if !cfg.hides(tasks[idx], me) { kept.push(idx) }
+        }
+        if !kept.is_empty() { out.push(Group { heading: "${g.heading}", tasks: kept }) }
+    }
+    out
+}
 
 /// How many tasks the board hides, by coordinator in the config's order: those it
 /// would show with the others' tasks on (closed ones only with `closed`).
-pub fn hidden(tasks: [Task], cfg: Config, me: Option<str>, closed: bool) -> Vec<(str, u64)> { bp.todo("board.model.hidden") }
+pub fn hidden(tasks: [Task], cfg: Config, me: Option<str>, closed: bool) -> Vec<(str, u64)> {
+    let hid: Vec<u64> = []
+    for g in board_groups(tasks, closed) {
+        for i in 0..g.tasks.len() {
+            let idx = g.tasks[i]
+            if cfg.hides(tasks[idx], me) { hid.push(idx) }
+        }
+    }
+    let out: Vec<(str, u64)> = []
+    for ci in 0..cfg.coordinators.len() {
+        let c = cfg.coordinators[ci]
+        let n: u64 = 0
+        for hi in 0..hid.len() {
+            let t = tasks[hid[hi]]
+            if t.coordinator is .Some(owner) && owner == c { n += 1 }
+        }
+        if n > 0 { out.push(("$c", n)) }
+    }
+    out
+}
 
 /// What a board with nothing to show says instead, the first line bold: that there
 /// are no tasks yet, or what the tasks it has are hidden behind (`o`, `f`).
-pub fn empty_board(tasks: [Task], cfg: Config, me: Option<str>, closed: bool) -> Vec<str> { bp.todo("board.model.empty_board") }
+pub fn empty_board(tasks: [Task], cfg: Config, me: Option<str>, closed: bool) -> Vec<str> {
+    if tasks.is_empty() {
+        let lines: Vec<str> = ["No tasks yet.", "Tell the coordinator what you want done."]
+        return lines
+    }
+    let hid = hidden(tasks, cfg, me, closed)
+    let out: Vec<str> = []
+    if hid.is_empty() { out.push("Nothing open.") } else { out.push("Nothing of yours open.") }
+    let n: u64 = 0
+    for i in 0..hid.len() { n += hid[i].1 }
+    if hid.len() == 1 {
+        out.push("o shows $n of ${hid[0].0}'s.")
+    } else if hid.len() > 1 {
+        out.push("o shows $n of other coordinators'.")
+    }
+    let shut: u64 = 0
+    for i in 0..tasks.len() {
+        if tasks[i].closed() && !cfg.hides(tasks[i], me) { shut += 1 }
+    }
+    if !closed && shut > 0 { out.push("f shows $shut closed.") }
+    out
+}
 
 /// The header's note of what's hidden: "+4 in c2 · o shows", "" when nothing is.
 /// Without `key` (on a crowded top line) it's "+4 in c2".
-pub fn hidden_hint(hidden: [(str, u64)], key: bool) -> str { bp.todo("board.model.hidden_hint") }
+pub fn hidden_hint(hidden: [(str, u64)], key: bool) -> str {
+    if hidden.is_empty() { return "" }
+    let n: u64 = 0
+    let who: str = ""
+    for i in 0..hidden.len() {
+        n += hidden[i].1
+        if i > 0 { who.push(", ") }
+        who.push(hidden[i].0)
+    }
+    let tail = if key { " · o shows" } else { "" }
+    "+$n in $who$tail"
+}
 
 /// A task's title as the board shows it: another coordinator's starts with its ID.
-pub fn shown_title(t: Task, cfg: Config, me: Option<str>) -> str { bp.todo("board.model.shown_title") }
+pub fn shown_title(t: Task, cfg: Config, me: Option<str>) -> str {
+    if t.coordinator is .Some(c) {
+        if cfg.theirs(t, me) { return "${c} · ${t.title}" }
+    }
+    "${t.title}"
+}
+
+priv fn group_status_in(statuses: [str], status: str) -> bool {
+    for s in statuses {
+        if s == status { return true }
+    }
+    false
+}
