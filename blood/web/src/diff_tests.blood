@@ -1,0 +1,118 @@
+/// Tests of reading a change the page's drawers show.
+namespace web.diff
+
+priv fn sample_diff() -> str {
+    let s: str = ""
+    s.push("diff --git a/src/a.rs b/src/a.rs\n")
+    s.push("index 1111..2222 100644\n")
+    s.push("--- a/src/a.rs\n")
+    s.push("+++ b/src/a.rs\n")
+    s.push("@@ -1,3 +1,4 @@ fn main() {\n")
+    s.push(" one\n")
+    s.push("-two\n")
+    s.push("+deux\n")
+    s.push("+trois\n")
+    s.push("\\ No newline at end of file\n")
+    s.push("\n")
+    s.push("Uncommitted (not in any commit yet):\n")
+    s.push("\n")
+    s.push("diff --git a/b.txt b/b.txt\n")
+    s.push("--- a/b.txt\n")
+    s.push("+++ b/b.txt\n")
+    s.push("@@ -1 +1 @@\n")
+    s.push("-<script>\n")
+    s.push("+x\n")
+    s.push("diff --git a/logo.png b/logo.png\n")
+    s.push("Binary files a/logo.png and b/logo.png differ\n")
+    s.push("untracked: notes.md\n")
+    s
+}
+
+priv fn val_at(v: bp.json.Value, key: str) -> bp.json.Value {
+    match bp.json.in_(v, key) {
+        .Some(x) => x.to_owned(),
+        .None => {
+            assert false
+            .Null
+        },
+    }
+}
+
+priv fn str_at(v: bp.json.Value, key: str) -> str {
+    let item = val_at(v, key)
+    match move item {
+        .Str(s) => s,
+        _ => {
+            assert false
+            ""
+        },
+    }
+}
+
+priv fn u64_at(v: bp.json.Value, key: str) -> Option<u64> {
+    let item = val_at(v, key)
+    bp.json.as_u64(item)
+}
+
+priv fn bool_at(v: bp.json.Value, key: str) -> Option<bool> {
+    let item = val_at(v, key)
+    bp.json.as_bool(item)
+}
+
+priv fn list_at(v: bp.json.Value, key: str) -> Vec<bp.json.Value> {
+    let item = val_at(v, key)
+    let out: Vec<bp.json.Value> = []
+    match bp.json.as_list(item) {
+        .Some(xs) => {
+            for i in 0..xs.len() { out.push(xs[i].clone()) }
+        },
+        .None => assert false,
+    }
+    out
+}
+
+test "a change is its files and their hunks" {
+    let v = parse(sample_diff())
+    let files = list_at(v, "files")
+    let paths: Vec<str> = []
+    for i in 0..files.len() { paths.push(str_at(files[i], "path")) }
+    assert paths.len() == 4
+    assert paths[0] == "src/a.rs" && paths[1] == "b.txt" && paths[2] == "logo.png" && paths[3] == "notes.md"
+    let a = files[0].clone()
+    assert (u64_at(a, "added"), u64_at(a, "removed"), bool_at(a, "uncommitted")) ==
+        (.Some(2), .Some(1), .Some(false))
+    let a_hunks = list_at(a, "hunks")
+    let first = a_hunks[0].clone()
+    assert str_at(first, "at") == "@@ -1,3 +1,4 @@ fn main() {"
+    assert val_at(first, "lines") ==
+        bp.json.of_strs([" one", "-two", "+deux", "+trois", "\\ No newline at end of file"])
+    let f1 = files[1].clone()
+    assert bool_at(f1, "uncommitted") == .Some(true)
+    let f1_hunks = list_at(f1, "hunks")
+    // text, for the page to set as text
+    assert val_at(f1_hunks[0].clone(), "lines") == bp.json.of_strs(["-<script>", "+x"])
+    let f2 = files[2].clone()
+    assert bool_at(f2, "binary") == .Some(true)
+    let f3 = files[3].clone()
+    assert (bool_at(f3, "untracked"), list_at(f3, "hunks").len()) == (.Some(true), 0u64)
+    assert (str_at(v, "note"), bool_at(v, "cut")) == ("", .Some(false))
+}
+
+test "no change is a note" {
+    let v = parse("BP-3 has no changes against origin/main.\n")
+    assert val_at(v, "files") == .List([])
+    assert str_at(v, "note") == "BP-3 has no changes against origin/main."
+}
+
+test "a long change is cut" {
+    let text: str = "diff --git a/x b/x\n@@ -1 +1 @@\n"
+    for _ in 0..(MOST + 5) { text.push("+line\n") }
+    let v = parse(text)
+    let files = list_at(v, "files")
+    let f0 = files[0].clone()
+    let hunks = list_at(f0, "hunks")
+    let lines = list_at(hunks[0].clone(), "lines")
+    assert lines.len() == MOST
+    assert val_at(f0, "added") == .Int((MOST + 5).to_i64()) // counted whole
+    assert val_at(v, "cut") == .Bool(true)
+}
