@@ -99,30 +99,11 @@ pub layer Runs.Live: Runs {
 
 /// Run `bullpen ARGS` in the folder (blocking): what it said.
 pub fn run(cwd: str, args: [str]) -> Said needs { web.Web } {
-    let cmd: std.sys.Command = std.sys.command(web.bullpen())
-    std.sys.in_dir(mut cmd, cwd)
-    for a in args { std.sys.arg(mut cmd, a.clone()) }
-    let envp: Vec<str> = []
-    for e in std.sys.EnvMap.entries_bytes(bp.child_env()) {
-        let k: str = e.key.to_str() ?? { continue }
-        let v: str = e.value.to_str() ?? { continue }
-        if k == "BULLPEN_STATE" || k == "REX_BLOCK" { continue }
-        envp.push("$k=$v")
-    }
-    envp.push("BULLPEN_STATE=${web.state()}")
-    cmd.env = .Some(envp)
-    match (try std.sys.Process.run_status(cmd)) {
-        .Ok(o) => {
-            let (ok, maybe) = match o.status {
-                .Code { code } => (code == 0, code > 2),
-                .Signal { .. } | .Unknown => (false, true),
-            }
-            let s = said(ok, o.stdout, o.stderr)
-            s.maybe = maybe
-            s
-        },
-        .Err(e) => said(false, "", "couldn't run bullpen: ${bp.io_text(e)}"),
-    }
+    let r = try { web.ran(cwd, args)? } catch { e => return said(false, "", "couldn't run bullpen: ${bp.io_text(e)}") }
+    let s = said(r.code == .Some(0), r.out, r.err)
+    // 1 and 2 are failures from before it typed (cli/src/typing.blood)
+    s.maybe = !(r.code is .Some(c) && c >= 0 && c <= 2)
+    s
 }
 
 /// The task (or coordinator) is taken for this action until `web.act.Runs.free(key)`;
@@ -138,7 +119,7 @@ pub fn claim(key: str, action: str) needs { web.Web } fails { bp.Fail } {
 /// server took it.
 pub fn name() -> str needs { web.Web } {
     let n = Runs.next()
-    "${server()}.$n"
+    "${web.resume.server()}.$n"
 }
 
 /// Keep that a slow action (its `name`) ended, for the streams.
@@ -470,9 +451,9 @@ pub fn command(action: str, w: Whose, body: [bp.json.Field]) -> Vec<str> fails {
             ["reply", id.clone(), "--", t]
         },
         ("answer", c) => {
-            let key = rust_lower(bp.json.s(body, "key"))
+            let key = lower(bp.json.s(body, "key"))
             let prompt = bp.json.s(body, "prompt")
-            if !is_key(key) { fail bp.said("${debug_str(key)} isn't a prompt's option") }
+            if !is_key(key) { fail bp.said("${bp.rs.debug(key)} isn't a prompt's option") }
             if prompt.is_empty() || !all_hex(prompt) {
                 fail bp.said("an answer needs the prompt's id (from the prompt it answers)")
             }
@@ -592,7 +573,7 @@ pub fn is_key(k: str) -> bool {
     true
 }
 
-priv fn all_hex(s: str) -> bool {
+pub fn all_hex(s: str) -> bool {
     if s.is_empty() { return false }
     for i in 0..s.len() {
         if !std.text.is_ascii_hexdigit(s.byte(i)) { return false }
@@ -607,7 +588,7 @@ priv fn u64_option_at(body: [bp.json.Field], key: str) -> Option<u64> {
     }
 }
 
-priv fn u64_at(body: [bp.json.Field], key: str) -> u64 {
+pub fn u64_at(body: [bp.json.Field], key: str) -> u64 {
     match u64_option_at(body, key) {
         .Some(n) => n,
         .None => 0,
@@ -642,20 +623,8 @@ priv fn id_of(key: str) -> view str from { key } {
     key
 }
 
-priv fn server() -> str needs { web.Web } {
-    if bp.Mem.get("web.resume.server") is .Some(.Str(v)) { return v }
-    let wall = std.sys.Clock.wall().ns
-    let ns: u64 = if wall < 0 { 0 } else { wall.to_u64() }
-    let out: str = ""
-    out.push_hex_u64(ns, 0)
-    out.push("-")
-    out.push_hex_u64(std.sys.Process.pid().to_u64(), 0)
-    let _ = bp.Mem.swap("web.resume.server", .Some(.Str(out.clone())))
-    out
-}
-
 /// Rust's `str::to_lowercase`: full Unicode mapping, where U+0130 is two scalars.
-priv fn rust_lower(s: str) -> str {
+pub fn lower(s: str) -> str {
     if !s.contains("\u{130}") { return std.text.lower(s) }
     let out: str = ""
     let i: u64 = 0
@@ -668,40 +637,5 @@ priv fn rust_lower(s: str) -> str {
         }
         i += d.len
     }
-    out
-}
-
-priv fn debug_str(s: str) -> str {
-    let out: str = "\""
-    let i: u64 = 0
-    while i < s.len() {
-        let b = s.byte(i)
-        if b < 0x80 {
-            if b == '"' { out.push("\\\"") }
-            else if b == '\\' { out.push("\\\\") }
-            else if b == '\n' { out.push("\\n") }
-            else if b == '\r' { out.push("\\r") }
-            else if b == '\t' { out.push("\\t") }
-            else if b < ' ' || b == 0x7f {
-                out.push("\\u{")
-                out.push_hex_u64(b.to_u64(), 0)
-                out.push("}")
-            } else {
-                out.push(s[i..i + 1])
-            }
-            i += 1
-        } else {
-            let d = std.text.decode_char(s, i)
-            if d.c >= 0x80 && d.c <= 0x9f {
-                out.push("\\u{")
-                out.push_hex_u64(d.c.to_u64(), 0)
-                out.push("}")
-            } else {
-                out.push(s[i..i + d.len])
-            }
-            i += d.len
-        }
-    }
-    out.push("\"")
     out
 }

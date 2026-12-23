@@ -60,7 +60,7 @@ priv fn claim_failure(r: Result<(), bp.Fail>) -> str {
 }
 
 test "whose is a task or a coordinator in a repo the snapshot has" {
-    provide { web.Web } {
+    provide { web.Testing } {
         web.started("/state", "bullpen")
         let t = task()
         let c = coordinator()
@@ -74,7 +74,7 @@ test "whose is a task or a coordinator in a repo the snapshot has" {
 }
 
 test "each action runs the boards command" {
-    provide { web.Web } {
+    provide { web.Testing } {
         web.started("/state", "bullpen")
         let t = task()
         let c = coordinator()
@@ -115,7 +115,7 @@ test "each action runs the boards command" {
 }
 
 test "several options are answered as their keys joined by commas each once" {
-    provide { web.Web } {
+    provide { web.Testing } {
         web.started("/state", "bullpen")
         let t = task()
         let c = coordinator()
@@ -131,7 +131,7 @@ test "several options are answered as their keys joined by commas each once" {
 }
 
 test "a wrong request runs nothing" {
-    provide { web.Web } {
+    provide { web.Testing } {
         web.started("/state", "bullpen")
         let t = task()
         let c = coordinator()
@@ -161,7 +161,7 @@ test "a wrong request runs nothing" {
 }
 
 test "a handoff hands a coordinator to the agent named or back fresh and cold as asked" {
-    provide { web.Web } {
+    provide { web.Testing } {
         web.started("/state", "bullpen")
         let t = task()
         let c = coordinator()
@@ -182,7 +182,7 @@ test "a handoff hands a coordinator to the agent named or back fresh and cold as
 }
 
 test "up starts a listed coordinator or the first of a repository with none" {
-    provide { web.Web } {
+    provide { web.Testing } {
         web.started("/state", "bullpen")
         let snap = body(r#"{"repos": [{
             "name": "proj", "root": "/src/proj",
@@ -227,7 +227,7 @@ test "what a command said is its first line or its errors last" {
 }
 
 test "a task is acted on once at a time" {
-    provide { web.Web } {
+    provide { web.Testing } {
         web.started("/state", "bullpen")
         assert (try claim("proj/BP-1", "accept")) is .Ok(_)
         assert claim_failure(try claim("proj/BP-1", "drop"))
@@ -244,7 +244,7 @@ priv fn end_action(id: str) needs { web.Web } {
 }
 
 test "a stream hears each ended action once" {
-    provide { web.Web } {
+    provide { web.Testing } {
         web.started("/state", "bullpen")
         end_action("BP-1")
         let ended = Runs.ended()
@@ -296,7 +296,7 @@ test "keep and drop on a backlog item are laters" {
 }
 
 test "a run is the program with the state set and input from nowhere" {
-    provide { web.Web } {
+    provide { web.Testing } {
         let env = bp.testenv.new()?
         defer bp.testenv.close(move env)
         let state = "${env.dir}/state"

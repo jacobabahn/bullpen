@@ -12,17 +12,213 @@ namespace web.chief
 
 pub const LOG_PAGE: u64 = 50
 
-pub fn folder(snapshot: [bp.json.Field]) -> Option<str> { bp.todo("chief.folder") }
+pub fn folder(snapshot: [bp.json.Field]) -> Option<str> {
+    match bp.json.at(snapshot, "chief") {
+        .Some(.Dict(chief)) => match bp.json.at(chief, "folder") {
+            .Some(.Str(f)) => .Some(f.clone()),
+            _ => .None,
+        },
+        _ => .None,
+    }
+}
 
-pub fn whose(snapshot: [bp.json.Field], state: str) -> web.act.Whose needs { web.Web } { bp.todo("chief.whose") }
+pub fn whose(snapshot: [bp.json.Field], state: str) -> web.act.Whose needs { web.Web } {
+    let root = state.clone()
+    match folder(snapshot) {
+        .Some(f) => {
+            let is_dir = match (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(f))) {
+                .Ok(st) => st.kind is .Dir,
+                .Err(_) => false,
+            }
+            if is_dir { root = f }
+        },
+        .None => (),
+    }
+    web.act.Whose { repo: "", id: "chief", root, coordinator: .None }
+}
 
-pub fn command(action: str, body: [bp.json.Field]) -> Vec<str> fails { bp.Fail } { bp.todo("chief.command") }
+pub fn command(action: str, body: [bp.json.Field]) -> Vec<str> fails { bp.Fail } {
+    match action {
+        "tell" | "now" => {
+            let text = web.act.one_line(bp.json.s(body, "text"))
+            if text.is_empty() { fail bp.said("say what? there's nothing to send") }
+            let v: Vec<str> = ["chief", "tell"]
+            if action == "now" || bp.json.flag(body, "now") {
+                let others = web.act.u64_at(body, "others")
+                v.push("--now")
+                v.push("--others")
+                v.push("$others")
+            }
+            if action == "now" { v.push("--queued") }
+            v.push("--")
+            v.push(text)
+            v
+        },
+        "answer" => {
+            let key = web.act.lower(bp.json.s(body, "key"))
+            let prompt = bp.json.s(body, "prompt")
+            if !web.act.is_key(key) { fail bp.said("${bp.rs.debug(key)} isn't a prompt's option") }
+            if prompt.is_empty() || !web.act.all_hex(prompt) {
+                fail bp.said("an answer needs the prompt's id (from the prompt it answers)")
+            }
+            ["answer", "--chief", "--prompt", prompt.to_owned(), key]
+        },
+        "start" => ["chief", "up"],
+        "hold" => ["chief", "hold"],
+        "release" => ["chief", "hold", "--release"],
+        a => fail bp.said("$a isn't something the page does to the chief"),
+    }
+}
 
-pub fn answer(ask: str, said: str) -> Vec<str> fails { bp.Fail } { bp.todo("chief.answer") }
+pub fn answer(ask: str, said: str) -> Vec<str> fails { bp.Fail } {
+    let is_ask = ask.len() > 1 && ask.starts_with("A") && digits_from(ask, 1)
+    if !is_ask { fail bp.said("${bp.rs.debug(ask)} isn't one of the chief's asks, like A3") }
+    match said {
+        "yes" | "no" => ["chief", said.clone(), ask.clone()],
+        w => fail bp.said("an ask is answered yes or no, not ${bp.rs.debug(w)}"),
+    }
+}
 
-pub fn log_page(folder: str, before: Option<u64>) -> bp.json.Value needs { web.Web } { bp.todo("chief.log_page") }
+pub fn log_page(folder: str, before: Option<u64>) -> bp.json.Value needs { web.Web } {
+    let path = std.path.join(folder, "log.jsonl")
+    let (lines, more) = last_lines(path, before, LOG_PAGE)
+    let entries: Vec<bp.json.Value> = []
+    for item in move lines {
+        let (at, line) = item
+        match move (try bp.json.parse(line)) {
+            .Ok(.Dict(o)) => {
+                bp.json.set(mut o, "at", .Int(at.to_i64()))
+                entries.push(.Dict(o))
+            },
+            _ => (),
+        }
+    }
+    entries.reverse()
+    .Dict([
+        bp.json.of("entries", .List(entries)),
+        bp.json.of("more", .Bool(more)),
+    ])
+}
 
-pub fn waiting(snapshot: [bp.json.Field]) -> Option<bp.json.Value> needs { web.Web } { bp.todo("chief.waiting") }
+priv fn last_lines(path: str, before: Option<u64>, n: u64) -> (Vec<(u64, str)>, bool) needs { web.Web } {
+    let fd: std.os.Fd = match (try std.sys.Fs.open(path, std.sys.OpenHow.Read)) {
+        .Ok(f) => f,
+        .Err(_) => return (Vec.new(), false),
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let size: u64 = match (try std.sys.Fs.size(fd)) {
+        .Ok(s) => s,
+        .Err(_) => 0,
+    }
+    let max_before: u64 = match before {
+        .Some(b) => b,
+        .None => std.u64.MAX,
+    }
+    let start = std.num.min(max_before, size)
+    let buf = std.bytes.Bytes.new()
+    while start > 0 && count_newlines(buf.view_of()) <= n {
+        let from = std.u64.saturating_sub(start, BLOCK)
+        let want = start - from
+        let block = std.bytes.Bytes.with_capacity(want)
+        let got: u64 = match (try std.sys.Fs.read_at(fd, from, want, mut block)) {
+            .Ok(g) => g,
+            .Err(_) => return (Vec.new(), false),
+        }
+        if got != want { return (Vec.new(), false) }
+        let next = std.bytes.Bytes.with_capacity(want + buf.len())
+        next.push_bytes(block.view_of())
+        next.push_bytes(buf.view_of())
+        buf = next
+        start = from
+    }
+    let lines: Vec<(u64, str)> = []
+    let bytes = buf.view_of()
+    let at = start
+    let piece_start: u64 = 0
+    let index: u64 = 0
+    while piece_start < bytes.len() {
+        let nl = find_newline(bytes, piece_start)
+        let piece_end: u64 = if nl < bytes.len() { nl + 1 } else { bytes.len() }
+        let piece = bytes[piece_start..piece_end]
+        let cut = index == 0 && start > 0
+        let ended = piece.len() > 0 && piece[piece.len() - 1] == '\n'
+        let decoded: str = std.text.from_utf8_lossy(piece)
+        let t: view str = bp.rs.trim(decoded)
+        if !cut && ended && !t.is_empty() { lines.push((at, t.to_owned())) }
+        at += piece.len()
+        piece_start = piece_end
+        index += 1
+    }
+    let more = start > 0 || lines.len() > n
+    let skip = std.u64.saturating_sub(lines.len(), n)
+    lines.drop_front(skip)
+    (lines, more)
+}
+
+const BLOCK: u64 = 16 * 1024
+
+priv fn count_newlines(bytes: [u8]) -> u64 {
+    let count: u64 = 0
+    for b in bytes {
+        if b == '\n' { count += 1 }
+    }
+    count
+}
+
+priv fn find_newline(bytes: [u8], from: u64) -> u64 {
+    let i = from
+    while i < bytes.len() {
+        if bytes[i] == '\n' { return i }
+        i += 1
+    }
+    bytes.len()
+}
+
+pub fn waiting(snapshot: [bp.json.Field]) -> Option<bp.json.Value> needs { web.Web } {
+    let dir = match folder(snapshot) {
+        .Some(d) => d,
+        .None => return .Some(.List([])),
+    }
+    let asks: u64 = match bp.json.at(snapshot, "chief") {
+        .Some(.Dict(chief)) => match bp.json.at(chief, "asks") {
+            .Some(v) => bp.json.as_u64(v) ?? 0,
+            .None => 0,
+        },
+        _ => 0,
+    }
+    if asks == 0 { return .Some(.List([])) }
+    let said = web.act.run(dir, ["chief", "asks", "--json"])
+    if !said.ok { return .None }
+    let parsed = match (try bp.json.parse(said.out)) {
+        .Ok(v) => v,
+        .Err(_) => return .None,
+    }
+    let items = match move parsed {
+        .List(xs) => xs,
+        _ => return .None,
+    }
+    let out: Vec<bp.json.Value> = []
+    for a in move items {
+        let keep = match a {
+            .Dict(o) => match bp.json.at(o, "answer") {
+                .Some(.Null) | .None => true,
+                _ => false,
+            },
+            _ => true,
+        }
+        if keep { out.push(a) }
+    }
+    .Some(.List(out))
+}
+
+priv fn digits_from(s: str, from: u64) -> bool {
+    let i = from
+    while i < s.len() {
+        if !std.text.is_ascii_digit(s.byte(i)) { return false }
+        i += 1
+    }
+    true
+}
 
 /// What the `chief-log` poll reads: `{size, page}`, the newest page of its log again only when the
 /// snapshot says the log's size is another than `was` has it (None: it's the same).
