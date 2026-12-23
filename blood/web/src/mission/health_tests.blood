@@ -1,0 +1,123 @@
+namespace web.mission.health
+
+priv fn val_at(v: bp.json.Value, key: str) -> bp.json.Value {
+    match bp.json.in_(v, key) {
+        .Some(x) => x.to_owned(),
+        .None => .Null,
+    }
+}
+
+priv fn idx(v: bp.json.Value, i: u64) -> bp.json.Value {
+    match v {
+        .List(items) => if i < items.len() { items[i].clone() } else { .Null },
+        _ => .Null,
+    }
+}
+
+priv fn lines_of(p: bp.json.Value) -> Vec<(str, str, str)> {
+    let out: Vec<(str, str, str)> = []
+    match val_at(p, "lines") {
+        .List(items) => {
+            for i in 0..items.len() {
+                let l = items[i].clone()
+                let level: str = match l {
+                    .Dict(o) => bp.json.s(o, "level").to_owned(),
+                    _ => "",
+                }
+                out.push((level, bp.json.str_at(l, "id").to_owned(), bp.json.str_at(l, "text").to_owned()))
+            }
+        },
+        _ => (),
+    }
+    out
+}
+
+priv fn at(text: str) -> bp.timeutil.Stamp needs { bp.Sys } {
+    bp.timeutil.parse(text) ?? { assert false; bp.timeutil.now() }
+}
+
+test "whats wrong is a line each the worst first" {
+    provide { bp.Testing } {
+        let snapshot = web.object(r#"{
+  "repos": [{
+    "name": "tally",
+    "broken": ["BP-9.json"],
+    "coordinators": [{"id": "c1", "word": "blocked"}, {"id": "c2", "word": "gone"}, {"id": "c3", "word": "idle"}],
+    "running": {"now": 2, "max": 2, "queued": 1},
+    "tasks": [
+      {"group": "active", "task": {"id": "BP-1", "status": "triage"}},
+      {"group": "active", "task": {"id": "BP-2", "status": "working",
+        "stuck": {"who": "worker", "since": "2026-11-12T14:35:00-06:00"}}},
+      {"group": "needs", "task": {"id": "BP-3", "status": "needs", "stop": {"by": "reviewer", "kind": "exited"}}},
+      {"group": "needs", "task": {"id": "BP-4", "status": "stopped", "stop": {"by": "worker", "kind": "pane_gone"}}},
+      {"group": "needs", "task": {"id": "BP-5", "status": "stopped", "stop": {"by": "worker", "kind": "failed"}}},
+      {"group": "done", "task": {"id": "BP-6", "status": "triage"}}
+    ]
+  }]
+}"#)
+        let doctor = web.mission.doctor.Run {
+            lines: [
+                .Dict([
+                    bp.json.of("level", .Str("fail")),
+                    bp.json.of("kind", .Str("doctor")),
+                    bp.json.of("repo", .Null),
+                    bp.json.of("id", .Null),
+                    bp.json.of("text", .Str("watcher: not running")),
+                ]),
+            ],
+            at: .Some("2026-11-12T14:50:00-06:00"),
+        }
+        let p = panel(snapshot, doctor, at("2026-11-12T15:00:00-06:00"))
+        let lines = lines_of(p)
+        assert lines == [
+            ("fail", "", "1 task file doesn't parse"),
+            ("fail", "c2", "c2 is gone"),
+            ("fail", "BP-4", "BP-4's worker is gone"),
+            ("fail", "", "watcher: not running"),
+            ("warn", "c1", "c1 is blocked at a prompt"),
+            ("warn", "", "2 of 2 running, 1 queued"),
+            ("warn", "BP-1", "BP-1 waits on its coordinator"),
+            ("warn", "BP-2", "BP-2's worker has shown no progress for 25 min"),
+            ("warn", "BP-3", "BP-3's reviewer stopped without a verdict"),
+        ]
+        assert val_at(idx(val_at(p, "lines"), 0), "repo") == .Str("tally")
+        assert val_at(p, "doctor") == .Dict([
+            bp.json.of("at", .Str("2026-11-12T14:50:00-06:00")),
+            bp.json.of("running", .Bool(false)),
+            bp.json.of("error", .Null),
+        ])
+    }
+}
+
+test "with nothing wrong there are no lines" {
+    provide { bp.Testing } {
+        let snapshot = web.object(r#"{"repos": [{"name": "tally", "tasks": []}]}"#)
+        let p = panel(snapshot, web.mission.doctor.Run {}, bp.timeutil.now())
+        assert val_at(p, "lines") == .List([])
+    }
+}
+
+test "a chief whose wait for news wouldnt start has a line" {
+    provide { bp.Testing } {
+        let at = bp.timeutil.now()
+        let off = [
+            bp.json.of("repos", .List([])),
+            bp.json.of("chief", .Dict([bp.json.of("no_wait", .Bool(false))])),
+        ]
+        let on = [
+            bp.json.of("repos", .List([])),
+            bp.json.of("chief", .Dict([bp.json.of("no_wait", .Bool(true))])),
+        ]
+        assert val_at(panel(off, web.mission.doctor.Run {}, at), "lines") == .List([])
+        let lines = val_at(panel(on, web.mission.doctor.Run {}, at), "lines")
+        assert lines == .List([
+            .Dict([
+                bp.json.of("level", .Str("warn")),
+                bp.json.of("kind", .Str("chief-news")),
+                bp.json.of("repo", .Null),
+                bp.json.of("id", .Null),
+                bp.json.of("text", .Str(NO_WAIT)),
+            ]),
+        ])
+    }
+}

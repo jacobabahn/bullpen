@@ -10,6 +10,112 @@
 /// line, an Antigravity chief whose wait for news wouldn't start (`no_wait`), has neither.
 namespace web.mission.health
 
-pub fn panel(snapshot: [bp.json.Field], doctor: web.mission.doctor.Run, at: bp.timeutil.Stamp) -> bp.json.Value needs { bp.Sys } {
-    bp.todo("mission.health.panel")
+priv const NO_WAIT: str = "the chief's wait for news wouldn't start, so its news is typed into its pane: see its pane"
+
+pub fn panel(
+    snapshot: [bp.json.Field], doctor: web.mission.doctor.Run, at: bp.timeutil.Stamp,
+) -> bp.json.Value needs { bp.Sys } {
+    let lines: Vec<bp.json.Value> = []
+    for r in web.dicts(snapshot, "repos") { repo(r, at, mut lines) }
+    if bp.json.flag(bp.json.obj(snapshot, "chief"), "no_wait") {
+        lines.push(line("warn", "chief-news", .Null, .None, NO_WAIT))
+    }
+    for l in doctor.lines { lines.push(l.clone()) }
+    lines.sort_by_key { l => bp.json.str_at(l, "level") != "fail" }
+    let doctor_value: bp.json.Value = .Dict([
+        bp.json.of("at", bp.json.opt(doctor.at)),
+        bp.json.of("running", .Bool(doctor.running)),
+        bp.json.of("error", bp.json.opt(doctor.error)),
+    ])
+    .Dict([
+        bp.json.of("lines", .List(lines)),
+        bp.json.of("doctor", doctor_value),
+    ])
+}
+
+priv fn line(level: str, kind: str, repo: bp.json.Value, id: Option<str>, text: str) -> bp.json.Value {
+    let id_json: bp.json.Value = match id {
+        .Some(v) => .Str(v.clone()),
+        .None => .Null,
+    }
+    .Dict([
+        bp.json.of("level", bp.json.text(level)),
+        bp.json.of("kind", bp.json.text(kind)),
+        bp.json.of("repo", repo.clone()),
+        bp.json.of("id", id_json),
+        bp.json.of("text", bp.json.text(text)),
+    ])
+}
+
+priv fn repo(r: [bp.json.Field], at: bp.timeutil.Stamp, mut out: Vec<bp.json.Value>) needs { bp.Sys } {
+    let name = bp.json.cloned(r, "name")
+    let broken: u64 = if bp.json.list(r, "broken") is .Some(items) { items.len() } else { 0 }
+    if broken > 0 {
+        let files: str = if broken == 1 { "task file doesn't" } else { "task files don't" }
+        out.push(line("fail", "broken", name, .None, "$broken $files parse"))
+    }
+    if bp.json.list(r, "coordinators") is .Some(cs) {
+        for c in cs {
+            let id = bp.json.str_at(c, "id")
+            let word = bp.json.str_at(c, "word")
+            if word == "gone" {
+                out.push(line("fail", "gone", name, .Some(id.to_owned()), "$id is gone"))
+            } else if word == "blocked" {
+                out.push(line("warn", "blocked", name, .Some(id.to_owned()), "$id is blocked at a prompt"))
+            }
+        }
+    }
+    let running = bp.json.obj(r, "running")
+    let now = int(bp.json.at(running, "now"))
+    let max = int(bp.json.at(running, "max"))
+    let queued = int(bp.json.at(running, "queued"))
+    if max > 0 && now >= max && queued > 0 {
+        out.push(line("warn", "full", name, .None, "$now of $max running, $queued queued"))
+    }
+    if bp.json.list(r, "tasks") is .Some(tasks) {
+        for t in tasks {
+            if t is .Dict(o) && bp.json.s(o, "group") != "done" {
+                if bp.json.at(o, "task") is .Some(.Dict(task)) {
+                    if stuck(task, at) is .Some((level, kind, text)) {
+                        let id = bp.json.s(task, "id").to_owned()
+                        out.push(line(level, kind, name, .Some(id), text))
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn stuck(t: [bp.json.Field], at: bp.timeutil.Stamp) -> Option<(str, str, str)> needs { bp.Sys } {
+    let id = bp.json.s(t, "id")
+    let stop = bp.json.obj(t, "stop")
+    let st = bp.json.s(t, "status")
+    let stop_kind = bp.json.s(stop, "kind")
+    let ended = stop_kind == "ended" || stop_kind == "exited"
+    if bp.task.is_stopped(st) && bp.json.s(stop, "by") == "reviewer" && ended {
+        return .Some(("warn", "verdict", "$id's reviewer stopped without a verdict"))
+    }
+    if st == "stopped" && bp.json.s(stop, "by") != "reviewer" && (stop_kind == "exited" || stop_kind == "pane_gone") {
+        return .Some(("fail", "agent-gone", "$id's worker is gone"))
+    }
+    if bp.words.is_stuck(t) {
+        let who: str = if bp.json.s(bp.json.obj(t, "stuck"), "who") == "reviewer" { "reviewer" } else { "worker" }
+        let shown = bp.words.stuck_phrase(t, .Some(at))
+        return .Some(("warn", "stuck", "$id's $who has shown $shown"))
+    }
+    if st == "triage" {
+        return .Some(("warn", "triage", "$id waits on its coordinator"))
+    }
+    .None
+}
+
+priv fn int(v: Option<view bp.json.Value>) -> i64 {
+    if v is .Some(x) {
+        match x {
+            .Int(n) => n,
+            _ => 0,
+        }
+    } else {
+        0
+    }
 }
