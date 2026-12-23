@@ -29,36 +29,335 @@ pub fn Score.said(c: Score) -> str {
 }
 
 /// `--score`'s words, `clear,small,low,yes`; else what's wrong, with the lists.
-pub fn parse_score(given: str) -> Result<Score, str> { bp.todo("issues.judge.parse_score") }
+pub fn parse_score(given: str) -> Result<Score, str> {
+    let words: Vec<str> = []
+    for w in std.text.split(given, ",") {
+        words.push(bp.rs.lower(bp.text.strip(w)))
+    }
+    let cl = std.text.join(CLARITY.to_vec(), " or ")
+    let sz = std.text.replace(std.text.join(SIZE.to_vec(), ", "), ", large", " or large")
+    let rk = std.text.join(RISK.to_vec(), " or ")
+    let wo = std.text.replace(std.text.join(WORTH.to_vec(), ", "), ", no", " or no")
+    let lists = "--score is four words, clarity,size,risk,worth: clarity $cl; size $sz; "
+    lists.push("risk $rk; worth (is it worth doing) $wo (`--score clear,small,low,yes`)")
+    if words.len() != 4 {
+        return .Err(lists)
+    }
+    let c = words[0].clone()
+    let z = words[1].clone()
+    let r = words[2].clone()
+    let w = words[3].clone()
+    let fits = (c == "clear" || c == "vague")
+        && (z == "small" || z == "medium" || z == "large")
+        && (r == "low" || r == "high")
+        && (w == "yes" || w == "unsure" || w == "no")
+    if !fits {
+        return .Err(lists)
+    }
+    .Ok(Score { clarity: c, size: z, risk: r, worth: w })
+}
 
 /// Is the score within issues_start (`off`, `small`, `medium`)? Only one worth doing
 /// (`yes`) can be. Trust is asked apart.
-pub fn within(score: Score, start: str) -> bool { bp.todo("issues.judge.within") }
+pub fn within(score: Score, start: str) -> bool {
+    let fits_size: bool = match start {
+        "small" => score.size == "small",
+        "medium" => score.size == "small" || score.size == "medium",
+        _ => return false,
+    }
+    score.worth == "yes" && score.clarity == "clear" && score.risk == "low" && fits_size
+}
 
 /// Why an issue still asks the person, when it does: None when it starts by itself.
 pub fn why_it_asks(score: Score, start: str, trust: cmd.issues.trust.Trust) -> Option<str> {
-    bp.todo("issues.judge.why_it_asks")
+    if start == "off" {
+        return .Some("issues_start is off: every issue asks the person")
+    }
+    if score.worth != "yes" {
+        let think: str = if score.worth == "no" {
+            "doesn't think it's worth doing"
+        } else {
+            "isn't sure it's worth doing"
+        }
+        return .Some("the coordinator $think")
+    }
+    if !within(score, start) {
+        let what: str = if start == "medium" {
+            "clear, small or medium, low-risk"
+        } else {
+            "clear, small, low-risk"
+        }
+        return .Some("issues_start is $start: only $what issues start by themselves")
+    }
+    if !trust.yes { .Some(trust.why.clone()) } else { .None }
 }
 
 /// A judgement's score in words. One judged before the fourth word counts as unsure.
-pub fn score_of(judged: [bp.json.Field]) -> str { bp.todo("issues.judge.score_of") }
+pub fn score_of(judged: [bp.json.Field]) -> str {
+    let sc = bp.json.s(judged, "score")
+    if sc.is_empty() || sc.contains("worth doing") {
+        sc.to_owned()
+    } else {
+        "$sc, worth doing: unsure"
+    }
+}
+
+priv fn issues_start(repo: bp.repo.Repo) -> str {
+    let v = repo.cfg_str("issues_start")
+    if v.is_empty() { return "small" }
+    v.to_owned()
+}
 
 /// `issue N` with --score or --brief-file: record the judgement on the issue's item, and
 /// its brief; start it by itself or ask the person.
 pub fn judge(repo: bp.repo.Repo, n: u32, a: cmd.args.Args) -> u8 needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("issues.judge.judge")
+    let score: Option<Score> = match a.opt("--score") {
+        .Some(given) => match parse_score(given) {
+            .Ok(sc) => .Some(sc),
+            .Err(e) => fail bp.said(e),
+        },
+        .None => .None,
+    }
+    let why: Option<str> = match a.opt("--why") {
+        .Some(w) => {
+            let l = cmd.issues.text.line(w, 200)
+            if l.is_empty() { .None } else { .Some(l) }
+        },
+        .None => .None,
+    }
+    let area: Option<str> = match a.opt("--area") {
+        .Some(w) => {
+            let l = cmd.issues.text.line(w, 200)
+            if l.is_empty() { .None } else { .Some(l) }
+        },
+        .None => .None,
+    }
+    if score.is_none() && (why.is_some() || area.is_some()) {
+        fail bp.said("--why and --area go with --score: `bullpen issue 12 --score clear,small,low,yes --why \"...\"`")
+    }
+    if score.is_some() && why.is_none() {
+        fail bp.said("--score needs --why: one line on what the issue is and why you scored it so")
+    }
+    if score is .Some(sc) && area is .Some(ar) {
+        low_in_a_high_area(repo, sc, ar)?
+    }
+    let brief: Option<str> = match a.opt("--brief-file") {
+        .Some(f) => if f.is_empty() { .None } else { .Some(cmd.backlog.brief_text_of(f)?) },
+        .None => .None,
+    }
+    let slug = cmd.issues.repo.issues_repo(repo)?
+    let issue = cmd.issues.r#view.fetch(repo, slug, n)?
+    let id = item_of(repo, n)?
+    if std.text.eq_ignore_ascii_case(bp.json.s(issue, "state"), "closed") {
+        fail bp.said("#$n is closed on GitHub: there's nothing to judge")
+    }
+    let trust: Option<cmd.issues.trust.Trust> = .None
+    if score.is_some() {
+        trust = .Some(cmd.issues.trust.trusted(repo, slug, issue)?)
+    }
+    let brief_q: Option<str> = match brief {
+        .Some(b) => .Some(with_quote(b, issue)),
+        .None => .None,
+    }
+    let start = issues_start(repo)
+    let judged: Option<Vec<bp.json.Field>> = if score is .Some(sc) && trust is .Some(t) {
+        .Some([
+            bp.json.of("score", .Str(sc.said())),
+            bp.json.of("worth", .Str(sc.worth.clone())),
+            bp.json.of("area", bp.json.opt(area)),
+            bp.json.of("why", bp.json.opt(why)),
+            bp.json.of("trusted", .Bool(t.yes)),
+            bp.json.of("trust", .Str(t.why.clone())),
+            bp.json.of("at", .Str(bp.timeutil.iso_now())),
+        ])
+    } else {
+        .None
+    }
+    let asks: Option<str> = if score is .Some(sc) && trust is .Some(t) {
+        why_it_asks(sc, start, t)
+    } else {
+        .None
+    }
+    let (item, was, by_itself) = bp.backlog.change(repo, { mut b =>
+        let first = b.item(id)?
+        if !bp.backlog.is_open(first) {
+            fail bp.said(cmd.backlog.not_open(first))
+        }
+        let was = bp.json.s(first, "state").to_owned()
+        // kept by an earlier judgement, not the person: a new one can take it back
+        let by_itself = was == "kept" && bp.json.yes(bp.json.obj(first, "judged"), "kept")
+        if brief_q is .Some(text) {
+            let name = cmd.backlog.write_brief(repo, id, text)?
+            let bi = b.index(id)?
+            bp.json.set(mut b.items[bi], "brief", .Str(name))
+        }
+        let bi = b.index(id)?
+        if judged is .Some(j) {
+            let jj: Vec<bp.json.Field> = j.view_of().to_vec()
+            if was == "asks" || by_itself {
+                let kept = asks.is_none()
+                bp.json.set(mut b.items[bi], "state", .Str(if kept { "kept" } else { "asks" }))
+                if kept {
+                    bp.json.set(mut jj, "kept", .Bool(true))
+                }
+            }
+            bp.json.set(mut b.items[bi], "judged", .Dict(jj))
+        }
+        (b.items[bi].clone(), was, by_itself)
+    })?
+    let out: Vec<str> = []
+    if brief_q.is_some() {
+        let brief_name = bp.json.s(item, "brief").to_owned()
+        let path = std.path.join(std.path.join(repo.dir, "briefs"), brief_name)
+        out.push("$id has a brief: $path (the issue quoted at its end)")
+    }
+    if score is .Some(sc) && trust is .Some(t) {
+        out.push("$id: ${sc.said()}; ${t.why}")
+        out.push(outcome(repo, item, was, by_itself, asks, n))
+        if (was == "asks" || by_itself) && asks.is_some() {
+            let why_text: str = if why is .Some(w) { w } else { "" }
+            let asks_text: str = if asks is .Some(ar) { ar } else { "" }
+            tell(repo, item, sc, why_text, asks_text)?
+        }
+    }
+    bp.println(std.text.join(out, "\n"))
+    cmd.issues.decided(repo, id, .Yes)?
+    if by_itself && asks.is_some() {
+        cmd.issues.undecided(repo, id)?
+    }
+    cmd.backlog.pickup.soon(repo)
+    0
 }
 
-pub fn with_quote(brief: str, issue: [bp.json.Field]) -> str { bp.todo("issues.judge.with_quote") }
+priv fn low_in_a_high_area(repo: bp.repo.Repo, score: Score, area: str) -> () needs { bp.Sys } fails { bp.Fail } {
+    if score.risk != "low" {
+        return
+    }
+    let rp: Option<bp.json.Value> = if bp.json.has(repo.cfg, "risk_paths") {
+        .Some(bp.json.cloned(repo.cfg, "risk_paths"))
+    } else {
+        .None
+    }
+    let entries = cmd.risk_paths.entries(rp)
+    let from: u64 = 0
+    for i in 0..area.len() + 1 {
+        if i < area.len() && area.byte(i) != ',' && area.byte(i) != ' ' { continue }
+        let piece: view str = area[from..i]
+        let lo: u64 = 0
+        while lo < piece.len() && piece.byte(lo) == '`' { lo += 1 }
+        let hi: u64 = piece.len()
+        while hi > lo && piece.byte(hi - 1) == '`' { hi -= 1 }
+        let path: str = piece[lo..hi].clone()
+        from = i + 1
+        if path.is_empty() { continue }
+        if cmd.risk_paths.area_of(entries, path) is .Some(at) {
+            let e = entries[at]
+            if e.level == "high" {
+                let line = "$path is in one of this repository's high-risk areas (${e.pattern}: ${e.why}), "
+                line.push("so its risk is high, not low")
+                fail bp.said(line)
+            }
+        }
+    }
+}
+
+/// The item of issue n, which must be on the backlog.
+priv fn item_of(repo: bp.repo.Repo, n: u32) -> str needs { bp.Sys } fails { bp.Fail } {
+    let seen = cmd.issues.store.load(repo)?
+    let key = "$n"
+    if bp.json.at(seen, key) is .Some(v) {
+        let id = cmd.issues.store.item_of(v)
+        if !id.is_empty() { return id.to_owned() }
+    }
+    fail bp.said("#$n isn't on the backlog: `bullpen issues --now` reads the open issues")
+}
+
+priv fn outcome(
+    repo: bp.repo.Repo,
+    item: [bp.json.Field],
+    was: str,
+    by_itself: bool,
+    asks: Option<str>,
+    n: u32,
+) -> str {
+    let id = bp.json.s(item, "id")
+    if was != "asks" && !by_itself {
+        return "$id is on the list already: the person said yes"
+    }
+    if asks is .Some(why) {
+        let what: str = if by_itself {
+            "is off the list and asks the person again"
+        } else {
+            "still asks the person"
+        }
+        let line = "$id $what ($why): tell them in a line, with its score and why, "
+        line.push("and ask whether they want it")
+        return line
+    }
+    let brief: str = if bp.json.yes(item, "brief") {
+        ""
+    } else {
+        ". It needs a brief before it can start: `bullpen issue $n --brief-file FILE`"
+    }
+    let how: str = if bp.json.yes(repo.cfg, "pickup") {
+        "pickup starts it when there's room"
+    } else {
+        "pickup is off, so nothing starts it by itself: `bullpen later ID --start` does"
+    }
+    let what: str = if by_itself { "stays" } else { "is" }
+    let how = std.text.replace(how, "ID", id)
+    "$id $what on the list, trusted and within issues_start: $how$brief"
+}
+
+/// The news line for an issue that still asks the person: its item, score and why, and
+/// why it asks, so the person reads the coordinator's opinion in one line. Never the
+/// issue's text: its title is the item's, clipped when it was read.
+priv fn tell(
+    repo: bp.repo.Repo,
+    item: [bp.json.Field],
+    score: Score,
+    why: str,
+    asks: str,
+) -> () needs { bp.Sys } fails { bp.Fail } {
+    let id = bp.json.s(item, "id").to_owned()
+    let text = "$id ${bp.json.s(item, "title")}: ${score.said()}. Why: $why. It asks the person ($asks): "
+    text.push("ask them in a line whether they want it. `bullpen later $id --keep` is yes, ")
+    text.push("`bullpen later $id --drop \"why\"` no")
+    let about: Vec<bp.json.Field> = [bp.json.of("id", bp.json.text(id))]
+    cmd.news.news(repo, about, cmd.news.kind.Kind.IssueAsk, text, cmd.news.Opts { everyone: true })?
+}
+
+pub fn with_quote(brief: str, issue: [bp.json.Field]) -> str {
+    "${bp.rs.trim_end(brief)}\n\n${cmd.issues.text.quoted(issue)}"
+}
 
 /// A brief given to an item (`later --brief-file`, `--start`): for an issue's item, the
 /// issue quoted at its end (read from GitHub now); any other's as it is.
 pub fn brief_for(repo: bp.repo.Repo, item: [bp.json.Field], brief: str) -> str needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("issues.judge.brief_for")
+    if bp.json.s(item, "by") != "issue" {
+        return brief.clone()
+    }
+    let n: u32 = if bp.json.at(bp.json.obj(item, "issue"), "number") is .Some(.Int(v)) && v >= 0 {
+        v.to_u64().to_u32()
+    } else {
+        0
+    }
+    let slug = cmd.issues.repo.issues_repo(repo)?
+    let issue = cmd.issues.r#view.fetch(repo, slug, n)?
+    with_quote(brief, issue)
 }
 
 /// A yes from the person to an issue's item that has no brief: the coordinators hear
 /// that it needs one before it can start.
 pub fn yes_needs_brief(repo: bp.repo.Repo, item: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("issues.judge.yes_needs_brief")
+    if bp.json.s(item, "by") != "issue" || bp.json.yes(item, "brief") || bp.json.s(item, "state") != "kept" {
+        return
+    }
+    let id = bp.json.s(item, "id").to_owned()
+    let n: i64 = if bp.json.at(bp.json.obj(item, "issue"), "number") is .Some(.Int(v)) { v } else { 0 }
+    let text = "The person said yes to $id ${bp.json.s(item, "title")}: it needs a brief before it can start. "
+    text.push("Read it with `bullpen issue $n`, write the brief in your own words and give it with ")
+    text.push("`bullpen issue $n --brief-file <f>`")
+    let about: Vec<bp.json.Field> = [bp.json.of("id", bp.json.text(id))]
+    cmd.news.news(repo, about, cmd.news.kind.Kind.IssueAsk, text, cmd.news.Opts { everyone: true })?
 }

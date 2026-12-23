@@ -1,0 +1,91 @@
+namespace cmd.issues.write
+
+priv fn repo_with(issues: bool) -> bp.repo.Repo {
+    bp.repo.Repo {
+        root: "/x/proj",
+        dir: "/x/state",
+        cfg: [bp.json.of("issues", .Bool(issues))],
+        own: Set.new(),
+    }
+}
+
+priv fn issued(n: i64, repo: str) -> Vec<bp.json.Field> {
+    [
+        bp.json.of("by", bp.json.text("issue")),
+        bp.json.of("issue", .Dict([
+            bp.json.of("number", .Int(n)),
+            bp.json.of("repo", bp.json.text(repo)),
+        ])),
+    ]
+}
+
+test "a failed write is said in one line" {
+    let want = "#12 (BP-3): bullpen couldn't mark it `bullpen: started` on GitHub: gh isn't signed in. "
+    want.push("Nothing to do for the work; if it keeps failing, tell the person ")
+    want.push("(`bullpen config --issues-write off` stops the writes)")
+    assert failed_line(12, "BP-3", "mark it `bullpen: started`", "gh isn't signed in") == want
+}
+
+test "the issue a task came from" {
+    match issue_of(issued(12, "me/proj")) {
+        .Some(i) => {
+            assert i.number == 12
+            match i.slug {
+                .Ok(s) => assert s == "me/proj",
+                .Err(_) => assert false,
+            }
+        },
+        .None => assert false,
+    }
+    match issue_of(issued(-3, "")) {
+        .Some(i) => {
+            assert i.number == -3
+            match i.slug {
+                .Err(e) => assert e == "no GitHub repository could be told when the task was made",
+                .Ok(_) => assert false,
+            }
+        },
+        .None => assert false,
+    }
+    let person: Vec<bp.json.Field> = [
+        bp.json.of("by", bp.json.text("person")),
+        bp.json.of("issue", .Dict([
+            bp.json.of("number", .Int(9)),
+            bp.json.of("repo", bp.json.text("me/proj")),
+        ])),
+    ]
+    match issue_of(person) {
+        .Some(i) => {
+            assert i.number == 9
+            match i.slug {
+                .Ok(s) => assert s == "me/proj",
+                .Err(_) => assert false,
+            }
+        },
+        .None => assert false,
+    }
+    let no_number: Vec<bp.json.Field> = [
+        bp.json.of("by", bp.json.text("issue")),
+        bp.json.of("issue", .Dict([bp.json.of("repo", bp.json.text("me/proj"))])),
+    ]
+    assert issue_of(no_number) is .None
+    assert issue_of([]) is .None
+}
+
+test "closing an issue by hand" {
+    assert by_hand(12, .Ok("me/proj")) == .Some("`gh issue close 12 -R me/proj`")
+    assert by_hand(12, .Err("none")) is .None
+}
+
+test "a push job closes nothing when issues are off or there is no issue" {
+    assert close_after_push(repo_with(false), issued(12, "me/proj")) is .None
+    assert close_after_push(repo_with(false), []) is .None
+    assert close_after_push(repo_with(true), [bp.json.of("by", bp.json.text("person"))]) is .None
+}
+
+test "what a push job says it closes after the push" {
+    let want = ", then closing #12 on GitHub (if #12 is still open, `gh issue close 12 -R me/proj` closes it)"
+    assert close_after_push(repo_with(true), issued(12, "me/proj")) == .Some(want)
+    assert close_after_push(repo_with(true), issued(12, "")) == .Some(", then closing #12 on GitHub")
+    assert writes(repo_with(true)) && !writes(repo_with(false))
+}

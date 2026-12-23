@@ -5,9 +5,139 @@
 /// records a judgement instead (judge.blood).
 namespace cmd.issues.r#view
 
+priv const ISSUE: [cmd.args.Arg; 5] = [
+    cmd.args.pos("number", .One, "the issue's number, like 12 or #12"),
+    cmd.args.value(
+        "--score",
+        "C,S,R,W",
+        std.text.join([
+            "judge it: its clarity (clear, vague), size (small, medium, large), risk (low, high) ",
+            "and whether it's worth doing (yes, unsure, no)",
+        ], ""),
+    ),
+    cmd.args.value(
+        "--why",
+        "LINE",
+        "with --score: one line on what it is and why you scored it so",
+    ),
+    cmd.args.value("--area", "PATHS", "with --score: the files or folders it touches"),
+    cmd.args.value(
+        "--brief-file",
+        "FILE",
+        "its brief, in your own words, read from a file: the issue is quoted at its end",
+    ),
+]
+
+priv const FIELDS: str = "number,title,author,labels,body,comments,state,url"
+
 /// `issue`: print a GitHub issue for reading, its text fenced.
-pub fn cmd_issue(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("issues.r#view.cmd_issue") }
+pub fn cmd_issue(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("issue", argv, ISSUE)?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let word: view str = a.arg("number") ?? ""
+    let digits: view str = if word.starts_with("#") { word[1..] } else { word }
+    let digits_ok = !digits.is_empty()
+    for i in 0..digits.len() {
+        if !std.text.is_ascii_digit(digits.byte(i)) { digits_ok = false }
+    }
+    if !digits_ok {
+        fail bp.said("$word isn't an issue's number: `bullpen issue 12`")
+    }
+    let n: u32 = try { std.num.parse_u32(digits)? } catch {
+        _ => fail bp.said("$word isn't an issue's number: `bullpen issue 12`"),
+    }
+    if !cmd.issues.on(repo) {
+        return 0
+    }
+    if a.opt("--score").is_some() || a.opt("--why").is_some()
+        || a.opt("--area").is_some() || a.opt("--brief-file").is_some() {
+        return cmd.issues.judge.judge(repo, n, a)?
+    }
+    let slug = cmd.issues.repo.issues_repo(repo)?
+    let issue = fetch(repo, slug, n)?
+    bp.println(head(repo, slug, n, issue)?)
+    bp.println(cmd.issues.text.fenced(issue))
+    0
+}
 
 pub fn fetch(repo: bp.repo.Repo, slug: str, n: u32) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("issues.r#view.fetch")
+    let args: Vec<str> = ["issue", "view", "$n", "--json", FIELDS]
+    let what = "show $slug's issue $n"
+    let got = cmd.issues.repo.gh_json(repo, slug, args, what)?
+    match move got {
+        .Dict(o) => o,
+        _ => fail bp.said("gh couldn't show $slug's issue $n: what it printed isn't an issue"),
+    }
+}
+
+/// bullpen's own lines about the issue: where it is, whether it's open, and its item on
+/// the backlog with what can be done about it.
+priv fn head(
+    repo: bp.repo.Repo,
+    slug: str,
+    n: u32,
+    issue: [bp.json.Field],
+) -> str needs { bp.Sys } fails { bp.Fail } {
+    let state_raw = bp.json.s(issue, "state")
+    let state: str = if std.text.eq_ignore_ascii_case(state_raw, "open") {
+        "open"
+    } else if std.text.eq_ignore_ascii_case(state_raw, "closed") {
+        "closed"
+    } else {
+        "state unknown"
+    }
+    let out: Vec<str> = ["#$n in $slug ($state)"]
+    let trust_line: str = try {
+        let t = cmd.issues.trust.trusted(repo, slug, issue)?
+        if t.yes {
+            "  trusted: ${t.why}"
+        } else {
+            "  not trusted: ${t.why}, so it never starts by itself"
+        }
+    } catch { e => "  whether it's trusted can't be told: $e" }
+    out.push(trust_line)
+    let seen = cmd.issues.store.load(repo)?
+    let b = bp.backlog.load(repo)?
+    let key = "$n"
+    let item_opt: Option<Vec<bp.json.Field>> = .None
+    if bp.json.at(seen, key) is .Some(r) {
+        let item_id = cmd.issues.store.item_of(r)
+        item_opt = try {
+            .Some(bp.backlog.Backlog.item(b, item_id)?)
+        } catch { _ => .None }
+    }
+    if item_opt is .Some(i) {
+        out.push(on_backlog(i))
+    } else {
+        out.push("  not on the backlog: `bullpen issues --now` reads the open issues")
+    }
+    if item_opt is .Some(i) {
+        let j = bp.json.obj(i, "judged")
+        if !j.is_empty() {
+            let area = bp.json.s(j, "area")
+            let area_text: str = if area.is_empty() { "" } else { " · $area" }
+            let line = "  judged: ${cmd.issues.judge.score_of(j)}$area_text · "
+            line.push(bp.json.s(j, "why"))
+            out.push(line)
+        }
+    }
+    std.text.join(out, "\n")
+}
+
+priv fn on_backlog(item: [bp.json.Field]) -> str {
+    let id = bp.json.s(item, "id")
+    match bp.json.s(item, "state") {
+        "asks" => {
+            let line = "  $id on the backlog, asking: `bullpen later $id --keep` says yes, "
+            line.push("`bullpen later $id --drop \"why\"` no")
+            line
+        },
+        "kept" => "  $id on the backlog: the person said yes",
+        "started" => {
+            let task: str = if bp.json.at(item, "task") is .Some(.Str(t)) { t } else { "a task" }
+            "  $id, which became $task"
+        },
+        "dropped" => "  $id: the person said no",
+        state => "  $id, $state",
+    }
 }
