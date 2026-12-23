@@ -2,5 +2,226 @@
 /// a peek with it): the styles its SGR codes give its text, every other sequence left out.
 namespace board.ansi
 
+priv enum Effect {
+    Reset
+    Bold
+    Faint
+    Normal
+    Italic
+    Underline
+    SlowBlink
+    RapidBlink
+    Reverse
+    Conceal
+    CrossedOut
+    DefaultFg
+    DefaultBg
+    Fg(board.screen.Color)
+    Bg(board.screen.Color)
+    Noop
+}
+
 /// The first line of the text, styled; an empty one when there is none.
-pub fn line(raw: str) -> board.screen.Line { bp.todo("board.ansi.line") }
+pub fn line(raw: str) -> board.screen.Line {
+    let end: u64 = try { raw.find("\n")? } catch { _ => raw.len() }
+    let spans: Vec<board.screen.Span> = []
+    let last = board.screen.Style.new()
+    let at: u64 = 0
+    while at < end {
+        if raw.byte(at) == 0x1b {
+            match parse_sgr(raw, at, end) {
+                .Some((next, items)) => {
+                    at = next
+                    last = apply_sgr(last, items)
+                },
+                .None => at = parse_any_escape(raw, at, end),
+            }
+        }
+        let from = at
+        while at < end && raw.byte(at) != 0x1b { at += 1 }
+        if at > from {
+            let text = own(raw, from, at)
+            spans.push(board.screen.Span { text, style: last })
+        }
+    }
+    board.screen.line(spans)
+}
+
+priv fn own(raw: str, from: u64, to: u64) -> str {
+    let out = ""
+    out.push(raw[from..to])
+    out
+}
+
+priv fn apply_sgr(last: board.screen.Style, items: [Effect]) -> board.screen.Style {
+    let style = last
+    if items.is_empty() {
+        // `ESC [ m` is treated as a reset as well
+        style = board.screen.Style.reset()
+    }
+    for e in items {
+        match e {
+            .Reset => style = board.screen.Style.reset(),
+            .Bold => style = style.plus(board.screen.BOLD),
+            .Faint => style = style.plus(board.screen.DIM),
+            .Normal => style = style.minus(board.screen.BOLD).minus(board.screen.DIM),
+            .Italic => style = style.plus(board.screen.ITALIC),
+            .Underline => style = style.plus(board.screen.UNDERLINED),
+            .SlowBlink => style = style.plus(board.screen.SLOW_BLINK),
+            .RapidBlink => style = style.plus(board.screen.RAPID_BLINK),
+            .Reverse => style = style.plus(board.screen.REVERSED),
+            .Conceal => style = style.plus(board.screen.HIDDEN),
+            .CrossedOut => style = style.plus(board.screen.CROSSED_OUT),
+            .DefaultFg => style = style.ink(.Reset),
+            .DefaultBg => style = style.on(.Reset),
+            .Fg(c) => style = style.ink(c),
+            .Bg(c) => style = style.on(c),
+            .Noop => {},
+        }
+    }
+    style
+}
+
+/// A complete SGR code: `ESC [`, its items, and `m`; None when it isn't one.
+priv fn parse_sgr(raw: str, at: u64, end: u64) -> Option<(u64, Vec<Effect>)> {
+    if at + 1 >= end || raw.byte(at) != 0x1b || raw.byte(at + 1) != '[' { return .None }
+    let items: Vec<Effect> = []
+    let p = at + 2
+    loop {
+        let .Some((after_code, c)) = parse_u8(raw, p, end) else { break }
+        let after = if after_code < end && raw.byte(after_code) == ';' { after_code + 1 } else { after_code }
+        if c == 38 || c == 48 {
+            let .Some((after_color, color)) = parse_color(raw, after, end) else { break }
+            let next = if after_color < end && raw.byte(after_color) == ';' { after_color + 1 } else { after_color }
+            items.push(if c == 38 { .Fg(color) } else { .Bg(color) })
+            p = next
+        } else {
+            items.push(effect(c))
+            p = after
+        }
+    }
+    if p >= end || raw.byte(p) != 'm' { return .None }
+    .Some((p + 1, items))
+}
+
+/// The colour after `38` or `48`: `;5;N`, or `;2;R;G;B`.
+priv fn parse_color(raw: str, at: u64, end: u64) -> Option<(u64, board.screen.Color)> {
+    let .Some((after_type, ty)) = parse_i64(raw, at, end) else { return .None }
+    if after_type >= end || raw.byte(after_type) != ';' { return .None }
+    if ty != 2 && ty != 5 { return .None }
+    let at2 = after_type + 1
+    let at3 = if at2 < end && raw.byte(at2) == ';' { at2 + 1 } else { at2 }
+    if ty == 5 {
+        let .Some((next, i)) = parse_u8(raw, at3, end) else { return .None }
+        .Some((next, .Indexed { i }))
+    } else {
+        let .Some((r1, r)) = parse_u8(raw, at3, end) else { return .None }
+        if r1 >= end || raw.byte(r1) != ';' { return .None }
+        let .Some((g1, g)) = parse_u8(raw, r1 + 1, end) else { return .None }
+        if g1 >= end || raw.byte(g1) != ';' { return .None }
+        let .Some((b1, b)) = parse_u8(raw, g1 + 1, end) else { return .None }
+        .Some((b1, .Rgb { r, g, b }))
+    }
+}
+
+priv fn effect(c: u8) -> Effect {
+    match c {
+        0 => .Reset,
+        1 => .Bold,
+        2 => .Faint,
+        3 => .Italic,
+        4 => .Underline,
+        5 => .SlowBlink,
+        6 => .RapidBlink,
+        7 => .Reverse,
+        8 => .Conceal,
+        9 => .CrossedOut,
+        22 => .Normal,
+        30 => .Fg(.Black),
+        31 => .Fg(.Red),
+        32 => .Fg(.Green),
+        33 => .Fg(.Yellow),
+        34 => .Fg(.Blue),
+        35 => .Fg(.Magenta),
+        36 => .Fg(.Cyan),
+        37 => .Fg(.Gray),
+        39 => .DefaultFg,
+        40 => .Bg(.Black),
+        41 => .Bg(.Red),
+        42 => .Bg(.Green),
+        43 => .Bg(.Yellow),
+        44 => .Bg(.Blue),
+        45 => .Bg(.Magenta),
+        46 => .Bg(.Cyan),
+        47 => .Bg(.Gray),
+        49 => .DefaultBg,
+        90 => .Fg(.DarkGray),
+        91 => .Fg(.LightRed),
+        92 => .Fg(.LightGreen),
+        93 => .Fg(.LightYellow),
+        94 => .Fg(.LightBlue),
+        95 => .Fg(.LightMagenta),
+        96 => .Fg(.LightCyan),
+        97 => .Fg(.White),
+        100 => .Bg(.DarkGray),
+        101 => .Bg(.LightRed),
+        102 => .Bg(.LightGreen),
+        103 => .Bg(.LightYellow),
+        104 => .Bg(.LightBlue),
+        105 => .Bg(.LightMagenta),
+        106 => .Bg(.LightCyan),
+        // ansi-to-tui's 107 sets the foreground, not the background
+        107 => .Fg(.White),
+        _ => .Noop,
+    }
+}
+
+/// Every other escape: `ESC [` through the next ASCII letter, `ESC ]` through BEL, else the ESC.
+priv fn parse_any_escape(raw: str, at: u64, end: u64) -> u64 {
+    let p = at + 1
+    if p >= end { return p }
+    let b = raw.byte(p)
+    if b == '[' {
+        let q = p + 1
+        while q < end && !alpha(raw.byte(q)) { q += 1 }
+        if q < end && alpha(raw.byte(q)) { q + 1 } else { q }
+    } else if b == ']' {
+        let q = p + 1
+        while q < end && raw.byte(q) != 7 { q += 1 }
+        if q < end && raw.byte(q) == 7 { q + 1 } else { q }
+    } else {
+        p
+    }
+}
+
+priv fn alpha(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+priv fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+priv fn parse_u8(raw: str, at: u64, end: u64) -> Option<(u64, u8)> {
+    if at >= end || !digit(raw.byte(at)) { return .None }
+    let i = at
+    let n: u64 = 0
+    while i < end && digit(raw.byte(i)) {
+        n = n * 10 + (raw.byte(i) - '0').to_u64()
+        if n > 255 { return .None }
+        i += 1
+    }
+    .Some((i, n.to_u8()))
+}
+
+priv fn parse_i64(raw: str, at: u64, end: u64) -> Option<(u64, i64)> {
+    if at >= end { return .None }
+    let neg = raw.byte(at) == '-'
+    let plus = raw.byte(at) == '+'
+    let i = if neg || plus { at + 1 } else { at }
+    if i >= end || !digit(raw.byte(i)) { return .None }
+    let j = i
+    let n: u64 = 0
+    while j < end && digit(raw.byte(j)) {
+        if n <= 1_000_000_000 { n = n * 10 + (raw.byte(j) - '0').to_u64() }
+        j += 1
+    }
+    let value = if neg { 0 - n.to_i64() } else { n.to_i64() }
+    .Some((j, value))
+}
