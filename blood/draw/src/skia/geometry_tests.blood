@@ -1,0 +1,313 @@
+/// Tests of geometry.blood: tiny-skia-path's path_geometry.rs tests and the conic helpers.
+namespace draw.skia.geometry
+
+test "bound clamps like Rust's f32::min then max" {
+    assert bound(std.f32.NAN, 0.0, 1.0) == 1.0
+    assert bound(std.f32.INFINITY, 0.0, 1.0) == 1.0
+    assert bound(std.f32.NEG_INFINITY, 0.0, 1.0) == 0.0
+    assert bound(std.f32.EPSILON, 0.0, 1.0) == std.f32.EPSILON
+    assert bound(0.5, 0.0, 1.0) == 0.5
+    assert bound(-1.0, 0.0, 1.0) == 0.0
+    assert bound(2.0, 0.0, 1.0) == 1.0
+}
+
+test "new_clamped keeps finite values in zero to one and maps NaN to zero" {
+    assert new_clamped(-0.5) == 0.0
+    assert new_clamped(0.25) == 0.25
+    assert new_clamped(2.0) == 1.0
+    assert new_clamped(std.f32.NAN) == 0.0
+    assert new_clamped(std.f32.INFINITY) == 0.0
+}
+
+test "eval_cubic_at_1" {
+    let src = [
+        draw.skia.pt(30.0, 40.0),
+        draw.skia.pt(30.0, 40.0),
+        draw.skia.pt(171.0, 45.0),
+        draw.skia.pt(180.0, 155.0),
+    ]
+
+    assert eval_cubic_pos_at(src, 0.0) == draw.skia.pt(30.0, 40.0)
+    assert eval_cubic_tangent_at(src, 0.0) == draw.skia.pt(141.0, 5.0)
+}
+
+test "find_cubic_max_curvature_1" {
+    let src = [
+        draw.skia.pt(20.0, 160.0),
+        draw.skia.pt(20.0001, 160.0),
+        draw.skia.pt(160.0, 20.0),
+        draw.skia.pt(160.0001, 20.0),
+    ]
+
+    let t_values: [f32; 3] = [0.0, 0.0, 0.0]
+    let count = find_cubic_max_curvature(src, mut t_values)
+
+    assert count == 3
+    assert t_values[0] == 0.0
+    assert t_values[1] == new_clamped(0.5)
+    assert t_values[2] == 1.0
+}
+
+test "chop_quad_at splits a quadratic into its two halves" {
+    let src = [draw.skia.pt(0.0, 0.0), draw.skia.pt(1.0, 2.0), draw.skia.pt(2.0, 0.0)]
+    let dst: [draw.skia.Point; 5] = [draw.skia.ZERO; 5]
+    chop_quad_at(src, 0.5, mut dst)
+    assert dst[0] == draw.skia.pt(0.0, 0.0)
+    assert dst[1] == draw.skia.pt(0.5, 1.0)
+    assert dst[2] == draw.skia.pt(1.0, 1.0)
+    assert dst[3] == draw.skia.pt(1.5, 1.0)
+    assert dst[4] == draw.skia.pt(2.0, 0.0)
+}
+
+test "chop_cubic_at2 splits a cubic at its midpoint" {
+    let src = [
+        draw.skia.pt(0.0, 0.0),
+        draw.skia.pt(1.0, 2.0),
+        draw.skia.pt(2.0, 2.0),
+        draw.skia.pt(3.0, 0.0),
+    ]
+    let dst: [draw.skia.Point; 7] = [draw.skia.ZERO; 7]
+    chop_cubic_at2(src, 0.5, mut dst)
+    assert dst[0] == draw.skia.pt(0.0, 0.0)
+    assert dst[1] == draw.skia.pt(0.5, 1.0)
+    assert dst[2] == draw.skia.pt(1.0, 1.5)
+    assert dst[3] == draw.skia.pt(1.5, 1.5)
+    assert dst[4] == draw.skia.pt(2.0, 1.5)
+    assert dst[5] == draw.skia.pt(2.5, 1.0)
+    assert dst[6] == draw.skia.pt(3.0, 0.0)
+}
+
+test "valid_unit_divide keeps ratios strictly between zero and one" {
+    let a = valid_unit_divide(1.0, 2.0)
+    assert a is .Some
+    let .Some(v) = a else { return }
+    assert v == 0.5
+    let b = valid_unit_divide(-1.0, -2.0)
+    assert b is .Some
+    let .Some(bv) = b else { return }
+    assert bv == 0.5
+    assert valid_unit_divide(1.0, 0.0) is .None
+    assert valid_unit_divide(0.0, 2.0) is .None
+    assert valid_unit_divide(2.0, 1.0) is .None
+    assert valid_unit_divide(1.0, -2.0) is .None
+}
+
+test "find_unit_quad_roots solves quadratic and linear ratios" {
+    let roots: [f32; 3] = [0.0, 0.0, 0.0]
+    let n = find_unit_quad_roots(1.0, -1.0, 0.1875, mut roots)
+    assert n == 2
+    assert roots[0] == 0.25
+    assert roots[1] == 0.75
+
+    let linear: [f32; 3] = [0.0, 0.0, 0.0]
+    let m = find_unit_quad_roots(0.0, 2.0, -1.0, mut linear)
+    assert m == 1
+    assert linear[0] == 0.5
+
+    let double: [f32; 3] = [0.0, 0.0, 0.0]
+    assert find_unit_quad_roots(1.0, -1.0, 0.25, mut double) == 1
+}
+
+test "find_quad_extrema and find_quad_max_curvature find the midpoint" {
+    let ext = find_quad_extrema(0.0, 2.0, 0.0)
+    assert ext is .Some
+    let .Some(t) = ext else { return }
+    assert t == 0.5
+
+    let src = [draw.skia.pt(0.0, 0.0), draw.skia.pt(1.0, 1.0), draw.skia.pt(2.0, 0.0)]
+    assert find_quad_max_curvature(src) == 0.5
+    assert eval_quad_at(src, 0.5) == draw.skia.pt(1.0, 0.5)
+    assert eval_quad_tangent_at(src, 0.5) == draw.skia.pt(2.0, 0.0)
+}
+
+test "find_cubic_inflections finds the symmetric inflection" {
+    let src = [
+        draw.skia.pt(0.0, 0.0),
+        draw.skia.pt(1.0, 2.0),
+        draw.skia.pt(2.0, -2.0),
+        draw.skia.pt(3.0, 0.0),
+    ]
+    let ts: [f32; 3] = [0.0, 0.0, 0.0]
+    let n = find_cubic_inflections(src, mut ts)
+    assert n >= 1
+    for i in 0..n { assert ts[i] > 0.0 && ts[i] < 1.0 }
+}
+
+test "find_cubic_cusp detects a cusp and leaves a smooth cubic alone" {
+    let cusp = [
+        draw.skia.pt(0.0, 0.0),
+        draw.skia.pt(1.0, 1.0),
+        draw.skia.pt(0.0, 1.0),
+        draw.skia.pt(1.0, 0.0),
+    ]
+    let found = find_cubic_cusp(cusp)
+    assert found is .Some
+    let .Some(t) = found else { return }
+    assert t > 0.0 && t < 1.0
+
+    let smooth = [
+        draw.skia.pt(0.0, 0.0),
+        draw.skia.pt(0.0, 1.0),
+        draw.skia.pt(1.0, 1.0),
+        draw.skia.pt(1.0, 0.0),
+    ]
+    assert find_cubic_cusp(smooth) is .None
+}
+
+test "chop_cubic_at_max_curvature keeps the cubic endpoints" {
+    let src = [
+        draw.skia.pt(0.0, 0.0),
+        draw.skia.pt(1.0, 2.0),
+        draw.skia.pt(2.0, 2.0),
+        draw.skia.pt(3.0, 0.0),
+    ]
+    let ts: [f32; 3] = [0.0, 0.0, 0.0]
+    let into: [draw.skia.Point; 13] = [draw.skia.ZERO; 13]
+    let n = chop_cubic_at_max_curvature(src, mut ts, mut into)
+    assert n >= 1 && n <= 4
+    assert into[0] == src[0]
+    for i in 0..ts.len() {
+        if i + 1 < n { assert ts[i] > 0.0 && ts[i] < 1.0 }
+    }
+}
+
+test "Conic chop and quad approximation stay finite" {
+    let conic = Conic.new(draw.skia.pt(1.0, 0.0), draw.skia.pt(1.0, 1.0), draw.skia.pt(0.0, 1.0), SCALAR_ROOT_2_OVER_2)
+    let pow2 = conic.compute_quad_pow2(0.25)
+    assert pow2 is .Some
+    let .Some(p) = pow2 else { return }
+    assert p == 1
+    let points: [draw.skia.Point; 64] = [draw.skia.ZERO; 64]
+    let len = conic.chop_into_quads_pow2(p, mut points)
+    assert len == 2
+    assert points[0] == draw.skia.pt(1.0, 0.0)
+    assert points[4] == draw.skia.pt(0.0, 1.0)
+    for i in 0..5 {
+        assert points[i].x.is_finite() && points[i].y.is_finite()
+    }
+
+    let (c0, c1) = conic.chop()
+    assert c0.points[0] == conic.points[0]
+    assert c1.points[2] == conic.points[2]
+    assert c0.points[2] == c1.points[0]
+    assert c0.weight == c1.weight
+
+    let quads = AutoConicToQuads.compute(conic.points[0], conic.points[1], conic.points[2], SCALAR_ROOT_2_OVER_2)
+    assert quads is .Some
+    let .Some(q) = quads else { return }
+    assert q.len == 2
+    assert q.points[0] == conic.points[0]
+    assert q.points[4] == conic.points[2]
+}
+
+test "Conic build_unit_arc makes a quarter arc and refuses coincident directions" {
+    let dst: [Conic; 5] = [Conic.empty(); 5]
+    let arc = Conic.build_unit_arc(
+        draw.skia.pt(1.0, 0.0),
+        draw.skia.pt(0.0, 1.0),
+        PathDirection.CW,
+        Transform.from_row(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+        mut dst,
+    )
+    assert arc is .Some
+    let .Some(arc_count) = arc else { return }
+    assert arc_count == 1
+    assert dst[0].points[0] == draw.skia.pt(1.0, 0.0)
+    assert dst[0].points[1] == draw.skia.pt(1.0, 1.0)
+    assert dst[0].points[2] == draw.skia.pt(0.0, 1.0)
+    assert dst[0].weight == SCALAR_ROOT_2_OVER_2
+
+    let none_dst: [Conic; 5] = [Conic.empty(); 5]
+    let none_arc = Conic.build_unit_arc(
+        draw.skia.pt(1.0, 0.0),
+        draw.skia.pt(1.0, 0.0),
+        PathDirection.CW,
+        Transform.from_row(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+        mut none_dst,
+    )
+    assert none_arc is .None
+}
+
+test "conic_to turns conics into lines, quads or quadratics by weight" {
+    let b = draw.skia.PathBuilder.new()
+    b.move_to(0.0, 0.0)
+    conic_to(mut b, 10.0, 20.0, 30.0, 0.0, 0.0)
+    let line_path = b.finish()
+    assert line_path is .Some
+    let .Some(lp) = line_path else { return }
+    assert lp.verbs.len() == 2
+    assert lp.verbs[1] == draw.skia.Verb.Line
+
+    let b2 = draw.skia.PathBuilder.new()
+    b2.move_to(0.0, 0.0)
+    conic_to(mut b2, 10.0, 20.0, 30.0, 0.0, 1.0)
+    let quad_path = b2.finish()
+    assert quad_path is .Some
+    let .Some(qp) = quad_path else { return }
+    assert qp.verbs.len() == 2
+    assert qp.verbs[1] == draw.skia.Verb.Quad
+
+    let b3 = draw.skia.PathBuilder.new()
+    b3.move_to(0.0, 0.0)
+    conic_to(mut b3, 10.0, 20.0, 30.0, 0.0, std.f32.INFINITY)
+    let inf_path = b3.finish()
+    assert inf_path is .Some
+    let .Some(ip) = inf_path else { return }
+    assert ip.verbs.len() == 3
+    assert ip.verbs[1] == draw.skia.Verb.Line && ip.verbs[2] == draw.skia.Verb.Line
+
+    let b4 = draw.skia.PathBuilder.new()
+    b4.move_to(0.0, 0.0)
+    conic_to(mut b4, 10.0, 20.0, 30.0, 0.0, std.f32.NAN)
+    let nan_path = b4.finish()
+    assert nan_path is .Some
+    let .Some(np) = nan_path else { return }
+    assert np.verbs.len() == 2
+    assert np.verbs[1] == draw.skia.Verb.Line
+
+    let b5 = draw.skia.PathBuilder.new()
+    b5.move_to(0.0, 0.0)
+    conic_to(mut b5, 10.0, 20.0, 30.0, 0.0, SCALAR_ROOT_2_OVER_2)
+    let curve_path = b5.finish()
+    assert curve_path is .Some
+    let .Some(cp) = curve_path else { return }
+    assert cp.verbs.len() > 2
+    for i in 1..cp.verbs.len() { assert cp.verbs[i] == draw.skia.Verb.Quad }
+}
+
+test "chop_cubic_at_y_extrema_1" {
+    let src = [
+        draw.skia.pt(10.0, 20.0),
+        draw.skia.pt(67.0, 437.0),
+        draw.skia.pt(298.0, 213.0),
+        draw.skia.pt(401.0, 214.0),
+    ]
+
+    let dst: [draw.skia.Point; 10] = [draw.skia.ZERO; 10]
+    let n = chop_cubic_at_y_extrema(src, mut dst)
+    assert n == 2
+    assert dst[0] == draw.skia.pt(10.0, 20.0)
+    assert dst[1] == draw.skia.pt(37.508274, 221.24475)
+    assert dst[2] == draw.skia.pt(105.541855, 273.19803)
+    assert dst[3] == draw.skia.pt(180.15599, 273.19803)
+    assert dst[4] == draw.skia.pt(259.80502, 273.19803)
+    assert dst[5] == draw.skia.pt(346.9527, 213.99666)
+    assert dst[6] == draw.skia.pt(400.30844, 213.99666)
+    assert dst[7] == draw.skia.pt(400.53958, 213.99666)
+    assert dst[8] == draw.skia.pt(400.7701, 213.99777)
+    assert dst[9] == draw.skia.pt(401.0, 214.0)
+}
+
+test "push_circle adds a closed contour around the circle's box" {
+    let b = draw.skia.PathBuilder.new()
+    push_circle(mut b, 10.0, 20.0, 4.0)
+    let path_opt = b.finish()
+    assert path_opt is .Some
+    let .Some(path) = path_opt else { return }
+    assert path.verbs[0] == draw.skia.Verb.Move
+    assert path.verbs[path.verbs.len() - 1] == draw.skia.Verb.Close
+    assert (path.bounds.left - 6.0).abs() < 0.001
+    assert (path.bounds.top - 16.0).abs() < 0.001
+    assert (path.bounds.right - 14.0).abs() < 0.001
+    assert (path.bounds.bottom - 24.0).abs() < 0.001
+}

@@ -1,0 +1,409 @@
+/// Tests of stroker.blood: tiny-skia-path's stroker.rs tests and the shapes drawn with it.
+namespace draw.skia.stroker
+
+priv fn style(width: f32, cap: draw.skia.LineCap) -> draw.skia.Stroke {
+    draw.skia.Stroke { width, line_cap: cap }
+}
+
+priv fn near(a: f32, b: f32, tol: f32) -> bool { (a - b).abs() <= tol }
+
+priv fn check_finite(sp: draw.skia.Path) {
+    assert sp.bounds.left.is_finite()
+    assert sp.bounds.top.is_finite()
+    assert sp.bounds.right.is_finite()
+    assert sp.bounds.bottom.is_finite()
+    for i in 0..sp.points.len() {
+        let p = sp.points[i]
+        assert p.x.is_finite() && p.y.is_finite()
+    }
+}
+
+priv fn check_around(original: draw.skia.Path, sp: draw.skia.Path, width: f32) {
+    let r0 = original.bounds
+    let r1 = sp.bounds
+    let radius = width / 2.0
+    let slack = radius * draw.skia.MITER_LIMIT + 0.05 * (1.0 + radius + r0.width() + r0.height())
+    assert r1.left <= r0.left + 0.001
+    assert r1.top <= r0.top + 0.001
+    assert r1.right >= r0.right - 0.001
+    assert r1.bottom >= r0.bottom - 0.001
+    assert r1.left >= r0.left - slack
+    assert r1.top >= r0.top - slack
+    assert r1.right <= r0.right + slack
+    assert r1.bottom <= r0.bottom + slack
+    assert r1.width() >= r0.width() - 0.001
+    assert r1.height() >= r0.height() - 0.001
+}
+
+priv fn check_bounds(sp: draw.skia.Path, left: f32, top: f32, right: f32, bottom: f32, tol: f32) {
+    assert near(sp.bounds.left, left, tol)
+    assert near(sp.bounds.top, top, tol)
+    assert near(sp.bounds.right, right, tol)
+    assert near(sp.bounds.bottom, bottom, tol)
+}
+
+priv fn check_surrounds_samples(samples: [draw.skia.Point], sp: draw.skia.Path, width: f32) {
+    let r = sp.bounds
+    let radius = width / 2.0
+    let slack = radius * draw.skia.MITER_LIMIT + 0.05
+    let min_x = samples[0].x
+    let max_x = samples[0].x
+    let min_y = samples[0].y
+    let max_y = samples[0].y
+    for i in 0..samples.len() {
+        let p = samples[i]
+        assert p.x >= r.left - 0.001 && p.x <= r.right + 0.001
+        assert p.y >= r.top - 0.001 && p.y <= r.bottom + 0.001
+        if p.x < min_x { min_x = p.x }
+        if p.x > max_x { max_x = p.x }
+        if p.y < min_y { min_y = p.y }
+        if p.y > max_y { max_y = p.y }
+    }
+    assert r.left <= min_x + 0.001 && r.right >= max_x - 0.001
+    assert r.top <= min_y + 0.001 && r.bottom >= max_y - 0.001
+    assert r.left >= min_x - slack && r.right <= max_x + slack
+    assert r.top >= min_y - slack && r.bottom <= max_y + slack
+}
+
+priv fn check_auto_close_segments(path: draw.skia.Path) {
+    let expected_kinds: [u8; 18] = [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 0, 1, 1, 1, 1, 1, 2]
+    let expected_pts = [
+        draw.skia.pt(10.485071, 9.878732),
+        draw.skia.pt(20.485071, 49.878731),
+        draw.skia.pt(20.0, 50.0),
+        draw.skia.pt(19.514929, 49.878731),
+        draw.skia.pt(29.514929, 9.878732),
+        draw.skia.pt(30.0, 10.0),
+        draw.skia.pt(30.0, 10.5),
+        draw.skia.pt(10.0, 10.5),
+        draw.skia.pt(10.0, 10.0),
+        draw.skia.pt(10.485071, 9.878732),
+        draw.skia.pt(9.3596115, 9.5),
+        draw.skia.pt(30.640388, 9.5),
+        draw.skia.pt(20.485071, 50.121269),
+        draw.skia.pt(19.514929, 50.121269),
+        draw.skia.pt(9.514929, 10.121268),
+        draw.skia.pt(9.3596115, 9.5),
+    ]
+    let kind_at = 0
+    let point_at = 0
+    let it = SegIter {
+        verb_index: 0,
+        points_index: 0,
+        is_auto_close: true,
+        last_move_to: draw.skia.ZERO,
+        last_point: draw.skia.ZERO,
+    }
+    while next_segment(path, it) is .Some((next, seg)) {
+        it = next
+        match seg {
+            .MoveTo(p) => {
+                assert expected_kinds[kind_at] == 0
+                assert p == expected_pts[point_at]
+                point_at += 1
+            },
+            .LineTo(p) => {
+                assert expected_kinds[kind_at] == 1
+                assert p == expected_pts[point_at]
+                point_at += 1
+            },
+            .Close => assert expected_kinds[kind_at] == 2,
+            _ => assert false,
+        }
+        kind_at += 1
+    }
+    assert kind_at == 18
+    assert point_at == 16
+}
+
+test "auto_close" {
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(10.0, 10.0)
+    pb.line_to(20.0, 50.0)
+    pb.line_to(30.0, 10.0)
+    pb.close()
+    let path_opt = pb.finish()
+    assert path_opt is .Some
+    let .Some(path) = path_opt else { return }
+
+    let res = stroke(path, style(1.0, .Butt), 1.0)
+    assert res is .Some
+    let .Some(sp) = res else { return }
+
+    assert sp.verbs.len() == 17
+    assert sp.points.len() == 15
+    let expected = [
+        draw.skia.pt(10.485071, 9.878732),
+        draw.skia.pt(20.485071, 49.878731),
+        draw.skia.pt(20.0, 50.0),
+        draw.skia.pt(19.514929, 49.878731),
+        draw.skia.pt(29.514929, 9.878732),
+        draw.skia.pt(30.0, 10.0),
+        draw.skia.pt(30.0, 10.5),
+        draw.skia.pt(10.0, 10.5),
+        draw.skia.pt(10.0, 10.0),
+        draw.skia.pt(10.485071, 9.878732),
+        draw.skia.pt(9.3596115, 9.5),
+        draw.skia.pt(30.640388, 9.5),
+        draw.skia.pt(20.485071, 50.121269),
+        draw.skia.pt(19.514929, 50.121269),
+        draw.skia.pt(9.514929, 10.121268),
+    ]
+    for i in 0..expected.len() {
+        assert sp.points[i] == expected[i]
+    }
+    assert sp.verbs[0] == draw.skia.Verb.Move
+    assert sp.verbs[10] == draw.skia.Verb.Close
+    assert sp.verbs[11] == draw.skia.Verb.Move
+    assert sp.verbs[16] == draw.skia.Verb.Close
+    check_auto_close_segments(sp)
+}
+
+test "cubic_1" {
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(51.0161362, 1511.52478)
+    pb.cubic_to(51.0161362, 1511.52478, 51.0161362, 1511.52478, 51.0161362, 1511.52478)
+    let path_opt = pb.finish()
+    assert path_opt is .Some
+    let .Some(path) = path_opt else { return }
+
+    let res = stroke(path, style(0.394537568, .Butt), 1.0)
+    assert res is .None
+}
+
+test "cubic_2" {
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(std.f32.from_bits(0x424c1086u32), std.f32.from_bits(0x44bcf0cbu32))
+    pb.cubic_to(
+        std.f32.from_bits(0x424c107cu32), std.f32.from_bits(0x44bcf0cbu32),
+        std.f32.from_bits(0x424c10c2u32), std.f32.from_bits(0x44bcf0cbu32),
+        std.f32.from_bits(0x424c1119u32), std.f32.from_bits(0x44bcf0cau32),
+    )
+    let path_opt = pb.finish()
+    assert path_opt is .Some
+    let .Some(path) = path_opt else { return }
+
+    let res = stroke(path, style(0.394537568, .Butt), 1.0)
+    assert res is .Some
+}
+
+test "big" {
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(std.f32.from_bits(0x46380000u32), std.f32.from_bits(0xc6380000u32))
+    pb.line_to(std.f32.from_bits(0x46a00000u32), std.f32.from_bits(0xc6a00000u32))
+    pb.line_to(std.f32.from_bits(0x468c0000u32), std.f32.from_bits(0xc68c0000u32))
+    pb.line_to(std.f32.from_bits(0x46100000u32), std.f32.from_bits(0xc6100000u32))
+    pb.line_to(std.f32.from_bits(0x46380000u32), std.f32.from_bits(0xc6380000u32))
+    pb.close()
+    let path_opt = pb.finish()
+    assert path_opt is .Some
+    let .Some(path) = path_opt else { return }
+
+    let res = stroke(path, style(1.49679073e+10, .Butt), 1.0)
+    assert res is .Some
+}
+
+test "quad_stroker_one_off" {
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(std.f32.from_bits(0x43c99223u32), std.f32.from_bits(0x42b7417eu32))
+    pb.quad_to(
+        std.f32.from_bits(0x4285d839u32), std.f32.from_bits(0x43ed6645u32),
+        std.f32.from_bits(0x43c941c8u32), std.f32.from_bits(0x42b3ace3u32),
+    )
+    let path_opt = pb.finish()
+    assert path_opt is .Some
+    let .Some(path) = path_opt else { return }
+
+    let res = stroke(path, style(164.683548, .Butt), 1.0)
+    assert res is .Some
+}
+
+test "cubic_stroker_one_off" {
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(std.f32.from_bits(0x433f5370u32), std.f32.from_bits(0x43d1f4b3u32))
+    pb.cubic_to(
+        std.f32.from_bits(0x4331cb76u32), std.f32.from_bits(0x43ea3340u32),
+        std.f32.from_bits(0x4388f498u32), std.f32.from_bits(0x42f7f08du32),
+        std.f32.from_bits(0x43f1cd32u32), std.f32.from_bits(0x42802ec1u32),
+    )
+    let path_opt = pb.finish()
+    assert path_opt is .Some
+    let .Some(path) = path_opt else { return }
+
+    let res = stroke(path, style(42.835968, .Butt), 1.0)
+    assert res is .Some
+}
+
+test "an open three-point polyline with butt caps" {
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(0.0, 0.0)
+    pb.line_to(30.0, 0.0)
+    pb.line_to(30.0, 20.0)
+    let path_opt = pb.finish()
+    assert path_opt is .Some
+    let .Some(path) = path_opt else { return }
+
+    let res = stroke(path, style(4.0, .Butt), 1.0)
+    assert res is .Some
+    let .Some(sp) = res else { return }
+
+    check_finite(sp)
+    check_around(path, sp, 4.0)
+    assert sp.verbs.len() == 10
+    check_bounds(sp, 0.0, -2.0, 32.0, 20.0, 0.001)
+}
+
+test "a closed rectangle mitres its corners" {
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(0.0, 0.0)
+    pb.line_to(40.0, 0.0)
+    pb.line_to(40.0, 30.0)
+    pb.line_to(0.0, 30.0)
+    pb.close()
+    let path_opt = pb.finish()
+    assert path_opt is .Some
+    let .Some(path) = path_opt else { return }
+
+    let res = stroke(path, style(4.0, .Butt), 1.0)
+    assert res is .Some
+    let .Some(sp) = res else { return }
+
+    check_finite(sp)
+    check_around(path, sp, 4.0)
+    assert sp.verbs.len() == 20
+    check_bounds(sp, -2.0, -2.0, 42.0, 32.0, 0.001)
+}
+
+test "a rounded rectangle with cubics" {
+    let path_opt = draw.shape.rounded(0.0, 0.0, 60.0, 40.0, 10.0)
+    assert path_opt is .Some
+    let .Some(path) = path_opt else { return }
+
+    let res = stroke(path, style(4.0, .Butt), 1.0)
+    assert res is .Some
+    let .Some(sp) = res else { return }
+
+    check_finite(sp)
+    check_around(path, sp, 4.0)
+    assert sp.verbs.len() > 20
+    check_bounds(sp, -2.0, -2.0, 62.0, 42.0, 0.25)
+}
+
+test "a quad stroke has finite bounds around the curve" {
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(0.0, 0.0)
+    pb.quad_to(20.0, 40.0, 40.0, 0.0)
+    let path_opt = pb.finish()
+    assert path_opt is .Some
+    let .Some(path) = path_opt else { return }
+
+    let res = stroke(path, style(4.0, .Butt), 1.0)
+    assert res is .Some
+    let .Some(sp) = res else { return }
+
+    check_finite(sp)
+    let samples: [draw.skia.Point; 65] = [draw.skia.ZERO; 65]
+    for i in 0..=64 {
+        let t = i.to_f32() / 64.0
+        let quad = [draw.skia.pt(0.0, 0.0), draw.skia.pt(20.0, 40.0), draw.skia.pt(40.0, 0.0)]
+        samples[i] = draw.skia.geometry.eval_quad_at(quad, t)
+    }
+    check_surrounds_samples(samples, sp, 4.0)
+    assert sp.verbs.len() > 5
+}
+
+test "a cubic with a cusp adds its cusp circle" {
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(0.0, 0.0)
+    pb.cubic_to(30.0, 30.0, 0.0, 30.0, 30.0, 0.0)
+    let path_opt = pb.finish()
+    assert path_opt is .Some
+    let .Some(path) = path_opt else { return }
+
+    let res = stroke(path, style(4.0, .Butt), 1.0)
+    assert res is .Some
+    let .Some(sp) = res else { return }
+
+    check_finite(sp)
+    let samples: [draw.skia.Point; 65] = [draw.skia.ZERO; 65]
+    for i in 0..=64 {
+        let t = i.to_f32() / 64.0
+        samples[i] = draw.skia.geometry.eval_cubic_pos_at(
+            [draw.skia.pt(0.0, 0.0), draw.skia.pt(30.0, 30.0), draw.skia.pt(0.0, 30.0), draw.skia.pt(30.0, 0.0)],
+            t,
+        )
+    }
+    check_surrounds_samples(samples, sp, 4.0)
+    assert sp.verbs.len() > 8
+}
+
+test "round and butt caps on a horizontal line" {
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(0.0, 0.0)
+    pb.line_to(20.0, 0.0)
+    let path_opt = pb.finish()
+    assert path_opt is .Some
+    let .Some(path) = path_opt else { return }
+
+    let butt_res = stroke(path, style(6.0, .Butt), 1.0)
+    assert butt_res is .Some
+    let .Some(butt) = butt_res else { return }
+    check_finite(butt)
+    check_bounds(butt, 0.0, -3.0, 20.0, 3.0, 0.001)
+
+    let round_res = stroke(path, style(6.0, .Round), 1.0)
+    assert round_res is .Some
+    let .Some(round) = round_res else { return }
+    check_finite(round)
+    check_bounds(round, -3.0, -3.0, 23.0, 3.0, 0.001)
+    assert round.verbs.len() > butt.verbs.len()
+}
+
+test "a zero-length line needs a round cap" {
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(10.0, 20.0)
+    pb.line_to(10.0, 20.0)
+    let path_opt = pb.finish()
+    assert path_opt is .Some
+    let .Some(path) = path_opt else { return }
+
+    let butt_res = stroke(path, style(4.0, .Butt), 1.0)
+    assert butt_res is .None
+
+    let round_res = stroke(path, style(4.0, .Round), 1.0)
+    assert round_res is .Some
+    let .Some(sp) = round_res else { return }
+    check_finite(sp)
+    check_bounds(sp, 8.0, 18.0, 12.0, 22.0, 0.001)
+}
+
+test "a sharp corner falls back from miter to blunt" {
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(0.0, 0.0)
+    pb.line_to(10.0, 0.0)
+    pb.line_to(0.0, 1.0)
+    let path_opt = pb.finish()
+    assert path_opt is .Some
+    let .Some(path) = path_opt else { return }
+
+    let res = stroke(path, style(4.0, .Butt), 1.0)
+    assert res is .Some
+    let .Some(sp) = res else { return }
+    check_finite(sp)
+    check_around(path, sp, 4.0)
+    assert sp.verbs.len() > 6
+}
+
+test "stroke refuses a width that is not positive and finite" {
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(0.0, 0.0)
+    pb.line_to(10.0, 0.0)
+    let path_opt = pb.finish()
+    assert path_opt is .Some
+    let .Some(path) = path_opt else { return }
+
+    assert stroke(path, style(0.0, .Butt), 1.0) is .None
+    assert stroke(path, style(-1.0, .Butt), 1.0) is .None
+    assert stroke(path, style(std.f32.NAN, .Butt), 1.0) is .None
+    assert stroke(path, style(std.f32.INFINITY, .Butt), 1.0) is .None
+}
