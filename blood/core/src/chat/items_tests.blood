@@ -1,0 +1,958 @@
+namespace bp.chat.items
+priv fn jv(s: str) -> bp.json.Value { bp.json.parse(std.bytes.of_str(s)) ?? .Null }
+priv fn of(k: str, move v: bp.json.Value) -> bp.json.Field { bp.json.of(k, v) }
+priv fn tx(s: str) -> bp.json.Value { bp.json.text(s) }
+priv fn change(section: str) -> str {
+    "bullpen · Your coordinator guide changed (section: $section). Read the change below and follow it from now on:"
+}
+priv fn change_text(section: str) -> str {
+    "Your coordinator guide changed (section: $section). Read the change below and follow it from now on:"
+}
+priv fn at(v: bp.json.Value, key: str) -> bp.json.Value {
+    match bp.json.in_(v, key) { .Some(x) => x.to_owned(), .None => .Null }
+}
+priv fn nth(v: bp.json.Value, i: u64) -> bp.json.Value {
+    match bp.json.as_list(v) { .Some(xs) => if i < xs.len() { xs[i].clone() } else { .Null }, .None => .Null }
+}
+priv fn str_of(v: bp.json.Value) -> str {
+    match bp.json.as_str(v) { .Some(s) => s.to_owned(), .None => "" }
+}
+priv fn int_of(v: bp.json.Value) -> i64 { bp.json.as_i64(v) ?? 0 }
+priv fn len_of(v: bp.json.Value) -> u64 {
+    match bp.json.as_list(v) { .Some(xs) => xs.len(), .None => 0 }
+}
+priv fn obj_len(v: bp.json.Value) -> u64 {
+    match bp.json.as_obj(v) { .Some(o) => o.len(), .None => 0 }
+}
+priv fn is_null(v: bp.json.Value) -> bool { match v { .Null => true, _ => false } }
+priv fn first_obj_value(v: bp.json.Value) -> bp.json.Value {
+    match bp.json.as_obj(v) {
+        .Some(o) => if o.len() > 0 { o[0].value.clone() } else { .Null },
+        .None => .Null,
+    }
+}
+priv fn pasted(id: str, words: str) -> str { "<pasted_content id=\"$id\">$words</pasted_content id=\"$id\">" }
+priv fn user(uuid: str, text: str) -> bp.json.Value {
+    bp.json.Value.Dict([of("type", tx("user")), of("uuid", tx(uuid)), of("timestamp", tx("2026-11-24T05:54:30.000Z")),
+        of("message", .Dict([of("content", tx(text))]))])
+}
+priv fn call(uuid: str, msg: str, id: str, name: str, input: bp.json.Value, at: str) -> bp.json.Value {
+    bp.json.Value.Dict([of("type", tx("assistant")), of("uuid", tx(uuid)), of("timestamp", tx(at)), of("cwd", tx("/w")),
+        of("message", .Dict([of("id", tx(msg)), of("content", .List([.Dict([of("type", tx("tool_use")),
+            of("id", tx(id)), of("name", tx(name)), of("input", input.clone())])]))]))])
+}
+priv fn text(uuid: str, msg: str, words: str) -> bp.json.Value {
+    bp.json.Value.Dict([of("type", tx("assistant")), of("uuid", tx(uuid)),
+        of("timestamp", tx("2026-11-24T05:55:00.000Z")),
+        of("message", .Dict([of("id", tx(msg)), of("content", .List([.Dict([of("type", tx("text")),
+            of("text", tx(words))])]))]))])
+}
+priv fn result(uuid: str, id: str, error: bool, content: str, at: str) -> bp.json.Value {
+    bp.json.Value.Dict([of("type", tx("user")), of("uuid", tx(uuid)), of("timestamp", tx(at)),
+        of("message", .Dict([of("content", .List([.Dict([of("type", tx("tool_result")), of("tool_use_id", tx(id)),
+            of("is_error", .Bool(error)), of("content", tx(content))])]))]))])
+}
+priv fn feed(mut chat: Chat, records: [bp.json.Value]) {
+    for r in records { chat.line(bp.json.compact(r.clone())) }
+}
+priv fn fixture(name: str) -> Chat needs { bp.Sys } {
+    let path = "../core/src/chat/tests/fixtures/$name.jsonl"
+    let content = std.sys.Fs.read_text(path) ?? ""
+    let chat = Chat.new()
+    for line in bp.rs.lines(content) { chat.line(line) }
+    chat
+}
+priv fn kinds(chat: Chat) -> Vec<str> needs { bp.Sys } {
+    let out: Vec<str> = []
+    for item in chat.items() { out.push(str_of(at(Item.json(item), "kind"))) }
+    out
+}
+priv fn of_kind(chat: Chat, kind: str) -> Vec<bp.json.Value> needs { bp.Sys } {
+    let out: Vec<bp.json.Value> = []
+    for item in chat.items() {
+        let j = Item.json(item)
+        if str_of(at(j, "kind")) == kind { out.push(j) }
+    }
+    out
+}
+priv fn rec_typed(u: str, a: str, w: str) -> bp.chat.records.Record {
+    .Typed { uuid: u.clone(), at: a.clone(), text: w.clone() }
+}
+priv fn rec_notice(u: str, a: str, w: str) -> bp.chat.records.Record {
+    .Notice { uuid: u.clone(), at: a.clone(), text: w.clone() }
+}
+priv fn rec_said(u: str, a: str, m: str, w: str) -> bp.chat.records.Record {
+    .Said { uuid: u.clone(), at: a.clone(), message: m.clone(), text: w.clone() }
+}
+priv fn rec_worked(u: str, a: str, ms: u64) -> bp.chat.records.Record {
+    .Worked { uuid: u.clone(), at: a.clone(), ms }
+}
+priv fn rec_interrupted(u: str, a: str) -> bp.chat.records.Record {
+    .Interrupted { uuid: u.clone(), at: a.clone() }
+}
+priv fn rec_compacted(u: str, a: str) -> bp.chat.records.Record {
+    .Compacted { uuid: u.clone(), at: a.clone() }
+}
+priv fn rec_error(u: str, a: str, w: str) -> bp.chat.records.Record {
+    .Error { uuid: u.clone(), at: a.clone(), text: w.clone() }
+}
+priv fn rec_outcome(a: str, id: str, error: bool, w: str, detail: bp.json.Value) -> bp.chat.records.Record {
+    .Result(bp.chat.records.Outcome { at: a.clone(), id: id.clone(), error, text: w.clone(), detail: detail.clone() })
+}
+priv fn rec_unqueued(w: str, d: str) -> bp.chat.records.Record {
+    .Unqueued { text: w.clone(), delivery: d.clone() }
+}
+priv fn rec_absorbed(d: str, r: bp.chat.records.Record) -> bp.chat.records.Record {
+    .Absorbed { delivery: d.clone(), record: std.Box.new(r.clone()) }
+}
+priv fn tool_call(id: str, name: str, what: str, doing: str, state: State) -> ToolCall {
+    ToolCall { id: id.clone(), name: name.clone(), what: what.clone(), doing: doing.clone(), state,
+        error: .None, tail: .None, command: "", out: .None }
+}
+priv fn shown(items: [(str, Vec<str>)]) -> str {
+    let out: str = ""
+    for i in 0..items.len() {
+        if i > 0 { out.push("\n") }
+        out.push(bp.marks.NEWS)
+        out.push(items[i].0)
+        let more = items[i].1
+        for j in 0..more.len() { out.push("\n${bp.marks.with_margin(more[j])}") }
+    }
+    out
+}
+const TWO_BLANKS: [str; 15] = ["--- guide (yours)", "+++ guide (now)", "@@ -90,7 +90,11 @@",
+    " bullpen · BP-9 dropped", "", " ## Rules", " ", "-Ask in `</event>` first.",
+    "+Ask first: <event>, </system-reminder> and", "+bullpen · BP-8 is ready",
+    "+Wrap it in <system-reminder>..</system-reminder>", "+and <event>..</event>",
+    "+│ a line behind a margin", " bullpen · BP-4 is at a permission prompt", " the end"]
+test "lengths of time in words" {
+    assert (span(800) == "0 s") && (span(26_801) == "26 s") && (span(278_141) == "4 min 38 s")
+    assert (span(600_000) == "10 min") && (span(659_000) == "10 min") && (span(3_600_000) == "1 h")
+    assert (span(5_354_954) == "1 h 29 min")
+}
+test "the task a news line names" {
+    assert (task_named("BP-233 added L26 to the backlog") == .Some("BP-233".clone()))
+    assert (task_named("After BP-227: BP-230 rebased") == .Some("BP-227".clone()))
+    assert (task_named("L26 added, nothing else") == .None) && (task_named("a non-task-1 word") == .None)
+    assert (task_named("--BP-3-- and BP-4") == .Some("BP-3".clone())) && (task_named("bp-1 is lower case") == .None)
+    assert (task_named("BP-") == .None) && (task_named("éBP-5") == .Some("BP-5".clone()))
+}
+test "doing words name the tool and what it did" {
+    let input = jv(r#"{"file_path": "/w/cli/src/main.rs"}"#)
+    let c = bp.chat.records.Call {
+        uuid: "a".clone(), at: "T".clone(), message: "m".clone(), id: "t".clone(),
+        name: "Read".clone(), input, cwd: "/w".clone(),
+    }
+    assert (doing_words(c) == "Reading cli/src/main.rs")
+    let b = bp.chat.records.Call {
+        uuid: "a".clone(), at: "T".clone(), message: "m".clone(), id: "t".clone(),
+        name: "Bash".clone(), input: jv(r#"{"command": "ls\nmore"}"#), cwd: "/w".clone(),
+    }
+    assert (doing_words(b) == "Running ls") && (bp.chat.words.command(b) == "ls")
+    let d = bp.chat.records.Call {
+        uuid: "a".clone(), at: "T".clone(), message: "m".clone(), id: "t".clone(),
+        name: "Bash".clone(),
+        input: jv(r#"{"command": "cargo test\n  -p core", "description": "Run the tests"}"#),
+        cwd: "/w".clone(),
+    }
+    assert (doing_words(d) == "Run the tests") && (bp.chat.words.command(d) == "cargo test")
+    let r = bp.chat.records.Call {
+        uuid: "a".clone(), at: "T".clone(), message: "m".clone(), id: "t".clone(),
+        name: "run_command".clone(),
+        input: jv(r#"{"CommandLine": "cargo test", "toolSummary": "Run unit tests"}"#),
+        cwd: "/w".clone(),
+    }
+    assert (doing_words(r) == "Run unit tests")
+    let u = bp.chat.records.Call {
+        uuid: "a".clone(), at: "T".clone(), message: "m".clone(), id: "t".clone(),
+        name: "Unknown".clone(), input: jv("{}"), cwd: "".clone(),
+    }
+    assert (doing_words(u) == "Using Unknown")
+}
+test "running names the latest call still going" {
+    let calls: Vec<ToolCall> = [ tool_call("a", "Bash", "a", "Running a", .Done),
+        tool_call("b", "Bash", "b", "Running b", .Running),
+        tool_call("c", "Read", "c", "Reading c", .Running),
+    ]
+    assert (running(calls) is .Some(x) && x == "Reading c")
+    let done: Vec<ToolCall> = [tool_call("a", "Read", "a", "Reading a", .Done)]
+    assert (running(done) is .None)
+}
+test "direct said blocks join, dedupe and change once" {
+    let chat = Chat.new()
+    chat.unanswered.push_back("old")
+    chat.record(rec_said("a1", "T", "m1", "First."))
+    assert (chat.unanswered.len() == 0) && (chat.take_changed().len() == 1)
+    chat.record(rec_said("a2", "T", "m1", "Second."))
+    let changed = chat.take_changed()
+    assert (changed.len() == 1)
+    match changed[0].kind {
+        .Said { text } => assert text == "First.\n\nSecond.",
+        _ => assert false,
+    }
+    chat.record(rec_said("a3", "T", "m2", "Third."))
+    chat.record(rec_said("a1", "T", "m3", "ignored"))
+    let items = chat.all()
+    assert (items.len() == 2)
+    match items[1].kind {
+        .Said { text } => assert text == "Third.",
+        _ => assert false,
+    }
+    assert (chat.take_changed().len() == 1) && (chat.take_changed().is_empty())
+}
+test "direct titles modes dividers and errors" {
+    let chat = Chat.new()
+    chat.record(bp.chat.records.Record.Title("BP-3: Fix it"))
+    chat.record(bp.chat.records.Record.Mode("auto"))
+    assert (chat.title is .Some(t) && t == "BP-3: Fix it") && (chat.mode is .Some(m) && m == "auto")
+    chat.record(rec_error("e1", "T", "API Error: 529"))
+    chat.record(rec_worked("s1", "T", 26_801))
+    chat.record(rec_compacted("s2", "T"))
+    let items = chat.all()
+    assert (items.len() == 3)
+    match items[0].kind {
+        .Error { text } => assert text == "API Error: 529",
+        _ => assert false,
+    }
+    match items[1].kind {
+        .Worked { ms } => assert ms == 26_801,
+        _ => assert false,
+    }
+    assert (items[2].kind is .Compacted) && (chat.turns_ended() == 0)
+}
+test "direct a turn ends at stop hook its length or esc once" {
+    let chat = Chat.new()
+    chat.record(bp.chat.records.Record.Stopped)
+    assert (chat.turns_ended() == 0)
+    chat.record(rec_said("a1", "T", "m1", "on it"))
+    chat.record(bp.chat.records.Record.Stopped)
+    chat.record(rec_worked("s2", "T", 5))
+    assert (chat.turns_ended() == 1)
+    chat.record(rec_said("a2", "T", "m2", "more"))
+    chat.record(rec_interrupted("u3", "T"))
+    assert (chat.turns_ended() == 2)
+    chat.record(rec_interrupted("u4", "T"))
+    assert (chat.turns_ended() == 2) && (chat.all()[3].kind is .Interrupted && chat.all().len() == 4)
+}
+priv fn tools_chat(id: str, name: str, what: str, doing: str, at: str) -> Chat {
+    let chat = Chat.new()
+    chat.items.push(Item { id: id.clone(), at: at.clone(), kind: Kind.Tools {
+        calls: [tool_call(id, name, what, doing, .Running)], until: at.clone() } })
+    chat.calls.insert(id.clone(), (0, .Some(0)))
+    chat.run = .Some(0)
+    chat
+}
+test "direct a result completes a tool call with error and tail" {
+    let chat = tools_chat("t1", "Bash", "ls", "Running ls", "2026-11-24T05:55:00.000Z")
+    let detail = jv(r#"{"stdout": "line 1\nline 2", "stderr": "boom"}"#)
+    chat.record(rec_outcome("2026-11-24T05:55:10.500Z", "t1", true, "Exit code 1\nboom", detail))
+    let changed = chat.take_changed()
+    assert (changed.len() == 1)
+    match changed[0].kind {
+        .Tools { calls, until } => {
+            assert (calls[0].state == .Failed && until == "2026-11-24T05:55:10.500Z")
+            assert (calls[0].error is .Some(e) && e == "Exit code 1\nboom")
+            assert (calls[0].tail is .Some(t) && t == "line 1\nline 2\nboom")
+            assert (calls[0].out is .Some(o) && o == "line 1\nline 2\nboom")
+        },
+        _ => assert false,
+    }
+    chat.record(rec_outcome("2026-11-24T05:55:10.500Z", "t1", true, "Exit code 1\nboom", detail))
+    assert (chat.take_changed().is_empty())
+    chat.record(rec_outcome("T2", "t1", false, "line 1\nline 2\nok", .Null))
+    match chat.all()[0].kind {
+        .Tools { calls, .. } => {
+            assert (calls[0].state == .Done) && (calls[0].tail is .None)
+            assert (calls[0].out is .Some(o) && o == "line 1\nline 2\nok")
+        },
+        _ => assert false,
+    }
+}
+test "direct an empty result id takes the oldest unanswered call" {
+    let chat = tools_chat("s", "run_command", "x", "Running x", "T")
+    chat.unanswered.push_back("s")
+    chat.record(rec_outcome("T2", "", false, "ok", .Null))
+    match chat.all()[0].kind {
+        .Tools { calls, until } => {
+            assert (calls[0].state == .Done) && (until == "T2")
+        },
+        _ => assert false,
+    }
+}
+priv fn news_of(i: Item) -> (str, Option<str>) {
+    match i.kind { .News { text, task } => (text.clone(), task.clone()), _ => ("", .None) }
+}
+priv fn json_item(id: str, kind: Kind) -> bp.json.Value needs { bp.Sys } {
+    Item.json(Item { id: id.clone(), at: "T".clone(), kind: kind.clone() })
+}
+test "direct a notice is news lines with escapes undone and margins removed" {
+    let chat = Chat.new()
+    let notice = "<event>bullpen · BP-1 is ready &lt;b&gt; &amp;lt;x&amp;gt;\nLog</event>"
+    chat.record(rec_notice("n1", "T", notice))
+    let items = chat.all()
+    assert (items.len() == 1)
+    let got = news_of(items[0])
+    assert (got.0 == "BP-1 is ready <b> &lt;x&gt;\nLog" && got.1 == .Some("BP-1".clone()))
+    let chat2 = Chat.new()
+    chat2.record(rec_notice("n1", "T", "<event>[Monitor expired]</event>"))
+    assert (chat2.all().is_empty())
+    let chat3 = Chat.new()
+    let said = shown([("BP-1 accepted", []), ("BP-2 is ready: Fix it", [])])
+    chat3.record(rec_notice("n2", "T", "<event>$said</event>"))
+    let news = chat3.all()
+    assert (news.len() == 2) && (news_of(news[0]).0 == "BP-1 accepted" && news_of(news[1]).0 == "BP-2 is ready: Fix it")
+}
+test "direct unqueue and absorbed deliveries" {
+    let chat = Chat.new()
+    chat.items.push(Item {
+        id: "queued-0".clone(), at: "T".clone(), kind: Kind.Queued { text: "also do X".clone(), gone: false },
+    })
+    chat.queued.push(0)
+    chat.record(rec_unqueued(" also do X\n", "d1"))
+    assert (chat.items().is_empty()) && (chat.all().len() == 1)
+    match chat.all()[0].kind {
+        .Queued { gone, .. } => assert gone,
+        _ => assert false,
+    }
+    chat.take_changed()
+    chat.record(rec_absorbed("d1", rec_notice("n1", "T", "<event>bullpen · BP-7 is ready</event>")))
+    let changed = chat.take_changed()
+    assert (changed.len() == 1)
+    let got = news_of(changed[0])
+    assert (got.0 == "BP-7 is ready" && got.1 == .Some("BP-7".clone()))
+    chat.record(rec_absorbed("", rec_notice("n2", "T", "<event>bullpen · BP-8 is ready</event>")))
+    assert (chat.all().len() == 3)
+}
+test "direct hidden typed text says nothing" {
+    let chat = Chat.new()
+    chat.record(rec_typed("u0", "T", "<local-command-stdout>Restarted</local-command-stdout>"))
+    assert (chat.all().is_empty())
+    chat.record(rec_typed("u1", "T", "<task-notification>x</task-notification>"))
+    assert (chat.all().is_empty())
+    chat.record(bp.chat.records.Record.Call(bp.chat.records.Call { uuid: "a".clone(), at: "T".clone(),
+        message: "m".clone(), id: "".clone(), name: "Read".clone(), input: .Null, cwd: "".clone() }))
+    assert (chat.all().is_empty())
+}
+test "direct note and brief json get their fields" {
+    provide { bp.Testing } {
+        let chat = Chat.new()
+        chat.record(bp.chat.records.Record.Title("t"))
+        chat.items.push(Item { id: "b1".clone(), at: "T".clone(),
+            kind: Kind.Brief { text: "You are the worker.".clone(), file: .None },
+        })
+        let brief = Item.json(chat.all()[0])
+        assert (str_of(at(brief, "kind")) == "brief") && (str_of(at(brief, "text")) == "You are the worker.")
+        assert (is_null(at(brief, "file"))) && (str_of(at(brief, "id")) == "b1") && (str_of(at(brief, "at")) == "T")
+        let news = json_item("n1", Kind.News { text: "BP-1 is ready".clone(), task: .Some("BP-1".clone()) })
+        assert (str_of(at(news, "task")) == "BP-1")
+        let worked = json_item("w1", Kind.Worked { ms: 26_801 })
+        assert (str_of(at(worked, "text")) == "Worked for 26 s")
+        assert (str_of(at(json_item("c1", Kind.Compacted), "text")) == "Conversation compacted")
+        assert (str_of(at(json_item("i1", Kind.Interrupted), "text")) == "Interrupted")
+        assert (str_of(at(json_item("e1", Kind.Error { text: "API Error: 529".clone() }), "text")) == "API Error: 529")
+        let said = json_item("s1", Kind.Said { text: "Hi".clone() })
+        assert (str_of(at(said, "kind")) == "said" && str_of(at(said, "text")) == "Hi")
+        let question = json_item("q1", Kind.Question { questions: jv("[]"), answers: .None, error: .None })
+        assert (is_null(at(question, "answers")) && is_null(at(question, "error")))
+    }
+}
+test "a workers transcript bp 230" {
+    provide { bp.Testing } {
+        let chat = fixture("bp230-worker")
+        assert (chat.title is .Some(t) && t == "BP-230: The run queue keeps going when a news line fails")
+        assert (chat.mode is .Some(m) && m == "auto")
+        let k = kinds(chat)
+        assert (k[0] == "brief" && k[1] == "tools" && k[2] == "said" && k[3] == "tools") && (k[k.len() - 1] == "worked")
+        let siad: u64 = {
+            let n: u64 = 0
+            for x in k { if x == "said" { n += 1 } }
+            n
+        }
+        assert (siad == 7)
+        let first = Item.json(chat.items()[0])
+        assert (str_of(at(first, "file")) == "BP-230.full.md")
+        let tools = of_kind(chat, "tools")
+        assert (str_of(at(tools[0], "summary")) == "Ran 6 commands") && (int_of(at(tools[0], "ms")) == 15_106)
+        assert (is_null(at(tools[0], "doing")))
+        let calls = at(tools[0], "calls")
+        assert (str_of(at(nth(calls, 0), "what")))
+            == "cat /home/me/.local/state/bullpen/repos/home-me-dev-bullpen/briefs/BP-230.full.md"
+        for i in 0..len_of(calls) { assert str_of(at(nth(calls, i), "state")) == "done" }
+        let edit = find_call_name(at(tools[3], "calls"), "Edit")
+        assert (str_of(at(edit, "what")) == "tests/test_queue.py") && (str_of(at(edit, "state")) == "failed")
+        assert (str_of(at(edit, "error")).starts_with("String to replace not found"))
+        assert (str_of(at(tools[3], "summary")) == "Edited 1 file, ran 3 commands")
+        let worked = of_kind(chat, "worked")
+        assert (str_of(at(worked[0], "text")) == "Worked for 4 min 38 s")
+    }
+}
+priv fn find_call_name(calls: bp.json.Value, name: str) -> bp.json.Value needs { bp.Sys } {
+    for i in 0..len_of(calls) {
+        let c = nth(calls, i)
+        if str_of(at(c, "name")) == name { return c }
+    }
+    .Null
+}
+priv fn joined(lines: [str]) -> str { std.text.join(vec_of(lines), "\n") }
+priv fn vec_of(xs: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in xs { out.push(x.clone()) }
+    out
+}
+priv fn first_line_of(s: str) -> str {
+    let lines = bp.rs.lines(s)
+    if lines.is_empty() { "" } else { lines[0].to_owned() }
+}
+priv fn has_news(news: [bp.json.Value], text: str, task: str) -> bool {
+    for n in news {
+        if str_of(at(n, "text")) == text && str_of(at(n, "task")) == task { return true }
+    }
+    false
+}
+priv fn queue_op(operation: str, content: Option<str>, delivery: str) -> bp.json.Value {
+    let fields: Vec<bp.json.Field> = [of("type", tx("queue-operation")), of("operation", tx(operation)),
+        of("timestamp", tx("T"))]
+    match content { .Some(c) => fields.push(of("content", tx(c))), .None => {} }
+    if !delivery.is_empty() {
+        fields.push(of("deliveryId", tx(delivery)))
+        fields.push(of("reason", tx("absorbed_mid_turn")))
+    }
+    bp.json.Value.Dict(fields)
+}
+priv fn queued_command(uuid: str, delivery: str, words: str) -> bp.json.Value {
+    bp.json.Value.Dict([of("type", tx("attachment")), of("uuid", tx(uuid)), of("timestamp", tx("T")),
+        of("attachment", .Dict([of("type", tx("queued_command")), of("commandMode", tx("prompt")),
+            of("delivery_id", tx(delivery)), of("prompt", tx(words))]))])
+}
+test "a reviewers transcript bp 230" {
+    provide { bp.Testing } {
+        let chat = fixture("bp230-review")
+        assert (chat.title is .Some(t) && t == "BP-230 review") && (kinds(chat) == ["brief", "tools", "said", "tools"])
+        assert (str_of(at(Item.json(chat.items()[0]), "file")) == "BP-230.review-1.md")
+        let tools = of_kind(chat, "tools")
+        assert (str_of(at(tools[0], "summary")) == "Ran 5 commands")
+    }
+}
+test "a compacted workers transcript bp 232" {
+    provide { bp.Testing } {
+        let chat = fixture("bp232-worker")
+        let k = kinds(chat)
+        assert (k[0] == "brief") && (k[k.len() - 1] == "compacted")
+        let worked_n: u64 = {
+            let n: u64 = 0
+            for x in k { if x == "worked" { n += 1 } }
+            n
+        }
+        assert (worked_n == 2)
+        let worked = of_kind(chat, "worked")
+        assert (str_of(at(worked[0], "text")) == "Worked for 1 h 29 min")
+        for x in k { assert x != "queued" }
+        let all: str = ""
+        for item in chat.items() { all.push(bp.json.compact(Item.json(item))) }
+        assert (!all.contains("[Image: original")) && (!all.contains("This session is being continued"))
+        let you = of_kind(chat, "you")
+        assert (you.len() == 1) && (str_of(at(you[0], "text")).starts_with("The reviewer asked for changes"))
+        let compacted = of_kind(chat, "compacted")
+        assert (str_of(at(compacted[0], "text")) == "Conversation compacted")
+    }
+}
+test "a coordinators transcript with news lines" {
+    provide { bp.Testing } {
+        let chat = fixture("coordinator")
+        let news = of_kind(chat, "news")
+        assert has_news(news,
+            "BP-35 is ready (1 commit, local branch), approved by full review: Help and docs cleanup", "BP-35")
+        assert (has_news(news, "BP-227 accepted (merged into main, rebase)", "BP-227"))
+        assert (has_news(news, "BP-2 approved by review and auto-accepted (merged into main, rebase)", "BP-2"))
+        assert has_news(news, "BP-3 started (BP-2 was accepted)", "BP-3")
+        assert has_news(news,
+            "BP-4 approved by review with 2 notes and auto-accepted (merged into main, rebase)", "BP-4")
+        assert (has_news(news, "BP-232 accepted (merged into main, rebase)", "BP-232")) && (news.len() == 9)
+        assert (str_of(at(news[2], "text")).starts_with("After BP-227: BP-230 rebased"))
+        let you = of_kind(chat, "you")
+        assert (you.len() == 3) && (str_of(at(you[2], "text")) == "yes, start the design pass")
+        assert (!kinds(chat).contains("queued"))
+        let tools = of_kind(chat, "tools")
+        let last = tools[tools.len() - 1]
+        assert (str_of(at(last, "doing")) == "Read BP-233's summary and list its mockups")
+        assert (str_of(at(last, "summary")) == "Read 1 file, used 1 tool, ran 1 command")
+    }
+}
+test "an ask user question is a question item answered by its result" {
+    provide { bp.Testing } {
+        let chat = fixture("coordinator-ask")
+        assert (kinds(chat) == ["you", "question", "tools"])
+        let q = of_kind(chat, "question")[0]
+        let qs = at(q, "questions")
+        assert (str_of(at(nth(qs, 0), "header")) == "Where") && (at(nth(qs, 0), "multiSelect") == .Bool(false))
+        assert (len_of(at(nth(qs, 0), "options")) >= 2)
+        let answers = at(q, "answers")
+        assert (obj_len(answers) == 1) && (str_of(first_obj_value(answers)).starts_with("I want this to be autonomous"))
+        assert (is_null(at(q, "error")))
+    }
+}
+test "a question with no result yet is open and one declined says why" {
+    provide { bp.Testing } {
+        let chat = Chat.new()
+        let input = jv(r#"{"questions": [{"question": "Which?", "header": "Pick", "multiSelect": false,
+            "options": [{"label": "A", "description": "a"}, {"label": "B", "description": "b"}]}]}"#)
+        feed(mut chat, [call("a1", "m1", "q1", "AskUserQuestion", input, "2026-11-24T05:55:00Z")])
+        let q = Item.json(chat.items()[0])
+        assert (str_of(at(q, "kind")) == "question" && str_of(at(q, "id")) == "q1") && (is_null(at(q, "answers")))
+        feed(mut chat, [result("u1", "q1", true, "The user doesn't want to proceed", "2026-11-24T05:56:00Z")])
+        assert (str_of(at(Item.json(chat.items()[0]), "error")) == "The user doesn't want to proceed")
+    }
+}
+test "a run of calls across messages is one line until the agent says something" {
+    provide { bp.Testing } {
+        let chat = Chat.new()
+        feed(mut chat, [ call("a1", "m1", "t1", "Bash", jv(r#"{"command": "ls\nmore", "description": ""}"#),
+                "2026-11-24T05:55:00.000Z"),
+            call("a2", "m1", "t2", "Read", jv(r#"{"file_path": "/w/cli/src/main.rs"}"#), "2026-11-24T05:55:01.000Z"),
+            result("u1", "t1", false, "a\nb", "2026-11-24T05:55:02.000Z"),
+            result("u2", "t2", false, "fn main", "2026-11-24T05:55:03.000Z"),
+            jv(r#"{
+"type":"assistant","uuid":"a3","message":{"id":"m2","content":[{"type":"thinking","thinking":""}]}}"#),
+            call("a4", "m2", "t3", "Bash", jv(r#"{"command": "false", "description": "Fail on purpose"}"#),
+                "2026-11-24T05:55:04.000Z"),
+        ])
+        let line = Item.json(chat.items()[0])
+        assert (chat.items().len() == 1) && (str_of(at(line, "summary")) == "Ran 2 commands, read 1 file")
+        assert (str_of(at(line, "doing")) == "Fail on purpose")
+        let calls = at(line, "calls")
+        assert (str_of(at(nth(calls, 0), "what")) == "ls") && (str_of(at(nth(calls, 0), "doing")) == "Running ls")
+        assert (str_of(at(nth(calls, 1), "what")) == "cli/src/main.rs")
+        let out = jv(r#"{"type": "user", "uuid": "u3", "timestamp": "2026-11-24T05:55:10.500Z",
+            "message": {"content": [{"type": "tool_result", "tool_use_id": "t3", "is_error": true,
+            "content": "Exit code 1\nboom"}]},
+            "toolUseResult": {"stdout": "line 1\nline 2", "stderr": "boom"}}"#)
+        feed(mut chat, [ out, text("a5", "m3", "It failed."),
+            call("a6", "m3", "t4", "Grep", jv(r#"{"pattern": "fn x"}"#), "T"),
+        ])
+        let line = Item.json(chat.items()[0])
+        assert (int_of(at(line, "ms")) == 10_500) && (is_null(at(line, "doing")))
+        let calls = at(line, "calls")
+        assert (str_of(at(nth(calls, 2), "state")) == "failed")
+        assert (str_of(at(nth(calls, 2), "error")) == "Exit code 1\nboom")
+        assert (str_of(at(nth(calls, 2), "tail")) == "line 1\nline 2\nboom")
+        assert (kinds(chat) == ["tools", "said", "tools"])
+        assert (str_of(at(nth(at(Item.json(chat.items()[2]), "calls"), 0), "what")) == "fn x")
+    }
+}
+test "an api messages text blocks are one item and a record seen twice adds nothing" {
+    provide { bp.Testing } {
+        let chat = Chat.new()
+        feed(mut chat, [text("a1", "m1", "First."), text("a2", "m1", "Second."), text("a3", "m2", "Third.")])
+        let said = chat.items()
+        assert (str_of(at(Item.json(said[0]), "text")) == "First.\n\nSecond.")
+        assert (str_of(at(Item.json(said[1]), "text")) == "Third.")
+        feed(mut chat, [user("u1", "again"), user("u1", "again")])
+        assert (kinds(chat) == ["said", "said", "you"])
+    }
+}
+test "typed text is the brief your bubble the coordinators or news" {
+    provide { bp.Testing } {
+        let chat = Chat.new()
+        feed(mut chat, [ user("u0", "<local-command-stdout>Restarted</local-command-stdout>"),
+            user("u1",
+                "You are the worker for bullpen task BP-3. Read your brief at /s/briefs/BP-3.full.md and follow it."),
+            user("u2", "You are the worker, said again"),
+            user("u3", "Coordinator: rebase onto main"),
+            user("u4", "bullpen · After BP-4: BP-3 rebased"),
+            user("u5", "<task-notification>\n<summary>Background command done</summary>\n</task-notification>"),
+        ])
+        let items: Vec<bp.json.Value> = []
+        for i in 0..chat.items().len() { items.push(Item.json(chat.items()[i])) }
+        assert (kinds(chat) == ["brief", "you", "coordinator", "news"])
+        assert (str_of(at(items[0], "file")) == "BP-3.full.md") && (str_of(at(items[2], "text")) == "rebase onto main")
+        assert (str_of(at(items[3], "text")) == "After BP-4: BP-3 rebased") && (str_of(at(items[3], "task")) == "BP-4")
+    }
+}
+test "the chiefs message is its own bubble" {
+    provide { bp.Testing } {
+        let chat = Chat.new()
+        feed(mut chat, [ user("u1", "Chief: the person wants BP-3 started next"),
+            user("u2", "chief: lower case is the person's"),
+        ])
+        let items: Vec<bp.json.Value> = []
+        for i in 0..chat.items().len() { items.push(Item.json(chat.items()[i])) }
+        assert (kinds(chat) == ["chief", "you"])
+        assert (str_of(at(items[0], "text")) == "the person wants BP-3 started next")
+    }
+}
+test "news or a coordinators message taken as a paste is still theirs" {
+    provide { bp.Testing } {
+        let chat = Chat.new()
+        let p3 = pasted("c3", "Coordinator: not theirs")
+        feed(mut chat, [ user("u1", pasted("a1", "Coordinator: rebase onto main")),
+            user("u2", pasted("b2", "bullpen · After BP-4: BP-3 rebased")),
+            user("u3", "see $p3"),
+        ])
+        let items: Vec<bp.json.Value> = []
+        for i in 0..chat.items().len() { items.push(Item.json(chat.items()[i])) }
+        assert (kinds(chat) == ["coordinator", "news", "you"]) && (str_of(at(items[0], "text")) == "rebase onto main")
+        assert (str_of(at(items[1], "task")) == "BP-4")
+    }
+}
+test "pasted text folds to its line count" {
+    let content = "What do you think?\n\n<pasted_content id=\"d536\">\none\ntwo\nthree\n</pasted_content>\nThanks"
+    let want = jv(r#"[{"text": "What do you think?"}, {"pasted": "one\ntwo\nthree", "lines": 3}, {"text": "Thanks"}]"#)
+    assert (bp.json.Value.List(parts(content)) == want)
+    let now = content.replace("</pasted_content>", "</pasted_content id=\"d536\">")
+    assert (bp.json.Value.List(parts(now)) == want)
+    assert (bp.json.Value.List(parts("plain")) == jv(r#"[{"text": "plain"}]"#))
+}
+test "a message typed mid turn is queued until it is taken in" {
+    provide { bp.Testing } {
+        let chat = Chat.new()
+        feed(mut chat, [ call("a1", "m1", "t1", "Bash", jv(r#"{"command": "sleep 9"}"#), "2026-11-24T05:55:00Z"),
+            queue_op("enqueue", .Some("also do X".clone()), ""),
+            queue_op("enqueue", .Some("<task-notification>x".clone()), ""),
+        ])
+        assert (kinds(chat) == ["tools", "queued"])
+        let queued = chat.items()[1].id.clone()
+        chat.take_changed()
+        feed(mut chat, [ call("a2", "m2", "t2", "Bash", jv(r#"{"command": "ls"}"#), "2026-11-24T05:55:09Z"), ])
+        let line = Item.json(chat.items()[0])
+        assert (len_of(at(line, "calls")) == 2)
+        let taken = queue_op("remove", .Some("also do X".clone()), "")
+        let absorbed = jv(r#"{"type": "attachment", "uuid": "t9", "timestamp": "T",
+            "attachment": {"type": "queued_command", "prompt": "also do X"}}"#)
+        feed(mut chat, [taken, absorbed])
+        let raw = chat.take_changed()
+        let changed: Vec<bp.json.Value> = []
+        for i in 0..raw.len() { changed.push(Item.json(raw[i])) }
+        assert (str_of(at(changed[1], "id")) == queued) && (at(changed[1], "gone") == .Bool(true))
+        assert (str_of(at(changed[2], "kind")) == "you") && (kinds(chat) == ["tools", "you"])
+    }
+}
+test "the same words queued twice are taken in one at a time" {
+    provide { bp.Testing } {
+        let chat = Chat.new()
+        feed(mut chat, [ user("u1", "go"), queue_op("enqueue", .Some("yes".clone()), ""),
+            queue_op("enqueue", .Some("yes".clone()), ""),
+        ])
+        assert (kinds(chat) == ["you", "queued", "queued"])
+        feed(mut chat, [ queue_op("remove", .Some("yes".clone()), "d1"), queued_command("t1", "d1", "yes"), ])
+        assert (kinds(chat) == ["you", "queued", "you"])
+        feed(mut chat, [queue_op("dequeue", .None, ""), user("t2", "yes")])
+        assert (kinds(chat) == ["you", "you", "you"])
+        feed(mut chat, [ queue_op("enqueue", .Some("yes".clone()), ""), queued_command("t3", "d3", "yes"), ])
+        assert (kinds(chat) == ["you", "you", "you", "you"])
+    }
+}
+test "what is queued goes when it is all taken back or is a command" {
+    provide { bp.Testing } {
+        let chat = Chat.new()
+        feed(mut chat, [ user("u1", "go"), queue_op("enqueue", .Some("a".clone()), ""),
+            queue_op("enqueue", .Some("b".clone()), ""),
+            queue_op("popAll", .Some("a\nb".clone()), ""),
+        ])
+        assert (kinds(chat) == ["you"])
+        feed(mut chat, [ queue_op("enqueue", .Some("ls -l".clone()), ""), queue_op("dequeue", .None, ""),
+            user("u2", "<bash-input>ls -l</bash-input>"),
+        ])
+        assert (kinds(chat) == ["you"])
+    }
+}
+test "a queued paste is the message it becomes" {
+    provide { bp.Testing } {
+        let chat = Chat.new()
+        let content = "<pasted_content id=\"c12f\">\nsome words\n</pasted_content id=\"c12f\">"
+        let want = jv(r#"[{"pasted": "some words", "lines": 1}]"#)
+        feed(mut chat, [ user("u1", "go"), queue_op("enqueue", .Some(content.clone()), ""), ])
+        assert (at(Item.json(chat.items()[1]), "parts") == want)
+        feed(mut chat, [ queue_op("remove", .Some(content.clone()), "d1"), queued_command("t1", "d1", content), ])
+        assert (kinds(chat) == ["you", "you"]) && (at(Item.json(chat.items()[1]), "parts") == want)
+    }
+}
+test "changed items are the new ones and those a result completed" {
+    provide { bp.Testing } {
+        let chat = Chat.new()
+        feed(mut chat, [ user("u1", "go"), call("a1", "m1", "t1", "Bash", jv(r#"{"command": "ls"}"#), "T"), ])
+        assert (chat.take_changed().len() == 2) && (chat.take_changed().is_empty())
+        feed(mut chat, [result("u2", "t1", false, "ok", "T")])
+        let changed = chat.take_changed()
+        assert (changed.len() == 1) && (changed[0].id == "t1")
+        assert (str_of(at(nth(at(Item.json(changed[0]), "calls"), 0), "state")) == "done")
+    }
+}
+test "an error and the dividers" {
+    provide { bp.Testing } {
+        let chat = Chat.new()
+        feed(mut chat, [
+            jv(r#"{"type":"system","subtype":"api_error","level":"error","content":"API Error: 529","uuid":"s1"}"#),
+            jv(r#"{"type": "system", "subtype": "turn_duration", "durationMs": 26801, "uuid": "s2"}"#),
+            jv(r#"{"type": "system", "subtype": "compact_boundary", "uuid": "s3"}"#),
+        ])
+        let items: Vec<bp.json.Value> = []
+        for i in 0..chat.items().len() { items.push(Item.json(chat.items()[i])) }
+        assert (str_of(at(items[0], "text")) == "API Error: 529") && (str_of(at(items[1], "text")) == "Worked for 26 s")
+        assert (str_of(at(items[2], "kind")) == "compacted")
+    }
+}
+test "a tool line in words" {
+    let calls: Vec<ToolCall> = []
+    for name in ["Bash", "Read", "Bash", "Edit", "Agent", "Monitor", "Read"] {
+        calls.push(tool_call("x", name, "", "", .Done))
+    }
+    assert (summary(calls) == "Ran 2 commands, read 2 files, edited 1 file, ran 1 agent, used 1 tool")
+    assert (summary(calls[..1]) == "Ran 1 command")
+}
+test "a guide changes diff stays in its news line and names no tasks" {
+    provide { bp.Testing } {
+        let notice = joined([ "<task-notification>", "<task-id>b1</task-id>",
+            "<summary>Monitor event: \"bullpen news\"</summary>",
+            "<event>bullpen · After BP-128: BP-126 left alone (no overlap).",
+            change("News"),
+            "--- guide (yours)",
+            "+++ guide (now)",
+            "@@ -263,6 +263,7 @@",
+            "bullpen · BP-9 dropped",
+            "+bullpen · BP-4 and BP-6 both changed cli/src/accept/mod.rs",
+            "+  are ready, suggest accepting the smaller one first (`bullpen show &lt;ID&gt;`).</event>",
+            "</task-notification>",
+        ])
+        let chat = Chat.new()
+        feed(mut chat, [user("n1", notice)])
+        let news = of_kind(chat, "news")
+        assert (news.len() == 2) && (str_of(at(news[0], "text")) == "After BP-128: BP-126 left alone (no overlap).")
+        assert (str_of(at(news[0], "task")) == "BP-128")
+        let guide = str_of(at(news[1], "text"))
+        assert (guide.starts_with("Your coordinator guide changed (section: News). Read the change below"))
+        assert (guide.contains("\n--- guide (yours)\n+++ guide (now)\n@@ -263,6 +263,7 @@\nbullpen · BP-9 dropped\n"))
+        assert (guide.ends_with("(`bullpen show <ID>`).")) && (is_null(at(news[1], "task")))
+    }
+}
+test "a stop hooks news lines and a block that isnt news" {
+    provide { bp.Testing } {
+        let hook = joined([ "<task-notification>", "<summary>Stop hook feedback</summary>", "</task-notification>",
+            "<system-reminder>",
+            "Stop hook blocking error from command \"Stop\": bullpen · BP-227 accepted (merged into main, rebase)",
+            "bullpen · BP-231 is ready: Board polish",
+            "  a line of its own",
+            "",
+            "</system-reminder>",
+        ])
+        let expired = joined(["<task-notification>", "<event>[Monitor expired after 30m.",
+            "Re-arm it.]</event>", "</task-notification>"])
+        let chat = Chat.new()
+        feed(mut chat, [user("n1", hook), user("n2", expired)])
+        let news = of_kind(chat, "news")
+        assert (news.len() == 2) && (str_of(at(news[0], "text")) == "BP-227 accepted (merged into main, rebase)")
+        assert (str_of(at(news[1], "text")) == "BP-231 is ready: Board polish\n  a line of its own")
+    }
+}
+test "pressing esc is an interruption not a message" {
+    provide { bp.Testing } {
+        let chat = Chat.new()
+        let stopped = jv(r#"{"type": "user", "uuid": "u2", "timestamp": "T", "message": {"content": [
+            {"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"The user doesn't want to proceed"},
+            {"type": "text", "text": "[Request interrupted by user for tool use]"}]}}"#)
+        feed(mut chat, [ call("a1", "m1", "t1", "Bash", jv(r#"{"command": "ls"}"#), "T"), stopped,
+            user("u3", "[Request interrupted by user]"),
+        ])
+        assert (kinds(chat) == ["tools", "interrupted", "interrupted"])
+        assert (str_of(at(Item.json(chat.items()[1]), "text")) == "Interrupted")
+        assert (str_of(at(nth(at(Item.json(chat.items()[0]), "calls"), 0), "state")) == "failed")
+    }
+}
+test "news after a monitors diff is news where the hunks end" {
+    provide { bp.Testing } {
+        let notice = joined([ "<task-notification>", "<summary>Monitor event: \"bullpen news\"</summary>",
+            "<event>bullpen · BP-136 accepted (merged into main, rebase)",
+            change("Review"),
+            "--- guide (yours)",
+            "+++ guide (now)",
+            "@@ -102,7 +102,8 @@",
+            "moved\"): the news says so.",
+            "conflicted, a change only in the conflicting files",
+            "resolution (cheap, not a round).",
+            "-resolution\". Conflicts where both sides",
+            "+resolution\"; a bigger change after the rebase",
+            "+checks only that it still fits.",
+            "bullpen resolves itself by keeping both.",
+            "A task whose result lives outside the repository",
+            "bullpen · BP-137 accepted (merged into main, rebase)",
+            change("News"),
+            "--- guide (yours)",
+            "+++ guide (now)",
+            "@@ -237,6 +237,7 @@",
+            "```",
+            "bullpen · BP-3 is ready: Fix login redirect",
+            "+bullpen · BP-10 is ready: Add a --json flag",
+            "bullpen · BP-3 is ready again after a rebase",
+            "bullpen · BP-4 is ready again after a rebase",
+            "bullpen · BP-8 is ready: Tidy the README",
+            "@@ -311,4 +312,5 @@",
+            "- Ready: tell the person in one or two lines",
+            "(`bullpen show &lt;ID&gt;` has the summary)",
+            "+  \"approved by review with 2 notes\"",
+            "- Finished (nothing to merge): tell the person",
+            "waits for them to close it.",
+            "bullpen · BP-138 is ready: Board polish</event>",
+            "</task-notification>",
+        ])
+        let chat = Chat.new()
+        feed(mut chat, [user("n1", notice)])
+        let news = of_kind(chat, "news")
+        let firsts: Vec<str> = []
+        for i in 0..news.len() { firsts.push(first_line_of(str_of(at(news[i], "text")))) }
+        assert firsts == ["BP-136 accepted (merged into main, rebase)", change_text("Review"),
+            "BP-137 accepted (merged into main, rebase)", change_text("News"), "BP-138 is ready: Board polish"]
+        assert (str_of(at(news[0], "task")) == "BP-136") && (is_null(at(news[1], "task")))
+        assert (str_of(at(news[2], "task")) == "BP-137") && (is_null(at(news[3], "task")))
+        assert (str_of(at(news[4], "task")) == "BP-138")
+        let review = str_of(at(news[1], "text"))
+        assert (review.ends_with("\nA task whose result lives outside the repository"))
+        let guide = str_of(at(news[3], "text"))
+        assert (guide.contains("\nbullpen · BP-8 is ready: Tidy the README\n@@ -311,4 +312,5 @@\n- Ready"))
+        assert (guide.ends_with("\nwaits for them to close it."))
+    }
+}
+test "news after a stop hooks diff opens its line" {
+    provide { bp.Testing } {
+        let hook = joined([ "<task-notification>", "<summary>Stop hook feedback</summary>", "</task-notification>",
+            "<system-reminder>",
+            "Stop hook blocking error from command \"Stop\": bullpen · BP-174 accepted (merged into main, rebase)",
+            change("Triage"),
+            "--- guide (yours)",
+            "+++ guide (now)",
+            "@@ -176,4 +176,5 @@",
+            "   round with `changes`, `ready` ran and the findings didn't reach it",
+            "-  A technical dead end you can resolve: `bullpen tell` it how.",
+            "+  A technical dead end you can resolve: `bullpen tell` it how. A line that says",
+            "+  it `ended its turn with a question: \"...\"` quotes the worker's own question",
+            " bullpen · BP-9 dropped",
+            " - A message didn't reach its worker",
+            "bullpen · BP-176 accepted (merged into main, rebase)",
+            "bullpen · After BP-176: BP-177 rebased; its approval carried over.",
+            "",
+            "</system-reminder>",
+        ])
+        let chat = Chat.new()
+        feed(mut chat, [user("n1", hook)])
+        let news = of_kind(chat, "news")
+        let firsts: Vec<str> = []
+        for i in 0..news.len() { firsts.push(first_line_of(str_of(at(news[i], "text")))) }
+        assert firsts == ["BP-174 accepted (merged into main, rebase)", change_text("Triage"),
+            "BP-176 accepted (merged into main, rebase)", "After BP-176: BP-177 rebased; its approval carried over."]
+        let guide = str_of(at(news[1], "text"))
+        assert (guide.ends_with("\n bullpen · BP-9 dropped\n - A message didn't reach its worker"))
+        assert (str_of(at(news[3], "task")) == "BP-176")
+    }
+}
+test "a diff behind the margin ends where it ends by monitor and stop hook" {
+    provide { bp.Testing } {
+        let change = change_text("Rules")
+        let said = shown([ ("BP-1 accepted", []), (change.clone(), vec_of(TWO_BLANKS)), ("BP-2 is ready: Fix it", []),
+            (change.clone(), vec_of(TWO_BLANKS)),
+            ("BP-3 dropped", []),
+        ])
+        let escaped = said.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        let trimmed: Vec<str> = []
+        for l in bp.rs.lines(escaped) {
+            let t = bp.rs.trim(l)
+            if !t.is_empty() { trimmed.push(t.to_owned()) }
+        }
+        let monitor = "<task-notification>\n<summary>Monitor event: \"bullpen news\"</summary>\n"
+        monitor.push("<event>${joined(trimmed)}</event>\n</task-notification>")
+        let hook = "<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\n"
+        hook.push("<system-reminder>\nStop hook blocking error from command \"Stop\": $said\n\n</system-reminder>")
+        for notice in [monitor, hook] {
+            let chat = Chat.new()
+            feed(mut chat, [user("n1", notice)])
+            let news = of_kind(chat, "news")
+            let texts: Vec<str> = []
+            for i in 0..news.len() { texts.push(str_of(at(news[i], "text"))) }
+            assert (texts.len() == 5) && (texts[0] == "BP-1 accepted") && (texts[2] == "BP-2 is ready: Fix it")
+            assert (texts[4] == "BP-3 dropped")
+            for idx in [1u64, 3] {
+                let lines = bp.rs.lines(texts[idx])
+                assert (first_line_of(texts[idx]) == change) && (lines.len() == TWO_BLANKS.len() + 1)
+                for j in 1..lines.len() { assert bp.rs.trim_end(lines[j]) == bp.rs.trim_end(TWO_BLANKS[j - 1]) }
+            }
+        }
+    }
+}
+test "a diff behind the margin at a blocks end stops at the blocks ending" {
+    provide { bp.Testing } {
+        let said = shown([("Your coordinator guide changed:", vec_of(["@@ -1 +1 @@", "-a", "+b"]))])
+        let notice = "<task-notification>\n<event>$said</event>\n</task-notification>\nbullpen · not news"
+        let chat = Chat.new()
+        feed(mut chat, [user("n1", notice)])
+        let news = of_kind(chat, "news")
+        assert (news.len() == 1)
+        assert (str_of(at(news[0], "text")) == "Your coordinator guide changed:\n@@ -1 +1 @@\n-a\n+b")
+    }
+}
+test "typed news with a diff is one item without the margin" {
+    provide { bp.Testing } {
+        let chat = Chat.new()
+        let said = shown([("Your coordinator guide changed:", vec_of(TWO_BLANKS))])
+        feed(mut chat, [user("u1", said)])
+        let news = of_kind(chat, "news")
+        assert (news.len() == 1)
+        assert (str_of(at(news[0], "text")) == "Your coordinator guide changed:\n${joined(TWO_BLANKS)}")
+    }
+}
+test "bullpens own message to a worker is bullpens and an old unmarked one reads as before" {
+    provide { bp.Testing } {
+        let words = "The reviewer asked for changes (review round 1 of 3). Read /s/briefs/BP-3.review-1.findings.md, "
+        words.push("fix what you agree with, commit, and run your ready command again.")
+        let brief = "Your brief changed: follow it as it is now.\n\n## Added\n\n│ a line of its own\nAlso cover logout."
+        let chat = Chat.new()
+        feed(mut chat, [ user("u1", bp.marks.from_bullpen(words)), user("u2", words), user("u3", "Also cover logout."),
+            user("u4", bp.marks.from_bullpen(brief)),
+        ])
+        assert (kinds(chat) == ["news", "you", "you", "news"])
+        let items: Vec<bp.json.Value> = []
+        for i in 0..chat.items().len() { items.push(Item.json(chat.items()[i])) }
+        assert (str_of(at(items[0], "text")) == words) && (str_of(at(items[0], "task")) == "BP-3")
+        assert (str_of(at(items[1], "text")) == words) && (str_of(at(items[3], "text")) == brief)
+    }
+}
+test "a turn ends at its stop hook its length or esc and counts once" {
+    provide { bp.Testing } {
+        assert (fixture("bp230-worker").turns_ended() == 1) && (fixture("bp232-worker").turns_ended() == 2)
+        assert (fixture("coordinator").turns_ended() == 5)
+        let stop = jv(r#"{"type": "system", "subtype": "stop_hook_summary", "uuid": "s1"}"#)
+        let worked = jv(r#"{"type": "system", "subtype": "turn_duration", "durationMs": 5, "uuid": "s2"}"#)
+        let chat = Chat.new()
+        feed(mut chat, [stop.clone()])
+        assert (chat.turns_ended() == 0)
+        feed(mut chat, [user("u1", "go"), text("a1", "m1", "on it"), stop, worked])
+        assert (chat.turns_ended() == 1)
+        feed(mut chat, [user("u2", "more"), user("u3", "[Request interrupted by user]")])
+        assert (chat.turns_ended() == 2)
+        feed(mut chat, [ jv(r#"{"type": "system", "subtype": "compact_boundary", "uuid": "s3"}"#),
+            jv(r#"{"type": "system", "subtype": "stop_hook_summary", "uuid": "s4"}"#),
+        ])
+        assert (chat.turns_ended() == 2)
+    }
+}
+test "a finished call keeps its command and the end of its output" {
+    provide { bp.Testing } {
+        let chat = Chat.new()
+        let at_time = "2026-11-24T05:54:31.000Z"
+        let input = jv(r#"{"command": "cargo test\n  -p core", "description": "Run the tests"}"#)
+        feed(mut chat, [ call("a1", "m1", "t1", "Bash", input, at_time),
+            result("r1", "t1", false, "line 1\nline 2\nok", at_time),
+        ])
+        let items = chat.items()
+        match items[0].kind {
+            .Tools { calls, .. } => {
+                assert (calls[0].command == "cargo test") && (calls[0].what == "Run the tests")
+                assert (calls[0].out is .Some(o) && o == "line 1\nline 2\nok") && (calls[0].tail is .None)
+            },
+            _ => assert false,
+        }
+        let j = Item.json(items[0])
+        assert (bp.json.in_(nth(at(j, "calls"), 0), "out").is_none())
+    }
+}
+test "a result for a call that isnt in the chat is dropped" {
+    let chat = Chat.new()
+    feed(mut chat, [result("u1", "toolu_gone", false, "x", "T")])
+    assert (chat.items().is_empty())
+}

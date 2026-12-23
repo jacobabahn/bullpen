@@ -1,0 +1,171 @@
+/// What a tool call did, in a few words, and what its line says while it runs.
+namespace bp.chat.words
+
+/// How much of what a call did an item keeps.
+priv const WHAT_CHARS: u64 = 200
+
+/// The first line of s, as Rust's `str::lines().next().unwrap_or("")`.
+priv fn first_line(s: str) -> str {
+    let nl = s.find("\n") ?? s.len()
+    let end = if nl < s.len() && nl > 0 && s.byte(nl - 1) == '\r' { nl - 1 } else { nl }
+    s[..end].clone()
+}
+
+/// A call in a few words: Bash's description, else its command's first line; a file's
+/// path from the folder it ran in; an agent's description; a search's pattern.
+pub fn what(c: bp.chat.records.Call) -> str {
+    let w: str = match c.name {
+        "Bash" => match bp.json.str_at(c.input, "description") {
+            "" => first_line(bp.json.str_at(c.input, "command")),
+            d => d.to_owned(),
+        },
+        "run_command" => match bp.json.str_at(c.input, "toolSummary") {
+            "" => first_line(bp.json.str_at(c.input, "CommandLine")),
+            d => d.to_owned(),
+        },
+        "Read" | "Write" | "Edit" | "MultiEdit" => relative(bp.json.str_at(c.input, "file_path"), c.cwd),
+        "read_file" | "write_file" | "edit_file" => relative(bp.json.str_at(c.input, "Path"), c.cwd),
+        "NotebookEdit" => relative(bp.json.str_at(c.input, "notebook_path"), c.cwd),
+        "Agent" | "Task" => bp.json.str_at(c.input, "description").to_owned(),
+        "invoke_subagent" => bp.json.str_at(c.input, "Role").to_owned(),
+        "manage_task" => bp.json.str_at(c.input, "Action").to_owned(),
+        "schedule" => first_line(bp.json.str_at(c.input, "Prompt")),
+        "send_message" => bp.json.str_at(c.input, "Recipient").to_owned(),
+        "Grep" | "Glob" => bp.json.str_at(c.input, "pattern").to_owned(),
+        "WebFetch" => bp.json.str_at(c.input, "url").to_owned(),
+        "WebSearch" | "ToolSearch" | "search_web" => bp.json.str_at(c.input, "query").to_owned(),
+        "Skill" => bp.json.str_at(c.input, "skill").to_owned(),
+        _ => "",
+    }
+    cut(bp.rs.trim(w), WHAT_CHARS)
+}
+
+pub fn command(c: bp.chat.records.Call) -> str {
+    let key: str = match c.name {
+        "Bash" => "command",
+        "run_command" => "CommandLine",
+        _ => return "",
+    }
+    let first = first_line(bp.json.str_at(c.input, key))
+    cut(bp.rs.trim(first), WHAT_CHARS)
+}
+
+priv fn relative(path: view str, cwd: view str) -> str {
+    let end = cwd.len()
+    while end > 0 && cwd.byte(end - 1) == '/' { end -= 1 }
+    let base: view str = cwd[..end]
+    if !cwd.is_empty() && path.len() >= end + 1 && path.starts_with(base) && path.byte(end) == '/' {
+        let rest: view str = path[end + 1..]
+        return rest.to_owned()
+    }
+    path.to_owned()
+}
+
+priv fn cut(s: view str, n: u64) -> str {
+    let at: u64 = 0
+    let k: u64 = 0
+    while k < n && at < s.len() {
+        let d = std.text.decode_char(s, at)
+        at += d.len
+        k += 1
+    }
+    if at < s.len() {
+        let out = s[..at].clone()
+        out.push("…")
+        out
+    } else {
+        s.to_owned()
+    }
+}
+
+/// A tool line in words: "Ran 5 commands, read 2 files".
+pub fn summary(calls: [bp.chat.items.ToolCall]) -> str {
+    let parts: Vec<(str, str, str, u64)> = []
+    for c in calls {
+        let (verb, one, many) = tally(c.name)
+        let found: Option<u64> = .None
+        for k in 0..parts.len() {
+            if parts[k].0 == verb && parts[k].1 == one {
+                found = .Some(k)
+                break
+            }
+        }
+        if found is .Some(k) {
+            parts[k].3 += 1
+        } else {
+            parts.push((verb, one, many, 1))
+        }
+    }
+    let words: Vec<str> = []
+    for p in parts {
+        let word = if p.3 == 1 { p.1 } else { p.2 }
+        words.push("${p.0} ${p.3} $word")
+    }
+    bp.text.upper_first(std.text.join(words, ", "))
+}
+
+priv fn tally(tool: str) -> (str, str, str) {
+    match tool {
+        "Bash" | "run_command" => ("ran", "command", "commands"),
+        "Read" | "read_file" => ("read", "file", "files"),
+        "Write" | "write_file" => ("wrote", "file", "files"),
+        "Edit" | "MultiEdit" | "NotebookEdit" | "edit_file" => ("edited", "file", "files"),
+        "Grep" | "Glob" => ("searched", "time", "times"),
+        "Agent" | "Task" | "invoke_subagent" => ("ran", "agent", "agents"),
+        "WebFetch" => ("fetched", "page", "pages"),
+        "WebSearch" | "search_web" => ("searched the web", "time", "times"),
+        _ => ("used", "tool", "tools"),
+    }
+}
+
+/// What a call's line says while it runs: Bash's description as it is, else the
+/// call's words after a verb: "Running python3 tests/run.py", "Reading cli/src/main.rs".
+pub fn doing(c: bp.chat.records.Call, what: str) -> str {
+    if (c.name == "Bash" && !bp.json.str_at(c.input, "description").is_empty())
+        || (c.name == "run_command" && !bp.json.str_at(c.input, "toolSummary").is_empty())
+    {
+        return what.clone()
+    }
+    let verb: str = match c.name {
+        "Bash" | "run_command" | "Agent" | "Task" | "invoke_subagent" => "Running",
+        "Read" | "read_file" => "Reading",
+        "Write" | "write_file" => "Writing",
+        "Edit" | "MultiEdit" | "NotebookEdit" | "edit_file" => "Editing",
+        "Grep" | "Glob" | "WebSearch" | "search_web" => "Searching",
+        "WebFetch" => "Fetching",
+        _ => "Using",
+    }
+    if what.is_empty() {
+        "$verb ${c.name}"
+    } else {
+        "$verb $what"
+    }
+}
+
+pub fn doing_words(c: bp.chat.records.Call) -> str {
+    doing(c, what(c))
+}
+
+/// What a tool line says while a call in it runs (the latest one, when calls run side by
+/// side), or None once they're all done.
+pub fn running(calls: [bp.chat.items.ToolCall]) -> Option<view str> from { calls } {
+    let i = calls.len()
+    while i > 0 {
+        i -= 1
+        if calls[i].state is .Running { return .Some(calls[i].doing) }
+    }
+    .None
+}
+
+/// A length of time in words: "26 s", "4 min 38 s", "1 h 29 min".
+pub fn span(ms: u64) -> str {
+    let s = ms / 1000
+    let h = s / 3600
+    let m = s / 60 % 60
+    let sec = s % 60
+    if h == 0 && m == 0 { return "$sec s" }
+    if h == 0 && m < 10 && sec > 0 { return "$m min $sec s" }
+    if h == 0 { return "$m min" }
+    if m == 0 { return "$h h" }
+    "$h h $m min"
+}
