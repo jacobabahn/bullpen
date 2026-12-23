@@ -9,7 +9,7 @@ pub bundle Sys = { Machine, Env.Live }
 /// What `Sys` and a test's `Testing` share.
 pub bundle Machine = {
     std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.SystemStdio, std.sys.Random.Live, Mem.Live,
-    std.os.Libc, std.sys.ProcSys, std.sys.FsSys, LibC,
+    std.os.Libc, std.sys.ProcSys, std.sys.FsSys, std.sys.Signals.Live, LibC,
 }
 
 /// `Sys`, and threads (`scope`, `fork`, `std.tasks.par_map`): only what starts a thread, and what

@@ -1,0 +1,44 @@
+/// The signals that end a wait for news (SIGTERM, SIGHUP and SIGINT). They are held from `hold` on
+/// and looked at between the steps of a reading (`came`) or as they come during a sleep (`nap`), so
+/// none ever comes between news that is out and the cursor moved past it. After `end` they do
+/// nothing: the process is about to exit with its own status.
+namespace cmd.news.stops
+
+pub linear struct Stops {
+    priv watcher: std.sys.SignalWatcher
+}
+
+/// Hold them. SIGPIPE does nothing from here on either: a write to a reader that's gone fails.
+pub fn hold() -> Stops needs { bp.Sys } fails { bp.Fail } {
+    bp.ignore_closed_pipe()
+    let watcher = try { std.sys.Signals.open([.Term, .Hup, .Int])? } catch { e => fail bp.io(e) }
+    Stops { watcher: move watcher }
+}
+
+/// One that has come, if any.
+pub fn Stops.came(s: Stops) -> Option<std.sys.Signal> needs { bp.Sys } {
+    let got = try std.sys.Signals.try_recv(s.watcher)
+    if got is .Ok(sig) { sig } else { .None }
+}
+
+/// Sleep this many seconds, or until one comes: that one.
+pub fn Stops.nap(s: Stops, seconds: f64) -> Option<std.sys.Signal> needs { bp.Sys } {
+    let ns = std.num.max(seconds, 0.0) * 1000000000.0
+    let got = try std.sys.Signals.wait(s.watcher, .Some(ns.to_u64()))
+    if got is .Ok(sig) { sig } else { .None }
+}
+
+pub fn end(move s: Stops) needs { bp.Sys } {
+    let Stops { watcher } = move s
+    for sig in ALL { bp.ignore(sig) }
+    let _ = try std.sys.Signals.close(move watcher)
+}
+
+/// End as one that came ends a program that doesn't hold it.
+pub fn die(move s: Stops, sig: std.sys.Signal) needs { bp.Sys } {
+    let Stops { watcher } = move s
+    let _ = try std.sys.Signals.close(move watcher)
+    let _ = try std.sys.Process.kill(std.sys.Process.pid().to_u64(), sig.number())
+}
+
+priv const ALL: [std.sys.Signal; 3] = [.Term, .Hup, .Int]

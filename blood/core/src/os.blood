@@ -26,6 +26,24 @@ pub fn uid() -> u32 needs { bp.Sys } { LibC.getuid() }
 /// SIGPIPE as a program has it by default: writing to a closed pipe ends this process quietly.
 pub fn die_on_closed_pipe() needs { bp.Sys } { let _ = LibC.signal(std.os.SIGPIPE, 0) }
 
+/// SIGPIPE off: writing to a closed pipe fails instead of ending this process.
+pub fn ignore_closed_pipe() needs { bp.Sys } { let _ = LibC.signal(std.os.SIGPIPE, SIG_IGN) }
+
+priv const SIG_IGN: u64 = 1
+
+/// This signal, from now on, does nothing to this process.
+pub fn ignore(s: std.sys.Signal) needs { bp.Sys } { let _ = LibC.signal(s.number(), SIG_IGN) }
+
+/// Is whoever reads this process's fd (1: stdout, 2: stderr) gone?
+pub fn reader_gone(fd: i32) -> bool needs { bp.Sys } {
+    let fds = std.os.poll_batch(fd, 0)
+    let n = try std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), 0)
+    n is .Ok(k) && k > 0 && fds.items[0].revents & GONE != 0
+}
+
+/// POLLERR, POLLHUP and POLLNVAL.
+priv const GONE: i16 = 56
+
 /// Run the program at path in this process's place, with this process's environment. Returns
 /// only when it can't: the errno.
 pub fn exec(path: str, argv: Vec<str>) -> i32 needs { bp.Sys } {
