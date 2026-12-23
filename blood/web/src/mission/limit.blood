@@ -48,7 +48,7 @@ priv fn open_tasks(r: [bp.json.Field]) -> Vec<[bp.json.Field]> from { r } {
     if bp.json.list(r, "tasks") is .Some(tasks) {
         for t in tasks {
             if t is .Dict(o) && bp.json.s(o, "group") != "done" {
-                if bp.json.at(o, "task") is .Some(.Dict(task)) { out.push(task.view_of()) }
+                if bp.json.at(o, "task") is .Some(.Dict(_)) { out.push(bp.json.obj(o, "task")) }
             }
         }
     }

@@ -131,6 +131,8 @@ every step, and a command goes in that `match` only when all it calls is ported.
   name first, it's only lent (`view_escapes`).
 - `blood check` passes some code that only `blood test` or a build refuses (`[lower]`): test before you land.
 - A `match` can't change what's inside an enum in place (`json` too): copy, change, set it back.
+- `if bp.json.at(o, k) is .Some(.Dict(d)) { out.push(d.view_of()) }` dangles, and nothing refuses it: `d` is a copy that
+  goes with the `if`. Push `bp.json.obj(o, k)`. A match on a place (`items[i] is .Dict(d)`) is sound.
 - A `for` binder can't be returned as a view: loop over the index and return `xs[i]`. A `const` table
   is a sized array (`[T; 3]`), passed as `[T]`; a slice of owners as a `const` is refused.
 
