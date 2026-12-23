@@ -1,0 +1,19 @@
+namespace cmd.overlap
+
+test "the line names the first file and counts the rest" {
+    let all = overlap_line("BP-2 BP-10", ["a.rs", "b.rs", "c.rs"], false)
+    assert all == "BP-2 and BP-10 both changed a.rs (and 2 more)"
+    assert overlap_line("BP-2 BP-10", ["a.rs"], true) == "BP-2 and BP-10 both changed a.rs too"
+}
+
+test "a pair is in number order" {
+    assert pair_key("BP-10", "BP-9") == "BP-9 BP-10"
+    assert pair_key("BP-3", "BP-5") == "BP-3 BP-5"
+}
+
+test "lock files and changelogs never overlap" {
+    assert ignored("Cargo.lock")
+    assert ignored("web/package-lock.json")
+    assert ignored("CHANGELOG.md")
+    assert !ignored("cli/src/accept/mod.rs")
+}

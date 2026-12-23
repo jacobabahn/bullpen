@@ -38,7 +38,35 @@ pub enum Shape {
 
 /// The shape of what task t's merge left, given how many parents its `merged` commit
 /// has; or why it can't be told.
-pub fn shape(t: [bp.json.Field], parents: u64) -> Shape fails { bp.Fail } { bp.todo("revert.commits.shape") }
+pub fn shape(t: [bp.json.Field], parents: u64) -> Shape fails { bp.Fail } {
+    let id = bp.json.s(t, "id")
+    let pr_had = count(t, "merged_commits")
+    // what was merged, over what the last `ready` counted
+    let n = pr_had ?? count(t, "commits") ?? 0
+    match bp.json.s(t, "merged_how") {
+        "merge" => {
+            if parents == 2 { return .Merge }
+            fail odd(id, "a merge commit", "2", parents)
+        },
+        "squash" => {
+            if parents == 1 { return .One }
+            fail odd(id, "squash", "1", parents)
+        },
+        "rebase" => {
+            if bp.json.yes(t, "merged_from") { return .Since(bp.json.s(t, "merged_from").to_owned()) }
+            if pr_had is .Some(n) { return .Last(n) }
+            let why = "$id's record doesn't say how many commits its PR had when it was merged"
+            fail bp.said("$why: its commits can't be told from it. Revert it by hand")
+        },
+        _ => {},
+    }
+    if parents == 2 { return .Merge }
+    if parents == 1 && n == 1 { return .One }
+    let had = if n >= 1 { bp.task.commits(n) } else { "an unknown number of commits" }
+    let why = "$id's record doesn't say how it was merged (it was accepted before bullpen kept that, or its PR was "
+    let which = "a rebase and a squash leave different commits, so which are its can't be told"
+    fail bp.said("${why}merged outside bullpen), and its branch had $had: $which. Revert it by hand")
+}
 
 /// The commit a merged PR left on its base, and how many commits the PR had.
 pub struct Merged {
@@ -49,11 +77,106 @@ pub struct Merged {
 /// The commit a merged PR left on its base and how many commits the PR had, as gh says
 /// them; None when the task has no PR, or gh doesn't say the commit (offline, not merged).
 pub fn pr_merge_commit(repo: bp.repo.Repo, t: [bp.json.Field]) -> Option<Merged> needs { bp.Sys } {
-    bp.todo("revert.commits.pr_merge_commit")
+    if !bp.json.yes(t, "pr") { return .None }
+    let pr = bp.json.py_str(bp.json.cloned(t, "pr"))
+    let argv: Vec<str> = [repo.gh(), "pr", "view", pr, "--json", "mergeCommit,commits"]
+    let p = bp.proc.run_in(argv, repo.root, false) ?? { return .None }
+    if !p.ok() { return .None }
+    let said = bp.json.parse(p.stdout) ?? { return .None }
+    let .Dict(o) = said else { return .None }
+    let oid = bp.json.s(bp.json.obj(o, "mergeCommit"), "oid").to_owned()
+    if oid.is_empty() { return .None }
+    let had: Option<i64> = .None
+    if bp.json.list(o, "commits") is .Some(c) {
+        if !c.is_empty() { had = .Some(c.len().to_i64()) }
+    }
+    .Some(Merged { oid, had })
 }
 
 /// The commits accepted task t left on its base, to revert; or a refusal that says why
 /// they can't be told, or that they're no longer in the base's history.
 pub fn commits_of(repo: bp.repo.Repo, t: [bp.json.Field]) -> Taken needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("revert.commits.commits_of")
+    let base = bp.json.py_str(bp.json.cloned(t, "base"))
+    let id = bp.json.s(t, "id")
+    let record = t.to_vec()
+    let merged = bp.json.s(t, "merged").to_owned()
+    if merged.is_empty() {
+        let .Some(m) = pr_merge_commit(repo, t) else {
+            let gh = if bp.json.yes(t, "pr") { ", and gh doesn't say it now" } else { "" }
+            let why = "$id's record doesn't name the commit its merge left on $base$gh"
+            fail bp.said("$why: its commits can't be told from it. Revert it by hand")
+        }
+        if m.had is .Some(n) { bp.json.set(mut record, "merged_commits", .Int(n)) }
+        merged = m.oid
+    }
+    let base_ref = base_now(repo, base)?
+    let is_commit = bp.proc.git(repo.root, ["cat-file", "-e", "$merged^{commit}"], false)?.ok()
+    let ancestor: Vec<str> = ["merge-base", "--is-ancestor", merged.clone(), base_ref.clone()]
+    if !is_commit || !bp.proc.git(repo.root, ancestor, false)?.ok() {
+        let gone = "$id's commits are no longer in $base's history (${short(merged)} isn't in $base_ref)"
+        fail bp.said("$gone: there is nothing to revert")
+    }
+    let line = bp.proc.git(repo.root, ["rev-list", "--parents", "-n", "1", merged.clone()], true)?.stdout
+    let shas = bp.text.split(line).len()
+    let commits: Vec<str> = []
+    let mainline = false
+    match shape(record, if shas == 0 { 0 } else { shas - 1 })? {
+        .One => commits.push(merged.clone()),
+        .Merge => {
+            commits.push(merged.clone())
+            mainline = true
+        },
+        .Since(from) => { commits = listed(repo, ["rev-list", "$from..$merged"])? },
+        .Last(n) => {
+            let found = listed(repo, ["rev-list", "--first-parent", "-n", "$n", merged.clone()])?
+            // fewer than it had: the base's history is shorter than the record says
+            if found.len().to_i64() == n { commits = found }
+        },
+    }
+    if commits.is_empty() {
+        let why = "$id's record doesn't lead to its commits on $base (from ${short(merged)})"
+        fail bp.said("$why: revert it by hand")
+    }
+    Taken { commits, mainline }
+}
+
+/// A count the record keeps, when it's one.
+priv fn count(t: [bp.json.Field], key: str) -> Option<i64> {
+    if bp.json.at(t, key) is .Some(.Int(n)) && n >= 1 { .Some(n) } else { .None }
+}
+
+priv fn odd(id: str, how: str, want: str, parents: u64) -> bp.Fail {
+    let s = if parents == 1 { "" } else { "s" }
+    let why = "$id's record says it was merged by $how, but the commit it names has $parents parent$s, not $want"
+    bp.said("$why: its commits can't be told from its record")
+}
+
+/// The base as it is now: origin's copy, fetched, when the repo has an origin; else the
+/// local branch.
+priv fn base_now(repo: bp.repo.Repo, base: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    if repo.has_origin()? {
+        let _ = cmd.modes.quiet_git(repo, ["fetch", "-q", "origin", base.clone()], 60)?
+        let on_origin = "origin/$base"
+        if bp.proc.git(repo.root, ["rev-parse", "-q", "--verify", on_origin.clone()], false)?.ok() { return on_origin }
+    }
+    base.clone()
+}
+
+/// A sha's first 12.
+priv fn short(sha: str) -> str {
+    let at: u64 = 0
+    for _ in 0..12 {
+        if at < sha.len() { at += std.text.decode_char(sha, at).len }
+    }
+    sha[..at].clone()
+}
+
+/// The commits a git command lists; none when it fails.
+priv fn listed(repo: bp.repo.Repo, args: [str]) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    let p = bp.proc.git(repo.root, args, false)?
+    let out: Vec<str> = []
+    if p.ok() {
+        for l in bp.text.splitlines(bp.text.strip(p.stdout)) { out.push(l.to_owned()) }
+    }
+    out
 }
