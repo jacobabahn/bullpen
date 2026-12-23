@@ -1,0 +1,790 @@
+namespace bp.task
+
+priv fn as_task(move fields: Vec<bp.json.Field>) -> Vec<bp.json.Field> { fields }
+
+priv fn stop_val(by: str, kind: str) -> bp.json.Value {
+    bp.json.dict([
+        bp.json.of("by", bp.json.text(by)),
+        bp.json.of("kind", bp.json.text(kind)),
+    ])
+}
+
+priv fn stopped(status: str, by: str, kind: str, move more: Vec<bp.json.Field>) -> Vec<bp.json.Field> {
+    let t = as_task([
+        bp.json.of("status", bp.json.text(status)),
+        bp.json.of("stop", stop_val(by, kind)),
+    ])
+    for f in move more {
+        let bp.json.Field { key, value } = move f
+        bp.json.set(mut t, key, move value)
+    }
+    t
+}
+
+priv fn status_task(status: str) -> Vec<bp.json.Field> {
+    as_task([
+        bp.json.of("id", bp.json.text("BP-3")),
+        bp.json.of("status", bp.json.text(status)),
+    ])
+}
+
+priv fn cmd(items: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in items { out.push(a.clone()) }
+    out
+}
+
+test "status words are the board's" {
+    assert status_words("needs") == "needs you"
+    assert status_words("stopped") == "needs you (stopped)"
+    assert status_words("triage") == "coordinator on it (triage)"
+    assert status_words("review") == "in review"
+    assert status_words("ready") == "ready to accept"
+    assert status_words("todo") == "queued (todo)"
+    assert status_words("dropped") == "closed (dropped)"
+    let statuses: Vec<str> = []
+    for pair in BOARD_WORDS { statuses.push(pair.0.clone()) }
+    statuses.sort()
+    let want: Vec<str> = [
+        "todo", "working", "review", "ready", "finished", "triage", "needs", "stopped", "done", "dropped",
+    ]
+    want.sort()
+    assert statuses == want
+}
+
+test "is_status puts the words in a sentence" {
+    assert is_status(status_task("todo")) == "BP-3 is queued (todo)"
+    assert is_status(status_task("stopped")) == "BP-3 needs you (stopped)"
+    assert is_status(status_task("needs")) == "BP-3 needs you"
+    assert is_status(status_task("triage")) == "BP-3's coordinator is on it (triage)"
+    assert is_status(status_task("odd")) == "BP-3 is odd"
+}
+
+test "whether a worker is between turns goes by its stop" {
+    let none: Vec<bp.json.Field> = []
+    assert worker_idle(as_task([bp.json.of("status", bp.json.text("working"))]))
+    assert worker_idle(stopped("triage", "worker", "ended", none.clone()))
+    assert worker_idle(stopped("triage", "worker", "not_sent", none.clone()))
+    assert worker_idle(stopped("triage", "reviewer", "ended", none.clone()))
+    assert worker_idle(stopped("needs", "reviewer", "prompt", none.clone()))
+    assert !worker_idle(stopped("needs", "worker", "prompt", none.clone()))
+    assert !worker_idle(stopped("triage", "worker", "failed", none.clone()))
+    assert !worker_idle(stopped("triage", "reviewer", "limit", none.clone()))
+    // the person asked about it: the question is its why, the stop still counts
+    assert !worker_idle(stopped(
+        "needs",
+        "worker",
+        "prompt",
+        [
+            bp.json.of("why", bp.json.text("Delete it?")),
+            bp.json.of("ask", .Bool(true)),
+        ],
+    ))
+    assert worker_idle(as_task([
+        bp.json.of("status", bp.json.text("needs")),
+        bp.json.of("why", bp.json.text("Delete it?")),
+        bp.json.of("ask", .Bool(true)),
+    ]))
+    assert worker_idle(stopped("stopped", "worker", "exited", none))
+}
+
+test "a new status ends ask ok and the stop" {
+    let why: Vec<bp.json.Field> = [
+        bp.json.of("why", bp.json.text("Ended its turn without saying ready")),
+        bp.json.of("ok", .Bool(true)),
+    ]
+    let t = stopped("triage", "worker", "ended", move why)
+    ask(mut t, "Delete it?")
+    assert bp.json.s(t, "status") == "needs"
+    assert bp.json.s(t, "why") == "Delete it?"
+    assert bp.json.yes(t, "ask")
+    assert bp.json.cloned(t, "stop") == stop_val("worker", "ended")
+    assert !bp.json.has(t, "ok")
+    ask(mut t, "Or keep it?")
+    assert bp.json.yes(t, "ask")
+    set_status(mut t, "working", .None, .None)
+    assert bp.json.s(t, "status") == "working" && bp.json.cloned(t, "why") is .Null
+    assert !bp.json.has(t, "ask") && !bp.json.has(t, "ok") && !bp.json.has(t, "stop")
+    let t = stopped("triage", "reviewer", "ended", [])
+    ok(mut t)
+    assert bp.json.s(t, "status") == "review" && bp.json.yes(t, "ok")
+    assert !bp.json.has(t, "stop")
+    let t = stopped("triage", "worker", "failed", [])
+    ok(mut t)
+    assert bp.json.s(t, "status") == "working"
+}
+
+test "an asked task remembers where it was asked from" {
+    let t = as_task([
+        bp.json.of("status", bp.json.text("review")),
+        bp.json.of("why", bp.json.text("round 2")),
+        bp.json.of("from_ready", .Bool(true)),
+    ])
+    ask(mut t, "Merge it?")
+    assert bp.json.cloned(t, "asked_from") == bp.json.dict([
+        bp.json.of("status", bp.json.text("review")),
+        bp.json.of("why", bp.json.text("round 2")),
+    ])
+    ask(mut t, "Really?")
+    assert bp.json.cloned(t, "asked_from") == bp.json.dict([
+        bp.json.of("status", bp.json.text("review")),
+        bp.json.of("why", bp.json.text("round 2")),
+    ])
+    let s = stopped("triage", "worker", "ended", [])
+    ask(mut s, "Delete it?")
+    assert !bp.json.has(s, "asked_from") // a stopped task keeps its stop instead
+    back_to_work(mut t)
+    assert bp.json.s(t, "status") == "working"
+    assert !bp.json.has(t, "from_ready") && !bp.json.has(t, "asked_from")
+    let nothing = as_task([
+        bp.json.of("status", bp.json.text("ready")),
+        bp.json.of("nothing_to_merge", .Bool(true)),
+    ])
+    back_to_work(mut nothing) // the next ready says again whether there is anything to merge
+    assert !bp.json.has(nothing, "nothing_to_merge")
+    // a stop given replaces the one it had; a status that keeps it stopped keeps it
+    set_status(mut s, "triage", .Some("x"), .Some(stop_val("worker", "failed")))
+    assert bp.json.cloned(s, "stop") == stop_val("worker", "failed")
+    set_status(mut s, "needs", .Some("y"), .None)
+    assert bp.json.cloned(s, "stop") == stop_val("worker", "failed")
+}
+
+test "whose stop it is" {
+    assert reviewers_stop(stopped("needs", "reviewer", "prompt", []))
+    assert !reviewers_stop(stopped("triage", "reviewer", "limit", []))
+    assert !reviewers_stop(stopped("triage", "worker", "ended", []))
+    assert !reviewers_stop(as_task([bp.json.of("status", bp.json.text("review"))]))
+    let t = stopped("needs", "worker", "prompt", [])
+    assert at_prompt(t)
+    bp.json.set(mut t, "stop", bp.json.dict([
+        bp.json.of("kind", bp.json.text("prompt")),
+        bp.json.of("by", bp.json.text("worker")),
+    ])) // the same, in another order
+    assert at_prompt(t)
+    bp.json.set(mut t, "stop", bp.json.dict([
+        bp.json.of("by", bp.json.text("worker")),
+        bp.json.of("kind", bp.json.text("prompt")),
+        bp.json.of("more", .Int(1)),
+    ]))
+    assert !at_prompt(t)
+}
+
+test "a task is on its reviewer by its stop" {
+    assert on_reviewer(stopped("needs", "reviewer", "prompt", []))
+    assert on_reviewer(stopped("triage", "reviewer", "exited", []))
+    assert on_reviewer(stopped("needs", "reviewer", "ended", [bp.json.of("ask", .Bool(true))]))
+    assert !on_reviewer(stopped("triage", "reviewer", "limit", [])) // seen to as its worker's
+    assert !on_reviewer(stopped("triage", "worker", "ended", []))
+    assert !on_reviewer(as_task([bp.json.of("status", bp.json.text("review"))]))
+    // its why's wording makes no difference
+    assert !on_reviewer(stopped(
+        "triage",
+        "reviewer",
+        "limit",
+        [bp.json.of("why", bp.json.text("Reviewer stopped at the usage limit"))],
+    ))
+}
+
+test "a task waits on its reviewer in review or for its stop" {
+    let t = as_task([bp.json.of("status", bp.json.text("review"))])
+    assert waits_on(t) is .Some(x) && x == "reviewer"
+    let t = stopped("needs", "reviewer", "prompt", [])
+    assert waits_on(t) is .Some(x) && x == "reviewer"
+    let t = stopped("triage", "reviewer", "limit", [])
+    assert waits_on(t) is .Some(x) && x == "worker"
+    assert whose_turn(t) is .Some(x) && x == "worker"
+    let t = stopped("triage", "worker", "exited", [])
+    assert waits_on(t) is .Some(x) && x == "worker"
+    let t = stopped("stopped", "worker", "pane_gone", [])
+    assert waits_on(t) is .None // its pane is gone
+    let t = as_task([bp.json.of("status", bp.json.text("working"))])
+    assert waits_on(t) is .Some(x) && x == "worker"
+    for status in ["todo", "ready", "finished", "done", "dropped"] {
+        let t = as_task([bp.json.of("status", bp.json.text(status))])
+        assert waits_on(t) is .None
+        assert whose_turn(t) is .None
+    }
+    let lim = bp.json.dict([
+        bp.json.of("who", bp.json.text("reviewer")),
+        bp.json.of("text", bp.json.text("limit")),
+    ])
+    let t = as_task([bp.json.of("status", bp.json.text("review")), bp.json.of("limit", lim)])
+    assert waits_on(t) is .None // waits on the usage limit
+    assert whose_turn(t) is .Some(x) && x == "reviewer"
+    let worker_lim = bp.json.dict([
+        bp.json.of("who", bp.json.text("worker")),
+        bp.json.of("text", bp.json.text("limit")),
+    ])
+    let t = as_task([bp.json.of("status", bp.json.text("working")), bp.json.of("limit", worker_lim)])
+    assert waits_on(t) is .None
+}
+
+test "only the agent a task waits on is limited" {
+    let lim = bp.json.dict([
+        bp.json.of("who", bp.json.text("worker")),
+        bp.json.of("resets", bp.json.text("2026-11-11T15:00:00-06:00")),
+        bp.json.of("text", bp.json.text("x")),
+    ])
+    assert is_limited(as_task([bp.json.of("status", bp.json.text("working")), bp.json.of("limit", lim.clone())]))
+    assert !is_limited(as_task([bp.json.of("status", bp.json.text("ready")), bp.json.of("limit", lim.clone())]))
+    assert !is_limited(as_task([bp.json.of("status", bp.json.text("review")), bp.json.of("limit", lim)]))
+    let lim = bp.json.dict([
+        bp.json.of("who", bp.json.text("reviewer")),
+        bp.json.of("text", bp.json.text("x")),
+    ])
+    assert is_limited(as_task([bp.json.of("status", bp.json.text("review")), bp.json.of("limit", lim)]))
+    // a record of the wrong shape, or an empty one, is none
+    let t = as_task([
+        bp.json.of("status", bp.json.text("working")),
+        bp.json.of("limit", bp.json.dict([])),
+    ])
+    assert !is_limited(t)
+    let t = as_task([
+        bp.json.of("status", bp.json.text("working")),
+        bp.json.of("limit", bp.json.text("x")),
+    ])
+    assert !is_limited(t)
+    let t = as_task([
+        bp.json.of("status", bp.json.text("working")),
+        bp.json.of("limit", .Bool(true)),
+    ])
+    assert !is_limited(t)
+}
+
+test "what needs you and what waits on your accept" {
+    let needs: Vec<str> = []
+    for st in bp.words.MARKED {
+        if needs_you(st) { needs.push(st.clone()) }
+    }
+    assert needs == ["needs", "stopped"]
+    let accept: Vec<str> = []
+    for st in bp.words.MARKED {
+        if awaits_accept(st) { accept.push(st.clone()) }
+    }
+    assert accept == ["ready", "finished"]
+    let nothing = as_task([
+        bp.json.of("status", bp.json.text("ready")),
+        bp.json.of("why", bp.json.text("Nothing to merge (no commits)")),
+        bp.json.of("nothing_to_merge", .Bool(true)),
+    ])
+    assert nothing_to_merge(nothing)
+    let reworded = as_task([
+        bp.json.of("status", bp.json.text("ready")),
+        bp.json.of("why", bp.json.text("No commits")),
+        bp.json.of("nothing_to_merge", .Bool(true)),
+    ])
+    assert nothing_to_merge(reworded) // the field says it, not the wording
+    let cleared = as_task([
+        bp.json.of("status", bp.json.text("ready")),
+        bp.json.of("why", bp.json.text("Nothing to merge here")),
+        bp.json.of("nothing_to_merge", .Bool(false)),
+    ])
+    assert !nothing_to_merge(cleared)
+    let t = as_task([
+        bp.json.of("status", bp.json.text("ready")),
+        bp.json.of("why", bp.json.text("Approved")),
+    ])
+    assert !nothing_to_merge(t)
+    assert !nothing_to_merge(as_task([bp.json.of("status", bp.json.text("ready"))]))
+    let review = as_task([
+        bp.json.of("status", bp.json.text("review")),
+        bp.json.of("why", bp.json.text("Nothing to merge (no commits)")),
+        bp.json.of("nothing_to_merge", .Bool(true)),
+    ])
+    assert !nothing_to_merge(review)
+    // a task made ready before the field: its why says it
+    let old = as_task([
+        bp.json.of("status", bp.json.text("ready")),
+        bp.json.of("why", bp.json.text("Nothing to merge (no commits)")),
+    ])
+    assert nothing_to_merge(old)
+}
+
+test "statuses and numbers" {
+    assert is_closed("done") && is_closed("dropped") && !is_closed("ready")
+    assert is_waiting("triage") && !is_waiting("stopped")
+    assert is_stopped("stopped") && !is_stopped("working")
+    let t = as_task([bp.json.of("id", bp.json.text("BP-12"))])
+    assert task_num(t) == 12
+    let t = as_task([bp.json.of("id", bp.json.text("AB-CD-7"))])
+    assert task_num(t) == 7
+    let ts: Vec<Vec<bp.json.Field>> = [
+        as_task([bp.json.of("status", bp.json.text("done"))]),
+        as_task([bp.json.of("status", bp.json.text("todo"))]),
+    ]
+    assert listed(ts.clone(), false).len() == 1
+    assert listed(move ts, true).len() == 2
+    let t = as_task([
+        bp.json.of("since", bp.json.text("s")),
+        bp.json.of("updated", bp.json.text("u")),
+    ])
+    assert stamp(t) is .Some(s) && s == "s"
+    let t = as_task([
+        bp.json.of("since", .Null),
+        bp.json.of("updated", bp.json.text("u")),
+    ])
+    assert stamp(t) is .Some(u) && u == "u"
+    assert stamp(as_task([])) is .None
+}
+
+test "news doesn't say local branch in local mode" {
+    let t = as_task([
+        bp.json.of("status", bp.json.text("ready")),
+        bp.json.of("pr", .Null),
+        bp.json.of("local", .Bool(true)),
+    ])
+    assert where_(t) == ""
+    let t = as_task([bp.json.of("pr", bp.json.text("https://github.com/o/r/pull/12"))])
+    assert where_(t) == "PR #12"
+    let t = as_task([
+        bp.json.of("pr", bp.json.text("https://github.com/o/r/pull/12")),
+        bp.json.of("local", .Bool(true)),
+    ])
+    assert where_(t) == ""
+}
+
+test "pr_short finds the number" {
+    assert pr_short("https://github.com/o/r/pull/12") == "PR #12"
+    assert pr_short("https://github.com/o/pull/r/pull/34/files") == "PR #34"
+    assert pr_short("feature-branch") == "feature-branch"
+    assert pr_short("") == ""
+}
+
+test "a task's own settings" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let repo = bp.repo.Repo.new("/x/y")?
+        bp.json.set(mut repo.cfg, "worker_model", bp.json.text("opus"))
+        let t = as_task([bp.json.of("worker_model", bp.json.text("sonnet"))])
+        assert own_model(repo.cfg, t) is .Some(m) && m == "sonnet"
+        let t = as_task([bp.json.of("worker_model", bp.json.text("opus"))])
+        assert own_model(repo.cfg, t) is .None
+        let t = as_task([])
+        assert own_model(repo.cfg, t) is .None
+        let t = as_task([])
+        assert !auto_accepts(repo, t)
+        set_auto_accept(mut t, .None)
+        assert !bp.json.has(t, "auto_accept")
+        set_auto_accept(mut t, .Some(true))
+        assert auto_accepts(repo, t)
+        bp.json.set(mut repo.cfg, "auto_accept", .Bool(true))
+        set_auto_accept(mut t, .Some(false))
+        assert !auto_accepts(repo, t)
+        bp.json.set(mut t, "auto_accept", .Null)
+        assert auto_accepts(repo, t)
+    }
+}
+
+test "models in agent commands" {
+    let c = cmd(["/usr/bin/claude", "--model", "opus", "-p"])
+    assert is_claude(c)
+    assert !is_claude(cmd(["codex"])) && !is_claude(cmd([]))
+    assert model_in(c) is .Some(m) && m == "opus"
+    assert model_in(cmd(["claude", "--model=haiku"])) is .Some(m) && m == "haiku"
+    assert model_in(cmd(["claude", "--model"])) is .None
+    assert with_model(c, .Some("sonnet")) == cmd(["/usr/bin/claude", "-p", "--model", "sonnet"])
+    assert with_model(c, .Some("default")) == cmd(["/usr/bin/claude", "-p"])
+    assert with_model(c, .None) == c
+    assert with_model(cmd(["codex", "--model", "x"]), .Some("y")) == cmd(["codex", "--model", "x"])
+    assert model_phrase(cmd(["claude"]), .Some("opus")) == "opus"
+    assert model_phrase(cmd(["claude"]), .None) == "default (Claude Code picks)"
+    assert model_phrase(cmd(["codex"]), .None) == "not set by bullpen: the command is codex, not claude"
+    assert model_phrase(cmd([]), .None) == "not set by bullpen: the command is empty, not claude"
+}
+
+test "opencode commands and models" {
+    let oc = cmd(["/home/u/.opencode/bin/opencode", "--standalone", "--auto"])
+    assert is_opencode(oc) && supports_model(oc) && !is_opencode(cmd(["claude"]))
+    assert launch_argv(oc, "ignored", "Read your brief") == cmd([
+        "/home/u/.opencode/bin/opencode",
+        "--standalone",
+        "--auto",
+        "--prompt",
+        "Read your brief",
+    ])
+    assert for_folder(cmd(["opencode", "--auto"]), "/tmp/wt") == cmd(["opencode", "--auto", "--standalone"])
+    assert for_folder(oc, "/tmp/wt") == oc
+    let served = cmd(["opencode", "--server", "http://127.0.0.1:4096"])
+    assert for_folder(served, "/tmp/wt") == served
+    for claudes in ["opus", "sonnet[1m]", "claude-opus-5-5", "fable"] {
+        assert with_model(oc, .Some(claudes.clone())) == oc
+        assert !usable_model(oc, bp.json.text(claudes.clone()))
+        assert model_phrase(oc, .Some(claudes.clone())) == "default (OpenCode picks)"
+    }
+    let picked = with_model(oc, .Some("opencode/big-pickle"))
+    assert model_in(picked) is .Some(m) && m == "opencode/big-pickle"
+    assert usable_model(oc, bp.json.text("opencode-go/deepseek-v4.1-flash"))
+    assert with_model(picked, .Some("default")) == oc
+    let record: Vec<bp.json.Field> = []
+    AgentKind.note(mut record, oc)
+    assert AgentKind.of(record) == AgentKind.OpenCode
+}
+
+test "antigravity commands and models" {
+    let claude = cmd(["claude", "--permission-mode", "auto"])
+    assert launch_argv(claude, "BP-3: Fix it", "Read your brief") == cmd([
+        "claude",
+        "--permission-mode",
+        "auto",
+        "-n",
+        "BP-3: Fix it",
+        "Read your brief",
+    ])
+    let agy = cmd(["/usr/local/bin/agy", "--dangerously-skip-permissions"])
+    assert is_antigravity(agy) && !is_antigravity(claude) && supports_model(agy)
+    assert launch_argv(agy, "ignored", "Read your brief") == cmd([
+        "/usr/local/bin/agy",
+        "--dangerously-skip-permissions",
+        "--prompt-interactive",
+        "Read your brief",
+    ])
+    assert with_model(agy, .Some("gemini-4-neon-high")) == cmd([
+        "/usr/local/bin/agy",
+        "--dangerously-skip-permissions",
+        "--model",
+        "gemini-4-neon-high",
+    ])
+    // bare Claude aliases are ignored for agy so Claude defaults don't break it
+    for alias in ["opus", "sonnet", "haiku", "opus[1m]", "fable"] {
+        assert with_model(agy, .Some(alias.clone())) == agy
+        assert model_phrase(agy, .Some(alias.clone())) == "default (Antigravity picks)"
+    }
+    let agy_m = cmd(["agy", "--model", "gemini-4-neon-high"])
+    assert with_model(agy_m, .Some("default")) == cmd(["agy"])
+    assert model_phrase(agy, .Some("gemini-3.8-flash-high")) == "gemini-3.8-flash-high"
+    assert model_phrase(agy, .None) == "default (Antigravity picks)"
+    assert for_folder(agy, "/tmp/wt") == cmd([
+        "/usr/local/bin/agy",
+        "--dangerously-skip-permissions",
+        "--settings",
+        r#"{"trustedWorkspaces":["/tmp/wt"],"showFeedbackSurvey":false}"#,
+    ])
+    let agy_with_settings = cmd(["agy", "--settings", r#"{"mode":"auto"}"#])
+    assert for_folder(agy_with_settings, "/tmp/wt") == agy_with_settings
+    assert for_folder(claude, "/tmp/wt") == claude
+    let record: Vec<bp.json.Field> = []
+    AgentKind.note(mut record, agy)
+    assert AgentKind.of(record) == AgentKind.Agy
+    AgentKind.note(mut record, claude)
+    assert !bp.json.has(record, "agent")
+    assert AgentKind.of(record) == AgentKind.Claude
+}
+
+test "an agent is one kind by its program its name or its record" {
+    assert AgentKind.of_cmd(cmd(["claude", "--permission-mode", "auto"])) is .Some(k) && k == AgentKind.Claude
+    assert AgentKind.of_cmd(cmd(["/usr/local/bin/agy"])) is .Some(k) && k == AgentKind.Agy
+    assert AgentKind.of_cmd(cmd(["opencode", "--standalone", "--auto"])) is .Some(k) && k == AgentKind.OpenCode
+    assert AgentKind.of_cmd(cmd(["python3", "fake_agent.py"])) is .None
+    assert AgentKind.of_cmd(cmd([])) is .None
+    assert is_claude(cmd(["/opt/claude"])) && !is_claude(cmd(["agy"]))
+    assert is_antigravity(cmd(["agy"])) && !is_antigravity(cmd(["opencode"]))
+    assert AgentKind.named("antigravity") == .Some(AgentKind.Agy)
+    assert AgentKind.named("opencode") == .Some(AgentKind.OpenCode)
+    assert AgentKind.named("gemini") is .None
+    for k in ALL_AGENTS {
+        assert AgentKind.named(k.name()) is .Some(got) && got == k
+    }
+    assert AgentKind.title(AgentKind.OpenCode) == "OpenCode"
+    let record: Vec<bp.json.Field> = []
+    AgentKind.note(mut record, cmd(["opencode", "--standalone"]))
+    assert bp.json.s(record, "agent") == "opencode"
+    assert AgentKind.of(record) == AgentKind.OpenCode
+    AgentKind.note(mut record, cmd(["python3", "fake_agent.py"]))
+    assert bp.json.has(record, "agent") == false
+    bp.json.set(mut record, "agent", bp.json.text("antigravity"))
+    assert AgentKind.of(record) == AgentKind.Claude // a record says its program's name
+}
+
+test "words for people" {
+    assert clip("  a\n b  ", 300) == "a b"
+    assert clip("abcdef", 4) == "abc…"
+    assert clip("abcd", 4) == "abcd"
+    assert commits(1) == "1 commit"
+    assert commits(0) == "0 commits"
+    assert slug("Fix the Board's --pane flag!", 40) == "fix-the-board-s-pane-flag"
+    assert slug("Ünïcode only ÉÉ", 40) == "n-code-only"
+    assert slug("!!!", 40) == "task"
+    assert slug("abcde fghij", 6) == "abcde"
+}
+
+test "a task has ended once closed or finished keeping its branch" {
+    assert has_ended(as_task([bp.json.of("status", bp.json.text("done"))]))
+    assert has_ended(as_task([bp.json.of("status", bp.json.text("dropped"))]))
+    assert has_ended(as_task([
+        bp.json.of("status", bp.json.text("finished")),
+        bp.json.of("keep_branch", .Bool(true)),
+    ]))
+    assert !has_ended(as_task([bp.json.of("status", bp.json.text("finished"))]))
+    assert !has_ended(as_task([bp.json.of("status", bp.json.text("working"))]))
+}
+
+test "set status clears ask ok and stop only when the status changes" {
+    let t = as_task([
+        bp.json.of("status", bp.json.text("needs")),
+        bp.json.of("ask", .Bool(true)),
+        bp.json.of("ok", .Bool(true)),
+        bp.json.of("asked_from", bp.json.dict([bp.json.of("status", bp.json.text("working"))])),
+        bp.json.of("stop", stop_val("worker", "prompt")),
+    ])
+    set_status(mut t, "needs", .Some("again"), .Some(bp.json.dict([])))
+    assert bp.json.s(t, "why") == "again"
+    assert bp.json.yes(t, "ask") && bp.json.yes(t, "ok") && bp.json.has(t, "asked_from")
+    // a falsy new stop doesn't replace one while stopped
+    assert bp.json.cloned(t, "stop") == stop_val("worker", "prompt")
+    // leaving stopped clears a stop when no new one is given or it's falsy
+    set_status(mut t, "working", .None, .None)
+    assert !bp.json.has(t, "stop") && bp.json.cloned(t, "why") is .Null
+    assert !bp.json.has(t, "ask") && !bp.json.has(t, "ok") && !bp.json.has(t, "asked_from")
+    let t = stopped("needs", "worker", "prompt", [])
+    set_status(mut t, "needs", .None, .Some(.Bool(false)))
+    assert bp.json.cloned(t, "stop") == stop_val("worker", "prompt")
+    let t = as_task([
+        bp.json.of("status", bp.json.text("review")),
+        bp.json.of("why", .Null),
+    ])
+    ask(mut t, "Q?")
+    assert bp.json.cloned(t, "asked_from") == bp.json.dict([
+        bp.json.of("status", bp.json.text("review")),
+        bp.json.of("why", .Null),
+    ])
+}
+
+test "task num takes the number after the last dash" {
+    assert task_num(as_task([bp.json.of("id", bp.json.text("BP-3"))])) == 3
+    assert task_num(as_task([bp.json.of("id", bp.json.text("BP-+3"))])) == 3
+    assert task_num(as_task([bp.json.of("id", bp.json.text("12"))])) == 12
+    assert task_num(as_task([bp.json.of("id", bp.json.text("BP-"))])) == 0
+    assert task_num(as_task([bp.json.of("id", bp.json.text("BP-x"))])) == 0
+    assert task_num(as_task([bp.json.of("id", bp.json.text("BP--7"))])) == 7
+    assert task_num(as_task([bp.json.of("id", bp.json.text("BP-999999999999999999999999"))])) == 0
+    assert task_num(as_task([bp.json.of("id", bp.json.text("BP- - 3"))])) == 0
+    assert task_num(as_task([bp.json.of("id", .Int(5))])) == 0
+    assert task_num(as_task([])) == 0
+}
+
+test "stamp takes the first truthy since or updated string" {
+    let t = as_task([bp.json.of("since", bp.json.text("s")), bp.json.of("updated", bp.json.text("u"))])
+    assert stamp(t) is .Some(s) && s == "s"
+    let t = as_task([bp.json.of("since", bp.json.text("")), bp.json.of("updated", bp.json.text("u"))])
+    assert stamp(t) is .Some(u) && u == "u"
+    let t = as_task([bp.json.of("since", .Bool(false)), bp.json.of("updated", bp.json.text("u"))])
+    assert stamp(t) is .Some(u) && u == "u"
+    let t = as_task([bp.json.of("since", .Int(0)), bp.json.of("updated", bp.json.text("u"))])
+    assert stamp(t) is .Some(u) && u == "u"
+    let t = as_task([bp.json.of("since", .List([])), bp.json.of("updated", bp.json.text("u"))])
+    assert stamp(t) is .Some(u) && u == "u"
+    let t = as_task([bp.json.of("since", .Int(1)), bp.json.of("updated", bp.json.text("u"))])
+    assert stamp(t) is .None
+    let t = as_task([bp.json.of("since", .Bool(true)), bp.json.of("updated", bp.json.text("u"))])
+    assert stamp(t) is .None
+    let t = as_task([bp.json.of("since", .List([.Int(1)])), bp.json.of("updated", bp.json.text("u"))])
+    assert stamp(t) is .None
+    let t = as_task([bp.json.of("updated", bp.json.text("u"))])
+    assert stamp(t) is .Some(u) && u == "u"
+    let t = as_task([bp.json.of("updated", bp.json.text(""))])
+    assert stamp(t) is .None
+}
+
+test "nothing to merge follows the field when it is there" {
+    let t = as_task([
+        bp.json.of("status", bp.json.text("ready")),
+        bp.json.of("why", bp.json.text("Nothing to merge (no commits)")),
+        bp.json.of("nothing_to_merge", .Null),
+    ])
+    assert !nothing_to_merge(t)
+    let t = as_task([
+        bp.json.of("status", bp.json.text("ready")),
+        bp.json.of("why", bp.json.text("Nothing to merge (no commits)")),
+        bp.json.of("nothing_to_merge", .Str("yes")),
+    ])
+    assert nothing_to_merge(t)
+    let t = as_task([
+        bp.json.of("status", bp.json.text("ready")),
+        bp.json.of("why", bp.json.text("Nothing to merge")),
+    ])
+    assert nothing_to_merge(t)
+    let t = as_task([
+        bp.json.of("status", bp.json.text("ready")),
+        bp.json.of("why", bp.json.text("Nothing to merge these")),
+    ])
+    assert nothing_to_merge(t)
+    let t = as_task([
+        bp.json.of("status", bp.json.text("ready")),
+        bp.json.of("why", bp.json.text("nothing to merge")),
+    ])
+    assert !nothing_to_merge(t)
+}
+
+test "untrusted issues and kept branches" {
+    assert from_untrusted_issue(as_task([bp.json.of("origin", bp.json.text("issue"))]))
+    assert from_untrusted_issue(as_task([
+        bp.json.of("origin", bp.json.text("issue")),
+        bp.json.of("issue_trusted", .Bool(false)),
+    ]))
+    assert from_untrusted_issue(as_task([
+        bp.json.of("origin", bp.json.text("issue")),
+        bp.json.of("issue_trusted", .Null),
+    ]))
+    assert !from_untrusted_issue(as_task([
+        bp.json.of("origin", bp.json.text("issue")),
+        bp.json.of("issue_trusted", .Bool(true)),
+    ]))
+    assert !from_untrusted_issue(as_task([
+        bp.json.of("origin", bp.json.text("issue")),
+        bp.json.of("issue_trusted", .Str("yes")),
+    ]))
+    assert !from_untrusted_issue(as_task([bp.json.of("origin", bp.json.text("other"))]))
+    assert !from_untrusted_issue(as_task([]))
+    assert keeps_branch(as_task([
+        bp.json.of("status", bp.json.text("finished")),
+        bp.json.of("keep_branch", .Bool(true)),
+    ]))
+    assert keeps_branch(as_task([
+        bp.json.of("status", bp.json.text("finished")),
+        bp.json.of("keep_branch", .Str("yes")),
+    ]))
+    assert !keeps_branch(as_task([
+        bp.json.of("status", bp.json.text("finished")),
+        bp.json.of("keep_branch", .Bool(false)),
+    ]))
+    assert !keeps_branch(as_task([bp.json.of("status", bp.json.text("finished"))]))
+    assert !keeps_branch(as_task([
+        bp.json.of("status", bp.json.text("working")),
+        bp.json.of("keep_branch", .Bool(true)),
+    ]))
+    assert !keeps_branch(as_task([
+        bp.json.of("status", bp.json.text("finished")),
+        bp.json.of("keep_branch", .Int(0)),
+    ]))
+}
+
+test "own model only when it differs and is a string" {
+    let cfg = as_task([bp.json.of("worker_model", bp.json.text("opus"))])
+    let t = as_task([bp.json.of("worker_model", bp.json.text("sonnet"))])
+    assert own_model(cfg, t) is .Some(m) && m == "sonnet"
+    let t = as_task([bp.json.of("worker_model", bp.json.text("opus"))])
+    assert own_model(cfg, t) is .None
+    let t = as_task([bp.json.of("worker_model", .Int(1))])
+    assert own_model(cfg, t) is .None
+    let t = as_task([bp.json.of("worker_model", .Null)])
+    assert own_model(cfg, t) is .None
+    let t = as_task([bp.json.of("worker_model", bp.json.text(""))])
+    assert own_model(cfg, t) is .None
+    let t = as_task([bp.json.of("worker_model", .Bool(false))])
+    assert own_model(cfg, t) is .None
+    let t = as_task([])
+    assert own_model(cfg, t) is .None
+    let empty: Vec<bp.json.Field> = []
+    let t = as_task([bp.json.of("worker_model", bp.json.text("opus"))])
+    assert own_model(empty, t) is .Some(m) && m == "opus"
+    let null_cfg = as_task([bp.json.of("worker_model", .Null)])
+    assert own_model(null_cfg, t) is .Some(m) && m == "opus"
+}
+
+test "auto accepts follows issue trust and the task's own setting" {
+    let repo = bp.repo.Repo { root: "/x", dir: "/tmp/x", cfg: [], own: Set.new() }
+    assert !auto_accepts(repo, as_task([]))
+    let trusted = as_task([
+        bp.json.of("origin", bp.json.text("issue")),
+        bp.json.of("issue_trusted", .Bool(true)),
+        bp.json.of("auto_accept", .Bool(true)),
+    ])
+    assert auto_accepts(repo, trusted)
+    let untrusted = as_task([
+        bp.json.of("origin", bp.json.text("issue")),
+        bp.json.of("auto_accept", .Bool(true)),
+    ])
+    assert !auto_accepts(repo, untrusted)
+    let repo_true = bp.repo.Repo {
+        root: "/x",
+        dir: "/tmp/x",
+        cfg: [bp.json.of("auto_accept", .Bool(true))],
+        own: Set.new(),
+    }
+    let trusted = as_task([
+        bp.json.of("origin", bp.json.text("issue")),
+        bp.json.of("issue_trusted", .Bool(true)),
+    ])
+    assert auto_accepts(repo_true, trusted)
+    let no = as_task([
+        bp.json.of("origin", bp.json.text("issue")),
+        bp.json.of("issue_trusted", .Bool(true)),
+        bp.json.of("auto_accept", .Bool(false)),
+    ])
+    assert !auto_accepts(repo_true, no)
+    let nulled = as_task([
+        bp.json.of("origin", bp.json.text("issue")),
+        bp.json.of("issue_trusted", .Bool(true)),
+        bp.json.of("auto_accept", .Null),
+    ])
+    assert auto_accepts(repo_true, nulled)
+    assert !auto_accepts(repo_true, as_task([bp.json.of("auto_accept", .Int(0))]))
+    assert auto_accepts(repo_true, as_task([bp.json.of("auto_accept", .Str("y"))]))
+}
+
+test "slug lowercases and cuts a title to a branch name" {
+    assert slug("Fix the Board's --pane flag!", 40) == "fix-the-board-s-pane-flag"
+    assert slug("  --hello--world--  ", 40) == "hello-world"
+    assert slug("İx", 40) == "i-x"
+    assert slug("abc", 0) == "task"
+    assert slug("abc-def", 4) == "abc"
+    assert slug("abc-def", 5) == "abc-d"
+    assert slug("ÉÉ 12", 40) == "12"
+    assert slug("", 40) == "task"
+    assert slug("...", 40) == "task"
+}
+
+test "pr short finds pull number after a nonnumeric pull" {
+    assert pr_short("x/pull/abc/pull/7") == "PR #7"
+    assert pr_short("/pull/9/files") == "PR #9"
+    assert pr_short("pull/5") == "pull/5"
+    assert pr_short("/pull/") == "/pull/"
+    assert pr_short("/pull/0") == "PR #0"
+    assert pr_short("/pull/12abc") == "PR #12"
+}
+
+test "status words fall back to the status itself" {
+    assert status_words("odd") == "odd"
+    assert status_words("") == ""
+    assert is_status(status_task("coordinator")) == "BP-3's coordinator"
+    assert is_status(status_task("")) == "BP-3 is "
+}
+
+test "agent names paths and models have edges" {
+    assert AgentKind.named("claude") == .Some(AgentKind.Claude)
+    assert AgentKind.named("agy") == .Some(AgentKind.Agy)
+    assert AgentKind.named("opencode") == .Some(AgentKind.OpenCode)
+    assert AgentKind.named("Claude") is .None
+    assert AgentKind.named("") is .None
+    assert AgentKind.of_cmd(cmd(["/usr/local/bin/agy/"])) is .Some(k) && k == AgentKind.Agy
+    assert AgentKind.of_cmd(cmd(["./claude"])) is .Some(k) && k == AgentKind.Claude
+    assert AgentKind.of_cmd(cmd(["x/agy"])) is .Some(k) && k == AgentKind.Agy
+    assert AgentKind.of_cmd(cmd(["/"])) is .None
+    assert AgentKind.of_cmd(cmd(["."])) is .None
+    assert AgentKind.of_cmd(cmd([""])) is .None
+    assert model_in(cmd(["claude", "--model", "a", "--model", "b"])) is .Some(m) && m == "a"
+    assert model_in(cmd(["claude", "--model="])) is .Some(m) && m == ""
+    assert model_in(cmd(["claude", "--model=", "x"])) is .Some(m) && m == ""
+    assert model_in(cmd(["claude", "--model"])) is .None
+    assert model_in(cmd(["--model=x", "--model", "y"])) is .Some(m) && m == "x"
+    assert with_model(cmd(["claude", "--model", "a", "-p", "--model=b", "c"]), .Some("sonnet"))
+        == cmd(["claude", "-p", "c", "--model", "sonnet"])
+    assert with_model(cmd(["claude", "--model"]), .Some("default")) == cmd(["claude"])
+    assert with_model(cmd(["claude", "--model", "a"]), .Some("")) == cmd(["claude", "--model", "a"])
+    assert with_model(cmd(["opencode", "--model", "bare"]), .Some("bare")) == cmd(["opencode", "--model", "bare"])
+    assert usable_model(cmd(["claude"]), .Null) == false
+    assert usable_model(cmd(["claude"]), .Bool(false)) == false
+    assert usable_model(cmd(["claude"]), .Int(0)) == false
+    assert usable_model(cmd(["claude"]), bp.json.text("")) == false
+    assert usable_model(cmd(["claude"]), bp.json.text("opus"))
+    assert !usable_model(cmd(["agy"]), bp.json.text("opus"))
+    assert usable_model(cmd(["agy"]), bp.json.text("gemini-4-neon"))
+    assert usable_model(cmd(["opencode"]), bp.json.text("default"))
+    assert usable_model(cmd(["opencode"]), bp.json.text("a/b"))
+    assert !usable_model(cmd(["opencode"]), bp.json.text("bare"))
+    assert launch_argv(cmd(["python3", "script.py"]), "name", "brief")
+        == cmd(["python3", "script.py", "-n", "name", "brief"])
+    assert model_phrase(cmd(["codex", "--model", "x"]), .Some("opus"))
+        == "not set by bullpen: the command is codex, not claude"
+}
