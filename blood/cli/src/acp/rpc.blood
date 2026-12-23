@@ -10,9 +10,283 @@
 /// each other didn't, for its caller to log.
 namespace cmd.acp.rpc
 
-pub fn group_set(thread: str, group: bp.json.Value) -> bp.json.Value needs { bp.Sys } { bp.todo("acp.rpc.group_set") }
+const SCOPES: [str; 2] = ["orchestration:read", "orchestration:operate"]
+const TTL: str = "5m"
+const ANSWER_WITHIN_NS: u64 = 20_000_000_000
 
-pub fn settle(thread: str, latest_run: Option<str>) -> bp.json.Value needs { bp.Sys } { bp.todo("acp.rpc.settle") }
+pub fn group_set(thread: str, group: bp.json.Value) -> bp.json.Value needs { bp.Sys } {
+    .Dict([
+        bp.json.of("type", bp.json.text("thread.group.set")),
+        bp.json.of("commandId", .Str(cmd.chat_ids.new_id())),
+        bp.json.of("threadId", bp.json.text(thread)),
+        bp.json.of("group", group.clone()),
+        bp.json.of("expectedGroup", .Null),
+    ])
+}
+
+pub fn settle(thread: str, latest_run: Option<str>) -> bp.json.Value needs { bp.Sys } {
+    let c: Vec<bp.json.Field> = [
+        bp.json.of("type", bp.json.text("thread.settle")),
+        bp.json.of("commandId", .Str(cmd.chat_ids.new_id())),
+        bp.json.of("threadId", bp.json.text(thread)),
+    ]
+    if latest_run is .Some(run) {
+        c.push(bp.json.of("expectedLatestRunId", bp.json.text(run)))
+    }
+    bp.json.dict(c)
+}
 
 /// Each command's outcome: Ok, or why it didn't go through.
-pub fn dispatch(commands: [bp.json.Value]) -> Vec<Result<(), str>> needs { bp.Sys } { bp.todo("acp.rpc.dispatch") }
+pub fn dispatch(commands: [bp.json.Value]) -> Vec<Result<(), str>> needs { bp.Sys } {
+    let addr = match server() {
+        .Ok(addr) => addr,
+        .Err(why) => return all_failed(commands, why),
+    }
+    let issued = Token.issue()
+    let token = match move issued {
+        .Ok(token) => token,
+        .Err(why) => return all_failed(commands, "T3 issued no token: $why"),
+    }
+    defer Token.revoke(move token)
+    let done: Vec<Result<(), str>> = Vec.with_capacity(commands.len())
+    for _ in 0..commands.len() { done.push(.Err("no answer from T3's RPC".clone())) }
+    match send(addr, token.token, commands, mut done) {
+        .Ok(_) => {},
+        .Err(e) => {
+            for i in 0..done.len() {
+                if done[i].is_err() { done[i] = .Err("T3's RPC: $e") }
+            }
+        },
+    }
+    done
+}
+
+priv fn all_failed(commands: [bp.json.Value], why: str) -> Vec<Result<(), str>> {
+    let out: Vec<Result<(), str>> = Vec.with_capacity(commands.len())
+    for _ in 0..commands.len() { out.push(.Err(why.clone())) }
+    out
+}
+
+priv fn server() -> Result<std.sys.SocketAddr, str> needs { bp.Sys } {
+    let file = std.path.join(cmd.acp.t3.t3_home(), "userdata/server-runtime.json")
+    let got = try { bp.json.read_obj(file)? } catch { _ => .None }
+    let runtime: Vec<bp.json.Field> = match got {
+        .Some(o) => o,
+        .None => return .Err("no T3 server: T3 names none"),
+    }
+    let origin = bp.json.s(runtime, "origin")
+    let addr = match local(origin) {
+        .Some(addr) => addr,
+        .None => return .Err("no T3 server on this machine (T3 names ${bp.rs.debug(origin)})"),
+    }
+    if cmd.acp.ws.reachable(addr) {
+        .Ok(addr)
+    } else if origin.starts_with("http://localhost:") && cmd.acp.ws.reachable(over_v6(addr)) {
+        .Ok(over_v6(addr))
+    } else {
+        .Err("no T3 server: nothing answers at ${std.sys.SocketAddr.text(addr)}")
+    }
+}
+
+/// The same port on `::1`, which localhost may be too.
+priv fn over_v6(addr: std.sys.SocketAddr) -> std.sys.SocketAddr { std.sys.SocketAddr.localhost_v6(addr.port()) }
+
+pub fn local(origin: str) -> Option<std.sys.SocketAddr> {
+    if !origin.starts_with("http://") { return .None }
+    let hostport: view str = origin[7..]
+    while hostport.ends_with("/") { hostport = hostport[..hostport.len() - 1] }
+    let colon = hostport.rfind(":") ?? { return .None }
+    let host: view str = hostport[..colon]
+    if !(host == "127.0.0.1" || host == "localhost" || host == "[::1]") { return .None }
+    let port_text: view str = hostport[colon + 1..]
+    let port = std.num.parse_u16(port_text) ?? { return .None }
+    if host == "[::1]" {
+        .Some(std.sys.SocketAddr.localhost_v6(port))
+    } else {
+        .Some(std.sys.SocketAddr.localhost(port))
+    }
+}
+
+pub linear struct Token {
+    priv session: str
+    priv token: str
+}
+
+pub fn Token.issue() -> Result<Token, str> needs { bp.Sys } {
+    let args: Vec<str> = ["auth", "session", "issue", "--json", "--ttl", TTL, "--label", "bullpen"]
+    for scope in SCOPES {
+        args.push("--scope".clone())
+        args.push(scope.clone())
+    }
+    let said = match cmd.acp.t3.ran(args) {
+        .Ok(out) => out,
+        .Err(why) => return .Err(why),
+    }
+    let trimmed = bp.rs.trim(said).to_owned()
+    let parsed: bp.json.Value = try { bp.json.parse(trimmed)? } catch { _ => .Null }
+    let fields: Vec<bp.json.Field> = match move parsed {
+        .Dict(o) => o,
+        _ => Vec.new(),
+    }
+    let session = match field_of(fields, "sessionId") {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    let token = match field_of(fields, "token") {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    .Ok(Token { session, token })
+}
+
+priv fn field_of(fields: [bp.json.Field], k: str) -> Result<str, str> {
+    match bp.json.at(fields, k) {
+        .Some(.Str(v)) => {
+            if v.is_empty() {
+                .Err("its answer has no $k")
+            } else {
+                .Ok(v.clone())
+            }
+        },
+        _ => .Err("its answer has no $k"),
+    }
+}
+
+pub fn Token.revoke(move t: Token) needs { bp.Sys } {
+    let Token { session, token: _ } = move t
+    let revoke_args: Vec<str> = ["auth", "session", "revoke", session.clone()]
+    if cmd.acp.t3.run(revoke_args).is_none() {
+        bp.println("T3 didn't revoke bullpen's token $session: it ends in $TTL.")
+    }
+}
+
+priv fn send(
+    addr: std.sys.SocketAddr,
+    token: str,
+    commands: [bp.json.Value],
+    mut done: Vec<Result<(), str>>,
+) -> Result<(), str> needs { bp.Sys } {
+    let bearer = "Bearer $token"
+    let got = cmd.acp.ws.post(addr, "/api/auth/websocket-ticket/rpc", [("Authorization", bearer)])?
+    let parsed: bp.json.Value = try { bp.json.parse(got.body)? } catch { _ => .Null }
+    let ticket: Option<str> = if got.status == 200 {
+        match move parsed {
+            .Dict(o) => match bp.json.at(o, "ticket") {
+                .Some(.Str(t)) => .Some(t.clone()),
+                _ => .None,
+            },
+            _ => .None,
+        }
+    } else {
+        .None
+    }
+    let ticket = match ticket {
+        .Some(t) => t,
+        .None => return .Err("no websocket ticket (${got.status})"),
+    }
+    let ws_path = "/ws?wsTicket=$ticket&orchestrationProtocol=2"
+    let ws = cmd.acp.ws.Socket.open(addr, ws_path)?
+    let graceful = false
+    defer cmd.acp.ws.Socket.finish(move ws, graceful)
+    for i in 0..commands.len() {
+        let req = request(i, commands[i].clone())
+        ws.send(bp.json.compact(req))?
+    }
+    let until = std.sys.Clock.now() + ANSWER_WITHIN_NS
+    let left = commands.len()
+    while left > 0 && std.sys.Clock.now() < until {
+        let frame = ws.recv()?
+        let text = match frame {
+            .Text(t) => t,
+            .Closed => break,
+        }
+        let ms = messages(text)
+        for j in 0..ms.len() {
+            let m = ms[j]
+            let tag = bp.json.s(m, "_tag")
+            if tag == "Ping" {
+                let pong: Vec<bp.json.Field> = [bp.json.of("_tag", bp.json.text("Pong"))]
+                ws.send(bp.json.compact_obj(pong))?
+            } else if tag == "Defect" || tag == "ClientProtocolError" {
+                let why = "T3's RPC failed: ${bp.json.compact_obj(m)}"
+                for k in 0..done.len() {
+                    if done[k].is_err() { done[k] = .Err(why.clone()) }
+                }
+                left = 0
+            }
+            if exit(m) is .Some(pair) {
+                let idx = pair.0
+                let ok = pair.1
+                if idx < done.len() {
+                    if ok {
+                        done[idx] = .Ok(())
+                    } else {
+                        let ty = member(commands[idx], "type")
+                        let ended = bp.json.cloned(m, "exit")
+                        let why = "T3 refused ${bp.json.compact(ty)}: ${bp.json.compact(ended)}"
+                        done[idx] = .Err(why)
+                    }
+                    if left > 0 { left -= 1 }
+                }
+            }
+        }
+    }
+    graceful = true
+    .Ok(())
+}
+
+priv fn member(v: view bp.json.Value, key: str) -> bp.json.Value {
+    match v {
+        .Dict(o) => match bp.json.at(o, key) {
+            .Some(x) => x.to_owned(),
+            .None => .Null,
+        },
+        _ => .Null,
+    }
+}
+
+pub fn request(i: u64, command: bp.json.Value) -> bp.json.Value {
+    let id = i + 1
+    let headers: Vec<bp.json.Value> = []
+    .Dict([
+        bp.json.of("_tag", bp.json.text("Request")),
+        bp.json.of("id", .Str("$id")),
+        bp.json.of("tag", bp.json.text("orchestration.dispatchCommand")),
+        bp.json.of("payload", command.clone()),
+        bp.json.of("headers", .List(headers)),
+    ])
+}
+
+pub fn messages(text: str) -> Vec<Vec<bp.json.Field>> {
+    let out: Vec<Vec<bp.json.Field>> = []
+    let lines = bp.rs.lines(text)
+    for i in 0..lines.len() {
+        if bp.rs.trim(lines[i]).is_empty() { continue }
+        let value = bp.json.parse(lines[i]) ?? { continue }
+        match move value {
+            .List(xs) => {
+                for x in move xs {
+                    match move x {
+                        .Dict(o) => out.push(o),
+                        _ => {},
+                    }
+                }
+            },
+            .Dict(m) => out.push(m),
+            _ => {},
+        }
+    }
+    out
+}
+
+pub fn exit(m: [bp.json.Field]) -> Option<(u64, bool)> {
+    if bp.json.s(m, "_tag") != "Exit" { return .None }
+    let id_text = bp.json.s(m, "requestId").to_owned()
+    let n = std.num.parse_u64(id_text) ?? { return .None }
+    if n == 0 { return .None }
+    let ok = false
+    if bp.json.at(m, "exit") is .Some(.Dict(o)) {
+        if bp.json.s(o, "_tag") == "Success" { ok = true }
+    }
+    .Some((n - 1, ok))
+}

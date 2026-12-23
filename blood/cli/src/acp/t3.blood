@@ -7,6 +7,8 @@
 /// none, one that is turned off, or the one to use.
 namespace cmd.acp.t3
 
+const T3_TIMEOUT: u64 = 30
+
 @derive(Eq)
 pub enum Provider {
     Missing
@@ -14,20 +16,162 @@ pub enum Provider {
     Ready { id: str }
 }
 
-pub fn Provider.why(p: Provider) -> str { bp.todo("acp.t3.Provider.why") }
+pub fn Provider.why(p: Provider) -> str {
+    match p {
+        .Missing => {
+            let why: str = "T3 has no provider that runs `bullpen acp`. Add one in T3 Code: "
+            why.push("Settings → Providers → Add → Local ACP command, with bullpen's path ")
+            why.push("(`bullpen acp setup` prints it) as the command and `acp` as its argument.")
+            why
+        },
+        .Disabled { id } => {
+            let why: str = "T3's provider \"$id\" runs `bullpen acp` but is turned off. Turn it on in T3 Code: "
+            why.push("Settings → Providers.")
+            why
+        },
+        .Ready { id } => "T3's provider \"$id\" runs `bullpen acp`.",
+    }
+}
 
-pub fn t3_home() -> str needs { bp.Sys } { bp.todo("acp.t3.t3_home") }
+pub fn t3_home() -> str needs { bp.Sys } {
+    if bp.Env.var("T3CODE_HOME") is .Some(d) && !d.is_empty() { return d.clone() }
+    std.path.join(bp.paths.user_home(), ".t3")
+}
 
-pub fn program() -> Option<str> needs { bp.Sys } { bp.todo("acp.t3.program") }
+pub fn program() -> Option<str> needs { bp.Sys } {
+    if bp.Env.var("BULLPEN_T3") is .Some(p) && !p.is_empty() { return .Some(p.clone()) }
+    let runtime = std.path.join(t3_home(), "runtime")
+    let file = std.path.join(runtime, "service-state.json")
+    let st: Vec<bp.json.Field> = match try { bp.json.read_obj(file)? } catch { _ => .None } {
+        .Some(o) => o,
+        .None => return .None,
+    }
+    let version = bp.json.s(st, "activeVersion").to_owned()
+    if version.is_empty() { return .None }
+    let t3 = std.path.join(std.path.join(std.path.join(runtime, "versions"), version), "t3")
+    match bp.files.stat(t3) {
+        .Some(info) if info.kind is .File => .Some(t3),
+        _ => .None,
+    }
+}
 
-pub fn run(args: [str]) -> Option<str> needs { bp.Sys } { bp.todo("acp.t3.run") }
+pub fn run(args: [str]) -> Option<str> needs { bp.Sys } {
+    match ran(args) {
+        .Ok(out) => .Some(out),
+        .Err(_) => .None,
+    }
+}
 
 /// What `t3` printed, or why it failed.
-pub fn ran(args: [str]) -> Result<str, str> needs { bp.Sys } { bp.todo("acp.t3.ran") }
+pub fn ran(args: [str]) -> Result<str, str> needs { bp.Sys } {
+    let done = match call(args) {
+        .Ok(done) => done,
+        .Err(why) => return .Err(why),
+    }
+    if done.ok() { .Ok(done.stdout) } else { .Err(failure(done)) }
+}
 
 /// As `ran`, taking a failure that says any of fine as done.
-pub fn ran_unless(args: [str], fine: [str]) -> Result<(), str> needs { bp.Sys } { bp.todo("acp.t3.ran_unless") }
+pub fn ran_unless(args: [str], fine: [str]) -> Result<(), str> needs { bp.Sys } {
+    let done = match call(args) {
+        .Ok(done) => done,
+        .Err(why) => return .Err(why),
+    }
+    let good = done.ok()
+    if !good {
+        for i in 0..fine.len() {
+            let f = fine[i]
+            if done.stdout.contains(f) || done.stderr.contains(f) {
+                good = true
+                break
+            }
+        }
+    }
+    if good { .Ok(()) } else { .Err(failure(done)) }
+}
 
-pub fn provider() -> Provider needs { bp.Sys } { bp.todo("acp.t3.provider") }
+priv fn call(args: [str]) -> Result<bp.proc.Done, str> needs { bp.Sys } {
+    let prog = match program() {
+        .Some(p) => p,
+        .None => return .Err("no `t3` found"),
+    }
+    let c = std.sys.command(prog)
+    for a in args { std.sys.arg(mut c, a) }
+    let done = try { bp.proc.quiet(move c, T3_TIMEOUT)? } catch {
+        e => return .Err(std.text.show(e)),
+    }
+    .Ok(done)
+}
 
-pub fn of(settings: [bp.json.Field]) -> Provider { bp.todo("acp.t3.of") }
+priv fn failure(done: bp.proc.Done) -> str {
+    let last: str = match last_line(done.stderr) {
+        .Some(line) => line,
+        .None => match last_line(done.stdout) {
+            .Some(line) => line,
+            .None => "it said nothing".clone(),
+        },
+    }
+    "`t3` failed (${done.code}): $last"
+}
+
+priv fn last_line(text: str) -> Option<str> {
+    let lines = bp.rs.lines(text)
+    let i = lines.len()
+    while i > 0 {
+        i -= 1
+        let said = bp.rs.trim(lines[i])
+        if !said.is_empty() { return .Some(said.to_owned()) }
+    }
+    .None
+}
+
+pub fn provider() -> Provider needs { bp.Sys } {
+    let file = std.path.join(t3_home(), "userdata/settings.json")
+    let settings: Vec<bp.json.Field> = match try { bp.json.read_obj(file)? } catch { _ => .None } {
+        .Some(o) => o,
+        .None => [],
+    }
+    of(settings)
+}
+
+pub fn of(settings: [bp.json.Field]) -> Provider {
+    let instances: [bp.json.Field] = bp.json.obj(settings, "providerInstances")
+    let ours: Vec<(str, bool)> = []
+    for i in 0..instances.len() {
+        let p = instances[i].value
+        if runs_bullpen_acp(p) {
+            ours.push((instances[i].key.clone(), enabled_of(p)))
+        }
+    }
+    for i in 0..ours.len() {
+        if ours[i].1 { return .Ready { id: ours[i].0.clone() } }
+    }
+    if !ours.is_empty() { return .Disabled { id: ours[0].0.clone() } }
+    .Missing
+}
+
+priv fn enabled_of(instance: view bp.json.Value) -> bool {
+    match instance {
+        .Dict(o) => match bp.json.at(o, "enabled") {
+            .Some(.Bool(on)) => on,
+            _ => true,
+        },
+        _ => true,
+    }
+}
+
+priv fn runs_bullpen_acp(instance: view bp.json.Value) -> bool {
+    match instance {
+        .Dict(o) => {
+            let config = bp.json.obj(o, "config")
+            let command = bp.json.s(config, "commandPath")
+            let args = bp.json.strs(config, "commandArgs")
+            if args.len() != 1 || args[0] != "acp" { return false }
+            match std.path.file_name_view(command) {
+                .Some(name) => name == "bullpen",
+                .None => false,
+            }
+        },
+        _ => false,
+    }
+}

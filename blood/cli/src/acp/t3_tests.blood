@@ -1,0 +1,53 @@
+namespace cmd.acp.t3
+
+priv fn settings(move instances: bp.json.Value) -> Vec<bp.json.Field> {
+    [bp.json.of("providerInstances", instances)]
+}
+
+priv fn acp(path: str, enabled: bool) -> bp.json.Value {
+    .Dict([
+        bp.json.of("driver", bp.json.text("acpRegistry")),
+        bp.json.of("enabled", .Bool(enabled)),
+        bp.json.of("config", .Dict([
+            bp.json.of("source", bp.json.text("local")),
+            bp.json.of("commandPath", bp.json.text(path)),
+            bp.json.of("commandArgs", bp.json.of_strs(["acp"])),
+        ])),
+    ])
+}
+
+test "the_provider_is_the_one_whose_command_is_bullpen_acp" {
+    let found = of(settings(.Dict([
+        bp.json.of("claudeAgent", .Dict([
+            bp.json.of("driver", bp.json.text("claudeAgent")),
+            bp.json.of("enabled", .Bool(true)),
+            bp.json.of("config", .Dict([bp.json.of("binaryPath", bp.json.text("claude"))])),
+        ])),
+        bp.json.of("bullpen", .Dict([
+            bp.json.of("driver", bp.json.text("acpRegistry")),
+            bp.json.of("enabled", .Bool(true)),
+            bp.json.of("config", .Dict([
+                bp.json.of("commandPath", bp.json.text("/x/bridge.py")),
+                bp.json.of("commandArgs", .List([])),
+            ])),
+        ])),
+        bp.json.of("mine", acp("/home/me/bullpen/bin/bullpen", true)),
+    ])))
+    assert found == Provider.Ready { id: "mine".clone() }
+}
+
+test "none_is_missing_and_one_turned_off_is_named" {
+    let none: Vec<bp.json.Field> = []
+    assert of(none) == Provider.Missing
+    assert of(settings(.Dict([
+        bp.json.of("codex", .Dict([bp.json.of("enabled", .Bool(true))])),
+    ]))) == Provider.Missing
+    let off = of(settings(.Dict([bp.json.of("old", acp("/a/bullpen", false))])))
+    assert off == Provider.Disabled { id: "old".clone() }
+    assert off.why().contains("\"old\"")
+    let both = of(settings(.Dict([
+        bp.json.of("old", acp("/a/bullpen", false)),
+        bp.json.of("new", acp("/b/bullpen", true)),
+    ])))
+    assert both == Provider.Ready { id: "new".clone() }
+}
