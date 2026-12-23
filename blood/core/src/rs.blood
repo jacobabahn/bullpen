@@ -83,6 +83,7 @@ pub fn lossy(bytes: [u8]) -> str {
 
 /// What `String::from_utf8`'s error says of bytes that aren't UTF-8; None when they are.
 pub fn utf8_error(bytes: [u8]) -> Option<str> {
+    if std.bytes.is_valid_utf8(bytes) { return .None }
     let i: u64 = 0
     while i < bytes.len {
         let b = bytes[i]
