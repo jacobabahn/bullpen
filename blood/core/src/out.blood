@@ -1,0 +1,21 @@
+/// Printing: Rust's `print!` and `println!`. What goes to stderr is `std.sys.Stdio.eprintln`.
+namespace bp
+
+/// Text on stdout, as it is. A write that fails (a closed pipe kills the process first) ends the
+/// program with 101, as `println!`'s panic does.
+pub fn print(text: str) needs { bp.Sys } {
+    try { std.sys.Stdio.write_out(text)? } catch {
+        e => {
+            std.sys.Stdio.eprintln("failed printing to stdout: ${io_text(e)}")
+            std.os.exit(101)
+        },
+    }
+}
+
+/// A line on stdout, in one write.
+pub fn println(line: str) needs { bp.Sys } { print("$line\n") }
+
+/// A line for a reader that may be gone (`writeln!(…).is_ok()`): false when it didn't get out.
+pub fn wrote(line: str) -> bool needs { bp.Sys } {
+    try { std.sys.Stdio.write_out("$line\n")?; true } catch { _ => false }
+}

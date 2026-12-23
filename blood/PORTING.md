@@ -47,6 +47,7 @@ it says why. Add no others. No file reaches 1000 lines; lines are at most 120 ch
 | `Value`, `json!(…)` | `bp.json.Value`: `.Null .Bool(b) .Int(n) .Float(f) .Str(s) .List(v) .Dict(o)` |
 | `s(t, "id")`, `obj`, `get`, `truthy(t.get(k))` | `bp.json.s(t, "id")`, `.obj`, `.get`, `.yes(t, k)`; `bp.json.set(mut t, k, v)`, `.remove` |
 | `Res<T>`, `fail(format!(…))` | `-> T needs { bp.Sys } fails { bp.Fail }`, `fail bp.said("…")`; an io error is `bp.io(e)` |
+| `println!`, `print!`; `writeln!(out, …).is_ok()` | `bp.println`, `bp.print`; `bp.wrote` (`blood/core/src/out.blood`) |
 | `std::process::exit(n)` deep in a command | `fail bp.Fail.Exit { code: n }` |
 | anything outside the program (files, env, clock, programs, terminal) | `needs { bp.Sys }`, and nothing finer. A pure function has no `needs` |
 | `static`, `OnceLock`, `thread_local!` | `bp.Mem` (`blood/core/src/mem.blood`), the key named for its owner: `"paths.home"` |

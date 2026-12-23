@@ -7,6 +7,7 @@ namespace cmd.commands
 pub fn run(name: str, argv: Vec<str>) -> Option<u8> needs { bp.Sys } fails { bp.Fail } {
     match name {
         "_nop" => .Some(0),
+        "_news_kinds" if argv.is_empty() => .Some(cmd.news.kind.cmd_news_kinds(argv)?),
         _ => .None,
     }
 }

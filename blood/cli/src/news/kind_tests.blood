@@ -1,0 +1,104 @@
+/// Tests of kind.blood: the table's rows, events and the chief's columns.
+namespace cmd.news.kind
+
+test "a line whose row asks wakes and one that needs nothing rides along" {
+    for k in ALL { assert k.wakes() == k.row().asks() }
+    let rides: Vec<Kind> = [.Working, .RebaseSent, .PrSentBack, .LimitContinued, .Accepted, .Closed]
+    for k in rides { assert !k.wakes() }
+    let wake: Vec<Kind> = [.AcceptedElsewhere, .AutoAccepted, .AutoClosed, .PrFeedback, .LimitReset, .NotSent]
+    for k in wake { assert k.wakes() }
+    let auto: Kind = .AutoAccepted
+    let closed: Kind = .AutoClosed
+    assert auto.row() == .Report && closed.row() == .Report
+}
+
+test "each kind has an event of its own that reads back" {
+    assert ALL.len() == 56
+    for k in ALL {
+        let e = k.event()
+        assert !e.is_empty() && !e.contains(" ") && !e.contains(":")
+        assert of_event(e) == .Some(k)
+    }
+    assert of_event("a-new-one") is .None
+}
+
+test "old logs' events read as they did" {
+    let rides: Vec<str> = [
+        "pickup", "queue", "rebased", "accepted", "closed", "started", "kept", "dropped", "later", "tour-sent",
+        "working", "rebase_sent",
+    ]
+    for e in rides { assert of_event(e) is .Some(k) && !k.wakes() }
+    let wake: Vec<str> = ["ready", "quiet", "needs-you", "pr-feedback", "guide", "risk", "issues"]
+    for e in wake { assert of_event(e) is .Some(k) && k.wakes() }
+}
+
+test "each row of the guide's table is listed once and every kind's row is one" {
+    let cells: Vec<str> = []
+    for r in ROWS {
+        let c = r.cell() ?? ""
+        assert !c.is_empty() && !cells.contains(c)
+        cells.push(c)
+    }
+    for k in ALL {
+        let row = k.row()
+        match row.cell() {
+            .Some(c) => assert cells.contains(c),
+            .None => assert row is .Own { .. },
+        }
+    }
+}
+
+test "the chief wakes for what waits on the person in its work and never hears a coordinator's chores" {
+    let waits: Vec<Kind> = [.NeedsYou, .Limit, .LimitReset, .CoordinatorBlocked, .CoordinatorGone]
+    for k in waits { assert k.for_chiefs_work() == .Wakes && k.for_chief() == .Rides }
+    let done: Vec<Kind> = [.Ready, .Finished, .AutoAccepted]
+    for k in done { assert k.for_chiefs_work() == .Rides && k.for_chief() == .Rides }
+    let rides: Vec<Kind> = [.Closed, .AcceptedElsewhere, .Started, .Working, .Rebased]
+    for k in rides { assert k.for_chief() == .Rides }
+    let never: Vec<Kind> = [.Later, .Guide, .Issues, .PickupAsk]
+    for k in never { assert k.for_chief() == .Never }
+    let blocked: Kind = .CoordinatorBlocked
+    let gone: Kind = .CoordinatorGone
+    assert !blocked.wakes() && !gone.wakes()
+}
+
+test "a task on the chief's word rides until its job is done but what needs the person wakes" {
+    let rides: Vec<Kind> = [
+        .Started, .Ready, .Finished, .AutoAccepted, .AutoClosed, .Accepted, .Closed, .Dropped, .Queue, .QueueFailed,
+        .Stuck, .LimitContinued, .Working,
+    ]
+    for k in rides { assert k.for_chiefs_work() == .Rides }
+    let wake: Vec<Kind> = [
+        .NeedsYou, .Ask, .Limit, .LimitReset, .AcceptFailed, .CoordinatorBlocked, .CoordinatorGone, .ChiefAnswer,
+        .JobDone,
+    ]
+    for k in wake { assert k.for_chiefs_work() == .Wakes }
+    let stopped: Kind = .Stopped
+    let later: Kind = .Later
+    assert stopped.for_chiefs_work() == .UnlessTriage
+    assert later.for_chiefs_work() == .Never
+}
+
+test "only the chief's own lines wake it about work that isn't its own" {
+    for k in ALL {
+        let own = k.for_chiefs_work()
+        let other = k.for_chief()
+        match k {
+            .ChiefAnswer | .ChiefNudge | .JobDone | .AskAnswered | .Brake => assert own == .Wakes && other == .Wakes,
+            _ => assert own == other || own == .Wakes && other == .Rides
+                || own == .UnlessTriage && other == .RidesUnlessTriage,
+        }
+    }
+}
+
+test "a stop wakes the chief unless its coordinator sees to it first" {
+    let k: Kind = .Stopped
+    let stopped = k.for_chiefs_work()
+    assert stopped.of_line("BP-7 stopped before saying ready: `bullpen resume BP-7` continues it") == .Wakes
+    assert stopped.of_line("For the coordinator: BP-5 ended its turn without `ready`") == .Never
+    let rides: Chief = .Rides
+    assert rides.of_line("For the coordinator: x") == .Rides
+    let other = k.for_chief()
+    assert other.of_line("BP-7 stopped before saying ready") == .Rides
+    assert other.of_line("For the coordinator: BP-5 ended its turn") == .Never
+}
