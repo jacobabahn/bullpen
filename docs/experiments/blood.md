@@ -197,41 +197,67 @@ Every case is in `bench/results/four-28cb85b0.json`.
 
 ## Many requests at once
 
-Blood's web server took every connection on one thread, so one core was its limit. It now has up to
-six (one for each processor, if there are fewer), each with a copy of the socket and the connections
-it took (`blood/web/src/main.blood`, 47929f46). This also needed the allocator's setting of one pool
-for all threads gone: with it, they waited on each other and more of them gained little.
+Blood's web server first took every connection on one thread, so one core was its limit. Now:
 
-Thousands of requests a second, by a client in C (16 processors), the median of three runs:
+- **Up to eight threads answer** (one for each processor, if there are fewer), each on connections
+  of its own (`blood/web/src/main.blood`).
+- **Connections are shared out evenly** (`door.blood`). One thread waits at the socket and gives
+  each to the thread with the fewest. When whichever woke first took it, 8 connections could be on
+  4 threads, and Blood was 15% behind the Rust there.
+- **What may block is the crew's** (`crew.blood`), whose threads start when there's work. `http`'s
+  own pool starts all of its threads at once, and Blood touches 72 KB for each thread there is.
+- **Each request does less**: the page is made ready once and not each time, the table of files
+  isn't copied to read one line, and the headers are searched faster.
+- **glibc's memory isn't held to one arena**, where the threads waited on each other.
+- **The program is built with `-O2`**: as fast as `-O3`, and 0.7 MB less of it is in memory.
 
-| | connections | Rust | Blood, one thread | Blood, six |
+Thousands of requests a second, by a client in C (16 processors, 8 cores). The three servers ran at
+once and were asked in turn; the median of seven rounds:
+
+| | connections | Rust | Blood, one thread | Blood now |
 |---|---|---|---|---|
-| task list, 1000 tasks (140 KB) | 1 | 26 | 23 | 25 |
-| | 8 | 140 | 38 | 118 |
-| | 16 | 132 | 37 | 141 |
-| | 32 | 140 | 34 | 151 |
-| | 64 | 111 | 34 | 137 |
-| task list, small | 1 | 49 | 46 | 44 |
-| | 8 | 260 | 111 | 220 |
-| | 32 | 309 | 114 | 360 |
-| | 64 | 333 | 115 | 374 |
-| the page, small | 1 | 64 | 53 | 54 |
-| | 8 | 294 | 125 | 294 |
-| | 32 | 335 | 126 | 380 |
-| | 64 | 357 | 127 | 402 |
-| CPU a request, 1000 tasks, 32 connections | | 49 µs | 30 µs | 40 µs |
-| memory, small | | 9.0 MB | 14.5 MB | 18.1 MB |
-| memory, 1000 tasks | | 38.3 MB | 21.4 MB | 25.1 MB |
+| task list, 1000 tasks (140 KB) | 1 | 29 | 27 | 29 |
+| | 2 | 38 | 36 | 57 |
+| | 4 | 90 | 35 | 96 |
+| | 8 | 133 | 37 | 143 |
+| | 16 | 128 | 36 | 169 |
+| | 32 | 132 | 37 | 155 |
+| | 64 | 103 | 37 | 136 |
+| task list, small | 1 | 54 | 50 | 52 |
+| | 2 | 83 | 94 | 100 |
+| | 4 | 152 | 106 | 177 |
+| | 8 | 242 | 111 | 275 |
+| | 16 | 267 | 115 | 360 |
+| | 32 | 290 | 112 | 382 |
+| | 64 | 323 | 114 | 411 |
+| the page, small | 1 | 60 | 51 | 59 |
+| | 2 | 97 | 100 | 113 |
+| | 4 | 168 | 120 | 204 |
+| | 8 | 285 | 125 | 326 |
+| | 16 | 296 | 127 | 444 |
+| | 32 | 324 | 127 | 484 |
+| | 64 | 355 | 128 | 514 |
 
-- **From 16 connections Blood is ahead of the Rust**, by 7 to 23%. **At 8 it's behind** on the
-  task lists by about 15%: a connection stays with the thread that took it, so a few can share a
-  thread while others idle. One run of three had 75,000 there, not 118,000.
-- **It costs 4 to 6 MB**: 18.1 against 14.5 MB small here, 28.3 against 22.7 with 1000 tasks in
-  `bench/results/web-lanes.json`. Eight threads were no faster than six with the large list.
-- **One page notices nothing**: a request, an event and idle CPU are as they were
-  (`bench/results/web-lanes.json`). This is room for many pages, not speed for one.
-- Checked by the whole suite on both, by 24 pages at once (`tests/test_web_many.py`), and under load
-  with the thread and address sanitizers. The address one reports nothing; the thread one only
-  Blood's own `Shared` letting go of its last reference, a false alarm: that's ordered by a fence,
-  which the sanitizer doesn't follow.
+| idle | Rust | Blood, one thread | Blood now |
+|---|---|---|---|
+| memory, small | 9.2 MB | 14.8 MB | 11.0 MB |
+| memory, 1000 tasks | 43.9 MB | 21.9 MB | 18.2 MB |
+| threads | 23 | 42 | 17 |
+| CPU a request, 1000 tasks, 32 connections | 48.9 µs | 27.0 µs | 48.2 µs |
+
+- **Ahead of the Rust from 2 connections up**, by 6 to 49% on the task lists and 14 to 50% on the
+  page. **At one they're level**, within 5% either way: the kernel is most of a request.
+- **Memory just after the start is 1.8 MB more than the Rust's with few tasks**, most of it the
+  program's own code, and well under half of it with 1000. Once it has been used
+  (`bench/results/web-lanes.json`) it's less in both: 11.9 MB against 13.8, and 21.6 against 40.7.
+- **A new connection is answered sooner than by the Rust**: 45 to 81 µs against 79 to 213, in 4000
+  of each in turn. Handing it from one thread to another costs about 1 µs.
+- **One page notices nothing**: this is room for many. With the benchmark's own client, in Python,
+  1000 tasks and four runs, requests a second were 1 to 19% below the Rust's: that client is slower
+  than any of the servers, and gains nothing from more threads to answer it.
+- **Checked** by the whole suite, by 24 pages at once (`tests/test_web_many.py`), by 18,000 short
+  connections (none left open, and the load even after), and under load with the thread and address
+  sanitizers. The address one reports nothing; the thread one only Blood's own `Shared` letting go
+  of its last reference, a false alarm: that's ordered by a fence, which the sanitizer doesn't
+  follow.
 - The C client isn't in the repository.
