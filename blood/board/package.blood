@@ -5,7 +5,7 @@ Package {
     entry: "board.main"
     ffi: Ffi {}
     deps: [
-        Dep { name: "bp", allow_ffi: true }
+        Dep { name: "bp", caps: [.Clock, .Fs, .Stdio], allow_ffi: true }
         Dep { name: "draw", allow_ffi: true }
         Dep { name: "watch", source: .Blood, caps: [.Clock, .Env, .Fs], allow_ffi: true }
     ]
