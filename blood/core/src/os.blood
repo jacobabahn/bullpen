@@ -9,6 +9,15 @@ pub shareable extern service LibC {
     fn getuid() -> u32 = "getuid";
     fn getenv(name: std.ffi.CStr) -> Option<std.ffi.CStr> = "getenv";
     fn signal(signum: i32, handler: u64) -> u64 = "signal";
+    fn fork() -> i32 = "fork";
+    fn getppid() -> i32 = "getppid";
+    fn setsid() -> i32 = "setsid";
+    fn waitpid(pid: i32, mut status: std.sys.SpawnStatus, options: i32) -> i32 = "waitpid";
+    fn exit_now(code: i32) = "_exit";
+    fn dup2(from: i32, to: i32) -> i32 = "dup2";
+    fn pipe(mut ends: std.sys.PipePair) -> i32 = "pipe";
+    @target(os: "macos")
+    fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, mut into: [u8]) -> i32 = "proc_pidinfo";
     /// The files built into a program: each from its package's C source (draw/fonts.c).
     fn font_len(which: u32) -> u32 = "bullpen_font_len";
     fn font_copy(which: u32, mut into: [u8]) = "bullpen_font_copy";

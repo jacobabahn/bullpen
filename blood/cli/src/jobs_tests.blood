@@ -1,0 +1,111 @@
+namespace cmd.jobs
+
+/// A fresh log's path, in the test's own folder.
+priv fn log_in(home: bp.testenv.Env, text: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let log = "${home.dir}/jobs.log"
+    bp.files.write(log, text)?
+    log
+}
+
+test "a failure is the last line the job wrote" {
+    provide { bp.Testing } {
+        let home = bp.testenv.new()?
+        defer bp.testenv.close(move home)
+        let log = log_in(home, "before\nstart\nTraceback\n  IsADirectoryError: x  \n\n")?
+        assert reason(log, 0, 0) is .None
+        assert (reason(log, 0, 1) ?? "") == "IsADirectoryError: x (exit 1)"
+        assert (reason(log, 0, -9) ?? "") == "it was killed (signal 9)"
+        // non-zero with no output: it said so itself
+        assert reason(log, bp.files.size(log) ?? 0, 1) is .None
+    }
+}
+
+test "a long log keeps its last half from a line's start" {
+    provide { bp.Testing } {
+        let home = bp.testenv.new()?
+        defer bp.testenv.close(move home)
+        let line = "${std.text.repeat("x", 99)}\n"
+        let log = log_in(home, std.text.repeat(line, 3000))? // 300,000 bytes
+        trim(log)
+        let data = bp.files.read(log)? ?? ""
+        assert data.len() <= LOG_MAX / 2 && !data.is_empty()
+        assert data.starts_with("x") && data.ends_with("\n")
+        assert data.len() % 100 == 0
+        bp.files.write(log, "short\n")?
+        trim(log)
+        assert (bp.files.read(log)? ?? "") == "short\n"
+    }
+}
+
+test "a job waited for writes its output to the log" {
+    provide { bp.Testing } {
+        let home = bp.testenv.new()?
+        defer bp.testenv.close(move home)
+        let log = "${home.dir}/jobs.log"
+        let job = Job { argv: ["sh", "-c", "echo out; echo err >&2"], cwd: home.dir.clone(), log: log.clone(), what: "Testing" }
+        assert background(job, true).is_some()
+        let text = bp.files.read(log)? ?? ""
+        assert bp.rs.lines(text)[0].ends_with(" sh -c 'echo out; echo err >&2'")
+        assert text.ends_with("out\nerr\n")
+    }
+}
+
+test "a job left alone outlives the call and says its pid" {
+    provide { bp.Testing } {
+        let home = bp.testenv.new()?
+        defer bp.testenv.close(move home)
+        let job = Job {
+            argv: ["sh", "-c", "sleep 0.1; ps -o ppid= -p $$PPID > ppid; echo $$$$ > pid.part; mv pid.part pid"],
+            cwd: home.dir.clone(),
+            log: "${home.dir}/jobs.log",
+            what: "Testing",
+        }
+        let pid = background(job, false) ?? 0
+        assert pid > 1
+        for _ in 0..200u64 {
+            if bp.files.exists("${home.dir}/pid") { break }
+            std.sys.Clock.sleep(std.time.millis(20))
+        }
+        assert bp.text.strip(bp.files.read("${home.dir}/pid")? ?? "") == "$pid"
+        // its supervisor isn't this process's child
+        assert bp.text.strip(bp.files.read("${home.dir}/ppid")? ?? "") != "${std.sys.Process.pid()}"
+    }
+}
+
+test "lines from jobs that run at once are whole" {
+    // BP-198: the supervisors' lines and the jobs' output, all appended to one log at once
+    provide { bp.Testing } {
+        let home = bp.testenv.new()?
+        defer bp.testenv.close(move home)
+        let log = "${home.dir}/jobs.log"
+        let dir = home.dir.clone()
+        let long = std.text.repeat("y", 3000)
+        let each: Vec<u64> = [0, 1, 2, 3, 4, 5, 6, 7]
+        let ran = std.tasks.par_map(each) { i =>
+            let n: u64 = 0
+            for _ in 0..10u64 {
+                let job = Job {
+                    argv: ["sh", "-c", "echo out$i", long.clone()],
+                    cwd: dir.clone(),
+                    log: log.clone(),
+                    what: "Testing",
+                }
+                if background(job, true).is_some() { n += 1 }
+            }
+            n
+        }
+        for n in ran { assert n == 10 }
+        let text = bp.files.read(log)? ?? ""
+        let outs: u64 = 0
+        for line in bp.rs.lines(text) {
+            if line.starts_with("out") {
+                assert line.len() == 4
+                outs += 1
+            } else {
+                assert line.contains(" sh -c 'echo out") && line.ends_with("' $long")
+                assert line.count("y") == 3000
+            }
+        }
+        assert outs == 80
+    }
+}

@@ -1,0 +1,15 @@
+namespace cmd.hands
+
+test "a holder is named in the person's words" {
+    assert words("chief") == "the chief"
+    assert words("person") == "the person"
+    assert words("") == "the person"
+    assert words("c2") == "c2"
+}
+
+test "no process above this one holds a hand it never wrote" {
+    provide { bp.Testing } {
+        assert !held_above([])
+        assert !held_above([bp.json.of("pid", .Int(999999999)), bp.json.of("started", .Str("never"))])
+    }
+}

@@ -23,35 +23,105 @@ pub const SAY: str = "Say in your chat what you need"
 /// Note the agent's new pane as the repo's, in role ("BP-3", "BP-3 review"), with the
 /// process it runs when its host can say.
 pub fn index_agent(a: cmd.host.Agent, repo: bp.repo.Repo, role: str) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("persons.index_agent")
+    bp.repo.index_block(a.id, repo, role)?
+    note_agent_process(a)?
 }
 
 pub fn note_agent_process(a: cmd.host.Agent) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("persons.note_agent_process")
+    let pid = (a.pid() catch { _ => .None }) ?? { return }
+    if cmd.ancestors.started(pid) is .Some(at) { bp.repo.note_process(a.id, pid, at)? }
 }
 
-pub fn chief_here() -> bool needs { bp.Sys } { bp.todo("persons.chief_here") }
+/// The worker or reviewer whose command this is, as the state folder knows its agents,
+/// in words: "this is BP-3's worker's pane". None for anyone else's.
+priv fn agent_in(state: str) -> Option<str> needs { bp.Sys } {
+    let .Some((who, pane)) = whose_in(state, false) else { return .None }
+    .Some(if pane { "this is $who's pane" } else { "this was run by $who" })
+}
 
-pub fn in_default_state() -> bool needs { bp.Sys } { bp.todo("persons.in_default_state") }
+/// Who (the chief, with chief, else an agent) runs this command, and whether its pane says so.
+priv fn whose_in(state: str, chief: bool) -> Option<(str, bool)> needs { bp.Sys } {
+    let block = bp.Env.var("REX_BLOCK") ?? ""
+    if pick(bp.json.s(bp.repo.block_entry_in(state, block), "role"), chief) is .Some(who) { return .Some((who, true)) }
+    let above = cmd.ancestors.above()
+    for e in bp.repo.block_entries_in(state) {
+        let .Some(.Int(pid)) = bp.json.at(e, "pid") else { continue }
+        let at = bp.json.s(e, "started")
+        let runs = false
+        for (p, from) in above { if p == pid && from == at { runs = true } }
+        if !runs { continue }
+        if pick(bp.json.s(e, "role"), chief) is .Some(who) { return .Some((who, false)) }
+    }
+    .None
+}
+
+priv fn pick(role: str, chief: bool) -> Option<str> { if chief { chief_of(role) } else { agent_of(role) } }
+
+priv fn chief_of(role: str) -> Option<str> { if role == cmd.chief.ROLE { .Some("the chief") } else { .None } }
+
+pub fn chief_here() -> bool needs { bp.Sys } {
+    if !cmd.chief.ever() { return false }
+    if whose_in(bp.paths.state(), true).is_some() { return true }
+    !in_default_state() && whose_in(bp.paths.default_state(), true).is_some()
+}
+
+pub fn in_default_state() -> bool needs { bp.Sys } {
+    bp.paths.resolve(bp.paths.state()) == bp.paths.resolve(bp.paths.default_state())
+}
 
 /// agent_in, by the state folder in use, else the default one (which a BULLPEN_STATE of
 /// its own can't hide).
-pub fn agent_here() -> Option<str> needs { bp.Sys } { bp.todo("persons.agent_here") }
+pub fn agent_here() -> Option<str> needs { bp.Sys } {
+    if agent_in(bp.paths.state()) is .Some(who) { return .Some(who) }
+    if in_default_state() { .None } else { agent_in(bp.paths.default_state()) }
+}
+
+/// A pane's role, when it is an agent's: "BP-3" is its worker's, "BP-3 review" its reviewer's.
+priv fn agent_of(role: str) -> Option<str> {
+    if role == "" || role == "coordinator" || role == "board" || role == cmd.chief.ROLE { return .None }
+    let end = " review"
+    if role.ends_with(end) { return .Some("${role[..role.len() - end.len()]}'s reviewer") }
+    .Some("$role's worker")
+}
+
+priv fn in_default(repo: bp.repo.Repo) -> bool needs { bp.Sys } {
+    let name = std.path.file_name(repo.dir) ?? ""
+    bp.files.exists("${bp.paths.default_state()}/repos/$name/config.json")
+}
 
 /// Fails when a worker or reviewer runs this: doing ("accepting BP-3") is the person's.
 /// instead says what to do (ENDS, SAY). By the default state folder's agents too when
 /// the repository is one of its own, since a state folder apart still has the real
 /// repository's branches. Never for a scratch repository in a state folder of its own.
 pub fn check(repo: bp.repo.Repo, doing: str, instead: str) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("persons.check")
+    if cmd.chief.gate.cleared() { return }
+    if chief_here() { return cmd.chief.acts.refuse(doing)? }
+    check_agents(repo, doing, instead)?
 }
 
 pub fn check_agents(repo: bp.repo.Repo, doing: str, instead: str) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("persons.check_agents")
+    let here = if in_default(repo) { agent_here() } else { agent_in(bp.paths.state()) }
+    refuse(here, doing, "that is the person's to do, or a coordinator's on their word", instead)?
 }
 
-pub fn check_anywhere(doing: str, instead: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("persons.check_anywhere") }
+pub fn check_anywhere(doing: str, instead: str) needs { bp.Sys } fails { bp.Fail } {
+    refuse(agent_in(bp.paths.state()), doing, "that is the person's to do", instead)?
+}
 
 /// Fails when a worker or reviewer runs this: the repository's settings, in the state
 /// folder in use, are the person's.
-pub fn check_settings(repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } { bp.todo("persons.check_settings") }
+pub fn check_settings(repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } {
+    let how = "To try settings out, use a scratch repository, with BULLPEN_STATE, XDG_CONFIG_HOME and BULLPEN_REX"
+    refuse(
+        agent_in(bp.paths.state()),
+        "changing ${repo.name()}'s settings",
+        "a repository's settings are the person's",
+        "Say in your chat what you would change. $how in a scratch folder",
+    )?
+}
+
+priv fn refuse(here: Option<str>, doing: str, whose: str, instead: str) fails { bp.Fail } {
+    let .Some(who) = here else { return }
+    let how = "(If you are the person: run it in a pane of your own, or use the board or the page)"
+    fail bp.said("not $doing: $who, and $whose. $instead. $how")
+}

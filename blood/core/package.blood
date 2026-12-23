@@ -2,5 +2,6 @@
 Package {
     name: "bp"
     src: "src"
-    ffi: Ffi { symbols: ["access", "chdir", "bullpen_font_len", "bullpen_font_copy", "getuid", "getenv", "signal"] }
+    ffi: Ffi { symbols: ["access", "chdir", "bullpen_font_len", "bullpen_font_copy", "getuid", "getenv", "signal", "fork", "getppid", "setsid", "waitpid",
+        "dup2", "_exit", "pipe", "proc_pidinfo"] }
 }

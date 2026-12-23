@@ -63,6 +63,21 @@ pub fn Held.is_at(held: Held, path: str) -> bool needs { bp.Sys } {
     if ours is .Ok(a) && there is .Ok(b) { a.dev == b.dev && a.inode == b.inode } else { false }
 }
 
+/// Put text in the locked file, in place of what it had.
+pub fn Held.put(held: Held, text: str) needs { bp.Sys } fails { std.sys.IoError } {
+    std.sys.Fs.truncate(held.fd, 0)?
+    if !text.is_empty() { std.sys.Fs.write_all(held.fd, text)? }
+}
+
+/// The lock as a number to remember (in `bp.Mem`): it stays held until `known` takes it back.
+pub fn number(move held: Held) -> i32 {
+    let Held { fd } = move held
+    std.os.into_raw(move fd)
+}
+
+/// The lock `number` gave the number of.
+pub fn known(n: i32) -> Held { Held { fd: std.os.from_raw(n) } }
+
 /// Hold the lock for as long as the program runs.
 pub fn keep(move held: Held) {
     let Held { fd } = move held

@@ -425,7 +425,7 @@ priv fn deliver_alone(repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fa
     if files.is_empty() { return true }
     let live: Vec<Vec<bp.json.Field>> = []
     for c in cmd.coordinators.coordinators(repo) {
-        if cmd.coordinators.alive(.Some(c))? { live.push(c.clone()) }
+        if cmd.coordinators.alive(.Some(c))? { live.push(c.to_vec()) }
     }
     if live.is_empty() { return false }
     for path in files {

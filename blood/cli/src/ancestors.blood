@@ -3,8 +3,58 @@
 /// anywhere else, or where a process can't be read, nothing.
 namespace cmd.ancestors
 
+/// How far up it looks: a process tree is never this deep.
+const DEEPEST: u64 = 64
+
+/// The process pid's parent, and when pid started: a text that differs for another
+/// process with the same ID (a restart of the machine included).
+priv fn read(pid: i64) -> Option<(i64, str)> needs { bp.Sys } {
+    if std.os.target() is .MacOs { return read_mac(pid) }
+    let stat = std.sys.Fs.read_text("/proc/$pid/stat") ?? { return .None }
+    let boot = std.sys.Fs.read_text("/proc/sys/kernel/random/boot_id") ?? { return .None }
+    let .Some((parent, ticks)) = parent_and_start(stat) else { return .None }
+    .Some((parent, "${bp.rs.trim(boot)} $ticks"))
+}
+
+/// The parent and the start (in ticks since boot) that a /proc/PID/stat says. The name
+/// may have spaces and brackets in it: the rest is after its last bracket.
+priv fn parent_and_start(stat: str) -> Option<(i64, u64)> {
+    let at = stat.rfind(")") ?? { return .None }
+    let fields = bp.rs.words(stat[at + 1..])
+    if fields.len() < 20 { return .None }
+    let parent = std.num.parse_i64(fields[1]) ?? { return .None }
+    let ticks = std.num.parse_u64(fields[19]) ?? { return .None }
+    .Some((parent, ticks))
+}
+
+/// By proc_pidinfo's PROC_PIDTBSDINFO (3), which fills in a proc_bsdinfo (136 bytes): the parent is
+/// its 32 bits at 16, the start its seconds at 120 and microseconds at 128.
+priv fn read_mac(pid: i64) -> Option<(i64, str)> needs { bp.Sys } {
+    if !(std.os.target() is .MacOs) { return .None }
+    let info = std.bytes.Bytes.zeroed(136).into_vec()
+    if bp.LibC.proc_pidinfo(pid.to_i32(), 3, 0, mut info) != 136 { return .None }
+    let micros = "${number(info, 128, 8)}"
+    .Some((number(info, 16, 4).to_i64(), "${number(info, 120, 8)}.${std.text.repeat("0", 6 - micros.len())}$micros"))
+}
+
+/// The number in n bytes at at, lowest first.
+priv fn number(b: [u8], at: u64, n: u64) -> u64 {
+    let out: u64 = 0
+    for i in 0..n { out = out * 256 + b[at + n - 1 - i].to_u64() }
+    out
+}
+
 /// When the process started; None when it can't be read (it's gone).
-pub fn started(pid: i64) -> Option<str> needs { bp.Sys } { bp.todo("ancestors.started") }
+pub fn started(pid: i64) -> Option<str> needs { bp.Sys } { if read(pid) is .Some((_, at)) { .Some(at) } else { .None } }
 
 /// The processes above this one, nearest first: (ID, when it started).
-pub fn above() -> Vec<(i64, str)> needs { bp.Sys } { bp.todo("ancestors.above") }
+pub fn above() -> Vec<(i64, str)> needs { bp.Sys } {
+    let out: Vec<(i64, str)> = []
+    let pid = bp.LibC.getppid().to_i64()
+    while pid > 1 && out.len() < DEEPEST {
+        let .Some((parent, at)) = read(pid) else { break }
+        out.push((pid, at))
+        pid = parent
+    }
+    out
+}
