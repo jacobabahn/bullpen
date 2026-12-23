@@ -1,0 +1,25 @@
+/// The whole way from a font file to pixels.
+namespace draw.font
+
+priv fn painted(mut f: Fonts, w: u32, h: u32, dx: f32, dy: f32) -> draw.skia.Pixmap fails { bp.Fail } {
+    let pm = draw.skia.Pixmap.new(w, h) ?? { fail bp.said("no image") }
+    let x: f32 = 4.0 - dx
+    for (px, base, weight) in [(13.0f32, 20.0f32, Weight.Regular), (21.5f32, 50.0f32, Weight.Semibold), (30.0f32, 90.0f32, Weight.Regular)] {
+        let _ = f.draw(mut pm, "Agile §8: 0→1 “quoted”…", weight, px, x, base - dy, [230, 220, 210, 200])
+    }
+    pm
+}
+
+test "text drawn in a window of an image is that part of the whole, to the bit" {
+    provide { bp.Sys } {
+        let f = Fonts.builtin()
+        let whole = painted(mut f, 400, 110, 0.0, 0.0)?
+        let inked: u64 = 0
+        for i in 0..whole.data.len() { if whole.data[i] != 0 { inked += 1 } }
+        assert inked > 4000
+        for (x, y, w, h) in [(0i32, 13i32, 400u32, 40u32), (0, 37, 400, 73), (0, 60, 400, 9)] {
+            let part = painted(mut f, w, h, x.to_f32(), y.to_f32())?
+            assert draw.skia.IntRect.from_xywh(x, y, w, h) is .Some(r) && whole.clone_rect(r) is .Some(cut) && part.data == cut.data
+        }
+    }
+}
