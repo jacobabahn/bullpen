@@ -110,15 +110,10 @@ pub shareable service Store default Store.Live {
     fn unwatch(path: str);
     /// The transcripts watched.
     fn watched() -> Vec<str>;
-    /// Wait until one more is watched.
-    fn rest();
 }
 
 pub layer Store.Live: Store {
     let book: std.sync.Mutex<Book> = std.sync.Mutex.new(Book { open: [], held: [], subs: [], ids: 0, watched: [] })
-    let more: std.sync.Channel<bool> = std.sync.Channel.new<bool>(1)
-    defer drop_more(move more)
-    fn rest() { let _ = try more.recv() }
     fn take(path: str) -> Taken {
         book.with { mut b =>
             if b.held.contains(path) { return .Held }
@@ -189,7 +184,6 @@ pub layer Store.Live: Store {
             }
             b.watched.push(Watched { path: path.clone(), n: 1 })
         }
-        let _ = more.try_send(true)
     }
     fn unwatch(path: str) {
         book.with { mut b =>
@@ -207,8 +201,6 @@ pub layer Store.Live: Store {
         }
     }
 }
-
-priv fn drop_more(move more: std.sync.Channel<bool>) { more.release() }
 
 /// The transcript at path, as far as it has been read (nothing, the first time), carrying the
 /// agent's working directory for relative path display. It's to be put back.
@@ -376,4 +368,7 @@ priv fn reread(path: str) needs { web.Web } {
 }
 
 /// Watch the transcript at path (its folder) until as many `Store.unwatch` it.
-pub fn watch(path: str) needs { web.Web } { Store.watch(path) }
+pub fn watch(path: str) needs { web.Web } {
+    Store.watch(path)
+    web.crew.keep(.Transcripts)
+}

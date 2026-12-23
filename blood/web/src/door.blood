@@ -35,19 +35,18 @@ priv fn none_open(lanes: u64) -> std.sync.Mutex<Vec<u64>> {
     std.sync.Mutex.new(move open)
 }
 
-/// Take connections, and give each to a lane by its end of the pair, till the socket fails.
-pub fn give(listener: std.os.Fd, lanes: [std.os.Fd]) needs { Open, std.sys.Net, std.sys.Unix } {
-    while true {
+/// Wait for a connection, and give it to a lane by its end of the pair: which lane has it.
+pub fn give(listener: std.os.Fd, lanes: [std.os.Fd]) -> u64 needs { Open, std.sys.Net, std.sys.Unix } {
+    loop {
         match (try std.sys.Unix.accept(listener)) {
             .Ok(conn) => {
                 let lane = Open.least()
                 let raw = std.os.into_raw(move conn)
-                if (try std.sys.Net.send(lanes[lane], bytes_of(raw.to_u32()))) is .Err(_) {
-                    std.sys.Net.close_quiet(move std.os.from_raw(raw))
-                    Open.closed(lane)
-                }
+                if (try std.sys.Net.send(lanes[lane], bytes_of(raw.to_u32()))) is .Ok(()) { return lane }
+                std.sys.Net.close_quiet(move std.os.from_raw(raw))
+                Open.closed(lane)
             },
-            // the listener is gone, or there are too many files open: those that close make room
+            // too many files are open, most likely: those that close make room
             .Err(_) => web.crew.pause(100),
         }
     }

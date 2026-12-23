@@ -32,8 +32,9 @@ pub fn why(by: str, how: str) -> str {
 
 pub fn queued(tasks: Map<str, Vec<bp.json.Field>>) -> Vec<Vec<bp.json.Field>> {
     let out: Vec<Vec<bp.json.Field>> = []
+    let every = every_of(tasks)
     for t in tasks.values_view() {
-        if is_queued(t, tasks) { out.push(t.clone()) }
+        if is_queued(t, every) { out.push(t.clone()) }
     }
     out.sort_by({ a, b => bp.task.task_num(a).cmp(bp.task.task_num(b)) })
     out
@@ -137,7 +138,7 @@ pub fn start_if_done(repo: bp.repo.Repo, tid: str) -> Option<str> needs { bp.Sys
     let tasks = cmd.start.by_id(repo)?
     let .Some(found) = tasks.get_view_str(tid) else { return .None }
     let t = found.view_of()
-    if !is_queued(t, tasks) { return .None }
+    if !is_queued(t, every_of(tasks)) { return .None }
     let done = done_phrase(t, tasks)
     for q in start_queued(repo, t, "added")? {
         if q.id == tid { return .Some(said(tid, done, q.outcome)) }
@@ -185,8 +186,14 @@ priv fn start_one(
     .Failed(failed)
 }
 
-priv fn is_queued(t: [bp.json.Field], tasks: Map<str, Vec<bp.json.Field>>) -> bool {
-    bp.json.s(t, "status") == "todo" && bp.json.yes(t, "after") && bp.words.open_deps(t, tasks).is_empty()
+priv fn every_of(tasks: Map<str, Vec<bp.json.Field>>) -> Map<str, bp.words.Stands> {
+    let out: Map<str, bp.words.Stands> = Map.new()
+    for t in tasks.values_view() { out.insert(bp.json.s(t, "id").to_owned(), bp.words.stands(t)) }
+    out
+}
+
+priv fn is_queued(t: [bp.json.Field], every: Map<str, bp.words.Stands>) -> bool {
+    bp.json.s(t, "status") == "todo" && bp.json.yes(t, "after") && bp.words.open_deps(t, every).is_empty()
 }
 
 /// Why a queued task t can start, in news: by freed a slot (how), or, for "added" (by

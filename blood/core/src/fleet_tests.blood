@@ -184,6 +184,28 @@ test "a reader kept reads a file again only when it changed" {
     }
 }
 
+test "a reader that keeps little of a task closed long ago" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = repo(env.dir, "shop", false, "[]", [])?
+        let rest = r#""title":"t","kept":{"branch":"x"},"updated":"2020-01-02T03:04:05+00:00"}"#
+        task(dir, "BP-1", "{\"id\":\"BP-1\",\"status\":\"done\",$rest")?
+        task(dir, "BP-2", "{\"id\":\"BP-2\",\"status\":\"ready\",$rest")?
+        task(dir, "BP-3", r#"{"id":"BP-3","status":"done","title":"t","updated":"2999-01-02T03:04:05+00:00"}"#)?
+        let r = Reader.keeping(60)
+        let all = r.read(env.state())?.repos[0].all.clone()
+        assert all.len() == 3
+        assert bp.json.dumps_line_obj(all[0])
+            == r#"{"id": "BP-1", "status": "done", "kept": {"branch": "x"}, "updated": "2020-01-02T03:04:05+00:00"}"#
+        assert bp.json.s(all[1], "title") == "t"
+        assert bp.json.s(all[2], "title") == "t"
+        // any other reader has it whole
+        let whole = Reader.new()
+        assert bp.json.s(whole.read(env.state())?.repos[0].all[0], "title") == "t"
+    }
+}
+
 test "the snapshot as json" {
     provide { bp.Testing } {
         let env = bp.testenv.new()?

@@ -46,7 +46,7 @@ priv fn when_of(risk: str, age: str) -> str {
 pub fn task_line(
     repo: bp.repo.Repo,
     t: [bp.json.Field],
-    every: Map<str, Vec<bp.json.Field>>,
+    every: Map<str, bp.words.Stands>,
     idw: u64,
     cut: Option<i64>,
     color: bool,
@@ -86,7 +86,7 @@ pub fn task_line(
 pub fn task_rows(
     repo: bp.repo.Repo,
     t: [bp.json.Field],
-    every: Map<str, Vec<bp.json.Field>>,
+    every: Map<str, bp.words.Stands>,
     idw: u64,
     cols: i64,
     color: bool,

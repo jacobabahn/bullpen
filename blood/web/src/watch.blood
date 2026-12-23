@@ -53,12 +53,15 @@ priv fn open(dir: str, move ignore: Vec<str>) -> watch.Watch needs { web.Web } f
 /// Watch the folders of the transcripts someone is watching (a worktree's holds
 /// its worker's and its reviewer's), each while any of its transcripts is, and read on
 /// those that change; and every one once a second, whatever was heard, in case a change was missed.
+/// It ends when there are none.
 pub fn transcripts() needs { web.Web } {
     let swept = now()
     while true {
         let folders = web.watch.folders()
         if folders.is_empty() {
-            web.transcripts.Store.rest()
+            web.crew.Crew.over(.Transcripts)
+            // one watched since they were looked at, with this still going on
+            if web.watch.folders().is_empty() || !web.crew.Crew.begin(.Transcripts) { return }
             continue
         }
         let w = try { folders_watch(folders)? } catch {

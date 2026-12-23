@@ -109,10 +109,10 @@ test "running counts the working tasks against max running and what waits for a 
         task_state("BP-3", "todo", []),
         task_state("BP-4", "todo", ["BP-1"]),
     ]
-    let every: Map<str, Vec<bp.json.Field>> = Map.new()
+    let every: Map<str, bp.words.Stands> = Map.new()
     for i in 0..open.len() {
         let key = bp.json.s(open[i].task, "id").to_owned()
-        every.insert(key, open[i].task.clone())
+        every.insert(key, bp.words.Stands { status: .Some(bp.json.s(open[i].task, "status").to_owned()), kept: false })
     }
     let repo = bp.repo.Repo {
         root: "/dev/proj",

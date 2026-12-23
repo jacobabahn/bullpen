@@ -75,16 +75,16 @@ priv fn run(program: str, argv: [str]) needs { Serving } fails { bp.Fail } {
     say_how_to_reach(sock, gate)
     started(args.state, args.bullpen)
     web.sends.load()
-    let lanes: std.sync.Channel<http.BoundServer> = std.sync.Channel.unbounded<http.BoundServer>()
+    let lanes: std.sync.Channel<Lane> = std.sync.Channel.unbounded<Lane>()
     let handles = Vec.new_linear<http.ServerHandle>()
     let ends = Vec.new_linear<std.os.Fd>()
     let n = lane_count()
-    for _ in 0..n {
+    for i in 0..n {
         match (try std.sys.Unix.pair_nonblocking()) {
             .Ok((end, theirs)) => {
                 let at: http.BoundAddr = .Unix { path: sock.clone() }
                 let (server, handle) = http.BoundServer.from_listener(move theirs, at, config())
-                match lanes.send(move server) {
+                match lanes.send(Lane { at: i, server }) {
                     .Ok(()) => (),
                     .Err(.Full { item }) | .Err(.Closed { item }) => item.close(),
                 }
@@ -94,11 +94,22 @@ priv fn run(program: str, argv: [str]) needs { Serving } fails { bp.Fail } {
             .Err(e) => ended("couldn't make its threads' sockets: ${bp.io_text(e)}"),
         }
     }
-    defer lanes.close_drain(|move s: http.BoundServer| s.close())
+    defer lanes.close_drain(|move l: Lane| l.close())
     defer Vec.drain_with(move ends, |move end: std.os.Fd| std.sys.Net.close_quiet(move end))
     provide { web.crew.Bell.Of(move handles), web.door.Open.Lanes(n), web.routes.Work(gate) } {
         serve(gate, sock, program, argv, lanes, listener, ends)
     }
+}
+
+/// A lane that no thread is at yet: its number, and its server.
+priv linear struct Lane {
+    at: u64
+    server: http.BoundServer
+}
+
+priv fn Lane.close(move l: Lane) needs { std.sys.Net } {
+    let Lane { at: _, server } = move l
+    server.close()
 }
 
 priv fn config() -> http.ServerConfig {
@@ -114,33 +125,36 @@ priv fn lane_count() -> u64 needs { bp.Sys } {
 /// Answer requests, and keep what they're answered from, for as long as the program runs: nothing
 /// here ends.
 priv fn serve(
-    gate: web.auth.Gate, sock: str, program: str, argv: [str], lanes: std.sync.Channel<http.BoundServer>,
+    gate: web.auth.Gate, sock: str, program: str, argv: [str], lanes: std.sync.Channel<Lane>,
     listener: std.os.Fd, ends: [std.os.Fd],
 ) needs { Serving, http.WorkerHandler, web.door.Open } {
+    let mine = Program { exe: program.clone(), args: argv.to_vec(), sock: sock.clone(), was: bp.files.stat(program) }
     scope {
         let others = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-        others.push_linear(fork { web.fleet.keep_reading() })
-        others.push_linear(fork { web.fleet.keep_asking() })
+        others.push_linear(fork { web.fleet.keep_reading { => reload_if_rebuilt(mine) } })
         others.push_linear(fork { web.watch.state_folder() })
-        others.push_linear(fork { web.watch.transcripts() })
-        others.push_linear(fork { web.mission.keep_working() })
         others.push_linear(fork { web.crew.beat() })
-        others.push_linear(fork { reload_on_rebuild(sock, program, argv) })
         let _ = web.page.version() // made once, before every lane asks for it
         // nothing is answered before there's a snapshot
         while web.fleet.Latest.n() == 0 { std.sys.Clock.sleep(std.time.millis(1)) }
         let n = lanes.len()
-        for at in 0..n { others.push_linear(fork { lane(gate, sock, at, n, lanes) }) }
-        web.door.give(listener, ends)
+        // a lane's thread is made with its first connection: they're given to the first with the fewest,
+        // so a page or two has one or two
+        for begun in 0..n {
+            while web.door.give(listener, ends) < begun { }
+            others.push_linear(fork { lane(gate, sock, n, lanes) })
+        }
+        while true { let _ = web.door.give(listener, ends) }
         for t in move others { std.tasks.Task.join_ok<()>(move t) }
     }
 }
 
-/// Take connections and answer them. It ends only when it can't, and the program with it.
+/// Answer the connections the next lane is given. It ends only when it can't, and the program with it.
 priv fn lane(
-    gate: web.auth.Gate, sock: str, at: u64, n: u64, lanes: std.sync.Channel<http.BoundServer>,
+    gate: web.auth.Gate, sock: str, n: u64, lanes: std.sync.Channel<Lane>,
 ) needs { Serving, web.door.Open } {
-    let server = (try lanes.recv()).ok() ?? { return }
+    let next = (try lanes.recv()).ok() ?? { return }
+    let Lane { at, server } = move next
     provide {
         web.routes.Ex(gate, at, n), http.SseHub.None, http.Ticker.None, http.PipeLane.None,
         web.crew.Asks(WAITING / n),
@@ -215,23 +229,27 @@ priv fn say_how_to_reach(sock: str, gate: web.auth.Gate) needs { web.Web } {
     }
 }
 
+/// The program as it was started.
+priv struct Program {
+    exe: str
+    args: Vec<str>
+    sock: str
+    was: Option<std.sys.Stat>
+}
+
 /// Its program's file as it was started (`bullpen web` runs target/bullpen-web, which a
-/// rebuild renames a new one onto): when that file changes, exec the new one with the
+/// rebuild renames a new one onto): when that file has changed, exec the new one with the
 /// same arguments. Its socket goes with the old process; the new one makes it again,
 /// and the page's event stream reconnects by itself.
-priv fn reload_on_rebuild(sock: str, exe: str, args: [str]) needs { bp.Sys } {
-    if !exe.starts_with("/") { return }
-    let was = bp.files.stat(exe) ?? { return }
-    while true {
-        web.crew.pause(1000)
-        let now = bp.files.stat(exe) ?? { continue }
-        if now.modified == was.modified && now.inode == was.inode { continue }
-        std.sys.Stdio.eprintln("bullpen web: its program was rebuilt: reloading")
-        let _ = try std.sys.Fs.remove(sock)
-        let argv: Vec<str> = [exe.clone()]
-        for a in args { argv.push(a.clone()) }
-        let code = bp.exec(exe, argv)
-        std.sys.Stdio.eprintln("bullpen web: couldn't reload the rebuilt program: ${bp.io_text(std.sys.io_of(code, exe))}")
-        std.os.exit(1)
-    }
+priv fn reload_if_rebuilt(p: Program) needs { bp.Sys } {
+    let was = if p.was is .Some(was) && p.exe.starts_with("/") { was } else { return }
+    let now = bp.files.stat(p.exe) ?? { return }
+    if now.modified == was.modified && now.inode == was.inode { return }
+    std.sys.Stdio.eprintln("bullpen web: its program was rebuilt: reloading")
+    let _ = try std.sys.Fs.remove(p.sock)
+    let argv: Vec<str> = [p.exe.clone()]
+    for a in p.args { argv.push(a.clone()) }
+    let code = bp.exec(p.exe, argv)
+    std.sys.Stdio.eprintln("bullpen web: couldn't reload the rebuilt program: ${bp.io_text(std.sys.io_of(code, p.exe))}")
+    std.os.exit(1)
 }

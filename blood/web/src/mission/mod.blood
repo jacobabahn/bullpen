@@ -98,8 +98,8 @@ pub shareable service Board default Board.Live {
     fn round();
     fn rounds() -> u64;
     fn wake();
-    /// Wait until it's woken, or this long; with None, however long.
-    fn rest(ns: Option<u64>);
+    /// Wait until it's woken, or this long.
+    fn rest(ns: u64);
 }
 
 pub layer Board.Live: Board {
@@ -123,12 +123,7 @@ pub layer Board.Live: Board {
     fn round() { book.with { mut b => b.rounds += 1 } }
     fn rounds() -> u64 { book.with { mut b => b.rounds } }
     fn wake() { let _ = wakes.try_send(true) }
-    fn rest(ns: Option<u64>) {
-        match ns {
-            .Some(ns) => { let _ = wakes.recv_timeout(ns) },
-            .None => { let _ = try wakes.recv() },
-        }
-    }
+    fn rest(ns: u64) { let _ = wakes.recv_timeout(ns) }
 }
 
 priv fn drop_wakes(move wakes: std.sync.Channel<bool>) { wakes.release() }
@@ -138,6 +133,7 @@ pub fn want(ps: [Panel]) needs { web.Web } {
     if ps.is_empty() { return }
     Board.want(ps)
     Board.wake()
+    web.crew.keep(.Panels)
 }
 
 pub fn unwant(ps: [Panel]) needs { web.Web } { Board.unwant(ps) }
@@ -175,7 +171,8 @@ pub struct Kept {
     backlog: web.mission.backlog.Backlogs = web.mission.backlog.Backlogs {}
 }
 
-/// Work out the panels wanted, once a second and when woken, and send them on when one changed.
+/// Work out the panels wanted, once a second and when woken, and send them on when one changed, for as
+/// long as any is.
 pub fn keep_working() needs { web.Web } {
     let kept = Kept {}
     while true {
@@ -183,12 +180,14 @@ pub fn keep_working() needs { web.Web } {
         if !wanted.contains(true) {
             kept = Kept {}
             if Board.put(no_panels()) { web.crew.Bell.ring() }
-            Board.rest(.None)
+            web.crew.Crew.over(.Panels)
+            // one wanted since it was looked at, with this still going on
+            if !Board.wanted().contains(true) || !web.crew.Crew.begin(.Panels) { return }
             continue
         }
         Board.round()
         if Board.put(work(mut kept, wanted)) { web.crew.Bell.ring() }
-        Board.rest(.Some(EVERY))
+        Board.rest(EVERY)
     }
 }
 

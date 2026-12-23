@@ -18,6 +18,28 @@ pub enum Job {
     Act(web.act_routes.Slow)
     /// `bullpen doctor`, for the Health panel
     Doctor
+    /// what's done for as long as it's needed
+    Keep(Round)
+}
+
+/// Work that goes on while someone needs it, by one thread at a time (`keep`): with no page open, it
+/// has none.
+@derive(Copy)
+pub enum Round {
+    /// ask which coordinators are alive (once: the beat gives it again)
+    Alive
+    /// work out mission control's panels
+    Panels
+    /// hear the transcripts someone watches
+    Transcripts
+}
+
+priv fn Round.bit(r: Round) -> u64 {
+    match r {
+        .Alive => 1,
+        .Panels => 2,
+        .Transcripts => 4,
+    }
 }
 
 /// A request, and where its answer goes.
@@ -38,6 +60,9 @@ pub shareable service Crew default Crew.Live {
     fn take(again: bool) -> Option<Work>;
     /// Is there more to do than threads free to do it, and may there be one more? Then it's counted.
     fn short() -> bool;
+    /// Is no one at this round? Then the caller is, until it's `over`.
+    fn begin(r: Round) -> bool;
+    fn over(r: Round);
     /// Wake the beat: something may be due sooner.
     fn poke();
     /// Wait until it's poked, or this long.
@@ -52,6 +77,8 @@ pub layer Crew.Live: Crew {
     /// how many threads wait for a job, less the jobs that wait for a thread
     let free: std.sync.Atomic<i64> = std.sync.Atomic.new<i64>(0)
     let all: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    /// the rounds someone is at, by their bits
+    let rounds: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     defer done(move jobs)
     defer done_pokes(move pokes)
     fn give(move job: Job) {
@@ -72,6 +99,8 @@ pub layer Crew.Live: Crew {
         let _ = free.fetch_add(1, .AcqRel)
         true
     }
+    fn begin(r: Round) -> bool { rounds.fetch_or(r.bit(), .AcqRel) & r.bit() == 0 }
+    fn over(r: Round) { let _ = rounds.fetch_and(~r.bit(), .AcqRel) }
     fn poke() { let _ = pokes.try_send(true) }
     fn rest(ns: u64) { let _ = pokes.recv_timeout(ns) }
     fn close() {
@@ -126,22 +155,32 @@ pub layer Bell.Of(move handles: Vec<http.ServerHandle>): Bell {
 
 priv fn let_go(move handles: Vec<http.ServerHandle>) { Vec.drain_with(move handles, |move h: http.ServerHandle| h.release()) }
 
+/// Have someone do this round, if no one is.
+pub fn keep(r: Round) needs { web.Web } { if Crew.begin(r) { Crew.give(.Keep(r)) } }
+
 /// The longest the beat rests.
 const REST: u64 = 60_000_000_000
+/// How often coordinators' liveness is asked.
+const ALIVE_EVERY: u64 = 5_000_000_000
 
 /// Give out what's due as it comes due, and make the threads that do it, until it's stopped.
 pub fn beat() needs { bp.Threads, http.WorkerHandler, web.Web } {
     scope {
         let threads = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        let alive_at: u64 = 0
         while !stopped() {
             let now = std.sys.Clock.now()
             for d in move web.polls.Polls.due(now) { Crew.give(.Poll(d)) }
             for id in web.events.Streams.looks(now) { web.events.poke(id) }
+            if now >= alive_at {
+                keep(.Alive)
+                alive_at = now + ALIVE_EVERY
+            }
             while Crew.short() {
                 let t: std.tasks.Task<(), std.tasks.NoError> = fork { work() }
                 threads.push_linear(move t)
             }
-            let next = now + REST
+            let next = if alive_at < now + REST { alive_at } else { now + REST }
             if web.polls.Polls.next() is .Some(at) && at < next { next = at }
             if web.events.Streams.next_look() is .Some(at) && at < next { next = at }
             let then = std.sys.Clock.now()
@@ -172,6 +211,12 @@ pub fn next(again: bool) -> bool needs { http.WorkerHandler, web.Web } {
         .Some(.Do(.Chat(id))) => web.events.turn(id),
         .Some(.Do(.Act(a))) => web.act_routes.ended(a),
         .Some(.Do(.Doctor)) => web.mission.doctor.work(),
+        .Some(.Do(.Keep(.Alive))) => {
+            web.fleet.ask_alive()
+            Crew.over(.Alive)
+        },
+        .Some(.Do(.Keep(.Panels))) => web.mission.keep_working(),
+        .Some(.Do(.Keep(.Transcripts))) => web.watch.transcripts(),
         .Some(.Answer(ask)) => answer(move ask),
         .None => return false,
     }

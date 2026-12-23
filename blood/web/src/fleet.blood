@@ -6,7 +6,7 @@
 /// it again 100 ms after the state folder changes (watch.blood), and once a second in case
 /// a change was missed, through a kept Reader that reads a file again only when it
 /// changed. Whether a coordinator's pane is alive is Rex's to say: `bullpen repos --json`
-/// asks it, every 5 seconds, in a thread of its own. A working task's sub-agents are
+/// asks it, every 5 seconds (`ask_alive`). A working task's sub-agents are
 /// subagents.blood's. Each coordinator has `handoff`, what the page's Handoff offers
 /// (docs/handoff.md): the agent it runs, the other one, the one `--back` goes to, its last
 /// handoff, and the usage limit that holds it now, a limit in force for what its command
@@ -19,8 +19,6 @@ const DONE_FOR: i64 = 172800
 const SETTLE: u64 = 100_000_000
 /// How often it's read with no change heard.
 const EVERY: u64 = 1_000_000_000
-/// How often coordinators' liveness is asked.
-const ALIVE_EVERY: u64 = 5000
 
 /// One coordinator's liveness: its repo's state folder, its ID; the chief's ("", "chief").
 pub struct Alive {
@@ -123,7 +121,7 @@ priv struct Reading {
 /// Read the first snapshot.
 priv fn first() -> Reading needs { web.Web } {
     let r = Reading {
-        reader: bp.fleet.Reader.new(),
+        reader: bp.fleet.Reader.keeping(DONE_FOR + 86400), // a day more, should the clock be set back
         keeper: bp.chat.keeper.Keeper.new(bp.chat.projects(), bp.chat.agy.brain()),
         alive: [],
     }
@@ -132,8 +130,8 @@ priv fn first() -> Reading needs { web.Web } {
 }
 
 /// Read the first snapshot, then read it again after each change (once things settle) and every second;
-/// send it on when it changed.
-pub fn keep_reading() needs { web.Web } {
+/// send it on when it changed. `each` is done each time.
+pub fn keep_reading(each: || -> () from { each }) needs { web.Web } {
     let r = first()
     let read_at = std.sys.Clock.now()
     while true {
@@ -143,6 +141,7 @@ pub fn keep_reading() needs { web.Web } {
             .Some(.Alive(a)) => { r.alive = a.clone() },
             .None => (),
         }
+        each()
         let json = read(mut r)
         read_at = std.sys.Clock.now()
         // with nothing new, the streams' pings are seen to: one is this late at most
@@ -168,8 +167,8 @@ priv fn settle(mut r: Reading) needs { web.Web } {
 /// The snapshot now, as JSON; with what went wrong when the state can't be read.
 priv fn read(mut r: Reading) -> str needs { web.Web } {
     let state = web.state()
-    let v: Vec<bp.json.Field> = match (try r.reader.read(state)) {
-        .Ok(fleet) => shown(fleet, mut r),
+    let v: Vec<bp.json.Field> = match move (try r.reader.read(state)) {
+        .Ok(fleet) => shown(move fleet, mut r),
         .Err(e) => {
             let why = std.text.show(e)
             [bp.json.of("repos", .List([])), bp.json.of("error", .Str(why))]
@@ -178,8 +177,7 @@ priv fn read(mut r: Reading) -> str needs { web.Web } {
     bp.json.dumps_line_obj(v)
 }
 
-priv fn shown(read: bp.fleet.Fleet, mut r: Reading) -> Vec<bp.json.Field> needs { web.Web } {
-    let fleet = read.clone()
+priv fn shown(move fleet: bp.fleet.Fleet, mut r: Reading) -> Vec<bp.json.Field> needs { web.Web } {
     for i in 0..fleet.repos.len() {
         let dir = fleet.repos[i].repo.dir.clone()
         for j in 0..fleet.repos[i].coordinators.len() {
@@ -206,17 +204,12 @@ priv fn asked_of(alive: [Alive], dir: str, id: str) -> Option<bp.fleet.Asked> {
     last
 }
 
-/// Ask `bullpen repos --json` which coordinators are alive, now and every 5 seconds.
-pub fn keep_asking() needs { web.Web } {
-    while true {
-        if (try web.ran(web.state(), ["repos", "--json"])) is .Ok(ran) {
-            if bp.fleet.asked_from(ran.out) is .Some(all) {
-                let alive: Vec<Alive> = []
-                for (dir, id, asked) in all { alive.push(Alive { dir: dir.clone(), id: id.clone(), asked }) }
-                Latest.tell(.Alive(alive))
-            }
-        }
-        web.crew.pause(ALIVE_EVERY)
+/// Ask `bullpen repos --json` which coordinators are alive.
+pub fn ask_alive() needs { web.Web } {
+    if (try web.ran(web.state(), ["repos", "--json"])) is .Ok(ran) && bp.fleet.asked_from(ran.out) is .Some(all) {
+        let alive: Vec<Alive> = []
+        for (dir, id, asked) in all { alive.push(Alive { dir: dir.clone(), id: id.clone(), asked }) }
+        Latest.tell(.Alive(alive))
     }
 }
 

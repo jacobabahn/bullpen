@@ -7,13 +7,25 @@
 /// made of `status_detail`, `with_gh`, `auto_detail`, `model_detail` and `doing_said`.
 namespace bp.words
 
-/// Every task of a repo by ID, for what a task waits on (Rust's `Every`).
-pub fn every(tasks: [Vec<bp.json.Field>]) -> Map<str, Vec<bp.json.Field>> {
-    let out: Map<str, Vec<bp.json.Field>> = Map.new()
-    for t in tasks {
-        out.insert(bp.json.s(t, "id").to_owned(), t.clone())
-    }
+/// Where a task stands, for those that wait on it.
+pub struct Stands {
+    /// None when its file has none
+    pub status: Option<str>
+    /// was its branch kept when it was closed?
+    pub kept: bool
+}
+
+/// Where each task of a repo stands, by ID, for what a task waits on (Rust's `Every`, which has the
+/// tasks whole).
+pub fn every(tasks: [Vec<bp.json.Field>]) -> Map<str, bp.words.Stands> {
+    let out: Map<str, bp.words.Stands> = Map.new()
+    for t in tasks { out.insert(bp.json.s(t, "id").to_owned(), stands(t)) }
     out
+}
+
+pub fn stands(t: [bp.json.Field]) -> bp.words.Stands {
+    let status: Option<str> = if bp.json.at(t, "status") is .Some(.Str(s)) { .Some(s.clone()) } else { .None }
+    Stands { status, kept: bp.json.yes(t, "kept") }
 }
 
 /// Seconds a task can need you before its age turns red, as on the board.
@@ -171,24 +183,13 @@ pub fn pr_phrase(t: [bp.json.Field]) -> str {
 
 /// The tasks t waits on that aren't done, with their status (None: no such task).
 /// A task closed with its branch kept is open still: its work never reached the base branch.
-pub fn open_deps(t: [bp.json.Field], every: Map<str, Vec<bp.json.Field>>) -> Vec<(str, Option<str>)> {
+pub fn open_deps(t: [bp.json.Field], every: Map<str, bp.words.Stands>) -> Vec<(str, Option<str>)> {
     let out: Vec<(str, Option<str>)> = []
     if bp.json.list(t, "after") is .Some(after) {
         for v in after {
             let d = bp.json.py_str(v)
-            let found = every.get_view_str(d)
-            let (st, kept): (Option<str>, bool) = match found {
-                .Some(o) => {
-                    let fields = o.view_of()
-                    let st: Option<str> = match bp.json.at(fields, "status") {
-                        .Some(sv) => match bp.json.as_str(sv) {
-                            .Some(s) => .Some(s.to_owned()),
-                            .None => .None,
-                        },
-                        .None => .None,
-                    }
-                    (st, bp.json.yes(fields, "kept"))
-                }
+            let (st, kept): (Option<str>, bool) = match every.get_view_str(d) {
+                .Some(o) => (o.status.clone(), o.kept),
                 .None => (.None, false),
             }
             let done = match st {
@@ -205,7 +206,7 @@ pub fn open_deps(t: [bp.json.Field], every: Map<str, Vec<bp.json.Field>>) -> Vec
 
 /// "Waits on BP-8, BP-9 (dropped)" for a todo task with open
 /// dependencies, else "".
-pub fn waits_phrase(t: [bp.json.Field], every: Map<str, Vec<bp.json.Field>>) -> str {
+pub fn waits_phrase(t: [bp.json.Field], every: Map<str, bp.words.Stands>) -> str {
     if bp.json.s(t, "status") != "todo" { return "" }
     let deps = open_deps(t, every)
     if deps.is_empty() { return "" }
@@ -556,13 +557,13 @@ pub fn from_detail(t: [bp.json.Field]) -> str {
 
 /// The board's sentence for a task: what its agent is doing now, else where it stands,
 /// what GitHub said, what auto-accept does with it and its own model.
-pub fn board_detail(cfg: [bp.json.Field], t: [bp.json.Field], every: Map<str, Vec<bp.json.Field>>, at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } fails { bp.Fail } {
+pub fn board_detail(cfg: [bp.json.Field], t: [bp.json.Field], every: Map<str, bp.words.Stands>, at: Option<bp.timeutil.Stamp>) -> str needs { bp.Sys } fails { bp.Fail } {
     let doing = doing_now(t, at)?
     board_sentence(cfg, t, every, at, move doing)
 }
 
 /// board_detail with what its agent is doing already read (doing_said's, "" for nothing).
-pub fn board_sentence(cfg: [bp.json.Field], t: [bp.json.Field], every: Map<str, Vec<bp.json.Field>>, at: Option<bp.timeutil.Stamp>, move doing: str) -> str needs { bp.Sys } {
+pub fn board_sentence(cfg: [bp.json.Field], t: [bp.json.Field], every: Map<str, bp.words.Stands>, at: Option<bp.timeutil.Stamp>, move doing: str) -> str needs { bp.Sys } {
     if !doing.is_empty() { return doing }
     let text = with_gh(t, status_detail(cfg, t, waits_phrase(t, every), at))
     let model = model_detail(cfg, t)

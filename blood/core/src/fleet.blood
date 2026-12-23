@@ -28,7 +28,7 @@ pub struct RepoState {
     pub open: Vec<TaskState>
     /// Every task, closed ones too, by number.
     pub all: Vec<Vec<bp.json.Field>>
-    pub every: Map<str, Vec<bp.json.Field>>
+    pub every: Map<str, bp.words.Stands>
     pub counts: Counts
     /// Task files that don't parse, each with why: left out of the rest.
     pub broken: Vec<str>
@@ -152,11 +152,21 @@ pub struct Reader {
     /// The files the snapshot being read used: the others are forgotten after it.
     priv used: Set<str> = Set.new()
     priv open_only: bool = false
+    /// Seconds after which a closed task is kept as its SHORT alone; None: every one is whole.
+    priv whole_for: Option<i64> = .None
 }
+
+/// What's kept of a task closed long ago: what a task that waits on it, the order of tasks and its
+/// age look at.
+const SHORT: [str; 5] = ["id", "status", "kept", "since", "updated"]
 
 pub fn Reader.new() -> Reader {
     Reader {}
 }
+
+/// One that keeps little of a task closed more than this many seconds ago: most of a long-lived
+/// repo's are.
+pub fn Reader.keeping(whole_for: i64) -> Reader { Reader { whole_for: .Some(whole_for) } }
 
 pub fn Reader.read(mut r: Reader, state: str) -> Fleet needs { bp.Sys } fails { bp.Fail } {
     r.used.clear()
@@ -211,7 +221,7 @@ priv fn Reader.tasks(mut r: Reader, dir: str) -> (Vec<Vec<bp.json.Field>>, Vec<s
         return (all, broken)
     }
     for p in bp.config.task_files(dir) {
-        match r.obj(p) {
+        match r.kept(p, r.whole_for) {
             .Ok(.Some(t)) => all.push(t),
             .Ok(.None) => {},
             .Err(why) => broken.push(why),
@@ -224,8 +234,12 @@ priv fn Reader.tasks(mut r: Reader, dir: str) -> (Vec<Vec<bp.json.Field>>, Vec<s
 priv fn Reader.repo_state(mut r: Reader, state: str, move repo: bp.repo.Repo) -> RepoState needs { bp.Sys } {
     let (all, broken) = r.tasks(repo.dir)
     let every = bp.words.every(all)
+    let listed: Vec<Vec<bp.json.Field>> = []
+    for t in all {
+        if !bp.task.is_closed(bp.json.s(t, "status")) { listed.push(t.clone()) }
+    }
     let open: Vec<TaskState> = []
-    for t in move bp.words.board_order(bp.task.listed(all.clone(), false)) {
+    for t in move bp.words.board_order(move listed) {
         open.push(r.task_state(state, repo.cfg, every, move t))
     }
     let coordinators: Vec<Coordinator> = []
@@ -236,7 +250,7 @@ priv fn Reader.repo_state(mut r: Reader, state: str, move repo: bp.repo.Repo) ->
 }
 
 priv fn Reader.task_state(
-    mut r: Reader, state: str, cfg: [bp.json.Field], every: Map<str, Vec<bp.json.Field>>, move t: Vec<bp.json.Field>,
+    mut r: Reader, state: str, cfg: [bp.json.Field], every: Map<str, bp.words.Stands>, move t: Vec<bp.json.Field>,
 ) -> TaskState needs { bp.Sys } {
     let doing: str = ""
     if bp.words.agent_block(t) is .Some(block) && r.doing(state, block) is .Some(d) {
@@ -285,6 +299,13 @@ priv fn Reader.doing_note(
 
 /// A JSON object file: None when it's missing, Err with why when it doesn't parse.
 pub fn Reader.obj(mut r: Reader, path: str) -> Result<Option<Vec<bp.json.Field>>, str> needs { bp.Sys } {
+    r.kept(path, .None)
+}
+
+/// The same, a task's cut to its SHORT when it closed more than whole_for seconds ago.
+priv fn Reader.kept(
+    mut r: Reader, path: str, whole_for: Option<i64>,
+) -> Result<Option<Vec<bp.json.Field>>, str> needs { bp.Sys } {
     let _ = r.used.insert("$path")
     let st = bp.files.stat(path) ?? {
         let _ = r.files.remove(path)
@@ -298,8 +319,29 @@ pub fn Reader.obj(mut r: Reader, path: str) -> Result<Option<Vec<bp.json.Field>>
     let read: Result<Option<Vec<bp.json.Field>>, str> = try { .Ok(bp.json.read_obj(path)?) } catch {
         e => .Err(std.text.show(e)),
     }
+    if whole_for is .Some(n) && read is .Ok(.Some(t)) && closed_before(t, std.sys.Clock.wall().ns / 1_000_000_000 - n) {
+        read = .Ok(.Some(short(t)))
+    }
     r.files.insert("$path", Seen { changed, len: st.len, read: read.clone() })
     read
+}
+
+priv fn closed_before(t: [bp.json.Field], at: i64) -> bool needs { bp.Sys } {
+    if !bp.task.is_closed(bp.json.s(t, "status")) { return false }
+    if bp.task.stamp(t) is .Some(stamp) && bp.timeutil.parse(stamp) is .Some(when) {
+        return when.ns / 1_000_000_000 < at
+    }
+    false
+}
+
+priv fn short(t: [bp.json.Field]) -> Vec<bp.json.Field> {
+    let out: Vec<bp.json.Field> = []
+    for f in t {
+        for key in SHORT {
+            if f.key == key { out.push(f.clone()) }
+        }
+    }
+    out
 }
 
 pub fn read() -> Fleet needs { bp.Sys } fails { bp.Fail } {

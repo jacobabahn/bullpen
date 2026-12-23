@@ -267,7 +267,7 @@ test "every indexes tasks by id" {
     assert m.len() == 2
     let one = m.get_view_str("BP-1")
     match one {
-        .Some(v) => assert bp.json.s(v.view_of(), "status") == "ready",
+        .Some(v) => assert v.status == .Some("ready"),
         .None => assert false,
     }
     assert m.get_view_str("BP-9") is .None
@@ -277,7 +277,7 @@ test "every indexes tasks by id" {
     ])
     assert dup.len() == 1
     match dup.get_view_str("BP-1") {
-        .Some(v) => assert bp.json.s(v.view_of(), "status") == "done",
+        .Some(v) => assert v.status == .Some("done"),
         .None => assert false,
     }
 }
@@ -441,7 +441,7 @@ test "ages in words" {
 
 test "a doing note replaces the sentence" {
     provide { bp.Testing } {
-        let e: Map<str, Vec<bp.json.Field>> = Map.new()
+        let e: Map<str, Stands> = Map.new()
         assert board_sentence([], [], e, .None, "Building the parser.") == "Building the parser."
     }
 }

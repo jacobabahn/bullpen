@@ -342,7 +342,7 @@ priv fn may_start(repo: bp.repo.Repo, t: [bp.json.Field], force: bool) needs { b
     if force { return }
     if bp.json.s(t, "status") == "todo" {
         let said: Vec<str> = []
-        for d in bp.words.open_deps(t, cmd.start.by_id(repo)?) {
+        for d in bp.words.open_deps(t, bp.words.every(repo.tasks()?)) {
             let how = match d.1 {
                 .Some("done") => "closed with its branch kept, not merged",
                 .Some(st) => bp.task.status_words(st),

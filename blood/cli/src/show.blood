@@ -69,7 +69,7 @@ pub fn ls_lines(
     move tasks: Vec<Vec<bp.json.Field>>,
     cols: Option<i64>,
     color: bool,
-    every: Map<str, Vec<bp.json.Field>>,
+    every: Map<str, bp.words.Stands>,
 ) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
     let idw: u64 = 0
     for t in tasks { idw = std.num.max(idw, bp.text.len(bp.json.s(t, "id"))) }
@@ -93,7 +93,7 @@ priv fn fits(
     tasks: Vec<Vec<bp.json.Field>>,
     w: i64,
     idw: u64,
-    every: Map<str, Vec<bp.json.Field>>,
+    every: Map<str, bp.words.Stands>,
 ) -> bool needs { bp.Sys } fails { bp.Fail } {
     for t in tasks {
         let when = bp.words.ago(t, .None)
@@ -280,7 +280,7 @@ priv fn owner_lines(repo: bp.repo.Repo, t: [bp.json.Field], all: [Vec<bp.json.Fi
 }
 
 /// What's special about where the task stands, or how it goes.
-priv fn state_lines(t: [bp.json.Field], every: Map<str, Vec<bp.json.Field>>, detail: str) -> Vec<str> needs { bp.Sys } {
+priv fn state_lines(t: [bp.json.Field], every: Map<str, bp.words.Stands>, detail: str) -> Vec<str> needs { bp.Sys } {
     let out: Vec<str> = []
     if bp.task.from_untrusted_issue(t) {
         out.push("     auto: kept for you (from an issue whose author isn't trusted)")
@@ -367,7 +367,7 @@ priv fn notes_lines(notes: str) -> str {
 const PAD: str = "           "
 
 /// What you can do with the task now: the commands, with the board's keys.
-pub fn next_steps(t: [bp.json.Field], every: Map<str, Vec<bp.json.Field>>) -> str {
+pub fn next_steps(t: [bp.json.Field], every: Map<str, bp.words.Stands>) -> str {
     let tid = bp.json.s(t, "id")
     match bp.json.s(t, "status") {
         "needs" => {
