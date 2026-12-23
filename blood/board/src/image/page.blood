@@ -32,12 +32,108 @@ pub enum Ink { Text, Soft, Dim }
 /// The widest the page's image is, in columns: its lines no longer than read well.
 pub const MOST_COLS: u64 = 96
 
+/// The title's size, of a task's title's, and its lines' height, of its size.
+priv const TITLE: f32 = 1.1
+priv const TITLE_LINE: f32 = 1.32
+
 /// How many cells high the page is, at most `most`. Measured once for a page and a
 /// canvas (kept in `measured` for the last few), since every frame asks.
 pub fn rows(p: Page, c: board.image.render.Canvas, mut fonts: draw.font.Fonts, mut measured: Map<u64, f32>, most: u16) -> u16 {
-    bp.todo("board.image.page.rows")
+    let key = std.Hash.hash((std.Hash.hash(p), std.Hash.hash(c.grid), std.Hash.hash(c.theme), c.m.title.to_bits()))
+    let known: Option<f32> = if (try measured.get(key)) is .Ok(h) { .Some(h) } else { .None }
+    let h = known ?? {
+        let h = measure(p, c, mut fonts)
+        if measured.len() >= 64 { measured.clear() }
+        measured.insert(key, h)
+        h
+    }
+    std.num.max(std.num.min((h / c.grid.cell_h.to_f32()).ceil().to_u64(), std.num.max(most, 1).to_u64()), 1).to_u16()
 }
 
+/// How tall the page is whole, in pixels.
+priv fn measure(p: Page, c: board.image.render.Canvas, mut fonts: draw.font.Fonts) -> f32 {
+    let pm = draw.skia.Pixmap.new(1, 1) ?? { return 0.0 }
+    let d = board.image.render.Draw.new(pm, mut fonts, c, 0.0)
+    let h = page(mut d, p, std.f32.MAX)
+    let _ = d.done(mut fonts)
+    h
+}
+
+/// The page drawn, `rows` cells high (what doesn't fit is left out).
 pub fn draw_page(p: Page, rows: u16, c: board.image.render.Canvas, mut fonts: draw.font.Fonts) -> draw.skia.Pixmap fails { bp.Fail } {
-    bp.todo("board.image.page.draw_page")
+    let (w, h) = (c.grid.width(), rows.to_u32() * c.grid.cell_h)
+    let pm = draw.skia.Pixmap.new(std.num.max(w, 1), std.num.max(h, 1)) ?? { fail bp.said("can't make an image ${w}×$h pixels") }
+    let d = board.image.render.Draw.new(pm, mut fonts, c, 0.0)
+    let _ = page(mut d, p, h.to_f32())
+    d.done(mut fonts)
+}
+
+/// Draw the page down to `bottom` (lines past it are left out); returns how tall
+/// it is whole.
+priv fn page(mut d: board.image.render.Draw, p: Page, bottom: f32) -> f32 {
+    let m = d.g.c.m
+    let theme = d.theme
+    let (l, right) = (d.g.c.left(), d.right())
+    let room = right - l
+    let y = m.pad
+    d.set(m.detail, m.detail_line)
+    let end = d.text(p.id, .Bold, l, y, room, theme.dim())
+    let gap = 0.6 * m.detail
+    let _ = d.text(p.place, .Regular, end + gap, y, right - end - gap, theme.dim())
+    y += m.detail_line + (0.2 * m.title).round()
+    let px = (TITLE * m.title).round()
+    let line = (TITLE_LINE * px).round()
+    d.set(px, line)
+    let lines = d.fonts.wrap(p.title, .Bold, px, room, room, 3)
+    d.fonts.no_widow(mut lines, .Bold, px, room)
+    for s in lines {
+        let _ = d.text(s, .Bold, l, y, room, theme.text())
+        y += line
+    }
+    y += (0.35 * m.title).round()
+    d.set(m.title, m.line)
+    let mr = d.mark_r()
+    d.mark(p.mark, l + mr, y + m.line / 2.0, 0.0)
+    let color = theme.text()
+    if theme.status(p.status) is .Some(c) { color = draw.theme.solid(draw.theme.lit(draw.theme.Rgb { r: c[0], g: c[1], b: c[2] })) }
+    let x = l + 2.0 * mr + 0.6 * m.title
+    let end = d.text_in(m.detail, p.words, .Bold, x, y, right - x, color)
+    if !p.age.is_empty() { let _ = d.text_in(m.detail, "  ·  ${p.age}", .Regular, end, y, right - end, theme.dim()) }
+    y += m.line
+    let kpx = m.label
+    let x = l
+    for k in p.keys {
+        if x + board.image.chip.keycap_width(d.fonts, k.0, k.1, kpx) > right { break }
+        x = board.image.chip.keycap(mut d, k.0, k.1, kpx, x, y + m.detail_line / 2.0) + 1.1 * kpx
+    }
+    y += m.detail_line + (0.4 * m.title).round()
+    d.set(m.body, m.body_line)
+    for t in p.lines {
+        let ink = match t.1 {
+            .Text => theme.text(),
+            .Soft => theme.soft(),
+            .Dim => theme.dim(),
+        }
+        y = para(mut d, t.0, l, y, room, bottom, ink) + (0.3 * m.body_line).round()
+    }
+    if p.said.is_empty() { return y + m.pad }
+    y += (0.4 * m.title).round()
+    if y < bottom { d.rounded_fill(l, y, room, 1.5, 0.0, theme.rule()) }
+    y += (0.6 * m.title).round()
+    d.set(m.detail, m.detail_line)
+    if y + m.detail_line <= bottom { let _ = d.text("What its worker said", .Bold, l, y, room, theme.heading()) }
+    y += m.detail_line + (0.15 * m.title).round()
+    d.set(m.body, m.body_line)
+    for t in p.said { y = para(mut d, t, l, y, room, bottom, theme.dim()) + (0.4 * m.body_line).round() }
+    y + m.pad
+}
+
+/// Text wrapped to the page's room from y, its lines past `bottom` left out; returns where it ends.
+priv fn para(mut d: board.image.render.Draw, text: str, l: f32, y: f32, room: f32, bottom: f32, color: [u8; 4]) -> f32 {
+    let (y, line) = (y, d.line_h)
+    for s in d.fonts.wrap(text, .Regular, d.px, room, room, std.u64.MAX) {
+        if y + line <= bottom { let _ = d.text(s, .Regular, l, y, room, color) }
+        y += line
+    }
+    y
 }

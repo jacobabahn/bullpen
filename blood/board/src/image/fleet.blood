@@ -40,17 +40,225 @@ pub struct FleetRepo {
     pub said: str
 }
 
+/// The header's first line, of a cell's height: its top and its height (as the board's).
+priv const TOP: f32 = 0.2
+priv const LINE: f32 = 1.3
+/// A bar line's top, of a cell's height: the first, and each next one's step.
+priv const BAR: f32 = 1.6
+priv const STEP: f32 = 1.6
+/// A bar's height, and the space under it before its names' line.
+priv const BAR_H: f32 = 0.24
+priv const UNDER: f32 = 0.14
+/// The space between two repositories' runs, of a cell's width.
+priv const APART: f32 = 1.5
+/// The name's size, of a title's (frame.blood's).
+priv const NAME: f32 = 1.15
+
 /// The cells the header takes with this many lines of the bar.
-pub fn rows(lines: u64) -> u16 { bp.todo("board.image.fleet.rows") }
-
-/// The repositories packed into the bar's lines, `cols` columns wide.
-pub fn lines(move repos: Vec<FleetRepo>, cols: u64) -> Vec<Vec<FleetRepo>> { bp.todo("board.image.fleet.lines") }
-
-pub fn head(f: Fleet, rows: u16, c: board.image.render.Canvas, mut fonts: draw.font.Fonts) -> draw.skia.Pixmap fails { bp.Fail } {
-    bp.todo("board.image.fleet.head")
+pub fn rows(lines: u64) -> u16 {
+    if lines == 0 { return 2 }
+    (BAR + (lines - 1).to_f32() * STEP + BAR_H + UNDER + 1.0).ceil().to_u16()
 }
 
-/// A repository's heading in the list, whose row's top is y.
+/// The repositories packed into the bar's lines, `cols` columns wide: each takes at least
+/// its name and its mark (counted a column a character, which the type is narrower than)
+/// and the space between runs; one that doesn't fit beside the others starts a line.
+pub fn lines(move repos: Vec<FleetRepo>, cols: u64) -> Vec<Vec<FleetRepo>> {
+    let room = cols.saturating_sub(3)
+    let out: Vec<Vec<FleetRepo>> = []
+    let used: u64 = 0
+    for r in repos {
+        let need = board.model.width(r.name) + 3
+        if !out.is_empty() && used + 2 + need <= room {
+            used += 2 + need
+            let at = out.len() - 1
+            out[at].push(r.clone())
+        } else {
+            used = need
+            out.push([r.clone()])
+        }
+    }
+    out
+}
+
+/// The header, in an image the grid's columns wide and `rows` cells high: the name, the
+/// chips (their numbers alone when the words don't fit) and the time at the right, then
+/// the fleet's bar.
+pub fn head(f: Fleet, rows: u16, c: board.image.render.Canvas, mut fonts: draw.font.Fonts) -> draw.skia.Pixmap fails { bp.Fail } {
+    let (w, h) = (c.grid.width(), rows.to_u32() * c.grid.cell_h)
+    let pm = draw.skia.Pixmap.new(std.num.max(w, 1), std.num.max(h, 1)) ?? { fail bp.said("can't make an image ${w}×$h pixels") }
+    let d = board.image.render.Draw.new(pm, mut fonts, c, 0.0)
+    let ch = c.grid.cell_h.to_f32()
+    let (top, line) = ((TOP * ch).round(), (LINE * ch).round())
+    d.set((NAME * c.m.title).round(), line)
+    let theme = d.theme
+    let left = c.left()
+    let x = d.right()
+    if !f.clock.is_empty() {
+        let cw = d.fonts.width(f.clock, .Regular, c.m.detail)
+        let _ = d.text_in(c.m.detail, f.clock, .Regular, x - cw, top, cw + 1.0, theme.dim())
+        x -= cw + 1.2 * c.m.title
+    }
+    let px = c.m.label + 1.0
+    let name_w = d.width(f.name, .Bold)
+    let words: f32 = 0.0
+    for t in f.chips { words += board.image.chip.width(d.fonts, t.words, px) + 0.4 * px }
+    let short = words > x - left - name_w - 0.8 * c.m.title
+    for back in 0..f.chips.len() {
+        let t = f.chips[f.chips.len() - 1 - back].clone()
+        let text = if short { t.number } else { t.words }
+        x = board.image.chip.chip(mut d, text, px, x, top + line / 2.0, theme.status(t.status) ?? theme.dim()) - 0.4 * px
+    }
+    let end = d.text(f.name, .Bold, left, top, x - left, theme.text())
+    let gap = 0.6 * c.m.title
+    if end + gap < x - 0.8 * c.m.title {
+        let _ = d.text_in(c.m.title, f.after, .Regular, end + gap, top, x - 0.8 * c.m.title - end - gap, theme.dim())
+    }
+    for i in 0..f.lines.len() { bar_line(mut d, c, f.lines[i], ((BAR + i.to_f32() * STEP) * ch).round()) }
+    d.done(mut fonts)
+}
+
+/// A line of the bar, whose top is y: each repository a run as wide as its name needs
+/// and a share of the rest by its open tasks, its segments, then its mark and name
+/// under them, and what needs you or is ready there when it fits.
+priv fn bar_line(mut d: board.image.render.Draw, c: board.image.render.Canvas, repos: [FleetRepo], y: f32) {
+    let ch = c.grid.cell_h.to_f32()
+    let px = c.m.label
+    let (l, r) = (c.left(), c.right())
+    let apart = (APART * c.c()).round()
+    let mr = label_mark_r(d, px)
+    let mark_w = 2.0 * mr + 0.45 * px
+    let needs: Vec<f32> = [mark_w + d.fonts.width(f.name, name_weight(f), px) for f in repos]
+    let (all, total): (f32, f32) = (0.0, 0.0)
+    for need in needs { all += need }
+    for f in repos { total += weight_of(f) }
+    let spare = (r - l - apart * (repos.len.to_f32() - 1.0) - all).max(0.0)
+    let (bar_h, gap) = ((BAR_H * ch).round().max(2.0), (0.18 * c.c()).round().max(2.0))
+    let names_y = (y + bar_h + UNDER * ch).round()
+    let theme = d.theme
+    let x = l
+    for i in 0..repos.len {
+        let f = repos[i]
+        let width = (needs[i] + spare * weight_of(f) / total).min(r - x)
+        if f.tasks.is_empty() { d.rounded_fill(x, y, width, bar_h, (bar_h / 2.0).floor(), theme.rule()) }
+        for s in board.image.bar.segments(runs(f.tasks), x, x + width, gap) {
+            board.image.bar.mark(mut d, s.x, y, s.w, bar_h, s.status)
+        }
+        d.set(px, ch)
+        let scale = d.scale
+        d.scale = mr / d.g.mark_r()
+        d.coordinator_mark(f.word, x + mr, names_y + ch / 2.0)
+        d.scale = scale
+        let color = if f.word == "blocked" || f.word == "gone" { draw.theme.solid(theme.yellow) } else { theme.heading() }
+        let end = d.text(f.name, name_weight(f), x + mark_w, names_y, width - mark_w, color)
+        let said = "  ${f.said}"
+        if !f.said.is_empty() && end + d.fonts.width(said, .Regular, px) <= x + width {
+            let _ = d.text(said, .Regular, end, names_y, x + width - end, theme.dim())
+        }
+        x += width + apart
+    }
+}
+
+priv fn weight_of(f: FleetRepo) -> f32 { std.num.max(f.tasks.len(), 1).to_f32() }
+
+priv fn name_weight(f: FleetRepo) -> draw.font.Weight { if f.word == "blocked" { .Bold } else { .Regular } }
+
+/// A coordinator's mark's radius beside a label's type: a little under its capitals.
+priv fn label_mark_r(d: board.image.render.Draw, px: f32) -> f32 { ((0.62 * px).round() / 2.0).min(d.g.mark_r()) }
+
+/// Statuses in the board's order as the bar's tallies: a run of each.
+priv fn runs(tasks: [str]) -> Vec<board.ui.list.Tally> {
+    let out: Vec<board.ui.list.Tally> = []
+    for st in tasks {
+        let n = out.len()
+        if n > 0 && out[n - 1].status == st {
+            out[n - 1].n += 1
+        } else {
+            out.push(board.ui.list.Tally { n: 1, word: "", status: st.clone() })
+        }
+    }
+    out
+}
+
+priv fn coordinator_weight(word: str) -> draw.font.Weight { if word == "blocked" { .Bold } else { .Regular } }
+
+priv fn coordinator_color(t: draw.theme.Theme, word: str) -> [u8; 4] {
+    match word {
+        "blocked" | "gone" => draw.theme.solid(t.yellow),
+        "working" => t.soft(),
+        _ => t.dim(),
+    }
+}
+
+/// A coordinator's state's mark at (cx, cy): working the working task's ring with a
+/// quarter drawn, blocked the amber disc of one that needs you, idle a dim ring, gone
+/// an amber cross, unknown a dotted ring.
+pub fn board.image.render.Draw.coordinator_mark(mut d: board.image.render.Draw, word: str, cx: f32, cy: f32) {
+    match word {
+        "working" => d.mark(.Working, cx, cy, 0.0),
+        "blocked" => d.mark(.Still { status: "needs" }, cx, cy, 0.0),
+        "unknown" => d.mark(.Still { status: "todo" }, cx, cy, 0.0),
+        "gone" => {
+            let r = d.mark_r() * 0.72
+            let pb = draw.skia.PathBuilder.new()
+            pb.move_to(cx - r, cy - r)
+            pb.line_to(cx + r, cy + r)
+            pb.move_to(cx + r, cy - r)
+            pb.line_to(cx - r, cy + r)
+            if pb.finish() is .Some(p) { d.stroke(p, d.line() * 1.2, draw.theme.solid(draw.theme.lit(d.theme.yellow))) }
+        }
+        _ => d.mark(.Still { status: "working" }, cx, cy, 0.0),
+    }
+}
+
+/// How wide a heading's coordinators are, with their words or their IDs alone.
+priv fn coordinators_width(d: board.image.render.Draw, r: board.ui.rows.RepoRow, px: f32, words: bool) -> f32 {
+    let sum: f32 = 0.0
+    for c in r.coordinators {
+        let text = if words { c.0.clone() } else { short(c.0) }
+        sum += 2.0 * d.mark_r() + 0.5 * px + d.fonts.width(text, coordinator_weight(c.1), px)
+    }
+    sum + 1.2 * px * r.coordinators.len().saturating_sub(1).to_f32()
+}
+
+/// A coordinator's words without its state: its ID ("c4"), or "none".
+priv fn short(text: str) -> str {
+    if text == "no coordinator" { "none" } else { "${text[..text.find(" ") ?? text.len()]}" }
+}
+
+/// A repository's heading in the list, its first line's top at y:
+/// its name, where it is, its coordinators at the right; blocked, the question under
+/// it in amber, as what a task that needs you says. Without room the place goes
+/// first, then the coordinators' words (their marks stay).
 pub fn board.image.render.Draw.repo(mut d: board.image.render.Draw, r: board.ui.rows.RepoRow, y: f32) {
-    bp.todo("board.image.fleet.Draw.repo")
+    let m = d.g.c.m
+    d.set(m.title, m.line)
+    let theme = d.theme
+    let (left, right) = (d.g.c.left(), d.right())
+    let px = m.detail
+    let name_w = d.width(r.name, .Bold)
+    let gap = 0.8 * m.title
+    let full = coordinators_width(d, r, px, true)
+    let words = full + name_w + gap <= right - left
+    let start = right - if words { full } else { coordinators_width(d, r, px, false) }
+    let end = d.text(r.name, .Bold, left, y, start - gap - left, theme.text())
+    // the coordinators: each its mark, then its ID and state (its ID alone without `words`)
+    let x = start
+    for c in r.coordinators {
+        let mr = d.mark_r()
+        d.coordinator_mark(c.1, x + mr, y + d.line_h / 2.0)
+        x += 2.0 * mr + 0.5 * px
+        let weight = coordinator_weight(c.1)
+        let text = if words { c.0.clone() } else { short(c.0) }
+        let w = d.fonts.width(text, weight, px)
+        x = d.text_in(px, text, weight, x, y, w + 1.0, coordinator_color(theme, c.1)) + 1.2 * px
+    }
+    // the place, when a few words of it fit
+    let room = start - gap - end - 0.6 * m.title
+    if room > 4.0 * m.body { let _ = d.text_in(m.body, r.place, .Regular, end + 0.6 * m.title, y, room, theme.dim()) }
+    if r.question is .Some(q) {
+        d.set(m.body, m.body_line)
+        let x = d.g.text_x()
+        let _ = d.text(q, .Regular, x, y + m.line, right - x, board.image.theme.ink(theme, .Needs))
+    }
 }

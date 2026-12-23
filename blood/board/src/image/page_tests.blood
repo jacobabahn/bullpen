@@ -1,0 +1,48 @@
+/// Tests of page.blood: mission control's page beside its list.
+namespace board.image.page
+
+priv fn canvas(theme: draw.theme.Theme) -> board.image.render.Canvas {
+    board.image.render.Canvas.new(board.image.render.Grid { cols: 60, cell_w: 10, cell_h: 20 }, .Medium, theme)
+}
+
+priv fn sample(said: u64) -> Page {
+    Page {
+        id: "BP-219"
+        place: "bullpen · ~/dev/bullpen"
+        title: "Drawn tour: type at the terminal's own size, code on the cell grid"
+        mark: .Still { status: "ready" }
+        status: "ready"
+        words: "ready to accept"
+        age: "1h"
+        keys: [("p", "peek"), ("⏎", "open"), ("a", "accept")]
+        lines: [("Local branch, approved by full review.", .Soft), ("14 files, +455 −228", .Dim)]
+        said: ["Paragraph $i of what its worker said, long enough to wrap onto a second line here." for i in 0..said]
+    }
+}
+
+test "the page is as tall as what it says and no taller than it may be" {
+    provide { bp.Sys } {
+        let fonts = draw.font.Fonts.builtin()
+        let measured: Map<u64, f32> = Map.new()
+        let c = canvas(draw.theme.Theme.dark())
+        let short = rows(sample(0), c, mut fonts, mut measured, 100)
+        let long = rows(sample(6), c, mut fonts, mut measured, 100)
+        assert short >= 6 && long > short + 6
+        assert rows(sample(6), c, mut fonts, mut measured, 9) == 9
+        let pm = draw_page(sample(6), 9, c, mut fonts)?
+        assert pm.w == 600 && pm.h == 180
+    }
+}
+
+test "the status is in its colour in both themes" {
+    provide { bp.Sys } {
+        for theme in [draw.theme.Theme.dark(), draw.theme.Theme.light()] {
+            let c = canvas(theme)
+            let fonts = draw.font.Fonts.builtin()
+            let measured: Map<u64, f32> = Map.new()
+            let n = rows(sample(1), c, mut fonts, mut measured, 100)
+            let pm = draw_page(sample(1), n, c, mut fonts)?
+            assert board.image.testing.has(board.image.testing.block(pm, 0, pm.w, 0, pm.h), draw.theme.lit(theme.green))
+        }
+    }
+}

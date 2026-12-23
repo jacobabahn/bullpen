@@ -169,3 +169,22 @@ pub fn last(cs: Vec<str>, pre: str) -> Option<u64> {
     for i in 0..cs.len() { if cs[i].starts_with(pre) { at = .Some(i) } }
     at
 }
+
+/// A block of an image's pixels, straight RGBA: columns [x0, x1), rows [y0, y1), cut to the image.
+pub fn block(pm: draw.skia.Pixmap, x0: u32, x1: u32, y0: u32, y1: u32) -> Vec<[u8; 4]> {
+    let out: Vec<[u8; 4]> = []
+    for y in y0..std.num.min(y1, pm.h) { for x in x0..std.num.min(x1, pm.w) { out.push(pm.straight(x, y)) } }
+    out
+}
+
+/// Is one of the pixels this colour, solid?
+pub fn has(px: [[u8; 4]], c: draw.theme.Rgb) -> bool {
+    for p in px { if p == [c.r, c.g, c.b, 255] { return true } }
+    false
+}
+
+/// Is one of the pixels drawn on?
+pub fn inked(px: [[u8; 4]]) -> bool {
+    for p in px { if p[3] > 0 { return true } }
+    false
+}

@@ -6,14 +6,198 @@
 /// text (ui/bottom.rs).
 namespace board.image.frame
 
+/// The top line, in an image the grid's columns wide and `rows` cells high: the
+/// repository's name, what's after it and the other repositories, then the counts at
+/// the right edge as chips (in words while they fit beside the name, else their
+/// numbers); with two cells or more, a faint rule under it all. With three (a tall
+/// board's) and tasks open, the status bar (bar.blood) is under it in the rule's place,
+/// and its counts say the rest, so the only chip left is what needs you. Its line is a
+/// little more than a cell, from a fifth of one down (a cell for a one-cell header).
 pub fn head(h: board.ui.list.Head, rows: u16, c: board.image.render.Canvas, mut fonts: draw.font.Fonts) -> draw.skia.Pixmap
     fails { bp.Fail }
 {
-    bp.todo("board.image.frame.head")
+    let bar = rows >= 3 && !h.tallies.is_empty()
+    let chips: Vec<(str, str)> = []
+    for n in h.counts { if !bar || n.1 == "needs" { chips.push(n.clone()) } }
+    let d = board.image.render.Draw.new(pixmap(c, rows)?, mut fonts, c, 0.0)
+    let ch = c.grid.cell_h.to_f32()
+    let (top, line): (f32, f32) = if rows >= 2 { ((0.2 * ch).round(), (1.3 * ch).round()) } else { (0.0, ch) }
+    // the repository's name is the pane's largest type (but 0.9 of a cell's, clear of the bar)
+    d.set((NAME * c.m.title).min(0.9 * ch).round(), line)
+    let theme = d.theme
+    let (fg, dim) = (theme.text(), theme.dim())
+    let left = c.left()
+    // the counts first, at the right edge: the rest gets what's left
+    let px = c.m.label + 1.0
+    let name_w = d.width(h.name, .Bold)
+    let cy = top + line / 2.0
+    let x = d.right()
+    let said = counts(chips, d.fonts, px, d.right() - left - name_w - 0.8 * c.m.title)
+    for back in 0..said.len() {
+        let n = said[said.len() - 1 - back].clone()
+        x = board.image.chip.chip(mut d, n.0, px, x, cy, theme.status(n.1) ?? dim) - CHIP_GAP * px
+    }
+    let left_end = x + CHIP_GAP * px - 0.8 * c.m.title
+    let end = d.text(h.name, .Bold, left, top, left_end - left, fg)
+    // what's after it at a title's size, on the name's baseline
+    let px = c.m.title
+    end = d.text_in(px, h.auto, .Regular, end, top, left_end - end, dim)
+    if !h.others.is_empty() {
+        end = d.text_in(px, " · ", .Regular, end, top, left_end - end, dim)
+        let tone = if h.others_amber { draw.theme.solid(theme.yellow) } else { dim }
+        let _ = d.text_in(px, h.others, .Regular, end, top, left_end - end, tone)
+    }
+    if bar {
+        board.image.bar.draw_bar(mut d, c, h.tallies, rows.to_f32() * ch)
+    } else if rows >= 2 {
+        rule(mut d, c, (1.65 * ch).round())
+    }
+    d.done(mut fonts)
 }
 
+/// The repository's name's size, of a title's.
+priv const NAME: f32 = 1.15
+
+/// The space between the header's chips, of their type.
+priv const CHIP_GAP: f32 = 0.4
+
+/// The header's counts as its chips say them: in words when they fit in `room` pixels
+/// in type `px`, else their numbers alone (their colours say which is which).
+priv fn counts(move words: Vec<(str, str)>, f: draw.font.Fonts, px: f32, room: f32) -> Vec<(str, str)> {
+    let wide: f32 = 0.0
+    for w in words { wide += board.image.chip.width(f, w.0, px) + CHIP_GAP * px }
+    if wide <= room { return words }
+    let out: Vec<(str, str)> = []
+    for w in words {
+        let digits = ""
+        for c: u32 in w.0.chars() { if c >= '0' && c <= '9' { std.text.push_scalar(mut digits, c) } }
+        out.push((digits, w.1.clone()))
+    }
+    out
+}
+
+/// The rule under the top line and over the bottom rows: 1.5 pixels of the foreground,
+/// faint, from where text starts to where it ends, whose top is at y.
+priv fn rule(mut d: board.image.render.Draw, c: board.image.render.Canvas, y: f32) {
+    let (l, r) = (c.left(), c.right())
+    d.rounded_fill(l, y, r - l, 1.5, 0.0, d.theme.rule())
+}
+
+/// The bottom rows, in an image the grid's columns wide and `rows` cells high: each
+/// line on its row, as the text has it, the message in the detail lines' type and the
+/// keys in caps; a faint rule above the first line, or above the message's row when
+/// there's no message, as under the top line (at the image's top when the first line
+/// is on its first row), and then the keys midway between the rule and the foot.
 pub fn foot(f: board.ui.bottom.Foot, rows: u16, c: board.image.render.Canvas, mut fonts: draw.font.Fonts) -> draw.skia.Pixmap
     fails { bp.Fail }
 {
-    bp.todo("board.image.frame.foot")
+    let d = board.image.render.Draw.new(pixmap(c, rows)?, mut fonts, c, 0.0)
+    let ch = c.grid.cell_h.to_f32()
+    // with a row to spare above them, the lines sit a little up in their rows, clear
+    // of the pane's bottom edge
+    let up: f32 = if rows >= 3 { (LIFT * ch).round() } else { 0.0 }
+    // above the message's row, there or not, so the rule stays put when a message comes
+    let ruled: Option<f32> = .None
+    if !f.lines.is_empty() {
+        let first: u16 = if rows > 2 { rows - 2 } else { 0 }
+        for l in f.lines { first = std.num.min(first, l.0) }
+        let y = (first.to_f32() * ch - RULE * ch).round().max(0.0)
+        rule(mut d, c, y)
+        ruled = .Some(y)
+    }
+    // with no message, the keys are midway between the rule and the image's foot
+    let alone = true
+    for l in f.lines { if !(l.1 is .Keys { .. }) { alone = false } }
+    d.set(c.m.detail, ch)
+    let theme = d.theme
+    let left = c.left()
+    for l in f.lines {
+        let y = l.0.to_f32() * ch - up
+        match l.1 {
+            .Msg { text, tone } => {
+                let color = match tone {
+                    .Plain => theme.text(),
+                    .Red => draw.theme.solid(theme.red),
+                    .Green => draw.theme.solid(theme.green),
+                    .Dim => theme.dim(),
+                }
+                let _ = d.text(text, if tone is .Dim { .Regular } else { .Bold }, left, y, d.right() - left, color)
+            }
+            .Keys { keys } => {
+                let cy = y + ch / 2.0
+                if alone && rows >= 2 && ruled is .Some(r) { cy = ((r + rows.to_f32() * ch) / 2.0).round() }
+                key_row(mut d, keys, left, cy, c.m.label)
+            }
+            .Mission { task, own } => {
+                let room = d.right() - left
+                let n = task.len()
+                let keys = keys_of(task, n, own)
+                while n > 0 && keys_width(d.fonts, keys, c.m.label) > room {
+                    n -= 1
+                    keys = keys_of(task, n, own)
+                }
+                draw_keys(mut d, keys, left, y + ch / 2.0, c.m.label)
+            }
+        }
+    }
+    d.done(mut fonts)
+}
+
+priv fn pixmap(c: board.image.render.Canvas, rows: u16) -> draw.skia.Pixmap fails { bp.Fail } {
+    let (w, h) = (c.grid.width(), rows.to_u32() * c.grid.cell_h)
+    draw.skia.Pixmap.new(std.num.max(w, 1), std.num.max(h, 1)) ?? { fail bp.said("can't make an image ${w}×$h pixels") }
+}
+
+/// How far over the message's row the rule is, of a cell's height: between the list
+/// and the keys when there's no message, and clear of one when there is.
+priv const RULE: f32 = 0.4
+
+/// How far up in their rows the bottom lines sit, of a cell's height.
+priv const LIFT: f32 = 0.2
+
+/// The space between a key's pair and the next, of their type.
+priv const KEY_GAP: f32 = 1.0
+
+/// The first `n` of the task's keys, then mission control's own.
+priv fn keys_of(task: [(str, str)], n: u64, own: [(str, str)]) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for i in 0..n { out.push(task[i].clone()) }
+    for k in own { out.push(k.clone()) }
+    out
+}
+
+/// The key row: the keys from the left, each in a cap with what it does dim after it,
+/// and `? keys` at the right edge, centred on cy, in type `px`.
+priv fn key_row(mut d: board.image.render.Draw, keys: [(str, str)], left: f32, cy: f32, px: f32) {
+    let (keys, help) = fit_keys(d.fonts, keys, px, d.right() - left)
+    draw_keys(mut d, keys, left, cy, px)
+    // with no keys, `? keys` starts the row
+    let x = if keys.is_empty() { left } else { d.right() - keys_width(d.fonts, help, px) }
+    draw_keys(mut d, help, x, cy, px)
+}
+
+/// The keys that fit in `room` pixels, and `? keys`, which is never dropped nor
+/// loses its word: the last keys go first. (With no room even for it alone, it's `?`.)
+priv fn fit_keys(f: draw.font.Fonts, keys: [(str, str)], px: f32, room: f32) -> (Vec<(str, str)>, Vec<(str, str)>) {
+    let gap = KEY_GAP * px
+    let kept: Vec<(str, str)> = [k.clone() for k in keys]
+    let help: Vec<(str, str)> = [("?", "keys")]
+    let help_w = keys_width(f, help, px)
+    while !kept.is_empty() && keys_width(f, kept, px) + 1.5 * gap + help_w > room { kept.truncate(kept.len() - 1) }
+    if help_w > room { help = [("?", "")] }
+    (kept, help)
+}
+
+priv fn keys_width(f: draw.font.Fonts, keys: [(str, str)], px: f32) -> f32 {
+    let each: f32 = 0.0
+    for k in keys { each += board.image.chip.keycap_width(f, k.0, k.1, px) }
+    each + KEY_GAP * px * keys.len.saturating_sub(1).to_f32()
+}
+
+priv fn draw_keys(mut d: board.image.render.Draw, keys: [(str, str)], x: f32, cy: f32, px: f32) {
+    let x = x
+    for i in 0..keys.len {
+        if i > 0 { x += KEY_GAP * px }
+        x = board.image.chip.keycap(mut d, keys[i].0, keys[i].1, px, x, cy)
+    }
 }
