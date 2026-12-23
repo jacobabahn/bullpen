@@ -237,7 +237,7 @@ priv fn worked(route: u32, req: http.Request) -> http.Response needs { web.Web }
 priv fn chat(t: web.chat.Target, before: Option<str>) -> http.Response needs { web.Web } fails { No } {
     let place = try { web.chat.locate(web.fleet.parsed(), t)? } catch { m => fail No { answer: missing(m) } }
     let answer: Option<Vec<bp.json.Field>> = match (try place.find()) {
-        .Ok((path, source)) => match web.transcripts.page(path, source, place.cwd, false, before) {
+        .Ok((path, source)) => match web.transcripts.page(path, source, place.cwd, true, before) {
             .Some(page) => .Some(web.chat.answer(place, .As(source), .Some(page))),
             .None => .None,
         },
