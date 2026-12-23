@@ -128,3 +128,26 @@ test "an antigravity workers sub agents are its invoke subagent calls with their
         assert agents == expected
     }
 }
+
+test "an opencode workers sub agents are its subagent calls in its session" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let db = "${env.dir}/opencode/opencode.db"
+        let session = "ses_da3587b82ffeUeWx5J7rmVEQOS"
+        let _ = bp.chat.opencode_db.load_upto(db, session, 29)?
+        let _ = bp.chat.opencode_db.load_upto(db, "ses_da35551f1ffeC0DR2AmV54FZzn", 2)?
+        let keeper = bp.chat.keeper.Keeper.new("${env.dir}/projects", "${env.dir}/brain")
+        let keeper = bp.chat.keeper.Keeper.opencode_in(move keeper, db)
+        let t = task("BP-1", "working", session)
+        t.push(bp.json.of("agent", .Str("opencode")))
+        let snap = snapshot([t])
+        add(mut keeper, mut snap, std.time.Timestamp { ns: 1_796_851_051_729_000_000 })
+        let repos = web.dicts(snap, "repos")
+        let entries = web.dicts(repos[0], "tasks")
+        assert value_at(entries[0], "agents") == jv(r#"[
+            {"id": "call_ea8cbad0a18f4e55b1035bba", "role": "Run sleep 15", "kind": "general", "at": "2026-12-09T21:16:58.024Z", "doing": ""},
+            {"id": "call_09e53380ee0b4e9bbdc2f6fa", "role": "Run sleep 30", "kind": "general", "at": "2026-12-09T21:16:58.784Z", "doing": "Running sleep 30"}
+        ]"#)
+    }
+}
