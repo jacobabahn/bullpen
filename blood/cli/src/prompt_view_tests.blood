@@ -1,0 +1,49 @@
+namespace cmd.prompt_view
+
+priv fn task() -> Target { Target { whose: "BP-1's worker", named: ["BP-1"] } }
+
+priv fn printed(text: str) -> Vec<bp.json.Field> {
+    match (try bp.json.parse(text)).ok() {
+        .Some(.Dict(o)) => o.clone(),
+        _ => [],
+    }
+}
+
+test "a prompt reads as its question, its options and how to answer" {
+    let p = printed(r#"{"who": "worker", "question": "Do you want to proceed?",
+        "options": [["1", "Yes"], ["2", "No"]], "id": "b9a2aaa4da41", "screen": [], "draft": false}"#)
+    let want: Vec<str> = [
+        "      who: BP-1's worker",
+        " question: Do you want to proceed?",
+        "           1. Yes",
+        "           2. No",
+        "     next: bullpen answer BP-1 KEY --prompt b9a2aaa4da41, with KEY 1 or 2; bullpen peek BP-1 shows what it asks about",
+    ]
+    assert lines(p, task(), .None) == want
+}
+
+test "the next line wraps under itself and names the reviewer's screen" {
+    let p = printed(r#"{"who": "reviewer", "question": "Overwrite it? [y/N]",
+        "options": [["y", "Yes"], ["n", "No"]], "id": "d9da7b4b598c", "draft": false}"#)
+    let out = std.text.join(lines(p, task(), .Some(60)), "\n")
+    assert out.contains("           y. Yes\n           n. No\n     next: bullpen answer BP-1 KEY")
+    for l in bp.rs.lines(out) { assert bp.text.len(l) <= 60 }
+    assert out.replace("\n           ", " ").contains("bullpen peek BP-1 --review shows")
+}
+
+test "no question says so and what is typed" {
+    let coordinator = Target { whose: "c1 in shop", named: ["--coordinator", "c1", "--repo", "/my shop"] }
+    let p = printed(r#"{"who": "coordinator", "question": null, "options": [], "id": null, "draft": true}"#)
+    let want: Vec<str> = [
+        "      who: c1 in shop",
+        " question: none on its screen now, and something is typed in its input box",
+        "     next: bullpen peek --coordinator c1 --repo '/my shop' shows its screen",
+    ]
+    assert lines(p, coordinator, .None) == want
+}
+
+test "the keys are said as a choice" {
+    assert either(["1", "2", "3"]) == "1, 2 or 3"
+    assert either(["y", "n"]) == "y or n"
+    assert either(["1"]) == "1"
+}
