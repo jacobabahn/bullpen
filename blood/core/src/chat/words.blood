@@ -124,7 +124,7 @@ pub fn doing(c: bp.chat.records.Call, what: str) -> str {
     if (c.name == "Bash" && !bp.json.str_at(c.input, "description").is_empty())
         || (c.name == "run_command" && !bp.json.str_at(c.input, "toolSummary").is_empty())
     {
-        return what.clone()
+        return "$what"
     }
     let verb: str = match c.name {
         "Bash" | "run_command" | "Agent" | "Task" | "invoke_subagent" => "Running",
