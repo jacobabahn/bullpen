@@ -19,26 +19,201 @@ impl Ord for Stamp {
 }
 
 /// A file's time (or any instant) in local time.
-pub fn local(t: std.time.Timestamp) -> Stamp needs { bp.Sys } { bp.todo("timeutil.local") }
+pub fn local(t: std.time.Timestamp) -> Stamp needs { bp.Sys } { Stamp { ns: t.ns, offset: zone(t.ns) } }
 
-pub fn now() -> Stamp needs { bp.Sys } { bp.todo("timeutil.now") }
+/// Seconds east of UTC of the local time at an instant.
+priv fn zone(ns: i64) -> i64 needs { bp.Sys } { std.sys.Clock.zone_offset(std.time.Timestamp { ns }) ?? 0 }
 
-pub fn iso_now() -> str needs { bp.Sys } { bp.todo("timeutil.iso_now") }
+/// Now, in local time with its offset (`datetime.now().astimezone()`).
+pub fn now() -> Stamp needs { bp.Sys } { local(std.sys.Clock.wall()) }
 
-pub fn iso_now_micro() -> str needs { bp.Sys } { bp.todo("timeutil.iso_now_micro") }
+/// Now, to the second: "2026-11-12T21:42:21-06:00".
+pub fn iso_now() -> str needs { bp.Sys } { iso_seconds(now()) }
 
-pub fn iso_seconds(t: Stamp) -> str { bp.todo("timeutil.iso_seconds") }
+/// With microseconds, as save_task stamps `since`: "2026-11-12T21:42:21.000000-06:00"
+/// (timespec="microseconds" always writes the six digits).
+pub fn iso_now_micro() -> str needs { bp.Sys } { iso_micro(now()) }
 
-pub fn iso_micro(t: Stamp) -> str { bp.todo("timeutil.iso_micro") }
+/// `isoformat(timespec="seconds")`.
+pub fn iso_seconds(t: Stamp) -> str { iso(t, false) }
 
-pub fn isoformat(t: Stamp) -> str { bp.todo("timeutil.isoformat") }
+/// `isoformat(timespec="microseconds")`.
+pub fn iso_micro(t: Stamp) -> str { iso(t, true) }
 
-pub fn parse(stamp: str) -> Option<Stamp> needs { bp.Sys } { bp.todo("timeutil.parse") }
+/// `isoformat()`: with microseconds, unless they are 0.
+pub fn isoformat(t: Stamp) -> str { iso(t, civil(t).time.nano.to_u64() >= 1000) }
 
-pub fn day(t: Stamp) -> str needs { bp.Sys } { bp.todo("timeutil.day") }
+/// The date and time as its own clock has them.
+priv fn civil(t: Stamp) -> std.time.DateTime { std.time.at_offset(std.time.Timestamp { ns: t.ns }, t.offset) }
 
-pub fn days_ending(at: Stamp, n: u64) -> Vec<str> needs { bp.Sys } { bp.todo("timeutil.days_ending") }
+priv fn iso(t: Stamp, micro: bool) -> str {
+    let dt = civil(t)
+    let out: str = ""
+    std.time.push_date(mut out, dt.date)
+    out.push("T")
+    pad(mut out, dt.time.hour.to_u64(), 2)
+    out.push(":")
+    pad(mut out, dt.time.minute.to_u64(), 2)
+    out.push(":")
+    pad(mut out, dt.time.second.to_u64(), 2)
+    if micro {
+        out.push(".")
+        pad(mut out, dt.time.nano.to_u64() / 1000, 6)
+    }
+    out.push(if t.offset < 0 { "-" } else { "+" })
+    let minutes = (if t.offset < 0 { -t.offset } else { t.offset }).to_u64() / 60
+    pad(mut out, minutes / 60, 2)
+    out.push(":")
+    pad(mut out, minutes % 60, 2)
+    out
+}
 
-pub fn seconds_since(stamp: str, at: Option<Stamp>) -> f64 needs { bp.Sys } { bp.todo("timeutil.seconds_since") }
+/// n in at least w digits.
+priv fn pad(mut out: str, n: u64, w: u64) {
+    let s = "$n"
+    for _ in s.len()..std.num.max(w, s.len()) { out.push("0") }
+    out.push(s)
+}
 
-pub fn clock(when: Stamp, at: Option<Stamp>) -> str needs { bp.Sys } { bp.todo("timeutil.clock") }
+/// datetime.fromisoformat for the stamps bullpen writes. One without an offset is read as local
+/// time (Python would fail to subtract it from an aware one).
+pub fn parse(stamp: str) -> Option<Stamp> needs { bp.Sys } {
+    if rfc3339(stamp) is .Some(t) { return .Some(t) }
+    if naive(stamp) is .Some(ns) { return from_local(ns) }
+    .None
+}
+
+priv fn rfc3339(stamp: str) -> Option<Stamp> {
+    let n = stamp.len()
+    if n < 20 { return .None }
+    // a space may stand for the T
+    let t = if stamp.byte(10) == ' ' {
+        std.time.parse_rfc3339("${stamp[..10]}T${stamp[11..]}") ?? { return .None }
+    } else {
+        std.time.parse_rfc3339(stamp) ?? { return .None }
+    }
+    if stamp.byte(n - 1) == 'Z' || stamp.byte(n - 1) == 'z' { return .Some(Stamp { ns: t.ns, offset: 0 }) }
+    let off = two(stamp, n - 5) * 3600 + two(stamp, n - 2) * 60
+    .Some(Stamp { ns: t.ns, offset: if stamp.byte(n - 6) == '-' { -off } else { off } })
+}
+
+/// The two digits at `at`, as a number.
+priv fn two(s: str, at: u64) -> i64 { (s.byte(at) - '0').to_i64() * 10 + (s.byte(at + 1) - '0').to_i64() }
+
+/// A date and time without an offset, as nanoseconds since 1970 of its own clock: chrono's
+/// "%Y-%m-%dT%H:%M:%S%.f", with a space for the T, and "%Y-%m-%dT%H:%M".
+priv fn naive(stamp: str) -> Option<i64> {
+    let p = Digits { at: 0 }
+    let year = p.take(stamp, 4) ?? { return .None }
+    if !p.skip(stamp, '-') { return .None }
+    let month = p.take(stamp, 2) ?? { return .None }
+    if !p.skip(stamp, '-') { return .None }
+    let day = p.take(stamp, 2) ?? { return .None }
+    let space = p.at < stamp.len() && stamp.byte(p.at) == ' '
+    if !p.skip(stamp, if space { ' ' } else { 'T' }) { return .None }
+    let hour = p.take(stamp, 2) ?? { return .None }
+    if !p.skip(stamp, ':') { return .None }
+    let minute = p.take(stamp, 2) ?? { return .None }
+    if month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 { return .None }
+    let second: i64 = 0
+    let nano: i64 = 0
+    if p.at < stamp.len() || space {
+        if !p.skip(stamp, ':') { return .None }
+        second = p.take(stamp, 2) ?? { return .None }
+        if second > 60 { return .None }
+        if p.skip(stamp, '.') {
+            let from = p.at
+            let scale: i64 = 1_000_000_000
+            while p.at < stamp.len() && std.text.is_ascii_digit(stamp.byte(p.at)) {
+                scale /= 10
+                nano += (stamp.byte(p.at) - '0').to_i64() * scale
+                p.at += 1
+            }
+            if p.at == from { return .None }
+        }
+        if p.at < stamp.len() { return .None }
+    }
+    let date = std.time.date(year.to_i32(), std.time.Month(month.to_u8()), std.time.Day(day.to_u8())) ?? { return .None }
+    let days = std.time.days_from_civil(date)
+    if days < -106751 || days > 106750 { return .None }
+    .Some((days * 86400 + hour * 3600 + minute * 60 + second) * 1_000_000_000 + nano)
+}
+
+/// Where in a stamp it has been read to.
+priv struct Digits { at: u64 }
+
+/// The number of one to `most` digits here.
+priv fn Digits.take(mut p: Digits, s: str, most: u64) -> Option<i64> {
+    let from = p.at
+    let n: i64 = 0
+    while p.at < s.len() && p.at - from < most && std.text.is_ascii_digit(s.byte(p.at)) {
+        n = n * 10 + (s.byte(p.at) - '0').to_i64()
+        p.at += 1
+    }
+    if p.at == from { .None } else { .Some(n) }
+}
+
+priv fn Digits.skip(mut p: Digits, s: str, b: u8) -> bool {
+    let here = p.at < s.len() && s.byte(p.at) == b
+    if here { p.at += 1 }
+    here
+}
+
+/// The instant a local clock shows this (as nanoseconds since 1970 of its own); None in the hour a
+/// clock change skips or repeats.
+priv fn from_local(ns: i64) -> Option<Stamp> needs { bp.Sys } {
+    let day: i64 = 86_400_000_000_000
+    let found: Option<Stamp> = .None
+    let before = zone(ns - day)
+    let after = zone(ns + day)
+    for i in 0..2 {
+        let offset = if i == 0 { before } else { after }
+        if i == 1 && after == before { break }
+        let at = ns - offset * 1_000_000_000
+        if zone(at) == offset {
+            if found is .Some(_) { return .None }
+            found = .Some(Stamp { ns: at, offset })
+        }
+    }
+    found
+}
+
+/// Its local date and time.
+priv fn here(t: Stamp) -> std.time.DateTime needs { bp.Sys } { civil(Stamp { ns: t.ns, offset: zone(t.ns) }) }
+
+pub fn day(t: Stamp) -> str needs { bp.Sys } { std.time.format_date(here(t).date) }
+
+pub fn days_ending(at: Stamp, n: u64) -> Vec<str> needs { bp.Sys } {
+    let today = here(at).date
+    let out: Vec<str> = []
+    for i in 0..n {
+        let back = (n - 1 - i).to_i64()
+        if std.time.add_days_checked(today, -back) is .Some(d) { out.push(std.time.format_date(d)) }
+    }
+    out
+}
+
+/// The seconds since stamp, as a float. A stamp that doesn't parse counts as now (0).
+pub fn seconds_since(stamp: str, at: Option<Stamp>) -> f64 needs { bp.Sys } {
+    let at = at ?? now()
+    let t = parse(stamp) ?? { return 0.0 }
+    ((at.ns - t.ns) / 1000).to_f64() / 1e6
+}
+
+/// "3:00 PM", with the day when it isn't today: "Mon 12:00 AM", "Oct 9 3:00 PM".
+pub fn clock(when: Stamp, at: Option<Stamp>) -> str needs { bp.Sys } {
+    let at = here(at ?? now())
+    let when = here(when)
+    let hour = when.time.hour.to_u64()
+    let text = "${if hour % 12 == 0 { 12u64 } else { hour % 12 }}:"
+    pad(mut text, when.time.minute.to_u64(), 2)
+    text.push(if hour < 12 { " AM" } else { " PM" })
+    let days = std.time.days_from_civil(when.date) - std.time.days_from_civil(at.date)
+    if days == 0 {
+        text
+    } else if days >= 1 && days < 7 {
+        "${std.time.weekday_short(std.time.weekday(when.date))} $text"
+    } else {
+        "${std.time.month_short(when.date.month)} ${when.date.day.to_u64()} $text"
+    }
+}

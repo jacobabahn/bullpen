@@ -60,6 +60,8 @@ it says why. Add no others. No file reaches 1000 lines; lines are at most 120 ch
 | `find(…) -> Result<T, Why>` | `-> T fails { Why }` |
 | `static`, `OnceLock`, `thread_local!` | `bp.Mem` (`blood/core/src/mem.blood`), the key named for its owner: `"paths.home"` |
 | `libc::…` | `std.os.Libc`, `std.sys.*`; what they lack goes in `bp.LibC` (`blood/core/src/os.blood`) |
+| `to_uppercase()`, `to_lowercase()` of a `str` | `bp.rs.upper`, `bp.rs.lower` (`std`'s keep `ß` one character) |
+| `UnicodeWidthStr::width`, `c.width()` | `bp.text.width`, `bp.text.char_width`: `std.text.str_width` counts controls and joined emoji otherwise |
 | `s.trim()`, `.lines()`, `.split_whitespace()` | `bp.rs.trim(s)`, `.trim_start`, `.trim_end`, `.lines`, `.words`: `std`'s know only ASCII whitespace |
 | `Box<dyn Fn>` in a field, `dyn Trait`, a table of functions | an `enum` and a `match`: closures can't be stored, and a `fn(…)` type can't say `needs` |
 | `cmd_x(argv: &[String]) -> Res<i32>` | `pub fn cmd_x(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail }`, and a row in `cmd.commands.run` |

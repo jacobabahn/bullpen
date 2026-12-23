@@ -1,0 +1,43 @@
+namespace bp.width
+
+/// Each text's width as the unicode-width crate's rules give it.
+test "signs that join, emoji and controls are as wide as in the crate" {
+    let cases: Vec<(str, u64)> = [
+        ("a\u{200b}b", 2),
+        ("\u{9}", 1),
+        ("a\u{d}\u{a}b", 3),
+        ("\u{d}", 1),
+        ("\u{7f}", 1),
+        ("\u{fc}\u{ad}", 1),
+        ("\u{1f469}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}", 2),
+        ("\u{1f1e9}\u{1f1ea}", 2),
+        ("\u{1f1e9}\u{1f1ea}\u{1f1eb}", 3),
+        ("\u{2764}\u{fe0f}", 2),
+        ("\u{2764}", 1),
+        ("\u{2614}\u{fe0e}", 1),
+        ("1\u{fe0f}\u{20e3}", 2),
+        ("\u{1f44d}\u{1f3fd}", 2),
+        ("\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}", 2),
+        ("\u{644}\u{627}", 1),
+        ("\u{644}\u{64b}\u{627}", 1),
+        ("\u{5d0}\u{200d}\u{5dc}", 1),
+        ("\u{1780}\u{17d2}\u{1780}", 1),
+        ("\u{10c32}\u{200d}\u{10c03}", 1),
+        ("\u{a4f8}\u{a4fc}", 1),
+        ("\u{2d31}\u{2d7f}\u{2d31}", 1),
+        ("\u{1780}\u{17c8}\u{17d8}", 5),
+        ("\u{2502}\u{2026}\u{25cf}", 3),
+        ("\u{d55c}\u{ae00}", 4),
+        ("\u{ac00}", 2),
+        ("\u{1f3f3}\u{fe0f}\u{200d}\u{1f308}", 2),
+        ("\u{1f468}\u{1f3fd}\u{200d}\u{1f4bb} x", 4),
+    ]
+    for (text, want) in cases { assert of(text) == want }
+}
+
+test "one character" {
+    for (c, want) in [(0u32, 0u64), (0x1f, 0), (0x20, 1), (0x7e, 1), (0x7f, 0), (0x9f, 0), (0xa0, 1), (0xad, 0), (0x301, 0),
+        (0x4e00, 2), (0x17d8, 3), (0x1f600, 2), (0x2026, 1), (0xfe0f, 0), (0x10ffff, 1)] {
+        assert of_char(c) == want
+    }
+}

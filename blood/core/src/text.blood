@@ -5,44 +5,312 @@
 /// `shlex.join` (`shell_join`).
 namespace bp.text
 
-pub fn char_width(c: u32) -> u64 { bp.todo("text.char_width") }
+/// Columns one character takes on screen: 2 East Asian Wide or Full, 0 combining, zero-width or a
+/// control character, else 1.
+pub fn char_width(c: u32) -> u64 { bp.width.of_char(c) }
 
-pub fn width(text: str) -> u64 { bp.todo("text.width") }
+/// Columns the text takes on screen.
+pub fn width(text: str) -> u64 { bp.width.of(text) }
 
-pub fn len(text: str) -> u64 { bp.todo("text.len") }
+/// Python's len(): code points.
+pub fn len(text: str) -> u64 { text.char_count() }
 
-pub fn fit(text: str, w: i64) -> str { bp.todo("text.fit") }
+/// Cut text to w columns, with an ellipsis when it doesn't fit.
+pub fn fit(text: str, w: i64) -> str {
+    if width(text).to_i64() <= w { return text.clone() }
+    if w <= 0 { return "" }
+    let used: i64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let d = std.text.decode_char(text, i)
+        let cw = char_width(d.c).to_i64()
+        if used + cw > w - 1 { break }
+        used += cw
+        i += d.len
+    }
+    let out = text[..i].clone()
+    out.push("…")
+    out
+}
 
-pub fn ljust(text: str, w: u64) -> str { bp.todo("text.ljust") }
+/// `f"{text:<w}"`: padded with spaces to w code points.
+pub fn ljust(text: str, w: u64) -> str {
+    let out = text.clone()
+    spaces(mut out, w.saturating_sub(len(text)))
+    out
+}
 
-pub fn rjust(text: str, w: u64) -> str { bp.todo("text.rjust") }
+/// `f"{text:>w}"`.
+pub fn rjust(text: str, w: u64) -> str {
+    let out: str = ""
+    spaces(mut out, w.saturating_sub(len(text)))
+    out.push(text)
+    out
+}
 
-pub fn is_space(c: u32) -> bool { bp.todo("text.is_space") }
+priv fn spaces(mut out: str, n: u64) {
+    for _ in 0..n { out.push(" ") }
+}
 
-pub fn strip(s: str) -> view str from { s } { bp.todo("text.strip") }
+/// str.isspace() of one character.
+pub fn is_space(c: u32) -> bool {
+    if c >= 0x1c && c <= 0x1f { return true }
+    if std.text.Char.check(c) is .Some(c) { std.text.is_whitespace(c) } else { false }
+}
 
-pub fn lstrip(s: str) -> view str from { s } { bp.todo("text.lstrip") }
+/// Where s's first character that isn't space starts; its length when there is none.
+priv fn first(s: str) -> u64 {
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        if !is_space(d.c) { return i }
+        i += d.len
+    }
+    i
+}
 
-pub fn rstrip(s: str) -> view str from { s } { bp.todo("text.rstrip") }
+/// Where s's last character that isn't space ends; 0 when there is none.
+priv fn last(s: str) -> u64 {
+    let end = s.len()
+    while end > 0 {
+        let at = std.text.char_start_before(s, end)
+        if !is_space(std.text.decode_char(s, at).c) { return end }
+        end = at
+    }
+    0
+}
 
-pub fn split(s: view str) -> Vec<view str> { bp.todo("text.split") }
+pub fn strip(s: str) -> view str from { s } {
+    let from = first(s)
+    if from == s.len() { return "" }
+    s[from..last(s)]
+}
 
-pub fn squash(s: str) -> str { bp.todo("text.squash") }
+pub fn lstrip(s: str) -> view str from { s } { s[first(s)..] }
 
-pub fn splitlines(s: view str) -> Vec<view str> { bp.todo("text.splitlines") }
+pub fn rstrip(s: str) -> view str from { s } { s[..last(s)] }
 
-pub fn textwrap(text: str, width: u64) -> Vec<str> { bp.todo("text.textwrap") }
+/// str.split() with no separator: the words between runs of whitespace.
+pub fn split(s: view str) -> Vec<view str> {
+    let out: Vec<view str> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        if is_space(d.c) {
+            if from < i {
+                let w: view str = s[from..i]
+                out.push(w)
+            }
+            from = i + d.len
+        }
+        i += d.len
+    }
+    if from < s.len() {
+        let w: view str = s[from..]
+        out.push(w)
+    }
+    out
+}
 
-pub fn textwrap_indent(text: str, width: i64, first: str, rest: str) -> Vec<str> { bp.todo("text.textwrap_indent") }
+/// `" ".join(s.split())`.
+pub fn squash(s: str) -> str {
+    let out: str = ""
+    for w in split(s) {
+        if !out.is_empty() { out.push(" ") }
+        out.push(w)
+    }
+    out
+}
 
-pub fn wrap(text: str, w: i64, lines: u64) -> Vec<str> { bp.todo("text.wrap") }
+/// str.splitlines(): lines without their ends, at Python's line breaks.
+pub fn splitlines(s: view str) -> Vec<view str> {
+    let out: Vec<view str> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        let c = d.c
+        let end = i + d.len
+        if (c >= 0xa && c <= 0xd) || (c >= 0x1c && c <= 0x1e) || c == 0x85 || c == 0x2028 || c == 0x2029 {
+            let l: view str = s[from..i]
+            out.push(l)
+            if c == '\r' && end < s.len() && s.byte(end) == '\n' { end += 1 }
+            from = end
+        }
+        i = end
+    }
+    if from < s.len() {
+        let l: view str = s[from..]
+        out.push(l)
+    }
+    out
+}
 
-pub fn upper_first(s: str) -> str { bp.todo("text.upper_first") }
+/// A word, or a run of spaces: text[from..to], chars code points.
+@derive(Copy)
+priv struct Chunk {
+    from: u64
+    to: u64
+    chars: i64
+    space: bool
+}
 
-pub fn quote(word: str) -> str { bp.todo("text.quote") }
+/// Text as textwrap cuts it: tabs expanded (to 8 columns), each other ASCII whitespace a space.
+priv fn munged(text: str) -> str {
+    let out: str = ""
+    let col: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let d = std.text.decode_char(text, i)
+        match d.c {
+            '\t' => {
+                let n = 8 - col % 8
+                spaces(mut out, n)
+                col += n
+            },
+            '\n' | '\r' => {
+                out.push(" ")
+                col = 0
+            },
+            0xb | 0xc => {
+                out.push(" ")
+                col += 1
+            },
+            _ => {
+                out.push(text[i..i + d.len])
+                col += 1
+            },
+        }
+        i += d.len
+    }
+    out
+}
 
-pub fn shell_join(words: [str]) -> str { bp.todo("text.shell_join") }
+/// The words and runs of whitespace of a munged text, last first.
+priv fn chunks(text: str) -> Vec<Chunk> {
+    let out: Vec<Chunk> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let space = text.byte(i) == ' '
+        let from = i
+        let chars: i64 = 0
+        while i < text.len() && (text.byte(i) == ' ') == space {
+            i += std.text.decode_char(text, i).len
+            chars += 1
+        }
+        out.push(Chunk { from, to: i, chars, space })
+    }
+    out.reverse()
+    out
+}
 
-pub fn is_printable(c: u32) -> bool { bp.todo("text.is_printable") }
+priv fn blank(text: str, c: Chunk) -> bool { c.space || first(text[c.from..c.to]) == c.to - c.from }
 
-pub fn printable(s: str) -> bool { bp.todo("text.printable") }
+/// textwrap.wrap(text, width, break_on_hyphens=False): lines of at most width code points (code
+/// points, as Python counts them), long words broken.
+pub fn textwrap(text: str, width: u64) -> Vec<str> { textwrap_indent(text, width.to_i64(), "", "") }
+
+/// textwrap.wrap with initial_indent (first) and subsequent_indent (rest): each line starts with
+/// its indent, which counts toward width.
+pub fn textwrap_indent(text: str, width: i64, first: str, rest: str) -> Vec<str> {
+    let text = munged(text)
+    let left = chunks(text)
+    let lines: Vec<str> = []
+    while !left.is_empty() {
+        // the line's chunks stand together in text, so it is where they start and end
+        let cur: Vec<Chunk> = []
+        let cur_len: i64 = 0
+        let indent: view str = if lines.is_empty() { first } else { rest }
+        let room = width - len(indent).to_i64()
+        if !lines.is_empty() && blank(text, left[left.len() - 1]) { left.truncate(left.len() - 1) }
+        while !left.is_empty() && cur_len + left[left.len() - 1].chars <= room {
+            let c = left[left.len() - 1]
+            left.truncate(left.len() - 1)
+            cur_len += c.chars
+            cur.push(c)
+        }
+        if !left.is_empty() && left[left.len() - 1].chars > room {
+            let at = left.len() - 1
+            let c = left[at]
+            let some: i64 = if room < 1 { 1 } else { room - cur_len }
+            if some > 0 {
+                let n = std.num.min(some, c.chars)
+                let cut = c.from
+                for _ in 0..n { cut += std.text.decode_char(text, cut).len }
+                cur.push(Chunk { from: c.from, to: cut, chars: n, space: c.space })
+                left[at] = Chunk { from: cut, to: c.to, chars: c.chars - n, space: c.space }
+            } else if cur.is_empty() {
+                left.truncate(left.len() - 1)
+                cur.push(c)
+            }
+        }
+        if !cur.is_empty() && blank(text, cur[cur.len() - 1]) { cur.truncate(cur.len() - 1) }
+        if !cur.is_empty() {
+            let line: str = ""
+            line.push(indent)
+            line.push(text[cur[0].from..cur[cur.len() - 1].to])
+            lines.push(line)
+        }
+        if !left.is_empty() && left[left.len() - 1].chars == 0 { left.truncate(left.len() - 1) }
+    }
+    lines
+}
+
+/// Text in at most `lines` lines of w columns, the last ending in " …" when cut.
+pub fn wrap(text: str, w: i64, lines: u64) -> Vec<str> {
+    let out = textwrap(text, std.num.max(w, 1).to_u64())
+    if out.is_empty() { out.push("") }
+    if out.len() > lines {
+        let end = "${out[lines - 1]} …"
+        out.truncate(lines - 1)
+        out.push(fit(end, w))
+    }
+    out
+}
+
+/// Capitalize the first character (Python's `s[0].upper() + s[1:]`).
+pub fn upper_first(s: str) -> str {
+    if s.is_empty() { return "" }
+    let n = std.text.decode_char(s, 0).len
+    let out = bp.rs.upper(s[..n])
+    out.push(s[n..])
+    out
+}
+
+/// shlex.quote: a word sh reads back as itself.
+pub fn quote(word: str) -> str {
+    if word.is_empty() { return "''" }
+    for i in 0..word.len() {
+        let b = word.byte(i)
+        let safe = std.text.is_ascii_alnum(b) || b == '_' || b == '@' || b == '%' || (b >= '+' && b <= ':') || b == '='
+        if !safe { return "'${word.replace("'", "'\"'\"'")}'" }
+    }
+    word.clone()
+}
+
+/// shlex.join: the words as one sh command line.
+pub fn shell_join(words: [str]) -> str {
+    let out: str = ""
+    for i in 0..words.len() {
+        if i > 0 { out.push(" ") }
+        out.push(quote(words[i]))
+    }
+    out
+}
+
+/// Python's str.isprintable() of one character.
+pub fn is_printable(c: u32) -> bool {
+    if c < 0x7f { c >= 0x20 } else { !bp.width.within(bp.printable.NOT_PRINTABLE, c) }
+}
+
+/// Python's str.isprintable(): every character is ("" is too).
+pub fn printable(s: str) -> bool {
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        if !is_printable(d.c) { return false }
+        i += d.len
+    }
+    true
+}
