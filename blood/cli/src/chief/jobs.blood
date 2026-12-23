@@ -11,18 +11,130 @@ namespace cmd.chief.jobs
 
 pub const KEY: str = "chief_job"
 
-pub fn current(repo: bp.repo.Repo) -> Option<bp.json.Value> needs { bp.Sys } { bp.todo("chief.jobs.current") }
+pub fn current(repo: bp.repo.Repo) -> Option<bp.json.Value> needs { bp.Sys } {
+    if cmd.chief.gate.cleared() || cmd.persons.chief_here() {
+        return .Some(.Dict([
+            bp.json.of("of", .Str(cmd.chief.ROLE.clone())),
+            bp.json.of("at", .Str(bp.timeutil.iso_now())),
+        ]))
+    }
+    let cid = match cmd.coordinators.calling_coordinator(repo) {
+        .Some(c) => bp.json.s(c, "id").to_owned()
+        .None => return .None
+    }
+    let asks = cmd.chief.waits.read(repo, cid)
+    if asks.is_empty() { return .None }
+    let first = asks[0].clone()
+    .Some(.Dict([
+        bp.json.of("of", .Str(cid)),
+        bp.json.of("at", .Str(first.at.clone())),
+        bp.json.of("asked", .Str(first.line.clone())),
+    ]))
+}
 
-pub fn of(t: [bp.json.Field]) -> Option<Vec<bp.json.Field>> { bp.todo("chief.jobs.of") }
+pub fn of(t: [bp.json.Field]) -> Option<Vec<bp.json.Field>> {
+    if bp.json.at(t, KEY) is .Some(.Dict(job)) {
+        return .Some(job.clone())
+    }
+    if cmd.chief.word.is_chiefs(t) {
+        return .Some([bp.json.of("at", .Str(bp.json.s(t, "id").to_owned()))])
+    }
+    .None
+}
 
 pub fn tasks_of(tasks: [Vec<bp.json.Field>], job: [bp.json.Field]) -> Vec<Vec<bp.json.Field>> {
-    bp.todo("chief.jobs.tasks_of")
+    let out: Vec<Vec<bp.json.Field>> = []
+    for i in 0..tasks.len() {
+        if of(tasks[i]) is .Some(j) && same(job, j) {
+            out.push(tasks[i].clone())
+        }
+    }
+    out
 }
 
 pub fn closed(repo: bp.repo.Repo, t: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("chief.jobs.closed")
+    let job = of(t) ?? { return }
+    if !cmd.news.chief.started_here() { return }
+    let lock = try { bp.lock.lock(std.path.join(repo.dir, "chief-jobs.lock"))? } catch {
+        e => fail bp.io(e),
+    }
+    defer bp.lock.release(move lock)
+    let all = repo.tasks()?
+    let tasks: Vec<Vec<bp.json.Field>> = []
+    for i in 0..all.len() {
+        if bp.json.s(all[i], "id") == bp.json.s(t, "id") {
+            let copy: Vec<bp.json.Field> = []
+            for f in t { copy.push(f.clone()) }
+            tasks.push(copy)
+        } else {
+            tasks.push(all[i].clone())
+        }
+    }
+    let tasks = tasks_of(tasks, job)
+    let open = false
+    for o in tasks {
+        if !bp.task.is_closed(bp.json.s(o, "status")) { open = true }
+    }
+    if open || !first_told(repo, name(job))? { return }
+    cmd.news.chief.for_the_chief(repo, bp.json.s(t, "id"), cmd.news.kind.Kind.JobDone, done(job, tasks), [])?
 }
 
-pub fn same(a: [bp.json.Field], b: [bp.json.Field]) -> bool { bp.todo("chief.jobs.same") }
+pub fn same(a: [bp.json.Field], b: [bp.json.Field]) -> bool {
+    bp.json.s(a, "of") == bp.json.s(b, "of") && bp.json.s(a, "at") == bp.json.s(b, "at")
+}
 
-pub fn done(job: [bp.json.Field], tasks: [Vec<bp.json.Field>]) -> str { bp.todo("chief.jobs.done") }
+priv fn name(job: [bp.json.Field]) -> str {
+    "${bp.json.s(job, "of")} ${bp.json.s(job, "at")}"
+}
+
+priv fn first_told(repo: bp.repo.Repo, job: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let path = std.path.join(repo.dir, "chief-jobs.json")
+    let loaded: Option<Vec<bp.json.Field>> = match (try bp.json.read_obj(path)) {
+        .Ok(v) => v
+        .Err(_) => .None
+    }
+    let rec: Vec<bp.json.Field> = loaded ?? []
+    let existing: Vec<bp.json.Value> = match bp.json.at(rec, "told") {
+        .Some(.List(items)) => items.clone()
+        _ => []
+    }
+    for v in existing {
+        if v is .Str(s) && s == job { return false }
+    }
+    existing.push(.Str(job.clone()))
+    bp.json.set(mut rec, "told", .List(existing))
+    try { bp.json.write_obj(path, rec)? } catch { e => fail bp.io(e) }
+    true
+}
+
+pub fn done(job: [bp.json.Field], tasks: [Vec<bp.json.Field>]) -> str {
+    let each_items: Vec<str> = []
+    for i in 0..tasks.len() {
+        each_items.push("${bp.json.s(tasks[i], "id")} ${ended(tasks[i])}")
+    }
+    let each = std.text.join(each_items, ", ")
+    let of = bp.json.s(job, "of")
+    let asked = bp.json.s(job, "asked")
+    if of == cmd.chief.ROLE {
+        "The job you started is done: $each. Report it to the person"
+    } else if of.is_empty() {
+        "The work on your word is done: $each. Report it to the person"
+    } else if asked.is_empty() {
+        "The job you gave $of is done: $each. Report it to the person"
+    } else {
+        "The job you gave $of (\"$asked\") is done: $each. Report it to the person"
+    }
+}
+
+priv fn ended(t: [bp.json.Field]) -> str {
+    let status = bp.json.s(t, "status")
+    if status == "dropped" {
+        "dropped"
+    } else if bp.json.yes(t, "kept") {
+        "closed with its branch kept"
+    } else if bp.json.yes(t, "closed") {
+        "closed"
+    } else {
+        "accepted"
+    }
+}

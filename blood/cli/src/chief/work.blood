@@ -5,14 +5,93 @@
 /// its answer, or naming a task of an open or just-finished job.
 namespace cmd.chief.work
 
-pub fn is_chiefs(repo: bp.repo.Repo, about: str) -> bool needs { bp.Sys } { bp.todo("chief.work.is_chiefs") }
+const JUST_FINISHED: i64 = 3_600_000_000_000
 
-pub fn coordinator_holds(repo: bp.repo.Repo, cid: str) -> bool needs { bp.Sys } {
-    bp.todo("chief.work.coordinator_holds")
+pub fn is_chiefs(repo: bp.repo.Repo, about: str) -> bool needs { bp.Sys } {
+    match (try repo.task(about)) {
+        .Ok(t) => cmd.chief.jobs.of(t) is .Some(_)
+        .Err(_) => coordinator_holds(repo, about)
+    }
 }
 
-pub fn named(repo: bp.repo.Repo, text: str) -> Vec<str> needs { bp.Sys } { bp.todo("chief.work.named") }
+pub fn coordinator_holds(repo: bp.repo.Repo, cid: str) -> bool needs { bp.Sys } {
+    if cmd.chief.waits.waiting(repo, cid) { return true }
+    let tasks: Vec<Vec<bp.json.Field>> = match (try repo.tasks()) {
+        .Ok(v) => v
+        .Err(_) => []
+    }
+    for t in tasks {
+        if bp.task.is_closed(bp.json.s(t, "status")) { continue }
+        if cmd.chief.jobs.of(t) is .Some(j) && holds(t, j, cid) { return true }
+    }
+    false
+}
+
+priv fn holds(t: [bp.json.Field], job: [bp.json.Field], cid: str) -> bool {
+    bp.json.s(job, "of") == cid || bp.json.s(t, "coordinator") == cid
+}
+
+pub fn named(repo: bp.repo.Repo, text: str) -> Vec<str> needs { bp.Sys } {
+    let tasks: Vec<Vec<bp.json.Field>> = match (try repo.tasks()) {
+        .Ok(v) => v
+        .Err(_) => []
+    }
+    let words: Vec<str> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b < 128 && (std.text.is_ascii_alnum(b) || b == '-') {
+            i += 1
+            continue
+        }
+        words.push(text[from..i].clone())
+        i += std.text.decode_char(text, i).len
+        from = i
+    }
+    words.push(text[from..].clone())
+    let out: Vec<str> = []
+    for word in words {
+        let at: Option<u64> = .None
+        for k in 0..tasks.len() {
+            if bp.json.s(tasks[k], "id") == word {
+                at = .Some(k)
+                break
+            }
+        }
+        let .Some(k) = at else { continue }
+        let open = match cmd.chief.jobs.of(tasks[k]) {
+            .Some(job) => open_or_just_done(cmd.chief.jobs.tasks_of(tasks, job))
+            .None => false
+        }
+        if open && !out.contains(word) { out.push(word.clone()) }
+    }
+    out
+}
+
+priv fn open_or_just_done(job: [Vec<bp.json.Field>]) -> bool needs { bp.Sys } {
+    for t in job {
+        if !bp.task.is_closed(bp.json.s(t, "status")) { return true }
+    }
+    let last: Option<bp.timeutil.Stamp> = .None
+    for t in job {
+        if bp.task.stamp(t) is .Some(raw) {
+            if bp.timeutil.parse(raw) is .Some(at) {
+                match last {
+                    .Some(cur) => { if at.ns > cur.ns { last = .Some(at) } }
+                    .None => { last = .Some(at) }
+                }
+            }
+        }
+    }
+    match last {
+        .None => false
+        .Some(at) => bp.timeutil.now().ns - at.ns < JUST_FINISHED
+    }
+}
 
 pub fn refused(repo: bp.repo.Repo, cid: str, text: str) -> Option<str> needs { bp.Sys } {
-    bp.todo("chief.work.refused")
+    if cmd.chief.waits.waiting(repo, cid) || !named(repo, text).is_empty() { return .None }
+    .Some("not sent to the chief: it waits on no answer of $cid's, and this names no task of a job it gave; the person "
+        .concat("sees the rest in bullpen web's Inbox"))
 }

@@ -4,12 +4,78 @@
 /// puts it on, `chief hold --release` takes it off; the chief can't release itself.
 namespace cmd.chief.hold
 
-pub fn released() -> Option<bp.timeutil.Stamp> needs { bp.Sys } { bp.todo("chief.hold.released") }
+priv const HOLD: [cmd.args.Arg; 1] = [cmd.args.flag("--release", "let the chief act again")]
 
-pub fn on() -> Option<Vec<bp.json.Field>> needs { bp.Sys } { bp.todo("chief.hold.on") }
+priv fn path() -> str needs { bp.Sys } { std.path.join(cmd.chief.folder(), "hold.json") }
 
-pub fn put(by: str, why: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.hold.put") }
+priv fn released_path() -> str needs { bp.Sys } { std.path.join(cmd.chief.folder(), "released") }
 
-pub fn words(h: [bp.json.Field]) -> str needs { bp.Sys } { bp.todo("chief.hold.words") }
+pub fn released() -> Option<bp.timeutil.Stamp> needs { bp.Sys } {
+    let text = try { std.sys.Fs.read_text(released_path())? } catch {
+        _ => return .None
+    }
+    bp.timeutil.parse(bp.rs.trim(text))
+}
 
-pub fn cmd_hold(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.hold.cmd_hold") }
+pub fn on() -> Option<Vec<bp.json.Field>> needs { bp.Sys } {
+    match (try bp.json.read_obj(path())) {
+        .Ok(v) => v
+        .Err(_) => .None
+    }
+}
+
+pub fn put(by: str, why: str) needs { bp.Sys } fails { bp.Fail } {
+    try { std.sys.Fs.make_dir_all(cmd.chief.folder())? } catch { e => fail bp.io(e) }
+    let rec: Vec<bp.json.Field> = [
+        bp.json.Field { key: "since", value: .Str(bp.timeutil.iso_now()) },
+        bp.json.Field { key: "by", value: .Str(by.clone()) },
+        bp.json.Field { key: "why", value: .Str(why.clone()) },
+    ]
+    try { bp.json.write_obj(path(), rec)? } catch { e => fail bp.io(e) }
+}
+
+pub fn words(h: [bp.json.Field]) -> str needs { bp.Sys } {
+    let stamp = bp.json.s(h, "since")
+    let since: str = ""
+    let at: u64 = 0
+    let chars: u64 = 0
+    while at < stamp.len() {
+        let d = std.text.decode_char(stamp, at)
+        if chars >= 11 && chars < 16 { since.push_char(d.c) }
+        chars += 1
+        at += d.len
+    }
+    let by: str = if bp.json.s(h, "by") == "brake" {
+        "by its brake: ${bp.json.s(h, "why")}"
+    } else {
+        "by the person"
+    }
+    "the chief is on hold (since $since, $by); `bullpen chief hold --release` lets it act again, and that's the "
+        .concat("person's to do")
+}
+
+pub fn cmd_hold(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("chief hold", argv, HOLD)?
+    if !a.flag("--release") {
+        match on() {
+            .Some(h) => bp.println(words(h))
+            .None => {
+                put("person", "")?
+                bp.println("the chief is on hold: its acts are refused until `bullpen chief hold --release`")
+            }
+        }
+        return 0
+    }
+    if cmd.persons.chief_here() {
+        fail bp.said("not releasing the chief's hold: this is the chief's pane, and only the person lets it act again")
+    }
+    cmd.persons.check_anywhere("releasing the chief's hold", cmd.persons.SAY)?
+    if on() is .None {
+        bp.println("the chief isn't on hold")
+        return 0
+    }
+    try { std.sys.Fs.remove(path())? } catch { e => fail bp.io(e) }
+    try { std.sys.write_text(released_path(), bp.timeutil.iso_now_micro())? } catch { e => fail bp.io(e) }
+    bp.println("the chief may act again")
+    0
+}

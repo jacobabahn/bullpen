@@ -11,18 +11,114 @@ pub enum Asks {
     Rules(Vec<str>)
 }
 
-pub fn asks() -> Asks needs { bp.Sys } { bp.todo("chief.rules.asks") }
+pub const RULES: [str; 9] = bp.settings.CHIEF_ASKS
 
-pub fn of(v: Option<bp.json.Value>) -> Asks { bp.todo("chief.rules.of") }
+pub fn asks() -> Asks needs { bp.Sys } {
+    let cfg: Vec<bp.json.Field> = match (try bp.config.inherited_config()) {
+        .Ok(v) => v
+        .Err(_) => []
+    }
+    let v: Option<bp.json.Value> = match bp.json.at(cfg, "chief_asks") {
+        .Some(x) => .Some(x.to_owned())
+        .None => .None
+    }
+    of(v)
+}
 
-pub fn asking(asks: Asks, rule: Option<str>) -> Option<str> { bp.todo("chief.rules.asking") }
+pub fn of(v: Option<bp.json.Value>) -> Asks {
+    let names: Vec<str> = []
+    match v {
+        .Some(.List(a)) => {
+            for item in a {
+                if item is .Str(t) { names.push(t.clone()) } else { names.push("") }
+            }
+        }
+        .Some(.Str(one)) => {
+            for w in std.text.split(one, ",") { names.push(bp.rs.trim(w).to_owned()) }
+        }
+        _ => {
+            for r in RULES { names.push(r.clone()) }
+        }
+    }
+    for n in names {
+        if n == "all" { return Asks.All("all") }
+    }
+    for n in names {
+        let known = false
+        for r in RULES {
+            if r == n { known = true }
+        }
+        if n != "none" && !known {
+            return Asks.All("chief_asks names `$n`, which isn't a rule, so everything asks")
+        }
+    }
+    let kept: Vec<str> = []
+    for n in move names {
+        if n != "none" { kept.push(move n) }
+    }
+    Asks.Rules(kept)
+}
 
-pub fn accept(t: [bp.json.Field]) -> Option<str> { bp.todo("chief.rules.accept") }
+pub fn asking(asks: Asks, rule: Option<str>) -> Option<str> {
+    match asks {
+        .All(why) => .Some(why.clone())
+        .Rules(names) => {
+            if rule is .Some(r) && names.contains(r) { .Some(r.clone()) } else { .None }
+        }
+    }
+}
 
-pub fn close(t: [bp.json.Field], keep: bool) -> Option<str> { bp.todo("chief.rules.close") }
+pub fn accept(t: [bp.json.Field]) -> Option<str> {
+    if bp.task.keeps_branch(t) { return .Some("keep-branch") }
+    if bp.json.s(t, "status") != "ready" || bp.json.s(bp.json.obj(t, "gh"), "state") == "merged" {
+        return .None
+    }
+    let verdict = bp.json.s(bp.json.obj(t, "review"), "verdict")
+    let high = match bp.risk.stored(t) {
+        .Some((level, _)) => level == "high"
+        .None => false
+    }
+    if high {
+        .Some("accept-high")
+    } else if verdict == "changes" {
+        .Some("accept-open")
+    } else if verdict != "approved" {
+        .Some("accept-unreviewed")
+    } else {
+        .None
+    }
+}
 
-pub fn start(past_limit: bool, full: bool) -> Option<str> { bp.todo("chief.rules.start") }
+pub fn close(t: [bp.json.Field], keep: bool) -> Option<str> {
+    if keep || bp.task.keeps_branch(t) { .Some("keep-branch") } else { .None }
+}
 
-pub fn clear_limit() -> Option<str> { bp.todo("chief.rules.clear_limit") }
+pub fn start(past_limit: bool, full: bool) -> Option<str> {
+    if past_limit || full { .Some("force") } else { .None }
+}
 
-pub fn prompt(label: str) -> Option<str> { bp.todo("chief.rules.prompt") }
+pub fn clear_limit() -> Option<str> { .Some("clear-limit") }
+
+pub fn prompt(label: str) -> Option<str> {
+    let i: u64 = 0
+    while i < label.len() {
+        let d = std.text.decode_char(label, i)
+        if std.text.is_alphanumeric(d.c) { break }
+        i += d.len
+    }
+    let start = i
+    let j = start
+    while j < label.len() {
+        let d = std.text.decode_char(label, j)
+        if !std.text.is_alphanumeric(d.c) { break }
+        j += d.len
+    }
+    let word: str = label[start..j].clone()
+    let first = std.text.lower(word)
+    if first == "yes" || first == "allow" || first == "always" || first == "ok"
+        || first == "proceed" || first == "approve" {
+        .Some("prompt-runs")
+    } else {
+        .None
+    }
+}

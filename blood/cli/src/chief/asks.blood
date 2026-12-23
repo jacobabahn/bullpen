@@ -8,6 +8,19 @@
 /// meanwhile (its status, or the prompt an answer was for) is void: `yes` runs nothing.
 namespace cmd.chief.asks
 
+priv const ASKS: [cmd.args.Arg; 1] = [
+    cmd.args.flag("--json", "as JSON: every ask, waiting or answered, with `void` for one whose task changed"),
+]
+priv const YES: [cmd.args.Arg; 1] = [cmd.args.pos("ask", .One, "the ask, like A3")]
+priv const NO: [cmd.args.Arg; 2] = [
+    cmd.args.pos("ask", .One, "the ask, like A3"),
+    cmd.args.pos("why", .Any, "why not, for the chief"),
+]
+
+priv fn dir() -> str needs { bp.Sys } { std.path.join(cmd.chief.folder(), "asks") }
+
+priv fn path(id: str) -> str needs { bp.Sys } { std.path.join(dir(), "$id.json") }
+
 /// Record an ask of the act (as gate takes it) under this rule, why it asks: its ID.
 pub fn make(
     verb: str,
@@ -19,19 +32,342 @@ pub fn make(
     rule: str,
     why: str,
 ) -> str needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("chief.asks.make")
+    try { std.sys.Fs.make_dir_all(dir())? } catch { e => fail bp.io(e) }
+    let lock = try { bp.lock.lock(std.path.join(dir(), ".lock"))? } catch { e => fail bp.io(e) }
+    defer bp.lock.release(move lock)
+    let asks = all()
+    let max: i64 = 0
+    let any = false
+    for a in asks {
+        let n = bp.fleet.chief.ask_number(bp.json.s(a, "id"))
+        if !any || n > max {
+            max = n
+            any = true
+        }
+    }
+    let next = if any { max + 1 } else { 1 }
+    let id = "A$next"
+    let full: Vec<str> = []
+    for a in argv { full.push(a.clone()) }
+    if prompt is .Some(p) {
+        let has = false
+        for a in full {
+            if a.starts_with("--prompt") { has = true }
+        }
+        if !has {
+            full.push("--prompt")
+            full.push(p.clone())
+        }
+    }
+    let task_id: str = if task.is_empty() { "" } else { bp.json.s(task, "id").to_owned() }
+    let status: str = if task.is_empty() { "" } else { bp.json.s(task, "status").to_owned() }
+    let command_text = command(verb, full)
+    let rec: Vec<bp.json.Field> = [
+        bp.json.Field { key: "id", value: .Str(id.clone()) },
+        bp.json.Field { key: "made", value: .Str(bp.timeutil.iso_now()) },
+        bp.json.Field { key: "act", value: .Str(verb.clone()) },
+        bp.json.Field { key: "argv", value: bp.json.of_strs(full) },
+        bp.json.Field { key: "command", value: .Str(command_text) },
+        bp.json.Field { key: "repo", value: .Str(repo.name()) },
+        bp.json.Field { key: "folder", value: .Str(repo.root.clone()) },
+        bp.json.Field { key: "task", value: .Str(task_id) },
+        bp.json.Field { key: "coordinator", value: .Str(coordinator.clone()) },
+        bp.json.Field { key: "status", value: .Str(status) },
+        bp.json.Field { key: "rule", value: .Str(rule.clone()) },
+        bp.json.Field { key: "why", value: .Str(why.clone()) },
+        bp.json.Field { key: "answer", value: .Null },
+    ]
+    try { bp.json.write_obj(path(id), rec)? } catch { e => fail bp.io(e) }
+    id
 }
 
-pub fn all() -> Vec<Vec<bp.json.Field>> needs { bp.Sys } { bp.todo("chief.asks.all") }
+pub fn all() -> Vec<Vec<bp.json.Field>> needs { bp.Sys } { all_in(dir()) }
 
-pub fn all_in(dir: str) -> Vec<Vec<bp.json.Field>> needs { bp.Sys } { bp.todo("chief.asks.all_in") }
+pub fn all_in(dir: str) -> Vec<Vec<bp.json.Field>> needs { bp.Sys } {
+    let out: Vec<Vec<bp.json.Field>> = []
+    let files = match (try std.sys.Fs.list(dir)) {
+        .Ok(v) => v
+        .Err(_) => return out
+    }
+    for entry in files {
+        let p = std.path.join(dir, entry.name)
+        let got: Option<Vec<bp.json.Field>> = match (try bp.json.read_obj(p)) {
+            .Ok(v) => v
+            .Err(_) => .None
+        }
+        if got is .Some(a) {
+            out.push(a.clone())
+        }
+    }
+    out.sort_by { a, b =>
+        let na = bp.fleet.chief.ask_number(bp.json.s(a, "id"))
+        let nb = bp.fleet.chief.ask_number(bp.json.s(b, "id"))
+        na.cmp(nb)
+    }
+    out
+}
 
-pub fn command(verb: str, argv: [str]) -> str { bp.todo("chief.asks.command") }
+pub fn command(verb: str, argv: [str]) -> str {
+    let words: Vec<str> = []
+    for a in argv {
+        let need = a.is_empty()
+        if !need {
+            let at: u64 = 0
+            while at < a.len() {
+                let d = std.text.decode_char(a, at)
+                let c = d.c
+                if std.text.is_whitespace(c) || c == '\'' || c == '"' || c == '$' || c == '`' || c == '\\' {
+                    need = true
+                    break
+                }
+                at += d.len
+            }
+        }
+        if need {
+            let escaped = a.replace("'", "'\\''")
+            words.push("'$escaped'")
+        } else {
+            words.push(a.clone())
+        }
+    }
+    let joined = std.text.join(words, " ")
+    let full = "bullpen $verb $joined"
+    bp.rs.trim_end(full).to_owned()
+}
 
-pub fn void(a: [bp.json.Field]) -> Option<str> needs { bp.Sys } { bp.todo("chief.asks.void") }
+pub fn void(a: [bp.json.Field]) -> Option<str> needs { bp.Sys } {
+    let tid = bp.json.s(a, "task")
+    let cid = bp.json.s(a, "coordinator")
+    if tid.is_empty() && cid.is_empty() { return .None }
+    let folder = bp.json.s(a, "folder")
+    let joined = try bp.repo.Repo.new(folder)
+    let .Ok(repo) = joined else {
+        return .Some("$folder isn't a repository bullpen can read now")
+    }
+    if tid.is_empty() {
+        let asked = prompt_of(a) ?? { return .None }
+        let shown = cmd.answer.coordinator_prompt_now(repo, cid)
+        if shown is .Some(x) && x == asked { return .None }
+        return .Some("$cid isn't at the prompt the chief asked about any more")
+    }
+    let found = try repo.task(tid)
+    let .Ok(t) = found else { return .Some("$tid is gone") }
+    let was = bp.json.s(a, "status")
+    let is_now = bp.json.s(t, "status")
+    if was != is_now {
+        return .Some("$tid was $was when the chief asked, and is $is_now now")
+    }
+    let asked = prompt_of(a) ?? { return .None }
+    let shown = cmd.answer.prompt_now(t)
+    if shown is .Some(x) && x == asked { return .None }
+    .Some("$tid isn't at the prompt the chief asked about any more")
+}
 
-pub fn cmd_asks(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.asks.cmd_asks") }
+priv fn prompt_of(a: [bp.json.Field]) -> Option<view str> from { a } {
+    let items = match bp.json.list(a, "argv") {
+        .Some(v) => v
+        .None => return .None
+    }
+    let at: Option<u64> = .None
+    for i in 0..items.len() {
+        if items[i] is .Str(t) && t == "--prompt" {
+            at = .Some(i)
+            break
+        }
+    }
+    let .Some(i) = at else { return .None }
+    if i + 1 >= items.len() { return .None }
+    if items[i + 1] is .Str(t) { .Some(t) } else { .None }
+}
 
-pub fn cmd_yes(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.asks.cmd_yes") }
+priv fn one(id: str) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    let upper = std.text.upper(id)
+    let full = if upper.starts_with("A") { upper } else { "A$upper" }
+    match bp.json.read_obj(path(full))? {
+        .Some(a) => a
+        .None => fail bp.said("the chief has no ask $full: `bullpen chief asks` lists those that wait")
+    }
+}
 
-pub fn cmd_no(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.asks.cmd_no") }
+priv fn answered(mut a: Vec<bp.json.Field>, answer: str, said: str) needs { bp.Sys } fails { bp.Fail } {
+    bp.json.set(mut a, "answer", .Str(answer.clone()))
+    bp.json.set(mut a, "answered", .Str(bp.timeutil.iso_now()))
+    bp.json.set(mut a, "said", .Str(said.clone()))
+    let id = bp.json.s(a, "id").to_owned()
+    try { bp.json.write_obj(path(id), a)? } catch { e => fail bp.io(e) }
+}
+
+priv fn the_persons(doing: str) needs { bp.Sys } fails { bp.Fail } {
+    if cmd.persons.chief_here() {
+        fail bp.said("not $doing: this is the chief's pane, and its asks are the person's to answer")
+    }
+    cmd.persons.check_anywhere(doing, cmd.persons.SAY)?
+}
+
+priv fn entry(a: [bp.json.Field], outcome: str, said: str) -> Vec<bp.json.Field> {
+    let e: Vec<bp.json.Field> = []
+    for key in ["act", "repo", "task", "coordinator", "command", "why"] {
+        let v = bp.json.s(a, key)
+        if !v.is_empty() { bp.json.set(mut e, key, .Str(v.to_owned())) }
+    }
+    bp.json.set(mut e, "outcome", .Str(outcome.clone()))
+    if !said.is_empty() { bp.json.set(mut e, "said", .Str(said.clone())) }
+    let ask_value: bp.json.Value = match bp.json.at(a, "id") {
+        .Some(v) => v.to_owned()
+        .None => .Null
+    }
+    bp.json.set(mut e, "ask", move ask_value)
+    e
+}
+
+pub fn cmd_asks(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("chief asks", argv, ASKS)?
+    if a.flag("--json") {
+        let asks = all()
+        let out: Vec<bp.json.Value> = []
+        for ask in move asks {
+            let unanswer = bp.json.get(ask, "answer") is .None
+            let v: Option<str> = if unanswer { void(ask) } else { .None }
+            let void_value: bp.json.Value = match v {
+                .Some(t) => .Str(t)
+                .None => .Null
+            }
+            bp.json.set(mut ask, "void", move void_value)
+            out.push(.Dict(ask))
+        }
+        bp.println(bp.json.dumps(.List(out)))
+        return 0
+    }
+    let asks = all()
+    let waiting_count: u64 = 0
+    for ask in asks {
+        if bp.json.get(ask, "answer") is .None { waiting_count += 1 }
+    }
+    if waiting_count == 0 {
+        bp.println("no ask of the chief's waits")
+    }
+    for ask in asks {
+        if !(bp.json.get(ask, "answer") is .None) { continue }
+        let what = bp.fleet.chief.ask_what(ask)
+        let line = "${bp.json.s(ask, "id")}  $what  (${bp.json.s(ask, "rule")}): ${bp.json.s(ask, "command")}"
+        let full = line
+        if !bp.json.s(ask, "why").is_empty() {
+            full.push(" · why: ${bp.json.s(ask, "why")}")
+        }
+        if void(ask) is .Some(v) {
+            full.push(" · void: $v")
+        }
+        bp.println(full)
+    }
+    0
+}
+
+pub fn cmd_yes(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("chief yes", argv, YES)?
+    let ask = one(a.arg("ask") ?? "")?
+    let id = bp.json.s(ask, "id").to_owned()
+    the_persons("answering the chief's ask $id")?
+    if bp.json.at(ask, "answer") is .Some(.Str(answer)) {
+        fail bp.said("$id was answered already: $answer")
+    }
+    if void(ask) is .Some(why) {
+        answered(mut ask, "void", why)?
+        let e = entry(ask, "refused", "void: $why")
+        cmd.chief.log.add(move e)?
+        let what = bp.fleet.chief.ask_what(ask)
+        let line = "Your ask $id ($what) is void: $why. Nothing was done"
+        heard(ask, line)
+        fail bp.said("$id is void, so nothing was run: $why")
+    }
+    let args: Vec<str> = []
+    if bp.json.list(ask, "argv") is .Some(items) {
+        for v in items {
+            if v is .Str(t) { args.push(t.clone()) }
+        }
+    }
+    let outcome = run_as_person(bp.json.s(ask, "folder"), bp.json.s(ask, "act"), args)?
+    let ok = outcome.0
+    let said = outcome.1
+    answered(mut ask, "yes", said)?
+    let e = entry(ask, if ok { "done" } else { "failed" }, if ok { "" } else { said })
+    bp.json.set(mut e, "yes", .Bool(true))
+    cmd.chief.log.add(move e)?
+    let what = bp.fleet.chief.ask_what(ask)
+    let came: str = if ok {
+        "it's done"
+    } else {
+        "it failed: $said"
+    }
+    heard(ask, "The person said yes to $id: $what; $came")
+    if ok { 0 } else { 1 }
+}
+
+priv fn heard(ask: [bp.json.Field], line: str) needs { bp.Sys } {
+    match (try bp.repo.Repo.new(bp.json.s(ask, "folder"))) {
+        .Ok(repo) => cmd.chief.hear(repo, bp.json.s(ask, "id"), cmd.news.kind.Kind.AskAnswered, line)
+        .Err(e) => cmd.lines.eprintln("bullpen: the chief wasn't told ($e): $line")
+    }
+}
+
+priv fn run_as_person(folder: str, act: str, args: [str]) -> (bool, str) needs { bp.Sys } fails { bp.Fail } {
+    let proc: std.sys.Command = std.sys.command(bp.paths.self_bin())
+    std.sys.arg(mut proc, act)
+    for a in args { std.sys.arg(mut proc, a.clone()) }
+    std.sys.in_dir(mut proc, folder)
+    let entries = bp.child_env().entries_bytes()
+    let envp: Vec<str> = []
+    for i in 0..entries.len() {
+        let k = match (try entries[i].key.to_str()) {
+            .Ok(t) => t
+            .Err(_) => continue
+        }
+        let v = match (try entries[i].value.to_str()) {
+            .Ok(t) => t
+            .Err(_) => continue
+        }
+        if k != "REX_BLOCK" { envp.push("$k=$v") }
+    }
+    proc.env = .Some(envp)
+    let out = try { std.sys.Process.run_status(proc)? } catch { e => fail bp.io(e) }
+    bp.print(out.stdout)
+    cmd.lines.eprint(out.stderr)
+    let lines = bp.rs.lines(out.stderr)
+    let last: str = ""
+    let i = lines.len()
+    while i > 0 {
+        i -= 1
+        if !bp.rs.trim(lines[i]).is_empty() {
+            last = lines[i].to_owned()
+            break
+        }
+    }
+    let at: u64 = 0
+    while at + 9 <= last.len() && last[at..].starts_with("bullpen: ") { at += 9 }
+    let rest = last[at..].clone()
+    let said = bp.text.squash(rest)
+    (out.status is std.sys.Exit.Code { code: 0 }, said)
+}
+
+pub fn cmd_no(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("chief no", argv, NO)?
+    let ask = one(a.arg("ask") ?? "")?
+    let id = bp.json.s(ask, "id").to_owned()
+    the_persons("answering the chief's ask $id")?
+    if bp.json.at(ask, "answer") is .Some(.Str(answer)) {
+        fail bp.said("$id was answered already: $answer")
+    }
+    let why = bp.text.squash(std.text.join(a.args("why"), " "))
+    answered(mut ask, "no", why)?
+    let said: str = if why.is_empty() {
+        "the person said no"
+    } else {
+        "the person said no: $why"
+    }
+    let e = entry(ask, "refused", said)
+    cmd.chief.log.add(move e)?
+    let because: str = if why.is_empty() { "" } else { ": $why" }
+    let what = bp.fleet.chief.ask_what(ask)
+    heard(ask, "The person said no to $id ($what)$because")
+    bp.println("told the chief no to $id")
+    0
+}

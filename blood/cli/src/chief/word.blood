@@ -8,23 +8,46 @@
 /// chief.
 namespace cmd.chief.word
 
+const BY: str = "chief"
+
 pub fn column(kind: cmd.news.kind.Kind, chiefs: bool, text: str) -> cmd.news.kind.Chief {
     let column = if chiefs { kind.for_chiefs_work() } else { kind.for_chief() }
     column.of_line(text)
 }
 
-pub fn is_chiefs(t: [bp.json.Field]) -> bool { bp.todo("chief.word.is_chiefs") }
+pub fn is_chiefs(t: [bp.json.Field]) -> bool { bp.json.s(t, "by") == BY }
 
-pub fn mark(mut t: Vec<bp.json.Field>, move job: bp.json.Value) { bp.todo("chief.word.mark") }
+pub fn mark(mut t: Vec<bp.json.Field>, move job: bp.json.Value) {
+    bp.json.set(mut t, "by", .Str(BY.clone()))
+    bp.json.set(mut t, cmd.chief.jobs.KEY, move job)
+}
 
 pub fn mark_if_on_its_word(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>) needs { bp.Sys } {
-    bp.todo("chief.word.mark_if_on_its_word")
+    match cmd.chief.jobs.current(repo) {
+        .Some(job) => mark(mut t, move job)
+        .None => {}
+    }
 }
 
 pub fn mark_before_start(repo: bp.repo.Repo, tid: str) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("chief.word.mark_before_start")
+    let job = match cmd.chief.jobs.current(repo) {
+        .Some(job) => job
+        .None => return
+    }
+    let t = repo.task(tid)?
+    if !is_chiefs(t) {
+        mark(mut t, move job)
+        cmd.saves.save(repo, mut t)?
+    }
 }
 
 pub fn started(repo: bp.repo.Repo, t: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("chief.word.started")
+    if is_chiefs(t) && !cmd.chief.gate.cleared() {
+        let by: str = match cmd.coordinators.calling_coordinator(repo) {
+            .Some(c) => bp.json.s(c, "id").to_owned()
+            .None => "the person".clone()
+        }
+        let line = "${bp.json.s(t, "id")} started by $by, on the chief's word"
+        cmd.news.tell_coordinator(repo, t, cmd.news.kind.Kind.Started, line)?
+    }
 }

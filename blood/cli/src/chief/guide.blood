@@ -7,43 +7,77 @@
 /// news does, and the record then has the new one (`given`).
 namespace cmd.chief.guide
 
-pub fn text_for(agy: bool) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.guide.text_for") }
+priv fn read(name: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let path = std.path.join(bp.paths.prompts(), name)
+    let bytes = try { std.sys.Fs.read(path)? } catch {
+        e => fail bp.said("can't read the chief's guide, $path: ${bp.io_text(e)}")
+    }
+    try { std.text.from_utf8_slice(bytes)? } catch {
+        _ => fail bp.said("can't read the chief's guide, $path: stream did not contain valid UTF-8")
+    }
+}
 
-pub fn text() -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.guide.text") }
+pub fn text_for(agy: bool) -> str needs { bp.Sys } fails { bp.Fail } {
+    let body = read("chief.md")?
+    let text = body
+    if agy {
+        let more = read("chief-agy.md")?
+        let trimmed = bp.rs.trim_end(text).to_owned()
+        text = "$trimmed\n\n$more"
+    }
+    text.replace("{{bullpen}}", bp.paths.self_bin())
+        .replace("{{chief_burst}}", "${cmd.chief.gate.burst()}")
+        .replace("{{wait}}", cmd.chief.agy.wait_command())
+}
 
-pub fn cmd_guide(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.guide.cmd_guide") }
+pub fn text() -> str needs { bp.Sys } fails { bp.Fail } {
+    let rec = cmd.chief.record()
+    if bp.task.AgentKind.of(rec) is .Agy { text_for(true)? } else { text_for(false)? }
+}
 
-/// What a chief given an older guide is to hear of today's.
+pub fn cmd_guide(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let _ = cmd.args.Args.parse("chief guide", argv, [])?
+    bp.print(text()?)
+    0
+}
+
 pub struct Change {
     pub said: str
-    text: str
+    priv text: str
 }
 
 pub fn change() -> Option<Change> needs { bp.Sys } {
-    let had = bp.json.s(cmd.chief.record(), "guide").to_owned()
-    let text = text() ?? { return .None }
-    if had.is_empty() || cmd.guide.guide_hash(text) == had { return .None }
-    let old = cmd.guide.old_guide(had) ?? .None
-    let news = cmd.guide.guide_news(old, text) ?? { return .None }
-    let said = "${bp.marks.NEWS}${own(news.line)}"
-    for l in news.more { said.push("\n${own(l)}") }
-    .Some(Change { said, text })
-}
-
-/// A line about a coordinator's guide, about the chief's own.
-priv fn own(line: str) -> str {
-    let l = std.text.replace(line, "coordinator guide", "guide")
-    std.text.replace(l, "`bullpen guide`", "`bullpen chief guide`")
-}
-
-/// Note that the chief was given the changed guide.
-pub fn given(c: Change) needs { bp.Sys } {
-    let done = try note_given(c.text)
-    if done is .Err(_) { std.sys.Stdio.eprintln("bullpen: the chief's guide wasn't noted as given") }
-}
-
-priv fn note_given(text: str) needs { bp.Sys } fails { bp.Fail } {
     let rec = cmd.chief.record()
-    cmd.guide.give_guide(mut rec, text)?
-    cmd.chief.save(rec)?
+    let had = bp.json.s(rec, "guide").to_owned()
+    let text = try { text()? } catch {
+        _ => return .None
+    }
+    if had.is_empty() || cmd.guide.guide_hash(text) == had { return .None }
+    let old: Option<str> = match (try cmd.guide.old_guide(had)) {
+        .Ok(v) => v
+        .Err(_) => .None
+    }
+    let news = cmd.guide.guide_news(old, text) ?? { return .None }
+    let own_line = news.line.replace("coordinator guide", "guide")
+        .replace("`bullpen guide`", "`bullpen chief guide`")
+    let said: Vec<str> = ["${bp.marks.NEWS}$own_line"]
+    for l in news.more {
+        said.push(l.replace("coordinator guide", "guide")
+            .replace("`bullpen guide`", "`bullpen chief guide`"))
+    }
+    .Some(Change { said: std.text.join(said, "\n"), text })
+}
+
+pub fn given(change: Change) needs { bp.Sys } {
+    let rec = cmd.chief.record()
+    let noted = try {
+        cmd.guide.give_guide(mut rec, change.text)?
+        cmd.chief.save(rec)?
+        true
+    } catch {
+        _ => false
+    }
+    if !noted {
+        cmd.lines.eprintln("bullpen: the chief's guide wasn't noted as given")
+    }
 }
