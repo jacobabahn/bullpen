@@ -163,6 +163,8 @@ pub fn run(name: str, argv: Vec<str>) -> Option<u8> needs { bp.Threads } fails {
         "note" => .Some(cmd.triage.cmd_note(argv)?),
         "diff" => .Some(cmd.diff.cmd_diff(argv)?),
         "_worker_stop" => .Some(cmd.stop_hook.turn.cmd_worker_stop(argv)?),
+        "say" => .Some(cmd.say.cmd_say(argv)?),
+        "_suggestion" => .Some(cmd.suggestion.cmd_suggestion(argv)?),
         "chief" => .Some(cmd.chief.cmd_chief(argv)?),
         "news" => .Some(cmd.news.read.cmd_news(argv)?),
         "handoff" => .Some(cmd.handoff.cmd_handoff(argv)?),
