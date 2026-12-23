@@ -14,6 +14,13 @@
 /// hand here, with re's own rules: (?i)'s case folds, Unicode `\s`, `\d` and `\w`.
 namespace cmd.limit
 
+/// How a turn ends that may be at the limit; a blocked agent waits on the person.
+pub const LIMIT_STATES: [str; 3] = ["error", "idle", "done"]
+/// Seconds after the reset before continuing: Claude Code may do it itself.
+pub const LIMIT_GRACE: f64 = 120.0
+/// What a limited agent is told once the limit has reset.
+pub const LIMIT_CONTINUE: str = "The usage limit has reset. Carry on where you stopped."
+
 pub fn limit_file() -> str needs { bp.Sys } { bp.todo("limit.limit_file") }
 
 /// "resets 3:00 PM" for a stored reset time, "reset time unknown" for none.

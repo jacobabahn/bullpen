@@ -16,23 +16,381 @@ pub struct Event {
 }
 
 /// `_event BLOCK STATE [KIND] [MSG]` (the watcher).
-pub fn cmd_event(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("events.cmd_event") }
+pub fn cmd_event(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("_event", argv, [
+        cmd.args.pos("block", .One, ""),
+        cmd.args.pos("state", .One, ""),
+        cmd.args.pos("kind", .Maybe, ""),
+        cmd.args.pos("msg", .Maybe, ""),
+    ])?
+    event(Event {
+        block: (a.arg("block") ?? "").to_owned(),
+        state: (a.arg("state") ?? "").to_owned(),
+        kind: (a.arg("kind") ?? "").to_owned(),
+        msg: (a.arg("msg") ?? "").to_owned(),
+        shell_min: .None,
+    })?
+    0
+}
 
 /// A pane's agent changed state (lua/watch.lua, or `check --fix` for one it missed).
-pub fn event(ev: Event) needs { bp.Sys } fails { bp.Fail } { bp.todo("events.event") }
+pub fn event(ev: Event) needs { bp.Sys } fails { bp.Fail } {
+    if ev.state == "working" && cmd.acp.chief.its_pane(ev.block) { cmd.acp.chief.soon() }
+    let .Some((repo, role)) = bp.repo.lookup_block(.Some(ev.block.clone()))? else { return }
+    if role == "coordinator" {
+        coordinator_event(ev)?
+        return
+    }
+    if role == "board" { return }
+    if role.ends_with(" review") {
+        let t = repo.task(role_task(role))?
+        review_event(repo, mut t, ev)?
+        return
+    }
+    let t = repo.task(role)?
+    if bp.json.s(t, "block") != ev.block || bp.task.is_closed(bp.json.s(t, "status")) { return }
+    worker_event(repo, mut t, ev)?
+}
 
 /// What Rex said of a prompt, unless it only names its kind ("permission prompt").
-pub fn prompt_msg(kind: str, msg: str) -> str { bp.todo("events.prompt_msg") }
+pub fn prompt_msg(kind: str, msg: str) -> str {
+    let said = bp.text.strip(msg).to_owned()
+    let low = std.text.lower(said)
+    let named = std.text.lower(kind)
+    if low == named || low == "$named prompt" { "" } else { said }
+}
 
 /// The news that a task's agent is at a prompt, which needs the person: "BP-3 is at a
 /// permission prompt: Allow rm?", "BP-3's reviewer is at a prompt (question): ...".
-pub fn prompt_news(who: str, kind: str, msg: str) -> str { bp.todo("events.prompt_news") }
+pub fn prompt_news(who: str, kind: str, msg: str) -> str {
+    let at = if kind == "permission" { "a permission prompt" } else { "a prompt ($kind)" }
+    "$who is at $at${saying(msg)}"
+}
 
 /// The agent gave a sign of life: forget that it was quiet. True if it was.
-pub fn unstick(mut t: Vec<bp.json.Field>, who: str) -> bool { bp.todo("events.unstick") }
+pub fn unstick(mut t: Vec<bp.json.Field>, who: str) -> bool {
+    if bp.json.s(bp.json.obj(t, "stuck"), "who") != who { return false }
+    let _ = bp.json.remove(mut t, "stuck")
+    true
+}
 
 /// `_gone BLOCK` (the watcher).
-pub fn cmd_gone(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("events.cmd_gone") }
+pub fn cmd_gone(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("_gone", argv, [cmd.args.pos("block", .One, "")])?
+    gone((a.arg("block") ?? "").to_owned())?
+    0
+}
 
 /// A pane bullpen knows closed (lua/watch.lua, or `check --fix` for one it missed).
-pub fn gone(block: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("events.gone") }
+pub fn gone(block: str) needs { bp.Sys } fails { bp.Fail } {
+    if bp.json.s(bp.repo.block_entry(block), "role") == cmd.chief.ROLE {
+        cmd.news.chief_backstop.forget()?
+        bp.repo.unindex_block(block)?
+        return
+    }
+    let .Some((repo, role)) = bp.repo.lookup_block(.Some(block.clone()))? else { return }
+    bp.repo.unindex_block(block)?
+    if role == "coordinator" {
+        if cmd.coordinators.coordinator_at(repo, block, false) is .Some(c) {
+            cmd.coordinators.coordinator_gone(repo, c)
+        }
+        return
+    }
+    if role == "board" { return }
+    if role.ends_with(" review") {
+        let t = repo.task(role_task(role))?
+        reviewer_gone(repo, mut t, block)?
+        return
+    }
+    let t = repo.task(role)?
+    if bp.json.s(t, "block") != block { return }
+    bp.json.set(mut t, "block", .Null)
+    let status = bp.json.s(t, "status")
+    if !cmd.limit.limited(t, "worker") && (status == "working" || bp.task.is_waiting(status)) {
+        let id = bp.json.s(t, "id")
+        let line = "$id stopped before saying ready: `bullpen resume $id` continues it"
+        let _ = cmd.stops.stop(repo, mut t, "worker", "exited", "Agent exited before saying ready", [line], .Stopped)?
+        return
+    }
+    cmd.saves.save(repo, mut t)? // a limited one is resumed when the limit resets
+}
+
+/// The first word of a pane's role: the task's ID ("BP-3" of "BP-3 review").
+priv fn role_task(role: str) -> str {
+    let words = bp.text.split(role)
+    if words.is_empty() { "" } else { words[0].to_owned() }
+}
+
+/// A coordinator's pane: idle, it may have answered the chief; working, its chat goes to T3.
+priv fn coordinator_event(ev: Event) needs { bp.Sys } fails { bp.Fail } {
+    if ev.state == "idle" || ev.state == "done" {
+        for repo in bp.repo.repos_of(ev.block)? {
+            try { cmd.chief.waits.went_idle(repo, ev.block)? } catch {
+                e => cmd.lines.eprintln("bullpen: the coordinator's answer to the chief wasn't read: $e"),
+            }
+        }
+        return
+    }
+    if ev.state != "working" { return }
+    for repo in bp.repo.repos_of(ev.block)? {
+        if cmd.coordinators.coordinator_at(repo, ev.block, false) is .Some(c) {
+            cmd.acp.mirror.soon(repo, bp.json.s(c, "id"))
+        }
+    }
+}
+
+/// Is this one of the states an agent stops in at a usage limit?
+priv fn may_be_limit(state: str) -> bool {
+    for s in cmd.limit.LIMIT_STATES {
+        if s == state { return true }
+    }
+    false
+}
+
+/// What a message adds to a line: ": msg", or nothing.
+priv fn saying(msg: str) -> str { if msg.is_empty() { "" } else { ": $msg" } }
+
+priv fn worker_event(
+    repo: bp.repo.Repo,
+    mut t: Vec<bp.json.Field>,
+    ev: Event,
+) needs { bp.Sys } fails { bp.Fail } {
+    let state = ev.state
+    let msg = bp.text.strip(ev.msg).to_owned()
+    let key = "$state|$msg"
+    let woke = unstick(mut t, "worker")
+    if may_be_limit(state) {
+        if cmd.limit.limited(t, "worker") { return }
+        if cmd.limit.limit_hit(repo, mut t, "worker", ev.block, state, ev.msg)? { return }
+    }
+    let status = bp.json.s(t, "status").to_owned()
+    if state == "working" && status != "working" && cmd.host.Agent.of(t).compacting(msg)? {
+        if !bp.json.yes(t, "compacting") {
+            bp.json.set(mut t, "compacting", .Str(bp.timeutil.iso_now()))
+            bp.repo.mark_compacting(ev.block, true)?
+        }
+        cmd.saves.save(repo, mut t)?
+        return
+    }
+    let was_compacting = bp.json.yes(t, "compacting")
+    let _ = bp.json.remove(mut t, "compacting")
+    if was_compacting {
+        bp.repo.mark_compacting(ev.block, false)?
+        if (state == "done" || state == "idle") && status != "working" {
+            bp.json.set(mut t, "last", .Str(key))
+            cmd.saves.save(repo, mut t)?
+            return
+        }
+    }
+    if state == "working" {
+        works(repo, mut t, status, key)?
+        return
+    }
+    if bp.json.at(t, "last") is .Some(.Str(last)) && last == key {
+        if woke { cmd.saves.save(repo, mut t)? }
+        return
+    }
+    bp.json.set(mut t, "last", .Str(key))
+    let id = bp.json.s(t, "id").to_owned()
+    match state {
+        "blocked" => {
+            let kind = if ev.kind.is_empty() { "input" } else { ev.kind.clone() }
+            let said = prompt_msg(kind, msg)
+            let line = prompt_news(id, kind, said)
+            let why = "Needs you ($kind)${saying(said)}"
+            let _ = cmd.stops.stop(repo, mut t, "worker", "prompt", why, [line], .NeedsYou)?
+        },
+        "error" => {
+            let line = "$id's turn failed${saying(msg)}: read it with `bullpen peek $id`"
+            let _ = cmd.stops.stop(repo, mut t, "worker", "failed", "Failed${saying(msg)}", [line], .Failed)?
+        },
+        "done" | "idle" => turn_ended(repo, mut t, ev.shell_min)?,
+        _ => cmd.saves.save(repo, mut t)?,
+    }
+}
+
+/// The worker is in a turn (its status was `status`).
+priv fn works(
+    repo: bp.repo.Repo,
+    mut t: Vec<bp.json.Field>,
+    status: str,
+    key: str,
+) needs { bp.Sys } fails { bp.Fail } {
+    let id = bp.json.s(t, "id").to_owned()
+    let after_working = bp.json.s(t, "last").starts_with("working|")
+    if !after_working {
+        // a turn begins: an older turn record is a past turn's
+        bp.json.set(mut t, "turn_at", .Str(bp.timeutil.iso_now_micro()))
+    }
+    let _ = bp.json.remove(mut t, "job")
+    if bp.task.is_stopped(status) || cmd.limit.limit_over(mut t)? {
+        bp.task.set_status(mut t, "working", .None, .None)
+    } else if status == "ready" && !after_working {
+        bp.task.back_to_work(mut t) // it had ended its turn: this is a new one
+        let holds: str = ""
+        if bp.json.s(bp.json.obj(t, "review"), "verdict") == "approved" {
+            // an end of turn that changed no code makes it ready again
+            bp.json.set(mut t, "from_ready", .Bool(true))
+            holds = "; its approval holds if the code doesn't change"
+        }
+        let line = "$id is working again (was ready): it must run `ready` again$holds"
+        cmd.news.say(repo, t, .Working, line)?
+    } else if status == "finished" && !after_working {
+        bp.task.back_to_work(mut t)
+        let line = "$id is working again (was finished): it must run `finish` (or `ready`) again"
+        cmd.news.say(repo, t, .Working, line)?
+    }
+    let _ = bp.json.remove(mut t, "ok")
+    bp.json.set(mut t, "last", .Str(key.clone()))
+    cmd.saves.save(repo, mut t)?
+    if !after_working { cmd.acp.mirror.soon(repo, id) }
+}
+
+/// The worker ended its turn. shell_min, from `check`: its shell has run this long.
+priv fn turn_ended(
+    repo: bp.repo.Repo,
+    mut t: Vec<bp.json.Field>,
+    shell_min: Option<i64>,
+) needs { bp.Sys } fails { bp.Fail } {
+    if bp.json.s(t, "status") != "working" {
+        cmd.saves.save(repo, mut t)?
+        return
+    }
+    let turn = cmd.stop_hook.turn.this_turn(repo, t) // what its Stop hook said of this turn
+    let waited = bp.json.has(t, "job")
+    if shell_min.is_none() {
+        let jobs = if turn is .Some(r) { cmd.stop_hook.turn.jobs_phrase(r).is_some() } else { false }
+        if cmd.host.Agent.of(t).shell_running()? || (jobs && !waited) {
+            cmd.stop_hook.turn.wait_on_job(mut t, turn)
+            cmd.saves.save(repo, mut t)?
+            return
+        }
+    }
+    cmd.overlap.check(repo, t) // the end of a turn: its branch may share files with another's now
+    if ready_again(repo, mut t)? { return }
+    let line = cmd.stop_hook.turn.ended_line(
+        bp.json.s(t, "id"),
+        t,
+        turn,
+        shell_min,
+        waited && shell_min.is_none(),
+    )
+    let _ = bp.json.remove(mut t, "job")
+    let _ = cmd.stops.stop(repo, mut t, "worker", "ended", "Ended its turn without saying ready", [line], .Quiet)?
+}
+
+/// A ready task's worker took a turn and ended it without ready. If the code is as it
+/// was approved (committed, the same patch), it is ready again with its approval, and
+/// auto-accepts as a kept approval at `ready` does. True if so.
+priv fn ready_again(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let was_ready = bp.json.yes(t, "from_ready")
+    let _ = bp.json.remove(mut t, "from_ready")
+    if !was_ready || !worktree_clean(t)? { return false }
+    let base_ref = cmd.modes.task_base_ref(repo, t)?
+    let .Some(.Kept(kept)) = cmd.review.rebase_check(t, base_ref)? else { return false }
+    cmd.review.keep_approval(mut t, base_ref)?
+    cmd.become_ready.make_ready(repo, mut t, base_ref, .Again(kept))?
+    true
+}
+
+priv fn worktree_clean(t: [bp.json.Field]) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let wt = bp.json.s(t, "worktree")
+    if !bp.json.yes(t, "worktree") || !bp.files.is_dir(wt) { return false }
+    bp.text.strip(bp.proc.git(wt, ["status", "--porcelain"], false)?.stdout).is_empty()
+}
+
+/// A reviewer's status: its coordinator hears if it stops, the person if it's at a prompt.
+priv fn review_event(
+    repo: bp.repo.Repo,
+    mut t: Vec<bp.json.Field>,
+    ev: Event,
+) needs { bp.Sys } fails { bp.Fail } {
+    let status = bp.json.s(t, "status").to_owned()
+    if bp.json.s(bp.json.obj(t, "review"), "block") != ev.block { return }
+    if !(status == "review" || bp.task.is_waiting(status)) { return }
+    let state = ev.state
+    let msg = bp.text.strip(ev.msg).to_owned()
+    let stuck = bp.task.on_reviewer(t)
+    let woke = unstick(mut t, "reviewer")
+    if may_be_limit(state) {
+        if cmd.limit.limited(t, "reviewer") { return }
+        if cmd.limit.limit_hit(repo, mut t, "reviewer", ev.block, state, ev.msg)? { return }
+    }
+    let reviewer = cmd.agents.agent(t, "reviewer")
+    let compacting = bp.json.yes(bp.json.obj(t, "review"), "compacting")
+    if state == "working" && stuck && reviewer.compacting(msg)? {
+        if !compacting {
+            let r = bp.json.take_obj(mut t, "review") ?? []
+            bp.json.set(mut r, "compacting", .Str(bp.timeutil.iso_now()))
+            bp.json.set(mut t, "review", .Dict(r))
+            bp.repo.mark_compacting(ev.block, true)?
+        }
+        cmd.saves.save(repo, mut t)?
+        return
+    }
+    if bp.json.take_obj(mut t, "review") is .Some(o) {
+        let r = o.clone()
+        let _ = bp.json.remove(mut r, "compacting")
+        bp.json.set(mut t, "review", .Dict(r))
+    }
+    if compacting {
+        bp.repo.mark_compacting(ev.block, false)?
+        woke = true // save the task
+    }
+    let id = bp.json.s(t, "id").to_owned()
+    if state == "working" {
+        let back = cmd.limit.limit_over(mut t)?
+        let was_ok = bp.json.yes(t, "ok")
+        let _ = bp.json.remove(mut t, "ok")
+        if stuck || back { bp.task.set_status(mut t, "review", .None, .None) }
+        if stuck || woke || back || was_ok { cmd.saves.save(repo, mut t)? }
+        return
+    }
+    if state == "blocked" {
+        let kind = if ev.kind.is_empty() { "input" } else { ev.kind.clone() }
+        let said = prompt_msg(kind, msg)
+        let line = prompt_news("$id's reviewer", kind, said)
+        let why = "Reviewer needs you ($kind)${saying(said)}"
+        let _ = cmd.stops.stop(repo, mut t, "reviewer", "prompt", why, [line], .NeedsYou)?
+        return
+    }
+    if status == "review" && (state == "done" || state == "idle" || state == "error") {
+        if state != "error" && ev.shell_min.is_none() && reviewer.shell_running()? {
+            if woke { cmd.saves.save(repo, mut t)? }
+            return
+        }
+        let late = if ev.shell_min is .Some(m) {
+            " $m min ago, and a background shell of its own still runs"
+        } else {
+            ""
+        }
+        let then = "`bullpen go $id --review` shows it, `bullpen review $id` starts a new one"
+        let line = "$id's reviewer stopped without a verdict$late: $then"
+        let why = "Reviewer stopped without a verdict"
+        let _ = cmd.stops.stop(repo, mut t, "reviewer", "ended", why, [line], .Quiet)?
+        return
+    }
+    if woke { cmd.saves.save(repo, mut t)? }
+}
+
+/// The reviewer's pane closed.
+priv fn reviewer_gone(
+    repo: bp.repo.Repo,
+    mut t: Vec<bp.json.Field>,
+    block: str,
+) needs { bp.Sys } fails { bp.Fail } {
+    if bp.json.s(bp.json.obj(t, "review"), "block") != block { return }
+    let .Some(o) = bp.json.take_obj(mut t, "review") else { return }
+    let r = o.clone()
+    bp.json.set(mut r, "block", .Null)
+    let verdict = bp.json.yes(r, "verdict")
+    bp.json.set(mut t, "review", .Dict(r))
+    // a limited one is started again when the limit resets
+    if !cmd.limit.limited(t, "reviewer") && bp.task.whose_turn(t) == .Some("reviewer") && !verdict {
+        let id = bp.json.s(t, "id")
+        let line = "$id's reviewer exited without a verdict: `bullpen review $id` starts a new one"
+        let why = "Reviewer exited without a verdict"
+        let _ = cmd.stops.stop(repo, mut t, "reviewer", "exited", why, [line], .Stopped)?
+    }
+    cmd.saves.save(repo, mut t)?
+}

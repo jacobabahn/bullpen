@@ -38,7 +38,7 @@ pub fn jobs_phrase(rec: [bp.json.Field]) -> Option<str> { bp.todo("stop_hook.tur
 
 /// Start waiting on its job: the task's `job`, from the record (else unnamed, when only
 /// the screen says a shell runs). A wait already begun keeps its start.
-pub fn wait_on_job(mut t: Vec<bp.json.Field>, rec: Option<[bp.json.Field]>) needs { bp.Sys } {
+pub fn wait_on_job(mut t: Vec<bp.json.Field>, rec: Option<Vec<bp.json.Field>>) needs { bp.Sys } {
     bp.todo("stop_hook.turn.wait_on_job")
 }
 
@@ -60,7 +60,7 @@ pub fn question(said: str) -> Option<str> { bp.todo("stop_hook.turn.question") }
 pub fn ended_line(
     id: str,
     t: [bp.json.Field],
-    rec: Option<[bp.json.Field]>,
+    rec: Option<Vec<bp.json.Field>>,
     shell_min: Option<i64>,
     job_gone: bool,
 ) -> str {
