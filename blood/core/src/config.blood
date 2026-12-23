@@ -71,15 +71,16 @@ pub fn over(move inherited: Vec<bp.json.Field>, move own: Vec<bp.json.Field>) ->
     cfg
 }
 
-/// Where a setting's value comes from: "repo", "global" or "default".
-pub fn config_source(repo: bp.repo.Repo, key: str) -> str needs { bp.Sys } fails { bp.Fail } {
+/// Where a setting's value comes from: "repo", "global" (`global` is what read_global gave) or
+/// "default".
+pub fn config_source(repo: bp.repo.Repo, global: [bp.json.Field], key: str) -> str {
     if bp.settings.is_repo_only(key) {
         // always written down: it is the repo's own once it isn't the default
-        let differs = bp.json.cloned(repo.cfg, key) != bp.json.cloned(bp.settings.defaults(), key)
+        let differs = bp.json.cloned(repo.cfg, key) != bp.settings.default_of(key)
         return if repo.own.contains(key) && differs { "repo" } else { "default" }
     }
     if repo.own.contains(key) { return "repo" }
-    if bp.json.has(read_global()?, key) { "global" } else { "default" }
+    if bp.json.has(global, key) { "global" } else { "default" }
 }
 
 /// A repo's task files (tasks/*.json, as pathlib's glob finds them: dot-files too), sorted.

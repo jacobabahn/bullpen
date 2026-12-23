@@ -138,7 +138,7 @@ test "an old repo is migrated as Python migrates it" {
         for (id, _, after) in TASKS { assert std.sys.Fs.read_text("$dir/tasks/$id.json")? == after }
         for (key, from) in [("merge", "repo"), ("max_running", "global"), ("prefix", "repo"), ("review", "default"),
             ("base", "default")] {
-            assert config_source(repo, key)? == from
+            assert config_source(repo, read_global()?, key) == from
         }
         let ids: str = ""
         for t in repo.tasks()? { ids.push("${bp.json.s(t, "id")} ") }
@@ -201,13 +201,13 @@ test "a repo writes only its own settings" {
   "layered": true
 }
 "#
-        assert config_source(repo, "merge")? == "repo"
+        assert config_source(repo, read_global()?, "merge") == "repo"
         repo.unset("merge")?
         assert repo.cfg_str("merge") == "squash" // the global one again
-        assert config_source(repo, "merge")? == "global"
-        assert config_source(repo, "prefix")? == "default" // written down, but the default
+        assert config_source(repo, read_global()?, "merge") == "global"
+        assert config_source(repo, read_global()?, "prefix") == "default" // written down, but the default
         repo.set("prefix", .Str("QQ"))
-        assert config_source(repo, "prefix")? == "repo"
+        assert config_source(repo, read_global()?, "prefix") == "repo"
     }
 }
 

@@ -429,6 +429,14 @@ pub fn defaults() -> Vec<bp.json.Field> {
     out
 }
 
+/// A setting's default; null when there's no such setting.
+pub fn default_of(key: str) -> bp.json.Value {
+    for i in 0..SETTINGS.len() {
+        if SETTINGS[i].name == key { return Val.to_value(SETTINGS[i].default) }
+    }
+    .Null
+}
+
 /// Does the setting belong to one repository (its repo_only), so the global config.json can't
 /// hold it?
 pub fn is_repo_only(key: str) -> bool {

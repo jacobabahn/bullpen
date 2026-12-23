@@ -348,13 +348,13 @@ priv struct Settings {
 
 priv fn settings_of(repo: Option<bp.repo.Repo>) -> Settings needs { bp.Sys } fails { bp.Fail } {
     let sources: Vec<(str, str)> = []
+    let global = bp.config.read_global()?
     if repo is .Some(r) {
         for f in r.cfg {
-            if !bp.settings.is_internal(f.key) { sources.push((f.key.clone(), bp.config.config_source(r, f.key)?)) }
+            if !bp.settings.is_internal(f.key) { sources.push((f.key.clone(), bp.config.config_source(r, global, f.key))) }
         }
         return Settings { cfg: r.cfg.clone(), sources }
     }
-    let global = bp.config.read_global()?
     let cfg = bp.config.inherited_config()?
     cfg.retain { f => !bp.settings.is_repo_only(f.key) }
     for f in cfg { sources.push((f.key.clone(), if bp.json.has(global, f.key) { "global" } else { "default" })) }
