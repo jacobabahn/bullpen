@@ -148,6 +148,7 @@ pub fn run(name: str, argv: Vec<str>) -> Option<u8> needs { bp.Threads } fails {
         "doctor" => .Some(cmd.doctor.cmd_doctor(argv)?),
         "config" => .Some(cmd.config.cmd_config(argv)?),
         "tour" => .Some(cmd.stepper.cmd_tour(argv)?),
+        "completions" => .Some(cmd.completions.cmd_completions(argv)?),
         "later" => .Some(cmd.backlog.cmd_later(argv)?),
         "issues" => .Some(cmd.issues.cmd_issues(argv)?),
         "issue" => .Some(cmd.issues.r#view.cmd_issue(argv)?),
