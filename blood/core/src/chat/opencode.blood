@@ -14,32 +14,504 @@
 /// `turn_began` is when the turn running now began: its first message after the last `idle`.
 namespace bp.chat.opencode
 
-pub fn db() -> str needs { bp.Sys } { bp.todo("chat.opencode.db") }
+const PART_BITS: u32 = 16
+const PART_MASK: u64 = 0xffff
+/// How long a reader waits for a writer (rusqlite's busy_timeout).
+const BUSY_MS: u64 = 500
 
-pub fn is_id(chat: str) -> bool { bp.todo("chat.opencode.is_id") }
+pub fn db() -> str needs { bp.Sys } { std.path.join(bp.paths.state(), "opencode/opencode.db") }
 
-pub fn session_path(db: str, session: str) -> str { bp.todo("chat.opencode.session_path") }
+pub fn is_id(chat: str) -> bool {
+    if !chat.starts_with("ses") { return false }
+    for i in 0..chat.len() {
+        let c = chat.byte(i)
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') { return false }
+    }
+    true
+}
+
+pub fn session_path(db: str, session: str) -> str { "$db/$session" }
 
 /// (the database, the session ID) a session's path names; None for any other path.
-pub fn session_of(path: str) -> Option<(str, str)> { bp.todo("chat.opencode.session_of") }
+pub fn session_of(path: str) -> Option<(str, str)> {
+    let at = path.rfind("/") ?? { return .None }
+    let db = path[..at]
+    let session = path[at + 1..]
+    let name = db[try { db.rfind("/")? + 1 } catch { _ => 0u64 }..]
+    if name.len() > 3 && name.ends_with(".db") && is_id(session) { .Some(("$db", "$session")) } else { .None }
+}
 
-pub fn find(db: str, chat: str) -> (str, bp.chat.Source) needs { bp.Sys } fails { bp.chat.Unfound } { bp.todo("chat.opencode.find") }
+pub fn find(db: str, chat: str) -> (str, bp.chat.Source) needs { bp.Sys } fails { bp.chat.Unfound } {
+    if !is_id(chat) || !bp.files.is_file(db) { fail bp.chat.Unfound.Nothing }
+    let rows = try { ask(db, "SELECT 1 FROM session_v2 WHERE id = ?1", [.text(chat)])? } catch {
+        _ => fail bp.chat.Unfound.Nothing,
+    }
+    if rows.is_empty() { fail bp.chat.Unfound.Nothing }
+    (session_path(db, chat), .Recorded)
+}
 
-pub fn stamp(ms: i64) -> str { bp.todo("chat.opencode.stamp") }
+/// The database, to read. OpenCode writes it meanwhile (WAL): a moment when it is locked is waited
+/// out, here and in each query.
+pub fn open(db: str) -> bsqlite.Database needs { bp.Sys } fails { bsqlite.Error } {
+    let until = std.sys.Clock.now() + BUSY_MS * 1_000_000
+    loop {
+        match (try bsqlite.Database.open(db)) {
+            .Ok(c) => {
+                bsqlite.Database.set_busy_timeout(mut c, std.time.millis(BUSY_MS.to_i64()))
+                return c
+            },
+            .Err(e) => if e != .Busy || std.sys.Clock.now() >= until { fail e },
+        }
+        std.time.sleep(std.time.millis(2))
+    }
+}
 
-pub fn read_from(path: str, from_: u64) -> (Vec<str>, u64) needs { bp.Sys } fails { std.sys.IoError } { bp.todo("chat.opencode.read_from") }
+/// One query of the database db.
+pub fn ask(db: str, sql: str, params: [bsqlite.OwnedVal]) -> bsqlite.RowSet needs { bp.Sys } fails { bsqlite.Error } {
+    let c = open(db)?
+    defer bsqlite.Database.close(move c)
+    c.query_params(sql, params)?
+}
 
-pub fn read_lines(path: str, from_: u64) -> (Vec<(str, u64)>, u64) needs { bp.Sys } fails { std.sys.IoError } { bp.todo("chat.opencode.read_lines") }
+/// A row's column as text (rusqlite's get::<String>): one of another kind fails.
+pub fn text_in(rows: bsqlite.RowSet, row: u64, column: u64) -> str fails { bsqlite.Error } {
+    if rows.cell(row, column) is .Some(v) && v is .Text(b) { return std.text.from_utf8(b) ?? { fail .Mismatch } }
+    fail .Mismatch
+}
 
-pub fn records(r: [bp.json.Field]) -> Vec<bp.chat.records.Record> { bp.todo("chat.opencode.records") }
+/// A row's column as a whole number (rusqlite's get::<i64>).
+pub fn int_in(rows: bsqlite.RowSet, row: u64, column: u64) -> i64 fails { bsqlite.Error } {
+    if rows.cell(row, column) is .Some(v) && v is .Int(n) { return n }
+    fail .Mismatch
+}
 
-pub fn call(p: bp.json.Value, uuid: str, at: str, message: str, cwd: str) -> bp.chat.records.Call { bp.todo("chat.opencode.call") }
+/// A row's column of JSON; null when it doesn't parse.
+pub fn json_in(rows: bsqlite.RowSet, row: u64, column: u64) -> bp.json.Value fails { bsqlite.Error } {
+    if rows.cell(row, column) is .Some(v) && v is .Text(b) { return bp.json.parse(b) ?? .Null }
+    fail .Mismatch
+}
 
-pub fn questions(v: Option<view bp.json.Value>) -> bp.json.Value { bp.todo("chat.opencode.questions") }
+/// The moment ms after 1970, as `to_rfc3339_opts(Millis, true)` writes it; "" for one past what
+/// chrono can hold.
+pub fn stamp(ms: i64) -> str {
+    if ms > 8_210_266_876_799_999 || ms < -8_334_601_228_800_000 { return "" }
+    let day = floor_div(ms, 86_400_000)
+    let left = ms - day * 86_400_000
+    // days to a civil date, in eras of 400 years from 0000-03-01
+    let z = day + 719_468
+    let era = floor_div(z, 146_097)
+    let doe = z - era * 146_097
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    let y = yoe + era * 400 + (if m <= 2 { 1 } else { 0 })
+    let out: str = ""
+    if y < 0 { out.push("-") } else if y > 9999 { out.push("+") }
+    pad(mut out, if y < 0 { -y } else { y }, 4)
+    out.push("-")
+    pad(mut out, m, 2)
+    out.push("-")
+    pad(mut out, d, 2)
+    out.push("T")
+    pad(mut out, left / 3_600_000, 2)
+    out.push(":")
+    pad(mut out, left / 60_000 % 60, 2)
+    out.push(":")
+    pad(mut out, left / 1000 % 60, 2)
+    out.push(".")
+    pad(mut out, left % 1000, 3)
+    out.push("Z")
+    out
+}
 
-pub fn written(path: str) -> Option<std.time.Timestamp> needs { bp.Sys } { bp.todo("chat.opencode.written") }
+priv fn floor_div(a: i64, b: i64) -> i64 { if a < 0 { -((b - 1 - a) / b) } else { a / b } }
 
-pub fn turn_began(path: str) -> Option<str> needs { bp.Sys } { bp.todo("chat.opencode.turn_began") }
+priv fn pad(mut out: str, n: i64, w: u64) {
+    let s = "$n"
+    for _ in s.len()..std.num.max(w, s.len()) { out.push("0") }
+    out.push(s)
+}
+
+struct Message {
+    id: str
+    kind: str
+    seq: u64
+    at: i64
+    data: bp.json.Value
+}
+
+priv fn messages(mut c: bsqlite.Database, session: str, from: u64) -> Vec<Message> needs { bp.Sys } fails { bsqlite.Error } {
+    let rows = c.query_params(
+        "SELECT id, type, seq, time_created, data FROM session_message WHERE session_id = ?1 AND seq >= ?2 ORDER BY seq",
+        [.text(session), .Int(from.to_i64())],
+    )?
+    let out: Vec<Message> = Vec.with_capacity(rows.len())
+    for i in 0..rows.len() {
+        out.push(Message {
+            id: text_in(rows, i, 0)?,
+            kind: text_in(rows, i, 1)?,
+            seq: std.num.max(int_in(rows, i, 2)?, 0).to_u64(),
+            at: int_in(rows, i, 3)?,
+            data: json_in(rows, i, 4)?,
+        })
+    }
+    out
+}
+
+struct Part {
+    ordinal: u64
+    at: i64
+    data: bp.json.Value
+}
+
+priv fn parts(mut c: bsqlite.Database, message: str, from: u64) -> Vec<Part> needs { bp.Sys } fails { bsqlite.Error } {
+    let rows = c.query_params(
+        "SELECT ordinal, time_created, data FROM session_part WHERE message_id = ?1 AND ordinal >= ?2 ORDER BY ordinal",
+        [.text(message), .Int(from.to_i64())],
+    )?
+    let out: Vec<Part> = Vec.with_capacity(rows.len())
+    for i in 0..rows.len() {
+        out.push(Part {
+            ordinal: std.num.max(int_in(rows, i, 0)?, 0).to_u64(),
+            at: int_in(rows, i, 1)?,
+            data: json_in(rows, i, 2)?,
+        })
+    }
+    out
+}
+
+pub fn directory(mut c: bsqlite.Database, session: str) -> str needs { bp.Sys } {
+    let rows = c.query_params("SELECT directory FROM session_v2 WHERE id = ?1", [.text(session)]) ?? { return "" }
+    text_in(rows, 0, 0) ?? ""
+}
+
+priv fn offset(seq: u64, from: u64, past: u64) -> u64 {
+    (seq << (2 * PART_BITS)) | ((from & PART_MASK) << PART_BITS) | (past & PART_MASK)
+}
+
+pub fn read_from(path: str, from_: u64) -> (Vec<str>, u64) needs { bp.Sys } fails { std.sys.IoError } {
+    let (lines, end) = read_lines(path, from_)?
+    let out: Vec<str> = Vec.with_capacity(lines.len())
+    for (line, _) in move lines { out.push(line) }
+    (out, end)
+}
+
+/// The session's lines from an offset, each with the offset past it, and the offset to read on from.
+pub fn read_lines(path: str, from_: u64) -> (Vec<(str, u64)>, u64) needs { bp.Sys } fails { std.sys.IoError } {
+    let (db, session) = session_of(path) ?? { fail std.sys.io(.Invalid, path) }
+    try { lines_of(db, session, from_)? } catch { _ => fail std.sys.io_of(std.os.EIO, path) }
+}
+
+priv fn lines_of(db: str, session: str, from: u64) -> (Vec<(str, u64)>, u64) needs { bp.Sys } fails { bsqlite.Error } {
+    let c = open(db)?
+    defer bsqlite.Database.close(move c)
+    let seq0 = from >> (2 * PART_BITS)
+    let part0 = (from >> PART_BITS) & PART_MASK
+    let past0 = from & PART_MASK
+    let all = messages(mut c, session, seq0)?
+    let cwd = directory(mut c, session)
+    let lines: Vec<(str, u64)> = []
+    let next = from
+    for k in 0..all.len() {
+        let m: view Message = all[k]
+        let (start, past): (u64, u64) = if m.seq == seq0 { (part0, past0) } else { (0, 0) }
+        if m.kind != "assistant" {
+            next = offset(m.seq + 1, 0, 0)
+            if start == 0 { lines.push((row(m), next)) }
+            continue
+        }
+        let done = number(bp.json.at(bp.json.obj(bp.json.as_obj(m.data) ?? [], "time"), "completed")) || k + 1 < all.len()
+        let ps = parts(mut c, m.id, start)?
+        let running: Option<u64> = .None
+        let upto = std.num.max(past, start)
+        for j in 0..ps.len() {
+            let p: view Part = ps[j]
+            let tool = bp.json.str_at(p.data, "type") == "tool"
+            let settled = done || (if tool { ended(bp.json.s(bp.json.obj(bp.json.as_obj(p.data) ?? [], "state"), "status")) } else { j + 1 < ps.len() })
+            if !tool && !settled { return (lines, offset(m.seq, running ?? p.ordinal, p.ordinal)) }
+            if !settled && running is .None { running = .Some(p.ordinal) }
+            upto = std.num.max(upto, p.ordinal + 1)
+            if tool || p.ordinal >= past {
+                let end = std.num.max(offset(m.seq, running ?? upto, upto), from)
+                lines.push((part(m, p, settled, cwd), end))
+            }
+        }
+        if !done { return (lines, offset(m.seq, running ?? upto, upto)) }
+        next = offset(m.seq + 1, 0, 0)
+    }
+    (lines, next)
+}
+
+/// A tool call that is over has one of these.
+priv fn ended(status: str) -> bool { status == "completed" || status == "error" }
+
+priv fn number(v: Option<view bp.json.Value>) -> bool {
+    if v is .Some(n) { n is .Int(_) || n is .Float(_) } else { false }
+}
+
+/// `{"type": "opencode", "row": …, "id": …, "at": …, "data": …}` on one line.
+priv fn row(m: Message) -> str {
+    let out: str = "{\"type\":\"opencode\",\"row\":"
+    bp.json.push_compact(mut out, .Str(m.kind.clone()))
+    out.push(",\"id\":")
+    bp.json.push_compact(mut out, .Str(m.id.clone()))
+    out.push(",\"at\":\"${stamp(m.at)}\",\"data\":")
+    bp.json.push_compact(mut out, m.data)
+    out.push("}")
+    out
+}
+
+priv fn part(m: Message, p: Part, settled: bool, cwd: str) -> str {
+    let out: str = "{\"type\":\"opencode\",\"row\":\"part\",\"id\":"
+    bp.json.push_compact(mut out, .Str("${m.id}.${p.ordinal}"))
+    out.push(",\"message\":")
+    bp.json.push_compact(mut out, .Str(m.id.clone()))
+    out.push(",\"at\":\"${stamp(p.at)}\",\"settled\":$settled,\"cwd\":")
+    bp.json.push_compact(mut out, bp.json.text(cwd))
+    out.push(",\"data\":")
+    bp.json.push_compact(mut out, p.data)
+    out.push("}")
+    out
+}
+
+pub fn records(r: [bp.json.Field]) -> Vec<bp.chat.records.Record> {
+    let uuid = bp.json.s(r, "id").to_owned()
+    let at = bp.json.s(r, "at").to_owned()
+    let data: bp.json.Value = .Null
+    let data: view bp.json.Value = bp.json.at(r, "data") ?? data
+    match bp.json.s(r, "row") {
+        "user" => user(bp.json.str_at(data, "text"), uuid, at),
+        "synthetic" => news(data, uuid, at),
+        "idle" => idle(data, uuid, at),
+        "part" => part_records(r, data, uuid, at),
+        _ => [],
+    }
+}
+
+priv fn user(text: str, move uuid: str, move at: str) -> Vec<bp.chat.records.Record> {
+    let end = text.len()
+    if text.starts_with("You are the bullpen coordinator for ") || text.starts_with(bp.chat.agy.CHIEF_OPENS) {
+        end = text.find(bp.chat.agy.GUIDE_FOLLOWS) ?? end
+    }
+    let text = text[..end]
+    if bp.rs.trim(text).is_empty() || text.starts_with(bp.marks.NO_WAIT) { return [] }
+    [.Typed { uuid, at, text: "$text" }]
+}
+
+priv fn news(data: bp.json.Value, move uuid: str, move at: str) -> Vec<bp.chat.records.Record> {
+    if bp.json.s(bp.json.obj(bp.json.as_obj(data) ?? [], "metadata"), "source") != "shell" { return [] }
+    let text = bp.json.str_at(data, "text")
+    let from = try { text.find(">\n")? + 2 } catch { _ => 0u64 }
+    let body = text[from..]
+    let body = body[..body.rfind("</background-result>") ?? body.len()]
+    if !bp.rs.trim_start(body).starts_with(bp.marks.NEWS) { return [] }
+    let printed: str = "<event>"
+    let trimmed = bp.rs.trim_end(body)
+    let done: u64 = 0
+    for i in 0..trimmed.len() {
+        let code: str = match trimmed.byte(i) {
+            '&' => "&amp;",
+            '<' => "&lt;",
+            '>' => "&gt;",
+            _ => continue,
+        }
+        printed.push(trimmed[done..i])
+        printed.push(code)
+        done = i + 1
+    }
+    printed.push(trimmed[done..])
+    printed.push("</event>")
+    [.Notice { uuid, at, text: printed }]
+}
+
+priv fn idle(data: bp.json.Value, move uuid: str, move at: str) -> Vec<bp.chat.records.Record> {
+    match bp.json.str_at(data, "outcome") {
+        "interrupted" => [.Interrupted { uuid, at }],
+        "failed" => {
+            let error = bp.json.obj(bp.json.as_obj(data) ?? [], "error")
+            let said: str = "The turn failed"
+            for key in ["message", "type"] {
+                let t = bp.rs.trim(bp.json.s(error, key))
+                if !t.is_empty() {
+                    said = "$t"
+                    break
+                }
+            }
+            [.Error { uuid, at, text: said }, .Stopped]
+        },
+        _ => [.Stopped],
+    }
+}
+
+priv fn part_records(
+    r: [bp.json.Field], p: bp.json.Value, move uuid: str, move at: str,
+) -> Vec<bp.chat.records.Record> {
+    let message = bp.json.s(r, "message")
+    match bp.json.str_at(p, "type") {
+        "text" => {
+            let text = bp.json.str_at(p, "text")
+            if bp.rs.trim(text).is_empty() { return [] }
+            [.Said { uuid, at, message: "$message", text: "$text" }]
+        },
+        "tool" => {
+            let out: Vec<bp.chat.records.Record> = [.Call(call(p, uuid, at, message, bp.json.s(r, "cwd")))]
+            if bp.json.flag(r, "settled") {
+                if outcome(p) is .Some(o) { out.push(.Result(o)) }
+            }
+            out
+        },
+        _ => [],
+    }
+}
+
+/// The Claude Code tool each of OpenCode's is shown as.
+priv fn tool_name(name: str) -> str {
+    match name {
+        "shell" => "Bash",
+        "read" => "Read",
+        "write" => "Write",
+        "edit" => "Edit",
+        "grep" => "Grep",
+        "glob" => "Glob",
+        "webfetch" => "WebFetch",
+        "websearch" => "WebSearch",
+        "skill" => "Skill",
+        "subagent" => "Agent",
+        "question" => "AskUserQuestion",
+        other => "$other",
+    }
+}
+
+pub fn call(p: bp.json.Value, uuid: str, at: str, message: str, cwd: str) -> bp.chat.records.Call {
+    let name = tool_name(bp.json.str_at(p, "name"))
+    let input: bp.json.Value = match bp.json.cloned(bp.json.obj(bp.json.as_obj(p) ?? [], "state"), "input") {
+        .Dict(i) => .Dict(shown_input(i, name)),
+        .Null => if name == "AskUserQuestion" { .Dict(shown_input([], name)) } else { .Null },
+        other => other,
+    }
+    bp.chat.records.Call {
+        uuid: "$uuid", at: "$at", message: "$message", id: bp.json.str_at(p, "id").to_owned(), name, input, cwd: "$cwd",
+    }
+}
+
+/// A call's input with the keys Claude Code's tools have: file_path, subagent_type, its questions.
+priv fn shown_input(move i: Vec<bp.json.Field>, name: str) -> Vec<bp.json.Field> {
+    let i = i
+    if !bp.json.has(i, "file_path") {
+        for key in ["path", "filePath"] {
+            if bp.json.has(i, key) {
+                let path = bp.json.cloned(i, key)
+                bp.json.set(mut i, "file_path", path)
+                break
+            }
+        }
+    }
+    if name == "Agent" {
+        let agent = bp.json.cloned(i, "agent")
+        bp.json.set(mut i, "subagent_type", agent)
+    }
+    if name == "AskUserQuestion" {
+        let shown = questions(bp.json.at(i, "questions"))
+        bp.json.set(mut i, "questions", shown)
+    }
+    i
+}
+
+priv fn outcome(p: bp.json.Value) -> Option<bp.chat.records.Outcome> {
+    let state = bp.json.obj(bp.json.as_obj(p) ?? [], "state")
+    let status = bp.json.s(state, "status")
+    if !ended(status) { return .None }
+    let text: str = ""
+    let first = true
+    for b in bp.json.list(state, "content") ?? [] {
+        if bp.json.str_at(b, "type") != "text" { continue }
+        if !first { text.push("\n") }
+        text.push(bp.json.str_at(b, "text"))
+        first = false
+    }
+    if bp.rs.trim(text).is_empty() { text = bp.json.s(bp.json.obj(state, "error"), "message").to_owned() }
+    let metadata = bp.json.obj(state, "metadata")
+    let detail: bp.json.Value = if bp.json.str_at(p, "name") == "question" {
+        answers(bp.json.obj(state, "input"), bp.json.list(metadata, "answers") ?? [])
+    } else {
+        .Null
+    }
+    let over: i64 = if bp.json.at(bp.json.obj(bp.json.as_obj(p) ?? [], "time"), "completed") is .Some(.Int(n)) { n } else { 0 }
+    let failed = if bp.json.at(metadata, "exit") is .Some(.Int(n)) { n != 0 } else { false }
+    .Some(bp.chat.records.Outcome {
+        at: stamp(over),
+        id: bp.json.str_at(p, "id").to_owned(),
+        error: status == "error" || failed,
+        text,
+        detail,
+    })
+}
+
+pub fn questions(v: Option<view bp.json.Value>) -> bp.json.Value {
+    let out: Vec<bp.json.Value> = []
+    if v is .Some(list) && list is .List(all) {
+        for q in all {
+            let options: Vec<bp.json.Value> = []
+            for o in bp.json.list(bp.json.as_obj(q) ?? [], "options") ?? [] {
+                options.push(.Dict([
+                    bp.json.of("label", bp.json.text(bp.json.str_at(o, "label"))),
+                    bp.json.of("description", bp.json.text(bp.json.str_at(o, "description"))),
+                ]))
+            }
+            out.push(.Dict([
+                bp.json.of("question", bp.json.text(bp.json.str_at(q, "question"))),
+                bp.json.of("header", bp.json.text(bp.json.str_at(q, "header"))),
+                bp.json.of("multiSelect", .Bool(bp.json.flag(bp.json.as_obj(q) ?? [], "multiple"))),
+                bp.json.of("options", .List(options)),
+            ]))
+        }
+    }
+    .List(out)
+}
+
+priv fn answers(input: [bp.json.Field], chosen: [bp.json.Value]) -> bp.json.Value {
+    let qs = bp.json.list(input, "questions") ?? []
+    let said: Vec<bp.json.Field> = []
+    for i in 0..std.num.min(qs.len, chosen.len) {
+        let labels: str = ""
+        let first = true
+        for l in bp.json.as_list(chosen[i]) ?? [] {
+            if l is .Str(s) {
+                if !first { labels.push(", ") }
+                labels.push(s)
+                first = false
+            }
+        }
+        bp.json.set(mut said, bp.json.str_at(qs[i], "question"), .Str(labels))
+    }
+    .Dict([bp.json.of("answers", .Dict(said))])
+}
+
+pub fn written(path: str) -> Option<std.time.Timestamp> needs { bp.Sys } {
+    let (db, session) = session_of(path) ?? { return .None }
+    let ms = try { int_in(ask(db, "SELECT time_updated FROM session_v2 WHERE id = ?1", [.text(session)])?, 0, 0)? } catch {
+        _ => return .None,
+    }
+    .Some(std.time.Timestamp { ns: std.num.clamp(ms, 0, 9_223_372_036_854) * 1_000_000 })
+}
+
+pub fn turn_began(path: str) -> Option<str> needs { bp.Sys } {
+    let (db, session) = session_of(path) ?? { return .None }
+    let ms = try {
+        int_in(
+            ask(
+                db,
+                "SELECT time_created FROM session_message WHERE session_id = ?1 AND seq > COALESCE((SELECT MAX(seq) FROM session_message WHERE session_id = ?1 AND type = 'idle'), -1) ORDER BY seq LIMIT 1",
+                [.text(session)],
+            )?,
+            0,
+            0,
+        )?
+    } catch { _ => return .None }
+    .Some(stamp(ms))
+}
 
 pub struct Failed {
     pub error: bp.json.Value
@@ -47,6 +519,79 @@ pub struct Failed {
     pub model: Option<str>
 }
 
-pub fn failed(path: str) -> Option<Failed> needs { bp.Sys } { bp.todo("chat.opencode.failed") }
+pub fn failed(path: str) -> Option<Failed> needs { bp.Sys } {
+    let (db, session) = session_of(path) ?? { return .None }
+    try { failed_in(db, session)? } catch { _ => .None }
+}
 
-pub fn typed_since(path: str, words: str, since: Option<i64>) -> bool needs { bp.Sys } { bp.todo("chat.opencode.typed_since") }
+priv fn failed_in(db: str, session: str) -> Option<Failed> needs { bp.Sys } fails { bsqlite.Error } {
+    let c = open(db)?
+    defer bsqlite.Database.close(move c)
+    let last = c.query_params(
+        "SELECT type, time_created, data FROM session_message WHERE session_id = ?1 ORDER BY seq DESC LIMIT 1",
+        [.text(session)],
+    )?
+    if last.is_empty() { return .None }
+    let at = int_in(last, 0, 1)?
+    let data = json_in(last, 0, 2)?
+    if text_in(last, 0, 0)? != "idle" || bp.json.str_at(data, "outcome") != "failed" { return .None }
+    let model = try { model_of(mut c, session)? } catch { _ => .None }
+    .Some(Failed { error: bp.json.cloned(bp.json.as_obj(data) ?? [], "error"), at, model })
+}
+
+/// The model of the session's last answer, as `provider/id`.
+priv fn model_of(mut c: bsqlite.Database, session: str) -> Option<str> needs { bp.Sys } fails { bsqlite.Error } {
+    let rows = c.query_params(
+        "SELECT data FROM session_message WHERE session_id = ?1 AND type = 'assistant' ORDER BY seq DESC LIMIT 1",
+        [.text(session)],
+    )?
+    if rows.is_empty() { return .None }
+    let data = json_in(rows, 0, 0)?
+    let model = bp.json.obj(bp.json.as_obj(data) ?? [], "model")
+    let provider = bp.json.s(model, "providerID")
+    let id = bp.json.s(model, "id")
+    if provider.is_empty() || id.is_empty() { .None } else { .Some("$provider/$id") }
+}
+
+pub fn typed_since(path: str, words: str, since: Option<i64>) -> bool needs { bp.Sys } {
+    let (db, session) = session_of(path) ?? { return false }
+    try { typed_in(db, session, words, since)? } catch { _ => false }
+}
+
+priv fn typed_in(
+    db: str, session: str, words: str, since: Option<i64>,
+) -> bool needs { bp.Sys } fails { bsqlite.Error } {
+    let c = open(db)?
+    defer bsqlite.Database.close(move c)
+    let from = since ?? {
+        try {
+            int_in(
+                c.query_params(
+                    "SELECT COALESCE(MAX(time_created), 0) FROM session_message WHERE session_id = ?1 AND type = 'idle'",
+                    [.text(session)],
+                )?,
+                0,
+                0,
+            )?
+        } catch { _ => 0i64 }
+    }
+    let rows = c.query_params(
+        "SELECT data FROM session_message WHERE session_id = ?1 AND type = 'user' AND time_created >= ?2 ORDER BY seq DESC",
+        [.text(session), .Int(from)],
+    )?
+    let want = same_words(words)
+    for i in 0..rows.len() {
+        let data = json_in(rows, i, 0) ?? { continue }
+        if same_words(bp.json.str_at(data, "text")) == want { return true }
+    }
+    false
+}
+
+priv fn same_words(text: str) -> str {
+    let out: str = ""
+    for w in bp.rs.words(text) {
+        if !out.is_empty() { out.push(" ") }
+        out.push(w)
+    }
+    out
+}

@@ -19,7 +19,16 @@ pub enum Agent {
     Chief
 }
 
-pub fn Agent.named(a: Agent, title: str) -> bool { bp.todo("chat.Agent.named") }
+/// Whether a transcript's title is this agent's `-n` name: "BP-3: <its title>" (the task's title
+/// may have changed since), "BP-3 review", "bullpen: <repo>", "bullpen: chief".
+pub fn Agent.named(a: Agent, title: str) -> bool {
+    match a {
+        .Worker(id) => title.starts_with("$id: "),
+        .Reviewer(id) => title == "$id review",
+        .Coordinator(repo) => title == "bullpen: $repo",
+        .Chief => title == "bullpen: chief",
+    }
+}
 
 /// How a transcript was found: by the session ID bullpen recorded, or matched by title.
 @derive(Copy, Eq)
@@ -28,9 +37,21 @@ pub enum Source {
     Title
 }
 
-pub fn Source.word(s: Source) -> str { bp.todo("chat.Source.word") }
+pub fn Source.word(s: Source) -> str {
+    match s {
+        .Recorded => "recorded",
+        .Title => "title",
+    }
+}
 
-pub fn Source.named(word: str) -> Option<Source> { bp.todo("chat.Source.named") }
+/// The source with this word, if it is one's.
+pub fn Source.named(word: str) -> Option<Source> {
+    match word {
+        "recorded" => .Some(.Recorded),
+        "title" => .Some(.Title),
+        _ => .None,
+    }
+}
 
 /// Why no transcript was found.
 @derive(Copy, Eq)
@@ -42,28 +63,137 @@ pub enum Unfound {
     Old
 }
 
-pub fn projects() -> str needs { bp.Sys } { bp.todo("chat.projects") }
+/// Claude Code's transcripts: `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`.
+pub fn projects() -> str needs { bp.Sys } {
+    if bp.Env.var("CLAUDE_CONFIG_DIR") is .Some(d) && !d.is_empty() { return std.path.join(d, "projects") }
+    std.path.join(bp.paths.user_home(), ".claude/projects")
+}
 
-pub fn recorded(task: [bp.json.Field], reviewer: bool) -> view str from { task } { bp.todo("chat.recorded") }
+/// The session ID recorded for a task's agent: the task's `chat` (its worker's) or its review's
+/// `chat` (its reviewer's). A coordinator's is coordinator.blood's `own`.
+pub fn recorded(task: [bp.json.Field], reviewer: bool) -> view str from { task } {
+    bp.json.s(if reviewer { bp.json.obj(task, "review") } else { task }, "chat")
+}
 
-pub fn folder(projects: str, cwd: str) -> str { bp.todo("chat.folder") }
+/// The folder Claude Code keeps a working folder's transcripts in: its path with each character that
+/// isn't a letter or digit as `-`.
+pub fn folder(projects: str, cwd: str) -> str {
+    let name: str = ""
+    let i: u64 = 0
+    while i < cwd.len() {
+        let d = std.text.decode_char(cwd, i)
+        name.push(if d.len == 1 && letter_or_digit(cwd.byte(i)) { cwd[i..i + 1] } else { "-" })
+        i += d.len
+    }
+    std.path.join(projects, name)
+}
 
-pub fn find(projects: str, chat: str, cwd: str, agent: Agent, since: Option<std.time.Timestamp>) -> (str, Source) needs { bp.Sys } fails { Unfound } { bp.todo("chat.find") }
+priv fn letter_or_digit(c: u8) -> bool {
+    c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+}
+
+/// An agent's transcript: the recorded session's (`<projects>/*/<id>.jsonl`) when there is one, else
+/// the newest in the folder of `cwd` (where the agent runs) whose title names the agent, if it was
+/// written since the agent is known to have run (since).
+pub fn find(projects: str, chat: str, cwd: str, agent: Agent, since: Option<std.time.Timestamp>) -> (str, Source) needs { bp.Sys } fails { Unfound } {
+    if by_session(projects, chat) is .Some(path) { return (path.clone(), .Recorded) }
+    let path = by_title(folder(projects, cwd), agent) ?? { fail Unfound.Nothing }
+    if since is .Some(t) && modified(path).ns < t.ns { fail Unfound.Old }
+    (path, .Title)
+}
 
 pub fn find_of(
     kind: bp.task.AgentKind, chat: str, cwd: str, agent: Agent, repo_dir: str, since: Option<std.time.Timestamp>,
-) -> (str, Source) needs { bp.Sys } fails { Unfound } { bp.todo("chat.find_of") }
+) -> (str, Source) needs { bp.Sys } fails { Unfound } {
+    match kind {
+        .Agy => bp.chat.agy.find(bp.chat.agy.brain(), chat, cwd, agent, repo_dir, since)?,
+        .OpenCode => bp.chat.opencode.find(bp.chat.opencode.db(), chat)?,
+        .Claude => find(projects(), chat, cwd, agent, since)?,
+    }
+}
 
-pub fn title(path: str) -> Option<str> needs { bp.Sys } { bp.todo("chat.title") }
+priv fn by_session(projects: str, id: str) -> Option<str> needs { bp.Sys } {
+    if id.is_empty() { return .None }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        // a session ID is a UUID: nothing else is looked for
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' || c == '-') { return .None }
+    }
+    for d in std.sys.Fs.list(projects) ?? [] {
+        let path = "$projects/${d.name}/$id.jsonl"
+        if bp.files.is_file(path) { return .Some(path) }
+    }
+    .None
+}
+
+/// The newest of the folder's transcripts whose title names the agent.
+priv fn by_title(folder: str, agent: Agent) -> Option<str> needs { bp.Sys } {
+    let best: Option<str> = .None
+    let when = std.time.Timestamp { ns: 0 }
+    for e in std.sys.Fs.list(folder) ?? [] {
+        if !e.name.ends_with(".jsonl") || e.name.len() == 6 { continue }
+        let path = "$folder/${e.name}"
+        let named = if title(path) is .Some(t) { agent.named(t) } else { false }
+        if !named { continue }
+        let at = modified(path)
+        if best is .None || at.ns >= when.ns {
+            best = .Some(path)
+            when = at
+        }
+    }
+    best
+}
+
+/// A transcript's title: its first `custom-title` record's, in its first lines.
+pub fn title(path: str) -> Option<str> needs { bp.Sys } {
+    let head = bp.files.read_part(path, 0, TITLE_BYTES) ?? { return .None }
+    let text = head.into_str_lossy()
+    for l in bp.rs.lines(text) {
+        if !l.contains("custom-title") { continue }
+        for r in bp.chat.records.parse(l) {
+            if r is .Title(t) { return .Some(t.clone()) }
+        }
+    }
+    .None
+}
 
 /// How far into a transcript its title is looked for: Claude Code writes it first.
 pub const TITLE_BYTES: u64 = 65536
 
-pub fn modified(path: str) -> std.time.Timestamp needs { bp.Sys } { bp.todo("chat.modified") }
+pub fn modified(path: str) -> std.time.Timestamp needs { bp.Sys } {
+    if bp.files.stat(path) is .Some(st) { st.modified } else { std.time.Timestamp { ns: 0 } }
+}
 
-pub fn read_from(path: str, offset: u64) -> (Vec<str>, u64) needs { bp.Sys } fails { std.sys.IoError } { bp.todo("chat.read_from") }
+/// The whole lines from `offset` to the last line break, and the offset after it. A line still being
+/// written waits for the next read. A file shorter than `offset` (written anew) is read from its
+/// start.
+pub fn read_from(path: str, offset: u64) -> (Vec<str>, u64) needs { bp.Sys } fails { std.sys.IoError } {
+    if bp.chat.opencode.session_of(path) is .Some(_) { return bp.chat.opencode.read_from(path, offset)? }
+    let len = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.len
+    let from = if len < offset { 0 } else { offset }
+    let bytes = bp.files.read_part(path, from, len)?
+    let end = bytes.len()
+    while end > 0 && bytes.view_of()[end - 1] != '\n' { end -= 1 }
+    if end == 0 { return ([], from) }
+    bytes.truncate(end - 1)
+    let text = bytes.into_str_lossy()
+    let lines: Vec<str> = []
+    for l in text.split("\n") { lines.push("$l") }
+    (lines, from + end)
+}
 
-pub fn read_lines(path: str, offset: u64) -> (Vec<(str, u64)>, u64) needs { bp.Sys } fails { std.sys.IoError } { bp.todo("chat.read_lines") }
+pub fn read_lines(path: str, offset: u64) -> (Vec<(str, u64)>, u64) needs { bp.Sys } fails { std.sys.IoError } {
+    if bp.chat.opencode.session_of(path) is .Some(_) { return bp.chat.opencode.read_lines(path, offset)? }
+    let (lines, end) = read_from(path, offset)?
+    let left: u64 = 0
+    for l in lines { left += l.len() + 1 }
+    let out: Vec<(str, u64)> = Vec.with_capacity(lines.len())
+    for l in move lines {
+        left -= l.len() + 1
+        out.push((l, if end > left { end - left } else { 0 }))
+    }
+    (out, end)
+}
 
 /// A transcript being read: its file, how it was found, how far it is read, and its chat.
 pub struct Transcript {
@@ -74,8 +204,18 @@ pub struct Transcript {
     pub chat: bp.chat.items.Chat
 }
 
-pub fn Transcript.new(path: str, source: Source) -> Transcript { bp.todo("chat.Transcript.new") }
+pub fn Transcript.new(path: str, source: Source) -> Transcript { Transcript.new_in(path, source, "") }
 
-pub fn Transcript.new_in(path: str, source: Source, cwd: str) -> Transcript { bp.todo("chat.Transcript.new_in") }
+pub fn Transcript.new_in(path: str, source: Source, cwd: str) -> Transcript {
+    Transcript { path: "$path", source, offset: 0, cwd: "$cwd", chat: bp.chat.items.Chat.with_cwd("$cwd") }
+}
 
-pub fn Transcript.read(mut t: Transcript) -> Vec<bp.chat.items.Item> needs { bp.Sys } fails { std.sys.IoError } { bp.todo("chat.Transcript.read") }
+/// Read on from the offset: the items made or changed by the new lines. A file that was written anew
+/// starts its chat again.
+pub fn Transcript.read(mut t: Transcript) -> Vec<bp.chat.items.Item> needs { bp.Sys } fails { std.sys.IoError } {
+    let (lines, offset) = read_from(t.path, t.offset)?
+    if offset < t.offset { t.chat = bp.chat.items.Chat.with_cwd(t.cwd.clone()) }
+    t.offset = offset
+    for line in lines { t.chat.line(line) }
+    t.chat.take_changed()
+}

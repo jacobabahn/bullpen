@@ -9,5 +9,5 @@ Package {
             c_flags: ["-std=c23"]
         }
     }
-    deps: [Dep { name: "bp", allow_ffi: true }]
+    deps: [Dep { name: "bp", caps: [.Clock, .Fs, .Stdio], allow_ffi: true }]
 }
