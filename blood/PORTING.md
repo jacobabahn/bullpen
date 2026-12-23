@@ -144,6 +144,8 @@ every step, and a command goes in that `match` only when all it calls is ported.
 - Don't edit the Rust, the Python tests or `bench/`.
 - Commit small and often, as `feat(blood): port cli/src/news`. No mention of AI anywhere in a
   commit.
+- To squash, `git reset --soft $(git merge-base blood HEAD)`, never `git reset --soft blood`: `blood` moves while you
+  work, and that commits your old tree over what the others landed since. Read `git show --stat` before you land.
 - `blood/land` rebases your branch on `blood`, checks it, and moves `blood` to it. Leads land;
   a child commits on its own branch, and its lead takes that in (`git rebase` or `cherry-pick`).
 - Take in `blood` with `git rebase blood`, never `git reset --soft blood`: that commits your old copy of
