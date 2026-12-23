@@ -1,0 +1,107 @@
+namespace board.edit
+
+priv const NONE: u8 = 0
+priv const CTRL: u8 = board.keys.CONTROL
+priv const ALT: u8 = board.keys.ALT
+
+priv fn press(mut e: LineEdit, code: board.keys.Code, m: u8) -> bool {
+    e.key(board.keys.with(code, m))
+}
+
+priv fn typed(mut e: LineEdit, s: str) {
+    for c: u32 in s.chars() { let _ = press(mut e, .Char { c }, NONE) }
+}
+
+priv fn shown_text(e: LineEdit) -> str {
+    let out = ""
+    for i in 0..e.chars.len() + 1 {
+        if i == e.at { out.push("|") }
+        if i < e.chars.len() { out.push(std.text.from_scalar(e.chars[i])) }
+    }
+    out
+}
+
+priv fn assert_view(mut e: LineEdit, room: u64, text: str, cursor: u64) {
+    let s = e.shown(room)
+    e.from = s.from
+    assert s.text == text && s.cursor == cursor
+}
+
+test "left and right move and typing goes in at the cursor" {
+    let e = LineEdit {}
+    typed(mut e, "use postgres")
+    let _ = press(mut e, .Left, NONE)
+    let _ = press(mut e, .Left, NONE)
+    typed(mut e, "X")
+    assert shown_text(e) == "use postgrX|es"
+    let _ = press(mut e, .Home, NONE)
+    typed(mut e, "> ")
+    assert shown_text(e) == "> |use postgrXes"
+    let _ = press(mut e, .Char { c: 'e' }, CTRL)
+    assert shown_text(e) == "> use postgrXes|"
+    let _ = press(mut e, .Char { c: 'a' }, CTRL)
+    let _ = press(mut e, .Right, NONE)
+    let _ = press(mut e, .Delete, NONE)
+    assert shown_text(e) == ">|use postgrXes"
+    let _ = press(mut e, .End, NONE)
+    let _ = press(mut e, .Right, NONE)
+    let _ = press(mut e, .Backspace, NONE)
+    assert shown_text(e) == ">use postgrXe|"
+}
+
+test "ctrl_w_ctrl_u_and_ctrl_k_cut_from_the_cursor" {
+    let e = LineEdit {}
+    typed(mut e, "keep the old table  ")
+    let _ = press(mut e, .Char { c: 'w' }, CTRL)
+    assert shown_text(e) == "keep the old |"
+    let _ = press(mut e, .Left, CTRL)
+    let _ = press(mut e, .Char { c: 'w' }, CTRL)
+    assert shown_text(e) == "keep |old "
+    let _ = press(mut e, .Char { c: 'k' }, CTRL)
+    assert shown_text(e) == "keep |"
+    let _ = press(mut e, .Char { c: 'b' }, ALT)
+    let _ = press(mut e, .Char { c: 'f' }, ALT)
+    assert shown_text(e) == "keep| "
+    let _ = press(mut e, .Char { c: 'u' }, CTRL)
+    assert shown_text(e) == "| "
+    let _ = press(mut e, .Backspace, ALT)
+    assert shown_text(e) == "| "
+}
+
+test "other ctrl keys and enter arent editing keys" {
+    let e = LineEdit {}
+    let cases: [(board.keys.Code, u8); 4] = [
+        (.Char { c: 'c' }, CTRL), (.Char { c: 'x' }, CTRL), (.Enter, NONE), (.Esc, NONE),
+    ]
+    for (code, m) in cases {
+        assert !press(mut e, code, m)
+    }
+    assert e.text() == ""
+}
+
+test "a paste is one line and has no cap" {
+    let e = LineEdit {}
+    typed(mut e, "[]")
+    let _ = press(mut e, .Left, NONE)
+    e.paste("one\r\ntwo\nthree\tfour\x07")
+    assert shown_text(e) == "[one two three four|]"
+    let long = std.text.repeat("x", 3000)
+    e.paste(long)
+    assert e.text().len() == 3000 + "[one two three four]".len()
+}
+
+test "the view keeps the cursor in it" {
+    let e = LineEdit.of("abcdefghij")
+    // at the end: the end shows, with a column for the cursor
+    assert_view(mut e, 5, "ghij", 4)
+    // moving left keeps the view until the cursor reaches its left edge
+    for _ in 0..3 { let _ = press(mut e, .Left, NONE) }
+    assert_view(mut e, 5, "ghij", 1)
+    let _ = press(mut e, .Left, NONE)
+    let _ = press(mut e, .Left, NONE)
+    assert_view(mut e, 5, "fghij", 0)
+    let _ = press(mut e, .Home, NONE)
+    assert_view(mut e, 5, "abcde", 0)
+    let s = LineEdit.of("hi").shown(10)
+    assert s.text == "hi" && s.cursor == 2
+}
