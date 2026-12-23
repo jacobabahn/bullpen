@@ -289,7 +289,7 @@ pub fn Waiter.still_waits(mut w: Waiter) -> bool needs { bp.Sys } fails { bp.Fai
 
 /// The records past the cursor (which starts at the end of the log for a
 /// coordinator that never read news: old news stays old).
-priv fn Waiter.unread(w: Waiter) -> (u64, Vec<cmd.news.wake.Unread>) needs { bp.Sys } fails { bp.Fail } {
+pub fn Waiter.unread(w: Waiter) -> (u64, Vec<cmd.news.wake.Unread>) needs { bp.Sys } fails { bp.Fail } {
     let size = cmd.news.read.news_size(w.repo)
     let cursor = size
     if cmd.news.read.news_cursor(w.repo, w.cid)? is .Some(at) {

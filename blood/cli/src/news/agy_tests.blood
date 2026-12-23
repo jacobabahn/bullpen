@@ -1,0 +1,60 @@
+/// Tests of agy.blood: when a coordinator's Stop hook has it go on.
+namespace cmd.news.agy
+
+/// A repo whose state folder is the test's, with coordinator c1 in pane blk1.
+priv fn repo(e: bp.testenv.Env, news: str, program: str) -> bp.repo.Repo needs { bp.Sys } fails { bp.Fail } {
+    let text = "{\"news\": \"$news\", \"coordinator_cmd\": [\"$program\"], \"coordinators\": [{\"id\": \"c1\", "
+        .concat("\"block\": \"blk1\"}]}")
+    let cfg = bp.json.parse(text) ?? { fail bp.said("not JSON") }
+    let own = bp.json.as_obj(cfg) ?? { fail bp.said("not an object") }
+    bp.repo.Repo { root: "/proj", dir: e.dir.clone(), cfg: own.to_vec(), own: Set.new() }
+}
+
+priv fn stop(reason: str, again: bool) -> Vec<bp.json.Field> {
+    [
+        bp.json.of("conversationId", bp.json.text("c")),
+        bp.json.of("terminationReason", bp.json.text(reason)),
+        bp.json.of("continuationActive", .Bool(again)),
+    ]
+}
+
+test "only a turn that ended by itself with no wait goes on" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let r = repo(e, "wake", "agy")?
+        let ended = stop("NO_TOOL_CALL", false)
+        assert needs_a_wait(r, "blk1", ended) == .Some("c1")
+        assert needs_a_wait(r, "blk9", ended) is .None // not its pane
+        assert needs_a_wait(r, "blk1", stop("NO_TOOL_CALL", true)) is .None // asked already
+        for reason in ["USER_CANCELED", "ERROR", "MAX_INVOCATIONS", ""] {
+            assert needs_a_wait(r, "blk1", stop(reason, false)) is .None
+        }
+        assert needs_a_wait(repo(e, "type", "agy")?, "blk1", ended) is .None
+        assert needs_a_wait(repo(e, "wake", "claude")?, "blk1", ended) is .None
+        cmd.news.wake.update_wait(r, "c1", { mut w => bp.json.set(mut w, "paused", bp.json.text("now")) })?
+        assert needs_a_wait(r, "blk1", ended) is .None
+    }
+}
+
+test "a wait that runs lets the turn end" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let r = repo(e, "wake", "agy")?
+        let until = cmd.news.waiter.later(bp.timeutil.now(), 3600.0)
+        let me = cmd.news.waiter.in_file(std.sys.Process.pid().to_i64(), "x", until, "Wait", "")
+        cmd.news.wake.update_wait(r, "c1", { mut w => bp.json.set(mut w, "waiter", .Dict(me.clone())) })?
+        assert needs_a_wait(r, "blk1", stop("NO_TOOL_CALL", false)) is .None
+    }
+}
+
+test "the hook answers in JSON whatever happens" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let said = command(repo(e, "wake", "agy")?)
+        assert said.contains("bin/bullpen _agy_stop 2>/dev/null")
+        assert said.ends_with("|| echo '{}'")
+    }
+}

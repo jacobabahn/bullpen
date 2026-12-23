@@ -1,0 +1,166 @@
+/// Tests of mod.blood: what's in Claude Code's input box, and the outboxes.
+namespace cmd.news
+
+priv fn after_sgr(params: str, faint: bool) -> bool { sgr_style(params, Style { faint }).faint }
+
+test "faint follows SGR" {
+    assert after_sgr("2", false)
+    assert !after_sgr("", true) // \x1b[m resets
+    assert !after_sgr("22", true)
+    assert after_sgr("1;2", false)
+    assert after_sgr("38;5;2", true) // a colour's own 2 isn't faint, and doesn't reset it
+    assert !after_sgr("38;2;2;2;2", false)
+    assert after_sgr("38:5:2;2", false)
+}
+
+test "reversed follows SGR" {
+    let on = sgr_style("2;7", Style {})
+    assert on.faint && on.reversed
+    assert !sgr_style("27", on).reversed
+    assert sgr_style("0", on) == Style {}
+    assert !sgr_style("38;5;7", Style {}).reversed
+}
+
+test "a text's colour follows SGR" {
+    let grey = sgr_style("38;2;153;153;153", Style {})
+    assert grey.colour == .Some(.Rgb(153, 153, 153))
+    assert sgr_style("48;2;55;55;55", grey).colour == grey.colour
+    assert sgr_style("38;5;7", grey).colour == .Some(.Of(7))
+    assert sgr_style("37", grey).colour == .Some(.Of(7))
+    assert sgr_style("97", grey).colour == .Some(.Of(15))
+    for params in ["39", "0", "38:2::1:2:3", "38;2;1", "38"] { assert sgr_style(params, grey).colour is .None }
+}
+
+test "a line in pieces by style" {
+    let plain: Style = Style {}
+    let faint: Style = Style { faint: true }
+    let style: Style = Style {}
+    let pieces = styled_line("❯ \x1b[2mTry \"fix\"\x1b[0m x\x1b[3Cy\r", mut style)
+    assert pieces == [("❯ ", plain), ("Try \"fix\"", faint), (" x", plain), ("   ", plain), ("y", plain)]
+    let on: Style = Style {}
+    let _ = styled_line("\x1b[2ma", mut on)
+    assert styled_line("b", mut on) == [("b", faint)]
+}
+
+test "a draft is what the person typed at the prompt" {
+    assert draft_in("output\n❯ half a thought\n")
+    assert !draft_in("output\n❯ \x1b[2mTry \"fix the bug\"\x1b[0m\n")
+    assert !draft_in("❯ \n\n")
+    assert !draft_in("no prompt here\n")
+    // the last line starting ❯ counts, of the last ten that aren't blank
+    assert !draft_in("❯ old\n❯ \n")
+    assert !draft_in("❯ typed\n${std.text.repeat("line\n", 10)}")
+}
+
+/// The end of a real pane's screen (Claude Code 2.1.333, `rex capture --format=vt`).
+priv fn screen(name: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.files.read("../cli/src/news/tests/input/$name.vt")? ?? { fail bp.said("no input $name") }
+}
+
+test "a suggestion is read whole" {
+    provide { bp.Testing } {
+        assert suggestion_in(screen("suggestion")?) == .Some("Scan the git history for notable changes")
+        assert suggestion_in(screen("suggestion_cursor")?) == .Some("go ahead") // its cursor on the g
+        assert suggestion_in(screen("suggestion_narrow")?) == .Some("write the summary file")
+        let named = suggestion_in(screen("suggestion_named_session")?)
+        assert named == .Some("check the BP-264 worktree for what's left")
+    }
+}
+
+priv fn shown(text: str) -> str { "──────\n❯\u{a0}\x1b[2m$text\x1b[0m\n──────\n footer\n" }
+
+test "nothing else in the input is a suggestion" {
+    provide { bp.Testing } {
+        for name in [
+            "example", "example_cursor", "queued", "working", "half_typed", "typed_cursor", "typed_cursor_home",
+            "empty", "empty_cursor", "permission", "cut_short_cursor",
+        ] {
+            assert suggestion_in(screen(name)?) is .None
+        }
+    }
+    assert suggestion_in(shown("run the tests")) == .Some("run the tests")
+    for text in PLACEHOLDERS { assert suggestion_in(shown("${text}x")) is .None }
+    // one that wraps, and a ❯ that isn't the input's
+    assert suggestion_in("──────\n❯ \x1b[2mrun the\n  tests\x1b[0m\n──────\n") is .None
+    assert suggestion_in("❯ \x1b[2mrun the tests\x1b[0m\n") is .None
+    // faint text after something typed (a command's arguments)
+    assert suggestion_in("──────\n❯ /rename \x1b[2m[name]\x1b[0m\n──────\n") is .None
+}
+
+test "a real input is a draft only with something typed" {
+    provide { bp.Testing } {
+        for name in ["half_typed", "typed_cursor", "typed_cursor_home"] { assert draft_in(screen(name)?) }
+        for name in [
+            "suggestion", "suggestion_cursor", "cut_short_cursor", "example_cursor", "queued", "working", "empty",
+            "empty_cursor",
+        ] {
+            assert !draft_in(screen(name)?)
+        }
+    }
+}
+
+test "what's typed is read down to the rule under the box" {
+    provide { bp.Testing } {
+        assert typed_in(screen("half_typed")?) == .Some("half a tho")
+        for name in ["suggestion", "empty", "empty_cursor"] { assert typed_in(screen(name)?) == .Some("") }
+    }
+    let wrapped = "──────\n❯ a line of news that\n  wraps \x1b[2mfaint\x1b[0m\n──────\n  ? for shortcuts\n"
+    assert typed_in(wrapped) == .Some("a line of news that\nwraps")
+    assert typed_in("❯ no rule under it\n  footer\n") == .Some("no rule under it")
+    assert typed_in("no box here\n") is .None
+}
+
+/// A real pane's screen in shell mode, without any ❯ above its input box.
+priv fn shell_mode(name: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let text = bp.files.read("../cli/src/screen/tests/input/$name.vt")? ?? { fail bp.said("no input $name") }
+    let out = ""
+    for l in bp.rs.lines(text) {
+        if !l.contains("❯") { out.push("$l\n") }
+    }
+    out
+}
+
+test "an input in shell mode is a draft, even when it's empty" {
+    provide { bp.Testing } {
+        for name in [
+            "shell_mode", "shell_draft", "shell_idle", "shell_working", "shell_truecolor", "queued_dark_shell",
+        ] {
+            assert draft_in(shell_mode(name)?)
+        }
+    }
+    assert draft_in("❯ taken in\n─── a name ─\n! \n  two\n  lines\n")
+    assert !draft_in("● Output\n  ! not it\n────\n  ! nor this\n────\n❯ \n────\n")
+    assert !draft_in("────\n! \n────\n● Later\n────\n❯ \n────\n") // the last box counts
+}
+
+/// How long the escape at the start of text is, when it is neither SGR nor a cursor forward.
+priv fn other(text: str) -> Option<u64> {
+    if vt_esc(text) is .Some(e) && e.1 is .Other { .Some(e.0) } else { .None }
+}
+
+test "escapes, as vt_esc matches them" {
+    assert vt_esc("\x1b[1;2m") is .Some(e) && e.0 == 6 && e.1 is .Sgr(p) && p == "1;2"
+    assert vt_esc("\x1b[C") is .Some(e) && e.0 == 3 && e.1 is .Forward(d) && d.is_empty()
+    assert other("\x1b[?25h") == .Some(6)
+    assert other("\x1b[ x") == .Some(4)
+    assert other("\x1b[\x01") == .Some(2) // ESC [ alone
+    assert other("\x1bM") == .Some(2)
+    assert other("\x1b]8;;\x1b\\x") == .Some(7) // a link's end
+    assert other("\x1b]0;t\x07x") == .Some(6)
+    assert other("\x1b]8;;") == .Some(2)
+    assert vt_esc("\x1b!") is .None
+    assert vt_esc("x") is .None
+}
+
+test "outboxes are found in order" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        for name in ["outbox.txt", "outbox-c2.txt", "outbox-c1.txt", "other.txt", "outbox.log"] {
+            bp.files.write("${env.dir}/$name", "")?
+        }
+        assert outboxes(env.dir) == [
+            "${env.dir}/outbox-c1.txt", "${env.dir}/outbox-c2.txt", "${env.dir}/outbox.txt",
+        ]
+    }
+}
