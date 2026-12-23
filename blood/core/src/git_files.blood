@@ -2,8 +2,8 @@
 /// rest it does: which repository a folder is in (`common_dir`), and whether a branch is on
 /// origin (`has_branch_on`). Only the plain cases are answered. None means ask git: what it says
 /// about the rest (GIT_DIR and its like set, a submodule, a bare repository, a folder of someone
-/// else's, another filesystem, a symlinked .git, refs kept as reftable, a broken ref) is its own,
-/// and so is every error.
+/// else's, another filesystem, a symlinked .git, refs kept as reftable, a broken HEAD or ref, a
+/// repository version other than 0) is its own, and so is every error.
 namespace bp.git_files
 
 const STEERS: [str; 6] = [
@@ -45,7 +45,7 @@ priv fn linked(dir: str, git: str, me: u32) -> Option<str> needs { bp.Sys } {
     let own = under(dir, line(text["gitdir: ".len()..]))
     let up = text_of(under(own, "commondir"))?
     let common = bp.paths.real(under(own, line(up)))?
-    let whole = bp.files.exists(under(own, "HEAD")) && is_git_dir(common) && is_mine(own, me) && is_mine(common, me)
+    let whole = has_head(own) && is_git_dir(common) && is_mine(own, me) && is_mine(common, me)
     if whole { .Some(common) } else { .None }
 }
 
@@ -78,8 +78,27 @@ priv fn line(text: str) -> view str from { text } {
 }
 
 priv fn is_git_dir(dir: str) -> bool needs { bp.Sys } {
-    bp.files.exists(under(dir, "HEAD")) && bp.files.is_dir(under(dir, "objects")) && bp.files.is_dir(under(dir, "refs"))
+    has_head(dir) && bp.files.is_dir(under(dir, "objects")) && bp.files.is_dir(under(dir, "refs")) && is_version_0(dir)
 }
+
+priv fn has_head(dir: str) -> bool needs { bp.Sys } {
+    text_of(under(dir, "HEAD")) is .Some(t) && (t.starts_with("ref: refs/") || is_sha(bp.rs.trim_end(t)))
+}
+
+/// Does its config say version 0, once?
+priv fn is_version_0(dir: str) -> bool needs { bp.Sys } {
+    let text = text_of(under(dir, "config")) ?? ""
+    let said: u64 = 0
+    for l in bp.rs.lines(text) {
+        let at = l.find("=") ?? { continue }
+        if !std.text.eq_ignore_ascii_case(bp.rs.trim(l[..at]), "repositoryformatversion") { continue }
+        if bp.rs.trim(l[at + 1..]) != "0" { return false }
+        said += 1
+    }
+    said == 1
+}
+
+priv fn is_sha(text: str) -> bool { (text.len() == 40 || text.len() == 64) && is_hex(text) }
 
 pub fn has_branch_on(remote: str, branch: str, dir: str) -> Option<bool> needs { bp.Sys } {
     let name = "$remote/$branch"
@@ -92,8 +111,7 @@ pub fn has_branch_on(remote: str, branch: str, dir: str) -> Option<bool> needs {
     ]
     for r in refs {
         if text_of("$common/$r") is .Some(text) {
-            let sha = bp.rs.trim_end(text)
-            return if (sha.len() == 40 || sha.len() == 64) && is_hex(sha) { .Some(true) } else { .None }
+            return if is_sha(bp.rs.trim_end(text)) { .Some(true) } else { .None }
         }
         if packed.contains(" $r\n") { return .Some(true) }
     }

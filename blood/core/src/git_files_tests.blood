@@ -53,6 +53,17 @@ test "what isnt plain is gits to say" {
         for d in ["bare", "r/.git", "r/.git/refs", "r/kid", "linked", "empty", "gone", "."] {
             assert common_dir("$up/$d") is .None
         }
+        let inner = made(up, "r/inner")?
+        assert common_dir(inner) == .Some("$inner/.git")
+        let broken: Vec<(str, str)> = [
+            ("HEAD", "junk"), ("config", "[core]\n\trepositoryformatversion = 7\n"), ("config", "[core]\n"),
+        ]
+        for (file, text) in broken {
+            let was = bp.files.read("$inner/.git/$file")? ?? ""
+            std.sys.write_text("$inner/.git/$file", text)?
+            assert common_dir(inner) is .None
+            std.sys.write_text("$inner/.git/$file", was)?
+        }
         let steers: [str] = STEERS
         for k in steers {
             for v in ["$sub/.git", ""] {

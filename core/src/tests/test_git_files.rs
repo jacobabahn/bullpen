@@ -59,6 +59,18 @@ fn what_isnt_plain_is_gits_to_say() {
     for d in dirs {
         assert_eq!(common_dir(&up.join(d)), None, "{d}");
     }
+    let inner = made(&env, "r/inner");
+    assert_eq!(common_dir(&inner), Some(inner.join(".git")));
+    for (file, text) in [
+        ("HEAD", "junk"),
+        ("config", "[core]\n\trepositoryformatversion = 7\n"),
+        ("config", "[core]\n"),
+    ] {
+        let was = std::fs::read_to_string(inner.join(".git").join(file)).unwrap();
+        std::fs::write(inner.join(".git").join(file), text).unwrap();
+        assert_eq!(common_dir(&inner), None, "{file}: {text}");
+        std::fs::write(inner.join(".git").join(file), was).unwrap();
+    }
     std::env::set_var("GIT_DIR", sub.join(".git"));
     let steered = common_dir(&r);
     std::env::remove_var("GIT_DIR");
