@@ -1,0 +1,26 @@
+/// `bullpen revert BP-N`: take an accepted task back. It queues the revert as a task of
+/// its own (`Revert BP-N: <title>`, with `reverts: BP-N` on it), whose brief names the
+/// commits to revert (commits.blood), and starts it within max_running, so the revert gets
+/// a branch, a review and an accept like any other change. Nothing is reverted here.
+/// Also the refusals, the brief from `prompts/revert.md`, and `show`'s lines (`reverted`,
+/// `show_lines`).
+namespace cmd.revert
+
+/// What reverts a task, if anything does.
+@derive(Eq)
+pub enum Reverted {
+    /// a revert task that isn't closed yet: its ID
+    Open(str)
+    /// an accepted revert task: its ID, and the task that reverted that one in turn
+    By { id: str, undone: Option<str> }
+}
+
+/// What reverts task id among tasks: an open revert task first, else the last accepted
+/// one. A revert task that was dropped or closed unmerged reverts nothing.
+pub fn reverted(tasks: [Vec<bp.json.Field>], id: str) -> Option<Reverted> { bp.todo("revert.reverted") }
+
+/// For `show`: what the task reverts, and what reverts it.
+pub fn show_lines(t: [bp.json.Field], tasks: [Vec<bp.json.Field>]) -> Vec<str> { bp.todo("revert.show_lines") }
+
+/// `revert` (the person's call): queue a task that takes an accepted task back, and start it.
+pub fn cmd_revert(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("revert.cmd_revert") }

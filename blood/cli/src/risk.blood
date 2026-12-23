@@ -1,0 +1,94 @@
+/// A risk label on a task that is ready (`risk`, read by core's risk.blood): low, medium
+/// or high, with why. It labels; it changes nothing about what auto-accepts.
+///
+/// Two parts, the higher wins (a tie says the reviewer's why):
+///
+/// - **rules**, bullpen's own, from the diff, which the reviewer can't lower. What the
+///   change touches comes first: an area of the repo's `risk_paths` (risk_paths.blood) is
+///   high or medium as the repo says, and a new dependency in a `Cargo.toml` is high.
+///   Its size is the smaller part: docs or tests alone are low, a prompt is medium,
+///   and other code is low when small, medium otherwise, and high only when very
+///   large. They read the repo's settings, never the branch.
+/// - **review**, the reviewer's judgement with its verdict (a `## Risk` part in its
+///   findings: `medium: ...`), from the round that approved it. A round that gives none,
+///   and a rebase check, keep the last one's. A light review that was set for a change
+///   that calls for a full one (by its size, or a prompt or the rules) is at least medium.
+///
+/// It's worked out at every step that makes a task ready with a change, so it follows
+/// the code: a kept approval (only the base moved) works the rules out again, which
+/// say the same for the same lines, and keeps the reviewer's part. A task made ready
+/// without one (by an older copy of bullpen) gets it from `check` (risk_late.blood).
+///
+/// `assess` is what each step that makes a task ready calls. The rules are `rules_of`
+/// (the areas, `by_areas`; a new dependency, `adds_dependency`; kind and size, `by_size`,
+/// with the line counts in `Sizes`), the review `reviewer_of`.
+namespace cmd.risk
+
+/// What the reviewer said at the step that made the task ready.
+pub enum Said {
+    /// an approval, with its findings file's text
+    Approval(str)
+    /// an approval kept (the code is as approved): the reviewer's part stays
+    Kept
+    /// the findings of the round whose approval stands, read later (risk_late.blood): the
+    /// reviewer's part is theirs
+    Round(str)
+    /// no approval (review off, or the rounds ran out): rules alone
+    Nothing
+}
+
+@derive(Eq)
+pub struct Part {
+    pub level: str
+    pub why: str
+}
+
+/// Put the task's label on it, for its code as it is now.
+pub fn assess(
+    repo: bp.repo.Repo,
+    mut t: Vec<bp.json.Field>,
+    base_ref: str,
+    said: Said,
+) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("risk.assess")
+}
+
+/// The highest of the parts; on a tie the reviewer's, then the floor's, then the rules'.
+pub fn higher(rules: Part, review: Option<Part>, floor: Option<Part>) -> Part { bp.todo("risk.higher") }
+
+@derive(Copy, Eq)
+pub enum Area {
+    Docs
+    Tests
+    Prompt
+    Code
+}
+
+/// Docs (under `docs/`, or a `.md` outside `prompts/`), tests (under `tests/`, or a
+/// `test_` or `_test.` file), a prompt (under `prompts/`), or code.
+pub fn area(path: str) -> Area { bp.todo("risk.area") }
+
+/// The line counts the rules go by, from the repo's settings.
+@derive(Copy)
+pub struct Sizes {
+    /// at most this many lines of code in at most 2 files is a small change: low
+    pub small: i64
+    /// more than this many lines in a medium area make it high
+    pub large: i64
+    /// more than this many lines of code is high whatever it touches (0: never)
+    pub huge: i64
+}
+
+pub fn Sizes.of(cfg: [bp.json.Field]) -> Sizes { bp.todo("risk.Sizes.of") }
+
+/// Whether a diff of `Cargo.toml` files (with all their lines as context) adds a
+/// dependency: a name under a dependencies table (`[dependencies]`,
+/// `[dev-dependencies]`, `[workspace.dependencies]`, `[target.'...'.dependencies]`)
+/// that the diff doesn't also remove (a changed version is no new dependency), or a
+/// new table of one (`[dependencies.serde]`).
+pub fn adds_dependency(diff: str) -> bool { bp.todo("risk.adds_dependency") }
+
+/// The reviewer's level and why from its findings' `## Risk` part: its first line,
+/// like `medium: changes when the queue starts a task` (`risk: high · ...`, a list
+/// item, or `med` read too). None when it has none or names no level.
+pub fn reviewer_of(text: str) -> Option<Part> { bp.todo("risk.reviewer_of") }

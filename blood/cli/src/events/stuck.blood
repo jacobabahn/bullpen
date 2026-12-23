@@ -1,0 +1,20 @@
+/// The watcher's other two calls: an agent that shows no progress
+/// (`_stuck`), and a usage limit's reset (`_limit`), which continues the agents that
+/// stopped at it (and so does `limit --clear`, through `continue_held`).
+namespace cmd.events.stuck
+
+/// `_stuck BLOCK MINUTES` (the watcher): a pane has said it's working, and nothing else,
+/// for this many minutes. News once per quiet spell; the task carries on as it is.
+pub fn cmd_stuck(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("events.stuck.cmd_stuck") }
+
+pub fn cmd_limit(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("events.stuck.cmd_limit") }
+
+/// The scopes still waiting for their reset, and how many agents were continued.
+pub struct Held {
+    pub waiting: Vec<str>
+    pub continued: u64
+}
+
+pub fn continue_held(cleared: Option<Vec<str>>) -> Held needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("events.stuck.continue_held")
+}

@@ -1,0 +1,22 @@
+/// A reviewer's notes: the `## Notes` part of a findings file, the things it saw that
+/// aren't wrong in the change itself. They go to the coordinator (the ready and auto-accepted
+/// news say how many, `show` prints them), never back to the worker as findings.
+namespace cmd.notes
+
+/// The body of the `## Notes` part of a findings file (up to the next heading of its
+/// level or above), or None when it has none or says only "none".
+pub fn notes_of(text: str) -> Option<str> { bp.todo("notes.notes_of") }
+
+/// The findings file's text without its `## Notes` part: what a worker, or the next
+/// round's reviewer, gets as findings.
+pub fn without_notes(text: str) -> str { bp.todo("notes.without_notes") }
+
+/// How many notes: one per top-level list item, or else one per paragraph.
+pub fn count(notes: str) -> u64 { bp.todo("notes.count") }
+
+/// The notes in a task's last findings file, or None.
+pub fn review_notes(t: [bp.json.Field]) -> Option<str> needs { bp.Sys } { bp.todo("notes.review_notes") }
+
+/// " with 2 notes" for a task whose last findings file has notes, else "": for the
+/// news that says it was approved.
+pub fn with_notes(t: [bp.json.Field]) -> str needs { bp.Sys } { bp.todo("notes.with_notes") }

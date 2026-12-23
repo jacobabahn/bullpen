@@ -1,0 +1,10 @@
+/// An OpenCode agent's turn as its plugin gives it at the turn's end (opencode_plugin.blood):
+/// `{"agent": "opencode", "sessionID", "background", "said", "finish", "continued"}`, each
+/// of `background` `{"kind": "shell", "command", ...}` or `{"kind": "subagent", ...}`. The
+/// worker's Stop hook reads it as Claude Code's input (turn.blood): its session, the shells it
+/// left running and its last reply. It has no transcript file.
+namespace cmd.stop_hook.opencode
+
+pub fn is_input(input: [bp.json.Field]) -> bool { bp.todo("stop_hook.opencode.is_input") }
+
+pub fn as_claudes(input: [bp.json.Field]) -> Vec<bp.json.Field> { bp.todo("stop_hook.opencode.as_claudes") }

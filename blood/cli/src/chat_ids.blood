@@ -1,0 +1,52 @@
+/// Each Claude Code agent's conversation: bullpen picks its session ID when it starts one
+/// (`--session-id`) and keeps it as `chat` (on the task for its worker, on the task's
+/// `review` for its reviewer, on a coordinator's entry), so its transcript is
+/// `~/.claude/projects/*/<chat>.jsonl` and resuming takes that conversation
+/// (`--resume <chat>`), never the newest in the folder. An agent that isn't Claude Code
+/// gets neither flag. The Stop hooks move a `chat` that changed (stop_hook/whose.blood).
+/// OpenCode's is picked too, in its own shape (`ses_`, 12 hex digits that fall with
+/// time, 14 letters and digits: `new_ses_id`), as `--session <chat>`, which creates it
+/// and resumes it (docs/opencode.md).
+namespace cmd.chat_ids
+
+/// A new random UUID (version 4), as Claude Code's `--session-id` takes it.
+pub fn new_id() -> str needs { bp.Sys } { bp.todo("chat_ids.new_id") }
+
+pub fn new_ses_id(ms: i64) -> str needs { bp.Sys } { bp.todo("chat_ids.new_ses_id") }
+
+/// An agent's conversation: its session ID (None: whichever is newest), and the flags that
+/// start or resume it.
+@derive(Eq)
+pub struct Chat {
+    pub id: Option<str>
+    pub flags: Vec<str>
+}
+
+/// A new session ID for a Claude Code or OpenCode cmd, and the flags that give it.
+pub fn start(cmd: [str]) -> Option<Chat> needs { bp.Sys } { bp.todo("chat_ids.start") }
+
+/// The flags that resume the task's worker (started with cmd) and the `chat` it then has:
+/// `--resume` with its own recorded conversation. A worker with none recorded (started
+/// before bullpen recorded it, and no turn of its own has ended since) continues the
+/// newest conversation in its worktree, as does a worker that isn't Claude Code.
+pub fn resume(cmd: [str], t: [bp.json.Field]) -> Chat { bp.todo("chat_ids.resume") }
+
+/// resume, for a worker of a repo, whichever agent it is and was: None when it has no
+/// conversation to go on with, so it begins anew (it was another agent). An Antigravity
+/// worker has its own (the one recorded, else the one that opens with its task), never the
+/// newest in its worktree, which may be its reviewer's.
+pub fn resume_in(repo: bp.repo.Repo, cmd: [str], t: [bp.json.Field]) -> Option<Chat> needs { bp.Sys } {
+    bp.todo("chat_ids.resume_in")
+}
+
+/// The conversation of the agent whose command this is: Claude Code's
+/// CLAUDE_CODE_SESSION_ID, Antigravity's ANTIGRAVITY_CONVERSATION_ID or OpenCode's OPENCODE_SESSION_ID.
+pub fn own() -> Option<str> needs { bp.Sys } { bp.todo("chat_ids.own") }
+
+/// Does Antigravity run this command, and not Claude Code?
+pub fn in_agy() -> bool needs { bp.Sys } { bp.todo("chat_ids.in_agy") }
+
+/// Keep the conversation of an Antigravity agent (a task's worker, or its review's reviewer)
+/// that runs this in its own pane: bullpen can't pick it as it picks Claude Code's, and its
+/// Stop hook may come too late (a reviewer's pane closes with its verdict).
+pub fn keep_own(mut record: Vec<bp.json.Field>) needs { bp.Sys } { bp.todo("chat_ids.keep_own") }

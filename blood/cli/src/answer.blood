@@ -1,0 +1,35 @@
+/// Answering a task's prompt from the board, and replying to what the coordinator asked:
+/// `prompt`, `answer` and `reply`.
+///
+/// A task whose agent is at a prompt can be answered from the board: `prompt` asks its
+/// host for the question and its options (Rex reads them off the pane's screen,
+/// screen/prompt.blood), and `answer` gives one of them, once it has asked again and found
+/// the same question there. A coordinator's own pane is read and answered the same way
+/// (`--coordinator`, whose_pane.blood), and so is the chief's (`--chief`), whose prompts are
+/// the person's alone to answer. A task the coordinator asked the person about (`ask`) is answered with `reply`:
+/// the answer goes to the coordinator, never to the worker.
+namespace cmd.answer
+
+pub fn prompt_now(t: [bp.json.Field]) -> Option<str> needs { bp.Sys } { bp.todo("answer.prompt_now") }
+
+pub fn coordinator_prompt_now(repo: bp.repo.Repo, cid: str) -> Option<str> needs { bp.Sys } {
+    bp.todo("answer.coordinator_prompt_now")
+}
+
+/// `prompt`: the prompt a task's agent (or a coordinator) is at, with the end of its screen
+/// (in colour), as JSON when piped (prompt_view.blood on a terminal). "question" is null when
+/// the screen shows none now. "draft": something is half-typed in its input box (never
+/// while a question shows: there is no input box then).
+pub fn cmd_prompt(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("answer.cmd_prompt") }
+
+/// `answer`: press one of the options of the prompt a task's agent (or a coordinator) is
+/// at, as the person would in its pane. Refuses unless its screen still shows that
+/// prompt (--prompt, its id from `prompt`).
+pub fn cmd_answer(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("answer.cmd_answer") }
+
+/// `reply`: the person's answer to what the coordinator asked about a task (`ask`). It
+/// goes to the task's coordinator as "BP-3: <answer>": typed into its pane, or as news
+/// with config --news monitor. A task asked about while it wasn't stopped goes back to
+/// the status it had then. A stopped one leaves needs as `ok` would, or goes to its
+/// coordinator when its agent isn't running.
+pub fn cmd_reply(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("answer.cmd_reply") }

@@ -1,0 +1,36 @@
+/// Overlap: two open tasks whose branches change the same file. Only news, once per
+/// pair of tasks (again when new files join): nothing waits on it, no worker is told,
+/// and no order is forced. It's checked when a worker ends a turn and on `ready`, for
+/// the task that did (`check`); `show` lists a task's overlaps (`overlaps_of`).
+///
+/// What was said is kept in `overlaps.json` in the repo's state folder, by pair
+/// ("BP-3 BP-5": the files said so far). A pair with a task that's no longer open
+/// drops out at the next check, and `show` leaves it out at once.
+///
+/// Room for later: a trial merge of the pair (rebase.blood's `merge-tree`) to tell a real
+/// conflict from files that merge cleanly, telling the workers, ordering accepts.
+namespace cmd.overlap
+
+/// Whether a task is open with a branch of its own to compare: started, not closed or
+/// finished (a finished task leaves nothing to merge), its worktree there.
+pub fn is_open(t: [bp.json.Field]) -> bool needs { bp.Sys } { bp.todo("overlap.is_open") }
+
+/// The news line for a pair: "BP-3 and BP-5 both changed a.blood (and 2 more)", with
+/// "too" when it adds files to what was said before.
+pub fn overlap_line(key: str, new: [str], again: bool) -> str { bp.todo("overlap.overlap_line") }
+
+/// Check the task t against the other open tasks on its base, and say each new overlap.
+/// Best effort: it never stops what called it (a failure is only left unsaid).
+pub fn check(repo: bp.repo.Repo, t: [bp.json.Field]) needs { bp.Sys } { bp.todo("overlap.check") }
+
+/// An open task that changed the same files, and those files.
+@derive(Eq)
+pub struct Overlap {
+    pub id: str
+    pub files: Vec<str>
+}
+
+/// The open tasks the task overlaps with, and the files said, for `show`.
+pub fn overlaps_of(repo: bp.repo.Repo, tid: str, tasks: [Vec<bp.json.Field>]) -> Vec<Overlap> needs { bp.Sys } {
+    bp.todo("overlap.overlaps_of")
+}

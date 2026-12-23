@@ -1,0 +1,11 @@
+/// `peek`: the end of a worker's screen (start.py's cmd_peek), or of its reviewer's
+/// (`peek --review`), or of a coordinator's (`peek --coordinator c1`), or the chief's (`peek --chief`).
+namespace cmd.start.peek
+
+/// Python's int() of a str: digits (single underscores between them), a sign, and
+/// whitespace around; None when it isn't one.
+pub fn py_int(text: str) -> Option<i64> { bp.todo("start.peek.py_int") }
+
+/// `peek`: print the end of a worker's screen, or with --review of its reviewer's, or
+/// with --coordinator of a coordinator's.
+pub fn cmd_peek(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("start.peek.cmd_peek") }

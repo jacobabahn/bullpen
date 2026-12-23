@@ -1,0 +1,59 @@
+/// Which commits an accepted task left on its base, from its record alone (never from
+/// commit messages: `commits_of`, by `shape`). An accept records `merged` (the base's head after it), and since
+/// `revert` came, `merged_how` (rebase, squash or merge) and in local mode `merged_from`
+/// (the base's head before it) or, with a PR, `merged_commits` (how many commits gh says
+/// the PR had when it was merged, with the merge's commit: `pr_merge_commit`, which
+/// accept's `merge` records); `ready` records `commits` (how many the branch had
+/// then, which a later push to the PR can leave behind).
+///
+///   rebase   the commits from `merged_from` to `merged`; a PR's: the last
+///            `merged_commits` ones up to `merged`
+///   squash   `merged`, the one commit
+///   merge    `merged`, the merge commit, reverted against its first parent (the base)
+///   unknown  (accepted before `merged_how` was kept, or a PR merged outside bullpen):
+///            a commit with two parents is a merge commit, and a branch of one commit
+///            left one commit either way; anything else can't be told, and is refused
+namespace cmd.revert.commits
+
+/// What to revert: the commits, newest first (the order to revert them in), and whether
+/// it is a merge commit (reverted with `-m 1`).
+@derive(Eq)
+pub struct Taken {
+    pub commits: Vec<str>
+    pub mainline: bool
+}
+
+/// What the record and the merged commit's shape say the commits are.
+@derive(Eq)
+pub enum Shape {
+    /// `merged` alone: a squash's commit, or a branch of one commit
+    One
+    /// `merged`, a merge commit
+    Merge
+    /// the commits after this one, up to `merged`
+    Since(str)
+    /// the last n commits up to `merged`
+    Last(i64)
+}
+
+/// The shape of what task t's merge left, given how many parents its `merged` commit
+/// has; or why it can't be told.
+pub fn shape(t: [bp.json.Field], parents: u64) -> Shape fails { bp.Fail } { bp.todo("revert.commits.shape") }
+
+/// The commit a merged PR left on its base, and how many commits the PR had.
+pub struct Merged {
+    pub oid: str
+    pub had: Option<i64>
+}
+
+/// The commit a merged PR left on its base and how many commits the PR had, as gh says
+/// them; None when the task has no PR, or gh doesn't say the commit (offline, not merged).
+pub fn pr_merge_commit(repo: bp.repo.Repo, t: [bp.json.Field]) -> Option<Merged> needs { bp.Sys } {
+    bp.todo("revert.commits.pr_merge_commit")
+}
+
+/// The commits accepted task t left on its base, to revert; or a refusal that says why
+/// they can't be told, or that they're no longer in the base's history.
+pub fn commits_of(repo: bp.repo.Repo, t: [bp.json.Field]) -> Taken needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("revert.commits.commits_of")
+}

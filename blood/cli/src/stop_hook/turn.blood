@@ -1,0 +1,68 @@
+/// The worker's turn record: `_worker_stop` writes it from the Stop hook's input, and the
+/// worker's end of turn (events/) reads it.
+///
+/// Claude Code 2.1.326 gives a Stop hook, on its stdin, JSON with `session_id`,
+/// `last_assistant_message` (the text of the turn's last reply) and `background_tasks`:
+/// each `{"id", "type", "status", "description", ...}`. A `run_in_background` Bash job
+/// and a Monitor are `"type": "shell"` with a `command` (both seen in a scratch session;
+/// the footer says "1 shell", "1 monitor"). A background subagent is `"type":
+/// "subagent"`, and Claude Code lists kinds of its own there too: only shells count, the
+/// ones the worker started and the footer counts (screen/). It also gives
+/// `transcript_path`, the conversation's file. The record keeps
+/// `{"at", "session", "transcript", "jobs": [{"command", "description"}], "said"}`, for
+/// the worker's turns only (whose.blood).
+namespace cmd.stop_hook.turn
+
+/// `_worker_stop RECORD` (the worker's Stop hook): write the turn record from the hook's
+/// input, when the turn was the worker's. Fast, starts nothing, and exits 0 whatever happens: it must never block
+/// or fail the worker's turn.
+pub fn cmd_worker_stop(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("stop_hook.turn.cmd_worker_stop")
+}
+
+pub fn record(input: [bp.json.Field]) -> Vec<bp.json.Field> needs { bp.Sys } { bp.todo("stop_hook.turn.record") }
+
+pub fn entry(session: str, transcript: str, jobs: [bp.json.Value], said: str) -> Vec<bp.json.Field> needs { bp.Sys } {
+    bp.todo("stop_hook.turn.entry")
+}
+
+/// The task's turn record, if the hook wrote it in the turn that just ended: not before
+/// the turn began (`turn_at`, set when its first working event came).
+pub fn this_turn(repo: bp.repo.Repo, t: [bp.json.Field]) -> Option<Vec<bp.json.Field>> needs { bp.Sys } {
+    bp.todo("stop_hook.turn.this_turn")
+}
+
+/// The record's running jobs, in words: "`cargo test`", "`cargo test` and 1 more". None
+/// with none.
+pub fn jobs_phrase(rec: [bp.json.Field]) -> Option<str> { bp.todo("stop_hook.turn.jobs_phrase") }
+
+/// Start waiting on its job: the task's `job`, from the record (else unnamed, when only
+/// the screen says a shell runs). A wait already begun keeps its start.
+pub fn wait_on_job(mut t: Vec<bp.json.Field>, rec: Option<Vec<bp.json.Field>>) needs { bp.Sys } {
+    bp.todo("stop_hook.turn.wait_on_job")
+}
+
+/// What the task waits on, in words, if it waits on its job.
+pub fn job_what(t: [bp.json.Field]) -> Option<str> { bp.todo("stop_hook.turn.job_what") }
+
+/// Text a worker wrote, fit for one news line: control characters gone, on one line,
+/// backticks as quotes (a command in a line is bullpen's, never the worker's), and double
+/// quotes single (the line quotes it).
+pub fn one_line(text: str) -> str { bp.todo("stop_hook.turn.one_line") }
+
+/// The question the worker ended its reply with, if it asked one: the last sentence
+/// ending in `?` among its reply's last lines, clipped to one line.
+pub fn question(said: str) -> Option<str> { bp.todo("stop_hook.turn.question") }
+
+/// The triage line for a worker that ended its turn without `ready`. rec: its turn's
+/// record; shell_min: `check` found it idle this long with a background shell running;
+/// job_gone: it waited on its job, the job ended, and it hasn't taken a turn since.
+pub fn ended_line(
+    id: str,
+    t: [bp.json.Field],
+    rec: Option<Vec<bp.json.Field>>,
+    shell_min: Option<i64>,
+    job_gone: bool,
+) -> str {
+    bp.todo("stop_hook.turn.ended_line")
+}
