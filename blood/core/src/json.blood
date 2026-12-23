@@ -26,7 +26,7 @@ pub struct Field {
 
 /// Where key is in o; its length when o has no such key.
 @inline
-priv fn index(o: [Field], key: str) -> u64 {
+pub fn index(o: [Field], key: str) -> u64 {
     for i in 0..o.len() {
         if o[i].key == key { return i }
     }

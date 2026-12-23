@@ -56,6 +56,13 @@ pub fn release(move held: Held) needs { bp.Sys } {
     std.sys.Fs.close_quiet(move fd)
 }
 
+/// Is the lock held the file that's at path now (not one removed since)?
+pub fn Held.is_at(held: Held, path: str) -> bool needs { bp.Sys } {
+    let ours: Result<std.sys.Stat, std.sys.IoError> = try std.sys.Fs.stat_fd(held.fd)
+    let there: Result<std.sys.Stat, std.sys.IoError> = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    if ours is .Ok(a) && there is .Ok(b) { a.dev == b.dev && a.inode == b.inode } else { false }
+}
+
 /// Hold the lock for as long as the program runs.
 pub fn keep(move held: Held) {
     let Held { fd } = move held
