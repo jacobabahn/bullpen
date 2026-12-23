@@ -1,0 +1,642 @@
+/// tiny-skia's 64-bit path arithmetic (path64/mod.rs, point64.rs, quad64.rs, cubic64.rs and
+/// line_cubic_intersections.rs): where a cubic meets a horizontal or vertical line.
+namespace draw.skia.path64
+
+pub const SCALAR_MAX: f32 = 3.402823466e+38
+
+const DBL_EPSILON_ERR: f64 = std.f64.EPSILON * 4.0
+const FLT_EPSILON_HALF: f64 = (std.f32.EPSILON / 2.0).to_f64()
+const FLT_EPSILON_CUBED: f64 = (std.f32.EPSILON * std.f32.EPSILON * std.f32.EPSILON).to_f64()
+const FLT_EPSILON_INVERSE: f64 = 1.0 / std.f32.EPSILON.to_f64()
+
+const PI: f64 = 3.141592653589793
+
+/// Which coordinate of a point to search along.
+@derive(Copy, Eq)
+pub enum SearchAxis {
+    X
+    Y
+}
+
+/// A point at double precision.
+@derive(Copy, Eq)
+pub struct Point64 {
+    pub x: f64
+    pub y: f64
+}
+
+pub fn Point64.from_xy(x: f64, y: f64) -> Point64 { Point64 { x, y } }
+
+pub fn Point64.from_point(p: draw.skia.Point) -> Point64 {
+    Point64 { x: p.x.to_f64(), y: p.y.to_f64() }
+}
+
+pub fn Point64.zero() -> Point64 { Point64 { x: 0.0, y: 0.0 } }
+
+pub fn Point64.to_point(p: Point64) -> draw.skia.Point {
+    draw.skia.Point { x: p.x.to_f32(), y: p.y.to_f32() }
+}
+
+pub fn Point64.axis_coord(p: Point64, axis: SearchAxis) -> f64 {
+    match axis {
+        .X => p.x,
+        .Y => p.y,
+    }
+}
+
+/// Float predicates and rounding shared by the double-precision solvers.
+pub trait Scalar64 {
+    fn bound(x: Self, min: Self, max: Self) -> Self;
+    fn between(x: Self, a: f64, b: f64) -> bool;
+    fn precisely_zero(x: Self) -> bool;
+    fn approximately_zero_or_more(x: Self) -> bool;
+    fn approximately_one_or_less(x: Self) -> bool;
+    fn approximately_zero(x: Self) -> bool;
+    fn approximately_zero_inverse(x: Self) -> bool;
+    fn approximately_zero_cubed(x: Self) -> bool;
+    fn approximately_zero_half(x: Self) -> bool;
+    fn approximately_zero_when_compared_to(x: Self, other: Self) -> bool;
+    fn approximately_equal(x: Self, other: Self) -> bool;
+    fn approximately_equal_half(x: Self, other: Self) -> bool;
+    fn almost_dequal_ulps(x: Self, other: Self) -> bool;
+}
+
+impl Scalar64 for f64 {
+    fn bound(x: Self, min: Self, max: Self) -> Self {
+        max.min(x).max(min)
+    }
+
+    fn between(x: Self, a: f64, b: f64) -> bool {
+        (a - x) * (b - x) <= 0.0
+    }
+
+    fn precisely_zero(x: Self) -> bool {
+        x.abs() < DBL_EPSILON_ERR
+    }
+
+    fn approximately_zero_or_more(x: Self) -> bool {
+        x > -std.f64.EPSILON
+    }
+
+    fn approximately_one_or_less(x: Self) -> bool {
+        x < 1.0 + std.f64.EPSILON
+    }
+
+    fn approximately_zero(x: Self) -> bool {
+        x.abs() < std.f64.EPSILON
+    }
+
+    fn approximately_zero_inverse(x: Self) -> bool {
+        x.abs() > FLT_EPSILON_INVERSE
+    }
+
+    fn approximately_zero_cubed(x: Self) -> bool {
+        x.abs() < FLT_EPSILON_CUBED
+    }
+
+    fn approximately_zero_half(x: Self) -> bool {
+        x < FLT_EPSILON_HALF
+    }
+
+    fn approximately_zero_when_compared_to(x: Self, other: Self) -> bool {
+        x == 0.0 || x.abs() < (other * std.f32.EPSILON.to_f64()).abs()
+    }
+
+    fn approximately_equal(x: Self, other: Self) -> bool {
+        (x - other).approximately_zero()
+    }
+
+    fn approximately_equal_half(x: Self, other: Self) -> bool {
+        (x - other).approximately_zero_half()
+    }
+
+    fn almost_dequal_ulps(x: Self, other: Self) -> bool {
+        if x.abs() < SCALAR_MAX.to_f64() && other.abs() < SCALAR_MAX.to_f64() {
+            f32_almost_dequal_ulps(x.to_f32(), other.to_f32())
+        } else {
+            (x - other).abs() / x.abs().max(other.abs()) < (std.f32.EPSILON * 16.0).to_f64()
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn f32_as_2s_compliment(x: f32) -> i32 {
+    sign_bit_to_2s_compliment(x.to_bits().to_i32())
+}
+
+priv fn sign_bit_to_2s_compliment(x0: i32) -> i32 {
+    let x = x0
+    if x < 0 {
+        x = x & 0x7fffffff
+        x = -x
+    }
+    x
+}
+
+@overflow(wrap)
+priv fn f32_almost_dequal_ulps(a: f32, b: f32) -> bool {
+    let ulps_epsilon: i32 = 16
+    let a_bits = f32_as_2s_compliment(a)
+    let b_bits = f32_as_2s_compliment(b)
+    a_bits < b_bits + ulps_epsilon && b_bits < a_bits + ulps_epsilon
+}
+
+/// The real cube root of `x`, by Halley's method.
+pub fn cube_root(x: f64) -> f64 {
+    if x.approximately_zero_cubed() { return 0.0 }
+    let result = halley_cbrt3d(x.abs())
+    if x < 0.0 { -result } else { result }
+}
+
+priv fn halley_cbrt3d(d: f64) -> f64 {
+    let a = cbrt_5d(d)
+    let a = cbrta_halleyd(a, d)
+    let a = cbrta_halleyd(a, d)
+    cbrta_halleyd(a, d)
+}
+
+priv fn cbrt_5d(d: f64) -> f64 {
+    let b1: u32 = 715094163
+    let hi: u32 = (d.to_bits() >> 32).to_u32()
+    std.f64.from_bits((hi / 3 + b1).to_u64() << 32)
+}
+
+priv fn cbrta_halleyd(a: f64, r: f64) -> f64 {
+    let a3 = a * a * a
+    a * (a3 + r + r) / (a3 + a3 + r)
+}
+
+priv fn interp(a: f64, b: f64, t: f64) -> f64 {
+    a + (b - a) * t
+}
+
+/// The roots of `a*t^2 + b*t + c` in 0..1, clamped and deduplicated.
+pub fn quad64_push_valid_ts(s: [f64], real_roots: u64, mut t: [f64]) -> u64 {
+    let found_roots: u64 = 0
+    let index: u64 = 0
+    while index < real_roots {
+        let t_value0 = s[index]
+        if t_value0.approximately_zero_or_more() && t_value0.approximately_one_or_less() {
+            let t_value = t_value0.bound(0.0, 1.0)
+            let duplicate = false
+            let idx2: u64 = 0
+            while idx2 < found_roots {
+                if t[idx2].approximately_equal(t_value) {
+                    duplicate = true
+                    break
+                }
+                idx2 += 1
+            }
+            if !duplicate {
+                t[found_roots] = t_value
+                found_roots += 1
+            }
+        }
+        index += 1
+    }
+    found_roots
+}
+
+/// The roots of `a*t^2 + b*t + c` inside 0..1.
+pub fn quad64_roots_valid_t(a: f64, b: f64, c: f64, mut t: [f64]) -> u64 {
+    let s: [f64; 3] = [0.0; 3]
+    let real_roots = quad64_roots_real(a, b, c, mut s)
+    quad64_push_valid_ts(s, real_roots, mut t)
+}
+
+/// The real roots of `a*t^2 + b*t + c`.
+pub fn quad64_roots_real(a: f64, b: f64, c: f64, mut s: [f64; 3]) -> u64 {
+    if a == 0.0 { return quad64_handle_zero(b, c, mut s) }
+    let p = b / (2.0 * a)
+    let q = c / a
+    if a.approximately_zero() && (p.approximately_zero_inverse() || q.approximately_zero_inverse()) {
+        return quad64_handle_zero(b, c, mut s)
+    }
+    let p2 = p * p
+    if !p2.almost_dequal_ulps(q) && p2 < q {
+        return 0
+    }
+    let sqrt_d = 0.0
+    if p2 > q {
+        sqrt_d = (p2 - q).sqrt()
+    }
+    s[0] = sqrt_d - p
+    s[1] = -sqrt_d - p
+    if !s[0].almost_dequal_ulps(s[1]) { 2 } else { 1 }
+}
+
+priv fn quad64_handle_zero(b: f64, c: f64, mut s: [f64; 3]) -> u64 {
+    if b.approximately_zero() {
+        s[0] = 0.0
+        if c == 0.0 { 1 } else { 0 }
+    } else {
+        s[0] = -c / b
+        1
+    }
+}
+
+/// One cubic and its seven-point chopping result.
+@derive(Copy)
+pub struct Cubic64Pair {
+    pub points: [Point64; 7]
+}
+
+/// A cubic at double precision.
+@derive(Copy)
+pub struct Cubic64 {
+    pub points: [Point64; 4]
+}
+
+pub fn Cubic64.new(points: [Point64; 4]) -> Cubic64 {
+    Cubic64 { points }
+}
+
+pub fn Cubic64.as_f64_slice(c: Cubic64) -> [f64; 8] {
+    [
+        c.points[0].x, c.points[0].y,
+        c.points[1].x, c.points[1].y,
+        c.points[2].x, c.points[2].y,
+        c.points[3].x, c.points[3].y,
+    ]
+}
+
+pub fn Cubic64.point_at_t(c: Cubic64, t: f64) -> Point64 {
+    if t == 0.0 { return c.points[0] }
+    if t == 1.0 { return c.points[3] }
+    let one_t = 1.0 - t
+    let one_t2 = one_t * one_t
+    let a = one_t2 * one_t
+    let b = 3.0 * one_t2 * t
+    let t2 = t * t
+    let cv = 3.0 * one_t * t2
+    let d = t2 * t
+    Point64.from_xy(
+        a * c.points[0].x + b * c.points[1].x + cv * c.points[2].x + d * c.points[3].x,
+        a * c.points[0].y + b * c.points[1].y + cv * c.points[2].y + d * c.points[3].y,
+    )
+}
+
+pub fn Cubic64.search_roots(
+    c: Cubic64,
+    extrema0: u64,
+    axis_intercept: f64,
+    x_axis: SearchAxis,
+    mut extreme_ts: [f64; 6],
+    mut valid_roots: [f64; 3],
+) -> u64 {
+    let extrema = extrema0 + find_inflections(c, mut extreme_ts[extrema0..])
+    extreme_ts[extrema] = 0.0
+    extrema += 1
+    extreme_ts[extrema] = 1.0
+    let i: u64 = 1
+    while i < extrema {
+        let key = extreme_ts[i]
+        let j = i
+        while j > 0 && cmp_f64(extreme_ts[j - 1], key) is Ordering.Greater {
+            extreme_ts[j] = extreme_ts[j - 1]
+            j -= 1
+        }
+        extreme_ts[j] = key
+        i += 1
+    }
+    let valid_count: u64 = 0
+    let index: u64 = 0
+    while index < extrema {
+        let min = extreme_ts[index]
+        index += 1
+        let max = extreme_ts[index]
+        if min == max { continue }
+        let new_t = c.binary_search(min, max, axis_intercept, x_axis)
+        if new_t >= 0.0 {
+            if valid_count >= 3 { return 0 }
+            valid_roots[valid_count] = new_t
+            valid_count += 1
+        }
+    }
+    valid_count
+}
+
+priv fn find_inflections(c: Cubic64, mut t_values: [f64]) -> u64 {
+    let ax = c.points[1].x - c.points[0].x
+    let ay = c.points[1].y - c.points[0].y
+    let bx = c.points[2].x - 2.0 * c.points[1].x + c.points[0].x
+    let by = c.points[2].y - 2.0 * c.points[1].y + c.points[0].y
+    let cx = c.points[3].x + 3.0 * (c.points[1].x - c.points[2].x) - c.points[0].x
+    let cy = c.points[3].y + 3.0 * (c.points[1].y - c.points[2].y) - c.points[0].y
+    quad64_roots_valid_t(bx * cy - by * cx, ax * cy - ay * cx, ax * by - ay * bx, mut t_values)
+}
+
+priv fn Cubic64.binary_search(c: Cubic64, min: f64, max: f64, axis_intercept: f64, x_axis: SearchAxis) -> f64 {
+    let t = (min + max) / 2.0
+    let step = (t - min) / 2.0
+    let cubic_at_t = c.point_at_t(t)
+    let calc_pos = cubic_at_t.axis_coord(x_axis)
+    let calc_dist = calc_pos - axis_intercept
+    loop {
+        let prior_t = min.max(t - step)
+        let less_pt = c.point_at_t(prior_t)
+        if less_pt.x.approximately_equal_half(cubic_at_t.x)
+            && less_pt.y.approximately_equal_half(cubic_at_t.y)
+        {
+            return -1.0
+        }
+        let less_dist = less_pt.axis_coord(x_axis) - axis_intercept
+        let last_step = step
+        step /= 2.0
+        let ok = if calc_dist > 0.0 {
+            calc_dist > less_dist
+        } else {
+            calc_dist < less_dist
+        }
+        if ok {
+            t = prior_t
+        } else {
+            let next_t = t + last_step
+            if next_t > max { return -1.0 }
+            let more_pt = c.point_at_t(next_t)
+            if more_pt.x.approximately_equal_half(cubic_at_t.x)
+                && more_pt.y.approximately_equal_half(cubic_at_t.y)
+            {
+                return -1.0
+            }
+            let more_dist = more_pt.axis_coord(x_axis) - axis_intercept
+            let ok = if calc_dist > 0.0 {
+                calc_dist <= more_dist
+            } else {
+                calc_dist >= more_dist
+            }
+            if ok { continue }
+            t = next_t
+        }
+        let test_at_t = c.point_at_t(t)
+        cubic_at_t = test_at_t
+        calc_pos = cubic_at_t.axis_coord(x_axis)
+        calc_dist = calc_pos - axis_intercept
+        if calc_pos.approximately_equal(axis_intercept) {
+            break
+        }
+    }
+    t
+}
+
+pub fn Cubic64.chop_at(c: Cubic64, t: f64) -> Cubic64Pair {
+    let dst: [Point64; 7] = [Point64.zero(); 7]
+    if t == 0.5 {
+        dst[0] = c.points[0]
+        dst[1] = Point64.from_xy(
+            (c.points[0].x + c.points[1].x) / 2.0,
+            (c.points[0].y + c.points[1].y) / 2.0,
+        )
+        dst[2] = Point64.from_xy(
+            (c.points[0].x + 2.0 * c.points[1].x + c.points[2].x) / 4.0,
+            (c.points[0].y + 2.0 * c.points[1].y + c.points[2].y) / 4.0,
+        )
+        dst[3] = Point64.from_xy(
+            (c.points[0].x + 3.0 * (c.points[1].x + c.points[2].x) + c.points[3].x) / 8.0,
+            (c.points[0].y + 3.0 * (c.points[1].y + c.points[2].y) + c.points[3].y) / 8.0,
+        )
+        dst[4] = Point64.from_xy(
+            (c.points[1].x + 2.0 * c.points[2].x + c.points[3].x) / 4.0,
+            (c.points[1].y + 2.0 * c.points[2].y + c.points[3].y) / 4.0,
+        )
+        dst[5] = Point64.from_xy(
+            (c.points[2].x + c.points[3].x) / 2.0,
+            (c.points[2].y + c.points[3].y) / 2.0,
+        )
+        dst[6] = c.points[3]
+        Cubic64Pair { points: dst }
+    } else {
+        interp_cubic_coords_x(c.points, t, mut dst)
+        interp_cubic_coords_y(c.points, t, mut dst)
+        Cubic64Pair { points: dst }
+    }
+}
+
+/// The four coefficients `(a, b, c, d)` of the cubic polynomial a line gives.
+pub fn cubic64_coefficients(src: [f64]) -> (f64, f64, f64, f64) {
+    let a = src[6]
+    let b = src[4] * 3.0
+    let c = src[2] * 3.0
+    let d = src[0]
+    a -= d - c + b
+    b += 3.0 * d - 2.0 * c
+    c -= 3.0 * d
+    (a, b, c, d)
+}
+
+/// The roots of `a*t^3 + b*t^2 + c*t + d` in 0..1.
+pub fn cubic64_roots_valid_t(a: f64, b: f64, c: f64, d: f64, mut t: [f64; 3]) -> u64 {
+    let s: [f64; 3] = [0.0; 3]
+    let real_roots = cubic64_roots_real(a, b, c, d, mut s)
+    let found_roots = quad64_push_valid_ts(s, real_roots, mut t)
+    let index: u64 = 0
+    while index < real_roots {
+        let t_value = s[index]
+        if !t_value.approximately_one_or_less() && t_value.between(1.0, 1.00005) {
+            let duplicate = false
+            let idx2: u64 = 0
+            while idx2 < found_roots {
+                if t[idx2].approximately_equal(1.0) {
+                    duplicate = true
+                    break
+                }
+                idx2 += 1
+            }
+            if !duplicate {
+                t[found_roots] = 1.0
+                found_roots += 1
+            }
+        } else if !t_value.approximately_zero_or_more() && t_value.between(-0.00005, 0.0) {
+            let duplicate = false
+            let idx2: u64 = 0
+            while idx2 < found_roots {
+                if t[idx2].approximately_equal(0.0) {
+                    duplicate = true
+                    break
+                }
+                idx2 += 1
+            }
+            if !duplicate {
+                t[found_roots] = 0.0
+                found_roots += 1
+            }
+        }
+        index += 1
+    }
+    found_roots
+}
+
+priv fn cubic64_roots_real(a: f64, b: f64, c: f64, d: f64, mut s: [f64; 3]) -> u64 {
+    if a.approximately_zero()
+        && a.approximately_zero_when_compared_to(b)
+        && a.approximately_zero_when_compared_to(c)
+        && a.approximately_zero_when_compared_to(d)
+    {
+        return quad64_roots_real(b, c, d, mut s)
+    }
+    if d.approximately_zero_when_compared_to(a)
+        && d.approximately_zero_when_compared_to(b)
+        && d.approximately_zero_when_compared_to(c)
+    {
+        let num0 = quad64_roots_real(a, b, c, mut s)
+        let i: u64 = 0
+        while i < num0 {
+            if s[i].approximately_zero() { return num0 }
+            i += 1
+        }
+        s[num0] = 0.0
+        return num0 + 1
+    }
+    if (a + b + c + d).approximately_zero() {
+        let num0 = quad64_roots_real(a, a + b, -d, mut s)
+        let i: u64 = 0
+        while i < num0 {
+            if s[i].almost_dequal_ulps(1.0) { return num0 }
+            i += 1
+        }
+        s[num0] = 1.0
+        return num0 + 1
+    }
+    let inv_a = 1.0 / a
+    let aq = b * inv_a
+    let bq = c * inv_a
+    let cq = d * inv_a
+    let a2 = aq * aq
+    let q = (a2 - bq * 3.0) / 9.0
+    let r = (2.0 * a2 * aq - 9.0 * aq * bq + 27.0 * cq) / 54.0
+    let r2 = r * r
+    let q3 = q * q * q
+    let r2_minus_q3 = r2 - q3
+    let adiv3 = aq / 3.0
+    let offset: u64 = 0
+    if r2_minus_q3 < 0.0 {
+        let theta = (r / q3.sqrt()).bound(-1.0, 1.0).acos()
+        let neg2_root_q = -2.0 * q.sqrt()
+        let rr = neg2_root_q * (theta / 3.0).cos() - adiv3
+        s[offset] = rr
+        offset += 1
+        rr = neg2_root_q * ((theta + 2.0 * PI) / 3.0).cos() - adiv3
+        if !s[0].almost_dequal_ulps(rr) {
+            s[offset] = rr
+            offset += 1
+        }
+        rr = neg2_root_q * ((theta - 2.0 * PI) / 3.0).cos() - adiv3
+        if !s[0].almost_dequal_ulps(rr) && (offset == 1 || !s[1].almost_dequal_ulps(rr)) {
+            s[offset] = rr
+            offset += 1
+        }
+    } else {
+        let sqrt_r2_minus_q3 = r2_minus_q3.sqrt()
+        let cube0 = r.abs() + sqrt_r2_minus_q3
+        let cube = cube_root(cube0)
+        if r > 0.0 { cube = -cube }
+        if cube != 0.0 { cube += q / cube }
+        let r2v = cube - adiv3
+        s[offset] = r2v
+        offset += 1
+        if r2v.almost_dequal_ulps(q3) {
+            let r2b = -cube / 2.0 - adiv3
+            if !s[0].almost_dequal_ulps(r2b) {
+                s[offset] = r2b
+                offset += 1
+            }
+        }
+    }
+    offset
+}
+
+/// The extrema of a cubic's coordinate array.
+pub fn cubic64_find_extrema(src: [f64], mut t_values: [f64]) -> u64 {
+    let a = src[0]
+    let b = src[2]
+    let c = src[4]
+    let d = src[6]
+    let a2 = d - a + 3.0 * (b - c)
+    let b2 = 2.0 * (a - b - b + c)
+    let c2 = b - a
+    quad64_roots_valid_t(a2, b2, c2, mut t_values)
+}
+
+priv fn cmp_f64(a: f64, b: f64) -> Ordering {
+    if a < b {
+        Ordering.Less
+    } else if a > b {
+        Ordering.Greater
+    } else {
+        Ordering.Equal
+    }
+}
+
+priv fn interp_cubic_coords_x(src: [Point64; 4], t: f64, mut dst: [Point64; 7]) {
+    let ab = interp(src[0].x, src[1].x, t)
+    let bc = interp(src[1].x, src[2].x, t)
+    let cd = interp(src[2].x, src[3].x, t)
+    let abc = interp(ab, bc, t)
+    let bcd = interp(bc, cd, t)
+    let abcd = interp(abc, bcd, t)
+    dst[0].x = src[0].x
+    dst[1].x = ab
+    dst[2].x = abc
+    dst[3].x = abcd
+    dst[4].x = bcd
+    dst[5].x = cd
+    dst[6].x = src[3].x
+}
+
+priv fn interp_cubic_coords_y(src: [Point64; 4], t: f64, mut dst: [Point64; 7]) {
+    let ab = interp(src[0].y, src[1].y, t)
+    let bc = interp(src[1].y, src[2].y, t)
+    let cd = interp(src[2].y, src[3].y, t)
+    let abc = interp(ab, bc, t)
+    let bcd = interp(bc, cd, t)
+    let abcd = interp(abc, bcd, t)
+    dst[0].y = src[0].y
+    dst[1].y = ab
+    dst[2].y = abc
+    dst[3].y = abcd
+    dst[4].y = bcd
+    dst[5].y = cd
+    dst[6].y = src[3].y
+}
+
+/// Where the horizontal line `y = axis_intercept` meets the cubic.
+pub fn horizontal_intersect(cubic: Cubic64, axis_intercept: f64, mut roots: [f64; 3]) -> u64 {
+    let vals = cubic.as_f64_slice()
+    let coeff = cubic64_coefficients(vals[1..])
+    let (a, b, c, d0) = coeff
+    let d = d0 - axis_intercept
+    let count = cubic64_roots_valid_t(a, b, c, d, mut roots)
+    let index: u64 = 0
+    while index < count {
+        let calc_pt = cubic.point_at_t(roots[index])
+        if !calc_pt.y.approximately_equal(axis_intercept) {
+            let extreme_ts: [f64; 6] = [0.0; 6]
+            let extrema = cubic64_find_extrema(vals[1..], mut extreme_ts)
+            count = cubic.search_roots(extrema, axis_intercept, .Y, mut extreme_ts, mut roots)
+            break
+        }
+        index += 1
+    }
+    count
+}
+
+/// Where the vertical line `x = axis_intercept` meets the cubic.
+pub fn vertical_intersect(cubic: Cubic64, axis_intercept: f64, mut roots: [f64; 3]) -> u64 {
+    let vals = cubic.as_f64_slice()
+    let coeff = cubic64_coefficients(vals)
+    let (a, b, c, d0) = coeff
+    let d = d0 - axis_intercept
+    let count = cubic64_roots_valid_t(a, b, c, d, mut roots)
+    let index: u64 = 0
+    while index < count {
+        let calc_pt = cubic.point_at_t(roots[index])
+        if !calc_pt.x.approximately_equal(axis_intercept) {
+            let extreme_ts: [f64; 6] = [0.0; 6]
+            let extrema = cubic64_find_extrema(vals, mut extreme_ts)
+            count = cubic.search_roots(extrema, axis_intercept, .X, mut extreme_ts, mut roots)
+            break
+        }
+        index += 1
+    }
+    count
+}

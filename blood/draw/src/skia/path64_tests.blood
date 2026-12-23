@@ -1,0 +1,36 @@
+/// Tests of path64.blood.
+namespace draw.skia.path64
+
+priv fn q64(pts: [draw.skia.Point; 4]) -> Cubic64 {
+    Cubic64.new([
+        Point64.from_point(pts[0]),
+        Point64.from_point(pts[1]),
+        Point64.from_point(pts[2]),
+        Point64.from_point(pts[3]),
+    ])
+}
+
+test "a symmetric cubic meets its middle vertical and horizontal lines at one half" {
+    let cubic = q64([
+        draw.skia.Point { x: 0.0, y: 0.0 },
+        draw.skia.Point { x: 0.25, y: 0.5 },
+        draw.skia.Point { x: 0.75, y: 0.5 },
+        draw.skia.Point { x: 1.0, y: 1.0 },
+    ])
+    let roots: [f64; 3] = [0.0; 3]
+    let n = vertical_intersect(cubic, 0.5, mut roots)
+    assert n >= 1
+    assert (roots[0] - 0.5).abs() < 0.0001
+    let n = horizontal_intersect(cubic, 0.5, mut roots)
+    assert n >= 1
+    assert (roots[0] - 0.5).abs() < 0.0001
+    let pair = cubic.chop_at(0.5)
+    assert pair.points[0].x == 0.0 && pair.points[6].x == 1.0
+    assert pair.points[3].x == 0.5 && pair.points[3].y == 0.5
+}
+
+test "cube_root gives negative and positive roots" {
+    assert (cube_root(27.0) - 3.0).abs() < 1e-9
+    assert (cube_root(-27.0) + 3.0).abs() < 1e-9
+    assert cube_root(0.0) == 0.0
+}

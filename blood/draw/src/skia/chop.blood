@@ -1,0 +1,312 @@
+/// Bezier curves chopped at their extrema or at a line (tiny-skia's path_geometry.rs): the
+/// monotonic pieces the scan converter and clipper walk.
+namespace draw.skia.chop
+
+@inline
+priv fn new_t_values() -> [f32; 3] { [0.5; 3] }
+
+priv fn valid_unit_divide(numer0: f32, denom0: f32) -> Option<f32> {
+    let numer = numer0
+    let denom = denom0
+    if numer < 0.0 {
+        numer = -numer
+        denom = -denom
+    }
+    if denom == 0.0 || numer == 0.0 || numer >= denom {
+        return .None
+    }
+    let r = numer / denom
+    if r > 0.0 && r < 1.0 { .Some(r) } else { .None }
+}
+
+priv fn find_unit_quad_roots(a: f32, b: f32, c: f32, mut roots: [f32; 3]) -> u64 {
+    if a == 0.0 {
+        match valid_unit_divide(-c, b) {
+            .Some(r) => {
+                roots[0] = r
+                return 1
+            },
+            .None => { return 0 },
+        }
+    }
+    let dr0 = b.to_f64() * b.to_f64() - 4.0 * a.to_f64() * c.to_f64()
+    if dr0 < 0.0 {
+        return 0
+    }
+    let dr = dr0.sqrt()
+    let r = dr.to_f32()
+    if !r.is_finite() {
+        return 0
+    }
+    let q = if b < 0.0 {
+        -(b - r) / 2.0
+    } else {
+        -(b + r) / 2.0
+    }
+    let roots_offset: u64 = 0
+    match valid_unit_divide(q, a) {
+        .Some(value) => {
+            roots[roots_offset] = value
+            roots_offset += 1
+        },
+        .None => {},
+    }
+    match valid_unit_divide(c, q) {
+        .Some(value) => {
+            roots[roots_offset] = value
+            roots_offset += 1
+        },
+        .None => {},
+    }
+    if roots_offset == 2 {
+        if roots[0] > roots[1] {
+            let t = roots[0]
+            roots[0] = roots[1]
+            roots[1] = t
+        } else if roots[0] == roots[1] {
+            roots_offset -= 1
+        }
+    }
+    roots_offset
+}
+
+priv fn interp_point(v0: draw.skia.Point, v1: draw.skia.Point, t: f32) -> draw.skia.Point {
+    draw.skia.Point {
+        x: v0.x + (v1.x - v0.x) * t,
+        y: v0.y + (v1.y - v0.y) * t,
+    }
+}
+
+priv fn chop_quad_at(src: [draw.skia.Point], t: f32, mut dst: [draw.skia.Point; 5]) {
+    let p0 = src[0]
+    let p1 = src[1]
+    let p2 = src[2]
+    let p01 = interp_point(p0, p1, t)
+    let p12 = interp_point(p1, p2, t)
+    dst[0] = p0
+    dst[1] = p01
+    dst[2] = interp_point(p01, p12, t)
+    dst[3] = p12
+    dst[4] = p2
+}
+
+priv fn chop_cubic_at2(src: [draw.skia.Point; 4], t: f32, mut dst: [draw.skia.Point]) {
+    let p0 = src[0]
+    let p1 = src[1]
+    let p2 = src[2]
+    let p3 = src[3]
+    let ab = interp_point(p0, p1, t)
+    let bc = interp_point(p1, p2, t)
+    let cd = interp_point(p2, p3, t)
+    let abc = interp_point(ab, bc, t)
+    let bcd = interp_point(bc, cd, t)
+    let abcd = interp_point(abc, bcd, t)
+    dst[0] = p0
+    dst[1] = ab
+    dst[2] = abc
+    dst[3] = abcd
+    dst[4] = bcd
+    dst[5] = cd
+    dst[6] = p3
+}
+
+priv fn find_cubic_extrema(a: f32, b: f32, c: f32, d: f32, mut t_values: [f32; 3]) -> u64 {
+    let na = d - a + 3.0 * (b - c)
+    let nb = 2.0 * (a - b - b + c)
+    let nc = b - a
+    find_unit_quad_roots(na, nb, nc, mut t_values)
+}
+
+priv fn chop_cubic_at(src: [draw.skia.Point; 4], t_values: [f32], mut dst: [draw.skia.Point]) {
+    if t_values.len == 0 {
+        dst[0] = src[0]
+        dst[1] = src[1]
+        dst[2] = src[2]
+        dst[3] = src[3]
+    } else {
+        let t: f32 = t_values[0]
+        let tmp: [draw.skia.Point; 4] = [draw.skia.ZERO; 4]
+        let cur: [draw.skia.Point; 4] = src
+        let dst_offset: u64 = 0
+        for i in 0..t_values.len {
+            chop_cubic_at2(cur, t, mut dst[dst_offset..])
+            if i == t_values.len - 1 {
+                break
+            }
+            dst_offset += 3
+            tmp[0] = dst[dst_offset + 0]
+            tmp[1] = dst[dst_offset + 1]
+            tmp[2] = dst[dst_offset + 2]
+            tmp[3] = dst[dst_offset + 3]
+            cur = tmp
+            t = match valid_unit_divide(t_values[i + 1] - t_values[i], 1.0 - t_values[i]) {
+                .Some(value) => value,
+                .None => {
+                    dst[dst_offset + 4] = cur[3]
+                    dst[dst_offset + 5] = cur[3]
+                    dst[dst_offset + 6] = cur[3]
+                    break
+                },
+            }
+        }
+    }
+}
+
+/// Whether `a, b, c` is not monotonic.
+priv fn is_not_monotonic(a: f32, b: f32, c: f32) -> bool {
+    let ab = a - b
+    let bc = b - c
+    if ab < 0.0 {
+        bc = -bc
+    }
+    ab == 0.0 || bc < 0.0
+}
+
+/// Chop a quadratic at its X extrema: 0 for one, 1 for two monotonic pieces.
+pub fn chop_quad_at_x_extrema(src: [draw.skia.Point; 3], mut dst: [draw.skia.Point; 5]) -> u64 {
+    let a = src[0].x
+    let b = src[1].x
+    let c = src[2].x
+    if is_not_monotonic(a, b, c) {
+        match valid_unit_divide(a - b, a - b - b + c) {
+            .Some(t_value) => {
+                chop_quad_at(src, t_value, mut dst)
+                dst[1].x = dst[2].x
+                dst[3].x = dst[2].x
+                return 1
+            },
+            .None => {
+                b = if (a - b).abs() < (b - c).abs() { a } else { c }
+            },
+        }
+    }
+    dst[0] = draw.skia.Point { x: a, y: src[0].y }
+    dst[1] = draw.skia.Point { x: b, y: src[1].y }
+    dst[2] = draw.skia.Point { x: c, y: src[2].y }
+    0
+}
+
+/// Chop a quadratic at its Y extrema: 0 for one, 1 for two monotonic pieces.
+pub fn chop_quad_at_y_extrema(src: [draw.skia.Point; 3], mut dst: [draw.skia.Point; 5]) -> u64 {
+    let a = src[0].y
+    let b = src[1].y
+    let c = src[2].y
+    if is_not_monotonic(a, b, c) {
+        match valid_unit_divide(a - b, a - b - b + c) {
+            .Some(t_value) => {
+                chop_quad_at(src, t_value, mut dst)
+                dst[1].y = dst[2].y
+                dst[3].y = dst[2].y
+                return 1
+            },
+            .None => {
+                b = if (a - b).abs() < (b - c).abs() { a } else { c }
+            },
+        }
+    }
+    dst[0] = draw.skia.Point { x: src[0].x, y: a }
+    dst[1] = draw.skia.Point { x: src[1].x, y: b }
+    dst[2] = draw.skia.Point { x: src[2].x, y: c }
+    0
+}
+
+/// Chop a cubic at its X extrema.
+pub fn chop_cubic_at_x_extrema(src: [draw.skia.Point; 4], mut dst: [draw.skia.Point; 10]) -> u64 {
+    let t_values = new_t_values()
+    let count = find_cubic_extrema(src[0].x, src[1].x, src[2].x, src[3].x, mut t_values)
+    chop_cubic_at(src, t_values[0..count], mut dst)
+    if count > 0 {
+        dst[2].x = dst[3].x
+        dst[4].x = dst[3].x
+        if count == 2 {
+            dst[5].x = dst[6].x
+            dst[7].x = dst[6].x
+        }
+    }
+    count
+}
+
+/// Chop a cubic at its Y extrema.
+pub fn chop_cubic_at_y_extrema(src: [draw.skia.Point; 4], mut dst: [draw.skia.Point; 10]) -> u64 {
+    let t_values = new_t_values()
+    let count = find_cubic_extrema(src[0].y, src[1].y, src[2].y, src[3].y, mut t_values)
+    chop_cubic_at(src, t_values[0..count], mut dst)
+    if count > 0 {
+        dst[2].y = dst[3].y
+        dst[4].y = dst[3].y
+        if count == 2 {
+            dst[5].y = dst[6].y
+            dst[7].y = dst[6].y
+        }
+    }
+    count
+}
+
+/// Append the roots where the monotonic quadratic crosses `target`.
+pub fn chop_mono_quad_at(
+    c0: f32,
+    c1: f32,
+    c2: f32,
+    target: f32,
+    mut t: f32,
+) -> bool {
+    let a = c0 - c1 - c1 + c2
+    let b = 2.0 * (c1 - c0)
+    let c = c0 - target
+    let roots = new_t_values()
+    let count = find_unit_quad_roots(a, b, c, mut roots)
+    if count != 0 {
+        t = roots[0]
+        true
+    } else {
+        false
+    }
+}
+
+pub fn chop_mono_quad_at_x(pts: [draw.skia.Point; 3], x: f32, mut t: f32) -> bool {
+    chop_mono_quad_at(pts[0].x, pts[1].x, pts[2].x, x, mut t)
+}
+
+pub fn chop_mono_quad_at_y(pts: [draw.skia.Point; 3], y: f32, mut t: f32) -> bool {
+    chop_mono_quad_at(pts[0].y, pts[1].y, pts[2].y, y, mut t)
+}
+
+/// Chop a monotonic cubic where its X crosses `x`; false when the line misses it.
+pub fn chop_mono_cubic_at_x(src: [draw.skia.Point; 4], x: f32, mut dst: [draw.skia.Point; 7]) -> bool {
+    cubic_dchop_at_intercept(src, x, true, mut dst)
+}
+
+/// Chop a monotonic cubic where its Y crosses `y`; false when the line misses it.
+pub fn chop_mono_cubic_at_y(src: [draw.skia.Point; 4], y: f32, mut dst: [draw.skia.Point; 7]) -> bool {
+    cubic_dchop_at_intercept(src, y, false, mut dst)
+}
+
+priv fn cubic_dchop_at_intercept(
+    src: [draw.skia.Point; 4],
+    intercept: f32,
+    is_vertical: bool,
+    mut dst: [draw.skia.Point; 7],
+) -> bool {
+    let src64 = [
+        draw.skia.path64.Point64.from_point(src[0]),
+        draw.skia.path64.Point64.from_point(src[1]),
+        draw.skia.path64.Point64.from_point(src[2]),
+        draw.skia.path64.Point64.from_point(src[3]),
+    ]
+    let cubic = draw.skia.path64.Cubic64.new(src64)
+    let roots: [f64; 3] = [0.0; 3]
+    let count = if is_vertical {
+        draw.skia.path64.vertical_intersect(cubic, intercept.to_f64(), mut roots)
+    } else {
+        draw.skia.path64.horizontal_intersect(cubic, intercept.to_f64(), mut roots)
+    }
+    if count > 0 {
+        let pair = cubic.chop_at(roots[0])
+        for i in 0..7 {
+            dst[i] = pair.points[i].to_point()
+        }
+        true
+    } else {
+        false
+    }
+}

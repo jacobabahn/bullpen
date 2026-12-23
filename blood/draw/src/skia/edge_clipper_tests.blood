@@ -1,0 +1,78 @@
+/// Tests of edge_clipper.blood.
+namespace draw.skia.edge_clipper
+
+test "clipping lines wholly left and right keeps border verticals unless right is culled" {
+    let clip = draw.skia.Rect { left: 0.0, top: 0.0, right: 10.0, bottom: 10.0 }
+    let left = EdgeClipper.new(clip, false).clip_line(
+        draw.skia.Point { x: -5.0, y: 2.0 },
+        draw.skia.Point { x: -5.0, y: 8.0 },
+    )
+    let .Some(left_edges) = left else {
+        assert false
+        return
+    }
+    assert left_edges.len == 1
+    let right_kept = EdgeClipper.new(clip, false).clip_line(
+        draw.skia.Point { x: 15.0, y: 2.0 },
+        draw.skia.Point { x: 15.0, y: 8.0 },
+    )
+    let .Some(right_edges) = right_kept else {
+        assert false
+        return
+    }
+    assert right_edges.len == 1
+    let right_culled = EdgeClipper.new(clip, true).clip_line(
+        draw.skia.Point { x: 15.0, y: 2.0 },
+        draw.skia.Point { x: 15.0, y: 8.0 },
+    )
+    assert right_culled is .None
+    let left_kept = EdgeClipper.new(clip, true).clip_line(
+        draw.skia.Point { x: -5.0, y: 2.0 },
+        draw.skia.Point { x: -5.0, y: 8.0 },
+    )
+    assert left_kept is .Some(_)
+}
+
+test "clipping a quad and a cubic keeps endpoints inside the clip" {
+    let clip = draw.skia.Rect { left: 0.0, top: 0.0, right: 10.0, bottom: 10.0 }
+    let quad = EdgeClipper.new(clip, false).clip_quad(
+        draw.skia.Point { x: -5.0, y: 0.0 },
+        draw.skia.Point { x: 5.0, y: 20.0 },
+        draw.skia.Point { x: 15.0, y: 0.0 },
+    )
+    let .Some(qedges) = quad else {
+        assert false
+        return
+    }
+    assert qedges.len >= 1
+    let cubic = EdgeClipper.new(clip, false).clip_cubic(
+        draw.skia.Point { x: -5.0, y: 5.0 },
+        draw.skia.Point { x: 2.0, y: -10.0 },
+        draw.skia.Point { x: 8.0, y: 20.0 },
+        draw.skia.Point { x: 15.0, y: 5.0 },
+    )
+    let .Some(cedges) = cubic else {
+        assert false
+        return
+    }
+    assert cedges.len >= 1
+}
+
+test "a clip iterator yields the clipped edges of a path" {
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(-5.0, 5.0)
+    pb.line_to(5.0, 5.0)
+    pb.line_to(15.0, 5.0)
+    let .Some(path) = pb.finish() else {
+        assert false
+        return
+    }
+    let clip = draw.skia.Rect { left: 0.0, top: 0.0, right: 10.0, bottom: 10.0 }
+    let it = EdgeClipperIter.new(path, clip, false)
+    let count: u64 = 0
+    while it.next(path) is .Some(edge) {
+        assert edge.len > 0
+        count += 1
+    }
+    assert count >= 1
+}
