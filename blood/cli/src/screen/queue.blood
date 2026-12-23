@@ -486,7 +486,7 @@ priv fn key_in(line: str) -> Option<str> {
 /// a letter typed, an Enter, or an Esc.
 pub fn keys_of(named: str) -> Option<Vec<str>> {
     let keys: Vec<str> = []
-    for part in std.text.split(named, " ") {
+    for part in std.text.split_views(named, move " ") {
         let k = key_of(part) ?? { return .None }
         keys.push(k)
     }
@@ -495,7 +495,7 @@ pub fn keys_of(named: str) -> Option<Vec<str>> {
 
 priv fn key_of(named: str) -> Option<str> {
     let lowered = std.text.lower(named)
-    let raw = std.text.split(lowered, "+")
+    let raw = std.text.split_views(lowered, move "+")
     let parts: Vec<str> = []
     for p in raw {
         if p == "control" {
@@ -503,7 +503,7 @@ priv fn key_of(named: str) -> Option<str> {
         } else if p == "opt" || p == "option" || p == "meta" {
             parts.push("alt")
         } else {
-            parts.push(p.clone())
+            parts.push(p.to_owned())
         }
     }
     if parts.is_empty() { return .None }

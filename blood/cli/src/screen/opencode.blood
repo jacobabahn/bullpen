@@ -337,7 +337,7 @@ priv fn permission(rows: [str], screen: str) -> Option<cmd.screen.prompt.Prompt>
     let row_at = row_at?
     let trimmed: str = bp.rs.trim(rows[row_at]).to_owned()
     let labels: Vec<str> = []
-    let parts = std.text.split(trimmed, "   ")
+    let parts = std.text.split_views(trimmed, move "   ")
     for part in parts {
         let l: view str = bp.rs.trim(part)
         if l.is_empty() || l.contains("select") || l.contains("fullscreen") { break }
@@ -454,7 +454,7 @@ priv fn background_at(raw: str, text: str) -> Option<str> {
 }
 
 priv fn background(params: str, move back: str) -> str {
-    let ps = std.text.split(params, ";")
+    let ps = std.text.split_views(params, move ";")
     let i: u64 = 0
     while i < ps.len() {
         let wide: u64 = if i + 1 < ps.len() && ps[i + 1] == "2" { 5 } else { 3 }
