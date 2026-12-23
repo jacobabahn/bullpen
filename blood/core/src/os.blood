@@ -71,5 +71,40 @@ pub fn child_env() -> std.sys.EnvMap needs { bp.Sys } {
     out
 }
 
+/// `child_env` as a `std.sys.Command`'s `env`, with more's `KEY=VALUE`s set too (`Command::env`).
+pub fn child_env_with(more: [str]) -> Vec<str> needs { bp.Sys } {
+    let set: Vec<str> = []
+    let gone: Vec<str> = []
+    for c in Env.changed() {
+        gone.push(c.name.clone())
+        if c.value is .Some(v) { set.push("${c.name}=$v") }
+    }
+    for m in more {
+        let key = m[..m.find("=") ?? m.len()].clone()
+        set.retain(|e| !e.starts_with("$key="))
+        gone.push(key)
+        set.push(m.clone())
+    }
+    let out: Vec<str> = []
+    for e in std.sys.inherited_env() {
+        let at = e.find("=") ?? { continue }
+        if !gone.contains(e[..at]) { out.push(e.clone()) }
+    }
+    for e in set { out.push(e.clone()) }
+    out
+}
+
+test "a child's environment has what was set, and more" {
+    provide { bp.Testing } {
+        Env.put("BP_A", .Some("1"))
+        Env.put("BP_B", .Some("2"))
+        Env.put("PATH", .None)
+        let env = child_env_with(["BP_B=x=y", "BP_C="])
+        assert env.contains("BP_A=1") && env.contains("BP_B=x=y") && env.contains("BP_C=")
+        assert !env.contains("BP_B=2")
+        for e in env { assert !e.starts_with("PATH=") }
+    }
+}
+
 /// The current folder; "" when it's gone.
 pub fn cwd() -> str needs { bp.Sys } { std.sys.cwd() ?? "" }

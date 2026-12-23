@@ -1,0 +1,11 @@
+namespace cmd.issues.store
+
+priv fn of(state: str) -> Vec<bp.json.Field> { [bp.json.of("state", bp.json.text(state))] }
+
+test "an item's state is what was decided" {
+    assert decision_of(of("kept")) == .Some("yes")
+    assert decision_of(of("started")) == .Some("yes")
+    assert decision_of(of("dropped")) == .Some("no")
+    assert decision_of(of("asks")) is .None
+    assert decision_of(of("done")) is .None
+}

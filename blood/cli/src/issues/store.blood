@@ -8,7 +8,7 @@ pub fn path(repo: bp.repo.Repo) -> str { std.path.join(repo.dir, "issues.json") 
 
 /// The records as they are now, by issue number (none when nothing was read yet).
 pub fn load(repo: bp.repo.Repo) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("issues.store.load")
+    bp.json.read_obj(path(repo))? ?? []
 }
 
 /// Load the records under their lock (`issues.lock`), change them with f and write them
@@ -17,17 +17,47 @@ pub fn change<T>(
     repo: bp.repo.Repo,
     f: |mut Vec<bp.json.Field>| -> T fails E,
 ) -> T needs { bp.Sys } fails { bp.Fail, E } {
-    bp.todo("issues.store.change")
+    try { std.sys.Fs.make_dir_all(repo.dir)? } catch { e => fail bp.io(e) }
+    let held = try { bp.lock.lock(std.path.join(repo.dir, "issues.lock"))? } catch { e => fail bp.io(e) }
+    defer bp.lock.release(move held)
+    let seen = load(repo)?
+    let out = f(mut seen)?
+    try { bp.json.write_obj(path(repo), seen)? } catch { e => fail bp.io(e) }
+    out
 }
 
-pub fn record(item: str, updated: str) -> bp.json.Value needs { bp.Sys } { bp.todo("issues.store.record") }
+pub fn record(item: str, updated: str) -> bp.json.Value needs { bp.Sys } {
+    .Dict([
+        bp.json.of("item", bp.json.text(item)),
+        bp.json.of("decided", .Null),
+        bp.json.of("at", .Str(bp.timeutil.iso_now())),
+        bp.json.of("updated", bp.json.text(updated)),
+    ])
+}
 
 /// What the person decided about an issue, as its item's state says it: on the list or
 /// a task is a yes, dropped is a no. None while it asks (or is done: a closed issue).
-pub fn decision_of(item: [bp.json.Field]) -> Option<str> { bp.todo("issues.store.decision_of") }
+pub fn decision_of(item: [bp.json.Field]) -> Option<str> {
+    match bp.json.s(item, "state") {
+        "kept" | "started" => .Some("yes"),
+        "dropped" => .Some("no"),
+        _ => .None,
+    }
+}
 
 /// Note the item's decision on its record, when it has one the record doesn't say yet.
 /// Whether the record is decided now.
 pub fn settle(mut rec: Vec<bp.json.Field>, item: [bp.json.Field]) -> bool needs { bp.Sys } {
-    bp.todo("issues.store.settle")
+    if decision_of(item) is .Some(d) && bp.json.s(rec, "decided") != d {
+        bp.json.set(mut rec, "decided", .Str(d.clone()))
+        bp.json.set(mut rec, "at", .Str(bp.timeutil.iso_now()))
+    }
+    !bp.json.s(rec, "decided").is_empty()
+}
+
+pub fn item_of(rec: bp.json.Value) -> view str from { rec } {
+    match rec {
+        .Dict(o) => bp.json.s(o, "item"),
+        _ => "",
+    }
 }

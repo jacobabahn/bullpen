@@ -5,18 +5,71 @@
 /// reads and writes (`gh_quiet`): with no terminal, no prompt and a timeout.
 namespace cmd.issues.repo
 
+/// How long one gh read may take (every page of it) before it is given up.
+const READ_TIMEOUT: u64 = 120
+
+const SET: str = "`bullpen config --issues-repo OWNER/REPO` names it"
+
 /// The GitHub repository a remote's URL names, as gh's `-R` takes it (`owner/repo`):
 /// `git@github.com:owner/repo.git`, `https://github.com/owner/repo`, `ssh://...`. None
 /// for a URL that isn't github.com's (a path, another host).
-pub fn slug(url: str) -> Option<str> { bp.todo("issues.repo.slug") }
+pub fn slug(url: str) -> Option<str> {
+    let u: view str = bp.text.strip(url)
+    while u.ends_with("/") { u = u[..u.len() - 1] }
+    if u.ends_with(".git") { u = u[..u.len() - 4] }
+    let host = ""
+    let path: view str = ""
+    if (try u.find("://")) is .Ok(at) {
+        let rest: view str = u[at + 3..]
+        let slash = rest.find("/") ?? { return .None }
+        host = after_at(rest[..slash]).to_owned()
+        if (try host.find(":")) is .Ok(port) { host = host[..port].clone() }
+        path = rest[slash + 1..]
+    } else {
+        // scp's form: [user@]host:path
+        let colon = u.find(":") ?? { return .None }
+        host = after_at(u[..colon]).to_owned()
+        path = u[colon + 1..]
+    }
+    let named = std.text.ascii_lower_str(host)
+    if named != "github.com" && named != "www.github.com" && named != "ssh.github.com" { return .None }
+    while path.starts_with("/") { path = path[1..] }
+    while path.ends_with("/") { path = path[..path.len() - 1] }
+    if parts(path).len() != 2 || !well_formed(path) { return .None }
+    .Some(path.to_owned())
+}
 
 /// Is this what `-R` takes: `[host/]owner/repo`, each part of letters, digits, `.`, `_`
 /// and `-`, and not starting with a dash (gh would read it as an option)?
-pub fn well_formed(slug: str) -> bool { bp.todo("issues.repo.well_formed") }
+pub fn well_formed(slug: str) -> bool {
+    let all = parts(slug)
+    if all.len() < 2 || all.len() > 3 { return false }
+    for p in all {
+        if p.is_empty() || p.starts_with("-") { return false }
+        for i in 0..p.len() {
+            let c = p.byte(i)
+            if !std.text.is_ascii_alnum(c) && c != '.' && c != '_' && c != '-' { return false }
+        }
+    }
+    true
+}
 
 /// The repository to read issues from: the `issues_repo` setting, else the one origin's
 /// URL names, or in local mode the push remote's.
-pub fn issues_repo(repo: bp.repo.Repo) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("issues.repo.issues_repo") }
+pub fn issues_repo(repo: bp.repo.Repo) -> str needs { bp.Sys } fails { bp.Fail } {
+    let named = bp.text.strip(repo.cfg_str("issues_repo"))
+    if !named.is_empty() {
+        if !well_formed(named) { fail bp.said("issues_repo is $named, which isn't a GitHub repository: $SET") }
+        return named.to_owned()
+    }
+    let remote = if repo.has_origin()? { "origin" } else { repo.cfg_str("push_remote").to_owned() }
+    if remote.is_empty() {
+        fail bp.said("no GitHub repository to read issues from (no origin remote and no push remote): $SET")
+    }
+    let url = bp.proc.git(repo.root, ["remote", "get-url", remote.clone()], false)?
+    if url.ok() && slug(url.stdout) is .Some(s) { return s }
+    fail bp.said("can't tell a GitHub repository from the $remote remote's URL: $SET")
+}
 
 /// Run `gh <args> -R <slug>` and read its JSON. `what` says what it was for, when it fails.
 pub fn gh_json(
@@ -25,7 +78,11 @@ pub fn gh_json(
     args: [str],
     what: str,
 ) -> bp.json.Value needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("issues.repo.gh_json")
+    let argv: Vec<str> = args.to_vec()
+    argv.push("-R")
+    argv.push(slug.clone())
+    let out = gh_out(repo, argv, what)?
+    try { bp.json.parse(out)? } catch { _ => fail bp.said("gh couldn't $what: what it printed isn't JSON") }
 }
 
 /// `gh api` on a path of the repository's (`repos/<owner>/<repo>/<path>`), every page:
@@ -37,18 +94,82 @@ pub fn gh_api_pages(
     path: str,
     what: str,
 ) -> Vec<bp.json.Value> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("issues.repo.gh_api_pages")
+    let argv: Vec<str> = ["api", "--paginate"]
+    let owner_repo = slug.clone()
+    let all = parts(slug)
+    if all.len() == 3 {
+        argv.push("--hostname")
+        argv.push(all[0].to_owned())
+        owner_repo = "${all[1]}/${all[2]}"
+    }
+    argv.push("repos/$owner_repo/$path")
+    let out = gh_out(repo, argv, what)?
+    try { bp.json.parse_all(out)? } catch { _ => fail bp.said("gh couldn't $what: what it printed isn't JSON") }
 }
 
 /// `gh api user`'s login: the account gh is signed in as.
-pub fn gh_login(repo: bp.repo.Repo) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("issues.repo.gh_login") }
+pub fn gh_login(repo: bp.repo.Repo) -> str needs { bp.Sys } fails { bp.Fail } {
+    let what = "say which account it is signed in as"
+    let out = gh_out(repo, ["api", "user"], what)?
+    if (try bp.json.parse(out)) is .Ok(.Dict(o)) {
+        let l = bp.json.s(o, "login")
+        if !l.is_empty() { return l.to_owned() }
+    }
+    fail bp.said("gh couldn't $what: what it printed has no login")
+}
 
 /// The one way bullpen runs gh about issues, to read (`gh_out`) or to write (write.blood's
 /// `gh_write`): in the repo, away from any terminal and with gh's prompts off, so nothing
 /// can wait for the person; killed after timeout seconds.
 pub fn gh_quiet(repo: bp.repo.Repo, args: [str], timeout: u64) -> bp.proc.Done needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("issues.repo.gh_quiet")
+    let c = std.sys.command(repo.gh())
+    for a in args { std.sys.arg(mut c, a) }
+    std.sys.in_dir(mut c, repo.root)
+    c.env = .Some(bp.child_env_with(["GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1"]))
+    bp.proc.quiet(move c, timeout)?
 }
 
 /// What a gh that failed said, in a line (None: nothing).
-pub fn gh_said(done: bp.proc.Done) -> Option<str> { bp.todo("issues.repo.gh_said") }
+pub fn gh_said(done: bp.proc.Done) -> Option<str> {
+    first_line(if bp.text.strip(done.stderr).is_empty() { done.stdout } else { done.stderr })
+}
+
+priv fn first_line(out: str) -> Option<str> {
+    for l in bp.text.splitlines(out) {
+        let said = bp.text.strip(l)
+        if !said.is_empty() { return .Some(said.to_owned()) }
+    }
+    .None
+}
+
+/// What comes after the last @: the host of [user@]host.
+priv fn after_at(at: str) -> view str from { at } {
+    let i = at.len()
+    while i > 0 && at.byte(i - 1) != '@' { i -= 1 }
+    at[i..]
+}
+
+/// The parts of a slug between its slashes.
+priv fn parts(slug: view str) -> Vec<view str> {
+    let out: Vec<view str> = []
+    let from: u64 = 0
+    for i in 0..slug.len() + 1 {
+        if i < slug.len() && slug.byte(i) != '/' { continue }
+        let p: view str = slug[from..i]
+        out.push(p)
+        from = i + 1
+    }
+    out
+}
+
+/// Run gh with args in the repo; what it printed. `what` says what it was for, when it fails.
+priv fn gh_out(repo: bp.repo.Repo, args: [str], what: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let done = try { gh_quiet(repo, args, READ_TIMEOUT)? } catch {
+        e => fail bp.said("gh couldn't $what: it didn't run ($e)"),
+    }
+    if !done.ok() {
+        let said = gh_said(done) ?? "it failed"
+        fail bp.said("gh couldn't $what: ${bp.task.clip(said, 200)}")
+    }
+    done.stdout
+}

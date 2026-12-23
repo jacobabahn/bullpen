@@ -1,0 +1,30 @@
+namespace cmd.issues.trust
+
+priv fn ev(event: str, label: str, by: str) -> bp.json.Value {
+    .Dict([
+        bp.json.of("event", bp.json.text(event)),
+        bp.json.of("label", .Dict([bp.json.of("name", bp.json.text(label))])),
+        bp.json.of("actor", .Dict([bp.json.of("login", bp.json.text(by))])),
+    ])
+}
+
+test "the label was added by whoever added it last" {
+    let pages: Vec<bp.json.Value> = [
+        .List([ev("labeled", "bullpen", "me"), ev("unlabeled", "bullpen", "me")]),
+        .List([ev("labeled", "Bullpen", "bob"), ev("labeled", "bug", "me"), ev("commented", "", "me")]),
+    ]
+    assert labeled_by(pages, "bullpen") == .Some("bob")
+    assert labeled_by(pages[..1], "bullpen") == .Some("me")
+    assert labeled_by(pages, "other") is .None
+    assert labeled_by([.Dict([bp.json.of("message", bp.json.text("Not Found"))])], "bullpen") is .None
+    // the last one to add it can't be told: not trusted, whoever added it before
+    assert labeled_by([.List([ev("labeled", "bullpen", "me"), ev("labeled", "bullpen", "")])], "bullpen") is .None
+}
+
+test "a label counts when it's there, whatever its case" {
+    let i: Vec<bp.json.Field> = [bp.json.of("labels", .List([.Dict([bp.json.of("name", bp.json.text("Bullpen"))])]))]
+    assert has_label(i, "bullpen")
+    assert !has_label(i, "bull")
+    assert !has_label(i, "")
+    assert !has_label([], "bullpen")
+}

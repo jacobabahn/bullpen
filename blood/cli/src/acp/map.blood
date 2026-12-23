@@ -38,25 +38,25 @@ pub fn bind(repo: bp.repo.Repo, id: str, session: str) needs { bp.Sys } { bp.tod
 @derive(Eq)
 pub struct Kept {
     pub path: str
-    pub offset: i64
+    pub offset: u64
 }
 
 @derive(Eq)
 pub struct Cursor {
     pub transcript: str
-    pub offset: i64
+    pub offset: u64
     pub kept: Vec<Kept>
 }
 
 pub fn Cursor.of(entry: [bp.json.Field]) -> Cursor { bp.todo("acp.map.Cursor.of") }
 
-pub fn Cursor.at(transcript: str, offset: i64) -> Cursor {
+pub fn Cursor.at(transcript: str, offset: u64) -> Cursor {
     Cursor { transcript: transcript.clone(), offset, kept: [] }
 }
 
-pub fn Cursor.known(c: Cursor, transcript: str) -> Option<i64> { bp.todo("acp.map.Cursor.known") }
+pub fn Cursor.known(c: Cursor, transcript: str) -> Option<u64> { bp.todo("acp.map.Cursor.known") }
 
-pub fn Cursor.in_file(c: Cursor, transcript: str) -> i64 { Cursor.known(c, transcript) ?? 0 }
+pub fn Cursor.in_file(c: Cursor, transcript: str) -> u64 { Cursor.known(c, transcript) ?? 0 }
 
 pub fn advance(repo: bp.repo.Repo, id: str, to: Cursor) needs { bp.Sys } { bp.todo("acp.map.advance") }
 
