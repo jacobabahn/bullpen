@@ -11,6 +11,9 @@ pub const WORKER_CHAT: str = "11111111-1111-4111-8111-111111111111"
 pub const COORDINATOR_CHAT: str = "22222222-2222-4222-8222-222222222222"
 pub const REVIEWER_CHAT: str = "33333333-3333-4333-8333-333333333333"
 pub const CHIEF_CHAT: str = "44444444-4444-4444-8444-444444444444"
+pub const OC_WORKER: str = "ses_da3540000001WorkerSession01"
+pub const OC_COORDINATOR: str = "ses_da3540000002Coordinator001"
+pub const OC_REVIEWER: str = "ses_da3540000003ReviewSession01"
 
 pub fn fast() -> cmd.acp.stream.Pace {
     cmd.acp.stream.Pace { poll: std.time.millis(10), grace: std.time.millis(300), quiet: std.time.millis(200) }
@@ -580,4 +583,136 @@ pub fn agy_turn(n: u64, opener: str) -> Vec<str> {
 /// `opening`, as Antigravity writes it.
 pub fn agy_opening(n: u64, opener: str) -> Vec<str> {
     [agy_typed(10 * n, opener), agy_run(10 * n + 1, "make test-$n"), agy_ran(10 * n + 2, "$n passed")]
+}
+
+/// Have who be an OpenCode agent.
+pub fn World.opencode(mut w: World, who: str) needs { bp.Sys, Stage } {
+    if who == "c1" {
+        w.coordinator("agent", .Str("opencode"))
+        w.coordinator("chat", .Str(OC_COORDINATOR))
+    } else {
+        w.task("agent", "\"opencode\"")
+        w.task("chat", q(OC_WORKER))
+    }
+}
+
+pub fn World.oc_id(who: str) -> str {
+    if who == "c1" {
+        OC_COORDINATOR.clone()
+    } else if who == "reviewer" {
+        OC_REVIEWER.clone()
+    } else {
+        OC_WORKER.clone()
+    }
+}
+
+pub fn World.oc_session(w: World, who: str) -> str needs { bp.Sys } {
+    let db = w.homes().opencode
+    "${db}/${World.oc_id(who)}"
+}
+
+const OC_AT: i64 = 1_796_850_812_000
+
+pub fn oc_typed(seq: i64, text: str) -> (i64, bp.json.Value) {
+    let m: bp.json.Value = .Dict([
+        bp.json.of("id", bp.json.text("msg_$seq")),
+        bp.json.of("type", bp.json.text("user")),
+        bp.json.of("time", .Dict([bp.json.of("created", .Int(OC_AT + seq))])),
+        bp.json.of("text", bp.json.text(text)),
+    ])
+    (seq, m)
+}
+
+pub fn oc_step(seq: i64, parts: [bp.json.Value], done: bool) -> (i64, bp.json.Value) {
+    let time: Vec<bp.json.Field> = [bp.json.of("created", .Int(OC_AT + seq))]
+    if done { time.push(bp.json.of("completed", .Int(OC_AT + seq + 1))) }
+    let m: bp.json.Value = .Dict([
+        bp.json.of("id", bp.json.text("msg_$seq")),
+        bp.json.of("type", bp.json.text("assistant")),
+        bp.json.of("time", .Dict(time)),
+        bp.json.of("content", .List(parts.to_vec())),
+    ])
+    (seq, m)
+}
+
+pub fn oc_idle(seq: i64, outcome: str) -> (i64, bp.json.Value) {
+    let m: bp.json.Value = .Dict([
+        bp.json.of("id", bp.json.text("msg_$seq")),
+        bp.json.of("type", bp.json.text("idle")),
+        bp.json.of("time", .Dict([bp.json.of("created", .Int(OC_AT + seq))])),
+        bp.json.of("outcome", bp.json.text(outcome)),
+    ])
+    (seq, m)
+}
+
+pub fn oc_text(text: str) -> bp.json.Value {
+    .Dict([bp.json.of("type", bp.json.text("text")), bp.json.of("text", bp.json.text(text))])
+}
+
+pub fn oc_shell(call: str, command: str, status: str, out: str) -> bp.json.Value {
+    let state: Vec<bp.json.Field> = [
+        bp.json.of("status", bp.json.text(status)),
+        bp.json.of("input", .Dict([bp.json.of("command", bp.json.text(command))])),
+    ]
+    if status == "completed" {
+        state.push(bp.json.of("content", .List([.Dict([
+            bp.json.of("type", bp.json.text("text")), bp.json.of("text", bp.json.text("$out\n")),
+        ])])))
+        state.push(bp.json.of("metadata", .Dict([
+            bp.json.of("status", bp.json.text("completed")), bp.json.of("exit", .Int(0)),
+        ])))
+    } else if status == "error" {
+        state.push(bp.json.of("error", .Dict([
+            bp.json.of("type", bp.json.text("tool.execution")),
+            bp.json.of("message", bp.json.text("Command interrupted by the user (shell ID: sh_1).")),
+        ])))
+        state.push(bp.json.of("metadata", .Dict([bp.json.of("interrupted", .Bool(true))])))
+    }
+    .Dict([
+        bp.json.of("type", bp.json.text("tool")),
+        bp.json.of("id", bp.json.text(call)),
+        bp.json.of("name", bp.json.text("shell")),
+        bp.json.of("state", .Dict(state)),
+    ])
+}
+
+pub fn oc_turn(n: i64, opener: str) -> Vec<(i64, bp.json.Value)> {
+    let t = oc_opening(n, opener)
+    t.push(oc_step(10 * n + 2, [oc_text("Turn $n done.")], true))
+    t.push(oc_idle(10 * n + 3, "succeeded"))
+    t
+}
+
+pub fn oc_opening(n: i64, opener: str) -> Vec<(i64, bp.json.Value)> {
+    let call = "call_$n"
+    let shell = oc_shell(call, "make test-$n", "completed", "$n passed")
+    [oc_typed(10 * n, opener), oc_step(10 * n + 1, [shell], true)]
+}
+
+pub fn oc_write(db: str, session: str, messages: [(i64, bp.json.Value)]) needs { bp.Sys } {
+    let info: bp.json.Value = .Dict([
+        bp.json.of("id", bp.json.text(session)),
+        bp.json.of("location", .Dict([bp.json.of("directory", bp.json.text("/w"))])),
+        bp.json.of("time", .Dict([bp.json.of("created", .Int(1)), bp.json.of("updated", .Int(1))])),
+    ])
+    let steps: Vec<bp.json.Value> = [bp.chat.opencode_db.a_session(info)]
+    for i in 0..messages.len() {
+        steps.push(bp.chat.opencode_db.a_message(session, messages[i].0, messages[i].1.clone()))
+    }
+    let wrote = try { bp.chat.opencode_db.write(db, steps)? }
+    assert wrote is .Ok(_)
+}
+
+pub fn World.oc(w: World, who: str, messages: [(i64, bp.json.Value)]) needs { bp.Sys } {
+    oc_write(w.homes().opencode, World.oc_id(who), messages)
+}
+
+pub fn World.oc_later(w: World, who: str, messages: [(i64, bp.json.Value)], every: std.time.Duration) needs { bp.Sys } {
+    let db = w.homes().opencode
+    let id = World.oc_id(who)
+    for i in 0..messages.len() {
+        std.time.sleep(every)
+        let one: Vec<(i64, bp.json.Value)> = [(messages[i].0, messages[i].1.clone())]
+        oc_write(db, id, one)
+    }
 }
