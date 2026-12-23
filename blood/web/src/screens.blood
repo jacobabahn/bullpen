@@ -23,16 +23,204 @@ pub struct Pane {
 }
 
 /// Read the screen now (it runs `bullpen`).
-pub fn read(t: web.chat.Target) -> bp.json.Value needs { web.Web } fails { web.chat.Missing } { bp.todo("screens.read") }
+pub fn read(t: web.chat.Target) -> bp.json.Value needs { web.Web } fails { web.chat.Missing } {
+    let snapshot = web.fleet.parsed()
+    let p = pane(snapshot, t)?
+    read_pane(p)
+}
 
 /// The same, as its poll has it: why it can't be had is its `error`.
-pub fn polled(t: web.chat.Target) -> bp.json.Value needs { web.Web } { bp.todo("screens.polled") }
+pub fn polled(t: web.chat.Target) -> bp.json.Value needs { web.Web } {
+    match (try read(t)) {
+        .Ok(v) => v,
+        .Err(e) => match e {
+            .Unknown { why } => answer([], .Null, .Some(why)),
+            .Wrong { why } => answer([], .Null, .Some(why)),
+        },
+    }
+}
 
 /// The same screen, whenever each was read.
-pub fn same(a: bp.json.Value, b: bp.json.Value) -> bool { bp.todo("screens.same") }
+pub fn same(a: bp.json.Value, b: bp.json.Value) -> bool {
+    for key in ["lines", "prompt", "error"] {
+        if value_at(a, key) != value_at(b, key) { return false }
+    }
+    true
+}
 
 /// The pane a target's screen is in, from the snapshot: its unknowns and wrongs are
 /// the chat's (web.chat.locate).
 pub fn pane(snapshot: [bp.json.Field], t: web.chat.Target) -> Pane needs { bp.Sys } fails { web.chat.Missing } {
-    bp.todo("screens.pane")
+    let place = web.chat.locate(snapshot, t)?
+    if t.is_chief() {
+        return Pane {
+            root: place.cwd.clone(),
+            in_repo: false,
+            named: ["--chief"],
+            reviewer: false,
+            who: "chief",
+            at_prompt: says(bp.json.obj(snapshot, "chief"), "state", "blocked"),
+        }
+    }
+    let repo = web.chat.repo_named(snapshot, t.repo)
+    let root = bp.json.s(repo, "root").to_owned()
+    if bp.json.s(place.agent, "who") == "coordinator" {
+        let blocked = any_coordinator_needs(repo, t.id)
+        return Pane {
+            root,
+            in_repo: true,
+            named: ["--coordinator", t.id.clone()],
+            reviewer: false,
+            who: "coordinator",
+            at_prompt: blocked,
+        }
+    }
+    let task = web.chat.task_in(repo, t.id)
+    let who = if t.reviewer { "reviewer" } else { "worker" }
+    let at_prompt = false
+    if !task.is_empty() && bp.json.s(task, "status") == "needs"
+        && bp.json.s(bp.json.obj(task, "stop"), "kind") == "prompt" {
+        match bp.task.waits_on(task) {
+            .Some(w) => at_prompt = w == who,
+            .None => (),
+        }
+    }
+    Pane {
+        root,
+        in_repo: true,
+        named: [t.id.clone()],
+        reviewer: t.reviewer,
+        who,
+        at_prompt,
+    }
+}
+
+priv fn any_coordinator_needs(repo: [bp.json.Field], id: str) -> bool {
+    if bp.json.list(repo, "coordinators") is .Some(all) {
+        for i in 0..all.len() {
+            if bp.json.as_obj(all[i]) is .Some(c) && says(c, "id", id) && says(c, "group", "needs") {
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn pane_args(p: Pane, cmd: str, more: [str]) -> Vec<str> {
+    let out: Vec<str> = [cmd.clone()]
+    for n in p.named { out.push(n.clone()) }
+    if p.in_repo {
+        out.push("--repo")
+        out.push(p.root.clone())
+    }
+    for m in more { out.push(m.clone()) }
+    out
+}
+
+priv fn read_pane(p: Pane) -> bp.json.Value needs { web.Web } {
+    if p.at_prompt {
+        let asked = bullpen(p.root, pane_args(p, "prompt", ["--json", "--lines", LINES]))
+        if asked is .Ok(out) {
+            match (try bp.json.parse(out)).ok() {
+                .Some(.Dict(o)) => {
+                    if says(o, "who", p.who) {
+                        let lines: Vec<str> = []
+                        if bp.json.list(o, "screen") is .Some(items) {
+                            for item in items {
+                                match item {
+                                    .Str(s) => lines.push(s.clone()),
+                                    _ => lines.push(""),
+                                }
+                            }
+                        }
+                        let prompt: bp.json.Value = if is_null(o, "question") {
+                            .Null
+                        } else {
+                            .Dict([
+                                bp.json.of("question", bp.json.cloned(o, "question")),
+                                bp.json.of("options", bp.json.cloned(o, "options")),
+                                bp.json.of("id", bp.json.cloned(o, "id")),
+                            ])
+                        }
+                        return answer(lines, prompt, .None)
+                    }
+                },
+                _ => (),
+            }
+        }
+    }
+    let more: Vec<str> = ["--vt", "--lines", LINES]
+    if p.reviewer { more.push("--review") }
+    match bullpen(p.root, pane_args(p, "peek", more)) {
+        .Ok(out) => {
+            let text: view str = if out.ends_with("\n") { out[..out.len() - 1] } else { out[..] }
+            let lines: Vec<str> = []
+            if !text.is_empty() {
+                let from: u64 = 0
+                let i: u64 = 0
+                while i <= text.len() {
+                    if i == text.len() || text.byte(i) == '\n' {
+                        lines.push(text[from..i].clone())
+                        from = i + 1
+                    }
+                    i += 1
+                }
+            }
+            answer(lines, .Null, .None)
+        },
+        .Err(e) => answer([], .Null, .Some(e)),
+    }
+}
+
+priv fn bullpen(root: str, args: [str]) -> Result<str, str> needs { web.Web } {
+    match (try web.ran(root, args)) {
+        .Ok(r) => {
+            if r.code == .Some(0) { return .Ok(r.out) }
+            let err = r.err
+            let ls = bp.rs.lines(err)
+            let line: view str = "its screen couldn't be read"
+            for i in 0..ls.len() {
+                let j = ls.len() - 1 - i
+                let t = bp.rs.trim(ls[j])
+                if !t.is_empty() {
+                    line = t
+                    break
+                }
+            }
+            let msg: view str = bp.rs.trim(line)
+            while msg.starts_with("bullpen: ") { msg = msg[9..] }
+            .Err(msg.to_owned())
+        },
+        .Err(e) => .Err("couldn't run bullpen: ${bp.io_text(e)}"),
+    }
+}
+
+priv fn answer(lines: [str], move prompt: bp.json.Value, error: Option<str>) -> bp.json.Value needs { bp.Sys } {
+    .Dict([
+        bp.json.of("lines", bp.json.of_strs(web.screen.lines(lines))),
+        bp.json.of("at", .Str(bp.timeutil.iso_now())),
+        bp.json.of("prompt", move prompt),
+        bp.json.of("error", bp.json.opt(error)),
+    ])
+}
+
+priv fn value_at(v: bp.json.Value, key: str) -> bp.json.Value {
+    match bp.json.in_(v, key) {
+        .Some(x) => x.to_owned(),
+        .None => .Null,
+    }
+}
+
+priv fn is_null(o: [bp.json.Field], key: str) -> bool {
+    let i = bp.json.index(o, key)
+    i == o.len() || o[i].value is .Null
+}
+
+priv fn says(o: [bp.json.Field], key: str, want: str) -> bool {
+    let i = bp.json.index(o, key)
+    if i == o.len() { return false }
+    match o[i].value {
+        .Str(s) => s == want,
+        _ => false,
+    }
 }
