@@ -43,6 +43,10 @@ pub struct Part {
     pub why: str
 }
 
+priv fn part(level: view str, move why: str) -> Part {
+    Part { level: level.to_owned(), why }
+}
+
 /// Put the task's label on it, for its code as it is now.
 pub fn assess(
     repo: bp.repo.Repo,
@@ -50,11 +54,57 @@ pub fn assess(
     base_ref: str,
     said: Said,
 ) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("risk.assess")
+    let wt = bp.json.s(t, "worktree").to_owned()
+    if wt.is_empty() || !bp.files.is_dir(wt) {
+        bp.json.set(mut t, "risk", .Null)
+        return
+    }
+    let range = "$base_ref...HEAD"
+    let changed = cmd.git_names.numstat(wt, range)?
+    let diff: Vec<str> = ["diff", "-U100000", "--no-renames", range, "--", ":(glob)**/Cargo.toml"]
+    let manifests = bp.proc.git(wt, diff, true)?.stdout
+    let sizes = Sizes.of(repo.cfg)
+    let areas = bp.json.cloned(repo.cfg, "risk_paths")
+    let rules = rules_of(changed, adds_dependency(manifests), .Some(areas), sizes)
+    let before: Option<Vec<bp.json.Field>> = if bp.json.at(bp.json.obj(t, "risk"), "review") is .Some(.Dict(o)) {
+        .Some(o.clone())
+    } else {
+        .None
+    }
+    let r = bp.json.obj(t, "review")
+    let review: Option<Vec<bp.json.Field>> = match said {
+        .Nothing => .None,
+        .Kept => before,
+        .Approval(text) => if bp.json.s(r, "kind") == "rebase" { before } else { said_in(text, r, before) },
+        .Round(text) => said_in(text, r, before),
+    }
+    let floor: Option<Part> = if said is .Nothing { .None } else { light_floor(r, changed, sizes.small) }
+    let theirs: Option<Part> = if review is .Some(o) { part_of(o) } else { .None }
+    let top = higher(rules, theirs, floor)
+    let out: Vec<bp.json.Field> = [
+        bp.json.of("level", .Str(top.level)),
+        bp.json.of("why", .Str(top.why)),
+        bp.json.of("rules", .Dict(rules.fields())),
+        bp.json.of("review", if review is .Some(o) { .Dict(o.clone()) } else { .Null }),
+    ]
+    if floor is .Some(f) { out.push(bp.json.of("floor", .Dict(f.fields()))) }
+    out.push(bp.json.of("commit", .Str(bp.proc.head(wt)?)))
+    bp.json.set(mut t, "risk", .Dict(out))
 }
 
 /// The highest of the parts; on a tie the reviewer's, then the floor's, then the rules'.
-pub fn higher(rules: Part, review: Option<Part>, floor: Option<Part>) -> Part { bp.todo("risk.higher") }
+pub fn higher(rules: Part, review: Option<Part>, floor: Option<Part>) -> Part {
+    let top = rules.clone()
+    match floor {
+        .Some(p) => if bp.risk.rank(p.level) >= bp.risk.rank(top.level) { top = p.clone() },
+        .None => {}
+    }
+    match review {
+        .Some(p) => if bp.risk.rank(p.level) >= bp.risk.rank(top.level) { top = p.clone() },
+        .None => {}
+    }
+    top
+}
 
 @derive(Copy, Eq)
 pub enum Area {
@@ -66,7 +116,21 @@ pub enum Area {
 
 /// Docs (under `docs/`, or a `.md` outside `prompts/`), tests (under `tests/`, or a
 /// `test_` or `_test.` file), a prompt (under `prompts/`), or code.
-pub fn area(path: str) -> Area { bp.todo("risk.area") }
+pub fn area(path: str) -> Area {
+    let at = path.rfind("/") ?? path.len()
+    let name: view str = if at < path.len() { path[at + 1..] } else { path }
+    if path.starts_with("prompts/") {
+        .Prompt
+    } else if path.starts_with("docs/") || path.ends_with(".md") {
+        .Docs
+    } else if path.starts_with("tests/") || path.contains("/tests/")
+        || name.starts_with("test_") || name.contains("_test.")
+    {
+        .Tests
+    } else {
+        .Code
+    }
+}
 
 /// The line counts the rules go by, from the repo's settings.
 @derive(Copy)
@@ -79,7 +143,33 @@ pub struct Sizes {
     pub huge: i64
 }
 
-pub fn Sizes.of(cfg: [bp.json.Field]) -> Sizes { bp.todo("risk.Sizes.of") }
+priv fn cfg_i64(cfg: [bp.json.Field], key: str) -> i64 {
+    match bp.json.get(cfg, key) {
+        .Some(v) => match v {
+            .Int(n) => n,
+            _ => 0,
+        },
+        .None => 0,
+    }
+}
+
+pub fn Sizes.of(cfg: [bp.json.Field]) -> Sizes {
+    Sizes {
+        small: cfg_i64(cfg, "light_review_lines"),
+        large: cfg_i64(cfg, "risk_large_lines"),
+        huge: cfg_i64(cfg, "risk_huge_lines"),
+    }
+}
+
+/// At most this many lines in a medium area don't count as touching it.
+pub const TINY_LINES: i64 = 10
+
+priv fn prefer(move top: Option<Part>, move p: Part) -> Option<Part> {
+    match move top {
+        .Some(t) => if bp.risk.rank(p.level) > bp.risk.rank(t.level) { .Some(p) } else { .Some(t) },
+        .None => .Some(p),
+    }
+}
 
 /// The rules' part, from the changed files (git_names::numstat). What the change touches comes
 /// first, its size second; the highest of these, and on a tie the first:
@@ -93,7 +183,153 @@ pub fn rules_of(
     risk_paths: Option<bp.json.Value>,
     sizes: Sizes,
 ) -> Part {
-    bp.todo("risk.rules_of")
+    let entries_list = cmd.risk_paths.entries(risk_paths)
+    let areas_part = by_areas(rows, entries_list, sizes)
+    let size_part = by_size(rows, sizes)
+    let top = areas_part
+    if adds_dep {
+        let p = part("high", "adds a dependency")
+        top = prefer(move top, p)
+    }
+    let top = prefer(move top, size_part)
+    match top {
+        .Some(t) => t,
+        .None => part("low", "no change"),
+    }
+}
+
+/// The part the repo's sensitive areas give, or None when the change touches none. An
+/// area's level is its own, moved by how much of it is touched: more than `large`
+/// lines in a medium area is high, and at most TINY_LINES in one doesn't count (a high
+/// area is high at any size). A test file in an area isn't counted, unless the pattern
+/// is itself a test's path (`tests/fakes/`). The why is the most sensitive area's (then
+/// the one most changed), with the lines changed there, and how many more are touched.
+priv fn by_areas(
+    rows: [cmd.git_names.Changed],
+    entries: [cmd.risk_paths.Entry],
+    sizes: Sizes,
+) -> Option<Part> {
+    // (lines changed in the area, whether a binary file is among them), per entry
+    let touched: Vec<Option<(i64, bool)>> = []
+    for _ in 0..entries.len() { touched.push(.None) }
+    for c in rows {
+        let i = match cmd.risk_paths.area_of(entries, c.path) {
+            .Some(i) => i,
+            .None => continue,
+        }
+        if area(c.path) == .Tests && !names_tests(entries[i].pattern) {
+            continue // a test beside an area's code isn't the area, unless the pattern names tests
+        }
+        let (n, binary) = touched[i] ?? (0, false)
+        let lines = c.lines
+        touched[i] = .Some((n + (lines ?? 0), binary || lines.is_none()))
+    }
+    let found: Vec<Part> = []
+    let most: i64 = 0
+    for i in 0..entries.len() {
+        if touched[i] is .Some(t) {
+            let (n, binary) = t
+            let lines = "$n line${plural(n.to_u64())}"
+            let lvl: view str = entries[i].level
+            let why: view str = entries[i].why
+            let p = match lvl {
+                "medium" if n > sizes.large => part("high", "$why, and a lot of it ($lines)"),
+                "medium" if n <= TINY_LINES && !binary => continue,
+                level if n == 0 => part(level, why.to_owned()), // a binary file alone
+                level => part(level, "$why ($lines)"),
+            }
+            let first = if found.is_empty() { 0 } else { bp.risk.rank(found[0].level) }
+            if bp.risk.rank(p.level) > first || (bp.risk.rank(p.level) == first && n > most) {
+                most = n
+                let _ = try { found.insert(0, move p)? } catch { std.NotFound { .. } => return .None }
+            } else {
+                found.push(p)
+            }
+        }
+    }
+    if found.is_empty() { return .None }
+    let n = found.len() - 1
+    if n == 0 {
+        return .Some(Part { level: found[0].level.clone(), why: found[0].why.clone() })
+    }
+    let level: view str = found[0].level
+    let why: view str = found[0].why
+    .Some(Part { level: level.to_owned(), why: "$why, and $n more sensitive path${plural(n)}" })
+}
+
+/// Whether a risk_paths pattern is itself a test's path: a test file, or a tests folder,
+/// with its `/` or without (`tests`, `cli/tests`: a plain name is a folder too).
+priv fn names_tests(pattern: str) -> bool {
+    let folder = !pattern.contains("*") && !pattern.ends_with("/")
+    area(pattern) == .Tests || (folder && area("$pattern/") == .Tests)
+}
+
+/// The part a change's kind and size give: docs and tests alone are low; a prompt is
+/// at least medium; other code (docs and tests left out) is low when small (at most
+/// `small` lines in at most 2 files), high only when very large (more than `huge`
+/// lines), else medium.
+priv fn by_size(rows: [cmd.git_names.Changed], sizes: Sizes) -> Part {
+    if rows.is_empty() {
+        return part("low", "no change")
+    }
+    let has_docs = false
+    let has_tests = false
+    let has_prompt = false
+    let has_code = false
+    let files: i64 = 0
+    let lines: Option<i64> = .Some(0)
+    for c in rows {
+        let a = area(c.path)
+        if a == .Docs { has_docs = true }
+        if a == .Tests { has_tests = true }
+        if a == .Prompt { has_prompt = true }
+        if a == .Code { has_code = true }
+        if a == .Code || a == .Prompt {
+            files += 1
+            let current = lines
+            match c.lines {
+                .Some(n) => if current is .Some(sum) { lines = .Some(sum + n) },
+                .None => lines = .None,
+            }
+        }
+    }
+    if files == 0 {
+        let why: str = if has_docs && has_tests {
+            "docs and tests only"
+        } else if has_docs {
+            "docs only"
+        } else {
+            "tests only"
+        }
+        return part("low", why)
+    }
+    if !has_code {
+        return part("medium", "changes a prompt")
+    }
+    let n = match lines {
+        .Some(n) => n,
+        .None => return part("medium", "changes a binary file"),
+    }
+    let size = "$n line${plural(n.to_u64())} in $files file${plural(files.to_u64())}"
+    let by = if sizes.huge > 0 && n > sizes.huge {
+        part("high", "a very large change ($size)")
+    } else if n <= sizes.small && files <= 2 {
+        part("low", "a small change ($size)")
+    } else {
+        part("medium", size)
+    }
+    if has_prompt && by.level == "low" {
+        return part("medium", "changes a prompt")
+    }
+    by
+}
+
+priv fn plural(n: u64) -> str {
+    if n == 1 {
+        ""
+    } else {
+        "s"
+    }
 }
 
 /// Whether a diff of `Cargo.toml` files (with all their lines as context) adds a
@@ -101,9 +337,271 @@ pub fn rules_of(
 /// `[dev-dependencies]`, `[workspace.dependencies]`, `[target.'...'.dependencies]`)
 /// that the diff doesn't also remove (a changed version is no new dependency), or a
 /// new table of one (`[dependencies.serde]`).
-pub fn adds_dependency(diff: str) -> bool { bp.todo("risk.adds_dependency") }
+pub fn adds_dependency(diff: str) -> bool {
+    let added: Vec<str> = []
+    let removed: Vec<str> = []
+    let table: str = ""
+    let in_hunk = false
+    for line in std.text.split_views(diff, "\n") {
+        if line.starts_with("diff --git ") {
+            table = ""
+            in_hunk = false
+            continue
+        }
+        if line.starts_with("@@") {
+            in_hunk = true
+            continue
+        }
+        if !in_hunk || line.is_empty() {
+            continue
+        }
+        let sign: view str = line[0..1]
+        let text: view str = bp.rs.trim(line[1..])
+        if text.starts_with("[") {
+            let bracket_trimmed: view str = trim_matches_view(text, "[]")
+            let name: view str = bp.rs.trim(bracket_trimmed)
+            // [dependencies.serde]: the table is the dependency
+            let dot = name.rfind(".") ?? name.len()
+            if dot < name.len() {
+                let t: view str = name[..dot]
+                let dep: view str = name[dot + 1..]
+                if is_deps(t) {
+                    let key = "$t:$dep"
+                    if sign == "+" {
+                        added.push(key)
+                    } else if sign == "-" {
+                        removed.push(key)
+                    }
+                }
+            }
+            if sign != "-" {
+                table = name.to_owned()
+            }
+            continue
+        }
+        if !is_deps(table) || text.is_empty() || text.starts_with("#") {
+            continue
+        }
+        let eq = text.find("=") ?? { continue }
+        let key: view str = text[..eq]
+        let trimmed: view str = bp.rs.trim(key)
+        let unquoted: view str = trim_matches_view(trimmed, "'\"")
+        let full = "$table:$unquoted"
+        if sign == "+" {
+            added.push(full)
+        } else if sign == "-" {
+            removed.push(full)
+        }
+    }
+    for k in added {
+        let seen = false
+        for r in removed {
+            if k == r {
+                seen = true
+                break
+            }
+        }
+        if !seen { return true }
+    }
+    false
+}
+
+priv fn char_in(cut: str, c: u32) -> bool {
+    let i: u64 = 0
+    while i < cut.len() {
+        let d = std.text.decode_char(cut, i)
+        if d.c == c { return true }
+        i += d.len
+    }
+    false
+}
+
+priv fn trim_start_matches(s: str, cut: str) -> view str from { s } {
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        if !char_in(cut, d.c) { break }
+        i += d.len
+    }
+    s[i..]
+}
+
+priv fn trim_end_matches(s: str, cut: str) -> view str from { s } {
+    let end = s.len()
+    while end > 0 {
+        let at = std.text.char_start_before(s, end)
+        let d = std.text.decode_char(s, at)
+        if !char_in(cut, d.c) { break }
+        end = at
+    }
+    s[..end]
+}
+
+priv fn trim_matches_view(s: str, cut: str) -> view str from { s } {
+    let start: u64 = 0
+    while start < s.len() {
+        let d = std.text.decode_char(s, start)
+        if !char_in(cut, d.c) { break }
+        start += d.len
+    }
+    let end = s.len()
+    while end > start {
+        let at = std.text.char_start_before(s, end)
+        let d = std.text.decode_char(s, at)
+        if !char_in(cut, d.c) { break }
+        end = at
+    }
+    s[start..end]
+}
+
+priv fn is_deps(table: str) -> bool {
+    for p in std.text.split_views(table, ".") {
+        let t: view str = trim_matches_view(p, "'\"")
+        if t.ends_with("dependencies") { return true }
+    }
+    false
+}
 
 /// The reviewer's level and why from its findings' `## Risk` part: its first line,
 /// like `medium: changes when the queue starts a task` (`risk: high · ...`, a list
 /// item, or `med` read too). None when it has none or names no level.
-pub fn reviewer_of(text: str) -> Option<Part> { bp.todo("risk.reviewer_of") }
+pub fn reviewer_of(text: str) -> Option<Part> {
+    let lines = bp.rs.lines(text)
+    let at = lines.len()
+    for i in 0..lines.len() {
+        if is_risk_heading(lines[i]) {
+            at = i
+            break
+        }
+    }
+    if at == lines.len() { return .None }
+    let heading: view str = lines[at]
+    // `## Risk: medium ...` on the heading itself
+    let colon = heading.find(":") ?? heading.len()
+    let first: str = ""
+    let found = false
+    if colon < heading.len() {
+        let r: view str = bp.rs.trim(heading[colon + 1..])
+        if !r.is_empty() {
+            first = r.to_owned()
+            found = true
+        }
+    }
+    if !found {
+        for j in at + 1..lines.len() {
+            let l: view str = lines[j]
+            if l.starts_with("# ") || l.starts_with("## ") { break }
+            let t: view str = bp.rs.trim(l)
+            if !t.is_empty() {
+                first = t.to_owned()
+                found = true
+                break
+            }
+        }
+    }
+    if !found { return .None }
+    let trimmed_start: view str = trim_start_matches(first, "-* ")
+    let clean: str = remove_chars(trimmed_start, "`*")
+    let lower: str = std.text.lower(clean)
+    let rest: view str = if lower.starts_with("risk") {
+        trim_start_matches(lower[4..], ": ")
+    } else {
+        lower
+    }
+    let w_end: u64 = 0
+    while w_end < rest.len() {
+        let d = std.text.decode_char(rest, w_end)
+        if d.c >= 128 || !std.text.is_ascii_alpha(d.c.to_u8()) { break }
+        w_end += d.len
+    }
+    let word: view str = rest[..w_end]
+    let level = match level_word(word) {
+        .Some(l) => l,
+        .None => return .None,
+    }
+    let skip = lower.len() - rest.len() + w_end
+    let tail: view str = if skip <= clean.len() && std.text.is_char_boundary(clean, skip) {
+        clean[skip..]
+    } else {
+        ""
+    }
+    let why1: view str = trim_start_matches(tail, ":·-—–, ")
+    let why2: view str = bp.rs.trim(why1)
+    let why3: view str = trim_end_matches(why2, ".")
+    let why4: view str = bp.rs.trim(why3)
+    .Some(part(level, why4.to_owned()))
+}
+
+priv fn remove_chars(s: str, cut: str) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        if !char_in(cut, d.c) { out.push(s[i..i + d.len]) }
+        i += d.len
+    }
+    out
+}
+
+priv fn level_word(word: str) -> Option<str> {
+    let lower = std.text.lower(word)
+    match lower {
+        "low" => .Some("low"),
+        "medium" | "med" => .Some("medium"),
+        "high" => .Some("high"),
+        _ => .None,
+    }
+}
+
+priv fn is_risk_heading(line: str) -> bool {
+    let rest: view str = if line.starts_with("## ") { line[3..] } else { "" }
+    let trimmed: view str = bp.rs.trim(rest)
+    let lower = std.text.lower(trimmed)
+    lower == "risk" || lower.starts_with("risk:") || lower.starts_with("risk ")
+}
+
+/// A light review set for the task (`--review light`) of a change that calls for a full
+/// one, by its size or because it changes a prompt or the rules: it looked at less than the
+/// change needs, so the label is at least medium.
+priv fn light_floor(
+    r: [bp.json.Field],
+    changed: [cmd.git_names.Changed],
+    small: i64,
+) -> Option<Part> {
+    let set = bp.json.s(r, "why").starts_with("set for")
+    if bp.json.s(r, "kind") != "light" || !set {
+        return .None
+    }
+    let k = cmd.review.kind_of_change(changed, small)
+    if k.kind != "full" { return .None }
+    match k.why {
+        .Some(why) => .Some(part("medium", "a light review, though it $why")),
+        .None => .Some(part("medium", "a light review where its size calls for a full one")),
+    }
+}
+
+priv fn part_of(o: [bp.json.Field]) -> Option<Part> {
+    let level = match level_word(bp.json.s(o, "level")) {
+        .Some(l) => l,
+        .None => return .None,
+    }
+    let why: view str = bp.json.s(o, "why")
+    .Some(part(level, why.to_owned()))
+}
+
+priv fn Part.fields(p: Part) -> Vec<bp.json.Field> {
+    [bp.json.of("level", .Str(p.level.clone())), bp.json.of("why", .Str(p.why.clone()))]
+}
+
+/// The reviewer's part its findings' text gives, as the task keeps it, with r's round; the
+/// one from before when it gives none.
+priv fn said_in(
+    text: str,
+    r: [bp.json.Field],
+    move before: Option<Vec<bp.json.Field>>,
+) -> Option<Vec<bp.json.Field>> {
+    let .Some(p) = reviewer_of(text) else { return before }
+    let out = p.fields()
+    out.push(bp.json.of("round", bp.json.cloned(r, "round")))
+    .Some(out)
+}

@@ -17,16 +17,102 @@ pub struct Entry {
     pub why: str
 }
 
+priv fn entry(pattern: str, level: Option<view str>, why: Option<view str>) -> Entry {
+    let is_medium = match level {
+        .Some(l) => l == "medium",
+        .None => false,
+    }
+    // a level nobody knows is read as the careful one
+    let lvl: str = if is_medium { "medium" } else { "high" }
+    let w: str = match why {
+        .Some(raw) => {
+            let t: view str = bp.rs.trim(raw)
+            if t.is_empty() { "changes $pattern" } else { t.to_owned() }
+        },
+        .None => "changes $pattern",
+    }
+    Entry { pattern: pattern.clone(), level: lvl, why: w }
+}
+
 /// The areas a `risk_paths` value names, in its order.
-pub fn entries(risk_paths: Option<bp.json.Value>) -> Vec<Entry> { bp.todo("risk_paths.entries") }
+pub fn entries(risk_paths: Option<bp.json.Value>) -> Vec<Entry> {
+    match risk_paths {
+        .Some(v) => {
+            let rv: view bp.json.Value = v
+            entries_in(.Some(rv))
+        },
+        .None => entries_in(.None),
+    }
+}
+
+priv fn entries_in(risk_paths: Option<view bp.json.Value>) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    if risk_paths is .Some(v) {
+        match v {
+            .Dict(o) => {
+                for f in o {
+                    match f.value {
+                        .Dict(e) => {
+                            let level: Option<view str> = .Some(bp.json.s(e, "level"))
+                            let why: Option<view str> = .Some(bp.json.s(e, "why"))
+                            out.push(entry(f.key, level, why))
+                        },
+                        .Str(why) => out.push(entry(f.key, .None, .Some(why))),
+                        _ => out.push(entry(f.key, .None, .None)),
+                    }
+                }
+            },
+            .List(a) => {
+                for v in a {
+                    if v is .Str(p) { out.push(entry(p, .None, .None)) }
+                }
+            },
+            _ => {}
+        }
+    }
+    out
+}
 
 /// The area a path is in: of those whose pattern matches, the most sensitive, then the
 /// first. Its place in `entries`.
-pub fn area_of(entries: [Entry], path: str) -> Option<u64> { bp.todo("risk_paths.area_of") }
+pub fn area_of(entries: [Entry], path: str) -> Option<u64> {
+    for level in ["high", "medium"] {
+        for i in 0..entries.len() {
+            if entries[i].level == level && path_matches(entries[i].pattern, path) {
+                return .Some(i)
+            }
+        }
+    }
+    .None
+}
 
 /// A risk_paths pattern: a folder (ending in `/`, or a plain name that is a folder of
 /// the path), a file, or a glob where `*` is any run of characters.
-pub fn path_matches(pattern: str, path: str) -> bool { bp.todo("risk_paths.path_matches") }
+pub fn path_matches(pattern: str, path: str) -> bool {
+    if pattern.contains("*") {
+        let p: [u8] = pattern
+        let x: [u8] = path
+        return glob(p, x)
+    }
+    if pattern.ends_with("/") {
+        return path.starts_with(pattern)
+    }
+    if path == pattern { return true }
+    path.len() > pattern.len() && path.starts_with(pattern) && path.byte(pattern.len()) == '/'
+}
+
+priv fn glob(pat: [u8], text: [u8]) -> bool {
+    if pat.is_empty() { return text.is_empty() }
+    let c = pat[0]
+    let rest = pat[1..]
+    if c == '*' {
+        for i in 0..=text.len() {
+            if glob(rest, text[i..]) { return true }
+        }
+        return false
+    }
+    !text.is_empty() && text[0] == c && glob(rest, text[1..])
+}
 
 pub const ADD: str = "--risk-path"
 
@@ -38,17 +124,124 @@ pub const REMOVE: str = "--remove-risk-path"
 
 pub const LEVELS: [str; 2] = ["high", "medium"]
 
-pub fn asked(a: cmd.args.Args) -> bool { bp.todo("risk_paths.asked") }
+priv const NO_RISK_A: str = "no risk paths set, so a ready task's risk goes by its size alone: "
+
+priv const NO_RISK_B: str = "name the sensitive ones with"
+
+priv const RISK_PATH_FLAG: str = " `bullpen config --risk-path PATTERN --level high|medium --why \"...\"`"
+
+pub fn asked(a: cmd.args.Args) -> bool {
+    !flags_given(a).is_empty()
+}
 
 /// The flags given, for `config --global`'s refusal.
-pub fn flags_given(a: cmd.args.Args) -> Vec<str> { bp.todo("risk_paths.flags_given") }
+pub fn flags_given(a: cmd.args.Args) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in flags() {
+        if a.opt(f).is_some() { out.push(f.clone()) }
+    }
+    out
+}
 
 /// The repo's risk_paths with the changes config's flags ask for, in the form with a
 /// level each; None when they ask for none. Entries it doesn't name keep their place.
 pub fn changed(repo: bp.repo.Repo, a: cmd.args.Args) -> Option<bp.json.Value> fails { bp.Fail } {
-    bp.todo("risk_paths.changed")
+    if !asked(a) { return .None }
+    let add = a.all(ADD)
+    if add.len() > 1 { fail bp.said("$ADD takes one pattern a run, with its $LEVEL and $WHY") }
+    if add.is_empty() {
+        if a.opt(LEVEL).is_some() || a.opt(WHY).is_some() { fail bp.said("$LEVEL and $WHY go with $ADD PATTERN") }
+        return .Some(.Dict(removed(repo, a.all(REMOVE))?))
+    }
+    // git's paths are relative to the repository's top, with no ./ before them
+    let pattern: view str = bp.rs.trim(add[0])
+    while pattern.starts_with("./") { pattern = pattern[2..] }
+    if pattern.is_empty() || pattern == "." || pattern.starts_with("/") || pattern.starts_with("../") {
+        let takes = "$ADD takes a path in the repository, from its top"
+        fail bp.said("$takes: a file, a folder/ or a glob with *")
+    }
+    let paths = removed(repo, a.all(REMOVE))?
+    let level = a.opt(LEVEL) ?? "high"
+    let named = entry(pattern.to_owned(), .Some(level), a.opt(WHY))
+    let area: Vec<bp.json.Field> = [bp.json.of("level", .Str(level.to_owned())), bp.json.of("why", .Str(named.why))]
+    bp.json.set(mut paths, pattern, .Dict(area))
+    .Some(.Dict(paths))
+}
+
+priv fn flags() -> Vec<str> { [ADD, LEVEL, WHY, REMOVE] }
+
+/// The repo's risk_paths, each with its level, without the patterns named.
+priv fn removed(repo: bp.repo.Repo, patterns: [str]) -> Vec<bp.json.Field> fails { bp.Fail } {
+    let rp: Option<view bp.json.Value> = bp.json.get(repo.cfg, "risk_paths")
+    let paths: Vec<bp.json.Field> = []
+    let es = entries_in(rp)
+    for e in move es {
+        let key = e.pattern
+        let value: bp.json.Value = .Dict([
+            bp.json.Field { key: "level", value: .Str(e.level) },
+            bp.json.Field { key: "why", value: .Str(e.why) },
+        ])
+        let at = paths.len()
+        for i in 0..paths.len() {
+            if paths[i].key == key {
+                at = i
+                break
+            }
+        }
+        if at < paths.len() {
+            paths[at].value = value
+        } else {
+            paths.push(bp.json.Field { key, value })
+        }
+    }
+    for p in patterns {
+        let key: view str = bp.rs.trim(p)
+        let at = paths.len()
+        for i in 0..paths.len() {
+            if paths[i].key == key {
+                at = i
+                break
+            }
+        }
+        if at == paths.len() {
+            if paths.is_empty() {
+                fail bp.said("no risk path $p: this repository has none")
+            }
+            let names: str = ""
+            for i in 0..paths.len() {
+                if i > 0 { names.push(", ") }
+                names.push(paths[i].key)
+            }
+            fail bp.said("no risk path $p: this repository has $names")
+        }
+        let _ = paths.remove(at) ?? { fail bp.said("no risk path $p: this repository has none") }
+    }
+    paths
 }
 
 /// doctor's `risk` line: how many areas the repo has, or that it has none and what the
 /// label goes by then. Never a problem.
-pub fn check_risk(repo: Option<bp.repo.Repo>, why_not: Option<str>) -> (str, str) { bp.todo("risk_paths.check_risk") }
+pub fn check_risk(repo: Option<bp.repo.Repo>, why_not: Option<str>) -> (str, str) {
+    let Some(r) = repo else {
+        let reason: str = match why_not {
+            .Some(w) => w.clone(),
+            .None => "not in a git repository",
+        }
+        return ("skip", reason)
+    }
+    let rp: Option<view bp.json.Value> = bp.json.get(r.cfg, "risk_paths")
+    let all = entries_in(rp)
+    if all.is_empty() {
+        let msg: str = NO_RISK_A
+        msg.push(NO_RISK_B)
+        msg.push(RISK_PATH_FLAG)
+        return ("ok", msg)
+    }
+    let high: u64 = 0
+    for e in all {
+        if e.level == "high" { high += 1 }
+    }
+    let s = if all.len() == 1 { "" } else { "s" }
+    let medium = all.len() - high
+    ("ok", "${all.len()} risk path$s ($high high, $medium medium)")
+}
