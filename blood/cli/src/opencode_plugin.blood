@@ -1,0 +1,15 @@
+/// The plugin bullpen has OpenCode load, in a checkout's `.opencode/plugins/bullpen.js`:
+/// OpenCode runs every `.js` there, in its server, with no config naming it. Its hooks
+/// are kept as agy_hooks.blood keeps Antigravity's (`Hooks`), each under a name of its own
+/// (`NEWS` in a repo's root, `WORKER` in a task's worktree), as one line of JSON in the
+/// file (`const HOOKS = {...};`), each with an `idle` command, run at a turn's end with
+/// the turn on its stdin (its session, the work it left running, its last reply and how
+/// it finished), and a `turn` command, run as a turn starts. An `idle` command that
+/// answers `{"decision": "continue", "reason": ...}` has the session go on, once, with
+/// that reason as its message. Only a session's own turns run them, not its sub-agents'
+/// (docs/opencode.md, Its plugin).
+namespace cmd.opencode_plugin
+
+pub const FILE: str = ".opencode/plugins/bullpen.js"
+
+pub fn text(hooks: [bp.json.Field]) -> str { bp.todo("opencode_plugin.text") }

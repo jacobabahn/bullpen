@@ -1,0 +1,32 @@
+/// `bullpen news`: print the news logged for this
+/// coordinator since the last time, once each, moving its cursor past it; `--follow`
+/// keeps going, as Claude Code's Monitor tool runs it.
+///
+/// Signals (the plan's hard spot 5): printing a record and moving the cursor past it go
+/// together, so SIGTERM, SIGINT and SIGHUP are held while they happen. Ctrl-C between
+/// records ends it quietly (exit 0). SIGPIPE is ignored here: a write to a reader that's
+/// gone fails, and it stops with the cursor before the lost record, exit 0.
+/// Locks (hard spot 4): one reader per coordinator, by flock on news-<cid>.lock, the
+/// lock the Python took; a second follower waits, a one-off read doesn't.
+namespace cmd.news.read
+
+pub fn cmd_news(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("news.read.cmd_news") }
+
+pub fn cursor_path(repo: bp.repo.Repo, cid: str) -> str { bp.todo("news.read.cursor_path") }
+
+/// How far into news.log (in bytes) coordinator cid has read with `bullpen news`, or
+/// None: never. (news.cursor: the one cursor from before several coordinators, or the
+/// reader when there's no coordinator; c1 carries it on.)
+pub fn news_cursor(repo: bp.repo.Repo, cid: str) -> Option<u64> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.read.news_cursor")
+}
+
+/// Python's int() of a str, for the plain cases: spaces around, a sign, digits with
+/// single underscores between them. None where int() fails.
+pub fn py_int(text: str) -> Option<i64> { bp.todo("news.read.py_int") }
+
+pub fn set_news_cursor(repo: bp.repo.Repo, offset: u64, cid: str) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.read.set_news_cursor")
+}
+
+pub fn news_size(repo: bp.repo.Repo) -> u64 needs { bp.Sys } { bp.todo("news.read.news_size") }

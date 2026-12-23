@@ -1,0 +1,30 @@
+/// The agents a coordinator can be handed to, one entry each: its agent kind (core's
+/// AgentKind, whose name `--agent` takes and a coordinator's `sessions` keys it, and which
+/// tells a command runs it), the coordinator command it runs with none of its own saved, how
+/// it resumes a conversation, and whether it takes the guide as a system prompt or in its
+/// first message, by which flag.
+namespace cmd.handoff.agents
+
+/// An agent a coordinator can be handed to.
+@derive(Copy, Eq)
+pub struct Kind { pub agent: bp.task.AgentKind }
+
+pub const NAMES: [str; 4] = ["claude", "agy", "antigravity", "opencode"]
+
+pub fn Kind.name(k: Kind) -> str { k.agent.name() }
+
+pub fn Kind.runs(k: Kind, argv: [str]) -> bool { k.agent.runs(argv) }
+
+/// What resumes conversation id.
+pub fn Kind.resume(k: Kind, id: str) -> Vec<str> { bp.todo("handoff.agents.Kind.resume") }
+
+/// The flag its first message goes by; None takes the guide as a system prompt.
+pub fn Kind.first(k: Kind) -> Option<str> { bp.todo("handoff.agents.Kind.first") }
+
+pub fn of_kind(agent: bp.task.AgentKind) -> Option<Kind> { bp.todo("handoff.agents.of_kind") }
+
+pub fn named(name: str) -> Option<Kind> { bp.todo("handoff.agents.named") }
+
+pub fn of_record(c: [bp.json.Field]) -> Kind { bp.todo("handoff.agents.of_record") }
+
+pub fn default_cmd(k: Kind) -> Vec<str> { bp.todo("handoff.agents.default_cmd") }

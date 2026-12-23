@@ -1,0 +1,37 @@
+/// The chief's asks: an act a rule of `chief_asks` keeps for the person's yes (gate.blood),
+/// recorded in <state>/chief/asks/A3.json: its act and the command's arguments, its
+/// repository's folder and name, its task or coordinator, the rule, the chief's reason,
+/// the task's status then, and once answered, the answer ("yes", "no" or "void") and
+/// what came of it. `chief asks` lists those that wait; `chief yes A3` runs the command
+/// as the person, in its repository, with REX_BLOCK unset; `chief no A3 [WHY]` says no.
+/// Neither is the chief's: from its pane they're refused. An ask whose task changed
+/// meanwhile (its status, or the prompt an answer was for) is void: `yes` runs nothing.
+namespace cmd.chief.asks
+
+/// Record an ask of the act (as gate takes it) under this rule, why it asks: its ID.
+pub fn make(
+    verb: str,
+    argv: [str],
+    repo: bp.repo.Repo,
+    task: [bp.json.Field],
+    coordinator: str,
+    prompt: Option<str>,
+    rule: str,
+    why: str,
+) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("chief.asks.make")
+}
+
+pub fn all() -> Vec<Vec<bp.json.Field>> needs { bp.Sys } { bp.todo("chief.asks.all") }
+
+pub fn all_in(dir: str) -> Vec<Vec<bp.json.Field>> needs { bp.Sys } { bp.todo("chief.asks.all_in") }
+
+pub fn command(verb: str, argv: [str]) -> str { bp.todo("chief.asks.command") }
+
+pub fn void(a: [bp.json.Field]) -> Option<str> needs { bp.Sys } { bp.todo("chief.asks.void") }
+
+pub fn cmd_asks(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.asks.cmd_asks") }
+
+pub fn cmd_yes(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.asks.cmd_yes") }
+
+pub fn cmd_no(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.asks.cmd_no") }

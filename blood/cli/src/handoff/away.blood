@@ -1,0 +1,18 @@
+/// What a coordinator's agent is told when it resumes its own conversation after a
+/// handoff: one compact "while you were away" message, the news for it since it stepped
+/// down (`news_cursor`, the news log's size then), the open tasks now, and a pointer to
+/// handoff.md; and what a new conversation is told after the usual first message.
+namespace cmd.handoff.away
+
+pub fn message(
+    repo: bp.repo.Repo,
+    cid: str,
+    meanwhile: str,
+    saved: [bp.json.Field],
+    note: str,
+    follow: str,
+) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("handoff.away.message")
+}
+
+pub fn took_over(cid: str, from: str, note: str) -> str { bp.todo("handoff.away.took_over") }

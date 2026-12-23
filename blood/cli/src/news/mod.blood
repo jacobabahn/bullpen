@@ -1,0 +1,169 @@
+/// News for the coordinators: a news line, logged (`news`, `tell_coordinator`,
+/// `ready_news`), and the outboxes the watcher types into their panes (`deliver`,
+/// waiting behind a draft or a menu: the host's `holds`, `draft_in` on Rex, which reads
+/// Claude Code's input box, as `suggestion_in` does). `bullpen news` (one-off and `--follow`) is
+/// in read.blood, `news --recent` in recent.blood; record.blood reads the log back.
+namespace cmd.news
+
+/// An outbox holds one message a line; a message of several lines (news with a diff
+/// after it) keeps its line breaks as this, and gets them back when it is typed.
+/// Claude Code takes a newline that comes in a typed burst as part of the message (a
+/// paste), and only the Enter after it sends it.
+pub const LINE_BREAK: str = "\x1f"
+
+/// What a line of news may say besides its words.
+pub struct Opts {
+    /// for all the coordinators, as news that isn't about one task is
+    pub everyone: bool = false
+    /// a coordinator not to tell (the one that ran the command)
+    pub skip: str = ""
+    /// what to type in place of the line (the person's own words, not bullpen's)
+    pub typed: str = ""
+    /// the IDs of the coordinators it is for, whoever owns what
+    pub to: Vec<str> = []
+    /// lines that go after it, as they are (a diff): logged after it, each starting
+    /// with a tab, and shown after it (or typed with it as one message) behind a margin
+    pub more: Vec<str> = []
+}
+
+/// How text is drawn, as far as the input box and the queue above it (screen/queue.blood) go.
+@derive(Copy, Eq)
+pub struct Style {
+    pub faint: bool = false
+    pub reversed: bool = false
+    /// its text's colour, when it has one
+    pub colour: Option<Colour> = .None
+    /// it has a background colour of its own
+    pub background: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum Colour {
+    /// one of the terminal's, by its number
+    Of(u8)
+    Rgb(u8, u8, u8)
+}
+
+/// One line of news, `bullpen · <what happened>`, for the coordinator that owns the
+/// task (with everyone: for all of them): logged, and typed into their prompts where
+/// news is typed (config --news).
+pub fn news(
+    repo: bp.repo.Repo,
+    task: [bp.json.Field],
+    kind: cmd.news.kind.Kind,
+    text: str,
+    move o: Opts,
+) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.news")
+}
+
+pub fn say(
+    repo: bp.repo.Repo,
+    task: [bp.json.Field],
+    kind: cmd.news.kind.Kind,
+    text: str,
+) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.say")
+}
+
+/// (IDs, waits): the coordinators a line of news is for, those who see to the task
+/// (every live one, with everyone); with none alive, all of them (waits is true: it has
+/// to wait for one to come back). ([], true) when the repo has none.
+pub fn news_to(
+    repo: bp.repo.Repo,
+    task: [bp.json.Field],
+    everyone: bool,
+) -> (Vec<str>, bool) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.news_to")
+}
+
+/// The news that the task is ready: `BP-3 is ready: <title> (<facts>)<then>`, the title
+/// second, where a long line is cut last. A task that was ready before is "ready
+/// again", "after a rebase" if its base moved since; a line word for word the one
+/// before it about the task isn't sent again.
+pub fn ready_news(
+    repo: bp.repo.Repo,
+    mut t: Vec<bp.json.Field>,
+    facts: [str],
+    then: str,
+    again: bool,
+) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.ready_news")
+}
+
+/// The last line of news about task tid, what it said as it was logged, or None.
+pub fn last_news(repo: bp.repo.Repo, tid: str) -> Option<str> needs { bp.Sys } { bp.todo("news.last_news") }
+
+/// News of something the person may have done elsewhere (the board, a shell). The
+/// coordinator whose pane ran it isn't told: it would only repeat what it just ran.
+pub fn tell_coordinator(
+    repo: bp.repo.Repo,
+    task: [bp.json.Field],
+    kind: cmd.news.kind.Kind,
+    text: str,
+) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.tell_coordinator")
+}
+
+/// News that the task was accepted, not by auto-accept: it wakes the coordinators who see
+/// to it, but for the one whose pane ran the accept, which isn't told (tell_coordinator).
+/// When that one alone would hear it, with news by wake, its line rides along with the
+/// next that wakes. One record either way: `news --recent` shows an accept once.
+pub fn accepted_news(repo: bp.repo.Repo, task: [bp.json.Field], text: str) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.accepted_news")
+}
+
+/// The command a coordinator follows its news with (its guide and `up` name it).
+pub fn follow_cmd() -> str needs { bp.Sys } { bp.todo("news.follow_cmd") }
+
+pub fn news_mode_line(repo: bp.repo.Repo) -> str needs { bp.Sys } { bp.todo("news.news_mode_line") }
+
+/// Path.touch(): make the file, or update its time when it is there.
+pub fn touch(path: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("news.touch") }
+
+/// Typed news waiting for coordinator cid. Without one: news that came while no
+/// coordinator was alive (or there was none), for every one alive when it's typed.
+pub fn outbox_path(repo: bp.repo.Repo, cid: Option<str>) -> str { bp.todo("news.outbox_path") }
+
+/// The outboxes in a repo's state folder, in order (glob outbox*.txt, sorted).
+pub fn outboxes(dir: str) -> Vec<str> needs { bp.Sys } { bp.todo("news.outboxes") }
+
+/// Type a line into these coordinators' prompts, now or once their input is empty.
+pub fn type_news(repo: bp.repo.Repo, line: str, to: [str]) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.type_news")
+}
+
+pub fn watcher_retry_path() -> str needs { bp.Sys } { bp.todo("news.watcher_retry_path") }
+
+pub fn deliver_or_leave_to_watcher(repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.deliver_or_leave_to_watcher")
+}
+
+/// Type each coordinator's waiting news into its pane, oldest first; a gone one's goes to
+/// the live ones. One delivery at a time per repo (docs/news.md). False if some has to
+/// wait: another delivery is under way, no coordinator is live, or the person is typing.
+pub fn deliver(repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fail } { bp.todo("news.deliver") }
+
+pub fn delivery_lock(repo: bp.repo.Repo) -> str { bp.todo("news.delivery_lock") }
+
+/// Is something half-typed in the input of the Claude Code on this captured screen (in
+/// colour)? Typing news there would send it along (the Rex host's `holds`). Faint text
+/// there is Claude Code's suggestion or placeholder, not the person's: a suggestion can
+/// show for as long as the pane is idle, so it mustn't hold news. An input in shell mode is
+/// one, even when it's empty.
+pub fn draft_in(screen: str) -> bool { bp.todo("news.draft_in") }
+
+/// The message Claude Code suggests in the empty input on this captured screen (in colour):
+/// the faint text there, when its ❯ isn't faint too (it is while the agent works) and the
+/// box is that one line. One cut short (a pane too narrow for it, its end a …) isn't one.
+pub fn suggestion_in(screen: str) -> Option<str> { bp.todo("news.suggestion_in") }
+
+/// What's typed in Claude Code's input box on this captured screen (in colour), a line each.
+pub fn typed_in(screen: str) -> Option<str> { bp.todo("news.typed_in") }
+
+/// One line of a `rex capture --format=vt` screen in pieces, each with its style. A style
+/// carries on from line to line until reset, so the state is shared: pass the lines of one
+/// capture in order.
+pub fn styled_line(raw: str, mut style: Style) -> Vec<(str, Style)> { bp.todo("news.styled_line") }
+
+pub fn sgr_style(params: str, style: Style) -> Style { bp.todo("news.sgr_style") }

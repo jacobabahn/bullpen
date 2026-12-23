@@ -1,0 +1,21 @@
+/// `config --news <value>`: what switching how news reaches the coordinators sets off.
+///
+/// - To `wake`: refused, with the reason, unless the coordinator is Claude Code (or
+///   Antigravity: agy.blood); the
+///   hook is written (hook.blood). Running coordinators get one last typed line, which
+///   also gives each a turn: the hook is read by the running session, so that turn's
+///   end parks its first waiter.
+/// - Away from `wake`: the hook is removed, and a parked waiter ends.
+/// - To `monitor`: running coordinators get one last typed line telling them to start it.
+/// - That last typed line carries the guide's section for the new way, which their
+///   guide didn't have; with a switch to `type` the follower or the waiter says so
+///   as it ends. Either way those coordinators need no news that their guide changed.
+/// - From typed news to news that isn't: every cursor goes to the end of the log, since
+///   what was typed already isn't news again.
+namespace cmd.news.switch
+
+/// The repo's `news` was `was`, and is what repo.cfg says now (not saved yet). The
+/// coordinators that heard of the switch, and of what their guide says of the new way.
+pub fn switched(repo: bp.repo.Repo, was: str) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.switch.switched")
+}

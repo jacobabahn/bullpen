@@ -1,6 +1,30 @@
+/// Tasks on the chief's word: one the chief starts itself, or that a coordinator adds or
+/// starts while the chief waits on its answer (waits.blood), is marked `"by": "chief"`, with the
+/// job it belongs to (jobs.blood), by `add`, `later --start` and `start` before its worker
+/// starts; never one pickup made. What needs the person about such a task wakes the chief,
+/// and its routine news (started, ready, accepted, closed, dropped: kind.blood's
+/// `for_chiefs_work`) rides along until its job is done; another task's never wakes it. A
+/// start that only the coordinator that ran it would hear of is a `[chief]` line, for the
+/// chief.
 namespace cmd.chief.word
 
 pub fn column(kind: cmd.news.kind.Kind, chiefs: bool, text: str) -> cmd.news.kind.Chief {
     let column = if chiefs { kind.for_chiefs_work() } else { kind.for_chief() }
     column.of_line(text)
+}
+
+pub fn is_chiefs(t: [bp.json.Field]) -> bool { bp.todo("chief.word.is_chiefs") }
+
+pub fn mark(mut t: Vec<bp.json.Field>, move job: bp.json.Value) { bp.todo("chief.word.mark") }
+
+pub fn mark_if_on_its_word(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>) needs { bp.Sys } {
+    bp.todo("chief.word.mark_if_on_its_word")
+}
+
+pub fn mark_before_start(repo: bp.repo.Repo, tid: str) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("chief.word.mark_before_start")
+}
+
+pub fn started(repo: bp.repo.Repo, t: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("chief.word.started")
 }

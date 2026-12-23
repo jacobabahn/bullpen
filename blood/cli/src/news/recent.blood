@@ -1,0 +1,32 @@
+/// `bullpen news --recent [N]`: the last N lines of the news, each with its time (and,
+/// with --all-repos, its repo), for the person and for a news panel. It only reads
+/// news.log: it takes no reader's lock and moves no coordinator's cursor, so what a
+/// coordinator's `news` or `news --follow` prints next is the same as without it.
+namespace cmd.news.recent
+
+pub const RECENT: u64 = 20
+
+/// `news --recent`: print the last n lines, of this repo or (all) of every repo.
+pub fn print_recent(n: u64, all: bool, as_json: bool) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.recent.print_recent")
+}
+
+/// The lines for a terminal: `<when>  [<repo>  ]<text>`, the times (and repos) in a
+/// column. A diff after a line is only counted: `--json` has it.
+pub fn text_lines(
+    items: [(bp.repo.Repo, cmd.news.record.Record)],
+    all: bool,
+    at: bp.timeutil.Stamp,
+) -> Vec<str> needs { bp.Sys } {
+    bp.todo("news.recent.text_lines")
+}
+
+/// When a line was logged, for a person: "3:04 PM" today, "Mon 3:04 PM" in the last
+/// week, "Oct 9 3:04 PM" before; the stamp as it is when it doesn't parse.
+pub fn when(stamp: str, at: bp.timeutil.Stamp) -> str needs { bp.Sys } { bp.todo("news.recent.when") }
+
+/// The last n lines of a news log, oldest first. Only its end is read: a bigger piece
+/// each time until it holds n whole lines, or it's the whole file.
+pub fn last_items(log: str, n: u64) -> Vec<cmd.news.record.Record> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.recent.last_items")
+}

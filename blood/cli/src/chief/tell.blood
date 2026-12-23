@@ -1,0 +1,8 @@
+/// `chief tell`: the person types to the chief, as `say` types to a coordinator (and the
+/// page's composer will). Only the person: a worker's or reviewer's words would read as
+/// theirs, and from the chief's own pane it's typed there. While something is
+/// half-typed in its input, or it's at a menu, nothing is typed: the chief has no
+/// watcher to type it later yet (its news, docs/prd/mission-web.md's M5).
+namespace cmd.chief.tell
+
+pub fn cmd_tell(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.tell.cmd_tell") }

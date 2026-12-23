@@ -1,0 +1,15 @@
+/// Hold: one switch that stops every act of the chief's at once, while it still reads,
+/// answers and delegates with `say`. <state>/chief/hold.json says since when and by whom
+/// (`by`: "person", or "brake": the brake on bursts put it on, gate.blood). `chief hold`
+/// puts it on, `chief hold --release` takes it off; the chief can't release itself.
+namespace cmd.chief.hold
+
+pub fn released() -> Option<bp.timeutil.Stamp> needs { bp.Sys } { bp.todo("chief.hold.released") }
+
+pub fn on() -> Option<Vec<bp.json.Field>> needs { bp.Sys } { bp.todo("chief.hold.on") }
+
+pub fn put(by: str, why: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.hold.put") }
+
+pub fn words(h: [bp.json.Field]) -> str needs { bp.Sys } { bp.todo("chief.hold.words") }
+
+pub fn cmd_hold(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.hold.cmd_hold") }

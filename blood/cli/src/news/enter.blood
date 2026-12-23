@@ -1,0 +1,11 @@
+/// A line of news typed into a coordinator's input whose Enter failed (Rex types the text and
+/// presses Enter in two steps). It is never typed again: it waits at the head of the
+/// coordinator's outbox, marked, and the next delivery presses Enter if the input box holds
+/// that line and nothing else, or else leaves the box alone and drops it (docs/news.md).
+namespace cmd.news.enter
+
+pub fn mark(line: str) -> str { bp.todo("news.enter.mark") }
+
+pub fn unentered(line: str) -> Option<str> { bp.todo("news.enter.unentered") }
+
+pub fn box_holds_just(typed: str, line: str) -> bool { bp.todo("news.enter.box_holds_just") }

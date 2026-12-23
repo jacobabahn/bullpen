@@ -1,0 +1,51 @@
+/// What the chief waits on: each `say` from its pane (say.blood) notes, in the repo's state
+/// folder, `chief-waits/<cid>.json` (`{"asked": [{"at", "line", "nudged"}, ...]}`), the
+/// first line of each `Chief: ` message to that coordinator not answered yet. At the
+/// coordinator's next turn end (`turn_ended`: Claude Code's Stop hook, `news --wake`, or
+/// Antigravity's, `_agy_stop`; for a coordinator without one the watcher's word that its
+/// pane went idle) `settle` reads its transcript, Claude Code's or Antigravity's: the
+/// messages it has taken in by then are answered by the last thing it said after them
+/// (replies.blood), and no longer waited on. A message it hasn't taken in yet (typed while
+/// it worked, still queued) waits for a later turn's end. `say --chief` answers those it
+/// has taken in (all of them when its transcript can't be found). One still waited on
+/// once its coordinator has been quiet a while is nudged, once (nudge.blood).
+namespace cmd.chief.waits
+
+@derive(Eq)
+pub struct Asked {
+    pub at: str
+    pub line: str
+    pub nudged: bool = false
+}
+
+pub fn first_line(text: str) -> str { bp.todo("chief.waits.first_line") }
+
+pub fn read(repo: bp.repo.Repo, cid: str) -> Vec<Asked> needs { bp.Sys } { bp.todo("chief.waits.read") }
+
+pub fn note(repo: bp.repo.Repo, cid: str, text: str, at: str) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("chief.waits.note")
+}
+
+pub fn waiting(repo: bp.repo.Repo, cid: str) -> bool needs { bp.Sys } { bp.todo("chief.waits.waiting") }
+
+pub fn take_answered(repo: bp.repo.Repo, c: [bp.json.Field]) -> Vec<Asked> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("chief.waits.take_answered")
+}
+
+pub fn turn_ended(repo: bp.repo.Repo, block: str, transcript: str, said: str) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("chief.waits.turn_ended")
+}
+
+pub fn went_idle(repo: bp.repo.Repo, block: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.waits.went_idle") }
+
+pub fn written(repo: bp.repo.Repo, c: [bp.json.Field]) -> Option<bp.timeutil.Stamp> needs { bp.Sys } {
+    bp.todo("chief.waits.written")
+}
+
+pub fn settle(repo: bp.repo.Repo, cid: str, transcript: str, said: str) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("chief.waits.settle")
+}
+
+pub fn answer(mut asked: Vec<Asked>, transcript: str, said: str) -> Option<(Vec<Asked>, str)> needs { bp.Sys } {
+    bp.todo("chief.waits.answer")
+}

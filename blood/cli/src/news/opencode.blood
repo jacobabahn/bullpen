@@ -1,0 +1,11 @@
+/// News by `wake` with an OpenCode coordinator: as with Antigravity (agy.blood), it runs
+/// `news --wait` with its shell tool's `background`, and OpenCode wakes it when that ends.
+/// Its plugin's `idle` hook (`_opencode_stop`, opencode_plugin.blood) keeps its session as
+/// its `chat`, and has a turn that ended by itself (`finish` "stop") with no wait running
+/// go on, once, to start one: a turn interrupted or failed, or one the hook had go on
+/// already (`continued`), ends.
+namespace cmd.news.opencode
+
+pub fn command(repo: bp.repo.Repo) -> str needs { bp.Sys } { bp.todo("news.opencode.command") }
+
+pub fn cmd_stop(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("news.opencode.cmd_stop") }

@@ -1,0 +1,18 @@
+/// The chief's own work, the only news that wakes it (docs/news.md: The chief's news): a
+/// task of one of its jobs (jobs.blood), and a coordinator that holds an open job (one it was
+/// given, or a task of any job that is its own) or that it waits on (waits.blood). A
+/// coordinator's `say --chief` goes through only about that work: while the chief waits on
+/// its answer, or naming a task of an open or just-finished job.
+namespace cmd.chief.work
+
+pub fn is_chiefs(repo: bp.repo.Repo, about: str) -> bool needs { bp.Sys } { bp.todo("chief.work.is_chiefs") }
+
+pub fn coordinator_holds(repo: bp.repo.Repo, cid: str) -> bool needs { bp.Sys } {
+    bp.todo("chief.work.coordinator_holds")
+}
+
+pub fn named(repo: bp.repo.Repo, text: str) -> Vec<str> needs { bp.Sys } { bp.todo("chief.work.named") }
+
+pub fn refused(repo: bp.repo.Repo, cid: str, text: str) -> Option<str> needs { bp.Sys } {
+    bp.todo("chief.work.refused")
+}

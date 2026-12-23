@@ -1,0 +1,60 @@
+/// The chief on Antigravity (`agy`), beside Claude Code (docs/chief.md, What it runs). Its
+/// command line has its guide in its first message (`--prompt-interactive`), and its own
+/// `--settings`: its folder trusted, so the hooks there run, and the commands it reads with
+/// allowed (READS and this bullpen), so anything else it runs is asked of the person in its
+/// pane. `--dangerously-skip-permissions` stays only when `chief_cmd` itself has it
+/// (`unasked`): then nothing asks, and TOOLS alone keeps it from writing files.
+///
+/// Its folder's `.agents/hooks.json` has two hooks of bullpen's, each under a name of its
+/// own: TOOLS runs before each of its tools (`_chief_tool`) and refuses one that writes or
+/// moves files (WRITES), leaving the rest to its permissions (LEAVE_IT), and NEWS
+/// (`_chief_agy_stop`) has a turn that ended by itself, with no wait for its news running,
+/// go on once to start one (`chief news --wait`); after NUDGES of those with no wait
+/// started, it stops asking and says so once (`gave_up`). Its SessionStart tells Rex how to
+/// resume it (agy_resume.blood), and its PreInvocation (`_agy_turn`) that a turn began, for T3
+/// (acp/chief.blood). A tool whose name has a word of
+/// WRITES is one that writes, edits, moves or deletes files; when bullpen can't run, TOOLS
+/// refuses every tool. `unguard` takes both out once it runs Claude Code again.
+namespace cmd.chief.agy
+
+pub const TOOLS: str = "bullpen-chief-tools"
+pub const NEWS: str = "bullpen-chief-news"
+pub const READS: [str; 8] = ["cd", "ls", "cat", "head", "tail", "grep", "wc", "git status"]
+pub const LEAVE_IT: str = "ask"
+pub const REFUSED: str = "the chief never writes files: its guide forbids it, and bullpen refuses its tools that "
+    .concat("write. Tell the person what to change, or ask the repository's coordinator with `bullpen say --repo REPO`")
+pub const UNASKED: str = "it runs with --dangerously-skip-permissions, as chief_cmd says: nothing it runs asks you "
+    .concat("first, and only bullpen's hook that refuses its tools that write keeps it from writing files")
+pub const FOLLOW: str = "Start your wait for news first"
+
+pub fn check(argv: [str]) fails { bp.Fail } { bp.todo("chief.agy.check") }
+
+pub fn inherited(move argv: Vec<str>) -> Vec<str> { bp.todo("chief.agy.inherited") }
+
+pub fn unasked(argv: [str]) -> bool { bp.todo("chief.agy.unasked") }
+
+pub fn argv(argv: [str], first: str, guide: str) -> Vec<str> fails { bp.Fail } { bp.todo("chief.agy.argv") }
+
+pub fn argv_with(argv: [str], move more: Vec<str>) -> Vec<str> fails { bp.Fail } { bp.todo("chief.agy.argv_with") }
+
+pub fn settings() -> bp.json.Value { bp.todo("chief.agy.settings") }
+
+pub fn hooks_path() -> str needs { bp.Sys } { bp.todo("chief.agy.hooks_path") }
+
+pub fn hooks() -> Vec<bp.json.Field> needs { bp.Sys } { bp.todo("chief.agy.hooks") }
+
+pub fn guard() needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.agy.guard") }
+
+pub fn unguard() needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.agy.unguard") }
+
+pub fn writes(tool: str) -> bool { bp.todo("chief.agy.writes") }
+
+pub fn cmd_tool(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.agy.cmd_tool") }
+
+pub fn cmd_stop(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.agy.cmd_stop") }
+
+pub fn stuck_words() -> str { bp.todo("chief.agy.stuck_words") }
+
+pub fn wait_command() -> str needs { bp.Sys } { bp.todo("chief.agy.wait_command") }
+
+pub fn first_message(me: str) -> str needs { bp.Sys } { bp.todo("chief.agy.first_message") }

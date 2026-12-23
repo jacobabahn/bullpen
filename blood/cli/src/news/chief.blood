@@ -1,0 +1,40 @@
+/// The chief's news (docs/news.md, The chief's news): a digest of every repository's
+/// news.log, read through the chief's own cursors (chief_digest.blood), never a coordinator's.
+/// Its waiter is parked by a Stop hook in the chief's folder (chief_waiter.blood, `install_hook`),
+/// and the watcher's `_wake_check` types what no waiter took (chief_backstop.blood).
+/// `bullpen chief news [--follow]` prints it in the chief's own pane.
+///
+/// Some lines are the chief's alone (`[chief]` in news.log, which no coordinator reads,
+/// `for_the_chief`): a coordinator blocked at a prompt for a minute (`_coordinator_blocked`,
+/// from the watcher), a coordinator gone (`gone`, when bullpen drops one whose pane
+/// closed), a coordinator's answer (chief/replies.blood), a job's end (chief/jobs.blood), the person's
+/// answer to an ask and the brake (chief::hear).
+namespace cmd.news.chief
+
+pub fn folder() -> str needs { bp.Sys } { bp.todo("news.chief.folder") }
+
+pub fn started_here() -> bool needs { bp.Sys } { bp.todo("news.chief.started_here") }
+
+pub fn before_logged(repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } { bp.todo("news.chief.before_logged") }
+
+pub fn wakes_maybe(chief: cmd.news.kind.Chief) -> bool { bp.todo("news.chief.wakes_maybe") }
+
+pub fn for_the_chief(
+    repo: bp.repo.Repo,
+    about: str,
+    kind: cmd.news.kind.Kind,
+    text: str,
+    more: [str],
+) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.chief.for_the_chief")
+}
+
+pub fn gone(repo: bp.repo.Repo, cid: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("news.chief.gone") }
+
+pub fn cmd_coordinator_blocked(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.chief.cmd_coordinator_blocked")
+}
+
+pub fn install_hook() needs { bp.Sys } fails { bp.Fail } { bp.todo("news.chief.install_hook") }
+
+pub fn cmd_news(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("news.chief.cmd_news") }

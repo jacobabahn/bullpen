@@ -1,0 +1,32 @@
+/// A coordinator gone quiet on the chief: a `Chief: ` message still waited on (waits.blood)
+/// QUIET_FOR after it was sent, its coordinator quiet as long, is nudged once. bullpen
+/// types the coordinator a reminder to answer with `say --chief`, and the chief hears that
+/// it did (`chief-nudge`). Quiet is from the latest of its pane's idle (or error, or a
+/// shell of its own running), the last turn's end its Stop hook saw, and its conversation's
+/// last write. Rex says an Antigravity pane works while its `news --wait` runs, and its state
+/// is idle or a shell of its own then only where its screen says its turn ended
+/// (host/rex.blood); so one still said to work is quiet only on a message it had a turn end
+/// after: one that is still in the turn the message started never is. The watcher's `check --fix --all-repos` looks,
+/// every 3 minutes.
+namespace cmd.chief.nudge
+
+pub const QUIET_FOR: i64 = 600
+
+pub struct Quiet {
+    pub since: bp.timeutil.Stamp
+    pub turn_ended: Option<bp.timeutil.Stamp>
+}
+
+pub fn look(repos: [bp.repo.Repo]) needs { bp.Sys } { bp.todo("chief.nudge.look") }
+
+pub fn due(
+    asked: [cmd.chief.waits.Asked],
+    quiet_since: Option<Quiet>,
+    at: bp.timeutil.Stamp,
+) -> Vec<u64> needs { bp.Sys } {
+    bp.todo("chief.nudge.due")
+}
+
+pub fn reminder(lines: [str]) -> str { bp.todo("chief.nudge.reminder") }
+
+pub fn for_the_chief(cid: str, lines: [str], failed: Option<str>) -> str { bp.todo("chief.nudge.for_the_chief") }

@@ -1,0 +1,20 @@
+/// OpenCode's `--prompt` in a session it goes on (docs/opencode.md, How it's started). Its
+/// message is sent by itself only in a session `--session` makes; in one its database has
+/// already (`resume`, `up` after a Rex restart, a handoff back), its terminal UI opens with
+/// the message in its box, unsent (opencode 2.5.1, seen 2026-12-09). So `held`, before the
+/// pane starts, says whether its message will wait there, and `send`, once it has, presses
+/// Enter when its box shows a draft (again if it's still there `AGAIN` after), unless its
+/// session has the message by then. A pane whose box shows none in `WAIT`, or that can't be
+/// read or pressed, is left as it is: it's running, and the start goes on.
+namespace cmd.opencode_prompt
+
+/// A prompt held back from OpenCode's command line, to send once its session is there.
+pub struct Held {
+    priv session: str
+    priv prompt: str
+    priv since: i64
+}
+
+pub fn held(argv: [str]) -> Option<Held> needs { bp.Sys } { bp.todo("opencode_prompt.held") }
+
+pub fn send(move held: Option<Held>, within: str, block: str) needs { bp.Sys } { bp.todo("opencode_prompt.send") }

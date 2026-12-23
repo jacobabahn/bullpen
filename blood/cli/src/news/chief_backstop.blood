@@ -1,0 +1,11 @@
+/// The backstop for the chief's news, run by `_wake_check` (wake.blood) beside the
+/// coordinators': a line that wakes the chief, still unread a minute after it was logged,
+/// with no live waiter (its Stop hook's: a chief made with `chief up --here` in a pane
+/// started elsewhere has none) and nothing in its input, has the whole digest typed into
+/// the chief's pane, and the chief's cursors moved past it. While a draft or a menu holds
+/// it, it waits.
+namespace cmd.news.chief_backstop
+
+pub fn check() -> bool needs { bp.Sys } fails { bp.Fail } { bp.todo("news.chief_backstop.check") }
+
+pub fn forget() needs { bp.Sys } fails { bp.Fail } { bp.todo("news.chief_backstop.forget") }

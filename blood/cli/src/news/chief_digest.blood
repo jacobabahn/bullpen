@@ -1,0 +1,46 @@
+/// The chief's digest: every repository's news past the chief's own cursor for it
+/// (<state>/chief/cursors.json, `{"<repo's state folder>": <offset in its news.log>}`),
+/// the coordinators' cursors left alone. A line whose kind never reaches the chief
+/// (kind.blood's chief column) is passed over; the rest go in one message, grouped by
+/// repository, each line as it was logged. A line about the chief's own work (a task of
+/// its jobs, or a coordinator it waits on or that holds one: chief/work.blood) has that
+/// column: those tasks and coordinators are `chiefs`.
+namespace cmd.news.chief_digest
+
+pub struct Unread {
+    pub repo: bp.repo.Repo
+    pub start: u64
+    pub end: u64
+    pub records: Vec<cmd.news.record.Record>
+    pub chiefs: Set<str>
+}
+
+pub fn key(repo: bp.repo.Repo) -> str { bp.todo("news.chief_digest.key") }
+
+pub fn cursor(repo: bp.repo.Repo) -> Option<u64> needs { bp.Sys } { bp.todo("news.chief_digest.cursor") }
+
+pub fn start_at(repo: bp.repo.Repo, offset: u64) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.chief_digest.start_at")
+}
+
+pub fn moved(read: [Unread]) needs { bp.Sys } fails { bp.Fail } { bp.todo("news.chief_digest.moved") }
+
+pub fn ends(read: [Unread]) -> Vec<bp.json.Field> { bp.todo("news.chief_digest.ends") }
+
+pub fn move_to(ends: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } { bp.todo("news.chief_digest.move_to") }
+
+pub fn move_forward(ends: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.chief_digest.move_forward")
+}
+
+pub fn already_read(from: [bp.json.Field]) -> Vec<Unread> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.chief_digest.already_read")
+}
+
+pub fn unread() -> Vec<Unread> needs { bp.Sys } fails { bp.Fail } { bp.todo("news.chief_digest.unread") }
+
+pub fn first_wake(read: [Unread]) -> Option<str> needs { bp.Sys } { bp.todo("news.chief_digest.first_wake") }
+
+pub fn digest(read: [Unread], at: bp.timeutil.Stamp) -> Option<str> needs { bp.Sys } {
+    bp.todo("news.chief_digest.digest")
+}

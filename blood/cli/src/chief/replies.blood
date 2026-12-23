@@ -1,0 +1,36 @@
+/// What the coordinators answered the chief, kept whole in <state>/chief/replies.jsonl, a
+/// JSON object a line: `{"id": "R3", "time", "repo", "folder", "coordinator", "asked":
+/// [the first line of each `Chief: ` message it answers], "said", "how"}`. `how` is
+/// `turn` for the reply its turn ended with (waits.blood) and `sent` for a result sent with
+/// `say --chief`, which answers nothing in particular. Each is a `[chief]` line in its
+/// repository's news.log (`chief-answer`), which wakes the chief, with the reply's first
+/// lines after it; `bullpen chief replies` prints them, and `R3` the whole of one.
+namespace cmd.chief.replies
+
+pub fn all() -> Vec<Vec<bp.json.Field>> needs { bp.Sys } { bp.todo("chief.replies.all") }
+
+pub fn answered(
+    repo: bp.repo.Repo,
+    cid: str,
+    asked: [cmd.chief.waits.Asked],
+    said: str,
+) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("chief.replies.answered")
+}
+
+pub fn sent(
+    repo: bp.repo.Repo,
+    cid: str,
+    asked: [cmd.chief.waits.Asked],
+    said: str,
+) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("chief.replies.sent")
+}
+
+pub fn preview(said: str, id: str) -> Vec<str> { bp.todo("chief.replies.preview") }
+
+pub fn cmd_replies(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.replies.cmd_replies") }
+
+pub fn line(r: [bp.json.Field]) -> str needs { bp.Sys } { bp.todo("chief.replies.line") }
+
+pub fn whole(r: [bp.json.Field]) -> str { bp.todo("chief.replies.whole") }

@@ -1,0 +1,71 @@
+/// `bullpen news --wake`: the waiter a coordinator's Stop hook parks (Claude Code, with
+/// `asyncRewake`). It costs no turn while nothing happens: it looks at `news.log`'s size
+/// once a second. When news worth a wake (wake.blood) is logged for its coordinator, it
+/// lets the batch settle, prints every line since the cursor to stderr, moves the
+/// cursor and exits 2, which starts a turn in the idle session with those lines.
+/// `Waiter::step` is one look, given its time, so its tests bring their own clock.
+///
+/// - Who: the coordinator whose pane runs it (`REX_BLOCK`), in each repo that has one
+///   there (one agent may coordinate several). In any other pane, unless news is `wake`
+///   (hook.blood installs it then), or while paused, it exits 0 at once. One process waits
+///   for all of them, and the first with news wakes it.
+/// - Newest wins: Claude Code starts one hook per turn end and stops none, so each
+///   waiter writes itself into `news-<cid>.wait` and goes quietly once the file names
+///   another.
+/// - Bounds, kept in the wait file so they hold across waiters: one wake a minute; five
+///   minutes after a turn that ended in an API error (StopFailure), and no wake before
+///   a known usage-limit reset; a repeat of triage's line about a task doesn't wake for
+///   15 minutes.
+/// - A wake whose turn ended in an API error is said again by the StopFailure waiter.
+/// - A session killed outright signals nobody: the waiter goes once nobody reads its
+///   stderr, and moves the cursor only after the lines got out.
+/// - It ends a minute before the hook's timeout (a hook killed there loses its exit
+///   2), delivering what waits, and on TERM, HUP and INT without moving the cursor.
+///   An Antigravity agent's `news --wait` (agy.blood) has no hook to kill it, so it lasts
+///   NO_HOOK_TIMEOUT: a quiet day doesn't end it with nothing to say.
+/// - It starts no child process: one would outlive the session.
+/// - It keeps its coordinators' conversation (session and transcript) in each one's wait file.
+/// - A turn's end answers what the chief asked of its coordinator (chief/waits.blood).
+namespace cmd.news.waiter
+
+/// Seconds without a new line before a batch is delivered.
+pub const SETTLE: f64 = 3.0
+/// Seconds a batch waits to settle at most.
+pub const SETTLE_AT_MOST: f64 = 20.0
+/// Seconds between two wakes of a coordinator, at least.
+pub const WAKE_GAP: f64 = 60.0
+/// The same, after a turn that ended in an API error, or at a usage limit with no known reset.
+pub const FAILED_GAP: f64 = 300.0
+/// Seconds a repeat of the same task's line (REPEATS) doesn't wake again.
+pub const REPEAT_FOR: f64 = 900.0
+/// The hook's timeout this is made for, in seconds (`--timeout` gives another).
+pub const TIMEOUT: f64 = 86400.0
+pub const NO_HOOK_TIMEOUT: f64 = 2592000.0
+/// Seconds before its timeout that a waiter ends by itself.
+pub const EXPIRE_BEFORE: f64 = 60.0
+
+pub fn settle() -> f64 needs { bp.Sys } { bp.todo("news.waiter.settle") }
+
+/// Does a live waiter own coordinator's wait (w: its wait file) at time `at`? Its
+/// process runs and it hasn't expired.
+pub fn live(w: [bp.json.Field], at: bp.timeutil.Stamp) -> bool needs { bp.Sys } { bp.todo("news.waiter.live") }
+
+/// What Claude Code gives a hook on stdin, as an object ({} when run by hand).
+pub fn hook_input() -> Vec<bp.json.Field> needs { bp.Sys } { bp.todo("news.waiter.hook_input") }
+
+/// Keep the conversation of repo's coordinator in pane block, whose turn just ended, as
+/// the wait file's `chat`: its session and transcript (the newest, after a `/clear`),
+/// and when.
+pub fn keep_chat(
+    repo: bp.repo.Repo,
+    block: str,
+    session: str,
+    transcript: str,
+    at: bp.timeutil.Stamp,
+) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.waiter.keep_chat")
+}
+
+/// `news --wake`: wait for this pane's coordinators' news. Exit 2 with the lines on stderr
+/// wakes its session; exit 0 is quiet.
+pub fn cmd_wake(every: f64, timeout: f64) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("news.waiter.cmd_wake") }

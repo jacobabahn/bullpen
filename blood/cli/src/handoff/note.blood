@@ -1,0 +1,40 @@
+/// `handoff.md`, in the repo's state folder: what the outgoing coordinator leaves the next
+/// one. Graceful: the outgoing coordinator is asked to write it (`ask`), and bullpen waits
+/// for the file to change and its turn to end, at most `wait()` seconds. Cold (`cold_why`
+/// says when, `write_cold` writes it): bullpen builds it from its own state, the open
+/// tasks, the backlog, the recent news, the chief's last replies from this coordinator and
+/// the end of the outgoing conversation.
+namespace cmd.handoff.note
+
+/// Ask the coordinator to write the note, and wait for it: None once it's there, or why not.
+pub fn ask(
+    repo: bp.repo.Repo,
+    c: [bp.json.Field],
+    to: cmd.handoff.agents.Kind,
+) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("handoff.note.ask")
+}
+
+pub fn write_cold(
+    repo: bp.repo.Repo,
+    c: [bp.json.Field],
+    from_: cmd.handoff.agents.Kind,
+    to: cmd.handoff.agents.Kind,
+    why: str,
+) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("handoff.note.write_cold")
+}
+
+pub fn path(repo: bp.repo.Repo) -> str { bp.todo("handoff.note.path") }
+
+pub fn wait() -> u64 needs { bp.Sys } { bp.todo("handoff.note.wait") }
+
+pub fn cold_why(repo: bp.repo.Repo, c: [bp.json.Field], cold: bool) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("handoff.note.cold_why")
+}
+
+pub fn news_since(repo: bp.repo.Repo, offset: u64, cid: str) -> Vec<cmd.news.record.Record> needs { bp.Sys } {
+    bp.todo("handoff.note.news_since")
+}
+
+pub fn news_line(r: cmd.news.record.Record) -> str { bp.todo("handoff.note.news_line") }

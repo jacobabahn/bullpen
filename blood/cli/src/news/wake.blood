@@ -1,0 +1,135 @@
+/// The backstop for news no coordinator reads, and `news --pause` / `--resume`.
+///
+/// When news isn't typed (`config --news monitor` or `wake`), a coordinator hears it only
+/// while a reader runs: its Monitor on `news --follow`, or the waiter of its Stop hook. A
+/// Monitor expires after 30 minutes, and news that comes while none runs would sit unseen
+/// until the person speaks. So a line worth a wake (its kind `wakes`) touches `<state>/wake-due`, and while that
+/// exists the watcher
+/// runs `_wake_check` every 3 s. For each live coordinator that isn't paused and has
+/// such news past its cursor, a minute old, with no live reader (a `news --follow`, or
+/// the waiter its Stop hook parks: waiter.blood), it puts every line since the cursor
+/// in the coordinator's outbox and moves the cursor, and the outbox is delivered as
+/// typed news is (`deliver`): each line is typed once. It waits behind a draft in the input, as typed news does;
+/// after 10 minutes of that it tells the person once for the batch.
+///
+/// A pause (`news-<cid>.wait`, `{"paused": <stamp>}`) quiets the backstop for that
+/// coordinator until `news --resume` or its next `bullpen up`; news is still logged.
+namespace cmd.news.wake
+
+/// Seconds wake-worthy news waits for a reader before the backstop types it.
+pub const UNREAD_FOR: f64 = 60.0
+/// Seconds the backstop waits behind a draft before it tells the person.
+pub const DRAFT_FOR: f64 = 600.0
+
+@derive(Copy, Eq)
+pub enum Left {
+    /// nothing unread worth a wake (or typed now)
+    Done
+    /// news waits: for its minute, a reader, or an empty input
+    Waits
+}
+
+/// A record past a coordinator's cursor: where it ends, and what typing it says (None:
+/// not for this coordinator, skipped).
+pub struct Unread {
+    pub end: u64
+    pub said: Option<str>
+    /// when it was logged, if it is worth a wake
+    pub wakes_since: Option<str>
+    /// "<task> <event>", if it is this coordinator's
+    pub what: str
+}
+
+/// Is news typed into the coordinators' panes? (As news() decides it.) Then the backstop
+/// has nothing to do.
+pub fn typed(repo: bp.repo.Repo) -> bool { bp.todo("news.wake.typed") }
+
+pub fn typed_mode(news: str) -> bool { bp.todo("news.wake.typed_mode") }
+
+/// Does a waiter in the coordinator's Stop hook bring the news (`config --news wake`)?
+pub fn by_waiter(repo: bp.repo.Repo) -> bool { bp.todo("news.wake.by_waiter") }
+
+/// Does an Antigravity or OpenCode coordinator wait for its news with `news --wait` (agy.blood)?
+pub fn by_wait(repo: bp.repo.Repo) -> bool { bp.todo("news.wake.by_wait") }
+
+/// Does a live waiter own coordinator cid's wait?
+pub fn has_waiter(repo: bp.repo.Repo, cid: str) -> bool needs { bp.Sys } { bp.todo("news.wake.has_waiter") }
+
+/// End the waiter that owns coordinator cid's wait: it goes at its next look.
+pub fn end_waiter(repo: bp.repo.Repo, cid: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("news.wake.end_waiter") }
+
+pub fn forget_agent(repo: bp.repo.Repo, cid: str) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.wake.forget_agent")
+}
+
+pub fn wake_due_path() -> str needs { bp.Sys } { bp.todo("news.wake.wake_due_path") }
+
+/// Before news() logs a line that isn't typed: a coordinator it is for that has never
+/// read news starts reading here, so the line is new to it (old news stays old, as for
+/// a first `bullpen news`).
+pub fn before_logged(repo: bp.repo.Repo, to: [str]) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.wake.before_logged")
+}
+
+/// After news() logged a line that isn't typed: the watcher looks for unread news.
+pub fn after_logged(
+    repo: bp.repo.Repo,
+    kind: cmd.news.kind.Kind,
+    chief: cmd.news.kind.Chief,
+) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.wake.after_logged")
+}
+
+/// The whole records after offset, for coordinator cid or not.
+pub fn unread(
+    repo: bp.repo.Repo,
+    offset: u64,
+    cid: str,
+    listed: [str],
+) -> Vec<Unread> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.wake.unread")
+}
+
+pub fn wait_file(repo: bp.repo.Repo, cid: str) -> Vec<bp.json.Field> needs { bp.Sys } { bp.todo("news.wake.wait_file") }
+
+pub fn kept_chat(repo: bp.repo.Repo, cid: str) -> str needs { bp.Sys } { bp.todo("news.wake.kept_chat") }
+
+pub fn paused(repo: bp.repo.Repo, cid: str) -> bool needs { bp.Sys } { bp.todo("news.wake.paused") }
+
+/// Pause coordinator cid's news. False if it was paused already.
+pub fn pause(repo: bp.repo.Repo, cid: str) -> bool needs { bp.Sys } fails { bp.Fail } { bp.todo("news.wake.pause") }
+
+/// End coordinator cid's pause. False if it wasn't paused. News logged during the pause
+/// gets a minute from now for a reader to take it, before the backstop types it.
+pub fn resume(repo: bp.repo.Repo, cid: str) -> bool needs { bp.Sys } fails { bp.Fail } { bp.todo("news.wake.resume") }
+
+pub fn lock_path(repo: bp.repo.Repo, cid: str) -> str { bp.todo("news.wake.lock_path") }
+
+/// The backstop for every coordinator of a repo whose news isn't typed. Waits if news
+/// waits for any of them.
+pub fn check_repo(repo: bp.repo.Repo) -> Left needs { bp.Sys } fails { bp.Fail } { bp.todo("news.wake.check_repo") }
+
+/// `_wake_check` (the watcher, while `<state>/wake-due` exists): the backstop, for every
+/// repo; wake-due stays only while something waits. It goes before the checks and is
+/// made again after them: a line logged meanwhile makes it too, and that one stays.
+pub fn cmd_wake_check(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("news.wake.cmd_wake_check") }
+
+/// Remove one of the watcher's marks (`<state>/wake-due`, `<state>/outbox`), there or not.
+pub fn remove_mark(path: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("news.wake.remove_mark") }
+
+/// For the tests: a pause after the watcher's round (`_wake_check`, `_flush`) has looked,
+/// so a test can log a line right then (BULLPEN_MARK_WAIT, seconds).
+pub fn mark_wait() needs { bp.Sys } { bp.todo("news.wake.mark_wait") }
+
+/// `news --pause` / `--resume` for coordinator cid: what to say.
+pub fn pause_line(repo: bp.repo.Repo, cid: str, on: bool) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.wake.pause_line")
+}
+
+/// After `up`: a coordinator back may have news no reader took.
+pub fn after_up(repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } { bp.todo("news.wake.after_up") }
+
+/// `up` for coordinator cid ends its pause: the line saying so, if it was paused.
+pub fn end_pause_at_up(repo: bp.repo.Repo, cid: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("news.wake.end_pause_at_up")
+}

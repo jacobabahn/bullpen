@@ -1,0 +1,76 @@
+/// The hooks bullpen has Antigravity run when a turn ends, in a checkout's
+/// `.agents/hooks.json`: each under a name of its own (`NEWS` in a repo's root, `WORKER` in
+/// a task's worktree), so nothing else in the file is touched. Each has a SessionStart too,
+/// which tells Rex how to resume it after a restart (agy_resume.blood), and a PreInvocation,
+/// which tells the T3 mirror a turn began (acp/agy_turn.blood). A file git tracks, or one
+/// behind a link, is never written. The file is the checkout's own, so `.git/info/exclude`
+/// has it while one of bullpen's is there: a repo may want to commit its own later, so the
+/// line goes with the last of them. OpenCode's plugin file is kept the same way
+/// (opencode_plugin.blood): `Hooks` is either file, by its own reading and writing.
+namespace cmd.agy_hooks
+
+/// Whose hooks file it is: Antigravity's, or OpenCode's plugin (opencode_plugin.blood).
+@derive(Copy, Eq)
+pub enum Hooks {
+    Agy
+    OpenCode
+}
+
+/// The file, from a checkout's top.
+pub const FILE: str = ".agents/hooks.json"
+/// The coordinator's: it keeps a wait for news running (news/agy.blood).
+pub const NEWS: str = "bullpen-news-wake"
+/// A worker's: what it waits on when its turn ends (stop_hook/).
+pub const WORKER: str = "bullpen-worker-stop"
+
+/// The file, from a checkout's top.
+pub fn Hooks.file(h: Hooks) -> str { bp.todo("agy_hooks.Hooks.file") }
+
+/// A task's `stop_hook` when its worker's hook is in this file.
+pub fn Hooks.stop_hook(h: Hooks) -> str { bp.todo("agy_hooks.Hooks.stop_hook") }
+
+pub fn Hooks.path(h: Hooks, top: str) -> str { bp.todo("agy_hooks.Hooks.path") }
+
+/// Why bullpen doesn't change the file in this checkout, if it doesn't.
+pub fn Hooks.refusal(h: Hooks, top: str) -> Option<str> needs { bp.Sys } { bp.todo("agy_hooks.Hooks.refusal") }
+
+/// Put the hook called name in, or bring it up to date. True if the file changed.
+pub fn Hooks.put(
+    h: Hooks,
+    repo: bp.repo.Repo,
+    top: str,
+    name: str,
+    command: str,
+) -> bool needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("agy_hooks.Hooks.put")
+}
+
+/// Take the hook called name out; the file and its folder go when that leaves them empty.
+/// True if it was there. Refused, changing nothing, where the file isn't bullpen's to
+/// change or `.git/info/exclude` can't be read (its line couldn't go with the last hook).
+pub fn Hooks.take(h: Hooks, repo: bp.repo.Repo, top: str, name: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("agy_hooks.Hooks.take")
+}
+
+/// The hook called name, if the file has it.
+pub fn Hooks.found(h: Hooks, top: str, name: str) -> Option<bp.json.Value> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("agy_hooks.Hooks.found")
+}
+
+/// Is the hook called name there, for this command?
+pub fn Hooks.current(h: Hooks, top: str, name: str, command: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("agy_hooks.Hooks.current")
+}
+
+pub fn Hooks.ignored(h: Hooks, top: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("agy_hooks.Hooks.ignored")
+}
+
+/// Take bullpen's line out of `.git/info/exclude`, once no checkout has a hook of its.
+pub fn Hooks.unignore(h: Hooks, repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("agy_hooks.Hooks.unignore")
+}
+
+pub fn started() -> str needs { bp.Sys } { bp.todo("agy_hooks.started") }
+
+pub fn refusal(top: str) -> Option<str> needs { bp.Sys } { bp.todo("agy_hooks.refusal") }

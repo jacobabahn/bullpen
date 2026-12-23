@@ -1,0 +1,32 @@
+/// Antigravity (`agy`) resumed by Rex after a restart, as Claude Code is: agy reports nothing
+/// itself, so its hooks that bullpen writes (agy_hooks.blood, the chief's in chief/agy.blood) tell
+/// Rex how to start it again in the same conversation by the Program Resume Protocol: an OSC
+/// 7577 report to its terminal, signed with the pane's OSC7577_TOKEN, of `agy --conversation
+/// <ID>` and the flags it was started with but those that pick a conversation or give it its
+/// first message (`tell_rex`). Its SessionStart runs `_agy_started`, which reports and keeps
+/// the conversation as its coordinator's or the chief's; agy runs that hook only at a new
+/// conversation's first message, never for one it resumed, so each Stop hook of bullpen's
+/// reports too. Rex runs it after a restart only where a rule in the person's Rex config
+/// trusts it (docs/rex-restarts.md: Antigravity). Without one its pane comes back a bare
+/// shell, and bullpen starts a coordinator or the chief again in its own conversation
+/// (`restart_of`, `again`); a worker's is `resume`'s. An OpenCode coordinator's pane is
+/// the same: OpenCode reports nothing and hides the token, so only a detect rule of the
+/// person's brings it back (docs/opencode.md, A Rex restart), and else `again` starts it in
+/// its session (`--session`).
+namespace cmd.agy_resume
+
+pub const RESTART: str = "agy_restart"
+
+/// How to start again the agent rec records, as its record keeps it; kept: the session its wait
+/// file has.
+pub fn restart_of(rec: [bp.json.Field], kept: () -> str) -> Option<bp.json.Value> { bp.todo("agy_resume.restart_of") }
+
+pub fn cmd_started(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("agy_resume.cmd_started") }
+
+pub fn tell_rex(input: [bp.json.Field]) needs { bp.Sys } { bp.todo("agy_resume.tell_rex") }
+
+pub fn command(argv: [str], id: str) -> Option<Vec<str>> { bp.todo("agy_resume.command") }
+
+pub fn restart_agent(restart: bp.json.Value) -> bp.task.AgentKind { bp.todo("agy_resume.restart_agent") }
+
+pub fn again(restart: bp.json.Value, follow: str, guide: str) -> Vec<str> { bp.todo("agy_resume.again") }

@@ -1,0 +1,28 @@
+/// A job: the tasks one request of the chief's started (word.blood marks each). A task on the
+/// chief's word keeps whose request it was in `chief_job`: `{"of": "c4", "at", "asked"}`, the
+/// oldest `Chief: ` message its coordinator was answering when it added or started the task
+/// (waits.blood), or `{"of": "chief", "at"}` for one the chief started itself. While its job
+/// runs, a task's routine news rides along (kind.blood's `for_chiefs_work`). Once the last of a
+/// job's tasks is accepted, closed or dropped (close.blood's `close`), the chief hears it, once:
+/// `job-done`, a line of its own that wakes it. `chief-jobs.json` in the repository's state
+/// folder keeps the jobs it was told of. A task marked before jobs were kept (`"by": "chief"`,
+/// no `chief_job`) is a job of its own (`of`).
+namespace cmd.chief.jobs
+
+pub const KEY: str = "chief_job"
+
+pub fn current(repo: bp.repo.Repo) -> Option<bp.json.Value> needs { bp.Sys } { bp.todo("chief.jobs.current") }
+
+pub fn of(t: [bp.json.Field]) -> Option<Vec<bp.json.Field>> { bp.todo("chief.jobs.of") }
+
+pub fn tasks_of(tasks: [Vec<bp.json.Field>], job: [bp.json.Field]) -> Vec<Vec<bp.json.Field>> {
+    bp.todo("chief.jobs.tasks_of")
+}
+
+pub fn closed(repo: bp.repo.Repo, t: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("chief.jobs.closed")
+}
+
+pub fn same(a: [bp.json.Field], b: [bp.json.Field]) -> bool { bp.todo("chief.jobs.same") }
+
+pub fn done(job: [bp.json.Field], tasks: [Vec<bp.json.Field>]) -> str { bp.todo("chief.jobs.done") }

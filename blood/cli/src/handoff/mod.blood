@@ -1,0 +1,23 @@
+/// `handoff`: swap a coordinator between agents in place (docs/handoff.md). It keeps its
+/// ID, its place in the layout (the new agent's pane is split off the outgoing one, which
+/// then closes), its tasks, news cursor, board, chief routing and T3 thread, all of which go
+/// by the ID (acp/handoff.blood). The outgoing agent writes `handoff.md` (graceful), or bullpen does from its
+/// state (cold: note.blood). The new agent resumes its own conversation of this coordinator
+/// when it had one, told what changed while it was away (away.blood), else starts anew with
+/// the guide and handoff.md.
+///
+/// The coordinator's entry keeps a session per agent, `sessions: {<agent>: {"chat",
+/// "stepped_down_at", "news_cursor", "cmd", "guide"}}` (agents.blood names them), and its last
+/// handoff, `handoff: {"from", "to", "at", "how", "why"}`, which `--back` goes by. The
+/// repo's `coordinator_cmd` becomes the new agent's command, so its hooks (news by `wake`)
+/// and its guide are that agent's; the workers' and reviewers' commands stay as they are.
+/// A repository's coordinators share that command, so a handoff refuses while another is
+/// running.
+///
+/// Run in the coordinator's own pane, it goes on in the background (`_handoff`): that pane
+/// closes with it, and the coordinator is to end its turn so it can write handoff.md.
+namespace cmd.handoff
+
+pub fn cmd_handoff(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("handoff.cmd_handoff") }
+
+pub fn cmd_handoff_bg(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("handoff.cmd_handoff_bg") }

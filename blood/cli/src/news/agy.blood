@@ -1,0 +1,20 @@
+/// News by `wake` with an Antigravity coordinator: Antigravity's hooks can't wait in the
+/// background, but it wakes an agent when a command it left running ends. So the
+/// coordinator runs `news --wait`, which ends with the next batch of its news, and starts
+/// it again; its Stop hook (`_agy_stop`, in `.agents/hooks.json`: agy_hooks.blood) has it go
+/// on when a turn ends with none running, and sends the chief its answer to a `Chief: `
+/// message (chief/waits.blood).
+namespace cmd.news.agy
+
+/// What the Stop hook runs. Its answer is JSON whatever happens to bullpen.
+pub fn command(repo: bp.repo.Repo) -> str needs { bp.Sys } { bp.todo("news.agy.command") }
+
+/// What the coordinator runs to wait for its news.
+pub fn wait_command() -> str needs { bp.Sys } { bp.todo("news.agy.wait_command") }
+
+/// `news --wait`: wait for this pane's coordinators' next batch of news, print it and end.
+pub fn cmd_wait(every: f64, timeout: f64) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("news.agy.cmd_wait") }
+
+/// `_agy_stop`: the coordinator's Stop hook. A turn that ended by itself with no wait for
+/// its news running goes on, once, to start one, a turn of its own in T3; any other ends.
+pub fn cmd_stop(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("news.agy.cmd_stop") }

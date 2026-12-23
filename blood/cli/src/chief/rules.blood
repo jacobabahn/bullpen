@@ -1,0 +1,28 @@
+/// Which of the chief's acts ask the person first: the rules `chief_asks` names (a list of
+/// RULES, or "all", or "none"; global only), and for each act the rule it falls under, if
+/// any (`accept`, `close`, `start`, `clear_limit`, `prompt`). A name `chief_asks` has that isn't a rule
+/// makes every act ask, so a typo never lets one through.
+namespace cmd.chief.rules
+
+/// What `chief_asks` has the chief ask first about: everything (All, in words), or these rules.
+@derive(Eq)
+pub enum Asks {
+    All(str)
+    Rules(Vec<str>)
+}
+
+pub fn asks() -> Asks needs { bp.Sys } { bp.todo("chief.rules.asks") }
+
+pub fn of(v: Option<bp.json.Value>) -> Asks { bp.todo("chief.rules.of") }
+
+pub fn asking(asks: Asks, rule: Option<str>) -> Option<str> { bp.todo("chief.rules.asking") }
+
+pub fn accept(t: [bp.json.Field]) -> Option<str> { bp.todo("chief.rules.accept") }
+
+pub fn close(t: [bp.json.Field], keep: bool) -> Option<str> { bp.todo("chief.rules.close") }
+
+pub fn start(past_limit: bool, full: bool) -> Option<str> { bp.todo("chief.rules.start") }
+
+pub fn clear_limit() -> Option<str> { bp.todo("chief.rules.clear_limit") }
+
+pub fn prompt(label: str) -> Option<str> { bp.todo("chief.rules.prompt") }
