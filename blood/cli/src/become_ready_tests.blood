@@ -1,0 +1,59 @@
+/// The rule that only the step makes a task ready, read from the sources.
+namespace cmd.become_ready
+
+/// The Blood files under dir, tests left out.
+priv fn sources(dir: str, mut out: Vec<str>) needs { bp.Sys } {
+    for e in std.sys.Fs.list(dir) ?? [] {
+        let p = std.path.join(dir, e.name)
+        if e.kind is .Dir {
+            sources(p, mut out)
+        } else if e.name.ends_with(".blood") && !e.name.ends_with("_tests.blood") {
+            out.push(p)
+        }
+    }
+}
+
+/// Does this file set a status of "ready" by name: a `set_status(` whose status is "ready", or the
+/// status written by hand?
+priv fn setting_ready(file: str) -> bool {
+    let text: str = ""
+    for w in bp.rs.words(file) { text.push(w) }
+    let from: u64 = 0
+    while (try std.text.find_from(text, "set_status(", from)) is .Ok(at) {
+        let depth: i64 = 0
+        let end = at + "set_status".len()
+        while end < text.len() {
+            if text.byte(end) == '(' { depth += 1 }
+            if text.byte(end) == ')' {
+                depth -= 1
+                if depth == 0 { break }
+            }
+            end += 1
+        }
+        if text[at..end].contains("\"ready\"") { return true }
+        from = end
+    }
+    for by_hand in ["\"status\",.Str(\"ready\")", "\"status\",bp.json.text(\"ready\")"] {
+        if text.contains(by_hand) { return true }
+    }
+    false
+}
+
+test "only the step sets a task ready" {
+    provide { bp.Testing } {
+        let files: Vec<str> = []
+        for dir in ["cli/src", "core/src", "board/src"] { sources(dir, mut files) }
+        assert files.len() > 100
+        let found: Vec<str> = []
+        for p in files {
+            if setting_ready(std.sys.Fs.read_text(p) ?? "") { found.push(p.clone()) }
+        }
+        assert found == ["cli/src/become_ready.blood"]
+    }
+}
+
+test "a status set by name is found" {
+    assert setting_ready("set_status(mut t,\n    \"ready\", .None, .None)")
+    assert setting_ready("bp.json.set(mut t, \"status\", bp.json.text(\"ready\"))")
+    assert !setting_ready("set_status(mut t, \"working\", .None, .None)\nif s == \"ready\" {}")
+}
