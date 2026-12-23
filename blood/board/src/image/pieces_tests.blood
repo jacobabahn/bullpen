@@ -1,0 +1,255 @@
+/// Tests of pieces.blood: the pieces put together are the list drawn whole, and what moves when
+/// the selection does.
+namespace board.image.pieces
+
+priv const W: u16 = 40
+priv const H: u16 = 24
+
+priv const LONG: str = "A title long enough that the selected task's wraps to a second line and more"
+
+priv const SIZES: [board.model.TextSize; 3] = [.Small, .Medium, .Large]
+
+priv fn canvas(size: board.model.TextSize) -> board.image.render.Canvas {
+    board.image.render.Canvas.new(board.image.render.Grid { cols: 39, cell_w: 10, cell_h: 20 }, size, draw.theme.Theme.dark())
+}
+
+priv fn more(text: str) -> bp.json.Value { board.model.testing.json(text) }
+
+/// A board with tasks of every kind: some with long titles and lines, one working, one
+/// in review, one with a question. Grouped, it lists BP-1 4 2 6 5 3 7 8 9.
+priv fn board_with() -> board.app.App needs { bp.Sys } {
+    let a = board.app.testing.board_of([
+        board.ui.testing.asking("BP-1"),
+        board.ui.testing.ready("BP-2").with(more("{\"title\": \"$LONG\", \"diffstat\": \"3 files, +13 −16\"}")),
+        board.model.testing.task("BP-3", "working").with(more("{\"title\": \"Working on it\"}")),
+        board.ui.testing.asks("BP-4"),
+        board.model.testing.task("BP-5", "review").with(more("{\"title\": \"$LONG\"}")),
+        board.ui.testing.ready("BP-6"),
+        board.model.testing.task("BP-7", "todo").with(more("{\"title\": \"$LONG\"}")),
+        board.model.testing.task("BP-8", "todo").with(more("{\"title\": \"Task 8\"}")),
+        board.model.testing.task("BP-9", "todo").with(more("{\"title\": \"Task 9\"}")),
+    ])
+    a.cfg = board.model.testing.config("{\"board_bottom_gap\": 0}")
+    a.look = .Image
+    a
+}
+
+/// The board's view with `sel` selected, as the image look lays it out.
+priv fn view_of(mut a: board.app.App, sel: str) -> board.image.View needs { bp.Sys } {
+    a.sel = .Some("$sel")
+    a.image = true
+    let _ = board.ui.testing.screen(mut a, W, H)
+    a.r#view.clone() ?? bp.todo("a view")
+}
+
+priv fn bares(rows: board.ui.rows.Rows, b: Bare) -> Vec<bool> { [b.is(r) for r in rows.rows] }
+
+priv fn part(pm: draw.skia.Pixmap, y: u32, w: u32, h: u32) -> draw.skia.Pixmap {
+    let r = draw.skia.IntRect.from_xywh(0, y.to_i32(), w, h) ?? bp.todo("a rectangle")
+    pm.clone_rect(r) ?? bp.todo("a part of the image")
+}
+
+/// The list as the terminal shows it: the base image's crops, the selected block's
+/// image, the tail's, and (`motion`) each mark's frame placed over them.
+priv fn put_together(v: board.image.View, p: Plan, c: board.image.render.Canvas, motion: bool) -> draw.skia.Pixmap
+    needs { bp.Sys } fails { bp.Fail } {
+    let fonts = draw.font.Fonts.builtin()
+    let ch = c.grid.cell_h
+    let b = Bare { motion }
+    let pm = draw.skia.Pixmap.new(c.grid.width(), v.rows_n.to_u32() * ch) ?? bp.todo("an image")
+    let rows = if p.whole { v.rows.clone() } else { v.base.clone() }
+    let cut = board.image.render.Cut { first: p.first, past: p.past, at: p.win_at, y: p.win_y, h: p.win_h, bare: bares(rows, b) }
+    let base = board.image.render.render(rows, p.laid, cut, c, mut fonts)?.pixmap
+    for k in p.crops { pm.draw_pixmap(0, (k.at.to_u32() * ch).to_i32(), part(base, k.from, base.w, k.n.to_u32() * ch)) }
+    for cells in [p.sel, p.tail, p.cap] {
+        if cells is .Some(k) {
+            let y = k.at.to_u32() * ch
+            let cut = board.image.render.Cut { first: p.top, past: p.end, at: p.at(), y, h: k.n.to_u32() * ch, bare: bares(v.rows, b) }
+            pm.draw_pixmap(0, y.to_i32(), board.image.render.render(v.rows, p.laid, cut, c, mut fonts)?.pixmap)
+        }
+    }
+    for i in p.top..p.end {
+        if !b.is(v.rows.rows[i]) { continue }
+        let mark = sprite_mark(v.rows.rows[i]) ?? bp.todo("a mark")
+        let strip = board.image.sprite.draw_sprite(.Mark(mark), c, mut fonts)?
+        let at = board.image.sprite.at(c, mark_y(p, i, c), 0, v.rows_n) ?? bp.todo("a place")
+        let w = board.image.sprite.cols(c).to_u32() * c.grid.cell_w
+        pm.draw_pixmap(0, (at.row.to_u32() * ch).to_i32(), part(strip, at.crop_y, w, at.crop_h))
+    }
+    pm
+}
+
+/// The list drawn whole, as one image: what the pieces must come to.
+priv fn whole(v: board.image.View, p: Plan, c: board.image.render.Canvas) -> draw.skia.Pixmap needs { bp.Sys } fails { bp.Fail } {
+    let fonts = draw.font.Fonts.builtin()
+    let cut = board.image.render.Cut { first: p.top, past: p.end, at: p.at(), h: v.rows_n.to_u32() * c.grid.cell_h }
+    board.image.render.render(v.rows, p.laid, cut, c, mut fonts)?.pixmap
+}
+
+priv fn most_apart(a: draw.skia.Pixmap, b: draw.skia.Pixmap) -> u8 {
+    assert a.w == b.w && a.h == b.h
+    let most: u8 = 0
+    for i in 0..a.data.len() {
+        let (x, y) = (a.data[i], b.data[i])
+        most = std.num.max(most, if x > y { x - y } else { y - x })
+    }
+    most
+}
+
+test "the pieces put together are the list drawn whole" {
+    provide { bp.Testing } {
+        let fonts = draw.font.Fonts.builtin()
+        for size in SIZES {
+            let c = canvas(size)
+            let a = board_with()
+            for sel in ["BP-1", "BP-2", "BP-3", "BP-5", "BP-7", "BP-9"] {
+                let v = view_of(mut a, sel)
+                let p = plan(v, c, fonts, .None)
+                a.top = p.top
+                assert p.sel is .Some(_) // the selected block is an image of its own
+                assert most_apart(put_together(v, p, c, false)?, whole(v, p, c)?) == 0
+            }
+        }
+    }
+}
+
+test "the pieces are the whole list in a window scrolled within and past" {
+    provide { bp.Testing } {
+        let fonts = draw.font.Fonts.builtin()
+        let c = canvas(.Medium)
+        let a = board_with()
+        let prev: Option<Window> = .None
+        let (moved, kept) = (false, false)
+        for sel in ["BP-1", "BP-4", "BP-2", "BP-6", "BP-5", "BP-3", "BP-7", "BP-8", "BP-9", "BP-7", "BP-5", "BP-4", "BP-1"] {
+            let v = view_of(mut a, sel)
+            let p = plan(v, c, fonts, prev)
+            a.top = p.top
+            assert most_apart(put_together(v, p, c, false)?, whole(v, p, c)?) == 0
+            let now = Window { y: p.win_at + p.win_y, h: p.win_h }
+            if prev is .Some(w) { if w == now { kept = true } else { moved = true } }
+            prev = .Some(now)
+            // the plan with another window crops the same cells of the same rows
+            let other = p.with_window(grid(p.at(), v.rows_n.to_u32() * 20))
+            assert other.laid == p.laid && other.crops == p.crops && other.sel == p.sel
+        }
+        assert moved && kept
+    }
+}
+
+test "the marks placed over the list are where it draws them" {
+    provide { bp.Testing } {
+        for size in SIZES {
+            let c = canvas(size)
+            let a = board_with()
+            let v = view_of(mut a, "BP-3")
+            let p = plan(v, c, draw.font.Fonts.builtin(), .None)
+            // BP-3's working mark and BP-5's review mark (above it) are sprites; their first
+            // frame is the still mark
+            let n: u64 = 0
+            for i in p.top..p.end { if (Bare { motion: true }).is(v.rows.rows[i]) { n += 1 } }
+            assert n >= 2
+            // a mark laid over the image is smoothed a shade differently from one drawn in it
+            // (at most one of the 16 samples the drawing takes of a pixel's edge, 16 levels,
+            // and the list draws a row where it is in the whole list, maybe far down, which
+            // can round a sample more); one a pixel out would be hundreds of levels apart
+            assert most_apart(put_together(v, p, c, true)?, whole(v, p, c)?) <= 24
+        }
+    }
+}
+
+test "moving the selection keeps the base image and moves its crops" {
+    provide { bp.Testing } {
+        let c = canvas(.Medium)
+        let fonts = draw.font.Fonts.builtin()
+        let app = board_with()
+        let a = plan(view_of(mut app, "BP-1"), c, fonts, .None)
+        app.top = a.top
+        // the next task down (the board groups them: BP-4 is under BP-1), still on the page
+        let v = view_of(mut app, "BP-4")
+        let b = plan(v, c, fonts, .None)
+        assert a.top == b.top && a.first == b.first && a.past == b.past && a.win_y == b.win_y && a.win_h == b.win_h
+        assert a.laid == b.laid
+        assert !a.whole && !b.whole
+        assert a.crops != b.crops
+        assert a.sel != b.sel
+        // the block's image is a few cells; the crops and it cover the list's cells once each
+        let sel = b.sel ?? bp.todo("a selected block")
+        assert sel.n < v.rows_n / 2 + 4
+        let covered: Vec<u64> = [0 for _ in 0..v.rows_n.to_u64()]
+        let pieces: Vec<Cells> = [Cells { at: k.at, n: k.n } for k in b.crops]
+        for k in [b.sel, b.tail, b.cap] { if k is .Some(one) { pieces.push(one) } }
+        for k in pieces { for i in k.at..k.at + k.n { covered[i.to_u64()] += 1 } }
+        for n in covered { assert n <= 1 }
+    }
+}
+
+test "moving the selection moves no row" {
+    provide { bp.Testing } {
+        let fonts = draw.font.Fonts.builtin()
+        for size in SIZES {
+            let c = canvas(size)
+            let app = board_with()
+            let first = view_of(mut app, "BP-1")
+            let a = plan(first, c, fonts, .None)
+            // with nothing selected the rows are laid out as they are with any task selected
+            assert board.image.render.lay(first.base, c, fonts) == a.laid
+            for sel in ["BP-4", "BP-2", "BP-6", "BP-5"] {
+                let v = view_of(mut app, sel)
+                let b = plan(v, c, fonts, .None)
+                // (the list may scroll to keep the selection in view: that's not a move)
+                assert a.laid == b.laid
+                if a.top == b.top { assert a.end == b.end && a.ys == b.ys }
+                // the block's image is over the cells its rows are in, and no more
+                let (s0, s1) = block(v.rows, v.base) ?? bp.todo("a selected block")
+                let ch = c.grid.cell_h
+                let k = b.sel ?? bp.todo("a selected block")
+                assert k.at.to_u32() == b.y(s0) / ch
+                assert (k.at + k.n).to_u32() == (b.y(s0) + b.laid.tall(s0, s1) + ch - 1) / ch
+            }
+        }
+    }
+}
+
+test "an item has its line whether its selected or not" {
+    provide { bp.Testing } {
+        let c = canvas(.Medium)
+        let fonts = draw.font.Fonts.builtin()
+        let app = board_with()
+        app.later = [
+            board.model.Item { id: "L1", title: "Idea L1", state: "asks", by: "BP-9" },
+            board.model.Item { id: "L2", title: "Idea L2", state: "kept", by: "BP-9" },
+        ]
+        app.later_open = true
+        let on_task = view_of(mut app, "BP-9")
+        // the one that asks says so, selected or not; the kept one has nothing to say
+        assert item_lines(on_task) == 1
+        let a = plan(on_task, c, fonts, .None)
+        app.top = a.top
+        for sel in ["L1", "L2"] {
+            let v = view_of(mut app, sel)
+            assert item_lines(v) == 1
+            assert plan(v, c, fonts, .None).laid == a.laid
+        }
+    }
+}
+
+priv fn item_lines(v: board.image.View) -> u64 {
+    let n: u64 = 0
+    for r in v.rows.rows { if r is .ItemDetail { .. } { n += 1 } }
+    n
+}
+
+test "with nothing selected in view the base image is the list" {
+    provide { bp.Testing } {
+        let c = canvas(.Medium)
+        let app = board.app.testing.board_of([])
+        app.look = .Image
+        let v = view_of(mut app, "BP-1")
+        let p = plan(v, c, draw.font.Fonts.builtin(), .None)
+        assert p.whole && p.sel is .None
+        // its crop, down to the cell where the last whole row ends, and the rest of that cell
+        let last = (p.laid.tall(p.top, p.end) / c.grid.cell_h).to_u16()
+        assert p.crops == [Crop { from: 0, at: 0, n: last }]
+        assert p.tail == .Some(Cells { at: last, n: 1 })
+    }
+}
