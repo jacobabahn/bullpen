@@ -1,0 +1,58 @@
+namespace cmd.stepper.look.sample
+
+const CELL: draw.cut.Cell = draw.cut.Cell { w: 19, h: 37 }
+
+priv fn white(pm: draw.skia.Pixmap, x: u32, y: u32) -> bool {
+    draw.skia.Pixmap.pixel(pm, x, y)[0] == 255
+}
+
+priv fn row(pm: draw.skia.Pixmap, x0: u32, x1: u32) -> u64 {
+    let n: u64 = 0
+    for x in x0..x1 {
+        for y in 0u32..37u32 {
+            if white(pm, x, y) { n += 1 }
+        }
+    }
+    n
+}
+
+test "the patterns fill the rows under the text to the pixel" {
+    provide { bp.Sys } {
+        let .Some(pm) = sample(CELL, 2 * 19 * 4, 3 * 37, "ab") else { assert false; return }
+        let mid: u32 = 19 * 4
+        // upright lines every third pixel at the left, lines across at the right
+        let up: Vec<bool> = []
+        for x in 0..6u32 { up.push(white(pm, x, 40)) }
+        assert up == [true, false, false, true, false, false]
+        let across: Vec<bool> = []
+        for y in 37u32..43u32 { across.push(white(pm, mid + 1, y)) }
+        assert across == [true, false, false, true, false, false]
+        // checkerboards of one-pixel squares, then two-pixel ones
+        let one: Vec<bool> = []
+        for x in 0..4u32 { one.push(white(pm, x, 74)) }
+        assert one == [false, true, false, true]
+        let below: Vec<bool> = []
+        for x in 0..4u32 { below.push(white(pm, x, 75)) }
+        assert below == [true, false, true, false]
+        let two: Vec<bool> = []
+        for x in 0..4u32 { two.push(white(pm, mid + x, 74)) }
+        assert two == [true, true, false, false]
+        let opaque = true
+        for i in 0..pm.data.len() / 4 {
+            if pm.data[i * 4 + 3] != 255 {
+                opaque = false
+                break
+            }
+        }
+        assert opaque
+    }
+}
+
+test "the text is the tours code on the first row" {
+    provide { bp.Sys } {
+        let .Some(pm) = sample(CELL, 19 * 4, 3 * 37 + 1, "m") else { assert false; return }
+        assert row(pm, 0, 19) > 20
+        assert row(pm, 19, 19 * 4) == 0
+        assert pm.h == 3 * 37 + 1
+    }
+}

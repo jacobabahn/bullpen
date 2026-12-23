@@ -18,19 +18,165 @@ pub struct Rail {
     pub comments: Vec<u64>
 }
 
+/// The rail is laid out for its steps' type `TEXT` pixels high: its room and marks
+/// grow with it (`u`, 1 at that size).
+const TEXT: f32 = 20.0
+const ROW: f32 = 28.0
+const GAP: f32 = 26.0
+
+/// Where the rail's things go, on a rail `w` pixels wide: its stops (each title's lines
+/// and face), the top of the first, each one's top, and the bottom of the last (its gap
+/// under it too), before any scroll.
+priv struct Stops {
+    first: f32
+    stops: Vec<(Vec<str>, cmd.stepper.look.ink.Face)>
+    tops: Vec<f32>
+    end: f32
+}
+
+/// The room under the last stop: the rail scrolls when its steps would go into it.
+const UNDER: f32 = 24.0
+
+priv fn stops(
+    ty: cmd.stepper.look.ink.Type,
+    sz: cmd.stepper.look.ink.Sizes,
+    w: f32,
+    rail: Rail,
+) -> Stops {
+    let px = sz.body
+    let s = px / TEXT
+    let x = 36.0 * s
+    let room = w - x - 20.0 * s
+    let row = (ROW * s).round()
+    let drow = (1.45 * sz.detail).round()
+    let y: f32 = 30.0 * s + drow + 2.0 * s
+    let title = rail.title.replace("`", "")
+    y += ty.wrap(title, .Ui, sz.detail, room, 2).len().to_f32() * drow
+    y += 30.0 * s
+    let n = rail.steps.len()
+    let tx = x + 40.0 * s
+    let count_w = 44.0 * s
+    let tw = (w - tx - count_w - 12.0 * s).max(10.0)
+    let stops: Vec<(Vec<str>, cmd.stepper.look.ink.Face)> = []
+    for i in 0..=n {
+        let title: str = if i == n {
+            "End: send or accept"
+        } else {
+            rail.steps[i].replace("`", "")
+        }
+        let face: cmd.stepper.look.ink.Face = if i == rail.at { .UiBold } else { .Ui }
+        stops.push((ty.wrap(title, face, px, tw, 2), face))
+    }
+    let tops: Vec<f32> = []
+    let at: f32 = y
+    for (lines, _) in stops {
+        tops.push(at)
+        at += lines.len().to_f32() * row + GAP * s
+    }
+    Stops { first: y, stops, tops, end: at }
+}
+
 /// The pixels the rail needs, `w` wide, to show every step without scrolling: drawn at
 /// that height or more, it's the same down to it, and nothing is drawn under it but its
 /// edge.
 pub fn height(ty: cmd.stepper.look.ink.Type, sz: cmd.stepper.look.ink.Sizes, w: f32, rail: Rail) -> f32 {
-    bp.todo("stepper.look.rail.height")
+    let st = stops(ty, sz, w, rail)
+    st.end + UNDER * sz.body / TEXT
 }
 
-pub fn draw(mut ink: cmd.stepper.look.ink.Ink, rail: Rail) { bp.todo("stepper.look.rail.draw") }
+pub fn draw(mut ink: cmd.stepper.look.ink.Ink, rail: Rail) {
+    let th = ink.th
+    let sz = ink.sz
+    let h = ink.pm.h.to_f32()
+    let px = sz.body
+    let s = px / TEXT
+    let x = 36.0 * s
+    let room = ink.w() - x - 20.0 * s
+    let row = (ROW * s).round()
+    let dpx = sz.detail
+    let drow = (1.45 * sz.detail).round()
+    let y: f32 = 30.0 * s
+    ink.boxed(rail.tid, .UiBold, dpx, x, y, drow, th.dim())
+    y += drow + 2.0 * s
+    let title = rail.title.replace("`", "")
+    for line in ink.ty.wrap(title, .Ui, dpx, room, 2) {
+        ink.boxed(line, .Ui, dpx, x, y, drow, th.dim())
+        y += drow
+    }
+    let w = ink.w()
+    let st = stops(ink.ty, sz, w, rail)
+    y = st.first
+    let n = rail.steps.len()
+    let cx = x + 12.0 * s
+    let tx = x + 40.0 * s
+    // scrolled to keep the step shown in its middle third, when they don't all fit
+    let bottom = h - UNDER * s
+    let shift: f32 = 0.0
+    if st.end > bottom {
+        let want = st.tops[std.num.min(rail.at, n)] - (y + (bottom - y) / 3.0)
+        shift = want.clamp(0.0, st.end - bottom)
+    }
+    let tops: Vec<f32> = []
+    for t in st.tops { tops.push(t - shift) }
+    for i in 0..n {
+        let a = (tops[i] + row / 2.0).max(y)
+        let b = (tops[i + 1] + row / 2.0).max(y)
+        let c = draw.theme.faint(th.fg, if i < rail.at { 0.45 } else { 0.16 })
+        ink.rect(cx - 1.25 * s, a, 2.5 * s, b - a, c)
+    }
+    for i in 0..st.stops.len() {
+        let top = tops[i]
+        if top < y - row || top > h { continue }
+        let cy = tops[i] + row / 2.0
+        if i == rail.at {
+            ink.disc(cx, cy, 13.0 * s, draw.theme.faint(th.blue, 0.25))
+            ink.disc(cx, cy, 8.0 * s, draw.theme.solid(th.blue))
+        } else if i < rail.at {
+            ink.disc(cx, cy, 6.5 * s, draw.theme.faint(th.fg, 0.6))
+        } else {
+            ink.disc(cx, cy, 7.0 * s, draw.theme.solid(th.bg))
+            ink.ring(cx, cy, 6.0 * s, 2.0 * s, draw.theme.faint(th.fg, 0.4))
+        }
+        // the steps behind and ahead read alike: their marks tell them apart
+        let c = if i == rail.at { th.text() } else { th.dim() }
+        let face = st.stops[i].1
+        for k in 0..st.stops[i].0.len() {
+            ink.boxed(st.stops[i].0[k], face, px, tx, top + k.to_f32() * row, row, c)
+        }
+        let k: u64 = if i < rail.comments.len() { rail.comments[i] } else { 0 }
+        if k > 0 {
+            count(mut ink, k, ink.w() - 20.0 * s, top, s)
+        }
+    }
+    edge(mut ink)
+}
 
 /// The rail's edge, a faint line down the right of the image, its whole height: under a
 /// rail shorter than the pane it's drawn alone on a column's image (the rail's last), so
 /// it runs down the pane as before.
-pub fn edge(mut ink: cmd.stepper.look.ink.Ink) { bp.todo("stepper.look.rail.edge") }
+pub fn edge(mut ink: cmd.stepper.look.ink.Ink) {
+    let edge = (2.0 * ink.s).max(1.0)
+    let w = ink.w()
+    let h = ink.pm.h.to_f32()
+    ink.rect(w - edge, 0.0, edge, h, draw.theme.faint(ink.th.fg, 0.09))
+}
+
+/// How many comments a step has, in a small amber pill ending at `right` (`s`, the
+/// rail's scale).
+priv fn count(mut ink: cmd.stepper.look.ink.Ink, k: u64, right: f32, top: f32, s: f32) {
+    let th = ink.th
+    let label = "$k"
+    let px = 16.0 * s
+    let lw = ink.ty.width(label, .UiBold, px)
+    let pw = (lw + 14.0 * s).max(24.0 * s)
+    let ph = 24.0 * s
+    let x = right - pw
+    let y = top + (ROW - 24.0) / 2.0 * s
+    ink.rrect(x, y, pw, ph, ph / 2.0, draw.theme.faint(draw.theme.bright(th.yellow), 0.22))
+    let light = cmd.stepper.look.code.luma(th.bg) > cmd.stepper.look.code.luma(th.fg)
+    let c = if light { th.text() } else { draw.theme.solid(th.yellow) }
+    let _ = ink.boxed(label, .UiBold, px, x + (pw - lw) / 2.0, y, ph, c)
+}
 
 /// What the foot shows: a message (or nothing), whether more of the page is under the
 /// window (not how much: a scroll then sends nothing new here), and the keys.
@@ -41,6 +187,111 @@ pub struct Foot {
     pub end: bool
 }
 
+/// The keys under a step, longest first: the first that fits is shown.
+const STEP_KEYS_0: [cmd.stepper.look.ink.Key; 9] = [
+    cmd.stepper.look.ink.Key { key: "n", what: "next" },
+    cmd.stepper.look.ink.Key { key: "p", what: "back" },
+    cmd.stepper.look.ink.Key { key: "j k", what: "scroll" },
+    cmd.stepper.look.ink.Key { key: "c", what: "comment" },
+    cmd.stepper.look.ink.Key { key: "t", what: "tell" },
+    cmd.stepper.look.ink.Key { key: "v", what: "diff" },
+    cmd.stepper.look.ink.Key { key: "⏎", what: "open" },
+    cmd.stepper.look.ink.Key { key: "a", what: "accept" },
+    cmd.stepper.look.ink.Key { key: "esc", what: "close" },
+]
+const STEP_KEYS_1: [cmd.stepper.look.ink.Key; 8] = [
+    cmd.stepper.look.ink.Key { key: "n", what: "next" },
+    cmd.stepper.look.ink.Key { key: "p", what: "back" },
+    cmd.stepper.look.ink.Key { key: "c", what: "comment" },
+    cmd.stepper.look.ink.Key { key: "t", what: "tell" },
+    cmd.stepper.look.ink.Key { key: "v", what: "diff" },
+    cmd.stepper.look.ink.Key { key: "⏎", what: "open" },
+    cmd.stepper.look.ink.Key { key: "a", what: "accept" },
+    cmd.stepper.look.ink.Key { key: "esc", what: "close" },
+]
+const STEP_KEYS_2: [cmd.stepper.look.ink.Key; 5] = [
+    cmd.stepper.look.ink.Key { key: "n", what: "next" },
+    cmd.stepper.look.ink.Key { key: "p", what: "back" },
+    cmd.stepper.look.ink.Key { key: "c", what: "comment" },
+    cmd.stepper.look.ink.Key { key: "t", what: "tell" },
+    cmd.stepper.look.ink.Key { key: "esc", what: "close" },
+]
+const STEP_KEYS_3: [cmd.stepper.look.ink.Key; 4] = [
+    cmd.stepper.look.ink.Key { key: "n", what: "" },
+    cmd.stepper.look.ink.Key { key: "p", what: "" },
+    cmd.stepper.look.ink.Key { key: "c", what: "comment" },
+    cmd.stepper.look.ink.Key { key: "esc", what: "close" },
+]
+const END_KEYS_0: [cmd.stepper.look.ink.Key; 7] = [
+    cmd.stepper.look.ink.Key { key: "s", what: "send them back" },
+    cmd.stepper.look.ink.Key { key: "a", what: "accept" },
+    cmd.stepper.look.ink.Key { key: "p", what: "back" },
+    cmd.stepper.look.ink.Key { key: "t", what: "tell" },
+    cmd.stepper.look.ink.Key { key: "v", what: "diff" },
+    cmd.stepper.look.ink.Key { key: "⏎", what: "open" },
+    cmd.stepper.look.ink.Key { key: "esc", what: "close" },
+]
+const END_KEYS_1: [cmd.stepper.look.ink.Key; 5] = [
+    cmd.stepper.look.ink.Key { key: "s", what: "send" },
+    cmd.stepper.look.ink.Key { key: "a", what: "accept" },
+    cmd.stepper.look.ink.Key { key: "p", what: "back" },
+    cmd.stepper.look.ink.Key { key: "t", what: "tell" },
+    cmd.stepper.look.ink.Key { key: "esc", what: "close" },
+]
+const END_KEYS_2: [cmd.stepper.look.ink.Key; 3] = [
+    cmd.stepper.look.ink.Key { key: "s", what: "send" },
+    cmd.stepper.look.ink.Key { key: "a", what: "accept" },
+    cmd.stepper.look.ink.Key { key: "esc", what: "close" },
+]
+
+priv fn draw_keys(
+    mut ink: cmd.stepper.look.ink.Ink,
+    keys: [cmd.stepper.look.ink.Key],
+    px: f32,
+    x: f32,
+    cell_h: f32,
+) {
+    let pen: f32 = x
+    for k in keys {
+        pen = ink.keycap(k.key, k.what, px, pen, cell_h * 1.5) + 1.1 * px
+    }
+}
+
 /// The foot, two rows: the message at the left of the first (or that more is under, at
 /// its right), a rule, and the keys on the second.
-pub fn foot(mut ink: cmd.stepper.look.ink.Ink, foot: Foot, cell_h: f32) { bp.todo("stepper.look.rail.foot") }
+pub fn foot(mut ink: cmd.stepper.look.ink.Ink, foot: Foot, cell_h: f32) {
+    let th = ink.th
+    let s = ink.s
+    let x = 72.0 * s
+    let w = ink.w()
+    // the message is read, at the detail's size; the keys are labels
+    let said = ink.sz.detail
+    let px = ink.sz.label
+    if !foot.msg.is_empty() {
+        let t = ink.ty.fit(foot.msg, .UiBold, said, w - 2.0 * x)
+        ink.boxed(t, .UiBold, said, x, 0.0, cell_h, th.text())
+    } else if foot.more {
+        let t = "↓ more"
+        let tw = ink.ty.width(t, .Ui, said)
+        ink.boxed(t, .Ui, said, w - x - tw, 0.0, cell_h, th.dim())
+    }
+    ink.rect(0.0, cell_h - (2.0 * s).max(1.0), w, (2.0 * s).max(1.0), th.rule())
+    let room = w - 2.0 * x
+    if foot.end {
+        if cmd.stepper.look.ink.keys_width(ink.ty, END_KEYS_0, px) <= room {
+            draw_keys(mut ink, END_KEYS_0, px, x, cell_h)
+        } else if cmd.stepper.look.ink.keys_width(ink.ty, END_KEYS_1, px) <= room {
+            draw_keys(mut ink, END_KEYS_1, px, x, cell_h)
+        } else {
+            draw_keys(mut ink, END_KEYS_2, px, x, cell_h)
+        }
+    } else if cmd.stepper.look.ink.keys_width(ink.ty, STEP_KEYS_0, px) <= room {
+        draw_keys(mut ink, STEP_KEYS_0, px, x, cell_h)
+    } else if cmd.stepper.look.ink.keys_width(ink.ty, STEP_KEYS_1, px) <= room {
+        draw_keys(mut ink, STEP_KEYS_1, px, x, cell_h)
+    } else if cmd.stepper.look.ink.keys_width(ink.ty, STEP_KEYS_2, px) <= room {
+        draw_keys(mut ink, STEP_KEYS_2, px, x, cell_h)
+    } else {
+        draw_keys(mut ink, STEP_KEYS_3, px, x, cell_h)
+    }
+}

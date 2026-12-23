@@ -1,0 +1,88 @@
+/// The tour's images on the terminal: kept under the budget, the least recently wanted
+/// deleted first, never one on screen or held, and one deleted is sent again.
+namespace cmd.stepper.look.shown
+
+const CELL: draw.cut.Cell = draw.cut.Cell { w: 10, h: 20 }
+
+priv fn image() -> draw.skia.Pixmap {
+    match draw.skia.Pixmap.new(100, 100) {
+        .Some(pm) => pm,
+        .None => {
+            assert false
+            draw.skia.Pixmap { w: 0, h: 0, data: [] }
+        },
+    }
+}
+
+priv fn at(id: u32, row: u16) -> draw.kitty.Place {
+    draw.kitty.Place {
+        id,
+        p: 1,
+        col: 0,
+        row,
+        crop_x: 0,
+        crop_y: 0,
+        crop_w: 100,
+        crop_h: 100,
+        cols: 10,
+        rows: 5,
+        z: 0,
+    }
+}
+
+priv fn send(mut s: Shown, key: u64, mut out: str) -> u32 fails { bp.Fail } {
+    s.send(key, image(), mut out)?
+}
+
+test "past the budget the least recently wanted is deleted and sent again when wanted" {
+    let s = Shown.budgeted(1, CELL, 100_000)
+    let out: str = ""
+    let a = send(mut s, 1, mut out)?
+    let _ = send(mut s, 2, mut out)?
+    s.begin()
+    let _ = s.id(1)
+    s.begin()
+    let _ = send(mut s, 3, mut out)?
+    assert s.kept_bytes() == 80_000
+    assert s.id(2).is_none()
+    assert s.id(1) == .Some(a)
+    assert std.text.count(out, "a=d,d=I,i=2,") == 1
+    let out2: str = ""
+    s.begin()
+    let again = send(mut s, 2, mut out2)?
+    assert (again > 3)
+    assert draw.cut.uploaded(out2).len() == 1
+}
+
+test "an image on screen or held is never deleted for room" {
+    let s = Shown.budgeted(1, CELL, 100_000)
+    let out: str = ""
+    let a = send(mut s, 1, mut out)?
+    s.show([at(a, 0)], mut out)
+    s.begin()
+    let _ = send(mut s, 2, mut out)?
+    let _ = send(mut s, 3, mut out)?
+    assert s.kept_bytes() == 120_000
+    assert (s.id(1).is_some() && s.id(2).is_some())
+    s.begin()
+    let _ = send(mut s, 4, mut out)?
+    assert (s.id(2).is_none() && s.id(1).is_some())
+}
+
+test "the terminal has every image placed" {
+    for (budget, blank) in [(1_000_000u64, true), (100_000u64, false)] {
+        let s = Shown.budgeted(1, CELL, budget)
+        let term = cmd.stepper.look.terminal.Terminal.new(120_000)
+        for _ in 0..3u64 {
+            for k in 0..4u64 {
+                let out: str = ""
+                s.begin()
+                let id = send(mut s, k, mut out)?
+                s.show([at(id, 0)], mut out)
+                term.feed(out)
+            }
+        }
+        assert (!term.blanks.is_empty() == blank)
+        assert (s.kept_bytes() <= budget)
+    }
+}
