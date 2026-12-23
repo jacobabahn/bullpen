@@ -14,6 +14,7 @@ to read the numbers.
 The rules it holds to:
 - Runs of the implementations are interleaved, in an order that turns round each time, so a busy
   moment falls on each alike. Medians, with the 10th and 90th percentile.
+- State is SETTLE seconds old before it's read: bullpen keeps nothing of a file newer than two.
 - A command's output is compared with the reference's first. One that differs is marked and its
   time isn't a result: fast and wrong is wrong.
 - The 1-minute load is noted at the start and the end; over --max-load it refuses to start.
@@ -57,6 +58,7 @@ CLI = [
     ("add (writes)", "small", ["add", "Bench task", "--brief", "A brief."], True),
     ("later (writes)", "small", ["later", "An idea from the benchmark"], True),
 ]
+SETTLE = 4
 MORE_IS_BETTER = ("requests_per_s",)
 FIXTURES = {"small": {"tasks": 30}, "large": {"tasks": 1000, "extra": 8}}
 
@@ -94,7 +96,7 @@ def peak_kb(argv, cwd, env):
     return int(p.stderr.strip().splitlines()[-1])
 
 
-def bench_cli(impls, fixtures, runs, only):
+def bench_cli(impls, fixtures, runs, only, direct=()):
     out = {}
     ref = next(iter(impls))
     for name, which, args, writes in CLI:
@@ -102,7 +104,7 @@ def bench_cli(impls, fixtures, runs, only):
             continue
         fx = fixtures(which)
         states = {i: fx.copy_state(f"{i}-{hashlib.sha1(name.encode()).hexdigest()[:6]}") if writes else fx.state for i in impls}
-        argv = {i: [str(d / "bin" / "bullpen"), *args] for i, d in impls.items()}
+        argv = {i: [str(d / ("target" if i in direct else "bin") / "bullpen"), *args] for i, d in impls.items()}
         said, row = {}, {}
         os.chdir(fx.proj)
         for i in impls:
@@ -193,6 +195,8 @@ def commit(folder):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--impl", action="append", default=[], metavar="NAME=DIR")
+    ap.add_argument("--direct", action="append", default=[], metavar="NAME",
+                    help="people run this one's target/bullpen, not its bin/bullpen")
     ap.add_argument("--only", action="append", choices=["cli", "board", "web"])
     ap.add_argument("--case", action="append", help="only cases whose name has this")
     ap.add_argument("--runs", type=int, default=60)
@@ -211,7 +215,7 @@ def main():
     if load > a.max_load:
         sys.exit(f"the machine is busy (load {load:.1f}, over {a.max_load}): these times would mean little")
     parts = a.only or ["cli", "board", "web"]
-    r = {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "runs": a.runs, "load": [load], "cpus": os.cpu_count(),
+    r = {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "runs": a.runs, "load": [load], "direct": a.direct, "cpus": os.cpu_count(),
          "machine": platform.platform(), "impls": {i: {"commit": commit(d)} for i, d in impls.items()}, "sizes": sizes(impls)}
     ref = next(iter(impls))
     with tempfile.TemporaryDirectory(prefix="bullpen-bench-") as tmp:
@@ -220,12 +224,13 @@ def main():
         def fixtures(which):
             if which not in made:
                 made[which] = Fixture(Path(tmp) / which, impls[ref], **FIXTURES[which])
+                time.sleep(SETTLE)
             return made[which]
 
         try:
             if "cli" in parts:
                 print("cli")
-                r["cli"] = bench_cli(impls, fixtures, a.runs, a.case)
+                r["cli"] = bench_cli(impls, fixtures, a.runs, a.case, a.direct)
             for part, run in (("board", interactive.bench_board), ("web", interactive.bench_web)):
                 if part in parts:
                     print(part)
