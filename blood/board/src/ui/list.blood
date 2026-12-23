@@ -8,7 +8,143 @@ namespace board.ui.list
 pub fn draw_list(mut buf: board.screen.Buffer, area: board.screen.Rect, mut a: board.app.App, s: board.ui.Sizes, now: bp.timeutil.Stamp)
     needs { bp.Sys }
 {
-    bp.todo("board.ui.list.draw_list")
+    let w = s.w
+    let header = head(a, a.groups(), w)
+    let built = board.ui.rows.build(a, w, s.narrow, now)
+    if a.image {
+        // the image look draws the header, the rows and the scroll marks, in images over
+        // these blank cells, and scrolls the list by its rows' own heights, from the row
+        // shown first last frame (image/ sets `a.top` and `a.page`). Its images take
+        // every column but the last, as the text does
+        // its header takes the rows above the list (three on a tall board, for its
+        // status bar: the text's ↓ row comes off the bottom rows)
+        let cols = w.saturating_sub(1).to_u16()
+        let base = board.ui.rows.unselected(a, w, s.narrow, now)
+        a.r#view = .Some(board.image.View {
+            rows: built, base, top: a.top, head: header, foot: .None
+            col: area.x, row0: area.y, row: area.y + s.chrome.to_u16(), rows_n: s.avail.to_u16()
+            foot_n: s.h.saturating_sub(s.chrome + s.avail).to_u16(), cols, full: cols, fleet: .None, side: .None
+        })
+        return
+    }
+    draw_head(mut buf, area, header, w)
+    let n = built.rows.len()
+    let top = scroll(built.rows, a.top, s.avail)
+    a.top = top
+    let end = std.num.min(top + s.avail, n)
+    // a page, for PgDn and PgUp: the tasks (and items) this list has room for
+    let page: u64 = 0
+    for i in top..end {
+        if built.rows[i].is_entry() { page += 1 }
+        draw_row(mut buf, area, a, s, 2 + i - top, built.rows[i], built.idw)
+    }
+    a.page = std.num.max(page, 1)
+    draw_marks(mut buf, area, s, top, n)
+}
+
+/// The scroll marks: ↑ above the list when rows are above, ↓ under it (a short board's
+/// at the end of its last row) when rows are below.
+priv fn draw_marks(mut buf: board.screen.Buffer, area: board.screen.Rect, s: board.ui.Sizes, top: u64, len: u64) {
+    let w = s.w
+    if top + s.avail < len {
+        // a short board's goes at the end of the list's last row, past the ages
+        let (y, x) = if s.short { (1 + s.avail, w.saturating_sub(2)) } else { (2 + s.avail, w.saturating_sub(3)) }
+        board.ui.put_span(mut buf, area, y, x, board.screen.span("↓", board.ui.dim()))
+    }
+    if top > 0 { board.ui.put_span(mut buf, area, 1, w.saturating_sub(3), board.screen.span("↑", board.ui.dim())) }
+}
+
+priv fn row_flag(row: board.ui.rows.Row) -> Option<board.ui.rows.Flag> {
+    match row {
+        .Task(t) => t.flag
+        .Detail(d) => d.flag
+        .Agent(g) => g.flag
+        _ => .None
+    }
+}
+
+/// One row of the list, as text, at line y.
+priv fn draw_row(
+    mut buf: board.screen.Buffer, area: board.screen.Rect, a: board.app.App, s: board.ui.Sizes, y: u64,
+    row: board.ui.rows.Row, idw: u64,
+) {
+    let w = s.w
+    // from under the ID to the right edge
+    let detail_w = w.saturating_sub(5)
+    if row_flag(row) is .Some(f) {
+        let c: board.screen.Color = if f is .Stopped { .Red } else { board.ui.AMBER }
+        board.ui.put_span(mut buf, area, y, 0, board.screen.span("▌", board.screen.Style.new().ink(c)))
+    }
+    match row {
+        .Head { name, count } => {
+            let said = "$name  $count"
+            if a.cfg.layout is .Compact {
+                let cut = board.model.fit(said, w.saturating_sub(4))
+                board.ui.put_span(mut buf, area, y, 1, board.screen.span(cut, board.ui.dim()))
+            } else {
+                board.ui.put_span(mut buf, area, y, 1, board.screen.span(said, board.ui.bold()))
+            }
+        }
+        .Task(t) => {
+            board.ui.put_span(mut buf, area, y, 1, mark_span(a, t.mark))
+            if t.from_backlog { board.ui.put_span(mut buf, area, y, 2, board.screen.span("↻", board.ui.dim())) }
+            board.ui.put(mut buf, area, y, 3, title_line(t, w, idw, s.narrow))
+        }
+        .Detail(d) => {
+            // the selected task's lines sit on the tint, its whole block, and drop dim as its title does
+            let style = if d.selected {
+                board.screen.Style.new().on(board.ui.TINT)
+            } else if d.loud {
+                board.screen.Style.new()
+            } else {
+                board.ui.dim()
+            }
+            let text = board.model.fit(d.text, detail_w)
+            if d.selected { text = board.model.pad(text, detail_w) }
+            let (age, rest) = board.model.split_at_width(text, d.lead)
+            let aged = age_style(d.stale, d.selected)
+            let spans: Vec<board.screen.Span> = [board.screen.span(age, aged), board.screen.span(rest, style)]
+            board.ui.put(mut buf, area, y, 3, board.screen.line(move spans))
+        }
+        .Agent(g) => { if !g.is_room() { board.ui.put(mut buf, area, y, 3, agent_line(g, detail_w)) } }
+        // (a repository's heading is mission control's image look's alone)
+        .Gap | .Repo(_) => {}
+        .Empty { text, first } => {
+            let style = if first { board.ui.bold() } else { board.ui.dim() }
+            board.ui.put_span(mut buf, area, y, 1, board.screen.span(board.model.fit(text, w.saturating_sub(2)), style))
+        }
+        .Later { text, amber } => board.ui.later.draw_later_line(mut buf, area, y, a, text, amber, w)
+        .Item(i) => board.ui.later.draw_item(mut buf, area, y, a, i, idw, w)
+        .ItemDetail { text, .. } => board.ui.later.draw_item_detail(mut buf, area, y, text, detail_w)
+    }
+}
+
+/// A task's mark as text: the working and review marks turn, as does the spinner.
+priv fn mark_span(a: board.app.App, mark: board.ui.rows.Mark) -> board.screen.Span {
+    match mark {
+        .Job => board.screen.span(board.ui.spinner(a), board.ui.bold())
+        .Tour { status } => board.screen.span(board.ui.spinner(a), board.ui.mark_style(status))
+        .Stuck { status } => board.screen.span(bp.words.mark(status), board.ui.mark_style("needs"))
+        .Working => {
+            let turn = board.ui.frame_at(a.started, board.ui.WORKING, board.ui.MARK_MS)
+            board.screen.span(turn, board.screen.Style.new())
+        }
+        .Review => {
+            let turn = board.ui.frame_at(a.started, board.ui.REVIEW, board.ui.MARK_MS)
+            board.screen.span(turn, board.ui.mark_style("review"))
+        }
+        .Still { status } => board.screen.span(bp.words.mark(status), board.ui.mark_style(status))
+    }
+}
+
+/// The header's right side: what you act on here, in the marks' colours.
+priv fn counts(parts: [(str, str)], sep: str) -> board.screen.Line {
+    let spans: Vec<board.screen.Span> = []
+    for p in parts {
+        if !spans.is_empty() { spans.push(board.screen.span(sep, board.ui.dim())) }
+        spans.push(board.screen.span(p.0, board.ui.mark_style(p.1)))
+    }
+    board.screen.line(move spans)
 }
 
 /// The board's top line as values, fit to its columns: the text header and the image
@@ -41,16 +177,142 @@ pub struct Tally {
     pub status: str
 }
 
+/// The open groups' tallies (Closed isn't one), in the board's order. The tasks that
+/// need you are two: those whose agent stopped (red in the bar, as in the list), and
+/// the rest, asking, whichever the group has first (so the two add up to the header's
+/// "need you").
+priv fn tallies(a: board.app.App, groups: [board.model.Group]) -> Vec<Tally> {
+    let out: Vec<Tally> = []
+    for g in groups {
+        let status = ""
+        for b in bp.words.BOARD_GROUPS { if b.0 == g.heading && !b.1.is_empty() { status = "${b.1[0]}" } }
+        if status.is_empty() { continue }
+        let n = g.tasks.len()
+        let stopped: u64 = 0
+        for i in g.tasks { if a.tasks[i].status == "stopped" { stopped += 1 } }
+        if status == "needs" && stopped > 0 {
+            let gone = Tally { n: stopped, word: "stopped", status: "stopped" }
+            let asking = Tally { n: n - stopped, word: "asking", status }
+            let first_asks = a.tasks[g.tasks[0]].status != "stopped"
+            if first_asks { out.push(asking.clone()) }
+            out.push(gone)
+            if !first_asks && asking.n > 0 { out.push(asking) }
+            continue
+        }
+        let word = match status {
+            "needs" => if n == 1 { "needs you" } else { "need you" }
+            "triage" => "coordinator"
+            "ready" => "ready"
+            "finished" => "finished"
+            "review" => "in review"
+            "working" => "working"
+            "todo" => "queued"
+            _ => ""
+        }
+        if !word.is_empty() { out.push(Tally { n, word: "$word", status }) }
+    }
+    out
+}
+
+/// What the header says after the repository's name: auto-accept, and with several
+/// coordinators whose board this is and how many of the other ones' tasks it hides.
+priv fn left(a: board.app.App, hidden: [(str, u64)], key: bool) -> str {
+    // a small marker when approved tasks accept themselves
+    let auto = if a.cfg.auto_accept { " · auto-accept" } else { "" }
+    if a.me is .Some(me) && a.cfg.coordinators.len() > 1 {
+        // (`o` shows them, dimmed)
+        let hint = board.model.hidden_hint(hidden, key)
+        if hint.is_empty() { " · $me$auto" } else { " · $me$auto · $hint" }
+    } else {
+        "$auto"
+    }
+}
+
 /// The header: the repository, and what you act on.
-pub fn head(a: board.app.App, groups: [board.model.Group], w: u64) -> Head { bp.todo("board.ui.list.head") }
+pub fn head(a: board.app.App, groups: [board.model.Group], w: u64) -> Head {
+    let name = board.model.fit(a.repo_name, std.num.min(w.saturating_sub(2), 24))
+    let hidden = board.model.hidden(a.tasks, a.cfg, a.me, a.closed)
+    // then the other repositories with something for you, and what needs you or
+    // is ready here, at the right edge; the other repositories get the room first,
+    // and on a crowded line the hint drops its "o shows"
+    let (needs_n, ready) = board.model.acts(a.tasks, groups)
+    let named = board.model.width(name) + 3
+    let auto = left(a, hidden, true)
+    let right = board.model.top_right(needs_n, ready, a.others.counts, w.saturating_sub(named + board.model.width(auto)))
+    if !right.whole && !hidden.is_empty() {
+        auto = left(a, hidden, false)
+        right = board.model.top_right(needs_n, ready, a.others.counts, w.saturating_sub(named + board.model.width(auto)))
+    }
+    let others_amber = false
+    for c in a.others.counts { if c.needs > 0 { others_amber = true } }
+    Head {
+        name, auto, others: right.others.clone(), others_amber, counts: right.counts.clone(), sep: right.sep.clone()
+        tallies: tallies(a, groups)
+    }
+}
+
+priv fn draw_head(mut buf: board.screen.Buffer, area: board.screen.Rect, h: Head, w: u64) {
+    let name_w = board.model.width(h.name)
+    let others_x = 1 + name_w + board.model.width(h.auto) + 3
+    if !h.others.is_empty() {
+        let style = if h.others_amber { board.screen.Style.new().ink(board.ui.AMBER) } else { board.ui.dim() }
+        board.ui.put_span(mut buf, area, 0, others_x - 3, board.screen.span(" · ", board.ui.dim()))
+        board.ui.put_span(mut buf, area, 0, others_x, board.screen.span(h.others, style))
+    }
+    let count = counts(h.counts, h.sep)
+    board.ui.put(mut buf, area, 0, w.saturating_sub(2 + count.width()), count)
+    board.ui.put_span(mut buf, area, 0, 1 + name_w, board.screen.span(h.auto, board.ui.dim()))
+    board.ui.put_span(mut buf, area, 0, 1, board.screen.span(h.name, board.ui.bold()))
+}
 
 /// The first row to show, from `top`: keeps the selected task (or item) in view with
 /// its details, starting at a heading or a task.
-pub fn scroll(rows: [board.ui.rows.Row], top: u64, avail: u64) -> u64 { bp.todo("board.ui.list.scroll") }
+pub fn scroll(rows: [board.ui.rows.Row], top: u64, avail: u64) -> u64 {
+    let ones: Vec<u32> = Vec.filled(rows.len(), 1u32)
+    scroll_by(rows, top, ones, avail.to_u32())
+}
+
+/// Rows [a, b)'s height, a row past the end none.
+priv fn tall(heights: [u32], a: u64, b: u64) -> u32 {
+    let sum: u32 = 0
+    for i in std.num.min(a, heights.len())..std.num.min(b, heights.len()) { sum += heights[i] }
+    sum
+}
+
+/// The first row from which the rows up to `end` fit.
+priv fn fits_to(heights: [u32], end: u64, room: u32) -> u64 {
+    let t = end
+    let sum: u32 = 0
+    while t > 0 {
+        sum += tall(heights, t - 1, t)
+        if sum > room { return t }
+        t -= 1
+    }
+    0
+}
 
 /// The same, for rows of these heights in a list `room` high (the image look's, whose
 /// rows aren't a cell each).
-pub fn scroll_by(rows: [board.ui.rows.Row], top: u64, heights: [u32], room: u32) -> u64 { bp.todo("board.ui.list.scroll_by") }
+pub fn scroll_by(rows: [board.ui.rows.Row], top: u64, heights: [u32], room: u32) -> u64 {
+    let first = top
+    let sel: Option<u64> = .None
+    for i in 0..rows.len() { if rows[i].is_selected() { sel = .Some(i); break } }
+    if sel is .Some(i) {
+        let details: u64 = 0
+        while i + 1 + details < rows.len() && rows[i + 1 + details].is_detail() { details += 1 }
+        // the row after its last detail too, so the next row shows there's more
+        let end = i + details + 1
+        if i < first {
+            first = if i > 0 && rows[i - 1] is .Head { .. } { i - 1 } else { i }
+        } else if tall(heights, first, end + 1) > room {
+            first = std.num.min(fits_to(heights, end + 1, room), i) // with room for one row, the task's own
+        }
+    }
+    first = std.num.min(first, fits_to(heights, rows.len(), room))
+    while first > 0 && first < rows.len() && (rows[first].is_detail() || rows[first] is .Gap) { first += 1 }
+    if sel is .Some(i) && tall(heights, first, i + 1) > room { first = i }
+    first
+}
 
 /// The compact layout's detail panel, above the message and the keys: the selected
 /// task's title, then what there is to say about it.
@@ -58,5 +320,121 @@ pub fn draw_panel(
     mut buf: board.screen.Buffer, area: board.screen.Rect, a: board.app.App, s: board.ui.Sizes, cur: board.model.Task,
     now: bp.timeutil.Stamp,
 ) needs { bp.Sys } {
-    bp.todo("board.ui.list.draw_panel")
+    let w = s.w
+    let room_w = w.saturating_sub(2)
+    let yb = s.h.saturating_sub(s.footer)
+    board.ui.put_span(mut buf, area, yb, 1, board.screen.span("─".repeat(w.saturating_sub(3)), board.ui.dim()))
+    let title = board.model.fit("${cur.id}  ${cur.title}", room_w)
+    board.ui.put_span(mut buf, area, yb + 1, 1, board.screen.span(title, board.ui.bold()))
+    let stat = board.model.stat_line(cur)
+    // what its agent is doing now first, its sub-agents, then the rest of what there is to say
+    let doing = board.model.doing_now(cur, now)
+    let room: u64 = 3
+    if !stat.is_empty() { room -= 1 }
+    let lines: Vec<board.screen.Line> = []
+    if !doing.is_empty() {
+        room -= 1
+        lines.push(board.screen.line_of(board.model.fit(doing, room_w), board.ui.dim()))
+    }
+    let agents = panel_agents(cur, room, room_w, now)
+    room -= agents.len()
+    for l in agents { lines.push(l.clone()) }
+    if room > 0 {
+        for l in board.model.wrap(board.model.detail_with_auto(cur, a.cfg, now), room_w, room) {
+            lines.push(board.screen.line_of(board.model.fit(l, room_w), board.ui.dim()))
+        }
+    }
+    if !stat.is_empty() { lines.push(board.screen.line_of(board.model.fit(stat, room_w), board.ui.dim())) }
+    for j in 0..lines.len() { board.ui.put(mut buf, area, yb + 2 + j, 1, lines[j]) }
+}
+
+priv fn panel_agents(t: board.model.Task, room: u64, w: u64, now: bp.timeutil.Stamp) -> Vec<board.screen.Line> needs { bp.Sys } {
+    if t.status != "working" || room == 0 { return [] }
+    let shown = if t.agents.len() > room { room - 1 } else { t.agents.len() }
+    let out: Vec<board.screen.Line> = []
+    for i in 0..shown {
+        let g = t.agents[i]
+        let row = board.ui.rows.AgentRow {
+            role: g.role.clone(), doing: board.model.agent_doing(g.doing), age: board.model.agent_age(g.at, now)
+        }
+        out.push(agent_line(row, w))
+    }
+    if shown < t.agents.len() {
+        out.push(board.screen.line_of(board.model.fit("↳ ${t.agents.len() - shown} more", w), board.ui.dim()))
+    }
+    out
+}
+
+/// A task's age's style: red once it has needed you STALE seconds, on the tint when selected.
+priv fn age_style(stale: bool, selected: bool) -> board.screen.Style {
+    if selected {
+        let on = board.screen.Style.new().on(board.ui.TINT)
+        if stale { on.ink(.Red).plus(board.screen.BOLD) } else { on }
+    } else if stale {
+        board.ui.bold().ink(.Red)
+    } else {
+        board.ui.dim()
+    }
+}
+
+/// `text` at the right of `slot` characters.
+priv fn right_in(text: str, slot: u64) -> str { "${" ".repeat(slot.saturating_sub(text.char_count()))}$text" }
+
+/// A task's line: its ID, title and age (on a narrow board one space after the ID,
+/// and without the age when its detail line has it). Asked y/n about, it keeps its
+/// title, in the question's colour, with "y / n" for the age; the question is above the keys.
+priv fn title_line(t: board.ui.rows.TaskRow, w: u64, idw: u64, narrow: bool) -> board.screen.Line {
+    let gap = if narrow { " " } else { "  " }
+    let width_all = w.saturating_sub(5) // from column 3 to the header's right edge
+    let (age, slot) = age_slot(t)
+    // a ready task's risk, a coloured word before its age
+    let right = slot
+    if t.risk is .Some(r) { right += board.model.width(r) + if slot == 0 { 0 } else { 2 } }
+    let room = width_all.saturating_sub(idw + gap.len() + if right == 0 { 0 } else { right + 2 })
+    let title = board.model.fit(t.title, room)
+    let middle = board.model.pad("$gap$title", width_all.saturating_sub(idw + right))
+    let tint = board.screen.Style.new().on(board.ui.TINT)
+    // the ID in reverse video, off the tint: that shows in any theme. Dim text is hard
+    // to read on the tint, so the rest of the row drops it
+    let id_style = board.ui.dim()
+    let title_style = if t.quiet { board.ui.dim() } else { board.screen.Style.new() }
+    let aged = age_style(t.stale, t.selected)
+    if t.asked is .Some(risky) {
+        let tone: board.screen.Color = if risky { .Red } else { .Green }
+        id_style = board.ui.rev().plus(board.screen.BOLD).ink(tone)
+        title_style = board.ui.bold().ink(tone)
+        aged = title_style
+    } else if t.selected {
+        id_style = board.ui.rev().plus(board.screen.BOLD)
+        title_style = tint
+    }
+    // the ID's padding goes with the title, so only the ID itself is reversed
+    let id_pad = " ".repeat(idw.saturating_sub(board.model.width(t.id)))
+    let spans: Vec<board.screen.Span> = [board.screen.span(t.id, id_style), board.screen.span("$id_pad$middle", title_style)]
+    if t.risk is .Some(level) {
+        let style = board.ui.risk_style(level)
+        spans.push(board.screen.span(level, if t.selected { style.on(board.ui.TINT) } else { style }))
+        if !age.is_empty() { spans.push(board.screen.span("  ", if t.selected { tint } else { board.screen.Style.new() })) }
+    }
+    spans.push(board.screen.span(right_in(age, slot), aged))
+    board.screen.line(move spans)
+}
+
+priv fn age_slot(t: board.ui.rows.TaskRow) -> (str, u64) {
+    let w = board.model.width(t.age)
+    if t.asked is .None && t.agents is .Some(n) {
+        let slot = std.num.max(w, board.model.width(board.model.agents_badge(std.num.max(n, 1))))
+        (if n > 0 { board.model.agents_badge(n) } else { t.age.clone() }, slot)
+    } else {
+        (t.age.clone(), w)
+    }
+}
+
+priv fn agent_line(g: board.ui.rows.AgentRow, w: u64) -> board.screen.Line {
+    let room = w.saturating_sub(board.model.width(g.age) + if g.age.is_empty() { 0 } else { 1 })
+    let words = if g.doing.is_empty() { g.role.clone() } else { "${g.role} · ${g.doing}" }
+    let text = board.model.pad(board.model.fit("↳ $words", room), room)
+    let quiet = if g.selected { board.screen.Style.new().on(board.ui.TINT) } else { board.ui.dim() }
+    let spans: Vec<board.screen.Span> = [board.screen.span(text, quiet), board.screen.span(right_in(g.age, w - room), quiet)]
+    board.screen.line(move spans)
 }

@@ -4,21 +4,83 @@
 /// with a line saying what its keys do, red while its drop is asked about.
 namespace board.ui.later
 
+/// How many lines the selected item's detail gets.
+priv const ITEM_LINES: u64 = 2
+
 /// The Later group's rows: its line, or expanded an item each; `after_rows`: with a gap first.
 pub fn later_rows(a: board.app.App, items: [board.model.Item], after_rows: bool, detail_w: u64, selection: bool) -> Vec<board.ui.rows.Row> {
-    bp.todo("board.ui.later.later_rows")
+    if items.is_empty() { return [] }
+    let rows: Vec<board.ui.rows.Row> = []
+    if after_rows && a.cfg.layout is .Grouped { rows.push(.Gap) }
+    if !a.later_open {
+        let (text, amber) = board.model.later_line(items)
+        rows.push(.Later { text, amber })
+        return rows
+    }
+    rows.push(.Head { name: "Later", count: items.len() })
+    for i in items {
+        let row = board.ui.rows.item_row(a, i, selection)
+        let selected = row.selected
+        rows.push(.Item(row))
+        // (the image board's list is the same whichever item is selected: an item with
+        // something to know, a yes it asks for or why it was skipped, always has its line)
+        if if a.image { i.asks() || !i.skipped.is_empty() } else { selected } {
+            for d in board.ui.rows.detail_lines(a, board.model.item_detail(i), detail_w, ITEM_LINES) {
+                rows.push(.ItemDetail { text: d.0.clone(), lines: d.1, selected })
+            }
+        }
+    }
+    rows
 }
 
+/// The folded line: "Later" bold, then the count and what's next, dim; all amber
+/// when something there waits on you. The compact layout's is dim, as its headings are.
 pub fn draw_later_line(mut buf: board.screen.Buffer, area: board.screen.Rect, y: u64, a: board.app.App, text: str, amber: bool, w: u64) {
-    bp.todo("board.ui.later.draw_later_line")
+    let shown = board.model.fit(text, w.saturating_sub(4))
+    let cut = shown.find(" ·") ?? shown.len()
+    let amber_ink = board.screen.Style.new().ink(board.ui.AMBER)
+    let (head, rest) = if amber {
+        (board.ui.bold().ink(board.ui.AMBER), amber_ink)
+    } else if a.cfg.layout is .Compact {
+        (board.ui.dim(), board.ui.dim())
+    } else {
+        (board.ui.bold(), board.ui.dim())
+    }
+    let spans: Vec<board.screen.Span> = [board.screen.span("${shown[..cut]}", head), board.screen.span("${shown[cut..]}", rest)]
+    board.ui.put(mut buf, area, y, 1, board.screen.line(move spans))
 }
 
+/// An item's row: its mark (a spinner while it starts), its ID and title; the
+/// selected one's ID reversed on the tint, as a task's.
 pub fn draw_item(
     mut buf: board.screen.Buffer, area: board.screen.Rect, y: u64, a: board.app.App, i: board.ui.rows.ItemRow, idw: u64, w: u64,
 ) {
-    bp.todo("board.ui.later.draw_item")
+    let mark = if i.job {
+        board.screen.span(board.ui.spinner(a), board.ui.bold())
+    } else if i.asks {
+        board.screen.span(i.mark, board.ui.bold().ink(board.ui.AMBER))
+    } else {
+        board.screen.span(i.mark, board.ui.dim())
+    }
+    board.ui.put_span(mut buf, area, y, 1, mark)
+    let id = board.model.width(i.id)
+    let width_all = w.saturating_sub(5)
+    let title = board.model.fit(i.title, width_all.saturating_sub(idw + 2))
+    let rest = board.model.pad("${" ".repeat(idw.saturating_sub(id))}  $title", width_all.saturating_sub(id))
+    let (id_style, rest_style) = if i.asked {
+        (board.ui.rev().plus(board.screen.BOLD).ink(.Red), board.ui.bold().ink(.Red))
+    } else if i.selected {
+        (board.ui.rev().plus(board.screen.BOLD), board.screen.Style.new().on(board.ui.TINT))
+    } else {
+        (board.ui.dim(), board.screen.Style.new())
+    }
+    if !i.selected && !i.asked { rest = "${bp.rs.trim_end(rest)}" }
+    let spans: Vec<board.screen.Span> = [board.screen.span(i.id, id_style), board.screen.span(rest, rest_style)]
+    board.ui.put(mut buf, area, y, 3, board.screen.line(move spans))
 }
 
+/// The selected item's line: on the tint, as the selected task's are.
 pub fn draw_item_detail(mut buf: board.screen.Buffer, area: board.screen.Rect, y: u64, text: str, detail_w: u64) {
-    bp.todo("board.ui.later.draw_item_detail")
+    let said = board.model.pad(board.model.fit(text, detail_w), detail_w)
+    board.ui.put_span(mut buf, area, y, 3, board.screen.span(said, board.screen.Style.new().on(board.ui.TINT)))
 }
