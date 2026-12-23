@@ -406,7 +406,8 @@ pub fn tour_stale(
     .Some("the code changed since the tour was written (on $short)")
 }
 
-priv fn first_chars(s: str, n: u64) -> str {
+/// The first n characters of s.
+pub fn first_chars(s: str, n: u64) -> str {
     let seen = 0
     for p in s.char_indices() {
         if seen == n {

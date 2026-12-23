@@ -1,0 +1,226 @@
+/// A task's totals from its timeline (bullpen_core::timeline): the time it spent in
+/// each phase, its review rounds, its trips back and its stalls.
+namespace cmd.stats.totals
+
+/// The phases a task's time goes to, in the order stats shows them: key and words.
+pub const PHASES: [(str, str); 8] = [
+    ("working", "working"),
+    ("rebasing", "rebasing"),
+    ("review_wait", "waiting for review"),
+    ("review", "in review"),
+    ("person", "waiting for the person"),
+    ("coordinator", "waiting for the coordinator"),
+    ("stalled", "stalled"),
+    ("queued", "queued"),
+]
+
+priv struct State {
+    status: str = ""
+    stop_kind: str = ""
+    rebasing: bool = false
+    reviewing: bool = false
+}
+
+/// The phase its time goes to now.
+priv fn State.phase(st: State) -> Option<str> {
+    match st.status {
+        "todo" => .Some("queued"),
+        "working" if st.rebasing => .Some("rebasing"),
+        "working" => .Some("working"),
+        "review" if st.reviewing => .Some("review"),
+        "review" => .Some("review_wait"),
+        "ready" | "finished" | "needs" => .Some("person"),
+        "triage" if st.stop_kind == "ended" => .Some("coordinator"),
+        "triage" | "stopped" => .Some("stalled"),
+        _ => .None,
+    }
+}
+
+priv fn State.apply(mut st: State, e: [bp.json.Field]) {
+    match bp.json.s(e, "event") {
+        "added" => st.status = bp.json.s(e, "status").to_owned(),
+        "status" => {
+            st.status = bp.json.s(e, "to").to_owned()
+            st.stop_kind = bp.json.s(bp.json.obj(e, "stop"), "kind").to_owned()
+            if bp.json.s(e, "back") == "rebase" {
+                st.rebasing = true
+            } else if !(st.status == "working" || st.status == "triage" || st.status == "needs"
+                || st.status == "stopped") {
+                st.rebasing = false // ready again, or closed
+            }
+            if st.status == "working" {
+                st.reviewing = false // the next review is a new one
+            }
+        },
+        "review_started" => st.reviewing = true,
+        "review_finished" => st.reviewing = false,
+        _ => {},
+    }
+}
+
+priv fn at(e: [bp.json.Field]) -> Option<bp.timeutil.Stamp> needs { bp.Sys } {
+    bp.timeutil.parse(bp.json.s(e, "at"))
+}
+
+priv fn seconds(a: bp.timeutil.Stamp, b: bp.timeutil.Stamp) -> i64 {
+    let s = (b.ns - a.ns) / 1_000_000_000
+    if s > 0 { s } else { 0 }
+}
+
+priv fn bump(mut counts: Vec<bp.json.Field>, key: view str) {
+    let n: i64 = match bp.json.get(counts, key) {
+        .Some(.Int(v)) => v,
+        _ => 0,
+    }
+    bp.json.set(mut counts, key.to_owned(), .Int(n + 1))
+}
+
+/// Was this status entry a trip back to work: why, or None. A ready (or in-review,
+/// finished) task whose worker took a new turn of its own goes back too ("other").
+/// Carrying on after the usage limit is a stall, not a trip back.
+priv fn trip_back(e: [bp.json.Field]) -> Option<str> {
+    if bp.json.s(e, "to") != "working" {
+        return .None
+    }
+    let back = bp.json.s(e, "back")
+    if back == "limit" { return .None }
+    if back == "" {
+        let from = bp.json.s(e, "from")
+        if from == "review" || from == "ready" || from == "finished" {
+            return .Some("other")
+        }
+        return .None
+    }
+    .Some(back.to_owned())
+}
+
+/// The totals of a task with a timeline (events, oldest first), up to now for an open
+/// one: time per phase (seconds), turns, questions, reviews, trips back, stalls and
+/// refused accepts. A timeline that doesn't start with the task's adding is partial:
+/// its times count from its first entry.
+pub fn totals(events: [Vec<bp.json.Field>], now: bp.timeutil.Stamp) -> Vec<bp.json.Field> needs { bp.Sys } {
+    let time: Vec<bp.json.Field> = []
+    for i in 0..PHASES.len() {
+        bp.json.set(mut time, PHASES[i].0, .Int(0))
+    }
+    let reviews: Vec<bp.json.Field> = []
+    let trips: Vec<bp.json.Field> = []
+    let refused: Vec<bp.json.Field> = []
+    let turns: i64 = 0
+    let questions: i64 = 0
+    let stalls: i64 = 0
+    let rounds: i64 = 0
+    let state: State = State {}
+    let last: Option<bp.timeutil.Stamp> = .None
+    for e in events {
+        let .Some(t) = at(e) else { continue }
+        if last is .Some(from) {
+            if state.phase() is .Some(phase) {
+                let was: i64 = match bp.json.get(time, phase) {
+                    .Some(.Int(n)) => n,
+                    _ => 0,
+                }
+                bp.json.set(mut time, phase, .Int(was + seconds(from, t)))
+            }
+        }
+        last = .Some(t)
+        match bp.json.s(e, "event") {
+            "turn_ended" => turns += 1,
+            "review_started" => {
+                let kind = bp.json.s(e, "kind")
+                if kind.is_empty() {
+                    bump(mut reviews, "review")
+                } else {
+                    bump(mut reviews, kind)
+                }
+                if !(kind == "rebase" || kind == "tour") {
+                    rounds += 1 // a rebase check or a tour's review keeps the round it follows
+                }
+            },
+            "accept_refused" => bump(mut refused, bp.json.s(e, "reason")),
+            "status" => {
+                let stop = bp.json.s(bp.json.obj(e, "stop"), "kind")
+                let to = bp.json.s(e, "to")
+                if to == "needs" {
+                    questions += 1
+                } else if (to == "triage" || to == "stopped") && stop != "ended" {
+                    stalls += 1
+                }
+                if trip_back(e) is .Some(why) {
+                    bump(mut trips, why)
+                }
+            },
+            _ => {},
+        }
+        state.apply(e)
+    }
+    if last is .Some(from) {
+        if state.phase() is .Some(phase) {
+            let was: i64 = match bp.json.get(time, phase) {
+                .Some(.Int(n)) => n,
+                _ => 0,
+            }
+            bp.json.set(mut time, phase, .Int(was + seconds(from, now)))
+        }
+    }
+    let out: Vec<bp.json.Field> = []
+    bp.json.set(mut out, "time", .Dict(time))
+    bp.json.set(mut out, "turns", .Int(turns))
+    bp.json.set(mut out, "questions", .Int(questions))
+    bp.json.set(mut out, "review_rounds", .Int(rounds))
+    bp.json.set(mut out, "reviews", .Dict(reviews))
+    bp.json.set(mut out, "trips_back", .Dict(trips))
+    bp.json.set(mut out, "stalls", .Int(stalls))
+    bp.json.set(mut out, "accept_refused", .Dict(refused))
+    out
+}
+
+/// How a closed task ended: "accepted", "branch kept", "closed" or "dropped"; None
+/// for an open one.
+pub fn outcome(t: [bp.json.Field]) -> Option<str> {
+    match bp.json.s(t, "status") {
+        "dropped" => .Some("dropped"),
+        "done" => {
+            let o = bp.timeline.outcome(t)
+            .Some(if o == "kept" { "branch kept" } else { o })
+        },
+        _ => .None,
+    }
+}
+
+/// When the task closed (when it entered done or dropped), if it did.
+pub fn closed_at(t: [bp.json.Field]) -> Option<bp.timeutil.Stamp> needs { bp.Sys } {
+    if !bp.task.is_closed(bp.json.s(t, "status")) {
+        return .None
+    }
+    if bp.task.stamp(t) is .Some(s) {
+        bp.timeutil.parse(s)
+    } else {
+        .None
+    }
+}
+
+priv fn num(stat: str, mark: str) -> Option<i64> {
+    let i = stat.find(mark) ?? { return .None }
+    let start = i + mark.len()
+    let end = start
+    while end < stat.len() && std.text.is_ascii_digit(stat.byte(end)) {
+        end += 1
+    }
+    let digits = stat[start..end]
+    let n = std.num.parse_i64(digits) ?? { return .None }
+    .Some(n)
+}
+
+/// (added, removed) lines from a task's diffstat ("3 files, +40 −12"), as its last
+/// ready saw them.
+pub fn lines(t: [bp.json.Field]) -> Option<(i64, i64)> {
+    let stat = bp.json.s(t, "diffstat")
+    let added = num(stat, "+") ?? { return .None }
+    let removed: Option<i64> = match num(stat, "−") {
+        .Some(n) => .Some(n),
+        .None => num(stat, "-"),
+    }
+    let .Some(r) = removed else { return .None }
+    .Some((added, r))
+}

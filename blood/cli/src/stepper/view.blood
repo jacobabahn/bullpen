@@ -1,0 +1,292 @@
+/// The stepper on a terminal (`tour ID --view`): raw mode, its own screen, a key at a
+/// time; what a key asks for (save a comment, tell the worker, send, accept, open the
+/// task's pane or diff) is done here. With `board_look image` the tour is drawn as
+/// images (look/) when the terminal says it draws them, else it's text, saying why.
+/// The cell is read from the window every time round the loop: a new one has the look
+/// draw everything anew (`Look::set_cell`), and in a pane Rex hasn't sized yet
+/// (`ask::UNSIZED`) the tour is text until it is (`SETTLE` at most).
+namespace cmd.stepper.r#view
+
+/// The tour being stepped through.
+priv struct Tour {
+    repo: bp.repo.Repo
+    id: str
+    /// the task as it was when it opened
+    task: Vec<bp.json.Field>
+    commit: bp.json.Value
+    /// closed for the task's pane or diff: the board isn't focused after
+    left: bool = false
+}
+
+priv fn drafts(repo: bp.repo.Repo, t: [bp.json.Field]) -> Vec<Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } {
+    cmd.stepper.screen.objs(cmd.tours.comments.read_comments(repo, t)?, "comments")
+}
+
+/// Run bullpen: whether it worked, and its last line.
+priv fn run_bullpen(repo: bp.repo.Repo, args: [str]) -> (bool, str) needs { bp.Sys } {
+    let argv: Vec<str> = [bp.paths.self_bin()]
+    for a in args { argv.push("$a") }
+    let p = try { bp.proc.run_in(argv, repo.root, false)? } catch { e => return (false, "$e") }
+    let said = bp.text.strip(if !p.ok() && !p.stderr.is_empty() { p.stderr } else { p.stdout })
+    let lines = bp.text.splitlines(said)
+    let last: str = if lines.is_empty() { "" } else { "${lines[lines.len() - 1]}" }
+    let line = if last.starts_with("bullpen: ") { "${last["bullpen: ".len()..]}" } else { last }
+    (p.ok(), line)
+}
+
+/// How long a tour opened in a pane Rex hasn't sized yet (`ask::UNSIZED`: a floating
+/// pane just opened) waits for its size before it draws images, as text meanwhile.
+const SETTLE: u64 = 1500000000 // nanoseconds
+
+/// To the terminal; one that's gone is no failure.
+priv fn put(text: str) needs { bp.Sys } { let _ = try std.sys.Stdio.write_out(text) }
+
+/// Draw a frame: as images when the look is drawn and `images` (the pane is sized), else
+/// as text.
+priv fn draw_frame(
+    mut st: cmd.stepper.screen.Stepper,
+    mut show: Option<cmd.stepper.look.Look>,
+    images: bool,
+) needs { bp.Sys } {
+    let (cols, rows) = cmd.line_edit.term_size()
+    if images && std.mem.replace(mut show, .None) is .Some(l) {
+        let look = l
+        let out: str = ""
+        let drew = try look.frame(mut st, cols, rows, mut out)
+        if drew is .Err(e) {
+            // an image it can't make: the rest of the tour is text
+            look.close(mut out)
+            st.msg = "Drawing the tour as text: $e."
+        } else {
+            show = .Some(look)
+        }
+        put(out)
+        if show is .Some(_) { return }
+    }
+    let lines = st.screen(cols, rows)
+    let cursor = "\x1b[?25l"
+    if st.mode != .Read {
+        let (r, c) = st.cursor(cols, lines.len().to_i64())
+        cursor = "\x1b[?25h\x1b[$r;${c}H"
+    }
+    put("\x1b[H\x1b[2J${std.text.join(lines, "\r\n")}$cursor")
+}
+
+/// The drawn look, when it's wanted and the terminal draws images; else text (None), and why
+/// on the message line. The keys typed while the terminal was asked are kept.
+priv fn image_look(
+    mut st: cmd.stepper.screen.Stepper,
+    repo: bp.repo.Repo,
+    mut typed: Vec<str>,
+) -> Option<cmd.stepper.look.Look> needs { bp.Sys } {
+    if repo.cfg_str("board_look") != "image" { return .None }
+    let a = cmd.stepper.look.ask.ask(0)
+    typed.append_move(cmd.line_edit.split_keys(bp.rs.lossy(a.typed)))
+    let sized = cmd.stepper.look.ask.window_cell(0)
+    let cell = if sized is .Some(_) { sized } else { a.answers.cell }
+    let why = "the terminal doesn't say its cell size in pixels"
+    if !a.answers.graphics {
+        why = "the terminal doesn't draw images"
+    } else if cell is .Some(c) {
+        let font = repo.cfg_str("board_font")
+        try {
+            let fonts = draw.font.Fonts.load(if font.is_empty() { .None } else { .Some("$font") })?
+            let ty = cmd.stepper.look.ink.Type.new(move fonts)
+            // small is medium here: the tour's prose is never under the board's medium
+            ty.large = repo.cfg_str("board_text_size") == "large"
+            return .Some(cmd.stepper.look.Look.new(draw.theme.Theme.dark().with(a.answers.said), c, move ty))
+        } catch { e => why = "$e" }
+    }
+    st.msg = "Drawing the tour as text: $why."
+    .None
+}
+
+/// Run the stepper on the terminal until a key ends it. With the drawn look wanted, the terminal is
+/// asked first.
+priv fn stepper_tui(mut st: cmd.stepper.screen.Stepper, mut tour: Tour) needs { bp.Sys } fails { bp.Fail } {
+    let raw = try { cmd.line_edit.Raw.new(0)? } catch {
+        e => fail bp.said("couldn't set up the terminal: ${bp.io_text(e)}"),
+    }
+    // its own screen; long lines are cut, not wrapped
+    put("\x1b[?1049h\x1b[?7l${cmd.line_edit.PASTE_ON}")
+    let typed: Vec<str> = []
+    let show = image_look(mut st, tour.repo, mut typed)
+    let done = try steps(mut st, mut tour, mut show, move typed)
+    let out: str = ""
+    if show is .Some(l) {
+        let look = l
+        look.close(mut out)
+    }
+    put(out)
+    raw.close()
+    put("${cmd.line_edit.PASTE_OFF}\x1b[?7h\x1b[?25h\x1b[?1049l")
+    done?
+}
+
+/// What the last frame was drawn for, and whether something changed since.
+priv struct Drawn {
+    size: (i64, i64)
+    window: Option<cmd.stepper.look.ask.Window>
+    dirty: bool
+}
+
+priv fn steps(
+    mut st: cmd.stepper.screen.Stepper,
+    mut tour: Tour,
+    mut show: Option<cmd.stepper.look.Look>,
+    move typed: Vec<str>,
+) needs { bp.Sys } fails { bp.Fail } {
+    let decoder = cmd.line_edit.Decoder {}
+    let was = Drawn { size: (0, 0), window: .None, dirty: true }
+    let settling: Option<u64> = .None
+    if unsized(cmd.stepper.look.ask.window(0)) { settling = .Some(std.sys.Clock.now() + SETTLE) }
+    loop {
+        let now = cmd.line_edit.term_size()
+        let w = cmd.stepper.look.ask.window(0)
+        if settling is .Some(until) && (!unsized(w) || std.sys.Clock.now() >= until) {
+            settling = .None
+            was.dirty = true
+            put("\x1b[H\x1b[2J")
+        }
+        let images = settling is .None
+        if images && w is .Some(win) && std.mem.replace(mut show, .None) is .Some(l) {
+            let look = l
+            let out: str = ""
+            if look.set_cell(cmd.stepper.look.ask.cell_of(win), mut out) { was.dirty = true }
+            put(out)
+            show = .Some(look)
+        }
+        if was.dirty || now != was.size || w != was.window || show is .None {
+            draw_frame(mut st, mut show, images)
+            was = Drawn { size: now, window: w, dirty: false }
+        }
+        if typed.is_empty() {
+            if images && std.mem.replace(mut show, .None) is .Some(l) {
+                let look = l
+                draw_ahead(st, mut look)
+                show = .Some(look)
+            }
+            if !cmd.line_edit.ready(0, if images { 500 } else { 50 }) { continue } // redraw: the pane may have changed size
+            typed = cmd.line_edit.read_keys(0, mut decoder)
+        }
+        let rows = cmd.line_edit.term_size().1
+        let page = if show is .Some(_) && images { rows - 2 } else { rows - 4 }
+        for k in std.mem.replace(mut typed, []) {
+            let at = st.at
+            if st.key(k, page) is .Some(a) {
+                if a is .Accept {
+                    st.msg = "Accepting ${st.tid}…"
+                    draw_frame(mut st, mut show, images)
+                }
+                if act(mut tour, mut st, a)? { return }
+            }
+            if st.at != at { cmd.stepper.save_place(tour.repo, tour.task, tour.commit, st.at)? }
+        }
+        was.dirty = true
+    }
+}
+
+priv fn unsized(w: Option<cmd.stepper.look.ask.Window>) -> bool {
+    w is .Some(win) && win == cmd.stepper.look.ask.UNSIZED
+}
+
+/// Send what the next keys would want, until one waits.
+priv fn draw_ahead(st: cmd.stepper.screen.Stepper, mut look: cmd.stepper.look.Look) needs { bp.Sys } {
+    let rest: str = ""
+    let _ = try look.ahead(
+        st,
+        { out =>
+            put(out)
+            out = ""
+            cmd.line_edit.ready(0, 0)
+        },
+        mut rest,
+    )
+    put(rest)
+}
+
+/// Do what a key asked for, which the stepper can't: save a comment, send, accept, close. True when
+/// the stepper is done.
+priv fn act(
+    mut tour: Tour,
+    mut st: cmd.stepper.screen.Stepper,
+    a: cmd.stepper.screen.Act,
+) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let id = tour.id.clone()
+    match a {
+        .Close => true,
+        .Open | .Diff => {
+            // as the board's ⏎ and v: the worker's pane (the reviewer's while in review), or the diff
+            let args: Vec<str> = if a is .Diff {
+                ["diff", id.clone(), "--pane"]
+            } else if bp.json.s(tour.repo.task(id)?, "status") == "review" {
+                ["go", id.clone(), "--review"]
+            } else {
+                ["go", id.clone()]
+            }
+            let (ok, said) = run_bullpen(tour.repo, args)
+            if ok {
+                tour.left = true
+                return true
+            }
+            st.msg = if said.is_empty() { "couldn't open $id" } else { said }
+            false
+        },
+        .Tell(text) => {
+            let (ok, said) = run_bullpen(tour.repo, ["tell", id.clone(), text.clone()])
+            st.msg = if ok { "Sent to $id." } else { said }
+            false
+        },
+        .Comment(text) => {
+            let n = cmd.tours.comments.add_comment(tour.repo, tour.repo.task(id)?, st.at.to_i64() + 1, text)?
+            st.comments = drafts(tour.repo, tour.repo.task(id)?)?
+            st.msg = "Saved comment $n on step ${st.at + 1}."
+            false
+        },
+        .Send => {
+            let t = tour.repo.task(id)?
+            try {
+                let _ = cmd.stepper.send_comments(tour.repo, mut t)?
+                true
+            } catch {
+                e => {
+                    st.msg = "$e"
+                    false
+                },
+            }
+        },
+        .Accept => {
+            let (ok, said) = run_bullpen(tour.repo, ["accept", id.clone()])
+            if ok { return true }
+            st.msg = if said.is_empty() { "accept failed" } else { said }
+            false
+        },
+    }
+}
+
+/// Step through the task's tour on this terminal: the board's g opens it in a pane.
+/// back: focus the task's board after, unless it closed for the task's pane or diff.
+pub fn view_tour(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>, back: bool) needs { bp.Sys } fails { bp.Fail } {
+    let id = "${bp.json.s(t, "id")}"
+    let tour = cmd.stepper.read_tour(repo, t)?
+    if !std.sys.Stdio.is_tty(0) { fail bp.said("the tour needs a terminal (the board's g opens it in a pane)") }
+    let commit = bp.json.cloned(tour, "commit")
+    cmd.stepper.mark_opened(repo, mut t, tour)?
+    let at = cmd.stepper.place(repo, t, commit)? - 1
+    let wt = "${bp.json.s(t, "worktree")}"
+    let files: Vec<cmd.tours.DiffFile> =
+        if !wt.is_empty() && bp.files.is_dir(wt) { cmd.tours.tour_diff(repo, t, tour)? } else { [] }
+    let title = if bp.json.at(t, "title") is .Some(v) { bp.json.py_str(v) } else { "" }
+    let st = cmd.stepper.screen.Stepper.new(
+        id, title, tour, drafts(repo, t)?, at, .Of(files), bp.proc.which("delta"),
+    )
+    let here = Tour { repo: repo.clone(), id, task: t.clone(), commit }
+    stepper_tui(mut st, mut here)?
+    if back && !here.left {
+        let home = cmd.coordinators.home_of(repo, t)?
+        let b = bp.json.obj(home, "board")
+        if cmd.rex.alive(bp.json.s(b, "session"), bp.json.s(b, "block"))? {
+            cmd.rex.rex_focus(bp.json.s(b, "session"), bp.json.s(b, "block"))?
+        }
+    }
+}

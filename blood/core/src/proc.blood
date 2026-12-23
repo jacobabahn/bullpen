@@ -74,7 +74,7 @@ priv fn done_of(out: std.sys.Output) -> Done {
 }
 
 /// The exit code, or minus the signal.
-priv fn code_of(exit: std.sys.Exit) -> i32 {
+pub fn code_of(exit: std.sys.Exit) -> i32 {
     match exit {
         .Code { code } => code.to_i32(),
         .Signal { number } => -(number.to_i32()),
@@ -106,7 +106,8 @@ pub fn quiet(move cmd: std.sys.Command, timeout: u64) -> Done needs { bp.Sys } f
 /// Output as Python's text mode reads it: UTF-8 (a bad byte as U+FFFD), with \r\n and \r as \n.
 pub fn text(bytes: [u8]) -> str { newlines(bp.rs.lossy(bytes)) }
 
-priv fn newlines(s: str) -> str {
+/// \r\n and \r as \n.
+pub fn newlines(s: str) -> str {
     if !s.contains("\r") { return "$s" }
     s.replace("\r\n", "\n").replace("\r", "\n")
 }

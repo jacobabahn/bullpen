@@ -1,0 +1,163 @@
+namespace cmd.stats.totals
+
+priv fn e(at: str, move v: bp.json.Value) -> Vec<bp.json.Field> fails { NotFound } {
+    let .Dict(o) = move v else { fail NotFound {} }
+    bp.json.set(mut o, "at", .Str("2026-11-13T${at}:00+00:00"))
+    o
+}
+
+priv fn st(to: str, from: str) -> bp.json.Value {
+    .Dict([
+        bp.json.of("event", .Str("status")),
+        bp.json.of("from", .Str(from.clone())),
+        bp.json.of("to", .Str(to.clone())),
+    ])
+}
+
+/// A task that starts, asks a question, goes to review, is sent back, is reviewed
+/// again and accepted.
+priv fn flow() -> Vec<Vec<bp.json.Field>> fails { NotFound } {
+    [
+        e("10:00", .Dict([bp.json.of("event", .Str("added")), bp.json.of("status", .Str("todo"))]))?,
+        e("10:05", st("working", "todo"))?,
+        e("10:20", .Dict([
+            bp.json.of("event", .Str("status")),
+            bp.json.of("from", .Str("working")),
+            bp.json.of("to", .Str("needs")),
+            bp.json.of("stop", .Dict([
+                bp.json.of("by", .Str("worker")),
+                bp.json.of("kind", .Str("prompt")),
+            ])),
+        ]))?,
+        e("10:30", st("working", "needs"))?,
+        e("11:00", st("review", "working"))?,
+        e("11:00", .Dict([
+            bp.json.of("event", .Str("review_started")),
+            bp.json.of("round", .Int(1)),
+            bp.json.of("kind", .Str("full")),
+        ]))?,
+        e("11:20", .Dict([
+            bp.json.of("event", .Str("review_finished")),
+            bp.json.of("round", .Int(1)),
+            bp.json.of("kind", .Str("full")),
+            bp.json.of("verdict", .Str("changes")),
+        ]))?,
+        e("11:20", .Dict([
+            bp.json.of("event", .Str("status")),
+            bp.json.of("from", .Str("review")),
+            bp.json.of("to", .Str("working")),
+            bp.json.of("back", .Str("review")),
+        ]))?,
+        e("11:40", .Dict([bp.json.of("event", .Str("turn_ended"))]))?,
+        e("11:40", st("review", "working"))?,
+        e("11:40", .Dict([
+            bp.json.of("event", .Str("review_started")),
+            bp.json.of("round", .Int(2)),
+            bp.json.of("kind", .Str("followup")),
+        ]))?,
+        e("11:50", .Dict([
+            bp.json.of("event", .Str("review_finished")),
+            bp.json.of("round", .Int(2)),
+            bp.json.of("kind", .Str("followup")),
+            bp.json.of("verdict", .Str("approved")),
+        ]))?,
+        e("11:50", st("ready", "review"))?,
+        e("12:30", .Dict([
+            bp.json.of("event", .Str("status")),
+            bp.json.of("from", .Str("ready")),
+            bp.json.of("to", .Str("done")),
+            bp.json.of("outcome", .Str("accepted")),
+        ]))?,
+    ]
+}
+
+priv fn mins(time: [bp.json.Field], k: str) -> i64 fails { NotFound } {
+    let n: i64 = match bp.json.at(time, k) {
+        .Some(.Int(v)) => v,
+        _ => fail NotFound {},
+    }
+    n / 60
+}
+
+priv fn field_json(t: [bp.json.Field], key: str) -> str {
+    match bp.json.at(t, key) {
+        .Some(v) => bp.json.compact(v.clone()),
+        .None => "missing".clone(),
+    }
+}
+
+test "the time in each phase" {
+    provide { bp.Testing } {
+        let now = bp.timeutil.parse("2026-11-14T00:00:00+00:00") ?? { fail NotFound {} }
+        let t = totals(flow()?, now)
+        let time = bp.json.obj(t, "time")
+        assert mins(time, "queued")? == 5
+        assert mins(time, "working")? == 15 + 30 + 20
+        assert mins(time, "person")? == 10 + 40 // the question, and ready until accepted
+        assert mins(time, "review")? == 20 + 10
+        assert mins(time, "review_wait")? == 0
+        let zeros: (i64, i64, i64) = (0, 0, 0)
+        assert (mins(time, "stalled")?, mins(time, "rebasing")?, mins(time, "coordinator")?) == zeros
+        assert field_json(t, "review_rounds") == "2"
+        assert field_json(t, "reviews") == r#"{"full":1,"followup":1}"#
+        assert field_json(t, "trips_back") == r#"{"review":1}"#
+        assert field_json(t, "questions") == "1"
+        assert field_json(t, "turns") == "1"
+        assert field_json(t, "stalls") == "0"
+    }
+}
+
+test "rebasing stalls and an open task up to now" {
+    provide { bp.Testing } {
+        let es: Vec<Vec<bp.json.Field>> = [
+            e("10:00", st("ready", "review"))?,
+            e("10:10", .Dict([
+                bp.json.of("event", .Str("accept_refused")),
+                bp.json.of("reason", .Str("conflict")),
+            ]))?,
+            e("10:10", .Dict([
+                bp.json.of("event", .Str("status")),
+                bp.json.of("from", .Str("ready")),
+                bp.json.of("to", .Str("working")),
+                bp.json.of("back", .Str("rebase")),
+            ]))?,
+            e("10:20", .Dict([
+                bp.json.of("event", .Str("status")),
+                bp.json.of("from", .Str("working")),
+                bp.json.of("to", .Str("stopped")),
+                bp.json.of("stop", .Dict([
+                    bp.json.of("by", .Str("worker")),
+                    bp.json.of("kind", .Str("exited")),
+                ])),
+            ]))?,
+            e("10:25", st("working", "stopped"))?,
+            e("10:30", .Dict([
+                bp.json.of("event", .Str("status")),
+                bp.json.of("from", .Str("working")),
+                bp.json.of("to", .Str("triage")),
+                bp.json.of("stop", .Dict([
+                    bp.json.of("by", .Str("worker")),
+                    bp.json.of("kind", .Str("ended")),
+                ])),
+            ]))?,
+            e("10:40", st("working", "triage"))?,
+        ]
+        let now = bp.timeutil.parse("2026-11-13T10:50:00+00:00") ?? { fail NotFound {} }
+        let t = totals(es, now)
+        let time = bp.json.obj(t, "time")
+        assert mins(time, "person")? == 10
+        assert mins(time, "rebasing")? == 10 + 5 + 10 // up to now: still rebasing
+        assert mins(time, "stalled")? == 5
+        assert mins(time, "coordinator")? == 10
+        assert field_json(t, "trips_back") == r#"{"rebase":1}"#
+        assert field_json(t, "accept_refused") == r#"{"conflict":1}"#
+        assert field_json(t, "stalls") == "1"
+    }
+}
+
+test "lines from the diffstat" {
+    let t: Vec<bp.json.Field> = [bp.json.of("diffstat", .Str("3 files, +40 −12"))]
+    assert lines(t) == .Some((40, 12))
+    let empty: Vec<bp.json.Field> = []
+    assert lines(empty) is .None
+}

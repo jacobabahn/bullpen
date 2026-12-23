@@ -635,6 +635,9 @@ pub fn parse(text: [u8]) -> Value fails { Bad } {
     v
 }
 
+/// The JSON value that starts at `at`, whatever follows it; `at` is moved past it.
+pub fn parse_at(text: [u8], mut at: u64) -> Value fails { Bad } { value(text, mut at, 0)? }
+
 /// Every JSON value in text, one after another (serde_json's `StreamDeserializer`).
 pub fn parse_all(text: [u8]) -> Vec<Value> fails { Bad } {
     let out: Vec<Value> = []

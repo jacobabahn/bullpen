@@ -1,0 +1,54 @@
+/// Tasks from before timelines were recorded: what the news log says of them. Its
+/// lines ("<stamp> [c1] BP-3 ready: bullpen · ...") are shown as the task's timeline,
+/// but they don't say every change of status, so its phases stay unknown.
+namespace cmd.stats.old
+
+/// Each task's news, oldest first, as timeline entries (event "news": kind, text).
+pub fn news_by_task(dir: str) -> Map<str, Vec<Vec<bp.json.Field>>> needs { bp.Sys } {
+    let out: Map<str, Vec<Vec<bp.json.Field>>> = Map.new()
+    let text = std.sys.Fs.read_text(std.path.join(dir, "news.log")) ?? ""
+    for line in bp.rs.lines(text) {
+        if line.starts_with("\t") { continue }
+        if news_entry(line) is .Some(p) {
+            out.push_entry(p.0, p.1)
+        }
+    }
+    out
+}
+
+/// A news record's first line as (task ID, entry), or None for one that isn't a task's.
+pub fn news_entry(line: str) -> Option<(str, Vec<bp.json.Field>)> needs { bp.Sys } {
+    let a = line.find(" ") ?? { return .None }
+    let at: view str = line[..a]
+    let rest0: view str = line[a + 1..]
+    let rest: view str = if rest0.starts_with("[") {
+        let r: view str = rest0[1..]
+        let end = r.find("] ") ?? { return .None } // the coordinators it is for
+        r[end + 2..]
+    } else {
+        rest0
+    }
+    let b = rest.find(" ") ?? { return .None }
+    let id: view str = rest[..b]
+    let rest2: view str = rest[b + 1..]
+    let c = rest2.find(": ") ?? { return .None }
+    let kind: view str = rest2[..c]
+    let text0: view str = rest2[c + 2..]
+    if !id.contains("-") || kind.contains(" ") {
+        return .None
+    }
+    if bp.timeutil.parse(at) is .None {
+        return .None
+    }
+    let text: view str = if text0.starts_with(bp.marks.NEWS) {
+        text0[bp.marks.NEWS.len()..]
+    } else {
+        text0
+    }
+    let e: Vec<bp.json.Field> = []
+    bp.json.set(mut e, "at", .Str(at.to_owned()))
+    bp.json.set(mut e, "event", .Str("news".clone()))
+    bp.json.set(mut e, "kind", .Str(kind.to_owned()))
+    bp.json.set(mut e, "text", .Str(bp.task.clip(text, 160)))
+    .Some((id.to_owned(), e))
+}

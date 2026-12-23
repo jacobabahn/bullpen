@@ -4,4 +4,642 @@
 /// The stepper starts `_tour` (`tour`, `tour --wait` and the board's g: stepper/).
 namespace cmd.tours.write
 
-pub fn cmd_tour_bg(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("tours.write.cmd_tour_bg") }
+const TOUR_TOOLS: [str; 9] = [
+    "Read", "Grep", "Glob", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git status:*)",
+    "Bash(git blame:*)", "Bash(git ls-files:*)",
+]
+const AGY_GIT: [str; 6] = ["git diff", "git log", "git show", "git status", "git blame", "git ls-files"]
+
+/// Read-only commands allowed for an Antigravity headless tour (docs/antigravity.md).
+priv fn agy_tour_settings() -> str {
+    let allow: Vec<str> = []
+    for c in AGY_GIT { allow.push("command($c)") }
+    for c in cmd.chief.agy.READS {
+        let rule = "command($c)"
+        if !allow.contains(rule) { allow.push(rule) }
+    }
+    bp.json.compact(.Dict([bp.json.of("permissions", .Dict([bp.json.of("allow", bp.json.of_strs(allow))]))]))
+}
+
+/// seconds before a tour agent counts as failed
+const TOUR_TIMEOUT: u64 = 20 * 60
+/// longer, and the agent reads the diff with git itself
+const MAX_TOUR_DIFF_LINES: u64 = 3000
+/// an answer that isn't a tour is asked for once more
+const TOUR_ATTEMPTS: u32 = 2
+
+/// The answer's shape, for claude's structured output (--json-schema); tour_steps checks the rest.
+priv fn tour_schema() -> str {
+    let out = r#"{"type":"object","required":["steps"],"properties":{"steps":{"type":"array","minItems":1,"items":"#
+    out.push(r#"{"type":"object","required":["title","note","check","hunks"],"properties":{"title":{"type":"string"},"#)
+    out.push(r#""note":{"type":"string"},"check":{"type":"string"},"hunks":{"type":"array","items":{"type":"object","#)
+    out.push(r#""required":["file"],"properties":{"file":{"type":"string"},"lines":{"type":"array","items":"#)
+    out.push(r#"{"type":"integer"},"minItems":2,"maxItems":2}}}}}}}}}"#)
+    out
+}
+
+/// An answer that isn't a tour, or an agent that didn't give one: the tour failed (recorded on the
+/// task).
+@derive(Eq)
+pub struct Bad { pub why: str }
+
+/// Anything else that went wrong (recorded by `_tour`). A `bp.Fail` is said, and nothing recorded.
+@derive(Eq)
+pub struct Broke { pub why: str }
+
+/// An OS error as Python names it: "FileNotFoundError: [Errno 2] No such file or directory: 'x'".
+priv fn os_error(e: std.sys.IoError, path: str) -> Broke {
+    let said = bp.io_text(e)
+    let at = if path.is_empty() { "" } else { ": '$path'" }
+    let i = said.find(" (os error ") ?? { return Broke { why: "OSError: $said$at" } }
+    let n = "${said[i + " (os error ".len()..said.len() - 1]}"
+    let kind = match n {
+        "2" => "FileNotFoundError",
+        "13" | "1" => "PermissionError",
+        "21" => "IsADirectoryError",
+        _ => "OSError",
+    }
+    Broke { why: "$kind: [Errno $n] ${said[..i]}$at" }
+}
+
+/// A line in the log; a log that can't be written is a failure of its own.
+priv fn note(log: str, text: str) needs { bp.Sys } fails { Broke } {
+    try { cmd.tours.append(log, text)? } catch { e => fail os_error(e, "") }
+}
+
+/// A hunk reference's lines, as [start, end]: from [a, b], [a], a or "a-b". None for
+/// the whole file. Fails (a ValueError's words) for anything else.
+pub fn ref_lines(v: bp.json.Value) -> Option<(i64, i64)> fails { Bad } {
+    let given: Vec<bp.json.Value> = match v {
+        .Null => return .None,
+        .Str(text) => int_parts(text)?,
+        .Int(n) => [.Int(n)],
+        .List(xs) => xs.clone(),
+        _ => [],
+    }
+    let ints: Vec<i64> = []
+    for x in given { if x is .Int(n) { ints.push(n) } }
+    if ints.is_empty() || ints.len() != given.len() || ints.len() > 2 {
+        fail Bad { why: "lines must be [start, end], not ${bp.json.dumps_line(v)}" }
+    }
+    let a = ints[0]
+    let b = ints[ints.len() - 1]
+    .Some((std.num.min(a, b), std.num.max(a, b)))
+}
+
+/// "2-9" as its numbers.
+priv fn int_parts(text: str) -> Vec<bp.json.Value> fails { Bad } {
+    let words: Vec<str> = []
+    if (try text.find("-")).ok() is .Some(i) {
+        words.push("${text[..i]}")
+        words.push("${text[i + 1..]}")
+    } else {
+        words.push("$text")
+    }
+    let out: Vec<bp.json.Value> = []
+    for w in words {
+        let .Some(n) = cmd.news.read.py_int(w) else {
+            fail Bad { why: "invalid literal for int() with base 10: ${bp.json.py_repr(bp.json.text(w))}" }
+        }
+        out.push(.Int(n))
+    }
+    out
+}
+
+/// Every JSON object in text, in order, outermost ones only: an agent may wrap its
+/// answer in a code fence or a sentence, or follow it with a corrected one.
+pub fn json_objects(text: str) -> Vec<bp.json.Value> {
+    let out: Vec<bp.json.Value> = []
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) != '{' {
+            i += 1
+            continue
+        }
+        let end = i
+        if (try bp.json.parse_at(text, mut end)) is .Ok(v) {
+            out.push(v)
+            i = end
+        } else {
+            i += 1
+        }
+    }
+    out
+}
+
+/// A tour's steps, the references dropped, and a note on any text around it.
+pub struct Parsed {
+    pub steps: Vec<bp.json.Value>
+    pub dropped: Vec<str>
+    pub note: Option<str> = .None
+}
+
+/// What the agent answered: claude's structured output, or its text.
+@derive(Eq)
+pub enum Answer {
+    Data(bp.json.Value)
+    Text(str)
+}
+
+/// The checked steps of an agent's answer: the text as JSON, else the last JSON object
+/// in it that is a tour. Fails for an answer with no tour.
+pub fn parse_tour(answer: Answer, files: [cmd.tours.DiffFile]) -> Parsed fails { Bad } {
+    let text: str = match answer {
+        .Data(v) => return tour_format(v, files)?,
+        .Text(text) => "${bp.text.strip(text)}",
+    }
+    if (try bp.json.parse(text)) is .Ok(data) { return tour_format(data, files)? }
+    let objs = json_objects(text)
+    if objs.is_empty() { fail Bad { why: "its tour doesn't parse (no JSON object in its output)" } }
+    let first: Option<Bad> = .None
+    let i = objs.len()
+    while i > 0 {
+        i -= 1
+        match (try tour_format(objs[i], files)) {
+            .Ok(parsed) => {
+                let done = parsed
+                let around = "its answer had text around the tour (${objs.len()} JSON objects)"
+                done.note = .Some("$around: the last one that is a tour was used")
+                return done
+            },
+            .Err(e) => if first is .None { first = .Some(e) },
+        }
+    }
+    fail first ?? Bad { why: "" }
+}
+
+/// tour_steps, with its error saying the tour isn't in the format.
+priv fn tour_format(data: bp.json.Value, files: [cmd.tours.DiffFile]) -> Parsed fails { Bad } {
+    try { tour_steps(data, files)? } catch { e => fail Bad { why: "its tour isn't in the format: ${e.why}" } }
+}
+
+/// The steps of an agent's tour, checked, with only the hunk references that match the
+/// diff, then "Other changes" for each hunk no step covers. Fails for a tour that isn't
+/// the format.
+pub fn tour_steps(data: bp.json.Value, files: [cmd.tours.DiffFile]) -> Parsed fails { Bad } {
+    let given: Vec<bp.json.Value> = if bp.json.in_(data, "steps") is .Some(.List(xs)) { xs.clone() } else { [] }
+    if given.is_empty() { fail Bad { why: "it has no list of steps" } }
+    let out = Parsed { steps: [], dropped: [] }
+    let covered: Vec<(u64, u64)> = []
+    for i in 0..given.len() { out.steps.push(one_step(given[i], i + 1, files, mut covered, mut out.dropped)?) }
+    let rest = uncovered(files, covered)
+    if !rest.is_empty() {
+        out.steps.push(.Dict([
+            bp.json.of("title", bp.json.text(cmd.tours.OTHER)),
+            bp.json.of("note", bp.json.text("The changes no step above covers.")),
+            bp.json.of("check", bp.json.text("")),
+            bp.json.of("hunks", .List(rest)),
+        ]))
+    }
+    out
+}
+
+/// The text at key: "" when it isn't there, None when it's something else.
+priv fn text_at(o: [bp.json.Field], key: str) -> Option<str> {
+    match bp.json.at(o, key) {
+        .None => .Some(""),
+        .Some(.Str(t)) => .Some(t.clone()),
+        _ => .None,
+    }
+}
+
+/// Step i (from 1) checked. The hunks it covers go in `covered` (the file's place, the hunk's), its
+/// references that match nothing in `dropped`.
+priv fn one_step(
+    v: bp.json.Value,
+    i: u64,
+    files: [cmd.tours.DiffFile],
+    mut covered: Vec<(u64, u64)>,
+    mut dropped: Vec<str>,
+) -> bp.json.Value fails { Bad } {
+    let st: Vec<bp.json.Field> = if v is .Dict(o) { o.clone() } else { [] }
+    let title = bp.json.s(st, "title")
+    if bp.text.strip(title).is_empty() { fail Bad { why: "step $i has no title" } }
+    let listed = !bp.json.has(st, "hunks") || bp.json.list(st, "hunks") is .Some(_)
+    let said = text_at(st, "note")
+    if said is .None || !listed { fail Bad { why: "step $i's note must be text and its hunks a list" } }
+    // what to check before accepting: none in a tour written before there were checks
+    let check: Option<str> = if bp.json.at(st, "check") is .Some(.Null) { .Some("") } else { text_at(st, "check") }
+    if check is .None { fail Bad { why: "step $i's check must be text" } }
+    let refs: Vec<bp.json.Value> = []
+    let hunks: Vec<bp.json.Value> = if bp.json.list(st, "hunks") is .Some(xs) { xs.to_vec() } else { [] }
+    for r in hunks {
+        let .Some(.Str(file)) = bp.json.in_(r, "file") else { fail Bad { why: "step $i has a hunk with no file" } }
+        let lines = try { ref_lines(if bp.json.in_(r, "lines") is .Some(l) { l.to_owned() } else { .Null })? } catch {
+            e => fail Bad { why: "step $i: ${e.why}" },
+        }
+        let reference = reference_to(file, lines)
+        if !cover(reference, files, mut covered) {
+            let shown = if lines is .Some(l) { "[${l.0}, ${l.1}]" } else { "" }
+            dropped.push("${bp.text.rstrip("step $i: $file $shown")}")
+            continue
+        }
+        refs.push(.Dict(reference))
+    }
+    .Dict([
+        bp.json.of("title", .Str(bp.text.squash(title))),
+        bp.json.of("note", bp.json.text(bp.text.strip(said ?? ""))),
+        bp.json.of("check", .Str(bp.text.squash(check ?? ""))),
+        bp.json.of("hunks", .List(refs)),
+    ])
+}
+
+priv fn reference_to(file: str, lines: Option<(i64, i64)>) -> Vec<bp.json.Field> {
+    let out: Vec<bp.json.Field> = [bp.json.of("file", bp.json.text(file))]
+    if lines is .Some(l) { out.push(bp.json.of("lines", .List([.Int(l.0), .Int(l.1)]))) }
+    out
+}
+
+/// Add each hunk of the diff the reference covers (a file with none is hunk 0); false when there's none.
+priv fn cover(reference: [bp.json.Field], files: [cmd.tours.DiffFile], mut covered: Vec<(u64, u64)>) -> bool {
+    let hit = false
+    for fi in 0..files.len() {
+        if files[fi].hunks.is_empty() && bp.json.s(reference, "file") == files[fi].file {
+            covered.push((fi, 0))
+            hit = true
+        }
+        for hi in 0..files[fi].hunks.len() {
+            if cmd.tours.covers(reference, files[fi], files[fi].hunks[hi]) {
+                covered.push((fi, hi))
+                hit = true
+            }
+        }
+    }
+    hit
+}
+
+/// A reference to each hunk no step covers.
+priv fn uncovered(files: [cmd.tours.DiffFile], covered: [(u64, u64)]) -> Vec<bp.json.Value> {
+    let out: Vec<bp.json.Value> = []
+    for fi in 0..files.len() {
+        if files[fi].hunks.is_empty() && !has(covered, fi, 0) { out.push(.Dict(reference_to(files[fi].file, .None))) }
+        for hi in 0..files[fi].hunks.len() {
+            if !has(covered, fi, hi) {
+                let lines = cmd.tours.lines_of(files[fi], files[fi].hunks[hi])
+                out.push(.Dict(reference_to(files[fi].file, .Some(lines))))
+            }
+        }
+    }
+    out
+}
+
+priv fn has(covered: [(u64, u64)], fi: u64, hi: u64) -> bool {
+    for c in covered { if c.0 == fi && c.1 == hi { return true } }
+    false
+}
+
+/// The agent's whole output as a JSON object, if it is one.
+priv fn result_of(out: str) -> Option<Vec<bp.json.Field>> {
+    if (try bp.json.parse(out)) is .Ok(.Dict(o)) { .Some(o.clone()) } else { .None }
+}
+
+/// A tour agent's answer: structured output when Claude Code or Antigravity returned one,
+/// else its text. Fails for an agent error.
+pub fn tour_answer(out: str) -> Answer fails { Bad } {
+    let answer = agent_result(out)? // an error is still an error
+    if result_of(out) is .Some(r) && (bp.json.s(r, "type") == "result" || is_agys(r)) &&
+        bp.json.at(r, "structured_output") is .Some(.Dict(data)) { return .Data(.Dict(data.clone())) }
+    answer
+}
+
+/// Is this result Antigravity's?
+priv fn is_agys(r: [bp.json.Field]) -> bool {
+    let status = bp.json.s(r, "status")
+    bp.json.has(r, "conversation_id") && (status == "SUCCESS" || status == "ERROR")
+}
+
+priv fn agys_result(r: [bp.json.Field]) -> Answer fails { Bad } {
+    if bp.json.s(r, "status") == "ERROR" {
+        let why = "error"
+        for k in ["finished_reason", "error"] {
+            let said = bp.json.s(r, k)
+            if !said.is_empty() { why = "$said" }
+        }
+        fail Bad { why: "the agent failed: ${bp.task.clip(why, 160)}" }
+    }
+    let text = bp.json.s(r, "response")
+    if text.is_empty() && bp.json.list(r, "denied_actions") is .Some(d) && !d.is_empty() {
+        fail Bad { why: "the agent failed: a tool permission was denied in headless mode" }
+    }
+    .Text("$text")
+}
+
+/// The answer of a headless agent: Claude Code's or Antigravity's `--output-format json`
+/// result, or the output as it is from another agent. Fails for an agent error.
+pub fn agent_result(out: str) -> Answer fails { Bad } {
+    let .Some(r) = result_of(out) else { return .Text("$out") }
+    if is_agys(r) { return agys_result(r)? }
+    if bp.json.s(r, "type") != "result" { return .Text("$out") }
+    if bp.json.yes(r, "is_error") {
+        let key = if bp.json.yes(r, "result") { "result" } else { "subtype" }
+        let said = if bp.json.at(r, key) is .Some(v) { bp.json.py_str(v) } else { "None" }
+        fail Bad { why: "the agent failed: ${bp.task.clip(said, 160)}" }
+    }
+    if !bp.json.yes(r, "result") { return .Text("") }
+    match bp.json.cloned(r, "result") {
+        .Dict(o) => .Data(.Dict(o.clone())),
+        v => .Text(bp.json.py_str(v)),
+    }
+}
+
+/// A review's findings file, and its round.
+priv struct Findings {
+    round: Option<i64>
+    name: str
+}
+
+/// The task's findings files in their rounds' order, each under its name.
+priv fn findings(briefs: str, id: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let before = "$id.review-"
+    let after = ".findings.md"
+    let files: Vec<Findings> = []
+    for e in std.sys.Fs.list(briefs) ?? [] {
+        if e.name.len() >= before.len() + after.len() && e.name.starts_with(before) && e.name.ends_with(after) {
+            files.push(Findings { round: review_number(e.name), name: e.name.clone() })
+        }
+    }
+    std.slice.sort_by(mut files) { a, b =>
+        let first = (a.round ?? -1).cmp(b.round ?? -1)
+        if first is .Equal { a.name.cmp(b.name) } else { first }
+    }
+    let out: Vec<str> = []
+    for f in files {
+        let text = bp.files.read(std.path.join(briefs, f.name))? ?? ""
+        out.push("### ${f.name}\n\n${bp.text.strip(text)}")
+    }
+    if out.is_empty() { "(none)" } else { std.text.join(out, "\n\n") }
+}
+
+/// What the tour agent is given: the brief, the worker's summary, the review findings,
+/// the diff (or how to get it) and its hunks.
+priv fn tour_inputs(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    base_ref: str,
+    files: [cmd.tours.DiffFile],
+) -> Vec<cmd.start.launch.Fill> needs { bp.Sys } fails { bp.Fail } {
+    let id = bp.json.s(t, "id")
+    let briefs = std.path.join(repo.dir, "briefs")
+    let found = findings(briefs, id)?
+    let wt = bp.json.s(t, "worktree")
+    let raw = bp.proc.git(wt, ["diff", "--no-color", "$base_ref...HEAD"], true)?.stdout
+    let end = raw.len()
+    while end > 0 && raw.byte(end - 1) == '\n' { end -= 1 }
+    let diff = "${raw[..end]}"
+    let breaks: u64 = 0
+    for i in 0..diff.len() { if diff.byte(i) == '\n' { breaks += 1 } }
+    if breaks + 1 > MAX_TOUR_DIFF_LINES {
+        diff = "(${bp.text.splitlines(diff).len()} lines, too long to include: run the command)"
+    }
+    let hunks: Vec<str> = []
+    for f in files {
+        let spans: Vec<str> = []
+        for h in f.hunks {
+            let (a, b) = cmd.tours.lines_of(f, h)
+            spans.push("$a-$b")
+        }
+        hunks.push(if spans.is_empty() { "- ${f.file} (binary)" } else { "- ${f.file}: ${std.text.join(spans, ", ")}" })
+    }
+    let brief = if bp.files.read(std.path.join(briefs, "$id.md"))? is .Some(b) { "${bp.text.strip(b)}" } else { "(none)" }
+    let summary = if bp.json.yes(t, "summary") { bp.json.py_str(bp.json.cloned(t, "summary")) } else { "(none)" }
+    let title = if bp.json.at(t, "title") is .Some(v) { bp.json.py_str(v) } else { "None" }
+    [
+        fill("id", id), fill("title", title), fill("worktree", wt), fill("base_ref", base_ref), fill("brief", brief),
+        fill("summary", summary), fill("findings", found), fill("diff", diff),
+        fill("hunks", std.text.join(hunks, "\n")),
+    ]
+}
+
+priv fn fill(key: str, value: str) -> cmd.start.launch.Fill { cmd.start.launch.Fill { name: "$key", value: "$value" } }
+
+/// The N of "review-N" in a findings file's name.
+priv fn review_number(name: str) -> Option<i64> {
+    let from: u64 = 0
+    while (try name[from..].find("review-")).ok() is .Some(i) {
+        from += i + "review-".len()
+        let end = from
+        while end < name.len() && name.byte(end) >= '0' && name.byte(end) <= '9' { end += 1 }
+        if end > from { return (try std.num.parse_i64(name[from..end])).ok() }
+    }
+    .None
+}
+
+/// The tour agent's argv: headless, on tour_model, with read-only tools.
+pub fn tour_command(repo: bp.repo.Repo) -> Vec<str> needs { bp.Sys } {
+    let model: Option<str> = if bp.json.yes(repo.cfg, "tour_model") {
+        .Some(bp.json.py_str(bp.json.cloned(repo.cfg, "tour_model")))
+    } else {
+        .None
+    }
+    let command = bp.task.with_model(bp.json.strs(repo.cfg, "tour"), model)
+    let argv = bp.proc.resolve(command)
+    if bp.task.is_antigravity(command) {
+        // stdin gives the prompt (print mode); plan keeps it read-only, settings allow git read commands
+        argv.append_move([
+            "--output-format", "json", "--mode", "plan", "--settings", agy_tour_settings(), "--json-schema", tour_schema(),
+        ])
+        return argv
+    }
+    if !bp.task.is_claude(command) { return argv }
+    argv.append_move([
+        "-p", "--output-format", "json", "--no-session-persistence", "--permission-mode", "dontAsk", "--tools",
+        "Read,Grep,Glob,Bash", "--allowedTools",
+    ])
+    for t in TOUR_TOOLS { argv.push(t.clone()) }
+    argv.push("--json-schema")
+    argv.push(tour_schema())
+    argv
+}
+
+/// The agent's tour of the task's change, and what it was written on.
+priv struct Written {
+    commit: str
+    base: Option<str>
+    base_ref: str
+    steps: Vec<bp.json.Value>
+}
+
+/// Run the tour agent on the task's code now and write its tour. Returns the tour file;
+/// a tour that failed is recorded on the task, and is a Fail saying why. If the person
+/// asked on the board to open it once written, it opens there.
+pub fn write_tour(repo: bp.repo.Repo, tid: str) -> str needs { bp.Sys } fails { bp.Fail, Broke } {
+    let t = repo.task(tid)?
+    let log = cmd.tours.tour_log(repo, t)
+    let done = try { agent_tour(repo, t, log)? } catch {
+        Bad { why } => {
+            cmd.tours.tour_failed(repo, tid, why)?
+            fail bp.said("$tid's tour failed: $why (log: $log)")
+        },
+        _ => ?,
+    }
+    let path = cmd.tours.tour_path(repo, t)
+    let patch = cmd.review.patch_id(bp.json.s(t, "worktree"), done.base_ref)?
+    let commit = bp.json.text(done.commit)
+    let tour: bp.json.Value = .Dict([
+        bp.json.of("task", bp.json.text(bp.json.s(t, "id"))),
+        bp.json.of("commit", commit.clone()),
+        bp.json.of("base", bp.json.opt(done.base)),
+        bp.json.of("base_ref", bp.json.text(done.base_ref)),
+        bp.json.of("patch", bp.json.opt(patch)),
+        bp.json.of("written", .Str(bp.timeutil.iso_now())),
+        bp.json.of("model", bp.json.opt(bp.task.model_in(tour_command(repo)))),
+        bp.json.of("steps", .List(done.steps.clone())),
+    ])
+    try { bp.json.write(path, tour)? } catch { e => fail os_error(e, "") }
+    let opener: bp.json.Value = .Null
+    let now = cmd.tours.update_task(repo, tid, { t =>
+        opener = bp.json.cloned(bp.json.obj(t, "tour"), "open")
+        bp.json.set(mut t, "tour", .Dict([
+            bp.json.of("state", bp.json.text("written")),
+            bp.json.of("at", .Str(bp.timeutil.iso_now())),
+            bp.json.of("commit", commit.clone()),
+        ]))
+        if bp.json.s(t, "note").starts_with("tour failed") { bp.json.set(mut t, "note", .Null) }
+        true
+    })?
+    if bp.json.truthy(opener) { open_when_written(repo, now, opener) }
+    path
+}
+
+priv fn agent_tour(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    log: str,
+) -> Written needs { bp.Sys } fails { bp.Fail, Bad, Broke } {
+    let wt = "${bp.json.s(t, "worktree")}"
+    if wt.is_empty() || !bp.files.is_dir(wt) { fail Bad { why: "the task has no worktree" } }
+    let base_ref = cmd.modes.task_base_ref(repo, t)?
+    let commit = bp.proc.head(wt)?
+    let base = bp.proc.merge_base(wt, base_ref)?
+    let files = cmd.tours.diff_files(wt, base ?? "", commit)?
+    if files.is_empty() { fail Bad { why: "it has no changes against $base_ref" } }
+    let template = std.path.join(bp.paths.prompts(), "tour.md")
+    let bytes = try { std.sys.Fs.read(template)? } catch { e => fail os_error(e, template) }
+    let text = std.bytes.to_str(bytes) ?? {
+        fail Broke { why: "OSError: stream did not contain valid UTF-8: '$template'" }
+    }
+    let prompt = cmd.start.launch.py_format(text, tour_inputs(repo, t, base_ref, files)?)
+    let argv = tour_command(repo)
+    let attempt: u32 = 1
+    loop {
+        let out = run_tour_agent(argv, prompt, wt, log, attempt)?
+        let answer = tour_answer(out)?
+        match (try parse_tour(answer, files)) {
+            .Ok(done) => {
+                if done.note is .Some(extra) { note(log, "$extra\n")? }
+                if !done.dropped.is_empty() {
+                    let left_out = std.text.join(done.dropped.clone(), "; ")
+                    note(log, "hunks that match nothing in the diff, left out: $left_out\n")?
+                }
+                return Written { commit, base, base_ref, steps: done.steps.clone() }
+            },
+            .Err(e) => {
+                if attempt == TOUR_ATTEMPTS { fail Bad { why: e.why.clone() } }
+                note(log, "${bp.timeutil.iso_now()} attempt $attempt: ${e.why}; asking again\n\n")?
+            },
+        }
+        attempt += 1
+    }
+}
+
+/// Run the tour agent once, its output in the log (a new log on the first attempt).
+/// Returns its stdout; fails if it didn't finish.
+priv fn run_tour_agent(
+    argv: [str],
+    prompt: str,
+    wt: str,
+    log: str,
+    attempt: u32,
+) -> str needs { bp.Sys } fails { Bad, Broke } {
+    let said = "${bp.timeutil.iso_now()} attempt $attempt: ${bp.text.shell_join(argv)}\n"
+    said.push("(the prompt on stdin: ${bp.text.len(prompt)} characters)\n\n")
+    // a new log is a new file: the first attempt's
+    if attempt == 1 { let _ = try std.sys.Fs.remove(log) }
+    note(log, said)?
+    let ran = try { run_timed(argv, prompt, wt, TOUR_TIMEOUT)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => fail Bad { why: "${argv[0]} isn't installed" },
+        std.sys.IoError { kind: .TimedOut, .. } => {
+            fail Bad { why: "the agent took over ${TOUR_TIMEOUT / 60} minutes" }
+        },
+        e => fail os_error(e, argv[0]),
+    }
+    note(log, "exit ${ran.code}\n--- stdout\n${ran.stdout}\n--- stderr\n${ran.stderr}\n")?
+    if ran.code != 0 {
+        let last = "no output"
+        for l in bp.text.splitlines(bp.text.strip(if ran.stderr.is_empty() { ran.stdout } else { ran.stderr })) {
+            last = "$l"
+        }
+        fail Bad { why: "the agent exited with ${ran.code}: ${bp.task.clip(last, 120)}" }
+    }
+    ran.stdout
+}
+
+/// Run argv in cwd with input on its stdin, for at most limit seconds: it is killed when it takes
+/// longer, and that fails TimedOut.
+priv fn run_timed(
+    argv: [str],
+    input: str,
+    cwd: str,
+    limit: u64,
+) -> bp.proc.Done needs { bp.Sys } fails { std.sys.IoError } {
+    let c = std.sys.command(argv[0])
+    for i in 1..argv.len() { c.args.push(argv[i].clone()) }
+    c.cwd = "$cwd"
+    c.timeout_ns = limit * 1000000000
+    if !bp.Env.changed().is_empty() { c.env = .Some(bp.child_env_with([])) }
+    let options = std.sys.SpawnOptions.piped()
+    options.own_group = false
+    let child = std.sys.spawn_io(c, options)?
+    if (try child.write_all(input)) is .Err(e) && e.kind is .TimedOut {
+        std.sys.IoChild.abort(move child)
+        fail e
+    }
+    // an agent that exits without reading it is fine
+    let out = std.sys.IoChild.close(move child)?
+    bp.proc.Done {
+        code: bp.proc.code_of(out.status),
+        stdout: bp.proc.newlines(out.stdout),
+        stderr: bp.proc.newlines(out.stderr),
+    }
+}
+
+const TOUR_BG: [cmd.args.Arg; 1] = [cmd.args.pos("id", .One, "")]
+
+/// `_tour` (internal): write a task's tour, away from whoever asked for it.
+pub fn cmd_tour_bg(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("_tour", argv, TOUR_BG)?
+    let tid = "${a.arg("id") ?? ""}"
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let pid = std.sys.Process.pid().to_i64() // this process writes it, whoever started it
+    let _ = cmd.tours.update_task(repo, tid, { t =>
+        let run = bp.json.obj(t, "tour").to_vec()
+        bp.json.set(mut run, "pid", .Int(pid))
+        bp.json.set(mut t, "tour", .Dict(run))
+        true
+    })?
+    try {
+        let _ = write_tour(repo, tid)?
+        0
+    } catch {
+        Broke { why } => {
+            // anything else is a failure too, never a tour left "writing"
+            cmd.tours.tour_failed(repo, tid, bp.task.clip(why, 160))?
+            1
+        },
+        _ => 1, // recorded on the task
+    }
+}
+
+/// The tour the person asked for on the board is written: open it where they asked.
+priv fn open_when_written(repo: bp.repo.Repo, t: [bp.json.Field], opener: bp.json.Value) needs { bp.Sys } {
+    let o: Vec<bp.json.Field> = if opener is .Dict(f) { f.clone() } else { [] }
+    let session = if bp.json.yes(o, "session") { bp.json.py_str(bp.json.cloned(o, "session")) } else { "" }
+    let from = if bp.json.yes(o, "from") { bp.json.py_str(bp.json.cloned(o, "from")) } else { "" }
+    try { cmd.stepper.open_stepper(repo, t, session, from)? } catch {
+        e => {
+            // the tour is written all the same: g opens it
+            let line = "${bp.timeutil.iso_now()} couldn't open the tour: $e\n"
+            let _ = try cmd.tours.append(cmd.tours.tour_log(repo, t), line)
+        },
+    }
+}

@@ -1,0 +1,26 @@
+namespace cmd.stats.old
+
+priv fn str_at(o: [bp.json.Field], key: str) -> Option<str> {
+    match bp.json.at(o, key) {
+        .Some(.Str(v)) => .Some(v.clone()),
+        _ => .None,
+    }
+}
+
+test "a news record as an entry" {
+    provide { bp.Testing } {
+        let got = news_entry("2026-11-13T01:40:13-08:00 [c3] BP-120 accepted: bullpen · BP-120 approved") ?? {
+            fail NotFound {}
+        }
+        assert got.0 == "BP-120"
+        let e = got.1
+        assert str_at(e, "kind") == .Some("accepted")
+        assert str_at(e, "text") == .Some("BP-120 approved")
+        let got2 = news_entry("2026-11-13T01:40:13-08:00 BP-7 started: bullpen · BP-7 started") ?? {
+            fail NotFound {}
+        }
+        assert got2.0 == "BP-7"
+        assert news_entry("not a record").is_none()
+        assert news_entry("2026-11-13T01:40:13-08:00 BP-61 not sent: x").is_none()
+    }
+}
