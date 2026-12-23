@@ -51,3 +51,17 @@ pub struct Args {
 
 /// Fails with why the arguments aren't a board's.
 pub fn parse_args(argv: [str]) -> Args fails { bp.Fail } { bp.todo("board.app.parse_args") }
+
+/// A whole number up to `most`, as `str::parse` takes one: digits, a "+" before them at most.
+pub fn number(s: str, most: u64) -> Option<u64> {
+    let from: u64 = if s.starts_with("+") { 1 } else { 0 }
+    if from == s.len() { return .None }
+    let n: u64 = 0
+    for i in from..s.len() {
+        let d = s.byte(i)
+        if d < 48 || d > 57 || n > most / 10 { return .None }
+        n = n * 10 + (d - 48).to_u64()
+        if n > most { return .None }
+    }
+    .Some(n)
+}

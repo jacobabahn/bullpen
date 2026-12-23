@@ -26,6 +26,8 @@ pub struct Ready {
 /// The jobs asked for: `jobs` for the loop to hand to the thread, and the keys of those that
 /// aren't back.
 pub struct Worker {
+    /// There's a thread to draw them (a test's picture has none).
+    pub on: bool = false
     pub jobs: Vec<Job> = []
     pub pending: Vec<u64> = []
 }

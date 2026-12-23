@@ -23,12 +23,30 @@ pub shareable extern service LibC {
     fn tcgetattr(fd: i32, mut mode: std.os.SockValue) -> i32 fails { std.os.Errno } = "tcgetattr";
     fn tcsetattr(fd: i32, when: i32, mode: std.os.SockValue) -> i32 = "tcsetattr";
     fn statvfs(path: std.ffi.CStr, mut into: std.os.SockValue) -> i32 = "statvfs";
+    fn cfmakeraw(mut mode: std.os.SockValue) = "cfmakeraw";
     @target(os: "macos")
     fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, mut into: [u8]) -> i32 = "proc_pidinfo";
     /// The files built into a program: each from its package's C source (draw/fonts.c).
     fn font_len(which: u32) -> u32 = "bullpen_font_len";
     fn font_copy(which: u32, mut into: [u8]) = "bullpen_font_copy";
 }
+
+/// Keys come one at a time from the terminal at `fd`, unechoed: the mode it was in, for
+/// `restore_mode`; None when it's no terminal. What was typed already is kept
+/// (`std.sys.Tty.raw_mode` drops it).
+pub fn raw_mode(fd: i32) -> Option<std.os.SockValue> needs { bp.Sys } {
+    let was = std.os.SockValue { bytes: [0u8; 128] }
+    if (try LibC.tcgetattr(fd, mut was)) is .Err(_) { return .None }
+    let raw = was
+    LibC.cfmakeraw(mut raw)
+    if LibC.tcsetattr(fd, 0, raw) != 0 { return .None }
+    .Some(was)
+}
+
+pub fn restore_mode(fd: i32, mode: std.os.SockValue) needs { bp.Sys } { let _ = LibC.tcsetattr(fd, 0, mode) }
+
+/// End this process now, its threads as they are (`_exit`).
+pub fn exit_now(code: i32) needs { bp.Sys } { LibC.exit_now(code) }
 
 /// May this process run the file at path (`access(path, X_OK)`)?
 pub fn runnable(path: str) -> bool needs { bp.Sys } {

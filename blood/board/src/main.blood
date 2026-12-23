@@ -1,0 +1,219 @@
+/// bullpen's task board: a live list of a repo's tasks, grouped by what you do
+/// next, from which you open, accept, drop, tell or start them.
+/// It reads the repo's state directory (config.json and tasks/*.json, through
+/// bullpen-core) and redraws
+/// when anything there changes. Everything it does goes through the `bullpen`
+/// command, so the board itself never changes a task. Slow commands (accept, drop,
+/// start, resume) run in the background: the board stays usable meanwhile.
+/// When its own program is replaced (bullpen rebuilds the board when its source
+/// changes), it execs the new one in place, keeping its selection and `f`.
+/// Usage: bullpen-board --dir <repo state dir> --root <repo> --bullpen <bullpen program>
+/// With `--mission` first it's mission control instead, every repo on one screen
+/// (mission/; `bullpen mission` runs it). With `--render FILE` it writes itself as the
+/// image look draws it to FILE (a PNG) and quits.
+namespace board
+
+pub fn main() -> u8 {
+    let (program, argv) = provide { std.sys.SystemEnv } { (std.os.argv0_bytes(), std.os.args()) }
+    provide { bp.Threads } {
+        let name = if program is .Some(p) { p.into_str_lossy() } else { "" }
+        let exe: Option<str> = if name.starts_with("/") { .Some(name) } else { .None }
+        let code = if !argv.is_empty() && argv[0] == "--mission" {
+            board.mission.run.main(argv.slice(1, argv.len()), exe)
+        } else {
+            run(argv, exe)
+        }
+        code.to_u8()
+    }
+}
+
+priv fn run(argv: Vec<str>, exe: Option<str>) -> i32 needs { bp.Threads } {
+    let args = try { board.app.parse_args(argv)? } catch { e => {
+        std.sys.Stdio.eprintln("bullpen-board: $e")
+        return 2
+    } }
+    if args.render is .Some(path) { return render(args.clone(), path) }
+    let a = board.app.App.new(args, exe)
+    let c = board.crew.Crew.new()
+    let dir = a.dir.clone()
+    scope {
+        let threads: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+        // redraw when the repo's tasks or config change
+        threads.push_linear(fork { board.crew.watches(c, dir) })
+        threads.push_linear(fork { board.crew.reads(c) })
+        threads.push_linear(fork { board.crew.draws(c) })
+        let picture = board.image.Picture { worker: board.image.worker.Worker { on: true } }
+        // Rex picks a pane's icon by the program in it and doesn't know this one. A
+        // program can say what it is (OSC 7501's app): "rust" gets Rust's icon.
+        // bullpen ignores status from the board's pane, and other terminals ignore this.
+        board.tty.status("state=idle:app=rust")
+        let t = board.tty.Tty.open()
+        // Read the tasks again when their files change, and once a second in case a
+        // change was missed; frames drawn in between only move the animations. A key's
+        // frame comes first, and the tasks are read after it (what the key changed on disk
+        // is drawn in the next frame, at once): a j or k doesn't wait for every task file.
+        let stale = true
+        let read = board.clock.ms()
+        let keyed = false
+        let open = true
+        while open {
+            if !keyed && (stale || board.clock.ms() - read >= 1000) {
+                a.reload()
+                stale = false
+                read = board.clock.ms()
+                if picture.idle(c.gate) && a.replaced() is .Some(path) {
+                    let why = become(mut t, mut picture, path, a.restart_args())
+                    a.exe = .None // don't try again
+                    a.msg = board.app.failed("Couldn't reload the rebuilt board: $why")
+                }
+            }
+            let again = show(mut t, mut a, mut picture, c.gate) ?? { break }
+            for ask in std.mem.take(mut a.asks) {
+                if c.hand(.Ask { dir: "", ask: ask.clone() }) { threads.push_linear(fork { board.crew.works(c) }) }
+            }
+            if again { continue } // the list is text again: draw it now
+            if keyed { // now read the tasks again
+                keyed = false
+                continue
+            }
+            // a mark settling in redraws sooner; a key never waits for it
+            let tick = sooner(picture.tick(), a.tick())
+            // nothing waiting: draw what a j or a k would want next, looking for a key between
+            let e = c.waiting()
+            while e is .None {
+                let more = picture.ahead(mut a, t.area(), mut t.out)
+                let _ = t.flush()
+                send(c, mut picture)
+                e = if more { c.waiting() } else { c.next(tick) }
+                if !more { break }
+            }
+            // a key may have changed a task, and a file event says one did
+            if e is .Some(.Board { dir: _, msg }) && !(msg is .Parked) && !(msg is .Ready(_)) { stale = true }
+            // a burst of file events is one redraw
+            while open && e is .Some(.Board { dir: _, msg }) {
+                keyed = keyed || msg is .Key(_) || msg is .Paste(_)
+                open = handle(mut a, mut picture, c.gate, mut t, msg)
+                e = c.waiting()
+            }
+        }
+        // Let a command that's still running finish: it writes to the board as it goes.
+        while !a.running.is_empty() {
+            a.msg = board.app.info("Waiting for ${a.running[0].0} to finish…")
+            t.fit()
+            board.ui.draw(mut t.term.frame, mut a)
+            t.term.present(mut t.out)
+            let _ = t.flush()
+            if c.next(100) is .Some(.Board { dir: _, msg: .Done { id, job: _, ok: _, out: _ } }) {
+                a.running.retain(|r| r.0 != id)
+            }
+        }
+        quit(mut t, mut picture)
+        for x in move threads { std.tasks.Task.join_ok(move x) }
+    }
+    board.crew.Crew.close(move c)
+    0
+}
+
+/// Leave the terminal as it was, and end, the threads as they are.
+pub fn quit(mut t: board.tty.Tty, mut picture: board.image.Picture) needs { bp.Sys } {
+    picture.clear(mut t.out)
+    t.close()
+    board.tty.status("state=clear")
+    bp.exit_now(0)
+}
+
+/// Run the rebuilt program in this one's place. Returns only if it couldn't: why.
+pub fn become(mut t: board.tty.Tty, mut picture: board.image.Picture, path: str, args: Vec<str>) -> str needs { bp.Sys } {
+    picture.clear(mut t.out)
+    t.close()
+    let argv: Vec<str> = [path.clone()]
+    for x in args { argv.push(x.clone()) }
+    let code = bp.exec(path, argv)
+    // the reader never stopped; the images were deleted, so the next frame sends them again
+    t = board.tty.Tty.open()
+    bp.io_text(std.sys.io_of(code, path))
+}
+
+/// The sooner of these waits.
+pub fn sooner(a: Option<u64>, b: u64) -> u64 { std.num.min(a ?? b, b) }
+
+/// Hand the images to be drawn ahead to their thread.
+pub fn send(c: board.crew.Crew, mut picture: board.image.Picture) {
+    for j in std.mem.take(mut picture.worker.jobs) { let _ = c.draws.try_send(j.clone()) }
+}
+
+/// Draw a frame: the board, then its images after it, in the same write, never in the middle of
+/// one. True when it's to be drawn again at once (the list is text again); None when the terminal
+/// is gone.
+priv fn show(
+    mut t: board.tty.Tty, mut a: board.app.App, mut picture: board.image.Picture, gate: board.image.term.Gate,
+) -> Option<bool> needs { bp.Sys } {
+    a.settle()
+    a.peek()
+    a.image = picture.drawing(a)
+    t.fit()
+    board.ui.draw(mut t.term.frame, mut a)
+    t.term.present(mut t.out)
+    let again = picture.show(mut a, gate, mut t.out)
+    if t.flush() { .Some(again) } else { .None }
+}
+
+/// One message: the image look's own (the terminal's answers), else the board's.
+priv fn handle(
+    mut a: board.app.App, mut picture: board.image.Picture, gate: board.image.term.Gate, mut t: board.tty.Tty, m: board.app.Msg,
+) -> bool needs { bp.Sys } {
+    match m {
+        .Parked | .Ready(_) => pictured(mut picture, gate, mut t, m),
+        .Redraw => {
+            picture.resized()
+            return a.handle(m)
+        }
+        .Answered(said) => {
+            picture.answered(said)
+            // what was typed while the board read the answers
+            for typed in board.image.term.keys(said.rest) {
+                let went = match typed {
+                    .Key(k) => a.handle(.Key(k)),
+                    .Paste(text) => a.handle(.Paste(text.clone())),
+                }
+                if !went { return false }
+            }
+        }
+        _ => return a.handle(m),
+    }
+    true
+}
+
+/// A message for the images alone: the reader has parked for the questions, or an image drawn
+/// ahead is back.
+pub fn pictured(mut picture: board.image.Picture, gate: board.image.term.Gate, mut t: board.tty.Tty, m: board.app.Msg)
+    needs { bp.Sys }
+{
+    match m {
+        .Parked => {
+            picture.parked(mut t.out)
+            let _ = t.flush()
+            gate.asked()
+        }
+        .Ready(r) => {
+            picture.ready(r, mut t.out)
+            let _ = t.flush()
+        }
+        _ => {}
+    }
+}
+
+/// `--render FILE`: the board as the image look draws it, written to FILE.
+priv fn render(args: board.app.Args, path: str) -> i32 needs { bp.Sys } {
+    let cols = std.num.max(args.cols ?? 60, 20)
+    let theme = args.theme ?? draw.theme.Theme.dark()
+    let a = board.app.App.new(args, .None)
+    a.read()
+    try {
+        board.image.render_board(mut a, cols, theme, path)?
+        0
+    } catch { e => {
+        std.sys.Stdio.eprintln("bullpen-board: $e")
+        1
+    } }
+}

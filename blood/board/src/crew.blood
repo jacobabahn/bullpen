@@ -1,0 +1,180 @@
+/// The board's threads, and what they tell its loop. The loop owns everything that's shown and
+/// alone changes it. Its threads each run for as long as the board does and speak to it over one
+/// channel: the key reader, the watcher of the state folder, workers that run `bullpen` commands
+/// (as many as there have been commands at once), one that draws images ahead, and mission
+/// control's asking after the coordinators' panes. Quitting doesn't wait for them (`bp.exit_now`).
+namespace board.crew
+
+/// What the loop hears.
+pub enum Event {
+    /// For the board of this state folder: "" for the board itself, or for mission control's own loop
+    /// (a key, a resize, a change, the images').
+    Board { dir: str, msg: board.app.Msg }
+    /// Which coordinators' panes are alive.
+    Alive(Vec<(str, str, bp.fleet.Asked)>)
+    /// An ask of the chief's was answered.
+    Said { ask: str, yes: bool, ok: bool, out: str }
+}
+
+/// A command for a worker to run, and whose it is.
+pub enum Work {
+    Ask { dir: str, ask: board.app.Ask }
+    /// `bullpen chief yes` or `no`, run in the state folder.
+    Say { bullpen: str, state: str, answer: board.mission.Answer }
+}
+
+pub struct Crew {
+    pub events: std.sync.Channel<Event>
+    pub work: std.sync.Channel<Work>
+    pub draws: std.sync.Channel<board.image.worker.Job>
+    pub gate: board.image.term.Gate
+    /// The workers waiting for work, less the work waiting for them.
+    pub free: std.sync.Atomic<i64>
+}
+
+pub fn Crew.new() -> Crew {
+    Crew {
+        events: std.sync.Channel.unbounded()
+        work: std.sync.Channel.unbounded()
+        draws: std.sync.Channel.unbounded()
+        gate: board.image.term.Gate.new()
+        free: std.sync.Atomic.new(0i64)
+    }
+}
+
+pub fn Crew.close(move c: Crew) {
+    let Crew { events, work, draws, gate: _, free: _ } = move c
+    std.sync.Channel.release(move events)
+    std.sync.Channel.release(move work)
+    std.sync.Channel.release(move draws)
+}
+
+/// The next event within `wait` ms.
+pub fn Crew.next(c: Crew, wait: u64) -> Option<Event> { (c.events.recv_timeout(wait * 1_000_000)).ok() }
+
+/// An event that has come already.
+pub fn Crew.waiting(c: Crew) -> Option<Event> { c.events.try_recv().ok() }
+
+priv fn Crew.tell(c: Crew, move m: board.app.Msg) { let _ = c.events.try_send(.Board { dir: "", msg: m }) }
+
+/// Hand work on. True when every worker is taken: the loop is to start another (`works`).
+pub fn Crew.hand(c: Crew, move w: Work) -> bool {
+    let _ = c.work.try_send(w)
+    if c.free.fetch_sub(1, .SeqCst) > 0 { return false }
+    let _ = c.free.fetch_add(1, .SeqCst) // the new one waits too
+    true
+}
+
+/// A worker: it runs what's handed on, one at a time.
+pub fn works(c: Crew) needs { bp.Sys } {
+    while true {
+        let w = c.work.recv_timeout(FOREVER).ok() ?? { continue }
+        let e: Event = match move w {
+            .Ask { dir, ask } => .Board { dir, msg: ask.run() },
+            .Say { bullpen, state, answer } => {
+                let said = if answer.yes { "yes" } else { "no" }
+                let (ok, out) = board.app.run_bullpen(bullpen, state, ["chief", said, answer.ask.clone()])
+                .Said { ask: answer.ask, yes: answer.yes, ok, out }
+            }
+        }
+        let _ = c.events.try_send(e)
+        let _ = c.free.fetch_add(1, .SeqCst)
+    }
+}
+
+priv const FOREVER: u64 = 3_600_000_000_000
+
+/// Draw images ahead: with fonts of its own, so the loop's aren't waited for.
+pub fn draws(c: Crew) needs { bp.Sys } {
+    let fonts: Option<board.image.Loaded> = .None
+    while true {
+        let j = c.draws.recv_timeout(FOREVER).ok() ?? { continue }
+        c.tell(.Ready(board.image.worker.draw_job(j, mut fonts)))
+    }
+}
+
+/// Say when anything under the folder changes.
+pub fn watches(c: Crew, dir: str) needs { bp.Sys } {
+    let _ = try std.sys.Fs.make_dir_all(dir)
+    let cfg = watch.Config.new()
+    cfg.coalesce_ms = SETTLE
+    let w = (try watch.Watch.open(move cfg)).ok() ?? { return }
+    defer watch.Watch.close(move w)
+    if w.attach(dir) is .None { return }
+    let batch: Vec<watch.Event> = []
+    let over: Vec<watch.Overflow> = []
+    while true {
+        let n = (try w.next_batch(mut batch, 60_000)).ok() ?? { return }
+        let lost = w.take_overflow(mut over)
+        if n > 0 || lost > 0 { c.tell(.Changed) }
+        batch.clear()
+        over.clear()
+    }
+}
+
+/// How long changes are gathered before they're told (ms).
+priv const SETTLE: u64 = 5
+
+/// How often the reader looks at the window's size and the gate (ms).
+priv const LOOK: u64 = 100
+
+/// Read keys. While the image look asks the terminal something the reader stops, and reads the
+/// answers instead (image/term.blood).
+pub fn reads(c: Crew) needs { bp.Sys } {
+    let keys = board.keys.Parser.new()
+    let size = board.tty.size()
+    while true {
+        if c.gate.wanted() {
+            answers(c, mut size)
+            continue
+        }
+        if board.tty.read(LOOK) is .Some(bytes) {
+            if bytes.is_empty() { return }
+            for t in keys.read(bytes, bytes.len() == board.tty.ONCE) { c.typed(t) }
+        }
+        c.resized(mut size)
+    }
+}
+
+priv fn Crew.typed(c: Crew, t: board.keys.Typed) {
+    match t {
+        .Key(k) => c.tell(.Key(k)),
+        .Paste(text) => c.tell(.Paste(text.clone())),
+    }
+}
+
+priv fn Crew.resized(c: Crew, mut size: (u16, u16)) needs { bp.Sys } {
+    let now = board.tty.size()
+    if now != size {
+        size = now
+        c.tell(.Redraw)
+    }
+}
+
+/// Stop for the board to ask, read what the terminal answers, and go on to keys once it's all come.
+priv fn answers(c: Crew, mut size: (u16, u16)) needs { bp.Sys } {
+    c.gate.park()
+    c.tell(.Parked)
+    c.gate.written()
+    let from: board.image.term.Input = .Tty
+    let heard = board.image.term.read_answers(mut from, .Some(board.image.PROBE))
+    let late = !heard.answers.done
+    c.tell(.Answered(heard.answers))
+    if late {
+        let d = board.image.term.Drain { buf: heard.left, graphics: .Some(board.image.PROBE) }
+        while !d.done {
+            for t in d.step(mut from) { c.typed(t) }
+            c.resized(mut size)
+        }
+    }
+    c.gate.done()
+}
+
+/// Ask Rex, through `bullpen repos --json`, which coordinators' panes are alive, every `ALIVE_EVERY`.
+pub fn asks_alive(c: Crew, bullpen: str, state: str) needs { bp.Sys } {
+    while true {
+        let (ok, out) = board.app.run(bullpen, state, ["repos", "--json"])
+        if ok && board.mission.run.alive_from(out) is .Some(list) { let _ = c.events.try_send(.Alive(list)) }
+        std.sys.Clock.sleep(std.time.millis(board.mission.run.ALIVE_EVERY.to_i64()))
+    }
+}

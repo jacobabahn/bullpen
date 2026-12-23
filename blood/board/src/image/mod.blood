@@ -152,8 +152,8 @@ pub struct Picture {
     pub no_window: bool = false
     /// The list's base image on the terminal (list.blood).
     pub list: Option<board.image.list.ListImage> = .None
-    /// The images being drawn ahead by the worker's thread (worker.blood); None: it has none.
-    pub worker: Option<board.image.worker.Worker> = .None
+    /// The images being drawn ahead by the worker's thread (worker.blood).
+    pub worker: board.image.worker.Worker = board.image.worker.Worker {}
     /// The view last drawn, and the keys whose images are still to be drawn ahead for
     /// it (ahead.blood).
     pub ahead_of: Option<View> = .None
