@@ -1,0 +1,435 @@
+/// The coordinator's guide, and telling running coordinators when it changed.
+///
+/// The guide is `prompts/coordinator.md` with the sections that apply to the repo put
+/// in at its `{{sections}}` line, each from a file of its own in `prompts/coordinator/`
+/// (SECTIONS): how news arrives when it isn't typed, pull requests, auto-accept, pickup,
+/// GitHub issues, other coordinators, and the chief while one runs. So a repo's guide
+/// changes with its settings, and when a chief starts.
+///
+/// A coordinator gets its guide once, in its system prompt or by reading `bullpen guide`
+/// (`up --here`), and can't load it again. Each records the hash of the guide it was
+/// given (c["guide"]), and the text itself is kept in <state>/guides/<hash>.md: one
+/// folder for every repo. `up`, `accept` and `config` compare each running coordinator's
+/// hash, in every repo, with its repo's guide now. A coordinator whose guide is out of
+/// date gets one news line, only it: with the new section after the line when a section
+/// came or went, else with the diff (difflib's, ported) when it is short. Its hash moves on, so each change
+/// is told once. One from before hashes, or whose old text is gone, is told to read the
+/// guide again.
+namespace cmd.guide
+
+/// A longer diff is summed up by its sections instead.
+const GUIDE_DIFF_LINES: u64 = 40
+
+/// Where the guides coordinators were given are kept, by hash.
+pub fn guides() -> str needs { bp.Sys } { std.path.join(bp.paths.state(), "guides") }
+
+/// The sections a guide has only when they apply, in the guide's order: the file in
+/// `prompts/coordinator/` and its heading (`applies` says when).
+const SECTIONS: [(str, str); 8] = [
+    ("news-wake", "News by wake"),
+    ("news-monitor", "News by monitor"),
+    ("prs", "Pull requests"),
+    ("auto-accept", "Auto-accept"),
+    ("pickup", "Pickup"),
+    ("issues", "GitHub issues"),
+    ("others", "Other coordinators"),
+    ("chief", CHIEF),
+]
+
+const CHIEF: str = "The chief"
+
+pub fn guide_hash(text: str) -> str { std.enc.hex_32(std.crypto.sha256(text)) }
+
+/// The heading of the section line i is in: the nearest "#" line at or above it.
+priv fn heading(lines: [view str], i: u64) -> str {
+    let n = std.num.min(i + 1, lines.len())
+    while n > 0 {
+        n -= 1
+        let l = lines[n]
+        if l.starts_with("#") { return bp.text.strip(l[l.skip_bytes(0, { b => b == '#' })..]).to_owned() }
+    }
+    "the top"
+}
+
+/// The headings of the guide's sections that changed, in order: those around changed
+/// lines in the new guide, or in the old one for a section that's gone.
+pub fn guide_sections(old: str, new: str) -> Vec<str> {
+    let a = bp.text.splitlines(old)
+    let b = bp.text.splitlines(new)
+    let out: Vec<str> = []
+    for op in opcodes(matcher(a, b, false)) {
+        if op.tag is .Equal { continue }
+        if !b.is_empty() {
+            for j in op.j1..std.num.max(op.j2, op.j1 + 1) { add_new(mut out, heading(b, j)) }
+        }
+        // removed sections
+        for i in op.i1..op.i2 {
+            if a[i].starts_with("#") { add_new(mut out, heading(a, i)) }
+        }
+    }
+    out
+}
+
+priv fn add_new(mut out: Vec<str>, move h: str) {
+    if !out.contains(h) { out.push(h) }
+}
+
+/// What a coordinator is told of its guide: the line, and the lines after it.
+@derive(Eq)
+pub struct Told {
+    pub line: str
+    pub more: Vec<str>
+}
+
+const FOLLOW: str = "follow it from now on"
+
+/// What tells a coordinator given the guide old (None: not known)
+/// that it is now new. None when there is nothing to tell: the only change is sections
+/// that no longer apply, and following one of those does no harm.
+pub fn guide_news(old: Option<str>, new: str) -> Option<Told> {
+    let .Some(old) = old else {
+        return .Some(Told {
+            line: "Your coordinator guide may have changed since you were given it: run `bullpen guide` to read it all, and $FOLLOW.",
+            more: [],
+        })
+    }
+    if section_change(old, new) is .Some(c) { return sections_news(c) }
+    let diff = unified_diff(bp.text.splitlines(old), bp.text.splitlines(new), "guide (yours)", "guide (now)", 3)
+    let changed = guide_sections(old, new)
+    let where_: str = match changed.len() {
+        0 => "",
+        1 => " (section: ${changed[0]})",
+        _ => " (sections: ${std.text.join(changed, ", ")})",
+    }
+    if diff.len() <= GUIDE_DIFF_LINES {
+        return .Some(Told {
+            line: "Your coordinator guide changed$where_. Read the change below and $FOLLOW:",
+            more: diff,
+        })
+    }
+    .Some(Told {
+        line: "Your coordinator guide changed$where_, ${diff.len()} lines of diff: run `bullpen guide` to read it all, and $FOLLOW.",
+        more: [],
+    })
+}
+
+/// A section of a guide: its `## ` heading ("" for the text above the first) and its lines.
+@derive(Eq)
+priv struct Section {
+    heading: str
+    lines: Vec<str>
+}
+
+priv fn by_section(text: str) -> Vec<Section> {
+    let out: Vec<Section> = [Section { heading: "", lines: [] }]
+    for line in bp.text.splitlines(text) {
+        if line.starts_with("## ") {
+            out.push(Section { heading: bp.text.strip(line[3..]).to_owned(), lines: [line.to_owned()] })
+        } else {
+            let last = out.len() - 1
+            out[last].lines.push(line.to_owned())
+        }
+    }
+    out
+}
+
+/// "X" for one name, "X and Y" for two, "X, Y and Z".
+priv fn listed(names: [str]) -> str {
+    let n = names.len()
+    let out: str = ""
+    for i in 0..n {
+        if i > 0 { out.push(if i + 1 == n { " and " } else { ", " }) }
+        out.push(names[i])
+    }
+    out
+}
+
+/// The headings that went and the sections that came.
+priv struct Change {
+    gone: Vec<str>
+    came: Vec<Section>
+}
+
+priv fn has_heading(list: [Section], h: str) -> bool { list.any { s => s.heading == h } }
+
+/// What changed when the guides differ only in
+/// whole sections of SECTIONS (a setting changed: a section applies now, or no longer
+/// does). None when they are the same, or anything else changed too: a section a merge
+/// added to the guide or took out of it is a change like any other, told by diff.
+priv fn section_change(old: str, new: str) -> Option<Change> {
+    let a = by_section(old)
+    let b = by_section(new)
+    let gone = a.filter { s => !has_heading(b, s.heading) }
+    let came = b.filter { s => !has_heading(a, s.heading) }
+    let settings_only = gone.all({ s => by_setting(s.heading) }) && came.all({ s => by_setting(s.heading) })
+    if (gone.is_empty() && came.is_empty()) || !settings_only { return .None }
+    if a.filter({ s => !gone.contains(s) }) != b.filter({ s => !came.contains(s) }) { return .None }
+    .Some(Change { gone: headings(gone), came })
+}
+
+priv fn headings(list: [Section]) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(list.len())
+    for s in list { out.push(s.heading.clone()) }
+    out
+}
+
+priv fn by_setting(h: str) -> bool {
+    for s in SECTIONS { if s.1 == h { return true } }
+    false
+}
+
+/// The news of sections that came (with those that went): the line, and the new
+/// sections after it, as they are. None when sections only went.
+priv fn sections_news(c: Change) -> Option<Told> {
+    if c.came.is_empty() { return .None }
+    let gone: str = match c.gone.len() {
+        0 => "",
+        1 => ", and its section ${listed(c.gone)} no longer applies",
+        _ => ", and its sections ${listed(c.gone)} no longer apply",
+    }
+    let one = c.came.len() == 1
+    let why = if c.came.all({ s => s.heading == CHIEF }) { "now that the chief runs" } else { "with this repo's settings" }
+    let has = if one { "section" } else { "sections" }
+    let read = if one { "it" } else { "them" }
+    let line = "Your coordinator guide changed $why: it has the $has ${listed(headings(c.came))} now$gone. Read $read below and $FOLLOW:"
+    let more: Vec<str> = []
+    for s in c.came {
+        for l in s.lines { more.push(l.clone()) }
+    }
+    while !more.is_empty() && more[more.len() - 1].is_empty() { more.truncate(more.len() - 1) }
+    .Some(Told { line, more })
+}
+
+/// Record that coordinator c has this guide: its hash, and the text, for the diff when it changes.
+pub fn give_guide(mut c: Vec<bp.json.Field>, text: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("guide.give_guide") }
+
+/// The guide text with hash h, if it was kept (a file that isn't UTF-8 is an error).
+pub fn old_guide(h: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } { bp.todo("guide.old_guide") }
+
+/// A section's lines as a guide has them (`prompts/coordinator/<name>.md`), for a
+/// message that carries it.
+pub fn section_lines(repo: bp.repo.Repo, name: str) -> Vec<str> needs { bp.Sys } fails { bp.Fail } { bp.todo("guide.section_lines") }
+
+/// `config --news` told these coordinators of the switch itself, with the section for
+/// the new way: each whose guide differs from the repo's now only in its "News by"
+/// sections has the guide as it is now, with no news of it.
+pub fn told_by_switch(mut repo: bp.repo.Repo, cids: [str]) needs { bp.Sys } fails { bp.Fail } { bp.todo("guide.told_by_switch") }
+
+/// The same, for `config`: nothing is printed (its --json is all it prints).
+pub fn tell_guide_changes_quietly(mut repo: bp.repo.Repo) needs { bp.Sys } { bp.todo("guide.tell_guide_changes_quietly") }
+
+/// `config --global` changed what every repo falls back on: tell the coordinators of
+/// each repo whose guide that changed. Never fails the command.
+pub fn tell_guide_changes_everywhere() needs { bp.Sys } { bp.todo("guide.tell_guide_changes_everywhere") }
+
+pub fn cmd_guide(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("guide.cmd_guide") }
+
+// difflib: SequenceMatcher and unified_diff, as Python's
+
+@derive(Copy, Eq)
+priv enum Tag {
+    Equal
+    Replace
+    Delete
+    Insert
+}
+
+/// How to turn a[i1..i2] into b[j1..j2].
+@derive(Copy, Eq)
+priv struct Op {
+    tag: Tag
+    i1: u64
+    i2: u64
+    j1: u64
+    j2: u64
+}
+
+/// a[i..i + size] == b[j..j + size].
+@derive(Copy, Eq, Ord)
+priv struct Match {
+    i: u64
+    j: u64
+    size: u64
+}
+
+/// difflib.SequenceMatcher(None, a, b, autojunk) over lines, each its number (equal lines
+/// have one): no junk, and with autojunk, b's popular lines (in 1% of a b of 200 or more)
+/// start no match.
+priv struct Matcher {
+    a: Vec<u64>
+    b: Vec<u64>
+    /// Where b has each line, by the line's number.
+    b2j: Vec<Vec<u64>>
+}
+
+priv fn numbered(lines: [view str], mut ids: Map<str, u64>) -> Vec<u64> {
+    let out: Vec<u64> = Vec.with_capacity(lines.len())
+    for l in lines {
+        let next = ids.len()
+        let id = ids.lookup_str(l) ?? next
+        if id == next { ids.insert(l.to_owned(), id) }
+        out.push(id)
+    }
+    out
+}
+
+priv fn matcher(a: [view str], b: [view str], autojunk: bool) -> Matcher {
+    let ids: Map<str, u64> = Map.new()
+    let a = numbered(a, mut ids)
+    let b = numbered(b, mut ids)
+    let b2j: Vec<Vec<u64>> = Vec.with_capacity(ids.len())
+    for _ in 0..ids.len() { b2j.push([]) }
+    for j in 0..b.len() { b2j[b[j]].push(j) }
+    if autojunk && b.len() >= 200 {
+        let most = b.len() / 100 + 1
+        for js in mut b2j {
+            if js.len() > most { js.clear() }
+        }
+    }
+    Matcher { a, b, b2j }
+}
+
+/// find_longest_match: the longest match in a[alo..ahi] and b[blo..bhi], earliest in a,
+/// then in b, extended over popular lines.
+priv fn longest(m: Matcher, alo: u64, ahi: u64, blo: u64, bhi: u64) -> Match {
+    let best = Match { i: alo, j: blo, size: 0 }
+    // at j - blo + 1: how long the match ending at b's j and a's line before is
+    let before: Vec<u64> = Vec.filled(bhi - blo + 1, 0)
+    let now: Vec<u64> = Vec.filled(bhi - blo + 1, 0)
+    for i in alo..ahi {
+        for j in m.b2j[m.a[i]] {
+            if j < blo { continue }
+            if j >= bhi { break }
+            let k = before[j - blo] + 1
+            now[j - blo + 1] = k
+            if k > best.size { best = Match { i: i + 1 - k, j: j + 1 - k, size: k } }
+        }
+        if i > alo {
+            for j in m.b2j[m.a[i - 1]] {
+                if j >= blo && j < bhi { before[j - blo + 1] = 0 }
+            }
+        }
+        std.mem.swap(mut before, mut now)
+    }
+    while best.i > alo && best.j > blo && m.a[best.i - 1] == m.b[best.j - 1] {
+        best = Match { i: best.i - 1, j: best.j - 1, size: best.size + 1 }
+    }
+    while best.i + best.size < ahi && best.j + best.size < bhi && m.a[best.i + best.size] == m.b[best.j + best.size] {
+        best.size += 1
+    }
+    best
+}
+
+/// get_matching_blocks: the matches in order, adjacent ones joined, then (len a, len b, 0).
+priv fn matching_blocks(m: Matcher) -> Vec<Match> {
+    let queue: Vec<(u64, u64, u64, u64)> = [(0, m.a.len(), 0, m.b.len())]
+    let blocks: Vec<Match> = []
+    while queue.try_pop() is .Some(q) {
+        let (alo, ahi, blo, bhi) = q
+        let x = longest(m, alo, ahi, blo, bhi)
+        if x.size == 0 { continue }
+        blocks.push(x)
+        if alo < x.i && blo < x.j { queue.push((alo, x.i, blo, x.j)) }
+        if x.i + x.size < ahi && x.j + x.size < bhi { queue.push((x.i + x.size, ahi, x.j + x.size, bhi)) }
+    }
+    blocks.sort()
+    let out: Vec<Match> = []
+    let run = Match { i: 0, j: 0, size: 0 }
+    for x in blocks {
+        if run.i + run.size == x.i && run.j + run.size == x.j {
+            run.size += x.size
+        } else {
+            if run.size > 0 { out.push(run) }
+            run = x
+        }
+    }
+    if run.size > 0 { out.push(run) }
+    out.push(Match { i: m.a.len(), j: m.b.len(), size: 0 })
+    out
+}
+
+/// get_opcodes: how to turn a into b.
+priv fn opcodes(m: Matcher) -> Vec<Op> {
+    let i: u64 = 0
+    let j: u64 = 0
+    let out: Vec<Op> = []
+    for x in matching_blocks(m) {
+        if i < x.i || j < x.j {
+            let tag: Tag = if i == x.i { .Insert } else if j == x.j { .Delete } else { .Replace }
+            out.push(Op { tag, i1: i, i2: x.i, j1: j, j2: x.j })
+        }
+        i = x.i + x.size
+        j = x.j + x.size
+        if x.size > 0 { out.push(Op { tag: .Equal, i1: x.i, i2: i, j1: x.j, j2: j }) }
+    }
+    out
+}
+
+/// get_grouped_opcodes(n): the changes in hunks, with up to n lines around each.
+priv fn grouped_opcodes(m: Matcher, n: u64) -> Vec<Vec<Op>> {
+    let codes = opcodes(m)
+    if codes.is_empty() { codes.push(Op { tag: .Equal, i1: 0, i2: 1, j1: 0, j2: 1 }) }
+    if codes[0].tag is .Equal {
+        codes[0].i1 = std.num.max(codes[0].i1, less(codes[0].i2, n))
+        codes[0].j1 = std.num.max(codes[0].j1, less(codes[0].j2, n))
+    }
+    let last = codes.len() - 1
+    if codes[last].tag is .Equal {
+        codes[last].i2 = std.num.min(codes[last].i2, codes[last].i1 + n)
+        codes[last].j2 = std.num.min(codes[last].j2, codes[last].j1 + n)
+    }
+    let groups: Vec<Vec<Op>> = []
+    let group: Vec<Op> = []
+    for code in codes {
+        let c: Op = code
+        if c.tag is .Equal && c.i2 - c.i1 > 2 * n {
+            group.push(Op { i2: std.num.min(c.i2, c.i1 + n), j2: std.num.min(c.j2, c.j1 + n), ..c })
+            groups.push(std.mem.replace(mut group, []))
+            c.i1 = std.num.max(c.i1, less(c.i2, n))
+            c.j1 = std.num.max(c.j1, less(c.j2, n))
+        }
+        group.push(c)
+    }
+    if !group.is_empty() && !(group.len() == 1 && group[0].tag is .Equal) { groups.push(move group) }
+    groups
+}
+
+/// a - b, or 0 when b is more.
+priv fn less(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
+
+/// A hunk's range in a unified diff: "start,length", "start" for one line, and the
+/// line before for none.
+priv fn unified_range(start: u64, stop: u64) -> str {
+    match stop - start {
+        1 => "${start + 1}",
+        0 => "$start,0",
+        n => "${start + 1},$n",
+    }
+}
+
+/// difflib.unified_diff(a, b, from, to, n=n, lineterm=""), as its lines.
+pub fn unified_diff(a: [view str], b: [view str], from: str, to: str, n: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for group in grouped_opcodes(matcher(a, b, true), n) {
+        if out.is_empty() {
+            out.push("--- $from")
+            out.push("+++ $to")
+        }
+        let first = group[0]
+        let last = group[group.len() - 1]
+        out.push("@@ -${unified_range(first.i1, last.i2)} +${unified_range(first.j1, last.j2)} @@")
+        for op in group {
+            if op.tag is .Equal {
+                for l in a[op.i1..op.i2] { out.push(" $l") }
+                continue
+            }
+            if op.tag is .Replace | .Delete {
+                for l in a[op.i1..op.i2] { out.push("-$l") }
+            }
+            if op.tag is .Replace | .Insert {
+                for l in b[op.j1..op.j2] { out.push("+$l") }
+            }
+        }
+    }
+    out
+}

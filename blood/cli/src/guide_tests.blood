@@ -1,0 +1,311 @@
+namespace cmd.guide
+
+priv fn op(tag: Tag, i1: u64, i2: u64, j1: u64, j2: u64) -> Op { Op { tag, i1, i2, j1, j2 } }
+
+/// Each character as a line.
+priv fn chars(s: view str) -> Vec<view str> {
+    let out: Vec<view str> = []
+    for i in 0..s.len() {
+        let c: view str = s[i..i + 1]
+        out.push(c)
+    }
+    out
+}
+
+/// "l0" to "l{n - 1}", a line each.
+priv fn numbered_lines(n: u64) -> str {
+    let out: Vec<str> = []
+    for i in 0..n { out.push("l$i") }
+    std.text.join(out, "\n")
+}
+
+test "difflib's: insert" {
+    let old: str = "a\nb\nc"
+    let new: str = "a\nb\nx\nc"
+    let a = bp.rs.lines(old)
+    let b = bp.rs.lines(new)
+    let ops: Vec<Op> = [
+        op(.Equal, 0, 2, 0, 2), op(.Insert, 2, 2, 2, 3), op(.Equal, 2, 3, 3, 4),
+    ]
+    assert opcodes(matcher(a, b, false)) == ops
+    let diff: Vec<str> = [
+        "--- guide (yours)", "+++ guide (now)", "@@ -1,3 +1,4 @@", " a", " b", "+x", " c",
+    ]
+    assert unified_diff(a, b, "guide (yours)", "guide (now)", 3) == diff
+}
+
+test "difflib's: delete" {
+    let old: str = "a\nb\nc\nd"
+    let new: str = "a\nd"
+    let a = bp.rs.lines(old)
+    let b = bp.rs.lines(new)
+    let ops: Vec<Op> = [
+        op(.Equal, 0, 1, 0, 1), op(.Delete, 1, 3, 1, 1), op(.Equal, 3, 4, 1, 2),
+    ]
+    assert opcodes(matcher(a, b, false)) == ops
+    let diff: Vec<str> = [
+        "--- guide (yours)", "+++ guide (now)", "@@ -1,4 +1,2 @@", " a", "-b", "-c", " d",
+    ]
+    assert unified_diff(a, b, "guide (yours)", "guide (now)", 3) == diff
+}
+
+test "difflib's: replace" {
+    let old: str = "a\nb\nc\nd\ne"
+    let new: str = "a\nB\nC\nd\ne"
+    let a = bp.rs.lines(old)
+    let b = bp.rs.lines(new)
+    let ops: Vec<Op> = [
+        op(.Equal, 0, 1, 0, 1), op(.Replace, 1, 3, 1, 3), op(.Equal, 3, 5, 3, 5),
+    ]
+    assert opcodes(matcher(a, b, false)) == ops
+    let diff: Vec<str> = [
+        "--- guide (yours)", "+++ guide (now)", "@@ -1,5 +1,5 @@", " a", "-b", "-c", "+B", "+C", " d", " e",
+    ]
+    assert unified_diff(a, b, "guide (yours)", "guide (now)", 3) == diff
+}
+
+test "difflib's: repeated" {
+    let old: str = "x\ny\nx\ny\nx"
+    let new: str = "y\nx\ny\nx\ny\nz"
+    let a = bp.rs.lines(old)
+    let b = bp.rs.lines(new)
+    let ops: Vec<Op> = [
+        op(.Insert, 0, 0, 0, 1), op(.Equal, 0, 4, 1, 5), op(.Replace, 4, 5, 5, 6),
+    ]
+    assert opcodes(matcher(a, b, false)) == ops
+    let diff: Vec<str> = [
+        "--- guide (yours)", "+++ guide (now)", "@@ -1,5 +1,6 @@", "+y", " x", " y", " x", " y", "-x", "+z",
+    ]
+    assert unified_diff(a, b, "guide (yours)", "guide (now)", 3) == diff
+}
+
+test "difflib's: empty_old" {
+    let old: str = ""
+    let new: str = "one\ntwo"
+    let a = bp.rs.lines(old)
+    let b = bp.rs.lines(new)
+    let ops: Vec<Op> = [
+        op(.Insert, 0, 0, 0, 2),
+    ]
+    assert opcodes(matcher(a, b, false)) == ops
+    let diff: Vec<str> = [
+        "--- guide (yours)", "+++ guide (now)", "@@ -0,0 +1,2 @@", "+one", "+two",
+    ]
+    assert unified_diff(a, b, "guide (yours)", "guide (now)", 3) == diff
+}
+
+test "difflib's: empty_new" {
+    let old: str = "one\ntwo"
+    let new: str = ""
+    let a = bp.rs.lines(old)
+    let b = bp.rs.lines(new)
+    let ops: Vec<Op> = [
+        op(.Delete, 0, 2, 0, 0),
+    ]
+    assert opcodes(matcher(a, b, false)) == ops
+    let diff: Vec<str> = [
+        "--- guide (yours)", "+++ guide (now)", "@@ -1,2 +0,0 @@", "-one", "-two",
+    ]
+    assert unified_diff(a, b, "guide (yours)", "guide (now)", 3) == diff
+}
+
+test "difflib's: both_empty" {
+    let old: str = ""
+    let new: str = ""
+    let a = bp.rs.lines(old)
+    let b = bp.rs.lines(new)
+    let ops: Vec<Op> = []
+    assert opcodes(matcher(a, b, false)) == ops
+    let diff: Vec<str> = []
+    assert unified_diff(a, b, "guide (yours)", "guide (now)", 3) == diff
+}
+
+test "difflib's: same" {
+    let old: str = "a\nb"
+    let new: str = "a\nb"
+    let a = bp.rs.lines(old)
+    let b = bp.rs.lines(new)
+    let ops: Vec<Op> = [
+        op(.Equal, 0, 2, 0, 2),
+    ]
+    assert opcodes(matcher(a, b, false)) == ops
+    let diff: Vec<str> = []
+    assert unified_diff(a, b, "guide (yours)", "guide (now)", 3) == diff
+}
+
+test "difflib's: one_line_each" {
+    let old: str = "a"
+    let new: str = "b"
+    let a = bp.rs.lines(old)
+    let b = bp.rs.lines(new)
+    let ops: Vec<Op> = [
+        op(.Replace, 0, 1, 0, 1),
+    ]
+    assert opcodes(matcher(a, b, false)) == ops
+    let diff: Vec<str> = [
+        "--- guide (yours)", "+++ guide (now)", "@@ -1 +1 @@", "-a", "+b",
+    ]
+    assert unified_diff(a, b, "guide (yours)", "guide (now)", 3) == diff
+}
+
+test "difflib's: delete_at_end" {
+    let old: str = "a\nb\nc\nd\ne\nf\ng"
+    let new: str = "a\nb\nc\nd\ne"
+    let a = bp.rs.lines(old)
+    let b = bp.rs.lines(new)
+    let ops: Vec<Op> = [
+        op(.Equal, 0, 5, 0, 5), op(.Delete, 5, 7, 5, 5),
+    ]
+    assert opcodes(matcher(a, b, false)) == ops
+    let diff: Vec<str> = [
+        "--- guide (yours)", "+++ guide (now)", "@@ -3,5 +3,3 @@", " c", " d", " e", "-f", "-g",
+    ]
+    assert unified_diff(a, b, "guide (yours)", "guide (now)", 3) == diff
+}
+
+test "difflib's: several_hunks" {
+    let old: str = numbered_lines(40)
+    let new: str = numbered_lines(40).replace("l2\n", "L2\n").replace("\nl20\n", "\nL20\n").replace("l30\n", "").replace("l37\n", "L37\n")
+    let a = bp.rs.lines(old)
+    let b = bp.rs.lines(new)
+    let ops: Vec<Op> = [
+        op(.Equal, 0, 2, 0, 2), op(.Replace, 2, 3, 2, 3), op(.Equal, 3, 20, 3, 20), op(.Replace, 20, 21, 20, 21),
+        op(.Equal, 21, 30, 21, 30), op(.Delete, 30, 31, 30, 30), op(.Equal, 31, 37, 30, 36), op(.Replace, 37, 38, 36, 37),
+        op(.Equal, 38, 40, 37, 39),
+    ]
+    assert opcodes(matcher(a, b, false)) == ops
+    let diff: Vec<str> = [
+        "--- guide (yours)", "+++ guide (now)", "@@ -1,6 +1,6 @@", " l0", " l1", "-l2", "+L2", " l3", " l4", " l5",
+        "@@ -18,7 +18,7 @@", " l17", " l18", " l19", "-l20", "+L20", " l21", " l22", " l23", "@@ -28,13 +28,12 @@",
+        " l27", " l28", " l29", "-l30", " l31", " l32", " l33", " l34", " l35", " l36", "-l37", "+L37", " l38",
+        " l39",
+    ]
+    assert unified_diff(a, b, "guide (yours)", "guide (now)", 3) == diff
+}
+
+test "difflib's: near_hunks" {
+    let old: str = numbered_lines(20)
+    let new: str = numbered_lines(20).replace("l5\n", "L5\n").replace("l11\n", "L11\n")
+    let a = bp.rs.lines(old)
+    let b = bp.rs.lines(new)
+    let ops: Vec<Op> = [
+        op(.Equal, 0, 5, 0, 5), op(.Replace, 5, 6, 5, 6), op(.Equal, 6, 11, 6, 11), op(.Replace, 11, 12, 11, 12),
+        op(.Equal, 12, 20, 12, 20),
+    ]
+    assert opcodes(matcher(a, b, false)) == ops
+    let diff: Vec<str> = [
+        "--- guide (yours)", "+++ guide (now)", "@@ -3,13 +3,13 @@", " l2", " l3", " l4", "-l5", "+L5", " l6", " l7",
+        " l8", " l9", " l10", "-l11", "+L11", " l12", " l13", " l14",
+    ]
+    assert unified_diff(a, b, "guide (yours)", "guide (now)", 3) == diff
+}
+
+test "popular lines start no match in a long new file: popular 0" {
+    let old: str = "...xHx..X.Z.6MK...x.96IQE..xYD5xDH.x3..Rx6.xRPxxFYx.x.WM.xx..XL..Z....2.U.40Rx7H.x.X.9x0HKHZV.WJx..0.P.xxIxP.YIYR6.Tx.x.U.Ix.xC...7..x..x.x..xxxD8...x3x..x.MMxSBB.x8.UTx..3V...U.7x..M7xK1.x...x.V3xA...2x2DKxP44HY.OxOC.C."
+    let new: str = "...xHx..X.Z.6MK...x.96IQE..xYD5xDH.x3..Rx6.xRPxxFYx.x.WM.xx..XL..Z....2.U.40Rx7H.x.X.9x0HKHZV.WJx..0.P.xxIxP.YIYR6.Tx.x.U.Ix.xC...7..x..x.x..xxD8...x3x..x.MMxSBB.x8.UTx..3V...U.7x..M7xK1.x...x.V3xA...2x2DKxP44HY.OxOC.C."
+    let a = chars(old)
+    let b = chars(new)
+    let ops: Vec<Op> = [
+        op(.Equal, 0, 141, 0, 141), op(.Delete, 141, 142, 141, 141), op(.Equal, 142, 220, 141, 219),
+    ]
+    assert opcodes(matcher(a, b, true)) == ops
+    assert opcodes(matcher(a, b, false)) != ops
+    let diff: Vec<str> = [
+        "--- guide (yours)", "+++ guide (now)", "@@ -139,7 +139,6 @@", " x", " .", " .", "-x", " x", " x", " D",
+    ]
+    assert unified_diff(a, b, "guide (yours)", "guide (now)", 3) == diff
+}
+
+test "popular lines start no match in a long new file: popular 1" {
+    let old: str = "..GxxxYA..x8.Sxx.3xNHF.FG..x.A.xN.NFDBI1D.x.B..4U.x..V.F...x.xx..7FN.1LKSP..JETx...6R2..xx3...V.EKTL..xx..IWx.Q.K.B.YP4.x.......1......Y..xN..I.GxE..x64C.IJ.XLBx.S.TMZ...x.N....xXPA.4x....I..x0xJR0.GS.0.6.xx7"
+    let new: str = "..GxxxYA..x8.Sxx.3xNHF.FG..x.A.xN.NFDBI1D.x.B..4U.x..V.F...x.xx.7FN.1LKSP..JETx...6R2..xx3...V.EKTL..xx..IWx.Q..K.B.YP4.x.......1......Y..xN..I.GxE..x64C.IJ.XLBx.S.TMZ...x.N....xXPA.4x....I..x0xJR0.GS.0.6.xx7"
+    let a = chars(old)
+    let b = chars(new)
+    let ops: Vec<Op> = [
+        op(.Equal, 0, 63, 0, 63), op(.Delete, 63, 64, 63, 63), op(.Equal, 64, 112, 63, 111), op(.Insert, 112, 112, 111, 112),
+        op(.Equal, 112, 208, 112, 208),
+    ]
+    assert opcodes(matcher(a, b, true)) == ops
+    assert opcodes(matcher(a, b, false)) != ops
+    let diff: Vec<str> = [
+        "--- guide (yours)", "+++ guide (now)", "@@ -61,7 +61,6 @@", " .", " x", " x", "-.", " .", " 7", " F",
+        "@@ -110,6 +109,7 @@", " .", " Q", " .", "+.", " K", " .", " B",
+    ]
+    assert unified_diff(a, b, "guide (yours)", "guide (now)", 3) == diff
+}
+
+test "unified ranges" {
+    assert unified_range(0, 0) == "0,0"
+    assert unified_range(4, 4) == "4,0"
+    assert unified_range(4, 5) == "5"
+    assert unified_range(4, 7) == "5,3"
+}
+
+const G: str = "intro\n# Setup\nline a\nline b\n## News\nnews 1\nnews 2\n### Review  \nrev 1\nrev 2\n"
+
+priv fn sections_are(old: str, new: str, want: [str]) -> bool { guide_sections(old, new).view_of() == want }
+
+test "guide_sections names those around changes and those gone" {
+    assert sections_are(G, G.replace("intro", "intro 2"), ["the top"])
+    assert sections_are(G, G.replace("news 2", "news two\nnews three"), ["News"])
+    assert sections_are(G, G.replace("## News\nnews 1\nnews 2\n", ""), ["Review", "News"])
+    assert sections_are(G, "${G}rev 3\n", ["Review"])
+    assert sections_are(G, G.replace("rev 2\n", ""), ["Review"])
+    assert sections_are(G, "", ["Setup", "News", "Review"])
+    assert sections_are("", G, ["the top", "Setup", "News", "Review"])
+    assert sections_are(G, G.replace("line a", "LINE A").replace("rev 1", "REV 1"), ["Setup", "Review"])
+    assert sections_are(G, G, [])
+}
+
+priv fn told(old: Option<str>, new: str) -> Told { guide_news(old, new) ?? Told { line: "nothing", more: [] } }
+
+test "guide_news: short, long and unknown" {
+    let t = told(.Some(G), G.replace("news 2", "news two\nnews three"))
+    assert t.line == "Your coordinator guide changed (section: News). Read the change below and follow it from now on:"
+    let want: Vec<str> = [
+        "--- guide (yours)", "+++ guide (now)", "@@ -4,7 +4,8 @@", " line b", " ## News", " news 1", "-news 2",
+        "+news two", "+news three", " ### Review  ", " rev 1", " rev 2",
+    ]
+    assert t.more == want
+    let many: Vec<str> = []
+    for i in 0..40 { many.push("$i") }
+    let t = told(.Some(G), G.replace("news 1", std.text.join(many, "\n")))
+    assert t.line == "Your coordinator guide changed (section: News), 50 lines of diff: run `bullpen guide` to read it all, and follow it from now on."
+    assert t.more.is_empty()
+    let t = told(.None, G)
+    assert t.line == "Your coordinator guide may have changed since you were given it: run `bullpen guide` to read it all, and follow it from now on."
+    assert t.more.is_empty()
+}
+
+/// A guide with sections that come and go with a repo's settings.
+const S: str = "intro\n\n## News\nnews 1\n\n## Auto-accept\nauto 1\nauto 2\n\n## Pickup\npick 1\n\n## Reporting\nrep 1\n"
+
+test "a section that came is told whole and one that only went is not" {
+    let no_auto = S.replace("## Auto-accept\nauto 1\nauto 2\n\n", "")
+    let no_pickup = S.replace("## Pickup\npick 1\n\n", "")
+    let neither = no_auto.replace("## Pickup\npick 1\n\n", "")
+    let auto: Vec<str> = ["## Auto-accept", "auto 1", "auto 2"]
+    let both: Vec<str> = ["## Auto-accept", "auto 1", "auto 2", "", "## Pickup", "pick 1"]
+    let t = told(.Some(no_auto.clone()), S)
+    assert t.line == "Your coordinator guide changed with this repo's settings: it has the section Auto-accept now. Read it below and follow it from now on:"
+    assert t.more == auto
+    let t = told(.Some(neither.clone()), S)
+    assert t.line == "Your coordinator guide changed with this repo's settings: it has the sections Auto-accept and Pickup now. Read them below and follow it from now on:"
+    assert t.more == both
+    let t = told(.Some(no_auto.clone()), no_pickup)
+    assert t.line == "Your coordinator guide changed with this repo's settings: it has the section Auto-accept now, and its section Pickup no longer applies. Read it below and follow it from now on:"
+    assert t.more == auto
+    // only went: following it does no harm
+    assert guide_news(.Some(S), no_auto) == .None
+    assert guide_news(.Some(S), neither) == .None
+    // a section no setting brings (a merge added it, or took it out): the diff, as for any change
+    let merged = S.replace("## Reporting\n", "## Tours\ntour 1\n\n## Reporting\n")
+    for t in [told(.Some(S), merged), told(.Some(merged.clone()), S)] {
+        assert t.line.starts_with("Your coordinator guide changed (section") && t.line.contains("Tours")
+        assert !t.line.contains("settings")
+        assert t.more[0] == "--- guide (yours)" && t.more[1] == "+++ guide (now)"
+    }
+    // anything else changed too: the diff, as for any change
+    let t = told(.Some(no_auto.clone()), S.replace("rep 1", "rep one"))
+    assert t.line == "Your coordinator guide changed (sections: Auto-accept, Reporting). Read the change below and follow it from now on:"
+}

@@ -1,0 +1,12 @@
+/// `tour-comment` (tours.py's cmd_tour_comment): the person's draft comments on a
+/// tour's steps, added, listed or removed. `tour --send` (stepper/) sends them to the
+/// worker.
+namespace cmd.tours.comments
+
+/// The task's draft comments: {"next": the next one's number, "comments": [...]}.
+pub fn read_comments(repo: bp.repo.Repo, t: [bp.json.Field]) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } { bp.todo("tours.comments.read_comments") }
+
+pub fn cmd_tour_comment(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("tours.comments.cmd_tour_comment") }
+
+/// Add a draft comment on step N of the task's tour; returns its number.
+pub fn add_comment(repo: bp.repo.Repo, t: [bp.json.Field], step: i64, text: str) -> i64 needs { bp.Sys } fails { bp.Fail } { bp.todo("tours.comments.add_comment") }

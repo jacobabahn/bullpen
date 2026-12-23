@@ -1,0 +1,25 @@
+/// `tour` (stepper.py and tours.py's command half): a tour of a task's change. On a
+/// terminal a written tour opens in the stepper; off one (an agent, --path) its path is
+/// printed; with none, the tour agent (`_tour`, tours/write.rs) starts writing one, in
+/// the background or waited for with `--wait`. `--show`/`--step` print it for the board,
+/// `--send` sends the person's draft comments back to the worker (`send_comments`).
+///
+/// The board's g runs `tour <ID> --pane` (`open_stepper`): with a current tour (or a stale one, once the
+/// person chose it), it opens the stepper in a large floating pane in the middle of the
+/// window, the way the jump picker opens; with none, it starts the agent and the stepper
+/// opens once the tour is written. The stepper (`tour <ID> --view`, view.rs) shows one
+/// step at a time: its title and note, the person's comments on it, then its hunks from
+/// git (in delta when installed). After the last step comes a summary of the comments,
+/// from which they're sent back or the task accepted. Where the person was is kept with
+/// the drafts, so opening the tour again resumes there.
+namespace cmd.stepper
+
+pub fn cmd_tour(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("stepper.cmd_tour") }
+
+/// The stepper in a floating pane over the window of from_block (else of the task's
+/// board or coordinator), focused. One per task: an old one closes.
+pub fn open_stepper(repo: bp.repo.Repo, t: [bp.json.Field], session: str, from_block: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("stepper.open_stepper") }
+
+/// Send the person's draft comments to the worker, as a findings-style file: the task
+/// goes back to working, and its next ready gets a review of them. Returns what to say.
+pub fn send_comments(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("stepper.send_comments") }
