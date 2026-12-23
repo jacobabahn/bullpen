@@ -25,6 +25,10 @@ python3 bench/bench.py --show bench/results/NAME.json      # its tables
   first frame, a key's frame and its bytes, idle CPU, memory; text and image looks); **bullpen
   web** (ready, a request, an event, idle CPU, memory).
 
+- **A key** is timed to the last write that shows. The first baseline, `rust-69df29e.json`, timed it to
+  the last write of any kind, and Rust's board ends a key in text with 25 bytes that show nothing,
+  20 ms on with 1000 tasks: its text keys (1.7 ms and 21.9 ms) are really 0.8 ms and 1.1 ms.
+
 Rust against itself (100 runs) says what a difference has to be to mean anything: the command
 line's medians are within 4% of each other, and most of the board's and web's within 10%. Three are
 noisier: a key in the small image look (up to 21%), its first byte (14%) and web's requests a
@@ -41,7 +45,7 @@ second (13%).
 | `repos --json`, 9 repositories | | 35.1 ms |
 | `add` | 12.0 ms | |
 | board, first frame, text | 7.1 ms | 80 ms |
-| board, a key, text | 1.7 ms | 21.9 ms |
+| board, a key, text | 0.8 ms | 1.1 ms |
 | board, a key, image | 12.4 ms | 23.4 ms |
 | board, memory, text | 7.1 MB | 31.1 MB |
 | web, ready | 9.8 ms | 62 ms |
@@ -58,6 +62,84 @@ Every case, with its spread, is in `bench/results/rust-69df29e.json`. Besides:
 | build after an edit in `cli`, release | 14.0 s |
 | test suite | 1578 tests in 51 s, all passing (`GIT_EDITOR=false` in the shell fails 2) |
 
-## After: Blood
+## After: Blood at 927bf971
 
-Not measured yet: the port isn't whole.
+Both measured side by side, 100 runs of each command, on a quiet machine (load 1.4 at the start, 0.7 at
+the end), from copies of the programs. Every command's output and every pixel was the same. Below 1×,
+Blood is less; for requests a second more is better. The spreads are in
+`bench/results/rust-69df29e-blood-927bf971.json`.
+
+| command line | Rust | Blood | Blood ÷ Rust |
+|---|---|---|---|
+| start-up (_nop) | 2.49 ms | 2.15 ms | 0.86× |
+| --help | 2.06 ms | 1.81 ms | 0.88× |
+| ls | 4.20 ms | 3.40 ms | 0.81× |
+| ls --all | 4.36 ms | 3.48 ms | 0.80× |
+| show BP-5 | 9.00 ms | 8.33 ms | 0.93× |
+| config | 4.39 ms | 3.45 ms | 0.79× |
+| news | 3.56 ms | 3.26 ms | 0.91× |
+| diff --stat | 12.0 ms | 11.7 ms | 0.97× |
+| check | 11.6 ms | 10.6 ms | 0.91× |
+| guide | 5.31 ms | 4.76 ms | 0.90× |
+| ls, 1000 tasks | 23.0 ms | 12.3 ms | 0.54× |
+| ls --all --json, 1000 tasks | 21.0 ms | 12.6 ms | 0.60× |
+| repos --json, 9 repos | 35.2 ms | 19.8 ms | 0.56× |
+| stats, 1000 tasks | 27.0 ms | 16.9 ms | 0.62× |
+| note (writes) | 3.38 ms | 3.12 ms | 0.92× |
+| model (writes) | 3.59 ms | 3.26 ms | 0.91× |
+| add (writes) | 12.5 ms | 11.1 ms | 0.89× |
+| later (writes) | 3.93 ms | 3.37 ms | 0.86× |
+| peak memory, `ls` | 6.9 MB | 10.4 MB | 1.51× |
+| peak memory, `ls`, 1000 tasks | 14.9 MB | 13.2 MB | 0.88× |
+
+| board | Rust | Blood | Blood ÷ Rust |
+|---|---|---|---|
+| text, small: first frame | 8.49 ms | 8.18 ms | 0.96× |
+| text, small: a key | 0.81 ms | 0.44 ms | 0.54× |
+| text, small: CPU a key | 1.73 ms | 1.23 ms | 0.71× |
+| text, small: idle CPU a second | 8.07 ms | 7.13 ms | 0.88× |
+| text, small: memory | 7.2 MB | 9.0 MB | 1.26× |
+| text, large: first frame | 66.5 ms | 36.9 ms | 0.55× |
+| text, large: a key | 1.07 ms | 0.92 ms | 0.86× |
+| text, large: CPU a key | 17.9 ms | 8.53 ms | 0.48× |
+| text, large: idle CPU a second | 31.0 ms | 20.6 ms | 0.67× |
+| text, large: memory | 31.3 MB | 19.2 MB | 0.61× |
+| image, small: first frame | 227 ms | 178 ms | 0.78× |
+| image, small: a key | 12.7 ms | 10.4 ms | 0.82× |
+| image, small: CPU a key | 11.9 ms | 9.07 ms | 0.76× |
+| image, small: idle CPU a second | 9.71 ms | 9.12 ms | 0.94× |
+| image, small: memory | 35.8 MB | 16.2 MB | 0.45× |
+| image, large: first frame | 247 ms | 182 ms | 0.74× |
+| image, large: a key | 24.2 ms | 16.8 ms | 0.69× |
+| image, large: CPU a key | 23.4 ms | 15.8 ms | 0.67× |
+| image, large: idle CPU a second | 27.8 ms | 20.3 ms | 0.73× |
+| image, large: memory | 63.6 MB | 25.1 MB | 0.39× |
+
+| web | Rust | Blood | Blood ÷ Rust |
+|---|---|---|---|
+| small: ready | 10.2 ms | 9.01 ms | 0.89× |
+| small: `/api/fleet` | 0.11 ms | 0.11 ms | 0.99× |
+| small: requests a second | 8316 | 7894 | 0.95× |
+| small: an event | 102 ms | 101 ms | 0.99× |
+| small: idle CPU a second | 1.73 ms | 1.74 ms | 1.00× |
+| small: memory | 13.7 MB | 15.4 MB | 1.12× |
+| large: ready | 63.9 ms | 35.5 ms | 0.56× |
+| large: `/api/fleet` | 0.14 ms | 0.15 ms | 1.02× |
+| large: requests a second | 9154 | 8938 | 0.98× |
+| large: an event | 121 ms | 111 ms | 0.92× |
+| large: idle CPU a second | 24.3 ms | 10.8 ms | 0.44× |
+| large: memory | 40.6 MB | 23.0 MB | 0.57× |
+
+| | Rust | Blood |
+|---|---|---|
+| programs, stripped | 10.5, 6.4, 6.5 MB | 10.9, 6.9, 6.3 MB |
+| build from nothing | 62.9 s (323 s of CPU) | 52.7 s (495 s of CPU) |
+| build after an edit in `core`, all three | 19.7 s | 21.8 s |
+| build after an edit in `cli`, `bullpen` alone | 14.0 s | 2.8 to 8.3 s |
+| build after no edit, all three | not measured | 19.0 s |
+| test suite | 1578 tests, all passing | 1578 tests, all passing |
+
+- **Large states gain most**: 1000 tasks are read and drawn in half to two thirds of the time.
+- **Behind the Rust**: memory where there's little to hold (a command 3 to 4 MB more at its peak, the
+  text board 1.9 MB, the web server 1.7 MB), and image keys send 4% more bytes.
+- **Not measured**: macOS, and an open chat's idle CPU on the web.
