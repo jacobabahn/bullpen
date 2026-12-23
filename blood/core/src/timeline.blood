@@ -33,13 +33,13 @@ pub fn path(dir: str, id: str) -> str {
 
 /// Mark the next save as sending the task back to work, for why.
 pub fn send_back(mut t: Vec<bp.json.Field>, why: str) {
-    bp.json.set(mut t, BACK, .Str(why.clone()))
+    bp.json.set(mut t, BACK, .Str("$why"))
 }
 
 pub fn entry(event: str, move fields: Vec<bp.json.Field>) -> Vec<bp.json.Field> needs { bp.Sys } {
     let e: Vec<bp.json.Field> = []
     e.push(bp.json.of("at", .Str(bp.timeutil.iso_now())))
-    e.push(bp.json.of("event", .Str(event.clone())))
+    e.push(bp.json.of("event", .Str("$event")))
     bp.json.extend(mut e, move fields)
     e
 }

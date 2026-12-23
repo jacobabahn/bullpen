@@ -114,10 +114,10 @@ pub fn Backlog.add(mut b: Backlog, title: str, by: str, state: str, top: bool) -
     b.next += 1
     let item: Vec<bp.json.Field> = []
     item.push(bp.json.of("id", .Str(id.clone())))
-    item.push(bp.json.of("title", .Str(title.clone())))
+    item.push(bp.json.of("title", .Str("$title")))
     item.push(bp.json.of("added", .Str(bp.timeutil.iso_now())))
-    item.push(bp.json.of("by", .Str(by.clone())))
-    item.push(bp.json.of("state", .Str(state.clone())))
+    item.push(bp.json.of("by", .Str("$by")))
+    item.push(bp.json.of("state", .Str("$state")))
     for k in ["brief", "note", "task"] {
         item.push(bp.json.of(k, .Null))
     }
