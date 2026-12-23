@@ -1,0 +1,25 @@
+/// The chief on Mission (docs/prd/mission-web.md, M7): what the page does to it, each the
+/// person's own command run as every action is (act.blood): `POST /api/act/chief/{action}`
+/// (`tell` and `now`, `chief tell`; `answer`, `answer --chief`; `start`, `chief up`; `hold`
+/// and `release`, `chief hold [--release]`) and its asks' answers, `POST
+/// /api/act/chief/asks/{A3}/{yes,no}` (`chief yes A3`, `chief no A3`); and what the page
+/// reads of it beside its chat: its log, a page at a time (`GET /api/chief/log?before=`, and
+/// the newest as the `chief-log` event, sent again whenever the log grows), and its asks
+/// that wait (`GET /api/chief/asks`, and the `asks` event), with `void` for one whose task
+/// changed since. Its chat, screen, prompt and turn are any agent's (chat, screens, prompt and
+/// workings), for the target `web.chat.Target.chief`.
+namespace web.chief
+
+pub const LOG_PAGE: u64 = 50
+
+pub fn folder(snapshot: [bp.json.Field]) -> Option<str> { bp.todo("chief.folder") }
+
+pub fn whose(snapshot: [bp.json.Field], state: str) -> web.act.Whose needs { web.Web } { bp.todo("chief.whose") }
+
+pub fn command(action: str, body: [bp.json.Field]) -> Vec<str> fails { bp.Fail } { bp.todo("chief.command") }
+
+pub fn answer(ask: str, said: str) -> Vec<str> fails { bp.Fail } { bp.todo("chief.answer") }
+
+pub fn log_page(folder: str, before: Option<u64>) -> bp.json.Value needs { web.Web } { bp.todo("chief.log_page") }
+
+pub fn waiting(snapshot: [bp.json.Field]) -> Option<bp.json.Value> needs { web.Web } { bp.todo("chief.waiting") }

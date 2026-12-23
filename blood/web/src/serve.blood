@@ -1,0 +1,43 @@
+/// What Tailscale already serves on this machine (`tailscale serve status --json`), and
+/// so what `bullpen web` says to run to reach it from the tailnet: the `tailscale serve`
+/// line for its port when that's free, nothing when this socket is already there, and
+/// another port when something else is there or the port is funneled. Tailnet-only: it
+/// never suggests Funnel, and it never runs `tailscale serve` itself.
+namespace web.serve
+
+/// What one port of the serve config has: each handler's path and target (a proxy, a
+/// folder, a text, or a TCP forward), and whether Funnel puts it on the internet.
+@derive(Eq)
+pub struct Port {
+    pub port: i64
+    pub handlers: Vec<(str, str)>
+    pub funneled: bool
+}
+
+/// What to say about reaching the page, from what Tailscale serves.
+@derive(Eq)
+pub enum Plan {
+    /// Nothing is on the port: run the line.
+    Serve
+    /// This socket is already there, for the tailnet only: nothing to run.
+    Already
+    /// Something else is there, or it's funneled (why, as said): use port `to`, which
+    /// is free, or already this socket's for the tailnet only (served).
+    Move { why: str, funneled: bool, to: i64, served: bool }
+}
+
+/// A `tailscale` command's JSON output; why not, in words.
+pub fn tailscale_json(args: [str]) -> Vec<bp.json.Field> needs { web.Web } fails { bp.Fail } { bp.todo("serve.tailscale_json") }
+
+/// Every port the serve config (and each foreground `tailscale serve`'s) uses, in order.
+pub fn ports(status: [bp.json.Field]) -> Vec<Port> { bp.todo("serve.ports") }
+
+/// What to say for the page's port, given what's served and the socket it's on.
+pub fn plan(ports: [Port], port: i64, sock: str) -> Plan { bp.todo("serve.plan") }
+
+/// The line that serves the socket on a port, to the tailnet only.
+pub fn serve_line(port: i64, sock: str) -> str { bp.todo("serve.serve_line") }
+
+/// What `bullpen web` prints after where it listens: how to reach it from the tailnet,
+/// from the plan (or, when Tailscale couldn't be read, why, and the line for its port).
+pub fn say(plan: Result<Plan, bp.Fail>, host: str, port: i64, sock: str, users: str) -> Vec<str> { bp.todo("serve.say") }

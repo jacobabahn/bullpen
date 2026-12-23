@@ -1,6 +1,51 @@
-/// What bullpen web's modules share: `Web`, everything outside a function it may reach.
+/// What bullpen web's modules share: `Web`, everything outside a function it may reach, and
+/// what it was started with.
 namespace web
 
 /// `bp.Sys`, the page's files and the server's own state. A function here that reaches any of it
 /// says `needs { web.Web }`.
-pub bundle Web = { bp.Sys, web.page.C }
+pub bundle Web = { bp.Sys, web.page.C, web.act.Runs.Live }
+
+/// The state folder: every repo's tasks, and the socket.
+pub fn state() -> str needs { web.Web } { kept("web.state") }
+
+/// The `bullpen` program, run for what only it can say (coordinators' liveness) and for every
+/// action.
+pub fn bullpen() -> str needs { web.Web } { kept("web.bullpen") }
+
+/// Keep what it was started with.
+pub fn started(state: str, bullpen: str) needs { web.Web } {
+    let _ = bp.Mem.swap("web.state", .Some(.Str(state.clone())))
+    let _ = bp.Mem.swap("web.bullpen", .Some(.Str(bullpen.clone())))
+}
+
+priv fn kept(key: str) -> str needs { web.Web } {
+    if bp.Mem.get(key) is .Some(.Str(v)) { v } else { "" }
+}
+
+/// The objects in the list at key, in their order; none when there's no list (what else is in it
+/// is left out). `bp.json.obj`, `s` and `get` read the rest of what Rust has as `v["a"]["b"]`.
+pub fn dicts(o: [bp.json.Field], key: str) -> Vec<[bp.json.Field]> from { o } {
+    let out: Vec<[bp.json.Field]> = []
+    if bp.json.list(o, key) is .Some(items) {
+        for v in items {
+            if v is .Dict(d) { out.push(d.view_of()) }
+        }
+    }
+    out
+}
+
+/// The object this JSON is; an empty one when it isn't JSON, or is something else.
+pub fn object(text: str) -> Vec<bp.json.Field> {
+    match (try bp.json.parse(text)) {
+        .Ok(.Dict(o)) => o,
+        _ => [],
+    }
+}
+
+test "the objects of a list" {
+    let v = object("{\"a\": [{\"n\": 1}, 2, {\"n\": 3}], \"b\": {}}")
+    let all = dicts(v, "a")
+    assert all.len() == 2 && bp.json.get(all[1], "n") is .Some(.Int(3))
+    assert dicts(v, "b").is_empty() && dicts(v, "c").is_empty() && object("[1]").is_empty() && object("{").is_empty()
+}

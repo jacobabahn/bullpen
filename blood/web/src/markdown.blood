@@ -1,0 +1,12 @@
+/// What an agent said, from Markdown into HTML for the page (docs/prd/web.md,
+/// "Transcripts into chat"): paragraphs, emphasis, inline and fenced code, lists,
+/// tables and links (`http` and `https` only), and nothing else. Every character of the
+/// text goes out escaped: the only tags in the HTML are those, made here, and the only
+/// attributes a link's own (`href`, `rel`, `target`) and an ordered list's `start`. A
+/// heading is a paragraph in bold, an image its alt text, a link to anything but a web
+/// page its text alone, and raw HTML is text.
+namespace web.markdown
+
+pub fn html(text: str) -> str { bp.todo("markdown.html") }
+
+pub fn escape(text: str) -> str { bp.todo("markdown.escape") }

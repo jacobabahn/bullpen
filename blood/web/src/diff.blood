@@ -1,0 +1,13 @@
+/// A change as the page's drawers show it: `bullpen diff`'s text (its branch against
+/// the base, then what isn't committed yet) or a tour step's patch, into
+/// `{files: [{path, added, removed, uncommitted, untracked, binary, hunks: [{at, lines}]}],
+/// note, cut}`. A hunk's lines keep their first character (`+`, `-`, ` `, `\`); the page
+/// sets them as text. A very long change is cut, and says so.
+namespace web.diff
+
+/// At most this many lines of hunks in all; the rest is cut.
+pub const MOST: u64 = 6000
+
+/// The change in this text: each file with its hunks. `note` is a line that isn't part
+/// of any file ("BP-3 has no changes against main.").
+pub fn parse(text: str) -> bp.json.Value { bp.todo("diff.parse") }

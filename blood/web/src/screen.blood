@@ -1,4 +1,18 @@
-/// A pane's screen as the page's `>_` draws it (the signatures).
+/// A pane's screen as the page's `>_` draws it: its lines with their SGR codes (what
+/// `bullpen peek --vt` keeps) into escaped HTML spans, and the stylesheet that colours
+/// them (`/screen.css`). The screen is a terminal panel, the same in the page's light
+/// and dark: a dark background, and xterm's 256 colours as they are, so each pair reads
+/// as it did in the pane. Every colour is a class, never a style: `c0`..`c255` as text,
+/// `g0`..`g255` as a background; a true colour is the nearest of the 240 fixed ones.
+/// Bold, dim, italic, underline, strikethrough and reverse are classes too. Any other
+/// escape sequence is dropped, as is one cut off at a line's end, and every other
+/// control character: what a pane prints is only ever text.
 namespace web.screen
 
+/// The screen's lines as HTML, one string a line. What a line sets carries on to the
+/// next, as on the screen.
+pub fn lines(lines: [str]) -> Vec<str> { bp.todo("screen.lines") }
+
+/// `/screen.css`: the panel's colours, and each class's: the 256 as text and as a
+/// background, and the attributes.
 pub fn css() -> str { bp.todo("screen.css") }
