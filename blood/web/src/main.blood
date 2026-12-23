@@ -111,7 +111,7 @@ priv fn serve(
         others.push_linear(fork { web.mission.keep_working() })
         others.push_linear(fork { web.crew.beat() })
         others.push_linear(fork { reload_on_rebuild(sock, program, argv) })
-        others.push_linear(fork { provide { web.routes.Work, http.SseHub.None } { pool.run() } })
+        others.push_linear(fork { provide { web.routes.Work(gate), http.SseHub.None } { pool.run() } })
         // nothing is answered before there's a snapshot
         while web.fleet.Latest.n() == 0 { std.sys.Clock.sleep(std.time.millis(1)) }
         provide { web.routes.Ex(gate), http.SseHub.None, http.Ticker.None, http.PipeLane.None, http.WorkerLane.FromPool(pool) } {

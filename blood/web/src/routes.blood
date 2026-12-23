@@ -65,13 +65,18 @@ pub layer Ex(gate: web.auth.Gate): http.Exchange needs { web.Web } {
             b.add(method, path, id, http.RoutePolicy { encoding: .Encoded, body_plan: http.BodyPlan.Worker {} })?
         }
     }
+    /// One with a body is refused before any of it is read, which ends its connection. Any other is
+    /// refused where it's answered (here and in `Work`), so that its connection stays.
     fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
-        let method = http.method_name(req.method())
-        let why = gate.refusal(method, head_of(req)) ?? { return .Proceed }
-        gate.log(method, bp.rs.lossy(req.path()), head_of(req), why)
-        .Reply(http.Response.empty(403))
+        let head = req.head()
+        if !head.chunked && head.content_length == 0 { return .Proceed }
+        match turned_away(gate, req) {
+            .Some(answer) => .Reply(answer),
+            .None => .Proceed,
+        }
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        if turned_away(gate, req) is .Some(answer) { return .Reply(answer) }
         if meta.route_id == EVENTS { return stream(meta, req) }
         .Reply(ready(meta, req))
     }
@@ -85,6 +90,14 @@ pub layer Ex(gate: web.auth.Gate): http.Exchange needs { web.Web } {
     fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {
         if meta.route_id == EVENTS { web.events.close(meta.request_id) }
     }
+}
+
+/// The bare 403 of a request the gate refuses, with its line in the log; None for one it lets in.
+priv fn turned_away(gate: web.auth.Gate, req: http.Request) -> Option<http.Response> needs { web.Web } {
+    let method = http.method_name(req.method())
+    let why = gate.refusal(method, head_of(req)) ?? { return .None }
+    gate.log(method, bp.rs.lossy(req.path()), head_of(req), why)
+    .Some(http.Response.empty(403))
 }
 
 /// A request's header lines, as they came.
@@ -172,8 +185,9 @@ priv fn stream(meta: http.RequestMeta, req: http.Request) -> http.Outcome needs 
     .Pull { head, flight: http.FlightId.new(meta.request_id) }
 }
 
-pub layer Work: http.WorkerHandler needs { web.Web } {
+pub layer Work(gate: web.auth.Gate): http.WorkerHandler needs { web.Web } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        if turned_away(gate, req) is .Some(answer) { return .Reply(answer) }
         .Reply(try { worked(meta.route_id, req)? } catch { No { answer } => answer })
     }
 }
