@@ -1,0 +1,177 @@
+namespace cmd.review
+
+/// The changed files of numstat rows written one to a line.
+priv fn rows(numstat: str) -> Vec<cmd.git_names.Changed> {
+    cmd.git_names.numstat_of(numstat.replace("\n", "\0"))
+}
+
+priv fn val(text: str) -> bp.json.Value {
+    match (try bp.json.parse(text)) {
+        .Ok(v) => v,
+        .Err(_) => .Null,
+    }
+}
+
+priv fn o(text: str) -> Vec<bp.json.Field> {
+    match val(text) {
+        .Dict(o) => o,
+        _ => [],
+    }
+}
+
+priv fn full(why: str) -> KindWhy {
+    KindWhy { kind: "full", why: .Some(why.clone()) }
+}
+
+priv fn back(why: str) -> Vec<bp.json.Field> {
+    let out: Vec<bp.json.Field> = []
+    bp.json.set(mut out, "event", .Str("status"))
+    bp.json.set(mut out, "from", .Str("ready"))
+    bp.json.set(mut out, "to", .Str("working"))
+    bp.json.set(mut out, "back", .Str(why.clone()))
+    out
+}
+
+test "own_lines_hash_each_files_lines_without_context" {
+    let diff = "diff --git a/a.py b/a.py\nindex 1..2 100644\n--- a/a.py\n+++ b/a.py\n"
+    diff.push("@@ -0,0 +1 @@\n+x = 1\n")
+    diff.push("diff --git a/b.md b/b.md\nnew file mode 100644\nindex 0..3\n")
+    diff.push("--- /dev/null\n+++ b/b.md\n@@ -0,0 +1 @@\n+hi\n")
+    let own = own_lines_of(diff)
+    // in the diff's order; the last file ends with the blank line after the diff
+    let want_json = r#"{"a.py": "9affda4cff351d59a27ec0d606e8e3a4ba09608e", "#
+    want_json.push(r#""b.md": "f9abf8bd34122392e1d6fb3881b0c526aa0b2221"}"#)
+    let want = val(want_json)
+    assert own.len() == 2 && own[0].key == "a.py" && own[1].key == "b.md"
+    assert bp.json.Value.Dict(own) == want
+}
+
+test "own_lines_key_a_quoted_name_by_the_name_itself" {
+    let diff = r#"diff --git "a/prompts/caf\303\251 \"q\".md" "b/prompts/caf\303\251 \"q\".md""#
+    diff.push("\n--- \"a/prompts/caf\\303\\251 \\\"q\\\".md\"\n+++ b/x\n@@ -1 +1 @@\n+hi\n")
+    diff.push("diff --git a/docs/my notes.md b/docs/my notes.md\n+hi\n")
+    let own = own_lines_of(diff)
+    assert own.len() == 2
+    assert own[0].key == "prompts/café \"q\".md"
+    assert own[1].key == "docs/my notes.md"
+    assert (uncovered_reason(own, []) ?? "") == "changes a prompt"
+}
+
+test "own_lines_of_no_diff_is_empty" {
+    assert own_lines_of("").is_empty()
+}
+
+test "change_size_counts_files_and_lines" {
+    assert change_size_of(rows("3\t1\tsrc/a.rs\n2\t0\tdocs/x.md\n")) ==
+        Size { files: 2, lines: .Some(6), docs: false }
+    assert change_size_of(rows("3\t1\tdocs/a.md\n1\t1\tprompts/p.txt\n")) ==
+        Size { files: 2, lines: .Some(6), docs: true }
+    assert change_size_of(rows("-\t-\timg.png\n1\t1\ta.rs\n")) ==
+        Size { files: 2, lines: .None, docs: false }
+    assert change_size_of(rows("")) == Size { files: 0, lines: .Some(0), docs: false }
+}
+
+test "first_review_is_light_for_docs_or_a_small_change" {
+    assert kind_by_size(1, .Some(400), true, 20) ==
+        KindWhy { kind: "light", why: .Some("docs only") }
+    assert kind_by_size(1, .Some(1), false, 20) ==
+        KindWhy { kind: "light", why: .Some("1 line in 1 file") }
+    assert kind_by_size(2, .Some(20), false, 20) ==
+        KindWhy { kind: "light", why: .Some("20 lines in 2 files") }
+    assert kind_by_size(3, .Some(5), false, 20) == KindWhy { kind: "full", why: .None }
+    assert kind_by_size(1, .Some(21), false, 20) == KindWhy { kind: "full", why: .None }
+    assert kind_by_size(1, .None, false, 20) == KindWhy { kind: "full", why: .None }
+}
+
+test "a_change_to_a_prompt_or_the_rules_gets_a_full_review_however_small" {
+    assert kind_of_change(rows("1\t1\tprompts/worker.md\n"), 40) == full("changes a prompt")
+    assert kind_of_change(rows("1\t0\t.bullpen/rules.md\n"), 40) == full("changes the rules")
+    // among docs, and beside code that is small enough for a light review
+    assert kind_of_change(rows("3\t1\tdocs/a.md\n1\t1\tprompts/p.txt\n"), 40) == full("changes a prompt")
+    assert kind_of_change(rows("1\t0\tcli/src/a.rs\n1\t0\t.bullpen/rules.md\n"), 40) == full("changes the rules")
+    // the first of the two, in the diff's order
+    assert kind_of_change(rows("1\t0\t.bullpen/rules.md\n1\t0\tprompts/p.md\n"), 40) == full("changes the rules")
+    // other docs, a prompts folder elsewhere and another rules.md go by size as before
+    assert kind_of_change(
+        rows("300\t0\tdocs/a.md\n1\t0\tsrc/prompts/p.md\n1\t0\tdocs/rules.md\n"),
+        40,
+    ) == KindWhy { kind: "light", why: .Some("docs only") }
+    assert kind_of_change(rows("1\t0\ta.rs\n"), 40) ==
+        KindWhy { kind: "light", why: .Some("1 line in 1 file") }
+    assert kind_of_change(rows("41\t0\ta.rs\n"), 40) == KindWhy { kind: "full", why: .None }
+}
+
+test "a_later_round_is_full_for_prompt_or_rules_lines_no_full_review_has_read" {
+    let own = o(r#"{"a.rs": "1", "prompts/p.md": "2", ".bullpen/rules.md": "3"}"#)
+    assert (uncovered_reason(own, o("{}")) ?? "") == "changes a prompt"
+    assert (uncovered_reason(own, o(r#"{"prompts/p.md": "2"}"#)) ?? "") == "changes the rules"
+    // read, but changed since
+    assert (uncovered_reason(own, o(r#"{"prompts/p.md": "0", ".bullpen/rules.md": "3"}"#)) ?? "") ==
+        "changes a prompt"
+    let all = o(r#"{"prompts/p.md": "2", ".bullpen/rules.md": "3", "prompts/gone.md": "9"}"#)
+    assert uncovered_reason(own, all) is .None
+    let other = o(r#"{"a.rs": "1", "docs/a.md": "2"}"#)
+    assert uncovered_reason(other, o("{}")) is .None
+}
+
+test "what_a_full_review_has_read_is_kept_from_round_to_round" {
+    // a full round: its own lines in prompts and the rules
+    let full_o = o(r#"{"kind": "full", "own": {"a.rs": "1", "prompts/p.md": "2"},
+        "prev": {"covered": {"x": "y"}}}"#)
+    assert covered_after(full_o) == val(r#"{"prompts/p.md": "2"}"#)
+    // any other round: what the round before knew, nothing after a first round
+    let followup = o(r#"{"kind": "followup", "own": {"prompts/p.md": "5"},
+        "prev": {"covered": {"prompts/p.md": "2"}}}"#)
+    assert covered_after(followup) == val(r#"{"prompts/p.md": "2"}"#)
+    assert covered_after(o(r#"{"kind": "light", "prev": null}"#)) == val("{}")
+    // rounds from before bullpen kept this: not known
+    assert covered_after(o(r#"{"kind": "followup", "prev": {"round": 1}}"#)) is .Null
+    assert covered_after(o(r#"{"kind": "full"}"#)) is .Null
+}
+
+test "review_kind_in_words" {
+    assert review_kind(o(r#"{}"#)) == "review"
+    assert review_kind(o(r#"{"kind": "light", "why": "docs only"}"#)) == "light review (docs only)"
+    assert review_kind(o(r#"{"kind": "full", "why": "changes a prompt"}"#)) == "full review (changes a prompt)"
+    assert review_kind(o(r#"{"kind": "followup", "why": null}"#)) == "follow-up review"
+    assert review_kind(o(r#"{"kind": "tour"}"#)) == "review of the person's comments"
+    assert review_kind(o(r#"{"kind": "rebase"}"#)) == "rebase check"
+    assert review_kind(o(r#"{"kind": "rebased"}"#)) == "review after a rebase"
+}
+
+test "the_header_says_of_how_many_rounds_only_for_a_counted_round_within_the_limit" {
+    assert of_rounds(2, 2, "followup") == " of 2"
+    assert of_rounds(3, 2, "rebased") == ""
+    assert of_rounds(1, 2, "rebase") == ""
+    assert of_rounds(1, 2, "tour") == ""
+}
+
+test "shortstat_in_a_few_words" {
+    let line = " 3 files changed, 120 insertions(+), 14 deletions(-)\n"
+    assert (shortstat_of(line) ?? "") == "3 files, +120 −14"
+    assert (shortstat_of(" 1 file changed, 2 insertions(+)\n") ?? "") == "1 file, +2 −0"
+    assert (shortstat_of(" 1 file changed, 1 deletion(-)\n") ?? "") == "1 file, +0 −1"
+    assert shortstat_of("") is .None
+}
+
+test "a_clipped_diff_says_what_to_run_when_too_long" {
+    assert clipped_diff("  \n", "git diff") == "(no changes)"
+    assert clipped_diff("a\nb\n", "git diff") == "a\nb"
+    let long = std.text.repeat("x\n", MAX_DIFF_LINES + 1)
+    assert clipped_diff(long, "git diff") == "(801 lines, too long to include: run `git diff`)"
+}
+
+test "docs_are_docs_prompts_and_markdown" {
+    assert is_doc("docs/a.txt") && is_doc("prompts/x") && is_doc("README.md")
+    assert !is_doc("src/main.rs")
+}
+
+test "only_a_rebase_since_the_approval_means_a_review_after_a_rebase" {
+    let approved = o(r#"{"event": "review_finished", "round": 1, "verdict": "approved"}"#)
+    let ready = o(r#"{"event": "status", "from": "working", "to": "ready"}"#)
+    assert only_rebase_since_approval([approved.clone(), back("rebase"), ready.clone()])
+    assert only_rebase_since_approval([back("person"), approved.clone(), back("rebase")])
+    assert !only_rebase_since_approval([approved.clone(), back("person"), ready, back("rebase")])
+    assert !only_rebase_since_approval([approved, back("pr")])
+    assert !only_rebase_since_approval([back("rebase")])
+}

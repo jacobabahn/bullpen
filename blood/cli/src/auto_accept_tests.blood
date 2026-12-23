@@ -1,0 +1,34 @@
+namespace cmd.auto_accept
+
+priv fn pr(text: str) -> Vec<bp.json.Field> fails { bp.json.Bad } {
+    if bp.json.parse(text)? is .Dict(o) { o.clone() } else { [] }
+}
+
+test "no checks is no summary" {
+    assert checks(pr("{}")?) == Checks { summary: .None, failed: [] }
+    assert checks(pr("{\"statusCheckRollup\": null}")?) == Checks { summary: .None, failed: [] }
+}
+
+test "a failed check is failing and named" {
+    let c = checks(pr("{\"statusCheckRollup\": ["
+        .concat("{\"name\": \"test\", \"conclusion\": \"FAILURE\", \"status\": \"COMPLETED\"},")
+        .concat("{\"context\": \"ci/lint\", \"state\": \"ERROR\"}, {\"conclusion\": \"TIMED_OUT\"},")
+        .concat("{\"name\": \"build\", \"status\": \"IN_PROGRESS\"}]}"))?)
+    assert c == Checks { summary: .Some("failing"), failed: ["test", "ci/lint", "check"] }
+}
+
+test "an unfinished check is running" {
+    let queued = "{\"name\": \"a\", \"conclusion\": \"SUCCESS\"}, {\"name\": \"b\", \"status\": \"QUEUED\"}"
+    assert checks(pr("{\"statusCheckRollup\": [$queued]}")?).summary == .Some("running")
+    for state in ["PENDING", "EXPECTED"] {
+        let c = "{\"context\": \"ci\", \"state\": \"$state\"}"
+        assert checks(pr("{\"statusCheckRollup\": [$c]}")?).summary == .Some("running")
+    }
+}
+
+test "finished checks that didn't fail are passing" {
+    let done = checks(pr("{\"statusCheckRollup\": ["
+        .concat("{\"name\": \"a\", \"conclusion\": \"SUCCESS\", \"status\": \"COMPLETED\"},")
+        .concat("{\"name\": \"b\", \"conclusion\": \"SKIPPED\"}, {\"context\": \"c\", \"state\": \"SUCCESS\"}]}"))?)
+    assert done == Checks { summary: .Some("passing"), failed: [] }
+}

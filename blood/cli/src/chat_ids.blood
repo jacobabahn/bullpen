@@ -9,10 +9,50 @@
 /// and resumes it (docs/opencode.md).
 namespace cmd.chat_ids
 
-/// A new random UUID (version 4), as Claude Code's `--session-id` takes it.
-pub fn new_id() -> str needs { bp.Sys } { bp.todo("chat_ids.new_id") }
+const LETTERS: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
-pub fn new_ses_id(ms: i64) -> str needs { bp.Sys } { bp.todo("chat_ids.new_ses_id") }
+priv fn random(n: u64) -> Vec<u8> needs { bp.Sys } {
+    if (try std.sys.Random.bytes(n)) is .Ok(b) { if b.len() == n { return b.clone() } }
+    fallback(n)
+}
+
+/// With no source of randomness: the time and the process are unique enough here.
+priv fn fallback(n: u64) -> Vec<u8> needs { bp.Sys } {
+    let seed: [u64; 2] = [std.sys.Clock.wall().ns.to_u64(), std.sys.Process.pid().to_u64()]
+    let out: Vec<u8> = []
+    for i in 0..n {
+        let at = i % 16
+        out.push((((seed[at / 8] >> (8 * (at % 8))) + i) & 0xff).to_u8())
+    }
+    out
+}
+
+/// n in hex, to this many digits.
+priv fn push_hex(mut out: str, n: u64, digits: u64) {
+    for i in 0..digits { out.push_byte("0123456789abcdef".byte((n >> (4 * (digits - 1 - i))) & 0xf)) }
+}
+
+/// A new random UUID (version 4), as Claude Code's `--session-id` takes it.
+pub fn new_id() -> str needs { bp.Sys } {
+    if (try std.Uuid.v4()) is .Ok(id) { return "$id" }
+    let b = fallback(16)
+    b[6] = (b[6] & 0x0f) | 0x40 // version 4
+    b[8] = (b[8] & 0x3f) | 0x80 // the RFC 4122 variant
+    let out: str = ""
+    for i in 0..16 {
+        if i == 4 || i == 6 || i == 8 || i == 10 { out.push("-") }
+        push_hex(mut out, b[i].to_u64(), 2)
+    }
+    out
+}
+
+pub fn new_ses_id(ms: i64) -> str needs { bp.Sys } {
+    let falling = (((ms.to_u64() << 12) | 1) & 0xffff_ffff_ffff) ^ 0xffff_ffff_ffff // it falls with time
+    let out: str = "ses_"
+    push_hex(mut out, falling, 12)
+    for b in random(14) { out.push_byte(LETTERS.byte(b.to_u64() % LETTERS.len())) }
+    out
+}
 
 /// An agent's conversation: its session ID (None: whichever is newest), and the flags that
 /// start or resume it.
@@ -23,30 +63,83 @@ pub struct Chat {
 }
 
 /// A new session ID for a Claude Code or OpenCode cmd, and the flags that give it.
-pub fn start(cmd: [str]) -> Option<Chat> needs { bp.Sys } { bp.todo("chat_ids.start") }
+pub fn start(cmd: [str]) -> Option<Chat> needs { bp.Sys } {
+    if bp.task.is_opencode(cmd) {
+        let id = new_ses_id(std.sys.Clock.wall().ns / 1_000_000)
+        return .Some(Chat { id: .Some(id.clone()), flags: ["--session", id] })
+    }
+    if !bp.task.is_claude(cmd) { return .None }
+    let id = new_id()
+    .Some(Chat { id: .Some(id.clone()), flags: ["--session-id", id] })
+}
 
 /// The flags that resume the task's worker (started with cmd) and the `chat` it then has:
 /// `--resume` with its own recorded conversation. A worker with none recorded (started
 /// before bullpen recorded it, and no turn of its own has ended since) continues the
 /// newest conversation in its worktree, as does a worker that isn't Claude Code.
-pub fn resume(cmd: [str], t: [bp.json.Field]) -> Chat { bp.todo("chat_ids.resume") }
+pub fn resume(cmd: [str], t: [bp.json.Field]) -> Chat {
+    let id = bp.json.s(t, "chat").to_owned()
+    if !id.is_empty() {
+        if bp.task.is_opencode(cmd) { return Chat { id: .Some(id.clone()), flags: ["--session", id] } }
+        if bp.task.is_claude(cmd) { return Chat { id: .Some(id.clone()), flags: ["--resume", id] } }
+    }
+    Chat { id: .None, flags: ["--continue"] }
+}
 
 /// resume, for a worker of a repo, whichever agent it is and was: None when it has no
 /// conversation to go on with, so it begins anew (it was another agent). An Antigravity
 /// worker has its own (the one recorded, else the one that opens with its task), never the
 /// newest in its worktree, which may be its reviewer's.
 pub fn resume_in(repo: bp.repo.Repo, cmd: [str], t: [bp.json.Field]) -> Option<Chat> needs { bp.Sys } {
-    bp.todo("chat_ids.resume_in")
+    let agent = bp.task.AgentKind.of_cmd(cmd) ?? .Claude
+    if agent != bp.task.AgentKind.of(t) { return .None }
+    let recorded = bp.json.s(t, "chat").to_owned()
+    if agent == .OpenCode && recorded.is_empty() { return .None }
+    if agent != .Agy { return .Some(resume(cmd, t)) }
+    let id = if recorded.is_empty() { found(repo, t)? } else { recorded }
+    .Some(Chat { id: .Some(id.clone()), flags: ["--conversation", id] })
 }
 
 /// The conversation of the agent whose command this is: Claude Code's
 /// CLAUDE_CODE_SESSION_ID, Antigravity's ANTIGRAVITY_CONVERSATION_ID or OpenCode's OPENCODE_SESSION_ID.
-pub fn own() -> Option<str> needs { bp.Sys } { bp.todo("chat_ids.own") }
+pub fn own() -> Option<str> needs { bp.Sys } {
+    if set("CLAUDE_CODE_SESSION_ID") is .Some(id) { return .Some(id.clone()) }
+    if own_agy() is .Some(id) { return .Some(id.clone()) }
+    set("OPENCODE_SESSION_ID")
+}
 
 /// Does Antigravity run this command, and not Claude Code?
-pub fn in_agy() -> bool needs { bp.Sys } { bp.todo("chat_ids.in_agy") }
+pub fn in_agy() -> bool needs { bp.Sys } {
+    set("CLAUDE_CODE_SESSION_ID").is_none() && own_agy().is_some()
+}
 
 /// Keep the conversation of an Antigravity agent (a task's worker, or its review's reviewer)
 /// that runs this in its own pane: bullpen can't pick it as it picks Claude Code's, and its
 /// Stop hook may come too late (a reviewer's pane closes with its verdict).
-pub fn keep_own(mut record: Vec<bp.json.Field>) needs { bp.Sys } { bp.todo("chat_ids.keep_own") }
+pub fn keep_own(mut record: Vec<bp.json.Field>) needs { bp.Sys } {
+    let here = bp.Env.var("REX_BLOCK") ?? ""
+    if bp.task.AgentKind.of(record) != .Agy || here.is_empty() || here != bp.json.s(record, "block") { return }
+    if own_agy() is .Some(id) { bp.json.set(mut record, "chat", .Str(id.clone())) }
+}
+
+/// The conversation in Antigravity's own folder that opens with this task.
+priv fn found(repo: bp.repo.Repo, t: [bp.json.Field]) -> Option<str> needs { bp.Sys } {
+    let brain = bp.chat.agy.brain()
+    let who: bp.chat.Agent = .Worker(bp.json.s(t, "id").to_owned())
+    let at = try { bp.chat.agy.find(brain, "", bp.json.s(t, "worktree"), who, repo.dir, .None)?.0 } catch {
+        _ => return .None,
+    }
+    if !at.starts_with("$brain/") { return .None }
+    let first = brain.len() + 1
+    let end = first
+    while end < at.len() && at.byte(end) != '/' { end += 1 }
+    if end == first { .None } else { .Some(at[first..end].clone()) }
+}
+
+priv fn own_agy() -> Option<str> needs { bp.Sys } { set("ANTIGRAVITY_CONVERSATION_ID") }
+
+/// A variable that is set to something.
+priv fn set(key: str) -> Option<str> needs { bp.Sys } {
+    let v = bp.Env.var(key) ?? ""
+    if v.is_empty() { .None } else { .Some(v) }
+}

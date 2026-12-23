@@ -16,11 +16,54 @@
 /// the change still fits, as there are no findings to check).
 namespace cmd.review
 
+priv const REVIEW: [cmd.args.Arg; 1] = [cmd.args.pos("id", .One, "the task, like BP-3")]
+
 /// `review` (coordinator): a new reviewer on the task's current commit, in place of one
 /// that stopped or exited without a verdict.
-pub fn cmd_review(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("review.cmd_review") }
+pub fn cmd_review(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("review", argv, REVIEW)?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let t = cmd.hands.task(repo, a.arg("id") ?? "", "starting its reviewer")?
+    let id = bp.json.s(t, "id").to_owned()
+    let r: Vec<bp.json.Field> = match bp.json.cloned(t, "review") {
+        .Dict(o) => o,
+        _ => [],
+    }
+    let has_wt = bp.json.yes(t, "worktree")
+    if bp.task.is_closed(bp.json.s(t, "status")) || !has_wt {
+        let more = if has_wt { "" } else { ", with no worktree" }
+        fail bp.said("${bp.task.is_status(t)}$more")
+    }
+    if r.is_empty() {
+        fail bp.said("$id has had no review: its worker starts one with `ready`")
+    }
+    if bp.json.yes(r, "verdict") || !(bp.task.whose_turn(t) is .Some(who) && who == "reviewer") {
+        fail bp.said("${bp.task.is_status(t)}, not waiting on a reviewer")
+    }
+    let round_limit = rounds(repo)
+    if round_of(r) >= round_limit && bp.json.s(r, "kind") != "tour" {
+        fail bp.said("$id has used its $round_limit review rounds: `bullpen ask $id` the person")
+    }
+    let base_ref = cmd.modes.task_base_ref(repo, t)?
+    start_review(repo, mut t, base_ref, .None)?
+    bp.println("$id: a new reviewer started (round ${round_of(bp.json.obj(t, "review"))} of $round_limit)")
+    0
+}
 
-pub fn rounds(repo: bp.repo.Repo) -> i64 { bp.todo("review.rounds") }
+pub fn rounds(repo: bp.repo.Repo) -> i64 {
+    match bp.json.at(repo.cfg, "review_rounds") {
+        .Some(.Int(n)) => n,
+        _ => 0,
+    }
+}
+
+/// A review's round (0 for none).
+priv fn round_of(r: [bp.json.Field]) -> i64 {
+    match bp.json.at(r, "round") {
+        .Some(.Int(n)) => n,
+        _ => 0,
+    }
+}
 
 /// ready with review on: keep an approval that still covers the code, leave a reviewer
 /// that is on this very commit, or start a review. Returns what to tell the worker.
@@ -29,20 +72,146 @@ pub fn review_at_ready(
     mut t: Vec<bp.json.Field>,
     base_ref: str,
 ) -> str needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("review.review_at_ready")
+    let r: Vec<bp.json.Field> = match bp.json.cloned(t, "review") {
+        .Dict(o) => o,
+        _ => [],
+    }
+    if bp.json.yes(t, "tour_sent") {
+        // the person sent comments back after a tour: a review checks them, whatever the code
+        start_review(repo, mut t, base_ref, .None)?
+        let msg = "A reviewer checks that the person's comments are addressed now: end your turn, and "
+        msg.push("you'll hear back if it asks for changes.")
+        return msg
+    }
+    let check = rebase_check(t, base_ref)?
+    if check is .Some(.Kept(kept)) {
+        keep_approval(mut t, base_ref)?
+        cmd.become_ready.make_ready(repo, mut t, base_ref, cmd.become_ready.How.Kept(kept.clone()))?
+        return "Its review approval carries over ($kept), so there's no new review: end your turn."
+    }
+    if bp.json.s(t, "status") == "review" && bp.json.yes(r, "block") {
+        let current = bp.proc.head(bp.json.s(t, "worktree"))?
+        let same = match bp.json.get(r, "commit") {
+            .Some(.Str(c)) => c == current,
+            _ => false,
+        }
+        if same && cmd.agents.running(t, .Some("reviewer"))? {
+            cmd.saves.save(repo, mut t)?
+            let msg = "A reviewer is already checking this commit: end your turn, and you'll hear back "
+            msg.push("if it asks for changes.")
+            return msg
+        }
+    }
+    let rebase: Option<Vec<str>> = match check {
+        .Some(.Rebase(files)) => .Some(files),
+        _ => .None,
+    }
+    start_review(repo, mut t, base_ref, rebase)?
+    let said = review_kind(bp.json.obj(t, "review"))
+    "A reviewer checks it now ($said): end your turn, and you'll hear back if it asks for changes."
 }
 
 /// The stable patch-id of the branch's change against its base, or None if there's none.
-pub fn patch_id(wt: str, base_ref: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } { bp.todo("review.patch_id") }
+pub fn patch_id(wt: str, base_ref: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    let range = "$base_ref...HEAD"
+    let args: Vec<str> = ["diff", "--binary", range]
+    let diff = bp.proc.git(wt, args, true)?.stdout
+    if bp.rs.trim(diff).is_empty() {
+        return .None
+    }
+    let input_args: Vec<str> = ["git", "-C", wt.clone(), "patch-id", "--stable"]
+    let out = bp.proc.run_input(input_args, diff, true)?.stdout
+    let words = bp.rs.words(out)
+    if words.is_empty() {
+        return .None
+    }
+    .Some(words[0].to_owned())
+}
 
 /// The branch's own added and removed lines, file by file ({path: hash}), without
 /// context or line numbers: what stays the same when only the base moved under it.
 pub fn own_lines(wt: str, base_ref: str) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("review.own_lines")
+    let range = "$base_ref...HEAD"
+    let args: Vec<str> = [
+        "diff", "-U0", "--binary", "--no-color", "--no-ext-diff",
+        "--no-renames", range,
+    ]
+    let out = bp.proc.git(wt, args, true)?.stdout
+    own_lines_of(out)
 }
 
 /// own_lines from the diff's text.
-pub fn own_lines_of(diff: str) -> Vec<bp.json.Field> { bp.todo("review.own_lines_of") }
+pub fn own_lines_of(diff: str) -> Vec<bp.json.Field> {
+    let paths: Vec<str> = []
+    let data: Vec<std.bytes.Bytes> = []
+    let at: Option<u64> = .None
+    for line in std.text.split(diff, "\n") {
+        if line.starts_with("diff --git ") {
+            let path = header_path(line[11..])
+            let found: Option<u64> = .None
+            for i in 0..paths.len() {
+                if paths[i] == path {
+                    found = .Some(i)
+                    break
+                }
+            }
+            match found {
+                .Some(i) => {
+                    data[i].clear()
+                    at = .Some(i)
+                },
+                .None => {
+                    paths.push(path)
+                    data.push(std.bytes.Bytes.new())
+                    at = .Some(paths.len() - 1)
+                },
+            }
+        } else if at is .Some(i) {
+            if !line.starts_with("index ") && !line.starts_with("@@") {
+                data[i].push_str(line)
+                data[i].push_byte('\n')
+            }
+        }
+    }
+    let out: Vec<bp.json.Field> = []
+    for i in 0..paths.len() {
+        let hash = std.enc.hex_str(std.crypto.sha1(data[i].view_of()))
+        out.push(bp.json.of(paths[i], .Str(hash)))
+    }
+    out
+}
+
+/// The path of a patch's `diff --git` header: "a/<path> b/<path>", the same path twice,
+/// or both quoted when git quotes the name (`"a/caf\303\251.md" "b/caf\303\251.md"`).
+priv fn header_path(pair: str) -> str {
+    if pair.starts_with("\"") {
+        let (a, _) = cmd.git_names.unquote(pair)
+        if a.starts_with("a/") {
+            return a[2..].clone()
+        }
+        return a
+    }
+    let chars: u64 = 0
+    let i: u64 = 0
+    while i < pair.len() {
+        let d = std.text.decode_char(pair, i)
+        chars += 1
+        i += d.len
+    }
+    let n: u64 = (if chars > 5 { chars - 5 } else { 0 }) / 2
+    let out: str = ""
+    let seen: u64 = 0
+    let at: u64 = 0
+    while at < pair.len() && seen < 2 + n {
+        let d = std.text.decode_char(pair, at)
+        if seen >= 2 {
+            out.push(pair[at..at + d.len])
+        }
+        seen += 1
+        at += d.len
+    }
+    out
+}
 
 @derive(Eq)
 pub enum Check {
@@ -55,28 +224,195 @@ pub enum Check {
 
 /// What the task's approval needs now, or None (a normal review).
 pub fn rebase_check(t: [bp.json.Field], base_ref: str) -> Option<Check> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("review.rebase_check")
+    let r = bp.json.obj(t, "review")
+    let wt = bp.json.s(t, "worktree")
+    if bp.json.s(r, "verdict") != "approved" || !bp.json.yes(r, "patch") || !bp.json.yes(t, "worktree") {
+        return .None
+    }
+    let h = bp.proc.head(wt)?
+    if bp.json.get(r, "commit") is .Some(.Str(c)) && c == h {
+        return .Some(.Kept("the same commit"))
+    }
+    let mb = bp.proc.merge_base(wt, base_ref)?
+    let moved = match bp.json.get(r, "base") {
+        .Some(.Str(b)) => !(mb is .Some(m) && b == m),
+        _ => mb is .Some(_),
+    }
+    if !bp.json.yes(r, "conflict") {
+        let pid = patch_id(wt, base_ref)?
+        let same_patch = match bp.json.get(r, "patch") {
+            .Some(.Str(p)) => pid is .Some(x) && x == p,
+            _ => pid is .None,
+        }
+        if same_patch {
+            if moved {
+                return .Some(.Kept("the same patch after a clean rebase onto $base_ref"))
+            }
+            return .Some(.Kept("the same patch, in other commits"))
+        }
+    }
+    if !(bp.json.get(r, "own") is .Some(.Dict(_))) {
+        return .None
+    }
+    let before = bp.json.obj(r, "own")
+    let own = own_lines(wt, base_ref)?
+    let changed: Vec<str> = []
+    for f in own {
+        let differs = match bp.json.at(before, f.key) {
+            .Some(v) => !(v == f.value),
+            .None => true,
+        }
+        if differs {
+            changed.push(f.key.clone())
+        }
+    }
+    for f in before {
+        if !bp.json.has(own, f.key) {
+            changed.push(f.key.clone())
+        }
+    }
+    changed.sort()
+    if changed.is_empty() {
+        if moved {
+            return .Some(.Kept("only the base moved"))
+        }
+        return .Some(.Kept("the same lines, in other commits"))
+    }
+    let conflicted: Vec<str> = []
+    match bp.json.at(r, "conflict") {
+        .Some(.List(a)) => {
+            for v in a {
+                if v is .Str(s) {
+                    conflicted.push(s.clone())
+                }
+            }
+        },
+        _ => {},
+    }
+    let all_conflicted = true
+    for p in changed {
+        if !conflicted.contains(p) {
+            all_conflicted = false
+            break
+        }
+    }
+    if moved && all_conflicted {
+        return .Some(.Rebase(changed))
+    }
+    .None
 }
 
 /// The approval now covers the task's current commit.
 pub fn keep_approval(mut t: Vec<bp.json.Field>, base_ref: str) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("review.keep_approval")
+    let wt = bp.json.s(t, "worktree").to_owned()
+    let commit = bp.proc.head(wt)?
+    let base = bp.proc.merge_base(wt, base_ref)?
+    let patch = patch_id(wt, base_ref)?
+    let own = own_lines(wt, base_ref)?
+    match bp.json.cloned(t, "review") {
+        .Dict(r) => {
+            bp.json.set(mut r, "commit", .Str(commit))
+            bp.json.set(mut r, "base", bp.json.opt(base))
+            bp.json.set(mut r, "patch", bp.json.opt(patch))
+            bp.json.set(mut r, "own", .Dict(own))
+            let _ = bp.json.remove(mut r, "conflict")
+            let _ = bp.json.remove(mut r, "conflict_diff")
+            let kept: i64 = match bp.json.at(r, "kept") {
+                .Some(.Int(n)) => n,
+                _ => 0,
+            }
+            bp.json.set(mut r, "kept", .Int(kept + 1))
+            bp.json.set(mut t, "review", .Dict(r))
+        },
+        _ => {},
+    }
 }
 
-pub fn is_doc(path: str) -> bool { bp.todo("review.is_doc") }
+pub fn is_doc(path: str) -> bool {
+    path.starts_with("docs/") || path.starts_with("prompts/") || path.ends_with(".md")
+}
+
+/// Why a change to this path gets a full review however small: a prompt or the
+/// repository's rules is what agents are told to do, so a wrong one changes behaviour.
+priv fn full_reason(path: str) -> Option<str> {
+    if path.starts_with("prompts/") {
+        .Some("changes a prompt")
+    } else if path == cmd.rules.RULES_FILE {
+        .Some("changes the rules")
+    } else {
+        .None
+    }
+}
+
+/// full_reason of the first such path among the changed files.
+priv fn full_reason_of(files: [cmd.git_names.Changed]) -> Option<str> {
+    for f in files {
+        if full_reason(f.path) is .Some(why) {
+            return .Some(why)
+        }
+    }
+    .None
+}
 
 /// Why a later round is a full review, or None: the first prompt or rules path in the
 /// task's own lines (`own`, {path: hash}) that no full review has read as it is now
 /// (`covered`: those paths' lines as the last full review with a verdict read them).
 pub fn uncovered_reason(own: [bp.json.Field], covered: [bp.json.Field]) -> Option<str> {
-    bp.todo("review.uncovered_reason")
+    for f in own {
+        let differs = match bp.json.at(covered, f.key) {
+            .Some(v) => !(v == f.value),
+            .None => true,
+        }
+        if differs {
+            if full_reason(f.key) is .Some(why) {
+                return .Some(why)
+            }
+        }
+    }
+    .None
 }
 
 /// What a full review has read of the task's prompts and rules once the round `old` has
 /// its verdict: `old`'s own lines in those paths when it was a full review, else what
 /// the round before it knew. Null when bullpen can't tell (a review from before it kept
 /// this), and then no later round is made full for it.
-pub fn covered_after(old: [bp.json.Field]) -> bp.json.Value { bp.todo("review.covered_after") }
+pub fn covered_after(old: [bp.json.Field]) -> bp.json.Value {
+    if bp.json.s(old, "kind") == "full" {
+        if bp.json.at(old, "own") is .Some(.Dict(_)) {
+            let own = bp.json.obj(old, "own")
+            let read: Vec<bp.json.Field> = []
+            for f in own {
+                if full_reason(f.key).is_some() {
+                    read.push(bp.json.Field { key: f.key.clone(), value: f.value.clone() })
+                }
+            }
+            return .Dict(read)
+        }
+        return .Null
+    }
+    if bp.json.at(old, "prev") is .Some(.Dict(_)) {
+        let prev = bp.json.obj(old, "prev")
+        return bp.json.cloned(prev, "covered")
+    }
+    .Dict([])
+}
+
+/// uncovered_reason for the task's branch now, after the round `prev`. A light review
+/// set for the task (`--review light`) still wins: None.
+priv fn later_full_reason(
+    t: [bp.json.Field],
+    base_ref: str,
+    prev: [bp.json.Field],
+) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    if !(bp.json.at(prev, "covered") is .Some(.Dict(_))) {
+        return .None
+    }
+    if bp.json.s(t, "review_mode") == "light" {
+        return .None
+    }
+    let covered = bp.json.obj(prev, "covered")
+    uncovered_reason(own_lines(bp.json.s(t, "worktree"), base_ref)?, covered)
+}
 
 /// A review's kind ("full", "light", ...) and why, in a few words.
 @derive(Eq)
@@ -87,7 +423,13 @@ pub struct KindWhy {
 
 /// The first review's kind and why for a change, from its changed files
 /// (git_names::numstat): full if it touches a prompt or the rules, else by its size.
-pub fn kind_of_change(changed: [cmd.git_names.Changed], limit: i64) -> KindWhy { bp.todo("review.kind_of_change") }
+pub fn kind_of_change(changed: [cmd.git_names.Changed], limit: i64) -> KindWhy {
+    if full_reason_of(changed) is .Some(why) {
+        return KindWhy { kind: "full", why: .Some(why) }
+    }
+    let size = change_size_of(changed)
+    kind_by_size(size.files, size.lines, size.docs, limit)
+}
 
 /// How big a change is: its files, its lines (None: a binary file is among them), and whether
 /// it is docs alone.
@@ -98,27 +440,252 @@ pub struct Size {
     pub docs: bool
 }
 
-pub fn change_size_of(changed: [cmd.git_names.Changed]) -> Size { bp.todo("review.change_size_of") }
+pub fn change_size_of(changed: [cmd.git_names.Changed]) -> Size {
+    let files: i64 = 0
+    let lines: Option<i64> = .Some(0)
+    let docs = true
+    for f in changed {
+        files += 1
+        lines = match (lines, f.lines) {
+            (.Some(n), .Some(m)) => .Some(n + m),
+            _ => .None,
+        }
+        docs = docs && is_doc(f.path)
+    }
+    Size { files, lines, docs: docs && files > 0 }
+}
+
+/// (kind, why) for a task's first review: "full" or "light", by its own review mode,
+/// else by what the change touches and its size. A task made from an issue: full, always.
+priv fn first_kind(repo: bp.repo.Repo, t: [bp.json.Field], base_ref: str)
+    -> KindWhy needs { bp.Sys } fails { bp.Fail } {
+    if bp.json.s(t, "origin") == "issue" {
+        return KindWhy { kind: "full", why: .Some("from an issue") }
+    }
+    let m = bp.json.s(t, "review_mode")
+    let mode: str = if m == "" { "auto" } else { m.to_owned() }
+    if mode != "auto" {
+        let id = bp.json.s(t, "id")
+        return KindWhy { kind: mode, why: .Some("set for $id") }
+    }
+    let range = "$base_ref...HEAD"
+    let changed = cmd.git_names.numstat(bp.json.s(t, "worktree"), range)?
+    let limit: i64 = match bp.json.at(repo.cfg, "light_review_lines") {
+        .Some(.Int(n)) => n,
+        _ => 0,
+    }
+    kind_of_change(changed, limit)
+}
 
 pub fn kind_by_size(files: i64, lines: Option<i64>, docs: bool, limit: i64) -> KindWhy {
-    bp.todo("review.kind_by_size")
+    if docs {
+        return KindWhy { kind: "light", why: .Some("docs only") }
+    }
+    if lines is .Some(n) && n <= limit && files <= 2 {
+        let ls = plural(n)
+        let fs = plural(files)
+        return KindWhy { kind: "light", why: .Some("$n line$ls in $files file$fs") }
+    }
+    KindWhy { kind: "full", why: .None }
+}
+
+priv fn plural(n: i64) -> str {
+    if n != 1 {
+        "s"
+    } else {
+        ""
+    }
 }
 
 /// "full review", "full review (changes a prompt)", "light review (docs only)",
 /// "follow-up review".
-pub fn review_kind(r: [bp.json.Field]) -> str { bp.todo("review.review_kind") }
+pub fn review_kind(r: [bp.json.Field]) -> str {
+    let k = bp.json.s(r, "kind")
+    let word: view str = if k == "" {
+        return "review"
+    } else if k == "full" {
+        "full review"
+    } else if k == "light" {
+        "light review"
+    } else if k == "followup" {
+        "follow-up review"
+    } else if k == "tour" {
+        "review of the person's comments"
+    } else if k == "rebase" {
+        "rebase check"
+    } else if k == "rebased" {
+        "review after a rebase"
+    } else {
+        k
+    }
+    if bp.json.yes(r, "why") {
+        let why = bp.json.py_str(bp.json.cloned(r, "why"))
+        return "$word ($why)"
+    }
+    word.to_owned()
+}
+
+priv fn review_model(repo: bp.repo.Repo, kind: str, reviewer: [str]) -> Option<str> {
+    let full: Option<str> = .None
+    if bp.json.get(repo.cfg, "reviewer_model") is .Some(_) {
+        let model = bp.json.cloned(repo.cfg, "reviewer_model")
+        if bp.task.usable_model(reviewer, model) { full = .Some(bp.json.py_str(model)) }
+    }
+    if kind == "full" {
+        return full
+    }
+    if bp.json.yes(repo.cfg, "reviewer_followup_model") {
+        let model = bp.json.cloned(repo.cfg, "reviewer_followup_model")
+        if bp.task.usable_model(reviewer, model) { return .Some(bp.json.py_str(model)) }
+    }
+    full
+}
+
+/// Longer, and a follow-up's brief gives the command instead.
+priv const MAX_DIFF_LINES: u64 = 800
+
+/// (command, diff) for what changed since the reviewed commit prev["commit"]: a plain
+/// diff when it's still in the branch's history, else (a rebase) a range-diff.
+priv fn since_last(wt: str, base_ref: str, prev: [bp.json.Field]) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    let c = bp.json.py_str(bp.json.cloned(prev, "commit"))
+    let check_args: Vec<str> = ["merge-base", "--is-ancestor", c.clone(), "HEAD"]
+    let ancestor = bp.proc.git(wt, check_args, false)?
+    let args: Vec<str> = []
+    if ancestor.ok() {
+        args.push("diff")
+        args.push("${short(c)}..HEAD")
+    } else {
+        let base = if bp.json.yes(prev, "base") {
+            bp.json.py_str(bp.json.cloned(prev, "base"))
+        } else {
+            c.clone()
+        }
+        args.push("range-diff")
+        args.push("${short(base)}..${short(c)}")
+        args.push("$base_ref..HEAD")
+    }
+    let p = bp.proc.git(wt, args, false)?
+    let ok = p.ok()
+    let text: str = if ok { p.stdout } else { "" }
+    let command = "git -C $wt ${std.text.join(args, " ")}"
+    if bp.rs.trim(text).is_empty() {
+        let said = if ok {
+            "(no changes)"
+        } else {
+            "(git couldn't show it: run the command)"
+        }
+        return (command, said.clone())
+    }
+    let lines = lines_of(text)
+    let n = lines.len()
+    if n > MAX_DIFF_LINES {
+        return (command, "($n lines, too long to include: run the command)")
+    }
+    (command, std.text.join(lines, "\n"))
+}
+
+priv fn short(x: str) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    let taken: u64 = 0
+    while i < x.len() && taken < 12 {
+        let d = std.text.decode_char(x, i)
+        out.push(x[i..i + d.len])
+        i += d.len
+        taken += 1
+    }
+    out
+}
+
+/// A text's lines, without the empty ones at its end.
+priv fn lines_of(text: str) -> Vec<str> {
+    let lines = std.text.split(text, "\n")
+    let n = lines.len()
+    while n > 1 && lines[n - 1].is_empty() { n -= 1 }
+    lines.truncate(n)
+    lines
+}
 
 /// A diff for a reviewer's brief, or what to run when it's empty or too long.
-pub fn clipped_diff(text: str, cmd: str) -> str { bp.todo("review.clipped_diff") }
+pub fn clipped_diff(text: str, command: str) -> str {
+    if bp.rs.trim(text).is_empty() {
+        return "(no changes)"
+    }
+    let lines = lines_of(text)
+    let n = lines.len()
+    if n > MAX_DIFF_LINES {
+        return "($n lines, too long to include: run `$command`)"
+    }
+    std.text.join(lines, "\n")
+}
+
+/// The conflicts a rebase met, as saved when it stopped, for a rebase check.
+priv fn conflict_text(path: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    if path.is_empty() || !bp.files.is_file(path) {
+        return "(not saved: the range-diff below shows how they were resolved)"
+    }
+    clipped_diff(read_text(path)?, "cat $path")
+}
+
+/// A file's text, as Path.read_text() reads it (universal newlines).
+priv fn read_text(path: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let bytes = try { std.sys.Fs.read(path)? } catch { e => fail bp.io(e) }
+    let text = std.text.from_utf8_lossy(bytes)
+    text.replace("\r\n", "\n").replace("\r", "\n")
+}
 
 /// The branch's change against its base in a few words: "3 files, +120 −14".
 pub fn shortstat(wt: str, base_ref: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("review.shortstat")
+    let range = "$base_ref...HEAD"
+    let args: Vec<str> = ["diff", "--shortstat", range]
+    let done = bp.proc.git(wt, args, true)?
+    shortstat_of(done.stdout)
 }
 
 /// shortstat from `git diff --shortstat`'s line: each "<n> file", "<n> insertion" and
 /// "<n> deletion" in it (the last of each, as a dict keeps it).
-pub fn shortstat_of(out: str) -> Option<str> { bp.todo("review.shortstat_of") }
+pub fn shortstat_of(out: str) -> Option<str> {
+    let files: Option<i64> = .None
+    let ins: i64 = 0
+    let del: i64 = 0
+    let words = std.text.split(out, " ")
+    let i: u64 = 0
+    while i + 1 < words.len() {
+        let w = words[i]
+        let start = w.len()
+        while start > 0 && std.text.is_ascii_digit(w.byte(start - 1)) {
+            start -= 1
+        }
+        if start == w.len() {
+            i += 1
+            continue
+        }
+        let digits: view str = w[start..]
+        let parsed: Option<i64> = (try std.num.parse_i64(digits)).ok()
+        if parsed is .Some(n) {
+            let second = words[i + 1]
+            if second.starts_with("file") {
+                files = .Some(n)
+            } else if second.starts_with("insertion") {
+                ins = n
+            } else if second.starts_with("deletion") {
+                del = n
+            }
+        }
+        i += 1
+    }
+    let .Some(count) = files else { return .None }
+    if count == 0 {
+        return .None
+    }
+    let ls = plural(count)
+    .Some("$count file$ls, +$ins −$del")
+}
+
+/// Fill a brief's {name} with this.
+priv fn put(mut vals: Vec<cmd.start.launch.Fill>, name: str, value: str) {
+    vals.push(cmd.start.launch.Fill { name: name.clone(), value: value.clone() })
+}
 
 /// Start a reviewer agent on the task's branch. The first round is
 /// a full review, or a light one for a small change; later rounds follow up on the last
@@ -135,22 +702,323 @@ pub fn start_review(
     base_ref: str,
     rebase: Option<Vec<str>>,
 ) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("review.start_review")
+    let old: Vec<bp.json.Field> = match bp.json.cloned(t, "review") {
+        .Dict(o) => o,
+        _ => [],
+    }
+    close_reviewer(mut t)?
+    let sent: Option<Vec<bp.json.Field>> = if bp.json.at(t, "tour_sent") is .Some(.Dict(o)) && o.len() > 0 {
+        .Some(o.clone())
+    } else {
+        .None
+    }
+    let rebase: Option<Vec<str>> = if sent is .Some(_) { .None } else { rebase }
+    // a round a change of the brief stopped (brief.rs) is run again, not counted
+    let again = sent is .Some(_) || rebase is .Some(_) || bp.json.yes(old, "void")
+    let n: i64 = round_of(old) + (if again { 0 } else { 1 })
+    let id = bp.json.s(t, "id").to_owned()
+    let briefs = std.path.join(repo.dir, "briefs")
+    let wt = bp.json.s(t, "worktree").to_owned()
+    let scratch = scratch_dir(repo, id)
+    try { std.sys.Fs.make_dir_all(scratch)? } catch { e => fail bp.io(e) }
+    // the round the next one follows up on: the last one with a verdict
+    let prev: Option<Vec<bp.json.Field>> = .None
+    if bp.json.yes(old, "verdict") {
+        let keys = ["round", "commit", "base", "findings", "verdict", "brief"]
+        let p: Vec<bp.json.Field> = []
+        for k in keys {
+            p.push(bp.json.of(k, bp.json.cloned(old, k)))
+        }
+        bp.json.set(mut p, "covered", covered_after(old))
+        prev = .Some(p)
+    } else {
+        prev = match bp.json.cloned(old, "prev") {
+            .Dict(p) => .Some(p),
+            _ => .None,
+        }
+    }
+    let kw: KindWhy = if sent is .Some(_) {
+        KindWhy { kind: "tour", why: .None }
+    } else if rebase is .Some(_) {
+        KindWhy { kind: "rebase", why: .None }
+    } else if prev is .Some(p) && bp.json.yes(p, "commit") {
+        match later_full_reason(t, base_ref, p)? {
+            .Some(w) => KindWhy { kind: "full", why: .Some(w) },
+            .None => KindWhy { kind: followup_kind(repo, id, wt, base_ref, p)?, why: .None },
+        }
+    } else {
+        prev = .None
+        first_kind(repo, t, base_ref)?
+    }
+    let kind = kw.kind
+    let why = kw.why
+    let summary = if bp.json.yes(t, "summary") { bp.json.py_str(bp.json.cloned(t, "summary")) } else { "(none)" }
+    let vals: Vec<cmd.start.launch.Fill> = []
+    put(mut vals, "id", id.clone())
+    put(mut vals, "title", bp.json.s(t, "title").to_owned())
+    put(mut vals, "round", "$n")
+    put(mut vals, "rounds", "${rounds(repo)}")
+    put(mut vals, "of_rounds", of_rounds(n, rounds(repo), kind))
+    put(mut vals, "brief", std.path.join(briefs, "${id}.md"))
+    put(mut vals, "worktree", wt.clone())
+    put(mut vals, "branch", bp.json.py_str(bp.json.cloned(t, "branch")))
+    put(mut vals, "base_ref", base_ref.clone())
+    put(mut vals, "bin", bp.paths.self_bin())
+    put(mut vals, "scratch", scratch.clone())
+    put(mut vals, "root", bp.paths.home())
+    put(mut vals, "summary", summary)
+    put(mut vals, "rules", review_rules(repo, t)?)
+    let why_text = match why { .Some(w) => w.clone(), .None => "" }
+    put(mut vals, "why", why_text)
+    put(mut vals, "brief_changed", cmd.brief.changed_since(t, bp.json.lent(prev)))
+    put(mut vals, "verify", cmd.verify_skill.brief_line(wt, "   "))
+    if sent is .Some(sent_item) {
+        let (since, diff) = since_last(wt, base_ref, sent_item)?
+        let file = bp.json.py_str(bp.json.cloned(sent_item, "file"))
+        let comments = if bp.files.is_file(file) {
+            let text = read_text(file)?
+            bp.rs.trim(text).to_owned()
+        } else {
+            "(the file is gone)"
+        }
+        put(mut vals, "since", since)
+        put(mut vals, "diff", diff)
+        put(mut vals, "comments_file", file.clone())
+        put(mut vals, "count", bp.json.py_str(bp.json.cloned(sent_item, "count")))
+        put(mut vals, "comments", comments)
+    } else if prev is .Some(p) {
+        let (since, diff) = since_last(wt, base_ref, p)?
+        let file: Option<str> = if bp.json.yes(p, "findings") {
+            .Some(bp.json.py_str(bp.json.cloned(p, "findings")))
+        } else {
+            .None
+        }
+        let findings = if file is .Some(f) && bp.files.is_file(f) {
+            let text = read_text(f)?
+            bp.rs.trim(text).to_owned()
+        } else {
+            "(none)"
+        }
+        let approved = bp.json.s(p, "verdict") == "approved"
+        // a round that asked for changes: its notes went to the coordinator, not to be fixed
+        let findings_shown = if approved { findings } else { cmd.notes.without_notes(findings) }
+        let said = if approved {
+            "approved the change. Its notes"
+        } else {
+            "asked for changes. Its findings"
+        }
+        put(mut vals, "prev_round", bp.json.py_str(bp.json.cloned(p, "round")))
+        put(mut vals, "since", since)
+        put(mut vals, "diff", diff)
+        let findings_file = file ?? "(none)"
+        put(mut vals, "findings_file", findings_file)
+        put(mut vals, "findings", findings_shown)
+        put(mut vals, "prev_said", said)
+    }
+    if rebase is .Some(files) {
+        let range = "$base_ref...HEAD"
+        let args: Vec<str> = ["diff", range.clone(), "--"]
+        for f in files {
+            args.push(f.clone())
+        }
+        let now = bp.proc.git(wt, args, false)?.stdout
+        let command = "git -C $wt diff $range -- ${bp.text.shell_join(files)}"
+        let quoted: Vec<str> = []
+        for f in files {
+            quoted.push("`${cmd.git_names.shown(f)}`")
+        }
+        put(mut vals, "conflict_files", std.text.join(quoted, ", "))
+        put(mut vals, "conflicts", conflict_text(bp.json.s(old, "conflict_diff"))?)
+        put(mut vals, "now", clipped_diff(now, command))
+    }
+    let look = cmd.start.launch.py_format(
+        read_text(std.path.join(bp.paths.prompts(), "review-$kind.md"))?,
+        vals,
+    )
+    if kind == "full" && prev is .Some(_) {
+        // a later round made full: the last round's findings still want checking
+        look.push("\n")
+        let later = read_text(std.path.join(bp.paths.prompts(), "review-full-later.md"))?
+        look.push(cmd.start.launch.py_format(later, vals))
+    }
+    let name = if sent is .Some(sent_item) {
+        let tour_n = bp.json.py_str(bp.json.cloned(sent_item, "n"))
+        "${id}.tour-$tour_n.review.md"
+    } else if rebase is .Some(_) {
+        "${id}.review-$n.rebase.md"
+    } else {
+        "${id}.review-$n.md"
+    }
+    let prompt = std.path.join(briefs, name)
+    let kind_vals = vals
+    let said_kind: Vec<bp.json.Field> = []
+    bp.json.set(mut said_kind, "kind", .Str(kind.clone()))
+    bp.json.set(mut said_kind, "why", bp.json.opt(why))
+    put(mut kind_vals, "kind", review_kind(said_kind))
+    put(mut kind_vals, "look", look)
+    let text = cmd.start.launch.py_format(read_text(std.path.join(bp.paths.prompts(), "reviewer.md"))?, kind_vals)
+    try { std.sys.write_text(prompt, text)? } catch { e => fail bp.io(e) }
+    let first = "You are the reviewer for bullpen task $id. Read $prompt and follow it."
+    let reviewer: Vec<str> = bp.json.strs(repo.cfg, "reviewer")
+    let model = review_model(repo, kind, reviewer)
+    let agent_cmd = bp.task.with_model(reviewer, model)
+    let argv: Vec<str> = bp.proc.resolve(bp.task.for_folder(agent_cmd, wt))
+    let chat: Option<str> = match cmd.chat_ids.start(agent_cmd) {
+        .Some(c) => {
+            for f in move c.flags {
+                argv.push(f)
+            }
+            c.id
+        },
+        .None => .None,
+    }
+    let argv = bp.task.launch_argv(argv, "${id} review", first)
+    let session = if bp.json.s(t, "session") == "" {
+        cmd.coordinators.session_for(repo, .None)?
+    } else {
+        bp.json.s(t, "session").to_owned()
+    }
+    let host = cmd.host.for_new(repo, t)
+    let (reviewer_agent, at) = cmd.host.Host.start(host, repo, t, session, cmd.rex.review_label(t), argv, "reviewer")?
+    cmd.persons.index_agent(reviewer_agent, repo, "${id} review")?
+    bp.task.set_status(mut t, "review", .None, .None)
+    let r: Vec<bp.json.Field> = []
+    bp.json.set(mut r, "round", .Int(n))
+    reviewer_agent.record(mut r)
+    bp.json.set(mut r, "pane", .Str(at))
+    bp.json.set(mut r, "verdict", .Null)
+    bp.json.set(mut r, "findings", .Null)
+    bp.json.set(mut r, "kind", .Str(kind.clone()))
+    bp.json.set(mut r, "why", bp.json.opt(why))
+    bp.json.set(mut r, "model", bp.json.opt(model))
+    bp.task.AgentKind.note(mut r, agent_cmd)
+    bp.json.set(mut r, "chat", bp.json.opt(chat)) // the reviewer's conversation, never the worker's
+    bp.json.set(mut r, "prev", match prev {
+        .Some(p) => .Dict(p),
+        .None => .Null,
+    })
+    bp.json.set(mut r, "scratch", .Str(scratch))
+    bp.json.set(mut r, "brief", .Int(cmd.brief.count(t))) // the changes of the brief this round sees
+    if sent is .Some(sent_item) {
+        bp.json.set(mut r, "tour", bp.json.cloned(sent_item, "n"))
+    }
+    if rebase is .Some(files) {
+        bp.json.set(mut r, "rebase", bp.json.of_strs(files))
+    }
+    bp.json.set(mut r, "commit", .Str(bp.proc.head(wt)?))
+    bp.json.set(mut r, "base", bp.json.opt(bp.proc.merge_base(wt, base_ref)?))
+    bp.json.set(mut r, "patch", bp.json.opt(patch_id(wt, base_ref)?))
+    bp.json.set(mut r, "own", .Dict(own_lines(wt, base_ref)?))
+    bp.json.set(mut t, "review", .Dict(r))
+    cmd.saves.save(repo, mut t)?
+    cmd.acp.mirror.soon(repo, id)
+}
+
+/// The kind of a round after one with a verdict: "rebased" when that round approved,
+/// the branch has been rebased since (its base moved) and nothing but a rebase sent it
+/// back to work, so there are no findings to check, only the fit onto the new base;
+/// "followup" otherwise (the person or the PR asked for more, say).
+priv fn followup_kind(
+    repo: bp.repo.Repo,
+    id: str,
+    wt: str,
+    base_ref: str,
+    prev: [bp.json.Field],
+) -> str needs { bp.Sys } fails { bp.Fail } {
+    let base = bp.json.s(prev, "base")
+    let moved = false
+    if !base.is_empty() {
+        moved = match bp.proc.merge_base(wt, base_ref)? {
+            .Some(m) => m != base,
+            .None => true,
+        }
+    }
+    if bp.json.s(prev, "verdict") == "approved" && moved {
+        let events = bp.timeline.read(repo.dir, id)
+        if events is .Some(ev) && only_rebase_since_approval(ev) {
+            return "rebased"
+        }
+    }
+    "followup"
 }
 
 /// Whether every send-back to work since the task's last approval was for a rebase (or
 /// the usage limit, which only continues the same work), as its timeline says.
-pub fn only_rebase_since_approval(events: [Vec<bp.json.Field>]) -> bool { bp.todo("review.only_rebase_since_approval") }
+pub fn only_rebase_since_approval(events: [Vec<bp.json.Field>]) -> bool {
+    let at: Option<u64> = .None
+    for i in 0..events.len() {
+        let e = events[i]
+        if bp.json.s(e, "event") == "review_finished" && bp.json.s(e, "verdict") == "approved" {
+            at = .Some(i)
+        }
+    }
+    let .Some(found) = at else { return false }
+    for i in found + 1..events.len() {
+        let e = events[i]
+        if bp.json.s(e, "event") == "status" {
+            let back = bp.json.s(e, "back")
+            if !(back == "" || back == "rebase" || back == "limit") {
+                return false
+            }
+        }
+    }
+    true
+}
 
 /// " of 2" for the header of a reviewer's brief, or "" when the round is past the
 /// limit or doesn't count toward it (a rebase check, a tour's review).
-pub fn of_rounds(n: i64, rounds: i64, kind: str) -> str { bp.todo("review.of_rounds") }
+pub fn of_rounds(n: i64, rounds: i64, kind: str) -> str {
+    if kind == "rebase" || kind == "tour" || n > rounds {
+        return ""
+    }
+    " of $rounds"
+}
+
+/// The rules section of a reviewer's brief, or "".
+priv fn review_rules(repo: bp.repo.Repo, t: [bp.json.Field]) -> str needs { bp.Sys } fails { bp.Fail } {
+    let rules = cmd.rules.task_rules(repo, t)?
+    if rules.is_empty() {
+        return ""
+    }
+    let out: str = "## Rules for this repository\n\nThe worker was given these rules too. "
+    out.push("Check that the work follows them.\n\n")
+    out.push(rules)
+    out.push("\n\n")
+    out
+}
 
 /// The folder a task's reviewer keeps its own files in, outside the worktree.
-pub fn scratch_dir(repo: bp.repo.Repo, id: str) -> str { bp.todo("review.scratch_dir") }
+pub fn scratch_dir(repo: bp.repo.Repo, id: str) -> str {
+    std.path.join(std.path.join(repo.dir, "scratch"), "${id}-review")
+}
 
 /// Remove the review's scratch folder, if it made one (only a folder in a `scratch` folder).
-pub fn remove_scratch(r: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } { bp.todo("review.remove_scratch") }
+pub fn remove_scratch(r: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    let dir = bp.json.s(r, "scratch")
+    let ours = if std.path.parent_view(dir) is .Some(parent) {
+        std.path.file_name_view(parent) is .Some(name) && name == "scratch"
+    } else {
+        false
+    }
+    if ours && bp.files.is_dir(dir) {
+        try { std.sys.Fs.remove_tree(dir)? } catch { e => fail bp.io(e) }
+    }
+}
 
 /// Close the task's reviewer pane, if it has one, and remove its scratch folder.
-pub fn close_reviewer(mut t: Vec<bp.json.Field>) needs { bp.Sys } fails { bp.Fail } { bp.todo("review.close_reviewer") }
+pub fn close_reviewer(mut t: Vec<bp.json.Field>) needs { bp.Sys } fails { bp.Fail } {
+    remove_scratch(bp.json.obj(t, "review"))?
+    let block = bp.json.s(bp.json.obj(t, "review"), "block").to_owned()
+    if !bp.json.yes(bp.json.obj(t, "review"), "block") {
+        return
+    }
+    bp.repo.unindex_block(block)?
+    cmd.agents.agent(t, "reviewer").close()?
+    match bp.json.cloned(t, "review") {
+        .Dict(r) => {
+            bp.json.set(mut r, "block", .Null)
+            bp.json.set(mut t, "review", .Dict(r))
+        },
+        _ => {},
+    }
+}

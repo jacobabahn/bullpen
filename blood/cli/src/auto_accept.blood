@@ -12,8 +12,71 @@
 /// `CONFLICT_SENDS` times.
 namespace cmd.auto_accept
 
+const CONFLICT_SENDS: i64 = 3
+const FAILED_CHECK: [str; 6] = ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"]
+pub const PR_FIELDS: str = "state,headRefOid,statusCheckRollup,reviews,comments"
+
+priv fn verdict_args() -> Vec<cmd.args.Arg> {
+    [
+        cmd.args.pos("id", .One, "the task, like BP-3"),
+        cmd.args.pos("verdict", .One, "approve it, or send it back with changes to make")
+            .choices(["approve", "changes"]),
+        cmd.ready.summary_arg(),
+        cmd.ready.summary_file_arg(),
+    ]
+}
+
 /// `verdict` (reviewer): approve the task, or send findings back to its worker.
-pub fn cmd_verdict(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("auto_accept.cmd_verdict") }
+pub fn cmd_verdict(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("verdict", argv, verdict_args())?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let t = repo.task(a.arg("id") ?? "")?
+    let id = bp.json.s(t, "id").to_owned()
+    let was = bp.json.obj(t, "review").to_vec()
+    let status = bp.json.s(t, "status").to_owned()
+    if !(status == "review" || bp.task.is_waiting(status)) || !bp.json.yes(was, "block") {
+        fail bp.said("$id isn't in review")
+    }
+    let given = (a.arg("verdict") ?? "").to_owned()
+    let approve = given == "approve"
+    let text = cmd.ready.summary_text(a, "findings", true)?
+    let kind = bp.json.s(was, "kind").to_owned()
+    let findings = std.path.join(std.path.join(repo.dir, "briefs"), findings_name(id, was))
+    try { std.sys.write_text(findings, "$text\n")? } catch { e => fail bp.io(e) }
+    cmd.review.remove_scratch(was)? // the findings are copied: the reviewer's own files can go
+    let rounds = cmd.review.rounds(repo)
+    let reviewer = cmd.agents.agent(t, "reviewer")
+    bp.repo.unindex_block(bp.json.s(was, "block"))?
+    let r = was.clone()
+    cmd.chat_ids.keep_own(mut r)
+    bp.json.set(mut r, "verdict", bp.json.text(if approve { "approved" } else { "changes" }))
+    bp.json.set(mut r, "findings", .Str(findings.clone()))
+    bp.json.set(mut r, "block", .Null)
+    bp.json.set(mut t, "review", .Dict(r.clone()))
+    let _ = bp.json.remove(mut t, "auto_wait") // a new verdict decides again
+    // a tour's: reviewed, so the next review follows up on this one
+    if kind == "tour" { let _ = bp.json.remove(mut t, "tour_sent") }
+    let left_by = cmd.accept.left_in_review.take(mut t) // accepts while it was in review
+    let round = int(r, "round")
+    if approve {
+        let said = approved_by(t, r)
+        let base_ref = cmd.modes.task_base_ref(repo, t)?
+        cmd.become_ready.make_ready(repo, mut t, base_ref, .Approved { text, said, left_by })?
+    } else if kind == "tour" || kind == "rebase" || round < rounds {
+        let said = match kind {
+            "tour" => "The reviewer says the person's comments aren't all addressed yet",
+            "rebase" => "A rebase check says the conflict resolution isn't right",
+            _ => "The reviewer asked for changes (review round $round of $rounds)",
+        }
+        send_findings(repo, mut t, said, text, findings, if kind == "rebase" { "rebase" } else { "review" })?
+    } else {
+        let base_ref = cmd.modes.task_base_ref(repo, t)?
+        cmd.become_ready.make_ready(repo, mut t, base_ref, .OutOfRounds { rounds, findings })?
+    }
+    bp.println("verdict recorded: $given")
+    reviewer.close_last()?
+    0
+}
 
 /// An approved task with auto-accept: `_auto_accept` accepts it now, or once
 /// its PR's checks pass. It runs as a job (its output in jobs.log, a failure it
@@ -21,13 +84,25 @@ pub fn cmd_verdict(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp
 /// closes the reviewer's pane only after, while the accept closes the worker's); a
 /// `ready` doesn't, as it runs in the worker's pane, which accepting closes.
 pub fn start_auto_accept(repo: bp.repo.Repo, tid: str, wait: bool) needs { bp.Sys } {
-    bp.todo("auto_accept.start_auto_accept")
+    let _ = cmd.jobs.background(cmd.jobs.Job {
+        argv: [bp.paths.self_bin(), "_auto_accept", tid.clone()],
+        cwd: repo.root.clone(),
+        log: std.path.join(repo.dir, "jobs.log"),
+        what: "$tid's auto-accept",
+        task: .Some(tid.clone()),
+    }, wait)
 }
 
 /// `_auto_accept` (bullpen): the auto-accept of an approval, away from the worker's and
 /// the reviewer's panes.
 pub fn cmd_auto_accept(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("auto_accept.cmd_auto_accept")
+    let a = cmd.args.Args.parse("_auto_accept", argv, [cmd.args.pos("id", .One, "the task, like BP-3")])?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let t = repo.task(a.arg("id") ?? "")?
+    if bp.json.s(t, "status") == "ready" && bp.json.s(bp.json.obj(t, "review"), "verdict") == "approved" {
+        accept_approved(repo, mut t)?
+    }
+    0
 }
 
 /// The task's PR as `gh pr view` gives it, or None when gh failed or said no JSON.
@@ -35,24 +110,82 @@ pub fn pr_view(
     repo: bp.repo.Repo,
     t: [bp.json.Field],
 ) -> Option<Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("auto_accept.pr_view")
+    let pr = bp.json.py_str(bp.json.cloned(t, "pr"))
+    let p = bp.proc.run_in([repo.gh(), "pr", "view", pr, "--json", PR_FIELDS], repo.root, false)?
+    if !p.ok() { return .None }
+    let v = try { bp.json.parse(p.stdout)? } catch { _ => return .None }
+    if v is .Dict(o) { .Some(o.clone()) } else { .Some([]) }
 }
 
 /// The normal accept, as if the person ran it. A merge refused for a conflict with the
 /// base sends the task back to its worker to rebase (up to CONFLICT_SENDS times); any
 /// other refusal, or one past that, leaves the task ready, with news.
 pub fn run_auto_accept(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("auto_accept.run_auto_accept")
+    bp.chdir(repo.root)?
+    let why_not = try {
+        cmd.accept.accept(repo, mut t, true)?
+        return
+    } catch {
+        bp.Fail.Said { msg } => msg.clone(),
+        e => fail e.clone(),
+    }
+    let now = repo.task(bp.json.s(t, "id"))?
+    let _ = bp.json.remove(mut now, "auto_wait")
+    let id = bp.json.s(now, "id").to_owned()
+    try { bp.json.write_obj(repo.task_path(id), now)? } catch { e => fail bp.io(e) }
+    let facts: Vec<str> = [bp.task.where_(now), "approved by review${cmd.notes.with_notes(now)}"]
+    let conflict = cmd.accept.rebase.base_conflict(repo, now)?
+    refused(repo, now, if conflict.is_some() { "conflict" } else { "other" }, why_not)
+    let .Some(c) = conflict else {
+        // not a conflict: the person sees to it
+        cmd.news.ready_news(repo, mut now, facts, ", but the auto-accept was refused: $why_not", false)?
+        return
+    }
+    let names = cmd.accept.rebase.names_of(c.files)
+    let base = bp.json.py_str(bp.json.cloned(now, "base"))
+    let sent = int(now, "conflict_sends")
+    if sent >= CONFLICT_SENDS {
+        let then = ", but the auto-accept was refused: it still conflicts with $base in $names after $sent trips "
+            .concat("back to rebase. Left for you")
+        cmd.news.ready_news(repo, mut now, facts, then, false)?
+        return
+    }
+    bp.json.set(mut now, "conflict_sends", .Int(sent + 1))
+    let why = "Review approved your work, but the auto-accept was refused: your branch doesn't rebase cleanly "
+        .concat("onto $base")
+    let failed = try { cmd.accept.rebase.send_back_conflict(repo, mut now, why, c.base_ref, c.files, c.shown)? } catch {
+        bp.Fail.Said { msg } => .Some(bp.task.clip(msg, 160)),
+        e => fail e.clone(),
+    }
+    let line = "$id approved by review${cmd.notes.with_notes(now)}, but the auto-accept was refused: it conflicts with "
+        .concat("$base in $names")
+    if failed is .Some(f) {
+        let said = "$line, and sending it back to rebase didn't reach its worker ($f): `bullpen resume $id` "
+            .concat("or `bullpen tell $id` it to rebase onto ${c.base_ref} and fix them")
+        let short = "The request to rebase didn't reach its worker"
+        let _ = cmd.stops.stop(repo, mut now, "worker", "not_sent", short, [said], .NotSent)?
+        return
+    }
+    let trip = "Sent back to its worker to rebase (trip ${sent + 1} of $CONFLICT_SENDS)"
+    cmd.news.say(repo, now, .RebaseSent, "$line. $trip")?
 }
 
 /// An auto-accept that didn't merge the task, on its timeline: reason is "conflict",
 /// "checks", "comments" (new on its PR while it waited for checks) or "other".
 pub fn refused(repo: bp.repo.Repo, t: [bp.json.Field], reason: str, why: str) needs { bp.Sys } {
-    bp.todo("auto_accept.refused")
+    bp.timeline.record(repo.dir, bp.json.s(t, "id"), "accept_refused", [
+        bp.json.of("reason", bp.json.text(reason)),
+        bp.json.of("why", .Str(bp.task.clip(why, 160))),
+    ])
 }
 
 /// The first of these keys with a truthy value, as text, else or.
-pub fn first_of(o: [bp.json.Field], keys: [str], or: str) -> str { bp.todo("auto_accept.first_of") }
+pub fn first_of(o: [bp.json.Field], keys: [str], or: str) -> str {
+    for k in keys {
+        if bp.json.yes(o, k) { return bp.json.py_str(bp.json.cloned(o, k)) }
+    }
+    or.clone()
+}
 
 /// A PR's checks: "failing", "running" or "passing" (None: it has none), and those that failed.
 @derive(Eq)
@@ -62,4 +195,119 @@ pub struct Checks {
 }
 
 /// (summary, names of failed checks) from a PR's statusCheckRollup.
-pub fn checks(pr: [bp.json.Field]) -> Checks { bp.todo("auto_accept.checks") }
+pub fn checks(pr: [bp.json.Field]) -> Checks {
+    let failed: Vec<str> = []
+    let running = false
+    let rollup = bp.json.list(pr, "statusCheckRollup") ?? []
+    for v in rollup {
+        let c = bp.json.as_obj(v) ?? []
+        let result = first_of(c, ["conclusion", "state"], "")
+        if FAILED_CHECK.any(|f| f == result) {
+            failed.push(first_of(c, ["name", "context"], "check"))
+        } else if first_of(c, ["status"], "COMPLETED") != "COMPLETED" || result == "PENDING" || result == "EXPECTED" {
+            running = true
+        }
+    }
+    let summary: Option<str> = if !failed.is_empty() {
+        .Some("failing")
+    } else if running {
+        .Some("running")
+    } else if !rollup.is_empty() {
+        .Some("passing")
+    } else {
+        .None
+    }
+    Checks { summary, failed }
+}
+
+/// A record's whole number, 0 when it has none.
+priv fn int(o: [bp.json.Field], key: str) -> i64 { if bp.json.at(o, key) is .Some(.Int(n)) { n } else { 0 } }
+
+/// The file a verdict's findings go in: one for each review.
+priv fn findings_name(id: str, r: [bp.json.Field]) -> str {
+    let round = bp.json.py_str(bp.json.cloned(r, "round"))
+    match bp.json.s(r, "kind") {
+        "tour" => "$id.tour-${bp.json.py_str(bp.json.cloned(r, "tour"))}.review.findings.md",
+        "rebase" => "$id.review-$round.rebase.findings.md",
+        _ => "$id.review-$round.findings.md",
+    }
+}
+
+/// What the news says of an approval: whose it was, and its notes.
+priv fn approved_by(t: [bp.json.Field], r: [bp.json.Field]) -> str needs { bp.Sys } {
+    let notes = cmd.notes.with_notes(t)
+    if bp.json.s(r, "kind") == "rebase" { return "a rebase check approved the conflict resolution$notes" }
+    let plain = r.to_vec()
+    bp.json.set(mut plain, "why", .Null)
+    let by = cmd.review.review_kind(plain)
+    if !bp.json.yes(r, "why") { return "approved by $by$notes" }
+    let why = bp.json.py_str(bp.json.cloned(r, "why")) // last, so not in brackets in brackets
+    if notes.is_empty() { "approved by $by: $why" } else { "approved by $by: $why,$notes" }
+}
+
+/// Give the worker the reviewer's findings to fix. Unsent, its coordinator passes them on.
+priv fn send_findings(
+    repo: bp.repo.Repo,
+    mut t: Vec<bp.json.Field>,
+    said: str,
+    text: str,
+    findings: str,
+    back: str,
+) needs { bp.Sys } fails { bp.Fail } {
+    let fix = if cmd.notes.notes_of(text).is_some() {
+        "fix the findings you agree with (its Notes are for the coordinator, not you)"
+    } else {
+        "fix what you agree with"
+    }
+    let msg = "$said. Read $findings, $fix, commit, and run your ready command again. If you disagree with a "
+        .concat("finding, say why in your ready summary.")
+    if bp.json.take_obj(mut t, "gh") is .Some(o) {
+        let gh = o.clone()
+        let _ = bp.json.remove(mut gh, "sent") // it's the review it is fixing now, not GitHub
+        bp.json.set(mut t, "gh", .Dict(gh))
+    }
+    let failed = try { cmd.start.launch.hand_back(repo, mut t, msg, back)? } catch {
+        bp.Fail.Said { msg: e } => .Some(bp.task.clip(e, 160)),
+        e => fail e.clone(),
+    }
+    let .Some(f) = failed else { return }
+    let id = bp.json.s(t, "id").to_owned()
+    let line = "$id's reviewer asked for changes, but the message didn't reach its worker ($f). The "
+        .concat("findings are in $findings: `bullpen tell $id` it to read them")
+    let why = "Review findings didn't reach its worker"
+    let _ = cmd.stops.stop(repo, mut t, "worker", "not_sent", why, [line], .NotSent)?
+}
+
+/// An approved task: accept it now, or, with a PR whose checks are still running, once
+/// they pass. Anything that stops it leaves the task ready, with news.
+priv fn accept_approved(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>) needs { bp.Sys } fails { bp.Fail } {
+    if bp.json.yes(t, "pr") && !bp.json.yes(t, "local") {
+        let facts: Vec<str> = [
+            bp.task.pr_short(bp.json.py_str(bp.json.cloned(t, "pr"))),
+            "approved by review${cmd.notes.with_notes(t)}",
+        ]
+        match pr_checks_now(repo, t)? {
+            "failing" => {
+                refused(repo, t, "checks", "its PR's checks are failing")
+                let then = ", but not auto-accepted: its PR's checks are failing"
+                cmd.news.ready_news(repo, mut t, facts, then, false)?
+                return
+            },
+            "running" => {
+                bp.json.set(mut t, "auto_wait", .Bool(true))
+                try { bp.json.write_obj(repo.task_path(bp.json.s(t, "id")), t)? } catch { e => fail bp.io(e) }
+                cmd.news.ready_news(repo, mut t, facts, "; it auto-accepts once its PR's checks pass", false)?
+                return
+            },
+            _ => {},
+        }
+    }
+    run_auto_accept(repo, mut t)?
+}
+
+/// "failing", "running", or "passing" (no checks counts as passing). Unsure (gh failed)
+/// counts as running: the PR follow-up looks again.
+priv fn pr_checks_now(repo: bp.repo.Repo, t: [bp.json.Field]) -> str needs { bp.Sys } fails { bp.Fail } {
+    let .Some(pr) = pr_view(repo, t)? else { return "running" }
+    checks(pr).summary ?? "passing"
+}
