@@ -24,7 +24,7 @@ pub fn notes_of(text: str) -> Option<str> {
         any = true
     }
     let body: str = bp.rs.trim(joined).to_owned()
-    let bare: str = std.text.lower(trim_non_alnum(body))
+    let bare: str = bp.rs.lower(trim_non_alnum(body))
     if bare.is_empty() || bare == "none" {
         return .None
     }
@@ -97,7 +97,7 @@ priv fn is_heading(line: str) -> bool {
 
 priv fn is_notes_heading(line: str) -> bool {
     let raw: view str = if line.starts_with("## ") { line[3..] } else { "" }
-    let rest: str = std.text.lower(bp.rs.trim(raw))
+    let rest: str = bp.rs.lower(bp.rs.trim(raw))
     rest == "notes" || rest.starts_with("notes ") || rest.starts_with("notes:") || rest.starts_with("notes (")
 }
 

@@ -255,7 +255,7 @@ priv fn keys_for(p: cmd.screen.prompt.Prompt, given: str) -> (Vec<str>, str) fai
     let keys: Vec<str> = []
     let labels: Vec<str> = []
     let known = true
-    for word in std.text.split(std.text.lower(given), ",") {
+    for word in std.text.split(bp.rs.lower(given), ",") {
         let key = bp.text.strip(word).to_owned()
         if keys.contains(key) { known = false }
         let at = position(p, key)

@@ -502,7 +502,7 @@ pub fn reviewer_of(text: str) -> Option<Part> {
     if !found { return .None }
     let trimmed_start: view str = trim_start_matches(first, "-* ")
     let clean: str = remove_chars(trimmed_start, "`*")
-    let lower: str = std.text.lower(clean)
+    let lower: str = bp.rs.lower(clean)
     let rest: view str = if lower.starts_with("risk") {
         trim_start_matches(lower[4..], ": ")
     } else {
@@ -544,7 +544,7 @@ priv fn remove_chars(s: str, cut: str) -> str {
 }
 
 priv fn level_word(word: str) -> Option<str> {
-    let lower = std.text.lower(word)
+    let lower = bp.rs.lower(word)
     match lower {
         "low" => .Some("low"),
         "medium" | "med" => .Some("medium"),
@@ -556,7 +556,7 @@ priv fn level_word(word: str) -> Option<str> {
 priv fn is_risk_heading(line: str) -> bool {
     let rest: view str = if line.starts_with("## ") { line[3..] } else { "" }
     let trimmed: view str = bp.rs.trim(rest)
-    let lower = std.text.lower(trimmed)
+    let lower = bp.rs.lower(trimmed)
     lower == "risk" || lower.starts_with("risk:") || lower.starts_with("risk ")
 }
 

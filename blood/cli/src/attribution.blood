@@ -30,7 +30,7 @@ priv const AGENT_DOMAINS: [str; 4] = [
 ]
 
 pub fn credits(line: str) -> bool {
-    let lower: str = std.text.lower(bp.rs.trim(line))
+    let lower: str = bp.rs.lower(bp.rs.trim(line))
     if lower.starts_with("co-authored-by:") {
         let who: view str = bp.rs.trim(lower["co-authored-by:".len()..])
         return agent_trailer(who)

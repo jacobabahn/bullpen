@@ -32,7 +32,7 @@ pub fn needs_label(why: Option<bp.json.Value>) -> str {
     }
     if text.is_empty() { return "waiting" }
     let n = std.text.decode_char(text, 0).len
-    bp.task.clip("${std.text.lower(text[..n])}${text[n..]}", 60)
+    bp.task.clip("${bp.rs.lower(text[..n])}${text[n..]}", 60)
 }
 
 /// Minutes an agent has been idle with a background shell running, once that's past

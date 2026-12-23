@@ -68,7 +68,7 @@ pub fn cmd_limit(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
 }
 
 priv fn scope_named(word: str) -> str {
-    let w = std.text.lower(bp.rs.trim(word))
+    let w = bp.rs.lower(bp.rs.trim(word))
     if w == "usage" || w == "5-hour" || w == "session" || w == "weekly" {
         bp.limit.GLOBAL.clone()
     } else {

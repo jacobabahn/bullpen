@@ -391,7 +391,7 @@ priv fn make_worktree(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>) needs { bp.
             start_point = on_origin
         }
     }
-    let branch = "bullpen/${std.text.lower(bp.json.s(t, "id"))}-${bp.task.slug(bp.json.s(t, "title"), 40)}"
+    let branch = "bullpen/${bp.rs.lower(bp.json.s(t, "id"))}-${bp.task.slug(bp.json.s(t, "title"), 40)}"
     bp.json.set(mut t, "branch", .Str(branch.clone()))
     let wt = repo.worktree_dir(t)
     bp.files.make_dirs(wt[..wt.rfind("/") ?? 0])?

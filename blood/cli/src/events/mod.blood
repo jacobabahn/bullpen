@@ -55,8 +55,8 @@ pub fn event(ev: Event) needs { bp.Sys } fails { bp.Fail } {
 /// What Rex said of a prompt, unless it only names its kind ("permission prompt").
 pub fn prompt_msg(kind: str, msg: str) -> str {
     let said = bp.text.strip(msg).to_owned()
-    let low = std.text.lower(said)
-    let named = std.text.lower(kind)
+    let low = bp.rs.lower(said)
+    let named = bp.rs.lower(kind)
     if low == named || low == "$named prompt" { "" } else { said }
 }
 

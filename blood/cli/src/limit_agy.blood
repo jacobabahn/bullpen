@@ -41,7 +41,7 @@ const AFTER: [str; 6] = [
 ]
 
 pub fn says_limit(text: str) -> bool {
-    let lower = std.text.lower(text)
+    let lower = bp.rs.lower(text)
     for w in SAYS {
         if lower.contains(w) { return true }
     }
@@ -247,7 +247,7 @@ priv fn on_screen(screen: str) -> Option<str> {
 }
 
 priv fn is_error(l: str) -> bool {
-    let lower = std.text.lower(l)
+    let lower = bp.rs.lower(l)
     let marked = if lower.starts_with("error") {
         let rest: view str = lower["error".len()..]
         rest.starts_with(":") || bp.rs.trim_start(rest).starts_with("(")
