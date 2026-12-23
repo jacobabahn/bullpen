@@ -1,0 +1,248 @@
+/// Screens as Antigravity draws them: its menus and the files in input/ captured from a real
+/// `agy` 1.5.27 in a scratch folder, the rest drawn as it draws them.
+namespace cmd.screen.agy
+
+const RULE: str = "────────────────────────────────────────"
+
+priv fn idle(inside: str, foot: str) -> str {
+    "I looked at it.\n\n$RULE\n$inside\n$RULE\n$foot\n"
+}
+
+priv fn input(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text("../cli/src/screen/tests/input/$name")?
+}
+
+priv fn menu_ok(text: str) -> cmd.screen.prompt.Prompt fails { NotFound } {
+    read_menu(text) ?? { fail NotFound {} }
+}
+
+test "a permission menu is read with its wrapped labels" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let permission = input("agy_permission.txt")?
+        let p = menu_ok(permission)?
+        assert p.question == "Run this command?" && p.chosen is .None
+        let keys: Vec<str> = []
+        for o in p.options { keys.push(o.0.clone()) }
+        assert keys == ["1", "2", "3", "4"]
+        assert p.options[3] == ("4", "No, cancel")
+        let other = permission.replace("permtest", "other")
+        let other_p = menu_ok(other)?
+        assert other_p.id != p.id
+    }
+}
+
+test "a question is read without its count and its write-in" {
+    let head = "Question\n$RULE\n\nQuestion 1/1: Pick a color\n\n> 1. (Recommended) Red\n  2. Blue\n"
+    let tail = " 3. Write-in...\n\n  ↑/↓ Navigate · enter Select · esc Skip\nesc to cancel   Gemini 3.8 Flash · low\n"
+    let ask = "$head$tail"
+    let p = menu_ok(ask)?
+    assert p.question == "Pick a color"
+    assert p.options == [("1", "(Recommended) Red"), ("2", "Blue")]
+    let several = ask.replace("enter Select", "space Toggle · enter Submit")
+    let several = several.replace("2. Blue", "2. [ ] Blue")
+    assert read_menu(several) is .None
+    assert read_menu(ask.replace("2. Blue", "2. [ ] Blue")) is .None
+}
+
+test "a menu of arrows says where it is and stays the same prompt as it moves" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let trust = input("agy_trust.txt")?
+        let p = menu_ok(trust)?
+        assert p.question == "Do you trust the contents of this project?"
+        assert p.options == [("1", "Yes, I trust this folder"), ("2", "No, exit")]
+        assert p.chosen == .Some(0)
+        let moved = trust.replace("> Yes", "  Yes").replace("  No, exit", "> No, exit")
+        let m = menu_ok(moved)?
+        assert m.chosen == .Some(1) && m.id == p.id
+        // two marks, or none: it isn't read for certain
+        assert read_menu(trust.replace("  No, exit", "> No, exit")) is .None
+        assert read_menu(trust.replace("> Yes", "  Yes")) is .None
+    }
+}
+
+priv fn styled_idle(inside: str) -> Option<str> {
+    typed_in(idle(
+        inside,
+        "\u{1b}[38;5;8m? for shortcuts\u{1b}[0m\u{1b}[2m Gemini 4 Neon\u{1b}[0m",
+    ))
+}
+
+test "what is typed in its box is a draft and no menu" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let trust = input("agy_trust.txt")?
+        let permission = input("agy_permission.txt")?
+        let cases: Vec<str> = ["> 1. fix it", "> (y/n)"]
+        for inside in cases {
+            assert read_menu(idle(inside, "? for shortcuts")) is .None
+        }
+        // a menu's lines typed there, its hint too: no menu to answer, and a draft
+        let typed = idle("> 1. Yes\n  2. No\n  ↑/↓ Navigate · enter Confirm", "? for shortcuts")
+        assert read_menu(typed) is .None
+        assert state(typed) == .Some("idle")
+        assert !shows_menu(typed) && has_draft(typed)
+        assert styled_idle("\u{1b}[38;5;12m>\u{1b}[0m") == .Some("")
+        assert styled_idle("\u{1b}[38;5;12m>\u{1b}[1C\u{1b}[0m ") == .Some("")
+        assert styled_idle("> \u{1b}[2mAsk anything\u{1b}[0m") == .Some("")
+        assert styled_idle("\u{1b}[38;5;12m>\u{1b}[1C\u{1b}[0mhello") == .Some("hello")
+        assert styled_idle("> first line\n  second line") == .Some("first line\nsecond line")
+        let long = styled_idle("> ${std.text.repeat("a line\n  ", 14)}") ?? { fail NotFound {} }
+        let expected: str = ""
+        for i in 0..14 {
+            if i > 0 { expected.push("\n") }
+            expected.push("a line")
+        }
+        assert long == expected
+        // no box of its: nothing is said of it
+        let others: Vec<str> = ["> continue\nWorking...\n", "❯ hello\n", trust, permission]
+        for other in others { assert typed_in(other) is .None }
+    }
+}
+
+test "a shell prompt in what it shows is no draft of its" {
+    let screen = "❯ ls\na  b\n${idle(">", "? for shortcuts")}"
+    assert !has_draft(screen) && !shows_menu(screen)
+    assert state(screen) == .Some("idle")
+}
+
+test "a menu of its is told from a draft" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let permission = input("agy_permission.txt")?
+        let trust = input("agy_trust.txt")?
+        let menus: Vec<str> = [permission, trust]
+        for menu in menus { assert shows_menu(menu) && !has_draft(menu) }
+        let empty = idle(">", "? for shortcuts")
+        assert !shows_menu(empty) && !has_draft(empty)
+        let half = idle("> half", "? for shortcuts")
+        assert !shows_menu(half) && has_draft(half)
+    }
+}
+
+test "two rules round anything else are no box of its" {
+    let turn = "$RULE\n> fix the bug\n\nI fixed it.\n\n$RULE\n"
+    let unders: Vec<str> = ["> ", "> half", "? for shortcuts", "Run shell command? (y/n)"]
+    for under in unders { assert typed_in("$turn$under\n") is .None }
+    let short = "$RULE\n> fix the bug\n$RULE\n> \n"
+    assert typed_in(short) is .None
+}
+
+test "the screen says working blocked or idle" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let permission = input("agy_permission.txt")?
+        let trust = input("agy_trust.txt")?
+        assert state(idle(">", "? for shortcuts")) == .Some("idle")
+        assert state(idle(">", "esc to cancel    Gemini 4 Neon · high")) == .Some("working")
+        assert state("Running...\nesc to cancel    Gemini 4 Neon · high\n") == .Some("working")
+        assert state(permission) == .Some("blocked")
+        assert state(trust) == .Some("blocked")
+        // words of its in another's screen, or a quote under a rule
+        assert state("---\n> a quote\n") is .None
+        assert state("Run this command?\n") is .None
+    }
+}
+
+test "its footer counts its tasks" {
+    assert task_running(idle(">", "? for shortcuts   Gemini 3.8 Flash · low · 1 task(s) · /tasks"))
+    assert !task_running(idle(">", "? for shortcuts   Gemini 3.8 Flash"))
+    assert !task_running("3 task(s) done · /tasks\n❯ \n")
+}
+
+test "the commands it runs in the background under its box leave it its box" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let idle_screen = input("agy_tasks_idle.txt")?
+        assert state(idle_screen) == .Some("idle")
+        assert task_running(idle_screen)
+        assert typed_in(idle_screen) == .Some("")
+        let draft = input("agy_idle_draft_tasks.vt")?
+        assert typed_in(draft) == .Some("half typed")
+        assert has_draft(draft) && !shows_menu(draft)
+        let working = input("agy_working_draft.txt")?
+        assert typed_in(working) == .Some("draft")
+        assert state(working) == .Some("working")
+        let none = idle_screen.replace("> \n", "  \n").replace(">\n", " \n")
+        assert typed_in(none) is .None
+    }
+}
+
+test "the live screen is enough when it holds its whole box or menu" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let idle_screen = input("agy_tasks_idle.txt")?
+        assert on_screen(idle_screen)
+        assert on_screen(input("agy_idle_draft_tasks.vt")?)
+        let at = idle_screen.find("─") ?? { fail NotFound {} }
+        let cut: view str = idle_screen[at..]
+        assert !on_screen(cut) // its top rule is the first line: more of it may be above
+        let permission = input("agy_permission.txt")?
+        let trust = input("agy_trust.txt")?
+        assert on_screen(permission) && on_screen("Earlier.\n$trust")
+        assert !on_screen(trust) // what's over its question reaches the first line
+        let menu_at = trust.find("> Yes") ?? { fail NotFound {} }
+        let from_menu: view str = trust[menu_at..]
+        assert !on_screen(from_menu) // its question is above the screen
+        assert !on_screen("Working...\n")
+    }
+}
+
+priv fn captured(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let screen = input(name)?
+    cmd.rex.read.without_sgr(cmd.rex.read.forward_as_spaces(screen))
+}
+
+test "a question of several answers says which are checked and stays the same prompt" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let p = menu_ok(captured("agy_ask_several.vt")?)?
+        assert p.question == "Which fruits?"
+        assert p.options == [("1", "Apple"), ("2", "Banana"), ("3", "Cherry")]
+        assert p.checked == .Some([])
+        let toggled = menu_ok(captured("agy_ask_toggled.vt")?)?
+        assert toggled.checked == .Some(["1", "3"])
+        assert toggled.id == p.id
+        assert toggled.options == p.options
+        let last = menu_ok(captured("agy_ask_last.vt")?)?
+        assert last.question == "Which color?" && last.checked is .None
+        assert last.options == [("1", "Red"), ("2", "Blue")]
+        assert last.id != p.id
+        assert state(captured("agy_ask_several.vt")?) == .Some("blocked")
+    }
+}
+
+test "its feedback survey in place of its box is a turn that ended" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let survey = input("agy_survey.txt")?
+        assert state(survey) == .Some("idle")
+        assert task_running(survey) // its footer still counts the wait for news
+        assert !shows_menu(survey) && read_menu(survey) is .None
+        assert typed_in(survey) is .None
+        let quoted = survey.replace("? for shortcuts", "esc to cancel")
+        assert state(quoted) == .Some("working")
+    }
+}
+
+test "its sub agents listed under its box leave it its box" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let screen = input("agy_subagents_idle.txt")?
+        assert state(screen) == .Some("idle")
+        assert typed_in(screen) == .Some("")
+        assert !task_running(screen) // a sub-agent isn't a command of its own
+        assert on_screen(screen)
+    }
+}

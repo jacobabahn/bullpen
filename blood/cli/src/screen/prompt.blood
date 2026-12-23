@@ -20,35 +20,374 @@ pub struct Prompt {
 
 /// Lines a menu can have below it: "Esc to cancel · Tab to amend", a rule.
 pub const HINT_LINES: u64 = 3
+/// At most this many lines above a question are its prompt's: the command it asks about.
+const PROMPT_CONTEXT: u64 = 8
 
 /// The line without a box's │ at either edge (`re.sub(r"^\s*│|│\s*$", "", line).rstrip()`).
-pub fn unboxed(line: str) -> str { bp.todo("screen.prompt.unboxed") }
+pub fn unboxed(line: str) -> str {
+    let c: Vec<std.text.Char> = []
+    for ch in line.chars() { c.push(ch) }
+    let lead: u64 = 0
+    while lead < c.len() && bp.text.is_space(c[lead]) { lead += 1 }
+    let start = if lead < c.len() && c[lead] == std.text.Char(0x2502) { lead + 1 } else { 0 }
+    let end = c.len()
+    let i = start
+    while i < c.len() {
+        if c[i] == std.text.Char(0x2502) {
+            let rest_space = true
+            let k = i + 1
+            while k < c.len() {
+                if !bp.text.is_space(c[k]) { rest_space = false; break }
+                k += 1
+            }
+            if rest_space { end = i; break }
+        }
+        i += 1
+    }
+    let kept: str = ""
+    for k in start..end { kept.push_char(c[k]) }
+    bp.text.rstrip(kept).to_owned()
+}
 
 /// RULE_RE.match: `^\s*[╭╰]?[─━╌┄-]{3,}[╮╯]?\s*$`.
-pub fn is_rule(line: str) -> bool { bp.todo("screen.prompt.is_rule") }
+pub fn is_rule(line: str) -> bool {
+    edge(
+        line,
+        [std.text.Char(0x256d), std.text.Char(0x2570)],
+        [
+            std.text.Char(0x2500), std.text.Char(0x2501), std.text.Char(0x254c),
+            std.text.Char(0x2504), '-',
+        ],
+        [std.text.Char(0x256e), std.text.Char(0x256f)],
+    )
+}
 
 /// TOP_RULE_RE.match: `^\s*╭?─{3,}╮?\s*$`, a prompt's top edge (a dashed ╌ rule is inside it).
-pub fn is_top_rule(line: str) -> bool { bp.todo("screen.prompt.is_top_rule") }
+pub fn is_top_rule(line: str) -> bool {
+    edge(line, [std.text.Char(0x256d)], [std.text.Char(0x2500)], [std.text.Char(0x256e)])
+}
+
+/// `^\s*[open]?[dash]{3,}[close]?\s*$`.
+priv fn edge(line: str, open: [std.text.Char], dash: [std.text.Char], close: [std.text.Char]) -> bool {
+    let c: Vec<std.text.Char> = []
+    for ch in bp.text.lstrip(line).chars() { c.push(ch) }
+    let i: u64 = 0
+    if i < c.len() {
+        for x in open {
+            if c[i] == x { i += 1; break }
+        }
+    }
+    let n: u64 = 0
+    while i < c.len() {
+        let is_dash = false
+        for x in dash { if c[i] == x { is_dash = true } }
+        if !is_dash { break }
+        n += 1
+        i += 1
+    }
+    if i < c.len() {
+        for x in close {
+            if c[i] == x { i += 1; break }
+        }
+    }
+    if n < 3 { return false }
+    while i < c.len() {
+        if !bp.text.is_space(c[i]) { return false }
+        i += 1
+    }
+    true
+}
 
 /// YES_NO_RE.search: `[(\[]\s*y\s*/\s*n\s*[)\]]`, ignoring case.
-pub fn is_yes_no(line: str) -> bool { bp.todo("screen.prompt.is_yes_no") }
+pub fn is_yes_no(line: str) -> bool {
+    let c: Vec<std.text.Char> = []
+    for ch in line.chars() { c.push(ch) }
+    for i in 0..c.len() {
+        if c[i] != '(' && c[i] != '[' { continue }
+        let j = i + 1
+        let ok = true
+        for k in 0..3 {
+            while j < c.len() && bp.text.is_space(c[j]) { j += 1 }
+            if j >= c.len() { ok = false; break }
+            if k == 0 {
+                if !(c[j] == 'y' || c[j] == 'Y') { ok = false; break }
+            } else if k == 1 {
+                if c[j] != '/' { ok = false; break }
+            } else {
+                if !(c[j] == 'n' || c[j] == 'N') { ok = false; break }
+            }
+            j += 1
+        }
+        if !ok { continue }
+        while j < c.len() && bp.text.is_space(c[j]) { j += 1 }
+        if j < c.len() && (c[j] == ')' || c[j] == ']') { return true }
+    }
+    false
+}
 
 /// OPTION_RE.match: `^(\s*)(❯|›|>)?\s*(\d{1,2})\.\s+(\S.*)$`, as (indent, marked, number,
 /// label): the indent's length, whether it has a marker, its number and the rest.
-pub fn option(line: str) -> Option<(u64, bool, str, str)> { bp.todo("screen.prompt.option") }
+pub fn option(line: str) -> Option<(u64, bool, str, str)> {
+    let c: Vec<std.text.Char> = []
+    for ch in line.chars() { c.push(ch) }
+    let indent: u64 = 0
+    while indent < c.len() && bp.text.is_space(c[indent]) { indent += 1 }
+    let i = indent
+    let marked = i < c.len() &&
+        (c[i] == std.text.Char(0x276f) || c[i] == std.text.Char(0x203a) || c[i] == '>')
+    if marked { i += 1 }
+    while i < c.len() && bp.text.is_space(c[i]) { i += 1 }
+    let digits: u64 = 0
+    while i + digits < c.len() && c[i + digits] >= '0' && c[i + digits] <= '9' { digits += 1 }
+    if !(digits >= 1 && digits <= 2) || !(i + digits < c.len() && c[i + digits] == '.') {
+        return .None
+    }
+    let number: str = ""
+    for k in i..i + digits { number.push_char(c[k]) }
+    let j = i + digits + 1
+    let gap_start = j
+    while j < c.len() && bp.text.is_space(c[j]) { j += 1 }
+    if j == gap_start || j >= c.len() { return .None }
+    let label: str = ""
+    for k in j..c.len() { label.push_char(c[k]) }
+    .Some((indent, marked, number, label))
+}
 
 /// A short ID for a prompt from its lines: the same prompt on screen again, not just
 /// the same question ("Do you want to proceed?" asks about every command), as it ticks.
-pub fn prompt_id(lines: [str]) -> str { bp.todo("screen.prompt.prompt_id") }
+pub fn prompt_id(lines: [str]) -> str {
+    let text: Vec<str> = []
+    for l in lines {
+        let s: view str = bp.text.strip(l)
+        if !s.is_empty() && !is_rule(l) { text.push(s.to_owned()) }
+    }
+    let joined: str = ""
+    for i in 0..text.len() {
+        if i > 0 { joined.push("\n") }
+        joined.push(text[i].clone())
+    }
+    let clean = without_countdown(joined)
+    let h = bp.sha1.hex(std.bytes.of_str(clean))
+    let cut: view str = h[..12]
+    cut.to_owned()
+}
+
+const COUNTDOWN_HEAD: [str; 8] = [
+    "Claude", "Code", "will", "automatically", "block", "this", "request", "in",
+]
+const COUNTDOWN_TAIL: [str; 7] = ["to", "avoid", "holding", "up", "an", "unattended", "session"]
+
+priv fn without_countdown(text: str) -> str {
+    let c: Vec<std.text.Char> = []
+    for ch in text.chars() { c.push(ch) }
+    let kept: str = ""
+    let i: u64 = 0
+    while i < c.len() {
+        if countdown_end(c, i) is .Some(end) {
+            i = end
+        } else {
+            kept.push_char(c[i])
+            i += 1
+        }
+    }
+    kept
+}
+
+priv fn countdown_end(c: [std.text.Char], start: u64) -> Option<u64> {
+    let i = start
+    for n in 0..8 {
+        if spaced_word(c, i, COUNTDOWN_HEAD[n], n > 0) is .Some(next) {
+            i = next
+        } else {
+            return .None
+        }
+    }
+    i = skip_space(c, i)
+    let digits: u64 = 0
+    while i + digits < c.len() &&
+        ((c[i + digits] >= '0' && c[i + digits] <= '9') || c[i + digits] == ':')
+    {
+        digits += 1
+    }
+    if digits == 0 || !(i + digits < c.len() && c[i + digits] == ',') { return .None }
+    i += digits + 1
+    let after = i
+    let tail = after
+    let matched_tail = true
+    for k in 0..7 {
+        if spaced_word(c, tail, COUNTDOWN_TAIL[k], true) is .Some(next) {
+            tail = next
+        } else {
+            matched_tail = false
+            break
+        }
+    }
+    .Some(if matched_tail { tail } else { after })
+}
+
+priv fn spaced_word(c: [std.text.Char], at: u64, word: str, spaced: bool) -> Option<u64> {
+    let i = at
+    if spaced {
+        i = skip_space(c, at)
+        if i == at { return .None }
+    }
+    let wlen: u64 = 0
+    for _ in word.chars() { wlen += 1 }
+    let end = i + wlen
+    if end > c.len() { return .None }
+    let k: u64 = 0
+    for ch in word.chars() {
+        if c[i + k] != ch { return .None }
+        k += 1
+    }
+    .Some(end)
+}
+
+priv fn skip_space(c: [std.text.Char], at: u64) -> u64 {
+    let i = at
+    while i < c.len() && bp.text.is_space(c[i]) { i += 1 }
+    i
+}
 
 /// Where the prompt whose question is line i starts: below its top edge.
-pub fn prompt_top(lines: [str], i: u64) -> u64 { bp.todo("screen.prompt.prompt_top") }
+pub fn prompt_top(lines: [str], i: u64) -> u64 {
+    let top = if i > PROMPT_CONTEXT { i - PROMPT_CONTEXT } else { 0 }
+    let j = i
+    while j > top {
+        j -= 1
+        if is_top_rule(lines[j]) { return j + 1 }
+    }
+    top
+}
 
 /// The question Claude Code's screen ends with, or None when it doesn't end with one. A
 /// menu's "Type something." is left out: it wants typing in the pane. Its id: prompt_id
 /// of the question, what's above it and its options.
-pub fn read_prompt(text: str) -> Option<cmd.screen.prompt.Prompt> { bp.todo("screen.prompt.read_prompt") }
+pub fn read_prompt(text: str) -> Option<Prompt> {
+    match prompt_in(text) {
+        .Whole(p) => .Some(p),
+        .FromTop(p) => .Some(p),
+        .None => .None,
+        .MaybeAbove => .None,
+    }
+}
 
-pub fn read_prompt_on_screen(screen: str) -> Option<Option<cmd.screen.prompt.Prompt>> {
-    bp.todo("screen.prompt.read_prompt_on_screen")
+priv enum Found {
+    None
+    Whole(Prompt)
+    FromTop(Prompt)
+    MaybeAbove
+}
+
+pub fn read_prompt_on_screen(screen: str) -> Option<Option<Prompt>> {
+    match prompt_in(screen) {
+        .None => .Some(.None),
+        .Whole(p) => .Some(.Some(p)),
+        .FromTop(_) => .None,
+        .MaybeAbove => .None,
+    }
+}
+
+priv fn found(move p: Prompt, top: u64) -> Found {
+    if top == 0 { .FromTop(p) } else { .Whole(p) }
+}
+
+priv fn prompt_in(text: str) -> Found {
+    let lines: Vec<str> = []
+    for l in bp.text.splitlines(text) { lines.push(unboxed(l)) }
+    let last_line = lines.len()
+    while last_line > 0 && bp.text.strip(lines[last_line - 1]).is_empty() { last_line -= 1 }
+    if last_line < lines.len() { lines.truncate(last_line) }
+    let filled: Vec<u64> = []
+    for i in 0..lines.len() {
+        if !bp.text.strip(lines[i]).is_empty() && !is_rule(lines[i]) { filled.push(i) }
+    }
+    let end_start = if filled.len() > HINT_LINES { filled.len() - HINT_LINES } else { 0 }
+    let shell = false
+    for k in end_start..filled.len() {
+        let i = filled[k]
+        if i > 0 && lines[i].starts_with("!") && bp.text.strip(lines[i - 1]).ends_with("─") {
+            shell = true
+            break
+        }
+    }
+    if shell { return .None }
+    let k = filled.len()
+    while k > end_start {
+        k -= 1
+        let i = filled[k]
+        if is_yes_no(lines[i]) {
+            let options: Vec<(str, str)> = [("y", "Yes"), ("n", "No")]
+            let top = prompt_top(lines, i)
+            let id = prompt_id(lines.view_of()[top..i + 1])
+            let p = Prompt {
+                question: bp.text.strip(lines[i]).to_owned(),
+                options,
+                id,
+                chosen: .None,
+                checked: .None,
+            }
+            return found(move p, top)
+        }
+    }
+    // the last option, with at most a few hint lines under it, and no input box
+    let last: Option<u64> = .None
+    let k = filled.len()
+    while k > 0 {
+        k -= 1
+        let i = filled[k]
+        if option(lines[i]) is .Some(_) {
+            last = .Some(i)
+            break
+        }
+        let stripped = bp.text.lstrip(lines[i])
+        if stripped.starts_with("❯") || stripped.starts_with("›") {
+            return .None
+        }
+        if filled.len() - k > HINT_LINES { return .None }
+    }
+    let .Some(last) = last else { return .None }
+    let options: Vec<(str, str)> = []
+    let marked = false
+    let question: Option<str> = .None
+    let top: u64 = 0
+    let indent: u64 = if option(lines[last]) is .Some(o) { o.0 } else { 0 }
+    let i = last + 1
+    while i > 0 {
+        i -= 1
+        let line = lines[i]
+        if option(line) is .Some(o) {
+            let (ind, mark, number, label) = o
+            options.push((number, bp.text.strip(label).to_owned()))
+            marked = marked || mark
+            if ind < indent { indent = ind }
+        } else if bp.text.strip(line).is_empty() || is_rule(line) ||
+            cmd.help.count(line) - cmd.help.count(bp.text.lstrip(line)) > indent + 1
+        {
+            continue
+        } else {
+            question = .Some(bp.text.strip(line).to_owned())
+            top = prompt_top(lines, i)
+            break
+        }
+    }
+    options.reverse()
+    let in_order = true
+    for n in 0..options.len() {
+        if options[n].0 != "${n + 1}" { in_order = false; break }
+    }
+    if !marked || !in_order {
+        if question is .None { return .MaybeAbove } else { return .None }
+    }
+    options.retain({ opt => !opt.1.starts_with("Type something") })
+    let id = prompt_id(lines.view_of()[top..last + 1])
+    let q: str = question ?? ""
+    let p = Prompt {
+        question: q,
+        options,
+        id,
+        chosen: .None,
+        checked: .None,
+    }
+    found(move p, top)
 }

@@ -6,6 +6,19 @@
 /// isn't understood is left out (Claude Code 2.1.333: docs/web.md, The working line).
 namespace cmd.screen.spinner
 
+/// Its mark, as it turns.
+const MARKS: [std.text.Char; 7] = [
+    std.text.Char(0x00b7), std.text.Char(0x2722), std.text.Char(0x2733), std.text.Char(0x2736),
+    std.text.Char(0x273b), std.text.Char(0x273d), '*',
+]
+/// What it says of a thought that goes on ("thought for 3s" is one that's over).
+const THINKING: [str; 4] = [
+    "thinking",
+    "still thinking",
+    "deep in thought",
+    "picking the thought back up",
+]
+
 /// What the line says.
 @derive(Eq)
 pub enum Spinner {
@@ -21,9 +34,117 @@ pub enum Doing {
     Compacting
 }
 
-pub fn Doing.word(d: Doing) -> str { bp.todo("screen.spinner.Doing.word") }
+pub fn Doing.word(d: Doing) -> str {
+    match d {
+        .Thinking => "thinking",
+        .Compacting => "compacting",
+    }
+}
 
 /// The line on a captured screen: the first over the input box that starts at the margin
 /// and is no message (what's queued is under it, and a tip or a notice is indented). None
 /// when there's none, or the input box isn't on the screen.
-pub fn spinner_in(text: str) -> Option<Spinner> { bp.todo("screen.spinner.spinner_in") }
+pub fn spinner_in(text: str) -> Option<Spinner> {
+    let lines: Vec<str> = []
+    for l in bp.text.splitlines(text) { lines.push(l.to_owned()) }
+    let top = cmd.screen.queue.input_box_in(lines) ?? { return .None }
+    let i = top
+    while i > 0 {
+        i -= 1
+        let l = lines[i]
+        let first: Option<std.text.Char> = .None
+        for ch in l.chars() {
+            first = .Some(ch)
+            break
+        }
+        if first is .Some(c) {
+            if !bp.text.is_space(c) && c != std.text.Char(0x276f) && c != '!' {
+                return read(l)
+            }
+        }
+    }
+    .None
+}
+
+priv fn read(line: str) -> Option<Spinner> {
+    if line.is_empty() { return .None }
+    let first = std.text.decode_char(line, 0)
+    let marked = false
+    for m in MARKS {
+        if first.c == m { marked = true; break }
+    }
+    if !marked { return .None }
+    let after: view str = line[first.len..]
+    let said: view str = bp.text.strip(after)
+    if said.starts_with("Waiting for ") && said.contains(" background ") && said.ends_with(" to finish") {
+        return .Some(Spinner.Waiting)
+    }
+    let pair = std.text.split_once(said, "…") ?? { return .None }
+    let words = pair.before
+    let rest_raw = pair.after
+    let rest: view str = bp.text.strip(rest_raw)
+    let inside: str = if rest.is_empty() && !words.contains(" · ") {
+        ""
+    } else {
+        let open = std.text.strip_prefix(rest, "(") ?? { return .None }
+        std.text.strip_suffix(open, ")") ?? { return .None }
+    }
+    let raw_parts = std.text.split(inside, " · ")
+    let parts: Vec<str> = []
+    for p in raw_parts { parts.push(bp.text.strip(p).to_owned()) }
+    let doing: Option<Doing> = if cmd.screen.compact_re_match(line) {
+        .Some(.Compacting)
+    } else {
+        let think = false
+        for p in parts {
+            if thinking(p) { think = true; break }
+        }
+        if think { .Some(.Thinking) } else { .None }
+    }
+    let secs: Option<u64> = .None
+    for p in parts {
+        if seconds(p) is .Some(s) {
+            secs = .Some(s)
+            break
+        }
+    }
+    .Some(Spinner.Running { secs, doing })
+}
+
+/// "thinking", "still thinking", "thinking with high effort".
+priv fn thinking(part: str) -> bool {
+    for w in THINKING {
+        if part.starts_with(w) {
+            let r: view str = part[w.len()..]
+            if r.is_empty() || r.starts_with(" ") { return true }
+        }
+    }
+    false
+}
+
+/// "7m 28s" in seconds; None when it isn't such a time.
+priv fn seconds(part: str) -> Option<u64> {
+    let sum: u64 = 0
+    let pieces = std.text.split(part, " ")
+    for p in pieces {
+        if p.is_empty() { return .None }
+        let start = std.text.char_start_before(p, p.len())
+        let unit = std.text.decode_char(p, start).c
+        let num: view str = p[..start]
+        let each: u64 = if unit == 's' {
+            1
+        } else if unit == 'm' {
+            60
+        } else if unit == 'h' {
+            3600
+        } else if unit == 'd' {
+            86400
+        } else {
+            return .None
+        }
+        let n = std.num.parse_u64(num) ?? { return .None }
+        let mul = n.checked_mul(each) ?? { return .None }
+        sum = sum.checked_add(mul) ?? { return .None }
+    }
+    .Some(sum)
+}
