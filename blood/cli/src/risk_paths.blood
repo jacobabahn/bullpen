@@ -1,0 +1,43 @@
+/// A repository's `risk_paths`: its sensitive areas, each with a level (high or medium)
+/// and why (docs/review.md). risk.blood labels a change by the areas it touches;
+/// `config --risk-path` adds or changes one and `--remove-risk-path` drops one, so
+/// nobody edits config.json by hand; doctor says in one line when none are set.
+///
+/// In config.json: `{"pattern": {"level": "medium", "why": "changes how review runs"}}`.
+/// The older forms still read, as high: `{"pattern": "why"}` and a list of patterns.
+///
+/// Each form read into a level and a why: `entries`; the area a path is in: `area_of`,
+/// `path_matches`; `config`'s flags: `changed`; doctor's `risk` line: `check_risk`.
+namespace cmd.risk_paths
+
+@derive(Eq)
+pub struct Entry {
+    pub pattern: str
+    pub level: str
+    pub why: str
+}
+
+/// The areas a `risk_paths` value names, in its order.
+pub fn entries(risk_paths: Option<bp.json.Value>) -> Vec<Entry> { bp.todo("risk_paths.entries") }
+
+/// The area a path is in: of those whose pattern matches, the most sensitive, then the
+/// first. Its place in `entries`.
+pub fn area_of(entries: [Entry], path: str) -> Option<u64> { bp.todo("risk_paths.area_of") }
+
+/// A risk_paths pattern: a folder (ending in `/`, or a plain name that is a folder of
+/// the path), a file, or a glob where `*` is any run of characters.
+pub fn path_matches(pattern: str, path: str) -> bool { bp.todo("risk_paths.path_matches") }
+
+pub const ADD: str = "--risk-path"
+
+pub const LEVEL: str = "--level"
+
+pub const WHY: str = "--why"
+
+pub const REMOVE: str = "--remove-risk-path"
+
+pub const LEVELS: [str; 2] = ["high", "medium"]
+
+/// doctor's `risk` line: how many areas the repo has, or that it has none and what the
+/// label goes by then. Never a problem.
+pub fn check_risk(repo: Option<bp.repo.Repo>, why_not: Option<str>) -> (str, str) { bp.todo("risk_paths.check_risk") }

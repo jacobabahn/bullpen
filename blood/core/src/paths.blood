@@ -1,0 +1,30 @@
+/// Where bullpen's things are (its checkout, from the program's own resolved path; the
+/// state folder, Rex, the entry, the prompts, the watcher), and paths in words for
+/// people: $HOME as ~.
+namespace bp.paths
+
+pub fn user_home() -> str needs { bp.Sys } { bp.todo("paths.user_home") }
+
+pub fn home() -> str needs { bp.Sys } { bp.todo("paths.home") }
+
+pub fn state() -> str needs { bp.Sys } { bp.todo("paths.state") }
+
+pub fn default_state() -> str needs { bp.Sys } { bp.todo("paths.default_state") }
+
+pub fn resolve(p: str) -> str needs { bp.Sys } { bp.todo("paths.resolve") }
+
+pub fn rex() -> str needs { bp.Sys } { bp.todo("paths.rex") }
+
+pub fn self_bin() -> str needs { bp.Sys } { bp.todo("paths.self_bin") }
+
+pub fn prompts() -> str needs { bp.Sys } { bp.todo("paths.prompts") }
+
+pub fn watch_lua() -> str needs { bp.Sys } { bp.todo("paths.watch_lua") }
+
+pub fn safe(name: str) -> str { bp.todo("paths.safe") }
+
+pub fn home_path(path: str) -> str needs { bp.Sys } { bp.todo("paths.home_path") }
+
+pub fn is_word(c: u32) -> bool { bp.todo("paths.is_word") }
+
+pub fn homes(text: str) -> str needs { bp.Sys } { bp.todo("paths.homes") }

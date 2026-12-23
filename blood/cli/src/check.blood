@@ -1,0 +1,25 @@
+/// `check`: each task's status against what its agent is doing now,
+/// and the events it missed.
+///
+/// A task's status follows its agent's events; a missed one (a watcher or Rex restart, a
+/// bug) leaves it out of step. `check` compares each task that has an agent in a pane
+/// with what its host says that agent is doing right now, and `--fix` applies the event that
+/// was missed, through the same paths (and news) as the watcher (`events::event`,
+/// `events::gone`). It also
+/// labels a ready task that has no risk label (risk_late.blood).
+namespace cmd.check
+
+/// "permission" for "Needs you (permission): ...", else the why in a few words.
+pub fn needs_label(why: Option<bp.json.Value>) -> str { bp.todo("check.needs_label") }
+
+/// A task whose status disagrees with its agent: what to say, and the event the watcher missed
+/// ("gone", "shell", or the agent's state).
+@derive(Eq)
+pub struct Drift {
+    pub line: str
+    pub fix: str
+}
+
+/// `check`: compare each task's status with what its agent is doing now; --fix catches
+/// up. Exit 1 when some disagree (and weren't fixed).
+pub fn cmd_check(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("check.cmd_check") }

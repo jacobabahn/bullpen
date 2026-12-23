@@ -1,0 +1,58 @@
+/// Tasks and what they wait on: `add`, `after`, `model` and
+/// `review-mode`, the dependencies, and how a save moves the run queue (slot_freed).
+/// Starting, resuming and telling a worker are in launch.blood; the queue in queue.blood.
+///
+/// A task can wait on others (`add --after`, `after`): its "after" is a list of IDs.
+/// `start` refuses it until they're all done. When a task is accepted or dropped, or its
+/// worker hands it off (to review, ready or finished), the queue starts each todo task
+/// that has dependencies, all done, within max_running; and when `add` or `after` gives
+/// a task dependencies that are all done already.
+namespace cmd.start
+
+pub fn by_id(repo: bp.repo.Repo) -> Map<str, Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("start.by_id")
+}
+
+/// IDs from --after values, each one or several: "BP-8", "8,9", "BP-8 BP-9".
+pub fn dep_ids(repo: bp.repo.Repo, values: [str]) -> Vec<str> { bp.todo("start.dep_ids") }
+
+/// [start, ..., goal] if start waits on goal, directly or through others, else None.
+pub fn dep_path(tasks: Map<str, Vec<bp.json.Field>>, start: str, goal: str, mut seen: Set<str>) -> Option<Vec<str>> {
+    bp.todo("start.dep_path")
+}
+
+/// How a save moves the run queue: "review", "ready" or "finished" for a task that left
+/// working for one of them, "accepted", "closed" or "dropped" for one that closed (its
+/// dependents may start), else None. A stop (needs, triage, stopped) frees nothing: its
+/// agent comes back to the task.
+pub fn slot_freed(old: [bp.json.Field], t: [bp.json.Field]) -> Option<str> { bp.todo("start.slot_freed") }
+
+/// Path.read_text(): the file as UTF-8, with universal newlines.
+pub fn read_text(path: str) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("start.read_text") }
+
+/// `add`: add a task; prints its ID. One whose dependencies are all done already starts
+/// as their accept would have started it, saying so (on stderr: stdout is the ID).
+pub fn cmd_add(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("start.cmd_add") }
+
+/// Add the task `add` would with these arguments, with extra's fields on it too (the
+/// backlog's `from` and `origin`); its ID.
+pub fn add(argv: Vec<str>, extra: [bp.json.Field]) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("start.add") }
+
+/// add, in the repo given (pickup's, from the watcher, runs outside its checkout).
+pub fn add_in(
+    move repo: bp.repo.Repo,
+    argv: Vec<str>,
+    extra: [bp.json.Field],
+) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("start.add_in")
+}
+
+/// `after`: set what a task waits on, or clear it with --none.
+pub fn cmd_after(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("start.cmd_after") }
+
+/// `model`: set, change or clear the worker model a task starts and resumes with.
+pub fn cmd_model(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("start.cmd_model") }
+
+/// `review-mode`: set how a task's first review goes: full, light, or auto (by the size
+/// of the change).
+pub fn cmd_review_mode(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("start.cmd_review_mode") }

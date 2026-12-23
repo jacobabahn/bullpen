@@ -1,0 +1,293 @@
+/// `bullpen --help` and the one-line error for a command bullpen doesn't have, exactly as
+/// the Python wrote them (cli.Parser.format_help, cli.unknown_command): Python's
+/// textwrap (hyphens break too), the terminal's width as shutil reads it, and difflib's
+/// close match.
+namespace cmd.help
+
+/// A group of the help: its title, and the label a command's help drops in its own group
+/// (the title already says it).
+pub struct Group {
+    pub title: str
+    pub label: str
+}
+
+/// The help's groups, in order.
+pub const GROUPS: [Group; 4] = [
+    Group { title: "You", label: "(the person's call) " },
+    Group { title: "Coordinator", label: "(coordinator) " },
+    Group { title: "Worker and reviewer", label: "" },
+    Group { title: "Setup", label: "" },
+]
+pub const USAGE: str = "usage: bullpen COMMAND [ARGS]\n"
+const ABOUT: str = "bullpen: a coordinator and its worker agents, each in its own Rex pane."
+
+/// How many characters s has.
+pub fn count(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) & 0xc0 != 0x80 { n += 1 }
+    }
+    n
+}
+
+/// What the terminal on stdout says its size is: (columns, rows); None off a terminal.
+pub fn stdout_size() -> Option<(u64, u64)> needs { bp.Sys } {
+    let v = std.os.SockValue { bytes: [0; 128] }
+    if (try std.os.Libc.ioctl(1, std.os.TIOCGWINSZ, mut v)) is .Err(_) { return .None }
+    let cells = std.os.SockValue.load_u32_le(v, 0)
+    .Some(((cells >> 16).to_u64(), (cells & 0xffff).to_u64()))
+}
+
+/// shutil.get_terminal_size().columns: $COLUMNS, else stdout's terminal, else 80.
+pub fn term_width() -> u64 needs { bp.Sys } {
+    if bp.Env.var("COLUMNS") is .Some(v) {
+        let n = std.num.parse_i64(v.trim()) ?? 0
+        if n > 0 { return n.to_u64() }
+    }
+    if stdout_size() is .Some(size) {
+        if size.0 > 0 { return size.0 }
+    }
+    80
+}
+
+pub fn top_help(cols: u64) -> str {
+    let width = if cols > 42 { cols - 2 } else { 40u64 }
+    let name_w: u64 = 0
+    for c in cmd.commands.COMMANDS {
+        if c.group is .Some(_) { name_w = std.num.max(name_w, count(c.name)) }
+    }
+    name_w += 2
+    let rest = std.text.repeat(" ", name_w + 2)
+    let out = "$USAGE\n${wrap(ABOUT, width, "", "")}\n"
+    for g in GROUPS {
+        out.push("\n${g.title}:\n")
+        for c in cmd.commands.COMMANDS {
+            let .Some(title) = c.group else { continue }
+            if title != g.title { continue }
+            let said: view str = if c.help.starts_with(g.label) { c.help[g.label.len()..] } else { c.help }
+            let first = "  ${c.name}"
+            first.push(std.text.repeat(" ", name_w - count(c.name)))
+            out.push(wrap(said, width, first, rest))
+            out.push("\n")
+        }
+    }
+    out.push("\n")
+    out.push(wrap("`bullpen COMMAND --help` says more about one.", width, "", ""))
+    out.push("\n")
+    out
+}
+
+/// The one-line error for a first argument that is no command bullpen has.
+pub fn unknown_command(name: str) -> str {
+    if name.starts_with("-") {
+        return "bullpen: `$name` goes after a command. `bullpen --help` lists them."
+    }
+    let offered: Vec<str> = []
+    for c in cmd.commands.COMMANDS {
+        if !c.name.starts_with("_") { offered.push(c.name.clone()) }
+    }
+    let hint = if close_match(name, offered) is .Some(m) { " Did you mean `$m`?" } else { "" }
+    "bullpen: no command `$name`.$hint `bullpen --help` lists them."
+}
+
+/// The characters of s.
+pub fn chars_of(s: str) -> Vec<std.text.Char> {
+    let out: Vec<std.text.Char> = Vec.with_capacity(s.len())
+    for c in s.chars() { out.push(c) }
+    out
+}
+
+/// The text of characters.
+pub fn text_of(cs: [std.text.Char]) -> str {
+    let out: str = std.text.with_capacity(cs.len())
+    for c in cs { out.push_char(c) }
+    out
+}
+
+priv fn is_ws(c: std.text.Char) -> bool { (c >= 9 && c <= 13) || c == ' ' }
+
+/// Python's `\w`.
+priv fn is_word(c: std.text.Char) -> bool { std.text.is_alphanumeric(c) || c == '_' }
+
+/// `[^\d\W]`: a word character that isn't a digit.
+priv fn is_letter(c: std.text.Char) -> bool { std.text.is_alphabetic(c) || c == '_' }
+
+priv fn is_word_punct(c: std.text.Char) -> bool {
+    is_word(c) || c == '!' || c == '"' || c == '\'' || c == '&' || c == '.' || c == ',' || c == '?'
+}
+
+/// At i: two or more '-' and then a word character (`-{2,}\w`)? How many there are, else 0.
+priv fn dashes_then_word(t: [std.text.Char], i: u64) -> u64 {
+    let n: u64 = 0
+    while i + n < t.len() && t[i + n] == '-' { n += 1 }
+    if n >= 2 && i + n < t.len() && is_word(t[i + n]) { n } else { 0 }
+}
+
+priv fn letter_at(t: [std.text.Char], i: u64) -> bool { i < t.len() && is_letter(t[i]) }
+
+/// Does a word break after the '-' at e: a hyphen between letters?
+priv fn breaks_after(t: [std.text.Char], e: u64) -> bool {
+    if e < 2 || !letter_at(t, e - 1) { return false }
+    let behind = letter_at(t, e - 2) || (e >= 3 && letter_at(t, e - 3) && t[e - 2] == '-')
+    behind && letter_at(t, e + 1) &&
+        (letter_at(t, e + 2) || (e + 2 < t.len() && t[e + 2] == '-' && letter_at(t, e + 3)))
+}
+
+/// A run of the text's characters, from and to.
+struct Run {
+    from: u64
+    to: u64
+}
+
+/// textwrap's chunks (TextWrapper.wordsep_re, break_on_hyphens on): runs of whitespace,
+/// em-dashes between words, and words, split after a hyphen between letters.
+priv fn chunks(t: [std.text.Char]) -> Vec<Run> {
+    let out: Vec<Run> = []
+    let p: u64 = 0
+    while p < t.len() {
+        let e = p
+        let dashes: u64 = if p > 0 && is_word_punct(t[p - 1]) { dashes_then_word(t, p) } else { 0 }
+        if is_ws(t[p]) {
+            while e < t.len() && is_ws(t[e]) { e += 1 }
+        } else if dashes > 0 {
+            e = p + dashes
+        } else {
+            e = p + 1
+            while e < t.len() && !is_ws(t[e]) {
+                if t[e] == '-' && breaks_after(t, e) {
+                    e += 1
+                    break
+                }
+                if is_word_punct(t[e - 1]) && dashes_then_word(t, e) > 0 { break }
+                e += 1
+            }
+        }
+        out.push(Run { from: p, to: e })
+        p = e
+    }
+    out
+}
+
+priv fn is_blank(t: [std.text.Char], r: Run) -> bool {
+    for i in r.from..r.to {
+        if t[i] != ' ' { return false }
+    }
+    true
+}
+
+/// textwrap.wrap(text, width, initial_indent, subsequent_indent): Python's defaults
+/// otherwise (tabs to 8 columns, whitespace as spaces, long words broken at a hyphen if
+/// they can be). Widths count code points, as Python does.
+pub fn wrap_with(text: str, width: u64, first: str, rest: str) -> Vec<str> {
+    let t: Vec<std.text.Char> = Vec.with_capacity(text.len())
+    let col: u64 = 0
+    for c in text.chars() {
+        if c == '\t' {
+            let n = 8 - col % 8
+            let space: std.text.Char = ' '
+            for _ in 0..n { t.push(space) }
+            col += n
+        } else {
+            t.push(if is_ws(c) { ' ' } else { c })
+            col = if c == '\n' || c == '\r' { 0 } else { col + 1 }
+        }
+    }
+    let runs = chunks(t)
+    let lines: Vec<str> = []
+    let k: u64 = 0
+    while k < runs.len() {
+        let indent: view str = if lines.is_empty() { first } else { rest }
+        let used = count(indent)
+        let room = if width > used { width - used } else { 0 }
+        if !lines.is_empty() && is_blank(t, runs[k]) { k += 1 }
+        let cur: Vec<Run> = []
+        let len: u64 = 0
+        while k < runs.len() && len + runs[k].to - runs[k].from <= room {
+            len += runs[k].to - runs[k].from
+            cur.push(runs[k].clone())
+            k += 1
+        }
+        if k < runs.len() && runs[k].to - runs[k].from > room {
+            let cut = long_word(t, runs[k], if room < 1 { 1 } else { room - len })
+            cur.push(Run { from: runs[k].from, to: cut })
+            runs[k].from = cut
+        }
+        if !cur.is_empty() && is_blank(t, cur[cur.len() - 1]) { cur.truncate(cur.len() - 1) }
+        if !cur.is_empty() {
+            lines.push("$indent${text_of(t.view_of()[cur[0].from..cur[cur.len() - 1].to])}")
+        }
+    }
+    lines
+}
+
+/// TextWrapper._handle_long_word: where to break a word too long for a line, after a hyphen
+/// when one falls in the room left.
+priv fn long_word(t: [std.text.Char], r: Run, left: u64) -> u64 {
+    if r.to - r.from <= left { return r.to }
+    let h = r.from + left
+    while h > r.from {
+        h -= 1
+        if t[h] != '-' { continue }
+        for i in r.from..h {
+            if t[i] != '-' { return h + 1 }
+        }
+        break
+    }
+    r.from + left
+}
+
+/// textwrap.fill.
+pub fn wrap(text: str, width: u64, first: str, rest: str) -> str {
+    std.text.join(wrap_with(text, width, first, rest), "\n")
+}
+
+/// textwrap.wrap's lines with no indent; at least one line.
+pub fn wrap_lines(text: str, width: u64) -> Vec<str> {
+    let lines = wrap_with(text, width, "", "")
+    if lines.is_empty() { lines.push("") }
+    lines
+}
+
+/// The size of the matching blocks of a and b, the longest first, then those on each side.
+priv fn matched(a: [std.text.Char], b: [std.text.Char]) -> u64 {
+    let bi: u64 = 0
+    let bj: u64 = 0
+    let size: u64 = 0
+    for i in 0..a.len() {
+        for j in 0..b.len() {
+            let k: u64 = 0
+            while i + k < a.len() && j + k < b.len() && a[i + k] == b[j + k] { k += 1 }
+            if k > size {
+                bi = i
+                bj = j
+                size = k
+            }
+        }
+    }
+    if size == 0 { return 0 }
+    size + matched(a[..bi], b[..bj]) + matched(a[bi + size..], b[bj + size..])
+}
+
+/// SequenceMatcher(None, a, b).ratio(): 2 * matched / total, matched summing the
+/// longest matching blocks found recursively (no junk: bullpen's names are short).
+priv fn ratio(a: [std.text.Char], b: [std.text.Char]) -> f64 {
+    let total = a.len() + b.len()
+    if total == 0 { return 1.0 }
+    2.0 * matched(a, b).to_f64() / total.to_f64()
+}
+
+/// difflib.get_close_matches(word, names, n=1): the best name with a ratio of at least
+/// 0.6; of equals, the one that sorts last.
+pub fn close_match(word: str, names: [str]) -> Option<view str> from { names } {
+    let w = chars_of(word)
+    let best: f64 = 0.0
+    let at = names.len()
+    for i in 0..names.len() {
+        let r = ratio(chars_of(names[i]), w)
+        if r >= 0.6 && (at == names.len() || r > best || (r == best && names[i] > names[at])) {
+            best = r
+            at = i
+        }
+    }
+    if at < names.len() { .Some(names[at]) } else { .None }
+}

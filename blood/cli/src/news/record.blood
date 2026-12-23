@@ -194,8 +194,9 @@ priv fn more_lines(rec: [u8], from: u64) -> Vec<str> {
 /// `_news_log LOG...`: the records of these logs as JSON, one array per log, for the
 /// tests' news check (support.py), which reads the log through here rather than parse it.
 pub fn cmd_news_log(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("_news_log", argv, [cmd.args.pos("LOG", .Any, "")])?
     let logs: Vec<bp.json.Value> = []
-    for path in argv {
+    for path in a.args("LOG") {
         let data = try { std.sys.Fs.read(path)? } catch { e => fail bp.io(e) }
         let records: Vec<bp.json.Value> = []
         for r in raw(data) {

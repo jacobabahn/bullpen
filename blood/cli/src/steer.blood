@@ -1,0 +1,12 @@
+/// `tell --now` and `say --now`: what was typed to a working agent is sent now, not once
+/// it's taken in by itself; with --queued, nothing is typed, and a message queued already
+/// is. Their flags, and what they print. Pressing it is the host's (host/steer.blood).
+namespace cmd.steer
+
+/// What --now and the flags with it ask for.
+@derive(Copy)
+pub struct Steer {
+    pub now: bool = false
+    pub queued: bool = false
+    pub others: u64 = 0
+}

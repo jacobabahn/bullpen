@@ -1,0 +1,38 @@
+/// `brief`: print a task's brief, or change it: `--file` replaces it, `--add` appends a
+/// dated section. The brief is briefs/<ID>.md in the state folder; a started task's
+/// worker reads briefs/<ID>.full.md, written again here. Each change is kept
+/// (briefs/<ID>.brief-<n>.md: the added section, or the diff) and listed on the task
+/// (`brief_changes`), so a worker is told only what changed and a reviewer's follow-up
+/// round is told the brief changed since the last one (`changed_since`). What the
+/// worker is told is `message`, typed by `tell`.
+namespace cmd.brief
+
+/// What a change did to the brief: the brief as it is now, and what changed (the added
+/// section, or the diff).
+@derive(Eq)
+pub struct Change {
+    pub how: str
+    pub brief: str
+    pub what: str
+}
+
+/// `brief`: print a task's brief, or change it and tell its worker what changed.
+pub fn cmd_brief(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("brief.cmd_brief") }
+
+/// The brief with text in place of it, or None when that changes nothing.
+pub fn replaced(old: str, text: str) -> Option<Change> { bp.todo("brief.replaced") }
+
+/// The brief with text added at its end, as a section dated stamp.
+pub fn added(old: str, text: str, stamp: str) -> Change { bp.todo("brief.added") }
+
+/// What the worker is told: the change itself when it's short, so it needn't read the
+/// brief again, else where to read it.
+pub fn message(change: Change, full: str, kept: str) -> str { bp.todo("brief.message") }
+
+/// How many times the task's brief has changed.
+pub fn count(t: [bp.json.Field]) -> i64 { bp.todo("brief.count") }
+
+/// For a reviewer's prompt, after the brief's path: that the brief changed since the
+/// round this one follows (prev, which saw `brief` changes), and where each change is.
+/// "" for a first round, or when it hasn't.
+pub fn changed_since(t: [bp.json.Field], prev: Option<Vec<bp.json.Field>>) -> str { bp.todo("brief.changed_since") }

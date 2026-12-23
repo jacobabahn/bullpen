@@ -2,5 +2,5 @@
 Package {
     name: "bp"
     src: "src"
-    ffi: Ffi { symbols: ["access", "bullpen_font_len", "bullpen_font_copy", "getuid"] }
+    ffi: Ffi { symbols: ["access", "bullpen_font_len", "bullpen_font_copy", "getuid", "getenv", "signal"] }
 }

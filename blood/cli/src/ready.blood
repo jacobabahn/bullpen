@@ -1,0 +1,15 @@
+/// A worker's `ready`: publish the branch (pushed with a PR, or a
+/// local branch), then review it or mark it ready; its `finish`, for a task with
+/// nothing to merge (or, with --keep-branch, a branch to keep unmerged); and the
+/// summary a worker or reviewer gives (`summary_text`).
+namespace cmd.ready
+
+/// `ready` (worker): push the branch, open the PR (none without a remote), and start
+/// its review or tell the coordinator.
+pub fn cmd_ready(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("ready.cmd_ready") }
+
+/// `finish` (worker): the task is done and leaves nothing to merge.
+pub fn cmd_finish(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("ready.cmd_finish") }
+
+/// A summary's first line, a Markdown title's marks dropped.
+pub fn first_line(summary: str) -> str { bp.todo("ready.first_line") }

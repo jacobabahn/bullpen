@@ -1,0 +1,40 @@
+/// Running programs as core.run does: stdin from /dev/null (or the input given),
+/// output read as text, \r\n and \r read as \n (Python's text=True); `quiet`, which
+/// runs one away from any terminal with a timeout (git on the network, gh); and git,
+/// finding a program on PATH, and a file's hash.
+namespace bp.proc
+
+/// A program's run: its exit code (minus the signal, when one killed it, as Python's returncode)
+/// and its output.
+@derive(Eq)
+pub struct Done {
+    pub code: i32
+    pub stdout: str
+    pub stderr: str
+}
+
+pub fn Done.ok(d: Done) -> bool { d.code == 0 }
+
+pub fn run(argv: [str], check: bool) -> Done needs { bp.Sys } fails { bp.Fail } { bp.todo("proc.run") }
+
+pub fn run_in(argv: [str], cwd: str, check: bool) -> Done needs { bp.Sys } fails { bp.Fail } { bp.todo("proc.run_in") }
+
+pub fn run_input(argv: [str], input: str, check: bool) -> Done needs { bp.Sys } fails { bp.Fail } { bp.todo("proc.run_input") }
+
+pub fn run_with(argv: [str], cwd: Option<str>, input: Option<str>, check: bool) -> Done needs { bp.Sys } fails { bp.Fail } { bp.todo("proc.run_with") }
+
+pub fn quiet(move cmd: std.sys.Command, timeout: u64) -> Done needs { bp.Sys } fails { bp.Fail } { bp.todo("proc.quiet") }
+
+pub fn text(bytes: [u8]) -> str { bp.todo("proc.text") }
+
+pub fn git(repo: str, args: [str], check: bool) -> Done needs { bp.Sys } fails { bp.Fail } { bp.todo("proc.git") }
+
+pub fn head(wt: str) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("proc.head") }
+
+pub fn merge_base(wt: str, base_ref: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } { bp.todo("proc.merge_base") }
+
+pub fn resolve(cmd: [str]) -> Vec<str> needs { bp.Sys } { bp.todo("proc.resolve") }
+
+pub fn which(name: str) -> Option<str> needs { bp.Sys } { bp.todo("proc.which") }
+
+pub fn file_hash(path: str) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("proc.file_hash") }

@@ -46,10 +46,16 @@ it says why. Add no others. No file reaches 1000 lines; lines are at most 120 ch
 | `Obj` / `&Obj` / `&mut Obj` | `Vec<bp.json.Field>` / `[bp.json.Field]` / `mut t: Vec<bp.json.Field>` |
 | `Value`, `json!(…)` | `bp.json.Value`: `.Null .Bool(b) .Int(n) .Float(f) .Str(s) .List(v) .Dict(o)` |
 | `s(t, "id")`, `obj`, `get`, `truthy(t.get(k))` | `bp.json.s(t, "id")`, `.obj`, `.get`, `.yes(t, k)`; `bp.json.set(mut t, k, v)`, `.remove` |
+| `json!({"id": 1, "t": t})`, `{v}` of a `Value`, `serde_json::to_string` | `.Dict([bp.json.of("id", .Int(1)), bp.json.of("t", bp.json.text(t))])`, `bp.json.compact(v)` |
 | `Res<T>`, `fail(format!(…))` | `-> T needs { bp.Sys } fails { bp.Fail }`, `fail bp.said("…")`; an io error is `bp.io(e)` |
 | `println!`, `print!`; `writeln!(out, …).is_ok()` | `bp.println`, `bp.print`; `bp.wrote` (`blood/core/src/out.blood`) |
 | `std::process::exit(n)` deep in a command | `fail bp.Fail.Exit { code: n }` |
 | anything outside the program (files, env, clock, programs, terminal) | `needs { bp.Sys }`, and nothing finer. A pure function has no `needs` |
+| `std::env::var("X")`, `set_var` | `bp.Env.var("X")`, `bp.Env.put("X", .Some(v))` (never `std.sys.Env`: it can't cross to a thread). A child gets it by `bp.child_env()`; `bp.proc` does that itself |
+| `std::thread`, `thread::scope` | `scope { let t = fork { … } … }`, `std.tasks.par_map`: `needs { bp.Threads }`, which is `bp.Sys` and threads. A function that takes a closure that fails (`f: … -> T fails E`) says `bp.Sys`: with threads in its `needs` the closure isn't let fail |
+| a `File` that holds a lock | `bp.lock.Held`, linear: `defer bp.lock.release(move held)` |
+| `SystemTime`, `DateTime<FixedOffset>` | `std.time.Timestamp`, `bp.timeutil.Stamp` |
+| `find(…) -> Result<T, Why>` | `-> T fails { Why }` |
 | `static`, `OnceLock`, `thread_local!` | `bp.Mem` (`blood/core/src/mem.blood`), the key named for its owner: `"paths.home"` |
 | `libc::…` | `std.os.Libc`, `std.sys.*`; what they lack goes in `bp.LibC` (`blood/core/src/os.blood`) |
 | `s.trim()`, `.lines()`, `.split_whitespace()` | `bp.rs.trim(s)`, `.trim_start`, `.trim_end`, `.lines`, `.words`: `std`'s know only ASCII whitespace |
@@ -94,10 +100,27 @@ A command `cmd.commands.run` doesn't know runs the Rust build instead, so the co
 every step, and a command goes in that `match` only when all it calls is ported.
 `BULLPEN_BLOOD_STRICT=1` turns that off.
 
+## Commands
+
+- Never name a parameter or local `cmd` (or `bp`): it hides the namespace, and `cmd.lines` is then
+  a missing field.
+- A command's arguments: `const GO: [cmd.args.Arg; 2] = [cmd.args.flag("--next", "…"), …]`, then
+  `let a = cmd.args.Args.parse("go", argv, GO)?` before anything else (`completions` probes it).
+  `a.opt("--x") ?? ""`, `a.arg("id")`, `a.args("ID")`, `a.flag("--next")`. The Rust's `Nargs::Some`
+  is `.Many`. `usage_error(…) -> !` is `cmd.args.usage_error("go", GO, "…")?`, of any type.
+- A ported command is one line in `cmd.commands.run`'s `match`, `"go" => .Some(cmd.go.cmd_go(argv)?),`;
+  `COMMANDS` has its help already. A test holds the two together.
+- `eprintln!`, `eprint!`, `line_to!` are `cmd.lines.eprintln("…")`, `.eprint`, `.line_to(fd, "…")`.
+- A `for` binder can't be returned as a view: loop over the index and return `xs[i]`. A `const` table
+  is a sized array (`[T; 3]`), passed as `[T]`; a slice of owners as a `const` is refused.
+
 ## Working
 
 - A worktree each: `blood/worktree NAME` makes one, on a branch NAME off your own, ready to build
   and test. One file that doesn't parse stops everyone in the same checkout, so never share one.
+- A test that reaches outside: `provide { bp.Testing } { let env = bp.testenv.new()?; defer
+  bp.testenv.close(move env) … }`, never `bp.Sys`: it has no settings or state of the machine's, and
+  its own HOME, state and config once `new` made them.
 - While you write: `cd blood && blood test FILE`, `blood check`. An error names the fix: read it.
 - Against the spec: `blood/build bullpen`, then `BULLPEN_IMPL=blood python3 tests/run.py WORD…` runs
   the Python tests whose module, class or name has one of the words, on Blood. `python3 tests/run.py
@@ -114,5 +137,7 @@ every step, and a command goes in that `match` only when all it calls is ported.
   commit.
 - `blood/land` rebases your branch on `blood`, checks it, and moves `blood` to it. Leads land;
   a child commits on its own branch, and its lead takes that in (`git rebase` or `cherry-pick`).
+- Take in `blood` with `git rebase blood`, never `git reset --soft blood`: that commits your old copy of
+  everyone's files over theirs, and it still checks.
 
 Not done means not done: a stub, a skipped case or a failing test is said, by name, in your report.
