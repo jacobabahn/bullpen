@@ -83,6 +83,7 @@ priv fn read(line: str) -> Option<Spinner> {
     let words = pair.before
     let rest_raw = pair.after
     let rest: view str = bp.text.strip(rest_raw)
+    // "Reading 1 file, running 1 shell command · 2s…" is a step's line, not the turn's
     let inside: str = if rest.is_empty() && !words.contains(" · ") {
         ""
     } else {

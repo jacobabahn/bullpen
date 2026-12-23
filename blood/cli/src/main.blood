@@ -19,22 +19,45 @@ priv fn unported(argv: Vec<str>) -> u8 needs { bp.Sys } {
     1
 }
 
-/// Run the command argv names: its error is "bullpen: …", exit 1.
+/// Run the command argv names: its error is "bullpen: …", exit 1; what its saves set off runs
+/// after. A command the chief may not run is refused in its pane before it runs
+/// (chief/acts.blood); an act of the chief's is logged once it's done (chief/gate.blood), and the
+/// task's hand it took is let go (hands.blood).
 priv fn run(argv: Vec<str>) -> u8 needs { bp.Threads } {
-    let status = try { cmd.commands.run(argv[0], argv.slice(1, argv.len()))? } catch {
-        bp.Fail.Said { msg } => {
-            cmd.lines.eprintln("bullpen: $msg")
-            return 1
-        },
-        bp.Fail.Exit { code } => return code,
-        bp.Fail.Probed => return 0,
+    let name = argv[0]
+    let rest = argv.slice(1, argv.len())
+    if cmd.chief.acts.is_act(name) { cmd.chief.gate.take_reason(mut rest) }
+    let result: Result<u8, bp.Fail> = .Ok(0)
+    match (try ran(name, rest)) {
+        .Ok(.Some(code)) => { result = .Ok(code) }
+        .Ok(.None) => return unported(argv),
+        .Err(.Exit { code }) => return code, // it ends there, as Rust's process::exit
+        .Err(.Probed) => return 0,
+        .Err(e) => { result = .Err(e) }
     }
-    if status is .Some(code) { code } else { unported(argv) }
+    cmd.chief.gate.finish(name, rest, result)
+    cmd.hands.release()
+    let code: u8 = match result {
+        .Ok(n) => n,
+        .Err(e) => {
+            cmd.lines.eprintln("bullpen: $e")
+            1
+        }
+    }
+    cmd.saves.run_later()
+    code
+}
+
+priv fn ran(name: str, argv: Vec<str>) -> Option<u8> needs { bp.Threads } fails { bp.Fail } {
+    cmd.chief.acts.check(name, argv)?
+    cmd.commands.run(name, argv)?
 }
 
 priv fn start(argv: Vec<str>) -> u8 needs { bp.Threads } {
     // die quietly on a closed pipe, as a shell tool does, whatever this process was started with
     bp.die_on_closed_pipe()
+    // bullpen's checkout, from this program's path while it still has one (`build` renames a new one over it)
+    let _ = bp.paths.home()
     if argv.is_empty() || argv[0] == "-h" || argv[0] == "--help" {
         bp.print(cmd.help.top_help(cmd.help.term_width()))
         return if argv.is_empty() { 2 } else { 0 }

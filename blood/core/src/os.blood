@@ -17,6 +17,8 @@ pub shareable extern service LibC {
     fn exit_now(code: i32) = "_exit";
     fn dup2(from: i32, to: i32) -> i32 = "dup2";
     fn pipe(mut ends: std.sys.PipePair) -> i32 = "pipe";
+    fn tcgetattr(fd: i32, mut mode: std.os.SockValue) -> i32 fails { std.os.Errno } = "tcgetattr";
+    fn tcsetattr(fd: i32, when: i32, mode: std.os.SockValue) -> i32 = "tcsetattr";
     @target(os: "macos")
     fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, mut into: [u8]) -> i32 = "proc_pidinfo";
     /// The files built into a program: each from its package's C source (draw/fonts.c).
@@ -64,6 +66,43 @@ pub fn reader_gone(fd: i32) -> bool needs { bp.Sys } {
 
 /// POLLERR, POLLHUP and POLLNVAL.
 priv const GONE: i16 = 56
+
+/// Is there something to read on fd within ms milliseconds?
+pub fn readable(fd: i32, ms: i32) -> bool needs { bp.Sys } {
+    let fds = std.os.poll_batch(fd, POLLIN)
+    (try std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), ms)) is .Ok(n) && n > 0
+}
+
+priv const POLLIN: i16 = 1
+
+/// The terminal on fd in raw mode, as Python's `tty.setraw` puts it: the settings it had, for
+/// `put_terminal`. `std.sys.Tty` isn't used, as its `restore` drops what was typed meanwhile.
+pub fn raw_terminal(fd: i32) -> std.os.SockValue needs { bp.Sys } fails { std.sys.IoError } {
+    let old = std.os.SockValue { bytes: [0u8; 128] }
+    let _ = try { LibC.tcgetattr(fd, mut old)? } catch { std.os.Errno { code } => fail std.sys.io_of(code, "") }
+    let t = old
+    let clear = if std.os.linux() { LINUX_CLEAR } else { DARWIN_CLEAR }
+    let wide: u64 = if std.os.linux() { 4 } else { 8 } // c_iflag, c_oflag, c_cflag and c_lflag
+    for i in 0..4 {
+        t.put_u32_le(i * wide, t.load_u32_le(i * wide) & ~clear[i])
+    }
+    let cs8: u32 = if std.os.linux() { 0x30 } else { 0x300 }
+    t.put_u32_le(2 * wide, t.load_u32_le(2 * wide) | cs8)
+    let (vmin, vtime): (u64, u64) = if std.os.linux() { (17 + 6, 17 + 5) } else { (32 + 16, 32 + 17) }
+    t.bytes[vmin] = 1
+    t.bytes[vtime] = 0
+    let _ = LibC.tcsetattr(fd, std.os.TCSAFLUSH, t)
+    old
+}
+
+/// Put back the settings `raw_terminal` gave, once what's written is out.
+pub fn put_terminal(fd: i32, mode: std.os.SockValue) needs { bp.Sys } {
+    let _ = LibC.tcsetattr(fd, std.os.TCSADRAIN, mode)
+}
+
+/// BRKINT ICRNL INPCK ISTRIP IXON; OPOST; CSIZE PARENB; ECHO ICANON IEXTEN ISIG.
+priv const LINUX_CLEAR: [u32; 4] = [0x532, 0x1, 0x130, 0x800b]
+priv const DARWIN_CLEAR: [u32; 4] = [0x332, 0x1, 0x1300, 0x588]
 
 /// Run the program at path in this process's place, with this process's environment. Returns
 /// only when it can't: the errno.

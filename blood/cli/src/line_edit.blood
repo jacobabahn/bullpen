@@ -9,15 +9,15 @@ pub const PASTE_END: str = "\x1b[201~"
 pub const PASTE_ON: str = "\x1b[?2004h"
 pub const PASTE_OFF: str = "\x1b[?2004l"
 
-const LEFT: [str; 3] = ["\x1b[D", "\x1bOD", "\x02"]
-const RIGHT: [str; 3] = ["\x1b[C", "\x1bOC", "\x06"]
-const WORD_LEFT: [str; 3] = ["\x1bb", "\x1b[1;3D", "\x1b[1;5D"]
+const LEFT: [str; 3] = ["\x1b[D", "\x1bOD", "\x02"] // ←, ctrl+b
+const RIGHT: [str; 3] = ["\x1b[C", "\x1bOC", "\x06"] // →, ctrl+f
+const WORD_LEFT: [str; 3] = ["\x1bb", "\x1b[1;3D", "\x1b[1;5D"] // alt+b, alt+←, ctrl+←
 const WORD_RIGHT: [str; 3] = ["\x1bf", "\x1b[1;3C", "\x1b[1;5C"]
-const HOME: [str; 5] = ["\x1b[H", "\x1bOH", "\x1b[1~", "\x1b[7~", "\x01"]
-const END: [str; 5] = ["\x1b[F", "\x1bOF", "\x1b[4~", "\x1b[8~", "\x05"]
-const UP: [str; 2] = ["\x1b[A", "\x1bOA"]
+const HOME: [str; 5] = ["\x1b[H", "\x1bOH", "\x1b[1~", "\x1b[7~", "\x01"] // Home, ctrl+a
+const END: [str; 5] = ["\x1b[F", "\x1bOF", "\x1b[4~", "\x1b[8~", "\x05"] // End, ctrl+e
+const UP: [str; 2] = ["\x1b[A", "\x1bOA"] // with lines
 const DOWN: [str; 2] = ["\x1b[B", "\x1bOB"]
-const NEW_LINE: [str; 2] = ["\n", "\x1b\r"]
+const NEW_LINE: [str; 2] = ["\n", "\x1b\r"] // ctrl+j, alt+⏎ (with lines)
 
 priv fn is_space(c: std.text.Char) -> bool {
     bp.text.is_space(c)
@@ -85,15 +85,15 @@ pub fn LineEdit.key(mut l: LineEdit, k: str) -> bool {
     } else if k == "\x7f" || k == "\x08" {
         l.cut(at.saturating_sub(1), at)
     } else if k == "\x1b[3~" {
-        l.cut(at, std.num.min(at + 1, n))
+        l.cut(at, std.num.min(at + 1, n)) // delete
     } else if has(["\x17", "\x1b\x7f", "\x1b\x08"], k) {
-        l.cut(l.word_start(), at)
+        l.cut(l.word_start(), at) // ctrl+w, alt+backspace
     } else if k == "\x1bd" {
-        l.cut(at, l.word_end())
+        l.cut(at, l.word_end()) // alt+d
     } else if k == "\x15" {
-        l.cut(l.line_start(), at)
+        l.cut(l.line_start(), at) // ctrl+u: to the start of the line
     } else if k == "\x0b" {
-        l.cut(at, l.line_end())
+        l.cut(at, l.line_end()) // ctrl+k: to its end
     } else if l.lines && has(NEW_LINE, k) {
         l.insert("\n")
     } else if l.lines && (has(UP, k) || has(DOWN, k)) {
@@ -361,7 +361,7 @@ pub fn Decoder.decode(mut d: Decoder, data: [u8]) -> str {
 }
 
 /// Is there something to read on fd within ms milliseconds?
-pub fn ready(fd: i32, ms: i32) -> bool needs { bp.Sys } { bp.todo("line_edit.ready") }
+pub fn ready(fd: i32, ms: i32) -> bool needs { bp.Sys } { bp.readable(fd, ms) }
 
 priv fn read_fd(fd: i32, n: u64) -> Vec<u8> needs { bp.Sys } {
     let buf: Vec<u8> = std.Vec.zeroed_u8(n)
@@ -375,7 +375,21 @@ priv fn read_fd(fd: i32, n: u64) -> Vec<u8> needs { bp.Sys } {
 }
 
 /// The keys one read of the terminal gives.
-pub fn read_keys(fd: i32, mut decoder: Decoder) -> Vec<str> needs { bp.Sys } { bp.todo("line_edit.read_keys") }
+pub fn read_keys(fd: i32, mut decoder: Decoder) -> Vec<str> needs { bp.Sys } {
+    let data = read_fd(fd, 1024)
+    if data.is_empty() { return ["\x03"] } // the terminal went away
+    if data.len() == 1 && data[0] == 0x1b && ready(fd, 30) {
+        for b in read_fd(fd, 1024) { data.push(b) }
+    }
+    let text = decoder.decode(data)
+    while (try std.text.rfind(text, PASTE_START)) is .Ok(at) {
+        if text[at..].contains(PASTE_END) { break }
+        let more: Vec<u8> = if ready(fd, 1000) { read_fd(fd, 65536) } else { [] }
+        if more.is_empty() { break }
+        text.push(decoder.decode(more))
+    }
+    split_keys(text)
+}
 
 /// shutil.get_terminal_size(): $COLUMNS and $LINES, else stdout's terminal, else 80×24.
 pub fn term_size() -> (i64, i64) needs { bp.Sys } {
@@ -409,6 +423,9 @@ pub linear struct Raw {
     old: std.os.SockValue
 }
 
-pub fn Raw.new(fd: i32) -> Raw needs { bp.Sys } fails { std.sys.IoError } { bp.todo("line_edit.Raw.new") }
+pub fn Raw.new(fd: i32) -> Raw needs { bp.Sys } fails { std.sys.IoError } { Raw { fd, old: bp.raw_terminal(fd)? } }
 
-pub fn Raw.close(move r: Raw) needs { bp.Sys } { let Raw { fd, old } = move r }
+pub fn Raw.close(move r: Raw) needs { bp.Sys } { 
+    let Raw { fd, old } = move r
+    bp.put_terminal(fd, old)
+}

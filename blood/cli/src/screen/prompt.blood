@@ -311,7 +311,7 @@ priv fn prompt_in(text: str) -> Found {
             break
         }
     }
-    if shell { return .None }
+    if shell { return .None } // the agent's own input box, as below
     let k = filled.len()
     while k > end_start {
         k -= 1
@@ -342,7 +342,7 @@ priv fn prompt_in(text: str) -> Found {
         }
         let stripped = bp.text.lstrip(lines[i])
         if stripped.starts_with("❯") || stripped.starts_with("›") {
-            return .None
+            return .None // the agent's own input box: it isn't asking
         }
         if filled.len() - k > HINT_LINES { return .None }
     }
@@ -364,7 +364,7 @@ priv fn prompt_in(text: str) -> Found {
         } else if bp.text.strip(line).is_empty() || is_rule(line) ||
             cmd.help.count(line) - cmd.help.count(bp.text.lstrip(line)) > indent + 1
         {
-            continue
+            continue // a gap, a rule, or the option above's description or wrapped label
         } else {
             question = .Some(bp.text.strip(line).to_owned())
             top = prompt_top(lines, i)
@@ -377,7 +377,8 @@ priv fn prompt_in(text: str) -> Found {
         if options[n].0 != "${n + 1}" { in_order = false; break }
     }
     if !marked || !in_order {
-        if question is .None { return .MaybeAbove } else { return .None }
+        if question is .None { return .MaybeAbove }
+        return .None // a numbered list in what the agent wrote, not a menu
     }
     options.retain({ opt => !opt.1.starts_with("Type something") })
     let id = prompt_id(lines.view_of()[top..last + 1])
