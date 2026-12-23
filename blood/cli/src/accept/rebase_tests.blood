@@ -1,0 +1,92 @@
+namespace cmd.accept.rebase
+
+test "lines both sides added at one place are kept base first" {
+    let file = "a\n<<<<<<< HEAD\nfrom main\n||||||| base\n=======\nfrom the task\n>>>>>>> task\nb\n"
+    assert both_sides(file) == .Some("a\nfrom main\nfrom the task\nb\n")
+}
+
+test "a conflict over lines in the base is left be" {
+    assert both_sides("<<<<<<< HEAD\nmain's\n||||||| base\nold\n=======\ntask's\n>>>>>>> task\n") == .None
+}
+
+test "markers out of place or none are left be" {
+    assert both_sides("just\nlines\n") == .None // no conflict
+    assert both_sides("<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> t\n") == .None // no base part
+    assert both_sides("<<<<<<< HEAD\nx\n||||||| b\n=======\ny\n") == .None // not ended
+}
+
+test "a marker is seven of one character then a space or the end" {
+    assert marker("<<<<<<< HEAD") == .Some('<')
+    assert marker("=======") == .Some('=')
+    assert marker("||||||| merged common ancestors") == .Some('|')
+    assert marker("<<<<<<<< eight") == .None
+    assert marker("=======x") == .None
+    assert marker("<<<<<<") == .None
+    // outside a conflict, "=======" is just a line
+    assert both_sides("a\n=======\nb\n<<<<<<< H\n||||||| b\n=======\nc\n>>>>>>> t\n") == .Some("a\n=======\nb\nc\n")
+}
+
+test "lines keep their ends" {
+    assert lines_with_ends("a\r\nb\n\nc") == ["a\r\n", "b\n", "\n", "c"]
+    assert lines_with_ends("x\u{2028}y\r") == ["x\u{2028}", "y\r"]
+    assert lines_with_ends("").is_empty()
+}
+
+test "what a working task is told" {
+    assert conflict_or([], true, []) == .Alone("no overlap")
+    assert conflict_or(["b", "a"], false, ["c"]) == .Conflict(["a", "b"])
+    assert conflict_or([], false, ["c"]) == .Uncommitted(["c"])
+    assert conflict_or([], false, []) == .Alone("no conflict")
+}
+
+test "a working task with a conflict is told what landed and to keep both" {
+    let accepted = [bp.json.of("id", .Str("BP-1")), bp.json.of("title", .Str("Fix login"))]
+    let want = "main moved: BP-1 (Fix login) was just accepted, and your branch conflicts with it in a.txt, b.txt. "
+    want.push("At a good point, run `git fetch origin`, then rebase your branch onto origin/main; where both sides ")
+    want.push("changed the same place, keep both.")
+    assert told("main", accepted, .Conflict(["a.txt", "b.txt"]), "origin/main") == want
+}
+
+test "a working task with uncommitted changes is told to commit then rebase and of no conflicts" {
+    let msg = told("main", [bp.json.of("id", .Str("BP-1"))], .Uncommitted(["a.txt"]), "main")
+    let want = "main moved: BP-1 was just accepted, and it changed a.txt, where you have uncommitted changes. "
+    want.push("Commit them at a good point, then rebase your branch onto main.")
+    assert msg == want
+    assert !msg.contains("conflict")
+}
+
+test "show says a ready task no longer rebases" {
+    let t = [bp.json.of("id", .Str("BP-3")), bp.json.of("base", .Str("main"))]
+    let want = "   rebase: no longer rebases onto main: conflicts in a.txt, b.txt. `bullpen tell BP-3` it to rebase "
+    want.push("and run ready again")
+    assert stale_line(t, ["a.txt", "b.txt"]) == want
+}
+
+test "a remote base is fetched first" {
+    assert onto("origin/main") == "run `git fetch origin`, then rebase your branch onto origin/main"
+    assert onto("main") == "rebase your branch onto main"
+}
+
+test "a line with wide characters is no marker" {
+    // a markdown table row or a quote: byte 7 falls inside a character
+    assert marker("| 日本語 |") == .None
+    assert marker("> 日本語") == .None
+    assert marker("=======日本") == .None
+    assert marker("<<<<<<< 日本語") == .Some('<')
+    let file = "| 日本語 |\n<<<<<<< HEAD\n> 引用\n||||||| base\n=======\n| 表 |\n>>>>>>> t\n"
+    assert both_sides(file) == .Some("| 日本語 |\n> 引用\n| 表 |\n")
+}
+
+test "an after line wakes when a task in it needs seeing to" {
+    assert after_kind(["BP-5 rebased", "BP-7 left alone (no overlap)", "BP-6 left in review"]) is .Rebased
+    assert after_kind(["BP-5 told to rebase (conflicts in a.rs)", "BP-6 conflicts in b.rs, sent back"]) is .Rebased
+    for asks in [
+        "BP-5 not rebased (git failed)",
+        "BP-5 waiting on the person, not rebased",
+        "BP-5 has uncommitted changes, not rebased",
+        "BP-5 rebased, but the push failed: rejected",
+        "BP-5 conflicts in a.rs, but the message didn't reach its worker (gone): `bullpen tell BP-5` it",
+    ] {
+        assert after_kind(["BP-6 rebased", asks.clone()]) is .NotRebased
+    }
+}

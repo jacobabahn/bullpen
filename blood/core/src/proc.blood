@@ -152,7 +152,7 @@ pub fn which(name: str) -> Option<str> needs { bp.Sys } {
 }
 
 /// access first: most of what `which` asks about isn't there.
-priv fn runnable(path: str) -> bool needs { bp.Sys } { bp.runnable(path) && !bp.is_dir(path) }
+priv fn runnable(path: str) -> bool needs { bp.Sys } { bp.runnable(path) && !bp.files.is_dir(path) }
 
 pub fn file_hash(path: str) -> str needs { bp.Sys } fails { bp.Fail } {
     let bytes = std.bytes.Bytes.new()

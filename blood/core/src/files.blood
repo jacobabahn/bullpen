@@ -60,6 +60,8 @@ pub fn exists(path: str) -> bool needs { bp.Sys } { stat(path) is .Some(_) }
 
 pub fn is_dir(path: str) -> bool needs { bp.Sys } { stat(path) is .Some(st) && st.kind is .Dir }
 
+pub fn is_file(path: str) -> bool needs { bp.Sys } { stat(path) is .Some(st) && st.kind is .File }
+
 /// The file's length; None when it can't be asked.
 pub fn size(path: str) -> Option<u64> needs { bp.Sys } {
     if stat(path) is .Some(st) { .Some(st.len) } else { .None }

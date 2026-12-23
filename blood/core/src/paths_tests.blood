@@ -5,7 +5,7 @@ test "safe keeps only file name characters" { assert safe("blk/1 é:x.y-z_w") ==
 test "home is the checkout with the entry" {
     provide { bp.Testing } {
         let h = home()
-        assert bp.is_file("$h/core/Cargo.toml")
+        assert bp.files.is_file("$h/core/Cargo.toml")
         assert self_bin() == "$h/bin/bullpen"
         assert watch_lua() == "$h/lua/watch.lua"
     }

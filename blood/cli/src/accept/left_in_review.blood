@@ -6,23 +6,43 @@
 /// as usual. Findings leave it to its worker, as always.
 namespace cmd.accept.left_in_review
 
+/// The task's key for the accepts that left it in review, in order.
+const KEY: str = "left_in_review"
+
 /// Note on task id that the accept of aid left it in review (not a save: the status
 /// doesn't change). Each accept during one review adds itself. The task is read afresh
 /// here, not taken from the accept's list of tasks: its reviewer may have saved a
 /// verdict since, and then it's no longer in review and gets nothing.
 pub fn mark(repo: bp.repo.Repo, id: str, aid: str) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("accept.left_in_review.mark")
+    let t = repo.task(id)?
+    if !in_review(t) { return }
+    let by = ids(t)
+    if !by.contains(aid) { by.push(aid.clone()) }
+    bp.json.set(mut t, KEY, bp.json.of_strs(by))
+    try { bp.json.write_obj(repo.task_path(id), t)? } catch { e => fail bp.io(e) }
 }
 
 /// Whether a reviewer is on the task: in review, or its reviewer stopped or waiting on
 /// the person without a verdict.
-pub fn in_review(t: [bp.json.Field]) -> bool { bp.todo("accept.left_in_review.in_review") }
+pub fn in_review(t: [bp.json.Field]) -> bool {
+    let r = bp.json.obj(t, "review")
+    bp.json.s(t, "status") == "review" || (bp.json.yes(r, "block") && !bp.json.yes(r, "verdict"))
+}
 
 /// The accepts that left the task in review, taken off it: a verdict ends that review.
-pub fn take(mut t: Vec<bp.json.Field>) -> Vec<str> { bp.todo("accept.left_in_review.take") }
+pub fn take(mut t: Vec<bp.json.Field>) -> Vec<str> {
+    let by = ids(t)
+    let _ = bp.json.remove(mut t, KEY)
+    by
+}
 
 /// "BP-3", "BP-3 and BP-5", "BP-3, BP-5 and BP-6".
-pub fn and_list(ids: [str]) -> str { bp.todo("accept.left_in_review.and_list") }
+pub fn and_list(ids: [str]) -> str {
+    if ids.is_empty() { return "" }
+    let last = ids.len() - 1
+    if last == 0 { return ids[0].clone() }
+    "${std.text.join(ids[..last].to_vec(), ", ")} and ${ids[last]}"
+}
 
 /// An approved task (saved ready) that the accepts by left in review: when its branch
 /// conflicts with its base now, bring it up to date as the after-accept step does, with
@@ -33,5 +53,40 @@ pub fn after_approval(
     mut t: Vec<bp.json.Field>,
     by: [str],
 ) -> bool needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("accept.left_in_review.after_approval")
+    if by.is_empty() || !bp.json.yes(repo.cfg, "rebase_others") { return true }
+    let .Some(base_ref) = conflicting(repo, t)? else {
+        return true // rebases cleanly: left as it is (rebase only when there are conflicts)
+    }
+    let id = bp.json.s(t, "id").to_owned()
+    let words = and_list(by)
+    let line = try { cmd.accept.rebase.rebase_task(repo, mut t, words, base_ref)? } catch {
+        e => "$id not rebased ($e)",
+    }
+    let kind = cmd.accept.rebase.after_kind([line.clone()])
+    cmd.news.news(repo, t, kind, "After $words: $line.", cmd.news.Opts { everyone: true })?
+    bp.json.s(t, "status") == "ready"
+}
+
+priv fn ids(t: [bp.json.Field]) -> Vec<str> {
+    let out: Vec<str> = []
+    if bp.json.list(t, KEY) is .Some(items) {
+        for v in items { out.push(bp.json.py_str(v)) }
+    }
+    out
+}
+
+/// The task's base ref when its committed branch conflicts with it now (fetched first,
+/// with a remote), else None, or when that can't be told or it can't be rebased here
+/// (no worktree, uncommitted changes).
+priv fn conflicting(repo: bp.repo.Repo, t: [bp.json.Field]) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    let wt = bp.json.s(t, "worktree")
+    if wt.is_empty() || !bp.files.is_dir(wt) { return .None }
+    if !cmd.modes.is_local(repo, t)? {
+        let base = bp.json.py_str(bp.json.cloned(t, "base"))
+        let _ = cmd.modes.quiet_git(repo, ["fetch", "-q", "origin", base], 60)? // unfetched: it goes by what it has
+    }
+    let base_ref = cmd.modes.task_base_ref(repo, t)?
+    if cmd.accept.rebase.conflicts_with(wt, base_ref, "HEAD")?.is_none() { return .None }
+    if !bp.text.strip(bp.proc.git(wt, ["status", "--porcelain"], true)?.stdout).is_empty() { return .None }
+    .Some(base_ref)
 }

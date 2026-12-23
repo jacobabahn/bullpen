@@ -20,7 +20,7 @@ priv fn find_home() -> str needs { bp.Sys } {
 priv fn above(path: str) -> Option<str> needs { bp.Sys } {
     let at = "$path"
     while at.starts_with("/") {
-        if bp.is_file(std.path.join(at, "bin/bullpen")) { return .Some(at) }
+        if bp.files.is_file(std.path.join(at, "bin/bullpen")) { return .Some(at) }
         if at == "/" { break }
         at = std.path.parent(at) ?? "/"
     }
@@ -55,7 +55,7 @@ pub fn resolve(p: str) -> str needs { bp.Sys } {
 
 /// What path is with every link followed (`canonicalize`); None when nothing is there.
 priv fn real(path: str) -> Option<str> needs { bp.Sys } {
-    if !bp.exists(path) { return .None }
+    if !bp.files.exists(path) { return .None }
     try { .Some(std.sys.Fs.resolve(path)?) } catch { std.sys.IoError { .. } => .None }
 }
 
