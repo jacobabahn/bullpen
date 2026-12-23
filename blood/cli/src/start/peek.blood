@@ -2,10 +2,74 @@
 /// (`peek --review`), or of a coordinator's (`peek --coordinator c1`), or the chief's (`peek --chief`).
 namespace cmd.start.peek
 
+priv fn peek_args() -> Vec<cmd.args.Arg> {
+    [
+        cmd.args.pos("id", .Maybe, "the task, like BP-3 (none with --coordinator)"),
+        cmd.args.value("--lines", "LINES", "how many lines (default 40)"),
+        cmd.args.flag("--vt", "keep the screen's colours, as terminal escape codes"),
+        cmd.args.flag("--review", "the task's reviewer, not its worker"),
+        cmd.whose_pane.coordinator_arg(),
+        cmd.whose_pane.chief_arg(),
+        cmd.whose_pane.repo_arg(),
+    ]
+}
+
 /// Python's int() of a str: digits (single underscores between them), a sign, and
 /// whitespace around; None when it isn't one.
-pub fn py_int(text: str) -> Option<i64> { bp.todo("start.peek.py_int") }
+pub fn py_int(text: str) -> Option<i64> {
+    let t = std.text.trim(text)
+    if t.is_empty() { return .None }
+    let neg = t.byte(0) == '-'
+    let from: u64 = if neg || t.byte(0) == '+' { 1 } else { 0 }
+    let digits: str = ""
+    let was_digit = false
+    for i in from..t.len() {
+        let c = t.byte(i)
+        if c >= '0' && c <= '9' {
+            digits.push(t[i..i + 1])
+            was_digit = true
+        } else {
+            if c != '_' || !was_digit { return .None }
+            was_digit = false
+        }
+    }
+    if !was_digit { return .None }
+    let n = digits.parse_i64() ?? { return .None }
+    .Some(if neg { 0 - n } else { n })
+}
 
 /// `peek`: print the end of a worker's screen, or with --review of its reviewer's, or
 /// with --coordinator of a coordinator's.
-pub fn cmd_peek(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("start.peek.cmd_peek") }
+pub fn cmd_peek(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let spec = peek_args()
+    let a = cmd.args.Args.parse("peek", argv, spec)?
+    let n: i64 = 40
+    if a.opt("--lines") is .Some(v) {
+        n = py_int(v) ?? { return cmd.args.usage_error("peek", spec, "argument --lines: invalid int value: '$v'")? }
+    }
+    let review = a.flag("--review")
+    if review && (a.opt("--coordinator").is_some() || a.flag("--chief")) {
+        return cmd.args.usage_error("peek", spec, "--review is a task's reviewer: not with --coordinator or --chief")?
+    }
+    if cmd.whose_pane.chief("peek", spec, a, true)? is .Some(agent) {
+        show(a, agent, n)?
+        return 0
+    }
+    let (_, pane) = cmd.whose_pane.named("peek", spec, a)?
+    match pane {
+        .Coordinator(_, agent) => show(a, agent, n)?, // running: named found it so
+        .Task(t) => {
+            let id = bp.json.s(t, "id")
+            let agent = cmd.agents.agent(t, if review { "reviewer" } else { "worker" })
+            if review && agent.id.is_empty() { fail bp.said("$id has no reviewer running") }
+            if !agent.alive()? { fail bp.said("$id's ${if review { "reviewer" } else { "agent" }} isn't running") }
+            show(a, agent, n)?
+        },
+    }
+    0
+}
+
+/// Print the last n lines of agent's screen.
+priv fn show(a: cmd.args.Args, agent: cmd.host.Agent, n: i64) needs { bp.Sys } fails { bp.Fail } {
+    bp.println(std.text.join(agent.read_end(n, a.flag("--vt"))?, "\n"))
+}

@@ -1,0 +1,45 @@
+namespace cmd.start
+
+priv fn st(status: str) -> Vec<bp.json.Field> { [bp.json.of("status", .Str(status.clone()))] }
+
+test "dep_ids split and dedupe" {
+    let repo = bp.repo.Repo { root: "/r", dir: "/nowhere", cfg: [bp.json.of("prefix", .Str("BP"))], own: Set.new() }
+    assert dep_ids(repo, ["8, bp-9", " 8 BP-10,,", ""]) == ["BP-8", "BP-9", "BP-10"]
+}
+
+test "dep_path finds a cycle" {
+    let tasks: Map<str, Vec<bp.json.Field>> = Map.new()
+    tasks.insert("BP-1", [bp.json.of("after", bp.json.of_strs(["BP-2"]))])
+    tasks.insert("BP-2", [bp.json.of("after", bp.json.of_strs(["BP-3", "BP-1"]))])
+    tasks.insert("BP-3", [bp.json.of("after", bp.json.of_strs([]))])
+    let seen: Set<str> = Set.new()
+    assert dep_path(tasks, "BP-1", "BP-3", mut seen) == .Some(["BP-1", "BP-2", "BP-3"])
+    let again: Set<str> = Set.new()
+    assert dep_path(tasks, "BP-3", "BP-1", mut again) == .None
+}
+
+test "a slot is freed by leaving working for review, ready or finished, or by closing" {
+    assert slot_freed(st("working"), st("review")) == .Some("review")
+    assert slot_freed(st("working"), st("ready")) == .Some("ready")
+    assert slot_freed(st("working"), st("finished")) == .Some("finished")
+    assert slot_freed(st("ready"), st("done")) == .Some("accepted")
+    let closed: Vec<bp.json.Field> = [bp.json.of("status", .Str("done")), bp.json.of("closed", .Bool(true))]
+    assert slot_freed(st("finished"), closed) == .Some("closed")
+    assert slot_freed(st("todo"), st("dropped")) == .Some("dropped")
+    // a stop frees nothing: its agent comes back to the task
+    assert slot_freed(st("working"), st("needs")) == .None
+    assert slot_freed(st("working"), st("triage")) == .None
+    assert slot_freed(st("working"), st("stopped")) == .None
+    assert slot_freed(st("review"), st("ready")) == .None
+    assert slot_freed(st("triage"), st("review")) == .None
+    assert slot_freed(st("done"), st("done")) == .None
+    assert slot_freed([], st("todo")) == .None
+    assert slot_freed(st("done"), st("dropped")) == .None
+}
+
+test "bytes that aren't UTF-8 are said as Rust says them" {
+    assert not_utf8([97, 0xff]) == "invalid utf-8 sequence of 1 bytes from index 1"
+    assert not_utf8([0xe2, 0x82, 0x28]) == "invalid utf-8 sequence of 2 bytes from index 0"
+    assert not_utf8([97, 0xe2, 0x82]) == "incomplete utf-8 byte sequence from index 1"
+    assert not_utf8([0xe0, 0x80, 0x80]) == "invalid utf-8 sequence of 1 bytes from index 0"
+}

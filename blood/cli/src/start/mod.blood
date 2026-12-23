@@ -9,34 +9,126 @@
 /// a task dependencies that are all done already.
 namespace cmd.start
 
+const PANE: str = "where its worker's pane goes, over config --workers: float, tab, tabs or background"
+
+priv fn id_arg() -> cmd.args.Arg { cmd.args.pos("id", .One, "the task, like BP-3") }
+
+priv fn add_args() -> Vec<cmd.args.Arg> {
+    let after = "a task this one waits on (repeat, or comma-separated): it starts once they're accepted"
+    let model = "claude's --model for this task's worker, over the config's, whenever it starts (by itself too) or "
+    let review = "its first review: full, light, or auto (light for a small or docs-only change; the default)"
+    [
+        cmd.args.pos("title", .One, "a short name for the task"),
+        cmd.args.value("--brief", "BRIEF", "what the worker should do, as text"),
+        cmd.args.value("--brief-file", "FILE", "the same, read from a file (over --brief)"),
+        cmd.args.value("--base", "BASE", "branch to start from and open the PR against"),
+        cmd.args.value("--after", "ID", after),
+        cmd.args.value("--model", "MODEL", "${model}resumes"),
+        cmd.args.value("--review", "REVIEW", review).choices(bp.settings.REVIEW_MODES),
+        cmd.args.flag(
+            "--auto-accept",
+            "accept it by itself once review approves it, whatever config --auto-accept says",
+        ),
+        cmd.args.flag("--no-auto-accept", "keep it for you to accept even with config --auto-accept on"),
+        cmd.args.value("--pane", "PANE", PANE).choices(bp.settings.PLACES),
+    ]
+}
+
+priv fn after_args() -> Vec<cmd.args.Arg> {
+    [
+        id_arg(),
+        cmd.args.pos("ID", .Any, "the tasks it waits on: it starts once they're accepted"),
+        cmd.args.flag("--none", "it waits on nothing"),
+    ]
+}
+
+priv fn model_args() -> Vec<cmd.args.Arg> {
+    [
+        id_arg(),
+        cmd.args.pos("model", .Maybe, "an alias like opus, or a model ID; default: let Claude Code pick"),
+        cmd.args.flag("--clear", "use the config's worker model again"),
+    ]
+}
+
+priv fn review_mode_args() -> Vec<cmd.args.Arg> {
+    let mode = cmd.args.pos("mode", .One, "light: a quick look; auto: light for a small or docs-only change")
+    [id_arg(), mode.choices(bp.settings.REVIEW_MODES)]
+}
+
 pub fn by_id(repo: bp.repo.Repo) -> Map<str, Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("start.by_id")
+    let out: Map<str, Vec<bp.json.Field>> = Map.new()
+    for t in repo.tasks()? { out.insert(bp.json.s(t, "id").to_owned(), t.clone()) }
+    out
 }
 
 /// IDs from --after values, each one or several: "BP-8", "8,9", "BP-8 BP-9".
-pub fn dep_ids(repo: bp.repo.Repo, values: [str]) -> Vec<str> { bp.todo("start.dep_ids") }
+pub fn dep_ids(repo: bp.repo.Repo, values: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for v in values {
+        for part in bp.text.split(v.replace(",", " ")) {
+            let id = repo.norm(part)
+            if !out.contains(id) { out.push(id) }
+        }
+    }
+    out
+}
 
 /// [start, ..., goal] if start waits on goal, directly or through others, else None.
 pub fn dep_path(tasks: Map<str, Vec<bp.json.Field>>, start: str, goal: str, mut seen: Set<str>) -> Option<Vec<str>> {
-    bp.todo("start.dep_path")
+    if start == goal { return .Some([goal.clone()]) }
+    if seen.contains(start) { return .None }
+    seen.insert(start.clone())
+    let after: Vec<str> = if tasks.get_view_str(start) is .Some(t) { bp.json.strs(t.view_of(), "after") } else { [] }
+    for d in after {
+        if dep_path(tasks, d, goal, mut seen) is .Some(rest) {
+            let path: Vec<str> = [start.clone()]
+            for r in rest { path.push(r.clone()) }
+            return .Some(path)
+        }
+    }
+    .None
 }
 
 /// How a save moves the run queue: "review", "ready" or "finished" for a task that left
 /// working for one of them, "accepted", "closed" or "dropped" for one that closed (its
 /// dependents may start), else None. A stop (needs, triage, stopped) frees nothing: its
 /// agent comes back to the task.
-pub fn slot_freed(old: [bp.json.Field], t: [bp.json.Field]) -> Option<str> { bp.todo("start.slot_freed") }
+pub fn slot_freed(old: [bp.json.Field], t: [bp.json.Field]) -> Option<str> {
+    let was = bp.json.s(old, "status")
+    let now = bp.json.s(t, "status")
+    if bp.task.is_closed(now) && !bp.task.is_closed(was) {
+        if now == "dropped" { return .Some("dropped") }
+        return .Some(if bp.json.yes(t, "closed") { "closed" } else { "accepted" })
+    }
+    // the leaving-working statuses that free a slot
+    if was == "working" && (now == "review" || now == "ready" || now == "finished") { return .Some(now.to_owned()) }
+    .None
+}
 
 /// Path.read_text(): the file as UTF-8, with universal newlines.
-pub fn read_text(path: str) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("start.read_text") }
+pub fn read_text(path: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let bytes = try { std.sys.Fs.read(path)? } catch { e => fail unread(e, path) }
+    let text = std.text.from_utf8_slice(bytes) ?? { fail bp.said("$path: ${not_utf8(bytes)}") }
+    text.replace("\r\n", "\n").replace("\r", "\n")
+}
 
 /// `add`: add a task; prints its ID. One whose dependencies are all done already starts
 /// as their accept would have started it, saying so (on stderr: stdout is the ID).
-pub fn cmd_add(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("start.cmd_add") }
+pub fn cmd_add(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let _ = cmd.args.Args.parse("add", argv, add_args())?
+    let extra: Vec<bp.json.Field> = []
+    cmd.chief.word.mark_if_on_its_word(bp.repo.Repo.new(bp.repo.repo_root()?)?, mut extra)
+    let tid = add(argv, extra)?
+    bp.println(tid)
+    if start_saved(tid, .None) is .Some(line) { cmd.lines.eprintln(line) }
+    0
+}
 
 /// Add the task `add` would with these arguments, with extra's fields on it too (the
 /// backlog's `from` and `origin`); its ID.
-pub fn add(argv: Vec<str>, extra: [bp.json.Field]) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("start.add") }
+pub fn add(argv: Vec<str>, extra: [bp.json.Field]) -> str needs { bp.Sys } fails { bp.Fail } {
+    add_in(bp.repo.Repo.new(bp.repo.repo_root()?)?, argv, extra)?
+}
 
 /// add, in the repo given (pickup's, from the watcher, runs outside its checkout).
 pub fn add_in(
@@ -44,15 +136,215 @@ pub fn add_in(
     argv: Vec<str>,
     extra: [bp.json.Field],
 ) -> str needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("start.add_in")
+    let a = cmd.args.Args.parse("add", argv, add_args())?
+    let file = a.opt("--brief-file") ?? ""
+    let brief = if file.is_empty() { (a.opt("--brief") ?? "").to_owned() } else { read_text(file)? }
+    if brief.is_empty() { fail bp.said("give the task's brief with --brief or --brief-file") }
+    let next = bp.json.cloned(repo.cfg, "next")
+    let tid = "${bp.json.py_str(bp.json.cloned(repo.cfg, "prefix"))}-${bp.json.py_str(next)}"
+    let after = check_after(repo, tid, dep_ids(repo, a.all("--after")))?
+    let n: i64 = if next is .Int(n) { n } else { 0 }
+    bp.json.set(mut repo.cfg, "next", .Int(n + 1))
+    repo.save()?
+    let base = a.opt("--base") ?? ""
+    let t: Vec<bp.json.Field> = [
+        bp.json.of("id", .Str(tid.clone())),
+        bp.json.of("title", .Str((a.arg("title") ?? "").to_owned())),
+        bp.json.of("status", .Str("todo")),
+        bp.json.of("created", .Str(bp.timeutil.iso_now())),
+        bp.json.of("base", .Str(if base.is_empty() { repo.base()? } else { base.to_owned() })),
+    ]
+    for k in ["branch", "worktree", "block", "session", "pr", "why", "last"] { bp.json.set(mut t, k, .Null) }
+    // who hears its news
+    let c = cmd.coordinators.calling_coordinator(repo) ?? cmd.coordinators.primary(repo) ?? []
+    if !c.is_empty() { bp.json.set(mut t, "coordinator", bp.json.cloned(c, "id")) }
+    if !after.is_empty() { bp.json.set(mut t, "after", bp.json.of_strs(after)) }
+    let model = a.opt("--model") ?? ""
+    // its own, over the config's, from its first start
+    if !model.is_empty() { bp.json.set(mut t, "worker_model", .Str(model.to_owned())) }
+    let mode = a.opt("--review") ?? ""
+    if !mode.is_empty() && mode != "auto" { bp.json.set(mut t, "review_mode", .Str(mode.to_owned())) }
+    let auto: Option<bool> = if a.last(["--auto-accept", "--no-auto-accept"]) is .Some(f) {
+        .Some(f == "--auto-accept")
+    } else {
+        .None
+    }
+    bp.task.set_auto_accept(mut t, auto)
+    let pane = a.opt("--pane") ?? ""
+    if !pane.is_empty() { bp.json.set(mut t, "placement", .Str(pane.to_owned())) } // over the workers setting
+    for f in extra { bp.json.set(mut t, f.key, f.value.clone()) }
+    let briefs = "${repo.dir}/briefs"
+    bp.files.make_dirs(briefs)?
+    bp.files.write("$briefs/$tid.md", "${bp.text.rstrip(brief)}\n")?
+    cmd.saves.save(repo, mut t)?
+    tid
 }
 
 /// `after`: set what a task waits on, or clear it with --none.
-pub fn cmd_after(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("start.cmd_after") }
+pub fn cmd_after(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("after", argv, after_args())?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let t = repo.task(a.arg("id") ?? "")?
+    let deps = a.args("ID")
+    let none = a.flag("--none")
+    if none == !deps.is_empty() { fail bp.said("give the tasks it waits on, or --none") }
+    not_closed(t)?
+    let tid = bp.json.s(t, "id").to_owned()
+    let after: Vec<str> = if none { [] } else { check_after(repo, tid, dep_ids(repo, deps))? }
+    if after.is_empty() {
+        let _ = bp.json.remove(mut t, "after")
+    } else {
+        bp.json.set(mut t, "after", bp.json.of_strs(after))
+    }
+    write_task(repo, t)?
+    if after.is_empty() {
+        bp.println("$tid waits on nothing")
+        return 0
+    }
+    bp.println("$tid waits on ${std.text.join(after, ", ")}")
+    if start_saved(tid, .Some(repo)) is .Some(line) { bp.println(line) }
+    0
+}
 
 /// `model`: set, change or clear the worker model a task starts and resumes with.
-pub fn cmd_model(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("start.cmd_model") }
+pub fn cmd_model(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("model", argv, model_args())?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let t = repo.task(a.arg("id") ?? "")?
+    let model = a.arg("model") ?? ""
+    let clear = a.flag("--clear")
+    if clear == !model.is_empty() {
+        fail bp.said("give the model (an alias like opus, or a model ID), or --clear")
+    }
+    not_closed(t)?
+    if clear {
+        let _ = bp.json.remove(mut t, "worker_model")
+    } else {
+        bp.json.set(mut t, "worker_model", .Str(model.to_owned()))
+    }
+    write_task(repo, t)?
+    let id = bp.json.s(t, "id")
+    let said = if !clear {
+        "$id uses $model"
+    } else if bp.json.yes(repo.cfg, "worker_model") {
+        "$id uses the config's worker model (${bp.json.py_str(bp.json.cloned(repo.cfg, "worker_model"))})"
+    } else {
+        "$id uses the worker command's own model"
+    }
+    if cmd.host.Agent.of(t).alive()? {
+        let on = if bp.json.yes(t, "model") { bp.json.py_str(bp.json.cloned(t, "model")) } else { "its model" }
+        said.push("; its worker keeps running on $on: this takes effect at its next start or resume")
+    }
+    bp.println(said)
+    0
+}
 
 /// `review-mode`: set how a task's first review goes: full, light, or auto (by the size
 /// of the change).
-pub fn cmd_review_mode(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("start.cmd_review_mode") }
+pub fn cmd_review_mode(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("review-mode", argv, review_mode_args())?
+    let mode = a.arg("mode") ?? ""
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let t = repo.task(a.arg("id") ?? "")?
+    not_closed(t)?
+    if mode == "auto" {
+        let _ = bp.json.remove(mut t, "review_mode")
+    } else {
+        bp.json.set(mut t, "review_mode", .Str(mode.to_owned()))
+    }
+    write_task(repo, t)?
+    let later = if bp.json.yes(bp.json.obj(t, "review"), "round") {
+        " (it has had a review already: later rounds follow up on it, whatever the mode)"
+    } else {
+        ""
+    }
+    bp.println("${bp.json.s(t, "id")}'s first review: $mode$later")
+    0
+}
+
+/// after, if the task tid can wait on those tasks: each exists, isn't tid itself,
+/// dropped or closed with its branch kept (it never merges), and none of them waits on tid already (a cycle).
+priv fn check_after(
+    repo: bp.repo.Repo,
+    tid: str,
+    move after: Vec<str>,
+) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    let tasks = by_id(repo)?
+    for d in after {
+        if d == tid { fail bp.said("$tid can't wait on itself") }
+        let .Some(found) = tasks.get_view_str(d) else {
+            fail bp.said("no task $d in ${bp.paths.home_path(repo.root)}: `bullpen ls --all` lists them")
+        }
+        let t = found.view_of()
+        if bp.json.s(t, "status") == "dropped" { fail bp.said("$d was dropped: $tid would wait on it forever") }
+        if bp.json.yes(t, "kept") {
+            fail bp.said("$d was closed with its branch kept, not merged: $tid would wait on it forever")
+        }
+        let seen: Set<str> = Set.new()
+        if dep_path(tasks, d, tid, mut seen) is .Some(path) {
+            fail bp.said("$d already waits on $tid (${std.text.join(path, " → ")}): that would be a cycle")
+        }
+    }
+    after
+}
+
+/// start_if_done for tid, whose change `add` or `after` saved already (repo None: read
+/// now): a failure is said on stderr, with how to start it, and the command still succeeds
+/// (a script that took the exit code for a failed `add` would add the task again).
+priv fn start_saved(tid: str, repo: Option<bp.repo.Repo>) -> Option<str> needs { bp.Sys } {
+    try {
+        let r = if repo is .Some(r) { r.clone() } else { bp.repo.Repo.new(bp.repo.repo_root()?)? }
+        cmd.start.queue.start_if_done(r, tid)?
+    } catch {
+        e => {
+            cmd.lines.eprintln("bullpen: $e")
+            cmd.lines.eprintln("$tid is saved: `bullpen start $tid` starts it")
+            .None
+        },
+    }
+}
+
+/// `after`, `model` and `review-mode` change only a task that isn't closed.
+priv fn not_closed(t: [bp.json.Field]) fails { bp.Fail } {
+    if bp.task.is_closed(bp.json.s(t, "status")) { fail bp.said(bp.task.is_status(t)) }
+}
+
+/// Write the task as it is: not a save, as its status didn't change.
+priv fn write_task(repo: bp.repo.Repo, t: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    try { bp.json.write_obj(repo.task_path(bp.json.s(t, "id")), t)? } catch { e => fail bp.io(e) }
+}
+
+/// The failure of a file that couldn't be read, as Python's OSError says it.
+pub fn unread(e: std.sys.IoError, path: str) -> bp.Fail {
+    let said = bp.io_text(e)
+    let from = said.rfind(" (os error ") ?? { return bp.said("[Errno 0] $said: '$path'") }
+    bp.said("[Errno ${said[from + " (os error ".len()..said.len() - 1]}] ${said[..from]}: '$path'")
+}
+
+/// Why bytes aren't UTF-8, as Rust's Utf8Error says it.
+priv fn not_utf8(bytes: [u8]) -> str {
+    let at: u64 = 0
+    while at < bytes.len() {
+        let b = bytes[at]
+        let more: u64 = if b < 0x80 {
+            0
+        } else if b >= 0xc2 && b <= 0xdf {
+            1
+        } else if b >= 0xe0 && b <= 0xef {
+            2
+        } else if b >= 0xf0 && b <= 0xf4 {
+            3
+        } else {
+            return "invalid utf-8 sequence of 1 bytes from index $at"
+        }
+        for i in 1..more + 1 {
+            if at + i >= bytes.len() { return "incomplete utf-8 byte sequence from index $at" }
+            let c = bytes[at + i]
+            let low: u8 = if i == 1 && b == 0xe0 { 0xa0 } else if i == 1 && b == 0xf0 { 0x90 } else { 0x80 }
+            let high: u8 = if i == 1 && b == 0xed { 0x9f } else if i == 1 && b == 0xf4 { 0x8f } else { 0xbf }
+            if c < low || c > high { return "invalid utf-8 sequence of $i bytes from index $at" }
+        }
+        at += more + 1
+    }
+    ""
+}

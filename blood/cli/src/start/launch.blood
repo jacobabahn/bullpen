@@ -403,12 +403,7 @@ priv fn make_worktree(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>) needs { bp.
 /// A file's text, as Path.read_text() reads it (universal newlines).
 priv fn read_text(path: str) -> str needs { bp.Sys } fails { bp.Fail } {
     let text = try { std.sys.Fs.read_text(path)? } catch {
-        std.sys.IoError { kind, path: at } => {
-            let said = bp.io_text(std.sys.IoError { kind, path: at })
-            let from = said.rfind(" (os error ") ?? { fail bp.said("[Errno 0] $said: '$path'") }
-            let n = said[from + " (os error ".len()..said.len() - 1]
-            fail bp.said("[Errno $n] ${said[..from]}: '$path'")
-        },
+        std.sys.IoError { kind, path: at } => fail cmd.start.unread(std.sys.IoError { kind, path: at }, path),
         std.Malformed { .. } => fail bp.said("[Errno 0] stream did not contain valid UTF-8: '$path'"),
     }
     text.replace("\r\n", "\n").replace("\r", "\n")
