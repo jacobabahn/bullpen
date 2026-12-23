@@ -54,7 +54,7 @@ pub fn resolve(p: str) -> str needs { bp.Sys } {
 }
 
 /// What path is with every link followed (`canonicalize`); None when nothing is there.
-priv fn real(path: str) -> Option<str> needs { bp.Sys } {
+pub fn real(path: str) -> Option<str> needs { bp.Sys } {
     if !bp.files.exists(path) { return .None }
     try { .Some(std.sys.Fs.resolve(path)?) } catch { std.sys.IoError { .. } => .None }
 }

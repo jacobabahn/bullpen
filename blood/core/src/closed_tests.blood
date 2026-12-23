@@ -1,0 +1,140 @@
+/// Tests of closed.blood.
+namespace bp.closed
+
+priv fn obj_of(text: str) -> Vec<bp.json.Field> {
+    match (try bp.json.parse(text)) {
+        .Ok(.Dict(o)) => o,
+        _ => bp.never("an object"),
+    }
+}
+
+priv fn repo_of(env: bp.testenv.Env, tasks: [str]) -> str needs { bp.Sys } fails { std.sys.IoError } {
+    let dir = "${env.state()}/repos/r"
+    std.sys.Fs.make_dir_all("$dir/tasks")?
+    for t in tasks { put(dir, t)? }
+    dir
+}
+
+priv fn put(dir: str, t: str) needs { bp.Sys } fails { std.sys.IoError } {
+    std.sys.write_text(file(dir, bp.json.s(obj_of(t), "id")), t)?
+}
+
+priv fn file(dir: str, id: str) -> str { "$dir/tasks/$id.json" }
+
+priv fn settle() needs { bp.Sys } { std.sys.Clock.sleep(std.time.millis(SETTLED * 1000 + 1100)) }
+
+/// The tasks, each as compact JSON.
+priv fn said(dir: str) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    let out: Vec<str> = []
+    for t in move tasks(dir) { out.push(bp.json.compact_obj((move t)?)) }
+    out
+}
+
+priv fn index_of(dir: str) -> str needs { bp.Sys } { (bp.files.read("$dir/$INDEX") ?? .None) ?? "" }
+
+priv fn lines_in(dir: str) -> u64 needs { bp.Sys } {
+    let text = index_of(dir)
+    bp.rs.lines(text).len()
+}
+
+test "a closed task is kept as its stub and an open one is whole" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let open = r#"{"id":"BP-1","title":"t","status":"working"}"#
+        let done = r#"{"title":"long","id":"BP-2","reverts":"BP-9","status":"done","summary":"tab\there\nline"}"#
+        let dir = repo_of(env, ["$open", "$done"])?
+        assert said(dir)? == ["$open", "$done"]
+        assert index_of(dir) == "" // too new to keep
+        settle()
+        assert said(dir)? == ["$open", "$done"]
+        let kept = index_of(dir)
+        assert lines_in(dir) == 2
+        assert kept.starts_with("$HEAD\nBP-2.json\t")
+        assert kept.ends_with("\t{\"id\":\"BP-2\",\"reverts\":\"BP-9\",\"status\":\"done\"}\n")
+        assert said(dir)? == ["$open", r#"{"id":"BP-2","reverts":"BP-9","status":"done"}"#]
+        assert index_of(dir) == kept
+    }
+}
+
+test "the stamp has the files size and both times to the nanosecond and its inode a link followed" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = repo_of(env, [r#"{"id":"BP-1","status":"done"}"#])?
+        std.sys.Fs.rename(file(dir, "BP-1"), "$dir/far.json")?
+        std.sys.Fs.symlink("$dir/far.json", file(dir, "BP-1"))?
+        settle()
+        let _ = said(dir)?
+        let ask = "import os,sys; s=os.stat(sys.argv[1]); m,c=divmod(s.st_mtime_ns,10**9),divmod(s.st_ctime_ns,10**9); "
+        ask.push("print(s.st_size, *m, *c, s.st_ino, sep='.', end='')")
+        let want = bp.proc.run(["python3", "-c", ask, "$dir/far.json"], true)?.stdout
+        let text = index_of(dir)
+        assert text.split("\t")[1] == want
+    }
+}
+
+test "a task changed by any hand is read again" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let all: Vec<str> = []
+        for n in 1..5 { all.push("{\"id\":\"BP-$n\",\"title\":\"t\",\"status\":\"done\"}") }
+        let dir = repo_of(env, all)?
+        settle()
+        let _ = said(dir)?
+        assert lines_in(dir) == 5
+        // as long as it was, with its time put back
+        let edited = r#"{"id":"BP-1","title":"t","status":"todo"}"#
+        let _ = bp.proc.run(["touch", "-r", file(dir, "BP-1"), "$dir/was"], true)?
+        put(dir, edited)?
+        let _ = bp.proc.run(["touch", "-r", "$dir/was", file(dir, "BP-1")], true)?
+        let replaced = r#"{"id":"BP-2","title":"t","status":"work"}"#
+        std.sys.write_text("$dir/new", replaced)?
+        std.sys.Fs.rename("$dir/new", file(dir, "BP-2"))?
+        std.sys.Fs.remove(file(dir, "BP-3"))?
+        assert said(dir)? == ["$edited", "$replaced", r#"{"id":"BP-4","status":"done"}"#]
+        assert lines_in(dir) == 2
+    }
+}
+
+test "an index that isnt ours is only ignored" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let done = r#"{"id":"BP-1","title":"t","status":"dropped"}"#
+        let dir = repo_of(env, ["$done"])?
+        settle()
+        let texts: Vec<str> = [
+            "", "bullpen closed tasks 0\nBP-1.json\t1\t{}", "\0\u{1}", "$HEAD\nBP-1.json", "$HEAD\nBP-1.json\tx\t[",
+            "$HEAD\nBP-2.json\tx\t{}\nBP-1.json\tx\t{}",
+        ]
+        for text in texts {
+            std.sys.write_text("$dir/$INDEX", text)?
+            assert said(dir)? == ["$done"]
+            assert lines_in(dir) == 2
+        }
+        let stamped = index_of(dir).replace(r#"{"id":"BP-1","status":"dropped"}"#, r#"{"id":"#)
+        assert stamped != index_of(dir)
+        std.sys.write_text("$dir/$INDEX", stamped)?
+        assert said(dir)? == ["$done"]
+        std.sys.Fs.remove("$dir/$INDEX")?
+        std.sys.Fs.make_dir_all("$dir/$INDEX")?
+        assert said(dir)? == ["$done"] // it can't be written
+    }
+}
+
+test "a file that doesnt parse is said each time" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = repo_of(env, [r#"{"id":"BP-1","status":"done"}"#])?
+        std.sys.write_text(file(dir, "BP-2"), "{\"id\"")?
+        settle()
+        for _ in 0..2 {
+            let got = tasks(dir)
+            assert got.len() == 2 && got[0] is .Ok(_)
+            assert got[1] is .Err(e) && std.text.show(e).contains("BP-2.json doesn't parse")
+        }
+    }
+}

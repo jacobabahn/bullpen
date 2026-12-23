@@ -36,9 +36,12 @@ pub fn task_base_ref(repo: bp.repo.Repo, t: [bp.json.Field]) -> str needs { bp.S
     let base = str_of(t, "base")
     if remote(repo, t)? && bp.json.yes(t, "worktree") {
         let on_origin = "origin/$base"
-        if bp.proc.git(bp.json.s(t, "worktree"), ["rev-parse", "-q", "--verify", on_origin.clone()], false)?.ok() {
-            return on_origin
+        let wt = bp.json.s(t, "worktree")
+        let there = match bp.git_files.has_branch_on("origin", base, wt) {
+            .Some(there) => there,
+            .None => bp.proc.git(wt, ["rev-parse", "-q", "--verify", on_origin.clone()], false)?.ok(),
         }
+        if there { return on_origin }
     }
     base
 }

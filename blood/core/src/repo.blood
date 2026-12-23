@@ -175,6 +175,13 @@ pub fn Repo.tasks(r: Repo) -> Vec<Vec<bp.json.Field>> needs { bp.Sys } fails { b
     out
 }
 
+pub fn Repo.open_tasks(r: Repo) -> Vec<Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } {
+    let out: Vec<Vec<bp.json.Field>> = []
+    for t in move bp.closed.tasks(r.dir) { out.push((move t)?) }
+    out.sort_by_key { t => bp.task.task_num(t) }
+    out
+}
+
 /// Write the task, stamped with when it was updated and, when its status changed (or it has no
 /// since), when it entered it; a new status drops its note, stuck and auto_wait. Returns the task
 /// as it was saved before ({} for a new one): what a save sets off (the run queue, a notification,
@@ -219,10 +226,14 @@ pub fn repo_root() -> str needs { bp.Sys } fails { bp.Fail } {
 
 /// repo_root, for the git repo around path.
 pub fn repo_root_of(path: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    if bp.git_files.common_dir(path) is .Some(common) { return root_of(common) }
     let p = bp.proc.run(["git", "-C", "$path", "rev-parse", "--path-format=absolute", "--git-common-dir"], false)?
     if !p.ok() { fail bp.said("not in a git repository") }
-    let common = bp.text.strip(p.stdout).to_owned()
-    if common.ends_with("/.git") { std.path.parent(common) ?? "/" } else { common }
+    root_of(bp.text.strip(p.stdout))
+}
+
+priv fn root_of(common: str) -> str {
+    if common.ends_with("/.git") { std.path.parent(common) ?? "/" } else { "$common" }
 }
 
 priv fn block_path(block: str) -> str needs { bp.Sys } { block_path_in(bp.paths.state(), block) }

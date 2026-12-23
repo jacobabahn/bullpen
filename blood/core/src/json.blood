@@ -657,14 +657,15 @@ pub fn read_obj(path: str) -> Option<Vec<Field>> needs { bp.Sys } fails { bp.Fai
 /// Write JSON: dumps and a newline, into a temporary file in the same folder (.tmp-*) that then
 /// replaces the old one.
 pub fn write(path: str, v: Value) needs { bp.Sys } fails { std.sys.IoError } {
-    write_text(path, dumps(v))?
+    replace(path, dumps(v))?
 }
 
 pub fn write_obj(path: str, o: [Field]) needs { bp.Sys } fails { std.sys.IoError } {
-    write_text(path, dumps_obj(o))?
+    replace(path, dumps_obj(o))?
 }
 
-priv fn write_text(path: str, move text: str) needs { bp.Sys } fails { std.sys.IoError } {
+/// Write text and a newline over the file at path, the same way.
+pub fn replace(path: str, move text: str) needs { bp.Sys } fails { std.sys.IoError } {
     let dir = std.path.parent(path) ?? "."
     std.sys.Fs.make_dir_all(dir)?
     // a name no other writer uses at the same time: the process, the clock and a count

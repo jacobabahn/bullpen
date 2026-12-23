@@ -288,9 +288,6 @@ pub fn stale_conflicts(repo: bp.repo.Repo, t: [bp.json.Field]) -> Option<Vec<str
 /// (left_in_review.blood). None when head is on top of base_ref, merges cleanly, or that
 /// can't be told.
 pub fn conflicts_with(dir: str, base_ref: str, head: str) -> Option<Vec<str>> needs { bp.Sys } fails { bp.Fail } {
-    if on_top(dir, base_ref, head)? {
-        return .None // on top of it (or the branch is gone, which merge-tree says below)
-    }
     let files = merge_conflicts(dir, base_ref, head)? ?? []
     if files.is_empty() { .None } else { .Some(files) }
 }

@@ -1,0 +1,97 @@
+/// Tests of git_files.blood.
+namespace bp.git_files
+
+priv fn asked(dir: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    let p = bp.proc.git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"], false)?
+    if p.ok() { .Some("${bp.rs.trim_end(p.stdout)}") } else { .None }
+}
+
+priv fn run(dir: str, args: [str]) needs { bp.Sys } fails { bp.Fail } {
+    let own: Vec<str> = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "protocol.file.allow=always"]
+    for a in args { own.push(a.clone()) }
+    let _ = bp.proc.git(dir, own, true)?
+}
+
+priv fn made(up: str, name: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let dir = "$up/$name"
+    bp.files.make_dirs("$dir/a/b")?
+    run(dir, ["init", "-q", "-b", "main"])?
+    run(dir, ["commit", "-q", "--allow-empty", "-m", "one"])?
+    dir
+}
+
+test "the common folder is gits" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let up = bp.paths.real(env.dir) ?? bp.never("the folder")
+        let r = made(up, "r")?
+        run(r, ["worktree", "add", "-q", "../wt", "-b", "side"])?
+        bp.files.make_dirs("$up/wt/in")?
+        std.sys.Fs.symlink("$r/a", "$up/link")?
+        let dirs: Vec<str> = [r.clone(), "$r/a/b", "$up/wt", "$up/wt/in", "$up/link"]
+        for dir in dirs {
+            let got = common_dir(dir)
+            assert got == .Some("$r/.git")
+            assert got == asked(dir)?
+        }
+    }
+}
+
+test "what isnt plain is gits to say" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let up = bp.paths.real(env.dir) ?? bp.never("the folder")
+        let r = made(up, "r")?
+        run(up, ["clone", "-q", "--bare", "r", "bare"])?
+        let sub = made(up, "sub")?
+        run(r, ["submodule", "add", "-q", sub.clone(), "kid"])?
+        bp.files.make_dirs("$up/linked")?
+        std.sys.Fs.symlink("$r/.git", "$up/linked/.git")?
+        bp.files.make_dirs("$up/empty/.git")?
+        for d in ["bare", "r/.git", "r/.git/refs", "r/kid", "linked", "empty", "gone", "."] {
+            assert common_dir("$up/$d") is .None
+        }
+        let steers: [str] = STEERS
+        for k in steers {
+            for v in ["$sub/.git", ""] {
+                bp.Env.put(k, .Some("$v"))
+                assert common_dir(r) is .None
+            }
+            bp.Env.put(k, .None)
+        }
+        assert common_dir(r) is .Some(_)
+    }
+}
+
+test "a branch on origin is there as git says" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let up = bp.paths.real(env.dir) ?? bp.never("the folder")
+        let r = made(up, "r")?
+        for b in ["feat/x", "loose", "packed", "v-gabcdef1"] { run(r, ["branch", "$b"])? }
+        run(up, ["clone", "-q", "r", "c"])?
+        let c = "$up/c"
+        run(c, ["pack-refs", "--all"])?
+        run(r, ["commit", "-q", "--allow-empty", "-m", "two"])?
+        run(r, ["branch", "-f", "loose"])?
+        run(r, ["branch", "later"])?
+        run(c, ["fetch", "-q"])?
+        run(c, ["worktree", "add", "-q", "../wt", "-b", "side"])?
+        let dirs: Vec<str> = [c.clone(), "$up/wt", r.clone()]
+        for dir in dirs {
+            for b in ["main", "feat/x", "loose", "packed", "later", "none", "feat", "HEAD"] {
+                let gits = bp.proc.git(dir, ["rev-parse", "-q", "--verify", "origin/$b"], false)?.ok()
+                let got = has_branch_on("origin", b, dir)
+                assert got == .Some(gits) || (b == "HEAD" && got is .None)
+            }
+        }
+        std.sys.write_text("$c/.git/refs/remotes/origin/later", "half")?
+        for b in ["later", "v-gabcdef1", "a b", "x@{1}", "../main", "x..y", "x.lock", ""] {
+            assert has_branch_on("origin", b, c) is .None
+        }
+        assert has_branch_on("origin", "main", "$up/gone") is .None
+    }
+}

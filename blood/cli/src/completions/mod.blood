@@ -191,7 +191,7 @@ priv fn open_ids(repo: str) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
         cmd.go.repo_or_here(repo, "")?
     }
     let open: Vec<str> = []
-    for t in r.tasks()? {
+    for t in r.open_tasks()? {
         if !bp.task.is_closed(bp.json.s(t, "status")) {
             let id = bp.json.s(t, "id")
             let title = one_line(bp.json.s(t, "title"))

@@ -151,6 +151,7 @@ pub struct Reader {
     priv files: Map<str, Seen> = Map.new()
     /// The files the snapshot being read used: the others are forgotten after it.
     priv used: Set<str> = Set.new()
+    priv open_only: bool = false
 }
 
 pub fn Reader.new() -> Reader {
@@ -199,6 +200,16 @@ priv fn Reader.forget_unused(mut r: Reader) {
 priv fn Reader.tasks(mut r: Reader, dir: str) -> (Vec<Vec<bp.json.Field>>, Vec<str>) needs { bp.Sys } {
     let all: Vec<Vec<bp.json.Field>> = []
     let broken: Vec<str> = []
+    if r.open_only {
+        for t in move bp.closed.tasks(dir) {
+            match move t {
+                .Ok(t) => all.push(t),
+                .Err(e) => broken.push(std.text.show(e)),
+            }
+        }
+        all.sort_by_key { t => bp.task.task_num(t) }
+        return (all, broken)
+    }
     for p in bp.config.task_files(dir) {
         match r.obj(p) {
             .Ok(.Some(t)) => all.push(t),
@@ -293,6 +304,11 @@ pub fn Reader.obj(mut r: Reader, path: str) -> Result<Option<Vec<bp.json.Field>>
 
 pub fn read() -> Fleet needs { bp.Sys } fails { bp.Fail } {
     let r = Reader.new()
+    r.read(bp.paths.state())?
+}
+
+pub fn read_open() -> Fleet needs { bp.Sys } fails { bp.Fail } {
+    let r = Reader { open_only: true }
     r.read(bp.paths.state())?
 }
 

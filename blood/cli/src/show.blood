@@ -41,7 +41,7 @@ pub fn cmd_ls(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
     let all = a.flag("--all")
     if a.flag("--all-repos") { return ls_repos(all, a.flag("--json"))? }
     let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
-    let tasks = repo.tasks()? // read once: reading them is most of ls's own time
+    let tasks = if all { repo.tasks()? } else { repo.open_tasks()? }
     if a.flag("--json") {
         print_all([bp.json.dumps(tasks_json(bp.task.listed(move tasks, all)))])?
         return 0
@@ -110,7 +110,7 @@ priv fn fits(
 /// `ls --all-repos`: the open tasks of every repository bullpen knows, by repository.
 /// One with nothing open, or whose checkout is gone, is left out.
 priv fn ls_repos(all: bool, as_json: bool) -> u8 needs { bp.Sys } fails { bp.Fail } {
-    let fleet = bp.fleet.read()?
+    let fleet = if all { bp.fleet.read()? } else { bp.fleet.read_open()? }
     let json: Vec<bp.json.Value> = []
     let out: Vec<str> = []
     let cols = cmd.task_line.term_width()
@@ -206,7 +206,7 @@ pub fn cmd_show(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
         print_all([bp.json.dumps_obj(t)])?
         return 0
     }
-    let all = repo.tasks()?
+    let all = repo.open_tasks()?
     let every = bp.words.every(all)
     let detail = bp.words.board_detail(repo.cfg, t, every, .None)?
     let cols = cmd.task_line.term_width()

@@ -1,0 +1,130 @@
+/// Two of git's answers read from its files, as a run of git costs a command more than all the
+/// rest it does: which repository a folder is in (`common_dir`), and whether a branch is on
+/// origin (`has_branch_on`). Only the plain cases are answered. None means ask git: what it says
+/// about the rest (GIT_DIR and its like set, a submodule, a bare repository, a folder of someone
+/// else's, another filesystem, a symlinked .git, refs kept as reftable, a broken ref) is its own,
+/// and so is every error.
+namespace bp.git_files
+
+const STEERS: [str; 6] = [
+    "GIT_DIR",
+    "GIT_COMMON_DIR",
+    "GIT_WORK_TREE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_CEILING_DIRECTORIES",
+    "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+]
+
+pub fn common_dir(path: str) -> Option<str> needs { bp.Sys } {
+    let me = std.os.current_euid()?
+    if me == 0 { return .None }
+    let steers: [str] = STEERS
+    for k in steers { if bp.Env.is_set(k) { return .None } }
+    let dir = bp.paths.real(path)?
+    let dev = std.sys.stat_dev(followed(dir)?)
+    loop {
+        if std.sys.stat_dev(followed(dir)?) != dev { return .None }
+        let git = under(dir, ".git")
+        if itself(git) is .Some(st) {
+            if std.sys.stat_uid(st) != me || !is_mine(dir, me) { return .None }
+            return match std.sys.stat_mode(st) & S_IFMT {
+                S_IFDIR => if is_git_dir(git) { .Some(git) } else { .None },
+                S_IFREG => linked(dir, git, me),
+                _ => .None,
+            }
+        }
+        if bp.files.exists(under(dir, "HEAD")) || dir == "/" { return .None }
+        dir = std.path.parent(dir) ?? "/"
+    }
+}
+
+/// A worktree's: its .git is a file that names its own folder in the repository's.
+priv fn linked(dir: str, git: str, me: u32) -> Option<str> needs { bp.Sys } {
+    let text = text_of(git)?
+    if !text.starts_with("gitdir: ") { return .None }
+    let own = under(dir, line(text["gitdir: ".len()..]))
+    let up = text_of(under(own, "commondir"))?
+    let common = bp.paths.real(under(own, line(up)))?
+    let whole = bp.files.exists(under(own, "HEAD")) && is_git_dir(common) && is_mine(own, me) && is_mine(common, me)
+    if whole { .Some(common) } else { .None }
+}
+
+const S_IFMT: u16 = 0xf000
+const S_IFDIR: u16 = 0x4000
+const S_IFREG: u16 = 0x8000
+
+/// `Path::join`: an absolute name is itself.
+priv fn under(dir: str, name: str) -> str {
+    if name.starts_with("/") { return "$name" }
+    if dir.ends_with("/") { "$dir$name" } else { "$dir/$name" }
+}
+
+/// What's at path, a link followed, and what path itself is.
+priv fn followed(path: str) -> Option<std.sys.CStat> needs { bp.Sys } { (try std.os.stat_bytes(path)).ok() }
+priv fn itself(path: str) -> Option<std.sys.CStat> needs { bp.Sys } { (try std.os.lstat_bytes(path)).ok() }
+
+priv fn is_mine(path: str, me: u32) -> bool needs { bp.Sys } {
+    itself(path) is .Some(st) && std.sys.stat_uid(st) == me
+}
+
+/// The file's text; None when it's missing or can't be read.
+priv fn text_of(path: str) -> Option<str> needs { bp.Sys } { bp.files.read(path) ?? .None }
+
+/// The text without the newlines that end it.
+priv fn line(text: str) -> view str from { text } {
+    let n = text.len()
+    while n > 0 && (text.byte(n - 1) == '\n' || text.byte(n - 1) == '\r') { n -= 1 }
+    text[..n]
+}
+
+priv fn is_git_dir(dir: str) -> bool needs { bp.Sys } {
+    bp.files.exists(under(dir, "HEAD")) && bp.files.is_dir(under(dir, "objects")) && bp.files.is_dir(under(dir, "refs"))
+}
+
+pub fn has_branch_on(remote: str, branch: str, dir: str) -> Option<bool> needs { bp.Sys } {
+    let name = "$remote/$branch"
+    if !plain(name) { return .None }
+    let common = common_dir(dir)?
+    if bp.files.exists("$common/reftable") { return .None }
+    let packed = (bp.files.read("$common/packed-refs") ?? { return .None }) ?? ""
+    let refs: Vec<str> = [
+        "$name", "refs/$name", "refs/tags/$name", "refs/heads/$name", "refs/remotes/$name", "refs/remotes/$name/HEAD",
+    ]
+    for r in refs {
+        if text_of("$common/$r") is .Some(text) {
+            let sha = bp.rs.trim_end(text)
+            return if (sha.len() == 40 || sha.len() == 64) && is_hex(sha) { .Some(true) } else { .None }
+        }
+        if packed.contains(" $r\n") { return .Some(true) }
+    }
+    .Some(false)
+}
+
+priv fn is_hex(s: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !(std.text.is_ascii_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { return false }
+    }
+    true
+}
+
+priv fn plain(name: str) -> bool {
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let known = std.text.is_ascii_digit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.'
+            || c == '_' || c == '-' || c == '/'
+        if !known { return false }
+    }
+    if name.starts_with("-") || name.contains("..") { return false }
+    for p in name.split("/") {
+        if p.is_empty() || p.starts_with(".") || p.ends_with(".") || p.ends_with(".lock") { return false }
+    }
+    !described(name)
+}
+
+/// Does it end as `git describe` names a commit ("v1-2-gabcdef1")?
+priv fn described(name: str) -> bool {
+    let after: Option<u64> = .None
+    for i in 1..name.len() { if name.byte(i - 1) == '-' && name.byte(i) == 'g' { after = .Some(i + 1) } }
+    after is .Some(at) && name.len() - at >= 4 && is_hex(name[at..])
+}

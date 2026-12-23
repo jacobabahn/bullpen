@@ -10,7 +10,7 @@ const REPOS: [cmd.args.Arg; 1] = [cmd.args.flag(
 
 pub fn cmd_repos(argv: Vec<str>) -> u8 needs { bp.Threads } fails { bp.Fail } {
     let a = cmd.args.Args.parse("repos", argv, REPOS)?
-    let fleet = bp.fleet.read()?
+    let fleet = bp.fleet.read_open()?
     fleet.ask_alive { p => cmd.rex.alive(p.session, p.block) ?? false }
     fleet.ask_waits { p => waits(p.session, p.block) }
     if a.flag("--json") {
