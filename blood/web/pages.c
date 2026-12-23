@@ -1,6 +1,18 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+
+/* A reply is copied into a buffer of its own, and a big snapshot's (128 KiB and up) was mapped and
+   given back to the system for each request: keep up to 1 MiB for the next one. One arena, as
+   Blood's own allocator has all the small blocks, so threads rarely meet here. */
+__attribute__((constructor)) static void keep_buffers(void) {
+    mallopt(M_MMAP_THRESHOLD, 1 << 20);
+    mallopt(M_TRIM_THRESHOLD, 1 << 20);
+    mallopt(M_ARENA_MAX, 1);
+}
+#endif
 
 static const uint8_t f0[] = {
 #embed "../../web/src/page/index.html"
