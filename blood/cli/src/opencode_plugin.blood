@@ -12,4 +12,72 @@ namespace cmd.opencode_plugin
 
 pub const FILE: str = ".opencode/plugins/bullpen.js"
 
-pub fn text(hooks: [bp.json.Field]) -> str { bp.todo("opencode_plugin.text") }
+priv const HOOKS: str = "const HOOKS = "
+pub const MARK: str = "# bullpen's plugin for OpenCode; goes when its hooks do"
+
+pub fn entry(command: str) -> bp.json.Value needs { bp.Sys } {
+    let argv: Vec<str> = [bp.paths.self_bin(), cmd.acp.agy_turn.COMMAND.clone()]
+    let turn = cmd.rex.with_state(argv)
+    let joined = bp.text.shell_join(turn)
+    .Dict([
+        bp.json.Field { key: "idle", value: .Str(command.clone()) },
+        bp.json.Field { key: "turn", value: .Str("$joined >/dev/null 2>&1") },
+    ])
+}
+
+pub fn text(hooks: [bp.json.Field]) -> str {
+    let json = bp.json.compact_obj(hooks)
+    let at = TEMPLATE.find("__HOOKS__") ?? { return TEMPLATE.clone() }
+    let out: str = TEMPLATE[..at].clone()
+    out.push(json)
+    out.push(TEMPLATE[at + "__HOOKS__".len()..].clone())
+    out
+}
+
+pub fn read(path: str, name: str) -> Option<Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } {
+    let raw = try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None,
+        e => fail bp.said("$name can't be read (${bp.io_text(e)})"),
+    }
+    let text = try { std.text.from_utf8(raw)? } catch {
+        std.Malformed { .. } => fail bp.said("$name can't be read (stream did not contain valid UTF-8)"),
+    }
+    let line: str = ""
+    let found = false
+    for l in bp.rs.lines(text) {
+        if l.starts_with(HOOKS) {
+            let rest: view str = l[HOOKS.len()..]
+            let trimmed: view str = bp.rs.trim_end(rest)
+            let n = trimmed.len()
+            while n > 0 && trimmed.byte(n - 1) == ';' { n -= 1 }
+            let tail: view str = trimmed[..n]
+            line = tail.to_owned()
+            found = true
+            break
+        }
+    }
+    if !found { fail bp.said("$name isn't bullpen's plugin") }
+    read_named_text(line, name)?
+}
+
+priv fn read_named_text(json: str, name: str) -> Option<Vec<bp.json.Field>> fails { bp.Fail } {
+    let bytes = std.bytes.of_str(json)
+    let v = try { bp.json.parse(bytes)? } catch {
+        _ => fail bp.said("$name's hooks don't parse"),
+    }
+    match v {
+        .Dict(o) => .Some(o),
+        _ => fail bp.said("$name's hooks don't parse"),
+    }
+}
+
+pub fn write(path: str, hooks: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    let dir = std.path.parent(path) ?? ""
+    if !dir.is_empty() {
+        try { std.sys.Fs.make_dir_all(dir)? } catch { e => fail bp.io(e) }
+    }
+    let tmp = std.path.with_extension(path, "js.tmp") ?? "$path.tmp"
+    let content = text(hooks)
+    try { std.sys.Fs.write(tmp, std.bytes.of_str(content))? } catch { e => fail bp.io(e) }
+    try { std.sys.Fs.rename(tmp, path)? } catch { e => fail bp.io(e) }
+}

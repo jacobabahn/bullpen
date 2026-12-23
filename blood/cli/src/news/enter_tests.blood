@@ -1,0 +1,23 @@
+/// A line of news waiting on its Enter: its mark, and when a box holds just it.
+namespace cmd.news.enter
+
+test "a marked line is read back and an unmarked one isnt waiting" {
+    let line = "bullpen · BP-3 is ready${cmd.news.LINE_BREAK}  with more"
+    assert unentered(mark(line)) == .Some(line.clone())
+    assert unentered(line) is .None
+    let outbox = "${mark(line)}\nnext\n"
+    assert bp.text.splitlines(outbox).len() == 2
+}
+
+test "a box holds a line however it wraps it and with nothing more" {
+    let line = "bullpen · BP-3 is ready: Fix login redirect (2 commits)"
+    assert box_holds_just(line, line)
+    assert box_holds_just("bullpen · BP-3 is ready: Fix login\nredirect (2 commits)", line)
+    assert box_holds_just("bullpen · BP-3 is ready: Fix login redi\nrect (2 commits)", line)
+    let two = "bullpen · BP-3 changed its guide${cmd.news.LINE_BREAK}  + a line"
+    assert box_holds_just("bullpen · BP-3 changed its guide\n+ a line", two)
+    assert !box_holds_just("$line and mine", line)
+    assert !box_holds_just("bullpen · BP-3 is ready", line)
+    assert !box_holds_just("", line)
+    assert !box_holds_just("", " ")
+}

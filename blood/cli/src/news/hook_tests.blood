@@ -1,0 +1,189 @@
+namespace cmd.news.hook
+
+const CMD: str = "/b/bin/bullpen news --wake"
+
+priv fn obj(v: bp.json.Value) -> Vec<bp.json.Field> fails { NotFound } {
+    match v {
+        .Dict(o) => o.clone(),
+        _ => fail NotFound {},
+    }
+}
+
+priv fn settings(text: str) -> Vec<bp.json.Field> fails { bp.json.Bad, NotFound } {
+    let v = bp.json.parse(std.bytes.of_str(text))?
+    obj(v)?
+}
+
+priv fn handler_command(v: bp.json.Value) -> str fails { NotFound } {
+    let .Dict(g) = v else { fail NotFound {} }
+    let hs = bp.json.list(g, "hooks") ?? { fail NotFound {} }
+    let .Dict(h) = hs[0] else { fail NotFound {} }
+    bp.json.s(h, "command").to_owned()
+}
+
+test "put writes both entries into empty settings" {
+    let st: Vec<bp.json.Field> = []
+    assert put(mut st, CMD)?
+    let entry_group: bp.json.Value = .Dict([bp.json.of("hooks", .List([handler(CMD)]))])
+    let want: bp.json.Value = .Dict([bp.json.of("hooks", .Dict([
+        bp.json.of("Stop", .List([entry_group.clone()])),
+        bp.json.of("StopFailure", .List([entry_group.clone()])),
+    ]))])
+    let got: bp.json.Value = .Dict(st.clone())
+    assert got == want
+    assert !put(mut st, CMD)?
+    assert current(st, CMD)
+    let want_found: Vec<(str, str)> = [("Stop", CMD), ("StopFailure", CMD)]
+    assert found(st) == want_found
+}
+
+test "put leaves everything else where it is" {
+    let theirs: bp.json.Value = .Dict([
+        bp.json.of("matcher", .Str("")),
+        bp.json.of("hooks", .List([.Dict([
+            bp.json.of("type", .Str("command")),
+            bp.json.of("command", .Str("say done")),
+        ])])),
+    ])
+    let pre_group: bp.json.Value = .Dict([
+        bp.json.of("matcher", .Str("Bash")),
+        bp.json.of("hooks", .List([])),
+    ])
+    let st: Vec<bp.json.Field> = [
+        bp.json.of("zeta", .Int(1)),
+        bp.json.of("permissions", .Dict([bp.json.of("allow", .List([.Str("Bash(ls:*)")]))])),
+        bp.json.of("hooks", .Dict([
+            bp.json.of("PreToolUse", .List([pre_group.clone()])),
+            bp.json.of("Stop", .List([theirs.clone()])),
+        ])),
+        bp.json.of("alpha", .Str("é")),
+    ]
+    assert put(mut st, CMD)?
+    let keys: Vec<str> = []
+    for i in 0..st.len() { keys.push(st[i].key.clone()) }
+    assert keys == ["zeta", "permissions", "hooks", "alpha"]
+    let hooks = bp.json.obj(st, "hooks")
+    let hook_keys: Vec<str> = []
+    for i in 0..hooks.len() { hook_keys.push(hooks[i].key.clone()) }
+    assert hook_keys == ["PreToolUse", "Stop", "StopFailure"]
+    let stop = bp.json.list(hooks, "Stop") ?? { fail NotFound {} }
+    assert stop[0] == theirs
+    assert handler_command(stop[1])? == CMD
+    let pre = bp.json.list(hooks, "PreToolUse") ?? { fail NotFound {} }
+    assert pre[0] == pre_group
+}
+
+test "put brings an old path up to date in place and drops doubles" {
+    let old = "env BULLPEN_STATE=/s /old/bin/bullpen news --wake"
+    let old_handler: bp.json.Value = .Dict([
+        bp.json.of("type", .Str("command")),
+        bp.json.of("command", .Str(old.clone())),
+        bp.json.of("asyncRewake", .Bool(true)),
+        bp.json.of("timeout", .Int(60)),
+    ])
+    let say: bp.json.Value = .Dict([
+        bp.json.of("type", .Str("command")),
+        bp.json.of("command", .Str("say done")),
+    ])
+    let plain: bp.json.Value = .Dict([
+        bp.json.of("type", .Str("command")),
+        bp.json.of("command", .Str(CMD)),
+    ])
+    let st: Vec<bp.json.Field> = [
+        bp.json.of("hooks", .Dict([bp.json.of("Stop", .List([
+            .Dict([bp.json.of("hooks", .List([old_handler, say]))]),
+            .Dict([bp.json.of("hooks", .List([plain]))]),
+        ]))])),
+    ]
+    assert !current(st, CMD)
+    assert put(mut st, CMD)?
+    let hooks = bp.json.obj(st, "hooks")
+    let stop = bp.json.list(hooks, "Stop") ?? { fail NotFound {} }
+    assert stop.len() == 1
+    let .Dict(g0) = stop[0] else { fail NotFound {} }
+    let hs = bp.json.list(g0, "hooks") ?? { fail NotFound {} }
+    assert hs[0] == handler(CMD)
+    let .Dict(h1) = hs[1] else { fail NotFound {} }
+    assert bp.json.s(h1, "command") == "say done"
+    assert current(st, CMD)
+}
+
+test "take removes only bullpens and the lists it emptied" {
+    let x: bp.json.Value = .Dict([
+        bp.json.of("type", .Str("command")),
+        bp.json.of("command", .Str("x")),
+    ])
+    let st: Vec<bp.json.Field> = [
+        bp.json.of("model", .Str("opus")),
+        bp.json.of("hooks", .Dict([bp.json.of("Stop", .List([
+            .Dict([bp.json.of("hooks", .List([x]))]),
+        ]))])),
+    ]
+    let before = st.clone()
+    let _ = put(mut st, CMD)?
+    assert take(mut st)?
+    assert st == before
+    assert !take(mut st)?
+
+    let only: Vec<bp.json.Field> = []
+    let _ = put(mut only, CMD)?
+    assert take(mut only)?
+    assert only.is_empty()
+
+    let mentions: bp.json.Value = .Dict([
+        bp.json.of("type", .Str("command")),
+        bp.json.of("command", .Str("bullpen news --wake --timeout 3600")),
+    ])
+    let more: bp.json.Value = .Dict([
+        bp.json.of("type", .Str("command")),
+        bp.json.of("command", .Str("echo news --wake; true")),
+    ])
+    let other: Vec<bp.json.Field> = [
+        bp.json.of("hooks", .Dict([bp.json.of("Stop", .List([
+            .Dict([bp.json.of("hooks", .List([mentions, more]))]),
+        ]))])),
+    ]
+    assert !take(mut other)?
+    assert found(other).is_empty()
+}
+
+test "settings of another shape are refused not rewritten" {
+    let bads: Vec<str> = ["{\"hooks\": []}", "{\"hooks\": {\"Stop\": {}}}"]
+    for bt in bads {
+        let bad = bp.json.parse(std.bytes.of_str(bt))?
+        let st = obj(bad.clone())?
+        assert (try put(mut st, CMD)) is .Err(_)
+        assert (try take(mut st)) is .Err(_)
+        let got: bp.json.Value = .Dict(st)
+        assert got == bad
+    }
+    let st = settings("{\"hooks\": {\"Stop\": [\"what\", {\"hooks\": \"?\"}]}}")?
+    assert put(mut st, CMD)?
+    let hooks = bp.json.obj(st, "hooks")
+    let stop = bp.json.list(hooks, "Stop") ?? { fail NotFound {} }
+    assert stop.len() == 3
+}
+
+test "pretty is serde_json's" {
+    let v: bp.json.Value = .Dict([
+        bp.json.of("b", .List([.Int(1), .Dict([]), .List([])])),
+        bp.json.of("a", .Dict([bp.json.of("é", .Str("é😀\n\""))])),
+        bp.json.of("empty", .Dict([])),
+        bp.json.of("list", .List([])),
+    ])
+    let want_pretty = "{\n  \"b\": [\n    1,\n    {},\n    []\n  ],\n  \"a\": {\n"
+        .concat("    \"é\": \"é😀\\n\\\"\"\n  },\n  \"empty\": {},\n  \"list\": []\n}")
+    assert pretty(v) == want_pretty
+    let o: Vec<bp.json.Field> = [
+        bp.json.of("n", .Int(1)),
+        bp.json.of("obj", .Dict([])),
+        bp.json.of("arr", .List([])),
+    ]
+    assert pretty_obj(o) == "{\n  \"n\": 1,\n  \"obj\": {},\n  \"arr\": []\n}"
+    let empty_list: bp.json.Value = .List([])
+    assert pretty(empty_list) == "[]"
+    let empty_obj: bp.json.Value = .Dict([])
+    assert pretty(empty_obj) == "{}"
+    let empty_fields: Vec<bp.json.Field> = []
+    assert pretty_obj(empty_fields) == "{}"
+}
