@@ -1,0 +1,25 @@
+namespace bp.files
+
+test "a file is made, added to, read in part and removed" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let p = "${env.dir}/a.txt"
+        assert read(p)? is .None && size(p) is .None && !exists(p)
+        remove(p)?
+        append(p, "one\n")?
+        append(p, "two\n")?
+        touch(p)?
+        assert read(p)? == .Some("one\ntwo\n")
+        assert size(p) == .Some(8) && exists(p) && !is_dir(p) && is_dir(env.dir)
+        assert read_part(p, 4, 100)?.to_str()? == "two\n"
+        assert read_part(p, 1, 3)?.to_str()? == "ne"
+        assert read_part(p, 9, 100)?.len() == 0
+        rename(p, "${env.dir}/b.txt")?
+        write(p, "x")?
+        assert read(p)? == .Some("x")
+        std.sys.Fs.write(p, [255])?
+        assert (try read(p)) is .Err(.Said { msg }) && msg == "stream did not contain valid UTF-8"
+        assert (try append(env.dir, "x")) is .Err(.Said { msg }) && msg == "Is a directory (os error 21)"
+    }
+}

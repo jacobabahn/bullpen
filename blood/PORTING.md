@@ -50,6 +50,7 @@ it says why. Add no others. No file reaches 1000 lines; lines are at most 120 ch
 | `v.as_str()`, `as_i64`, `as_array`, `v["k"]`, `json!(o.get(k))`, `o.extend(m)` | `bp.json.as_str(v)`, `as_i64`, `as_list`, `in_(v, "k")`, `cloned(o, k)`, `extend(mut o, move m)`; `opt` for `json!(option)` |
 | `Res<T>`, `fail(format!(…))` | `-> T needs { bp.Sys } fails { bp.Fail }`, `fail bp.said("…")`; an io error is `bp.io(e)` |
 | `println!`, `print!`; `writeln!(out, …).is_ok()` | `bp.println`, `bp.print`; `bp.wrote` (`blood/core/src/out.blood`) |
+| `fs::read_to_string`, `write`, `create_dir_all`, `remove_file`, `rename` with `?`; `path.exists()`, `.is_dir()`; an open to append | `bp.files` (`blood/core/src/files.blood`). `std.sys.Fs.stat` and `.exists` don't follow a link, Rust's do |
 | `std::process::exit(n)` deep in a command | `fail bp.Fail.Exit { code: n }` |
 | anything outside the program (files, env, clock, programs, terminal) | `needs { bp.Sys }`, and nothing finer. A pure function has no `needs` |
 | `std::env::var("X")`, `set_var` | `bp.Env.var("X")`, `bp.Env.put("X", .Some(v))` (never `std.sys.Env`: it can't cross to a thread). A child gets it by `bp.child_env()`; `bp.proc` does that itself |
