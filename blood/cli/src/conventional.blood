@@ -3,15 +3,105 @@
 /// at its start (`rule`). Off (`commits` none), both do nothing.
 namespace cmd.conventional
 
+/// The types a commit's first line can start with.
+priv const TYPES: str = "feat, fix, docs, test, refactor, perf, chore, build, ci, style, revert"
+
 /// Is the rule on in this repository?
-pub fn on(repo: bp.repo.Repo) -> bool { bp.todo("conventional.on") }
+pub fn on(repo: bp.repo.Repo) -> bool {
+    bp.json.s(repo.cfg, "commits") == "conventional"
+}
 
 /// `ready`'s refusal of a branch with a commit of its own that doesn't fit: one of its
 /// first-parent line above its base, so not what a merge brought in.
 pub fn refuse(repo: bp.repo.Repo, t: [bp.json.Field], base_ref: str) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("conventional.refuse")
+    if !on(repo) { return }
+    let log = bp.proc.git(
+        bp.json.s(t, "worktree"),
+        [
+            "log",
+            "-z",
+            "--reverse",
+            "--first-parent",
+            "--no-show-signature",
+            "--format=%h %p%n%B",
+            "$base_ref..HEAD",
+        ],
+        true,
+    )?.stdout
+    let bad = misfits(log)
+    if bad.is_empty() { return }
+    let msg = "these commits' first lines aren't conventional:\n${std.text.join(bad, "\n")}\nThe form is "
+    msg.push("`type(scope)!: summary`, the (scope) and the ! optional, the type one of $TYPES. ")
+    msg.push("Reword them however suits, then run ready again.")
+    fail bp.said(msg)
 }
 
 /// The rule as a worker (and its reviewer) is told it, with the repository's rules; None
 /// while it's off.
-pub fn rule(repo: bp.repo.Repo) -> Option<str> { bp.todo("conventional.rule") }
+pub fn rule(repo: bp.repo.Repo) -> Option<str> {
+    if !on(repo) { return .None }
+    let text: str = "- Every commit's first line is `type(scope)!: summary`, the (scope) and the ! optional, "
+    text.push("the type one of ")
+    text.push(TYPES)
+    text.push(". `ready` refuses any other, `Revert \"...\"` (write `revert: ...`), `fixup!` and `squash!` too; ")
+    text.push("a merge's `Merge ...` is fine.")
+    .Some(text)
+}
+
+/// Does a commit's first line keep the rule? Git's own `Merge ...` does on a merge, which
+/// is no change of its own. Its `Revert "..."` doesn't (`revert: ` says it), and nor do
+/// `fixup!` and `squash!`, which accept would land as they are.
+priv fn fits(line: str, merge: bool) -> bool {
+    if merge && line.starts_with("Merge ") {
+        return true
+    }
+    let colon = line.find(": ") ?? { return false }
+    let before: view str = line[..colon]
+    let summary: view str = line[colon + 2..]
+    let stem: view str = if before.ends_with("!") { before[..before.len() - 1] } else { before }
+    let open = stem.find("(") ?? stem.len()
+    let kind: view str = if open == stem.len() { stem } else { stem[..open] }
+    let scope: view str = if open == stem.len() {
+        "any"
+    } else {
+        let rest: view str = stem[open + 1..]
+        if rest.ends_with(")") { rest[..rest.len() - 1] } else { "" }
+    }
+    known_type(kind)
+        && !bp.text.strip(scope).is_empty()
+        && !scope.contains("(") && !scope.contains(")")
+        && !bp.text.strip(summary).is_empty()
+}
+
+/// The commits that don't fit, as "  hash line", in the output of git log's
+/// `-z --format=%h %p%n%B`.
+priv fn misfits(log: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts = std.text.split_views(log, "\0")
+    for c in parts {
+        if c.is_empty() { continue }
+        let nl = c.find("\n") ?? c.len()
+        let top: view str = c[..nl]
+        let message: view str = if nl < c.len() { c[nl + 1..] } else { "" }
+        let sp = top.find(" ") ?? top.len()
+        let hash: view str = top[..sp]
+        let parents: view str = if sp < top.len() { top[sp + 1..] } else { "" }
+        let line_end = message.find("\n") ?? message.len()
+        let line: view str = message[..line_end]
+        if !fits(line, parents.contains(" ")) {
+            out.push("  $hash $line")
+        }
+    }
+    out
+}
+
+priv fn known_type(kind: str) -> bool {
+    let i: u64 = 0
+    while i <= TYPES.len() {
+        let end = TYPES.find_from(", ", i) ?? TYPES.len()
+        if TYPES[i..end] == kind { return true }
+        if end == TYPES.len() { return false }
+        i = end + 2
+    }
+    false
+}

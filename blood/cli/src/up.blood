@@ -20,7 +20,7 @@ pub fn first_message(root: str, me: str, follow: str) -> str needs { bp.Sys } { 
 
 pub fn launch(
     repo: bp.repo.Repo,
-    asked: cmd.asked.Asked,
+    mut asked: cmd.asked.Asked,
     agent: [str],
     prompt: str,
     label: str,
@@ -29,7 +29,7 @@ pub fn launch(
 }
 
 /// Coordinator cid has the guide as it is now.
-pub fn given_guide(mut repo: bp.repo.Repo, asked: cmd.asked.Asked, cid: str) needs { bp.Sys } fails { bp.Fail } {
+pub fn given_guide(mut repo: bp.repo.Repo, mut asked: cmd.asked.Asked, cid: str) needs { bp.Sys } fails { bp.Fail } {
     bp.todo("up.given_guide")
 }
 

@@ -12,12 +12,28 @@ namespace cmd.check
 /// "permission" for "Needs you (permission): ...", else the why in a few words.
 pub fn needs_label(why: Option<bp.json.Value>) -> str { bp.todo("check.needs_label") }
 
+/// Minutes an agent has been idle with a background shell running, once that's past
+/// limit (minutes): a server or a watch it left running, not a test run. Else None.
+pub fn shell_minutes(a: cmd.host.State, limit: f64) -> Option<i64> { bp.todo("check.shell_minutes") }
+
 /// A task whose status disagrees with its agent: what to say, and the event the watcher missed
 /// ("gone", "shell", or the agent's state).
 @derive(Eq)
 pub struct Drift {
     pub line: str
     pub fix: str
+}
+
+/// (line, fix) when the worker's task status disagrees with what it does, else None. fix
+/// is the event the watcher missed: "gone", "shell" (idle for long with a shell running),
+/// or the agent's state.
+pub fn worker_drift(t: [bp.json.Field], a: cmd.host.State, limit: f64) -> Option<Drift> {
+    bp.todo("check.worker_drift")
+}
+
+/// The same for a task waiting on its reviewer.
+pub fn reviewer_drift(t: [bp.json.Field], a: cmd.host.State, limit: f64) -> Option<Drift> {
+    bp.todo("check.reviewer_drift")
 }
 
 /// `check`: compare each task's status with what its agent is doing now; --fix catches

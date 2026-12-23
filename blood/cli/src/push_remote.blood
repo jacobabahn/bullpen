@@ -18,6 +18,12 @@ pub fn cmd_push(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.to
 
 pub fn push_reason(out: str, remote: str, base: str) -> str { bp.todo("push_remote.push_reason") }
 
+/// `up`: push the base branch when it has commits the push remote didn't get (after an
+/// offline spell, say), as far as this checkout last saw it. Says what it started.
+pub fn catch_up_push(repo: bp.repo.Repo, mut asked: cmd.asked.Asked) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("push_remote.catch_up_push")
+}
+
 /// doctor: the push remote is there, reachable without a prompt, and how far behind the base.
 pub fn check_push(repo: Option<bp.repo.Repo>, why_not: Option<str>) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
     bp.todo("push_remote.check_push")

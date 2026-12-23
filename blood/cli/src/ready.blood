@@ -4,6 +4,12 @@
 /// summary a worker or reviewer gives (`summary_text`).
 namespace cmd.ready
 
+/// The text of --summary-file (or --summary). An empty file is refused: it is a write
+/// that failed (a full disk, /tmp out of inodes), not "nothing to say".
+pub fn summary_text(a: cmd.args.Args, what: str, required: bool) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("ready.summary_text")
+}
+
 /// `ready` (worker): push the branch, open the PR (none without a remote), and start
 /// its review or tell the coordinator.
 pub fn cmd_ready(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("ready.cmd_ready") }

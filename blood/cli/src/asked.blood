@@ -5,28 +5,41 @@
 /// failed (or couldn't run), the next that wants it asks again.
 namespace cmd.asked
 
-/// One command's answers from git, about one repo: `let asked = cmd.asked.Asked.new()`.
+/// One command's answers from git, about one repo: `let asked = cmd.asked.Asked.new()`, passed on
+/// as `mut asked`.
 pub struct Asked {
-    priv kept: std.sync.Mutex<Answers>
-}
-
-struct Answers {
     origin: Option<bool> = .None
     base: Option<str> = .None
     base_ref: Option<str> = .None
 }
 
-pub fn Asked.new() -> Asked { Asked { kept: std.sync.Mutex.new(Answers {}) } }
+pub fn Asked.new() -> Asked { Asked {} }
 
-pub fn Asked.has_origin(a: Asked, repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("asked.Asked.has_origin")
+pub fn Asked.has_origin(mut a: Asked, repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fail } {
+    if a.origin is .Some(has) { return has }
+    let (has, answered) = repo.ask_origin()?
+    if answered { a.origin = .Some(has) }
+    has
 }
 
-pub fn Asked.base(a: Asked, repo: bp.repo.Repo) -> str needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("asked.Asked.base")
+pub fn Asked.base(mut a: Asked, repo: bp.repo.Repo) -> str needs { bp.Sys } fails { bp.Fail } {
+    if a.base is .Some(base) { return base.clone() }
+    let (base, answered) = repo.ask_base()?
+    if answered { a.base = .Some(base.clone()) }
+    base
 }
 
 /// The base branch new work starts from: origin's copy when there is one.
-pub fn Asked.base_ref(a: Asked, repo: bp.repo.Repo) -> str needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("asked.Asked.base_ref")
+pub fn Asked.base_ref(mut a: Asked, repo: bp.repo.Repo) -> str needs { bp.Sys } fails { bp.Fail } {
+    if a.base_ref is .Some(r) { return r.clone() }
+    let r = a.base(repo)?
+    let answered = a.base.is_some()
+    if a.has_origin(repo)? {
+        let on_origin = "origin/$r"
+        let p = bp.proc.git(repo.root, ["rev-parse", "-q", "--verify", on_origin.clone()], false)?
+        answered = answered && (p.ok() || p.code == 1) // 1: no such ref
+        if p.ok() { r = on_origin }
+    }
+    if answered && a.origin.is_some() { a.base_ref = .Some(r.clone()) }
+    r
 }

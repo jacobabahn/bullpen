@@ -38,6 +38,17 @@ pub const REMOVE: str = "--remove-risk-path"
 
 pub const LEVELS: [str; 2] = ["high", "medium"]
 
+pub fn asked(a: cmd.args.Args) -> bool { bp.todo("risk_paths.asked") }
+
+/// The flags given, for `config --global`'s refusal.
+pub fn flags_given(a: cmd.args.Args) -> Vec<str> { bp.todo("risk_paths.flags_given") }
+
+/// The repo's risk_paths with the changes config's flags ask for, in the form with a
+/// level each; None when they ask for none. Entries it doesn't name keep their place.
+pub fn changed(repo: bp.repo.Repo, a: cmd.args.Args) -> Option<bp.json.Value> fails { bp.Fail } {
+    bp.todo("risk_paths.changed")
+}
+
 /// doctor's `risk` line: how many areas the repo has, or that it has none and what the
 /// label goes by then. Never a problem.
 pub fn check_risk(repo: Option<bp.repo.Repo>, why_not: Option<str>) -> (str, str) { bp.todo("risk_paths.check_risk") }

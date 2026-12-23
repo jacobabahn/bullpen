@@ -1,0 +1,44 @@
+namespace cmd.conventional
+
+test "a first line fits or not" {
+    let good: [str; 5] = [
+        "fix: x",
+        "fix(parser): x",
+        "feat!: x",
+        "feat(cli, web)!: x",
+        "docs: a: b",
+    ]
+    for line in good {
+        assert fits(line, false)
+    }
+    let bad: [str; 17] = [
+        "",
+        "Fix it",
+        "fix:",
+        "fix: ",
+        "fix:x",
+        "fix : x",
+        "Fix: x",
+        "fixes: x",
+        "feat(): x",
+        "feat(a: x",
+        "feat(a)(b): x",
+        "feat!(a): x",
+        "feat!!: x",
+        " fix: x",
+        "Revert \"feat: x\"",
+        "fixup! feat: x",
+        "squash! feat: x",
+    ]
+    for line in bad {
+        assert !fits(line, false)
+    }
+    assert fits("Merge branch 'main'", true) && !fits("Merge the parsers", false)
+    assert !fits("Bring main in", true)
+}
+
+test "only the first line of a message is read" {
+    let log = "aaa p1\nfix: one\n\nBody\n\0bbb p1 p2\nMerge branch 'x'\n\0ccc p1\nTwo\nfix: no\n\0"
+    assert misfits(log) == ["  ccc Two"]
+    assert misfits("").is_empty()
+}

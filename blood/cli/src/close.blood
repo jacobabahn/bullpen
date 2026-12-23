@@ -3,6 +3,23 @@
 /// (docs/code.md, "Closing a task").
 namespace cmd.close
 
+priv fn id_arg() -> cmd.args.Arg { cmd.args.pos("id", .One, "the task, like BP-3") }
+
+priv fn close_args() -> Vec<cmd.args.Arg> {
+    [
+        id_arg(),
+        cmd.args.flag(
+            "--keep-branch",
+            "end any open task without merging, keeping its branch (pushed to origin or the push remote first)",
+        ),
+        cmd.args.value("--as", "NAME", "with --keep-branch: the name the branch is kept under"),
+    ]
+}
+
+priv fn drop_args() -> Vec<cmd.args.Arg> {
+    [id_arg(), cmd.args.flag("--force", "drop it even with uncommitted changes in its worktree")]
+}
+
 /// The one close step, in one order: the reviewer, the PR (withdrawn, unless it was
 /// merged), the worktree and branch, the status and the save (which moves the run
 /// queue), then what the caller says and does (then), and the worker's pane last,
@@ -16,14 +33,65 @@ pub fn close<E>(
     force: bool,
     fields: [bp.json.Field],
 ) needs { bp.Sys } fails { E, bp.Fail } {
-    bp.todo("close.close")
+    bp.chdir(repo.root)?
+    let worker = cmd.agents.agent(t, "worker")
+    bp.repo.unindex_block(bp.json.s(t, "block"))?
+    cmd.review.close_reviewer(mut t)?
+    if withdraw_pr { cmd.modes.withdraw(repo, t, status == "done")? }
+    cmd.hooks.remove_worktree(repo, t, force)?
+    let why: Option<str> = if bp.json.at(t, "why") is .Some(.Str(w)) { .Some(w.clone()) } else { .None }
+    bp.task.set_status(mut t, status, why, .None)
+    bp.json.set(mut t, "block", .Null)
+    bp.json.set(mut t, "worktree", .Null)
+    for f in fields { bp.json.set(mut t, f.key, f.value.clone()) }
+    cmd.saves.save(repo, mut t)?
+    if cmd.stop_hook.file_of(t) is .Some(file) {
+        try { file.unignore(repo)? } catch {
+            e => std.sys.Stdio.eprintln("bullpen: .git/info/exclude still has ${file.file()}: $e"),
+        }
+    }
+    if !merged(t) { cmd.issues.write.unstarted(repo, t)? }
+    then(t)?
+    try { cmd.chief.jobs.closed(repo, t)? } catch {
+        e => std.sys.Stdio.eprintln("bullpen: the chief wasn't told ${bp.json.s(t, "id")}'s job is done: $e"),
+    }
+    worker.close_last()?
 }
 
 /// `close` (the person's call): close a finished task: its worktree, branch and pane
 /// go. `accept` does the same on a finished task; this stays as another name for it.
 /// With --keep-branch, any open task, its branch kept (keep.blood); so is that of a task
 /// finished with `finish --keep-branch`, flag or no.
-pub fn cmd_close(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("close.cmd_close") }
+pub fn cmd_close(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("close", argv, close_args())?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let t = cmd.hands.task(repo, a.arg("id") ?? "", "closing it")?
+    let id = bp.json.s(t, "id").to_owned()
+    cmd.persons.check_agents(repo, "closing $id", cmd.persons.ENDS)?
+    let name = a.opt("--as") ?? ""
+    let keep = a.flag("--keep-branch") || bp.task.keeps_branch(t)
+    let status = bp.json.s(t, "status")
+    if keep && is_closed(status) { fail bp.said(bp.task.is_status(t)) }
+    if !keep && !name.is_empty() { fail bp.said("--as names the branch --keep-branch keeps: pass both") }
+    if !keep && status != "finished" {
+        let hint = if status == "ready" {
+            ": `accept $id` merges it"
+        } else if is_closed(status) {
+            ""
+        } else {
+            ": `close $id --keep-branch` ends it and keeps its branch unmerged"
+        }
+        fail bp.said("${bp.task.is_status(t)}, not finished$hint")
+    }
+    let go = cmd.chief.gate.gate("close", argv, repo, t, "", cmd.chief.rules.close(t, keep))?
+    if go is .Asked { return 0 }
+    if keep {
+        cmd.keep.keep_branch(repo, mut t, if name.is_empty() { .None } else { .Some(name.to_owned()) })?
+        return 0
+    }
+    close_task(repo, mut t, false, "")?
+    0
+}
 
 /// A finished task (nothing to merge): close its PR if it has one, and mark it done.
 /// auto: auto-accept closes it, and first is the first line of its summary.
@@ -33,17 +101,89 @@ pub fn close_task(
     auto: bool,
     first: str,
 ) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("close.close_task")
+    let fields: [bp.json.Field] = [
+        bp.json.of("closed", .Bool(true)),
+        bp.json.of("auto_accepted", .Bool(auto)),
+    ]
+    close<bp.Fail>(repo, mut t, "done", { t =>
+        let id = bp.json.s(t, "id")
+        if auto {
+            let line = "$id finished (nothing to merge) and was closed by auto-accept: $first"
+            cmd.news.news(repo, t, .AutoClosed, line, cmd.news.Opts {})?
+        } else {
+            bp.println("$id closed")
+            let line = "$id closed${cmd.chief.gate.by()} (finished, nothing to merge)"
+            cmd.news.tell_coordinator(repo, t, .Closed, line)?
+        }
+    }, true, true, fields)?
 }
 
 /// `drop`: stop a task, close its PR, remove its worktree.
-pub fn cmd_drop(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("close.cmd_drop") }
+pub fn cmd_drop(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("drop", argv, drop_args())?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let t = cmd.hands.task(repo, a.arg("id") ?? "", "dropping it")?
+    let id = bp.json.s(t, "id").to_owned()
+    cmd.persons.check_agents(repo, "dropping $id", cmd.persons.ENDS)?
+    if is_closed(bp.json.s(t, "status")) { fail bp.said(bp.task.is_status(t)) }
+    if cmd.chief.gate.gate("drop", argv, repo, t, "", .Some("drop"))? is .Asked { return 0 }
+    let force = a.flag("--force")
+    let wt = bp.json.s(t, "worktree")
+    if !wt.is_empty() && bp.exists(wt) && !force && dirty(wt)? {
+        fail bp.said("$id has uncommitted changes in $wt; pass --force to discard them")
+    }
+    close<bp.Fail>(repo, mut t, "dropped", { t =>
+        let id = bp.json.s(t, "id")
+        bp.println("$id dropped")
+        cmd.news.tell_coordinator(repo, t, .Dropped, "$id dropped${cmd.chief.gate.by()}")?
+        waiting_dep(repo, t, "dropped")?
+    }, true, force, [])?
+    0
+}
 
 /// t closed without its work reaching the base branch (how: "dropped", or "closed with
 /// its branch kept"): the tasks waiting on it stay todo, with one news line.
 pub fn waiting_dep(repo: bp.repo.Repo, t: [bp.json.Field], how: str) needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("close.waiting_dep")
+    let id = bp.json.s(t, "id")
+    let waiting: Vec<str> = []
+    for o in repo.tasks()? {
+        if bp.json.s(o, "status") == "todo" && waits_on(o, id) { waiting.push(bp.json.s(o, "id").to_owned()) }
+    }
+    if waiting.is_empty() { return }
+    let o = cmd.news.Opts { everyone: true }
+    cmd.news.news(repo, t, .DroppedDependency, waiting_line(waiting, id, how), o)?
 }
 
 /// The news that waiting tasks wait on id, which was closed unmerged (how).
-pub fn waiting_line(waiting: [str], id: str, how: str) -> str { bp.todo("close.waiting_line") }
+pub fn waiting_line(waiting: [str], id: str, how: str) -> str {
+    let names = std.text.join(waiting.to_vec(), ", ")
+    let first = waiting[0]
+    let one = waiting.len() == 1
+    let (verb, stays, them) = if one { ("waits", "it stays", "it") } else { ("wait", "they stay", "them") }
+    let line = "$names $verb on $id, which was $how, so $stays queued. Ask the person what to do: "
+    line.push("`bullpen after $first --none` (or other tasks) to go ahead without it, then `bullpen start $first`; ")
+    line.push("or drop $them")
+    line
+}
+
+/// Did the task's work reach its base: merged locally (`merged`), by bullpen on GitHub
+/// (`merged_how`), or outside bullpen?
+priv fn merged(t: [bp.json.Field]) -> bool {
+    bp.json.yes(t, "merged") || bp.json.yes(t, "merged_how") || bp.json.s(bp.json.obj(t, "gh"), "state") == "merged"
+}
+
+priv fn is_closed(status: str) -> bool { status == "done" || status == "dropped" }
+
+priv fn dirty(wt: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    !bp.text.strip(bp.proc.git(wt, ["status", "--porcelain"], true)?.stdout).is_empty()
+}
+
+/// Does task o wait on id (its `after`)?
+priv fn waits_on(o: [bp.json.Field], id: str) -> bool {
+    if bp.json.list(o, "after") is .Some(after) {
+        for v in after {
+            if v is .Str(a) && a == id { return true }
+        }
+    }
+    false
+}

@@ -1,0 +1,23 @@
+namespace cmd.close
+
+test "one task waiting on a dropped one stays queued" {
+    let line = waiting_line(["BP-4"], "BP-2", "dropped")
+    let want = "BP-4 waits on BP-2, which was dropped, so it stays queued. Ask the person what to do: "
+    want.push("`bullpen after BP-4 --none` (or other tasks) to go ahead without it, then `bullpen start BP-4`; ")
+    want.push("or drop it")
+    assert line == want
+}
+
+test "several waiting are named and the first is the example" {
+    let line = waiting_line(["BP-4", "BP-7"], "BP-2", "dropped")
+    assert line.starts_with("BP-4, BP-7 wait on BP-2, which was dropped, so they stay queued.")
+    assert line.contains("`bullpen after BP-4 --none`")
+    assert line.ends_with("or drop them")
+}
+
+test "a task waits on what its after names" {
+    assert waits_on([bp.json.of("after", bp.json.of_strs(["BP-1", "BP-2"]))], "BP-2")
+    assert !waits_on([bp.json.of("after", bp.json.of_strs(["BP-1"]))], "BP-2")
+    assert !waits_on([bp.json.of("after", .Null)], "BP-2")
+    assert !waits_on([], "BP-2")
+}

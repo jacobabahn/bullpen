@@ -81,6 +81,21 @@ pub struct Sizes {
 
 pub fn Sizes.of(cfg: [bp.json.Field]) -> Sizes { bp.todo("risk.Sizes.of") }
 
+/// The rules' part, from the changed files (git_names::numstat). What the change touches comes
+/// first, its size second; the highest of these, and on a tie the first:
+///
+/// - the areas of the repo's risk_paths it touches (`by_areas`);
+/// - a new dependency: high;
+/// - what kind of change it is and its size (`by_size`).
+pub fn rules_of(
+    rows: [cmd.git_names.Changed],
+    adds_dep: bool,
+    risk_paths: Option<bp.json.Value>,
+    sizes: Sizes,
+) -> Part {
+    bp.todo("risk.rules_of")
+}
+
 /// Whether a diff of `Cargo.toml` files (with all their lines as context) adds a
 /// dependency: a name under a dependencies table (`[dependencies]`,
 /// `[dev-dependencies]`, `[workspace.dependencies]`, `[target.'...'.dependencies]`)

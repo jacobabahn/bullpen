@@ -16,6 +16,16 @@ pub fn coordinator_prompt_now(repo: bp.repo.Repo, cid: str) -> Option<str> needs
     bp.todo("answer.coordinator_prompt_now")
 }
 
+/// Who a task is stopped on at a prompt ("worker" or "reviewer"), and its agent.
+pub struct AtPrompt {
+    pub who: str
+    pub agent: cmd.host.Agent
+}
+
+/// (who, agent) the task is stopped on at a prompt. Fails when it isn't at one, or its
+/// agent isn't running.
+pub fn prompt_pane(t: [bp.json.Field]) -> AtPrompt needs { bp.Sys } fails { bp.Fail } { bp.todo("answer.prompt_pane") }
+
 /// `prompt`: the prompt a task's agent (or a coordinator) is at, with the end of its screen
 /// (in colour), as JSON when piped (prompt_view.blood on a terminal). "question" is null when
 /// the screen shows none now. "draft": something is half-typed in its input box (never

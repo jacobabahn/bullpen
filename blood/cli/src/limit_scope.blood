@@ -4,12 +4,22 @@
 /// holds it, in words for `start`, the queue and pickup ("Fable's limit, resets 11:00 AM").
 namespace cmd.limit_scope
 
+pub fn worker_runs(repo: bp.repo.Repo, t: [bp.json.Field]) -> bp.limit.Runs { bp.todo("limit_scope.worker_runs") }
+
 pub fn worker_model(repo: bp.repo.Repo, t: [bp.json.Field]) -> Option<str> { bp.todo("limit_scope.worker_model") }
+
+pub fn coordinator_runs(repo: bp.repo.Repo) -> bp.limit.Runs { bp.todo("limit_scope.coordinator_runs") }
+
+pub fn chief_runs() -> bp.limit.Runs needs { bp.Sys } { bp.todo("limit_scope.chief_runs") }
 
 /// A limit in force: whom it holds, and its record.
 pub struct Holding {
     pub scope: str
     pub lim: Vec<bp.json.Field>
+}
+
+pub fn holding(runs: bp.limit.Runs) -> Option<Holding> needs { bp.Sys } fails { bp.Fail } {
+    bp.todo("limit_scope.holding")
 }
 
 pub fn holding_worker(repo: bp.repo.Repo, t: [bp.json.Field]) -> Option<Holding> needs { bp.Sys } fails { bp.Fail } {

@@ -35,4 +35,4 @@ pub fn count(t: [bp.json.Field]) -> i64 { bp.todo("brief.count") }
 /// For a reviewer's prompt, after the brief's path: that the brief changed since the
 /// round this one follows (prev, which saw `brief` changes), and where each change is.
 /// "" for a first round, or when it hasn't.
-pub fn changed_since(t: [bp.json.Field], prev: Option<Vec<bp.json.Field>>) -> str { bp.todo("brief.changed_since") }
+pub fn changed_since(t: [bp.json.Field], prev: Option<[bp.json.Field]>) -> str { bp.todo("brief.changed_since") }

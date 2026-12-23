@@ -5,18 +5,128 @@ namespace cmd.notes
 
 /// The body of the `## Notes` part of a findings file (up to the next heading of its
 /// level or above), or None when it has none or says only "none".
-pub fn notes_of(text: str) -> Option<str> { bp.todo("notes.notes_of") }
+pub fn notes_of(text: str) -> Option<str> {
+    let lines = bp.rs.lines(text)
+    let heading: u64 = lines.len()
+    for i in 0..lines.len() {
+        if is_notes_heading(lines[i]) {
+            heading = i
+            break
+        }
+    }
+    if heading == lines.len() { return .None }
+    let joined: str = ""
+    let any: bool = false
+    for i in heading + 1..lines.len() {
+        if is_heading(lines[i]) { break }
+        if any { joined.push("\n") }
+        joined.push(lines[i])
+        any = true
+    }
+    let body: str = bp.rs.trim(joined).to_owned()
+    let bare: str = std.text.lower(trim_non_alnum(body))
+    if bare.is_empty() || bare == "none" {
+        return .None
+    }
+    .Some(body)
+}
 
 /// The findings file's text without its `## Notes` part: what a worker, or the next
 /// round's reviewer, gets as findings.
-pub fn without_notes(text: str) -> str { bp.todo("notes.without_notes") }
+pub fn without_notes(text: str) -> str {
+    let out: str = ""
+    let skipping = false
+    let first = true
+    for line in bp.rs.lines(text) {
+        if is_notes_heading(line) {
+            skipping = true
+        } else if is_heading(line) {
+            skipping = false
+        }
+        if !skipping {
+            if !first { out.push("\n") }
+            out.push(line)
+            first = false
+        }
+    }
+    bp.rs.trim_end(out).to_owned()
+}
 
 /// How many notes: one per top-level list item, or else one per paragraph.
-pub fn count(notes: str) -> u64 { bp.todo("notes.count") }
+pub fn count(notes: str) -> u64 {
+    let items: u64 = 0
+    for line in bp.rs.lines(notes) {
+        if is_item(line) { items += 1 }
+    }
+    if items > 0 { return items }
+    let paras: u64 = 0
+    let parts = std.text.split_views(notes, "\n\n")
+    for p in parts {
+        if !bp.rs.trim(p).is_empty() { paras += 1 }
+    }
+    paras
+}
 
 /// The notes in a task's last findings file, or None.
-pub fn review_notes(t: [bp.json.Field]) -> Option<str> needs { bp.Sys } { bp.todo("notes.review_notes") }
+pub fn review_notes(t: [bp.json.Field]) -> Option<str> needs { bp.Sys } {
+    let v = bp.json.at(bp.json.obj(t, "review"), "findings") ?? { return .None }
+    if !bp.json.truthy(v) { return .None }
+    let file: str = bp.json.py_str(v)
+    let text: str = try { std.sys.Fs.read_text(file)? } catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => return .None,
+    }
+    notes_of(text)
+}
 
 /// " with 2 notes" for a task whose last findings file has notes, else "": for the
 /// news that says it was approved.
-pub fn with_notes(t: [bp.json.Field]) -> str needs { bp.Sys } { bp.todo("notes.with_notes") }
+pub fn with_notes(t: [bp.json.Field]) -> str needs { bp.Sys } {
+    match review_notes(t) {
+        .Some(n) => {
+            let c = count(n)
+            if c == 1 { " with 1 note" } else { " with $c notes" }
+        },
+        .None => "",
+    }
+}
+
+priv fn is_heading(line: str) -> bool {
+    line.starts_with("# ") || line.starts_with("## ")
+}
+
+priv fn is_notes_heading(line: str) -> bool {
+    let raw: view str = if line.starts_with("## ") { line[3..] } else { "" }
+    let rest: str = std.text.lower(bp.rs.trim(raw))
+    rest == "notes" || rest.starts_with("notes ") || rest.starts_with("notes:") || rest.starts_with("notes (")
+}
+
+priv fn is_item(line: str) -> bool {
+    if line.starts_with("- ") || line.starts_with("* ") {
+        return true
+    }
+    let digits: u64 = 0
+    while digits < line.len() && std.text.is_ascii_digit(line.byte(digits)) {
+        digits += 1
+    }
+    if digits == 0 { return false }
+    let rest: view str = line[digits..]
+    rest.starts_with(". ") || rest.starts_with(") ")
+}
+
+priv fn trim_non_alnum(s: str) -> view str from { s } {
+    let start: u64 = 0
+    while start < s.len() {
+        let d = std.text.decode_char(s, start)
+        if std.text.is_alphanumeric(d.c) { break }
+        start += d.len
+    }
+    let end = s.len()
+    while end > start {
+        let at = std.text.char_start_before(s, end)
+        let d = std.text.decode_char(s, at)
+        if std.text.is_alphanumeric(d.c) { break }
+        end = at
+    }
+    s[start..end]
+}

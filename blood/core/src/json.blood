@@ -93,6 +93,17 @@ pub fn set(mut o: Vec<Field>, key: str, move v: Value) {
     }
 }
 
+/// The object at key, taken out to change; `set` puts it back in its place. None when there isn't
+/// one.
+pub fn take_obj(mut o: Vec<Field>, key: str) -> Option<Vec<Field>> {
+    let i = index(o, key)
+    if i == o.len() || !(o[i].value is .Dict(_)) { return .None }
+    match move std.mem.replace(mut o[i].value, .Null) {
+        .Dict(d) => .Some(d),
+        _ => .None,
+    }
+}
+
 /// Take key off, the others keeping their order; its value when it had one.
 pub fn remove(mut o: Vec<Field>, key: str) -> Option<Value> {
     let i = index(o, key)

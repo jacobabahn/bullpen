@@ -11,4 +11,6 @@ pub fn found(t: [bp.json.Field], who: str, state: str) -> Option<cmd.limit.Hit> 
     bp.todo("limit_opencode.found")
 }
 
+pub fn hit(f: bp.chat.opencode.Failed) -> Option<cmd.limit.Hit> needs { bp.Sys } { bp.todo("limit_opencode.hit") }
+
 pub fn is_limit(e: bp.json.Value) -> bool { bp.todo("limit_opencode.is_limit") }

@@ -54,6 +54,8 @@ pub fn rewrite(repo: bp.repo.Repo, t: [bp.json.Field]) needs { bp.Sys } fails { 
     bp.todo("stop_hook.rewrite")
 }
 
+pub fn file_of(t: [bp.json.Field]) -> Option<cmd.agy_hooks.Hooks> { bp.todo("stop_hook.file_of") }
+
 pub fn deny_wake_ups(mut settings: Vec<bp.json.Field>) -> bool { bp.todo("stop_hook.deny_wake_ups") }
 
 /// Why the task's running worker has no working Stop hook, or None. A task started

@@ -85,6 +85,10 @@ pub struct KindWhy {
     pub why: Option<str>
 }
 
+/// The first review's kind and why for a change, from its changed files
+/// (git_names::numstat): full if it touches a prompt or the rules, else by its size.
+pub fn kind_of_change(changed: [cmd.git_names.Changed], limit: i64) -> KindWhy { bp.todo("review.kind_of_change") }
+
 /// How big a change is: its files, its lines (None: a binary file is among them), and whether
 /// it is docs alone.
 @derive(Eq)
@@ -93,6 +97,8 @@ pub struct Size {
     pub lines: Option<i64>
     pub docs: bool
 }
+
+pub fn change_size_of(changed: [cmd.git_names.Changed]) -> Size { bp.todo("review.change_size_of") }
 
 pub fn kind_by_size(files: i64, lines: Option<i64>, docs: bool, limit: i64) -> KindWhy {
     bp.todo("review.kind_by_size")
